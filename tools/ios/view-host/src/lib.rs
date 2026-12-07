@@ -874,6 +874,68 @@ extern "C" fn bpk_view_scroll_phase(view: &mut ViewHost, phase: u32) -> u32 {
     1
 }
 
+/// The release of a pan (browser mode): `velocity` the recognizer's speed in UIKit points per
+/// ms (positive when the content moves down), `now` the target time of the last display tick
+/// in seconds (`CADisplayLink.targetTimestamp`). The engine decides whether a fling starts
+/// (`WebHistory.flingStart`). Answers 1 while a fling runs, 0 when not (the gesture ended),
+/// 0 when the browser is off.
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_fling_start(view: &mut ViewHost, velocity: f64, now: f64) -> u32 {
+    let run = || -> Result<bool> {
+        let Some(browser) = view.browser.as_mut() else { return Ok(false) };
+        browser.fling_start(&mut view.session, velocity, seconds_to_us(now))
+    };
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(Ok(running)) => u32::from(running),
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopFling":"failed","error":error.to_string()}));
+            0
+        }
+        Err(_) => 0,
+    }
+}
+
+/// One display tick of a fling: `target` the tick's `targetTimestamp` in seconds, `zoom` the
+/// zoom unit of the frames. The engine gives the movement up to that time
+/// (`WebHistory.flingStep`); the next frame sends it. Answers bit 1 when the page moved (draw a
+/// frame) and bit 2 while the fling goes on; 0 with no fling, on an error, or with the browser
+/// off.
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_fling_step(view: &mut ViewHost, target: f64, zoom: u32) -> u32 {
+    let run = || -> Result<u32> {
+        let Some(browser) = view.browser.as_mut() else { return Ok(0) };
+        browser.fling_step(&mut view.session, seconds_to_us(target), zoom)
+    };
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(Ok(bits)) => bits,
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopFling":"failed","error":error.to_string()}));
+            if let Some(browser) = view.browser.as_mut() { browser.fling_stop(); }
+            0
+        }
+        Err(_) => 0,
+    }
+}
+
+/// A touch on the page: stops a fling. Answers 1 when a fling was running (the touch goes no
+/// further, as on a decelerating UIScrollView), 0 when not.
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_fling_stop(view: &mut ViewHost) -> u32 {
+    u32::from(view.browser.as_mut().is_some_and(|browser| browser.fling_stop()))
+}
+
+/// 1 while a fling runs (the display link ticks).
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_flinging(view: &ViewHost) -> u8 {
+    u8::from(view.browser.as_ref().is_some_and(|browser| browser.flinging()))
+}
+
+/// A display time in seconds (`CFTimeInterval`) as whole µs; 0 for a value that is not a
+/// finite time after 0.
+fn seconds_to_us(seconds: f64) -> u64 {
+    if seconds.is_finite() && seconds > 0.0 { (seconds * 1.0e6).round().min(1.0e18) as u64 } else { 0 }
+}
+
 /// 1 while the page is pulled past an edge (the display link runs until the return ends).
 #[unsafe(no_mangle)]
 extern "C" fn bpk_view_pulled(view: &ViewHost) -> u8 {

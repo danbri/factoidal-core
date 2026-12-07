@@ -178,6 +178,9 @@ structure State where
   /-- The frames each layer (by name) has been at rest without a break, up to the last frame
   (`settleAfter`). -/
   rest : Std.TreeMap String Nat := {}
+  /-- Scroll tiles ahead of the view whose raster sections a worker thread makes
+  (`fixedFrameOf`), by fixed key; a frame that draws one takes its result. -/
+  pending : Array (String × Task (Except String (ByteArray × ByteArray × Nat))) := #[]
 
 instance : Inhabited State := ⟨{}⟩
 
@@ -680,10 +683,20 @@ structure Fixed where
 /-- The raster name of a fixed key. -/
 def fixedName (key : String) : String := "fixed:" ++ key
 
+/-- The raster sections of a fixed item: its scene culled, compiled and tiled. -/
+def fixedSections (item : Fixed) : Except String (ByteArray × ByteArray × Nat) :=
+  match WebRenderSVG.toScene (WebPaint.cull (item.scene ())) with
+  | .error x => .error x
+  | .ok n => n.layerSections
+
 /-- A composite frame of fixed rasters (see the section doc). The policy, cap and refusal rules
-are those of `frameOf`; every held raster that no item names is released. Items that are not
-drawn and are not held are made only while the frame makes no raster of a drawn item and at most
-one of them (a tile ahead costs one scene in a frame that makes no other). -/
+are those of `frameOf`; every held raster that no item names is released. An item that is not
+drawn and not held (a tile ahead) has its sections made on a worker thread (`Task.spawn`), at
+most one started in each frame and only in a frame that makes no raster of a drawn item; a later
+frame that draws it takes the result (`Task.get`, at once when the task has ended). So a fling
+that moves into tiles started some frames before makes no scene on the main thread. Where Lean
+runs tasks at once (no worker threads, as in wasm32) the start costs the scene, as before. With
+`cpu` (tests) a tile ahead is made in the frame, as before, with its CPU pixels. -/
 def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × State := Id.run do
   let refusedNow := st.held.toList.filter fun r => input.refusedIds.contains r.id
   let keep := st.held.filter fun r => !input.refusedIds.contains r.id
@@ -707,20 +720,32 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
   let mut opCount := 0
   let mut madeDrawn := false
   let mut madeAhead := false
+  let mut started : Array (String × Task (Except String (ByteArray × ByteArray × Nat))) := #[]
+  let mut taken : List String := []
   -- drawn items first, so that a tile ahead is made only in a frame that makes no drawn raster
   for item in items.filter (·.draw) ++ items.filter (!·.draw) do
     let mut found : Option Raster := used.find? (·.name == fixedName item.key)
     if found.isNone then found := heldOf item.key
-    if found.isNone && item.make && (item.draw || (!madeDrawn && !madeAhead)) &&
-        item.width > 0 && item.height > 0 then
+    let pend := if input.cpu then none else (st.pending.find? (·.1 == item.key)).map (·.2)
+    if found.isNone && item.make && item.width > 0 && item.height > 0 then
       let tooBig := item.width > input.maxDim || item.height > input.maxDim ||
         item.width * item.height * 4 > capLayer
       if tooBig && item.draw then return (.fallback ["raster-above-cap"], st)
-      if !tooBig then
-        match WebRenderSVG.toScene (WebPaint.cull (item.scene ())) with
-        | .error x => return (.fallback ["raster-error: " ++ x], st)
-        | .ok n =>
-          match n.layerSections with
+      if !tooBig && !item.draw && !input.cpu && pend.isNone && !madeDrawn && !madeAhead then
+        -- a tile ahead: its sections on a worker thread; a later frame that draws it takes them
+        started := started.push (item.key, Task.spawn fun _ => fixedSections item)
+        madeAhead := true
+      if !tooBig && (item.draw || (input.cpu && !madeDrawn && !madeAhead)) then
+        -- the sections: a task started for this tile, else made now (with CPU pixels for tests)
+        let (built, pixels) : Except String (ByteArray × ByteArray × Nat) × Option ByteArray :=
+          match pend with
+          | some task => (task.get, none)
+          | none =>
+            match WebRenderSVG.toScene (WebPaint.cull (item.scene ())) with
+            | .error x => (.error x, none)
+            | .ok n => (n.layerSections, if input.cpu then some n.rgbaLayer else none)
+        if pend.isSome then taken := item.key :: taken
+        match built with
           | .error x => return (.fallback ["raster-error: " ++ x], st)
           | .ok (data, tiles, nesting) =>
             if nesting > groupedDepth then return (.fallback ["raster-nesting"], st)
@@ -736,9 +761,9 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
             sections := (sections.push data).push tiles
             -- `compositeCpu` (tests): the raster's CPU pixels, as `frameOf` gives them
             let mut cpuField : List (String × JSON.Json) := []
-            if input.cpu then
+            if let some rgba := pixels then
               cpuField := [("pixelsSection", JSON.Json.number (toString sections.size))]
-              sections := sections.push n.rgbaLayer
+              sections := sections.push rgba
             made := made.push r
             if item.draw then madeDrawn := true else madeAhead := true
             rasterJson := rasterJson ++ [.object ([("id", .number (toString r.id)),
@@ -772,24 +797,41 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
     ",\"compositeSection\":" ++ num sections.size ++ ",\"compositeOps\":" ++ num opCount ++
     ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"fixed\"" ++
     ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ "}"
-  let st := {st with nextId, held := used, lastFrame := some (ops, input.width, input.height)}
+  -- the tasks of tiles still named ahead are kept; a task of a tile no item names is dropped
+  let pending := (st.pending.filter fun (key, _) =>
+    !taken.contains key && items.any fun i => !i.draw && i.key == key) ++ started
+  let st := {st with nextId, held := used, pending, lastFrame := some (ops, input.width, input.height)}
   return (.composite (head, sections.push ops), st)
 
 /-- The scroll tiles of a page: tile `k` holds page rows `k * rows .. (k+1) * rows`. -/
 def tileRowsFor (width capLayer : Nat) : Nat :=
   max 1 (min 1024 (capLayer / (4 * max 1 width)))
 
+/-- The most scroll tiles held ahead of the view in the direction of a fling (record section 14 of
+the layers record): 3 tiles of at most 1,024 rows, at most 3 x 4.9 MB of textures at the 1,206
+pixels of an iPhone 17 Pro at scale 3, and never more than `layerCap` each. -/
+def maxAheadTiles : Nat := 3
+
 /-- The tiles that the view `scroll .. scroll + view` needs (`drawn`), and the tiles to hold
-ahead: one before and one after, or with a direction of motion (`motion`: the request's
-`wheelMotion`, positive when the content moves down, so the scroll goes up) only the one in that
-direction. `last` is the last tile of the page. -/
-def scrollTiles (scroll view rows last : Nat) (motion : Int) : List Nat × List Nat :=
+ahead, nearest first: one before and one after, or with a direction of motion (`motion`: the
+request's `wheelMotion`, positive when the content moves down, so the scroll goes up) only those
+in that direction: enough to cover `ahead` rows past the view (the travel still to come of a fling,
+`flingRemaining`), at least one and at most `maxAheadTiles`. `last` is the last tile of the page. -/
+def scrollTiles (scroll view rows last : Nat) (motion : Int) (ahead : Nat := 0) : List Nat × List Nat :=
   let rows := max 1 rows
   let first := scroll / rows
   let lastShown := min last ((scroll + max 1 view - 1) / rows)
   let drawn := (List.range (lastShown + 1 - first)).map (first + ·)
-  let before := if first > 0 && motion ≥ 0 then [first - 1] else []
-  let after := if lastShown < last && motion ≤ 0 then [lastShown + 1] else []
+  -- tiles ahead: those that hold rows of the next `ahead` rows past the view, 1 to maxAheadTiles
+  let count := fun (n : Nat) => min maxAheadTiles (max 1 n)
+  let before := if first > 0 && motion ≥ 0 then
+      let n := count (if motion > 0 then first - (scroll - min scroll ahead) / rows else 1)
+      (List.range (min n first)).map (first - 1 - ·)
+    else []
+  let after := if lastShown < last && motion ≤ 0 then
+      let n := count (if motion < 0 then (scroll + max 1 view - 1 + ahead) / rows - lastShown else 1)
+      (List.range (min n (last - lastShown))).map (lastShown + 1 + ·)
+    else []
   (drawn, before ++ after)
 
 -- a view of 2,300 rows at scroll 1,500 with tiles of 1,024 rows: tiles 1 to 3; ahead 0 and 4
@@ -800,6 +842,37 @@ def scrollTiles (scroll view rows last : Nat) (motion : Int) : List Nat × List 
 #guard scrollTiles 0 2300 1024 10 24 == ([0, 1, 2], [])
 -- the last tile is not passed
 #guard scrollTiles 9000 2300 1024 10 0 == ([8, 9, 10], [7])
+-- a fling down the page with 2,500 rows to come: the tiles to row 6,299, tiles 4 and 5 and 6
+#guard scrollTiles 1500 2300 1024 10 (-24) 2500 == ([1, 2, 3], [4, 5, 6])
+-- 4,000 rows to come: still at most 3 tiles
+#guard scrollTiles 1500 2300 1024 10 (-24) 4000 == ([1, 2, 3], [4, 5, 6])
+-- near the end of the page: no tile past the last
+#guard scrollTiles 6500 2300 1024 9 (-24) 4000 == ([6, 7, 8], [9])
+-- a fling up the page: the tiles before, nearest first
+#guard scrollTiles 5000 2300 1024 10 24 3000 == ([4, 5, 6, 7], [3, 2, 1])
+#guard scrollTiles 1500 2300 1024 10 24 3000 == ([1, 2, 3], [0])
+
+/-- Kind: bound. Says: a frame holds at most `maxAheadTiles` tiles ahead in the direction of a
+motion, whatever the travel still to come. -/
+private theorem aheadList_length (c : Bool) (n k : Nat) (f : Nat → Nat) :
+    (if c = true then (List.range (min (min maxAheadTiles n) k)).map f else []).length ≤ maxAheadTiles := by
+  split
+  · simp only [List.length_map, List.length_range]; omega
+  · simp
+
+theorem scrollTiles_ahead_le (scroll view rows last : Nat) (motion : Int) (ahead : Nat) (h : motion ≠ 0) :
+    (scrollTiles scroll view rows last motion ahead).2.length ≤ maxAheadTiles := by
+  unfold scrollTiles
+  simp only
+  rcases Int.lt_or_gt_of_ne h with hm | hm
+  · have h1 : decide (0 ≤ motion) = false := by simp only [decide_eq_false_iff_not]; omega
+    simp only [h1, Bool.and_false, Bool.false_eq_true, if_false, List.nil_append]
+    exact aheadList_length _ _ _ _
+  · have h1 : decide (motion ≤ 0) = false := by simp only [decide_eq_false_iff_not]; omega
+    simp only [h1, Bool.and_false, Bool.false_eq_true, if_false, List.append_nil]
+    exact aheadList_length _ _ _ _
+
+#print axioms scrollTiles_ahead_le
 
 /-- Kind: coverage. Says: the drawn tiles are consecutive from the tile of `scroll`. Does not
 say: that they reach the bottom of the view when the page ends before it (the composite clear,
@@ -989,19 +1062,21 @@ private def none' (n : Nat) (unit : Bool) : List (List String × Bool) := List.r
 
 /-! ## Checks of `fixedFrameOf` (record section 14)
 
-Two rasters of the 48 × 40 test scene: `a` drawn, `b` held ahead. Frame 1 makes `a` only (a tile
-ahead waits for a frame that makes no drawn raster); frame 2 makes `b`; frame 3 makes nothing and
-is `compositeSame`; frame 4 moves `a` by 5 rows: no raster, not same; frame 5 names `a` only:
-`b` is released. -/
+Two rasters of the 48 × 40 test scene: `a` drawn, `b` ahead. Frame 1 makes `a` and starts the
+task of `b` (it is not sent); frame 2 makes nothing and is `compositeSame`; frame 3 draws `b`: it
+is made from the task's result; frame 4 moves `a` by 5 rows: no raster, not same; frame 5 names `a`
+only: `b` is released. With `cpu` a tile ahead is made in a frame that makes no drawn raster, as
+before the tasks. -/
 
-private def fixedRun (frames : List (List (Scene → Fixed))) : Option (List (Nat × Bool × List Nat × Nat)) := do
+private def fixedRun (frames : List (List (Scene → Fixed))) (cpu : Bool := false) :
+    Option (List (Nat × Bool × List Nat × Nat)) := do
   let scene ← settleScene
   let mut st : State := {}
   let mut out : List (Nat × Bool × List Nat × Nat) := []
   for items in frames do
     let input : Input := {
       scene := scene, plan := settlePlan, values := {}, serial := 1, width := 48,
-      height := 40, deviceScale := 1, hostHas := st.held.toList.map (·.id) }
+      height := 40, deviceScale := 1, hostHas := st.held.toList.map (·.id), cpu }
     match fixedFrameOf st input (items.map (· scene)) with
     | (.composite (head, _), st') =>
       let fresh := st'.held.toList.filter fun r => !(st.held.any (·.id == r.id))
@@ -1016,9 +1091,13 @@ private def fixedItem (key : String) (dy : Int) (draw : Bool) (sc : Scene) : Fix
   { key, width := 48, height := 40, scene := fun _ => sc, dy, draw }
 
 #guard fixedRun [[fixedItem "a" 0 true, fixedItem "b" 0 false], [fixedItem "a" 0 true, fixedItem "b" 0 false],
-    [fixedItem "a" 0 true, fixedItem "b" 0 false], [fixedItem "a" 5 true, fixedItem "b" 0 false],
+    [fixedItem "a" 0 true, fixedItem "b" 40 true], [fixedItem "a" 5 true, fixedItem "b" 40 false],
     [fixedItem "a" 5 true]] ==
-  some [(1, false, [], 1), (1, false, [], 2), (0, true, [], 2), (0, false, [], 2), (0, false, [2], 1)]
+  some [(1, false, [], 1), (0, true, [], 1), (1, false, [], 2), (0, false, [], 2), (0, false, [2], 1)]
+-- with `cpu`: frame 1 makes `a` only, frame 2 makes `b`, frame 3 makes nothing
+#guard fixedRun (cpu := true) [[fixedItem "a" 0 true, fixedItem "b" 0 false],
+    [fixedItem "a" 0 true, fixedItem "b" 0 false], [fixedItem "a" 0 true, fixedItem "b" 0 false]] ==
+  some [(1, false, [], 1), (1, false, [], 2), (0, true, [], 2)]
 -- a fixed raster is never taken by `frameOf` for a slice: its view is `fixedView`
 #guard fixedView == 2147483647
 

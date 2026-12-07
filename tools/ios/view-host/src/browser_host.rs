@@ -200,6 +200,11 @@ pub(super) struct BrowserView {
     pull: i64,
     elastic: bool,
     released: Option<std::time::Instant>,
+    /// The fling after a pan (`WebHistory.flingStart`, `flingStep`): the engine's state, passed
+    /// back on each display tick, and the travel still to come in device pixels
+    /// (`flingRemaining` of the frame request: the engine holds scroll tiles that far ahead).
+    fling: Option<Value>,
+    fling_rows: u64,
     /// Bookmarks, history and settings (`profile.rs`); one for all tabs.
     profile: SharedProfile,
     /// The source of the committed document, to start it again (tab switch, Settings refresh).
@@ -216,6 +221,10 @@ pub(super) struct BrowserView {
 pub const SCROLL_TOUCHING: u32 = 1;
 pub const SCROLL_FLINGING: u32 = 2;
 pub const SCROLL_ENDED: u32 = 3;
+
+/// Bits of `fling_step` (`bpk_view_fling_step`): the page moved; the fling goes on.
+pub const FLING_MOVED: u32 = 1;
+pub const FLING_RUNNING: u32 = 2;
 
 impl BrowserView {
     /// Opens the browser on the bundled document (`url`, `source`) with chrome at `scale`
@@ -245,6 +254,8 @@ impl BrowserView {
             pull: 0,
             elastic: false,
             released: None,
+            fling: None,
+            fling_rows: 0,
             profile,
             source: source.to_owned(),
             page: None,
@@ -451,6 +462,9 @@ impl BrowserView {
             if self.pull != 0 {
                 request["overscroll"] = json!(self.pull);
             }
+            if self.fling.is_some() && self.fling_rows > 0 {
+                request["flingRemaining"] = json!(self.fling_rows);
+            }
             if let Some(at) = self.released {
                 request["overscrollMs"] = json!(u64::try_from(at.elapsed().as_millis()).unwrap_or(u64::MAX));
             } else if self.elastic {
@@ -527,6 +541,11 @@ impl BrowserView {
         // Any value other than the two moving phases ends the gesture, as SCROLL_ENDED does.
         let moving = phase == SCROLL_TOUCHING || phase == SCROLL_FLINGING;
         debug_assert!(moving || phase == SCROLL_ENDED);
+        if phase == SCROLL_TOUCHING {
+            // A finger on the page ends a fling (UIScrollView).
+            self.fling = None;
+            self.fling_rows = 0;
+        }
         if moving {
             self.elastic = true;
             self.released = None;
@@ -536,6 +555,74 @@ impl BrowserView {
                 self.released = Some(std::time::Instant::now());
             }
         }
+    }
+
+    /// The release of a pan: `velocity` the finger's speed in UIKit points per ms (positive when
+    /// the content moves down), `now_us` the time of the last display tick in µs. The engine
+    /// decides whether a fling starts (`flingStart`: not below its stop speed, not while the
+    /// page is pulled past an edge). Answers true when a fling runs; else the gesture ends.
+    pub fn fling_start(&mut self, page: &mut impl EngineQuery, velocity: f64, now_us: u64) -> Result<bool> {
+        self.fling = None;
+        self.fling_rows = 0;
+        // A unit conversion only: millionths of a point per ms, the engine's unit.
+        let micro = if velocity.is_finite() { (velocity * 1.0e6).round().clamp(-1.0e12, 1.0e12) as i64 } else { 0 };
+        let answer = page.call("", &json!({"op":"flingStart","velocity":micro,"timeUs":now_us,
+            "pulled":self.pull != 0}), [1, 1])?;
+        match answer.get("fling") {
+            Some(fling) if fling.is_object() => {
+                self.fling = Some(fling.clone());
+                self.scroll_phase(SCROLL_FLINGING);
+                Ok(true)
+            }
+            _ => {
+                self.scroll_phase(SCROLL_ENDED);
+                Ok(false)
+            }
+        }
+    }
+
+    /// One display tick of a fling: `target_us` the time at which the frame is shown
+    /// (`CADisplayLink.targetTimestamp`), `zoom` the zoom unit of the frames. The engine answers
+    /// the movement in device pixels up to that time and whether the fling ended
+    /// (`flingStep`); the movement goes to the next frame as `wheelMotion`. Answers
+    /// `FLING_MOVED` when the page moves and `FLING_RUNNING` while the fling goes on.
+    pub fn fling_step(&mut self, page: &mut impl EngineQuery, target_us: u64, zoom: u32) -> Result<u32> {
+        let Some(fling) = self.fling.clone() else { return Ok(0) };
+        let answer = page.call("", &json!({"op":"flingStep","fling":fling,"targetUs":target_us,
+            "pulled":self.pull != 0,"zoomUnit":zoom.max(1)}), [1, 1])?;
+        let motion = answer["motion"].as_i64().ok_or("flingStep gave no motion")?;
+        let ended = answer["ended"].as_bool().ok_or("flingStep gave no ended")?;
+        let mut bits = 0;
+        if motion != 0 {
+            self.wheel = self.wheel.saturating_add(motion);
+            bits |= FLING_MOVED;
+        }
+        if ended {
+            self.fling = None;
+            self.fling_rows = 0;
+            self.scroll_phase(SCROLL_ENDED);
+        } else {
+            self.fling = Some(answer["fling"].clone());
+            self.fling_rows = answer["remaining"].as_u64().unwrap_or(0);
+            bits |= FLING_RUNNING;
+        }
+        Ok(bits)
+    }
+
+    /// A touch on the page during a fling stops it (UIScrollView: the touch is not a tap).
+    /// Answers true when a fling was running.
+    pub fn fling_stop(&mut self) -> bool {
+        if self.fling.take().is_none() {
+            return false;
+        }
+        self.fling_rows = 0;
+        self.scroll_phase(SCROLL_ENDED);
+        true
+    }
+
+    /// True while a fling runs (the display link must tick).
+    pub fn flinging(&self) -> bool {
+        self.fling.is_some()
     }
 
     /// True while the page is pulled past an edge (frames must go on until the return ends).
@@ -812,6 +899,17 @@ mod tests {
                         "canBack":false,"canForward":false})
                 }
                 "shellCommitFocus" => json!({"focus":"page"}),
+                // The fling ops: a fixed answer that checks the fields the host sends.
+                "flingStart" => if request["velocity"].as_i64().is_some_and(|v| v.abs() >= 20_000)
+                    && request["pulled"] == false {
+                    json!({"fling":{"speed":request["velocity"],"lastUs":request["timeUs"]}})
+                } else {
+                    json!({"fling":null})
+                },
+                "flingStep" => {
+                    let ended = request["targetUs"].as_u64().unwrap_or(0) >= 2_000_000;
+                    json!({"fling":request["fling"],"motion":-30,"ended":ended,"remaining":900})
+                }
                 "shellInfo" => json!({"full":CHROME}),
                 "shellEdit" => {
                     self.field = request["text"].as_str().unwrap_or("").to_owned();
@@ -1005,6 +1103,41 @@ mod tests {
         view.frame_done(5, Some(40), [1206, 2334], true);
         assert_eq!(view.browser.link_frame(), 5);
         assert_eq!(view.browser.shell().ok_or("no shell")?["scroll"], 40);
+        Ok(())
+    }
+
+    #[test]
+    fn a_fling_is_the_engines_motion_until_the_engine_ends_it() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        // Below the engine's stop speed: no fling, and no step moves the page.
+        assert!(!view.fling_start(&mut page, 0.01, 1_000)?);
+        assert_eq!(view.fling_step(&mut page, 17_000, 300)?, 0);
+        // A fling: each tick adds the engine's motion; the frame sends it and the distance ahead.
+        assert!(view.fling_start(&mut page, -3.0, 1_000)?);
+        let start = log.borrow().iter().rev().find(|(_, r)| r["op"] == "flingStart").unwrap().1.clone();
+        assert_eq!(start["velocity"], -3_000_000);
+        assert_eq!(view.fling_step(&mut page, 17_667, 300)?, FLING_MOVED | FLING_RUNNING);
+        assert_eq!(view.fling_step(&mut page, 34_333, 300)?, FLING_MOVED | FLING_RUNNING);
+        let step = log.borrow().iter().rev().find(|(_, r)| r["op"] == "flingStep").unwrap().1.clone();
+        assert_eq!(step["targetUs"], 34_333);
+        assert_eq!(step["zoomUnit"], 300);
+        assert_eq!(step["fling"]["speed"], -3_000_000);
+        let mut request = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut request, 3.0)?;
+        assert_eq!(request["wheelMotion"], -60);
+        assert_eq!(request["flingRemaining"], 900);
+        assert_eq!(request["overscrollElastic"], true);
+        // The engine ends it: no bits, the gesture ends.
+        assert_eq!(view.fling_step(&mut page, 2_000_000, 300)?, FLING_MOVED);
+        assert!(!view.flinging());
+        // A touch stops a running fling; a finger on the page too.
+        assert!(view.fling_start(&mut page, 3.0, 2_100_000)?);
+        assert!(view.fling_stop());
+        assert!(!view.fling_stop());
+        assert!(view.fling_start(&mut page, 3.0, 2_200_000)?);
+        view.scroll_phase(SCROLL_TOUCHING);
+        assert!(!view.flinging());
         Ok(())
     }
 

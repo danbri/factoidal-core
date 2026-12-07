@@ -408,6 +408,244 @@ theorem rubberReturn_le (shown ms : Nat) : rubberReturn shown ms ≤ shown := by
 #print axioms wheelScroll_le_limit
 #print axioms wheelScroll_short_page
 
+/-! ## The fling after a pan (UIScrollView deceleration, boring mode)
+
+Section 3a of `docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md` (issue
+https://github.com/danbri/factoidal-core/issues/1473). The host gives the speed of the finger at
+the release and, on each display tick, the time at which the frame is shown
+(`CADisplayLink.targetTimestamp`); Lean answers the content movement up to that time and whether
+the fling has ended. Units: speed in millionths of a UIKit point per ms, time in µs.
+
+The speed falls to 0.998 of itself in each ms (`UIScrollView.DecelerationRate.normal`); the
+movement in ms `i` is the speed after `i` ms of decay, the sum of WWDC 2018 session 803
+(`v · d / (1 − d)`). Inside a ms the movement is linear. A gap between two ticks counts at most
+100 ms. A fling ends below 0.02 points per ms (ours; Apple gives no value). When the page is
+pulled past an edge during a fling, the rest of the fling goes on into the rubber band with a
+speed that falls to 0.98 of itself in each ms (ours; Apple gives no value), so the bounce follows
+the speed at the edge. -/
+
+/-- One ms of decay at `UIScrollView.DecelerationRate.normal` (0.998), rounded down. -/
+def flingDecay (s : Nat) : Nat := s * 499 / 500
+
+/-- One ms of decay past an edge (0.98, ours), rounded down. -/
+def flingEdgeDecay (s : Nat) : Nat := s * 49 / 50
+
+/-- A fling ends below this speed (0.02 points per ms; ours). -/
+def flingStopSpeed : Nat := 20000
+
+/-- The largest speed at a release (50 points per ms): a faster value is taken as this one. -/
+def flingMaxSpeed : Nat := 50000000
+
+/-- The longest gap between two steps that counts (100 ms). -/
+def flingGapUs : Nat := 100000
+
+/-- `n` ms of decay from speed `v` with `d` travelled: the speed after them and the travel. -/
+def flingWalk (decay : Nat → Nat) : Nat → Nat → Nat → Nat × Nat
+  | v, d, 0 => (v, d)
+  | v, d, n+1 => flingWalk decay (decay v) (d + decay v) n
+
+/-- The travel `e` µs after the start of a fling of speed `s`: whole ms by `flingWalk`, then the
+part of the next ms at the speed of that ms. -/
+def flingOffset (decay : Nat → Nat) (s e : Nat) : Nat :=
+  let p := flingWalk decay s 0 (e / 1000)
+  p.2 + decay p.1 * (e % 1000) / 1000
+
+/-- The speed `e` µs after the start of a fling of speed `s` (after the whole ms). -/
+def flingSpeedAt (decay : Nat → Nat) (s e : Nat) : Nat := (flingWalk decay s 0 (e / 1000)).1
+
+/-- The state of a fling between ticks. `speed`: at the start of the segment; `down`: the content
+moves down (the scroll goes up); `elapsedUs`: the time counted in the segment; `lastUs`: the time
+of the last step; `edge`: the segment past an edge; `base`: travel before the segment. -/
+structure Fling where
+  speed : Nat
+  down : Bool
+  elapsedUs : Nat
+  lastUs : Nat
+  edge : Bool := false
+  base : Nat := 0
+  deriving BEq, Repr
+
+def Fling.decay (f : Fling) : Nat → Nat := if f.edge then flingEdgeDecay else flingDecay
+
+/-- The travel of the fling up to its counted time. -/
+def Fling.travel (f : Fling) : Nat := f.base + flingOffset f.decay f.speed f.elapsedUs
+
+/-- The speed of the fling now. -/
+def Fling.speedNow (f : Fling) : Nat := flingSpeedAt f.decay f.speed f.elapsedUs
+
+/-- The travel still to come at the speed of now (the sum of WWDC 2018 session 803:
+`v · d / (1 − d)`, 499 v at 0.998, 49 v at 0.98). -/
+def Fling.remaining (f : Fling) : Nat := f.speedNow * (if f.edge then 49 else 499)
+
+/-- A fling from the release: `velocity` the finger's speed (signed, positive when the content
+moves down), `nowUs` the time of the last tick. None when the speed is below the stop speed or
+the page is pulled past an edge (UIScrollView: a release while pulled returns the page). -/
+def flingStart (velocity : Int) (nowUs : Nat) (pulled : Bool) : Option Fling :=
+  if pulled || velocity.natAbs < flingStopSpeed then none
+  else some { speed := min velocity.natAbs flingMaxSpeed, down := velocity > 0,
+              elapsedUs := 0, lastUs := nowUs }
+
+/-- The time that a step counts: the gap from the last step, at most `flingGapUs`. -/
+def flingGap (lastUs targetUs : Nat) : Nat := min (targetUs - lastUs) flingGapUs
+
+/-- The answer of one step: the next state, the movement in this step (signed: positive when the
+content moves down), and whether the fling has ended. -/
+structure FlingStep where
+  fling : Fling
+  motion : Int
+  ended : Bool
+  deriving Repr
+
+/-- At an edge (`pulled`) the rest of a fling becomes a segment past the edge, from the speed of
+now; a segment past the edge stays one. -/
+def Fling.atEdge (f : Fling) (pulled : Bool) : Fling :=
+  if pulled && !f.edge then
+    { f with base := f.travel, speed := f.speedNow, elapsedUs := 0, edge := true }
+  else f
+
+/-- One step of a fling up to `targetUs`, the time at which the frame is shown. -/
+def flingStep (f0 : Fling) (targetUs : Nat) (pulled : Bool) : FlingStep :=
+  let f := f0.atEdge pulled
+  let g := { f with elapsedUs := f.elapsedUs + flingGap f.lastUs targetUs,
+                    lastUs := max targetUs f.lastUs }
+  let moved := g.travel - f.travel
+  { fling := g, motion := if g.down then (moved : Int) else -(moved : Int),
+    ended := g.speedNow < flingStopSpeed }
+
+theorem flingWalk_succ (decay : Nat → Nat) (n : Nat) : ∀ v d,
+    flingWalk decay v d (n+1) =
+      ((decay (flingWalk decay v d n).1), (flingWalk decay v d n).2 + decay (flingWalk decay v d n).1) := by
+  induction n with
+  | zero => intro v d; rfl
+  | succ n ih => intro v d; simp only [flingWalk] at *; exact ih _ _
+
+theorem flingWalk_travel_mono (decay : Nat → Nat) (v d : Nat) :
+    ∀ k n, (flingWalk decay v d n).2 ≤ (flingWalk decay v d (n+k)).2 := by
+  intro k
+  induction k with
+  | zero => intro n; exact Nat.le_refl _
+  | succ k ih =>
+    intro n
+    rw [← Nat.add_assoc, flingWalk_succ]
+    exact Nat.le_trans (ih n) (Nat.le_add_right _ _)
+
+/-- Kind: order. Says: the travel of a fling does not go down as time goes on, for any decay
+(so the scroll moves in one direction during a fling). -/
+theorem flingOffset_mono (decay : Nat → Nat) (s e e' : Nat) (h : e ≤ e') :
+    flingOffset decay s e ≤ flingOffset decay s e' := by
+  unfold flingOffset
+  simp only
+  have hn : e / 1000 ≤ e' / 1000 := Nat.div_le_div_right h
+  rcases Nat.lt_or_eq_of_le hn with hlt | heq
+  · -- the next whole ms is reached: the part of a ms is at most the travel of that ms
+    have part : ∀ x r, r < 1000 → x * r / 1000 ≤ x := by
+      intro x r hr
+      apply Nat.div_le_of_le_mul
+      have := Nat.mul_le_mul_left x (Nat.le_of_lt hr)
+      rw [Nat.mul_comm 1000 x]; exact this
+    have h1 := part (decay (flingWalk decay s 0 (e / 1000)).1) (e % 1000) (Nat.mod_lt _ (by decide))
+    have h2 := flingWalk_travel_mono decay s 0 (e' / 1000 - (e / 1000 + 1)) (e / 1000 + 1)
+    rw [flingWalk_succ] at h2
+    have h3 : e / 1000 + 1 + (e' / 1000 - (e / 1000 + 1)) = e' / 1000 := by omega
+    rw [h3] at h2
+    simp only at h2
+    omega
+  · rw [← heq]
+    have hr : e % 1000 ≤ e' % 1000 := by
+      have := Nat.div_add_mod e 1000
+      have := Nat.div_add_mod e' 1000
+      omega
+    have := Nat.div_le_div_right (c := 1000)
+      (Nat.mul_le_mul_left (decay (flingWalk decay s 0 (e / 1000)).1) hr)
+    omega
+
+theorem flingDecay_le (x : Nat) : flingDecay x ≤ x - 1 := by unfold flingDecay; omega
+theorem flingEdgeDecay_le (x : Nat) : flingEdgeDecay x ≤ x - 1 := by unfold flingEdgeDecay; omega
+
+theorem flingWalk_speed_le (decay : Nat → Nat) (hd : ∀ x, decay x ≤ x - 1) (s : Nat) :
+    ∀ n, (flingWalk decay s 0 n).1 ≤ s - n := by
+  intro n
+  induction n with
+  | zero => simp [flingWalk]
+  | succ n ih =>
+    rw [flingWalk_succ]
+    have := hd (flingWalk decay s 0 n).1
+    simp only
+    omega
+
+/-- Kind: progress. Says: a fling ends: `1000 · s` µs after its start the speed is below the
+stop speed (0 in fact), at either rate. Does not say how soon; the measured end of a fling at 3
+points per ms is in the checks below. -/
+theorem fling_ends (f : Fling) (h : 1000 * f.speed ≤ f.elapsedUs) : f.speedNow < flingStopSpeed := by
+  unfold Fling.speedNow flingSpeedAt
+  have hd : ∀ x, f.decay x ≤ x - 1 := by
+    intro x; unfold Fling.decay; split
+    · exact flingEdgeDecay_le x
+    · exact flingDecay_le x
+  have := flingWalk_speed_le f.decay hd f.speed (f.elapsedUs / 1000)
+  have : f.speed ≤ f.elapsedUs / 1000 := (Nat.le_div_iff_mul_le (by decide)).mpr (by omega)
+  unfold flingStopSpeed
+  omega
+
+/-- Kind: bound. Says: a step counts at most 100 ms, and a tick later than 100 ms after the last
+step counts exactly 100 ms. -/
+theorem flingGap_le (l t : Nat) : flingGap l t ≤ flingGapUs := Nat.min_le_right _ _
+
+theorem flingGap_late (l t : Nat) (h : l + flingGapUs ≤ t) : flingGap l t = flingGapUs := by
+  unfold flingGap; omega
+
+/-- Kind: equality. Says: a step to a tick more than 100 ms after the last step moves the page as
+far as a step to exactly 100 ms after it, and ends the fling the same way. -/
+theorem flingStep_late (f : Fling) (t : Nat) (p : Bool) (h : f.lastUs + flingGapUs ≤ t) :
+    (flingStep f t p).motion = (flingStep f (f.lastUs + flingGapUs) p).motion ∧
+    (flingStep f t p).ended = (flingStep f (f.lastUs + flingGapUs) p).ended := by
+  have hl : (f.atEdge p).lastUs = f.lastUs := by unfold Fling.atEdge; split <;> rfl
+  have g1 : flingGap (f.atEdge p).lastUs t = flingGapUs := by rw [hl]; exact flingGap_late _ _ h
+  have g2 : flingGap (f.atEdge p).lastUs (f.lastUs + flingGapUs) = flingGapUs := by
+    rw [hl]; exact flingGap_late _ _ (Nat.le_refl _)
+  simp [flingStep, g1, g2, Fling.travel, Fling.speedNow, Fling.decay]
+
+/-- Kind: order. Says: the movement of a step is in the direction of the fling. -/
+theorem flingStep_direction (f : Fling) (t : Nat) (p : Bool) :
+    ((flingStep f t p).fling.down → 0 ≤ (flingStep f t p).motion) ∧
+    (!(flingStep f t p).fling.down → (flingStep f t p).motion ≤ 0) := by
+  simp only [flingStep]
+  constructor
+  · intro hd; simp only [hd, ite_true]; exact Int.natCast_nonneg _
+  · intro hd
+    have : (f.atEdge p).down = false := by simpa using hd
+    simp only [this, Bool.false_eq_true, ite_false]
+    exact Int.neg_nonpos_of_nonneg (Int.natCast_nonneg _)
+
+#print axioms flingOffset_mono
+#print axioms fling_ends
+#print axioms flingStep_late
+#print axioms flingStep_direction
+
+-- 3 points per ms: the projection of WWDC 2018 (0.998 / 0.002 · 3 = 1,497 points), here 1,495.
+#guard flingOffset flingDecay 3000000 100000000 / 1000000 == 1495
+-- it ends after about 2.5 s (3 / 0.02 = 150; ln 150 / 0.002 = 2,505 ms)
+#guard flingSpeedAt flingDecay 3000000 2490000 ≥ flingStopSpeed &&
+  flingSpeedAt flingDecay 3000000 2500000 < flingStopSpeed
+-- 16 ms at 3 points per ms: 47.2 points
+#guard flingOffset flingDecay 3000000 16000 == 47192031
+-- half a ms moves half the speed of that ms
+#guard flingOffset flingDecay 3000000 500 == 1497000
+-- no fling below the stop speed or while pulled
+#guard (flingStart 19999 0 false).isNone && (flingStart 3000000 0 true).isNone
+#guard (flingStart (-3000000) 7 false) == some { speed := 3000000, down := false, elapsedUs := 0, lastUs := 7 }
+-- a step: 16,667 µs, content moves up (scroll down)
+#guard (flingStep { speed := 3000000, down := false, elapsedUs := 0, lastUs := 0 } 16667 false).motion == -49126068
+-- a late tick counts 100 ms
+#guard (flingStep { speed := 3000000, down := true, elapsedUs := 0, lastUs := 0 } 500000 false).fling.elapsedUs == 100000
+-- an edge: the rest goes on at 0.98 a ms from the speed of now
+#guard (flingStep { speed := 3000000, down := true, elapsedUs := 16000, lastUs := 16000 } 16000 true).fling.edge
+#guard (flingStep { speed := 3000000, down := true, elapsedUs := 16000, lastUs := 16000 } 16000 true).motion == 0
+-- past an edge the fling ends after about 250 ms (ln 150 / 0.0202 = 248 ms)
+#guard flingSpeedAt flingEdgeDecay 3000000 240000 ≥ flingStopSpeed &&
+  flingSpeedAt flingEdgeDecay 3000000 250000 < flingStopSpeed
+
+
 #guard wheelScroll 64 400 (-16) == 80
 #guard wheelScroll 80 400 16 == 64
 #guard wheelScroll 4 400 16 == 0

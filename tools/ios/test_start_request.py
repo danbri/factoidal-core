@@ -44,26 +44,26 @@ check("browser mode installs a one-finger pan and a pinch recognizer",
 check("a pan sends its movement to the engine (bpk_view_scroll_by)",
       "bpk_view_scroll_by(_host, dy, [self gestureZoomUnit])" in view
       and "[pan setTranslation:CGPointZero inView:self];" in view)
-check("a fling decelerates at 0.998 per ms and keeps the display link running",
-      "kFlingRatePerMs = 0.998" in view and "[self stepFlingTo:link.targetTimestamp];" in view
-      and "_navigationLoading || _flingVelocity != 0 ||" in view)
-# UIScrollView conventions (boring mode; foundation record section 3a).
-check("each fling step is timed to the tick's targetTimestamp, not to the callback time",
-      "- (void)stepFlingTo:(CFTimeInterval)target {" in view
-      and "double ms = MIN(MAX((target - _flingLast) * 1000.0, 0.0), 100.0);" in view
-      and "_flingLast = _tickTarget > 0 ? _tickTarget : CACurrentMediaTime();" in view
-      and "CFTimeInterval now = CACurrentMediaTime();\n    double ms = MIN((now - _flingLast)" not in view)
+check("the fling is the engine's: the view gives the release speed and each tick's targetTimestamp",
+      "_flinging = _host && bpk_view_fling_start(_host, velocity, now) != 0;" in view
+      and "double velocity = [pan velocityInView:self].y / 1000.0;" in view
+      and "[self stepFlingTo:link.targetTimestamp];" in view
+      and "bpk_view_fling_step(_host, target, [self gestureZoomUnit])" in view
+      and "_navigationLoading || _flinging ||" in view)
+# Browser decisions are in Lean (WebHistory.flingStep): no deceleration arithmetic in the view.
+check("the view has no fling arithmetic (no decay rate, no pow or log of a rate, no stop speed)",
+      "kFlingRatePerMs" not in view and "kFlingStopPointsPerMs" not in view
+      and "pow(kFling" not in view and "_flingVelocity" not in view and "endFlingAtEdge" not in view)
 check("a touch during a fling stops it and is not sent to the page",
-      "if (_flingVelocity != 0) {\n        _flingVelocity = 0;\n        if (_host) bpk_view_scroll_phase(_host, 3);\n        _flingStopTouch = touch;" in view
+      "if (_flinging) {\n        _flinging = NO;\n        if (_host) bpk_view_fling_stop(_host);" in view
       and view.count("if (_flingStopTouch && [touches containsObject:_flingStopTouch])") == 3)
 check("a pan or fling asks for 120 Hz and the animation rate comes back after it",
       "kScrollPreferredHz = 120;" in view
       and "CAFrameRateRangeMake(kScrollMinimumHz, kScrollPreferredHz, kScrollPreferredHz)" in view
       and "[self setScrollRate:YES];" in view and view.count("[self setScrollRate:NO];") >= 3)
 check("the rubber band: the view sends the gesture phase and keeps frames while the page is pulled",
-      "bpk_view_scroll_phase(_host, 1);" in view and "bpk_view_scroll_phase(_host, 2);" in view
-      and view.count("bpk_view_scroll_phase(_host, 3);") >= 4 and "[self endFlingAtEdge];" in view
-      and "if (_host && bpk_view_pulled(_host) && _flingVelocity == 0 &&" in view)
+      "bpk_view_scroll_phase(_host, 1);" in view and "bpk_view_scroll_phase(_host, 3);" in view
+      and "if (_host && bpk_view_pulled(_host) && !_flinging &&" in view)
 check("the end of a pinch asks the engine for the text zoom (bpk_view_pinch)",
       "bpk_view_pinch(_host, pinch.scale, focusY, width, height, [self gestureZoomUnit])" in view
       and "UIGestureRecognizerStateEnded || !_host" in view)
@@ -74,7 +74,7 @@ check("each frame asks bpk_view_script_network after the presentation turn",
       "[self updateScriptNetworkAt:turnTime width:width height:height zoomUnit:zoomUnit];" in view
       and "bpk_view_script_network(_host, advance, width, height, zoomUnit, &pending)" in view)
 check("a pending script request keeps the display link running",
-      "_flingVelocity != 0 || _scriptNetworkPending ||" in view
+      "_flinging || _scriptNetworkPending ||" in view
       and "_scriptNetworkPending = pending != 0;" in view)
 check("a committed document forgets the pending bit",
       "_scriptSession = nil;\n    _scriptNetworkPending = NO;" in view)

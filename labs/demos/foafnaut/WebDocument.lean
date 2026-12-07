@@ -1465,8 +1465,63 @@ private def windowImageFixture : JSON.Json :=
 #guard (startupImages (.object [("run", .bool false)]) 1 windowImageFixture).isEmpty
 #guard (startupImages (.object [("run", .bool false)]) 0 (.object [])).isEmpty
 
+/-- The fling state of `WebHistory.flingStep` as the host keeps it between ticks. -/
+private def flingJson (f : WebHistory.Fling) : JSON.Json :=
+  let n := fun (k : Nat) => JSON.Json.number (toString k)
+  .object [("speed", n f.speed), ("down", .bool f.down), ("elapsedUs", n f.elapsedUs),
+    ("lastUs", n f.lastUs), ("edge", .bool f.edge), ("base", n f.base)]
+
+private def flingOfJson (j : JSON.Json) : Except String WebHistory.Fling := do
+  let nat := fun (key : String) => match j.field? key with
+    | some (.number n) => match n.toNat? with
+      | some v => pure v
+      | none => throw s!"fling {key} must be natural"
+    | _ => throw s!"fling {key} required"
+  let flag := fun (key : String) => j.field? key == some (.bool true)
+  return { speed := ← nat "speed", down := flag "down", elapsedUs := ← nat "elapsedUs",
+           lastUs := ← nat "lastUs", edge := flag "edge", base := ← nat "base" }
+
+/-- Device pixels of `micro` millionths of a point at zoom unit `zoom` (100 per device pixel per
+point), rounded down. -/
+private def flingRows (micro zoom : Nat) : Nat := micro * zoom / 100000000
+
+/-- The fling ops (record section 3a of the iOS foundation record): `flingStart` with
+`velocity` (millionths of a point per ms, signed), `timeUs` and `pulled`; `flingStep` with
+`fling`, `targetUs`, `pulled` and `zoomUnit`, which answers the movement in device pixels
+(`motion`, positive when the content moves down), the next state, `ended`, and the travel still
+to come in device pixels (`remaining`, for the scroll tiles held ahead). The motion is the
+difference of the device rows of the travel before and after, so the rounding does not add up. -/
+private def flingAnswer (op : String) (request : JSON.Json) : Except String (Option String) := do
+  let pulled := request.field? "pulled" == some (.bool true)
+  if op == "flingStart" then
+    let velocity := match request.field? "velocity" with
+      | some (.number n) => n.toInt?.getD 0 | _ => 0
+    let fling := match WebHistory.flingStart velocity (natField request "timeUs") pulled with
+      | some f => flingJson f | none => .null
+    return some (JSON.Json.object [("fling", fling)]).toString
+  if op == "flingStep" then
+    let some raw := request.field? "fling" | throw "fling required"
+    let f ← flingOfJson raw
+    let zoom := max 1 (natField request "zoomUnit")
+    let step := WebHistory.flingStep f (natField request "targetUs") pulled
+    let before := flingRows (f.atEdge pulled).travel zoom
+    let after := flingRows step.fling.travel zoom
+    let moved : Int := (after : Int) - (before : Int)
+    let motion := if step.fling.down then moved else -moved
+    return some (JSON.Json.object [("fling", flingJson step.fling),
+      ("motion", .number (toString motion)), ("ended", .bool step.ended),
+      ("remaining", .number (toString (if step.ended then 0 else flingRows step.fling.remaining zoom)))]).toString
+  return none
+
+#guard (flingAnswer "flingStart" (.object [("velocity", .number "-3000000"), ("timeUs", .number "5"),
+  ("pulled", .bool false)])).toOption == some (some
+  "{\"fling\":{\"speed\":3000000,\"down\":false,\"elapsedUs\":0,\"lastUs\":5,\"edge\":false,\"base\":0}}")
+#guard (flingAnswer "flingStart" (.object [("velocity", .number "3000000"), ("pulled", .bool true)])).toOption ==
+  some (some "{\"fling\":null}")
+
 /-- Input decisions need no document, so they do not parse one. -/
 private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : String) (request : JSON.Json) : ExceptT String M (Option String) := do
+  if op == "flingStart" || op == "flingStep" then return (← flingAnswer op request)
   if op == "textZoom" then return some (← textZoomAnswer request)
   if op == "restoreTextZoom" then
     let percent ← scalePercent request
@@ -5850,18 +5905,20 @@ the thumb of the scroll indicator (`WebShell.scrollThumb`) at its row; and the c
 (`chromeLayer`). Each key names what its scene reads: a tile the layout number, the width and the
 tile; the chrome the shell without its scroll, the width, the mapping and the fonts. So a frame
 whose only change is the scroll names the same rasters, and only the op rows change. `pullShown`
-moves the tiles by the rubber band at an edge (`WebHistory.rubberBand`).
+moves the tiles by the rubber band at an edge (`WebHistory.rubberBand`). `ahead` is the travel
+of a fling still to come in rows (`flingRemaining`, from `WebHistory.Fling.remaining`): the tiles
+that hold it are held ahead, at most `WebLayers.maxAheadTiles`.
 `content` is the page height in rows (`scrollRows`; 0 before the first motion, as for the
 indicator of the plain frame). -/
 def scrollFixedItems (page : Rendering.Scene) (shell : WebShell.Shell) (width height : Nat)
     (addressFont : WebShell.AddressFont) (fonts : List (String × String)) (serial content : Nat)
-    (motion : Int) (tileRows : Nat) (pullShown : Int := 0) : List WebLayers.Fixed :=
+    (motion : Int) (tileRows : Nat) (pullShown : Int := 0) (ahead : Nat := 0) : List WebLayers.Fixed :=
   let top := min height (WebShell.height shell width)
   let view := height - top
   let scroll := shell.scroll
   let rows := max 1 tileRows
   let lastTile := (max content (scroll + view)) / rows
-  let (drawn,ahead) := WebLayers.scrollTiles scroll view rows lastTile motion
+  let (drawn,ahead) := WebLayers.scrollTiles scroll view rows lastTile motion ahead
   let fontKey := toString fonts
   let pageClip : Option (Nat × Nat × Nat × Nat × UInt32) := some (0,top,width,height,0)
   let tile := fun (k : Nat) (draw : Bool) => ({
@@ -6529,6 +6586,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
         | _ => 0
       let items := scrollFixedItems scene value width height addressFont holds.fontNames laid.serial
         scrollContent motion (WebLayers.tileRowsFor scene.width capLayer) pullShown
+        (natField request "flingRemaining")
       let (outcome,st) := WebLayers.fixedFrameOf (← get).layers input items
       modify fun e => {e with layers := st}
       pure (some outcome)

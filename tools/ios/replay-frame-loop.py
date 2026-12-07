@@ -200,6 +200,18 @@ def main():
     ap.add_argument("--scroll-deltas", metavar="PX,PX,...",
                     help="instead of --scroll-step: the scroll motion of each frame in CSS px (frame k scrolls "
                          "by the k-th value; the last value repeats), for a fling profile")
+    ap.add_argument("--fling", type=float, default=None, metavar="PT_PER_MS",
+                    help="with --wheel: a fling from frame 0 at this release speed in points per ms (negative: "
+                         "the content moves up, the scroll goes down the page), as the iOS host does: the engine "
+                         "op flingStart, then flingStep at each frame's time (--step ms apart); each frame sends "
+                         "the step's motion as wheelMotion and its remaining travel as flingRemaining")
+    ap.add_argument("--fling-record", metavar="FILE",
+                    help="with --fling: write the motion and remaining rows of each frame to FILE (JSON)")
+    ap.add_argument("--fling-replay", metavar="FILE",
+                    help="with --wheel: the motions of a --fling-record file, for a library that has no fling "
+                         "ops (a library before them); the remaining rows are sent only with --fling-ahead")
+    ap.add_argument("--no-fling-ahead", action="store_true",
+                    help="with --fling or --fling-replay: do not send flingRemaining")
     ap.add_argument("--keep-bands", action="store_true",
                     help="with --layers-band and a scroll: the host holds page bands between frames and does what "
                          "FrameCost.ScrollPlan.plan says (show a held band with no engine call, wait at its edge, "
@@ -302,6 +314,14 @@ def main():
         px = sum(deltas[min(k, len(deltas) - 1)] for k in range(index))
         return max(0, px) * zoom // 100
     wheel_position = 0
+    fling_state, fling_frames = None, []
+    if args.fling_replay:
+        with open(args.fling_replay) as f:
+            fling_frames = json.load(f)
+    if args.fling is not None or args.fling_replay:
+        if not args.wheel:
+            ap.error("--fling and --fling-replay need --wheel")
+        scrolling = True
     for index in range(args.frames):
         frame_start = time.perf_counter()
         if args.step is not None:
@@ -413,7 +433,31 @@ def main():
             cpu_start = time.process_time()
         if args.stats:
             request = dict(request, stats=True)
-        if scrolling and args.wheel:
+        if scrolling and args.wheel and (args.fling is not None or args.fling_replay):
+            # the iOS host's fling (bpk_view_fling_start, bpk_view_fling_step): the engine's motion
+            # for the frame's time; the frames are --step ms apart (default 16)
+            period_us = (args.step if args.step is not None else 16) * 1000
+            if args.fling_replay:
+                entry = fling_frames[index] if index < len(fling_frames) else {"motion": 0, "remaining": 0}
+                motion_rows, remaining = entry["motion"], entry["remaining"]
+            else:
+                if index == 0:
+                    started, _ = query(lib, session, b"", {"op": "flingStart",
+                        "velocity": round(args.fling * 1e6), "timeUs": period_us, "pulled": False}, width, height)
+                    fling_state = (started or {}).get("fling")
+                motion_rows, remaining = 0, 0
+                if fling_state:
+                    stepped, _ = query(lib, session, b"", {"op": "flingStep", "fling": fling_state,
+                        "targetUs": (index + 2) * period_us, "pulled": False, "zoomUnit": zoom}, width, height)
+                    motion_rows, remaining = stepped["motion"], stepped["remaining"]
+                    fling_state = None if stepped["ended"] else stepped["fling"]
+                fling_frames.append({"motion": motion_rows, "remaining": remaining})
+            request = dict(request, shell={"scroll": wheel_position}, nativeScroll=True)
+            if motion_rows:
+                request["wheelMotion"] = motion_rows
+            if remaining and not args.no_fling_ahead:
+                request["flingRemaining"] = remaining
+        elif scrolling and args.wheel:
             # the iOS host: the last scrollPosition and the finger motion since it (content moves up)
             motion = scroll_at(index, zoom) - (scroll_at(index - 1, zoom) if index > 0 else 0)
             request = dict(request, shell={"scroll": wheel_position}, nativeScroll=True)
@@ -525,6 +569,9 @@ def main():
     if args.frame_work:
         work = {k: sum((f.get("work") or {}).get(k, 0) for f in frames) for k in ("layouts", "kept")}
     lib.web_session_free(session)
+    if args.fling_record:
+        with open(args.fling_record, "w") as f:
+            json.dump(fling_frames, f)
     if args.record:
         with open(args.record, "w") as f:
             json.dump({"html": args.html, "width": width, "height": height, "start": start_request,

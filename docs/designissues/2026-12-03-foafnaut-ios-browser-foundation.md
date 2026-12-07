@@ -289,10 +289,11 @@ https://github.com/danbri/factoidal-core/issues/1473 (iOS browser, stage 4 and s
 
 | Convention | Value | Source | Where |
 |---|---|---|---|
-| Deceleration after release | speed × 0.998 each ms (`.normal`); `.fast` is 0.99 | Apple, `UIScrollView.DecelerationRate` (https://developer.apple.com/documentation/uikit/uiscrollview/decelerationrate); the rate is per ms: WWDC 2018 session 803 "Designing Fluid Interfaces", projection `v/1000 · d/(1 − d)` | `kFlingRatePerMs`, BubblePopView.m |
-| Speed at release | the pan recognizer's velocity | Apple, `UIPanGestureRecognizer.velocity(in:)` | `pagePan:` |
-| Time base of a step | the display link's `targetTimestamp` (the time the frame is shown), not the callback time | Apple, `CADisplayLink.targetTimestamp` | `stepFlingTo:` |
-| End of a fling | below 20 points per second | Apple gives no value; ours | `kFlingStopPointsPerMs` |
+| Deceleration after release | speed × 0.998 each ms (`.normal`); `.fast` is 0.99 | Apple, `UIScrollView.DecelerationRate` (https://developer.apple.com/documentation/uikit/uiscrollview/decelerationrate); the rate is per ms: WWDC 2018 session 803 "Designing Fluid Interfaces", projection `v/1000 · d/(1 − d)` | `WebHistory.flingDecay` (Lean) |
+| Speed at release | the pan recognizer's velocity | Apple, `UIPanGestureRecognizer.velocity(in:)` | `pagePan:` (measured), `WebHistory.flingStart` (decides) |
+| Time base of a step | the display link's `targetTimestamp` (the time the frame is shown), not the callback time | Apple, `CADisplayLink.targetTimestamp` | `stepFlingTo:` (gives it), `WebHistory.flingStep` (uses it; a gap above 100 ms counts 100 ms) |
+| End of a fling | below 20 points per second | Apple gives no value; ours | `WebHistory.flingStopSpeed` |
+| Bounce at an edge | the rest of the fling goes into the rubber band, its speed falling to 0.98 of itself each ms | Apple gives no constant; ours | `WebHistory.flingEdgeDecay` |
 | A touch during a fling | stops it; the touch is not a tap | UIScrollView behaviour (a tap on decelerating content stops the scroll) | `touchesBegan:` |
 | Frame rate while scrolling | preferred 120 Hz, minimum 80 | Apple, "Optimizing ProMotion refresh rates for iPhone 13 Pro and iPad Pro" (`CAFrameRateRange`, `CADisableMinimumFrameDurationOnPhone`) | `setScrollRate:` |
 | Rubber band at an edge | shown = c·x·d/(c·x + d), c = 0.55, x the pull, d the view | Apple documents the behaviour (`UIScrollView.bounces`), not the formula; this is the reconstruction used by most clones | `WebHistory.rubberBand` (Lean) |
@@ -303,8 +304,23 @@ decisions (`WebHistory.wheelScroll`, `wheelScrollElastic`, `rubberBand`, `rubber
 host sends the finger motion (`wheelMotion`), the gesture phase (`overscrollElastic`) and the time
 since the lift (`overscrollMs`).
 
-Differences from UIScrollView, open: a fling that reaches an edge bounces by the pull of one step,
-not by a height that follows its speed; the plain frame path (a page with a paint target) does not
+The fling is a Lean decision too (2026-12-07, commit of this change; until then it was
+Objective-C arithmetic in `stepFlingTo:`). The view gives the recognizer's speed at the release
+(`bpk_view_fling_start`) and each tick's `targetTimestamp` (`bpk_view_fling_step`); the view host
+asks the engine ops `flingStart` and `flingStep` (`WebHistory.flingStart`, `flingStep`), keeps
+the state that they answer, and adds the motion to the next frame's `wheelMotion`. The arithmetic
+is in whole numbers (millionths of a point per ms, µs): the movement in ms `i` is the speed after
+`i` ms of decay, linear inside a ms, and the motion of a step is the difference of the device rows
+of the travel before and after it, so rounding does not add up. Theorems: `flingOffset_mono`
+(the travel does not go down with time), `fling_ends` (the speed is below the stop speed after
+`1000 · speed` µs), `flingStep_late` (a tick later than 100 ms moves as far as one at 100 ms),
+`flingStep_direction`. Checks: 3 points per ms travels 1,495 points (the projection of WWDC 2018
+gives 1,497) and ends after 2.49 to 2.50 s. Each step answers the travel still to come
+(`remaining`, device rows), which the next frame sends as `flingRemaining`: the scroll tiles that
+hold it are held ahead (record section 14 of `2026-12-03-gpu-compositor-layers.md`).
+
+Differences from UIScrollView, open: the bounce at an edge is a decay of our own (0.98 a ms), not
+Apple's spring; the plain frame path (a page with a paint target) does not
 show the band, only the fixed scroll composite does (record section 14 of
 `2026-12-03-gpu-compositor-layers.md`). When the `boringMode` setting lands, a choice of ours that
 is not the convention goes behind boring mode off; today every value above is the only behaviour.
