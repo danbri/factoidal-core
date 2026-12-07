@@ -25,23 +25,29 @@ abbrev Field := ByteArray × ByteArray
 no length, index or table size in this client needs more. -/
 def maxInteger : Nat := 2 ^ 32 - 1
 
-private def encodeTail : Nat → Nat → ByteArray → ByteArray
-  | 0, _, out => out
-  | fuel + 1, rest, out =>
-    if rest < 128 then out.push rest.toUInt8
-    else encodeTail fuel (rest / 128) (out.push (rest % 128 + 128).toUInt8)
+/-- Continuation octets of §5.1: 7 bits each, least significant group first,
+the top bit set on every octet but the last. -/
+def tailOctets : Nat → Nat → List UInt8
+  | 0, _ => []
+  | fuel + 1, rest =>
+    if rest < 128 then [rest.toUInt8]
+    else (rest % 128 + 128).toUInt8 :: tailOctets fuel (rest / 128)
 
-/-- Append `value` with an `n`-bit prefix (1 ≤ n ≤ 8); `high` holds the bits of
-the first octet above the prefix. -/
-def appendInt (out : ByteArray) (n : Nat) (high : UInt8) (value : Nat) : ByteArray :=
+/-- The octets of `value` with an `n`-bit prefix (1 ≤ n ≤ 8); `high` holds the
+bits of the first octet above the prefix. Five continuation octets cover every
+value up to `maxInteger`, the largest value the decoder accepts. -/
+def intOctets (n : Nat) (high : UInt8) (value : Nat) : List UInt8 :=
   let limit := 2 ^ n - 1
-  if value < limit then out.push (high ||| value.toUInt8)
-  else encodeTail (value + 1) (value - limit) (out.push (high ||| limit.toUInt8))
+  if value < limit then [high ||| value.toUInt8]
+  else (high ||| limit.toUInt8) :: tailOctets 5 (value - limit)
+
+def appendInt (out : ByteArray) (n : Nat) (high : UInt8) (value : Nat) : ByteArray :=
+  out ++ (intOctets n high value).toByteArray
 
 def encodeInt (n : Nat) (high : UInt8) (value : Nat) : ByteArray :=
   appendInt ByteArray.empty n high value
 
-private def decodeTail (buf : ByteArray) : Nat → Nat → Nat → Nat → Except String (Nat × Nat)
+def decodeTail (buf : ByteArray) : Nat → Nat → Nat → Nat → Except String (Nat × Nat)
   | 0, _, _, _ => .error "HPACK integer is too long"
   | fuel + 1, pos, shift, value =>
     if h : pos < buf.size then
@@ -141,15 +147,19 @@ structure Table where
   /-- The protocol limit: SETTINGS_HEADER_TABLE_SIZE of the decoding side. -/
   limit : Nat := 4096
 
+/-- The eviction loop of §4.4: the number of oldest entries to drop and the
+size that remains. If every entry is dropped the size is 0. -/
+def evictLoop (entries : Array Field) (target : Nat) : Nat → Nat → Nat → Nat × Nat
+  | 0, i, _ => (i, 0)
+  | fuel + 1, i, size =>
+    if size ≤ target then (i, size)
+    else if h : i < entries.size then evictLoop entries target fuel (i + 1) (size - entrySize entries[i])
+    else (i, 0)
+
 /-- Evict the oldest entries until the size is at most `target` (§4.4). -/
-def Table.evictTo (t : Table) (target : Nat) : Table := Id.run do
-  let mut drop := 0
-  let mut size := t.size
-  for entry in t.entries do
-    if size ≤ target then break
-    size := size - entrySize entry
-    drop := drop + 1
-  return { t with entries := t.entries.extract drop t.entries.size, size }
+def Table.evictTo (t : Table) (target : Nat) : Table :=
+  let (drop, size) := evictLoop t.entries target (t.entries.size + 1) 0 t.size
+  { t with entries := t.entries.extract drop t.entries.size, size }
 
 /-- §4.4: an entry larger than the maximum empties the table and is not added. -/
 def Table.add (t : Table) (field : Field) : Table :=
@@ -201,7 +211,7 @@ structure Decoder where
   SETTINGS_MAX_HEADER_LIST_SIZE advertises. -/
   maxListSize : Nat := 256 * 1024
 
-private def literal (table : Table) (block : ByteArray) (pos n : Nat) :
+def literal (table : Table) (block : ByteArray) (pos n : Nat) :
     Except String (Field × Nat) := do
   let (index, pos) ← decodeInt block pos n
   if index == 0 then
@@ -215,7 +225,7 @@ private def literal (table : Table) (block : ByteArray) (pos n : Nat) :
 
 /-- One pass over a header block. Each step consumes at least one octet, so
 `fuel = block.size + 1` is enough; the recursion is a tail call. -/
-private def decodeLoop (block : ByteArray) (maxList : Nat) :
+def decodeLoop (block : ByteArray) (maxList : Nat) :
     Nat → Nat → Table → Array Field → Nat → Bool → Except String (Table × Array Field)
   | 0, _, _, _, _, _ => .error "HPACK decoder step limit"
   | fuel + 1, pos, table, out, listSize, started =>
