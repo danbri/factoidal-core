@@ -1,0 +1,62 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: mathematical consequence. Says: a prime power in N must divide m
+when N = m*c and m does not divide N/q, for prime q.
+Does not say: the multiplicative period divides the divisor minus one. -/
+theorem g1_order_cert_prime_power (N m c q e : Nat)
+    (hN : N = m*c) (hq : 1 < q)
+    (hprime : ∀ t : Nat, t ∣ q → t = 1 ∨ t = q)
+    (hshort : ¬ m ∣ N/q) (hpow : q^e ∣ N) :
+    q^e ∣ m := by
+  have hnc : ¬ q ∣ c := by
+    intro h
+    obtain ⟨j, hj⟩ := h
+    apply hshort
+    refine ⟨j, ?_⟩
+    calc
+      N/q = (q*(m*j))/q := by rw [hN, hj]; ac_rfl
+      _ = m*j := Nat.mul_div_cancel_left _ (by omega)
+  have hg : Nat.gcd q c = 1 := by
+    rcases hprime (Nat.gcd q c) (Nat.gcd_dvd_left q c) with h | h
+    · exact h
+    · have hh := Nat.gcd_dvd_right q c
+      rw [h] at hh
+      exact False.elim (hnc hh)
+  have hgpow : Nat.gcd (q^e) c = 1 := Nat.gcd_pow_left_of_gcd_eq_one hg
+  have hd : q^e ∣ m*c := by simpa only [hN] using hpow
+  have hd' := (Nat.dvd_mul_gcd_iff_dvd_mul (k := q^e) (n := m) (m := c)).mpr hd
+  simpa [hgpow] using hd'
+
+/-- Kind: executable refinement. Says: every accepted witness for prime q
+supplies a least period containing every q-power dividing n-1.
+Does not say: a Fermat residue law holds modulo d. -/
+theorem g1_order_cert_witness_prime_power (n q a d e : Nat)
+    (hn : 1 < n) (hb : n < 2^255) (hd : d ∣ n) (hd2 : 1 < d)
+    (hw : orderCertWitness n q a = true) (hq : 1 < q)
+    (hprime : ∀ t : Nat, t ∣ q → t = 1 ∨ t = q)
+    (hpow : q^e ∣ n-1) :
+    ∃ m : Nat, 0 < m ∧ a^m % d = 1 ∧
+      (∀ j : Nat, 0 < j → j < m → a^j % d ≠ 1) ∧ q^e ∣ m := by
+  obtain ⟨m, hp, _, hr, hmin, hdiv, hshort⟩ :=
+    g1_order_cert_witness_period_exists n q a d hn hb hd hd2 hw
+  obtain ⟨c, hc⟩ := hdiv
+  exact ⟨m, hp, hr, hmin,
+    g1_order_cert_prime_power (n-1) m c q e hc hq hprime hshort hpow⟩
+
+/-- Kind: executable refinement. Says: under an explicit Fermat residue
+hypothesis, an accepted prime-q witness forces q^e to divide d-1.
+Does not say: the Fermat hypothesis, primality of n, or group laws. -/
+theorem g1_order_cert_witness_divisor_prime_power (n q a d e : Nat)
+    (hn : 1 < n) (hb : n < 2^255) (hd : d ∣ n) (hd2 : 1 < d)
+    (hw : orderCertWitness n q a = true) (hq : 1 < q)
+    (hprime : ∀ t : Nat, t ∣ q → t = 1 ∨ t = q)
+    (hpow : q^e ∣ n-1) (hfermat : a^(d-1) % d = 1) :
+    q^e ∣ d-1 := by
+  obtain ⟨m, hp, hr, hmin, hqpow⟩ :=
+    g1_order_cert_witness_prime_power n q a d e hn hb hd hd2 hw hq hprime hpow
+  exact Nat.dvd_trans hqpow (g1_order_cert_period_dvd a d m (d-1) hd2 hp hr hmin hfermat)
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_prime_power
+#print axioms EthereumConsensus.BLS.g1_order_cert_witness_prime_power
+#print axioms EthereumConsensus.BLS.g1_order_cert_witness_divisor_prime_power
+end EthereumConsensus.BLS
