@@ -150,7 +150,8 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
             // The bundled page is ours, so its sound may start with no tap (CLAUDE.md,
             // 2026-12-03). The Android build has no sound output yet (record, stage 2b).
             host = BubblePopNative.create(html, "", "first", fonts.getAbsolutePath(),
-                    new File(getFilesDir(), "Foafnaut").getAbsolutePath(), commit, browser, 1, layers);
+                    new File(getFilesDir(), "Foafnaut").getAbsolutePath(),
+                    new File(getCodeCacheDir(), "gpu-pipelines").getAbsolutePath(), commit, browser, 1, layers);
             if (host == 0) throw new IOException("the engine session did not start");
             started = true;
             schedule();

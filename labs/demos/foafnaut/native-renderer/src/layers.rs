@@ -972,6 +972,8 @@ pub struct Compositor {
     /// `compositeRefused` for the next render request (contract 9.4 as agreed in 8.5 of the
     /// layers record): set by `refuse_frame`, taken once by `take_refused`.
     refused: Option<Vec<u32>>,
+    /// The device's pipeline cache (`Gpu::use_pipeline_cache_dir`), for the layer pipelines.
+    pub pipeline_cache: Option<wgpu::PipelineCache>,
 }
 
 impl Compositor {
@@ -1061,6 +1063,7 @@ impl Compositor {
             frame_made: Vec::new(),
             failed_raster: None,
             refused: None,
+            pipeline_cache: None,
         }
     }
 
@@ -1311,7 +1314,7 @@ impl Compositor {
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache: self.pipeline_cache.as_ref(),
         });
         crate::gpu::pipeline_made(if grouped { "rasterGrouped" } else { "raster" }, wgsl.len(), compile_start);
         self.raster_pipelines
@@ -1373,7 +1376,7 @@ impl Compositor {
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache: self.pipeline_cache.as_ref(),
         });
         crate::gpu::pipeline_made("composite", wgsl.len(), compile_start);
         self.composite_pipelines
