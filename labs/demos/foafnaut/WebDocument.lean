@@ -1646,8 +1646,38 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let destination := match WebShell.desktopControlRoute control (str request "home") with
       | some route => [("destination", WebShell.routeJson route)]
       | none => []
+    -- A row of the touch menu (issue 1473; `WebShell.popupItems`): what it asks for the menu's
+    -- link, with the destination and the tab change that `shellNativeMenu` gives for the same
+    -- actions (`document` and `base`: the committed page).
+    let popup : List (String × JSON.Json) := match control.bind WebShell.popupAction with
+      | some action =>
+        let href := shell.contextLink
+        let route := if action == "open" || action == "openTab" then
+            match WebRoute.nativeContextTab (str request "document") (str request "base") href shell.active shell.tabs.size with
+            | some (route,change) => [("destination", WebShell.routeJson route)] ++
+                (if action == "open" then [] else tabChangeFields (some change))
+            | none => []
+          else []
+        [("popupAction",JSON.Json.object ([("action",.string action),("text",.string href)] ++ route))]
+      | none => []
     return some (JSON.Json.object ([("control",match control with
-      | some name => .string name | none => .null), ("menu",.bool menu)] ++ tab ++ navigation ++ destination)).toString
+      | some name => .string name | none => .null), ("menu",.bool menu)] ++ tab ++ navigation ++ destination ++ popup)).toString
+  -- The touch menu of a long press (issue 1473; `WebShell.openPopup`): `action` "open" with the
+  -- press (`x`, `y`), the window (`width`, `height`), the `link` under the press from the frame
+  -- on screen (null: none) and `boringMode`; "close" closes it. The answer is the edit state and
+  -- `handled`: whether the menu opened.
+  if op == "shellPopup" then
+    let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
+    let (next,handled) := if str request "action" == "close" then (shell.closePopup,true) else
+      let link := match request.field? "link" with
+        | some (.string href) => if href.isEmpty then none else some href
+        | _ => none
+      let (width,height,x,y) := (natField request "width",natField request "height",natField request "x",natField request "y")
+      if WebShell.popupAccepts shell link width height x y then
+        (shell.openPopup (link.getD "") (request.field? "boringMode" != some (.bool false)) width height x y,true)
+      else (shell,false)
+    let .object fields := next.editJson | throw "edit state"
+    return some (JSON.Json.object (fields ++ [("handled",.bool handled)])).toString
   -- The address menu's action table (WebShell.menuActions): the buttons in CSS px and the
   -- text Copy writes. Empty with the menu closed; an engine without the op has no menu.
   if op == "shellActions" then
@@ -6599,7 +6629,9 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let page := {page with tree := page.tree ++ (if rows < height then [WebPrint.cover width rows (height-rows)] else [])}
     return ← WebRender.artifactWith page boxes face live form checks tree
   if let some value := shell then
-    if request.field? "layers" == some (.bool true) then
+    -- The touch menu is drawn over the page (`WebShell.popupShown`): the chrome layer is the
+    -- chrome's rows only, so a frame with the menu is a plain frame.
+    if request.field? "layers" == some (.bool true) && !WebShell.popupShown value then
       -- The chrome layer from `chromeKept` when its inputs are those of the last frame.
       let chromeKey : ChromeKey := ⟨value,width,scene.width,mappingBits scene.mapping,holds.fontNames,faceHeader face,
         live,formCode form.next,checks,tree⟩
@@ -6664,7 +6696,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- A host that draws composite frames (`compositeLayers: 1`, contract section 9 of the layers
   -- record): the composite answer, or today's answer with the fallback reasons.
   let compositeAsked := natField request "compositeLayers" == 1 && op == "render" &&
-    (match form with | .sections _ => true | _ => false)
+    (match form with | .sections _ => true | _ => false) && !shell.any WebShell.popupShown
   -- A browser page with no paint target in a host that composites and scrolls (`nativeScroll`):
   -- the scroll tiles, the indicator and the chrome as fixed rasters (record section 14 of the
   -- layers record, `scrollFixedItems`). A scroll inside the held tiles makes no scene.

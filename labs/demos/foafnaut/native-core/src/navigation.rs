@@ -624,6 +624,32 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
         popup_tab(change, answer, from)
     }
 
+    /// A long press at (`x`, `y`) window pixels on a touch screen: Lean opens its touch menu for
+    /// the link under the press (`shellPopup`, `WebShell.openPopup`), drawn over the page; the
+    /// taps that follow go to it through `address_input`. Answers the link under the press (null:
+    /// none) and whether the menu opened.
+    pub fn open_link_popup(&mut self, page: &mut impl EngineQuery, x: i32, y: i32) -> Result<(Value, bool)> {
+        let Some(shell) = self.shell().filter(|_| self.link_frame != 0 && x >= 0 && y >= 0) else {
+            return Ok((Value::Null, false));
+        };
+        let href = page.native_link_hit(self.link_frame, x, y)?["href"].clone();
+        let mut reply = page.call(
+            "",
+            &json!({"op":"shellPopup","action":"open","shell":shell,"width":self.viewport[0],
+                "height":self.viewport[1],"x":x,"y":y,"link":href,"boringMode":self.boring_mode}),
+            [1, 1],
+        )?;
+        let opened = reply["handled"] == true;
+        if opened && let Some(chrome) = &mut self.chrome {
+            if let Some(fields) = reply.as_object_mut() {
+                fields.remove("handled");
+            }
+            chrome.field = reply;
+            chrome.pressed = None;
+        }
+        Ok((href, opened))
+    }
+
     pub fn selection_input(&mut self, page: &mut impl EngineQuery, event: &Event) -> Result<bool> {
         if self.link_frame == 0 || (event.kind != 2 && !self.selection.dragging()) {
             return Ok(false);
@@ -929,7 +955,7 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             let hit = page.call(
                 "",
                 &json!({"op":"shellHit","tabChanges":true,"shell":shell,"width":self.viewport[0],"home":self.home,
-                    "platform":H::PLATFORM,"x":event.a,"y":event.b}),
+                    "platform":H::PLATFORM,"x":event.a,"y":event.b,"document":url,"base":base}),
                 [1, 1],
             )?;
             let control = hit["control"].as_str();
@@ -955,6 +981,13 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                 let pressed = chrome.pressed.take();
                 if pressed.is_some() && pressed.as_deref() == control {
                     match control {
+                        // The touch menu (issue 1473): a row does its item for the menu's link;
+                        // a tap outside the menu closes it. Lean decides both (`shellHit`).
+                        Some(name) if name == "popupOutside" || hit.get("popupAction").is_some() => {
+                            chrome.field = popup_close(page, &chrome.field)?;
+                            outcome.redraw = true;
+                            popup_item(&hit["popupAction"], url, &mut outcome)?;
+                        }
                         Some("reload") if hit["navigationAction"] == "stop" => {
                             outcome.stop = true;
                         }
@@ -1010,6 +1043,12 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                 return Ok(Some(outcome));
             }
             return Ok(None);
+        }
+        // Escape closes the touch menu (`shellPopup`), as a tap outside it does.
+        if chrome.field["popup"] == true && H::field_key(event).is_some_and(|(key, _)| key == 53) {
+            chrome.field = popup_close(page, &chrome.field)?;
+            outcome.redraw = true;
+            return Ok(Some(outcome));
         }
         if !chrome.focused {
             return Ok(None);
@@ -1084,6 +1123,10 @@ pub struct ChromeOutcome<G> {
     pub bookmark: Option<String>,
     /// A press on the tabs control that opens the list of tabs (`shellHit` `tabList`, iOS).
     pub tab_list: bool,
+    /// Text that a row of the touch menu copies: the host puts it on its pasteboard.
+    pub copy: Option<String>,
+    /// An address that a row of the touch menu shares: the host shows its share sheet.
+    pub share: Option<String>,
 }
 
 impl<G> Default for ChromeOutcome<G> {
@@ -1106,6 +1149,8 @@ impl<G> Default for ChromeOutcome<G> {
             redraw: false,
             bookmark: None,
             tab_list: false,
+            copy: None,
+            share: None,
         }
     }
 }
@@ -1164,6 +1209,34 @@ fn commit_focus(
         [1, 1],
     )?;
     Ok(answer["focus"].take())
+}
+
+/// The edit state with the touch menu closed (`shellPopup` `close`).
+fn popup_close(page: &mut impl EngineQuery, field: &Value) -> Result<Value> {
+    let mut reply = page.call("", &json!({"op":"shellPopup","action":"close","shell":field}), [1, 1])?;
+    if let Some(fields) = reply.as_object_mut() {
+        fields.remove("handled");
+    }
+    Ok(reply)
+}
+
+/// The effect of a row of the touch menu (`shellHit` `popupAction`): open the link here or in a
+/// new tab (the engine's destination and tab change), or give the host text to copy or share.
+fn popup_item<G>(action: &Value, from: &str, outcome: &mut ChromeOutcome<G>) -> Result<()> {
+    let text = action["text"].as_str().map(str::to_owned);
+    match action["action"].as_str() {
+        Some("open") if action.get("destination").is_some() => {
+            outcome.destination = Some(popup_open(&action["destination"], from)?);
+        }
+        Some("openTab") if action.get("tabChange").is_some() => {
+            let change: TabChange = serde_json::from_value(action["tabChange"].clone())?;
+            outcome.tab = Some(popup_tab(change, &action["destination"], from)?);
+        }
+        Some("copy") => outcome.copy = text,
+        Some("share") => outcome.share = text,
+        _ => {}
+    }
+    Ok(())
 }
 
 fn edit(page: &mut impl EngineQuery, shell: &Value, action: &str, text: &str) -> Result<Value> {
