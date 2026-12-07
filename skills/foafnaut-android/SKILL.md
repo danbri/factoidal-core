@@ -128,7 +128,8 @@ Environment: `BUBBLEPOP_ANDROID_API` (default 29), `BUBBLEPOP_OPT`, `BUBBLEPOP_W
 2026-12-07, first pass (Linux container, no device, no `/dev/kvm`): stage 0 compiled; the first
 link had 4 undefined HTTP/2 symbols (trap 5).
 
-2026-12-07, second pass (same container, commit of branch `wip/1495-android-device`):
+2026-12-07, second pass (same container, merge commit `c46bbf716` of `wip/1495-android-device`;
+after that merge of `main` 64 engine files compiled again):
 
 - `build-web-render.sh --source-only` in the same checkout (17 minutes after a first run that the
   30-minute background limit stopped); then `build-device.sh runtime libuv core engine host apk`
@@ -136,8 +137,8 @@ link had 4 undefined HTTP/2 symbols (trap 5).
 - `libfoafnaut.so` linked with `--no-undefined`: 318 undefined dynamic symbols, all in
   `libandroid`, `liblog`, `libdl`, `libm`, `libc` (the `host` step checks this with `llvm-nm`
   against the NDK sysroot of API 29). 12 JNI exports. LOAD segments aligned to 16 KB.
-- Sizes: library 75,217,288 bytes stripped (text 73.9 MB, data 1.3 MB), 104,420,912 bytes
-  unstripped (kept in `$BUBBLEPOP_WORK/symbols/arm64-v8a/`). APK 88,066,342 bytes: the library
+- Sizes: library 75,266,952 bytes stripped (text 73.9 MB, data 1.3 MB), 104,498,112 bytes
+  unstripped (kept in `$BUBBLEPOP_WORK/symbols/arm64-v8a/`). APK 88,115,494 bytes: the library
   stored (Android maps it from the APK) and 18 MB of fonts compressed to about 12.8 MB.
   `--icf=all --gc-sections` at the link saved 1.6 MB (2%); not adopted.
 - `zipalign -c -P 16` and `apksigner verify`: pass.

@@ -233,15 +233,16 @@ with no Gradle does not carry yet. The Mozilla roots stay selectable (`--es tlsR
 
 ## 12. What ran on 2026-12-07, second pass; what the first phone run reports
 
-Container as in section 6. Branch `wip/1495-android-device`.
+Container as in section 6. Branch `wip/1495-android-device`; the APK of merge commit
+`c46bbf716f7d4904f53266cb1a06cb0e699b3ef0` (written into the APK as `assets/build-commit.txt`).
 
 - Engine C lists made in the same checkout (`build-web-render.sh --source-only`); engine 720 of
   720 compiled at `-O3` (5.6 minutes on 4 CPUs; runtime, Lean core and Std.Time objects reused).
 - `libfoafnaut.so` linked with `--no-undefined`; the `host` step also checks the 318 undefined
   dynamic symbols against the NDK's `libandroid`, `liblog`, `libdl`, `libm` and `libc` of API 29:
   all found. 12 JNI exports. 16 KB LOAD alignment.
-- Sizes (the low-end rule asks for them): library 75,217,288 bytes stripped (text 73.9 MB),
-  104,420,912 bytes unstripped (kept off the APK for symbols); APK 88,066,342 bytes (library
+- Sizes (the low-end rule asks for them): library 75,266,952 bytes stripped (text 73.9 MB),
+  104,498,112 bytes unstripped (kept off the APK for symbols); APK 88,115,494 bytes (library
   stored, fonts 18 MB compressed to about 12.8 MB). Identical code folding and section garbage
   collection at the link saved 1.6 MB (2%) and are not used. The text of the engine at `-O3` is
   the size to reduce; options for the owner, not decided: a smaller font set on Android (the CJK
@@ -250,7 +251,7 @@ Container as in section 6. Branch `wip/1495-android-device`.
 - Tests after the last edit: `tools/android/test_build_android.py` 46 pass, 0 fail (out of 46;
   one of them an expected failure); `tools/ios/test_start_request.py --runtime` 50 pass, 0 fail
   (out of 50); `tools/ios/test_build_device.py` 62 pass, 0 fail (out of 62); `cargo test` of
-  `native-core` 77 passed, 0 failed; `cargo check` of the view host for `aarch64-apple-ios`
+  `native-core` 79 passed, 0 failed (after the merge of `main`); `cargo check` of the view host for `aarch64-apple-ios`
   (stub SDK) and for `aarch64-linux-android` (the `check` step): exit 0.
 - Not measured: memory, frame times, CPU time, start time. There is no device and no emulator in
   the container.
