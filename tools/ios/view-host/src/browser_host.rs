@@ -12,7 +12,7 @@ use std::cell::RefCell;
 
 use bubblepop_native_core::input::Event;
 use bubblepop_native_core::navigation::{
-    self as shared, Clipboard, CommandKey, FileGrant, Host, LinkAction, NavigationEnd,
+    self as shared, Clipboard, CommandKey, FileGrant, Host, LinkAction, NavigationEnd, PageViewport,
 };
 use bubblepop_native_core::query::EngineQuery;
 use serde_json::{Value, json};
@@ -171,7 +171,7 @@ pub(super) struct BrowserView {
     bundled_url: String,
     bundled_source: String,
     clipboard: MemoryClipboard,
-    page_size: Option<([u32; 2], Value, [u32; 2])>,
+    page_size: Option<([u32; 2], Value, PageViewport)>,
     /// Content movement of one-finger pans and flings not yet sent (`wheelMotion`: device
     /// pixels, positive when the content moves down, as the desktop trackpad sends it).
     wheel: i64,
@@ -207,8 +207,9 @@ impl BrowserView {
         self.browser.address_focused()
     }
 
-    /// The page viewport below the chrome (`shellInfo`), for the window size `size`.
-    pub fn page_size(&mut self, page: &mut impl EngineQuery, size: [u32; 2]) -> Result<[u32; 2]> {
+    /// The page viewport in the window of `size`: origin and size, as the engine gives them
+    /// (`shellInfo` `pageViewport`; issue 1473).
+    pub fn page_viewport(&mut self, page: &mut impl EngineQuery, size: [u32; 2]) -> Result<PageViewport> {
         let shell = self.browser.shell().unwrap_or(Value::Null);
         if let Some((known, known_shell, answer)) = &self.page_size
             && *known == size
@@ -216,7 +217,7 @@ impl BrowserView {
         {
             return Ok(*answer);
         }
-        let answer = self.browser.page_size(page, size)?;
+        let answer = self.browser.page_viewport(page, size)?;
         self.page_size = Some((size, shell, answer));
         Ok(answer)
     }
@@ -473,6 +474,8 @@ impl BrowserView {
                 let reply = session.call("", &request, [1, 1])?;
                 Ok((url, source(reply)?))
             }
+            // A page that the app bundles (`appPageURL`): only the one that the app declared.
+            Some("app") if url == self.bundled_url => Ok((url, self.bundled_source.clone())),
             Some(page) => Err(format!(
                 "the iOS host does not load the built-in page {page} yet \
                  (https://github.com/danbri/factoidal-core/issues/1473)"
@@ -544,7 +547,11 @@ mod tests {
                         "canBack":false,"canForward":false})
                 }
                 "shellCommitFocus" => json!({"focus":"page"}),
-                "shellInfo" => json!({"full":CHROME}),
+                "shellInfo" => {
+                    let (width, height) = (request["width"].as_u64().unwrap_or(0), request["height"].as_u64().unwrap_or(0));
+                    json!({"full":CHROME,"pageViewport":{"x":0,"y":CHROME,"width":width,
+                        "height":height.saturating_sub(CHROME).max(1)}})
+                }
                 "shellEdit" => {
                     self.field = request["text"].as_str().unwrap_or("").to_owned();
                     json!({"address":self.field})
@@ -700,10 +707,11 @@ mod tests {
         view.frame_fields(&mut page, &mut request, 2.0)?;
         assert_eq!(request["shell"]["scale"], 2);
         assert_eq!(request["textScalePercent"], 200);
-        assert_eq!(view.page_size(&mut page, [1206, 2334])?, [1206, 2334 - 120]);
+        assert_eq!(view.page_viewport(&mut page, [1206, 2334])?.size, [1206, 2334 - 120]);
         // The second call at the same size and shell uses the known answer.
         let before = log.borrow().len();
-        assert_eq!(view.page_size(&mut page, [1206, 2334])?, [1206, 2214]);
+        assert_eq!(view.page_viewport(&mut page, [1206, 2334])?.size, [1206, 2214]);
+        assert_eq!(view.page_viewport(&mut page, [1206, 2334])?.origin, [0, 120]);
         assert_eq!(log.borrow().len(), before);
         view.frame_done(5, Some(40), [1206, 2334], true);
         assert_eq!(view.browser.link_frame(), 5);
@@ -907,6 +915,22 @@ mod tests {
         };
         let done = view.navigate(&mut page, || Ok(Fake::new(2, &log)), bundled, no_web)?;
         assert!(matches!(done, Navigated::Loaded { ref source, .. } if source == "<p>Bundled</p>"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_bundled_app_page_loads_only_under_its_declared_address() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut page = Fake::new(0, &log);
+        let mut view = BrowserView::open(&mut page, "foafnaut://app/first", "<p>Bundled</p>", 3)?;
+        let app = |url: &str| Destination { page: Some("app".to_owned()), ..web_destination(url) };
+        let never = |_: &mut Fake, _: &Destination| -> Result<(String, String)> { Err("no network".into()) };
+        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), app("foafnaut://app/first"), never)?;
+        assert!(matches!(done, Navigated::Loaded { ref url, ref source, .. }
+            if url == "foafnaut://app/first" && source == "<p>Bundled</p>"));
+        let other = view.navigate(&mut page, || Ok(Fake::new(2, &log)), app("foafnaut://app/other"), never)?;
+        assert!(matches!(other, Navigated::Failed(_)));
+        assert_eq!(view.committed(), "foafnaut://app/first");
         Ok(())
     }
 

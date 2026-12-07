@@ -12,6 +12,10 @@
 /// about:blank. Set it before the view enters a window. The first frame captures the URL for
 /// this document and any session that starts later.
 @property(nonatomic, copy) NSString *documentURL;
+/// The name of the page that the app bundles (1 to 64 characters a-z, 0-9 or -). With no
+/// documentURL, the engine gives the page its address foafnaut://app/NAME (issue 1473). Set it
+/// before the view enters a window.
+@property(nonatomic, copy) NSString *bundledPageName;
 /// The engine draws the browser chrome above the page, as on the desktop host: address bar,
 /// back, forward and reload (issue 1473). The address field takes text from the software
 /// keyboard. The engine decides every action; a navigation loads a built-in page or the bundled

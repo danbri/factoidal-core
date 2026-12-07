@@ -1708,6 +1708,12 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let flag (k : String) : Bool := match request.field? k with | some (.bool b) => b | _ => false
     return some (JSON.Json.object [("focus",.string (WebShell.desktopCommitFocus (str request "url") (flag "newTab")
       (flag "focused") (flag "typed")))]).toString
+  -- The canonical address of a page that the app bundles (`WebRoute.appPageURL`): the host
+  -- declares the name; an error when the name is not allowed (issue 1473).
+  if op == "appPageURL" then
+    return some (match WebRoute.appPageURL (str request "name") with
+      | some url => JSON.Json.object [("url", .string url)]
+      | none => JSON.Json.object [("error", .string "appPageURL: a bundled page name is 1 to 64 characters a-z, 0-9 or -")]).toString
   if let some answer ← WebGraph.op op request then return some answer
   if let some answer ← WebEventLoop.op op request then return some answer
   -- Boundary traces of host shells checked against the host contract (WebHostContract).
@@ -5814,6 +5820,24 @@ def chromeAddressFont {M : Type → Type} [Monad M] (shell : Option WebShell.She
     return {h.addressFont with shaped := some (text,w)}
   | none => return h.addressFont
 
+/-- The page's viewport in a window `width` by `height` (backing pixels) whose chrome is `top`
+high, as (x, y, width, height): below the chrome, the whole width, at least one row high. -/
+def pageViewportIn (top width height : Nat) : Nat × Nat × Nat × Nat :=
+  (0, top, width, max 1 (height - top))
+
+/-- Says: when the chrome is lower than the window, the page's viewport starts where the chrome
+ends and reaches the bottom of the window. Does not say: where the chrome is drawn (that is
+`chromeScene`), or how a folded chrome moves. -/
+theorem pageViewportIn_below (top width height : Nat) (h : top < height) :
+    (pageViewportIn top width height).2.1 = top ∧
+      (pageViewportIn top width height).2.1 + (pageViewportIn top width height).2.2.2 = height := by
+  refine ⟨rfl, ?_⟩
+  show top + max 1 (height - top) = height
+  omega
+
+#guard pageViewportIn 120 1170 2400 == (0, 120, 1170, 2280)
+#guard pageViewportIn 300 800 200 == (0, 300, 800, 1)
+
 /-- A document request, with `laidOut` as the layout of a render. `run` passes the
 kept layout (`Engine.frame`); `runUncached` passes `layOut`, so that tests compare the two. With
 `bytes`, a render answer names its storage floats and tile words as sections
@@ -5901,12 +5925,21 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if str request "op" == "cpuInfo" then
     return ((JSON.Json.object [("engine",.string "cpu"),("pixels",.string "rgba8"),
       ("ops",.array ([.string "render",.string "chromeLayer"]))]).toString,#[])
+  -- With the window `height`, also `pageViewport`: where the page's viewport is in the window
+  -- (`pageViewportIn`). A host places the page and maps a touch with it, not with its own
+  -- arithmetic on `full` (issue 1473).
   if str request "op" == "shellInfo" then
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
     let w := natField request "width"
     let number := fun (n : Nat) => JSON.Json.number (toString n)
-    return ((JSON.Json.object [("collapse",.bool true),("ops",.array [.string "chromeLayer"]),
-      ("full",number (WebShell.fullHeight shell w)),("strip",number (bandTop shell w))]).toString,#[])
+    let full := WebShell.fullHeight shell w
+    let viewport := match request.field? "height" with
+      | some (.number h) =>
+        let (x, y, vw, vh) := pageViewportIn full w (h.toNat?.getD 0)
+        [("pageViewport", JSON.Json.object [("x", number x), ("y", number y), ("width", number vw), ("height", number vh)])]
+      | _ => []
+    return ((JSON.Json.object ([("collapse",.bool true),("ops",.array [.string "chromeLayer"]),
+      ("full",number full),("strip",number (bandTop shell w))] ++ viewport)).toString,#[])
   -- A press in the address field at `x` (backing pixels, the window `width` wide; issue 1473):
   -- the caret goes to the character nearest to it, by the shaped advances when the address
   -- needs them (`WebShell.addressIndexAt`). `extend` (Shift) keeps the anchor.
@@ -6710,4 +6743,9 @@ def imageLoadBin (e : Engine) (bytes : ByteArray) (key sha256 : String) : Engine
 def pickKept (e : Engine) (regions : String) (width height : UInt32) (x y : Float) : Engine × String :=
   let (links,answer) := pickIn e.links regions width height x y
   ({e with links},answer)
+
+-- A bundled app page has its own address, so the page gets the focus when it commits (the
+-- address field took it while the page was `about:blank`; issue 1473).
+#guard (WebRoute.appPageURL "first").map (WebShell.desktopCommitFocus · false false false) == some "page"
+#guard WebShell.desktopCommitFocus "about:blank" false false false == "address"
 end WebDocument
