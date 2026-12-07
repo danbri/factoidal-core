@@ -46,6 +46,7 @@ import L4Factoidal.Rendering.FontFaceRule
 import L4Factoidal.Rendering.ImportTree
 import L4Factoidal.Rendering.InitialImagePhase
 import L4Factoidal.HTML.AccessibleTree
+import L4Factoidal.Prim.FloatOfNat
 
 /-! Browser document transaction. Lean discovers resources, applies DOM commands,
 orders supplied CSS, collects font requests and renders the resulting arena.
@@ -2202,6 +2203,58 @@ def canvasBoxes (dom : DOM.Dom) (boxes : Array Rendering.Layout.Box) : List Rend
       | some a => if a.width * a.height ≥ b.width * b.height then acc else b :: acc.filter (·.source != b.source)
       | none => b :: acc
     else acc
+
+/-- The Canvas 2D store of the page's script session: BubblePopJS, else the interpreter. -/
+def heldCanvases (held : WebScripts.Held) : Option L4Factoidal.PageCanvas.Store :=
+  match held.leanSession with
+  | some (_, s, _) => some s.host.dom.canvas
+  | none => held.session.map fun (_, s, _) => s.host.dom.canvas
+
+/-- The paint id of the pixels of the `canvas` element `node`, apart from the ids of page images
+and of tab icons (`WebShell.iconPaintId`, 1048576 and up). -/
+def canvasPaintId (node : Nat) : Nat := 2097152 + node
+
+/-- The pixels of each `canvas` element of the page that its script drew, as one rectangle filled
+with the canvas bitmap (straight RGBA, `Canvas.straight`) over the element's layout box, for a frame
+whose host does not blit page canvases itself. The Deno host and the Hub ask with `layers:true` and
+blit the textures of the turn's `gpu` commands at `canvasRects`; the Rust desktop host and the iOS
+view host do not, and before 2026-12-07 a canvas page was white in them (issue
+https://github.com/danbri/factoidal-core/issues/1473: Particle Rex as `foafnaut://offline`). The
+rectangle is the box that `canvasBoxes` gives (the border box). -/
+def canvasImageNodes (store : L4Factoidal.PageCanvas.Store) (cs : List Rendering.Layout.Box) :
+    List (Nat × Rendering.Node) :=
+  cs.reverse.filterMap fun b =>
+    match store.canvases.get? b.source with
+    | none => none
+    | some c =>
+      if c.width == 0 || c.height == 0 then none else
+      if !(b.width > (0 : Float)) || !(b.height > (0 : Float)) then none else
+      let sx := Float.ofNat c.width / b.width
+      let sy := Float.ofNat c.height / b.height
+      let map : Rendering.Transform := ⟨sx, 0, 0, sy, -b.x * sx, -b.y * sy⟩
+      let bitmap : Rendering.Bitmap := ⟨c.width, c.height, c.straight 0 0 c.width c.height⟩
+      let item : Rendering.PaintItem := ⟨some b.source,{geometry := .rect b.x b.y b.width b.height,style := {fill := .image {map, id := canvasPaintId b.source, bitmap}}}⟩
+      some (b.source, .paint item)
+
+/-- The smallest DOM source of the paint items of a top-level scene node (none: no source). -/
+def nodeMinSource (n : Rendering.Node) : Option Nat :=
+  (Rendering.Node.lowerTR Rendering.identity [] n).foldl (fun m item =>
+    match item.source, m with
+    | some s, some k => some (min s k)
+    | some s, none => some s
+    | none, _ => m) none
+
+/-- The scene with each canvas rectangle in paint order: before the first top-level node whose
+paint items all come from nodes after the canvas in the arena (a later element in document order),
+else at the end. A top-level group that holds content from before and after the canvas keeps the
+canvas over it. -/
+def withCanvasNodes (tree : List Rendering.Node) (canvases : List (Nat × Rendering.Node)) :
+    List Rendering.Node :=
+  canvases.foldl (fun acc (source, node) =>
+    let (before, after) := acc.span fun n => match nodeMinSource n with
+      | some k => k ≤ source
+      | none => true
+    before ++ node :: after) tree
 
 /-- Each canvas box in the page layer of band `b`: its rectangle (layer pixels) and the
 part of it inside the layer (`clip`), for the host's blit. Boxes outside are left out. -/
@@ -6497,6 +6550,17 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let compositorNext := composited.bind (·.nextMs)
   let boxes := laid.boxes
   let face := laid.face
+  -- Page canvases drawn by scripts, as images in the scene, for a host that does not blit them
+  -- (no `layers:true`; `canvasImageNodes`). Such a frame is drawn each time (no kept answer and no
+  -- composite): the bitmap can change in each turn.
+  let canvasNodes : List (Nat × Rendering.Node) :=
+    if request.field? "layers" == some (.bool true) then [] else
+    let cs := canvasBoxes laid.dom boxes
+    if cs.isEmpty then [] else
+    match heldCanvases scriptsNow with
+    | some store => canvasImageNodes store cs
+    | none => []
+  let scene := if canvasNodes.isEmpty then scene else {scene with tree := withCanvasNodes scene.tree canvasNodes}
   -- The rubber band at an edge (boring mode, UIScrollView; record section 3a of the iOS
   -- foundation record): `overscroll` is the pull of the last frame (rows past the top when
   -- positive, past the bottom when negative), `overscrollElastic` true while a finger or a fling
@@ -6713,7 +6777,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     | _ => none
   -- A host that draws composite frames (`compositeLayers: 1`, contract section 9 of the layers
   -- record): the composite answer, or today's answer with the fallback reasons.
-  let compositeAsked := natField request "compositeLayers" == 1 && op == "render" &&
+  let compositeAsked := natField request "compositeLayers" == 1 && op == "render" && canvasNodes.isEmpty &&
     (match form with | .sections _ => true | _ => false) && !shell.any WebShell.popupShown
   -- A browser page with no paint target in a host that composites and scrolls (`nativeScroll`):
   -- the scroll tiles, the indicator and the chrome as fixed rasters (record section 14 of the
@@ -6795,7 +6859,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let plainSections := request.field? "layoutSections" == some (.bool true) &&
         (match form with | .sections _ | .sectionsCpu _ => true | _ => false)
       let plainKey : Option PlainKey :=
-        if laid.paint.empty && laid.serial != 0 && marks.isEmpty then
+        if laid.paint.empty && laid.serial != 0 && marks.isEmpty && canvasNodes.isEmpty then
           some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome,
             fallbackReasons,plainSections⟩
         else none

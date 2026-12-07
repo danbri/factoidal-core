@@ -582,7 +582,11 @@ def turnAnswerOf (id : Nat) (before : Before) (s : View) (marks : Marks) (full :
   let gpu := dom.gpuOut
   -- Canvas 2D (PageCanvas): the pixels of each canvas drawn in the turn, as host commands
   -- of the same list (a texture, then its pixels), blitted like a WebGPU canvas.
-  let canvas := dom.canvas.hostCmds
+  -- Only for a host that replays the page's GPU commands (`gpuReplay`, `PageGpu.State.replay`):
+  -- another host gets the canvas pixels in its frames (`WebDocument.canvasImageNodes`), and the
+  -- pixels of each drawn canvas in each turn (RLE, base64) would be work that it throws away
+  -- (issue 1473: Particle Rex on the iPhone).
+  let canvas := if dom.gpu.replay then dom.canvas.hostCmds else []
   let text := if gpu.isEmpty && canvas.isEmpty then text else
     (text.dropEnd 1).toString ++ ",\"gpuPage\":" ++ toString dom.gpu.page ++ ",\"gpu\":[" ++
       ",".intercalate (gpu.toList.map PageGpu.Wire.HostCmd.json ++ canvas.map (PageCanvas.HostCmd.json dom.gpu.page)) ++ "]}"
