@@ -1829,6 +1829,22 @@ in lws pods which could be remote."
   against WebKit and Chrome on a page set; a difference that we choose is recorded as a choice,
   not counted as a defect. Work: https://github.com/danbri/factoidal-core/issues/1473.
 
+### Settings: "Boring mode: on" first (owner, 2026-12-07)
+
+Owner, 2026-12-07, verbatim: "First option in Settings should be: Boring mode: on. This will try to
+replicate common/default browser experience especially webkit on ios, Tor/Firefox in deaktop."
+
+- The first item of Settings is `Boring mode: on` (a state label with a colon, as the 2026-12-03
+  rule says). It is on by default.
+- With boring mode on, each behaviour that has a common convention follows it: on iOS the WebKit and
+  Safari conventions (for example scroll physics, text size steps, the 980 CSS px layout width of a
+  page with no viewport `meta` element, the long-press link menu); on the desktop the Firefox
+  conventions, and Tor Browser's where they differ for privacy.
+- Coordinator's reading, not the owner's words: boring mode is one Lean setting value that the
+  decisions read; a behaviour of our own is used only when boring mode is off, or where no
+  convention exists. Each convention that we copy names its source (Apple documentation, WebKit or
+  Firefox source, Tor Browser design document).
+
 ### Remote debugging applies to the webview case too (owner, 2026-12-03)
 
 Owner, 2026-12-03, verbatim: "Also consider looking at our implementation of remote debugging
