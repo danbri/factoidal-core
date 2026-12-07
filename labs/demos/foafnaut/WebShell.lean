@@ -3048,7 +3048,6 @@ private def starred : Shell := {scale := 3, bookmarks := true}
 #guard ((boxes {starred with menu := true, focused := true} 1170).filter (·.name == "bookmark")).isEmpty
 #guard tabsControlOpensList "ios" && !tabsControlOpensList "mac"
 
-end WebShell
 
 /-! Touch menu checks (issue 1473): an iPhone window of 1170 × 2532 pixels at scale 3. -/
 private def touchPress : Shell := ({scale := 3} : Shell).openPopup "https://example.test/a" true 1170 2532 600 1200
@@ -3075,3 +3074,5 @@ private def touchPress : Shell := ({scale := 3} : Shell).openPopup "https://exam
 #guard !popupShown (Shell.ofJson touchPress.closePopup.editJson)
 -- The menu is drawn over the chrome's nodes.
 #guard (nodes touchPress 1170).length > (nodes touchPress.closePopup 1170).length
+
+end WebShell
