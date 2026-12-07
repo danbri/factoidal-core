@@ -107,6 +107,23 @@ history and Settings: the engine's profile in `<Application Support>/Foafnaut/pr
 `docs/designissues/2026-11-08-browser-state-lws.md`). Tests: `tools/ios/test_start_request.py
 --runtime`. The Objective-C is not compiled by any Linux gate: run the Mac syntax check (trap 16).
 
+Offline page (owner, 2026-12-07: "We will use it, as Chrome use theirs, for when the browser is
+offline."): Particle Rex, the owner's game, in `tools/ios/pages/particle-rex` (index, Silkscreen
+fonts, `PROVENANCE.md` with the hashes and the edits: one `particleRex fps=...` console line each
+5 s). The app bundles the folder as `particle-rex` (Xcode phase "Bundle offline page", copied by
+`build_device_lib.py`) and gives it with `bpk_view_set_offline_page`. Lean decides: a failed network
+load with no HTTP response and a transport fact `dns`, `refused`, `reset`, `timeout`, `unreachable`
+or `offline` (`network.rs` `wire_fact`) shows `foafnaut://offline` (`WebShell.navigationOffline`,
+op `navigationFailure`); a 4xx or 5xx, a TLS refusal or a policy refusal does not. The document URL
+is `foafnaut://offline` (its stylesheet and fonts load from the folder, `offline_page.rs`); the
+address field, the history entry and reload keep the failed address, and `loadFailed` stays true.
+Typing `foafnaut://offline` shows it with no network. Tests: `tools/ios/test_start_request.py
+--runtime` (`a_server_that_cannot_be_reached_shows_the_offline_page_under_the_failed_address`).
+The desktop host does not show it yet. Linux `cargo check --target aarch64-apple-ios` of the view
+host needs no Mac: `SDKROOT=<an empty folder with usr/include> IPHONEOS_DEPLOYMENT_TARGET=17.0
+CC_aarch64_apple_ios=clang AR_aarch64_apple_ios=llvm-ar` (ring's build script asks `xcrun` for
+the SDK otherwise).
+
 Scroll and fling: the view measures the finger only. A pan sends its movement
 (`bpk_view_scroll_by`); the release sends the recognizer's speed (`bpk_view_fling_start`) and each
 display tick sends its `targetTimestamp` (`bpk_view_fling_step`); the engine ops `flingStart` and

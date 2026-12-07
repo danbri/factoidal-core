@@ -325,6 +325,48 @@ show the band, only the fixed scroll composite does (record section 14 of
 `2026-12-03-gpu-compositor-layers.md`). When the `boringMode` setting lands, a choice of ours that
 is not the convention goes behind boring mode off; today every value above is the only behaviour.
 
+## 3b. The offline page: Particle Rex (2026-12-07)
+
+Owner, 2026-12-07, verbatim: "Save this rex game alongside our svg animation. We will use it, as
+Chrome use theirs, for when the browser is offline. So it will need a tiny bit of plumbing too. For
+now output fps and debug perf info into console- not so much as to drown the console or slow the
+code down." Work: https://github.com/danbri/factoidal-core/issues/1473.
+
+- Files: `tools/ios/pages/particle-rex` (the game, its Silkscreen fonts under SIL OFL 1.1, and
+  `PROVENANCE.md` with the hash of each file as received and the edits). The edits add one console
+  line each 5 s while the game runs (`particleRex fps=... frame p50= p95= max= ms script p50= max=
+  ms particles= frames=`) from fixed `Float32Array` rings, and one `particleRex start` line.
+- Decision, in Lean (`WebShell.navigationOffline`, op `navigationFailure`): the offline page is
+  shown when the navigation got no HTTP response (`status` 0) and the host's fact about the failed
+  wire is `dns`, `refused`, `reset`, `timeout`, `unreachable` or `offline`. A response with any
+  status (404, 500), a TLS refusal (`tls`), a malformed exchange (`protocol`) and a refusal by
+  policy (no wire failed) keep the earlier failed-load state: the old page stays and the address
+  field shows the failed address in the failure colour. This follows Chrome, which shows its game
+  for a network error and an HTTP error page for a status.
+- Host facts: `network.rs` `wire_fact` names the operating system's error kind of the last wire
+  that failed (a resolve wire is `dns`; a `rustls::Error` is `tls`), and a transfer past its
+  deadline is `timeout`. The host does not decide.
+- What the person sees: the document is the game at its own address `foafnaut://offline` (its
+  relative `fonts/silkscreen.css` resolves there and `offline_page.rs` gives the folder's files to
+  `subresources::load`). The address field, the history entry and reload keep the failed address
+  (Chrome keeps the failed URL in the omnibox and in history); `loadFailed` stays true. The failed
+  address is not added to the profile's history of visits. Typing `foafnaut://offline` shows the
+  game with no network (`WebRoute.builtinPages`).
+- Checks on Linux, 2026-12-07 (library of this change, `build-web-render.sh --native`, exit 0):
+  the game in a BubblePopJS session at `foafnaut://offline` (402 x 778, 130 turns of 50 ms) has
+  no script error and writes `particleRex start canvas=402x778 dpr=1` and one
+  `particleRex fps=20.0 frame p50=48.0 p95=64.0 max=64.0 ms script p50=0.0 max=0.0 ms particles=0
+  frames=101` (the engine's clock moves only between turns, so `script` is 0 there; the fps is
+  that of the 50 ms turns). `navigationFailure` on the library: 12 pass, 0 fail (out of 12)
+  classes. `inspect` at `foafnaut://offline` names `foafnaut://offline/fonts/silkscreen.css`;
+  `fontFaces` names `foafnaut://offline/fonts/silkscreen-latin-400-normal.woff2`; both woff2
+  files load in the engine (218 glyphs each). The whole path on the phone (fetch, install, text
+  drawn in Silkscreen) is not measured.
+- Not done: the desktop host (`native-core` `navigation.rs` has the shared `Browser`, but the
+  failed-load path and the page source are in each host; the desktop needs its own copy of the
+  bytes and the same `navigationFailure` call); the Objective-C change (`bpk_view_set_offline_page`
+  at view start) is not compiled by a Linux gate.
+
 ## 4. Request contract: desktop host against iOS host
 
 Result: the two Rust hosts share only `gpu.rs` (and `layers.rs` on the branch). Each builds its
