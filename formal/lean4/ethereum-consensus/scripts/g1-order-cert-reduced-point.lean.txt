@@ -1,0 +1,48 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: executable refinement. Says: the actual trace point guard preserves
+the infinity test on reduction modulo every divisor greater than one.
+Does not say: the reduced projective operations satisfy the group law. -/
+theorem g1_order_cert_reduce_z (a : Projective) (d : Nat)
+    (hd : d ∣ modulus) (hd1 : 1 < d) (h : tracePointOK a = true) :
+    a.z = 0 ↔ a.z%d = 0 := by
+  by_cases hz : a.z = 0
+  · simp [hz]
+  · simp only [tracePointOK, if_neg hz, Bool.and_eq_true, beq_iff_eq] at h
+    have hzd := g1_order_cert_reduce_unit a.z d hd hd1 h.2.1
+    simp [hz, hzd]
+
+/-- Kind: executable refinement. Says: every guarded finite trace point
+reduces to the modular homogeneous equation Y² = X³ + 4Z⁶.
+Does not say: the projective formulas implement addition in the curve group. -/
+theorem g1_order_cert_reduce_curve (a : Projective) (d : Nat)
+    (hd : d ∣ modulus) (hz : a.z ≠ 0) (h : tracePointOK a = true) :
+    let x := a.x%d
+    let y := a.y%d
+    let z := a.z%d
+    let zz := (z*z)%d
+    (y*y)%d = (((x*x)%d*x)%d + (4%d * ((zz*((zz*zz)%d))%d))%d)%d := by
+  simp only [tracePointOK, if_neg hz, Bool.and_eq_true, beq_iff_eq] at h
+  have he := congrArg (fun v : Nat => v%d) h.2.2
+  simp only [sq, g1_order_cert_reduce_add _ _ d hd,
+    g1_order_cert_reduce_mul _ _ d hd] at he
+  exact he
+
+/-- Kind: executable refinement. Says: the actual doubling guard preserves
+the zero-Y exceptional branch for finite points modulo each divisor > 1.
+Does not say: the nonexceptional tangent formula refines the group law. -/
+theorem g1_order_cert_reduce_y (a : Projective) (d : Nat)
+    (hd : d ∣ modulus) (hd1 : 1 < d) (hz : a.z ≠ 0)
+    (h : traceDoubleGuard a = true) :
+    a.y = 0 ↔ a.y%d = 0 := by
+  by_cases hy : a.y = 0
+  · simp [hy]
+  · have hn : ¬ (a.z = 0 ∨ a.y = 0) := fun h' => h'.elim hz hy
+    simp only [traceDoubleGuard, if_neg hn, beq_iff_eq] at h
+    have hyd := g1_order_cert_reduce_unit a.y d hd hd1 h
+    simp [hy, hyd]
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_z
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_curve
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_y
+end EthereumConsensus.BLS
