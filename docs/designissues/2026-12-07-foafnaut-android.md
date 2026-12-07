@@ -92,6 +92,7 @@ Host code that is not Lean, and its Lean contract:
 | wgpu Vulkan backend, the device's Vulkan driver | GPU work | the same contract as Metal on iOS |
 | `jni` 0.21.1 crate (and its dependencies) | JNI string and object calls | external code: no decision; listed for the "external code" record of https://github.com/danbri/factoidal-core/issues/1176 |
 | rustls 0.23.46 with ring | TLS | as on iOS and desktop (ring pin of the AES policy) |
+| HACL\* `Lib_Memzero0.c` with `-DLINUX_NO_EXPLICIT_BZERO` | zeroes secret buffers | HACL\*'s own fallback loop through a volatile pointer, because bionic has no `explicit_bzero`; whether the compiled loop stays (no dead-store removal) is to check on the Android object, as `skills/crypto-policy` asks for compiled code |
 
 ## 6. What ran on 2026-12-07
 
@@ -99,13 +100,34 @@ Container: Linux x86-64, 4 CPUs, no `/dev/kvm`, no device. Installed in `/home/u
 (outside the repository): NDK r27c, command-line tools 11076708, platform `android-35`,
 build-tools 35.0.0, platform-tools. `dl.google.com` was reachable.
 
-- `tools/android/test_build_android.py`: 30 pass, 0 fail (out of 30).
+- `tools/android/test_build_android.py`: 31 pass, 0 fail (out of 31).
 - `tools/ios/test_build_device.py` after the shared hooks: 62 pass, 0 fail (out of 62).
 - `cargo check --release --target aarch64-linux-android` of `tools/ios/view-host` and of
   `tools/android/jni-host`: exit 0 (step `check`).
 - `javac --release 11` of the app sources against `android-35/android.jar`: exit 0.
-- Stage 0 compile: STAGE0_RESULT
-- Not run: stage 1 (no KVM, so no emulator; no device), the APK, any frame.
+- Stage 0 compile at `-O3` with NDK r27c (clang 18.0.3), API 29, 4 jobs, 24 minutes from fetch to the engine archive (16:09 to 16:33 UTC):
+  runtime 36 of 36 C++ units; libuv (CMake) built; Lean core 862 of 862 C files; Std.Time and the
+  HTTP/1 codec 124 of 124; engine 713 of 713 (628 Lean C of the library, 64 Lean C of the lab, 21
+  hand-written C). One file failed at first: HACL\* `Lib_Memzero0.c` calls `explicit_bzero`, which
+  bionic does not have (it has `memset_explicit` from API 34). The Android build now gives that
+  file HACL\*'s own switch `-DLINUX_NO_EXPLICIT_BZERO`, which selects HACL\*'s volatile-pointer
+  loop; the file then compiled. The engine C lists came from the native build of
+  `labs/demos/foafnaut/.build/web-render` in another checkout (commit `5a7fc4faa`), not from this
+  commit: see the next item.
+- Link (`host` step): `libfoafnaut.so` linked, 103,599,448 bytes, 10 JNI exports, needs only
+  `libandroid`, `libdl`, `libm`, `libc`, LOAD segments aligned to 16 KB. It had 4 undefined
+  symbols (`initialize_l4factoidal_L4Factoidal_HTTP_ClientH2Wire`, `web_http2_lean_start`,
+  `web_http2_lean_receive`, `web_http_lean_codec`): the hand-written shim `web_http1_shim.c` is
+  newer than the Lean C lists of commit `5a7fc4faa`, which have no `ClientH2Wire`. The Android
+  linker resolves all symbols at load, so this library would not load. The link now has
+  `-Wl,--no-undefined` and stops on such a symbol (checked: the second link stopped with the same
+  4 names). A library for stage 1 needs `build-web-render.sh --native` at the same commit as the
+  host sources.
+- APK (`apk` step, with the first library): `Foafnaut.apk`, 44,533,985 bytes, 70 files; the
+  library stored (not compressed) and aligned to 16 KB (`zipalign -c -P 16` passes); signed with
+  APK Signature Scheme v3 by a debug key outside the repository (`apksigner verify` passes). Not
+  installed: no device and no emulator.
+- Not run: stage 1 (no `/dev/kvm`, so no emulator; no device), any frame.
 
 ## 7. Decisions for the owner
 

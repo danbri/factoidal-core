@@ -149,6 +149,10 @@ class Ctx:
     def mimalloc_defines(self):
         return list(MIMALLOC_DEFINES)
 
+    def hand_c_defines(self, source):
+        """Extra words for one hand-written C file of the engine (none on iOS)."""
+        return []
+
     def cc(self, plus=False):
         if self.override:
             return shlex.split(self.override)
@@ -601,6 +605,7 @@ def engine_units(ctx, groups):
         cmd = ctx.cc() + groups["handWrittenC"]
         if os.path.basename(src) == "audio_sink.c" and ctx.audio == "none":
             cmd += groups["audioNoDevice"]
+        cmd += ctx.hand_c_defines(src)
         cmd += words + extra.get(os.path.basename(src), []) + ["-c", src, "-o", obj]
         units.append(Unit(src, obj, cmd))
     return units

@@ -71,12 +71,15 @@ Environment: `BUBBLEPOP_ANDROID_API` (default 29), `BUBBLEPOP_OPT`, `BUBBLEPOP_W
 
 ## What has run (2026-12-07, Linux container, no device, no `/dev/kvm`)
 
-- `python3 tools/android/test_build_android.py`: 30 pass, 0 fail (out of 30).
+- `python3 tools/android/test_build_android.py`: 31 pass, 0 fail (out of 31).
 - `build-device.sh check`: exit 0 for the view host and the JNI crate.
-- `javac` of the app sources: exit 0.
-- Stage 0 compile: see section 6 of the record (counts of the run).
-- Not run: the `host` link on a device, the `apk` step on a device, any frame, any emulator
-  (stages 1 to 4 of https://github.com/danbri/factoidal-core/issues/1495).
+- Stage 0 at `-O3`: runtime 36 of 36, libuv, Lean core 862 of 862, Std.Time 124 of 124, engine 713
+  of 713 compiled with NDK r27c (24 minutes on 4 CPUs, fetch included).
+- `host`: `libfoafnaut.so` linked (104 MB), but with 4 undefined symbols from mixed sources
+  (trap 5); with `--no-undefined` that link now stops.
+- `apk`: an APK built, aligned and signed (with the library of the first link).
+- Not run: an install, any frame, any emulator (stages 1 to 4 of
+  https://github.com/danbri/factoidal-core/issues/1495). Section 6 of the record has the numbers.
 
 ## Code map
 
@@ -104,3 +107,12 @@ Environment: `BUBBLEPOP_ANDROID_API` (default 29), `BUBBLEPOP_OPT`, `BUBBLEPOP_W
    iOS app still links the `staticlib` output.
 4. The engine's `platform` fact is `"ios"` (`browser_host.rs`, `fonts.rs`); on Android it must
    become a Lean-decided value (stage 3), not a string changed in Rust.
+5. The engine C lists (`--web-render-dir`) and the hand-written C must be of one commit. On
+   2026-12-07 the lists came from another checkout's build of an older commit, while the shim C
+   was newer; the library linked with 4 undefined HTTP/2 symbols and would not have loaded (the
+   Android linker resolves every symbol at load). The link now has `-Wl,--no-undefined`. Run
+   `labs/demos/foafnaut/build-web-render.sh --native` in the same checkout first.
+6. Bionic has no `explicit_bzero`. HACL\* `Lib_Memzero0.c` gets `-DLINUX_NO_EXPLICIT_BZERO`
+   (hook `hand_c_defines` in `build_android_lib.py`), which selects HACL\*'s volatile loop.
+7. The APK stores `libfoafnaut.so` uncompressed (`zip -n .so`) because the manifest sets
+   `extractNativeLibs="false"`; a compressed library would not install.

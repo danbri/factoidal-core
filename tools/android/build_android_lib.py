@@ -49,7 +49,11 @@ LIB_NAME = "libfoafnaut.so"
 STEPS_BUILD = ["fetch", "core-c", "runtime", "libuv", "core", "engine", "host", "apk"]
 STEPS_ALL = STEPS_BUILD + ["check", "install", "logcat"]
 # Android developer guide: 16 KB pages are required for native libraries on Android 15 and later.
-LINK_ARGS = ["-Wl,-z,max-page-size=16384"]
+# --no-undefined: the Android linker resolves every symbol when System.loadLibrary opens the
+# library, so a symbol that no archive defines must stop the build, not the app. The first link
+# (2026-12-07) had 4 such symbols, because the engine C lists came from an older build than the
+# hand-written shim (skills/foafnaut-android, trap 5).
+LINK_ARGS = ["-Wl,-z,max-page-size=16384", "-Wl,--no-undefined"]
 
 
 class AndroidCtx(ios.Ctx):
@@ -114,6 +118,14 @@ class AndroidCtx(ios.Ctx):
                 continue
             out.append(w)
         return out
+
+    def hand_c_defines(self, source):
+        """Bionic has no explicit_bzero (only memset_explicit, from API 34). HACL*'s own switch
+        LINUX_NO_EXPLICIT_BZERO selects its volatile-pointer loop in Lib_Memzero0.c. Found by the
+        first stage 0 compile, 2026-12-07 (issue 1495)."""
+        if os.path.basename(source) == "Lib_Memzero0.c":
+            return ["-DLINUX_NO_EXPLICIT_BZERO"]
+        return []
 
     # --- the SDK (APK steps only) -------------------------------------------------------
     def sdk_root(self):
@@ -221,7 +233,8 @@ def step_host(ctx):
 
 
 def step_apk(ctx):
-    """An APK with no Gradle: javac, d8, aapt2 link, zip of the library and assets, zipalign,
+    """An APK with no Gradle: javac, d8, aapt2 link, zip of the library (stored, not compressed:
+    the manifest sets extractNativeLibs false, so Android maps it from the APK), zipalign,
     apksigner with a debug key outside the repository (BUBBLEPOP_ANDROID_KEYSTORE)."""
     a = ctx.dirs["apk"]
     first, chosen = ios.first_page(ctx)
@@ -240,7 +253,7 @@ def step_apk(ctx):
         [ctx.build_tool("aapt2"), "link", "-o", unsigned, "-I", ctx.android_jar(),
          "--manifest", os.path.join(APP_DIR, "AndroidManifest.xml"), "-A", os.path.join(a, "assets"),
          "--min-sdk-version", str(ctx.api), "--target-sdk-version", "35"],
-        ["sh", "-c", "cd %s && zip -q -r %s classes.dex lib" % (ios.shq(a), ios.shq(unsigned))],
+        ["sh", "-c", "cd %s && zip -q -r -n .so %s classes.dex lib" % (ios.shq(a), ios.shq(unsigned))],
         [ctx.build_tool("zipalign"), "-f", "-P", "16", "4", unsigned, aligned],
         [ctx.build_tool("apksigner"), "sign", "--ks", keystore, "--ks-pass", "pass:android",
          "--out", final, aligned],

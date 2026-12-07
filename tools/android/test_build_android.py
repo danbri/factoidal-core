@@ -165,6 +165,13 @@ def main():
         check("mutation: an Android group without -fwrapv breaks parity",
               strip_target(gi["leanC"]) != strip_target(mutated["leanC"]))
 
+        sys.path.insert(0, HERE)
+        A = load("android_lib2", os.path.join(HERE, "build_android_lib.py"))
+        check("Lib_Memzero0.c gets HACL's LINUX_NO_EXPLICIT_BZERO on Android only (bionic has no explicit_bzero)",
+              A.AndroidCtx.hand_c_defines(None, "/h/Lib_Memzero0.c") == ["-DLINUX_NO_EXPLICIT_BZERO"]
+              and A.AndroidCtx.hand_c_defines(None, "/h/Hacl_P256.c") == []
+              and A.ios.Ctx.hand_c_defines(None, "/h/Lib_Memzero0.c") == [])
+
         rc, out_h, err = run(SCRIPT, ["--print-commands", "check", "host", "apk"], env)
         check("check, host and apk print exit 0", rc == 0, err)
         check("cargo uses --target aarch64-linux-android and the NDK linker of API 29",
@@ -172,9 +179,10 @@ def main():
               and "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" in out_h)
         check("check covers the shared view host and the JNI crate",
               "tools/ios/view-host/Cargo.toml" in out_h and "tools/android/jni-host/Cargo.toml" in out_h)
-        check("host links with 16 KB page alignment", "max-page-size=16384" in out_h)
+        check("host links with 16 KB page alignment and --no-undefined",
+              "max-page-size=16384" in out_h and "--no-undefined" in out_h)
         check("apk aligns with zipalign -P 16 and signs with apksigner",
-              "zipalign -f -P 16 4" in out_h and "apksigner sign" in out_h)
+              "zipalign -f -P 16 4" in out_h and "apksigner sign" in out_h and "-n .so" in out_h)
 
         rc, _o, err = run(SCRIPT, ["check"], {k: v for k, v in env.items() if k != "ANDROID_NDK_HOME"})
         check("without ANDROID_NDK_HOME the check step stops with a message (exit 2)",
