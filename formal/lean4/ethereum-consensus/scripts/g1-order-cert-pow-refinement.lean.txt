@@ -1,0 +1,72 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: executable refinement. Says: the certificate's actual early-exit
+binary exponentiation computes the canonical residue of acc * base^exponent
+when fuel covers the exponent and the accumulator is canonical.
+Does not say: the modulus is prime or the certificate criterion is sound. -/
+theorem g1_order_cert_pow_refines (m fuel base exponent acc : Nat)
+    (hm : 0 < m) (ha : acc < m) (he : exponent < 2^fuel) :
+    orderCertPow m fuel base exponent acc = (acc * base^exponent) % m := by
+  induction fuel generalizing base exponent acc with
+  | zero =>
+    have hz : exponent = 0 := by
+      simp only [Nat.pow_zero] at he
+      omega
+    simp [orderCertPow, hz, Nat.mod_eq_of_lt ha]
+  | succ n ih =>
+    by_cases hz : exponent = 0
+    · simp [orderCertPow, hz, Nat.mod_eq_of_lt ha]
+    · have hd : exponent / 2 < 2^n := by
+        rw [Nat.two_pow_succ] at he
+        omega
+      have hs : (((base * base) % m) ^ (exponent / 2)) % m =
+          (base ^ (2 * (exponent / 2))) % m := by
+        rw [← Nat.pow_mod (base * base) (exponent / 2) m,
+          ← Nat.pow_two base, ← Nat.pow_mul]
+      have hc (a : Nat) :
+          (a * ((base * base) % m) ^ (exponent / 2)) % m =
+          (a * base ^ (2 * (exponent / 2))) % m := by
+        calc
+          _ = (a * ((((base * base) % m) ^ (exponent / 2)) % m)) % m :=
+            (Nat.mul_mod_mod _ _ _).symm
+          _ = (a * ((base ^ (2 * (exponent / 2))) % m)) % m := by rw [hs]
+          _ = _ := Nat.mul_mod_mod _ _ _
+      by_cases hb : exponent % 2 = 1
+      · have hbits : exponent = 2 * (exponent / 2) + 1 := by omega
+        have hp : base ^ exponent = base ^ (2 * (exponent / 2)) * base := by
+          calc
+            _ = base ^ (2 * (exponent / 2) + 1) :=
+              congrArg (fun k : Nat => base^k) hbits
+            _ = _ := by rw [Nat.pow_add, Nat.pow_one]
+        simp only [orderCertPow, if_neg hz, if_pos hb]
+        rw [ih _ _ _ (Nat.mod_lt _ hm) hd]
+        calc
+          _ = ((acc * base) * ((base * base) % m) ^ (exponent / 2)) % m := by
+            simp only [Nat.mod_mul_mod]
+          _ = ((acc * base) * base ^ (2 * (exponent / 2))) % m := hc _
+          _ = _ := by rw [hp, Nat.mul_assoc, Nat.mul_comm base (base ^ (2 * (exponent / 2)))]
+      · have hbits : exponent = 2 * (exponent / 2) := by omega
+        have hp : base ^ exponent = base ^ (2 * (exponent / 2)) :=
+          congrArg (fun k : Nat => base^k) hbits
+        simp only [orderCertPow, if_neg hz, if_neg hb]
+        rw [ih _ _ _ ha hd, hc, ← hp]
+
+/-- Kind: executable refinement. Says: the certificate witness check is
+equivalent to the two mathematical residue/gcd checks for moduli in range.
+Does not say: the factors are prime or Pocklington soundness is proved. -/
+theorem g1_order_cert_witness_iff (m q a : Nat) (hm : 1 < m)
+    (hb : m < 2^255) :
+    orderCertWitness m q a = true ↔
+      a^(m-1) % m = 1 ∧ Nat.gcd (a^((m-1)/q) % m + m - 1) m = 1 := by
+  have hpos : 0 < m := by omega
+  have hbound : m - 1 < 2^255 := by omega
+  have hdiv : (m - 1) / q < 2^255 :=
+    Nat.lt_of_le_of_lt (Nat.div_le_self _ _) hbound
+  have h1 := g1_order_cert_pow_refines m 255 a (m-1) 1 hpos hm hbound
+  have h2 := g1_order_cert_pow_refines m 255 a ((m-1)/q) 1 hpos hm hdiv
+  simp only [Nat.one_mul] at h1 h2
+  simp [orderCertWitness, h1, h2, Bool.and_eq_true]
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_pow_refines
+#print axioms EthereumConsensus.BLS.g1_order_cert_witness_iff
+end EthereumConsensus.BLS
