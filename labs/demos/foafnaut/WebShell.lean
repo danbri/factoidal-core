@@ -5,6 +5,7 @@ import WebSelection
 import L4Factoidal.Rendering.Smil
 import L4Factoidal.HTML.AccessibleTree
 import L4Factoidal.Net.TlsSetting
+import WebRuntimeSettings
 
 /-! The browser's own face: tabs, the address bar and its buttons, drawn into the
 same scene as the page, so one WebGPU pass draws the window. The default look is flat
@@ -2328,20 +2329,17 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
     (if boringMode then "off" else "on") ++ "</a></p><p class=\"dim\">Boring mode follows the common browser " ++
     "conventions: WebKit and Safari on iOS, Firefox and Tor Browser on the desktop.</p>"
+  -- One-of-N choices are radio rows (`WebRuntimeSettings.radioHTML`; owner, 2026-12-07).
   let trust := match tlsRoots with
     | none => ""
     | some used =>
-      let choice := fun (id label : String) =>
-        if id == used then s!"<strong aria-current=\"true\">{label}</strong>"
-        else s!"<a href=\"foafnaut://tls-roots/{id}\">{label}</a>"
-      "<h2>TLS trust anchors</h2><p>" ++ choice "platform" "The system trust store (Apple SecTrust)" ++ " · " ++
-      choice "webpki" "The Mozilla root list in the app (webpki-roots)" ++
-      "</p><p class=\"dim\">A change applies when the app starts again.</p>"
+      WebRuntimeSettings.radioHTML "TLS trust anchors" used
+        [⟨"platform", "The system trust store (Apple SecTrust)", "foafnaut://tls-roots/platform"⟩,
+         ⟨"webpki", "The Mozilla root list in the app (webpki-roots)", "foafnaut://tls-roots/webpki"⟩] ++
+      "<p class=\"dim\">A change applies when the app starts again.</p>"
   let appearance := if profile then
-    let links := choices.map fun (id,label) =>
-      if id == theme then s!"<strong aria-current=\"true\">{label}</strong>"
-      else s!"<a href=\"foafnaut://theme/{id}\">{label}</a>"
-    "<h2>Appearance</h2><p>" ++ " · ".intercalate links ++ "</p>"
+    WebRuntimeSettings.radioHTML "Appearance" theme
+      (choices.map fun (id, label) => ⟨id, label, s!"foafnaut://theme/{id}"⟩)
     else ""
   let storage := if profile && storageRootForm then
     "<h2>Storage</h2><p>Built-in Guest</p>" ++
@@ -2359,7 +2357,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   "fieldset{padding:16px;border:1px solid #8995a5}legend{font-weight:bold}" ++
   ".presets a{display:inline-block;padding:2px 5px}.presets .chosen{font-weight:bold}" ++
   ".box{display:inline-block;width:12px;height:12px;border:1px solid #39516b;margin-right:4px}" ++
-  ".boxon{background:#39516b}</style><main>" ++
+  ".boxon{background:#39516b}" ++ WebRuntimeSettings.radioCSS ++ "</style><main>" ++
   "<h1>Settings</h1>" ++ boring ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
   desktopTlsChoices available ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
@@ -2371,7 +2369,9 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
 #guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut://bookmarks\""
 -- The iOS host's TLS trust anchors: shown only when the host gives its choice; the other is a link.
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" [] (tlsRoots := some "platform")
-  html.contains "href=\"foafnaut://tls-roots/webpki\"" && !html.contains "href=\"foafnaut://tls-roots/platform\""
+  html.contains "<h2 class=\"size\">TLS trust anchors: The system trust store (Apple SecTrust)</h2>" &&
+  html.contains "<a href=\"foafnaut://tls-roots/webpki\" role=\"radio\" aria-checked=\"false\">" &&
+  html.contains "<a class=\"chosen\" href=\"foafnaut://tls-roots/platform\" role=\"radio\" aria-checked=\"true\"><span class=\"radio radioon\">"
 #guard !(desktopSettingsHTML {nativeRustls := true} true "next" []).contains "tls-roots"
 -- Boring mode is the first item of Settings: on by default, with its state label.
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" []
@@ -2386,7 +2386,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   html.endsWith "<strong>Build: 012345678</strong></p></main></html>" && !html.contains "href=\"foafnaut://build"
 
 #guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains
-  "<strong aria-current=\"true\">Dark</strong>"
+  "<h2 class=\"size\">Appearance: Dark</h2>"
 #guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains
   "href=\"foafnaut://theme/light\""
 
@@ -2567,15 +2567,14 @@ engine and for none, and how to give an engine of one's own. None is chosen by d
 the list is in alphabetical order. -/
 def searchChoicesHTML (setting : String) : String :=
   let chosen := WebRoute.searchSetting setting
-  let button := fun (id label : String) =>
-    let cls := if id == chosen || (id == "none" && chosen.isEmpty) then " class=\"chosen\"" else ""
-    s!"<a{cls} href=\"foafnaut://search-engine/{id}\">{htmlText label}</a>"
-  s!"<h2 class=\"size\">Search engine: {htmlText (WebRoute.searchName chosen)}</h2>" ++
+  let current := if chosen.isEmpty then "none" else chosen
+  let rows : List WebRuntimeSettings.Choice := ⟨"none", "None", "foafnaut://search-engine/none"⟩ ::
+    WebRoute.searchEngines.map fun e => ⟨e.id, e.name, s!"foafnaut://search-engine/{e.id}"⟩
+  -- A search engine of one's own is not a row: the heading names it, and no row is filled.
+  WebRuntimeSettings.radioHTML "Search engine" current rows (some (WebRoute.searchName chosen)) ++
   "<p>Words typed in the address bar that are not an address go to no one until you choose a search engine here. " ++
   "Until then they open a page of this browser that looks in your open tabs, bookmarks and history, and offers Wikipedia. " ++
   "Once you choose one, the words you type go to it and to no one else.</p>" ++
-  "<p class=\"presets\">" ++ button "none" "None" ++ " " ++
-  " ".intercalate (WebRoute.searchEngines.map fun e => button e.id e.name) ++ "</p>" ++
   "<p>Your own: type :search-engine and an address with %s where the words go, for example " ++
   "<span class=\"url\">:search-engine https://example.org/search?q=%s</span></p>"
 

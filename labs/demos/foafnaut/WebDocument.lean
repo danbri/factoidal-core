@@ -1590,9 +1590,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let form := request.field? "storageRootForm" == some (.bool true)
     let choices := WebShell.searchChoicesHTML (str request "search")
     let encoding := WebState.encodingChoicesHTML (str request "encoding") (str request "locale")
-    let runtime := "<h2>Page scripts</h2><p>Choose the author-script engine for pages started after this change. " ++
-      "Existing page sessions keep their previous choice.</p>" ++
-      WebRenderScript.choicesHTML (str request "scripts") "native" ++
+    let runtime := WebRenderScript.choicesHTML (str request "scripts") "native" ++
+      "<p>Pages started after a change use the engine chosen; existing page sessions keep their previous choice.</p>" ++
       WebRuntimeSettings.audioChoicesHTML (WebRuntimeSettings.permitAudioIn request "permitAudio")
     let html := Net.TorSetting.withIsolationNote
       (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding runtime

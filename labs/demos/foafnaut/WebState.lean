@@ -501,18 +501,18 @@ language as the host reads it. -/
 def encodingChoicesHTML (setting locale : String) : String :=
   let current := Sniff.Fallback.ofSetting setting
   let localeEnc := (Sniff.localeEncoding locale).name
-  let lang := if locale.isEmpty then "unknown" else escape locale
+  -- Plain text: `radioHTML` escapes the labels.
+  let lang := if locale.isEmpty then "unknown" else locale
   let label := fun (f : Sniff.Fallback) => match f with
     | .detect => s!"Detect (UTF-8 when valid, else {localeEnc})"
     | .locale => s!"From system language ({lang}: {localeEnc})"
     | .fixed e => e.name
-  let button := fun (f : Sniff.Fallback) =>
-    let cls := if f == current then " class=\"chosen\"" else ""
-    s!"<a{cls} href=\"foafnaut://encoding/{f.setting}\">{label f}</a>"
   let fixed := Encoding.all.filter (· != .replacement)
-  s!"<h2 class=\"size\">Default encoding: {label current}</h2>" ++
-  "<p class=\"presets\">" ++ button .detect ++ " " ++ button .locale ++ "</p>" ++
-  "<p class=\"presets\">" ++ " ".intercalate (fixed.map (fun e => button (.fixed e))) ++ "</p>"
+  -- One-of-N: radio rows (`WebRuntimeSettings.radioHTML`; owner, 2026-12-07).
+  let row := fun (f : Sniff.Fallback) =>
+    ({id := f.setting, label := label f, href := s!"foafnaut://encoding/{f.setting}"} : WebRuntimeSettings.Choice)
+  WebRuntimeSettings.radioHTML "Default encoding" current.setting
+    (row .detect :: row .locale :: fixed.map (fun e => row (.fixed e)))
 
 #guard encodingSetting "" == "" && encodingSetting "sjis" == "Shift_JIS" && encodingSetting "nonsense" == "detect"
 #guard (encodingChoicesHTML "" "ja-JP").startsWith "<h2 class=\"size\">Default encoding: Detect (UTF-8 when valid, else Shift_JIS)</h2>"

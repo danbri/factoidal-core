@@ -5780,7 +5780,7 @@ throw new Error('startup fixture');
             true,
             &settings::Preferences::for_shell(resumed["shell"]["theme"].clone(), String::new()),
         )?;
-        assert!(html.contains("<strong aria-current=\"true\">Dark</strong>"));
+        assert!(html.contains("<h2 class=\"size\">Appearance: Dark</h2>"));
         assert!(html.contains("href=\"foafnaut://theme/classic\""));
         let mut browser = navigation::Browser::open(&mut page, URL, Some(1))?;
         let document = Document::embedded(FIXTURE, URL);

@@ -554,13 +554,13 @@ current one ticked (the boxes of the classic UI row). A host puts them in place 
 part of `settings.html` between the comments `foafnaut:scripts` and `/foafnaut:scripts`. -/
 def choicesHTML (setting : String) (host : String := "native") : String :=
   let current := (setting? setting).getD (defaultEngine host)
+  -- One-of-N: radio rows (`WebRuntimeSettings.radioHTML`; owner, 2026-12-07). The chosen row's
+  -- mark is filled: an empty block inside an inline-block is not painted yet
+  -- (https://github.com/danbri/factoidal-core/issues/369).
   let row := fun (e : String × String) =>
-    -- The chosen row's box is filled (`boxon`): an empty block inside the inline-block box is
-    -- not painted yet (https://github.com/danbri/factoidal-core/issues/369).
-    let box := if e.1 == current then "<span class=\"box boxon\"></span>" else "<span class=\"box\"></span>"
     let note := if e.1 == defaultEngine host then " (default here)" else ""
-    s!"<p class=\"check\"><a href=\"foafnaut://scripts/{e.1}\">{box} {e.2}{note}</a></p>"
-  String.join (engines.map row)
+    ({id := e.1, label := e.2 ++ note, href := s!"foafnaut://scripts/{e.1}"} : WebRuntimeSettings.Choice)
+  WebRuntimeSettings.radioHTML "Page script engine" current (engines.map row)
 
 /-- A notice at the top of the body, as the page's first element. It is made after the
 script commands, so it takes no node id that a script holds. -/
