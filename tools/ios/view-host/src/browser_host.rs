@@ -115,6 +115,9 @@ pub(super) struct Input {
     pub copy: Option<String>,
     /// An address that the engine's touch menu shares; the host shows the system share sheet.
     pub share: Option<String>,
+    /// The pod's access token that Settings saved ("" removes it); the app keeps it in the
+    /// Keychain. Never logged.
+    pub pod_token: Option<String>,
 }
 
 /// The end of a navigation.
@@ -138,6 +141,11 @@ pub(super) enum Navigated<Q> {
 /// status of a response (0 for none) and the host's fact about the wire that failed
 /// (`dns`, `refused`, `reset`, `timeout`, `unreachable`, `tls`, `protocol`, `other`; "" when no
 /// wire failed). The engine decides what they mean.
+/// This host writes and reads bookmarks in the remote pod of Settings. Not yet: the bookmarks
+/// stay in the local profile and Settings says so
+/// (https://github.com/danbri/factoidal-core/issues/1500).
+pub(crate) const POD_TRANSPORT: bool = false;
+
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoadFailure {
     pub why: String,
@@ -415,6 +423,20 @@ impl BrowserView {
     /// shown now is made again with the new values (`refreshSettings`).
     fn apply_preference(&mut self, page: &mut impl EngineQuery, effect: Value, input: &mut Input) -> Result<()> {
         let refresh = effect["refreshSettings"] == true;
+        if effect["action"] == "podToken" {
+            // A secret: the app's Keychain keeps it, never the profile (`WebRoute.podTokenForm`).
+            let token = effect["argument"].as_str().unwrap_or("").to_owned();
+            crate::profile::set_pod_token(&token);
+            eprintln!("{}", json!({"bubblepopPod":{"token":if token.is_empty() {"removed"} else {"set"}}}));
+            input.pod_token = Some(token);
+            if refresh && self.page.as_deref() == Some("settings") {
+                let source = self.settings_source(page)?;
+                self.source.clone_from(&source);
+                input.reload = Some((self.committed.clone(), source));
+            }
+            input.redraw = true;
+            return Ok(());
+        }
         let answer = self.profile.borrow_mut().transact(page, effect)?;
         self.absorb(&answer);
         if let Some(roots) = answer["tlsRoots"].as_str() {
@@ -435,7 +457,9 @@ impl BrowserView {
         let mut request = json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":true,
             "theme":read["shell"]["theme"],"search":read["search"],"scripts":read["scripts"],
             "permitAudio":read["permitAudio"],"encoding":read["encoding"],"locale":"",
-            "storageRootForm":IosHost::STORAGE_ROOT_FORM,"tlsRoots":read["tlsRoots"]});
+            "storageRootForm":IosHost::STORAGE_ROOT_FORM,"tlsRoots":read["tlsRoots"],
+            "remotePod":read["remotePod"],"podToken":crate::profile::pod_token().is_some(),
+            "podState":crate::profile::pod_state(),"podInUse":POD_TRANSPORT});
         // The build's source commit, a fact from the app (`build_id.rs`); absent when none was given.
         if let Some(commit) = crate::build_id::get() {
             request["buildCommit"] = json!(commit);
@@ -1382,6 +1406,29 @@ mod tests {
             assert_eq!(view.browser.shell().ok_or("no shell")?["sel"], sel);
             view.input(&mut page, &Event { flags: taps << 8, ..event(TOUCH_UP, 300, 60) })?;
         }
+        Ok(())
+    }
+
+    /// Expected failure of https://github.com/danbri/factoidal-core/issues/1500: the host does not
+    /// keep bookmarks in the remote pod yet. When the transport lands, set `POD_TRANSPORT` and
+    /// this test fails: replace it with a test of the transport.
+    #[test]
+    fn xfail_1500_bookmarks_are_not_kept_in_the_remote_pod_yet() {
+        assert!(!POD_TRANSPORT, "the pod transport is on: replace this expected failure (issue 1500)");
+    }
+
+    #[test]
+    fn a_pod_token_from_settings_goes_to_the_app_and_not_to_the_profile() -> Result<()> {
+        let _lock = crate::profile::TOKEN_TEST_LOCK.lock();
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let mut input = Input::default();
+        log.borrow_mut().clear();
+        view.apply_preference(&mut page, json!({"action":"podToken","argument":"s3cret"}), &mut input)?;
+        assert_eq!(input.pod_token.as_deref(), Some("s3cret"));
+        assert!(log.borrow().iter().all(|(_, r)| r["op"] != "stateProfile"), "the token reached the profile");
+        assert_eq!(crate::profile::pod_token().as_deref(), Some("s3cret"));
+        crate::profile::set_pod_token("");
         Ok(())
     }
 

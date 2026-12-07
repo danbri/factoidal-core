@@ -380,6 +380,41 @@ code down." Work: https://github.com/danbri/factoidal-core/issues/1473.
   writes one console line with the facts. Trap 20 of `skills/foafnaut-ios/SKILL.md`. The exact
   error of an iPhone with no network is not measured yet.
 
+## 3c. The bookmarks pod in Settings (2026-12-07)
+
+Owner, 2026-12-07, verbatim: "The remote LWS pop - there is a vague and ugly formated text field,
+it does not say what goes there. Could be an endpoint for pods? url of a pod? But then
+username/passwd??? When it is activated, will earlier stored bookmarks/history be copied into it?
+sync? we need to decide I guess. But remote bookmarks would be the first step, do not obsess on
+syncing or copying until that works." Work: https://github.com/danbri/factoidal-core/issues/1500
+(bookmarks in a remote LWS pod).
+
+- Settings, section "Bookmarks pod" (`WebShell.podSettingsHTML`): the address field says what goes
+  there (the URL of an LWS or Solid container, with a placeholder), and state lines in the
+  `name: value` form: `Bookmarks: ...`, `Access token: set` or `not set`, and `Pod: reachable` or
+  `Pod: not reachable (reason)` once the host has a fact about the pod.
+- The address is checked in Lean (`WebState.podAddress`): https, or http only for a host of the
+  local network (`privateHost`: loopback, `.local`, RFC 1918, link-local, IPv6 ULA), no user name,
+  query or fragment; a `/` is added.
+- Credentials, first step: a pod that lets the app in with no login (for example `factoidal
+  lws-serve` in open mode on the owner's network), or a bearer access token typed in Settings. The
+  form gives the engine a command (`WebRoute.podTokenForm`), not a navigation; the host gives the
+  token to the app, which keeps it in the iOS Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`)
+  and gives it back at start (`bpk_view_set_pod_token`). It is never in the profile file and never
+  in a console line.
+- Not done: the transport (writes and reads of bookmarks in the pod). Until it lands, the state
+  line says that bookmarks are on this device and that the pod is saved but not used; the expected
+  failure `xfail_1500_bookmarks_are_not_kept_in_the_remote_pod_yet` (`browser_host.rs`) names the
+  issue.
+
+Open decisions (for the owner, in https://github.com/danbri/factoidal-core/issues/1500):
+
+1. Login: a typed bearer token (now), the project's authorization server (`authz-serve`, RFC 8693
+   token exchange), or Solid-OIDC.
+2. Earlier local bookmarks when a pod is set: leave them (now), copy them once, or sync both ways
+   (`stateSync` exists in Lean).
+3. History in the pod too, or bookmarks only.
+
 ## 4. Request contract: desktop host against iOS host
 
 Result: the two Rust hosts share only `gpu.rs` (and `layers.rs` on the branch). Each builds its

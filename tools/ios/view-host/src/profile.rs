@@ -10,9 +10,9 @@
 //! `<Application Support>/Foafnaut`, as the desktop's `native-desktop` `profile.rs` keeps it. The
 //! host only stores and loads the bytes; it never chooses a path or writes a document.
 //!
-//! The remote pod (Settings, "LWS storage root") is a setting of the profile; the sync with it
-//! (`stateSync`, `stateFetchAllowed`) is not carried out by this host yet:
-//! https://github.com/danbri/factoidal-core/issues/1473.
+//! The remote pod (Settings, "Bookmarks pod") is a setting of the profile; its access token is
+//! not (the app's Keychain, `set_pod_token`). This host does not yet write or read bookmarks in
+//! the pod: https://github.com/danbri/factoidal-core/issues/1500.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -34,6 +34,42 @@ static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 /// Sets the profile directory once, before the browser opens. Answers false when it was set.
 pub(crate) fn set_directory(directory: PathBuf) -> bool {
     DIRECTORY.set(directory).is_ok()
+}
+
+/// The access token of the bookmarks pod (Settings, "Access token"): the app keeps it in the iOS
+/// Keychain and gives it here at start (`bpk_view_set_pod_token`); a Settings change gives it to
+/// the app (host action `podToken`). It is never in the profile file, never logged, and goes only
+/// in the `Authorization` header of a request to the pod.
+static POD_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Tests that set the token hold this lock (the token is one value of the process).
+#[cfg(test)]
+pub(crate) static TOKEN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Sets the pod's access token; an empty one removes it.
+pub(crate) fn set_pod_token(token: &str) {
+    if let Ok(mut slot) = POD_TOKEN.lock() {
+        *slot = (!token.is_empty()).then(|| token.to_owned());
+    }
+}
+
+/// The pod's access token, when one is set.
+pub(crate) fn pod_token() -> Option<String> {
+    POD_TOKEN.lock().ok().and_then(|slot| slot.clone())
+}
+
+/// The host's last fact about the pod for the Settings state line: "" not tried, "reachable", or
+/// the reason a request to it failed.
+static POD_STATE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub(crate) fn set_pod_state(state: &str) {
+    if let Ok(mut slot) = POD_STATE.lock() {
+        state.clone_into(&mut slot);
+    }
+}
+
+pub(crate) fn pod_state() -> String {
+    POD_STATE.lock().map(|slot| slot.clone()).unwrap_or_default()
 }
 
 /// One profile for all tabs: the file, or a snapshot in memory when the app gave no directory.
@@ -90,6 +126,15 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pod_token_is_set_and_removed() {
+        let _lock = TOKEN_TEST_LOCK.lock();
+        set_pod_token("abc");
+        assert_eq!(pod_token().as_deref(), Some("abc"));
+        set_pod_token("");
+        assert_eq!(pod_token(), None);
+    }
 
     /// Answers `stateProfile` as Lean's transaction does in small: a bookmark writes a snapshot
     /// with the URL; `bookmarked` reads it.

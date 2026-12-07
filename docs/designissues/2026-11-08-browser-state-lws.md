@@ -184,8 +184,9 @@ Work: https://github.com/danbri/factoidal-core/issues/1473 (Foafnaut on iOS: chr
 - Each commit adds a history entry (`visit`; the engine keeps web pages only) and asks the
   engine `bookmarked` for the star. A press on the star sends the engine's `bookmarkAction`
   (`WebShell.bookmarkAction`).
-- Remote pod: Settings has the LWS storage root field on iOS (`STORAGE_ROOT_FORM`); the engine
-  checks the URL (`fetchAllowed`: https, or loopback http, ending in `/`) and saves it as
-  `remotePod`. The iOS host does not run the sync (`stateSync`) yet, and has no credentials for a
-  pod: open items of issue 1473.
+- Remote pod: Settings has the "Bookmarks pod" section on iOS (`STORAGE_ROOT_FORM`; section 3c of
+  `docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`); the engine checks the URL
+  (`podAddress`: https, or http on the local network) and saves it as `remotePod`; a bearer token
+  goes to the iOS Keychain. The iOS host does not write or read bookmarks in the pod yet:
+  https://github.com/danbri/factoidal-core/issues/1500.
 - Titles: the iOS host sends no page title yet (the title of a bookmark is empty).

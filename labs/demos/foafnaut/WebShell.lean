@@ -2317,13 +2317,66 @@ def buildLabel (commit : Option String) : String :=
 #guard buildLabel (some "0123456789abcdef0123456789abcdef01234567-dirty") == "Build: 012345678-dirty"
 #guard buildLabel (some "<b>x</b>0123456789") == "Build: bxb0"
 
+/-- The host part of a pod address, for the state line; the whole text when it has none. -/
+def podHost (pod : String) : String :=
+  match pod.splitOn "://" with
+  | [_, rest] => ((rest.splitOn "/").headD rest)
+  | _ => pod
+
+#guard podHost "https://pod.example/bookmarks/" == "pod.example"
+#guard podHost "http://192.168.1.20:3000/me/" == "192.168.1.20:3000"
+
+/-- The bookmarks pod section of Settings (owner, 2026-12-07, verbatim: "The remote LWS pop -
+there is a vague and ugly formated text field, it does not say what goes there. Could be an
+endpoint for pods? url of a pod? But then username/passwd??? ... But remote bookmarks would be the
+first step, do not obsess on syncing or copying until that works."). The state lines use the
+`name: value` form. `pod`: the saved address ("" none); `token`: an access token is in the
+Keychain; `state`: the host's last fact about the pod ("" not tried, "reachable", else the
+reason it could not be reached). -/
+def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool := false) : String :=
+  let esc := WebRuntimeSettings.htmlEscape
+  -- `inUse`: the host writes and reads bookmarks in the pod. The iOS host does not yet
+  -- (https://github.com/danbri/factoidal-core/issues/1500); the line then says where they are.
+  let where_ := if pod.isEmpty then "Bookmarks: stored on this device"
+    else if inUse then "Bookmarks: stored at " ++ esc (podHost pod)
+    else "Bookmarks: stored on this device (pod " ++ esc (podHost pod) ++ " saved, not used by this build yet: " ++
+      "https://github.com/danbri/factoidal-core/issues/1500)"
+  let reach := if pod.isEmpty || state.isEmpty then ""
+    else if state == "reachable" then "<p><strong>Pod: reachable</strong></p>"
+    else "<p><strong>Pod: not reachable (" ++ esc state ++ ")</strong></p>"
+  "<h2>Bookmarks pod</h2><p><strong>" ++ where_ ++ "</strong></p>" ++ reach ++
+  "<form method=\"get\" action=\"foafnaut://settings\">" ++
+  "<label for=\"pod\">Bookmarks pod address</label>" ++
+  "<p class=\"dim\">URL of an LWS or Solid container where bookmarks are stored, for example " ++
+  "https://pod.example/bookmarks/. Leave it empty to keep bookmarks on this device. Bookmarks " ++
+  "saved before are not copied to the pod. http is allowed only for a pod on this network.</p>" ++
+  "<input id=\"pod\" name=\"pod\" type=\"url\" maxlength=\"4096\" placeholder=\"https://pod.example/bookmarks/\" value=\"" ++
+  esc pod ++ "\"> <button type=\"submit\">Save pod address</button></form>" ++
+  "<p><strong>" ++ (if token then "Access token: set" else "Access token: not set") ++ "</strong></p>" ++
+  "<form method=\"get\" action=\"foafnaut://settings\">" ++
+  "<label for=\"token\">Access token (optional)</label>" ++
+  "<p class=\"dim\">A bearer token for a pod that needs one. It is kept in the iOS Keychain and " ++
+  "sent only to the pod. A pod that lets in the app with no login needs none. Save an empty " ++
+  "field to remove the token.</p>" ++
+  "<input id=\"token\" name=\"token\" type=\"password\" maxlength=\"4096\" autocomplete=\"off\"> " ++
+  "<button type=\"submit\">Save token</button></form>"
+
+#guard (podSettingsHTML "" false "").contains "<strong>Bookmarks: stored on this device</strong>"
+#guard (podSettingsHTML "https://pod.example/b/" true "reachable" true).contains "<strong>Bookmarks: stored at pod.example</strong>"
+#guard (podSettingsHTML "https://pod.example/b/" true "").contains "<strong>Bookmarks: stored on this device (pod pod.example saved"
+#guard (podSettingsHTML "https://pod.example/b/" true "reachable").contains "<strong>Access token: set</strong>"
+#guard (podSettingsHTML "https://pod.example/b/" false "HTTP 401").contains "<strong>Pod: not reachable (HTTP 401)</strong>"
+#guard (podSettingsHTML "" false "").contains "placeholder=\"https://pod.example/bookmarks/\""
+#guard !(podSettingsHTML "\"><script>" false "").contains "<script>"
+
 /-- Settings for the native renderer. Lean supplies the selected TLS choice and
 the choices offered by the reported transport capabilities. -/
 def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
     (theme : String) (choices : List (String × String)) (storageRootForm : Bool := false)
     (searchChoices : String := "") (encodingChoices : String := "") (runtimeChoices : String := "")
     (tlsRoots : Option String := none) (boringMode : Bool := true)
-    (buildCommit : Option String := none) : String :=
+    (buildCommit : Option String := none) (pod : String := "") (podToken : Bool := false)
+    (podState : String := "") (podInUse : Bool := false) : String :=
   -- The first item (owner, 2026-12-07): the state with a colon, then the change as a link.
   let boring := "<p><strong>" ++ (if boringMode then "Boring mode: on" else "Boring mode: off") ++
     "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
@@ -2341,12 +2394,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     WebRuntimeSettings.radioHTML "Appearance" theme
       (choices.map fun (id, label) => ⟨id, label, s!"foafnaut://theme/{id}"⟩)
     else ""
-  let storage := if profile && storageRootForm then
-    "<h2>Storage</h2><p>Built-in Guest</p>" ++
-    "<form method=\"get\" action=\"foafnaut://settings\">" ++
-    "<label for=\"pod\">LWS storage root</label><input id=\"pod\" name=\"pod\" type=\"url\" maxlength=\"4096\"> " ++
-    "<button type=\"submit\">Apply storage root</button></form>"
-    else ""
+  let storage := if profile && storageRootForm then podSettingsHTML pod podToken podState podInUse else ""
   let browsingData := if profile then
     "<h2>Browsing data</h2><p><a href=\"foafnaut://bookmarks\">Bookmarks</a> · " ++
     "<a href=\"foafnaut://history\">Saved history</a></p>"

@@ -595,6 +595,56 @@ def originOf (url : String) : Option (String × String) :=
 
 def loopback (host : String) : Bool := host == "127.0.0.1" || host == "localhost" || host == "[::1]"
 
+/-- A host of the local network: loopback, a `.local` name (multicast DNS), an IPv4 address of
+RFC 1918 (10/8, 172.16/12, 192.168/16) or of link-local 169.254/16, or an IPv6 unique local
+(fc00::/7) or link-local (fe80::/10) address. -/
+def privateHost (host : String) : Bool :=
+  let v4 := (host.splitOn ".").filterMap (·.toNat?)
+  let isV4 := v4.length == 4 && (host.splitOn ".").length == 4 && v4.all (· < 256)
+  let v6 := host.toLower
+  loopback host || host.toLower.endsWith ".local" ||
+  (isV4 && match v4 with
+    | [10, _, _, _] => true
+    | [172, b, _, _] => 16 ≤ b && b ≤ 31
+    | [192, 168, _, _] => true
+    | [169, 254, _, _] => true
+    | [127, _, _, _] => true
+    | _ => false) ||
+  (v6.startsWith "[fc" || v6.startsWith "[fd" || v6.startsWith "[fe8" || v6.startsWith "[fe9" ||
+    v6.startsWith "[fea" || v6.startsWith "[feb")
+
+#guard privateHost "192.168.1.20" && privateHost "10.0.0.5" && privateHost "172.20.1.1" &&
+  privateHost "mac.local" && privateHost "localhost" && privateHost "[fd00::1]"
+#guard !privateHost "172.32.0.1" && !privateHost "pod.example" && !privateHost "8.8.8.8" &&
+  !privateHost "192.168.1" && !privateHost "10.0.0.256"
+
+/-- The address of a bookmarks pod as the person typed it, checked (owner, 2026-12-07, on the
+Settings field: "it does not say what goes there"): an `https` URL, or `http` only for a host of
+the local network (`privateHost`: for example `factoidal lws-serve` on the Mac), with no user
+name, query or fragment; a `/` is added at the end when it is missing (a container). "" stays ""
+(no pod: bookmarks are kept on the device). -/
+def podAddress (typed : String) : Except String String :=
+  let url := typed.trimAscii.toString
+  if url.isEmpty then .ok "" else
+  match originOf url with
+  | none => .error "the pod address must start with https://"
+  | some (origin, host) =>
+    let rest := (url.drop origin.length).toString
+    if url.contains '?' || url.contains '#' then .error "the pod address has no ? or #"
+    else if !(url.toLower.startsWith origin) then .error "the pod address must start with https://"
+    else if origin.startsWith "http://" && !privateHost host then
+      .error "http is only for a pod on this network (localhost or a private address); use https"
+    else .ok (origin ++ (if rest.isEmpty then "/" else if rest.endsWith "/" then rest else rest ++ "/"))
+
+#guard podAddress "https://pod.example/bookmarks" == .ok "https://pod.example/bookmarks/"
+#guard podAddress " https://pod.example " == .ok "https://pod.example/"
+#guard podAddress "http://192.168.1.20:3000/me/" == .ok "http://192.168.1.20:3000/me/"
+#guard podAddress "" == .ok ""
+#guard (podAddress "http://pod.example/").isOk == false
+#guard (podAddress "ftp://pod.example/").isOk == false
+#guard (podAddress "https://user@pod.example/").isOk == false
+#guard (podAddress "https://pod.example/?a").isOk == false
+
 /-- A sync request may go to the configured pod's origin, and to loopback. A pod that is
 not on loopback must be https. Every other URL is refused. -/
 def fetchAllowed (url pod : String) : Bool × String :=
@@ -604,7 +654,7 @@ def fetchAllowed (url pod : String) : Bool × String :=
     if loopback host then (true, "loopback")
     else match originOf pod with
       | some (podOrigin, podHost) =>
-        if !podOrigin.startsWith "https://" && !loopback podHost then (false, "the pod is not https")
+        if !podOrigin.startsWith "https://" && !privateHost podHost then (false, "the pod is not https")
         else if origin == podOrigin then (true, "the pod's origin")
         else (false, "not the pod's origin")
       | none => (false, "no pod is set")
@@ -754,7 +804,7 @@ def op (name : String) (request : Json) : Except String (Option String) := do
     let old := ((current request).map Settings.ofDoc).getD {}
     let pod := str request "remotePod"
     if !pod.isEmpty && (!(fetchAllowed pod pod).1 || !pod.endsWith "/") then
-      throw "the pod must be an https URL (or a loopback http URL) that ends in /"
+      throw "the pod must be an https URL (or an http URL on this network) that ends in /"
     let fonts := match request.field? "fonts" with | some _ => strings request "fonts" | none => old.fonts
     let fallback := match request.field? "fallback" with | some _ => strings request "fallback" | none => old.fallback
     let s : Settings := {
@@ -1053,7 +1103,11 @@ def profileTransaction (request : Json) : Except String String := do
     else pure []
   let tlsRoots := if action == "tlsRoots" then
     [("tlsRoots", .string (tlsRootsSetting (str request "argument")))] else []
-  let pod := if action == "storageRoot" then [("remotePod", .string (str request "argument"))] else []
+  let pod ← if action == "storageRoot" then
+      match podAddress (str request "argument") with
+      | .ok url => pure [("remotePod", Json.string url)]
+      | .error reason => throw reason
+    else pure []
   let boring ← if action == "boringMode" then
     match chooseBoring (storedSettings resources).boringMode (str request "argument") with
     | some choice => pure [("boringMode", Json.bool choice)]

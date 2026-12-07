@@ -706,6 +706,32 @@ def storageRootForm (site : Site) (document base url method target : String) (ac
       some (decodeQuery (field.drop 4).toString)
     else none
 
+/-- The access token form of Settings (owner, 2026-12-07, on the pod field: "But then
+username/passwd???"): one `token=` field, by the same rule as `storageRootForm`. The value is a
+command for the host, which keeps it in the iOS Keychain; it is not a navigation, so it is in no
+history entry. -/
+def podTokenForm (site : Site) (document base url method target : String) (activated : Bool) :
+    Option String := do
+  if document != pageURL site "settings" || !activated || method != "get" || !target.isEmpty then
+    none
+  else
+    let .ok (.foafnaut rest) := analyze base url | none
+    let [path, field] := (String.ofList rest).splitOn "?" | none
+    if path == "settings" && field.startsWith "token=" && !(field.contains '&') && !(field.contains '#') &&
+        field.utf8ByteSize ≤ 16384 then
+      some (decodeQuery (field.drop 6).toString)
+    else none
+
+theorem podTokenForm_untrusted (site : Site) (document base url method target : String)
+    (h : document ≠ pageURL site "settings") (activated : Bool) :
+    podTokenForm site document base url method target activated = none := by
+  simp [podTokenForm, h]
+
+#print axioms podTokenForm_untrusted
+#guard (podTokenForm {} "foafnaut://settings" "" "foafnaut://settings?token=abc%2Bd" "get" "" true) == some "abc+d"
+#guard (podTokenForm {} "https://example.test/" "" "foafnaut://settings?token=abc" "get" "" true).isNone
+#guard (podTokenForm {} "foafnaut://settings" "" "foafnaut://settings?pod=abc" "get" "" true).isNone
+
 theorem storageRootForm_untrusted (site : Site) (document base url method target : String)
     (h : document ≠ pageURL site "settings") (activated : Bool) :
     storageRootForm site document base url method target activated = none := by

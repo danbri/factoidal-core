@@ -1597,7 +1597,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding runtime
         (match request.field? "tlsRoots" with | some (.string v) => some (WebState.tlsRootsUsed v) | _ => none)
         (request.field? "boringMode" != some (.bool false))
-        (match request.field? "buildCommit" with | some (.string v) => some v | _ => none))
+        (match request.field? "buildCommit" with | some (.string v) => some v | _ => none)
+        (str request "remotePod") (request.field? "podToken" == some (.bool true)) (str request "podState")
+        (request.field? "podInUse" == some (.bool true)))
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1855,6 +1857,11 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some root := WebRoute.storageRootForm site document base url method target activated then
           let preference : JSON.Json := .object [("action",.string "storageRoot"),
             ("argument",.string root),("refreshSettings",.bool true)]
+          return some (JSON.Json.object [("route",.string "command"),("preference",preference)]).toString
+        -- The pod's access token: a command for the host (Keychain), never a profile value.
+        if let some token := WebRoute.podTokenForm site document base url method target activated then
+          let preference : JSON.Json := .object [("action",.string "podToken"),
+            ("argument",.string token.trimAscii.toString),("refreshSettings",.bool true)]
           return some (JSON.Json.object [("route",.string "command"),("preference",preference)]).toString
       let nat := fun (name : String) => match request.field? name with
         | some (.number n) => n.toNat?.getD 0

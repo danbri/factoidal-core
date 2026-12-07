@@ -104,8 +104,12 @@ control opens the engine's list of tabs, the same touch menu (`shellPopup` `tabs
 tab changes. No `UIAlertController` is left in `BubblePopView.m`. Bookmarks,
 history and Settings: the engine's profile in `<Application Support>/Foafnaut/profile.json`
 (`view-host/src/profile.rs`; record: section 10 of
-`docs/designissues/2026-11-08-browser-state-lws.md`). Tests: `tools/ios/test_start_request.py
---runtime`. The Objective-C is not compiled by any Linux gate: run the Mac syntax check (trap 16).
+`docs/designissues/2026-11-08-browser-state-lws.md`). Settings, "Bookmarks pod": the address is
+checked in Lean (`WebState.podAddress`); a bearer token goes from the Settings form to the app's
+Keychain (host action `podToken`, `bpk_view_set_pod_token` at start), never to the profile file
+or a console line. The host does not yet keep bookmarks in the pod
+(https://github.com/danbri/factoidal-core/issues/1500); Settings says so. Tests:
+`tools/ios/test_start_request.py --runtime`. The Objective-C is not compiled by any Linux gate: run the Mac syntax check (trap 16).
 
 Offline page (owner, 2026-12-07: "We will use it, as Chrome use theirs, for when the browser is
 offline."): Particle Rex, the owner's game, in `tools/ios/pages/particle-rex` (index, Silkscreen

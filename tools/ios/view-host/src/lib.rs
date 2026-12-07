@@ -1329,7 +1329,11 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
     if input.redraw {
         bits |= INPUT_REDRAW;
     }
-    if let Some(text) = input.copy {
+    if let Some(token) = input.pod_token {
+        // The app saves it in the Keychain (or removes it when empty).
+        view.host_action = Some(json!({"podToken":token}));
+        bits |= INPUT_HOST_ACTION;
+    } else if let Some(text) = input.copy {
         view.host_action = Some(json!({"copy":text}));
         bits |= INPUT_HOST_ACTION;
     } else if let Some(url) = input.share {
@@ -1715,12 +1719,32 @@ unsafe extern "C" fn bpk_view_context_menu(view: &mut ViewHost, x: f64, y: f64) 
 }
 
 /// The platform action that the last input asked for (bit 256 of `bpk_view_input`), once:
-/// `{"copy":TEXT}` (put it on the system pasteboard) or `{"share":URL}` (show the share sheet).
+/// `{"copy":TEXT}` (put it on the system pasteboard), `{"share":URL}` (show the share sheet) or
+/// `{"podToken":TOKEN}` (save the pod's access token in the Keychain; "" deletes it).
 /// Null when there is none. Release the answer with `bpk_view_runtime_free`.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_host_action(view: &mut ViewHost) -> *mut c_char {
     let action = view.host_action.take();
     runtime_answer(|| Ok(action))
+}
+
+/// The bookmarks pod's access token that the app read from the iOS Keychain at start (Settings,
+/// "Access token"; `profile::set_pod_token`). Null or "" removes it. Answers 1, -1 when the text
+/// is not UTF-8. The token is never logged.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_pod_token(token: *const c_char) -> i32 {
+    if token.is_null() {
+        profile::set_pod_token("");
+        return 1;
+    }
+    // SAFETY: the app passes a NUL-terminated string that lives for the call.
+    match unsafe { CStr::from_ptr(token) }.to_str() {
+        Ok(token) => {
+            profile::set_pod_token(token);
+            1
+        }
+        Err(_) => -1,
+    }
 }
 
 /// The source of TLS trust anchors (`tls_roots.rs`): `platform` (Apple SecTrust, the default)
