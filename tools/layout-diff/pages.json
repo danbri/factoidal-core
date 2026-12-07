@@ -642,6 +642,15 @@
     "phone-t100",
     "desktop-t100"
    ]
+  },
+  {
+   "id": "fixture-logical-borders",
+   "file": "tools/layout-diff/fixtures/logical-borders.html",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ],
+   "note": "flow-relative border shorthands (CSS Logical 1 §4.4); drew no border before 2026-12-07 (issue 1473)"
   }
  ]
 }
