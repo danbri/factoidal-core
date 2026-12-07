@@ -55,6 +55,15 @@ extern uint32_t bpk_view_poll_navigation(ViewHost *);
 // Mozilla roots in the app). Answers 1, 0 after the first TLS load (no change), -1 unknown name.
 extern int32_t bpk_view_set_tls_roots(const char *);
 extern uint8_t bpk_view_address_focused(const ViewHost *);
+// Pan and pinch on the page in browser mode (issue 1473): content movement in UIKit points (the
+// next frame sends wheelMotion), and the end of a pinch (the engine chooses the text zoom).
+extern uint32_t bpk_view_scroll_by(ViewHost *, double dy, uint32_t zoomUnit);
+extern int32_t bpk_view_pinch(ViewHost *, double factor, double focusY, uint32_t width, uint32_t height,
+    uint32_t zoomUnit);
+// UIScrollViewDecelerationRateNormal: the fling speed falls to 0.998 of itself each ms. A fling
+// stops below 0.02 points per ms (20 points per second).
+static const double kFlingRatePerMs = 0.998;
+static const double kFlingStopPointsPerMs = 0.02;
 // The bundled font directory (view-host/src/lib.rs): the app's `fonts` resource folder, the pinned
 // OFL set of third_party/fonts. The engine chooses fonts from it before frames (bundledFonts).
 // Answers 1 when set, 0 when the path is not a directory, -1 for a null or non-UTF-8 path.
@@ -395,6 +404,12 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     // test and decides user activation: WebScripts.performInput). UIKit owns its lifetime;
     // this weak identity keeps other or late callbacks out of the active sequence.
     __weak UITouch *_pointerTouch;
+    // Browser mode: one-finger pan and pinch on the page; the fling after a pan (UIKit points
+    // per ms, 0 when none) and the time of its last step.
+    UIPanGestureRecognizer *_pagePan;
+    UIPinchGestureRecognizer *_pagePinch;
+    double _flingVelocity;
+    CFTimeInterval _flingLast;
     // The events of kTapsKey ({ms, phase, x, y}, sorted), nil without the argument or after a refusal.
     NSArray<NSDictionary *> *_touchScript;
     // kWebDriverNetworkKey: the client address and the port asked for; _webdriverMode is the mode
@@ -878,6 +893,7 @@ static void logRuntimeError(NSString *problem) {
 - (void)setBrowserChrome:(BOOL)browserChrome {
     _browserChrome = browserChrome;
     if (_host) bpk_view_set_browser(_host, browserChrome ? 1 : 0);
+    [self installPageGestures:browserChrome];
 }
 
 /// One input for the engine's browser chrome (bpk_view_input). Answers YES when the page must
@@ -1363,6 +1379,88 @@ static void printLine(NSDictionary *fields) {
     [self pointer:BubblePopTouchCancel at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
 }
 
+/// Browser mode only: a one-finger pan scrolls the page and a pinch sets the text zoom. A pan
+/// recognizer cancels the touches it takes (touchesCancelled sends the pointer cancel to the
+/// chrome and the page, as Safari does); a tap stays a tap. The app with its bundled page (browser
+/// mode off) gets no recognizers: its touches go to the page as before.
+- (void)installPageGestures:(BOOL)on {
+    if (on && !_pagePan) {
+        _pagePan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pagePan:)];
+        _pagePan.maximumNumberOfTouches = 1;
+        _pagePinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pagePinch:)];
+        [self addGestureRecognizer:_pagePan];
+        [self addGestureRecognizer:_pagePinch];
+    } else if (!on && _pagePan) {
+        [self removeGestureRecognizer:_pagePan];
+        [self removeGestureRecognizer:_pagePinch];
+        _pagePan = nil;
+        _pagePinch = nil;
+        _flingVelocity = 0;
+    }
+}
+
+- (uint32_t)gestureZoomUnit {
+    return (uint32_t)lround([self renderScale] * 100.0);
+}
+
+/// Content movement of the finger (UIKit points, positive down) to the engine; a frame follows.
+- (void)scrollPageBy:(double)dy {
+    if (!_host || dy == 0) return;
+    if (bpk_view_scroll_by(_host, dy, [self gestureZoomUnit])) {
+        _needsRender = YES;
+        [self setNeedsLayout];
+    }
+}
+
+- (void)pagePan:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateBegan) _flingVelocity = 0;
+    if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
+        double dy = [pan translationInView:self].y;
+        [pan setTranslation:CGPointZero inView:self];
+        [self scrollPageBy:dy];
+    } else if (pan.state == UIGestureRecognizerStateEnded) {
+        // The fling: UIScrollViewDecelerationRateNormal, 0.998 of the speed each ms.
+        _flingVelocity = [pan velocityInView:self].y / 1000.0;
+        _flingLast = CACurrentMediaTime();
+        if (fabs(_flingVelocity) < kFlingStopPointsPerMs) _flingVelocity = 0;
+        else {
+            _needsRender = YES;
+            [self setNeedsLayout];
+        }
+    }
+}
+
+/// One step of the fling at the time of a display link tick: the distance that the speed,
+/// falling by 0.998 each ms, covers since the last step.
+- (void)stepFling {
+    if (_flingVelocity == 0) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    double ms = MIN((now - _flingLast) * 1000.0, 100.0);
+    _flingLast = now;
+    double decay = pow(kFlingRatePerMs, ms);
+    double distance = _flingVelocity * (decay - 1.0) / log(kFlingRatePerMs);
+    _flingVelocity *= decay;
+    if (fabs(_flingVelocity) < kFlingStopPointsPerMs) _flingVelocity = 0;
+    [self scrollPageBy:distance];
+}
+
+/// The end of a pinch: the engine chooses the new text zoom from the pinch scale; the scroll
+/// keeps the text under the fingers about where it was.
+- (void)pagePinch:(UIPinchGestureRecognizer *)pinch {
+    if (pinch.state == UIGestureRecognizerStateBegan) _flingVelocity = 0;
+    if (pinch.state != UIGestureRecognizerStateEnded || !_host) return;
+    CGFloat scale = [self renderScale];
+    uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
+    uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
+    double focusY = [pinch locationInView:self].y;
+    int32_t changed = bpk_view_pinch(_host, pinch.scale, focusY, width, height, [self gestureZoomUnit]);
+    fprintf(stderr, "{\"bubblepopPinch\":{\"scale\":%.3f,\"changed\":%d}}\n", pinch.scale, changed);
+    if (changed == 1) {
+        _needsRender = YES;
+        [self setNeedsLayout];
+    }
+}
+
 - (void)startDocumentWidth:(uint32_t)width height:(uint32_t)height zoomUnit:(uint32_t)zoomUnit {
     _started = YES;
     NSDictionary *start = takeJSONReply(bpk_view_document_start(_host, _document.UTF8String,
@@ -1684,7 +1782,7 @@ static void printLine(NSDictionary *fields) {
         _shownPageClockMs = _scriptSession ? pageClock : 0;
     }
     if (firstShown) [self submitTouch:nil width:width height:height zoomUnit:zoomUnit];
-    BOOL animating = _needsRender || _navigationLoading ||
+    BOOL animating = _needsRender || _navigationLoading || _flingVelocity != 0 ||
         (rendered && (nativeAnimation || _scriptWake != nil || rescale));
     if (animating && !_displayLink) {
         [self endIdle];
@@ -2195,6 +2293,7 @@ static double median(double *values, int count) {
         _statTickMs[_statTickCount++] = (link.timestamp - _lastTickTimestamp) * 1000.0;
     _lastTickTimestamp = link.timestamp;
     if (_navigationLoading && _host) [self pollNavigation];
+    [self stepFling];
     [self drawFrame];
 }
 

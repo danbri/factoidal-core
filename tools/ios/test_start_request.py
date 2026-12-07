@@ -36,6 +36,21 @@ check("the view gives the host the Application Support Foafnaut directory for co
       "bpk_view_set_profile_dir(_host," in view and "NSApplicationSupportDirectory" in view
       and '@"Foafnaut"' in view)
 
+# Pan, fling and pinch on the page in browser mode (issue 1473): the engine decides the scroll
+# (wheelMotion) and the text zoom (textZoom); the view only measures the fingers.
+check("browser mode installs a one-finger pan and a pinch recognizer",
+      "[self installPageGestures:browserChrome];" in view
+      and "_pagePan.maximumNumberOfTouches = 1;" in view and "UIPinchGestureRecognizer alloc" in view)
+check("a pan sends its movement to the engine (bpk_view_scroll_by)",
+      "bpk_view_scroll_by(_host, dy, [self gestureZoomUnit])" in view
+      and "[pan setTranslation:CGPointZero inView:self];" in view)
+check("a fling decelerates at 0.998 per ms and keeps the display link running",
+      "kFlingRatePerMs = 0.998" in view and "[self stepFling];" in view
+      and "_navigationLoading || _flingVelocity != 0 ||" in view)
+check("the end of a pinch asks the engine for the text zoom (bpk_view_pinch)",
+      "bpk_view_pinch(_host, pinch.scale, focusY, width, height, [self gestureZoomUnit])" in view
+      and "UIGestureRecognizerStateEnded || !_host" in view)
+
 # The display rate option -BubblePopDisplayHz (BubblePopDisplay.h).
 check("the view reads the launch argument BubblePopDisplayHz",
       'kDisplayHzKey = @"BubblePopDisplayHz"' in view and "[self readDisplayHz];" in view)
