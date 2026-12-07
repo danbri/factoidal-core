@@ -61,10 +61,24 @@ extern uint8_t bpk_view_address_focused(const ViewHost *);
 extern uint32_t bpk_view_scroll_by(ViewHost *, double dy, uint32_t zoomUnit);
 extern int32_t bpk_view_pinch(ViewHost *, double factor, double focusY, uint32_t width, uint32_t height,
     uint32_t zoomUnit);
-// UIScrollViewDecelerationRateNormal: the fling speed falls to 0.998 of itself each ms. A fling
-// stops below 0.02 points per ms (20 points per second).
+// Scroll conventions of UIScrollView (boring mode, owner 2026-12-07; sources in section 3a of
+// docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md):
+// - UIScrollView.DecelerationRate.normal: the fling speed falls to 0.998 of itself each ms
+//   (Apple, UIScrollView.DecelerationRate; the rawValue of .normal is 0.998, of .fast 0.99).
+// - The speed at release is the pan recognizer's velocityInView: (Apple, UIPanGestureRecognizer).
+// - Each step is the distance of that decay up to the display link's targetTimestamp, the time at
+//   which the frame is shown (Apple, CADisplayLink.targetTimestamp), so the motion does not depend
+//   on the tick rate or on a late callback.
+// - A fling stops below 0.02 points per ms (20 points per second). Apple documents no value; ours.
+// - A touch during a fling stops it and goes no further (UIScrollView: a touch on a decelerating
+//   scroll view stops the scroll and is not a tap on the content).
+// - While a pan or fling runs the display link asks for 120 Hz (Apple, "Optimizing ProMotion
+//   refresh rates for iPhone 13 Pro and iPad Pro": CAFrameRateRange with preferred 120 for
+//   tracking content; Info.plist CADisableMinimumFrameDurationOnPhone).
 static const double kFlingRatePerMs = 0.998;
 static const double kFlingStopPointsPerMs = 0.02;
+static const float kScrollMinimumHz = 80;
+static const float kScrollPreferredHz = 120;
 // The address field for UITextInput (issue 1473): its edit state as JSON {"address","cursor",
 // "anchor","focused",...} (indexes in Unicode scalar values; release with bpk_view_runtime_free),
 // and the selection set by index or, with text not NULL, that range replaced (answers kBrowser* bits).
@@ -467,6 +481,10 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     UIPinchGestureRecognizer *_pagePinch;
     double _flingVelocity;
     CFTimeInterval _flingLast;
+    // A touch that stopped a fling (it goes no further), and whether the frame rate is the scroll
+    // rate (kScrollPreferredHz) now.
+    __weak UITouch *_flingStopTouch;
+    BOOL _scrollRate;
     // The events of kTapsKey ({ms, phase, x, y}, sorted), nil without the argument or after a refusal.
     NSArray<NSDictionary *> *_touchScript;
     // kWebDriverNetworkKey: the client address and the port asked for; _webdriverMode is the mode
@@ -1681,12 +1699,20 @@ static void printLine(NSDictionary *fields) {
     if (_pointerTouch) return;
     UITouch *touch = touches.anyObject;
     if (!touch) return;
+    // UIScrollView: a touch on a page that is in a fling stops the fling; it is not a tap.
+    if (_flingVelocity != 0) {
+        _flingVelocity = 0;
+        _flingStopTouch = touch;
+        fprintf(stderr, "{\"bubblepopFling\":\"stoppedByTouch\"}\n");
+        return;
+    }
     _pointerTouch = touch;
     [self pointer:BubblePopTouchDown at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
+    if (_flingStopTouch && [touches containsObject:_flingStopTouch]) return;
     UITouch *touch = _pointerTouch;
     if (!touch || ![touches containsObject:touch]) return;
     [self pointer:BubblePopTouchMove at:[touch locationInView:self] timestamp:touch.timestamp scripted:NO];
@@ -1694,6 +1720,10 @@ static void printLine(NSDictionary *fields) {
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
+    if (_flingStopTouch && [touches containsObject:_flingStopTouch]) {
+        _flingStopTouch = nil;
+        return;
+    }
     UITouch *touch = _pointerTouch;
     if (!touch || ![touches containsObject:touch]) return;
     _pointerTouch = nil;
@@ -1702,6 +1732,10 @@ static void printLine(NSDictionary *fields) {
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     (void)event;
+    if (_flingStopTouch && [touches containsObject:_flingStopTouch]) {
+        _flingStopTouch = nil;
+        return;
+    }
     UITouch *touch = _pointerTouch;
     if (!touch || ![touches containsObject:touch]) return;
     _pointerTouch = nil;
@@ -1737,8 +1771,22 @@ static void printLine(NSDictionary *fields) {
     if (!_host || dy == 0) return;
     if (bpk_view_scroll_by(_host, dy, [self gestureZoomUnit])) {
         _needsRender = YES;
+        [self setScrollRate:YES];
         [self setNeedsLayout];
     }
+}
+
+/// The display rate while a pan or fling runs (kScrollPreferredHz), and the animation rate
+/// (_displayHz) after it.
+- (void)setScrollRate:(BOOL)on {
+    if (_scrollRate == on) return;
+    _scrollRate = on;
+    if (_displayLink) _displayLink.preferredFrameRateRange = [self frameRateRange];
+}
+
+- (CAFrameRateRange)frameRateRange {
+    return _scrollRate ? CAFrameRateRangeMake(kScrollMinimumHz, kScrollPreferredHz, kScrollPreferredHz)
+        : CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, (float)_displayHz);
 }
 
 - (void)pagePan:(UIPanGestureRecognizer *)pan {
@@ -1748,29 +1796,38 @@ static void printLine(NSDictionary *fields) {
         [pan setTranslation:CGPointZero inView:self];
         [self scrollPageBy:dy];
     } else if (pan.state == UIGestureRecognizerStateEnded) {
-        // The fling: UIScrollViewDecelerationRateNormal, 0.998 of the speed each ms.
+        // The fling: UIScrollView.DecelerationRate.normal, 0.998 of the speed each ms, from the
+        // recognizer's velocity at release. Steps are timed from the last tick's target time.
         _flingVelocity = [pan velocityInView:self].y / 1000.0;
-        _flingLast = CACurrentMediaTime();
-        if (fabs(_flingVelocity) < kFlingStopPointsPerMs) _flingVelocity = 0;
-        else {
+        _flingLast = _tickTarget > 0 ? _tickTarget : CACurrentMediaTime();
+        if (fabs(_flingVelocity) < kFlingStopPointsPerMs) {
+            _flingVelocity = 0;
+            [self setScrollRate:NO];
+        } else {
             _needsRender = YES;
             [self setNeedsLayout];
         }
+    } else if (pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
+        [self setScrollRate:NO];
     }
 }
 
-/// One step of the fling at the time of a display link tick: the distance that the speed,
-/// falling by 0.998 each ms, covers since the last step.
-- (void)stepFling {
+/// One step of the fling for the frame of a display link tick: the distance that the speed,
+/// falling by 0.998 each ms, covers from the last step's time to `target`, the tick's
+/// targetTimestamp (the time the frame is shown). A tick that comes late or a rate of 60, 80 or
+/// 120 Hz gives the same path; a gap longer than 100 ms counts as 100 ms.
+- (void)stepFlingTo:(CFTimeInterval)target {
     if (_flingVelocity == 0) return;
-    CFTimeInterval now = CACurrentMediaTime();
-    double ms = MIN((now - _flingLast) * 1000.0, 100.0);
-    _flingLast = now;
+    double ms = MIN(MAX((target - _flingLast) * 1000.0, 0.0), 100.0);
+    _flingLast = target;
     double decay = pow(kFlingRatePerMs, ms);
     double distance = _flingVelocity * (decay - 1.0) / log(kFlingRatePerMs);
     _flingVelocity *= decay;
-    if (fabs(_flingVelocity) < kFlingStopPointsPerMs) _flingVelocity = 0;
     [self scrollPageBy:distance];
+    if (fabs(_flingVelocity) < kFlingStopPointsPerMs) {
+        _flingVelocity = 0;
+        [self setScrollRate:NO];
+    }
 }
 
 /// The end of a pinch: the engine chooses the new text zoom from the pinch scale; the scroll
@@ -2116,8 +2173,7 @@ static void printLine(NSDictionary *fields) {
     if (animating && !_displayLink) {
         [self endIdle];
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];
-        _displayLink.preferredFrameRateRange =
-            CAFrameRateRangeMake(kDisplayMinimumHz, kDisplayMaximumHz, (float)_displayHz);
+        _displayLink.preferredFrameRateRange = [self frameRateRange];
         _lastTickTimestamp = 0;
         [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     } else if (!animating) {
@@ -2622,7 +2678,7 @@ static double median(double *values, int count) {
         _statTickMs[_statTickCount++] = (link.timestamp - _lastTickTimestamp) * 1000.0;
     _lastTickTimestamp = link.timestamp;
     if (_navigationLoading && _host) [self pollNavigation];
-    [self stepFling];
+    [self stepFlingTo:link.targetTimestamp];
     [self drawFrame];
 }
 
