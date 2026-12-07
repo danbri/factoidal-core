@@ -2188,6 +2188,13 @@ cloud sessions or `danbri/factoidal-builds`, and remove a worktree's
 all work uncommitted and lost it; worktree build caches filled the laptop
 (more than 200 GB). Rule 3 of `skills/subagent-prompting/SKILL.md`.
 
+**Owner, 2026-12-07, verbatim: "Lean caching should allow lower weight worktrees but minor edits
+could also share a worktree if it has a single dedicated coordinator subagent."** So: a new
+worktree starts from the Lean build cache of a built tree of the same toolchain (copy
+`formal/lean4/.lake` and `labs/demos/foafnaut/.build`, then an incremental build), not from a cold
+build; and small edits go to one shared worktree that one coordinator subagent owns, which takes
+the edits in turn and lands them. The count below is then a disk rule, not a limit on parallel work.
+
 **Check `df -h /` before dispatching a worktree agent, cap concurrency at
 three, and remove each worktree in the same turn you land its commit.**
 Each worktree holds a 1.5-2.8 GB copy of the Lean build cache; seven live
