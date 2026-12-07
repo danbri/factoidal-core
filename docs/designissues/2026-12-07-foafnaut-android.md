@@ -262,3 +262,113 @@ second, `frameMsMedian`, `frameMsMax`, `cpuMs`, `cpuShare`, `rssMb`, `rssPeakMb`
 `displayHz`), the `bubblepopIdle` line when the page is at rest, and the same for one page
 loaded over Wi-Fi. Layers on and off (`--ei layers 0`). Sound: off on Android (stage 2b); the
 records do not include sound work.
+
+## 13. First run on the moto g06 (2026-12-07): four defects
+
+APK of commit `df51fd2354`, installed by the coordinator; the owner used the phone. Records from
+`adb logcat -s Foafnaut`:
+
+```
+{"bubblepopFrames":1,"seconds":27.360,"frameMsMax":27343.6,"renderMsMean":26309.1,"width":720,
+ "height":1517,"scale":1.91,"ticks":2,"renders":1,"turns":1,"skipped":1,"cpuMs":29631.1,
+ "cpuShare":1.08,"rssMb":341.8,"rssPeakMb":554.7,"threads":50,"displayHz":60}
+{"bubblepopIdle":{"seconds":0.000,"cpuMs":0.2}}
+```
+
+Settings (a new document, after taps on the chrome): one frame, `renderMsMean` 24,949.6,
+`cpuMs` 37,670 in 14.7 s (`cpuShare` 2.56). Idle wakes after that: 410 and 486 ms of CPU each,
+no frame. After a switch to another app and back: a black screen and "not responding" again.
+
+### 13.1 Defect 1: about 25 s for each render call that starts a new document
+
+Measured on Linux x86-64 (4-vCPU VM, `libweb-render.so` of `5a7fc4faafb`, the ident page,
+720 x 1517 at zoom unit 191, the request of the view host): session start 120 ms, first
+presentation turn 83 ms, first render call 30 ms (with `compositeLayers` 1: 32 ms). So the engine
+work of that frame is about 0.25 s on this VM; it does not explain 25 s on the phone, even with a
+Cortex-A55 several times slower.
+
+What the render call does on the phone after the engine call (`gpu.rs`, `layers.rs`): the plain
+path makes a render pipeline when the WGSL text from Lean changes; the layer path makes three
+(`raster`, `rasterGrouped`, `composite`). Facts:
+
+- The plain WGSL is the same text for both ident pages (21,546 bytes, same SHA-1), so the plain
+  pipeline is made once for each `Gpu`.
+- `Gpu::bind_frame_owner` dropped the whole `layers::Compositor` when the frame owner changed (a
+  new document, tab or session), and the pipelines with it: each new document made the layer
+  pipelines again. A navigation (Settings is `foafnaut://settings`) replaces the view host's
+  engine session (`lib.rs`, `std::mem::replace(&mut view.session, session)`), and the owner is
+  `FrameOwner::new(view.session.id(), 0)`. This matches "each new document costs about 25 s".
+- With Vulkan, `create_render_pipeline` runs the driver's shader compiler on the calling thread;
+  the Mali driver compiles in the process, so its time is process CPU (`cpuShare` 1.08 and 2.56).
+
+Not measured: the time of one pipeline on the Mali-G52. So the cause is a hypothesis with
+evidence, not a measurement. Changes in this landing:
+
+1. `Compositor::forget_owner` (layers.rs): a new owner drops the rasters, their ids and the
+   refusal; the shader texts, pipelines, layouts and sampler stay.
+2. `{"gpuPipeline":{"kind","wgslBytes","ms"}}` on standard error for each pipeline made (gpu.rs
+   `pipeline_made`; one line for each pipeline, so the desktop host prints it too).
+3. `{"bubblepopFrameSplit":{"result","frameMs","renderMs","ms":{engine,decode,plan,upload,
+   acquire,encode,submit,present}}}` for the first frame and each frame of 100 ms or more
+   (frame_loop.rs `split_line`, from `bpk_view_timing`). Pipelines of the plain path are in
+   `plan`; those of the layer path are in the composite part.
+4. The app is profileable from the shell (manifest, coordinator's commit `0d1c53a7c4`), for
+   simpleperf (skill, "Profile on the phone").
+
+Build flags were checked for the objects in `$BUBBLEPOP_WORK` on this VM (`flags-stamp.json` of
+`rt-obj`, `core-obj`, `time-obj`, `engine-obj`): Lean C and hand-written C `-O3 -DNDEBUG
+-fwrapv -ffp-contract=off` with the heartbeat removal, runtime C++ `-O3 -DNDEBUG`. The Rust host
+is `cargo build --release` (opt-level 3, no debug assertions), so wgpu has no validation layer
+(`InstanceFlags::from_build_config`). No `-O0` or debug part was found.
+
+Next, from the phone: the `gpuPipeline` lines say whether pipeline creation is the 25 s. If it
+is, the next steps are a Vulkan pipeline cache kept in the app's files directory (wgpu
+`PipelineCache`, Vulkan only; helps from the second start) and pipelines made on a worker thread
+before the first composite frame. If it is not, the simpleperf report names the function.
+
+### 13.2 Defect 2: the main thread waited for the engine
+
+Cause: `doFrame` (Choreographer, main thread) called `tick`, so the main thread was in the
+render call for 25 s; input waited, and Android showed "not responding" after 10 s. After a
+switch to another app, `surfaceChanged` and the next `doFrame` were on the main thread again.
+
+Change: every call into `libfoafnaut.so` runs on one thread, `foafnaut-render`: a Looper thread
+with its own Choreographer and a 64 MiB stack (the engine's Lean code recurses deeper than the
+1 MiB default stack of a Java thread allows). The main thread posts and never waits for work
+(it waits only for the thread's Handler to exist, at start). `surfaceDestroyed` posts the release
+and returns at once; a frame that is being made then fails to present on the old window, which
+is safe because the library holds its own reference to the `ANativeWindow`. The keyboard and the
+copy and share actions are posted back to the main thread. Touches made during a long frame wait
+in the render thread's queue and are sent in order after it.
+
+### 13.3 Defect 2b: a return to the app drew to the old window
+
+Cause: `render_frame` made the wgpu surface once, from the first `ANativeWindow`, and kept it.
+After a return to the app, Android gives a new `Surface`; the JNI layer released the old window,
+but the frames still went to the wgpu surface of the old one: a black screen.
+
+Change: the view host keeps the wgpu instance and the window pointer of its surface. When the
+pointer changes, or after `bpk_view_surface_gone` (called by the JNI `setSurface`, so a reused
+pointer value also counts), it makes a new surface on the same instance and
+`Gpu::replace_surface` keeps the device, its pipelines and the layer textures. The engine
+session is kept, so the next frame does not start the document again. Line on standard error:
+`{"bubblepopSurface":"replaced",...}`.
+
+### 13.4 Defect 3: the loop stopped before the page's script wake
+
+Cause: on iOS a tick that the skip rule answers returns before the display link rule, so the
+link keeps running. The Rust port computed the rule again for a skipped tick with `rendered:
+false`, so `keep_ticking` dropped the script wake. The ident page's first render says nothing
+animates natively; its script asks for the next turn (`nextWake` 26 ms of page time on Linux).
+The tick before that turn was skipped and the loop stopped: `ticks:2, renders:1, skipped:1`.
+
+Change: `frame_policy::skipped_activity` (the last render answered, the script wake as it is) and
+the test `a_page_with_a_script_wake_keeps_ticking_through_skipped_ticks` with the ident page's
+facts.
+
+### 13.5 Defect 4: `systemFonts listFailed`
+
+Cause: `native-core/src/system_fonts.rs` ran `fc-list` on every Unix that is not Apple; Android
+has no fontconfig. Change: on Android, no inventory and no line; text uses the bundled fonts.
+Reading `/system/etc/fonts.xml` and `/system/fonts` is not done: expected failure in
+`tools/android/test_build_android.py`, https://github.com/danbri/factoidal-core/issues/1495.
