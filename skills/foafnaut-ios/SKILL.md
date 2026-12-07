@@ -92,11 +92,16 @@ The public API can begin with navigation, supplied HTML plus a base URL, stop, a
 
 ## Browser chrome on iOS (issue 1473)
 
-The engine decides every item; UIKit only shows platform sheets from the engine's answers.
-Long press (0.5 s): `bpk_view_context_menu` (link from `nativeLinkHit`, items from
-`shellNativeMenu` with platform `ios`; console line `{"bubblepopLinkInfo":{"href"}}`), then
-`bpk_view_context_choose`. Tabs: one engine session per tab (`view-host/src/tabs.rs`); the tabs
-control answers `tabList` and the host shows a sheet; choices go through `tabControl`. Bookmarks,
+The engine decides every item and draws every menu (owner, 2026-12-07: "Lean, so it is portable.
+We can do more native later."). Long press (0.5 s): `bpk_view_context_menu` asks the engine to
+open its touch menu (`shellPopup` `open`, link from `nativeLinkHit`; `WebShell.openPopup`), which
+Lean draws over the page (`popupNodes`; a frame with it open is a plain frame, not a layers frame).
+The taps that follow go through `bpk_view_input` and `shellHit` (`popupAction`); a tap outside or
+Escape closes it (`hit_popup`: no tap reaches the page while it is shown). A row that needs the
+platform sets input bit 256; `bpk_view_host_action` gives `{"copy"}` (UIPasteboard) or `{"share"}`
+(UIActivityViewController). Tabs: one engine session per tab (`view-host/src/tabs.rs`); the tabs
+control opens the engine's list of tabs, the same touch menu (`shellPopup` `tabs`), whose rows give
+tab changes. No `UIAlertController` is left in `BubblePopView.m`. Bookmarks,
 history and Settings: the engine's profile in `<Application Support>/Foafnaut/profile.json`
 (`view-host/src/profile.rs`; record: section 10 of
 `docs/designissues/2026-11-08-browser-state-lws.md`). Tests: `tools/ios/test_start_request.py

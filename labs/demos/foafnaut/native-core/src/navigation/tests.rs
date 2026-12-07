@@ -393,24 +393,35 @@ fn the_bookmark_star_and_the_tab_list_carry_the_engines_answers() -> Result<()> 
     assert_eq!((shell["bookmarks"].clone(), shell["bookmarked"].clone()), (json!(true), json!(true)));
     let press = |kind| Event { kind, a: 40, b: 10, flags: 1 << 8, ..Event::default() };
     let clipboard = MemoryClip::default();
-    for (answer, check) in [
-        (json!({"control":"bookmark","bookmarkAction":"unbookmark"}), 0),
-        (json!({"control":"tabs","tabList":true}), 1),
-    ] {
-        replies = Replies::new([answer.clone(), answer]);
-        assert!(browser.address_input(&mut replies, START, START, &press(2), &clipboard)?.is_some());
-        let outcome = browser
-            .address_input(&mut replies, START, START, &press(4), &clipboard)?
-            .ok_or("no outcome")?;
-        assert_eq!(replies.requests[0]["platform"], "other");
-        if check == 0 {
-            assert_eq!(outcome.bookmark.as_deref(), Some("unbookmark"));
-            assert!(!outcome.tab_list);
-        } else {
-            assert!(outcome.tab_list && outcome.tab.is_none() && outcome.bookmark.is_none());
-        }
-        replies.done();
-    }
+    replies = Replies::new([
+        json!({"control":"bookmark","bookmarkAction":"unbookmark"}),
+        json!({"control":"bookmark","bookmarkAction":"unbookmark"}),
+    ]);
+    assert!(browser.address_input(&mut replies, START, START, &press(2), &clipboard)?.is_some());
+    let outcome = browser.address_input(&mut replies, START, START, &press(4), &clipboard)?.ok_or("no outcome")?;
+    assert_eq!(replies.requests[0]["platform"], "other");
+    assert_eq!(outcome.bookmark.as_deref(), Some("unbookmark"));
+    replies.done();
+    // The tabs control on a touch screen: the engine opens its list of tabs (`shellPopup` tabs),
+    // a touch menu drawn over the page; the host shows no sheet of its own (issue 1473).
+    let tabs = json!({"control":"tabs","tabList":true});
+    replies = Replies::new([tabs.clone(), tabs, json!({"address":START,"popup":true,"popupTabs":true,"handled":true})]);
+    browser.address_input(&mut replies, START, START, &press(2), &clipboard)?;
+    let outcome = browser.address_input(&mut replies, START, START, &press(4), &clipboard)?.ok_or("no outcome")?;
+    assert!(outcome.redraw && outcome.tab.is_none() && outcome.bookmark.is_none());
+    assert_eq!((replies.requests[2]["op"].clone(), replies.requests[2]["action"].clone()), (json!("shellPopup"), json!("tabs")));
+    let shell = browser.shell().ok_or("no shell")?;
+    assert_eq!((shell["popupTabs"].clone(), shell.get("handled")), (json!(true), None));
+    replies.done();
+    // A row of the list: the engine's tab change; the engine closes the menu.
+    let row = json!({"control":"popupNewTab","popupAction":{"action":"tab","tabChange":{"action":"open","active":1}}});
+    replies = Replies::new([row.clone(), row, json!({"address":START,"popup":false,"handled":true})]);
+    browser.address_input(&mut replies, START, START, &press(2), &clipboard)?;
+    let outcome = browser.address_input(&mut replies, START, START, &press(4), &clipboard)?.ok_or("no outcome")?;
+    assert!(matches!(outcome.tab.as_ref().map(|t| &t.change), Some(TabChange::Open { active: 1, .. })));
+    assert_eq!((replies.requests[2]["op"].clone(), replies.requests[2]["action"].clone()), (json!("shellPopup"), json!("close")));
+    assert_eq!(browser.shell().ok_or("no shell")?["popup"], false);
+    replies.done();
     Ok(())
 }
 

@@ -108,8 +108,6 @@ pub(super) struct Input {
     pub unsupported: Option<&'static str>,
     /// A tab change that the engine chose (new tab, select, close), with its destination.
     pub tab: Option<TabIntent<NoFile>>,
-    /// The tabs control asks for the list of tabs (`tabList`): the host shows it.
-    pub tab_list: bool,
     /// The committed document again with a new source (Settings after a change): restart it.
     pub reload: Option<(String, String)>,
     /// Text that an engine menu item copies; the host puts it on the system pasteboard.
@@ -646,7 +644,6 @@ impl BrowserView {
             input.unsupported = chrome_unsupported(&outcome);
             input.destination = outcome.destination;
             input.tab = outcome.tab;
-            input.tab_list = outcome.tab_list;
             input.copy = outcome.copy;
             input.share = outcome.share;
             if let Some(action) = &outcome.bookmark {
@@ -905,6 +902,16 @@ mod tests {
                 "shellKey" => json!({"address":self.field,"key":request["key"]}),
                 // The touch menu in small (`WebShell.popupHit`): four rows of 44 pixels from row
                 // 1300, else outside; the actions of `shellHit` `popupAction`.
+                // The list of tabs in small: row 0 selects tab 0, row 1 opens a tab.
+                "shellHit" if request["shell"]["popupTabs"] == true => {
+                    match request["y"].as_u64().unwrap_or(0) {
+                        1300..1344 => json!({"control":"popupTab:0","popupAction":{"action":"tab",
+                            "tabChange":{"action":"select","active":0}}}),
+                        1344..1388 => json!({"control":"popupNewTab","popupAction":{"action":"tab",
+                            "tabChange":{"action":"open","active":1}}}),
+                        _ => json!({"control":"popupOutside"}),
+                    }
+                }
                 "shellHit" if request["shell"]["popup"] == true => {
                     let link = request["shell"]["contextLink"].clone();
                     let y = request["y"].as_u64().unwrap_or(0);
@@ -919,12 +926,17 @@ mod tests {
                         None => json!({"control":"popupOutside"}),
                     }
                 }
+                "shellPopup" if request["action"] == "tabs" =>
+                    json!({"address":request["shell"]["address"],"popup":true,"popupTabs":true,"handled":true}),
                 "shellPopup" if request["action"] == "close" =>
                     json!({"address":request["shell"]["address"],"popup":false,"context":"","handled":true}),
                 "shellPopup" if request["link"].is_string() =>
                     json!({"address":request["shell"]["address"],"popup":true,"context":"link",
                         "contextLink":request["link"],"handled":true}),
                 "shellPopup" => json!({"address":request["shell"]["address"],"handled":false}),
+                "shellHit" if request["y"].as_u64().is_some_and(|y| y < CHROME)
+                    && request["x"].as_u64().is_some_and(|x| x >= 1100) =>
+                    json!({"control":"tabs","tabList":request["platform"] == "ios"}),
                 "shellHit" => {
                     if request["y"].as_u64().is_some_and(|y| y < CHROME) {
                         json!({"control":"address"})
@@ -1586,6 +1598,36 @@ mod tests {
         assert_eq!(ops(&log), [(0, "shellPopup:close".to_owned())]);
         // A press with no link: no href and no menu.
         assert_eq!(view.context_menu(&mut page, 300, 300)?, json!({"href":null,"handled":false}));
+        Ok(())
+    }
+
+    #[test]
+    fn the_tabs_control_opens_the_engines_list_of_tabs_and_its_rows_change_tabs() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(5, None, [1206, 2334], true);
+        let tap = |view: &mut BrowserView, page: &mut Fake, x: i32, y: i32| -> Result<Input> {
+            assert!(view.input(page, &event(TOUCH_DOWN, x, y))?.consumed);
+            let up = view.input(page, &event(TOUCH_UP, x, y))?;
+            assert!(up.consumed);
+            Ok(up)
+        };
+        log.borrow_mut().clear();
+        let opened = tap(&mut view, &mut page, 1150, 20)?;
+        assert!(opened.redraw && opened.tab.is_none());
+        let asked = log.borrow().iter().find(|(_, r)| r["op"] == "shellPopup").map(|(_, r)| r.clone())
+            .ok_or("no list request")?;
+        assert_eq!((asked["action"].clone(), asked["width"].clone(), asked["height"].clone()),
+            (json!("tabs"), json!(1206), json!(2334)));
+        let select = tap(&mut view, &mut page, 300, 1305)?.tab.ok_or("no tab change")?;
+        assert!(matches!(select.change, shared::TabChange::Select { active: 0 }));
+        tap(&mut view, &mut page, 1150, 20)?;
+        let new = tap(&mut view, &mut page, 300, 1350)?.tab.ok_or("no tab change")?;
+        assert!(matches!(new.change, shared::TabChange::Open { active: 1, .. }));
+        // A tap outside closes the list and changes nothing.
+        tap(&mut view, &mut page, 1150, 20)?;
+        assert!(tap(&mut view, &mut page, 300, 300)?.tab.is_none());
+        assert_eq!(view.browser.shell().ok_or("no shell")?["popup"], false);
         Ok(())
     }
 
