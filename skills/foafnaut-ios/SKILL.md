@@ -90,6 +90,18 @@ Use one BubblePopKit session per view. Keep the raw engine JSON ABI and GPU hand
 
 The public API can begin with navigation, supplied HTML plus a base URL, stop, and delegate events for commit, completion and failure. Add history and script evaluation only after their lifecycle and resource rules have tests.
 
+## Browser chrome on iOS (issue 1473)
+
+The engine decides every item; UIKit only shows platform sheets from the engine's answers.
+Long press (0.5 s): `bpk_view_context_menu` (link from `nativeLinkHit`, items from
+`shellNativeMenu` with platform `ios`; console line `{"bubblepopLinkInfo":{"href"}}`), then
+`bpk_view_context_choose`. Tabs: one engine session per tab (`view-host/src/tabs.rs`); the tabs
+control answers `tabList` and the host shows a sheet; choices go through `tabControl`. Bookmarks,
+history and Settings: the engine's profile in `<Application Support>/Foafnaut/profile.json`
+(`view-host/src/profile.rs`; record: section 10 of
+`docs/designissues/2026-11-08-browser-state-lws.md`). Tests: `tools/ios/test_start_request.py
+--runtime`. The Objective-C is not compiled by any Linux gate: run the Mac syntax check (trap 16).
+
 ## Physical iPhone: traps that cost time
 
 Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
