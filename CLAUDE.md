@@ -1852,6 +1852,25 @@ phone builds go through TestFlight (any network; friends' phones); measured phon
 `devicectl` on one network or the cable. Signing keys and the App Store Connect API key stay in
 the owner's keychain or in CI secrets, never in a chat or in the repository.
 
+### Goal: mobile Foafnaut browsers on iOS and Android, with LWS pods (owner, 2026-12-07)
+
+Owner, 2026-12-07, verbatim (`/goal`): "performant stable mobile foafnaut browsers on ios and android
+(with remote LWS pods for bookmarks, history etc.)."
+
+- Both phones are measures: the owner's iPhone 17 Pro and a low-end Motorola moto g06 (MediaTek
+  Helio G81, Mali-G52, 4 GB; owner: "should be a good test of whether our browser respects the low
+  end"). A speed or stability result names the device and the build commit.
+- Bookmarks and history are stored in a remote LWS pod when one is set (the earlier rule of the
+  same day). Tracking: https://github.com/danbri/factoidal-core/issues/1500 (bookmarks in a remote
+  LWS pod), https://github.com/danbri/factoidal-core/issues/1473 (iOS browser),
+  https://github.com/danbri/factoidal-core/issues/1495 (Android).
+- Coordinator's reading, not the owner's words: under this goal the coordinator chose the open
+  decisions of issue 1500 so the work can go on, each to be changed if the owner says otherwise:
+  (a) first login method: an access token pasted into Settings and kept in the OS keychain;
+  Solid-OIDC or the project's authorization server comes next; (b) no copy or sync of the
+  bookmarks kept on the device when a pod is set; the pod is the store from then on; (c) history
+  goes to the same pod, in its own container, with the same rules.
+
 ### Settings: "Boring mode: on" first (owner, 2026-12-07)
 
 Owner, 2026-12-07, verbatim: "First option in Settings should be: Boring mode: on. This will try to
