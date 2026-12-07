@@ -35,36 +35,34 @@ private def residueSub (d a b : Nat) : Nat := (a+d-b)%d
 
 -- Formulas using only reduced input coordinates and the divisor.
 private def residueDouble (d : Nat) (a : Projective) : Projective :=
-  let p := residuePoint d a
-  if p.z = 0 ∨ p.y = 0 then residuePoint d infinity
+  if (a.z%d) = 0 ∨ (a.y%d) = 0 then residuePoint d infinity
   else
-    let a := residueMul d p.x p.x
-    let b := residueMul d p.y p.y
+    let a := residueMul d (a.x%d) (a.x%d)
+    let b := residueMul d (a.y%d) (a.y%d)
     let c := residueMul d b b
-    let v := residueMul d (4%d) (residueMul d p.x b)
+    let v := residueMul d (4%d) (residueMul d (a.x%d) b)
     let e := residueMul d (3%d) a
     let x := residueSub d (residueMul d e e) (residueMul d (2%d) v)
     let y := residueSub d (residueMul d e (residueSub d v x)) (residueMul d (8%d) c)
-    ⟨x, y, residueMul d (2%d) (residueMul d p.y p.z)⟩
+    ⟨x, y, residueMul d (2%d) (residueMul d (a.y%d) (a.z%d))⟩
 
 private def residueMixed (d : Nat) (a : Projective) (q : AffinePoint) : Projective :=
-  let p := residuePoint d a
-  if p.z = 0 then residuePoint d (lift q)
+  if (a.z%d) = 0 then residuePoint d (lift q)
   else
-    let zz := residueMul d p.z p.z
+    let zz := residueMul d (a.z%d) (a.z%d)
     let u := residueMul d (q.x%d) zz
-    let s := residueMul d (q.y%d) (residueMul d zz p.z)
-    let h := residueSub d u p.x
-    let t := residueSub d s p.y
+    let s := residueMul d (q.y%d) (residueMul d zz (a.z%d))
+    let h := residueSub d u (a.x%d)
+    let t := residueSub d s (a.y%d)
     if h = 0 then
       if t = 0 then residueDouble d a else residuePoint d infinity
     else
       let hh := residueMul d h h
       let hhh := residueMul d h hh
-      let v := residueMul d p.x hh
+      let v := residueMul d (a.x%d) hh
       let x := residueSub d (residueSub d (residueMul d t t) hhh) (residueMul d (2%d) v)
-      let y := residueSub d (residueMul d t (residueSub d v x)) (residueMul d p.y hhh)
-      ⟨x, y, residueMul d p.z h⟩
+      let y := residueSub d (residueMul d t (residueSub d v x)) (residueMul d (a.y%d) hhh)
+      ⟨x, y, residueMul d (a.z%d) h⟩
 
 /-- Kind: executable refinement. Says: actual guarded projective doubling
 commutes with coordinate reduction and divisor-ring formula evaluation.
@@ -79,11 +77,7 @@ theorem g1_order_cert_reduce_double_output (a : Projective) (d : Nat)
     have h : a.z = 0 ∨ a.y = 0 := Or.inl hz
     have h' : a.z%d = 0 ∨ a.y%d = 0 := Or.inl hz'
     simp only [double, residueDouble, residuePoint]
-    simp only [if_pos h]
-    split
-    · rfl
-    · rename_i hc
-      exact False.elim (hc h')
+    simp only [if_pos h, if_pos h']
   · have hz' : a.z%d ≠ 0 := fun h => hz (hzEq.mpr h)
     have hyEq := g1_order_cert_reduce_y a d hd hd1 hz hg
     by_cases hy : a.y = 0
@@ -91,21 +85,14 @@ theorem g1_order_cert_reduce_double_output (a : Projective) (d : Nat)
       have h : a.z = 0 ∨ a.y = 0 := Or.inr hy
       have h' : a.z%d = 0 ∨ a.y%d = 0 := Or.inr hy'
       simp only [double, residueDouble, residuePoint]
-      simp only [if_pos h]
-      split
-      · rfl
-      · rename_i hc
-        exact False.elim (hc h')
+      simp only [if_pos h, if_pos h']
     · have hy' : a.y%d ≠ 0 := fun h => hy (hyEq.mpr h)
       have h : ¬ (a.z = 0 ∨ a.y = 0) := fun h => h.elim hz hy
       have h' : ¬ (a.z%d = 0 ∨ a.y%d = 0) := fun h => h.elim hz' hy'
       simp only [double, residueDouble, residuePoint]
-      simp only [if_neg h]
-      split
-      · rename_i hc
-        exact False.elim (h' hc)
-      · simp only [sq, residueMul, residueSub,
-          g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
+      simp only [if_neg h, if_neg h']
+      simp only [sq, residueMul, residueSub,
+        g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
 
 /-- Kind: executable refinement. Says: actual guarded mixed addition
 commutes with coordinate reduction, including lift, equal, opposite and
@@ -118,11 +105,7 @@ theorem g1_order_cert_reduce_mixed_output (a : Projective) (q : AffinePoint)
   by_cases hz : a.z = 0
   · have hz' := hzEq.mp hz
     simp only [addMixed, residueMixed, residuePoint]
-    simp only [if_pos hz]
-    split
-    · rfl
-    · rename_i hc
-      exact False.elim (hc hz')
+    simp only [if_pos hz, if_pos hz']
   · have hz' : a.z%d ≠ 0 := fun h => hz (hzEq.mpr h)
     let h := subF (mulF q.x (sq a.z)) a.x
     let t := subF (mulF q.y (mulF (sq a.z) a.z)) a.y
@@ -151,47 +134,22 @@ theorem g1_order_cert_reduce_mixed_output (a : Projective) (q : AffinePoint)
           simp only [traceMixedGuard, if_neg hz] at hg
           simpa only [if_pos hh, if_pos ht] using hg
         simp only [addMixed, residueMixed, residuePoint]
-        simp only [if_neg hz, if_pos hh, if_pos ht]
-        split
-        · rename_i hc
-          exact False.elim (hz' hc)
-        · split
-          · split
-            · exact g1_order_cert_reduce_double_output a d hd hd1 hp hg'
-            · rename_i hc
-              exact False.elim (hc ht')
-          · rename_i hc
-            exact False.elim (hc hh')
+        simp only [if_neg hz, if_neg hz', if_pos hh, if_pos ht, if_pos hh', if_pos ht']
+        exact g1_order_cert_reduce_double_output a d hd hd1 hp hg'
       · have ht' : ttR ≠ 0 := fun ht' => ht ((hb.2.1 hh).mpr (tEq.trans ht'))
         dsimp only [h] at hh
         dsimp only [t] at ht
         dsimp only [hhR] at hh'
         dsimp only [ttR] at ht'
         simp only [addMixed, residueMixed, residuePoint]
-        simp only [if_neg hz, if_pos hh, if_neg ht]
-        split
-        · rename_i hc
-          exact False.elim (hz' hc)
-        · split
-          · split
-            · rename_i hc
-              exact False.elim (ht' hc)
-            · rfl
-          · rename_i hc
-            exact False.elim (hc hh')
+        simp only [if_neg hz, if_neg hz', if_pos hh, if_neg ht, if_pos hh', if_neg ht']
     · have hh' : hhR ≠ 0 := fun hh' => hh (hb.1.mpr (hEq.trans hh'))
       dsimp only [h] at hh
       dsimp only [hhR] at hh'
       simp only [addMixed, residueMixed, residuePoint]
-      simp only [if_neg hz, if_neg hh]
-      split
-      · rename_i hc
-        exact False.elim (hz' hc)
-      · split
-        · rename_i hc
-          exact False.elim (hh' hc)
-        · simp only [sq, residueMul, residueSub,
-            g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
+      simp only [if_neg hz, if_neg hz', if_neg hh, if_neg hh']
+      simp only [sq, residueMul, residueSub,
+        g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
 
 #print axioms EthereumConsensus.BLS.g1_order_cert_reduce_sub_exact
 #print axioms EthereumConsensus.BLS.g1_order_cert_reduce_double_output
