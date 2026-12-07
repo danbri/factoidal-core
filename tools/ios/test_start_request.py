@@ -19,6 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 results = []
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--runtime", action="store_true", help="run the portable Rust transport tests")
+parser.add_argument("--lib", help="an engine library (libweb-render.so): also draw the offline page "
+                    "through the view host's engine requests (test_offline_page_draws.py)")
 args = parser.parse_args()
 
 
@@ -466,6 +468,13 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
                               str(root / "Cargo.toml")])
         check("UIKit runtime, browser adapter, profile, tabs, bundled font, persistent cookie and "
               "script network tests pass", run.returncode == 0)
+
+if args.lib:
+    # The offline page and a small canvas page must draw pixels, not one colour (issue 1473).
+    env = dict(os.environ, FOAFNAUT_AUDIO_SINK=os.environ.get("FOAFNAUT_AUDIO_SINK", "null"))
+    run = subprocess.run([sys.executable, os.path.join(HERE, "test_offline_page_draws.py"), "--lib", args.lib],
+                         env=env)
+    check("the offline page and a canvas page draw their canvases", run.returncode == 0)
 
 print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
 sys.exit(0 if all(results) else 1)
