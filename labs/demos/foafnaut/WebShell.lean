@@ -600,6 +600,11 @@ when the host supplies its bundled monospace face. -/
 structure AddressFont where
   advance : Nat := 1
   glyphs : Array (Option (List Rendering.Geometry)) := #[]
+  /-- The address text shaped with the held faces (the monospace face first, then the page
+  font list with its fallback faces, emoji included), when the text has a character that
+  the outlines above do not draw (`AddressFont.needsShaping`). The engine shapes it once for
+  each text and font list (`WebDocument.chromeAddressFont`); the chrome only reads it. -/
+  shaped : Option (String × Rendering.FontProvider.Word) := none
 
 private def addressText (font : AddressFont) (c : Rendering.Color)
     (value : String) (x y size : Nat) : List Rendering.Node :=
@@ -632,6 +637,161 @@ private def fitEnd (s : Shell) (value : String) (room : Nat) : String :=
   let limit := room/charWidth s
   if value.length <= limit then value
   else ".." ++ String.ofList (value.toList.drop (value.length-(limit-min limit 2)))
+
+/-! ### Shaped address text (issue 1473)
+
+An address with a character outside printable ASCII (an emoji, a letter of another script)
+is drawn from the word that the engine shaped with its font list and fallback faces, as page
+text is (`Layout.colourNode` for a colour glyph, the outline for the others). Its caret,
+selection, cut of a long address and hit test use the shaped advances. A printable ASCII
+address keeps the monospace cells of 6 lettering pixels; with no face held, every address
+keeps the bitmap path (`addressText_empty`). -/
+
+/-- The text needs the shaped path: it has a character outside printable ASCII, or one that
+the monospace outlines do not have. -/
+def AddressFont.needsShaping (font : AddressFont) (text : String) : Bool :=
+  text.any fun c => c.toNat < 32 || c.toNat > 126 ||
+    (!font.glyphs.isEmpty && (font.glyphs[c.toNat-32]?).join.isNone)
+
+/-- The shaped word of `text`, when `text` needs it and the engine gave it. -/
+def AddressFont.wordFor (font : AddressFont) (text : String) : Option Rendering.FontProvider.Word :=
+  if !font.needsShaping text then none else
+  match font.shaped with
+  | some (t,w) => if t == text && !w.glyphs.isEmpty then some w else none
+  | none => none
+
+/-- Pixels for one font unit of the word at lettering size `size`: the monospace cell
+(`advance` units) is 6 lettering pixels wide, as in the outline and bitmap paths; with no
+monospace face the em is 10 lettering pixels. -/
+def AddressFont.scaleOf (font : AddressFont) (word : Rendering.FontProvider.Word) (size : Nat) : Float :=
+  if font.glyphs.isEmpty then Float.ofNat (10*size)/(if word.unitsPerEm > 0 then word.unitsPerEm else 1000)
+  else Float.ofNat (6*size)/Float.ofNat (max 1 font.advance)
+
+/-- The left edge, in pixels from the start of the word, of each character `0 .. n` of a
+word of `n` characters, and whether a cluster starts there (a place for the caret and for a
+cut). A character inside a cluster (a ZWJ sequence, a mark) has the edge of its cluster's
+start; `n` has the word's advance. -/
+def caretEdges (word : Rendering.FontProvider.Word) (n : Nat) (scale : Float) : Array Float × Array Bool := Id.run do
+  let mut starts : Array (Option Float) := Array.replicate (n+1) none
+  for g in word.glyphs do
+    if g.clusterStart < n then
+      let x := g.x*scale
+      starts := starts.modify g.clusterStart fun o => some (match o with | some v => min v x | none => x)
+  let mut edges : Array Float := #[]
+  let mut stops : Array Bool := #[]
+  let mut last : Float := 0
+  for i in [:n+1] do
+    let e := if i == n then some (word.advance*scale) else starts[i]!
+    match e with
+    | some x => last := x; edges := edges.push x; stops := stops.push true
+    | none => edges := edges.push last; stops := stops.push (i == 0)
+  return (edges,stops)
+
+/-- The address as shaped text in its field: characters `first ..< last` are shown, `lead`
+pixels after the text's start (the width of a ".." mark when the start is cut), with a ".."
+mark after them when `last` is before the end. -/
+structure AddressView where
+  word : Rendering.FontProvider.Word
+  scale : Float
+  edges : Array Float
+  stops : Array Bool
+  first : Nat
+  last : Nat
+  lead : Nat
+
+private def pixel (x : Float) : Nat := if x > 0 then x.round.toUInt64.toNat else 0
+
+/-- The view of `text` in `room` pixels at lettering size `size`. `cutEnd`: a long text keeps
+its start (the page loads); otherwise it keeps its end, which tells pages apart. The cuts are
+at cluster starts, so no emoji sequence is drawn in part. -/
+def addressView (font : AddressFont) (text : String) (room size : Nat) (cutEnd : Bool) : Option AddressView := do
+  let word ← font.wordFor text
+  let n := text.length
+  let scale := font.scaleOf word size
+  let (edges,stops) := caretEdges word n scale
+  let total := edges[n]!
+  let base : AddressView := ⟨word,scale,edges,stops,0,n,0⟩
+  if total <= Float.ofNat room then return base
+  let mark := 12*size
+  let fits := Float.ofNat (room-min room mark)
+  if cutEnd then
+    -- The last cluster start whose text from 0 fits.
+    let last := (List.range (n+1)).foldl (fun best i => if stops[i]! && edges[i]! <= fits then i else best) 0
+    return {base with last}
+  else
+    -- The first cluster start whose text to the end fits.
+    let first := (List.range (n+1)).reverse.foldl (fun best i => if stops[i]! && total-edges[i]! <= fits then i else best) n
+    return {base with first,lead := mark}
+
+/-- The x of the caret before character `i`, from the field's text start `textX`. -/
+def AddressView.caretX (v : AddressView) (textX i : Nat) : Nat :=
+  let i := min v.last (max v.first i)
+  textX+v.lead+pixel (v.edges[i]!-v.edges[v.first]!)
+
+/-- The glyphs of the characters `a ..< b` (of those shown) in colour `c`, on the baseline of
+the bitmap rows (`y+7*size`). -/
+def AddressView.glyphNodes (v : AddressView) (c : Rendering.Color) (textX y size a b : Nat) : List Rendering.Node :=
+  let a := max a v.first
+  let b := min b v.last
+  let left := Float.ofNat (textX+v.lead)-v.edges[v.first]!
+  let top := Float.ofNat (y+7*size)-v.word.ascent*v.scale
+  v.word.glyphs.toList.flatMap fun g =>
+    if g.clusterStart < a || g.clusterStart >= b then [] else
+    let x := left+g.x*v.scale
+    let gy := top+g.y*v.scale
+    match Rendering.Layout.colourNode 0 g x gy v.scale c with
+    | some (.paint item) => [.paint {item with source := none}]
+    | some other => [other]
+    | none => g.geometry.map fun geometry =>
+      .paint {primitive := {geometry, style := {fill := .solid c}, transform := ⟨v.scale,0,0,v.scale,x,gy⟩}}
+
+/-- The ".." marks of a cut view, drawn as other address text. -/
+def AddressView.marks (v : AddressView) (font : AddressFont) (c : Rendering.Color) (textX y size : Nat) : List Rendering.Node :=
+  (if v.first > 0 then addressText font c ".." textX y size else []) ++
+  (if v.last < v.edges.size-1 then addressText font c ".." (v.caretX textX v.last) y size else [])
+
+/-- The character index nearest to the press at `x`: the cluster start among those shown
+whose caret is closest. -/
+def AddressView.indexAt (v : AddressView) (textX x : Nat) : Nat :=
+  (List.range (v.last+1-v.first)).foldl (fun best k =>
+    let i := v.first+k
+    if !v.stops[i]! then best else
+    let d := fun j => let cx := v.caretX textX j; if cx > x then cx-x else x-cx
+    if d i < d best then i else best) v.first
+
+theorem AddressFont.wordFor_empty (text : String) : AddressFont.wordFor {} text = none := by
+  unfold AddressFont.wordFor; split <;> rfl
+
+/-- Kind: equality. Says: with no face held (`{}`), no address has a shaped view, so the field
+draws every address with the cell path of `addressText_empty`. Does not say: what is drawn
+when a face is held. -/
+theorem addressView_empty (text : String) (room size : Nat) (cutEnd : Bool) :
+    addressView {} text room size cutEnd = none := by
+  simp [addressView, AddressFont.wordFor_empty]
+
+#print axioms addressView_empty
+
+-- A word of three characters: `a` (600 units), an emoji of 1000 units, `b` (600 units); a
+-- monospace cell of 600 units, so at lettering size 2 a cell is 12 px and the emoji 20 px.
+private def wideText : String := String.ofList ['a',Char.ofNat 0x1F995,'b']
+private def wideWord : Rendering.FontProvider.Word :=
+  ⟨wideText,"",0,"","",16,1000,800,200,0,
+   #[⟨1,0,0,600,0,1,[],none⟩,⟨2,600,0,1000,1,2,[.rect 0 0 10 10],none⟩,⟨3,1600,0,600,2,3,[],none⟩],2200⟩
+private def wideFont : AddressFont :=
+  {advance := 600, glyphs := Array.replicate 95 (some []), shaped := some (wideText,wideWord)}
+#guard wideFont.needsShaping wideText && !wideFont.needsShaping "https://example.org/a"
+-- Printable ASCII keeps the cells even when a shaped word is given.
+#guard (addressView wideFont "ab" 1000 2 false).isNone
+-- The caret after the emoji is 20 px after the caret before it; the cells around are 12 px.
+#guard (addressView wideFont wideText 1000 2 false).map (fun v => (List.range 4).map (v.caretX 0)) == some [0,12,32,44]
+-- A press goes to the nearest caret place.
+#guard (addressView wideFont wideText 1000 2 false).map (fun v => [v.indexAt 0 20,v.indexAt 0 25,v.indexAt 0 100]) == some [1,2,3]
+-- 40 px of room: the start is cut at a cluster start, after a ".." mark of 24 px.
+#guard (addressView wideFont wideText 40 2 false).map (fun v => (v.first,v.lead,v.caretX 0 2,v.caretX 0 3)) == some (2,24,24,36)
+-- The page loads: the end is cut instead.
+#guard (addressView wideFont wideText 40 2 true).map (fun v => (v.first,v.last)) == some (0,1)
+-- The emoji glyph is drawn from its outline, scaled by 0.02, at 12 px.
+#guard ((addressView wideFont wideText 1000 2 false).map fun v => (v.glyphNodes (hex 0 0 0) 0 0 2 0 3).length) == some 1
 
 /-- 7 by 7 icons. -/
 private def icon : String → List Nat
@@ -714,7 +874,28 @@ private def addressStatus (s : Shell) (t : Theme) (box : Box) : List Rendering.N
 private def shownAddress (s : Shell) (room : Nat) : String :=
   if (s.loading || s.loadFailed) && !s.focused then fit s s.address room else fitEnd s s.address room
 
-private def addressNodes (s : Shell) (t : Theme) (box : Box) : List Rendering.Node :=
+/-- The body, the selection mark and the caret (as a function of its width, top and height)
+of an address drawn from its shaped word (`addressView`), or none when the address keeps
+the monospace cells. The colours are those of the cell path. -/
+private def shapedAddress (font : AddressFont) (s : Shell) (t : Theme) (textX textY room size : Nat) :
+    Option (List Rendering.Node × List Rendering.Node × (Nat → Nat → Nat → List Rendering.Node)) := do
+  let v ← addressView font s.address room size ((s.loading || s.loadFailed) && !s.focused)
+  let u := unit s
+  let clampI := fun (i : Nat) => min v.last (max v.first i)
+  let lo := clampI (min s.anchor s.cursor)
+  let hi := clampI (max s.anchor s.cursor)
+  let n := s.address.length
+  let selecting := s.focused && hi > lo
+  let glyphs := fun (c : Rendering.Color) (a b : Nat) => v.glyphNodes c textX textY size a b
+  let body := (if selecting then glyphs t.wellInk 0 lo ++ glyphs t.selectedInk lo hi ++ glyphs t.wellInk hi n
+    else glyphs t.wellInk 0 n) ++ v.marks font t.wellInk textX textY size
+  let marked := if selecting
+    then [paint t.selected (v.caretX textX lo-u) (textY-u) (v.caretX textX hi-v.caretX textX lo) (7*size+2*u)] else []
+  let cursor := fun (w top h : Nat) =>
+    if s.focused && hi == lo then [paint t.accent (v.caretX textX s.cursor) top w h] else []
+  return (body,marked,cursor)
+
+private def addressNodes (font : AddressFont) (s : Shell) (t : Theme) (box : Box) : List Rendering.Node :=
   let u := unit s
   let size := dot s
   let textX := box.x+22*u
@@ -740,6 +921,9 @@ private def addressNodes (s : Shell) (t : Theme) (box : Box) : List Rendering.No
     then [paint t.selected (textX+lo*charWidth s-u) (textY-u) ((hi-lo)*charWidth s) (7*size+2*u)] else []
   -- As in a macOS text field, a selection hides the caret.
   let cursor := if s.focused && hi == lo then [paint t.accent (textX+column s.cursor*charWidth s) (textY-u) (5*size) (7*size+2*u)] else []
+  let (body,marked,cursor) := match shapedAddress font s t textX textY room size with
+    | some (b,m,c) => (b,m,c (5*size) (textY-u) (7*size+2*u))
+    | none => (body,marked,cursor)
   bevel s t t.well false box.x box.y box.w box.h ++ prompt ++ marked ++ cursor ++ body ++ addressStatus s t box
 
 /-- What the find field shows after the text: the current match and the count, or none. -/
@@ -923,6 +1107,10 @@ private def flatAddress (font : AddressFont) (s : Shell) (t : Theme) (box : Box)
   let marked := if selecting
     then [paint t.selected (textX+lo*charWidth s-u) (textY-u) ((hi-lo)*charWidth s) (7*size+2*u)] else []
   let cursor := if s.focused && hi == lo then [paint t.accent (textX+column s.cursor*charWidth s) (textY-2*u) (max 1 (3*u/2)) (7*size+4*u)] else []
+  -- Text with a character the monospace cells do not draw: the shaped word (issue 1473).
+  let (body,marked,cursor) := match shapedAddress font s t textX textY room size with
+    | some (b,m,c) => (b,m,c (max 1 (3*u/2)) (textY-2*u) (7*size+4*u))
+    | none => (body,marked,cursor)
   let r := box.h/2
   let field := if s.focused
     then rounded t.accent (box.x-2*u) (box.y-2*u) (box.w+4*u) (box.h+4*u) (r+2*u) ++ rounded t.base box.x box.y box.w box.h r
@@ -1036,7 +1224,7 @@ private def swipeNodes (s : Shell) (t : Theme) (width : Nat) : List Rendering.No
     [paint t.ink (if back then 0 else width-fill) lineY fill (edge s)]
 
 /-- The controls of the full chrome in theme `t`, with no edge. -/
-private def controlNodes (s : Shell) (t : Theme) (width : Nat) : List Rendering.Node := Id.run do
+private def controlNodes (s : Shell) (t : Theme) (width : Nat) (font : AddressFont := {}) : List Rendering.Node := Id.run do
   let u := unit s
   let row := tabRow s width
   let mut out := [paint t.back 0 0 width row,paint t.base 0 row width (navRow s)]
@@ -1054,7 +1242,7 @@ private def controlNodes (s : Shell) (t : Theme) (width : Nat) : List Rendering.
       out := out ++ (if down box.name then bevel s t t.back false box.x box.y box.w box.h else []) ++
         iconAt s t.ink "close" (sink box.name box)
     | ["newTab"] => out := out ++ face box ++ iconAt s t.ink "newTab" (sink box.name box)
-    | ["address"] => out := out ++ addressNodes s t box
+    | ["address"] => out := out ++ addressNodes font s t box
     | ["find"] => out := out ++ findNodes s t box
     | [name] =>
       if menuItemNames.contains name then
@@ -1188,7 +1376,7 @@ and fades in over the second half. -/
 def nodes (s : Shell) (width : Nat) (font : AddressFont := {}) : List Rendering.Node :=
   let t := themeOf s
   let controlNodes := fun (s : Shell) (t : Theme) (width : Nat) =>
-    if t.flat then flatControlNodes s t width font else controlNodes s t width
+    if t.flat then flatControlNodes s t width font else controlNodes s t width font
   if s.collapse == 0 then controlNodes s t width ++ edgeNodes s t width ++ swipeNodes s t width else
   let p := min 100 s.collapse
   let lift := fullHeight s width-height s width
@@ -1247,6 +1435,25 @@ theorem compose_links (s : Shell) (page : Rendering.Scene) (width height' : Nat)
 /-- The longest address the bar takes. -/
 def maxAddress : Nat := 2048
 
+/-- The character index of a press at `x` (backing pixels) in the address field of a window
+`width` wide (issue 1473): the cluster start nearest to it by the shaped advances
+(`AddressView.indexAt`), or the nearest monospace cell. -/
+def addressIndexAt (font : AddressFont) (s : Shell) (width x : Nat) : Nat :=
+  let u := unit s
+  let size := dot s
+  match (boxes s width).find? (·.name == "address") with
+  | none => s.cursor
+  | some box =>
+    let textX := box.x+22*u
+    let room := box.w-28*u-addressStatusWidth s box
+    let cutEnd := (s.loading || s.loadFailed) && !s.focused
+    match addressView font s.address room size cutEnd with
+    | some v => v.indexAt textX x
+    | none =>
+      let shown := shownAddress s room
+      let c := min shown.length ((x+3*size-textX)/(6*size))
+      if cutEnd then min c s.address.length else min s.address.length (c+s.address.length-shown.length)
+
 /-- The start and the end of the selection. -/
 def Shell.lo (s : Shell) : Nat := min s.anchor s.cursor
 def Shell.hi (s : Shell) : Nat := max s.anchor s.cursor
@@ -1278,6 +1485,11 @@ def clean (value : String) : String :=
   let joined := if lines.length > 1
     then (String.join (lines.map (fun line => line.trimAscii.toString))).trimAscii.toString else value
   String.ofList (joined.toList.filter (fun c => c.toNat >= 32 && c.toNat != 127))
+
+/-- A press in the address field at `x` puts the caret there (`addressIndexAt`); with
+`extend` (Shift) the anchor stays, so the selection grows or shrinks. -/
+def Shell.placeAt (s : Shell) (font : AddressFont) (width x : Nat) (extend : Bool := false) : Shell :=
+  {moveTo s (addressIndexAt font s width x) extend with menu := false, context := ""}
 
 /-- Typed text replaces the selection, as in any text field. -/
 def Shell.typed (s : Shell) (value : String) : Shell :=
@@ -2488,6 +2700,14 @@ private def pageMenu : Shell := ({canForward := true} : Shell).openContext none 
 -- Loading draws the accent bar in the flat look too, and a pressed control a circle.
 #guard reprStr (nodes {loading := true} 1000) != reprStr (nodes {} 1000)
 #guard reprStr (nodes {pressed := "settings"} 1000) != reprStr (nodes {} 1000)
+
+-- A press in the field of a monospace address goes to the nearest cell; with the shaped
+-- word, to the nearest caret place by the shaped advances (issue 1473).
+private def placeShell : Shell := {address := "abcdef", cursor := 6, anchor := 6, focused := true}
+#guard (placeShell.placeAt {} 1200 0).cursor == 0
+#guard (placeShell.placeAt {} 1200 100000).cursor == 6
+#guard ({placeShell with address := wideText, cursor := 3, anchor := 3}.placeAt wideFont 1200 0).cursor == 0
+#guard ({placeShell with address := wideText, cursor := 3, anchor := 0}.placeAt wideFont 1200 0 true).anchor == 0
 
 /-- Kind: cost theorem. Says: the look (theme and the system's dark mode) changes no chrome
 height, so a theme change or a switch to dark lays nothing out again. -/
