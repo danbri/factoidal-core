@@ -401,6 +401,28 @@ pub fn start_request(session: u64, address: &str, port: u16, client: Option<&str
     out
 }
 
+/// The engine op that gives the endpoint's state (`WebScripts` action `webdriverCarry`), asked
+/// of the engine session that a navigation replaces.
+pub fn carry_request(session: u64) -> String {
+    format!("{{\"op\":\"scriptSession\",\"action\":\"webdriverCarry\",\"session\":{session}}}")
+}
+
+/// The start op of the engine session that a navigation made (`start_request` with the same
+/// address, port and client), with `carry` (the JSON text of the `carry` member that
+/// `webdriverCarry` answered, unchanged) and `url` (the committed document). The Lean gate runs
+/// the start checks again; `WebDriver.Carry.resume` keeps the secret, the lock count and the
+/// WebDriver session (https://github.com/danbri/factoidal-core/issues/1473).
+pub fn resume_request(session: u64, address: &str, port: u16, client: Option<&str>, carry: &str, url: &str) -> String {
+    let mut out = start_request(session, address, port, client);
+    out.pop();
+    out.push_str(",\"carry\":");
+    out.push_str(carry);
+    out.push_str(",\"url\":");
+    out.push_str(&json_string(url));
+    out.push('}');
+    out
+}
+
 /// The answer to a request whose body is not UTF-8 (no engine call).
 pub fn not_utf8() -> Answer {
     Answer::json(400, "{\"value\":{\"error\":\"invalid argument\",\"message\":\"the body is not UTF-8\"}}")
@@ -674,6 +696,14 @@ mod tests {
         );
         assert!(start_request(3, "192.168.1.30", 4444, Some("192.168.1.20"))
             .ends_with(",\"dangerouslyEnable\":true,\"dangerouslyEnableNetwork\":true,\"client\":\"192.168.1.20\"}"));
+    }
+
+    #[test]
+    fn carry_and_resume_requests() {
+        assert_eq!(carry_request(9), "{\"op\":\"scriptSession\",\"action\":\"webdriverCarry\",\"session\":9}");
+        let text = resume_request(4, "192.168.1.30", 4444, Some("192.168.1.20"), "{\"secret\":\"s\"}", "https://a.example/\"x");
+        assert!(text.starts_with("{\"op\":\"scriptSession\",\"action\":\"webdriverStart\",\"session\":4,"), "{text}");
+        assert!(text.ends_with(",\"client\":\"192.168.1.20\",\"carry\":{\"secret\":\"s\"},\"url\":\"https://a.example/\\\"x\"}"), "{text}");
     }
 
     #[test]

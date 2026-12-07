@@ -76,7 +76,9 @@ argument for `start`:
   endpoint (`WebDriver.Gate.start`: off unless `dangerouslyEnable`, which only the test
   runner's `--dangerously-enable-webdriver-endpoint` sends; loopback, or with
   `dangerouslyEnableNetwork` and `client` the network mode: a private IPv4 address and one
-  client); answers its `secret`. `webdriver` (`method`, `path`, `host`, `origin`, `body`,
+  client); answers its `secret`. With `carry` (what `webdriverCarry` answered in the engine
+  session that this one replaces at a navigation) and `url`, the same checks run and the
+  secret, lock count and WebDriver session stay (`WebDriver.Carry.resume`). `webdriver` (`method`, `path`, `host`, `origin`, `body`,
   `peer`): one request of its
   listener, answered `{status, body}` (`WebDriver.Protocol.handle`: the gate first).
 - `message` (`data`: JSON text, `origin`): a message of the embedder to the page, as a
@@ -389,7 +391,7 @@ def frameEntropyOf (id : Nat) (parent b : ByteArray) : Nat → ByteArray :=
   fun el => if parent.isEmpty || b.isEmpty then ByteArray.empty
     else b ++ ("frame:" ++ toString id ++ ":" ++ toString el).toUTF8
 
-def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriver", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
+def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriverCarry", "webdriver", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
   "aotModule", "resume", "host", "frame", "fetched", "net", "syncAnswer", "cookies", "gpuRead"]
 
 /-- The actions that name a session the engine holds (`session` in the request). -/
@@ -2213,10 +2215,31 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
     match WebDriver.Gate.start launch, natField request "port" with
     | .ok secret, some port =>
       let browser : WebDriver.Protocol.Browser := { platform := (match str request "platform" with | "" => "linux" | p => p) }
-      return ({ held with webdriver := some (WebDriver.Gate.configOf launch secret port, {}, browser, {}, {}) },
-        .ok (JSON.Json.object [("secret", .string secret)]).toString)
+      -- `carry`: the state that `webdriverCarry` gave in the engine session that this one
+      -- replaces at a navigation (the iOS view host; `WebDriver.Carry`). The start checks above
+      -- ran as for a first start; the secret, the lock count and the WebDriver session stay, and
+      -- `url` (the committed document) is a new document.
+      match request.field? "carry" with
+      | none =>
+        return ({ held with webdriver := some (WebDriver.Gate.configOf launch secret port, {}, browser, {}, {}) },
+          .ok (JSON.Json.object [("secret", .string secret)]).toString)
+      | some c =>
+        match WebDriver.Carry.decode c with
+        | none => return (held, .error "scriptSession: webdriverStart: the carried state is not valid")
+        | some carry =>
+          let (cfg, srv, window, doc) := WebDriver.Carry.resume carry launch port (str request "url")
+          return ({ held with webdriver := some (cfg, srv, browser, window, doc) },
+            .ok (JSON.Json.object [("secret", .string cfg.secret), ("carried", .bool true)]).toString)
     | .ok _, none => return (held, .error "scriptSession: webdriverStart needs a port")
     | .error r, _ => return (held, .error s!"scriptSession: the WebDriver endpoint is refused ({repr r})")
+  | "webdriverCarry" =>
+    -- The endpoint's state, for the engine session that replaces this one at a navigation
+    -- (`WebDriver.Carry`); the host gives it back unchanged with the new session's
+    -- `webdriverStart`. It holds the secret, which the host already has from the first start.
+    match held.webdriver with
+    | none => return (held, .error "scriptSession: no WebDriver endpoint")
+    | some (cfg, srv, _, window, doc) =>
+      return (held, .ok (JSON.Json.object [("carry", WebDriver.Carry.toJson (WebDriver.Carry.ofState cfg srv window doc))]).toString)
   | "webdriver" =>
     -- one request of the endpoint's listener: the gate, then the protocol (`Protocol.handle`)
     match held.webdriver with

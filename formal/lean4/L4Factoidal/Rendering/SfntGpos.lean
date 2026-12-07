@@ -164,6 +164,10 @@ structure PCtx where
   classes : Array (Nat × Nat)
   /-- The run is right to left, in logical order (HarfBuzz direction RTL). -/
   rtl : Bool := false
+  /-- Glyph ids of the run. GPOS does not change a glyph id, so `position` makes
+  this array once; context lookups (types 7 and 8) read it. Making it at each
+  position was quadratic in the run length (a 20,000-character word: 4 s). -/
+  ids : Array Nat := #[]
 
 /-- Flag, mark filtering set and subtables (type, offset; extensions
 resolved) of GPOS lookup `l`. -/
@@ -341,8 +345,7 @@ def posAt (c : PCtx) : Nat → Nat → Array Glyph → Nat → Option (Array Boo
     let mut out := out
     for (t, s) in subs do
       if t == 7 || t == 8 then
-        let ids := out.map (·.id)
-        let some (inputs, recs) ← SfntSubst.matchContext c.b (t - 2) s ids keep i | continue
+        let some (inputs, recs) ← SfntSubst.matchContext c.b (t - 2) s c.ids keep i | continue
         let mut cur := out
         for (seq, nested) in recs do
           let some p := inputs[seq]? | continue
@@ -379,7 +382,7 @@ def position (b : ByteArray) (dir : Array TableRecord) (text : String)
     let lookups ← featureLookups b gpos tags [features]
     let lookupList := gpos + u16 b (gpos + 8)
     need b lookupList 2 "lookup list"
-    let c : PCtx := { b, lookupList, count := u16 b lookupList, gdef?, classes, rtl }
+    let c : PCtx := { b, lookupList, count := u16 b lookupList, gdef?, classes, rtl, ids := run.map (·.id) }
     let mut ops := 0
     for (_, l) in lookups do
       let (flag, set?, _) ← gposLookup c l

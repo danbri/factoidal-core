@@ -154,6 +154,39 @@ def engine_cases(lib_path):
             check(name + " answers the error 'unsupported operation' while it is not done",
                   got.get("status") == 200 or "unsupported operation" in str(got.get("body", "")), detail)
 
+    # A navigation replaces the engine session (the iOS view host): the endpoint's state goes to
+    # the new session (actions webdriverCarry and webdriverStart with carry; issue 1473).
+    old = lib.web_session_new()
+    secret = start(old, PHONE, MAC).get("secret", "")
+    made = op(old, {"op": "scriptSession", "action": "webdriver", "session": 1, "method": "POST",
+                    "path": "/%s/session" % secret, "host": "%s:%d" % (PHONE, PORT), "peer": MAC,
+                    "body": json.dumps({"capabilities": {}})})
+    try:
+        sid = json.loads(made.get("body", "{}")).get("value", {}).get("sessionId")
+    except ValueError:
+        sid = None
+    get(old, secret, "status", peer=OTHER)
+    carried = op(old, {"op": "scriptSession", "action": "webdriverCarry", "session": 1})
+    check("webdriverCarry answers the endpoint state with the secret",
+          isinstance(carried.get("carry"), dict) and carried["carry"].get("secret") == secret, json.dumps(carried)[:300])
+    new = lib.web_session_new()
+    request = {"op": "scriptSession", "action": "webdriverStart", "session": 2, "address": PHONE, "port": PORT,
+               "platform": "ios", "dangerouslyEnable": True, "dangerouslyEnableNetwork": True, "client": MAC,
+               "carry": carried.get("carry"), "url": "https://example.org/next"}
+    resumed = op(new, request)
+    check("the new engine session takes the carry and keeps the secret",
+          resumed.get("carried") is True and resumed.get("secret") == secret, json.dumps(resumed)[:300])
+    refused = op(lib.web_session_new(), dict(request, dangerouslyEnable=False))
+    check("a carry without dangerouslyEnable is refused (the start checks run again)",
+          "secret" not in refused and "error" in refused, json.dumps(refused)[:300])
+    bad = op(lib.web_session_new(), dict(request, carry=dict(carried.get("carry") or {}, secret="0" * 8)))
+    check("a carry whose secret is not 32 hex digits is refused", "error" in bad, json.dumps(bad)[:300])
+    url = op(new, {"op": "scriptSession", "action": "webdriver", "session": 2, "method": "GET",
+                   "path": "/%s/session/%s/url" % (secret, sid), "host": "%s:%d" % (PHONE, PORT), "peer": MAC, "body": ""})
+    check("the WebDriver session goes on in the new engine session and sees the committed URL",
+          bool(sid) and url.get("status") == 200 and "https://example.org/next" in str(url.get("body", "")),
+          json.dumps(url)[:300])
+
     s = lib.web_session_new()
     secret = start(s, PHONE, MAC).get("secret", "")
     for _ in range(16):

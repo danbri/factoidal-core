@@ -34,6 +34,7 @@ extern int32_t bpk_view_render(ViewHost *, void *, const char *, const char *, u
                                double, uint8_t *);
 extern char *bpk_view_query(ViewHost *, const char *, const char *, uint32_t, uint32_t);
 // Startup, resize and touch answers are Rust strings. Presentation and query answers belong to Lean.
+extern int32_t bpk_view_set_bundled_name(ViewHost *, const char *);
 extern char *bpk_view_document_start(ViewHost *, const char *, const char *, uint32_t, uint32_t,
                                      uint32_t, uint32_t, uint8_t);
 extern uint8_t bpk_view_needs_runtime_resize(ViewHost *, uint32_t, uint32_t, uint32_t);
@@ -1897,6 +1898,8 @@ static void printLine(NSDictionary *fields) {
 
 - (void)startDocumentWidth:(uint32_t)width height:(uint32_t)height zoomUnit:(uint32_t)zoomUnit {
     _started = YES;
+    if (self.bundledPageName && self.documentURL.length == 0)
+        bpk_view_set_bundled_name(_host, self.bundledPageName.UTF8String);
     NSDictionary *start = takeJSONReply(bpk_view_document_start(_host, _document.UTF8String,
         self.documentURL.UTF8String, width, height, zoomUnit, kBubblePopStepsPerMs,
         self.permitAudioWithoutActivation), bpk_view_runtime_free);
