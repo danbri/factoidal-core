@@ -8,7 +8,8 @@
 //! The app chooses with the launch argument `-BubblePopTlsRoots platform|webpki`
 //! (`bpk_view_set_tls_roots`) before the first network load. The TLS client configuration is
 //! made once (`tls.rs` `client_config`), so a later change has no effect until the app starts
-//! again. The Settings switch is an open item of issue 1473.
+//! again. Settings saves the choice (`WebState.Settings.tlsRoots`, `foafnaut://tls-roots/NAME`);
+//! the host applies the saved choice at the next start, unless the launch argument chose.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -42,6 +43,18 @@ pub(crate) fn set(source: u8) -> bool {
     }
     SOURCE.store(source, Ordering::SeqCst);
     true
+}
+
+/// The launch argument chose the source (`bpk_view_set_tls_roots`): the saved Settings choice
+/// is then not applied.
+static EXPLICIT: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn mark_explicit() {
+    EXPLICIT.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn explicit() -> bool {
+    EXPLICIT.load(Ordering::SeqCst)
 }
 
 pub(crate) fn current() -> u8 {

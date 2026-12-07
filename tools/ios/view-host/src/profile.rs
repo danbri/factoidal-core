@@ -57,6 +57,7 @@ impl Profile {
     }
 
     /// True when the profile is kept in a file.
+    #[cfg(test)]
     pub(crate) fn saved(&self) -> bool {
         self.directory.is_some()
     }
