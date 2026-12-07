@@ -1726,6 +1726,32 @@ def nativePopupItems (s : Shell) (control link : Option String) (selection : Boo
         some (menuLabel name, action, text)
       else none
 
+/-- On a touch platform (iOS) a long press on a link has no click to follow it beside the menu,
+so the menu's first item opens the link in this tab, as phone browsers do; other items as
+`nativePopupItems`. -/
+def touchPopupItems (platform : String) (boring : Bool) (items : List (String × String × Option String))
+    (link : Option String) : List (String × String × Option String) :=
+  let items := match platform, link with
+    | "ios", some href => if items.any (·.2.1 == "openTab") then ("Open link","open",some href) :: items else items
+    | _, _ => items
+  -- Boring mode on iOS: Safari's labels of its link menu ("Open", "Open in New Tab", "Copy Link").
+  if boring && platform == "ios" then items.map fun (label, action, text) =>
+    (match action, text with
+      | "open", _ => "Open"
+      | "openTab", _ => "Open in New Tab"
+      | "copy", some href => if link == some href then "Copy Link" else label
+      | _, _ => label, action, text)
+  else items
+
+#guard touchPopupItems "ios" false (nativePopupItems {} none (some "https://example.test/") false) (some "https://example.test/") ==
+  [("Open link","open",some "https://example.test/"),("Open link in new tab","openTab",some "https://example.test/"),
+   ("Copy link address","copy",some "https://example.test/")]
+#guard touchPopupItems "ios" true (nativePopupItems {} none (some "https://example.test/") false) (some "https://example.test/") ==
+  [("Open","open",some "https://example.test/"),("Open in New Tab","openTab",some "https://example.test/"),
+   ("Copy Link","copy",some "https://example.test/")]
+#guard touchPopupItems "mac" true [("View source","viewSource",none)] (some "https://example.test/") == [("View source","viewSource",none)]
+#guard touchPopupItems "ios" true [("View source","viewSource",none)] none == [("View source","viewSource",none)]
+
 theorem nativePopupItems_other_control (s : Shell) (name : String) (link : Option String) (selection : Bool)
     (other : name ≠ "address") : nativePopupItems s (some name) link selection = [] := by
   simp [nativePopupItems, opensMenu, other]
@@ -1998,7 +2024,12 @@ the choices offered by the reported transport capabilities. -/
 def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
     (theme : String) (choices : List (String × String)) (storageRootForm : Bool := false)
     (searchChoices : String := "") (encodingChoices : String := "") (runtimeChoices : String := "")
-    (tlsRoots : Option String := none) : String :=
+    (tlsRoots : Option String := none) (boringMode : Bool := true) : String :=
+  -- The first item (owner, 2026-12-07): the state with a colon, then the change as a link.
+  let boring := "<p><strong>" ++ (if boringMode then "Boring mode: on" else "Boring mode: off") ++
+    "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
+    (if boringMode then "off" else "on") ++ "</a></p><p class=\"dim\">Boring mode follows the common browser " ++
+    "conventions: WebKit and Safari on iOS, Firefox and Tor Browser on the desktop.</p>"
   let trust := match tlsRoots with
     | none => ""
     | some used =>
@@ -2031,7 +2062,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   ".presets a{display:inline-block;padding:2px 5px}.presets .chosen{font-weight:bold}" ++
   ".box{display:inline-block;width:12px;height:12px;border:1px solid #39516b;margin-right:4px}" ++
   ".boxon{background:#39516b}</style><main>" ++
-  "<h1>Settings</h1>" ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
+  "<h1>Settings</h1>" ++ boring ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
   desktopTlsChoices available ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
   "<label>Lean TLS confirmation <input type=\"text\" disabled></label></fieldset>" ++
@@ -2043,6 +2074,11 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" [] (tlsRoots := some "platform")
   html.contains "href=\"foafnaut://tls-roots/webpki\"" && !html.contains "href=\"foafnaut://tls-roots/platform\""
 #guard !(desktopSettingsHTML {nativeRustls := true} true "next" []).contains "tls-roots"
+-- Boring mode is the first item of Settings: on by default, with its state label.
+#guard let html := desktopSettingsHTML {nativeRustls := true} true "next" []
+  (html.splitOn "<h1>Settings</h1><p><strong>Boring mode: on</strong>").length == 2 &&
+    html.contains "href=\"foafnaut://boring-mode/off\""
+#guard (desktopSettingsHTML {nativeRustls := true} true "next" [] (boringMode := false)).contains "Boring mode: off"
 #guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut://history\""
 
 #guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains

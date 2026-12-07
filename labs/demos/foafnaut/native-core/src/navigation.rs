@@ -163,6 +163,9 @@ pub struct Browser<G, H> {
     /// The host's profile answer for the committed page: Some(bookmarked) shows the bookmark
     /// star (`WebShell.Shell.bookmarks`); None (no store) shows no star.
     pub bookmarked: Option<bool>,
+    /// The saved boring mode (`WebState.Settings.boringMode`, on by default): the engine's
+    /// menus follow the platform's common conventions while it is on.
+    pub boring_mode: bool,
     press: Option<(i32, i32, u32, u32, Value, bool)>,
     pub selection: selection::State,
     tabs: Value,
@@ -192,6 +195,7 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             search_provider: String::new(),
             script_marker: String::new(),
             bookmarked: None,
+            boring_mode: true,
             press: None,
             selection: selection::State::default(),
             tabs: json!([{}]),
@@ -587,7 +591,8 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             &json!({"op":"shellNativeMenu","shell":shell,"platform":platform,"button":button,
                 "modifiers":event.flags & 15,"width":self.viewport[0],"height":self.viewport[1],
                 "x":event.a,"y":event.b,"document":document,"base":base,"link":target["href"],
-                "selection":self.selection.selected.is_some(),"tabs":self.tab_count(),"active":self.active}),
+                "selection":self.selection.selected.is_some(),"tabs":self.tab_count(),"active":self.active,
+                "boringMode":self.boring_mode}),
             [1, 1],
         )?;
         Ok(Menu::from_reply(reply)?)
@@ -1258,6 +1263,13 @@ fn push(page: &mut impl EngineQuery, history: &Value, url: &str) -> Result<Histo
         [1, 1],
     )?;
     Ok(serde_json::from_value(result)?)
+}
+
+/// The destination of the touch menu's "Open link" (`context_menu::Action::Open`).
+pub fn popup_open<G>(answer: &Value, from: &str) -> Result<Destination<G>> {
+    let mut destination = route_destination(answer).ok_or("missing Lean popup destination")?;
+    destination.initiator = from.to_owned();
+    Ok(destination)
 }
 
 pub fn popup_tab<G>(change: TabChange, answer: &Value, from: &str) -> Result<TabIntent<G>> {

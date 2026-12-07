@@ -1,0 +1,138 @@
+//! The browser profile of the iOS host: bookmarks, history and settings (issue 1473; owner,
+//! 2026-12-07: "Bookmarks/history should be in lws pods which could be remote").
+//!
+//! The engine owns the store (`WebState.profileTransaction`, op `stateProfile`). It keeps each
+//! bookmark, each day of history and the settings as a Linked Web Storage resource at a fixed
+//! path of the pod layout (`/foafnaut/bookmarks/<FNV-1a of the URL>.jsonld`,
+//! `/foafnaut/history/<day>.jsonld`, `/foafnaut/settings.jsonld`), each a JSON-LD document with
+//! the schema.org vocabulary (`BookmarkAction` with an `object` `WebPage`). The local pod is one
+//! snapshot file of those resources (`profile.json`, format `foafnaut-profile-1`) in the app's
+//! `<Application Support>/Foafnaut`, as the desktop's `native-desktop` `profile.rs` keeps it. The
+//! host only stores and loads the bytes; it never chooses a path or writes a document.
+//!
+//! The remote pod (Settings, "LWS storage root") is a setting of the profile; the sync with it
+//! (`stateSync`, `stateFetchAllowed`) is not carried out by this host yet:
+//! https://github.com/danbri/factoidal-core/issues/1473.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use bubblepop_native_core::profile_files::{read_snapshot, replace_snapshot};
+use bubblepop_native_core::query::EngineQuery;
+use serde_json::{Value, json};
+
+use crate::Result;
+
+const FILE: &str = "profile.json";
+
+/// The profile directory of the app (`bpk_view_set_profile_dir`); unset: memory only.
+static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
+
+/// Sets the profile directory once, before the browser opens. Answers false when it was set.
+pub(crate) fn set_directory(directory: PathBuf) -> bool {
+    DIRECTORY.set(directory).is_ok()
+}
+
+/// One profile for all tabs: the file, or a snapshot in memory when the app gave no directory.
+pub(crate) struct Profile {
+    directory: Option<PathBuf>,
+    memory: String,
+}
+
+pub(crate) type SharedProfile = Rc<RefCell<Profile>>;
+
+impl Profile {
+    /// The profile of the app's directory, or one in memory.
+    pub(crate) fn shared() -> SharedProfile {
+        Rc::new(RefCell::new(Self { directory: DIRECTORY.get().cloned(), memory: String::new() }))
+    }
+
+    /// A profile in memory only (tests).
+    #[cfg(test)]
+    pub(crate) fn memory() -> SharedProfile {
+        Rc::new(RefCell::new(Self { directory: None, memory: String::new() }))
+    }
+
+    /// True when the profile is kept in a file.
+    pub(crate) fn saved(&self) -> bool {
+        self.directory.is_some()
+    }
+
+    /// One engine transaction (`stateProfile`): the stored snapshot and the clock go with the
+    /// request; a new snapshot in the answer replaces the stored one.
+    pub(crate) fn transact(&mut self, engine: &mut impl EngineQuery, mut request: Value) -> Result<Value> {
+        let snapshot = match &self.directory {
+            Some(directory) => read_snapshot(&directory.join(FILE))?,
+            None => self.memory.clone(),
+        };
+        request["op"] = json!("stateProfile");
+        request["snapshot"] = json!(snapshot);
+        request["now"] = json!(u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?);
+        let mut answer = engine.call("", &request, [1, 1])?;
+        if let Some(next) = answer.as_object_mut().and_then(|fields| fields.remove("snapshot")) {
+            let next = next.as_str().ok_or("invalid profile snapshot effect")?;
+            match &self.directory {
+                Some(directory) => {
+                    std::fs::create_dir_all(directory)?;
+                    replace_snapshot(directory, FILE, next)?;
+                }
+                None => next.clone_into(&mut self.memory),
+            }
+        }
+        Ok(answer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Answers `stateProfile` as Lean's transaction does in small: a bookmark writes a snapshot
+    /// with the URL; `bookmarked` reads it.
+    struct Store(Vec<Value>);
+
+    impl EngineQuery for Store {
+        fn call(&mut self, _: &str, request: &Value, _: [u32; 2]) -> Result<Value> {
+            self.0.push(request.clone());
+            let snapshot = request["snapshot"].as_str().unwrap_or("");
+            Ok(match request["action"].as_str() {
+                Some("bookmark") => json!({"snapshot": format!("{snapshot}|{}", request["url"].as_str().unwrap_or(""))}),
+                Some("bookmarked") => json!({"bookmarked": snapshot.split('|').any(|url| Some(url) == request["url"].as_str())}),
+                _ => json!({}),
+            })
+        }
+    }
+
+    #[test]
+    fn a_memory_profile_keeps_the_engines_snapshot() -> Result<()> {
+        let profile = Profile::memory();
+        let mut store = Store(Vec::new());
+        let url = "https://example.test/";
+        profile.borrow_mut().transact(&mut store, json!({"action":"bookmark","url":url}))?;
+        let answer = profile.borrow_mut().transact(&mut store, json!({"action":"bookmarked","url":url}))?;
+        assert_eq!(answer["bookmarked"], true);
+        assert_eq!(store.0[0]["op"], "stateProfile");
+        assert!(store.0[0]["now"].as_u64().is_some_and(|now| now > 0));
+        assert_eq!(store.0[1]["snapshot"], format!("|{url}"));
+        assert!(!profile.borrow().saved());
+        Ok(())
+    }
+
+    #[test]
+    fn a_directory_profile_writes_the_snapshot_file() -> Result<()> {
+        let directory = std::env::temp_dir().join(format!("bubblepop-profile-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let profile = Rc::new(RefCell::new(Profile { directory: Some(directory.clone()), memory: String::new() }));
+        let mut store = Store(Vec::new());
+        profile.borrow_mut().transact(&mut store, json!({"action":"bookmark","url":"https://a.test/"}))?;
+        assert_eq!(std::fs::read_to_string(directory.join(FILE))?, "|https://a.test/");
+        let answer = profile.borrow_mut().transact(&mut store, json!({"action":"bookmarked","url":"https://a.test/"}))?;
+        assert_eq!(answer["bookmarked"], true);
+        assert!(profile.borrow().saved());
+        std::fs::remove_dir_all(&directory)?;
+        Ok(())
+    }
+}

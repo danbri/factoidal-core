@@ -369,6 +369,7 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         fonts = json.dumps(str(host / "src" / "fonts.rs"))
         subresources = json.dumps(str(host / "src" / "subresources.rs"))
         cookies = json.dumps(str(host / "src" / "cookies.rs"))
+        profile = json.dumps(str(host / "src" / "profile.rs"))
         # The browser adapter (issue 1473) has no GPU or C ABI part either: the same
         # transport crate compiles and tests it. So do the bundled font files: bundledFonts is
         # asked with the chrome, files load from the directory with the SHA-256 check, a wrong
@@ -378,11 +379,12 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
                                     f"#[path = {browser}]\nmod browser_host;\n"
                                     f"#[path = {fonts}]\nmod fonts;\n"
                                     f"#[path = {subresources}]\nmod subresources;\n"
-                                    f"#[path = {cookies}]\nmod cookies;\n",
+                                    f"#[path = {cookies}]\nmod cookies;\n"
+                                    f"#[path = {profile}]\nmod profile;\n",
                                     encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",
                               str(root / "Cargo.toml")])
-        check("UIKit runtime, browser adapter, bundled font and persistent cookie tests pass", run.returncode == 0)
+        check("UIKit runtime, browser adapter, profile, bundled font and persistent cookie tests pass", run.returncode == 0)
 
 print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
 sys.exit(0 if all(results) else 1)

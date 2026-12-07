@@ -387,6 +387,11 @@ structure Settings where
   implemented and selectable in Settings"): "" or "platform" (Apple SecTrust and the system
   trust store, the default), "webpki" (the Mozilla root list in the app). -/
   tlsRoots : String := ""
+  /-- Boring mode (owner, 2026-12-07: "First option in Settings should be: Boring mode: on. This
+  will try to replicate common/default browser experience especially webkit on ios, Tor/Firefox in
+  deaktop."): on unless a settings document says false. Decisions that have a common convention
+  read it (`desktopRuntimeFields`, the touch link menu `WebShell.touchPopupItems`). -/
+  boringMode : Bool := true
   modified : Nat := 0
   deriving BEq, Repr
 
@@ -437,6 +442,7 @@ def Settings.doc (s : Settings) : Json :=
     [("foafnaut:font", .array (s.fonts.map .string)), ("foafnaut:fontFallback", .array (s.fallback.map .string))] ++
     (if s.remotePod.isEmpty then [] else [("foafnaut:remotePod", .string s.remotePod)]) ++
     (if s.tlsRoots.isEmpty then [] else [("foafnaut:tlsRoots", .string s.tlsRoots)]) ++
+    [("foafnaut:boringMode", .bool s.boringMode)] ++
     [("dateModified", .string (isoOf s.modified))])
 
 def Settings.ofDoc (j : Json) : Settings :=
@@ -448,7 +454,8 @@ def Settings.ofDoc (j : Json) : Settings :=
     permitAudio := WebRuntimeSettings.permitAudioIn j "foafnaut:permitAudio",
     search := searchStored (str j "foafnaut:searchEngine"),
     fonts := strings j "foafnaut:font", fallback := strings j "foafnaut:fontFallback",
-    remotePod := str j "foafnaut:remotePod", tlsRoots := tlsRootsSetting (str j "foafnaut:tlsRoots"), modified := (millisOf (str j "dateModified")).getD 0 }
+    remotePod := str j "foafnaut:remotePod", tlsRoots := tlsRootsSetting (str j "foafnaut:tlsRoots"),
+    boringMode := j.field? "foafnaut:boringMode" != some (.bool false), modified := (millisOf (str j "dateModified")).getD 0 }
 
 -- The classic UI is on unless a settings document says false; it survives a round trip.
 #guard (Settings.ofDoc (Json.object [])).classicUI
@@ -461,6 +468,9 @@ def Settings.ofDoc (j : Json) : Settings :=
 -- Sound before a page is used: off unless a settings document says true; on survives a round trip.
 #guard !(Settings.ofDoc (Json.object [])).permitAudio && (Settings.ofDoc ({permitAudio := true} : Settings).doc).permitAudio
 #guard !(Settings.ofDoc (Json.object [("foafnaut:permitAudio", .string "true")])).permitAudio
+-- Boring mode: on unless a settings document says false; off survives a round trip.
+#guard (Settings.ofDoc (Json.object [])).boringMode && ({} : Settings).boringMode
+#guard !(Settings.ofDoc ({boringMode := false} : Settings).doc).boringMode
 -- The TLS trust anchors: the platform until a choice; "webpki" survives a round trip.
 #guard (Settings.ofDoc (Json.object [])).tlsRoots == "" &&
   (Settings.ofDoc ({tlsRoots := "webpki"} : Settings).doc).tlsRoots == "webpki"
@@ -763,6 +773,7 @@ def op (name : String) (request : Json) : Except String (Option String) := do
         | some (.string v) => searchStored v
         | _ => old.search),
       fonts := fonts, fallback := fallback, remotePod := str request "remotePod" old.remotePod,
+      boringMode := (match request.field? "boringMode" with | some (.bool b) => b | _ => old.boringMode),
       tlsRoots := (match request.field? "tlsRoots" with
         | some (.string v) => tlsRootsSetting v
         | _ => old.tlsRoots), modified := now }
@@ -922,6 +933,36 @@ def encodingCommand (typed onSettings : Bool) (name argument : String) : Option 
       ("refreshSettings", .bool onSettings)])
   else none
 
+/-- The label of the boring mode state, the first item of Settings: a state label with a colon
+(owner, 2026-12-03: "when a state write \"sound: on\" (or off)"). -/
+def boringModeLabel (on : Bool) : String := if on then "Boring mode: on" else "Boring mode: off"
+
+#guard boringModeLabel true == "Boring mode: on" && boringModeLabel false == "Boring mode: off"
+
+/-- Boring mode is changed from Settings or the address bar (`foafnaut://boring-mode/off`,
+`:boring-mode toggle`): "on", "off" or "toggle". -/
+def boringModeCommand (typed onSettings : Bool) (name argument : String) : Option Json :=
+  if name == "boring-mode" && (typed || onSettings) && ["on", "off", "toggle", ""].contains argument then
+    some (.object [("action", .string "boringMode"), ("argument", .string (if argument.isEmpty then "toggle" else argument)),
+      ("refreshSettings", .bool onSettings)])
+  else none
+
+/-- Authority invariant.
+Says: A page outside Settings cannot change boring mode by link.
+Does not say: That the host correctly reports committed page identity or typed input. -/
+theorem boringModeCommand_untrusted (name argument : String) :
+    boringModeCommand false false name argument = none := by
+  simp [boringModeCommand]
+
+#print axioms boringModeCommand_untrusted
+
+/-- The new boring mode value for an argument: "on", "off" or "toggle". -/
+def chooseBoring (current : Bool) (argument : String) : Option Bool :=
+  if argument == "on" then some true else if argument == "off" then some false
+  else if argument == "toggle" || argument.isEmpty then some !current else none
+
+#guard chooseBoring true "toggle" == some false && chooseBoring false "on" == some true && chooseBoring true "x" == none
+
 /-- The TLS trust anchors of the iOS host can be changed from Settings or the address bar
 (`foafnaut://tls-roots/webpki`, `:tls-roots platform`). -/
 def tlsRootsCommand (typed onSettings : Bool) (name argument : String) : Option Json :=
@@ -964,7 +1005,7 @@ private def runProfileOp (name : String) (request : Json) : Except String Json :
 need no independent default, alias or permission parser. -/
 def desktopRuntimeFields (settings : Settings) : List (String × Json) :=
   [("scripts",.string (WebRuntimeSettings.storedScriptSetting settings.scripts)),
-    ("permitAudio",.bool settings.permitAudio)]
+    ("permitAudio",.bool settings.permitAudio),("boringMode",.bool settings.boringMode)]
 
 /-- A whole profile transaction, using the existing WebState operations and
 the original JSON-LD bodies. Reads and skipped visits give no new snapshot. -/
@@ -1013,10 +1054,15 @@ def profileTransaction (request : Json) : Except String String := do
   let tlsRoots := if action == "tlsRoots" then
     [("tlsRoots", .string (tlsRootsSetting (str request "argument")))] else []
   let pod := if action == "storageRoot" then [("remotePod", .string (str request "argument"))] else []
+  let boring ← if action == "boringMode" then
+    match chooseBoring (storedSettings resources).boringMode (str request "argument") with
+    | some choice => pure [("boringMode", Json.bool choice)]
+    | none => throw "boring mode must be on, off or toggle"
+    else pure []
   let stateAction ←
     if theme.isSome || action == "textZoom" || action == "search" || action == "encoding" ||
         action == "scripts" || action == "permitAudio" || action == "tlsRoots" ||
-        action == "storageRoot" then pure "stateSettings"
+        action == "storageRoot" || action == "boringMode" then pure "stateSettings"
     else if action == "visit" then pure "stateVisit"
     else if action == "bookmark" then pure "stateBookmark"
     else if action == "unbookmark" then pure "stateUnbookmark"
@@ -1026,7 +1072,7 @@ def profileTransaction (request : Json) : Except String String := do
     ("from", .string (str request "from")), ("now", num (natField request "now"))] ++
     (if tags.isEmpty then [] else [("tags", .array (tags.map .string))]) ++
     (theme.toList.map fun choice => ("theme", .string choice)) ++
-    search ++ encoding ++ scripts ++ audio ++ tlsRoots ++ pod ++
+    search ++ encoding ++ scripts ++ audio ++ tlsRoots ++ pod ++ boring ++
     (if action == "textZoom" then
       [("textZoom", num (natField request "textZoom")), ("textZoomUnit", num (natField request "textZoomUnit"))] else [])
   let plan ← runProfileOp stateAction (.object fields)
@@ -1086,6 +1132,11 @@ private def starredAnswer (snapshot url : String) : Option String :=
   ((profileTransaction (.object [("action",.string "desktopSettingsRead"),("snapshot",.string pod)])).toOption >>= parse >>=
     (·.field? "remotePod")) == some (.string "https://pod.example/me/")
 #guard (profileTransaction (.object [("action",.string "storageRoot"),("argument",.string "http://pod.example/")])).isOk == false
+-- Boring mode: on by default in a settings read; a toggle turns it off and the read says so.
+#guard (profileTransaction (.object [("action",.string "desktopSettingsRead")])).toOption.any (·.contains "\"boringMode\":true")
+#guard let off := snapshotOf (profileTransaction (.object [("action",.string "boringMode"),("argument",.string "toggle")]))
+  (profileTransaction (.object [("action",.string "desktopSettingsRead"),("snapshot",.string off)])).toOption.any
+    (·.contains "\"boringMode\":false")
 
 #guard profileEdit false "bookmark" == none && profileEdit true "bookmark" == some "bookmark"
 #guard (profileTransaction (.object [("action", .string "visit"), ("url", .string "foafnaut:history")])).toOption == some "{}"
