@@ -188,6 +188,14 @@ Environment variables (defaults under `BUBBLEPOP_PHONE_WORK`):
 - `CARGO_TARGET_DIR` (default `WORK/cargo-target`).
 - `BUBBLEPOP_LEAN_LOCK`: a program that takes `DIR COMMAND...` and runs the command in DIR
   under the machine's Lean build lock. Not set: `source` runs without it.
+- `BUBBLEPOP_SIGNING_XCCONFIG`: a file outside the repository with one line
+  `DEVELOPMENT_TEAM = <team>`. The script gives it to `xcodebuild` as `XCODE_XCCONFIG_FILE`
+  (a value of `XCODE_XCCONFIG_FILE` in the environment wins). Without it the `app` step fails
+  with "Signing for BubblePopView requires a development team".
+- Owner's Mac, 2026-12-07: the env file is `~/.config/foafnaut/phone.env`, the signing file
+  `~/.config/foafnaut/local-signing.xcconfig`, and the work, tree and device build folders are
+  under `~/Library/Caches/foafnaut-phone/` (macOS deletes files in `/private/tmp` that are not used
+  for 3 days, and at a restart).
 - `BUBBLEPOP_JOBS` (default 6), `BUBBLEPOP_BUNDLE_ID` (default the view probe),
   `BUBBLEPOP_DEVICE`, and the `BUBBLEPOP_*` source variables of `build-device.sh` above.
 
