@@ -1,0 +1,64 @@
+namespace EthereumConsensus.BLS
+
+private def certPointValid (d : Nat) : Option AffinePoint → Prop
+  | none => True
+  | some p => p.x < d ∧ p.y < d ∧ (p.y*p.y)%d = (p.x*p.x*p.x+4)%d
+
+private def certPointCode (d : Nat) : Option AffinePoint → Nat
+  | none => 2*d
+  | some p => 2*p.x + (if 2*p.y < d then 0 else 1)
+
+/-- Kind: mathematical consequence. Says: every canonical finite point
+and infinity has a code below 2*d+1. Does not say: the group law. -/
+theorem g1_order_cert_point_code_bound (d : Nat) (p : Option AffinePoint)
+    (hp : certPointValid d p) : certPointCode d p < 2*d+1 := by
+  cases p with
+  | none => simp [certPointCode]
+  | some p =>
+    have hx : p.x < d := hp.1
+    simp only [certPointCode]
+    split <;> omega
+
+/-- Kind: mathematical consequence. Says: canonical curve points over
+a prime divisor have distinct codes, including infinity.
+Does not say: generator multiples are distinct or group laws hold. -/
+theorem g1_order_cert_point_code_injective (d : Nat)
+    (hd : 1 < d) (prime : ∀ t : Nat, t ∣ d → t = 1 ∨ t = d)
+    (p q : Option AffinePoint) (hp : certPointValid d p)
+    (hq : certPointValid d q) (h : certPointCode d p = certPointCode d q) :
+    p = q := by
+  cases p with
+  | none =>
+    cases q with
+    | none => rfl
+    | some q =>
+      have hx : q.x < d := hq.1
+      simp only [certPointCode] at h
+      split at h <;> omega
+  | some p =>
+    cases q with
+    | none =>
+      have hx : p.x < d := hp.1
+      simp only [certPointCode] at h
+      split at h <;> omega
+    | some q =>
+      obtain ⟨hpx, hpy, hpc⟩ := hp
+      obtain ⟨hqx, hqy, hqc⟩ := hq
+      simp only [certPointCode] at h
+      have hx : p.x = q.x := by
+        by_cases ha : 2*p.y < d <;> by_cases hb : 2*q.y < d <;>
+          simp only [ha, hb, if_true, if_false, Nat.add_zero] at h <;> omega
+      have he : (p.y*p.y)%d = (q.y*q.y)%d := by
+        rw [hpc, hqc, hx]
+      have hy : p.y = q.y := by
+        rcases g1_order_cert_square_roots d p.y q.y hd prime hpy hqy he with eq | sum
+        · exact eq
+        · by_cases ha : 2*p.y < d <;> by_cases hb : 2*q.y < d <;>
+            simp only [ha, hb, if_true, if_false, Nat.add_zero] at h <;> omega
+      cases p
+      cases q
+      simp_all
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_point_code_bound
+#print axioms EthereumConsensus.BLS.g1_order_cert_point_code_injective
+end EthereumConsensus.BLS
