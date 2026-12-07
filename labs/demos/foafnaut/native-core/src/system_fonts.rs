@@ -402,6 +402,22 @@ mod tests {
         assert!(inventory.bytes("/nowhere#0").unwrap_err().to_string().contains("not in the inventory"));
     }
 
+    /// On a machine with fontconfig: the listing gives faces, and the bytes of a listed file face
+    /// are its file. With no `fc-list` the test says so and passes.
+    #[test]
+    fn fontconfig_listing_on_this_machine() {
+        let Ok(inventory) = fontconfig() else {
+            eprintln!("SKIP fontconfig: fc-list is not available");
+            return;
+        };
+        let Some(face) = inventory.faces.iter().find(|face| matches!(face.source, FaceSource::File { .. })) else {
+            eprintln!("SKIP fontconfig: no face installed");
+            return;
+        };
+        let FaceSource::File { path, .. } = &face.source else { unreachable!() };
+        assert_eq!(inventory.bytes(&face.id).unwrap(), std::fs::read(path).unwrap());
+    }
+
     #[test]
     fn table_records() {
         let mut out = Vec::new();
