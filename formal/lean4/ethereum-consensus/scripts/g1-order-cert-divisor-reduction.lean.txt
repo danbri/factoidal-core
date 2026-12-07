@@ -1,0 +1,53 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: executable refinement. Says: actual field addition reduces to
+addition modulo every divisor. Does not say: modulus is prime. -/
+theorem g1_order_cert_reduce_add (a b d : Nat) (hd : d ∣ modulus) :
+    addF a b % d = (a%d + b%d)%d := by
+  unfold addF
+  rw [Nat.mod_mod_of_dvd _ hd]
+  exact Nat.add_mod _ _ _
+
+/-- Kind: executable refinement. Says: actual field multiplication reduces
+to multiplication modulo every divisor. Does not say: modulus is prime. -/
+theorem g1_order_cert_reduce_mul (a b d : Nat) (hd : d ∣ modulus) :
+    mulF a b % d = (a%d * (b%d))%d := by
+  unfold mulF
+  rw [Nat.mod_mod_of_dvd _ hd]
+  exact Nat.mul_mod _ _ _
+
+/-- Kind: executable refinement. Says: the actual subtraction result
+plus the subtrahend reduces to the minuend, even for noncanonical operands.
+Does not say: projective point operations refine the curve group. -/
+theorem g1_order_cert_reduce_sub (a b d : Nat) (hd : d ∣ modulus) :
+    (subF a b % d + b%d)%d = a%d := by
+  unfold subF
+  rw [Nat.mod_mod_of_dvd _ hd]
+  have hb : b % modulus < modulus := Nat.mod_lt _ (by decide)
+  have hle : b % modulus ≤ a + modulus := by omega
+  calc
+    ((a+modulus-b%modulus)%d + b%d)%d =
+        (a+modulus-b%modulus + b%modulus)%d := by
+      rw [Nat.add_mod (a+modulus-b%modulus) (b%modulus) d,
+        Nat.mod_mod_of_dvd b hd]
+    _ = (a+modulus)%d := by rw [Nat.sub_add_cancel hle]
+    _ = a%d := by
+      rw [Nat.add_mod a modulus d, Nat.mod_eq_zero_of_dvd hd]
+      simp
+
+/-- Kind: mathematical consequence. Says: a gcd-one denominator guard
+from the actual trace implies a nonzero residue over every divisor > 1.
+Does not say: all curve operations preserve the guard. -/
+theorem g1_order_cert_reduce_unit (z d : Nat) (hd : d ∣ modulus)
+    (hd1 : 1 < d) (hu : Nat.gcd z modulus = 1) : z%d ≠ 0 := by
+  intro hz
+  have hdz : d ∣ z := Nat.dvd_of_mod_eq_zero hz
+  have hg : d ∣ Nat.gcd z modulus := Nat.dvd_gcd hdz hd
+  rw [hu] at hg
+  exact (by omega : d ≠ 1) (Nat.eq_one_of_dvd_one hg)
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_add
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_mul
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_sub
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_unit
+end EthereumConsensus.BLS
