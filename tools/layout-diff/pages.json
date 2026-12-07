@@ -1,0 +1,647 @@
+{
+ "note": "Page set of tools/layout-diff.py (CAPTURE.md). Snapshots are ZIPs in the realpages format, paths relative to danbri/factoidal-builds third_party/realpages (pass that directory as --snapshots); they are not committed here. file: pages are in this tree. Variants: width x height in CSS px, scale (device px per CSS px), text size in percent, mobile emulation.",
+ "variants": [
+  {
+   "name": "phone-t100",
+   "width": 390,
+   "height": 844,
+   "scale": 3,
+   "text": 100,
+   "mobile": true
+  },
+  {
+   "name": "phone-t85",
+   "width": 390,
+   "height": 844,
+   "scale": 3,
+   "text": 85,
+   "mobile": true
+  },
+  {
+   "name": "phone-t130",
+   "width": 390,
+   "height": 844,
+   "scale": 3,
+   "text": 130,
+   "mobile": true
+  },
+  {
+   "name": "phone-t200",
+   "width": 390,
+   "height": 844,
+   "scale": 3,
+   "text": 200,
+   "mobile": true
+  },
+  {
+   "name": "desktop-t100",
+   "width": 1280,
+   "height": 800,
+   "scale": 1,
+   "text": 100,
+   "mobile": false
+  }
+ ],
+ "pages": [
+  {
+   "id": "hub-aozora-kokoro",
+   "url": "https://www.aozora.gr.jp/cards/000148/files/773_14560.html",
+   "snapshot": "aozora.gr.jp/hub-aozora-kokoro-20261116.zip",
+   "sha256": "6af6122386c722de760ba80178b3358b310432bd11356512536b72ad06c88519",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wp-ar",
+   "url": "https://ar.wikipedia.org/wiki/%D8%A7%D9%84%D8%B4%D8%A8%D9%83%D8%A9_%D8%A7%D9%84%D8%B9%D9%86%D9%83%D8%A8%D9%88%D8%AA%D9%8A%D8%A9_%D8%A7%D9%84%D8%B9%D8%A7%D9%84%D9%85%D9%8A%D8%A9",
+   "snapshot": "ar.wikipedia.org/hub-wp-ar-20261116.zip",
+   "sha256": "d97e29bb528ac385fa0785d6be2816a346e2fbc17c9b7f9d3d8506185586b655",
+   "variants": [
+    "phone-t100",
+    "desktop-t100",
+    "phone-t85",
+    "phone-t130",
+    "phone-t200"
+   ]
+  },
+  {
+   "id": "news-bbc",
+   "url": "https://www.bbc.co.uk/news/articles/cwdr1dmn563do",
+   "snapshot": "bbc.co.uk/news-bbc-20261115.zip",
+   "sha256": "ab1daaa3a7fd26b0aaf7b5b35b1b2f61a729b18a364c816410b49b41317dddb8",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wp-de",
+   "url": "https://de.wikipedia.org/wiki/World_Wide_Web",
+   "snapshot": "de.wikipedia.org/hub-wp-de-20261116.zip",
+   "sha256": "b5f13223c822163bf04679683df26e84370ab023fb878225d90bb05f7876fd29",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-ws-de-erlkoenig",
+   "url": "https://de.wikisource.org/wiki/Erlk%C3%B6nig",
+   "snapshot": "de.wikisource.org/hub-ws-de-erlkoenig-20261116.zip",
+   "sha256": "8d5ecb581ff28f0ff91c21bcd236950ae8c69f47cf33685aeaf8db0acbc36ed7",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-mdn-html",
+   "url": "https://developer.mozilla.org/en-US/docs/Web/HTML",
+   "snapshot": "developer.mozilla.org/hub-mdn-html-20261116.zip",
+   "sha256": "b55485e69573a04533a0327b7cae167ceab402ca356f75f92d22f0e754fd41ae",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "mdn-display",
+   "url": "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties/display",
+   "snapshot": "developer.mozilla.org/mdn-display-20261115.zip",
+   "sha256": "ad4cf8f1679fe7f74e74135a3889916e3c5501cb62d5ceab2efb5198a5ce9837",
+   "variants": [
+    "phone-t100",
+    "desktop-t100",
+    "phone-t85",
+    "phone-t130",
+    "phone-t200"
+   ]
+  },
+  {
+   "id": "hub-rust-book",
+   "url": "https://doc.rust-lang.org/book/title-page.html",
+   "snapshot": "doc.rust-lang.org/hub-rust-book-20261116.zip",
+   "sha256": "5940eb5c589a36dd9bff348512c7ac7e594eb6ec201321dc50d21c4c01384ff5",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-python-tutorial",
+   "url": "https://docs.python.org/3/tutorial/index.html",
+   "snapshot": "docs.python.org/hub-python-tutorial-20261116.zip",
+   "sha256": "ac8dc8e1bbd20d4e9aa6890c5893e5793e3897be6502a9fde083ab95da3059c8",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "m-stub-enm",
+   "url": "https://en.m.wikipedia.org/wiki/Spodnje_Danje",
+   "snapshot": "en.m.wikipedia.org/m-stub-enm-20261115.zip",
+   "sha256": "4df9e443cb342623036a7c19c4c759995a661286bd5c0214d270b328fdf8695a",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wikibooks-pancake",
+   "url": "https://en.wikibooks.org/wiki/Cookbook:Pancake",
+   "snapshot": "en.wikibooks.org/hub-wikibooks-pancake-20261116.zip",
+   "sha256": "4164b9ab4eb088dca26a45e4907070344b1c8eba18c47c9dae7883e23ddb8dd3",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wp-www",
+   "url": "https://en.wikipedia.org/wiki/World_Wide_Web",
+   "snapshot": "en.wikipedia.org/hub-wp-www-20261116.zip",
+   "sha256": "20b8ffa064565176a3d4d12bf661a66477966af73274c582973a3e1c84f8e7ec",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wp-www-m",
+   "url": "https://en.wikipedia.org/wiki/World_Wide_Web?useskin=minerva",
+   "snapshot": "en.wikipedia.org/hub-wp-www-m-20261116.zip",
+   "sha256": "568bd419573c103dc578c7dba52611466bdf6a436425f825865baccdb6b15e3b",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "m-spinal",
+   "url": "https://en.wikipedia.org/wiki/This_Is_Spinal_Tap?useskin=minerva",
+   "snapshot": "en.wikipedia.org/m-spinal-20261115.zip",
+   "sha256": "ff13555e0e1353480c47227b87c970eb9177696b19431a4454c36e5a24aed16f",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "m-stub",
+   "url": "https://en.wikipedia.org/wiki/Spodnje_Danje?useskin=minerva",
+   "snapshot": "en.wikipedia.org/m-stub-20261115.zip",
+   "sha256": "9ec07a81db87395c02fcdd858d12aa1a1a1ff01ffb291f3c078dbf44f91e1abb",
+   "variants": [
+    "phone-t100",
+    "desktop-t100",
+    "phone-t85",
+    "phone-t130",
+    "phone-t200"
+   ]
+  },
+  {
+   "id": "m-us",
+   "url": "https://en.wikipedia.org/wiki/United_States?useskin=minerva",
+   "snapshot": "en.wikipedia.org/m-us-20261115.zip",
+   "sha256": "8801911e887d74487d0f43358aed2506751cbabbcd9ecca11209b5eb2792195c",
+   "variants": [
+    "phone-t100",
+    "desktop-t100",
+    "phone-t85",
+    "phone-t130",
+    "phone-t200"
+   ]
+  },
+  {
+   "id": "wp-spinal",
+   "url": "https://en.wikipedia.org/wiki/This_Is_Spinal_Tap",
+   "snapshot": "en.wikipedia.org/wp-spinal-20261115.zip",
+   "sha256": "d4df3155c954ccd07f34f2ca991f197e2aa19cc30c7124d96b5eb241edd776cf",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "wp-stub",
+   "url": "https://en.wikipedia.org/wiki/Spodnje_Danje",
+   "snapshot": "en.wikipedia.org/wp-stub-20261115.zip",
+   "sha256": "0527df0c577ad49eeb9e1ed70f9222a8d6e6f178a5d56f67c35735cf0e095166",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "wp-us",
+   "url": "https://en.wikipedia.org/wiki/United_States",
+   "snapshot": "en.wikipedia.org/wp-us-20261115.zip",
+   "sha256": "66ed79b9d470f6d9115b0b2e73de8819d38544956da56c3dd73e854eb2849680",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wikiquote-lovelace",
+   "url": "https://en.wikiquote.org/wiki/Ada_Lovelace",
+   "snapshot": "en.wikiquote.org/hub-wikiquote-lovelace-20261116.zip",
+   "sha256": "398bce9d3642e5df70b6a175796b2816bf48588e07363034973fe58796519790",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wikisource-raven",
+   "url": "https://en.wikisource.org/wiki/The_Raven_(Poe)",
+   "snapshot": "en.wikisource.org/hub-wikisource-raven-20261116.zip",
+   "sha256": "29d02a9f55d21762c8405949ebff07473c16054a51f46366e57a27fed0ec7bfe",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wiktionary-browser",
+   "url": "https://en.wiktionary.org/wiki/browser",
+   "snapshot": "en.wiktionary.org/hub-wiktionary-browser-20261116.zip",
+   "sha256": "bba75b00a587012e6a16b5fbae03e137407981afacfc7047211e1d301e7a5cc2",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wp-fr",
+   "url": "https://fr.wikipedia.org/wiki/World_Wide_Web",
+   "snapshot": "fr.wikipedia.org/hub-wp-fr-20261116.zip",
+   "sha256": "167f3adf1b7187b155fd9fa127bb299a4801e912810e8c14570cfbe6bb0312cb",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-ws-fr-dormeur",
+   "url": "https://fr.wikisource.org/wiki/Le_Dormeur_du_val",
+   "snapshot": "fr.wikisource.org/hub-ws-fr-dormeur-20261116.zip",
+   "sha256": "4262bec3dfbb1aa13c8bd53a705fb0c3aac99d28905a1597404a58ae0ab6e517",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "gh-deno",
+   "url": "https://github.com/denoland/deno",
+   "snapshot": "github.com/gh-deno-20261115.zip",
+   "sha256": "9c42bc042b3d46bc4061a0007e0488ad143b922b53b3d6f907e1a017aef0714e",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-effective-go",
+   "url": "https://go.dev/doc/effective_go",
+   "snapshot": "go.dev/hub-effective-go-20261116.zip",
+   "sha256": "56a679f1bb7b3c68e26b8c26698235d39f567a0481e4186804b539bca23eca8d",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-gutenberg-11",
+   "url": "https://www.gutenberg.org/cache/epub/11/pg11-images.html",
+   "snapshot": "gutenberg.org/hub-gutenberg-11-20261116.zip",
+   "sha256": "423a33d60bb94a71cab5e60aee31c12b6a5d26f74b85ec32f1b27c89c19fa3e8",
+   "variants": [
+    "phone-t100",
+    "desktop-t100",
+    "phone-t85",
+    "phone-t130",
+    "phone-t200"
+   ]
+  },
+  {
+   "id": "hub-gutenberg-de-faust",
+   "url": "https://www.gutenberg.org/cache/epub/2229/pg2229-images.html",
+   "snapshot": "gutenberg.org/hub-gutenberg-de-faust-20261116.zip",
+   "sha256": "e3a796fd94d6cf0e42fcf1c1ee9d7155abd1bab0ef2e5aef1ca01e6b62c30166",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-gutenberg-fr-candide",
+   "url": "https://www.gutenberg.org/cache/epub/4650/pg4650-images.html",
+   "snapshot": "gutenberg.org/hub-gutenberg-fr-candide-20261116.zip",
+   "sha256": "f0402ca7b005fff81bf3b85e519ec7639e4f6a5ad976244bf76d91b523b1b42b",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wp-hi",
+   "url": "https://hi.wikipedia.org/wiki/%E0%A4%B5%E0%A4%B0%E0%A5%8D%E0%A4%B2%E0%A5%8D%E0%A4%A1_%E0%A4%B5%E0%A4%BE%E0%A4%87%E0%A4%A1_%E0%A4%B5%E0%A5%87%E0%A4%AC",
+   "snapshot": "hi.wikipedia.org/hub-wp-hi-20261116.zip",
+   "sha256": "49f3fcf1f1646f47d01308dc70ad52dfd820781ee133d2a1123809f93174b67c",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-whatwg-intro",
+   "url": "https://html.spec.whatwg.org/multipage/introduction.html",
+   "snapshot": "html.spec.whatwg.org/hub-whatwg-intro-20261116.zip",
+   "sha256": "a405dd583ef9b626a26e3a30bcb5ade016c71e1611028c8252fd0c878abb5e20",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "infobomb",
+   "url": "https://infobomb.org/",
+   "snapshot": "infobomb.org/infobomb-20261116.zip",
+   "sha256": "f32ccd6f680dead8eb8e812f745fca3a239e01178852c3d8d3fec28c7839cafc",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wp-ja",
+   "url": "https://ja.wikipedia.org/wiki/World_Wide_Web",
+   "snapshot": "ja.wikipedia.org/hub-wp-ja-20261116.zip",
+   "sha256": "76a3da630fe4c8c09cfc0f6d4902afa0bfc784fc422e31cc386a3b144fbc7c93",
+   "variants": [
+    "phone-t100",
+    "desktop-t100",
+    "phone-t85",
+    "phone-t130",
+    "phone-t200"
+   ]
+  },
+  {
+   "id": "blog-jvns",
+   "url": "https://jvns.ca/",
+   "snapshot": "jvns.ca/blog-jvns-20261115.zip",
+   "sha256": "dc64ae6142c3c4463634a5e73d60b7c05918c66b0d193f94f2cdcd2e375b3f3c",
+   "variants": [
+    "phone-t100",
+    "desktop-t100",
+    "phone-t85",
+    "phone-t130",
+    "phone-t200"
+   ]
+  },
+  {
+   "id": "hub-wp-ko",
+   "url": "https://ko.wikipedia.org/wiki/%EC%9B%94%EB%93%9C_%EC%99%80%EC%9D%B4%EB%93%9C_%EC%9B%B9",
+   "snapshot": "ko.wikipedia.org/hub-wp-ko-20261116.zip",
+   "sha256": "11a8b0b4a1109b7958e0026263c4dfd25f04db4ce740fa5fd687a46f4b681352",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "nature-telemetry",
+   "url": "https://naturetelemetry.com/",
+   "snapshot": "naturetelemetry.com/nature-telemetry-20261116.zip",
+   "sha256": "d164b78e1f9a491e6d1ed930c599db268f01acc3f3f1ae246aaf3037279c63d8",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hn",
+   "url": "https://news.ycombinator.com/",
+   "snapshot": "news.ycombinator.com/hn-20261115.zip",
+   "sha256": "4806753335bead9d5f70ada994423b90157c84d1794e95aad18c9f52c481eeee",
+   "variants": [
+    "phone-t100",
+    "desktop-t100",
+    "phone-t85",
+    "phone-t130",
+    "phone-t200"
+   ]
+  },
+  {
+   "id": "hub-pep8",
+   "url": "https://peps.python.org/pep-0008/",
+   "snapshot": "peps.python.org/hub-pep8-20261116.zip",
+   "sha256": "af8fd1d9686bbb545c076bfcaa3d6cb8db83fefe44b44d21deae3cdb91535416",
+   "variants": [
+    "phone-t100",
+    "desktop-t100",
+    "phone-t85",
+    "phone-t130",
+    "phone-t200"
+   ]
+  },
+  {
+   "id": "hub-postgres-tutorial",
+   "url": "https://www.postgresql.org/docs/current/tutorial-sql-intro.html",
+   "snapshot": "postgresql.org/hub-postgres-tutorial-20261116.zip",
+   "sha256": "c5ce1dd3b16fe507d18a512b4c18098903047e1984d8c3d66a96a7abf052c46d",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-rfc9110",
+   "url": "https://www.rfc-editor.org/rfc/rfc9110.html",
+   "snapshot": "rfc-editor.org/hub-rfc9110-20261116.zip",
+   "sha256": "ec8b149b6ee3a0fbdc4df130c8667c20a81cff43a9f1fadff002c5f56db98036",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wp-ru",
+   "url": "https://ru.wikipedia.org/wiki/%D0%92%D1%81%D0%B5%D0%BC%D0%B8%D1%80%D0%BD%D0%B0%D1%8F_%D0%BF%D0%B0%D1%83%D1%82%D0%B8%D0%BD%D0%B0",
+   "snapshot": "ru.wikipedia.org/hub-wp-ru-20261116.zip",
+   "sha256": "82c09007e2a3f65537456ea20dcbd8e557b762183ee77101ff971e6435e4ea71",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-simple-www",
+   "url": "https://simple.wikipedia.org/wiki/World_Wide_Web",
+   "snapshot": "simple.wikipedia.org/hub-simple-www-20261116.zip",
+   "sha256": "cfce92c0a5b044b1e1cc1c49c896967fedf33af69f32ad3fcb968564c3b63e93",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-sqlite-select",
+   "url": "https://www.sqlite.org/lang_select.html",
+   "snapshot": "sqlite.org/hub-sqlite-select-20261116.zip",
+   "sha256": "1e481aadbe3854a5a38715c1036f5fa667dbf892641c1d768569662cd357c8fe",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-se-frankenstein-1",
+   "url": "https://standardebooks.org/ebooks/mary-shelley/frankenstein/text/chapter-1",
+   "snapshot": "standardebooks.org/hub-se-frankenstein-1-20261116.zip",
+   "sha256": "127d5535db02d94e1d58a4f14bb1db775982ed85c91ad2c14eeab0fce2c1891f",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-rdf12-concepts",
+   "url": "https://www.w3.org/TR/rdf12-concepts/",
+   "snapshot": "w3.org/hub-rdf12-concepts-20261116.zip",
+   "sha256": "0355f22350e8d7a6df98680bf3a8454c27648499b2b9aa352d9b7ae23a27adc0",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wcag22",
+   "url": "https://www.w3.org/TR/WCAG22/",
+   "snapshot": "w3.org/hub-wcag22-20261116.zip",
+   "sha256": "d938ee81f236b4c4a8499633cadd287efb0e04339837e20a58645e3ee4bad5b5",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "w3c-flexbox",
+   "url": "https://www.w3.org/TR/css-flexbox-1/",
+   "snapshot": "w3.org/w3c-flexbox-20261115.zip",
+   "sha256": "a01b88268d16a2ab95bdf0a2edf8f56bf5634bf3534fa793d13263166f38d206",
+   "variants": [
+    "phone-t100",
+    "desktop-t100",
+    "phone-t85",
+    "phone-t130",
+    "phone-t200"
+   ]
+  },
+  {
+   "id": "w3c-home",
+   "url": "https://www.w3.org/",
+   "snapshot": "w3.org/w3c-home-20261207.zip",
+   "sha256": "aef9ebe4de80168ef31ae55001b0a58bf8c93baf0d7889bfa829b293f9d4fdca",
+   "note": "not in factoidal-builds third_party/realpages; snapshot made 2026-12-07 by tools/layout-diff/snapshot.mjs",
+   "variants": [
+    "phone-t100",
+    "desktop-t100",
+    "phone-t85",
+    "phone-t130",
+    "phone-t200"
+   ]
+  },
+  {
+   "id": "w3c-ja-a11y",
+   "url": "https://www.w3.org/ja/mission/accessibility/",
+   "snapshot": "w3.org/w3c-ja-a11y-20261207.zip",
+   "sha256": "073ba4137cf9ca84c4c8ad7aa0666e9462f6e73e8f21111e5c5f8b809bcc2aea",
+   "note": "not in factoidal-builds third_party/realpages; snapshot made 2026-12-07 by tools/layout-diff/snapshot.mjs",
+   "variants": [
+    "phone-t100",
+    "desktop-t100",
+    "phone-t85",
+    "phone-t130",
+    "phone-t200"
+   ]
+  },
+  {
+   "id": "w3c-maxf",
+   "url": "https://www.w3.org/People/maxf/",
+   "snapshot": "w3.org/w3c-maxf-20261116.zip",
+   "sha256": "8e3a39779b401fccbfcc71805551df934712a6d9818237f2a32687a3422273d9",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-osm-wiki",
+   "url": "https://wiki.openstreetmap.org/wiki/Main_Page",
+   "snapshot": "wiki.openstreetmap.org/hub-osm-wiki-20261116.zip",
+   "sha256": "f198505646683f559b4ced951ae2f312021c69ee06d7fcae324c538f085ca6a4",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-wp-zh",
+   "url": "https://zh.wikipedia.org/wiki/%E4%B8%87%E7%BB%B4%E7%BD%91",
+   "snapshot": "zh.wikipedia.org/hub-wp-zh-20261116.zip",
+   "sha256": "da6d99c9c1b841a3366ebb19de34c31bb605b6440e929aa9f835eb69740e0f28",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "hub-ws-zh-jingyesi",
+   "url": "https://zh.wikisource.org/wiki/%E9%9D%9C%E5%A4%9C%E6%80%9D",
+   "snapshot": "zh.wikisource.org/hub-ws-zh-jingyesi-20261116.zip",
+   "sha256": "ceb2bc711f3dc31c1fab0a54545a7849020cedf8154a55286fa50da1ff180c0a",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "lab-showcase-lettering",
+   "file": "labs/demos/foafnaut/pages/showcase-lettering.html",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "lab-status",
+   "file": "labs/demos/foafnaut/web-render/fixtures/status.html",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "lab-svg-gallery",
+   "file": "labs/demos/foafnaut/pages/svg-gallery.html",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  },
+  {
+   "id": "lab-search",
+   "file": "labs/demos/foafnaut/pages/search.html",
+   "variants": [
+    "phone-t100",
+    "desktop-t100"
+   ]
+  }
+ ]
+}
