@@ -112,6 +112,67 @@ mod tests {
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
+    /// An engine that answers `bundledFonts` with one bundled font and one installed face, as
+    /// `WebSystemFonts` does for Japanese text with a CoreText inventory.
+    struct FakeSystem {
+        asked: Vec<Value>,
+        loaded: Vec<(String, String, u32, usize)>,
+    }
+
+    impl EngineQuery for FakeSystem {
+        fn call(&mut self, _: &str, request: &Value, _: [u32; 2]) -> Result<Value> {
+            self.asked.push(request.clone());
+            Ok(json!({"fonts":[{"path":"set/good.ttf","family":"Good","sha256":hex(b"good font"),"mode":0}],
+                "systemFonts":[{"id":"Hiragino-W3","family":"Hiragino Sans","name":"system:file:0:Hiragino-W3",
+                    "mode":1,"after":1}]}))
+        }
+    }
+
+    #[test]
+    fn system_faces_come_from_the_inventory_after_the_bundled_sans() {
+        use bubblepop_native_core::system_fonts::{FaceSource, SystemFace, SystemInventory};
+        let directory = std::env::temp_dir().join(format!("bpk-sysfonts-{}", std::process::id()));
+        std::fs::create_dir_all(directory.join("set")).unwrap();
+        std::fs::write(directory.join("set/good.ttf"), b"good font").unwrap();
+        std::fs::write(directory.join("hiragino.ttc"), b"installed face").unwrap();
+        let files = FontFiles::new(&directory);
+        // A fake inventory: one file face (CoreText faces give tables; the plan is the same).
+        let inventory = SystemInventory {
+            platform: "ios".into(),
+            weight_scale: "coretext".into(),
+            faces: vec![SystemFace { id: "Hiragino-W3".into(), family: "Hiragino Sans".into(),
+                style: "W3".into(), weight: 0,
+                source: FaceSource::File { path: directory.join("hiragino.ttc"), index: 0 } }],
+        };
+        let mut page = FakeSystem { asked: Vec::new(), loaded: Vec::new() };
+        let inputs = DocumentInputs { url: "app:page", ..DocumentInputs::default() };
+        let outcome = FontPlan::default()
+            .prepare_with_system(&mut page, || Ok(inputs), &json!({"commands":[]}), [390, 844],
+                Some(&inventory),
+                |page, font| {
+                    let bytes = files.read_checked(font)?;
+                    page.loaded.push((font.family.clone(), font.sha256.clone(), font.mode, bytes.len()));
+                    Ok(json!({"family":font.family,"glyphs":1}))
+                },
+                |page, face| {
+                    let bytes = inventory.bytes(&face.id)?;
+                    page.loaded.push((face.family.clone(), face.name.clone(), face.mode, bytes.len()));
+                    Ok(json!({"family":face.family,"glyphs":1}))
+                })
+            .unwrap()
+            .unwrap();
+        assert_eq!(outcome.loaded, 2, "{:?}", outcome.failures);
+        // The request carries the inventory; the engine decides.
+        assert_eq!(page.asked[0]["platform"], "ios");
+        assert_eq!(page.asked[0]["weightScale"], "coretext");
+        assert_eq!(page.asked[0]["systemFaces"][0]["family"], "Hiragino Sans");
+        // The bundled sans first (mode 0 replaces the held list), then the installed face.
+        assert_eq!(page.loaded, [
+            ("Good".to_owned(), hex(b"good font"), 0, 9),
+            ("Hiragino Sans".to_owned(), "system:file:0:Hiragino-W3".to_owned(), 1, 14)]);
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
     #[test]
     fn a_path_outside_the_directory_is_refused() {
         let files = FontFiles::new("/nonexistent");

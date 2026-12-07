@@ -706,11 +706,35 @@ fn prepare_fonts(
     if let Some(shell) = shell {
         request["shell"] = shell.clone();
     }
+    // The installed faces of the device; the engine chooses among them
+    // (https://github.com/danbri/factoidal-core/issues/1233).
+    let system = bubblepop_native_core::system_fonts::installed();
+    if let Some(system) = system {
+        system.add_to(&mut request);
+    }
     let mut answer = document.request(page, &request, viewport.size)?;
     let fonts: Vec<FontRequest> = serde_json::from_value(answer["fonts"].take())?;
-    for font in fonts {
+    let system_fonts: Vec<bubblepop_native_core::fonts::SystemFontRequest> =
+        match answer["systemFonts"].take() {
+            Value::Null => Vec::new(),
+            items => serde_json::from_value(items)?,
+        };
+    let count = fonts.len();
+    // A system face that does not load is reported and the page draws on with the rest.
+    let load_system_at = |page: &mut Session<'_>, position: usize| {
+        let Some(system) = system else { return };
+        for face in system_fonts.iter().filter(|face| face.after.min(count) == position) {
+            if let Err(error) = page.load_system_font(system, face) {
+                eprintln!("{}", json!({"systemFonts":"loadFailed","id":face.id,
+                    "family":face.family,"error":error.to_string()}));
+            }
+        }
+    };
+    for (position, font) in fonts.into_iter().enumerate() {
+        load_system_at(page, position);
         page.load_font(font)?;
     }
+    load_system_at(page, count);
     page.font_plan = Some((with_shell, viewport, commands.clone()));
     Ok(())
 }

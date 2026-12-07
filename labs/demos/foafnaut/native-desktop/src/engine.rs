@@ -433,8 +433,38 @@ impl Session<'_> {
         if format!("{:x}", Sha256::digest(&bytes)) != font.sha256 {
             return Err(format!("bundled font checksum mismatch: {}", path.display()).into());
         }
-        let family = CString::new(font.family)?;
-        let sha256 = CString::new(font.sha256)?;
+        self.load_font_bytes(&bytes, &font.family, &font.sha256, font.mode, answer_field)
+    }
+
+    /// Loads an installed face that the engine chose (`systemFonts` of `bundledFonts`): its
+    /// bytes from the inventory, and its token as the name. The engine reads the face index
+    /// and the form of the bytes from the token and checks the format
+    /// (https://github.com/danbri/factoidal-core/issues/1233).
+    pub fn load_system_font(
+        &mut self,
+        inventory: &bubblepop_native_core::system_fonts::SystemInventory,
+        face: &bubblepop_native_core::fonts::SystemFontRequest,
+    ) -> Result<()> {
+        let answer_field = match face.mode {
+            0 | 1 => "family",
+            3 => "serif",
+            4 => "mono",
+            _ => return Err("unexpected system font load mode".into()),
+        };
+        let bytes = inventory.bytes(&face.id)?;
+        self.load_font_bytes(&bytes, &face.family, &face.name, face.mode, answer_field)
+    }
+
+    fn load_font_bytes(
+        &mut self,
+        bytes: &[u8],
+        family: &str,
+        name: &str,
+        mode: u32,
+        answer_field: &str,
+    ) -> Result<()> {
+        let family = CString::new(family)?;
+        let sha256 = CString::new(name)?;
         let length = u32::try_from(bytes.len())?;
         let symbol = self.engine.library.symbol(c"web_session_font_call_bin")?;
         // SAFETY: the native shim copies the font bytes and both strings during
@@ -447,7 +477,7 @@ impl Session<'_> {
                 length,
                 family.as_ptr(),
                 sha256.as_ptr(),
-                font.mode,
+                mode,
             )
         };
         let answer = self.engine.read_answer(answer)?;
