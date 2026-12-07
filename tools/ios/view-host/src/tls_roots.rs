@@ -2,8 +2,9 @@
 //! and selectable in Settings"; https://github.com/danbri/factoidal-core/issues/1473).
 //!
 //! A (default): `rustls-platform-verifier`, which asks Apple's SecTrust and the system trust
-//! store. B: `webpki-roots`, the Mozilla root list compiled into the app. `rustls-native-certs`
-//! finds no roots on iOS (its `unix, not macos` branch reads OpenSSL file paths).
+//! store (on Android: the system trust store directory, `android_roots`). B: `webpki-roots`,
+//! the Mozilla root list compiled into the app. `rustls-native-certs` finds no roots on iOS
+//! (its `unix, not macos` branch reads OpenSSL file paths).
 //!
 //! The app chooses with the launch argument `-BubblePopTlsRoots platform|webpki`
 //! (`bpk_view_set_tls_roots`) before the first network load. The TLS client configuration is
@@ -89,13 +90,59 @@ fn platform(
         .with_no_client_auth())
 }
 
-/// The platform verifier is wired for iOS only; other targets of this crate are tests.
-#[cfg(not(target_os = "ios"))]
+/// Android: the system trust store, read from its directory of PEM files. Android 14 and later
+/// take the roots from the Conscrypt module (`/apex/com.android.conscrypt/cacerts`), earlier
+/// versions from `/system/etc/security/cacerts` (Android source, `TrustedCertificateStore`).
+/// Roots that the person added or turned off in the system settings are not read: those files
+/// are not readable by an app (`/data/misc/user/0`). Issue 1495, stage 3.
+#[cfg(target_os = "android")]
+const ANDROID_ROOT_DIRS: [&str; 2] = ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"];
+
+#[cfg(target_os = "android")]
+fn platform(
+    builder: rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier>,
+    _: Arc<CryptoProvider>,
+) -> Result<ClientConfig, rustls::Error> {
+    let (dir, roots) = android_roots(&ANDROID_ROOT_DIRS);
+    eprintln!("{{\"bubblepopTls\":{{\"roots\":\"platform\",\"dir\":\"{dir}\",\"count\":{}}}}}", roots.len());
+    if roots.is_empty() {
+        return Err(rustls::Error::General(
+            "no system trust anchors found (choose the Mozilla roots in Settings)".to_owned(),
+        ));
+    }
+    Ok(builder.with_root_certificates(roots).with_no_client_auth())
+}
+
+/// The roots of the first directory that has any (PEM files, one certificate each).
+#[cfg(any(target_os = "android", test))]
+fn android_roots(dirs: &[&str]) -> (String, RootCertStore) {
+    use rustls::pki_types::CertificateDer;
+    use rustls::pki_types::pem::PemObject;
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        let mut certificates = Vec::new();
+        for entry in entries.flatten() {
+            let Ok(bytes) = std::fs::read(entry.path()) else { continue };
+            if let Ok(certificate) = CertificateDer::from_pem_slice(&bytes) {
+                certificates.push(certificate);
+            }
+        }
+        let mut roots = RootCertStore::empty();
+        roots.add_parsable_certificates(certificates);
+        if !roots.is_empty() {
+            return ((*dir).to_owned(), roots);
+        }
+    }
+    (String::new(), RootCertStore::empty())
+}
+
+/// The platform verifier is wired for iOS and Android only; other targets of this crate are tests.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn platform(
     _: rustls::ConfigBuilder<ClientConfig, rustls::WantsVerifier>,
     _: Arc<CryptoProvider>,
 ) -> Result<ClientConfig, rustls::Error> {
     Err(rustls::Error::General(
-        "the platform TLS verifier is wired for iOS only".to_owned(),
+        "the platform TLS verifier is wired for iOS and Android only".to_owned(),
     ))
 }

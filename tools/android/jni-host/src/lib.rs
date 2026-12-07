@@ -1,17 +1,18 @@
 //! JNI entry points of Foafnaut for Android (https://github.com/danbri/factoidal-core/issues/1495).
 //!
 //! This file passes facts and moves bytes only. Every browser decision is in Lean, reached
-//! through the shared view host (`tools/ios/view-host`, the crate of the iPhone app), whose C
-//! functions (`bpk_view_*`) this file calls with the same arguments as `tools/ios/BubblePopView.m`.
+//! through the shared view host (`tools/ios/view-host`, the crate of the iPhone app). The frame
+//! loop policy (skip rule, scale rule, script turns, flings, navigation, the record each second)
+//! is the view host's `frame_loop.rs` (`bpk_loop_*`), not a copy in Java.
 //! The Java side is `tools/android/app/java/org/factoidal/foafnaut/android/BubblePopNative.java`.
 
-use std::ffi::{CString, c_char, c_void};
+use std::ffi::{CString, c_char, c_int, c_void};
 
 use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jdouble, jint, jlong};
 
-// Link the view host (its `bpk_view_*` symbols are `#[no_mangle]`).
+// Link the view host (its `bpk_view_*` and `bpk_loop_*` symbols are `#[no_mangle]`).
 extern crate bubblepop_ios_view_host;
 
 unsafe extern "C" {
@@ -19,17 +20,22 @@ unsafe extern "C" {
     fn bpk_view_destroy(view: *mut c_void);
     fn bpk_view_set_font_dir(view: *mut c_void, path: *const c_char) -> i32;
     fn bpk_view_set_profile_dir(view: *mut c_void, path: *const c_char) -> i32;
-    fn bpk_view_set_layers(view: *mut c_void, on: u32) -> i32;
-    fn bpk_view_invalidate_surface(view: *mut c_void);
-    fn bpk_view_presented(view: *mut c_void);
-    fn bpk_view_timing(view: *const c_void, out: *mut f64, count: u32) -> u32;
-    fn bpk_view_set_bundled_name(view: *mut c_void, name: *const c_char) -> i32;
-    fn bpk_view_document_start(view: *mut c_void, html: *const c_char, url: *const c_char,
-        width: u32, height: u32, zoom: u32, instructions_per_ms: u32, permit_audio: u8) -> *mut c_char;
+    fn bpk_view_set_tls_roots(name: *const c_char) -> i32;
+    fn bpk_view_set_build_commit(commit: *const c_char) -> i32;
+    fn bpk_view_host_action(view: *mut c_void) -> *mut c_char;
     fn bpk_view_runtime_free(reply: *mut c_void);
-    fn bpk_view_render(view: *mut c_void, layer: *mut c_void, html: *const c_char,
-        request: *const c_char, width: u32, height: u32, device_scale: f64,
-        animating: *mut u8) -> i32;
+    fn bpk_loop_create(view: *mut c_void, html: *const c_char, url: *const c_char,
+        bundled_name: *const c_char, browser: u32, permit_audio: u32, layers: u32) -> *mut c_void;
+    fn bpk_loop_destroy(frame_loop: *mut c_void);
+    fn bpk_loop_tick(frame_loop: *mut c_void, surface: *mut c_void, now: f64, target: f64,
+        width_units: f64, height_units: f64, screen_scale: f64) -> u32;
+    fn bpk_loop_touch(frame_loop: *mut c_void, kind: u32, x: f64, y: f64, timestamp: f64) -> u32;
+    fn bpk_loop_pan(frame_loop: *mut c_void, state: u32, dy: f64, velocity: f64, now: f64) -> u32;
+    fn bpk_loop_key(frame_loop: *mut c_void, kind: u32, key: i32, flags: u32) -> u32;
+    fn bpk_loop_long_press(frame_loop: *mut c_void, x: f64, y: f64) -> u32;
+    fn bpk_loop_device(frame_loop: *mut c_void, memory_available: u64, memory_warning: u32,
+        low_power: u32, thermal: u32, thermal_name: *const c_char, display_hz: f64);
+    fn bpk_loop_invalidate(frame_loop: *mut c_void);
 }
 
 #[link(name = "android")]
@@ -38,127 +44,225 @@ unsafe extern "C" {
     fn ANativeWindow_release(window: *mut c_void);
 }
 
+#[link(name = "log")]
+unsafe extern "C" {
+    fn __android_log_write(priority: c_int, tag: *const c_char, text: *const c_char) -> c_int;
+}
+
+unsafe extern "C" {
+    fn pipe(fds: *mut c_int) -> c_int;
+    fn dup2(old: c_int, new: c_int) -> c_int;
+    fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
+}
+
+/// The host of one activity: the view host, its frame loop and the window of the surface.
+struct Host {
+    view: *mut c_void,
+    frame_loop: *mut c_void,
+    /// One reference to the `ANativeWindow` of the current surface, from `setSurface` to the
+    /// next `setSurface` or `destroy`: the view host's wgpu surface uses the window between calls.
+    window: *mut c_void,
+}
+
 fn text(env: &mut JNIEnv, s: &JString) -> Option<CString> {
+    if s.is_null() {
+        return None;
+    }
     let s: String = env.get_string(s).ok()?.into();
     CString::new(s).ok()
 }
 
-/// A view host, or 0 when the engine session could not start.
+fn host<'a>(handle: jlong) -> Option<&'a mut Host> {
+    unsafe { (handle as *mut Host).as_mut() }
+}
+
+/// Standard output and standard error go to logcat (tag `Foafnaut`), one line each, so that the
+/// view host's JSON records (`bubblepopFrames`, `bubblepopTls`, ...) reach `adb logcat` as they
+/// reach the Xcode console on iOS.
+fn route_stderr_to_logcat() {
+    let mut fds = [0 as c_int; 2];
+    if unsafe { pipe(fds.as_mut_ptr()) } != 0 {
+        return;
+    }
+    unsafe {
+        dup2(fds[1], 1);
+        dup2(fds[1], 2);
+    }
+    let reader = fds[0];
+    let _ = std::thread::Builder::new().name("foafnaut-log".into()).spawn(move || {
+        let tag = c"Foafnaut";
+        let mut line: Vec<u8> = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            // Ends when the pipe closes (the process ends): read answers 0 or an error.
+            let n = unsafe { read(reader, buffer.as_mut_ptr().cast(), buffer.len()) };
+            if n <= 0 {
+                break;
+            }
+            for &b in &buffer[..n as usize] {
+                if b == b'\n' || line.len() >= 3900 {
+                    line.retain(|&c| c != 0);
+                    if let Ok(text) = CString::new(std::mem::take(&mut line)) {
+                        unsafe { __android_log_write(4, tag.as_ptr(), text.as_ptr()) };
+                    }
+                    if b == b'\n' {
+                        continue;
+                    }
+                }
+                line.push(b);
+            }
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnLoad(_vm: *mut c_void, _reserved: *mut c_void) -> jint {
+    route_stderr_to_logcat();
+    jni::sys::JNI_VERSION_1_6
+}
+
+/// The TLS trust anchors: "platform" (the Android system store, the default) or "webpki" (the
+/// Mozilla roots in the app). Before the first network load. Answers the code of
+/// `bpk_view_set_tls_roots`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setTlsRoots(
+    mut env: JNIEnv, _class: JClass, name: JString) -> jint {
+    match text(&mut env, &name) {
+        Some(n) => unsafe { bpk_view_set_tls_roots(n.as_ptr()) },
+        None => -1,
+    }
+}
+
+/// A host with the first document. Answers 0 when the engine session could not start.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_create(
-    _env: JNIEnv, _class: JClass) -> jlong {
-    unsafe { bpk_view_create() as jlong }
+    mut env: JNIEnv, _class: JClass, html: JString, url: JString, bundled: JString,
+    fonts: JString, profile: JString, commit: JString, browser: jint, permit_audio: jint,
+    layers: jint) -> jlong {
+    let (Some(html), Some(url), Some(bundled)) = (text(&mut env, &html), text(&mut env, &url),
+        text(&mut env, &bundled)) else { return 0 };
+    let view = unsafe { bpk_view_create() };
+    if view.is_null() {
+        return 0;
+    }
+    if let Some(dir) = text(&mut env, &fonts) {
+        unsafe { bpk_view_set_font_dir(view, dir.as_ptr()) };
+    }
+    if let Some(dir) = text(&mut env, &profile) {
+        unsafe { bpk_view_set_profile_dir(view, dir.as_ptr()) };
+    }
+    if let Some(c) = text(&mut env, &commit).filter(|c| !c.as_bytes().is_empty()) {
+        unsafe { bpk_view_set_build_commit(c.as_ptr()) };
+    }
+    let frame_loop = unsafe {
+        bpk_loop_create(view, html.as_ptr(), url.as_ptr(), bundled.as_ptr(), browser as u32,
+            permit_audio as u32, layers as u32)
+    };
+    if frame_loop.is_null() {
+        unsafe { bpk_view_destroy(view) };
+        return 0;
+    }
+    Box::into_raw(Box::new(Host { view, frame_loop, window: std::ptr::null_mut() })) as jlong
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_destroy(
-    _env: JNIEnv, _class: JClass, view: jlong) {
-    if view != 0 { unsafe { bpk_view_destroy(view as *mut c_void) } }
-}
-
-/// The directory of the bundled fonts (the APK assets copied to the app's files directory).
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setFontDir(
-    mut env: JNIEnv, _class: JClass, view: jlong, path: JString) -> jint {
-    match text(&mut env, &path) {
-        Some(p) if view != 0 => unsafe { bpk_view_set_font_dir(view as *mut c_void, p.as_ptr()) },
-        _ => -1,
+    _env: JNIEnv, _class: JClass, handle: jlong) {
+    if handle == 0 { return }
+    let h = unsafe { Box::from_raw(handle as *mut Host) };
+    unsafe {
+        bpk_loop_destroy(h.frame_loop);
+        bpk_view_destroy(h.view);
+        if !h.window.is_null() { ANativeWindow_release(h.window) }
     }
 }
 
+/// The surface was made or changed (`surface` not null) or destroyed (null). The next frame
+/// makes a new wgpu surface.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setProfileDir(
-    mut env: JNIEnv, _class: JClass, view: jlong, path: JString) -> jint {
-    match text(&mut env, &path) {
-        Some(p) if view != 0 => unsafe { bpk_view_set_profile_dir(view as *mut c_void, p.as_ptr()) },
-        _ => -1,
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setSurface(
+    env: JNIEnv, _class: JClass, handle: jlong, surface: JObject) {
+    let Some(h) = host(handle) else { return };
+    unsafe { bpk_loop_invalidate(h.frame_loop) };
+    if !h.window.is_null() {
+        unsafe { ANativeWindow_release(h.window) };
+        h.window = std::ptr::null_mut();
+    }
+    if !surface.is_null() {
+        h.window = unsafe {
+            ANativeWindow_fromSurface(env.get_raw() as *mut c_void, surface.as_raw() as *mut c_void)
+        };
     }
 }
 
+/// One display tick (`bpk_loop_tick`). `now` and `target` in seconds on CLOCK_MONOTONIC
+/// (Choreographer's frame time, and that time plus one display period); the view in dp; `density`
+/// the pixels per dp. Answers the bits of `bpk_loop_tick`.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setLayers(
-    _env: JNIEnv, _class: JClass, view: jlong, on: jint) -> jint {
-    if view == 0 { return -1 }
-    unsafe { bpk_view_set_layers(view as *mut c_void, on as u32) }
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_tick(
+    _env: JNIEnv, _class: JClass, handle: jlong, now: jdouble, target: jdouble, width_dp: jdouble,
+    height_dp: jdouble, density: jdouble) -> jint {
+    let Some(h) = host(handle) else { return 0 };
+    if h.window.is_null() { return 0 }
+    unsafe { bpk_loop_tick(h.frame_loop, h.window, now, target, width_dp, height_dp, density) as jint }
 }
 
-/// The surface changed or was destroyed: the next render makes a new wgpu surface.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_invalidateSurface(
-    _env: JNIEnv, _class: JClass, view: jlong) {
-    if view != 0 { unsafe { bpk_view_invalidate_surface(view as *mut c_void) } }
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_touch(
+    _env: JNIEnv, _class: JClass, handle: jlong, kind: jint, x: jdouble, y: jdouble, t: jdouble) -> jint {
+    let Some(h) = host(handle) else { return 0 };
+    unsafe { bpk_loop_touch(h.frame_loop, kind as u32, x, y, t) as jint }
 }
 
-/// One frame. `request` is the JSON render request, with the fields of the iOS host
-/// (`BubblePopView.m`, the request of `bpk_view_render`). Answers the code of
-/// `bpk_view_render` (1 presented, 2 same frame, 0 no drawable, negative on an error), plus 16
-/// when the engine says that something animates natively.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_render(
-    mut env: JNIEnv, _class: JClass, view: jlong, surface: JObject, html: JString,
-    request: JString, width: jint, height: jint, scale: jdouble) -> jint {
-    if view == 0 || surface.is_null() || width <= 0 || height <= 0 { return -1 }
-    let (Some(html), Some(request)) = (text(&mut env, &html), text(&mut env, &request)) else {
-        return -1;
-    };
-    // The window holds a reference for this call only; the view host's wgpu surface keeps
-    // using the same ANativeWindow until invalidateSurface (the Java side calls it in
-    // surfaceChanged and surfaceDestroyed).
-    let window = unsafe { ANativeWindow_fromSurface(env.get_raw() as *mut c_void, surface.as_raw() as *mut c_void) };
-    if window.is_null() { return -1 }
-    let mut animating = 0u8;
-    let code = unsafe {
-        bpk_view_render(view as *mut c_void, window, html.as_ptr(), request.as_ptr(),
-            width as u32, height as u32, scale, &mut animating)
-    };
-    if code == 1 { unsafe { bpk_view_presented(view as *mut c_void) } }
-    unsafe { ANativeWindow_release(window) };
-    code | if animating != 0 { 16 } else { 0 }
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_pan(
+    _env: JNIEnv, _class: JClass, handle: jlong, state: jint, dy: jdouble, velocity: jdouble,
+    now: jdouble) -> jint {
+    let Some(h) = host(handle) else { return 0 };
+    unsafe { bpk_loop_pan(h.frame_loop, state as u32, dy, velocity, now) as jint }
 }
 
-/// The timing values of the last frame (`bpk_view_timing`), as a JSON array of numbers, for the
-/// frame records that the Java side writes to logcat.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_timing<'a>(
-    env: JNIEnv<'a>, _class: JClass, view: jlong) -> JString<'a> {
-    let mut out = [0f64; 32];
-    let n = if view == 0 { 0 } else {
-        unsafe { bpk_view_timing(view as *const c_void, out.as_mut_ptr(), out.len() as u32) }
-    };
-    let list: Vec<String> = out[..(n as usize).min(out.len())].iter().map(|v| format!("{v}")).collect();
-    env.new_string(format!("[{}]", list.join(","))).unwrap_or_default()
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_key(
+    _env: JNIEnv, _class: JClass, handle: jlong, kind: jint, key: jint, flags: jint) -> jint {
+    let Some(h) = host(handle) else { return 0 };
+    unsafe { bpk_loop_key(h.frame_loop, kind as u32, key, flags as u32) as jint }
 }
 
-/// Declares the first page as bundled under `name` (`bpk_view_set_bundled_name`): its address is
-/// then the engine's `foafnaut://app/NAME`.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setBundledName(
-    mut env: JNIEnv, _class: JClass, view: jlong, name: JString) -> jint {
-    match text(&mut env, &name) {
-        Some(n) if view != 0 => unsafe { bpk_view_set_bundled_name(view as *mut c_void, n.as_ptr()) },
-        _ => -1,
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_longPress(
+    _env: JNIEnv, _class: JClass, handle: jlong, x: jdouble, y: jdouble) -> jint {
+    let Some(h) = host(handle) else { return 0 };
+    unsafe { bpk_loop_long_press(h.frame_loop, x, y) as jint }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_device(
+    mut env: JNIEnv, _class: JClass, handle: jlong, memory_available: jlong, memory_warning: jint,
+    low_power: jint, thermal: jint, thermal_name: JString, display_hz: jdouble) {
+    let Some(h) = host(handle) else { return };
+    let name = text(&mut env, &thermal_name).unwrap_or_default();
+    unsafe {
+        bpk_loop_device(h.frame_loop, memory_available.max(0) as u64, memory_warning as u32,
+            low_power as u32, thermal.clamp(0, 3) as u32, name.as_ptr(), display_hz)
     }
 }
 
-/// The document start (`bpk_view_document_start`, as `startDocumentWidth:` of the iOS host).
-/// Answers the start turn as JSON text, or an empty string for a document with no script realm.
-/// `permitAudio` is 1 only for a bundled page of our own app (CLAUDE.md, 2026-12-03).
+/// The platform action that a row of the engine's touch menu asks for, as JSON text
+/// (`{"copy":TEXT}` or `{"share":URL}`), or an empty string.
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_documentStart<'a>(
-    mut env: JNIEnv<'a>, _class: JClass, view: jlong, html: JString, url: JString,
-    width: jint, height: jint, zoom: jint, steps_per_ms: jint, permit_audio: jint) -> JString<'a> {
-    let (Some(html), Some(url)) = (text(&mut env, &html), text(&mut env, &url)) else {
-        return JString::default();
-    };
-    if view == 0 { return JString::default() }
-    let reply = unsafe {
-        bpk_view_document_start(view as *mut c_void, html.as_ptr(), url.as_ptr(), width as u32,
-            height as u32, zoom as u32, steps_per_ms as u32, permit_audio as u8)
-    };
-    let out = if reply.is_null() { String::new() } else {
-        let s = unsafe { std::ffi::CStr::from_ptr(reply) }.to_string_lossy().into_owned();
-        unsafe { bpk_view_runtime_free(reply as *mut c_void) };
-        s
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_hostAction<'a>(
+    env: JNIEnv<'a>, _class: JClass, handle: jlong) -> JString<'a> {
+    let out = match host(handle) {
+        Some(h) => {
+            let reply = unsafe { bpk_view_host_action(h.view) };
+            if reply.is_null() { String::new() } else {
+                let s = unsafe { std::ffi::CStr::from_ptr(reply) }.to_string_lossy().into_owned();
+                unsafe { bpk_view_runtime_free(reply.cast()) };
+                s
+            }
+        }
+        None => String::new(),
     };
     env.new_string(out).unwrap_or_default()
 }

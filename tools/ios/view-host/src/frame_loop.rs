@@ -1,0 +1,744 @@
+//! The frame loop of a BubblePopView host in Rust (https://github.com/danbri/factoidal-core/issues/1495,
+//! Foafnaut for Android): one call per display tick (`bpk_loop_tick`) and one per input.
+//!
+//! It does what `drawFrame`, `displayFrame:`, `pollNavigation`, the touch methods and the pan
+//! handler of `tools/ios/BubblePopView.m` do, with the rules of `frame_policy.rs`: document
+//! start, presentation and network turns, the skip rule, the render request with the fields of
+//! the iOS host, the scale rule, flings, navigation, the record each second. It moves facts and
+//! bytes; every browser decision stays in Lean, behind the `bpk_view_*` functions that it calls.
+//!
+//! The Android host uses it (`tools/android/jni-host`). The iOS host keeps its Objective-C loop
+//! until it moves here too (issue 1495, record section 3).
+
+use std::ffi::{CStr, CString, c_char, c_void};
+
+use serde_json::{Value, json};
+
+use crate::frame_policy::{self as policy, Activity, DeviceFacts, FrameFacts, FramePolicy, Period, ProcessFacts};
+use crate::ViewHost;
+
+/// `kBubblePopStepsPerMs` of the iOS host: the instruction budget of a script turn per ms.
+const STEPS_PER_MS: u32 = 7000;
+/// The answer bits of `bpk_loop_tick` and of the input functions.
+pub const LOOP_TICK_AGAIN: u32 = 1;
+pub const LOOP_PRESENTED: u32 = 2;
+pub const LOOP_SKIPPED: u32 = 4;
+pub const LOOP_KEYBOARD: u32 = 8;
+pub const LOOP_HOST_ACTION: u32 = 16;
+/// The bits of `bpk_view_input` that this loop reads (`lib.rs`).
+const INPUT_CONSUMED: u32 = 1;
+const INPUT_ADDRESS_FOCUSED: u32 = 2;
+const INPUT_NAVIGATED: u32 = 4;
+const INPUT_REDRAW: u32 = 8;
+const INPUT_LOADING: u32 = 64;
+const INPUT_HOST_ACTION: u32 = 256;
+/// The bits of `bpk_view_fling_step`.
+const FLING_MOVED: u32 = 1;
+const FLING_RUNNING: u32 = 2;
+/// Touch kinds (`BubblePopTouch.h`).
+pub const TOUCH_DOWN: u32 = 2;
+pub const TOUCH_MOVE: u32 = 3;
+pub const TOUCH_UP: u32 = 4;
+pub const TOUCH_CANCEL: u32 = 14;
+
+unsafe extern "C" {
+    fn web_render_free(pointer: *mut c_void);
+}
+
+/// The loop state of one view. It holds the view by pointer: destroy the loop first.
+pub struct FrameLoop {
+    view: *mut ViewHost,
+    document: CString,
+    url: CString,
+    bundled: Option<CString>,
+    browser: bool,
+    permit_audio: u8,
+    platform: &'static str,
+    started: bool,
+    session: bool,
+    full_turn_sent: bool,
+    script_start_view_ms: u64,
+    script_initial_clock: u64,
+    script_clock: u64,
+    script_wake: Option<u64>,
+    network_pending: bool,
+    navigation_loading: bool,
+    flinging: bool,
+    animated: Option<Value>,
+    commands: Option<Value>,
+    animated_gen: u64,
+    commands_gen: u64,
+    turn_this_tick: bool,
+    policy: FramePolicy,
+    /// The scale rule: 0 off (full resolution), else the zoom unit the engine may lower to.
+    animation_zoom_unit: u32,
+    fixed_scale: f64,
+    origin: f64,
+    last_view_ms: u64,
+    last_scale: f64,
+    last_size: (u32, u32),
+    pending_drain: bool,
+    period: Period,
+    /// The start of the open period (a copy, so that a frame of a period younger than 1 s does
+    /// not read /proc).
+    period_start: f64,
+    idle: bool,
+    device: DeviceFacts,
+    host_action: bool,
+}
+
+fn text(pointer: *const c_char) -> Option<String> {
+    if pointer.is_null() {
+        return None;
+    }
+    unsafe { CStr::from_ptr(pointer) }.to_str().ok().map(str::to_owned)
+}
+
+fn cstring(text: String) -> CString {
+    CString::new(text.replace('\0', "")).unwrap_or_default()
+}
+
+/// Takes a reply of a `bpk_view_*` function as JSON and frees it with `free`.
+fn take_json(reply: *mut c_char, free: unsafe extern "C" fn(*mut c_void)) -> Option<Value> {
+    if reply.is_null() {
+        return None;
+    }
+    let value = serde_json::from_slice(unsafe { CStr::from_ptr(reply) }.to_bytes()).ok();
+    unsafe { free(reply.cast()) };
+    value
+}
+
+unsafe extern "C" fn runtime_free(pointer: *mut c_void) {
+    unsafe { crate::bpk_view_runtime_free(pointer) }
+}
+
+unsafe extern "C" fn engine_free(pointer: *mut c_void) {
+    unsafe { web_render_free(pointer) }
+}
+
+/// A monotonic time in seconds (the same clock as the platform's frame times on Linux and
+/// Android: CLOCK_MONOTONIC).
+fn now_seconds() -> f64 {
+    #[repr(C)]
+    struct Timespec { sec: i64, nsec: i64 }
+    unsafe extern "C" { fn clock_gettime(clock: i32, out: *mut Timespec) -> i32; }
+    let mut t = Timespec { sec: 0, nsec: 0 };
+    // CLOCK_MONOTONIC is 1 on Linux and Android.
+    if unsafe { clock_gettime(1, &mut t) } != 0 {
+        return 0.0;
+    }
+    t.sec as f64 + t.nsec as f64 / 1.0e9
+}
+
+/// CPU time of the process (user and system), in ms (CLOCK_PROCESS_CPUTIME_ID: 2 on Linux and
+/// Android).
+fn process_cpu_ms() -> f64 {
+    #[repr(C)]
+    struct Timespec { sec: i64, nsec: i64 }
+    unsafe extern "C" { fn clock_gettime(clock: i32, out: *mut Timespec) -> i32; }
+    let mut t = Timespec { sec: 0, nsec: 0 };
+    if unsafe { clock_gettime(2, &mut t) } != 0 {
+        return 0.0;
+    }
+    t.sec as f64 * 1000.0 + t.nsec as f64 / 1.0e6
+}
+
+fn process_facts() -> ProcessFacts {
+    let (rss_mb, rss_peak_mb, threads) = std::fs::read_to_string("/proc/self/status")
+        .map(|text| policy::parse_proc_status(&text)).unwrap_or((0.0, 0.0, 0));
+    ProcessFacts { cpu_ms: process_cpu_ms(), rss_mb, rss_peak_mb, threads }
+}
+
+impl FrameLoop {
+    fn view(&mut self) -> &mut ViewHost {
+        // SAFETY: the host gives a live view at create and destroys the loop before the view.
+        unsafe { &mut *self.view }
+    }
+
+    fn view_ms(&mut self, now: f64) -> u64 {
+        self.last_view_ms = policy::view_time_ms(self.origin, now, self.last_view_ms);
+        self.last_view_ms
+    }
+
+    fn page_ms(&self, view_ms: u64) -> u64 {
+        policy::page_time_ms(view_ms, self.script_start_view_ms, self.script_initial_clock)
+    }
+
+    fn take_turn(&mut self, turn: &Value, full: bool) {
+        self.policy.needs_render = true;
+        self.script_wake = turn.get("nextWake").and_then(Value::as_u64);
+        self.script_clock = turn.get("clock").and_then(Value::as_u64).unwrap_or(0);
+        if let Some(animated) = turn.get("animated") {
+            if self.animated.as_ref() != Some(animated) {
+                self.animated = Some(animated.clone());
+                self.animated_gen += 1;
+            }
+        }
+        if full || turn.get("changed").and_then(Value::as_bool) == Some(true) {
+            let commands = turn.get("commands").cloned();
+            if commands != self.commands {
+                self.commands = commands;
+                self.commands_gen += 1;
+            }
+        }
+        if let Some(logs) = turn.get("logs").and_then(Value::as_array) {
+            for line in logs {
+                eprintln!("{}", json!({"bubblepopLog":{"l":line}}));
+            }
+        }
+    }
+
+    fn install_start(&mut self, start: &Value, view_ms: u64) {
+        self.script_start_view_ms = view_ms;
+        self.session = start.get("session").is_some();
+        self.script_initial_clock = start.get("clock").and_then(Value::as_u64).unwrap_or(0);
+        self.full_turn_sent = false;
+        self.take_turn(start, true);
+    }
+
+    fn start_document(&mut self, now: f64, width: u32, height: u32, zoom: u32) {
+        self.started = true;
+        let view = self.view;
+        if let (Some(name), true) = (self.bundled.as_ref(), self.url.as_bytes().is_empty()) {
+            unsafe { crate::bpk_view_set_bundled_name(&mut *view, name.as_ptr()) };
+        }
+        let reply = unsafe {
+            crate::bpk_view_document_start(&mut *view, self.document.as_ptr(), self.url.as_ptr(),
+                width, height, zoom, STEPS_PER_MS, self.permit_audio)
+        };
+        match take_json(reply, runtime_free) {
+            Some(start) if start.get("error").is_some() => {
+                eprintln!("{}", json!({"bubblepopRuntime": start["error"]}));
+            }
+            Some(start) => {
+                let view_ms = self.view_ms(now);
+                self.install_start(&start, view_ms);
+            }
+            None => {}
+        }
+    }
+
+    fn resize_document(&mut self, now: f64, width: u32, height: u32, zoom: u32) {
+        let view = self.view;
+        if self.session || unsafe { crate::bpk_view_needs_runtime_resize(&mut *view, width, height, zoom) } == 0 {
+            return;
+        }
+        let reply = unsafe {
+            crate::bpk_view_resize_start(&mut *view, self.document.as_ptr(), width, height, zoom, self.permit_audio)
+        };
+        if let Some(start) = take_json(reply, runtime_free) {
+            if start.get("error").is_some() {
+                eprintln!("{}", json!({"bubblepopRuntime": start["error"]}));
+            } else {
+                let view_ms = self.view_ms(now);
+                self.install_start(&start, view_ms);
+            }
+        }
+    }
+
+    fn presentation_turn(&mut self, turn_ms: u64, width: u32, height: u32, zoom: u32) {
+        let elapsed = self.page_ms(turn_ms);
+        if !self.session || (self.full_turn_sent && self.script_wake.is_none_or(|wake| elapsed < wake)) {
+            return;
+        }
+        let advance = elapsed.saturating_sub(self.script_clock);
+        let full = !self.full_turn_sent;
+        let view = self.view;
+        let reply = unsafe {
+            crate::bpk_view_script_presentation(&mut *view, advance, u8::from(full), width, height, zoom)
+        };
+        self.period.turns += 1;
+        if let Some(turn) = take_json(reply, engine_free) {
+            self.full_turn_sent = true;
+            self.turn_this_tick = true;
+            self.take_turn(&turn, full);
+        }
+    }
+
+    fn network_turn(&mut self, turn_ms: u64, width: u32, height: u32, zoom: u32) {
+        if !self.session {
+            self.network_pending = false;
+            return;
+        }
+        let advance = self.page_ms(turn_ms).saturating_sub(self.script_clock);
+        let mut pending = 0u8;
+        let view = self.view;
+        let reply = unsafe {
+            crate::bpk_view_script_network(&mut *view, advance, width, height, zoom, &mut pending)
+        };
+        self.network_pending = pending != 0;
+        match take_json(reply, runtime_free) {
+            Some(turn) if turn.get("error").is_some() => {
+                eprintln!("{}", json!({"bubblepopRuntime": turn["error"]}));
+            }
+            Some(turn) if turn.is_object() => {
+                self.turn_this_tick = true;
+                self.take_turn(&turn, false);
+            }
+            _ => {}
+        }
+    }
+
+    /// The document that a navigation committed replaces the old one; the next tick starts it.
+    fn take_navigated(&mut self) {
+        let next = take_json(unsafe { crate::bpk_view_document(self.view()) }, runtime_free);
+        let (Some(source), Some(url)) = (
+            next.as_ref().and_then(|n| n.get("source")).and_then(Value::as_str),
+            next.as_ref().and_then(|n| n.get("url")).and_then(Value::as_str),
+        ) else {
+            eprintln!("{}", json!({"bubblepopRuntime":"the navigation gave no document"}));
+            return;
+        };
+        self.document = cstring(source.to_owned());
+        self.url = cstring(url.to_owned());
+        self.started = false;
+        self.session = false;
+        self.network_pending = false;
+        self.script_wake = None;
+        self.script_initial_clock = 0;
+        self.script_clock = 0;
+        self.script_start_view_ms = 0;
+        self.animated = None;
+        self.commands = None;
+        self.animated_gen += 1;
+        self.commands_gen += 1;
+        self.full_turn_sent = false;
+        self.policy.reset_document();
+    }
+
+    /// The bits of `bpk_view_input` (or of a menu choice) as loop state; the answer bits.
+    fn take_browser_bits(&mut self, bits: u32) -> u32 {
+        if bits & INPUT_LOADING != 0 {
+            self.navigation_loading = true;
+            eprintln!("{{\"bubblepopNavigation\":\"loading\"}}");
+        }
+        if bits & INPUT_NAVIGATED != 0 {
+            self.take_navigated();
+        }
+        if bits & (INPUT_REDRAW | INPUT_NAVIGATED | INPUT_LOADING) != 0 {
+            self.policy.needs_render = true;
+        }
+        if bits & INPUT_HOST_ACTION != 0 {
+            self.host_action = true;
+        }
+        self.wake_bits()
+    }
+
+    fn wake_bits(&mut self) -> u32 {
+        let mut out = LOOP_TICK_AGAIN;
+        if self.browser && crate::bpk_view_address_focused(self.view()) != 0 {
+            out |= LOOP_KEYBOARD;
+        }
+        if std::mem::take(&mut self.host_action) {
+            out |= LOOP_HOST_ACTION;
+        }
+        out
+    }
+
+    fn poll_navigation(&mut self) {
+        let bits = unsafe { crate::bpk_view_poll_navigation(self.view()) };
+        self.navigation_loading = bits & INPUT_LOADING != 0;
+        if !self.navigation_loading {
+            eprintln!("{}", json!({"bubblepopNavigation":"end","bits":bits}));
+        }
+        if bits & INPUT_NAVIGATED != 0 {
+            self.take_navigated();
+        }
+        if bits & (INPUT_REDRAW | INPUT_NAVIGATED) != 0 {
+            self.policy.needs_render = true;
+        }
+    }
+
+    fn submit_touch(&mut self, event: Option<&Value>, now: f64) {
+        let (width, height) = self.last_size;
+        let zoom = policy::zoom_unit(self.last_scale);
+        let encoded = event.map(|e| cstring(e.to_string()));
+        let admitted = self.view_ms(now);
+        let html = if self.session { std::ptr::null() } else { self.document.as_ptr() };
+        let view = self.view;
+        let reply = unsafe {
+            crate::bpk_view_touch(&mut *view, html, encoded.as_ref().map_or(std::ptr::null(), |e| e.as_ptr()),
+                width, height, zoom, self.permit_audio)
+        };
+        let Some(answer) = take_json(reply, runtime_free) else { return };
+        if let Some(error) = answer.get("error") {
+            eprintln!("{}", json!({"bubblepopRuntime": error}));
+            return;
+        }
+        let Some(receipts) = answer.as_array() else { return };
+        for receipt in receipts.clone() {
+            if let Some(start) = receipt.get("start") {
+                let after = start.get("afterMs").and_then(Value::as_u64).unwrap_or(0);
+                self.install_start(&start["turn"], admitted.saturating_add(after));
+            }
+            if let Some(turn) = receipt.get("turn") {
+                self.take_turn(turn, false);
+            }
+            if let Some(problem) = receipt.get("error") {
+                eprintln!("{}", json!({"bubblepopTouch":{"error":problem}}));
+            }
+        }
+    }
+
+    fn record(&mut self, now: f64) {
+        if !self.period.open() {
+            return;
+        }
+        if now - self.period_start < 1.0 {
+            return;
+        }
+        let (w, h) = self.last_size;
+        let facts = process_facts();
+        if let Some(line) = self.period.record(now, &facts, &self.device, w, h, self.last_scale, self.platform) {
+            eprintln!("{line}");
+            self.period_start = now;
+        }
+    }
+
+    fn tick(&mut self, surface: *mut c_void, now: f64, target: f64, width_units: f64, height_units: f64,
+        screen_scale: f64) -> u32 {
+        if !self.period.open() {
+            self.period.begin(now, process_cpu_ms());
+            self.period_start = now;
+        }
+        if self.idle {
+            self.idle = false;
+            eprintln!("{{\"bubblepopIdleEnded\":true}}");
+        }
+        self.period.ticks += 1;
+        if self.navigation_loading {
+            self.poll_navigation();
+        }
+        let scale = policy::render_scale(self.fixed_scale, self.animation_zoom_unit,
+            self.policy.next_zoom_unit, screen_scale);
+        let zoom = policy::zoom_unit(scale);
+        let width = policy::pixels(width_units, scale);
+        let height = policy::pixels(height_units, scale);
+        self.last_scale = scale;
+        if self.flinging {
+            let bits = crate::bpk_view_fling_step(self.view(), target, zoom);
+            if bits & FLING_MOVED != 0 {
+                self.policy.needs_render = true;
+            }
+            if bits & FLING_RUNNING == 0 {
+                self.flinging = false;
+                self.policy.needs_render = true;
+            }
+        }
+        self.turn_this_tick = false;
+        let turn_ms = self.view_ms(now);
+        let time = turn_ms;
+        let frame_start = now_seconds();
+        if self.started {
+            self.resize_document(now, width, height, zoom);
+        } else {
+            self.start_document(now, width, height, zoom);
+        }
+        self.presentation_turn(turn_ms, width, height, zoom);
+        self.network_turn(turn_ms, width, height, zoom);
+        self.last_size = (width, height);
+        let facts = FrameFacts { width, height, animated: self.animated_gen, commands: self.commands_gen,
+            turn_this_tick: self.turn_this_tick };
+        if self.policy.skip(&facts) {
+            self.period.skipped += 1;
+            self.record(now);
+            return self.after_tick(false, false, false, false, now);
+        }
+        let scale_rule = self.animation_zoom_unit != 0 && self.fixed_scale == 0.0;
+        let mut request = json!({"cpu":false,"nativeAnimation":true,"layoutSections":true,
+            "animationTime":time,"checks":false,"zoomUnit":zoom});
+        if let Some(animated) = &self.animated { request["animated"] = animated.clone(); }
+        if let Some(commands) = &self.commands { request["commands"] = commands.clone(); }
+        if scale_rule {
+            request["screenZoomUnit"] = json!(policy::zoom_unit(screen_scale));
+            request["animationZoomUnit"] = json!(self.animation_zoom_unit);
+        }
+        if self.session {
+            request["timelineMs"] = json!(self.page_ms(time));
+        }
+        let encoded = cstring(request.to_string());
+        let mut native_animation = 0u8;
+        let render_start = now_seconds();
+        let view = self.view;
+        let result = unsafe {
+            crate::bpk_view_render(&mut *view, surface, self.document.as_ptr(), encoded.as_ptr(),
+                width, height, scale, &mut native_animation)
+        };
+        let end = now_seconds();
+        self.period.renders += 1;
+        if result != 2 {
+            self.period.frame((end - frame_start) * 1000.0, (end - render_start) * 1000.0);
+        }
+        let next_zoom = if scale_rule { unsafe { crate::bpk_view_next_zoom_unit(self.view()) } } else { 0 };
+        let after = self.policy.after_render(&facts, result, native_animation != 0, zoom, scale_rule, next_zoom);
+        if result < 0 {
+            eprintln!("{}", json!({"bubblepopRender":{"result":result}}));
+        }
+        let first_shown = after.shown && !(self.origin > 0.0);
+        if after.shown {
+            unsafe { crate::bpk_view_presented(&mut *view) };
+            if !(self.origin > 0.0) {
+                self.origin = now_seconds();
+            }
+        }
+        if first_shown || self.pending_drain {
+            self.pending_drain = false;
+            self.submit_touch(None, now);
+        }
+        self.record(now);
+        self.after_tick(after.shown, after.rendered, native_animation != 0, after.rescale, now)
+    }
+
+    fn after_tick(&mut self, shown: bool, rendered: bool, native_animation: bool, rescale: bool, now: f64) -> u32 {
+        let pulled = self.browser && crate::bpk_view_pulled(self.view()) != 0 && !self.flinging;
+        if pulled {
+            self.policy.needs_render = true;
+        }
+        let activity = Activity {
+            needs_render: self.policy.needs_render, navigation_loading: self.navigation_loading,
+            flinging: self.flinging, network_pending: self.network_pending, pulled,
+            rendered, native_animation, script_wake: self.script_wake.is_some(), rescale,
+        };
+        let mut bits = 0;
+        if shown { bits |= LOOP_PRESENTED; }
+        if !rendered && !shown { bits |= LOOP_SKIPPED; }
+        if policy::keep_ticking(&activity) {
+            bits |= LOOP_TICK_AGAIN;
+        } else if !self.idle {
+            self.idle = true;
+            let line = self.period.idle(now, process_cpu_ms());
+            eprintln!("{line}");
+        }
+        if self.browser && crate::bpk_view_address_focused(self.view()) != 0 {
+            bits |= LOOP_KEYBOARD;
+        }
+        if std::mem::take(&mut self.host_action) {
+            bits |= LOOP_HOST_ACTION;
+        }
+        bits
+    }
+}
+
+/// Makes the loop of `view`. `html` and `url`: the first document (an empty url and a
+/// `bundled_name` for a bundled page: its address is then `foafnaut://app/NAME`); `browser` not
+/// 0 turns the engine-drawn browser chrome on; `permit_audio` 1 only for a bundled page of our
+/// own app (CLAUDE.md, 2026-12-03); `platform` names the host in the records ("android").
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *const c_char, url: *const c_char,
+    bundled_name: *const c_char, browser: u32, permit_audio: u32, layers: u32) -> *mut FrameLoop {
+    if view.is_null() {
+        return std::ptr::null_mut();
+    }
+    let host = unsafe { &mut *view };
+    unsafe { crate::bpk_view_set_browser(host, browser) };
+    unsafe { crate::bpk_view_set_layers(host, layers) };
+    let platform = if cfg!(target_os = "android") { "android" } else if cfg!(target_os = "ios") { "ios" } else { "test" };
+    Box::into_raw(Box::new(FrameLoop {
+        view,
+        document: cstring(text(html).unwrap_or_default()),
+        url: cstring(text(url).unwrap_or_default()),
+        bundled: text(bundled_name).filter(|n| !n.is_empty()).map(cstring),
+        browser: browser != 0,
+        permit_audio: u8::from(permit_audio != 0),
+        platform,
+        started: false,
+        session: false,
+        full_turn_sent: false,
+        script_start_view_ms: 0,
+        script_initial_clock: 0,
+        script_clock: 0,
+        script_wake: None,
+        network_pending: false,
+        navigation_loading: false,
+        flinging: false,
+        animated: None,
+        commands: None,
+        animated_gen: 0,
+        commands_gen: 0,
+        turn_this_tick: false,
+        policy: FramePolicy::starting(),
+        // The iOS default with layers: full resolution (kDefaultAnimationScaleWithLayers 0);
+        // without layers the rule starts at scale 2.
+        animation_zoom_unit: if layers != 0 { 0 } else { 200 },
+        fixed_scale: 0.0,
+        origin: 0.0,
+        last_view_ms: 0,
+        last_scale: 1.0,
+        last_size: (1, 1),
+        pending_drain: false,
+        period: Period::default(),
+        period_start: 0.0,
+        idle: false,
+        device: DeviceFacts::default(),
+        host_action: false,
+    }))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_loop_destroy(frame_loop: *mut FrameLoop) {
+    if !frame_loop.is_null() {
+        drop(unsafe { Box::from_raw(frame_loop) });
+    }
+}
+
+/// One display tick. `surface`: the platform surface for `bpk_view_render` (an `ANativeWindow`
+/// on Android); `now`: the tick's time in seconds (CLOCK_MONOTONIC, Choreographer's
+/// `frameTimeNanos`); `target`: the time at which the frame is shown (for flings); the view size
+/// in view units (dp on Android, points on iOS) and the screen's pixels per unit. Answers bits:
+/// 1 call again at the next display tick (else stop until an input), 2 a frame was presented,
+/// 4 no engine call (skip rule), 8 the address field has the focus (show the keyboard), 16 a
+/// host action waits (`bpk_view_host_action`).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_loop_tick(frame_loop: *mut FrameLoop, surface: *mut c_void, now: f64,
+    target: f64, width_units: f64, height_units: f64, screen_scale: f64) -> u32 {
+    let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
+    if surface.is_null() || !(width_units >= 1.0) || !(height_units >= 1.0) {
+        return 0;
+    }
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        l.tick(surface, now, target, width_units, height_units, screen_scale)
+    })) {
+        Ok(bits) => bits,
+        Err(_) => {
+            eprintln!("{{\"bubblepopLoop\":\"tick panicked\"}}");
+            0
+        }
+    }
+}
+
+/// One touch (`kind` TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP or TOUCH_CANCEL; `x`, `y` in view units
+/// from the top left of the view; `timestamp` in seconds). The browser chrome takes it first
+/// (`bpk_view_input`); else it goes to the page. A touch down during a fling stops the fling and
+/// goes no further. Answers the bits of `bpk_loop_tick` (bit 1: tick again).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_loop_touch(frame_loop: *mut FrameLoop, kind: u32, x: f64, y: f64,
+    timestamp: f64) -> u32 {
+    let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
+    if kind == TOUCH_DOWN && l.flinging {
+        l.flinging = false;
+        crate::bpk_view_fling_stop(l.view());
+        eprintln!("{{\"bubblepopFling\":\"stoppedByTouch\"}}");
+        return l.wake_bits();
+    }
+    if l.browser {
+        let bits = unsafe { crate::bpk_view_input(l.view(), kind, x, y, 0, 0) };
+        if bits & (INPUT_CONSUMED | INPUT_NAVIGATED) != 0 {
+            return l.take_browser_bits(bits);
+        }
+        l.take_browser_bits(bits & !INPUT_ADDRESS_FOCUSED);
+    }
+    let phase = match kind {
+        TOUCH_DOWN => "down",
+        TOUCH_MOVE => "move",
+        TOUCH_UP => "up",
+        TOUCH_CANCEL => "cancel",
+        _ => return 0,
+    };
+    let (rx, ry) = (x.round() as i64, y.round() as i64);
+    let mv = json!({"type":"pointerMove","x":rx,"y":ry,"origin":"viewport"});
+    let steps = match kind {
+        TOUCH_DOWN => json!([mv, {"type":"pointerDown","button":0}]),
+        TOUCH_UP => json!([mv, {"type":"pointerUp","button":0}]),
+        TOUCH_MOVE => json!([mv]),
+        _ => json!([{"type":"pointerCancel"}]),
+    };
+    let event = json!({"kind":kind,"flags":0,"phase":phase,"x":x,"y":y,
+        "timestamp":format!("{timestamp:.17}"),"scripted":false,
+        "actions":[{"type":"pointer","id":"touch1","parameters":{"pointerType":"touch"},"actions":steps}]});
+    if l.origin > 0.0 {
+        l.submit_touch(Some(&event), now_seconds());
+    } else {
+        // Before the first frame the touch waits in the view host's queue; the first presented
+        // frame drains it (as `submitTouch:nil` of the iOS host).
+        l.submit_touch(Some(&event), now_seconds());
+        l.pending_drain = true;
+    }
+    l.policy.needs_render = true;
+    l.wake_bits()
+}
+
+/// A one-finger pan on the page (browser mode): `state` 1 began, 2 moved, 3 ended (with
+/// `velocity`, view units per ms, positive when the content moves down), 4 cancelled; `dy` the
+/// content movement since the last call in view units; `now` the time of the last tick's target
+/// (seconds). The engine decides the scroll and whether a fling starts. Answers the bits of
+/// `bpk_loop_tick`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_loop_pan(frame_loop: *mut FrameLoop, state: u32, dy: f64, velocity: f64,
+    now: f64) -> u32 {
+    let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
+    if !l.browser {
+        return 0;
+    }
+    let zoom = policy::zoom_unit(l.last_scale);
+    match state {
+        1 | 2 => {
+            if state == 1 {
+                l.flinging = false;
+                crate::bpk_view_scroll_phase(l.view(), 1);
+            }
+            if dy != 0.0 && crate::bpk_view_scroll_by(l.view(), dy, zoom) != 0 {
+                l.policy.needs_render = true;
+            }
+        }
+        3 => {
+            l.flinging = crate::bpk_view_fling_start(l.view(), velocity, now) != 0;
+            l.policy.needs_render = true;
+        }
+        _ => {
+            crate::bpk_view_scroll_phase(l.view(), 3);
+            l.policy.needs_render = true;
+        }
+    }
+    l.wake_bits()
+}
+
+/// A key for the browser chrome (the address field): `kind` 9 one typed code point in `key`, 16
+/// a key down with the USB HID usage in `key` and the modifiers in `flags` (`bpk_view_input`).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_loop_key(frame_loop: *mut FrameLoop, kind: u32, key: i32, flags: u32) -> u32 {
+    let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
+    if !l.browser {
+        return 0;
+    }
+    let bits = unsafe { crate::bpk_view_input(l.view(), kind, 0.0, 0.0, key, flags) };
+    l.take_browser_bits(bits)
+}
+
+/// A long press at (`x`, `y`) view units: the engine opens its touch menu for the link under it
+/// (`bpk_view_context_menu`; Lean draws it). Answers the bits of `bpk_loop_tick`, or 0 when the
+/// engine took no menu.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_loop_long_press(frame_loop: *mut FrameLoop, x: f64, y: f64) -> u32 {
+    let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
+    if !l.browser {
+        return 0;
+    }
+    let menu = take_json(unsafe { crate::bpk_view_context_menu(l.view(), x, y) }, runtime_free);
+    eprintln!("{}", json!({"bubblepopLongPress":{"x":x,"y":y,"menu":menu}}));
+    if menu.as_ref().and_then(|m| m.get("handled")).and_then(Value::as_bool) != Some(true) {
+        return 0;
+    }
+    l.take_browser_bits(INPUT_REDRAW)
+}
+
+/// Facts of the device for the records and for the engine's layer limits: memory available to
+/// the process in bytes, a memory warning, Low Power Mode (Android: power save mode), thermal
+/// state 0 nominal to 3 critical, its name, and the display's refresh rate in Hz.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_loop_device(frame_loop: *mut FrameLoop, memory_available: u64,
+    memory_warning: u32, low_power: u32, thermal: u32, thermal_name: *const c_char, display_hz: f64) {
+    let Some(l) = (unsafe { frame_loop.as_mut() }) else { return };
+    l.device = DeviceFacts { thermal: text(thermal_name).unwrap_or_default(), low_power: low_power != 0,
+        display_hz };
+    let view = l.view;
+    unsafe { crate::bpk_view_set_device_state(&mut *view, memory_available, memory_warning, low_power, thermal) };
+}
+
+/// The surface changed or went away: the next frame is drawn in full.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_loop_invalidate(frame_loop: *mut FrameLoop) {
+    let Some(l) = (unsafe { frame_loop.as_mut() }) else { return };
+    let view = l.view;
+    unsafe { crate::bpk_view_invalidate_surface(&mut *view) };
+    l.policy.needs_render = true;
+}
