@@ -50,7 +50,7 @@ for (const page of manifest.pages) {
   // A snapshot page is answered from its ZIP; a file page (in this tree) is loaded from disk.
   let snap;
   if (page.snapshot) try { snap = readSnapshot(join(snapDir, page.snapshot)); } catch (e) { console.error(`${page.id}: ${e.message}`); failures++; continue; }
-  const target = page.snapshot ? page.url : pathToFileURL(join(ROOT, page.file)).href;
+  const target = page.snapshot ? page.url : pathToFileURL(resolve(ROOT, page.file)).href;
   for (const v of manifest.variants) {
     if (wanted && !wanted.includes(v.name)) continue;
     if (page.variants && !page.variants.includes(v.name)) continue;
@@ -58,7 +58,8 @@ for (const page of manifest.pages) {
     mkdirSync(dir, {recursive: true});
     const t0 = Date.now();
     const ctx = await browser.newContext({viewport: {width: v.width, height: v.height}, deviceScaleFactor: v.scale,
-      isMobile: !!v.mobile, hasTouch: !!v.mobile, ...(v.mobile ? {userAgent: IPHONE_UA} : {}), serviceWorkers: "block"});
+      isMobile: !!v.mobile, hasTouch: !!v.mobile, ...(v.mobile ? {userAgent: IPHONE_UA} : {}), serviceWorkers: "block",
+      javaScriptEnabled: !args.includes("--no-scripts")});
     let hits = 0, misses = 0;
     if (snap) await ctx.route("**/*", async route => {
       const url = route.request().url();
@@ -80,6 +81,7 @@ for (const page of manifest.pages) {
       await p.goto(target, {waitUntil: "load", timeout: 30000});
       await p.waitForLoadState("networkidle", {timeout: 20000}).catch(() => {});
       await p.waitForTimeout(1500);
+      // With --no-scripts the page's scripts do not run; Playwright's evaluate still runs boxes.js.
       const boxes = JSON.parse(await p.evaluate(BOXES));
       await p.evaluate(() => window.scrollTo(0, 0));
       await p.screenshot({path: join(dir, "screenshot.png"), fullPage: false});

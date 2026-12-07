@@ -53,7 +53,10 @@ const synced=async(turn:Turn):Promise<Turn>=>{
   for(let i=0;turn.netSync&&i<4096;i++)turn=call("",{action:"syncAnswer",session:turn.session,answer:await netAnswer(turn.netSync as never)});
   return turn;
 };
-setScriptHost({start:async(source,url,resources,encoding,mode={})=>synced(call(source,{action:"start",url,resources,
+// --no-scripts: no script host, so the engine draws the page with its scripts not run (and there
+// are no boxes: they come from a page script).
+const noScripts=args.includes("--no-scripts");
+if(!noScripts)setScriptHost({start:async(source,url,resources,encoding,mode={})=>synced(call(source,{action:"start",url,resources,
   width:win.width,height:win.height,zoomUnit:win.unit,layout:{url,textScalePercent:win.text,zoomUnit:win.unit,...mode},engine:"bubblepop",
   ...(encoding?{encoding}:{}),network:true}))});
 
