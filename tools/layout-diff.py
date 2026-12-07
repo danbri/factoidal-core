@@ -19,7 +19,8 @@ What is compared, for each (page, variant) present in both directories:
   width, height within --tol CSS px. box agreement = agreeing / drawn in the reference.
   Each element that does not agree gets a class (CLASSES below); an element is a first
   mismatch when its parent agrees, so a shift that only follows from a mismatch above is not
-  counted again. The classes are ranked by the count of first mismatches.
+  counted again (origins: see compare_boxes). size agreement = drawn elements whose width and
+  height agree within --tol, whatever their position. The classes are ranked by origins.
 - Pixels. The two first screens at the variant's scale (the smaller size where they differ): the
   share of pixels whose largest channel difference is above --threshold, and the longest row of
   such pixels; and the survey's layout similarity (realpages/visual.ts, SSIM at 1/16).
@@ -73,33 +74,58 @@ def compare_boxes(ref, ours, tol):
     rmap = {e["path"]: e for e in ref.get("elements", [])}
     omap = {e["path"]: e for e in ours.get("elements", [])}
     drawn_ref = [e for e in ref.get("elements", []) if drawn(e)]
-    status = {}
-    for path, r in rmap.items():
-        status[path] = classify(r, omap.get(path), tol)
+    status = {path: classify(r, omap.get(path), tol) for path, r in rmap.items()}
+    children = collections.defaultdict(list)
+    for path in rmap:
+        if "/" in path:
+            children[path.rsplit("/", 1)[0]].append(path)
+
+    def size_ok(path):
+        r, o = rmap[path], omap.get(path)
+        return drawn(r) and drawn(o) and abs(r["w"] - o["w"]) <= tol and abs(r["h"] - o["h"]) <= tol
+
     agree = sum(1 for e in drawn_ref if status[e["path"]] is None)
-    first = collections.Counter()
+    size_agree = sum(1 for e in drawn_ref if size_ok(e["path"]))
+    # Origins: the mismatches that are not a consequence of another one. A shown/hidden/absent
+    # element is an origin when its parent is not in the same state. A size mismatch is an origin
+    # when every child that both renderers draw has the size of the reference (the difference
+    # starts in this box, not in a child). A position-only mismatch is an origin when the parent
+    # agrees in position and size and no earlier sibling has another size or position.
+    origin = collections.Counter()
     firsts = []
     for path, cls in status.items():
         if cls is None:
             continue
         parent = path.rsplit("/", 1)[0] if "/" in path else None
-        if parent is None or status.get(parent) is None:
-            first[cls] += 1
-            r, o = rmap[path], omap.get(path)
-            err = 0.0 if o is None else max(abs(r["x"] - o["x"]), abs(r["y"] - o["y"]), abs(r["w"] - o["w"]), abs(r["h"] - o["h"]))
-            area = max(r.get("w", 0) * r.get("h", 0), (o or {}).get("w", 0) * (o or {}).get("h", 0))
-            firsts.append({"path": path, "class": cls, "tag": r.get("tag"), "id": r.get("id"), "cls": r.get("cls"),
-                           "ref": [r.get(k) for k in ("x", "y", "w", "h")] + [r.get("display")],
-                           "ours": None if o is None else [o.get(k) for k in ("x", "y", "w", "h")] + [o.get("display")],
-                           "score": round(area ** 0.5 + err, 1)})
+        pcls = status.get(parent) if parent else None
+        if cls in ("shown-hidden-in-ref", "hidden-shown-in-ref", "absent"):
+            is_origin = pcls != cls
+        elif cls in ("width", "height", "size-and-position"):
+            is_origin = all(size_ok(c) for c in children.get(path, []) if drawn(rmap[c]) and drawn(omap.get(c)))
+        else:
+            sibs = children.get(parent, []) if parent else []
+            earlier = sibs[:sibs.index(path)] if path in sibs else []
+            is_origin = pcls is None and all(status[c] is None or not drawn(rmap[c]) for c in earlier)
+        if not is_origin:
+            continue
+        origin[cls] += 1
+        r, o = rmap[path], omap.get(path)
+        err = 0.0 if o is None else max(abs(r["x"] - o["x"]), abs(r["y"] - o["y"]), abs(r["w"] - o["w"]), abs(r["h"] - o["h"]))
+        area = max(r.get("w", 0) * r.get("h", 0), (o or {}).get("w", 0) * (o or {}).get("h", 0))
+        firsts.append({"path": path, "class": cls, "tag": r.get("tag"), "id": r.get("id"), "cls": r.get("cls"),
+                       "ref": [r.get(k) for k in ("x", "y", "w", "h")] + [r.get("display")],
+                       "ours": None if o is None else [o.get(k) for k in ("x", "y", "w", "h")] + [o.get("display")],
+                       "score": round(area ** 0.5 + err, 1)})
     firsts.sort(key=lambda m: -m["score"])
-    # elements we draw that the reference does not draw, by area (the overlap defect class)
     shown = [m for m in firsts if m["class"] == "shown-hidden-in-ref"]
+    by_display = collections.Counter(f"{m['class']}:{m['ref'][4]}" for m in firsts)
     return {
         "elements_ref": len(rmap), "elements_ours": len(omap), "drawn_ref": len(drawn_ref),
         "joined": sum(1 for p in rmap if p in omap), "agree": agree,
         "box_agreement": round(agree / len(drawn_ref), 4) if drawn_ref else None,
-        "first_mismatches": dict(first.most_common()),
+        "size_agreement": round(size_agree / len(drawn_ref), 4) if drawn_ref else None,
+        "first_mismatches": dict(origin.most_common()),
+        "origins_by_display": dict(by_display.most_common(20)),
         "top": firsts[:12], "shown_hidden_in_ref": shown[:12],
         "scroll_ref": [ref.get("scrollWidth"), ref.get("scrollHeight")],
         "scroll_ours": [ours.get("scrollWidth"), ours.get("scrollHeight")],
@@ -181,37 +207,42 @@ def compare(ref_dir, ours_dir, out_dir, tol=4.0, threshold=32, ssim=True):
         d = os.path.join(out_dir, r["page"])
         os.makedirs(d, exist_ok=True)
         json.dump(r, open(os.path.join(d, r["variant"] + ".json"), "w"), indent=1, ensure_ascii=False)
-    classes = collections.Counter()
+    classes, by_display = collections.Counter(), collections.Counter()
     for r in rows:
         classes.update(r.get("first_mismatches", {}))
+        by_display.update(r.get("origins_by_display", {}))
     by_variant = collections.defaultdict(list)
     for r in rows:
         if r.get("box_agreement") is not None:
             by_variant[r["variant"]].append(r)
     summary = {"tol_css_px": tol, "threshold": threshold, "pairs": len(rows),
-               "classes": dict(classes.most_common()),
+               "classes": dict(classes.most_common()), "classes_by_display": dict(by_display.most_common(30)),
                "variants": {v: {"pages": len(rs),
                                 "box_agreement_mean": round(sum(r["box_agreement"] for r in rs) / len(rs), 4),
+                                "size_agreement_mean": round(sum(r["size_agreement"] for r in rs) / len(rs), 4),
                                 "pixel_diff_mean": round(sum(r.get("pixel_diff") or 0 for r in rs) / len(rs), 4)}
                             for v, rs in sorted(by_variant.items())},
-               "rows": [{k: r.get(k) for k in ("page", "variant", "box_agreement", "drawn_ref", "joined", "pixel_diff",
+               "rows": [{k: r.get(k) for k in ("page", "variant", "box_agreement", "size_agreement", "drawn_ref", "joined", "pixel_diff",
                                                "longest_row", "layout_similarity", "error", "box_error")} for r in rows]}
     json.dump(summary, open(os.path.join(out_dir, "summary.json"), "w"), indent=1)
     lines = [f"# Layout differential: {rows[0].get('renderer_ours') if rows else ''} against {rows[0].get('renderer_ref') if rows else ''}", "",
              f"Box tolerance {tol} CSS px; pixel threshold {threshold} levels (largest channel).", "",
-             "| Page | Variant | Box agreement | Drawn (ref) | Pixel diff | Longest row | Similarity | Top mismatches |",
-             "|---|---|---|---|---|---|---|---|"]
+             "| Page | Variant | Box agreement | Size agreement | Drawn (ref) | Pixel diff | Longest row | Similarity | Top mismatches |",
+             "|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         top = "; ".join(f"{m['class']} {m['tag']}{('#' + m['id']) if m.get('id') else ''}" for m in r.get("top", [])[:3])
         err = r.get("error") or r.get("box_error") or ""
-        lines.append(f"| {r['page']} | {r['variant']} | {pct(r.get('box_agreement'))} | {r.get('drawn_ref', '-')} | "
+        lines.append(f"| {r['page']} | {r['variant']} | {pct(r.get('box_agreement'))} | {pct(r.get('size_agreement'))} | {r.get('drawn_ref', '-')} | "
                      f"{pct(r.get('pixel_diff'))} | {r.get('longest_row', '-')} | {r.get('layout_similarity', '-')} | {err or top} |")
     lines += ["", "## By variant", ""]
     for v, s in summary["variants"].items():
-        lines.append(f"- {v}: {s['pages']} pages, mean box agreement {pct(s['box_agreement_mean'])}, mean pixel diff {pct(s['pixel_diff_mean'])}")
+        lines.append(f"- {v}: {s['pages']} pages, mean box agreement {pct(s['box_agreement_mean'])}, mean size agreement {pct(s['size_agreement_mean'])}, mean pixel diff {pct(s['pixel_diff_mean'])}")
     lines += ["", "## First mismatches by class (all pairs)", ""]
     for c, n in classes.most_common():
         lines.append(f"- {c}: {n} ({CLASSES.get(c, '')})")
+    lines += ["", "## Origins by class and the reference's display (top 30)", ""]
+    for c, n in by_display.most_common(30):
+        lines.append(f"- {c}: {n}")
     open(os.path.join(out_dir, "summary.md"), "w").write("\n".join(lines) + "\n")
     return summary
 

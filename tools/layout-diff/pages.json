@@ -547,8 +547,8 @@
    "id": "w3c-home",
    "url": "https://www.w3.org/",
    "snapshot": "w3.org/w3c-home-20261207.zip",
-   "sha256": "aef9ebe4de80168ef31ae55001b0a58bf8c93baf0d7889bfa829b293f9d4fdca",
-   "note": "not in factoidal-builds third_party/realpages; snapshot made 2026-12-07 by tools/layout-diff/snapshot.mjs",
+   "sha256": "3ae5a010daf15eceb2dd9d3bbb54ac8bfa90f4d00b4042f61fb85df7bf59752c",
+   "note": "snapshot made 2026-12-07 by tools/layout-diff/snapshot.mjs; on danbri/factoidal-builds branch wip/1473-layout-snapshots, not yet on its main",
    "variants": [
     "phone-t100",
     "desktop-t100",
@@ -561,8 +561,8 @@
    "id": "w3c-ja-a11y",
    "url": "https://www.w3.org/ja/mission/accessibility/",
    "snapshot": "w3.org/w3c-ja-a11y-20261207.zip",
-   "sha256": "073ba4137cf9ca84c4c8ad7aa0666e9462f6e73e8f21111e5c5f8b809bcc2aea",
-   "note": "not in factoidal-builds third_party/realpages; snapshot made 2026-12-07 by tools/layout-diff/snapshot.mjs",
+   "sha256": "1134364d30abbd2b7fa85dfa9a1f58b5a48eefc4b9790ebcfc05fed5ada348a5",
+   "note": "snapshot made 2026-12-07 by tools/layout-diff/snapshot.mjs; on danbri/factoidal-builds branch wip/1473-layout-snapshots, not yet on its main",
    "variants": [
     "phone-t100",
     "desktop-t100",

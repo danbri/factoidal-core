@@ -31,7 +31,9 @@ page.on("response", r => pending.push((async () => {
   const headers = Object.entries(await r.allHeaders()).filter(([k]) => !/^(set-cookie|content-encoding|content-length|transfer-encoding)$/i.test(k));
   const e = {url: r.url(), status: r.status(), statusText: r.statusText(), headers, source: "chromium"};
   const ip = r.request().redirectedFrom() ? undefined : (await r.serverAddr().catch(() => null))?.ipAddress;
-  if (ip) e.remote_ip = ip;
+  // The address of a proxy (loopback or private) is not the server's: replay.ts would resolve the
+  // name to it and the engine refuses special-purpose addresses. Kept only when public.
+  if (ip && !/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|\[?::1\]?$|fc|fd|fe80)/i.test(ip)) e.remote_ip = ip;
   if (r.status() < 300 || r.status() >= 400) {
     const body = await r.body().catch(() => null);
     if (body && body.length) { const name = `bodies/${String(++n).padStart(4, "0")}`; writeFileSync(join(tmp, name), body); e.body = name; e.bytes = body.length; }

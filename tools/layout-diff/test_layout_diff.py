@@ -37,7 +37,9 @@ class Boxes(unittest.TestCase):
         self.assertEqual(r["drawn_ref"], 5)
         self.assertEqual(r["agree"], 2)
         self.assertEqual(r["box_agreement"], 0.4)
-        self.assertEqual(r["first_mismatches"], {"shown-hidden-in-ref": 1, "height": 1, "position-y": 1, "absent": 1})
+        # p[1] moved down only because p[0] is taller: not an origin
+        self.assertEqual(r["first_mismatches"], {"shown-hidden-in-ref": 1, "height": 1, "absent": 1})
+        self.assertEqual(r["size_agreement"], 0.6)
         self.assertEqual(r["shown_hidden_in_ref"][0]["path"], "html/body[0]/nav[0]")
 
     def test_first_mismatch_only_under_agreeing_parent(self):
