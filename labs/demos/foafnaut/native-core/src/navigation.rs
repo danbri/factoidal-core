@@ -860,6 +860,20 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                 [1, 1],
             )?;
             let control = hit["control"].as_str();
+            if event.kind == 2 && control == Some("address") && chrome.focused {
+                // A press in the focused field places the caret (issue 1473); the first
+                // press (not focused) still focuses and selects all, on release.
+                chrome.field = page.call(
+                    "",
+                    &json!({"op":"shellPlace","shell":shell,"width":self.viewport[0],"x":event.a,"extend":false}),
+                    [1, 1],
+                )?;
+                chrome.pressed = None;
+                chrome.typed = true;
+                outcome.address_focused = true;
+                outcome.redraw = true;
+                return Ok(Some(outcome));
+            }
             if event.kind == 2 {
                 chrome.pressed = control
                     .filter(|_| (event.flags >> 16) & 3 == 0)

@@ -304,3 +304,51 @@ fn link_release_keeps_the_original_press_owner_across_session_changes() -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn second_press_in_the_focused_address_field_places_the_caret() -> Result<()> {
+    const START: &str = "https://example.test/";
+    let mut replies = Replies::new([
+        history(START, &[START], 0),
+        json!({"focus":null}),
+        json!({"control":"address"}),
+        json!({"control":"address"}),
+        json!({"address":START,"sel":[0,21]}),
+        json!({"control":"address"}),
+        json!({"address":START,"sel":[5,5]}),
+    ]);
+    let mut browser = Browser::<Grant, TestHost>::open(&mut replies, START, Some(2))?;
+    browser.shown(1, [320, 480]);
+    struct NoClipboard;
+    impl Clipboard for NoClipboard {
+        fn read(&self) -> String {
+            String::new()
+        }
+        fn write(&self, _: &str) {}
+    }
+    let clipboard = NoClipboard;
+    let press = Event {
+        kind: 2,
+        a: 77,
+        b: 10,
+        ..Event::default()
+    };
+    let release = Event { kind: 4, ..press };
+    browser.address_input(&mut replies, START, START, &press, &clipboard)?;
+    let outcome = browser
+        .address_input(&mut replies, START, START, &release, &clipboard)?
+        .expect("release focuses");
+    assert!(outcome.address_focused && browser.address_focused());
+    let outcome = browser
+        .address_input(&mut replies, START, START, &press, &clipboard)?
+        .expect("press places");
+    assert!(outcome.redraw && outcome.consumed);
+    let place = replies.requests.last().unwrap();
+    assert_eq!(place["op"], "shellPlace");
+    assert_eq!(place["x"], 77);
+    assert_eq!(place["width"], 320);
+    assert_eq!(place["extend"], false);
+    assert_eq!(browser.shell().unwrap()["sel"], json!([5, 5]));
+    replies.done();
+    Ok(())
+}
