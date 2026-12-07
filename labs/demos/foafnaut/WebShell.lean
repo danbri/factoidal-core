@@ -89,6 +89,15 @@ structure Shell where
   contextLink : String := ""
   /-- The page had a selection when the context menu opened: the menu has "Copy". -/
   contextSelection : Bool := false
+  /-- The context menu is the touch menu (issue 1473): a list drawn over the page with its
+  top left at (`popupX`, `popupY`), window pixels, not buttons in the navigation row
+  (`popupShown`). Owner, 2026-12-07: "Lean, so it is portable." -/
+  popup : Bool := false
+  popupX : Nat := 0
+  popupY : Nat := 0
+  /-- Boring mode (`WebState.Settings.boringMode`) when the touch menu opened: its labels are
+  Safari's (`popupLabel`). -/
+  popupBoring : Bool := true
   /-- Find in page (Command-F): the find field is shown in the navigation row. -/
   findOpen : Bool := false
   /-- The text looked for. -/
@@ -270,7 +279,7 @@ def menuItems (s : Shell) : List String :=
   if s.context != "" then contextItems s else if s.menu then menuControls else []
 
 /-- The menu is drawn: open, and the chrome full. -/
-def menuShown (s : Shell) : Bool := (s.menu || s.context != "") && s.collapse == 0
+def menuShown (s : Shell) : Bool := (s.menu || (s.context != "" && !s.popup)) && s.collapse == 0
 
 /-- Open the context menu for a press on the page: on `link` when the press is on one, else
 the page menu. It closes the address menu and leaves the focus as it is. -/
@@ -357,6 +366,104 @@ private def tabWidth (s : Shell) (width : Nat) : Nat :=
 /-- A menu button: its label and 6 lettering pixels of margin on each side. -/
 private def menuButtonWidth (s : Shell) (size : Nat) (name : String) : Nat :=
   (menuLabel name).length*6*size+12*unit s
+
+/-! ### The touch menu (issue 1473)
+
+A long press on a link on a touch screen opens a menu that Lean draws over the page, near the
+press: the link's address as its title, then one row for each item. With boring mode on (the
+default) it follows Safari on iOS: the context menu of a link with no preview is a rounded list
+with the link's address as its title and the items "Open", "Open in New Tab", "Copy Link" and
+"Share..." (Apple Human Interface Guidelines, "Context menus"; UIKit `UIContextMenuInteraction`,
+whose `UIMenu` title is the URL when no preview is shown). A tap on a row does its item; a tap
+anywhere else, the chrome included, closes the menu, and so does Escape. While the menu is shown
+no tap reaches the page (`hit_popup`). The host passes the press and the taps and does the
+platform part of an item (the pasteboard, the share sheet); it draws nothing. Owner,
+2026-12-07: "Lean, so it is portable. We can do more native later." -/
+
+/-- The items of the touch menu, top to bottom. -/
+def popupItems : List String := ["popupOpen","popupOpenTab","popupCopy","popupShare"]
+
+/-- The label of an item: Safari's with boring mode on, our own with it off. -/
+def popupLabel (boring : Bool) (name : String) : String :=
+  match boring, name with
+  | true, "popupOpen" => "Open"
+  | true, "popupOpenTab" => "Open in New Tab"
+  | true, "popupCopy" => "Copy Link"
+  | true, "popupShare" => "Share..."
+  | false, "popupOpen" => "Open link"
+  | false, "popupOpenTab" => "Open link in new tab"
+  | false, "popupCopy" => "Copy link address"
+  | false, "popupShare" => "Share link"
+  | _, _ => ""
+
+/-- The touch menu is shown: open on a link. -/
+def popupShown (s : Shell) : Bool := s.popup && s.context == "link" && !s.contextLink.isEmpty
+
+/-- What an item asks for the link: "open" (in this tab), "openTab", "copy" (the host's
+pasteboard), "share" (the host's share sheet). -/
+def popupAction : String → Option String
+  | "popupOpen" => some "open"
+  | "popupOpenTab" => some "openTab"
+  | "popupCopy" => some "copy"
+  | "popupShare" => some "share"
+  | _ => none
+
+private def popupWidth (s : Shell) (width : Nat) : Nat := min (270*unit s) (width-min width (32*unit s))
+private def popupTitleHeight (s : Shell) : Nat := 36*unit s
+private def popupRowHeight (s : Shell) : Nat := 44*unit s
+/-- The touch menu's height: the title and the rows. -/
+def popupHeight (s : Shell) : Nat := popupTitleHeight s+popupItems.length*popupRowHeight s
+
+/-- Where the menu's top left goes for a press at (`x`, `y`) in a window `width` × `rows`: centred
+across on the press and 16 logical pixels inside the window; below the press when it fits, else
+above it, and never over the chrome. -/
+def popupPlace (s : Shell) (width rows x y : Nat) : Nat × Nat :=
+  let u := unit s
+  let w := popupWidth s width
+  let h := popupHeight s
+  let margin := 16*u
+  let left := min (width-min width (w+margin)) (max margin (x-min x (w/2)))
+  let below := y+16*u
+  let top := height s width+8*u
+  (left,if below+h+margin ≤ rows then below else max top (y-min y (h+16*u)))
+
+/-- A long press at (`x`, `y`) opens the touch menu: on a link, on the page's part of the window. -/
+def popupAccepts (s : Shell) (link : Option String) (width rows x y : Nat) : Bool :=
+  link.any (!·.isEmpty) && x < width && y < rows && y ≥ height s width
+
+/-- Open the touch menu for `link` at a press at (`x`, `y`). -/
+def Shell.openPopup (s : Shell) (link : String) (boring : Bool) (width rows x y : Nat) : Shell :=
+  let opened := {s.openContext (some link) false with popup := true, popupBoring := boring}
+  let (px,py) := popupPlace opened width rows x y
+  {opened with popupX := px, popupY := py}
+
+/-- Close the touch menu. -/
+def Shell.closePopup (s : Shell) : Shell :=
+  {s with popup := false, context := "", contextLink := "", contextSelection := false}
+
+theorem closePopup_shown (s : Shell) : popupShown s.closePopup = false := by
+  simp [Shell.closePopup, popupShown]
+
+/-- The menu's rows, top to bottom: its title, then each item, as (name, x, y, w, h) in window
+pixels. Drawing and hit testing both read this. -/
+def popupBoxes (s : Shell) (width : Nat) : List (String × Nat × Nat × Nat × Nat) :=
+  let w := popupWidth s width
+  ("popupTitle",s.popupX,s.popupY,w,popupTitleHeight s) ::
+    popupItems.zipIdx.map fun (name,i) =>
+      (name,s.popupX,s.popupY+popupTitleHeight s+i*popupRowHeight s,w,popupRowHeight s)
+
+/-- The row under a point of the shown menu, else "popupOutside". -/
+def popupHit (s : Shell) (width x y : Nat) : String :=
+  match (popupBoxes s width).find? (fun (_,bx,by_,bw,bh) => x ≥ bx && x < bx+bw && y ≥ by_ && y < by_+bh) with
+  | some (name,_) => name
+  | none => "popupOutside"
+
+/-- The title: the link's address, cut at its end with ".." to the menu's width. -/
+def popupTitle (s : Shell) (width : Nat) : String :=
+  let w := popupWidth s width
+  let room := (w-min w (32*unit s))/(6*smallDot s)
+  if s.contextLink.length ≤ room then s.contextLink
+  else String.ofList (s.contextLink.toList.take (room-min room 2)) ++ ".."
 
 /-- The lettering size of the menu: the bar's, or the folded strip's smaller one when the
 buttons would leave the address bar less than 80 logical pixels. -/
@@ -447,6 +554,7 @@ def pressable (s : Shell) (name : String) : Bool :=
   | ["reload"] | ["home"] | ["source"] | ["console"] | ["settings"] | ["newTab"] | ["tabs"] | ["close",_] => true
   | ["bookmark"] => s.bookmarks
   | ["copyAddress"] | ["pasteGo"] => s.menu && s.context == ""
+  | ["popupOpen"] | ["popupOpenTab"] | ["popupCopy"] | ["popupShare"] => popupShown s
   | ["menuBack"] => (contextItems s).contains "menuBack" && s.canBack
   | ["menuForward"] => (contextItems s).contains "menuForward" && s.canForward
   | [name] => (contextItems s).contains name
@@ -459,12 +567,23 @@ def pressBox (s : Shell) (width : Nat) (name : String) : Option (Nat × Nat × N
 
 /-- The control under a point; none means the page. Close wins over its tab. -/
 def hit (s : Shell) (width x y : Nat) : Option String :=
+  -- The touch menu takes every tap while it is shown.
+  if popupShown s then some (popupHit s width x y) else
   if y >= height s width then none else
   -- A folded chrome has one control: a tap unfolds it, as on a phone.
   if s.collapse > 0 then some "expand" else
   match ((boxes s width).filter (·.contains x y)).getLast? with
   | some box => some box.name
   | none => some "chrome"
+
+/-- Kind: invariant. Says: while the touch menu is shown, every point of the window is a control
+of the menu (a row, the title or "popupOutside"), so no tap reaches the page or the chrome
+behind it. Does not say: where the menu is drawn; that is `popupBoxes`. -/
+theorem hit_popup (s : Shell) (width x y : Nat) (h : popupShown s = true) :
+    hit s width x y = some (popupHit s width x y) := by
+  simp [hit, h]
+
+#print axioms hit_popup
 
 /-- The existing Reload box acts as Stop while the selected tab is loading. -/
 def navigationControl (s : Shell) (control : Option String) : String :=
@@ -1439,6 +1558,33 @@ def splashNodes (label : String) (ms width top rows : Nat) (reduce : Bool) : Lis
 #guard match splashState 300 false, splashState 500 false with
   | some (g1,o1), some (g2,o2) => g1 < g2 && o2 < o1 | _, _ => false
 
+/-- The touch menu as scene nodes (`popupBoxes`), drawn after the chrome and so over the page:
+a shadow, the rounded list (corner radius 13 logical pixels, as UIKit's menus), the title in
+the secondary colour, a hairline above each row, the pressed row darker. Colours of the iOS
+system palette, light or dark as the chrome's theme. -/
+private def popupNodes (s : Shell) (width : Nat) (font : AddressFont) : List Rendering.Node :=
+  if !popupShown s then [] else
+  let u := unit s
+  let dark := s.theme == "dark" || s.theme == "arcade" || (s.theme != "light" && s.theme != "classic" && s.dark)
+  let body := if dark then hex 44 44 46 else hex 242 242 247
+  let shadow := if dark then hex 10 10 12 else hex 190 190 196
+  let ink := if dark then hex 255 255 255 else hex 0 0 0
+  let secondary := if dark then hex 152 152 157 else hex 110 110 115
+  let line := if dark then hex 72 72 74 else hex 198 198 200
+  let down := if dark then hex 64 64 66 else hex 209 209 214
+  let w := popupWidth s width
+  let h := popupHeight s
+  let r := 13*u
+  let size := dot s
+  let small := smallDot s
+  let titleNodes := addressText font secondary (popupTitle s width) (s.popupX+16*u)
+    (s.popupY+(popupTitleHeight s-min (popupTitleHeight s) (7*small))/2) small
+  let rows := ((popupBoxes s width).drop 1).flatMap fun (name,x,y,bw,bh) =>
+    (if s.pressed == name then [paint down x y bw bh] else []) ++
+    [paint line x y bw (max 1 (u/2))] ++
+    addressText font ink (popupLabel s.popupBoring name) (x+16*u) (y+(bh-min bh (7*size))/2) size
+  rounded shadow (s.popupX+2*u) (s.popupY+3*u) w h r ++ rounded body s.popupX s.popupY w h r ++ titleNodes ++ rows
+
 /-- The chrome as scene nodes. It is drawn over the page. With `collapse` above 0 it is
 folding: the controls slide up and fade into the chrome's face over the first half of the
 fold, the chrome is shorter (`height`), and the domain shrinks to the middle of the strip
@@ -1447,14 +1593,14 @@ def nodes (s : Shell) (width : Nat) (font : AddressFont := {}) : List Rendering.
   let t := themeOf s
   let controlNodes := fun (s : Shell) (t : Theme) (width : Nat) =>
     if t.flat then flatControlNodes s t width font else controlNodes s t width font
-  if s.collapse == 0 then controlNodes s t width ++ edgeNodes s t width ++ swipeNodes s t width else
+  if s.collapse == 0 then controlNodes s t width ++ edgeNodes s t width ++ swipeNodes s t width ++ popupNodes s width font else
   let p := min 100 s.collapse
   let lift := fullHeight s width-height s width
   let slide : Rendering.Transform := ⟨1,0,0,1,0,-(Float.ofNat lift)⟩
   -- From half way the controls have faded into the face (`fade` at 100%): not drawn.
   [paint t.base 0 0 width (height s width)] ++
     (if p < 50 then [.group none slide (controlNodes {s with collapse := 0} (fade t (2*p)) width)] else []) ++
-    domainNodes s t width p ++ edgeNodes s t width ++ swipeNodes s t width
+    domainNodes s t width p ++ edgeNodes s t width ++ swipeNodes s t width ++ popupNodes s width font
 
 /-- The page's part of the window: rows from the chrome's bottom to the window's. -/
 def pageClip (s : Shell) (width height' : Nat) : Rendering.ClipRect :=
@@ -2667,6 +2813,8 @@ def Shell.ofJson (j : JSON.Json) : Shell :=
     menu := flag j "menu",
     context := (match str j "context" with | "link" => "link" | "page" => "page" | _ => ""),
     contextLink := str j "contextLink", contextSelection := flag j "contextSelection",
+    popup := flag j "popup", popupX := nat j "popupX", popupY := nat j "popupY",
+    popupBoring := j.field? "popupBoring" != some (.bool false),
     findOpen := flag j "findOpen",find := String.ofList ((str j "find").toList.take maxFind),findFocused := flag j "findFocused",
     findCount := nat j "findCount",findCurrent := nat j "findCurrent" }
 
@@ -2678,7 +2826,8 @@ def Shell.editJson (s : Shell) : JSON.Json :=
   .object [("address",.string s.address),("cursor",.number (toString s.cursor)),("anchor",.number (toString s.anchor)),
     ("undo",(s.undo.map Snapshot.json).getD .null),("redo",(s.redo.map Snapshot.json).getD .null),("typing",.bool s.typing),
     ("menu",.bool s.menu),("context",.string s.context),("contextLink",.string s.contextLink),
-    ("contextSelection",.bool s.contextSelection)]
+    ("contextSelection",.bool s.contextSelection),("popup",.bool s.popup),
+    ("popupX",.number (toString s.popupX)),("popupY",.number (toString s.popupY)),("popupBoring",.bool s.popupBoring)]
 
 #guard submit "http://example.org/" == .page "http://example.org/"
 #guard submit "example.org" == .page "https://example.org"
@@ -2900,3 +3049,29 @@ private def starred : Shell := {scale := 3, bookmarks := true}
 #guard tabsControlOpensList "ios" && !tabsControlOpensList "mac"
 
 end WebShell
+
+/-! Touch menu checks (issue 1473): an iPhone window of 1170 × 2532 pixels at scale 3. -/
+private def touchPress : Shell := ({scale := 3} : Shell).openPopup "https://example.test/a" true 1170 2532 600 1200
+#guard popupShown touchPress && !menuShown touchPress
+#guard (popupItems.map (popupLabel true)) == ["Open","Open in New Tab","Copy Link","Share..."]
+#guard (popupItems.map (popupLabel false)) == ["Open link","Open link in new tab","Copy link address","Share link"]
+-- Each row's centre hits its item; the title hits the title; the chrome and the page around
+-- the menu hit "popupOutside".
+#guard (popupBoxes touchPress 1170).all fun (name,x,y,w,h) => hit touchPress 1170 (x+w/2) (y+h/2) == some name
+#guard hit touchPress 1170 10 10 == some "popupOutside" && hit touchPress 1170 5 2500 == some "popupOutside"
+-- Below the press when it fits; inside the window across.
+#guard touchPress.popupY == 1200+48 && touchPress.popupX + 810 ≤ 1170 - 48 + 48
+-- A press near the bottom puts the menu above it; a press at the left edge keeps it inside.
+#guard let s := ({scale := 3} : Shell).openPopup "https://example.test/a" true 1170 2532 10 2500
+  s.popupY + popupHeight s ≤ 2500 && s.popupX == 48
+-- Not on a link, or on the chrome: no menu.
+#guard !popupAccepts {scale := 3} none 1170 2532 600 1200 && !popupAccepts {scale := 3} (some "x") 1170 2532 600 10
+#guard popupAccepts {scale := 3} (some "https://example.test/a") 1170 2532 600 1200
+#guard popupAction "popupShare" == some "share" && popupAction "popupTitle" == none
+-- A long address is cut to the menu's width.
+#guard (popupTitle (({scale := 3} : Shell).openPopup (String.ofList (List.replicate 200 'a')) true 1170 2532 600 1200) 1170).length < 200
+-- The state goes to the host and back.
+#guard popupShown (Shell.ofJson touchPress.editJson) && (Shell.ofJson touchPress.editJson).popupY == touchPress.popupY
+#guard !popupShown (Shell.ofJson touchPress.closePopup.editJson)
+-- The menu is drawn over the chrome's nodes.
+#guard (nodes touchPress 1170).length > (nodes touchPress.closePopup 1170).length

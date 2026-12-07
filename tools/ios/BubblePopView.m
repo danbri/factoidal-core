@@ -60,12 +60,15 @@ extern uint32_t bpk_view_poll_navigation(ViewHost *);
 // "2A with B also implemented"): "platform" (Apple SecTrust, the default) or "webpki" (the
 // Mozilla roots in the app). Answers 1, 0 after the first TLS load (no change), -1 unknown name.
 extern int32_t bpk_view_set_tls_roots(const char *);
-// Long press, tabs (issue 1473; owner, 2026-12-07). bpk_view_context_menu answers the link under
-// the press and the engine's menu {"href","handled","items":[label...]}; bpk_view_context_choose
-// answers {"bits","copy"}. bpk_view_tabs answers {"tabs":[title...],"active"}; bpk_view_tab_control
-// takes "tab:N", "close:N" or "newTab" and answers the kBrowser* bits. Lean decides every item.
+// Long press, tabs (issue 1473; owner, 2026-12-07: "Lean, so it is portable. We can do more native
+// later."). bpk_view_context_menu opens the engine's touch menu for the link under the press and
+// answers {"href","handled"}; Lean draws the menu over the page and takes the taps on it through
+// bpk_view_input. A row that needs the platform (copy, share) sets kBrowserHostAction; then
+// bpk_view_host_action answers {"copy":TEXT} or {"share":URL} once. bpk_view_tabs answers
+// {"tabs":[title...],"active"}; bpk_view_tab_control takes "tab:N", "close:N" or "newTab" and
+// answers the kBrowser* bits. Lean decides every item.
 extern char *bpk_view_context_menu(ViewHost *, double x, double y);
-extern char *bpk_view_context_choose(ViewHost *, int32_t index);
+extern char *bpk_view_host_action(ViewHost *);
 extern char *bpk_view_tabs(ViewHost *);
 extern uint32_t bpk_view_tab_control(ViewHost *, const char *control);
 extern uint8_t bpk_view_address_focused(const ViewHost *);
@@ -112,6 +115,7 @@ static const uint32_t kBrowserNavigated = 4;
 static const uint32_t kBrowserRedraw = 8;
 static const uint32_t kBrowserLoading = 64;
 static const uint32_t kBrowserTabList = 128;
+static const uint32_t kBrowserHostAction = 256;
 // UIKit's default press time for a long press (UILongPressGestureRecognizer).
 static const NSTimeInterval kLongPressSeconds = 0.5;
 static const uint32_t kBrowserText = 9;
@@ -1025,6 +1029,7 @@ static void logRuntimeError(NSString *problem) {
     }
     [self showKeyboard:(bits & kBrowserAddressFocused) != 0];
     if (bits & kBrowserTabList) [self showTabList];
+    if (bits & kBrowserHostAction) [self takeHostAction];
     return (bits & (kBrowserConsumed | kBrowserNavigated)) != 0;
 }
 
@@ -2794,39 +2799,34 @@ static double median(double *values, int count) {
     return top;
 }
 
-/// Shows the engine's long-press menu: the title is the link's URL; the actions are the engine's
-/// items in its order. A press that the engine does not take shows nothing.
+/// A long press on the page: the engine opens its touch menu for the link under the press and
+/// draws it over the page (WebShell.openPopup); its rows take the taps that follow (browserInput).
+/// A press that the engine does not take shows nothing.
 - (void)pageLongPress:(UILongPressGestureRecognizer *)press {
     if (press.state != UIGestureRecognizerStateBegan || !_host) return;
     CGPoint at = [press locationInView:self];
     NSDictionary *menu = takeJSONReply(bpk_view_context_menu(_host, at.x, at.y), bpk_view_runtime_free);
     if (![menu isKindOfClass:NSDictionary.class] || ![menu[@"handled"] boolValue]) return;
-    NSArray *items = [menu[@"items"] isKindOfClass:NSArray.class] ? menu[@"items"] : @[];
-    if (items.count == 0) return;
-    NSString *href = [menu[@"href"] isKindOfClass:NSString.class] ? menu[@"href"] : nil;
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:href message:nil
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    __weak BubblePopView *weakSelf = self;
-    [items enumerateObjectsUsingBlock:^(id label, NSUInteger index, BOOL *stop) {
-        (void)stop;
-        if (![label isKindOfClass:NSString.class]) return;
-        [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault
-            handler:^(UIAlertAction *action) { (void)action; [weakSelf chooseMenuItem:(int32_t)index]; }]];
-    }];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel
-        handler:^(UIAlertAction *action) { (void)action; [weakSelf chooseMenuItem:-1]; }]];
-    sheet.popoverPresentationController.sourceView = self;
-    sheet.popoverPresentationController.sourceRect = CGRectMake(at.x, at.y, 1, 1);
-    [[self presenter] presentViewController:sheet animated:YES completion:nil];
+    [self takeBrowserBits:kBrowserRedraw];
 }
 
-/// The person chose a menu item (-1: Cancel). A copy goes to the system pasteboard.
-- (void)chooseMenuItem:(int32_t)index {
-    if (!_host) return;
-    NSDictionary *answer = takeJSONReply(bpk_view_context_choose(_host, index), bpk_view_runtime_free);
-    if (![answer isKindOfClass:NSDictionary.class]) return;
-    if ([answer[@"copy"] isKindOfClass:NSString.class]) UIPasteboard.generalPasteboard.string = answer[@"copy"];
-    [self takeBrowserBits:(uint32_t)[answer[@"bits"] unsignedIntValue]];
+/// The platform part of a row of the engine's touch menu (bpk_view_host_action): the text goes
+/// to the system pasteboard, or the address to the share sheet. Lean chose the row and the text.
+- (void)takeHostAction {
+    NSDictionary *action = takeJSONReply(bpk_view_host_action(_host), bpk_view_runtime_free);
+    if (![action isKindOfClass:NSDictionary.class]) return;
+    if ([action[@"copy"] isKindOfClass:NSString.class]) {
+        UIPasteboard.generalPasteboard.string = action[@"copy"];
+        return;
+    }
+    if (![action[@"share"] isKindOfClass:NSString.class]) return;
+    NSURL *url = [NSURL URLWithString:action[@"share"]];
+    NSArray *items = url ? @[url] : @[action[@"share"]];
+    UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:items
+        applicationActivities:nil];
+    sheet.popoverPresentationController.sourceView = self;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.bounds.size.width / 2, self.bounds.size.height / 2, 1, 1);
+    [[self presenter] presentViewController:sheet animated:YES completion:nil];
 }
 
 /// The kBrowser* bits of a menu or tab choice.

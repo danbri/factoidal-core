@@ -10,7 +10,6 @@
 
 use std::cell::RefCell;
 
-use bubblepop_native_core::context_menu::{Action, Menu};
 use bubblepop_native_core::input::Event;
 use bubblepop_native_core::navigation::{
     self as shared, Clipboard, CommandKey, FileGrant, Host, LinkAction, NavigationEnd, PageViewport,
@@ -115,6 +114,8 @@ pub(super) struct Input {
     pub reload: Option<(String, String)>,
     /// Text that an engine menu item copies; the host puts it on the system pasteboard.
     pub copy: Option<String>,
+    /// An address that the engine's touch menu shares; the host shows the system share sheet.
+    pub share: Option<String>,
 }
 
 /// The end of a navigation.
@@ -209,8 +210,6 @@ pub(super) struct BrowserView {
     page: Option<String>,
     /// The page script engine chosen in Settings ("" for the engine's default).
     pub scripts: String,
-    /// The menu of the last long press, until the person chooses an item.
-    menu: Option<Menu>,
 }
 
 /// The phases of a scroll gesture (`bpk_view_scroll_phase`).
@@ -250,7 +249,6 @@ impl BrowserView {
             source: source.to_owned(),
             page: None,
             scripts: String::new(),
-            menu: None,
         };
         view.read_settings(page);
         view.refresh_bookmarked(page);
@@ -367,44 +365,12 @@ impl BrowserView {
         Ok(reply["source"].as_str().ok_or("missing Settings source")?.to_owned())
     }
 
-    /// A long press at (`x`, `y`) device pixels: the link under it (`nativeLinkHit`) and the
-    /// engine's menu (`shellNativeMenu`, secondary button). Answers `{"href","handled","items"}`;
-    /// the menu waits for `context_choose`.
+    /// A long press at (`x`, `y`) device pixels: the engine opens its touch menu for the link
+    /// under it (`Browser::open_link_popup`, `WebShell.openPopup`), drawn over the page. The taps
+    /// that follow go to the menu through `input`. Answers `{"href","handled"}`.
     pub fn context_menu(&mut self, page: &mut impl EngineQuery, x: i32, y: i32) -> Result<Value> {
-        self.menu = None;
-        let frame = self.browser.link_frame();
-        let href = if frame == 0 || x < 0 || y < 0 {
-            Value::Null
-        } else {
-            page.native_link_hit(frame, x, y)?["href"].clone()
-        };
-        let event = Event { kind: 13, a: x, b: y, time: 0, flags: 0 };
-        let committed = self.committed.clone();
-        let menu = self.browser.popup_menu(page, &committed, &committed, &event)?;
-        let answer = json!({"href":href,"handled":menu.handled,"items":menu.labels()});
-        if menu.handled {
-            self.menu = Some(menu);
-        }
-        Ok(answer)
-    }
-
-    /// The person chose item `index` of the long press menu (None: dismissed).
-    pub fn context_choose(&mut self, index: Option<usize>) -> Result<Input> {
-        let mut input = Input::default();
-        let Some(menu) = self.menu.take() else { return Ok(input) };
-        match menu.choose(index) {
-            Some(Action::Copy { text }) => input.copy = Some(text),
-            Some(Action::Open { destination }) => {
-                input.destination = Some(shared::popup_open(&destination, &self.committed)?);
-            }
-            Some(Action::OpenTab { destination, change }) => {
-                input.tab = Some(Browser::popup_tab(change, &destination, &self.committed)?);
-            }
-            Some(Action::ViewSource) => input.unsupported = Some("view source"),
-            Some(Action::CopySelection) => input.unsupported = Some("copy selection"),
-            None => {}
-        }
-        Ok(input)
+        let (href, handled) = self.browser.open_link_popup(page, x, y)?;
+        Ok(json!({"href":href,"handled":handled}))
     }
 
     pub fn committed(&self) -> &str {
@@ -587,6 +553,8 @@ impl BrowserView {
             input.destination = outcome.destination;
             input.tab = outcome.tab;
             input.tab_list = outcome.tab_list;
+            input.copy = outcome.copy;
+            input.share = outcome.share;
             if let Some(action) = &outcome.bookmark {
                 self.toggle_bookmark(page, action)?;
                 input.redraw = true;
@@ -830,6 +798,28 @@ mod tests {
                     json!({"address":self.field})
                 }
                 "shellKey" => json!({"address":self.field,"key":request["key"]}),
+                // The touch menu in small (`WebShell.popupHit`): four rows of 44 pixels from row
+                // 1300, else outside; the actions of `shellHit` `popupAction`.
+                "shellHit" if request["shell"]["popup"] == true => {
+                    let link = request["shell"]["contextLink"].clone();
+                    let y = request["y"].as_u64().unwrap_or(0);
+                    let row = (1300..1300 + 4 * 44).contains(&y).then(|| (y - 1300) / 44);
+                    match row {
+                        Some(0) => json!({"control":"popupOpen","popupAction":{"action":"open","text":link,
+                            "destination":{"route":"navigate","url":link}}}),
+                        Some(1) => json!({"control":"popupOpenTab","popupAction":{"action":"openTab","text":link,
+                            "destination":{"route":"navigate","url":link},"tabChange":{"action":"open","active":1}}}),
+                        Some(2) => json!({"control":"popupCopy","popupAction":{"action":"copy","text":link}}),
+                        Some(_) => json!({"control":"popupShare","popupAction":{"action":"share","text":link}}),
+                        None => json!({"control":"popupOutside"}),
+                    }
+                }
+                "shellPopup" if request["action"] == "close" =>
+                    json!({"address":request["shell"]["address"],"popup":false,"context":"","handled":true}),
+                "shellPopup" if request["link"].is_string() =>
+                    json!({"address":request["shell"]["address"],"popup":true,"context":"link",
+                        "contextLink":request["link"],"handled":true}),
+                "shellPopup" => json!({"address":request["shell"]["address"],"handled":false}),
                 "shellHit" => {
                     if request["y"].as_u64().is_some_and(|y| y < CHROME) {
                         json!({"control":"address"})
@@ -859,13 +849,6 @@ mod tests {
                 } else {
                     Value::Null
                 },
-                "shellNativeMenu" if !request["link"].is_string() =>
-                    json!({"handled":true,"items":[{"label":"View source","action":"viewSource"}]}),
-                "shellNativeMenu" => json!({"handled":request["button"] == 1,"items":[
-                    {"label":"Open","action":"open","destination":{"route":"navigate","url":request["link"]}},
-                    {"label":"Open in New Tab","action":"openTab","destination":{"route":"navigate","url":request["link"]},
-                        "tabChange":{"action":"open","active":1}},
-                    {"label":"Copy Link","action":"copy","text":request["link"]}]}),
                 // The profile in small: a bookmark adds `|URL` to the snapshot, an unbookmark
                 // removes it; a settings read gives a search engine and the trust anchors.
                 "stateProfile" => {
@@ -1403,29 +1386,50 @@ mod tests {
     }
 
     #[test]
-    fn a_long_press_gives_the_link_and_the_engines_menu() -> Result<()> {
+    fn a_long_press_opens_the_engines_touch_menu_and_its_rows_act() -> Result<()> {
         let log = Rc::new(RefCell::new(Vec::new()));
         let (mut view, mut page) = open(&log)?;
         view.frame_done(5, None, [1206, 2334], true);
+        let link = "https://example.org/linked";
         let menu = view.context_menu(&mut page, 300, 1200)?;
-        assert_eq!(menu["href"], "https://example.org/linked");
-        assert_eq!(menu["items"], json!(["Open", "Open in New Tab", "Copy Link"]));
-        let asked = log.borrow().iter().rev().find(|(_, r)| r["op"] == "shellNativeMenu").map(|(_, r)| r.clone())
+        assert_eq!(menu, json!({"href":link,"handled":true}));
+        let asked = log.borrow().iter().rev().find(|(_, r)| r["op"] == "shellPopup").map(|(_, r)| r.clone())
             .ok_or("no menu request")?;
-        assert_eq!((asked["platform"].clone(), asked["button"].clone()), (json!("ios"), json!(1)));
-        assert_eq!(asked["boringMode"], true);
-        let copied = view.context_choose(Some(2))?;
-        assert_eq!(copied.copy.as_deref(), Some("https://example.org/linked"));
-        // The menu is used once; a second choice does nothing.
-        assert!(view.context_choose(Some(0))?.destination.is_none());
+        assert_eq!((asked["width"].clone(), asked["height"].clone()), (json!(1206), json!(2334)));
+        assert_eq!((asked["x"].clone(), asked["y"].clone(), asked["boringMode"].clone()), (json!(300), json!(1200), json!(true)));
+        // A tap on a row: down and up on it. The engine closes the menu (`shellPopup` close).
+        let tap = |view: &mut BrowserView, page: &mut Fake, y: i32| -> Result<Input> {
+            assert!(view.input(page, &event(TOUCH_DOWN, 300, y))?.consumed);
+            log.borrow_mut().clear();
+            let up = view.input(page, &event(TOUCH_UP, 300, y))?;
+            assert!(up.consumed && up.redraw);
+            assert!(ops(&log).iter().any(|(_, op)| op == "shellPopup:close"));
+            Ok(up)
+        };
+        let copied = tap(&mut view, &mut page, 1300 + 2 * 44 + 5)?;
+        assert_eq!(copied.copy.as_deref(), Some(link));
+        assert!(view.browser.shell().is_some_and(|shell| shell["popup"] == false));
         view.context_menu(&mut page, 300, 1200)?;
-        let open = view.context_choose(Some(0))?;
-        assert_eq!(open.destination.map(|to| to.url).as_deref(), Some("https://example.org/linked"));
+        let shared = tap(&mut view, &mut page, 1300 + 3 * 44 + 5)?;
+        assert_eq!(shared.share.as_deref(), Some(link));
         view.context_menu(&mut page, 300, 1200)?;
-        let tab = view.context_choose(Some(1))?.tab.ok_or("no tab")?;
+        let open = tap(&mut view, &mut page, 1305)?;
+        assert_eq!(open.destination.map(|to| to.url).as_deref(), Some(link));
+        view.context_menu(&mut page, 300, 1200)?;
+        let tab = tap(&mut view, &mut page, 1300 + 44 + 5)?.tab.ok_or("no tab")?;
         assert!(matches!(tab.change, shared::TabChange::Open { active: 1, .. }));
-        // A press with no link: no href; the menu is the engine's.
-        assert_eq!(view.context_menu(&mut page, 300, 300)?["href"], Value::Null);
+        // A tap outside the menu closes it and does nothing else; the page does not get it.
+        view.context_menu(&mut page, 300, 1200)?;
+        let outside = tap(&mut view, &mut page, 300)?;
+        assert!(outside.copy.is_none() && outside.share.is_none() && outside.destination.is_none());
+        // Escape closes it.
+        view.context_menu(&mut page, 300, 1200)?;
+        log.borrow_mut().clear();
+        let escape = view.input(&mut page, &event(KEY, 0x29, 0))?;
+        assert!(escape.consumed && escape.redraw);
+        assert_eq!(ops(&log), [(0, "shellPopup:close".to_owned())]);
+        // A press with no link: no href and no menu.
+        assert_eq!(view.context_menu(&mut page, 300, 300)?, json!({"href":null,"handled":false}));
         Ok(())
     }
 

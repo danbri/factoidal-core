@@ -36,6 +36,29 @@ check("the view gives the host the Application Support Foafnaut directory for co
       "bpk_view_set_profile_dir(_host," in view and "NSApplicationSupportDirectory" in view
       and '@"Foafnaut"' in view)
 
+# The long-press link menu is drawn by Lean (issue 1473; owner, 2026-12-07: "Lean, so it is
+# portable"): no UIKit action sheet for it; the view passes the press and does only the platform
+# part of a row (pasteboard, share sheet) that the engine asks for (bpk_view_host_action).
+long_press = view[view.index("- (void)pageLongPress:"):view.index("- (void)takeHostAction {")]
+check("a long press opens the engine's touch menu and shows no UIKit sheet",
+      "bpk_view_context_menu(_host, at.x, at.y)" in long_press and "UIAlertController" not in long_press
+      and "bpk_view_context_choose" not in view and "chooseMenuItem" not in view)
+host_action = view[view.index("- (void)takeHostAction {"):]
+host_action = host_action[:host_action.index("\n}\n") + 3]
+check("bit 256 of bpk_view_input runs the engine's copy or share action",
+      "static const uint32_t kBrowserHostAction = 256;" in view
+      and "if (bits & kBrowserHostAction) [self takeHostAction];" in view
+      and "bpk_view_host_action(_host)" in host_action
+      and "UIPasteboard.generalPasteboard.string = action[@\"copy\"];" in host_action
+      and "UIActivityViewController alloc] initWithActivityItems:items" in host_action)
+host_lib = open(os.path.join(HERE, "view-host", "src", "lib.rs"), encoding="utf-8").read()
+check("the view host exports bpk_view_host_action and sets bit 256 for copy and share",
+      "unsafe extern \"C\" fn bpk_view_host_action(view: &mut ViewHost) -> *mut c_char" in host_lib
+      and "const INPUT_HOST_ACTION: u32 = 256;" in host_lib
+      and "view.host_action = Some(json!({\"copy\":text}));" in host_lib
+      and "view.host_action = Some(json!({\"share\":url}));" in host_lib
+      and "bpk_view_context_choose" not in host_lib)
+
 # Pan, fling and pinch on the page in browser mode (issue 1473): the engine decides the scroll
 # (wheelMotion) and the text zoom (textZoom); the view only measures the fingers.
 check("browser mode installs a one-finger pan and a pinch recognizer",

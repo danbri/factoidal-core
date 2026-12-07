@@ -203,6 +203,9 @@ struct ViewHost {
     font_dir_missing_reported: bool,
     /// The tabs that are not shown, each with its own engine session (issue 1473).
     tabs: tabs::Tabs<KeptTab, browser_host::Destination>,
+    /// What a row of the engine's touch menu asks the app to do, until the app takes it
+    /// (`bpk_view_host_action`): `{"copy":TEXT}` or `{"share":URL}`.
+    host_action: Option<Value>,
 }
 
 /// The state of a tab that is not shown: its session, its document runtime and its browser.
@@ -331,6 +334,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         font_plan: FontPlan::default(),
         font_dir_missing_reported: false,
         tabs: tabs::Tabs::new(""),
+        host_action: None,
     }))
 }
 
@@ -1156,6 +1160,9 @@ const INPUT_ERROR: u32 = 32;
 const INPUT_LOADING: u32 = 64;
 /// The engine asks for the list of tabs (the tabs control): show it (`bpk_view_tabs`).
 const INPUT_TAB_LIST: u32 = 128;
+/// A row of the engine's touch menu asks the app for a platform action (copy to the
+/// pasteboard, the share sheet): take it with `bpk_view_host_action`.
+const INPUT_HOST_ACTION: u32 = 256;
 
 /// One UIKit input for the browser chrome and the page's links, before the page's own touch
 /// transport (`bpk_view_touch`). `kind`: 2 touch down, 3 move, 4 up, 14 cancel (`x`, `y` in
@@ -1227,6 +1234,13 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
     }
     if input.tab_list {
         bits |= INPUT_TAB_LIST;
+    }
+    if let Some(text) = input.copy {
+        view.host_action = Some(json!({"copy":text}));
+        bits |= INPUT_HOST_ACTION;
+    } else if let Some(url) = input.share {
+        view.host_action = Some(json!({"share":url}));
+        bits |= INPUT_HOST_ACTION;
     }
     let stopping = input.unsupported == Some("stop") && view.loading.is_some();
     if let Some(action) = input.unsupported.filter(|_| !stopping) {
@@ -1547,10 +1561,13 @@ fn input_bits(view: &ViewHost, outcome: std::thread::Result<Result<u32>>) -> u32
     }
 }
 
-/// A long press at (`x`, `y`) UIKit points. Writes `{"bubblepopLinkInfo":{"href","items"}}` to
-/// standard error and answers `{"href","handled","items":[LABEL...]}`: the link under the press
-/// and the engine's menu (Lean chooses the items and their labels). Release the answer with
-/// `bpk_view_runtime_free`; null when the browser is not open.
+/// A long press at (`x`, `y`) UIKit points: the engine opens its touch menu for the link under
+/// the press, drawn over the page (`WebShell.openPopup`; owner, 2026-12-07: "Lean, so it is
+/// portable"). The taps that follow go to the menu through `bpk_view_input`, which answers bit
+/// 256 when a row asks the app to copy or share (`bpk_view_host_action`). Writes
+/// `{"bubblepopLinkInfo":{"href","handled"}}` to standard error and answers
+/// `{"href","handled"}`: the link under the press and whether the menu opened (draw again).
+/// Release the answer with `bpk_view_runtime_free`; null when the browser is not open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_context_menu(view: &mut ViewHost, x: f64, y: f64) -> *mut c_char {
     runtime_answer(|| {
@@ -1562,35 +1579,18 @@ unsafe extern "C" fn bpk_view_context_menu(view: &mut ViewHost, x: f64, y: f64) 
         let pixel = |value: f64| (value * scale).round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
         let browser = view.browser.as_mut().ok_or("no browser")?;
         let menu = browser.context_menu(&mut view.session, pixel(x), pixel(y))?;
-        eprintln!("{}", json!({"bubblepopLinkInfo":{"href":menu["href"],"items":menu["items"]}}));
+        eprintln!("{}", json!({"bubblepopLinkInfo":{"href":menu["href"],"handled":menu["handled"]}}));
         Ok(Some(menu))
     })
 }
 
-/// The person chose item `index` of the long-press menu (-1: dismissed). Answers
-/// `{"bits":N,"copy":TEXT}`: the bits of `bpk_view_input`, and the text to put on the system
-/// pasteboard when the item copies. Release the answer with `bpk_view_runtime_free`.
+/// The platform action that the last input asked for (bit 256 of `bpk_view_input`), once:
+/// `{"copy":TEXT}` (put it on the system pasteboard) or `{"share":URL}` (show the share sheet).
+/// Null when there is none. Release the answer with `bpk_view_runtime_free`.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_view_context_choose(view: &mut ViewHost, index: i32) -> *mut c_char {
-    let mut copy = None;
-    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<u32> {
-        let browser = view.browser.as_mut().ok_or("no browser")?;
-        let input = browser.context_choose(usize::try_from(index).ok())?;
-        if let Some(action) = input.unsupported {
-            eprintln!("{}", json!({"bubblepopBrowser":"notCarriedOut","action":action,
-                "issue":"https://github.com/danbri/factoidal-core/issues/1473"}));
-        }
-        copy = input.copy;
-        if let Some(intent) = input.tab {
-            return tab_change(view, intent.change, intent.destination);
-        }
-        match input.destination {
-            Some(destination) => go(view, destination),
-            None => Ok(0),
-        }
-    }));
-    let bits = input_bits(view, outcome);
-    runtime_answer(|| Ok(Some(json!({"bits":bits,"copy":copy}))))
+unsafe extern "C" fn bpk_view_host_action(view: &mut ViewHost) -> *mut c_char {
+    let action = view.host_action.take();
+    runtime_answer(|| Ok(action))
 }
 
 /// The source of TLS trust anchors (`tls_roots.rs`): `platform` (Apple SecTrust, the default)
