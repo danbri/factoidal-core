@@ -1,0 +1,7 @@
+# 2026-12-06 G1 subgroup order certificate arithmetic
+
+Tracking: https://github.com/danbri/factoidal-core/issues/1436. Base 73ff37dea4a803b937bdfbfb84ea6f49ad49c8d3, actual G1 source blob c046f6d470909b6b65f90d3eebd16eb9fb435806. The order constant is identical to the stacked normalisation source. Development-only main-targeted branch.
+
+Pocklington criterion: for every non-leaf n, distinct recursively certified prime factors q^e have product F dividing n-1 and F²>n; each q has a witness a with a^(n-1) mod n = 1 and gcd(a^((n-1)/q)-1,n)=1. Trial division verifies the leaves. No Lean soundness theorem for this criterion yet. No runtime use.
+
+Actual independent V8 execution on pinned source: {"nodes":12,"leaves":["2","73","97","89"],"pairs":16,"trials":23,"controls":63,"F":"12007692098914813156957407318437874572875268096","Fbits":154}. Two exponentiation directions agree. Python standard-library pow/gcd and direct trial division separately checked all four root witnesses and 24151 divisor trials for root factors. An initial mutation adding one to the exponent was not a reliable falsification control and was replaced by using n-1 instead. The proposed 13 closed Lean arithmetic statements await kernel/axiom checks. The p-1 factor search left a composite 305-bit cofactor; no p primality or Fermat proof. No group law or cyclicity proof, production code, dependency, merge, release or gate waiver.
