@@ -63,6 +63,8 @@ pub struct FrameLoop {
     script_wake: Option<u64>,
     network_pending: bool,
     navigation_loading: bool,
+    /// The display link time of the last pod poll (seconds).
+    pod_polled: f64,
     flinging: bool,
     animated: Option<Value>,
     commands: Option<Value>,
@@ -409,6 +411,13 @@ impl FrameLoop {
         if self.navigation_loading {
             self.poll_navigation();
         }
+        // The pod sync (issue 1500): at most every 500 ms; Lean says when a sync is due.
+        if self.browser && now - self.pod_polled >= 0.5 {
+            self.pod_polled = now;
+            if unsafe { crate::bpk_view_poll_pod(self.view()) } & INPUT_REDRAW != 0 {
+                self.policy.needs_render = true;
+            }
+        }
         let scale = policy::render_scale(self.fixed_scale, self.animation_zoom_unit,
             self.policy.next_zoom_unit, screen_scale);
         let zoom = policy::zoom_unit(scale);
@@ -550,6 +559,7 @@ unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *const c_char, u
         script_wake: None,
         network_pending: false,
         navigation_loading: false,
+        pod_polled: f64::NEG_INFINITY,
         flinging: false,
         animated: None,
         commands: None,

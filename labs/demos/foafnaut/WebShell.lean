@@ -2461,10 +2461,12 @@ first step, do not obsess on syncing or copying until that works."). The state l
 `name: value` form. `pod`: the saved address ("" none); `token`: an access token is in the
 Keychain; `state`: the host's last fact about the pod ("" not tried, "reachable", else the
 reason it could not be reached). -/
-def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool := false) : String :=
+def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool := false)
+    (tokenStore : String := "keychain") : String :=
   let esc := WebRuntimeSettings.htmlEscape
-  -- `inUse`: the host writes and reads bookmarks in the pod. The iOS host does not yet
-  -- (https://github.com/danbri/factoidal-core/issues/1500); the line then says where they are.
+  -- `inUse`: the host writes and reads bookmarks and history in the pod (the iOS and Android
+  -- view host since issue https://github.com/danbri/factoidal-core/issues/1500); a host without
+  -- the sync says where they are.
   let where_ := if pod.isEmpty then "Bookmarks: stored on this device"
     else if inUse then "Bookmarks: stored at " ++ esc (podHost pod)
     else "Bookmarks: stored on this device (pod " ++ esc (podHost pod) ++ " saved, not used by this build yet: " ++
@@ -2475,7 +2477,8 @@ def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool
   "<h2>Bookmarks pod</h2><p><strong>" ++ where_ ++ "</strong></p>" ++ reach ++
   "<form method=\"get\" action=\"foafnaut://settings\">" ++
   "<label for=\"pod\">Bookmarks pod address</label>" ++
-  "<p class=\"dim\">URL of an LWS or Solid container where bookmarks are stored, for example " ++
+  "<p class=\"dim\">URL of an LWS or Solid container where bookmarks and history are stored (as " ++
+  "JSON-LD under foafnaut/bookmarks/ and foafnaut/history/), for example " ++
   "https://pod.example/bookmarks/. Leave it empty to keep bookmarks on this device. Bookmarks " ++
   "saved before are not copied to the pod. http is allowed only for a pod on this network.</p>" ++
   "<input id=\"pod\" name=\"pod\" type=\"url\" maxlength=\"4096\" placeholder=\"https://pod.example/bookmarks/\" value=\"" ++
@@ -2483,13 +2486,20 @@ def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool
   "<p><strong>" ++ (if token then "Access token: set" else "Access token: not set") ++ "</strong></p>" ++
   "<form method=\"get\" action=\"foafnaut://settings\">" ++
   "<label for=\"token\">Access token (optional)</label>" ++
-  "<p class=\"dim\">A bearer token for a pod that needs one. It is kept in the iOS Keychain and " ++
-  "sent only to the pod. A pod that lets in the app with no login needs none. Save an empty " ++
-  "field to remove the token.</p>" ++
+  "<p class=\"dim\">A bearer token for a pod that needs one. " ++
+  (if tokenStore == "file" then
+    "It is kept in a file of the app's private storage, not in the Android Keystore " ++
+    "(https://github.com/danbri/factoidal-core/issues/1500): code that runs as this app, or a backup " ++
+    "of its data, can read it. "
+   else "It is kept in the iOS Keychain. ") ++
+  "It is sent only to addresses under the pod address. A pod that lets in the app with no login " ++
+  "needs none. Save an empty field to remove the token.</p>" ++
   "<input id=\"token\" name=\"token\" type=\"password\" maxlength=\"4096\" autocomplete=\"off\"> " ++
   "<button type=\"submit\">Save token</button></form>"
 
 #guard (podSettingsHTML "" false "").contains "<strong>Bookmarks: stored on this device</strong>"
+#guard (podSettingsHTML "https://pod.example/b/" false "" true "file").contains "not in the Android Keystore" &&
+  !(podSettingsHTML "https://pod.example/b/" false "" true).contains "Android Keystore"
 #guard (podSettingsHTML "https://pod.example/b/" true "reachable" true).contains "<strong>Bookmarks: stored at pod.example</strong>"
 #guard (podSettingsHTML "https://pod.example/b/" true "").contains "<strong>Bookmarks: stored on this device (pod pod.example saved"
 #guard (podSettingsHTML "https://pod.example/b/" true "reachable").contains "<strong>Access token: set</strong>"
@@ -2504,7 +2514,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     (searchChoices : String := "") (encodingChoices : String := "") (runtimeChoices : String := "")
     (tlsRoots : Option String := none) (boringMode : Bool := true)
     (buildCommit : Option String := none) (pod : String := "") (podToken : Bool := false)
-    (podState : String := "") (podInUse : Bool := false) : String :=
+    (podState : String := "") (podInUse : Bool := false) (tokenStore : String := "keychain") : String :=
   -- The first item (owner, 2026-12-07): the state with a colon, then the change as a link.
   let boring := "<p><strong>" ++ (if boringMode then "Boring mode: on" else "Boring mode: off") ++
     "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
@@ -2522,7 +2532,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     WebRuntimeSettings.radioHTML "Appearance" theme
       (choices.map fun (id, label) => ⟨id, label, s!"foafnaut://theme/{id}"⟩)
     else ""
-  let storage := if profile && storageRootForm then podSettingsHTML pod podToken podState podInUse else ""
+  let storage := if profile && storageRootForm then podSettingsHTML pod podToken podState podInUse tokenStore else ""
   let browsingData := if profile then
     "<h2>Browsing data</h2><p><a href=\"foafnaut://bookmarks\">Bookmarks</a> · " ++
     "<a href=\"foafnaut://history\">Saved history</a></p>"

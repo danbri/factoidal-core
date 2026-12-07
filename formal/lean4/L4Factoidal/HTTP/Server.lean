@@ -80,7 +80,7 @@ private def hexVal (c : Char) : Option Nat := Encoding.Hex.digitValue c
 
     A malformed escape is left VERBATIM rather than dropped: silently
     deleting bytes from a query changes what was asked. -/
-partial def formDecode (s : String) : String :=
+def formDecode (s : String) : String :=
   let rec go (acc : List UInt8) : List Char → List UInt8
     | [] => acc.reverse
     | '+' :: r => go (32 :: acc) r

@@ -21,6 +21,7 @@ unsafe extern "C" {
     fn bpk_view_set_font_dir(view: *mut c_void, path: *const c_char) -> i32;
     fn bpk_view_set_profile_dir(view: *mut c_void, path: *const c_char) -> i32;
     fn bpk_view_set_tls_roots(name: *const c_char) -> i32;
+    fn bpk_view_set_pod_token(token: *const c_char) -> i32;
     fn bpk_view_set_build_commit(commit: *const c_char) -> i32;
     fn bpk_view_host_action(view: *mut c_void) -> *mut c_char;
     fn bpk_view_runtime_free(reply: *mut c_void);
@@ -248,8 +249,20 @@ pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_devic
     }
 }
 
+/// The access token of the bookmarks pod that the app read from its private file at start
+/// (`Risk.podTokenInPlainFile`; issue https://github.com/danbri/factoidal-core/issues/1500).
+/// Never logged. Answers the code of `bpk_view_set_pod_token`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setPodToken(
+    mut env: JNIEnv, _class: JClass, token: JString) -> jint {
+    match text(&mut env, &token) {
+        Some(t) => unsafe { bpk_view_set_pod_token(t.as_ptr()) },
+        None => -1,
+    }
+}
+
 /// The platform action that a row of the engine's touch menu asks for, as JSON text
-/// (`{"copy":TEXT}` or `{"share":URL}`), or an empty string.
+/// (`{"copy":TEXT}`, `{"share":URL}` or `{"podToken":TOKEN,"store":"file"}`), or an empty string.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_hostAction<'a>(
     env: JNIEnv<'a>, _class: JClass, handle: jlong) -> JString<'a> {

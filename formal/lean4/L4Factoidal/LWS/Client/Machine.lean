@@ -107,7 +107,7 @@ import L4Factoidal.LWS.Client.Wire
 import L4Factoidal.LWS.ContainerPath
 import L4Factoidal.LWS.Client.Report
 import L4Factoidal.JOSE.Jws
-import L4Factoidal.Authz.Keys
+import L4Factoidal.Authz.KeysCore
 import L4Factoidal.Crypto.SHA2
 
 namespace L4Factoidal.LWS.Client

@@ -27,6 +27,7 @@ The contract is `docs/lws-solid-conformance.md` § "wasm ABI"; the host is
 import Wasm.Ops.Support
 import Wasm.Ops.Lws
 import L4Factoidal.LWS.Client.Machine
+import L4Factoidal.Authz.Keys
 import L4Factoidal.LWS.Client.Keys
 
 namespace L4Wasm.Ops

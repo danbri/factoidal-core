@@ -90,6 +90,13 @@ public final class FoafnautActivity extends Activity
                     + ",\"commit\":\"" + commit + "\",\"layers\":" + layers + ",\"browser\":" + browser + "}}");
             // The bundled page is ours, so its sound may start with no tap (CLAUDE.md,
             // 2026-12-03). The Android build has no sound output yet (record, stage 2b).
+            // The bookmarks pod's access token (issue 1500): a file of the app's private storage,
+            // not the Android Keystore (Risk.podTokenInPlainFile in Lean; Settings says so).
+            String podToken = readPodToken();
+            if (!podToken.isEmpty()) {
+                BubblePopNative.setPodToken(podToken);
+                Log.w(TAG, "{\"foafnautAndroid\":{\"podToken\":\"kept in a file of the app's private storage, not in the Android Keystore (risk podTokenInPlainFile, issue 1500)\"}}");
+            }
             host = BubblePopNative.create(html, "", "first", fonts.getAbsolutePath(),
                     new File(getFilesDir(), "Foafnaut").getAbsolutePath(), commit, browser, 1, layers);
             if (host == 0) throw new IOException("the engine session did not start");
@@ -195,6 +202,32 @@ public final class FoafnautActivity extends Activity
                 thermal, name, displayHz);
     }
 
+    /** The pod token file in the app's private storage (mode 0600 by the app sandbox). */
+    private File podTokenFile() { return new File(new File(getFilesDir(), "Foafnaut"), "pod-token"); }
+
+    private String readPodToken() {
+        File f = podTokenFile();
+        if (!f.isFile() || f.length() > 8192) return "";
+        try { return new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim(); }
+        catch (IOException e) { return ""; }
+    }
+
+    /** Saves the token ("" removes the file). The token is never logged. */
+    private void writePodToken(String token) {
+        File f = podTokenFile();
+        try {
+            if (token.isEmpty()) { f.delete(); return; }
+            f.getParentFile().mkdirs();
+            File tmp = new File(f.getParentFile(), "pod-token.tmp");
+            java.nio.file.Files.write(tmp.toPath(), token.getBytes(StandardCharsets.UTF_8));
+            tmp.setReadable(false, false); tmp.setReadable(true, true);
+            if (!tmp.renameTo(f)) throw new IOException("rename failed");
+            BubblePopNative.setPodToken(token);
+        } catch (IOException e) {
+            Log.e(TAG, "{\"foafnautAndroid\":{\"podToken\":\"not saved\"}}");
+        }
+    }
+
     /** The platform part of a row of the engine's touch menu: Lean chose the row and the text. */
     private void hostAction() {
         String action = BubblePopNative.hostAction(host);
@@ -204,6 +237,10 @@ public final class FoafnautActivity extends Activity
             if (o.has("copy")) {
                 ClipboardManager cb = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 cb.setPrimaryClip(ClipData.newPlainText("Foafnaut", o.getString("copy")));
+            } else if (o.has("podToken")) {
+                // Lean chose the store (WebPod.tokenStore): "file" on Android.
+                if ("file".equals(o.optString("store"))) writePodToken(o.getString("podToken"));
+                else Log.e(TAG, "{\"foafnautAndroid\":{\"podToken\":\"no store\"}}");
             } else if (o.has("share")) {
                 Intent send = new Intent(Intent.ACTION_SEND);
                 send.setType("text/plain");
