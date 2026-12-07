@@ -566,6 +566,41 @@ def scrollIndicator (s : Shell) (width view content : Nat) : List Rendering.Node
     [paint (hex 248 249 251) (width - 7 * u) y (5 * u) rows,
      paint (hex 59 66 77) (width - 6 * u) (y + u) (3 * u) (rows - 2 * u)]
 
+/-- The thumb of `scrollIndicator` for a host that draws it as a raster of its own (the scroll
+composite of `WebDocument`, record section 14 of the layers record): its offset from the top of
+the view and its rows; `none` when `scrollIndicator` draws nothing. -/
+def scrollThumb (s : Shell) (width view content : Nat) : Option (Nat × Nat) :=
+  let u := unit s
+  if content ≤ view || view < 18 * u || width < 10 * u then none else
+    let rows := scrollThumbLength view content u
+    some (scrollThumbOffset view rows (content - view) s.scroll, rows)
+
+/-- The thumb of `scrollIndicator` with its left edge at x 0 and its top at row 0: 5 units wide.
+`scrollIndicator` draws these nodes moved by `width - 7 * unit s` and by `s.scroll` plus the
+offset of `scrollThumb` (`scrollIndicator_thumb`). -/
+def scrollThumbNodes (s : Shell) (rows : Nat) : List Rendering.Node :=
+  let u := unit s
+  [paint (hex 248 249 251) 0 0 (5 * u) rows, paint (hex 59 66 77) u u (3 * u) (rows - 2 * u)]
+
+/-- The column of the left edge of the thumb, and its width (`scrollThumbNodes`). -/
+def scrollThumbLeft (s : Shell) (width : Nat) : Nat := width - 7 * unit s
+def scrollThumbWidth (s : Shell) : Nat := 5 * unit s
+
+/-- Kind: equality. Says: `scrollIndicator` is empty exactly when `scrollThumb` is `none`, and
+otherwise is the two rectangles of `scrollThumbNodes` placed at column `width - 7 * unit s` and
+row `s.scroll` plus the thumb offset. Does not say: that a translated raster of
+`scrollThumbNodes` has the same pixels (checked by the picture compare). -/
+theorem scrollIndicator_thumb (s : Shell) (width view content : Nat) :
+    scrollIndicator s width view content = match scrollThumb s width view content with
+      | none => []
+      | some (offset, rows) =>
+        [paint (hex 248 249 251) (width - 7 * unit s) (s.scroll + offset) (5 * unit s) rows,
+         paint (hex 59 66 77) (width - 6 * unit s) (s.scroll + offset + unit s) (3 * unit s) (rows - 2 * unit s)] := by
+  simp only [scrollIndicator, scrollThumb]
+  split <;> rfl
+
+#print axioms scrollIndicator_thumb
+
 /-- NeXT bevel: light on the top and left, dark on the bottom and right. -/
 private def bevel (s : Shell) (t : Theme) (face : Rendering.Color) (raised : Bool) (x y w h : Nat) : List Rendering.Node :=
   let u := unit s
