@@ -28,15 +28,19 @@ const library=opt("--native-engine"),pageId=opt("--page"),pageURL=opt("--url"),o
 if(!library||!pageId||!pageURL||!outDir){console.error("--native-engine LIB --page ID --url URL --variants JSON --out DIR");Deno.exit(2);}
 type Variant={name:string;width:number;height:number;scale:number;text?:number};
 const variants=JSON.parse(opt("--variants","[]")) as Variant[];
-const advanceSteps=Number(opt("--steps","6"));
+const advanceSteps=Number(opt("--steps","3000"));
 const fontFile=decodeURIComponent(new URL("../../third_party/fonts/noto-sans/NotoSans-Regular.ttf",import.meta.url).pathname);
 const BOXES=await Deno.readTextFile(new URL("./boxes.js",import.meta.url));
 // The page's last script: after the load and two frames, the boxes on the console in pieces of
 // 3,000 characters (a console line may be cut).
 const MARK="__layoutdiff";
+const CHUNK=Number(opt("--chunk","150"));
 const boxesScript=`<script>(function(){var s=document.currentScript;if(s&&s.parentNode)s.parentNode.removeChild(s);`+
-  `function go(){requestAnimationFrame(function(){requestAnimationFrame(function(){var t;try{t=${BOXES.replace(/\/\/[^\n]*\n/g,"\n").replace(/<\/script/gi,"<\\/script").trim()};}catch(e){t=JSON.stringify({error:String(e)});}`+
-  `var n=Math.ceil(t.length/3000);for(var i=0;i<n;i++)console.log("${MARK} "+i+"/"+n+" "+t.slice(i*3000,(i+1)*3000));});});}`+
+  `function report(t){var n=Math.ceil(t.length/3000);for(var i=0;i<n;i++)console.log("${MARK} "+i+"/"+n+" "+t.slice(i*3000,(i+1)*3000));}`+
+  `function go(){requestAnimationFrame(function(){requestAnimationFrame(function(){`+
+  `window.__layoutDiffChunk=${CHUNK};window.__layoutDiffDone=report;`+
+  `try{${BOXES.replace(/\/\/[^\n]*\n/g,"\n").replace(/<\/script/gi,"<\\/script").trim()};}catch(e){report(JSON.stringify({error:String(e)}));}`+
+  `});});}`+
   `if(document.readyState==="complete")go();else addEventListener("load",go);})();</script>`;
 
 type Turn=import("../../labs/demos/foafnaut/native_html_engine.ts").ScriptTurn&{netSync?:unknown;netRequests?:unknown[];fetches?:{id:number;url:string}[];logs:string[];errors:string[]};
