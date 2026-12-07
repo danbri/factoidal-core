@@ -205,6 +205,10 @@ def main():
                          "the content moves up, the scroll goes down the page), as the iOS host does: the engine "
                          "op flingStart, then flingStep at each frame's time (--step ms apart); each frame sends "
                          "the step's motion as wheelMotion and its remaining travel as flingRemaining")
+    ap.add_argument("--pace", action="store_true",
+                    help="with --step: start each frame --step ms of wall time after the last one (sleep the rest), "
+                         "as a display link does, so work on worker threads (tiles ahead) has the time it has "
+                         "on a device")
     ap.add_argument("--fling-record", metavar="FILE",
                     help="with --fling: write the motion and remaining rows of each frame to FILE (JSON)")
     ap.add_argument("--fling-replay", metavar="FILE",
@@ -322,7 +326,12 @@ def main():
         if not args.wheel:
             ap.error("--fling and --fling-replay need --wheel")
         scrolling = True
+    paced_at = None
     for index in range(args.frames):
+        if args.pace and args.step is not None:
+            if paced_at is not None:
+                time.sleep(max(0.0, paced_at + args.step / 1e3 - time.perf_counter()))
+            paced_at = time.perf_counter()
         frame_start = time.perf_counter()
         if args.step is not None:
             now = index * args.step
