@@ -1811,6 +1811,24 @@ example `foafnaut://about`, `foafnaut://search/hello`), and Lean routes a typed 
 give them (RFC 6694 registers the `about` scheme). Work:
 https://github.com/danbri/factoidal-core/issues/1473.
 
+### Foafnaut on iOS: bookmarks and history in LWS pods; usability round (owner, 2026-12-07)
+
+Owner, 2026-12-07, verbatim, after the first web pages loaded on the iPhone: "Scrolling is juddery
+especially when left to ineria ie after a rapid touch event or series. Please research platform
+conventions." "Layout engine is not yet fully conventional vs webkit et al, can we make a round of
+differential tests and strive for near pixel perfect renders as a capability even if we are able
+to do things differently?" "Any offloading from main thread we can do in lean." "Long press on
+links should give info on where they go - in console if nowhere else." "Plus we need a star icon
+unfilled vs filled to left of url bar representing bookmarking of page. Bookmarks/history should be
+in lws pods which could be remote."
+
+- Bookmarks and history are stored in an LWS pod, which may be local (in the app container) or
+  remote. The bookmark state shows as a star left of the address field: unfilled when the page is
+  not bookmarked, filled when it is. The star is Lean chrome.
+- Coordinator's reading, not the owner's words: "near pixel perfect" is a capability measured
+  against WebKit and Chrome on a page set; a difference that we choose is recorded as a choice,
+  not counted as a defect. Work: https://github.com/danbri/factoidal-core/issues/1473.
+
 ### Remote debugging applies to the webview case too (owner, 2026-12-03)
 
 Owner, 2026-12-03, verbatim: "Also consider looking at our implementation of remote debugging
