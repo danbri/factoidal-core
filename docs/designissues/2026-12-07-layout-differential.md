@@ -71,7 +71,7 @@ See section 4 for the numbers before and after.
    `viewportMeta: true`, sent by a phone host; the hook for the Boring mode setting).
    Not yet: `innerWidth` and `matchMedia` in page scripts still see the window width; the window
    hosts do not send the field yet.
-2. Line height `normal`. This engine uses 1.2 em; Chromium and WebKit use the font's ascent,
+2. Line height `normal` (https://github.com/danbri/factoidal-core/issues/1485). This engine uses 1.2 em; Chromium and WebKit use the font's ascent,
    descent and line gap, each rounded to whole pixels (WebKit `FontMetrics::lineSpacing`). For
    Noto Sans that is 1.362 em: Hacker News's 13.33 px text has 18 px lines in Chromium and 16 px
    here, which is most of the vertical drift on text pages. Not changed in this round: the
@@ -97,7 +97,109 @@ See section 4 for the numbers before and after.
 
 ## 4. Numbers
 
-Filled in by the run of section 5.
+Reference: Chromium 158.0.8127.88 (Playwright build), captures of 2026-12-07 with the closed-details
+mark. Page set S: the 27 pages of the set with at most about 1,400 elements (`S` below), 69 page
+and variant pairs. Before: the newest released Linux engine of `main` on 2026-12-07 (it has none of
+the three changes; it was not built from 270d80e0 itself). After: branch `wip/1473-layout-diff`
+commit 99a650235 (the three changes of section 3). Tolerance 4 CSS px; pixel threshold 32.
+
+Means by variant, before then after:
+
+- phone 390x844 at scale 3, text 100%: box agreement 12.8% then 23.7%; size agreement 45.1% then
+  63.0%; pixel difference 21.0% then 14.5% (27 pages).
+- desktop 1280x800: box 26.1% then 26.1%; size 62.0% then 63.0%; pixels 10.7% then 10.7%.
+- phone, text 85%: size 57.4% then 66.7%; 130%: 51.2% then 57.6%; 200%: 32.4% then 32.3%
+  (5 pages each). At 200% the size agreement is lowest on every page: the text-size defect class
+  (line height, section 3 item 2, and text widths, item 3) grows with the text size.
+
+The pixel difference of two pages went up (hub-osm-wiki 8.2% to 16.6%, hub-wikibooks-pancake 10.8%
+to 18.4%) while their size agreement went up (34.5% to 69.3%, 29.5% to 80.7%): they are now laid
+out at 1120 CSS px as in Chromium, and their first screens hold different content because the
+vertical drift of section 3 item 2 is now larger in CSS px.
+
+S = m-stub-enm, hub-se-frankenstein-1, w3c-maxf, nature-telemetry, infobomb,
+hub-postgres-tutorial, w3c-home, w3c-ja-a11y, hub-rust-book, hub-ws-fr-dormeur,
+hub-python-tutorial, m-stub, hub-gutenberg-fr-candide, hub-ws-zh-jingyesi, hn,
+hub-wikibooks-pancake, hub-wikisource-raven, hub-wikiquote-lovelace, hub-ws-de-erlkoenig, wp-stub,
+hub-osm-wiki, news-bbc, hub-gutenberg-11 and four lab pages. The other 30 corpus pages
+(4,000 to 25,000 elements) take 2 to 8 minutes each on this engine at scale 3; their run was
+stopped by a container restart and is not in these numbers.
+
+| Page | Variant | Box agreement % before, after | Size agreement % before, after | Pixel diff % before, after |
+|---|---|---|---|---|
+| hn | desktop-t100 | 3.1, 3.5 | 60.8, 65.4 | 8.9, 8.9 |
+| hn | phone-t100 | 3.2, 3.4 | 84.8, 92.9 | 17.9, 17.9 |
+| hn | phone-t130 | 0.4, 0.4 | 72.3, 80.3 | 18.2, 18.2 |
+| hn | phone-t200 | 0.0, 0.0 | 17.9, 17.9 | 24.2, 24.2 |
+| hn | phone-t85 | 1.6, 1.6 | 73.2, 81.2 | 17.8, 17.8 |
+| hub-gutenberg-11 | desktop-t100 | 0.0, 0.0 | 41.3, 41.3 | 11.9, 11.9 |
+| hub-gutenberg-11 | phone-t100 | 0.0, 0.7 | 19.5, 56.2 | 25.6, 12.3 |
+| hub-gutenberg-11 | phone-t130 | 0.0, 0.0 | 0.0, 23.5 | 23.6, 16.1 |
+| hub-gutenberg-11 | phone-t200 | 0.0, 0.0 | 0.0, 1.5 | 26.8, 21.9 |
+| hub-gutenberg-11 | phone-t85 | 0.0, 0.3 | 11.5, 49.0 | 30.8, 6.7 |
+| hub-gutenberg-fr-candide | desktop-t100 | 0.1, 0.1 | 20.9, 24.7 | 6.1, 6.1 |
+| hub-gutenberg-fr-candide | phone-t100 | 0.0, 0.9 | 7.8, 33.2 | 10.1, 8.9 |
+| hub-osm-wiki | desktop-t100 | 1.0, 1.0 | 25.7, 29.1 | 2.8, 2.8 |
+| hub-osm-wiki | phone-t100 | 1.1, 1.6 | 34.5, 69.3 | 8.2, 16.6 |
+| hub-postgres-tutorial | desktop-t100 | 0.0, 0.0 | 58.4, 61.9 | 14.1, 14.1 |
+| hub-postgres-tutorial | phone-t100 | 26.5, 27.2 | 62.6, 63.9 | 14.3, 14.3 |
+| hub-python-tutorial | desktop-t100 | 2.6, 2.6 | 41.6, 41.6 | 18.0, 18.0 |
+| hub-python-tutorial | phone-t100 | 8.8, 8.8 | 39.0, 39.0 | 15.6, 15.6 |
+| hub-rust-book | desktop-t100 | 0.0, 0.0 | 2.3, 2.3 | 13.5, 13.5 |
+| hub-rust-book | phone-t100 | 1.7, 1.7 | 17.2, 17.2 | 19.5, 19.5 |
+| hub-se-frankenstein-1 | desktop-t100 | 91.7, 91.7 | 97.2, 97.2 | 5.8, 5.8 |
+| hub-se-frankenstein-1 | phone-t100 | 16.7, 16.7 | 27.8, 27.8 | 9.8, 9.8 |
+| hub-wikibooks-pancake | desktop-t100 | 0.2, 0.2 | 82.5, 82.5 | 10.7, 10.7 |
+| hub-wikibooks-pancake | phone-t100 | 0.0, 0.2 | 29.5, 80.7 | 10.8, 18.4 |
+| hub-wikiquote-lovelace | desktop-t100 | 45.5, 45.5 | 70.4, 70.4 | 11.8, 11.8 |
+| hub-wikiquote-lovelace | phone-t100 | 0.0, 64.1 | 40.7, 74.7 | 35.1, 19.2 |
+| hub-wikisource-raven | desktop-t100 | 55.2, 55.7 | 88.3, 88.9 | 10.5, 10.5 |
+| hub-wikisource-raven | phone-t100 | 0.0, 61.7 | 40.2, 86.7 | 10.8, 4.9 |
+| hub-ws-de-erlkoenig | desktop-t100 | 35.2, 36.9 | 75.9, 79.4 | 61.8, 61.8 |
+| hub-ws-de-erlkoenig | phone-t100 | 0.0, 40.7 | 33.3, 75.4 | 67.7, 58.5 |
+| hub-ws-fr-dormeur | desktop-t100 | 60.8, 60.8 | 75.3, 75.9 | 5.3, 5.3 |
+| hub-ws-fr-dormeur | phone-t100 | 0.0, 36.8 | 25.4, 59.1 | 41.6, 5.0 |
+| hub-ws-zh-jingyesi | desktop-t100 | 18.4, 18.4 | 85.4, 87.6 | 5.1, 5.1 |
+| hub-ws-zh-jingyesi | phone-t100 | 0.0, 11.8 | 31.0, 77.5 | 8.7, 4.5 |
+| infobomb | desktop-t100 | 91.7, 91.7 | 94.5, 94.5 | 3.4, 3.4 |
+| infobomb | phone-t100 | 6.4, 6.4 | 90.9, 90.9 | 8.4, 8.4 |
+| lab-search | desktop-t100 | 3.5, 3.5 | 55.9, 62.2 | 5.8, 5.8 |
+| lab-search | phone-t100 | 0.8, 0.8 | 0.8, 0.8 | 13.1, 13.1 |
+| lab-showcase-lettering | desktop-t100 | 84.4, 84.4 | 89.6, 89.6 | 1.6, 1.6 |
+| lab-showcase-lettering | phone-t100 | 70.1, 92.2 | 71.4, 93.5 | 26.9, 3.1 |
+| lab-status | desktop-t100 | 54.9, 54.9 | 78.4, 78.4 | 7.2, 7.2 |
+| lab-status | phone-t100 | 96.1, 100.0 | 96.1, 100.0 | 12.9, 7.4 |
+| lab-svg-gallery | desktop-t100 | 100.0, 100.0 | 100.0, 100.0 | 0.2, 0.2 |
+| lab-svg-gallery | phone-t100 | 72.2, 100.0 | 72.2, 100.0 | 48.1, 0.6 |
+| m-stub | desktop-t100 | 25.3, 25.3 | 73.6, 73.6 | 12.2, 12.2 |
+| m-stub | phone-t100 | 10.4, 10.4 | 78.1, 78.5 | 20.6, 20.6 |
+| m-stub | phone-t130 | 10.7, 10.7 | 75.9, 76.3 | 21.5, 21.5 |
+| m-stub | phone-t200 | 9.8, 9.8 | 69.9, 69.9 | 20.8, 20.8 |
+| m-stub | phone-t85 | 10.8, 10.8 | 75.5, 76.0 | 20.4, 20.4 |
+| m-stub-enm | desktop-t100 | 0.0, 0.0 | 0.0, 0.0 | 16.0, 16.0 |
+| m-stub-enm | phone-t100 | 0.0, 0.0 | 0.0, 0.0 | 19.5, 9.7 |
+| nature-telemetry | desktop-t100 | 4.2, 4.2 | 44.4, 44.4 | 10.6, 10.6 |
+| nature-telemetry | phone-t100 | 2.8, 2.8 | 40.3, 40.3 | 31.0, 31.0 |
+| news-bbc | desktop-t100 | 0.4, 0.4 | 76.5, 76.5 | 7.8, 7.8 |
+| news-bbc | phone-t100 | 1.6, 1.6 | 68.2, 68.2 | 23.5, 23.5 |
+| w3c-home | desktop-t100 | 1.5, 1.5 | 45.5, 45.5 | 9.5, 9.6 |
+| w3c-home | phone-t100 | 8.9, 8.9 | 51.7, 52.8 | 21.1, 21.1 |
+| w3c-home | phone-t130 | 8.9, 8.9 | 48.3, 48.3 | 19.1, 19.1 |
+| w3c-home | phone-t200 | 7.8, 7.8 | 33.0, 31.8 | 17.2, 17.2 |
+| w3c-home | phone-t85 | 8.9, 8.9 | 55.6, 55.6 | 20.6, 20.6 |
+| w3c-ja-a11y | desktop-t100 | 3.9, 3.4 | 64.6, 64.6 | 5.4, 5.2 |
+| w3c-ja-a11y | phone-t100 | 18.6, 18.6 | 66.5, 66.0 | 9.6, 9.5 |
+| w3c-ja-a11y | phone-t130 | 12.8, 12.8 | 59.6, 59.6 | 8.2, 8.1 |
+| w3c-ja-a11y | phone-t200 | 8.5, 8.5 | 41.0, 40.4 | 10.0, 10.0 |
+| w3c-ja-a11y | phone-t85 | 14.9, 14.9 | 71.3, 71.8 | 8.0, 7.9 |
+| w3c-maxf | desktop-t100 | 0.0, 0.0 | 50.7, 50.7 | 11.2, 11.2 |
+| w3c-maxf | phone-t100 | 0.0, 0.0 | 43.7, 83.1 | 15.3, 5.5 |
+| wp-stub | desktop-t100 | 19.9, 19.9 | 72.9, 73.2 | 10.5, 10.5 |
+| wp-stub | phone-t100 | 0.0, 20.9 | 43.4, 74.6 | 22.6, 13.6 |
+
+Other classes seen in the data, not changed: a table row with a height and no cells (Hacker News
+spacer rows) gets no height here; `hr` (a box with borders and no content) and block elements
+inside an inline `a` read 0x0 in `getBoundingClientRect`.
 
 ## 5. How to run
 

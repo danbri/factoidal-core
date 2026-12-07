@@ -108,6 +108,18 @@ one and above its noise floor (first frame 1 s, layout 50 ms, GPU 10 ms, idle CP
 100 ms, scroll 50 ms, RSS 200 MB), layout similarity down by more than 0.05. Unreachable, before or now, is
 never a regression.
 
+## Layout differential (boxes and pixels against Chromium and Mobile Safari)
+
+The survey's `layout_similarity` is one number for a whole picture. `tools/layout-diff.py` compares
+every element's box (`getBoundingClientRect`, the same script in each renderer) and the pixels of the
+first screen, on the same snapshots, at phone and desktop sizes and at four text sizes, with
+Chromium on Linux and Mobile Safari on the Mac (`tools/ios/safari-capture.py`) as references. Format
+and commands: `tools/layout-diff/CAPTURE.md`; record, defect classes and numbers:
+`docs/designissues/2026-12-07-layout-differential.md`
+(https://github.com/danbri/factoidal-core/issues/1473). Trap: a snapshot made behind a proxy records
+the proxy's address; `replay.ts` then resolves the name to a special-purpose address and the engine
+loads no style sheet (`tools/layout-diff/snapshot.mjs` keeps only public addresses).
+
 ## Checks
 
 `realpages_test.ts` (pure: log parsing, verdict, PNG decoding and similarity, comparison, the System entry
