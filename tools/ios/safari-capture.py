@@ -268,7 +268,11 @@ def main():
             print(MAC_STEPS, file=sys.stderr)
             driver = None
             if a.target == "device":
-                raise SystemExit("no WebDriver session on the device; nothing captured")
+                # Fall back to the simulator: it reaches the server at the Mac's LAN address too.
+                udid = simulator_udid(a.device_name)
+                simctl("boot", udid, check=False)
+                simctl("bootstatus", udid, "-b", check=False)
+                a.target = "simulator"
 
     texts = [int(t) for t in a.text.split(",")]
     failures = 0
@@ -294,7 +298,7 @@ def main():
                     if driver:
                         driver.s("POST", "/url", {"url": url})
                         time.sleep(a.settle)
-                        boxes = json.loads(driver.s("POST", "/execute/sync", {"script": "return " + BOXES.strip().rstrip(";"), "args": []}))
+                        boxes = json.loads(driver.s("POST", "/execute/sync", {"script": "return (" + BOXES.strip().rstrip(";") + "\n);", "args": []}))
                         driver.s("POST", "/execute/sync", {"script": "window.scrollTo(0,0)", "args": []})
                         time.sleep(0.3)
                         import base64
