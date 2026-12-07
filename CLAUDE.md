@@ -2501,6 +2501,9 @@ session.
 - [`foafnaut-ios`](skills/foafnaut-ios/SKILL.md) — set up Xcode Simulator,
   build the iOS UIKit probe, inspect generated engine C for Apple targets,
   and continue BubblePopView work without moving browser decisions into UIKit.
+- [`foafnaut-android`](skills/foafnaut-android/SKILL.md) — build the Foafnaut engine for Android
+  with the NDK and the iOS flag function, the JNI host over the shared view host, the APK with
+  no Gradle; what has run in a Linux container and what has not.
 - [`code-zones`](skills/code-zones/SKILL.md) — tag source files, inspect the dependency matrix and
   module crossings, and propose cross-zone theorems.
 - [`theorem-pipeline`](skills/theorem-pipeline/SKILL.md) — the standing theorem list: statement first,

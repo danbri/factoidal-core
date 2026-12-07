@@ -40,6 +40,7 @@ mod tls_roots;
 mod build_id;
 mod profile;
 mod tabs;
+mod surface;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -427,9 +428,7 @@ unsafe fn render_frame(
     prepare_fonts(view, html, &request, [width, height]);
     if view.gpu.is_none() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = unsafe {
-            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer))?
-        };
+        let surface = unsafe { surface::create(&instance, layer)? };
         let mut gpu = gpu::Gpu::from_surface(instance, surface)?;
         gpu.set_texture_pool(u64::from(view.texture_pool_mib) << 20);
         view.gpu = Some(gpu);

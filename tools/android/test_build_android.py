@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Linux test of tools/android/build-device.sh. No NDK, no SDK, no Lean build, no network.
+
+Runs `--print-commands` on the synthetic tree of tools/ios/test_build_device.py and checks:
+the flags of the Android build are the flags of the iOS build except the target words (one flag
+function for both), the reference flags (-O3 -DNDEBUG -fwrapv -ffp-contract=off, heartbeat
+removal), the NDK target and sysroot, the TLS model, the cargo and APK commands, and the JNI
+names between Java, the JNI crate and the shared view host. Each check has a mutation that must
+make it fail. Prints "N pass, M fail (out of T)" and exits 1 on a failure.
+Issue: https://github.com/danbri/factoidal-core/issues/1495 (Foafnaut for Android).
+"""
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+SCRIPT = os.path.join(HERE, "build-device.sh")
+IOS_SCRIPT = os.path.join(REPO, "tools", "ios", "build-device.sh")
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+T = load("ios_test", os.path.join(REPO, "tools", "ios", "test_build_device.py"))
+check, compile_commands, src_of, is_cxx = T.check, T.compile_commands, T.src_of, T.is_cxx
+NDK = "/ndk"
+
+
+def run(script, args, extra):
+    env = dict(os.environ)
+    for k in list(env):
+        if k.startswith("BUBBLEPOP_") or k.startswith("ANDROID_"):
+            del env[k]
+    env.update(extra)
+    r = subprocess.run([script] + args, capture_output=True, text=True, env=env)
+    return r.returncode, r.stdout, r.stderr
+
+
+def ndk_cmds(out):
+    """Compile commands whose compiler is the NDK clang or clang++."""
+    cmds = []
+    for line in out.splitlines():
+        w = line.split()
+        if w and re.search(r"/toolchains/llvm/prebuilt/linux-x86_64/bin/clang(\+\+)?$", w[0]) and "-c" in w:
+            cmds.append(w)
+    return cmds
+
+
+def bad_target(cmds, api):
+    want = "aarch64-linux-android%d" % api
+    return [src_of(w) for w in cmds if not ("-target" in w and w[w.index("-target") + 1] == want
+            and "--sysroot" in w and "-isysroot" not in w)]
+
+
+def bad_tls(cmds):
+    return [src_of(w) for w in cmds if any(x.startswith("-ftls-model=local-exec") for x in w)]
+
+
+def bad_apple(cmds):
+    return [src_of(w) for w in cmds if "mach/vm_statistics.h" in w]
+
+
+def strip_target(words):
+    """The words of a flag group without the target words of either platform."""
+    out, skip = [], False
+    for w in words:
+        if skip:
+            skip = False
+        elif w in ("-target", "-isysroot", "--sysroot"):
+            skip = True
+        elif w != "-ftls-model=local-exec":
+            out.append(w)
+    return out
+
+
+def flag_parity():
+    """flag_groups of iOS and Android, compared group by group without the target words."""
+    sys.path.insert(0, HERE)
+    A = load("android_lib", os.path.join(HERE, "build_android_lib.py"))
+    I = A.ios
+
+    class Args:
+        print_commands = True
+        jobs = 1
+        audio = "none"
+        page = None
+        web_render_dir = "/wr"
+        compile_commands = None
+        sdk = "iphoneos"
+    env = {"BUBBLEPOP_LEAN_PREFIX": "/lean", "BUBBLEPOP_WORK": "/work"}   # same paths for both
+    old = dict(os.environ)
+    os.environ.update(env)
+    try:
+        gi = I.flag_groups(I.Ctx(Args()))
+        ga = I.flag_groups(A.AndroidCtx(Args()))
+    finally:
+        os.environ.clear()
+        os.environ.update(old)
+    return gi, ga
+
+
+def main():
+    with tempfile.TemporaryDirectory() as root:
+        wr = T.make_tree(root)
+        env = T.env_for(root, {"ANDROID_NDK_HOME": NDK, "ANDROID_HOME": "/sdk",
+                               "BUBBLEPOP_LEAN_PREFIX": "/lean"})
+        steps = ["runtime", "libuv", "core", "engine"]
+        rc, out, err = run(SCRIPT, ["--print-commands", "--web-render-dir", wr] + steps, env)
+        check("android print-commands exits 0", rc == 0, err)
+        cmds = ndk_cmds(out)
+        n_rt = sum(1 for w in cmds if is_cxx(w))
+        n_c = len(cmds) - n_rt
+        check("compile commands use the NDK clang (%d C++, %d C)" % (n_rt, n_c), n_rt > 10 and n_c >= 8,
+              "%d C++, %d C" % (n_rt, n_c))
+        check("every compile has -O3 -DNDEBUG -ffp-contract=off", not T.bad_opt(cmds), str(T.bad_opt(cmds)[:3]))
+        check("mutation: dropping -DNDEBUG makes the level check fail",
+              T.bad_opt(T.mutate_drop(cmds, "-DNDEBUG")))
+        check("every C compile has -fwrapv", not T.bad_wrapv(cmds), str(T.bad_wrapv(cmds)[:3]))
+        check("mutation: dropping -fwrapv makes the check fail", T.bad_wrapv(T.mutate_drop(cmds, "-fwrapv")))
+        check("engine Lean C has the heartbeat removal", not T.bad_heartbeat(cmds), str(T.bad_heartbeat(cmds)[:3]))
+        check("mutation: dropping the heartbeat define makes the check fail",
+              T.bad_heartbeat(T.mutate_drop(cmds, "-Dlean_inc_heartbeat=foafnaut_no_heartbeat")))
+        check("target aarch64-linux-android29 with --sysroot, no -isysroot", not bad_target(cmds, 29),
+              str(bad_target(cmds, 29)[:3]))
+        check("mutation: a wrong API level makes the target check fail", bad_target(cmds, 30))
+        check("no local-exec TLS model (the runtime goes into a shared library)", not bad_tls(cmds))
+        check("mutation: a local-exec word makes the TLS check fail",
+              bad_tls([w + ["-ftls-model=local-exec"] for w in cmds]))
+        check("no Apple header in the mimalloc unit", not bad_apple(cmds))
+        check("mimalloc unit is compiled", any(src_of(w).endswith("mi/src/static.c") for w in cmds))
+        check("libuv uses the NDK CMake toolchain file and ABI arm64-v8a",
+              "/ndk/build/cmake/android.toolchain.cmake" in out and "-DANDROID_ABI=arm64-v8a" in out
+              and "-DANDROID_PLATFORM=android-29" in out)
+
+        rc, out_api, err = run(SCRIPT, ["--print-commands", "--web-render-dir", wr, "core"],
+                               dict(env, BUBBLEPOP_ANDROID_API="31"))
+        check("BUBBLEPOP_ANDROID_API=31 gives target android31",
+              rc == 0 and not bad_target(ndk_cmds(out_api), 31), err)
+
+        rc, out_q, err = run(SCRIPT, ["--print-commands", "--web-render-dir", wr, "core"],
+                             dict(env, BUBBLEPOP_OPT="-O1"))
+        check("BUBBLEPOP_OPT=-O1 says quick check", rc == 0 and "quick-check build" in out_q, err)
+
+        # The iOS build is unchanged by the shared hooks.
+        rc, out_i, err = run(IOS_SCRIPT, ["--print-commands", "--web-render-dir", wr, "runtime"],
+                             T.env_for(root, {"BUBBLEPOP_LEAN_PREFIX": "/lean"}))
+        ic = compile_commands(out_i)
+        check("iOS runtime keeps -ftls-model=local-exec and the Apple mimalloc header",
+              rc == 0 and ic and all("-ftls-model=local-exec" in w for w in ic)
+              and any("mach/vm_statistics.h" in w for w in ic), err)
+
+        gi, ga = flag_parity()
+        diff = [k for k in gi if strip_target(gi[k]) != strip_target(ga.get(k, []))]
+        check("flag_groups of iOS and Android are equal without the target words", not diff and
+              set(gi) == set(ga), str(diff))
+        mutated = dict(ga, leanC=[w for w in ga["leanC"] if w != "-fwrapv"])
+        check("mutation: an Android group without -fwrapv breaks parity",
+              strip_target(gi["leanC"]) != strip_target(mutated["leanC"]))
+
+        sys.path.insert(0, HERE)
+        A = load("android_lib2", os.path.join(HERE, "build_android_lib.py"))
+        check("Lib_Memzero0.c gets HACL's LINUX_NO_EXPLICIT_BZERO on Android only (bionic has no explicit_bzero)",
+              A.AndroidCtx.hand_c_defines(None, "/h/Lib_Memzero0.c") == ["-DLINUX_NO_EXPLICIT_BZERO"]
+              and A.AndroidCtx.hand_c_defines(None, "/h/Hacl_P256.c") == []
+              and A.ios.Ctx.hand_c_defines(None, "/h/Lib_Memzero0.c") == [])
+
+        rc, out_h, err = run(SCRIPT, ["--print-commands", "check", "host", "apk"], env)
+        check("check, host and apk print exit 0", rc == 0, err)
+        check("cargo uses --target aarch64-linux-android and the NDK linker of API 29",
+              out_h.count("--target aarch64-linux-android") >= 3
+              and "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" in out_h)
+        check("check covers the shared view host and the JNI crate",
+              "tools/ios/view-host/Cargo.toml" in out_h and "tools/android/jni-host/Cargo.toml" in out_h)
+        check("host links with 16 KB page alignment and --no-undefined",
+              "max-page-size=16384" in out_h and "--no-undefined" in out_h)
+        check("apk aligns with zipalign -P 16 and signs with apksigner",
+              "zipalign -f -P 16 4" in out_h and "apksigner sign" in out_h and "-n .so" in out_h)
+
+        rc, _o, err = run(SCRIPT, ["check"], {k: v for k, v in env.items() if k != "ANDROID_NDK_HOME"})
+        check("without ANDROID_NDK_HOME the check step stops with a message (exit 2)",
+              rc == 2 and "ANDROID_NDK_HOME" in err, "rc=%d %s" % (rc, err))
+
+    # JNI names: Java natives, the JNI crate's exports, the view host's C functions.
+    java = open(os.path.join(HERE, "app", "java", "org", "factoidal", "foafnaut", "android",
+                             "BubblePopNative.java")).read()
+    jni = open(os.path.join(HERE, "jni-host", "src", "lib.rs")).read()
+    host = open(os.path.join(REPO, "tools", "ios", "view-host", "src", "lib.rs")).read()
+    natives = re.findall(r"static native \S+ (\w+)\(", java)
+    exported = set(re.findall(r"Java_org_factoidal_foafnaut_android_BubblePopNative_(\w+)", jni))
+    missing = [n for n in natives if n not in exported]
+    check("every Java native has a JNI export (%d)" % len(natives), natives and not missing, str(missing))
+    check("every JNI export has a Java native", not (exported - set(natives)), str(exported - set(natives)))
+    called = set(re.findall(r"fn (bpk_view_\w+)\(", jni))
+    defined = set(re.findall(r"extern \"C\" fn (bpk_view_\w+)\(", host))
+    check("every bpk_view_* that the JNI crate calls is a C function of the view host (%d)" % len(called),
+          called and called <= defined, str(called - defined))
+    check("mutation: a renamed view host function is found",
+          not ({"bpk_view_render_x"} | called) <= defined)
+
+    passed = sum(T.RESULTS)
+    print("%d pass, %d fail (out of %d)" % (passed, len(T.RESULTS) - passed, len(T.RESULTS)))
+    sys.exit(0 if passed == len(T.RESULTS) else 1)
+
+
+if __name__ == "__main__":
+    main()

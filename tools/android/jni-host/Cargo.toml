@@ -1,0 +1,19 @@
+[package]
+name = "foafnaut-android"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# libfoafnaut.so: the JNI entry points of the Android host, the shared view host
+# (tools/ios/view-host, the same crate as the iPhone app) and, at link time, the Lean archives
+# (build.rs). Issue: https://github.com/danbri/factoidal-core/issues/1495.
+[lib]
+name = "foafnaut"
+crate-type = ["cdylib"]
+
+[dependencies]
+bubblepop-ios-view-host = { path = "../../ios/view-host" }
+jni = { version = "=0.21.1", default-features = false }
+
+[profile.release]
+panic = "unwind"

@@ -137,6 +137,22 @@ class Ctx:
     def lean_include(self):
         return self.prefix() + "/include"
 
+    # --- the three target-specific word lists of flag_groups; tools/android overrides them ---
+    def target_flags(self):
+        """Target and system root words of every compile."""
+        return ["-target", self.triple, "-isysroot", self.sdkpath()]
+
+    def tls_flags(self):
+        """TLS model of the runtime C++: local-exec, because the runtime links into the app binary."""
+        return ["-ftls-model=local-exec"]
+
+    def mimalloc_defines(self):
+        return list(MIMALLOC_DEFINES)
+
+    def hand_c_defines(self, source):
+        """Extra words for one hand-written C file of the engine (none on iOS)."""
+        return []
+
     def cc(self, plus=False):
         if self.override:
             return shlex.split(self.override)
@@ -176,7 +192,7 @@ def run_out(cmd, cwd=None):
 # -ffp-contract, a define of the runtime or the heartbeat flags.
 # ---------------------------------------------------------------------------------------
 def flag_groups(ctx):
-    target = ["-target", ctx.triple, "-isysroot", ctx.sdkpath()]
+    target = ctx.target_flags()
     lean_c = target + [ctx.opt, "-DNDEBUG", "-fwrapv", "-ffp-contract=off",
                        "-I", ctx.lean_include(), "-fdata-sections", "-ffunction-sections",
                        "-fPIC", "-fvisibility=hidden", "-w"]
@@ -185,7 +201,7 @@ def flag_groups(ctx):
     src = ctx.lean_src()
     runtime = (["-std=c++20", ctx.opt, "-DNDEBUG", "-DLEAN_MULTI_THREAD", "-DLEAN_EXPORTING",
                 '-DLEAN_BUILD_TYPE="Release"', "-ffp-contract=off", "-fvisibility=hidden",
-                "-fvisibility-inlines-hidden", "-fPIC", "-ftls-model=local-exec"] + target +
+                "-fvisibility-inlines-hidden", "-fPIC"] + ctx.tls_flags() + target +
                ["-I", ctx.lean_include(), "-I", src + "/include", "-I", src, "-I", src + "/runtime",
                 "-I", ctx.mimalloc_src() + "/include", "-I", ctx.libuv_src() + "/include",
                 "-I", ctx.dirs["gen"]])
@@ -437,7 +453,7 @@ def runtime_units(ctx, groups):
                           ctx.cc(True) + groups["runtimeCxx"] + ["-c", ctx.fast_file, "-o", obj], "cxx"))
     mi = ctx.mimalloc_src() + "/src/static.c"
     obj = os.path.join(od, "mimalloc.o")
-    units.append(Unit(mi, obj, ctx.cc(True) + groups["runtimeCxx"] + MIMALLOC_DEFINES +
+    units.append(Unit(mi, obj, ctx.cc(True) + groups["runtimeCxx"] + ctx.mimalloc_defines() +
                       ["-x", "c++", "-c", mi, "-o", obj], "cxx"))
     return units
 
@@ -589,6 +605,7 @@ def engine_units(ctx, groups):
         cmd = ctx.cc() + groups["handWrittenC"]
         if os.path.basename(src) == "audio_sink.c" and ctx.audio == "none":
             cmd += groups["audioNoDevice"]
+        cmd += ctx.hand_c_defines(src)
         cmd += words + extra.get(os.path.basename(src), []) + ["-c", src, "-o", obj]
         units.append(Unit(src, obj, cmd))
     return units

@@ -5,7 +5,10 @@ edition = "2024"
 publish = false
 
 [lib]
-crate-type = ["staticlib"]
+# staticlib: the iOS app links libbubblepop_ios_view_host.a. rlib: the Android JNI crate
+# (tools/android/jni-host) depends on this crate and makes one shared library of it
+# (https://github.com/danbri/factoidal-core/issues/1495).
+crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 bubblepop-native-renderer = { path = "../../../labs/demos/foafnaut/native-renderer", features = ["metal"] }
@@ -30,3 +33,9 @@ naga = { version = "=29.0.4", features = ["wgsl-in"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 rustls-platform-verifier = "=0.7.1"
+
+# Android: the same renderer and wgpu on the Vulkan backend (Cargo unites these features with
+# the ones above for the Android target only). Issue 1495, stage 0.
+[target.'cfg(target_os = "android")'.dependencies]
+bubblepop-native-renderer = { path = "../../../labs/demos/foafnaut/native-renderer", features = ["vulkan"] }
+wgpu = { version = "=29.0.4", default-features = false, features = ["vulkan"] }

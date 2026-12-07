@@ -6,7 +6,7 @@ use std::net::TcpStream;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use rustls::RootCertStore;
 use rustls::client::Resumption;
 use rustls::pki_types::ServerName;
@@ -61,7 +61,7 @@ pub(crate) fn connect_stream(
     Ok((Box::new(stream), alpn))
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn trusted_config(
     provider: Arc<rustls::crypto::CryptoProvider>,
 ) -> Result<ClientConfig, rustls::Error> {
@@ -71,17 +71,18 @@ fn trusted_config(
         .with_no_client_auth())
 }
 
-/// iOS has no OpenSSL trust files for rustls-native-certs: the iOS host (BubblePopView,
-/// `tools/ios/view-host/src/tls_roots.rs`) chooses Apple's SecTrust or the WebPKI roots
-/// (owner, 2026-12-06, https://github.com/danbri/factoidal-core/issues/1473).
-#[cfg(target_os = "ios")]
+/// iOS and Android have no OpenSSL trust files for rustls-native-certs: the view host
+/// (`tools/ios/view-host/src/tls_roots.rs`) chooses the platform verifier or the WebPKI roots
+/// (owner, 2026-12-06, https://github.com/danbri/factoidal-core/issues/1473). The Android host
+/// (https://github.com/danbri/factoidal-core/issues/1495) uses the same view host crate.
+#[cfg(any(target_os = "ios", target_os = "android"))]
 fn trusted_config(
     provider: Arc<rustls::crypto::CryptoProvider>,
 ) -> Result<ClientConfig, rustls::Error> {
     crate::tls_roots::client_config(provider)
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn system_roots() -> Result<RootCertStore, rustls::Error> {
     // rustls-native-certs would otherwise replace the operating system's trust store.
     for variable in ["SSL_CERT_FILE", "SSL_CERT_DIR"] {

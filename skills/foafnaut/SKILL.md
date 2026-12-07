@@ -26,7 +26,8 @@ Agents: read [AGENT-BRIEF.md](AGENT-BRIEF.md) first; it is the standard brief.
 For the Deno-free host, including a prebuilt Linux x86-64 package on Apple
 Silicon, use [the native desktop skill](../foafnaut-native-desktop/SKILL.md).
 For Xcode setup, iOS Simulator builds, and the UIKit BubblePopView host, use
-[the iOS skill](../foafnaut-ios/SKILL.md).
+[the iOS skill](../foafnaut-ios/SKILL.md). For the Android build (NDK, the JNI host over the same
+view host crate, the APK), use [the Android skill](../foafnaut-android/SKILL.md).
 
 Every command here was read from the scripts at commit `6f08a9824` (2026-11-09). When a
 command and a script disagree, the script is correct. Fix this file.
@@ -975,3 +976,7 @@ https://github.com/danbri/factoidal-core/issues/1038).
 - iOS and iPadOS host work: [core issue 1337](https://github.com/danbri/factoidal-core/issues/1337),
   [build and architecture record](../../docs/20261201-ios-bubblepopview.md), and
   [the iOS build skill](../foafnaut-ios/SKILL.md).
+- Android host work: [core issue 1495](https://github.com/danbri/factoidal-core/issues/1495)
+  (Foafnaut for Android), [record](../../docs/designissues/2026-12-07-foafnaut-android.md),
+  [the Android skill](../foafnaut-android/SKILL.md). Code: `tools/android/` (build script, JNI
+  crate `jni-host`, app sources); the view host is `tools/ios/view-host`, shared with iOS.
