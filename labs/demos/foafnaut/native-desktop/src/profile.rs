@@ -2,22 +2,22 @@
 //! reads the old bytes, calls the engine, and durably replaces the file.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
+
+use bubblepop_native_core::profile_files::{
+    CookieWriter, check_file, private, read_snapshot, replace_snapshot,
+};
 
 use crate::engine::Session;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-// The same byte boundary as WebState.profileMaxBytes.
-const LIMIT: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct ProfileStore {
@@ -149,48 +149,6 @@ impl ProfileStore {
     }
 }
 
-fn read_snapshot(path: &Path) -> io::Result<String> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(error) => return Err(error),
-    };
-    check_file(&file)?;
-    let mut snapshot = String::new();
-    file.take(LIMIT + 1).read_to_string(&mut snapshot)?;
-    if snapshot.is_empty() || snapshot.len() as u64 > LIMIT {
-        return Err(io::Error::other("invalid browser profile snapshot size"));
-    }
-    Ok(snapshot)
-}
-
-fn replace_snapshot(directory: &Path, name: &str, snapshot: &str) -> Result<()> {
-    if snapshot.is_empty() || snapshot.len() as u64 > LIMIT {
-        return Err("invalid browser profile snapshot effect size".into());
-    }
-    let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let temporary = directory.join(format!(".{name}-{}-{time}.tmp", std::process::id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    let result = (|| -> io::Result<()> {
-        file.write_all(snapshot.as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&temporary, directory.join(name))?;
-        File::open(directory)?.sync_all()
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    Ok(result?)
-}
-
 pub(crate) struct CookieProfile {
     root: PathBuf,
     // Finish and join the writer before the profile lease is dropped.
@@ -203,99 +161,15 @@ impl CookieProfile {
         if self.writer.is_none() {
             self.writer = Some(CookieWriter::start(self.root.clone())?);
         }
-        let writer = self.writer.as_ref().expect("cookie writer started");
-        let (state, wake) = &*writer.pending;
-        state.lock().expect("cookie writer state").snapshot = Some(snapshot);
-        wake.notify_one();
+        self.writer.as_ref().expect("cookie writer started").schedule(snapshot);
         Ok(())
-    }
-}
-
-#[derive(Default)]
-struct CookiePending {
-    snapshot: Option<String>,
-    close: bool,
-}
-
-struct CookieWriter {
-    pending: Arc<(Mutex<CookiePending>, Condvar)>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl CookieWriter {
-    fn start(root: PathBuf) -> io::Result<Self> {
-        let pending = Arc::new((Mutex::new(CookiePending::default()), Condvar::new()));
-        let shared = Arc::clone(&pending);
-        let thread = thread::Builder::new()
-            .name("foafnaut-cookies".into())
-            .spawn(move || {
-                let (state, wake) = &*shared;
-                let mut warned = false;
-                loop {
-                    let waiting = state.lock().expect("cookie writer state");
-                    let mut ready = wake
-                        .wait_while(waiting, |s| s.snapshot.is_none() && !s.close)
-                        .expect("cookie writer state");
-                    if !ready.close {
-                        (ready, _) = wake
-                            .wait_timeout_while(ready, Duration::from_secs(1), |s| !s.close)
-                            .expect("cookie writer state");
-                    }
-                    let snapshot = ready.snapshot.take();
-                    let close = ready.close;
-                    drop(ready);
-                    if let Some(snapshot) = snapshot {
-                        if let Err(error) = replace_snapshot(&root, "cookies.txt", &snapshot) {
-                            if !warned {
-                                eprintln!("Foafnaut could not save cookies: {error}");
-                            }
-                            warned = true;
-                        } else {
-                            warned = false;
-                        }
-                    }
-                    if close {
-                        break;
-                    }
-                }
-            })?;
-        Ok(Self {
-            pending,
-            thread: Some(thread),
-        })
-    }
-}
-
-impl Drop for CookieWriter {
-    fn drop(&mut self) {
-        let (state, wake) = &*self.pending;
-        state.lock().expect("cookie writer state").close = true;
-        wake.notify_one();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
-fn private(metadata: &fs::Metadata) -> bool {
-    // SAFETY: geteuid has no preconditions.
-    metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o077 == 0
-}
-
-fn check_file(file: &File) -> io::Result<()> {
-    let metadata = file.metadata()?;
-    if metadata.is_file() && private(&metadata) && metadata.nlink() == 1 {
-        Ok(())
-    } else {
-        Err(io::Error::other(
-            "browser profile file is not private and regular",
-        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     struct TemporaryProfile(ProfileStore);

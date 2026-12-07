@@ -9,7 +9,7 @@
 //! subresources that the engine asks for (`subresources.rs`): stylesheets, imports, classic
 //! scripts, images and web fonts, with the desktop's limits.
 //!
-//! Open items of issue 1473: cookies are kept in memory only; downloads are refused; script
+//! Open items of issue 1473: downloads are refused; script
 //! network (fetch, XMLHttpRequest) and the late image phase are not connected.
 
 use std::ffi::{CStr, CString, c_char};

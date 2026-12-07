@@ -17,6 +17,7 @@ use document_runtime::{DocumentRuntime, LinkFrame, PresentedLinks, TouchInput, v
 mod browser_host;
 use browser_host::{Background, BrowserView, Navigated};
 mod fonts;
+mod cookies;
 use bubblepop_native_core::fonts::{FontPlan, FontRequest};
 // The network of the browser (issue 1473, step 2): the desktop host's HTTP/1.1 codec binding,
 // socket worker and TLS stream, compiled here as they are. `engine::Library` gives them the
@@ -174,6 +175,8 @@ struct ViewHost {
     next_document: Option<(String, String)>,
     /// The engine's cookie jar of the browser (opaque text; in memory only, issue 1473).
     cookie_jar: Option<String>,
+    /// The saved persistent cookies (`bpk_view_set_profile_dir`); None until the app sets it.
+    cookie_store: Option<cookies::CookieStore>,
     /// The network load of the newest navigation, on its own thread (`bpk_view_poll_navigation`).
     /// A new navigation replaces it; the old load's result is then dropped.
     loading: Option<Background<WebLoad>>,
@@ -291,6 +294,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         browser: None,
         next_document: None,
         cookie_jar: None,
+        cookie_store: None,
         loading: None,
         font_files: None,
         font_plan: FontPlan::default(),
@@ -867,6 +871,49 @@ unsafe extern "C" fn bpk_view_set_font_dir(view: &mut ViewHost, path: *const c_c
     1
 }
 
+/// Saves the persistent cookies of the view's jar (the engine decides which; issue 1473).
+fn save_cookies(view: &mut ViewHost) {
+    let (Some(store), Some(jar)) = (view.cookie_store.as_mut(), view.cookie_jar.as_deref()) else {
+        return;
+    };
+    if let Err(error) = store.save(&mut view.session, jar) {
+        eprintln!("{}", json!({"bubblepopCookies":"saveFailed","error":error.to_string()}));
+    }
+}
+
+/// Gives the host the profile directory (`<Application Support>/Foafnaut`; created when it is
+/// missing) and loads the saved persistent cookies into the engine's jar. Persistent cookies are
+/// saved there after each navigation that changes the jar; session cookies stay in memory.
+/// Answers 1 when the directory is in use, -1 when `path` is null, not UTF-8 or not usable.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_profile_dir(view: &mut ViewHost, path: *const c_char) -> i32 {
+    if path.is_null() {
+        return -1;
+    }
+    // SAFETY: the caller gives a NUL-terminated string that is live for this call.
+    let Ok(path) = unsafe { CStr::from_ptr(path) }.to_str() else { return -1 };
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<Option<String>> {
+        let store = cookies::CookieStore::open(path)?;
+        let jar = store.load(&mut view.session)?;
+        view.cookie_store = Some(store);
+        Ok(jar)
+    }));
+    match outcome {
+        Ok(Ok(jar)) => {
+            eprintln!("{}", json!({"bubblepopCookies":"loaded","saved":jar.is_some()}));
+            if jar.is_some() {
+                view.cookie_jar = jar;
+            }
+            1
+        }
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopCookies":"unusable","path":path,"error":error.to_string()}));
+            -1
+        }
+        Err(_) => -1,
+    }
+}
+
 /// Check scalar viewport facts before the caller obtains the document's UTF-8 text.
 #[unsafe(no_mangle)]
 extern "C" fn bpk_view_needs_runtime_resize(view: &mut ViewHost, width: u32, height: u32, zoom: u32) -> u8 {
@@ -1122,7 +1169,10 @@ fn poll_navigation(view: &mut ViewHost) -> Result<u32> {
     let target = load.pending.destination.url.clone();
     let (loaded, resources) = match result {
         Ok((jar, loaded)) => {
-            view.cookie_jar = jar;
+            if jar != view.cookie_jar {
+                view.cookie_jar = jar;
+                save_cookies(view);
+            }
             match loaded {
                 Ok((session, page)) => (Ok((session, page.url, page.source)), Some(page.resources)),
                 Err(error) => (Err(error.into()), None),

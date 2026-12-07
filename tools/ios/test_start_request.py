@@ -32,6 +32,10 @@ probe = open(os.path.join(HERE, "Probe.m"), encoding="utf-8").read()
 check("the test app sets the permit for its bundled page",
       "view.permitAudioWithoutActivation = YES;" in probe)
 
+check("the view gives the host the Application Support Foafnaut directory for cookies",
+      "bpk_view_set_profile_dir(_host," in view and "NSApplicationSupportDirectory" in view
+      and '@"Foafnaut"' in view)
+
 # The display rate option -BubblePopDisplayHz (BubblePopDisplay.h).
 check("the view reads the launch argument BubblePopDisplayHz",
       'kDisplayHzKey = @"BubblePopDisplayHz"' in view and "[self readDisplayHz];" in view)
@@ -308,6 +312,7 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         browser = json.dumps(str(host / "src" / "browser_host.rs"))
         fonts = json.dumps(str(host / "src" / "fonts.rs"))
         subresources = json.dumps(str(host / "src" / "subresources.rs"))
+        cookies = json.dumps(str(host / "src" / "cookies.rs"))
         # The browser adapter (issue 1473) has no GPU or C ABI part either: the same
         # transport crate compiles and tests it. So do the bundled font files: bundledFonts is
         # asked with the chrome, files load from the directory with the SHA-256 check, a wrong
@@ -316,11 +321,12 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
                                     f"#[path = {source}]\nmod document_runtime;\n"
                                     f"#[path = {browser}]\nmod browser_host;\n"
                                     f"#[path = {fonts}]\nmod fonts;\n"
-                                    f"#[path = {subresources}]\nmod subresources;\n",
+                                    f"#[path = {subresources}]\nmod subresources;\n"
+                                    f"#[path = {cookies}]\nmod cookies;\n",
                                     encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",
                               str(root / "Cargo.toml")])
-        check("UIKit runtime, browser adapter and bundled font tests pass", run.returncode == 0)
+        check("UIKit runtime, browser adapter, bundled font and persistent cookie tests pass", run.returncode == 0)
 
 print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
 sys.exit(0 if all(results) else 1)
