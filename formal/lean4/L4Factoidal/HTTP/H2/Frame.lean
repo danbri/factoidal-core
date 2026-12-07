@@ -125,14 +125,34 @@ private def body : Payload → ByteArray
   | .continuation b _ => b
   | .unknown _ _ p => p
 
+/-- The 9 octets of a frame header (§4.1): 24-bit length, type, flags, the reserved bit
+(0) and the 31-bit stream identifier, most significant octet first. -/
+def headerOctets (len : Nat) (type flags : UInt8) (stream : UInt32) : List UInt8 :=
+  let s := stream.toNat % 2 ^ 31
+  [(len / 65536 % 256).toUInt8, (len / 256 % 256).toUInt8, (len % 256).toUInt8, type, flags,
+   (s / 2 ^ 24 % 256).toUInt8, (s / 65536 % 256).toUInt8, (s / 256 % 256).toUInt8,
+   (s % 256).toUInt8]
+
+structure Header where
+  len : Nat
+  type : UInt8
+  flags : UInt8
+  stream : UInt32
+  deriving DecidableEq, Repr
+
+/-- Read a frame header at `pos`; the reserved bit is ignored (§4.1). -/
+def readHeader (b : ByteArray) (pos : Nat) : Header :=
+  { len := b[pos]!.toNat * 65536 + b[pos + 1]!.toNat * 256 + b[pos + 2]!.toNat
+    type := b[pos + 3]!, flags := b[pos + 4]!
+    stream := (b[pos + 5]!.toNat % 128 * 2 ^ 24 + b[pos + 6]!.toNat * 65536 +
+      b[pos + 7]!.toNat * 256 + b[pos + 8]!.toNat).toUInt32 }
+
 /-- Append the frame to `out`. The caller keeps the payload within the peer's
 SETTINGS_MAX_FRAME_SIZE (at most 2^24 - 1 octets). -/
 def Frame.appendTo (out : ByteArray) (f : Frame) : ByteArray :=
   let payload := body f.payload
   let (type, flags) := typeAndFlags f.payload
-  let len := payload.size
-  let out := ((out.push (len >>> 16).toUInt8).push (len >>> 8).toUInt8).push len.toUInt8
-  pushU32 ((out.push type).push flags) (f.stream &&& 0x7fffffff) ++ payload
+  out ++ (headerOctets payload.size type flags f.stream).toByteArray ++ payload
 
 def Frame.encode (f : Frame) : ByteArray := Frame.appendTo ByteArray.empty f
 
@@ -238,14 +258,13 @@ where
     | 0, pos, out => .ok (out, buf.extract pos buf.size)
     | fuel + 1, pos, out =>
       if pos + 9 > buf.size then .ok (out, buf.extract pos buf.size) else
-      let len := (buf[pos]!.toNat <<< 16) ||| (buf[pos + 1]!.toNat <<< 8) ||| buf[pos + 2]!.toNat
+      let header := readHeader buf pos
+      let len := header.len
       if len > maxFrameSize then
         .error (.connection ErrorCode.frameSizeError s!"frame of {len} octets exceeds {maxFrameSize}")
       else if pos + 9 + len > buf.size then .ok (out, buf.extract pos buf.size) else
-      let type := buf[pos + 3]!
-      let flags := buf[pos + 4]!
-      let stream := u32At buf (pos + 5) &&& 0x7fffffff
-      match decodePayload type flags stream (buf.extract (pos + 9) (pos + 9 + len)) with
+      let stream := header.stream
+      match decodePayload header.type header.flags stream (buf.extract (pos + 9) (pos + 9 + len)) with
       | .error e => .error e
       | .ok payload => go fuel (pos + 9 + len) (out.push { stream, payload })
 

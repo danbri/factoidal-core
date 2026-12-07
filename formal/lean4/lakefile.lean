@@ -371,7 +371,7 @@ target leanrt_lto pkg : FilePath := do
 @[default_target] lean_lib HttpClientH1 where
   roots := #[`L4Factoidal.HTTP.ClientH1, `L4Factoidal.HTTP.ClientH1Wire, `L4Factoidal.HTTP.ClientH2Wire,
     `L4Factoidal.HTTP.H2.HPACKTests, `L4Factoidal.HTTP.H2.HPACKTheorems,
-    `L4Factoidal.HTTP.H2.ClientTheorems,
+    `L4Factoidal.HTTP.H2.ClientTheorems, `L4Factoidal.HTTP.H2.FrameTheorems,
     `L4Factoidal.HTTP.H2.Tests]
 
 -- Checked local ASK attestation, including the exhaustion/resource proofs.

@@ -58,7 +58,9 @@ The Rust code moves bytes and reports the TLS fact. It makes no HTTP decision.
   `resize_none_iff`, `sendable_le`, `sendable_within_windows`, `sendable_charge_nonneg`,
   `charge_some`, `charge_none_iff`, `responseFields_ok`, `responseFields_uppercase`,
   `requestStream_odd` (`H2/ClientTheorems.lean`); `Client.flush_nonneg` (`H2/Client.lean`);
-  `ClientH2Wire.selectCodec_spec`.
+  `ClientH2Wire.selectCodec_spec`; `H2.readHeader_headerOctets` (the 9-octet frame header that the
+  encoder writes is read back with the same length, type, flags and stream identifier;
+  `H2/FrameTheorems.lean`).
 
 ## 5. Open items
 
@@ -66,7 +68,8 @@ Each is checked by `#guard` today, not by a theorem:
 
 - The Huffman round trip (all 256 octets and the RFC strings are checked).
 - decode (encode fields) = fields for a fixed table state (Appendix C and a 40-field list).
-- decode (encode frame) = frame for every frame type (a 14-frame round trip, every cut point).
+- decode (encode frame) = frame for the payload of every frame type (a 14-frame round trip, every
+  cut point; the header part is a theorem).
 - The stream state relation of RFC 9113 §5.1 for the client step function.
 - The CONTINUATION count bound (32 frames, `maxContinuationFrames`) as a theorem.
 
