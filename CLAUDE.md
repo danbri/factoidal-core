@@ -1829,6 +1829,19 @@ in lws pods which could be remote."
   against WebKit and Chrome on a page set; a difference that we choose is recorded as a choice,
   not counted as a defect. Work: https://github.com/danbri/factoidal-core/issues/1473.
 
+### Foafnaut on iOS: the long-press menu is drawn by Lean (owner, 2026-12-07)
+
+Owner, 2026-12-07, verbatim, to the question whether the long-press link menu stays an iOS action
+sheet (`UIAlertController`) or is drawn by Lean: "Lean, so it is portable. We can do more native
+later."
+
+- The long-press menu (link address, open, open in a new tab, copy link, share) is Lean chrome:
+  Lean decides its items and draws it, as it draws the address bar and the tab strip. The host
+  passes the touch facts and does the action that Lean asks for (copy to the pasteboard, the share
+  sheet).
+- Coordinator's reading, not the owner's words: the same Lean menu serves the desktop browser's
+  context menu. A native menu can come back later as a host option, not as the default.
+
 ### Settings: "Boring mode: on" first (owner, 2026-12-07)
 
 Owner, 2026-12-07, verbatim: "First option in Settings should be: Boring mode: on. This will try to
