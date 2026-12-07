@@ -102,6 +102,15 @@ history and Settings: the engine's profile in `<Application Support>/Foafnaut/pr
 `docs/designissues/2026-11-08-browser-state-lws.md`). Tests: `tools/ios/test_start_request.py
 --runtime`. The Objective-C is not compiled by any Linux gate: run the Mac syntax check (trap 16).
 
+Scroll and fling: the view measures the finger only. A pan sends its movement
+(`bpk_view_scroll_by`); the release sends the recognizer's speed (`bpk_view_fling_start`) and each
+display tick sends its `targetTimestamp` (`bpk_view_fling_step`); the engine ops `flingStart` and
+`flingStep` (`WebHistory.flingStep`) decide the motion, the end and the bounce at an edge. Do not
+add arithmetic on the motion to `BubblePopView.m`; `test_start_request.py` fails if a decay rate,
+a stop speed or `_flingVelocity` comes back. Linux measure of a fling:
+`replay-frame-loop.py --wheel --native-links --composite --step 16 --pace --fling -3` (record
+section 14.1 of `docs/designissues/2026-12-03-gpu-compositor-layers.md`).
+
 ## Physical iPhone: traps that cost time
 
 Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.

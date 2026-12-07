@@ -1978,3 +1978,49 @@ samples adaptively (doc of `rgbaLayer`). A wrong tile row would give large diffe
 rows. Not checked: the GPU picture (Metal) on the phone, and the gate rule of section 11.8 on this
 page (it needs the GPU compare).
 
+
+### 14.1 Tiles ahead of a fling, made on worker tasks (2026-12-07)
+
+Work: https://github.com/danbri/factoidal-core/issues/1473. The fling is now a Lean decision
+(`WebHistory.flingStep`, section 3a of `2026-12-03-foafnaut-ios-browser-foundation.md`); each
+step answers the travel still to come (`remaining`), and the next frame sends it as
+`flingRemaining`.
+
+Cost of one scroll tile, measured (Linux, library of `abff4bf09`, `long-text.html`, scale 3,
+1,206 pixels wide, load about 4.5): a tile of 1,024 rows 70 to 88 ms; of 512 rows 52 to 74 ms; of
+256 rows 40 to 62 ms. The cost follows the rows that the tile scene keeps: the tile and
+`bandMargin` (512 rows) above and below it (`pageLayer`, `nearNodes`). So smaller tiles do not
+bring a tile under one frame, and a tile ahead made in a frame of its own (the rule before this
+change) is still a frame of 60 to 90 ms; holding more tiles ahead only moves those frames to the
+start of the fling.
+
+Change:
+
+1. `WebLayers.scrollTiles` holds the tiles that cover `flingRemaining` rows past the view in the
+   direction of motion, at least 1 and at most `maxAheadTiles` (3, at most 3 x 4.9 MB of
+   textures at 1,206 pixels wide). Theorem `scrollTiles_ahead_le`.
+2. `fixedFrameOf` makes the sections of a tile ahead on a worker thread (`Task.spawn` of
+   `fixedSections`), at most one started in each frame and only in a frame that makes no drawn
+   raster. A frame that draws the tile takes the result (`Task.get`). The task gets only the
+   tile's scene (`taskScene`): the runtime marks every object that a task can reach as shared
+   between threads. With no worker threads (wasm32) the task runs at its start, as the rule
+   before did. With `cpu` (tests) the rule before is kept.
+
+Measured with the fling of the iOS host (`replay-frame-loop.py --wheel --native-links --composite
+--step 16 --pace`, 160 frames, release speed 3 points per ms down the page, the engine's
+`flingStep` motions recorded once with `--fling-record` and replayed to each library with
+`--fling-replay`; `--pace` starts each frame 16 ms after the last, as a display link does):
+
+| run | render p50 | p90 | max | frames above 16 ms (of 159) |
+|---|---|---|---|---|
+| before (`abff4bf09`), run 1 | 3.0 ms | 3.6 ms | 106.2 ms | 6 (frames 1, 3, 13, 26, 50, 157: one tile each) |
+| before, run 2 | 3.0 ms | 5.5 ms | 125.6 ms | 6 |
+| tasks, task over the page scene, run 1 | 4.8 ms | 9.1 ms | 149.3 ms | 3 (frames 1, 3, 92) |
+| tasks, task over the page scene, run 2 | 4.6 ms | 5.6 ms | 67.1 ms | 2 (frames 1, 3) |
+
+The frames that draw a new tile (13, 26, 50) went from 66 to 113 ms to 3 to 8 ms. Two costs
+remain in that build: frame 1 (61 to 66 ms), where the first task started and the runtime marked
+the whole page scene as shared; and frame 3, where the fling reaches the first tile ahead 2 frames
+after its task started (the fling starts at the page's first frame in this replay; after a pan
+the tiles ahead are started during the pan). The median went up by about 1.5 ms (atomic reference
+counts on the shared objects). The task over the tile scene only (`taskScene`) is measured below.

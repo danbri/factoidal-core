@@ -548,6 +548,16 @@ older page file with no sound at load, and their frame rates were read as "with 
     paint target still scrolls with plain frames (open, same record). A sentinel `Nat` of 2^32 or more
     (first `fixedView` was 2^62) is parsed from decimal text at each use: the literal gate found it.
 
+28. A tile ahead made in a frame of its own was still a slow frame. Scroll tiles cost 40 to 90 ms each
+   on the Linux VM, and the cost follows the rows the tile scene keeps (the tile and 512 rows of
+   `bandMargin` on each side), so smaller tiles do not fit one frame either. Fix (2026-12-07): the
+   sections of a tile ahead are made by a Lean worker task (`Task.spawn` in `WebLayers.fixedFrameOf`);
+   the frame that draws the tile takes the result. A task must get only the data it reads: the runtime
+   marks all that a task can reach as shared between threads, and a task over the whole page scene cost
+   61 to 66 ms in the frame that started it. Measure task work with `replay-frame-loop.py --pace`:
+   without it the frames run back to back and a task has no time to end. Record section 14.1 of
+   `docs/designissues/2026-12-03-gpu-compositor-layers.md`.
+
 ## Not measured or not built yet
 
 GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply
