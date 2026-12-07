@@ -1539,7 +1539,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       WebRenderScript.choicesHTML (str request "scripts") "native" ++
       WebRuntimeSettings.audioChoicesHTML (WebRuntimeSettings.permitAudioIn request "permitAudio")
     let html := Net.TorSetting.withIsolationNote
-      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding runtime)
+      (WebShell.desktopSettingsHTML available profile theme WebState.themeChoices form choices encoding runtime
+        (match request.field? "tlsRoots" with | some (.string v) => some (WebState.tlsRootsUsed v) | _ => none))
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1563,14 +1564,23 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     return some (JSON.Json.object [("command",match answer with
       | some value => .number (toString value) | none => .null)]).toString
   if op == "shellPendingNavigation" then return some (WebShell.pendingNavigationAnswer request).toString
+  -- A choice in a host's list of tabs (the iOS tab list): `control` is a tab control name
+  -- (`tab:N`, `close:N`, `newTab`); Lean answers the tab change as for the tab strip.
+  if op == "tabControl" then
+    let change := WebHistory.controlTabChange (str request "control") (natField request "active") (natField request "tabs")
+    return some (JSON.Json.object (tabChangeFields change true)).toString
   if op == "shellHit" then
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
     let some (.number x) := request.field? "x" | throw "x required"
     let some (.number y) := request.field? "y" | throw "y required"
     let some (.number width) := request.field? "width" | throw "width required"
     let control := WebShell.hit shell (width.toNat?.getD 1) (x.toNat?.getD 0) (y.toNat?.getD 0)
-    let tab := if wantsTabChanges request then
+    -- On a touch platform the tabs control opens the list of tabs (`tabList`), no tab change.
+    let tabList := control == some "tabs" && WebShell.tabsControlOpensList (str request "platform")
+    let tab := if wantsTabChanges request && !tabList then
       tabChangeFields (control.bind fun name => WebHistory.controlTabChange name shell.active shell.tabs.size) true else []
+    let tab := tab ++ (if tabList then [("tabList",.bool true)] else []) ++
+      (if control == some "bookmark" && shell.bookmarks then [("bookmarkAction",.string (WebShell.bookmarkAction shell))] else [])
     -- `how` (tap, hold or context) and `touch`: whether this press opens the address menu.
     let menu := WebShell.opensMenu control (str request "how" "tap") (request.field? "touch" == some (.bool true))
     let stop := WebShell.navigationControl shell control
@@ -1773,6 +1783,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some effect := WebState.themeCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.encodingCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some effect := WebState.tlsRootsCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebRuntimeSettings.command typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString

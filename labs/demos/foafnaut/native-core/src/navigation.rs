@@ -160,6 +160,9 @@ pub struct Browser<G, H> {
     /// Engine-provided marker for the committed document, independent of the
     /// global preference that a later document may choose.
     pub script_marker: String,
+    /// The host's profile answer for the committed page: Some(bookmarked) shows the bookmark
+    /// star (`WebShell.Shell.bookmarks`); None (no store) shows no star.
+    pub bookmarked: Option<bool>,
     press: Option<(i32, i32, u32, u32, Value, bool)>,
     pub selection: selection::State,
     tabs: Value,
@@ -188,6 +191,7 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             theme: Value::Null,
             search_provider: String::new(),
             script_marker: String::new(),
+            bookmarked: None,
             press: None,
             selection: selection::State::default(),
             tabs: json!([{}]),
@@ -244,6 +248,10 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
         data["loadFailed"] = self.navigation["failed"].clone();
         data["nativeConsole"] = json!(H::NATIVE_CONSOLE);
         data["script"] = json!(self.script_marker);
+        if let Some(bookmarked) = self.bookmarked {
+            data["bookmarks"] = json!(true);
+            data["bookmarked"] = json!(bookmarked);
+        }
         if let Some(fields) = self.find_shell.as_object() {
             data.as_object_mut()
                 .expect("shell fields")
@@ -893,7 +901,8 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
         if matches!(event.kind, 2 | 4) && event.a >= 0 && event.b >= 0 {
             let hit = page.call(
                 "",
-                &json!({"op":"shellHit","tabChanges":true,"shell":shell,"width":self.viewport[0],"home":self.home,"x":event.a,"y":event.b}),
+                &json!({"op":"shellHit","tabChanges":true,"shell":shell,"width":self.viewport[0],"home":self.home,
+                    "platform":H::PLATFORM,"x":event.a,"y":event.b}),
                 [1, 1],
             )?;
             let control = hit["control"].as_str();
@@ -928,6 +937,10 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                             outcome.redraw = true;
                         }
                         Some("find") => outcome.find = Some("open"),
+                        Some("bookmark") => {
+                            outcome.bookmark = hit["bookmarkAction"].as_str().map(str::to_owned);
+                        }
+                        Some("tabs") if hit["tabList"] == true => outcome.tab_list = true,
                         _ if console_route(&hit["destination"]) => {
                             outcome.console = Some("toggle");
                         }
@@ -1039,6 +1052,11 @@ pub struct ChromeOutcome<G> {
     pub consumed: bool,
     pub stop: bool,
     pub redraw: bool,
+    /// A press on the bookmark star: the engine's profile action, "bookmark" or "unbookmark"
+    /// (`shellHit` `bookmarkAction`; issue 1473).
+    pub bookmark: Option<String>,
+    /// A press on the tabs control that opens the list of tabs (`shellHit` `tabList`, iOS).
+    pub tab_list: bool,
 }
 
 impl<G> Default for ChromeOutcome<G> {
@@ -1059,6 +1077,8 @@ impl<G> Default for ChromeOutcome<G> {
             consumed: false,
             stop: false,
             redraw: false,
+            bookmark: None,
+            tab_list: false,
         }
     }
 }

@@ -101,6 +101,13 @@ structure Shell where
   /-- The system asks for dark colours (`prefers-color-scheme: dark`, as the host reports it).
   The theme "next" (the default setting) then draws dark. -/
   dark : Bool := false
+  /-- The host keeps bookmarks (a profile store): the chrome has the bookmark star left of the
+  address field (owner, 2026-12-07, issue 1473: "a star icon unfilled vs filled to left of url
+  bar representing bookmarking of page"). -/
+  bookmarks : Bool := false
+  /-- The page shown is bookmarked: the star is filled. The host gives the store's answer
+  (`WebState.profileTransaction` action `bookmarked`). -/
+  bookmarked : Bool := false
   deriving Repr, BEq
 
 private structure Theme where
@@ -385,6 +392,9 @@ private def boxes (s : Shell) (width : Nat) : List Box := Id.run do
   if !narrow s width then
     out := out ++ [⟨"home",x,by_,button,button⟩]
     x := x+button+2*u
+  if s.bookmarks then
+    out := out ++ [⟨"bookmark",x,by_,button,button⟩]
+    x := x+button+2*u
   x := x+4*u
   if menuShown s then
     -- The menu's buttons take the right of the row; on a narrow window the bar starts at
@@ -400,7 +410,7 @@ private def boxes (s : Shell) (width : Nat) : List Box := Id.run do
       right := at_-min at_ (2*u)
     let firstX := (items.head?.map (·.x)).getD right
     let left := if narrow s width then pad else x
-    let kept := if narrow s width then out.filter (fun b => b.name != "back" && b.name != "reload") else out
+    let kept := if narrow s width then out.filter (fun b => b.name != "back" && b.name != "reload" && b.name != "bookmark") else out
     return kept ++ [⟨"address",left,by_,firstX-min firstX (left+4*u),button⟩] ++ items
   let showConsole := s.nativeConsole && width/u >= 320
   let tail := 2*button+8*u+pad+(if showConsole then button+2*u else 0)
@@ -414,6 +424,18 @@ private def boxes (s : Shell) (width : Nat) : List Box := Id.run do
   out := out ++ [⟨"settings",width-pad-button,by_,button,button⟩]
   return out
 
+/-- The icon of a control: the bookmark control is the outline star, or the filled star when
+the page is bookmarked. -/
+def starShape (s : Shell) (name : String) : String :=
+  if name == "bookmark" then (if s.bookmarked then "starFilled" else "star") else name
+
+/-- What a press on the bookmark star does: keep the page, or remove its bookmark. -/
+def bookmarkAction (s : Shell) : String := if s.bookmarked then "unbookmark" else "bookmark"
+
+/-- On a touch platform (iOS) the tabs control opens the list of tabs, as on a phone browser;
+in a narrow desktop window it selects the next tab (`WebHistory.controlTabChange`). -/
+def tabsControlOpensList (platform : String) : Bool := platform == "ios"
+
 private def Box.contains (b : Box) (x y : Nat) : Bool :=
   x >= b.x && x < b.x+b.w && y >= b.y && y < b.y+b.h
 
@@ -423,6 +445,7 @@ def pressable (s : Shell) (name : String) : Bool :=
   | ["back"] => s.canBack
   | ["forward"] => s.canForward
   | ["reload"] | ["home"] | ["source"] | ["console"] | ["settings"] | ["newTab"] | ["tabs"] | ["close",_] => true
+  | ["bookmark"] => s.bookmarks
   | ["copyAddress"] | ["pasteGo"] => s.menu && s.context == ""
   | ["menuBack"] => (contextItems s).contains "menuBack" && s.canBack
   | ["menuForward"] => (contextItems s).contains "menuForward" && s.canForward
@@ -475,6 +498,7 @@ def controlLabel (s : Shell) (name : String) : String :=
   | ["console"] => "Console"
   | ["tabs"] => "Tabs"
   | ["settings"] => "Settings"
+  | ["bookmark"] => if s.bookmarked then "Remove bookmark" else "Bookmark this page"
   | ["newTab"] => "New tab"
   | ["expand"] => "Show toolbar"
   | ["tab", i] => title i
@@ -805,6 +829,8 @@ private def icon : String → List Nat
   | "settings" => [0b0010100,0b1011101,0b0100010,0b1101011,0b0100010,0b1011101,0b0010100]
   | "newTab" => [0b0001000,0b0001000,0b0001000,0b1111111,0b0001000,0b0001000,0b0001000]
   | "close" => [0,0b0100010,0b0010100,0b0001000,0b0010100,0b0100010,0]
+  | "star" => [0b0001000,0b0010100,0b1110111,0b1000001,0b0100010,0b0101010,0b0110110]
+  | "starFilled" => [0b0001000,0b0011100,0b1111111,0b1111111,0b0111110,0b0111110,0b0110110]
   | "coin" => [0b0011100,0b0100010,0b1011001,0b1011001,0b1011001,0b0100010,0b0011100]
   | _ => []
 
@@ -1007,6 +1033,13 @@ private def gear : List Stroke :=
     | none => []
   [.solid [teeth,unitCircle.map fun (x,y) => (8+2.3*x,8+2.3*y)]]
 
+/-- The five-pointed star of the bookmark control on the 16-unit grid: outer radius 6.6, inner
+radius 2.7, centre (8, 8.5), first point up. -/
+private def starPoints : List (Float × Float) :=
+  let outer := [(8.0,1.9),(14.28,6.46),(11.88,13.84),(4.12,13.84),(1.72,6.46)]
+  let inner := [(9.59,6.31),(10.57,9.33),(8.0,11.2),(5.43,9.33),(6.41,6.31)]
+  (outer.zip inner).flatMap fun (o,i) => [o,i]
+
 private def lineIcon : String → List Stroke
   | "back" => [.line [(3.5,8),(12.5,8)],.line [(7.5,4),(3.5,8),(7.5,12)]]
   | "forward" => [.line [(3.5,8),(12.5,8)],.line [(8.5,4),(12.5,8),(8.5,12)]]
@@ -1021,6 +1054,8 @@ private def lineIcon : String → List Stroke
   | "close" => [.line [(5,5),(11,11)],.line [(11,5),(5,11)]]
   | "search" => [.ring 7 7 4,.line [(10,10),(13.5,13.5)]]
   | "tabs" => [.line [(3,3),(13,3),(13,13),(3,13),(3,3)]]
+  | "star" => [.line (starPoints ++ starPoints.take 1)]
+  | "starFilled" => [.solid [starPoints]]
   | _ => []
 
 /-- Icon `name` in colour `c`, `side` backing pixels square, centred in `box`; the strokes are
@@ -1170,7 +1205,7 @@ private def flatControlNodes (s : Shell) (t : Theme) (width : Nat) (font : Addre
         out := out ++ [circle (if down box.name then t.light else t.well) box] ++ lineIconAt t.ink "settings" box iconSide 1.6
       | _ =>
         let enabled := (name != "back" || s.canBack) && (name != "forward" || s.canForward)
-        let shape := if name == "reload" && s.loading then "stop" else name
+        let shape := starShape s (if name == "reload" && s.loading then "stop" else name)
         out := out ++ (if down box.name then [circle t.light box] else []) ++
           lineIconAt (if enabled then t.ink else t.muted) shape box iconSide
     | _ => pure ()
@@ -1258,7 +1293,7 @@ private def controlNodes (s : Shell) (t : Theme) (width : Nat) (font : AddressFo
           text t.ink (toString s.tabs.size) (at_.x+(at_.w-5*dot s)/2) (at_.y+(at_.h-7*dot s)/2) (dot s)
       else
         let enabled := (name != "back" || s.canBack) && (name != "forward" || s.canForward)
-        let shape := if name == "reload" && s.loading then "stop" else name
+        let shape := starShape s (if name == "reload" && s.loading then "stop" else name)
         out := out ++ face box ++
           iconAt s (if enabled then t.ink else t.dark) shape (sink box.name box)
     | _ => pure ()
@@ -1962,7 +1997,17 @@ private def desktopTlsChoices (available : Net.TlsSetting.Availability) : String
 the choices offered by the reported transport capabilities. -/
 def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
     (theme : String) (choices : List (String × String)) (storageRootForm : Bool := false)
-    (searchChoices : String := "") (encodingChoices : String := "") (runtimeChoices : String := "") : String :=
+    (searchChoices : String := "") (encodingChoices : String := "") (runtimeChoices : String := "")
+    (tlsRoots : Option String := none) : String :=
+  let trust := match tlsRoots with
+    | none => ""
+    | some used =>
+      let choice := fun (id label : String) =>
+        if id == used then s!"<strong aria-current=\"true\">{label}</strong>"
+        else s!"<a href=\"foafnaut://tls-roots/{id}\">{label}</a>"
+      "<h2>TLS trust anchors</h2><p>" ++ choice "platform" "The system trust store (Apple SecTrust)" ++ " · " ++
+      choice "webpki" "The Mozilla root list in the app (webpki-roots)" ++
+      "</p><p class=\"dim\">A change applies when the app starts again.</p>"
   let appearance := if profile then
     let links := choices.map fun (id,label) =>
       if id == theme then s!"<strong aria-current=\"true\">{label}</strong>"
@@ -1990,10 +2035,14 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   desktopTlsChoices available ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
   "<label>Lean TLS confirmation <input type=\"text\" disabled></label></fieldset>" ++
-  "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ storage ++ browsingData ++
+  "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ trust ++ storage ++ browsingData ++
   searchChoices ++ encodingChoices ++ runtimeChoices ++ "</main></html>"
 
 #guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut://bookmarks\""
+-- The iOS host's TLS trust anchors: shown only when the host gives its choice; the other is a link.
+#guard let html := desktopSettingsHTML {nativeRustls := true} true "next" [] (tlsRoots := some "platform")
+  html.contains "href=\"foafnaut://tls-roots/webpki\"" && !html.contains "href=\"foafnaut://tls-roots/platform\""
+#guard !(desktopSettingsHTML {nativeRustls := true} true "next" []).contains "tls-roots"
 #guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut://history\""
 
 #guard (desktopSettingsHTML {} true "dark" [("dark","Dark"),("light","Light")]).contains
@@ -2539,7 +2588,7 @@ def Shell.ofJson (j : JSON.Json) : Shell :=
     focused := flag j "focused",canBack := flag j "canBack",canForward := flag j "canForward",
     loading := flag j "loading",loadFailed := flag j "loadFailed",nativeConsole := flag j "nativeConsole",
     scale := max 1 (nat j "scale" 1),theme := str j "theme" "next",pages := nat j "pages",script := str j "script" "",
-    dark := flag j "dark",
+    dark := flag j "dark", bookmarks := flag j "bookmarks", bookmarked := flag j "bookmarked",
     scroll := nat j "scroll", pressed := str j "pressed",
     collapse := min 100 (nat j "collapse"), collapsible := flag j "collapsible",
     swipe := match j.field? "swipe" with
@@ -2757,5 +2806,26 @@ theorem height_look (s : Shell) (theme : String) (dark : Bool) (width : Nat) :
 control in every theme, light or dark. -/
 theorem hit_look (s : Shell) (theme : String) (dark : Bool) (width x y : Nat) :
     hit {s with theme,dark} width x y = hit s width x y := rfl
+
+-- The bookmark star (issue 1473): only with a store, left of the address field; filled when
+-- the page is bookmarked; a press on it keeps the page or removes the bookmark.
+private def starred : Shell := {scale := 3, bookmarks := true}
+#guard hit {scale := 3} 1170 250 60 == some "address" && hit {scale := 3} 1170 150 60 == some "reload"
+#guard hit starred 1170 230 60 == some "bookmark" && hit starred 1170 300 60 == some "address"
+#guard pressable starred "bookmark" && !pressable {} "bookmark"
+#guard bookmarkAction starred == "bookmark" && bookmarkAction {starred with bookmarked := true} == "unbookmark"
+#guard starShape starred "bookmark" == "star" && starShape {starred with bookmarked := true} "bookmark" == "starFilled"
+#guard starShape starred "reload" == "reload"
+#guard controlLabel starred "bookmark" == "Bookmark this page" &&
+  controlLabel {starred with bookmarked := true} "bookmark" == "Remove bookmark"
+#guard reprStr (nodes starred 1170) != reprStr (nodes {scale := 3} 1170)
+#guard reprStr (nodes {starred with bookmarked := true} 1170) != reprStr (nodes starred 1170)
+#guard reprStr (nodes {starred with theme := "classic", bookmarked := true} 1170) !=
+  reprStr (nodes {starred with theme := "classic"} 1170)
+#guard (Shell.ofJson (.object [("bookmarks",.bool true),("bookmarked",.bool true)])).bookmarked &&
+  !(Shell.ofJson (.object [])).bookmarks
+-- The open address menu of a phone takes the row: the star is not drawn under it.
+#guard ((boxes {starred with menu := true, focused := true} 1170).filter (·.name == "bookmark")).isEmpty
+#guard tabsControlOpensList "ios" && !tabsControlOpensList "mac"
 
 end WebShell
