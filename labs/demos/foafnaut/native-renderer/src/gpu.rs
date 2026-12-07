@@ -994,9 +994,24 @@ impl<'window> Gpu<'window> {
     /// previous owner's identically numbered rasters or refusal receipts.
     pub fn bind_frame_owner(&mut self, owner: FrameOwner) {
         if self.presented_composite.bind(owner) {
-            self.layers = None;
+            // The rasters, their ids and the refusals belong to the old owner and go. The
+            // shader texts, pipelines, layouts and sampler belong to the device and stay
+            // (`Compositor::forget_owner`): until 2026-12-07 the whole compositor went, so each
+            // new document compiled the three layer pipelines again (moto g06, Mali-G52: about
+            // 25 s of CPU for each new document; issue 1495).
+            if let Some(layers) = self.layers.as_mut() {
+                layers.forget_owner();
+            }
             self.decode_refused = false;
         }
+    }
+
+    /// A new platform surface for the same view (Android: a new `ANativeWindow` after the app
+    /// comes back from the background). The device, the pipelines and the layer textures stay;
+    /// the next frame configures the new surface and draws in full.
+    pub fn replace_surface(&mut self, surface: wgpu::Surface<'window>) {
+        self.surface = surface;
+        self.invalidate_surface();
     }
 
     /// An exposure, resize or platform surface replacement needs a real draw,
@@ -1555,6 +1570,8 @@ impl<'window> Gpu<'window> {
                 Some((_, Ok(text))) => text.as_str(),
                 _ => scene.wgsl.as_str(),
             };
+            let compile_start = Instant::now();
+            let wgsl_bytes = source.len();
             let shader = self
                 .device
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1584,6 +1601,9 @@ impl<'window> Gpu<'window> {
                     multiview_mask: None,
                     cache: None,
                 });
+            // One line for each pipeline made: on a phone the driver's shader compiler can take
+            // seconds, and this is the only place that shows it (issue 1495).
+            pipeline_made("frame", wgsl_bytes, compile_start);
             // A bind group belongs to the layout of the pipeline that made it.
             self.group = None;
             self.pipeline = Some(CompiledPipeline {
@@ -2238,4 +2258,14 @@ mod surface_alpha_tests {
         assert_eq!(surface_alpha(&[M::PostMultiplied]), Some(M::PostMultiplied));
         assert_eq!(surface_alpha(&[]), None);
     }
+}
+
+/// One JSON line on standard error for a render pipeline that was made: its kind, the bytes of
+/// its WGSL and the wall time of `create_shader_module` plus `create_render_pipeline` (which is
+/// where the platform's shader compiler runs, on the calling thread, for Vulkan and Metal).
+pub(crate) fn pipeline_made(kind: &str, wgsl_bytes: usize, start: Instant) {
+    eprintln!(
+        "{{\"gpuPipeline\":{{\"kind\":\"{kind}\",\"wgslBytes\":{wgsl_bytes},\"ms\":{:.1}}}}}",
+        ms_since(start)
+    );
 }

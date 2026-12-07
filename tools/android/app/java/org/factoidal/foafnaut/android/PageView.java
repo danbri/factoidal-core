@@ -20,10 +20,11 @@ import android.view.inputmethod.InputMethodManager;
  * UIPanGestureRecognizer cancels it on iOS) and the movement goes to the engine, which decides
  * the scroll and the fling (bpk_loop_pan). A long press asks the engine for its touch menu. The
  * keyboard sends typed code points and the keys Return, Backspace and the arrows to the address
- * field of the chrome. No decision is made here.
+ * field of the chrome. No decision is made here. Each call goes to the render thread
+ * (FoafnautActivity.send) and this method returns at once: the main thread does not wait for a
+ * frame that the engine is making.
  */
 final class PageView extends SurfaceView {
-    long host;
     private final FoafnautActivity activity;
     private final int slop;
     private final GestureDetector longPress;
@@ -40,22 +41,23 @@ final class PageView extends SurfaceView {
         longPress = new GestureDetector(activity, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public void onLongPress(MotionEvent e) {
-                if (host == 0 || panning) return;
+                if (!activity.started() || panning) return;
                 double d = activity.density();
-                int bits = BubblePopNative.longPress(host, e.getX() / d, e.getY() / d);
-                if (bits != 0) {
-                    // The engine's menu takes the next taps: this touch ends here.
-                    pressed = false;
-                    activity.take(BubblePopNative.touch(host, BubblePopNative.TOUCH_CANCEL,
-                            e.getX() / d, e.getY() / d, e.getEventTime() / 1000.0) | bits);
-                }
+                double x = e.getX() / d, y = e.getY() / d, t = e.getEventTime() / 1000.0;
+                // The engine's menu takes the next taps: this touch ends here, on both threads.
+                pressed = false;
+                activity.send(h -> {
+                    int bits = BubblePopNative.longPress(h, x, y);
+                    return bits == 0 ? BubblePopNative.touch(h, BubblePopNative.TOUCH_CANCEL, x, y, t)
+                            : BubblePopNative.touch(h, BubblePopNative.TOUCH_CANCEL, x, y, t) | bits;
+                });
             }
         });
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (host == 0) return false;
+        if (!activity.started()) return false;
         longPress.onTouchEvent(e);
         double d = activity.density();
         double x = e.getX() / d, y = e.getY() / d, t = e.getEventTime() / 1000.0;
@@ -68,7 +70,7 @@ final class PageView extends SurfaceView {
                 lastY = e.getY();
                 panning = false;
                 pressed = true;
-                activity.take(BubblePopNative.touch(host, BubblePopNative.TOUCH_DOWN, x, y, t));
+                activity.send(h -> BubblePopNative.touch(h, BubblePopNative.TOUCH_DOWN, x, y, t));
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (velocity != null) velocity.addMovement(e);
@@ -76,16 +78,16 @@ final class PageView extends SurfaceView {
                     panning = true;
                     if (pressed) {
                         pressed = false;
-                        activity.take(BubblePopNative.touch(host, BubblePopNative.TOUCH_CANCEL, x, y, t));
+                        activity.send(h -> BubblePopNative.touch(h, BubblePopNative.TOUCH_CANCEL, x, y, t));
                     }
-                    activity.take(BubblePopNative.pan(host, 1, 0, 0, activity.targetSeconds()));
+                    activity.send(h -> BubblePopNative.pan(h, 1, 0, 0, activity.targetSeconds()));
                 }
                 if (panning) {
                     double dy = (e.getY() - lastY) / d;
                     lastY = e.getY();
-                    activity.take(BubblePopNative.pan(host, 2, dy, 0, activity.targetSeconds()));
+                    activity.send(h -> BubblePopNative.pan(h, 2, dy, 0, activity.targetSeconds()));
                 } else if (pressed) {
-                    activity.take(BubblePopNative.touch(host, BubblePopNative.TOUCH_MOVE, x, y, t));
+                    activity.send(h -> BubblePopNative.touch(h, BubblePopNative.TOUCH_MOVE, x, y, t));
                 }
                 return true;
             case MotionEvent.ACTION_UP:
@@ -96,15 +98,16 @@ final class PageView extends SurfaceView {
                         velocity.computeCurrentVelocity(1000);
                         v = velocity.getYVelocity() / d / 1000.0;   // dp per ms
                     }
-                    activity.take(BubblePopNative.pan(host, 3, 0, v, activity.targetSeconds()));
+                    double speed = v;
+                    activity.send(h -> BubblePopNative.pan(h, 3, 0, speed, activity.targetSeconds()));
                 } else if (pressed) {
-                    activity.take(BubblePopNative.touch(host, BubblePopNative.TOUCH_UP, x, y, t));
+                    activity.send(h -> BubblePopNative.touch(h, BubblePopNative.TOUCH_UP, x, y, t));
                 }
                 end();
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                if (panning) activity.take(BubblePopNative.pan(host, 4, 0, 0, activity.targetSeconds()));
-                else if (pressed) activity.take(BubblePopNative.touch(host, BubblePopNative.TOUCH_CANCEL, x, y, t));
+                if (panning) activity.send(h -> BubblePopNative.pan(h, 4, 0, 0, activity.targetSeconds()));
+                else if (pressed) activity.send(h -> BubblePopNative.touch(h, BubblePopNative.TOUCH_CANCEL, x, y, t));
                 end();
                 return true;
             default:
@@ -180,7 +183,7 @@ final class PageView extends SurfaceView {
     }
 
     private boolean keyDown(int keyCode, KeyEvent event) {
-        if (host == 0 || !keyboard) return false;
+        if (!activity.started() || !keyboard) return false;
         switch (keyCode) {
             case KeyEvent.KEYCODE_ENTER: send(BubblePopNative.KEY_DOWN, BubblePopNative.HID_RETURN); return true;
             case KeyEvent.KEYCODE_DEL: send(BubblePopNative.KEY_DOWN, BubblePopNative.HID_BACKSPACE); return true;
@@ -195,6 +198,6 @@ final class PageView extends SurfaceView {
     }
 
     private void send(int kind, int key) {
-        if (host != 0) activity.take(BubblePopNative.key(host, kind, key, 0));
+        activity.send(h -> BubblePopNative.key(h, kind, key, 0));
     }
 }
