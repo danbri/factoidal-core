@@ -79,13 +79,15 @@ structure WitnessAccount where
   nonce : Nat
   code : Array UInt8
   storage : List Slot
+  /-- Nonempty storage outside the admitted nonzero key inventory.
+      Authenticated admission derives this; it is not a signed-list input. -/
+  residualStorage : Bool := false
 
 def WitnessAccount.account (w : WitnessAccount) : Account :=
   { balance := w.balance, nonce := w.nonce, code := w.code
     storage := fun key => ((w.storage.find? (fun entry => entry.key == key)).map (·.value)).getD 0
-    -- A listed nonzero slot proves nonempty storage (EIP-7610 collision test).
-    -- Nonempty storage with no nonzero slot listed cannot be stated here.
-    hasStorage := w.storage.any (fun entry => entry.value != 0) }
+    -- EIP-7610: opened nonzero storage or a committed residual subtree.
+    hasStorage := w.residualStorage || w.storage.any (fun entry => entry.value != 0) }
 
 structure Request where
   fork : Fork
@@ -144,7 +146,18 @@ def WitnessAccount.valid (w : WitnessAccount) : Bool :=
     (w.storage.map (·.key)).Nodup) &&
   w.storage.all (fun entry => decide (entry.key < modulus ∧ entry.value < modulus)) &&
   (if w.present then CallValue.accountAlive w.account
-   else w.balance == 0 && w.nonce == 0 && w.code.isEmpty && w.storage.all (fun entry => entry.value == 0))
+   else w.balance == 0 && w.nonce == 0 && w.code.isEmpty && !w.residualStorage &&
+     w.storage.all (fun entry => entry.value == 0))
+
+/-- Shape of an authenticated inventory, independently of EIP-161 liveness.
+    Present empty accounts are permitted only by the empty signed-list path;
+    the ordinary transaction runner continues to use `valid`. -/
+def WitnessAccount.validAuthenticated (w : WitnessAccount) : Bool :=
+  if !w.present then w.valid
+  else
+    decide (w.address < addressBound ∧ w.balance < modulus ∧ w.nonce < nonceBound ∧
+      (w.storage.map (·.key)).Nodup) &&
+    w.storage.all (fun entry => decide (entry.key < modulus ∧ entry.value < modulus))
 
 /-- Input-dependent costs are derived from the envelope itself. Duplicate
     access-list entries are charged individually and warmed only as a set. -/
