@@ -51,6 +51,17 @@ check("the end of a pinch asks the engine for the text zoom (bpk_view_pinch)",
       "bpk_view_pinch(_host, pinch.scale, focusY, width, height, [self gestureZoomUnit])" in view
       and "UIGestureRecognizerStateEnded || !_host" in view)
 
+# Script network of a network page (fetch, XMLHttpRequest; issue 1473): each drawn frame gives the
+# replies to the engine in a net turn, and a pending request keeps the display link running.
+check("each frame asks bpk_view_script_network after the presentation turn",
+      "[self updateScriptNetworkAt:turnTime width:width height:height zoomUnit:zoomUnit];" in view
+      and "bpk_view_script_network(_host, advance, width, height, zoomUnit, &pending)" in view)
+check("a pending script request keeps the display link running",
+      "_flingVelocity != 0 || _scriptNetworkPending ||" in view
+      and "_scriptNetworkPending = pending != 0;" in view)
+check("a committed document forgets the pending bit",
+      "_scriptSession = nil;\n    _scriptNetworkPending = NO;" in view)
+
 # The display rate option -BubblePopDisplayHz (BubblePopDisplay.h).
 check("the view reads the launch argument BubblePopDisplayHz",
       'kDisplayHzKey = @"BubblePopDisplayHz"' in view and "[self readDisplayHz];" in view)
@@ -369,6 +380,9 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         fonts = json.dumps(str(host / "src" / "fonts.rs"))
         subresources = json.dumps(str(host / "src" / "subresources.rs"))
         cookies = json.dumps(str(host / "src" / "cookies.rs"))
+        # Script network (fetch, XMLHttpRequest; issue 1473): the queue, the threads and the
+        # net turns, with a fake byte transport in place of network.rs.
+        script_network = json.dumps(str(host / "src" / "script_network.rs"))
         # The browser adapter (issue 1473) has no GPU or C ABI part either: the same
         # transport crate compiles and tests it. So do the bundled font files: bundledFonts is
         # asked with the chrome, files load from the directory with the SHA-256 check, a wrong
@@ -378,11 +392,13 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
                                     f"#[path = {browser}]\nmod browser_host;\n"
                                     f"#[path = {fonts}]\nmod fonts;\n"
                                     f"#[path = {subresources}]\nmod subresources;\n"
-                                    f"#[path = {cookies}]\nmod cookies;\n",
+                                    f"#[path = {cookies}]\nmod cookies;\n"
+                                    f"#[path = {script_network}]\nmod script_network;\n",
                                     encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",
                               str(root / "Cargo.toml")])
-        check("UIKit runtime, browser adapter, bundled font and persistent cookie tests pass", run.returncode == 0)
+        check("UIKit runtime, browser adapter, bundled font, persistent cookie and script network "
+              "tests pass", run.returncode == 0)
 
 print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
 sys.exit(0 if all(results) else 1)

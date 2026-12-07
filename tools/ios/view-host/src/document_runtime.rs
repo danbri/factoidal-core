@@ -2,6 +2,8 @@
 
 use std::time::Instant;
 
+use bubblepop_native_core::script_network::{TIMEOUT, finish_script_turn, net_turn};
+
 use bubblepop_native_core::document::DocumentInputs;
 use bubblepop_native_core::input::FirstFrameInput;
 use bubblepop_native_core::query::EngineQuery;
@@ -117,6 +119,9 @@ pub(super) struct DocumentRuntime {
     /// The subresources of a document loaded from the network (`subresources.rs`); None for the
     /// bundled document and the engine's built-in pages.
     resources: Option<crate::subresources::Resources>,
+    /// Script network of a network document (`script_network.rs`); None for the bundled
+    /// document and the engine's built-in pages, whose start requests have no `network`.
+    network: Option<crate::script_network::ScriptNetwork>,
 }
 
 #[derive(Serialize)]
@@ -152,6 +157,59 @@ impl DocumentRuntime {
     /// desktop's fields for network documents (`resources`, `liberal`, `heldImages`, ...).
     pub fn with_resources(resources: crate::subresources::Resources) -> Self {
         Self { resources: Some(resources), ..Self::default() }
+    }
+
+    /// Offers script network to the page (`network`, `nativeWorkerScripts` in the start
+    /// request, as the desktop's `start_document_session` for a remote document).
+    pub fn with_network(mut self, network: crate::script_network::ScriptNetwork) -> Self {
+        self.network = Some(network);
+        self
+    }
+
+    /// True while a script request waits, runs or has a reply for the engine.
+    pub fn network_pending(&self) -> bool {
+        self.network.as_ref().is_some_and(crate::script_network::ScriptNetwork::pending)
+    }
+
+    /// Answers the synchronous effects of a turn (`netSync`) through the transport, as the
+    /// desktop's `finish_document_turn`, and takes its `netRequests` and `netCancels`. A turn
+    /// of a document without script network is given back as it is.
+    pub fn finish_turn(&mut self, page: &mut impl EngineQuery, turn: Value, size: [u32; 2])
+    -> Result<Value> {
+        let Some(network) = self.network.as_mut() else {
+            return Ok(turn);
+        };
+        let turn = if turn.get("netSync").is_some() {
+            let deadline = Instant::now() + TIMEOUT;
+            let network = &*network;
+            finish_script_turn(
+                turn,
+                |request| page.call("", &request, size),
+                |wire| network.answer_now(wire, deadline),
+            )?
+        } else {
+            turn
+        };
+        network.observe(&turn);
+        Ok(turn)
+    }
+
+    /// A `net` turn with the replies that came since the last one (the desktop's
+    /// `ScriptWake::turn`), or None when there is none. `advance` is the page time since the
+    /// session's clock, as in a presentation turn.
+    pub fn network_turn(&mut self, page: &mut impl EngineQuery, advance: u64, size: [u32; 2])
+    -> Result<Option<Value>> {
+        let (Some(session), Some(network)) = (self.script_session, self.network.as_mut()) else {
+            return Ok(None);
+        };
+        let replies = network.collect();
+        if replies.is_empty() {
+            return Ok(None);
+        }
+        let turn = page.call("", &net_turn(&json!(session), replies, advance), size)?;
+        let turn = self.finish_turn(page, turn, size)?;
+        validate_turn(&turn, Some(session), false)?;
+        Ok(Some(turn))
     }
 
     pub fn inputs<'a>(&'a self, source: &'a str) -> DocumentInputs<'a> {
@@ -190,6 +248,9 @@ impl DocumentRuntime {
         viewport: RuntimeViewport,
     ) -> Result<Option<Value>> {
         self.url = if url.is_empty() { "about:blank" } else { url }.to_owned();
+        if let Some(network) = self.network.as_mut() {
+            network.clear();
+        }
         self.preferences.permit_audio = permit_audio;
         self.instructions_per_ms = instructions_per_ms;
         self.last_viewport = Some(viewport);
@@ -252,12 +313,20 @@ impl DocumentRuntime {
             // The classic scripts of a network document, as the desktop start request has them.
             request["resources"] = json!(resources.scripts);
         }
+        if self.network.is_some() {
+            request["network"] = json!(true);
+            request["nativeWorkerScripts"] = json!(true);
+            if let Some(resources) = &self.resources {
+                resources.script_response_headers(&mut request);
+            }
+        }
         if self.preferences.permit_audio {
             eprintln!(
                 "{{\"bubblepopAudio\":\"permit\",\"warning\":\"pages start real-time audio with no user activation\"}}"
             );
         }
         let start = inputs.request(page, &request, viewport.size)?;
+        let start = self.finish_turn(page, start, viewport.size)?;
         validate_turn(&start, None, true)?;
         self.script_session = start["session"].as_u64();
         Ok(start)
@@ -345,6 +414,7 @@ impl DocumentRuntime {
             }),
             viewport.size,
         )?;
+        let turn = self.finish_turn(page, turn, viewport.size)?;
         validate_turn(&turn, Some(session), false)?;
         Ok(Some(turn))
     }
@@ -1010,6 +1080,145 @@ mod tests {
         assert_eq!(steps[1], json!({"type":"pointerDown","button":0}));
         let same = serde_json::from_value::<TouchInput>(down())?.below_chrome(0.0);
         assert_eq!(same, input);
+        Ok(())
+    }
+
+    /// A fake byte transport (`script_network::Answer`): records each wire, answers 200 "ok".
+    fn fake_network(
+        seen: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+    ) -> crate::script_network::ScriptNetwork {
+        crate::script_network::ScriptNetwork::new(std::sync::Arc::new(move |wire: &Value, _| {
+            seen.lock().unwrap().push(wire.clone());
+            json!({"id":wire["id"],"status":200,"headers":[],"bodyBase64":"b2s="})
+        }))
+    }
+
+    fn network_start(page: &mut Page, runtime: &mut DocumentRuntime, start: Value) -> Result<Value> {
+        let source = "<script>fetch('/data.json')</script>";
+        page.answers.extend([
+            json!({"startupScripts":1}),
+            script_plan(true),
+            json!({"engines":["bubblepop"]}),
+            script_plan(true),
+            start,
+        ]);
+        Ok(runtime
+            .load(page, source, URL, false, 7000, VIEWPORT)?
+            .ok_or("the network document gave no start turn")?)
+    }
+
+    fn fetch_turn(clock: u64) -> Value {
+        let mut turn = turn(clock);
+        turn["netRequests"] = json!([{"id":9,"method":"GET","url":"https://example.test/data.json",
+            "headers":[["accept","*/*"]],"address":"192.0.2.7:443","partition":"https://example.test"}]);
+        turn
+    }
+
+    fn net_replies(page: &mut Page, runtime: &mut DocumentRuntime) -> Result<Option<Value>> {
+        let end = Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            page.answers.push_back(turn(30));
+            let next = runtime.network_turn(page, 25, VIEWPORT.size)?;
+            if next.is_some() || Instant::now() > end {
+                return Ok(next);
+            }
+            page.answers.pop_back();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn a_network_document_offers_script_network_and_replies_come_back_in_a_net_turn() -> Result<()> {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut resources = crate::subresources::Resources::default();
+        resources.response_headers =
+            vec![("content-security-policy".into(), "default-src 'self'".into())];
+        let mut runtime =
+            DocumentRuntime::with_resources(resources).with_network(fake_network(seen.clone()));
+        let mut page = Page::default();
+        let start = network_start(&mut page, &mut runtime, fetch_turn(7))?;
+        assert_eq!(start["netRequests"][0]["id"], 9);
+        let request = &page.calls.last().unwrap().1;
+        assert_eq!(request["network"], true);
+        assert_eq!(request["nativeWorkerScripts"], true);
+        assert_eq!(request["csp"], "default-src 'self'");
+        assert!(runtime.network_pending());
+
+        let net = net_replies(&mut page, &mut runtime)?.ok_or("no net turn")?;
+        assert_eq!(net, turn(30));
+        assert_eq!(
+            page.calls.last().unwrap().1,
+            json!({"op":"scriptSession","action":"net","session":4,"elapsedMs":25,
+                "results":[{"id":9,"status":200,"headers":[],"bodyBase64":"b2s="}]})
+        );
+        assert_eq!(seen.lock().unwrap()[0]["url"], "https://example.test/data.json");
+        assert!(!runtime.network_pending());
+        Ok(())
+    }
+
+    #[test]
+    fn a_synchronous_effect_is_answered_before_the_turn_is_taken() -> Result<()> {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut runtime = DocumentRuntime::with_resources(Default::default())
+            .with_network(fake_network(seen.clone()));
+        let mut page = Page::default();
+        let suspended = json!({"session":4,"netSync":{"id":2,"method":"GET",
+            "url":"https://example.test/sync","headers":[]}});
+        page.answers.push_back(turn(8));
+        let start = runtime.finish_turn(&mut page, suspended, [1, 1])?;
+        assert_eq!(start, turn(8));
+        assert_eq!(page.calls[0].1["action"], "syncAnswer");
+        assert_eq!(page.calls[0].1["answer"]["status"], 200);
+        assert_eq!(seen.lock().unwrap()[0]["url"], "https://example.test/sync");
+        Ok(())
+    }
+
+    #[test]
+    fn a_document_without_network_neither_offers_nor_answers_script_network() -> Result<()> {
+        let mut runtime = DocumentRuntime::with_resources(Default::default());
+        let mut page = Page::default();
+        network_start(&mut page, &mut runtime, fetch_turn(7))?;
+        assert!(page.calls.last().unwrap().1.get("network").is_none());
+        assert!(!runtime.network_pending());
+        assert_eq!(runtime.network_turn(&mut page, 1, VIEWPORT.size)?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_document_cancels_pending_script_requests() -> Result<()> {
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let wait = std::sync::Mutex::new(wait);
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = calls.clone();
+        let network = crate::script_network::ScriptNetwork::new(std::sync::Arc::new(
+            move |wire: &Value, _| {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = wait.lock().unwrap().recv_timeout(std::time::Duration::from_secs(5));
+                json!({"id":wire["id"],"status":200})
+            },
+        ));
+        let mut runtime = DocumentRuntime::with_resources(Default::default()).with_network(network);
+        let mut page = Page::default();
+        let mut start = fetch_turn(7);
+        start["netRequests"] = json!((0..6).map(|id| json!({"id":id,"method":"GET",
+            "url":"https://example.test/x","headers":[]})).collect::<Vec<_>>());
+        network_start(&mut page, &mut runtime, start)?;
+        // The first display-link tick starts the transfers that the limit allows.
+        assert_eq!(runtime.network_turn(&mut page, 1, VIEWPORT.size)?, None);
+        assert!(runtime.network_pending());
+        // A navigation in the same view loads another document: every request is forgotten.
+        let mut next = Page::default();
+        network_start(&mut next, &mut runtime, turn(1))?;
+        assert!(!runtime.network_pending());
+        for _ in 0..6 {
+            let _ = release.send(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(runtime.network_turn(&mut next, 1, VIEWPORT.size)?, None);
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            crate::script_network::MAX_LIVE_TRANSFERS
+        );
         Ok(())
     }
 }

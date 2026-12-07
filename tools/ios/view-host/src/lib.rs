@@ -33,6 +33,7 @@ mod socket_http1;
 #[path = "../../../../labs/demos/foafnaut/native-desktop/src/tls.rs"]
 mod tls;
 mod network;
+mod script_network;
 mod subresources;
 mod tls_roots;
 
@@ -1169,7 +1170,9 @@ fn commit(
         Navigated::Loaded { session, url, source } => {
             let old = std::mem::replace(&mut view.session, session);
             view.runtime = match resources {
-                Some(resources) => DocumentRuntime::with_resources(resources),
+                // A network document offers script network (fetch, XMLHttpRequest).
+                Some(resources) => DocumentRuntime::with_resources(resources)
+                    .with_network(script_network::ScriptNetwork::new(network::script_answer())),
                 None => DocumentRuntime::default(),
             };
             view.presented_links = PresentedLinks::default();
@@ -1342,7 +1345,18 @@ unsafe extern "C" fn bpk_view_script_presentation(
         layer_facts(view).augment(&mut request, RequestKind::Query, None)?;
         let text = CString::new(serde_json::to_vec(&request)?)?;
         let reply = view.session.text_answer(c"", &text, [width, height])?;
-        validate_turn(&reply.json()?, Some(session), full != 0)?;
+        let turn = reply.json()?;
+        if turn.get("netSync").is_some() || turn.get("netRequests").is_some()
+            || turn.get("netCancels").is_some()
+        {
+            // Script network effects (`script_network.rs`): the turn after its synchronous
+            // effects, in an allocation that web_render_free releases, as the engine's answer.
+            drop(reply);
+            let turn = view.runtime.finish_turn(&mut view.session, turn, [width, height])?;
+            validate_turn(&turn, Some(session), full != 0)?;
+            return engine_owned(&serde_json::to_vec(&turn)?);
+        }
+        validate_turn(&turn, Some(session), full != 0)?;
         Ok(reply.into_raw())
     };
     match catch_unwind(AssertUnwindSafe(run)) {
@@ -1353,6 +1367,54 @@ unsafe extern "C" fn bpk_view_script_presentation(
         }
         Err(_) => std::ptr::null_mut(),
     }
+}
+
+/// A copy of `text` with a NUL in a `malloc` allocation: `web_render_free` (`free`) releases it,
+/// as it releases the engine's own answers.
+fn engine_owned(text: &[u8]) -> Result<*mut c_char> {
+    unsafe extern "C" {
+        fn malloc(size: usize) -> *mut c_void;
+    }
+    if text.contains(&0) {
+        return Err("a script turn answer has a NUL byte".into());
+    }
+    // SAFETY: a new allocation of text.len() + 1 bytes, written in full below.
+    let pointer = unsafe { malloc(text.len() + 1) }.cast::<u8>();
+    if pointer.is_null() {
+        return Err("no memory for a script turn answer".into());
+    }
+    // SAFETY: the allocation holds text.len() + 1 bytes and does not overlap `text`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(text.as_ptr(), pointer, text.len());
+        *pointer.add(text.len()) = 0;
+    }
+    Ok(pointer.cast())
+}
+
+/// The script network turn of the display link (issue 1473): gives the replies of the page's
+/// script requests (fetch, XMLHttpRequest) to the engine in a `net` turn, as the desktop's
+/// `ScriptWake::turn`. `advance` is the page time since the session's clock, as for
+/// `bpk_view_script_presentation`. Writes 1 to `pending` while a request waits or runs (the
+/// display link must keep running), else 0. Answers the validated turn, or null when no reply
+/// came or on an error; release it with `bpk_view_runtime_free`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_script_network(
+    view: &mut ViewHost,
+    advance: u64,
+    width: u32,
+    height: u32,
+    zoom: u32,
+    pending: *mut u8,
+) -> *mut c_char {
+    let answer = runtime_answer(|| {
+        let viewport = page_viewport(view, width, height, zoom)?;
+        view.runtime.network_turn(&mut view.session, advance, viewport.size)
+    });
+    if !pending.is_null() {
+        // SAFETY: the caller gives a writable byte or null.
+        unsafe { *pending = u8::from(view.runtime.network_pending()) };
+    }
+    answer
 }
 
 /// Turns compositor layers on (`on` not 0) or off for the frames and ops that follow

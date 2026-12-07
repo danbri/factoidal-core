@@ -41,6 +41,10 @@ extern char *bpk_view_resize_start(ViewHost *, const char *, uint32_t, uint32_t,
 extern char *bpk_view_touch(ViewHost *, const char *, const char *, uint32_t, uint32_t, uint32_t, uint8_t);
 extern void bpk_view_runtime_free(void *);
 extern char *bpk_view_script_presentation(ViewHost *, uint64_t, uint8_t, uint32_t, uint32_t, uint32_t);
+// Script network of a network page (fetch, XMLHttpRequest; issue 1473; view-host/src/script_network.rs):
+// the `net` turn with the replies that came, or NULL; writes 1 to the last argument while a request
+// waits or runs. Release the answer with bpk_view_runtime_free.
+extern char *bpk_view_script_network(ViewHost *, uint64_t, uint32_t, uint32_t, uint32_t, uint8_t *);
 // The engine-drawn browser chrome (issue 1473, step 1; view-host/src/lib.rs). bpk_view_input takes
 // a touch (kinds 2, 3, 4, 14; UIKit points), a typed code point (kind 9) or a key down (kind 16, USB
 // HID usage, modifiers in flags) and answers the kBrowser* bits. bpk_view_document answers the
@@ -450,6 +454,8 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     BOOL _needsRender;
     // A network navigation loads on its thread: the display link runs and polls it.
     BOOL _navigationLoading;
+    // A script request of the page waits or runs (bpk_view_script_network): the display link runs.
+    BOOL _scriptNetworkPending;
     BOOL _turnThisTick;
     BOOL _lastRenderOK;
     uint8_t _lastNativeAnimation;
@@ -994,6 +1000,7 @@ static void logRuntimeError(NSString *problem) {
     self.documentURL = next[@"url"];
     _started = NO;
     _scriptSession = nil;
+    _scriptNetworkPending = NO;
     _scriptWake = nil;
     _scriptInitialClock = 0;
     _scriptClock = 0;
@@ -1852,6 +1859,29 @@ static void printLine(NSDictionary *fields) {
     }
 }
 
+/// The replies of the page's script requests go to the engine in a `net` turn (the desktop's
+/// ScriptWake::turn); the requests run on threads of the view host, off the main thread.
+- (void)updateScriptNetworkAt:(uint64_t)time width:(uint32_t)width height:(uint32_t)height
+                    zoomUnit:(uint32_t)zoomUnit {
+    uint8_t pending = 0;
+    if (!_scriptSession) {
+        _scriptNetworkPending = NO;
+        return;
+    }
+    uint64_t elapsed = BubblePopPageTimeMs(time, _scriptStartViewTimeMs, _scriptInitialClock);
+    uint64_t advance = elapsed > _scriptClock ? elapsed - _scriptClock : 0;
+    id turn = takeJSONReply(bpk_view_script_network(_host, advance, width, height, zoomUnit, &pending),
+        bpk_view_runtime_free);
+    _scriptNetworkPending = pending != 0;
+    if (![turn isKindOfClass:NSDictionary.class]) return;
+    if (turn[@"error"]) {
+        logRuntimeError(turn[@"error"]);
+        return;
+    }
+    _turnThisTick = YES;
+    [self takeTurn:turn full:NO];
+}
+
 /// Reads the launch argument kAnimationScaleKey: 0 (rule off), 1, 2 or 3; absent or another value:
 /// kDefaultAnimationScaleWithLayers with layers (readLayers runs first), else
 /// kDefaultAnimationScale. Sets _animationZoomUnit.
@@ -2001,6 +2031,7 @@ static void printLine(NSDictionary *fields) {
     if (_started) [self updateRuntimeViewportWidth:width height:height zoomUnit:zoomUnit];
     else [self startDocumentWidth:width height:height zoomUnit:zoomUnit];
     [self updatePresentationAt:turnTime width:width height:height zoomUnit:zoomUnit];
+    [self updateScriptNetworkAt:turnTime width:width height:height zoomUnit:zoomUnit];
     CFTimeInterval presented = CACurrentMediaTime();
     // No work when nothing changes: the last render call presented its frame and said that nothing
     // animates natively, and no turn, touch, layout or size change has come since. The tick makes
@@ -2111,7 +2142,7 @@ static void printLine(NSDictionary *fields) {
         _shownPageClockMs = _scriptSession ? pageClock : 0;
     }
     if (firstShown) [self submitTouch:nil width:width height:height zoomUnit:zoomUnit];
-    BOOL animating = _needsRender || _navigationLoading || _flingVelocity != 0 ||
+    BOOL animating = _needsRender || _navigationLoading || _flingVelocity != 0 || _scriptNetworkPending ||
         (rendered && (nativeAnimation || _scriptWake != nil || rescale));
     if (animating && !_displayLink) {
         [self endIdle];

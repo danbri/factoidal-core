@@ -20,6 +20,7 @@ pub mod profile_files;
 pub mod query;
 pub mod render;
 pub mod runtime;
+pub mod script_network;
 pub mod selection;
 pub mod session;
 

@@ -211,8 +211,6 @@ fn start_document_session(
     finish_document_turn(page, turn, viewport.size, document.remote)
 }
 
-const MAX_SYNC_EFFECTS: usize = 64;
-
 fn finish_document_turn(
     page: &mut Session<'_>,
     turn: Value,
@@ -253,67 +251,7 @@ fn finish_script_start(
     finish_script_turn(turn, reply, script_network::failure)
 }
 
-/// Lean rolls back a turn that waits for a synchronous effect and resumes it
-/// with each reply. Only a completed turn updates the displayed session.
-fn finish_script_turn(
-    mut turn: Value,
-    mut continue_turn: impl FnMut(Value) -> Result<Value, Box<dyn Error>>,
-    mut answer: impl FnMut(&Value) -> Value,
-) -> Result<Value, Box<dyn Error>> {
-    let mut suspended_session = None;
-    for effects in 0..=MAX_SYNC_EFFECTS {
-        let session = turn["session"].as_u64();
-        if suspended_session.is_some() && suspended_session != session {
-            return Err("script turn changed session during a continuation".into());
-        }
-        let Some(request) = turn.get("netSync") else {
-            validate_turn(&turn)?;
-            return Ok(turn);
-        };
-        let Some(session) = session else {
-            return Err("malformed engine script continuation".into());
-        };
-        let Some(id) = request["id"].as_u64() else {
-            return Err("malformed engine script continuation".into());
-        };
-        let resolve = request["resolve"] == true;
-        if !turn.as_object().is_some_and(|fields| {
-            fields
-                .keys()
-                .all(|key| matches!(key.as_str(), "session" | "netSync" | "nextSession"))
-        }) || turn.get("nextSession").is_some_and(|value| !value.is_u64())
-            || request
-                .get("resolve")
-                .is_some_and(|value| !value.is_boolean())
-            || !request["method"]
-                .as_str()
-                .is_some_and(|method| method.is_empty() == resolve)
-            || !request["url"].as_str().is_some_and(|url| !url.is_empty())
-            || !request["headers"].as_array().is_some_and(|headers| {
-                headers.iter().all(|field| {
-                    field
-                        .as_array()
-                        .is_some_and(|pair| pair.len() == 2 && pair.iter().all(Value::is_string))
-                })
-            })
-        {
-            return Err("malformed engine script continuation".into());
-        }
-        if effects == MAX_SYNC_EFFECTS {
-            break;
-        }
-        suspended_session = Some(session);
-        let response = answer(request);
-        if response["id"].as_u64() != Some(id) {
-            return Err("script continuation received a different effect ID".into());
-        }
-        turn = continue_turn(json!({
-            "op":"scriptSession","action":"syncAnswer","session":session,
-            "answer":response
-        }))?;
-    }
-    Err("engine script turn exceeded the continuation limit".into())
-}
+use bubblepop_native_core::script_network::finish_script_turn;
 
 // Explicit smoke fixtures require the page script to finish without an error.
 fn check_turn(turn: &Value) -> Result<(), Box<dyn Error>> {
@@ -5251,7 +5189,7 @@ mod tests {
                 .to_string()
                 .contains("continuation limit")
         );
-        assert_eq!(declines, MAX_SYNC_EFFECTS);
+        assert_eq!(declines, bubblepop_native_core::script_network::MAX_SYNC_EFFECTS);
     }
 
     #[test]
