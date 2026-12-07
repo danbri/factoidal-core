@@ -1121,7 +1121,7 @@ private def starredAnswer (snapshot url : String) : Option String :=
   starredAnswer marked "https://example.test/b" == some "{\"bookmarked\":false}" &&
   ((readProfile marked).toOption.map (·.map Prod.fst)) == some [bookmarkPath "https://example.test/a"] &&
   (let unmarked := snapshotOf (profileTransaction (.object [("action",.string "unbookmark"),
-      ("url",.string "https://example.test/a"),("now",num 6000),("snapshot",.string marked)]))
+      ("url",.string "https://example.test/a"),("now",num 6000),("snapshot",.string marked)]));
     starredAnswer unmarked "https://example.test/a" == some "{\"bookmarked\":false}")
 -- The TLS trust anchors and the remote pod are settings of the profile.
 #guard let chosen := snapshotOf (profileTransaction (.object [("action",.string "tlsRoots"),("argument",.string "webpki")]))
@@ -1173,7 +1173,8 @@ private def starredAnswer (snapshot url : String) : Option String :=
   | some (.string saved) =>
     (profileTransaction (.object [("action", .string "desktopSettingsRead"), ("snapshot", .string saved)])).toOption ==
       some (Json.object [themeShell "arcade", ("textZoom", num 265), ("textZoomUnit", num 200),
-        ("scripts",.string "quickjs"),("permitAudio",.bool false),("diagnostics",.array [])]).toString &&
+        ("tlsRoots",.string "platform"),("remotePod",.string ""),
+        ("scripts",.string "quickjs"),("permitAudio",.bool false),("boringMode",.bool true),("diagnostics",.array [])]).toString &&
     ((readProfile saved).toOption.bind (·.lookup settingsPath) >>= parse).map
       (fun json => let next := Settings.ofDoc json; (next.theme, next.scripts)) == some ("arcade", "quickjs")
   | _ => false
