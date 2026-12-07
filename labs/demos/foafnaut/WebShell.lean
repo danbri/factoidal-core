@@ -2840,21 +2840,75 @@ theorem navigationOffline_no_status {status : Nat} (transport : String) (h : sta
 #guard !navigationOffline 0 "tls" && !navigationOffline 0 "protocol" && !navigationOffline 0 "other"
 #guard !navigationOffline 0 ""
 
+/-- The class of a raw socket error number of the operating system family `os` (`darwin`: iOS
+and macOS, `<sys/errno.h>`; `linux`: Linux and Android, `asm-generic/errno.h`), for a number
+whose error kind the host could not name. Rust's standard library gives `EHOSTDOWN` as
+`Uncategorized`, so the host gives `other` and the number. On 2026-12-07, on an iPhone with
+Wi-Fi and cellular off, a load of w3.org showed "Load failed", not the offline page
+(https://github.com/danbri/factoidal-core/issues/1473); the host's facts of that run are not
+known, so each number of these tables that means "no route or no network" is in it.
+Says: the class of the numbers in the tables. Does not say: that a number not in a table is not
+an offline error; it is `other`. -/
+def errnoTransport (os : String) (errno : Nat) : String :=
+  let table : List (Nat × String) :=
+    if os == "darwin" then
+      [(32, "reset"), (49, "unreachable"), (50, "unreachable"), (51, "unreachable"),
+       (52, "reset"), (53, "reset"), (54, "reset"), (57, "reset"), (60, "timeout"),
+       (61, "refused"), (64, "unreachable"), (65, "unreachable")]
+    else if os == "linux" then
+      [(32, "reset"), (99, "unreachable"), (100, "unreachable"), (101, "unreachable"),
+       (102, "reset"), (103, "reset"), (104, "reset"), (107, "reset"), (110, "timeout"),
+       (111, "refused"), (112, "unreachable"), (113, "unreachable")]
+    else []
+  (table.lookup errno).getD "other"
+
+/-- The class of a failed wire: the host's named fact when it names one of `offlineTransports`
+or `tls`/`protocol`, else the class of the raw number (`errnoTransport`). -/
+def navigationTransport (transport os : String) (errno : Nat) : String :=
+  if transport == "other" && errno != 0 then errnoTransport os errno else transport
+
+#guard navigationTransport "other" "darwin" 64 == "unreachable"   -- EHOSTDOWN
+#guard navigationTransport "other" "darwin" 51 == "unreachable"   -- ENETUNREACH
+#guard navigationTransport "other" "darwin" 50 == "unreachable"   -- ENETDOWN
+#guard navigationTransport "other" "darwin" 65 == "unreachable"   -- EHOSTUNREACH
+#guard navigationTransport "other" "darwin" 57 == "reset"         -- ENOTCONN
+#guard navigationTransport "other" "darwin" 61 == "refused"       -- ECONNREFUSED
+#guard navigationTransport "other" "darwin" 60 == "timeout"       -- ETIMEDOUT
+#guard navigationTransport "other" "linux" 112 == "unreachable"   -- EHOSTDOWN
+#guard navigationTransport "other" "linux" 101 == "unreachable"   -- ENETUNREACH
+#guard navigationTransport "other" "linux" 100 == "unreachable"   -- ENETDOWN
+#guard navigationTransport "other" "darwin" 2 == "other"          -- ENOENT
+#guard navigationTransport "other" "" 64 == "other"
+#guard navigationTransport "other" "darwin" 0 == "other"
+#guard navigationTransport "tls" "darwin" 64 == "tls"
+#guard navigationTransport "dns" "darwin" 0 == "dns"
+
 /-- Op `navigationFailure`: the host's facts about a navigation that failed (`status`: the HTTP
-status of a response, 0 for none; `transport`: the fact of `offlineTransports` or another; `why`:
-the reason, for the record only). Answers `offline` and, when true, the built-in page to show
-(`page` "offline", `url` `offlinePageURL`). The address field keeps the failed URL (`display` of
-`pendingNavigationAnswer`), and the history entry is the failed URL. -/
+status of a response, 0 for none; `transport`: the fact of `offlineTransports` or another;
+`errno` and `os`: the raw error number of the failed wire and its family, 0 and "" for none;
+`why`: the reason, for the record only). Answers `offline`, the class (`transport`) that decided
+it, and, when offline, the built-in page to show (`page` "offline", `url` `offlinePageURL`). The
+address field keeps the failed URL (`display` of `pendingNavigationAnswer`), and the history
+entry is the failed URL. -/
 def navigationFailureAnswer (request : JSON.Json) : JSON.Json :=
-  if navigationOffline (nat request "status") (str request "transport") then
-    .object [("offline", .bool true), ("page", .string "offline"), ("url", .string offlinePageURL)]
-  else .object [("offline", .bool false)]
+  let transport := navigationTransport (str request "transport") (str request "os") (nat request "errno")
+  if navigationOffline (nat request "status") transport then
+    .object [("offline", .bool true), ("transport", .string transport), ("page", .string "offline"),
+      ("url", .string offlinePageURL)]
+  else .object [("offline", .bool false), ("transport", .string transport)]
 
 #guard navigationFailureAnswer (.object [("status", .number "0"), ("transport", .string "dns")]) ==
-  .object [("offline", .bool true), ("page", .string "offline"), ("url", .string "foafnaut://offline")]
+  .object [("offline", .bool true), ("transport", .string "dns"), ("page", .string "offline"),
+    ("url", .string "foafnaut://offline")]
 #guard navigationFailureAnswer (.object [("status", .number "404"), ("transport", .string "")]) ==
-  .object [("offline", .bool false)]
-#guard navigationFailureAnswer (.object [("transport", .string "tls")]) == .object [("offline", .bool false)]
+  .object [("offline", .bool false), ("transport", .string "")]
+#guard navigationFailureAnswer (.object [("transport", .string "tls")]) ==
+  .object [("offline", .bool false), ("transport", .string "tls")]
+-- EHOSTDOWN on an iPhone: kind `other`, number 64: offline.
+#guard (navigationFailureAnswer (.object [("status", .number "0"), ("transport", .string "other"),
+  ("errno", .number "64"), ("os", .string "darwin")])) ==
+  .object [("offline", .bool true), ("transport", .string "unreachable"), ("page", .string "offline"),
+    ("url", .string "foafnaut://offline")]
 
 def FindState.ofJson (j : JSON.Json) : FindState :=
   let openBar := flag j "open"

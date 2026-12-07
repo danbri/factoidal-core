@@ -34,6 +34,7 @@ mod socket_http1;
 mod tls;
 mod network;
 mod offline_page;
+mod wire_fact;
 mod script_network;
 mod subresources;
 mod tls_roots;

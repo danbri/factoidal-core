@@ -138,11 +138,16 @@ pub(super) enum Navigated<Q> {
 /// status of a response (0 for none) and the host's fact about the wire that failed
 /// (`dns`, `refused`, `reset`, `timeout`, `unreachable`, `tls`, `protocol`, `other`; "" when no
 /// wire failed). The engine decides what they mean.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoadFailure {
     pub why: String,
     pub status: u64,
     pub transport: String,
+    /// The raw error number of the operating system for the failed wire, 0 for none; the
+    /// engine classes a number whose kind the host could not name (`WebShell.errnoTransport`).
+    pub errno: i32,
+    /// The family of `errno` (`wire_fact::OS_FAMILY`: `darwin`, `linux`), "" for none.
+    pub os: String,
 }
 
 impl std::fmt::Display for LoadFailure {
@@ -158,7 +163,7 @@ impl LoadFailure {
     pub fn of(error: &(dyn std::error::Error + 'static)) -> Self {
         match error.downcast_ref::<Self>() {
             Some(failure) => failure.clone(),
-            None => Self { why: error.to_string(), status: 0, transport: String::new() },
+            None => Self { why: error.to_string(), ..Self::default() },
         }
     }
 }
@@ -804,11 +809,22 @@ impl BrowserView {
                 let failure = LoadFailure::of(error.as_ref());
                 let reason = failure.why.clone();
                 if self.offline.is_none() {
+                    eprintln!("{}", json!({"bubblepopBrowser":"loadFailure","url":destination.url,
+                        "status":failure.status,"transport":failure.transport,"errno":failure.errno,
+                        "os":failure.os,"why":failure.why,"offline":"no offline page"}));
                     return Ok(Navigated::Failed(reason));
                 }
-                // The engine decides whether the failure shows the offline page.
+                // The engine decides whether the failure shows the offline page, from the host's
+                // facts: the named fact and the raw error number.
                 let answer = old.call("", &json!({"op":"navigationFailure","status":failure.status,
-                    "transport":failure.transport,"why":failure.why,"url":destination.url}), [1, 1])?;
+                    "transport":failure.transport,"errno":failure.errno,"os":failure.os,
+                    "why":failure.why,"url":destination.url}), [1, 1])?;
+                // One console line for each failed navigation: the host's facts and the class
+                // that the engine chose (the next phone run shows why a failure was not offline).
+                eprintln!("{}", json!({"bubblepopBrowser":"loadFailure","url":destination.url,
+                    "status":failure.status,"transport":failure.transport,"errno":failure.errno,
+                    "os":failure.os,"why":failure.why,"class":answer["transport"],
+                    "offline":answer["offline"]}));
                 if answer["offline"] == true {
                     return Ok(Navigated::Offline { destination, reason });
                 }
@@ -1500,7 +1516,7 @@ mod tests {
         // A connection error before any response: the engine chooses the offline page.
         log.borrow_mut().clear();
         let refused = |_: &mut Fake, _: &Destination| -> Result<(String, String)> {
-            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "refused".into() }))
+            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "refused".into(), ..LoadFailure::default() }))
         };
         let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), web_destination(failed), refused)?;
         let Navigated::Offline { destination, reason } = done else {
@@ -1527,13 +1543,13 @@ mod tests {
         assert!(!ops(&log).contains(&(2, "stateProfile:visit".to_owned())), "no history visit for an error page");
         // An HTTP 404 is not offline: the failure stays a failure with the old page.
         let not_found = |_: &mut Fake, _: &Destination| -> Result<(String, String)> {
-            Err(Box::new(LoadFailure { why: "not found".into(), status: 404, transport: String::new() }))
+            Err(Box::new(LoadFailure { why: "not found".into(), status: 404, transport: String::new(), ..LoadFailure::default() }))
         };
         let done = view.navigate(&mut page, || Ok(Fake::new(3, &log)), web_destination("https://example.org/missing"), not_found)?;
         assert!(matches!(done, Navigated::Failed(ref reason) if reason == "not found"));
         // A TLS refusal is not offline either.
         let tls = |_: &mut Fake, _: &Destination| -> Result<(String, String)> {
-            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "tls".into() }))
+            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "tls".into(), ..LoadFailure::default() }))
         };
         let done = view.navigate(&mut page, || Ok(Fake::new(4, &log)), web_destination("https://bad-cert.example/"), tls)?;
         assert!(matches!(done, Navigated::Failed(_)));
@@ -1551,7 +1567,7 @@ mod tests {
         let log = Rc::new(RefCell::new(Vec::new()));
         let (mut view, mut page) = open(&log)?;
         let refused = |_: &mut Fake, _: &Destination| -> Result<(String, String)> {
-            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "refused".into() }))
+            Err(Box::new(LoadFailure { why: "network error".into(), status: 0, transport: "refused".into(), ..LoadFailure::default() }))
         };
         let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), web_destination("https://x.example/"), refused)?;
         assert!(matches!(done, Navigated::Failed(_)));

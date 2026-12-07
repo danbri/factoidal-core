@@ -437,3 +437,22 @@ impl Clipboard for MemoryClip {
         *self.0.borrow_mut() = text.to_owned();
     }
 }
+
+#[test]
+fn every_built_in_page_route_gives_a_destination() -> Result<()> {
+    // A typed `foafnaut://offline` did nothing on the iPhone (2026-12-07): the route was dropped
+    // here. Each page that the engine routes reaches the host, which loads it or fails visibly.
+    for (name, url) in [
+        ("offline", "foafnaut://offline"),
+        ("app", "foafnaut://app/first"),
+        ("settings", "foafnaut://settings"),
+        ("accessibility", "foafnaut://accessibility"),
+    ] {
+        let route = json!({"route":"page","name":name,"url":url});
+        let destination = route_destination::<Grant>(&route).ok_or("no destination")?;
+        assert_eq!(destination.page.as_deref(), Some(name));
+        assert_eq!(destination.url, url);
+    }
+    assert!(route_destination::<Grant>(&json!({"route":"page","url":"foafnaut://x"})).is_none());
+    Ok(())
+}
