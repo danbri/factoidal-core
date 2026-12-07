@@ -529,6 +529,7 @@ fn call_and_draw(
             *out = u8::from(header["nativeAnimation"].as_bool().unwrap_or(false));
         }
         let scroll = header["scrollPosition"].as_u64();
+        let over = header["overscroll"].as_i64();
         view.next_zoom_unit = header["nextZoomUnit"].as_u64()
             .and_then(|unit| u32::try_from(unit).ok()).unwrap_or(0);
         view.frame_class = match &header["frameClass"] {
@@ -566,6 +567,7 @@ fn call_and_draw(
                     // frame and size of a frame that is on the screen.
                     browser.frame_done(link_frame.token, scroll, size,
                         outcome.submitted() || (outcome.satisfied() && shown));
+                    browser.overscroll_done(over);
                 }
                 Ok(Drawn::Code(match outcome {
                     gpu::CompositeOutcome::Presented => FRAME_PRESENTED,
@@ -828,6 +830,22 @@ extern "C" fn bpk_view_scroll_by(view: &mut ViewHost, dy: f64, zoom: u32) -> u32
     let motion = (dy * f64::from(zoom.max(1)) / 100.0).round().clamp(-1.0e6, 1.0e6) as i32;
     browser.scroll_by(motion);
     1
+}
+
+/// A phase of the scroll gesture (browser mode): 1 a finger moves the page, 2 a fling moves it
+/// (a pull past an edge follows the motion: the rubber band), 3 the end (a pull returns to the
+/// edge). Answers 1, or 0 when the browser is off.
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_scroll_phase(view: &mut ViewHost, phase: u32) -> u32 {
+    let Some(browser) = view.browser.as_mut() else { return 0 };
+    browser.scroll_phase(phase);
+    1
+}
+
+/// 1 while the page is pulled past an edge (the display link runs until the return ends).
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_pulled(view: &ViewHost) -> u8 {
+    u8::from(view.browser.as_ref().is_some_and(|browser| browser.pulled()))
 }
 
 /// The end of a pinch on the page (browser mode): `factor` the pinch scale, `focus_y` the

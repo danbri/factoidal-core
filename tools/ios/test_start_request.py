@@ -54,12 +54,16 @@ check("each fling step is timed to the tick's targetTimestamp, not to the callba
       and "_flingLast = _tickTarget > 0 ? _tickTarget : CACurrentMediaTime();" in view
       and "CFTimeInterval now = CACurrentMediaTime();\n    double ms = MIN((now - _flingLast)" not in view)
 check("a touch during a fling stops it and is not sent to the page",
-      "if (_flingVelocity != 0) {\n        _flingVelocity = 0;\n        _flingStopTouch = touch;" in view
+      "if (_flingVelocity != 0) {\n        _flingVelocity = 0;\n        if (_host) bpk_view_scroll_phase(_host, 3);\n        _flingStopTouch = touch;" in view
       and view.count("if (_flingStopTouch && [touches containsObject:_flingStopTouch])") == 3)
 check("a pan or fling asks for 120 Hz and the animation rate comes back after it",
       "kScrollPreferredHz = 120;" in view
       and "CAFrameRateRangeMake(kScrollMinimumHz, kScrollPreferredHz, kScrollPreferredHz)" in view
       and "[self setScrollRate:YES];" in view and view.count("[self setScrollRate:NO];") >= 3)
+check("the rubber band: the view sends the gesture phase and keeps frames while the page is pulled",
+      "bpk_view_scroll_phase(_host, 1);" in view and "bpk_view_scroll_phase(_host, 2);" in view
+      and view.count("bpk_view_scroll_phase(_host, 3);") >= 4 and "[self endFlingAtEdge];" in view
+      and "if (_host && bpk_view_pulled(_host) && _flingVelocity == 0 &&" in view)
 check("the end of a pinch asks the engine for the text zoom (bpk_view_pinch)",
       "bpk_view_pinch(_host, pinch.scale, focusY, width, height, [self gestureZoomUnit])" in view
       and "UIGestureRecognizerStateEnded || !_host" in view)

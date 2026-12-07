@@ -59,6 +59,10 @@ extern uint8_t bpk_view_address_focused(const ViewHost *);
 // Pan and pinch on the page in browser mode (issue 1473): content movement in UIKit points (the
 // next frame sends wheelMotion), and the end of a pinch (the engine chooses the text zoom).
 extern uint32_t bpk_view_scroll_by(ViewHost *, double dy, uint32_t zoomUnit);
+// The phases of a scroll gesture for the rubber band (1 finger, 2 fling, 3 end), and 1 while the
+// page is pulled past an edge (the engine decides the pull and its return: WebHistory.rubberBand).
+extern uint32_t bpk_view_scroll_phase(ViewHost *, uint32_t phase);
+extern uint8_t bpk_view_pulled(const ViewHost *);
 extern int32_t bpk_view_pinch(ViewHost *, double factor, double focusY, uint32_t width, uint32_t height,
     uint32_t zoomUnit);
 // Scroll conventions of UIScrollView (boring mode, owner 2026-12-07; sources in section 3a of
@@ -1702,6 +1706,7 @@ static void printLine(NSDictionary *fields) {
     // UIScrollView: a touch on a page that is in a fling stops the fling; it is not a tap.
     if (_flingVelocity != 0) {
         _flingVelocity = 0;
+        if (_host) bpk_view_scroll_phase(_host, 3);
         _flingStopTouch = touch;
         fprintf(stderr, "{\"bubblepopFling\":\"stoppedByTouch\"}\n");
         return;
@@ -1790,7 +1795,10 @@ static void printLine(NSDictionary *fields) {
 }
 
 - (void)pagePan:(UIPanGestureRecognizer *)pan {
-    if (pan.state == UIGestureRecognizerStateBegan) _flingVelocity = 0;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        _flingVelocity = 0;
+        if (_host) bpk_view_scroll_phase(_host, 1);
+    }
     if (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged) {
         double dy = [pan translationInView:self].y;
         [pan setTranslation:CGPointZero inView:self];
@@ -1800,14 +1808,18 @@ static void printLine(NSDictionary *fields) {
         // recognizer's velocity at release. Steps are timed from the last tick's target time.
         _flingVelocity = [pan velocityInView:self].y / 1000.0;
         _flingLast = _tickTarget > 0 ? _tickTarget : CACurrentMediaTime();
-        if (fabs(_flingVelocity) < kFlingStopPointsPerMs) {
+        // UIScrollView: a release while the page is pulled past an edge returns it, no fling.
+        if (fabs(_flingVelocity) < kFlingStopPointsPerMs || (_host && bpk_view_pulled(_host))) {
             _flingVelocity = 0;
+            if (_host) bpk_view_scroll_phase(_host, 3);
             [self setScrollRate:NO];
-        } else {
-            _needsRender = YES;
-            [self setNeedsLayout];
+        } else if (_host) {
+            bpk_view_scroll_phase(_host, 2);
         }
+        _needsRender = YES;
+        [self setNeedsLayout];
     } else if (pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) {
+        if (_host) bpk_view_scroll_phase(_host, 3);
         [self setScrollRate:NO];
     }
 }
@@ -1826,8 +1838,19 @@ static void printLine(NSDictionary *fields) {
     [self scrollPageBy:distance];
     if (fabs(_flingVelocity) < kFlingStopPointsPerMs) {
         _flingVelocity = 0;
+        if (_host) bpk_view_scroll_phase(_host, 3);
         [self setScrollRate:NO];
     }
+}
+
+/// After a frame of a fling: a fling that reached an edge (the engine gave a pull) stops there and
+/// the pull returns (UIScrollView bounces at the edge). Its bounce is the pull of one step, not a
+/// height from the speed (record section 3a, open item).
+- (void)endFlingAtEdge {
+    if (_flingVelocity == 0 || !_host || !bpk_view_pulled(_host)) return;
+    _flingVelocity = 0;
+    bpk_view_scroll_phase(_host, 3);
+    _needsRender = YES;
 }
 
 /// The end of a pinch: the engine chooses the new text zoom from the pinch scale; the scroll
@@ -2168,6 +2191,10 @@ static void printLine(NSDictionary *fields) {
         _shownPageClockMs = _scriptSession ? pageClock : 0;
     }
     if (firstShown) [self submitTouch:nil width:width height:height zoomUnit:zoomUnit];
+    // (a pull past an edge animates until the engine ends its return: bpk_view_pulled)
+    if (_host && bpk_view_pulled(_host) && _flingVelocity == 0 &&
+        _pagePan.state != UIGestureRecognizerStateBegan && _pagePan.state != UIGestureRecognizerStateChanged)
+        _needsRender = YES;
     BOOL animating = _needsRender || _navigationLoading || _flingVelocity != 0 ||
         (rendered && (nativeAnimation || _scriptWake != nil || rescale));
     if (animating && !_displayLink) {
@@ -2680,6 +2707,7 @@ static double median(double *values, int count) {
     if (_navigationLoading && _host) [self pollNavigation];
     [self stepFlingTo:link.targetTimestamp];
     [self drawFrame];
+    [self endFlingAtEdge];
 }
 
 /// The end of a network navigation (bpk_view_poll_navigation): the new document, or the failure
