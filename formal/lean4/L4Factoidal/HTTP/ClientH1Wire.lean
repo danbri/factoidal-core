@@ -100,22 +100,135 @@ private def browserUserAgent : String := "Foafnaut (https://github.com/danbri/fa
 
 private def withBrowserIdentity (headers : Headers) : Except String Headers :=
   if headers.contains .userAgent then .ok headers
-  else requireSome (headers.insert? "User-Agent" browserUserAgent) "invalid browser User-Agent"
+  else (headers.insert .userAgent ·) <$>
+    requireSome (Header.Value.ofString? browserUserAgent) "invalid browser User-Agent"
 
 private theorem withBrowserIdentity_preserves_explicit (headers : Headers)
     (present : headers.contains .userAgent = true) :
     withBrowserIdentity headers = .ok headers := by
   simp [withBrowserIdentity, present]
 
+/-- Add the policy wire's fields, in order, after `Host`. A `Host` field of the wire is refused. -/
+private def addWireFields : List (String × String) → Headers → Except String Headers
+  | [], headers => .ok headers
+  | (name, value) :: rest, headers => do
+    let typedName ← requireSome (Header.Name.ofString? name) "invalid HTTP header name"
+    if typedName == .host then throw "HTTP policy wire supplied a Host header"
+    addWireFields rest (← requireSome (headers.insert? name value) "invalid HTTP header value")
+
 private def requestHead (wire : Wire) (url : WHATWG.URL.Url) : Except String Request.Head := do
   let method ← requireSome (Method.ofString? wire.method) "invalid HTTP method"
   let uri ← requestTarget url
-  let mut headers ← requireSome (({} : Headers).insert? "Host" url.hostGetter) "invalid HTTP Host"
-  for (name, value) in wire.headers do
-    let typedName ← requireSome (Header.Name.ofString? name) "invalid HTTP header name"
-    if typedName == .host then throw "HTTP policy wire supplied a Host header"
-    headers ← requireSome (headers.insert? name value) "invalid HTTP header value"
+  let host ← requireSome (Header.Value.ofString? url.hostGetter) "invalid HTTP Host"
+  let headers ← addWireFields wire.headers (({} : Headers).insert .host host)
   pure { method, uri, version := .v11, headers := ← withBrowserIdentity headers }
+
+/-! ### The Host field (RFC 9112 §3.2, issue 1480) -/
+
+/-- The `Host` fields of a header list, in order. -/
+def hostFields (headers : Headers) : List (Header.Name × Header.Value) :=
+  headers.toList.filter (·.1 == Header.Name.host)
+
+private theorem toList_insert (headers : Headers) (n : Header.Name) (v : Header.Value) :
+    (headers.insert n v).toList = headers.toList ++ [(n, v)] := by
+  simp [Headers.insert, Headers.toList, Std.Internal.IndexMultiMap.insert,
+    Std.Internal.IndexMultiMap.toList]
+
+private theorem insert?_fields (headers out : Headers) (name value : String)
+    (h : headers.insert? name value = some out) :
+    ∃ n v, Header.Name.ofString? name = some n ∧ out.toList = headers.toList ++ [(n, v)] := by
+  unfold Headers.insert? at h
+  cases hn : Header.Name.ofString? name with
+  | none => simp [hn] at h
+  | some n =>
+    cases hv : Header.Value.ofString? value with
+    | none => simp [hn, hv] at h
+    | some v =>
+      simp only [hn, hv, Option.bind_eq_bind, Option.bind_some, Option.pure_def, Option.some.injEq] at h
+      subst h
+      exact ⟨n, v, rfl, toList_insert headers n v⟩
+
+private theorem hostFields_insert_other (headers out : Headers) (name value : String) (n : Header.Name)
+    (hn : Header.Name.ofString? name = some n) (hhost : (n == Header.Name.host) = false)
+    (h : headers.insert? name value = some out) : hostFields out = hostFields headers := by
+  obtain ⟨n', v, hn', hout⟩ := insert?_fields headers out name value h
+  rw [hn] at hn'
+  cases hn'
+  simp [hostFields, hout, List.filter_append, hhost]
+
+private theorem addWireFields_host (fields : List (String × String)) (headers out : Headers)
+    (h : addWireFields fields headers = .ok out) : hostFields out = hostFields headers := by
+  induction fields generalizing headers with
+  | nil => simp only [addWireFields, Except.ok.injEq] at h; rw [h]
+  | cons field rest ih =>
+    obtain ⟨name, value⟩ := field
+    simp only [addWireFields, requireSome] at h
+    cases hn : Header.Name.ofString? name with
+    | none => simp [hn, Option.elim, bind, Except.bind] at h
+    | some n =>
+      cases hhost : (n == Header.Name.host) with
+      | true => simp [hn, hhost, Option.elim, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+      | false =>
+        cases hi : headers.insert? name value with
+        | none => simp [hn, hhost, hi, Option.elim, bind, Except.bind] at h
+        | some next =>
+          simp only [hn, hhost, hi, Option.elim, bind, Except.bind, Bool.false_eq_true, if_false] at h
+          rw [ih next h, hostFields_insert_other headers next name value n hn hhost hi]
+
+/-- Kind: security theorem (RFC 9112 §3.2; issue 1480). Says: a request head that the native
+HTTP/1.1 wire builds has exactly one `Host` field, and its value is the codec's form
+(`Header.Value.ofString?`) of the URL's host getter (WHATWG URL: host, then `:port` when the URL
+names a port other than its scheme's default), that is, the authority of the target URI without
+user information (a URL with user information is refused before this, `startWith`). A `Host`
+field that the policy wire supplies is refused, so it cannot add a second one.
+Does not say: that the codec's machine adds no `Host` field when it encodes (it adds
+Content-Length and Connection), nor that the socket goes to that host (`endpointAddress`). -/
+theorem requestHead_host (wire : Wire) (url : WHATWG.URL.Url) (head : Request.Head)
+    (h : requestHead wire url = .ok head) :
+    ∃ v, Header.Value.ofString? url.hostGetter = some v ∧
+      hostFields head.headers = [(Header.Name.host, v)] := by
+  simp only [requestHead, requireSome, Option.elim, bind, Except.bind] at h
+  cases hm : Method.ofString? wire.method with
+  | none => simp [hm] at h
+  | some method =>
+    simp only [hm] at h
+    cases ht : requestTarget url with
+    | error e => simp [ht] at h
+    | ok uri =>
+      simp only [ht] at h
+      cases hv : Header.Value.ofString? url.hostGetter with
+      | none => simp [hv] at h
+      | some v =>
+        simp only [hv] at h
+        cases ha : addWireFields wire.headers (({} : Headers).insert .host v) with
+        | error e => simp [ha] at h
+        | ok headers =>
+          simp only [ha] at h
+          have hh : hostFields headers = [(Header.Name.host, v)] := by
+            rw [addWireFields_host _ _ _ ha]
+            simp [hostFields, toList_insert, show (∅ : Headers).toList = [] from rfl]
+          refine ⟨v, rfl, ?_⟩
+          cases hw : withBrowserIdentity headers with
+          | error e => simp [hw] at h
+          | ok final =>
+            simp only [hw, pure, Except.pure, Except.ok.injEq] at h
+            subst h
+            show hostFields final = _
+            unfold withBrowserIdentity at hw
+            split at hw
+            · simp only [Except.ok.injEq] at hw
+              subst hw; exact hh
+            · cases hu : Header.Value.ofString? browserUserAgent with
+              | none => simp [hu, requireSome, Option.elim, Functor.map, Except.map] at hw
+              | some ua =>
+                simp only [hu, requireSome, Option.elim, Functor.map, Except.map, Except.ok.injEq] at hw
+                subst hw
+                unfold hostFields at hh ⊢
+                rw [toList_insert, List.filter_append, hh]
+                rfl
+
+#guard Header.Name.ofString? "Host" == some .host
+#guard Header.Name.ofString? "User-Agent" == some .userAgent
 
 private def endpointAddress (wire : Wire) (host : String) (port : Nat) : Except String String :=
   if wire.address.isEmpty then
@@ -281,5 +394,6 @@ theorem streaming_drain_requires_output (id : Nat) (input : ClientH1.StreamInput
 #print axioms streaming_drain_requires_output
 #print axioms requestTarget_preserves_bytes
 #print axioms endpointAddress_uses_pin
+#print axioms requestHead_host
 
 end L4Factoidal.HTTP.ClientH1Wire

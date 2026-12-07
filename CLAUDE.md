@@ -1811,6 +1811,40 @@ example `foafnaut://about`, `foafnaut://search/hello`), and Lean routes a typed 
 give them (RFC 6694 registers the `about` scheme). Work:
 https://github.com/danbri/factoidal-core/issues/1473.
 
+### Foafnaut on iOS: bookmarks and history in LWS pods; usability round (owner, 2026-12-07)
+
+Owner, 2026-12-07, verbatim, after the first web pages loaded on the iPhone: "Scrolling is juddery
+especially when left to ineria ie after a rapid touch event or series. Please research platform
+conventions." "Layout engine is not yet fully conventional vs webkit et al, can we make a round of
+differential tests and strive for near pixel perfect renders as a capability even if we are able
+to do things differently?" "Any offloading from main thread we can do in lean." "Long press on
+links should give info on where they go - in console if nowhere else." "Plus we need a star icon
+unfilled vs filled to left of url bar representing bookmarking of page. Bookmarks/history should be
+in lws pods which could be remote."
+
+- Bookmarks and history are stored in an LWS pod, which may be local (in the app container) or
+  remote. The bookmark state shows as a star left of the address field: unfilled when the page is
+  not bookmarked, filled when it is. The star is Lean chrome.
+- Coordinator's reading, not the owner's words: "near pixel perfect" is a capability measured
+  against WebKit and Chrome on a page set; a difference that we choose is recorded as a choice,
+  not counted as a defect. Work: https://github.com/danbri/factoidal-core/issues/1473.
+
+### Settings: "Boring mode: on" first (owner, 2026-12-07)
+
+Owner, 2026-12-07, verbatim: "First option in Settings should be: Boring mode: on. This will try to
+replicate common/default browser experience especially webkit on ios, Tor/Firefox in deaktop."
+
+- The first item of Settings is `Boring mode: on` (a state label with a colon, as the 2026-12-03
+  rule says). It is on by default.
+- With boring mode on, each behaviour that has a common convention follows it: on iOS the WebKit and
+  Safari conventions (for example scroll physics, text size steps, the 980 CSS px layout width of a
+  page with no viewport `meta` element, the long-press link menu); on the desktop the Firefox
+  conventions, and Tor Browser's where they differ for privacy.
+- Coordinator's reading, not the owner's words: boring mode is one Lean setting value that the
+  decisions read; a behaviour of our own is used only when boring mode is off, or where no
+  convention exists. Each convention that we copy names its source (Apple documentation, WebKit or
+  Firefox source, Tor Browser design document).
+
 ### Remote debugging applies to the webview case too (owner, 2026-12-03)
 
 Owner, 2026-12-03, verbatim: "Also consider looking at our implementation of remote debugging
@@ -2169,6 +2203,13 @@ cloud sessions or `danbri/factoidal-builds`, and remove a worktree's
 2026-10-29 two agents briefed "not pushed" stopped at the usage limit with
 all work uncommitted and lost it; worktree build caches filled the laptop
 (more than 200 GB). Rule 3 of `skills/subagent-prompting/SKILL.md`.
+
+**Owner, 2026-12-07, verbatim: "Lean caching should allow lower weight worktrees but minor edits
+could also share a worktree if it has a single dedicated coordinator subagent."** So: a new
+worktree starts from the Lean build cache of a built tree of the same toolchain (copy
+`formal/lean4/.lake` and `labs/demos/foafnaut/.build`, then an incremental build), not from a cold
+build; and small edits go to one shared worktree that one coordinator subagent owns, which takes
+the edits in turn and lands them. The count below is then a disk rule, not a limit on parallel work.
 
 **Check `df -h /` before dispatching a worktree agent, cap concurrency at
 three, and remove each worktree in the same turn you land its commit.**

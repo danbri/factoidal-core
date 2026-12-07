@@ -15,8 +15,9 @@ use bubblepop_native_renderer::{gpu, layers};
 mod document_runtime;
 use document_runtime::{DocumentRuntime, LinkFrame, PresentedLinks, TouchInput, validate_turn};
 mod browser_host;
-use browser_host::{BrowserView, Navigated};
+use browser_host::{Background, BrowserView, Navigated};
 mod fonts;
+mod cookies;
 use bubblepop_native_core::fonts::{FontPlan, FontRequest};
 // The network of the browser (issue 1473, step 2): the desktop host's HTTP codec binding (HTTP/1.1,
 // and HTTP/2 after TLS ALPN, issue 1330),
@@ -32,6 +33,7 @@ mod socket_http1;
 #[path = "../../../../labs/demos/foafnaut/native-desktop/src/tls.rs"]
 mod tls;
 mod network;
+mod subresources;
 mod tls_roots;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -182,6 +184,11 @@ struct ViewHost {
     next_document: Option<(String, String)>,
     /// The engine's cookie jar of the browser (opaque text; in memory only, issue 1473).
     cookie_jar: Option<String>,
+    /// The saved persistent cookies (`bpk_view_set_profile_dir`); None until the app sets it.
+    cookie_store: Option<cookies::CookieStore>,
+    /// The network load of the newest navigation, on its own thread (`bpk_view_poll_navigation`).
+    /// A new navigation replaces it; the old load's result is then dropped.
+    loading: Option<Background<WebLoad>>,
     /// The bundled font directory (`bpk_view_set_font_dir`); None until the app sets it.
     font_files: Option<fonts::FontFiles>,
     /// The fonts that `bundledFonts` chose for this session and document (desktop `font_plan`).
@@ -296,6 +303,8 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         browser: None,
         next_document: None,
         cookie_jar: None,
+        cookie_store: None,
+        loading: None,
         font_files: None,
         font_plan: FontPlan::default(),
         font_dir_missing_reported: false,
@@ -381,7 +390,7 @@ unsafe fn render_frame(
     let raw_request = unsafe { required_text(request)? };
     let mut request = view.runtime.frame_request(serde_json::from_slice(raw_request.to_bytes())?, &view.presented_links)?;
     if let Some(browser) = view.browser.as_mut() {
-        browser.frame_fields(&mut request, device_scale);
+        browser.frame_fields(&mut view.session, &mut request, device_scale)?;
     }
     prepare_fonts(view, html, &request, [width, height]);
     if view.gpu.is_none() {
@@ -412,7 +421,7 @@ unsafe fn render_frame(
             let first_engine_ms = view.timing[0];
             let mut plain = view.runtime.frame_request(serde_json::from_slice(raw_request.to_bytes())?, &view.presented_links)?;
             if let Some(browser) = view.browser.as_mut() {
-                browser.frame_fields(&mut plain, device_scale);
+                browser.frame_fields(&mut view.session, &mut plain, device_scale)?;
             }
             facts.augment(&mut plain, RequestKind::Plain, None)?;
             let sent = CString::new(serde_json::to_vec(&plain)?)?;
@@ -802,12 +811,55 @@ fn runtime_viewport(width: u32, height: u32, zoom: u32) -> RuntimeViewport {
 
 /// The viewport of the page's runtime: the view size, less the engine chrome (`shellInfo`) in
 /// browser mode. Script starts, turns and touches use it; frames use the whole view.
+/// In browser mode it carries the text zoom of the frames (`BrowserView::text_scale`), so that
+/// script layout, touches and frames agree.
 fn page_viewport(view: &mut ViewHost, width: u32, height: u32, zoom: u32) -> Result<RuntimeViewport> {
-    let size = match view.browser.as_mut() {
-        Some(browser) => browser.page_size(&mut view.session, [width, height])?,
-        None => [width, height],
+    let Some(browser) = view.browser.as_mut() else {
+        return Ok(runtime_viewport(width, height, zoom));
     };
-    Ok(runtime_viewport(size[0], size[1], zoom))
+    let size = browser.page_size(&mut view.session, [width, height])?;
+    let mut viewport = runtime_viewport(size[0], size[1], zoom);
+    viewport.text_scale_percent = Some(browser.text_scale(&mut view.session, zoom)?);
+    Ok(viewport)
+}
+
+/// One step of a one-finger pan or fling on the page (browser mode): `dy` UIKit points of
+/// content movement, positive when the content moves down with the finger; `zoom` the zoom
+/// unit of the frames. The next frame sends it as `wheelMotion` (device pixels), as the
+/// desktop trackpad does; the engine decides the scroll position. Answers 1, or 0 when the
+/// browser is off.
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_scroll_by(view: &mut ViewHost, dy: f64, zoom: u32) -> u32 {
+    let Some(browser) = view.browser.as_mut() else { return 0 };
+    if !dy.is_finite() {
+        return 0;
+    }
+    let motion = (dy * f64::from(zoom.max(1)) / 100.0).round().clamp(-1.0e6, 1.0e6) as i32;
+    browser.scroll_by(motion);
+    1
+}
+
+/// The end of a pinch on the page (browser mode): `factor` the pinch scale, `focus_y` the
+/// fingers' centre in UIKit points from the top of the view. The engine chooses the new text
+/// zoom (`textZoom`). Answers 1 when it changed (draw a frame), 0 when not, -1 on an error.
+#[unsafe(no_mangle)]
+extern "C" fn bpk_view_pinch(view: &mut ViewHost, factor: f64, focus_y: f64, width: u32, height: u32,
+    zoom: u32) -> i32 {
+    let run = || -> Result<bool> {
+        let page_height = page_viewport(view, width, height, zoom)?.size[1];
+        let chrome = f64::from(height.saturating_sub(page_height));
+        let Some(browser) = view.browser.as_mut() else { return Ok(false) };
+        let focus = if focus_y.is_finite() { focus_y * f64::from(zoom.max(1)) / 100.0 - chrome } else { 0.0 };
+        browser.pinch(&mut view.session, factor, focus.round() as i64, zoom)
+    };
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(Ok(changed)) => i32::from(changed),
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopPinch":"failed","error":error.to_string()}));
+            -1
+        }
+        Err(_) => -1,
+    }
 }
 
 fn runtime_answer<T: serde::Serialize>(operation: impl FnOnce() -> Result<Option<T>>) -> *mut c_char {
@@ -869,6 +921,49 @@ unsafe extern "C" fn bpk_view_set_font_dir(view: &mut ViewHost, path: *const c_c
     view.font_files = Some(fonts::FontFiles::new(path));
     view.font_plan.forget();
     1
+}
+
+/// Saves the persistent cookies of the view's jar (the engine decides which; issue 1473).
+fn save_cookies(view: &mut ViewHost) {
+    let (Some(store), Some(jar)) = (view.cookie_store.as_mut(), view.cookie_jar.as_deref()) else {
+        return;
+    };
+    if let Err(error) = store.save(&mut view.session, jar) {
+        eprintln!("{}", json!({"bubblepopCookies":"saveFailed","error":error.to_string()}));
+    }
+}
+
+/// Gives the host the profile directory (`<Application Support>/Foafnaut`; created when it is
+/// missing) and loads the saved persistent cookies into the engine's jar. Persistent cookies are
+/// saved there after each navigation that changes the jar; session cookies stay in memory.
+/// Answers 1 when the directory is in use, -1 when `path` is null, not UTF-8 or not usable.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_profile_dir(view: &mut ViewHost, path: *const c_char) -> i32 {
+    if path.is_null() {
+        return -1;
+    }
+    // SAFETY: the caller gives a NUL-terminated string that is live for this call.
+    let Ok(path) = unsafe { CStr::from_ptr(path) }.to_str() else { return -1 };
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<Option<String>> {
+        let store = cookies::CookieStore::open(path)?;
+        let jar = store.load(&mut view.session)?;
+        view.cookie_store = Some(store);
+        Ok(jar)
+    }));
+    match outcome {
+        Ok(Ok(jar)) => {
+            eprintln!("{}", json!({"bubblepopCookies":"loaded","saved":jar.is_some()}));
+            if jar.is_some() {
+                view.cookie_jar = jar;
+            }
+            1
+        }
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopCookies":"unusable","path":path,"error":error.to_string()}));
+            -1
+        }
+        Err(_) => -1,
+    }
 }
 
 /// Check scalar viewport facts before the caller obtains the document's UTF-8 text.
@@ -946,19 +1041,22 @@ const INPUT_NAVIGATED: u32 = 4;
 const INPUT_REDRAW: u32 = 8;
 const INPUT_NAVIGATION_FAILED: u32 = 16;
 const INPUT_ERROR: u32 = 32;
+/// A network load runs on its own thread: call `bpk_view_poll_navigation` from the display link.
+const INPUT_LOADING: u32 = 64;
 
 /// One UIKit input for the browser chrome and the page's links, before the page's own touch
 /// transport (`bpk_view_touch`). `kind`: 2 touch down, 3 move, 4 up, 14 cancel (`x`, `y` in
 /// UIKit points; the host gives the engine device pixels of the presented frame); 9 one typed
 /// code point in `key`; 16 a key down, `key` the USB HID usage (`UIKeyboardHIDUsage`) and
-/// `flags` the modifiers. The engine decides what the input does. A navigation that it starts
-/// is done in this call: a built-in page, the bundled document, or a page from the network
-/// (`network.rs`; the call blocks for at most the 10 s navigation deadline) loads in a new engine
-/// session; take it with `bpk_view_document`.
+/// `flags` the modifiers. The engine decides what the input does. A built-in page or the bundled
+/// document that it starts loads in this call, in a new engine session; take it with
+/// `bpk_view_document`. A page from the network loads on a navigation thread with its
+/// subresources (`network.rs`): the answer has bit 64, the old page stays on the screen with the
+/// chrome's loading state, and `bpk_view_poll_navigation` gives the end.
 /// Answers bits: 1 the chrome took the input (do not send it to the page), 2 the address field
 /// has the focus (show the keyboard), 4 a new document is ready, 8 draw again, 16 a navigation
-/// failed (the chrome shows it), 32 an error (written to standard error). 0 when the browser is
-/// not open.
+/// failed (the chrome shows it), 32 an error (written to standard error), 64 a network load
+/// runs. 0 when the browser is not open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_input(
     view: &mut ViewHost,
@@ -1014,37 +1112,129 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
     if input.redraw {
         bits |= INPUT_REDRAW;
     }
-    if let Some(action) = input.unsupported {
+    let stopping = input.unsupported == Some("stop") && view.loading.is_some();
+    if let Some(action) = input.unsupported.filter(|_| !stopping) {
         eprintln!("{}", json!({"bubblepopBrowser":"notCarriedOut","action":action,
             "issue":"https://github.com/danbri/factoidal-core/issues/1473"}));
     }
-    let Some(destination) = input.destination else {
+    if stopping
+        && let Some(load) = view.loading.take()
+    {
+        // The engine ends the pending navigation; the load's result is dropped.
+        browser.stop(&mut view.session, load.pending)?;
+        eprintln!("{}", json!({"bubblepopBrowser":"stopped"}));
+        return Ok(bits | INPUT_REDRAW);
+    }
+    let Some(mut destination) = input.destination else {
         return Ok(bits);
     };
+    // A newer navigation supersedes a load in progress: its result is dropped.
+    view.loading = None;
+    if browser.is_web(&destination) {
+        let url = destination.url.clone();
+        let initiator = destination.initiator.clone();
+        let post = destination.post.take();
+        let mut jar = view.cookie_jar.clone();
+        let pending = browser.begin(&mut view.session, destination)?;
+        view.loading = Some(Background::spawn(pending, move || {
+            let loaded = SESSION_API.session().and_then(|mut session| {
+                let page = network::load_page(&mut session, &mut jar, &url, &initiator,
+                    post.as_deref())?;
+                Ok((session, page))
+            });
+            (jar, loaded.map_err(|error| error.to_string()))
+        })?);
+        return Ok(bits | INPUT_LOADING | INPUT_REDRAW);
+    }
     let target = destination.url.clone();
-    let jar = &mut view.cookie_jar;
-    let web = |session: &mut Session<'static>, to: &browser_host::Destination| {
-        network::load_document(session, jar, &to.url, &to.initiator, to.post.as_deref())
+    let no_web = |_: &mut Session<'static>, to: &browser_host::Destination| -> Result<(String, String)> {
+        Err(format!("not a network page: {}", to.url).into())
     };
-    match browser.navigate(&mut view.session, || SESSION_API.session(), destination, web)? {
+    let navigated = browser.navigate(&mut view.session, || SESSION_API.session(), destination, no_web)?;
+    Ok(bits | commit(view, navigated, &target, None))
+}
+
+/// The result of a network load: the cookie jar after it, and the new session with the page.
+type WebLoad = (Option<String>, std::result::Result<(Session<'static>, network::Loaded), String>);
+
+/// Applies the end of a navigation: the new session and document, or the failure. Answers the
+/// input bits.
+fn commit(
+    view: &mut ViewHost,
+    navigated: Navigated<Session<'static>>,
+    target: &str,
+    resources: Option<subresources::Resources>,
+) -> u32 {
+    match navigated {
         Navigated::Loaded { session, url, source } => {
             let old = std::mem::replace(&mut view.session, session);
-            view.runtime = DocumentRuntime::default();
+            view.runtime = match resources {
+                Some(resources) => DocumentRuntime::with_resources(resources),
+                None => DocumentRuntime::default(),
+            };
             view.presented_links = PresentedLinks::default();
             // A new engine session holds no fonts.
             view.font_plan.forget();
             eprintln!("{}", json!({"bubblepopBrowser":"committed","url":url}));
             view.next_document = Some((url, source));
             drop(old);
-            Ok(bits | INPUT_NAVIGATED | INPUT_REDRAW)
+            INPUT_NAVIGATED | INPUT_REDRAW
         }
         Navigated::Failed(reason) => {
+            let committed = view.browser.as_ref().map(|browser| browser.committed().to_owned());
             eprintln!("{}", json!({"bubblepopBrowser":"failed","url":target,
-                "committed":browser.committed(),"reason":reason}));
-            Ok(bits | INPUT_NAVIGATION_FAILED | INPUT_REDRAW)
+                "committed":committed,"reason":reason}));
+            INPUT_NAVIGATION_FAILED | INPUT_REDRAW
         }
-        Navigated::Stale => Ok(bits | INPUT_REDRAW),
+        Navigated::Stale => INPUT_REDRAW,
     }
+}
+
+/// Call from the display link while bit 64 (loading) of `bpk_view_input` or of this function
+/// is set. Answers the bits of `bpk_view_input`: 64 the load goes on; 4 and 8 a new document is
+/// ready (take it with `bpk_view_document`); 16 and 8 the navigation failed; 0 when no load
+/// runs. The end of the navigation and the commit are done here, on the main thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_poll_navigation(view: &mut ViewHost) -> u32 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| poll_navigation(view)));
+    match outcome {
+        Ok(Ok(bits)) => bits,
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":error.to_string()}));
+            INPUT_ERROR | INPUT_REDRAW
+        }
+        Err(_) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":"navigation poll panicked"}));
+            INPUT_ERROR
+        }
+    }
+}
+
+fn poll_navigation(view: &mut ViewHost) -> Result<u32> {
+    let Some(load) = view.loading.as_ref() else {
+        return Ok(0);
+    };
+    let Some(result) = load.poll() else {
+        return Ok(INPUT_LOADING);
+    };
+    let load = view.loading.take().ok_or("no navigation load")?;
+    let target = load.pending.destination.url.clone();
+    let (loaded, resources) = match result {
+        Ok((jar, loaded)) => {
+            if jar != view.cookie_jar {
+                view.cookie_jar = jar;
+                save_cookies(view);
+            }
+            match loaded {
+                Ok((session, page)) => (Ok((session, page.url, page.source)), Some(page.resources)),
+                Err(error) => (Err(error.into()), None),
+            }
+        }
+        Err(error) => (Err(error.into()), None),
+    };
+    let browser = view.browser.as_mut().ok_or("no browser")?;
+    let navigated = browser.finish(&mut view.session, load.pending, loaded)?;
+    Ok(commit(view, navigated, &target, resources))
 }
 
 /// The source of TLS trust anchors (`tls_roots.rs`): `platform` (Apple SecTrust, the default)
@@ -1077,6 +1267,51 @@ extern "C" fn bpk_view_address_focused(view: &ViewHost) -> u8 {
     u8::from(view.browser.as_ref().is_some_and(BrowserView::address_focused))
 }
 
+/// The edit state of the address field, for the app's copy behind UITextInput (issue 1473):
+/// `{"address","cursor","anchor","focused",...}` (`Shell.editJson`; `cursor` and `anchor`
+/// count Unicode scalar values). Null when the browser is not open. Release the answer with
+/// `bpk_view_runtime_free`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_address_field(view: &ViewHost) -> *mut c_char {
+    runtime_answer(|| Ok(view.browser.as_ref().and_then(|browser| browser.browser.address_field())))
+}
+
+/// UITextInput sets the selection of the focused address field (`anchor`, `cursor`, Unicode
+/// scalar values; the engine clamps them), or, when `text` is not null, replaces that range
+/// with `text` (UTF-8, NUL-terminated). The engine decides the new state (`shellSelect`).
+/// Answers the bits of `bpk_view_input`: 8 draw again, 2 the field has the focus, 32 an error;
+/// 0 when the field does not have the focus.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_address_select(
+    view: &mut ViewHost,
+    anchor: u32,
+    cursor: u32,
+    text: *const c_char,
+) -> u32 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
+        // SAFETY: a non-null `text` is a NUL-terminated string that lives for the call.
+        let text = if text.is_null() { None } else { Some(unsafe { CStr::from_ptr(text) }.to_str()?) };
+        let Some(browser) = view.browser.as_mut() else {
+            return Ok(false);
+        };
+        browser.browser.address_select(&mut view.session, u64::from(anchor), u64::from(cursor), text)
+    }));
+    let focused = view.browser.as_ref().is_some_and(BrowserView::address_focused);
+    let focus = if focused { INPUT_ADDRESS_FOCUSED } else { 0 };
+    match outcome {
+        Ok(Ok(true)) => INPUT_REDRAW | focus,
+        Ok(Ok(false)) => focus,
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":error.to_string()}));
+            INPUT_ERROR | INPUT_REDRAW | focus
+        }
+        Err(_) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":"address select panicked"}));
+            INPUT_ERROR | focus
+        }
+    }
+}
+
 /// Releases a JSON string made by Rust. Engine answers use web_render_free.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_runtime_free(reply: *mut c_void) {
@@ -1097,11 +1332,13 @@ unsafe extern "C" fn bpk_view_script_presentation(
 ) -> *mut c_char {
     let Some(session) = view.runtime.session() else { return std::ptr::null_mut() };
     let run = || -> Result<*mut c_char> {
-        let [width, height] = page_viewport(view, width, height, zoom)?.size;
+        let viewport = page_viewport(view, width, height, zoom)?;
+        let [width, height] = viewport.size;
         let mut request = json!({
             "op":"scriptSession", "action":"presentation", "session":session,
             "ms":advance, "full":full != 0, "zoomUnit":zoom, "compositor":true,
         });
+        viewport.apply_scale(&mut request);
         layer_facts(view).augment(&mut request, RequestKind::Query, None)?;
         let text = CString::new(serde_json::to_vec(&request)?)?;
         let reply = view.session.text_answer(c"", &text, [width, height])?;

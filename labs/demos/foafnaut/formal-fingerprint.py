@@ -26,8 +26,15 @@ def fingerprint(libdir: str) -> str:
                 continue
             path = os.path.join(root, name)
             try:
-                with open(path + ".hash", "r", encoding="ascii") as f:
-                    digest = f.read().strip()
+                # Read bytes: Lake's hash files are text on Linux, but a byte that is not ASCII
+                # stopped the macOS release lane (core d89cb304, 2026-12-07: UnicodeDecodeError,
+                # byte 0xa3). A file that is not plain ASCII is fingerprinted by its bytes.
+                with open(path + ".hash", "rb") as f:
+                    raw = f.read().strip()
+                try:
+                    digest = raw.decode("ascii")
+                except UnicodeDecodeError:
+                    digest = "bytes:" + raw.hex()
             except FileNotFoundError:
                 return "none"
             if not digest:

@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+libc = "0.2"
 base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 # Preserve the engine's exact binary64 decimals before converting scene words to f32.

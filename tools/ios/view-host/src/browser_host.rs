@@ -117,6 +117,54 @@ pub(super) enum Navigated<Q> {
     Stale,
 }
 
+/// A navigation that the engine started and that has not ended.
+pub(super) struct Pending {
+    serial: u64,
+    committed: String,
+    pub destination: Destination,
+}
+
+/// A value that one thread makes and gives to another, and that no two threads use at the same
+/// time. The engine sessions in it are safe to move: the engine runs calls on two sessions on
+/// two threads, and each session's calls one at a time (`web_render_shim.c`, `lock`).
+struct Moved<T>(T);
+// SAFETY: see the type's comment: the value is used by one thread at a time.
+unsafe impl<T> Send for Moved<T> {}
+
+/// A load on its own thread (`std::thread`), so that touches and frames go on while the network
+/// works. The main thread asks for the result with `poll`. Drop it to supersede the load: the
+/// thread's result is then dropped on that thread.
+pub(super) struct Background<T> {
+    receiver: std::sync::mpsc::Receiver<Moved<T>>,
+    pub pending: Pending,
+}
+
+impl<T: 'static> Background<T> {
+    pub fn spawn(pending: Pending, job: impl FnOnce() -> T + 'static) -> Result<Self> {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let job = Moved(job);
+        std::thread::Builder::new()
+            .name("bubblepop-navigation".into())
+            .spawn(move || {
+                let job = job;
+                // A superseded load has no receiver: its result is dropped here.
+                let _ = sender.send(Moved((job.0)()));
+            })?;
+        Ok(Self { receiver, pending })
+    }
+
+    /// The result when the load has ended; Err when its thread ended with no result.
+    pub fn poll(&self) -> Option<std::result::Result<T, String>> {
+        match self.receiver.try_recv() {
+            Ok(Moved(value)) => Some(Ok(value)),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Some(Err("the navigation thread ended with no result".to_owned()))
+            }
+        }
+    }
+}
+
 pub(super) struct BrowserView {
     pub browser: Browser,
     committed: String,
@@ -124,6 +172,14 @@ pub(super) struct BrowserView {
     bundled_source: String,
     clipboard: MemoryClipboard,
     page_size: Option<([u32; 2], Value, [u32; 2])>,
+    /// Content movement of one-finger pans and flings not yet sent (`wheelMotion`: device
+    /// pixels, positive when the content moves down, as the desktop trackpad sends it).
+    wheel: i64,
+    /// The text zoom that a pinch chose (`textScalePercent`) and the zoom unit it was chosen
+    /// at; None: the zoom unit, as the desktop host sends it.
+    text_zoom: Option<(u64, u32)>,
+    /// The last `restoreTextZoom` answer: (percent, its unit, the frame's unit) and the zoom.
+    text_restored: Option<((u64, u32, u32), u64)>,
 }
 
 impl BrowserView {
@@ -137,6 +193,9 @@ impl BrowserView {
             bundled_source: source.to_owned(),
             clipboard: MemoryClipboard::default(),
             page_size: None,
+            wheel: 0,
+            text_zoom: None,
+            text_restored: None,
         })
     }
 
@@ -162,19 +221,89 @@ impl BrowserView {
         Ok(answer)
     }
 
-    /// Adds the chrome fields of a frame request, as the desktop host does: `shell` and
-    /// `nativeScroll`. `scale` is the device scale of this frame.
-    pub fn frame_fields(&mut self, request: &mut Value, scale: f64) {
+    /// Adds the fields of a frame request that the desktop host sends: `textScalePercent`
+    /// (`text_scale`), and with the chrome `shell`, `nativeScroll` and the pending
+    /// `wheelMotion`. `scale` is the device scale of this frame; its zoom unit is the request's
+    /// `zoomUnit` (else `scale` × 100).
+    pub fn frame_fields(&mut self, page: &mut impl EngineQuery, request: &mut Value, scale: f64) -> Result<()> {
         if let Some(chrome) = &mut self.browser.chrome
             && scale.is_finite()
             && scale >= 1.0
         {
             chrome.set_scale(scale.round() as u32);
         }
+        let zoom = request["zoomUnit"].as_u64().and_then(|unit| u32::try_from(unit).ok())
+            .unwrap_or_else(|| (scale * 100.0).round().clamp(100.0, 1000.0) as u32);
+        request["textScalePercent"] = json!(self.text_scale(page, zoom)?);
         if let Some(shell) = self.browser.shell() {
             request["shell"] = shell;
             request["nativeScroll"] = json!(true);
+            if self.wheel != 0 {
+                request["wheelMotion"] = json!(self.wheel.clamp(i64::from(i32::MIN), i64::from(i32::MAX)));
+            }
         }
+        Ok(())
+    }
+
+    /// The text zoom for a request at zoom unit `zoom`: the desktop host's default (the zoom
+    /// unit: CSS text at the screen's device pixel ratio), or the zoom of the last pinch, which
+    /// the engine converts to another unit (`restoreTextZoom`) when the scale rule draws at
+    /// another scale.
+    pub fn text_scale(&mut self, page: &mut impl EngineQuery, zoom: u32) -> Result<u64> {
+        let zoom = zoom.max(1);
+        let Some((percent, unit)) = self.text_zoom else { return Ok(u64::from(zoom)) };
+        if unit == zoom {
+            return Ok(percent);
+        }
+        let key = (percent, unit, zoom);
+        if let Some((known, answer)) = self.text_restored
+            && known == key
+        {
+            return Ok(answer);
+        }
+        let answer = page.call("", &json!({"op":"restoreTextZoom","textScalePercent":percent,
+            "textZoomUnit":unit,"zoomUnit":zoom}), [1, 1])?["textScalePercent"].as_u64()
+            .ok_or("restoreTextZoom gave no textScalePercent")?;
+        self.text_restored = Some((key, answer));
+        Ok(answer)
+    }
+
+    /// A one-finger pan or fling step: `motion` device pixels of content movement (positive:
+    /// the content moves down, with the finger). The next frame sends the sum (`wheelMotion`);
+    /// the engine decides the position and its limits (`WebHistory.wheelScroll`).
+    pub fn scroll_by(&mut self, motion: i32) {
+        self.wheel = self.wheel.saturating_add(i64::from(motion));
+    }
+
+    /// The end of a pinch: `factor` is the pinch scale (fingers apart / at the start). The
+    /// engine chooses the text size (`textZoom` with `zoom` the size asked, which it rounds
+    /// and clamps, as the settings page does). `focus` is the distance in device pixels from
+    /// the top of the page area to the fingers: the scroll keeps that point of the text about
+    /// where it was. Answers true when the text zoom changed.
+    pub fn pinch(&mut self, page: &mut impl EngineQuery, factor: f64, focus: i64, zoom: u32) -> Result<bool> {
+        if !factor.is_finite() || factor <= 0.0 {
+            return Ok(false);
+        }
+        let zoom = zoom.max(1);
+        let current = self.text_scale(page, zoom)?;
+        let mut request = json!({"op":"textZoom","textScalePercent":current,"zoomUnit":zoom});
+        let shown = page.call("", &request, [1, 1])?["shown"].as_u64()
+            .ok_or("textZoom gave no shown size")?;
+        let target = (shown as f64 * factor).round().clamp(1.0, 999_999.0) as u64;
+        request["zoom"] = json!(target.to_string());
+        let next = page.call("", &request, [1, 1])?["textScalePercent"].as_u64()
+            .ok_or("textZoom gave no textScalePercent")?;
+        if next == current {
+            return Ok(false);
+        }
+        self.text_zoom = Some((next, zoom));
+        self.text_restored = None;
+        let scroll = self.browser.shell().and_then(|shell| shell["scroll"].as_i64()).unwrap_or(0);
+        let focus = focus.max(0);
+        let anchor = (scroll + focus) as f64 * next as f64 / current as f64;
+        let target_scroll = (anchor - focus as f64).round().max(0.0) as i64;
+        self.wheel = self.wheel.saturating_add(scroll - target_scroll);
+        Ok(true)
     }
 
     /// After a frame: the engine's scroll position (`scrollPosition` of the frame header), and
@@ -187,6 +316,10 @@ impl BrowserView {
         shown: bool,
     ) {
         self.browser.rendered_scroll(scroll);
+        if scroll.is_some() {
+            // The engine applied the pending pan motion to this position.
+            self.wheel = 0;
+        }
         if shown {
             self.browser.shown(link_frame, size);
         }
@@ -220,10 +353,11 @@ impl BrowserView {
         Ok(input)
     }
 
-    /// The whole navigation: the pending state in the old session, the load in a new session,
-    /// the end in the old session and the commit in the new one (desktop order). `web` loads an
-    /// address that is not a built-in page and not the bundled document through the network, in
-    /// the new session, and answers the final URL and the HTML source (`network::load_document`).
+    /// The whole navigation in this call: the pending state in the old session, the load in a
+    /// new session, the end in the old session and the commit in the new one (desktop order).
+    /// `web` loads an address that is not a built-in page and not the bundled document through
+    /// the network, in the new session, and answers the final URL and the HTML source. The iOS
+    /// host loads network documents with `begin`, a `Background` load and `finish` instead.
     pub fn navigate<Q: EngineQuery>(
         &mut self,
         old: &mut Q,
@@ -231,14 +365,37 @@ impl BrowserView {
         destination: Destination,
         web: impl FnOnce(&mut Q, &Destination) -> Result<(String, String)>,
     ) -> Result<Navigated<Q>> {
-        let committed = self.committed.clone();
-        let serial = self
-            .browser
-            .begin_navigation(old, &committed, &destination.url)?;
+        let pending = self.begin(old, destination)?;
         let loaded = new_session().and_then(|mut session| {
-            let (url, source) = self.load(&mut session, &destination, web)?;
+            let (url, source) = self.load(&mut session, &pending.destination, web)?;
             Ok((session, url, source))
         });
+        self.finish(old, pending, loaded)
+    }
+
+    /// True when `destination` loads from the network (not a built-in page, not the bundled
+    /// document).
+    pub fn is_web(&self, destination: &Destination) -> bool {
+        destination.page.is_none() && destination.url != self.bundled_url
+    }
+
+    /// The start of a navigation: the engine's pending state (`shellPendingNavigation` start;
+    /// the chrome shows the loading state). A later `begin` replaces it: the engine then does not
+    /// apply the end of this one.
+    pub fn begin<Q: EngineQuery>(&mut self, old: &mut Q, destination: Destination) -> Result<Pending> {
+        let committed = self.committed.clone();
+        let serial = self.browser.begin_navigation(old, &committed, &destination.url)?;
+        Ok(Pending { serial, committed, destination })
+    }
+
+    /// The end of a navigation in the old session, then the commit in the new one.
+    pub fn finish<Q: EngineQuery>(
+        &mut self,
+        old: &mut Q,
+        pending: Pending,
+        loaded: Result<(Q, String, String)>,
+    ) -> Result<Navigated<Q>> {
+        let Pending { serial, committed, destination } = pending;
         match loaded {
             Ok((mut session, url, source)) => {
                 if !self.browser.finish_navigation(
@@ -264,6 +421,12 @@ impl BrowserView {
                 Ok(Navigated::Failed(error.to_string()))
             }
         }
+    }
+
+    /// Stop: the engine ends the pending navigation (`shellPendingNavigation` stop).
+    pub fn stop<Q: EngineQuery>(&mut self, old: &mut Q, pending: Pending) -> Result<bool> {
+        self.browser
+            .finish_navigation(old, pending.serial, &pending.committed, NavigationEnd::Stopped)
     }
 
     /// The document of `destination`, from the new session: a built-in page that an engine op
@@ -415,6 +578,19 @@ mod tests {
                 },
                 "nativeStartPage" => json!({"url":"foafnaut://start","source":"<p>Start</p>"}),
                 "nativeLinkHit" => Value::Null,
+                // Lean's arithmetic in small (WebSelection.shownPercent, unitPercent,
+                // scaleAtUnit), without the rounding to 5 and the clamps.
+                "textZoom" => {
+                    let unit = request["zoomUnit"].as_u64().unwrap_or(100);
+                    let percent = request["textScalePercent"].as_u64().unwrap_or(100);
+                    let next = request["zoom"].as_str().and_then(|n| n.parse::<u64>().ok())
+                        .map_or(percent, |shown| shown * unit / 100);
+                    json!({"textScalePercent":next,"shown":next * 100 / unit})
+                }
+                "restoreTextZoom" => json!({"textScalePercent":
+                    request["textScalePercent"].as_u64().unwrap_or(0)
+                        * request["zoomUnit"].as_u64().unwrap_or(0)
+                        / request["textZoomUnit"].as_u64().unwrap_or(1).max(1)}),
                 _ => json!({}),
             })
         }
@@ -512,13 +688,18 @@ mod tests {
         let log = Rc::new(RefCell::new(Vec::new()));
         let (mut view, mut page) = open(&log)?;
         let mut request = json!({"url":"about:blank"});
-        view.frame_fields(&mut request, 3.0);
+        view.frame_fields(&mut page, &mut request, 3.0)?;
         assert_eq!(request["nativeScroll"], true);
         assert_eq!(request["shell"]["address"], "about:blank");
         assert_eq!(request["shell"]["scale"], 3);
+        // The desktop host's text zoom: the zoom unit (device pixels of text per CSS pixel).
+        assert_eq!(request["textScalePercent"], 300);
+        assert!(request.get("wheelMotion").is_none());
         // The animation scale rule draws some frames at scale 2: the chrome follows.
-        view.frame_fields(&mut request, 2.0);
+        let mut request = json!({"url":"about:blank","zoomUnit":200});
+        view.frame_fields(&mut page, &mut request, 2.0)?;
         assert_eq!(request["shell"]["scale"], 2);
+        assert_eq!(request["textScalePercent"], 200);
         assert_eq!(view.page_size(&mut page, [1206, 2334])?, [1206, 2334 - 120]);
         // The second call at the same size and shell uses the known answer.
         let before = log.borrow().len();
@@ -527,6 +708,58 @@ mod tests {
         view.frame_done(5, Some(40), [1206, 2334], true);
         assert_eq!(view.browser.link_frame(), 5);
         assert_eq!(view.browser.shell().ok_or("no shell")?["scroll"], 40);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pan_reaches_the_frame_as_wheel_motion_until_the_engine_scrolls() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.scroll_by(-90);
+        view.scroll_by(-30);
+        let mut request = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut request, 3.0)?;
+        assert_eq!(request["nativeScroll"], true);
+        assert_eq!(request["wheelMotion"], -120);
+        // A refused composite frame is drawn again from a plain request: the motion is kept.
+        let mut plain = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut plain, 3.0)?;
+        assert_eq!(plain["wheelMotion"], -120);
+        // The engine's scroll position of the frame ends the motion.
+        view.frame_done(6, Some(120), [1206, 2334], true);
+        let mut next = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut next, 3.0)?;
+        assert!(next.get("wheelMotion").is_none());
+        assert_eq!(next["shell"]["scroll"], 120);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pinch_asks_the_engine_for_the_text_zoom() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(5, Some(100), [1206, 2334], true);
+        log.borrow_mut().clear();
+        assert!(view.pinch(&mut page, 1.5, 200, 300)?);
+        let asked: Vec<Value> = log.borrow().iter().map(|(_, r)| r.clone()).collect();
+        assert_eq!(asked.len(), 2);
+        assert_eq!(asked[0]["op"], "textZoom");
+        assert_eq!(asked[0]["textScalePercent"], 300);
+        assert!(asked[0].get("zoom").is_none());
+        assert_eq!(asked[1]["zoom"], "150");
+        assert_eq!(view.text_scale(&mut page, 300)?, 450);
+        let mut request = json!({"url":"about:blank","zoomUnit":300});
+        view.frame_fields(&mut page, &mut request, 3.0)?;
+        assert_eq!(request["textScalePercent"], 450);
+        // The point 200 px below the page top stays: (100 + 200) × 1.5 − 200 = 250.
+        assert_eq!(request["wheelMotion"], 100 - 250);
+        // At another zoom unit the engine converts the zoom (restoreTextZoom), once.
+        log.borrow_mut().clear();
+        assert_eq!(view.text_scale(&mut page, 200)?, 300);
+        assert_eq!(view.text_scale(&mut page, 200)?, 300);
+        assert_eq!(ops(&log), vec![(0, "restoreTextZoom".to_owned())]);
+        // A pinch that the engine answers with the same zoom changes nothing.
+        assert!(!view.pinch(&mut page, 1.0, 0, 300)?);
         Ok(())
     }
 
@@ -674,6 +907,92 @@ mod tests {
         };
         let done = view.navigate(&mut page, || Ok(Fake::new(2, &log)), bundled, no_web)?;
         assert!(matches!(done, Navigated::Loaded { ref source, .. } if source == "<p>Bundled</p>"));
+        Ok(())
+    }
+
+    fn web_destination(url: &str) -> Destination {
+        Destination {
+            url: url.to_owned(),
+            page: None,
+            profile_edit: None,
+            history: None,
+            initiator: String::new(),
+            post: None,
+            local_file: None,
+            prepared_page: None,
+        }
+    }
+
+    fn wait<T: 'static>(load: &Background<T>) -> std::result::Result<T, String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(result) = load.poll() {
+                return result;
+            }
+            assert!(std::time::Instant::now() < deadline, "the load did not end");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_network_load_runs_off_the_calling_thread_and_commits_on_it() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let to = web_destination("https://example.org/");
+        assert!(view.is_web(&to));
+        let pending = view.begin(&mut page, to)?;
+        let caller = std::thread::current().id();
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let load = Background::spawn(pending, move || {
+            gate.recv().ok();
+            (std::thread::current().id(), "<p>Web</p>".to_owned())
+        })?;
+        // While the load waits, the calling thread is free: no result yet.
+        assert!(load.poll().is_none());
+        release.send(()).ok();
+        let (worker, source) = wait(&load)?;
+        assert_ne!(worker, caller);
+        let Background { pending, .. } = load;
+        let done = view.finish(
+            &mut page,
+            pending,
+            Ok((Fake::new(4, &log), "https://example.org/".to_owned(), source)),
+        )?;
+        assert!(matches!(done, Navigated::Loaded { ref source, .. } if source == "<p>Web</p>"));
+        assert_eq!(view.committed(), "https://example.org/");
+        Ok(())
+    }
+
+    #[test]
+    fn a_superseded_load_is_dropped() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let first = view.begin(&mut page, web_destination("https://a.example/"))?;
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let (ended, done) = std::sync::mpsc::channel::<()>();
+        let slow = Background::spawn(first, move || {
+            gate.recv().ok();
+            "<p>A</p>".to_owned()
+        })?;
+        let second = view.begin(&mut page, web_destination("https://b.example/"))?;
+        let fast = Background::spawn(second, move || {
+            let _ended = ended;
+            "<p>B</p>".to_owned()
+        })?;
+        // The host keeps only the newest load: the first is dropped before it ends.
+        drop(slow);
+        release.send(()).ok();
+        assert_eq!(wait(&fast)?, "<p>B</p>");
+        assert!(done.recv().is_err(), "the second job ended");
+        let Background { pending, .. } = fast;
+        assert_eq!(pending.destination.url, "https://b.example/");
+        let result = view.finish(
+            &mut page,
+            pending,
+            Ok((Fake::new(5, &log), "https://b.example/".to_owned(), "<p>B</p>".to_owned())),
+        )?;
+        assert!(matches!(result, Navigated::Loaded { .. }));
+        assert_eq!(view.committed(), "https://b.example/");
         Ok(())
     }
 }

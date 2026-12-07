@@ -4,9 +4,13 @@
 //! the desktop's HTTP/1.1 codec binding (`http1.rs`), socket worker (`socket_http1.rs`) and TLS
 //! stream (`tls.rs`), with the engine exports from the static table of `engine::Library`.
 //!
-//! Open items of issue 1473: the load blocks the main thread (bounded by the desktop's
-//! navigation deadline of 10 s); cookies are kept in memory only; stylesheets, images and
-//! scripts of the page are not fetched; downloads are refused.
+//! The load runs on the navigation thread (`browser_host::Background`), with a new engine session
+//! that only that thread uses until the main thread commits it. After the document, the
+//! subresources that the engine asks for (`subresources.rs`): stylesheets, imports, classic
+//! scripts, images and web fonts, with the desktop's limits.
+//!
+//! Open items of issue 1473: downloads are refused; script
+//! network (fetch, XMLHttpRequest) and the late image phase are not connected.
 
 use std::ffi::{CStr, CString, c_char};
 use std::ptr::NonNull;
@@ -14,8 +18,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use bubblepop_native_core::loading::{
-    DownloadDecision, NavigationRequest, NetworkSession, TransferJob, TransferStep,
-    download_decision,
+    DownloadDecision, Fetched, NavigationRequest, NetworkSession, Transfer, TransferJob,
+    TransferStep, download_decision,
 };
 use bubblepop_native_core::navigation::FormPost;
 use bubblepop_native_core::query::EngineQuery;
@@ -26,6 +30,7 @@ use crate::Result;
 use crate::engine::LIBRARY;
 use crate::http1::Http1;
 use crate::socket_http1::{self, SocketWorker};
+use crate::subresources::{self, Resources, Transport};
 
 /// The desktop's limits (`native-desktop/src/network.rs`).
 const MAX_DOCUMENT: usize = 16 * 1024 * 1024;
@@ -86,39 +91,33 @@ impl NetworkSession for Net<'_, '_> {
     }
 }
 
-/// Loads the document at `url` through the network in `session`: answers the final URL (after
-/// the redirects that the engine followed) and the decoded HTML source.
-pub(crate) fn load_document(
-    session: &mut Session<'_>,
-    jar: &mut Option<String>,
-    url: &str,
-    initiator: &str,
-    post: Option<&FormPost>,
-) -> Result<(String, String)> {
-    let started = Instant::now();
-    let deadline = started + NAVIGATION_TIMEOUT;
-    let codec = Http1::load(&LIBRARY)?;
-    let mut net = Net { session, jar };
-    let request = NavigationRequest {
-        url,
-        initiator,
-        post,
-    };
-    let mut job = TransferJob::start(
-        &mut net,
-        GENERATION,
-        "navigation",
-        request.start(),
-        MAX_DOCUMENT,
-    )?;
+/// A document from the network with its subresources.
+pub(crate) struct Loaded {
+    pub url: String,
+    pub source: String,
+    pub resources: Resources,
+}
+
+/// One transfer through the engine's controller (`TransferJob`): the engine decides each
+/// request, redirect and cookie; this function moves the bytes. It blocks until the transfer
+/// ends or `deadline` passes: call it on the navigation thread, not the main thread.
+fn transfer(
+    net: &mut Net<'_, '_>,
+    codec: &Http1<'_>,
+    operation: &'static str,
+    start: Value,
+    limit: usize,
+    deadline: Instant,
+) -> Result<(Transfer, u32)> {
+    let mut job = TransferJob::start(net, GENERATION, operation, start, limit)?;
     let mut wires = 0u32;
-    let transfer = loop {
-        match job.next(&mut net, GENERATION, Instant::now() < deadline)? {
-            TransferStep::Done(done) => break done.into_buffered()?,
+    loop {
+        match job.next(net, GENERATION, Instant::now() < deadline)? {
+            TransferStep::Done(done) => return Ok((done.into_buffered()?, wires)),
             TransferStep::Wire(ticket) => {
                 wires += 1;
                 let result = pollster::block_on(socket_http1::complete_wire(
-                    &codec,
+                    codec,
                     worker()?,
                     ticket.wire(),
                     ticket.body_limit(),
@@ -130,15 +129,40 @@ pub(crate) fn load_document(
                     Err(error) => {
                         eprintln!(
                             "{}",
-                            json!({"bubblepopNetwork":"wireFailed","url":url,
+                            json!({"bubblepopNetwork":"wireFailed","operation":operation,
                                 "error":error.to_string()})
                         );
                         ticket.failed()
                     }
                 };
-                job.answer(&mut net, GENERATION, reply)?;
+                job.answer(net, GENERATION, reply)?;
             }
         }
+    }
+}
+
+/// Loads the document at `url` through the network in `session`, then the subresources that
+/// the engine asks for (`subresources.rs`): answers the final URL (after the redirects that the
+/// engine followed), the decoded HTML source and the subresources. A subresource that fails is
+/// left out (the engine lays out without it, or the stylesheet failure is in the requests).
+pub(crate) fn load_page(
+    session: &mut Session<'_>,
+    jar: &mut Option<String>,
+    url: &str,
+    initiator: &str,
+    post: Option<&FormPost>,
+) -> Result<Loaded> {
+    let started = Instant::now();
+    let deadline = started + NAVIGATION_TIMEOUT;
+    let codec = Http1::load(&LIBRARY)?;
+    let request = NavigationRequest {
+        url,
+        initiator,
+        post,
+    };
+    let (transfer, wires) = {
+        let mut net = Net { session: &mut *session, jar: &mut *jar };
+        transfer(&mut net, &codec, "navigation", request.start(), MAX_DOCUMENT, deadline)?
     };
     match download_decision(&transfer.done)? {
         DownloadDecision::Show => {}
@@ -157,18 +181,148 @@ pub(crate) fn load_document(
         DownloadDecision::Refuse { reason } => return Err(reason.into()),
     }
     let fetched = transfer.fetched;
-    let source = decode_document(&fetched.bytes, &fetched.content_type)?;
+    let (encoding, source) = decode_document(&fetched.bytes, &fetched.content_type)?;
+    let document_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let mut transport = IosTransport { jar, codec: &codec, fetches: 0, bytes: 0 };
+    let resources =
+        match subresources::load(session, &mut transport, &source, &fetched.url, &encoding) {
+            Ok(resources) => resources,
+            Err(error) => {
+                eprintln!(
+                    "{}",
+                    json!({"bubblepopNetwork":"subresourcesFailed","url":fetched.url,
+                        "error":error.to_string()})
+                );
+                Resources::default()
+            }
+        };
     eprintln!(
         "{}",
         json!({"bubblepopNetwork":"document","url":fetched.url,"bytes":fetched.bytes.len(),
-            "contentType":fetched.content_type,"wires":wires,
+            "contentType":fetched.content_type,"wires":wires,"documentMs":document_ms,
+            "subresourceFetches":transport.fetches,"subresourceBytes":transport.bytes,
+            "stylesheets":resources.stylesheets.len(),
+            "stylesheetFailures":resources.stylesheet_failures.len(),
+            "imported":resources.imported.len(),"scripts":resources.scripts.len(),
+            "images":resources.images.len(),"webFonts":resources.web_fonts.len(),
             "ms":started.elapsed().as_secs_f64() * 1000.0,
             "tlsRoots":crate::tls_roots::name(crate::tls_roots::current())})
     );
-    Ok((fetched.url, source))
+    Ok(Loaded {
+        url: fetched.url,
+        source,
+        resources,
+    })
+}
+
+/// The iOS transfers of `subresources::load`: the engine's `subresource` transfer through the
+/// same socket worker and TLS stream as the document, and the engine's decode, image and font
+/// exports of the static library.
+struct IosTransport<'j, 'c> {
+    jar: &'j mut Option<String>,
+    codec: &'c Http1<'c>,
+    fetches: u32,
+    bytes: usize,
+}
+
+impl<'api> Transport<Session<'api>> for IosTransport<'_, '_> {
+    fn fetch(
+        &mut self,
+        page: &mut Session<'api>,
+        kind: &str,
+        url: &str,
+        document_url: &str,
+        limit: usize,
+        deadline: Instant,
+    ) -> Result<Fetched> {
+        self.fetches += 1;
+        let mut net = Net { session: page, jar: &mut *self.jar };
+        let start = json!({"kind":kind,"url":url,"documentURL":document_url});
+        let (transfer, _) = transfer(&mut net, self.codec, "subresource", start, limit, deadline)?;
+        self.bytes += transfer.fetched.bytes.len();
+        Ok(transfer.fetched)
+    }
+
+    fn decode(&mut self, bytes: &[u8], content_type: &str, encoding: &str, kind: &str)
+    -> Result<String> {
+        let content_type = CString::new(content_type)?;
+        let encoding = CString::new(encoding)?;
+        let kind = CString::new(kind)?;
+        let length = u32::try_from(bytes.len())?;
+        // SAFETY: the engine copies the byte slice and the strings before it returns.
+        let result = unsafe {
+            web_resource_decode_call_bin(
+                bytes.as_ptr(),
+                length,
+                content_type.as_ptr(),
+                encoding.as_ptr(),
+                kind.as_ptr(),
+            )
+        };
+        // SAFETY: an owned engine answer of this library.
+        let answer = unsafe { crate::SESSION_API.read_answer(result) }?;
+        Ok(answer["source"]
+            .as_str()
+            .ok_or("the engine returned no decoded resource")?
+            .to_owned())
+    }
+
+    fn image(&mut self, page: &mut Session<'api>, bytes: &[u8], key: &str, sha256: &str)
+    -> Result<()> {
+        let key = CString::new(key)?;
+        let sha256 = CString::new(sha256)?;
+        let length = u32::try_from(bytes.len())?;
+        // SAFETY: the session is live and exclusively borrowed; the shim copies the inputs.
+        let result = unsafe {
+            web_session_image_call_bin(
+                page.handle().as_ptr(),
+                bytes.as_ptr(),
+                length,
+                key.as_ptr(),
+                sha256.as_ptr(),
+            )
+        };
+        // SAFETY: an owned engine answer of this library.
+        unsafe { crate::SESSION_API.read_answer(result) }?;
+        Ok(())
+    }
+
+    fn font(&mut self, page: &mut Session<'api>, bytes: &[u8], sha256: &str) -> Result<()> {
+        let sha256 = CString::new(sha256)?;
+        let length = u32::try_from(bytes.len())?;
+        // SAFETY: as `image`. The family's URL binding comes from the document layout
+        // (fallback mode 2, as the desktop's `load_web_font`).
+        let result = unsafe {
+            crate::web_session_font_call_bin(
+                page.handle().as_ptr(),
+                bytes.as_ptr(),
+                length,
+                c"".as_ptr(),
+                sha256.as_ptr(),
+                2,
+            )
+        };
+        // SAFETY: an owned engine answer of this library.
+        unsafe { crate::SESSION_API.read_answer(result) }?;
+        Ok(())
+    }
 }
 
 unsafe extern "C" {
+    fn web_resource_decode_call_bin(
+        bytes: *const u8,
+        length: u32,
+        content_type: *const c_char,
+        environment: *const c_char,
+        kind: *const c_char,
+    ) -> *mut c_char;
+    fn web_session_image_call_bin(
+        session: *mut std::ffi::c_void,
+        bytes: *const u8,
+        length: u32,
+        key: *const c_char,
+        sha256: *const c_char,
+    ) -> *mut c_char;
     fn web_document_decode2_call_bin(
         bytes: *const u8,
         length: u32,
@@ -180,7 +334,8 @@ unsafe extern "C" {
 
 /// The engine's HTML decoding (encoding sniffing of WHATWG Encoding and HTML), as the desktop's
 /// `Engine::decode_document`: the answer is the encoding label, a line feed, then the text.
-fn decode_document(bytes: &[u8], content_type: &str) -> Result<String> {
+/// Answers the label and the text.
+fn decode_document(bytes: &[u8], content_type: &str) -> Result<(String, String)> {
     let content_type = CString::new(content_type)?;
     let empty = c"";
     let length = u32::try_from(bytes.len())?;
@@ -198,7 +353,10 @@ fn decode_document(bytes: &[u8], content_type: &str) -> Result<String> {
     // SAFETY: an owned, NUL-terminated engine string, released below with web_render_free.
     let text = unsafe { CStr::from_ptr(result.as_ptr()) }
         .to_str()
-        .map(|text| text.split_once('\n').map(|(_, html)| html.to_owned()));
+        .map(|text| {
+            text.split_once('\n')
+                .map(|(label, html)| (label.to_owned(), html.to_owned()))
+        });
     unsafe { crate::web_render_free(result.as_ptr().cast()) };
     text?.ok_or_else(|| "the engine returned no encoding label".into())
 }

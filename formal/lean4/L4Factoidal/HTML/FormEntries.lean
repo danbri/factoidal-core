@@ -15,6 +15,7 @@ coordinates are 0, 0; form-associated custom elements give nothing.
 -/
 import L4Factoidal.DOM.FormControls
 import L4Factoidal.HTML.FormSubmission
+import L4Factoidal.Unicode.Bidi
 
 namespace L4Factoidal.HTML.FormEntries
 open L4Factoidal.DOM L4Factoidal.DOM.Forms
@@ -37,10 +38,17 @@ def isButton (d : Dom) (k : NodeId) : Bool :=
   isHtml d k ["button"] || (isHtml d k ["input"] && ["submit", "image", "reset", "button"].contains (inputType d k))
 
 /-- The `dirname` entry of a control (§4.10.18.2): the attribute's value as the name, and
-the control's directionality as far as its own `dir` says. -/
-def dirnameEntry (d : Dom) (k : NodeId) : List Entry :=
+the control's directionality as far as its own `dir` says; with `dir=auto`, from the first
+strong character of its value `v` (`Unicode.valueIsRtl`, HTML "the directionality";
+https://github.com/danbri/factoidal-core/issues/1481). A control with no `dir` gives "ltr"
+whatever its ancestors say. -/
+def dirnameEntry (d : Dom) (k : NodeId) (v : String) : List Entry :=
   match attr? d k "dirname" with
-  | some n => if n.isEmpty then [] else [{ name := n, value := if Dom.asciiLower ((attr? d k "dir").getD "") == "rtl" then "rtl" else "ltr" }]
+  | some n =>
+    if n.isEmpty then [] else
+    let dir := Dom.asciiLower ((attr? d k "dir").getD "")
+    let rtl := dir == "rtl" || (dir == "auto" && Unicode.valueIsRtl v.toList)
+    [{ name := n, value := if rtl then "rtl" else "ltr" }]
   | none => []
 
 /-- What one submittable element gives the entry list (steps 5.1 to 5.13 of "constructing
@@ -64,8 +72,8 @@ def controlEntries (d : Dom) (submitter : Option NodeId) (charset : String) (k :
       else if isInput && (t == "checkbox" || t == "radio") then [{ name, value := (attr? d k "value").getD "on" }]
       else if isInput && t == "file" then [{ name, file := true }]
       else if isInput && t == "hidden" && Dom.asciiLower name == "_charset_" then [{ name, value := charset }]
-      else if isHtml d k ["textarea"] then { name, value := (d.textContent k).getD "" } :: dirnameEntry d k
-      else if isInput then { name, value := inputValue d k } :: dirnameEntry d k
+      else if isHtml d k ["textarea"] then let v := (d.textContent k).getD ""; { name, value := v } :: dirnameEntry d k v
+      else if isInput then let v := inputValue d k; { name, value := v } :: dirnameEntry d k v
       else [{ name, value := (attr? d k "value").getD "" }]
 
 /-- The submittable elements whose form owner is the form, in tree order. -/
@@ -182,5 +190,19 @@ private def formDoc : Dom := { nodes := #[
 #guard answer formDoc 1 "2" == "T" && answer formDoc 1 "14" == "N"
 #guard answer formDoc 1 "" == "Ka\x011\x010\x02d\x01on\x010\x02s\x01two\x010\x02t\x01\x010\x02up\x01\x011"
 #guard esc "a\x01b" == "a\x07Ab"
+
+-- dirname with dir=auto: the first strong character of the value
+-- (https://github.com/danbri/factoidal-core/issues/1481)
+private def dirnameDoc : Dom := { nodes := #[
+  { type := .document, kids := #[1], htmlDoc := true },
+  el "form" 0 [("id", "f")] #[2, 3, 4, 5],
+  el "input" 1 [("name", "a"), ("value", "12 \u05e9 x"), ("dir", "auto"), ("dirname", "a.dir")],
+  el "input" 1 [("name", "b"), ("value", "x \u05e9"), ("dir", "auto"), ("dirname", "b.dir")],
+  el "input" 1 [("name", "c"), ("value", "x"), ("dir", "rtl"), ("dirname", "c.dir")],
+  el "input" 1 [("name", "e"), ("value", "\u0627"), ("dirname", "e.dir")]] }
+
+#guard (entries dirnameDoc 1 none).map (fun e => (e.name, e.value)) ==
+  [("a", "12 \u05e9 x"), ("a.dir", "rtl"), ("b", "x \u05e9"), ("b.dir", "ltr"), ("c", "x"), ("c.dir", "rtl"),
+   ("e", "\u0627"), ("e.dir", "ltr")]
 
 end L4Factoidal.HTML.FormEntries

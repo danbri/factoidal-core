@@ -304,8 +304,8 @@ the Hub are in frame path record 8.2.
 | `animated` | no | yes | yes | From the iOS presentation turn. |
 | `cpu:false` | no | yes | yes | Not checked. |
 | `zoomUnit` | only when the backing scale is not 1 (`main.rs` lines 70 to 80) | always | always | Same meaning. |
-| `textScalePercent` | yes, equal to `zoomUnit` | no | no | Text zoom on iOS may differ. Not checked. |
-| `shell`, `nativeScroll`, `nativeScrollCommand`, `wheelMotion` | yes | no | no | iOS has no scroll path and no chrome. |
+| `textScalePercent` | yes, equal to `zoomUnit` | no | no | Measured 2026-12-07 (owner, iPhone, www.w3.org pages: "Tiny font"): with no field the engine uses 100 (`WebDocument.lean` `scalePercent`), one device pixel of text for each CSS pixel, so text was a third of its size at `zoomUnit` 300 while images were right. Branch `wip/1473-gestures`: in browser mode the iOS frames, `bundledFonts`, script viewports and presentation turns send it, equal to `zoomUnit` or the text zoom of the last pinch (`textZoom`; `restoreTextZoom` at another unit). |
+| `shell`, `nativeScroll`, `nativeScrollCommand`, `wheelMotion` | yes | no | no | iOS has no scroll path and no chrome. Branch `wip/1473-gestures`: a one-finger pan and its fling (0.998 of the speed each ms, UIKit's normal rate; the host computes it, no Lean decision exists) send `wheelMotion` in device pixels; the engine decides the position (`WebHistory.wheelScroll`). `<meta name="viewport">`: no Lean decision reads it; the engine lays out at the view width in CSS pixels (390 on the iPhone), which is what `width=device-width` asks, and a page without the element does not get the 980 px layout viewport of Safari. Not checked. |
 | `layers:true` | no | no | no | Needs `shell` (`WebDocument.lean` line 5455). Neither Rust host reaches the kept page and chrome layers. |
 | `compositeLayers`, `compositeHave`, `compositeShaders`, `layerLimits` | no (test `layers_run` only) | no | yes (view host adds them, `lib.rs` branch line 299) | GPU layers reach only the iOS branch. |
 | `screenZoomUnit`, `animationZoomUnit`, `stats` | no | no | yes | Scale rule only on the iOS branch. |

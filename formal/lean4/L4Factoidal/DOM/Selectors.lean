@@ -1176,10 +1176,17 @@ def hasCandidates (d : Dom) (k : NodeId) (comb : Char) (single : Bool) : Array N
     let after := if comb == '+' then after.extract 0 1 else after
     if single then after else after.foldl (fun acc s => acc ++ els (d.treeOrder s true)) #[]
 
+/-- The `input` states whose element is an auto-directionality form-associated element (HTML,
+"the directionality"): with `dir=auto` its direction comes from its value. -/
+def autoDirInputTypes : List String :=
+  ["hidden", "text", "search", "tel", "url", "email", "password", "submit", "reset", "button"]
+
 /-- The directionality of an element (HTML §3.2.6.4): its `dir` attribute (`ltr`, `rtl`;
 `auto`, and `bdi` with none, by the first strong character of its text, skipping `bdi`,
 `script`, `style`, `textarea` and elements with a `dir`), else its parent's; left to right
-at the root. True: right to left. The walk up is bounded by the arena size. -/
+at the root. A `textarea`, or an `input` in a text-like state, with `dir=auto` takes its
+direction from its value (`Unicode.valueIsRtl`; for an `input`, the `value` attribute). True:
+right to left. The walk up is bounded by the arena size. -/
 def isRtl (d : Dom) (k : NodeId) : Bool := Id.run do
   let mut cur := some k
   for _ in [0:d.size + 1] do
@@ -1191,6 +1198,13 @@ def isRtl (d : Dom) (k : NodeId) : Bool := Id.run do
       let dir := (attrVal? d n "dir").map lowerAscii
       if dir == some "rtl" then return true
       if dir == some "ltr" then return false
+      if dir == some "auto" && isHtml d n ["textarea"] then
+        -- An auto-directionality form-associated element: its value (here its text).
+        return Unicode.valueIsRtl (x.kids.toList.foldl (fun acc c =>
+          let y := d.get c; if y.type == .text then acc ++ y.data.toList else acc) [])
+      if dir == some "auto" && isHtml d n ["input"] &&
+          autoDirInputTypes.contains (((attrVal? d n "type").map lowerAscii).getD "text") then
+        return Unicode.valueIsRtl ((attrVal? d n "value").getD "").toList
       if dir == some "auto" || (dir.isNone && isHtml d n ["bdi"]) then
         let mut pending : List NodeId := x.kids.toList
         for _ in [0:d.size + 1] do

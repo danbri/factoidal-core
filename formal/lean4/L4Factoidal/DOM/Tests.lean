@@ -173,6 +173,18 @@ def exIds (sel : String) : Option (List String) :=
 #guard exIds ":heading(1)" == some []
 #guard exIds "#b :dir(rtl)" == some ["r", "rb", "au"]
 #guard exIds "#b > :dir(ltr)" == some ["h", "in1", "in2", "ta", "d"]
+-- dir=auto on a text control: the first strong character of its value (HTML, "the
+-- directionality"; https://github.com/danbri/factoidal-core/issues/1481)
+def dirDoc : Dom := parseHtmlDocument
+  ("<body><input id=i1 dir=auto value='\u05e9\u05dc\u05d5\u05dd'><input id=i2 dir=auto value='abc \u05e9'>" ++
+   "<input id=i3 dir=auto value='12 \u0627'><input id=i4 dir=auto><input id=i5 type=checkbox dir=auto value='\u05e9'>" ++
+   "<textarea id=t1 dir=auto>\u05e9 abc</textarea><textarea id=t2 dir=auto>abc \u05e9</textarea>" ++
+   "<div dir=rtl><input id=i6></div></body>")
+def dirIds (sel : String) : Option (List String) :=
+  (Selectors.parse sel).map fun l => (Selectors.querySelectorAll dirDoc 0 l).toList.map fun k =>
+    (((dirDoc.get k).attrs.find? (·.lname == "id")).map (·.value)).getD (dirDoc.get k).lname
+#guard dirIds "input:dir(rtl), textarea:dir(rtl)" == some ["i1", "i3", "t1", "i6"]
+#guard dirIds "input:dir(ltr), textarea:dir(ltr)" == some ["i2", "i4", "i5", "t2"]
 -- pseudo-elements are valid and match no element; what may follow one
 #guard (["::selection", "a::placeholder", "li::marker", "::backdrop", "::-webkit-scrollbar", "::part(a b)",
   "::part(foo):hover", "::part(foo)::before", "::view-transition", "::view-transition-group(*)",

@@ -32,6 +32,25 @@ probe = open(os.path.join(HERE, "Probe.m"), encoding="utf-8").read()
 check("the test app sets the permit for its bundled page",
       "view.permitAudioWithoutActivation = YES;" in probe)
 
+check("the view gives the host the Application Support Foafnaut directory for cookies",
+      "bpk_view_set_profile_dir(_host," in view and "NSApplicationSupportDirectory" in view
+      and '@"Foafnaut"' in view)
+
+# Pan, fling and pinch on the page in browser mode (issue 1473): the engine decides the scroll
+# (wheelMotion) and the text zoom (textZoom); the view only measures the fingers.
+check("browser mode installs a one-finger pan and a pinch recognizer",
+      "[self installPageGestures:browserChrome];" in view
+      and "_pagePan.maximumNumberOfTouches = 1;" in view and "UIPinchGestureRecognizer alloc" in view)
+check("a pan sends its movement to the engine (bpk_view_scroll_by)",
+      "bpk_view_scroll_by(_host, dy, [self gestureZoomUnit])" in view
+      and "[pan setTranslation:CGPointZero inView:self];" in view)
+check("a fling decelerates at 0.998 per ms and keeps the display link running",
+      "kFlingRatePerMs = 0.998" in view and "[self stepFling];" in view
+      and "_navigationLoading || _flingVelocity != 0 ||" in view)
+check("the end of a pinch asks the engine for the text zoom (bpk_view_pinch)",
+      "bpk_view_pinch(_host, pinch.scale, focusY, width, height, [self gestureZoomUnit])" in view
+      and "UIGestureRecognizerStateEnded || !_host" in view)
+
 # The display rate option -BubblePopDisplayHz (BubblePopDisplay.h).
 check("the view reads the launch argument BubblePopDisplayHz",
       'kDisplayHzKey = @"BubblePopDisplayHz"' in view and "[self readDisplayHz];" in view)
@@ -270,6 +289,47 @@ with tempfile.TemporaryDirectory() as tmp:
         check("start line: a small buffer gets the full length and no overflow",
               n > 300 and written == 31, out)
 
+# UITextInput in the address field (BubblePopTextIndex.h, issue 1473): UIKit counts UTF-16 code
+# units, the engine counts Unicode scalar values; the view converts with the two functions.
+check("the view adopts UITextInput", "@interface BubblePopView () <UITextInput>" in view)
+check("the view asks for the web search keyboard (space bar and Go)",
+      "return UIKeyboardTypeWebSearch;" in view and "return UIReturnKeyGo;" in view)
+check("the view sets the selection and replaces a range through the engine",
+      "bpk_view_address_select(_host" in view and "bpk_view_address_field(_host)" in view)
+check("the view tells inputDelegate about a change that the text input system did not make",
+      "[self.inputDelegate textDidChange:self];" in view and "[self.inputDelegate selectionDidChange:self];" in view)
+TEXT_INDEX_TEST = r"""
+#include <stdio.h>
+#include "BubblePopTextIndex.h"
+int main(void) {
+    /* "a", U+1F600 (a surrogate pair), "b", U+00E9 */
+    const uint16_t t[] = {0x61, 0xD83D, 0xDE00, 0x62, 0xE9};
+    size_t n = 5;
+    int bad = 0;
+    size_t want16[] = {0, 1, 3, 4, 5, 5};
+    for (size_t k = 0; k < 6; k++) bad |= BubblePopUTF16Offset(t, n, k) != want16[k];
+    size_t wantScalar[] = {0, 1, 1, 2, 3, 4, 4};
+    for (size_t k = 0; k < 7; k++) bad |= BubblePopScalarIndex(t, n, k) != wantScalar[k];
+    /* a lone high surrogate at the end counts as one scalar */
+    const uint16_t lone[] = {0x61, 0xD83D};
+    bad |= BubblePopUTF16Offset(lone, 2, 2) != 2 || BubblePopScalarIndex(lone, 2, 2) != 2;
+    for (size_t k = 0; k <= 4; k++) bad |= BubblePopScalarIndex(t, n, BubblePopUTF16Offset(t, n, k)) != k;
+    printf("%d\n", bad);
+    return bad;
+}
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    src = os.path.join(tmp, "text_index_test.c")
+    with open(src, "w", encoding="utf-8") as handle:
+        handle.write(TEXT_INDEX_TEST)
+    exe = os.path.join(tmp, "text_index_test")
+    built = subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-I", HERE, src, "-o", exe])
+    check("BubblePopTextIndex.h compiles as plain C (-Wall -Wextra)", built.returncode == 0)
+    if built.returncode == 0:
+        run = subprocess.run([exe], capture_output=True, text=True)
+        check("UTF-16 offsets and scalar indexes convert both ways (emoji, a lone surrogate)",
+              run.returncode == 0, run.stdout.strip())
+
 if platform.system() == "Darwin":
     with tempfile.TemporaryDirectory() as tmp:
         exe = os.path.join(tmp, "test_touch_input")
@@ -307,6 +367,8 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         source = json.dumps(str(host / "src" / "document_runtime.rs"))
         browser = json.dumps(str(host / "src" / "browser_host.rs"))
         fonts = json.dumps(str(host / "src" / "fonts.rs"))
+        subresources = json.dumps(str(host / "src" / "subresources.rs"))
+        cookies = json.dumps(str(host / "src" / "cookies.rs"))
         # The browser adapter (issue 1473) has no GPU or C ABI part either: the same
         # transport crate compiles and tests it. So do the bundled font files: bundledFonts is
         # asked with the chrome, files load from the directory with the SHA-256 check, a wrong
@@ -314,10 +376,13 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         (root / "lib.rs").write_text(f"use bubblepop_native_core::Result;\n"
                                     f"#[path = {source}]\nmod document_runtime;\n"
                                     f"#[path = {browser}]\nmod browser_host;\n"
-                                    f"#[path = {fonts}]\nmod fonts;\n", encoding="utf-8")
+                                    f"#[path = {fonts}]\nmod fonts;\n"
+                                    f"#[path = {subresources}]\nmod subresources;\n"
+                                    f"#[path = {cookies}]\nmod cookies;\n",
+                                    encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",
                               str(root / "Cargo.toml")])
-        check("UIKit runtime, browser adapter and bundled font tests pass", run.returncode == 0)
+        check("UIKit runtime, browser adapter, bundled font and persistent cookie tests pass", run.returncode == 0)
 
 print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
 sys.exit(0 if all(results) else 1)

@@ -114,6 +114,9 @@ pub(super) struct DocumentRuntime {
     last_viewport: Option<RuntimeViewport>,
     script_session: Option<u64>,
     first_input: FirstFrameInput<TouchInput>,
+    /// The subresources of a document loaded from the network (`subresources.rs`); None for the
+    /// bundled document and the engine's built-in pages.
+    resources: Option<crate::subresources::Resources>,
 }
 
 #[derive(Serialize)]
@@ -145,7 +148,19 @@ impl DocumentRuntime {
         self.script_session
     }
 
+    /// A runtime for a network document with its loaded subresources: its requests carry the
+    /// desktop's fields for network documents (`resources`, `liberal`, `heldImages`, ...).
+    pub fn with_resources(resources: crate::subresources::Resources) -> Self {
+        Self { resources: Some(resources), ..Self::default() }
+    }
+
     pub fn inputs<'a>(&'a self, source: &'a str) -> DocumentInputs<'a> {
+        if let Some(resources) = &self.resources {
+            return DocumentInputs {
+                runtime_render: self.startup.as_ref().map(|startup| &startup.plan.render),
+                ..resources.inputs(source, &self.url)
+            };
+        }
         DocumentInputs {
             source,
             url: &self.url,
@@ -233,6 +248,10 @@ impl DocumentRuntime {
         let inputs = self.inputs(source);
         let mut request = session_start_request(inputs, plan, &self.preferences, viewport)?;
         request["instructionsPerMs"] = json!(self.instructions_per_ms);
+        if let Some(resources) = &self.resources {
+            // The classic scripts of a network document, as the desktop start request has them.
+            request["resources"] = json!(resources.scripts);
+        }
         if self.preferences.permit_audio {
             eprintln!(
                 "{{\"bubblepopAudio\":\"permit\",\"warning\":\"pages start real-time audio with no user activation\"}}"

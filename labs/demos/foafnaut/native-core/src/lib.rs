@@ -16,6 +16,7 @@ pub mod input;
 pub mod loading;
 pub mod navigation;
 pub mod presentation;
+pub mod profile_files;
 pub mod query;
 pub mod render;
 pub mod runtime;

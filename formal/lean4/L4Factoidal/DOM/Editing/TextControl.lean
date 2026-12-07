@@ -91,6 +91,28 @@ theorem textEdit_delete_range (multiline : Bool) (arg : List Char) (t : TextSel)
         some "deleteContentBackward") := by
   simp [textEdit, h, TextSel.replace]
 
+/-- Backspace at a caret. Says: `delete` (Backspace) at a collapsed caret after position 0
+removes the one character before the caret in logical order, the character at index
+`start - 1` of the stored value, and puts the caret there. The value is stored in logical
+order and `textEdit` takes no direction, so the same character goes in left-to-right, in
+right-to-left and in mixed text, wherever the glyph is drawn (HTML, "the directionality";
+https://github.com/danbri/factoidal-core/issues/1481). Does not say: that the caret a person
+sees is the logical caret (visual caret placement in mixed text is not done), nor that a
+grapheme cluster is kept whole (one character is removed). -/
+theorem textEdit_delete_caret (multiline : Bool) (arg : List Char) (t : TextSel)
+    (hc : t.start = t.stop) (h0 : 0 < t.start) :
+    textEdit multiline "delete" arg t =
+      some ({ chars := t.chars.take (t.start - 1) ++ t.chars.drop t.start, start := t.start - 1,
+              stop := t.start - 1 }, some "deleteContentBackward") := by
+  have h1 : ¬ t.start < t.stop := by omega
+  have h2 : (t.start == 0) = false := by simp; omega
+  simp [textEdit, h1, h2, TextSel.replace]
+
+/-- Typed text in mixed-direction text: typing a right-to-left letter after left-to-right
+text stores it after them, in logical order. -/
+example : textEdit true "inserttext" "ש".toList ⟨"ab".toList, 2, 2⟩ =
+    some (⟨"abש".toList, 3, 3⟩, some "insertText") := by decide
+
 /-- Inserting text. Says: `insertText` in a `textarea` replaces the selection by the text
 and puts the caret after it. Does not say: anything about a single-line control, where
 line feeds are dropped first (`textEdit_singleLine`). -/
@@ -115,6 +137,7 @@ theorem textEdit_singleLine (arg : List Char) (t : TextSel) (r : TextSel × Opti
 
 #guard textEdit false "delete" [] ⟨"abc".toList, 2, 2⟩ == some (⟨"ac".toList, 1, 1⟩, some "deleteContentBackward")
 #guard textEdit false "delete" [] ⟨"abc".toList, 1, 2⟩ == some (⟨"ac".toList, 1, 1⟩, some "deleteContentBackward")
+#guard textEdit false "delete" [] ⟨"aשb".toList, 2, 2⟩ == some (⟨"ab".toList, 1, 1⟩, some "deleteContentBackward")
 #guard textEdit false "forwarddelete" [] ⟨"abc".toList, 1, 1⟩ == some (⟨"ac".toList, 1, 1⟩, some "deleteContentForward")
 #guard textEdit false "selectall" [] ⟨"abc".toList, 1, 2⟩ == some (⟨"abc".toList, 0, 3⟩, none)
 #guard textEdit false "inserttext" "**inserted**".toList ⟨"abc".toList, 1, 2⟩ ==

@@ -372,7 +372,7 @@ target leanrt_lto pkg : FilePath := do
   roots := #[`L4Factoidal.HTTP.ClientH1, `L4Factoidal.HTTP.ClientH1Wire, `L4Factoidal.HTTP.ClientH2Wire,
     `L4Factoidal.HTTP.H2.HPACKTests, `L4Factoidal.HTTP.H2.HPACKTheorems,
     `L4Factoidal.HTTP.H2.ClientTheorems, `L4Factoidal.HTTP.H2.FrameTheorems,
-    `L4Factoidal.HTTP.H2.Tests]
+    `L4Factoidal.HTTP.H2.Tests, `L4Factoidal.HTTP.ClientH1Theorems, `L4Factoidal.Net.WebFetchTheorems]
 
 -- Checked local ASK attestation, including the exhaustion/resource proofs.
 -- The native and zkVM edges call the same exported Lean computation (#745).

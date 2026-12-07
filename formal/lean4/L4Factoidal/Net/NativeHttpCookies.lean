@@ -39,7 +39,7 @@ theorem persistentWireJar_no_session (wire : String) (now : Nat) (c : Cookies.Co
 
 #print axioms persistentWireJar_no_session
 
-private def cookieWire (wire : Wire) (value : String) : Wire :=
+def cookieWire (wire : Wire) (value : String) : Wire :=
   if value.isEmpty then wire
   else { wire with headers := wire.headers ++ [("Cookie", value)] }
 
