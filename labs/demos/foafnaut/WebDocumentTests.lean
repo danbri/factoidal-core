@@ -1360,3 +1360,35 @@ private def imageFills (nodes : List Rendering.Node) : Nat :=
   -- The same through the field of a window (WebShell.addressIndexAt, op shellPlace): a press
   -- far to the right puts the caret at the end.
   check ((s.placeAt font 1200 100000).cursor == n) "a press past the text goes to the end"
+
+/-! ### `line-height: normal` from the font's metrics (issue 1485)
+
+https://github.com/danbri/factoidal-core/issues/1485: Chromium and WebKit make `normal` the
+font's ascent, descent and line gap (`hhea`), each rounded to whole pixels: Noto Sans 1069, 293,
+0 at 1000 units, so 13.333 px text has 14 + 4 + 0 = 18 px lines and 16 px text 17 + 5 + 0 = 22;
+Liberation Serif (1825, 443, 87 at 2048) at 16 px 14 + 3 + 1 = 18. A number or a length is kept.
+Expected failure: the engine gives 1.2 em (16 and 19.2 px). Each check states the present wrong
+value, so the file fails when the issue is fixed and the check must be flipped. -/
+
+private def lineBoxHeight (f : Rendering.SfntProfile.Font) (html : String) : IO Float := do
+  let noSVG : Rendering.Layout.Embedding := fun _ _ _ _ => throw "no SVG"
+  let profile ← IO.ofExcept (Rendering.SfntProfile.profile #[f] {})
+  let dom := DOM.parseHtmlDocument html
+  let some id := dom.getElementById 0 "t" | throw (IO.userError "issue 1485: no #t")
+  let (_, boxes) ← IO.ofExcept (Rendering.Layout.render dom (← IO.ofExcept (Rendering.CSS.parse "")) profile noSVG 400 300)
+  let some b := boxes.find? (·.source == id) | throw (IO.userError "issue 1485: no box")
+  return b.height
+
+#eval show IO Unit from do
+  let sans ← readFontFile "noto-sans/NotoSans-Regular.ttf"
+  let serif ← readFontFile "liberation-serif/LiberationSerif-Regular.ttf"
+  let near := fun (a b : Float) => (a-b).abs < 0.01
+  let expectFail := fun (got want : Float) (what : String) => do
+    unless near got want do
+      throw (IO.userError s!"issue 1485 expected failure changed: {what} is {got}, not the old {want}; flip this check")
+  expectFail (← lineBoxHeight sans "<p id=t style='margin:0;font-size:13.333px'>x</p>") 16 "Noto Sans 13.333 px"
+  expectFail (← lineBoxHeight sans "<p id=t style='margin:0;font-size:16px'>x</p>") 19.2 "Noto Sans 16 px"
+  expectFail (← lineBoxHeight serif "<p id=t style='margin:0;font-size:16px'>x</p>") 19.2 "Liberation Serif 16 px"
+  -- Not part of the issue: a number is kept.
+  unless near (← lineBoxHeight sans "<p id=t style='margin:0;font-size:16px;line-height:1.2'>x</p>") 19.2 do
+    throw (IO.userError "line-height: 1.2 is not 19.2 px")
