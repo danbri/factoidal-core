@@ -83,3 +83,86 @@ assert(!((3n-1n)**2n>4n*35n));
 // On E mod 35, (21,5) lies on the curve; doubling divides by a non-unit.
 assert.throws(()=>trace(35n,2n,[21n,5n]), /non-unit/);
 console.log(JSON.stringify({prefixes:actual.rows.length,unitChecks:actual.unitChecks,traceSha256:sha(JSON.stringify(actual.rows)),controls:8,leanKernelChecked:false}));
+
+// Exhaustive bounded reduction controls. The reference uses affine coordinates,
+// exhaustive inverses in small prime fields and no projective formulas.
+function isSmallPrime(n) {
+  if(n<2n)return false;
+  for(let d=2n;d*d<=n;d++)if(n%d===0n)return false;
+  return true;
+}
+function primeFactors(n) {
+  const out=[];
+  for(let q=2n;q<=n;q++)if(n%q===0n&&isSmallPrime(q))out.push(q);
+  return out;
+}
+function affineTrace(q,k,P) {
+  const f=x=>(x%q+q)%q;
+  function div(a,b) {
+    for(let i=1n;i<q;i++)if(f(i*b)===1n)return f(a*i);
+    throw Error('reference division by zero');
+  }
+  function add(A,B) {
+    if(A===null)return B;
+    if(B===null)return A;
+    const [x,y]=A,[u,v]=B;
+    if(x===u&&f(y+v)===0n)return null;
+    const m=x===u?div(3n*x*x,2n*y):div(v-y,u-x);
+    const X=f(m*m-x-u),Y=f(m*(x-X)-y);
+    return [X,Y];
+  }
+  let A=null;const rows=[];
+  for(const bit of k.toString(2)){
+    A=add(A,A);
+    if(bit==='1')A=add(A,P);
+    rows.push(A===null?null:A.map(String));
+  }
+  return rows;
+}
+let moduli=0,compositeModuli=0,primeFields=0,points=0,attempted=0,
+  accepted=0,refusedNonunit=0,reductions=0,prefixes=0,
+  acceptedComposite=0;
+for(let n=5n;n<=75n;n++){
+  if(gcd(n,6n)!==1n)continue;
+  moduli++;
+  const factors=primeFactors(n),prime=isSmallPrime(n);
+  if(prime){
+    primeFields++;
+    let count=1n;
+    for(let x=0n;x<n;x++)for(let y=0n;y<n;y++)
+      if((y*y-x*x*x-4n)%n===0n)count++;
+    assert(count<=2n*n+1n);
+  }else compositeModuli++;
+  for(let x=0n;x<n;x++)for(let y=0n;y<n;y++){
+    if((y*y-x*x*x-4n)%n!==0n)continue;
+    points++;
+    for(let k=1n;k<=16n;k++){
+      attempted++;
+      let result;
+      try{result=trace(n,k,[x,y]);}
+      catch(e){
+        // A refusal is a distinct result, not a successful comparison.
+        if(prime||!/non-unit/.test(String(e)))throw e;
+        refusedNonunit++;continue;
+      }
+      accepted++;
+      if(!prime)acceptedComposite++;
+      for(const q of factors){
+        const reduced=result.rows.map(A=>A===null?null:A.map(a=>String(BigInt(a)%q)));
+        const reference=affineTrace(q,k,[x%q,y%q]);
+        assert.deepEqual(reduced,reference);
+        reductions++;prefixes+=reference.length;
+      }
+    }
+  }
+}
+assert.equal(accepted+refusedNonunit,attempted);
+assert(acceptedComposite>0&&refusedNonunit>0);
+// A ring-nonzero tangent denominator can reduce to zero in just one field.
+// This control exposes the unsound branch selection without a unit condition.
+assert.equal(affineTrace(5n,2n,[1n,0n]).at(-1),null);
+assert.notEqual(affineTrace(7n,2n,[0n,5n]).at(-1),null);
+assert.throws(()=>trace(35n,2n,[21n,5n]),/non-unit/);
+console.log(JSON.stringify({moduli,compositeModuli,primeFields,points,attempted,
+  accepted,acceptedComposite,refusedNonunit,reductions,prefixes,
+  branchControls:3,leanKernelChecked:false}));
