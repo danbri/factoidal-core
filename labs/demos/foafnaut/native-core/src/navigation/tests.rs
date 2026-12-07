@@ -352,3 +352,31 @@ fn second_press_in_the_focused_address_field_places_the_caret() -> Result<()> {
     replies.done();
     Ok(())
 }
+
+#[test]
+fn the_text_input_system_sets_the_selection_only_in_a_focused_field() -> Result<()> {
+    const START: &str = "https://example.test/";
+    let mut replies = Replies::new([
+        history(START, &[START], 0),
+        json!({"focus":null}),
+        json!({"address":START,"cursor":3,"anchor":1}),
+        json!({"address":"hx y","cursor":3,"anchor":3}),
+    ]);
+    let mut browser = Browser::<Grant, TestHost>::open(&mut replies, START, Some(2))?;
+    assert_eq!(browser.address_field().unwrap()["focused"], false);
+    // No focus: no engine call.
+    assert!(!browser.address_select(&mut replies, 1, 3, None)?);
+    browser.chrome.as_mut().unwrap().focused = true;
+    assert!(browser.address_select(&mut replies, 1, 3, None)?);
+    let select = replies.requests.last().unwrap();
+    assert_eq!(select["op"], "shellSelect");
+    assert_eq!((select["anchor"].as_u64(), select["cursor"].as_u64()), (Some(1), Some(3)));
+    assert!(select.get("text").is_none());
+    assert_eq!(browser.address_field().unwrap()["cursor"], 3);
+    assert!(browser.address_select(&mut replies, 1, 3, Some("x y"))?);
+    assert_eq!(replies.requests.last().unwrap()["text"], "x y");
+    let field = browser.address_field().unwrap();
+    assert_eq!((field["address"].as_str(), field["focused"].as_bool()), (Some("hx y"), Some(true)));
+    replies.done();
+    Ok(())
+}

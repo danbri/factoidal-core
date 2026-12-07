@@ -1634,6 +1634,16 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   if op == "findWindow" then return some (← WebShell.findWindow request).toString
   if op == "shellText" then
     return some (WebShell.Shell.ofJson ((request.field? "shell").getD .null) |>.typed (str request "text")).editJson.toString
+  -- The selection by index, and with `text` a replacement of the range (UIKit UITextInput,
+  -- issue 1473; WebShell.Shell.select, Shell.replaceAt). Indexes count Unicode scalar values.
+  if op == "shellSelect" then
+    let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
+    let anchor := natField request "anchor"
+    let cursor := natField request "cursor"
+    let next := match request.field? "text" with
+      | some (.string t) => shell.replaceAt anchor cursor t
+      | _ => shell.select anchor cursor
+    return some next.editJson.toString
   if op == "shellKey" then
     let some (.number code) := request.field? "key" | throw "key required"
     let modifiers := match request.field? "modifiers" with | some (.number m) => m.toNat?.getD 0 | _ => 0

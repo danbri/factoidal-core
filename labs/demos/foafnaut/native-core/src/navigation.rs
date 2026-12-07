@@ -359,6 +359,43 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
         self.chrome.as_ref().is_some_and(|chrome| chrome.focused)
     }
 
+    /// The edit state of the address field (`address`, `cursor`, `anchor`, ... of
+    /// `Shell.editJson`, with `focused`), for a host whose text input system keeps a copy of the
+    /// field (UIKit UITextInput, issue 1473). None with no chrome.
+    pub fn address_field(&self) -> Option<Value> {
+        let chrome = self.chrome.as_ref()?;
+        let mut field = chrome.field.clone();
+        field["focused"] = json!(chrome.focused);
+        Some(field)
+    }
+
+    /// The host's text input system sets the selection of the focused field (`anchor`,
+    /// `cursor`, in Unicode scalar values), or with `text` replaces that range. The engine
+    /// decides the new state (`shellSelect`). Answers false, with no engine call, when the
+    /// field does not have the focus.
+    pub fn address_select(
+        &mut self,
+        page: &mut impl EngineQuery,
+        anchor: u64,
+        cursor: u64,
+        text: Option<&str>,
+    ) -> Result<bool> {
+        let Some(shell) = self.shell() else {
+            return Ok(false);
+        };
+        let Some(chrome) = self.chrome.as_mut().filter(|chrome| chrome.focused) else {
+            return Ok(false);
+        };
+        let mut request =
+            json!({"op":"shellSelect","shell":shell,"anchor":anchor,"cursor":cursor});
+        if let Some(text) = text {
+            request["text"] = json!(text);
+            chrome.typed = true;
+        }
+        chrome.field = page.call("", &request, [1, 1])?;
+        Ok(true)
+    }
+
     pub fn rendered_scroll(&mut self, position: Option<u64>) {
         if let Some(position) = position {
             self.scroll = position;
