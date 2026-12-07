@@ -1,0 +1,74 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: mathematical consequence. Says: a lower bound r on every prime
+divisor's two-per-x point-count ceiling, together with the strict size
+inequality, excludes composite n. Does not say: the bound follows from
+the scalar trace, or that elliptic curve group laws have been established. -/
+theorem g1_order_cert_point_bound (n r : Nat)
+    (hn : 1 < n) (hs : 4*n < (r-1)*(r-1))
+    (h : ∀ d : Nat, d ∣ n → 1 < d →
+      (∀ t : Nat, t ∣ d → t = 1 ∨ t = d) → r ≤ 2*d+1) :
+    ∀ t : Nat, t ∣ n → t = 1 ∨ t = n := by
+  obtain ⟨d, hd2, hdle, hd, hmin⟩ :=
+    g1_order_cert_least_divisor n n ⟨n, hn, Nat.le_refl _, ⟨1, by simp⟩⟩
+  have hprime : ∀ t : Nat, t ∣ d → t = 1 ∨ t = d := by
+    intro t ht
+    by_cases h1 : t = 1
+    · exact Or.inl h1
+    by_cases he : t = d
+    · exact Or.inr he
+    have hpos := Nat.pos_of_dvd_of_pos ht (by omega)
+    have hle := Nat.le_of_dvd (by omega : 0 < d) ht
+    exact False.elim (hmin t (by omega) (by omega) (Nat.dvd_trans ht hd))
+  have hr : r-1 ≤ 2*d := by
+    have hb := h d hd hd2 hprime
+    omega
+  have he : d = n := by
+    by_cases he : d = n
+    · exact he
+    obtain ⟨k, hk⟩ := hd
+    have hk2 : 1 < k := by
+      by_cases hz : k = 0
+      · simp [hz] at hk
+        omega
+      · by_cases ho : k = 1
+        · simp [ho] at hk
+          omega
+        · omega
+    have hkd : k ∣ n := ⟨d, by rw [hk, Nat.mul_comm d k]⟩
+    have hdk : d ≤ k := by
+      by_cases hh : k < d
+      · exact False.elim (hmin k hk2 hh hkd)
+      · omega
+    have hdSq : d*d ≤ n := by
+      rw [hk]
+      exact Nat.mul_le_mul (Nat.le_refl _) hdk
+    have hmul : (r-1)*(r-1) ≤ 4*n := calc
+      _ ≤ (2*d)*(2*d) := Nat.mul_le_mul hr hr
+      _ = (2*2)*(d*d) := by ac_rfl
+      _ = 4*(d*d) := rfl
+      _ ≤ 4*n := Nat.mul_le_mul (Nat.le_refl _) hdSq
+    omega
+  intro t ht
+  by_cases h1 : t = 1
+  · exact Or.inl h1
+  by_cases htn : t = n
+  · exact Or.inr htn
+  have hp := Nat.pos_of_dvd_of_pos ht (by omega)
+  have hle := Nat.le_of_dvd (by omega : 0 < n) ht
+  exact False.elim (hmin t (by omega) (by omega) ht)
+
+
+/-- Kind: mathematical consequence. Says: the actual BLS modulus has only
+trivial divisors if the stated point-count ceiling bounds the actual
+subgroup order at every prime divisor. Does not say: unconditional
+primality or completeness of G1 admission. -/
+theorem g1_order_cert_modulus_conditional
+    (h : ∀ d : Nat, d ∣ modulus → 1 < d →
+      (∀ t : Nat, t ∣ d → t = 1 ∨ t = d) → order ≤ 2*d+1) :
+    1 < modulus ∧ ∀ t : Nat, t ∣ modulus → t = 1 ∨ t = modulus := by
+  exact ⟨by decide, g1_order_cert_point_bound modulus order (by decide) (by decide) h⟩
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_point_bound
+#print axioms EthereumConsensus.BLS.g1_order_cert_modulus_conditional
+end EthereumConsensus.BLS
