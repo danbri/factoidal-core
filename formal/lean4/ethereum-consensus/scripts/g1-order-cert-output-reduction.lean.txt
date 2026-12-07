@@ -76,18 +76,23 @@ theorem g1_order_cert_reduce_double_output (a : Projective) (d : Nat)
   have hzEq := g1_order_cert_reduce_z a d hd hd1 hp
   by_cases hz : a.z = 0
   · have hz' := hzEq.mp hz
-    simp only [double, residueDouble, residuePoint, if_pos (Or.inl hz),
-      if_pos (Or.inl hz')]
+    have h : a.z = 0 ∨ a.y = 0 := Or.inl hz
+    have h' : a.z%d = 0 ∨ a.y%d = 0 := Or.inl hz'
+    simp only [double, residueDouble, residuePoint]
+    simp only [if_pos h, if_pos h']
   · have hz' : a.z%d ≠ 0 := fun h => hz (hzEq.mpr h)
     have hyEq := g1_order_cert_reduce_y a d hd hd1 hz hg
     by_cases hy : a.y = 0
     · have hy' := hyEq.mp hy
-      simp only [double, residueDouble, residuePoint, if_pos (Or.inr hy),
-        if_pos (Or.inr hy')]
+      have h : a.z = 0 ∨ a.y = 0 := Or.inr hy
+      have h' : a.z%d = 0 ∨ a.y%d = 0 := Or.inr hy'
+      simp only [double, residueDouble, residuePoint]
+      simp only [if_pos h, if_pos h']
     · have hy' : a.y%d ≠ 0 := fun h => hy (hyEq.mpr h)
       have h : ¬ (a.z = 0 ∨ a.y = 0) := fun h => h.elim hz hy
       have h' : ¬ (a.z%d = 0 ∨ a.y%d = 0) := fun h => h.elim hz' hy'
-      simp only [double, residueDouble, residuePoint, if_neg h, if_neg h']
+      simp only [double, residueDouble, residuePoint]
+      simp only [if_neg h, if_neg h']
       simp only [sq, residueMul, residueSub,
         g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
 
@@ -101,7 +106,8 @@ theorem g1_order_cert_reduce_mixed_output (a : Projective) (q : AffinePoint)
   have hzEq := g1_order_cert_reduce_z a d hd hd1 hp
   by_cases hz : a.z = 0
   · have hz' := hzEq.mp hz
-    simp only [addMixed, residueMixed, residuePoint, if_pos hz, if_pos hz']
+    simp only [addMixed, residueMixed, residuePoint]
+    simp only [if_pos hz, if_pos hz']
   · have hz' : a.z%d ≠ 0 := fun h => hz (hzEq.mpr h)
     let h := subF (mulF q.x (sq a.z)) a.x
     let t := subF (mulF q.y (mulF (sq a.z) a.z)) a.y
@@ -122,17 +128,28 @@ theorem g1_order_cert_reduce_mixed_output (a : Projective) (q : AffinePoint)
     · have hh' : hhR = 0 := hEq ▸ (hb.1.mp hh)
       by_cases ht : t = 0
       · have ht' : ttR = 0 := tEq ▸ ((hb.2.1 hh).mp ht)
+        dsimp only [h] at hh
+        dsimp only [t] at ht
+        dsimp only [hhR] at hh'
+        dsimp only [ttR] at ht'
         have hg' : traceDoubleGuard a = true := by
-          simpa only [traceMixedGuard, if_neg hz, if_pos hh, if_pos ht] using hg
-        simpa only [addMixed, residueMixed, residuePoint, if_neg hz, if_neg hz',
-          if_pos hh, if_pos ht, if_pos hh', if_pos ht'] using
-          g1_order_cert_reduce_double_output a d hd hd1 hp hg'
+          simp only [traceMixedGuard, if_neg hz] at hg
+          simpa only [if_pos hh, if_pos ht] using hg
+        simp only [addMixed, residueMixed, residuePoint]
+        simp only [if_neg hz, if_neg hz', if_pos hh, if_pos ht, if_pos hh', if_pos ht']
+        exact g1_order_cert_reduce_double_output a d hd hd1 hp hg'
       · have ht' : ttR ≠ 0 := fun ht' => ht ((hb.2.1 hh).mpr (tEq.trans ht'))
-        simp only [addMixed, residueMixed, residuePoint, if_neg hz, if_neg hz',
-          if_pos hh, if_neg ht, if_pos hh', if_neg ht']
+        dsimp only [h] at hh
+        dsimp only [t] at ht
+        dsimp only [hhR] at hh'
+        dsimp only [ttR] at ht'
+        simp only [addMixed, residueMixed, residuePoint]
+        simp only [if_neg hz, if_neg hz', if_pos hh, if_neg ht, if_pos hh', if_neg ht']
     · have hh' : hhR ≠ 0 := fun hh' => hh (hb.1.mpr (hEq.trans hh'))
-      simp only [addMixed, residueMixed, residuePoint, if_neg hz, if_neg hz',
-        if_neg hh, if_neg hh']
+      dsimp only [h] at hh
+      dsimp only [hhR] at hh'
+      simp only [addMixed, residueMixed, residuePoint]
+      simp only [if_neg hz, if_neg hz', if_neg hh, if_neg hh']
       simp only [sq, residueMul, residueSub,
         g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
 
