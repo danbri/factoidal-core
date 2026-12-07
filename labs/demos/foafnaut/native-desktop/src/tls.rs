@@ -6,23 +6,59 @@ use std::net::TcpStream;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use rustls::client::Resumption;
-use rustls::pki_types::ServerName;
 #[cfg(not(target_os = "ios"))]
 use rustls::RootCertStore;
+use rustls::client::Resumption;
+use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, StreamOwned};
 
 const HTTP_1_1: &[u8] = b"http/1.1";
+const H2: &[u8] = b"h2";
 
-fn client_config() -> io::Result<Arc<ClientConfig>> {
-    static CONFIG: OnceLock<Result<Arc<ClientConfig>, rustls::Error>> = OnceLock::new();
-    CONFIG
-        .get_or_init(|| {
-            let provider = Arc::new(rustls::crypto::ring::default_provider());
-            Ok(stream_config(trusted_config(provider)?))
-        })
-        .clone()
-        .map_err(io::Error::other)
+/// The application protocols that a connection offers in TLS ALPN (RFC 7301). An exchange
+/// that the engine can run with either codec offers HTTP/2 first; the streaming navigation
+/// exchange, which has only the HTTP/1.1 codec, offers HTTP/1.1 only. The engine chooses the
+/// codec from the agreed protocol (`web_http_codec`); this file only reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Offer {
+    Http11,
+    H2AndHttp11,
+}
+
+impl Offer {
+    fn protocols(self) -> Vec<Vec<u8>> {
+        match self {
+            Offer::Http11 => vec![HTTP_1_1.to_vec()],
+            Offer::H2AndHttp11 => vec![H2.to_vec(), HTTP_1_1.to_vec()],
+        }
+    }
+}
+
+fn client_config(offer: Offer) -> io::Result<Arc<ClientConfig>> {
+    static HTTP11: OnceLock<Result<Arc<ClientConfig>, rustls::Error>> = OnceLock::new();
+    static BOTH: OnceLock<Result<Arc<ClientConfig>, rustls::Error>> = OnceLock::new();
+    let slot = match offer {
+        Offer::Http11 => &HTTP11,
+        Offer::H2AndHttp11 => &BOTH,
+    };
+    slot.get_or_init(|| {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        Ok(stream_config(trusted_config(provider)?, offer))
+    })
+    .clone()
+    .map_err(io::Error::other)
+}
+
+/// Open TLS on a socket for the socket worker: the byte stream and the agreed ALPN protocol.
+pub(crate) fn connect_stream(
+    socket: TcpStream,
+    server_name: &str,
+    deadline: Instant,
+    offer: Offer,
+) -> io::Result<crate::socket_http1::Connected> {
+    let stream = TlsStream::connect(socket, server_name, deadline, offer)?;
+    let alpn = stream.alpn();
+    Ok((Box::new(stream), alpn))
 }
 
 #[cfg(not(target_os = "ios"))]
@@ -72,14 +108,14 @@ fn system_roots() -> Result<RootCertStore, rustls::Error> {
     Ok(roots)
 }
 
-fn stream_config(mut config: ClientConfig) -> Arc<ClientConfig> {
-    config.alpn_protocols = vec![HTTP_1_1.to_vec()];
+fn stream_config(mut config: ClientConfig, offer: Offer) -> Arc<ClientConfig> {
+    config.alpn_protocols = offer.protocols();
     // Until the engine supplies a partition for resumption, keep sessions separate.
     config.resumption = Resumption::disabled();
     Arc::new(config)
 }
 
-/// An authenticated TLS byte stream for the engine's HTTP/1.1 client.
+/// An authenticated TLS byte stream for the engine's HTTP/1.1 and HTTP/2 clients.
 pub(crate) struct TlsStream(StreamOwned<ClientConnection, DeadlineSocket>);
 
 impl TlsStream {
@@ -89,8 +125,14 @@ impl TlsStream {
         socket: TcpStream,
         server_name: &str,
         deadline: Instant,
+        offer: Offer,
     ) -> io::Result<Self> {
-        Self::connect_with_config(socket, server_name, deadline, client_config()?)
+        Self::connect_with_config(socket, server_name, deadline, client_config(offer)?)
+    }
+
+    /// The protocol that ALPN agreed, if any.
+    pub(crate) fn alpn(&self) -> Option<Vec<u8>> {
+        self.0.conn.alpn_protocol().map(<[u8]>::to_vec)
     }
 
     fn connect_with_config(
@@ -103,7 +145,8 @@ impl TlsStream {
         socket.remaining()?;
         let identity = ServerName::try_from(server_name.to_owned())
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        let mut connection = ClientConnection::new(config, identity).map_err(io::Error::other)?;
+        let mut connection =
+            ClientConnection::new(config.clone(), identity).map_err(io::Error::other)?;
         connection.complete_io(&mut socket)?;
         socket.remaining()?;
         if connection.is_handshaking() {
@@ -113,11 +156,14 @@ impl TlsStream {
             ));
         }
         if let Some(protocol) = connection.alpn_protocol()
-            && protocol != HTTP_1_1
+            && !config
+                .alpn_protocols
+                .iter()
+                .any(|offered| offered == protocol)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "TLS peer did not negotiate HTTP/1.1",
+                "TLS peer agreed a protocol that was not offered",
             ));
         }
         Ok(Self(StreamOwned::new(connection, socket)))
@@ -249,25 +295,35 @@ mod tests {
     }
 
     fn trust_fixture(der: CertificateDer<'static>) -> Arc<ClientConfig> {
+        trust_fixture_offer(der, Offer::Http11)
+    }
+
+    fn trust_fixture_offer(der: CertificateDer<'static>, offer: Offer) -> Arc<ClientConfig> {
         let mut roots = RootCertStore::empty();
         roots.add(der).unwrap();
         stream_config(
             ClientConfig::builder()
                 .with_root_certificates(roots)
                 .with_no_client_auth(),
+            offer,
         )
     }
 
     fn check_roundtrip(alpn: Vec<Vec<u8>>, agreed: Option<&[u8]>) {
+        check_roundtrip_offer(alpn, Offer::Http11, agreed);
+    }
+
+    fn check_roundtrip_offer(alpn: Vec<Vec<u8>>, offer: Offer, agreed: Option<&[u8]>) {
         let (socket, der, peer) = start_peer(alpn);
         let mut tls = TlsStream::connect_with_config(
             socket,
             HOST,
             Instant::now() + TEST_TIMEOUT,
-            trust_fixture(der),
+            trust_fixture_offer(der, offer),
         )
         .unwrap();
         assert_eq!(tls.0.conn.alpn_protocol(), agreed);
+        assert_eq!(tls.alpn().as_deref(), agreed);
         assert_eq!(
             tls.0.conn.negotiated_cipher_suite(),
             Some(TLS13_AES_128_GCM_SHA256)
@@ -288,6 +344,18 @@ mod tests {
     #[test]
     fn supports_an_http11_server_without_alpn() {
         check_roundtrip(Vec::new(), None);
+    }
+
+    #[test]
+    fn offers_http2_and_reports_the_agreed_protocol() {
+        check_roundtrip_offer(
+            vec![H2.to_vec(), HTTP_1_1.to_vec()],
+            Offer::H2AndHttp11,
+            Some(H2),
+        );
+        check_roundtrip_offer(vec![H2.to_vec()], Offer::H2AndHttp11, Some(H2));
+        check_roundtrip_offer(vec![HTTP_1_1.to_vec()], Offer::H2AndHttp11, Some(HTTP_1_1));
+        check_roundtrip_offer(Vec::new(), Offer::H2AndHttp11, None);
     }
 
     #[test]
@@ -337,7 +405,7 @@ mod tests {
     #[test]
     fn system_trust_refuses_an_unknown_issuer() {
         let (socket, _, peer) = start_peer(vec![HTTP_1_1.to_vec()]);
-        let error = TlsStream::connect(socket, HOST, Instant::now() + TEST_TIMEOUT)
+        let error = TlsStream::connect(socket, HOST, Instant::now() + TEST_TIMEOUT, Offer::Http11)
             .err()
             .expect("the ephemeral certificate was accepted by system trust");
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
@@ -361,9 +429,9 @@ mod tests {
         let port = listener.local_addr()?.port();
         let worker = SocketWorker::launch({
             let trusted = trust_fixture(certificate);
-            move |socket, name, deadline| {
+            move |socket, name, deadline, _offer| {
                 TlsStream::connect_with_config(socket, name, deadline, trusted.clone())
-                    .map(|stream| Box::new(stream) as Box<dyn ByteStream>)
+                    .map(|stream| (Box::new(stream) as Box<dyn ByteStream>, None))
             }
         })?;
         let path = std::env::var("FOAFNAUT_TEST_ENGINE")?;
@@ -453,7 +521,7 @@ mod tests {
             let _ = held.recv_timeout(TEST_TIMEOUT);
         });
         let deadline = Instant::now() + Duration::from_millis(100);
-        let error = TlsStream::connect(socket, HOST, deadline)
+        let error = TlsStream::connect(socket, HOST, deadline, Offer::Http11)
             .err()
             .expect("stalled handshake completed");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);

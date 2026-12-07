@@ -191,6 +191,21 @@ private def reply (metadata : Json) (next : Option State := none)
     ("tlsName", .string host), ("readLimit", num (capacity client))])
     (some (wrap wire.id client)) bytes (capacity client)
 
+/-- The typed request of a policy wire, for a codec that is chosen after the
+connection opens (HTTP/2 after ALPN): the wire id, the URL scheme, the request
+head (Host from the URL, the browser identity) and the body. The checks are
+those of the HTTP/1.1 start. -/
+def prepareRequest (raw : String) : Except String (Nat × String × Request.Head × ByteArray) := do
+  if raw.utf8ByteSize > 24 * 1024 * 1024 then throw "HTTP policy wire exceeds the limit"
+  let request ← (JSON.parseJson raw).mapError toString
+  let wire ← parseWire request
+  if wire.tor then throw "native HTTP direct codec received a Tor wire"
+  let url ← requireSome (WHATWG.URL.parseUrl wire.url) "invalid HTTP policy wire URL"
+  if (url.scheme != "http" && url.scheme != "https") || url.includesCredentials ||
+      url.hostname.isEmpty then throw "unsupported HTTP policy wire URL"
+  let head ← requestHead wire url
+  pure (wire.id, url.scheme, head, wire.body.getD ByteArray.empty)
+
 @[inline] private def startJsonWith (raw : String) (bodyLimit : UInt32)
     (start : Wire → Nat → Except String (TransferReply State)) : TransferReply State :=
   let result := do
@@ -213,7 +228,7 @@ def startStreamJson (raw : String) (bodyLimit : UInt32) : StreamReply :=
     ClientH1.StreamInput.readCapacity
     (fun id input => ⟨id, .input input⟩))
 
-private def headJson (state : String) (id : Nat) (head : Std.Http.Response.Head) : Json :=
+def headJson (state : String) (id : Nat) (head : Std.Http.Response.Head) : Json :=
   .object [("state", .string state), ("id", num id),
     ("status", num head.status.toCode.toNat), ("statusText", .string head.status.reasonPhrase),
     ("headers", .array (head.headers.toArray.toList.map fun (name, value) =>

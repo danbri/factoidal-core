@@ -37,6 +37,19 @@ char *web_http1_stream_start(const char *wire_json, uint32_t body_limit,
 char *web_http1_stream_step(web_http1 *exchange, const uint8_t *bytes,
                            uint32_t len, uint32_t action, uint8_t **body, uint32_t *body_len);
 
+/* HTTP/2 (RFC 9113) after TLS ALPN. web_http_codec gives Lean's codec for the
+   protocol that TLS agreed ("" for none): 1 HTTP/1.1, 2 HTTP/2, 0 refuse.
+   For 2, web_http2_start takes the same wire JSON as web_http1_start (with the
+   address already chosen) and returns the octets to write first. web_http2_receive
+   takes reads as web_http1_receive does; a "needBytes" reply may carry octets
+   that the caller writes before its next read. "complete" carries the body.
+   web_http1_free frees an HTTP/2 exchange too. */
+uint32_t web_http_codec(const char *alpn);
+char *web_http2_start(const char *wire_json, uint32_t body_limit,
+                     web_http1 **exchange, uint8_t **request, uint32_t *request_len);
+char *web_http2_receive(web_http1 *exchange, const uint8_t *bytes,
+                       uint32_t len, uint32_t eof, uint8_t **body, uint32_t *body_len);
+
 /* Free an aborted, failed or completed exchange on its calling thread. */
 void web_http1_free(web_http1 *exchange);
 

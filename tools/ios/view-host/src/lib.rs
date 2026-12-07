@@ -18,7 +18,8 @@ mod browser_host;
 use browser_host::{BrowserView, Navigated};
 mod fonts;
 use bubblepop_native_core::fonts::{FontPlan, FontRequest};
-// The network of the browser (issue 1473, step 2): the desktop host's HTTP/1.1 codec binding,
+// The network of the browser (issue 1473, step 2): the desktop host's HTTP codec binding (HTTP/1.1,
+// and HTTP/2 after TLS ALPN, issue 1330),
 // socket worker and TLS stream, compiled here as they are. `engine::Library` gives them the
 // statically linked `web_http1_*` exports in place of the desktop's dlopen handle.
 #[allow(dead_code)]
@@ -63,6 +64,11 @@ unsafe extern "C" {
     fn web_http1_stream_step(handle: *mut c_void, bytes: *const u8, length: u32, action: u32,
         packet: *mut *mut u8, out: *mut u32) -> *mut c_char;
     fn web_http1_free(handle: *mut c_void);
+    fn web_http2_start(wire: *const c_char, limit: u32, handle: *mut *mut c_void,
+        packet: *mut *mut u8, length: *mut u32) -> *mut c_char;
+    fn web_http2_receive(handle: *mut c_void, bytes: *const u8, length: u32, eof: u32,
+        packet: *mut *mut u8, out: *mut u32) -> *mut c_char;
+    fn web_http_codec(alpn: *const c_char) -> u32;
 }
 
 impl Library {
@@ -73,6 +79,9 @@ impl Library {
             b"web_http1_stream_start" => web_http1_stream_start as *mut c_void,
             b"web_http1_stream_step" => web_http1_stream_step as *mut c_void,
             b"web_http1_free" => web_http1_free as *mut c_void,
+            b"web_http2_start" => web_http2_start as *mut c_void,
+            b"web_http2_receive" => web_http2_receive as *mut c_void,
+            b"web_http_codec" => web_http_codec as *mut c_void,
             b"web_render_free" => super::web_render_free as *mut c_void,
             _ => return Err(format!("the iOS engine table has no symbol {name:?}").into()),
         };

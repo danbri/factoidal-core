@@ -28,6 +28,7 @@ type StartCall = unsafe extern "C" fn(
 ) -> *mut c_char;
 type ReceiveCall =
     unsafe extern "C" fn(*mut c_void, *const u8, u32, u32, *mut *mut u8, *mut u32) -> *mut c_char;
+type CodecCall = unsafe extern "C" fn(*const c_char) -> u32;
 type FreeExchange = unsafe extern "C" fn(*mut c_void);
 type FreeBuffer = unsafe extern "C" fn(*mut c_char);
 
@@ -35,6 +36,9 @@ type FreeBuffer = unsafe extern "C" fn(*mut c_char);
 pub(crate) struct Http1<'engine> {
     start: StartCall,
     receive: ReceiveCall,
+    start_h2: StartCall,
+    receive_h2: ReceiveCall,
+    codec: CodecCall,
     free_exchange: FreeExchange,
     free_buffer: FreeBuffer,
     library: PhantomData<&'engine Library>,
@@ -50,6 +54,15 @@ impl<'engine> Http1<'engine> {
                 ),
                 receive: std::mem::transmute::<*mut c_void, ReceiveCall>(
                     library.symbol(c"web_http1_receive")?.as_ptr(),
+                ),
+                start_h2: std::mem::transmute::<*mut c_void, StartCall>(
+                    library.symbol(c"web_http2_start")?.as_ptr(),
+                ),
+                receive_h2: std::mem::transmute::<*mut c_void, ReceiveCall>(
+                    library.symbol(c"web_http2_receive")?.as_ptr(),
+                ),
+                codec: std::mem::transmute::<*mut c_void, CodecCall>(
+                    library.symbol(c"web_http_codec")?.as_ptr(),
                 ),
                 free_exchange: std::mem::transmute::<*mut c_void, FreeExchange>(
                     library.symbol(c"web_http1_free")?.as_ptr(),
@@ -103,6 +116,8 @@ impl<'engine> Http1<'engine> {
                     id: endpoint.id,
                     read_limit: endpoint.read_limit,
                     body_limit,
+                    receive: self.receive,
+                    h2: false,
                 };
                 Ok(Start::Send {
                     endpoint,
@@ -112,6 +127,85 @@ impl<'engine> Http1<'engine> {
             }
         }
     }
+
+    /// Lean's codec for a connection, from the ALPN protocol that TLS agreed (`None`:
+    /// no ALPN or plain HTTP). The host passes the fact; the choice is Lean's.
+    pub(crate) fn protocol(&self, alpn: Option<&[u8]>) -> Result<Protocol> {
+        let text = CString::new(alpn.unwrap_or_default())
+            .map_err(|_| "ALPN protocol contains a NUL octet")?;
+        // SAFETY: the string is live for the call; the engine copies it.
+        match unsafe { (self.codec)(text.as_ptr()) } {
+            1 => Ok(Protocol::Http11),
+            2 => Ok(Protocol::H2),
+            _ => Err(format!(
+                "the engine refuses the ALPN protocol {:?}",
+                String::from_utf8_lossy(alpn.unwrap_or_default())
+            )
+            .into()),
+        }
+    }
+
+    /// Start the HTTP/2 exchange of a wire on a connection where TLS agreed `h2`.
+    /// Gives the exchange and the octets to write first.
+    pub(crate) fn start_h2(
+        &self,
+        wire: &Value,
+        body_limit: usize,
+    ) -> Result<(Exchange<'engine>, Vec<u8>)> {
+        let wire = CString::new(serde_json::to_vec(wire)?)?;
+        let body_limit = u32::try_from(body_limit)?;
+        let mut handle = null_mut();
+        let mut packet = null_mut();
+        let mut packet_len = 0;
+        // SAFETY: as for `start`: live inputs and output slots; every output is wrapped.
+        let metadata = unsafe {
+            (self.start_h2)(
+                wire.as_ptr(),
+                body_limit,
+                &mut handle,
+                &mut packet,
+                &mut packet_len,
+            )
+        };
+        let metadata = Allocation::new(metadata.cast(), self.free_buffer);
+        let packet = Allocation::new(packet, self.free_buffer);
+        let handle = NonNull::new(handle).map(|pointer| Handle {
+            api: *self,
+            pointer,
+        });
+        let StartH2Metadata::Send { id, read_limit } = metadata.decode("web_http2_start")?;
+        let handle = handle.ok_or("HTTP/2 send returned no exchange handle")?;
+        let opening = packet.bytes(packet_len)?.to_vec();
+        if opening.is_empty() {
+            return Err("HTTP/2 send returned no octets".into());
+        }
+        let exchange = Exchange {
+            handle,
+            id,
+            read_limit,
+            body_limit,
+            receive: self.receive_h2,
+            h2: true,
+        };
+        Ok((exchange, opening))
+    }
+}
+
+/// The codec that Lean chose for a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Protocol {
+    Http11,
+    H2,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "state",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+enum StartH2Metadata {
+    Send { id: u64, read_limit: NonZeroU32 },
 }
 
 #[derive(Debug, Deserialize)]
@@ -176,8 +270,12 @@ pub(crate) enum Start<'engine> {
 }
 
 pub(crate) enum Receive<'engine> {
-    NeedBytes(Exchange<'engine>),
-    Complete { response: Response, body: Vec<u8> },
+    /// More input is needed; the octets (HTTP/2 only) are written before the next read.
+    NeedBytes(Exchange<'engine>, Vec<u8>),
+    Complete {
+        response: Response,
+        body: Vec<u8>,
+    },
 }
 
 struct Handle<'engine> {
@@ -197,6 +295,8 @@ pub(crate) struct Exchange<'engine> {
     id: u64,
     read_limit: NonZeroU32,
     body_limit: u32,
+    receive: ReceiveCall,
+    h2: bool,
 }
 
 impl<'engine> Exchange<'engine> {
@@ -214,10 +314,15 @@ impl<'engine> Exchange<'engine> {
         let mut body = null_mut();
         let mut body_len = 0;
         let api = self.handle.api;
+        let operation = if self.h2 {
+            "web_http2_receive"
+        } else {
+            "web_http1_receive"
+        };
         // SAFETY: the handle is exclusively owned and the input and output slots
         // remain live throughout the call. The C shim copies the input.
         let metadata = unsafe {
-            (api.receive)(
+            (self.receive)(
                 self.handle.pointer.as_ptr(),
                 bytes.as_ptr(),
                 length,
@@ -228,13 +333,14 @@ impl<'engine> Exchange<'engine> {
         };
         let metadata = Allocation::new(metadata.cast(), api.free_buffer);
         let body = Allocation::new(body, api.free_buffer);
-        match metadata.decode("web_http1_receive")? {
+        match metadata.decode(operation)? {
             ReceiveMetadata::NeedBytes { id, read_limit } => {
-                if id != self.id || eof || !body.bytes(body_len)?.is_empty() {
+                let output = body.bytes(body_len)?.to_vec();
+                if id != self.id || eof || (!self.h2 && !output.is_empty()) {
                     return Err("invalid HTTP needBytes answer".into());
                 }
                 self.read_limit = read_limit;
-                Ok(Receive::NeedBytes(self))
+                Ok(Receive::NeedBytes(self, output))
             }
             ReceiveMetadata::Complete(response) => {
                 if response.id != self.id || body_len > self.body_limit {
@@ -416,10 +522,39 @@ mod tests {
         }
     }
 
+    unsafe extern "C" fn codec(alpn: *const c_char) -> u32 {
+        // SAFETY: the binding passes a live NUL-terminated string.
+        match unsafe { CStr::from_ptr(alpn) }.to_bytes() {
+            b"" | b"http/1.1" => 1,
+            b"h2" => 2,
+            _ => 0,
+        }
+    }
+
+    unsafe extern "C" fn start_h2(
+        _: *const c_char,
+        _: u32,
+        handle: *mut *mut c_void,
+        packet: *mut *mut u8,
+        packet_len: *mut u32,
+    ) -> *mut c_char {
+        // SAFETY: the binding supplies writable output slots.
+        unsafe {
+            *handle = Box::into_raw(Box::new(0_u8)).cast();
+            update_live(false, true);
+            *packet = allocate(b"PRI");
+            *packet_len = 3;
+            metadata(r#"{"state":"send","id":8,"protocol":"h2","readLimit":2}"#)
+        }
+    }
+
     fn fixture() -> Http1<'static> {
         Http1 {
             start,
             receive,
+            start_h2,
+            receive_h2: receive,
+            codec,
             free_exchange: free_handle,
             free_buffer,
             library: PhantomData,
@@ -447,12 +582,37 @@ mod tests {
     }
 
     fn need_byte(exchange: Exchange<'static>) -> Exchange<'static> {
-        let Receive::NeedBytes(exchange) = exchange.receive(&[0, 255], false).unwrap() else {
+        let Receive::NeedBytes(exchange, output) = exchange.receive(&[0, 255], false).unwrap()
+        else {
             panic!("expected needBytes");
         };
         assert_eq!(exchange.read_limit(), 1);
+        assert!(output.is_empty());
         assert_eq!(LIVE.get(), (0, 1));
         exchange
+    }
+
+    #[test]
+    fn lean_chooses_the_codec_from_the_alpn_fact() {
+        let binding = fixture();
+        assert_eq!(binding.protocol(None).unwrap(), Protocol::Http11);
+        assert_eq!(
+            binding.protocol(Some(b"http/1.1")).unwrap(),
+            Protocol::Http11
+        );
+        assert_eq!(binding.protocol(Some(b"h2")).unwrap(), Protocol::H2);
+        assert!(binding.protocol(Some(b"spdy/3")).is_err());
+        assert!(binding.protocol(Some(b"h\0")).is_err());
+    }
+
+    #[test]
+    fn starts_an_http2_exchange_with_its_opening_octets() {
+        let (exchange, opening) = fixture().start_h2(&json!("send"), 16).unwrap();
+        assert_eq!(opening, b"PRI");
+        assert_eq!(exchange.read_limit(), 2);
+        assert_eq!(LIVE.get(), (0, 1));
+        drop(exchange);
+        assert_eq!(LIVE.get(), (0, 0));
     }
 
     #[test]

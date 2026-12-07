@@ -186,7 +186,7 @@ export LEAN_PATH="$BUILD/olean:$PROJECT/.lake/build/lib/lean"
 # builds or restores from its cache after the lab pass gets a .trace newer than every lab .olean, and
 # the next LAB_SKIP=1 run then compiled every lab module again (2026-12-03, these two modules,
 # restored from the shared cache at the end of a lab pass; issue 1390).
-NATIVE_HTTP_MODULES=(L4Factoidal.HTTP.ClientH1 L4Factoidal.HTTP.ClientH1Wire)
+NATIVE_HTTP_MODULES=(L4Factoidal.HTTP.ClientH1 L4Factoidal.HTTP.ClientH1Wire L4Factoidal.HTTP.H2.HuffmanTable L4Factoidal.HTTP.H2.Huffman L4Factoidal.HTTP.H2.HPACK L4Factoidal.HTTP.H2.Frame L4Factoidal.HTTP.H2.Client L4Factoidal.HTTP.ClientH2Wire)
 if [ "$MODE" = --native ] || [ "$MODE" = --source-only ]; then lake_build "${NATIVE_HTTP_MODULES[@]}"; fi
 LAB_MODULES=(Graphics GraphicsPrepared Font SVGPathData SVGCurves SVGPath SVGReferences SVGCSS SVGDash SVGDashUnits SVGStroke ImagePNG ImageJPEG ImageGIF ImageData SVG SVGAnimate SVGRaster SVGText SVGScript SVGForgiving SVGCssColour WebRenderSVG WebRender WebHit WebRenderRDF WebRenderFont WebRenderFontRequests WebBundledFontCatalogue WebBundledFonts WebRuntimeSettings WebRenderScript WebSelection WebHistory WebRoute WebGesture WebShell WebPrint Geometry SceneSVG FoafGraph FoafNaut WebGraph WebXslt WebWasmSample WebWasm WebEventLoop WebScripts WebAudioRun WebState WebSparql WebRepaint WebAccept WebConsole WebPaint WebLayerCount WebLayers WebBuild WebAbout WebHostContract WebDocument WebSession RenderPlan)
 # The engine's own build facts (WebBuild.lean reads this file with include_str when it
@@ -582,7 +582,7 @@ if [ "$MODE" = --native ]; then
       LIBRARY="$BUILD/engines/libweb-render.dylib"
       SHARED=(-dynamiclib -Wl,-dead_strip -lc++ ${AUDIO_FRAMEWORKS[@]+"${AUDIO_FRAMEWORKS[@]}"})
       # Exports are dead-strip roots. Keep the shim ABI and let ld discard unused engine internals.
-      for symbol in "${SHIM_EXPORTS[@]}" _web_render_plan _web_http1_start _web_http1_receive _web_http1_free _web_http1_stream_start _web_http1_stream_step; do SHARED+=("-Wl,-exported_symbol,$symbol"); done
+      for symbol in "${SHIM_EXPORTS[@]}" _web_render_plan _web_http1_start _web_http1_receive _web_http1_free _web_http1_stream_start _web_http1_stream_step _web_http2_start _web_http2_receive _web_http_codec; do SHARED+=("-Wl,-exported_symbol,$symbol"); done
       ;;
     Linux) LIBRARY="$BUILD/engines/libweb-render.so";;
     *) LIBRARY="";;

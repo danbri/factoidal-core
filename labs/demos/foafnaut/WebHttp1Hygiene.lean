@@ -1,5 +1,6 @@
 import LabHygiene
 import L4Factoidal.HTTP.ClientH1Wire
+import L4Factoidal.HTTP.ClientH2Wire
 
 /-! The native HTTP closure uses the same ratchet ceilings as the renderer.
 The shared renderer can still build without importing the native codec. -/

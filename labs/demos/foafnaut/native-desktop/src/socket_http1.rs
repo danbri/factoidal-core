@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::http1::stream;
-use crate::http1::{Endpoint, Http1, Receive, Resolve, Scheme, Start};
+use crate::http1::{Endpoint, Http1, Protocol, Receive, Resolve, Scheme, Start};
+use crate::tls::Offer;
 
 const MAX_RESOLVER_ADDRESSES: usize = 256;
 const READ_CHUNK_BYTES: usize = 64 * 1024;
@@ -20,7 +21,11 @@ const READ_CHUNK_BYTES: usize = 64 * 1024;
 pub(crate) trait ByteStream: Read + Write {}
 impl<T: Read + Write> ByteStream for T {}
 
-type TlsConnect = dyn Fn(TcpStream, &str, Instant) -> io::Result<Box<dyn ByteStream>> + Send;
+/// An open byte stream and the protocol that TLS ALPN agreed on it (`None` on plain
+/// TCP, or when the peer used no ALPN).
+pub(crate) type Connected = (Box<dyn ByteStream>, Option<Vec<u8>>);
+
+type TlsConnect = dyn Fn(TcpStream, &str, Instant, Offer) -> io::Result<Connected> + Send;
 type Reply<T> = mpsc::SyncSender<io::Result<T>>;
 
 pub(crate) struct SocketWorker {
@@ -39,14 +44,17 @@ enum Job {
 
 struct Open {
     endpoint: Endpoint,
+    offer: Offer,
     request: Vec<u8>,
     deadline: Instant,
     cancel: Arc<Cancellation>,
     reads: mpsc::Receiver<ReadRequest>,
-    reply: Reply<()>,
+    reply: Reply<Option<Vec<u8>>>,
 }
 
+/// Octets to write (the engine's output, possibly empty), then one read.
 struct ReadRequest {
+    write: Vec<u8>,
     limit: usize,
     reply: Reply<Chunk>,
 }
@@ -173,7 +181,7 @@ impl SocketWorker {
     /// The TLS connector owns its stream and applies the same absolute deadline.
     /// It must return zero only on a clean close and propagate truncation as an I/O error.
     pub(crate) fn launch(
-        tls: impl Fn(TcpStream, &str, Instant) -> io::Result<Box<dyn ByteStream>> + Send + 'static,
+        tls: impl Fn(TcpStream, &str, Instant, Offer) -> io::Result<Connected> + Send + 'static,
     ) -> io::Result<Self> {
         Self::launch_with_connect(tls, TcpStream::connect_timeout)
     }
@@ -181,13 +189,13 @@ impl SocketWorker {
     #[cfg(test)]
     pub(crate) fn launch_fixture(address: SocketAddr) -> io::Result<Self> {
         Self::launch_with_connect(
-            |_, _, _| Err(io::Error::other("the HTTP fixture received a TLS request")),
+            |_, _, _, _| Err(io::Error::other("the HTTP fixture received a TLS request")),
             move |_, timeout| TcpStream::connect_timeout(&address, timeout),
         )
     }
 
     fn launch_with_connect(
-        tls: impl Fn(TcpStream, &str, Instant) -> io::Result<Box<dyn ByteStream>> + Send + 'static,
+        tls: impl Fn(TcpStream, &str, Instant, Offer) -> io::Result<Connected> + Send + 'static,
         connect: impl Fn(&SocketAddr, Duration) -> io::Result<TcpStream> + Send + 'static,
     ) -> io::Result<Self> {
         // A blocking OS resolver can occupy the worker. One worker and one
@@ -239,13 +247,16 @@ impl SocketWorker {
         result
     }
 
+    /// Open a connection and write `request` (if not empty). Gives the connection and the
+    /// protocol that TLS ALPN agreed.
     async fn open(
         &self,
         endpoint: Endpoint,
+        offer: Offer,
         request: Vec<u8>,
         deadline: Instant,
         background: bool,
-    ) -> io::Result<Connection> {
+    ) -> io::Result<(Connection, Option<Vec<u8>>)> {
         remaining(deadline)?;
         let cancel = Arc::new(Cancellation::default());
         let (reads, receiver) = mpsc::sync_channel(1);
@@ -260,6 +271,7 @@ impl SocketWorker {
             &self.jobs,
             Job::Open(Open {
                 endpoint,
+                offer,
                 request,
                 deadline,
                 cancel,
@@ -267,8 +279,8 @@ impl SocketWorker {
                 reply,
             }),
         )?;
-        await_worker(answer, deadline, background).await?;
-        Ok(connection)
+        let alpn = await_worker(answer, deadline, background).await?;
+        Ok((connection, alpn))
     }
 }
 
@@ -289,17 +301,20 @@ impl Open {
         &self,
         tls: &TlsConnect,
         connect: &impl Fn(&SocketAddr, Duration) -> io::Result<TcpStream>,
-    ) -> io::Result<Box<dyn ByteStream>> {
+    ) -> io::Result<Connected> {
         self.cancel.check()?;
         let address = SocketAddr::new(self.endpoint.address, self.endpoint.port);
         let socket = connect(&address, remaining(self.deadline)?)?;
         self.cancel.attach(&socket)?;
         match self.endpoint.scheme {
-            Scheme::Http => Ok(Box::new(DeadlineSocket {
-                socket,
-                deadline: self.deadline,
-            })),
-            Scheme::Https => tls(socket, &self.endpoint.tls_name, self.deadline),
+            Scheme::Http => Ok((
+                Box::new(DeadlineSocket {
+                    socket,
+                    deadline: self.deadline,
+                }),
+                None,
+            )),
+            Scheme::Https => tls(socket, &self.endpoint.tls_name, self.deadline, self.offer),
         }
     }
 
@@ -308,24 +323,33 @@ impl Open {
         tls: &TlsConnect,
         connect: &impl Fn(&SocketAddr, Duration) -> io::Result<TcpStream>,
     ) {
-        let connection = self.connect(tls, connect).and_then(|mut stream| {
-            stream.write_all(&self.request)?;
-            stream.flush()?;
-            Ok(stream)
+        let connection = self.connect(tls, connect).and_then(|(mut stream, alpn)| {
+            if !self.request.is_empty() {
+                stream.write_all(&self.request)?;
+                stream.flush()?;
+            }
+            Ok((stream, alpn))
         });
         let mut stream = match connection {
-            Ok(stream) => stream,
+            Ok((stream, alpn)) => {
+                if self.reply.send(Ok(alpn)).is_err() {
+                    return;
+                }
+                stream
+            }
             Err(error) => {
                 let _ = self.reply.send(Err(error));
                 return;
             }
         };
-        if self.reply.send(Ok(())).is_err() {
-            return;
-        }
         for read in self.reads {
-            let answer =
-                remaining(self.deadline).and_then(|_| read_chunk(&mut *stream, read.limit));
+            let answer = remaining(self.deadline).and_then(|_| {
+                if !read.write.is_empty() {
+                    stream.write_all(&read.write)?;
+                    stream.flush()?;
+                }
+                read_chunk(&mut *stream, read.limit)
+            });
             let finished = !matches!(&answer, Ok(Chunk::Bytes(_)));
             if read.reply.send(answer).is_err() || finished {
                 break;
@@ -336,10 +360,22 @@ impl Open {
 
 impl Connection {
     async fn read(&mut self, limit: u32) -> io::Result<Chunk> {
+        self.write_and_read(Vec::new(), limit).await
+    }
+
+    /// Write the engine's output octets, then read.
+    async fn write_and_read(&mut self, write: Vec<u8>, limit: u32) -> io::Result<Chunk> {
         remaining(self.deadline)?;
         let limit = (limit as usize).min(READ_CHUNK_BYTES);
         let (reply, answer) = mpsc::sync_channel(1);
-        queue(&self.reads, ReadRequest { limit, reply })?;
+        queue(
+            &self.reads,
+            ReadRequest {
+                write,
+                limit,
+                reply,
+            },
+        )?;
         await_worker(answer, self.deadline, self.background).await
     }
 }
@@ -419,16 +455,37 @@ pub(crate) async fn complete_wire(
         Start::Send {
             endpoint,
             request,
-            mut exchange,
+            exchange,
         } => {
-            let mut socket = worker.open(endpoint, request, deadline, background).await?;
+            // The connection offers HTTP/2 and HTTP/1.1. The request octets wait until
+            // the engine has chosen the codec from the protocol that TLS agreed.
+            let (mut socket, alpn) = worker
+                .open(
+                    endpoint,
+                    Offer::H2AndHttp11,
+                    Vec::new(),
+                    deadline,
+                    background,
+                )
+                .await?;
+            let (mut exchange, mut pending) = match binding.protocol(alpn.as_deref())? {
+                Protocol::Http11 => (exchange, request),
+                Protocol::H2 => {
+                    drop(exchange);
+                    binding.start_h2(wire, body_limit)?
+                }
+            };
             loop {
-                let answer = match socket.read(exchange.read_limit()).await? {
+                let write = std::mem::take(&mut pending);
+                let answer = match socket.write_and_read(write, exchange.read_limit()).await? {
                     Chunk::Bytes(bytes) => exchange.receive(&bytes, false)?,
                     Chunk::Eof => exchange.receive(&[], true)?,
                 };
                 match answer {
-                    Receive::NeedBytes(next) => exchange = next,
+                    Receive::NeedBytes(next, output) => {
+                        exchange = next;
+                        pending = output;
+                    }
                     Receive::Complete { response, body } => {
                         return Ok((
                             json!({
@@ -512,7 +569,10 @@ pub(crate) async fn begin_stream<'engine>(
             request,
             mut next,
         } => {
-            let mut socket = worker.open(endpoint, request, deadline, background).await?;
+            // The streaming exchange has only the HTTP/1.1 codec: offer HTTP/1.1 only.
+            let (mut socket, _) = worker
+                .open(endpoint, Offer::Http11, request, deadline, background)
+                .await?;
             loop {
                 match stream_read(&mut socket, next).await? {
                     stream::Effect::NeedBytes(input) => next = input,
@@ -550,7 +610,7 @@ mod tests {
     const REPLY: &[u8] = b"reply\xff\0";
     const TIMEOUT: Duration = Duration::from_secs(5);
 
-    fn raw_only(_: TcpStream, _: &str, _: Instant) -> io::Result<Box<dyn ByteStream>> {
+    fn raw_only(_: TcpStream, _: &str, _: Instant, _: Offer) -> io::Result<Connected> {
         Err(io::Error::other("unexpected TLS connection"))
     }
 
@@ -603,10 +663,12 @@ mod tests {
         let worker = SocketWorker::launch(raw_only)?;
         let mut connection = pollster::block_on(worker.open(
             endpoint(address, false),
+            Offer::Http11,
             REQUEST.to_vec(),
             Instant::now() + TIMEOUT,
             false,
-        ))?;
+        ))?
+        .0;
         let mut bytes = Vec::new();
         while let Chunk::Bytes(part) = pollster::block_on(connection.read(1))? {
             assert_eq!(part.len(), 1);
@@ -621,21 +683,56 @@ mod tests {
     fn tls_connector_gets_pinned_socket_and_separate_origin_name() -> io::Result<()> {
         let (address, server) = fixture(REPLY)?;
         let (observed, check) = mpsc::channel();
-        let worker = SocketWorker::launch(move |socket, name, deadline| {
+        let worker = SocketWorker::launch(move |socket, name, deadline, offer| {
             observed
                 .send((socket.peer_addr()?, name.to_owned(), deadline))
                 .unwrap();
-            Ok(Box::new(DeadlineSocket { socket, deadline }))
+            assert_eq!(offer, Offer::Http11);
+            Ok((
+                Box::new(DeadlineSocket { socket, deadline }) as Box<dyn ByteStream>,
+                None,
+            ))
         })?;
         let deadline = Instant::now() + TIMEOUT;
-        let mut connection =
-            pump(worker.open(endpoint(address, true), REQUEST.to_vec(), deadline, true))?;
+        let mut connection = pump(worker.open(
+            endpoint(address, true),
+            Offer::Http11,
+            REQUEST.to_vec(),
+            deadline,
+            true,
+        ))?
+        .0;
         assert_eq!(
             check.try_recv().unwrap(),
             (address, "origin.example".into(), deadline)
         );
         let mut bytes = Vec::new();
         while let Chunk::Bytes(part) = pump(connection.read(u32::MAX))? {
+            bytes.extend(part);
+        }
+        assert_eq!(bytes, REPLY);
+        server.join().unwrap()?;
+        Ok(())
+    }
+
+    #[test]
+    fn engine_output_is_written_before_the_read() -> io::Result<()> {
+        // The request goes with the first read (as for HTTP/2, after the codec choice).
+        let (address, server) = fixture(REPLY)?;
+        let worker = SocketWorker::launch(raw_only)?;
+        let (mut connection, alpn) = pollster::block_on(worker.open(
+            endpoint(address, false),
+            Offer::H2AndHttp11,
+            Vec::new(),
+            Instant::now() + TIMEOUT,
+            false,
+        ))?;
+        assert_eq!(alpn, None);
+        let mut bytes = Vec::new();
+        let mut write = REQUEST.to_vec();
+        while let Chunk::Bytes(part) =
+            pollster::block_on(connection.write_and_read(std::mem::take(&mut write), 64))?
+        {
             bytes.extend(part);
         }
         assert_eq!(bytes, REPLY);
@@ -664,15 +761,20 @@ mod tests {
         }
 
         let (address, server) = fixture(&[])?;
-        let worker = SocketWorker::launch(|socket, _, deadline| {
-            Ok(Box::new(Truncated(DeadlineSocket { socket, deadline })))
+        let worker = SocketWorker::launch(|socket, _, deadline, _| {
+            Ok((
+                Box::new(Truncated(DeadlineSocket { socket, deadline })) as Box<dyn ByteStream>,
+                None,
+            ))
         })?;
         let mut connection = pollster::block_on(worker.open(
             endpoint(address, true),
+            Offer::Http11,
             REQUEST.to_vec(),
             Instant::now() + TIMEOUT,
             false,
-        ))?;
+        ))?
+        .0;
         let error = pollster::block_on(connection.read(1))
             .err()
             .expect("truncation was accepted");
@@ -697,10 +799,12 @@ mod tests {
         let worker = SocketWorker::launch(raw_only)?;
         let mut connection = pump(worker.open(
             endpoint(address, false),
+            Offer::Http11,
             REQUEST.to_vec(),
             Instant::now() + TIMEOUT,
             true,
-        ))?;
+        ))?
+        .0;
         let mut read = Box::pin(connection.read(1));
         let mut context = Context::from_waker(Waker::noop());
         assert!(read.as_mut().poll(&mut context).is_pending());
@@ -717,11 +821,18 @@ mod tests {
         let (address, server) = fixture(REPLY)?;
         let worker = SocketWorker::launch(raw_only)?;
         let deadline = Instant::now() + TIMEOUT;
-        let connection =
-            pump(worker.open(endpoint(address, false), REQUEST.to_vec(), deadline, true))?;
+        let connection = pump(worker.open(
+            endpoint(address, false),
+            Offer::Http11,
+            REQUEST.to_vec(),
+            deadline,
+            true,
+        ))?
+        .0;
         server.join().unwrap()?;
         let mut open = Box::pin(worker.open(
             endpoint(waiting.local_addr()?, false),
+            Offer::Http11,
             REQUEST.to_vec(),
             deadline,
             true,

@@ -18,8 +18,7 @@ use bubblepop_native_core::loading::{
 use crate::download::{Download, DownloadWriter, Navigation};
 use crate::engine::Session;
 use crate::http1::{Http1, stream::Http1Stream};
-use crate::socket_http1::{self, ByteStream, SocketWorker};
-use crate::tls::TlsStream;
+use crate::socket_http1::{self, SocketWorker};
 use std::path::Path;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -30,14 +29,9 @@ const NAVIGATION_TIMEOUT: Duration = Duration::from_secs(10);
 fn socket_worker(
     slot: &'static OnceLock<std::io::Result<SocketWorker>>,
 ) -> Result<&'static SocketWorker> {
-    slot.get_or_init(|| {
-        SocketWorker::launch(|socket, name, deadline| {
-            TlsStream::connect(socket, name, deadline)
-                .map(|stream| Box::new(stream) as Box<dyn ByteStream>)
-        })
-    })
-    .as_ref()
-    .map_err(|error| error.to_string().into())
+    slot.get_or_init(|| SocketWorker::launch(crate::tls::connect_stream))
+        .as_ref()
+        .map_err(|error| error.to_string().into())
 }
 
 fn transfer_worker() -> Result<&'static SocketWorker> {

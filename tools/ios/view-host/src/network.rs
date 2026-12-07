@@ -25,8 +25,7 @@ use serde_json::{Value, json};
 use crate::Result;
 use crate::engine::LIBRARY;
 use crate::http1::Http1;
-use crate::socket_http1::{self, ByteStream, SocketWorker};
-use crate::tls::TlsStream;
+use crate::socket_http1::{self, SocketWorker};
 
 /// The desktop's limits (`native-desktop/src/network.rs`).
 const MAX_DOCUMENT: usize = 16 * 1024 * 1024;
@@ -39,10 +38,7 @@ fn worker() -> Result<&'static SocketWorker> {
     static WORKER: OnceLock<std::io::Result<SocketWorker>> = OnceLock::new();
     WORKER
         .get_or_init(|| {
-            SocketWorker::launch(|socket, name, deadline| {
-                TlsStream::connect(socket, name, deadline)
-                    .map(|stream| Box::new(stream) as Box<dyn ByteStream>)
-            })
+            SocketWorker::launch(crate::tls::connect_stream)
         })
         .as_ref()
         .map_err(|error| error.to_string().into())
