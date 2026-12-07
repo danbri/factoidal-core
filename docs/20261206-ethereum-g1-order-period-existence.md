@@ -1,0 +1,5 @@
+# 6 December 2026: G1 order certificate period existence
+
+Parent 2249dd83b33daae2f21724bd4eedb136224f0d65 (#1459, all 19 returned workflows successful). Statement first: #1436 comment 7458702546. Development-only candidate: bounded existence of a least positive residue-one exponent, and removal of the existence/minimality hypotheses from the actual orderCertWitness refinement for each nontrivial divisor. Still no proof of the divisor-minus-one order bound, prime-power accumulation or subgroup-order primality.
+
+Test-only V8 direct BigInt power and successive-residue model: {"bounds":45097,"hasPeriod":22402,"noPeriod":22695,"zeroBound":819,"nonunitNoPeriod":18388,"nonminimal":18095,"falseExistence":22695,"witnessDivisors":9707}. The false-existence control admits exponent zero, and the nonminimal control chooses the last positive period in the bound. Not native Lean execution. Fresh hosted kernel check must retain 23 prior reports and check the two new statements. No local Lean or Git transport; shared coordination, build dispatch and premerge unavailable. No runtime, dependency, merge or release change.
