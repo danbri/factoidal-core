@@ -41,7 +41,8 @@ jobs:
       - name: Install pinned EthereumJS 10.1.3 RLP and state trie tools
         working-directory: formal/lean4/evm-cleanroom
         run: |
-          npm install --prefix scripts/eels --ignore-scripts --no-audit --no-fund
+          printf '2f5caf7dd31ee1d2b36290788e509110955005c28302ed0f038dadbc2bf6c6c7  scripts/eels/package-lock.json\n' | sha256sum --check
+          npm ci --prefix scripts/eels --ignore-scripts --no-audit --no-fund
           printf '2f5caf7dd31ee1d2b36290788e509110955005c28302ed0f038dadbc2bf6c6c7  scripts/eels/package-lock.json\n' | sha256sum --check
       - name: Reconstruct real Ethereum mainnet Frontier block 46147 transaction and receipt commitments
         working-directory: formal/lean4/evm-cleanroom
