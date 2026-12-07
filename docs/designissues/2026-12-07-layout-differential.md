@@ -207,3 +207,31 @@ node tools/layout-diff/chrome-capture.mjs --snapshots REALPAGES --out CAP-CHROME
 python3 tools/layout-diff.py run --native-engine LIB --snapshots REALPAGES --out OUT --ref CAP-CHROME
 # OUT/diff/summary.md
 ```
+
+## 6. Line height `normal`, Boring mode and the script viewport (later, 2026-12-07)
+
+Line height `normal` (https://github.com/danbri/factoidal-core/issues/1485): `Computed.lineHeightNormal`
+marks the keyword; `Layout.FontProfile.normalLineHeight` gives its used value, the `hhea` ascent,
+descent and line gap of the first available font, each scaled and rounded to whole px, then added
+(WebKit `FontMetrics::lineSpacing`, Chromium `SimpleFontData`). Rule followed: the first available
+font only. Chromium and WebKit also let a fallback font used on a line enlarge it; here fallback runs
+are shaped in the primary font's metrics, so they do not. `USE_TYPO_METRICS` (OS/2) is not read: for
+every vendored font the `hhea` and typo values are equal where the bit is set (Noto Sans) and `hhea`
+is used where it is clear (Liberation). Bitmap and test profiles keep 1.2 em.
+
+Viewport `meta` on iOS: `WebScripts.viewportMetaOn` holds for `viewportMeta: true` or for
+`platform: "ios"` with `boringMode: true`; the iOS host sends the two facts on frame requests and in
+the `layout` of script starts. Page scripts see the layout width (`WebScripts.pageViewport`, at start
+and resize): `innerWidth` on Gutenberg 11 at phone width is 980 and on the Wikisource and Wikipedia
+stubs 1120, as in Chromium (it was 390).
+
+Numbers. Reference: the Chromium captures of section 4 (`cap-chrome2`). Before: the "after" run of
+section 4 (99a650235). After: branch `wip/1485-line-height` commit 3a7a5def2. Page set S (27 pages).
+
+- phone 390x844, text 100% (27 pages): box agreement 23.7% then 29.0%; size agreement 63.0% then
+  68.1%; pixel difference 14.5% then 14.1%.
+- phone, text 200% (5 pages): box 5.2% then 5.2%; size 32.3% then 32.6%; pixels 18.8% then 18.8%.
+- desktop 1280x800 (27 pages): box 26.1% then 27.8%; size 63.0% then 62.8%; pixels 10.7% then 10.6%.
+
+Examples: Hacker News phone box agreement 3.4% then 10.3%; Gutenberg 11 phone size agreement 56.2%
+then 98.0%. Text widths (section 3 item 3) remain the main cause of disagreement at 200%.
