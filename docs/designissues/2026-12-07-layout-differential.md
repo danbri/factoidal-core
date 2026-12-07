@@ -49,9 +49,9 @@ zoom, `textScalePercent` N*scale at `zoomUnit` scale*100.
 
 - Chromium lays out the content of a closed `details` element when a script reads its geometry
   (`content-visibility: hidden`), so those boxes are not 0x0 there; they are not drawn. `boxes.js`
-  marks them (`closedDetails`) and the comparison leaves them out. Before the mark, 2,300 of the
-  2,650 "hidden in ours, drawn in the reference" elements of 11 pages were such content (MDN's
-  sidebar).
+  marks them (`closedDetails`) and the comparison leaves them out. Of the 4,249 elements of 11 pages
+  that Chromium drew with a box and Foafnaut gave 0x0, 3,766 were such content (most of them
+  MDN's sidebar).
 - One BubblePopJS turn has a step budget: a walk of 4,000 elements in one turn stopped with
   "halted: step budget exhausted". The walk measures 150 elements in each task.
 - A snapshot made behind the container's proxy recorded 127.0.0.1 as the server address;

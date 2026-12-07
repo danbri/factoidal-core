@@ -228,7 +228,8 @@ def compare(ref_dir, ours_dir, out_dir, tol=4.0, threshold=32, ssim=True):
                "rows": [{k: r.get(k) for k in ("page", "variant", "box_agreement", "size_agreement", "drawn_ref", "joined", "pixel_diff",
                                                "longest_row", "layout_similarity", "error", "box_error")} for r in rows]}
     json.dump(summary, open(os.path.join(out_dir, "summary.json"), "w"), indent=1)
-    lines = [f"# Layout differential: {rows[0].get('renderer_ours') if rows else ''} against {rows[0].get('renderer_ref') if rows else ''}", "",
+    named = next((r for r in rows if r.get("renderer_ours")), {})
+    lines = [f"# Layout differential: {named.get('renderer_ours', '')} against {named.get('renderer_ref', '')}", "",
              f"Box tolerance {tol} CSS px; pixel threshold {threshold} levels (largest channel).", "",
              "| Page | Variant | Box agreement | Size agreement | Drawn (ref) | Pixel diff | Longest row | Similarity | Top mismatches |",
              "|---|---|---|---|---|---|---|---|---|"]
