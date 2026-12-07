@@ -16,6 +16,16 @@ Owner, verbatim: "Also launch a subagent to create an Android version of Foafnau
 docs , tools etc". The Android host passes facts (touch, size, density, network bytes, fonts
 directory) and moves bytes (frames, sound). All browser decisions are in Lean.
 
+Owner, 2026-12-07, verbatim: "ALSO I want to try an Android build. I have a brand new 89 GBP
+Motorolo Moto g 06 phone with wifi but no 5G connection. It is low end but should be capable of
+running a web browser, and should be a good test of whether our browser respects the low end. Can
+you prepare a suitable Android build on this macbook and we transfer it via USB-C? We'll need some
+Android SDK or similar on here, hopefully not too bulky."
+
+The phone (moto g06, 2025; sources in section 9 of the record): MediaTek Helio G81 (2 Cortex-A75
+at 2.0 GHz, 6 Cortex-A55 at 1.7 GHz), Mali-G52 MC2, 4 GB RAM, 6.88 inch 720 x 1640 IPS LCD at
+120 Hz (not 90 Hz), Android 15, Wi-Fi 5. ABI arm64-v8a.
+
 ## Rules
 
 1. **One flag function.** Every compiler flag is in `flag_groups` of
@@ -27,10 +37,13 @@ directory) and moves bytes (frames, sound). All browser decisions are in Lean.
 2. **One view host.** The Android host links `tools/ios/view-host` (crate type `rlib`) into
    `libfoafnaut.so`. A platform difference goes behind `cfg(target_os = "android")` in that
    crate (first one: `src/surface.rs`), never into a copy.
-3. **The same request contract.** The render request has the fields of
-   `tools/ios/BubblePopView.m`. Host policy that is only in that file (skip rule, scale rule,
-   script turns, touch, sound, frame records) moves into the shared Rust view host before Android
-   gets it; it is not written again in Java.
+3. **The same request contract, one frame loop.** The render request has the fields of
+   `tools/ios/BubblePopView.m`. The frame-loop policy is in the shared view host:
+   `src/frame_policy.rs` (pure rules: skip rule, scale rule, when the loop stops, page clock, the
+   record each second) and `src/frame_loop.rs` (`bpk_loop_*`: tick, touch, pan, key, long press,
+   device facts). Java asks for the next Choreographer frame only while `tick` answers bit 1, and
+   passes facts. Do not write a rule of the loop in Java. The iOS host still has its Objective-C
+   copy; moving it onto `bpk_loop_*` is the next step (record section 3).
 4. **Reference optimisation for a device build.** `-O3` with the iOS flags. `BUBBLEPOP_OPT=-O1`
    makes a quick-check build; the script says so and no speed number comes from it.
 5. **No key in the repository.** The APK step signs with `BUBBLEPOP_ANDROID_KEYSTORE` (default
@@ -53,7 +66,48 @@ export PATH=$HOME/.elan/bin:$PATH     # lean, for the core-c and runtime steps
 About 3.5 GB on disk (NDK 2.6 GB). Debug key, outside the repository:
 `keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -validity 10000 -dname CN=debug`.
 
-## Build
+## Build on the Mac (owner's MacBook, USB-C to the phone)
+
+```sh
+tools/android/mac-setup.sh            # once: SDK tools, adb, NDK r27c, Rust target, debug key
+tools/android/mac-build.sh --web-render-dir /private/tmp/factoidal-<commit>/labs/demos/foafnaut/.build/web-render
+```
+
+`mac-setup.sh` installs under `$ANDROID_HOME` (default `~/Library/Android/sdk`), smallest first:
+command-line tools, `platform-tools` (adb), `build-tools;35.0.0`, `platforms;android-35`,
+`ndk;27.2.12479018` (r27c). No Android Studio, no emulator, no system image, no sudo. It needs
+Java 17 or later, curl, unzip and rustup, and prints the disk used. Expected size: about 2.5 to
+3 GB, nearly all the NDK (the Linux NDK r27c is 2.6 GB; the macOS one is not measured here).
+The NDK's macOS directory is named `darwin-x86_64` but holds universal binaries (x86_64 and
+arm64) since r23b; `mac-setup.sh` prints `lipo -archs` of its clang and asks for Rosetta only
+when arm64 is missing. `BUBBLEPOP_NDK_HOST` overrides the directory name.
+
+`mac-build.sh` runs the build steps below with the macOS NDK, at `-O3`, 8 jobs, output in
+`~/Library/Caches/foafnaut-android/arm64-v8a` (3 to 4 GB; `--clean` removes the objects at the
+end), then `adb install -r` and 60 s of `adb logcat` when exactly one phone is ready. Without
+`--web-render-dir` it runs `build-web-render.sh --source-only` in the checkout (a Lean build on
+the laptop: avoid it when a built tree of the same commit exists). `--print-commands` prints every
+command and needs no tool.
+
+### On the phone (moto g06, Android 15)
+
+1. Settings > About phone: tap **Build number** 7 times, then give the screen lock PIN.
+   "You are now a developer" shows.
+2. Settings > System > Developer options: turn on **USB debugging**.
+3. Connect the phone to the Mac with a USB-C cable that carries data (a charge-only cable shows
+   no device).
+4. On the phone, "Allow USB debugging?" shows the Mac's RSA key fingerprint: tick "Always allow
+   from this computer" and tap Allow. `adb devices -l` then shows the phone as `device` (as
+   `unauthorized` until you allow).
+5. `mac-build.sh` installs the app. Google Play Protect can ask to scan an app from an unknown
+   source: let it scan, or tap "Install anyway". The app is "Foafnaut" in the app list.
+6. Records: `adb logcat -s Foafnaut` (one `bubblepopFrames` line each second while frames run,
+   `bubblepopIdle` when the loop stops). Options: `adb shell am start -n
+   org.factoidal.foafnaut.android/.FoafnautActivity --ei layers 0` (plain path), `--ei browser 0`
+   (the bundled page only), `--es tlsRoots webpki` (the Mozilla roots).
+7. After the tests, turn USB debugging off again.
+
+## Build (Linux)
 
 ```sh
 tools/android/build-device.sh --print-commands all      # every command, no tool needed
@@ -69,17 +123,26 @@ writes (the lists of engine C files). It may be that of another checkout of the 
 Environment: `BUBBLEPOP_ANDROID_API` (default 29), `BUBBLEPOP_OPT`, `BUBBLEPOP_WORK`
 (default `$TMPDIR/bubblepop-android-build/arm64-v8a`), `CARGO_TARGET_DIR`.
 
-## What has run (2026-12-07, Linux container, no device, no `/dev/kvm`)
+## What has run
 
-- `python3 tools/android/test_build_android.py`: 31 pass, 0 fail (out of 31).
-- `build-device.sh check`: exit 0 for the view host and the JNI crate.
-- Stage 0 at `-O3`: runtime 36 of 36, libuv, Lean core 862 of 862, Std.Time 124 of 124, engine 713
-  of 713 compiled with NDK r27c (24 minutes on 4 CPUs, fetch included).
-- `host`: `libfoafnaut.so` linked (104 MB), but with 4 undefined symbols from mixed sources
-  (trap 5); with `--no-undefined` that link now stops.
-- `apk`: an APK built, aligned and signed (with the library of the first link).
-- Not run: an install, any frame, any emulator (stages 1 to 4 of
-  https://github.com/danbri/factoidal-core/issues/1495). Section 6 of the record has the numbers.
+2026-12-07, first pass (Linux container, no device, no `/dev/kvm`): stage 0 compiled; the first
+link had 4 undefined HTTP/2 symbols (trap 5).
+
+2026-12-07, second pass (same container, commit of branch `wip/1495-android-device`):
+
+- `build-web-render.sh --source-only` in the same checkout (17 minutes after a first run that the
+  30-minute background limit stopped); then `build-device.sh runtime libuv core engine host apk`
+  at `-O3`: engine 720 of 720 compiled (5.6 minutes on 4 CPUs).
+- `libfoafnaut.so` linked with `--no-undefined`: 318 undefined dynamic symbols, all in
+  `libandroid`, `liblog`, `libdl`, `libm`, `libc` (the `host` step checks this with `llvm-nm`
+  against the NDK sysroot of API 29). 12 JNI exports. LOAD segments aligned to 16 KB.
+- Sizes: library 75,217,288 bytes stripped (text 73.9 MB, data 1.3 MB), 104,420,912 bytes
+  unstripped (kept in `$BUBBLEPOP_WORK/symbols/arm64-v8a/`). APK 88,066,342 bytes: the library
+  stored (Android maps it from the APK) and 18 MB of fonts compressed to about 12.8 MB.
+  `--icf=all --gc-sections` at the link saved 1.6 MB (2%); not adopted.
+- `zipalign -c -P 16` and `apksigner verify`: pass.
+- Not run: an install, any frame, any memory or frame number (no device; section 12 of the
+  record lists what the first phone run must report).
 
 ## Code map
 
@@ -90,9 +153,14 @@ Environment: `BUBBLEPOP_ANDROID_API` (default 29), `BUBBLEPOP_OPT`, `BUBBLEPOP_W
 - `tools/android/jni-host/`: `libfoafnaut.so`. `build.rs` links the Lean archives (one
   `--start-group`) and `c++_static` when `BUBBLEPOP_ANDROID_LIBS` is set; `src/lib.rs` has one
   JNI function for each native method of `BubblePopNative.java`.
-- `tools/android/app/`: `AndroidManifest.xml` (API 29, Vulkan 1.1 required),
-  `BubblePopNative.java`, `FoafnautActivity.java` (SurfaceView, Choreographer).
-- Shared: `tools/ios/view-host/src/surface.rs` (the surface for each platform).
+- `tools/android/app/`: `AndroidManifest.xml` (API 29, Vulkan 1.1 required, INTERNET),
+  `BubblePopNative.java` (the natives and the answer bits), `FoafnautActivity.java` (insets,
+  Choreographer loop that runs only while `tick` answers bit 1, device facts each second, host
+  actions), `PageView.java` (touch, pan after the touch slop with fling speed, long press,
+  keyboard for the address field).
+- `tools/android/mac-setup.sh`, `mac-build.sh`: the Mac toolchain and the build with install.
+- Shared: `tools/ios/view-host/src/surface.rs` (the surface for each platform),
+  `frame_policy.rs` and `frame_loop.rs` (the frame loop), `tls_roots.rs` (Android system store).
 
 ## Traps
 
@@ -106,7 +174,9 @@ Environment: `BUBBLEPOP_ANDROID_API` (default 29), `BUBBLEPOP_OPT`, `BUBBLEPOP_W
 3. The `rlib` crate type was added to the view host so that the JNI crate can depend on it. The
    iOS app still links the `staticlib` output.
 4. The engine's `platform` fact is `"ios"` (`browser_host.rs`, `fonts.rs`); on Android it must
-   become a Lean-decided value (stage 3), not a string changed in Rust.
+   become a Lean-decided value (stage 3), not a string changed in Rust. Until then Lean applies
+   the iOS conventions on Android (viewport `meta`, the tab list, the touch menu). Expected
+   failure in `test_build_android.py`, https://github.com/danbri/factoidal-core/issues/1495.
 5. The engine C lists (`--web-render-dir`) and the hand-written C must be of one commit. On
    2026-12-07 the lists came from another checkout's build of an older commit, while the shim C
    was newer; the library linked with 4 undefined HTTP/2 symbols and would not have loaded (the
@@ -116,3 +186,14 @@ Environment: `BUBBLEPOP_ANDROID_API` (default 29), `BUBBLEPOP_OPT`, `BUBBLEPOP_W
    (hook `hand_c_defines` in `build_android_lib.py`), which selects HACL\*'s volatile loop.
 7. The APK stores `libfoafnaut.so` uncompressed (`zip -n .so`) because the manifest sets
    `extractNativeLibs="false"`; a compressed library would not install.
+8. A JNI `extern` declaration links whatever its parameters are; a wrong one fails only at run
+   time. On 2026-12-07 the first draft declared `bpk_view_set_build_commit(view, commit)`; the
+   view host takes `(commit)`. `test_build_android.py` now compares the parameter count of every
+   `bpk_view_*` and `bpk_loop_*` declaration with the view host's definition.
+9. Android 15 draws an app that targets API 35 under the status and navigation bars. The
+   activity puts the page view inside the system bar insets (as the iOS view uses the safe area).
+10. A background command of a Claude session stops after 30 minutes unless it asks for a longer
+   limit; `build-web-render.sh --source-only` from a cold lab build took longer and was stopped
+   (2026-12-07). Give such builds `timeout` 7,200,000 ms; the build resumes from its cache.
+11. `adb devices` shows `unauthorized` until the person allows the Mac's key on the phone; a
+   charge-only USB-C cable shows no device at all.

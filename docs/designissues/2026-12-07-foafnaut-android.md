@@ -76,6 +76,9 @@ Each stage has its check. The stage list is also in the issue.
    (`rustls-platform-verifier` on Android, which needs a JNI context and its Android component,
    with the WebPKI choice in Settings as on iOS). The view host's `platform` fact is `"ios"` in
    `browser_host.rs` today; Android needs its own value, decided in Lean.
+   State on 2026-12-07: the app has the engine-drawn browser (address bar, tabs, Settings),
+   the bundled first page, touch, pan and fling, the keyboard for the address field, network
+   with TLS (section 11), the frame records in logcat (section 10). Not on a device yet.
 4. **Speed gates on a device.** The checks of `skills/rendering-performance/SKILL.md` (frame budget
    gate, Checklist 3: CPU time of the process, thermal state, no work when nothing changes) on a
    named Android device, at `-O3`.
@@ -159,3 +162,102 @@ build-tools 35.0.0, platform-tools. `dl.google.com` was reachable.
 - Android developer documentation: 16 KB page sizes
   (https://developer.android.com/guide/practices/page-sizes), the NDK with other build systems
   (https://developer.android.com/ndk/guides/other_build_systems).
+
+## 9. The test device: Motorola moto g06 (owner, 2026-12-07)
+
+Owner, 2026-12-07, verbatim: "ALSO I want to try an Android build. I have a brand new 89 GBP
+Motorolo Moto g 06 phone with wifi but no 5G connection. It is low end but should be capable of
+running a web browser, and should be a good test of whether our browser respects the low end. Can
+you prepare a suitable Android build on this macbook and we transfer it via USB-C? We'll need some
+Android SDK or similar on here, hopefully not too bulky."
+
+This answers decision 3 of section 7 (test device) and, for now, decision 2 (APK side-load with a
+debug key outside the repository).
+
+Specification, read on 2026-12-07 from public sources:
+
+| Part | Value | Source |
+| --- | --- | --- |
+| SoC | MediaTek Helio G81 ("Ultra"/"Extreme" in some lists): 2 Cortex-A75 at 2.0 GHz, 6 Cortex-A55 at 1.7 GHz | Notebookcheck review (https://www.notebookcheck.net/Motorola-Moto-G06-smartphone-test-Large-discount-phone-with-a-premium-look.1164713.0.html), GSMArena (https://m.gsmarena.com/motorola_moto_g06-14115.php) |
+| GPU | Arm Mali-G52 MC2 (Vulkan 1.1 and later on this GPU family) | same |
+| RAM | 4 GB (an 8 GB variant exists) | same |
+| Display | 6.88 inch IPS LCD, 720 x 1640, about 260 ppi, 120 Hz | same |
+| OS | Android 15 | same |
+| Network | Wi-Fi 5 (802.11 a/b/g/n/ac); the owner's phone has no mobile data | Notebookcheck; the owner |
+| GPU speed | 3DMark Wild Life Unlimited 633; GFXBench Aztec Ruins Normal onscreen 13 fps | Notebookcheck |
+
+Consequences: ABI arm64-v8a only (the slice that is built); API 29 minimum is below Android 15;
+the display is 120 Hz, not the 90 Hz of the brief, so the frame budget at the display rate is
+8.3 ms and the loop must stop when nothing changes; the screen has 720 device pixels across at a
+density near 1.6 to 1.75, so a full-resolution frame has about a quarter of the pixels of an
+iPhone frame at scale 3. Wild Life Unlimited 633 is about one twentieth of a recent iPhone: GPU
+work per frame must be small. 16 KB page alignment is kept (Android 15 devices can use 16 KB
+pages).
+
+## 10. The frame loop moves into the shared view host
+
+Section 3 item 2 proposed this. On 2026-12-07 the rules of `drawFrame` and its helpers moved into
+two Rust files of `tools/ios/view-host`:
+
+- `frame_policy.rs`: pure functions and plain state, no engine: the skip rule (no engine call when
+  the last frame was presented, nothing animates natively, and no turn, touch, size, `animated`
+  or `commands` change came), the scale rule (`render_scale`), the rule that stops the loop
+  (`keep_ticking`: needs render, loading, fling, network, pulled edge, or a rendered frame that
+  animates, has a script wake or a new scale), the page clock (`page_time_ms`), the view clock
+  (callback rule), and the record each second (`Period`: frames, median and longest frame, CPU
+  time of the process, resident memory and its peak, threads, thermal state, power save, display
+  rate) with the field names of the iOS record. 8 unit tests run with `rustc --test` and no engine.
+- `frame_loop.rs`: `bpk_loop_*` C functions over the `bpk_view_*` functions: document start and
+  resize, presentation and network turns, navigation polling, touch (chrome first, then page),
+  pan and fling, keys for the address field, long press, device facts.
+
+The Android host calls only `bpk_loop_*` for frames. The iOS host keeps its Objective-C loop on
+2026-12-07: the iOS agent works in `BubblePopView.m` the same day, and the iOS loop has parts that
+`frame_loop.rs` does not have yet (layer statistics, the GPU loop test, snapshots, the trace
+records, the WebDriver timer, the target-time frame clock). Moving iOS onto `bpk_loop_*` is the
+next step of https://github.com/danbri/factoidal-core/issues/1495; until then a change to a rule
+of the loop is made in both places, and `tools/android/test_build_android.py` checks that the
+fixed request fields agree.
+
+## 11. TLS trust anchors on Android
+
+`tls_roots.rs` `platform` on Android reads the system trust store directory:
+`/apex/com.android.conscrypt/cacerts` (Android 14 and later; the Conscrypt module) or else
+`/system/etc/security/cacerts`, one PEM certificate per file. It logs
+`{"bubblepopTls":{"roots":"platform","dir":..,"count":N}}` and refuses with a message when it
+finds none. Limits: roots that the person added or turned off in the system settings are not
+read (`/data/misc/user/0` is not readable by an app), and there is no revocation or Certificate
+Transparency check (the same as the Mozilla-roots choice). The system verifier
+(`rustls-platform-verifier` on Android) needs a JNI context and its Kotlin component, which an APK
+with no Gradle does not carry yet. The Mozilla roots stay selectable (`--es tlsRoots webpki`).
+
+## 12. What ran on 2026-12-07, second pass; what the first phone run reports
+
+Container as in section 6. Branch `wip/1495-android-device`.
+
+- Engine C lists made in the same checkout (`build-web-render.sh --source-only`); engine 720 of
+  720 compiled at `-O3` (5.6 minutes on 4 CPUs; runtime, Lean core and Std.Time objects reused).
+- `libfoafnaut.so` linked with `--no-undefined`; the `host` step also checks the 318 undefined
+  dynamic symbols against the NDK's `libandroid`, `liblog`, `libdl`, `libm` and `libc` of API 29:
+  all found. 12 JNI exports. 16 KB LOAD alignment.
+- Sizes (the low-end rule asks for them): library 75,217,288 bytes stripped (text 73.9 MB),
+  104,420,912 bytes unstripped (kept off the APK for symbols); APK 88,066,342 bytes (library
+  stored, fonts 18 MB compressed to about 12.8 MB). Identical code folding and section garbage
+  collection at the link saved 1.6 MB (2%) and are not used. The text of the engine at `-O3` is
+  the size to reduce; options for the owner, not decided: a smaller font set on Android (the CJK
+  files are 5.6 MB), `-Os` for cold Lean modules (against the reference-optimisation rule of
+  2026-12-03, so only with the owner's approval).
+- Tests after the last edit: `tools/android/test_build_android.py` 46 pass, 0 fail (out of 46;
+  one of them an expected failure); `tools/ios/test_start_request.py --runtime` 50 pass, 0 fail
+  (out of 50); `tools/ios/test_build_device.py` 62 pass, 0 fail (out of 62); `cargo test` of
+  `native-core` 77 passed, 0 failed; `cargo check` of the view host for `aarch64-apple-ios`
+  (stub SDK) and for `aarch64-linux-android` (the `check` step): exit 0.
+- Not measured: memory, frame times, CPU time, start time. There is no device and no emulator in
+  the container.
+
+The first run on the moto g06 reports, from `adb logcat -s Foafnaut`: the `bubblepopTls` line
+(roots found), the `bubblepopFrames` records of the first 30 s of the ident page (frames each
+second, `frameMsMedian`, `frameMsMax`, `cpuMs`, `cpuShare`, `rssMb`, `rssPeakMb`, `thermal`,
+`displayHz`), the `bubblepopIdle` line when the page is at rest, and the same for one page
+loaded over Wi-Fi. Layers on and off (`--ei layers 0`). Sound: off on Android (stage 2b); the
+records do not include sound work.

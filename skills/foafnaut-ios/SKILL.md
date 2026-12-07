@@ -122,7 +122,11 @@ Typing `foafnaut://offline` shows it with no network. Tests: `tools/ios/test_sta
 The desktop host does not show it yet. Linux `cargo check --target aarch64-apple-ios` of the view
 host needs no Mac: `SDKROOT=<an empty folder with usr/include> IPHONEOS_DEPLOYMENT_TARGET=17.0
 CC_aarch64_apple_ios=clang AR_aarch64_apple_ios=llvm-ar` (ring's build script asks `xcrun` for
-the SDK otherwise).
+the SDK otherwise). Since ring 0.17.14 compiles its C there, the folder's `usr/include` also needs
+a `TargetConditionals.h` (`TARGET_OS_IPHONE 1`, `TARGET_OS_OSX 0`, ...) and C library headers
+(`assert.h`, `string.h`: links to the Android NDK sysroot's `usr/include` work); an empty folder
+fails with "'TargetConditionals.h' file not found" (2026-12-07). The objects are only checked,
+never linked.
 
 Scroll and fling: the view measures the finger only. A pan sends its movement
 (`bpk_view_scroll_by`); the release sends the recognizer's speed (`bpk_view_fling_start`) and each
