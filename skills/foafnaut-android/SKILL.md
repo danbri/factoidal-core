@@ -198,3 +198,9 @@ after that merge of `main` 64 engine files compiled again):
    (2026-12-07). Give such builds `timeout` 7,200,000 ms; the build resumes from its cache.
 11. `adb devices` shows `unauthorized` until the person allows the Mac's key on the phone; a
    charge-only USB-C cable shows no device at all.
+12. The engine's stack (2026-12-07). Layout recurses over the element tree, about 26 KiB of stack
+   for each nesting level; the iPhone main thread (1 MiB) overflowed on the Guardian home page.
+   The view host runs every engine call on its own thread with 64 MiB of stack
+   (`tools/ios/view-host/src/engine_thread.rs`), so the stack of the Java render thread does not
+   limit the engine. Do not call `web_session_*` from a JNI function directly: go through the view
+   host. Skill `foafnaut-ios`, "Trap, engine stack".

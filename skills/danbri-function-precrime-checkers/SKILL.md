@@ -273,6 +273,33 @@ ran the row again, saw 7.97, and reported "the bound is tight". Rules:
   you accept the pass. If the step is a cost, give it its own row and an issue: here the
   expected failure `sbm11-replay-insert-time` of `tests/stack/lean_scaling.py`.
 
+## A bounded recursion overflowed a host thread (iPhone, 2026-12-07)
+
+Layout (`Layout.layoutTask`, `flexRow`, `gridLayoutH`) recurses once for each level of element
+nesting. The recursion is bounded: the engine refuses a page deeper than about 59 levels inside
+`body` (fuel 64, "unsupported HTML nesting depth (maximum 64)"). So the scan rule did not apply,
+and the bound was correct. What no test measured was the stack for each level: about 26 KiB in the
+`-O3` engine (Linux x86-64; depth 32 needs 943 KiB, depth 48 1.36 MB). The bound times that cost
+is about 1.6 MB. The desktop hosts call the engine on threads of 8 MiB or more; the iPhone host
+called it on the UIKit main thread, which has 1 MiB. The Guardian home page, about 35 levels deep,
+crashed the phone (`EXC_BAD_ACCESS`, stack guard region; skill `foafnaut-ios`, "Trap, engine
+stack").
+
+Rules that follow:
+
+- A bounded recursion has two numbers: its bound and its stack for each step. Measure both, and
+  compare their product with the smallest stack of any thread that calls it, on every host.
+  Gate: `tests/stack/layout_depth_stack.py --lib LIB` (each kind lays out at depth 56 on the
+  hosts' 64 MiB engine thread; at most 40 KiB for each level; the deepest accepted page under
+  8 MiB).
+- Rule 3 above ("never a bigger stack") is about a recursion that grows with the input with no
+  bound. A host that calls a bounded recursion on a thread too small for the measured product is a
+  host defect; the fix there is a thread of the right size
+  (`tools/ios/view-host/src/engine_thread.rs`, 64 MiB), with the measurement in the test.
+- The bound itself is a shortfall when the platforms that the engine is compared with go deeper:
+  Chromium and WebKit parse to depth 512 and lay out the rest; the engine refuses the whole page.
+  Expected failure in the same test: https://github.com/danbri/factoidal-core/issues/1506.
+
 ## The rule
 
 1. **A function over input-proportional data is not done until its scaling is
