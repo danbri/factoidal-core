@@ -1157,10 +1157,13 @@ import L4Factoidal.WebDAV.Theorems
 import L4Factoidal.Authz.Keys
 import L4Factoidal.Authz.Fetch
 import L4Factoidal.Authz.SubjectToken
+import L4Factoidal.Authz.Workload
 import L4Factoidal.Authz.Server
 import L4Factoidal.Authz.Mount
 import L4Factoidal.Authz.Theorems
 import L4Factoidal.Authz.Tests
+-- What an agent that drives a browser may do.
+import L4Factoidal.Agent.Grant
 -- SAML 2.0 subject tokens: exclusive canonicalization, the XML Signature
 -- profile of SAML Core section 5 (https://github.com/danbri/factoidal/issues/926).
 import L4Factoidal.XML.ExcC14n

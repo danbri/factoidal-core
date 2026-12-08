@@ -181,6 +181,8 @@ async function fetchFrom (url, accept, address) {
  *   whose signed assertions are accepted, each with its RSA public JWK (issue 926)
  * @param {object[]} [options.samlKeys] private JWKs (RSA, EC P-256, OKP X25519, oct) that decrypt
  *   saml:EncryptedAssertion and saml:EncryptedID in a SAML subject token (issue 1073)
+ * @param {object[]} [options.workloadIssuers] the platforms whose agents get tokens as themselves with
+ *   a Workload Authorization Grant: { issuer, jwks? | jwks_uri?, claims? } (default none: refused)
  * @param {object} [options.engine] an engine to reuse
  */
 export async function openAuthorizationServer (options = {}) {
@@ -210,6 +212,9 @@ export async function openAuthorizationServer (options = {}) {
   // SAML decryption keys (issue 1073): private JWKs, passed unread; the
   // engine checks each (Wasm/Ops/Authz.lean samlKeysOf?).
   if (options.samlKeys !== undefined) config.samlKeys = options.samlKeys
+  // Workload Authorization Grant issuers, passed unread; the engine checks
+  // each (L4Factoidal/Authz/Workload.lean workloadIssuersOf).
+  if (options.workloadIssuers !== undefined) config.workloadIssuers = options.workloadIssuers
   const key = storageKeyText(options.storageKey)
   if (key !== undefined) config.storageKey = key
   if (dir !== null) {

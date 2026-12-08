@@ -414,6 +414,7 @@ usage: factoidal authz-serve DIR --resource IRI[,IRI...] [--issuer IRI]
                            [--allow-http] [--allow-private-fetch]
                            [--cors-origin ORIGIN]... [--no-cors]
                            [--saml-idp FILE]... [--saml-decrypt-key FILE]...
+                           [--workload-issuer FILE]...
 
 An authorization server as a component (https://github.com/danbri/factoidal/issues/916),
 for lws-serve and any resource server that reads RFC 8414 metadata:
@@ -440,6 +441,16 @@ X25519 or oct) that decrypts saml:EncryptedAssertion and saml:EncryptedID
 content AES-GCM). AES runs through WebCrypto. The decrypted assertion must
 be signed as above. Without it, encrypted assertions are refused
 (https://github.com/danbri/factoidal/issues/1073).
+
+--workload-issuer FILE (repeatable) trusts one agent platform, so that its
+agents get tokens as themselves with a Workload Authorization Grant (an IETF
+draft, a profile of RFC 7523). FILE is JSON: {"issuer": "<the iss value>"}
+and optionally "jwks" (a JWK Set) or "jwks_uri" (else the keys come from the
+issuer's /.well-known/openid-configuration), and "claims" (claims that each
+assertion must have, for example {"tenant": "..."}: needed when customers
+share one issuer). The subject of the token is ISSUER#workload:SUB. It has
+no access until the storage controller makes a grant for that URI. Without
+--workload-issuer the grant type is refused and not advertised.
 
 --resource names the resource IRIs (for lws-serve: BASE.well-known/lws-storage)
 tokens may be issued for; any other is refused with invalid_target.
@@ -633,8 +644,8 @@ is required):
                         BASE.well-known/lws-token, the JWK Set at
                         BASE.well-known/lws-jwks, signing keys in DIR (as
                         authz-serve; --alg, --token-lifetime, --rotate-after,
-                        --allow-http, --allow-private-fetch, --saml-idp and
-                        --saml-decrypt-key as there). The
+                        --allow-http, --allow-private-fetch, --saml-idp,
+                        --saml-decrypt-key and --workload-issuer as there). The
                         storage trusts it, and any --issuer too. Each request
                         is the authorization server's when the engine says so
                         (L4Factoidal/Authz/Mount.lean); every other is the
@@ -1322,7 +1333,7 @@ function parseArguments (args, valueOptions) {
 class UsageError extends Error {}
 
 /** Options that may be given more than once; their value is the list. */
-const REPEATABLE_OPTIONS = new Set(['cors-origin', 'saml-idp', 'saml-decrypt-key', 'allow-host', 'allow-origin', 'ws-origin'])
+const REPEATABLE_OPTIONS = new Set(['cors-origin', 'saml-idp', 'saml-decrypt-key', 'workload-issuer', 'allow-host', 'allow-origin', 'ws-origin'])
 
 const VALUE_OPTIONS = {
   xpath4: new Set(['expression', 'file', 'input', 'format']),
@@ -1340,7 +1351,7 @@ const VALUE_OPTIONS = {
   'lws-serve': new Set(['port', 'host', 'base', 'issuer', 'auth-config', 'owner', 'root-acl',
     'audience', 'page-size', 'moves', 'controller-inbox', 'delivery-limit', 'delivery-window', 'delivery-dest-limit',
     'redirects-max', 'storage', 'cors-origin', 'authz', 'alg', 'token-lifetime', 'rotate-after',
-    'saml-idp', 'saml-decrypt-key', 'allow-host', 'allow-origin']),
+    'saml-idp', 'saml-decrypt-key', 'workload-issuer', 'allow-host', 'allow-origin']),
   'solid-serve': new Set(['port', 'host', 'base', 'owner', 'issuer', 'auth-config', 'allow-host', 'allow-origin']),
   'solid-client': new Set(['body', 'file', 'content-type', 'interpret']),
   'lws-client': new Set(['body', 'file', 'content-type', 'slug', 'type', 'link', 'if-match',
@@ -1348,7 +1359,7 @@ const VALUE_OPTIONS = {
     'target', 'subject-token-file', 'subject-token-type', 'access-token', 'storage', 'root',
     'inbox', 'endpoint', 'if-none-match', 'policies']),
   'authz-serve': new Set(['port', 'host', 'issuer', 'resource', 'alg', 'token-lifetime', 'rotate-after',
-    'cors-origin', 'saml-idp', 'saml-decrypt-key']),
+    'cors-origin', 'saml-idp', 'saml-decrypt-key', 'workload-issuer']),
   'authz-keys': new Set([]),
   'xmpp-serve': new Set(['port', 'host', 'domain', 'accounts', 'cert', 'key', 'tls-port', 'ws-port', 'ws-path', 'ws-origin', 'muc', 'muc-members', 'muc-owners', 'mix', 'gc3', 'state-key', 'max-connections', 'login-timeout', 'ping-interval', 'ping-timeout', 'verifier', 'iterations']),
   'webdav-serve': new Set(['port', 'host', 'users', 'guest', 'cert', 'key', 'login-limit', 'login-window', 'xmpp', 'xmpp-password-file',
@@ -2291,12 +2302,16 @@ function hasLocalGuardOptions (options) {
 // unread, the engine checks it (Wasm/Ops/Authz.lean, issue 926).
 // --saml-decrypt-key FILE (repeatable): one private JWK, as the config member
 // `samlKeys`; passed unread, the engine checks it (samlKeysOf?, issue 1073).
-function samlConfig (options) {
+// --workload-issuer FILE (repeatable): one registration, as the config member
+// `workloadIssuers`; passed unread, the engine checks it (Authz/Workload.lean).
+function authzTrustConfig (options) {
   const out = {}
   const files = options['saml-idp']
   if (Array.isArray(files)) out.samlIdps = files.map((f) => readJsonFile(f))
   const keys = options['saml-decrypt-key']
   if (Array.isArray(keys)) out.samlKeys = keys.map((f) => readJsonFile(f))
+  const workload = options['workload-issuer']
+  if (Array.isArray(workload)) out.workloadIssuers = workload.map((f) => readJsonFile(f))
   return out
 }
 
@@ -2438,7 +2453,7 @@ async function commandLwsServe (positional, options) {
     ...(options['allow-http'] === true ? { allowHttp: true } : {}),
     ...(options['allow-private-fetch'] === true ? { allowPrivateFetch: true } : {}),
     ...corsConfig(options),
-    ...samlConfig(options)
+    ...authzTrustConfig(options)
   }
   let auth
   if (authFile !== null) {
@@ -2548,7 +2563,7 @@ async function commandAuthzServe (positional, options) {
       ...(options['allow-http'] === true ? { allowHttp: true } : {}),
       ...(options['allow-private-fetch'] === true ? { allowPrivateFetch: true } : {}),
       ...corsConfig(options),
-      ...samlConfig(options)
+      ...authzTrustConfig(options)
     })
   } catch (error) {
     if (error !== null && typeof error === 'object' && error.envelope !== undefined) {

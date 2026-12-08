@@ -31,6 +31,10 @@ might use too)."
   or less"), `iat`, `jti`. "All invalid or unauthorized requests MUST
   result in an error response as described in Section 5.2". `issueToken`,
   `tokenOutcome`.
+* Not from lws10-core: with registered platforms
+  (`AuthzConfig.workloadIssuers`, default none) the token endpoint also
+  accepts a Workload Authorization Grant, for an agent of another platform
+  that acts as itself. `workloadExchange`, `Authz/Workload.lean`.
 * "Protocol Flow": "The interaction between the authorization server and
   the storage server is out of scope". This server knows no storage: it
   issues tokens for the resource IRIs it is configured with
@@ -60,6 +64,7 @@ answers `Need` (`Authz/Fetch.lean`) and the host steps again after it
 passed the answer.
 -/
 import L4Factoidal.Authz.SubjectToken
+import L4Factoidal.Authz.Workload
 import L4Factoidal.HTTP.Server
 import L4Factoidal.HTTP.Cors
 import L4Factoidal.SPARQL.Protocol
@@ -110,6 +115,10 @@ structure AuthzConfig where
   `saml:EncryptedID` (https://github.com/danbri/factoidal/issues/1073);
   none: encrypted SAML elements are refused. -/
   samlKeys : L4Factoidal.XML.Enc.Keys := {}
+  /-- The platforms whose agents get tokens as themselves with a Workload
+  Authorization Grant (`Authz/Workload.lean`). Empty: the grant type is
+  refused and not advertised. -/
+  workloadIssuers : List WorkloadIssuer := []
 
 /-- The most AES answers kept: one exchange makes at most
 `CipherCall.maxRequests` requests. -/
@@ -120,6 +129,8 @@ structure AuthzState where
   fetch : FetchState := {}
   /-- The host's answers to AES requests (`Need.cipher`), newest first. -/
   cipherAnswers : List (L4Factoidal.Crypto.CipherCall.Req × L4Factoidal.Crypto.CipherCall.Ans) := []
+  /-- The workload assertions that gave a token and are not yet expired. -/
+  usedAssertions : List UsedAssertion := []
 
 def AuthzConfig.grace (cfg : AuthzConfig) : Nat := cfg.tokenLifetime + cfg.leeway
 
@@ -135,6 +146,10 @@ def AuthzConfig.tokenTypes (cfg : AuthzConfig) : List String :=
 /-! ## Endpoints and metadata -/
 
 def tokenExchangeGrant : String := "urn:ietf:params:oauth:grant-type:token-exchange"
+
+/-- The grant types the token endpoint accepts. -/
+def AuthzConfig.grantTypes (cfg : AuthzConfig) : List String :=
+  tokenExchangeGrant :: (if cfg.workloadIssuers.isEmpty then [] else [jwtBearerGrant])
 
 /-- The path of the issuer identifier (empty for an origin). -/
 def issuerPath (issuer : String) : String :=
@@ -196,10 +211,10 @@ def strs (l : List String) : Json := .array (l.map Json.string)
 
 /-- The RFC 8414 §2 metadata, with the two LWS members. -/
 def metadataJson (cfg : AuthzConfig) : Json :=
-  .object [ ("issuer", .string cfg.issuer)
+  .object ([ ("issuer", .string cfg.issuer)
           , ("token_endpoint", .string (tokenEndpointUrl cfg.issuer cfg.tokenPath))
           , ("jwks_uri", .string (jwksUrl cfg.issuer cfg.jwksPath))
-          , ("grant_types_supported", strs [tokenExchangeGrant])
+          , ("grant_types_supported", strs cfg.grantTypes)
           -- RFC 8414 §2 lists the response types of the authorization
           -- endpoint. This server has none, so the list is empty.
           , ("response_types_supported", strs [])
@@ -207,6 +222,8 @@ def metadataJson (cfg : AuthzConfig) : Json :=
           , ("claims_supported", strs ["sub", "iss", "client_id", "aud", "exp", "iat", "jti"])
           , ("subject_token_types_supported", strs cfg.tokenTypes)
           , ("subject_identifier_types_supported", strs ["https", "did:key"]) ]
+    ++ (if cfg.workloadIssuers.isEmpty then []
+        else [("authorization_grant_profiles_supported", strs [wagProfile])]))
 
 /-! ## Responses -/
 
@@ -296,10 +313,49 @@ def tokenRequest (cfg : AuthzConfig) (form : List (String × String)) :
       if cfg.resources.contains tr.resource then .ok tr
       else .error ("invalid_target", s!"this server issues no tokens for {tr.resource}")
 
-/-- The token endpoint's decision: the request, then the subject token. -/
-def exchange (ctx : Ctx) (cfg : AuthzConfig) (form : List (String × String)) : Exchange :=
-  match tokenRequest cfg form with
+/-- The parameters a workload grant request reads. -/
+structure WorkloadRequest where
+  resource : String
+  assertion : String
+
+/-- Does the request use the JWT bearer grant, on a server that accepts it? -/
+def isWorkloadRequest (cfg : AuthzConfig) (form : List (String × String)) : Bool :=
+  !cfg.workloadIssuers.isEmpty && decide (formValue form "grant_type" = .ok (some jwtBearerGrant))
+
+/-- The workload grant request. `resource` names a configured resource. A
+scope is refused, because this server's tokens have none. `client_id` is not
+read (the draft gives it no meaning). -/
+def workloadRequest (cfg : AuthzConfig) (form : List (String × String)) :
+    Except (String × String) WorkloadRequest :=
+  match formValue form "assertion", formValue form "resource", formValue form "scope" with
+  | .ok (some assertion), .ok (some resource), .ok scope =>
+      if scope.any (fun s => !s.trimAscii.isEmpty) then
+        .error ("invalid_scope", "this server has no scopes: the storage controller's grants decide access")
+      else if cfg.resources.contains resource then .ok { resource, assertion }
+      else .error ("invalid_target", s!"this server issues no tokens for {resource}")
+  | .ok (some _), .ok none, .ok _ => .error ("invalid_target", "resource is required")
+  | .ok none, _, _ => .error ("invalid_request", "assertion is required")
+  | _, _, _ => .error ("invalid_request", "a parameter is given more than once")
+
+/-- The decision for a workload grant (`Authz/Workload.lean`). -/
+def workloadExchange (ctx : Ctx) (cfg : AuthzConfig) (used : List UsedAssertion)
+    (form : List (String × String)) : Exchange :=
+  match workloadRequest cfg form with
   | .error (c, d) => .error c d
+  | .ok w =>
+      match validateAssertion ctx cfg.workloadIssuers used w.assertion with
+      | .valid agent => .issue agent agent w.resource
+      | .refused (c, d) => .error c d
+      | .need n => .need n
+
+/-- The token endpoint's decision: the request, then the subject token. A
+request that is not a token exchange is a workload grant when the server
+accepts that grant; else its error stands. -/
+def exchange (ctx : Ctx) (cfg : AuthzConfig) (form : List (String × String))
+    (used : List UsedAssertion := []) : Exchange :=
+  match tokenRequest cfg form with
+  | .error (c, d) =>
+      if isWorkloadRequest cfg form then workloadExchange ctx cfg used form else .error c d
   | .ok tr =>
       match validateSubject ctx tr.subjectTokenType tr.subjectToken with
       | .valid s c => .issue s c tr.resource
@@ -384,7 +440,7 @@ inductive TokenOutcome where
 
 def tokenOutcome (C : Crypto) (cfg : AuthzConfig) (st : AuthzState) (now : Nat) (rnd : ByteArray)
     (form : List (String × String)) : TokenOutcome :=
-  match exchange (cfg.ctx C st now) cfg form with
+  match exchange (cfg.ctx C st now) cfg form st.usedAssertions with
   | .need n => .need n
   | .error c d => .refused (errorResponse c d)
   | .issue s cl res =>
@@ -393,6 +449,18 @@ def tokenOutcome (C : Crypto) (cfg : AuthzConfig) (st : AuthzState) (now : Nat) 
       | .error e => .refused (serverError e)
 
 /-! ## One request -/
+
+/-- The state after the token endpoint issued a token for `form`: a workload
+assertion is recorded as used. -/
+def AuthzState.noteIssued (C : Crypto) (cfg : AuthzConfig) (st : AuthzState) (now : Nat)
+    (form : List (String × String)) : AuthzState :=
+  if isWorkloadRequest cfg form then
+    match workloadRequest cfg form with
+    | .ok w =>
+        let used := noteUsed (cfg.ctx C st now) cfg.workloadIssuers st.usedAssertions w.assertion
+        { st with usedAssertions := used }
+    | .error _ => st
+  else st
 
 inductive StepResult where
   | respond (resp : Response)
@@ -443,7 +511,8 @@ def step (C : Crypto) (cfg : AuthzConfig) (st0 : AuthzState) (now : Nat) (rnd : 
     else match tokenOutcome C cfg st now rnd (parseQueryString r.body) with
       | .need n => (.need n, st, changed)
       | .refused resp => (.respond resp, st, changed)
-      | .issued resp _ _ _ _ => (.respond resp, st, changed)
+      | .issued resp _ _ _ _ =>
+          (.respond resp, st.noteIssued C cfg now (parseQueryString r.body), changed)
   | none => (.respond notFound, st, changed)
 
 /-- A path that `endpointOf?` does not name gets 404 and nothing else: so a

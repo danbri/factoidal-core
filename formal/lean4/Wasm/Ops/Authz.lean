@@ -31,7 +31,10 @@ default, or `EdDSA`), `tokenLifetime` (1..300, default 300), `leeway`,
 identity providers whose signed assertions are accepted, each with its RSA
 public JWK; issue 926), `samlKeys` (an array of private JWKs, RSA or EC
 P-256 or X25519: the keys that decrypt `EncryptedAssertion` and `EncryptedID`
-in a SAML subject token, XML Encryption 1.1; issue 1073), `mountedOn` (in place of `issuer`: the root IRI of the LWS storage
+in a SAML subject token, XML Encryption 1.1; issue 1073), `workloadIssuers`
+(an array of `{"issuer", "jwks"? | "jwks_uri"?, "claims"?}`: the platforms
+whose agents get tokens as themselves with a Workload Authorization Grant,
+`L4Factoidal/Authz/Workload.lean`; absent: the grant is refused), `mountedOn` (in place of `issuer`: the root IRI of the LWS storage
 that shares this issuer; sets the issuer, the resource (or `audience`) and
 the two paths, `L4Factoidal/Authz/Mount.lean`), `now`, `entropy`
 (base64, at least 64 bytes: two private key candidates for a new key
@@ -147,6 +150,15 @@ def samlKeysOf? (j : Json) : Except String L4Factoidal.XML.Enc.Keys :=
     | .error e => .error s!"authz: samlKeys: {e}"
   | some _ => .error "authz: samlKeys must be an array of private JWKs"
 
+/-- `workloadIssuers`: the registrations for the Workload Authorization Grant. -/
+def workloadIssuersOf? (j : Json) : Except String (List WorkloadIssuer) :=
+  match j.field? "workloadIssuers" with
+  | none => .ok []
+  | some (.array items) => match workloadIssuersOf ((j.getBool? "allowHttp").getD false) items with
+    | .ok l => .ok l
+    | .error e => .error s!"authz: {e}"
+  | some _ => .error "authz: workloadIssuers must be an array"
+
 /-- Read the configuration and open the key store. -/
 def openAuthzOfJson (text : String) : Except String (OpenAuthz × Bool) := do
   let j ← match parseJson text with
@@ -176,13 +188,14 @@ def openAuthzOfJson (text : String) : Except String (OpenAuthz × Bool) := do
   if tokenPath == jwksPath then throw "authz: tokenPath and jwksPath must differ"
   let samlIdps ← samlIdpsOf? j
   let samlKeys ← samlKeysOf? j
+  let workloadIssuers ← workloadIssuersOf? j
   let cfg : AuthzConfig :=
     { issuer, resources, alg, tokenLifetime := lifetime
       leeway := (natOf? j "leeway").getD 60
       rotateAfter := (natOf? j "rotateAfter").getD 0
       fetch := { allowHttp := flag "allowHttp", allowPrivateFetch := flag "allowPrivateFetch"
                  docTtl := (natOf? j "docTtl").getD 60 }
-      cors, tokenPath, jwksPath, samlIdps, samlKeys }
+      cors, tokenPath, jwksPath, samlIdps, samlKeys, workloadIssuers }
   let cfg := match mounted? with
     | some b =>
         let base := if b.endsWith "/" then b else b ++ "/"

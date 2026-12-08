@@ -459,4 +459,115 @@ def preflightTo (p : String) : Request :=
 #guard hdrOf (stepCors stub cfg st0 now rnd { get "/jwks" with headers := [("origin", page)] })
   "access-control-allow-origin" == none
 
+/-! ## Workload Authorization Grant (`Authz/Workload.lean`) -/
+
+def wip : String := "https://platform.example/issuers/iss_1"
+def wipKey : ByteArray := bytesOf 32 6
+def wipJwks : Json := .object [("keys", .array [.object
+  [("kty", .string "OKP"), ("crv", .string "Ed25519"), ("kid", .string "w1"),
+   ("x", .string (Base64Url.encode wipKey))]])]
+
+def regsOf (js : List Json) : List WorkloadIssuer := (workloadIssuersOf false js).toOption.getD []
+def wcfg : AuthzConfig := { cfg with workloadIssuers := regsOf [.object
+  [("issuer", .string wip), ("jwks", wipJwks), ("claims", .object [("tenant", .string "t1")])]] }
+#guard wcfg.workloadIssuers.length == 1
+
+def wagHeader (typ : String := "oauth-wag+jwt") : Json :=
+  .object [("alg", .string "EdDSA"), ("typ", .string typ), ("kid", .string "w1")]
+
+/-- Claims as a Claude Managed Agent sends them, with changes. -/
+def wagClaims (change : List (String × Option Json) := []) : Json :=
+  let base : List (String × Json) :=
+    [ ("iss", .string wip), ("sub", .string "wimse://platform.example/agent/a 1"), ("aud", .array [.string asIssuer])
+    , ("iat", num now), ("nbf", num (now - 15)), ("exp", num (now + 45)), ("jti", .string "j1")
+    , ("tenant", .string "t1"), ("nickname", .string "administrator") ]
+  .object (base.filter (fun kv => !(change.map (·.1)).contains kv.1) ++
+    change.filterMap (fun (k, v) => v.map (k, ·)))
+
+def wagForm (a : String) : List (String × String) :=
+  [("grant_type", jwtBearerGrant), ("resource", storage), ("assertion", a)]
+def wag (change : List (String × Option Json) := []) : String := jwt (wagHeader) (wagClaims change) wipKey
+def wagUri : String := wip ++ "#workload:wimse://platform.example/agent/a%201"
+
+#guard (run (wagForm (wag)) (c := wcfg)).isIssued
+#guard (match run (wagForm (wag)) (c := wcfg) with
+        | .issued _ t s cl res => s == wagUri && cl == wagUri && res == storage &&
+            (claimsOf? t).bind (·.getString? "sub") == some wagUri
+        | _ => false)
+-- Off by default: the grant is refused as before and not advertised.
+#guard errorOf (run (wagForm (wag))) == some "unsupported_grant_type"
+#guard (metadataJson wcfg).getArray? "grant_types_supported" ==
+  some [.string tokenExchangeGrant, .string jwtBearerGrant]
+#guard (metadataJson wcfg).getArray? "authorization_grant_profiles_supported" == some [.string wagProfile]
+#guard (metadataJson cfg).field? "authorization_grant_profiles_supported" == none
+-- Token exchange still works on the same server.
+#guard (run (baseForm didToken) (c := wcfg)).isIssued
+
+def wagErr (change : List (String × Option Json)) : Option String :=
+  errorOf (run (wagForm (wag change)) (c := wcfg))
+-- Another kind of JWT, a wrong key, an unregistered issuer, a wrong tenant.
+#guard errorOf (run (wagForm (jwt (wagHeader "JWT") (wagClaims) wipKey)) (c := wcfg)) == some "invalid_grant"
+#guard errorOf (run (wagForm (jwt (wagHeader "at+jwt") (wagClaims) wipKey)) (c := wcfg)) == some "invalid_grant"
+#guard errorOf (run (wagForm (jwt (wagHeader) (wagClaims) (bytesOf 32 9))) (c := wcfg)) == some "invalid_grant"
+#guard (run (wagForm (jwt (wagHeader "application/OAuth-WAG+jwt") (wagClaims) wipKey)) (c := wcfg)).isIssued
+#guard wagErr [("iss", some (.string "https://platform.example/issuers/iss_2"))] == some "invalid_grant"
+#guard wagErr [("iss", some (.string (wip ++ "/")))] == some "invalid_grant"
+#guard wagErr [("tenant", some (.string "t2"))] == some "invalid_grant"
+#guard wagErr [("tenant", none)] == some "invalid_grant"
+-- Required claims, audience, times.
+#guard ["iss", "sub", "aud", "exp", "iat", "jti"].all fun k => wagErr [(k, none)] == some "invalid_grant"
+#guard wagErr [("aud", some (.array [.string asIssuer, .string "https://other.example"]))] == some "invalid_grant"
+#guard wagErr [("aud", some (.string "https://other.example"))] == some "invalid_grant"
+#guard wagErr [("aud", some (.string asIssuer))] == none
+#guard wagErr [("exp", some (num (now - 60))), ("iat", some (num (now - 105)))] == some "invalid_grant"
+#guard wagErr [("exp", some (num (now + 601)))] == some "invalid_grant"
+#guard wagErr [("nbf", some (num (now + 61)))] == some "invalid_grant"
+-- A scope is refused, in the assertion and in the request.
+#guard wagErr [("scope", some (.string "read"))] == some "invalid_scope"
+#guard errorOf (run (wagForm (wag) ++ [("scope", "read")]) (c := wcfg)) == some "invalid_scope"
+-- The resource.
+#guard errorOf (run [("grant_type", jwtBearerGrant), ("assertion", wag)] (c := wcfg)) == some "invalid_target"
+#guard errorOf (run [("grant_type", jwtBearerGrant), ("assertion", wag), ("resource", "https://x.example/")]
+  (c := wcfg)) == some "invalid_target"
+#guard errorOf (run [("grant_type", jwtBearerGrant), ("resource", storage)] (c := wcfg)) == some "invalid_request"
+
+-- One assertion, one token, through `step`; a new jti is accepted.
+def wagStep (st : AuthzState) (a : String) : StepResult × AuthzState × Bool :=
+  step stub wcfg st now rnd (tokenReq (form (wagForm a)))
+#guard statusOf (wagStep st0 wag) == 200
+#guard (wagStep st0 wag).2.1.usedAssertions.length == 1
+#guard statusOf (wagStep (wagStep st0 wag).2.1 wag) == 400
+#guard statusOf (wagStep (wagStep st0 wag).2.1 (wag [("jti", some (.string "j2"))])) == 200
+-- A refused assertion and a token exchange record nothing.
+#guard (wagStep st0 (wag [("tenant", none)])).2.1.usedAssertions == []
+#guard (step stub wcfg st0 now rnd (tokenReq (form (baseForm didToken)))).2.1.usedAssertions == []
+-- A full list refuses.
+def fullUsed : List UsedAssertion :=
+  (List.range maxUsedAssertions).map fun i => { issuer := wip, jti := s!"x{i}", until_ := now + 10 }
+#guard errorOf (run (wagForm (wag)) (st := { st0 with usedAssertions := fullUsed }) (c := wcfg)) ==
+  some "temporarily_unavailable"
+
+-- Discovery asks for the registered issuer's document, whatever the assertion says.
+def wcfgDisc : AuthzConfig := { cfg with workloadIssuers := regsOf [.object [("issuer", .string wip)]] }
+#guard (match run (wagForm (wag)) (c := wcfgDisc) with
+        | .need (.resolve h) => h == "platform.example"
+        | _ => false)
+
+-- Registrations that are refused.
+def regErr (j : List (String × Json)) : Bool := !(workloadIssuersOf false [.object j]).toBool
+#guard regErr []
+#guard regErr [("issuer", .string "http://platform.example")]
+#guard regErr [("issuer", .string "https://platform.example/#x")]
+#guard regErr [("issuer", .string "https://platform.example/?x")]
+#guard regErr [("issuer", .string wip), ("claim", .object [])]
+#guard regErr [("issuer", .string wip), ("claims", .object [("nickname", .string "x")])]
+#guard regErr [("issuer", .string wip), ("jwks", .object [("keys", .array [])])]
+#guard regErr [("issuer", .string wip), ("jwks", wipJwks), ("jwks_uri", .string "https://platform.example/k")]
+#guard !(workloadIssuersOf false [.object [("issuer", .string wip)], .object [("issuer", .string wip)]]).toBool
+#guard (workloadIssuersOf true [.object [("issuer", .string "http://127.0.0.1:9")]]).toBool
+
+-- The same `sub` at two issuers gives two URIs.
+#guard agentUri "https://a.example" "x" != agentUri "https://b.example" "x"
+#guard agentUri "https://a.example" "é#%" == "https://a.example#workload:%C3%A9%23%25"
+
 end L4Factoidal.Authz.Tests

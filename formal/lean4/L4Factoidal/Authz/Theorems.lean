@@ -16,7 +16,8 @@ round trip) is https://github.com/danbri/factoidal/issues/927.
 The theorems about subject tokens are structural: a token is issued only
 after `validateSubject` answered `valid`, which only `finish` can answer,
 and only after `JOSE.verifyCompact` verified the subject token under the
-key its suite selected.
+key its suite selected; or, on a server with registered workload issuers,
+after `validateAssertion` answered `valid` (`Authz/Workload.lean`).
 -/
 import L4Factoidal.Authz.Server
 
@@ -102,32 +103,80 @@ theorem tokenRequest_resource {cfg : AuthzConfig} {form : List (String × String
       exact hc
     · simp at h
 
-/-- `exchange` answers `issue` only for a subject token that validated. -/
+/-- A workload grant request names a configured resource. -/
+theorem workloadRequest_resource {cfg : AuthzConfig} {form : List (String × String)}
+    {w : WorkloadRequest} (h : workloadRequest cfg form = .ok w) :
+    cfg.resources.contains w.resource = true := by
+  unfold workloadRequest at h
+  split at h
+  · split at h
+    · cases h
+    · split at h
+      · rename_i hc; cases h; exact hc
+      · cases h
+  all_goals cases h
+
+/-- The request was a token exchange whose subject token validated as `s`. -/
+def ByExchange (ctx : Ctx) (cfg : AuthzConfig) (form : List (String × String)) (s cl res : String) : Prop :=
+  ∃ tr, tokenRequest cfg form = .ok tr ∧ tr.resource = res ∧
+    validateSubject ctx tr.subjectTokenType tr.subjectToken = .valid s cl
+
+/-- The request was a workload grant whose assertion validated as the agent
+`s`, on a server that has registered issuers (`isWorkloadRequest`). -/
+def ByWorkload (ctx : Ctx) (cfg : AuthzConfig) (used : List UsedAssertion)
+    (form : List (String × String)) (s cl res : String) : Prop :=
+  isWorkloadRequest cfg form = true ∧ ∃ w, workloadRequest cfg form = .ok w ∧ w.resource = res ∧
+    cl = s ∧ validateAssertion ctx cfg.workloadIssuers used w.assertion = .valid s
+
+/-- `exchange` answers `issue` only for a subject token or a workload
+assertion that validated. (Until 2026-12-08 the first case was the only one;
+with no registered issuer it still is: `not_byWorkload`.) -/
 theorem exchange_issue_valid {ctx : Ctx} {cfg : AuthzConfig} {form : List (String × String)}
-    {s c res : String} (h : exchange ctx cfg form = .issue s c res) :
-    ∃ tr, tokenRequest cfg form = .ok tr ∧ tr.resource = res ∧
-      validateSubject ctx tr.subjectTokenType tr.subjectToken = .valid s c := by
+    {used : List UsedAssertion} {s c res : String} (h : exchange ctx cfg form used = .issue s c res) :
+    ByExchange ctx cfg form s c res ∨
+      ((∀ tr, tokenRequest cfg form ≠ .ok tr) ∧ ByWorkload ctx cfg used form s c res) := by
   unfold exchange at h
   split at h
-  · simp at h
+  · rename_i c' d' hte
+    split at h
+    · rename_i hw
+      unfold workloadExchange at h
+      split at h
+      · cases h
+      · rename_i w hwr
+        split at h
+        · rename_i agent hv
+          cases h
+          exact Or.inr ⟨by intro tr; rw [hte]; simp, hw, w, hwr, rfl, rfl, hv⟩
+        · cases h
+        · cases h
+    · cases h
   · rename_i tr htr
     split at h
     · rename_i s' c' hv
       simp only [Exchange.issue.injEq] at h
       obtain ⟨rfl, rfl, rfl⟩ := h
-      exact ⟨tr, htr, rfl, hv⟩
+      exact Or.inl ⟨tr, htr, rfl, hv⟩
     · simp at h
     · simp at h
 
-/-- **A token is issued only after the subject token validated**, for a
-configured resource the request named, and the token is the one
-`issueToken` checked. -/
+/-- With no registered issuer, no token comes from a workload grant. -/
+theorem not_byWorkload {ctx : Ctx} {cfg : AuthzConfig} {used : List UsedAssertion}
+    {form : List (String × String)} {s c res : String} (h : cfg.workloadIssuers = []) :
+    ¬ ByWorkload ctx cfg used form s c res := by
+  rintro ⟨hw, _⟩
+  simp [isWorkloadRequest, h] at hw
+
+/-- **A token is issued only after the subject token or the workload
+assertion validated**, for a configured resource the request named, and the
+token is the one `issueToken` checked. -/
 theorem tokenOutcome_issued {C : Crypto} {cfg : AuthzConfig} {st : AuthzState} {now : Nat}
     {rnd : ByteArray} {form : List (String × String)} {resp : L4Factoidal.HTTP.Response} {t s cl res : String}
     (h : tokenOutcome C cfg st now rnd form = .issued resp t s cl res) :
-    (∃ tr, tokenRequest cfg form = .ok tr ∧ tr.resource = res ∧
-      cfg.resources.contains res = true ∧
-      validateSubject (cfg.ctx C st now) tr.subjectTokenType tr.subjectToken = .valid s cl) ∧
+    (ByExchange (cfg.ctx C st now) cfg form s cl res ∨
+      ((∀ tr, tokenRequest cfg form ≠ .ok tr) ∧
+        ByWorkload (cfg.ctx C st now) cfg st.usedAssertions form s cl res)) ∧
+    cfg.resources.contains res = true ∧
     issueToken C cfg st.keys now rnd s cl res = .ok t := by
   unfold tokenOutcome at h
   split at h
@@ -138,10 +187,38 @@ theorem tokenOutcome_issued {C : Crypto} {cfg : AuthzConfig} {st : AuthzState} {
     · rename_i t' ht
       simp only [TokenOutcome.issued.injEq] at h
       obtain ⟨_, rfl, rfl, rfl, rfl⟩ := h
-      obtain ⟨tr, htr, hres, hv⟩ := exchange_issue_valid hx
-      refine ⟨⟨tr, htr, hres, ?_, hv⟩, ht⟩
-      rw [← hres]; exact tokenRequest_resource htr
+      have hv := exchange_issue_valid hx
+      refine ⟨hv, ?_, ht⟩
+      rcases hv with ⟨tr, htr, hres, _⟩ | ⟨_, _, w, hwr, hres, _⟩
+      · rw [← hres]; exact tokenRequest_resource htr
+      · rw [← hres]; exact workloadRequest_resource hwr
     · simp at h
+
+/-- **The same workload grant request does not give a second token.**
+
+Says: after a token for a workload grant request, the state that `step` keeps
+(`noteIssued`) refuses the same request, at any time and with any random bytes.
+
+Does not say: that the list survives a restart (`AuthzState.usedAssertions` is
+in memory only). -/
+theorem tokenOutcome_workload_once {C : Crypto} {cfg : AuthzConfig} {st : AuthzState}
+    {now now' : Nat} {rnd rnd' : ByteArray} {form : List (String × String)}
+    {resp resp' : L4Factoidal.HTTP.Response} {t s cl res t' s' cl' res' : String}
+    (hw : ∀ tr, tokenRequest cfg form ≠ .ok tr)
+    (h : tokenOutcome C cfg st now rnd form = .issued resp t s cl res) :
+    tokenOutcome C cfg (st.noteIssued C cfg now form) now' rnd' form ≠ .issued resp' t' s' cl' res' := by
+  intro h'
+  rcases (tokenOutcome_issued h).1 with ⟨tr, htr, _⟩ | ⟨_, hi, w, hwr, _, _, hv⟩
+  · exact hw tr htr
+  rcases (tokenOutcome_issued h').1 with ⟨tr, htr, _⟩ | ⟨_, _, w', hwr', _, _, hv'⟩
+  · exact hw tr htr
+  rw [hwr] at hwr'
+  cases hwr'
+  have hst : (st.noteIssued C cfg now form).usedAssertions =
+      noteUsed (cfg.ctx C st now) cfg.workloadIssuers st.usedAssertions w.assertion := by
+    simp [AuthzState.noteIssued, hi, hwr]
+  rw [hst] at hv'
+  exact validateAssertion_replay hv _ hv'
 
 /-- **A subject token that fails validation never yields an access token.** -/
 theorem exchange_refused_no_token {C : Crypto} {cfg : AuthzConfig} {st : AuthzState} {now : Nat}
@@ -151,7 +228,8 @@ theorem exchange_refused_no_token {C : Crypto} {cfg : AuthzConfig} {st : AuthzSt
     (resp : L4Factoidal.HTTP.Response) (t s cl res : String) :
     tokenOutcome C cfg st now rnd form ≠ .issued resp t s cl res := by
   intro h
-  obtain ⟨⟨tr', htr', _, _, hv'⟩, _⟩ := tokenOutcome_issued h
+  rcases (tokenOutcome_issued h).1 with ⟨tr', htr', _, hv'⟩ | ⟨hno, _⟩
+  case inr => exact hno tr htr
   rw [htr] at htr'
   simp only [Except.ok.injEq] at htr'
   subst htr'
@@ -165,7 +243,7 @@ theorem tokenOutcome_issued_verifies_published {C : Crypto} {cfg : AuthzConfig}
     (h : tokenOutcome C cfg st now rnd form = .issued resp t s cl res) :
     ∃ kid jwk, headerKid? t = some kid ∧ (some kid, jwk) ∈ publishedKeys cfg st.keys now ∧
       verifyCompact C.verifiers jwk t = .verified :=
-  issueToken_verifies_published (tokenOutcome_issued h).2
+  issueToken_verifies_published (tokenOutcome_issued h).2.2
 
 /-- The endpoint form of `issueToken_audience_exact`: `aud` is exactly the
 resource the request named, which is a configured resource. -/
@@ -173,12 +251,16 @@ theorem tokenOutcome_issued_audience_exact {C : Crypto} {cfg : AuthzConfig}
     {st : AuthzState} {now : Nat} {rnd : ByteArray} {form : List (String × String)}
     {resp : L4Factoidal.HTTP.Response} {t s cl res : String}
     (h : tokenOutcome C cfg st now rnd form = .issued resp t s cl res) :
-    ∃ tr c, tokenRequest cfg form = .ok tr ∧ tr.resource = res ∧
+    ∃ c, ((∃ tr, tokenRequest cfg form = .ok tr ∧ tr.resource = res) ∨
+        (∃ w, workloadRequest cfg form = .ok w ∧ w.resource = res)) ∧
       cfg.resources.contains res = true ∧ claimsOf? t = some c ∧
       (c.field? "aud").bind audience? = some [res] ∧ c.getString? "sub" = some s := by
-  obtain ⟨⟨tr, htr, hres, hin, _⟩, hi⟩ := tokenOutcome_issued h
+  obtain ⟨hv, hin, hi⟩ := tokenOutcome_issued h
   obtain ⟨c, hc, _, hs, ha⟩ := issueToken_audience_exact hi
-  exact ⟨tr, c, htr, hres, hin, hc, ha, hs⟩
+  refine ⟨c, ?_, hin, hc, ha, hs⟩
+  rcases hv with ⟨tr, htr, hres, _⟩ | ⟨_, _, w, hwr, hres, _⟩
+  · exact Or.inl ⟨tr, htr, hres⟩
+  · exact Or.inr ⟨w, hwr, hres⟩
 
 /-! ## Subject tokens, per suite -/
 
