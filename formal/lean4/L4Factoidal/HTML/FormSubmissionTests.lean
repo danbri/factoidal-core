@@ -60,7 +60,16 @@ def planOf (src url : String) : Option Plan :=
 #guard planOf "<form method=post><input name=a value='b c'></form>" "http://x.test/p" ==
   some { target := "", url := "http://x.test/p", method := "post", body := "a=b+c",
          contentType := "application/x-www-form-urlencoded" }
-#guard planOf "<form method=post enctype=multipart/form-data><input name=a value=b></form>" "http://x.test/p" == none
+#guard planOf "<form method=post enctype=text/plain><input name=a value='b c'></form>" "http://x.test/p" ==
+  some { target := "", url := "http://x.test/p", method := "post", body := "a=b c\r\n", contentType := "text/plain" }
+#guard (planOf "<form method=post enctype=multipart/form-data><input name=a value=b></form>" "http://x.test/p").map (·.contentType) ==
+  some "multipart/form-data; boundary=----FoafnautFormBoundary0x"
+-- A GET sends the urlencoded entry list whatever the encoding type.
+#guard (planOf "<form enctype=text/plain><input name=a value='b c'></form>" "http://x.test/p").map (·.url) ==
+  some "http://x.test/p?a=b+c"
+-- The entry list that the page script made (after the formdata event) replaces the form's own.
+#guard (let d := L4Factoidal.DOM.parseHtmlDocument "<form method=post><input name=a value=b></form>"
+  (plan d (formIn d) none "http://x.test/p" .utf_8 "" [] (some [("x", .str "y")])).map (·.body)) == some "x=y"
 #guard planOf "<form method=post><input name=a value=b></form>" "file:///p.html" == none
 #guard (planOf "<form method=get><button formmethod=post name=s value=v></button></form>" "http://x.test/p").map (·.method) == some "get"
 #guard (planOf "<form><input name=a value='b c'><input type=checkbox name=k>\
@@ -79,6 +88,60 @@ def planOf (src url : String) : Option Plan :=
   (plan d (formIn d) none "foafnaut://settings" .utf_8 "" ["foafnaut"]).map (·.url)) == some "foafnaut://settings?pod=https%3A%2F%2Fp.example%2Fa+b"
 #guard (let d := L4Factoidal.DOM.parseHtmlDocument "<form method=post action='foafnaut:sparql'><input name=q value=x></form>"
   plan d (formIn d) none "file:///p.html" .utf_8 "" ["foafnaut"]) == none
+
+-- The three encoding types on the cases of WPT `html/semantics/forms/form-submission-0/`
+-- (urlencoded2, text-plain and multipart-formdata .window.js).
+def mp (enc : Encoding) (es : Entries) : String := (entityBody "multipart/form-data" enc es).1
+def tp (enc : Encoding) (es : Entries) : String := (entityBody "text/plain" enc es).1
+def ue (enc : Encoding) (es : Entries) : String := (entityBody "application/x-www-form-urlencoded" enc es).1
+def B : String := "------FoafnautFormBoundary0x"
+def emptyFile (n : String) (t : String := "") : EntryValue := .file n t ByteArray.empty
+
+#guard mp .utf_8 [("basic", .str "test")] ==
+  B ++ "\r\nContent-Disposition: form-data; name=\"basic\"\r\n\r\ntest\r\n" ++ B ++ "--\r\n"
+#guard (entityBody "multipart/form-data" .utf_8 []).2 == "multipart/form-data; boundary=----FoafnautFormBoundary0x"
+#guard mp .utf_8 [("basic", emptyFile "file-test.txt" "text/plain")] ==
+  B ++ "\r\nContent-Disposition: form-data; name=\"basic\"; filename=\"file-test.txt\"\r\nContent-Type: text/plain\r\n\r\n\r\n" ++ B ++ "--\r\n"
+-- names: line breaks normalized, then CR, LF and `"` escaped; filenames: only escaped
+#guard mp .utf_8 [("a\n\rb", .str "c")] ==
+  B ++ "\r\nContent-Disposition: form-data; name=\"a%0D%0A%0D%0Ab\"\r\n\r\nc\r\n" ++ B ++ "--\r\n"
+#guard mp .utf_8 [("a", emptyFile "b\n\rc\"" "text/plain")] ==
+  B ++ "\r\nContent-Disposition: form-data; name=\"a\"; filename=\"b%0A%0Dc%22\"\r\nContent-Type: text/plain\r\n\r\n\r\n" ++ B ++ "--\r\n"
+#guard mp .utf_8 [("a", .str "b\n\rc")] ==
+  B ++ "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nb\r\n\r\nc\r\n" ++ B ++ "--\r\n"
+-- non-ASCII: the bytes of the encoding; unencodable: numeric character references
+#guard mp .utf_8 [("áb", .str "ç")] ==
+  B ++ "\r\nContent-Disposition: form-data; name=\"\xC3\xA1b\"\r\n\r\n\xC3\xA7\r\n" ++ B ++ "--\r\n"
+#guard mp .windows_1252 [("aəb", .str "c\uFFFDd")] ==
+  B ++ "\r\nContent-Disposition: form-data; name=\"a&#601;b\"\r\n\r\nc&#65533;d\r\n" ++ B ++ "--\r\n"
+#guard mp .windows_1252 [("á", emptyFile "💩" "text/plain")] ==
+  B ++ "\r\nContent-Disposition: form-data; name=\"\xE1\"; filename=\"&#128169;\"\r\nContent-Type: text/plain\r\n\r\n\r\n" ++ B ++ "--\r\n"
+-- a file's type with a line break cannot add a header line
+#guard mp .utf_8 [("a", emptyFile "f" "text/plain\r\nX: y")] ==
+  B ++ "\r\nContent-Disposition: form-data; name=\"a\"; filename=\"f\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n" ++ B ++ "--\r\n"
+-- the boundary occurs in no part
+#guard (multipartBody .utf_8 [("a", .str "------FoafnautFormBoundary0x")]).2 == "----FoafnautFormBoundary1x"
+#guard (multipartBody .utf_8 [("----FoafnautFormBoundary0x----FoafnautFormBoundary1x", .str "")]).2 == "----FoafnautFormBoundary2x"
+
+#guard tp .utf_8 [("basic", .str "test")] == "basic=test\r\n"
+#guard tp .utf_8 [("basic", emptyFile "file-test.txt")] == "basic=file-test.txt\r\n"
+#guard tp .utf_8 [("a\x00b", .str "c")] == "a\x00b=c\r\n"
+#guard tp .utf_8 [("a\nb", .str "c"), ("a", .str "b\n\rc")] == "a\r\nb=c\r\na=b\r\n\r\nc\r\n"
+#guard tp .utf_8 [("a", emptyFile "ə.txt")] == "a=\xC9\x99.txt\r\n"
+#guard tp .windows_1252 [("aəb", .str "c\uFFFDd")] == "a&#601;b=c&#65533;d\r\n"
+#guard tp .windows_1252 [("á", emptyFile "💩")] == "\xE1=&#128169;\r\n"
+
+#guard ue .utf_8 [("basic", emptyFile "file-test.txt")] == "basic=file-test.txt"
+#guard ue .utf_8 [("a\x00b", .str "c")] == "a%00b=c"
+#guard ue .utf_8 [("a\n\rb", .str "c")] == "a%0D%0A%0D%0Ab=c"
+#guard ue .utf_8 [("a", emptyFile "b\n\rc")] == "a=b%0D%0A%0D%0Ac"
+#guard ue .utf_8 [("a'b", .str "b\"c")] == "a%27b=b%22c"
+#guard ue .windows_1252 [("aəb", .str "c\uFFFDd")] == "a%26%23601%3Bb=c%26%2365533%3Bd"
+
+-- the prelude's encoding of a script entry list
+#guard decodeScriptEntries "" == []
+#guard decodeScriptEntries "0\x01a\x07@b\x01c\x021\x01f\x01n.txt\x01text/plain\x01\xFF\x07G" ==
+  [("a\x00b", .str "c"), ("f", .file "n.txt" "text/plain" (ByteArray.mk #[0xFF, 0x07]))]
 
 -- Implicit submission (Enter in a field, HTML §4.10.21.2): the default button is clicked; a
 -- form with no submit button is submitted when at most one field blocks it; a disabled default
