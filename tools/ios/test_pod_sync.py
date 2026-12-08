@@ -27,7 +27,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--lib", required=True, help="the engine library (libweb-render.so)")
+parser.add_argument("--lib", required=True, help="the engine library (libweb-render.so; libweb-render.dylib on macOS)")
 args = parser.parse_args()
 
 env = dict(os.environ, FOAFNAUT_TEST_ENGINE=os.path.abspath(args.lib),

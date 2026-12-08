@@ -150,3 +150,51 @@ source commit. The engine's `bundledFonts` operation returns the font
 files and their SHA-256 digests. Native hosts read the named files from the
 package and return the bytes. The package manifest includes the files and
 their licences. Lean resolves CSS families and decides the fallback order.
+
+## Build the desktop browser on a Mac from source
+
+First measured on 2026-12-08 (MacBook Air, Apple Silicon, 8 cores; engine and host of
+`41d1c92b3f`, pod test change `d67ffb2fe8`; issue
+https://github.com/danbri/factoidal-core/issues/1500). Use a tree that already has a Lean build
+(for example the phone build tree, after `tools/ios/phone.sh source`). Do not make a new worktree
+or `.lake` on the owner's laptop. Take the machine's Lean lock (foafnaut skill, "Shared machine").
+
+```sh
+cd labs/demos/foafnaut
+/Users/danbri/working/foafnaut-tools/leanlock.sh "$PWD" \
+  env LAB_SKIP=1 LAB_TESTS=0 bash build-web-render.sh --native   # .build/web-render/engines/libweb-render.dylib
+cp .build/web-render/engines/libweb-render.dylib /tmp/foafnaut-desktop-engine/
+bash native-desktop/package.sh /tmp/foafnaut-desktop-engine/libweb-render.dylib /tmp/foafnaut-desktop-pkg
+FOAFNAUT_STATE_DIR=/tmp/foafnaut-test-profile /tmp/foafnaut-desktop-pkg/foafnaut   # window, test profile
+```
+
+- Times: engine 849 s in a tree whose lab modules were current (LAB_SKIP compiled no Lean
+  module; all the time is the C compile and link, `obj-native` was empty). `package.sh` (cargo
+  release build of the host, the AppKit bridge) 60 s cold. Disk: `obj-native` and the dylib
+  (73 MB) in the build tree; `native-desktop/target` 394 MB after build and tests.
+- Copy the dylib out of the tree before another session uses the tree (Android or phone builds
+  rewrite `.build`).
+- Pod tests (needs node; `lws-serve` from the published npm package works when the tree has no
+  wasm in `npm/factoidal/l4-assets`, which `tools/fetch-builds.sh --set web` would fill):
+
+  ```sh
+  cd labs/demos/foafnaut/native-desktop
+  FOAFNAUT_TEST_ENGINE=/tmp/foafnaut-desktop-engine/libweb-render.dylib \
+  FOAFNAUT_TEST_FACTOIDAL=/tmp/foafnaut-pod-npm/node_modules/@factoidal/core/bin/factoidal.mjs \
+    cargo test --release pod_tests -- --ignored --test-threads=1
+  ```
+
+  Result: 3 pass, 0 fail, 1 expected failure (out of 4), issue 1515 for the expected failure.
+  The macOS case checks the Settings text "It is kept in the macOS Keychain." and writes no
+  Keychain item. Unit tests (no engine): 53 pass, 0 fail, 96 ignored.
+- Traps. `--browser foafnaut://settings` stops with "the browser launch needs a web address": a
+  built-in page is not a launch address; start with no address and type it. A session started
+  by an agent over SSH-like remote control cannot take a screenshot (`screencapture`: "could not
+  create image from display") or type into the window (`osascript`: "not allowed to send
+  keystrokes"); a person checks the window. `FOAFNAUT_STATE_DIR` gives a separate profile, so
+  the owner's profile in `~/Library/Application Support/foafnaut` is not touched.
+- Other engine tests (`cargo test --release -- --ignored` with only `FOAFNAUT_TEST_ENGINE` set,
+  measurement and GPU layers cases skipped): 77 pass, 14 fail (out of 91) on 2026-12-08. Most
+  failures need inputs that the run did not give (`FOAFNAUT_TEST_STREAM_ENGINE`, the codec
+  engine, `FOAFNAUT_AUDIO_SINK=null`, files outside `labs/demos/foafnaut`); the layout-section
+  and composite cases were not diagnosed.

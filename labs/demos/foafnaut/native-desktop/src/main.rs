@@ -5753,8 +5753,8 @@ throw new Error('startup fixture');
         let source = setting["source"]
             .as_str()
             .ok_or("missing Settings document")?;
-        assert!(source.contains("LWS storage root"));
-        assert!(source.contains("Built-in Guest"));
+        assert!(source.contains("Bookmarks pod address"));
+        assert!(source.contains("Bookmarks: stored on this device"));
         let ask = |page: &mut Session<'_>, document, active| {
             page.call("", &json!({
             "op":"shellRoute","document":document,"base":"foafnaut://settings","activated":active,
