@@ -136,6 +136,11 @@ structure Shell where
   /-- The page shown is bookmarked: the star is filled. The host gives the store's answer
   (`WebState.profileTransaction` action `bookmarked`). -/
   bookmarked : Bool := false
+  /-- The host's platform ("ios", "mac", "linux", ...; "" when the host gives none) and Boring
+  mode (`WebState.Settings.boringMode`): the progress bar follows the platform's browser with
+  Boring mode on (`progressColor`). -/
+  platform : String := ""
+  boringMode : Bool := true
   deriving Repr, BEq
 
 private structure Theme where
@@ -1518,9 +1523,20 @@ def loadPermille (s : Shell) : Nat :=
 #guard loadPermille {loadKnown := true, loadDocument := true, loadDone := 8} == 725
 #guard loadPermille {loadKnown := true, loadDocument := true, loadDone := 10000} < 1000
 
-/-- The toolbar edge. While a page loads, a solid bar in the accent colour fills the rail from
-the left to `loadPermille` (Safari: a bar along the bottom edge of the address bar, shown at once
-when the load starts). -/
+/-- The colour of the progress bar. On iOS with Boring mode on, UIKit's `systemBlue`, the tint of
+Safari's progress bar (Apple Human Interface Guidelines, Color: systemBlue is RGB 0 122 255 in
+the light appearance and 10 132 255 in the dark); elsewhere the theme's accent. -/
+private def progressColor (s : Shell) (t : Theme) : Rendering.Color :=
+  if s.platform == "ios" && s.boringMode then
+    -- dark as `themeOf` decides it
+    if s.theme == "dark" || (s.dark && !["light","classic","arcade"].contains s.theme)
+    then hex 10 132 255 else hex 0 122 255
+  else t.accent
+
+/-- The toolbar edge. While a page loads, a solid bar fills the rail from the left to
+`loadPermille`, `edge` high (3 points: 3 backing pixels for each point of `scale`), in
+`progressColor` (Safari: a bar along the bottom edge of the address bar, shown at once when the
+load starts). -/
 private def edgeNodes (s : Shell) (t : Theme) (width : Nat) : List Rendering.Node := Id.run do
   let y := height s width-edge s
   let u := unit s
@@ -1530,7 +1546,7 @@ private def edgeNodes (s : Shell) (t : Theme) (width : Nat) : List Rendering.Nod
   if s.loadFailed then return [paint (hex 183 55 55) 0 y width u] ++ base.drop 1
   if !s.loading then return base
   let fill := width*loadPermille s/1000
-  return [paint t.dark 0 y width (edge s), paint t.accent 0 y fill (edge s)]
+  return [paint t.dark 0 y width (edge s), paint (progressColor s t) 0 y fill (edge s)]
 
 /-- The hint of a back or forward swipe (WebGesture): a dark tile with the back or forward
 arrow, which comes in from its edge across the navigation row as the swipe goes on, and an
@@ -3247,6 +3263,7 @@ def Shell.ofJson (j : JSON.Json) : Shell :=
     loading := flag j "loading",loadFailed := flag j "loadFailed",nativeConsole := flag j "nativeConsole",
     scale := max 1 (nat j "scale" 1),theme := str j "theme" "next",pages := nat j "pages",script := str j "script" "",
     dark := flag j "dark", bookmarks := flag j "bookmarks", bookmarked := flag j "bookmarked",
+    platform := str j "platform", boringMode := j.field? "boringMode" != some (.bool false),
     scroll := nat j "scroll", pressed := str j "pressed",
     collapse := min 100 (nat j "collapse"), collapsible := flag j "collapsible",
     swipe := match j.field? "swipe" with
@@ -3546,6 +3563,22 @@ private def tabsPress : Shell :=
 #guard drawsOverPage {linkPress := some (10,300,120,40)} && !drawsOverPage {}
 #guard (nodes {linkPress := some (10,300,120,40)} 1170).length > (nodes {} 1170).length
 -- The progress bar: a solid bar to loadPermille of the width.
+-- On an iPhone (scale 3) with Boring mode on: 9 backing pixels (3 points) high, systemBlue,
+-- along the bottom edge of the chrome.
+private def loadingPhone : Shell :=
+  Shell.ofJson (.object [("scale",.number "3"),("loading",.bool true),("platform",.string "ios"),
+    ("loadProgress",.object [("elapsedMs",.number "3000"),("document",.bool false)])])
+#guard loadingPhone.platform == "ios" && loadingPhone.boringMode && loadingPhone.scale == 3
+private def drawsNode (ns : List Rendering.Node) (n : Rendering.Node) : Bool :=
+  ns.any (reprStr · == reprStr n)
+#guard drawsNode (nodes loadingPhone 1170)
+  (paint (hex 0 122 255) 0 (height loadingPhone 1170-9) (1170*300/1000) 9)
+#guard drawsNode (nodes {loadingPhone with dark := true} 1170)
+  (paint (hex 10 132 255) 0 (height loadingPhone 1170-9) (1170*300/1000) 9)
+-- Boring mode off, or another platform: the theme's accent.
+#guard paintsOf (hex 0 122 255) (nodes {loadingPhone with boringMode := false} 1170) == 0
+#guard paintsOf (hex 0 122 255) (nodes {loadingPhone with platform := "mac"} 1170) == 0
+#guard !(Shell.ofJson (.object [("boringMode",.bool false)])).boringMode
 #guard (Shell.ofJson (.object [("loadProgress",.object [("elapsedMs",.number "3000"),("document",.bool false)])])).loadMs == 3000
 
 /-! Address field menus (issue 1473): paste on a phone. -/

@@ -293,14 +293,20 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
    link has `--build-id=sha1`; `symbolize.py --apk` checks it.
 19. Android drivers keep no pipeline cache of their own. The view host keeps one in the code cache
    directory (`gpuPipelineCache` lines); the first start after an install or update still compiles.
-20. A GPU driver inlines every shader function: the scene shader's 16 `samplePixel` call sites were
+20. The engine's stack (2026-12-07). Layout recurses over the element tree, about 26 KiB of stack
+   for each nesting level; the iPhone main thread (1 MiB) overflowed on the Guardian home page.
+   The view host runs every engine call on its own thread with 64 MiB of stack
+   (`tools/ios/view-host/src/engine_thread.rs`), so the stack of the Java render thread does not
+   limit the engine. Do not call `web_session_*` from a JNI function directly: go through the view
+   host. Skill `foafnaut-ios`, "Trap, engine stack".
+21. A GPU driver inlines every shader function: the scene shader's 16 `samplePixel` call sites were
    compiled 16 times, 23.8 s for one pipeline on the Mali-G52 (2026-12-08). One call site in a loop;
    measure compile time on Mesa lavapipe, which inlines the same way (skill rendering-performance,
    checklist 1 item 7a), not on a desktop GPU or by SPIR-V size.
-21. Gboard sends composing text. `BaseInputConnection` in fallback mode keeps it and sends it as one
+22. Gboard sends composing text. `BaseInputConnection` in fallback mode keeps it and sends it as one
    `ACTION_MULTIPLE` key event; a `sendKeyEvent` that takes only `ACTION_DOWN` drops it, and the
    address field stays empty (2026-12-08, owner: "i couldn't type in and visit an url"). Every edit
    goes through `ImeText`; test `tools/android/test_ime_text.py`.
-22. A thread that Java starts has normal priority; the scheduler may keep it on a Cortex-A55 at a low
+23. A thread that Java starts has normal priority; the scheduler may keep it on a Cortex-A55 at a low
    clock. The render thread sets `THREAD_PRIORITY_URGENT_DISPLAY` and reports each tick to a
    `PerformanceHintManager` session (API 31+).

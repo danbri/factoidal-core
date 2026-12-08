@@ -457,6 +457,36 @@ Build identity (2026-12-07, https://github.com/danbri/factoidal-core/issues/1473
 
 Tell the owner before a run: the phone is unlocked and lies on a table (trap 2, trap 13); the run restarts the app (`--terminate-existing`); what each run of the list shows (its launch options, and which state of the page: first play, after a scripted tap, with sound; trap 9, trap 11); that a touch during a run makes the run unusable.
 
+**Progress bar (2026-12-08).** Owner, 2026-12-07, on build a6a1794fb: "progress bar was a green
+pixel-thick line". The engine draws the bar `edge` high, 3 points (9 backing pixels at scale 3), along
+the bottom edge of the chrome; with the shell's `platform` "ios" and Boring mode on it is UIKit
+`systemBlue` (0 122 255; dark 10 132 255; `WebShell.progressColor`), else the theme's accent. The view
+host now puts `platform` and `boringMode` in the shell (`frame_fields`). Checked on Linux by `#guard`s
+in `WebShell.lean` and by a CPU render of the shell at scale 3 (rows 108 to 116 of a 1170 px wide
+frame are systemBlue). The green one-pixel line was not reproduced on Linux: the engine draws no green
+in the chrome in the light or dark theme. The offline page (Particle Rex) draws a green ground line
+(`line: "#6f9a63"`, 1.6 px); a phone picture with the chrome and the page is the next check.
+
+**Trap, engine stack (2026-12-07, build a6a1794fb).** The app crashed while the Guardian home
+page loaded in a tab: `EXC_BAD_ACCESS KERN_PROTECTION_FAILURE`, "Could not determine thread index
+for stack guard region", on the main thread, in `Layout.layoutTask` / `flexRow` / `gridLayoutH`
+recursion. Cause: the host called the engine on the iOS main thread, which has 1 MiB of stack
+(other threads 512 KiB); layout uses about 26 KiB of stack for each level of element nesting
+(measured on Linux, `tests/stack/layout_depth_stack.py --table`: depth 32 needs 943 KiB, depth 48
+1.36 MB), so a page about 35 levels deep overflowed it. The desktop hosts call the engine on
+threads with 8 MiB or more. Four seconds before the crash iOS also logged "Blown CA Fence Hang",
+"1008ms handling fence": the main thread was busy for 1.01 s in engine work while a Core
+Animation transaction waited. Fix (stack): every engine call of the view host runs on a
+companion thread with 64 MiB of stack (`tools/ios/view-host/src/engine_thread.rs`: session calls
+through `SESSION_API`, fonts, images, resource and document decode, the render plan); the
+companion calls `lean_initialize_thread`. The caller waits for the answer, so the order of calls
+is as before and the hang is not fixed: https://github.com/danbri/factoidal-core/issues/1505 (the
+main thread waits for engine layout). Rules: (a) no engine call on a thread that the app did not
+make with a large stack (UIKit's main thread, a Rust `std::thread` with its 2 MiB default, a
+Java thread); call through `engine_thread::run`. (b) A layout change that adds stack for each
+level fails `tests/stack/layout_depth_stack.py --lib LIB` (budget 40 KiB a level). The page depth
+limit and its whole-page refusal: https://github.com/danbri/factoidal-core/issues/1506.
+
 **Traps of 2026-12-06 and 2026-12-07 (integration candidate `8dd60bea` to the browser builds of issue 1473).** Each cost a build cycle on the Mac:
 
 1. **The build tree must be a git checkout at the commit.** `build-web-render.sh` takes the engine identity from git at its root (`ENGINE_COMMIT`, `ENGINE_DIRTY`). A plain staged tree (`phone.sh apply`) can embed an empty or wrong commit. Use a git worktree at the full commit id as `BUBBLEPOP_PHONE_TREE`, check `engine-build.txt` (`commit=`, `dirty=false`) after `source`, and check the string in the app binary (`strings BubblePopView | grep ^commit=`). Later host-only builds may bring newer `tools/ios` files into that worktree (`git checkout <sha> -- tools/ios`): the engine identity was recorded at `source` time and does not change.

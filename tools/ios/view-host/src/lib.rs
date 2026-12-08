@@ -45,6 +45,7 @@ mod tabs;
 mod surface;
 mod frame_policy;
 mod frame_loop;
+mod engine_thread;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -124,13 +125,14 @@ impl bubblepop_native_renderer::RenderEngine for Engine {
             ) -> *mut c_char;
         }
 
-        let answer = unsafe {
+        // On the engine thread (`engine_thread`), as every engine call of this host.
+        let answer = super::engine_thread::run(|| super::engine_thread::Sent(unsafe {
             web_render_plan(
                 mode.as_ptr(), format.as_ptr(), size[0], size[1], floats,
                 limits.uniform_bytes, limits.texture_dimension,
                 limits.storage_bytes, limits.buffer_bytes,
             )
-        };
+        })).0;
         // SAFETY: the render-plan export uses the same owned JSON answer ABI.
         unsafe { super::SESSION_API.read_answer(answer) }
     }
@@ -310,11 +312,36 @@ unsafe extern "C" {
     ) -> *mut c_char;
 }
 
+/// `web_session_call` on the calling thread's engine thread (`engine_thread`): layout recurses
+/// over the document tree and needs more stack than the iOS main thread has.
+unsafe extern "C" fn session_call_large_stack(session: *mut c_void, html: *const c_char,
+    request: *const c_char, width: u32, height: u32) -> *mut c_char {
+    use engine_thread::Sent;
+    let (s, h, r) = (Sent(session), Sent(html), Sent(request));
+    engine_thread::run(move || {
+        let (s, h, r) = (s, h, r);
+        // SAFETY: the caller's pointers; the caller waits for this call.
+        Sent(unsafe { web_session_call(s.0, h.0, r.0, width, height) })
+    }).0
+}
+
+/// `web_session_call_bin` on the engine thread (`session_call_large_stack`).
+unsafe extern "C" fn session_call_bin_large_stack(session: *mut c_void, html: *const c_char,
+    request: *const c_char, width: u32, height: u32, length: *mut u32) -> *mut u8 {
+    use engine_thread::Sent;
+    let (s, h, r, l) = (Sent(session), Sent(html), Sent(request), Sent(length));
+    engine_thread::run(move || {
+        let (s, h, r, l) = (s, h, r, l);
+        // SAFETY: the caller's pointers; the caller waits for this call.
+        Sent(unsafe { web_session_call_bin(s.0, h.0, r.0, width, height, l.0) })
+    }).0
+}
+
 // SAFETY: these are the statically linked exports of one BubblePopKit build.
 // BubblePopView initialises the engine runtime before creating its host.
 static SESSION_API: SessionApi = unsafe {
-    SessionApi::new(web_session_new, web_session_free, web_session_call,
-        web_session_call_bin, web_render_free)
+    SessionApi::new(web_session_new, web_session_free, session_call_large_stack,
+        session_call_bin_large_stack, web_render_free)
 };
 
 #[unsafe(no_mangle)]
@@ -637,10 +664,15 @@ fn load_font(session: &mut Session<'static>, bytes: &[u8], family: &str, name: &
     let length = u32::try_from(bytes.len())?;
     // SAFETY: the shim copies the bytes and both strings during the call; the session is live
     // and exclusively borrowed.
-    let answer = unsafe {
-        web_session_font_call_bin(session.handle().as_ptr(), bytes.as_ptr(), length,
-            family.as_ptr(), sha256.as_ptr(), mode)
-    };
+    // On the engine thread (`engine_thread`): the engine parses the font there.
+    let handle = engine_thread::Sent(session.handle().as_ptr());
+    let answer = engine_thread::run(move || {
+        let handle = handle;
+        engine_thread::Sent(unsafe {
+            web_session_font_call_bin(handle.0, bytes.as_ptr(), length,
+                family.as_ptr(), sha256.as_ptr(), mode)
+        })
+    }).0;
     // SAFETY: the export answers an owned text allocation of this engine (or null).
     unsafe { SESSION_API.read_answer(answer) }
 }

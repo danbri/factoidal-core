@@ -393,7 +393,8 @@ fn decode_resource(bytes: &[u8], content_type: &str, encoding: &str, kind: &str)
     let kind = CString::new(kind)?;
     let length = u32::try_from(bytes.len())?;
     // SAFETY: the engine copies the byte slice and the strings before it returns.
-    let result = unsafe {
+    // On the engine thread (`engine_thread`): the engine parses these bytes there.
+    let result = crate::engine_thread::run(|| crate::engine_thread::Sent(unsafe {
         web_resource_decode_call_bin(
             bytes.as_ptr(),
             length,
@@ -401,7 +402,7 @@ fn decode_resource(bytes: &[u8], content_type: &str, encoding: &str, kind: &str)
             encoding.as_ptr(),
             kind.as_ptr(),
         )
-    };
+    })).0;
     // SAFETY: an owned engine answer of this library.
     let answer = unsafe { crate::SESSION_API.read_answer(result) }?;
     Ok(answer["source"]
@@ -416,15 +417,15 @@ fn install_image(page: &mut Session<'_>, bytes: &[u8], key: &str, sha256: &str) 
     let sha256 = CString::new(sha256)?;
     let length = u32::try_from(bytes.len())?;
     // SAFETY: the session is live and exclusively borrowed; the shim copies the inputs.
-    let result = unsafe {
-        web_session_image_call_bin(
-            page.handle().as_ptr(),
-            bytes.as_ptr(),
-            length,
-            key.as_ptr(),
-            sha256.as_ptr(),
-        )
-    };
+    let handle = crate::engine_thread::Sent(page.handle().as_ptr());
+    // On the engine thread (`engine_thread`): the engine parses these bytes there.
+    let result = crate::engine_thread::run(move || {
+        let handle = handle;
+        crate::engine_thread::Sent(unsafe {
+            web_session_image_call_bin(handle.0, bytes.as_ptr(), length, key.as_ptr(),
+                sha256.as_ptr())
+        })
+    }).0;
     // SAFETY: an owned engine answer of this library.
     unsafe { crate::SESSION_API.read_answer(result) }?;
     Ok(())
@@ -436,16 +437,15 @@ fn install_font(page: &mut Session<'_>, bytes: &[u8], sha256: &str) -> Result<()
     let length = u32::try_from(bytes.len())?;
     // SAFETY: as `image`. The family's URL binding comes from the document layout
     // (fallback mode 2, as the desktop's `load_web_font`).
-    let result = unsafe {
-        crate::web_session_font_call_bin(
-            page.handle().as_ptr(),
-            bytes.as_ptr(),
-            length,
-            c"".as_ptr(),
-            sha256.as_ptr(),
-            2,
-        )
-    };
+    let handle = crate::engine_thread::Sent(page.handle().as_ptr());
+    // On the engine thread (`engine_thread`): the engine parses these bytes there.
+    let result = crate::engine_thread::run(move || {
+        let handle = handle;
+        crate::engine_thread::Sent(unsafe {
+            crate::web_session_font_call_bin(handle.0, bytes.as_ptr(), length, c"".as_ptr(),
+                sha256.as_ptr(), 2)
+        })
+    }).0;
     // SAFETY: an owned engine answer of this library.
     unsafe { crate::SESSION_API.read_answer(result) }?;
     Ok(())
@@ -483,7 +483,8 @@ fn decode_document(bytes: &[u8], content_type: &str) -> Result<(String, String)>
     let empty = c"";
     let length = u32::try_from(bytes.len())?;
     // SAFETY: the engine copies the byte slice and the strings before it returns.
-    let result = unsafe {
+    // On the engine thread (`engine_thread`): the engine parses these bytes there.
+    let result = crate::engine_thread::run(|| crate::engine_thread::Sent(unsafe {
         web_document_decode2_call_bin(
             bytes.as_ptr(),
             length,
@@ -491,7 +492,7 @@ fn decode_document(bytes: &[u8], content_type: &str) -> Result<(String, String)>
             empty.as_ptr(),
             empty.as_ptr(),
         )
-    };
+    })).0;
     let result = NonNull::new(result).ok_or("the engine returned no decoded document")?;
     // SAFETY: an owned, NUL-terminated engine string, released below with web_render_free.
     let text = unsafe { CStr::from_ptr(result.as_ptr()) }
