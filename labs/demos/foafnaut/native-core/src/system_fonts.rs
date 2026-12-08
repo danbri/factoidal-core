@@ -148,7 +148,7 @@ pub fn installed() -> Option<&'static SystemInventory> {
                 return None;
             }
             match list_installed() {
-                Ok(inventory) => Some(inventory),
+                Ok(inventory) => inventory,
                 Err(error) => {
                     eprintln!("{}", json!({"systemFonts":"listFailed","error":error.to_string()}));
                     None
@@ -159,17 +159,28 @@ pub fn installed() -> Option<&'static SystemInventory> {
 }
 
 #[cfg(target_vendor = "apple")]
-fn list_installed() -> Result<SystemInventory> {
-    apple::inventory()
+fn list_installed() -> Result<Option<SystemInventory>> {
+    apple::inventory().map(Some)
 }
 
-#[cfg(all(unix, not(target_vendor = "apple")))]
-fn list_installed() -> Result<SystemInventory> {
-    fontconfig()
+#[cfg(all(unix, not(target_vendor = "apple"), not(target_os = "android")))]
+fn list_installed() -> Result<Option<SystemInventory>> {
+    fontconfig().map(Some)
+}
+
+/// Android has no fontconfig and no `fc-list` program. Its fonts are in `/system/fonts`, named
+/// by `/system/etc/fonts.xml`; no reader of that file is written yet, so the Android host gives
+/// no inventory and text uses the bundled fonts. This is no error: until 2026-12-07 the Linux
+/// branch ran `fc-list` here and printed `listFailed` (No such file or directory) at each start
+/// (moto g06, issue 1495). Expected failure: `tools/android/test_build_android.py`,
+/// https://github.com/danbri/factoidal-core/issues/1495.
+#[cfg(target_os = "android")]
+fn list_installed() -> Result<Option<SystemInventory>> {
+    Ok(None)
 }
 
 #[cfg(not(unix))]
-fn list_installed() -> Result<SystemInventory> {
+fn list_installed() -> Result<Option<SystemInventory>> {
     Err("no system font listing on this platform".into())
 }
 

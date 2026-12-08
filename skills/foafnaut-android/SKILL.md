@@ -46,7 +46,10 @@ at 2.0 GHz, 6 Cortex-A55 at 1.7 GHz), Mali-G52 MC2, 4 GB RAM, 6.88 inch 720 x 16
    copy; moving it onto `bpk_loop_*` is the next step (record section 3).
 4. **Reference optimisation for a device build.** `-O3` with the iOS flags. `BUBBLEPOP_OPT=-O1`
    makes a quick-check build; the script says so and no speed number comes from it.
-5. **No key in the repository.** The APK step signs with `BUBBLEPOP_ANDROID_KEYSTORE` (default
+5. **No library call on the main thread.** Every `BubblePopNative` call runs on the render thread
+   (`foafnaut-render` in `FoafnautActivity`); the main thread posts with `send` and never waits.
+   Surface callbacks post and return. Answers that change views go back with `main.post`.
+6. **No key in the repository.** The APK step signs with `BUBBLEPOP_ANDROID_KEYSTORE` (default
    `~/.android/debug.keystore`).
 
 ## Setup (Linux x86-64)
@@ -145,6 +148,40 @@ after that merge of `main` 64 engine files compiled again):
 - Not run: an install, any frame, any memory or frame number (no device; section 12 of the
   record lists what the first phone run must report).
 
+2026-12-07, first run on the moto g06 (APK of `df51fd2354`): four defects, causes and changes
+in section 13 of the record. About 25 s of CPU for each render call that starts a new document;
+"not responding" at start and after a return to the app; the loop stopped before the page's first
+script wake; `systemFonts listFailed`. Third pass (branch `wip/1495-android-first-run`): render
+thread, loop through script wakes, pipelines kept across documents, surface replaced on the kept
+device, no `fc-list` on Android, `gpuPipeline` and `bubblepopFrameSplit` lines. Not yet run on the
+phone.
+
+## Profile on the phone
+
+The manifest has `<profileable android:shell="true"/>` (the app stays non-debuggable). With the
+phone on USB and the app running the slow case (NDK r27c's simpleperf; `$W` the build work
+directory, whose `symbols/arm64-v8a/libfoafnaut.so` is the unstripped library of the same build):
+
+```sh
+NDK=$ANDROID_NDK_HOME; W=$BUBBLEPOP_WORK
+adb shell am force-stop org.factoidal.foafnaut.android
+python3 $NDK/simpleperf/app_profiler.py -p org.factoidal.foafnaut.android \
+  --ndk_path $NDK -lib $W/symbols/arm64-v8a \
+  -r "-e cpu-clock -f 1000 -g --duration 40" -a .FoafnautActivity -o perf.data
+python3 $NDK/simpleperf/report.py -i perf.data --symfs binary_cache \
+  --sort comm,dso,symbol --children > perf-report.txt      # by thread, library, function
+python3 $NDK/simpleperf/report_html.py -i perf.data --binary_cache binary_cache -o perf.html
+```
+
+`-a` starts the activity and records from its start. To name file offsets of `libfoafnaut.so` by
+hand: `python3 tools/android/symbolize.py $W/symbols/arm64-v8a/libfoafnaut.so --apk Foafnaut.apk
+0x4347028 ...` (it refuses an unstripped library of another build; use the copy from the machine
+that built the APK: on the Mac, `~/Library/Caches/foafnaut-android/arm64-v8a/symbols/arm64-v8a/`).
+Memory split: `adb shell dumpsys meminfo org.factoidal.foafnaut.android`. Read first: the share of `libGLES_mali.so`
+or `libvulkan` (driver shader compiler), of `libfoafnaut.so` (engine and host), and the thread
+names (`foafnaut-render`, driver threads). The records to read with it: `gpuPipeline` (ms of each
+pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
+
 ## Code map
 
 - `tools/android/build-device.sh`, `build_android_lib.py`: steps fetch, core-c, runtime, libuv,
@@ -198,7 +235,34 @@ after that merge of `main` 64 engine files compiled again):
    (2026-12-07). Give such builds `timeout` 7,200,000 ms; the build resumes from its cache.
 11. `adb devices` shows `unauthorized` until the person allows the Mac's key on the phone; a
    charge-only USB-C cable shows no device at all.
-12. The engine's stack (2026-12-07). Layout recurses over the element tree, about 26 KiB of stack
+12. A tick that the skip rule answers must not stop the loop while the page has a script wake.
+   iOS returns before its display link rule; the first Rust port computed the rule again with
+   `rendered: false` and the ident page did not animate on the moto g06 (2026-12-07). Rule:
+   `frame_policy::skipped_activity`, with its test.
+13. Choreographer on the main thread with the library call in `doFrame` blocks input for the
+   whole render call: Android shows "not responding" after 10 s (2026-12-07, 25 s frames). The
+   loop runs on its own Looper thread (rule 5). A Java thread has about 1 MiB of stack by
+   default; the render thread asks for 64 MiB, as deep Lean recursion needs more than 1 MiB.
+14. Android gives a new `Surface` (a new `ANativeWindow`) after the app returns from the
+   background. A wgpu surface made once from the first window then draws to nothing: black
+   screen (2026-12-07). The view host replaces the wgpu surface and keeps the device
+   (`bpk_view_surface_gone`, `Gpu::replace_surface`).
+15. A compiled pipeline belongs to the device, not to a document. Dropping the compositor at a
+   new frame owner compiled the layer pipelines again for each new document; on a Mali-G52 this
+   is the leading hypothesis for 25 s frames (record 13.1). Keep pipelines across owners
+   (`Compositor::forget_owner`).
+16. `fc-list` does not exist on Android; `cfg(unix)` covers Android. Give Android its own branch.
+17. Archives in `$BUBBLEPOP_WORK` carry a stamp with the source paths; a build from another
+   worktree recompiles them all ("objects were built with other flags"). And the engine C lists
+   (`--web-render-dir`) must be of the same commit as the checkout (trap 5): a copied
+   `.build/web-render` of an older commit links but carries an older engine.
+18. A library with no GNU build id cannot be matched with its unstripped copy; simpleperf and
+   llvm-symbolizer then name the wrong functions or none (first phone profile, 2026-12-07: offsets
+   named a WebAudioRun loop as the caller of the Mali driver, from a copy of another build). The
+   link has `--build-id=sha1`; `symbolize.py --apk` checks it.
+19. Android drivers keep no pipeline cache of their own. The view host keeps one in the code cache
+   directory (`gpuPipelineCache` lines); the first start after an install or update still compiles.
+20. The engine's stack (2026-12-07). Layout recurses over the element tree, about 26 KiB of stack
    for each nesting level; the iPhone main thread (1 MiB) overflowed on the Guardian home page.
    The view host runs every engine call on its own thread with 64 MiB of stack
    (`tools/ios/view-host/src/engine_thread.rs`), so the stack of the Java render thread does not

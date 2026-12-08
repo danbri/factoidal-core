@@ -1871,6 +1871,13 @@ Owner, 2026-12-07, verbatim (`/goal`): "performant stable mobile foafnaut browse
   bookmarks kept on the device when a pod is set; the pod is the store from then on; (c) history
   goes to the same pod, in its own container, with the same rules.
 
+Owner, 2026-12-07, verbatim, for the night of 2026-12-07: "Please conmtinue progressing these mobile
+versions while I am afk, do not get blocked, assume sensible permissions. Don't communicate to outside
+world (PRs etc) but you can commit and push to our factoidal repo(s) and to these 2 phones freely."
+Coordinator's reading: for that night the coordinator checks out reviewed commits on the Mac build tree,
+builds, and installs on the iPhone and the moto g06 without asking; no PRs, issue comments only where a
+work rule already asks for them.
+
 ### Settings: "Boring mode: on" first (owner, 2026-12-07)
 
 Owner, 2026-12-07, verbatim: "First option in Settings should be: Boring mode: on. This will try to

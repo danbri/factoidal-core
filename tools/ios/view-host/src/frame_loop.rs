@@ -85,6 +85,8 @@ pub struct FrameLoop {
     idle: bool,
     device: DeviceFacts,
     host_action: bool,
+    /// Split lines printed (`split_line`).
+    split_lines: u32,
 }
 
 fn text(pointer: *const c_char) -> Option<String> {
@@ -442,7 +444,7 @@ impl FrameLoop {
         if self.policy.skip(&facts) {
             self.period.skipped += 1;
             self.record(now);
-            return self.after_tick(false, false, false, false, now);
+            return self.after_tick(false, false, false, false, now, true);
         }
         let scale_rule = self.animation_zoom_unit != 0 && self.fixed_scale == 0.0;
         let mut request = json!({"cpu":false,"nativeAnimation":true,"layoutSections":true,
@@ -466,6 +468,7 @@ impl FrameLoop {
         };
         let end = now_seconds();
         self.period.renders += 1;
+        self.split_line(result, (end - frame_start) * 1000.0, (end - render_start) * 1000.0);
         if result != 2 {
             self.period.frame((end - frame_start) * 1000.0, (end - render_start) * 1000.0);
         }
@@ -486,19 +489,45 @@ impl FrameLoop {
             self.submit_touch(None, now);
         }
         self.record(now);
-        self.after_tick(after.shown, after.rendered, native_animation != 0, after.rescale, now)
+        self.after_tick(after.shown, after.rendered, native_animation != 0, after.rescale, now, false)
     }
 
-    fn after_tick(&mut self, shown: bool, rendered: bool, native_animation: bool, rescale: bool, now: f64) -> u32 {
+    /// One line with the time split of a render call (`bpk_view_timing`) for the first frame and
+    /// for each frame of 100 ms or longer: engine call, decode, plan (pipelines are made here),
+    /// upload, acquire, encode, submit, present. The record of each second has only the totals;
+    /// this line says which stage a slow frame spent its time in (issue 1495, moto g06).
+    fn split_line(&mut self, result: i32, frame_ms: f64, render_ms: f64) {
+        if self.split_lines > 0 && frame_ms < 100.0 {
+            return;
+        }
+        self.split_lines += 1;
+        let mut t = [0.0f64; 8];
+        let view = self.view;
+        let n = unsafe { crate::bpk_view_timing(&*view, t.as_mut_ptr(), 8) } as usize;
+        let names = ["engine", "decode", "plan", "upload", "acquire", "encode", "submit", "present"];
+        let mut split = serde_json::Map::new();
+        for (name, value) in names.iter().zip(t.iter()).take(n) {
+            split.insert((*name).into(), json!((value * 10.0).round() / 10.0));
+        }
+        eprintln!("{}", json!({"bubblepopFrameSplit":{"result":result,
+            "frameMs":(frame_ms * 10.0).round() / 10.0, "renderMs":(render_ms * 10.0).round() / 10.0,
+            "ms":split}}));
+    }
+
+    fn after_tick(&mut self, shown: bool, rendered: bool, native_animation: bool, rescale: bool, now: f64,
+        skipped: bool) -> u32 {
         let pulled = self.browser && crate::bpk_view_pulled(self.view()) != 0 && !self.flinging;
         if pulled {
             self.policy.needs_render = true;
         }
-        let activity = Activity {
+        let mut activity = Activity {
             needs_render: self.policy.needs_render, navigation_loading: self.navigation_loading,
             flinging: self.flinging, network_pending: self.network_pending, pulled,
             rendered, native_animation, script_wake: self.script_wake.is_some(), rescale,
         };
+        if skipped {
+            activity = policy::skipped_activity(self.policy.last_render_ok(), self.script_wake.is_some(), activity);
+        }
         let mut bits = 0;
         if shown { bits |= LOOP_PRESENTED; }
         if !rendered && !shown { bits |= LOOP_SKIPPED; }
@@ -571,6 +600,7 @@ unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *const c_char, u
         idle: false,
         device: DeviceFacts::default(),
         host_action: false,
+        split_lines: 0,
     }))
 }
 

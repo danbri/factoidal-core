@@ -972,6 +972,8 @@ pub struct Compositor {
     /// `compositeRefused` for the next render request (contract 9.4 as agreed in 8.5 of the
     /// layers record): set by `refuse_frame`, taken once by `take_refused`.
     refused: Option<Vec<u32>>,
+    /// The device's pipeline cache (`Gpu::use_pipeline_cache_dir`), for the layer pipelines.
+    pub pipeline_cache: Option<wgpu::PipelineCache>,
 }
 
 impl Compositor {
@@ -1061,6 +1063,7 @@ impl Compositor {
             frame_made: Vec::new(),
             failed_raster: None,
             refused: None,
+            pipeline_cache: None,
         }
     }
 
@@ -1140,6 +1143,18 @@ impl Compositor {
         self.poll_wanted = true;
         self.stats.texture_bytes = 0;
         self.stats.pool_bytes = 0;
+    }
+
+    /// A new frame owner (another document, tab or session): every raster texture, its id,
+    /// the frame's made list and the refusal go, so the next request advertises nothing of the
+    /// old owner. The shader texts and the pipelines, layouts and sampler made from them stay:
+    /// they depend on the device and the engine's shader version, not on the owner, and a
+    /// pipeline can cost seconds to make on a phone GPU's compiler.
+    pub fn forget_owner(&mut self) {
+        self.forget_all();
+        self.frame_made.clear();
+        self.failed_raster = None;
+        self.refused = None;
     }
 
     /// Sets the pool bound, at most `POOL_BUDGET_MAX_BYTES` (0: no pool). Textures above
@@ -1274,6 +1289,7 @@ impl Compositor {
         {
             return Ok(());
         }
+        let compile_start = std::time::Instant::now();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("layer raster shader"),
             source: wgpu::ShaderSource::Wgsl(wgsl.as_str().into()),
@@ -1298,8 +1314,9 @@ impl Compositor {
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache: self.pipeline_cache.as_ref(),
         });
+        crate::gpu::pipeline_made(if grouped { "rasterGrouped" } else { "raster" }, wgsl.len(), compile_start);
         self.raster_pipelines
             .insert(grouped, (wgsl.clone(), plan.clone(), pipeline));
         Ok(())
@@ -1323,6 +1340,7 @@ impl Compositor {
         {
             return Ok(());
         }
+        let compile_start = std::time::Instant::now();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("layer composite shader"),
             source: wgpu::ShaderSource::Wgsl(wgsl.as_str().into()),
@@ -1358,8 +1376,9 @@ impl Compositor {
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
-            cache: None,
+            cache: self.pipeline_cache.as_ref(),
         });
+        crate::gpu::pipeline_made("composite", wgsl.len(), compile_start);
         self.composite_pipelines
             .insert(format, (wgsl.clone(), plan.clone(), pipeline));
         Ok(())
