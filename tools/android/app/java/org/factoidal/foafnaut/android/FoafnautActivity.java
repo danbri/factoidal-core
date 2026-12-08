@@ -341,6 +341,9 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
         boolean keyboard = (bits & BubblePopNative.KEYBOARD) != 0;
         if (keyboard != keyboardShown) {
             keyboardShown = keyboard;
+            // One line for each change: a keyboard that the loop shows and hides at each tick shows
+            // here as a run of lines (trap 28 of skill foafnaut-android).
+            Log.i(TAG, "{\"bubblepopKeyboard\":{\"show\":" + keyboard + ",\"uptimeMs\":" + SystemClock.uptimeMillis() + "}}");
             main.post(() -> page.showKeyboard(keyboard));
         }
         if ((bits & BubblePopNative.TICK_AGAIN) != 0) schedule();

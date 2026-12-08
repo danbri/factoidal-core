@@ -354,9 +354,68 @@ pub fn parse_proc_status(text: &str) -> (f64, f64, u32) {
     (rss, peak, threads)
 }
 
+/// Whether the soft keyboard shows, from the engine's facts only: the address field of the
+/// chrome has the focus, or the last script turn had `textEntry` (a page text control has the
+/// focus; `WebScripts.textEntryFields`) and the person did not hide the keyboard since. Every
+/// answer of the loop (an input's and a tick's) uses this one rule. Until 2026-12-08 a tick's
+/// answer used only the address field: on Android each tick after a tap on a page field hid the
+/// keyboard again and the IME lost its input connection, so no typed text reached the field
+/// (moto g06, build 918a0db85f; skill foafnaut-android, trap 28).
+pub fn keyboard_wanted(browser: bool, page_text_entry: bool, page_text_hidden: bool, address_focused: bool) -> bool {
+    browser && (address_focused || (page_text_entry && !page_text_hidden))
+}
+
+/// Where a key or committed text of the host goes: "page" (the focused page control,
+/// `bpk_view_page_key`) while a page control has the keyboard and the address field has not the
+/// focus; else "address" (the chrome, `bpk_view_input`).
+pub fn key_route(page_text_entry: bool, page_text_hidden: bool, address_focused: bool) -> &'static str {
+    if page_text_entry && !page_text_hidden && !address_focused { "page" } else { "address" }
+}
+
+/// The record of one text or key event that the host sends: route, kind ("text" a code point or
+/// a paste, "key" a key down), the length in code points (never the text: it may be a token),
+/// and the time of the engine's answer in ms. One line, standard library only.
+pub fn text_record(route: &str, kind: &str, len: usize, engine_ms: f64) -> String {
+    format!("{{\"bubblepopText\":{{\"route\":\"{route}\",\"kind\":\"{kind}\",\"len\":{len},\"engineMs\":{:.1}}}}}",
+        if engine_ms.is_finite() && engine_ms >= 0.0 { engine_ms } else { 0.0 })
+}
+
+/// The record of the first presented frame after one or more text events: how many events, and
+/// ms from the first of them to that frame.
+pub fn text_shown_record(events: u32, ms: f64) -> String {
+    format!("{{\"bubblepopTextShown\":{{\"events\":{events},\"ms\":{:.1}}}}}",
+        if ms.is_finite() && ms >= 0.0 { ms } else { 0.0 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_follows_page_text_entry_on_every_answer() {
+        // A page field has the focus: the keyboard shows, also when the address field has not.
+        assert!(keyboard_wanted(true, true, false, false));
+        // The person hid it (Escape): not until the next touch.
+        assert!(!keyboard_wanted(true, true, true, false));
+        assert!(keyboard_wanted(true, false, false, true));
+        assert!(!keyboard_wanted(true, false, false, false));
+        assert!(!keyboard_wanted(false, true, false, true));
+    }
+
+    #[test]
+    fn keys_go_to_the_page_control_that_has_the_keyboard() {
+        assert_eq!(key_route(true, false, false), "page");
+        assert_eq!(key_route(true, false, true), "address");
+        assert_eq!(key_route(true, true, false), "address");
+        assert_eq!(key_route(false, false, false), "address");
+    }
+
+    #[test]
+    fn text_record_has_no_text() {
+        assert_eq!(text_record("page", "text", 1, 2.25),
+            "{\"bubblepopText\":{\"route\":\"page\",\"kind\":\"text\",\"len\":1,\"engineMs\":2.2}}");
+        assert_eq!(text_shown_record(3, f64::NAN), "{\"bubblepopTextShown\":{\"events\":3,\"ms\":0.0}}");
+    }
 
     fn facts(w: u32, h: u32) -> FrameFacts {
         FrameFacts { width: w, height: h, ..FrameFacts::default() }

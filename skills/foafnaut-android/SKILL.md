@@ -361,3 +361,22 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
    that fails writes one `{"bubblepopSurface":"createFailed"}` record and is not tried again until
    the next surface event. Tests: `python3 tools/ios/test_start_request.py --runtime`
    (`surface_step` tests), `tools/android/test_build_android.py`.
+28. The keyboard bit must come from one rule on every answer of the loop. `frame_loop.rs` set
+   `LOOP_KEYBOARD` in an input's answer (`wake_bits`) from the address field or a page text control
+   (`textEntry`), but in a tick's answer (`after_tick`) from the address field only. The iOS
+   asynchronous host reads the field state (`page_text_type`), not the bit, so only Android was hit:
+   a tap on the Settings pod field showed the keyboard, the next tick hid it (`showKeyboard(false)`:
+   `keyboard` false, `restartInput`), and the IME had no input connection, because
+   `onCheckIsTextEditor` was false. Gboard letters and `adb shell input text` key events then reached
+   no field. Cost (moto g06, build 918a0db85f, 2026-12-08): the owner could not type the pod address
+   or the token ("keyboard pops up now but it does not appear to have focus in any of the text
+   areas"). The engine was correct: on Linux the focus, `textEntry` and each typed `setValue` stay
+   across the resize from 1517 to 905 pixels (`tools/ios/test_page_text_input.py`). Rule:
+   `frame_policy::keyboard_wanted` for every keyboard bit, `frame_policy::key_route` for every key
+   (checked by `test_build_android.py`). Records for the next phone run: `bubblepopText`
+   (`route` page or address, `kind` text or key, `len` in code points, `engineMs`; never the text),
+   `bubblepopTextShown` (events and ms from the first event to the next presented frame), and
+   `bubblepopKeyboard` (each show and hide in the activity). A run of `bubblepopKeyboard` lines that
+   alternate means that the bit is not stable again. The page scroll to the Tor section in the same
+   run was not reproduced on Linux; the probable cause is taps that reached the page while the
+   keyboard was hidden. Check it with these records on the phone.

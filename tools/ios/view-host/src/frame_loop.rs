@@ -109,6 +109,10 @@ pub struct FrameLoop {
     /// The person hid the keyboard (Escape, the iOS hide-keyboard button) while a page control
     /// had the focus; the next touch shows it again.
     page_text_hidden: bool,
+    /// Text events sent since the last presented frame (`bubblepopText`), and the time of the
+    /// first of them, for `bubblepopTextShown`.
+    text_events: u32,
+    text_first: f64,
 }
 
 /// The parts of one tick outside the render call, in ms.
@@ -408,7 +412,7 @@ impl FrameLoop {
 
     fn wake_bits(&mut self) -> u32 {
         let mut out = LOOP_TICK_AGAIN;
-        if self.browser && (self.page_keyboard() || crate::bpk_view_address_focused(self.view()) != 0) {
+        if self.keyboard_wanted() {
             out |= LOOP_KEYBOARD;
         }
         if std::mem::take(&mut self.host_action) {
@@ -421,6 +425,22 @@ impl FrameLoop {
     /// has the focus, and the person did not hide the keyboard since.
     fn page_keyboard(&self) -> bool {
         self.page_text.is_some() && !self.page_text_hidden
+    }
+
+    /// The keyboard bit of every answer (`policy::keyboard_wanted`).
+    fn keyboard_wanted(&mut self) -> bool {
+        let address = self.browser && crate::bpk_view_address_focused(self.view()) != 0;
+        policy::keyboard_wanted(self.browser, self.page_text.is_some(), self.page_text_hidden, address)
+    }
+
+    /// One `bubblepopText` record (no text content) and the start of its shown-time count.
+    fn text_event(&mut self, route: &str, kind: &str, len: usize, started: f64) {
+        let done = now_seconds();
+        eprintln!("{}", policy::text_record(route, kind, len, (done - started) * 1000.0));
+        if self.text_events == 0 {
+            self.text_first = started;
+        }
+        self.text_events += 1;
     }
 
     /// Routes a form that the last turns submitted (`bpk_view_page_form`), after the turns: a
@@ -732,8 +752,12 @@ impl FrameLoop {
             let line = self.period.idle(now, process_cpu_ms());
             eprintln!("{line}");
         }
-        if self.browser && crate::bpk_view_address_focused(self.view()) != 0 {
+        if self.keyboard_wanted() {
             bits |= LOOP_KEYBOARD;
+        }
+        if shown && self.text_events > 0 {
+            eprintln!("{}", policy::text_shown_record(self.text_events, (now_seconds() - self.text_first) * 1000.0));
+            self.text_events = 0;
         }
         if std::mem::take(&mut self.host_action) {
             bits |= LOOP_HOST_ACTION;
@@ -804,6 +828,8 @@ pub(crate) unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *cons
         page_text: None,
         page_form: None,
         page_text_hidden: false,
+        text_events: 0,
+        text_first: 0.0,
     }))
 }
 
@@ -945,9 +971,24 @@ pub(crate) unsafe extern "C" fn bpk_loop_key(frame_loop: *mut FrameLoop, kind: u
     if !l.browser {
         return 0;
     }
+    let started = now_seconds();
+    let kind_name = if kind == browser_host::TEXT { "text" } else { "key" };
+    let address = crate::bpk_view_address_focused(l.view()) != 0;
     // A text control of the page has the focus (and the address field has not): the key goes
     // to the page, as the desktop host sends its keys to the page's script session.
-    if l.page_keyboard() && crate::bpk_view_address_focused(l.view()) == 0 {
+    if policy::key_route(l.page_text.is_some(), l.page_text_hidden, address) == "page" {
+        let bits = bpk_loop_page_key(l, kind, key, flags);
+        l.text_event("page", kind_name, 1, started);
+        return bits;
+    }
+    let bits = unsafe { crate::bpk_view_input(l.view(), kind, 0.0, 0.0, key, flags) };
+    let bits = l.take_browser_bits(bits);
+    l.text_event("address", kind_name, 1, started);
+    bits
+}
+
+fn bpk_loop_page_key(l: &mut FrameLoop, kind: u32, key: i32, flags: u32) -> u32 {
+    {
         match browser_host::page_key(kind, key, flags) {
             PageKey::Send(fields) => l.page_key(&fields),
             PageKey::Hide(fields) => {
@@ -961,10 +1002,8 @@ pub(crate) unsafe extern "C" fn bpk_loop_key(frame_loop: *mut FrameLoop, kind: u
             }
             PageKey::Ignore => {}
         }
-        return l.wake_bits();
+        l.wake_bits()
     }
-    let bits = unsafe { crate::bpk_view_input(l.view(), kind, 0.0, 0.0, key, flags) };
-    l.take_browser_bits(bits)
 }
 
 /// The pasteboard's text for a `{"paste":MODE}` host action. Mode "page": typed into the page's
@@ -972,15 +1011,20 @@ pub(crate) unsafe extern "C" fn bpk_loop_key(frame_loop: *mut FrameLoop, kind: u
 /// address field (`bpk_view_paste`). Answers the bits of `bpk_loop_tick`.
 pub(crate) unsafe fn bpk_loop_paste(frame_loop: *mut FrameLoop, mode: *const c_char, text: *const c_char) -> u32 {
     let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
+    let started = now_seconds();
     if !mode.is_null() && unsafe { CStr::from_ptr(mode) }.to_bytes() == b"page" {
         let text = if text.is_null() { String::new() } else { unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned() };
         if !text.is_empty() && l.page_text.is_some() {
             l.page_key(&json!({"text":text}));
+            l.text_event("page", "text", text.chars().count(), started);
         }
         return l.wake_bits();
     }
+    let len = if text.is_null() { 0 } else { unsafe { CStr::from_ptr(text) }.to_string_lossy().chars().count() };
     let bits = unsafe { crate::bpk_view_paste(l.view(), mode, text) };
-    l.take_browser_bits(bits)
+    let bits = l.take_browser_bits(bits);
+    l.text_event("address", "text", len, started);
+    bits
 }
 
 /// A long press at (`x`, `y`) view units: the engine opens its touch menu for the link under it

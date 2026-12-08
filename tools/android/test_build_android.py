@@ -293,6 +293,21 @@ def main():
     check("the iOS request has the same fixed fields",
           '@"cpu": @NO, @"nativeAnimation": @YES, @"layoutSections": @YES' in view_m)
 
+    # Trap 28 (2026-12-08, moto g06): the tick's answer set the keyboard bit from the address
+    # field only, so each tick hid the keyboard that a tap on a page field had shown. Every place
+    # that sets LOOP_KEYBOARD uses the one rule, and each key or text event writes bubblepopText.
+    keyboard_sets = re.findall(r"if ([^\n]*)\{\s*\n\s*(?:out|bits) \|= LOOP_KEYBOARD;", loop_rs)
+    check("every keyboard bit of the loop comes from policy::keyboard_wanted (%d places)" % len(keyboard_sets),
+          len(keyboard_sets) >= 2 and all("keyboard_wanted()" in c for c in keyboard_sets), repr(keyboard_sets))
+    check("mutation: a keyboard bit from the address field alone is found",
+          not all("keyboard_wanted()" in c for c in ["self.browser && crate::bpk_view_address_focused(self.view()) != 0 "]))
+    key_fn = loop_rs.split("fn bpk_loop_key(", 1)[1].split("\n}\n", 1)[0]
+    check("bpk_loop_key routes by policy::key_route and writes a bubblepopText record for each route",
+          "policy::key_route(" in key_fn and key_fn.count("text_event(") >= 2)
+    activity = open(os.path.join(REPO, "tools", "android", "app", "java", "org", "factoidal", "foafnaut",
+                                 "android", "FoafnautActivity.java")).read()
+    check("the activity logs each keyboard show and hide (bubblepopKeyboard)", "bubblepopKeyboard" in activity)
+
     # The pure policy module compiles alone and its tests pass (no engine, no GPU).
     policy = os.path.join(REPO, "tools", "ios", "view-host", "src", "frame_policy.rs")
     with tempfile.TemporaryDirectory() as td:

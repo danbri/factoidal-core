@@ -22,7 +22,9 @@ asynchronous host and the Android host) for the Settings page that the view host
 5. The token field takes the focus as a password control (`textEntry` `password`), and Enter
    (`mac` 36) submits its form (implicit submission).
 6. A tap outside a text control ends the text entry (no `textEntry`).
-7. The address bar is not a way to change a setting: a typed
+7. After the viewport height changes as the soft keyboard opens (moto g06: 1517 to 905 pixels),
+   the field keeps the focus and typed text reaches its value.
+8. The address bar is not a way to change a setting: a typed
    `foafnaut://settings?pod=...` is refused ("this browser has no such page").
 
 It does not run UIKit or Android code, show a keyboard, or draw a frame.
@@ -207,6 +209,23 @@ def main():
     tnav = entered.get("navigate") or {}
     check("Enter in the token field submits its form",
           parse_qs(urlsplit(tnav.get("url", "")).query).get("token") == ["s3cret"], json.dumps(entered)[:400])
+
+    # The soft keyboard on the moto g06 (2026-12-08): the surface goes from 720x1517 to 720x905
+    # pixels at density 1.9125 while the field has the focus. The engine keeps the focus and the
+    # text entry at the new viewport, and text typed after the resize reaches the value.
+    small = (720, 905)
+    refocus = tap(element_ref(html, "pod"))
+    resized = call(b"", {"op": "scriptSession", "action": "presentation", "session": script, "ms": 16,
+                         "full": False, "zoomUnit": 191}, small)
+    check("the text entry stays after the viewport height changes as the keyboard opens",
+          refocus.get("textEntry") == {"type": "url"} and resized.get("textEntry") == {"type": "url"},
+          json.dumps(resized)[:300])
+    request = {"op": "scriptSession", "action": "key", "session": script, "text": "Z"}
+    after_resize = call(b"", request, small)
+    values = [c.get("value") for c in after_resize.get("commands") or [] if c.get("op") == "setValue"]
+    check("text typed after the resize reaches the control's value (a setValue command)",
+          after_resize.get("textEntry") == {"type": "url"} and values and values[-1].endswith("Z"),
+          json.dumps(after_resize)[:400])
 
     pod_again = tap(element_ref(html, "pod"))
     outside = tap("path:1/1/0/0")  # the h1

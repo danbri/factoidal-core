@@ -19,8 +19,10 @@ import android.view.inputmethod.InputMethodManager;
  * moves more than the platform's touch slop becomes a pan: the touch is cancelled (as a
  * UIPanGestureRecognizer cancels it on iOS) and the movement goes to the engine, which decides
  * the scroll and the fling (bpk_loop_pan). A long press asks the engine for its touch menu. The
- * keyboard sends typed code points and the keys Return, Backspace and the arrows to the address
- * field of the chrome. No decision is made here. Each call goes to the render thread
+ * keyboard sends typed code points and the keys Return, Backspace and the arrows to the loop
+ * (bpk_loop_key), which sends them to the focused page control or to the address field of the
+ * chrome (frame_policy.rs key_route). The keyboard shows while the loop's answer bits say so
+ * (frame_policy.rs keyboard_wanted). No decision is made here. Each call goes to the render thread
  * (FoafnautActivity.send) and this method returns at once: the main thread does not wait for a
  * frame that the engine is making.
  */
