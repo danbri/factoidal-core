@@ -1,0 +1,99 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: mathematical consequence. Says: modular multiplication by a
+unit is injective on canonical residues. Does not say: every residue is a unit. -/
+theorem g1_order_cert_scale_injective (d z i x y : Nat)
+    (hx : x < d) (hy : y < d) (hi : (i*z)%d = 1)
+    (he : (z*x)%d = (z*y)%d) : x = y := by
+  calc
+    x = (i*((z*x)%d))%d := (g1_order_cert_inverse_action z i d x hx hi).symm
+    _ = (i*((z*y)%d))%d := congrArg (fun t : Nat => (i*t)%d) he
+    _ = y := g1_order_cert_inverse_action z i d y hy hi
+
+private theorem certSubZero (a b d : Nat) (hd : d ∣ modulus)
+    (hd1 : 1 < d) : subF a b % d = 0 ↔ a%d = b%d := by
+  constructor
+  · intro h
+    have he := g1_order_cert_reduce_sub a b d hd
+    rw [h, Nat.zero_add, Nat.mod_mod] at he
+    exact he.symm
+  · intro h
+    rw [g1_order_cert_reduce_sub_exact a b d hd hd1, h]
+    rw [show b%d+d-b%d = d by omega, Nat.mod_self]
+
+/-- Kind: executable refinement.
+Says: for a finite guarded actual mixed-add input and a modular inverse of
+Z, H=0 means equality of the canonical affine x coordinates, and on that
+branch T=0 means equality of canonical affine y coordinates.
+Does not say: the chord or tangent output formula refines group addition. -/
+theorem g1_order_cert_affine_mixed_branches (a : Projective) (q : AffinePoint)
+    (d i : Nat) (hd : d ∣ modulus) (hd1 : 1 < d) (hz : a.z ≠ 0)
+    (hi : (i*a.z)%d = 1) (hg : traceMixedGuard a q = true) :
+    let p := certAffineCoordinates d i a
+    let h := subF (mulF q.x (sq a.z)) a.x
+    let t := subF (mulF q.y (mulF (sq a.z) a.z)) a.y
+    (h = 0 ↔ p.x = q.x%d) ∧
+    (h = 0 → (t = 0 ↔ p.y = q.y%d)) := by
+  let p := certAffineCoordinates d i a
+  let h := subF (mulF q.x (sq a.z)) a.x
+  let t := subF (mulF q.y (mulF (sq a.z) a.z)) a.y
+  let g := fun n : Nat => (a.z*n)%d
+  change (h = 0 ↔ p.x = q.x%d) ∧ (h = 0 → (t = 0 ↔ p.y = q.y%d))
+  have hd0 : 0 < d := by omega
+  have bound (n : Nat) : g n < d := Nat.mod_lt _ hd0
+  have inj (x y : Nat) (hx : x < d) (hy : y < d) (he : g x = g y) : x = y :=
+    g1_order_cert_scale_injective d a.z i x y hx hy hi he
+  have two (x y : Nat) (hx : x < d) (hy : y < d) :
+      g (g x) = g (g y) ↔ x = y := by
+    constructor
+    · intro he
+      exact inj x y hx hy (inj (g x) (g y) (bound _) (bound _) he)
+    · intro he
+      rw [he]
+  have three (x y : Nat) (hx : x < d) (hy : y < d) :
+      g (g (g x)) = g (g (g y)) ↔ x = y := by
+    constructor
+    · intro he
+      exact (two x y hx hy).mp
+        (inj (g (g x)) (g (g y)) (bound _) (bound _) he)
+    · intro he
+      rw [he]
+  have hn := g1_order_cert_affine_coordinates d i a hd1 hi
+  change p.x < d ∧ p.y < d ∧ g (g p.x) = a.x%d ∧
+    g (g (g p.y)) = a.y%d at hn
+  have hu : (mulF q.x (sq a.z))%d = g (g (q.x%d)) := by
+    dsimp only [g]
+    simp only [sq, g1_order_cert_reduce_mul _ _ d hd,
+      certCurveMulLeft, certCurveMulRight, Nat.mod_mod]
+    apply congrArg (fun n : Nat => n%d)
+    ac_rfl
+  have hs : (mulF q.y (mulF (sq a.z) a.z))%d = g (g (g (q.y%d))) := by
+    dsimp only [g]
+    simp only [sq, g1_order_cert_reduce_mul _ _ d hd,
+      certCurveMulLeft, certCurveMulRight, Nat.mod_mod]
+    apply congrArg (fun n : Nat => n%d)
+    ac_rfl
+  have hb := g1_order_cert_reduce_mixed a q d hd hd1 hz hg
+  change (h = 0 ↔ h%d = 0) ∧
+    (h = 0 → (t = 0 ↔ t%d = 0)) ∧ _ at hb
+  have hxEq : h%d = 0 ↔ p.x = q.x%d := by
+    change subF (mulF q.x (sq a.z)) a.x % d = 0 ↔ p.x = q.x%d
+    rw [certSubZero _ _ d hd hd1, hu, ← hn.2.2.1]
+    constructor
+    · intro he
+      exact ((two (q.x%d) p.x (Nat.mod_lt _ hd0) hn.1).mp he).symm
+    · intro he
+      exact (two (q.x%d) p.x (Nat.mod_lt _ hd0) hn.1).mpr he.symm
+  have hyEq : t%d = 0 ↔ p.y = q.y%d := by
+    change subF (mulF q.y (mulF (sq a.z) a.z)) a.y % d = 0 ↔ p.y = q.y%d
+    rw [certSubZero _ _ d hd hd1, hs, ← hn.2.2.2]
+    constructor
+    · intro he
+      exact ((three (q.y%d) p.y (Nat.mod_lt _ hd0) hn.2.1).mp he).symm
+    · intro he
+      exact (three (q.y%d) p.y (Nat.mod_lt _ hd0) hn.2.1).mpr he.symm
+  exact ⟨hb.1.trans hxEq, fun hh => (hb.2.1 hh).trans hyEq⟩
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_scale_injective
+#print axioms EthereumConsensus.BLS.g1_order_cert_affine_mixed_branches
+end EthereumConsensus.BLS

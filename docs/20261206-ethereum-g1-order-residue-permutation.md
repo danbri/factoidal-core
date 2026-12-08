@@ -1,0 +1,5 @@
+# G1 order certificate: residue permutation (2026-12-06)
+
+Statement first: https://github.com/danbri/factoidal-core/issues/1436#issuecomment-7462163034. Base c6d8146e439fb7303951685dcdb8f9a3b8c19cde. No production changes. For a positive exponent k with a^k = 1 modulo d, use a^(k-1) as the inverse. Multiplication by a and its inverse permute the nonzero canonical residues. This is a step toward Fermat, not the Fermat theorem; the product permutation and prime-modulus cancellation obligations remain. The source-pinned kernel gate must report all 37 statements. No external implementation dependency or runtime prover.
+
+Independent local Python standard-library pow and extended-Euclid inversion in V8 agree: {"powers":44278,"accepted":6184,"residues":174182,"wrongExponent":4546,"zeroExponent":660,"composite":4810}. The zeroExponent count is nonunits that a zero-exponent admission would incorrectly admit. wrongExponent is the use of exponent k rather than k-1 as inverse. Model tests only. No native Lean execution or performance claim. No shared Mac coordination, premerge or Linux build dispatch available. No main merge or release.

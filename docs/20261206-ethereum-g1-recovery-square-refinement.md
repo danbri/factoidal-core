@@ -1,0 +1,7 @@
+# 2026-12-06 — G1 recovery square equation
+
+Development-only successor to PR1471, exact head c54706881db3f13abe6b2a1aec22c9058f96f4aa. Its 19 core workflows passed; kernel run 47707285756 job 146264663145 reported 51 actual certificate axioms on identical tree 7102d0eb9c3ac22b2ec022d68590be46448678ea (Lean 4.33.1, 819816b2e0a3bf405af45ae5c7af2491d8f5bee6). Production G1PublicKey.lean remains unchanged, blob c046f6d470909b6b65f90d3eebd16eb9fb435806.
+
+Statement before coding: https://github.com/danbri/factoidal-core/issues/1436#issuecomment-7466723504 . Three proposed theorems connect the actual powLoop root to the square equation with an explicit residue-one witness; zero and canonical witness converse are separate. No primality, sign-selection completeness, group law or subgroup correctness claim.
+
+Independent Python built-in modular pow and V8 binary models: 778 comparisons, 261 square witness inputs, 514 accepted, 264 nonresidue controls, 509 wrong-exponent discrepancies. Python row SHA256 bd531c8dd5d1cc88e7a629deb987bac1038048ce40d08f921d18844ce0b2a3fd; hosted Node gate independently checks this digest. Run node scripts/check-g1-order-cert-recovery-refinement.mjs from the consensus package. These are model tests, not native Lean. All 54 actual certificate reports required; no new proof credit until kernel gate passes. Local Lean/subagent and shared coordination unavailable; no production changes, dependencies, merges, releases or gate waivers.

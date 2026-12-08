@@ -1,0 +1,55 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: mathematical consequence.
+Says: every coprime factor admits a canonical modular inverse without
+assuming primality or Fermat's theorem.
+Does not say: projective arithmetic implements the group law. -/
+theorem g1_order_cert_coprime_inverse_exists (d c : Nat)
+    (hd : 1 < d) (hg : Nat.gcd d c = 1) :
+    ∃ i : Nat, i < d ∧ (i*c)%d = 1 := by
+  classical
+  by_cases h : ∃ i : Nat, i < d ∧ (i*c)%d = 1
+  · exact h
+  · let f := fun i : Nat => (i*c)%d
+    let g := fun i : Nat => if f i = 0 then 0 else f i-1
+    have hne : ∀ i, i < d → f i ≠ 1 := by
+      intro i hi he
+      exact h ⟨i, hi, he⟩
+    have hb : ∀ i, i < d → g i < d-1 := by
+      intro i hi
+      have hf : f i < d := Nat.mod_lt _ (by omega)
+      have hn := hne i hi
+      by_cases hz : f i = 0
+      · simp only [g, hz, if_true]
+        omega
+      · simp only [g, hz, if_false]
+        omega
+    have hinj : ∀ i j, i < d → j < d → g i = g j → i = j := by
+      intro i j hi hj he
+      have hni := hne i hi
+      have hnj := hne j hj
+      have hf : f i = f j := by
+        by_cases hz : f i = 0 <;> by_cases hw : f j = 0 <;>
+          simp only [g, hz, hw, if_true, if_false] at he <;> omega
+      exact g1_order_cert_cancel_coprime d c i j hd hg hi hj hf
+    have impossible := g1_order_cert_bounded_injection (d-1) d g hb hinj
+    omega
+
+/-- Kind: executable linkage.
+Says: a guarded finite point in the actual G1 trace has a canonical
+Z inverse over every divisor greater than one.
+Does not say: normalisation or curve addition is refined. -/
+theorem g1_order_cert_trace_z_inverse (a : Projective) (d : Nat)
+    (hd : d ∣ modulus) (hd1 : 1 < d) (hz : a.z ≠ 0)
+    (h : tracePointOK a = true) :
+    ∃ i : Nat, i < d ∧ (i*a.z)%d = 1 := by
+  simp only [tracePointOK, if_neg hz, Bool.and_eq_true, beq_iff_eq] at h
+  have hg : Nat.gcd d a.z ∣ Nat.gcd a.z modulus :=
+    Nat.dvd_gcd (Nat.gcd_dvd_right d a.z)
+      (Nat.dvd_trans (Nat.gcd_dvd_left d a.z) hd)
+  rw [h.2.1] at hg
+  exact g1_order_cert_coprime_inverse_exists d a.z hd1 (Nat.eq_one_of_dvd_one hg)
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_coprime_inverse_exists
+#print axioms EthereumConsensus.BLS.g1_order_cert_trace_z_inverse
+end EthereumConsensus.BLS
