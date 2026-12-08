@@ -1030,6 +1030,16 @@ def domOpM (id op : Nat) (q : String) : Op String := do
   -- "a" and a value when the page is to set the `value` content attribute to it, else "".
   | 169 =>
     let n ← nodeArg d id
+    -- A `textarea` (HTML §4.10.11): `v` its API value, `d` its child text content (the
+    -- default value), `s` + text sets its raw value and its dirty value flag.
+    if L4Factoidal.DOM.Forms.isHtml d n ["textarea"] then
+      match q.toList with
+      | ['v'] => return L4Factoidal.DOM.Forms.textareaApiValue d n
+      | ['d'] => return L4Factoidal.DOM.Forms.childText d n
+      | 's' :: rest =>
+        exec (.setValue n (some (String.ofList rest)))
+        return ""
+      | _ => throw (-2)
     if !L4Factoidal.DOM.Forms.isHtml d n ["input"] then throw (-2)
     let mode := L4Factoidal.DOM.Forms.valueModeOf (L4Factoidal.DOM.Forms.inputType d n)
     match q.toList with

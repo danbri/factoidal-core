@@ -120,7 +120,9 @@ def entryList (d : Dom) (form : NodeId) (submitter : Option NodeId) (charsetName
     else if isInput && t == "hidden" && Dom.asciiLower name == "_charset_" then
       out := out.push (name, charsetName)
     else if isHtml d k ["textarea"] then
-      out := out.push (name, (d.textContent k).getD "")
+      -- HTML §4.10.11: the element's value is its raw value (newlines normalized here; the
+      -- entry list conversion gives CR LF)
+      out := out.push (name, textareaApiValue d k)
     else if isInput then
       out := out.push (name, inputValue d k)
     else

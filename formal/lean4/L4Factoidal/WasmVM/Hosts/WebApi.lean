@@ -65,6 +65,7 @@ import L4Factoidal.PageGl.Api
 import L4Factoidal.WebCodecs.Api
 import L4Factoidal.WebAudio.Api
 import L4Factoidal.WebNN.Api
+import L4Factoidal.HTML.UserActivation
 import L4Factoidal.JSON.Parser
 import L4Factoidal.JSON.Serialize
 import Std.Data.HashMap
@@ -121,6 +122,9 @@ structure State where
   /-- The Web Neural Network objects of the session (`WebNN.Graph`, op 140): contexts, graph
   builders, graphs and tensors. Empty until a page uses `navigator.ml`. -/
   nn : L4Factoidal.WebNN.State := {}
+  /-- The window's user activation (`HTML.UserActivation`, op 207): set by the engine from
+  trusted input only (`WebScripts.activateLean`), read and consumed by page script. -/
+  activation : L4Factoidal.HTML.UserActivation.State := {}
   deriving Inhabited
 
 /-! ## Arguments -/
@@ -592,11 +596,19 @@ end Subtle
 
 /-! ## The operations -/
 
-def run (s : State) (op flags : Nat) (fs : Array ByteArray) (dom : L4Factoidal.DOM.Dom := default) :
-    State × Except Int ByteArray :=
+def run (s : State) (op flags : Nat) (fs : Array ByteArray) (dom : L4Factoidal.DOM.Dom := default)
+    (now : Nat := 0) : State × Except Int ByteArray :=
   let pure' := fun (r : Except Int ByteArray) => (s, r)
   match op with
   | 1 => pure' (ofStr "1")
+  -- User activation (HTML §6.4.3) and the steps of `showPicker()` (`HTML.UserActivation.op`),
+  -- with the event loop's clock `now` (ms), which `Hosts.Page` passes.
+  | 207 =>
+    match fs.toList.mapM fun b => String.fromUTF8? b with
+    | none => (s, .error (-20))
+    | some args =>
+      let (activation, r) := L4Factoidal.HTML.UserActivation.op s.activation now args
+      ({ s with activation }, match r with | some x => ofStr x | none => .error (-2))
   -- The document's encoding (the name, as `characterSet` gives it).
   | 9 => pure' (ofStr (match Encoding.getEncoding s.docEncoding with
     | some e => e.name
@@ -840,8 +852,8 @@ section
 variable {M : Type} [LinearMemory M]
 
 /-- `web_api(op, flags, ptr, len, buf, cap)`. -/
-def serve (mem : Nat) (args : Array Value) (s : State) (st : StoreOf M) (dom : L4Factoidal.DOM.Dom := default) :
-    State × StoreOf M × HostResult :=
+def serve (mem : Nat) (args : Array Value) (s : State) (st : StoreOf M) (dom : L4Factoidal.DOM.Dom := default)
+    (now : Nat := 0) : State × StoreOf M × HostResult :=
   let buf := arg args 4
   let cap := arg args 5
   if arg args 0 == 0 then
@@ -857,7 +869,7 @@ def serve (mem : Nat) (args : Array Value) (s : State) (st : StoreOf M) (dom : L
     match fields b with
     | none => (s, st, ret (-2))
     | some fs =>
-      let (s, r) := run s (arg args 0) (arg args 1) fs dom
+      let (s, r) := run s (arg args 0) (arg args 1) fs dom now
       match r with
       | .error e => (s, st, ret e)
       | .ok out =>

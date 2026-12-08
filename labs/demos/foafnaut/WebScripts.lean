@@ -1666,17 +1666,25 @@ def audioActivated (h : Page.Host) : Page.Host :=
   if h.web.audio.activated then h
   else { h with web := { h.web with audio := WebAudio.Api.activate h.web.audio } }
 
+/-- HTML §6.4.3, "activation notification" step 3: the window's last activation timestamp is
+the current time (`HTML.UserActivation.notify`), on the script clock that page script reads it
+with (op 207, `Hosts.Page` `web_api`). Only this function, which runs on trusted input, sets it
+(`HTML.UserActivation.op_no_gain`: page script can only read or consume it). Issue
+https://github.com/danbri/factoidal-core/issues/1533. -/
+def userActivated (h : Page.Host) : Page.Host :=
+  { h with web := { h.web with activation := HTML.UserActivation.notify h.web.activation (h.time.sync h.loop.clock) } }
+
 /-- User activation of a BubblePopJS page from the host's trusted input, before the event is
-dispatched (HTML §6.4.1, "activation notification"): its time in the trusted input state, and
-`audioActivated`. -/
+dispatched (HTML §6.4.1, "activation notification"): its time in the trusted input state,
+`userActivated` and `audioActivated`. -/
 def activateLean (a : LeanJSWorkers.Agents) (clock : Nat) : LeanJSWorkers.Agents :=
   let page := a.page.setTrusted { a.page.trusted with activated := some clock }
-  let page := if page.heap.host.isNone then page else page.setHost (audioActivated page.host)
+  let page := if page.heap.host.isNone then page else page.setHost (audioActivated (userActivated page.host))
   { a with page }
 
 /-- User activation of a page of the QuickJS engine (`Page.Session`), which has no trusted input
-state of its own: `audioActivated`. -/
-def activatePage (s : Page.Session) : Page.Session := { s with host := audioActivated s.host }
+state of its own: `userActivated` and `audioActivated`. -/
+def activatePage (s : Page.Session) : Page.Session := { s with host := audioActivated (userActivated s.host) }
 
 /-- Whether a host's pointer event (action `pointer`: `kind`, and `pointerType` "mouse", "pen" or
 "touch", default "mouse") gives user activation: the rule of WebDriver's pointer actions,

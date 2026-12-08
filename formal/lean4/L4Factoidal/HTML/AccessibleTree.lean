@@ -256,7 +256,7 @@ def props (d : Dom) (k : NodeId) (role : String) : List (String × String) :=
   let value : List (String × String) :=
     if isHtml d k ["input"] && ["textbox", "searchbox", "combobox", "spinbutton"].contains role then
       (match attr? d k "value" with | some v => [("value", clip v)] | none => [])
-    else if isHtml d k ["textarea"] then [("value", clip ((d.textContent k).getD ""))]
+    else if isHtml d k ["textarea"] then [("value", clip (textareaApiValue d k))]
     else []
   let live : List (String × String) := match (attr? d k "aria-live").map asciiLower with
     | some v => if v == "polite" || v == "assertive" || v == "off" then [("live", v)] else []

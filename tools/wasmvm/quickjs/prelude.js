@@ -18586,7 +18586,17 @@
     for (const [k, v] of Object.entries(extra)) if (!(k in Navigator.prototype)) getter(k, () => v);
     for (const [k, f] of Object.entries({ ...protocolHandlers, javaEnabled() { own(this); return false; } }))
       Object.defineProperty(Navigator.prototype, k, { value: f, writable: true, configurable: true, enumerable: true });
+    // HTML §6.4.3.1, the UserActivation interface: the window's sticky and transient activation
+    // are Lean's (web_api op 207 `q`, HTML.UserActivation), set only from trusted input.
+    class UserActivation { constructor() { throw new TypeError('Illegal constructor'); } }
+    const userActivation = Object.create(UserActivation.prototype);
+    const activationBits = () => { const r = apiCall(207, ['q']); return typeof r === 'string' && r.length === 2 ? r : '00'; };
+    for (const [k, i] of [['hasBeenActive', 0], ['isActive', 1]])
+      Object.defineProperty(UserActivation.prototype, k, { get() { if (this !== userActivation) throw new TypeError('Illegal invocation'); return activationBits()[i] === '1'; }, configurable: true, enumerable: true });
+    Object.defineProperty(UserActivation.prototype, Symbol.toStringTag, { value: 'UserActivation', configurable: true });
+    getter('userActivation', () => userActivation);
     def('Navigator', Navigator); def('PluginArray', PluginArray); def('MimeTypeArray', MimeTypeArray);
+    def('UserActivation', UserActivation);
     def('navigator', nav); def('clientInformation', nav);
   }
   // HTML §10.2.1: WorkerGlobalScope, DedicatedWorkerGlobalScope, WorkerLocation, WorkerNavigator.
@@ -18846,8 +18856,8 @@
   // options, "l" the labels of a control, "c" a label's control, "x" an option's
   // selectedness; tree_op 6 sets an option's selectedness. The selection of a text control is
   // the page's state; `setRangeText`'s arithmetic is Lean's (HTML.TextSelection, 187).
-  // A textarea's value is its text content and an input's its `value` attribute, as before
-  // (there is no separate dirty value yet).
+  // A textarea's value is its raw value (HTML §4.10.11, Lean's node state), and an input's
+  // its value by its value mode (HTML §4.10.5.1, Lean's node state).
   {
     const fq = (el, q) => { const r = n.query(nodeId(el), 186, q); return typeof r === 'string' ? r : ''; };
     const idsOf = r => (r === '' ? [] : r.split(' ').map(Number));
@@ -19010,11 +19020,19 @@
     ImageFactory.prototype = named.HTMLImageElement.prototype; def('Image', ImageFactory);
 
     // ---- textarea, output, fieldset ----
-    prop(T, 'value', function () { return this.textContent.replace(/\r\n?/g, '\n'); }, function (v) {
+    // HTML §4.10.11: the raw value and the dirty value flag are Lean's node state (node_query
+    // 169: `v` the API value, `d` the child text content, `s` sets the raw value and the dirty
+    // value flag; DOM.Forms.textareaRawValue). Setting the value does not change the DOM.
+    const taValue = el => { const r = chk(n.query(nodeId(el), 169, 'v')); return typeof r === 'string' ? r : ''; };
+    prop(T, 'value', function () { return taValue(this); }, function (v) {
       v = v === null ? '' : String(v);
-      if (v !== this.textContent) { this.textContent = v; selOf(this).start = selOf(this).end = v.length; selOf(this).dir = 'none'; }
+      const before = taValue(this);
+      chk(n.query(nodeId(this), 169, 's' + v));
+      const now = taValue(this);
+      if (now !== before) { const s = selOf(this); s.start = s.end = now.length; s.dir = 'none'; }
     });
-    prop(T, 'defaultValue', function () { return this.textContent; }, function (v) { this.textContent = String(v); });
+    prop(T, 'defaultValue', function () { const r = chk(n.query(nodeId(this), 169, 'd')); return typeof r === 'string' ? r : ''; },
+      function (v) { this.textContent = String(v); });
     prop(T, 'textLength', function () { return this.value.length; });
     prop(T, 'type', function () { return 'textarea'; });
     prop(OUT, 'value', function () { return this.textContent; }, function (v) { this.textContent = String(v); });
@@ -19195,9 +19213,34 @@
       const r = Number.isNaN(v.getTime()) ? '' : vq(this, 'd', String(v.getTime()));
       this.value = r[0] === 'v' ? r.slice(1) : '';
     });
+    // HTML §4.10.5.4 and §4.10.7, the showPicker() method steps: Lean's (web_api op 207 `i` and
+    // `s`, HTML.UserActivation.run), which also consumes the window's user activation when the
+    // picker is shown. The facts are Lean's node queries: disabled (11), the type state (14),
+    // being rendered (a layout box, 17). The document's origin is not same origin with the
+    // top-level origin when it runs in a frame session of its own (node_info 29 bit 128).
+    // No picker is drawn yet: https://github.com/danbri/factoidal-core/issues/1533.
+    const pickerMessages = {
+      InvalidStateError: 'The element is not mutable.',
+      SecurityError: 'showPicker() is not allowed in a cross-origin frame.',
+      NotAllowedError: 'showPicker() requires transient user activation.',
+      NotSupportedError: 'The element is not being rendered.',
+    };
+    const pickerSteps = (el, kind, type) => {
+      const k = nodeId(el), bit = b => (b ? '1' : '0');
+      const lay = kind === 's' ? query(k, 17, 8) : [];
+      const rendered = kind !== 's' || (el.isConnected && !(lay.length >= 12 && lay[11] === -1));
+      const r = apiCall(207, [kind, bit(chk(n.query(k, 11, '')) === '1'), bit(el.hasAttribute('readonly')),
+        bit(frameEngine() && (info(0, 29) & 128) !== 0), bit(rendered), type]);
+      if (typeof r !== 'string') throw new DOMException('showPicker() is not supported by this engine.', 'NotSupportedError');
+      if (r !== '') throw new DOMException(pickerMessages[r] ?? r, r);
+    };
     method(I, 'showPicker', function showPicker() {
-      if (this.hasAttribute('disabled') || this.hasAttribute('readonly')) throw new DOMException('The input is not mutable.', 'InvalidStateError');
-      throw new DOMException('showPicker() needs a user gesture.', 'NotAllowedError');
+      if (!(this instanceof I)) throw new TypeError('Illegal invocation');
+      pickerSteps(this, 'i', typeState(this));
+    });
+    method(S, 'showPicker', function showPicker() {
+      if (!(this instanceof S)) throw new TypeError('Illegal invocation');
+      pickerSteps(this, 's', '');
     });
 
     class ValidityState { constructor() { throw new TypeError('Illegal constructor'); } }

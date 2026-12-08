@@ -440,8 +440,8 @@ def Command.sameWrite : Command → Command → Bool
 `writeKey` names otherwise), and `adoptNode` (a node's document decides how
 `setAttribute` names an attribute), and the form state commands `setChecked` and
 `resetForm` (which read `type`, `name` and the tree): a write before one of them stays
-before it. `setValue` is not one of them: it reads only that its node is an HTML `input`
-(the node's namespace and local name, which no command changes) and writes only the node's
+before it. `setValue` is not one of them: it reads only that its node is an HTML `input` or
+`textarea` (the node's namespace and local name, which no command changes) and writes only the node's
 dirty value, which only the reading commands here read (`cloneNode`, `importNode`,
 `resetForm`). So a value write takes the place of the last value write of the same node
 (`writeKey`), and a field that gets one write per typed key keeps one command
@@ -2071,7 +2071,7 @@ def Command.applyRaw (d : Dom) : Command → Except String Dom
     return Forms.resetForm d n
   | .setValue n v => do
     checkNode d n
-    if !Forms.isHtml d n ["input"] then throw "script command: target must be an input"
+    if !Forms.isHtml d n ["input", "textarea"] then throw "script command: target must be an input or a textarea"
     return d.setNode n fun x => { x with dirtyValue := v }
   | .attachShadow h f r => do
     checkNode d h

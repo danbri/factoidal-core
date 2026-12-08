@@ -1372,6 +1372,10 @@ private def controlItems (dom : Dom) (id : Nat) (s : Computed) : Array Inline :=
   | none => #[]
   | some (text, placeholder) =>
     let grey : Color := ⟨0.459,0.459,0.459⟩
+    -- a `textarea`'s raw value keeps its own `white-space` (lines and wrapping, HTML §4.10.11)
+    if !placeholder && (dom.get id).lname == "textarea" then
+      (textItems (.control dom id) { s with background := none, underline := false } text).toArray
+    else
     let pos := {s.pos with nowrap := true}
     let t : Computed := { s with
       background := none
@@ -1425,7 +1429,7 @@ def inlineItems (dom : Dom) (styles : Array Computed) (embedding : Embedding) (p
     let n := dom.get id
     let s := styles[id]!
     if s.display == .none then return #[]
-    if n.type == .text then return (textItems (.node id) s n.data).toArray
+    if n.type == .text then return if CSS.rawValueHides dom id then #[] else (textItems (.node id) s n.data).toArray
     if n.type != .element then return #[]
     if s.pos.isAbsolute then return #[.outOfFlow id]
     -- A replaced element with a picture: an `img`, and later a `video` or `canvas`.

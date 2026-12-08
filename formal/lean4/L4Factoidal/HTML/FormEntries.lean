@@ -72,7 +72,7 @@ def controlEntries (d : Dom) (submitter : Option NodeId) (charset : String) (k :
       else if isInput && (t == "checkbox" || t == "radio") then [{ name, value := (attr? d k "value").getD "on" }]
       else if isInput && t == "file" then [{ name, file := true }]
       else if isInput && t == "hidden" && Dom.asciiLower name == "_charset_" then [{ name, value := charset }]
-      else if isHtml d k ["textarea"] then let v := (d.textContent k).getD ""; { name, value := v } :: dirnameEntry d k v
+      else if isHtml d k ["textarea"] then let v := textareaApiValue d k; { name, value := v } :: dirnameEntry d k v
       else if isInput then let v := inputValue d k; { name, value := v } :: dirnameEntry d k v
       else [{ name, value := (attr? d k "value").getD "" }]
 

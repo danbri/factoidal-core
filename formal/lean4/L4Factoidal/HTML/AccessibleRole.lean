@@ -377,7 +377,7 @@ def embeddedValue (d : Dom) (k : NodeId) : Option String :=
     let opts := (d.treeOrder k).filter (isHtml d · ["option"])
     let sel := (opts.toList.find? fun o => (attr? d o "selected").isSome) <|> opts.toList.head?
     some ((sel.bind fun o => d.textContent o).getD "")
-  else if isHtml d k ["textarea"] then some ((d.textContent k).getD "")
+  else if isHtml d k ["textarea"] then some (textareaApiValue d k)
   else match explicitRole d k with
     -- ARIA widgets: a text field's or combo box's text, a list box's selected options, a range's value
     | some "combobox" | some "textbox" | some "searchbox" => some ((d.textContent k).getD "")

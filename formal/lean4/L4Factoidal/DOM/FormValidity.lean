@@ -123,7 +123,7 @@ def constraintValue (d : Dom) (k : NodeId) : String :=
   if isHtml d k ["input"] then
     InputValue.sanitize (inputType d k) (attr? d k "multiple").isSome (attrsOf d k) (inputValue d k)
   else if isHtml d k ["textarea"] then
-    ((d.textContent k).getD "").replace "\r\n" "\n" |>.replace "\r" "\n"
+    textareaApiValue d k
   else ""
 
 /-- A control fails its constraints through a custom error (state bit 16) or its value. -/

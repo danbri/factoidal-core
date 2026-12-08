@@ -82,6 +82,53 @@ theorem inputValue_clean (d : Dom) (k : NodeId)
     inputValue d k = (attr? d k "value").getD "" := by
   simp [inputValue, hm, hv]
 
+/-! ### The `textarea` raw value (HTML §4.10.11)
+
+HTML §4.10.11: "The element has a raw value ... and a dirty value flag". "The children changed
+steps for textarea elements must, if the element's dirty value flag is false, set the element's
+raw value to its child text content." "The reset algorithm for textarea elements is to set the
+user validity, dirty value flag, and raw value to false, false, and the value of the element's
+child text content, respectively." The node's `dirtyValue` is the raw value while the dirty
+value flag is set (`none`: the flag is false, so the raw value is the child text content, which
+the children changed steps keep it equal to). Issue
+https://github.com/danbri/factoidal-core/issues/1533. -/
+
+/-- DOM §4.4 "child text content": the data of the node's Text node children, in tree order. -/
+def childText (d : Dom) (k : NodeId) : String :=
+  (d.get k).kids.foldl (fun acc c => let x := d.get c; if Dom.isTextNode x then acc ++ x.data else acc) ""
+
+/-- HTML §4.10.11: the raw value of `textarea` `k`. -/
+def textareaRawValue (d : Dom) (k : NodeId) : String :=
+  match (d.get k).dirtyValue with
+  | some v => v
+  | none => childText d k
+
+/-- HTML §4.10.11: "normalizing newlines": each U+000D U+000A pair, and each U+000D not
+followed by U+000A, becomes U+000A. -/
+def normalizeNewlines (s : String) : String :=
+  (s.foldl (fun (acc : String × Bool) c =>
+    if c == '\r' then (acc.1.push '\n', true)
+    else if c == '\n' && acc.2 then (acc.1, false)
+    else (acc.1.push c, false)) ("", false)).1
+
+/-- HTML §4.10.11: "The API value is the value used in the value IDL attribute,
+textLength IDL attribute, and by the maxlength and minlength content attributes. It is the
+raw value with newlines normalized." -/
+def textareaApiValue (d : Dom) (k : NodeId) : String := normalizeNewlines (textareaRawValue d k)
+
+/-- Kind: property. Says: a `textarea` whose dirty value flag is set has the raw value a
+script or the user gave it, whatever its children. -/
+theorem textareaRawValue_dirty (d : Dom) (k : NodeId) (v : String) (h : (d.get k).dirtyValue = some v) :
+    textareaRawValue d k = v := by simp [textareaRawValue, h]
+
+/-- Kind: property. Says: with the dirty value flag false, a `textarea`'s raw value is its
+child text content (the default value). -/
+theorem textareaRawValue_clean (d : Dom) (k : NodeId) (h : (d.get k).dirtyValue = none) :
+    textareaRawValue d k = childText d k := by simp [textareaRawValue, h]
+
+#guard normalizeNewlines "a\r\nb\rc\nd\r" == "a\nb\nc\nd\n"
+#guard normalizeNewlines "\r\r\n\n" == "\n\n\n"
+
 /-- A `button`'s type: "submit" unless the attribute says "reset" or "button". -/
 def buttonType (d : Dom) (k : NodeId) : String :=
   let t := Dom.asciiLower ((attr? d k "type").getD "")
@@ -131,11 +178,12 @@ def checkedInGroup (d : Dom) (k : NodeId) : Option NodeId :=
   (radioGroup d k).find? (checkedness d ·)
 
 /-- The reset algorithm of a form (HTML §4.10.22): its inputs lose the dirty checkedness
-and dirty value flags (their value is again the `value` attribute), and the options of its
+and dirty value flags (their value is again the `value` attribute), its textareas the dirty
+value flag (their raw value is again the child text content, HTML §4.10.11), and the options of its
 selects their dirtiness (the selectedness is again the `selected` attribute). -/
 def resetForm (d : Dom) (form : NodeId) : Dom :=
   (d.treeOrder form false).foldl (fun d j =>
-    if (isHtml d j ["input"] && formOwner d j == some form) || isHtml d j ["option"] then
+    if (isHtml d j ["input", "textarea"] && formOwner d j == some form) || isHtml d j ["option"] then
       d.setNode j fun x => { x with checkedness := none, dirtyValue := none }
     else d) d
 

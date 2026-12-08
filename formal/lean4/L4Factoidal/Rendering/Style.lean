@@ -3659,11 +3659,25 @@ def controlText (dom : Dom) (id : Nat) : Option (String × Bool) :=
     if hasAttribute n "multiple" then none
     else (shownOption dom id).bind fun o => let l := optionLabel dom o; if l.isEmpty then none else some (l, false)
   else if n.lname == "textarea" then
-    if n.kids.any (fun k => !(dom.get k).data.isEmpty) then none
+    -- HTML §4.10.11: with the dirty value flag set the control shows its raw value, not its
+    -- children (`rawValueHides` keeps them out of the layout)
+    if let some v := n.dirtyValue then
+      if !v.isEmpty then some (v, false)
+      else
+        let p := attrValue n "placeholder"
+        if p.isEmpty then none else some (p, true)
+    else if n.kids.any (fun k => !(dom.get k).data.isEmpty) then none
     else
       let p := attrValue n "placeholder"
       if p.isEmpty then none else some (p, true)
   else none
+
+/-- A text node that a `textarea`'s raw value hides (HTML §4.10.11): a child of a `textarea`
+whose dirty value flag is set, which shows its raw value instead (`controlText`). -/
+def rawValueHides (dom : Dom) (id : Nat) : Bool :=
+  match (dom.get id).parent with
+  | some p => let e := dom.get p; e.lname == "textarea" && (e.ns == some DOM.htmlNS || e.ns.isNone) && e.dirtyValue.isSome
+  | none => false
 
 /-- Kind: property (a page with no form controls pays one name test an element). Says: an
 element that is not `input`, `select` or `textarea` shows no control text. -/

@@ -2274,7 +2274,9 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
       ({ h with web := { web with nn := { nn with page := {}, out := #[] } },
                 dom := { dom with gpu := nn.page, gpuOut := dom.gpuOut ++ nn.out } }, st, r)
     else
-    let (web, st, r) := Hosts.WebApi.serve mem args h.web st h.dom.dom
+    -- The clock is for user activation (op 207, `HTML.UserActivation`): the time of the
+    -- script's run, as timers read it.
+    let (web, st, r) := Hosts.WebApi.serve mem args h.web st h.dom.dom (h.time.sync h.loop.clock)
     ({ h with web }, st, r)
   | "wasm_call" =>
     -- The page's WebAssembly: its store is taken out of the host while it runs, so the
