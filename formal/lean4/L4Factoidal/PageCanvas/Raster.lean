@@ -109,7 +109,7 @@ theorem floatArray_usize_lt_size {a : FloatArray} {i : USize} (h : i < a.usize) 
   if h : i < a.usize then a.uget i (floatArray_usize_lt_size h) else 0
 
 /-- Insert a crossing into an array sorted by `x` (few crossings on one row). -/
-private def insertSorted (xs : Array (Float × Int)) (x : Float) (d : Int) : Array (Float × Int) := Id.run do
+def insertSorted (xs : Array (Float × Int)) (x : Float) (d : Int) : Array (Float × Int) := Id.run do
   let mut i := xs.size
   while i > 0 && xs[i-1]!.1 > x do i := i - 1
   return xs.insertIdx! i (x, d)
@@ -259,6 +259,19 @@ def rowPush (w stop : USize) : Nat → USize → Float → FloatArray → FloatA
       else cov
     rowPush w stop fuel (i + 1) run cov (fsetU diff i 0) (fsetU direct i 0)
 
+/-- Sorted by `x`, stable, in place: each element moves left past the elements with a larger `x`,
+the order that `insertSorted` gives when the elements are inserted one by one. -/
+def insertionSortX (xs : Array (Float × Int)) : Array (Float × Int) := Id.run do
+  let mut xs := xs
+  for i in [1:xs.size] do
+    let mut j := i
+    for _ in [0:i] do
+      if j > 0 && xs[j-1]!.1 > xs[j]!.1 then
+        xs := xs.swapIfInBounds (j-1) j
+        j := j - 1
+      else break
+  return xs
+
 /-- One row `j` of the scan of `coverageInRef`: the edges that reach the row join the active
 list (`sorted` from `next`), and the inside intervals of the row's `subRows` sample rows are added
 to `diff` and `direct`. Gives the new active list, `next`, `diff`, `direct`, the columns
@@ -281,15 +294,18 @@ def scanRow (sorted : Array Edge) (box : Box) (rule : FillRule) (j : Nat) (activ
   if active.isEmpty then return (active, next, diff, direct, box.w + 1, 0, true)
   let mut lo := box.w + 1
   let mut hi := 0
+  -- One array of crossings for all sample rows, emptied in place (issue 1502: a new array and a
+  -- new sorted copy for each sample row).
+  let mut xs : Array (Float × Int) := Array.emptyWithCapacity 16
   for s in [0:subRows] do
     let ys := row + (nf s + halfF) * wgt
-    let mut xs : Array (Float × Int) := #[]
+    xs := xs.shrink 0
     for e in active do
       if e.y0 <= ys && ys < e.y1 then
         let x := e.x0 + (ys - e.y0) * (e.x1 - e.x0) / (e.y1 - e.y0)
         xs := xs.push (x, e.dir)
-    -- Few crossings: insertion; many (overlapping shapes): a sort.
-    xs := if xs.size ≤ 16 then xs.foldl (fun acc (x, d) => insertSorted acc x d) #[] else sortBy (·.1) xs
+    -- Few crossings: insertion (in place, the order of `insertSorted`); many: a sort.
+    xs := if xs.size ≤ 16 then insertionSortX xs else sortBy (·.1) xs
     let mut wind : Int := 0
     let mut start := zeroF
     for (x, d) in xs do
@@ -882,6 +898,41 @@ def fillOver (W H : Nat) (bm : ByteArray) (es : Array Edge) (rule : FillRule) (d
     if lo < hiC then
       out := overRow W dr pl box buf false 0 lo j lo hiC out
   return out
+
+/-- `clipMask W n (coverage W H es rule) old` with no coverage array: each row is scanned
+(`scanRow`), written into one row buffer (`rowSet`) and its mask bytes pushed (`clipRow`); columns
+that the row does not touch have coverage 0, so byte 0. The game sets a clip of most of the canvas
+in each frame (issue 1502). The `#guard`s of `Tests.lean` compare the bytes. -/
+def clipMaskEdges (W H n : Nat) (es : Array Edge) (rule : FillRule) (old : Mask) : ByteArray := Id.run do
+  let b := edgeBox W H es
+  let mut m := ByteArray.emptyWithCapacity n
+  if b.w == 0 || b.h == 0 then return pushZeroBytes n m
+  m := pushZeroBytes (min n (b.y * W)) m
+  let sorted := sortBy (·.y0) es
+  let mut active : Array Edge := #[]
+  let mut next := 0
+  let mut diff := fzeros (b.w + 2)
+  let mut direct := fzeros (b.w + 2)
+  let mut buf := fzeros b.w
+  for j in [0:b.h] do
+    let (active', next', diff', direct', lo, hi, empty) := scanRow sorted b rule j active next diff direct
+    active := active'
+    next := next'
+    if empty then
+      diff := diff'
+      direct := direct'
+      m := pushZeroBytes W m
+      continue
+    let (buf', diff'', direct'') := rowSet b.w.toUSize (hi + 1).toUSize (hi + 1 - lo) lo.toUSize 0 buf diff' direct'
+    buf := buf'
+    diff := diff''
+    direct := direct''
+    let a := min lo b.w
+    let e := min (hi + 1) b.w
+    m := pushZeroBytes (b.x + a) m
+    m := clipRow buf false 0 old (e - a) ((b.y + j) * W + b.x + a).toUSize a.toUSize m
+    m := pushZeroBytes (W - b.x - b.w + (b.w - max a e)) m
+  return pushZeroBytes (n - m.size) m
 
 /-- Composite one draw into `bm` (`W × H`): `compositeOver` for source-over, else
 `compositeRef`. Same bytes as `compositeRef` (the `#guard` cases of `Tests.lean`). -/

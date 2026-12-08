@@ -818,8 +818,8 @@ def Run.step (r : Run) (cmd : Cmd) : Run :=
       | some p => (r.strokeUser c p c.stack.cur.stroke, r)
       | none => (c, r)
   | .clip path rule => r.withCur fun c r =>
-      let cov := coverage c.width c.height (edgesOf ((r.devicePath c path).flatten 0.1)) rule
-      let mask := clipMask c.width (c.width * c.height) cov c.stack.cur.clip
+      let es := edgesOf ((r.devicePath c path).flatten 0.1)
+      let mask := clipMaskEdges c.width c.height (c.width * c.height) es rule c.stack.cur.clip
       ({ c with stack := c.stack.set fun s => { s with clip := some mask } }, r)
   | .fillRect x y w h => r.withCur fun c r => (r.rectDraw c x y w h c.stack.cur.fill false, r)
   | .clearRect x y w h => r.withCur fun c r => (r.rectDraw c x y w h c.stack.cur.fill true, r)

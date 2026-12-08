@@ -272,6 +272,18 @@ def fillOverFails : List Nat := Id.run do
 
 #guard fillOverFails == []
 
+-- The in-place insertion sort gives the order of `insertSorted` (equal keys keep their order).
+#guard (List.range 40).all fun k =>
+  let xs : Array (Float × Int) := ((noise 12 (k + 3)).toList.toArray.map fun b => (nf (b.toNat % 7), (b.toNat : Int))).take (k % 13)
+  insertionSortX xs == xs.foldl (fun acc (x, d) => insertSorted acc x d) #[]
+
+-- The clip mask of polygons with no coverage array is the reference mask of the reference
+-- coverage, under no clip and under one.
+#guard polyCases.all fun (ps, rule) => [none, some (noiseMask (diffW * diffH) 9)].all fun old =>
+  let es := edgesOf ps
+  clipMaskEdges diffW diffH (diffW * diffH) es rule old ==
+    clipMaskRef diffW (diffW * diffH) (coverageRef diffW diffH es rule) old
+
 /-- Every draw kind of `diffDraws` over the rectangle cases: the fast composite of the
 rectangle form against `compositeRef` of the reference coverage. -/
 def rectDrawFails : List Nat := Id.run do
