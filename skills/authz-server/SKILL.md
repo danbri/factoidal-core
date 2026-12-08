@@ -20,6 +20,7 @@ verbatim: "Do auth server (as a component other servers might use too)."
 | `formal/lean4/L4Factoidal/SAML/Assertion.lean` | the SAML 2.0 assertion checks (issue 926) |
 | `formal/lean4/L4Factoidal/XML/DSig.lean`, `XML/ExcC14n.lean` | the XML Signature profile of SAML Core §5, exclusive canonicalization |
 | `formal/lean4/L4Factoidal/SAML/Tests.lean`, `Fixtures.lean`, `tests/saml/MakeFixtures.java` | `#guard`s over assertions made by the JDK's XML Signature API |
+| `formal/lean4/L4Factoidal/Authz/Workload.lean` | the Workload Authorization Grant: registrations, agent URI, replay list, theorems |
 | `formal/lean4/L4Factoidal/Authz/Server.lean` | metadata, token endpoint, issuing with the self-check, `step` |
 | `formal/lean4/L4Factoidal/Authz/Theorems.lean`, `Tests.lean` | theorems; `#guard`s with a stub signer |
 | `formal/lean4/Wasm/Ops/Authz.lean` | the `authz*` ops |
@@ -223,6 +224,12 @@ pass turns the run red.
 4. `#guard`s in `Tests.lean`, a host check in `tests/authz/server.mjs`, and a
    theorem in the shape of `cid_valid_verified`.
 
-Workload Authorization Grant (agents of other platforms, RFC 7523 `jwt-bearer`): a proposal, not
-decided. Section 6 of `docs/designissues/2026-12-08-agent-identity-and-delegation-in-the-browser.md`.
-Our own agents use a self-issued CID or `did:key` subject token.
+## Workload Authorization Grant
+
+Agents of other platforms (for example Claude Managed Agents) get a token as themselves:
+`Authz/Workload.lean`, `--workload-issuer FILE`, config member `workloadIssuers`. Off by default.
+Tutorial `docs/web/hub/agent-grants-tutorial.md`; test `node tests/authz/workload-tutorial.mjs`; choices
+and surface gate in section 8 of
+`docs/designissues/2026-12-08-agent-identity-and-delegation-in-the-browser.md`; open work
+https://github.com/danbri/factoidal-core/issues/1535. Our own agents use a self-issued CID or
+`did:key` subject token, not this grant.

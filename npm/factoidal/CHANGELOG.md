@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `authz-serve --workload-issuer FILE`, also with `lws-serve --authz` (option `workloadIssuers` of `@factoidal/core/authz`): agents of another platform get access tokens as themselves with a Workload Authorization Grant (IETF draft, revision 02). Off by default. The storage controller's grants decide what an agent may do. Tutorial: https://danbri.github.io/factoidal/web/hub/agent-grants-tutorial/. Open work: https://github.com/danbri/factoidal-core/issues/1535.
+
 ## 0.42.0 (2026-12-08)
 
 This release contains all work on `main` from 0.41.0 (2026-12-01) to 2026-12-08. The release candidate of 2026-12-04 (commit `73ff37dea`, the ident demo) was not tagged and not published; its changes are in this release.

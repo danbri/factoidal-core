@@ -74,6 +74,7 @@ WebGPU. Textnaut is the same engine in a text terminal. [Web platform](./web-pla
   <li><a href="./validation/">SHACL and ShEx</a> — validation reports as RDF, SHACL-SPARQL, ShExC schemas</li>
   <li><a href="./canonical-and-credentials/">Canonical form and credentials</a> — RDFC-1.0, graph hashes, eddsa-rdfc-2022 proofs, did:key</li>
   <li><a href="./servers/">Servers</a> — SPARQL Protocol and Graph Store with Fuseki paths, read-only Jena TDB2, Linked Web Storage, Solid, XMPP (commands and recorded output)</li>
+  <li><a href="./agent-grants-tutorial/">Give an agent access to one file</a> — tutorial: an agent of another platform gets a token as itself (Workload Authorization Grant) and reads one file that you grant</li>
   <li><a href="./webdav/">WebDAV</a> — serve local and remote Linked Web Storage to Finder, Windows Explorer, GNOME Files and other WebDAV clients; did:key login to an LWS server, HTTPS through a proxy, Tailscale and SSH from behind NAT</li>
   <li><a href="./webdav-lws-design/">WebDAV, LWS and custodians</a> — design note: what the 0.21.0 WebDAV and LWS theorems say and do not say, one custodian per privileged resource, careful read-write LWS mounts, and read-only projections of SPARQL, SKOS, feeds and public pods</li>
   <li><a href="./pods-and-bots/">Pods, bots and access control</a> — one LWS pod owned by a did:key agent, a read-write and a read-only bot through a Web Access Control ACL; which identity is checked where, one read-only WebDAV mount per bot in 0.21.0, and what each sees in a mounted volume</li>

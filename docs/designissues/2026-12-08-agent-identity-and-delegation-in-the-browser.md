@@ -1,7 +1,9 @@
 # Agent identity and delegation in the browser: WAG, WebMCP and Foafnaut (2026-12-08)
 
-Status: research record with proposals by a Claude session. The owner asked for the review and for
-this record. The owner has not decided the proposals of sections 5 and 6. No code changed.
+Status: research record by a Claude session, and the first implementation of sections 5 and 6
+(section 8). The owner asked for the review and for this record. Then, 2026-12-08, verbatim: "yes -
+writeup and an initial ipmlementation and tutorial are welcomed asap". The details of the rules are
+the session's choices. Open work: https://github.com/danbri/factoidal-core/issues/1535.
 
 Owner, 2026-12-08, verbatim: "investigate WAG -
 https://claude.com/resources/articles/workload-authorization-grant - and talk through how it relates
@@ -148,9 +150,7 @@ token for the agent. Our own LWS storage can be such a site, because its grants 
   - An agent seen for the first time gets no access until the controller makes a grant for it.
   - A fetch of issuer keys passes the `Egress` decision, and the number of agents for each issuer has a limit.
   - The issued token is for the agent as itself. It never has a person as `sub`.
-- **Order.** Later than the steps in section 7 of the 2026-10-28 record (grant-use record, invariants,
-  DPoP on the LWS path, WebAuthn). Start when proof of possession is settled in the draft, or when a
-  concrete use needs it.
+- **Order.** The session proposed to do this later. The owner asked for a first version now.
 
 ## 7. What was not verified
 
@@ -158,3 +158,48 @@ token for the agent. Our own LWS storage can be such a site, because its grants 
 - Sections 6.3.4.2 to 6.4 of the WebMCP draft, and most of ID-JAG revision 06, were read only as summaries.
 - The present status of Device Bound Session Credentials in Chrome.
 - WebKit and Mozilla positions on Web Bot Auth: a search of both position repositories found none.
+
+## 8. First implementation (2026-12-08)
+
+Tutorial: `docs/web/hub/agent-grants-tutorial.md`. Its program is also the end-to-end test:
+`node tests/authz/workload-tutorial.mjs`.
+
+**Authorization server.** `formal/lean4/L4Factoidal/Authz/Workload.lean`, off unless the operator
+gives `--workload-issuer FILE`. Choices that the draft leaves open:
+
+| point | choice | reason |
+| --- | --- | --- |
+| agent URI | `ISSUER#workload:` + percent-encoded `sub` | injective (`agentUri_injective`); a grant can name it |
+| `aud` | exactly the issuer identifier, not the token endpoint | one accepted form |
+| assertion life | `exp - iat` at most 600 s | Claude sends 45 s; a long assertion is a long replay window |
+| replay | each (`iss`, `jti`) gives one token; list in memory, at most 4,096; a full list refuses | Anthropic's page asks for it |
+| scope | any scope is refused with `invalid_scope` | our tokens have no scope, so a token could permit more than the scope |
+| `resource` | required | the token has one audience |
+| shared issuer | one registration for each issuer, with required claims (tenant) | no assertion matches two registrations |
+
+Theorem change: `tokenOutcome_issued`, `exchange_issue_valid` and `tokenOutcome_issued_audience_exact`
+said "only after the subject token validated". They now say "the subject token or the workload
+assertion". With no registered issuer the second case is impossible (`not_byWorkload`).
+
+**Foafnaut.** `formal/lean4/L4Factoidal/Agent/Grant.lean`: rules 1 to 4 of section 5, and the
+revocation part of rule 8, with the theorem targets of that section (`decide_permit_grant`,
+`decide_needsPerson`, `decide_ended_or_revoked`). No browser host calls it yet.
+
+**Gate for a new surface** (section 5 of `2026-10-28-feature-combination-safety.md`):
+
+1. Kind: a grant type on the existing token endpoint.
+2. Principal: the agent of a registered issuer, by `validateAssertion` (`validateAssertion_valid`).
+   Transport: as for the token endpoint; HTTPS is the operator's proxy.
+3. Access decision: none here. The storage decides from grants (`LWS/AccessGrants.lean`).
+4. Credentials: receives an assertion, gives a bearer token of at most 300 s with one audience. No
+   proof of possession (issue 1535, expected failure).
+5. Outbound requests: the issuer's discovery document and its JWK Set, through `lookup` (`Egress`). An
+   assertion supplies no URL. The issuer's discovery document supplies `jwks_uri`.
+6. Browser reach: the CORS policy of the token endpoint. No cookie, so a page has nothing to use.
+7. Limits: 4,096 used assertions; a fetch for an unknown `kid` at most once a second. There is no rate
+   limit for each requester. One registered platform can fill the list; then workload grants of all
+   platforms are refused until entries expire.
+8. Records: no assertion and no token is written to a file.
+9. Invariants: I5 by `lookup_http_refused` and `chooseAddress_refuses_private`; I7 by
+   `corsProfile_no_credentials`.
+10. Default off; the review notice prints when the server starts.

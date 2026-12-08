@@ -331,6 +331,7 @@ Design: [`LWS/SnapshotSeal.lean`](https://github.com/danbri/factoidal-core/blob/
 
 ```
 factoidal authz-serve DIR --resource IRI[,IRI...] [--issuer IRI] [--saml-idp FILE]...
+                          [--workload-issuer FILE]...
 ```
 
 What it does: the authorization server of the LWS 1.0 drafts, as a component
@@ -350,6 +351,11 @@ under the key in the configuration. The server never reads a key from the
 assertion. Documents with a DTD, comments or a second signature are refused,
 and so are wrapped assertions. `lws-serve --authz DIR` serves the
 authorization server and the storage on one port.
+
+`--workload-issuer platform.json` (repeatable; newer than npm 0.42.0) lets the
+agents of another platform get tokens as themselves, with a Workload
+Authorization Grant. Tutorial: [Give an agent access to one
+file](../agent-grants-tutorial/). Without the option the grant is refused.
 
 `idp.json` is `{"entityId": "<the saml:Issuer value>", "jwk": <the RSA public
 JWK>}`.
