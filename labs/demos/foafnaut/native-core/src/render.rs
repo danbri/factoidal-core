@@ -107,6 +107,10 @@ impl LayerRequest {
             return Ok(());
         }
         fields.insert("compositeLayers".into(), 1.into());
+        // The renderer takes pixel rasters and pixel updates (contract 9.11 of the layers
+        // record): a page canvas is a texture that it keeps (issue
+        // https://github.com/danbri/factoidal-core/issues/1502).
+        fields.insert("compositeCanvas".into(), true.into());
         fields.insert("compositeHave".into(), Value::from(self.have.clone()));
         fields.insert("compositeShaders".into(), self.shaders.into());
         fields.insert("layerLimits".into(), Value::Object(self.limits.fields()));
@@ -155,6 +159,7 @@ mod tests {
             .unwrap();
         assert_eq!(render["compositeRefused"], json!([19]));
         assert_eq!(render["compositeHave"], json!([7, 19]));
+        assert_eq!(render["compositeCanvas"], true);
         assert_eq!(render["layerLimits"]["memoryWarning"], true);
         let mut reused = render.clone();
         facts

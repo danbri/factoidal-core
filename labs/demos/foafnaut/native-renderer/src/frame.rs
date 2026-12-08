@@ -122,6 +122,7 @@ impl PresentationReceipt {
             && target_valid
             && frame.same
             && frame.rasters.is_empty()
+            && frame.pixel_updates.is_empty()
             && frame.release.is_empty()
             && frame.ops.iter().all(|op| held(op.raster))
             && self.valid
@@ -207,6 +208,7 @@ mod tests {
             height: 80,
             clear: [1.0; 4],
             rasters: vec![],
+            pixel_updates: vec![],
             release: vec![],
             ops: vec![layers::CompositeOp {
                 raster: 7,

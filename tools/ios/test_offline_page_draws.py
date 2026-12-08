@@ -33,6 +33,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OFFLINE = HERE / "pages" / "particle-rex"
+# The pinned OFL set that the iOS app and the Android APK bundle as `fonts`
+# (tools/ios/signing/prepare-inputs.sh, tools/android/build_android_lib.py).
+FONTS = HERE.parent.parent / "third_party" / "fonts"
 MIN_SHARE = 0.002
 
 MINI = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -42,6 +45,23 @@ const c=document.getElementById("c"),x=c.getContext("2d");
 function f(){requestAnimationFrame(f);c.width=innerWidth;c.height=innerHeight;
 x.fillStyle="#c03";x.fillRect(10,10,100,100);}
 requestAnimationFrame(f);
+</script></body></html>"""
+
+# Canvas text with an emoji and a symbol, with the font lists of Particle Rex (issue
+# https://github.com/danbri/factoidal-core/issues/1502): the page measures its own pixels with
+# getImageData, as the game does (`rasterEmoji`, `scanPixels`), and logs them.
+EMOJI = r"""<!DOCTYPE html><html><body><canvas id="c" width="200" height="100"></canvas><script>
+const c=document.getElementById("c"),x=c.getContext("2d");
+function scan(ch,font){x.clearRect(0,0,200,100);x.font=font;x.textBaseline="middle";x.textAlign="center";
+x.fillStyle="#888";x.fillText(ch,100,50);const d=x.getImageData(0,0,200,100).data;let n=0,col=0,s=0;
+for(let i=0;i<d.length;i+=4)if(d[i+3]>60){n++;s=(s+i)%1e9;if(Math.abs(d[i]-d[i+1])>24||Math.abs(d[i+1]-d[i+2])>24)col++;}
+return [n,col,s];}
+const EF='60px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji","Twemoji Mozilla",sans-serif';
+const MF='700 40px Silkscreen,"Courier New",ui-monospace,monospace';
+const r={dino:scan("\u{1F996}",EF),tofu:scan("\u0378",EF),note:scan("\u266A",MF),noteTofu:scan("\u0378",MF)};
+x.font=EF;r.width=x.measureText("\u{1F996}").width;
+console.log("emoji "+JSON.stringify(r));
+x.clearRect(0,0,200,100);x.font=EF;x.fillText("🦖",60,50);x.font=MF;x.fillText("♪",150,50);
 </script></body></html>"""
 
 results = []
@@ -81,12 +101,25 @@ class Engine:
         value = json.loads(text)
         return value if isinstance(value, dict) else {}
 
-    def font(self, data):
+    def font(self, data, family=b"", mode=2):
         sha = hashlib.sha256(data).hexdigest()
-        p = self.lib.web_session_font_call_bin(self.session, data, len(data), b"", sha.encode(), 2)
+        p = self.lib.web_session_font_call_bin(self.session, data, len(data), family, sha.encode(), mode)
         if p:
             self.lib.web_render_free(p)
         return sha
+
+    def bundled_fonts(self, source, request):
+        """The view host's `prepare_fonts` (native-core `FontPlan`): `bundledFonts`, then each
+        named file of the pinned set, checked by SHA-256, with its mode. Answers the families."""
+        answer = self.call(source, dict(request, op="bundledFonts", commands=[]))
+        loaded = []
+        for font in answer.get("fonts", []):
+            data = (FONTS / font["path"]).read_bytes()
+            if hashlib.sha256(data).hexdigest() != font["sha256"]:
+                raise SystemExit("bundled font checksum mismatch: " + font["path"])
+            self.font(data, font["family"].encode(), int(font["mode"]))
+            loaded.append(font["family"])
+        return loaded
 
     def render(self, source, request):
         n = ctypes.c_uint32(0)
@@ -108,8 +141,10 @@ class Engine:
         self.lib.web_session_free(self.session)
 
 
-def run_page(lib, source, folder, url, at_ms, points=(402, 874), scale=3, out=None):
-    """Logs, errors and (share of pixels apart from the most common colour) at `at_ms`."""
+def run_page(lib, source, folder, url, at_ms, points=(402, 874), scale=3, out=None, fonts=None):
+    """Logs, errors and (share of pixels apart from the most common colour) at `at_ms`.
+    `fonts`: a list that gets the families of the bundled fonts loaded before the scripts
+    start, as the view host loads them (`bpk_view_document_start`, issue 1502)."""
     width, height = points[0] * scale, points[1] * scale
     zoom = scale * 100
     engine = Engine(lib, width, height)
@@ -139,6 +174,11 @@ def run_page(lib, source, folder, url, at_ms, points=(402, 874), scale=3, out=No
         if fonts:
             layout["webFonts"] = fonts
         layout["zoomUnit"] = zoom
+        # The bundled fonts before the scripts start (`bpk_view_document_start`): a canvas
+        # script that draws text at start finds its fallback faces held.
+        loaded = engine.bundled_fonts(source, layout)
+        if fonts is not None:
+            fonts.extend(loaded)
         start = engine.call(source, {"op": "scriptSession", "action": "start", "url": url,
                                      "engine": "bubblepop", "width": width, "height": height,
                                      "zoomUnit": zoom, "layout": layout, "instructionsPerMs": 1e12})
@@ -222,6 +262,26 @@ def main():
             out=out / "canvas-500.png" if out else None)
     check("a small canvas page draws its square", share > 0.01 and not errors and not error,
           f"{share * 100:.3f}% of pixels apart from the most common colour")
+
+    families = []
+    with tempfile.TemporaryDirectory() as tmp:
+        logs, errors, share, _, error = run_page(
+            args.lib, EMOJI.encode(), Path(tmp), "https://example.org/emoji.html", 200,
+            out=out / "emoji-200.png" if out else None, fonts=families)
+    line = next((l for l in logs if l.startswith("emoji ")), None)
+    check("the emoji page runs", line is not None and not errors and not error,
+          "; ".join(errors[:2]) or error or "")
+    got = json.loads(line[len("emoji "):]) if line else {}
+    check("the bundled fonts before the scripts include a colour emoji face",
+          any(f.startswith("Noto Color Emoji") for f in families), ", ".join(families))
+    dino, tofu = got.get("dino", [0, 0, 0]), got.get("tofu", [0, 0, 0])
+    note, note_tofu = got.get("note", [0, 0, 0]), got.get("noteTofu", [0, 0, 0])
+    # Particle Rex's own test (`makeSprite`): more than 8 coloured pixels is a colour glyph
+    check("canvas fillText draws U+1F996 in colour (getImageData)", dino[1] > 8,
+          f"{dino[0]} drawn, {dino[1]} coloured")
+    check("canvas fillText draws U+266A from a face that has it, not the missing glyph",
+          note[0] > 40 and note[2] != note_tofu[2], f"{note[0]} drawn; sum {note[2]} against {note_tofu[2]}")
+    check("canvas measureText of U+1F996 has a width", (got.get("width") or 0) > 20, str(got.get("width")))
 
     print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
     return 0 if all(results) else 1
