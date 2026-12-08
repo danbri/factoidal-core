@@ -39,7 +39,9 @@ from urllib.parse import parse_qs, urlsplit
 HERE = Path(__file__).resolve().parent
 RESULTS = []
 POD = "https://foafos-xmpp.fly.dev:8443/"
-W, H, ZOOM = 402 * 3, 874 * 3, 300
+# iPhone 17 Pro width; a tall window (3,000 CSS px) so that the pod and token forms are in the
+# viewport without a scroll (a WebDriver pointer move outside it is refused).
+W, H, ZOOM = 402 * 3, 3000 * 3, 300
 
 
 def check(name, ok, detail=""):
