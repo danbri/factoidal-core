@@ -487,6 +487,35 @@ Java thread); call through `engine_thread::run`. (b) A layout change that adds s
 level fails `tests/stack/layout_depth_stack.py --lib LIB` (budget 40 KiB a level). The page depth
 limit and its whole-page refusal: https://github.com/danbri/factoidal-core/issues/1506.
 
+**The asynchronous host (2026-12-08, https://github.com/danbri/factoidal-core/issues/1505, the main
+thread waits for engine layout).** In browser mode (the app's default) the main thread no longer calls
+the engine. `tools/ios/view-host/src/async_loop.rs` runs the loop of `frame_loop.rs` (the loop of the
+Android host) on one render thread with 64 MiB of stack (`engine_thread::spawn`); `async_view.rs` gives
+the C functions `bpk_async_*`. The display link callback posts the tick facts and returns
+(`bpk_async_tick`); a tick that comes while the render thread is still busy is counted (`ticksBusy`)
+and not queued, so the next tick uses the newest facts. Touches (with UIKit's tap count), keys, pans,
+pinches, long presses, address field edits and pastes go into the same queue, so the loop sees them in
+the order they came. The keyboard focus, the host action and a copy of the address field come back in
+a shared state that the main thread reads at its next tick; UIKit text input sees an engine edit one
+tick later than before. Rules: (a) after `bpk_async_create` no `bpk_view_*` call is made on the main
+thread until `bpk_async_destroy` (checked by `python3 tools/ios/test_start_request.py`: the
+asynchronous part of `BubblePopView.m` calls no `bpk_view_` function); (b) a new input of the iOS host
+becomes a message of `async_view.rs`, not a direct call. Records: `bubblepopFrames` of
+`frame_policy.rs` (with `compositeSame`), `bubblepopFrameSplit`, and once a second
+`{"bubblepopMain":{"mainBlockedMsMax",...,"ticksBusy","renderMessageMsMax","inputQueueWaitMsMax"}}`:
+`mainBlockedMsMax` is the longest call of the main thread into the view host (a lock and a copy),
+`renderMessageMsMax` the longest tick or input on the render thread (the layout that held the main
+thread before). `-BubblePopAsyncLoop 0` keeps the main-thread loop of `BubblePopView.m`; only that loop
+writes the layers, sound, memory, trace, snapshot, WebDriver and GPU-loop records, so a run that needs
+them passes it. `-BubblePopBrowser 0` (the plain bundled page) also uses that loop. Trap found on the
+way: `frame_loop.rs` read `clock_gettime(1)` and `clock_gettime(2)`, the Linux ids of
+CLOCK_MONOTONIC and CLOCK_PROCESS_CPUTIME_ID; on Darwin they are no clocks, the call fails, and every
+time of the loop read 0 (the first presented frame looked like the first one at every frame). Apple
+ids: CLOCK_UPTIME_RAW 8 (the clock of `CADisplayLink.timestamp` and `CACurrentMediaTime`) and
+CLOCK_PROCESS_CPUTIME_ID 12. The process facts of the record (`rssMb`, `threads`) come from
+`/proc/self/status` and are 0 on iOS. Not yet compiled on the Mac or run on the phone when written:
+run `phone.sh host` (trap 16) before a build with it.
+
 **Traps of 2026-12-06 and 2026-12-07 (integration candidate `8dd60bea` to the browser builds of issue 1473).** Each cost a build cycle on the Mac:
 
 1. **The build tree must be a git checkout at the commit.** `build-web-render.sh` takes the engine identity from git at its root (`ENGINE_COMMIT`, `ENGINE_DIRTY`). A plain staged tree (`phone.sh apply`) can embed an empty or wrong commit. Use a git worktree at the full commit id as `BUBBLEPOP_PHONE_TREE`, check `engine-build.txt` (`commit=`, `dirty=false`) after `source`, and check the string in the app binary (`strings BubblePopView | grep ^commit=`). Later host-only builds may bring newer `tools/ios` files into that worktree (`git checkout <sha> -- tools/ios`): the engine identity was recorded at `source` time and does not change.

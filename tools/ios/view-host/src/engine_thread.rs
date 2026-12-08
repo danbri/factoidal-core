@@ -14,9 +14,11 @@
 //! when its caller thread ends (the main thread's companion lives as long as the process).
 //! The companion registers itself with the Lean runtime (`lean_initialize_thread`).
 //!
-//! The caller still waits: on a large page the main thread is busy for the whole layout
-//! (iOS logged "Blown CA Fence Hang", 1,008 ms, 4 s before the crash). A frame loop that
-//! does not wait for the engine is https://github.com/danbri/factoidal-core/issues/1505 (the main thread waits for engine layout).
+//! The caller of `run` still waits: on a large page the main thread was busy for the whole
+//! layout (iOS logged "Blown CA Fence Hang", 1,008 ms, 4 s before the crash). Since 2026-12-08
+//! the iOS host in browser mode runs its whole frame loop on a thread made by `spawn` and the
+//! main thread does not wait (`async_loop`, https://github.com/danbri/factoidal-core/issues/1505,
+//! the main thread waits for engine layout); `run` stays for the calls of other threads.
 
 use std::cell::{Cell, RefCell};
 use std::sync::mpsc;

@@ -83,6 +83,10 @@ measurement task.
 5. **Which thread, and does a frame wait for a script?** An animation that is a function of time
    (`transform`, `opacity`) is computed in the render call; it needs no script turn. Input never waits for
    page scripts (owner, 2026-11-25, `CLAUDE.md`).
+   The UI thread never waits for the engine: the iOS host in browser mode and the Android host post ticks
+   and inputs to one render thread (`tools/ios/view-host/src/async_loop.rs`, issue 1505); a long layout
+   shows as `renderMessageMsMax` and `ticksBusy` of the `bubblepopMain` record, and the main thread's
+   longest call as `mainBlockedMsMax`. A new host input is a message of that queue, not a direct call.
 6. **Which path does each host use?** Name the request fields that each host sends (`layers`, `have`,
    `shell`, `layoutSections`, `nativeAnimation`). A host that does not send the field does not get the fast
    path. State on 2026-12-03, by a search of each host's source: the Deno host sends `layers:true` and
