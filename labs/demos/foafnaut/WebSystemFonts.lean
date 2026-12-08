@@ -273,12 +273,14 @@ private def pushTag (b : ByteArray) (t : String) : ByteArray :=
 /-- The sum of the big-endian 32-bit words of a table, padded with zeros (OpenType section 5,
 "Calculating checksums"). -/
 def tableChecksum (data : ByteArray) : Nat := Id.run do
-  let mut sum := 0
+  -- `UInt32` addition is the sum modulo 2^32: no `Nat` literal of 2^32 (read from text at
+  -- each call, skills/lean4-performance)
+  let mut sum : UInt32 := 0
   for k in [0:(data.size + 3) / 4] do
     let i := 4 * k
-    let byte := fun j => if i + j < data.size then (data.get! (i + j)).toNat else 0
-    sum := (sum + byte 0 * 16777216 + byte 1 * 65536 + byte 2 * 256 + byte 3) % 4294967296
-  return sum
+    let byte := fun j => if i + j < data.size then (data.get! (i + j)).toUInt32 else 0
+    sum := sum + ((byte 0 <<< 24) ||| (byte 1 <<< 16) ||| (byte 2 <<< 8) ||| byte 3)
+  return sum.toNat
 
 /-- An sfnt from a list of tables: the host's `tables` form, a sequence of records `tag` (4
 bytes), `length` (32-bit big-endian) and the table's bytes, as CoreText gives them
@@ -362,6 +364,9 @@ private def wqy : Face := { id := "/usr/share/fonts/wqy.ttc#0", family := "WenQu
 #guard parseName (nameOf { id := "/a:b.ttc", family := "F", form := "file", face := 2 }) ==
   some ("file", 2, "/a:b.ttc")
 #guard parseName "0123abcd" == none
+-- the sum wraps at 2^32; a short last word is padded with zero bytes (OpenType, "Calculating Checksums")
+#guard tableChecksum (ByteArray.mk #[255, 255, 255, 255, 0, 0, 0, 2]) == 1
+#guard tableChecksum (ByteArray.mk #[1, 2, 3]) == 0x01020300
 #guard (inventory? .safe (.object [("systemFaces", .array [])])).isNone
 #guard (inventory? .standard (.object [("systemFaces", .array []), ("systemFonts", .bool false)])).isNone
 #guard ((inventory? .standard (.object [("platform", .string "ios"), ("systemFaces", .array [
