@@ -214,6 +214,10 @@ pub struct Period {
     pub renders: u32,
     pub turns: u32,
     pub skipped: u32,
+    /// Render calls whose answer was 2 (`compositeSame`: the engine says the composed picture is
+    /// the one on screen; no submit). They are in `renders` and not in the frame times, so
+    /// `renders - compositeSame` is the count of new pictures (issue 1511).
+    pub composite_same: u32,
     /// Script work of the ticks (document start, resize start, presentation and network turns),
     /// in ms: the part of a frame outside the render call (issue 1495, moto g06: 385 of 425 ms).
     turn_ms: f64,
@@ -296,13 +300,13 @@ impl Period {
             "{{\"bubblepopFrames\":{count},\"platform\":\"{platform}\",\"seconds\":{seconds:.3},\
 \"fps\":{fps:.1},\"frameMsMedian\":{median:.1},\"frameMsMax\":{max:.1},\"renderMsMean\":{rmean:.1},\
 \"width\":{width},\"height\":{height},\"scale\":{scale:.2},\"ticks\":{ticks},\"renders\":{r},\
-\"turns\":{turns},\"skipped\":{skipped},\"cpuMs\":{cpu:.1},\"cpuShare\":{share:.2},\
+\"turns\":{turns},\"skipped\":{skipped},\"compositeSame\":{same},\"cpuMs\":{cpu:.1},\"cpuShare\":{share:.2},\
 \"rssMb\":{rss:.1},\"rssPeakMb\":{peak:.1},\"threads\":{threads},\"thermal\":\"{thermal}\",\
 \"lowPower\":{low},\"displayHz\":{hz:.0},\"turnMsMean\":{tmean:.1},\"lagMsMean\":{lmean:.1},\
 \"lagMsMax\":{lmax:.1},\"tickGapMsMax\":{gap:.1}}}",
             fps = count as f64 / seconds,
             rmean = self.render_ms / f64::from(renders),
-            ticks = self.ticks, r = self.renders, turns = self.turns, skipped = self.skipped,
+            ticks = self.ticks, r = self.renders, turns = self.turns, skipped = self.skipped, same = self.composite_same,
             share = cpu / (seconds * 1000.0), rss = p.rss_mb, peak = p.rss_peak_mb,
             threads = p.threads, thermal = json_text(&d.thermal), low = d.low_power,
             hz = d.display_hz,
@@ -470,7 +474,8 @@ mod tests {
         period.frame(8.0, 5.0);
         period.frame(30.0, 20.0);
         period.frame(12.0, 6.0);
-        period.renders = 3;
+        period.renders = 4;
+        period.composite_same = 1;
         period.ticks = 4;
         period.turns_took(400.0);
         period.lag(2.0);
@@ -483,6 +488,7 @@ mod tests {
         let line = period.record(11.0, &p1, &d, 720, 1600, 2.0, "android").expect("a record");
         assert!(line.contains("\"bubblepopFrames\":3"), "{line}");
         assert!(line.contains("\"frameMsMax\":30.0"), "{line}");
+        assert!(line.contains("\"renders\":4") && line.contains("\"compositeSame\":1"), "{line}");
         assert!(line.contains("\"frameMsMedian\":12.0"), "{line}");
         assert!(line.contains("\"cpuMs\":300.0"), "{line}");
         assert!(line.contains("\"cpuShare\":0.30"), "{line}");

@@ -1507,6 +1507,36 @@ the scene shader text about 190 M).
   (`def t : Thunk T := Thunk.mk fun _ => build`), read with `t.get` inside the functions that
   use it. `def table : T := t.get` would run it at the start again.
 
+## A per-pixel array for each draw (paid for 2026-12-08)
+
+Issue https://github.com/danbri/factoidal-core/issues/1502 (Particle Rex script turn): the Lean
+Canvas 2D raster made a `FloatArray` of coverage for each draw, sized to the draw's box. A
+full-canvas `fillRect`, a large polygon and the frame's `clip()` each made 1.4 M Floats (11 MB) on
+an 804x1748 canvas, first zeroed by a `for` loop, then written again. The turn was 70 to 80 ms
+median; the raster was about 75% of it.
+
+- Do not make a per-pixel array that a separable or a row-local form gives. An axis-aligned
+  rectangle's coverage is `min 1 (cols[i] * rows[j])`: keep the two share arrays
+  (`Coverage.rect`). A polygon's coverage is consumed row by row: scan a row into one buffer and
+  composite it at once (`PageCanvas.fillOver`, `clipMaskEdges`).
+- When an array must exist, push the values in order (zeros included) in place of a zeroed array
+  that a second pass writes into (`coverageIn`, `clipMask`).
+- Keep the old function as the reference and compare Float bits or bytes in a `#guard`
+  (`PageCanvas/Tests.lean`: `coverageInRef`, `rectCoverageRef`, `fillOverFails`). Share the
+  statements, not a copy: `scanRow` is the loop body of the reference, used by the fast forms.
+- A `Nat` column passed along a per-pixel tail call costs two `Nat` operations a pixel; pass a
+  `USize` and convert only where a `Nat` is needed.
+- One scratch array a row, emptied with `Array.shrink 0` (in place when unique), in place of `#[]`
+  for each sample row.
+- Result on Linux x86-64 (the same 60 turns, 402x874 at scale 3, minimum of three interleaved
+  runs, load 4 to 5): turn CPU time median 68 ms before, 51 ms after
+  (`tools/ios/bench-canvas-turn.py`). The rest is per-pixel compositing (`overSpan`, 27% of the
+  turn), the row sums (`rowSet`, 10%) and pattern sampling (`samplePattern`, 6%).
+- Measure a page's draw groups by cutting them out of a copy of the page
+  (`bench-canvas-turn.py --page`): Particle Rex's script alone was 1.7 ms of a 55 ms turn. This VM
+  has no hardware counters (`perf stat` gives `<not supported>`), so compare the minimum of
+  interleaved runs.
+
 ## Verification and measurement
 
 After a semantic hot-path change, run the closest Lean guards and targeted

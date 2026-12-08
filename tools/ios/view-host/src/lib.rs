@@ -46,6 +46,8 @@ mod surface;
 mod frame_policy;
 mod frame_loop;
 mod engine_thread;
+mod async_loop;
+mod async_view;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
