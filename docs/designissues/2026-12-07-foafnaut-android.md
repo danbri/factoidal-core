@@ -433,3 +433,122 @@ later starts.
   79 passed, 0 failed; of `native-renderer` 34 passed, 0 failed, 10 ignored (GPU); `frame_policy.rs`
   9 passed; `cargo check` of the view host for `aarch64-apple-ios` (stub SDK) and the Android
   `check` step: exit 0.
+
+## 14. Second and third phone runs (2026-12-08): compile time, frame interval, start, keyboard
+
+APK of `bc3ae12766`, moto g06, records from `adb logcat -s Foafnaut` (coordinator). Owner, 03:00 UTC,
+verbatim: "Android still has black screen issue and i couldn't type in and visit an url. The animation
+is slow and janky but not terrible for a first cut."
+
+| Run | Measured |
+| --- | --- |
+| Start 1 (empty pipeline cache) | `gpuPipeline` raster 23,797.5 ms (21,509 bytes of WGSL), composite 27.9 ms; first frame 25,216.7 ms, of which `encode` 23,846.9 |
+| Start 2 (cache read, 404,394 bytes) | raster 35.6 ms, composite 1.9 ms; first frame 5,349.9 ms, of which the render call 354.1 |
+| Steady (start 2) | frames every 425 to 1,137 ms with render calls of 25 to 50 ms; 5 of 8 ticks skipped; `cpuShare` 0.97 to 1.70; RSS 333 to 341 MB |
+
+No ANR in either start: the render thread of section 13.2 works.
+
+### 14.1 The raster pipeline: 16 inlined copies of `samplePixel`
+
+The scene shader (`sceneShader` in `labs/demos/foafnaut/SVG.lean`; the plain form, the grouped form and
+the two layer raster forms) called `samplePixel` at 16 sites in the fragment: 4 samples, then 12 more
+at an edge. `samplePixel` holds the tile walk, the item loop, the switch over the shape kinds, the
+dash loop, and calls to `windingContains`, `pathWinding` and `paintSample` (2 sites, each with
+`imageSample` and its 5 `texel` calls). GPU compilers inline every function, so the driver compiled 16
+copies. naga's SPIR-V keeps the functions (it does not show the cost); Mesa's lavapipe inlines them
+as the phone drivers do, so it does.
+
+Change: the fragment is a loop over an array of the 16 offsets with one `samplePixel` call. The sums
+are those of the unrolled form (`total` starts at 0 and adds the samples in the same order; the
+spread of the first four is the same maximum minus the same minimum), so the picture does not change.
+
+Measured on Linux (4-vCPU VM, Mesa lavapipe, llvmpipe LLVM 20.1.2), `create_shader_module` plus
+`create_render_pipeline`, two runs each (`pipeline_compile_time` in `native-renderer/src/gpu.rs`):
+
+| Text | Bytes | Call sites | ms |
+| --- | --- | --- | --- |
+| plain, before | 21,546 | 16 | 1,546 to 1,623 |
+| grouped, before | 22,388 | 16 | 1,380 to 1,680 |
+| plain, loop | 20,983 | 1 | 411 to 472 |
+| grouped, loop | 21,825 | 1 | 385 to 453 |
+
+A factor of 3.5 to 4 on lavapipe. Expected on the Mali-G52, if the same factor holds: about 6 s in
+place of 23.8 s on a first start. Not measured on the phone. A further change (one `paintSample` call
+site for fill and stroke) gave 353 to 394 ms, inside the spread: not made.
+
+### 14.2 The pipeline is compiled while the document starts
+
+The plain and layer pipelines were made in the first render call, after the document start (about 4
+to 5 s on the phone): the two waits were in series. New engine op `gpuShaders` (`WebDocument.lean`)
+answers the shader texts, which do not depend on the page. At the first tick the view host calls
+`bpk_view_prepare_gpu` before the document start: it makes the device, asks for `gpuShaders`, and a
+thread (`gpu-warm`) compiles the frame path's pipeline (layer raster with layers on, else the plain
+scene shader) into the Vulkan pipeline cache and drops it. The frame's own pipeline is then a cache
+hit (start 2: 35.6 ms). The first frame joins the thread before it makes a pipeline. Only where the
+device has a pipeline cache (Vulkan); elsewhere it would compile twice. Lines: `gpuWarm` (`started`,
+`deviceMs`; then `finishedBefore`, `waitMs`), `gpuPipeline` kinds `warmRaster` and `warmScene`.
+
+Expected first start: document start and compile together, so the first frame at about the larger
+of the two (4 to 6 s) in place of their sum. Not measured on the phone.
+
+### 14.3 The frame interval
+
+Facts from the split lines: `frameMs` 425 with `renderMs` 40, so about 385 ms of a tick was outside
+the render call. Outside the render call a tick runs the document start or resize, the script
+presentation turn and the network turn (`frame_loop.rs`). The split line did not show which; now it
+does: `bubblepopFrameSplit.tick` has `lag` (vsync to the start of work), `gap` (since the start of the
+last tick), `documentStart`, `presentation` and `network`, and the record of each second has
+`turnMsMean`, `lagMsMean`, `lagMsMax` and `tickGapMsMax`.
+
+Changes that do not need that split:
+
+- The render thread runs at `THREAD_PRIORITY_URGENT_DISPLAY`, with an ADPF performance hint session
+  (`PerformanceHintManager`, API 31 and later) that gets the work time of each tick against the
+  display period. Without them the scheduler can keep the thread on a Cortex-A55 at a low clock.
+  Line: `bubblepopHint`.
+- While the page animates, `doFrame` asks for the next vsync before the tick's work, and takes the
+  request back when the tick says the loop stops. A tick longer than one period then starts the next
+  one at the first vsync after it, not one period later (section 13.6: render 17 to 21 ms gave a
+  frame every 33 ms).
+
+Open: if `presentation` is the 385 ms, the script turn of the ident page is the next work (BubblePopJS
+on a Cortex-A55); a simpleperf run on the phone names the functions (skill, "Profile on the phone").
+
+### 14.4 The first frame of a second start: 5.0 s outside the render call
+
+The same parts as 14.3, at start. `bubblepopStartup` lines, once at the first presented frame:
+`side: host` (`threadStartMs`, `pageReadMs`, `fontsCopyMs`, `createMs`, `sinceOnCreateMs`) and
+`side: engine` (`firstTickAfterCreateMs`, `documentStartMs`, `presentationMs`, `networkMs`,
+`renderMs`, `ticks`, `renders`, `skipped`, `totalMs`). The engine line is written again for the
+first frame after each navigation.
+
+### 14.5 Width 1570, height 597
+
+These are surface pixels of the phone in landscape: a width of 1,570 is more than the 720 pixels of
+the display's short side, so the long side was horizontal (the system bars take the other 70 and 123
+pixels). Portrait gave 720 by 1,517. The activity follows
+the sensor (no `screenOrientation`; `configChanges` has `orientation`), so the phone was turned. Not
+a defect; a `bubblepopSurface: changed` line now gives the orientation and the display size.
+
+### 14.6 The black screen
+
+Which case it is is not known: the first start shows only the black surface for the 25 s compile;
+a return to the app replaces the surface (13.3). Changes: a state label `Foafnaut: starting` shows
+until the first presented frame; lines `bubblepopSurface` (`created`, `changed`, `destroyed`,
+`firstPresented` with `msAfterSurface` and the surface number) and `bubblepopLifecycle` (`pause`,
+`resume`). The next run says which case it is: a `changed` line with no `firstPresented` after it is
+a surface that never got a frame.
+
+### 14.7 Typing into the address field
+
+Cause: the address field got no text. Gboard sends a word as composing text (`setComposingText`).
+`PageView` used `BaseInputConnection` in its fallback mode and overrode `commitText` only, so the
+composing text stayed in the connection's own buffer and went out at `finishComposingText` as one
+`ACTION_MULTIPLE` key event, which `sendKeyEvent` dropped (it took `ACTION_DOWN` only). Go then sent
+Return for an empty field. Change: `ImeText` (pure Java) turns `setComposingText`, `commitText`,
+`finishComposingText`, `deleteSurroundingText`, `performEditorAction` and `ACTION_MULTIPLE` into the
+engine's keys (text, Backspace, Return), and sends composing text while it is typed (Backspace for the
+code points that changed). `showKeyboard` calls `restartInput`, because the view had the focus before
+the field did. Test: `tools/android/test_ime_text.py` (javac and java on Linux; the edit sequences of
+a composing keyboard and of a per-letter keyboard). The JNI and engine path of the keys is the one
+the iOS host uses (`bpk_view_input` kinds 9 and 16); it is not run on Linux by this test.
