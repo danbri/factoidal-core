@@ -656,6 +656,9 @@
       super(type, init); const s = state(this), d = initOf(init);
       s.data = d.data === undefined ? null : d.data; s.origin = String(d.origin ?? ''); s.lastEventId = String(d.lastEventId ?? '');
       s.source = d.source ?? null; s.ports = Object.freeze([...(d.ports ?? [])]);
+      // MessageEventInit's `userActivation` (tentative, html/user-activation/message-event-init):
+      // the UserActivation object given, else null.
+      s.userActivation = d.userActivation ?? null;
     }
     initMessageEvent(type, bubbles = false, cancelable = false, data = null, origin = '', lastEventId = '', source = null, ports = []) {
       if (state(this).dispatching) return;
@@ -663,7 +666,7 @@
       Object.assign(state(this), { data, origin: String(origin), lastEventId: String(lastEventId), source, ports: Object.freeze([...ports]) });
     }
   }
-  getters(MessageEvent, ['data', 'origin', 'lastEventId', 'source', 'ports']);
+  getters(MessageEvent, ['data', 'origin', 'lastEventId', 'source', 'ports', 'userActivation']);
   // WebSockets §3.4: the event of a closed connection.
   class CloseEvent extends Event {
     constructor(type, init = undefined) {
@@ -19132,7 +19135,9 @@
         const r = chk(n.query(0, 187, [value.length, start, end, clamp(this, s.start), clamp(this, s.end), replacement.length, mode].join(' '))).split(' ').map(Number);
         const next = value.slice(0, r[0]) + replacement + value.slice(r[1]);
         const dir = s.dir;
-        if (next !== value) { if (this instanceof T) this.textContent = next; else setInputValue(this, next); }
+        // HTML §4.10.18 setRangeText step 9: the raw value changes and the dirty value flag is
+        // set; a textarea's DOM does not change (op 169 `s`, DOM.Forms.textareaRawValue).
+        if (next !== value) { if (this instanceof T) chk(n.query(nodeId(this), 169, 's' + next)); else setInputValue(this, next); }
         setSel(this, r[2], r[3], mode === 'preserve' ? dir : 'none');
       });
     }
