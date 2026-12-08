@@ -80,6 +80,9 @@ pub struct LayerRequest {
     pub enabled: bool,
     pub have: Vec<u32>,
     pub shaders: u32,
+    /// The canvas images the renderer holds and the canvas shader version (contract 9.12).
+    pub canvas_images: Vec<u32>,
+    pub canvas_shaders: u32,
     pub limits: LayerLimits,
 }
 
@@ -111,6 +114,11 @@ impl LayerRequest {
         // record): a page canvas is a texture that it keeps (issue
         // https://github.com/danbri/factoidal-core/issues/1502).
         fields.insert("compositeCanvas".into(), true.into());
+        // It draws page canvas ops on its GPU (contract 9.12, issue 1502): the engine keeps the
+        // draws of each canvas and sends them in place of its pixels.
+        fields.insert("gpuCanvas".into(), true.into());
+        fields.insert("canvasImages".into(), Value::from(self.canvas_images.clone()));
+        fields.insert("canvasShaders".into(), self.canvas_shaders.into());
         fields.insert("compositeHave".into(), Value::from(self.have.clone()));
         fields.insert("compositeShaders".into(), self.shaders.into());
         fields.insert("layerLimits".into(), Value::Object(self.limits.fields()));
@@ -133,6 +141,8 @@ mod tests {
             enabled: true,
             have: vec![7, 19],
             shaders: 2,
+            canvas_images: Vec::new(),
+            canvas_shaders: 0,
             limits: LayerLimits {
                 texture_dimension: Some(4096),
                 layer_bytes: 100,
@@ -160,6 +170,7 @@ mod tests {
         assert_eq!(render["compositeRefused"], json!([19]));
         assert_eq!(render["compositeHave"], json!([7, 19]));
         assert_eq!(render["compositeCanvas"], true);
+        assert_eq!(render["gpuCanvas"], true);
         assert_eq!(render["layerLimits"]["memoryWarning"], true);
         let mut reused = render.clone();
         facts

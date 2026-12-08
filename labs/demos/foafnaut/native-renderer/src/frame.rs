@@ -209,6 +209,10 @@ mod tests {
             clear: [1.0; 4],
             rasters: vec![],
             pixel_updates: vec![],
+            canvas_draws: vec![],
+            canvas_images: vec![],
+            canvas_shader_version: 0,
+            canvas_wgsl: None,
             release: vec![],
             ops: vec![layers::CompositeOp {
                 raster: 7,

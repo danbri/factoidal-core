@@ -1164,6 +1164,8 @@ impl<'window> Gpu<'window> {
                 .layers
                 .as_ref()
                 .map_or(0, layers::Compositor::shader_version),
+            canvas_images: self.layers.as_ref().map_or_else(Vec::new, |layers| layers.canvas.images()),
+            canvas_shaders: self.layers.as_ref().map_or(0, |layers| layers.canvas.shader_version()),
             limits: LayerLimits {
                 texture_dimension: Some(self.texture_dimension()),
                 layer_bytes: layers::LAYER_BUDGET_BYTES,

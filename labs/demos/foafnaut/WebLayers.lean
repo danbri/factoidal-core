@@ -222,6 +222,10 @@ structure Input where
   /-- `compositeCpu: true` (tests): each new raster also carries its CPU pixels
   (`NativeSVG.Scene.rgbaLayer`, premultiplied RGBA) as `pixelsSection`. -/
   cpu : Bool := false
+  /-- `canvasShaders`: the version of the canvas op shader that the host holds (contract 9.12). -/
+  canvasShaders : Nat := 0
+  /-- `canvasImages`: the ids of the canvas images that the host holds (9.12). -/
+  canvasImages : List UInt32 := []
 
 /-! ## Bounds, clips and the sub-scene -/
 
@@ -808,7 +812,7 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
           target := r
       found := some target
       for (id, img) in d.draws.images do
-        if imageIds.contains id then continue
+        if imageIds.contains id || input.canvasImages.contains id then continue
         imageIds := imageIds.push id
         canvasImages := canvasImages ++ [.object [("id", .number (toString id)), ("width", .number (toString img.width)),
           ("height", .number (toString img.height)), ("bytesSection", .number (toString sections.size))]]
