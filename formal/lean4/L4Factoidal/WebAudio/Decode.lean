@@ -123,7 +123,7 @@ def kernelExact (u : Float) : Float := kernelExactWith (besselI0 kaiserBeta) u
 
 /-- `K` at `i / tableSteps`, for `i` from 0 to `zeroCrossings * tableSteps + 1`, with the
 denominator of `kernelExact` passed as `i0b`. -/
-def kernelTableWith (i0b : Float) : FloatArray := Id.run do
+@[never_extract] def kernelTableWith (i0b : Float) : FloatArray := Id.run do
   let mut a := FloatArray.emptyWithCapacity (zeroCrossings * tableSteps + 2)
   for i in [0:zeroCrossings * tableSteps + 2] do
     a := a.push (kernelExactWith i0b (i.toFloat / tableSteps.toFloat))
@@ -131,16 +131,36 @@ def kernelTableWith (i0b : Float) : FloatArray := Id.run do
 
 /-- `K` at `i / tableSteps`, for `i` from 0 to `zeroCrossings * tableSteps + 1`. The denominator
 `besselI0 kaiserBeta` is computed once for the table, not once for each of the 65,538 entries
-(issue 1398: 404 M instructions at process start, half of them for the denominator). -/
-def kernelTable : FloatArray := kernelTableWith (besselI0 kaiserBeta)
+(issue 1398: 404 M instructions at process start, half of them for the denominator). Made at its
+first use, not at process start (issue 1495: the table was still 402 M instructions of the library's
+initialisation, 10% of the start of the bundled page on Android; a page with no resampling never
+needs it): a constant of type `FloatArray` is computed when the module is initialised. -/
+@[never_extract] def kernelTableCompute (_ : Unit) : FloatArray := kernelTableWith (besselI0 kaiserBeta)
+
+/-- The table, computed at its first use (`kernelTableCompute`). -/
+def kernelTableLazy : Thunk FloatArray := Thunk.mk kernelTableCompute
+
+/-- The table, forced. `never_extract`: a call is not made into a constant of the module's
+initialisation. -/
+@[never_extract] def forceKernelTable (t : Thunk FloatArray) : FloatArray := t.get
+
+/-- The table (`kernelTableLazy`, forced at the first call). -/
+@[never_extract] def kernelTable (_ : Unit) : FloatArray := forceKernelTable kernelTableLazy
+
+theorem forceKernelTable_mk (f : Unit → FloatArray) : forceKernelTable (Thunk.mk f) = f () := rfl
+
+theorem kernelTable_unfold : kernelTable () = kernelTableCompute () :=
+  forceKernelTable_mk kernelTableCompute
 
 /-- Kind: equivalence. Says: each entry is `kernelExact` of its point, as when the table called
 `kernelExact` for each entry. Does not say: anything about the values of `Float` operations. -/
-theorem kernelTable_eq : kernelTable = Id.run (do
+theorem kernelTable_eq : kernelTable () = Id.run (do
     let mut a := FloatArray.emptyWithCapacity (zeroCrossings * tableSteps + 2)
     for i in [0:zeroCrossings * tableSteps + 2] do
       a := a.push (kernelExact (i.toFloat / tableSteps.toFloat))
-    return a) := rfl
+    return a) := by
+  rw [kernelTable_unfold]
+  rfl
 
 /-- `K(u)` for `u ≥ 0` by linear interpolation in the table. -/
 def kernelAt (u : Float) : Float :=
@@ -148,7 +168,8 @@ def kernelAt (u : Float) : Float :=
   let i := p.floor.toUInt64.toNat
   if i ≥ zeroCrossings * tableSteps then 0.0 else
   let f := p - i.toFloat
-  kernelTable.get! i * (1.0 - f) + kernelTable.get! (i + 1) * f
+  let table := kernelTable ()
+  table.get! i * (1.0 - f) + table.get! (i + 1) * f
 
 /-- Half the number of taps: `ceil(L / fc)`. -/
 def halfTaps (fc : Float) : Nat := (zeroCrossings.toFloat / fc).ceil.toUInt64.toNat
@@ -381,7 +402,7 @@ def maxDev (out : FloatArray) (v : Float) (lo : Nat) : Float := Id.run do
 #guard kernelAt 0.0 == 1.0
 #guard (kernelAt 0.3333 - kernelExact 0.3333).abs < 3e-7
 #guard (kernelAt 12.7071 - kernelExact 12.7071).abs < 3e-7
-#guard kernelTable.size == 32 * 2048 + 2
+#guard (kernelTable ()).size == 32 * 2048 + 2
 -- I0(0) = 1, I0(1) = 1.2660658777520084.
 #guard besselI0 0.0 == 1.0 && (besselI0 1.0 - 1.2660658777520084).abs < 1e-15
 -- Output lengths.

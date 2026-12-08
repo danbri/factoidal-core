@@ -831,7 +831,9 @@ pub(crate) mod layers_run {
                         ops * 2 * COMPOSITE_SLOT_FLOATS,
                     )?;
                     let mut raster_plan: Option<layers::RasterPlan> = None;
-                    for raster in &frame.rasters {
+                    // pixel rasters (contract 9.11, page canvases) have no scene and no plan, as
+                    // in the host (`Gpu::present_composite_with`)
+                    for raster in frame.rasters.iter().filter(|raster| raster.pixels.is_none()) {
                         let p = bubblepop_native_renderer::gpu::raster_plan(
                             &engine,
                             &device_limits,
@@ -849,12 +851,12 @@ pub(crate) mod layers_run {
                     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
                     let mut encoder =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-                    if let Some(p) = &raster_plan {
+                    if !frame.rasters.is_empty() || !frame.pixel_updates.is_empty() {
                         compositor.encode_rasters(
                             &device,
                             &queue,
                             &mut encoder,
-                            Some(p),
+                            raster_plan.as_ref(),
                             &frame,
                             raster_timed,
                         )?;

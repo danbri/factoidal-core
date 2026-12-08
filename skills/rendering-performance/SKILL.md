@@ -575,6 +575,14 @@ older page file with no sound at load, and their frame rates were read as "with 
     document starts (`bpk_view_prepare_gpu`, `gpuWarm` line). Record: section 14 of
     `docs/designissues/2026-12-07-foafnaut-android.md`.
 
+30. The thread that does the work needs the priority, not the thread that waits for it (moto g06,
+    2026-12-08): the frame loop's render thread had display priority and a hint session, but the
+    engine ran on the view host's engine thread at normal priority. One presentation turn took 4.4 s
+    on a second start against 0.5 s on a first start, where a compile on another thread kept the
+    clocks up. Check: `bubblepopEngineThread.set` true and `bubblepopHint.engineTid` not 0. A shader
+    also holds only the draw kinds of its scene (`shaderKinds`); a host draws with any held pipeline
+    whose kinds hold the scene's. Record: section 15 of `docs/designissues/2026-12-07-foafnaut-android.md`.
+
 ## Not measured or not built yet
 
 GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply

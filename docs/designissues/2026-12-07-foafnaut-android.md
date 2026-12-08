@@ -611,3 +611,93 @@ What this branch gives and what it does not:
   the engine would make the shader text from the scene's kinds (`Scene.wgsl` ignores its scene today),
   and the layer raster path would need a shader text for each raster (the host keeps one). Then the
   first frame uses the small pipeline and the full one compiles in the background (target c).
+
+## 15. First use (2026-12-08): shader kinds, the engine thread's priority, fonts, cover colour
+
+Branch `wip/1495-first-use`. Coordinator's phone runs of `f354c2d4f5` (moto g06, landscape
+1,570 x 597, muted), before this branch:
+
+| Start | Host | Pipeline | Engine | First frame |
+| --- | --- | --- | --- | --- |
+| first (`pm clear`) | fonts copy 482 ms, create 390 ms | `warmRaster` 20,946 bytes 1,047.7 ms, done before the first frame | document start 767 ms, presentation 509 ms, render 251 ms | 1,560.8 ms |
+| second | fonts walk 118 ms, create 347 ms | `warmRaster` 31.3 ms (cache) | document start 645 ms, presentation 4,390 ms, render 207 ms | 5,254.5 ms |
+
+Steady state (both starts): 17 to 29 frames per second, frame interval median 32 to 35 ms (every
+second vsync), render 11 to 21 ms, script turn 10 to 13 ms, `cpuShare` 1.2, RSS 472 to 477 MB.
+
+### 15.1 The 4.4 s presentation turn of the second start: the engine thread's priority
+
+One tick before the first frame (`ticks` 1), so the 4,390 ms is one call: the first full
+presentation turn of the bundled page, with an advance of 0 ms (the view clock starts at the first
+presented frame). The same call took 509 ms on the first start. What differs: on the first start
+the `gpu-warm` thread compiled for 1.0 s at the same time; on the second start it ended after 31 ms.
+Every engine call runs on the view host's engine thread (`engine_thread.rs`, 64 MiB stack). The
+Java render thread had `THREAD_PRIORITY_URGENT_DISPLAY` and the performance hint session, but it
+only waits for the engine thread, which had normal priority and was in no session. A ratio of 8.6
+is the ratio of a Cortex-A55 at a low clock to a Cortex-A75 at a high clock. This is a reading of
+the evidence; the run after this branch decides it.
+
+Change: the engine thread takes the nice value of the thread that made it (the render thread), and
+its thread id goes into the hint session (`BubblePopNative.engineTid`). Lines:
+`bubblepopEngineThread` (`tid`, `nice`, `set`), `bubblepopHint.engineTid`.
+
+### 15.2 A shader for each set of draw kinds
+
+The scene shader and the layer raster shaders now hold code only for the draw kinds that the scene
+uses (`NativeSVG.Primitive.shaderKinds`: bits ellipse 1, line 2, polygon 4, path 8, dash pieces 16,
+paint records 32; rectangles and circles always). The text of all kinds (63) is the text before
+this change, character for character (`#guard`s in `SVG.lean`), so the fixtures and the shader test
+options keep working. The texts are made at first use and kept (`Thunk` tables of 64 for each form).
+
+- Scene frames carry `shaderKinds` and `shaderForm` (0 plain, else the group stack depth).
+- Composite frames: a host that sends `rasterShaderKinds` (the keys `2 * kinds + grouped` that it
+  holds) gets `shaderKinds` on each new raster and `rasterShaders` (`key`, `kinds`, `grouped`,
+  `wgsl`) for each key it does not hold. A host that does not send it gets the texts of all kinds,
+  as before (the iOS host until it updates `LayerRequest`, which it shares).
+- `gpuShaders` adds `kindsAll`, `kindsBase` (8: rectangles, circles, paths), `rasterWgslBase` and
+  `sceneWgslBase`.
+- Host (`native-renderer`): a frame uses a held pipeline of the same form whose kinds hold the
+  scene's (`kinds_cover`: bit inclusion); else it compiles the scene's own text. The warm thread
+  compiles the base text, then the text of all kinds, and keeps the pipelines (`Warmed`); a frame
+  takes the finished ones and never waits for the thread (`wait_warm` is gone). A pipeline of all
+  kinds draws every later scene, so a page that needs a new kind after the warm thread ends
+  compiles nothing. Lines: `gpuPipeline` with `kinds` (`frame`, `warmRaster`, `warmScene`,
+  `raster`), `frameHeld`.
+
+Why a larger text draws the same pixels: the code that a smaller text leaves out is the switch case
+or the dash loop of records that the scene does not have, and the paint table lookups of rows that
+have no table entry (`w >= 0`, returned as they are in both texts).
+
+### 15.3 Fonts
+
+The 18 MB font copy of the first start was 482 ms, and the second start still spent 118 ms in
+`AssetManager.list`. The APK now has `fonts-index.txt` (path and size of each file); the app copies
+the listed files on 4 threads and writes `fonts/.copied` with a key of the index. A start whose
+marker has the same key copies and lists nothing. The engine already reads only the faces that it
+asks for (`bubblepopFonts prepared loaded 3`).
+
+### 15.4 Cover colour
+
+Until the first engine picture of a surface, the page view shows the canvas colour of the theme
+(CSS Color 4 system colour `Canvas`: white, or #121212 in night mode), with the `Foafnaut: starting`
+label, in place of the black of an empty surface. A new surface (a return to the app) gets the
+cover again. Open: the page's own background colour from the engine's first answer.
+
+### 15.5 Particle Rex in the layers gate
+
+Cause: since the canvas work (issue 1502) the engine composites a page with canvases only for a
+host that takes pixel rasters (`compositeCanvas`). The gate (`layers_run`) did not send it, so the
+engine gave a plain frame with no `compositeFallback` field, and the gate stopped ("sample with no
+composite frame"). Two changes: the gate sends the request fields of the desktop host
+(`compositeCanvas`, `rasterShaderKinds`), and the engine gives a reason whenever a host asked for
+composite frames and got a plain one (`canvas-not-taken`, `canvas-marks`, `canvas-paint`, `form`,
+`shell-over-page`).
+
+### 15.6 Render plus turn does not fit 16.7 ms
+
+Not changed in this branch. The turn (10 to 13 ms) and the engine part of the render run on the same
+engine thread, which ran at normal priority (15.1); the next phone run gives the steady numbers with
+the thread at display priority first. Running turn N+1 while frame N renders needs the frame loop to
+not wait for the engine: that is the async frame loop of https://github.com/danbri/factoidal-core/issues/1505
+(the main thread waits for engine layout), in work for iOS on the shared `frame_loop.rs`. A lower
+render scale does not shorten the script turn.
