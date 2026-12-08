@@ -205,6 +205,73 @@ def noiseFloats (n seed : Nat) : FloatArray :=
 #guard diffCovs.all fun cov => [none, some (noiseMask (diffW * diffH) 7)].all fun old =>
   clipMask diffW (diffW * diffH) cov old == clipMaskRef diffW (diffW * diffH) cov old
 
+/-! ### The rectangle form and the pushed polygon coverage (issue 1502)
+
+The reference of a rectangle's coverage is `rectCoverageRef` (a value for each pixel, from
+`rectCoverageInRef`), and the reference of a polygon's coverage is `coverageInRef` (a zeroed
+array written by `rowSums`). The checks compare Float bits, then the bytes of every draw kind. -/
+
+/-- Rectangles: whole, fractional, larger than the canvas, one pixel, empty, thin, negative. -/
+def rectCases : List (Float × Float × Float × Float) :=
+  [(0, 0, 64, 40), (3.25, 2.5, 50.75, 31.5), (-5, -5, 100, 100), (10.2, 10.3, 10.7, 10.9),
+   (1, 1, 1, 3), (0.5, 0.5, 63.5, 39.5), (7, 3.9, 7.1, 36.2), (-3.7, 12.01, 20.4, 12.99),
+   (63.9, 39.9, 70, 45), (2, 2, 2, 2), (30.5, -10, 31.25, 60)]
+
+def floatBits (a : FloatArray) : Array UInt64 := a.data.map Float.toBits
+
+-- The rectangle form has, pixel for pixel, the values of the reference.
+#guard rectCases.all fun (x0, y0, x1, y1) =>
+  let c := rectCoverage diffW diffH x0 y0 x1 y1
+  let r := rectCoverageRef diffW diffH x0 y0 x1 y1
+  c.box == r.box && c.spans == r.spans && floatBits c.dense.cov == floatBits r.cov && c.full == r.full
+
+-- A rectangle with every share 1 is full; one with a fractional edge is not.
+#guard (rectCoverage diffW diffH 0 0 64 40).full && !(rectCoverage diffW diffH 0 0 63.5 40).full
+
+/-- Polygons: a triangle, a ring (even-odd and nonzero), many small shapes on one row, a shape
+larger than the canvas, a sliver, a star whose edges cross. -/
+def polyCases : List (Array Poly × FillRule) :=
+  [(#[⟨FloatArray.mk #[2, 1, 60, 8, 20, 39], true⟩], .nonzero),
+   (#[⟨FloatArray.mk #[0, 0, 64, 0, 64, 40, 0, 40], true⟩, ⟨FloatArray.mk #[10, 10, 30, 10, 30, 30, 10, 30], true⟩], .evenodd),
+   (#[⟨FloatArray.mk #[0, 0, 64, 0, 64, 40, 0, 40], true⟩, ⟨FloatArray.mk #[10, 10, 30, 10, 30, 30, 10, 30], true⟩], .nonzero),
+   ((List.range 12).toArray.map fun k => ⟨FloatArray.mk #[nf (5 * k) + 0.3, 3.7, nf (5 * k) + 3.9, 4.1, nf (5 * k) + 2.2, 9.6], true⟩, .nonzero),
+   (#[⟨FloatArray.mk #[-20, -7, 90, 3, 70, 60, -9, 51], true⟩], .nonzero),
+   (#[⟨FloatArray.mk #[31.2, 0.4, 31.9, 0.4, 32.6, 39.7], true⟩], .evenodd),
+   (#[⟨FloatArray.mk #[32, 2, 40, 36, 12, 14, 52, 14, 24, 36], true⟩], .nonzero),
+   (#[⟨FloatArray.mk #[32, 2, 40, 36, 12, 14, 52, 14, 24, 36], true⟩], .evenodd),
+   (#[⟨FloatArray.mk #[70, 5, 90, 5, 80, 30], true⟩], .nonzero)]
+
+-- The pushed coverage is the reference, value for value, and the spans are the same.
+#guard polyCases.all fun (ps, rule) =>
+  let es := edgesOf ps
+  let box := edgeBox diffW diffH es
+  let (c1, s1) := coverageIn box es rule
+  let (c2, s2) := coverageInRef box es rule
+  floatBits c1 == floatBits c2 && s1 == s2
+
+/-- Every draw kind of `diffDraws` over the rectangle cases: the fast composite of the
+rectangle form against `compositeRef` of the reference coverage. -/
+def rectDrawFails : List Nat := Id.run do
+  let bm := noise (diffW * diffH * 4) 13
+  let mut bad := []
+  let mut i := 0
+  for (x0, y0, x1, y1) in rectCases do
+    let fast := rectCoverage diffW diffH x0 y0 x1 y1
+    let ref := rectCoverageRef diffW diffH x0 y0 x1 y1
+    for d in diffDraws.take 66 do
+      for op in [Op.sourceOver, .destinationOut, .multiply, .copy] do
+        if composite diffW diffH bm { d with cov := fast, op } != compositeRef diffW diffH bm { d with cov := ref, op } then
+          bad := i :: bad
+        i := i + 1
+  return bad
+
+#guard rectDrawFails == []
+
+-- Clip masks of the rectangle form against the reference mask of the reference coverage.
+#guard rectCases.all fun (x0, y0, x1, y1) => [none, some (noiseMask (diffW * diffH) 5)].all fun old =>
+  clipMask diffW (diffW * diffH) (rectCoverage diffW diffH x0 y0 x1 y1) old ==
+    clipMaskRef diffW (diffW * diffH) (rectCoverageRef diffW diffH x0 y0 x1 y1) old
+
 
 -- Binary numbers of a batch (op 200): little-endian binary64, read at any offset.
 #guard (Wire.f64 ⟨#[0, 0, 0, 0, 0, 0, 0xF8, 0x3F]⟩ 0).toBits == (1.5 : Float).toBits

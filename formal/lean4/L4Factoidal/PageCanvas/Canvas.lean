@@ -287,7 +287,7 @@ def shadowDraw (W H : Nat) (st : DrawState) (d : Draw) (es : Array Edge) (rule :
   let mut a := fzeros (W * H)
   for j in [0:box.h] do
     for i in [0:box.w] do
-      let c := cov.cov[j * box.w + i]!
+      let c := cov.at j i
       if c <= 0 then continue
       let s := d.ready.atF (nf (box.x + i) + 0.5 - ox) (nf (box.y + j) + 0.5 - oy)
       a := a.set! ((box.y + j) * W + box.x + i) (c * s.a)
@@ -297,7 +297,7 @@ def shadowDraw (W H : Nat) (st : DrawState) (d : Draw) (es : Array Edge) (rule :
   let mut b := a
   for _ in [0:3] do
     b := boxBlur W H r (boxBlur W H r b true) false
-  return { d with ready := .solid st.shadowColor.px, cov := ⟨⟨0, 0, W, H⟩, b, #[]⟩ }
+  return { d with ready := .solid st.shadowColor.px, cov := { box := ⟨0, 0, W, H⟩, cov := b } }
 
 /-- Composite a draw (with its shadow first) into the canvas. `shape` gives the draw's
 edges and rule, asked for only when there is a shadow. -/
@@ -364,7 +364,7 @@ def Run.rectDraw (r : Run) (c : Canvas) (x y w h : Float) (style : Style) (clear
   if clear then
     -- HTML: clearRect clears to transparent black, ignoring alpha, operator and shadow.
     let full := cov.box == ⟨0, 0, c.width, c.height⟩ && st.clip.isNone && m.b == 0 && m.c == 0 &&
-      cov.cov.data.all (· >= 1)
+      cov.full
     if full then c.onBitmap clearBytes
     else
       let d : Draw := ⟨.solid ⟨1, 1, 1, 1⟩, cov, 1, .destinationOut, st.clip⟩
