@@ -42,7 +42,7 @@ theorem g1_order_cert_affine_mixed_branches (a : Projective) (q : AffinePoint)
   have hd0 : 0 < d := by omega
   have bound (n : Nat) : g n < d := Nat.mod_lt _ hd0
   have inj (x y : Nat) (hx : x < d) (hy : y < d) (he : g x = g y) : x = y :=
-    g1_order_cert_scale_injective d a.z i x y hx hy he
+    g1_order_cert_scale_injective d a.z i x y hx hy hi he
   have two (x y : Nat) (hx : x < d) (hy : y < d) :
       g (g x) = g (g y) ↔ x = y := by
     constructor
