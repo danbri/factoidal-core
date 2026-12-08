@@ -2,18 +2,51 @@
 
 ## Unreleased
 
-## 0.42.0 (2026-12-04)
+## 0.42.0 (2026-12-08)
 
-- Foafnaut adds the ident demo to its built-in pages and to the new tab page: a 30 second animation in CSS and SVG with a Web Audio score.
-- The engine computes CSS animations of `transform` and `opacity` in the render call, with no script turn and no layout for each frame. Compositor layers on the GPU are the default frame path of BubblePopView on iOS.
-- A frame with a new layout, a script turn that changes nothing, the start of a page and the Web Audio engine at rest cost less. Numbers for each phone build are in the [frame path record](../../docs/designissues/2026-12-03-bubblepopview-frame-path.md).
-- BubblePopJS takes `%` of two integral numbers below 2^53 without big integers.
-- New gates: a frame budget for each page (`tools/frame-budget.py`) and a picture compare of the layers path against the plain path on a page set.
+This release contains all work on `main` from 0.41.0 (2026-12-01) to 2026-12-08. The release candidate of 2026-12-04 (commit `73ff37dea`, the ident demo) was not tagged and not published; its changes are in this release.
 
-[Foafnaut release note](../../docs/20261204-foafnaut-0420-release.md)
+Package (`@factoidal/core`):
 
-Claims: 13 in foundation/claims.toml (0 reviewed by the owner); `python3 -I tools/claims-gate.py` exit 0.
-Defects found by proof since the last release: 0 in danbri/factoidal-core (label found-by-proof); danbri/factoidal was not counted (the release session has no access to it).
+- The package API is the same as in 0.41.0. The Lean engine is built from the release commit.
+
+Foafnaut, engine and desktop:
+
+- The ident demo is a built-in page and is on the new tab page: a 30 second animation in CSS and SVG with a Web Audio score.
+- The engine computes CSS animations of `transform` and `opacity` in the render call, with no script turn and no layout for each frame. Compositor layers on the GPU are the default frame path of BubblePopView (https://github.com/danbri/factoidal-core/issues/1383).
+- The Web Audio engine does no work for a node that does not play, and it sends each audio buffer to the host one time (https://github.com/danbri/factoidal-core/issues/1384, https://github.com/danbri/factoidal-core/issues/1387).
+- Foafnaut starts on the new tab page. The page shows RSS and Atom feeds; Lean parses the feeds. Feeds and pod sync send nothing when Tor mode is on (https://github.com/danbri/factoidal-core/issues/1524).
+- The browser's own pages have one address each, in the form `foafnaut://NAME`. `foafnaut://offline` shows the game Particle Rex when a server cannot be reached (https://github.com/danbri/factoidal-core/issues/1473).
+- The desktop browser keeps bookmarks and history in a remote LWS pod when one is set in Settings (https://github.com/danbri/factoidal-core/issues/1500).
+- HTTP/2 client, stage 1: HPACK (RFC 7541) and frames (RFC 9113) in Lean; TLS ALPN offers `h2` and `http/1.1`, and Lean chooses the codec. Settings names the HTTP version of each HTTPS transport (https://github.com/danbri/factoidal-core/issues/1330).
+- HTTP/1.1 client: Lean decides the framing of a response, and reads to the close when the response has no length. A request has one `Host` field, equal to the host of the URL (https://github.com/danbri/factoidal-core/issues/1480).
+- Page text controls accept paste and Select All (https://github.com/danbri/factoidal-core/issues/1518). `dir=auto` follows the value; Backspace removes the logical previous character. URLs and page strings in the browser chrome use isolated bidirectional order (https://github.com/danbri/factoidal-core/issues/1481).
+- The GPU of the native renderer draws page canvases (https://github.com/danbri/factoidal-core/issues/1502).
+- CSS: `line-height: normal` comes from the metrics of the font (https://github.com/danbri/factoidal-core/issues/1485); the flow-relative border shorthands (`border-inline-start`, `border-block` and others) expand to their longhands.
+- Native hosts give the engine the installed system fonts, under the `font.system` policy setting (https://github.com/danbri/factoidal-core/issues/1482).
+- The first item of Settings is "Boring mode: on". Settings shows one-of-N choices as radio rows and has a TLS trust anchor setting.
+- BubblePopJS: `%` of two integral numbers below 2^53 uses no big integers; typed array reads and copies are faster; unhandled promise rejections are reported; compiled function code is shared between threads correctly again (https://github.com/danbri/factoidal-core/issues/471).
+- New gates: a frame budget for each page (`tools/frame-budget.py`) and a picture compare of the layers path against the plain path on a page set. A layout comparison tool (`layout-diff`) measures boxes against Chromium and Mobile Safari.
+
+Foafnaut on phones (built on the owner's Mac; not built or published by CI in this release):
+
+- iOS: the browser host has tabs, an address field with text input and paste, network pages with fetch and XMLHttpRequest, a long-press link menu and a tab list that Lean draws, fling and pinch zoom that Lean decides, a bookmark star, and persistent cookies. Engine calls run on a thread with a 64 MiB stack (https://github.com/danbri/factoidal-core/issues/1473).
+- Android: the first Foafnaut app for Android, with the shared view host, a render thread, a Vulkan pipeline cache, soft keyboard input and the offline page (https://github.com/danbri/factoidal-core/issues/1495).
+
+Crypto:
+
+- HACL\* is compiled with gcc where it exists; a clang x86-64 build refuses RSA private-key operations (https://github.com/danbri/factoidal-core/issues/1200).
+
+Tests on 2026-12-08 (Lean engine):
+
+- Web Platform Tests, full measured run on linux-x86_64 at core `7f0a13dce920`: 92.7615% (85.3964% without `encoding/`), valid; run 20261208T1503Z and repeat 20261208T1945Z. macOS arm64: 92.7628%.
+- Test262 on BubblePopJS: 47,549 pass (out of 53,795), 88.39%.
+- RDF, SPARQL, XML and the other suites: release tests run https://github.com/danbri/factoidal-builds/actions/runs/47969236279 (12 jobs, 12 pass).
+
+[Foafnaut release note of the ident demo](../../docs/20261204-foafnaut-0420-release.md)
+
+Claims: 34 in foundation/claims.toml (0 reviewed by the owner); `python3 -I tools/claims-gate.py` exit 0.
+Defects found by proof since the last release: 0 (label found-by-proof in danbri/factoidal-core and danbri/factoidal, issues created from 2026-12-01).
 
 ## 0.41.0 (2026-12-01)
 
