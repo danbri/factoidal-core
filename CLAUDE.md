@@ -128,6 +128,24 @@ fonts, or the Web Platform Tests, read [`skills/foafnaut/SKILL.md`](skills/foafn
 first: code map, build, test, measure, traps, how to land. Then the newest handoff record that
 it names. Current release: https://github.com/danbri/factoidal-core/issues/389 (release 0.35.0).
 
+Owner, 2026-12-08, verbatim: "In general we must have parity between platforms wherever possible,
+except where practically limited by hardware, OS and physicality of the experience. We strive to
+reproduce the best of the current web platform, fully replicate classical html/css layouts
+expectations, while also looking afresh at the possibilities (and challenges) opened up by AI."
+
+- Each Foafnaut platform (macOS, Linux, Windows desktop, iOS, iPadOS, Android, Textnaut) has
+  the same features and behaviour. A difference is allowed only where the hardware, the OS or
+  the physical form of the device (touch against pointer, screen size, sensors) requires it.
+  Each difference names that cause where it is written.
+- Classical HTML and CSS layout gives the results that authors expect from current browsers
+  (measured with the Web Platform Tests and against WebKit, Chrome and Firefox).
+- New features that AI makes possible, and the risks that they bring, are in scope beside this.
+  They do not replace the classical behaviour.
+- Coordinator's reading, not the owner's words: a feature that lands on one platform has an
+  issue, or a line in an existing issue, for each platform that does not have it yet. Example of
+  the gap this rule prevents: on 2026-12-08 the Android APK did not include the offline page
+  (Particle Rex), which the iOS app had since 2026-12-07 (fixed in 5943a321af).
+
 ## Work goes on main (owner, 2026-11-05)
 
 Owner, verbatim: **"THE MAIN BRANCH IS OK FOR WORK IN PROGRESS! This whole project is in
