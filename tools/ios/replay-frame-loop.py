@@ -133,6 +133,9 @@ def main():
     ap.add_argument("--pixels",
                     help="also write each frame's CPU pixel sections to this directory (cpu:true; "
                          "compare two runs with --compare)")
+    ap.add_argument("--pixels-at", type=int, nargs="*", default=None,
+                    help="with --pixels: write the pixels of these frame indexes only (a CPU render of "
+                         "a frame costs seconds)")
     ap.add_argument("--compositor", choices=["yes", "no"], default="yes",
                     help="send the presentation turn's compositor field and the render's timelineMs "
                          "(BubblePopView sends both); no: the engine's animation frames as before")
@@ -428,7 +431,7 @@ def main():
         if turn_request is not None:
             entry["turn"] = turn_request
         recorded.append(entry)
-        if args.pixels:
+        if args.pixels and (args.pixels_at is None or index in args.pixels_at):
             import os
             os.makedirs(args.pixels, exist_ok=True)
             head, raw, _ = render_raw(lib, session, document, dict(request, cpu=True), width, height)

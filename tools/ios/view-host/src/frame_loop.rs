@@ -159,6 +159,21 @@ unsafe extern "C" fn engine_free(pointer: *mut c_void) {
     unsafe { web_render_free(pointer) }
 }
 
+/// The clock of the platform's frame times. Linux and Android: CLOCK_MONOTONIC (1), the clock of
+/// Choreographer's `frameTimeNanos`. Apple: CLOCK_UPTIME_RAW (8), the clock of
+/// `CACurrentMediaTime` and of `CADisplayLink.timestamp` (`mach_absolute_time`). Until 2026-12-08
+/// this was 1 on every platform; on Darwin 1 is no clock, `clock_gettime` failed, and every time
+/// of the loop read 0 (issue 1505: the iOS host moved onto this loop).
+#[cfg(target_vendor = "apple")]
+const MONOTONIC_CLOCK: i32 = 8;
+#[cfg(not(target_vendor = "apple"))]
+const MONOTONIC_CLOCK: i32 = 1;
+/// CLOCK_PROCESS_CPUTIME_ID: 2 on Linux and Android, 12 on Apple platforms.
+#[cfg(target_vendor = "apple")]
+const PROCESS_CPU_CLOCK: i32 = 12;
+#[cfg(not(target_vendor = "apple"))]
+const PROCESS_CPU_CLOCK: i32 = 2;
+
 /// A monotonic time in seconds (the same clock as the platform's frame times on Linux and
 /// Android: CLOCK_MONOTONIC).
 fn now_seconds() -> f64 {
@@ -166,21 +181,19 @@ fn now_seconds() -> f64 {
     struct Timespec { sec: i64, nsec: i64 }
     unsafe extern "C" { fn clock_gettime(clock: i32, out: *mut Timespec) -> i32; }
     let mut t = Timespec { sec: 0, nsec: 0 };
-    // CLOCK_MONOTONIC is 1 on Linux and Android.
-    if unsafe { clock_gettime(1, &mut t) } != 0 {
+    if unsafe { clock_gettime(MONOTONIC_CLOCK, &mut t) } != 0 {
         return 0.0;
     }
     t.sec as f64 + t.nsec as f64 / 1.0e9
 }
 
-/// CPU time of the process (user and system), in ms (CLOCK_PROCESS_CPUTIME_ID: 2 on Linux and
-/// Android).
+/// CPU time of the process (user and system), in ms (`PROCESS_CPU_CLOCK`).
 fn process_cpu_ms() -> f64 {
     #[repr(C)]
     struct Timespec { sec: i64, nsec: i64 }
     unsafe extern "C" { fn clock_gettime(clock: i32, out: *mut Timespec) -> i32; }
     let mut t = Timespec { sec: 0, nsec: 0 };
-    if unsafe { clock_gettime(2, &mut t) } != 0 {
+    if unsafe { clock_gettime(PROCESS_CPU_CLOCK, &mut t) } != 0 {
         return 0.0;
     }
     t.sec as f64 * 1000.0 + t.nsec as f64 / 1.0e6
@@ -561,7 +574,9 @@ impl FrameLoop {
             s.render += (end - render_start) * 1000.0;
         }
         self.split_line(result, (end - frame_start) * 1000.0, (end - render_start) * 1000.0);
-        if result != 2 {
+        if result == 2 {
+            self.period.composite_same += 1;
+        } else {
             self.period.frame((end - frame_start) * 1000.0, (end - render_start) * 1000.0);
         }
         let next_zoom = if scale_rule { unsafe { crate::bpk_view_next_zoom_unit(self.view()) } } else { 0 };
@@ -669,7 +684,7 @@ impl FrameLoop {
 /// 0 turns the engine-drawn browser chrome on; `permit_audio` 1 only for a bundled page of our
 /// own app (CLAUDE.md, 2026-12-03); `platform` names the host in the records ("android").
 #[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *const c_char, url: *const c_char,
+pub(crate) unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *const c_char, url: *const c_char,
     bundled_name: *const c_char, browser: u32, permit_audio: u32, layers: u32) -> *mut FrameLoop {
     if view.is_null() {
         return std::ptr::null_mut();
@@ -727,7 +742,7 @@ unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *const c_char, u
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_loop_destroy(frame_loop: *mut FrameLoop) {
+pub(crate) unsafe extern "C" fn bpk_loop_destroy(frame_loop: *mut FrameLoop) {
     if !frame_loop.is_null() {
         drop(unsafe { Box::from_raw(frame_loop) });
     }
@@ -741,7 +756,7 @@ unsafe extern "C" fn bpk_loop_destroy(frame_loop: *mut FrameLoop) {
 /// 4 no engine call (skip rule), 8 the address field has the focus (show the keyboard), 16 a
 /// host action waits (`bpk_view_host_action`).
 #[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_loop_tick(frame_loop: *mut FrameLoop, surface: *mut c_void, now: f64,
+pub(crate) unsafe extern "C" fn bpk_loop_tick(frame_loop: *mut FrameLoop, surface: *mut c_void, now: f64,
     target: f64, width_units: f64, height_units: f64, screen_scale: f64) -> u32 {
     let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
     if surface.is_null() || !(width_units >= 1.0) || !(height_units >= 1.0) {
@@ -763,8 +778,17 @@ unsafe extern "C" fn bpk_loop_tick(frame_loop: *mut FrameLoop, surface: *mut c_v
 /// (`bpk_view_input`); else it goes to the page. A touch down during a fling stops the fling and
 /// goes no further. Answers the bits of `bpk_loop_tick` (bit 1: tick again).
 #[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_loop_touch(frame_loop: *mut FrameLoop, kind: u32, x: f64, y: f64,
+pub(crate) unsafe extern "C" fn bpk_loop_touch(frame_loop: *mut FrameLoop, kind: u32, x: f64, y: f64,
     timestamp: f64) -> u32 {
+    unsafe { bpk_loop_touch_taps(frame_loop, kind, x, y, timestamp, 0) }
+}
+
+/// `bpk_loop_touch` with the platform's tap count of a down or an up (UIKit `UITouch.tapCount`;
+/// 0 when the platform gives none): the browser chrome selects a word in the address field on a
+/// double tap and all of it on a triple tap (`bpk_view_input` flags, `WebShell.Shell.placeClicks`).
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn bpk_loop_touch_taps(frame_loop: *mut FrameLoop, kind: u32, x: f64, y: f64,
+    timestamp: f64, taps: u32) -> u32 {
     let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
     if kind == TOUCH_DOWN && l.flinging {
         l.flinging = false;
@@ -773,7 +797,7 @@ unsafe extern "C" fn bpk_loop_touch(frame_loop: *mut FrameLoop, kind: u32, x: f6
         return l.wake_bits();
     }
     if l.browser {
-        let bits = unsafe { crate::bpk_view_input(l.view(), kind, x, y, 0, 0) };
+        let bits = unsafe { crate::bpk_view_input(l.view(), kind, x, y, 0, taps.min(255)) };
         if bits & (INPUT_CONSUMED | INPUT_NAVIGATED) != 0 {
             return l.take_browser_bits(bits);
         }
@@ -815,7 +839,7 @@ unsafe extern "C" fn bpk_loop_touch(frame_loop: *mut FrameLoop, kind: u32, x: f6
 /// (seconds). The engine decides the scroll and whether a fling starts. Answers the bits of
 /// `bpk_loop_tick`.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_loop_pan(frame_loop: *mut FrameLoop, state: u32, dy: f64, velocity: f64,
+pub(crate) unsafe extern "C" fn bpk_loop_pan(frame_loop: *mut FrameLoop, state: u32, dy: f64, velocity: f64,
     now: f64) -> u32 {
     let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
     if !l.browser {
@@ -847,7 +871,7 @@ unsafe extern "C" fn bpk_loop_pan(frame_loop: *mut FrameLoop, state: u32, dy: f6
 /// A key for the browser chrome (the address field): `kind` 9 one typed code point in `key`, 16
 /// a key down with the USB HID usage in `key` and the modifiers in `flags` (`bpk_view_input`).
 #[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_loop_key(frame_loop: *mut FrameLoop, kind: u32, key: i32, flags: u32) -> u32 {
+pub(crate) unsafe extern "C" fn bpk_loop_key(frame_loop: *mut FrameLoop, kind: u32, key: i32, flags: u32) -> u32 {
     let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
     if !l.browser {
         return 0;
@@ -860,7 +884,7 @@ unsafe extern "C" fn bpk_loop_key(frame_loop: *mut FrameLoop, kind: u32, key: i3
 /// (`bpk_view_context_menu`; Lean draws it). Answers the bits of `bpk_loop_tick`, or 0 when the
 /// engine took no menu.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_loop_long_press(frame_loop: *mut FrameLoop, x: f64, y: f64) -> u32 {
+pub(crate) unsafe extern "C" fn bpk_loop_long_press(frame_loop: *mut FrameLoop, x: f64, y: f64) -> u32 {
     let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
     if !l.browser {
         return 0;
@@ -877,7 +901,7 @@ unsafe extern "C" fn bpk_loop_long_press(frame_loop: *mut FrameLoop, x: f64, y: 
 /// the process in bytes, a memory warning, Low Power Mode (Android: power save mode), thermal
 /// state 0 nominal to 3 critical, its name, and the display's refresh rate in Hz.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_loop_device(frame_loop: *mut FrameLoop, memory_available: u64,
+pub(crate) unsafe extern "C" fn bpk_loop_device(frame_loop: *mut FrameLoop, memory_available: u64,
     memory_warning: u32, low_power: u32, thermal: u32, thermal_name: *const c_char, display_hz: f64) {
     let Some(l) = (unsafe { frame_loop.as_mut() }) else { return };
     l.device = DeviceFacts { thermal: text(thermal_name).unwrap_or_default(), low_power: low_power != 0,
@@ -888,9 +912,21 @@ unsafe extern "C" fn bpk_loop_device(frame_loop: *mut FrameLoop, memory_availabl
 
 /// The surface changed or went away: the next frame is drawn in full.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_loop_invalidate(frame_loop: *mut FrameLoop) {
+pub(crate) unsafe extern "C" fn bpk_loop_invalidate(frame_loop: *mut FrameLoop) {
     let Some(l) = (unsafe { frame_loop.as_mut() }) else { return };
     let view = l.view;
     unsafe { crate::bpk_view_invalidate_surface(&mut *view) };
     l.policy.needs_render = true;
+}
+
+/// For the asynchronous host (`async_view`, issue 1505): the bits of a browser call that the
+/// render thread made directly (`bpk_view_address_select`, `bpk_view_paste`, a pinch) as loop
+/// state, the same as an input's; answers the bits of `bpk_loop_tick`.
+pub(crate) fn take_bits(l: &mut FrameLoop, bits: u32) -> u32 {
+    l.take_browser_bits(bits)
+}
+
+/// The size in pixels and the zoom unit of the last tick (for a pinch).
+pub(crate) fn last_size(l: &FrameLoop) -> (u32, u32, u32) {
+    (l.last_size.0, l.last_size.1, policy::zoom_unit(l.last_scale))
 }

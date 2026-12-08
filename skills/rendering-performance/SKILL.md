@@ -83,6 +83,10 @@ measurement task.
 5. **Which thread, and does a frame wait for a script?** An animation that is a function of time
    (`transform`, `opacity`) is computed in the render call; it needs no script turn. Input never waits for
    page scripts (owner, 2026-11-25, `CLAUDE.md`).
+   The UI thread never waits for the engine: the iOS host in browser mode and the Android host post ticks
+   and inputs to one render thread (`tools/ios/view-host/src/async_loop.rs`, issue 1505); a long layout
+   shows as `renderMessageMsMax` and `ticksBusy` of the `bubblepopMain` record, and the main thread's
+   longest call as `mainBlockedMsMax`. A new host input is a message of that queue, not a direct call.
 6. **Which path does each host use?** Name the request fields that each host sends (`layers`, `have`,
    `shell`, `layoutSections`, `nativeAnimation`). A host that does not send the field does not get the fast
    path. State on 2026-12-03, by a search of each host's source: the Deno host sends `layers:true` and
@@ -584,6 +588,21 @@ older page file with no sound at load, and their frame rates were read as "with 
    about 30%; a 60 Hz turn for such a game needs the canvas commands drawn by the GPU (the `gpu` command
    replay of the Deno host). See [`lean4-performance`](../lean4-performance/SKILL.md), "A per-pixel array for each draw".
 
+
+29. A count of new pictures from a replay on the wall clock with no pace measured the replay. On
+    2026-12-08 `tools/ios/test_ident_frame_rate.py` ran `replay-frame-loop.py --host-rule phone` with no
+    `--step`: a skipped tick took about 1 ms, the next tick asked for a picture 1 ms later, and the engine
+    answered `compositeSame` (the composed picture is the one on screen), which was right. The sound case
+    gave 143 of 177 on one run and passed on another, with the load of the machine. Rule: a frame-rate
+    count from a replay uses display ticks (`--step 16`, or `--pace --step 16`); a count of new pictures
+    is judged with what moves on the page: a `compositeSame` answer is a defect only when the CPU
+    picture of that tick differs from the last drawn one (`--pixels DIR --pixels-at I J`; check 2 of the
+    test). Finding of the same day, issue https://github.com/danbri/factoidal-core/issues/1511 (ident page
+    frame rate on the phone): with 16 ms ticks the ident page gives a new picture at every tick of the
+    intro (180 of 180 in seconds 1 to 4, with and without sound) and about 17 for each 60 ticks after
+    about 20 s, when only `step-end` animations (steps 240 ms apart) and figures off screen move; two
+    `compositeSame` ticks whose compositor values changed gave 0 pixels and 1 pixel (12 levels) of
+    difference. Read the phone's `compositeSame` of each second before you call 17 a regression.
 ## Not measured or not built yet
 
 GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply
