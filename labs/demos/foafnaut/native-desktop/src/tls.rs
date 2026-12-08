@@ -403,7 +403,13 @@ mod tests {
         assert!(peer.join().unwrap().is_err());
     }
 
+    // `system_roots` refuses SSL_CERT_FILE and SSL_CERT_DIR on purpose. The cloud container sets
+    // SSL_CERT_FILE for its proxy, so there this test fails with "SSL_CERT_FILE cannot override
+    // system TLS trust" (ErrorKind::Other) before any handshake (found 2026-12-08). Run it on a
+    // machine with the system trust store and neither variable set, by name:
+    // `cargo test tls::tests::system_trust -- --ignored`.
     #[test]
+    #[ignore = "needs the system trust store, with SSL_CERT_FILE and SSL_CERT_DIR unset"]
     fn system_trust_refuses_an_unknown_issuer() {
         let (socket, _, peer) = start_peer(vec![HTTP_1_1.to_vec()]);
         let error = TlsStream::connect(socket, HOST, Instant::now() + TEST_TIMEOUT, Offer::Http11)
@@ -522,7 +528,11 @@ mod tests {
             let _ = held.recv_timeout(TEST_TIMEOUT);
         });
         let deadline = Instant::now() + Duration::from_millis(100);
-        let error = TlsStream::connect(socket, HOST, deadline, Offer::Http11)
+        // A fixture trust anchor, not the system trust store: the test is about the deadline.
+        // With `TlsStream::connect` it failed where SSL_CERT_FILE is set (the cloud container),
+        // because `system_roots` refuses that variable before the handshake (2026-12-08).
+        let (_, certificate) = aes_only_server(vec![HTTP_1_1.to_vec()]);
+        let error = TlsStream::connect_with_config(socket, HOST, deadline, trust_fixture(certificate))
             .err()
             .expect("stalled handshake completed");
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
