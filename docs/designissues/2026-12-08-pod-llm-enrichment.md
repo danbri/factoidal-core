@@ -1,6 +1,6 @@
 # Enrichment of Foafnaut pod data with a local language model (2026-12-08)
 
-Status: proposal for owner review. Tracking: https://github.com/danbri/factoidal-core/issues/1522
+Status: stage 2 ran on 2026-12-08 (section 11); stage 1 in Lean is open. Tracking: https://github.com/danbri/factoidal-core/issues/1522
 (LLM enrichment of pod bookmarks and history).
 
 Owner, 2026-12-08, verbatim: "Lets gocus on Cloud pods for now, including enrichment via llm.
@@ -215,3 +215,73 @@ approximate" (owner rule of 2026-10-25, "Freeform composition over checked compo
    `127.0.0.1`?
 2. Is the page fetch for kinds 1 and 2 acceptable, or should the first runs use only titles and URLs?
 3. "Inkling": no file with that name is under `/Users/danbri/working/`. Where are those tests?
+
+## 11. First enrichment on the Fly pod (stage 2, 2026-12-08)
+
+Owner approval, 2026-12-08 (CLAUDE.md, "LLM enrichment of pod data"): Qwen on the Mac, bookmarks read
+from and enrichments written to the Fly pod under `/foafnaut/enrichment/`. This answers questions 1
+and 2 of section 10. Coordinator's choice: the input is the bookmark URL and title plus the text of
+the public page. Because the owner named `/foafnaut/enrichment/`, the run wrote the real layout of
+section 3, not the `/foafnaut-test/` container of stage 2 as first planned.
+
+Tool: `tools/pod-enrichment/enrich-bookmarks.py` (host side, Python). The layout, the prompt, the
+answer check and the document writer are in Python in this first version, not in Lean as section 5
+says. The move to Lean is https://github.com/danbri/factoidal-core/issues/1523 (stage 1 items in
+Lean). The tool:
+
+- reads `/foafnaut/bookmarks/` and each bookmark (ETag, SHA-256);
+- skips a bookmark whose enrichment names the same bookmark ETag in `prov:used` (second run:
+  "enrichment is current, skipped");
+- fetches the page with `http.client` (no credentials, no cookies, `Set-Cookie` dropped, refuses a
+  host that resolves to a non-public address, up to 5 redirects). The full retrieval record (remote
+  address, resolved addresses, server certificate in DER) stays on the Mac in
+  `~/.local/share/foafnaut-enrichment/retrievals/<sha256>.json`; the pod document gets the subset of
+  the 2026-10-25 rule (times, final URL, status, request and response headers, body bytes and
+  SHA-256, TLS version, cipher suite, certificate SHA-256);
+- calls `mlx_lm.server` on `127.0.0.1` (refuses another host), temperature 0, 256 tokens maximum,
+  thinking off (`chat_template_kwargs`);
+- checks the answer (one JSON object, keys exactly `keywords` and `abstract`, 3 to 8 keywords of 1
+  to 40 characters, abstract of 20 to 400 characters); a failed check writes nothing;
+- writes with `If-None-Match: *` (new) or `If-Match` (stale), only under `/foafnaut/enrichment/`,
+  then reads back.
+
+Model: `mlx-community/Qwen3.5-4B-4bit`, revision `0e7ffd5c629ef7719d4cbc04069232580bfa9d9c`
+(2.9 GB on disk, in `~/.local/share/foafnaut-enrichment/models/`). The Python 3.9 `mlx_lm` 0.29.1 on
+the Mac has no `qwen3_5` model type; the run used a venv with Python 3.12, `mlx-lm` 0.32.2 and `mlx`
+0.32.5 in `~/.local/share/foafnaut-enrichment/venv`.
+
+Result: `PUT /foafnaut/enrichment/bookmarks/03e0e6ad14aa088d.jsonld` HTTP 201, ETag
+`"1796742511-7692cfdd"`, 4,341 bytes; GET gave the same bytes. The bookmark was not changed (ETag
+still `"1796740522-bf96c72e"`). Answer:
+
+    keywords: example domain, documentation, testing, monitoring, placeholder, no service,
+              permission free
+    abstract: This page hosts the Example Domain, intended for use in documentation examples. It
+              is not a service and should not be relied upon for testing or monitoring purposes.
+
+The page text (156 characters) says "This domain is for use in documentation examples without needing
+permission. This is not a service; avoid relying on it for testing and monitoring purposes." The
+keywords "testing" and "monitoring" repeat words of the page; they are not topics of it. One page
+of 156 characters says nothing about answers for long pages.
+
+Measurements (M1 MacBook Air, 16 GB, one bookmark, single runs):
+
+- Model load: 3.2 s inside the first server request (first request 3.42 s, the same request warm
+  0.22 s); 1.79 s for `mlx_lm.load` with the files in the page cache.
+- Prompt processing: 141 to 145 tokens/s (155-token prompt, `mlx_lm.generate --verbose`, 3 runs).
+- Generation: 23.0 to 23.3 tokens/s (96 tokens, 3 runs). Through the server, for the real run: 151
+  prompt + 89 completion tokens in 5.86 s, 15.2 completion tokens/s over the whole request.
+- Total for the bookmark: 6.13 s (page fetch 66.5 ms, model 5.86 s, pod requests the rest).
+- Peak memory: server process 3.43 GB peak memory footprint, 2.51 GB maximum resident set
+  (`/usr/bin/time -l`); `mx.get_peak_memory` 2.79 GB in the benchmark.
+
+Not done:
+
+- Lean side of section 5: https://github.com/danbri/factoidal-core/issues/1523.
+- The terms `etag`, `sha256`, `promptSha256`, `retrieval`, `fe:retrievalRecord` and the others are
+  in a local context with the namespace `https://danbri.github.io/factoidal/ns/enrichment#`, which
+  is not published.
+- The retrieval record has no ALPN, key exchange group, signature algorithm, full chain, SCTs or
+  OCSP: Python's `ssl` module does not give them. The leaf certificate only is kept locally.
+- The browser does not show enrichments yet (stage 3); kinds 2 to 4 and the notification trigger
+  are not started.
