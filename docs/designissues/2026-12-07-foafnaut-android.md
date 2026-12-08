@@ -740,3 +740,29 @@ resample audio never makes it. Measured after the change (library of the merge c
 branch, same run): 3,255 M instructions in all against 3,878 M (16% fewer); library initialisation
 277 M against 679 M. Open, with these numbers: the snapshot decode and the CSS value
 matching of the first measure.
+
+### 15.8 APK of this section and what ran (Linux VM, 2026-12-08)
+
+APK: commit `49ad4f00e3509ea44a4380e7d70b8081d7a4f73d` (branch `wip/1495-first-use` after its merge of
+`main` with the GPU canvas work), `libfoafnaut.so` build id `762bbadbb5ac67f3de0c94f5b99a92b12e87b83e`,
+316 undefined dynamic symbols, all in the NDK system libraries; APK 89,278,826 bytes, SHA-256
+`7cc1142d64c3e8ba4097c2e817fba947ce1bca404f29a53d1d360acde43bd300` (`/home/user/android-build/Foafnaut-49ad4f00e3.apk`
+in the build container; unstripped library beside it).
+
+Tests after the last code edit: `tools/android/test_build_android.py` 60 pass, 0 fail (out of 60);
+`tools/android/test_ime_text.py` 9 pass, 0 fail (out of 9); `tools/ios/test_start_request.py --runtime`
+56 pass, 0 fail (out of 56); `tools/ios/test_build_device.py` 62 pass, 0 fail (out of 62); `cargo test`
+of `native-core` 83 passed, 0 failed; of `native-renderer` 36 passed, 0 failed, 13 ignored; its GPU tests
+on lavapipe (`--features vulkan -- --ignored`) 12 passed, 0 failed; `cargo check` of the view host for
+`aarch64-apple-ios` (stub SDK) and of the JNI crate for `aarch64-linux-android`: exit 0. `cargo test`
+of `native-desktop`: 50 passed, 2 failed (`tls::tests::handshake_has_a_deadline`,
+`tls::tests::system_trust_refuses_an_unknown_issuer`); the same two fail at this branch's commit
+before any change of `tls.rs` (this branch does not change it); not investigated here.
+
+Phone steps (coordinator): install the APK; `adb shell pm clear org.factoidal.foafnaut.android`, start,
+then start again; read `bubblepopStartup` (both sides), `bubblepopEngineThread`, `bubblepopHint`
+(`engineTid`), `gpuWarm`, `gpuPipeline` (`kind`, `kinds`, `ms`; `frameHeld`), `bubblepopSurface`
+(`firstPresented`), and the fonts line of the host (`fontsCopyMs`: the first start copies, the second
+copies nothing). Expected, not measured: a first pipeline of about 0.1 s for the ident page (kinds 8),
+a second start whose presentation turn is near the first start's 0.5 s, and the theme colour, not
+black, until the first picture.
