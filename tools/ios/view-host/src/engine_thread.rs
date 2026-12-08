@@ -76,6 +76,24 @@ fn start() -> std::io::Result<Companion> {
     Ok(Companion { jobs: Some(jobs), thread: Some(thread) })
 }
 
+/// Starts a thread with `ENGINE_STACK_BYTES` of stack that is an engine thread itself: engine
+/// calls made on it (`run`) run at once, with no companion and no wait. The frame loop of the
+/// asynchronous host runs on such a thread (`async_loop`, issue 1505). The thread registers
+/// itself with the Lean runtime as the companion threads do.
+pub fn spawn<F: FnOnce() + Send + 'static>(name: &str, body: F) -> std::io::Result<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name(name.into())
+        .stack_size(ENGINE_STACK_BYTES)
+        .spawn(move || {
+            ON_ENGINE_THREAD.with(|on| on.set(true));
+            // SAFETY: the Lean runtime is initialised before the first engine call.
+            unsafe { lean_initialize_thread() };
+            body();
+            // SAFETY: matches the initialisation above, on the same thread.
+            unsafe { lean_finalize_thread() };
+        })
+}
+
 /// Runs `work` on the calling thread's engine thread and gives its answer. On an engine thread
 /// it runs at once. If the engine thread cannot be made, it runs on the caller (as before).
 pub fn run<T: Send>(work: impl FnOnce() -> T + Send) -> T {
@@ -154,6 +172,16 @@ mod tests {
         assert_eq!(seen, [0, 2, 4, 6, 8]);
         let text = String::from("borrowed");
         assert_eq!(run(|| text.len()), 8);
+    }
+
+    #[test]
+    fn a_spawned_engine_thread_runs_engine_calls_in_place() {
+        let handle = spawn("t", || {
+            let here = std::thread::current().id();
+            assert_eq!(run(|| std::thread::current().id()), here);
+            assert_eq!(run(|| deep(2000)), (1..=2000u64).map(|n| n % 256).sum::<u64>());
+        }).unwrap();
+        handle.join().unwrap();
     }
 
     #[test]
