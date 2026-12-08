@@ -516,6 +516,17 @@ CLOCK_PROCESS_CPUTIME_ID 12. The process facts of the record (`rssMb`, `threads`
 `/proc/self/status` and are 0 on iOS. Not yet compiled on the Mac or run on the phone when written:
 run `phone.sh host` (trap 16) before a build with it.
 
+**New pictures and `compositeSame` (2026-12-08, https://github.com/danbri/factoidal-core/issues/1511,
+ident page frame rate on the phone).** A render call that answers 2 (`compositeSame`) shows no new
+picture because the engine's composite ops are byte for byte those of the picture on screen, with no
+new raster and no release. On Linux with 16 ms ticks the ident page gives a new picture at every tick of
+the intro and about 17 for each 60 ticks after about 20 s, when little moves; checked `compositeSame`
+ticks have the CPU picture of the last drawn frame (`tools/ios/test_ident_frame_rate.py`, check 2). The
+records now count it: `compositeSame` in `bubblepopFrames` of `frame_policy.rs` (asynchronous host),
+`compositeSameFrames` in the layers fields of the main-thread loop. Before you report a frame-rate drop,
+split the seconds of the run into the intro and after it, and give `renders - compositeSame` for each.
+Trap 29 of `skills/rendering-performance` says why a replay on the wall clock gave a lower count.
+
 **Traps of 2026-12-06 and 2026-12-07 (integration candidate `8dd60bea` to the browser builds of issue 1473).** Each cost a build cycle on the Mac:
 
 1. **The build tree must be a git checkout at the commit.** `build-web-render.sh` takes the engine identity from git at its root (`ENGINE_COMMIT`, `ENGINE_DIRTY`). A plain staged tree (`phone.sh apply`) can embed an empty or wrong commit. Use a git worktree at the full commit id as `BUBBLEPOP_PHONE_TREE`, check `engine-build.txt` (`commit=`, `dirty=false`) after `source`, and check the string in the app binary (`strings BubblePopView | grep ^commit=`). Later host-only builds may bring newer `tools/ios` files into that worktree (`git checkout <sha> -- tools/ios`): the engine identity was recorded at `source` time and does not change.
