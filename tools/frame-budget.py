@@ -198,6 +198,11 @@ hosts send typed text (`frame_loop.rs` `page_key`; driver `frame_budget_lib.key_
                         moto g06. A value write is neutral for the styles when no rule reads a
                         state that the value decides (`CSS.readsValueState`). Budget 0.
   keyLayoutsMax         the most layouts of one key turn. Budget 1.
+  keyCommandsGrowth     `commandCount` of the answer of the last key less that of the third key:
+                        the script commands that every frame replays on the source document.
+                        Until 2026-12-08 each key added one `setValue` that no later key replaced
+                        (it was a reading command, `Command.reads`): 4 commands after key 3, 34
+                        after key 33, and each frame's replay grew with the text. Budget 0.
   instructionsPerKeyTurn (with `--instructions`) callgrind over the key turns after 3 warm-up
                         keys, total / keys (tools/frame-budget/callgrind-keys.py).
   Reported, not gated: keyMsMedian, keyMsMax (wall time of each key request), keyWholeWhy.

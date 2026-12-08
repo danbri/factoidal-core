@@ -634,6 +634,14 @@ older page file with no sound at load, and their frame rates were read as "with 
     the same load. Check: page `settings-typing` of `tools/frame-budget.py` (`keyWholeStyles` 0,
     `keyLayoutsMax` 1, `instructionsPerKeyTurn`). The `wholeWhy` field of a turn answer names the write
     that forgot the styles: read it before you name a cause.
+34. The script command list is the document state of every frame: a frame replays all of it on the source
+    document (`WebDocument.prepareDOMIn`), so a list that grows with input makes each frame cost more
+    (Settings, 2026-12-08). Each typed key added one `setValue`, because `setValue` was a reading command
+    (`Command.reads`) and no later write could take its place: the list had 4 commands after key 3 and 34 after key 33. A command
+    that reads only immutable facts of its node and writes one value is a write with a key
+    (`Command.writeKey`, `valueWriteKey`), so the last write takes the place of the earlier one. Check:
+    `keyCommandsGrowth` 0 on page `settings-typing` of `tools/frame-budget.py`. Before you mark a new
+    command kind as reading, name the command kinds that read what it writes.
 ## Not measured or not built yet
 
 GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply

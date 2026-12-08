@@ -652,6 +652,12 @@
       }
     },
     "settings-typing": {
+      "keyCommandsGrowth": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "Issue https://github.com/danbri/factoidal-core/issues/1518, 2026-12-08: each typed character added one setValue command to the script session's list, which every frame replays on the source document (WebDocument.prepareDOMIn), so the replay cost of a frame grew with the length of the typed text. setValue was a reading command (Command.reads), so a later value write could not take the place of an earlier one. It reads only that its node is an HTML input and writes only the dirty value, which only cloneNode, importNode and resetForm read; it is now a write with its own key (valueWriteKey). Count: commandCount after the last of 33 keys less after key 3; before the fix 34 less 4 = 30."
+      },
       "keyWholeStyles": {
         "max": 0,
         "target": null,

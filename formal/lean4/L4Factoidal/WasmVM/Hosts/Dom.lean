@@ -401,6 +401,10 @@ def registerOnDocument (d : Dom) (name entry : String) : Dom :=
   if (d.get 0).attrs.any (·.lname == k) then d
   else d.setNode 0 fun e => { e with attrs := e.attrs.push { lname := k, value := entry } }
 
+/-- The write key of a node's dirty value (`Command.writeKey` of `setValue`): it starts with
+U+0001, which no attribute name a script can set has, and it is not empty (character data). -/
+def valueWriteKey : String := "\x01value"
+
 /-- What a command writes and nothing else reads until it is written again: an
 attribute (node, ASCII-lowercase name: the names that may be one attribute) or the
 data of a character data node (node, ""; an attribute name is never empty). `d` is the
@@ -409,6 +413,7 @@ def Command.writeKey (d : Dom) : Command → Option (Nat × String)
   | .setAttribute n k _ => some (n, Dom.asciiLower k)
   | .removeAttribute n k => some (n, Dom.asciiLower k)
   | .setTextContent n _ => if charData d n then some (n, "") else none
+  | .setValue n _ => some (n, valueWriteKey)
   | _ => none
 
 /-- `c` writes the same thing as `p` in the same way: the same attribute name, or the
@@ -417,16 +422,24 @@ def Command.sameWrite : Command → Command → Bool
   | .setAttribute n k _, .setAttribute m j _ => n == m && k == j
   | .removeAttribute n k, .removeAttribute m j => n == m && k == j
   | .setTextContent n _, .setTextContent m _ => n == m
+  | .setValue n _, .setValue m _ => n == m
   | _, _ => false
 
 /-- The commands that read attributes or character data (`cloneNode`, `importNode`,
 `normalize`), the namespaced attribute writes (whose attribute may be one that
 `writeKey` names otherwise), and `adoptNode` (a node's document decides how
-`setAttribute` names an attribute), and the form state commands (which read `type`,
-`name` and the tree): a write before one of them stays before it. -/
+`setAttribute` names an attribute), and the form state commands `setChecked` and
+`resetForm` (which read `type`, `name` and the tree): a write before one of them stays
+before it. `setValue` is not one of them: it reads only that its node is an HTML `input`
+(the node's namespace and local name, which no command changes) and writes only the node's
+dirty value, which only the reading commands here read (`cloneNode`, `importNode`,
+`resetForm`). So a value write takes the place of the last value write of the same node
+(`writeKey`), and a field that gets one write per typed key keeps one command
+(issue https://github.com/danbri/factoidal-core/issues/1518: one more `setValue` a key,
+replayed by every frame). -/
 def Command.reads : Command → Bool
   | .cloneNode .. | .importNode .. | .normalize _ | .setAttributeNS .. | .removeAttributeNS ..
-  | .adoptNode .. | .setChecked .. | .setValue .. | .resetForm _ | .attachShadow .. | .assignSlot .. | .replaceData .. | .splitText .. | .frameDocument ..
+  | .adoptNode .. | .setChecked .. | .resetForm _ | .attachShadow .. | .assignSlot .. | .replaceData .. | .splitText .. | .frameDocument ..
   | .registerProperty .. => true
   | _ => false
 

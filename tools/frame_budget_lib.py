@@ -1097,7 +1097,7 @@ def load_average():
 # Key turns in a page text control (pages with `keys`; issue 1518)
 # --------------------------------------------------------------------------------------------
 
-KEY_METRICS = ("keyWholeStyles", "keyLayoutsMax")
+KEY_METRICS = ("keyWholeStyles", "keyLayoutsMax", "keyCommandsGrowth")
 
 
 def key_session(replay, lib, page):
@@ -1152,20 +1152,25 @@ def key_metrics(lib, page):
     key turn). Times are reported only."""
     replay = replay_module()
     call, script, _ = key_session(replay, lib, page)
-    whole, layouts, times, last = 0, [], [], {}
+    whole, layouts, times, last, counts = 0, [], [], {}, []
     for ch in page["keys"]["text"]:
         t = time.perf_counter()
         last = call(b"", {"op": "scriptSession", "action": "key", "session": script, "text": ch})
         times.append((time.perf_counter() - t) * 1e3)
         whole += int(last.get("wholeStyles", 0) or 0)
         layouts.append(int(last.get("layouts", 0) or 0))
+        counts.append(int(last.get("commandCount", 0) or 0))
     values = [c.get("value") for c in last.get("commands") or [] if c.get("op") == "setValue"]
-    if not values or values[-1] != page["keys"]["text"]:
+    if page["keys"]["text"] not in values:
         reason = "the typed text did not reach the control's value"
         return {}, {}, {m: reason for m in KEY_METRICS}
-    metrics = {"keyWholeStyles": whole, "keyLayoutsMax": max(layouts)}
+    # the commands that a frame replays after the last key, less those after key 3: a list that
+    # grows with each typed key makes each frame's replay cost grow with the text (issue 1518)
+    third = counts[2] if len(counts) >= 3 else counts[0]
+    metrics = {"keyWholeStyles": whole, "keyLayoutsMax": max(layouts), "keyCommandsGrowth": counts[-1] - third}
     reported = {"keyMsMedian": round(statistics.median(times), 2), "keyMsMax": round(max(times), 2),
-                "keys": len(times), "keyWholeWhy": last.get("wholeWhy", "")}
+                "keys": len(times), "keyWholeWhy": last.get("wholeWhy", ""),
+                "keyCommandsAtKey3": third, "keyCommandsAtLastKey": counts[-1]}
     return metrics, reported, {}
 
 

@@ -332,9 +332,11 @@ def main():
           json.dumps(resized)[:300])
     request = {"op": "scriptSession", "action": "key", "session": script, "text": "Z"}
     after_resize = call(b"", request, small)
+    # one `setValue` per control: a later value write takes the place of the control's earlier one
+    # (`Command.writeKey`), so the list keeps the order of each control's first write, not the last
     values = [c.get("value") for c in after_resize.get("commands") or [] if c.get("op") == "setValue"]
     check("text typed after the resize reaches the control's value (a setValue command)",
-          after_resize.get("textEntry") == {"type": "url"} and values and values[-1].endswith("Z"),
+          after_resize.get("textEntry") == {"type": "url"} and any(v and v.endswith("Z") for v in values),
           json.dumps(after_resize)[:400])
 
     pod_again = tap(element_ref(html, "pod"))
