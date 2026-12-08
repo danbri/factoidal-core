@@ -664,6 +664,15 @@ options keep working. The texts are made at first use and kept (`Thunk` tables o
   compiles nothing. Lines: `gpuPipeline` with `kinds` (`frame`, `warmRaster`, `warmScene`,
   `raster`), `frameHeld`.
 
+Measured on Linux (Mesa lavapipe, llvmpipe LLVM 20.1.2, `pipeline_compile_time`, two runs, load
+about 4): base scene text 7,360 bytes 49.5 to 51.5 ms; base raster text 7,323 bytes 48.7 to 50.6 ms;
+raster text of all kinds 20,946 bytes 382.9 to 391.3 ms; plain scene text of all kinds 20,983 bytes
+347.1 to 352.8 ms. The bundled ident page has kinds 8 (paths only), so its first pipeline is the base
+text. If the Mali-G52 scales as lavapipe (1,047.7 ms for the raster text of all kinds on the first
+start), the base raster text takes about 130 ms there. Not measured on the phone. In the layers gate
+the rasters of the ident pages used kinds 0, 8 and 24 (5,832, 7,323 and 14,381 bytes; 39, 49 and
+189 to 206 ms).
+
 Why a larger text draws the same pixels: the code that a smaller text leaves out is the switch case
 or the dash loop of records that the scene does not have, and the paint table lookups of rows that
 have no table entry (`w >= 0`, returned as they are in both texts).
@@ -693,6 +702,15 @@ composite frame"). Two changes: the gate sends the request fields of the desktop
 composite frames and got a plain one (`canvas-not-taken`, `canvas-marks`, `canvas-paint`, `form`,
 `shell-over-page`).
 
+Gate results (library of commit `5aa98dedc7` before its kernel table change, lavapipe, page set
+`tools/ios/layers-gate-pages.json`): scale 3: 14 of 14 pages give no failure (7 pass, 7 make no layer;
+Particle Rex passes with 241 composite frames). Scale 2: 13 of 14 with the gate binary before the
+pixel-raster fix of the harness (Particle Rex: "floatCount must be positive": the harness asked a
+scene plan for the canvas pixel rasters, which the host does not do); the rerun of Particle Rex at
+scale 2 with the fixed harness passes (241 composite frames, share of pixels over 16 levels
+0.067%, longest row 17 px). A second test of the same filter, `browser_compositor_picture_gate`,
+needs `FOAFNAUT_TEST_ENGINE` and fails with `NotPresent` without it, as before this branch.
+
 ### 15.6 Render plus turn does not fit 16.7 ms
 
 Not changed in this branch. The turn (10 to 13 ms) and the engine part of the render run on the same
@@ -701,3 +719,22 @@ the thread at display priority first. Running turn N+1 while frame N renders nee
 not wait for the engine: that is the async frame loop of https://github.com/danbri/factoidal-core/issues/1505
 (the main thread waits for engine layout), in work for iOS on the shared `frame_loop.rs`. A lower
 render scale does not shorten the script turn.
+
+### 15.7 Document start on a slow core (Linux, one core)
+
+`replay-frame-loop.py` on the bundled page at 377 x 838 points, scale 1.91, `taskset -c 0`, with the
+audio permit: script session start 146 to 263 ms, first presentation turn 114 to 177 ms, first render
+54 to 60 ms (load 3 to 5 from other builds). Callgrind of the same run (3,878 M instructions in all):
+
+| Part | Instructions | Share |
+| --- | --- | --- |
+| library initialisation (`initialize_WebDocument` and its imports) | 679 M | 17.5% |
+| of which the resampler kernel table (`WebAudio.Decode.kernelTable`) | 402 M | 10.4% |
+| JS realm snapshot decode (`JS.Snapshot.decode`, script start) | 814 M | 21.0% |
+| presentation turn: `Host.measureNow`, CSS value grammar (`CssValues.matchG`) | 877 M | 22.6% |
+| Web Audio render task (`WebAudioRun.serve`, other thread) | 340 M | 8.8% |
+
+Change: the kernel table is made at its first use (`kernelTableLazy`, `forceKernelTable` with
+`never_extract`; `kernelTable_eq` still holds through `kernelTable_unfold`). A page that does not
+resample audio never makes it. Open, with these numbers: the snapshot decode and the CSS value
+matching of the first measure.
