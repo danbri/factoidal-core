@@ -89,3 +89,22 @@ and an end-to-end run of the packaged engine library against a TLS server that o
    and a QUIC transport (packet protection with the TLS 1.3 keys, loss recovery, congestion
    control). The decision about where QUIC lives (Lean, or a reviewed library under the crypto
    policy) is the owner's.
+
+## 7. Relation to Settings (2026-12-08)
+
+Owner, 2026-12-08, verbatim: "Note also we discussed implementing HTTP 2.x in Lean. Unclear how this
+relates to what we have in Settings."
+
+- The Settings group "HTTPS transport" chooses the TLS provider only (`Net.TlsSetting.Provider`:
+  native rustls, wasm rustls, platform TLS, Lean TLS, Lean TLS library). TLS is the layer below
+  HTTP.
+- The HTTP version is not a setting. For each TLS connection the host offers `h2` and `http/1.1`
+  by ALPN (`native-desktop/src/tls.rs`, offer `H2AndHttp11`), reports the agreed value, and Lean
+  chooses the codec (`ClientH2Wire.selectCodec`): `h2` gives the Lean HTTP/2 client of section 2;
+  no value or `http/1.1` gives the Lean HTTP/1.1 client. Plain `http` and the streaming navigation
+  exchange use HTTP/1.1 (section 6, stage 3).
+- So with the default provider (native rustls) a server that offers HTTP/2 gets HTTP/2 from Lean
+  code; the TLS bytes come from rustls.
+- Gaps: Settings and the page information do not show which HTTP version a page used; there is no
+  setting to turn HTTP/2 off for comparison runs; the Lean TLS providers have no ALPN test with
+  `h2` in this record. Tracking: https://github.com/danbri/factoidal-core/issues/1330.
