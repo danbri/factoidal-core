@@ -236,6 +236,8 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
   copies it to `files/particle-rex` (`copyIndexed`) and calls `BubblePopNative.setOfflinePage`, which
   calls `bpk_view_set_offline_page` as iOS does. Log line `bubblepopOffline`. Record section 15.9.
 - `tools/android/mac-setup.sh`, `mac-build.sh`: the Mac toolchain and the build with install.
+- Where bookmarks and history are stored (no local LWS server, no loopback listener):
+  `docs/designissues/2026-12-08-foafnaut-profile-storage.md`.
 - Bookmarks pod (https://github.com/danbri/factoidal-core/issues/1500): the sync is the view
   host's (`pod.rs`, `bpk_view_poll_pod` from `frame_loop.rs`), the same as on iOS. The access
   token is kept in `files/Foafnaut/pod-token` of the app's private storage, written by

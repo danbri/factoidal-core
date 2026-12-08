@@ -563,3 +563,6 @@ Trap 29 of `skills/rendering-performance` says why a replay on the wall clock ga
 ## Evidence record
 
 See [`docs/20261201-ios-bubblepopview.md`](../../docs/20261201-ios-bubblepopview.md) for the dated build record and limits. It is linked to [core issue 1337](https://github.com/danbri/factoidal-core/issues/1337). State on 2026-12-03: BubblePopView draws the bundled ident page (CSS and SVG animation) on a physical iPhone, at a frame rate far below the display rate ([core issue 1381](https://github.com/danbri/factoidal-core/issues/1381)). Not verified on a device: sound, touch input, scrolling, link activation, a network request, tabs.
+
+- Where bookmarks and history are stored (no local LWS server, no loopback listener):
+  `docs/designissues/2026-12-08-foafnaut-profile-storage.md`.
