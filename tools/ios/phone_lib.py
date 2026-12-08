@@ -1047,8 +1047,10 @@ def one_run(o, cfg, name, seconds, args, window):
     # The app starts on the new tab page (owner, 2026-12-08: "Also we need a start page"); a measured
     # run starts on the bundled ident page unless its arguments name a start page.
     start = [] if "-BubblePopStartPage" in args else ["-BubblePopStartPage", "bundled"]
+    # "--" ends devicectl's own options: without it devicectl reads "-BubblePopStartPage" as its
+    # short options and stops with "Missing value for '-t <seconds>'" (2026-12-08, run of 77862f8dd8).
     cmd = ["xcrun", "devicectl", "device", "process", "launch", "--console", "--terminate-existing",
-           "--device", dev, cfg.bundle] + start + list(args)
+           "--device", dev, cfg.bundle, "--"] + start + list(args)
     o.say("run %s: the app restarts on the phone (--terminate-existing) and runs %d s" % (name, seconds))
     show(o, cmd, redirect="> %s 2>&1   # stopped after %d s; exit 124 is the normal end" % (shlex.quote(console), seconds))
     pull = [os.path.join(HERE, "perf", "pull-window.sh"), name, cfg.out]

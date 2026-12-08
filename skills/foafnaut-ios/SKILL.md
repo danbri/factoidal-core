@@ -419,6 +419,12 @@ A new module under `tools/ios/view-host/src/` needs its own line there, and the 
 agent ran the plain test (45 pass), reported the crate as "not compilable on Linux", and `main`
 failed the runtime test (45 pass, 1 fail) until the line was added.
 
+22. **App launch arguments go after `--`.** `devicectl device process launch` reads an argument
+that starts with `-` after the app id as its own short options: `-BubblePopStartPage` stops it with
+"Missing value for '-t <seconds>'" and the app does not start. `phone.sh run` puts `--` after the app
+id. Cost: on 2026-12-08 the first run of 77862f8dd8 gave 0 records. Open: with `--`, a launch still
+started on the new tab page, not on the bundled page; cause not found yet.
+
 ## Speed work
 
 Checklist for any change to the frame path, the host frame loop or the device build: [`rendering-performance`](../rendering-performance/SKILL.md) (its "Checklist 3: on a device" is for this host). Tracking: [core issue 1381](https://github.com/danbri/factoidal-core/issues/1381) (frame path, 60 to 90 Hz, frame budget gate).

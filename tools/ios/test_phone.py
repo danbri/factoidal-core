@@ -466,7 +466,7 @@ def test_print_modes(root):
     rc, out, err = run(["--print-commands", "run", "first", "45", "--", "-BubblePopLayers", "1"], dev)
     console = os.path.join(work, "out", "console-first.txt")
     exp = ("xcrun devicectl device process launch --console --terminate-existing --device <id> "
-           "org.factoidal.foafnaut.ios-view-probe -BubblePopStartPage bundled -BubblePopLayers 1 > %s 2>&1" % console)
+           "org.factoidal.foafnaut.ios-view-probe -- -BubblePopStartPage bundled -BubblePopLayers 1 > %s 2>&1" % console)
     check("run --print-commands: lock state, then the launch line", rc == 0 and
           any(l.startswith("xcrun devicectl device info lockState --device <id>") for l in out.splitlines())
           and any(l.startswith(exp) for l in out.splitlines()), out + err)
