@@ -60,8 +60,8 @@ is `500`, for a failure of the host itself.
 
 ## A user of these servers: Foafnaut browser state
 
-The Foafnaut browser keeps bookmarks, history and settings in a local
-`lws-serve --authz --owner <did:key>` on 127.0.0.1 and syncs them with a pod
+The Deno desktop host of the Foafnaut browser (the older host) keeps bookmarks, history and
+settings in a local `lws-serve --authz --owner <did:key>` on 127.0.0.1 and syncs them with a pod
 through the LWS client: `labs/demos/foafnaut/native_state.ts`,
 `labs/demos/foafnaut/WebState.lean`, design record
 `docs/designissues/2026-11-08-browser-state-lws.md`. It does not change the
