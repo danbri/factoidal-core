@@ -11,8 +11,11 @@
 //! host only stores and loads the bytes; it never chooses a path or writes a document.
 //!
 //! The remote pod (Settings, "Bookmarks pod") is a setting of the profile; its access token is
-//! not (the app's Keychain, `set_pod_token`). This host does not yet write or read bookmarks in
-//! the pod: https://github.com/danbri/factoidal-core/issues/1500.
+//! not (the app's Keychain on iOS, a file of the app's private storage on Android: `set_pod_token`).
+//! With a pod address, bookmarks and history are the pod's: each transaction carries the
+//! device's copy of the pod (`native-core` `pod::PodHost`, file `pod.json`, Lean's format), and a
+//! change goes to the copy, queued for the pod; `pod.rs` runs the syncs that Lean says are due
+//! (https://github.com/danbri/factoidal-core/issues/1500).
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -20,6 +23,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bubblepop_native_core::pod::PodHost;
 use bubblepop_native_core::profile_files::{read_snapshot, replace_snapshot};
 use bubblepop_native_core::query::EngineQuery;
 use serde_json::{Value, json};
@@ -62,6 +66,17 @@ pub(crate) fn pod_token() -> Option<String> {
 pub(crate) struct Profile {
     directory: Option<PathBuf>,
     memory: String,
+    /// The device's copy of the remote pod (bookmarks and history when a pod is set).
+    pub(crate) pod: PodHost,
+    /// The sync of the pod that runs on its own thread (`BrowserView::pod_tick`); one for all tabs.
+    pub(crate) job: Option<PodJob>,
+}
+
+/// A sync of the pod that runs on its own thread, and its result when it ends.
+pub(crate) struct PodJob {
+    pub job: String,
+    pub started: std::time::Instant,
+    pub receiver: std::sync::mpsc::Receiver<std::result::Result<Value, String>>,
 }
 
 pub(crate) type SharedProfile = Rc<RefCell<Profile>>;
@@ -69,13 +84,14 @@ pub(crate) type SharedProfile = Rc<RefCell<Profile>>;
 impl Profile {
     /// The profile of the app's directory, or one in memory.
     pub(crate) fn shared() -> SharedProfile {
-        Rc::new(RefCell::new(Self { directory: DIRECTORY.get().cloned(), memory: String::new() }))
+        let directory = DIRECTORY.get().cloned();
+        Rc::new(RefCell::new(Self { pod: PodHost::open(directory.clone()), directory, memory: String::new(), job: None }))
     }
 
     /// A profile in memory only (tests).
     #[cfg(test)]
     pub(crate) fn memory() -> SharedProfile {
-        Rc::new(RefCell::new(Self { directory: None, memory: String::new() }))
+        Rc::new(RefCell::new(Self { directory: None, memory: String::new(), pod: PodHost::open(None), job: None }))
     }
 
     /// True when the profile is kept in a file.
@@ -93,8 +109,11 @@ impl Profile {
         };
         request["op"] = json!("stateProfile");
         request["snapshot"] = json!(snapshot);
+        // The copy of the pod: Lean reads bookmarks and history from it when a pod is set.
+        request["pod"] = json!(self.pod.copy());
         request["now"] = json!(u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?);
         let mut answer = engine.call("", &request, [1, 1])?;
+        self.pod.absorb(&mut answer)?;
         if let Some(next) = answer.as_object_mut().and_then(|fields| fields.remove("snapshot")) {
             let next = next.as_str().ok_or("invalid profile snapshot effect")?;
             match &self.directory {
@@ -157,7 +176,8 @@ mod tests {
     fn a_directory_profile_writes_the_snapshot_file() -> Result<()> {
         let directory = std::env::temp_dir().join(format!("bubblepop-profile-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
-        let profile = Rc::new(RefCell::new(Profile { directory: Some(directory.clone()), memory: String::new() }));
+        let profile = Rc::new(RefCell::new(Profile { directory: Some(directory.clone()), memory: String::new(),
+            pod: PodHost::open(None), job: None }));
         let mut store = Store(Vec::new());
         profile.borrow_mut().transact(&mut store, json!({"action":"bookmark","url":"https://a.test/"}))?;
         assert_eq!(std::fs::read_to_string(directory.join(FILE))?, "|https://a.test/");

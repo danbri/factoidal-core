@@ -37,6 +37,7 @@ Credentials (mount file key `auth`):
 import L4Factoidal.WebDAV.Local
 import L4Factoidal.WebDAV.Config
 import L4Factoidal.LWS.Client.Machine
+import L4Factoidal.Authz.Keys
 import L4Factoidal.LWS.Client.Keys
 import L4Factoidal.VC.Multibase
 import L4Factoidal.JOSE.Base64Url

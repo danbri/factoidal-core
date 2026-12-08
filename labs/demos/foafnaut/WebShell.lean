@@ -136,6 +136,11 @@ structure Shell where
   /-- The page shown is bookmarked: the star is filled. The host gives the store's answer
   (`WebState.profileTransaction` action `bookmarked`). -/
   bookmarked : Bool := false
+  /-- The host's platform ("ios", "mac", "linux", ...; "" when the host gives none) and Boring
+  mode (`WebState.Settings.boringMode`): the progress bar follows the platform's browser with
+  Boring mode on (`progressColor`). -/
+  platform : String := ""
+  boringMode : Bool := true
   deriving Repr, BEq
 
 private structure Theme where
@@ -1518,9 +1523,20 @@ def loadPermille (s : Shell) : Nat :=
 #guard loadPermille {loadKnown := true, loadDocument := true, loadDone := 8} == 725
 #guard loadPermille {loadKnown := true, loadDocument := true, loadDone := 10000} < 1000
 
-/-- The toolbar edge. While a page loads, a solid bar in the accent colour fills the rail from
-the left to `loadPermille` (Safari: a bar along the bottom edge of the address bar, shown at once
-when the load starts). -/
+/-- The colour of the progress bar. On iOS with Boring mode on, UIKit's `systemBlue`, the tint of
+Safari's progress bar (Apple Human Interface Guidelines, Color: systemBlue is RGB 0 122 255 in
+the light appearance and 10 132 255 in the dark); elsewhere the theme's accent. -/
+private def progressColor (s : Shell) (t : Theme) : Rendering.Color :=
+  if s.platform == "ios" && s.boringMode then
+    -- dark as `themeOf` decides it
+    if s.theme == "dark" || (s.dark && !["light","classic","arcade"].contains s.theme)
+    then hex 10 132 255 else hex 0 122 255
+  else t.accent
+
+/-- The toolbar edge. While a page loads, a solid bar fills the rail from the left to
+`loadPermille`, `edge` high (3 points: 3 backing pixels for each point of `scale`), in
+`progressColor` (Safari: a bar along the bottom edge of the address bar, shown at once when the
+load starts). -/
 private def edgeNodes (s : Shell) (t : Theme) (width : Nat) : List Rendering.Node := Id.run do
   let y := height s width-edge s
   let u := unit s
@@ -1530,7 +1546,7 @@ private def edgeNodes (s : Shell) (t : Theme) (width : Nat) : List Rendering.Nod
   if s.loadFailed then return [paint (hex 183 55 55) 0 y width u] ++ base.drop 1
   if !s.loading then return base
   let fill := width*loadPermille s/1000
-  return [paint t.dark 0 y width (edge s), paint t.accent 0 y fill (edge s)]
+  return [paint t.dark 0 y width (edge s), paint (progressColor s t) 0 y fill (edge s)]
 
 /-- The hint of a back or forward swipe (WebGesture): a dark tile with the back or forward
 arrow, which comes in from its edge across the navigation row as the swipe goes on, and an
@@ -2461,10 +2477,12 @@ first step, do not obsess on syncing or copying until that works."). The state l
 `name: value` form. `pod`: the saved address ("" none); `token`: an access token is in the
 Keychain; `state`: the host's last fact about the pod ("" not tried, "reachable", else the
 reason it could not be reached). -/
-def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool := false) : String :=
+def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool := false)
+    (tokenStore : String := "keychain") : String :=
   let esc := WebRuntimeSettings.htmlEscape
-  -- `inUse`: the host writes and reads bookmarks in the pod. The iOS host does not yet
-  -- (https://github.com/danbri/factoidal-core/issues/1500); the line then says where they are.
+  -- `inUse`: the host writes and reads bookmarks and history in the pod (the iOS and Android
+  -- view host since issue https://github.com/danbri/factoidal-core/issues/1500); a host without
+  -- the sync says where they are.
   let where_ := if pod.isEmpty then "Bookmarks: stored on this device"
     else if inUse then "Bookmarks: stored at " ++ esc (podHost pod)
     else "Bookmarks: stored on this device (pod " ++ esc (podHost pod) ++ " saved, not used by this build yet: " ++
@@ -2475,7 +2493,8 @@ def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool
   "<h2>Bookmarks pod</h2><p><strong>" ++ where_ ++ "</strong></p>" ++ reach ++
   "<form method=\"get\" action=\"foafnaut://settings\">" ++
   "<label for=\"pod\">Bookmarks pod address</label>" ++
-  "<p class=\"dim\">URL of an LWS or Solid container where bookmarks are stored, for example " ++
+  "<p class=\"dim\">URL of an LWS or Solid container where bookmarks and history are stored (as " ++
+  "JSON-LD under foafnaut/bookmarks/ and foafnaut/history/), for example " ++
   "https://pod.example/bookmarks/. Leave it empty to keep bookmarks on this device. Bookmarks " ++
   "saved before are not copied to the pod. http is allowed only for a pod on this network.</p>" ++
   "<input id=\"pod\" name=\"pod\" type=\"url\" maxlength=\"4096\" placeholder=\"https://pod.example/bookmarks/\" value=\"" ++
@@ -2483,13 +2502,20 @@ def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool
   "<p><strong>" ++ (if token then "Access token: set" else "Access token: not set") ++ "</strong></p>" ++
   "<form method=\"get\" action=\"foafnaut://settings\">" ++
   "<label for=\"token\">Access token (optional)</label>" ++
-  "<p class=\"dim\">A bearer token for a pod that needs one. It is kept in the iOS Keychain and " ++
-  "sent only to the pod. A pod that lets in the app with no login needs none. Save an empty " ++
-  "field to remove the token.</p>" ++
+  "<p class=\"dim\">A bearer token for a pod that needs one. " ++
+  (if tokenStore == "file" then
+    "It is kept in a file of the app's private storage, not in the Android Keystore " ++
+    "(https://github.com/danbri/factoidal-core/issues/1500): code that runs as this app, or a backup " ++
+    "of its data, can read it. "
+   else "It is kept in the iOS Keychain. ") ++
+  "It is sent only to addresses under the pod address. A pod that lets in the app with no login " ++
+  "needs none. Save an empty field to remove the token.</p>" ++
   "<input id=\"token\" name=\"token\" type=\"password\" maxlength=\"4096\" autocomplete=\"off\"> " ++
   "<button type=\"submit\">Save token</button></form>"
 
 #guard (podSettingsHTML "" false "").contains "<strong>Bookmarks: stored on this device</strong>"
+#guard (podSettingsHTML "https://pod.example/b/" false "" true "file").contains "not in the Android Keystore" &&
+  !(podSettingsHTML "https://pod.example/b/" false "" true).contains "Android Keystore"
 #guard (podSettingsHTML "https://pod.example/b/" true "reachable" true).contains "<strong>Bookmarks: stored at pod.example</strong>"
 #guard (podSettingsHTML "https://pod.example/b/" true "").contains "<strong>Bookmarks: stored on this device (pod pod.example saved"
 #guard (podSettingsHTML "https://pod.example/b/" true "reachable").contains "<strong>Access token: set</strong>"
@@ -2504,7 +2530,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     (searchChoices : String := "") (encodingChoices : String := "") (runtimeChoices : String := "")
     (tlsRoots : Option String := none) (boringMode : Bool := true)
     (buildCommit : Option String := none) (pod : String := "") (podToken : Bool := false)
-    (podState : String := "") (podInUse : Bool := false) : String :=
+    (podState : String := "") (podInUse : Bool := false) (tokenStore : String := "keychain") : String :=
   -- The first item (owner, 2026-12-07): the state with a colon, then the change as a link.
   let boring := "<p><strong>" ++ (if boringMode then "Boring mode: on" else "Boring mode: off") ++
     "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
@@ -2522,7 +2548,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     WebRuntimeSettings.radioHTML "Appearance" theme
       (choices.map fun (id, label) => ⟨id, label, s!"foafnaut://theme/{id}"⟩)
     else ""
-  let storage := if profile && storageRootForm then podSettingsHTML pod podToken podState podInUse else ""
+  let storage := if profile && storageRootForm then podSettingsHTML pod podToken podState podInUse tokenStore else ""
   let browsingData := if profile then
     "<h2>Browsing data</h2><p><a href=\"foafnaut://bookmarks\">Bookmarks</a> · " ++
     "<a href=\"foafnaut://history\">Saved history</a></p>"
@@ -3237,6 +3263,7 @@ def Shell.ofJson (j : JSON.Json) : Shell :=
     loading := flag j "loading",loadFailed := flag j "loadFailed",nativeConsole := flag j "nativeConsole",
     scale := max 1 (nat j "scale" 1),theme := str j "theme" "next",pages := nat j "pages",script := str j "script" "",
     dark := flag j "dark", bookmarks := flag j "bookmarks", bookmarked := flag j "bookmarked",
+    platform := str j "platform", boringMode := j.field? "boringMode" != some (.bool false),
     scroll := nat j "scroll", pressed := str j "pressed",
     collapse := min 100 (nat j "collapse"), collapsible := flag j "collapsible",
     swipe := match j.field? "swipe" with
@@ -3536,6 +3563,22 @@ private def tabsPress : Shell :=
 #guard drawsOverPage {linkPress := some (10,300,120,40)} && !drawsOverPage {}
 #guard (nodes {linkPress := some (10,300,120,40)} 1170).length > (nodes {} 1170).length
 -- The progress bar: a solid bar to loadPermille of the width.
+-- On an iPhone (scale 3) with Boring mode on: 9 backing pixels (3 points) high, systemBlue,
+-- along the bottom edge of the chrome.
+private def loadingPhone : Shell :=
+  Shell.ofJson (.object [("scale",.number "3"),("loading",.bool true),("platform",.string "ios"),
+    ("loadProgress",.object [("elapsedMs",.number "3000"),("document",.bool false)])])
+#guard loadingPhone.platform == "ios" && loadingPhone.boringMode && loadingPhone.scale == 3
+private def drawsNode (ns : List Rendering.Node) (n : Rendering.Node) : Bool :=
+  ns.any (reprStr · == reprStr n)
+#guard drawsNode (nodes loadingPhone 1170)
+  (paint (hex 0 122 255) 0 (height loadingPhone 1170-9) (1170*300/1000) 9)
+#guard drawsNode (nodes {loadingPhone with dark := true} 1170)
+  (paint (hex 10 132 255) 0 (height loadingPhone 1170-9) (1170*300/1000) 9)
+-- Boring mode off, or another platform: the theme's accent.
+#guard paintsOf (hex 0 122 255) (nodes {loadingPhone with boringMode := false} 1170) == 0
+#guard paintsOf (hex 0 122 255) (nodes {loadingPhone with platform := "mac"} 1170) == 0
+#guard !(Shell.ofJson (.object [("boringMode",.bool false)])).boringMode
 #guard (Shell.ofJson (.object [("loadProgress",.object [("elapsedMs",.number "3000"),("document",.bool false)])])).loadMs == 3000
 
 /-! Address field menus (issue 1473): paste on a phone. -/

@@ -107,8 +107,19 @@ history and Settings: the engine's profile in `<Application Support>/Foafnaut/pr
 `docs/designissues/2026-11-08-browser-state-lws.md`). Settings, "Bookmarks pod": the address is
 checked in Lean (`WebState.podAddress`); a bearer token goes from the Settings form to the app's
 Keychain (host action `podToken`, `bpk_view_set_pod_token` at start), never to the profile file
-or a console line. The host does not yet keep bookmarks in the pod
-(https://github.com/danbri/factoidal-core/issues/1500); Settings says so. Tests:
+or a console line. With a pod address, bookmarks and history are kept in the pod
+(https://github.com/danbri/factoidal-core/issues/1500; record section 3c of
+`docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`): each `stateProfile` carries the
+device's copy of the pod (`pod.json`, Lean's `WebState.PodCopy`); a change goes to the copy, queued;
+the display link calls `bpk_view_poll_pod` at most every 0.5 s, Lean says when a sync is due
+(`podDue`: a bookmark at once, history in batches of 10 visits or after 5 minutes, a failure waits
+30 s doubled to 10 minutes), and the sync runs on its own thread (`view-host/src/pod.rs`, loop
+`native-core` `pod::run_sync`) through the socket, HTTP and TLS code of page loads. Lean
+(`WebPod.lean`) builds each request with the project's LWS client and refuses any URL that is not
+under the pod address (`emitWire_under`) or not https (http only on the local network). Console
+lines: `bubblepopPodWire` (method, URL without query, status, bytes, ms) and `bubblepopPod` (job,
+fact, ms); never a header, a body or the token. Test against `factoidal lws-serve` with the real
+engine: `tools/ios/test_pod_sync.py --lib .../libweb-render.so`. Tests:
 `tools/ios/test_start_request.py --runtime`. The Objective-C is not compiled by any Linux gate: run the Mac syntax check (trap 16).
 
 Paste (owner, 2026-12-07: "well I can't paste your giant url into the textarea, maybe we should
@@ -445,6 +456,36 @@ Build identity (2026-12-07, https://github.com/danbri/factoidal-core/issues/1473
 **Trap, phone routine (2026-12-04, phone build 10).** The build chain stopped at a compile check after the Lean source build (14.5 minutes), with no person at the Mac. Cause 1: the check compiled `Probe.m` without the define `BUBBLEPOP_VIEW_PROBE` that the app build sets in `tools/ios/signing/BubblePopView.xcconfig`. Cause 2: the host file list was a fixed list and did not have three new headers. Rule: a compile check of a host file uses the defines of the app build, read from the xcconfig of the commit. The host headers are found from the `#import` lines of the commit, not from a fixed list. Check: `python3 tools/ios/test_phone.py`. Rule for an unattended chain: do the cheap checks of every later step (file lists, compile checks of host files, page hash) before the first long step. So run `host` before `source`.
 
 Tell the owner before a run: the phone is unlocked and lies on a table (trap 2, trap 13); the run restarts the app (`--terminate-existing`); what each run of the list shows (its launch options, and which state of the page: first play, after a scripted tap, with sound; trap 9, trap 11); that a touch during a run makes the run unusable.
+
+**Progress bar (2026-12-08).** Owner, 2026-12-07, on build a6a1794fb: "progress bar was a green
+pixel-thick line". The engine draws the bar `edge` high, 3 points (9 backing pixels at scale 3), along
+the bottom edge of the chrome; with the shell's `platform` "ios" and Boring mode on it is UIKit
+`systemBlue` (0 122 255; dark 10 132 255; `WebShell.progressColor`), else the theme's accent. The view
+host now puts `platform` and `boringMode` in the shell (`frame_fields`). Checked on Linux by `#guard`s
+in `WebShell.lean` and by a CPU render of the shell at scale 3 (rows 108 to 116 of a 1170 px wide
+frame are systemBlue). The green one-pixel line was not reproduced on Linux: the engine draws no green
+in the chrome in the light or dark theme. The offline page (Particle Rex) draws a green ground line
+(`line: "#6f9a63"`, 1.6 px); a phone picture with the chrome and the page is the next check.
+
+**Trap, engine stack (2026-12-07, build a6a1794fb).** The app crashed while the Guardian home
+page loaded in a tab: `EXC_BAD_ACCESS KERN_PROTECTION_FAILURE`, "Could not determine thread index
+for stack guard region", on the main thread, in `Layout.layoutTask` / `flexRow` / `gridLayoutH`
+recursion. Cause: the host called the engine on the iOS main thread, which has 1 MiB of stack
+(other threads 512 KiB); layout uses about 26 KiB of stack for each level of element nesting
+(measured on Linux, `tests/stack/layout_depth_stack.py --table`: depth 32 needs 943 KiB, depth 48
+1.36 MB), so a page about 35 levels deep overflowed it. The desktop hosts call the engine on
+threads with 8 MiB or more. Four seconds before the crash iOS also logged "Blown CA Fence Hang",
+"1008ms handling fence": the main thread was busy for 1.01 s in engine work while a Core
+Animation transaction waited. Fix (stack): every engine call of the view host runs on a
+companion thread with 64 MiB of stack (`tools/ios/view-host/src/engine_thread.rs`: session calls
+through `SESSION_API`, fonts, images, resource and document decode, the render plan); the
+companion calls `lean_initialize_thread`. The caller waits for the answer, so the order of calls
+is as before and the hang is not fixed: https://github.com/danbri/factoidal-core/issues/1505 (the
+main thread waits for engine layout). Rules: (a) no engine call on a thread that the app did not
+make with a large stack (UIKit's main thread, a Rust `std::thread` with its 2 MiB default, a
+Java thread); call through `engine_thread::run`. (b) A layout change that adds stack for each
+level fails `tests/stack/layout_depth_stack.py --lib LIB` (budget 40 KiB a level). The page depth
+limit and its whole-page refusal: https://github.com/danbri/factoidal-core/issues/1506.
 
 **Traps of 2026-12-06 and 2026-12-07 (integration candidate `8dd60bea` to the browser builds of issue 1473).** Each cost a build cycle on the Mac:
 

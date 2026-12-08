@@ -18,6 +18,7 @@ import WebEventLoop
 import WebHostContract
 import WebWasm
 import WebState
+import WebPod
 import WebSparql
 import WebScripts
 import WebAudioRun
@@ -1600,7 +1601,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         (request.field? "boringMode" != some (.bool false))
         (match request.field? "buildCommit" with | some (.string v) => some v | _ => none)
         (str request "remotePod") (request.field? "podToken" == some (.bool true)) (str request "podState")
-        (request.field? "podInUse" == some (.bool true)))
+        (request.field? "podInUse" == some (.bool true))
+        (WebPod.tokenStore (str request "platform")).name)
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1975,6 +1977,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   if op == "stateProfile" then return some (← WebState.profileTransaction request)
   -- Bookmarks, history, settings and tabs as LWS resources (WebState; browser_state_test.ts).
   if let some answer ← WebState.op op request then return some answer
+  -- Bookmarks and history in a remote LWS pod (WebPod; issue 1500): the sync, when it is due,
+  -- and the copy after it.
+  if let some answer ← WebPod.op op request then return some answer
   -- The desktop receives the argument from the same route grammar as links, forms
   -- and history. It does not slice or re-interpret a built-in URL.
   if op == "nativeSparqlPage" then
