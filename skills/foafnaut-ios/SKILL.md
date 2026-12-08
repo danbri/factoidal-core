@@ -377,6 +377,38 @@ Each item cost a round trip with the owner on 2026-12-02 or 2026-12-03.
     one console line with the class and the raw error, and a test gives each error form
     (`wire_fact::tests`, `#guard`s of `navigationTransport`). Not measured on the phone yet: the
     exact error that iOS gives with no network; read it from the next run's `wireFailed` line.
+21. **A page text control needs its own paste and select path; typing is not enough.** On
+    2026-12-08 (build 7f0a13dce9) the owner could type in the Settings pod field ("Although I can
+    type in there, I cannot paste or select") but had no way to paste the pod address. Causes:
+    (a) a long press on the page asked the engine only for a link menu (`shellPopup` with no
+    link: `handled` false), and the engine's edit menu was for the address field only; (b)
+    UIKit's `paste:` and `selectAll:` reach the view only from a hardware keyboard, since the
+    view shows no UIKit edit menu; (c) UITextInput's `replaceRange:withText:` and
+    `setMarkedText:` (dictation, input methods, text replacement) went to
+    `bpk_view_address_select`, which does nothing while the address field has not the focus, so
+    that text was dropped; (d) the Android host had no `{"paste":MODE}` host action. Fix (issue
+    https://github.com/danbri/factoidal-core/issues/1518): the frame loop gives the long press the
+    fact `textEntry` (`crate::context_menu`, `Browser::open_popup`); Lean opens the control's edit
+    menu (`WebShell.pageEditRows`: Select All, Paste; `pagePopupAccepts`); a row gives
+    `popupAction` `pageEdit`, which the frame loop does (`FrameLoop::page_text_edit`): Paste is
+    the host action `{"paste":"page"}` (the app reads the pasteboard, `bpk_async_paste` or the
+    Android `BubblePopNative.paste` gives it to `bpk_loop_paste`), Select All is Command-A for the
+    control. Command-A or Control-A in a text control did nothing before; it is now the
+    `selectall` text command (`DOM.Editing.TextKeys.isSelectAllKey`). Typing on iOS goes through
+    the same `bpk_loop_key` route as Android and writes the same `bubblepopText` records; the
+    engine time of one typed key at the iPhone viewport (1206x2622, zoom 300) is median 3.0 ms,
+    max 7.3 ms on Linux (30 keys, `test_page_text_input.py` INFO line). `async_view.rs` types a UITextInput replacement into the page control while it has
+    the keyboard, and BubblePopView.m keeps an input method's composition for a page control
+    (`_pageMarkedText`) until `unmarkText`. Expected failure: Cut and Copy of the control's
+    selection, a caret placed by touch inside its text (`tools/ios/test_page_text_input.py`, case
+    10). The menu opens for a long press anywhere on the page while a control has the focus, not
+    only on the control: the shell does not know the control's box. Tests:
+    `test_start_request.py --runtime`
+    (`a_long_press_with_a_focused_page_control_opens_its_edit_menu...`), `test_page_text_input.py
+    --lib LIB` (case 10), the `#guard`s after "The edit menu of a page text control" in
+    `WebShell.lean`. Not run on a phone when written; the Objective-C methods changed are
+    `insertText:`, `setMarkedText:selectedRange:`, `unmarkText` and `showKeyboard:` (run the Mac
+    syntax check, trap 16).
 
 ### A new view-host module is added to the runtime test crate
 
@@ -529,7 +561,8 @@ Android) sets the keyboard bit while a turn has it, sends text, Return, Backspac
 page (`bpk_view_page_key`, action `key`, the desktop key wire), hides the keyboard on Escape until the
 next touch, and routes `navigate` through the engine (`bpk_view_page_form`, `BrowserView::form`, the
 desktop's `form_input`). The UITextInput copy is empty for a page control, with its type (URL
-keyboard for `url`, secure entry for `password`). Not done: the main-thread loop
+keyboard for `url`, secure entry for `password`). Paste and Select All in a page control: a long
+press opens the engine's edit menu for it (trap 21). Not done: the main-thread loop
 (`-BubblePopAsyncLoop 0`) sends no keys to the page; the control's value and caret are not in the
 UITextInput copy (autocorrection has no context). Test: `python3 tools/ios/test_page_text_input.py
 --lib LIB`. A typed `foafnaut://settings?pod=...` in the address bar is refused ("no such page"): a

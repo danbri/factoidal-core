@@ -1705,6 +1705,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         (shell.openFieldPopup (request.field? "boringMode" != some (.bool false)) width x,true)
       else if WebShell.popupAccepts shell link width height x y then
         (shell.openPopup (link.getD "") (request.field? "boringMode" != some (.bool false)) width height x y,true)
+      -- A text control of the page has the focus (`textEntry`, a fact from the host): its edit
+      -- menu, Select All and Paste (issue 1518).
+      else if WebShell.pagePopupAccepts shell (request.field? "textEntry" == some (.bool true)) width height x y then
+        (shell.openPagePopup (request.field? "boringMode" != some (.bool false)) width height x y,true)
       else (shell,false)
     let .object fields := next.editJson | throw "edit state"
     return some (JSON.Json.object (fields ++ [("handled",.bool handled)])).toString

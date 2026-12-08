@@ -78,6 +78,15 @@ impl Target for Loop {
                     0
                 }
                 Input::AddressSelect { anchor, cursor, text } => {
+                    // UITextInput's replaceRange:withText: and setMarkedText: (dictation, an
+                    // input method, text replacement) while a text control of the page has the
+                    // keyboard: the copy that UIKit edits is empty, so the text is typed into
+                    // the control, as insertText: is (issue 1518). Before, it went to the address
+                    // field, which has not the focus, and was dropped.
+                    if crate::bpk_view_address_focused(&*self.view) == 0 && fl::page_text_type(&*l).is_some() {
+                        let Some(text) = text else { return fl::take_bits(&mut *l, 0) };
+                        return fl::bpk_loop_paste(l, c"page".as_ptr(), text.as_ptr());
+                    }
                     let bits = crate::bpk_view_address_select(&mut *self.view, anchor, cursor,
                         text.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()));
                     fl::take_bits(&mut *l, bits)

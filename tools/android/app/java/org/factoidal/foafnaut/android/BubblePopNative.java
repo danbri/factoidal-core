@@ -37,6 +37,8 @@ final class BubblePopNative {
     static native int pan(long host, int state, double dyDp, double velocityDpPerMs, double now);
     static native int key(long host, int kind, int key, int flags);
     static native int longPress(long host, double xDp, double yDp);
+    /** The clipboard's text for a {"paste":MODE} host action (issue 1518). */
+    static native int paste(long host, String mode, String text);
     static native void device(long host, long memoryAvailable, int memoryWarning, int lowPower,
                               int thermal, String thermalName, double displayHz);
     static native String hostAction(long host);

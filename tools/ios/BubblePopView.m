@@ -497,6 +497,9 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     // The kind of the page's focused text control ("url", "password", ...; the view host's field
     // copy says "page":true), or nil when the keyboard is for the address field (issue 1473).
     NSString *_pageTextType;
+    // The composition of an input method while a page control has the keyboard (issue 1518):
+    // kept here, typed into the control when it ends (unmarkText, or insertText: replaces it).
+    NSString *_pageMarkedText;
     CADisplayLink *_displayLink;
     BOOL _started;
     NSNumber *_scriptSession;
@@ -1212,7 +1215,10 @@ static void logRuntimeError(NSString *problem) {
 /// UIKit shows the software keyboard while the engine's address field has the focus.
 - (void)showKeyboard:(BOOL)focused {
     _addressFocused = focused;
-    if (!focused) _marked = NSMakeRange(NSNotFound, 0);
+    if (!focused) {
+        _marked = NSMakeRange(NSNotFound, 0);
+        _pageMarkedText = nil;
+    }
     if (focused && !self.isFirstResponder) [self becomeFirstResponder];
     else if (!focused && self.isFirstResponder) [self resignFirstResponder];
 }
@@ -1324,6 +1330,7 @@ static void logRuntimeError(NSString *problem) {
 }
 
 - (void)insertText:(NSString *)text {
+    _pageMarkedText = nil;
     _inputSystemEdit = YES;
     _marked = NSMakeRange(NSNotFound, 0);
     NSData *utf32 = [text dataUsingEncoding:NSUTF32LittleEndianStringEncoding];
@@ -1382,6 +1389,12 @@ static void logRuntimeError(NSString *problem) {
 }
 
 - (void)setMarkedText:(NSString *)markedText selectedRange:(NSRange)selectedRange {
+    // A page control: its copy here is empty, so each step of the composition would be typed
+    // again. Keep it; unmarkText types it (issue 1518).
+    if (_pageTextType) {
+        _pageMarkedText = markedText.length ? [markedText copy] : nil;
+        return;
+    }
     NSString *text = markedText ?: @"";
     NSUInteger lo = _marked.location == NSNotFound ? MIN(_fieldAnchor, _fieldCursor) : _marked.location;
     NSUInteger hi = _marked.location == NSNotFound ? MAX(_fieldAnchor, _fieldCursor) : NSMaxRange(_marked);
@@ -1398,6 +1411,9 @@ static void logRuntimeError(NSString *problem) {
 
 - (void)unmarkText {
     _marked = NSMakeRange(NSNotFound, 0);
+    NSString *composed = _pageMarkedText;
+    if (composed.length) [self insertText:composed];
+    _pageMarkedText = nil;
 }
 
 - (UITextPosition *)beginningOfDocument {
