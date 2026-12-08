@@ -53,6 +53,19 @@ check("bit 256 of bpk_view_input runs the engine's copy or share action",
       and "bpk_view_host_action(_host)" in host_action
       and "UIPasteboard.generalPasteboard.string = action[@\"copy\"];" in host_action
       and "UIActivityViewController alloc] initWithActivityItems:items" in host_action)
+# Paste (issue 1473): the view reads the pasteboard only when the engine asks (host action
+# {"paste":MODE}); iOS shows the person a paste notice at each read.
+reads = [line for line in view.splitlines() if "UIPasteboard.generalPasteboard.string" in line
+         and "UIPasteboard.generalPasteboard.string =" not in line]
+check("the view reads UIPasteboard in one place: the engine's paste host action",
+      len(reads) == 1 and "= UIPasteboard.generalPasteboard.string;" in host_action
+      and "bpk_view_paste(_host, [action[@\"paste\"] UTF8String]" in host_action)
+check("Command-V, C, X and A reach the engine as key facts through the standard edit actions",
+      "- (void)paste:(id)sender { [self editKey:UIKeyboardHIDUsageKeyboardV]; }" in view
+      and "action == @selector(paste:)" in view and "canPerformAction:(SEL)action withSender:" in view)
+check("the view host exports bpk_view_paste and asks for the pasteboard with bit 256",
+      "unsafe extern \"C\" fn bpk_view_paste(" in open(os.path.join(HERE, "view-host", "src", "lib.rs")).read()
+      and "view.host_action = Some(json!({\"paste\":mode}));" in open(os.path.join(HERE, "view-host", "src", "lib.rs")).read())
 check("the tabs control has no UIKit sheet: the engine draws the list of tabs",
       "UIAlertController" not in view and "showTabList" not in view and "kBrowserTabList" not in view)
 host_lib = open(os.path.join(HERE, "view-host", "src", "lib.rs"), encoding="utf-8").read()

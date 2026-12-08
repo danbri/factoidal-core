@@ -878,6 +878,21 @@ answered is not of the page's origin). -/
 def redirectCredentialsRefused (t : Transfer) (next : URL.Url) : Bool :=
   next.includesCredentials && (next.origin != t.page.origin || (!t.noCors && !t.same))
 
+/-- Why the resolve step failed, for the failure that the page and the console show (issue
+1473): a lookup that gave no address is a network error (Fetch §4.6, "a network error"), with
+the host's own facts about the resolver in its console line; a localhost name, or an answer
+with a special-purpose address, is the egress refusal. Cost of one text for all three: on
+2026-12-07 a DNS failure on the iPhone ("nodename nor servname provided") showed the
+special-purpose refusal. -/
+def resolveFailure (host : String) (addresses : List String) : String :=
+  if L4Factoidal.Net.localhostName host then "refused: a localhost name"
+  else if (addresses.filterMap L4Factoidal.Net.addr?).isEmpty then "network error: the name did not resolve to an address"
+  else "refused: the name resolves to a special-purpose address"
+
+#guard resolveFailure "example.test" [] == "network error: the name did not resolve to an address"
+#guard resolveFailure "example.test" ["127.0.0.1"] == "refused: the name resolves to a special-purpose address"
+#guard resolveFailure "localhost" ["127.0.0.1"] == "refused: a localhost name"
+
 /-- The host's answer: refuse it, deliver it, or send the next hop. -/
 def onAnswer (t : Transfer) (a : Answer) : Step :=
   match t.phase with
@@ -887,7 +902,7 @@ def onAnswer (t : Transfer) (a : Answer) : Step :=
     | some host =>
       match L4Factoidal.Net.choose {} host a.addresses with
       | .ok addr => plan { t with pin := some (host, addr), phase := .main }
-      | .error _ => .fail "refused: the name resolves to a special-purpose address"
+      | .error _ => .fail (resolveFailure host a.addresses)
   | .preflight =>
     if a.status == 0 then .fail "network error" else
     if preflightOk t a then

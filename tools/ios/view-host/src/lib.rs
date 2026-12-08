@@ -225,6 +225,8 @@ struct ViewHost {
     /// What a row of the engine's touch menu asks the app to do, until the app takes it
     /// (`bpk_view_host_action`): `{"copy":TEXT}` or `{"share":URL}`.
     host_action: Option<Value>,
+    /// The facts of the load in flight that the last frame had (`Background::progress`).
+    load_facts: Option<Value>,
 }
 
 /// The state of a tab that is not shown: its session, its document runtime and its browser.
@@ -358,6 +360,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         font_dir_missing_reported: false,
         tabs: tabs::Tabs::new(""),
         host_action: None,
+        load_facts: None,
     }))
 }
 
@@ -1392,6 +1395,10 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
     } else if let Some(url) = input.share {
         view.host_action = Some(json!({"share":url}));
         bits |= INPUT_HOST_ACTION;
+    } else if let Some(mode) = input.paste {
+        // The engine asks for the pasteboard (issue 1473): the app reads it now, not before.
+        view.host_action = Some(json!({"paste":mode}));
+        bits |= INPUT_HOST_ACTION;
     }
     let stopping = input.unsupported == Some("stop") && view.loading.is_some();
     if let Some(action) = input.unsupported.filter(|_| !stopping) {
@@ -1426,14 +1433,20 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
 fn go(view: &mut ViewHost, mut destination: browser_host::Destination) -> Result<u32> {
     let bits = 0;
     let browser = view.browser.as_mut().ok_or("no browser")?;
-    // A newer navigation supersedes a load in progress: its result is dropped.
-    view.loading = None;
     if browser.is_web(&destination) {
         let url = destination.url.clone();
         let initiator = destination.initiator.clone();
         let post = destination.post.take();
         let mut jar = view.cookie_jar.clone();
-        let pending = browser.begin(&mut view.session, destination)?;
+        // The engine ignores a second activation of the address that is loading in this tab
+        // (WebShell.pendingNavigationAnswer, duplicate): the load in flight goes on.
+        let Some(pending) = browser.begin_once(&mut view.session, destination)? else {
+            eprintln!("{}", json!({"bubblepopNavigation":"duplicateIgnored","url":url}));
+            return Ok(bits | INPUT_LOADING);
+        };
+        // A newer navigation supersedes a load in progress: dropping it cancels its fetches
+        // (no new wire starts) and its result is dropped.
+        view.loading = None;
         view.loading = Some(Background::spawn(pending, move || {
             let loaded = SESSION_API.session().and_then(|mut session| {
                 let page = network::load_page(&mut session, &mut jar, &url, &initiator,
@@ -1593,8 +1606,16 @@ fn poll_navigation(view: &mut ViewHost) -> Result<u32> {
         return Ok(0);
     };
     let Some(result) = load.poll() else {
-        return Ok(INPUT_LOADING);
+        // The progress bar: a new frame when a fact of the load changed.
+        let facts = load.progress();
+        if view.load_facts.as_ref() == Some(&facts) {
+            return Ok(INPUT_LOADING);
+        }
+        view.load_facts = Some(facts.clone());
+        view.browser.as_mut().ok_or("no browser")?.set_load_progress(facts);
+        return Ok(INPUT_LOADING | INPUT_REDRAW);
     };
+    view.load_facts = None;
     let load = view.loading.take().ok_or("no navigation load")?;
     let target = load.pending.destination.url.clone();
     let (loaded, resources) = match result {
@@ -1894,6 +1915,46 @@ unsafe extern "C" fn bpk_view_address_select(
         }
         Err(_) => {
             eprintln!("{}", json!({"bubblepopBrowser":"error","error":"address select panicked"}));
+            INPUT_ERROR | focus
+        }
+    }
+}
+
+/// The pasteboard's text for the host action `{"paste":MODE}` (issue 1473): `mode` "paste" or
+/// "pasteGo" as the action gave it, `text` the `UIPasteboard` string (UTF-8, NUL-terminated;
+/// null when the pasteboard has no text). The engine cleans it and puts it in the address field,
+/// or goes to it. Answers the bits of `bpk_view_input` (4 a document is ready, 64 a network load
+/// runs, 8 draw again, 2 the field has the focus).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_paste(view: &mut ViewHost, mode: *const c_char, text: *const c_char) -> u32 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<u32> {
+        if mode.is_null() || view.browser.is_none() {
+            return Ok(0);
+        }
+        // SAFETY: non-null strings are NUL-terminated and live for the call.
+        let mode = unsafe { CStr::from_ptr(mode) }.to_str()?;
+        let text = if text.is_null() { "" } else { unsafe { CStr::from_ptr(text) }.to_str()? };
+        if !matches!(mode, "paste" | "pasteGo") {
+            return Err(format!("unknown paste mode {mode}").into());
+        }
+        let browser = view.browser.as_mut().ok_or("no browser")?;
+        let input = browser.paste(&mut view.session, mode, text)?;
+        let bits = INPUT_CONSUMED | if input.redraw { INPUT_REDRAW } else { 0 };
+        let Some(destination) = input.destination else {
+            return Ok(bits);
+        };
+        Ok(bits | go(view, destination)?)
+    }));
+    let focused = view.browser.as_ref().is_some_and(BrowserView::address_focused);
+    let focus = if focused { INPUT_ADDRESS_FOCUSED } else { 0 };
+    match outcome {
+        Ok(Ok(bits)) => bits | focus,
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":error.to_string()}));
+            INPUT_ERROR | INPUT_REDRAW | focus
+        }
+        Err(_) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":"paste panicked"}));
             INPUT_ERROR | focus
         }
     }

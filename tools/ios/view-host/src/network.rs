@@ -140,7 +140,9 @@ fn transfer(
     let mut job = TransferJob::start(net, GENERATION, operation, start, limit)?;
     let mut wires = 0u32;
     loop {
-        let step = match job.next(net, GENERATION, Instant::now() < deadline) {
+        // A cancelled load (a newer navigation of the tab, Stop) starts no new wire.
+        let alive = Instant::now() < deadline && !crate::browser_host::load_cancelled();
+        let step = match job.next(net, GENERATION, alive) {
             Ok(step) => step,
             Err(error) => return Err(fail(error, failed)),
         };
@@ -203,6 +205,7 @@ pub(crate) fn load_page(
         let mut net = Net { session: &mut *session, jar: &mut *jar };
         transfer(&mut net, &codec, "navigation", request.start(), MAX_DOCUMENT, deadline)?
     };
+    crate::browser_host::load_fact(crate::browser_host::LoadStep::Document);
     match download_decision(&transfer.done)? {
         DownloadDecision::Show => {}
         DownloadDecision::Save { name } => {
@@ -354,10 +357,16 @@ impl<'api> Transport<Session<'api>> for IosTransport<'_, '_> {
         limit: usize,
         deadline: Instant,
     ) -> Result<Fetched> {
+        if crate::browser_host::load_cancelled() {
+            return Err("the load was cancelled".into());
+        }
         self.fetches += 1;
+        crate::browser_host::load_fact(crate::browser_host::LoadStep::ResourceStarted);
         let mut net = Net { session: page, jar: &mut *self.jar };
         let start = json!({"kind":kind,"url":url,"documentURL":document_url});
-        let (transfer, _) = transfer(&mut net, self.codec, "subresource", start, limit, deadline)?;
+        let fetched = transfer(&mut net, self.codec, "subresource", start, limit, deadline);
+        crate::browser_host::load_fact(crate::browser_host::LoadStep::ResourceDone);
+        let (transfer, _) = fetched?;
         self.bytes += transfer.fetched.bytes.len();
         Ok(transfer.fetched)
     }

@@ -1657,7 +1657,14 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       | some name => [("popupAction",JSON.Json.object ([("action",.string "tab")] ++
           tabChangeFields (WebHistory.controlTabChange name shell.active shell.tabs.size) true))]
       | none => []
+    -- A row of the address field's menus (`WebShell.fieldAction`): an edit, a paste for which
+    -- the host reads its pasteboard, or Copy of the whole address.
+    let popupField : List (String × JSON.Json) := match control.bind WebShell.fieldAction with
+      | some ("copy",_) => [("popupAction",JSON.Json.object [("action",.string "copy"),("text",.string (WebShell.copyText shell))])]
+      | some (action,edit) => [("popupAction",JSON.Json.object [("action",.string action),("edit",.string edit)])]
+      | none => []
     let popup : List (String × JSON.Json) := if !popupTab.isEmpty then popupTab else
+      if !popupField.isEmpty then popupField else
       match control.bind WebShell.popupAction with
       | some action =>
         let href := shell.contextLink
@@ -1686,7 +1693,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         | some (.string href) => if href.isEmpty then none else some href
         | _ => none
       let (width,height,x,y) := (natField request "width",natField request "height",natField request "x",natField request "y")
-      if WebShell.popupAccepts shell link width height x y then
+      -- A long press on the address field: its edit menu (focused) or address menu (issue 1473).
+      if WebShell.fieldPopupAccepts shell (WebShell.hit shell width x y) then
+        (shell.openFieldPopup (request.field? "boringMode" != some (.bool false)) width x,true)
+      else if WebShell.popupAccepts shell link width height x y then
         (shell.openPopup (link.getD "") (request.field? "boringMode" != some (.bool false)) width height x y,true)
       else (shell,false)
     let .object fields := next.editJson | throw "edit state"
@@ -5668,12 +5678,27 @@ private def zoomRequest (fields : List (String × JSON.Json)) : JSON.Json :=
 #guard (withNextZoomUnit (zoomRequest [("animationZoomUnit", .number "200")])
   false none ("{\"a\":1}", #[])).1 == "{\"a\":1,\"nextZoomUnit\":200}"
 
+/-- The answer of `nativeLinkHit` for a link: `Links.targetJSON` (`sourceNode`, `href`) and
+`box`, the region in window pixels for the tap highlight (issue 1473). -/
+def linkHitJSON (r : Rendering.LinkRegion) : String :=
+  let n := fun (v : Float) => toString (max 0 v.round).toUInt64.toNat
+  (Rendering.Links.targetJSON (some r)).dropEnd 1 |>.toString |>
+    (· ++ s!",\"box\":[{n r.x},{n r.y},{n r.width},{n r.height}]}")
+
+#guard linkHitJSON ⟨7,"https://e.test/",2,3,12,14⟩ ==
+  "{\"sourceNode\":7,\"href\":\"https://e.test/\",\"box\":[2,3,12,14]}"
+
 def nativeLinkHit (frames : NativeLinkFrames) (request : JSON.Json) : String :=
   let point := fun key => match request.field? key with
     | some (.number n) => (Rendering.CSS.number n).toOption
     | _ => none
+  -- `box`: the link's region in window pixels, for the tap highlight (`WebShell.linkPressNodes`).
   match point "x", point "y" with
-  | some x, some y => frames.hit (natField request "frame") x y
+  | some x, some y =>
+    let token := natField request "frame"
+    match (if token == 0 then none else frames.find token).bind (·.target x y) with
+    | some r => linkHitJSON r
+    | none => "null"
   | _, _ => "null"
 
 /-- Only controls and links in the frame the window has presented choose a cursor. -/
@@ -6274,8 +6299,11 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let shell := WebShell.Shell.ofJson ((request.field? "shell").getD .null)
     let font ← chromeAddressFont (some shell)
     -- `clicks`: the count of taps or clicks (2 selects a word, 3 all; `Shell.placeClicks`).
-    let next := shell.placeClicks font (natField request "width") (natField request "x")
+    -- `touch`: a finger on a touch screen; a tap on the caret or the selection then opens the
+    -- edit menu (`Shell.placeTouch`, issue 1473), with Safari's labels unless `boringMode` is false.
+    let next := shell.placeTouch font (natField request "width") (natField request "x")
       (max 1 (natField request "clicks")) (request.field? "extend" == some (.bool true))
+      (request.field? "touch" == some (.bool true)) (request.field? "boringMode" != some (.bool false))
     return (next.editJson.toString,#[])
   -- The chrome layer alone at the shell's fold, `width` wide: no layout, no page band.
   if str request "op" == "chromeLayer" then
@@ -6713,7 +6741,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if let some value := shell then
     -- The touch menu is drawn over the page (`WebShell.popupShown`): the chrome layer is the
     -- chrome's rows only, so a frame with the menu is a plain frame.
-    if request.field? "layers" == some (.bool true) && !WebShell.popupShown value then
+    if request.field? "layers" == some (.bool true) && !WebShell.drawsOverPage value then
       -- The chrome layer from `chromeKept` when its inputs are those of the last frame.
       let chromeKey : ChromeKey := ⟨value,width,scene.width,mappingBits scene.mapping,holds.fontNames,faceHeader face,
         live,formCode form.next,checks,tree⟩
@@ -6778,7 +6806,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- A host that draws composite frames (`compositeLayers: 1`, contract section 9 of the layers
   -- record): the composite answer, or today's answer with the fallback reasons.
   let compositeAsked := natField request "compositeLayers" == 1 && op == "render" && canvasNodes.isEmpty &&
-    (match form with | .sections _ => true | _ => false) && !shell.any WebShell.popupShown
+    (match form with | .sections _ => true | _ => false) && !shell.any WebShell.drawsOverPage
   -- A browser page with no paint target in a host that composites and scrolls (`nativeScroll`):
   -- the scroll tiles, the indicator and the chrome as fixed rasters (record section 14 of the
   -- layers record, `scrollFixedItems`). A scroll inside the held tiles makes no scene.

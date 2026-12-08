@@ -111,6 +111,46 @@ or a console line. The host does not yet keep bookmarks in the pod
 (https://github.com/danbri/factoidal-core/issues/1500); Settings says so. Tests:
 `tools/ios/test_start_request.py --runtime`. The Objective-C is not compiled by any Linux gate: run the Mac syntax check (trap 16).
 
+Paste (owner, 2026-12-07: "well I can't paste your giant url into the textarea, maybe we should
+fix that too?"). Cause: the address menu of Lean (`copyAddress`, `pasteGo`) opened only from a
+`shellHit` with `how` "hold", which no iOS input sent; the iOS clipboard was a Rust string
+(`MemoryClipboard`), never `UIPasteboard`; `IosHost::command_key` answered none, so Command-V did
+nothing; and `maxAddress` (2,048) refused a longer paste. Now, all decided in Lean
+(`WebShell.openFieldPopup`, `fieldEditRows`, `fieldAction`, `Shell.placeTouch`): a long press on
+the field that has not the focus gives "Paste and Go" and "Copy" (Safari); a long press, or a tap
+on the caret or inside a selection that is not the whole address, in the focused field gives the
+edit menu (Cut, Copy, Paste, Select All as they apply; no title, as UIKit's). The tap after the
+focusing tap (all selected) still places the caret. Command-A, C, V, X and Z reach the view as
+`selectAll:`, `copy:`, `paste:`, `cut:` (`canPerformAction:withSender:`), which send the same key
+facts to the engine (`WebHistory.keyCommand` gives iOS the macOS keys). The view reads
+`UIPasteboard` in one place only: the host action `{"paste":"paste"|"pasteGo"}`, then
+`bpk_view_paste` gives the text back (iOS shows the person a paste notice at each read; the
+native-core `Clipboard::defers_read`). `maxAddress` is 8,192. Tests: `test_start_request.py
+--runtime` (`command_v_asks_for_the_pasteboard...`, `paste_and_go...`,
+`a_tap_on_the_caret_opens_the_edit_menu...`), the `#guard`s after "Address field menus" in
+`WebShell.lean`. Not yet run on a phone.
+
+DNS failure reason: a resolve wire that fails gives the engine `addresses: []`;
+`PageFetch.onAnswer` gave every resolve refusal the text "refused: the name resolves to a
+special-purpose address", so a lookup failure ("nodename nor servname provided") was shown as
+that refusal. `PageFetch.resolveFailure` now gives "network error: the name did not resolve to an
+address", a localhost refusal, or the special-purpose refusal.
+
+Load progress and duplicate loads (owner, 2026-12-07: "we have some kind of v thin dotted progress
+bar under the address field. It should be more conventional"; two loads of one page 1 s apart
+both fetched 3.9 MB). The rail under the chrome is a solid accent bar to `WebShell.loadPermille`
+of the width while a page loads (WebKit `ProgressTracker`: starts at 0.1, only moves forward),
+from the host's facts (`Background::progress`: elapsed time, document done, subresources started
+and done; `loadProgress` of the shell); `bpk_view_poll_navigation` asks for a frame when a fact
+changes. Reload is Stop while loading. A finger down on a link draws Safari's tap highlight (black
+at 0.4, `linkPressNodes`; the link's `box` from `nativeLinkHit`); such a frame is a plain frame
+(`drawsOverPage`). A second start of the address in flight is ignored
+(`WebShell.navigationDuplicate`, asked with `ignoreDuplicate` by `begin_navigation_once`); a newer
+navigation drops the old `Background`, which cancels it: no new wire starts
+(`load_cancelled` in `network::transfer` and the subresource transport). Test:
+`a_second_tap_is_ignored_and_a_new_address_cancels_the_fetches_of_the_old_load` (counts fetches).
+Not done: the fade of the full bar at commit (the bar goes at commit).
+
 Offline page (owner, 2026-12-07: "We will use it, as Chrome use theirs, for when the browser is
 offline."): Particle Rex, the owner's game, in `tools/ios/pages/particle-rex` (index, Silkscreen
 fonts, `PROVENANCE.md` with the hashes and the edits: one `particleRex fps=...` console line each
