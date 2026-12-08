@@ -64,6 +64,15 @@ Module: `labs/demos/foafnaut/WebFeeds.lean` (lab module before `WebState`).
   (iOS and Android: `bpk_view_poll_pod` answers `INPUT_NAVIGATED` and the view takes the document;
   desktop: the tab's HTML is replaced). A page that the person is typing in is drawn again too
   (open item).
+- Tor mode. The carrier of feeds and pod syncs (`pod_carrier.rs`) has no Tor route, and the HTTP/1
+  binding refuses a wire marked `tor`. So each `feedSync` and `podSync` request has `tor`, the host's
+  Tor mode (`pod_carrier::tor_mode`; false in the Rust hosts today, whose Settings say "Tor is off in
+  this build"). With `tor: true` Lean makes no wire: each feed gets the state "not fetched while Tor
+  is on" (line `W3C News: not fetched while Tor is on`; the last good items stay), and a pod sync
+  ends with the fact "not made while Tor is on" (queued changes stay). Theorems
+  `WebFeeds.syncOp_tor_no_wire` and `WebPod.stepOut_tor_no_wire`. A direct fetch would show the
+  person's IP address to the feed server or the pod. When a host gets a Tor client, feeds and pod
+  syncs can go through it as page loads do; until then they are refused.
 
 ## 3. Profile resources
 
@@ -106,6 +115,6 @@ Coordinator's choice, 2026-12-08; the owner can change them in Settings:
 Each is in https://github.com/danbri/factoidal-core/issues/1524:
 
 - Not built or run on a phone; the Objective-C is not compiled on the Mac.
-- Tor mode on the macOS desktop: feed fetches go direct, not through the Tor worker.
+- Feeds and pod syncs through Tor: refused in Tor mode (section 2), not sent through a Tor route.
 - No conditional GET; RSS 1.0 and JSON Feed are refused (expected failure in
   `test_start_page_feeds.py`); the Hub new tab page has no feeds.

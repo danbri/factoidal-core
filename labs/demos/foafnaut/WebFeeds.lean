@@ -394,14 +394,22 @@ def settle (feeds : List (String × String)) (cache : List Cached) (results : Li
 
 /-! ## The new tab page section -/
 
+/-- The state of a feed that the browser did not fetch because the host is in Tor mode
+(`feedSync` with `tor: true`). The host's carrier of feeds and pod syncs has no Tor route, so a
+fetch in Tor mode is not made: a direct fetch would show the person's IP address to the feed
+server (https://github.com/danbri/factoidal-core/issues/1524). -/
+def torRefused : String := "not fetched while Tor is on"
+
 /-- The state line of a feed: "" when its last fetch was good. -/
 def stateLine (name : String) (c : Cached) : String :=
   if c.state == "ok" then "" else
   if c.state.isEmpty then name ++ ": not loaded yet" else
-  let reason := if c.state.startsWith "not a feed" then c.state else "not reachable (" ++ c.state ++ ")"
+  let reason := if c.state.startsWith "not a feed" || c.state == torRefused then c.state
+    else "not reachable (" ++ c.state ++ ")"
   name ++ ": " ++ reason
 
 #guard stateLine "W3C News" { url := "u", state := "HTTP 404" } == "W3C News: not reachable (HTTP 404)"
+#guard stateLine "W3C News" { url := "u", state := torRefused } == "W3C News: not fetched while Tor is on"
 
 def itemHtml (source : String) (i : Item) : String :=
   let title := if i.link.isEmpty then escape i.title
@@ -555,9 +563,10 @@ def stepAnswer (feeds : List String) (results : List Json) (hops : List Json) : 
 def statusReason (status : Nat) : String := s!"HTTP {status}"
 
 open L4Factoidal.Net in
-/-- Op `feedSync`. `begin` with `feeds` (URLs); `reply` with `sync` (the state of the last
-answer) and `reply` (the host's answer to its wire). Answers `{sync, wire}` or `{done:{results}}`. -/
-def syncOp (request : Json) : Json :=
+/-- `feedSync` with the host in direct mode: `begin` with `feeds` (URLs); `reply` with `sync`
+(the state of the last answer) and `reply` (the host's answer to its wire). Answers
+`{sync, wire}` or `{done:{results}}`. -/
+def syncDirect (request : Json) : Json :=
   let action := jstr request "action"
   if action == "begin" then
     let feeds := ((jarr request "feeds").filterMap fun | .string u => some u | _ => none).take maxFeeds
@@ -586,6 +595,59 @@ def syncOp (request : Json) : Json :=
           stepAnswer rest (results ++ [Result.json { url, outcome }]) []
       | _ => stepAnswer rest (results ++ [Result.json { url, outcome := .error "no request" }]) []
   else .object [("error", .string "feedSync: unknown action")]
+
+/-- The host is in Tor mode: `tor: true` in the `feedSync` request. The host sends it on `begin`
+and on each `reply`. -/
+def torOn (request : Json) : Bool := request.field? "tor" == some (.bool true)
+
+/-- `feedSync` in Tor mode: no wire. Each feed of the request that has no result yet gets the
+state `torRefused`; the results of earlier steps stay. -/
+def torAnswer (request : Json) : Json :=
+  let urls := fun (j : Json) => (jarr j "feeds").filterMap fun | .string u => some u | _ => none
+  let s := (request.field? "sync").getD (.object [])
+  let (feeds, earlier) := if jstr request "action" == "begin" then ((urls request).take maxFeeds, [])
+    else (urls s, jarr s "results")
+  .object [("done", .object [("results", .array
+    (earlier ++ feeds.map fun url => Result.json { url, outcome := .error torRefused }))])]
+
+/-- Op `feedSync`. In Tor mode (`torOn`) the answer is `torAnswer`; else `syncDirect`. -/
+def syncOp (request : Json) : Json :=
+  if torOn request then torAnswer request else syncDirect request
+
+/-- Kind: privacy invariant. Says: while the host is in Tor mode (`tor: true` in the request),
+every answer of `feedSync` is a `done` result, so it names no wire: no lookup and no connection
+is made for a feed. Does not say: that the host sends `tor: true` when its Tor setting is on (the
+host is tested: `native-core` `feeds` tests), or anything about requests other than feeds. -/
+theorem syncOp_tor_no_wire (request : Json) (h : torOn request = true) :
+    ∃ results, syncOp request = .object [("done", .object [("results", .array results)])] := by
+  simp only [syncOp, h, if_true, torAnswer]
+  exact ⟨_, rfl⟩
+
+#print axioms syncOp_tor_no_wire
+
+-- Tor mode, begin: no wire; each feed is refused with the state `torRefused`.
+#guard
+  let a := syncOp (.object [("action", .string "begin"), ("tor", .bool true),
+    ("feeds", .array [.string "https://www.w3.org/news/feed/", .string "https://b.test/rss"])])
+  a.field? "wire" == none &&
+  (match a.field? "done" with
+   | some done => (jarr done "results").map (fun r => ((Result.ofJson r).url,
+       match (Result.ofJson r).outcome with | .error e => e | .ok _ => "")) ==
+       [("https://www.w3.org/news/feed/", torRefused), ("https://b.test/rss", torRefused)]
+   | none => false)
+-- Tor turned on during a fetch: the reply makes no further wire; the earlier result stays.
+#guard
+  let a := syncOp (.object [("action", .string "begin"), ("feeds", .array [.string "https://a.test/rss"])])
+  let b := syncOp (.object [("action", .string "reply"), ("tor", .bool true), ("sync", (a.field? "sync").getD .null),
+    ("reply", .object [("id", num 1), ("addresses", .array [.string "93.184.215.14"])])])
+  (a.field? "wire").isSome && b.field? "wire" == none &&
+  (match b.field? "done" with
+   | some done => (jarr done "results").length == 1
+   | none => false)
+-- `tor: false` is direct mode.
+#guard
+  let a := syncOp (.object [("action", .string "begin"), ("tor", .bool false), ("feeds", .array [.string "https://a.test/rss"])])
+  (a.field? "wire").isSome
 
 -- A lookup, then a 301 to another host, then its lookup and a 200 with an RSS body: the results
 -- have the feed, and the second request went to the redirected URL.

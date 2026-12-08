@@ -36,6 +36,17 @@ pub(crate) fn worker() -> Result<&'static SocketWorker> {
         .map_err(|error| error.to_string().into())
 }
 
+/// The Tor mode of this host, sent with each `podSync` and `feedSync` request. The Rust hosts
+/// (the desktop browser, and the iOS and Android view host) have no Tor client: Settings says
+/// "Tor is off in this build", and the HTTP/1 binding refuses a wire marked `tor`. A host that
+/// gets a Tor client answers its Tor setting here. Lean then makes no wire for a feed or a pod
+/// sync (`WebFeeds.syncOp_tor_no_wire`, `WebPod.stepOut_tor_no_wire`) until this carrier can send
+/// them through Tor; else they would go direct and show the person's IP address to the feed
+/// server or the pod (https://github.com/danbri/factoidal-core/issues/1524).
+pub(crate) fn tor_mode() -> bool {
+    false
+}
+
 /// Runs `future` to its end on this thread. The socket worker's futures (`socket_http1.rs`) take
 /// no waker: they read their channel at each poll. So they are polled again after 1 ms, never
 /// left to wait for a wake. `pollster::block_on` waits for a wake that never comes: the first
@@ -74,7 +85,7 @@ pub(crate) fn carry(
         bubblepop_native_core::pod::log_wire(wire, &outcome, started.elapsed().as_secs_f64() * 1000.0);
         outcome
     };
-    bubblepop_native_core::pod::run_sync(session, &mut carry, copy, job, token)
+    bubblepop_native_core::pod::run_sync(session, &mut carry, copy, job, token, tor_mode())
 }
 
 /// Runs one fetch of the feeds of the new tab page (`native-core` `feeds::run_sync`; Lean's
@@ -99,5 +110,5 @@ pub(crate) fn carry_feeds(
         bubblepop_native_core::pod::log_wire(wire, &outcome, started.elapsed().as_secs_f64() * 1000.0);
         outcome
     };
-    bubblepop_native_core::feeds::run_sync(session, &mut carry, feeds)
+    bubblepop_native_core::feeds::run_sync(session, &mut carry, feeds, tor_mode())
 }

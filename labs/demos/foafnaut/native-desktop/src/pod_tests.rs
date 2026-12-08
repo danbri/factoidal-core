@@ -116,7 +116,7 @@ impl Device {
             let mut carry = |wire: &Value| -> Result<(Value, Vec<u8>)> {
                 block(complete_wire(&codec, worker, wire, 4 << 20, Instant::now() + Duration::from_secs(10), true))
             };
-            let result = run_sync(page, &mut carry, self.pod.copy(), &job, &self.token.clone())?;
+            let result = run_sync(page, &mut carry, self.pod.copy(), &job, &self.token.clone(), false)?;
             reach = self.pod.settle(page, &result, now_ms())?;
             jobs.push(job);
             if jobs.len() > 4 {
@@ -217,7 +217,7 @@ fn bookmarks_and_history_go_to_the_pod_and_back() -> Result<()> {
         let later = now_ms() + 31_000;
         let job = one.pod.due(&mut page, later)?.ok_or("no sync due after the wait")?;
         assert_eq!(job, "flush");
-        let result = run_sync(&mut page, &mut carry, one.pod.copy(), &job, "")?;
+        let result = run_sync(&mut page, &mut carry, one.pod.copy(), &job, "", false)?;
         one.pod.settle(&mut page, &result, later)?
     };
     assert_eq!(result, "reachable");

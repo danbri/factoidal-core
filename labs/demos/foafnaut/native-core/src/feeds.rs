@@ -29,13 +29,17 @@ pub const RETRY_MS: u64 = 60_000;
 /// Runs one fetch of `feeds` to its end and answers Lean's result for `feedsSettle`
 /// (`{"results":[...]}`). `carry` moves one wire as for the pod sync: a DNS lookup gives
 /// `{"id","addresses"}`, an exchange gives the response head and the body. A carrier error is a
-/// failed wire.
+/// failed wire. `tor` is the host's Tor mode: with it on, Lean gives no wire and each feed gets
+/// the state "not fetched while Tor is on" (`WebFeeds.syncOp_tor_no_wire`), because this carrier
+/// has no Tor route (https://github.com/danbri/factoidal-core/issues/1524).
 pub fn run_sync(
     engine: &mut impl EngineQuery,
     carry: &mut impl FnMut(&Value) -> Result<(Value, Vec<u8>)>,
     feeds: &[String],
+    tor: bool,
 ) -> Result<Value> {
-    let mut answer = engine.call("", &json!({"op":"feedSync","action":"begin","feeds":feeds}), [1, 1])?;
+    let mut answer =
+        engine.call("", &json!({"op":"feedSync","action":"begin","feeds":feeds,"tor":tor}), [1, 1])?;
     for _ in 0..MAX_STEPS {
         if let Some(done) = answer.get("done") {
             return Ok(done.clone());
@@ -52,7 +56,7 @@ pub fn run_sync(
             Err(_) if wire["resolve"] == true => json!({"id":wire["id"],"addresses":[]}),
             Err(error) => json!({"id":wire["id"],"status":0,"error":error.to_string()}),
         };
-        answer = engine.call("", &json!({"op":"feedSync","action":"reply","sync":sync,"reply":reply}), [1, 1])?;
+        answer = engine.call("", &json!({"op":"feedSync","action":"reply","sync":sync,"reply":reply,"tor":tor}), [1, 1])?;
     }
     Err("the feed fetch did not end in its step bound".into())
 }
@@ -184,11 +188,40 @@ mod tests {
                 (json!({"id":1,"status":200,"headers":[]}), b"<rss/>".to_vec())
             })
         };
-        let done = run_sync(&mut engine, &mut carry, &["https://a.test/rss".to_owned()])?;
+        let done = run_sync(&mut engine, &mut carry, &["https://a.test/rss".to_owned()], false)?;
         assert_eq!(done["results"][0]["title"], "A");
         assert_eq!(engine.calls[0]["feeds"], json!(["https://a.test/rss"]));
+        assert!(engine.calls.iter().all(|c| c["tor"] == false), "direct mode on every step");
         assert!(engine.calls[1]["reply"]["bodyBase64"].is_null(), "a lookup has no body");
         assert_eq!(engine.calls[2]["reply"]["bodyBase64"], "PHJzcy8+");
+        Ok(())
+    }
+
+    /// Lean in Tor mode answers `done` at `begin` (`WebFeeds.syncOp_tor_no_wire`).
+    struct TorScript {
+        calls: Vec<Value>,
+    }
+
+    impl EngineQuery for TorScript {
+        fn call(&mut self, _: &str, request: &Value, _: [u32; 2]) -> Result<Value> {
+            self.calls.push(request.clone());
+            Ok(json!({"done":{"results":[{"url":"https://a.test/rss","error":"not fetched while Tor is on"}]}}))
+        }
+    }
+
+    #[test]
+    fn tor_mode_is_sent_to_lean_and_nothing_is_carried() -> Result<()> {
+        let mut engine = TorScript { calls: Vec::new() };
+        let mut carried = 0;
+        let mut carry = |_: &Value| -> Result<(Value, Vec<u8>)> {
+            carried += 1;
+            Err("no wire may be carried in Tor mode".into())
+        };
+        let done = run_sync(&mut engine, &mut carry, &["https://a.test/rss".to_owned()], true)?;
+        assert_eq!(carried, 0);
+        assert_eq!(engine.calls.len(), 1);
+        assert_eq!(engine.calls[0]["tor"], true);
+        assert_eq!(done["results"][0]["error"], "not fetched while Tor is on");
         Ok(())
     }
 

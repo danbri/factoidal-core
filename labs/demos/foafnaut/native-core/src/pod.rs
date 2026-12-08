@@ -39,14 +39,18 @@ pub const MAX_FILE: usize = 32 * 1024 * 1024;
 /// result for `podSettle`. `carry` moves one wire: a DNS lookup gives `{"id","addresses"}`, an
 /// exchange gives the response head `{"id","status","statusText","headers"}` and the body. A
 /// carrier error is a failed wire: no address, or status 0 with the error's text.
+/// `tor` is the host's Tor mode: with it on, Lean gives no wire and the sync ends with the fact
+/// "not made while Tor is on" (`WebPod.stepOut_tor_no_wire`), because this carrier has no Tor
+/// route (https://github.com/danbri/factoidal-core/issues/1524).
 pub fn run_sync(
     engine: &mut impl EngineQuery,
     carry: &mut impl FnMut(&Value) -> Result<(Value, Vec<u8>)>,
     copy: &str,
     job: &str,
     token: &str,
+    tor: bool,
 ) -> Result<Value> {
-    let begin = json!({"op":"podSync","action":"begin","pod":copy,"job":job,"token":token});
+    let begin = json!({"op":"podSync","action":"begin","pod":copy,"job":job,"token":token,"tor":tor});
     let mut answer = engine.call("", &begin, [1, 1])?;
     for _ in 0..MAX_STEPS {
         if let Some(done) = answer.get("done") {
@@ -64,7 +68,7 @@ pub fn run_sync(
             Err(_) if wire["resolve"] == true => json!({"id":wire["id"],"addresses":[]}),
             Err(error) => json!({"id":wire["id"],"status":0,"error":error.to_string()}),
         };
-        answer = engine.call("", &json!({"op":"podSync","action":"reply","sync":sync,"reply":reply}), [1, 1])?;
+        answer = engine.call("", &json!({"op":"podSync","action":"reply","sync":sync,"reply":reply,"tor":tor}), [1, 1])?;
     }
     Err("the pod sync did not end in its step bound".into())
 }
@@ -309,11 +313,12 @@ mod tests {
                 (json!({"id":2,"status":201,"statusText":"Created","headers":[]}), b"ok".to_vec())
             })
         };
-        let done = run_sync(&mut engine, &mut carry, "{}", "flush", "secret")?;
+        let done = run_sync(&mut engine, &mut carry, "{}", "flush", "secret", false)?;
         assert_eq!(done["reach"], "reachable");
         assert_eq!(carried.len(), 2);
         // The token goes only in `begin`; a reply carries the body as base64.
         assert_eq!(engine.calls[0]["token"], "secret");
+        assert!(engine.calls.iter().all(|c| c["tor"] == false), "direct mode on every step");
         assert!(engine.calls[1..].iter().all(|c| !c.to_string().contains("secret")));
         assert_eq!(engine.calls[2]["reply"]["bodyBase64"], "b2s=");
         assert!(engine.calls[1]["reply"]["bodyBase64"].is_null());
@@ -324,7 +329,7 @@ mod tests {
     fn a_failed_wire_is_a_failed_reply() -> Result<()> {
         let mut engine = Script { calls: Vec::new() };
         let mut carry = |_: &Value| -> Result<(Value, Vec<u8>)> { Err("refused".into()) };
-        run_sync(&mut engine, &mut carry, "{}", "flush", "")?;
+        run_sync(&mut engine, &mut carry, "{}", "flush", "", false)?;
         assert_eq!(engine.calls[1]["reply"], json!({"id":1,"addresses":[]}));
         assert_eq!(engine.calls[2]["reply"]["status"], 0);
         assert_eq!(engine.calls[2]["reply"]["error"], "refused");

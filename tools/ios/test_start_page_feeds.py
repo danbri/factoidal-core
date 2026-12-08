@@ -12,7 +12,8 @@ the desktop browser: `appStartPage`, `shellCommitFocus`, `stateProfile` (`feedAd
 page (the bundled ident page only with the launch option), the start keeps the focus on a phone,
 an RSS 2.0 feed and an Atom 1.0 feed give their newest items, a 404 and a document that is not a
 feed give a one-line state, the new tab page made from the profile's cache shows the items at once,
-and a later failure keeps the cached items.
+and a later failure keeps the cached items. In Tor mode (`tor: true`) a feed fetch and a pod sync
+make no wire and give their reason.
 Prints "N pass, M fail (out of T)"; exit 0 when every check passes.
 """
 import argparse
@@ -51,8 +52,8 @@ class Engine:
         self.lib = lib
         self.session = lib.web_session_new()
 
-    def call(self, request):
-        p = self.lib.web_session_call(self.session, b"", json.dumps(request).encode(), 1, 1)
+    def call(self, request, html=b"", size=(1, 1)):
+        p = self.lib.web_session_call(self.session, html, json.dumps(request).encode(), size[0], size[1])
         if not p:
             return {}
         text = ctypes.string_at(p).decode()
@@ -94,16 +95,16 @@ def carry(wire):
             "bodyBase64": base64.b64encode(body.encode()).decode()}
 
 
-def fetch(engine, feeds):
+def fetch(engine, feeds, tor=False):
     """`native-core` `feeds::run_sync` in small: the wires of `feedSync`, answered from SERVED."""
-    answer = engine.call({"op": "feedSync", "action": "begin", "feeds": feeds})
+    answer = engine.call({"op": "feedSync", "action": "begin", "feeds": feeds, "tor": tor})
     wires = []
     for _ in range(200):
         if "done" in answer:
             return answer["done"], wires
         wires.append(answer["wire"])
         answer = engine.call({"op": "feedSync", "action": "reply", "sync": answer["sync"],
-                              "reply": carry(answer["wire"])})
+                              "reply": carry(answer["wire"]), "tor": tor})
     raise SystemExit("feedSync did not end")
 
 
@@ -178,6 +179,30 @@ def main():
     check("a later failure keeps the last good items and shows the reason",
           "Newest &amp; best" in page2 and "Fixture RSS: not reachable (HTTP 503)" in page2,
           page2[page2.find('id="feeds"'):][:800])
+
+    # Tor mode (issue 1524): the carrier of feeds and pod syncs has no Tor route, so Lean makes
+    # no wire for a feed or a pod sync while the host's Tor mode is on.
+    done_tor, wires_tor = fetch(engine, ["https://rss.test/feed", "https://atom.test/feed"], tor=True)
+    check("Tor mode: a feed fetch makes no wire, and each feed is refused with its reason",
+          wires_tor == [] and [r.get("error") for r in done_tor["results"]]
+          == ["not fetched while Tor is on", "not fetched while Tor is on"], (wires_tor, done_tor))
+    started = engine.call({"op": "feedSync", "action": "begin", "feeds": ["https://rss.test/feed"]})
+    late = engine.call({"op": "feedSync", "action": "reply", "sync": started.get("sync"), "tor": True,
+                        "reply": carry(started.get("wire", {}))})
+    check("Tor turned on during a fetch: the next step makes no wire",
+          "wire" in started and "wire" not in late and "done" in late, late)
+    profile.transact({"action": "feedsSettle", "result": done_tor}, now=3700000)
+    page_tor = profile.transact({"action": "newTabPage"}).get("source", "")
+    check("the new tab page says that a feed was not fetched while Tor is on, and keeps the items",
+          "Fixture RSS: not fetched while Tor is on" in page_tor and "Newest &amp; best" in page_tor,
+          page_tor[page_tor.find('id="feeds"'):][:800])
+    copy = json.dumps({"format": "foafnaut-pod-1", "pod": "https://pod.test/me/", "loaded": True})
+    pod_begin = engine.call({"op": "podSync", "action": "begin", "pod": copy, "job": "load", "token": "tok",
+                             "tor": True})
+    pod_direct = engine.call({"op": "podSync", "action": "begin", "pod": copy, "job": "load", "token": "tok"})
+    check("Tor mode: a pod sync makes no wire and ends with its reason; direct mode makes a wire",
+          "wire" not in pod_begin and (pod_begin.get("done") or {}).get("reach") == "not made while Tor is on"
+          and "wire" in pod_direct, (pod_begin, json.dumps(pod_direct)[:200]))
 
     form = engine.call({"op": "shellRoute", "document": "foafnaut://settings", "base": "foafnaut://settings",
                         "storageRootForm": True, "activated": True,

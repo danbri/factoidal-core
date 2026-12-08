@@ -429,22 +429,53 @@ def ops : List String := ["podSync", "podDue", "podSettle", "podTokenStore"]
 
 private def num (n : Nat) : Json := .number (toString n)
 
-/-- `podSync`: `{action:"begin", pod, job, token}` or `{action:"reply", sync, reply}`. The answer
+/-- The fact about the pod after a sync that the browser did not make because the host is in Tor
+mode (`podSync` with `tor: true`). The host's carrier of pod syncs has no Tor route, so a sync in
+Tor mode is not made: a direct request would show the person's IP address to the pod
+(https://github.com/danbri/factoidal-core/issues/1524). The copy keeps its queued changes
+(`PodCopy.settle` counts it as a failure). -/
+def torRefused : String := "not made while Tor is on"
+
+/-- The result of a sync in Tor mode: nothing read or written. -/
+def torResult (job : String) : Json :=
+  .object [("job", .string job), ("got", .array []), ("reach", .string torRefused),
+    ("loaded", .bool false), ("skipped", natJson 0)]
+
+/-- One step of `podSync`: in Tor mode (`tor`) the sync ends with `torResult` and no wire;
+else `begin` or `reply`. -/
+def stepOut (tor : Bool) (request : Json) : Except String Out :=
+  match jStr request "action" with
+  | "begin" =>
+    let copy := WebState.PodCopy.ofText (jStr request "pod")
+    let job := jStr request "job"
+    if tor then .ok (.done (torResult job)) else
+    if copy.pod.isEmpty then .error "podSync: no pod address" else
+    if job != "load" && job != "flush" then .error "podSync: the job is load or flush" else
+    .ok (begin copy job (jStr request "token"))
+  | "reply" =>
+    if tor then .ok (.done (torResult (jStr (jAny request "sync") "job"))) else
+    .ok (reply (Sync.ofJson (jAny request "sync")) (jAny request "reply"))
+  | _ => .error "podSync: the action is begin or reply"
+
+/-- Kind: privacy invariant. Says: while the host is in Tor mode, no step of `podSync` gives a
+wire: the answer is a `done` result or an error. Does not say: that the host sends `tor: true`
+when its Tor setting is on (the host is tested), or anything about page loads. -/
+theorem stepOut_tor_no_wire (request : Json) (s : Sync) (w : PodWire) :
+    stepOut true request ≠ .ok (.wire s w) := by
+  unfold stepOut
+  split <;> simp
+
+#print axioms stepOut_tor_no_wire
+
+/-- `podSync`: `{action:"begin", pod, job, token}` or `{action:"reply", sync, reply}`, each with
+`tor` (the host's Tor mode; absent is direct mode). The answer
 is `{sync, wire}` (carry the wire, then `reply` with the same `sync`) or `{done}`.
 `podDue`: `{pod, now}` gives `{job, waitMs}`. `podSettle`: `{pod, result, now}` gives `{pod}`.
 `podTokenStore`: `{platform}` gives `{store}` (`keychain` or `file`). -/
 def op (name : String) (request : Json) : Except String (Option String) := do
   if name == "podSync" then
-    match jStr request "action" with
-    | "begin" =>
-      let copy := WebState.PodCopy.ofText (jStr request "pod")
-      if copy.pod.isEmpty then throw "podSync: no pod address"
-      let job := jStr request "job"
-      if job != "load" && job != "flush" then throw "podSync: the job is load or flush"
-      return some (begin copy job (jStr request "token")).json.toString
-    | "reply" =>
-      return some (reply (Sync.ofJson (jAny request "sync")) (jAny request "reply")).json.toString
-    | _ => throw "podSync: the action is begin or reply"
+    let out ← stepOut (request.field? "tor" == some (.bool true)) request
+    return some out.json.toString
   if name == "podDue" then
     let (job, wait) := (WebState.PodCopy.ofText (jStr request "pod")).due (jNat request "now")
     return some (Json.object [("job", .string job), ("waitMs", num wait)]).toString
@@ -501,6 +532,24 @@ private def wireOf (o : Out) : Option (Sync × Json) :=
 
 #guard problemOf (.object [("code", .string "unauthorized"), ("status", .number "401")]) ==
   "HTTP 401: the pod asks for a login"
+
+-- Tor mode: begin and reply end the sync with no wire; the copy then shows the reason.
+#guard
+  let copy : WebState.PodCopy := { pod := "https://pod.example/me/", loaded := true }
+  let copy := (copy.record (WebState.bookmarkPath "u") "{}" 1).toOption.getD copy
+  let req := fun (tor : Bool) => Json.object [("action", .string "begin"), ("pod", .string copy.text),
+    ("job", .string "flush"), ("token", .string "tok"), ("tor", .bool tor)]
+  (match op "podSync" (req true) with
+   | .ok (some text) => !text.contains "\"wire\"" && text.contains torRefused && !text.contains "tok\""
+   | _ => false) &&
+  (match op "podSync" (req false) with
+   | .ok (some text) => text.contains "\"wire\""
+   | _ => false) &&
+  (match stepOut true (.object [("action", .string "reply"), ("sync", (Sync.json { pod := copy.pod, job := "flush" })),
+      ("reply", .object [("addresses", .array [.string "203.0.113.5"])])]) with
+   | .ok (.done r) => jStr r "reach" == torRefused
+   | _ => false) &&
+  (copy.settle [] torRefused false 5).queuedCount == 1
 
 -- A redirect is not followed: the write ends, the pod is not reachable, no wire to the target.
 #guard
