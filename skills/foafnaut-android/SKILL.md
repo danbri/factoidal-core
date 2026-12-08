@@ -282,6 +282,8 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
    llvm-symbolizer then name the wrong functions or none (first phone profile, 2026-12-07: offsets
    named a WebAudioRun loop as the caller of the Mali driver, from a copy of another build). The
    link has `--build-id=sha1`; `symbolize.py --apk` checks it.
+19. Android drivers keep no pipeline cache of their own. The view host keeps one in the code cache
+   directory (`gpuPipelineCache` lines); the first start after an install or update still compiles.
 20. A GPU driver inlines every shader function: the scene shader's 16 `samplePixel` call sites were
    compiled 16 times, 23.8 s for one pipeline on the Mali-G52 (2026-12-08). One call site in a loop;
    measure compile time on Mesa lavapipe, which inlines the same way (skill rendering-performance,
@@ -293,5 +295,3 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
 22. A thread that Java starts has normal priority; the scheduler may keep it on a Cortex-A55 at a low
    clock. The render thread sets `THREAD_PRIORITY_URGENT_DISPLAY` and reports each tick to a
    `PerformanceHintManager` session (API 31+).
-19. Android drivers keep no pipeline cache of their own. The view host keeps one in the code cache
-   directory (`gpuPipelineCache` lines); the first start after an install or update still compiles.
