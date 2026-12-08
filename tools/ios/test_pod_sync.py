@@ -13,7 +13,10 @@ change goes when the pod is back; a pod with authorization on answers 401 and th
 queued; the desktop browser's profile (`profile.rs`, its `pod_tick` with the runner of `main.rs`)
 writes a bookmark that the phone path reads back, and its Settings page shows the pod section.
 Needs node and the npm package's wasm (`tools/fetch-builds.sh --set web`).
-Prints "N pass, M fail (out of T)" and exits 1 on a failure.
+The case `xfail_address_bar_search_finds_history_kept_only_in_the_pod` is an expected failure of
+https://github.com/danbri/factoidal-core/issues/1515; it passes while search misses pod-only history
+and fails when search finds it (unexpected pass).
+Prints "N pass, M fail, K expected failures (out of T)" and exits 1 on a failure.
 """
 import argparse
 import os
@@ -37,8 +40,9 @@ if run.returncode != 0:
     print(run.stderr[-4000:])
 ok = len(re.findall(r"^test pod_tests::\S+ \.\.\. ok$", run.stdout, re.M))
 failed = len(re.findall(r"^test pod_tests::\S+ \.\.\. FAILED$", run.stdout, re.M))
-total = 3
+total = 4
 if ok + failed != total:
     failed = total - ok
-print(f"{ok} pass, {failed} fail (out of {total})")
+xf = len(re.findall(r"^test pod_tests::xfail_\S+ \.\.\. ok$", run.stdout, re.M))
+print(f"{ok - xf} pass, {failed} fail, {xf} expected failures (out of {total})")
 sys.exit(0 if ok == total and run.returncode == 0 else 1)

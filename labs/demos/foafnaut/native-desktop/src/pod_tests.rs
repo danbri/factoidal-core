@@ -229,6 +229,41 @@ fn bookmarks_and_history_go_to_the_pod_and_back() -> Result<()> {
     Ok(())
 }
 
+/// Expected failure of https://github.com/danbri/factoidal-core/issues/1515 (address-bar search
+/// does not read the history kept in the pod). Device 1 writes history to the pod; device 2 loads
+/// the pod and asks `searchPage` for a prefix of it. Today the page has no result, so the case
+/// passes as an expected failure; when search reads the pod copy the case fails with
+/// "unexpected pass", and the fix flips it to a plain assertion and closes the issue.
+#[test]
+#[ignore = "set FOAFNAUT_TEST_ENGINE and FOAFNAUT_TEST_FACTOIDAL (tools/ios/test_pod_sync.py)"]
+fn xfail_address_bar_search_finds_history_kept_only_in_the_pod() -> Result<()> {
+    let engine = crate::engine::Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
+    let mut page = engine.session()?;
+    let worker = SocketWorker::launch(crate::tls::connect_stream)?;
+    let dir = temp_dir("search")?;
+    let port = free_port()?;
+    let _server = Server::start(&dir, port, &["--insecure-no-auth"])?;
+    let pod = format!("http://127.0.0.1:{port}/me/");
+    let mut one = Device::new(&pod, &mut page)?;
+    for i in 0..10 {
+        let url = format!("https://example.org/zanzibar-ledger-{i}");
+        one.transact(&mut page, json!({"action":"visit","url":url,"title":"Zanzibar ledger","from":""}))?;
+    }
+    one.sync(&mut page, &worker)?;
+    assert_eq!(one.queued(), 0);
+    let mut two = Device::new(&pod, &mut page)?;
+    two.sync(&mut page, &worker)?;
+    let request = json!({"op":"searchPage","url":"foafnaut://search/zanzibar","snapshot":two.snapshot,"pod":two.pod.copy()});
+    let reply = page.call("", &request, [1, 1])?;
+    let found = reply["source"].as_str().unwrap_or("").contains("zanzibar-ledger-");
+    let _ = std::fs::remove_dir_all(&dir);
+    if found {
+        return Err("unexpected pass: flip to an assertion and close https://github.com/danbri/factoidal-core/issues/1515".into());
+    }
+    eprintln!("xfail https://github.com/danbri/factoidal-core/issues/1515: search did not find pod-only history");
+    Ok(())
+}
+
 #[test]
 #[ignore = "set FOAFNAUT_TEST_ENGINE and FOAFNAUT_TEST_FACTOIDAL (tools/ios/test_pod_sync.py)"]
 fn a_pod_with_authorization_answers_401_and_the_change_stays_queued() -> Result<()> {
