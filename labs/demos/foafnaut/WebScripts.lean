@@ -1151,20 +1151,31 @@ def srcdocLoads {σ : Type} (host : σ → Page.Host) (load : σ → Nat → Str
       n := n + 1
   return (s, n)
 
-/-- The frame navigations the embedder is to answer (action `frame`): an `iframe` and a URL. -/
+/-- A byte string (one character for each byte: `HTML.FormSubmission.isoDecode`) as Base64. -/
+def isoBase64 (s : String) : String :=
+  L4Factoidal.JS.Base64.toBase64 (ByteArray.mk (s.toList.toArray.map fun c => c.toNat.toUInt8)) false true
+
+/-- The frame navigations the embedder is to answer (action `frame`): an `iframe` and a URL;
+for a form's POST (`Hosts.Dom.State.frameRequests`) also `method` "post", `bodyBase64` and
+`contentType`, which the embedder sends as the request. -/
 def hostNavigations (h : Page.Host) : JSON.Json :=
   .array ((h.dom.navigations.filter fun (_, u) => !u.isEmpty && !leanNavigation u).toList.map fun (el, u) =>
-    .object [("nodeId", num el), ("url", .string u)])
+    let post := match h.dom.frameRequests.find? fun r => r.1 == el && r.2.1 == u with
+      | some (_, _, body, ct) => [("method", .string "post"), ("bodyBase64", .string (isoBase64 body)), ("contentType", .string ct)]
+      | none => []
+    .object ([("nodeId", num el), ("url", .string u)] ++ post))
 
 /-- The navigation of the page itself that a turn asked for (a form submitted:
-`Hosts.Dom.State.pageNavigation`), as `navigate` (`url`, `method`, and for POST `body` and
-`contentType`; `target` `_blank` for a new page); said once (`navReported`). -/
+`Hosts.Dom.State.pageNavigation`), as `navigate` (`url`, `method`, and for POST `body` (one
+character for each byte), the same bytes as `bodyBase64`, and `contentType`; `target` `_blank`
+for a new page); said once (`navReported`). -/
 def navFields (h : Page.Host) : List (String × JSON.Json) :=
   match h.dom.pageNavigation with
   | none => []
   | some n =>
     [("navigate", .object ([("url", .string n.url), ("method", .string n.method)] ++
-      (if n.method == "post" then [("body", .string n.body), ("contentType", .string n.contentType)] else []) ++
+      (if n.method == "post" then [("body", .string n.body), ("bodyBase64", .string (isoBase64 n.body)),
+        ("contentType", .string n.contentType)] else []) ++
       (if n.target.isEmpty then [] else [("target", .string n.target)])))]
 
 /-- The frame fields of a turn answer, only when there is something to say: `navigations`
@@ -1172,6 +1183,21 @@ for the embedder, and `frameLoads`, the `srcdoc` documents Lean loaded in the tu
 def frameFields (h : Page.Host) (loads : Nat) : List (String × JSON.Json) :=
   let waiting := h.dom.navigations.any fun (_, u) => !u.isEmpty && !leanNavigation u
   (if waiting then [("navigations", hostNavigations h)] else []) ++ (if loads == 0 then [] else [("frameLoads", num loads)])
+
+/-- Whether a response's `Content-Type` is `text/plain` (its MIME type's essence). -/
+def plainTextType (ct : String) : Bool :=
+  (L4Factoidal.WHATWG.MimeType.parse ct).map (·.essence) == some "text/plain"
+
+/-- HTML "page load processing model for text files": a document whose body is a `pre` with
+the text, which the tokenizer reads in the PLAINTEXT state after a `pre` start tag and one
+LF (which the `pre` drops, so a first LF of the text stays); here as markup with `&` and `<`
+escaped, which parses to the same tree. -/
+def plainTextDocument (text : String) : String :=
+  "<!DOCTYPE html><html><head></head><body><pre>\n" ++
+    (text.replace "&" "&amp;" |>.replace "<" "&lt;") ++ "</pre></body></html>"
+
+#guard plainTextDocument "a&#601;<b>" == "<!DOCTYPE html><html><head></head><body><pre>\na&amp;#601;&lt;b></pre></body></html>"
+#guard plainTextType "text/plain; charset=UTF-8" && !plainTextType "text/html"
 
 /-- The document of a `frame` action (the embedder's answer to a navigation): `bytesBase64`
 with `contentType` (decoded by Lean: HTML §13.2.3 sniffing with the transport charset, then
@@ -1197,6 +1223,9 @@ def frameDocument (request : JSON.Json) : Except String (String × Bool × Array
       | none => throw "bytesBase64 is not Base64"
     | _ => pure (str request "source", str request "encoding")
   if src.isEmpty then return ("", false, #[], enc)
+  -- a `text/plain` response (with `source`) is a text document (HTML "page load processing
+  -- model for text files"): its text in a `pre`, read as text, never as markup
+  let src := if request.field? "bytesBase64" == none && plainTextType (str request "contentType") then plainTextDocument src else src
   let dom ← parse src url (str request "syntax")
   let (scripts, _) ← scriptSources dom request
   return (src, DOM.xmlSyntax url (str request "syntax"), scripts, enc)

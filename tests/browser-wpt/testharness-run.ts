@@ -524,10 +524,20 @@ export async function engineBackend(fetcher?:Pick<ReturnType<typeof wptFetcher>,
   let frameFinal:string|undefined;
   // the Referrer-Policy field of the last frame document's response ("" for none)
   let framePolicy="";
-  const frameSource=async(url:string):Promise<string|undefined>=>{
-    frameEncoding=undefined;frameFinal=undefined;framePolicy="";
+  // the Content-Type of the last frame document's response from wptserve ("" for none): the
+  // engine makes a text document of a text/plain one
+  let frameType="";
+  // A navigation with a request (a form's POST): the engine's method, body and Content-Type,
+  // sent as they are (the engine encoded the body: HTML.FormSubmission).
+  type FrameRequest={method?:string;bodyBase64?:string;contentType?:string};
+  const requestInit=(req:FrameRequest|undefined):RequestInit=>req?.method==="post"
+    ?{method:"POST",body:Uint8Array.from(atob(req.bodyBase64??""),c=>c.charCodeAt(0)),headers:{"content-type":req.contentType??""}}:{};
+  const frameSource=async(url:string,req?:FrameRequest):Promise<string|undefined>=>{
+    frameEncoding=undefined;frameFinal=undefined;framePolicy="";frameType="";
     let u:URL;try{u=new URL(url);}catch{return undefined;}
-    if(http){try{const r=await http.fetch(url);if(!r.ok){await r.body?.cancel();return undefined;}frameFinal=(r as Response&{finalURL?:string}).finalURL;framePolicy=r.headers.get("referrer-policy")??"";const d=decode(new Uint8Array(await r.arrayBuffer()),r.headers.get("content-type")??"");frameEncoding=d.encoding;return d.html;}catch{return undefined;}}
+    if(http){try{const r=await http.fetch(url,requestInit(req));if(!r.ok){await r.body?.cancel();return undefined;}frameFinal=(r as Response&{finalURL?:string}).finalURL;framePolicy=r.headers.get("referrer-policy")??"";frameType=r.headers.get("content-type")??"";const d=decode(new Uint8Array(await r.arrayBuffer()),frameType);frameEncoding=d.encoding;return d.html;}catch{return undefined;}}
+    // the files of the checkout answer no POST (no wptserve handlers here)
+    if(req?.method==="post")return undefined;
     if(!isWptHost(url))return undefined;
     const path=decodeURIComponent(u.pathname).replace(/^\//,"");
     const m=/^(.*)\.test262-test(\.strict)?\.html$/.exec(path);
@@ -867,12 +877,12 @@ export async function engineBackend(fetcher?:Pick<ReturnType<typeof wptFetcher>,
         const session=turn.session;
         did=true;framesLeft--;
         for(const nav of turn.navigations??[]){
-          const source=await frameSource(nav.url);
+          const source=await frameSource(nav.url,nav);
           // responseUrl: where the document came from after redirects; the engine takes the
           // frame's origin from it (a redirect to another origin is a document of that origin).
           const from=frameFinal&&frameFinal!==nav.url?frameFinal:undefined;
           take(turn=await ss({action:"frame",session,node:nav.nodeId,url:nav.url,source:source??"",...(frameEncoding?{encoding:frameEncoding}:{}),
-            ...(from?{responseUrl:from}:{}),...(framePolicy?{referrerPolicy:framePolicy}:{}),
+            ...(from?{responseUrl:from}:{}),...(framePolicy?{referrerPolicy:framePolicy}:{}),...(frameType?{contentType:frameType}:{}),
             ...(source===undefined?{failed:true}:{resources:await resourcesOf(source,from??nav.url)})}));
         }
         await settleTo(Math.max(1,70000-turn.clock));

@@ -2000,10 +2000,31 @@
   // the URL and the target frame, whose navigation the embedder then answers. Here: which
   // form, which submitter, and the page's encoding label. An engine without op 170 answers
   // -2 and nothing navigates.
+  // "Constructing the entry list" (HTML §4.10.21.4) runs here, so the formdata event fires
+  // and a listener's entries are sent: the entries (Lean's, op 196) and the event are those
+  // of new FormData(form, submitter). Lean receives them as text (HTML.FormSubmission.
+  // decodeScriptEntries): entries joined by U+0002, fields by U+0001, a file's bytes one
+  // character each, and U+0000 to U+0007 as U+0007 and the character 64 above. null (no
+  // FormData here, or it refused the submitter): Lean makes the form's own entry list.
+  const submitEsc = t => String(t).replace(/[\u0000-\u0007]/g, c => '\u0007' + String.fromCharCode(c.charCodeAt(0) + 64));
+  const isoText = b => { let t = ''; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return t; };
+  const scriptEntries = (form, submitter) => {
+    if (formEntryList === null) return null;
+    let fd;
+    // a form that is constructing its entry list (a formdata listener called submit()) does
+    // not submit (§4.10.21.3 step 6)
+    try { fd = new (makeFormData())(form, submitter ?? undefined); }
+    catch (e) { return e instanceof DOMException && e.name === 'InvalidStateError' ? undefined : null; }
+    return forms_entries(fd).map(([name, v]) => typeof v === 'string'
+      ? ['0', name, v].map(submitEsc).join('\u0001')
+      : ['1', name, v.name, v.type].map(submitEsc).concat([submitEsc(isoText(blobBytes(v)))]).join('\u0001')).join('\u0002');
+  };
   const planSubmission = (form, submitter) => {
     if (!form.isConnected) return;
+    const entries = scriptEntries(form, submitter);
+    if (entries === undefined || !form.isConnected) return;
     const enc = form.ownerDocument === document ? docEncoding() : '';
-    n.query(nodeId(form), 170, (submitter ? String(nodeId(submitter)) : '') + '\u0000' + enc);
+    n.query(nodeId(form), 170, (submitter ? String(nodeId(submitter)) : '') + '\u0000' + enc + (entries === null ? '' : '\u0000' + entries));
   };
   // A document's URL (node_query 171): the page's, or a same-origin frame document's.
   const docURL = doc => { const r = n.query(doc, 171, ''); return typeof r === 'string' ? r : 'about:blank'; };

@@ -205,6 +205,12 @@ structure State where
   /-- Navigations the page started and the embedder has not answered: an `iframe` and
   the URL of its `src` ("" for its initial `about:blank`, whose `load` event is due). -/
   navigations : Array (Nat × String) := #[]
+  /-- The request of a frame navigation that a form made with POST (`DomOps` op 170,
+  `HTML.FormSubmission.plan`): the `iframe`, the URL, the body (one character for each byte)
+  and its `Content-Type`. The embedder sends the navigation of that frame to that URL as this
+  POST (the turn's `navigations`). An entry goes when the frame's navigation is answered or
+  replaced. -/
+  frameRequests : Array (Nat × String × String × String) := #[]
   /-- A navigation of the page itself that the embedder has not been told of (a turn says it
   once, as `navigate`). The last one asked for wins, as a later navigation of a navigable
   cancels an earlier one that has not been made. -/
@@ -775,7 +781,8 @@ def setAttribute (mem : Nat) (args : Array Value) (s : State) (st : StoreOf M) :
       | (s, r) =>
         -- HTML §4.8.5: setting `src` of an iframe with a browsing context navigates it.
         if frameOwner (s.dom.get n) && Dom.asciiLower name == "src" && s.frames.any (·.1 == n) then
-          ({ s with navigations := s.navigations.push (n, if s.hostLoads && !v.trimAscii.toString.isEmpty then frameURL s n v else "") }, r)
+          ({ s with navigations := s.navigations.push (n, if s.hostLoads && !v.trimAscii.toString.isEmpty then frameURL s n v else ""),
+                     frameRequests := s.frameRequests.filter (·.1 != n) }, r)
         else (s, r)
 
 def createElement (mem : Nat) (args : Array Value) (s : State) (st : StoreOf M) : State × HostResult :=
@@ -1424,7 +1431,7 @@ def attachDocument (s : State) (el : Nat) (source : String) (xml : Bool := false
   let navURL := match navURL, responseUrl with
     | some u, some r => if r.isEmpty then some u else some r
     | n, _ => n
-  let s := { s with navigations := s.navigations.filter (·.1 != el) }
+  let s := { s with navigations := s.navigations.filter (·.1 != el), frameRequests := s.frameRequests.filter (·.1 != el) }
   if !isNode s.dom el then (s, none) else
   let s := s.ensureBases
   let inherited := s.documentBase (s.dom.get el).doc
