@@ -309,7 +309,7 @@ def call (s : Store) (env : Env) (op : Nat) (bytes : ByteArray) : Store × Strin
   | .ok p =>
     if op == batchOp || op == textBatchOp then
       match decode p with
-      | .ok cmds => (s.run env cmds, "")
+      | .ok cmds => ((s.cpuSources cmds).run env cmds, "")
       | .error e => (s, "\x02" ++ e)
     else
       -- A query's answer starts with U+0001 (and an error with U+0002), so an answer of
@@ -318,6 +318,11 @@ def call (s : Store) (env : Env) (op : Nat) (bytes : ByteArray) : Store × Strin
       | .ok q =>
         -- a read-back of a canvas that is not origin-clean: refused, whatever its pixels
         if s.refuses q then (s, refusal) else
+        -- a canvas whose pixels are read is drawn by the CPU from now on (issue 1502)
+        let s := match q with
+          | .imageData id .. | .dataURL id _ => s.cpuCanvas id
+          | .pattern _ 1 src .. => s.cpuCanvas src
+          | _ => s
         match q with
         | .imageData _ _ _ w h =>
           if w * h > maxImageData then (s, "\x02canvas: getImageData too large") else
@@ -339,7 +344,7 @@ def callWords (s : Store) (op : Nat) (bytes : ByteArray) : Except String ByteArr
     if s.taint.canvases.contains id then throw "SecurityError"
     if w * h > maxImageData then throw "canvas: getImageData too large"
     match s.canvases.get? id with
-    | some c => return c.straight x y w h
+    | some c => return c.realize.straight x y w h
     | none => return bzeros (w * h * 4)
   | _ => throw "canvas: not a words query"
 

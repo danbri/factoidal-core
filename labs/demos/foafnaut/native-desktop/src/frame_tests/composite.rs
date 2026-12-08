@@ -130,6 +130,8 @@ fn browser_host_refusal_retries_once_with_frozen_request_and_final_token()
         have: Vec::new(),
         shaders: 0,
         shader_kinds: Vec::new(),
+        canvas_images: Vec::new(),
+        canvas_shaders: 0,
         limits: LayerLimits {
             texture_dimension: Some(8192),
             layer_bytes: layers::LAYER_BUDGET_BYTES,
@@ -238,6 +240,8 @@ fn browser_frame_retry_does_not_retry_an_unrelated_error() -> Result<(), Box<dyn
         have: Vec::new(),
         shaders: 0,
         shader_kinds: Vec::new(),
+        canvas_images: Vec::new(),
+        canvas_shaders: 0,
         limits: LayerLimits {
             texture_dimension: None,
             layer_bytes: 0,
@@ -344,6 +348,8 @@ fn exercise(engine: &Engine, mut gpu: Option<&mut Offscreen>) -> Result<(), Box<
                     have: held.keys().copied().collect(),
                     shaders,
                     shader_kinds: Vec::new(),
+                    canvas_images: Vec::new(),
+                    canvas_shaders: 0,
                     limits: LayerLimits {
                         texture_dimension: Some(8192),
                         layer_bytes: layers::LAYER_BUDGET_BYTES,

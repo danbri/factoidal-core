@@ -390,4 +390,46 @@ def uploads (w h : Nat) (batches : List (List Cmd)) : Bool × Nat := Id.run do
 #guard rleRect ⟨#[1,2,3,255, 1,2,3,255, 1,2,3,255, 1,2,3,255, 1,2,3,255, 9,9,9,255]⟩ 6 0 0 6 1 ==
   ⟨#[5, 0, 0, 0, 1, 2, 3, 255, 1, 0, 0, 128, 9, 9, 9, 255]⟩
 
+
+/-! ### Draws kept for the host's GPU (issue 1502)
+
+A canvas of a store with `gpu` keeps its draws (`Record.lean`) and its bitmap is behind them;
+`Canvas.realize` draws them with the CPU raster. The bytes are those of the CPU path for the same
+display list: the same functions with the same inputs, in the same order. -/
+
+def gpuScene : List Cmd := [
+  .fillColor "#204060", .fillRect 0 0 24 24,
+  .rect 2 3 18 17, .clip 0 .nonzero,
+  .alpha 0.6, .fillColor "#f80", .arc 12 12 7 0 6.3 false, .fill 0 .nonzero,
+  .alpha 1, .lineWidth 3, .strokeColor "rgba(0,255,0,0.5)", .moveTo 0 0, .lineTo 24 20, .stroke 0,
+  .composite "lighter", .fillColor "#123", .fillRect 4.5 4.25 9.5 7,
+  .composite "destination-out", .fillRect 10 10 3 3,
+  .composite "source-over", .rotate 0.3, .fillColor "#fff", .fillRect 6 2 5 4,
+  .setTransform {}, .shadowColor "#000", .shadowBlur 2, .fillRect 1 1 4 4,
+  .shadowBlur 0, .clearRect 20 0 4 24]
+
+/-- The bitmap of canvas 1 after the display lists `cmds` (one batch each), with or without GPU
+canvases, its kept ops drawn. -/
+def finalBytes (gpu : Bool) (w h : Nat) (batches : List (List Cmd)) : List UInt8 := Id.run do
+  let mut s : Store := { gpu }
+  let mut first := true
+  for b in batches do
+    s := s.run {} ((if first then #[Cmd.init 1 w h true] else #[Cmd.select 1]) ++ b.toArray)
+    first := false
+  match s.canvases.get? 1 with
+  | some c => c.realize.bitmap.toList
+  | none => []
+
+#guard finalBytes true 24 24 [gpuScene] == finalBytes false 24 24 [gpuScene]
+#guard finalBytes true 24 24 [gpuScene.take 12, gpuScene.drop 12] == finalBytes false 24 24 [gpuScene]
+-- a store with GPU canvases keeps the draws: the bitmap is behind them
+#guard ((({ gpu := true } : Store).run {} (#[Cmd.init 1 4 4 true, .fillColor "#f00", .fillRect 1 1 2 2])).canvases.get? 1).map
+  (fun c => (c.log.size, c.bitmap.toList.all (· == 0))) == some (2, true)
+-- an opaque fill of the whole canvas starts the log again
+#guard ((({ gpu := true } : Store).run {} (#[Cmd.init 1 4 4 true, .fillRect 1 1 2 2, .fillColor "#00f", .fillRect 0 0 4 4,
+    .fillRect 1 1 1 1])).canvases.get? 1).map (·.log.size) == some 2
+-- the shadow draw went to the CPU: the log is the bitmap again
+#guard ((({ gpu := true } : Store).run {} (#[Cmd.init 1 8 8 true, .fillRect 0 0 2 2, .shadowColor "#000", .shadowBlur 2,
+    .fillRect 3 3 2 2])).canvases.get? 1).map (fun c => c.log.size) == some 1
+
 end L4Factoidal.PageCanvas.Tests

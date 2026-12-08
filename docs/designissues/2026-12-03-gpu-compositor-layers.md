@@ -772,6 +772,69 @@ engine put the whole canvas bitmap into the scene of every plain frame as an ima
 - Check: `python3 tools/ios/test_offline_page_draws.py --lib LIB` (Particle Rex at scale 1: one
   pixel raster, then updates only; the picture composed on the CPU against the plain frame).
 
+### 9.12 Canvas ops drawn by the host's GPU (2026-12-08, issue 1502)
+
+Tracking: https://github.com/danbri/factoidal-core/issues/1502. With 9.11 the canvas pixels went to
+the host as a texture, but each script turn still rastered every Canvas 2D draw on the CPU in Lean
+(Particle Rex at 402 x 874, scale 3, canvas 804 x 1748: a turn of 53 ms median on Linux, of which
+script work is 1.7 ms). With this section the engine keeps the draws and the host's GPU draws them.
+
+- Request: `gpuCanvas: true` with `compositeCanvas: true`; `canvasShaders` (the canvas shader
+  version the host holds, 0 for none) and `canvasImages` (the ids of the canvas images it holds).
+  `native-core` `LayerRequest::augment` sends all three. A host that does not send `gpuCanvas` gets
+  9.11 unchanged.
+- Engine, Lean (`L4Factoidal.PageCanvas.Record`, `.Gpu`; `PageCanvas.Store.withGpu`, called by
+  `WebDocument.gpuCanvasesOn` at the first such request): each element canvas of the page from
+  then on has `Canvas.gpu`. A draw is kept as a `GOp` (device-space edges or an axis-aligned
+  rectangle, the paint, alpha, operator and clip paths) and not rastered. The CPU raster stays the
+  reference: `Canvas.realize` (`Record.materialize`) draws the kept ops with the functions and inputs
+  of the CPU path, so its bytes are those of the CPU path (`#guard`s in `PageCanvas/Tests.lean`,
+  and equal frame hashes from `tools/ios/bench-canvas-turn.py` with and without `--gpu-canvas`).
+- What stays on the CPU: a draw with a shadow, a clip that is not an axis-aligned rectangle, an
+  operator other than source-over, lighter, destination-out, source-atop, destination-over and xor,
+  a conic gradient, `putImageData`. Such a draw first draws the kept ops into the bitmap, draws on
+  the CPU, and the log is the bitmap again (`.base`), which the host takes in full. A canvas whose
+  pixels are read (`getImageData`, `toDataURL`, `createPattern` or `drawImage` of it,
+  `ImageBitmap`) is drawn by the CPU from then on (`Canvas.toCpu`). A plain frame draws the kept
+  ops on the CPU for that frame only (`Store.realized`).
+- The log: its first op is `.base` (the bitmap), `.clear`, or an op that covers the canvas with
+  opaque paint (`GOp.covers`); such an op starts the log again, so a page that fills its canvas in
+  each frame keeps one frame of ops. Past `maxLog` (8,192) ops the log is drawn into the bitmap.
+  `Canvas.logSent` counts the ops the host has (`Store.sent` after a composite frame).
+- Frame (`WebLayers.Fixed.canvas`, `fixedFrameOf`; `Gpu.plan`): for a canvas texture the host
+  holds, the ops after `logSent`; for a new texture, from the first op: `.base` gives the bytes
+  (`bytesSection`, or a `pixelUpdates` rectangle of the whole texture when it is held), `.clear` or
+  a cover gives `clearPixels: true` on the new raster. Then `canvasDraws`:
+  `[{"id","clear","ops","opsSection","edgesSection","tablesSection"}]`, `canvasImages`:
+  `[{"id","width","height","bytesSection"}]` (only images not in `canvasImages` of the request),
+  `canvasShaderVersion`, and `canvasWgsl` when the host does not hold that version.
+- Op words (48 `u32`/`f32` each), edges (5 `f32`), gradient tables (1,024 premultiplied RGBA `f32`
+  entries): the header of `PageCanvas/Gpu.lean`. The WGSL is `Gpu.wgsl`: coverage as `scanRow`
+  (16 sample rows a pixel, the exact covered length of each row), a rectangle as `rectCoverage`,
+  times the clip rectangle's coverage and alpha, the paint at the pixel centre (`Ready.atF`:
+  colour, linear and radial gradient tables, images with the clamp, repeat and smoothing rules of
+  `samplePattern`). The blend of word 1 is a fixed blend state with the source premultiplied and
+  scaled.
+- Host (`native-renderer` `canvas_gpu.rs`, `Compositor::encode_rasters`): after the pixel updates,
+  one render pass for each canvas draw into the held texture (load, or clear), one draw of 6
+  vertices for each op with the pipeline of its blend and the bind group of its image. It keeps at
+  most 256 images (least recently used go; the next request does not name them). A frame that the
+  host refuses drops the textures of its pixel updates and canvas draws (`frame_touched`).
+- Checks: `PageCanvas/Tests.lean` (kept ops drawn on the CPU equal the CPU path, byte for byte);
+  `FOAFNAUT_LAYERS_GPU_CANVAS=1` of `gpu::layers_run` (the GPU picture against the CPU picture of a
+  plain session, lavapipe); `bench-canvas-turn.py --gpu-canvas` (turn time; frame hashes equal to a
+  run without it).
+- Result, 2026-12-08, Linux x86-64 container only (not yet on a phone): Particle Rex turn (402 x 874
+  at scale 3, 60 turns after 10, load 4.1 to 4.4) median 5.6 ms, p95 8.2 ms with `--gpu-canvas`,
+  against 53.3 ms and 94.1 ms with the CPU raster (same library, no `--gpu-canvas`). Picture on lavapipe
+  (`layers_run`, `FOAFNAUT_LAYERS_GPU_CANVAS=1`, scale 3): the fixture
+  `tools/ios/fixtures/canvas-gpu-ops.html` at 1.5 s and 3 s: 4 pixels over 16 levels (share
+  0.0001%), largest difference 18, longest row 1 px; 121 composite frames, 0 fallback frames, 5,757
+  canvas ops drawn, one upload of the canvas (1.25 MB) and no other pixel update. Particle Rex: 241
+  composite frames, 0 fallback; share over 16 levels 0.06%, longest row 39 px, all in its ground
+  specks, which `Math.random` places differently in the two sessions (so this page is not a picture
+  check of the GPU path).
+
 ## 10. Stage 2: what the reply needs for an animated opacity of a layer
 
 Stage 1 gives the fallback `opacity-layer` when an animated opacity value is below 1, and

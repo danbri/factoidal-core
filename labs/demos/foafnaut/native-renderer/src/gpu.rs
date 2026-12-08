@@ -1264,6 +1264,8 @@ impl<'window> Gpu<'window> {
                 .layers
                 .as_ref()
                 .map_or_else(Vec::new, layers::Compositor::shader_kinds_have),
+            canvas_images: self.layers.as_ref().map_or_else(Vec::new, |layers| layers.canvas.images()),
+            canvas_shaders: self.layers.as_ref().map_or(0, |layers| layers.canvas.shader_version()),
             limits: LayerLimits {
                 texture_dimension: Some(self.texture_dimension()),
                 layer_bytes: layers::LAYER_BUDGET_BYTES,
@@ -1644,11 +1646,15 @@ impl<'window> Gpu<'window> {
         // A frame not submitted (no drawable, or refused) did not write its pixel updates
         // (9.11): those textures are dropped, so the next request does not name them and the
         // engine sends their whole pixels again.
-        if !frame.pixel_updates.is_empty()
+        // The same for canvas draws (9.12): the engine counts their ops as drawn.
+        if (!frame.pixel_updates.is_empty() || !frame.canvas_draws.is_empty())
             && !matches!(&result, Ok(CompositeOutcome::Presented) | Ok(CompositeOutcome::Same))
         {
             for update in &frame.pixel_updates {
                 compositor.cache.release(update.id);
+            }
+            for draw in &frame.canvas_draws {
+                compositor.cache.release(draw.id);
             }
         }
         if let Err(error) = &result {
@@ -1743,8 +1749,10 @@ impl<'window> Gpu<'window> {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let encoded = (|| -> Result<()> {
             // Scene rasters need the `svg-layer` plan; pixel rasters and pixel updates (9.11)
-            // are copies.
-            if !frame.rasters.is_empty() || !frame.pixel_updates.is_empty() {
+            // are copies; canvas draws (9.12) are passes into held pixel rasters.
+            if !frame.rasters.is_empty() || !frame.pixel_updates.is_empty() || !frame.canvas_draws.is_empty()
+                || !frame.canvas_images.is_empty()
+            {
                 compositor.encode_rasters(
                     &self.device,
                     &self.queue,

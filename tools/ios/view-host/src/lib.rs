@@ -450,6 +450,7 @@ fn layer_facts(view: &ViewHost) -> LayerRequest {
     }
     LayerRequest {
         enabled: view.layers, have: Vec::new(), shaders: 0, shader_kinds: Vec::new(),
+        canvas_images: Vec::new(), canvas_shaders: 0,
         limits: LayerLimits {
             texture_dimension: None,
             layer_bytes: layers::LAYER_BUDGET_BYTES,

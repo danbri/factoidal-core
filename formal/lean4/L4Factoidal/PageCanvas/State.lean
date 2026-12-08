@@ -35,6 +35,11 @@ structure Font where
 structure DrawState where
   ctm : Matrix := {}
   clip : Mask := none
+  /-- Clip paths not yet made into a mask (device space), intersected with `clip` in order: a
+  canvas drawn by the host's GPU keeps its clips as paths (`Record.lean`, issue 1502). -/
+  clips : Array (Array Edge × FillRule) := #[]
+  /-- A number for the clip region of `clips` (0 with no clip paths); a new one at each clip. -/
+  clipId : Nat := 0
   fill : Style := .color RGBA.black
   stroke : Style := .color RGBA.black
   alpha : Float := 1

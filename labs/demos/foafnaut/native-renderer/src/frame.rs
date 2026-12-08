@@ -123,6 +123,7 @@ impl PresentationReceipt {
             && frame.same
             && frame.rasters.is_empty()
             && frame.pixel_updates.is_empty()
+            && frame.canvas_draws.is_empty()
             && frame.release.is_empty()
             && frame.ops.iter().all(|op| held(op.raster))
             && self.valid
@@ -209,6 +210,10 @@ mod tests {
             clear: [1.0; 4],
             rasters: vec![],
             pixel_updates: vec![],
+            canvas_draws: vec![],
+            canvas_images: vec![],
+            canvas_shader_version: 0,
+            canvas_wgsl: None,
             release: vec![],
             ops: vec![layers::CompositeOp {
                 raster: 7,

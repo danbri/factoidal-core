@@ -29,7 +29,8 @@ fn ms_since(start: Instant) -> f64 {
 /// Optional: FOAFNAUT_LAYERS_HTML (default the ident page of tools/ios/pages),
 /// FOAFNAUT_LAYERS_POINTS (default 402x778), FOAFNAUT_LAYERS_STEP_MS (default 25),
 /// FOAFNAUT_LAYERS_SAMPLES (seconds, default 1.5,3,8,15,24,32), FOAFNAUT_LAYERS_OUT (a
-/// directory for the RGBA images of both paths at each sample).
+/// directory for the RGBA images of both paths at each sample), FOAFNAUT_LAYERS_GPU_CANVAS=1 (page
+/// canvases drawn by the GPU, contract 9.12, against the plain session's CPU raster).
 /// One JSON line for each sample and one for the run, on standard output.
 #[cfg(test)]
 pub(crate) mod layers_run {
@@ -715,6 +716,13 @@ pub(crate) mod layers_run {
                 // plain frames (2026-12-08).
                 request["compositeCanvas"] = json!(true);
                 request["rasterShaderKinds"] = json!(compositor.shader_kinds_have());
+                if env("FOAFNAUT_LAYERS_GPU_CANVAS").as_deref() == Some("1") {
+                    // page canvases as textures that the GPU draws (contract 9.12, issue 1502):
+                    // the plain session's canvas is the CPU raster, the reference
+                    request["gpuCanvas"] = json!(true);
+                    request["canvasImages"] = json!(compositor.canvas.images());
+                    request["canvasShaders"] = json!(compositor.canvas.shader_version());
+                }
                 request["layerLimits"] = json!({"textureDimension": device_limits.texture_dimension,
                     "layerBytes": layers::LAYER_BUDGET_BYTES, "pageBytes": layers::PAGE_BUDGET_BYTES});
                 if let Some(ids) = compositor.take_refused() {
@@ -831,9 +839,8 @@ pub(crate) mod layers_run {
                         ops * 2 * COMPOSITE_SLOT_FLOATS,
                     )?;
                     let mut raster_plan: Option<layers::RasterPlan> = None;
-                    // pixel rasters (contract 9.11, page canvases) have no scene and no plan, as
-                    // in the host (`Gpu::present_composite_with`)
-                    for raster in frame.rasters.iter().filter(|raster| raster.pixels.is_none()) {
+                    // a pixel raster (9.11, 9.12) has no scene and needs no `svg-layer` plan
+                    for raster in frame.rasters.iter().filter(|r| r.pixels.is_none()) {
                         let p = bubblepop_native_renderer::gpu::raster_plan(
                             &engine,
                             &device_limits,
@@ -851,16 +858,14 @@ pub(crate) mod layers_run {
                     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
                     let mut encoder =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-                    if !frame.rasters.is_empty() || !frame.pixel_updates.is_empty() {
-                        compositor.encode_rasters(
-                            &device,
-                            &queue,
-                            &mut encoder,
-                            raster_plan.as_ref(),
-                            &frame,
-                            raster_timed,
-                        )?;
-                    }
+                    compositor.encode_rasters(
+                        &device,
+                        &queue,
+                        &mut encoder,
+                        raster_plan.as_ref(),
+                        &frame,
+                        raster_timed,
+                    )?;
                     compositor.encode_composite(
                         &device,
                         &queue,
@@ -1034,6 +1039,10 @@ pub(crate) mod layers_run {
             "pictureGateUnmatched": pending, "plainRedraws": plain_redraws, "refusedSent": refused_sent,
             "compositeAfterRefused": composite_after_refused, "layersOn": layers_on,
         });
+        // pixel rasters (9.11) and canvas ops drawn by the GPU (9.12)
+        summary["pixelUpdates"] = json!(stats.pixel_updates);
+        summary["pixelBytes"] = json!(stats.pixel_bytes);
+        summary["canvasOps"] = json!(stats.canvas_ops);
         summary["page"] = json!(page.name);
         summary["noLayersCheck"] = json!({"callsOn": calls_on, "callsOff": calls_off, "engineMsOn": ms_on, "engineMsOff": ms_off});
         println!("{summary}");

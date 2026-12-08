@@ -578,6 +578,13 @@ pub struct CompositeFrame {
     pub rasters: Vec<RasterData>,
     /// Pixel rectangles written into held pixel rasters before the composite pass (9.11).
     pub pixel_updates: Vec<PixelUpdate>,
+    /// Canvas ops drawn into held pixel rasters after the pixel updates (9.12).
+    pub canvas_draws: Vec<crate::canvas_gpu::CanvasDraw>,
+    /// Images the canvas ops of this and later frames name (9.12).
+    pub canvas_images: Vec<crate::canvas_gpu::CanvasImage>,
+    /// `canvasShaderVersion` and `canvasWgsl` (9.12).
+    pub canvas_shader_version: u32,
+    pub canvas_wgsl: Option<String>,
     pub release: Vec<u32>,
     pub ops: Vec<CompositeOp>,
     pub same: bool,
@@ -726,6 +733,10 @@ impl CompositeFrame {
             clear: self.clear,
             rasters: Vec::new(),
             pixel_updates: Vec::new(),
+            canvas_draws: Vec::new(),
+            canvas_images: Vec::new(),
+            canvas_shader_version: self.canvas_shader_version,
+            canvas_wgsl: None,
             release: Vec::new(),
             ops: self.ops.clone(),
             same: false,
@@ -773,6 +784,24 @@ impl CompositeFrame {
             }
             let width = number_u32(&raster["width"], &what("width"))?;
             let height = number_u32(&raster["height"], &what("height"))?;
+            if raster["clearPixels"].as_bool() == Some(true) {
+                // A pixel raster that a canvas draw clears (9.12): no bytes.
+                if width == 0 || height == 0 {
+                    return refuse(format!("rasters[{index}]: empty pixel raster"));
+                }
+                rasters.push(RasterData {
+                    id,
+                    serial: number_u32(&raster["serial"], &what("serial"))?,
+                    width,
+                    height,
+                    data: Vec::new(),
+                    tiles: Vec::new(),
+                    grouped: false,
+                    kinds: bubblepop_native_core::SHADER_KINDS_ALL,
+                    pixels: Some(Vec::new()),
+                });
+                continue;
+            }
             if !raster["bytesSection"].is_null() {
                 // A pixel raster (contract 9.11): the bytes of the whole texture.
                 let bytes = section(sections, &raster["bytesSection"], &what("bytesSection"))?;
@@ -862,6 +891,13 @@ impl CompositeFrame {
         if same && !pixel_updates.is_empty() {
             return refuse("compositeSame with pixelUpdates");
         }
+        let (canvas_draws, canvas_images) =
+            crate::canvas_gpu::decode(header, sections).map_err(FrameRefusal)?;
+        if same && !canvas_draws.is_empty() {
+            return refuse("compositeSame with canvasDraws");
+        }
+        let canvas_shader_version = header["canvasShaderVersion"].as_u64().unwrap_or(0) as u32;
+        let canvas_wgsl = header["canvasWgsl"].as_str().map(str::to_owned);
         let shader_version = number_u32(&header["shaderVersion"], "shaderVersion")?;
         let texts = [
             &header["rasterWgsl"],
@@ -892,6 +928,10 @@ impl CompositeFrame {
             clear,
             rasters,
             pixel_updates,
+            canvas_draws,
+            canvas_images,
+            canvas_shader_version,
+            canvas_wgsl,
             release,
             ops,
             same,
@@ -990,6 +1030,8 @@ pub struct LayerStats {
     pub pool_bytes: u64,
     /// Pixel rectangles written into held pixel rasters (9.11).
     pub pixel_updates: u64,
+    /// Canvas ops drawn (9.12).
+    pub canvas_ops: u64,
     /// Bytes copied to pixel rasters, whole and by update (9.11).
     pub pixel_bytes: u64,
 }
@@ -1132,6 +1174,11 @@ pub struct Compositor {
     /// `compositeRefused` for the next render request (contract 9.4 as agreed in 8.5 of the
     /// layers record): set by `refuse_frame`, taken once by `take_refused`.
     refused: Option<Vec<u32>>,
+    /// The pixel rasters that this frame changed by pixel updates or canvas ops (9.11, 9.12): a
+    /// refused frame drops them, so that the engine sends their whole picture again.
+    frame_touched: Vec<u32>,
+    /// The canvas op pipelines and images (9.12).
+    pub canvas: crate::canvas_gpu::CanvasGpu,
     /// The device's pipeline cache (`Gpu::use_pipeline_cache_dir`), for the layer pipelines.
     pub pipeline_cache: Option<wgpu::PipelineCache>,
 }
@@ -1224,6 +1271,8 @@ impl Compositor {
             frame_made: Vec::new(),
             failed_raster: None,
             refused: None,
+            frame_touched: Vec::new(),
+            canvas: Default::default(),
             pipeline_cache: None,
         }
     }
@@ -1239,7 +1288,8 @@ impl Compositor {
         if lost {
             self.forget_all();
         } else {
-            for id in self.frame_made.drain(..).chain(refused.iter().copied()) {
+            let touched: Vec<u32> = self.frame_touched.drain(..).collect();
+            for id in self.frame_made.drain(..).chain(refused.iter().copied()).chain(touched) {
                 self.cache.release(id);
             }
             self.recycle();
@@ -1300,6 +1350,7 @@ impl Compositor {
     /// (`memory-constrained`, `thermal`, `texture-constrained`), a lost device.
     pub fn forget_all(&mut self) {
         self.cache.clear();
+        self.canvas.forget();
         self.pool.clear();
         self.poll_wanted = true;
         self.stats.texture_bytes = 0;
@@ -1379,6 +1430,8 @@ impl Compositor {
         same: bool,
     ) -> std::result::Result<(bool, bool), FrameRefusal> {
         self.frame_made.clear();
+        self.frame_touched.clear();
+        self.canvas.trim();
         self.failed_raster = None;
         if let Some(shaders) = &frame.shaders
             && self.shaders.as_ref() != Some(shaders)
@@ -1642,7 +1695,9 @@ impl Compositor {
                         Self::new_texture(device, raster.width, raster.height)
                     }
                 };
-                write_pixels(queue, &texture, [0, 0, raster.width, raster.height], bytes);
+                if !bytes.is_empty() {
+                    write_pixels(queue, &texture, [0, 0, raster.width, raster.height], bytes);
+                }
                 let layer = LayerTexture { texture, view, width: raster.width, height: raster.height, group: None };
                 self.cache.insert(raster.id, raster.serial, raster.width, raster.height, layer)?;
                 self.recycle();
@@ -1789,6 +1844,21 @@ impl Compositor {
             write_pixels(queue, &layer.texture, [update.x, update.y, update.width, update.height], &update.bytes);
             self.stats.pixel_updates += 1;
             self.stats.pixel_bytes += update.bytes.len() as u64;
+            self.frame_touched.push(update.id);
+            self.failed_raster = None;
+        }
+        // Canvas ops drawn into held pixel rasters (9.12), after their pixel updates.
+        self.canvas.set_shader(frame.canvas_shader_version, frame.canvas_wgsl.as_deref());
+        self.canvas.take_images(device, queue, LAYER_FORMAT, &frame.canvas_images)?;
+        for draw in &frame.canvas_draws {
+            self.failed_raster = Some(draw.id);
+            let Some(layer) = self.cache.get(draw.id) else {
+                return Err(format!("canvas draws of raster {} that is not held", draw.id).into());
+            };
+            let (view, size) = (layer.view.clone(), [layer.width, layer.height]);
+            self.canvas.encode(device, queue, encoder, &view, LAYER_FORMAT, size, draw)?;
+            self.frame_touched.push(draw.id);
+            self.stats.canvas_ops += draw.count() as u64;
             self.failed_raster = None;
         }
         if timed
@@ -3076,6 +3146,93 @@ struct Params { rows: array<f32> };
 
     /// A pixel raster (9.11, a page canvas): a 4x4 texture from bytes, drawn at scale 2; then a
     /// frame with no raster writes a 2x2 rectangle of new pixels into the held texture.
+    /// The canvas shader of the engine (`Gpu.wgsl` of `PageCanvas/Gpu.lean`; the text has no
+    /// backslash or quote, so the Lean string literal is the text).
+    fn canvas_wgsl() -> String {
+        let lean = include_str!("../../../../../formal/lean4/L4Factoidal/PageCanvas/Gpu.lean");
+        let start = lean.find("def wgsl : String := \"").expect("wgsl") + "def wgsl : String := \"".len();
+        let end = start + lean[start..].find("\"\n").expect("end of wgsl");
+        lean[start..end].to_owned()
+    }
+
+    /// One op record of contract 9.12: `kind` 1 a rectangle `rect`, else edges `first..first+n`.
+    fn canvas_op(kind: u32, blend: u32, first: u32, n: u32, quad: [f32; 4], rect: [f32; 4], color: [f32; 4], alpha: f32) -> Vec<u32> {
+        let mut w = vec![0u32; crate::canvas_gpu::OP_WORDS];
+        w[0] = kind;
+        w[1] = blend;
+        w[3] = first;
+        w[4] = n;
+        for i in 0..4 {
+            w[8 + i] = quad[i].to_bits();
+            w[17 + i] = color[i].to_bits();
+            w[40 + i] = rect[i].to_bits();
+        }
+        for (i, c) in [-1.0e9f32, -1.0e9, 1.0e9, 1.0e9].iter().enumerate() {
+            w[12 + i] = c.to_bits();
+        }
+        w[16] = alpha.to_bits();
+        w[21] = 1.0f32.to_bits();
+        w[24] = 1.0f32.to_bits();
+        w
+    }
+
+    /// Contract 9.12: a pixel raster made with `clearPixels`, then canvas ops drawn into it by the
+    /// engine's shader: an opaque red rectangle (rectangle coverage, a half pixel at its right
+    /// edge), a blue square from edges (nonzero) at half alpha, and a lighter rectangle.
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn canvas_ops_draw_into_a_pixel_raster() {
+        let (device, queue, _) = device();
+        let mut compositor = Compositor::new(&device, &queue, false);
+        let mut ops = canvas_op(1, 0, 0, 0, [1.0, 1.0, 5.0, 5.0], [1.0, 1.0, 4.5, 5.0], [1.0, 0.0, 0.0, 1.0], 1.0);
+        ops.extend(canvas_op(0, 0, 0, 2, [5.0, 5.0, 7.0, 7.0], [0.0; 4], [0.0, 0.0, 1.0, 1.0], 0.5));
+        ops.extend(canvas_op(1, 1, 0, 0, [0.0, 7.0, 2.0, 8.0], [0.0, 7.0, 2.0, 8.0], [0.0, 1.0, 0.0, 1.0], 1.0));
+        let ops: Vec<u8> = ops.iter().flat_map(|w| w.to_le_bytes()).collect();
+        // the square 5..7 x 5..7: its two vertical edges (down at x 5, up at x 7)
+        let edges: Vec<u8> = [5.0f32, 5.0, 5.0, 7.0, -1.0, 7.0, 5.0, 7.0, 7.0, 1.0]
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        let op = op_record(9, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 1.0, None, 0);
+        let head = json!({
+            "compositeAbi": "lean-composite-v1", "width": 8, "height": 8, "clear": [1, 1, 1, 1],
+            "rasters": [{"id": 9, "serial": 0, "width": 8, "height": 8, "clearPixels": true}],
+            "canvasDraws": [{"id": 9, "clear": true, "ops": 3, "opsSection": 0, "edgesSection": 1, "tablesSection": 2}],
+            "canvasShaderVersion": 1, "canvasWgsl": canvas_wgsl(),
+            "release": [], "compositeSection": 3, "compositeOps": 1, "compositeSame": false,
+            "shaderVersion": 1, "rasterWgsl": TEST_RASTER_WGSL, "rasterGroupedWgsl": TEST_RASTER_WGSL,
+            "compositeWgsl": CONTRACT_COMPOSITE_WGSL,
+        });
+        let bytes = packet(&head, &[ops, edges, Vec::new(), op]);
+        let (head, sections) = super::decode_tests::split(&bytes);
+        let frame = CompositeFrame::decode(&head, &sections).unwrap();
+        assert_eq!(frame.canvas_draws.len(), 1);
+        compositor.prepare(&device, &frame).unwrap();
+        let out = target(&device, [8, 8]);
+        let view = out.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        compositor.encode_rasters(&device, &queue, &mut encoder, None, &frame, false).unwrap();
+        compositor
+            .encode_composite(&device, &queue, &mut encoder, &view, wgpu::TextureFormat::Rgba8Unorm,
+                &composite_plan(), &frame, false)
+            .unwrap();
+        queue.submit([encoder.finish()]);
+        compositor.after_submit();
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            panic!("validation: {error}");
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let px = read(&device, &queue, &out);
+        near(px[2 * 8 + 2], [255, 0, 0, 255], "inside the red rectangle");
+        near(px[2 * 8 + 4], [255, 128, 128, 255], "half covered column at x 4 (rectangle to 4.5)");
+        near(px[6 * 8 + 6], [128, 128, 255, 255], "blue square at alpha 0.5 over white");
+        near(px[6 * 8 + 3], WHITE, "outside every op");
+        near(px[7 * 8 + 1], [0, 255, 0, 255], "lighter green on the transparent canvas, then over white");
+        assert_eq!(compositor.stats.canvas_ops, 3);
+        assert_eq!(compositor.canvas.shader_version(), 1);
+    }
+
     #[test]
     #[ignore = "needs a GPU adapter, for example lavapipe"]
     fn a_pixel_raster_and_its_update_land_on_their_pixels() {

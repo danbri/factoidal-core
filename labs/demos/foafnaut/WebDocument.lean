@@ -2314,9 +2314,13 @@ def canvasFixedItem (source : Nat) (c : L4Factoidal.PageCanvas.Canvas) (b : Rend
   let d := c.damage.within c.width c.height
   let m : Rendering.Transform := ⟨b.width / Float.ofNat c.width, 0, 0, b.height / Float.ofNat c.height, b.x + dx, b.y + dy⟩
   let px : WebLayers.Pixels := ⟨c.bitmap, if c.dirty && d.w > 0 && d.h > 0 then some (d.x, d.y, d.w, d.h) else none⟩
+  -- a canvas drawn by the host's GPU (contract 9.12): its kept draws, not its pixels
+  let gpu : Option (Bool → WebLayers.CanvasDraws) := if !c.gpu then none else some fun held =>
+    let (base, clear, draws) := L4Factoidal.PageCanvas.Gpu.plan c held
+    { base, clear, draws }
   let item : WebLayers.Fixed := {
     key := s!"canvas|{source}|{c.width}x{c.height}", width := c.width, height := c.height,
-    transform := some m, scissor := clip, pixels := some px,
+    transform := some m, scissor := clip, pixels := if c.gpu then none else some px, canvas := gpu,
     scene := fun _ => {width := 1, height := 1, mapping := {viewportWidth := 1, viewportHeight := 1}, tree := []} }
   some item
 
@@ -2346,7 +2350,7 @@ def canvasPlanOf (request : JSON.Json) (dom : DOM.Dom) (boxes : Array Rendering.
 def canvasNodesOf (store : Option L4Factoidal.PageCanvas.Store) (cs : List Rendering.Layout.Box) :
     List (Nat × Rendering.Node) :=
   match store with
-  | some store => canvasImageNodes store cs
+  | some store => canvasImageNodes store.realized cs
   | none => []
 
 /-- The pixel items (`canvasFixedItem`) of the canvas of node `source`, moved by `(dx, dy)`. -/
@@ -6288,7 +6292,15 @@ def compositeInput (laid : Laid) (request : JSON.Json)
     maxDim := maxDim, marks := marks, cpu := request.field? "compositeCpu" == some (.bool true),
     layerBytes := limit "layerBytes", pageBytes := limit "pageBytes", refusedIds := refusedIds,
     memoryAvailable := limit "memoryAvailableBytes", memoryWarning := flag "memoryWarning",
-    lowPowerMode := flag "lowPowerMode", thermalState := (limit "thermalState").getD 0 }
+    lowPowerMode := flag "lowPowerMode", thermalState := (limit "thermalState").getD 0,
+    canvasShaders := (match request.field? "canvasShaders" with
+      | some (.number n) => n.toNat?.getD 0
+      | _ => 0),
+    canvasImages := match request.field? "canvasImages" with
+      | some (.array xs) => xs.filterMap fun x => match x with
+        | .number n => n.toNat?.map (·.toUInt32)
+        | _ => none
+      | _ => [] }
   input
 
 /-- A composite frame of the GPU compositor layers (`compositeInput`, then `WebLayers.frameOf`). -/
@@ -6400,6 +6412,15 @@ theorem pageViewportIn_below (top width height : Nat) (h : top < height) :
 
 #guard pageViewportIn 120 1170 2400 == (0, 120, 1170, 2280)
 #guard pageViewportIn 300 800 200 == (0, 300, 800, 1)
+
+/-- A host that draws page canvases on its GPU (`gpuCanvas` with `compositeCanvas`, contract 9.12 of
+the layers record, issue https://github.com/danbri/factoidal-core/issues/1502): from now on the
+page's canvases keep their draws for it and do not raster them on the CPU
+(`PageCanvas.Store.withGpu`). -/
+def gpuCanvasesOn {M : Type → Type} [Monad M] (request : JSON.Json) : DocM M Unit := do
+  if request.field? "gpuCanvas" == some (.bool true) && request.field? "compositeCanvas" == some (.bool true) &&
+      ((heldCanvases (← get).scripts).any fun st => !st.gpu) then
+    modify fun e => {e with scripts := mapHeldCanvases e.scripts L4Factoidal.PageCanvas.Store.withGpu}
 
 /-- After a composite frame of a canvas page the host has the canvas pixels: the next frame sends
 only what is drawn after it (`PageCanvas.Store.sent`). A fallback frame drew the canvases in its
@@ -6635,6 +6656,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     | .ok none => pure ()
     | .error x => throw x
   -- a frame of a page whose animations the render composites: the values at its time
+  gpuCanvasesOn request
   let scriptsNow := (← get).scripts
   let composited := if (request.field? "timelineMs").isSome then compositedFrame scriptsNow request else none
   -- the values a frame at `timelineMs` takes, as text, for measurement
