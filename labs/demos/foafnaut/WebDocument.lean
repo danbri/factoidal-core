@@ -6406,6 +6406,15 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       (if why.isEmpty then [] else [("why",.string why)]) ++ anims)).toString,#[])
   let request := (composited.map (·.keyed)).getD request
   let op := str request "op" "render"
+  -- The shader texts of the GPU paths, before the first frame: a host compiles their pipelines
+  -- while the document starts (issue 1495: on the moto g06 the first start compiled the layer
+  -- raster pipeline for 23.8 s after the document start). The texts do not depend on the page.
+  if op == "gpuShaders" then
+    return ("{\"shaderVersion\":" ++ toString WebLayers.shaderVersion ++
+      ",\"rasterWgsl\":" ++ NativeSVG.layerShaderJSON false ++
+      ",\"rasterGroupedWgsl\":" ++ NativeSVG.layerShaderJSON true ++
+      ",\"compositeWgsl\":" ++ (JSON.Json.string WebLayers.compositeWgsl).toString ++
+      ",\"sceneWgsl\":" ++ NativeSVG.sceneShaderText ++ "}",#[])
   if op == "bundledFonts" && str request "purpose" == "session" then
     let holds := (← get).holds
     return (bundledFontAnswer (WebBundledFonts.standardRequests holds.font.isNone false false []),#[])

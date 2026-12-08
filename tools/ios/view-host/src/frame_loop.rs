@@ -95,6 +95,8 @@ pub struct FrameLoop {
     /// Sums from the loop's creation to the first presented frame; printed once then
     /// (`bubblepopStartup`), and None after that.
     startup: Option<Startup>,
+    /// `bpk_view_prepare_gpu` was called (once, at the first tick).
+    gpu_prepared: bool,
 }
 
 /// The parts of one tick outside the render call, in ms.
@@ -487,6 +489,12 @@ impl FrameLoop {
         let turn_ms = self.view_ms(now);
         let time = turn_ms;
         let frame_start = now_seconds();
+        if !self.gpu_prepared {
+            // The device and the pipeline compile start before the document start, so the
+            // driver compiles while the page's scripts run (`bpk_view_prepare_gpu`).
+            self.gpu_prepared = true;
+            unsafe { crate::bpk_view_prepare_gpu(&mut *self.view, surface, width, height) };
+        }
         if self.started {
             self.resize_document(now, width, height, zoom);
         } else {
@@ -699,6 +707,7 @@ unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *const c_char, u
         last_tick_start: 0.0,
         tick: TickSplit::default(),
         startup: Some(Startup::default()),
+        gpu_prepared: false,
     }))
 }
 

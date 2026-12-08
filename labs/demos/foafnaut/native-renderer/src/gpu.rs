@@ -578,8 +578,17 @@ impl ShaderTest {
             )),
             ShaderTest::OneSample => {
                 let body = &wgsl[fragment_body..];
+                // The loop form (issue 1495): the offsets, then one call with the first offset.
+                if body.starts_with("let offsets=") {
+                    let end = body.find(';').ok_or("let offsets= has no end")?;
+                    return Ok(format!(
+                        "{}{SHADER_FRAGMENT_HEAD}{}return samplePixel(vec4f(pixel.xy+offsets[0],0.0,1.0));}}\n",
+                        &wgsl[..fragment],
+                        &body[..=end]
+                    ));
+                }
                 if !body.starts_with("let s0=") {
-                    return Err("fragment does not start with let s0=");
+                    return Err("fragment does not start with let s0= or let offsets=");
                 }
                 let end = body.find(';').ok_or("let s0= has no end")?;
                 Ok(format!(
@@ -679,6 +688,8 @@ pub struct Gpu<'window> {
     /// The Vulkan pipeline cache and its file (`use_pipeline_cache_dir`), and the
     /// `PIPELINES_MADE` count at its last save.
     pipeline_cache: Option<(wgpu::PipelineCache, std::path::PathBuf, u64)>,
+    /// The thread of `warm_pipelines`; joined before this device makes a pipeline.
+    warm: Option<std::thread::JoinHandle<()>>,
 }
 
 /// What `Gpu::present_composite` did.
@@ -1003,6 +1014,7 @@ impl<'window> Gpu<'window> {
             decode_refused: false,
             pipeline_cache_key,
             pipeline_cache: None,
+            warm: None,
         })
     }
 
@@ -1034,6 +1046,54 @@ impl<'window> Gpu<'window> {
         }
         self.pipeline_cache = Some((cache, file.clone(), PIPELINES_MADE.load(Ordering::Relaxed)));
         Some(file)
+    }
+
+    /// Compiles the pipelines of `texts` on another thread into the pipeline cache, while the
+    /// host does other work (the document start). The pipelines are dropped; the driver keeps
+    /// their binaries in the cache, so the frame's own pipeline is a cache hit. Only with a
+    /// pipeline cache (Vulkan): elsewhere it would compile twice. Answers whether it started.
+    /// Issue 1495: on the moto g06 the first frame compiled the layer raster pipeline for 23.8 s
+    /// after a document start of about 4 s.
+    pub fn warm_pipelines(&mut self, texts: WarmTexts) -> bool {
+        if self.warm.is_some() || (texts.raster.is_none() && texts.scene.is_none()) {
+            return false;
+        }
+        let Some((cache, _, _)) = self.pipeline_cache.as_ref() else { return false };
+        let (device, cache, format) = (self.device.clone(), cache.clone(), self.format);
+        let spawned = std::thread::Builder::new()
+            .name("gpu-warm".into())
+            .stack_size(16 << 20)
+            .spawn(move || {
+                if let Some(text) = texts.raster {
+                    let start = Instant::now();
+                    drop(layers::make_raster_pipeline(&device, Some(&cache), &text, "vertex", "fragment"));
+                    pipeline_made("warmRaster", text.len(), start);
+                }
+                if let Some(text) = texts.scene {
+                    let start = Instant::now();
+                    drop(make_scene_pipeline(&device, Some(&cache), &text, "vertex", "fragment", format));
+                    pipeline_made("warmScene", text.len(), start);
+                }
+            });
+        match spawned {
+            Ok(handle) => {
+                self.warm = Some(handle);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// Waits for the thread of `warm_pipelines`, if one runs; one line with the wait.
+    fn wait_warm(&mut self) {
+        let Some(handle) = self.warm.take() else { return };
+        let start = Instant::now();
+        let finished = handle.is_finished();
+        let _ = handle.join();
+        eprintln!(
+            "{{\"gpuWarm\":{{\"finishedBefore\":{finished},\"waitMs\":{:.1}}}}}",
+            ms_since(start)
+        );
     }
 
     /// Writes the pipeline cache to its file when a pipeline was made since the last write
@@ -1132,6 +1192,7 @@ impl<'window> Gpu<'window> {
         engine: &dyn RenderEngine,
         payload: Payload,
     ) -> Result<CompositeOutcome> {
+        self.wait_warm();
         match payload {
             Payload::Plain(scene) => self.present(engine, scene).map(|shown| {
                 if shown {
@@ -1639,35 +1700,14 @@ impl<'window> Gpu<'window> {
             };
             let compile_start = Instant::now();
             let wgsl_bytes = source.len();
-            let shader = self
-                .device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: None,
-                    source: wgpu::ShaderSource::Wgsl(source.into()),
-                });
-            let pipeline = self
-                .device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: None,
-                    layout: None,
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some(&plan.pipeline.vertex_entry),
-                        buffers: &[],
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(&plan.pipeline.fragment_entry),
-                        targets: &[Some(self.format.into())],
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: None,
-                    multisample: wgpu::MultisampleState::default(),
-                    multiview_mask: None,
-                    cache: self.pipeline_cache.as_ref().map(|(cache, _, _)| cache),
-                });
+            let pipeline = make_scene_pipeline(
+                &self.device,
+                self.pipeline_cache.as_ref().map(|(cache, _, _)| cache),
+                source,
+                &plan.pipeline.vertex_entry,
+                &plan.pipeline.fragment_entry,
+                self.format,
+            );
             // One line for each pipeline made: on a phone the driver's shader compiler can take
             // seconds, and this is the only place that shows it (issue 1495).
             pipeline_made("frame", wgsl_bytes, compile_start);
@@ -2327,6 +2367,51 @@ mod surface_alpha_tests {
     }
 }
 
+/// The shader texts that `Gpu::warm_pipelines` compiles: the layer raster shader and the plain
+/// scene shader (the engine's `gpuShaders` answer).
+#[derive(Clone, Debug, Default)]
+pub struct WarmTexts {
+    pub raster: Option<String>,
+    pub scene: Option<String>,
+}
+
+/// The render pipeline of the plain scene shader: one function for the frame and for the
+/// warm-up thread, so that the driver gets the same pipeline (issue 1495).
+fn make_scene_pipeline(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    source: &str,
+    vertex_entry: &str,
+    fragment_entry: &str,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some(vertex_entry),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some(fragment_entry),
+            targets: &[Some(format.into())],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache,
+    })
+}
+
 /// One JSON line on standard error for a render pipeline that was made: its kind, the bytes of
 /// its WGSL and the wall time of `create_shader_module` plus `create_render_pipeline` (which is
 /// where the platform's shader compiler runs, on the calling thread, for Vulkan and Metal).
@@ -2339,4 +2424,87 @@ pub(crate) fn pipeline_made(kind: &str, wgsl_bytes: usize, start: Instant) {
         "{{\"gpuPipeline\":{{\"kind\":\"{kind}\",\"wgslBytes\":{wgsl_bytes},\"ms\":{:.1}}}}}",
         ms_since(start)
     );
+}
+
+/// The driver's compile time of the scene shader (issue 1495: 23.8 s for the layer raster
+/// pipeline on the moto g06's Mali-G52, 21,509 bytes of WGSL). Mesa (lavapipe) inlines every
+/// function as the Mali compiler does, so a shader whose fragment calls `samplePixel` at 16 sites
+/// compiles 16 copies of it. Run on Linux:
+/// `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test --features vulkan --lib
+/// pipeline_compile -- --ignored --nocapture`; `FOAFNAUT_WGSL_FILES` (paths split by `:`) adds
+/// other texts. Prints one line for each text: bytes, `samplePixel` call sites, ms.
+#[cfg(test)]
+mod pipeline_compile_tests {
+    const PLAIN: &str = include_str!("../tests/fixtures/scene-plain.wgsl");
+    const GROUPED: &str = include_str!("../tests/fixtures/scene-grouped.wgsl");
+
+    fn compile_ms(device: &wgpu::Device, text: &str) -> f64 {
+        let start = std::time::Instant::now();
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(text.into()),
+        });
+        let _pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vertex"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fragment"),
+                targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        device.poll(wgpu::PollType::wait_indefinitely()).ok();
+        start.elapsed().as_secs_f64() * 1000.0
+    }
+
+    #[test]
+    fn the_fragment_calls_sample_pixel_at_one_site() {
+        for (form, text) in [("plain", PLAIN), ("grouped", GROUPED)] {
+            let fragment = &text[text.find("@fragment").unwrap()..];
+            assert_eq!(fragment.matches("samplePixel(").count(), 1,
+                "{form}: one call site in a loop over the sample offsets (issue 1495)");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn pipeline_compile_time() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .expect("no adapter");
+        let info = adapter.get_info();
+        let (device, _queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .expect("no device");
+        let mut texts: Vec<(String, String)> =
+            vec![("plain".into(), PLAIN.into()), ("grouped".into(), GROUPED.into())];
+        if let Ok(files) = std::env::var("FOAFNAUT_WGSL_FILES") {
+            for path in files.split(':').filter(|p| !p.is_empty()) {
+                texts.push((path.into(), std::fs::read_to_string(path).expect("read WGSL file")));
+            }
+        }
+        for (name, text) in &texts {
+            let fragment = &text[text.find("@fragment").unwrap_or(0)..];
+            let ms = compile_ms(&device, text);
+            eprintln!(
+                "{{\"pipelineCompile\":{{\"adapter\":\"{}\",\"text\":\"{name}\",\"bytes\":{},\"sampleSites\":{},\"ms\":{ms:.1}}}}}",
+                info.name,
+                text.len(),
+                fragment.matches("samplePixel(").count()
+            );
+        }
+    }
 }

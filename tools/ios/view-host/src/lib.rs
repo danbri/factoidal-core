@@ -444,6 +444,64 @@ fn layer_request(
     Ok(Some(std::ffi::CString::new(serde_json::to_vec(&value)?)?))
 }
 
+/// Makes the GPU device of `view` for the platform surface `layer`, with its pipeline cache.
+unsafe fn make_gpu(view: &mut ViewHost, layer: *mut c_void) -> Result<()> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let surface = unsafe { surface::create(&instance, layer)? };
+    let mut gpu = gpu::Gpu::from_surface(instance.clone(), surface)?;
+    gpu.set_texture_pool(u64::from(view.texture_pool_mib) << 20);
+    if let Some(dir) = view.pipeline_cache_dir.as_deref() {
+        gpu.use_pipeline_cache_dir(dir);
+    }
+    view.gpu = Some(gpu);
+    view.gpu_instance = Some(instance);
+    view.gpu_window = layer as usize;
+    Ok(())
+}
+
+/// Before the first frame: makes the GPU device for the surface `layer` and starts the compile
+/// of the frame path's pipeline on another thread (the layer raster shader with layers on, else
+/// the plain scene shader), with the texts of the engine's `gpuShaders` answer. The host calls
+/// it before the document start, so the driver compiles while the page's scripts start (issue
+/// 1495: the moto g06 compiled the layer raster pipeline for 23.8 s after a document start of
+/// about 4 s). Only with a pipeline cache (Vulkan). Returns 1 when a compile started, 0 when not
+/// (no cache, a GPU already made, an engine without `gpuShaders`), -1 on an error.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_prepare_gpu(view: &mut ViewHost, layer: *mut c_void, width: u32, height: u32) -> i32 {
+    if layer.is_null() || view.gpu.is_some() {
+        return 0;
+    }
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<i32> {
+        let start = Instant::now();
+        unsafe { make_gpu(view, layer)? };
+        let device_ms = ms_since(start);
+        let answer = view.session.call("", &json!({"op":"gpuShaders"}), [width.max(1), height.max(1)]);
+        let texts = match &answer {
+            Ok(value) => {
+                let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
+                if view.layers {
+                    gpu::WarmTexts { raster: text("rasterWgsl"), scene: None }
+                } else {
+                    gpu::WarmTexts { raster: None, scene: text("sceneWgsl") }
+                }
+            }
+            Err(_) => gpu::WarmTexts::default(),
+        };
+        let started = view.gpu.as_mut().is_some_and(|gpu| gpu.warm_pipelines(texts));
+        eprintln!("{}", json!({"gpuWarm":{"started":started,"deviceMs":(device_ms * 10.0).round() / 10.0,
+            "layers":view.layers,"shaders":answer.as_ref().err().map(|e| e.to_string())}}));
+        Ok(i32::from(started))
+    }));
+    match outcome {
+        Ok(Ok(code)) => code,
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"gpuWarm":{"error":error.to_string()}}));
+            -1
+        }
+        Err(_) => -1,
+    }
+}
+
 /// The return codes of `bpk_view_render` and `bpk_view_redraw`.
 const FRAME_PRESENTED: i32 = 1;
 const FRAME_NO_DRAWABLE: i32 = 0;
@@ -472,16 +530,7 @@ unsafe fn render_frame(
     }
     prepare_fonts(view, html, &request, [width, height]);
     if view.gpu.is_none() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = unsafe { surface::create(&instance, layer)? };
-        let mut gpu = gpu::Gpu::from_surface(instance.clone(), surface)?;
-        gpu.set_texture_pool(u64::from(view.texture_pool_mib) << 20);
-        if let Some(dir) = view.pipeline_cache_dir.as_deref() {
-            gpu.use_pipeline_cache_dir(dir);
-        }
-        view.gpu = Some(gpu);
-        view.gpu_instance = Some(instance);
-        view.gpu_window = layer as usize;
+        unsafe { make_gpu(view, layer)? };
     } else if view.gpu_window != layer as usize
         && let (Some(gpu), Some(instance)) = (view.gpu.as_mut(), view.gpu_instance.as_ref())
     {
