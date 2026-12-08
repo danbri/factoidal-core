@@ -736,5 +736,7 @@ audio permit: script session start 146 to 263 ms, first presentation turn 114 to
 
 Change: the kernel table is made at its first use (`kernelTableLazy`, `forceKernelTable` with
 `never_extract`; `kernelTable_eq` still holds through `kernelTable_unfold`). A page that does not
-resample audio never makes it. Open, with these numbers: the snapshot decode and the CSS value
+resample audio never makes it. Measured after the change (library of the merge commit of this
+branch, same run): 3,255 M instructions in all against 3,878 M (16% fewer); library initialisation
+277 M against 679 M. Open, with these numbers: the snapshot decode and the CSS value
 matching of the first measure.
