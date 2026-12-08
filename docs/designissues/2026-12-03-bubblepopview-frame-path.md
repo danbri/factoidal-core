@@ -2656,6 +2656,54 @@ from the phone. The newest phone numbers are those of build 13 (section 9.27).
   failed that test. Rule: `skills/subagent-prompting`, "A test count in a report comes from a run
   after the last edit".
 
+### 9.30 Builds b9d9fe4efe and 7f0a13dce9: fewer pictures after 20 s is the page, not a defect (Linux replay, 2026-12-08)
+
+**Phone report** (iPhone 17 Pro, asynchronous host loop, `FirstPage.html` sha256 23309a0c..., layers,
+scale 3, 60 ticks; `fps` = new pictures = `renders - compositeSame`): 7f0a13dce9 0-5 s 48.6; 5-20 s 52.9;
+20-25 s 37.4; after 25 s 19.6 (frame time at most 14.1 and 20.1 ms; CPU about 530 ms each second; thermal
+`nominal`). In a 90 s run of b9d9fe4efe: `turns` 30 each second, `renders` 56 to 60, `compositeSame` 0 to 6
+before 20 s and 17 to 44 after.
+
+**Comparison with build 13 is not like for like.** The "60.0 of 60 after 25 s" of build 13 (section 9.27) is
+"served" = new pictures plus `compositeSame` ticks (`tools/ios/perf/phone-records.py`, column header of
+9.27). The new records give new pictures only. The page is the same (sha256 23309a0c... in af8dd79c89).
+
+**What the page animates after 20 s** (read from the page): the 20 s timeline animations (`camA`, `camB`,
+`stage*`, `gaze*`, `lid*`, `pud*`, `shake`, `baseC`, `f1disc`, `f3fade`, all `20s linear both`) end at 20 s and
+hold. After that only these run: `boil` (`.72s step-end infinite`, three steps, so one change each 240 ms
+for each group; 8 groups with delays 0, -0.15, -0.17, -0.3, -0.34, -0.5, -0.51 s, so up to 7 change times in
+each 240 ms, some groups hidden), `nict` blinks (4 eyes, 5.3 to 8.9 s periods, motion 4.4% of each period,
+from 21.2 s), `idlehop` (4 figures, 11 to 19 s periods, motion 6% of each period, from 23 s), and the
+`.track` transition (0.2 s) when the script moves the eyes. So between blinks and hops the page changes
+about 17 to 29 times each second, in steps.
+
+**Linux replay** (`replay-frame-loop.py --host-rule phone --composite --step 16`, with the app's sound start
+fields; library of commit 10a5cc520 with local edits; 2,250 ticks). Per second of animation time: new
+pictures (composite plus fallback), `compositeSame`, ticks in which the animated values changed, script
+turns:
+
+| Seconds | New pictures each second | `compositeSame` each second | Ticks with changed animated values | Turns |
+|---|---|---|---|---|
+| 1-3 (intro) | 62 to 63 | 0 | 62 to 63 | 31 to 32 |
+| 5-19 (intro) | 43 to 63, mean 55.6 | 0 to 21 | 50 to 63 | 31 to 32 |
+| 20-24 | 17, 32, 50, 52, 33 (mean 36.8) | 13 to 46 | 25 to 54 | 31 to 32 |
+| 25-35 | 16 to 57, mean 29.2; 16 or 17 between blinks and hops | 5 to 46 | 25 to 58 | 31 to 32 |
+
+- The Linux numbers agree with the phone: 20-25 s 36.8 on Linux, 37.4 on the phone; the lowest seconds
+  after 25 s are 16 to 17 on Linux and the phone mean is 19.6 (which seconds have a blink or a hop depends
+  on the run length).
+- Script turns are 31 each second in all seconds, the intro included, where 62 of 62 ticks give a new
+  picture. So the 30 turns each second do not limit the CSS animations: the host gives `timelineMs`, and
+  the compositor values come from it, not from a turn. No turn changed the page (`turn.changed` false).
+- `compositeSame` with changed animated values: 219 ticks after tick 1,260 (20 s). Each is a `boil`
+  rotation of a group that is not shown. Pixel check of three such ticks against the last drawn tick
+  (1262/1263, 1266/1269, 2241/2244, CPU pictures, 1,405,392 pixels each): 0 pixels differ.
+
+**Result.** Correct behaviour. After 20 s the page has fewer changes, and the engine presents each change.
+The animation clock does not fall behind. Judge a run by new pictures presented against changes that the
+page makes (the replay gives both), not by new pictures against ticks. The rule is in
+`skills/foafnaut-ios/SKILL.md` ("New pictures and `compositeSame`").
+
 ## 10. Threads and memory of the iPhone host (2026-12-03; read from the source; first memory numbers in section 9.13)
 
 Owner question, 2026-12-03: "are we using lean parallel/thread/process support appropriately? (and

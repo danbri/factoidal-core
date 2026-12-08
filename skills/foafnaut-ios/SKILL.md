@@ -550,6 +550,19 @@ records now count it: `compositeSame` in `bubblepopFrames` of `frame_policy.rs` 
 split the seconds of the run into the intro and after it, and give `renders - compositeSame` for each.
 Trap 29 of `skills/rendering-performance` says why a replay on the wall clock gave a lower count.
 
+**Reading fps on the phone (2026-12-08, builds b9d9fe4efe and 7f0a13dce9; record section 9.30 of
+`docs/designissues/2026-12-03-bubblepopview-frame-path.md`).** Served pictures fall when the page makes
+fewer changes: a tick with no change gives `compositeSame` and no picture. Judge a run by changed pictures
+presented against changes that the page makes, not against ticks. The ident page after 20 s changes only
+by `step-end` `boil` steps (240 ms apart for each group), blinks and hops: 16 to 17 changes each second
+between blinks and hops on Linux. 7f0a13dce9 gave 19.6 after 25 s and 37.4 at 20-25 s; the Linux replay
+gave 36.8 at 20-25 s; pixel checks of `compositeSame` ticks whose values changed gave 0 pixels. Two
+traps: (1) build 13's "60.0 of 60 after 25 s" (section 9.27) counted `compositeSame` ticks as served, so do
+not compare it with a new-pictures count; (2) `turns` 30 each second does not limit CSS animation, whose
+values come from `timelineMs` (the intro gives 62 of 62 new pictures with 31 turns each second). To get the
+changes that the page makes, run the replay with `--step 16 --host-rule phone --composite --record R` and
+count the ticks whose `composited.animated` differs from the tick before.
+
 **Traps of 2026-12-06 and 2026-12-07 (integration candidate `8dd60bea` to the browser builds of issue 1473).** Each cost a build cycle on the Mac:
 
 1. **The build tree must be a git checkout at the commit.** `build-web-render.sh` takes the engine identity from git at its root (`ENGINE_COMMIT`, `ENGINE_DIRTY`). A plain staged tree (`phone.sh apply`) can embed an empty or wrong commit. Use a git worktree at the full commit id as `BUBBLEPOP_PHONE_TREE`, check `engine-build.txt` (`commit=`, `dirty=false`) after `source`, and check the string in the app binary (`strings BubblePopView | grep ^commit=`). Later host-only builds may bring newer `tools/ios` files into that worktree (`git checkout <sha> -- tools/ios`): the engine identity was recorded at `source` time and does not change.
