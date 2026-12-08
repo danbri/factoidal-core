@@ -289,7 +289,8 @@ fn a_pod_with_authorization_answers_401_and_the_change_stays_queued() -> Result<
 /// (`profile.rs`: the copy in `pod.json`, the main-loop step `pod_tick`, the runner of `main.rs`
 /// that opens the engine again on its own thread) reaches the pod, and the phone path (`Device`,
 /// as the iOS and Android view host keeps its profile) reads it back. Settings says where the
-/// bookmarks are and, on Linux, that the token would be kept in a private file.
+/// bookmarks are and where the token is kept: the macOS Keychain (text only; the test writes no
+/// Keychain item) or, on Linux, a private file.
 #[test]
 #[ignore = "set FOAFNAUT_TEST_ENGINE and FOAFNAUT_TEST_FACTOIDAL (tools/ios/test_pod_sync.py)"]
 fn a_desktop_bookmark_reaches_the_pod_and_a_phone_reads_it() -> Result<()> {
@@ -337,6 +338,11 @@ fn a_desktop_bookmark_reaches_the_pod_and_a_phone_reads_it() -> Result<()> {
     // Settings: the pod section, with the platform's token store.
     let html = crate::settings::source(&mut page, true, Some(&store), &crate::settings::Preferences::default())?;
     assert!(html.contains("Bookmarks: stored at 127.0.0.1"), "{html}");
+    if cfg!(target_os = "macos") {
+        // Only the text: the test never writes the owner's Keychain.
+        assert!(html.contains("It is kept in the macOS Keychain."), "macOS token text");
+        assert!(!html.contains("not in a system keyring"), "macOS token text");
+    }
     if cfg!(target_os = "linux") {
         assert!(html.contains("not in a system keyring"), "Linux token text");
         store.save_pod_token(&mut page, "t0k")?;
