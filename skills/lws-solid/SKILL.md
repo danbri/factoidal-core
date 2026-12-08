@@ -69,6 +69,14 @@ server. Two facts it depends on: a PUT to a missing path answers 404 (create
 with POST and a slug), and the port must stay the same across restarts (a
 token names the storage origin; a new port answered 403).
 
+Since 2026-12-08 the native hosts keep no local server (one profile file, and a
+remote pod through `WebPod.lean`): `docs/designissues/2026-12-08-foafnaut-profile-storage.md`.
+Model-made enrichments of the pod's bookmarks and history (separate resources
+under `/foafnaut/enrichment/` with PROV-O provenance, local model first; read-only
+probe `tools/pod-enrichment/probe-bookmarks.py`):
+`docs/designissues/2026-12-08-pod-llm-enrichment.md`,
+https://github.com/danbri/factoidal-core/issues/1522.
+
 ## Docker target for other testers
 
 `deploy/lws-target/` (README there): `lws-serve` and `authz-serve` in one
