@@ -1924,6 +1924,18 @@ first. Get some progress on Web Platform Tests for CSS/HTML and forms etc.? look
   work waits. A forms result names the WPT directory, its pass and fail counts, the engine commit and the
   baseline run it is compared with (`skills/wpt-runs`).
 
+### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
+
+Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we
+integrate with OS (pasting, virtual keyboards etc.)."
+
+- Browser behaviour that is the same on every platform (forms, events, focus, editing, layout, menus,
+  settings) is written once in Lean and used by every host. A host (Objective-C, Java, Rust, JavaScript)
+  only passes facts to Lean and carries out OS operations that Lean asks for: the pasteboard, the virtual
+  keyboard, the share sheet, sockets, files, the GPU and sound output.
+- A behaviour that is written in a host language and is not an OS operation is a defect: it gets an issue
+  and is moved to Lean.
+
 ### Settings: "Boring mode: on" first (owner, 2026-12-07)
 
 Owner, 2026-12-07, verbatim: "First option in Settings should be: Boring mode: on. This will try to
