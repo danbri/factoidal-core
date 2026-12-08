@@ -103,7 +103,23 @@ inductive Ov where
   | ref  : String → Ov
   | val  : Json → Ov
   | lst  : List Ov → Ov
-  deriving Repr
+
+-- `Repr` is written by structural recursion: `deriving Repr` on this nested inductive gives a
+-- `partial def` (`instReprOv.repr`), which the lab hygiene ratchet counts once the Foafnaut engine
+-- imports the LWS client (https://github.com/danbri/factoidal-core/issues/1500).
+mutual
+def Ov.reprAux : Ov → Std.Format
+  | .ref a => "FromRdf.Ov.ref " ++ repr a
+  | .val j => "FromRdf.Ov.val " ++ repr j
+  | .lst xs => "FromRdf.Ov.lst [" ++ Ov.reprListAux xs ++ "]"
+
+def Ov.reprListAux : List Ov → Std.Format
+  | [] => ""
+  | [x] => Ov.reprAux x
+  | x :: xs => Ov.reprAux x ++ ", " ++ Ov.reprListAux xs
+end
+
+instance : Repr Ov := ⟨fun o _ => Ov.reprAux o⟩
 
 mutual
 

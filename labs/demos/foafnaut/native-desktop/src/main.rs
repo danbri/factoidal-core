@@ -25,6 +25,8 @@ mod layers;
 mod navigation;
 mod network;
 mod profile;
+#[cfg(test)]
+mod pod_tests;
 mod save_page;
 mod script_network;
 mod selection;

@@ -107,8 +107,19 @@ history and Settings: the engine's profile in `<Application Support>/Foafnaut/pr
 `docs/designissues/2026-11-08-browser-state-lws.md`). Settings, "Bookmarks pod": the address is
 checked in Lean (`WebState.podAddress`); a bearer token goes from the Settings form to the app's
 Keychain (host action `podToken`, `bpk_view_set_pod_token` at start), never to the profile file
-or a console line. The host does not yet keep bookmarks in the pod
-(https://github.com/danbri/factoidal-core/issues/1500); Settings says so. Tests:
+or a console line. With a pod address, bookmarks and history are kept in the pod
+(https://github.com/danbri/factoidal-core/issues/1500; record section 3c of
+`docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`): each `stateProfile` carries the
+device's copy of the pod (`pod.json`, Lean's `WebState.PodCopy`); a change goes to the copy, queued;
+the display link calls `bpk_view_poll_pod` at most every 0.5 s, Lean says when a sync is due
+(`podDue`: a bookmark at once, history in batches of 10 visits or after 5 minutes, a failure waits
+30 s doubled to 10 minutes), and the sync runs on its own thread (`view-host/src/pod.rs`, loop
+`native-core` `pod::run_sync`) through the socket, HTTP and TLS code of page loads. Lean
+(`WebPod.lean`) builds each request with the project's LWS client and refuses any URL that is not
+under the pod address (`emitWire_under`) or not https (http only on the local network). Console
+lines: `bubblepopPodWire` (method, URL without query, status, bytes, ms) and `bubblepopPod` (job,
+fact, ms); never a header, a body or the token. Test against `factoidal lws-serve` with the real
+engine: `tools/ios/test_pod_sync.py --lib .../libweb-render.so`. Tests:
 `tools/ios/test_start_request.py --runtime`. The Objective-C is not compiled by any Linux gate: run the Mac syntax check (trap 16).
 
 Paste (owner, 2026-12-07: "well I can't paste your giant url into the textarea, maybe we should

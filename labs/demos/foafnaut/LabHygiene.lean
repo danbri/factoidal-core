@@ -66,6 +66,7 @@ import WebEventLoop
 import WebScripts
 import WebAudioRun
 import WebState
+import WebPod
 import WebSparql
 import WebRepaint
 import WebAccept

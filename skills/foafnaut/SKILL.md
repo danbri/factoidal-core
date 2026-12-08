@@ -737,6 +737,12 @@ Several sessions work on the owner's laptop at once.
   module a lib root of its own; `tools/binary-budget.py` (premerge, build-web-render.sh, the CI lean job)
   fails on the import, on Lean-library symbols in the binary, and on growth over 2 % of
   `tools/binary-budget.json`.
+- Before a lab module imports a core module, count the core modules that the import adds to the
+  engine's closure (walk the `import` lines from `WebDocument` with and without it). 2026-12-07: the
+  bookmarks pod (`WebPod.lean`, issue https://github.com/danbri/factoidal-core/issues/1500) imported
+  the LWS client, whose `Client/Wire.lean` imported `LWS/Notifications.lean` for two small helpers;
+  that added 47 core modules (the Solid server, JSON-LD, SPARQL), `libweb-render.so` grew 2.30% and
+  the size check failed after a 40-minute build. The helpers moved to `LWS/UrlParts.lean`: 16 modules.
 - A compiled host needs every permission its source uses. 2026-11-08: `deno compile`
   had no `--allow-env`, `run_html.ts` read `HOME`, and the app died at start while all
   source tests passed. Fixed by `--allow-env=HOME` and the start check of

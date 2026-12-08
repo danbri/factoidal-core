@@ -180,10 +180,20 @@ pub(super) enum Navigated<Q> {
 /// status of a response (0 for none) and the host's fact about the wire that failed
 /// (`dns`, `refused`, `reset`, `timeout`, `unreachable`, `tls`, `protocol`, `other`; "" when no
 /// wire failed). The engine decides what they mean.
-/// This host writes and reads bookmarks in the remote pod of Settings. Not yet: the bookmarks
-/// stay in the local profile and Settings says so
-/// (https://github.com/danbri/factoidal-core/issues/1500).
-pub(crate) const POD_TRANSPORT: bool = false;
+/// This host writes and reads bookmarks and history in the remote pod of Settings
+/// (https://github.com/danbri/factoidal-core/issues/1500): Lean's sync (`WebPod.lean`), carried by
+/// the runner that the view host gives (`set_pod_runner`; `pod.rs` on iOS and Android).
+pub(crate) const POD_TRANSPORT: bool = true;
+
+/// Runs one sync of the pod on its own thread: (copy, job, token) to Lean's result for
+/// `podSettle`, or the reason that it gave none. The view host's runner carries the wires through
+/// the socket and TLS code of page loads (`pod.rs`).
+pub(crate) type PodRunner =
+    std::sync::Arc<dyn Fn(String, String, String) -> std::result::Result<Value, String> + Send + Sync>;
+
+/// The platform of this build for Lean's choice of the token store (`WebPod.tokenStore`).
+pub(crate) const HOST_OS: &str = if cfg!(target_os = "android") { "android" } else { "ios" };
+
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LoadFailure {
@@ -370,6 +380,8 @@ pub(super) struct BrowserView {
     /// The offline page that the app bundles (`bpk_view_set_offline_page`); None: a failed load
     /// keeps the old page on the screen.
     offline: Option<std::rc::Rc<OfflinePage>>,
+    /// The runner of pod syncs (`set_pod_runner`); None: no sync runs (the copy keeps the changes).
+    pod_runner: Option<PodRunner>,
 }
 
 /// The phases of a scroll gesture (`bpk_view_scroll_phase`).
@@ -416,6 +428,7 @@ impl BrowserView {
             page: None,
             scripts: String::new(),
             offline: None,
+            pod_runner: None,
         };
         view.read_settings(page);
         view.refresh_bookmarked(page);
@@ -495,6 +508,61 @@ impl BrowserView {
         }
     }
 
+    /// Sets the runner of pod syncs (the view host's network, `pod.rs`).
+    pub fn set_pod_runner(&mut self, runner: PodRunner) {
+        self.pod_runner = Some(runner);
+    }
+
+    /// A runner of pod syncs is set.
+    pub fn has_pod_runner(&self) -> bool {
+        self.pod_runner.is_some()
+    }
+
+    /// One step of the pod sync on the main thread (issue 1500): the result of a sync that ended
+    /// goes to Lean (`podSettle`), then the star is asked again; else, when Lean says a sync is
+    /// due (`podDue`), it starts on its own thread. Answers true when the pod copy changed. The
+    /// log line has the job, the fact about the pod and the time, never the token.
+    pub fn pod_tick(&mut self, page: &mut impl EngineQuery, now_ms: u64) -> Result<bool> {
+        let polled = self.profile.borrow().job.as_ref().map(|running| running.receiver.try_recv());
+        if let Some(polled) = polled {
+            let outcome = match polled {
+                Ok(outcome) => outcome,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(false),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("the pod sync thread ended with no result".to_owned()),
+            };
+            let job = self.profile.borrow_mut().job.take().ok_or("no pod job")?;
+            let ms = job.started.elapsed().as_secs_f64() * 1000.0;
+            match outcome {
+                Ok(result) => {
+                    let reach = self.profile.borrow_mut().pod.settle(page, &result, now_ms)?;
+                    eprintln!("{}", json!({"bubblepopPod":{"sync":job.job,"reach":reach,"ms":ms,
+                        "resources":result["got"].as_array().map_or(0, Vec::len)}}));
+                }
+                Err(error) => {
+                    self.profile.borrow_mut().pod.failed(now_ms, 30_000);
+                    eprintln!("{}", json!({"bubblepopPod":{"sync":job.job,"error":error,"ms":ms}}));
+                }
+            }
+            self.refresh_bookmarked(page);
+            return Ok(true);
+        }
+        let Some(runner) = self.pod_runner.clone() else { return Ok(false) };
+        let Some(job) = self.profile.borrow_mut().pod.due(page, now_ms)? else { return Ok(false) };
+        let copy = self.profile.borrow().pod.copy().to_owned();
+        let token = crate::profile::pod_token().unwrap_or_default();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let name = job.clone();
+        let spawned = std::thread::Builder::new().name("bubblepop-pod-sync".into()).spawn(move || {
+            let _ = sender.send(runner(copy, name, token));
+        });
+        if let Err(error) = spawned {
+            self.profile.borrow_mut().pod.failed(now_ms, 30_000);
+            return Err(error.into());
+        }
+        self.profile.borrow_mut().job = Some(crate::profile::PodJob { job, started: std::time::Instant::now(), receiver });
+        Ok(false)
+    }
+
     /// The engine's answer whether the committed page is bookmarked: the star of the chrome.
     fn refresh_bookmarked(&mut self, page: &mut impl EngineQuery) {
         let request = json!({"action":"bookmarked","url":self.committed});
@@ -569,8 +637,9 @@ impl BrowserView {
             "remotePod":read["remotePod"],"podToken":crate::profile::pod_token().is_some(),
             // The saved boring mode: without it Settings showed "Boring mode: on" after a change.
             "boringMode":read["boringMode"],
-            // No pod state yet: the host makes no request to the pod (issue 1500).
-            "podState":"","podInUse":POD_TRANSPORT});
+            // The last fact about the pod (issue 1500), and where the token is kept (Lean:
+            // `WebPod.tokenStore`, from the platform).
+            "podState":self.profile.borrow().pod.reach(),"podInUse":POD_TRANSPORT,"platform":HOST_OS});
         // The build's source commit, a fact from the app (`build_id.rs`); absent when none was given.
         if let Some(commit) = crate::build_id::get() {
             request["buildCommit"] = json!(commit);
@@ -1160,6 +1229,9 @@ mod tests {
                         "canBack":false,"canForward":false})
                 }
                 "shellCommitFocus" => json!({"focus":"page"}),
+                // The pod sync in small (WebPod.lean): a flush is due; the settled copy is reachable.
+                "podDue" => json!({"job":"flush","waitMs":0}),
+                "podSettle" => json!({"pod":"{\"reach\":\"reachable\"}","reach":"reachable"}),
                 // The fling ops: a fixed answer that checks the fields the host sends.
                 "flingStart" => if request["velocity"].as_i64().is_some_and(|v| v.abs() >= 20_000)
                     && request["pulled"] == false {
@@ -1653,12 +1725,42 @@ mod tests {
         Ok(())
     }
 
-    /// Expected failure of https://github.com/danbri/factoidal-core/issues/1500: the host does not
-    /// keep bookmarks in the remote pod yet. When the transport lands, set `POD_TRANSPORT` and
-    /// this test fails: replace it with a test of the transport.
+    /// Issue https://github.com/danbri/factoidal-core/issues/1500 (was the expected failure
+    /// `xfail_1500_bookmarks_are_not_kept_in_the_remote_pod_yet`): a bookmark with a pod set goes
+    /// to the copy of the pod, a sync that Lean says is due runs on another thread with the token,
+    /// and its result goes back to Lean (`podSettle`). The engine here is the fake of this file;
+    /// the sync against `factoidal lws-serve` with the real engine is
+    /// `tools/ios/test_pod_sync.py`.
     #[test]
-    fn xfail_1500_bookmarks_are_not_kept_in_the_remote_pod_yet() {
-        assert!(!POD_TRANSPORT, "the pod transport is on: replace this expected failure (issue 1500)");
+    fn a_due_pod_sync_runs_on_its_own_thread_and_settles() -> Result<()> {
+        let _lock = crate::profile::TOKEN_TEST_LOCK.lock();
+        assert!(POD_TRANSPORT);
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        // A change of the copy, as Lean's answer to a bookmark gives it in pod mode.
+        view.profile.borrow_mut().pod.absorb(&mut json!({"pod":"{\"pod\":\"https://pod.example/\"}"}))?;
+        crate::profile::set_pod_token("t0k");
+        let (seen, ran) = std::sync::mpsc::channel();
+        let caller = std::thread::current().id();
+        view.set_pod_runner(std::sync::Arc::new(move |copy: String, job: String, token: String| {
+            let _ = seen.send((std::thread::current().id(), copy, job, token));
+            Ok(json!({"reach":"reachable","got":[]}))
+        }));
+        assert!(!view.pod_tick(&mut page, 1000)?, "a started sync changes nothing yet");
+        let (thread, copy, job, token) = ran.recv_timeout(std::time::Duration::from_secs(5))?;
+        assert_ne!(thread, caller);
+        assert_eq!((copy.as_str(), job.as_str(), token.as_str()), ("{\"pod\":\"https://pod.example/\"}", "flush", "t0k"));
+        let mut settled = false;
+        for _ in 0..500 {
+            if view.pod_tick(&mut page, 1001)? { settled = true; break; }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(settled);
+        assert!(log.borrow().iter().any(|(_, r)| r["op"] == "podSettle"));
+        assert!(log.borrow().iter().all(|(_, r)| !r.to_string().contains("t0k")), "the token reached the engine log");
+        assert_eq!(view.profile.borrow().pod.reach(), "reachable");
+        crate::profile::set_pod_token("");
+        Ok(())
     }
 
     #[test]
@@ -2091,9 +2193,10 @@ mod tests {
         assert_eq!(asked[0]["tlsRoots"], "webpki");
         // The saved boring mode goes to the page (the fake profile answers true).
         assert_eq!(asked[0]["boringMode"], true);
-        // The pod facts: whether a token is set, and the transport is not built (issue 1500).
+        // The pod facts: whether a token is set, the transport is on, the platform (issue 1500).
         assert!(asked[0]["podToken"].is_boolean());
-        assert_eq!(asked[0]["podInUse"], false);
+        assert_eq!(asked[0]["podInUse"], true);
+        assert_eq!(asked[0]["platform"], HOST_OS);
         // The build commit is a fact from the app: absent until it is set, then passed as given.
         let _guard = crate::build_id::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::build_id::set("");
