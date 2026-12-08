@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bubblepop_native_core::feeds::{FeedHost, FeedRunner};
 use bubblepop_native_core::pod::{PodHost, PodRunner, Tick};
 
 use serde_json::{Value, json};
@@ -35,12 +36,31 @@ pub struct ProfileStore {
     directory: PathBuf,
     /// The device's copy of the remote pod and the sync that runs now; one for the window.
     pod: Arc<Mutex<PodHost>>,
+    /// When the feeds of the new tab page are due, and the fetch that runs (`WebFeeds`).
+    feeds: Arc<Mutex<FeedHost>>,
 }
 
 impl ProfileStore {
     pub(crate) fn at(directory: PathBuf) -> Self {
         let pod = Arc::new(Mutex::new(PodHost::open(Some(directory.clone()))));
-        Self { directory, pod }
+        Self { directory, pod, feeds: Arc::new(Mutex::new(FeedHost::default())) }
+    }
+
+    /// One step of the feeds of the new tab page (`native-core` `feeds`): settles a fetch that
+    /// ended into the profile's cache, or starts one that Lean says is due with `runner`. Answers
+    /// true when a fetch settled (the new tab page can be made again).
+    pub fn feed_tick(&self, page: &mut Session<'_>, now_ms: u64, runner: &FeedRunner) -> Result<bool> {
+        let mut feeds = self.feeds.lock().map_err(|_| "the feed state lock is poisoned")?;
+        let tick = feeds.tick(now_ms, Some(runner), |request| self.transact(page, request))?;
+        Ok(tick == bubblepop_native_core::feeds::Tick::Settled)
+    }
+
+    /// The new tab page with the feeds of this profile (`stateProfile` `newTabPage`): URL and source.
+    pub fn new_tab_page(&self, page: &mut Session<'_>) -> Result<(String, String)> {
+        let reply = self.transact(page, json!({"action":"newTabPage"}))?;
+        let url = reply["url"].as_str().ok_or("missing new tab page URL")?.to_owned();
+        let source = reply["source"].as_str().ok_or("missing new tab page source")?.to_owned();
+        Ok((url, source))
     }
 
     fn pod(&self) -> Result<MutexGuard<'_, PodHost>> {
@@ -84,7 +104,7 @@ impl ProfileStore {
             pod.reload();
             pod.reach()
         };
-        Ok(json!({"remotePod":read["remotePod"],"podToken":self.pod_token(page).is_some(),
+        Ok(json!({"remotePod":read["remotePod"],"feeds":read["feeds"],"podToken":self.pod_token(page).is_some(),
             "podState":reach,"podInUse":true,"platform":crate::pod_token::PLATFORM}))
     }
 

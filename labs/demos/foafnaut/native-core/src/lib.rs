@@ -10,6 +10,7 @@
 
 pub mod context_menu;
 pub mod document;
+pub mod feeds;
 pub mod fonts;
 pub mod frame_packet;
 pub mod input;

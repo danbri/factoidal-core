@@ -67,6 +67,7 @@ import WebScripts
 import WebAudioRun
 import WebState
 import WebPod
+import WebFeeds
 import WebSparql
 import WebRepaint
 import WebAccept

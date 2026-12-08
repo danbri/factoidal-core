@@ -62,6 +62,12 @@
     // (issue 1473). With the browser chrome, that address loads the bundled page again (history,
     // reload), and the address field does not take the focus at start.
     view.bundledPageName = @"first";
+    // The browser starts on the new tab page (owner, 2026-12-08, verbatim: "Also we need a start
+    // page - i can't watch that animation every time we browse."). -BubblePopStartPage bundled
+    // starts it on the bundled ident page: tools/ios/phone.sh run passes it, so the measured
+    // phone runs keep measuring that page.
+    view.startOnBundledPage = [[NSUserDefaults.standardUserDefaults stringForKey:@"BubblePopStartPage"]
+        isEqualToString:@"bundled"];
     // The engine-drawn browser chrome (issue 1473, step 1): on unless -BubblePopBrowser 0, which
     // keeps the plain ident page for comparison runs.
     NSNumber *browser = [NSUserDefaults.standardUserDefaults objectForKey:@"BubblePopBrowser"];

@@ -466,13 +466,16 @@ def test_print_modes(root):
     rc, out, err = run(["--print-commands", "run", "first", "45", "--", "-BubblePopLayers", "1"], dev)
     console = os.path.join(work, "out", "console-first.txt")
     exp = ("xcrun devicectl device process launch --console --terminate-existing --device <id> "
-           "org.factoidal.foafnaut.ios-view-probe -BubblePopLayers 1 > %s 2>&1" % console)
+           "org.factoidal.foafnaut.ios-view-probe -BubblePopStartPage bundled -BubblePopLayers 1 > %s 2>&1" % console)
     check("run --print-commands: lock state, then the launch line", rc == 0 and
           any(l.startswith("xcrun devicectl device info lockState --device <id>") for l in out.splitlines())
           and any(l.startswith(exp) for l in out.splitlines()), out + err)
     check("run --print-commands: the reader of the console", "python3 %s %s" % (
         os.path.join(HERE, "perf/phone-records.py"), console) in out.splitlines(), out)
     check("run --print-commands: the device id is masked", DEVICE not in out, out)
+    rc, out, err = run(["--print-commands", "run", "first", "45", "--", "-BubblePopStartPage", "newtab"], dev)
+    check("run --print-commands: a start page in the arguments is not added again",
+          "-BubblePopStartPage newtab > " in out and "bundled" not in out, out + err)
     rc, out, err = run(["--print-commands", "run", "first", "45", "--window"], dev)
     check("run --window prints pull-window.sh", "%s first %s" % (os.path.join(HERE, "perf/pull-window.sh"),
                                                                  os.path.join(work, "out")) in out, out)

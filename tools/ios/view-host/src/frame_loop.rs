@@ -567,10 +567,17 @@ impl FrameLoop {
         if self.navigation_loading {
             self.poll_navigation();
         }
-        // The pod sync (issue 1500): at most every 500 ms; Lean says when a sync is due.
+        // The pod sync (issue 1500) and the feeds of the new tab page: at most every 500 ms; Lean
+        // says when a sync or a fetch is due.
         if self.browser && now - self.pod_polled >= 0.5 {
             self.pod_polled = now;
-            if unsafe { crate::bpk_view_poll_pod(self.view()) } & INPUT_REDRAW != 0 {
+            // A sync ended (REDRAW), or the new tab page was made again with new feed items
+            // (NAVIGATED: take it as after a navigation).
+            let bits = unsafe { crate::bpk_view_poll_pod(self.view()) };
+            if bits & INPUT_NAVIGATED != 0 {
+                self.take_navigated();
+            }
+            if bits & (INPUT_REDRAW | INPUT_NAVIGATED) != 0 {
                 self.policy.needs_render = true;
             }
         }

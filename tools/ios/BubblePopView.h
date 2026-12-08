@@ -21,4 +21,8 @@
 /// keyboard. The engine decides every action; a navigation loads a built-in page or the bundled
 /// document again (no network yet). Set it before the view enters a window. Default NO.
 @property(nonatomic) BOOL browserChrome;
+/// With the chrome, the browser starts on the new tab page (owner, 2026-12-08: "Also we need a start
+/// page"). YES starts it on the bundled page: the launch option -BubblePopStartPage bundled of the
+/// measured phone runs (tools/ios/phone.sh run). Set it before the first document start.
+@property(nonatomic) BOOL startOnBundledPage;
 @end

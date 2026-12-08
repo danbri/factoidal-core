@@ -76,3 +76,28 @@ pub(crate) fn carry(
     };
     bubblepop_native_core::pod::run_sync(session, &mut carry, copy, job, token)
 }
+
+/// Runs one fetch of the feeds of the new tab page (`native-core` `feeds::run_sync`; Lean's
+/// `WebFeeds.syncOp`) on this thread, through the same socket worker, codec and TLS stream. The log
+/// line of a wire is the pod sync's (`pod::log_wire`): method, URL with no query, status, size.
+pub(crate) fn carry_feeds(
+    session: &mut impl EngineQuery,
+    codec: &Http1<'_>,
+    worker: &SocketWorker,
+    feeds: &[String],
+) -> Result<Value> {
+    let mut carry = |wire: &Value| -> Result<(Value, Vec<u8>)> {
+        let started = Instant::now();
+        let outcome = block(socket_http1::complete_wire(
+            codec,
+            worker,
+            wire,
+            MAX_ANSWER,
+            started + WIRE_TIMEOUT,
+            true,
+        ));
+        bubblepop_native_core::pod::log_wire(wire, &outcome, started.elapsed().as_secs_f64() * 1000.0);
+        outcome
+    };
+    bubblepop_native_core::feeds::run_sync(session, &mut carry, feeds)
+}

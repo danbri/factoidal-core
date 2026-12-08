@@ -32,6 +32,8 @@ pub trait Host {
     const NATIVE_CONSOLE: bool = false;
     const NATIVE_PROFILE: bool = false;
     const NATIVE_OUTSIDE: bool = false;
+    /// The keyboard is drawn on the screen (a phone): a fact for the engine's focus at app start.
+    const SCREEN_KEYBOARD: bool = false;
 
     fn field_key(event: &Event) -> Option<(i32, i32)>;
     fn command_key(event: &Event) -> Option<CommandKey>;
@@ -200,6 +202,13 @@ pub struct Browser<G, H> {
 
 impl<G: FileGrant, H: Host> Browser<G, H> {
     pub fn open(page: &mut impl EngineQuery, url: &str, scale: Option<u32>) -> Result<Self> {
+        Self::open_as(page, url, scale, false)
+    }
+
+    /// `open` for the first page at the start of an app (`app_start`): the engine decides the
+    /// focus with the facts `appStart` and `screenKeyboard` (a host whose keyboard is on the
+    /// screen; `Host::SCREEN_KEYBOARD`), so the start page of a phone does not raise the keyboard.
+    pub fn open_as(page: &mut impl EngineQuery, url: &str, scale: Option<u32>, app_start: bool) -> Result<Self> {
         let empty = json!({"entries":[],"index":0});
         let history = push(page, &empty, url)?;
         let mut browser = Self {
@@ -229,7 +238,13 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             host: PhantomData,
         };
         if let Some(shell) = browser.shell() {
-            let answer = commit_focus(page, url, false, false)?;
+            let answer = if app_start {
+                let mut answer = page.call("", &json!({"op":"shellCommitFocus","url":url,"focused":false,
+                    "typed":false,"appStart":true,"screenKeyboard":H::SCREEN_KEYBOARD}), [1, 1])?;
+                answer["focus"].take()
+            } else {
+                commit_focus(page, url, false, false)?
+            };
             if answer == "address"
                 && let Some(chrome) = &mut browser.chrome
             {

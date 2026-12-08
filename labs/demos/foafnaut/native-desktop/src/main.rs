@@ -1408,6 +1408,31 @@ fn bundled_page(session: &mut Session<'_>, op: &str) -> Result<Document, Box<dyn
     Ok(Document::internal(source.to_owned(), url.to_owned()))
 }
 
+/// The new tab page, with the feeds of `profile` when there is one (`WebFeeds`; owner,
+/// 2026-12-08: "Maybe rss feeds widget in new tabs page?").
+fn new_tab_document(
+    session: &mut Session<'_>,
+    profile: Option<&ProfileStore>,
+) -> Result<Document, Box<dyn Error>> {
+    match profile {
+        Some(store) => {
+            let (url, source) = store.new_tab_page(session)?;
+            Ok(Document::internal(source, url))
+        }
+        None => bundled_page(session, "nativeNewTabPage"),
+    }
+}
+
+/// The page that a desktop app at a URL `foafnaut://app/NAME` loads: the bundled Foafnaut ident
+/// page of the phone apps (`first`), the link "Foafnaut ident" of the new tab page.
+fn app_page(url: &str) -> Result<Document, Box<dyn Error>> {
+    if url == "foafnaut://app/first" {
+        let source = include_str!("../../../../../tools/ios/pages/foafnaut-ident-sound-noconv.html");
+        return Ok(Document::internal(source.to_owned(), url.to_owned()));
+    }
+    Err(format!("the desktop browser bundles no page at {url}").into())
+}
+
 fn start_page(session: &mut Session<'_>) -> Result<Document, Box<dyn Error>> {
     bundled_page(session, "nativeStartPage")
 }
@@ -1448,7 +1473,8 @@ async fn load_page<'a>(
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
         Some("start") => start_page(&mut session)?,
-        Some("newtab") => bundled_page(&mut session, "nativeNewTabPage")?,
+        Some("newtab") => new_tab_document(&mut session, profile.as_ref())?,
+        Some("app") => app_page(&destination.url)?,
         Some("wasm") => wasm_page(&mut session, &destination.url)?,
         Some("sparql") => {
             let reply = session.call(
@@ -2062,7 +2088,7 @@ fn apply_tab_intent<'a>(
             let mut session = engine.session()?;
             let (document, known_scripts) =
                 if matches!(tab.change, TabChange::Open { bundled: true, .. }) {
-                    (bundled_page(&mut session, "nativeNewTabPage")?, None)
+                    (new_tab_document(&mut session, profile)?, None)
                 } else {
                     (Document::embedded("", document::BLANK_URL), Some(0))
                 };
@@ -2231,6 +2257,20 @@ fn pod_runner(library: std::path::PathBuf) -> bubblepop_native_core::pod::PodRun
     })
 }
 
+/// The runner of the feeds of the new tab page: as `pod_runner`, a session of its own on its own
+/// thread, with the carrier of page loads (`pod_carrier::carry_feeds`).
+fn feed_runner(library: std::path::PathBuf) -> bubblepop_native_core::feeds::FeedRunner {
+    std::sync::Arc::new(move |feeds: Vec<String>| {
+        (|| -> Result<Value, Box<dyn Error>> {
+            let engine = Engine::open(&library)?;
+            let mut session = engine.session()?;
+            let codec = session.http1()?;
+            pod_carrier::carry_feeds(&mut session, &codec, pod_carrier::worker()?, &feeds)
+        })()
+        .map_err(|error| error.to_string())
+    })
+}
+
 fn source_intent(
     page: &mut Session<'_>,
     browser: &navigation::Browser,
@@ -2346,6 +2386,7 @@ fn show_document<'a>(
     // The pod sync of bookmarks and history (issue 1500): at most every 500 ms, as on iOS and
     // Android; Lean says when a sync is due.
     let pod_runner = pod_runner(engine.path().to_owned());
+    let feed_runner = feed_runner(engine.path().to_owned());
     let mut pod_polled: Option<Instant> = None;
 
     loop {
@@ -2703,6 +2744,19 @@ fn show_document<'a>(
                 .map_or(0, |time| u64::try_from(time.as_millis()).unwrap_or(u64::MAX));
             if let Err(error) = store.pod_tick(page, now_ms, &pod_runner) {
                 eprintln!("{}", json!({"foafnautPod":{"error":error.to_string()}}));
+            }
+            // The feeds of the new tab page: when a fetch ended and the tab shows that page, it
+            // gets the new items (no script runs on it; a redraw shows them).
+            match store.feed_tick(page, now_ms, &feed_runner) {
+                Ok(true) if document.url == "foafnaut://newtab" => match store.new_tab_page(page) {
+                    Ok((_, source)) => {
+                        document.html = source.into();
+                        dirty = true;
+                    }
+                    Err(error) => eprintln!("{}", json!({"foafnautFeeds":{"error":error.to_string()}})),
+                },
+                Ok(_) => {}
+                Err(error) => eprintln!("{}", json!({"foafnautFeeds":{"error":error.to_string()}})),
             }
         }
         let wait = scripting
@@ -3710,7 +3764,8 @@ fn open_browser(library: &Path, window: &Path) -> Result<(), Box<dyn Error>> {
         &engine,
         page,
         window,
-        |page, _| start_page(page),
+        // The browser starts on the new tab page (owner, 2026-12-08: "Also we need a start page").
+        |page, _| new_tab_document(page, ProfileStore::discover().as_ref()),
         None,
         true,
     )

@@ -57,8 +57,9 @@ extern char *bpk_view_document(ViewHost *);
 // A network page loads on a navigation thread (bit kBrowserLoading of bpk_view_input). The display
 // link polls it; the answer has the kBrowser* bits (4: take the document; 64: still loading).
 extern uint32_t bpk_view_poll_navigation(ViewHost *);
-// The pod sync of bookmarks and history (issue 1500): Lean says when a sync is due; it runs on
-// its own thread. Answers kBrowserRedraw when a sync ended.
+// The pod sync of bookmarks and history (issue 1500) and the feeds of the new tab page: Lean says
+// when a sync or a fetch is due; each runs on its own thread. Answers kBrowserRedraw when a sync
+// ended, kBrowserNavigated when the new tab page was made again with new feed items.
 extern uint32_t bpk_view_poll_pod(ViewHost *);
 // The source of TLS trust anchors for network pages (issue 1473, step 2; owner, 2026-12-06:
 // "2A with B also implemented"): "platform" (Apple SecTrust, the default) or "webpki" (the
@@ -1141,9 +1142,15 @@ static void logRuntimeError(NSString *problem) {
 
 - (void)setBrowserChrome:(BOOL)browserChrome {
     _browserChrome = browserChrome;
-    if (_host) bpk_view_set_browser(_host, browserChrome ? 1 : 0);
+    // 2: the chrome, started on the bundled page (startOnBundledPage); 1: on the new tab page.
+    if (_host) bpk_view_set_browser(_host, browserChrome ? (self.startOnBundledPage ? 2 : 1) : 0);
     [self installPageGestures:browserChrome];
     [self installLongPress:browserChrome];
+}
+
+- (void)setStartOnBundledPage:(BOOL)startOnBundledPage {
+    _startOnBundledPage = startOnBundledPage;
+    if (_host && _browserChrome) bpk_view_set_browser(_host, startOnBundledPage ? 2 : 1);
 }
 
 /// One input for the engine's browser chrome (bpk_view_input). Answers YES when the page must
@@ -2961,7 +2968,11 @@ static double median(double *values, int count) {
     if (_navigationLoading && _host) [self pollNavigation];
     if (_host && link.timestamp - _podPolled >= 0.5) {
         _podPolled = link.timestamp;
-        if (bpk_view_poll_pod(_host) & kBrowserRedraw) _needsRender = YES;
+        // A sync ended (redraw), or the new tab page was made again with new feed items
+        // (navigated: take the document as after a navigation).
+        uint32_t podBits = bpk_view_poll_pod(_host);
+        if (podBits & kBrowserNavigated) [self takeNavigatedDocument];
+        if (podBits & (kBrowserRedraw | kBrowserNavigated)) _needsRender = YES;
     }
     [self stepFlingTo:link.targetTimestamp];
     [self drawFrame];

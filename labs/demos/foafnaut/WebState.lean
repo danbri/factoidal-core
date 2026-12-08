@@ -1,4 +1,5 @@
 import WebRuntimeSettings
+import WebFeeds
 import L4Factoidal.JSON.Parser
 import L4Factoidal.JSON.Serialize
 import L4Factoidal.WHATWG.Encoding.Sniff
@@ -182,6 +183,11 @@ def bookmarksDir : String := root ++ "bookmarks/"
 def historyDir : String := root ++ "history/"
 def settingsPath : String := root ++ "settings.jsonld"
 def sessionPath : String := root ++ "session.jsonld"
+/-- The list of feeds of the new tab page (`WebFeeds`); it syncs, and lives in the pod when one
+is set. -/
+def feedsPath : String := root ++ "feeds.jsonld"
+/-- The last good items of each feed; a cache of this device, never synced. -/
+def feedCachePath : String := root ++ "feed-cache.jsonld"
 def containers : List String := [root, bookmarksDir, historyDir]
 def mediaType : String := "application/ld+json"
 
@@ -189,7 +195,7 @@ def bookmarkPath (url : String) : String := bookmarksDir ++ hex16 (fnv1a url) ++
 def historyPath (ms : Nat) : String := historyDir ++ dayOf ms ++ ".jsonld"
 
 inductive Kind where
-  | bookmark | history | settings | session | other
+  | bookmark | history | settings | session | feeds | feedCache | other
   deriving BEq, Repr
 
 private def isName (s : String) : Bool :=
@@ -198,19 +204,21 @@ private def isName (s : String) : Bool :=
 def kindOf (path : String) : Kind :=
   if path == settingsPath then .settings
   else if path == sessionPath then .session
+  else if path == feedsPath then .feeds
+  else if path == feedCachePath then .feedCache
   else if path.startsWith bookmarksDir && path.endsWith ".jsonld" && isName (path.drop bookmarksDir.length).toString then .bookmark
   else if path.startsWith historyDir && path.endsWith ".jsonld" && isName (path.drop historyDir.length).toString then .history
   else .other
 
 /-- Bookmarks, history and settings go to every copy of the storage; open tabs stay. -/
 def syncs (path : String) : Bool :=
-  match kindOf path with | .bookmark | .history | .settings => true | _ => false
+  match kindOf path with | .bookmark | .history | .settings | .feeds => true | _ => false
 
 #guard kindOf (bookmarkPath "https://example.org/") == .bookmark
 #guard kindOf (historyPath 0) == .history && historyPath 0 == "/foafnaut/history/1970-01-01.jsonld"
 #guard kindOf "/foafnaut/bookmarks/../settings.jsonld" == .other
 #guard kindOf "/foafnaut/bookmarks/sub/x.jsonld" == .other
-#guard !syncs sessionPath && syncs settingsPath
+#guard !syncs sessionPath && syncs settingsPath && syncs feedsPath && !syncs feedCachePath
 
 /-- How the host writes a path: the URL, its container and the name to create it under,
 and the containers to make first when it is missing (from the top down). -/
@@ -352,6 +360,31 @@ def Bookmark.ofDoc (j : Json) : Option Bookmark := do
   let modified ← millisOf (str j "dateModified")
   return { url, title := str p "name", tags := strings j "keywords", added, modified,
            deleted := match j.field? "foafnaut:deleted" with | some (.bool true) => true | _ => false }
+
+/-! ### Feeds of the new tab page (`WebFeeds`) -/
+
+/-- The list of feeds: a schema.org `ItemList` of `DataFeed`s, with `dateModified` for the merge
+of two copies (last writer wins, `merge`). -/
+def feedsDoc (feeds : List (String × String)) (modified : Nat) : Json :=
+  document "ItemList" [("itemListElement", .array (feeds.map fun (u, n) =>
+      .object ([("@type", .string "DataFeed"), ("url", .string u)] ++ (if n.isEmpty then [] else [("name", .string n)])))),
+    ("dateModified", .string (isoOf modified))]
+
+/-- The feeds of the resources: the list resource, else the defaults (`WebFeeds.defaults`). An
+empty list resource is an empty list: removed defaults do not come back. -/
+def feedsOf (resources : List (String × String)) : List (String × String) :=
+  match resources.lookup feedsPath >>= parse with
+  | some doc => WebFeeds.listOf doc
+  | none => WebFeeds.defaults
+
+def feedCacheDoc (cache : List WebFeeds.Cached) : Json :=
+  document "foafnaut:FeedCache" [("feeds", .array (cache.map (·.json)))]
+
+def feedCacheOf (resources : List (String × String)) : List WebFeeds.Cached :=
+  ((resources.lookup feedCachePath >>= parse).map WebFeeds.cacheOf).getD []
+
+#guard feedsOf [(feedsPath, (feedsDoc [] 0).toString)] == [] && feedsOf [] == WebFeeds.defaults
+#guard feedsOf [(feedsPath, (feedsDoc [("https://a.test/rss", "A")] 0).toString)] == [("https://a.test/rss", "A")]
 
 /-! ### Settings and open tabs -/
 
@@ -1093,7 +1126,7 @@ def podMaxEntries : Nat := 4096
 
 /-- The resources that live in the pod when one is set. -/
 def podKind (path : String) : Bool :=
-  match kindOf path with | .bookmark | .history => true | _ => false
+  match kindOf path with | .bookmark | .history | .feeds => true | _ => false
 
 def PodCopy.queuedCount (c : PodCopy) : Nat := (c.entries.filter (·.queued)).length
 
@@ -1157,7 +1190,7 @@ theorem checkBounds_ok (n c' : PodCopy) (h : n.checkBounds = .ok c') : c'.queued
     · cases h; omega
 
 def PodCopy.record (c : PodCopy) (path body : String) (now : Nat) : Except String PodCopy :=
-  if !podKind path then .error "only bookmarks and history are kept in the pod" else
+  if !podKind path then .error "only bookmarks, history and the feed list are kept in the pod" else
   let entries := if c.entries.any (·.path == path) then
       c.entries.map fun e => if e.path == path then { e with body := body, queued := true } else e
     else c.entries ++ [{ path := path, body := body, queued := true }]
@@ -1222,7 +1255,7 @@ def PodCopy.due (c : PodCopy) (now : Nat) : String × Nat :=
   if c.failures > 0 && now < ready then ("", ready - now) else
   if !c.loaded then ("load", 0) else
   let queued := c.entries.filter (·.queued)
-  let marks := queued.any (fun e => kindOf e.path == .bookmark)
+  let marks := queued.any (fun e => kindOf e.path == .bookmark || kindOf e.path == .feeds)
   let days := queued.any (fun e => kindOf e.path == .history)
   let flushAt := c.since + podHistoryWait
   if marks || (days && (c.visits ≥ podHistoryBatch || now ≥ flushAt)) then ("flush", 0)
@@ -1304,13 +1337,50 @@ def profileTransaction (request : Json) : Except String String := do
     let encoding := if settings.encoding.isEmpty then [] else [("encoding", .string (encodingSetting settings.encoding))]
     return (Json.object (themeShell ((themeChoice settings.theme).getD "next") ::
       (zoom ++ search ++ encoding ++ [("tlsRoots", .string (tlsRootsUsed settings.tlsRoots)),
-        ("remotePod", .string settings.remotePod)] ++ desktopRuntimeFields settings ++
+        ("remotePod", .string settings.remotePod),
+        ("feeds", .array ((feedsOf resources).map fun (u, n) => .object [("url", .string u), ("name", .string n)]))] ++
+        desktopRuntimeFields settings ++
         [("diagnostics",WebRuntimeSettings.audioDiagnostics settings.permitAudio true)]))).toString
   if action == "show" then return (← pageAnswer resources).toString
   if action == "bookmarked" then
     return (Json.object [("bookmarked", .bool (bookmarkedIn resources (str request "url")))]).toString
   if action == "read" then
     return (← runProfileOp "stateRead" (.object [("resources", profileResources resources)])).toString
+  -- The new tab page with its feeds (`WebFeeds`); the cache draws it at once.
+  if action == "newTabPage" then
+    return (Json.object [("url", .string WebShell.desktopNewTabURL), ("page", .string "newtab"),
+      ("source", .string (WebFeeds.newTabSource (feedsOf resources) (feedCacheOf resources)))]).toString
+  if action == "feedsDue" then
+    let (urls, wait) := WebFeeds.due (feedsOf resources) (feedCacheOf resources) (natField request "now")
+    return (Json.object [("feeds", .array (urls.map .string)), ("waitMs", num wait)]).toString
+  if action == "feedsSettle" || action == "feedAdd" || action == "feedRemove" then
+    let now := natField request "now"
+    let feeds := feedsOf resources
+    let (path, body) ← if action == "feedsSettle" then do
+        let results := match (request.field? "result").bind (·.field? "results") with
+          | some (.array rs) => rs.map WebFeeds.Result.ofJson
+          | _ => []
+        pure (feedCachePath, (feedCacheDoc (WebFeeds.settle feeds (feedCacheOf resources) results now)).toString)
+      else do
+        let typed := (str request "argument").trimAscii.toString
+        let url := (WebFeeds.feedUrl typed).toOption.getD typed
+        let next ← if action == "feedRemove" then pure (feeds.filter (·.1 != url)) else do
+          let url ← match WebFeeds.feedUrl typed with | .ok u => pure u | .error e => throw e
+          if feeds.any (·.1 == url) then pure feeds
+          else if feeds.length ≥ WebFeeds.maxFeeds then throw "at most 20 feeds"
+          else pure (feeds ++ [(url, "")])
+        pure (feedsPath, (feedsDoc next now).toString)
+    let (kept, podField) ← if podMode && podKind path then do
+        let copy' ← copy.record path body now
+        pure ([], [("pod", Json.string copy'.text)])
+      else do
+        let local_ := replaceProfileResource stored path body
+        let snapshot := profileSnapshot local_
+        if snapshot.utf8ByteSize > profileMaxBytes then throw "browser profile exceeds its byte limit"
+        let podField := if hasPod then
+          [("pod", Json.string (copy.forPod (storedSettings local_).remotePod).text)] else []
+        pure ([("snapshot", Json.string snapshot)], podField)
+    return (Json.object (kept ++ podField)).toString
   let theme ← if action == "theme" then
     match chooseTheme (storedTheme resources) (str request "argument") with
     | some choice => pure (some choice)
@@ -1403,6 +1473,29 @@ def profileTransaction (request : Json) : Except String String := do
     (profileSearch "other" snapshot).toOption.map Prod.fst == some []
   | _ => false
 
+private def snapshotOfFeeds (r : Except String String) : String :=
+  match r.toOption >>= parse >>= (·.field? "snapshot") with | some (.string v) => v | _ => ""
+private def sampleFeedResult : WebFeeds.Result :=
+  { url := "https://a.test/rss",
+    outcome := .ok { title := "A feed", items := [{ title := "Item one", link := "https://a.test/1", date := "2026-12-08" }] } }
+-- The feed list (WebFeeds): add, remove, and the cache after a fetch; the new tab page shows it.
+#guard
+  let added := snapshotOfFeeds (profileTransaction (.object [("action",.string "feedAdd"),
+    ("argument",.string "https://a.test/rss"),("now",num 1000)]))
+  let settled := snapshotOfFeeds (profileTransaction (.object [("action",.string "feedsSettle"),
+    ("snapshot",.string added),("now",num 2000),("result",.object [("results",.array [
+      (WebFeeds.Result.json sampleFeedResult)])])]))
+  let page := match (profileTransaction (.object [("action",.string "newTabPage"),("snapshot",.string settled)])).toOption >>= parse with
+    | some j => str j "source"
+    | none => ""
+  let removed := snapshotOfFeeds (profileTransaction (.object [("action",.string "feedRemove"),
+    ("argument",.string "https://www.w3.org/news/feed/"),("snapshot",.string settled),("now",num 3000)]))
+  ((readProfile added).toOption.map (fun rs => feedsOf rs)) == some (WebFeeds.defaults ++ [("https://a.test/rss", "")]) &&
+  (page.splitOn "<a href=\"https://a.test/1\">Item one</a> <span class=\"src\">A feed, 2026-12-08</span>").length == 2 &&
+  (page.splitOn "W3C News: not loaded yet").length == 2 &&
+  ((readProfile removed).toOption.map feedsOf) == some [("https://hnrss.org/frontpage", "Hacker News"), ("https://a.test/rss", "")] &&
+  (profileTransaction (.object [("action",.string "feedAdd"),("argument",.string "ftp://a.test/")])).isOk == false
+
 -- The bookmark star (issue 1473): a bookmark makes the page bookmarked, an unbookmark removes it;
 -- the store keeps the bookmark as an LWS resource (`bookmarkPath`), a schema.org BookmarkAction.
 private def snapshotOf (r : Except String String) : String :=
@@ -1468,7 +1561,7 @@ private def starredAnswer (snapshot url : String) : Option String :=
   | some (.string saved) =>
     (profileTransaction (.object [("action", .string "desktopSettingsRead"), ("snapshot", .string saved)])).toOption ==
       some (Json.object [themeShell "arcade", ("textZoom", num 265), ("textZoomUnit", num 200),
-        ("tlsRoots",.string "platform"),("remotePod",.string ""),
+        ("tlsRoots",.string "platform"),("remotePod",.string ""),("feeds",.array (WebFeeds.defaults.map fun (u, n) => .object [("url",.string u),("name",.string n)])),
         ("scripts",.string "quickjs"),("permitAudio",.bool false),("boringMode",.bool true),("diagnostics",.array [])]).toString &&
     ((readProfile saved).toOption.bind (·.lookup settingsPath) >>= parse).map
       (fun json => let next := Settings.ofDoc json; (next.theme, next.scripts)) == some ("arcade", "quickjs")
