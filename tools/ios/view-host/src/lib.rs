@@ -447,7 +447,7 @@ fn layer_facts(view: &ViewHost) -> LayerRequest {
         return gpu.layer_request(view.layers, device);
     }
     LayerRequest {
-        enabled: view.layers, have: Vec::new(), shaders: 0,
+        enabled: view.layers, have: Vec::new(), shaders: 0, canvas_images: Vec::new(), canvas_shaders: 0,
         limits: LayerLimits {
             texture_dimension: None,
             layer_bytes: layers::LAYER_BUDGET_BYTES,
