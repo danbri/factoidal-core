@@ -55,6 +55,11 @@ def textEdit (multiline : Bool) (command : String) (arg : List Char) (t : TextSe
   | "inserttext" =>
     let ins := insertionChars multiline arg
     some (t.replace t.start t.stop ins, some "insertText")
+  -- the default action of a drop of text (HTML §6.11.5; Input Events `insertFromDrop`); only
+  -- the drag code asks for it (`"@drop-text"` of the prelude), it is not an `execCommand` name
+  | "insertfromdrop" =>
+    let ins := insertionChars multiline arg
+    some (t.replace t.start t.stop ins, some "insertFromDrop")
   | "insertparagraph" =>
     if multiline then some (t.replace t.start t.stop ['\n'], some "insertParagraph") else none
   | "insertlinebreak" =>
@@ -185,6 +190,7 @@ def textEditWithLimit (multiline : Bool) (command : String) (arg : List Char) (t
     (limit : Option Nat) : Option (TextSel × Option String) :=
   match limit, command with
   | some max, "inserttext" => some (insertTextLimited multiline arg t max)
+  | some max, "insertfromdrop" => some (insertTextLimited multiline arg t max "insertFromDrop")
   | some max, "insertlinebreak" =>
     if multiline then some (insertTextLimited true ['\n'] t max "insertLineBreak") else none
   | some max, "insertparagraph" =>
@@ -201,6 +207,7 @@ theorem textEditWithLimit_ok (multiline : Bool) (command : String) (arg : List C
   unfold textEditWithLimit at hr
   split at hr
   · cases hr; exact insertTextLimited_ok _ _ _ _ _ h
+  · cases hr; exact insertTextLimited_ok _ _ _ _ _ h
   · split at hr
     · cases hr; exact insertTextLimited_ok _ _ _ _ _ h
     · cases hr
@@ -208,6 +215,9 @@ theorem textEditWithLimit_ok (multiline : Bool) (command : String) (arg : List C
     · cases hr; exact insertTextLimited_ok _ _ _ _ _ h
     · cases hr
   · exact textEdit_ok _ _ _ _ h _ hr
+
+#guard (textEdit true "insertfromdrop" "ab".toList ⟨"xy".toList, 1, 1⟩).map (·.2) == some (some "insertFromDrop")
+#guard (textEdit true "insertfromdrop" "ab".toList ⟨"xy".toList, 1, 1⟩).map (·.1.chars) == some "xaby".toList
 
 #guard takeUnits "👨‍👩‍👧‍👦".toList 10 == "👨‍👩‍👧‍".toList
 #guard takeUnits "😀X".toList 1 == []

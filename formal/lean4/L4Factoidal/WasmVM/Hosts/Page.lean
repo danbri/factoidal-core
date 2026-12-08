@@ -37,6 +37,7 @@ import L4Factoidal.JSON.Serialize
 import L4Factoidal.WebDriver.Input
 import L4Factoidal.WebDriver.Touch
 import L4Factoidal.WebDriver.Capture
+import L4Factoidal.DOM.DragDrop
 import L4Factoidal.Rendering.Animation.Api
 import L4Factoidal.Rendering.Animation.Computed
 
@@ -200,6 +201,11 @@ structure PointerState where
   request. A viewport point of that input is this far from the page point (`hitAt`). (0, 0) for
   every input with no `scroll`. -/
   shownScroll : Nat × Nat := (0, 0)
+  /-- The drag of the mouse (`DOM.DragDrop`, HTML §6.11.5): a press that may start one, or the
+  drag in progress. -/
+  drag : L4Factoidal.DOM.DragDrop.Phase := .idle
+  /-- The prelude's answer after the last drag event (`dragEchoOp`): `DragDrop.Echo.parse`. -/
+  dragEcho : String := ""
   deriving Inhabited, Repr
 
 /-- The answers of one layout: node, op and the op's text (empty for most ops). -/
@@ -1808,6 +1814,11 @@ twentieth computed property (`border-right-width`): `getComputedStyle(el).border
 answered `NotFoundError` on every page. -/
 def pointerCaptureOp : Nat := 42
 
+/-- The `node_query` op by which the prelude answers a drag event (`PointerState.dragEcho`):
+`effectAllowed`, `dropEffect` and whether the drag data store has a "text/plain" item. -/
+def dragEchoOp : Nat := 43
+
+
 /-- The `node_query` ops of `getComputedStyle` and of the resolved grid values: 200 and up
 (200 + k, the k-th computed property; 100200 + k, the computed value; 200 + 1000000 × (i + 1)
 + k, a pseudo-element's). No other op may take a number here. -/
@@ -1822,6 +1833,12 @@ theorem pointerCaptureOp_route :
     ¬ (pointerCaptureOp ≥ 60 ∧ pointerCaptureOp < 70) := by
   refine ⟨by decide, fun k => ?_, by decide, by decide, by decide⟩
   simp only [pointerCaptureOp]; omega
+
+/-- Kind: correctness theorem. Says: the drag answer op is routed to no other server. -/
+theorem dragEchoOp_route :
+    computedRange dragEchoOp = false ∧ domQueryOps dragEchoOp = false ∧ domOpRange dragEchoOp = false ∧
+    dragEchoOp ≠ pointerCaptureOp ∧ ¬ (dragEchoOp ≥ 60 ∧ dragEchoOp < 70) := by
+  decide
 
 /-- Kind: correctness theorem. Says: every op that `Hosts.Dom.serve` or `Hosts.Dom.domOp`
 answers, and the referrer source and pointer capture ops, are below the computed range: an
@@ -2214,6 +2231,14 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
         | .ok q =>
           let (h, answer) := captureOp h (a 0) q
           let (st, r) := Hosts.Dom.answerStr mem st (a 4) (a 5) (.ok answer)
+          (h, st, r))
+      else if a 1 == dragEchoOp then
+        -- the prelude's answer after a drag event (`PageEvents.Engine.dragEvent`)
+        (match Hosts.Dom.readStr mem st (a 2) (a 3) Hosts.Dom.maxString with
+        | .error e => (h, st, Hosts.Dom.codeOrTrap e)
+        | .ok q =>
+          let h := { h with pointer := { h.pointer with dragEcho := q } }
+          let (st, r) := Hosts.Dom.answerStr mem st (a 4) (a 5) (.ok "")
           (h, st, r))
       else if a 1 == 34 then
         (match Hosts.Dom.readStr mem st (a 2) (a 3) Hosts.Dom.maxString with
@@ -2636,6 +2661,10 @@ def flagsOf (type : String) : Nat :=
   if type == "mouseenter" || type == "mouseleave" || type == "pointerenter" || type == "pointerleave" then 0
   -- these bubble and are composed, and can not be canceled
   else if type == "pointercancel" || type == "gotpointercapture" || type == "lostpointercapture" then 5
+  -- drag events (HTML §6.11.5 table): all bubble and are composed; `dragleave` and `dragend`
+  -- can not be canceled
+  else if type == "dragleave" || type == "dragend" then 5
+  else if type == "dragstart" || type == "drag" || type == "dragenter" || type == "dragover" || type == "drop" then 7
   else if type == "click" || type == "auxclick" || type == "dblclick" || type == "contextmenu" || type == "wheel"
       || type.startsWith "mouse" || type.startsWith "pointer" then 7
   -- keys and `beforeinput` bubble, can be canceled and are composed; `input` can not be canceled

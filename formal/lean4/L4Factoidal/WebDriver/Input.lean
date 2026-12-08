@@ -137,6 +137,18 @@ def pointerInit (type : PointerType) (pointerId : Nat) (x y : Int) (button : Int
       ("detail", nat detail)] ++ modFields mods ++ given ++ pressure ++
       (match related with | some r => [("relatedNode", nat r)] | none => []))).toString
 
+/-- The init of a drag event (HTML §6.11.5 "fire a DND event": a `DragEvent`, a mouse event
+at the pointer's point) with the fields that the prelude gives its `DataTransfer`:
+`dragMode` the mode of the drag data store ("rw", "p" or "ro"), `dropEffect`, and `dragNew`
+for the event that makes a new store (`dragstart`). -/
+def dragInit (x y : Int) (button : Int) (buttons : Nat) (mods : Mods) (mode dropEffect : String)
+    (fresh : Bool) (related : Option Nat := none) : String :=
+  (Json.object ([("clientX", num x), ("clientY", num y), ("screenX", num x), ("screenY", num y),
+      ("pageX", num x), ("pageY", num y), ("button", num button), ("buttons", nat buttons),
+      ("detail", nat 0)] ++ modFields mods ++
+      [("dragMode", .string mode), ("dropEffect", .string dropEffect), ("dragNew", .bool fresh)] ++
+      (match related with | some r => [("relatedNode", nat r)] | none => []))).toString
+
 def wheelInit (x y dx dy : Int) (mods : Mods) : String :=
   (Json.object ([("clientX", num x), ("clientY", num y), ("screenX", num x), ("screenY", num y),
       ("pageX", num x), ("pageY", num y), ("button", num 0), ("buttons", nat 0),

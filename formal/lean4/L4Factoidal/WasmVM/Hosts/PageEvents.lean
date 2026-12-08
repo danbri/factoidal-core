@@ -552,6 +552,99 @@ def releaseCapture (s : σ) (pointerId : Nat) (init : String) : σ :=
   let s := e.setPointer s { p with capture := c, active := p.active.filter (· != pointerId) }
   evs.foldl (fun s ev => (e.dispatchWith s ev.2 ev.1 init).1) s
 
+/-! ### Drag and drop (HTML §6.11.5, decisions in `DOM.DragDrop`)
+
+A press of the mouse's primary button on a draggable element arms a drag (`DragDrop.source`);
+a move of `DragDrop.threshold` px or more from the press starts it with `dragstart`. Then each
+move runs the steps of the processing model (`dragStep`), and the release ends it
+(`dragFinish`). The drag data store is the prelude's; after each drag event the prelude answers
+its `effectAllowed`, `dropEffect` and whether it has text (`dragEchoOp`). -/
+
+/-- The point and buttons of a drag event. -/
+structure DragAt where
+  x : Int
+  y : Int
+  button : Int := 0
+  buttons : Nat := 1
+  mods : Actions.Mods := {}
+
+/-- Fire the drag event `type` at `target` ("fire a DND event", HTML §6.11.5): its
+`dropEffect` and the store's mode from `DragDrop`; `fresh` makes a new drag data store
+(`dragstart`). The answer: the session, whether a listener canceled it, the prelude's echo. -/
+def dragEvent (s : σ) (target : Nat) (type : String) (g : L4Factoidal.DOM.DragDrop.Drag) (at_ : DragAt)
+    (fresh : Bool := false) (related : Option Nat := none) : σ × Bool × L4Factoidal.DOM.DragDrop.Echo :=
+  let s := e.setPointer s { (e.host s).pointer with dragEcho := "" }
+  let init := Input.dragInit at_.x at_.y at_.button at_.buttons at_.mods (L4Factoidal.DOM.DragDrop.mode type)
+    (L4Factoidal.DOM.DragDrop.eventDropEffect type g) fresh related
+  let (s, canceled) := e.dispatchWith s target type init
+  (s, canceled, L4Factoidal.DOM.DragDrop.Echo.parse (e.host s).pointer.dragEcho)
+
+/-- One step of the drag-and-drop processing model (HTML §6.11.5, "every 350ms ... and when
+the pointer moves") with the pointer over `hit`: `drag` at the source node (canceled: the
+current drag operation is "none" and the step ends); when the element under the pointer is
+not the current target element, `dragenter` at it (related target: the previous one) and
+`dragleave` at the previous one (related target: the new one), and it becomes the current
+target element (the module text of `DOM.DragDrop` says why); then `dragover` at the current
+target element, and the current drag operation from it. -/
+def dragStep (s : σ) (g : L4Factoidal.DOM.DragDrop.Drag) (hit : Nat) (at_ : DragAt) : σ × L4Factoidal.DOM.DragDrop.Drag :=
+  let (s, canceled, _) := e.dragEvent s g.source "drag" g at_
+  if canceled then (s, { g with op := "none" }) else
+  let (s, g) :=
+    if g.current == some hit then (s, g) else
+    let prev := g.current
+    let (s, _, _) := e.dragEvent s hit "dragenter" g at_ (related := prev)
+    let s := match prev with
+      | some p => (e.dragEvent s p "dragleave" g at_ (related := some hit)).1
+      | none => s
+    (s, { g with current := some hit })
+  let (s, canceled, echo) := e.dragEvent s hit "dragover" g at_
+  let d := (e.host s).dom.dom
+  let op :=
+    if canceled then L4Factoidal.DOM.DragDrop.operation g.effectAllowed echo.dropEffect
+    else if g.hasText && L4Factoidal.DOM.DragDrop.acceptsText d hit then
+      L4Factoidal.DOM.DragDrop.textOperation g.effectAllowed g.kind
+    else "none"
+  (s, { g with op })
+
+/-- The end of a drag (HTML §6.11.5, "Otherwise, if the user ended the drag-and-drop
+operation"): with a current target element and a drag operation other than "none" and `drop`
+true, `drop` at the target (canceled: the operation is the `dropEffect` the page left; not
+canceled: a text control or editable region that accepts the text gets it inserted,
+"@drop-text", else the operation is "none"); otherwise `dragleave` at the target. Then
+`dragend` at the source node with the operation. -/
+def dragFinish (s : σ) (g : L4Factoidal.DOM.DragDrop.Drag) (at_ : DragAt) (drop : Bool) : σ :=
+  let (s, g) := match g.current with
+    | some t =>
+      if drop && g.op != "none" then
+        let (s, canceled, echo) := e.dragEvent s t "drop" g at_
+        if canceled then (s, { g with op := echo.dropEffect })
+        else if g.hasText && L4Factoidal.DOM.DragDrop.acceptsText (e.host s).dom.dom t then
+          ((e.dispatch s t "@drop-text").1, g)
+        else (s, { g with op := "none" })
+      else ((e.dragEvent s t "dragleave" g at_).1, { g with op := "none" })
+    | none => (s, { g with op := "none" })
+  (e.dragEvent s g.source "dragend" g at_).1
+
+/-- The drag starts (HTML §6.11.5 steps 1 to 6): `dragstart` at the source node, with a new
+drag data store in read/write mode. Canceled: no drag, and the move is an ordinary move
+(`none`). Else the pointer's event stream is suppressed (Pointer Events 3 §11.1
+"suppressing a pointer event stream": `pointercancel`, then `pointerout` and `pointerleave`)
+and the first step runs at `hit`. -/
+def dragBegin (s : σ) (src : Nat) (hit : Nat) (at_ : DragAt) (pointerInit : Option Nat → String) : Option σ :=
+  let d := (e.host s).dom.dom
+  let g : L4Factoidal.DOM.DragDrop.Drag := { source := src, kind := L4Factoidal.DOM.DragDrop.kindOf d src }
+  let (s, canceled, echo) := e.dragEvent s src "dragstart" g at_ (fresh := true)
+  if canceled then none else
+  let g := { g with effectAllowed := echo.effectAllowed, hasText := echo.hasText }
+  let p := (e.host s).pointer
+  let over := p.over.getD src
+  let s := (e.dispatchWith s over "pointercancel" (pointerInit none)).1
+  let s := e.releaseCapture s 1 (pointerInit none)
+  let s := e.firePlanned s pointerInit (Input.boundary "pointer" (some (chainOf (e.host s).dom.dom over)) none)
+  let s := e.setPointer s { (e.host s).pointer with over := none, drag := .dragging g }
+  let (s, g) := e.dragStep s g hit at_
+  some (e.setPointer s { (e.host s).pointer with drag := .dragging g })
+
 /-- A pointer event at a viewport point (Pointer Events 3, UI Events §5): first the
 boundary events of the element now under the pointer; then
 - a move: `pointermove`, and `mousemove` for a mouse or pen unless its press was canceled;
@@ -573,6 +666,26 @@ def lowPointer (s : σ) (phase : Actions.Phase) (type : Actions.PointerType) (po
   let mouse := type != Actions.PointerType.touch
   let init := fun (detail : Nat) (related : Option Nat) =>
     Input.pointerInit type pointerId x y button buttons mods props detail related
+  let at_ : DragAt := { x, y, button, buttons, mods }
+  -- a drag in progress (HTML §6.11.5): the pointer's own events are suppressed until it ends
+  match (e.host s).pointer.drag, phase with
+  | .dragging g, .move =>
+    let (s, g) := e.dragStep s g under at_
+    (e.advance (e.setPointer s { (e.host s).pointer with drag := .dragging g }) (e.loop s).clock).1
+  | .dragging g, .up =>
+    if buttons != 0 then (e.advance s (e.loop s).clock).1 else
+    let s := e.dragFinish s g at_ true
+    -- after the drag, the release is a `mouseup` at the element under the pointer, as Chrome
+    -- and Firefox give it (WPT `interactiveelements/draggable_button.html` waits for it)
+    let s := (e.dispatchWith s under "mouseup" (init 1 none)).1
+    let s := e.setPointer s { (e.host s).pointer with drag := .idle, pressed := none, canceled := false }
+    (e.advance s (e.loop s).clock).1
+  | .dragging g, .cancel =>
+    let s := e.dragFinish s g at_ false
+    let s := e.setPointer s { (e.host s).pointer with drag := .idle, pressed := none, canceled := false }
+    (e.advance s (e.loop s).clock).1
+  | .dragging _, .down => (e.advance s (e.loop s).clock).1
+  | _, _ =>
   -- pointer capture (§10.3): the pending capture is processed before the event, and a
   -- captured pointer's events go to its capture target
   let s := e.processCapture s pointerId (init 0 none)
@@ -592,7 +705,16 @@ def lowPointer (s : σ) (phase : Actions.Phase) (type : Actions.PointerType) (po
     | .move =>
       let s := (e.dispatchWith s hit "pointermove" (init 0 none)).1
       if !mouse then e.touchEvent s .move pointerId hit x y mods
-      else if p.pressed.isSome && p.canceled then s else (e.dispatchWith s hit "mousemove" (init 0 none)).1
+      else
+      let s := if p.pressed.isSome && p.canceled then s else (e.dispatchWith s hit "mousemove" (init 0 none)).1
+      -- an armed press starts a drag once the pointer is past the threshold (`DragDrop.beyond`)
+      match (e.host s).pointer.drag with
+      | .armed src x0 y0 =>
+        if !L4Factoidal.DOM.DragDrop.beyond x0 y0 x y then s else
+        match e.dragBegin s src under at_ (init 0) with
+        | some s => s
+        | none => e.setPointer s { (e.host s).pointer with drag := .idle }
+      | _ => s
     | .down =>
       let b := button.toNat
       let now := (e.loop s).clock
@@ -604,13 +726,20 @@ def lowPointer (s : σ) (phase : Actions.Phase) (type : Actions.PointerType) (po
         else ((e.dispatchWith s hit "pointermove" (init count none)).1, p.canceled)
       let press : Input.LastPress := { time := now, x, y, button := b, count }
       let s := e.setPointer s { (e.host s).pointer with pressed := some hit, canceled := canceled, last := some press }
-      let s := if !mouse then s else
-        Input.afterCancelable canceled (fun s =>
+      let (s, downCanceled) := if !mouse || canceled then (s, true) else
           let (s, downCanceled) := e.dispatchWith s hit "mousedown" (init count none)
           -- the default action of the press: the focusable area there takes the focus, else
           -- the focused element loses it (`DOM.Focus.pressTarget`; "@focus" is not an event
           -- but the prelude's focus update steps)
-          Input.afterCancelable downCanceled (fun s => (e.dispatch s hit "@focus").1) s) s
+          (Input.afterCancelable downCanceled (fun s => (e.dispatch s hit "@focus").1) s, downCanceled)
+      -- a press of the mouse's primary button that `mousedown` left alone may start a drag
+      -- (`DragDrop.source`; HTML §6.11.5)
+      let src := if type == Actions.PointerType.mouse && b == 0 && first && !downCanceled then
+          L4Factoidal.DOM.DragDrop.source (e.host s).dom.dom hit else none
+      let armed : L4Factoidal.DOM.DragDrop.Phase := match src with
+        | some n => .armed n x y
+        | none => .idle
+      let s := e.setPointer s { (e.host s).pointer with drag := armed }
       let s := if mouse then s else e.touchEvent s .down pointerId hit x y mods
       if b == 2 then (e.dispatchWith s hit "contextmenu" (init 0 none)).1 else s
     | .up =>
@@ -638,7 +767,8 @@ def lowPointer (s : σ) (phase : Actions.Phase) (type : Actions.PointerType) (po
           if b == 0 && count % 2 == 0 then (e.dispatchWith s at_ "dblclick" (init count none)).1 else s
         | none => s
       let held : Option Nat := if last then none else p.pressed
-      let s := e.setPointer s { (e.host s).pointer with pressed := held, canceled := !last && p.canceled }
+      let dragAfter : L4Factoidal.DOM.DragDrop.Phase := if last then .idle else (e.host s).pointer.drag
+      let s := e.setPointer s { (e.host s).pointer with pressed := held, canceled := !last && p.canceled, drag := dragAfter }
       if mouse then s else
         let s := e.firePlanned s (init 0) (Input.boundary "pointer" (some (chainOf (e.host s).dom.dom hit)) none)
         e.setPointer s { (e.host s).pointer with over := none }
@@ -647,7 +777,7 @@ def lowPointer (s : σ) (phase : Actions.Phase) (type : Actions.PointerType) (po
       let s := e.releaseCapture s pointerId (init 0 none)
       let s := if mouse then s else e.touchEvent s .cancel pointerId hit x y mods
       let s := e.firePlanned s (init 0) (Input.boundary "pointer" (some (chainOf (e.host s).dom.dom hit)) none)
-      e.setPointer s { (e.host s).pointer with pressed := none, canceled := false, pending := none, over := none }
+      e.setPointer s { (e.host s).pointer with pressed := none, canceled := false, pending := none, over := none, drag := .idle }
   (e.advance s (e.loop s).clock).1
 
 /-- A wheel turned at a viewport point: `wheel` at the element there. The page of a
