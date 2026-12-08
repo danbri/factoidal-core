@@ -210,6 +210,15 @@ Native hosts in Rust (BubbleWrap desktop, iOS and Android view host):
   `tls.rs` and `pod_carrier.rs` from `native-desktop/src` by `#[path]`; `pod.rs` is its pod runner.
 - Record of the pod sync on all three: section 3c of
   `docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`.
+- Start page and feeds (owner, 2026-12-08: "Also we need a start page"): every host starts on the
+  new tab page (op `appStartPage`); the ident animation is `foafnaut://app/first` and the launch
+  option `-BubblePopStartPage bundled` (iOS, added by `phone.sh run`) or `--ei browser 2` (Android).
+  Feeds: `LAB/WebFeeds.lean` (RSS 2.0, Atom 1.0, op `feedSync`), `native-core/src/feeds.rs`
+  (`FeedHost::tick`), `pod_carrier::carry_feeds`; profile resources `/foafnaut/feeds.jsonld`
+  (synced) and `/foafnaut/feed-cache.jsonld` (local). Test:
+  `python3 tools/ios/test_start_page_feeds.py --lib .build/web-render/engines/libweb-render.so`.
+  Record: `docs/designissues/2026-12-08-foafnaut-start-page-feeds.md`; issue
+  https://github.com/danbri/factoidal-core/issues/1524.
 
 Engine in the lab, Lean modules at the top of `LAB`:
 

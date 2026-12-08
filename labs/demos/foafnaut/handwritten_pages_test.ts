@@ -48,7 +48,7 @@ Deno.test("handwritten pages are whole documents",async()=>{
 // The new tab page: light (no script, no web font, no image), with the links and forms it promises.
 Deno.test("the new tab page links Settings, the console, the game, the ident demo, and has its three forms",async()=>{
   const source=await Deno.readTextFile(new URL("newtab.html",pagesDir));
-  for(const want of ['href="foafnaut://settings"','href="foafnaut://console"','href="particle-rex.html"','href="foafnaut-ident.html"','&#x1F996;',
+  for(const want of ['href="foafnaut://settings"','href="foafnaut://console"','href="particle-rex.html"','href="foafnaut://app/first"','<!-- foafnaut:feeds -->','&#x1F996;',
     'action="foafnaut://search"','action="foafnaut://sparql"','action="https://en.wikipedia.org/wiki/Special:Search"'])
     assert(source.includes(want),`newtab.html lacks ${want}`);
   for(const banned of ["<script","@font-face","<img","<svg","url("])assert(!source.toLowerCase().includes(banned),`newtab.html has ${banned}`);

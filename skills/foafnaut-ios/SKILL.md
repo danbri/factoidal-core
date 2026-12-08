@@ -570,3 +570,7 @@ See [`docs/20261201-ios-bubblepopview.md`](../../docs/20261201-ios-bubblepopview
 
 - Where bookmarks and history are stored (no local LWS server, no loopback listener):
   `docs/designissues/2026-12-08-foafnaut-profile-storage.md`.
+- Start page (owner, 2026-12-08): the app starts on the new tab page with its feeds; the ident
+  page is `foafnaut://app/first`. Measured runs need `-BubblePopStartPage bundled`, which
+  `tools/ios/phone.sh run` and `runs` add unless the run names a start page. Record:
+  `docs/designissues/2026-12-08-foafnaut-start-page-feeds.md`.
