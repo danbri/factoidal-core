@@ -3598,9 +3598,21 @@ def userAgentSheet : String :=
   -- HTML §15.3.6
   "sub,sup{font-size:smaller}" ++
   -- HTML §15.4.1: `iframe { border: 2px inset; }`
-  "iframe{border:2px inset}"
+  "iframe{border:2px inset}" ++
+  -- HTML §15.3.3 (`dialog` is flow content: `display: block`) and the `dialog` rules of
+  -- HTML §15.3 "Flow content": "dialog { position: absolute; inset-inline-start: 0;
+  -- inset-inline-end: 0; width: fit-content; height: fit-content; margin: auto; border:
+  -- solid; padding: 1em; background-color: Canvas; color: CanvasText; } dialog:modal {
+  -- overflow: auto; position: fixed; inset-block: 0; max-width: calc(100% - 6px - 2em);
+  -- max-height: calc(100% - 6px - 2em); }". `visibility: visible` on `:modal` is what Chrome
+  -- and Firefox give and WPT `modal-dialog-in-visibility-hidden.html` asks for.
+  "dialog{display:block;position:absolute;inset-inline-start:0;inset-inline-end:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:1em;background-color:Canvas;color:CanvasText}" ++
+  "dialog:modal{overflow:auto;position:fixed;inset-block:0;max-width:calc(100% - 6px - 2em);max-height:calc(100% - 6px - 2em);visibility:visible}"
 
 def userAgentRules : List Rule := (parse userAgentSheet).toOption.getD []
+
+-- the whole sheet parses, the `dialog` rules included
+#guard (parse userAgentSheet).toOption.isSome && userAgentRules.length ≥ 20
 
 /-- The text of an `option` as a drop-down list shows it (HTML §4.10.10): its `label`
 attribute when that is not empty, else its text with the white space collapsed. -/

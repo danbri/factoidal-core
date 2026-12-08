@@ -19664,31 +19664,6 @@
     };
     startAutofocus = () => { if (!autofocusProcessed) for (const el of document.querySelectorAll('[autofocus]')) noteAutofocus(el); };
   }
-  // The focus fixup rule (HTML §6.6.4 "focus fixup rule", run in "update the rendering" after
-  // the resize observations): a focused element that is no longer a focusable area (Lean,
-  // node_query 189) or no longer being rendered gives the focus to the viewport. A change of
-  // the tree or of an attribute while an element has the focus asks for one check; it runs in
-  // the frame after the next one, so the animation frame callbacks and resize observations of
-  // the frame of the change see the old focus. A dialog keeps the focus that its focusing
-  // steps gave it. Removal from the document is handled at once (focusCurrent).
-  {
-    let fixupQueued = false;
-    const fixup = () => {
-      fixupQueued = false;
-      const id = focusCurrent();
-      if (id < 0) return;
-      const el = wrap(id);
-      if (el instanceof named.HTMLDialogElement) return;
-      let shown = true;
-      try { shown = el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'; } catch {}
-      if (focusQuery(id, '') !== id || !shown) focusMove(-1);
-    };
-    const ask = () => { if (fixupQueued) return; fixupQueued = true; n.frame(register(() => { n.frame(register(fixup)); })); };
-    for (const k of ['setAttr', 'removeAttr', 'setText', 'insert', 'remove', 'replace']) {
-      const f = n[k];
-      n[k] = (...a) => { const r = f.apply(n, a); if (focusedId >= 0) ask(); return r; };
-    }
-  }
   // ==== end focus ==========================================================================
 
   // ==== popover: popovers, dialogs and their invoker buttons (HTML §6.12, §4.11.4, §4.10.6) ====
@@ -20097,7 +20072,7 @@
     };
     method(D, 'show', function show() { openDialog(this, false, null); });
     method(D, 'showModal', function showModal() { openDialog(this, true, null); });
-    method(D, 'close', function close(returnValue = undefined) { closeDialog(this, returnValue === undefined ? null : returnValue, null); });
+    method(D, 'close', function close(returnValue = undefined) { closeDialog(this, returnValue === undefined ? null : String(returnValue), null); });
     // "request to close the dialog"
     const requestClose = (el, result, source) => {
       if (!el.hasAttribute('open') || !el.isConnected) return;
