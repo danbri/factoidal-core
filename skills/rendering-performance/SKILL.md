@@ -565,9 +565,9 @@ older page file with no sound at load, and their frame rates were read as "with 
    https://github.com/danbri/factoidal-core/issues/1502). Coverage arrays made for each draw were about
    25% of that; with them removed (2026-12-08) the turn is about 51 ms, and the rest is per-pixel
    compositing in Lean. Check: `python3 tools/ios/bench-canvas-turn.py --lib LIB` (turn median and p95;
-   `--page` for a copy of the page with a draw group cut out). A 60 Hz turn for such a game needs the
-   canvas commands drawn by the GPU (the `gpu` command replay of the Deno host), not more CPU tuning;
-   see [`lean4-performance`](../lean4-performance/SKILL.md), "A per-pixel array for each draw".
+   `--page` for a copy of the page with a draw group cut out). The CPU work removed on 2026-12-08 gave
+   about 30%; a 60 Hz turn for such a game needs the canvas commands drawn by the GPU (the `gpu` command
+   replay of the Deno host). See [`lean4-performance`](../lean4-performance/SKILL.md), "A per-pixel array for each draw".
 
 ## Not measured or not built yet
 
