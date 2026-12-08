@@ -160,6 +160,20 @@ structure PageNavigation where
   body : String := ""
   contentType : String := ""
   target : String := ""
+  /-- For `_blank`: the new navigable has no opener (`HTML.FormTarget.noopener`), and the
+  request's referrer ("" for none: `HTML.FormTarget.referrer`). -/
+  noopener : Bool := false
+  referrer : String := ""
+  deriving Repr, BEq, Inhabited
+
+/-- A navigable that a form submission made for target `_blank` in a session whose embedder
+loads frames (`State.hostLoads`): an `iframe` element that is in no document, whose document is
+loaded as a frame's is (`navigations`), with whether its window has the page's window as its
+opener (HTML §7.3.1.7 step 8; `HTML.FormTarget.noopener`) and its document's referrer. -/
+structure Auxiliary where
+  el : Nat
+  opener : Bool
+  referrer : String
   deriving Repr, BEq, Inhabited
 
 /-- The host's state: the arena and what the page asked for. -/
@@ -215,6 +229,8 @@ structure State where
   once, as `navigate`). The last one asked for wins, as a later navigation of a navigable
   cancels an earlier one that has not been made. -/
   pageNavigation : Option PageNavigation := none
+  /-- The new navigables that form submissions made (`Auxiliary`). -/
+  auxiliaries : Array Auxiliary := #[]
   /-- The page's live ranges and NodeIterators (`DOM.Live`): each command moves them, only
   when there is one (`DOM.Live.Live.idle`). A range or iterator is its index. -/
   live : L4Factoidal.DOM.Live.Live := {}
@@ -1369,7 +1385,9 @@ embedder, or a `srcdoc`. -/
 def framesLoading (s : State) : Bool :=
   -- a lazy-loading frame does not delay its document's load event (HTML §4.8.5,
   -- "will lazy load element steps")
-  s.navigations.any fun (el, u) => !u.isEmpty && (attrValue? s.dom el "loading").map Dom.asciiLower != some "lazy"
+  -- a new navigable that a form opened (`auxiliaries`) is not a frame of the document
+  s.navigations.any fun (el, u) => !u.isEmpty && (attrValue? s.dom el "loading").map Dom.asciiLower != some "lazy" &&
+    !s.auxiliaries.any (·.el == el)
 
 /-- (encoding100) The embedder decoded the document of `iframe` `el` with encoding `enc`
 ("" when it did not say: the frame's earlier encoding is forgotten). -/

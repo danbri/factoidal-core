@@ -28,6 +28,7 @@ import L4Factoidal.Rendering.CssSheet
 import L4Factoidal.Rendering.CssTyped
 import L4Factoidal.Rendering.CssRegister
 import L4Factoidal.HTML.FormSubmission
+import L4Factoidal.HTML.FormTarget
 import L4Factoidal.DOM.Editing.Keys
 import L4Factoidal.DOM.Editing.TextControl
 import L4Factoidal.DOM.Editing.TextKeys
@@ -878,10 +879,28 @@ def domOpM (id op : Nat) (q : String) : Op String := do
       -- embedder is told (`pageNavigation`, said once as a turn's `navigate`). A form in a frame
       -- with `_parent`, `_top` or `_blank` is not done here.
       let tl := L4Factoidal.DOM.Dom.asciiLower p.target
+      -- the form's link types (§4.6.6) decide the new navigable's opener and the request's
+      -- referrer (`HTML.FormTarget`)
+      let rel := (L4Factoidal.DOM.Forms.attr? d form "rel").getD ""
+      let noopener := L4Factoidal.HTML.FormTarget.noopener rel p.target
+      let referrer :=
+        let src := (L4Factoidal.HTML.ReferrerSource.answer d st.url st.frames st.docURLs st.framePolicies doc).splitOn "\x00"
+        L4Factoidal.HTML.FormTarget.referrer rel (src.headD docURL) (src.getD 1 "") p.url
+      -- `_blank` where the embedder loads frames (`hostLoads`): the new navigable is made here,
+      -- an `iframe` in no document whose document the embedder loads as a frame's
+      -- (`Auxiliary`; HTML §7.3.1.7 "the rules for choosing a navigable", step 8)
+      if doc == 0 && tl == "_blank" && st.hostLoads then
+        let el ← make (.createNode (3 + 16 * doc) "iframe")
+        let st ← get
+        let reqs := if p.method == "post" then st.frameRequests.push (el, p.url, p.body, p.contentType) else st.frameRequests
+        set { st with navigations := st.navigations.push (el, p.url), frameRequests := reqs,
+                      auxiliaries := st.auxiliaries.push { el, opener := !noopener, referrer } }
+        return "1"
       if doc == 0 && ["", "_self", "_parent", "_top", "_blank"].contains tl then
         let nav : PageNavigation :=
           { url := p.url, method := p.method, body := p.body, contentType := p.contentType,
-            target := if tl == "_blank" then "_blank" else "" }
+            target := if tl == "_blank" then "_blank" else "",
+            noopener := tl == "_blank" && noopener, referrer }
         set { st with pageNavigation := some nav }
         return "1"
       let target := if tl == "" || tl == "_self" then docEl
@@ -944,9 +963,16 @@ def domOpM (id op : Nat) (q : String) : Op String := do
     let st ← get
     return L4Factoidal.HTML.ReferrerSource.answer d (if id == 0 && !q.isEmpty then q else st.url) st.frames st.docURLs st.framePolicies id
   | 171 =>
-    -- the URL of document `id`: the page's, or a frame document the page may reach
-    if id == 0 then return (← get).url
+    -- the URL of document `id`: the page's, or a frame document the page may reach.
+    -- `q` "aux": "" when the document is not that of a navigable a form opened (`Auxiliary`),
+    -- else "1" (its window's opener is the page's window) or "0", U+0000, its referrer.
     let st ← get
+    if q == "aux" then
+      let doc := (st.frames.find? (·.2 == id)).map (·.1)
+      return match doc.bind fun el => st.auxiliaries.find? (·.el == el) with
+        | some a => (if a.opener then "1" else "0") ++ "\x00" ++ a.referrer
+        | none => ""
+    if id == 0 then return st.url
     match st.frames.find? (·.2 == id) with
     | some (el, _) =>
       if !frameAccessible st el then throw (-2)

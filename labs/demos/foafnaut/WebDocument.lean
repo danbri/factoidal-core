@@ -1909,7 +1909,11 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       let .object fields := WebShell.routeJson route | return some "{}"
       let postFields := if method == "post" then
         [("post", JSON.Json.object [
-          ("bodyBase64", .string (WHATWG.Base64.encode (str form "body").toUTF8)),
+          -- the turn's `bodyBase64` holds the body's bytes; `body` is one character for each
+          -- byte, so its UTF-8 form differs from them for a byte above 0x7F
+          ("bodyBase64", .string (if (str form "bodyBase64").isEmpty
+            then WHATWG.Base64.encode (ByteArray.mk ((str form "body").toList.toArray.map fun c => c.toNat.toUInt8))
+            else str form "bodyBase64")),
           ("bodyType", .string (str form "contentType"))])]
         else []
       return some (JSON.Json.object (fields ++ tabChangeFields change ++ postFields)).toString
