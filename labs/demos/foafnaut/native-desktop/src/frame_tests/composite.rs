@@ -581,7 +581,7 @@ impl Offscreen {
                 &self.device,
                 &self.queue,
                 &mut encoder,
-                &plan,
+                Some(&plan),
                 frame,
                 false,
             )?;
