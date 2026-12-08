@@ -320,7 +320,11 @@ Deno.test("SVG retained compound linear paths implement moveto, closure, winding
  equal(e.compile(path('')).primitiveCount,0);equal(e.compile(path('none')).primitiveCount,0);equal(e.sample(path('M0 0'),0,0),[255,255,255]);
  const mixed=wrap('<path d="M0 0H10V10H0Z" transform="translate(5,5)"/><circle cx="25" cy="25" r="3"/>');
  equal(e.sample(mixed,6,6),[0,0,0]);equal(e.sample(mixed,25,25),[0,0,0]);
- equal(e.compile(mixed).wgsl,e.compile(wrap('<rect width="1" height="1"/>')).wgsl);
+ // A shader for each set of draw kinds (f9be6c9a53, issue 1495): pages with the same kinds share one shader;
+ // a page with no path has no path winding code.
+ equal(e.compile(mixed).wgsl,e.compile(wrap('<path d="M1 1H3V3Z"/><circle cx="9" cy="9" r="2"/>')).wgsl);
+ assert(e.compile(mixed).wgsl.includes('fn pathWinding'),"path kind has its winding code");
+ assert(!e.compile(wrap('<rect width="1" height="1"/>')).wgsl.includes('fn pathWinding'),"no path, no winding code");
  for(const d of ['L0 0','M0','M,0 0','M0,,0','M0 0,','M0 0LZ','M0 0Z1 2','M1000000 0l1 0','M0 0L1. 2','M0 0L1.e2 2','M0 0p1 2'])rejects(()=>e.compile(path(d)),"SVG profile:");
  assert(e.compile(path('M0 0L10 10','stroke="black"')).primitiveCount===1,"Linear path stroke admission");
  rejects(()=>e.compile(path('M0 0'.repeat(129))),"subpath count");
