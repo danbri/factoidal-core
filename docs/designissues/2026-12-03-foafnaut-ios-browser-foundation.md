@@ -459,7 +459,11 @@ bookmark's IRI without a change here. AI enrichment is later.
   writes the merge, twice at most. Each request of the client is one wire of the browser's network
   code (`Net.PageFetch.Wire` as JSON): a DNS lookup, then one exchange to the first address. The
   client signs nothing (`noCrypto`): `Authz/KeysCore.lean` was split from `Authz/Keys.lean` so that
-  the engine library links no HACL\* unit through the client.
+  the engine library links no HACL\* unit through the client; and `LWS/UrlParts.lean` holds the two
+  helpers that the client took from `LWS/Notifications.lean`, so the engine does not link the
+  notification server, the Solid server, JSON-LD and SPARQL through it (16 more core modules in the
+  engine's import closure, not 47; the Linux `libweb-render.so` size check had failed at +2.30%
+  against its 2% limit with the 47).
 - Host (`native-core/src/pod.rs`, shared by every native host): `run_sync` (the loop: give Lean each
   reply, carry each wire) and `PodHost` (the copy's text and file `pod.json`, when to ask Lean
   again). iOS and Android (`tools/ios/view-host/src/pod.rs`): the wires go through the socket worker,
