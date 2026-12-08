@@ -2538,6 +2538,19 @@ def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool
 #guard (podSettingsHTML "" false "").contains "placeholder=\"https://pod.example/bookmarks/\""
 #guard !(podSettingsHTML "\"><script>" false "").contains "<script>"
 
+/-- Label of the platform trust store choice, by the platform fact the host gives ("ios",
+"macos", "android", other): rustls-platform-verifier asks Apple SecTrust on iOS and macOS and the
+Android system CA store through the platform verifier on Android. -/
+def platformTrustLabel (platform : String) : String :=
+  if platform == "ios" || platform == "macos" then "The system trust store (Apple SecTrust)"
+  else if platform == "android" then "The system trust store (Android)"
+  else "The system trust store"
+
+#guard platformTrustLabel "ios" == "The system trust store (Apple SecTrust)"
+#guard platformTrustLabel "macos" == "The system trust store (Apple SecTrust)"
+#guard platformTrustLabel "android" == "The system trust store (Android)"
+#guard platformTrustLabel "linux" == "The system trust store"
+
 /-- Settings for the native renderer. Lean supplies the selected TLS choice and
 the choices offered by the reported transport capabilities. -/
 def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
@@ -2557,7 +2570,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     | none => ""
     | some used =>
       WebRuntimeSettings.radioHTML "TLS trust anchors" used
-        [⟨"platform", "The system trust store (Apple SecTrust)", "foafnaut://tls-roots/platform"⟩,
+        [⟨"platform", platformTrustLabel platform, "foafnaut://tls-roots/platform"⟩,
          ⟨"webpki", "The Mozilla root list in the app (webpki-roots)", "foafnaut://tls-roots/webpki"⟩] ++
       "<p class=\"dim\">A change applies when the app starts again.</p>"
   let appearance := if profile then
@@ -2608,6 +2621,12 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   html.contains "<a href=\"foafnaut://tls-roots/webpki\" role=\"radio\" aria-checked=\"false\">" &&
   html.contains "<a class=\"chosen\" href=\"foafnaut://tls-roots/platform\" role=\"radio\" aria-checked=\"true\"><span class=\"radio radioon\">"
 #guard !(desktopSettingsHTML {nativeRustls := true} true "next" []).contains "tls-roots"
+#guard (desktopSettingsHTML {nativeRustls := true} true "next" [] (tlsRoots := some "platform")
+  (platform := "android")).contains "TLS trust anchors: The system trust store (Android)</h2>"
+#guard !((desktopSettingsHTML {nativeRustls := true} true "next" [] (tlsRoots := some "platform")
+  (platform := "android")).contains "SecTrust")
+#guard (desktopSettingsHTML {nativeRustls := true} true "next" [] (tlsRoots := some "platform")
+  (platform := "ios")).contains "TLS trust anchors: The system trust store (Apple SecTrust)</h2>"
 -- Boring mode is the first item of Settings: on by default, with its state label.
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" []
   (html.splitOn "<h1>Settings</h1><p><strong>Boring mode: on</strong>").length == 2 &&
