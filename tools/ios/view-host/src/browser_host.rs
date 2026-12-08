@@ -53,9 +53,32 @@ impl Host for IosHost {
         field_key(event)
     }
 
-    fn command_key(_: &Event) -> Option<CommandKey> {
-        None
+    fn command_key(event: &Event) -> Option<CommandKey> {
+        command_key(event)
     }
+}
+
+/// A hardware keyboard's edit keys with Command (an iPad keyboard; UIKit's `paste:`, `copy:`,
+/// `cut:` and `selectAll:` come here as the same key facts): the key name of the engine's key
+/// table (`WebHistory.keyCommand`, which gives iOS the macOS keys). Other keys: none.
+pub(super) fn command_key(event: &Event) -> Option<CommandKey> {
+    if event.kind != KEY || event.b & 2 == 0 {
+        return None;
+    }
+    let key = match event.a {
+        0x04 => "a",
+        0x06 => "c",
+        0x19 => "v",
+        0x1B => "x",
+        0x1D => "z",
+        _ => return None,
+    };
+    let modifier = [(1, "shift"), (8, "control"), (4, "alt"), (2, "command")]
+        .into_iter()
+        .filter_map(|(mask, token)| (event.b & mask != 0).then_some(token))
+        .collect::<Vec<_>>()
+        .join("+");
+    Some(CommandKey::Named { key, modifier })
 }
 
 /// Translates a UIKit key fact (HID usage) to the key code of the existing `shellKey` wire, the
@@ -82,18 +105,31 @@ pub(super) fn field_key(event: &Event) -> Option<(i32, i32)> {
 pub(super) type Browser = shared::Browser<NoFile, IosHost>;
 pub(super) type Destination = shared::Destination<NoFile>;
 
-/// The address field's clipboard. UIKit's pasteboard is not connected yet: the copy and paste
-/// commands of the field use this text.
+/// The address field's clipboard is UIKit's general pasteboard, reached through the app (issue
+/// 1473). A write is kept here until the input ends, then goes out as the host action
+/// `{"copy":TEXT}`. A read is never made here: the engine asks for a paste (`Input::paste`),
+/// the app reads `UIPasteboard` then (each read shows the person a paste notice on iOS) and
+/// gives the text back with `bpk_view_paste`.
 #[derive(Default)]
-pub(super) struct MemoryClipboard(RefCell<String>);
+pub(super) struct Pasteboard(RefCell<Option<String>>);
 
-impl Clipboard for MemoryClipboard {
+impl Pasteboard {
+    fn take_written(&self) -> Option<String> {
+        self.0.borrow_mut().take()
+    }
+}
+
+impl Clipboard for Pasteboard {
     fn read(&self) -> String {
-        self.0.borrow().clone()
+        String::new()
     }
 
     fn write(&self, text: &str) {
-        text.clone_into(&mut self.0.borrow_mut());
+        *self.0.borrow_mut() = Some(text.to_owned());
+    }
+
+    fn defers_read(&self) -> bool {
+        true
     }
 }
 
@@ -115,6 +151,9 @@ pub(super) struct Input {
     pub copy: Option<String>,
     /// An address that the engine's touch menu shares; the host shows the system share sheet.
     pub share: Option<String>,
+    /// The engine asks for the pasteboard's text: "paste" or "pasteGo". The app reads
+    /// `UIPasteboard` and calls `bpk_view_paste` with the same name.
+    pub paste: Option<&'static str>,
     /// The pod's access token that Settings saved ("" removes it); the app keeps it in the
     /// Keychain. Never logged.
     pub pod_token: Option<String>,
@@ -190,26 +229,95 @@ struct Moved<T>(T);
 // SAFETY: see the type's comment: the value is used by one thread at a time.
 unsafe impl<T> Send for Moved<T> {}
 
+/// The facts of one load that its thread writes and the main thread reads (issue 1473): the
+/// load was cancelled (a newer navigation of the tab, Stop), the document's bytes are done, and
+/// the subresources started and done. The engine decides the progress bar from them
+/// (`WebShell.loadPermille`); the network code stops at the next wire after a cancel.
+#[derive(Default)]
+pub(super) struct LoadState {
+    cancelled: std::sync::atomic::AtomicBool,
+    document: std::sync::atomic::AtomicBool,
+    started: std::sync::atomic::AtomicU32,
+    done: std::sync::atomic::AtomicU32,
+}
+
+thread_local! {
+    /// The load of this navigation thread (`Background::spawn`); none on other threads.
+    static LOAD: RefCell<Option<std::sync::Arc<LoadState>>> = const { RefCell::new(None) };
+}
+
+/// The step of a load that its thread reports (`load_fact`).
+#[derive(Clone, Copy)]
+pub(super) enum LoadStep {
+    Document,
+    ResourceStarted,
+    ResourceDone,
+}
+
+/// True when the load of this thread was cancelled: start no new wire.
+pub(super) fn load_cancelled() -> bool {
+    LOAD.with(|load| load.borrow().as_ref().is_some_and(|state| state.cancelled.load(std::sync::atomic::Ordering::Relaxed)))
+}
+
+/// Notes a step of the load of this thread (no effect on other threads).
+pub(super) fn load_fact(step: LoadStep) {
+    use std::sync::atomic::Ordering::Relaxed;
+    LOAD.with(|load| {
+        if let Some(state) = load.borrow().as_ref() {
+            match step {
+                LoadStep::Document => state.document.store(true, Relaxed),
+                LoadStep::ResourceStarted => { state.started.fetch_add(1, Relaxed); }
+                LoadStep::ResourceDone => { state.done.fetch_add(1, Relaxed); }
+            }
+        }
+    });
+}
+
 /// A load on its own thread (`std::thread`), so that touches and frames go on while the network
 /// works. The main thread asks for the result with `poll`. Drop it to supersede the load: the
-/// thread's result is then dropped on that thread.
+/// load is cancelled (no new wire starts; `load_cancelled`) and the thread's result is dropped
+/// on that thread.
 pub(super) struct Background<T> {
     receiver: std::sync::mpsc::Receiver<Moved<T>>,
+    state: CancelOnDrop,
+    started: std::time::Instant,
     pub pending: Pending,
+}
+
+/// The load's facts; dropping the owner cancels the load.
+struct CancelOnDrop(std::sync::Arc<LoadState>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 impl<T: 'static> Background<T> {
     pub fn spawn(pending: Pending, job: impl FnOnce() -> T + 'static) -> Result<Self> {
         let (sender, receiver) = std::sync::mpsc::channel();
         let job = Moved(job);
+        let state = std::sync::Arc::new(LoadState::default());
+        let shared = std::sync::Arc::clone(&state);
         std::thread::Builder::new()
             .name("bubblepop-navigation".into())
             .spawn(move || {
                 let job = job;
+                LOAD.with(|load| *load.borrow_mut() = Some(shared));
                 // A superseded load has no receiver: its result is dropped here.
                 let _ = sender.send(Moved((job.0)()));
             })?;
-        Ok(Self { receiver, pending })
+        Ok(Self { receiver, state: CancelOnDrop(state), started: std::time::Instant::now(), pending })
+    }
+
+    /// The facts of the load for the engine's progress bar (`loadProgress` of the shell):
+    /// `elapsedMs` in steps of 50 ms, so that a poll redraws only when a fact changed.
+    pub fn progress(&self) -> Value {
+        use std::sync::atomic::Ordering::Relaxed;
+        let elapsed = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX) / 50 * 50;
+        let state = &self.state.0;
+        json!({"elapsedMs":elapsed,"document":state.document.load(Relaxed),
+            "started":state.started.load(Relaxed),"done":state.done.load(Relaxed)})
     }
 
     /// The result when the load has ended; Err when its thread ended with no result.
@@ -229,7 +337,7 @@ pub(super) struct BrowserView {
     committed: String,
     bundled_url: String,
     bundled_source: String,
-    clipboard: MemoryClipboard,
+    clipboard: Pasteboard,
     page_size: Option<([u32; 2], Value, PageViewport)>,
     /// Content movement of one-finger pans and flings not yet sent (`wheelMotion`: device
     /// pixels, positive when the content moves down, as the desktop trackpad sends it).
@@ -293,7 +401,7 @@ impl BrowserView {
             committed: url.to_owned(),
             bundled_url: url.to_owned(),
             bundled_source: source.to_owned(),
-            clipboard: MemoryClipboard::default(),
+            clipboard: Pasteboard::default(),
             page_size: None,
             wheel: 0,
             text_zoom: None,
@@ -725,6 +833,19 @@ impl BrowserView {
         }
     }
 
+    /// The pasteboard's text for the paste that the engine asked for (`Input::paste`): into the
+    /// field ("paste") or Paste and Go ("pasteGo"). The engine cleans the text.
+    pub fn paste(&mut self, page: &mut impl EngineQuery, mode: &str, text: &str) -> Result<Input> {
+        let url = self.committed.clone();
+        let outcome = self.browser.paste(page, &url, &url, mode, text)?;
+        let mut input = Input { consumed: true, redraw: outcome.redraw, ..Input::default() };
+        input.destination = outcome.destination;
+        if let Some(effect) = outcome.preference {
+            self.apply_preference(page, effect, &mut input)?;
+        }
+        Ok(input)
+    }
+
     /// One input: to the chrome (`address_input`) first, then to the page's links (`input`).
     pub fn input(&mut self, page: &mut impl EngineQuery, event: &Event) -> Result<Input> {
         let url = self.committed.clone();
@@ -737,8 +858,9 @@ impl BrowserView {
             input.unsupported = chrome_unsupported(&outcome);
             input.destination = outcome.destination;
             input.tab = outcome.tab;
-            input.copy = outcome.copy;
+            input.copy = outcome.copy.or_else(|| self.clipboard.take_written());
             input.share = outcome.share;
+            input.paste = outcome.paste;
             if let Some(action) = &outcome.bookmark {
                 self.toggle_bookmark(page, action)?;
                 input.redraw = true;
@@ -751,7 +873,13 @@ impl BrowserView {
                 return Ok(input);
             }
         }
-        match self.browser.input(page, &url, &url, event, false, None)? {
+        // Safari's tap highlight: a frame when a finger comes down on a link or leaves it.
+        let was_pressed = self.browser.link_pressed();
+        let action = self.browser.input(page, &url, &url, event, false, None)?;
+        if was_pressed != self.browser.link_pressed() {
+            input.redraw = true;
+        }
+        match action {
             Some(LinkAction::Navigate(destination)) => input.destination = Some(destination),
             Some(LinkAction::PageClick(_)) => input.unsupported = Some("page click"),
             Some(LinkAction::OpenExternal(_)) => input.unsupported = Some("open outside"),
@@ -796,6 +924,21 @@ impl BrowserView {
         let committed = self.committed.clone();
         let serial = self.browser.begin_navigation(old, &committed, &destination.url)?;
         Ok(Pending { serial, committed, destination })
+    }
+
+    /// `begin`, except when the engine answers that the address is loading already in this tab
+    /// (a second tap on the same link): None, and the load in flight goes on (issue 1473).
+    pub fn begin_once<Q: EngineQuery>(&mut self, old: &mut Q, destination: Destination) -> Result<Option<Pending>> {
+        let committed = self.committed.clone();
+        let Some(serial) = self.browser.begin_navigation_once(old, &committed, &destination.url)? else {
+            return Ok(None);
+        };
+        Ok(Some(Pending { serial, committed, destination }))
+    }
+
+    /// The facts of the load in flight, for the progress bar of the next frame.
+    pub fn set_load_progress(&mut self, facts: Value) {
+        self.browser.set_load_progress(facts);
     }
 
     /// The end of a navigation in the old session, then the commit in the new one.
@@ -1030,16 +1173,33 @@ mod tests {
                     json!({"full":CHROME,"pageViewport":{"x":0,"y":CHROME,"width":width,
                         "height":height.saturating_sub(CHROME).max(1)}})
                 }
-                "shellEdit" => {
-                    self.field = request["text"].as_str().unwrap_or("").to_owned();
-                    json!({"address":self.field})
-                }
+                // `Shell.edit` in small: Cut and Copy give the field to the clipboard; Paste and Go
+                // answers the text in `go`.
+                "shellEdit" => match request["action"].as_str() {
+                    Some("cut" | "copy") => json!({"address":"","clipboard":self.field}),
+                    Some("pasteGo") => {
+                        self.field = request["text"].as_str().unwrap_or("").trim().to_owned();
+                        json!({"address":self.field,"go":self.field})
+                    }
+                    _ => {
+                        self.field = request["text"].as_str().unwrap_or("").to_owned();
+                        json!({"address":self.field})
+                    }
+                },
+                // Command-V is the paste command (14), on the address while it has the focus.
+                "keyCommand" => json!({"command":if request["key"] == "v" && request["modifier"] == "command" {
+                    json!(14) } else { Value::Null }}),
+                "command" if request["command"] == 14 && request["focused"] == true =>
+                    json!({"action":"paste","target":"address"}),
                 "shellText" => {
                     self.field.push_str(request["text"].as_str().unwrap_or(""));
                     json!({"address":self.field})
                 }
                 "shellKey" => json!({"address":self.field,"key":request["key"]}),
                 // `Shell.placeClicks` in small: 2 taps select 0..4, 3 taps all, 1 a caret at 2.
+                // A touch tap at x 900 or more is on the caret: the edit menu (`Shell.placeTouch`).
+                "shellPlace" if request["touch"] == true && request["x"].as_u64().is_some_and(|x| x >= 900) =>
+                    json!({"address":self.field,"popup":true,"popupField":"edit"}),
                 "shellPlace" => match request["clicks"].as_u64() {
                     Some(2) => json!({"address":self.field,"sel":[0,4]}),
                     Some(n) if n >= 3 => json!({"address":self.field,"sel":[0,self.field.chars().count()]}),
@@ -1048,6 +1208,14 @@ mod tests {
                 // The touch menu in small (`WebShell.popupHit`): four rows of 44 pixels from row
                 // 1300, else outside; the actions of `shellHit` `popupAction`.
                 // The list of tabs in small: row 0 selects tab 0, row 1 opens a tab.
+                // The edit menu in small: row 0 Cut, row 1 Paste.
+                "shellHit" if request["shell"]["popupField"] == "edit" => {
+                    match request["y"].as_u64().unwrap_or(0) {
+                        1300..1344 => json!({"control":"fieldCut","popupAction":{"action":"edit","edit":"cut"}}),
+                        1344..1388 => json!({"control":"fieldPaste","popupAction":{"action":"paste","edit":"paste"}}),
+                        _ => json!({"control":"popupOutside"}),
+                    }
+                }
                 "shellHit" if request["shell"]["popupTabs"] == true => {
                     match request["y"].as_u64().unwrap_or(0) {
                         1300..1344 => json!({"control":"popupTab:0","popupAction":{"action":"tab",
@@ -1097,9 +1265,13 @@ mod tests {
                         json!({"route":"page","name":"start","url":"foafnaut://start"})
                     }
                 }
+                // `navigationDuplicate` in small: the host's rule, and the address in flight.
+                "shellPendingNavigation" if request["action"] == "start" && request["ignoreDuplicate"] == true
+                    && request["state"]["loading"] == true && request["state"]["url"] == request["url"] =>
+                    json!({"applied":false,"duplicate":true}),
                 "shellPendingNavigation" => match request["action"].as_str() {
                     Some("start") => json!({"applied":true,"serial":7,"loading":true,
-                        "display":request["url"]}),
+                        "url":request["url"],"display":request["url"]}),
                     Some("failed") => json!({"applied":true,"failed":true,"resetField":true,
                         "display":request["committed"]}),
                     _ => json!({"applied":true,"display":request["url"]}),
@@ -1409,6 +1581,69 @@ mod tests {
             assert_eq!(view.browser.shell().ok_or("no shell")?["sel"], sel);
             view.input(&mut page, &Event { flags: taps << 8, ..event(TOUCH_UP, 300, 60) })?;
         }
+        Ok(())
+    }
+
+    /// Paste on iOS (issue 1473; owner, 2026-12-07: "well I can't paste your giant url into the
+    /// textarea"): Command-V asks the app for the pasteboard (host action), and only then the
+    /// text goes to the engine; the host never reads the pasteboard on its own.
+    #[test]
+    fn command_v_asks_for_the_pasteboard_and_the_text_goes_to_the_engine() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(5, None, [1206, 2334], true);
+        view.input(&mut page, &event(TOUCH_DOWN, 300, 60))?;
+        view.input(&mut page, &event(TOUCH_UP, 300, 60))?;
+        assert!(view.address_focused());
+        log.borrow_mut().clear();
+        let input = view.input(&mut page, &event(KEY, 0x19, 2))?;
+        assert_eq!(input.paste, Some("paste"));
+        assert!(!log.borrow().iter().any(|(_, r)| r["op"] == "shellEdit"), "no edit before the text");
+        // A long address that the pasteboard wraps: the engine gets it whole and cleans it.
+        let long = format!("https://example.test/{}\n   {}", "q".repeat(1200), "r".repeat(1200));
+        let pasted = view.paste(&mut page, "paste", &long)?;
+        assert!(pasted.redraw && pasted.destination.is_none());
+        let edit = log.borrow().iter().rev().find(|(_, r)| r["op"] == "shellEdit").map(|(_, r)| r.clone())
+            .ok_or("no shellEdit")?;
+        assert_eq!((edit["action"].as_str(), edit["text"].as_str()), (Some("paste"), Some(long.as_str())));
+        assert!(view.address_focused());
+        Ok(())
+    }
+
+    #[test]
+    fn paste_and_go_navigates_to_the_cleaned_address() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(5, None, [1206, 2334], true);
+        let input = view.paste(&mut page, "pasteGo", "  https://example.test/b\n")?;
+        assert_eq!(input.destination.map(|d| d.url).as_deref(), Some("https://example.test/b"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_tap_on_the_caret_opens_the_edit_menu_whose_rows_cut_and_paste() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(5, None, [1206, 2334], true);
+        view.input(&mut page, &event(TOUCH_DOWN, 300, 60))?;
+        view.input(&mut page, &event(TOUCH_UP, 300, 60))?;
+        let tap = |view: &mut BrowserView, page: &mut Fake, x: i32, y: i32| -> Result<Input> {
+            view.input(page, &event(TOUCH_DOWN, x, y))?;
+            view.input(page, &event(TOUCH_UP, x, y))
+        };
+        // The tap on the caret: the engine's edit menu (`shellPlace` with `touch`).
+        tap(&mut view, &mut page, 950, 60)?;
+        let place = log.borrow().iter().rev().find(|(_, r)| r["op"] == "shellPlace").map(|(_, r)| r.clone())
+            .ok_or("no shellPlace")?;
+        assert_eq!((place["touch"].clone(), place["boringMode"].clone()), (json!(true), json!(true)));
+        assert_eq!(view.browser.shell().ok_or("no shell")?["popupField"], "edit");
+        // Cut: the engine's clipboard text goes to the pasteboard (host action copy).
+        let cut = tap(&mut view, &mut page, 300, 1310)?;
+        assert!(cut.copy.is_some() && cut.paste.is_none());
+        // Paste: the host is asked for the pasteboard.
+        tap(&mut view, &mut page, 950, 60)?;
+        let paste = tap(&mut view, &mut page, 300, 1350)?;
+        assert_eq!(paste.paste, Some("paste"));
         Ok(())
     }
 
@@ -1756,6 +1991,54 @@ mod tests {
         )?;
         assert!(matches!(result, Navigated::Loaded { .. }));
         assert_eq!(view.committed(), "https://b.example/");
+        Ok(())
+    }
+
+    /// Owner's console, 2026-12-07: two loads of https://en.wikipedia.org/wiki/Map 1 s apart both
+    /// fetched everything (2 x 3.9 MB). The engine ignores the second activation of the address in
+    /// flight; a newer address cancels the old load, whose fetches stop (issue 1473).
+    #[test]
+    fn a_second_tap_is_ignored_and_a_new_address_cancels_the_fetches_of_the_old_load() -> Result<()> {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let fetches = std::sync::Arc::new(AtomicU32::new(0));
+        let job = |fetches: std::sync::Arc<AtomicU32>, ended: std::sync::mpsc::Sender<()>| move || {
+            let _ended = ended;
+            // A page with 200 subresources, one fetch each 2 ms, as network.rs makes them.
+            for _ in 0..200 {
+                if load_cancelled() {
+                    break;
+                }
+                load_fact(LoadStep::ResourceStarted);
+                fetches.fetch_add(1, Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                load_fact(LoadStep::ResourceDone);
+            }
+            "<p>Map</p>".to_owned()
+        };
+        let map = "https://en.wikipedia.org/wiki/Map";
+        let first = view.begin_once(&mut page, web_destination(map))?.ok_or("the first tap started nothing")?;
+        let (ended, first_end) = std::sync::mpsc::channel::<()>();
+        let load = Background::spawn(first, job(std::sync::Arc::clone(&fetches), ended))?;
+        while fetches.load(Ordering::Relaxed) < 3 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        // The progress facts of the load: subresources started.
+        assert!(load.progress()["started"].as_u64().is_some_and(|n| n >= 3));
+        // The second tap on the same link: no new navigation, the load goes on.
+        assert!(view.begin_once(&mut page, web_destination(map))?.is_none());
+        assert!(load.poll().is_none());
+        // Another address: a new navigation; dropping the old load cancels it.
+        let second = view.begin_once(&mut page, web_destination("https://example.test/b"))?;
+        assert!(second.is_some());
+        drop(load);
+        assert!(matches!(first_end.recv_timeout(std::time::Duration::from_secs(5)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)), "the old load did not end");
+        let counted = fetches.load(Ordering::Relaxed);
+        assert!(counted < 200, "the old load made all {counted} fetches");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(fetches.load(Ordering::Relaxed), counted, "fetches went on after the cancel");
         Ok(())
     }
 

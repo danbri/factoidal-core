@@ -102,6 +102,21 @@ structure Shell where
   /-- The touch menu lists the tabs (the tabs control on a touch screen, `openTabsPopup`), not a
   link's items. -/
   popupTabs : Bool := false
+  /-- The touch menu is the address field's (issue 1473): "edit" on the focused field (Cut, Copy,
+  Paste, Select All, as `fieldEditRows` says), "address" on the field that has not the focus
+  (Paste and Go, Copy), "" for a link's menu or the list of tabs. Owner, 2026-12-07: "well I
+  can't paste your giant url into the textarea, maybe we should fix that too?" -/
+  popupField : String := ""
+  /-- The host's facts about the load in flight (issue 1473; `loadPermille`): the facts were
+  given, the time since the navigation started, the document's bytes are done, and the
+  subresources done. A host that gives none gets WebKit's initial value. -/
+  loadKnown : Bool := false
+  loadMs : Nat := 0
+  loadDocument : Bool := false
+  loadDone : Nat := 0
+  /-- The box (x, y, w, h, window pixels) of the link under a finger that is down: Safari's tap
+  highlight is drawn over it (`linkPressNodes`). -/
+  linkPress : Option (Nat × Nat × Nat × Nat) := none
   /-- Find in page (Command-F): the find field is shown in the navigation row. -/
   findOpen : Bool := false
   /-- The text looked for. -/
@@ -398,10 +413,47 @@ def popupLabel (boring : Bool) (name : String) : String :=
   | false, "popupOpenTab" => "Open link in new tab"
   | false, "popupCopy" => "Copy link address"
   | false, "popupShare" => "Share link"
+  -- The address field's menus: UIKit's edit menu and Safari's address menu with boring mode on.
+  | _, "fieldCut" => "Cut"
+  | _, "fieldCopy" => "Copy"
+  | _, "fieldPaste" => "Paste"
+  | true, "fieldSelectAll" => "Select All"
+  | false, "fieldSelectAll" => "Select all"
+  | true, "popupPasteGo" => "Paste and Go"
+  | false, "popupPasteGo" => "Paste and go"
+  | true, "popupCopyAddress" => "Copy"
+  | false, "popupCopyAddress" => "Copy address"
   | _, _ => ""
 
-/-- The touch menu is shown: open on a link, or on the list of tabs. -/
-def popupShown (s : Shell) : Bool := s.popup && (s.popupTabs || (s.context == "link" && !s.contextLink.isEmpty))
+/-- The touch menu is shown: open on a link, on the list of tabs, or on the address field. -/
+def popupShown (s : Shell) : Bool :=
+  s.popup && (s.popupTabs || s.popupField != "" || (s.context == "link" && !s.contextLink.isEmpty))
+
+/-- The rows of the edit menu of the focused address field, as UIKit's edit menu gives them for
+a text field: with a selection, Cut, Copy and Paste, then Select All when not all is selected;
+with a caret, Select All when the field has text, then Paste. -/
+def fieldEditRows (s : Shell) : List String :=
+  let lo := min s.anchor s.cursor
+  let hi := max s.anchor s.cursor
+  let all := lo == 0 && hi == s.address.length
+  if lo < hi then ["fieldCut","fieldCopy","fieldPaste"] ++ (if all then [] else ["fieldSelectAll"])
+  else (if s.address.isEmpty then [] else ["fieldSelectAll"]) ++ ["fieldPaste"]
+
+/-- The rows of the address menu of the field that has not the focus: Safari's long press on
+its address field. -/
+def fieldAddressRows : List String := ["popupPasteGo","popupCopyAddress"]
+
+/-- What a row of an address field menu asks: ("edit", the `edit` action) for Cut, Copy and
+Select All; ("paste", "paste" or "pasteGo"), for which the host reads its pasteboard and gives
+the text back (`Shell.edit`); ("copy", "") for Copy of the whole address (`copyText`). -/
+def fieldAction : String → Option (String × String)
+  | "fieldCut" => some ("edit","cut")
+  | "fieldCopy" => some ("edit","copy")
+  | "fieldSelectAll" => some ("edit","selectAll")
+  | "fieldPaste" => some ("paste","paste")
+  | "popupPasteGo" => some ("paste","pasteGo")
+  | "popupCopyAddress" => some ("copy","")
+  | _ => none
 
 /-- The most tabs that the list of tabs shows, so that the menu stays on a phone's screen. -/
 def popupTabRows : Nat := 10
@@ -412,6 +464,8 @@ the tabs control had them before (issue 1473). -/
 def popupRows (s : Shell) : List String :=
   if s.popupTabs then
     ((List.range (min s.tabs.size popupTabRows)).map fun i => s!"popupTab:{i}") ++ ["popupNewTab","popupCloseTab"]
+  else if s.popupField == "edit" then fieldEditRows s
+  else if s.popupField == "address" then fieldAddressRows
   else popupItems
 
 /-- The tab control of a row of the list of tabs (`WebHistory.controlTabChange`): select tab
@@ -446,7 +500,8 @@ def popupAction : String → Option String
   | _ => none
 
 private def popupWidth (s : Shell) (width : Nat) : Nat := min (270*unit s) (width-min width (32*unit s))
-private def popupTitleHeight (s : Shell) : Nat := 36*unit s
+/-- The edit menu has no title, as UIKit's has none. -/
+private def popupTitleHeight (s : Shell) : Nat := if s.popupField == "edit" then 0 else 36*unit s
 private def popupRowHeight (s : Shell) : Nat := 44*unit s
 /-- The touch menu's height: the title and the rows. -/
 def popupHeight (s : Shell) : Nat := popupTitleHeight s+(popupRows s).length*popupRowHeight s
@@ -477,15 +532,32 @@ def Shell.openPopup (s : Shell) (link : String) (boring : Bool) (width rows x y 
 /-- Open the touch menu on the list of tabs: under the chrome, at the window's right, where the
 tabs control is. -/
 def Shell.openTabsPopup (s : Shell) (boring : Bool) (width rows : Nat) : Shell :=
-  let closed : Shell := {s with menu := false, context := "", contextLink := "", contextSelection := false}
+  let closed : Shell := {s with menu := false, context := "", popupField := "", contextLink := "", contextSelection := false}
   let opened : Shell := {closed with popup := true, popupTabs := true, popupBoring := boring}
   let top := height opened width
   let (px,py) := popupPlace opened width rows width (top-min top (8*unit s))
   {opened with popupX := px, popupY := py}
 
+/-- A long press at (`x`, `y`) on the address field opens its touch menu (not on a menu that is
+shown, not on a folded chrome). -/
+def fieldPopupAccepts (s : Shell) (control : Option String) : Bool :=
+  control == some "address" && !popupShown s && s.collapse == 0
+
+/-- Open the address field's touch menu for a press at `x`: the edit menu on the focused field,
+else the address menu. It is placed under the chrome, centred across on the press. -/
+def Shell.openFieldPopup (s : Shell) (boring : Bool) (width x : Nat) : Shell :=
+  let kind := if s.focused then "edit" else "address"
+  let closed : Shell := {s with menu := false, context := "", contextLink := "", contextSelection := false}
+  let opened : Shell := {closed with popup := true, popupTabs := false, popupField := kind, popupBoring := boring}
+  let u := unit s
+  let w := popupWidth opened width
+  let margin := 16*u
+  let left := min (width-min width (w+margin)) (max margin (x-min x (w/2)))
+  {opened with popupX := left, popupY := height opened width+8*u}
+
 /-- Close the touch menu. -/
 def Shell.closePopup (s : Shell) : Shell :=
-  {s with popup := false, popupTabs := false, context := "", contextLink := "", contextSelection := false}
+  {s with popup := false, popupTabs := false, context := "", popupField := "", contextLink := "", contextSelection := false}
 
 theorem closePopup_shown (s : Shell) : popupShown s.closePopup = false := by
   simp [Shell.closePopup, popupShown]
@@ -508,10 +580,12 @@ def popupHit (s : Shell) (width x y : Nat) : String :=
 the list of tabs. -/
 def popupTitle (s : Shell) (width : Nat) : String :=
   if s.popupTabs then "Tabs" else
+  if s.popupField == "edit" then "" else
+  let text := if s.popupField == "address" then s.address else s.contextLink
   let w := popupWidth s width
   let room := (w-min w (32*unit s))/(6*smallDot s)
-  if s.contextLink.length ≤ room then s.contextLink
-  else String.ofList (s.contextLink.toList.take (room-min room 2)) ++ ".."
+  if text.length ≤ room then text
+  else String.ofList (text.toList.take (room-min room 2)) ++ ".."
 
 /-- The lettering size of the menu: the bar's, or the folded strip's smaller one when the
 buttons would leave the address bar less than 80 logical pixels. -/
@@ -602,7 +676,9 @@ def pressable (s : Shell) (name : String) : Bool :=
   | ["reload"] | ["home"] | ["source"] | ["console"] | ["settings"] | ["newTab"] | ["tabs"] | ["close",_] => true
   | ["bookmark"] => s.bookmarks
   | ["copyAddress"] | ["pasteGo"] => s.menu && s.context == ""
-  | ["popupOpen"] | ["popupOpenTab"] | ["popupCopy"] | ["popupShare"] => popupShown s && !s.popupTabs
+  | ["popupOpen"] | ["popupOpenTab"] | ["popupCopy"] | ["popupShare"] => popupShown s && !s.popupTabs && s.popupField == ""
+  | ["fieldCut"] | ["fieldCopy"] | ["fieldPaste"] | ["fieldSelectAll"] | ["popupPasteGo"] | ["popupCopyAddress"] =>
+    popupShown s && (popupRows s).contains name
   | ["popupTab",_] | ["popupNewTab"] | ["popupCloseTab"] => popupShown s && s.popupTabs
   | ["menuBack"] => (contextItems s).contains "menuBack" && s.canBack
   | ["menuForward"] => (contextItems s).contains "menuForward" && s.canForward
@@ -1421,7 +1497,30 @@ private def flatControlNodes (s : Shell) (t : Theme) (width : Nat) (font : Addre
       out := out ++ text t.coin s.script (x-14*u-(s.script.length+1)*charWidth s) y (dot s)
   return out
 
-/-- The toolbar edge. Equal dashes across the rail indicate activity without a completion estimate. -/
+/-- The load progress in thousandths, as Safari's progress bar along the bottom of its address
+bar (owner, 2026-12-07: "It should be more conventional across behaviour of other browsers").
+WebKit's `ProgressTracker` starts a load at 0.1 (`initialProgressValue`) and only moves it
+forward; this follows it from the host's facts. Before the document's bytes are done the bar
+creeps from 100 toward 500 with time; after them, it goes from 500 toward 1000 with the
+subresources done and with time, and stays under 1000 until the commit. Both parts only grow
+with each fact. -/
+def loadPermille (s : Shell) : Nat :=
+  if !s.loadKnown then 100
+  else if !s.loadDocument then 100 + 400*s.loadMs/(s.loadMs+3000)
+  else
+    let work := s.loadDone + s.loadMs/500
+    500 + 450*work/(work+8)
+
+#guard loadPermille {loading := true} == 100
+#guard loadPermille {loadKnown := true} == 100 && loadPermille {loadKnown := true, loadMs := 3000} == 300
+#guard loadPermille {loadKnown := true, loadMs := 60000} < 500
+#guard loadPermille {loadKnown := true, loadDocument := true} == 500
+#guard loadPermille {loadKnown := true, loadDocument := true, loadDone := 8} == 725
+#guard loadPermille {loadKnown := true, loadDocument := true, loadDone := 10000} < 1000
+
+/-- The toolbar edge. While a page loads, a solid bar in the accent colour fills the rail from
+the left to `loadPermille` (Safari: a bar along the bottom edge of the address bar, shown at once
+when the load starts). -/
 private def edgeNodes (s : Shell) (t : Theme) (width : Nat) : List Rendering.Node := Id.run do
   let y := height s width-edge s
   let u := unit s
@@ -1430,12 +1529,8 @@ private def edgeNodes (s : Shell) (t : Theme) (width : Nat) : List Rendering.Nod
   else [paint t.dark 0 y width u, paint t.accent 0 (y+u) width (edge s-u)]
   if s.loadFailed then return [paint (hex 183 55 55) 0 y width u] ++ base.drop 1
   if !s.loading then return base
-  let block := 12*u
-  let mut dashes := []
-  for i in [:(width+block-1)/block] do
-    if i % 2 == 0 then
-      dashes := paint t.accent (i*block) (y+u) (min (block-2*u) (width-i*block)) u :: dashes
-  return paint t.dark 0 y width (edge s) :: dashes
+  let fill := width*loadPermille s/1000
+  return [paint t.dark 0 y width (edge s), paint t.accent 0 y fill (edge s)]
 
 /-- The hint of a back or forward swipe (WebGesture): a dark tile with the back or forward
 arrow, which comes in from its edge across the navigation row as the swipe goes on, and an
@@ -1582,6 +1677,20 @@ private def faded (o : Float) : Rendering.Node → Rendering.Node
   | .paint item => .paint {item with primitive := {item.primitive with style := {item.primitive.style with fillOpacity := o}}}
   | node => node
 
+/-- The chrome scene draws over the page: the touch menu, or the tap highlight of a link. The
+chrome layer of a layers frame is the chrome's rows only, so such a frame is a plain frame. -/
+def drawsOverPage (s : Shell) : Bool := popupShown s || s.linkPress.isSome
+
+/-- Safari's tap highlight: while a finger is down on a link, a rounded box over the link in black
+at 0.4 opacity (WebKit's default `-webkit-tap-highlight-color` on iOS, `RenderTheme::
+tapHighlightColor`: black with alpha 0.4), so that the person sees that the tap was taken. -/
+private def linkPressNodes (s : Shell) : List Rendering.Node :=
+  match s.linkPress with
+  | none => []
+  | some (x,y,w,h) =>
+    if w == 0 || h == 0 || popupShown s then [] else
+    (rounded (hex 0 0 0) x y w h (min (4*unit s) (min w h/2))).map (faded 0.4)
+
 /-- The splash at `ms` over the view of `rows` rows from page row `top`, `width` wide: the
 label in the lettering, centred, about seven tenths of the width at the start. -/
 def splashNodes (label : String) (ms width top rows : Nat) (reduce : Bool) : List Rendering.Node :=
@@ -1642,14 +1751,14 @@ def nodes (s : Shell) (width : Nat) (font : AddressFont := {}) : List Rendering.
   let t := themeOf s
   let controlNodes := fun (s : Shell) (t : Theme) (width : Nat) =>
     if t.flat then flatControlNodes s t width font else controlNodes s t width font
-  if s.collapse == 0 then controlNodes s t width ++ edgeNodes s t width ++ swipeNodes s t width ++ popupNodes s width font else
+  if s.collapse == 0 then linkPressNodes s ++ controlNodes s t width ++ edgeNodes s t width ++ swipeNodes s t width ++ popupNodes s width font else
   let p := min 100 s.collapse
   let lift := fullHeight s width-height s width
   let slide : Rendering.Transform := ⟨1,0,0,1,0,-(Float.ofNat lift)⟩
   -- From half way the controls have faded into the face (`fade` at 100%): not drawn.
   [paint t.base 0 0 width (height s width)] ++
     (if p < 50 then [.group none slide (controlNodes {s with collapse := 0} (fade t (2*p)) width)] else []) ++
-    domainNodes s t width p ++ edgeNodes s t width ++ swipeNodes s t width ++ popupNodes s width font
+    linkPressNodes s ++ domainNodes s t width p ++ edgeNodes s t width ++ swipeNodes s t width ++ popupNodes s width font
 
 /-- The page's part of the window: rows from the chrome's bottom to the window's. -/
 def pageClip (s : Shell) (width height' : Nat) : Rendering.ClipRect :=
@@ -1697,8 +1806,11 @@ theorem compose_links (s : Shell) (page : Rendering.Scene) (width height' : Nat)
 
 /-! ### Editing the address -/
 
-/-- The longest address the bar takes. -/
-def maxAddress : Nat := 2048
+/-- The longest address the bar takes. It was 2048 until 2026-12-07, when the owner could not
+paste a long address on the iPhone ("well I can't paste your giant url into the textarea");
+a paste that makes the field longer than this is refused. Browsers take longer URLs (WebKit
+and Chromium keep URLs of megabytes); 8192 covers the long addresses of search and map sites. -/
+def maxAddress : Nat := 8192
 
 /-- The character index of a press at `x` (backing pixels) in the address field of a window
 `width` wide (issue 1473): the cluster start nearest to it by the shaped advances
@@ -1754,25 +1866,25 @@ def clean (value : String) : String :=
 /-- A press in the address field at `x` puts the caret there (`addressIndexAt`); with
 `extend` (Shift) the anchor stays, so the selection grows or shrinks. -/
 def Shell.placeAt (s : Shell) (font : AddressFont) (width x : Nat) (extend : Bool := false) : Shell :=
-  {moveTo s (addressIndexAt font s width x) extend with menu := false, context := ""}
+  {moveTo s (addressIndexAt font s width x) extend with menu := false, context := "", popupField := ""}
 
 /-- Typed text replaces the selection, as in any text field. -/
 def Shell.typed (s : Shell) (value : String) : Shell :=
   let text := clean value
-  if text.isEmpty then s else {replaceRange s s.lo s.hi text true with menu := false, context := ""}
+  if text.isEmpty then s else {replaceRange s s.lo s.hi text true with menu := false, context := "", popupField := ""}
 
 /-- The selection set by index, as a text input system sets it (UIKit `setSelectedTextRange:`,
 issue 1473): `anchor` and `cursor` count Unicode scalar values, as `cursor` does everywhere in
 this field, and are clamped to the address. The next typed text is a new undo step. -/
 def Shell.select (s : Shell) (anchor cursor : Nat) : Shell :=
   let size := s.address.length
-  {s with anchor := min anchor size,cursor := min cursor size,typing := false,menu := false,context := ""}
+  {s with anchor := min anchor size,cursor := min cursor size,typing := false,menu := false,context := "", popupField := ""}
 
 /-- The text between indexes `a` and `b` (either order, clamped) becomes `value`, cleaned as
 typed text is (UIKit `replaceRange:withText:`, issue 1473). An empty `value` deletes the range. -/
 def Shell.replaceAt (s : Shell) (a b : Nat) (value : String) : Shell :=
   let size := s.address.length
-  {replaceRange s (min (min a b) size) (min (max a b) size) (clean value) true with menu := false,context := ""}
+  {replaceRange s (min (min a b) size) (min (max a b) size) (clean value) true with menu := false,context := "", popupField := ""}
 
 /-- Says: the selection that `select` sets is inside the address. Does not say: that it is on
 a grapheme cluster boundary (a text input system may put it inside one, as UIKit can). -/
@@ -1829,11 +1941,27 @@ Boring mode follows the platform convention (CLAUDE.md, owner, 2026-12-07: "Bori
 `extend` (Shift) applies to one click only. -/
 def Shell.placeClicks (s : Shell) (font : AddressFont) (width x clicks : Nat) (extend : Bool := false) : Shell :=
   if clicks ≥ 3 then
-    {s with anchor := 0, cursor := s.address.length, typing := false, menu := false, context := ""}
+    {s with anchor := 0, cursor := s.address.length, typing := false, menu := false, context := "", popupField := ""}
   else if clicks == 2 then
     let (lo, hi) := wordRunAt s.address (addressIndexAt font s width x)
-    {s with anchor := lo, cursor := hi, typing := false, menu := false, context := ""}
+    {s with anchor := lo, cursor := hi, typing := false, menu := false, context := "", popupField := ""}
   else s.placeAt font width x extend
+
+/-- A tap on a touch screen in the focused address field (issue 1473): one tap on the caret, or
+inside a selection that is not the whole address, opens the edit menu (`openFieldPopup`), as a
+tap on the insertion point or the selection of a UIKit text field shows its edit menu. Any other
+tap is `placeClicks`, so the tap after the focusing tap (all selected) still places the caret. -/
+def Shell.placeTouch (s : Shell) (font : AddressFont) (width x clicks : Nat) (extend touch boring : Bool) : Shell :=
+  let at_ := addressIndexAt font s width x
+  let onSelection := if s.lo < s.hi then s.lo ≤ at_ && at_ ≤ s.hi && !(s.lo == 0 && s.hi == s.address.length)
+    else at_ == s.cursor
+  if touch && clicks == 1 && !extend && onSelection && s.focused then s.openFieldPopup boring width x
+  else s.placeClicks font width x clicks extend
+
+/-- Says: a mouse click (no touch) in the field never opens the edit menu. -/
+theorem Shell.placeTouch_mouse (s : Shell) (font : AddressFont) (width x clicks : Nat) (extend boring : Bool) :
+    s.placeTouch font width x clicks extend false boring = s.placeClicks font width x clicks extend := by
+  simp [Shell.placeTouch]
 
 /-- Says: a triple tap selects the whole address. Does not say: anything of the drawing. -/
 theorem Shell.placeClicks_three (s : Shell) (font : AddressFont) (width x : Nat) (extend : Bool) :
@@ -1869,7 +1997,7 @@ the end of the line. With a selection, delete removes it, and left or right with
 Shift goes to its start or end. -/
 def Shell.key (s : Shell) (code : Nat) (modifiers : Nat := 0) : Shell :=
   -- A key closes the address menu, as typing does.
-  let s := {s with menu := false, context := ""}
+  let s := {s with menu := false, context := "", popupField := ""}
   let extend := has modifiers shiftBit
   let word := has modifiers optionBit
   let line := has modifiers commandBit
@@ -1920,9 +2048,9 @@ edit but `menu` closes the address menu. `menu` opens it on a focused bar; `clos
 closes it. `pasteGo` puts the clipboard `text` in the bar, cleaned as a paste is, and
 answers the address to go to (`none` for a clipboard with no text). -/
 def Shell.edit (s : Shell) (action : String) (text : String := "") : Shell × Option String :=
-  if action == "menu" then ({s with menu := s.focused, context := ""},none) else
+  if action == "menu" then ({s with menu := s.focused, context := "", popupField := ""},none) else
   let step := s.editStep action text
-  ({step.1 with menu := false, context := ""},step.2)
+  ({step.1 with menu := false, context := "", popupField := ""},step.2)
 
 /-- The address menu opens only on a focused bar, and any other edit closes it. -/
 theorem edit_menu (s : Shell) : (s.edit "menu").1.menu = s.focused := by
@@ -2708,6 +2836,14 @@ structure PendingNavigation where
 def PendingNavigation.start (pending : PendingNavigation) (url : String) : PendingNavigation :=
   {serial := pending.serial + 1, url}
 
+/-- A start of `url` while `url` is the navigation in flight of the tab (not settled). -/
+def navigationDuplicate (pending : PendingNavigation) (url : String) : Bool :=
+  !pending.url.isEmpty && pending.url == url
+
+#guard navigationDuplicate {serial := 3, url := "https://en.wikipedia.org/wiki/Map"} "https://en.wikipedia.org/wiki/Map"
+#guard !navigationDuplicate {serial := 3, url := "https://en.wikipedia.org/wiki/Map"} "https://example.test/"
+#guard !navigationDuplicate {serial := 3} "https://en.wikipedia.org/wiki/Map"
+
 def PendingNavigation.active (pending : PendingNavigation) (serial : Nat) : Bool :=
   pending.serial == serial && !pending.url.isEmpty
 
@@ -2884,7 +3020,12 @@ def pendingNavigationAnswer (request : JSON.Json) : JSON.Json :=
   let pending : PendingNavigation := {serial := nat raw "serial", url := str raw "url", failed := flag raw "failed"}
   let serial := nat request "serial"
   let action := str request "action"
-  let starting := action == "start" && !(str request "url").isEmpty
+  -- A second activation of the address that is loading in this tab is ignored, as browsers
+  -- do (issue 1473: two loads of one Wikipedia page 1 s apart both fetched everything); the
+  -- host asks for this rule with `ignoreDuplicate`. Any other start supersedes the load.
+  let duplicate := action == "start" && flag request "ignoreDuplicate" &&
+    navigationDuplicate pending (str request "url")
+  let starting := action == "start" && !(str request "url").isEmpty && !duplicate
   let settling := (["done","failed","stop"].contains action) && pending.active serial
   let next := if starting then pending.start (str request "url")
     else if settling then pending.settle serial (action == "failed") else pending
@@ -2895,7 +3036,20 @@ def pendingNavigationAnswer (request : JSON.Json) : JSON.Json :=
     else str request "committed"
   .object [("serial",.number (toString next.serial)),("url",.string next.url),("failed",.bool next.failed),
     ("loading",.bool loading),("applied",.bool (starting || settling)),("display",.string display),
-    ("resetField",.bool (starting || (settling && !flag request "typed")))]
+    ("resetField",.bool (starting || (settling && !flag request "typed"))),("duplicate",.bool duplicate)]
+
+private def loadingMap : JSON.Json :=
+  .object [("serial",.number "3"),("url",.string "https://en.wikipedia.org/wiki/Map"),("failed",.bool false)]
+private def startAgain (url : String) (once : Bool) : JSON.Json :=
+  pendingNavigationAnswer (.object [("action",.string "start"),("url",.string url),("state",loadingMap),
+    ("committed",.string "https://example.test/"),("ignoreDuplicate",.bool once)])
+-- The same address again, with the host's rule: ignored; the load in flight keeps its serial.
+#guard (startAgain "https://en.wikipedia.org/wiki/Map" true).field? "duplicate" == some (.bool true)
+#guard (startAgain "https://en.wikipedia.org/wiki/Map" true).field? "applied" == some (.bool false)
+#guard (startAgain "https://en.wikipedia.org/wiki/Map" true).field? "serial" == some (.number "3")
+-- Another address supersedes it; a host without the rule starts again.
+#guard (startAgain "https://example.test/b" true).field? "applied" == some (.bool true)
+#guard (startAgain "https://en.wikipedia.org/wiki/Map" false).field? "applied" == some (.bool true)
 
 /-! ### The offline page (https://github.com/danbri/factoidal-core/issues/1473)
 
@@ -3092,6 +3246,17 @@ def Shell.ofJson (j : JSON.Json) : Shell :=
     contextLink := str j "contextLink", contextSelection := flag j "contextSelection",
     popup := flag j "popup", popupX := nat j "popupX", popupY := nat j "popupY",
     popupBoring := j.field? "popupBoring" != some (.bool false), popupTabs := flag j "popupTabs",
+    popupField := (match str j "popupField" with | "edit" => "edit" | "address" => "address" | _ => ""),
+    loadKnown := (j.field? "loadProgress").isSome,
+    loadMs := ((j.field? "loadProgress").map (nat · "elapsedMs")).getD 0,
+    loadDocument := ((j.field? "loadProgress").map (flag · "document")).getD false,
+    loadDone := ((j.field? "loadProgress").map (nat · "done")).getD 0,
+    linkPress := (match j.field? "linkPress" with
+      | some (.array [.number x,.number y,.number w,.number h]) =>
+        match x.toNat?, y.toNat?, w.toNat?, h.toNat? with
+        | some x, some y, some w, some h => some (x,y,w,h)
+        | _, _, _, _ => none
+      | _ => none),
     findOpen := flag j "findOpen",find := String.ofList ((str j "find").toList.take maxFind),findFocused := flag j "findFocused",
     findCount := nat j "findCount",findCurrent := nat j "findCurrent" }
 
@@ -3105,7 +3270,7 @@ def Shell.editJson (s : Shell) : JSON.Json :=
     ("menu",.bool s.menu),("context",.string s.context),("contextLink",.string s.contextLink),
     ("contextSelection",.bool s.contextSelection),("popup",.bool s.popup),
     ("popupX",.number (toString s.popupX)),("popupY",.number (toString s.popupY)),("popupBoring",.bool s.popupBoring),
-    ("popupTabs",.bool s.popupTabs)]
+    ("popupTabs",.bool s.popupTabs),("popupField",.string s.popupField)]
 
 #guard submit "http://example.org/" == .page "http://example.org/"
 #guard submit "example.org" == .page "https://example.org"
@@ -3365,5 +3530,45 @@ private def tabsPress : Shell :=
 #guard (popupRows (({scale := 3, tabs := Array.replicate 30 {}} : Shell).openTabsPopup true 1170 2532)).length == popupTabRows + 2
 -- The menu is drawn over the chrome's nodes.
 #guard (nodes touchPress 1170).length > (nodes touchPress.closePopup 1170).length
+
+-- The tap highlight: drawn over the page, and the frame is a plain frame.
+#guard (Shell.ofJson (.object [("linkPress",.array [.number "10",.number "300",.number "120",.number "40"])])).linkPress == some (10,300,120,40)
+#guard drawsOverPage {linkPress := some (10,300,120,40)} && !drawsOverPage {}
+#guard (nodes {linkPress := some (10,300,120,40)} 1170).length > (nodes {} 1170).length
+-- The progress bar: a solid bar to loadPermille of the width.
+#guard (Shell.ofJson (.object [("loadProgress",.object [("elapsedMs",.number "3000"),("document",.bool false)])])).loadMs == 3000
+
+/-! Address field menus (issue 1473): paste on a phone. -/
+private def longUrl : String := "https://example.test/" ++ String.ofList (List.replicate 2400 'q')
+private def unfocusedField : Shell := ({scale := 3, address := "https://example.test/a"} : Shell)
+private def addressPress : Shell := unfocusedField.openFieldPopup true 1170 600
+#guard popupShown addressPress && popupRows addressPress == ["popupPasteGo","popupCopyAddress"]
+#guard (popupRows addressPress).map (popupRowLabel addressPress) == ["Paste and Go","Copy"]
+#guard popupTitle addressPress 1170 == "https://example.test/a"
+#guard addressPress.popupY ≥ height addressPress 1170
+#guard (popupBoxes addressPress 1170).all fun (name,x,y,w,h) => h == 0 || hit addressPress 1170 (x+w/2) (y+h/2) == some name
+#guard pressable addressPress "popupPasteGo" && !pressable addressPress "fieldPaste" && !pressable addressPress "popupCopy"
+#guard (popupRows addressPress).map fieldAction == [some ("paste","pasteGo"),some ("copy","")]
+-- The focused field: the edit menu, with no title; its rows follow the selection.
+private def caretField : Shell := {unfocusedField with focused := true, cursor := 5, anchor := 5}
+private def editPress : Shell := caretField.openFieldPopup true 1170 600
+#guard popupShown editPress && popupRows editPress == ["fieldSelectAll","fieldPaste"] && popupTitle editPress 1170 == ""
+#guard (popupBoxes editPress 1170).all fun (name,x,y,w,h) => h == 0 || hit editPress 1170 (x+w/2) (y+h/2) == some name
+#guard popupRows ({caretField with anchor := 2}.openFieldPopup true 1170 600) == ["fieldCut","fieldCopy","fieldPaste","fieldSelectAll"]
+#guard popupRows ({caretField with anchor := 0, cursor := 22}.openFieldPopup true 1170 600) == ["fieldCut","fieldCopy","fieldPaste"]
+#guard popupRows ({caretField with address := "", cursor := 0, anchor := 0}.openFieldPopup true 1170 600) == ["fieldPaste"]
+#guard (popupRows editPress).map (popupRowLabel editPress) == ["Select All","Paste"]
+-- The state goes to the host and back; an edit or a key closes the menu.
+#guard popupShown (Shell.ofJson editPress.editJson) && (Shell.ofJson editPress.editJson).popupField == "edit"
+#guard !popupShown (editPress.edit "selectAll").1 && !popupShown (editPress.key 123) && !popupShown editPress.closePopup
+-- Not on a shown menu or a folded chrome.
+#guard fieldPopupAccepts unfocusedField (some "address") && !fieldPopupAccepts addressPress (some "address")
+#guard !fieldPopupAccepts unfocusedField (some "reload") && !fieldPopupAccepts {unfocusedField with collapse := 50} (some "address")
+-- A paste of a long wrapped address: the line breaks and the white space around them go, and the
+-- whole text is in the field with the caret at its end.
+private def wrapped : String := (String.ofList (longUrl.toList.take 1000)) ++ "\n   " ++ String.ofList (longUrl.toList.drop 1000)
+#guard ((caretField.edit "selectAll").1.edit "paste" wrapped).1.address == longUrl
+#guard ((caretField.edit "selectAll").1.edit "paste" wrapped).1.cursor == longUrl.length
+#guard (unfocusedField.edit "pasteGo" ("  " ++ wrapped ++ "\n")).2 == some longUrl
 
 end WebShell

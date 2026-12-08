@@ -24,6 +24,8 @@ unsafe extern "C" {
     fn bpk_view_set_build_commit(commit: *const c_char) -> i32;
     fn bpk_view_host_action(view: *mut c_void) -> *mut c_char;
     fn bpk_view_runtime_free(reply: *mut c_void);
+    fn bpk_view_surface_gone(view: *mut c_void);
+    fn bpk_view_set_pipeline_cache_dir(view: *mut c_void, path: *const c_char) -> i32;
     fn bpk_loop_create(view: *mut c_void, html: *const c_char, url: *const c_char,
         bundled_name: *const c_char, browser: u32, permit_audio: u32, layers: u32) -> *mut c_void;
     fn bpk_loop_destroy(frame_loop: *mut c_void);
@@ -137,8 +139,8 @@ pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setTl
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_create(
     mut env: JNIEnv, _class: JClass, html: JString, url: JString, bundled: JString,
-    fonts: JString, profile: JString, commit: JString, browser: jint, permit_audio: jint,
-    layers: jint) -> jlong {
+    fonts: JString, profile: JString, gpu_cache: JString, commit: JString, browser: jint,
+    permit_audio: jint, layers: jint) -> jlong {
     let (Some(html), Some(url), Some(bundled)) = (text(&mut env, &html), text(&mut env, &url),
         text(&mut env, &bundled)) else { return 0 };
     let view = unsafe { bpk_view_create() };
@@ -150,6 +152,9 @@ pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_creat
     }
     if let Some(dir) = text(&mut env, &profile) {
         unsafe { bpk_view_set_profile_dir(view, dir.as_ptr()) };
+    }
+    if let Some(dir) = text(&mut env, &gpu_cache) {
+        unsafe { bpk_view_set_pipeline_cache_dir(view, dir.as_ptr()) };
     }
     if let Some(c) = text(&mut env, &commit).filter(|c| !c.as_bytes().is_empty()) {
         unsafe { bpk_view_set_build_commit(c.as_ptr()) };
@@ -178,12 +183,16 @@ pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_destr
 }
 
 /// The surface was made or changed (`surface` not null) or destroyed (null). The next frame
-/// makes a new wgpu surface.
+/// makes a new wgpu surface on the kept device (`bpk_view_surface_gone`). Called on the render
+/// thread (`FoafnautActivity`), never on the main thread.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setSurface(
     env: JNIEnv, _class: JClass, handle: jlong, surface: JObject) {
     let Some(h) = host(handle) else { return };
-    unsafe { bpk_loop_invalidate(h.frame_loop) };
+    unsafe {
+        bpk_view_surface_gone(h.view);
+        bpk_loop_invalidate(h.frame_loop);
+    }
     if !h.window.is_null() {
         unsafe { ANativeWindow_release(h.window) };
         h.window = std::ptr::null_mut();

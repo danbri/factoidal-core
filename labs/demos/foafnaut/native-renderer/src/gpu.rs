@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use std::num::NonZeroU64;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::time::Instant;
 
 // The scene words go to the GPU as raw bytes; the WGSL reads them as little-endian.
@@ -673,6 +673,12 @@ pub struct Gpu<'window> {
     presented_composite: PresentationReceipt,
     /// A malformed composite can be refused before a compositor exists.
     decode_refused: bool,
+    /// `wgpu::util::pipeline_cache_key` of the adapter when the device has
+    /// `Features::PIPELINE_CACHE` (Vulkan); None otherwise.
+    pipeline_cache_key: Option<String>,
+    /// The Vulkan pipeline cache and its file (`use_pipeline_cache_dir`), and the
+    /// `PIPELINES_MADE` count at its last save.
+    pipeline_cache: Option<(wgpu::PipelineCache, std::path::PathBuf, u64)>,
 }
 
 /// What `Gpu::present_composite` did.
@@ -956,9 +962,18 @@ impl<'window> Gpu<'window> {
         } else {
             wgpu::Features::empty()
         };
+        // A pipeline cache where the backend has one (Vulkan): Android's drivers keep no
+        // cache of their own, and on the moto g06 (Mali-G52) 85% of the CPU samples of the
+        // first 20 s were in the driver (issue 1495).
+        let cache_features = adapter.features() & wgpu::Features::PIPELINE_CACHE;
+        let pipeline_cache_key = if cache_features.is_empty() {
+            None
+        } else {
+            wgpu::util::pipeline_cache_key(&adapter.get_info())
+        };
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_features: timer_features,
+                required_features: timer_features | cache_features,
                 required_limits: adapter.limits(),
                 ..Default::default()
             }))?;
@@ -986,7 +1001,57 @@ impl<'window> Gpu<'window> {
             layer_plans: Vec::new(),
             presented_composite: PresentationReceipt::default(),
             decode_refused: false,
+            pipeline_cache_key,
+            pipeline_cache: None,
         })
+    }
+
+    /// Keeps compiled pipelines in `dir` between runs (Vulkan only; a no-op on other
+    /// backends). The file is named by `wgpu::util::pipeline_cache_key` (driver and device),
+    /// so a cache of another driver is never given to this one; the driver also checks the
+    /// header and ignores data it does not accept (`fallback: true`). Returns the file when a
+    /// cache is in use. One line on standard error says whether data was read.
+    pub fn use_pipeline_cache_dir(&mut self, dir: &std::path::Path) -> Option<std::path::PathBuf> {
+        let key = self.pipeline_cache_key.as_ref()?;
+        let file = dir.join(key);
+        let data = std::fs::read(&file).ok();
+        // SAFETY: the data was written by `get_data` of a cache of the same key; with
+        // `fallback: true` the driver checks it and starts empty when it does not accept it.
+        let cache = unsafe {
+            self.device.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                label: Some("pipeline cache"),
+                data: data.as_deref(),
+                fallback: true,
+            })
+        };
+        eprintln!(
+            "{{\"gpuPipelineCache\":{{\"file\":{:?},\"readBytes\":{}}}}}",
+            file.display().to_string(),
+            data.as_ref().map_or(0, Vec::len)
+        );
+        if let Some(layers) = self.layers.as_mut() {
+            layers.pipeline_cache = Some(cache.clone());
+        }
+        self.pipeline_cache = Some((cache, file.clone(), PIPELINES_MADE.load(Ordering::Relaxed)));
+        Some(file)
+    }
+
+    /// Writes the pipeline cache to its file when a pipeline was made since the last write
+    /// (a new file, then a rename, so a stopped app leaves the old file or the new one).
+    fn save_pipeline_cache(&mut self) {
+        let made = PIPELINES_MADE.load(Ordering::Relaxed);
+        let Some((cache, file, saved)) = self.pipeline_cache.as_mut() else { return };
+        if *saved == made {
+            return;
+        }
+        *saved = made;
+        let Some(data) = cache.get_data() else { return };
+        let tmp = file.with_extension("tmp");
+        let written = std::fs::write(&tmp, &data).and_then(|()| std::fs::rename(&tmp, &*file));
+        match written {
+            Ok(()) => eprintln!("{{\"gpuPipelineCache\":{{\"savedBytes\":{}}}}}", data.len()),
+            Err(error) => eprintln!("{{\"gpuPipelineCache\":{{\"saveError\":{:?}}}}}", error.to_string()),
+        }
     }
 
     /// Bind the engine session/document which owns raster IDs before supplying
@@ -994,9 +1059,24 @@ impl<'window> Gpu<'window> {
     /// previous owner's identically numbered rasters or refusal receipts.
     pub fn bind_frame_owner(&mut self, owner: FrameOwner) {
         if self.presented_composite.bind(owner) {
-            self.layers = None;
+            // The rasters, their ids and the refusals belong to the old owner and go. The
+            // shader texts, pipelines, layouts and sampler belong to the device and stay
+            // (`Compositor::forget_owner`): until 2026-12-07 the whole compositor went, so each
+            // new document compiled the three layer pipelines again (moto g06, Mali-G52: about
+            // 25 s of CPU for each new document; issue 1495).
+            if let Some(layers) = self.layers.as_mut() {
+                layers.forget_owner();
+            }
             self.decode_refused = false;
         }
+    }
+
+    /// A new platform surface for the same view (Android: a new `ANativeWindow` after the app
+    /// comes back from the background). The device, the pipelines and the layer textures stay;
+    /// the next frame configures the new surface and draws in full.
+    pub fn replace_surface(&mut self, surface: wgpu::Surface<'window>) {
+        self.surface = surface;
+        self.invalidate_surface();
     }
 
     /// An exposure, resize or platform surface replacement needs a real draw,
@@ -1062,6 +1142,7 @@ impl<'window> Gpu<'window> {
             }),
             Payload::Composite(frame) => self.present_composite(engine, &frame),
         }
+        .inspect(|_| self.save_pipeline_cache())
     }
 
     /// Execute either existing frame wire while retaining its complete header.
@@ -1387,6 +1468,7 @@ impl<'window> Gpu<'window> {
                 && self.timer.is_some();
             let mut compositor = layers::Compositor::new(&self.device, &self.queue, timers);
             compositor.set_pool_budget(self.pool_budget);
+            compositor.pipeline_cache = self.pipeline_cache.as_ref().map(|(cache, _, _)| cache.clone());
             self.layers = Some(compositor);
         }
         let mut compositor = self.layers.take().expect("compositor made");
@@ -1567,6 +1649,8 @@ impl<'window> Gpu<'window> {
                 Some((_, Ok(text))) => text.as_str(),
                 _ => scene.wgsl.as_str(),
             };
+            let compile_start = Instant::now();
+            let wgsl_bytes = source.len();
             let shader = self
                 .device
                 .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1594,8 +1678,11 @@ impl<'window> Gpu<'window> {
                     depth_stencil: None,
                     multisample: wgpu::MultisampleState::default(),
                     multiview_mask: None,
-                    cache: None,
+                    cache: self.pipeline_cache.as_ref().map(|(cache, _, _)| cache),
                 });
+            // One line for each pipeline made: on a phone the driver's shader compiler can take
+            // seconds, and this is the only place that shows it (issue 1495).
+            pipeline_made("frame", wgsl_bytes, compile_start);
             // A bind group belongs to the layout of the pipeline that made it.
             self.group = None;
             self.pipeline = Some(CompiledPipeline {
@@ -2250,4 +2337,18 @@ mod surface_alpha_tests {
         assert_eq!(surface_alpha(&[M::PostMultiplied]), Some(M::PostMultiplied));
         assert_eq!(surface_alpha(&[]), None);
     }
+}
+
+/// One JSON line on standard error for a render pipeline that was made: its kind, the bytes of
+/// its WGSL and the wall time of `create_shader_module` plus `create_render_pipeline` (which is
+/// where the platform's shader compiler runs, on the calling thread, for Vulkan and Metal).
+/// Pipelines made in this process (`pipeline_made`): the pipeline cache is written when it moves.
+static PIPELINES_MADE: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn pipeline_made(kind: &str, wgsl_bytes: usize, start: Instant) {
+    PIPELINES_MADE.fetch_add(1, Ordering::Relaxed);
+    eprintln!(
+        "{{\"gpuPipeline\":{{\"kind\":\"{kind}\",\"wgslBytes\":{wgsl_bytes},\"ms\":{:.1}}}}}",
+        ms_since(start)
+    );
 }

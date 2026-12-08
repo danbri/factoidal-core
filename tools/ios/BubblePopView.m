@@ -71,6 +71,10 @@ extern int32_t bpk_view_set_build_commit(const char *);
 // item.
 extern char *bpk_view_context_menu(ViewHost *, double x, double y);
 extern char *bpk_view_host_action(ViewHost *);
+// Paste (issue 1473): the host action {"paste":MODE} asks for the pasteboard; the view reads
+// UIPasteboard then, never before (iOS shows a paste notice at each read), and gives the text
+// (NULL: none) with the same MODE. Answers the bpk_view_input bits.
+extern uint32_t bpk_view_paste(ViewHost *, const char *mode, const char *text);
 extern uint8_t bpk_view_address_focused(const ViewHost *);
 // Pan and pinch on the page in browser mode (issue 1473): content movement in UIKit points (the
 // next frame sends wheelMotion), and the end of a pinch (the engine chooses the text zoom).
@@ -1142,6 +1146,24 @@ static void logRuntimeError(NSString *problem) {
 - (BOOL)canBecomeFirstResponder {
     return _addressFocused;
 }
+
+// Command-V, C, X and A of a hardware keyboard reach the first responder as paste:, copy:, cut:
+// and selectAll: (UIResponderStandardEditActions). Each goes to the engine as the same key fact
+// (HID usage, Command); the engine decides the edit, and asks for the pasteboard for a paste.
+- (BOOL)canPerformAction:(SEL)action withSender:(id)sender {
+    if (_addressFocused && (action == @selector(paste:) || action == @selector(copy:) ||
+                            action == @selector(cut:) || action == @selector(selectAll:))) return YES;
+    return [super canPerformAction:action withSender:sender];
+}
+
+- (void)editKey:(int32_t)usage {
+    [self browserInput:kBrowserKey x:0 y:0 key:usage flags:2];
+}
+
+- (void)paste:(id)sender { [self editKey:UIKeyboardHIDUsageKeyboardV]; }
+- (void)copy:(id)sender { [self editKey:UIKeyboardHIDUsageKeyboardC]; }
+- (void)cut:(id)sender { [self editKey:UIKeyboardHIDUsageKeyboardX]; }
+- (void)selectAll:(id)sender { [self editKey:UIKeyboardHIDUsageKeyboardA]; }
 
 // The copy of the address field that UITextInput reads. The engine's indexes count Unicode
 // scalar values; UIKit's count UTF-16 code units (BubblePopTextIndex.h converts).
@@ -2884,6 +2906,16 @@ static double median(double *values, int count) {
     }
     if ([action[@"copy"] isKindOfClass:NSString.class]) {
         UIPasteboard.generalPasteboard.string = action[@"copy"];
+        return;
+    }
+    if ([action[@"paste"] isKindOfClass:NSString.class]) {
+        NSString *text = UIPasteboard.generalPasteboard.string;
+        BOOL wasFocused = _addressFocused;
+        [self fieldWillChange:wasFocused];
+        uint32_t bits = bpk_view_paste(_host, [action[@"paste"] UTF8String], text ? text.UTF8String : NULL);
+        [self fieldDidChange:wasFocused || (bits & kBrowserAddressFocused)];
+        [self takeBrowserBits:bits];
+        [self showKeyboard:(bits & kBrowserAddressFocused) != 0];
         return;
     }
     if (![action[@"share"] isKindOfClass:NSString.class]) return;

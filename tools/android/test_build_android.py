@@ -316,6 +316,36 @@ def main():
     check("expected failure (issue 1495): the platform fact on Android is still \"ios\"",
           android_platform is None)
 
+    # Expected failure, https://github.com/danbri/factoidal-core/issues/1495: Android gives no
+    # system font inventory (no fontconfig; /system/etc/fonts.xml is not read yet), so text uses
+    # the bundled fonts only. When a reader of fonts.xml lands, this check fails: make it plain.
+    fonts_rs = open(os.path.join(REPO, "labs", "demos", "foafnaut", "native-core", "src",
+                                 "system_fonts.rs")).read()
+    android_fonts = fonts_rs[fonts_rs.index('#[cfg(target_os = "android")]\nfn list_installed'):]
+    android_fonts = android_fonts[:android_fonts.index("\n}\n")]
+    check("expected failure (issue 1495): Android lists no system fonts (no error line, no fc-list)",
+          "Ok(None)" in android_fonts and "fc-list" not in android_fonts
+          and 'not(target_os = "android")' in fonts_rs)
+
+    # The host's threads (moto g06, 2026-12-07: "not responding" at start and after a return to
+    # the app): no library call on the main thread; the render thread has its own Choreographer.
+    app = os.path.join(REPO, "tools", "android", "app", "java", "org", "factoidal", "foafnaut", "android")
+    act = open(os.path.join(app, "FoafnautActivity.java")).read()
+    pv = open(os.path.join(app, "PageView.java")).read()
+    check("PageView makes no direct library call (each goes through activity.send)",
+          re.search(r"BubblePopNative\.\w+\(host", pv) is None and "activity.take(" not in pv)
+    check("surface callbacks only post to the render thread",
+          all(("render.post(" in body and "BubblePopNative." not in body.split("render.post(")[0])
+              for body in [act[act.index(m):act.index("\n    }\n", act.index(m))]
+                           for m in ("public void surfaceChanged(", "public void surfaceDestroyed(")]))
+    check("the render thread has a large stack and its own Looper",
+          "RENDER_STACK_BYTES = 64L << 20" in act and "Looper.prepare()" in act
+          and "Choreographer.getInstance().postFrameCallback(frame)" in act)
+    jni = open(os.path.join(REPO, "tools", "android", "jni-host", "src", "lib.rs")).read()
+    check("a new or lost surface makes the view host replace its wgpu surface on the kept device",
+          "bpk_view_surface_gone(h.view)" in jni and "fn replace_surface" in open(os.path.join(
+              REPO, "labs", "demos", "foafnaut", "native-renderer", "src", "gpu.rs")).read())
+
     passed = sum(T.RESULTS)
     print("%d pass, %d fail (out of %d)" % (passed, len(T.RESULTS) - passed, len(T.RESULTS)))
     sys.exit(0 if passed == len(T.RESULTS) else 1)
