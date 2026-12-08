@@ -1,0 +1,91 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: mathematical consequence. Says: two coprime divisors combine
+into a product divisor. Does not say: arbitrary overlapping factors combine. -/
+theorem g1_order_cert_combine (u v t : Nat)
+    (hu : u ∣ t) (hv : v ∣ t) (hg : Nat.gcd u v = 1) : u*v ∣ t := by
+  obtain ⟨k, hk⟩ := hv
+  have h : u ∣ k*v := by simpa only [hk, Nat.mul_comm v k] using hu
+  have h' := (Nat.dvd_mul_gcd_iff_dvd_mul (k := u) (n := k) (m := v)).mpr h
+  have hd : u ∣ k := by simpa [hg] using h'
+  obtain ⟨j, hj⟩ := hd
+  refine ⟨j, ?_⟩
+  rw [hk, hj]
+  ac_rfl
+
+/-- Kind: mathematical consequence. Says: a nonempty bounded set of
+nontrivial divisors has a least member. Does not say: n is prime. -/
+theorem g1_order_cert_least_divisor (n b : Nat) :
+    (∃ d : Nat, 1 < d ∧ d ≤ b ∧ d ∣ n) →
+    ∃ d : Nat, 1 < d ∧ d ≤ b ∧ d ∣ n ∧
+      (∀ j : Nat, 1 < j → j < d → ¬ j ∣ n) := by
+  classical
+  induction b with
+  | zero =>
+    intro h
+    obtain ⟨d, hp, hb, _⟩ := h
+    omega
+  | succ b ih =>
+    intro h
+    by_cases hs : ∃ d : Nat, 1 < d ∧ d ≤ b ∧ d ∣ n
+    · obtain ⟨d, hp, hb, hd, hm⟩ := ih hs
+      exact ⟨d, hp, by omega, hd, hm⟩
+    · obtain ⟨d, hp, hb, hd⟩ := h
+      refine ⟨d, hp, hb, hd, ?_⟩
+      intro j hj hjd hdiv
+      exact hs ⟨j, hj, by omega, hdiv⟩
+
+/-- Kind: mathematical consequence. Says: a factor F larger than the
+square root of n, dividing d-1 for every prime divisor d, excludes
+proper divisors of n. Does not say: certificate witnesses alone establish
+the hypothesis on prime divisors. -/
+theorem g1_order_cert_prime_factor_bound (n F : Nat)
+    (hn : 1 < n) (hs : n < F*F)
+    (h : ∀ d : Nat, d ∣ n → 1 < d →
+      (∀ t : Nat, t ∣ d → t = 1 ∨ t = d) → F ∣ d-1) :
+    ∀ t : Nat, t ∣ n → t = 1 ∨ t = n := by
+  obtain ⟨d, hd2, hdle, hd, hmin⟩ :=
+    g1_order_cert_least_divisor n n ⟨n, hn, Nat.le_refl _, ⟨1, by simp⟩⟩
+  have hprime : ∀ t : Nat, t ∣ d → t = 1 ∨ t = d := by
+    intro t ht
+    by_cases h1 : t = 1
+    · exact Or.inl h1
+    by_cases he : t = d
+    · exact Or.inr he
+    have hpos := Nat.pos_of_dvd_of_pos ht (by omega)
+    have hle := Nat.le_of_dvd (by omega : 0 < d) ht
+    exact False.elim (hmin t (by omega) (by omega) (Nat.dvd_trans ht hd))
+  have hFd := Nat.le_of_dvd (by omega : 0 < d-1) (h d hd hd2 hprime)
+  have he : d = n := by
+    by_cases he : d = n
+    · exact he
+    obtain ⟨k, hk⟩ := hd
+    have hk2 : 1 < k := by
+      by_cases hz : k = 0
+      · simp [hz] at hk
+        omega
+      · by_cases ho : k = 1
+        · simp [ho] at hk
+          omega
+        · omega
+    have hkd : k ∣ n := ⟨d, by rw [hk, Nat.mul_comm d k]⟩
+    have hdk : d ≤ k := by
+      by_cases hh : k < d
+      · exact False.elim (hmin k hk2 hh hkd)
+      · omega
+    have hmul : F*F ≤ d*k := Nat.mul_le_mul (by omega) (by omega)
+    rw [← hk] at hmul
+    omega
+  intro t ht
+  by_cases h1 : t = 1
+  · exact Or.inl h1
+  by_cases htn : t = n
+  · exact Or.inr htn
+  have hp := Nat.pos_of_dvd_of_pos ht (by omega)
+  have hle := Nat.le_of_dvd (by omega : 0 < n) ht
+  exact False.elim (hmin t (by omega) (by omega) ht)
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_combine
+#print axioms EthereumConsensus.BLS.g1_order_cert_least_divisor
+#print axioms EthereumConsensus.BLS.g1_order_cert_prime_factor_bound
+end EthereumConsensus.BLS

@@ -1,0 +1,49 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: executable refinement. A square with a residue-one witness at the
+field exponent is recovered by the actual fixed-fuel root calculation.
+Does not say: the field modulus is prime or the subsequent sign choice is complete. -/
+theorem g1_order_cert_recovery_square (rhs y : Nat)
+    (h : rhs = y^2 % modulus) (hf : y^(modulus-1)%modulus = 1) :
+    sq (powLoop 381 rhs ((modulus+1)/4) 1) = rhs := by
+  let e := (modulus+1)/4
+  change sq (powLoop 381 rhs e 1) = rhs
+  have hr := g1_order_cert_runtime_recovery_pow rhs
+  change powLoop 381 rhs e 1 = rhs^e % modulus at hr
+  have he : 2*(e*2) = (modulus-1)+2 := by decide
+  calc
+    sq (powLoop 381 rhs e 1) = ((rhs^e % modulus)^2)%modulus := by
+      rw [hr]
+      simp only [sq, mulF, Nat.pow_two]
+    _ = (rhs^(e*2))%modulus := by
+      rw [← Nat.pow_mod (rhs^e) 2 modulus, ← Nat.pow_mul]
+    _ = (y^(2*(e*2)))%modulus := by
+      rw [h, ← Nat.pow_mod (y^2) (e*2) modulus, ← Nat.pow_mul]
+    _ = (y^(modulus-1)*y^2)%modulus := by rw [he, Nat.pow_add]
+    _ = rhs := by
+      rw [Nat.mul_mod, hf, Nat.one_mul, Nat.mod_mod, h]
+
+/-- Kind: executable refinement. Zero has a recovered square root of zero. -/
+theorem g1_order_cert_recovery_zero :
+    sq (powLoop 381 0 ((modulus+1)/4) 1) = 0 := by
+  have zeroSquare (n : Nat) (hn : 0 < n) : sq ((0 : Nat)^n % modulus) = 0 := by
+    rw [Nat.zero_pow hn]
+    simp [sq, mulF]
+  have hn : 0 < (modulus+1)/4 := by decide
+  exact (congrArg sq (g1_order_cert_runtime_recovery_pow 0)).trans
+    (zeroSquare ((modulus+1)/4) hn)
+
+/-- Kind: mathematical consequence. A successful square check supplies a
+canonical square witness, without assuming that the modulus is prime. -/
+theorem g1_order_cert_recovery_witness (rhs : Nat)
+    (h : sq (powLoop 381 rhs ((modulus+1)/4) 1) = rhs) :
+    ∃ y : Nat, y < modulus ∧ y^2%modulus = rhs := by
+  refine ⟨powLoop 381 rhs ((modulus+1)/4) 1, ?_, ?_⟩
+  · rw [g1_order_cert_runtime_recovery_pow]
+    exact Nat.mod_lt _ (by decide)
+  · simpa only [sq, mulF, Nat.pow_two] using h
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_recovery_square
+#print axioms EthereumConsensus.BLS.g1_order_cert_recovery_zero
+#print axioms EthereumConsensus.BLS.g1_order_cert_recovery_witness
+end EthereumConsensus.BLS
