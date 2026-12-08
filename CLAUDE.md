@@ -1936,6 +1936,16 @@ integrate with OS (pasting, virtual keyboards etc.)."
 - A behaviour that is written in a host language and is not an OS operation is a defect: it gets an issue
   and is moved to Lean.
 
+### Release 0.42.0 tonight; limits may be raised (owner, 2026-12-08)
+
+Owner, 2026-12-08, verbatim: "yes you have permission to raise all these limits tonight, as pragmatism
+requires. Just report on it all at end of night ie. Weds breakfast uk time. DO NOT GET BLOCKED."
+
+- For the night of 2026-12-08, the release manager may raise a size budget or a similar gate limit that
+  blocks the release, with the measured value and the reason written beside it. Every raise is in the
+  morning report.
+- Report: Wednesday 2026-12-09, breakfast UK time.
+
 ### Settings: "Boring mode: on" first (owner, 2026-12-07)
 
 Owner, 2026-12-07, verbatim: "First option in Settings should be: Boring mode: on. This will try to
