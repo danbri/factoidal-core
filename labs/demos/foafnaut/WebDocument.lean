@@ -2271,6 +2271,120 @@ def withCanvasNodes (tree : List Rendering.Node) (canvases : List (Nat × Render
       | none => true
     before ++ node :: after) tree
 
+/-- The top-level nodes of the scene cut at the page canvases, in paint order: runs of nodes
+(`.inl`) and canvas sources (`.inr`), placed as `withCanvasNodes` places the canvas rectangles
+(`canvasSegments_flatten`: the runs and the canvases in this order are the tree that
+`withCanvasNodes` gives). Empty runs are left out. For the composite frame of a canvas page
+(`canvasFixedItems`): each run is a raster, each canvas a pixel raster between them. -/
+def canvasSegments (tree : List Rendering.Node) (canvases : List Nat) :
+    List (Sum (List Rendering.Node) Nat) :=
+  let placed := canvases.foldl (fun (acc : List (Sum Rendering.Node Nat)) source =>
+    let (before, after) := acc.span fun t => match t with
+      | .inl n => match nodeMinSource n with
+        | some k => k ≤ source
+        | none => true
+      | .inr s => s ≤ source
+    before ++ .inr source :: after) (tree.map Sum.inl)
+  let (segs, cur) := placed.foldl (fun ((segs : List (Sum (List Rendering.Node) Nat)), (cur : List Rendering.Node)) t =>
+    match t with
+    | .inl n => (segs, n :: cur)
+    | .inr s => (segs ++ [Sum.inl cur.reverse, Sum.inr s], [])) ([], [])
+  let all : List (Sum (List Rendering.Node) Nat) := segs ++ [Sum.inl cur.reverse]
+  all.filter fun x => match x with
+    | Sum.inl [] => false
+    | _ => true
+
+/-- The script store of the page's session with `f` applied (BubblePopJS, else the interpreter). -/
+def mapHeldCanvases (held : WebScripts.Held) (f : L4Factoidal.PageCanvas.Store → L4Factoidal.PageCanvas.Store) :
+    WebScripts.Held :=
+  let page := fun (h : L4Factoidal.WasmVM.Hosts.Page.Host) => { h with dom := { h.dom with canvas := f h.dom.canvas } }
+  { held with
+    session := held.session.map fun (id, s, m) => (id, { s with host := page s.host }, m),
+    leanSession := held.leanSession.map fun (id, s, m) => (id, s.setHost (page s.host), m) }
+
+/-- The pixel raster of the canvas of node `source` (contract 9.11 of the layers record; issue
+https://github.com/danbri/factoidal-core/issues/1502): the canvas bitmap (premultiplied, as the
+texture takes it: no conversion) drawn over its layout box `b`, moved by `(dx, dy)` target pixels,
+with the scissor `clip`. The damage is the canvas's rectangle drawn since the host last had its
+pixels (`Canvas.damage`, reset by `PageCanvas.Store.sent` after each composite frame). The key
+names the canvas and its size: a new size is a new texture. -/
+def canvasFixedItem (source : Nat) (c : L4Factoidal.PageCanvas.Canvas) (b : Rendering.Layout.Box)
+    (dx dy : Float) (clip : Option (Nat × Nat × Nat × Nat × UInt32)) : Option WebLayers.Fixed :=
+  if c.width == 0 || c.height == 0 || !(b.width > (0 : Float)) || !(b.height > (0 : Float)) then none else
+  let d := c.damage.within c.width c.height
+  let m : Rendering.Transform := ⟨b.width / Float.ofNat c.width, 0, 0, b.height / Float.ofNat c.height, b.x + dx, b.y + dy⟩
+  let px : WebLayers.Pixels := ⟨c.bitmap, if c.dirty && d.w > 0 && d.h > 0 then some (d.x, d.y, d.w, d.h) else none⟩
+  let item : WebLayers.Fixed := {
+    key := s!"canvas|{source}|{c.width}x{c.height}", width := c.width, height := c.height,
+    transform := some m, scissor := clip, pixels := some px,
+    scene := fun _ => {width := 1, height := 1, mapping := {viewportWidth := 1, viewportHeight := 1}, tree := []} }
+  some item
+
+/-- The canvases of a render (issue https://github.com/danbri/factoidal-core/issues/1502): the
+sources of the `canvas` elements whose script drew a bitmap, in the order of `canvasImageNodes`
+(none for a host that blits page canvases itself, `layers:true`); the script store; and whether
+their pixels wait for pixel rasters (`compositeLayers: 1` with `compositeCanvas`, no CSS
+animation), so that the frame does not make the image nodes (`Canvas.straight` of every pixel:
+about 26% of the render of Particle Rex on Linux, 2026-12-08). -/
+def canvasPlanOf (request : JSON.Json) (dom : DOM.Dom) (boxes : Array Rendering.Layout.Box) (paintEmpty : Bool)
+    (scripts : WebScripts.Held) : List Nat × Option L4Factoidal.PageCanvas.Store × Bool :=
+  if request.field? "layers" == some (.bool true) then ([], none, false) else
+  let cs := canvasBoxes dom boxes
+  if cs.isEmpty then ([], none, false) else
+  match heldCanvases scripts with
+  | none => ([], none, false)
+  | some store =>
+    let sources := cs.reverse.filterMap fun b => match store.canvases.get? b.source with
+      | some c => if c.width == 0 || c.height == 0 || !(b.width > (0 : Float)) || !(b.height > (0 : Float)) then none
+        else some b.source
+      | none => none
+    let deferred := !sources.isEmpty && paintEmpty && natField request "compositeLayers" == 1 &&
+      request.field? "compositeCanvas" == some (.bool true)
+    (sources, some store, deferred)
+
+/-- The canvas images of a plain frame (`canvasImageNodes`). -/
+def canvasNodesOf (store : Option L4Factoidal.PageCanvas.Store) (cs : List Rendering.Layout.Box) :
+    List (Nat × Rendering.Node) :=
+  match store with
+  | some store => canvasImageNodes store cs
+  | none => []
+
+/-- The pixel items (`canvasFixedItem`) of the canvas of node `source`, moved by `(dx, dy)`. -/
+def canvasItemsAt (store : Option L4Factoidal.PageCanvas.Store) (cs : List Rendering.Layout.Box)
+    (dx dy : Float) (clip : Option (Nat × Nat × Nat × Nat × UInt32)) (source : Nat) : List WebLayers.Fixed :=
+  match store with
+  | none => []
+  | some store => match store.canvases.get? source, cs.find? (·.source == source) with
+    | some c, some b => (canvasFixedItem source c b dx dy clip).toList
+    | _, _ => []
+
+/-- The fixed items of a canvas page with no chrome: each run of the page as one raster of the
+target's size (`key` names the layout, size and fonts), each canvas a pixel item between them. -/
+def canvasRunItems (page : Rendering.Scene) (sources : List Nat) (store : Option L4Factoidal.PageCanvas.Store)
+    (cs : List Rendering.Layout.Box) (key : String) (width height : Nat) : List WebLayers.Fixed :=
+  (canvasSegments page.tree sources).zipIdx.flatMap fun (part, i) => match part with
+    | .inl nodes =>
+      let item : WebLayers.Fixed := {
+        key := s!"run{i}|{key}", width := width, height := height,
+        scene := fun _ => {page with tree := nodes} }
+      [item]
+    | .inr source => canvasItemsAt store cs 0 0 none source
+
+/-- The fixed items of a canvas page in the browser (scroll tiles, record section 14 of the
+layers record): the runs of the page as tiles (`tiles page prefix decor`, `scrollFixedItems`),
+each canvas a pixel item between them at its row below the chrome, then the scroll indicator and
+the chrome. -/
+def canvasScrollItems (page : Rendering.Scene) (sources : List Nat) (store : Option L4Factoidal.PageCanvas.Store)
+    (cs : List Rendering.Layout.Box) (shell : WebShell.Shell) (width height : Nat) (pullShown : Int)
+    (tiles : Rendering.Scene → String → Bool → List WebLayers.Fixed) : List WebLayers.Fixed :=
+  let top := min height (WebShell.height shell width)
+  let dy : Float := Float.ofInt ((top : Int) - (shell.scroll : Int) + pullShown)
+  let decor := (tiles {page with tree := []} "decor" true).filter fun i =>
+    i.key.startsWith "thumb|" || i.key.startsWith "chrome|"
+  ((canvasSegments page.tree sources).zipIdx.flatMap fun (part, i) => match part with
+    | .inl nodes => tiles {page with tree := nodes} s!"tile{i}" false
+    | .inr source => canvasItemsAt store cs 0 dy (some (0, top, width, height, 0)) source) ++ decor
+
 /-- Each canvas box in the page layer of band `b`: its rectangle (layer pixels) and the
 part of it inside the layer (`clip`), for the host's blit. Boxes outside are left out. -/
 def canvasRects (cs : List Rendering.Layout.Box) (b : Band) (width : Nat) : JSON.Json :=
@@ -3247,6 +3361,91 @@ def bundledFontRuns (dom : DOM.Dom) : Array String := Id.run do
         !Rendering.SfntProfile.inUnrendered dom id then
       runs := runs.push node.data
   return runs
+
+/-- The string literals of JavaScript source text, as written (escapes kept), from a scan that
+knows quotes, escapes, line and block comments and nothing more (a regular expression literal or
+a template substitution is read as code). It is for the font preload of canvas scripts
+(`canvasScriptFonts`), not for running code. -/
+def jsStringLiterals (src : String) : Array String := Id.run do
+  -- mode 0 code, 1 in a string, 2 line comment, 3 block comment
+  let mut mode := 0
+  let mut quote := ' '
+  let mut esc := false
+  let mut prev := ' '
+  let mut cur := ""
+  let mut out := #[]
+  for c in src.toList do
+    if mode == 1 then
+      if esc then
+        cur := cur.push c
+        esc := false
+      else if c == '\\' then
+        cur := cur.push c
+        esc := true
+      else if c == quote then
+        out := out.push cur
+        cur := ""
+        mode := 0
+      else cur := cur.push c
+      prev := ' '
+    else if mode == 2 then
+      if c == '\n' then mode := 0
+      prev := ' '
+    else if mode == 3 then
+      if prev == '*' && c == '/' then
+        mode := 0
+        prev := ' '
+      else prev := c
+    else if c == '"' || c == '\'' || c == '`' then
+      mode := 1
+      quote := c
+      cur := ""
+      prev := ' '
+    else if prev == '/' && c == '/' then
+      mode := 2
+      prev := ' '
+    else if prev == '/' && c == '*' then
+      mode := 3
+      prev := ' '
+    else prev := c
+  return out
+
+#guard jsStringLiterals "const F = 'Silkscreen,\"Courier New\",monospace'; // 'no'\nx(\"\\u266A\") /* \"no\" */ `t`" ==
+  #["Silkscreen,\"Courier New\",monospace", "\\u266A", "t"]
+
+/-- What the inline classic scripts that draw canvas text (they name `fillText`, `strokeText` or
+`measureText`) ask of the bundled fonts, before they run: their string literals as text runs
+(the characters they may draw), and whether a literal that is a font value (a `font` shorthand,
+or a family list that names a family the engine knows) resolves to the serif face or to the
+monospace face (`FontFaceRule.genericOf`). Canvas text is shaped with the fonts held when it is
+drawn (`PageCanvas.Text.shape`), and a script can draw at start and keep what it drew
+(Particle Rex rasters each emoji sprite once): so the host loads these fonts before the scripts
+start (issue https://github.com/danbri/factoidal-core/issues/1502). A script that builds its
+text at run time (`String.fromCodePoint`, escapes) or comes from a `src` file is not seen. -/
+def canvasScriptFonts (dom : DOM.Dom) (held : List String) : Array String × Bool × Bool := Id.run do
+  let mut runs := #[]
+  let mut serif := false
+  let mut mono := false
+  let known := fun (n : String) => Rendering.FontFaceRule.serifNames.contains n ||
+    Rendering.FontFaceRule.monoNames.contains n || Rendering.FontFaceRule.firstFontNames.contains n ||
+    Rendering.FontFaceRule.endsSearch [] n
+  for id in dom.treeOrder 0 do
+    let node := dom.get id
+    if !(WebRenderScript.isScriptElement node) || !(WebRenderScript.scriptSrc node).isEmpty then continue
+    let text := (dom.textContent id).getD ""
+    if !(["fillText", "strokeText", "measureText"].any fun w => (text.splitOn w).length > 1) then continue
+    for lit in jsStringLiterals text do
+      runs := runs.push lit
+      let family := match L4Factoidal.PageCanvas.Text.parseFont? lit with
+        | some f => f.family
+        | none => lit
+      let names := (Rendering.CSS.familyList family).map (·.toLower)
+      if names.any known then
+        match Rendering.FontFaceRule.genericOf held names with
+        | .serif => serif := true
+        | .monospace => mono := true
+        | .first => pure ()
+  return (runs, serif, mono)
 
 /-- The `bundledFonts` answer: `fonts`, the pinned files, and `systemFonts`, the installed faces
 (`WebSystemFonts.plan`). A system face has `after`: the host loads it after that many items of
@@ -6110,7 +6309,8 @@ that hold it are held ahead, at most `WebLayers.maxAheadTiles`.
 indicator of the plain frame). -/
 def scrollFixedItems (page : Rendering.Scene) (shell : WebShell.Shell) (width height : Nat)
     (addressFont : WebShell.AddressFont) (fonts : List (String × String)) (serial content : Nat)
-    (motion : Int) (tileRows : Nat) (pullShown : Int := 0) (ahead : Nat := 0) : List WebLayers.Fixed :=
+    (motion : Int) (tileRows : Nat) (pullShown : Int := 0) (ahead : Nat := 0)
+    (tilePrefix : String := "tile") (decor : Bool := true) : List WebLayers.Fixed :=
   let top := min height (WebShell.height shell width)
   let view := height - top
   let scroll := shell.scroll
@@ -6120,7 +6320,7 @@ def scrollFixedItems (page : Rendering.Scene) (shell : WebShell.Shell) (width he
   let fontKey := toString fonts
   let pageClip : Option (Nat × Nat × Nat × Nat × UInt32) := some (0,top,width,height,0)
   let tile := fun (k : Nat) (draw : Bool) => ({
-    key := s!"tile|{serial}|{page.width}|{rows}|{k}", width := page.width, height := rows,
+    key := s!"{tilePrefix}|{serial}|{page.width}|{rows}|{k}", width := page.width, height := rows,
     scene := fun _ => pageLayer page [] ⟨k*rows,rows⟩,
     dy := (top : Int) + ((k*rows : Nat) : Int) - (scroll : Int) + pullShown, scissor := pageClip, draw } : WebLayers.Fixed)
   let thumb : List WebLayers.Fixed := match WebShell.scrollThumb shell width view content with
@@ -6142,7 +6342,8 @@ def scrollFixedItems (page : Rendering.Scene) (shell : WebShell.Shell) (width he
     key := "chrome|" ++ toString width ++ "|" ++ shellKey ++ "|" ++ mappingKey ++ "|" ++ fontKey,
     width := width, height := chromeRows, scene := fun _ => chromeLayer shell page width addressFont,
     scissor := some (0,0,width,min height chromeRows,0) }
-  drawn.map (tile · true) ++ ahead.map (tile · false) ++ thumb ++ (if top == 0 then [] else [chrome])
+  drawn.map (tile · true) ++ ahead.map (tile · false) ++
+    (if decor then thumb ++ (if top == 0 then [] else [chrome]) else [])
 
 /-- A fallback frame of a host that asked for composite frames: today's packet with
 `compositeFallback` (contract 9.7). -/
@@ -6194,6 +6395,56 @@ theorem pageViewportIn_below (top width height : Nat) (h : top < height) :
 
 #guard pageViewportIn 120 1170 2400 == (0, 120, 1170, 2280)
 #guard pageViewportIn 300 800 200 == (0, 300, 800, 1)
+
+/-- After a composite frame of a canvas page the host has the canvas pixels: the next frame sends
+only what is drawn after it (`PageCanvas.Store.sent`). A fallback frame drew the canvases in its
+scene and leaves the damage as it was. -/
+def canvasesSent {M : Type → Type} [Monad M] (outcome : WebLayers.Outcome) : DocM M Unit := do
+  if let .composite _ := outcome then
+    modify fun e => {e with scripts := mapHeldCanvases e.scripts L4Factoidal.PageCanvas.Store.sent}
+
+/-- The composite frame of a browser page in a host that composites and scrolls: the scroll tiles,
+the indicator and the chrome as fixed rasters (record section 14 of the layers record,
+`scrollFixedItems`). With `canvases` (the page scene with no canvas rectangle, the canvas
+sources, the script store and the canvas boxes), the page runs between its canvases as tiles and
+each canvas as a pixel raster (`canvasScrollItems`, issue
+https://github.com/danbri/factoidal-core/issues/1502). -/
+def scrollFixedFrame {M : Type → Type} [Monad M] (laid : Laid) (request : JSON.Json) (shell : WebShell.Shell)
+    (width height : Nat) (scene : Rendering.Scene) (addressFont : WebShell.AddressFont)
+    (fonts : List (String × String)) (scrollContent : Nat) (pullShown : Int)
+    (canvases : Option (Rendering.Scene × List Nat × Option L4Factoidal.PageCanvas.Store × List Rendering.Layout.Box)) :
+    DocM M WebLayers.Outcome := do
+  let input := compositeInput laid request {} false width height [] (some scene) WebLayers.fixedView
+  let capLayer := match input.layerBytes with
+    | some b => min b WebLayers.layerCap
+    | none => WebLayers.layerCap
+  let motion := match request.field? "wheelMotion" with
+    | some (.number n) => n.toInt?.getD 0
+    | _ => 0
+  let tiles := fun (page : Rendering.Scene) (tilePrefix : String) (decor : Bool) =>
+    scrollFixedItems page shell width height addressFont fonts laid.serial
+      scrollContent motion (WebLayers.tileRowsFor page.width capLayer) pullShown
+      (natField request "flingRemaining") tilePrefix decor
+  let items := match canvases with
+    | none => tiles scene "tile" true
+    | some (page, sources, store, cs) => canvasScrollItems page sources store cs shell width height pullShown tiles
+  let (outcome,st) := WebLayers.fixedFrameOf (← get).layers input items
+  modify fun e => {e with layers := st}
+  if canvases.isSome then canvasesSent outcome
+  return outcome
+
+/-- The composite frame of a canvas page with no chrome (`canvasRunItems`): the fixed rasters of
+its runs and the pixel rasters of its canvases (issue
+https://github.com/danbri/factoidal-core/issues/1502). -/
+def canvasRunFrame {M : Type → Type} [Monad M] (laid : Laid) (request : JSON.Json) (width height : Nat)
+    (page : Rendering.Scene) (sources : List Nat) (store : Option L4Factoidal.PageCanvas.Store)
+    (cs : List Rendering.Layout.Box) (fonts : String) : DocM M WebLayers.Outcome := do
+  let input := compositeInput laid request {} false width height [] (some page) WebLayers.fixedView
+  let items := canvasRunItems page sources store cs s!"{laid.serial}|{width}|{height}|{fonts}" width height
+  let (outcome,st) := WebLayers.fixedFrameOf (← get).layers input items
+  modify fun e => {e with layers := st}
+  canvasesSent outcome
+  return outcome
 
 /-- A document request, with `laidOut` as the layout of a render. `run` passes the
 kept layout (`Engine.frame`); `runUncached` passes `layOut`, so that tests compare the two. With
@@ -6444,7 +6695,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       n.type == .element && n.ns == some DOM.svgNS && n.lname == "text"
     if op == "bundledFonts" && request.field? "fallbackOnly" == some (.bool true) then
       let held := ((← get).holds.font.map (fun h => h.fonts.toList.map (·.family))).getD []
-      let runs := bundledFontRuns dom
+      let runs := bundledFontRuns dom ++ (canvasScriptFonts dom held).1
       let system := match WebSystemFonts.inventory? Rendering.FontPolicy.Policy.standard request with
         | some inv => WebSystemFonts.plan inv runs held false false false
         | none => {}
@@ -6468,16 +6719,18 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let held := (holds.font.map (fun h => h.fonts.toList.map (·.family))).getD []
       let rawRuns := bundledFontRuns dom
       let shellMono := shell.isSome && holds.mono.isEmpty
-      if rawRuns.isEmpty && !Rendering.Generated.used rules then
+      -- the text of the page's canvas scripts (issue 1502): they draw with these fonts at start
+      let (canvasRuns,canvasSerif,canvasMono) := canvasScriptFonts dom held
+      if rawRuns.isEmpty && canvasRuns.isEmpty && !Rendering.Generated.used rules then
         return (bundledFontAnswer (WebBundledFonts.standardRequests false false shellMono []),#[])
       let url := str request "url"
       let state ← elementState dom url request
       let (drawn,styles) ← Rendering.Generated.styled none (styleAttributesAbsolute dom url) rules textScale state
       let drawn := Rendering.Generated.flattenContents drawn styles
-      let runs := bundledFontRuns drawn
+      let runs := bundledFontRuns drawn ++ canvasRuns
       let wantSans := holds.font.isNone && !runs.isEmpty
-      let wantSerif := holds.serif.isEmpty && textWantsSerif held drawn styles
-      let wantMono := holds.mono.isEmpty && (shell.isSome || textWants .monospace held drawn styles)
+      let wantSerif := holds.serif.isEmpty && (canvasSerif || textWantsSerif held drawn styles)
+      let wantMono := holds.mono.isEmpty && (shell.isSome || canvasMono || textWants .monospace held drawn styles)
       -- System fonts first, then the pinned set for what they do not give (WebSystemFonts).
       let system := match WebSystemFonts.inventory? Rendering.FontPolicy.Policy.standard request with
         | some inv => WebSystemFonts.plan inv runs held wantSans wantSerif wantMono
@@ -6586,13 +6839,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- Page canvases drawn by scripts, as images in the scene, for a host that does not blit them
   -- (no `layers:true`; `canvasImageNodes`). Such a frame is drawn each time (no kept answer and no
   -- composite): the bitmap can change in each turn.
+  let (canvasSources, canvasHeld, canvasDeferred) := canvasPlanOf request laid.dom boxes laid.paint.empty scriptsNow
+  -- With pixel rasters (`canvasDeferred`) the image nodes are made only for a plain frame.
   let canvasNodes : List (Nat × Rendering.Node) :=
-    if request.field? "layers" == some (.bool true) then [] else
-    let cs := canvasBoxes laid.dom boxes
-    if cs.isEmpty then [] else
-    match heldCanvases scriptsNow with
-    | some store => canvasImageNodes store cs
-    | none => []
+    if canvasDeferred then [] else canvasNodesOf canvasHeld (canvasBoxes laid.dom boxes)
+  -- the page scene with no canvas rectangle: the rasters of a composite canvas frame
+  let pageScene := scene
   let scene := if canvasNodes.isEmpty then scene else {scene with tree := withCanvasNodes scene.tree canvasNodes}
   -- The rubber band at an edge (boring mode, UIScrollView; record section 3a of the iOS
   -- foundation record): `overscroll` is the pull of the last frame (rows past the top when
@@ -6810,30 +7062,36 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     | _ => none
   -- A host that draws composite frames (`compositeLayers: 1`, contract section 9 of the layers
   -- record): the composite answer, or today's answer with the fallback reasons.
-  let compositeAsked := natField request "compositeLayers" == 1 && op == "render" && canvasNodes.isEmpty &&
+  -- A page with canvases in a host that takes pixel rasters (`compositeCanvas`, contract 9.11 of
+  -- the layers record; issue https://github.com/danbri/factoidal-core/issues/1502): the page as
+  -- rasters cut at its canvases and each canvas as a texture that the host keeps and changes by
+  -- the rectangle drawn since its last frame (`canvasSegments`, `canvasFixedItem`), in place of
+  -- the canvas bitmap in the scene of every frame.
+  let canvasComposite := canvasDeferred && marks.isEmpty
+  let compositeAsked := natField request "compositeLayers" == 1 && op == "render" &&
+    (canvasSources.isEmpty || canvasComposite) &&
     (match form with | .sections _ => true | _ => false) && !shell.any WebShell.drawsOverPage
+  let canvasStore := if canvasComposite then canvasHeld else none
   -- A browser page with no paint target in a host that composites and scrolls (`nativeScroll`):
   -- the scroll tiles, the indicator and the chrome as fixed rasters (record section 14 of the
   -- layers record, `scrollFixedItems`). A scroll inside the held tiles makes no scene.
   let fixedAsked := compositeAsked && laid.paint.empty && laid.serial != 0 && marks.isEmpty &&
-    request.field? "nativeScroll" == some (.bool true) && (canvasBoxes laid.dom boxes).isEmpty
+    request.field? "nativeScroll" == some (.bool true) && ((canvasBoxes laid.dom boxes).isEmpty || canvasComposite)
   let fixed ← match shell, fixedAsked with
     | some value, true => do
-      let input := compositeInput laid request {} false width height [] (some scene) WebLayers.fixedView
-      let capLayer := match input.layerBytes with
-        | some b => min b WebLayers.layerCap
-        | none => WebLayers.layerCap
-      let motion := match request.field? "wheelMotion" with
-        | some (.number n) => n.toInt?.getD 0
-        | _ => 0
-      let items := scrollFixedItems scene value width height addressFont holds.fontNames laid.serial
-        scrollContent motion (WebLayers.tileRowsFor scene.width capLayer) pullShown
-        (natField request "flingRemaining")
-      let (outcome,st) := WebLayers.fixedFrameOf (← get).layers input items
-      modify fun e => {e with layers := st}
+      let canvases := if canvasComposite then some (pageScene, canvasSources, canvasStore, canvasBoxes laid.dom boxes) else none
+      let outcome ← scrollFixedFrame laid request value width height scene addressFont holds.fontNames scrollContent pullShown canvases
       pure (some outcome)
+    | none, _ =>
+      if compositeAsked && canvasComposite then do
+        -- a canvas page with no chrome: each run of the page as one raster of the target's size
+        let outcome ← canvasRunFrame laid request width height pageScene canvasSources canvasStore
+          (canvasBoxes laid.dom boxes) (toString holds.fontNames)
+        pure (some outcome)
+      else pure none
     | _, _ => pure none
-  let composite ← if let some outcome := fixed then pure (some outcome) else if compositeAsked then do
+  let composite ← if let some outcome := fixed then pure (some outcome)
+    else if compositeAsked && canvasSources.isEmpty then do
       -- the targets whose transform can change (record section 11.9 of the layers record)
       let moving := if laid.paint.empty then [] else
         WebPaint.transformMoving laid.paint laid.dom slotValues now clicks
@@ -6886,13 +7144,17 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
           (request.field? "layoutSections" == some (.bool true)) answer)
       else pure answer
     else do
+      -- a plain frame of a page whose canvas images were left for pixel rasters: the images now
+      let scene := if canvasDeferred then
+          {scene with tree := withCanvasNodes scene.tree (canvasNodesOf canvasHeld (canvasBoxes laid.dom boxes))}
+        else scene
       let fallbackReasons := match composite with
         | some (.fallback reasons) => reasons
         | _ => []
       let plainSections := request.field? "layoutSections" == some (.bool true) &&
         (match form with | .sections _ | .sectionsCpu _ => true | _ => false)
       let plainKey : Option PlainKey :=
-        if laid.paint.empty && laid.serial != 0 && marks.isEmpty && canvasNodes.isEmpty then
+        if laid.paint.empty && laid.serial != 0 && marks.isEmpty && canvasSources.isEmpty then
           some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome,
             fallbackReasons,plainSections⟩
         else none

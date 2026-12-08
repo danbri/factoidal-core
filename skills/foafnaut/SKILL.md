@@ -629,6 +629,14 @@ Several sessions work on the owner's laptop at once.
 
 ## Traps, each with its cost
 
+- `WebDocument.answerWith` is at the compiler's limit: on 2026-12-08 about 25 new lines in it gave
+  "(deterministic) timeout at `LCNF compiler`, maximum number of heartbeats (200000)", and every
+  function after it failed as `noncomputable` (four builds, about 40 minutes). Put new frame logic
+  in a separate `def` (`scrollFixedFrame`, `canvasRunFrame`, `canvasPlanOf`) and call it; do not
+  raise the heartbeats.
+- In a `for ... do` body, a structure instance whose fields go on to a second line after fields on
+  the line of `{` does not parse ("unexpected identifier; expected '}'" at the end of the first
+  line). Start the fields on the line after `{` (2026-12-08, two builds).
 - Before a change to the paint path, the scene compile, the tile listing, a shader, animation or a
   host frame loop: [`rendering-performance`](../rendering-performance/SKILL.md) (design questions,
   checks, traps). Cost of not having it: on 2026-12-03 the ident page ran at about 7 frames in a
