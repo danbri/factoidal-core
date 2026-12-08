@@ -690,6 +690,9 @@ pub struct Gpu<'window> {
     pipeline_cache: Option<(wgpu::PipelineCache, std::path::PathBuf, u64)>,
     /// The thread of `warm_pipelines`; joined before this device makes a pipeline.
     warm: Option<std::thread::JoinHandle<()>>,
+    /// Bytes of the pipeline cache file read at start (`use_pipeline_cache_dir`): 0 on the first
+    /// start after an install (the driver compiles every pipeline), None with no cache.
+    pub pipeline_cache_read: Option<usize>,
 }
 
 /// What `Gpu::present_composite` did.
@@ -1015,6 +1018,7 @@ impl<'window> Gpu<'window> {
             pipeline_cache_key,
             pipeline_cache: None,
             warm: None,
+            pipeline_cache_read: None,
         })
     }
 
@@ -1041,6 +1045,7 @@ impl<'window> Gpu<'window> {
             file.display().to_string(),
             data.as_ref().map_or(0, Vec::len)
         );
+        self.pipeline_cache_read = Some(data.as_ref().map_or(0, Vec::len));
         if let Some(layers) = self.layers.as_mut() {
             layers.pipeline_cache = Some(cache.clone());
         }

@@ -618,8 +618,13 @@ impl FrameLoop {
     fn startup_line(&mut self, end: f64) {
         let Some(s) = self.startup.take() else { return };
         let r = |v: f64| (v * 10.0).round() / 10.0;
+        // The cache state of this start: "empty" (first start after an install or update: the
+        // driver compiles), "warm" (a cache file was read), "none" (no pipeline cache: Metal).
+        let read = unsafe { (*self.view).gpu.as_ref().and_then(|gpu| gpu.pipeline_cache_read) };
+        let cache = match read { Some(0) => "empty", Some(_) => "warm", None => "none" };
         eprintln!("{}", json!({"bubblepopStartup":{"side":"engine",
-            "totalMs":r((end - self.created) * 1000.0), "firstTickAfterCreateMs":r(s.first_tick_after_create),
+            "firstFrameMs":r((end - self.created) * 1000.0), "pipelineCache":cache,
+            "pipelineCacheBytes":read, "totalMs":r((end - self.created) * 1000.0), "firstTickAfterCreateMs":r(s.first_tick_after_create),
             "documentStartMs":r(s.document_start), "presentationMs":r(s.presentation),
             "networkMs":r(s.network), "renderMs":r(s.render), "ticks":s.ticks, "renders":s.renders,
             "skipped":s.skipped}}));
