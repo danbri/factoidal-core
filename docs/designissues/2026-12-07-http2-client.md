@@ -105,6 +105,7 @@ relates to what we have in Settings."
   exchange use HTTP/1.1 (section 6, stage 3).
 - So with the default provider (native rustls) a server that offers HTTP/2 gets HTTP/2 from Lean
   code; the TLS bytes come from rustls.
+- The Settings labels state the HTTP version of each path (2026-12-08): native rustls reads "Lean HTTP/2 and HTTP/1.1, native rustls"; the other providers have no ALPN code and keep "Lean HTTP/1.1" or no HTTP text; a note under the group says HTTP/2 is used when the server agrees (ALPN).
 - Gaps: Settings and the page information do not show which HTTP version a page used; there is no
   setting to turn HTTP/2 off for comparison runs; the Lean TLS providers have no ALPN test with
   `h2` in this record. Tracking: https://github.com/danbri/factoidal-core/issues/1330.

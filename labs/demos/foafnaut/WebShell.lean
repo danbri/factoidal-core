@@ -2425,11 +2425,18 @@ theorem desktopStart_history : desktopPageName desktopStartURL = some "start" :=
 #print axioms desktopStart_history
 
 private def tlsChoiceLabel : Net.TlsSetting.Provider → String
-  | .nativeRustls => "Lean HTTP/1.1 and native rustls"
+  | .nativeRustls => "Lean HTTP/2 and HTTP/1.1, native rustls"
   | .wasmRustls => "Lean HTTP/1.1 and WebAssembly rustls"
   | .platformTls => "Lean HTTP/1.1 and platform TLS"
   | .leanTls => "TLS in Lean"
   | .leanTlsLibrary => "LeanTLS"
+
+/-- The note under "HTTPS transport": the HTTP version is not a setting. -/
+def httpVersionNote : String :=
+  "HTTP/2 is used when the server agrees to it (ALPN); otherwise HTTP/1.1."
+
+#guard tlsChoiceLabel .nativeRustls == "Lean HTTP/2 and HTTP/1.1, native rustls"
+#guard tlsChoiceLabel .wasmRustls == "Lean HTTP/1.1 and WebAssembly rustls"
 
 private def desktopTlsChoices (available : Net.TlsSetting.Availability) : String :=
   let selected := (Net.TlsSetting.selectDefault available).toOption
@@ -2580,6 +2587,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   ".boxon{background:#39516b}" ++ WebRuntimeSettings.radioCSS ++ "</style><main>" ++
   "<h1>Settings</h1>" ++ boring ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
   desktopTlsChoices available ++
+  "<p>" ++ httpVersionNote ++ "</p>" ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
   "<label>Lean TLS confirmation <input type=\"text\" disabled></label></fieldset>" ++
   "<!--foafnaut:tor-note--><p>Tor is off in this build.</p>" ++ trust ++ storage ++ browsingData ++
@@ -2587,6 +2595,9 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   "<p class=\"dim\"><strong>" ++ buildLabel buildCommit ++ "</strong></p></main></html>"
 
 #guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut://bookmarks\""
+#guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains
+  "Lean HTTP/2 and HTTP/1.1, native rustls"
+#guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains httpVersionNote
 -- A phone lays Settings out at the device width, with text controls of at least 44 CSS px.
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" []
   html.contains "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" &&
