@@ -83,9 +83,8 @@ impl Target for Loop {
                     fl::take_bits(&mut *l, bits)
                 }
                 Input::Paste { mode, text } => {
-                    let bits = crate::bpk_view_paste(&mut *self.view, mode.as_ptr(),
-                        text.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()));
-                    fl::take_bits(&mut *l, bits)
+                    // Mode "page": the text goes to the page's focused text control.
+                    fl::bpk_loop_paste(l, mode.as_ptr(), text.as_ref().map_or(std::ptr::null(), |t| t.as_ptr()))
                 }
                 Input::Pinch { factor, focus_y } => {
                     let (width, height, zoom) = fl::last_size(&*l);
@@ -99,6 +98,14 @@ impl Target for Loop {
     fn field(&mut self) -> Option<String> {
         if !self.browser {
             return None;
+        }
+        // A text control of the page has the keyboard: UITextInput gets an empty copy with the
+        // control's kind (keyboard type, secure entry). The engine keeps the control's value.
+        if unsafe { crate::bpk_view_address_focused(&*self.view) } == 0
+            && let Some(kind) = fl::page_text_type(unsafe { &*self.frame_loop })
+        {
+            return Some(serde_json::json!({"address":"","cursor":0,"anchor":0,"focused":true,
+                "page":true,"type":kind}).to_string());
         }
         take(unsafe { crate::bpk_view_address_field(&*self.view) })
     }

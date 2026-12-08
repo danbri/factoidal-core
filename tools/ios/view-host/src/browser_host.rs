@@ -102,6 +102,52 @@ pub(super) fn field_key(event: &Event) -> Option<(i32, i32)> {
     Some((key, event.b))
 }
 
+/// What one key of the soft or hardware keyboard is for the page's focused text control (issue
+/// https://github.com/danbri/factoidal-core/issues/1473). The page gets it on the path of the
+/// desktop host's keys (`WebScripts` action `key`: `text`, or `mac` and `modifiers`); the engine
+/// decides the edit, and Enter submits the form (`DOM.FormControls.implicitSubmission`).
+#[derive(Debug, PartialEq)]
+pub(super) enum PageKey {
+    /// The fields of the `key` action.
+    Send(Value),
+    /// Command-V: the app reads the pasteboard and gives the text back as typed text
+    /// (`{"paste":"page"}` host action).
+    Paste,
+    /// Escape, which the iOS hide-keyboard button sends: hide the keyboard (Safari ends the
+    /// editing), and send the key to the page.
+    Hide(Value),
+    Ignore,
+}
+
+/// The page form of a key fact of the iOS and Android hosts (`TEXT` with a code point, or `KEY`
+/// with a USB HID usage and the modifiers in `flags`).
+pub(super) fn page_key(kind: u32, key: i32, flags: u32) -> PageKey {
+    if kind == TEXT {
+        return match u32::try_from(key).ok().and_then(char::from_u32) {
+            Some(c) => PageKey::Send(json!({"text":c.to_string()})),
+            None => PageKey::Ignore,
+        };
+    }
+    let event = Event { kind, a: key, b: i32::try_from(flags & 15).unwrap_or(0), time: 0, flags: 0 };
+    if let Some(CommandKey::Named { key: name, .. }) = command_key(&event) {
+        // macOS virtual key codes of the letters (the desktop hosts' wire).
+        let mac = match name {
+            "v" => return PageKey::Paste,
+            "a" => 0,
+            "c" => 8,
+            "x" => 7,
+            "z" => 6,
+            _ => return PageKey::Ignore,
+        };
+        return PageKey::Send(json!({"mac":mac,"modifiers":event.b}));
+    }
+    match field_key(&event) {
+        Some((53, modifiers)) => PageKey::Hide(json!({"mac":53,"modifiers":modifiers})),
+        Some((mac, modifiers)) => PageKey::Send(json!({"mac":mac,"modifiers":modifiers})),
+        None => PageKey::Ignore,
+    }
+}
+
 pub(super) type Browser = shared::Browser<NoFile, IosHost>;
 pub(super) type Destination = shared::Destination<NoFile>;
 
@@ -884,6 +930,25 @@ impl BrowserView {
         Ok(input)
     }
 
+    /// A form that the page submitted (a script turn's `navigate`: `HTML.FormSubmission.plan`):
+    /// the engine routes it (`shellRoute` with `form`, the desktop's `form_input`), so that
+    /// Settings' `foafnaut://settings?pod=...` saves the pod address and a web form loads its
+    /// action (issue https://github.com/danbri/factoidal-core/issues/1473).
+    pub fn form(&mut self, page: &mut impl EngineQuery, nav: Value) -> Result<Input> {
+        let url = self.committed.clone();
+        let mut input = Input { consumed: true, ..Input::default() };
+        match self.browser.form_input(page, &url, &url, nav, true)? {
+            Some(LinkAction::Navigate(destination)) => input.destination = Some(destination),
+            Some(LinkAction::Preference(effect)) => self.apply_preference(page, effect, &mut input)?,
+            Some(LinkAction::Tab(intent)) => input.tab = Some(intent),
+            Some(LinkAction::PageClick(_)) => input.unsupported = Some("page click"),
+            Some(LinkAction::OpenExternal(_)) => input.unsupported = Some("open outside"),
+            Some(LinkAction::Console) => input.unsupported = Some("console"),
+            None => {}
+        }
+        Ok(input)
+    }
+
     /// One input: to the chrome (`address_input`) first, then to the page's links (`input`).
     pub fn input(&mut self, page: &mut impl EngineQuery, event: &Event) -> Result<Input> {
         let url = self.committed.clone();
@@ -1296,6 +1361,15 @@ mod tests {
                         json!({"control":"address"})
                     } else {
                         json!({})
+                    }
+                }
+                // `WebRoute` in small for a submitted form: Settings' pod form is a command.
+                "shellRoute" if request["form"].is_object() => {
+                    let url = request["form"]["url"].as_str().unwrap_or("");
+                    match url.strip_prefix("foafnaut://settings?pod=") {
+                        Some(pod) => json!({"route":"command","preference":{"action":"storageRoot",
+                            "argument":pod.replace("%3A", ":").replace("%2F", "/"),"refreshSettings":true}}),
+                        None => json!({"route":"navigate","url":url}),
                     }
                 }
                 "shellRoute" => {
@@ -2180,6 +2254,50 @@ mod tests {
         assert_eq!(input.reload.map(|(url, _)| url).as_deref(), Some("foafnaut://settings"));
         assert_eq!(view.browser.search_provider, "duckduckgo");
         Ok(())
+    }
+
+    #[test]
+    fn a_submitted_settings_form_saves_the_pod_address_and_reloads_settings() -> Result<()> {
+        // Issue 1473 (owner, 2026-12-08): the pod field of Settings could not be saved. The page's
+        // form submission (a turn's `navigate`) goes to the engine's route, as on the desktop.
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let destination = Destination { page: Some("settings".to_owned()), ..web_destination("foafnaut://settings") };
+        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), destination, no_web)?;
+        let Navigated::Loaded { mut session, .. } = done else {
+            return Err("Settings did not load".into());
+        };
+        log.borrow_mut().clear();
+        let nav = json!({"url":"foafnaut://settings?pod=https%3A%2F%2Ffoafos-xmpp.fly.dev%3A8443%2F","method":"get"});
+        let input = view.form(&mut session, nav)?;
+        let routed: Vec<Value> = log.borrow().iter().filter(|(_, r)| r["op"] == "shellRoute")
+            .map(|(_, r)| r.clone()).collect();
+        assert_eq!(routed.len(), 1);
+        assert_eq!(routed[0]["activated"], true);
+        assert_eq!(routed[0]["storageRootForm"], true);
+        let saved: Vec<Value> = log.borrow().iter().filter(|(_, r)| r["op"] == "stateProfile")
+            .map(|(_, r)| r.clone()).collect();
+        assert!(saved.iter().any(|r| r["action"] == "storageRoot" && r["argument"] == "https://foafos-xmpp.fly.dev:8443/"),
+            "the pod address did not reach the profile: {saved:?}");
+        assert_eq!(input.reload.map(|(url, _)| url).as_deref(), Some("foafnaut://settings"));
+        // Another form loads its action.
+        let web = view.form(&mut session, json!({"url":"https://example.org/q?a=1","method":"get"}))?;
+        assert_eq!(web.destination.map(|d| d.url).as_deref(), Some("https://example.org/q?a=1"));
+        Ok(())
+    }
+
+    #[test]
+    fn keys_for_a_page_text_control_take_the_desktop_key_wire() {
+        // Typed text, Return (submits the form in the engine), Backspace, Escape (hides the
+        // keyboard), Command-V (the app gives the pasteboard as text).
+        assert_eq!(page_key(TEXT, 'é' as i32, 0), PageKey::Send(json!({"text":"é"})));
+        assert_eq!(page_key(KEY, 0x28, 0), PageKey::Send(json!({"mac":36,"modifiers":0})));
+        assert_eq!(page_key(KEY, 0x2A, 0), PageKey::Send(json!({"mac":51,"modifiers":0})));
+        assert_eq!(page_key(KEY, 0x29, 0), PageKey::Hide(json!({"mac":53,"modifiers":0})));
+        assert_eq!(page_key(KEY, 0x19, 2), PageKey::Paste);
+        assert_eq!(page_key(KEY, 0x04, 2), PageKey::Send(json!({"mac":0,"modifiers":2})));
+        assert_eq!(page_key(KEY, 0x77, 0), PageKey::Ignore);
+        assert_eq!(page_key(TEXT, -1, 0), PageKey::Ignore);
     }
 
     #[test]

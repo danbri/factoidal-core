@@ -241,6 +241,27 @@ impl DocumentRuntime {
         Ok(Some(turn))
     }
 
+    /// One key of the soft or hardware keyboard for the page's focused text control (issue
+    /// https://github.com/danbri/factoidal-core/issues/1473): `key` has `text` (committed text) or
+    /// `mac` (the desktop key code of `browser_host::field_key`) with `modifiers`. The engine
+    /// edits the control, fires its events, and submits its form for Enter
+    /// (`WebScripts` action `key`). None when the document has no script session.
+    pub fn key(&mut self, page: &mut impl EngineQuery, key: &Value, size: [u32; 2]) -> Result<Option<Value>> {
+        let Some(session) = self.script_session else {
+            return Ok(None);
+        };
+        let mut request = json!({"op":"scriptSession", "action":"key", "session":session});
+        for field in ["text", "mac", "modifiers"] {
+            if let Some(value) = key.get(field) {
+                request[field] = value.clone();
+            }
+        }
+        let turn = page.call("", &request, size)?;
+        let turn = self.finish_turn(page, turn, size)?;
+        validate_turn(&turn, Some(session), false)?;
+        Ok(Some(turn))
+    }
+
     pub fn inputs<'a>(&'a self, source: &'a str) -> DocumentInputs<'a> {
         if let Some(resources) = &self.resources {
             return DocumentInputs {

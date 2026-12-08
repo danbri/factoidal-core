@@ -493,6 +493,9 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     NSInteger _floatingSteps;
     // The bar above the software keyboard (inputAccessoryView), made once.
     UIToolbar *_keyboardBar;
+    // The kind of the page's focused text control ("url", "password", ...; the view host's field
+    // copy says "page":true), or nil when the keyboard is for the address field (issue 1473).
+    NSString *_pageTextType;
     CADisplayLink *_displayLink;
     BOOL _started;
     NSNumber *_scriptSession;
@@ -1238,6 +1241,13 @@ static void logRuntimeError(NSString *problem) {
         ? field[@"address"] : @"";
     NSUInteger cursor = [field[@"cursor"] isKindOfClass:NSNumber.class] ? [field[@"cursor"] unsignedIntegerValue] : 0;
     NSUInteger anchor = [field[@"anchor"] isKindOfClass:NSNumber.class] ? [field[@"anchor"] unsignedIntegerValue] : cursor;
+    NSString *pageType = ([field isKindOfClass:NSDictionary.class] && [field[@"page"] isEqual:@YES] &&
+                          [field[@"type"] isKindOfClass:NSString.class]) ? [field[@"type"] copy] : nil;
+    BOOL typeChanged = !(pageType == _pageTextType || [pageType isEqualToString:_pageTextType]);
+    _pageTextType = pageType;
+    // The focus moved between the address field and a page control, or between two kinds of
+    // page control: UIKit reads the keyboard type again.
+    if (typeChanged && self.isFirstResponder) [self reloadInputViews];
     NSUInteger count = text.length;
     unichar *units = malloc(MAX(count, 1) * sizeof(unichar));
     [text getCharacters:units range:NSMakeRange(0, count)];
@@ -1511,7 +1521,18 @@ static void logRuntimeError(NSString *problem) {
 // Safari's address bar keyboard: the space bar (and so the space-bar cursor) and Go. No
 // capitals, correction, spell checking or smart punctuation: an address is typed as it is.
 - (UIKeyboardType)keyboardType {
+    // A text control of the page: the keyboard of its type, as Safari gives it.
+    if (_pageTextType) {
+        if ([_pageTextType isEqualToString:@"url"]) return UIKeyboardTypeURL;
+        if ([_pageTextType isEqualToString:@"tel"]) return UIKeyboardTypePhonePad;
+        return UIKeyboardTypeDefault;
+    }
     return UIKeyboardTypeWebSearch;
+}
+
+// A password control of the page: secure entry (no suggestions, no keyboard learning).
+- (BOOL)isSecureTextEntry {
+    return [_pageTextType isEqualToString:@"password"];
 }
 
 - (UITextAutocapitalizationType)autocapitalizationType {

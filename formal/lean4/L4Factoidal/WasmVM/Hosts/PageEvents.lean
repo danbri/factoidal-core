@@ -608,6 +608,12 @@ def lowPointer (s : σ) (phase : Actions.Phase) (type : Actions.PointerType) (po
       let s := match p.pressed with
         | some pressed =>
           let at_ := commonAncestor (e.host s).dom.dom pressed hit
+          -- A tap of a touch or pen pointer: the focus moves before the click, as the default
+          -- action of the compatibility `mousedown` that browsers fire after the tap (Touch
+          -- Events §8, Pointer Events §11 "compatibility mouse events"; not when `pointerdown`
+          -- was canceled). Without it a tap on a text control of a phone page gave it no focus
+          -- and no keyboard (issue https://github.com/danbri/factoidal-core/issues/1473).
+          let s := if mouse || p.canceled then s else (e.dispatch s at_ "@focus").1
           let s := (e.dispatchWith s at_ (Input.clickType b) (init count none)).1
           if b == 0 && count % 2 == 0 then (e.dispatchWith s at_ "dblclick" (init count none)).1 else s
         | none => s

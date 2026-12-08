@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Text input in a page control on a phone: the Settings pod form (issue 1473).
+
+    python3 tools/ios/test_page_text_input.py --lib /path/to/libweb-render.so
+
+Owner, 2026-12-08, on the iPhone: "Settings field for Bookmarks Pod is tiny, not selectable,
+therefore no way to post/paste/type or save, despite button. Same for token."
+
+This sends the engine the requests that the phone hosts send (`frame_loop.rs`, shared by the iOS
+asynchronous host and the Android host) for the Settings page that the view host shows:
+
+1. Settings has a device-width viewport and text controls of at least 44 CSS px (`WebShell`).
+2. A touch tap (WebDriver pointer actions, `pointerType` touch) on the pod field gives it the
+   focus: the turn has `textEntry` `{"type":"url"}`, the fact on which the host shows the soft
+   keyboard. Before the fix a touch tap gave no focus (no compatibility `mousedown`).
+3. Typed text (action `key` with `text`, one code point at a time, as UIKit's insertText and
+   Android's commitText give it) and a paste (one `text`, as the host gives the pasteboard) reach
+   the control's value; Backspace (`mac` 51) removes one character.
+4. A tap on "Save pod address" submits the form: the turn's `navigate` is
+   `foafnaut://settings?pod=...` with the typed value; the engine's route (`shellRoute` with
+   `form`, as `BrowserView::form` sends it) answers the `storageRoot` preference with the address.
+5. The token field takes the focus as a password control (`textEntry` `password`), and Enter
+   (`mac` 36) submits its form (implicit submission).
+6. A tap outside a text control ends the text entry (no `textEntry`).
+7. The address bar is not a way to change a setting: a typed
+   `foafnaut://settings?pod=...` is refused ("this browser has no such page").
+
+It does not run UIKit or Android code, show a keyboard, or draw a frame.
+"""
+
+import argparse
+import importlib.util
+import json
+from html.parser import HTMLParser
+from pathlib import Path
+import sys
+from urllib.parse import parse_qs, urlsplit
+
+HERE = Path(__file__).resolve().parent
+RESULTS = []
+POD = "https://foafos-xmpp.fly.dev:8443/"
+W, H, ZOOM = 402 * 3, 874 * 3, 300
+
+
+def check(name, ok, detail=""):
+    RESULTS.append(bool(ok))
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok or not detail else ": " + detail))
+
+
+VOID = {"meta", "input", "br", "img", "hr", "link", "source", "area", "base", "col", "embed",
+        "param", "track", "wbr"}
+HEAD = {"meta", "title", "style"}
+
+
+class Tree(HTMLParser):
+    """The child indices of the body's elements and text nodes, enough for the WebDriver
+    element references `path:1/1/...` (document: doctype 0, html 1; html: head 0, body 1)."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.body = ["body", []]
+        self.stack = [self.body]
+        self.ids = {}
+        self.in_head = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "html":
+            return
+        if tag in HEAD:
+            if tag not in VOID:
+                self.in_head = tag
+            return
+        if tag == "p" and self.stack[-1][0] == "p":
+            self.stack.pop()
+        node = [tag, []]
+        self.stack[-1][1].append(node)
+        ident = dict(attrs).get("id")
+        if ident:
+            self.ids[ident] = node
+        if tag not in VOID:
+            self.stack.append(node)
+
+    def handle_endtag(self, tag):
+        if self.in_head == tag:
+            self.in_head = None
+            return
+        for i in range(len(self.stack) - 1, 0, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                return
+
+    def handle_data(self, data):
+        if self.in_head:
+            return
+        kids = self.stack[-1][1]
+        if not (kids and kids[-1][0] == "#text"):
+            kids.append(["#text", []])
+
+
+def element_ref(html, ident):
+    tree = Tree()
+    tree.feed(html.split("<html", 1)[1].split(">", 1)[1])
+    target = tree.ids[ident]
+
+    def find(node, at):
+        if node is target:
+            return at
+        for i, kid in enumerate(node[1]):
+            found = find(kid, at + [i])
+            if found is not None:
+                return found
+        return None
+
+    return "path:1/1/" + "/".join(str(i) for i in find(tree.body, []))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--lib", required=True, help="libweb-render.so")
+    args = parser.parse_args()
+    spec = importlib.util.spec_from_file_location("page_text_replay", HERE / "replay-frame-loop.py")
+    replay = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(replay)
+    lib = replay.load(args.lib)
+    session = lib.web_session_new()
+
+    def call(html, request, size=(W, H)):
+        answer, _ = replay.query(lib, session, html, request, *size)
+        if answer is None:
+            raise SystemExit("no answer to " + request.get("op", "") + " " + str(request.get("action", "")))
+        return answer
+
+    # The Settings page as the iOS view host asks for it (`BrowserView::settings_source`).
+    html = call(b"", {"op": "desktopSettingsPage", "nativeRustls": True, "profile": True,
+                      "storageRootForm": True, "remotePod": "", "podToken": False, "podState": "",
+                      "podInUse": True, "platform": "ios", "boringMode": True}, (1, 1))["source"]
+    check("Settings has a device-width viewport",
+          '<meta name="viewport" content="width=device-width, initial-scale=1">' in html)
+    check("Settings' text controls are at least 44 CSS px high with 16 px text",
+          "min-height:44px;font-size:16px" in html)
+    check("Settings has the pod and token forms", 'id="pod"' in html and 'id="token"' in html)
+
+    start = call(html.encode(), {"op": "scriptSession", "action": "start", "engine": "bubblepop",
+                                 "url": "foafnaut://settings", "width": W, "height": H,
+                                 "zoomUnit": ZOOM, "instructionsPerMs": 7000,
+                                 "layout": {"platform": "ios", "boringMode": True}})
+    script = start.get("session")
+    check("the script session starts", isinstance(script, int), json.dumps(start)[:300])
+    if not isinstance(script, int):
+        return
+    call(b"", {"op": "scriptSession", "action": "presentation", "session": script, "ms": 0,
+               "full": True, "zoomUnit": ZOOM, "compositor": True})
+
+    def tap(ref):
+        origin = {"element-6066-11e4-a52e-4f735466cecf": ref}
+        return call(b"", {"op": "scriptSession", "action": "actions", "session": script,
+                          "zoomUnit": ZOOM, "actions": [{
+                              "type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"},
+                              "actions": [{"type": "pointerMove", "x": 0, "y": 0, "origin": origin},
+                                          {"type": "pointerDown", "button": 0},
+                                          {"type": "pointerUp", "button": 0}]}]})
+
+    def key(fields):
+        request = {"op": "scriptSession", "action": "key", "session": script}
+        request.update(fields)
+        return call(b"", request)
+
+    pod = tap(element_ref(html, "pod"))
+    check("a touch tap on the pod field gives it the focus (textEntry url)",
+          pod.get("textEntry") == {"type": "url"} and not pod.get("inputError"), json.dumps(pod)[:300])
+
+    typed = None
+    for ch in POD[:20]:
+        typed = key({"text": ch})
+    check("each typed character keeps the text entry", typed.get("textEntry") == {"type": "url"},
+          json.dumps(typed)[:300])
+    key({"text": "X"})
+    after = key({"mac": 51, "modifiers": 0})
+    check("Backspace keeps the text entry", after.get("textEntry") == {"type": "url"})
+    key({"text": POD[20:]})  # the rest as one paste
+
+    save_ref = element_ref(html.replace('<button type="submit">Save pod address</button>',
+                                        '<button id="savepod" type="submit">Save pod address</button>'),
+                           "savepod")
+    saved = tap(save_ref)
+    nav = saved.get("navigate") or {}
+    query = parse_qs(urlsplit(nav.get("url", "")).query)
+    check("a tap on Save pod address submits the typed, edited and pasted value",
+          nav.get("method") == "get" and nav.get("url", "").startswith("foafnaut://settings?")
+          and query.get("pod") == [POD], json.dumps(saved)[:400])
+    check("the button tap ends the text entry", "textEntry" not in saved)
+
+    route = call(b"", {"op": "shellRoute", "document": "foafnaut://settings", "base": "foafnaut://settings",
+                       "form": nav, "activated": True, "active": 0, "storageRootForm": True, "tabs": 1},
+                 (1, 1))
+    check("the engine routes the form to the storageRoot preference with the address",
+          route.get("route") == "command" and route.get("preference", {}).get("action") == "storageRoot"
+          and route.get("preference", {}).get("argument") == POD, json.dumps(route))
+
+    token = tap(element_ref(html, "token"))
+    check("a touch tap on the token field gives a password text entry",
+          token.get("textEntry") == {"type": "password"}, json.dumps(token)[:300])
+    key({"text": "s3cret"})
+    entered = key({"mac": 36, "modifiers": 0})
+    tnav = entered.get("navigate") or {}
+    check("Enter in the token field submits its form",
+          parse_qs(urlsplit(tnav.get("url", "")).query).get("token") == ["s3cret"], json.dumps(entered)[:400])
+
+    pod_again = tap(element_ref(html, "pod"))
+    outside = tap("path:1/1/0/0")  # the h1
+    check("a tap outside a text control ends the text entry",
+          pod_again.get("textEntry") == {"type": "url"} and "textEntry" not in outside, json.dumps(outside)[:300])
+
+    typed_address = call(b"", {"op": "shellRoute", "origin": "", "document": "foafnaut://start",
+                               "base": "foafnaut://start", "files": False, "home": "", "nativeProfile": True,
+                               "nativeOutside": False, "address": "foafnaut://settings?pod=" + POD}, (1, 1))
+    check("a typed foafnaut://settings?pod= address does not change a setting",
+          typed_address.get("route") == "refuse", json.dumps(typed_address))
+
+    passed = sum(RESULTS)
+    print("%d pass, %d fail (out of %d)" % (passed, len(RESULTS) - passed, len(RESULTS)))
+    sys.exit(0 if passed == len(RESULTS) else 1)
+
+
+if __name__ == "__main__":
+    main()

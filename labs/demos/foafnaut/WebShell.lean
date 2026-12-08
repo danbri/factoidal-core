@@ -2562,8 +2562,17 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     "<h2>Browsing data</h2><p><a href=\"foafnaut://bookmarks\">Bookmarks</a> · " ++
     "<a href=\"foafnaut://history\">Saved history</a></p>"
     else ""
-  "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Settings</title>" ++
+  -- A device-width viewport and controls of at least 44 CSS px (Apple Human Interface
+  -- Guidelines, hit targets) with 16 px text (Mobile Safari zooms a text control whose font is
+  -- smaller). Without the viewport `meta` an iOS host in boring mode lays the page out at 980 CSS
+  -- px (`WebScripts.viewportLayoutWidth`), and the pod fields were too small to tap (owner,
+  -- 2026-12-08, issue https://github.com/danbri/factoidal-core/issues/1473).
+  "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">" ++
+  "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Settings</title>" ++
   "<style>body{font:16px/1.5 sans-serif;margin:24px;color:#1c2938;background:white}" ++
+  "input[type=url],input[type=password],input[type=text]{box-sizing:border-box;width:100%;" ++
+  "min-height:44px;font-size:16px;padding:8px;margin:4px 0}" ++
+  "button{min-height:44px;font-size:16px;padding:8px 16px;margin:4px 0}" ++
   "main{max-width:760px}h1,h2{line-height:1.2}label{display:block;margin:8px 0}" ++
   "fieldset{padding:16px;border:1px solid #8995a5}legend{font-weight:bold}" ++
   ".presets a{display:inline-block;padding:2px 5px}.presets .chosen{font-weight:bold}" ++
@@ -2578,6 +2587,10 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   "<p class=\"dim\"><strong>" ++ buildLabel buildCommit ++ "</strong></p></main></html>"
 
 #guard (desktopSettingsHTML {nativeRustls := true} true "next" []).contains "href=\"foafnaut://bookmarks\""
+-- A phone lays Settings out at the device width, with text controls of at least 44 CSS px.
+#guard let html := desktopSettingsHTML {nativeRustls := true} true "next" []
+  html.contains "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" &&
+    html.contains "min-height:44px;font-size:16px"
 -- The iOS host's TLS trust anchors: shown only when the host gives its choice; the other is a link.
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" [] (tlsRoots := some "platform")
   html.contains "<h2 class=\"size\">TLS trust anchors: The system trust store (Apple SecTrust)</h2>" &&

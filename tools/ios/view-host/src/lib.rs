@@ -1481,6 +1481,12 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
     };
     let browser = view.browser.as_mut().ok_or("no browser")?;
     let input = browser.input(&mut view.session, &event)?;
+    apply_input(view, input)
+}
+
+/// The effects of one browser input (`BrowserView::input`, `BrowserView::form`): the host
+/// action, a stop, a reload, a tab change or a navigation. Answers the input bits.
+fn apply_input(view: &mut ViewHost, input: browser_host::Input) -> Result<u32> {
     let mut bits = 0;
     if input.consumed {
         bits |= INPUT_CONSUMED;
@@ -1515,6 +1521,7 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
         && let Some(load) = view.loading.take()
     {
         // The engine ends the pending navigation; the load's result is dropped.
+        let browser = view.browser.as_mut().ok_or("no browser")?;
         browser.stop(&mut view.session, load.pending)?;
         eprintln!("{}", json!({"bubblepopBrowser":"stopped"}));
         return Ok(bits | INPUT_REDRAW);
@@ -2088,6 +2095,51 @@ unsafe extern "C" fn bpk_view_paste(view: &mut ViewHost, mode: *const c_char, te
         }
         Err(_) => {
             eprintln!("{}", json!({"bubblepopBrowser":"error","error":"paste panicked"}));
+            INPUT_ERROR | focus
+        }
+    }
+}
+
+/// One key for the page's focused text control (a script turn said `textEntry`; issue
+/// https://github.com/danbri/factoidal-core/issues/1473): `key` is JSON with `text` (committed
+/// text) or `mac` (the desktop key code) and `modifiers`. The engine edits the control and fires
+/// its events (`WebScripts` action `key`); Enter submits its form. Answers the validated turn, or
+/// null when the document has no script session; release it with `bpk_view_runtime_free`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_page_key(view: &mut ViewHost, key: *const c_char, width: u32, height: u32,
+    zoom: u32) -> *mut c_char {
+    runtime_answer(|| {
+        let key: Value = serde_json::from_slice(unsafe { required_text(key)? }.to_bytes())?;
+        let viewport = page_viewport(view, width, height, zoom)?;
+        view.runtime.key(&mut view.session, &key, viewport.size)
+    })
+}
+
+/// A form that the page submitted: the `navigate` of a script turn (JSON `{url, method, ...}`).
+/// The engine routes it as the desktop host does (`BrowserView::form`): a built-in page's form
+/// (Settings) changes a setting, another form loads its action. Answers the bits of
+/// `bpk_view_input`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_page_form(view: &mut ViewHost, nav: *const c_char) -> u32 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<u32> {
+        if view.browser.is_none() {
+            return Ok(0);
+        }
+        let nav: Value = serde_json::from_slice(unsafe { required_text(nav)? }.to_bytes())?;
+        let browser = view.browser.as_mut().ok_or("no browser")?;
+        let input = browser.form(&mut view.session, nav)?;
+        apply_input(view, input)
+    }));
+    let focused = view.browser.as_ref().is_some_and(BrowserView::address_focused);
+    let focus = if focused { INPUT_ADDRESS_FOCUSED } else { 0 };
+    match outcome {
+        Ok(Ok(bits)) => bits | focus,
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":error.to_string()}));
+            INPUT_ERROR | INPUT_REDRAW | focus
+        }
+        Err(_) => {
+            eprintln!("{}", json!({"bubblepopBrowser":"error","error":"page form panicked"}));
             INPUT_ERROR | focus
         }
     }

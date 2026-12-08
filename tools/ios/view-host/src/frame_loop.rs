@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::frame_policy::{self as policy, Activity, DeviceFacts, FrameFacts, FramePolicy, Period, ProcessFacts};
 use crate::ViewHost;
+use crate::browser_host::{self, PageKey};
 
 /// `kBubblePopStepsPerMs` of the iOS host: the instruction budget of a script turn per ms.
 const STEPS_PER_MS: u32 = 7000;
@@ -99,6 +100,15 @@ pub struct FrameLoop {
     startup: Option<Startup>,
     /// `bpk_view_prepare_gpu` was called (once, at the first tick).
     gpu_prepared: bool,
+    /// The page's focused text control, from the last script turn (`textEntry`: `type`); None
+    /// when the focus is not in a text control. The keyboard shows while it is set, and keys go
+    /// to the page (issue https://github.com/danbri/factoidal-core/issues/1473).
+    page_text: Option<Value>,
+    /// A form that the page submitted (a turn's `navigate`), routed after the turn.
+    page_form: Option<Value>,
+    /// The person hid the keyboard (Escape, the iOS hide-keyboard button) while a page control
+    /// had the focus; the next touch shows it again.
+    page_text_hidden: bool,
 }
 
 /// The parts of one tick outside the render call, in ms.
@@ -222,6 +232,15 @@ impl FrameLoop {
 
     fn take_turn(&mut self, turn: &Value, full: bool) {
         self.policy.needs_render = true;
+        // Every turn says where the focus is: `textEntry` is present only while the focused
+        // element is a text control or an editing host (`WebScripts.textEntryFields`).
+        self.page_text = turn.get("textEntry").filter(|t| t.is_object()).cloned();
+        if self.page_text.is_none() {
+            self.page_text_hidden = false;
+        }
+        if let Some(nav) = turn.get("navigate").filter(|n| n.is_object()) {
+            self.page_form = Some(nav.clone());
+        }
         self.script_wake = turn.get("nextWake").and_then(Value::as_u64);
         self.script_clock = turn.get("clock").and_then(Value::as_u64).unwrap_or(0);
         if let Some(animated) = turn.get("animated") {
@@ -308,6 +327,7 @@ impl FrameLoop {
             self.full_turn_sent = true;
             self.turn_this_tick = true;
             self.take_turn(&turn, full);
+            self.follow_page_form();
         }
     }
 
@@ -330,6 +350,7 @@ impl FrameLoop {
             Some(turn) if turn.is_object() => {
                 self.turn_this_tick = true;
                 self.take_turn(&turn, false);
+                self.follow_page_form();
             }
             _ => {}
         }
@@ -359,6 +380,8 @@ impl FrameLoop {
         self.animated_gen += 1;
         self.commands_gen += 1;
         self.full_turn_sent = false;
+        self.page_text = None;
+        self.page_form = None;
         self.policy.reset_document();
         // A new document: its own startup line, from the commit to its first presented frame.
         self.startup = Some(Startup::default());
@@ -385,13 +408,52 @@ impl FrameLoop {
 
     fn wake_bits(&mut self) -> u32 {
         let mut out = LOOP_TICK_AGAIN;
-        if self.browser && crate::bpk_view_address_focused(self.view()) != 0 {
+        if self.browser && (self.page_keyboard() || crate::bpk_view_address_focused(self.view()) != 0) {
             out |= LOOP_KEYBOARD;
         }
         if std::mem::take(&mut self.host_action) {
             out |= LOOP_HOST_ACTION;
         }
         out
+    }
+
+    /// The soft keyboard is for a control of the page: a script turn said that a text control
+    /// has the focus, and the person did not hide the keyboard since.
+    fn page_keyboard(&self) -> bool {
+        self.page_text.is_some() && !self.page_text_hidden
+    }
+
+    /// Routes a form that the last turns submitted (`bpk_view_page_form`), after the turns: a
+    /// navigation replaces the document that gave them.
+    fn follow_page_form(&mut self) {
+        let Some(nav) = self.page_form.take() else { return };
+        if !self.browser {
+            return;
+        }
+        let nav = cstring(nav.to_string());
+        let bits = unsafe { crate::bpk_view_page_form(self.view(), nav.as_ptr()) };
+        eprintln!("{}", json!({"bubblepopPageForm":{"bits":bits}}));
+        self.take_browser_bits(bits);
+    }
+
+    /// A key for the page's focused text control (`bpk_view_page_key`): `key` has `text`, or
+    /// `mac` and `modifiers`.
+    fn page_key(&mut self, key: &Value) {
+        let (width, height) = self.last_size;
+        let zoom = policy::zoom_unit(self.last_scale);
+        let encoded = cstring(key.to_string());
+        let reply = unsafe { crate::bpk_view_page_key(self.view(), encoded.as_ptr(), width, height, zoom) };
+        match take_json(reply, runtime_free) {
+            Some(turn) if turn.get("error").is_some() => {
+                eprintln!("{}", json!({"bubblepopRuntime": turn["error"]}));
+            }
+            Some(turn) if turn.is_object() => {
+                self.turn_this_tick = true;
+                self.take_turn(&turn, false);
+            }
+            _ => {}
+        }
+        self.follow_page_form();
     }
 
     fn poll_navigation(&mut self) {
@@ -437,6 +499,7 @@ impl FrameLoop {
                 eprintln!("{}", json!({"bubblepopTouch":{"error":problem}}));
             }
         }
+        self.follow_page_form();
     }
 
     fn record(&mut self, now: f64) {
@@ -738,6 +801,9 @@ pub(crate) unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *cons
         tick: TickSplit::default(),
         startup: Some(Startup::default()),
         gpu_prepared: false,
+        page_text: None,
+        page_form: None,
+        page_text_hidden: false,
     }))
 }
 
@@ -790,6 +856,9 @@ pub(crate) unsafe extern "C" fn bpk_loop_touch(frame_loop: *mut FrameLoop, kind:
 pub(crate) unsafe extern "C" fn bpk_loop_touch_taps(frame_loop: *mut FrameLoop, kind: u32, x: f64, y: f64,
     timestamp: f64, taps: u32) -> u32 {
     let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
+    if kind == TOUCH_DOWN {
+        l.page_text_hidden = false;
+    }
     if kind == TOUCH_DOWN && l.flinging {
         l.flinging = false;
         crate::bpk_view_fling_stop(l.view());
@@ -876,7 +945,41 @@ pub(crate) unsafe extern "C" fn bpk_loop_key(frame_loop: *mut FrameLoop, kind: u
     if !l.browser {
         return 0;
     }
+    // A text control of the page has the focus (and the address field has not): the key goes
+    // to the page, as the desktop host sends its keys to the page's script session.
+    if l.page_keyboard() && crate::bpk_view_address_focused(l.view()) == 0 {
+        match browser_host::page_key(kind, key, flags) {
+            PageKey::Send(fields) => l.page_key(&fields),
+            PageKey::Hide(fields) => {
+                l.page_text_hidden = true;
+                l.page_key(&fields);
+            }
+            PageKey::Paste => {
+                // The app reads the pasteboard now and gives it back (`bpk_loop_paste`, "page").
+                l.view().host_action = Some(json!({"paste":"page"}));
+                l.host_action = true;
+            }
+            PageKey::Ignore => {}
+        }
+        return l.wake_bits();
+    }
     let bits = unsafe { crate::bpk_view_input(l.view(), kind, 0.0, 0.0, key, flags) };
+    l.take_browser_bits(bits)
+}
+
+/// The pasteboard's text for a `{"paste":MODE}` host action. Mode "page": typed into the page's
+/// focused text control (`WebScripts` action `key` with `text`); the other modes go to the
+/// address field (`bpk_view_paste`). Answers the bits of `bpk_loop_tick`.
+pub(crate) unsafe fn bpk_loop_paste(frame_loop: *mut FrameLoop, mode: *const c_char, text: *const c_char) -> u32 {
+    let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
+    if !mode.is_null() && unsafe { CStr::from_ptr(mode) }.to_bytes() == b"page" {
+        let text = if text.is_null() { String::new() } else { unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned() };
+        if !text.is_empty() && l.page_text.is_some() {
+            l.page_key(&json!({"text":text}));
+        }
+        return l.wake_bits();
+    }
+    let bits = unsafe { crate::bpk_view_paste(l.view(), mode, text) };
     l.take_browser_bits(bits)
 }
 
@@ -927,6 +1030,15 @@ pub(crate) fn take_bits(l: &mut FrameLoop, bits: u32) -> u32 {
 }
 
 /// The size in pixels and the zoom unit of the last tick (for a pinch).
+/// The kind of the page's focused text control (`textEntry` `type`: "url", "password", ...) while
+/// the soft keyboard is for it; None otherwise.
+pub(crate) fn page_text_type(l: &FrameLoop) -> Option<String> {
+    if !l.page_keyboard() {
+        return None;
+    }
+    l.page_text.as_ref().map(|t| t["type"].as_str().unwrap_or("text").to_owned())
+}
+
 pub(crate) fn last_size(l: &FrameLoop) -> (u32, u32, u32) {
     (l.last_size.0, l.last_size.1, policy::zoom_unit(l.last_scale))
 }

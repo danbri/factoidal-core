@@ -1451,6 +1451,35 @@ def netGiveAll (h : Page.Host) (answers : Array (Nat × Net.PageFetch.Answer)) :
 
 def netGive (h : Page.Host) (request : JSON.Json) : Page.Host := netGiveAll h (netResults request)
 
+/-- The focused element (`Node.states` bit 8, as `Dom.focusedElement`), found with a loop and
+no list: the scan runs on every turn. -/
+def focusedNode (d : DOM.Dom) : Option Nat := Id.run do
+  for k in [0:d.size] do
+    if (d.get k).states &&& 8 != 0 then return some k
+  return none
+
+/-- The kind of text entry that the focused element takes, for a host whose keyboard is shown
+on demand (the iOS and Android hosts; issue https://github.com/danbri/factoidal-core/issues/1473):
+the `type` state of a mutable `input` text control (`text`, `search`, `url`, `tel`, `password`;
+`DOM.Editing.mutableTextControl`), `textarea`, or `editable` for an editing host; none when the
+focus is elsewhere. -/
+def textEntryKind (d : DOM.Dom) : Option String :=
+  match focusedNode d with
+  | some f =>
+    if DOM.Editing.mutableTextControl d f then
+      some (if DOM.Editing.tagOf d f == "textarea" then "textarea"
+        else DOM.Editing.inputTypeState (d.getAttributeNS? f none "type"))
+    else if DOM.Focus.editingHost d f then some "editable" else none
+  | none => none
+
+/-- The turn's `textEntry` (`{"type": kind}`), only while the focus is in a text control or an
+editing host. A host shows its soft keyboard while a turn has it and sends its keys to the page
+(action `key`). Every turn carries it, so a host that reads each turn knows when the focus left. -/
+def textEntryFields (s : LeanJS.Session) : List (String × JSON.Json) :=
+  match textEntryKind s.host.dom.dom with
+  | some k => [("textEntry", .object [("type", .string k)])]
+  | none => []
+
 /-- The error of the turn's Perform Actions (`actions`), if WebDriver refused it. -/
 def inputFields (s : LeanJS.Session) : List (String × JSON.Json) :=
   (match s.trusted.error with
@@ -1675,7 +1704,7 @@ def leanTurn (held : Held) (id : Nat) (before : Before) (a : LeanJSWorkers.Agent
     | none => []
   let (answer, marks) := turnAnswerOf id before view marks full ns
     ([("engine",.string "bubblepop")] ++ (if held.startTodo.isSome then [("startMore", .bool true)] else []) ++
-      frameFields s.host loads ++ workers ++ netFields s.host ++ inputFields s ++ navFields s.host ++ titleFields)
+      frameFields s.host loads ++ workers ++ netFields s.host ++ inputFields s ++ textEntryFields s ++ navFields s.host ++ titleFields)
   let lastTabTitle := title.orElse (fun _ => held.lastTabTitle)
   let held := { held with
     leanSession := some (id, inputReported (drainedLean s), marks)
