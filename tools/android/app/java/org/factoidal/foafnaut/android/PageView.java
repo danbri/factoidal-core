@@ -124,53 +124,69 @@ final class PageView extends SurfaceView {
         }
     }
 
-    /** The engine says whether its address field has the focus; the soft keyboard follows. */
+    /** The engine says whether its address field has the focus; the soft keyboard follows.
+     *  restartInput makes the keyboard ask for a new input connection: the view had the focus
+     *  before the field had it, so without it the keyboard may keep the connection of a view that
+     *  was not a text editor and show nothing. */
     void showKeyboard(boolean on) {
         if (on == keyboard) return;
         keyboard = on;
+        ime.reset();
         InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         if (on) {
             requestFocus();
-            imm.showSoftInput(this, 0);
+            imm.restartInput(this);
+            imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
         } else {
             imm.hideSoftInputFromWindow(getWindowToken(), 0);
+            imm.restartInput(this);
         }
     }
+
+    /** The keyboard's edits as engine keys (ImeText): composing text is sent while it is typed. */
+    private final ImeText ime = new ImeText(new ImeText.Keys() {
+        @Override public void text(int codePoint) { send(BubblePopNative.KEY_TEXT, codePoint); }
+        @Override public void backspace() { send(BubblePopNative.KEY_DOWN, BubblePopNative.HID_BACKSPACE); }
+        @Override public void enter() { send(BubblePopNative.KEY_DOWN, BubblePopNative.HID_RETURN); }
+    });
 
     @Override public boolean onCheckIsTextEditor() { return keyboard; }
 
     @Override
     public InputConnection onCreateInputConnection(EditorInfo info) {
-        info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI;
-        info.imeOptions = EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+        info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI
+                | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+        info.imeOptions = EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | EditorInfo.IME_FLAG_NO_FULLSCREEN;
+        info.initialSelStart = 0;
+        info.initialSelEnd = 0;
+        // Every edit is overridden: the base class's own buffer is never used, so it never sends
+        // its text as one ACTION_MULTIPLE key event (the defect of 2026-12-08, ImeText).
         return new BaseInputConnection(this, false) {
-            @Override
-            public boolean commitText(CharSequence text, int newCursorPosition) {
-                String s = text.toString();
-                for (int i = 0; i < s.length(); ) {
-                    int cp = s.codePointAt(i);
-                    i += Character.charCount(cp);
-                    if (cp == '\n') send(BubblePopNative.KEY_DOWN, BubblePopNative.HID_RETURN);
-                    else send(BubblePopNative.KEY_TEXT, cp);
-                }
-                return true;
+            @Override public boolean setComposingText(CharSequence text, int newCursorPosition) {
+                ime.compose(text); return true;
             }
-
-            @Override
-            public boolean deleteSurroundingText(int before, int after) {
-                for (int i = 0; i < Math.max(before, 1); i++) send(BubblePopNative.KEY_DOWN, BubblePopNative.HID_BACKSPACE);
-                return true;
+            @Override public boolean commitText(CharSequence text, int newCursorPosition) {
+                ime.commit(text); return true;
             }
-
-            @Override
-            public boolean performEditorAction(int action) {
-                send(BubblePopNative.KEY_DOWN, BubblePopNative.HID_RETURN);
-                return true;
+            @Override public boolean finishComposingText() { ime.finish(); return true; }
+            @Override public boolean setComposingRegion(int start, int end) { return true; }
+            @Override public boolean deleteSurroundingText(int before, int after) {
+                ime.delete(before); return true;
             }
-
+            @Override public boolean performEditorAction(int action) { ime.action(); return true; }
+            @Override public CharSequence getTextBeforeCursor(int n, int flags) { return ""; }
+            @Override public CharSequence getTextAfterCursor(int n, int flags) { return ""; }
             @Override
             public boolean sendKeyEvent(KeyEvent event) {
-                if (event.getAction() == KeyEvent.ACTION_DOWN) return keyDown(event.getKeyCode(), event);
+                if (event.getAction() == KeyEvent.ACTION_MULTIPLE && event.getCharacters() != null) {
+                    ime.characters(event.getCharacters());
+                    return true;
+                }
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    ime.finish();
+                    return keyDown(event.getKeyCode(), event);
+                }
                 return true;
             }
         };

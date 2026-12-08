@@ -156,6 +156,26 @@ thread, loop through script wakes, pipelines kept across documents, surface repl
 device, no `fc-list` on Android, `gpuPipeline` and `bubblepopFrameSplit` lines. Not yet run on the
 phone.
 
+2026-12-08, runs of `bc3ae12766` on the moto g06 (record section 14): first start 25.2 s to the
+first frame (raster pipeline 23.8 s in the Mali driver); second start 5.35 s (pipeline cache read,
+raster 35.6 ms); frames every 425 to 1,137 ms with render calls of 25 to 50 ms; the address field got
+no typed text; a black screen remains. Fourth pass (branch `wip/1495-android-speed`): one
+`samplePixel` call site in the scene shader, pipelines compiled during the document start
+(`gpuShaders`, `bpk_view_prepare_gpu`), `ImeText` for the keyboard, render thread at display priority
+with a performance hint session, the next vsync asked for before an animating tick, `bubblepopStartup`,
+tick split and surface lines, a `Foafnaut: starting` label.
+
+### Records to read after a phone run
+
+- `bubblepopStartup` (`side` host, then engine): where the time to the first frame went.
+- `gpuWarm` (`started`, then `finishedBefore` and `waitMs`) and `gpuPipeline` (`warmRaster`, `raster`):
+  whether the pipeline compile ran during the document start and was a cache hit after it.
+- `bubblepopFrameSplit.tick` (`lag`, `gap`, `documentStart`, `presentation`, `network`) and the record's
+  `turnMsMean`, `lagMsMean`, `tickGapMsMax`: the part of a frame outside the render call.
+- `bubblepopSurface` (`created`, `changed` with orientation, `destroyed`, `firstPresented`) and
+  `bubblepopLifecycle`: which black screen it was and when it ended.
+- `bubblepopHint`: whether the performance hint session exists.
+
 ## Profile on the phone
 
 The manifest has `<profileable android:shell="true"/>` (the app stays non-debuggable). With the
@@ -188,6 +208,8 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
   core, engine (from the iOS script), check, host, apk, install, logcat.
 - `tools/android/test_build_android.py`: Linux test; uses the synthetic tree of
   `tools/ios/test_build_device.py`.
+- `tools/android/test_ime_text.py`: compiles `ImeText.java` with `tests/ImeTextTest.java` (javac, no
+  Android SDK) and runs the keyboard edit sequences.
 - `tools/android/jni-host/`: `libfoafnaut.so`. `build.rs` links the Lean archives (one
   `--start-group`) and `c++_static` when `BUBBLEPOP_ANDROID_LIBS` is set; `src/lib.rs` has one
   JNI function for each native method of `BubblePopNative.java`.
@@ -277,3 +299,14 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
    (`tools/ios/view-host/src/engine_thread.rs`), so the stack of the Java render thread does not
    limit the engine. Do not call `web_session_*` from a JNI function directly: go through the view
    host. Skill `foafnaut-ios`, "Trap, engine stack".
+21. A GPU driver inlines every shader function: the scene shader's 16 `samplePixel` call sites were
+   compiled 16 times, 23.8 s for one pipeline on the Mali-G52 (2026-12-08). One call site in a loop;
+   measure compile time on Mesa lavapipe, which inlines the same way (skill rendering-performance,
+   checklist 1 item 7a), not on a desktop GPU or by SPIR-V size.
+22. Gboard sends composing text. `BaseInputConnection` in fallback mode keeps it and sends it as one
+   `ACTION_MULTIPLE` key event; a `sendKeyEvent` that takes only `ACTION_DOWN` drops it, and the
+   address field stays empty (2026-12-08, owner: "i couldn't type in and visit an url"). Every edit
+   goes through `ImeText`; test `tools/android/test_ime_text.py`.
+23. A thread that Java starts has normal priority; the scheduler may keep it on a Cortex-A55 at a low
+   clock. The render thread sets `THREAD_PRIORITY_URGENT_DISPLAY` and reports each tick to a
+   `PerformanceHintManager` session (API 31+).

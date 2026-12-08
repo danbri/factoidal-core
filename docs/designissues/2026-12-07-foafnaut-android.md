@@ -433,3 +433,181 @@ later starts.
   79 passed, 0 failed; of `native-renderer` 34 passed, 0 failed, 10 ignored (GPU); `frame_policy.rs`
   9 passed; `cargo check` of the view host for `aarch64-apple-ios` (stub SDK) and the Android
   `check` step: exit 0.
+
+## 14. Second and third phone runs (2026-12-08): compile time, frame interval, start, keyboard
+
+APK of `bc3ae12766`, moto g06, records from `adb logcat -s Foafnaut` (coordinator). Owner, 03:00 UTC,
+verbatim: "Android still has black screen issue and i couldn't type in and visit an url. The animation
+is slow and janky but not terrible for a first cut."
+
+| Run | Measured |
+| --- | --- |
+| Start 1 (empty pipeline cache) | `gpuPipeline` raster 23,797.5 ms (21,509 bytes of WGSL), composite 27.9 ms; first frame 25,216.7 ms, of which `encode` 23,846.9 |
+| Start 2 (cache read, 404,394 bytes) | raster 35.6 ms, composite 1.9 ms; first frame 5,349.9 ms, of which the render call 354.1 |
+| Steady (start 2) | frames every 425 to 1,137 ms with render calls of 25 to 50 ms; 5 of 8 ticks skipped; `cpuShare` 0.97 to 1.70; RSS 333 to 341 MB |
+
+No ANR in either start: the render thread of section 13.2 works.
+
+### 14.1 The raster pipeline: 16 inlined copies of `samplePixel`
+
+The scene shader (`sceneShader` in `labs/demos/foafnaut/SVG.lean`; the plain form, the grouped form and
+the two layer raster forms) called `samplePixel` at 16 sites in the fragment: 4 samples, then 12 more
+at an edge. `samplePixel` holds the tile walk, the item loop, the switch over the shape kinds, the
+dash loop, and calls to `windingContains`, `pathWinding` and `paintSample` (2 sites, each with
+`imageSample` and its 5 `texel` calls). GPU compilers inline every function, so the driver compiled 16
+copies. naga's SPIR-V keeps the functions (it does not show the cost); Mesa's lavapipe inlines them
+as the phone drivers do, so it does.
+
+Change: the fragment is a loop over an array of the 16 offsets with one `samplePixel` call. The sums
+are those of the unrolled form (`total` starts at 0 and adds the samples in the same order; the
+spread of the first four is the same maximum minus the same minimum), so the picture does not change.
+
+Measured on Linux (4-vCPU VM, Mesa lavapipe, llvmpipe LLVM 20.1.2), `create_shader_module` plus
+`create_render_pipeline`, two runs each (`pipeline_compile_time` in `native-renderer/src/gpu.rs`):
+
+| Text | Bytes | Call sites | ms |
+| --- | --- | --- | --- |
+| plain, before | 21,546 | 16 | 1,546 to 1,623 |
+| grouped, before | 22,388 | 16 | 1,380 to 1,680 |
+| plain, loop | 20,983 | 1 | 411 to 472 |
+| grouped, loop | 21,825 | 1 | 385 to 453 |
+
+With the engine of this branch (`make-shader-fixtures.py`, then `pipeline_compile_time`): plain
+20,983 bytes 403 ms, grouped 431 ms; `gpuShaders` gives a raster text of 20,946 bytes (21,509 before).
+The grouped fixture is the depth-64 form with the loop: the fixture script now gets a depth-2 form,
+because the engine sizes the group stack by the page's nesting (issue 1398).
+
+Picture: `layers_run` (native-desktop, lavapipe, scale 2, page set `tools/ios/layers-gate-pages.json`):
+ident-sound, ident-cut-paper, many-svg, click-svg, finite-animation and paint-write-reads pass;
+six pages make no layer; particle-rex fails with "sample with no composite frame" (no
+`compositeFallback` field in its frames). The same run with the engine of `main` `3b0e2c3d92` (the
+shader before the change) gives, for ident-sound, the same compare numbers at all 7 samples (pixels
+that differ by more than 16 levels from the CPU picture: 1,597, 1,048, 123, 561, 828, 3,316, 3,417;
+the same largest differences), so the GPU picture did not change. That engine made no layers for
+particle-rex; the failure comes from engine changes between `3b0e2c3d92` and `bc3ae12766` (the
+canvas work), not from this shader change, which changes only the shader text and adds an op.
+
+A factor of 3.5 to 4 on lavapipe. Expected on the Mali-G52, if the same factor holds: about 6 s in
+place of 23.8 s on a first start. Not measured on the phone. A further change (one `paintSample` call
+site for fill and stroke) gave 353 to 394 ms, inside the spread: not made.
+
+### 14.2 The pipeline is compiled while the document starts
+
+The plain and layer pipelines were made in the first render call, after the document start (about 4
+to 5 s on the phone): the two waits were in series. New engine op `gpuShaders` (`WebDocument.lean`)
+answers the shader texts, which do not depend on the page. At the first tick the view host calls
+`bpk_view_prepare_gpu` before the document start: it makes the device, asks for `gpuShaders`, and a
+thread (`gpu-warm`) compiles the frame path's pipeline (layer raster with layers on, else the plain
+scene shader) into the Vulkan pipeline cache and drops it. The frame's own pipeline is then a cache
+hit (start 2: 35.6 ms). The first frame joins the thread before it makes a pipeline. Only where the
+device has a pipeline cache (Vulkan); elsewhere it would compile twice. Lines: `gpuWarm` (`started`,
+`deviceMs`; then `finishedBefore`, `waitMs`), `gpuPipeline` kinds `warmRaster` and `warmScene`.
+
+Expected first start: document start and compile together, so the first frame at about the larger
+of the two (4 to 6 s) in place of their sum. Not measured on the phone.
+
+### 14.3 The frame interval
+
+Facts from the split lines: `frameMs` 425 with `renderMs` 40, so about 385 ms of a tick was outside
+the render call. Outside the render call a tick runs the document start or resize, the script
+presentation turn and the network turn (`frame_loop.rs`). The split line did not show which; now it
+does: `bubblepopFrameSplit.tick` has `lag` (vsync to the start of work), `gap` (since the start of the
+last tick), `documentStart`, `presentation` and `network`, and the record of each second has
+`turnMsMean`, `lagMsMean`, `lagMsMax` and `tickGapMsMax`.
+
+Changes that do not need that split:
+
+- The render thread runs at `THREAD_PRIORITY_URGENT_DISPLAY`, with an ADPF performance hint session
+  (`PerformanceHintManager`, API 31 and later) that gets the work time of each tick against the
+  display period. Without them the scheduler can keep the thread on a Cortex-A55 at a low clock.
+  Line: `bubblepopHint`.
+- While the page animates, `doFrame` asks for the next vsync before the tick's work, and takes the
+  request back when the tick says the loop stops. A tick longer than one period then starts the next
+  one at the first vsync after it, not one period later (section 13.6: render 17 to 21 ms gave a
+  frame every 33 ms).
+
+Open: if `presentation` is the 385 ms, the script turn of the ident page is the next work (BubblePopJS
+on a Cortex-A55); a simpleperf run on the phone names the functions (skill, "Profile on the phone").
+
+### 14.4 The first frame of a second start: 5.0 s outside the render call
+
+The same parts as 14.3, at start. `bubblepopStartup` lines, once at the first presented frame:
+`side: host` (`threadStartMs`, `pageReadMs`, `fontsCopyMs`, `createMs`, `sinceOnCreateMs`) and
+`side: engine` (`firstTickAfterCreateMs`, `documentStartMs`, `presentationMs`, `networkMs`,
+`renderMs`, `ticks`, `renders`, `skipped`, `totalMs`). The engine line is written again for the
+first frame after each navigation.
+
+### 14.5 Width 1570, height 597
+
+These are surface pixels of the phone in landscape: a width of 1,570 is more than the 720 pixels of
+the display's short side, so the long side was horizontal (the system bars take the other 70 and 123
+pixels). Portrait gave 720 by 1,517. The activity follows
+the sensor (no `screenOrientation`; `configChanges` has `orientation`), so the phone was turned. Not
+a defect; a `bubblepopSurface: changed` line now gives the orientation and the display size.
+
+### 14.6 The black screen
+
+Which case it is is not known: the first start shows only the black surface for the 25 s compile;
+a return to the app replaces the surface (13.3). Changes: a state label `Foafnaut: starting` shows
+until the first presented frame; lines `bubblepopSurface` (`created`, `changed`, `destroyed`,
+`firstPresented` with `msAfterSurface` and the surface number) and `bubblepopLifecycle` (`pause`,
+`resume`). The next run says which case it is: a `changed` line with no `firstPresented` after it is
+a surface that never got a frame.
+
+### 14.7 Typing into the address field
+
+Cause: the address field got no text. Gboard sends a word as composing text (`setComposingText`).
+`PageView` used `BaseInputConnection` in its fallback mode and overrode `commitText` only, so the
+composing text stayed in the connection's own buffer and went out at `finishComposingText` as one
+`ACTION_MULTIPLE` key event, which `sendKeyEvent` dropped (it took `ACTION_DOWN` only). Go then sent
+Return for an empty field. Change: `ImeText` (pure Java) turns `setComposingText`, `commitText`,
+`finishComposingText`, `deleteSurroundingText`, `performEditorAction` and `ACTION_MULTIPLE` into the
+engine's keys (text, Backspace, Return), and sends composing text while it is typed (Backspace for the
+code points that changed). `showKeyboard` calls `restartInput`, because the view had the focus before
+the field did. Test: `tools/android/test_ime_text.py` (javac and java on Linux; the edit sequences of
+a composing keyboard and of a per-letter keyboard). The JNI and engine path of the keys is the one
+the iOS host uses (`bpk_view_input` kinds 9 and 16); it is not run on Linux by this test.
+
+### 14.8 First use (owner, 2026-12-08)
+
+APK of this section: commit `4978ba3ecc3f5faae658c39db7674a333a20a318` (branch `wip/1495-android-speed`,
+before its last merge of `main`), `libfoafnaut.so` build id `af5e143237145df80e512638fd31069d2476b789`,
+313 undefined dynamic symbols, all in the NDK system libraries; APK 88,963,366 bytes, SHA-256
+`a5358ce1aaecd8486c78a41498120ef931b8d359e11bfaeb88d1c147aaf04963`. The commit that lands on `main` also
+has `main`'s WebShell progress bar change; its engine was not built here.
+
+Owner, verbatim: "How about stability perf responsiveness AT FIRST USE TOO on Android?" Coordinator's
+targets for the first start after an install (empty pipeline cache), not the owner's words: (a) a
+frame of the page within about 1 s of the window, (b) touches and keys answered at once (no "not
+responding", no black screen), (c) the full GPU path when the background compile ends, with no jump
+other than sharpness.
+
+What this branch gives and what it does not:
+
+- (b): the render thread (13.2) keeps the main thread free; the `Foafnaut: starting` label replaces
+  the black surface until the first frame; keys and touches are queued on the render thread and run
+  after the work in progress, so they wait for a long render call (not met while one runs).
+- (a) is not met: the first frame waits for the document start (second start on the moto g06: about
+  5.0 s outside the render call, split now in `bubblepopStartup`) and, on a first start, for the
+  pipeline compile, which now runs during the document start (14.2). `bubblepopStartup` gives
+  `firstFrameMs` and `pipelineCache` (`empty`, `warm`, `none`) for each start.
+- A CPU-composed first frame is not a route: the engine's CPU drawing (`cpu: true`, the reference
+  path) of the ident page at 720 x 1,600 pixels (377 x 838 points at scale 1.91) took a median of
+  13,150 ms per frame on the Linux VM (`replay-frame-loop.py --record`, then `--replay --out`, 20
+  frames, 3 skipped), against a render call of 7.1 ms with the GPU path on the same machine.
+- A smaller first pipeline: the scene shader holds every draw kind. Measured on lavapipe with the
+  loop shader (`pipeline_compile_time`, `FOAFNAUT_WGSL_FILES`):
+
+  | Text | Bytes | ms |
+  | --- | --- | --- |
+  | plain, all kinds | 20,983 | 397 |
+  | no dash pieces | 13,925 | 157 |
+  | no dash pieces; kinds 1 (rect), 2 (circle), 6 (path) only | 9,061 | 54 |
+  | the same, no image sampling | 8,998 | 46 |
+
+  So a shader made for the kinds that a scene uses compiles about 7 times faster than the loop shader
+  and about 30 times faster than the shader of `bc3ae12766` (1,546 to 1,680 ms). If the Mali-G52 scales
+  the same way (23.8 s for the old raster shader), such a first pipeline takes about 0.8 s. Not built:
+  the engine would make the shader text from the scene's kinds (`Scene.wgsl` ignores its scene today),
+  and the layer raster path would need a shader text for each raster (the host keeps one). Then the
+  first frame uses the small pipeline and the full one compiles in the background (target c).

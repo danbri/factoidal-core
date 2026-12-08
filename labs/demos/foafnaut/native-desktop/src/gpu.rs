@@ -848,7 +848,7 @@ pub(crate) mod layers_run {
                             &device,
                             &queue,
                             &mut encoder,
-                            p,
+                            Some(p),
                             &frame,
                             raster_timed,
                         )?;

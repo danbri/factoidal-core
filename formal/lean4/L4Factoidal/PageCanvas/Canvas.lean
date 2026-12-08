@@ -287,7 +287,7 @@ def shadowDraw (W H : Nat) (st : DrawState) (d : Draw) (es : Array Edge) (rule :
   let mut a := fzeros (W * H)
   for j in [0:box.h] do
     for i in [0:box.w] do
-      let c := cov.cov[j * box.w + i]!
+      let c := cov.at j i
       if c <= 0 then continue
       let s := d.ready.atF (nf (box.x + i) + 0.5 - ox) (nf (box.y + j) + 0.5 - oy)
       a := a.set! ((box.y + j) * W + box.x + i) (c * s.a)
@@ -297,7 +297,7 @@ def shadowDraw (W H : Nat) (st : DrawState) (d : Draw) (es : Array Edge) (rule :
   let mut b := a
   for _ in [0:3] do
     b := boxBlur W H r (boxBlur W H r b true) false
-  return { d with ready := .solid st.shadowColor.px, cov := ⟨⟨0, 0, W, H⟩, b, #[]⟩ }
+  return { d with ready := .solid st.shadowColor.px, cov := { box := ⟨0, 0, W, H⟩, cov := b } }
 
 /-- Composite a draw (with its shadow first) into the canvas. `shape` gives the draw's
 edges and rule, asked for only when there is a shadow. -/
@@ -313,13 +313,24 @@ def Canvas.paint (c : Canvas) (st : DrawState) (d : Draw) (shape : Unit → Arra
       else bm
     composite W H bm d
 
+/-- Paint polygons with edges `es` (device space) under `rule`: with source-over and no shadow,
+`fillOver` (row by row, no coverage array; the bytes of `paint` with `coverage`, `#guard`s of
+`Tests.lean`), else `paint` with the coverage. -/
+def Canvas.paintEdges (c : Canvas) (st : DrawState) (ready : Ready) (es : Array Edge) (rule : FillRule) : Canvas :=
+  if !shadowOn st && st.op == .sourceOver then
+    let box := edgeBox c.width c.height es
+    c.onBitmapIn box fun bm =>
+      fillOver c.width c.height bm es rule ⟨ready, { box, cov := .empty }, Color.clamp01 st.alpha, .sourceOver, st.clip⟩
+  else
+    let cov := coverage c.width c.height es rule
+    c.paint st ⟨ready, cov, Color.clamp01 st.alpha, st.op, st.clip⟩ fun _ => (es, rule)
+
 /-- Draw the coverage of polygons (device space) with a style. -/
 def Run.drawPolys (r : Run) (c : Canvas) (polys : Array Poly) (rule : FillRule) (style : Style) : Canvas :=
   let st := c.stack.cur
   let es := edgesOf polys
-  let cov := coverage c.width c.height es rule
   let ready := style.ready r.gradient r.pattern st.ctm st.smoothing
-  c.paint st ⟨ready, cov, Color.clamp01 st.alpha, st.op, st.clip⟩ fun _ => (es, rule)
+  c.paintEdges st ready es rule
 
 /-- Fill a path in device space. -/
 def Run.fillDevice (r : Run) (c : Canvas) (p : Path) (rule : FillRule) : Canvas :=
@@ -364,7 +375,7 @@ def Run.rectDraw (r : Run) (c : Canvas) (x y w h : Float) (style : Style) (clear
   if clear then
     -- HTML: clearRect clears to transparent black, ignoring alpha, operator and shadow.
     let full := cov.box == ⟨0, 0, c.width, c.height⟩ && st.clip.isNone && m.b == 0 && m.c == 0 &&
-      cov.cov.data.all (· >= 1)
+      cov.full
     if full then c.onBitmap clearBytes
     else
       let d : Draw := ⟨.solid ⟨1, 1, 1, 1⟩, cov, 1, .destinationOut, st.clip⟩
@@ -666,8 +677,7 @@ def Run.drawImage (r : Run) (c : Canvas) (img : Bitmap) (sx sy sw sh dx dy dw dh
   let st := c.stack.cur
   let polys := ((rectPath dx dy dw dh).map st.ctm).flatten
   let es := edgesOf polys
-  let cov := coverage c.width c.height es .nonzero
-  c.paint st ⟨Ready.ofPattern pat st.ctm st.smoothing, cov, Color.clamp01 st.alpha, st.op, st.clip⟩ fun _ => (es, .nonzero)
+  c.paintEdges st (Ready.ofPattern pat st.ctm st.smoothing) es .nonzero
 
 /-- HTML `putImageData`: the dirty rectangle of the image data, clipped to the data and
 the canvas, written as it is (no transform, alpha, operator or clip). -/
@@ -808,8 +818,8 @@ def Run.step (r : Run) (cmd : Cmd) : Run :=
       | some p => (r.strokeUser c p c.stack.cur.stroke, r)
       | none => (c, r)
   | .clip path rule => r.withCur fun c r =>
-      let cov := coverage c.width c.height (edgesOf ((r.devicePath c path).flatten 0.1)) rule
-      let mask := clipMask c.width (c.width * c.height) cov c.stack.cur.clip
+      let es := edgesOf ((r.devicePath c path).flatten 0.1)
+      let mask := clipMaskEdges c.width c.height (c.width * c.height) es rule c.stack.cur.clip
       ({ c with stack := c.stack.set fun s => { s with clip := some mask } }, r)
   | .fillRect x y w h => r.withCur fun c r => (r.rectDraw c x y w h c.stack.cur.fill false, r)
   | .clearRect x y w h => r.withCur fun c r => (r.rectDraw c x y w h c.stack.cur.fill true, r)

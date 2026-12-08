@@ -101,6 +101,13 @@ measurement task.
    pictures (`tools/frame-budget/edge-share.py`: 0.7 to 1.4% of the pixels of the ident page are next to a
    colour change), then count it on the engine's own scene, hidden items included, before the shader is
    changed.
+7a. **How many copies of each shader function does the driver compile?** Drivers inline every function
+   (Mali's compiler and Mesa's NIR do): a function called at N sites is compiled N times. The scene
+   shader called `samplePixel` at 16 sites, and the moto g06 (Mali-G52) compiled the layer raster
+   pipeline for 23.8 s; with one call site in a loop over the offsets, Mesa lavapipe takes 385 to 472 ms
+   against 1,546 to 1,680 ms (2026-12-08, issue 1495). Check: `the_fragment_calls_sample_pixel_at_one_site`
+   (native-renderer); measure with `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo test
+   --features vulkan --lib pipeline_compile -- --ignored --nocapture` (`FOAFNAUT_WGSL_FILES` adds texts).
 8. **Is there a count at which behaviour changes?** Name each such limit and test both sides of it. (Above
    65,536 scene rows the samplers take 4 samples at an edge, not 16: a change of scene size changes the
    picture.)
@@ -562,6 +569,24 @@ older page file with no sound at load, and their frame rates were read as "with 
    Measure task work with `replay-frame-loop.py --pace`:
    without it the frames run back to back and a task has no time to end. Record section 14.1 of
    `docs/designissues/2026-12-03-gpu-compositor-layers.md`.
+
+29. A shader that compiles in 40 ms on a desktop GPU compiled for 23.8 s on a phone (moto g06, Mali-G52,
+    first start after install, 2026-12-08): the fragment called the large `samplePixel` at 16 sites and the
+    driver inlined each one. Desktop timings and naga's SPIR-V size do not show it (naga keeps functions);
+    Mesa lavapipe inlines as phone drivers do, so measure there (checklist 1, item 7a). The pipeline was also
+    compiled after the document start, in series; now the host asks the engine for the shader texts
+    (`gpuShaders`) at the first tick and compiles on a thread into the Vulkan pipeline cache while the
+    document starts (`bpk_view_prepare_gpu`, `gpuWarm` line). Record: section 14 of
+    `docs/designissues/2026-12-07-foafnaut-android.md`.
+30. A page canvas drawn by the Lean Canvas 2D raster costs its pixels in each script turn: Particle Rex
+   (804x1748 canvas) fills the whole canvas two times, sets a clip of most of it and draws several large
+   translucent polygons in each frame. The turn was 70 to 80 ms with a render of 3.8 ms (issue
+   https://github.com/danbri/factoidal-core/issues/1502). Coverage arrays made for each draw were about
+   25% of that; with them removed (2026-12-08) the turn is about 51 ms, and the rest is per-pixel
+   compositing in Lean. Check: `python3 tools/ios/bench-canvas-turn.py --lib LIB` (turn median and p95;
+   `--page` for a copy of the page with a draw group cut out). The CPU work removed on 2026-12-08 gave
+   about 30%; a 60 Hz turn for such a game needs the canvas commands drawn by the GPU (the `gpu` command
+   replay of the Deno host). See [`lean4-performance`](../lean4-performance/SKILL.md), "A per-pixel array for each draw".
 
 ## Not measured or not built yet
 
