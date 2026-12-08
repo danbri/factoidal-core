@@ -158,6 +158,15 @@ def selectedOptions (d : Dom) (sel : NodeId) : Array NodeId :=
         | none => #[]
       else #[]
 
+/-- A click on option `o` picks it (HTML §4.10.7 "pick an option") when its select is shown
+as a list box (`multiple`, or a display size above 1) and neither the select nor the option
+is disabled: that select. A drop-down list is picked from its picker, not here. -/
+def listBoxPick (d : Dom) (o : NodeId) : Option NodeId := do
+  let sel ← optionSelect d o
+  if !((attr? d sel "multiple").isSome || displaySize d sel > 1) then none
+  else if disabledControl d sel || optionDisabled d o then none
+  else some sel
+
 /-- The labels of a labelable element (HTML §4.10.4): the `label` elements of its tree whose
 labeled control it is, in tree order. -/
 def labelsOf (d : Dom) (k : NodeId) : Array NodeId :=
@@ -181,6 +190,7 @@ def answer (d : Dom) (k : NodeId) (q : String) : String :=
   | "l" => wire (labelsOf d k)
   | "c" => match labeledControl d k with | some c => toString c | none => ""
   | "x" => if selectedness d k then "1" else "0"
+  | "k" => (listBoxPick d k).map toString |>.getD ""
   | _ => ""
 
 /-! ## Implicit submission (HTML §4.10.21.2) -/
@@ -348,14 +358,6 @@ def setSelectedIdl (d : Dom) (o : NodeId) (v : Bool) : Dom :=
     let d := if v && (attr? d s "multiple").isNone then unselectOthers d s o else d
     settingAlgorithm d s
 
-
-/-- "Pick an option" (HTML §4.10.7) at option `o` of select `sel`, steps 4 and 5: its
-selectedness is set to true and its dirtiness to true (the other options of a select without
-`multiple` are unselected). With `multiple` the user toggles it ("the user agent must change
-the selectedness ... set dirtiness to true"). -/
-def pickOption (d : Dom) (sel o : NodeId) : Dom :=
-  if (attr? d sel "multiple").isSome then setSelectedness d o (!selectedness d o) true
-  else unselectOthers (setSelectedness d o true true) sel o
 
 /-- An option's label (HTML §4.10.10): its `label` attribute when not empty, else its text
 with ASCII whitespace stripped and collapsed. -/
@@ -576,9 +578,8 @@ private def sels (d : Dom) : List Bool := [1, 2, 3].map (selectedness d)
 #guard sels (({ sels := #[0], selectedAttr := some 1 } : SelectChange).after
   (setSelectedIdl (three none none none) 1 true)) == [true, false, false]
 
--- pick: a select without multiple keeps one; with multiple the option toggles
-#guard sels (pickOption (three (some true) none none) 0 2) == [false, true, false]
-#guard optionDirty (pickOption (three none none none) 0 3) 3
+-- "pick an option" is the selected setter with true (with multiple: the toggled value)
+#guard sels (setSelectedIdl (three (some true) none none) 2 true) == [false, true, false]
 -- keys: the next option, and the next whose label starts with the character
 private def fruit : Dom :=
   { nodes := #[el "select" [] none [1, 2, 3], el "option" [] (some 0) [4], el "option" [] (some 0) [5],
@@ -587,5 +588,7 @@ private def fruit : Dom :=
 #guard keyOption fruit 0 "b" == some 2 && keyOption fruit 0 "ArrowDown" == some 2 && keyOption fruit 0 "End" == some 3
 #guard keyOption fruit 0 "a" == none && keyOption fruit 0 "ArrowUp" == none && keyOption fruit 0 "z" == none
 #guard optionLabel fruit 2 == "Banana"
+#guard listBoxPick fruit 2 == none
+#guard listBoxPick (fruit.setNode 0 fun x => { x with attrs := #[{ lname := "size", value := "3" }] }) 2 == some 0
 
 end L4Factoidal.DOM.FormControls

@@ -307,6 +307,10 @@ its value, which the page's glue gives to `textEdit` (op 179). -/
 def editInit (command value : String) : String :=
   (L4Factoidal.JSON.Json.object [("command", .string command), ("value", .string value)]).toString
 
+/-- The init of `@pick`: the option that a key picks in a select. -/
+def pickInit (option : Nat) : String :=
+  (L4Factoidal.JSON.Json.object [("option", .number (toString option))]).toString
+
 /-- The computed values of measure op 20 ("name\x00value\x00…") say `display: none`. -/
 def displayNone (values : String) : Bool :=
   let xs := (values.splitOn "\x00").toArray
@@ -435,6 +439,11 @@ def key (s : σ) (up : Bool) (init : String) (k : L4Factoidal.DOM.Editing.KeyInp
                 let (s, shown) := e.rendered s control
                 if !shown then s else (e.dispatchWith s control "@edit" (editInit command value)).1) s
             | none =>
+              -- a key in a focused select picks an option (`selectKeyOf`; HTML §4.10.7 "pick an
+              -- option"): `@pick`, where the prelude sets it and sends the select update notifications
+              match Hosts.Dom.selectKeyOf (e.host s).dom k with
+              | some (sel, o) => (e.dispatchWith s sel "@pick" (pickInit o)).1
+              | none =>
               -- Enter (no modifier) in a field that has implicit submission (HTML §4.10.21.2,
               -- `DOM.FormControls.implicitSubmission`): a click at the form's default button, or
               -- the form submitted from itself (`@submit`, the prelude's submit steps)

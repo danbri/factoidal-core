@@ -1254,6 +1254,17 @@ def textKeyOf (s : State) (k : L4Factoidal.DOM.Editing.KeyInput) : Option (Nat �
     else none
   | none => none
 
+/-- A key with no modifier in the focused `select`: the select and the option the key picks
+(`DOM.FormControls.keyOption`). -/
+def selectKeyOf (s : State) (k : L4Factoidal.DOM.Editing.KeyInput) : Option (Nat × Nat) :=
+  if k.shift || k.ctrl || k.alt || k.cmd then none else
+  match focusedElement s.dom with
+  | some f =>
+    if L4Factoidal.DOM.Forms.isHtml s.dom f ["select"] then
+      (L4Factoidal.DOM.FormControls.keyOption s.dom f k.key).map (f, ·)
+    else none
+  | none => none
+
 /-- Implicit submission (`DOM.FormControls.implicitSubmission`) of Enter in the focused
 element, if it is a field that has it. -/
 def implicitOf (s : State) : Option L4Factoidal.DOM.FormControls.Implicit :=

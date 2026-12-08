@@ -2070,6 +2070,8 @@
     else chk(n.treeOp(k, st.old, 6));
   };
   let invokerActivation = () => {};
+  // "pick an option" (HTML §4.10.7) and the select update notifications: set in the forms section
+  let selectPick = () => {};
   const activation = (k, targetId) => {
     if (!htmlEl(k)) {
       // An SVG a element that is a link (SVG 2 §16.2; Lean names it the activation target):
@@ -2109,6 +2111,11 @@
     } else if (name === 'label') {
       const c = chk(n.query(k, 13, String(targetId)));
       if (c !== null) wrap(Number(c)).click();
+    } else if (name === 'option') {
+      // a click on an option of a select shown as a list box picks it (HTML §4.10.7)
+      // (Lean decides: DOM.FormControls.listBoxPick, node_query 186 "k")
+      const r = n.query(k, 186, 'k');
+      if (typeof r === 'string' && r !== '') selectPick(wrap(Number(r)), el);
     } else if (name === 'summary') {
       const details = el.parentNode;
       details.toggleAttribute('open');
@@ -19000,6 +19007,16 @@
     prop(O, 'selected', function () { const sel = selectOf(this); return sel ? selectedIds(sel).includes(nodeId(this)) : fq(this, 'x') === '1'; }, function (v) {
       chk(n.treeOp(nodeId(this), v ? 1 : 0, 10));
     });
+    // "pick an option": the selected setter with true (tree_op 10; with multiple the user
+    // toggles the option), then "send select update notifications": a task fires input
+    // (bubbles, composed) and change (bubbles) at the select (HTML §4.10.7)
+    selectPick = (sel, o) => {
+      const multiple = sel.hasAttribute('multiple'), was = o.selected;
+      chk(n.treeOp(nodeId(o), multiple && was ? 0 : 1, 10));
+      // the dirtiness is set also when the option was selected; no event then
+      if (!multiple && was) return;
+      task(() => { fire(sel, 'input', { bubbles: true, composed: true }); fire(sel, 'change', { bubbles: true }); });
+    };
     prop(O, 'index', function () { const sel = selectOf(this); return sel ? Math.max(0, optionIds(sel).indexOf(nodeId(this))) : 0; });
     prop(O, 'form', function () { const sel = selectOf(this); return sel ? formOf(sel) : null; });
     prop(O, 'text', function () { return this.textContent.replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, ''); }, function (v) { this.textContent = v; });
@@ -20610,6 +20627,13 @@
       }
       // Enter in a field of a form with no submit button (HTML §4.10.21.2; Lean decided,
       // DOM.FormControls.implicitSubmission): the form is submitted from itself
+      // a key in a focused select (Lean chose the option, Hosts.PageEvents.key): pick it
+      if (type === '@pick') {
+        let d = {}; try { d = JSON.parse(n.query(0, 16, '')); } catch {}
+        const sel = wrap(target), o = typeof d.option === 'number' ? wrap(d.option) : null;
+        if (sel && o) selectPick(sel, o);
+        return '';
+      }
       if (type === '@submit') { const f = wrap(target); if (f) submitForm(f, f); return ''; }
       // the default action of a key in a text control (Lean chose the control and the
       // command, Hosts.PageEvents.key): the command runs on its value (op 179) and fires input
