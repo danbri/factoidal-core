@@ -3106,7 +3106,7 @@ could not be loaded, which keeps the old one). The document joins the arena and 
 def Session.attachFrame (s : Session) (el : Nat) (doc : Option Arena) : Session := Id.run do
   let h := s.host.dom
   let navs := h.navigations.filter (·.1 != el)
-  let mut h := { h with navigations := navs }
+  let mut h := { h with navigations := navs, frameRequests := h.frameRequests.filter (·.1 != el) }
   if let some d := doc then
     let (dom, root) := h.dom.graft d
     h := Hosts.Dom.noteFrameDoc { h with dom, frames := (h.frames.filter (·.1 != el)).push (el, root) } el root

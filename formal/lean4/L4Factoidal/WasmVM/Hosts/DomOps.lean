@@ -840,12 +840,15 @@ def domOpM (id op : Nat) (q : String) : Op String := do
   -- ==== encoding100: form submission and frame document URLs ====
   | 170 =>
     -- the form submission algorithm of form `id` (HTML.FormSubmission.plan): "submitter
-    -- U+0000 document encoding label" (submitter "" for `form.submit()`); a GET navigation
-    -- of a frame is queued for the embedder. "1" when a navigation was queued, "0" when the
-    -- submission navigates nowhere here.
-    let (sub, label) := match q.splitOn "\x00" with
-      | [a, b] => (a, b)
-      | _ => (q, "")
+    -- U+0000 document encoding label", and when the page script made the entry list (the
+    -- `formdata` event ran) U+0000 and that list (`HTML.FormSubmission.decodeScriptEntries`);
+    -- submitter "" for `form.submit()`. A navigation of a frame is queued for the embedder,
+    -- with its POST request when the method is POST (`frameRequests`). "1" when a navigation
+    -- was queued, "0" when the submission navigates nowhere here.
+    let (sub, label, scriptEntries) := match q.splitOn "\x00" with
+      | [a, b] => (a, b, none)
+      | [a, b, e] => (a, b, some (L4Factoidal.HTML.FormSubmission.decodeScriptEntries e))
+      | _ => (q, "", none)
     let form ← nodeArg d id
     if !L4Factoidal.DOM.Forms.isHtml d form ["form"] then throw (-2)
     let submitter := sub.toNat?.filter (· < d.size)
@@ -866,7 +869,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
       (L4Factoidal.DOM.Forms.attr? d k "target").isSome).bind (L4Factoidal.DOM.Forms.attr? d · "target")).getD ""
     -- `foafnaut://` pages take a GET as an http page would (the new tab page's search forms);
     -- the host routes the address as a link (WebRoute), so a form gets no more than a link.
-    match L4Factoidal.HTML.FormSubmission.plan d form submitter docURL enc baseTarget ["foafnaut"] with
+    match L4Factoidal.HTML.FormSubmission.plan d form submitter docURL enc baseTarget ["foafnaut"] scriptEntries with
     | none => return "0"
     | some p =>
       -- the rules for choosing a navigable: "" and `_self` the form's own frame; a name, the
@@ -881,16 +884,20 @@ def domOpM (id op : Nat) (q : String) : Op String := do
             target := if tl == "_blank" then "_blank" else "" }
         set { st with pageNavigation := some nav }
         return "1"
-      -- a frame's navigation is a GET (no request bodies for frames yet)
-      if p.method != "get" then return "0"
       let target := if tl == "" || tl == "_self" then docEl
         else if tl.startsWith "_" then none
-        else (st.frames.find? fun (fr : Nat × Nat) => attrValue? d fr.1 "name" == some p.target).map (·.1)
+        -- a frame removed from the document is no navigable to choose (its element keeps its entry)
+        else (st.frames.find? fun (fr : Nat × Nat) => attrValue? d fr.1 "name" == some p.target &&
+          d.connected fr.1).map (·.1)
       match target with
       | none => return "0"
       | some el =>
         let u := if st.hostLoads then p.url else ""
-        set { st with navigations := (st.navigations.filter fun (nv : Nat × String) => nv.1 != el).push (el, u) }
+        -- a POST goes with its request; a GET (or a later navigation) drops an earlier one
+        let reqs := st.frameRequests.filter (·.1 != el)
+        let reqs := if p.method == "post" && !u.isEmpty then reqs.push (el, u, p.body, p.contentType) else reqs
+        set { st with navigations := (st.navigations.filter fun (nv : Nat × String) => nv.1 != el).push (el, u),
+                      frameRequests := reqs }
         return "1"
   | 190 =>
     -- HTML §4.6.4 "follow the hyperlink" of the `a` or `area` element `id` (or an SVG `a`
@@ -918,12 +925,14 @@ def domOpM (id op : Nat) (q : String) : Op String := do
     if foreign && !own then return "0"
     let chosen := if own then docEl
       else if tl.startsWith "_" then none
-      else (st.frames.find? fun (fr : Nat × Nat) => attrValue? d fr.1 "name" == some target).map (·.1)
+      else (st.frames.find? fun (fr : Nat × Nat) => attrValue? d fr.1 "name" == some target &&
+        d.connected fr.1).map (·.1)
     match chosen with
     | none => return "0"
     | some el =>
       let u := if st.hostLoads then url else ""
-      set { st with navigations := (st.navigations.filter fun (nv : Nat × String) => nv.1 != el).push (el, u) }
+      set { st with navigations := (st.navigations.filter fun (nv : Nat × String) => nv.1 != el).push (el, u),
+                    frameRequests := st.frameRequests.filter (·.1 != el) }
       return "1"
   | 173 =>
     -- the referrer source of document `id` (0: the page's) for a request one of its scripts
