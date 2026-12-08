@@ -535,6 +535,22 @@ pub struct RasterData {
     pub tiles: Vec<u32>,
     /// True: draw with `rasterGroupedWgsl`; false: with `rasterWgsl`.
     pub grouped: bool,
+    /// A pixel raster (contract 9.11, a page canvas): the texture's premultiplied RGBA8
+    /// bytes, `width * height * 4`, copied to the texture with no raster pass. `data` and
+    /// `tiles` are empty.
+    pub pixels: Option<Vec<u8>>,
+}
+
+/// New pixels for a rectangle of a held pixel raster (contract 9.11): `x y width height` in
+/// texture pixels, premultiplied RGBA8 rows of `width * 4` bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PixelUpdate {
+    pub id: u32,
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Vec<u8>,
 }
 
 /// The shader texts of one `shaderVersion` (contract 9.3).
@@ -554,6 +570,8 @@ pub struct CompositeFrame {
     /// Premultiplied RGBA in 0 to 1.
     pub clear: [f64; 4],
     pub rasters: Vec<RasterData>,
+    /// Pixel rectangles written into held pixel rasters before the composite pass (9.11).
+    pub pixel_updates: Vec<PixelUpdate>,
     pub release: Vec<u32>,
     pub ops: Vec<CompositeOp>,
     pub same: bool,
@@ -698,6 +716,7 @@ impl CompositeFrame {
             height: self.height,
             clear: self.clear,
             rasters: Vec::new(),
+            pixel_updates: Vec::new(),
             release: Vec::new(),
             ops: self.ops.clone(),
             same: false,
@@ -742,6 +761,28 @@ impl CompositeFrame {
             if id == 0 || id > MAX_RASTER_ID {
                 return refuse(format!("{} {id} outside 1 to 2^31-1", what("id")));
             }
+            let width = number_u32(&raster["width"], &what("width"))?;
+            let height = number_u32(&raster["height"], &what("height"))?;
+            if !raster["bytesSection"].is_null() {
+                // A pixel raster (contract 9.11): the bytes of the whole texture.
+                let bytes = section(sections, &raster["bytesSection"], &what("bytesSection"))?;
+                if Some(bytes.len() as u64) != u64::from(width).checked_mul(u64::from(height)).and_then(|n| n.checked_mul(4))
+                    || bytes.is_empty()
+                {
+                    return refuse(format!("rasters[{index}]: {} bytes for {width}x{height} pixels", bytes.len()));
+                }
+                rasters.push(RasterData {
+                    id,
+                    serial: number_u32(&raster["serial"], &what("serial"))?,
+                    width,
+                    height,
+                    data: Vec::new(),
+                    tiles: Vec::new(),
+                    grouped: false,
+                    pixels: Some(bytes.to_vec()),
+                });
+                continue;
+            }
             let data = section(sections, &raster["dataSection"], &what("dataSection"))?;
             let tiles = section(sections, &raster["tilesSection"], &what("tilesSection"))?;
             let data: Vec<f32> = words(data).map(f32::from_bits).collect();
@@ -754,12 +795,39 @@ impl CompositeFrame {
             rasters.push(RasterData {
                 id,
                 serial: number_u32(&raster["serial"], &what("serial"))?,
-                width: number_u32(&raster["width"], &what("width"))?,
-                height: number_u32(&raster["height"], &what("height"))?,
+                width,
+                height,
                 data,
                 tiles: words(tiles).collect(),
                 grouped,
+                pixels: None,
             });
+        }
+        let mut pixel_updates = Vec::new();
+        for (index, update) in header["pixelUpdates"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+            .iter()
+            .enumerate()
+        {
+            let what = |field: &str| format!("pixelUpdates[{index}].{field}");
+            let id = number_u32(&update["id"], &what("id"))?;
+            let [x, y, width, height] = [
+                number_u32(&update["x"], &what("x"))?,
+                number_u32(&update["y"], &what("y"))?,
+                number_u32(&update["width"], &what("width"))?,
+                number_u32(&update["height"], &what("height"))?,
+            ];
+            let bytes = section(sections, &update["bytesSection"], &what("bytesSection"))?;
+            if width == 0
+                || height == 0
+                || Some(bytes.len() as u64)
+                    != u64::from(width).checked_mul(u64::from(height)).and_then(|n| n.checked_mul(4))
+            {
+                return refuse(format!("pixelUpdates[{index}]: {} bytes for {width}x{height} pixels", bytes.len()));
+            }
+            pixel_updates.push(PixelUpdate { id, x, y, width, height, bytes: bytes.to_vec() });
         }
         let release = match &header["release"] {
             Value::Null => Vec::new(),
@@ -775,6 +843,9 @@ impl CompositeFrame {
         let same = header["compositeSame"].as_bool().unwrap_or(false);
         if same && !rasters.is_empty() {
             return refuse("compositeSame with rasters");
+        }
+        if same && !pixel_updates.is_empty() {
+            return refuse("compositeSame with pixelUpdates");
         }
         let shader_version = number_u32(&header["shaderVersion"], "shaderVersion")?;
         let texts = [
@@ -797,6 +868,7 @@ impl CompositeFrame {
             height,
             clear,
             rasters,
+            pixel_updates,
             release,
             ops,
             same,
@@ -854,6 +926,10 @@ pub struct LayerStats {
     pub pool_reuses: u64,
     /// Bytes of the textures in the pool now.
     pub pool_bytes: u64,
+    /// Pixel rectangles written into held pixel rasters (9.11).
+    pub pixel_updates: u64,
+    /// Bytes copied to pixel rasters, whole and by update (9.11).
+    pub pixel_bytes: u64,
 }
 
 /// The number of values that `LayerStats::values` gives.
@@ -931,6 +1007,23 @@ struct Out { @builtin(position) position : vec4<f32>, @location(0) uv : vec2<f32
   return textureSample(layerTexture, layerSampler, input.uv) * k;
 }
 "#;
+
+/// Copies premultiplied RGBA8 rows (`rect` = `x y width height`, rows of `width * 4` bytes)
+/// into `texture` (contract 9.11). The copy is ordered before the next submit.
+fn write_pixels(queue: &wgpu::Queue, texture: &wgpu::Texture, rect: [u32; 4], bytes: &[u8]) {
+    let [x, y, width, height] = rect;
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d { x, y, z: 0 },
+            aspect: wgpu::TextureAspect::All,
+        },
+        bytes,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: Some(height) },
+        wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+    );
+}
 
 /// The bytes of binding 2 (the op's 16 words) and binding 3 (four floats).
 const OP_UNIFORM_BYTES: u64 = 64;
@@ -1389,16 +1482,35 @@ impl Compositor {
     /// `timed`, the GPU time from the start of the first pass to the end of the last is
     /// measured. A raster that the cache or the device limits refuse is an error; then no
     /// later raster is encoded (contract 9.4: the host refuses the frame).
+    /// A raster texture: render target, sampled, copy source, and copy destination (pixel
+    /// rasters, 9.11; a pooled texture may serve either kind).
+    fn new_texture(device: &wgpu::Device, width: u32, height: u32) -> (wgpu::Texture, wgpu::TextureView) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("raster"),
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: LAYER_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        (texture, view)
+    }
+
     pub fn encode_rasters(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        plan: &RasterPlan,
+        plan: Option<&RasterPlan>,
         frame: &CompositeFrame,
         timed: bool,
     ) -> Result<()> {
-        let tile_binding = plan.binding.checked_add(1).ok_or("tile binding overflow")?;
         let limits = device.limits();
         let count = frame.rasters.len();
         for (index, raster) in frame.rasters.iter().enumerate() {
@@ -1410,6 +1522,33 @@ impl Compositor {
             if self.cache.release(raster.id) {
                 self.recycle();
             }
+            if let Some(bytes) = &raster.pixels {
+                // A pixel raster (9.11): a texture of exactly its size (a larger pooled texture
+                // would keep old pixels outside the copy), its bytes copied with no pass.
+                let (texture, view) = match self.pool.take(raster.width, raster.height, &LAYER_FORMAT) {
+                    Some(kept) => {
+                        self.stats.pool_reuses += 1;
+                        kept
+                    }
+                    None => {
+                        self.stats.textures_created += 1;
+                        Self::new_texture(device, raster.width, raster.height)
+                    }
+                };
+                write_pixels(queue, &texture, [0, 0, raster.width, raster.height], bytes);
+                let layer = LayerTexture { texture, view, width: raster.width, height: raster.height, group: None };
+                self.cache.insert(raster.id, raster.serial, raster.width, raster.height, layer)?;
+                self.recycle();
+                self.poll_wanted = true;
+                self.frame_made.push(raster.id);
+                self.failed_raster = None;
+                self.stats.rasters_made += 1;
+                self.stats.raster_px += u64::from(raster.width) * u64::from(raster.height);
+                self.stats.pixel_bytes += bytes.len() as u64;
+                continue;
+            }
+            let plan = plan.ok_or("a scene raster with no svg-layer plan")?;
+            let tile_binding = plan.binding.checked_add(1).ok_or("tile binding overflow")?;
             // A kept texture of the raster's size class (`SIZE_CLASS_PX`) may be larger than the
             // raster: the raster pass draws only its `width x height` corner, and the rest stays
             // transparent (the pass clears the whole texture), so the composite quad over the
@@ -1426,25 +1565,8 @@ impl Compositor {
                 }
                 None => {
                     let (class_w, class_h) = (raster.width, raster.height);
-                    let texture = device.create_texture(&wgpu::TextureDescriptor {
-                        label: Some("raster"),
-                        size: wgpu::Extent3d {
-                            width: class_w,
-                            height: class_h,
-                            depth_or_array_layers: 1,
-                        },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: LAYER_FORMAT,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::TEXTURE_BINDING
-                            | wgpu::TextureUsages::COPY_SRC,
-                        view_formats: &[],
-                    });
-                    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
                     self.stats.textures_created += 1;
-                    (class_w, class_h, (texture, view))
+                    (class_w, class_h, Self::new_texture(device, class_w, class_h))
                 }
             };
             let data_bytes = u64::try_from(raster.data.len())? * 4;
@@ -1546,6 +1668,22 @@ impl Compositor {
             self.stats.raster_px += u64::from(raster.width) * u64::from(raster.height);
         }
         self.end_hold();
+        // New pixels of held pixel rasters (9.11), after this frame's rasters.
+        for update in &frame.pixel_updates {
+            self.failed_raster = Some(update.id);
+            let Some(layer) = self.cache.get(update.id) else {
+                return Err(format!("pixel update of raster {} that is not held", update.id).into());
+            };
+            let inside = update.x.checked_add(update.width).is_some_and(|x1| x1 <= layer.width)
+                && update.y.checked_add(update.height).is_some_and(|y1| y1 <= layer.height);
+            if !inside {
+                return Err(format!("pixel update of raster {} outside its texture", update.id).into());
+            }
+            write_pixels(queue, &layer.texture, [update.x, update.y, update.width, update.height], &update.bytes);
+            self.stats.pixel_updates += 1;
+            self.stats.pixel_bytes += update.bytes.len() as u64;
+            self.failed_raster = None;
+        }
         if timed
             && count > 0
             && let Some(timer) = &self.raster_timer
@@ -2155,6 +2293,39 @@ mod decode_tests {
         (head, sections)
     }
 
+    /// Contract 9.11: a pixel raster carries its bytes, an update names a held raster, and the
+    /// byte counts must match the sizes.
+    #[test]
+    fn decodes_pixel_rasters_and_updates() {
+        let (mut head, mut sections) = sample();
+        head["rasters"] = json!([{"id": 11, "serial": 0, "width": 2, "height": 3, "bytesSection": 5}]);
+        head["pixelUpdates"] = json!([{"id": 5, "x": 1, "y": 0, "width": 1, "height": 2, "bytesSection": 6}]);
+        sections.push(vec![7; 24]);
+        sections.push(vec![9; 8]);
+        let decode = |head: &Value, sections: &Vec<Vec<u8>>| {
+            let bytes = packet(head, sections);
+            let (head, sections) = split(&bytes);
+            CompositeFrame::decode(&head, &sections)
+        };
+        let frame = decode(&head, &sections).unwrap();
+        assert_eq!(frame.rasters[0].pixels.as_deref(), Some(&[7u8; 24][..]));
+        assert!(frame.rasters[0].data.is_empty());
+        assert_eq!(
+            frame.pixel_updates,
+            vec![PixelUpdate { id: 5, x: 1, y: 0, width: 1, height: 2, bytes: vec![9; 8] }]
+        );
+        let mut short = sections.clone();
+        short[5].truncate(20);
+        assert!(decode(&head, &short).unwrap_err().0.contains("bytes for 2x3"));
+        let mut wrong = head.clone();
+        wrong["pixelUpdates"][0]["height"] = json!(3);
+        assert!(decode(&wrong, &sections).unwrap_err().0.contains("bytes for 1x3"));
+        let mut same = head.clone();
+        same["rasters"] = json!([]);
+        same["compositeSame"] = json!(true);
+        assert!(decode(&same, &sections).unwrap_err().0.contains("compositeSame with pixelUpdates"));
+    }
+
     #[test]
     fn decodes_the_hand_made_frame() {
         let (head, sections) = sample();
@@ -2489,7 +2660,7 @@ struct Params { rows: array<f32> };
                 &device,
                 &queue,
                 &mut encoder,
-                &raster_plan(),
+                Some(&raster_plan()),
                 frame,
                 raster_timed,
             )
@@ -2543,7 +2714,7 @@ struct Params { rows: array<f32> };
                 &device,
                 &queue,
                 &mut encoder,
-                &raster_plan(),
+                Some(&raster_plan()),
                 &frame,
                 raster_timed,
             )
@@ -2588,7 +2759,7 @@ struct Params { rows: array<f32> };
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
             compositor
-                .encode_rasters(&device, &queue, &mut encoder, &raster_plan(), frame, false)
+                .encode_rasters(&device, &queue, &mut encoder, Some(&raster_plan()), frame, false)
                 .unwrap();
             compositor
                 .encode_composite(
@@ -2694,7 +2865,7 @@ struct Params { rows: array<f32> };
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             compositor
-                .encode_rasters(&device, &queue, &mut encoder, &raster_plan(), frame, false)
+                .encode_rasters(&device, &queue, &mut encoder, Some(&raster_plan()), frame, false)
                 .unwrap();
             compositor
                 .encode_composite(
@@ -2794,6 +2965,63 @@ struct Params { rows: array<f32> };
         );
         assert_eq!(compositor.cache.have(), vec![5]);
         assert_eq!(compositor.shader_version(), 1);
+    }
+
+    /// A pixel raster (9.11, a page canvas): a 4x4 texture from bytes, drawn at scale 2; then a
+    /// frame with no raster writes a 2x2 rectangle of new pixels into the held texture.
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn a_pixel_raster_and_its_update_land_on_their_pixels() {
+        let (device, queue, _) = device();
+        let mut compositor = Compositor::new(&device, &queue, false);
+        let blue = [0u8, 0, 255, 255];
+        let red = [255u8, 0, 0, 255];
+        let op = op_record(9, [2.0, 0.0, 0.0, 2.0, 0.0, 0.0], 1.0, None, 0);
+        let head = |rasters: Value, updates: Value, ops_section: u32| json!({
+            "compositeAbi": "lean-composite-v1", "width": 8, "height": 8, "clear": [1, 1, 1, 1],
+            "rasters": rasters, "pixelUpdates": updates, "release": [],
+            "compositeSection": ops_section, "compositeOps": 1, "compositeSame": false,
+            "shaderVersion": 1, "rasterWgsl": TEST_RASTER_WGSL, "rasterGroupedWgsl": TEST_RASTER_WGSL,
+            "compositeWgsl": CONTRACT_COMPOSITE_WGSL,
+        });
+        let run = |compositor: &mut Compositor, bytes: Vec<u8>| -> Vec<[u8; 4]> {
+            let (head, sections) = super::decode_tests::split(&bytes);
+            let frame = CompositeFrame::decode(&head, &sections).unwrap();
+            compositor.prepare(&device, &frame).unwrap();
+            let out = target(&device, [8, 8]);
+            let view = out.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            compositor.encode_rasters(&device, &queue, &mut encoder, None, &frame, false).unwrap();
+            compositor
+                .encode_composite(&device, &queue, &mut encoder, &view, wgpu::TextureFormat::Rgba8Unorm,
+                    &composite_plan(), &frame, false)
+                .unwrap();
+            queue.submit([encoder.finish()]);
+            compositor.after_submit();
+            device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+            read(&device, &queue, &out)
+        };
+        let full: Vec<u8> = (0..16).flat_map(|_| blue).collect();
+        let first = packet(
+            &head(json!([{"id": 9, "serial": 0, "width": 4, "height": 4, "bytesSection": 0}]), json!([]), 1),
+            &[full, op.clone()],
+        );
+        let pixels = run(&mut compositor, first);
+        near(pixels[0], blue, "pixel raster, top left");
+        near(pixels[7 * 8 + 7], blue, "pixel raster, bottom right");
+        assert_eq!(compositor.cache.have(), vec![9]);
+        let patch: Vec<u8> = (0..4).flat_map(|_| red).collect();
+        let second = packet(
+            &head(json!([]), json!([{"id": 9, "x": 1, "y": 2, "width": 2, "height": 2, "bytesSection": 0}]), 1),
+            &[patch, op],
+        );
+        let pixels = run(&mut compositor, second);
+        // pixel centres inside the 2x2 texels with no linear mix with the texels around them
+        near(pixels[5 * 8 + 3], red, "updated texels (1..2, 2..3) at scale 2");
+        near(pixels[6 * 8 + 4], red, "updated texels (1..2, 2..3) at scale 2, lower right");
+        near(pixels[0], blue, "pixels outside the update stay");
+        near(pixels[7 * 8 + 7], blue, "pixels outside the update stay, bottom right");
+        assert_eq!((compositor.stats.rasters_made, compositor.stats.pixel_updates), (1, 1));
     }
 
     #[test]

@@ -1473,6 +1473,16 @@ impl<'window> Gpu<'window> {
         }
         let mut compositor = self.layers.take().expect("compositor made");
         let result = self.present_composite_with(engine, frame, &mut compositor, plan_start);
+        // A frame not submitted (no drawable, or refused) did not write its pixel updates
+        // (9.11): those textures are dropped, so the next request does not name them and the
+        // engine sends their whole pixels again.
+        if !frame.pixel_updates.is_empty()
+            && !matches!(&result, Ok(CompositeOutcome::Presented) | Ok(CompositeOutcome::Same))
+        {
+            for update in &frame.pixel_updates {
+                compositor.cache.release(update.id);
+            }
+        }
         if let Err(error) = &result {
             // The frame is refused before its submit: its rasters leave the cache, and the
             // next request carries compositeRefused (Compositor::refuse_frame). An allocation
@@ -1519,7 +1529,7 @@ impl<'window> Gpu<'window> {
             .ok_or("composite op count overflow")?;
         let composite_plan = self.layer_plan(engine, true, size, floats)?;
         let mut raster_plan: Option<layers::RasterPlan> = None;
-        for raster in &frame.rasters {
+        for raster in frame.rasters.iter().filter(|raster| raster.pixels.is_none()) {
             let floats = u32::try_from(raster.data.len())?;
             let plan = self
                 .layer_plan(engine, false, [raster.width, raster.height], floats)?
@@ -1564,12 +1574,14 @@ impl<'window> Gpu<'window> {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let encoded = (|| -> Result<()> {
-            if let Some(plan) = &raster_plan {
+            // Scene rasters need the `svg-layer` plan; pixel rasters and pixel updates (9.11)
+            // are copies.
+            if !frame.rasters.is_empty() || !frame.pixel_updates.is_empty() {
                 compositor.encode_rasters(
                     &self.device,
                     &self.queue,
                     &mut encoder,
-                    plan,
+                    raster_plan.as_ref(),
                     frame,
                     raster_timed,
                 )?;

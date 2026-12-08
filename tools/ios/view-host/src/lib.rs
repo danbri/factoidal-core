@@ -1125,8 +1125,19 @@ unsafe extern "C" fn bpk_view_document_start(
         }
         view.runtime.set_boring_mode(view.browser.as_ref().map(|browser| browser.browser.boring_mode));
         let viewport = page_viewport(view, width, height, zoom)?;
-        // A new document: its fonts are chosen again before its first frame (desktop order).
+        // A new document: its fonts are chosen again, before its scripts start. A script that
+        // draws text into a canvas at start (Particle Rex rasters its emoji sprites once and
+        // keeps them) must find the fallback fonts held (issue
+        // https://github.com/danbri/factoidal-core/issues/1502): the engine's `bundledFonts`
+        // answer names the faces of the page's text and of its inline canvas scripts.
         view.font_plan.forget();
+        view.runtime.set_url(url);
+        let html_text = unsafe { required_text(html)? };
+        let mut frame = view.runtime.frame_request(json!({"zoomUnit": zoom}), &view.presented_links)?;
+        if let Some(browser) = view.browser.as_mut() {
+            browser.frame_fields(&mut view.session, &mut frame, f64::from(zoom) / 100.0)?;
+        }
+        prepare_fonts(view, html_text, &frame, [width, height]);
         view.runtime.load(&mut view.session, source, url, permit_audio != 0,
             instructions_per_ms, viewport)
     })

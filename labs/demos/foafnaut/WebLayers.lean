@@ -665,10 +665,21 @@ for one of its slices (`Raster.sameScene`). Below 2^32: a larger `Nat` literal i
 decimal text at each use in the generated C (`tools/lean-literal-parse-audit.py`). -/
 def fixedView : Nat := 2^31 - 1
 
+/-- The pixels of a pixel raster (contract 9.11 of the layers record: a page canvas, issue
+https://github.com/danbri/factoidal-core/issues/1502): the premultiplied RGBA8 bytes of the
+whole texture (`width × height × 4`, row by row), and the rectangle `(x, y, w, h)` that changed
+since the host's texture got its pixels (`none`: no change). -/
+structure Pixels where
+  bitmap : ByteArray
+  damage : Option (Nat × Nat × Nat × Nat) := none
+
 /-- One raster of a fixed frame. `key` names its content: two items with the same key must have
 the same scene. `dx`, `dy`: the op translation in whole target pixels (texture pixel `(u, v)` to
-target pixel `(u + dx, v + dy)`). `draw` false: the raster is held (made if absent and `make`)
-but no op draws it (a tile ahead of the scroll). `make` false: used only when held. -/
+target pixel `(u + dx, v + dy)`); `transform`, when given, is the op's affine in place of that
+translation. `draw` false: the raster is held (made if absent and `make`) but no op draws it (a
+tile ahead of the scroll). `make` false: used only when held. `pixels`: a pixel raster (9.11),
+whose texture is made from bytes and changed by rectangles, with no scene (`scene` is not
+read). -/
 structure Fixed where
   key : String
   width : Nat
@@ -679,6 +690,20 @@ structure Fixed where
   scissor : Option (Nat × Nat × Nat × Nat × UInt32) := none
   draw : Bool := true
   make : Bool := true
+  transform : Option Transform := none
+  pixels : Option Pixels := none
+
+/-- The bytes of the rectangle `(x, y, w, h)` of RGBA8 rows of width `W`, row by row. -/
+def rectBytes (bitmap : ByteArray) (W x y w h : Nat) : ByteArray := Id.run do
+  if x == 0 && w == W then return bitmap.extract (4 * W * y) (4 * W * (y + h))
+  let mut out := ByteArray.emptyWithCapacity (4 * w * h)
+  for r in [:h] do
+    let off := 4 * (W * (y + r) + x)
+    out := bitmap.copySlice off out out.size (4 * w)
+  return out
+
+#guard (rectBytes ⟨#[0,0,0,0, 1,1,1,1, 2,2,2,2, 3,3,3,3]⟩ 2 1 0 1 2).toList == [1,1,1,1, 3,3,3,3]
+#guard (rectBytes ⟨#[0,0,0,0, 1,1,1,1, 2,2,2,2, 3,3,3,3]⟩ 2 0 1 2 1).toList == [2,2,2,2, 3,3,3,3]
 
 /-- The raster name of a fixed key. -/
 def fixedName (key : String) : String := "fixed:" ++ key
@@ -722,12 +747,45 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
   let mut madeAhead := false
   let mut started : Array (String × Task (Except String (ByteArray × ByteArray × Nat))) := #[]
   let mut taken : List String := []
+  let mut updates : List JSON.Json := []
   -- drawn items first, so that a tile ahead is made only in a frame that makes no drawn raster
   for item in items.filter (·.draw) ++ items.filter (!·.draw) do
     let mut found : Option Raster := used.find? (·.name == fixedName item.key)
     if found.isNone then found := heldOf item.key
     let pend := if input.cpu then none else (st.pending.find? (·.1 == item.key)).map (·.2)
-    if found.isNone && item.make && item.width > 0 && item.height > 0 then
+    if let some px := item.pixels then
+      -- a pixel raster (9.11): bytes for a new texture, else the changed rectangle
+      if px.bitmap.size != item.width * item.height * 4 then
+        return (.fallback ["raster-error: canvas bytes"], st)
+      match found with
+      | some r =>
+        if let some (x, y, w, h) := px.damage then
+          if w > 0 && h > 0 && x + w ≤ item.width && y + h ≤ item.height then
+            updates := updates ++ [.object [("id", .number (toString r.id)), ("x", .number (toString x)),
+              ("y", .number (toString y)), ("width", .number (toString w)),
+              ("height", .number (toString h)), ("bytesSection", .number (toString sections.size))]]
+            sections := sections.push (rectBytes px.bitmap item.width x y w h)
+      | none =>
+        if item.width == 0 || item.height == 0 then continue
+        if item.width > input.maxDim || item.height > input.maxDim || item.width * item.height * 4 > capLayer then
+          return (.fallback ["raster-above-cap"], st)
+        let r : Raster := {
+          id := nextId, serial := 0, view := fixedView, layer := 0, slice := 0,
+          step := 0, scale := 1, exact := true,
+          region := (0, 0, Float.ofNat item.width, Float.ofNat item.height),
+          width := item.width, height := item.height, grouped := false,
+          name := fixedName item.key,
+          reason := if st.held.any (·.name == fixedName item.key) then "host" else "new" }
+        nextId := nextId + 1
+        rasterJson := rasterJson ++ [.object [("id", .number (toString r.id)),
+          ("serial", .number "0"), ("width", .number (toString r.width)),
+          ("height", .number (toString r.height)), ("bytesSection", .number (toString sections.size)),
+          ("reason", .string r.reason)]]
+        sections := sections.push px.bitmap
+        made := made.push r
+        madeDrawn := true
+        found := some r
+    else if found.isNone && item.make && item.width > 0 && item.height > 0 then
       let tooBig := item.width > input.maxDim || item.height > input.maxDim ||
         item.width * item.height * 4 > capLayer
       if tooBig && item.draw then return (.fallback ["raster-above-cap"], st)
@@ -777,14 +835,14 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
     | some r =>
       if !used.any (·.id == r.id) then used := used.push r
       if item.draw then
-        let m : Transform := ⟨1, 0, 0, 1, Float.ofNat item.dx, Float.ofInt item.dy⟩
+        let m : Transform := item.transform.getD ⟨1, 0, 0, 1, Float.ofNat item.dx, Float.ofInt item.dy⟩
         ops := opRecord ops r.id m 1 item.scissor 0
         opCount := opCount + 1
   let total := used.foldl (fun (n : Nat) r => n + r.bytes) 0
   if total > capPage then return (.fallback ["raster-above-cap"], st)
   let usedIds := used.toList.map (·.id)
   let release := st.held.toList.filter (fun r => !usedIds.contains r.id) |>.map (·.id)
-  let same := made.isEmpty && release.isEmpty && st.lastFrame.any fun (b, w, h) =>
+  let same := made.isEmpty && updates.isEmpty && release.isEmpty && st.lastFrame.any fun (b, w, h) =>
     b == ops && w == input.width && h == input.height
   let shaders := if input.shaders == shaderVersion then "" else
     ",\"rasterWgsl\":" ++ NativeSVG.layerShaderJSON false ++
@@ -793,6 +851,7 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
   let num := fun (n : Nat) => toString n
   let head := "{\"compositeAbi\":\"lean-composite-v1\",\"width\":" ++ num input.width ++ ",\"height\":" ++ num input.height ++
     ",\"clear\":[1,1,1,1],\"rasters\":" ++ (JSON.Json.array rasterJson).toString ++
+    (if updates.isEmpty then "" else ",\"pixelUpdates\":" ++ (JSON.Json.array updates).toString) ++
     ",\"release\":" ++ (JSON.Json.array (release.map fun i => .number (toString i))).toString ++
     ",\"compositeSection\":" ++ num sections.size ++ ",\"compositeOps\":" ++ num opCount ++
     ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"fixed\"" ++
@@ -1086,6 +1145,36 @@ private def fixedRun (frames : List (List (Scene → Fixed))) (cpu : Bool := fal
       st := st'
     | (.fallback _, _) => none
   return out
+
+/-- Pixel rasters (contract 9.11): frame 1 makes the 2 × 2 canvas from its 16 bytes; frame 2 has
+no damage, so it is `compositeSame`; frame 3 has a damage of one pixel: no raster, a
+`pixelUpdates` entry with 4 bytes, not same; frame 4 has a damage outside the canvas: nothing sent.
+Each result: (rasters made, same, the pixel update text, its byte section sizes). -/
+private def pixelRun (damages : List (Option (Nat × Nat × Nat × Nat))) : Option (List (Nat × Bool × Bool × List Nat)) := do
+  let scene ← settleScene
+  let mut st : State := {}
+  let mut out := []
+  for d in damages do
+    let px : Pixels := ⟨ByteArray.mk (Array.replicate 16 9), d⟩
+    let m : Transform := ⟨10, 0, 0, 10, 4, 0⟩
+    let item : Fixed := {
+      key := "canvas|7|2x2", width := 2, height := 2, transform := some m,
+      pixels := some px, scene := fun _ => scene }
+    let input : Input := {
+      scene := scene, plan := settlePlan, values := {}, serial := 1, width := 48,
+      height := 40, deviceScale := 1, hostHas := st.held.toList.map (·.id) }
+    match fixedFrameOf st input [item] with
+    | (.composite (head, sections), st') =>
+      let fresh := st'.held.toList.filter fun r => !(st.held.any (·.id == r.id))
+      let same : Bool := (head.splitOn "\"compositeSame\":true").length > 1
+      let update : Bool := (head.splitOn "\"pixelUpdates\"").length > 1
+      out := out ++ [(fresh.length, same, update, (sections.pop.toList.map (·.size)))]
+      st := st'
+    | (.fallback _, _) => none
+  return out
+
+#guard pixelRun [none, none, some (1, 1, 1, 1), some (1, 1, 2, 2)] ==
+  some [(1, false, false, [16]), (0, true, false, []), (0, false, true, [4]), (0, true, false, [])]
 
 private def fixedItem (key : String) (dy : Int) (draw : Bool) (sc : Scene) : Fixed :=
   { key, width := 48, height := 40, scene := fun _ => sc, dy, draw }
