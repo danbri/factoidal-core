@@ -896,6 +896,44 @@ pub struct RasterPlan {
     pub instance_count: u32,
 }
 
+/// The render pipeline of a layer raster shader. One function for the compositor and for the
+/// warm-up thread of `Gpu::warm_pipelines`, so that both give the driver the same pipeline and the
+/// second one is found in the pipeline cache (issue 1495).
+pub(crate) fn make_raster_pipeline(
+    device: &wgpu::Device,
+    cache: Option<&wgpu::PipelineCache>,
+    wgsl: &str,
+    vertex_entry: &str,
+    fragment_entry: &str,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("layer raster shader"),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("layer raster"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some(vertex_entry),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some(fragment_entry),
+            // Contract 9.4: no blending; the shader writes premultiplied colour.
+            targets: &[Some(LAYER_FORMAT.into())],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache,
+    })
+}
+
 /// The entry points of the engine's `composite-window` render plan (contract 9.6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompositePlan {
@@ -1383,32 +1421,13 @@ impl Compositor {
             return Ok(());
         }
         let compile_start = std::time::Instant::now();
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("layer raster shader"),
-            source: wgpu::ShaderSource::Wgsl(wgsl.as_str().into()),
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("layer raster"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some(&plan.vertex_entry),
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(&plan.fragment_entry),
-                // Contract 9.4: no blending; the shader writes premultiplied colour.
-                targets: &[Some(LAYER_FORMAT.into())],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: self.pipeline_cache.as_ref(),
-        });
+        let pipeline = make_raster_pipeline(
+            device,
+            self.pipeline_cache.as_ref(),
+            wgsl,
+            &plan.vertex_entry,
+            &plan.fragment_entry,
+        );
         crate::gpu::pipeline_made(if grouped { "rasterGrouped" } else { "raster" }, wgsl.len(), compile_start);
         self.raster_pipelines
             .insert(grouped, (wgsl.clone(), plan.clone(), pipeline));

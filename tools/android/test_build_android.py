@@ -362,6 +362,23 @@ def main():
           "bpk_view_surface_gone(h.view)" in jni and "fn replace_surface" in open(os.path.join(
               REPO, "labs", "demos", "foafnaut", "native-renderer", "src", "gpu.rs")).read())
 
+    # Issue 1495, moto g06 runs of 2026-12-08 (bc3ae1276): frames every 425 to 1,137 ms; a first
+    # start that compiled the layer raster pipeline for 23.8 s after the document start.
+    do_frame = act[act.index("private void doFrame("):act.index("\n    }\n", act.index("private void doFrame("))]
+    check("an animating loop asks for the next vsync before the tick's work and takes it back on stop",
+          do_frame.index("postFrameCallback(frame)") < do_frame.index("BubblePopNative.tick(")
+          and "removeFrameCallback(frame)" in do_frame)
+    check("the render thread runs at display priority with a performance hint session",
+          "THREAD_PRIORITY_URGENT_DISPLAY" in act and "createHintSession" in act
+          and "reportActualWorkDuration" in act)
+    loop_tick = loop_rs[loop_rs.index("    fn tick("):loop_rs.index("    fn split_line(")]
+    check("the first tick makes the GPU and starts the pipeline compile before the document start",
+          loop_tick.index("bpk_view_prepare_gpu(") < loop_tick.index("self.start_document(")
+          and "warm_pipelines" in open(os.path.join(REPO, "tools", "ios", "view-host", "src", "lib.rs")).read())
+    check("startup and tick records: bubblepopStartup, lag, gap, turns",
+          '"bubblepopStartup"' in loop_rs and '"lag"' in loop_rs and '"gap"' in loop_rs
+          and '"presentation"' in loop_rs and "bubblepopStartup" in act)
+
     passed = sum(T.RESULTS)
     print("%d pass, %d fail (out of %d)" % (passed, len(T.RESULTS) - passed, len(T.RESULTS)))
     sys.exit(0 if passed == len(T.RESULTS) else 1)

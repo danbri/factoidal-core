@@ -4179,8 +4179,27 @@ private def enterGroupsShader : String :=
   "while(depth>sharedDepth){" ++ closeGroupShader ++ "}" ++
   "while(depth<wanted){ids[depth]=tiles[stack+1u+2u*depth];alphas[depth]=word(stack+2u+2u*depth);depth++;groups[depth]=vec4f(0.0);}"
 
-private def sampleCall (x y : Float) : String :=
-  "samplePixel(vec4f(pixel.xy+vec2f(" ++ toString (x-0.5) ++ "," ++ toString (y-0.5) ++ "),0.0,1.0))"
+private def sampleOffset (xy : Float × Float) : String :=
+  "vec2f(" ++ toString (xy.1-0.5) ++ "," ++ toString (xy.2-0.5) ++ ")"
+
+/-- The fragment body: one `samplePixel` call site in a loop over the sample offsets (the first
+four, then the twelve of an edge pixel). A driver's compiler inlines every function: with one call
+site for each sample (16) the Mali-G52 of the moto g06 took 23.8 s for one pipeline, and Mesa
+lavapipe takes 1.5 to 1.7 s against 0.4 s with the loop (issue 1495, record
+`2026-12-07-foafnaut-android.md` section 14). The sums are those of the unrolled form: `total`
+starts at 0 and adds the samples in the same order, and the spread of the first four is the same
+maximum and minimum. -/
+private def sampleLoop : String :=
+  let first := pixelSampleFirstOffsets.length
+  let all := pixelSampleFirstOffsets ++ pixelSampleRestOffsets
+  s!"let offsets=array<vec2f,{all.length}>(" ++ ",".intercalate (all.map sampleOffset) ++ ");" ++
+  "var total=vec4f(0.0);var lo=vec4f(3.0e38);var hi=vec4f(-3.0e38);" ++
+  s!"for(var k=0u;k<{all.length}u;k++)" ++ "{" ++
+  s!"if(k=={first}u&&!(any((hi-lo)>vec4f(" ++ toString pixelSampleEdgeThreshold ++ "))&&arrayLength(&params.rows)<=" ++
+    toString pixelSampleRefineRowLimit ++ "u)){return total/" ++ toString first ++ ".0;}" ++
+  "let s=samplePixel(vec4f(pixel.xy+offsets[k],0.0,1.0));total+=s;" ++
+  s!"if(k<{first}u)" ++ "{lo=min(lo,s);hi=max(hi,s);}}" ++
+  "return total/" ++ toString all.length ++ ".0;}\n"
 
 /-- The shader does not depend on the scene: all scene values are storage data. A grouped
 shader depends only on the size `depth` of its group stack (`gpuDepthSteps`). `transparent`: the
@@ -4293,13 +4312,7 @@ private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDept
    else if transparent then "acc=element*opacity+acc*(1.0-element.a*opacity);}return acc; }\n"
    else "rgb=element.rgb*opacity+rgb*(1.0-element.a*opacity);}return vec4f(rgb,1.0); }\n") ++
   "@fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {" ++
-  String.join (pixelSampleFirstOffsets.zipIdx.map fun ((x,y),i) =>
-    s!"let s{i}=" ++ sampleCall x y ++ ";") ++
-  "var total=s0+s1+s2+s3;let spread=max(max(s0,s1),max(s2,s3))-min(min(s0,s1),min(s2,s3));" ++
-  "if(any(spread>vec4f(" ++ toString pixelSampleEdgeThreshold ++ "))&&arrayLength(&params.rows)<=" ++ toString pixelSampleRefineRowLimit ++ "u){" ++
-  String.join (pixelSampleRestOffsets.map fun (x,y) => "total+=" ++ sampleCall x y ++ ";") ++
-  "return total/" ++ toString (pixelSampleFirstOffsets.length+pixelSampleRestOffsets.length) ++ ".0;}" ++
-  "return total/" ++ toString pixelSampleFirstOffsets.length ++ ".0;}\n"
+  sampleLoop
 
 private def Scene.wgsl (_s : Scene) : String := sceneShader false
 
@@ -4314,6 +4327,8 @@ def layerShaderJSON (grouped : Bool) : String :=
   if grouped then layerShaderGroupedJSON else layerShaderFlatJSON
 /-- JSON text of the shader, made once for the process. -/
 private def sceneShaderJSON : String := quote (sceneShader false)
+/-- The JSON text of the plain scene shader (`gpuShaders` op of `WebDocument`). -/
+def sceneShaderText : String := sceneShaderJSON
 /-- JSON text of the grouped shader for each of `gpuDepthSteps`, made at its first use and kept
 for the process (issue 1398: the six texts cost 520 M instructions at process start, and a page
 with no group opacity uses none of them). -/
