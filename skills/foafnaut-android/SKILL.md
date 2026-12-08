@@ -294,7 +294,7 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
 14. Android gives a new `Surface` (a new `ANativeWindow`) after the app returns from the
    background. A wgpu surface made once from the first window then draws to nothing: black
    screen (2026-12-07). The view host replaces the wgpu surface and keeps the device
-   (`bpk_view_surface_gone`, `Gpu::replace_surface`).
+   (`bpk_view_surface_gone`, `Gpu::replace_surface`). Only for a NEW window: see trap 27.
 15. A compiled pipeline belongs to the device, not to a document. Dropping the compositor at a
    new frame owner compiled the layer pipelines again for each new document; on a Mali-G52 this
    is the leading hypothesis for 25 s frames (record 13.1). Keep pipelines across owners
@@ -342,3 +342,20 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
 26. `AssetManager.list` is slow: the walk of 18 MB of fonts cost 118 ms on a second start with nothing
    to copy. The APK has `fonts-index.txt` (and `particle-rex-index.txt`); the app copies from it on 4
    threads once and skips the copy when `fonts/.copied` (`particle-rex.copied`) names the same index.
+27. Vulkan allows one `VkSurfaceKHR` for one `ANativeWindow`. `surfaceChanged` also comes with the
+   SAME `Surface` and a new size: the soft keyboard opens or closes (720x1517 to 720x905) and the
+   phone turns (1570x597). Until 2026-12-08 the view host made a second wgpu surface for the same
+   window at each `surfaceChanged`; wgpu-hal 29.0.4 panicked with
+   `ERROR_NATIVE_WINDOW_IN_USE_KHR` in every frame, about 60 times a second (moto g06, build
+   b9d9fe4efe). Cost: the picture froze when the keyboard opened on Settings, so the pod token
+   could not be typed; a rotation froze it too, with stretched letters after rotation (the last
+   portrait picture, 720x1517, scaled by Android to the landscape window), and only a trip to the
+   background and back (a new window) made it draw again. Rule (`tools/ios/view-host/src/surface_step.rs`): the same
+   window pointer keeps its wgpu surface; the frame size from `surfaceChanged` (the activity
+   passes it to each tick) goes to the engine as the render request's viewport, so the page is
+   laid out again at the new width, and `Gpu::configure` gives the surface the size of that plan
+   (`{"bubblepopSurface":"reconfigured","width","height","before"}`); only a new pointer makes a new wgpu surface. The wgpu
+   surface holds a reference to its window, so a new window never has the old pointer. A create
+   that fails writes one `{"bubblepopSurface":"createFailed"}` record and is not tried again until
+   the next surface event. Tests: `python3 tools/ios/test_start_request.py --runtime`
+   (`surface_step` tests), `tools/android/test_build_android.py`.

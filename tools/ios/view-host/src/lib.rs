@@ -45,6 +45,7 @@ mod profile;
 mod pod;
 mod tabs;
 mod surface;
+mod surface_step;
 mod frame_policy;
 mod frame_loop;
 mod engine_thread;
@@ -159,8 +160,12 @@ struct ViewHost {
     /// 2026-12-07 the first surface was kept for the life of the view, so after a return to the
     /// app the frames went to the old window and the screen stayed black (moto g06, issue 1495).
     /// On iOS the `CAMetalLayer` does not change, so this never replaces the surface there.
+    /// The same window with a new size keeps its wgpu surface (`surface_step::SurfaceStep`): until
+    /// 2026-12-08 each `surfaceChanged` made a second wgpu surface for the same `ANativeWindow`,
+    /// which Vulkan refuses (`ERROR_NATIVE_WINDOW_IN_USE_KHR`), and every frame after the soft
+    /// keyboard opened or the phone turned failed (moto g06, Settings).
     gpu_instance: Option<wgpu::Instance>,
-    gpu_window: usize,
+    surface_state: surface_step::SurfaceState,
     /// Directory of the GPU pipeline cache (`bpk_view_set_pipeline_cache_dir`; Vulkan only).
     pipeline_cache_dir: Option<std::path::PathBuf>,
     last_error: Option<String>,
@@ -360,7 +365,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         first_presentation: None,
         gpu: None,
         gpu_instance: None,
-        gpu_window: 0,
+        surface_state: surface_step::SurfaceState::default(),
         pipeline_cache_dir: None,
         last_error: None,
         timing: [0.0; TIMING_VALUES],
@@ -423,13 +428,15 @@ unsafe extern "C" fn bpk_view_set_pipeline_cache_dir(view: &mut ViewHost, path: 
     0
 }
 
-/// The platform surface went away (Android `surfaceDestroyed`, or a new `Surface` from
-/// `surfaceChanged`): the next frame makes a new wgpu surface from the pointer it is given, even
-/// when the platform reuses the old pointer value. The device, its pipelines and the layer
-/// textures stay (`gpu::Gpu::replace_surface`).
+/// A platform surface event (Android `surfaceChanged` or `surfaceDestroyed`). The next frame
+/// draws in full and compares its window pointer with the one of the wgpu surface
+/// (`surface_step::SurfaceState::step`): the same window keeps its wgpu surface and is
+/// configured for the new size; a new window gets a new wgpu surface on the kept device, with its pipelines and
+/// layer textures (`gpu::Gpu::replace_surface`). A create that failed is tried again only after
+/// this call.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_surface_gone(view: &mut ViewHost) {
-    view.gpu_window = 0;
+    view.surface_state.surface_event();
     if let Some(gpu) = view.gpu.as_mut() { gpu.invalidate_surface(); }
 }
 
@@ -477,10 +484,67 @@ fn layer_request(
     Ok(Some(std::ffi::CString::new(serde_json::to_vec(&value)?)?))
 }
 
+/// Makes a wgpu surface from `layer`. A panic in wgpu (wgpu-hal 29.0.4 panics on
+/// `ERROR_NATIVE_WINDOW_IN_USE_KHR`) becomes an error.
+unsafe fn create_surface(instance: &wgpu::Instance, layer: *mut c_void) -> Result<wgpu::Surface<'static>> {
+    match catch_unwind(AssertUnwindSafe(|| unsafe { surface::create(instance, layer) })) {
+        Ok(Ok(surface)) => Ok(surface),
+        Ok(Err(error)) => Err(error.into()),
+        Err(payload) => {
+            let text = payload.downcast_ref::<&str>().map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "panic".to_owned());
+            Err(format!("wgpu surface create panicked: {text}").into())
+        }
+    }
+}
+
+/// Makes the device (first frame) or the wgpu surface (new window) that `step` asks for. On a
+/// failure: one `createFailed` record, and no new attempt until the next surface event.
+unsafe fn ensure_surface(view: &mut ViewHost, layer: *mut c_void, width: u32, height: u32) -> Result<bool> {
+    let step = view.surface_state.step(view.gpu.is_some(), layer as usize);
+    let made = match step {
+        surface_step::SurfaceStep::Wait => return Ok(false),
+        surface_step::SurfaceStep::Reconfigure => {
+            // The frame's size goes to the engine as the viewport of the render request and to
+            // `Gpu::configure` from the plan of that request (record of a size change below).
+            let before = view.surface_state.frame_size([width, height]);
+            if view.surface_state.take_event() || before.is_some() {
+                eprintln!("{}", json!({"bubblepopSurface":"reconfigured","width":width,"height":height,
+                    "before":before,"kept":"surface, device, pipelines, layers"}));
+            }
+            return Ok(true);
+        }
+        surface_step::SurfaceStep::MakeDevice => unsafe { make_gpu(view, layer) },
+        surface_step::SurfaceStep::Replace => match view.gpu_instance.as_ref() {
+            None => Err("no wgpu instance".into()),
+            Some(instance) => unsafe { create_surface(instance, layer) }.map(|surface| {
+                if let Some(gpu) = view.gpu.as_mut() { gpu.replace_surface(surface); }
+                view.surface_state.made(layer as usize);
+                eprintln!("{}", json!({"bubblepopSurface":"replaced","kept":"device, pipelines, layers"}));
+            }),
+        },
+    };
+    match made {
+        Ok(()) => {
+            view.surface_state.take_event();
+            view.surface_state.frame_size([width, height]);
+            Ok(true)
+        }
+        Err(error) => {
+            if view.surface_state.create_failed() {
+                eprintln!("{}", json!({"bubblepopSurface":"createFailed","step":format!("{step:?}"),
+                    "width":width,"height":height,"error":error.to_string()}));
+            }
+            Ok(false)
+        }
+    }
+}
+
 /// Makes the GPU device of `view` for the platform surface `layer`, with its pipeline cache.
 unsafe fn make_gpu(view: &mut ViewHost, layer: *mut c_void) -> Result<()> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let surface = unsafe { surface::create(&instance, layer)? };
+    let surface = unsafe { create_surface(&instance, layer)? };
     let mut gpu = gpu::Gpu::from_surface(instance.clone(), surface)?;
     gpu.set_texture_pool(u64::from(view.texture_pool_mib) << 20);
     if let Some(dir) = view.pipeline_cache_dir.as_deref() {
@@ -488,7 +552,7 @@ unsafe fn make_gpu(view: &mut ViewHost, layer: *mut c_void) -> Result<()> {
     }
     view.gpu = Some(gpu);
     view.gpu_instance = Some(instance);
-    view.gpu_window = layer as usize;
+    view.surface_state.made(layer as usize);
     Ok(())
 }
 
@@ -515,7 +579,9 @@ unsafe extern "C" fn bpk_view_prepare_gpu(view: &mut ViewHost, layer: *mut c_voi
     }
     let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<i32> {
         let start = Instant::now();
-        unsafe { make_gpu(view, layer)? };
+        if !unsafe { ensure_surface(view, layer, width, height)? } {
+            return Ok(-1);
+        }
         let device_ms = ms_since(start);
         let answer = view.session.call("", &json!({"op":"gpuShaders"}), [width.max(1), height.max(1)]);
         // The texts of the base kinds first (about 0.05 s on lavapipe), then those of all kinds;
@@ -560,6 +626,12 @@ unsafe fn render_frame(
     if layer.is_null() || width == 0 || height == 0 || !device_scale.is_finite() || device_scale <= 0.0 {
         return Err("invalid iOS frame arguments".into());
     }
+    // Before any engine work: with no usable surface (a create failed after the last surface
+    // event) the frame is "no drawable" at the cost of one comparison, not one failed create and
+    // one engine call for each tick.
+    if !unsafe { ensure_surface(view, layer, width, height)? } {
+        return Ok(FRAME_NO_DRAWABLE);
+    }
     let html = unsafe { required_text(html)? };
     let raw_request = unsafe { required_text(request)? };
     let mut request = view.runtime.frame_request(serde_json::from_slice(raw_request.to_bytes())?, &view.presented_links)?;
@@ -567,16 +639,6 @@ unsafe fn render_frame(
         browser.frame_fields(&mut view.session, &mut request, device_scale)?;
     }
     prepare_fonts(view, html, &request, [width, height]);
-    if view.gpu.is_none() {
-        unsafe { make_gpu(view, layer)? };
-    } else if view.gpu_window != layer as usize
-        && let (Some(gpu), Some(instance)) = (view.gpu.as_mut(), view.gpu_instance.as_ref())
-    {
-        let surface = unsafe { surface::create(instance, layer)? };
-        gpu.replace_surface(surface);
-        view.gpu_window = layer as usize;
-        eprintln!("{}", json!({"bubblepopSurface":"replaced","kept":"device, pipelines, layers"}));
-    }
     if let Some(gpu) = view.gpu.as_mut() {
         gpu.bind_frame_owner(FrameOwner::new(view.session.id(), 0));
     }

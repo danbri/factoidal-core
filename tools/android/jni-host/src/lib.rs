@@ -207,8 +207,12 @@ pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_destr
 }
 
 /// The surface was made or changed (`surface` not null) or destroyed (null). The next frame
-/// makes a new wgpu surface on the kept device (`bpk_view_surface_gone`). Called on the render
-/// thread (`FoafnautActivity`), never on the main thread.
+/// compares the window pointer with the one of its wgpu surface (`bpk_view_surface_gone`,
+/// `SurfaceStep` in the view host): the same window (a new size, for example the soft keyboard)
+/// keeps its wgpu surface and is configured again; a new window gets a new wgpu surface on the
+/// kept device. The wgpu surface holds its own reference to its window, so the release below does
+/// not free a window that it still uses, and a new window never has the old pointer. Called on
+/// the render thread (`FoafnautActivity`), never on the main thread.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setSurface(
     env: JNIEnv, _class: JClass, handle: jlong, surface: JObject) {

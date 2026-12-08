@@ -361,6 +361,14 @@ def main():
     check("a new or lost surface makes the view host replace its wgpu surface on the kept device",
           "bpk_view_surface_gone(h.view)" in jni and "fn replace_surface" in open(os.path.join(
               REPO, "labs", "demos", "foafnaut", "native-renderer", "src", "gpu.rs")).read())
+    # moto g06, 2026-12-08 (b9d9fe4efe): the soft keyboard gave surfaceChanged with a new size on
+    # the same Surface; a second wgpu surface for that ANativeWindow failed in every frame
+    # (ERROR_NATIVE_WINDOW_IN_USE_KHR). Decision tests: surface_step.rs (test_start_request.py --runtime).
+    host_lib = open(os.path.join(REPO, "tools", "ios", "view-host", "src", "lib.rs")).read()
+    check("the same window with a new size keeps its wgpu surface; a failed create waits for a surface event",
+          "SurfaceStep::Reconfigure" in host_lib and "SurfaceStep::Wait" in host_lib
+          and "\"createFailed\"" in host_lib and "surface::create(" not in host_lib.replace(
+              "catch_unwind(AssertUnwindSafe(|| unsafe { surface::create(", ""))
 
     # Issue 1495, moto g06 runs of 2026-12-08 (bc3ae1276): frames every 425 to 1,137 ms; a first
     # start that compiled the layer raster pipeline for 23.8 s after the document start.
