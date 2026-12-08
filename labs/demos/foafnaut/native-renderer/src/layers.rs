@@ -3057,6 +3057,93 @@ struct Params { rows: array<f32> };
 
     /// A pixel raster (9.11, a page canvas): a 4x4 texture from bytes, drawn at scale 2; then a
     /// frame with no raster writes a 2x2 rectangle of new pixels into the held texture.
+    /// The canvas shader of the engine (`Gpu.wgsl` of `PageCanvas/Gpu.lean`; the text has no
+    /// backslash or quote, so the Lean string literal is the text).
+    fn canvas_wgsl() -> String {
+        let lean = include_str!("../../../../../formal/lean4/L4Factoidal/PageCanvas/Gpu.lean");
+        let start = lean.find("def wgsl : String := \"").expect("wgsl") + "def wgsl : String := \"".len();
+        let end = start + lean[start..].find("\"\n").expect("end of wgsl");
+        lean[start..end].to_owned()
+    }
+
+    /// One op record of contract 9.12: `kind` 1 a rectangle `rect`, else edges `first..first+n`.
+    fn canvas_op(kind: u32, blend: u32, first: u32, n: u32, quad: [f32; 4], rect: [f32; 4], color: [f32; 4], alpha: f32) -> Vec<u32> {
+        let mut w = vec![0u32; crate::canvas_gpu::OP_WORDS];
+        w[0] = kind;
+        w[1] = blend;
+        w[3] = first;
+        w[4] = n;
+        for i in 0..4 {
+            w[8 + i] = quad[i].to_bits();
+            w[17 + i] = color[i].to_bits();
+            w[40 + i] = rect[i].to_bits();
+        }
+        for (i, c) in [-1.0e9f32, -1.0e9, 1.0e9, 1.0e9].iter().enumerate() {
+            w[12 + i] = c.to_bits();
+        }
+        w[16] = alpha.to_bits();
+        w[21] = 1.0f32.to_bits();
+        w[24] = 1.0f32.to_bits();
+        w
+    }
+
+    /// Contract 9.12: a pixel raster made with `clearPixels`, then canvas ops drawn into it by the
+    /// engine's shader: an opaque red rectangle (rectangle coverage, a half pixel at its right
+    /// edge), a blue square from edges (nonzero) at half alpha, and a lighter rectangle.
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn canvas_ops_draw_into_a_pixel_raster() {
+        let (device, queue, _) = device();
+        let mut compositor = Compositor::new(&device, &queue, false);
+        let mut ops = canvas_op(1, 0, 0, 0, [1.0, 1.0, 5.0, 5.0], [1.0, 1.0, 4.5, 5.0], [1.0, 0.0, 0.0, 1.0], 1.0);
+        ops.extend(canvas_op(0, 0, 0, 2, [5.0, 5.0, 7.0, 7.0], [0.0; 4], [0.0, 0.0, 1.0, 1.0], 0.5));
+        ops.extend(canvas_op(1, 1, 0, 0, [0.0, 7.0, 2.0, 8.0], [0.0, 7.0, 2.0, 8.0], [0.0, 1.0, 0.0, 1.0], 1.0));
+        let ops: Vec<u8> = ops.iter().flat_map(|w| w.to_le_bytes()).collect();
+        // the square 5..7 x 5..7: its two vertical edges (down at x 5, up at x 7)
+        let edges: Vec<u8> = [5.0f32, 5.0, 5.0, 7.0, -1.0, 7.0, 5.0, 7.0, 7.0, 1.0]
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        let op = op_record(9, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 1.0, None, 0);
+        let head = json!({
+            "compositeAbi": "lean-composite-v1", "width": 8, "height": 8, "clear": [1, 1, 1, 1],
+            "rasters": [{"id": 9, "serial": 0, "width": 8, "height": 8, "clearPixels": true}],
+            "canvasDraws": [{"id": 9, "clear": true, "ops": 3, "opsSection": 0, "edgesSection": 1, "tablesSection": 2}],
+            "canvasShaderVersion": 1, "canvasWgsl": canvas_wgsl(),
+            "release": [], "compositeSection": 3, "compositeOps": 1, "compositeSame": false,
+            "shaderVersion": 1, "rasterWgsl": TEST_RASTER_WGSL, "rasterGroupedWgsl": TEST_RASTER_WGSL,
+            "compositeWgsl": CONTRACT_COMPOSITE_WGSL,
+        });
+        let bytes = packet(&head, &[ops, edges, Vec::new(), op]);
+        let (head, sections) = super::decode_tests::split(&bytes);
+        let frame = CompositeFrame::decode(&head, &sections).unwrap();
+        assert_eq!(frame.canvas_draws.len(), 1);
+        compositor.prepare(&device, &frame).unwrap();
+        let out = target(&device, [8, 8]);
+        let view = out.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        compositor.encode_rasters(&device, &queue, &mut encoder, None, &frame, false).unwrap();
+        compositor
+            .encode_composite(&device, &queue, &mut encoder, &view, wgpu::TextureFormat::Rgba8Unorm,
+                &composite_plan(), &frame, false)
+            .unwrap();
+        queue.submit([encoder.finish()]);
+        compositor.after_submit();
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            panic!("validation: {error}");
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let px = read(&device, &queue, &out);
+        near(px[2 * 8 + 2], [255, 0, 0, 255], "inside the red rectangle");
+        near(px[2 * 8 + 4], [255, 128, 128, 255], "half covered column at x 4 (rectangle to 4.5)");
+        near(px[6 * 8 + 6], [128, 128, 255, 255], "blue square at alpha 0.5 over white");
+        near(px[6 * 8 + 3], WHITE, "outside every op");
+        near(px[7 * 8 + 1], [0, 255, 0, 255], "lighter green on the transparent canvas, then over white");
+        assert_eq!(compositor.stats.canvas_ops, 3);
+        assert_eq!(compositor.canvas.shader_version(), 1);
+    }
+
     #[test]
     #[ignore = "needs a GPU adapter, for example lavapipe"]
     fn a_pixel_raster_and_its_update_land_on_their_pixels() {
