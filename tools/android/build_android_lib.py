@@ -293,6 +293,39 @@ def build_commit():
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+def write_index(assets, folder):
+    """`<folder>-index.txt` in `assets`: the files of `assets/<folder>` (relative path and size),
+    so that the app copies them with no walk of the assets (assets.list took most of 482 ms on the
+    moto g06; issue 1495), and skips the copy when its marker names this list."""
+    root_dir = os.path.join(assets, folder)
+    index = []
+    for root, _d, names in os.walk(root_dir):
+        for n in sorted(names):
+            path = os.path.join(root, n)
+            index.append("%s %d" % (os.path.relpath(path, root_dir), os.path.getsize(path)))
+    with open(os.path.join(assets, folder + "-index.txt"), "w") as f:
+        f.write("\n".join(sorted(index)) + "\n")
+
+
+def stage_assets(assets, first):
+    """The APK assets: the first page as FirstPage.html, build-commit.txt, the pinned fonts
+    (`third_party/fonts`) as `fonts`, and the offline page (Particle Rex, the same folder that
+    the iOS app bundles as `particle-rex`; issue 1473) as `particle-rex`, each folder with its
+    index file. The app copies both folders to its files directory (FoafnautActivity.copyIndexed)."""
+    shutil.rmtree(assets, ignore_errors=True)
+    os.makedirs(assets)
+    shutil.copy2(first, os.path.join(assets, "FirstPage.html"))
+    with open(os.path.join(assets, "build-commit.txt"), "w") as f:
+        f.write(build_commit() + "\n")
+    shutil.copytree(os.path.join(REPO, "third_party", "fonts"), os.path.join(assets, "fonts"))
+    write_index(assets, "fonts")
+    offline = os.path.join(assets, "particle-rex")
+    shutil.copytree(ios.OFFLINE_PAGE, offline)
+    if not os.path.isfile(os.path.join(offline, "index.html")):
+        raise ios.Fail("the offline page folder %s has no index.html" % ios.OFFLINE_PAGE)
+    write_index(assets, "particle-rex")
+
+
 def step_apk(ctx):
     """An APK with no Gradle: javac, d8, aapt2 link, zip of the library (stored, not compressed:
     the manifest sets extractNativeLibs false, so Android maps it from the APK), zipalign,
@@ -320,8 +353,8 @@ def step_apk(ctx):
          "--out", final, aligned],
     ]
     if ctx.print_only:
-        print("# assets: %s as FirstPage.html (%s); third_party/fonts as fonts; build-commit.txt"
-              % (first, chosen))
+        print("# assets: %s as FirstPage.html (%s); third_party/fonts as fonts; %s as particle-rex; "
+              "build-commit.txt" % (first, chosen, ios.OFFLINE_PAGE))
         for c in cmds:
             print(ios.fmt(c))
         return
@@ -330,23 +363,7 @@ def step_apk(ctx):
     if not os.path.isfile(keystore):
         raise ios.Fail("no signing key at %s: make a debug key outside the repository with keytool "
                        "(skills/foafnaut-android/SKILL.md, 'Signing')" % keystore)
-    assets = os.path.join(a, "assets")
-    shutil.rmtree(assets, ignore_errors=True)
-    os.makedirs(assets)
-    shutil.copy2(first, os.path.join(assets, "FirstPage.html"))
-    with open(os.path.join(assets, "build-commit.txt"), "w") as f:
-        f.write(build_commit() + "\n")
-    shutil.copytree(os.path.join(REPO, "third_party", "fonts"), os.path.join(assets, "fonts"))
-    # The list of the font files (path and size), so that the app copies them on the first start
-    # with no walk of the assets (assets.list took most of 482 ms on the moto g06; issue 1495),
-    # and skips the copy when its marker names this list.
-    index = []
-    for root, _d, names in os.walk(os.path.join(assets, "fonts")):
-        for n in sorted(names):
-            path = os.path.join(root, n)
-            index.append("%s %d" % (os.path.relpath(path, os.path.join(assets, "fonts")), os.path.getsize(path)))
-    with open(os.path.join(assets, "fonts-index.txt"), "w") as f:
-        f.write("\n".join(sorted(index)) + "\n")
+    stage_assets(os.path.join(a, "assets"), first)
     shutil.rmtree(classes, ignore_errors=True)
     os.makedirs(classes)
     for c in cmds:

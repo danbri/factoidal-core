@@ -20,6 +20,7 @@ unsafe extern "C" {
     fn bpk_view_destroy(view: *mut c_void);
     fn bpk_view_set_font_dir(view: *mut c_void, path: *const c_char) -> i32;
     fn bpk_view_set_profile_dir(view: *mut c_void, path: *const c_char) -> i32;
+    fn bpk_view_set_offline_page(view: *mut c_void, path: *const c_char) -> i32;
     fn bpk_view_set_tls_roots(name: *const c_char) -> i32;
     fn bpk_view_set_pod_token(token: *const c_char) -> i32;
     fn bpk_view_set_build_commit(commit: *const c_char) -> i32;
@@ -177,6 +178,20 @@ pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_creat
         return 0;
     }
     Box::into_raw(Box::new(Host { view, frame_loop, window: std::ptr::null_mut() })) as jlong
+}
+
+/// The folder of the offline page (`particle-rex`, copied from the APK assets), shown at
+/// `foafnaut://offline` and when a server cannot be reached (issue
+/// https://github.com/danbri/factoidal-core/issues/1473). The same view host function as the iOS
+/// app calls. Answers its code: 1 set, 0 no `index.html` in the folder, -1 no path.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setOfflinePage(
+    mut env: JNIEnv, _class: JClass, handle: jlong, path: JString) -> jint {
+    let Some(h) = host(handle) else { return -1 };
+    match text(&mut env, &path) {
+        Some(p) => unsafe { bpk_view_set_offline_page(h.view, p.as_ptr()) },
+        None => -1,
+    }
 }
 
 #[unsafe(no_mangle)]

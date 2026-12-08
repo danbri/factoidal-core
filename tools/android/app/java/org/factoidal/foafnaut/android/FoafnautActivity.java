@@ -188,8 +188,15 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
             String html = new String(bytes, StandardCharsets.UTF_8);
             File fonts = new File(getFilesDir(), "fonts");
             long t1 = SystemClock.uptimeMillis();
-            copyFonts(fonts);
+            copyIndexed("fonts", fonts, new File(fonts, ".copied"));
             long t2 = SystemClock.uptimeMillis();
+            // The offline page (issue 1473): Particle Rex, shown at foafnaut://offline and when a
+            // server cannot be reached. The engine decides when; the view host reads the folder.
+            File offline = new File(getFilesDir(), "particle-rex");
+            String offlineError = null;
+            try { copyIndexed("particle-rex", offline, new File(getFilesDir(), "particle-rex.copied")); }
+            catch (IOException e) { offlineError = String.valueOf(e.getMessage()); /* the browser starts with no offline page */ }
+            long t2b = SystemClock.uptimeMillis();
             String commit = "";
             try { commit = new String(readAsset("build-commit.txt"), StandardCharsets.UTF_8).trim(); }
             catch (IOException e) { /* a build with no commit file */ }
@@ -209,10 +216,18 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
                     new File(getFilesDir(), "Foafnaut").getAbsolutePath(),
                     new File(getCodeCacheDir(), "gpu-pipelines").getAbsolutePath(), commit, browser, 1, layers);
             if (host == 0) throw new IOException("the engine session did not start");
+            // 1: set; 0: no index.html in the folder; -1: no path (bpk_view_set_offline_page).
+            int offlineSet = BubblePopNative.setOfflinePage(host, offline.getAbsolutePath());
+            Log.i(TAG, "{\"bubblepopOffline\":{\"path\":\"" + offline.getAbsolutePath()
+                    + "\",\"files\":" + countFiles(offline) + ",\"copyMs\":" + (t2b - t2)
+                    + ",\"set\":" + offlineSet
+                    + (offlineError == null ? "" : ",\"copyError\":\"" + offlineError.replace("\"", "'") + "\"")
+                    + "}}");
             long t3 = SystemClock.uptimeMillis();
             Log.i(TAG, "{\"bubblepopStartup\":{\"side\":\"host\",\"threadStartMs\":" + (t0 - createdMs)
                     + ",\"pageReadMs\":" + (t1 - t0) + ",\"fontsCopyMs\":" + (t2 - t1)
-                    + ",\"createMs\":" + (t3 - t2) + ",\"sinceOnCreateMs\":" + (t3 - createdMs) + "}}");
+                    + ",\"offlineCopyMs\":" + (t2b - t2) + ",\"createMs\":" + (t3 - t2b)
+                    + ",\"sinceOnCreateMs\":" + (t3 - createdMs) + "}}");
             startHint();
             started = true;
             schedule();
@@ -501,15 +516,17 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
         return out.toByteArray();
     }
 
-    /** The fonts of the APK to `to`, once for each font list: a start whose marker file names the
-     *  list copies nothing (the walk of the assets took 118 ms on a second start of the moto g06,
-     *  2026-12-08). The first start copies the files of `fonts-index.txt` on 4 threads with no
-     *  walk of the assets (482 ms before; issue 1495). An APK with no index copies as before. */
-    private void copyFonts(File to) throws IOException {
+    /** The folder `folder` of the APK assets to `to`, once for each list `<folder>-index.txt`: a
+     *  start whose marker file names the list copies nothing (the walk of the assets took 118 ms
+     *  on a second start of the moto g06, 2026-12-08). The first start copies the files of the
+     *  list on 4 threads with no walk of the assets (482 ms before; issue 1495). An APK with no
+     *  list copies as before. The fonts keep their marker in the folder (`fonts/.copied`); the
+     *  offline page has it beside the folder, because the view host serves every file of that
+     *  folder (`particle-rex.copied`). */
+    private void copyIndexed(String folder, File to, File marker) throws IOException {
         byte[] index;
-        try { index = readAsset("fonts-index.txt"); }
-        catch (IOException e) { copyAssetDir(getAssets(), "fonts", to); return; }
-        File marker = new File(to, ".copied");
+        try { index = readAsset(folder + "-index.txt"); }
+        catch (IOException e) { copyAssetDir(getAssets(), folder, to); return; }
         String key = Integer.toHexString(java.util.Arrays.hashCode(index)) + " " + index.length;
         if (marker.exists()) {
             try (InputStream in = new java.io.FileInputStream(marker)) {
@@ -532,7 +549,7 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
                     File out = new File(to, paths.get(i));
                     try {
                         out.getParentFile().mkdirs();
-                        try (InputStream in = assets.open("fonts/" + paths.get(i));
+                        try (InputStream in = assets.open(folder + "/" + paths.get(i));
                              FileOutputStream os = new FileOutputStream(out)) {
                             for (int n; (n = in.read(buf)) > 0; ) os.write(buf, 0, n);
                         }
@@ -540,7 +557,7 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
                         synchronized (failed) { failed[0] = e; }
                     }
                 }
-            }, "fonts-copy-" + w);
+            }, folder + "-copy-" + w);
             workers[w].start();
         }
         for (Thread t : workers) {
@@ -550,6 +567,15 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
         try (FileOutputStream os = new FileOutputStream(marker)) {
             os.write(key.getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    /** The number of files in `dir` and in its subfolders (0 when `dir` does not exist). */
+    private static int countFiles(File dir) {
+        File[] entries = dir.listFiles();
+        if (entries == null) return 0;
+        int n = 0;
+        for (File e : entries) n += e.isDirectory() ? countFiles(e) : 1;
+        return n;
     }
 
     /** The view host reads fonts from a directory (and checks each file's SHA-256), so the

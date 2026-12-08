@@ -388,7 +388,40 @@ def main():
           and act.index("BubblePopNative.engineTid()") < act.index("createHintSession"))
     lib_py = open(os.path.join(HERE, "build_android_lib.py")).read()
     check("the fonts are copied from an index with no walk of the assets, once for each index",
-          "fonts-index.txt" in lib_py and "copyFonts(fonts)" in act and '".copied"' in act)
+          'write_index(assets, "fonts")' in lib_py and 'folder + "-index.txt"' in act and 'copyIndexed("fonts", fonts' in act and '".copied"' in act)
+
+    # The offline page (issue 1473): the APK carries Particle Rex as assets/particle-rex with the
+    # same files as the iOS app's `particle-rex` folder, the app copies it and gives its path to
+    # bpk_view_set_offline_page through setOfflinePage.
+    import hashlib
+    A = load("android_lib", os.path.join(HERE, "build_android_lib.py"))
+    src = os.path.join(REPO, "tools", "ios", "pages", "particle-rex")
+    with tempfile.TemporaryDirectory() as tmp:
+        assets = os.path.join(tmp, "assets")
+        A.stage_assets(assets, os.path.join(REPO, "tools", "ios", "pages", "foafnaut-ident-sound-noconv.html"))
+        def sha(path):
+            with open(path, "rb") as f:
+                return hashlib.sha256(f.read()).hexdigest()
+        def tree(root):
+            return sorted(os.path.relpath(os.path.join(r, n), root) for r, _d, ns in os.walk(root) for n in ns)
+        staged = os.path.join(assets, "particle-rex", "index.html")
+        check("apk assets: particle-rex/index.html has the SHA-256 of the source file",
+              os.path.isfile(staged) and sha(staged) == sha(os.path.join(src, "index.html")))
+        check("apk assets: particle-rex has the file list of the iOS folder (%d files)" % len(tree(src)),
+              tree(os.path.join(assets, "particle-rex")) == tree(src))
+        idx = open(os.path.join(assets, "particle-rex-index.txt")).read().split()
+        check("apk assets: particle-rex-index.txt names each file", all(n in idx for n in tree(src)))
+        with open(staged, "ab") as f:
+            f.write(b" ")
+        check("mutation: a changed staged index.html is found", sha(staged) != sha(os.path.join(src, "index.html")))
+    check("the APK uses the iOS offline page folder", A.ios.OFFLINE_PAGE == src)
+    nat = open(os.path.join(app, "BubblePopNative.java")).read()
+    check("setOfflinePage links Java, the JNI crate and bpk_view_set_offline_page; the app logs bubblepopOffline",
+          "static native int setOfflinePage(long host, String path);" in nat
+          and "Java_org_factoidal_foafnaut_android_BubblePopNative_setOfflinePage" in jni_rs
+          and "bpk_view_set_offline_page(h.view, p.as_ptr())" in jni_rs
+          and "BubblePopNative.setOfflinePage(host, offline.getAbsolutePath())" in act
+          and '"particle-rex.copied"' in act and "bubblepopOffline" in act)
     gpu_rs = open(os.path.join(REPO, "labs", "demos", "foafnaut", "native-renderer", "src", "gpu.rs")).read()
     check("the warm thread compiles the base kinds first and a frame does not wait for it",
           "rasterWgslBase" in gpu_rs and "fn wait_warm" not in gpu_rs and "take_warmed" in gpu_rs)

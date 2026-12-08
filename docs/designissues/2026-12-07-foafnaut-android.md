@@ -766,3 +766,15 @@ then start again; read `bubblepopStartup` (both sides), `bubblepopEngineThread`,
 copies nothing). Expected, not measured: a first pipeline of about 0.1 s for the ident page (kinds 8),
 a second start whose presentation turn is near the first start's 0.5 s, and the theme colour, not
 black, until the first picture.
+
+### 15.9 The offline page on Android (2026-12-08)
+
+The APK had no `particle-rex` folder, so `foafnaut://offline` had no game on Android. Now the apk step
+(`stage_assets` in `tools/android/build_android_lib.py`) puts the iOS folder `tools/ios/pages/particle-rex`
+into the APK as `assets/particle-rex` with an index `particle-rex-index.txt`. The app copies it to
+`files/particle-rex` with the same rule as the fonts (`copyIndexed`; marker `files/particle-rex.copied`,
+beside the folder, because the view host serves every file of the folder), then calls
+`BubblePopNative.setOfflinePage`, which calls `bpk_view_set_offline_page` (the function that the iOS app
+calls). Record: `bubblepopOffline` (`path`, `files`, `copyMs`, `set`; 1 is set), and `offlineCopyMs` in
+`bubblepopStartup`. Checked on Linux: the staged `index.html` has the SHA-256 of the source, the same 6
+files as the iOS folder, and the Java, JNI and view host names agree. Not run on the phone yet.

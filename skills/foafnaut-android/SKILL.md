@@ -226,6 +226,10 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
   Choreographer loop that runs only while `tick` answers bit 1, device facts each second, host
   actions), `PageView.java` (touch, pan after the touch slop with fling speed, long press,
   keyboard for the address field).
+- Offline page (https://github.com/danbri/factoidal-core/issues/1473): the apk step puts
+  `tools/ios/pages/particle-rex` into the APK as `assets/particle-rex` (`stage_assets`); the app
+  copies it to `files/particle-rex` (`copyIndexed`) and calls `BubblePopNative.setOfflinePage`, which
+  calls `bpk_view_set_offline_page` as iOS does. Log line `bubblepopOffline`. Record section 15.9.
 - `tools/android/mac-setup.sh`, `mac-build.sh`: the Mac toolchain and the build with install.
 - Bookmarks pod (https://github.com/danbri/factoidal-core/issues/1500): the sync is the view
   host's (`pod.rs`, `bpk_view_poll_pod` from `frame_loop.rs`), the same as on iOS. The access
@@ -331,5 +335,5 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
    path), then all kinds; a frame takes a held pipeline whose kinds hold its scene's and compiles its
    own small text only when none does (`gpuPipeline` lines `frameHeld`, `kinds`). Record section 15.
 26. `AssetManager.list` is slow: the walk of 18 MB of fonts cost 118 ms on a second start with nothing
-   to copy. The APK has `fonts-index.txt`; the app copies from it on 4 threads once and skips the
-   copy when `fonts/.copied` names the same index.
+   to copy. The APK has `fonts-index.txt` (and `particle-rex-index.txt`); the app copies from it on 4
+   threads once and skips the copy when `fonts/.copied` (`particle-rex.copied`) names the same index.

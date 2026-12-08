@@ -26,6 +26,9 @@ final class BubblePopNative {
                               String profileDir, String gpuCacheDir, String buildCommit,
                               int browser, int permitAudio,
                               int layers);
+    /** The folder of the offline page (Particle Rex, copied from the APK assets; issue 1473),
+     *  after create. Answers 1 (set), 0 (no index.html) or -1 (bpk_view_set_offline_page). */
+    static native int setOfflinePage(long host, String path);
     static native void destroy(long host);
     static native void setSurface(long host, Surface surface);
     static native int tick(long host, double now, double target, double widthDp, double heightDp,
