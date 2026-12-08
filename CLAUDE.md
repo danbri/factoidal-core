@@ -1910,6 +1910,20 @@ https://github.com/danbri/factoidal-core/issues/1522: "Enrich against clud serve
   the text of the public page, fetched on the Mac with a retrieval record; the page text goes only to
   the local model.
 
+### HTML forms and page scripts before more phone work (owner, 2026-12-08)
+
+Owner, 2026-12-08, verbatim: "I feel like our entire system has very poor support for HTML forms and
+associated scripting, and perhaps we might do better to attend to that general problem for a day or so
+first. Get some progress on Web Platform Tests for CSS/HTML and forms etc.? look at state of JS?"
+
+- For about a day, the work order is HTML forms (form controls, form submission, constraint validation,
+  focus and text editing in controls) and the page scripts that use them, measured by the Web Platform
+  Tests (`html/semantics/forms/`, `html/semantics/interactive-elements/`, the form parts of `dom/`,
+  `css/` where it styles controls) and by the BubblePopJS state.
+- Coordinator's reading, not the owner's words: phone builds already started still land, but new phone
+  work waits. A forms result names the WPT directory, its pass and fail counts, the engine commit and the
+  baseline run it is compared with (`skills/wpt-runs`).
+
 ### Settings: "Boring mode: on" first (owner, 2026-12-07)
 
 Owner, 2026-12-07, verbatim: "First option in Settings should be: Boring mode: on. This will try to
