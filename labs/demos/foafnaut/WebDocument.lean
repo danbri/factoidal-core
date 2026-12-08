@@ -2315,6 +2315,35 @@ def canvasFixedItem (source : Nat) (c : L4Factoidal.PageCanvas.Canvas) (b : Rend
     scene := fun _ => {width := 1, height := 1, mapping := {viewportWidth := 1, viewportHeight := 1}, tree := []} }
   some item
 
+/-- The canvases of a render (issue https://github.com/danbri/factoidal-core/issues/1502): the
+sources of the `canvas` elements whose script drew a bitmap, in the order of `canvasImageNodes`
+(none for a host that blits page canvases itself, `layers:true`); the script store; and whether
+their pixels wait for pixel rasters (`compositeLayers: 1` with `compositeCanvas`, no CSS
+animation), so that the frame does not make the image nodes (`Canvas.straight` of every pixel:
+about 26% of the render of Particle Rex on Linux, 2026-12-08). -/
+def canvasPlanOf (request : JSON.Json) (dom : DOM.Dom) (boxes : Array Rendering.Layout.Box) (paintEmpty : Bool)
+    (scripts : WebScripts.Held) : List Nat × Option L4Factoidal.PageCanvas.Store × Bool :=
+  if request.field? "layers" == some (.bool true) then ([], none, false) else
+  let cs := canvasBoxes dom boxes
+  if cs.isEmpty then ([], none, false) else
+  match heldCanvases scripts with
+  | none => ([], none, false)
+  | some store =>
+    let sources := cs.reverse.filterMap fun b => match store.canvases.get? b.source with
+      | some c => if c.width == 0 || c.height == 0 || !(b.width > (0 : Float)) || !(b.height > (0 : Float)) then none
+        else some b.source
+      | none => none
+    let deferred := !sources.isEmpty && paintEmpty && natField request "compositeLayers" == 1 &&
+      request.field? "compositeCanvas" == some (.bool true)
+    (sources, some store, deferred)
+
+/-- The canvas images of a plain frame (`canvasImageNodes`). -/
+def canvasNodesOf (store : Option L4Factoidal.PageCanvas.Store) (cs : List Rendering.Layout.Box) :
+    List (Nat × Rendering.Node) :=
+  match store with
+  | some store => canvasImageNodes store cs
+  | none => []
+
 /-- The pixel items (`canvasFixedItem`) of the canvas of node `source`, moved by `(dx, dy)`. -/
 def canvasItemsAt (store : Option L4Factoidal.PageCanvas.Store) (cs : List Rendering.Layout.Box)
     (dx dy : Float) (clip : Option (Nat × Nat × Nat × Nat × UInt32)) (source : Nat) : List WebLayers.Fixed :=
@@ -6805,13 +6834,10 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- Page canvases drawn by scripts, as images in the scene, for a host that does not blit them
   -- (no `layers:true`; `canvasImageNodes`). Such a frame is drawn each time (no kept answer and no
   -- composite): the bitmap can change in each turn.
+  let (canvasSources, canvasHeld, canvasDeferred) := canvasPlanOf request laid.dom boxes laid.paint.empty scriptsNow
+  -- With pixel rasters (`canvasDeferred`) the image nodes are made only for a plain frame.
   let canvasNodes : List (Nat × Rendering.Node) :=
-    if request.field? "layers" == some (.bool true) then [] else
-    let cs := canvasBoxes laid.dom boxes
-    if cs.isEmpty then [] else
-    match heldCanvases scriptsNow with
-    | some store => canvasImageNodes store cs
-    | none => []
+    if canvasDeferred then [] else canvasNodesOf canvasHeld (canvasBoxes laid.dom boxes)
   -- the page scene with no canvas rectangle: the rasters of a composite canvas frame
   let pageScene := scene
   let scene := if canvasNodes.isEmpty then scene else {scene with tree := withCanvasNodes scene.tree canvasNodes}
@@ -7036,13 +7062,11 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- rasters cut at its canvases and each canvas as a texture that the host keeps and changes by
   -- the rectangle drawn since its last frame (`canvasSegments`, `canvasFixedItem`), in place of
   -- the canvas bitmap in the scene of every frame.
-  let canvasComposite := !canvasNodes.isEmpty && request.field? "compositeCanvas" == some (.bool true) &&
-    laid.paint.empty && marks.isEmpty
+  let canvasComposite := canvasDeferred && marks.isEmpty
   let compositeAsked := natField request "compositeLayers" == 1 && op == "render" &&
-    (canvasNodes.isEmpty || canvasComposite) &&
+    (canvasSources.isEmpty || canvasComposite) &&
     (match form with | .sections _ => true | _ => false) && !shell.any WebShell.drawsOverPage
-  let canvasStore := if canvasComposite then heldCanvases scriptsNow else none
-  let canvasSources := canvasNodes.map (·.1)
+  let canvasStore := if canvasComposite then canvasHeld else none
   -- A browser page with no paint target in a host that composites and scrolls (`nativeScroll`):
   -- the scroll tiles, the indicator and the chrome as fixed rasters (record section 14 of the
   -- layers record, `scrollFixedItems`). A scroll inside the held tiles makes no scene.
@@ -7062,7 +7086,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       else pure none
     | _, _ => pure none
   let composite ← if let some outcome := fixed then pure (some outcome)
-    else if compositeAsked && canvasNodes.isEmpty then do
+    else if compositeAsked && canvasSources.isEmpty then do
       -- the targets whose transform can change (record section 11.9 of the layers record)
       let moving := if laid.paint.empty then [] else
         WebPaint.transformMoving laid.paint laid.dom slotValues now clicks
@@ -7115,13 +7139,17 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
           (request.field? "layoutSections" == some (.bool true)) answer)
       else pure answer
     else do
+      -- a plain frame of a page whose canvas images were left for pixel rasters: the images now
+      let scene := if canvasDeferred then
+          {scene with tree := withCanvasNodes scene.tree (canvasNodesOf canvasHeld (canvasBoxes laid.dom boxes))}
+        else scene
       let fallbackReasons := match composite with
         | some (.fallback reasons) => reasons
         | _ => []
       let plainSections := request.field? "layoutSections" == some (.bool true) &&
         (match form with | .sections _ | .sectionsCpu _ => true | _ => false)
       let plainKey : Option PlainKey :=
-        if laid.paint.empty && laid.serial != 0 && marks.isEmpty && canvasNodes.isEmpty then
+        if laid.paint.empty && laid.serial != 0 && marks.isEmpty && canvasSources.isEmpty then
           some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome,
             fallbackReasons,plainSections⟩
         else none

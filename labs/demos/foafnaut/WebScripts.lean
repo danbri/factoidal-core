@@ -600,9 +600,16 @@ def turnAnswer (id : Nat) (before : Before) (s : Page.Session) (marks : Marks) (
 def netDrained (w : WebApi.State) : WebApi.State :=
   { w with net := { w.net with outbox := #[], cancels := #[], syncAnswers := #[], syncUsed := 0 } }
 
+/-- The canvas store after a turn answer: the canvas pixels are the host's when the turn carried
+them (`gpuReplay`). Another host gets them from a frame, which resets the damage itself
+(`WebDocument.canvasesSent`, issue https://github.com/danbri/factoidal-core/issues/1502): until
+2026-12-08 the damage was reset after every turn, so a composite frame had no drawn rectangle. -/
+def canvasAfterTurn (dom : Dom.State) : PageCanvas.Store :=
+  if dom.gpu.replay then dom.canvas.sent else dom.canvas
+
 /-- The session after a turn answer: the GPU commands it carried are the host's now. -/
 def drained (s : Page.Session) : Page.Session :=
-  { s with host := { s.host with dom := { s.host.dom with gpuOut := #[], canvas := s.host.dom.canvas.sent,
+  { s with host := { s.host with dom := { s.host.dom with gpuOut := #[], canvas := canvasAfterTurn s.host.dom,
                                                            gpu := s.host.dom.gpu.newFrame, pageNavigation := none },
                                   web := netDrained s.host.web } }
 
@@ -611,8 +618,8 @@ def drainedLean (s : LeanJS.Session) : LeanJS.Session :=
   let s := if s.host.dom.pageNavigation.isNone then s else s.setHost { s.host with dom := { s.host.dom with pageNavigation := none } }
   let h := s.host
   let web := if h.web.net.outbox.isEmpty && h.web.net.cancels.isEmpty && h.web.net.syncAnswers.isEmpty then h.web else netDrained h.web
-  if h.dom.gpuOut.isEmpty && h.dom.canvas.drawn.isEmpty && h.web.net.outbox.isEmpty && h.web.net.cancels.isEmpty && h.web.net.syncAnswers.isEmpty then s else
-  s.setHost { h with dom := { h.dom with gpuOut := #[], canvas := h.dom.canvas.sent, gpu := h.dom.gpu.newFrame }, web }
+  if h.dom.gpuOut.isEmpty && (h.dom.canvas.drawn.isEmpty || !h.dom.gpu.replay) && h.web.net.outbox.isEmpty && h.web.net.cancels.isEmpty && h.web.net.syncAnswers.isEmpty then s else
+  s.setHost { h with dom := { h.dom with gpuOut := #[], canvas := canvasAfterTurn h.dom, gpu := h.dom.gpu.newFrame }, web }
 
 /-- The host's answers to the page's GPU readbacks (`PageGpu.deliver`; record
 2026-11-14-gpu-compute-and-webnn.md): `results` of `{ticket, dataBase64}` or
