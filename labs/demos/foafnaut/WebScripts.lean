@@ -1631,6 +1631,16 @@ def hostPointerActivates (kind : Page.PointerKind) (request : JSON.Json) : Bool 
     | "pen" => .pen | "touch" => .touch | _ => .mouse
   WebDriver.Input.pointerActivates phase type
 
+/-- The scroll of the frame that a host which scrolls the page itself shows (`scroll` `{x, y}`
+of its `actions` request, CSS px; `PointerState.shownScroll`, read by `PageEvents.hitAt`);
+(0, 0) when the request has none (issue https://github.com/danbri/factoidal-core/issues/1518). -/
+def withShownScroll (request : JSON.Json) (a : LeanJSWorkers.Agents) : LeanJSWorkers.Agents :=
+  let shown : Nat × Nat := match request.field? "scroll" with
+    | some sc => ((natField sc "x").getD 0, (natField sc "y").getD 0)
+    | none => (0, 0)
+  let h := a.page.host
+  { a with page := a.page.setHost { h with pointer := { h.pointer with shownScroll := shown } } }
+
 /-- Input of the user as WebDriver's Perform Actions (`Actions.perform`, then Release
 Actions with `release`) over the engine (`PageEvents.inputDriver`): the one place the
 trusted input state changes. An event that gives user activation (`WebDriver.Input.activates`)
@@ -2074,7 +2084,7 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
     -- input of the user as WebDriver's Perform Actions; the one place the trusted input state changes
     match inputSources request with
     | .error er => run fun a => { a with page := a.page.setTrusted { a.page.trusted with error := some er } }
-    | .ok sources => run (performInput sources (boolField request "release"))
+    | .ok sources => run fun a => performInput sources (boolField request "release") (withShownScroll request a)
   | "computed" =>
     -- WebDriver "Get Computed Role" and "Get Computed Label" for test_driver: the role or the
     -- accessible name of the element the page names (`refNode`; `HTML.AccessibleRole`), answered to the page as the reply to its

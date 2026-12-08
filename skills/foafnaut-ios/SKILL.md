@@ -534,6 +534,10 @@ keyboard for `url`, secure entry for `password`). Not done: the main-thread loop
 UITextInput copy (autocorrection has no context). Test: `python3 tools/ios/test_page_text_input.py
 --lib LIB`. A typed `foafnaut://settings?pod=...` in the address bar is refused ("no such page"): a
 typed address or a link never changes a setting; only the Settings form does.
+A tap on a scrolled page carries the page scroll of the frame on the screen (`scroll` of the
+`actions` request; trap 29 of `skills/foafnaut-android/SKILL.md`, issue
+https://github.com/danbri/factoidal-core/issues/1518): without it the iOS and Android hosts gave the
+engine a viewport point that `hitAt` read as a page point.
 
 **New pictures and `compositeSame` (2026-12-08, https://github.com/danbri/factoidal-core/issues/1511,
 ident page frame rate on the phone).** A render call that answers 2 (`compositeSame`) shows no new

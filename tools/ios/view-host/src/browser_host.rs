@@ -898,6 +898,12 @@ impl BrowserView {
         }
     }
 
+    /// The page scroll of the frame on the screen, in device pixels (the shell's `scroll` of the
+    /// last frame shown); 0 with no shell.
+    pub fn shown_scroll(&self) -> u64 {
+        self.browser.displayed_shell().and_then(|shell| shell["scroll"].as_u64()).unwrap_or(0)
+    }
+
     /// After a frame: the engine's scroll position (`scrollPosition` of the frame header), and
     /// the link frame (`nativeLinkFrame`) when the frame was shown.
     pub fn frame_done(

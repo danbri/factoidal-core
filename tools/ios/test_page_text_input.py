@@ -26,6 +26,15 @@ asynchronous host and the Android host) for the Settings page that the view host
    the field keeps the focus and typed text reaches its value.
 8. The address bar is not a way to change a setting: a typed
    `foafnaut://settings?pod=...` is refused ("this browser has no such page").
+9. The moto g06 sequence (issue https://github.com/danbri/factoidal-core/issues/1518): a surface of
+   720x1517 pixels at density 1.9125 (zoom unit 191), the engine's chrome above the page
+   (`shellInfo` `pageViewport`), the page scrolled so that the pod field is on the screen, and a
+   touch down and up at the field in view units, as `PageView.onTouchEvent` and
+   `frame_loop.rs` `bpk_loop_touch` send them. The host moves the steps up by the chrome
+   (`below_chrome`) and gives the shown scroll (`with_scroll`: the `scroll` of the `actions`
+   request). Without the scroll the tap misses the field (the defect on the phone); with it the
+   field takes the focus, typed text reaches its value, and a tap on "Save pod address" at its
+   place on the screen submits the address.
 
 It does not run UIKit or Android code, show a keyboard, or draw a frame.
 """
@@ -116,6 +125,107 @@ def element_ref(html, ident):
         return None
 
     return "path:1/1/" + "/".join(str(i) for i in find(tree.body, []))
+
+
+def phone_sequence(replay, lib):
+    """Case 9: the phone's touch sequence on a scrolled Settings page (moto g06)."""
+    density, zoom = 1.9125, 191
+    surface = (720, 1517)
+    session = lib.web_session_new()
+
+    def call(html, request, size):
+        answer, _ = replay.query(lib, session, html, request, *size)
+        if answer is None:
+            raise SystemExit("no answer to " + request.get("op", "") + " " + str(request.get("action", "")))
+        return answer
+
+    html = call(b"", {"op": "desktopSettingsPage", "nativeRustls": True, "profile": True,
+                      "storageRootForm": True, "remotePod": "", "podToken": False, "podState": "",
+                      "podInUse": True, "platform": "android", "boringMode": True}, (1, 1))["source"]
+    # The chrome is drawn at the rounded scale (`chrome.set_scale`), the page below it.
+    page = call(b"", {"op": "shellInfo", "shell": {"address": "foafnaut://settings", "platform": "android",
+                                                   "scale": round(density)},
+                      "width": surface[0], "height": surface[1]}, (1, 1))["pageViewport"]
+    chrome_points = page["y"] * 100 / zoom
+
+    def start(size):
+        answer = call(html.encode(), {"op": "scriptSession", "action": "start", "engine": "bubblepop",
+                                      "url": "foafnaut://settings", "width": size[0], "height": size[1],
+                                      "zoomUnit": zoom, "instructionsPerMs": 7000,
+                                      "layout": {"platform": "android", "boringMode": True}}, size)
+        script = answer["session"]
+        call(b"", {"op": "scriptSession", "action": "presentation", "session": script, "ms": 0,
+                   "full": True, "zoomUnit": zoom, "compositor": True}, size)
+        return script
+
+    def touch(script, size, x, y, phase, scroll=None):
+        step = {"type": "pointerDown" if phase == "down" else "pointerUp", "button": 0}
+        request = {"op": "scriptSession", "action": "actions", "session": script, "zoomUnit": zoom,
+                   "actions": [{"type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"},
+                                "actions": [{"type": "pointerMove", "x": round(x), "y": round(y),
+                                             "origin": "viewport"}, step]}]}
+        if scroll:
+            request["scroll"] = {"x": 0, "y": scroll}
+        return call(b"", request, size)
+
+    # Where the pod field and its button are on the page (CSS px from the page top): taps down a
+    # column of a session whose viewport holds the whole page.
+    tall = (surface[0], 6000)
+    scan = start(tall)
+    field, button = [], None
+    for y in range(0, 3000, 4):
+        touch(scan, tall, 187, y, "down")
+        answer = touch(scan, tall, 187, y, "up")
+        if answer.get("textEntry") == {"type": "url"}:
+            field.append(y)
+        elif field and button is None and (answer.get("navigate") or {}).get("url", "").startswith(
+                "foafnaut://settings?pod="):
+            button = y
+            break
+    check("phone: the pod field and the Save pod address button are found on the page",
+          field and button, "field %r, button %r" % (field[:1] + field[-1:], button))
+    if not (field and button):
+        lib.web_session_free(session)
+        return
+    middle = (field[0] + field[-1]) / 2
+
+    # The phone: the page shows the field 120 CSS px below the top of the page area, as after the
+    # person's swipes (shell scroll in device pixels, as the frame header gives it).
+    view = (page["width"], page["height"])
+    shell_scroll = round((middle - 120) * zoom / 100)
+    scroll = round(shell_scroll * 100 / zoom)
+    tap_y = chrome_points + middle - scroll  # view units (dp) from the top of the PageView
+    x = 187
+
+    def host_tap(script, y, with_scroll):
+        page_y = y - chrome_points  # `below_chrome`
+        touch(script, view, x, page_y, "down", scroll if with_scroll else None)
+        return touch(script, view, x, page_y, "up", scroll if with_scroll else None)
+
+    old = start(view)
+    missed = host_tap(old, tap_y, False)
+    check("phone: without the shown scroll the tap misses the field (the defect of 2026-12-08)",
+          "textEntry" not in missed, json.dumps(missed)[:300])
+    phone = start(view)
+    focused = host_tap(phone, tap_y, True)
+    check("phone: with the shown scroll the tap on the field gives it the focus (textEntry url)",
+          focused.get("textEntry") == {"type": "url"}, json.dumps(focused)[:300])
+    small = (view[0], view[1] - (1517 - 905))
+    call(b"", {"op": "scriptSession", "action": "presentation", "session": phone, "ms": 16, "full": False,
+               "zoomUnit": zoom}, small)
+    typed = None
+    for ch in POD:
+        typed = call(b"", {"op": "scriptSession", "action": "key", "session": phone, "text": ch}, small)
+    values = [c.get("value") for c in typed.get("commands") or [] if c.get("op") == "setValue"]
+    check("phone: text typed after the keyboard opens reaches the field (setValue)",
+          typed.get("textEntry") == {"type": "url"} and values and values[-1] == POD, json.dumps(typed)[:300])
+    call(b"", {"op": "scriptSession", "action": "presentation", "session": phone, "ms": 32, "full": False,
+               "zoomUnit": zoom}, view)
+    saved = host_tap(phone, chrome_points + button - scroll, True)
+    nav = saved.get("navigate") or {}
+    check("phone: a tap on Save pod address at its place on the screen submits the typed address",
+          parse_qs(urlsplit(nav.get("url", "")).query).get("pod") == [POD], json.dumps(saved)[:300])
+    lib.web_session_free(session)
 
 
 def main():
@@ -237,6 +347,8 @@ def main():
                                "nativeOutside": False, "address": "foafnaut://settings?pod=" + POD}, (1, 1))
     check("a typed foafnaut://settings?pod= address does not change a setting",
           typed_address.get("route") == "refuse", json.dumps(typed_address))
+
+    phone_sequence(replay, lib)
 
     passed = sum(RESULTS)
     print("%d pass, %d fail (out of %d)" % (passed, len(RESULTS) - passed, len(RESULTS)))

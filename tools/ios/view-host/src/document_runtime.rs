@@ -28,6 +28,10 @@ pub(super) struct TouchInput {
     timestamp: String,
     scripted: bool,
     actions: Vec<Value>,
+    /// The page scroll of the frame on the screen, CSS pixels down (`with_scroll`); none when
+    /// the page is at its top or the host does not scroll it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scroll: Option<u64>,
 }
 
 impl TouchInput {
@@ -35,6 +39,17 @@ impl TouchInput {
     /// browser chrome above it (`shellInfo` `full`, divided by the zoom). The action steps with
     /// origin `viewport` are moved up by that height; `x` and `y` stay view positions, as the
     /// presented link frame uses them.
+    /// The page that the person sees is scrolled `points` CSS pixels down (the browser shell's
+    /// scroll of the frame on the screen, divided by the zoom). The engine's script session
+    /// does not scroll its page: it adds this to the viewport point of each step to find the
+    /// element (`scroll` of the `actions` request, `PageEvents.hitAt`). Without it a tap on a
+    /// scrolled page hit the element at that point of the page's top (moto g06, 2026-12-08: a
+    /// tap on the Settings pod field gave no focus; issue 1518).
+    pub fn with_scroll(mut self, points: f64) -> Self {
+        self.scroll = (points.is_finite() && points >= 0.5).then(|| points.round() as u64);
+        self
+    }
+
     pub fn below_chrome(mut self, points: f64) -> Self {
         if !(points.is_finite() && points > 0.0) {
             return self;
@@ -462,18 +477,23 @@ impl DocumentRuntime {
         let Some(session) = self.script_session else {
             return Ok(None);
         };
-        let turn = page.call(
-            "",
-            &json!({
-                "op":"scriptSession", "action":"actions", "session":session,
-                "zoomUnit":viewport.zoom_unit, "actions":event.actions, "timestamp":event.timestamp,
-            }),
-            viewport.size,
-        )?;
+        let turn = page.call("", &actions_request(session, viewport.zoom_unit, event), viewport.size)?;
         let turn = self.finish_turn(page, turn, viewport.size)?;
         validate_turn(&turn, Some(session), false)?;
         Ok(Some(turn))
     }
+}
+
+/// The `actions` request of one touch, with the page scroll of the frame on the screen.
+fn actions_request(session: u64, zoom_unit: Option<u32>, event: &TouchInput) -> Value {
+    let mut request = json!({
+        "op":"scriptSession", "action":"actions", "session":session,
+        "zoomUnit":zoom_unit, "actions":event.actions, "timestamp":event.timestamp,
+    });
+    if let Some(y) = event.scroll {
+        request["scroll"] = json!({"x":0,"y":y});
+    }
+    request
 }
 
 pub(super) fn validate_turn(turn: &Value, session: Option<u64>, full: bool) -> Result<()> {
@@ -1124,6 +1144,20 @@ mod tests {
             malformed[key] = bad;
             assert!(validate_turn(&malformed, Some(4), true).is_err(), "{key}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_touch_on_a_scrolled_page_carries_the_scroll_to_the_engine() -> Result<()> {
+        // The moto g06 of 2026-12-08: the page shown 1,180 CSS px down (a shell scroll of 2,254
+        // device pixels at zoom unit 191).
+        let event = serde_json::from_value::<TouchInput>(down())?.below_chrome(4.4).with_scroll(2254.0 * 100.0 / 191.0);
+        let request = actions_request(7, Some(191), &event);
+        assert_eq!(request["scroll"], json!({"x":0,"y":1180}));
+        assert_eq!(request["actions"][0]["actions"][0]["y"], 17, "the steps stay viewport points");
+        let top = serde_json::from_value::<TouchInput>(down())?.with_scroll(0.0);
+        assert!(actions_request(7, Some(191), &top).get("scroll").is_none());
+        assert!(serde_json::to_value(&top)?.get("scroll").is_none());
         Ok(())
     }
 

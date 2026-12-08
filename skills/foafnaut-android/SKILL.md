@@ -380,3 +380,19 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
    alternate means that the bit is not stable again. The page scroll to the Tor section in the same
    run was not reproduced on Linux; the probable cause is taps that reached the page while the
    keyboard was hidden. Check it with these records on the phone.
+29. A tap on a scrolled page must carry the scroll. The phone hosts scroll the page themselves
+   (`nativeScroll`: the shell's `scroll`, device pixels), but the engine's script session does not
+   scroll its page: `PageEvents.hitAt` took the viewport point of a touch as a page point. A tap on
+   a page that the person had scrolled therefore hit the element at that point of the page's top.
+   Cost (moto g06, build 4111872c53, 2026-12-08): a tap on the Settings pod field (about 1,200 CSS
+   px down the page) gave no focus, the keys went to the address field (`bubblepopText` `route`
+   `address`), and the pod address could not be typed or saved; two agent runs read it first as a
+   keyboard defect and as wrong tap coordinates. The Linux test had passed because it used a
+   window 3,000 CSS px high, so the field was in view with no scroll. Rule: `bpk_view_touch` gives
+   the shown scroll (`BrowserView::shown_scroll`, divided by the zoom) as `scroll` `{x, y}` of
+   the `actions` request (`TouchInput::with_scroll`), and `hitAt` adds it
+   (`PointerState.shownScroll`). A page-input test for a phone host runs at the phone's viewport
+   with the page scrolled (`tools/ios/test_page_text_input.py`, case 9). Also: a touch down during
+   a fling only stops the fling (UIScrollView and Android `ScrollView` do the same), so a scripted
+   tap less than about 3 s after a swipe is not a tap; wait until the `bubblepopFrames` records
+   stop, and take the tap position from a screenshot made after that wait.

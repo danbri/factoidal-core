@@ -1442,9 +1442,12 @@ unsafe extern "C" fn bpk_view_touch(
         let (viewport, origin) = page_viewport_at(view, width, height, zoom)?;
         // The page's viewport starts where the engine says (`pageViewport`, below the chrome).
         let chrome_points = f64::from(origin[1]) * 100.0 / f64::from(zoom.max(1));
+        // The page scroll of the frame on the screen (device pixels of the shell), as CSS pixels.
+        let scroll_points = view.browser.as_ref().map_or(0.0, |browser| browser.shown_scroll() as f64)
+            * 100.0 / f64::from(zoom.max(1));
         let touch = if event.is_null() { None } else {
             Some(serde_json::from_slice::<TouchInput>(unsafe { required_text(event)? }.to_bytes())?
-                .below_chrome(chrome_points))
+                .below_chrome(chrome_points).with_scroll(scroll_points))
         };
         let source = || Ok(unsafe { required_text(html)? }.to_str()?);
         let turns = view.runtime.admit(&mut view.session, source, touch, &view.presented_links,

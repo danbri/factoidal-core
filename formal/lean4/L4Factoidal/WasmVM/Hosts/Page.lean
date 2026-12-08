@@ -195,6 +195,11 @@ structure PointerState where
   down (the mouse, pointer 1, is always active). -/
   capture : L4Factoidal.WebDriver.Capture.State := {}
   active : List Nat := []
+  /-- The scroll position (CSS px, x then y) of the frame that the host shows, for a host that
+  scrolls the page itself (`nativeScroll`: the phone hosts): the `scroll` of its `actions`
+  request. A viewport point of that input is this far from the page point (`hitAt`). (0, 0) for
+  every input with no `scroll`. -/
+  shownScroll : Nat × Nat := (0, 0)
   deriving Inhabited, Repr
 
 /-- The answers of one layout: node, op and the op's text (empty for most ops). -/

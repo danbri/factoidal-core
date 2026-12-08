@@ -472,12 +472,18 @@ def chainOf (d : Arena) (n : Nat) : List Nat := Id.run do
 
 /-- The element under a viewport point: the topmost element of the layout's hit test
 there (measure op 35, the answer of `document.elementFromPoint`; `Input.pointerTarget`
-with no capture), else the document element. The page does not scroll, so a viewport
-point is a page point. -/
+with no capture), else the document element. The page of a script session does not scroll;
+a host that scrolls the page itself gives the scroll of the frame it shows
+(`PointerState.shownScroll`), and the page point is the viewport point plus that scroll.
+Without it a tap on a phone page that the person had scrolled hit the element at that point
+of the page's top: a tap on the Settings pod field gave no focus
+(https://github.com/danbri/factoidal-core/issues/1518). -/
 def hitAt (s : σ) (x y : Int) : σ × Nat :=
   let s := e.keepLayout s
   let h := e.host s
   let d := h.dom.dom
+  let x := x + h.pointer.shownScroll.1
+  let y := y + h.pointer.shownScroll.2
   let hit : Option Nat :=
     if x < 0 || y < 0 || x ≥ 65536 || y ≥ 65536 then none
     else match h.reads.kept with
