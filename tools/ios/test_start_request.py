@@ -411,6 +411,23 @@ if platform.system() == "Darwin":
 else:
     print("SKIP Foundation touch wire test (requires macOS)")
 
+# The asynchronous host (issue 1505): the display link posts a tick and never calls the engine;
+# the methods of the asynchronous part make no bpk_view_* call (the render thread owns the view).
+async_part = view[view.find("#pragma mark - Asynchronous host (issue 1505)"):]
+async_part = async_part[:async_part.find("\n@end")]
+check("the asynchronous host part exists and calls no bpk_view_ function",
+      "bpk_async_tick(" in async_part and "bpk_view_" not in async_part.replace("bpk_view_*", ""))
+check("the display link takes the asynchronous host first",
+      "- (void)displayFrame:(CADisplayLink *)link {\n    if ([self asyncLoop]) {\n        [self asyncTick:link];" in view)
+check("in the asynchronous host a touch, a key, a pan, a pinch and a long press are posted",
+      all(f in view for f in ("bpk_async_touch(", "bpk_async_key(", "bpk_async_pan(", "bpk_async_pinch(",
+                              "bpk_async_long_press(", "bpk_async_address_select(", "bpk_async_paste(")))
+host_async = open(os.path.join(HERE, "view-host", "src", "async_view.rs"), encoding="utf-8").read()
+for name in ("create", "destroy", "tick", "touch", "pan", "key", "long_press", "pinch", "device",
+             "invalidate", "address_select", "paste", "address_field", "host_action"):
+    if f"bpk_async_{name}(" not in host_async:
+        check(f"view host exports bpk_async_{name}", False)
+
 if args.runtime:
     import tomllib
 

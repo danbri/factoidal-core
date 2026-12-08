@@ -120,6 +120,21 @@ unsafe extern "C" fn engine_free(pointer: *mut c_void) {
     unsafe { web_render_free(pointer) }
 }
 
+/// The clock of the platform's frame times. Linux and Android: CLOCK_MONOTONIC (1), the clock of
+/// Choreographer's `frameTimeNanos`. Apple: CLOCK_UPTIME_RAW (8), the clock of
+/// `CACurrentMediaTime` and of `CADisplayLink.timestamp` (`mach_absolute_time`). Until 2026-12-08
+/// this was 1 on every platform; on Darwin 1 is no clock, `clock_gettime` failed, and every time
+/// of the loop read 0 (issue 1505: the iOS host moved onto this loop).
+#[cfg(target_vendor = "apple")]
+const MONOTONIC_CLOCK: i32 = 8;
+#[cfg(not(target_vendor = "apple"))]
+const MONOTONIC_CLOCK: i32 = 1;
+/// CLOCK_PROCESS_CPUTIME_ID: 2 on Linux and Android, 12 on Apple platforms.
+#[cfg(target_vendor = "apple")]
+const PROCESS_CPU_CLOCK: i32 = 12;
+#[cfg(not(target_vendor = "apple"))]
+const PROCESS_CPU_CLOCK: i32 = 2;
+
 /// A monotonic time in seconds (the same clock as the platform's frame times on Linux and
 /// Android: CLOCK_MONOTONIC).
 fn now_seconds() -> f64 {
@@ -127,21 +142,19 @@ fn now_seconds() -> f64 {
     struct Timespec { sec: i64, nsec: i64 }
     unsafe extern "C" { fn clock_gettime(clock: i32, out: *mut Timespec) -> i32; }
     let mut t = Timespec { sec: 0, nsec: 0 };
-    // CLOCK_MONOTONIC is 1 on Linux and Android.
-    if unsafe { clock_gettime(1, &mut t) } != 0 {
+    if unsafe { clock_gettime(MONOTONIC_CLOCK, &mut t) } != 0 {
         return 0.0;
     }
     t.sec as f64 + t.nsec as f64 / 1.0e9
 }
 
-/// CPU time of the process (user and system), in ms (CLOCK_PROCESS_CPUTIME_ID: 2 on Linux and
-/// Android).
+/// CPU time of the process (user and system), in ms (`PROCESS_CPU_CLOCK`).
 fn process_cpu_ms() -> f64 {
     #[repr(C)]
     struct Timespec { sec: i64, nsec: i64 }
     unsafe extern "C" { fn clock_gettime(clock: i32, out: *mut Timespec) -> i32; }
     let mut t = Timespec { sec: 0, nsec: 0 };
-    if unsafe { clock_gettime(2, &mut t) } != 0 {
+    if unsafe { clock_gettime(PROCESS_CPU_CLOCK, &mut t) } != 0 {
         return 0.0;
     }
     t.sec as f64 * 1000.0 + t.nsec as f64 / 1.0e6
@@ -478,7 +491,9 @@ impl FrameLoop {
         let end = now_seconds();
         self.period.renders += 1;
         self.split_line(result, (end - frame_start) * 1000.0, (end - render_start) * 1000.0);
-        if result != 2 {
+        if result == 2 {
+            self.period.composite_same += 1;
+        } else {
             self.period.frame((end - frame_start) * 1000.0, (end - render_start) * 1000.0);
         }
         let next_zoom = if scale_rule { unsafe { crate::bpk_view_next_zoom_unit(self.view()) } } else { 0 };
@@ -653,6 +668,15 @@ pub(crate) unsafe extern "C" fn bpk_loop_tick(frame_loop: *mut FrameLoop, surfac
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn bpk_loop_touch(frame_loop: *mut FrameLoop, kind: u32, x: f64, y: f64,
     timestamp: f64) -> u32 {
+    unsafe { bpk_loop_touch_taps(frame_loop, kind, x, y, timestamp, 0) }
+}
+
+/// `bpk_loop_touch` with the platform's tap count of a down or an up (UIKit `UITouch.tapCount`;
+/// 0 when the platform gives none): the browser chrome selects a word in the address field on a
+/// double tap and all of it on a triple tap (`bpk_view_input` flags, `WebShell.Shell.placeClicks`).
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn bpk_loop_touch_taps(frame_loop: *mut FrameLoop, kind: u32, x: f64, y: f64,
+    timestamp: f64, taps: u32) -> u32 {
     let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
     if kind == TOUCH_DOWN && l.flinging {
         l.flinging = false;
@@ -661,7 +685,7 @@ pub(crate) unsafe extern "C" fn bpk_loop_touch(frame_loop: *mut FrameLoop, kind:
         return l.wake_bits();
     }
     if l.browser {
-        let bits = unsafe { crate::bpk_view_input(l.view(), kind, x, y, 0, 0) };
+        let bits = unsafe { crate::bpk_view_input(l.view(), kind, x, y, 0, taps.min(255)) };
         if bits & (INPUT_CONSUMED | INPUT_NAVIGATED) != 0 {
             return l.take_browser_bits(bits);
         }

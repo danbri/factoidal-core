@@ -194,6 +194,36 @@ extern int32_t bpk_view_webdriver_poll(ViewHost *, uint32_t width, uint32_t heig
 extern size_t bpk_view_webdriver_stats(const ViewHost *, uint8_t *, size_t);
 extern void bpk_view_webdriver_stop(ViewHost *);
 extern void web_render_free(void *);
+// The asynchronous host (issue 1505; view-host/src/async_view.rs): the loop of frame_loop.rs, the
+// loop of the Android host, runs on one render thread with a 64 MiB stack; this view posts ticks
+// and inputs and never waits for the engine. After bpk_async_create the view makes no other
+// bpk_view_* call on _host until bpk_async_destroy has returned.
+typedef struct AsyncView AsyncView;
+extern AsyncView *bpk_async_create(ViewHost *, void *surface, const char *html, const char *url,
+    const char *bundledName, uint32_t browser, uint32_t permitAudio, uint32_t layers);
+extern void bpk_async_destroy(AsyncView *);
+extern uint32_t bpk_async_tick(const AsyncView *, double now, double target, double widthUnits,
+    double heightUnits, double screenScale);
+extern uint32_t bpk_async_touch(const AsyncView *, uint32_t kind, double x, double y, double timestamp,
+    uint32_t taps);
+extern uint32_t bpk_async_pan(const AsyncView *, uint32_t state, double dy, double velocity, double now);
+extern uint32_t bpk_async_key(const AsyncView *, uint32_t kind, int32_t key, uint32_t flags);
+extern uint32_t bpk_async_long_press(const AsyncView *, double x, double y);
+extern uint32_t bpk_async_pinch(const AsyncView *, double factor, double focusY);
+extern uint32_t bpk_async_device(const AsyncView *, uint64_t memory, uint32_t warning, uint32_t lowPower,
+    uint32_t thermal, const char *thermalName, double displayHz);
+extern uint32_t bpk_async_invalidate(const AsyncView *);
+extern uint32_t bpk_async_address_select(const AsyncView *, uint32_t anchor, uint32_t cursor, const char *text);
+extern uint32_t bpk_async_paste(const AsyncView *, const char *mode, const char *text);
+extern char *bpk_async_address_field(const AsyncView *);
+extern char *bpk_async_host_action(const AsyncView *);
+static const uint32_t kAsyncTickAgain = 1;
+static const uint32_t kAsyncKeyboard = 8;
+static const uint32_t kAsyncHostAction = 16;
+static const uint32_t kAsyncFieldChanged = 32;
+// Launch argument: 1 the asynchronous host, 0 the main-thread loop of this file; no value: on in
+// browser mode (the app's default), off with -BubblePopBrowser 0 (issue 1505).
+static NSString *const kAsyncLoopKey = @"BubblePopAsyncLoop";
 // Lean runtime (src/runtime/thread.cpp): the stack size of each new Lean thread. The default on
 // 64-bit systems is 1 GB, which iOS refuses ("failed to create thread" when the page's
 // AudioContext starts its dedicated render task). The lean program reads LEAN_STACK_SIZE_KB for
@@ -441,6 +471,11 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
 
 @implementation BubblePopView {
     ViewHost *_host;
+    // The asynchronous host (issue 1505): the render thread owns _host while this is set.
+    AsyncView *_async;
+    // 0 not decided yet, 1 asynchronous host, 2 the main-thread loop (asyncLoop).
+    NSInteger _asyncMode;
+    CFTimeInterval _asyncDeviceAt;
     NSString *_document;
     // The engine says the address field has the focus: the view is first responder and UIKit
     // shows the software keyboard.
@@ -873,12 +908,19 @@ static void prepareAudio(void) {
     if (_surfaceObserver) [NSNotificationCenter.defaultCenter removeObserver:_surfaceObserver];
     [_displayLink invalidate];
     [_webdriverTimer invalidate];
+    if (_async) bpk_async_destroy(_async);
     bpk_view_destroy(_host);
 }
 
 /// Invalidate presentation, not the document or its animation clock. UIKit can
 /// expose the same-size layer again after detach or app foregrounding.
 - (void)invalidatePresentedSurface {
+    if (_async) {
+        bpk_async_invalidate(_async);
+        [self wakeAsync];
+        return;
+    }
+    if (_asyncMode == 1) return;
     if (_host) bpk_view_invalidate_surface(_host);
     _needsRender = YES;
     _lastRenderOK = NO;
@@ -939,6 +981,10 @@ static void prepareAudio(void) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self placeTestLabel];
+    if ([self asyncLoop]) {
+        [self wakeAsync];
+        return;
+    }
     // In the GPU loop only the display link draws. Layout also restarts it after reattachment.
     if (_gpuLoop) {
         [self startGpuLoopDisplayLink];
@@ -1070,6 +1116,13 @@ static void logRuntimeError(NSString *problem) {
 - (void)pointer:(BubblePopTouchKind)kind at:(CGPoint)point timestamp:(NSTimeInterval)timestamp
        scripted:(BOOL)scripted {
     if (_gpuLoop || !_host) return;
+    if ([self asyncLoop]) {
+        uint32_t taps = scripted ? 1 : (uint32_t)MIN(_touchTapCount, (NSUInteger)255);
+        _touchTapCount = 0;
+        if (_async) bpk_async_touch(_async, (uint32_t)kind, point.x, point.y, timestamp, taps);
+        [self wakeAsync];
+        return;
+    }
     CGFloat scale = [self renderScale];
     uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
     uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
@@ -1094,6 +1147,12 @@ static void logRuntimeError(NSString *problem) {
 /// not get it: the chrome took it, or a navigation replaced the document.
 - (BOOL)browserInput:(uint32_t)kind x:(double)x y:(double)y key:(int32_t)key flags:(uint32_t)flags {
     if (!_host || !self.browserChrome) return NO;
+    if ([self asyncLoop]) {
+        // Keys only: touches go through pointer:at: (bpk_async_touch).
+        if (_async) bpk_async_key(_async, kind, key, flags);
+        [self wakeAsync];
+        return YES;
+    }
     BOOL wasFocused = _addressFocused;
     [self fieldWillChange:wasFocused];
     uint32_t bits = bpk_view_input(_host, kind, x, y, key, flags);
@@ -1173,7 +1232,8 @@ static void logRuntimeError(NSString *problem) {
 // The copy of the address field that UITextInput reads. The engine's indexes count Unicode
 // scalar values; UIKit's count UTF-16 code units (BubblePopTextIndex.h converts).
 - (void)refreshField {
-    NSDictionary *field = _host ? takeJSONReply(bpk_view_address_field(_host), bpk_view_runtime_free) : nil;
+    NSDictionary *field = _async ? takeJSONReply(bpk_async_address_field(_async), bpk_view_runtime_free)
+        : (_host && _asyncMode != 1) ? takeJSONReply(bpk_view_address_field(_host), bpk_view_runtime_free) : nil;
     NSString *text = [field isKindOfClass:NSDictionary.class] && [field[@"address"] isKindOfClass:NSString.class]
         ? field[@"address"] : @"";
     NSUInteger cursor = [field[@"cursor"] isKindOfClass:NSNumber.class] ? [field[@"cursor"] unsignedIntegerValue] : 0;
@@ -1221,6 +1281,17 @@ static void logRuntimeError(NSString *problem) {
     if (!_host || !_addressFocused) return;
     uint32_t a = [self scalarIndex:lo];
     uint32_t b = [self scalarIndex:hi];
+    if ([self asyncLoop]) {
+        // The engine's answer comes with a later tick (kAsyncFieldChanged); until then the copy
+        // keeps the selection that UIKit set.
+        if (!text) {
+            _fieldAnchor = lo;
+            _fieldCursor = hi;
+        }
+        if (_async) bpk_async_address_select(_async, a, b, text ? text.UTF8String : NULL);
+        [self wakeAsync];
+        return;
+    }
     uint32_t bits = bpk_view_address_select(_host, a, b, text ? text.UTF8String : NULL);
     [self refreshField];
     if (bits & kBrowserRedraw) {
@@ -1929,6 +2000,10 @@ static void printLine(NSDictionary *fields) {
 }
 
 - (void)pagePan:(UIPanGestureRecognizer *)pan {
+    if ([self asyncLoop]) {
+        [self asyncPan:pan];
+        return;
+    }
     if (pan.state == UIGestureRecognizerStateBegan) {
         // (a finger on the page ends a fling in the view host too)
         _flinging = NO;
@@ -1975,6 +2050,12 @@ static void printLine(NSDictionary *fields) {
 /// The end of a pinch: the engine chooses the new text zoom from the pinch scale; the scroll
 /// keeps the text under the fingers about where it was.
 - (void)pagePinch:(UIPinchGestureRecognizer *)pinch {
+    if ([self asyncLoop]) {
+        if (pinch.state == UIGestureRecognizerStateEnded && _async)
+            bpk_async_pinch(_async, pinch.scale, [pinch locationInView:self].y);
+        [self wakeAsync];
+        return;
+    }
     if (pinch.state == UIGestureRecognizerStateBegan && _flinging) {
         _flinging = NO;
         if (_host) bpk_view_fling_stop(_host);
@@ -2834,6 +2915,10 @@ static double median(double *values, int count) {
 }
 
 - (void)displayFrame:(CADisplayLink *)link {
+    if ([self asyncLoop]) {
+        [self asyncTick:link];
+        return;
+    }
     CFTimeInterval callbackStart = CACurrentMediaTime();
     [self beginPeriodIfNeededAt:callbackStart];
     _tickTimestamp = link.timestamp;
@@ -2899,6 +2984,11 @@ static double median(double *values, int count) {
 - (void)pageLongPress:(UILongPressGestureRecognizer *)press {
     if (press.state != UIGestureRecognizerStateBegan || !_host) return;
     CGPoint at = [press locationInView:self];
+    if ([self asyncLoop]) {
+        if (_async) bpk_async_long_press(_async, at.x, at.y);
+        [self wakeAsync];
+        return;
+    }
     NSDictionary *menu = takeJSONReply(bpk_view_context_menu(_host, at.x, at.y), bpk_view_runtime_free);
     if (![menu isKindOfClass:NSDictionary.class] || ![menu[@"handled"] boolValue]) return;
     [self takeBrowserBits:kBrowserRedraw];
@@ -2907,7 +2997,9 @@ static double median(double *values, int count) {
 /// The platform part of a row of the engine's touch menu (bpk_view_host_action): the text goes
 /// to the system pasteboard, or the address to the share sheet. Lean chose the row and the text.
 - (void)takeHostAction {
-    NSDictionary *action = takeJSONReply(bpk_view_host_action(_host), bpk_view_runtime_free);
+    if ([self asyncLoop] && !_async) return;
+    NSDictionary *action = takeJSONReply(_async ? bpk_async_host_action(_async) : bpk_view_host_action(_host),
+        bpk_view_runtime_free);
     if (![action isKindOfClass:NSDictionary.class]) return;
     if ([action[@"podToken"] isKindOfClass:NSString.class]) {
         savePodToken(action[@"podToken"]);
@@ -2919,6 +3011,11 @@ static double median(double *values, int count) {
     }
     if ([action[@"paste"] isKindOfClass:NSString.class]) {
         NSString *text = UIPasteboard.generalPasteboard.string;
+        if (_async) {
+            bpk_async_paste(_async, [action[@"paste"] UTF8String], text ? text.UTF8String : NULL);
+            [self wakeAsync];
+            return;
+        }
         BOOL wasFocused = _addressFocused;
         [self fieldWillChange:wasFocused];
         uint32_t bits = bpk_view_paste(_host, [action[@"paste"] UTF8String], text ? text.UTF8String : NULL);
@@ -2945,5 +3042,109 @@ static double median(double *values, int count) {
         _needsRender = YES;
         [self setNeedsLayout];
     }
+}
+
+#pragma mark - Asynchronous host (issue 1505)
+
+/// The asynchronous host (kAsyncLoopKey): -BubblePopAsyncLoop 1 on, 0 off; with no value, on in
+/// browser mode, the app's default (pages from the network, whose layout can take a second: a
+/// 1,008 ms "Blown CA Fence Hang" on the Guardian home page, 2026-12-07), and off with
+/// -BubblePopBrowser 0. The records of the asynchronous host are those of frame_loop.rs
+/// (bubblepopFrames with compositeSame, bubblepopMain, bubblepopFrameSplit); the layers, sound,
+/// memory, trace, snapshot, WebDriver, touch-script timing and GPU-loop records and options are
+/// written only by the main-thread loop of this file: use -BubblePopAsyncLoop 0 for them.
+/// Decided once, at the first layout or tick.
+- (BOOL)asyncLoop {
+    if (_asyncMode == 0) {
+        NSNumber *set = [NSUserDefaults.standardUserDefaults objectForKey:kAsyncLoopKey];
+        BOOL on = set ? [NSUserDefaults.standardUserDefaults integerForKey:kAsyncLoopKey] != 0 : self.browserChrome;
+        _asyncMode = on ? 1 : 2;
+        fprintf(stderr, "{\"bubblepopAsyncLoop\":%s}\n", on ? "true" : "false");
+    }
+    return _asyncMode == 1;
+}
+
+/// Starts the render thread with the first document; from now on it owns _host.
+- (BOOL)startAsync {
+    if (_async) return YES;
+    if (!_host || !self.window) return NO;
+    CGFloat native = self.window.screen.nativeScale;
+    CAMetalLayer *metal = (CAMetalLayer *)self.layer;
+    self.contentScaleFactor = native;
+    metal.contentsScale = native;
+    _async = bpk_async_create(_host, (__bridge void *)metal, _document.UTF8String,
+        self.documentURL.length ? self.documentURL.UTF8String : "", self.bundledPageName.UTF8String,
+        self.browserChrome ? 1 : 0, self.permitAudioWithoutActivation ? 1 : 0, _layers ? 1 : 0);
+    if (!_async) {
+        fprintf(stderr, "{\"bubblepopAsyncLoop\":\"notStarted\"}\n");
+        return NO;
+    }
+    // The scripted touches (kTapsKey) count from the start of the document, as in
+    // startDocumentWidth: of the main-thread loop.
+    [self scheduleTouchScript];
+    return YES;
+}
+
+/// Turns the display link on: an input, a layout or a surface change asks for a frame.
+- (void)wakeAsync {
+    if (!self.window) return;
+    if (!_displayLink) {
+        _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayFrame:)];
+        _displayLink.preferredFrameRateRange = [self frameRateRange];
+        [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
+    _displayLink.paused = NO;
+}
+
+/// One display tick: the facts go to the render thread (bpk_async_tick returns at once); the
+/// answer bits are those of the messages that the render thread has finished.
+- (void)asyncTick:(CADisplayLink *)link {
+    if (![self startAsync]) return;
+    if (link.timestamp - _asyncDeviceAt >= 1.0) {
+        _asyncDeviceAt = link.timestamp;
+        NSProcessInfo *info = NSProcessInfo.processInfo;
+        bpk_async_device(_async, (uint64_t)os_proc_available_memory(), _memoryWarning ? 1 : 0,
+            info.lowPowerModeEnabled ? 1 : 0, (uint32_t)info.thermalState, thermalName(),
+            (double)self.window.screen.maximumFramesPerSecond);
+        _memoryWarning = NO;
+    }
+    CGSize bounds = self.bounds.size;
+    uint32_t bits = bpk_async_tick(_async, link.timestamp, link.targetTimestamp, bounds.width, bounds.height,
+        self.window.screen.nativeScale);
+    if (self.browserChrome) {
+        BOOL focused = (bits & kAsyncKeyboard) != 0;
+        if (bits & kAsyncFieldChanged) {
+            [self fieldWillChange:_addressFocused || focused];
+            [self fieldDidChange:_addressFocused || focused];
+        }
+        if (focused != _addressFocused) [self showKeyboard:focused];
+    }
+    if (bits & kAsyncHostAction) [self takeHostAction];
+    if (!(bits & kAsyncTickAgain)) {
+        _displayLink.paused = YES;
+        [self setScrollRate:NO];
+    }
+}
+
+/// A one-finger pan (bpk_async_pan: 1 began, 2 moved, 3 ended with the speed, 4 cancelled).
+- (void)asyncPan:(UIPanGestureRecognizer *)pan {
+    if (_async) {
+        UIGestureRecognizerState state = pan.state;
+        if (state == UIGestureRecognizerStateBegan || state == UIGestureRecognizerStateChanged) {
+            double dy = [pan translationInView:self].y;
+            [pan setTranslation:CGPointZero inView:self];
+            bpk_async_pan(_async, state == UIGestureRecognizerStateBegan ? 1 : 2, dy, 0, CACurrentMediaTime());
+            [self setScrollRate:YES];
+        } else if (state == UIGestureRecognizerStateEnded) {
+            double velocity = [pan velocityInView:self].y / 1000.0;
+            CFTimeInterval now = _displayLink && _displayLink.targetTimestamp > 0 ? _displayLink.targetTimestamp
+                : CACurrentMediaTime();
+            bpk_async_pan(_async, 3, 0, velocity, now);
+        } else if (state == UIGestureRecognizerStateCancelled || state == UIGestureRecognizerStateFailed) {
+            bpk_async_pan(_async, 4, 0, 0, CACurrentMediaTime());
+            [self setScrollRate:NO];
+        }
+    }
+    [self wakeAsync];
 }
 @end

@@ -12,7 +12,7 @@ use crate::frame_loop::{self as fl, FrameLoop};
 
 /// One input for the render thread.
 pub enum Input {
-    Touch { kind: u32, x: f64, y: f64, timestamp: f64 },
+    Touch { kind: u32, x: f64, y: f64, timestamp: f64, taps: u32 },
     Pan { state: u32, dy: f64, velocity: f64, now: f64 },
     Key { kind: u32, key: i32, flags: u32 },
     LongPress { x: f64, y: f64 },
@@ -65,7 +65,7 @@ impl Target for Loop {
         let l = self.frame_loop;
         unsafe {
             match input {
-                Input::Touch { kind, x, y, timestamp } => fl::bpk_loop_touch(l, kind, x, y, timestamp),
+                Input::Touch { kind, x, y, timestamp, taps } => fl::bpk_loop_touch_taps(l, kind, x, y, timestamp, taps),
                 Input::Pan { state, dy, velocity, now } => fl::bpk_loop_pan(l, state, dy, velocity, now),
                 Input::Key { kind, key, flags } => fl::bpk_loop_key(l, kind, key, flags),
                 Input::LongPress { x, y } => fl::bpk_loop_long_press(l, x, y),
@@ -188,10 +188,12 @@ macro_rules! post {
     }};
 }
 
-/// A touch (`bpk_loop_touch`). Answers 1: keep the display link on.
+/// A touch with the platform's tap count (`bpk_loop_touch_taps`). Answers 1: keep the display
+/// link on.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn bpk_async_touch(a: *const AsyncView, kind: u32, x: f64, y: f64, timestamp: f64) -> u32 {
-    post!(a, Input::Touch { kind, x, y, timestamp })
+unsafe extern "C" fn bpk_async_touch(a: *const AsyncView, kind: u32, x: f64, y: f64, timestamp: f64,
+    taps: u32) -> u32 {
+    post!(a, Input::Touch { kind, x, y, timestamp, taps })
 }
 
 /// A one-finger pan on the page (`bpk_loop_pan`).
