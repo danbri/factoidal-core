@@ -1,5 +1,6 @@
 import WebLayerCount
 import WebRenderSVG
+import L4Factoidal.PageCanvas.Gpu
 
 /-! # WebLayers: a frame as layer rasters and composite ops (stage 1 of the compositor layers)
 
@@ -673,6 +674,15 @@ structure Pixels where
   bitmap : ByteArray
   damage : Option (Nat × Nat × Nat × Nat) := none
 
+/-- The GPU draws of a page canvas texture in one frame (contract 9.12 of the layers record,
+issue https://github.com/danbri/factoidal-core/issues/1502): the bitmap to write first (none: keep
+the texture's pixels), whether the pass clears the texture first, and the op words
+(`L4Factoidal.PageCanvas.Gpu`). -/
+structure CanvasDraws where
+  base : Option ByteArray := none
+  clear : Bool := false
+  draws : L4Factoidal.PageCanvas.Gpu.Draws := {}
+
 /-- One raster of a fixed frame. `key` names its content: two items with the same key must have
 the same scene. `dx`, `dy`: the op translation in whole target pixels (texture pixel `(u, v)` to
 target pixel `(u + dx, v + dy)`); `transform`, when given, is the op's affine in place of that
@@ -692,6 +702,9 @@ structure Fixed where
   make : Bool := true
   transform : Option Transform := none
   pixels : Option Pixels := none
+  /-- A canvas drawn by the host's GPU (9.12): its draws, given whether the host holds the
+  texture. -/
+  canvas : Option (Bool → CanvasDraws) := none
 
 /-- The bytes of the rectangle `(x, y, w, h)` of RGBA8 rows of width `W`, row by row. -/
 def rectBytes (bitmap : ByteArray) (W x y w h : Nat) : ByteArray := Id.run do
@@ -748,12 +761,65 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
   let mut started : Array (String × Task (Except String (ByteArray × ByteArray × Nat))) := #[]
   let mut taken : List String := []
   let mut updates : List JSON.Json := []
+  let mut canvasDraws : List JSON.Json := []
+  let mut canvasImages : List JSON.Json := []
+  let mut imageIds : Array UInt32 := #[]
   -- drawn items first, so that a tile ahead is made only in a frame that makes no drawn raster
   for item in items.filter (·.draw) ++ items.filter (!·.draw) do
     let mut found : Option Raster := used.find? (·.name == fixedName item.key)
     if found.isNone then found := heldOf item.key
     let pend := if input.cpu then none else (st.pending.find? (·.1 == item.key)).map (·.2)
-    if let some px := item.pixels then
+    if let some draws := item.canvas then
+      -- a canvas drawn by the host's GPU (9.12): the bitmap or a clear, then the op words
+      let d := draws found.isSome
+      if let some bm := d.base then
+        if bm.size != item.width * item.height * 4 then
+          return (.fallback ["raster-error: canvas bytes"], st)
+      let mut target : Raster := default
+      match found with
+        | some r =>
+          if let some bm := d.base then
+            updates := updates ++ [.object [("id", .number (toString r.id)), ("x", .number "0"), ("y", .number "0"),
+              ("width", .number (toString item.width)), ("height", .number (toString item.height)),
+              ("bytesSection", .number (toString sections.size))]]
+            sections := sections.push bm
+          target := r
+        | none =>
+          if item.width == 0 || item.height == 0 then continue
+          if item.width > input.maxDim || item.height > input.maxDim || item.width * item.height * 4 > capLayer then
+            return (.fallback ["raster-above-cap"], st)
+          let r : Raster := {
+            id := nextId, serial := 0, view := fixedView, layer := 0, slice := 0,
+            step := 0, scale := 1, exact := true,
+            region := (0, 0, Float.ofNat item.width, Float.ofNat item.height),
+            width := item.width, height := item.height, grouped := false,
+            name := fixedName item.key,
+            reason := if st.held.any (·.name == fixedName item.key) then "host" else "new" }
+          nextId := nextId + 1
+          let bytesField : List (String × JSON.Json) := match d.base with
+            | some _ => [("bytesSection", .number (toString sections.size))]
+            | none => [("clearPixels", .bool true)]
+          rasterJson := rasterJson ++ [.object ([("id", .number (toString r.id)),
+            ("serial", .number "0"), ("width", .number (toString r.width)),
+            ("height", .number (toString r.height)), ("reason", .string r.reason)] ++ bytesField)]
+          if let some bm := d.base then sections := sections.push bm
+          made := made.push r
+          madeDrawn := true
+          target := r
+      found := some target
+      for (id, img) in d.draws.images do
+        if imageIds.contains id then continue
+        imageIds := imageIds.push id
+        canvasImages := canvasImages ++ [.object [("id", .number (toString id)), ("width", .number (toString img.width)),
+          ("height", .number (toString img.height)), ("bytesSection", .number (toString sections.size))]]
+        sections := sections.push img.data
+      if d.draws.count > 0 || d.clear then
+        canvasDraws := canvasDraws ++ [.object [("id", .number (toString target.id)), ("clear", .bool d.clear),
+          ("ops", .number (toString d.draws.count)), ("opsSection", .number (toString sections.size)),
+          ("edgesSection", .number (toString (sections.size + 1))),
+          ("tablesSection", .number (toString (sections.size + 2)))]]
+        sections := ((sections.push d.draws.ops).push d.draws.edges).push d.draws.tables
+    else if let some px := item.pixels then
       -- a pixel raster (9.11): bytes for a new texture, else the changed rectangle
       if px.bitmap.size != item.width * item.height * 4 then
         return (.fallback ["raster-error: canvas bytes"], st)
@@ -842,7 +908,7 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
   if total > capPage then return (.fallback ["raster-above-cap"], st)
   let usedIds := used.toList.map (·.id)
   let release := st.held.toList.filter (fun r => !usedIds.contains r.id) |>.map (·.id)
-  let same := made.isEmpty && updates.isEmpty && release.isEmpty && st.lastFrame.any fun (b, w, h) =>
+  let same := made.isEmpty && updates.isEmpty && canvasDraws.isEmpty && release.isEmpty && st.lastFrame.any fun (b, w, h) =>
     b == ops && w == input.width && h == input.height
   let shaders := if input.shaders == shaderVersion then "" else
     ",\"rasterWgsl\":" ++ NativeSVG.layerShaderJSON false ++
@@ -852,6 +918,11 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
   let head := "{\"compositeAbi\":\"lean-composite-v1\",\"width\":" ++ num input.width ++ ",\"height\":" ++ num input.height ++
     ",\"clear\":[1,1,1,1],\"rasters\":" ++ (JSON.Json.array rasterJson).toString ++
     (if updates.isEmpty then "" else ",\"pixelUpdates\":" ++ (JSON.Json.array updates).toString) ++
+    (if canvasDraws.isEmpty then "" else ",\"canvasDraws\":" ++ (JSON.Json.array canvasDraws).toString ++
+      ",\"canvasShaderVersion\":" ++ toString L4Factoidal.PageCanvas.Gpu.shaderVersion ++
+      (if input.canvasShaders == L4Factoidal.PageCanvas.Gpu.shaderVersion then "" else
+        ",\"canvasWgsl\":" ++ quote L4Factoidal.PageCanvas.Gpu.wgsl)) ++
+    (if canvasImages.isEmpty then "" else ",\"canvasImages\":" ++ (JSON.Json.array canvasImages).toString) ++
     ",\"release\":" ++ (JSON.Json.array (release.map fun i => .number (toString i))).toString ++
     ",\"compositeSection\":" ++ num sections.size ++ ",\"compositeOps\":" ++ num opCount ++
     ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"fixed\"" ++

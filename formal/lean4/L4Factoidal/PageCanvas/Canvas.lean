@@ -22,6 +22,7 @@ host gets pixels of exactly the canvas's size; `save`/`restore` is a stack
 (`State.Stack.restore_setters_save`).
 -/
 import L4Factoidal.PageCanvas.Text
+import L4Factoidal.PageCanvas.Record
 import L4Factoidal.PageCanvas.Png
 import L4Factoidal.JS.Number
 import L4Factoidal.Prim.Bytes
@@ -74,6 +75,18 @@ structure Canvas where
   damage : Box := ⟨0, 0, 0, 0⟩
   /-- A `canvas` element of the page (its pixels are composited), not an OffscreenCanvas. -/
   element : Bool := true
+  /-- Drawn by the host's GPU (`Record.lean`, issue 1502): draws are kept in `log` and not
+  rastered; the picture is the bitmap with `log` drawn into it (`Canvas.realize`). -/
+  gpu : Bool := false
+  /-- The kept draws (empty when `gpu` is false). The first is `.base` (the bitmap), `.clear` or
+  an op that covers the canvas (`GOp.covers`). -/
+  log : Array GOp := #[]
+  /-- The ops of `log` that the host has drawn into its texture (`Store.sent`). -/
+  logSent : Nat := 0
+  /-- The number of the next clip region (`DrawState.clipId`). -/
+  nextClip : Nat := 1
+  /-- Its pixels were read (`getImageData`, an image source): drawn by the CPU from then on. -/
+  cpuOnly : Bool := false
   deriving Inhabited
 
 def Canvas.make (w h : Nat) (element : Bool) : Canvas :=
@@ -109,6 +122,8 @@ structure Store where
   images : Std.HashMap String Bitmap := {}
   /-- What is not origin-clean (HTML §4.12.5.6). -/
   taint : Taint := {}
+  /-- The host draws the page's element canvases on its GPU (`gpuCanvas`, issue 1502). -/
+  gpu : Bool := false
   deriving Inhabited
 
 /-- One command of a batch: the display list of a canvas. -/
@@ -299,6 +314,65 @@ def shadowDraw (W H : Nat) (st : DrawState) (d : Draw) (es : Array Edge) (rule :
     b := boxBlur W H r (boxBlur W H r b true) false
   return { d with ready := .solid st.shadowColor.px, cov := { box := ⟨0, 0, W, H⟩, cov := b } }
 
+/-! ### Draws kept for the host's GPU (`Record.lean`, issue 1502) -/
+
+/-- The canvas with its kept ops drawn into the bitmap (`materialize`, the CPU raster): the
+pixels of the picture. Its log is then the bitmap alone (`.base`), which the host takes again in
+full. -/
+def Canvas.realize (c : Canvas) : Canvas :=
+  if c.log.isEmpty then c else
+  if c.log.size == 1 && (match c.log[0]! with | .base => true | _ => false) then c else
+  let bm := c.bitmap
+  let log := c.log
+  let c := { c with bitmap := ByteArray.empty, log := #[] }
+  { c with bitmap := materialize c.width c.height bm log, log := if c.gpu then #[.base] else #[],
+           logSent := 0, dirty := true, damage := ⟨0, 0, c.width, c.height⟩ }
+
+/-- The state with its clip paths made into the clip mask (`maskOf`), for a draw on the CPU. -/
+def DrawState.withMask (W H : Nat) (st : DrawState) : DrawState :=
+  if st.clips.isEmpty then st else { st with clip := maskOf W H st.clip st.clips, clips := #[], clipId := 0 }
+
+/-- A draw by the CPU (`f`) on a canvas: on a GPU canvas, the kept ops are drawn first, `f` draws
+with the clip paths as a mask, and the bitmap is the log again (the host takes it in full). -/
+def Canvas.cpuDraw (c : Canvas) (f : Canvas → Canvas) : Canvas :=
+  if !c.gpu then f c else
+  let c := c.realize
+  let cur := c.stack.cur
+  let c := { c with stack := { c.stack with cur := cur.withMask c.width c.height } }
+  let c := f c
+  { c with stack := { c.stack with cur }, log := #[.base], logSent := 0, dirty := true }
+
+/-- Keep a draw. An op that covers the canvas (`GOp.covers`) starts the log again; a log past
+`maxLog` ops is drawn into the bitmap. -/
+def Canvas.record (c : Canvas) (g : GOp) : Canvas :=
+  let cov := g.covers c.width c.height
+  let log := c.log
+  let c := { c with log := #[] }
+  let log := if cov then #[g] else log.push g
+  let c := { c with log, logSent := if cov then 0 else c.logSent, dirty := true }
+  if c.log.size > maxLog then c.realize else c
+
+/-- A draw on a GPU canvas: kept when the host's GPU takes it (no shadow, no clip mask,
+`GOp.gpuOk`), else drawn by the CPU (`cpu`, `Canvas.cpuDraw`). -/
+def Canvas.gpuDraw (c : Canvas) (st : DrawState) (g : GOp) (cpu : Canvas → Canvas) : Canvas :=
+  if !shadowOn st && st.clip.isNone && g.gpuOk then c.record g else c.cpuDraw cpu
+
+/-- The canvas drawn by the CPU from now on (its pixels are read): the kept ops drawn, the clip
+paths of every saved state made into masks. -/
+def Canvas.toCpu (c : Canvas) : Canvas :=
+  if !c.gpu then c else
+  let c := c.realize
+  let W := c.width
+  let H := c.height
+  { c with gpu := false, log := #[], logSent := 0, cpuOnly := true, dirty := true,
+           damage := ⟨0, 0, W, H⟩,
+           stack := { cur := c.stack.cur.withMask W H, saved := c.stack.saved.map (·.withMask W H) } }
+
+/-- The key of the image of a pattern style ("" for a colour or gradient). -/
+def styleKey : Style → String
+  | .pattern id => s!"p{id}"
+  | _ => ""
+
 /-- Composite a draw (with its shadow first) into the canvas. `shape` gives the draw's
 edges and rule, asked for only when there is a shadow. -/
 def Canvas.paint (c : Canvas) (st : DrawState) (d : Draw) (shape : Unit → Array Edge × FillRule) : Canvas :=
@@ -330,7 +404,10 @@ def Run.drawPolys (r : Run) (c : Canvas) (polys : Array Poly) (rule : FillRule) 
   let st := c.stack.cur
   let es := edgesOf polys
   let ready := style.ready r.gradient r.pattern st.ctm st.smoothing
-  c.paintEdges st ready es rule
+  if c.gpu then
+    c.gpuDraw st (.edges es rule (.ready ready (styleKey style)) (Color.clamp01 st.alpha) st.op st.clipId st.clips)
+      fun c => c.paintEdges c.stack.cur ready es rule
+  else c.paintEdges st ready es rule
 
 /-- Fill a path in device space. -/
 def Run.fillDevice (r : Run) (c : Canvas) (p : Path) (rule : FillRule) : Canvas :=
@@ -362,8 +439,8 @@ def rectPath (x y w h : Float) : Path :=
 
 def finite (xs : List Float) : Bool := xs.all Float.isFinite
 
-/-- `fillRect` and `clearRect`: an axis-aligned transform gives exact coverage. -/
-def Run.rectDraw (r : Run) (c : Canvas) (x y w h : Float) (style : Style) (clear : Bool) : Canvas :=
+/-- `fillRect` and `clearRect` on the CPU: an axis-aligned transform gives exact coverage. -/
+def Run.rectDrawCpu (r : Run) (c : Canvas) (x y w h : Float) (style : Style) (clear : Bool) : Canvas :=
   let st := c.stack.cur
   if !finite [x, y, w, h] || w == 0 || h == 0 then c else
   let m := st.ctm
@@ -383,6 +460,27 @@ def Run.rectDraw (r : Run) (c : Canvas) (x y w h : Float) (style : Style) (clear
   else
     c.paint st ⟨style.ready r.gradient r.pattern m st.smoothing, cov, Color.clamp01 st.alpha, st.op, st.clip⟩
       fun _ => (edgesOf ((rectPath x y w h).map m |>.flatten), .nonzero)
+
+/-- `fillRect` and `clearRect`: on a GPU canvas kept as an op (`.rect` for an axis-aligned
+transform, `.clear` for a `clearRect` of the whole canvas with no clip, else `.edges`), with the
+inputs of `rectDrawCpu`; else `rectDrawCpu`. -/
+def Run.rectDraw (r : Run) (c : Canvas) (x y w h : Float) (style : Style) (clear : Bool) : Canvas :=
+  if !c.gpu then r.rectDrawCpu c x y w h style clear else
+  let st := c.stack.cur
+  if !finite [x, y, w, h] || w == 0 || h == 0 then c else
+  let m := st.ctm
+  let cpu := fun (c : Canvas) => r.rectDrawCpu c x y w h style clear
+  let (paint, alpha, op) : GPaint × Float × Op := if clear then (.ready (.solid ⟨1, 1, 1, 1⟩) "", 1, .destinationOut)
+    else (.ready (style.ready r.gradient r.pattern m st.smoothing) (styleKey style), Color.clamp01 st.alpha, st.op)
+  if m.b == 0 && m.c == 0 then
+    let (ax, ay) := m.apply x y
+    let (bx, by_) := m.apply (x + w) (y + h)
+    let (x0, y0, x1, y1) := (min ax bx, min ay by_, max ax bx, max ay by_)
+    if clear && st.clips.isEmpty && st.clip.isNone && x0 <= 0 && y0 <= 0 && x1 >= nf c.width && y1 >= nf c.height then
+      c.record .clear
+    else c.gpuDraw st (.rect x0 y0 x1 y1 paint alpha op st.clipId st.clips) cpu
+  else
+    c.gpuDraw st (.edges (edgesOf ((rectPath x y w h).map m |>.flatten)) .nonzero paint alpha op st.clipId st.clips) cpu
 
 /-! ### Paths -/
 
@@ -615,9 +713,9 @@ def Run.textColour (r : Run) (st : DrawState) (s : String) (x y maxW : Float) :
 def Run.source (r : Run) (kind src : Nat) (key : String) : Option Bitmap :=
   match kind with
   | 1 => match r.cur with
-    | some (id, c) => if id == src then some ⟨c.width, c.height, c.bitmap⟩
-      else (r.store.canvases.get? src).map fun c => ⟨c.width, c.height, c.bitmap⟩
-    | none => (r.store.canvases.get? src).map fun c => ⟨c.width, c.height, c.bitmap⟩
+    | some (id, c) => if id == src then some ⟨c.width, c.height, c.realize.bitmap⟩
+      else (r.store.canvases.get? src).map fun c => ⟨c.width, c.height, c.realize.bitmap⟩
+    | none => (r.store.canvases.get? src).map fun c => ⟨c.width, c.height, c.realize.bitmap⟩
   | 2 => r.store.bitmaps.get? src
   | 3 => (r.store.images.get? key).orElse fun _ => r.env.image key
   | _ => none
@@ -632,17 +730,10 @@ def Run.sourceKept (r : Run) (kind src : Nat) (key : String) : Run × Option Bit
     ({ r with store := { r.store with images := images.insert key img } }, b)
   | none => (r, none)
 
-/-- The pixels `x .. x+w`, `y .. y+h` of a bitmap (whole pixels inside it). -/
-def Bitmap.crop (b : Bitmap) (x y w h : Nat) : Bitmap := Id.run do
-  let mut out := ByteArray.emptyWithCapacity (w * h * 4)
-  for j in [0:h] do
-    let i := ((y + j) * b.width + x) * 4
-    out := out ++ b.data.extract i (i + w * 4)
-  return ⟨w, h, out⟩
 
 /-- HTML §4.12.5.1.14 `drawImage`: the source rectangle (default the whole image) clipped
 to the image, the destination rectangle (default the source size) scaled with it. -/
-def Run.drawImage (r : Run) (c : Canvas) (img : Bitmap) (sx sy sw sh dx dy dw dh : Float) : Canvas :=
+def Run.drawImage (r : Run) (c : Canvas) (img : Bitmap) (sx sy sw sh dx dy dw dh : Float) (key : String := "") : Canvas :=
   let iw := nf img.width
   let ih := nf img.height
   let (sx, sy, sw, sh) := if sw.isNaN then (0, 0, iw, ih) else (sx, sy, sw, sh)
@@ -669,15 +760,18 @@ def Run.drawImage (r : Run) (c : Canvas) (img : Bitmap) (sx sy sw sh dx dy dw dh
   let py0 := cy0.floor.toUInt64.toNat
   let px1 := min img.width cx1.ceil.toUInt64.toNat
   let py1 := min img.height cy1.ceil.toUInt64.toNat
-  let crop := img.crop px0 py0 (px1 - px0) (py1 - py0)
   let ox := cx0 - nf px0
   let oy := cy0 - nf py0
   let toUser : Matrix := { a := kx, d := ky, e := dx - ox * kx, f := dy - oy * ky }
-  let pat : Pattern := ⟨crop, ⟨false, false⟩, toUser, true⟩
   let st := c.stack.cur
   let polys := ((rectPath dx dy dw dh).map st.ctm).flatten
   let es := edgesOf polys
-  c.paintEdges st (Ready.ofPattern pat st.ctm st.smoothing) es .nonzero
+  -- the same pattern as `GPaint.toReady` of the kept op
+  let paint : GPaint := .image key img px0 py0 (px1 - px0) (py1 - py0) toUser st.ctm st.smoothing
+  if c.gpu then
+    c.gpuDraw st (.edges es .nonzero paint (Color.clamp01 st.alpha) st.op st.clipId st.clips)
+      fun c => c.paintEdges c.stack.cur paint.toReady es .nonzero
+  else c.paintEdges st paint.toReady es .nonzero
 
 /-- HTML `putImageData`: the dirty rectangle of the image data, clipped to the data and
 the canvas, written as it is (no transform, alpha, operator or clip). -/
@@ -792,10 +886,14 @@ def Run.step (r : Run) (cmd : Cmd) : Run :=
   | .init id w h el =>
     let r := r.put
     let c := Canvas.make w h el
+    -- a new canvas is transparent black: the host's texture starts cleared
+    let c := if r.store.gpu && el && c.width > 0 then { c with gpu := true, log := #[.clear] } else c
     { r with store := { r.store with canvases := r.store.canvases.insert id c } } |>.take id
   | .save => r.withCur fun c r => ({ c with stack := c.stack.save }, r)
   | .restore => r.withCur fun c r => ({ c with stack := c.stack.restore }, r)
-  | .reset => r.withCur fun c r => ({ c with stack := {}, path := {} }.onBitmap clearBytes, r)
+  | .reset => r.withCur fun c r =>
+      if c.gpu then ({ c with stack := {}, path := {} }.record .clear, r)
+      else ({ c with stack := {}, path := {} }.onBitmap clearBytes, r)
   | .pathTarget id => { r with target := id }
   | .beginPath => if r.target == 0 then r.withCur (fun c r => ({ c with path := {} }, r))
       else { r with store := { r.store with paths := r.store.paths.insert r.target {} } }
@@ -819,6 +917,10 @@ def Run.step (r : Run) (cmd : Cmd) : Run :=
       | none => (c, r)
   | .clip path rule => r.withCur fun c r =>
       let es := edgesOf ((r.devicePath c path).flatten 0.1)
+      -- a GPU canvas keeps its clip paths (made into a mask only for a draw on the CPU)
+      if c.gpu then
+        ({ c with stack := c.stack.set (fun s => { s with clips := s.clips.push (es, rule), clipId := c.nextClip }),
+                  nextClip := c.nextClip + 1 }, r) else
       let mask := clipMaskEdges c.width c.height (c.width * c.height) es rule c.stack.cur.clip
       ({ c with stack := c.stack.set fun s => { s with clip := some mask } }, r)
   | .fillRect x y w h => r.withCur fun c r => (r.rectDraw c x y w h c.stack.cur.fill false, r)
@@ -835,7 +937,7 @@ def Run.step (r : Run) (cmd : Cmd) : Run :=
         | none => c
       -- Colour glyphs (emoji) have no outline: their images, as drawImage draws them.
       let (r, images) := r.textColour c.stack.cur s x y maxW
-      (images.foldl (fun c (b, dx, dy, dw, dh) => r.drawImage c b 0 0 (nf b.width) (nf b.height) dx dy dw dh) c, r)
+      (images.foldl (fun c (b, dx, dy, dw, dh) => r.drawImage c b 0 0 (nf b.width) (nf b.height) dx dy dw dh "") c, r)
   | .strokeText s x y maxW => r.withCur fun c r =>
       let (r, p) := r.textPath c.stack.cur s x y maxW
       match p with
@@ -844,8 +946,8 @@ def Run.step (r : Run) (cmd : Cmd) : Run :=
   | .drawImage kind src key sx sy sw sh dx dy dw dh =>
     match r.sourceKept kind src key with
     | (r, none) => r
-    | (r, some img) => r.withCur fun c r => (r.drawImage c img sx sy sw sh dx dy dw dh, r)
-  | .putImageData data w h dx dy rx ry rw rh => r.withCur fun c r => (c.putImageData data w h dx dy rx ry rw rh, r)
+    | (r, some img) => r.withCur fun c r => (r.drawImage c img sx sy sw sh dx dy dw dh (if kind == 3 then "u" ++ key else ""), r)
+  | .putImageData data w h dx dy rx ry rw rh => r.withCur fun c r => (c.cpuDraw (·.putImageData data w h dx dy rx ry rw rh), r)
   | .gradientNew id kind =>
     { r with store := { r.store with gradients := bound (r.store.gradients.insert id { kind }) } }
   | .patternTransform id m =>
@@ -962,6 +1064,34 @@ def Store.run (s : Store) (env : Env) (cmds : Array Cmd) : Store :=
   let r := (cmds.foldl Run.stepT { store := s, env, taint := s.taint }).put
   let s := { r.store with taint := r.taint }
   { s with canvases := s.canvases.map fun _ c => c.fix }
+
+/-- The canvas `id` drawn by the CPU from now on (`Canvas.toCpu`): its pixels are read. -/
+def Store.cpuCanvas (s : Store) (id : Nat) : Store :=
+  match s.canvases.get? id with
+  | some c => if c.gpu then { s with canvases := s.canvases.insert id c.toCpu } else s
+  | none => s
+
+/-- The canvases that a display list reads as an image source (`drawImage`, `ImageBitmap`),
+drawn by the CPU from now on, before the list runs: so a sprite canvas is drawn into its bitmap
+once, not at each use (`Run.source` draws a GPU canvas's kept ops for each read). -/
+def Store.cpuSources (s : Store) (cmds : Array Cmd) : Store :=
+  if !s.gpu then s else
+  cmds.foldl (init := s) fun s cmd => match cmd with
+    | .drawImage 1 src .. | .bitmapNew _ 1 src .. => s.cpuCanvas src
+    | _ => s
+
+/-- The store after the host asked for GPU canvases (`gpuCanvas`): each element canvas not read
+before is drawn by the GPU from now on, from its bitmap (`.base`). -/
+def Store.withGpu (s : Store) : Store :=
+  if s.gpu then s else
+  { s with gpu := true, canvases := s.canvases.map fun _ c =>
+      if c.element && !c.cpuOnly && !c.gpu && c.width > 0 && c.height > 0 then
+        { c with gpu := true, log := #[.base], logSent := 0, dirty := true } else c }
+
+/-- The store with the kept ops of each canvas drawn into its bitmap (for a frame that takes
+the bitmaps: a host with no GPU canvases, a plain frame). -/
+def Store.realized (s : Store) : Store :=
+  { s with canvases := s.canvases.map fun _ c => c.realize }
 
 /-! ### Queries -/
 
@@ -1087,7 +1217,7 @@ def Store.answer (s : Store) (env : Env) (q : Query) : Store × String :=
   | .attr id name => (s, ((canvas id).bind fun c => attr c.stack.cur name).getD "")
   | .imageData id x y w h =>
     match canvas id with
-    | some c => (s, latin1 (c.straight x y w h))
+    | some c => (s, latin1 (c.realize.straight x y w h))
     | none => (s, latin1 (bzeros (w * h * 4)))
   | .measure id text =>
     match canvas id with
@@ -1145,7 +1275,7 @@ def Store.answer (s : Store) (env : Env) (q : Query) : Store × String :=
     | none => (s, "data:,")
     | some c =>
       if c.width == 0 || c.height == 0 then (s, "data:,") else
-      (s, "data:image/png;base64," ++ Png.base64 (Png.encode c.width c.height (c.straight 0 0 c.width c.height)))
+      (s, "data:image/png;base64," ++ Png.base64 (Png.encode c.width c.height (c.realize.straight 0 0 c.width c.height)))
   | .lineDash id => (s, " ".intercalate ((((canvas id).map (·.stack.cur.line.dash)).getD #[]).toList.map bits))
   | .addStop id offset color =>
     if !offset.isFinite || offset < 0 || offset > 1 then (s, "IndexSizeError") else
@@ -1246,7 +1376,8 @@ def Store.sent (s : Store) : Store :=
   let drawn := s.drawn
   if drawn.isEmpty then s else
   let textures := drawn.foldl (fun t (id, c) => if c.width == 0 || c.height == 0 then t else t.insert id (c.width, c.height)) s.textures
-  let canvases := drawn.foldl (fun m (id, c) => m.insert id { c with dirty := false, damage := ⟨0, 0, 0, 0⟩ }) s.canvases
+  let canvases := drawn.foldl (fun m (id, c) =>
+    m.insert id { c with dirty := false, damage := ⟨0, 0, 0, 0⟩, logSent := c.log.size }) s.canvases
   { s with textures, canvases }
 
 def Store.emit (s : Store) : Store × List HostCmd := (s.sent, s.hostCmds)
