@@ -124,13 +124,14 @@ impl bubblepop_native_renderer::RenderEngine for Engine {
             ) -> *mut c_char;
         }
 
-        let answer = unsafe {
+        // On the engine thread (`engine_thread`), as every engine call of this host.
+        let answer = super::engine_thread::run(|| super::engine_thread::Sent(unsafe {
             web_render_plan(
                 mode.as_ptr(), format.as_ptr(), size[0], size[1], floats,
                 limits.uniform_bytes, limits.texture_dimension,
                 limits.storage_bytes, limits.buffer_bytes,
             )
-        };
+        })).0;
         // SAFETY: the render-plan export uses the same owned JSON answer ABI.
         unsafe { super::SESSION_API.read_answer(answer) }
     }
