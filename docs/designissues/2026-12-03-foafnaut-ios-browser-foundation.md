@@ -466,9 +466,13 @@ bookmark's IRI without a change here. AI enrichment is later.
   against its 2% limit with the 47).
 - Host (`native-core/src/pod.rs`, shared by every native host): `run_sync` (the loop: give Lean each
   reply, carry each wire) and `PodHost` (the copy's text and file `pod.json`, when to ask Lean
-  again). iOS and Android (`tools/ios/view-host/src/pod.rs`): the wires go through the socket worker,
-  HTTP/1.1 and HTTP/2 codec and TLS stream of page loads, with the trust anchors of Settings, on a
-  thread of their own; the display link calls `bpk_view_poll_pod` at most every 0.5 s.
+  again; since 2026-12-08 also `PodHost::tick`, the step of the main thread on every platform: it
+  settles a sync that ended and starts a due one on its own thread with the platform's runner).
+  The bytes of each wire go through `native-desktop/src/pod_carrier.rs` (the socket worker, HTTP/1.1
+  and HTTP/2 codec and TLS stream of page loads), which the iOS and Android view host includes as it
+  includes `socket_http1.rs`. iOS and Android (`tools/ios/view-host/src/pod.rs`): the runner, with the
+  trust anchors of Settings; the display link calls `bpk_view_poll_pod` at most every 0.5 s. The
+  desktop: section 3c.6.
 - Settings shows `Bookmarks: stored at <host>` and `Pod: reachable` or `Pod: not reachable
   (<reason>)` from the last sync (`HTTP 401`, `no connection: ...`).
 
@@ -487,20 +491,57 @@ iOS: the Keychain (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). Android:
 private storage, `files/Foafnaut/pod-token`, a named risk (`Risk.podTokenInPlainFile`, accepted in
 `WebPod.tokenStore`; Settings says so before a token is saved). The Android Keystore is the way out:
 https://github.com/danbri/factoidal-core/issues/1504 (expected failure in
-`tools/android/test_build_android.py`).
+`tools/android/test_build_android.py`). Desktop (2026-12-08): the macOS Keychain on macOS (generic
+password, service `org.factoidal.foafnaut.pod`, account `access-token`); on Linux the file
+`pod-token` (mode 0600) of the profile directory, with the same risk token as Android, because the
+Linux desktop has no keyring code yet (also issue 1504). Lean chooses (`WebPod.tokenStore`:
+`android` and `linux` give `file`; every other platform gives `keychain`, and a host with no
+keychain code then refuses to save the token, so no plain file is written for a platform that Lean
+does not name). The Settings text names the store of the platform (`podSettingsHTML`, argument
+`platform`).
 
 ### 3c.5 What is not done
 
-- The desktop browser (`native-desktop`): the seam is `native-core` `pod` (the same loop and copy) and
-  the same Lean ops. What remains: `PodHost` in `native-desktop/src/profile.rs` `transact`, a call of
-  `PodHost::due` and `run_sync` from the window loop on a thread (its `socket_http1` is the same code),
-  the Settings pod form (`STORAGE_ROOT_FORM` is false on the desktop), and the macOS Keychain for the
-  token. Tracked in https://github.com/danbri/factoidal-core/issues/1500.
+- The desktop browser: done on 2026-12-08 (section 3c.6). Not run on the Mac desktop yet: the
+  macOS Keychain code (`pod_token.rs`) was not compiled on a Mac.
+- Address-bar search (`searchPage`) reads the history of the local snapshot only, not the pod copy,
+  on every platform: with a pod set, it finds no new history.
 - Login other than a typed bearer token (the project's authorization server, Solid-OIDC): issue 1500.
 - A pod that has no PUT-to-create (LWS servers that create only with POST): the write fails with the
   server's status and Settings shows it. `factoidal lws-serve` creates on PUT, with the containers
   (Solid Protocol section 5.3).
 - Not run on a phone yet.
+
+### 3c.6 The desktop host (2026-12-08)
+
+Owner, 2026-12-08, verbatim: "In general we must have parity between platforms wherever possible".
+Earlier: "I look fwd to being able to save bookmarks into cloud from either phone or from laptops".
+
+- `native-desktop/src/profile.rs`: `ProfileStore` holds the pod copy (`PodHost`, file `pod.json` in
+  the profile directory). Each transaction sends the copy (`pod` field) and keeps Lean's new copy,
+  under the profile lease; the copy is read again from its file first, because another window
+  process of the same profile can write it. `pod_tick` is called from the window loop of
+  `main.rs` at most every 500 ms; when another process holds the lease it does nothing then.
+- The runner (`main.rs` `pod_runner`) opens the engine library again on the sync's thread, with a
+  session that only that thread uses, and calls `pod_carrier::carry`: the same carrier as iOS and
+  Android.
+- Settings: `STORAGE_ROOT_FORM` is true; the page gets the saved address, whether a token is set,
+  the last fact about the pod, `podInUse` and the platform (`ProfileStore::pod_settings`). The
+  `podToken` effect goes to `pod_token.rs` (section 3c.4), never to the snapshot.
+- Records: the same JSON-LD resources with schema.org terms under `foafnaut/bookmarks/` and
+  `foafnaut/history/`, from the same Lean transaction. Test
+  `a_desktop_bookmark_reaches_the_pod_and_a_phone_reads_it` (`native-desktop/src/pod_tests.rs`, run
+  by `tools/ios/test_pod_sync.py`): the desktop profile writes a bookmark through its own `pod_tick`
+  and runner, and the phone path (the profile as the view host keeps it) reads it from
+  `factoidal lws-serve`.
+- Error found (rule 14), 2026-12-08: the first iOS and Android carrier ran each wire with
+  `pollster::block_on`. The socket worker's futures (`socket_http1.rs`) take no waker; they read
+  their channel at each poll. So `block_on` waited for a wake that never came, and a sync on the
+  phones stopped at its first wire, on its own thread, with no log line. The tests of 2026-12-07
+  did not see it, because they carried the wires with their own polling loop, not with the phone's
+  runner. The desktop test runs the real runner and found it. The shared carrier now polls again
+  after 1 ms. Rule in `skills/foafnaut/SKILL.md` (traps): a test of a host path runs the host's own
+  runner, not a copy of its loop.
 
 ## 4. Request contract: desktop host against iOS host
 

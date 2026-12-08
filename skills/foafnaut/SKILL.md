@@ -194,6 +194,23 @@ Desktop host (Deno, TypeScript, macOS only):
 - `LAB/native_state.ts` (bookmarks, history, settings through LWS), `LAB/native_console.ts`,
   `LAB/native_print.ts`, `LAB/native_html_fonts.ts`.
 
+Native hosts in Rust (BubbleWrap desktop, iOS and Android view host):
+
+- `LAB/native-core/`: the code that every native host shares (browser controller `navigation.rs`,
+  input, engine sessions, profile file helpers). `pod.rs`: bookmarks and history in a remote LWS pod
+  (https://github.com/danbri/factoidal-core/issues/1500): `run_sync` (Lean's sync loop),
+  `PodHost` (the copy, file `pod.json`; `tick`, the main-thread step that settles a sync and starts
+  a due one on its own thread), `log_wire`.
+- `LAB/native-desktop/`: the desktop browser. `profile.rs` (the profile snapshot and the pod copy,
+  `pod_tick`), `pod_carrier.rs` (the byte carrier of a pod sync, also included by the view host),
+  `pod_token.rs` (the token: macOS Keychain, or a 0600 file on Linux, as Lean's `WebPod.tokenStore`
+  says), `settings.rs` (the Settings page, its pod section). Pod tests: `src/pod_tests.rs`, run by
+  `python3 tools/ios/test_pod_sync.py --lib .build/web-render/engines/libweb-render.so`.
+- `tools/ios/view-host/`: the iOS and Android host. It includes `http1.rs`, `socket_http1.rs`,
+  `tls.rs` and `pod_carrier.rs` from `native-desktop/src` by `#[path]`; `pod.rs` is its pod runner.
+- Record of the pod sync on all three: section 3c of
+  `docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`.
+
 Engine in the lab, Lean modules at the top of `LAB`:
 
 - `WebDocument.lean` (document ops, layout, two-layer answers), `WebRender.lean`,
@@ -628,6 +645,13 @@ Several sessions work on the owner's laptop at once.
   engine and the QuickJS guest from one release.
 
 ## Traps, each with its cost
+
+- The socket worker's futures (`native-desktop/src/socket_http1.rs`) take no waker: poll them in a
+  loop with a short sleep (`pod_carrier.rs` `block`), never with `pollster::block_on`, which waits
+  for a wake that never comes. A test of a host path runs that host's own runner, not a copy of its
+  loop. Cost: on 2026-12-07 the iOS and Android pod runner used `block_on`, and each sync stopped at
+  its first wire with no log line; the pod tests passed because they had their own polling loop.
+  The desktop test of 2026-12-08, which runs the real runner, found it.
 
 - `WebDocument.answerWith` is at the compiler's limit: on 2026-12-08 about 25 new lines in it gave
   "(deterministic) timeout at `LCNF compiler`, maximum number of heartbeats (200000)", and every

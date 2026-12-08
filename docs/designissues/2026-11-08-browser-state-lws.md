@@ -187,6 +187,8 @@ Work: https://github.com/danbri/factoidal-core/issues/1473 (Foafnaut on iOS: chr
 - Remote pod: Settings has the "Bookmarks pod" section on iOS (`STORAGE_ROOT_FORM`; section 3c of
   `docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`); the engine checks the URL
   (`podAddress`: https, or http on the local network) and saves it as `remotePod`; a bearer token
-  goes to the iOS Keychain. The iOS host does not write or read bookmarks in the pod yet:
-  https://github.com/danbri/factoidal-core/issues/1500.
+  goes to the iOS Keychain. Since 2026-12-07 the iOS and Android host, and since 2026-12-08 the
+  desktop browser, write and read bookmarks and history in the pod
+  (https://github.com/danbri/factoidal-core/issues/1500; section 3c of
+  `docs/designissues/2026-12-03-foafnaut-ios-browser-foundation.md`).
 - Titles: the iOS host sends no page title yet (the title of a bookmark is empty).
