@@ -480,6 +480,16 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
             if (o.has("copy")) {
                 ClipboardManager cb = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 cb.setPrimaryClip(ClipData.newPlainText("Foafnaut", o.getString("copy")));
+            } else if (o.has("paste")) {
+                // The engine asks for the clipboard now (a row of its edit menu, issue 1518): the
+                // text goes back to the render thread; mode "page" types it into the page control.
+                String mode = o.getString("paste");
+                ClipboardManager cb = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                ClipData clip = cb.getPrimaryClip();
+                CharSequence pasted = clip != null && clip.getItemCount() > 0
+                    ? clip.getItemAt(0).coerceToText(this) : null;
+                String text = pasted == null ? "" : pasted.toString();
+                send(h -> BubblePopNative.paste(h, mode, text));
             } else if (o.has("podToken")) {
                 // Lean chose the store (WebPod.tokenStore): "file" on Android.
                 if ("file".equals(o.optString("store"))) writePodToken(o.getString("podToken"));

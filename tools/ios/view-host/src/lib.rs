@@ -244,6 +244,9 @@ struct ViewHost {
     /// What a row of the engine's touch menu asks the app to do, until the app takes it
     /// (`bpk_view_host_action`): `{"copy":TEXT}` or `{"share":URL}`.
     host_action: Option<Value>,
+    /// A row of the edit menu of the page's focused text control that the frame loop does next
+    /// ("paste" or "selectAll"; issue 1518).
+    pub(crate) page_text_edit: Option<&'static str>,
     /// The facts of the load in flight that the last frame had (`Background::progress`).
     load_facts: Option<Value>,
 }
@@ -406,6 +409,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         font_dir_missing_reported: false,
         tabs: tabs::Tabs::new(""),
         host_action: None,
+        page_text_edit: None,
         load_facts: None,
     }))
 }
@@ -1609,6 +1613,10 @@ fn apply_input(view: &mut ViewHost, input: browser_host::Input) -> Result<u32> {
         // The engine asks for the pasteboard (issue 1473): the app reads it now, not before.
         view.host_action = Some(json!({"paste":mode}));
         bits |= INPUT_HOST_ACTION;
+    } else if let Some(edit) = input.page_text_edit {
+        // A row of the page control's edit menu (issue 1518): the frame loop does it.
+        view.page_text_edit = Some(edit);
+        bits |= INPUT_REDRAW;
     }
     let stopping = input.unsupported == Some("stop") && view.loading.is_some();
     if let Some(action) = input.unsupported.filter(|_| !stopping) {
@@ -2050,6 +2058,12 @@ fn input_bits(view: &ViewHost, outcome: std::thread::Result<Result<u32>>) -> u32
 /// Release the answer with `bpk_view_runtime_free`; null when the browser is not open.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_context_menu(view: &mut ViewHost, x: f64, y: f64) -> *mut c_char {
+    context_menu(view, x, y, false)
+}
+
+/// `bpk_view_context_menu` with the fact that a text control of the page has the focus (the
+/// frame loop's `textEntry`): the engine may open that control's edit menu (issue 1518).
+pub(crate) fn context_menu(view: &mut ViewHost, x: f64, y: f64, text_entry: bool) -> *mut c_char {
     runtime_answer(|| {
         if view.browser.is_none() || !(x.is_finite() && y.is_finite()) {
             return Ok(None);
@@ -2058,7 +2072,7 @@ unsafe extern "C" fn bpk_view_context_menu(view: &mut ViewHost, x: f64, y: f64) 
         let scale = view.presented_links.scale().unwrap_or(1.0);
         let pixel = |value: f64| (value * scale).round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32;
         let browser = view.browser.as_mut().ok_or("no browser")?;
-        let menu = browser.context_menu(&mut view.session, pixel(x), pixel(y))?;
+        let menu = browser.context_menu(&mut view.session, pixel(x), pixel(y), text_entry)?;
         eprintln!("{}", json!({"bubblepopLinkInfo":{"href":menu["href"],"handled":menu["handled"]}}));
         Ok(Some(menu))
     })

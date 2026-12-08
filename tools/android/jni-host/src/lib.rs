@@ -37,6 +37,7 @@ unsafe extern "C" {
     fn bpk_loop_pan(frame_loop: *mut c_void, state: u32, dy: f64, velocity: f64, now: f64) -> u32;
     fn bpk_loop_key(frame_loop: *mut c_void, kind: u32, key: i32, flags: u32) -> u32;
     fn bpk_loop_long_press(frame_loop: *mut c_void, x: f64, y: f64) -> u32;
+    fn bpk_loop_paste(frame_loop: *mut c_void, mode: *const c_char, text: *const c_char) -> u32;
     fn bpk_loop_device(frame_loop: *mut c_void, memory_available: u64, memory_warning: u32,
         low_power: u32, thermal: u32, thermal_name: *const c_char, display_hz: f64);
     fn bpk_loop_invalidate(frame_loop: *mut c_void);
@@ -264,6 +265,16 @@ pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_key(
     _env: JNIEnv, _class: JClass, handle: jlong, kind: jint, key: jint, flags: jint) -> jint {
     let Some(h) = host(handle) else { return 0 };
     unsafe { bpk_loop_key(h.frame_loop, kind as u32, key, flags as u32) as jint }
+}
+
+/// The clipboard's text for a `{"paste":MODE}` host action (issue 1518): mode "page" types it
+/// into the page's focused text control, the other modes go to the address field.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_paste(
+    mut env: JNIEnv, _class: JClass, handle: jlong, mode: JString, pasted: JString) -> jint {
+    let Some(h) = host(handle) else { return 0 };
+    let (Some(mode), Some(pasted)) = (text(&mut env, &mode), text(&mut env, &pasted)) else { return 0 };
+    unsafe { bpk_loop_paste(h.frame_loop, mode.as_ptr(), pasted.as_ptr()) as jint }
 }
 
 #[unsafe(no_mangle)]

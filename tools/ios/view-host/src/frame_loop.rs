@@ -33,6 +33,10 @@ const INPUT_NAVIGATED: u32 = 4;
 const INPUT_REDRAW: u32 = 8;
 const INPUT_LOADING: u32 = 64;
 const INPUT_HOST_ACTION: u32 = 256;
+/// The USB HID usage of the A key and the Command bit of a key's modifiers (`bpk_view_input`
+/// kind 16; UIKit's `selectAll:` sends the same, BubblePopView.m `editKey:`).
+const HID_KEY_A: i32 = 4;
+const MODIFIER_COMMAND: u32 = 2;
 /// The bits of `bpk_view_fling_step`.
 const FLING_MOVED: u32 = 1;
 const FLING_RUNNING: u32 = 2;
@@ -407,7 +411,32 @@ impl FrameLoop {
         if bits & INPUT_HOST_ACTION != 0 {
             self.host_action = true;
         }
+        self.page_text_edit();
         self.wake_bits()
+    }
+
+    /// A row of the edit menu of the page's focused text control (issue 1518; `WebShell.pageEditRows`):
+    /// Paste asks the app for the pasteboard (host action `{"paste":"page"}`; the text comes back
+    /// through `bpk_loop_paste`), Select All is the Command-A key for the control.
+    fn page_text_edit(&mut self) {
+        let Some(edit) = self.view().page_text_edit.take() else { return };
+        if self.page_text.is_none() {
+            return;
+        }
+        let started = now_seconds();
+        match edit {
+            "paste" => {
+                self.view().host_action = Some(json!({"paste":"page"}));
+                self.host_action = true;
+            }
+            "selectAll" => {
+                if let PageKey::Send(fields) = browser_host::page_key(browser_host::KEY, HID_KEY_A, MODIFIER_COMMAND) {
+                    self.page_key(&fields);
+                    self.text_event("page", "key", 1, started);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn wake_bits(&mut self) -> u32 {
@@ -1015,8 +1044,10 @@ fn bpk_loop_page_key(l: &mut FrameLoop, kind: u32, key: i32, flags: u32) -> u32 
 
 /// The pasteboard's text for a `{"paste":MODE}` host action. Mode "page": typed into the page's
 /// focused text control (`WebScripts` action `key` with `text`); the other modes go to the
-/// address field (`bpk_view_paste`). Answers the bits of `bpk_loop_tick`.
-pub(crate) unsafe fn bpk_loop_paste(frame_loop: *mut FrameLoop, mode: *const c_char, text: *const c_char) -> u32 {
+/// address field (`bpk_view_paste`). Answers the bits of `bpk_loop_tick`. The Android host calls
+/// it from its render thread after a `{"paste":MODE}` host action (issue 1518).
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn bpk_loop_paste(frame_loop: *mut FrameLoop, mode: *const c_char, text: *const c_char) -> u32 {
     let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
     let started = now_seconds();
     if !mode.is_null() && unsafe { CStr::from_ptr(mode) }.to_bytes() == b"page" {
@@ -1043,7 +1074,8 @@ pub(crate) unsafe extern "C" fn bpk_loop_long_press(frame_loop: *mut FrameLoop, 
     if !l.browser {
         return 0;
     }
-    let menu = take_json(unsafe { crate::bpk_view_context_menu(l.view(), x, y) }, runtime_free);
+    let text_entry = l.page_keyboard();
+    let menu = take_json(crate::context_menu(l.view(), x, y, text_entry), runtime_free);
     eprintln!("{}", json!({"bubblepopLongPress":{"x":x,"y":y,"menu":menu}}));
     if menu.as_ref().and_then(|m| m.get("handled")).and_then(Value::as_bool) != Some(true) {
         return 0;

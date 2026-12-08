@@ -398,3 +398,11 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
    a fling only stops the fling (UIScrollView and Android `ScrollView` do the same), so a scripted
    tap less than about 3 s after a swipe is not a tap; wait until the `bubblepopFrames` records
    stop, and take the tap position from a screenshot made after that wait.
+30. The host action `{"paste":MODE}` needs a handler in `FoafnautActivity.hostAction`. Until
+   2026-12-08 the Android host had none, so a paste that the engine asked for (a row of its edit
+   menu) did nothing. Now the activity reads `ClipboardManager` on the main thread and gives the
+   text to the render thread (`BubblePopNative.paste`, the JNI wrapper of `bpk_loop_paste`); mode
+   `page` types it into the page's focused control. A long press while a page control has the
+   focus opens the engine's edit menu for it (Select All, Paste): trap 21 of
+   `skills/foafnaut-ios/SKILL.md`, issue https://github.com/danbri/factoidal-core/issues/1518. Not
+   run on the moto g06 when written.

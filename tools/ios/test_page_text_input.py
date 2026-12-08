@@ -36,6 +36,16 @@ asynchronous host and the Android host) for the Settings page that the view host
    field takes the focus, typed text reaches its value, and a tap on "Save pod address" at its
    place on the screen submits the address.
 
+10. Paste and select in a page control (issue https://github.com/danbri/factoidal-core/issues/1518;
+   owner, iPhone, 2026-12-08: "Although I can type in there, I cannot paste or select"): with
+   the fact `textEntry` a long press on the page opens the engine's edit menu for the control
+   (`shellPopup`, `WebShell.pageEditRows`: Select All, Paste; no title), its rows ask for page edits
+   (`shellHit` `popupAction` `pageEdit`), and Select All (Command-A, the key that the row and
+   UIKit's `selectAll:` send) then a paste replaces the whole value. Without `textEntry` the press
+   opens no menu. Expected failure: Cut and Copy of the control's selection are not offered (the
+   shell does not know the control's value or selection; a touch also cannot place the caret or
+   drag a selection inside the control's text).
+
 It does not run UIKit or Android code, show a keyboard, or draw a frame.
 """
 
@@ -49,10 +59,22 @@ from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 RESULTS = []
+XFAILS = []
+ISSUE_1518 = "https://github.com/danbri/factoidal-core/issues/1518"
 POD = "https://foafos-xmpp.fly.dev:8443/"
 # iPhone 17 Pro width; a tall window (3,000 CSS px) so that the pod and token forms are in the
 # viewport without a scroll (a WebDriver pointer move outside it is refused).
 W, H, ZOOM = 402 * 3, 3000 * 3, 300
+
+
+def xfail(name, ok, issue):
+    """An expected failure: a shortfall with an open issue. It turns the run red when it passes."""
+    if ok:
+        RESULTS.append(False)
+        print("XPASS " + name + ": it passes now; make it a check and close " + issue)
+    else:
+        XFAILS.append(name)
+        print("XFAIL " + name + " (" + issue + ")")
 
 
 def check(name, ok, detail=""):
@@ -228,6 +250,49 @@ def phone_sequence(replay, lib):
     lib.web_session_free(session)
 
 
+def paste_and_select(call, tap, key, html):
+    """Case 10: the edit menu of a page control, Select All and Paste (issue 1518)."""
+    shell = {"scale": 3, "address": "foafnaut://settings", "platform": "ios", "boringMode": True}
+    press = {"op": "shellPopup", "action": "open", "shell": shell, "width": 1206, "height": 2334,
+             "x": 300, "y": 1200, "link": None, "boringMode": True}
+    none = call(b"", dict(press, textEntry=False), (1, 1))
+    check("menu: with no focused page control a press with no link opens no menu",
+          none.get("handled") is False, json.dumps(none)[:300])
+    menu = call(b"", dict(press, textEntry=True), (1, 1))
+    check("menu: with a focused page control the press opens its edit menu",
+          menu.get("handled") is True and menu.get("popup") is True and menu.get("popupField") == "page",
+          json.dumps(menu)[:300])
+    opened = {k: v for k, v in menu.items() if k != "handled"}
+    # 44 logical pixels a row; the edit state does not carry the scale (`editJson`), so the hit
+    # test of the answer's state is at scale 1.
+    row = 44 * max(1, opened.get("scale", 1))
+
+    def hit(i):
+        return call(b"", {"op": "shellHit", "shell": opened, "width": 1206,
+                          "x": opened.get("popupX", 0) + 20, "y": opened.get("popupY", 0) + i * row + row // 2},
+                    (1, 1))
+    rows = [hit(i) for i in range(4)]
+    check("menu: its rows are Select All and Paste, then nothing",
+          [r.get("control") for r in rows] == ["pageSelectAll", "pagePaste", "popupOutside", "popupOutside"],
+          json.dumps(rows)[:400])
+    check("menu: the rows ask for page edits (the host does them on the focused control)",
+          rows[0].get("popupAction") == {"action": "pageEdit", "edit": "selectAll"}
+          and rows[1].get("popupAction") == {"action": "pageEdit", "edit": "paste"}, json.dumps(rows[:2]))
+    xfail("menu: Cut and Copy of the control's selection are offered",
+          any((r.get("popupAction") or {}).get("edit") in ("cut", "copy") for r in rows), ISSUE_1518)
+
+    # Select All in the control (Command-A: `mac` 0 with the Command bit, as `page_key` gives the
+    # row's key and UIKit's selectAll:), then the pasteboard's text replaces the value.
+    focus = tap(element_ref(html, "pod"))
+    key({"text": "https://old.example/"})
+    selected = key({"mac": 0, "modifiers": 2})
+    pasted = key({"text": POD})
+    values = [c.get("value") for c in pasted.get("commands") or [] if c.get("op") == "setValue"]
+    check("Select All then Paste replaces the whole value of the control",
+          focus.get("textEntry") == {"type": "url"} and selected.get("textEntry") == {"type": "url"}
+          and POD in values and not any(v and "old.example" in v for v in values), json.dumps(values)[:400])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--lib", required=True, help="libweb-render.so")
@@ -351,9 +416,24 @@ def main():
           typed_address.get("route") == "refuse", json.dumps(typed_address))
 
     phone_sequence(replay, lib)
+    paste_and_select(call, tap, key, html)
+
+    # The engine time of one typed key at the iPhone 17 Pro's viewport (1206x2622 pixels, zoom
+    # unit 300), as the iOS asynchronous host sends it (`bpk_view_page_key`). The `bubblepopText`
+    # record's `engineMs` on the phone is this call plus the host's JSON work. A record, not a check.
+    tap(element_ref(html, "pod"))
+    times = []
+    for ch in "abcdefghijklmnopqrstuvwxyz0123":
+        _, ms = replay.query(lib, session, b"", {"op": "scriptSession", "action": "key", "session": script,
+                                                 "text": ch}, 1206, 2622)
+        times.append(ms)
+    times.sort()
+    print("INFO key turn at 1206x2622: median %.1f ms, max %.1f ms (%d keys)"
+          % (times[len(times) // 2], times[-1], len(times)))
 
     passed = sum(RESULTS)
-    print("%d pass, %d fail (out of %d)" % (passed, len(RESULTS) - passed, len(RESULTS)))
+    print("%d pass, %d fail (out of %d); %d expected failures" % (passed, len(RESULTS) - passed,
+                                                                 len(RESULTS), len(XFAILS)))
     sys.exit(0 if passed == len(RESULTS) else 1)
 
 

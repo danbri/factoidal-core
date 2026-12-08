@@ -698,6 +698,13 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
     /// taps that follow go to it through `address_input`. Answers the link under the press (null:
     /// none) and whether the menu opened.
     pub fn open_link_popup(&mut self, page: &mut impl EngineQuery, x: i32, y: i32) -> Result<(Value, bool)> {
+        self.open_popup(page, x, y, false)
+    }
+
+    /// `open_link_popup` with the fact that a text control of the page has the focus
+    /// (`text_entry`: the last script turn had `textEntry`): with no link under the press the
+    /// engine may open that control's edit menu, Select All and Paste (issue 1518).
+    pub fn open_popup(&mut self, page: &mut impl EngineQuery, x: i32, y: i32, text_entry: bool) -> Result<(Value, bool)> {
         let Some(shell) = self.shell().filter(|_| self.link_frame != 0 && x >= 0 && y >= 0) else {
             return Ok((Value::Null, false));
         };
@@ -705,7 +712,8 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
         let mut reply = page.call(
             "",
             &json!({"op":"shellPopup","action":"open","shell":shell,"width":self.viewport[0],
-                "height":self.viewport[1],"x":x,"y":y,"link":href,"boringMode":self.boring_mode}),
+                "height":self.viewport[1],"x":x,"y":y,"link":href,"boringMode":self.boring_mode,
+                "textEntry":text_entry}),
             [1, 1],
         )?;
         let opened = reply["handled"] == true;
@@ -1104,6 +1112,15 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                                     chrome.field = reply;
                                     chrome.typed = true;
                                 }
+                                // A row of the page control's edit menu (issue 1518): the host
+                                // does it on the page's focused control.
+                                (Some("pageEdit"), Some(name)) => {
+                                    outcome.page_text_edit = match name {
+                                        "paste" => Some("paste"),
+                                        "selectAll" => Some("selectAll"),
+                                        _ => None,
+                                    };
+                                }
                                 // Paste, Paste and Go: the clipboard's text, now or from the host.
                                 (Some("paste"), Some(name)) => {
                                     let name = if name == "pasteGo" { "pasteGo" } else { "paste" };
@@ -1276,6 +1293,9 @@ pub struct ChromeOutcome<G> {
     /// "paste" (into the focused field) or "pasteGo" (Paste and Go). The host reads it and calls
     /// `Browser::paste` with the same name.
     pub paste: Option<&'static str>,
+    /// A row of the edit menu of the page's focused text control (issue 1518): "paste" (the host
+    /// reads its pasteboard and types the text into the control) or "selectAll".
+    pub page_text_edit: Option<&'static str>,
 }
 
 impl<G> Default for ChromeOutcome<G> {
@@ -1300,6 +1320,7 @@ impl<G> Default for ChromeOutcome<G> {
             copy: None,
             share: None,
             paste: None,
+            page_text_edit: None,
         }
     }
 }

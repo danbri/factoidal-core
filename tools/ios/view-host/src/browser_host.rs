@@ -202,6 +202,10 @@ pub(super) struct Input {
     /// The engine asks for the pasteboard's text: "paste" or "pasteGo". The app reads
     /// `UIPasteboard` and calls `bpk_view_paste` with the same name.
     pub paste: Option<&'static str>,
+    /// A row of the edit menu of the page's focused text control (issue 1518): "paste" (the app
+    /// reads `UIPasteboard`, the text goes to the control as typed text) or "selectAll". The
+    /// frame loop does it (`frame_loop.rs`, `page_text_edit`).
+    pub page_text_edit: Option<&'static str>,
     /// The pod's access token that Settings saved ("" removes it); the app keeps it in the
     /// Keychain. Never logged.
     pub pod_token: Option<String>,
@@ -721,8 +725,10 @@ impl BrowserView {
     /// A long press at (`x`, `y`) device pixels: the engine opens its touch menu for the link
     /// under it (`Browser::open_link_popup`, `WebShell.openPopup`), drawn over the page. The taps
     /// that follow go to the menu through `input`. Answers `{"href","handled"}`.
-    pub fn context_menu(&mut self, page: &mut impl EngineQuery, x: i32, y: i32) -> Result<Value> {
-        let (href, handled) = self.browser.open_link_popup(page, x, y)?;
+    /// `text_entry`: a text control of the page has the focus; with no link under the press the
+    /// engine opens that control's edit menu (Select All, Paste; issue 1518).
+    pub fn context_menu(&mut self, page: &mut impl EngineQuery, x: i32, y: i32, text_entry: bool) -> Result<Value> {
+        let (href, handled) = self.browser.open_popup(page, x, y, text_entry)?;
         Ok(json!({"href":href,"handled":handled}))
     }
 
@@ -1028,6 +1034,7 @@ impl BrowserView {
             input.copy = outcome.copy.or_else(|| self.clipboard.take_written());
             input.share = outcome.share;
             input.paste = outcome.paste;
+            input.page_text_edit = outcome.page_text_edit;
             if let Some(action) = &outcome.bookmark {
                 self.toggle_bookmark(page, action)?;
                 input.redraw = true;
@@ -1391,6 +1398,15 @@ mod tests {
                         _ => json!({"control":"popupOutside"}),
                     }
                 }
+                // The page control's edit menu in small (`WebShell.pageEditRows`): row 0 Select
+                // All, row 1 Paste.
+                "shellHit" if request["shell"]["popupField"] == "page" => {
+                    match request["y"].as_u64().unwrap_or(0) {
+                        1300..1344 => json!({"control":"pageSelectAll","popupAction":{"action":"pageEdit","edit":"selectAll"}}),
+                        1344..1388 => json!({"control":"pagePaste","popupAction":{"action":"pageEdit","edit":"paste"}}),
+                        _ => json!({"control":"popupOutside"}),
+                    }
+                }
                 "shellHit" if request["shell"]["popupTabs"] == true => {
                     match request["y"].as_u64().unwrap_or(0) {
                         1300..1344 => json!({"control":"popupTab:0","popupAction":{"action":"tab",
@@ -1421,6 +1437,8 @@ mod tests {
                 "shellPopup" if request["link"].is_string() =>
                     json!({"address":request["shell"]["address"],"popup":true,"context":"link",
                         "contextLink":request["link"],"handled":true}),
+                "shellPopup" if request["textEntry"] == true =>
+                    json!({"address":request["shell"]["address"],"popup":true,"popupField":"page","handled":true}),
                 "shellPopup" => json!({"address":request["shell"]["address"],"handled":false}),
                 "shellHit" if request["y"].as_u64().is_some_and(|y| y < CHROME)
                     && request["x"].as_u64().is_some_and(|x| x >= 1100) =>
@@ -2377,7 +2395,7 @@ mod tests {
         let (mut view, mut page) = open(&log)?;
         view.frame_done(5, None, [1206, 2334], true);
         let link = "https://example.org/linked";
-        let menu = view.context_menu(&mut page, 300, 1200)?;
+        let menu = view.context_menu(&mut page, 300, 1200, false)?;
         assert_eq!(menu, json!({"href":link,"handled":true}));
         let asked = log.borrow().iter().rev().find(|(_, r)| r["op"] == "shellPopup").map(|(_, r)| r.clone())
             .ok_or("no menu request")?;
@@ -2395,27 +2413,58 @@ mod tests {
         let copied = tap(&mut view, &mut page, 1300 + 2 * 44 + 5)?;
         assert_eq!(copied.copy.as_deref(), Some(link));
         assert!(view.browser.shell().is_some_and(|shell| shell["popup"] == false));
-        view.context_menu(&mut page, 300, 1200)?;
+        view.context_menu(&mut page, 300, 1200, false)?;
         let shared = tap(&mut view, &mut page, 1300 + 3 * 44 + 5)?;
         assert_eq!(shared.share.as_deref(), Some(link));
-        view.context_menu(&mut page, 300, 1200)?;
+        view.context_menu(&mut page, 300, 1200, false)?;
         let open = tap(&mut view, &mut page, 1305)?;
         assert_eq!(open.destination.map(|to| to.url).as_deref(), Some(link));
-        view.context_menu(&mut page, 300, 1200)?;
+        view.context_menu(&mut page, 300, 1200, false)?;
         let tab = tap(&mut view, &mut page, 1300 + 44 + 5)?.tab.ok_or("no tab")?;
         assert!(matches!(tab.change, shared::TabChange::Open { active: 1, .. }));
         // A tap outside the menu closes it and does nothing else; the page does not get it.
-        view.context_menu(&mut page, 300, 1200)?;
+        view.context_menu(&mut page, 300, 1200, false)?;
         let outside = tap(&mut view, &mut page, 300)?;
         assert!(outside.copy.is_none() && outside.share.is_none() && outside.destination.is_none());
         // Escape closes it.
-        view.context_menu(&mut page, 300, 1200)?;
+        view.context_menu(&mut page, 300, 1200, false)?;
         log.borrow_mut().clear();
         let escape = view.input(&mut page, &event(KEY, 0x29, 0))?;
         assert!(escape.consumed && escape.redraw);
         assert_eq!(ops(&log), [(0, "shellPopup:close".to_owned())]);
         // A press with no link: no href and no menu.
-        assert_eq!(view.context_menu(&mut page, 300, 300)?, json!({"href":null,"handled":false}));
+        assert_eq!(view.context_menu(&mut page, 300, 300, false)?, json!({"href":null,"handled":false}));
+        Ok(())
+    }
+
+    /// Issue 1518 (owner, iPhone, 2026-12-08: "Although I can type in there, I cannot paste or
+    /// select"): while a text control of the page has the focus, a long press gives the engine's
+    /// edit menu for it (the fact `textEntry` goes with the press), and its rows ask the frame
+    /// loop for a page edit: Paste (the app reads the pasteboard) and Select All.
+    #[test]
+    fn a_long_press_with_a_focused_page_control_opens_its_edit_menu_and_its_rows_ask_for_page_edits() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        view.frame_done(5, None, [1206, 2334], true);
+        // No text control has the focus: no menu where there is no link.
+        assert_eq!(view.context_menu(&mut page, 300, 300, false)?, json!({"href":null,"handled":false}));
+        let asked = log.borrow().iter().rev().find(|(_, r)| r["op"] == "shellPopup").map(|(_, r)| r.clone())
+            .ok_or("no menu request")?;
+        assert_eq!(asked["textEntry"], json!(false));
+        assert_eq!(view.context_menu(&mut page, 300, 300, true)?, json!({"href":null,"handled":true}));
+        let row = |view: &mut BrowserView, page: &mut Fake, y: i32| -> Result<Input> {
+            assert!(view.input(page, &event(TOUCH_DOWN, 300, y))?.consumed);
+            view.input(page, &event(TOUCH_UP, 300, y))
+        };
+        let paste = row(&mut view, &mut page, 1344 + 5)?;
+        assert!(paste.consumed && paste.redraw);
+        assert_eq!((paste.page_text_edit, paste.paste, paste.copy.as_deref()), (Some("paste"), None, None));
+        view.context_menu(&mut page, 300, 300, true)?;
+        let all = row(&mut view, &mut page, 1305)?;
+        assert_eq!(all.page_text_edit, Some("selectAll"));
+        // A tap outside the menu closes it and asks for nothing.
+        view.context_menu(&mut page, 300, 300, true)?;
+        assert_eq!(row(&mut view, &mut page, 300)?.page_text_edit, None);
         Ok(())
     }
 

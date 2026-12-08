@@ -45,9 +45,16 @@ def mutableTextControl (d : Dom) (n : NodeId) : Bool :=
   | "input" => mutable && textInputTypes.contains (inputTypeState (attr "type"))
   | _ => false
 
-/-- The command a key runs in a text control: its editing command, when a text control
-has it. -/
+/-- Select All in a text control: A with Control or Meta (Command), no Alt or Shift, as
+browsers select the whole value (issue https://github.com/danbri/factoidal-core/issues/1518;
+the iOS edit menu's Select All and UIKit's `selectAll:` send Command-A). -/
+def isSelectAllKey (k : KeyInput) : Bool :=
+  (k.ctrl || k.cmd) && !k.alt && !k.shift && lower k.key == "a"
+
+/-- The command a key runs in a text control: Select All (`isSelectAllKey`), else its
+editing command, when a text control has it. -/
 def textKeyCommand (k : KeyInput) : Option (String × String) :=
+  if isSelectAllKey k then some ("selectall", "") else
   match keyCommand k with
   | some (c, v) => if textCommands.contains c then some (c, v) else none
   | none => none
@@ -71,16 +78,20 @@ theorem textKeyCommand_text (k : KeyInput) (c v : String) (h : textKeyCommand k 
     textCommands.contains c = true := by
   unfold textKeyCommand at h
   split at h
+  · simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    decide
   · split at h
-    · cases h; assumption
+    · split at h
+      · cases h; assumption
+      · cases h
     · cases h
-  · cases h
 
 /-- Typing. Says: a key that makes one character, with no Control, Meta or Alt held,
 inserts exactly that character in a text control. -/
 theorem textKeyCommand_printable (key : String) (shift : Bool) (h : key.length = 1) :
     textKeyCommand { key, shift } = some ("inserttext", key) := by
-  simp [textKeyCommand, keyCommand_printable key shift h, textCommands]
+  simp [textKeyCommand, isSelectAllKey, keyCommand_printable key shift h, textCommands]
 
 /-- Shortcuts. Says: a key held with Control or Meta inserts no text in a text control
 (Control-B is not a character). -/
@@ -90,11 +101,13 @@ theorem textKeyCommand_modified (k : KeyInput) (h : k.ctrl = true ∨ k.cmd = tr
   have := keyCommand_modified k h v
   unfold textKeyCommand at hk
   split at hk
-  · rename_i c w hc
-    split at hk
-    · cases hk; exact this hc
+  · simp at hk
+  · split at hk
+    · rename_i c w hc
+      split at hk
+      · cases hk; exact this hc
+      · cases hk
     · cases hk
-  · cases hk
 
 /-- One line. Says: no key breaks a line in a single-line control. -/
 theorem textKeyCommandIn_single (k : KeyInput) (v : String) :
@@ -116,6 +129,10 @@ theorem textKeyCommandIn_single (k : KeyInput) (v : String) :
 #guard textKeyCommand { key := "Delete" } == some ("forwarddelete", "")
 #guard textKeyCommand { key := "Enter" } == some ("insertparagraph", "")
 #guard textKeyCommand { key := "b", ctrl := true } == none
+#guard textKeyCommand { key := "a", cmd := true } == some ("selectall", "")
+#guard textKeyCommand { key := "A", ctrl := true } == some ("selectall", "")
+#guard textKeyCommand { key := "a", cmd := true, shift := true } == none
+#guard textKeyCommand { key := "a" } == some ("inserttext", "a")
 #guard textKeyCommand { key := "ArrowLeft" } == none
 #guard textKeyCommandIn true { key := "Enter" } == some ("insertlinebreak", "")
 #guard textKeyCommandIn false { key := "Enter" } == none

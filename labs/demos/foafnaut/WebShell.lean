@@ -427,10 +427,15 @@ def popupLabel (boring : Bool) (name : String) : String :=
   | true, "popupPasteGo" => "Paste and Go"
   | false, "popupPasteGo" => "Paste and go"
   | true, "popupCopyAddress" => "Copy"
+  -- The edit menu of a text control of the page (issue 1518): UIKit's labels.
+  | _, "pagePaste" => "Paste"
+  | true, "pageSelectAll" => "Select All"
+  | false, "pageSelectAll" => "Select all"
   | false, "popupCopyAddress" => "Copy address"
   | _, _ => ""
 
-/-- The touch menu is shown: open on a link, on the list of tabs, or on the address field. -/
+/-- The touch menu is shown: open on a link, on the list of tabs, on the address field, or on a
+text control of the page. -/
 def popupShown (s : Shell) : Bool :=
   s.popup && (s.popupTabs || s.popupField != "" || (s.context == "link" && !s.contextLink.isEmpty))
 
@@ -448,10 +453,20 @@ def fieldEditRows (s : Shell) : List String :=
 its address field. -/
 def fieldAddressRows : List String := ["popupPasteGo","popupCopyAddress"]
 
+/-- The rows of the edit menu of a text control of the page that has the focus (issue 1518), as
+UIKit's edit menu gives them for a text field with a caret: Select All, then Paste. The shell does
+not hold the control's value or selection (the page's script session does), so Cut and Copy are
+not offered: https://github.com/danbri/factoidal-core/issues/1518. -/
+def pageEditRows : List String := ["pageSelectAll","pagePaste"]
+
 /-- What a row of an address field menu asks: ("edit", the `edit` action) for Cut, Copy and
 Select All; ("paste", "paste" or "pasteGo"), for which the host reads its pasteboard and gives
-the text back (`Shell.edit`); ("copy", "") for Copy of the whole address (`copyText`). -/
+the text back (`Shell.edit`); ("copy", "") for Copy of the whole address (`copyText`). A row of
+the page control's menu asks ("pageEdit", "paste" or "selectAll"): the host reads its pasteboard
+and types the text into the page's focused control, or sends it Select All. -/
 def fieldAction : String → Option (String × String)
+  | "pagePaste" => some ("pageEdit","paste")
+  | "pageSelectAll" => some ("pageEdit","selectAll")
   | "fieldCut" => some ("edit","cut")
   | "fieldCopy" => some ("edit","copy")
   | "fieldSelectAll" => some ("edit","selectAll")
@@ -471,6 +486,7 @@ def popupRows (s : Shell) : List String :=
     ((List.range (min s.tabs.size popupTabRows)).map fun i => s!"popupTab:{i}") ++ ["popupNewTab","popupCloseTab"]
   else if s.popupField == "edit" then fieldEditRows s
   else if s.popupField == "address" then fieldAddressRows
+  else if s.popupField == "page" then pageEditRows
   else popupItems
 
 /-- The tab control of a row of the list of tabs (`WebHistory.controlTabChange`): select tab
@@ -506,7 +522,7 @@ def popupAction : String → Option String
 
 private def popupWidth (s : Shell) (width : Nat) : Nat := min (270*unit s) (width-min width (32*unit s))
 /-- The edit menu has no title, as UIKit's has none. -/
-private def popupTitleHeight (s : Shell) : Nat := if s.popupField == "edit" then 0 else 36*unit s
+private def popupTitleHeight (s : Shell) : Nat := if s.popupField == "edit" || s.popupField == "page" then 0 else 36*unit s
 private def popupRowHeight (s : Shell) : Nat := 44*unit s
 /-- The touch menu's height: the title and the rows. -/
 def popupHeight (s : Shell) : Nat := popupTitleHeight s+(popupRows s).length*popupRowHeight s
@@ -560,6 +576,19 @@ def Shell.openFieldPopup (s : Shell) (boring : Bool) (width x : Nat) : Shell :=
   let left := min (width-min width (w+margin)) (max margin (x-min x (w/2)))
   {opened with popupX := left, popupY := height opened width+8*u}
 
+/-- A long press at (`x`, `y`) on the page's part of the window while a text control of the page
+has the focus (`textEntry` of the last script turn, a fact the host gives) opens that control's
+edit menu (issue 1518), not on a shown menu. -/
+def pagePopupAccepts (s : Shell) (textEntry : Bool) (width rows x y : Nat) : Bool :=
+  textEntry && !popupShown s && x < width && y < rows && y ≥ height s width
+
+/-- Open the edit menu of the page's focused text control near a press at (`x`, `y`). -/
+def Shell.openPagePopup (s : Shell) (boring : Bool) (width rows x y : Nat) : Shell :=
+  let closed : Shell := {s with menu := false, context := "", contextLink := "", contextSelection := false}
+  let opened : Shell := {closed with popup := true, popupTabs := false, popupField := "page", popupBoring := boring}
+  let (px,py) := popupPlace opened width rows x y
+  {opened with popupX := px, popupY := py}
+
 /-- Close the touch menu. -/
 def Shell.closePopup (s : Shell) : Shell :=
   {s with popup := false, popupTabs := false, context := "", popupField := "", contextLink := "", contextSelection := false}
@@ -585,7 +614,7 @@ def popupHit (s : Shell) (width x y : Nat) : String :=
 the list of tabs. -/
 def popupTitle (s : Shell) (width : Nat) : String :=
   if s.popupTabs then "Tabs" else
-  if s.popupField == "edit" then "" else
+  if s.popupField == "edit" || s.popupField == "page" then "" else
   let text := if s.popupField == "address" then s.address else s.contextLink
   let w := popupWidth s width
   let room := (w-min w (32*unit s))/(6*smallDot s)
@@ -682,7 +711,8 @@ def pressable (s : Shell) (name : String) : Bool :=
   | ["bookmark"] => s.bookmarks
   | ["copyAddress"] | ["pasteGo"] => s.menu && s.context == ""
   | ["popupOpen"] | ["popupOpenTab"] | ["popupCopy"] | ["popupShare"] => popupShown s && !s.popupTabs && s.popupField == ""
-  | ["fieldCut"] | ["fieldCopy"] | ["fieldPaste"] | ["fieldSelectAll"] | ["popupPasteGo"] | ["popupCopyAddress"] =>
+  | ["fieldCut"] | ["fieldCopy"] | ["fieldPaste"] | ["fieldSelectAll"] | ["popupPasteGo"] | ["popupCopyAddress"]
+  | ["pagePaste"] | ["pageSelectAll"] =>
     popupShown s && (popupRows s).contains name
   | ["popupTab",_] | ["popupNewTab"] | ["popupCloseTab"] => popupShown s && s.popupTabs
   | ["menuBack"] => (contextItems s).contains "menuBack" && s.canBack
@@ -3325,7 +3355,7 @@ def Shell.ofJson (j : JSON.Json) : Shell :=
     contextLink := str j "contextLink", contextSelection := flag j "contextSelection",
     popup := flag j "popup", popupX := nat j "popupX", popupY := nat j "popupY",
     popupBoring := j.field? "popupBoring" != some (.bool false), popupTabs := flag j "popupTabs",
-    popupField := (match str j "popupField" with | "edit" => "edit" | "address" => "address" | _ => ""),
+    popupField := (match str j "popupField" with | "edit" => "edit" | "address" => "address" | "page" => "page" | _ => ""),
     loadKnown := (j.field? "loadProgress").isSome,
     loadMs := ((j.field? "loadProgress").map (nat · "elapsedMs")).getD 0,
     loadDocument := ((j.field? "loadProgress").map (flag · "document")).getD false,
@@ -3658,6 +3688,17 @@ private def editPress : Shell := caretField.openFieldPopup true 1170 600
 #guard !popupShown (editPress.edit "selectAll").1 && !popupShown (editPress.key 123) && !popupShown editPress.closePopup
 -- Not on a shown menu or a folded chrome.
 #guard fieldPopupAccepts unfocusedField (some "address") && !fieldPopupAccepts addressPress (some "address")
+/-! The edit menu of a page text control (issue 1518): Select All and Paste, no title; a row asks
+the host for a page edit. Only while the page says a text control has the focus. -/
+private def pagePress : Shell := unfocusedField.openPagePopup true 1170 2532 600 1200
+#guard popupShown pagePress && popupRows pagePress == ["pageSelectAll","pagePaste"] && popupTitle pagePress 1170 == ""
+#guard (popupRows pagePress).map (popupRowLabel pagePress) == ["Select All","Paste"]
+#guard (popupRows pagePress).map fieldAction == [some ("pageEdit","selectAll"),some ("pageEdit","paste")]
+#guard (popupBoxes pagePress 1170).all fun (name,x,y,w,h) => h == 0 || hit pagePress 1170 (x+w/2) (y+h/2) == some name
+#guard pressable pagePress "pagePaste" && !pressable pagePress "fieldPaste" && !pressable editPress "pagePaste"
+#guard (Shell.ofJson pagePress.editJson).popupField == "page" && !popupShown pagePress.closePopup
+#guard pagePopupAccepts unfocusedField true 1170 2532 600 1200 && !pagePopupAccepts unfocusedField false 1170 2532 600 1200
+#guard !pagePopupAccepts pagePress true 1170 2532 600 1200 && !pagePopupAccepts unfocusedField true 1170 2532 600 10
 #guard !fieldPopupAccepts unfocusedField (some "reload") && !fieldPopupAccepts {unfocusedField with collapse := 50} (some "address")
 -- A paste of a long wrapped address: the line breaks and the white space around them go, and the
 -- whole text is in the field with the caret at its end.
