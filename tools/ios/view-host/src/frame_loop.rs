@@ -87,6 +87,43 @@ pub struct FrameLoop {
     host_action: bool,
     /// Split lines printed (`split_line`).
     split_lines: u32,
+    /// `now_seconds` when the loop was made, and at the start of the last tick's work.
+    created: f64,
+    last_tick_start: f64,
+    /// The parts of the current tick outside the render call (ms), for `split_line`.
+    tick: TickSplit,
+    /// Sums from the loop's creation to the first presented frame; printed once then
+    /// (`bubblepopStartup`), and None after that.
+    startup: Option<Startup>,
+}
+
+/// The parts of one tick outside the render call, in ms.
+#[derive(Clone, Copy, Default)]
+struct TickSplit {
+    /// From the display tick (vsync time given by the host) to the start of the work; negative or
+    /// absurd values (another clock) are kept out of the records.
+    lag: f64,
+    /// Since the start of the previous tick.
+    gap: f64,
+    /// Document start or resize start (the engine session and the page's first script run).
+    start: f64,
+    /// The script presentation turn and the network turn.
+    presentation: f64,
+    network: f64,
+}
+
+/// Startup phases (ms), from `bpk_loop_create` to the first presented frame (issue 1495: on the
+/// moto g06 the first frame of a second start took 5.35 s, of which the render call was 0.35 s).
+#[derive(Clone, Copy, Default)]
+struct Startup {
+    first_tick_after_create: f64,
+    document_start: f64,
+    presentation: f64,
+    network: f64,
+    render: f64,
+    ticks: u32,
+    renders: u32,
+    skipped: u32,
 }
 
 fn text(pointer: *const c_char) -> Option<String> {
@@ -306,6 +343,9 @@ impl FrameLoop {
         self.commands_gen += 1;
         self.full_turn_sent = false;
         self.policy.reset_document();
+        // A new document: its own startup line, from the commit to its first presented frame.
+        self.startup = Some(Startup::default());
+        self.created = now_seconds();
     }
 
     /// The bits of `bpk_view_input` (or of a menu choice) as loop state; the answer bits.
@@ -399,6 +439,17 @@ impl FrameLoop {
 
     fn tick(&mut self, surface: *mut c_void, now: f64, target: f64, width_units: f64, height_units: f64,
         screen_scale: f64) -> u32 {
+        let tick_start = now_seconds();
+        self.tick = TickSplit { lag: (tick_start - now) * 1000.0, ..TickSplit::default() };
+        if self.last_tick_start > 0.0 {
+            self.tick.gap = (tick_start - self.last_tick_start) * 1000.0;
+        }
+        if let Some(s) = self.startup.as_mut() {
+            if s.ticks == 0 {
+                s.first_tick_after_create = (tick_start - self.created) * 1000.0;
+            }
+            s.ticks += 1;
+        }
         if !self.period.open() {
             self.period.begin(now, process_cpu_ms());
             self.period_start = now;
@@ -408,6 +459,11 @@ impl FrameLoop {
             eprintln!("{{\"bubblepopIdleEnded\":true}}");
         }
         self.period.ticks += 1;
+        self.period.lag(self.tick.lag);
+        if self.last_tick_start > 0.0 {
+            self.period.tick_gap(self.tick.gap);
+        }
+        self.last_tick_start = tick_start;
         if self.navigation_loading {
             self.poll_navigation();
         }
@@ -436,13 +492,28 @@ impl FrameLoop {
         } else {
             self.start_document(now, width, height, zoom);
         }
+        let started_at = now_seconds();
         self.presentation_turn(turn_ms, width, height, zoom);
+        let presented_at = now_seconds();
         self.network_turn(turn_ms, width, height, zoom);
+        let turns_end = now_seconds();
+        self.tick.start = (started_at - frame_start) * 1000.0;
+        self.tick.presentation = (presented_at - started_at) * 1000.0;
+        self.tick.network = (turns_end - presented_at) * 1000.0;
+        self.period.turns_took((turns_end - frame_start) * 1000.0);
+        if let Some(s) = self.startup.as_mut() {
+            s.document_start += self.tick.start;
+            s.presentation += self.tick.presentation;
+            s.network += self.tick.network;
+        }
         self.last_size = (width, height);
         let facts = FrameFacts { width, height, animated: self.animated_gen, commands: self.commands_gen,
             turn_this_tick: self.turn_this_tick };
         if self.policy.skip(&facts) {
             self.period.skipped += 1;
+            if let Some(s) = self.startup.as_mut() {
+                s.skipped += 1;
+            }
             self.record(now);
             return self.after_tick(false, false, false, false, now, true);
         }
@@ -468,6 +539,10 @@ impl FrameLoop {
         };
         let end = now_seconds();
         self.period.renders += 1;
+        if let Some(s) = self.startup.as_mut() {
+            s.renders += 1;
+            s.render += (end - render_start) * 1000.0;
+        }
         self.split_line(result, (end - frame_start) * 1000.0, (end - render_start) * 1000.0);
         if result != 2 {
             self.period.frame((end - frame_start) * 1000.0, (end - render_start) * 1000.0);
@@ -478,6 +553,9 @@ impl FrameLoop {
             eprintln!("{}", json!({"bubblepopRender":{"result":result}}));
         }
         let first_shown = after.shown && !(self.origin > 0.0);
+        if after.shown {
+            self.startup_line(end);
+        }
         if after.shown {
             unsafe { crate::bpk_view_presented(&mut *view) };
             if !(self.origin > 0.0) {
@@ -509,9 +587,25 @@ impl FrameLoop {
         for (name, value) in names.iter().zip(t.iter()).take(n) {
             split.insert((*name).into(), json!((value * 10.0).round() / 10.0));
         }
+        let r = |v: f64| if v.is_finite() { json!((v * 10.0).round() / 10.0) } else { Value::Null };
+        let lag = if (0.0..=10_000.0).contains(&self.tick.lag) { r(self.tick.lag) } else { Value::Null };
         eprintln!("{}", json!({"bubblepopFrameSplit":{"result":result,
             "frameMs":(frame_ms * 10.0).round() / 10.0, "renderMs":(render_ms * 10.0).round() / 10.0,
-            "ms":split}}));
+            "ms":split, "tick":{"lag":lag, "gap":r(self.tick.gap), "documentStart":r(self.tick.start),
+            "presentation":r(self.tick.presentation), "network":r(self.tick.network)}}}));
+    }
+
+    /// One `bubblepopStartup` line at the first presented frame: ms from `bpk_loop_create` to
+    /// the first tick (the host's surface and first vsync), the document start, the script
+    /// turns, the render calls (pipelines compiled, fonts prepared) and the total.
+    fn startup_line(&mut self, end: f64) {
+        let Some(s) = self.startup.take() else { return };
+        let r = |v: f64| (v * 10.0).round() / 10.0;
+        eprintln!("{}", json!({"bubblepopStartup":{"side":"engine",
+            "totalMs":r((end - self.created) * 1000.0), "firstTickAfterCreateMs":r(s.first_tick_after_create),
+            "documentStartMs":r(s.document_start), "presentationMs":r(s.presentation),
+            "networkMs":r(s.network), "renderMs":r(s.render), "ticks":s.ticks, "renders":s.renders,
+            "skipped":s.skipped}}));
     }
 
     fn after_tick(&mut self, shown: bool, rendered: bool, native_animation: bool, rescale: bool, now: f64,
@@ -601,6 +695,10 @@ unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *const c_char, u
         device: DeviceFacts::default(),
         host_action: false,
         split_lines: 0,
+        created: now_seconds(),
+        last_tick_start: 0.0,
+        tick: TickSplit::default(),
+        startup: Some(Startup::default()),
     }))
 }
 

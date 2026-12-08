@@ -214,6 +214,16 @@ pub struct Period {
     pub renders: u32,
     pub turns: u32,
     pub skipped: u32,
+    /// Script work of the ticks (document start, resize start, presentation and network turns),
+    /// in ms: the part of a frame outside the render call (issue 1495, moto g06: 385 of 425 ms).
+    turn_ms: f64,
+    /// The time from the display tick (vsync) to the start of the tick's work, in ms, and the
+    /// number of ticks that gave it (a host whose tick time has another clock gives none).
+    lag_ms: f64,
+    lag_ticks: u32,
+    lag_ms_max: f64,
+    /// The longest time from one tick's start to the next one's, in ms.
+    tick_gap_ms_max: f64,
 }
 
 const PERIOD_FRAMES: usize = 512;
@@ -238,6 +248,29 @@ impl Period {
             self.frame_ms.push(frame_ms);
         }
         self.render_ms += render_ms;
+    }
+
+    /// The script work of one tick, in ms (see `turn_ms`).
+    pub fn turns_took(&mut self, ms: f64) {
+        if ms.is_finite() && ms >= 0.0 {
+            self.turn_ms += ms;
+        }
+    }
+
+    /// The vsync lag of one tick (see `lag_ms`); values outside 0 to 10 s are another clock.
+    pub fn lag(&mut self, ms: f64) {
+        if ms.is_finite() && (0.0..=10_000.0).contains(&ms) {
+            self.lag_ms += ms;
+            self.lag_ticks += 1;
+            self.lag_ms_max = self.lag_ms_max.max(ms);
+        }
+    }
+
+    /// The time since the start of the previous tick, in ms.
+    pub fn tick_gap(&mut self, ms: f64) {
+        if ms.is_finite() && ms >= 0.0 {
+            self.tick_gap_ms_max = self.tick_gap_ms_max.max(ms);
+        }
     }
 
     /// The record line when the period is 1 s or longer (then a new period starts at `now`),
@@ -265,13 +298,17 @@ impl Period {
 \"width\":{width},\"height\":{height},\"scale\":{scale:.2},\"ticks\":{ticks},\"renders\":{r},\
 \"turns\":{turns},\"skipped\":{skipped},\"cpuMs\":{cpu:.1},\"cpuShare\":{share:.2},\
 \"rssMb\":{rss:.1},\"rssPeakMb\":{peak:.1},\"threads\":{threads},\"thermal\":\"{thermal}\",\
-\"lowPower\":{low},\"displayHz\":{hz:.0}}}",
+\"lowPower\":{low},\"displayHz\":{hz:.0},\"turnMsMean\":{tmean:.1},\"lagMsMean\":{lmean:.1},\
+\"lagMsMax\":{lmax:.1},\"tickGapMsMax\":{gap:.1}}}",
             fps = count as f64 / seconds,
             rmean = self.render_ms / f64::from(renders),
             ticks = self.ticks, r = self.renders, turns = self.turns, skipped = self.skipped,
             share = cpu / (seconds * 1000.0), rss = p.rss_mb, peak = p.rss_peak_mb,
             threads = p.threads, thermal = json_text(&d.thermal), low = d.low_power,
-            hz = d.display_hz);
+            hz = d.display_hz,
+            tmean = self.turn_ms / f64::from(self.ticks.max(1)),
+            lmean = self.lag_ms / f64::from(self.lag_ticks.max(1)), lmax = self.lag_ms_max,
+            gap = self.tick_gap_ms_max);
         *self = Period::default();
         self.begin(now, p.cpu_ms);
         Some(line)
@@ -434,6 +471,13 @@ mod tests {
         period.frame(30.0, 20.0);
         period.frame(12.0, 6.0);
         period.renders = 3;
+        period.ticks = 4;
+        period.turns_took(400.0);
+        period.lag(2.0);
+        period.lag(6.0);
+        period.lag(-5000.0); // another clock: not counted
+        period.tick_gap(450.0);
+        period.tick_gap(17.0);
         assert!(period.record(10.5, &p0, &d, 1, 1, 1.0, "android").is_none());
         let p1 = ProcessFacts { cpu_ms: 400.0, rss_mb: 180.25, rss_peak_mb: 200.0, threads: 30 };
         let line = period.record(11.0, &p1, &d, 720, 1600, 2.0, "android").expect("a record");
@@ -445,6 +489,10 @@ mod tests {
         assert!(line.contains("\"rssMb\":180.2") || line.contains("\"rssMb\":180.3"), "{line}");
         assert!(line.contains("\"thermal\":\"nonex\""), "{line}");
         assert!(line.contains("\"displayHz\":90"), "{line}");
+        assert!(line.contains("\"turnMsMean\":100.0"), "{line}");
+        assert!(line.contains("\"lagMsMean\":4.0"), "{line}");
+        assert!(line.contains("\"lagMsMax\":6.0"), "{line}");
+        assert!(line.contains("\"tickGapMsMax\":450.0"), "{line}");
         assert!(period.open(), "a new period starts at once");
         assert!(period.idle(11.5, 450.0).contains("\"cpuMs\":50.0"));
         assert!(!period.open());

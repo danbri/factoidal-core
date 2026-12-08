@@ -7,10 +7,13 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PerformanceHintManager;
 import android.os.PowerManager;
+import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Choreographer;
@@ -18,6 +21,7 @@ import android.view.Display;
 import android.view.Gravity;
 import android.view.SurfaceHolder;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -56,6 +60,12 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
     private static final long RENDER_STACK_BYTES = 64L << 20;
 
     private PageView page;
+    /** "Foafnaut: starting" over the black surface until the first presented frame (a state
+     *  label: the first start compiled pipelines for 24 s on the moto g06, 2026-12-08, and the
+     *  person saw only a black screen). Main thread only. */
+    private TextView starting;
+    /** uptimeMillis at onCreate, for the startup line. */
+    private long createdMs;
     private final Handler main = new Handler(Looper.getMainLooper());
     private RenderThread renderThread;
     private Handler render;
@@ -70,6 +80,15 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
     private long lastDeviceMs;
     private boolean memoryWarning;
     private final Choreographer.FrameCallback frame = this::doFrame;
+    /** The first presented frame after start or after a new surface; ms of the surface change. */
+    private boolean presentedSinceSurface;
+    private long surfaceSetMs;
+    private int surfaces;
+    /** Android's performance hint session for the render thread (API 31 and later): the work of
+     *  each tick is reported against the display period, so the scheduler gives the thread a
+     *  big core and a higher clock (ADPF). Null where there is none. */
+    private PerformanceHintManager.Session hint;
+    private long hintTargetNs;
 
     /** A Looper thread with a large stack. The main thread waits only for its Handler to exist
      *  (the thread start), never for work on it. */
@@ -80,6 +99,11 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
 
         @Override
         public void run() {
+            // The engine and the frame loop run here: the display priority of a UI thread, so
+            // that the scheduler does not leave this thread on a little core at low clock
+            // (moto g06: 2 Cortex-A75 and 6 Cortex-A55).
+            try { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY); }
+            catch (RuntimeException e) { Log.w(TAG, "{\"foafnautAndroid\":{\"threadPriority\":\"refused\"}}"); }
             Looper.prepare();
             synchronized (this) {
                 handler = new Handler(Looper.myLooper());
@@ -126,6 +150,13 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
             }
             return insets;
         });
+        starting = new TextView(this);
+        starting.setText("Foafnaut: starting");
+        starting.setTextColor(0xffb0b0b0);
+        starting.setTextSize(16);
+        root.addView(starting, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        createdMs = SystemClock.uptimeMillis();
         setContentView(root);
         renderThread = new RenderThread();
         renderThread.start();
@@ -135,12 +166,15 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
 
     /** Render thread: the fonts copy (18 MB on the first start) and the engine session. */
     private void start(String roots, int layers, int browser) {
+        long t0 = SystemClock.uptimeMillis();
         try {
             if (roots != null) BubblePopNative.setTlsRoots(roots);
             byte[] bytes = readAsset("FirstPage.html");
             String html = new String(bytes, StandardCharsets.UTF_8);
             File fonts = new File(getFilesDir(), "fonts");
+            long t1 = SystemClock.uptimeMillis();
             copyAssetDir(getAssets(), "fonts", fonts);
+            long t2 = SystemClock.uptimeMillis();
             String commit = "";
             try { commit = new String(readAsset("build-commit.txt"), StandardCharsets.UTF_8).trim(); }
             catch (IOException e) { /* a build with no commit file */ }
@@ -153,6 +187,11 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
                     new File(getFilesDir(), "Foafnaut").getAbsolutePath(),
                     new File(getCodeCacheDir(), "gpu-pipelines").getAbsolutePath(), commit, browser, 1, layers);
             if (host == 0) throw new IOException("the engine session did not start");
+            long t3 = SystemClock.uptimeMillis();
+            Log.i(TAG, "{\"bubblepopStartup\":{\"side\":\"host\",\"threadStartMs\":" + (t0 - createdMs)
+                    + ",\"pageReadMs\":" + (t1 - t0) + ",\"fontsCopyMs\":" + (t2 - t1)
+                    + ",\"createMs\":" + (t3 - t2) + ",\"sinceOnCreateMs\":" + (t3 - createdMs) + "}}");
+            startHint();
             started = true;
             schedule();
         } catch (IOException e) {
@@ -170,16 +209,29 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
         if (r != null) r.post(() -> { if (host != 0) take(call.run(host)); });
     }
 
-    @Override public void surfaceCreated(SurfaceHolder h) {}
+    @Override
+    public void surfaceCreated(SurfaceHolder h) {
+        Log.i(TAG, "{\"bubblepopSurface\":\"created\",\"uptimeMs\":" + SystemClock.uptimeMillis() + "}");
+    }
 
     @Override
     public void surfaceChanged(SurfaceHolder h, int format, int w, int hgt) {
         density = getResources().getDisplayMetrics().density;
         android.view.Surface surface = h.getSurface();
+        int orientation = getResources().getConfiguration().orientation;
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        Log.i(TAG, "{\"bubblepopSurface\":\"changed\",\"width\":" + w + ",\"height\":" + hgt
+                + ",\"orientation\":\"" + (orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                        ? "landscape" : orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT ? "portrait" : "other")
+                + "\",\"displayWidth\":" + dm.widthPixels + ",\"displayHeight\":" + dm.heightPixels
+                + ",\"density\":" + dm.density + ",\"uptimeMs\":" + SystemClock.uptimeMillis() + "}");
         render.post(() -> {
             if (host == 0) return;
             BubblePopNative.setSurface(host, surface);
             surfaceReady = true;
+            surfaces++;
+            presentedSinceSurface = false;
+            surfaceSetMs = SystemClock.uptimeMillis();
             surfaceWidth = w;
             surfaceHeight = hgt;
             schedule();
@@ -192,6 +244,7 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
      *  same device, with its pipelines and layer textures kept (view host, replace_surface). */
     @Override
     public void surfaceDestroyed(SurfaceHolder h) {
+        Log.i(TAG, "{\"bubblepopSurface\":\"destroyed\",\"uptimeMs\":" + SystemClock.uptimeMillis() + "}");
         render.post(() -> {
             surfaceReady = false;
             if (host != 0) BubblePopNative.setSurface(host, null);
@@ -201,11 +254,13 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
     @Override
     protected void onResume() {
         super.onResume();
+        Log.i(TAG, "{\"bubblepopLifecycle\":\"resume\",\"uptimeMs\":" + SystemClock.uptimeMillis() + "}");
         render.post(() -> { resumed = true; schedule(); });
     }
 
     @Override
     protected void onPause() {
+        Log.i(TAG, "{\"bubblepopLifecycle\":\"pause\",\"uptimeMs\":" + SystemClock.uptimeMillis() + "}");
         render.post(() -> resumed = false);
         super.onPause();
     }
@@ -225,6 +280,19 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
     /** Render thread: takes the answer bits of the engine: the next frame, the keyboard, a host
      *  action. */
     private void take(int bits) {
+        if ((bits & BubblePopNative.PRESENTED) != 0 && !presentedSinceSurface) {
+            // Which black screen (start, return to the app, navigation) ends here, and when.
+            presentedSinceSurface = true;
+            Log.i(TAG, "{\"bubblepopSurface\":\"firstPresented\",\"surface\":" + surfaces
+                    + ",\"msAfterSurface\":" + (SystemClock.uptimeMillis() - surfaceSetMs)
+                    + ",\"msAfterOnCreate\":" + (SystemClock.uptimeMillis() - createdMs) + "}");
+            main.post(() -> {
+                if (starting != null) {
+                    ((FrameLayout) starting.getParent()).removeView(starting);
+                    starting = null;
+                }
+            });
+        }
         if ((bits & BubblePopNative.HOST_ACTION) != 0) {
             String action = BubblePopNative.hostAction(host);
             main.post(() -> hostAction(action));
@@ -257,8 +325,36 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
         sendDeviceFacts();
         double d = density;
         double now = frameTimeNanos / 1e9;
+        long work = System.nanoTime();
         int bits = BubblePopNative.tick(host, now, now + 1.0 / displayHz, surfaceWidth / d, surfaceHeight / d, d);
+        reportHint(System.nanoTime() - work);
         take(bits);
+    }
+
+    /** Render thread: a performance hint session for this thread (API 31+), target one display
+     *  period. The tick's work time is reported after each tick. */
+    private void startHint() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return;
+        try {
+            PerformanceHintManager phm = getSystemService(PerformanceHintManager.class);
+            if (phm == null) return;
+            hintTargetNs = (long) (1e9 / displayHz);
+            hint = phm.createHintSession(new int[] {Process.myTid()}, hintTargetNs);
+            Log.i(TAG, "{\"bubblepopHint\":{\"session\":" + (hint != null) + ",\"targetMs\":"
+                    + hintTargetNs / 1e6 + ",\"preferredRateNs\":" + phm.getPreferredUpdateRateNanos() + "}}");
+        } catch (RuntimeException e) {
+            Log.w(TAG, "{\"bubblepopHint\":{\"error\":\"" + e.getClass().getSimpleName() + "\"}}");
+        }
+    }
+
+    private void reportHint(long workNs) {
+        if (hint == null || workNs <= 0) return;
+        long target = (long) (1e9 / displayHz);
+        if (target != hintTargetNs) {
+            hintTargetNs = target;
+            hint.updateTargetWorkDuration(target);
+        }
+        hint.reportActualWorkDuration(workNs);
     }
 
     /** Render thread: memory, power and thermal facts, at most once a second (frame_loop.rs
@@ -310,6 +406,7 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
     protected void onDestroy() {
         started = false;
         render.post(() -> {
+            if (hint != null) { hint.close(); hint = null; }
             if (host != 0) BubblePopNative.destroy(host);
             host = 0;
             Looper looper = Looper.myLooper();
