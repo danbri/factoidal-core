@@ -238,6 +238,10 @@ def Sync.result (s : Sync) : Json :=
 def problemOf (err : Json) : String :=
   match jStr err "code" with
   | "status" => s!"HTTP {jNat err "status"}"
+  -- A 401 that the client could not answer: no login it can do (a typed token only), or the
+  -- token was refused.
+  | "unauthorized" => "HTTP 401: the pod asks for a login" ++
+      (if jNat err "status" == 401 && (err.getString? "reason").isSome then "; it refused the access token" else "")
   | "transport" => "no connection: " ++ jStr err "message" "transport error"
   | "refused" => jStr err "reason"
   | code => code ++ (match err.getString? "reason" with | some r => ": " ++ r | none => "")
@@ -488,6 +492,9 @@ private def wireOf (o : Out) : Option (Sync × Json) :=
           jStr w2 "method" == "PUT" && (jHeaders w2 "headers").lookup "Authorization" == none
       | none => false
   | none => false
+
+#guard problemOf (.object [("code", .string "unauthorized"), ("status", .number "401")]) ==
+  "HTTP 401: the pod asks for a login"
 
 -- A redirect is not followed: the write ends, the pod is not reachable, no wire to the target.
 #guard

@@ -243,7 +243,7 @@ fn a_pod_with_authorization_answers_401_and_the_change_stays_queued() -> Result<
     one.transact(&mut page, json!({"action":"bookmark","url":"https://example.org/x","title":""}))?;
     let (jobs, reach) = one.sync(&mut page, &worker)?;
     assert_eq!(jobs, ["load"]);
-    assert_eq!(reach, "HTTP 401");
+    assert!(reach.starts_with("HTTP 401: the pod asks for a login"), "{reach}");
     assert_eq!(one.queued(), 1);
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())

@@ -20,7 +20,8 @@ A host gives a response as a status, header pairs and a body; it reads none
 of them.
 -/
 import L4Factoidal.LWS.Linkset
-import L4Factoidal.LWS.Notifications
+import L4Factoidal.LWS.UrlParts
+import L4Factoidal.LWS.Snapshot
 import L4Factoidal.Syntax.IriResolve
 import L4Factoidal.HTTP.Server
 
