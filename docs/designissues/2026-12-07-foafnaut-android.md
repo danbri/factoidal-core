@@ -472,6 +472,21 @@ Measured on Linux (4-vCPU VM, Mesa lavapipe, llvmpipe LLVM 20.1.2), `create_shad
 | plain, loop | 20,983 | 1 | 411 to 472 |
 | grouped, loop | 21,825 | 1 | 385 to 453 |
 
+With the engine of this branch (`make-shader-fixtures.py`, then `pipeline_compile_time`): plain
+20,983 bytes 403 ms, grouped 431 ms; `gpuShaders` gives a raster text of 20,946 bytes (21,509 before).
+The grouped fixture is the depth-64 form with the loop: the fixture script now gets a depth-2 form,
+because the engine sizes the group stack by the page's nesting (issue 1398).
+
+Picture: `layers_run` (native-desktop, lavapipe, scale 2, page set `tools/ios/layers-gate-pages.json`):
+ident-sound, ident-cut-paper, many-svg, click-svg, finite-animation and paint-write-reads pass;
+six pages make no layer; particle-rex fails with "sample with no composite frame" (no
+`compositeFallback` field in its frames). The same run with the engine of `main` `3b0e2c3d92` (the
+shader before the change) gives, for ident-sound, the same compare numbers at all 7 samples (pixels
+that differ by more than 16 levels from the CPU picture: 1,597, 1,048, 123, 561, 828, 3,316, 3,417;
+the same largest differences), so the GPU picture did not change. That engine made no layers for
+particle-rex; the failure comes from engine changes between `3b0e2c3d92` and `bc3ae12766` (the
+canvas work), not from this shader change, which changes only the shader text and adds an op.
+
 A factor of 3.5 to 4 on lavapipe. Expected on the Mali-G52, if the same factor holds: about 6 s in
 place of 23.8 s on a first start. Not measured on the phone. A further change (one `paintSample` call
 site for fill and stroke) gave 353 to 394 ms, inside the spread: not made.
