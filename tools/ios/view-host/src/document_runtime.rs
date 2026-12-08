@@ -161,6 +161,12 @@ impl DocumentRuntime {
         &self.url
     }
 
+    /// The address of the next document, before `load` (the font request before its scripts
+    /// start reads it: `bpk_view_document_start`).
+    pub fn set_url(&mut self, url: &str) {
+        self.url = if url.is_empty() { "about:blank" } else { url }.to_owned();
+    }
+
     /// The page script engine chosen in Settings ("" for the engine's default); it applies to
     /// the next document start (`scriptPlan` `setting`).
     pub fn set_scripts(&mut self, scripts: &str) {

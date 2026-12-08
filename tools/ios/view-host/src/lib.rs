@@ -40,6 +40,7 @@ mod subresources;
 mod tls_roots;
 mod build_id;
 mod profile;
+mod pod;
 mod tabs;
 mod surface;
 mod frame_policy;
@@ -1142,8 +1143,19 @@ unsafe extern "C" fn bpk_view_document_start(
         }
         view.runtime.set_boring_mode(view.browser.as_ref().map(|browser| browser.browser.boring_mode));
         let viewport = page_viewport(view, width, height, zoom)?;
-        // A new document: its fonts are chosen again before its first frame (desktop order).
+        // A new document: its fonts are chosen again, before its scripts start. A script that
+        // draws text into a canvas at start (Particle Rex rasters its emoji sprites once and
+        // keeps them) must find the fallback fonts held (issue
+        // https://github.com/danbri/factoidal-core/issues/1502): the engine's `bundledFonts`
+        // answer names the faces of the page's text and of its inline canvas scripts.
         view.font_plan.forget();
+        view.runtime.set_url(url);
+        let html_text = unsafe { required_text(html)? };
+        let mut frame = view.runtime.frame_request(json!({"zoomUnit": zoom}), &view.presented_links)?;
+        if let Some(browser) = view.browser.as_mut() {
+            browser.frame_fields(&mut view.session, &mut frame, f64::from(zoom) / 100.0)?;
+        }
+        prepare_fonts(view, html_text, &frame, [width, height]);
         view.runtime.load(&mut view.session, source, url, permit_audio != 0,
             instructions_per_ms, viewport)
     })
@@ -1435,8 +1447,11 @@ fn browser_input(view: &mut ViewHost, kind: u32, x: f64, y: f64, key: i32, flags
         bits |= INPUT_REDRAW;
     }
     if let Some(token) = input.pod_token {
-        // The app saves it in the Keychain (or removes it when empty).
-        view.host_action = Some(json!({"podToken":token}));
+        // The app saves it (or removes it when empty) where Lean says (`podTokenStore`): the
+        // Keychain on iOS; on Android a file of the app's private storage (`Risk.podTokenInPlainFile`).
+        let store = view.session.call("", &json!({"op":"podTokenStore","platform":browser_host::HOST_OS}), [1, 1])
+            .ok().and_then(|answer| answer["store"].as_str().map(str::to_owned)).unwrap_or_else(|| "keychain".to_owned());
+        view.host_action = Some(json!({"podToken":token,"store":store}));
         bits |= INPUT_HOST_ACTION;
     } else if let Some(text) = input.copy {
         view.host_action = Some(json!({"copy":text}));
@@ -1648,6 +1663,33 @@ unsafe extern "C" fn bpk_view_poll_navigation(view: &mut ViewHost) -> u32 {
             INPUT_ERROR
         }
     }
+}
+
+/// One step of the pod sync of bookmarks and history (issue 1500; `BrowserView::pod_tick`): call
+/// it from the display link. Answers `INPUT_REDRAW` when a sync ended (the star may change).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_poll_pod(view: &mut ViewHost) -> u32 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| poll_pod(view)));
+    match outcome {
+        Ok(Ok(bits)) => bits,
+        Ok(Err(error)) => {
+            eprintln!("{}", json!({"bubblepopPod":{"error":error.to_string()}}));
+            0
+        }
+        Err(_) => {
+            eprintln!("{}", json!({"bubblepopPod":{"error":"pod poll panicked"}}));
+            0
+        }
+    }
+}
+
+fn poll_pod(view: &mut ViewHost) -> Result<u32> {
+    let Some(browser) = view.browser.as_mut() else { return Ok(0) };
+    if !browser.has_pod_runner() {
+        browser.set_pod_runner(std::sync::Arc::new(pod::run));
+    }
+    let now_ms = u64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis())?;
+    Ok(if browser.pod_tick(&mut view.session, now_ms)? { INPUT_REDRAW } else { 0 })
 }
 
 fn poll_navigation(view: &mut ViewHost) -> Result<u32> {

@@ -57,6 +57,9 @@ extern char *bpk_view_document(ViewHost *);
 // A network page loads on a navigation thread (bit kBrowserLoading of bpk_view_input). The display
 // link polls it; the answer has the kBrowser* bits (4: take the document; 64: still loading).
 extern uint32_t bpk_view_poll_navigation(ViewHost *);
+// The pod sync of bookmarks and history (issue 1500): Lean says when a sync is due; it runs on
+// its own thread. Answers kBrowserRedraw when a sync ended.
+extern uint32_t bpk_view_poll_pod(ViewHost *);
 // The source of TLS trust anchors for network pages (issue 1473, step 2; owner, 2026-12-06:
 // "2A with B also implemented"): "platform" (Apple SecTrust, the default) or "webpki" (the
 // Mozilla roots in the app). Answers 1, 0 after the first TLS load (no change), -1 unknown name.
@@ -499,6 +502,8 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     double _idleCpuStartMs;
     // Inputs of the last render call, for the rule "no work when nothing changes" (drawFrame).
     BOOL _needsRender;
+    /// The display link time of the last pod poll (bpk_view_poll_pod), at most every 0.5 s.
+    CFTimeInterval _podPolled;
     // A network navigation loads on its thread: the display link runs and polls it.
     BOOL _navigationLoading;
     // A script request of the page waits or runs (bpk_view_script_network): the display link runs.
@@ -2848,6 +2853,10 @@ static double median(double *values, int count) {
         _statTickMs[_statTickCount++] = (link.timestamp - _lastTickTimestamp) * 1000.0;
     _lastTickTimestamp = link.timestamp;
     if (_navigationLoading && _host) [self pollNavigation];
+    if (_host && link.timestamp - _podPolled >= 0.5) {
+        _podPolled = link.timestamp;
+        if (bpk_view_poll_pod(_host) & kBrowserRedraw) _needsRender = YES;
+    }
     [self stepFlingTo:link.targetTimestamp];
     [self drawFrame];
 }

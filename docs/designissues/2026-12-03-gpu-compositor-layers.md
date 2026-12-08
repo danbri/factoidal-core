@@ -743,6 +743,35 @@ choice). The bindings and the WGSL of 9.6 do not change.
 the host made no submit. `BubblePopView` counts it as `compositeSameFrames`, not as a frame
 shown. The codes `1`, `0` and `-1` do not change.
 
+### 9.11 Pixel rasters: page canvases (2026-12-08, issue 1502)
+
+Tracking: https://github.com/danbri/factoidal-core/issues/1502 (canvas page frame cost in hosts with
+no layers). Before this section a page with a Canvas 2D canvas never got a composite frame: the
+engine put the whole canvas bitmap into the scene of every plain frame as an image (Particle Rex at
+402 x 874, scale 3: 5.7 MB and 117 to 128 ms of render for each frame on Linux).
+
+- Request: `compositeCanvas: true` with `compositeLayers: 1` says that the host takes pixel
+  rasters. `native-core` `LayerRequest::augment` sends it; every host that uses `native-renderer`
+  takes them. The version stays `lean-composite-v1`: the engine sends none of the fields below to a
+  host that does not ask for them.
+- A raster with `bytesSection` (in place of `dataSection` and `tilesSection`) is a pixel raster: the
+  section holds the premultiplied RGBA8 bytes of the whole texture, `width * height * 4`, row by row.
+  The host copies them into a texture of exactly that size (no raster pass, no larger pooled
+  texture).
+- `pixelUpdates`: `[{"id","x","y","width","height","bytesSection"}]`: new pixels for a rectangle of
+  a held pixel raster, copied before the composite pass. `compositeSame` is never true with an
+  update. A frame that the host does not submit (no drawable, refused) drops the textures of its
+  updates, so the next request does not name them and the engine sends their whole pixels again.
+- The engine (`WebDocument.canvasSegments`, `canvasFixedItem`, `canvasRunItems`,
+  `canvasScrollItems`; `WebLayers.Fixed.pixels`): the page scene is cut at its canvases in paint
+  order (the order of `withCanvasNodes`); each run of nodes is a scene raster (scroll tiles in the
+  browser, one target-sized raster with no chrome), each canvas a pixel raster between them, with
+  the op that scales the canvas bitmap to its layout box. The damage is the canvas's rectangle
+  drawn since the last composite frame (`Canvas.damage`; `PageCanvas.Store.sent` after each
+  composite frame). A page with CSS animations or marks keeps the plain frame.
+- Check: `python3 tools/ios/test_offline_page_draws.py --lib LIB` (Particle Rex at scale 1: one
+  pixel raster, then updates only; the picture composed on the CPU against the plain frame).
+
 ## 10. Stage 2: what the reply needs for an animated opacity of a layer
 
 Stage 1 gives the fallback `opacity-layer` when an animated opacity value is below 1, and

@@ -1046,6 +1046,228 @@ private def storedTheme (resources : List (String × String)) : String :=
 private def themeShell (theme : String) : String × Json :=
   ("shell", .object [("theme", .string theme)])
 
+/-! ## The remote pod's copy (https://github.com/danbri/factoidal-core/issues/1500)
+
+When Settings has a pod address, bookmarks and history are kept in the pod (owner,
+2026-12-07: "Bookmarks/history should be in lws pods which could be remote"), at the paths of
+the local layout under the pod address (`<pod>foafnaut/bookmarks/…`,
+`<pod>foafnaut/history/<day>.jsonld`). The device keeps a copy of what it read from the pod and
+of the changes the pod does not have yet (`PodCopy`); settings and open tabs stay on the device.
+Bookmarks and history kept on the device before the pod was set are not copied to it
+(coordinator's reading under the owner goal of 2026-12-07, `CLAUDE.md`). `WebPod` carries the
+copy to the pod and back. -/
+
+/-- One resource of the pod as this device knows it: its text (`""`: not read), the entity tag
+of the pod's copy that the text came from or was written as (`""`: none known), and whether the
+pod does not have this text yet (`queued`). -/
+structure PodEntry where
+  path : String
+  body : String := ""
+  etag : String := ""
+  queued : Bool := false
+  deriving Inhabited, BEq, Repr
+
+/-- The device's copy of the pod. `pod`: the pod address it belongs to. `reach`: the last fact
+about the pod ("" not tried, `reachable`, else the reason). `visits`: visits that the pod does not
+have; `since`: when the oldest queued change was made (ms since 1970, 0 for none); `failures`:
+syncs that failed in a row; `lastTry`, `loadedAt`: when the last sync and the last full read
+ended. -/
+structure PodCopy where
+  pod : String := ""
+  entries : List PodEntry := []
+  loaded : Bool := false
+  reach : String := ""
+  visits : Nat := 0
+  since : Nat := 0
+  failures : Nat := 0
+  lastTry : Nat := 0
+  loadedAt : Nat := 0
+  deriving Inhabited
+
+def podFormat : String := "foafnaut-pod-1"
+/-- Changes that wait for the pod, at most (distinct resources: one per bookmark, one per day of
+history). A change past it is refused, not dropped. -/
+def podMaxQueued : Nat := 512
+/-- Resources of the copy, at most. -/
+def podMaxEntries : Nat := 4096
+
+/-- The resources that live in the pod when one is set. -/
+def podKind (path : String) : Bool :=
+  match kindOf path with | .bookmark | .history => true | _ => false
+
+def PodCopy.queuedCount (c : PodCopy) : Nat := (c.entries.filter (·.queued)).length
+
+private def entryJson (e : PodEntry) : Json :=
+  .object [("path", .string e.path), ("body", .string e.body), ("etag", .string e.etag),
+    ("queued", .bool e.queued)]
+
+private def boolField (j : Json) (key : String) : Bool := j.field? key == some (.bool true)
+
+def PodCopy.json (c : PodCopy) : Json :=
+  .object [("format", .string podFormat), ("pod", .string c.pod), ("loaded", .bool c.loaded),
+    ("reach", .string c.reach), ("visits", num c.visits), ("since", num c.since),
+    ("failures", num c.failures), ("lastTry", num c.lastTry), ("loadedAt", num c.loadedAt),
+    ("entries", .array (c.entries.map entryJson))]
+
+def PodCopy.text (c : PodCopy) : String := c.json.toString
+
+/-- A copy from its text; a text of another format, or a resource that is not a bookmark or a
+day of history, gives nothing (the host then starts an empty copy). -/
+def PodCopy.ofText (text : String) : PodCopy :=
+  match parse text with
+  | none => {}
+  | some j =>
+    if str j "format" != podFormat then {} else
+    let entries := match j.field? "entries" with
+      | some (.array items) => items.filterMap fun item =>
+        let path := str item "path"
+        if podKind path then
+          some ({ path := path, body := str item "body", etag := str item "etag", queued := boolField item "queued" } : PodEntry)
+        else none
+      | _ => []
+    { pod := str j "pod", entries := entries.take podMaxEntries, loaded := boolField j "loaded",
+      reach := str j "reach", visits := natField j "visits", since := natField j "since",
+      failures := natField j "failures", lastTry := natField j "lastTry",
+      loadedAt := natField j "loadedAt" }
+
+/-- The copy for pod address `pod`: `c` when it belongs to that pod, else an empty copy. -/
+def PodCopy.forPod (c : PodCopy) (pod : String) : PodCopy :=
+  if c.pod == pod then c else { pod := pod }
+
+/-- The resources that the profile's pages and the bookmark star read. -/
+def PodCopy.view (c : PodCopy) : List (String × String) :=
+  (c.entries.filter (fun e => !e.body.isEmpty)).map fun e => (e.path, e.body)
+
+/-- Keep a change for the pod: the resource's new text, queued. A change that would take the
+queue past `podMaxQueued` resources, or the copy past `podMaxEntries`, is refused, not dropped
+(the check is the last step, so `record_bound` holds for every copy). -/
+def PodCopy.checkBounds (next : PodCopy) : Except String PodCopy :=
+  if next.queuedCount > podMaxQueued then
+    .error s!"{podMaxQueued} changes wait for the pod; this one is not kept"
+  else if next.entries.length > podMaxEntries then
+    .error s!"the copy of the pod holds {podMaxEntries} resources; this one is not kept"
+  else .ok next
+
+theorem checkBounds_ok (n c' : PodCopy) (h : n.checkBounds = .ok c') : c'.queuedCount ≤ podMaxQueued := by
+  unfold PodCopy.checkBounds at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · cases h; omega
+
+def PodCopy.record (c : PodCopy) (path body : String) (now : Nat) : Except String PodCopy :=
+  if !podKind path then .error "only bookmarks and history are kept in the pod" else
+  let entries := if c.entries.any (·.path == path) then
+      c.entries.map fun e => if e.path == path then { e with body := body, queued := true } else e
+    else c.entries ++ [{ path := path, body := body, queued := true }]
+  PodCopy.checkBounds { c with
+    entries := entries
+    visits := if kindOf path == .history then c.visits + 1 else c.visits
+    since := if c.since == 0 then now else c.since }
+
+/-- Kind: bound. Says: a copy that `record` gives has at most `podMaxQueued` queued resources.
+Does not say: which change is refused (the newest one). -/
+theorem record_bound (c c' : PodCopy) (path body : String) (now : Nat)
+    (ok : c.record path body now = .ok c') : c'.queuedCount ≤ podMaxQueued := by
+  unfold PodCopy.record at ok
+  split at ok
+  · cases ok
+  · exact checkBounds_ok _ _ ok
+
+/-- What the pod has now, after a sync: `got` is each resource read or written, with the pod's
+text and entity tag. A resource that this device changed meanwhile keeps its change, merged with
+the pod's text (`merge`: union of visits, last writer of a bookmark), and stays queued unless
+the merge gives the pod's text. `reach` is the sync's fact about the pod; `loaded` says that it
+read the whole layout. -/
+def PodCopy.settle (c : PodCopy) (got : List PodEntry) (reach : String) (loaded : Bool) (now : Nat) :
+    PodCopy :=
+  let entries := got.foldl (fun (es : List PodEntry) g =>
+    if !podKind g.path then es else
+    match es.find? (·.path == g.path) with
+    | some e =>
+      es.map fun x => if x.path != g.path then x else
+        if e.queued then
+          let merged := merge g.path e.body g.body
+          { x with body := merged, etag := g.etag, queued := merged != g.body }
+        else { x with body := g.body, etag := g.etag }
+    | none => if es.length ≥ podMaxEntries then es else es ++ [{ g with queued := false }]) c.entries
+  let ok := reach == "reachable"
+  let queued := entries.filter (·.queued)
+  { c with
+    entries := entries, reach := reach
+    loaded := c.loaded || (ok && loaded)
+    loadedAt := if ok && loaded then now else c.loadedAt
+    failures := if ok then 0 else c.failures + 1
+    lastTry := now
+    visits := if queued.any (fun e => kindOf e.path == .history) then c.visits else 0
+    since := if queued.isEmpty then 0 else c.since }
+
+/-- The wait after `n` failed syncs in a row: 0, then 30 s doubled each time, at most 10 min. -/
+def podBackoff (n : Nat) : Nat := if n == 0 then 0 else min 600000 (30000 * 2 ^ (min 5 (n - 1)))
+
+/-- Visits that make a history flush due; a history change older than `podHistoryWait` ms is due
+too. History goes to the pod in batches: a visit is not one request. -/
+def podHistoryBatch : Nat := 10
+def podHistoryWait : Nat := 300000
+/-- A full read of the pod again after this many ms (changes made on another device). -/
+def podReloadAfter : Nat := 900000
+
+/-- What the host does now with the copy: `load` (read the pod), `flush` (send the queued
+changes) or "" (nothing), and in how many ms to ask again (0: after the next change). A bookmark
+change is due at once; history in batches. After a failure the next try waits `podBackoff`. -/
+def PodCopy.due (c : PodCopy) (now : Nat) : String × Nat :=
+  if c.pod.isEmpty then ("", 0) else
+  let ready := c.lastTry + podBackoff c.failures
+  if c.failures > 0 && now < ready then ("", ready - now) else
+  if !c.loaded then ("load", 0) else
+  let queued := c.entries.filter (·.queued)
+  let marks := queued.any (fun e => kindOf e.path == .bookmark)
+  let days := queued.any (fun e => kindOf e.path == .history)
+  let flushAt := c.since + podHistoryWait
+  if marks || (days && (c.visits ≥ podHistoryBatch || now ≥ flushAt)) then ("flush", 0)
+  else if now ≥ c.loadedAt + podReloadAfter then ("load", 0)
+  else if days then ("", flushAt - now)
+  else ("", c.loadedAt + podReloadAfter - now)
+
+#guard
+  let c : PodCopy := { pod := "https://pod.example/" }
+  match c.record (bookmarkPath "https://a.test/") "{\"x\":1}" 10 with
+  | .ok c' => c'.queuedCount == 1 && c'.since == 10 && c'.visits == 0 && c'.view.length == 1 &&
+      (PodCopy.ofText c'.text).queuedCount == 1 && (PodCopy.ofText c'.text).pod == "https://pod.example/"
+  | .error _ => false
+#guard ((({ pod := "p" } : PodCopy).record settingsPath "{}" 0).toOption.isNone)
+-- History is due in batches; a bookmark at once; nothing before the first read.
+#guard
+  let c : PodCopy := { pod := "https://pod.example/", loaded := true, loadedAt := 1000 }
+  let visit := fun (c : PodCopy) (t : Nat) => (c.record (historyPath 0) "{}" t).toOption.getD c
+  let nine := (List.range 9).foldl (fun c i => visit c (1000 + i)) c
+  (nine.due 2000).1 == "" && ((visit nine 2001).due 2002).1 == "flush" &&
+    (nine.due (1000 + podHistoryWait)).1 == "flush" &&
+    (((c.record (bookmarkPath "u") "{}" 5).toOption.getD c).due 6).1 == "flush" &&
+    (({ pod := "p" } : PodCopy).due 0).1 == "load"
+-- A failure waits 30 s, then 60 s.
+#guard
+  let c : PodCopy := { pod := "p", loaded := true }
+  let failed := c.settle [] "HTTP 503" false 1000
+  failed.failures == 1 && (failed.due 2000).1 == "" && (failed.due 2000).2 == 29000 &&
+    podBackoff 2 == 60000 && podBackoff 99 == 600000
+-- Settle: a change made during the sync is kept, merged, still queued; a written one is not.
+#guard
+  let c : PodCopy := { pod := "p", loaded := true }
+  let path := historyPath 0
+  let va := ({ url := "https://a.test/", time := 1 } : Visit).text
+  let vb := ({ url := "https://b.test/", time := 2 } : Visit).text
+  let a := (historyDoc "1970-01-01" [va]).toString
+  let ab := (historyDoc "1970-01-01" (union [va] [vb])).toString
+  let sent := (c.record path a 1).toOption.getD c
+  let done := sent.settle [{ path, body := a, etag := "\"t1\"" }] "reachable" false 2
+  let later := (sent.record path ab 3).toOption.getD c
+  let merged := later.settle [{ path, body := a, etag := "\"t1\"" }] "reachable" false 4
+  done.queuedCount == 0 && done.since == 0 && done.visits == 0 &&
+    merged.queuedCount == 1 && (merged.entries.head?.map (·.etag)) == some "\"t1\"" &&
+    (merged.entries.head?.map (·.body)) == some ab
+
 private def runProfileOp (name : String) (request : Json) : Except String Json := do
   let some answer ← op name request | throw "browser profile operation is unavailable"
   let some result := parse answer | throw "browser profile operation returned invalid JSON"
@@ -1060,7 +1282,15 @@ def desktopRuntimeFields (settings : Settings) : List (String × Json) :=
 /-- A whole profile transaction, using the existing WebState operations and
 the original JSON-LD bodies. Reads and skipped visits give no new snapshot. -/
 def profileTransaction (request : Json) : Except String String := do
-  let resources ← readProfile (str request "snapshot")
+  let stored ← readProfile (str request "snapshot")
+  -- With a pod address in Settings and the host's copy of the pod (`pod`), bookmarks and history
+  -- are the pod's (`PodCopy.view`): the ones kept on the device are not read, and a change to
+  -- them goes to the copy, queued for the pod (issue 1500). Settings stay on the device.
+  let remotePod := (storedSettings stored).remotePod
+  let hasPod := (request.field? "pod").isSome
+  let copy := (PodCopy.ofText (str request "pod")).forPod remotePod
+  let podMode := hasPod && !remotePod.isEmpty
+  let resources := if podMode then stored.filter (fun entry => !podKind entry.1) ++ copy.view else stored
   let action := str request "action"
   let page := str request "page"
   let pageAnswer := fun rs => runProfileOp "statePage" (.object
@@ -1138,8 +1368,19 @@ def profileTransaction (request : Json) : Except String String := do
   let some (.string body) := plan.field? "body" | throw "browser profile write has no body"
   if kindOf path == .other || str plan "path" != path then throw "browser profile write changed its path"
   let next := replaceProfileResource resources path body
-  let snapshot := profileSnapshot next
-  if snapshot.utf8ByteSize > profileMaxBytes then throw "browser profile exceeds its byte limit"
+  -- A bookmark or history change in pod mode goes to the copy of the pod; the device's
+  -- snapshot does not change. Every other change goes to the snapshot.
+  let (kept, podField) ← if podMode && podKind path then do
+      let copy' ← copy.record path body (natField request "now")
+      pure ([], [("pod", Json.string copy'.text)])
+    else do
+      let local_ := replaceProfileResource stored path body
+      let snapshot := profileSnapshot local_
+      if snapshot.utf8ByteSize > profileMaxBytes then throw "browser profile exceeds its byte limit"
+      -- A new pod address starts an empty copy (`forPod`).
+      let podField := if hasPod then
+        [("pod", Json.string (copy.forPod (storedSettings local_).remotePod).text)] else []
+      pure ([("snapshot", Json.string snapshot)], podField)
   let response ← if page.isEmpty then pure [] else do
     let .object response ← pageAnswer next | throw "browser profile page returned no document"
     pure response
@@ -1150,7 +1391,7 @@ def profileTransaction (request : Json) : Except String String := do
       ("remotePod", .string after.remotePod), ("diagnostics",
       WebRuntimeSettings.audioDiagnostics (!before.permitAudio && after.permitAudio))]
     else []
-  return (Json.object (("snapshot", .string snapshot) ::
+  return (Json.object (kept ++ podField ++
     (theme.toList.map themeShell ++ search ++ encoding ++ runtime ++ response))).toString
 
 #guard let saved := profileTransaction (.object [("action",.string "visit"),

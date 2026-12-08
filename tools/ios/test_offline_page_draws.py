@@ -33,6 +33,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OFFLINE = HERE / "pages" / "particle-rex"
+# The pinned OFL set that the iOS app and the Android APK bundle as `fonts`
+# (tools/ios/signing/prepare-inputs.sh, tools/android/build_android_lib.py).
+FONTS = HERE.parent.parent / "third_party" / "fonts"
 MIN_SHARE = 0.002
 
 MINI = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -41,6 +44,34 @@ MINI = """<!DOCTYPE html><html><head><meta name="viewport" content="width=device
 const c=document.getElementById("c"),x=c.getContext("2d");
 function f(){requestAnimationFrame(f);c.width=innerWidth;c.height=innerHeight;
 x.fillStyle="#c03";x.fillRect(10,10,100,100);}
+requestAnimationFrame(f);
+</script></body></html>"""
+
+# Canvas text with an emoji and a symbol, with the font lists of Particle Rex (issue
+# https://github.com/danbri/factoidal-core/issues/1502): the page measures its own pixels with
+# getImageData, as the game does (`rasterEmoji`, `scanPixels`), and logs them.
+EMOJI = r"""<!DOCTYPE html><html><body><canvas id="c" width="200" height="100"></canvas><script>
+const c=document.getElementById("c"),x=c.getContext("2d");
+function scan(ch,font){x.clearRect(0,0,200,100);x.font=font;x.textBaseline="middle";x.textAlign="center";
+x.fillStyle="#888";x.fillText(ch,100,50);const d=x.getImageData(0,0,200,100).data;let n=0,col=0,s=0;
+for(let i=0;i<d.length;i+=4)if(d[i+3]>60){n++;s=(s+i)%1e9;if(Math.abs(d[i]-d[i+1])>24||Math.abs(d[i+1]-d[i+2])>24)col++;}
+return [n,col,s];}
+const EF='60px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji","Twemoji Mozilla",sans-serif';
+const MF='700 40px Silkscreen,"Courier New",ui-monospace,monospace';
+const r={dino:scan("\u{1F996}",EF),tofu:scan("\u0378",EF),note:scan("\u266A",MF),noteTofu:scan("\u0378",MF)};
+x.font=EF;r.width=x.measureText("\u{1F996}").width;
+console.log("emoji "+JSON.stringify(r));
+x.clearRect(0,0,200,100);x.font=EF;x.fillText("🦖",60,50);x.font=MF;x.fillText("♪",150,50);
+</script></body></html>"""
+
+# A canvas that changes in each frame, with page text before and after it: the composite frame
+# must send the drawn rectangle of each frame (`pixelUpdates`) and compose to the plain picture.
+MOVING = """<!DOCTYPE html><html><head><style>body{margin:0;font:16px sans-serif}
+canvas{display:block;width:300px;height:150px}</style></head><body><p>before</p>
+<canvas id="c" width="300" height="150"></canvas><p>after</p><script>
+const c=document.getElementById("c"),x=c.getContext("2d");let n=0;
+function f(){requestAnimationFrame(f);n++;x.fillStyle="#fff";x.fillRect(0,0,300,150);
+x.fillStyle="#c03";x.fillRect((n*7)%260,40,40,40);}
 requestAnimationFrame(f);
 </script></body></html>"""
 
@@ -81,12 +112,25 @@ class Engine:
         value = json.loads(text)
         return value if isinstance(value, dict) else {}
 
-    def font(self, data):
+    def font(self, data, family=b"", mode=2):
         sha = hashlib.sha256(data).hexdigest()
-        p = self.lib.web_session_font_call_bin(self.session, data, len(data), b"", sha.encode(), 2)
+        p = self.lib.web_session_font_call_bin(self.session, data, len(data), family, sha.encode(), mode)
         if p:
             self.lib.web_render_free(p)
         return sha
+
+    def bundled_fonts(self, source, request):
+        """The view host's `prepare_fonts` (native-core `FontPlan`): `bundledFonts`, then each
+        named file of the pinned set, checked by SHA-256, with its mode. Answers the families."""
+        answer = self.call(source, dict(request, op="bundledFonts", commands=[]))
+        loaded = []
+        for font in answer.get("fonts", []):
+            data = (FONTS / font["path"]).read_bytes()
+            if hashlib.sha256(data).hexdigest() != font["sha256"]:
+                raise SystemExit("bundled font checksum mismatch: " + font["path"])
+            self.font(data, font["family"].encode(), int(font["mode"]))
+            loaded.append(font["family"])
+        return loaded
 
     def render(self, source, request):
         n = ctypes.c_uint32(0)
@@ -108,8 +152,13 @@ class Engine:
         self.lib.web_session_free(self.session)
 
 
-def run_page(lib, source, folder, url, at_ms, points=(402, 874), scale=3, out=None):
-    """Logs, errors and (share of pixels apart from the most common colour) at `at_ms`."""
+def run_page(lib, source, folder, url, at_ms, points=(402, 874), scale=3, out=None, fonts=None,
+             composite=None):
+    """Logs, errors and (share of pixels apart from the most common colour) at `at_ms`.
+    `fonts`: a list that gets the families of the bundled fonts loaded before the scripts
+    start, as the view host loads them (`bpk_view_document_start`, issue 1502). `composite`: a
+    dict that gets the composite frames of the page canvases (contract 9.11 of the layers
+    record), one each 256 ms, with the textures a host keeps, and the plain picture at `at_ms`."""
     width, height = points[0] * scale, points[1] * scale
     zoom = scale * 100
     engine = Engine(lib, width, height)
@@ -129,16 +178,21 @@ def run_page(lib, source, folder, url, at_ms, points=(402, 874), scale=3, out=No
             if data is not None:
                 sheets.append({"nodeId": sheet["nodeId"], "url": sheet["url"], "source": data.decode()})
         layout["resources"] = sheets
-        fonts = []
+        web_fonts = []
         for face in engine.call(source, dict(layout, op="fontFaces")).get("faces", []):
             for address in face.get("sources", []):
                 data = fetch(address)
                 if data is not None:
-                    fonts.append({"url": address, "sha256": engine.font(data)})
+                    web_fonts.append({"url": address, "sha256": engine.font(data)})
                     break
-        if fonts:
-            layout["webFonts"] = fonts
+        if web_fonts:
+            layout["webFonts"] = web_fonts
         layout["zoomUnit"] = zoom
+        # The bundled fonts before the scripts start (`bpk_view_document_start`): a canvas
+        # script that draws text at start finds its fallback faces held.
+        loaded = engine.bundled_fonts(source, layout)
+        if fonts is not None:
+            fonts.extend(loaded)
         start = engine.call(source, {"op": "scriptSession", "action": "start", "url": url,
                                      "engine": "bubblepop", "width": width, "height": height,
                                      "zoomUnit": zoom, "layout": layout, "instructionsPerMs": 1e12})
@@ -166,6 +220,8 @@ def run_page(lib, source, folder, url, at_ms, points=(402, 874), scale=3, out=No
                 wake, clock = turn.get("nextWake"), turn.get("clock", clock)
                 if isinstance(turn.get("animated"), list):
                     animated = turn["animated"]
+            if composite is not None and t > 0 and t % 256 == 0:
+                composite_frame(engine, source, layout, zoom, t, initial, commands, animated, composite)
         request = dict(layout, op="render", cpu=True, nativeAnimation=True, layoutSections=True,
                        animationTime=at_ms, checks=False, zoomUnit=zoom, timelineMs=at_ms + initial)
         if commands is not None:
@@ -174,6 +230,8 @@ def run_page(lib, source, folder, url, at_ms, points=(402, 874), scale=3, out=No
             request["animated"] = animated
         head, sections = engine.render(source, request)
         pixels = sections[head["pixelsSection"]] if "pixelsSection" in head else b""
+        if composite is not None:
+            composite["plain"] = (head.get("width", width), head.get("height", height), pixels)
         if out is not None and pixels:
             write_png(out, head.get("width", width), head.get("height", height), pixels)
         colours = Counter(pixels[i:i + 4] for i in range(0, len(pixels), 4))
@@ -184,6 +242,80 @@ def run_page(lib, source, folder, url, at_ms, points=(402, 874), scale=3, out=No
         # a session with a running audio task may not return from web_session_free (skill
         # foafnaut-ios, presentation turns); this page starts no audio context before a tap
         engine.close()
+
+
+def composite_frame(engine, source, layout, zoom, t, initial, commands, animated, state):
+    """One render as a host with compositor layers and pixel rasters asks for it
+    (`compositeLayers`, `compositeCanvas`, `compositeHave`; `compositeCpu` gives the CPU pixels
+    of scene rasters), and the textures kept by raster id, as `native-renderer` keeps them."""
+    textures = state.setdefault("textures", {})
+    request = dict(layout, op="render", nativeAnimation=True, layoutSections=True, animationTime=t,
+                   checks=False, zoomUnit=zoom, timelineMs=t + initial, compositeLayers=1,
+                   compositeCanvas=True, compositeCpu=True, compositeHave=sorted(textures),
+                   compositeShaders=state.get("shaders", 0))
+    if commands is not None:
+        request["commands"] = commands
+    if animated is not None:
+        request["animated"] = animated
+    head, sections = engine.render(source, request)
+    state.setdefault("bytes", []).append(sum(len(x) for x in sections))
+    if "compositeAbi" not in head:
+        state.setdefault("fallbacks", []).append(head.get("compositeFallback") or head.get("error"))
+        return
+    state["shaders"] = head.get("shaderVersion", 0)
+    for raster in head.get("rasters", []):
+        if "bytesSection" in raster:
+            state["pixelRasters"] = state.get("pixelRasters", 0) + 1
+            state["canvasBytes"] = raster["width"] * raster["height"] * 4
+            data = bytearray(sections[raster["bytesSection"]])
+        else:
+            data = bytearray(sections[raster["pixelsSection"]])
+        textures[raster["id"]] = (raster["width"], raster["height"], data)
+    for update in head.get("pixelUpdates", []):
+        state["updates"] = state.get("updates", 0) + 1
+        w, h, data = textures[update["id"]]
+        part, uw = sections[update["bytesSection"]], update["width"]
+        for row in range(update["height"]):
+            at = 4 * ((update["y"] + row) * w + update["x"])
+            data[at:at + 4 * uw] = part[4 * uw * row:4 * uw * (row + 1)]
+    for gone in head.get("release", []):
+        textures.pop(gone, None)
+    ops = sections[head["compositeSection"]]
+    state["frame"] = (head["width"], head["height"],
+                      [struct.unpack_from("<II7f", ops, 64 * k) for k in range(head["compositeOps"])])
+    state["composites"] = state.get("composites", 0) + 1
+
+
+def compose(state):
+    """The picture of the last composite frame: each op's texture over white, sampled at the
+    nearest texel (axis-aligned ops; premultiplied source over)."""
+    width, height, ops = state["frame"]
+    out = bytearray(b"\xff" * (width * height * 4))
+    for _, raster, a, b, c, d, e, f, opacity in ops:
+        tw, th, tex = state["textures"][raster]
+        for y in range(max(0, int(f)), min(height, int(f + d * th + 0.999))):
+            v = int((y + 0.5 - f) / d)
+            if not 0 <= v < th:
+                continue
+            for x in range(max(0, int(e)), min(width, int(e + a * tw + 0.999))):
+                u = int((x + 0.5 - e) / a)
+                if not 0 <= u < tw:
+                    continue
+                k = 4 * (v * tw + u)
+                sa = tex[k + 3] * opacity / 255
+                if sa <= 0:
+                    continue
+                o = 4 * (y * width + x)
+                for ch in range(3):
+                    out[o + ch] = min(255, round(tex[k + ch] * opacity + out[o + ch] * (1 - sa)))
+    return bytes(out)
+
+
+def differ(a, b):
+    """Share of pixels whose RGB differs by more than 16 levels in a channel."""
+    n = len(a) // 4
+    bad = sum(1 for i in range(n) if max(abs(a[4 * i + c] - b[4 * i + c]) for c in range(3)) > 16)
+    return bad / max(1, n)
 
 
 def write_png(path, w, h, rgba):
@@ -205,9 +337,12 @@ def main():
     if out is not None:
         out.mkdir(parents=True, exist_ok=True)
 
+    # the families of the bundled fonts loaded before the scripts start, over all pages of this
+    # run: one library holds a font once, so a later page loads only what the earlier did not
+    families = []
     logs, errors, share, gpu_turns, error = run_page(
         args.lib, (OFFLINE / "index.html").read_bytes(), OFFLINE, "foafnaut://offline", 2000,
-        out=out / "offline-2000.png" if out else None)
+        out=out / "offline-2000.png" if out else None, fonts=families)
     check("the offline page starts its game", any(line.startswith("particleRex start") for line in logs),
           "; ".join(logs[:2]))
     check("the offline page has no script error", not errors and not error, "; ".join(errors[:3]) or error or "")
@@ -222,6 +357,63 @@ def main():
             out=out / "canvas-500.png" if out else None)
     check("a small canvas page draws its square", share > 0.01 and not errors and not error,
           f"{share * 100:.3f}% of pixels apart from the most common colour")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        logs, errors, share, _, error = run_page(
+            args.lib, EMOJI.encode(), Path(tmp), "https://example.org/emoji.html", 200,
+            out=out / "emoji-200.png" if out else None, fonts=families)
+    line = next((l for l in logs if l.startswith("emoji ")), None)
+    check("the emoji page runs", line is not None and not errors and not error,
+          "; ".join(errors[:2]) or error or "")
+    got = json.loads(line[len("emoji "):]) if line else {}
+    check("the bundled fonts loaded before the scripts start include a colour emoji face",
+          any(f.startswith("Noto Color Emoji") for f in families), ", ".join(families))
+    dino, tofu = got.get("dino", [0, 0, 0]), got.get("tofu", [0, 0, 0])
+    note, note_tofu = got.get("note", [0, 0, 0]), got.get("noteTofu", [0, 0, 0])
+    # Particle Rex's own test (`makeSprite`): more than 8 coloured pixels is a colour glyph
+    check("canvas fillText draws U+1F996 in colour (getImageData)", dino[1] > 8,
+          f"{dino[0]} drawn, {dino[1]} coloured")
+    check("canvas fillText draws U+266A from a face that has it, not the missing glyph",
+          note[0] > 40 and note[2] != note_tofu[2], f"{note[0]} drawn; sum {note[2]} against {note_tofu[2]}")
+    check("canvas measureText of U+1F996 has a width", (got.get("width") or 0) > 20, str(got.get("width")))
+
+    # Contract 9.11 (issue 1502): the game's canvas as a kept pixel raster, at scale 1 (the CPU
+    # compose of this test is Python): the first composite frame makes the canvas texture from its
+    # bytes, later frames send only the drawn rectangle, and the composed picture is the plain one.
+    state = {}
+    run_page(args.lib, (OFFLINE / "index.html").read_bytes(), OFFLINE, "foafnaut://offline", 2048,
+             scale=1, composite=state)
+    check("canvas page frames are composite frames", state.get("composites", 0) >= 6 and not state.get("fallbacks"),
+          f"{state.get('composites', 0)} composite, fallbacks {state.get('fallbacks')}")
+    check("the game's canvas texture is made once from its bytes",
+          state.get("pixelRasters") == 1, f"{state.get('pixelRasters')} pixel rasters")
+    if "frame" in state and "plain" in state:
+        w, h, plain = state["plain"]
+        picture = compose(state)
+        if out is not None:
+            write_png(out / "offline-composite-2048.png", w, h, picture)
+        share = differ(picture, plain)
+        check("the composed canvas page is the plain frame", share < 0.01,
+              f"{share * 100:.3f}% of pixels differ by more than 16 levels, maximum 1%")
+    moving = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        run_page(args.lib, MOVING.encode(), Path(tmp), "https://example.org/moving.html", 2048,
+                 scale=1, composite=moving)
+    check("a canvas drawn in each frame is sent as rectangles after its first frame",
+          moving.get("pixelRasters") == 1 and moving.get("updates", 0) >= 6 and not moving.get("fallbacks"),
+          f"{moving.get('pixelRasters')} pixel rasters, {moving.get('updates', 0)} updates, "
+          f"fallbacks {moving.get('fallbacks')}")
+    if "frame" in moving and "plain" in moving:
+        w, h, plain = moving["plain"]
+        share = differ(compose(moving), plain)
+        check("the composed moving canvas page is the plain frame", share < 0.01,
+              f"{share * 100:.3f}% of pixels differ by more than 16 levels, maximum 1%")
+    sizes = state.get("bytes", [])
+    # The game fills its whole canvas in each frame (`drawSky`), so its drawn rectangle is the
+    # canvas: a later frame carries at most one copy of the canvas bytes and no scene of it.
+    check("a composite canvas frame after the first carries at most the canvas bytes and 64 KiB",
+          len(sizes) > 2 and max(sizes[1:]) <= state.get("canvasBytes", 0) + 65536,
+          f"bytes per frame {sizes}; canvas {state.get('canvasBytes')}")
 
     print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
     return 0 if all(results) else 1

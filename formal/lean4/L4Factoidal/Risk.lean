@@ -52,6 +52,13 @@ inductive Risk where
   "3. yes (but with a Settings or CLI setting --dangerously-permit-audio). In future we may
   have other mechanisms for page trust." -/
   | audioWithoutActivation
+  /-- The access token of the browser's bookmarks pod kept in a file of the app's private
+  storage on Android (`labs/demos/foafnaut/WebPod.lean`, `tokenStore`), not in the Android
+  Keystore. Not shown: that no other code that runs as the app, or a backup of the app's data,
+  reads the file. Android's app sandbox keeps the file from other apps. Accepted only where the
+  Settings token form of the Android browser says so before the person saves a token. Way out:
+  the Android Keystore (https://github.com/danbri/factoidal-core/issues/1500). -/
+  | podTokenInPlainFile
   deriving DecidableEq, Repr
 
 /-- Evidence that a caller accepted risk `r`. The constructor is private: the only way to

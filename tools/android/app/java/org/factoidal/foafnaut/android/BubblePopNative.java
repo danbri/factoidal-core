@@ -20,6 +20,8 @@ final class BubblePopNative {
             HID_RIGHT = 0x4F, HID_LEFT = 0x50;
 
     static native int setTlsRoots(String name);
+    /** The bookmarks pod's access token from the app's private file (never logged). */
+    static native int setPodToken(String token);
     static native long create(String html, String url, String bundledName, String fontDir,
                               String profileDir, String gpuCacheDir, String buildCommit,
                               int browser, int permitAudio,
