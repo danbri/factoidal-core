@@ -824,6 +824,16 @@ script work is 1.7 ms). With this section the engine keeps the draws and the hos
   `FOAFNAUT_LAYERS_GPU_CANVAS=1` of `gpu::layers_run` (the GPU picture against the CPU picture of a
   plain session, lavapipe); `bench-canvas-turn.py --gpu-canvas` (turn time; frame hashes equal to a
   run without it).
+- Result, 2026-12-08, Linux x86-64 container only (not yet on a phone): Particle Rex turn (402 x 874
+  at scale 3, 60 turns after 10, load 4.1 to 4.4) median 5.6 ms, p95 8.2 ms with `--gpu-canvas`,
+  against 53.3 ms and 94.1 ms with the CPU raster (same library, no `--gpu-canvas`). Picture on lavapipe
+  (`layers_run`, `FOAFNAUT_LAYERS_GPU_CANVAS=1`, scale 3): the fixture
+  `tools/ios/fixtures/canvas-gpu-ops.html` at 1.5 s and 3 s: 4 pixels over 16 levels (share
+  0.0001%), largest difference 18, longest row 1 px; 121 composite frames, 0 fallback frames, 5,757
+  canvas ops drawn, one upload of the canvas (1.25 MB) and no other pixel update. Particle Rex: 241
+  composite frames, 0 fallback; share over 16 levels 0.06%, longest row 39 px, all in its ground
+  specks, which `Math.random` places differently in the two sessions (so this page is not a picture
+  check of the GPU path).
 
 ## 10. Stage 2: what the reply needs for an animated opacity of a layer
 

@@ -603,6 +603,20 @@ older page file with no sound at load, and their frame rates were read as "with 
     about 20 s, when only `step-end` animations (steps 240 ms apart) and figures off screen move; two
     `compositeSame` ticks whose compositor values changed gave 0 pixels and 1 pixel (12 levels) of
     difference. Read the phone's `compositeSame` of each second before you call 17 a regression.
+31. With the GPU canvas path (contract 9.12, 2026-12-08) the Particle Rex turn is 5.6 ms median
+   (p95 8.2 ms) against 53 ms with the Lean CPU raster, at the same load (4.1 to 4.4) on Linux:
+   `python3 tools/ios/bench-canvas-turn.py --lib LIB --turns 60 [--gpu-canvas]`. The turn keeps
+   each draw as an op and the host's GPU draws it. A draw that the GPU path does not take (a shadow,
+   a clip that is not an axis-aligned rectangle, an operator other than the six of `Op.gpuBlend?`, a
+   conic gradient, `putImageData`) draws the kept ops on the CPU and sends the whole bitmap again:
+   for a page that does such a draw in each frame the turn is the CPU raster again plus a texture
+   upload. Before a speed claim for a canvas page, check that its frames carry `canvasDraws` and no
+   `pixelUpdates` of the whole canvas (`canvasOps` and `pixelBytes` of the `layers_run` summary
+   with `FOAFNAUT_LAYERS_GPU_CANVAS=1`). Particle Rex uses `Math.random`, so two sessions differ
+   (its ground specks); the picture check of the GPU path uses the deterministic fixture
+   `tools/ios/fixtures/canvas-gpu-ops.html` (4 pixels over 16 levels, longest row 1 px, at 1.5 s
+   and 3 s on lavapipe).
+
 ## Not measured or not built yet
 
 GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply

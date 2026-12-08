@@ -1536,6 +1536,11 @@ median; the raster was about 75% of it.
   (`bench-canvas-turn.py --page`): Particle Rex's script alone was 1.7 ms of a 55 ms turn. This VM
   has no hardware counters (`perf stat` gives `<not supported>`), so compare the minimum of
   interleaved runs.
+- The next step was not more CPU tuning: with the draws kept as ops for the host's GPU
+  (`PageCanvas/Record.lean`, `Gpu.lean`, contract 9.12 of the layers record) the turn is 5.6 ms.
+  When a cost is work for each pixel and the host has a GPU, move the work, and keep the CPU code as
+  the reference (`Record.materialize` calls the CPU functions with the same inputs; the `#guard`s
+  compare bytes).
 
 ## Verification and measurement
 
