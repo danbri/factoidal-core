@@ -3556,7 +3556,7 @@ private def tabsPress : Shell :=
 -- On an iPhone (scale 3) with Boring mode on: 9 backing pixels (3 points) high, systemBlue,
 -- along the bottom edge of the chrome.
 private def loadingPhone : Shell :=
-  Shell.ofJson (.object [("scale",.number "3"),("loading",.bool true),("platform",.str "ios"),
+  Shell.ofJson (.object [("scale",.number "3"),("loading",.bool true),("platform",.string "ios"),
     ("loadProgress",.object [("elapsedMs",.number "3000"),("document",.bool false)])])
 #guard loadingPhone.platform == "ios" && loadingPhone.boringMode && loadingPhone.scale == 3
 private def drawsNode (ns : List Rendering.Node) (n : Rendering.Node) : Bool :=

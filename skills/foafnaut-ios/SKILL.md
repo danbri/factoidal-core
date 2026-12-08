@@ -446,6 +446,16 @@ Build identity (2026-12-07, https://github.com/danbri/factoidal-core/issues/1473
 
 Tell the owner before a run: the phone is unlocked and lies on a table (trap 2, trap 13); the run restarts the app (`--terminate-existing`); what each run of the list shows (its launch options, and which state of the page: first play, after a scripted tap, with sound; trap 9, trap 11); that a touch during a run makes the run unusable.
 
+**Progress bar (2026-12-08).** Owner, 2026-12-07, on build a6a1794fb: "progress bar was a green
+pixel-thick line". The engine draws the bar `edge` high, 3 points (9 backing pixels at scale 3), along
+the bottom edge of the chrome; with the shell's `platform` "ios" and Boring mode on it is UIKit
+`systemBlue` (0 122 255; dark 10 132 255; `WebShell.progressColor`), else the theme's accent. The view
+host now puts `platform` and `boringMode` in the shell (`frame_fields`). Checked on Linux by `#guard`s
+in `WebShell.lean` and by a CPU render of the shell at scale 3 (rows 108 to 116 of a 1170 px wide
+frame are systemBlue). The green one-pixel line was not reproduced on Linux: the engine draws no green
+in the chrome in the light or dark theme. The offline page (Particle Rex) draws a green ground line
+(`line: "#6f9a63"`, 1.6 px); a phone picture with the chrome and the page is the next check.
+
 **Trap, engine stack (2026-12-07, build a6a1794fb).** The app crashed while the Guardian home
 page loaded in a tab: `EXC_BAD_ACCESS KERN_PROTECTION_FAILURE`, "Could not determine thread index
 for stack guard region", on the main thread, in `Layout.layoutTask` / `flexRow` / `gridLayoutH`
