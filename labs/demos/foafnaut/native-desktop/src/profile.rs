@@ -1,12 +1,23 @@
 //! The engine owns the snapshot. This module holds a profile lease while it
 //! reads the old bytes, calls the engine, and durably replaces the file.
+//!
+//! Bookmarks and history in a remote LWS pod (https://github.com/danbri/factoidal-core/issues/1500),
+//! as on iOS and Android: each transaction carries the device's copy of the pod (`native-core`
+//! `pod::PodHost`, file `pod.json` in the profile directory, Lean's format); with a pod address in
+//! Settings, Lean reads bookmarks and history from the copy and queues each change for the pod.
+//! `pod_tick` runs the syncs that Lean says are due, on their own thread, with the carrier of
+//! `pod_carrier.rs`. The copy is read again from its file under the lease before each use, because
+//! another window process of the same profile can write it.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use bubblepop_native_core::pod::{PodHost, PodRunner, Tick};
 
 use serde_json::{Value, json};
 
@@ -22,9 +33,61 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Clone)]
 pub struct ProfileStore {
     directory: PathBuf,
+    /// The device's copy of the remote pod and the sync that runs now; one for the window.
+    pod: Arc<Mutex<PodHost>>,
 }
 
 impl ProfileStore {
+    pub(crate) fn at(directory: PathBuf) -> Self {
+        let pod = Arc::new(Mutex::new(PodHost::open(Some(directory.clone()))));
+        Self { directory, pod }
+    }
+
+    fn pod(&self) -> Result<MutexGuard<'_, PodHost>> {
+        self.pod.lock().map_err(|_| "the pod copy lock is poisoned".into())
+    }
+
+    /// One step of the pod sync (issue 1500): settles a sync that ended, or starts one that Lean
+    /// says is due with `runner`. Answers true when a sync settled (the copy can be different).
+    /// When another process holds the profile lease, it does nothing now.
+    pub fn pod_tick(&self, page: &mut Session<'_>, now_ms: u64, runner: &PodRunner) -> Result<bool> {
+        let Ok(_lease) = self.take_lease() else {
+            return Ok(false);
+        };
+        let store = crate::pod_token::store(page)?;
+        let mut pod = self.pod()?;
+        pod.reload();
+        // The token is read only when a sync starts.
+        let token = || crate::pod_token::read(&store, &self.directory).unwrap_or_default();
+        Ok(pod.tick(page, now_ms, Some(runner), token)? == Tick::Settled)
+    }
+
+    /// The saved access token of the pod, from the store that Lean chose (`pod_token.rs`).
+    fn pod_token(&self, page: &mut Session<'_>) -> Option<String> {
+        let store = crate::pod_token::store(page).ok()?;
+        crate::pod_token::read(&store, &self.directory)
+    }
+
+    /// Saves the access token that Settings gave ("" removes it) where Lean says.
+    pub fn save_pod_token(&self, page: &mut Session<'_>, token: &str) -> Result<()> {
+        let store = crate::pod_token::store(page)?;
+        DirBuilder::new().recursive(true).mode(0o700).create(&self.directory)?;
+        crate::pod_token::save(&store, &self.directory, token)
+    }
+
+    /// The pod facts of the Settings page: the saved address, whether a token is set, the last
+    /// fact about the pod, that this host uses the pod, and the platform (Lean words the text).
+    pub fn pod_settings(&self, page: &mut Session<'_>) -> Result<Value> {
+        let read = self.transact(page, json!({"action":"desktopSettingsRead"}))?;
+        let reach = {
+            let mut pod = self.pod()?;
+            pod.reload();
+            pod.reach()
+        };
+        Ok(json!({"remotePod":read["remotePod"],"podToken":self.pod_token(page).is_some(),
+            "podState":reach,"podInUse":true,"platform":crate::pod_token::PLATFORM}))
+    }
+
     pub fn discover() -> Option<Self> {
         if std::env::var_os("FOAFNAUT_NO_STATE").is_some_and(|value| value == "1") {
             return None;
@@ -42,20 +105,24 @@ impl ProfileStore {
                 })?
                 .join("foafnaut")
         };
-        Some(Self {
-            directory: root.join("bubblewrap"),
-        })
+        Some(Self::at(root.join("bubblewrap")))
     }
 
     pub fn transact(&self, page: &mut Session<'_>, mut request: Value) -> Result<Value> {
         let lease = self.take_lease()?;
         let source = self.read()?;
+        let mut pod = self.pod()?;
+        pod.reload();
         request["op"] = json!("stateProfile");
         request["snapshot"] = json!(source);
+        // The copy of the pod: Lean reads bookmarks and history from it when a pod is set.
+        request["pod"] = json!(pod.copy());
         request["now"] = json!(u64::try_from(
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis()
         )?);
         let mut answer = page.call("", &request, [1, 1])?;
+        pod.absorb(&mut answer)?;
+        drop(pod);
         if let Some(snapshot) = answer
             .as_object_mut()
             .and_then(|answer| answer.remove("snapshot"))
@@ -184,7 +251,7 @@ mod tests {
                 std::process::id()
             ));
             DirBuilder::new().mode(0o700).create(&directory)?;
-            Ok(Self(ProfileStore { directory }))
+            Ok(Self(ProfileStore::at(directory)))
         }
     }
 
@@ -201,9 +268,7 @@ mod tests {
         let library = std::env::var_os("FOAFNAUT_TEST_ENGINE").ok_or("missing engine path")?;
         let parent = TemporaryProfile::create()?;
         let root = &parent.0.directory;
-        let store = ProfileStore {
-            directory: root.join("bubblewrap"),
-        };
+        let store = ProfileStore::at(root.join("bubblewrap"));
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         let wire = format!(
             "3\nold;legacy;a.example;/;1;1;{};0;2\nsession;transient;a.example;/;1;0;;1;2\nexpired;stale;a.example;/;1;0;{};2;2\n",
@@ -384,7 +449,7 @@ mod tests {
             chosen["url"],
             "https://www.mojeek.com/search?q=steel+archive"
         );
-        let rendered = crate::settings::source(&mut page, true, &preferences)?;
+        let rendered = crate::settings::source(&mut page, true, None, &preferences)?;
         assert!(rendered.contains("class=\"chosen\" href=\"foafnaut://search-engine/mojeek\""));
         assert_eq!(profile.0.read()?, original);
         let mut session_only = crate::settings::Preferences::default();

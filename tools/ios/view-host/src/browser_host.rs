@@ -185,11 +185,8 @@ pub(super) enum Navigated<Q> {
 /// the runner that the view host gives (`set_pod_runner`; `pod.rs` on iOS and Android).
 pub(crate) const POD_TRANSPORT: bool = true;
 
-/// Runs one sync of the pod on its own thread: (copy, job, token) to Lean's result for
-/// `podSettle`, or the reason that it gave none. The view host's runner carries the wires through
-/// the socket and TLS code of page loads (`pod.rs`).
-pub(crate) type PodRunner =
-    std::sync::Arc<dyn Fn(String, String, String) -> std::result::Result<Value, String> + Send + Sync>;
+/// The runner of pod syncs (`native-core` `pod::PodRunner`; `pod.rs` on iOS and Android).
+pub(crate) use bubblepop_native_core::pod::PodRunner;
 
 /// The platform of this build for Lean's choice of the token store (`WebPod.tokenStore`).
 pub(crate) const HOST_OS: &str = if cfg!(target_os = "android") { "android" } else { "ios" };
@@ -523,44 +520,13 @@ impl BrowserView {
     /// due (`podDue`), it starts on its own thread. Answers true when the pod copy changed. The
     /// log line has the job, the fact about the pod and the time, never the token.
     pub fn pod_tick(&mut self, page: &mut impl EngineQuery, now_ms: u64) -> Result<bool> {
-        let polled = self.profile.borrow().job.as_ref().map(|running| running.receiver.try_recv());
-        if let Some(polled) = polled {
-            let outcome = match polled {
-                Ok(outcome) => outcome,
-                Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(false),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("the pod sync thread ended with no result".to_owned()),
-            };
-            let job = self.profile.borrow_mut().job.take().ok_or("no pod job")?;
-            let ms = job.started.elapsed().as_secs_f64() * 1000.0;
-            match outcome {
-                Ok(result) => {
-                    let reach = self.profile.borrow_mut().pod.settle(page, &result, now_ms)?;
-                    eprintln!("{}", json!({"bubblepopPod":{"sync":job.job,"reach":reach,"ms":ms,
-                        "resources":result["got"].as_array().map_or(0, Vec::len)}}));
-                }
-                Err(error) => {
-                    self.profile.borrow_mut().pod.failed(now_ms, 30_000);
-                    eprintln!("{}", json!({"bubblepopPod":{"sync":job.job,"error":error,"ms":ms}}));
-                }
-            }
-            self.refresh_bookmarked(page);
-            return Ok(true);
+        let token = || crate::profile::pod_token().unwrap_or_default();
+        let tick = self.profile.borrow_mut().pod.tick(page, now_ms, self.pod_runner.as_ref(), token)?;
+        if tick != bubblepop_native_core::pod::Tick::Settled {
+            return Ok(false);
         }
-        let Some(runner) = self.pod_runner.clone() else { return Ok(false) };
-        let Some(job) = self.profile.borrow_mut().pod.due(page, now_ms)? else { return Ok(false) };
-        let copy = self.profile.borrow().pod.copy().to_owned();
-        let token = crate::profile::pod_token().unwrap_or_default();
-        let (sender, receiver) = std::sync::mpsc::channel();
-        let name = job.clone();
-        let spawned = std::thread::Builder::new().name("bubblepop-pod-sync".into()).spawn(move || {
-            let _ = sender.send(runner(copy, name, token));
-        });
-        if let Err(error) = spawned {
-            self.profile.borrow_mut().pod.failed(now_ms, 30_000);
-            return Err(error.into());
-        }
-        self.profile.borrow_mut().job = Some(crate::profile::PodJob { job, started: std::time::Instant::now(), receiver });
-        Ok(false)
+        self.refresh_bookmarked(page);
+        Ok(true)
     }
 
     /// The engine's answer whether the committed page is bookmarked: the star of the chrome.

@@ -399,9 +399,11 @@ def Out.json : Out → Json
 
 /-! ## Where the token is kept -/
 
-/-- Where the host keeps the pod's access token. iOS: the Keychain. Android: a file in the app's
-private storage, a risk (`Risk.podTokenInPlainFile`): the Android host has no Keystore code yet
-(https://github.com/danbri/factoidal-core/issues/1500). -/
+/-- Where the host keeps the pod's access token. iOS and the macOS desktop: the Keychain. Android:
+a file in the app's private storage; the Linux desktop: a file of the browser profile directory
+(mode 0600). Both files are a risk (`Risk.podTokenInPlainFile`): the Android host has no Keystore
+code and the Linux desktop has no keyring code yet
+(https://github.com/danbri/factoidal-core/issues/1504). -/
 inductive TokenStore where
   | keychain
   | plainFile (accepted : Risk.Accepted .podTokenInPlainFile)
@@ -411,7 +413,10 @@ inductive TokenStore where
 of Settings says where the token is kept before the person saves one, so saving it is the
 person's choice. -/
 def tokenStore (platform : String) : TokenStore :=
-  if platform == "android" then .plainFile (Risk.dangerouslyAccept .podTokenInPlainFile) else .keychain
+  -- Another platform gets `keychain`: a host with no keychain then refuses to keep the token,
+  -- so no plain file is written for a platform that this list does not name.
+  if platform == "android" || platform == "linux" then .plainFile (Risk.dangerouslyAccept .podTokenInPlainFile)
+  else .keychain
 
 def TokenStore.name : TokenStore → String
   | .keychain => "keychain"
@@ -555,6 +560,8 @@ private def wireOf (o : Out) : Option (Sync × Json) :=
   | none => false
 
 #guard (tokenStore "ios").name == "keychain" && (tokenStore "android").name == "file"
+#guard (tokenStore "macos").name == "keychain" && (tokenStore "linux").name == "file" &&
+  (tokenStore "").name == "keychain"
 
 #print axioms emitWire_under
 #print axioms emitWire_transport

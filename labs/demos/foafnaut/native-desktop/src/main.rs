@@ -27,6 +27,8 @@ mod network;
 mod profile;
 #[cfg(test)]
 mod pod_tests;
+mod pod_carrier;
+mod pod_token;
 mod save_page;
 mod script_network;
 mod selection;
@@ -1487,7 +1489,7 @@ async fn load_page<'a>(
             let preferences = preferences
                 .unwrap_or_else(|| settings::read_window(&mut session, profile.as_ref()).0);
             Document::internal(
-                settings::source(&mut session, profile.is_some(), &preferences)?,
+                settings::source(&mut session, profile.is_some(), profile.as_ref(), &preferences)?,
                 destination.url.clone(),
             )
         }
@@ -2213,6 +2215,22 @@ fn record_profile_visit(
     }
 }
 
+/// The runner of pod syncs of the desktop (issue
+/// https://github.com/danbri/factoidal-core/issues/1500): each sync opens the engine library again
+/// on its own thread, with a session that only that thread uses, and carries the wires with the
+/// network code of page loads (`pod_carrier.rs`, the same carrier as iOS and Android).
+fn pod_runner(library: std::path::PathBuf) -> bubblepop_native_core::pod::PodRunner {
+    std::sync::Arc::new(move |copy: String, job: String, token: String| {
+        (|| -> Result<Value, Box<dyn Error>> {
+            let engine = Engine::open(&library)?;
+            let mut session = engine.session()?;
+            let codec = session.http1()?;
+            pod_carrier::carry(&mut session, &codec, pod_carrier::worker()?, &copy, &job, &token)
+        })()
+        .map_err(|error| error.to_string())
+    })
+}
+
 fn source_intent(
     page: &mut Session<'_>,
     browser: &navigation::Browser,
@@ -2325,6 +2343,10 @@ fn show_document<'a>(
     let mut accessibility = window
         .accessibility_wanted()
         .then(AccessibilityView::default);
+    // The pod sync of bookmarks and history (issue 1500): at most every 500 ms, as on iOS and
+    // Android; Lean says when a sync is due.
+    let pod_runner = pod_runner(engine.path().to_owned());
+    let mut pod_polled: Option<Instant> = None;
 
     loop {
         let viewport = Viewport {
@@ -2671,6 +2693,17 @@ fn show_document<'a>(
             }
             dirty = !presented;
             retry_present = !presented;
+        }
+        if let Some(store) = &profile
+            && pod_polled.is_none_or(|at| at.elapsed() >= Duration::from_millis(500))
+        {
+            pod_polled = Some(Instant::now());
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |time| u64::try_from(time.as_millis()).unwrap_or(u64::MAX));
+            if let Err(error) = store.pod_tick(page, now_ms, &pod_runner) {
+                eprintln!("{}", json!({"foafnautPod":{"error":error.to_string()}}));
+            }
         }
         let wait = scripting
             .as_ref()
@@ -5780,6 +5813,7 @@ throw new Error('startup fixture');
         let html = settings::source(
             &mut page,
             true,
+            None,
             &settings::Preferences::for_shell(resumed["shell"]["theme"].clone(), String::new()),
         )?;
         assert!(html.contains("<h2 class=\"size\">Appearance: Dark</h2>"));

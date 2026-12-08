@@ -32,6 +32,8 @@ mod socket_http1;
 #[allow(dead_code)]
 #[path = "../../../../labs/demos/foafnaut/native-desktop/src/tls.rs"]
 mod tls;
+#[path = "../../../../labs/demos/foafnaut/native-desktop/src/pod_carrier.rs"]
+mod pod_carrier;
 mod network;
 mod offline_page;
 mod wire_fact;

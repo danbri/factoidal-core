@@ -66,17 +66,9 @@ pub(crate) fn pod_token() -> Option<String> {
 pub(crate) struct Profile {
     directory: Option<PathBuf>,
     memory: String,
-    /// The device's copy of the remote pod (bookmarks and history when a pod is set).
+    /// The device's copy of the remote pod (bookmarks and history when a pod is set) and the
+    /// sync that runs on its own thread (`BrowserView::pod_tick`); one for all tabs.
     pub(crate) pod: PodHost,
-    /// The sync of the pod that runs on its own thread (`BrowserView::pod_tick`); one for all tabs.
-    pub(crate) job: Option<PodJob>,
-}
-
-/// A sync of the pod that runs on its own thread, and its result when it ends.
-pub(crate) struct PodJob {
-    pub job: String,
-    pub started: std::time::Instant,
-    pub receiver: std::sync::mpsc::Receiver<std::result::Result<Value, String>>,
 }
 
 pub(crate) type SharedProfile = Rc<RefCell<Profile>>;
@@ -85,13 +77,13 @@ impl Profile {
     /// The profile of the app's directory, or one in memory.
     pub(crate) fn shared() -> SharedProfile {
         let directory = DIRECTORY.get().cloned();
-        Rc::new(RefCell::new(Self { pod: PodHost::open(directory.clone()), directory, memory: String::new(), job: None }))
+        Rc::new(RefCell::new(Self { pod: PodHost::open(directory.clone()), directory, memory: String::new() }))
     }
 
     /// A profile in memory only (tests).
     #[cfg(test)]
     pub(crate) fn memory() -> SharedProfile {
-        Rc::new(RefCell::new(Self { directory: None, memory: String::new(), pod: PodHost::open(None), job: None }))
+        Rc::new(RefCell::new(Self { directory: None, memory: String::new(), pod: PodHost::open(None) }))
     }
 
     /// True when the profile is kept in a file.
@@ -177,7 +169,7 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("bubblepop-profile-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         let profile = Rc::new(RefCell::new(Profile { directory: Some(directory.clone()), memory: String::new(),
-            pod: PodHost::open(None), job: None }));
+            pod: PodHost::open(None) }));
         let mut store = Store(Vec::new());
         profile.borrow_mut().transact(&mut store, json!({"action":"bookmark","url":"https://a.test/"}))?;
         assert_eq!(std::fs::read_to_string(directory.join(FILE))?, "|https://a.test/");

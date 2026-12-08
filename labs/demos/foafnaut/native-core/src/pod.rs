@@ -7,13 +7,19 @@
 //! a DNS lookup or one HTTP exchange), and what the copy is after it (`podSettle`). This module
 //! keeps the copy's text (and its file), asks Lean when to sync, runs the loop of one sync with a
 //! byte carrier that the platform gives, and gives the result back. The iOS and Android view host
-//! carries the wires through the socket and TLS code of page loads (`tools/ios/view-host/src/pod.rs`).
+//! carries the wires through the socket and TLS code of page loads (`tools/ios/view-host/src/pod.rs`),
+//! the desktop browser through the same code (`native-desktop/src/pod_carrier.rs`, which the view
+//! host includes). `PodHost::tick` is the step of the main thread on every platform: it starts a
+//! due sync on its own thread with the platform's runner, and settles its result.
 //!
 //! The access token goes only into the `begin` request of `podSync`, where Lean puts it in the
 //! LWS client's session as a token for the pod's root. It is never written to a log line, to the
 //! copy, or to a file by this module.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Instant;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -63,6 +69,47 @@ pub fn run_sync(
     Err("the pod sync did not end in its step bound".into())
 }
 
+/// Runs one sync of the pod on its own thread: (copy, job, token) to Lean's result for
+/// `podSettle`, or the reason that it gave none. The platform's runner carries the wires through
+/// the socket and TLS code of page loads.
+pub type PodRunner = Arc<dyn Fn(String, String, String) -> std::result::Result<Value, String> + Send + Sync>;
+
+/// A sync that runs on its own thread, and its result when it ends.
+#[derive(Debug)]
+pub struct PodJob {
+    pub job: String,
+    pub started: Instant,
+    receiver: Receiver<std::result::Result<Value, String>>,
+}
+
+/// What one `tick` did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Tick {
+    /// Nothing ended and nothing started.
+    Idle,
+    /// A due sync started on its own thread.
+    Started,
+    /// A sync ended and its result went to Lean (`podSettle`): the copy can be different.
+    Settled,
+}
+
+/// The milliseconds before a sync that ended with no result is tried again.
+pub const RETRY_MS: u64 = 30_000;
+
+/// The log line of one carried wire: the method, the origin and path (no query, no fragment),
+/// whether it was a lookup, the status or the error, the size and the time. Never a header, a
+/// body or the token.
+pub fn log_wire(wire: &Value, outcome: &Result<(Value, Vec<u8>)>, ms: f64) {
+    let url = wire["url"].as_str().unwrap_or("").split(['?', '#']).next().unwrap_or("");
+    let line = match outcome {
+        Ok((head, body)) => json!({"bubblepopPodWire":{"method":wire["method"],"url":url,
+            "resolve":wire["resolve"],"status":head["status"],"bytes":body.len(),"ms":ms}}),
+        Err(error) => json!({"bubblepopPodWire":{"method":wire["method"],"url":url,
+            "resolve":wire["resolve"],"error":error.to_string(),"ms":ms}}),
+    };
+    eprintln!("{line}");
+}
+
 /// The device's copy of the pod and when to ask Lean again. One for the browser's profile.
 #[derive(Debug, Default)]
 pub struct PodHost {
@@ -72,6 +119,8 @@ pub struct PodHost {
     /// change of the copy.
     next_check_ms: u64,
     running: bool,
+    /// The sync of `tick` that runs now.
+    job: Option<PodJob>,
 }
 
 impl PodHost {
@@ -82,7 +131,18 @@ impl PodHost {
             .and_then(|d| read_snapshot(&d.join(FILE)).ok())
             .filter(|text| text.len() <= MAX_FILE)
             .unwrap_or_default();
-        Self { copy, directory, next_check_ms: 0, running: false }
+        Self { copy, directory, next_check_ms: 0, running: false, job: None }
+    }
+
+    /// Reads the copy's file again, when another process of the same profile can write it (the
+    /// desktop). A different text is a change: Lean is asked at the next check.
+    pub fn reload(&mut self) {
+        let Some(directory) = &self.directory else { return };
+        let text = read_snapshot(&directory.join(FILE)).ok().filter(|text| text.len() <= MAX_FILE).unwrap_or_default();
+        if text != self.copy {
+            self.copy = text;
+            self.next_check_ms = 0;
+        }
     }
 
     /// The copy's text, for the `pod` field of a profile transaction.
@@ -151,6 +211,54 @@ impl PodHost {
     pub fn failed(&mut self, now_ms: u64, retry_ms: u64) {
         self.running = false;
         self.next_check_ms = now_ms.saturating_add(retry_ms);
+    }
+
+    /// One step of the pod sync on the thread that owns the copy (issue 1500): the result of a
+    /// sync that ended goes to Lean (`podSettle`); else, when Lean says a sync is due (`podDue`),
+    /// it starts on its own thread with `runner` and the token that `token` gives then. The log
+    /// line has the job, the fact about the pod, the time and the count of resources, never the
+    /// token. With no runner no sync starts (the copy keeps the changes).
+    pub fn tick(
+        &mut self,
+        engine: &mut impl EngineQuery,
+        now_ms: u64,
+        runner: Option<&PodRunner>,
+        token: impl FnOnce() -> String,
+    ) -> Result<Tick> {
+        if let Some(running) = &self.job {
+            let outcome = match running.receiver.try_recv() {
+                Ok(outcome) => outcome,
+                Err(TryRecvError::Empty) => return Ok(Tick::Idle),
+                Err(TryRecvError::Disconnected) => Err("the pod sync thread ended with no result".to_owned()),
+            };
+            let job = self.job.take().ok_or("no pod job")?;
+            let ms = job.started.elapsed().as_secs_f64() * 1000.0;
+            match outcome {
+                Ok(result) => {
+                    let reach = self.settle(engine, &result, now_ms)?;
+                    eprintln!("{}", json!({"bubblepopPod":{"sync":job.job,"reach":reach,"ms":ms,
+                        "resources":result["got"].as_array().map_or(0, Vec::len)}}));
+                }
+                Err(error) => {
+                    self.failed(now_ms, RETRY_MS);
+                    eprintln!("{}", json!({"bubblepopPod":{"sync":job.job,"error":error,"ms":ms}}));
+                }
+            }
+            return Ok(Tick::Settled);
+        }
+        let Some(runner) = runner.cloned() else { return Ok(Tick::Idle) };
+        let Some(job) = self.due(engine, now_ms)? else { return Ok(Tick::Idle) };
+        let (copy, name, token) = (self.copy.clone(), job.clone(), token());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("bubblepop-pod-sync".into()).spawn(move || {
+            let _ = sender.send(runner(copy, name, token));
+        });
+        if let Err(error) = spawned {
+            self.failed(now_ms, RETRY_MS);
+            return Err(error.into());
+        }
+        self.job = Some(PodJob { job, started: Instant::now(), receiver });
+        Ok(Tick::Started)
     }
 
     /// The last fact about the pod in the copy: "" (not tried), `reachable`, or the reason.
@@ -238,6 +346,46 @@ mod tests {
         let asked = engine.calls.len();
         assert_eq!(pod.due(&mut engine, 6)?, None);
         assert_eq!(engine.calls.len(), asked, "not asked before the retry time");
+        Ok(())
+    }
+
+    #[test]
+    fn a_tick_runs_a_due_sync_on_its_own_thread_and_settles_it() -> Result<()> {
+        let mut engine = Script { calls: Vec::new() };
+        let mut pod = PodHost::open(None);
+        assert_eq!(pod.tick(&mut engine, 1, None, String::new)?, Tick::Idle, "no copy, no runner");
+        pod.absorb(&mut json!({"pod":"{\"pod\":\"https://pod.example/\"}"}))?;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let runner: PodRunner = Arc::new(move |copy, job, token| {
+            let _ = sender.send((copy, job, token));
+            Ok(json!({"reach":"reachable","got":[]}))
+        });
+        assert_eq!(pod.tick(&mut engine, 2, Some(&runner), || "t0k".to_owned())?, Tick::Started);
+        let (copy, job, token) = receiver.recv_timeout(std::time::Duration::from_secs(5))?;
+        assert_eq!((copy.as_str(), job.as_str(), token.as_str()), ("{\"pod\":\"https://pod.example/\"}", "flush", "t0k"));
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while pod.tick(&mut engine, 3, Some(&runner), String::new)? != Tick::Settled {
+            assert!(Instant::now() < deadline, "the sync did not settle");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(pod.reach(), "reachable");
+        assert!(engine.calls.iter().any(|c| c["op"] == "podSettle"));
+        assert!(engine.calls.iter().all(|c| !c.to_string().contains("t0k")), "the token goes to the runner only");
+        Ok(())
+    }
+
+    #[test]
+    fn reload_takes_the_file_that_another_process_wrote() -> Result<()> {
+        let directory = std::env::temp_dir().join(format!("bubblepop-pod-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let mut pod = PodHost::open(Some(directory.clone()));
+        pod.absorb(&mut json!({"pod":"{\"n\":1}"}))?;
+        let mut other = PodHost::open(Some(directory.clone()));
+        assert_eq!(other.copy(), "{\"n\":1}");
+        other.absorb(&mut json!({"pod":"{\"n\":2}"}))?;
+        pod.reload();
+        assert_eq!(pod.copy(), "{\"n\":2}");
+        std::fs::remove_dir_all(&directory)?;
         Ok(())
     }
 }

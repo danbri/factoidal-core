@@ -21,6 +21,11 @@ sha2 = "0.10"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
 
+# The macOS Keychain for the bookmarks pod's access token (pod_token.rs, issue 1500). The version
+# that rustls-native-certs already uses on macOS.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
+
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 naga = { version = "29.0.4", features = ["wgsl-in"] }

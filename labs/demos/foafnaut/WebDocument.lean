@@ -1602,7 +1602,7 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         (match request.field? "buildCommit" with | some (.string v) => some v | _ => none)
         (str request "remotePod") (request.field? "podToken" == some (.bool true)) (str request "podState")
         (request.field? "podInUse" == some (.bool true))
-        (WebPod.tokenStore (str request "platform")).name)
+        (WebPod.tokenStore (str request "platform")).name (str request "platform" "ios"))
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"

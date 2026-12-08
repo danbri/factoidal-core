@@ -112,6 +112,9 @@ fn loader_error() -> Box<dyn std::error::Error> {
 }
 
 pub struct Engine {
+    /// The library's canonical path: a thread of its own opens the engine again from it (the pod
+    /// sync of bookmarks and history, `pod_carrier.rs`).
+    path: PathBuf,
     library: Library,
     session_api: SessionApi,
     font_directory: PathBuf,
@@ -161,6 +164,7 @@ impl Engine {
                     library.symbol(c"web_render_free")?.as_ptr(),
                 ),
                 library,
+                path: source.clone(),
                 font_directory,
                 http_cookies: RefCell::new(None),
                 cookie_profile: RefCell::new(None),
@@ -261,6 +265,11 @@ impl Engine {
     fn read_answer(&self, result: *mut c_char) -> Result<Value> {
         // SAFETY: callers pass an owned reply from this loaded engine's exports.
         unsafe { self.session_api.read_answer(result) }
+    }
+
+    /// The canonical path of the engine library.
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn session(&self) -> Result<Session<'_>> {

@@ -10,7 +10,9 @@ socket and HTTP code that the iOS and Android view host includes (`socket_http1.
 bookmark goes to the pod and a second device reads it back; a removal reaches the pod; history goes
 in a batch of 10 visits; a pod that is down keeps the change queued, the next try waits, and the
 change goes when the pod is back; a pod with authorization on answers 401 and the change stays
-queued. Needs node and the npm package's wasm (`tools/fetch-builds.sh --set web`).
+queued; the desktop browser's profile (`profile.rs`, its `pod_tick` with the runner of `main.rs`)
+writes a bookmark that the phone path reads back, and its Settings page shows the pod section.
+Needs node and the npm package's wasm (`tools/fetch-builds.sh --set web`).
 Prints "N pass, M fail (out of T)" and exits 1 on a failure.
 """
 import argparse
@@ -35,7 +37,7 @@ if run.returncode != 0:
     print(run.stderr[-4000:])
 ok = len(re.findall(r"^test pod_tests::\S+ \.\.\. ok$", run.stdout, re.M))
 failed = len(re.findall(r"^test pod_tests::\S+ \.\.\. FAILED$", run.stdout, re.M))
-total = 2
+total = 3
 if ok + failed != total:
     failed = total - ok
 print(f"{ok} pass, {failed} fail (out of {total})")

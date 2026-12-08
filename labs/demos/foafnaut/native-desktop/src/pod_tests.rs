@@ -248,3 +248,71 @@ fn a_pod_with_authorization_answers_401_and_the_change_stays_queued() -> Result<
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+/// Parity of the desktop with the phones (owner, 2026-12-08: "In general we must have parity
+/// between platforms wherever possible"): a bookmark made in the desktop browser's profile
+/// (`profile.rs`: the copy in `pod.json`, the main-loop step `pod_tick`, the runner of `main.rs`
+/// that opens the engine again on its own thread) reaches the pod, and the phone path (`Device`,
+/// as the iOS and Android view host keeps its profile) reads it back. Settings says where the
+/// bookmarks are and, on Linux, that the token would be kept in a private file.
+#[test]
+#[ignore = "set FOAFNAUT_TEST_ENGINE and FOAFNAUT_TEST_FACTOIDAL (tools/ios/test_pod_sync.py)"]
+fn a_desktop_bookmark_reaches_the_pod_and_a_phone_reads_it() -> Result<()> {
+    let engine = crate::engine::Engine::open(Path::new(&std::env::var("FOAFNAUT_TEST_ENGINE")?))?;
+    let mut page = engine.session()?;
+    let worker = SocketWorker::launch(crate::tls::connect_stream)?;
+    let dir = temp_dir("desktop")?;
+    let port = free_port()?;
+    let _server = Server::start(&dir, port, &["--insecure-no-auth"])?;
+    let pod = format!("http://127.0.0.1:{port}/me/");
+    let url = "https://example.org/bookmarked-on-the-desktop";
+
+    let profile_dir = temp_dir("desktop-profile")?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&profile_dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let store = crate::profile::ProfileStore::at(profile_dir.clone());
+    store.transact(&mut page, json!({"action":"storageRoot","argument":pod}))?;
+    store.transact(&mut page, json!({"action":"bookmark","url":url,"title":"Desktop page"}))?;
+    assert_eq!(store.transact(&mut page, json!({"action":"bookmarked","url":url}))?["bookmarked"], true);
+    assert!(std::fs::read_to_string(profile_dir.join("pod.json"))?.contains("queued"));
+
+    // The main loop's step, as `show_document` runs it, until the pod has the bookmark.
+    let runner = crate::pod_runner(engine.path().to_owned());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut settled = 0;
+    while Instant::now() < deadline {
+        if store.pod_tick(&mut page, now_ms(), &runner)? {
+            settled += 1;
+            if get(port, "/me/foafnaut/bookmarks/")?.contains("\"DataResource\"") {
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(settled >= 1, "no sync settled");
+    assert_eq!(store.pod_settings(&mut page)?["podState"], "reachable");
+
+    // The phone path reads it back from the pod.
+    let mut phone = Device::new(&pod, &mut page)?;
+    phone.sync(&mut page, &worker)?;
+    assert!(phone.bookmarked(&mut page, url)?, "the phone did not read the desktop's bookmark");
+
+    // Settings: the pod section, with the platform's token store.
+    let html = crate::settings::source(&mut page, true, Some(&store), &crate::settings::Preferences::default())?;
+    assert!(html.contains("Bookmarks: stored at 127.0.0.1"), "{html}");
+    if cfg!(target_os = "linux") {
+        assert!(html.contains("not in a system keyring"), "Linux token text");
+        store.save_pod_token(&mut page, "t0k")?;
+        assert!(crate::settings::source(&mut page, true, Some(&store), &crate::settings::Preferences::default())?
+            .contains("Access token: set"));
+        assert!(!std::fs::read_to_string(profile_dir.join("state.json"))?.contains("t0k"));
+        assert!(!std::fs::read_to_string(profile_dir.join("pod.json"))?.contains("t0k"));
+        store.save_pod_token(&mut page, "")?;
+        assert!(!profile_dir.join("pod-token").exists());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&profile_dir);
+    Ok(())
+}

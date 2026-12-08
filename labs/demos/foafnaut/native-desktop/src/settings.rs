@@ -3,8 +3,10 @@ use bubblepop_native_core::runtime::RuntimePreferences;
 use serde_json::{Value, json};
 use std::borrow::Cow;
 
-// The pod backend enables both the generated field and its trusted submit route.
-pub const STORAGE_ROOT_FORM: bool = false;
+// The pod backend enables both the generated field and its trusted submit route. The desktop
+// keeps bookmarks and history in the remote pod of Settings, as iOS and Android do (issue
+// https://github.com/danbri/factoidal-core/issues/1500; `profile.rs`, `pod_carrier.rs`).
+pub const STORAGE_ROOT_FORM: bool = true;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -99,13 +101,27 @@ pub fn read_window(
     }
 }
 
-pub fn source(page: &mut Session<'_>, profile: bool, preferences: &Preferences) -> Result<String> {
+/// The Settings page. `store`: the saved profile, for the pod section (address, token, the last
+/// fact about the pod); a window with no saved profile has none.
+pub fn source(
+    page: &mut Session<'_>,
+    profile: bool,
+    store: Option<&ProfileStore>,
+    preferences: &Preferences,
+) -> Result<String> {
     let runtime = page.runtime_preferences();
-    let request = json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":profile,
+    let mut request = json!({"op":"desktopSettingsPage","nativeRustls":true,"profile":profile,
         "theme":preferences.theme,"search":preferences.search,
         "scripts":runtime.scripts,"permitAudio":runtime.permit_audio,
         "encoding":page.document_encoding().as_str(),"locale":page.system_locale().as_str(),
-        "storageRootForm":STORAGE_ROOT_FORM});
+        "storageRootForm":STORAGE_ROOT_FORM && store.is_some(),
+        "platform":crate::pod_token::PLATFORM});
+    if let Some(store) = store {
+        let Value::Object(pod) = store.pod_settings(page)? else {
+            return Err("missing pod settings".into());
+        };
+        request.as_object_mut().ok_or("invalid Settings request")?.extend(pod);
+    }
     let mut answer = page.call("", &request, [1, 1])?;
     match answer["source"].take() {
         Value::String(source) => Ok(source),
@@ -122,6 +138,18 @@ pub fn apply(
 ) -> Value {
     let refresh = effect["refreshSettings"] == true;
     let result = (|| -> Result<Value> {
+        if effect["action"] == "podToken" {
+            // A secret: the keychain or the private file keeps it, never the profile snapshot
+            // (`WebRoute.podTokenForm`, `pod_token.rs`). Never logged.
+            let store = profile.ok_or("a window with no saved profile keeps no pod token")?;
+            let token = effect["argument"].as_str().unwrap_or("");
+            store.save_pod_token(page, token)?;
+            eprintln!("{}", json!({"foafnautPod":{"token":if token.is_empty() {"removed"} else {"set"}}}));
+            if refresh {
+                *html = source(page, true, Some(store), preferences)?.into();
+            }
+            return Ok(json!({"diagnostics":[]}));
+        }
         let mut answer = if let Some(profile) = profile {
             profile.transact(page, effect)?
         } else {
@@ -144,7 +172,7 @@ pub fn apply(
             preferences.memory_snapshot = snapshot;
         }
         if refresh {
-            match source(page, profile.is_some(), preferences) {
+            match source(page, profile.is_some(), profile, preferences) {
                 Ok(source) => *html = source.into(),
                 Err(error) => eprintln!("Foafnaut could not refresh Settings: {error}"),
             }

@@ -2478,7 +2478,7 @@ first step, do not obsess on syncing or copying until that works."). The state l
 Keychain; `state`: the host's last fact about the pod ("" not tried, "reachable", else the
 reason it could not be reached). -/
 def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool := false)
-    (tokenStore : String := "keychain") : String :=
+    (tokenStore : String := "keychain") (platform : String := "ios") : String :=
   let esc := WebRuntimeSettings.htmlEscape
   -- `inUse`: the host writes and reads bookmarks and history in the pod (the iOS and Android
   -- view host since issue https://github.com/danbri/factoidal-core/issues/1500); a host without
@@ -2504,9 +2504,15 @@ def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool
   "<label for=\"token\">Access token (optional)</label>" ++
   "<p class=\"dim\">A bearer token for a pod that needs one. " ++
   (if tokenStore == "file" then
-    "It is kept in a file of the app's private storage, not in the Android Keystore " ++
-    "(https://github.com/danbri/factoidal-core/issues/1500): code that runs as this app, or a backup " ++
-    "of its data, can read it. "
+    (if platform == "android" then
+      "It is kept in a file of the app's private storage, not in the Android Keystore " ++
+      "(https://github.com/danbri/factoidal-core/issues/1500): code that runs as this app, or a backup " ++
+      "of its data, can read it. "
+     else
+      "It is kept in a file of the browser profile directory that only this user account can read, " ++
+      "not in a system keyring (https://github.com/danbri/factoidal-core/issues/1504): code that runs " ++
+      "as this user, or a backup of the directory, can read it. ")
+   else if platform == "macos" then "It is kept in the macOS Keychain. "
    else "It is kept in the iOS Keychain. ") ++
   "It is sent only to addresses under the pod address. A pod that lets in the app with no login " ++
   "needs none. Save an empty field to remove the token.</p>" ++
@@ -2514,8 +2520,10 @@ def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool
   "<button type=\"submit\">Save token</button></form>"
 
 #guard (podSettingsHTML "" false "").contains "<strong>Bookmarks: stored on this device</strong>"
-#guard (podSettingsHTML "https://pod.example/b/" false "" true "file").contains "not in the Android Keystore" &&
+#guard (podSettingsHTML "https://pod.example/b/" false "" true "file" "android").contains "not in the Android Keystore" &&
   !(podSettingsHTML "https://pod.example/b/" false "" true).contains "Android Keystore"
+#guard (podSettingsHTML "https://pod.example/b/" false "" true "file" "linux").contains "not in a system keyring" &&
+  (podSettingsHTML "https://pod.example/b/" false "" true "keychain" "macos").contains "the macOS Keychain"
 #guard (podSettingsHTML "https://pod.example/b/" true "reachable" true).contains "<strong>Bookmarks: stored at pod.example</strong>"
 #guard (podSettingsHTML "https://pod.example/b/" true "").contains "<strong>Bookmarks: stored on this device (pod pod.example saved"
 #guard (podSettingsHTML "https://pod.example/b/" true "reachable").contains "<strong>Access token: set</strong>"
@@ -2530,7 +2538,8 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     (searchChoices : String := "") (encodingChoices : String := "") (runtimeChoices : String := "")
     (tlsRoots : Option String := none) (boringMode : Bool := true)
     (buildCommit : Option String := none) (pod : String := "") (podToken : Bool := false)
-    (podState : String := "") (podInUse : Bool := false) (tokenStore : String := "keychain") : String :=
+    (podState : String := "") (podInUse : Bool := false) (tokenStore : String := "keychain")
+    (platform : String := "ios") : String :=
   -- The first item (owner, 2026-12-07): the state with a colon, then the change as a link.
   let boring := "<p><strong>" ++ (if boringMode then "Boring mode: on" else "Boring mode: off") ++
     "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
@@ -2548,7 +2557,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     WebRuntimeSettings.radioHTML "Appearance" theme
       (choices.map fun (id, label) => ⟨id, label, s!"foafnaut://theme/{id}"⟩)
     else ""
-  let storage := if profile && storageRootForm then podSettingsHTML pod podToken podState podInUse tokenStore else ""
+  let storage := if profile && storageRootForm then podSettingsHTML pod podToken podState podInUse tokenStore platform else ""
   let browsingData := if profile then
     "<h2>Browsing data</h2><p><a href=\"foafnaut://bookmarks\">Bookmarks</a> · " ++
     "<a href=\"foafnaut://history\">Saved history</a></p>"
