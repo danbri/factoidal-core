@@ -1896,6 +1896,20 @@ Coordinator's reading: for that night the coordinator checks out reviewed commit
 builds, and installs on the iPhone and the moto g06 without asking; no PRs, issue comments only where a
 work rule already asks for them.
 
+### LLM enrichment of pod data: local model, cloud pod (owner, 2026-12-08)
+
+Owner, 2026-12-08, verbatim: "Lets gocus on Cloud pods for now, including enrichment via llm."; on
+https://github.com/danbri/factoidal-core/issues/1522: "Enrich against clud server eg fly"; in chat:
+"qwen etc can run on mac but bookmarks are in server eg fly".
+
+- The model (Qwen through `mlx_lm.server`) runs on the Mac, bound to 127.0.0.1. It reads bookmarks
+  and history from the cloud pod (https://foafos-xmpp.fly.dev:8443/) and writes enrichments back to
+  that pod under `/foafnaut/enrichment/`, as separate resources with provenance; never into a
+  bookmark. Design: `docs/designissues/2026-12-08-pod-llm-enrichment.md`.
+- Coordinator's reading, not the owner's words: the first runs use the bookmark title and URL plus
+  the text of the public page, fetched on the Mac with a retrieval record; the page text goes only to
+  the local model.
+
 ### Settings: "Boring mode: on" first (owner, 2026-12-07)
 
 Owner, 2026-12-07, verbatim: "First option in Settings should be: Boring mode: on. This will try to
