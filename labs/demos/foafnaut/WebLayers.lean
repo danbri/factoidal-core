@@ -183,7 +183,7 @@ structure State where
   rest : Std.TreeMap String Nat := {}
   /-- Scroll tiles ahead of the view whose raster sections a worker thread makes
   (`fixedFrameOf`), by fixed key; a frame that draws one takes its result. -/
-  pending : Array (String × Task (Except String (ByteArray × ByteArray × Nat))) := #[]
+  pending : Array (String × Task (Except String (ByteArray × ByteArray × Nat × Nat))) := #[]
 
 instance : Inhabited State := ⟨{}⟩
 
@@ -244,10 +244,10 @@ host does not hold (`rasterShaderKinds`), the shader text; empty for a host that
 def Input.rasterShadersField (input : Input) (made : Array Raster) : String :=
   match input.shaderKindsHave with
   | none => ""
-  | some have =>
+  | some held =>
     let keys := made.foldl (fun (ks : List Nat) r =>
       let key := 2 * r.kinds + (if r.grouped then 1 else 0)
-      if have.contains key || ks.contains key then ks else ks ++ [key]) []
+      if held.contains key || ks.contains key then ks else ks ++ [key]) []
     if keys.isEmpty then "" else
     ",\"rasterShaders\":[" ++ ",".intercalate (keys.map fun key =>
       "{\"key\":" ++ toString key ++ ",\"kinds\":" ++ toString (key / 2) ++ ",\"grouped\":" ++
@@ -777,7 +777,7 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
   let mut opCount := 0
   let mut madeDrawn := false
   let mut madeAhead := false
-  let mut started : Array (String × Task (Except String (ByteArray × ByteArray × Nat))) := #[]
+  let mut started : Array (String × Task (Except String (ByteArray × ByteArray × Nat × Nat))) := #[]
   let mut taken : List String := []
   let mut updates : List JSON.Json := []
   -- drawn items first, so that a tile ahead is made only in a frame that makes no drawn raster

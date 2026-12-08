@@ -175,6 +175,8 @@ tick split and surface lines, a `Foafnaut: starting` label.
 - `bubblepopSurface` (`created`, `changed` with orientation, `destroyed`, `firstPresented`) and
   `bubblepopLifecycle`: which black screen it was and when it ended.
 - `bubblepopHint`: whether the performance hint session exists.
+- `bubblepopEngineThread` (`nice`, `set`) and `bubblepopHint.engineTid`: whether the engine thread runs
+  at display priority and in the hint session (trap 24).
 
 ## Profile on the phone
 
@@ -310,3 +312,18 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
 23. A thread that Java starts has normal priority; the scheduler may keep it on a Cortex-A55 at a low
    clock. The render thread sets `THREAD_PRIORITY_URGENT_DISPLAY` and reports each tick to a
    `PerformanceHintManager` session (API 31+).
+24. The thread that waits is not the thread that works. The Java render thread had display priority
+   and the hint session, but every engine call runs on the view host's engine thread
+   (`engine_thread.rs`), which had normal priority and was in no session. On the second start of the
+   moto g06 the first presentation turn took 4.4 s against 0.5 s on the first start, when a pipeline
+   compile on another thread kept the clocks up (2026-12-08). The engine thread takes its caller's
+   nice value (`bubblepopEngineThread` line) and its id is in the hint session
+   (`BubblePopNative.engineTid`, `bubblepopHint.engineTid`). Read `bubblepopEngineThread.set`: false
+   means the kernel refused the nice value.
+25. A shader holds only the draw kinds of its scene (`shaderKinds`: ellipse, line, polygon, path, dash,
+   paint; rectangles and circles always). The warm thread compiles the base kinds (rect, circle,
+   path), then all kinds; a frame takes a held pipeline whose kinds hold its scene's and compiles its
+   own small text only when none does (`gpuPipeline` lines `frameHeld`, `kinds`). Record section 15.
+26. `AssetManager.list` is slow: the walk of 18 MB of fonts cost 118 ms on a second start with nothing
+   to copy. The APK has `fonts-index.txt`; the app copies from it on 4 threads once and skips the
+   copy when `fonts/.copied` names the same index.

@@ -43,10 +43,20 @@ pub struct Scene {
     /// The draw kinds that `wgsl` holds code for (`shaderKinds`, a bit set; `SHADER_KINDS_ALL`
     /// when the engine did not send it). A pipeline of the same `form` whose kinds hold these
     /// draws the same pixels (issue 1495).
+    #[serde(rename = "shaderKinds", default = "all_kinds")]
     pub kinds: u32,
     /// The shader form (`shaderForm`): 0 plain, else the group stack depth of the grouped form;
     /// `u32::MAX` when the engine did not send it (then only the exact text is used).
+    #[serde(rename = "shaderForm", default = "unknown_form")]
     pub form: u32,
+}
+
+fn all_kinds() -> u32 {
+    SHADER_KINDS_ALL
+}
+
+fn unknown_form() -> u32 {
+    u32::MAX
 }
 
 /// Every draw kind of the scene shader (`NativeSVG.shaderKindsAll`).
@@ -64,4 +74,20 @@ pub struct DeviceLimits {
     pub texture_dimension: u32,
     pub storage_bytes: u32,
     pub buffer_bytes: u32,
+}
+
+#[cfg(test)]
+mod kinds_tests {
+    use super::*;
+
+    /// A shader covers a scene when it holds every kind bit of the scene (issue 1495).
+    #[test]
+    fn kinds_cover_is_bit_inclusion() {
+        assert!(kinds_cover(SHADER_KINDS_ALL, 0));
+        assert!(kinds_cover(SHADER_KINDS_ALL, 8 | 16 | 32));
+        assert!(kinds_cover(8, 8));
+        assert!(kinds_cover(8, 0));
+        assert!(!kinds_cover(8, 16));
+        assert!(!kinds_cover(8 | 16, 8 | 32));
+    }
 }
