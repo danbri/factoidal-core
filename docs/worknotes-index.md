@@ -15,6 +15,7 @@ worknote, kept as the record of a decision or a measurement),
 
 | Date | Note | Commit | Status |
 | --- | --- | --- | --- |
+| 2026-12-08 | [Agent identity and delegation in the browser](designissues/2026-12-08-agent-identity-and-delegation-in-the-browser.md) | this commit | current — Workload Authorization Grant, WebMCP, vendor positions; proposals for Foafnaut agent grants and `authz-serve`, not decided |
 | 2026-12-06 | [Native startup and incremental builds](20261206-native-startup-and-incremental-builds.md) | this commit | current — shared desktop/UIKit startup and touch transport, official Lake cache export, earlier 87-case engine checkpoint and [validation receipt](20261206-native-startup-validation.json) |
 | 2026-12-05 | [Native UI reconciliation design](designissues/2026-12-05-native-ui-reconciliation.md) | 937d36eca18b | current — common Lean/Rust browser, historical Deno UX and platform acceptance order |
 | 2026-12-05 | [Common native browser core](20261205-native-browser-core.md) | 73f4e931e7b1 | current — shared controller, renderer, input, resource and frame contracts with exact-source build evidence |

@@ -5,6 +5,9 @@ delegation across LWS, Solid, WebDAV, XMPP and MCP). Related:
 https://github.com/danbri/factoidal/issues/1120 (safety of feature
 combinations).
 
+Later record, 2026-12-08: `2026-12-08-agent-identity-and-delegation-in-the-browser.md`
+(Workload Authorization Grant, WebMCP, browser vendor positions, agent grants in Foafnaut).
+
 Owner, 2026-10-28, verbatim: "Subagent looking at passkey use across this
 protocol ecosystem- and issue/okr. Same issue - agent/company delegation eg
 restricted access for eg GoogleTakeout but to write data in, or Gemini to

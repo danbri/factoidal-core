@@ -222,3 +222,7 @@ pass turns the run red.
 3. Advertise its token type in `metadataJson` only when it works.
 4. `#guard`s in `Tests.lean`, a host check in `tests/authz/server.mjs`, and a
    theorem in the shape of `cid_valid_verified`.
+
+Workload Authorization Grant (agents of other platforms, RFC 7523 `jwt-bearer`): a proposal, not
+decided. Section 6 of `docs/designissues/2026-12-08-agent-identity-and-delegation-in-the-browser.md`.
+Our own agents use a self-issued CID or `did:key` subject token.

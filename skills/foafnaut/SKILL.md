@@ -1034,6 +1034,9 @@ https://github.com/danbri/factoidal-core/issues/1038).
   three routes (local SOCKS port, embedded Arti, a Lean client), the conflict with Egress DNS
   pinning, what the pool key and any substrate must allow, and the fingerprint limit; section 10:
   Arti 2.8.0 built for wasm and run in a page (`labs/demos/foafnaut/tor-wasm`), with its security review.
+- [Agent identity and delegation, 2026-12-08](../../docs/designissues/2026-12-08-agent-identity-and-delegation-in-the-browser.md):
+  Workload Authorization Grant, WebMCP, vendor positions, and proposed rules for an agent that drives a
+  tab (limited, revocable grants decided in Lean). Not decided by the owner.
 - Records dated before 2026-11-08 describe earlier stages. Most carry a dated note that says what changed.
 - Status for readers: `docs/web/hub/foafnaut2525-status.md`, dated. Notes:
   `docs/web/hub/web-platform/foafnaut/notes/posts/` (do not rewrite old notes).
