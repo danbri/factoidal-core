@@ -1,0 +1,51 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Canvas ops (GPU canvas check)</title>
+<!-- A deterministic Canvas 2D animation (no Math.random) for the picture check of canvases drawn
+by the host's GPU (contract 9.12 of docs/designissues/2026-12-03-gpu-compositor-layers.md, issue
+https://github.com/danbri/factoidal-core/issues/1502): an opaque cover, a rectangle clip, linear and
+radial gradients, a sprite canvas through drawImage, a polygon, a stroked arc, lighter,
+destination-out, a rotated rectangle and text. -->
+<style>body{margin:0;background:#fff}canvas{display:block;width:100vw;height:100vh}</style>
+</head><body><canvas id="c"></canvas><script>
+const c = document.getElementById("c"), dpr = Math.min(2, window.devicePixelRatio || 1);
+c.width = Math.round(innerWidth * dpr); c.height = Math.round(innerHeight * dpr);
+const ctx = c.getContext("2d");
+const sprite = document.createElement("canvas"); sprite.width = sprite.height = 64;
+const s = sprite.getContext("2d"), g0 = s.createRadialGradient(32, 32, 2, 32, 32, 32);
+g0.addColorStop(0, "rgba(255,255,255,1)"); g0.addColorStop(1, "rgba(255,255,255,0)");
+s.fillStyle = g0; s.fillRect(0, 0, 64, 64);
+function draw(ms) {
+  const t = ms / 1000, W = innerWidth, H = innerHeight;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = "#102030"; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.beginPath(); ctx.rect(10, 10, W - 20, H - 120); ctx.clip();
+  const gr = ctx.createLinearGradient(0, 10, 0, H - 110);
+  gr.addColorStop(0, "#3060a0"); gr.addColorStop(1, "#f0a060");
+  ctx.fillStyle = gr; ctx.fillRect(-20, -20, W + 40, H + 40);
+  for (let i = 0; i < 40; i++) {
+    const x = (i * 37 + t * 60) % W, y = 40 + (i * 53) % (H - 200);
+    ctx.globalAlpha = 0.3 + 0.7 * ((i % 5) / 5); ctx.fillStyle = "hsl(" + (i * 9) + ",80%,60%)";
+    ctx.fillRect(x, y, 6 + (i % 4) * 2, 6 + (i % 3) * 2);
+  }
+  ctx.globalAlpha = 0.8; ctx.drawImage(sprite, W / 2 - 60 + Math.sin(t) * 40, H / 3 - 60, 120, 120);
+  ctx.globalAlpha = 1; ctx.fillStyle = "#2a6"; ctx.beginPath(); ctx.moveTo(-10, H - 130);
+  for (let x = -10; x <= W + 10; x += 10) ctx.lineTo(x, H - 200 - 20 * Math.sin((x + t * 50) / 40));
+  ctx.lineTo(W + 10, H - 130); ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = "rgba(255,255,0,0.7)"; ctx.beginPath();
+  ctx.arc(W / 2, H / 2, 60 + 20 * Math.sin(t * 2), 0, Math.PI * 2); ctx.stroke();
+  ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = "#204080"; ctx.fillRect(30, H / 2, W / 3, 40);
+  ctx.globalCompositeOperation = "destination-out"; ctx.fillRect(W - 80, 60, 30, 30);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.save(); ctx.translate(W * 0.7, H * 0.6); ctx.rotate(t * 0.5); ctx.fillStyle = "#e22";
+  ctx.fillRect(-25, -6, 50, 12); ctx.restore();
+  const rg = ctx.createRadialGradient(W * 0.3, H * 0.3, 2, W * 0.3, H * 0.3, 70);
+  rg.addColorStop(0, "rgba(255,255,200,0.6)"); rg.addColorStop(1, "rgba(255,255,200,0)");
+  ctx.fillStyle = rg; ctx.fillRect(W * 0.3 - 70, H * 0.3 - 70, 140, 140);
+  ctx.restore();
+  ctx.fillStyle = "#fff"; ctx.font = "bold 18px sans-serif";
+  ctx.fillText("Canvas ops: " + Math.floor(t * 10) / 10, 16, H - 60);
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script></body></html>

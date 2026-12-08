@@ -637,6 +637,12 @@ Several sessions work on the owner's laptop at once.
 - In a `for ... do` body, a structure instance whose fields go on to a second line after fields on
   the line of `{` does not parse ("unexpected identifier; expected '}'" at the end of the first
   line). Start the fields on the line after `{` (2026-12-08, two builds).
+- A new formal module that only a lab module imports (not a module of the `CORE` closure) is
+  compiled by Lake but not linked: `build-web-render.sh` links the C of the import closure of the
+  modules in `CORE` only. On 2026-12-08 `L4Factoidal.PageCanvas.Gpu`, imported by `WebLayers`, gave
+  `undefined symbol: initialize_l4factoidal_L4Factoidal_PageCanvas_Gpu` at the link, after the Lean
+  steps and the C compile (about 35 minutes). Add such a module to `CORE` in the same commit, or
+  import it from a module that is already in the closure.
 - Do not stop a `lake build` (TaskStop, kill, a tool timeout) in a tree that a lab build will use.
   Lean writes a module's `.c` in place; a stopped compile left `ir/L4Factoidal/Rendering/Style.c`
   empty, Lake did not compile it again, the native step compiled an empty object, and the link

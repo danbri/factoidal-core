@@ -834,7 +834,8 @@ pub(crate) mod layers_run {
                         ops * 2 * COMPOSITE_SLOT_FLOATS,
                     )?;
                     let mut raster_plan: Option<layers::RasterPlan> = None;
-                    for raster in &frame.rasters {
+                    // a pixel raster (9.11, 9.12) has no scene and needs no `svg-layer` plan
+                    for raster in frame.rasters.iter().filter(|r| r.pixels.is_none()) {
                         let p = bubblepop_native_renderer::gpu::raster_plan(
                             &engine,
                             &device_limits,
@@ -852,16 +853,14 @@ pub(crate) mod layers_run {
                     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
                     let mut encoder =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-                    if let Some(p) = &raster_plan {
-                        compositor.encode_rasters(
-                            &device,
-                            &queue,
-                            &mut encoder,
-                            Some(p),
-                            &frame,
-                            raster_timed,
-                        )?;
-                    }
+                    compositor.encode_rasters(
+                        &device,
+                        &queue,
+                        &mut encoder,
+                        raster_plan.as_ref(),
+                        &frame,
+                        raster_timed,
+                    )?;
                     compositor.encode_composite(
                         &device,
                         &queue,
@@ -1035,6 +1034,10 @@ pub(crate) mod layers_run {
             "pictureGateUnmatched": pending, "plainRedraws": plain_redraws, "refusedSent": refused_sent,
             "compositeAfterRefused": composite_after_refused, "layersOn": layers_on,
         });
+        // pixel rasters (9.11) and canvas ops drawn by the GPU (9.12)
+        summary["pixelUpdates"] = json!(stats.pixel_updates);
+        summary["pixelBytes"] = json!(stats.pixel_bytes);
+        summary["canvasOps"] = json!(stats.canvas_ops);
         summary["page"] = json!(page.name);
         summary["noLayersCheck"] = json!({"callsOn": calls_on, "callsOff": calls_off, "engineMsOn": ms_on, "engineMsOff": ms_off});
         println!("{summary}");

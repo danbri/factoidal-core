@@ -35,7 +35,8 @@ def main():
     ap.add_argument("--gpu-canvas", action="store_true",
                     help="first a render request of a host that draws canvases on its GPU (gpuCanvas, contract 9.12): "
                          "the turns keep the canvas draws and do not raster them; the frame hashes are of the CPU "
-                         "raster of the kept draws (Canvas.realize), which must equal those of a run without it")
+                         "raster of the kept draws (Canvas.realize). The game uses Math.random, so two runs give "
+                         "different hashes; the byte check of the kept draws is in PageCanvas/Tests.lean")
     args = ap.parse_args()
     frames = sorted(int(x) for x in args.frames.split(",") if x)
     width, height = 402 * args.scale, 874 * args.scale
