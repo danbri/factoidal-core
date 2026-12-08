@@ -13,7 +13,8 @@ page (the bundled ident page only with the launch option), the start keeps the f
 an RSS 2.0 feed and an Atom 1.0 feed give their newest items, a 404 and a document that is not a
 feed give a one-line state, the new tab page made from the profile's cache shows the items at once,
 and a later failure keeps the cached items. In Tor mode (`tor: true`) a feed fetch and a pod sync
-make no wire and give their reason.
+make no wire and give their reason; a page that holds the person's input (a focused field, a typed
+value) is not replaced (`scriptSession` `replaceCheck`).
 Prints "N pass, M fail (out of T)"; exit 0 when every check passes.
 """
 import argparse
@@ -203,6 +204,64 @@ def main():
     check("Tor mode: a pod sync makes no wire and ends with its reason; direct mode makes a wire",
           "wire" not in pod_begin and (pod_begin.get("done") or {}).get("reach") == "not made while Tor is on"
           and "wire" in pod_direct, (pod_begin, json.dumps(pod_direct)[:200]))
+
+    # The page is not replaced while it holds the person's input (issue 1524): the host asks
+    # `scriptSession` `replaceCheck` before it draws the new tab page again after a fetch.
+    size = (1200, 3000)
+
+    def session_on(source):
+        answer = engine.call({"op": "scriptSession", "action": "start", "engine": "bubblepop",
+                              "url": "foafnaut://newtab", "width": size[0], "height": size[1],
+                              "zoomUnit": 100, "instructionsPerMs": 7000}, source.encode(), size)
+        script = answer.get("session")
+        engine.call({"op": "scriptSession", "action": "presentation", "session": script, "ms": 0,
+                     "full": True, "zoomUnit": 100, "compositor": True}, b"", size)
+        return script
+
+    def tap(script, x, y):
+        out = None
+        for step in ("pointerDown", "pointerUp"):
+            out = engine.call({"op": "scriptSession", "action": "actions", "session": script, "zoomUnit": 100,
+                               "actions": [{"type": "pointer", "id": "mouse1", "parameters": {"pointerType": "mouse"},
+                                            "actions": [{"type": "pointerMove", "x": x, "y": y, "origin": "viewport"},
+                                                        {"type": step, "button": 0}]}]}, b"", size)
+        return out
+
+    def replace(script):
+        return engine.call({"op": "scriptSession", "action": "replaceCheck", "session": script}, b"", size)
+
+    script = session_on(page_tor)
+    check("a new tab page with no input may be replaced", replace(script).get("replace") is True, replace(script))
+    def find_field(script):
+        for y in range(0, 1500, 10):
+            for x in range(20, size[0], 60):
+                if (tap(script, x, y) or {}).get("textEntry", {}).get("type") == "text":
+                    return (x, y)
+        return None
+
+    def blur(script):
+        # A tap on the page outside any control or link ends the text entry.
+        for (x, y) in [(5, 5), (size[0] - 5, 5), (5, size[1] - 5), (size[0] - 5, size[1] - 5)]:
+            out = tap(script, x, y) or {}
+            if "textEntry" not in out and not out.get("navigate"):
+                return (x, y)
+        return None
+
+    field = find_field(script)
+    check("a text field of the new tab page takes the focus", field is not None)
+    held = replace(script)
+    check("while a text field has the focus the page is not replaced",
+          held.get("replace") is False and held.get("reason") == "the page holds the person's input", held)
+    for ch in "rdf":
+        engine.call({"op": "scriptSession", "action": "key", "session": script, "text": ch}, b"", size)
+    left = blur(script)
+    check("after the focus leaves, a typed value still holds the page",
+          left is not None and replace(script).get("replace") is False, (left, replace(script)))
+    empty = session_on(page_tor)
+    focused = field is not None and "textEntry" in (tap(empty, *field) or {})
+    left = blur(empty)
+    check("a field that had the focus but holds no text does not hold the page",
+          focused and left is not None and replace(empty).get("replace") is True, (focused, left, replace(empty)))
 
     form = engine.call({"op": "shellRoute", "document": "foafnaut://settings", "base": "foafnaut://settings",
                         "storageRootForm": True, "activated": True,

@@ -392,7 +392,7 @@ def frameEntropyOf (id : Nat) (parent b : ByteArray) : Nat → ByteArray :=
     else b ++ ("frame:" ++ toString id ++ ":" ++ toString el).toUTF8
 
 def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriverCarry", "webdriver", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
-  "aotModule", "resume", "host", "frame", "fetched", "net", "syncAnswer", "cookies", "gpuRead"]
+  "aotModule", "resume", "host", "frame", "fetched", "net", "syncAnswer", "cookies", "gpuRead", "replaceCheck"]
 
 /-- The actions that name a session the engine holds (`session` in the request). -/
 def sessionActions : List String := ["click", "pointer", "key", "actions", "message", "computed", "resize", "advance", "presentation", "settle", "turn",
@@ -1480,6 +1480,34 @@ def textEntryFields (s : LeanJS.Session) : List (String × JSON.Json) :=
   | some k => [("textEntry", .object [("type", .string k)])]
   | none => []
 
+/-- The page holds input of the person that a new document would lose: the focus is in a text
+control or an editing host (`textEntryKind`), or an `input` has a non-empty value with its dirty
+value flag set (HTML §4.10.5, `Node.dirtyValue`). A loop with no list, as `focusedNode`. -/
+def holdsUserInput (d : DOM.Dom) : Bool := Id.run do
+  if (textEntryKind d).isSome then return true
+  for k in [0:d.size] do
+    if let some v := (d.get k).dirtyValue then
+      if !v.isEmpty then return true
+  return false
+
+/-- Action `replaceCheck` (issue https://github.com/danbri/factoidal-core/issues/1524): may the
+host replace the page that the session holds with a new document now? A host that draws a page
+again by itself (the new tab page after a feed fetch) asks first; while the page holds the
+person's input (`holdsUserInput`) the answer is no, and the host asks again later. With no
+session the answer is yes: no script session, so no typed value. -/
+def replaceAnswer (hold : Bool) : JSON.Json :=
+  .object ([("replace", .bool !hold)] ++
+    (if hold then [("reason", .string "the page holds the person's input")] else []))
+
+/-- Kind: user-interface invariant. Says: while the page holds the person's input
+(`holdsUserInput`), `replaceAnswer` says "do not replace". Does not say: that a host asks before
+it replaces a page (the hosts are tested: `tools/ios/test_start_page_feeds.py`). -/
+theorem replaceAnswer_holds (hold : Bool) (h : hold = true) :
+    (replaceAnswer hold).field? "replace" = some (.bool false) := by
+  subst h; rfl
+
+#print axioms replaceAnswer_holds
+
 /-- The error of the turn's Perform Actions (`actions`), if WebDriver refused it. -/
 def inputFields (s : LeanJS.Session) : List (String × JSON.Json) :=
   (match s.trusted.error with
@@ -2500,6 +2528,12 @@ def op {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (name htm
       ("engines",.array [.string "quickjs", .string "bubblepop"]),
       -- the `key` action takes `phase` (issue 1074); an older engine has no such field
       ("keyPhases",.bool true)]).toString)
+  if action == "replaceCheck" then
+    let hold := match held.leanSession, held.session with
+      | some (_, s, _), _ => holdsUserInput s.host.dom.dom
+      | none, some (_, s, _) => holdsUserInput s.host.dom.dom
+      | none, none => false
+    return (held, .ok <| some (replaceAnswer hold).toString)
   let (held, action, html, request) :=
     if action == "syncAnswer" then
       match held.pendingSync with

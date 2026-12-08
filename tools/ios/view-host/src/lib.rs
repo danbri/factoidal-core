@@ -221,6 +221,10 @@ struct ViewHost {
     /// The offline page that the app bundles (`bpk_view_set_offline_page`; issue 1473).
     offline_page: Option<std::rc::Rc<offline_page::OfflinePage>>,
     /// The document that a navigation committed, until the app takes it (`bpk_view_document`).
+    /// The new tab page with new feed items, kept while the shown page holds the person's input
+    /// (a focused field, a typed value): it replaces the page when Lean says that it may
+    /// (`scriptSession` `replaceCheck`; issue https://github.com/danbri/factoidal-core/issues/1524).
+    feeds_redraw: Option<(String, String)>,
     next_document: Option<(String, String)>,
     /// The engine's cookie jar of the browser (opaque text; in memory only, issue 1473).
     cookie_jar: Option<String>,
@@ -393,6 +397,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         browser: None,
         offline_page: None,
         next_document: None,
+        feeds_redraw: None,
         cookie_jar: None,
         cookie_store: None,
         loading: None,
@@ -1846,7 +1851,20 @@ fn poll_pod(view: &mut ViewHost) -> Result<u32> {
             None
         }
     };
-    if let Some((url, source)) = reload {
+    if reload.is_some() {
+        view.feeds_redraw = reload;
+    }
+    if browser.page_kind() != Some("newtab") {
+        view.feeds_redraw = None;
+    }
+    let replace = view.feeds_redraw.is_some() && match view.runtime.session() {
+        Some(session) => view
+            .session
+            .call("", &json!({"op":"scriptSession","action":"replaceCheck","session":session}), [1, 1])
+            .map_or(false, |answer| answer["replace"] == true),
+        None => true,
+    };
+    if let Some((url, source)) = view.feeds_redraw.take_if(|_| replace) {
         view.runtime = DocumentRuntime::default();
         view.presented_links = PresentedLinks::default();
         view.next_document = Some((url, source));

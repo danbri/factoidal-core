@@ -62,8 +62,13 @@ Module: `labs/demos/foafnaut/WebFeeds.lean` (lab module before `WebState`).
 - Cache and refresh. The page is made from the cache at once (`stateProfile` `newTabPage`); when a
   fetch ends and the shown page is the new tab page, the host draws it again from the new cache
   (iOS and Android: `bpk_view_poll_pod` answers `INPUT_NAVIGATED` and the view takes the document;
-  desktop: the tab's HTML is replaced). A page that the person is typing in is drawn again too
-  (open item).
+  desktop: the tab's HTML is replaced). Before it does, the host asks the page's script session
+  `scriptSession` `replaceCheck`. While the page holds the person's input (the focus is in a text
+  control or an editing host, or an `input` has a non-empty dirty value: `WebScripts.holdsUserInput`)
+  Lean answers `{"replace":false,"reason":"the page holds the person's input"}`; the host keeps the
+  new page and asks again at its next pod tick (0.5 s), and drops it when another page is shown.
+  Theorem `WebScripts.replaceAnswer_holds`. Until 2026-12-08 the page was replaced at once and the
+  text typed in a search form was lost.
 - Tor mode. The carrier of feeds and pod syncs (`pod_carrier.rs`) has no Tor route, and the HTTP/1
   binding refuses a wire marked `tor`. So each `feedSync` and `podSync` request has `tor`, the host's
   Tor mode (`pod_carrier::tor_mode`; false in the Rust hosts today, whose Settings say "Tor is off in

@@ -2388,6 +2388,9 @@ fn show_document<'a>(
     let pod_runner = pod_runner(engine.path().to_owned());
     let feed_runner = feed_runner(engine.path().to_owned());
     let mut pod_polled: Option<Instant> = None;
+    // The feeds of the new tab page changed while the page held the person's input: draw it
+    // again when Lean says the page may be replaced (`replaceCheck`, issue 1524).
+    let mut feeds_redraw = false;
 
     loop {
         let viewport = Viewport {
@@ -2748,15 +2751,34 @@ fn show_document<'a>(
             // The feeds of the new tab page: when a fetch ended and the tab shows that page, it
             // gets the new items (no script runs on it; a redraw shows them).
             match store.feed_tick(page, now_ms, &feed_runner) {
-                Ok(true) if document.url == "foafnaut://newtab" => match store.new_tab_page(page) {
+                Ok(true) => feeds_redraw = true,
+                Ok(false) => {}
+                Err(error) => eprintln!("{}", json!({"foafnautFeeds":{"error":error.to_string()}})),
+            }
+            if document.url != "foafnaut://newtab" {
+                feeds_redraw = false;
+            }
+            // A page that holds the person's input (a focused field, a typed value) is not
+            // replaced: the redraw waits until Lean says it may (`WebScripts.replaceAnswer`).
+            let replace = match scripting.as_ref() {
+                Some((session, _)) if feeds_redraw => page
+                    .call(
+                        "",
+                        &json!({"op":"scriptSession","action":"replaceCheck","session":session}),
+                        [1, 1],
+                    )
+                    .map_or(false, |answer| answer["replace"] == true),
+                _ => true,
+            };
+            if feeds_redraw && replace {
+                feeds_redraw = false;
+                match store.new_tab_page(page) {
                     Ok((_, source)) => {
                         document.html = source.into();
                         dirty = true;
                     }
                     Err(error) => eprintln!("{}", json!({"foafnautFeeds":{"error":error.to_string()}})),
-                },
-                Ok(_) => {}
-                Err(error) => eprintln!("{}", json!({"foafnautFeeds":{"error":error.to_string()}})),
+                }
             }
         }
         let wait = scripting
