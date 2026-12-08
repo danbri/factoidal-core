@@ -570,6 +570,12 @@ the iOS host uses (`bpk_view_input` kinds 9 and 16); it is not run on Linux by t
 
 ### 14.8 First use (owner, 2026-12-08)
 
+APK of this section: commit `4978ba3ecc3f5faae658c39db7674a333a20a318` (branch `wip/1495-android-speed`,
+before its last merge of `main`), `libfoafnaut.so` build id `af5e143237145df80e512638fd31069d2476b789`,
+313 undefined dynamic symbols, all in the NDK system libraries; APK 88,963,366 bytes, SHA-256
+`a5358ce1aaecd8486c78a41498120ef931b8d359e11bfaeb88d1c147aaf04963`. The commit that lands on `main` also
+has `main`'s WebShell progress bar change; its engine was not built here.
+
 Owner, verbatim: "How about stability perf responsiveness AT FIRST USE TOO on Android?" Coordinator's
 targets for the first start after an install (empty pipeline cache), not the owner's words: (a) a
 frame of the page within about 1 s of the window, (b) touches and keys answered at once (no "not
@@ -585,6 +591,10 @@ What this branch gives and what it does not:
   5.0 s outside the render call, split now in `bubblepopStartup`) and, on a first start, for the
   pipeline compile, which now runs during the document start (14.2). `bubblepopStartup` gives
   `firstFrameMs` and `pipelineCache` (`empty`, `warm`, `none`) for each start.
+- A CPU-composed first frame is not a route: the engine's CPU drawing (`cpu: true`, the reference
+  path) of the ident page at 720 x 1,600 pixels (377 x 838 points at scale 1.91) took a median of
+  13,150 ms per frame on the Linux VM (`replay-frame-loop.py --record`, then `--replay --out`, 20
+  frames, 3 skipped), against a render call of 7.1 ms with the GPU path on the same machine.
 - A smaller first pipeline: the scene shader holds every draw kind. Measured on lavapipe with the
   loop shader (`pipeline_compile_time`, `FOAFNAUT_WGSL_FILES`):
 
