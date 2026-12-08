@@ -317,6 +317,8 @@ HTMLFormElement method . e get get get,post,dialog
 HTMLFormElement,HTMLFieldSetElement,HTMLInputElement,HTMLButtonElement,HTMLSelectElement,HTMLTextAreaElement,HTMLOutputElement name . s
 HTMLFormElement noValidate . b
 HTMLFormElement target . s
+HTMLFormElement rel . s
+HTMLFormElement relList rel t
 HTMLFieldSetElement,HTMLInputElement,HTMLButtonElement,HTMLSelectElement,HTMLTextAreaElement,HTMLOptGroupElement,HTMLOptionElement disabled . b
 HTMLLabelElement htmlFor for s
 HTMLInputElement accept . s

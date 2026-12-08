@@ -491,3 +491,51 @@ fn every_built_in_page_route_gives_a_destination() -> Result<()> {
     assert!(route_destination::<Grant>(&json!({"route":"page","url":"foafnaut://x"})).is_none());
     Ok(())
 }
+
+#[test]
+fn a_form_post_reaches_the_navigation_request_with_lean_s_method_bytes_and_type() -> Result<()> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+    const START: &str = "https://example.test/form.html";
+    const ACTION: &str = "https://example.test/submit";
+    // multipart/form-data with a byte above 0x7F (U+00E9 in UTF-8): the host passes the
+    // engine's bytes; it neither encodes the form nor converts the body.
+    let bytes: &[u8] = b"--b\r\nContent-Disposition: form-data; name=\"n\"\r\n\r\n\xc3\xa9\r\n--b--\r\n";
+    let encoded = STANDARD.encode(bytes);
+    let content_type = "multipart/form-data; boundary=b";
+    // the script turn's `navigate` (Lean: WebScripts.navFields)
+    let nav = json!({"url":ACTION,"method":"post","bodyBase64":encoded,"contentType":content_type});
+    let mut replies = Replies::new([
+        history(START, &[START], 0),
+        // Lean's shellRoute answer for that form (WebDocument, op shellRoute with `form`)
+        json!({"route":"navigate","url":ACTION,"post":{"bodyBase64":encoded,"bodyType":content_type}}),
+    ]);
+    let browser = Browser::<Grant, TestHost>::open(&mut replies, START, None)?;
+    let Some(LinkAction::Navigate(destination)) =
+        browser.form_input(&mut replies, START, START, nav.clone(), true)?
+    else {
+        return Err("the form gave no navigation".into());
+    };
+    // the request to Lean carries the turn's `navigate` unchanged
+    assert_eq!(replies.requests[1]["op"], "shellRoute");
+    assert_eq!(replies.requests[1]["form"], nav);
+    let post = destination.post.as_deref().ok_or("the navigation lost its POST")?;
+    let start = crate::loading::NavigationRequest {
+        url: &destination.url,
+        initiator: &destination.initiator,
+        post: Some(post),
+    }
+    .start();
+    assert_eq!(start["method"], "POST");
+    assert_eq!(start["url"], ACTION);
+    assert_eq!(start["initiator"], START);
+    assert_eq!(start["bodyType"], content_type);
+    let sent = STANDARD.decode(start["bodyBase64"].as_str().ok_or("no body")?)?;
+    assert_eq!(sent, bytes);
+    // a GET route gives a GET request with no body
+    let get = crate::loading::NavigationRequest::get(ACTION, START).start();
+    assert_eq!(get["method"], "GET");
+    assert!(get.get("bodyBase64").is_none());
+    replies.done();
+    Ok(())
+}
