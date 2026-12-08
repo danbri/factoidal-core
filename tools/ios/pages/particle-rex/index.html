@@ -72,7 +72,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
       size: 58,
       speed: 330,
       length: 300,
-      hint: "TAP = JUMP · HOLD IN AIR = FLIP",
+      hint: "HOLD ON DOWNHILL = SPEED · LET GO ON UPHILL = FLY",
       top: "#5aaeee",
       bot: "#f1e6ff",
       ink: "#1f3c6c",
@@ -759,12 +759,30 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     if (chroma > 0.05) { ctx.lineWidth = px * 0.3; ctx.lineJoin = "round"; ctx.strokeStyle = outlineCss; ctx.strokeText(s, x, y); }
     ctx.fillText(s, x, y);
   }
+  // Hero outline (owner, 2026-12-08): a dark ring and a thin light ring around the hero's cells,
+  // made once per hero sprite in an offscreen canvas and drawn with one drawImage per frame.
+  // No shadowBlur (the GPU canvas path draws shadows on the CPU) and no getImageData.
+  function haloOf(sp) {
+    if (sp.halo) return sp.halo;
+    const Q = 6, P = 2, c = document.createElement("canvas"), x = c.getContext("2d");
+    c.width = (sp.w + P * 2) * Q;
+    c.height = (sp.h + P * 2) * Q;
+    const pass = (r) => { for (const e of sp.cells) if (e.a > 0.3) x.fillRect((e.x + sp.w / 2 - 0.5 + P - r) * Q, (e.y + sp.h / 2 - 0.5 + P - r) * Q, (1 + 2 * r) * Q, (1 + 2 * r) * Q); };
+    x.fillStyle = "#0b0d1e";
+    pass(1.15);
+    x.fillStyle = "#fffaf0";
+    pass(0.5);
+    x.globalCompositeOperation = "destination-out";
+    pass(0);
+    return (sp.halo = c);
+  }
   const cellX = (q) => (gpu ? player.sx + q.hx * player.k : q.x), cellY = (q) => (gpu ? player.sy + q.hy * player.k : q.y);
   const swarm = {
     p: [],
     u: 1,
     hh: 20,
     set(sp, size, cx, cy) {
+      this.sp = sp;
       const u = (this.u = size / max(sp.w, sp.h)), cs = sp.cells, p = this.p, n0 = p.length;
       for (let i = 0; i < cs.length; i++) {
         const c = cs[i];
@@ -785,6 +803,9 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
       if (gpu) gpu.sw.set(p, n0, n0 ? 170 : 0, cx, cy);
     },
     step(dt, cx, cy, rigid, loose, ang, legs, k) {
+      this.cx = cx;
+      this.cy = cy;
+      this.ang = ang;
       if (gpu) return gpu.sw.step(dt, [dt, cx, cy, rigid, loose, ang, legs, k]);
       const ca = cos(ang) * k, sa = sin(ang) * k, p = this.p, ly = this.hh * 0.4;
       for (let i = 0; i < p.length; i++) {
@@ -802,7 +823,20 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
         if (rigid > 0) { q.x += (tx - q.x) * rigid; q.y += (ty - q.y) * rigid; }
       }
     },
+    halo(al, k) {
+      const sp = this.sp, p = this.p, u = this.u, P = 2;
+      if (!sp || !p.length || !p[0].on || this.cx == null) return;
+      const c = haloOf(sp);
+      ctx.save();
+      ctx.translate(this.cx, this.cy);
+      ctx.rotate(this.ang);
+      ctx.scale(k, k);
+      ctx.globalAlpha = al * 0.62;
+      ctx.drawImage(c, -(sp.w / 2 + P) * u, -(sp.h / 2 + P) * u, (sp.w + 2 * P) * u, (sp.h + 2 * P) * u);
+      ctx.restore();
+    },
     draw(al, k) {
+      this.halo(al, k);
       if (gpu) return ctx.system(["sw", al, k]);
       const p = this.p, d = this.u * k * 0.88, h = d / 2;
       let lc = "";
@@ -1227,7 +1261,18 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     return gate.x < player.sx;
   }
   const initSide = () => { player.y = clamp(groundY - player.sy - player.sz / 2, 0, bandH - player.sz); };
-  const terrainAt = (X) => 62 + 44 * sin(X / 250) + 20 * sin(X / 103 + 1) + 44 * noise(X / 150, 3);
+  // SLOPES terrain: runs of SKI_RUN px; each run holds n cosine hills of one length and one height,
+  // chosen from the run index, so the height is a function of the position only. A run starts and
+  // ends in a valley, so the joins are smooth. Hills grow over the first runs of a visit.
+  // Design record: docs/designissues/2026-12-08-particle-rex-slopes-dynamics.md.
+  const SKI_RUN = 2400, SKI_N = [1, 2, 3, 4, 6], SKI_AMP = [150, 130, 100, 75, 45];
+  let skiX0 = 0;
+  const terrainAt = (X) => {
+    const x = X - skiX0, r = M.floor(x / SKI_RUN), t = x - r * SKI_RUN,
+      j = r <= 0 ? 2 : (hash2(r, 71) * 5) | 0,
+      a = SKI_AMP[j] * clamp(0.55 + 0.1 * r, 0.55, 1) * (0.75 + 0.25 * hash2(r, 13));
+    return 16 + (a * (1 - cos((TAU * t * SKI_N[j]) / SKI_RUN))) / 2;
+  };
   const caveMid = (X) => bandH * (0.32 + 0.36 * noise(X / 420, 11)),
     caveHalf = (X) => 80 + 36 * noise(X / 190, 5),
     caveFloor = (X) => max(0, caveMid(X) - caveHalf(X)),
@@ -1303,38 +1348,75 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     },
     ski: {
       view: "side",
-      init() { initSide(); player.on = 0; player.y = max(player.y, terrainAt(scrollX + playerX)); },
+      // Rule (owner, 2026-12-08): hold over a downslope = dive (gain speed); hold over an upslope =
+      // lose speed; let go on an upslope = the crest throws you along the slope tangent.
+      // The scroll speed is the player's speed. Constants: docs/designissues/2026-12-08-particle-rex-slopes-dynamics.md.
+      G: 620, GH: 1300, SG: 260, DIVE: 520, BRAKE: 400, DRAG: 0.05, AIRDRAG: 0.02, VMIN: 200, VMAX: 680,
+      init() {
+        skiX0 = scrollX;
+        initSide();
+        player.on = 0;
+        player.y = max(player.y, terrainAt(scrollX + playerX));
+        this.air = 0; this.trail = 0; this.streak = 0;
+      },
+      land(sl) {
+        const s = M.atan(sl), d = abs(M.atan2(player.vy, speed) - s), turns = M.round(player.spin / TAU),
+          open = abs(player.spin - turns * TAU) > 0.8, x = player.sx, y = player.sy + player.sz * 0.4;
+        player.spin = 0;
+        if (this.air < 0.25) { speed = max(this.VMIN, speed * max(0.9, cos(d))); return; }
+        if (!open && sl < -0.08 && d < 0.35) {
+          speed = min(this.VMAX, speed * 1.06 + 25);
+          this.streak++;
+          score += 25 * this.streak;
+          addRing(x, y, 1);
+          emitStars(x, y, 6);
+          addFloater(x + 30, player.sy - 50, this.streak > 1 ? "PERFECT x" + this.streak : "PERFECT", zone.accent);
+          sfxTreat();
+        } else if (!open && sl < -0.02 && d < 0.6) {
+          speed = min(this.VMAX, speed + 10);
+          score += 10;
+          addFloater(x + 30, player.sy - 50, "GOOD", "#ffffff");
+          for (let i = 0; i < 4; i++) emit(x, y, randRange(-120, 60), randRange(-160, -60), 0.5, 3, "#ffffff", 200, 0.8);
+        } else if (open || sl > 0.06 || d >= 0.6) {
+          speed = max(this.VMIN, speed * max(0.6, cos(d)) * (open ? 0.8 : 1));
+          this.streak = 0;
+          for (let i = 0; i < 6; i++) emit(x + randRange(-10, 10), y, randRange(-90, 30), randRange(-70, -15), 0.55, 3.2, "#8b8f9c", 90, 0.9);
+        } else speed = max(this.VMIN, speed * cos(d));
+        if (!open && turns > 0) {
+          score += 40 * turns;
+          addFloater(x + 30, player.sy - 78, turns > 1 ? "FLIP x" + turns : "FLIP!");
+        }
+      },
       step(dt, v) {
-        const h = terrainAt(scrollX + playerX), sl = (terrainAt(scrollX + playerX + 5) - terrainAt(scrollX + playerX - 5)) / 10, G = 700;
-        speed = clamp(speed + (-sl * 460 - (speed - zone.speed * (1 + 0.1 * lap)) * 0.9) * dt, 230, 560);
+        const X = scrollX + playerX, h = terrainAt(X), sl = (terrainAt(X + 5) - terrainAt(X - 5)) / 10, G = this.G + (held ? this.GH : 0);
         if (player.on) {
-          if (tapped) {
-            player.vy = max(player.vy, 0) * 0.5 + 400;
-            player.on = 0;
-            sfxJump();
-            emitDust(4);
-          } else {
-            const yb = player.y + player.vy * dt - (G * dt * dt) / 2;
-            if (yb > h + 2) { player.on = 0; player.y = yb; player.vy -= G * dt; } else { player.y = h; player.vy = sl * v; }
+          let acc = -sl * this.SG - speed * this.DRAG;
+          if (held) acc += sl < 0 ? -sl * this.DIVE : -sl * this.BRAKE;
+          speed = clamp(speed + acc * dt, this.VMIN, this.VMAX);
+          // Leave the ground where the hill curves down faster than gravity pulls: -h'' v^2 > G.
+          const h2 = (terrainAt(X + 8) - 2 * h + terrainAt(X - 8)) / 64;
+          player.y = h;
+          player.vy = sl * speed;
+          if (-h2 * speed * speed > G) { player.on = 0; this.air = 0; }
+          if (held && sl < -0.03 && (this.trail -= dt) <= 0) {
+            this.trail = 0.04;
+            emit(player.sx - player.sz * 0.3, player.sy + player.sz * 0.4, randRange(-40, 0), randRange(-30, 10), 0.35, 2.6, chroma > 0.5 ? zone.accent : inkCss, 0, 1);
           }
         } else {
+          this.air += dt;
+          speed = max(this.VMIN, speed - speed * this.AIRDRAG * dt);
           player.vy -= G * dt;
           player.y += player.vy * dt;
-          if (held) player.spin += dt * 8;
+          if ((held && player.vy > 0) || player.spin > 0) {
+            const next = player.spin + dt * 8, whole = M.ceil(player.spin / TAU - 1e-6) * TAU;
+            player.spin = held && player.vy > 0 ? next : min(next, max(whole, player.spin));
+          }
           if (player.y <= h) {
             player.y = h;
             player.on = 1;
-            player.vy = sl * v;
-            emitDust(7);
-            const n = M.round(player.spin / TAU);
-            player.spin = 0;
-            if (n > 0) {
-              score += 40 * n;
-              addRing(player.sx, player.sy, 1);
-              emitStars(player.sx, player.sy, 10);
-              addFloater(player.sx + 30, player.sy - 50, n > 1 ? "FLIP x" + n : "FLIP!");
-              sfxTreat();
-            }
+            this.land(sl);
+            player.vy = sl * speed;
+            emitDust(3);
           }
         }
         player.sx = playerX;
@@ -1349,9 +1431,12 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
               for (let i = 0; i < 5; i++) addSpark(x + i * 48, 0, { gnd: 62 + 70 * sin(((i + 0.5) / 5) * M.PI) });
               addTreat({ x: x + 96, gnd: 158 });
             } else if (r < 0.72 + 0.18 * difficulty()) {
-              const b = addBomb({ x: x + 96 });
-              b.gnd = b.H / 2 - 4;
-              for (let i = 0; i < 5; i++) addSpark(x + i * 48, 0, { gnd: b.H + 34 + 44 * sin(((i + 0.5) / 5) * M.PI) });
+              // A bomb floats above the next crest: hold (dive) to pass under it, or fly over it with speed.
+              let cx = x, ch = -1e9;
+              for (let k = 0; k <= 600; k += 20) { const hk = terrainAt(scrollX + x + k); if (hk > ch) { ch = hk; cx = x + k; } }
+              const b = addBomb({ x: cx + 40 });
+              b.gnd = b.H / 2 + 70;
+              for (let i = 0; i < 4; i++) addSpark(cx - 60 + i * 40, 0, { gnd: 22 });
             } else {
               const t = addTreat({ x });
               t.gnd = t.H / 2 + 10;

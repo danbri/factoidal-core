@@ -55,3 +55,31 @@ change nothing that the game draws or does.
 
 SHA-256 of `index.html` after the edits:
 `d11563ad3ff8798d07ddc6147b3788322321cfd4638609ee93819d1c7f6dc283` (164,475 bytes).
+
+## Changes after receipt
+
+2026-12-08. Owner, verbatim: "Also there is a level of Particle Rex where they are
+flying/jumping/sliding across a hilly landscape, similar to the relaxing elation-exhileration
+games like Tiny Wings and Dragon, Fly. Our version feels "off" I think because it doesn't honour
+the dynamics of the emergent genre: it is never clear what player must do to pick up speed and
+momentum. The rule is simple: if we press/touch while above a downslope, we accelerate. If we
+press above an upslope, the opposite. [...]" and "Also on the weaker Android display at beginning
+of first level the dino figure is too obscured by surrounding colours and sprites, it needs a
+slightly stronger dark/light contrast outline."
+
+Changes (rule, constants and sources: `docs/designissues/2026-12-08-particle-rex-slopes-dynamics.md`):
+
+1. SLOPES level (mode `ski`) only: hold on a downslope adds speed, hold on an upslope removes
+   speed, the player leaves the ground near a crest when the hill curves down faster than gravity
+   pulls, landings are PERFECT, GOOD or BAD with a speed change, a word and particles. Speed is
+   kept between 200 and 680 px/s. Tap to jump is removed; hold while rising starts a flip.
+2. SLOPES terrain (`terrainAt`): runs of 2,400 px of 1 to 6 cosine hills of different lengths
+   and heights, from the position only, growing over the first runs of each visit.
+3. SLOPES obstacles: a bomb floats above the next crest in place of a bomb on the ground.
+4. The `hint` of SLOPES: "HOLD ON DOWNHILL = SPEED · LET GO ON UPHILL = FLY".
+5. Every level: a dark and light outline around the hero (`haloOf`, `swarm.halo`), one cached
+   canvas for each hero sprite, one `drawImage` for each frame, no `shadowBlur`.
+
+SHA-256 of `index.html` after these changes:
+`60045580bb1406dec2518ea2c05f33c3f628b7ff0681003323462057c50d22ab` (169,159 bytes). No other file
+pins the hash or the size of this page.
