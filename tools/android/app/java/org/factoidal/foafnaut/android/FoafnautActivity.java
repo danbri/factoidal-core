@@ -82,6 +82,8 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
     private final Choreographer.FrameCallback frame = this::doFrame;
     /** The first presented frame after start or after a new surface; ms of the surface change. */
     private boolean presentedSinceSurface;
+    /** The last tick answered TICK_AGAIN (render thread). */
+    private boolean tickAgain;
     private long surfaceSetMs;
     private int surfaces;
     /** Android's performance hint session for the render thread (API 31 and later): the work of
@@ -322,12 +324,25 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
     private void doFrame(long frameTimeNanos) {
         scheduled = false;
         if (host == 0 || !surfaceReady || !resumed) return;
+        // While the page animates, the next vsync is asked for before this tick's work, so a
+        // tick that takes longer than one display period starts the next one at the first vsync
+        // after it, not one period later (2026-12-07, moto g06: render 17 to 21 ms at 60 Hz gave
+        // a frame every 33 ms). It is taken back when the tick says the loop stops.
+        if (tickAgain) {
+            scheduled = true;
+            Choreographer.getInstance().postFrameCallback(frame);
+        }
         sendDeviceFacts();
         double d = density;
         double now = frameTimeNanos / 1e9;
         long work = System.nanoTime();
         int bits = BubblePopNative.tick(host, now, now + 1.0 / displayHz, surfaceWidth / d, surfaceHeight / d, d);
         reportHint(System.nanoTime() - work);
+        tickAgain = (bits & BubblePopNative.TICK_AGAIN) != 0;
+        if (!tickAgain && scheduled) {
+            Choreographer.getInstance().removeFrameCallback(frame);
+            scheduled = false;
+        }
         take(bits);
     }
 
