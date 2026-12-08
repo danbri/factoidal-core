@@ -567,3 +567,37 @@ code points that changed). `showKeyboard` calls `restartInput`, because the view
 the field did. Test: `tools/android/test_ime_text.py` (javac and java on Linux; the edit sequences of
 a composing keyboard and of a per-letter keyboard). The JNI and engine path of the keys is the one
 the iOS host uses (`bpk_view_input` kinds 9 and 16); it is not run on Linux by this test.
+
+### 14.8 First use (owner, 2026-12-08)
+
+Owner, verbatim: "How about stability perf responsiveness AT FIRST USE TOO on Android?" Coordinator's
+targets for the first start after an install (empty pipeline cache), not the owner's words: (a) a
+frame of the page within about 1 s of the window, (b) touches and keys answered at once (no "not
+responding", no black screen), (c) the full GPU path when the background compile ends, with no jump
+other than sharpness.
+
+What this branch gives and what it does not:
+
+- (b): the render thread (13.2) keeps the main thread free; the `Foafnaut: starting` label replaces
+  the black surface until the first frame; keys and touches are queued on the render thread and run
+  after the work in progress, so they wait for a long render call (not met while one runs).
+- (a) is not met: the first frame waits for the document start (second start on the moto g06: about
+  5.0 s outside the render call, split now in `bubblepopStartup`) and, on a first start, for the
+  pipeline compile, which now runs during the document start (14.2). `bubblepopStartup` gives
+  `firstFrameMs` and `pipelineCache` (`empty`, `warm`, `none`) for each start.
+- A smaller first pipeline: the scene shader holds every draw kind. Measured on lavapipe with the
+  loop shader (`pipeline_compile_time`, `FOAFNAUT_WGSL_FILES`):
+
+  | Text | Bytes | ms |
+  | --- | --- | --- |
+  | plain, all kinds | 20,983 | 397 |
+  | no dash pieces | 13,925 | 157 |
+  | no dash pieces; kinds 1 (rect), 2 (circle), 6 (path) only | 9,061 | 54 |
+  | the same, no image sampling | 8,998 | 46 |
+
+  So a shader made for the kinds that a scene uses compiles about 7 times faster than the loop shader
+  and about 30 times faster than the shader of `bc3ae12766` (1,546 to 1,680 ms). If the Mali-G52 scales
+  the same way (23.8 s for the old raster shader), such a first pipeline takes about 0.8 s. Not built:
+  the engine would make the shader text from the scene's kinds (`Scene.wgsl` ignores its scene today),
+  and the layer raster path would need a shader text for each raster (the host keeps one). Then the
+  first frame uses the small pipeline and the full one compiles in the background (target c).
