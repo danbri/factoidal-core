@@ -48,6 +48,8 @@ impl Host for IosHost {
     const STORAGE_ROOT_FORM: bool = true;
     /// The engine answers settings, bookmark and history commands as profile edits.
     const NATIVE_PROFILE: bool = true;
+    /// iOS and Android draw the keyboard on the screen (the start page keeps the focus, `open_start`).
+    const SCREEN_KEYBOARD: bool = true;
 
     fn field_key(event: &Event) -> Option<(i32, i32)> {
         field_key(event)
@@ -233,6 +235,9 @@ pub(crate) const POD_TRANSPORT: bool = true;
 
 /// The runner of pod syncs (`native-core` `pod::PodRunner`; `pod.rs` on iOS and Android).
 pub(crate) use bubblepop_native_core::pod::PodRunner;
+
+/// The runner of the feeds of the new tab page (`native-core` `feeds::FeedRunner`; `pod.rs`).
+pub(crate) use bubblepop_native_core::feeds::FeedRunner;
 
 /// The platform of this build for Lean's choice of the token store (`WebPod.tokenStore`).
 pub(crate) const HOST_OS: &str = if cfg!(target_os = "android") { "android" } else { "ios" };
@@ -425,6 +430,8 @@ pub(super) struct BrowserView {
     offline: Option<std::rc::Rc<OfflinePage>>,
     /// The runner of pod syncs (`set_pod_runner`); None: no sync runs (the copy keeps the changes).
     pod_runner: Option<PodRunner>,
+    /// The runner of feed fetches (`set_feed_runner`); None: the new tab page shows the cache.
+    feed_runner: Option<FeedRunner>,
 }
 
 /// The phases of a scroll gesture (`bpk_view_scroll_phase`).
@@ -443,6 +450,20 @@ impl BrowserView {
         Self::open_with(page, url, source, scale, Profile::shared())
     }
 
+    /// Opens the browser on the new tab page with its feeds (owner, 2026-12-08: "Also we need a
+    /// start page"), keeping the bundled document (`url`, `source`) at its address for the link of
+    /// the new tab page (`foafnaut://app/NAME`). The engine decides the focus at app start
+    /// (`Browser::open_as`): the keyboard does not cover the start page.
+    pub fn open_start(page: &mut impl EngineQuery, url: &str, source: &str, scale: u32) -> Result<Self> {
+        let profile = Profile::shared();
+        let (start, start_source) = new_tab_page(&mut profile.borrow_mut(), page)?;
+        let mut view = Self::open_inner(page, &start, &start_source, scale, profile, true)?;
+        view.bundled_url = url.to_owned();
+        view.bundled_source = source.to_owned();
+        view.page = Some("newtab".to_owned());
+        Ok(view)
+    }
+
     /// `open` with the profile `profile` (shared by the tabs of one view).
     pub fn open_with(
         page: &mut impl EngineQuery,
@@ -451,8 +472,19 @@ impl BrowserView {
         scale: u32,
         profile: SharedProfile,
     ) -> Result<Self> {
+        Self::open_inner(page, url, source, scale, profile, false)
+    }
+
+    fn open_inner(
+        page: &mut impl EngineQuery,
+        url: &str,
+        source: &str,
+        scale: u32,
+        profile: SharedProfile,
+        app_start: bool,
+    ) -> Result<Self> {
         let mut view = Self {
-            browser: Browser::open(page, url, Some(scale.max(1)))?,
+            browser: Browser::open_as(page, url, Some(scale.max(1)), app_start)?,
             committed: url.to_owned(),
             bundled_url: url.to_owned(),
             bundled_source: source.to_owned(),
@@ -472,6 +504,7 @@ impl BrowserView {
             scripts: String::new(),
             offline: None,
             pod_runner: None,
+            feed_runner: None,
         };
         view.read_settings(page);
         view.refresh_bookmarked(page);
@@ -481,11 +514,9 @@ impl BrowserView {
     /// A new tab of the same view: its own engine session `page`, the engine's new tab page
     /// (`nativeNewTabPage`), the same bundled document, profile and chrome scale.
     pub fn new_tab(&self, page: &mut impl EngineQuery) -> Result<Self> {
-        let reply = page.call("", &json!({"op":"nativeNewTabPage"}), [1, 1])?;
-        let url = reply["url"].as_str().ok_or("missing new tab page URL")?;
-        let source = reply["source"].as_str().ok_or("missing new tab page source")?;
+        let (url, source) = new_tab_page(&mut self.profile.borrow_mut(), page)?;
         let scale = self.browser.shell().and_then(|shell| shell["scale"].as_u64()).unwrap_or(1);
-        let mut tab = Self::open_with(page, url, source, u32::try_from(scale)?, self.profile.clone())?;
+        let mut tab = Self::open_with(page, &url, &source, u32::try_from(scale)?, self.profile.clone())?;
         tab.bundled_url.clone_from(&self.bundled_url);
         tab.bundled_source.clone_from(&self.bundled_source);
         tab.offline.clone_from(&self.offline);
@@ -549,6 +580,33 @@ impl BrowserView {
         if let Some(boring) = answer["boringMode"].as_bool() {
             self.browser.boring_mode = boring;
         }
+    }
+
+    /// Sets the runner of feed fetches (the view host's network, `pod.rs`).
+    pub fn set_feed_runner(&mut self, runner: FeedRunner) {
+        self.feed_runner = Some(runner);
+    }
+
+    /// A runner of feed fetches is set.
+    pub fn has_feed_runner(&self) -> bool {
+        self.feed_runner.is_some()
+    }
+
+    /// One step of the feeds of the new tab page (`native-core` `feeds::FeedHost`): Lean says which
+    /// feeds are due, a fetch runs on its own thread, and its result goes to the profile's cache.
+    /// When a fetch ended and the new tab page is shown, answers that page made again from the
+    /// cache (URL and source), for the view to start again.
+    pub fn feed_tick(&mut self, page: &mut impl EngineQuery, now_ms: u64) -> Result<Option<(String, String)>> {
+        let profile = self.profile.clone();
+        let mut feeds = std::mem::take(&mut profile.borrow_mut().feeds);
+        let tick = feeds.tick(now_ms, self.feed_runner.as_ref(), |request| profile.borrow_mut().transact(page, request));
+        profile.borrow_mut().feeds = feeds;
+        if tick? != bubblepop_native_core::feeds::Tick::Settled || self.page.as_deref() != Some("newtab") {
+            return Ok(None);
+        }
+        let (url, source) = new_tab_page(&mut profile.borrow_mut(), page)?;
+        self.source.clone_from(&source);
+        Ok(Some((url, source)))
     }
 
     /// Sets the runner of pod syncs (the view host's network, `pod.rs`).
@@ -1153,13 +1211,10 @@ impl BrowserView {
                 .to_owned())
         };
         match destination.page.as_deref() {
-            Some(op @ ("start" | "newtab")) => {
-                let op = if op == "start" {
-                    "nativeStartPage"
-                } else {
-                    "nativeNewTabPage"
-                };
-                let reply = session.call("", &json!({"op":op}), [1, 1])?;
+            // The new tab page with its feeds, from the profile's cache (`WebFeeds`).
+            Some("newtab") => new_tab_page(&mut self.profile.borrow_mut(), session),
+            Some("start") => {
+                let reply = session.call("", &json!({"op":"nativeStartPage"}), [1, 1])?;
                 let url = reply["url"]
                     .as_str()
                     .ok_or("missing built-in page URL")?
@@ -1208,6 +1263,14 @@ impl BrowserView {
             None => web(session, destination),
         }
     }
+}
+
+/// The engine's new tab page with the feeds of the profile (`stateProfile` `newTabPage`).
+pub(crate) fn new_tab_page(profile: &mut Profile, page: &mut impl EngineQuery) -> Result<(String, String)> {
+    let reply = profile.transact(page, json!({"action":"newTabPage"}))?;
+    let url = reply["url"].as_str().ok_or("missing new tab page URL")?.to_owned();
+    let source = reply["source"].as_str().ok_or("missing new tab page source")?.to_owned();
+    Ok((url, source))
 }
 
 fn chrome_unsupported(outcome: &shared::ChromeOutcome<NoFile>) -> Option<&'static str> {
@@ -1421,6 +1484,8 @@ mod tests {
                             "scripts":"bubblepop","permitAudio":false,"boringMode":true}),
                         "search" => json!({"snapshot":snapshot,"search":request["argument"]}),
                         "show" => json!({"source":format!("<p>{}</p>", request["page"].as_str().unwrap_or(""))}),
+                        // The new tab page with the profile's feeds (`WebFeeds`).
+                        "newTabPage" => json!({"url":"foafnaut://newtab","page":"newtab","source":"<p>New tab</p>"}),
                         _ => json!({}),
                     }
                 }
@@ -2392,6 +2457,24 @@ mod tests {
         let tab = view.new_tab(&mut second)?;
         assert_eq!(tab.document(), ("foafnaut://newtab".to_owned(), "<p>New tab</p>".to_owned()));
         assert_eq!(tab.bundled_url, "about:blank");
+        Ok(())
+    }
+
+    /// The app starts on the new tab page (owner, 2026-12-08: "Also we need a start page"); the
+    /// bundled ident page stays at its address for the link of that page, and the focus stays on
+    /// the page (no keyboard at start: `appStart`, `screenKeyboard`).
+    #[test]
+    fn the_app_starts_on_the_new_tab_page_and_keeps_the_bundled_page() -> Result<()> {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut page = Fake::new(1, &log);
+        let view = BrowserView::open_start(&mut page, "foafnaut://app/first", "<p>Bundled</p>", 3)?;
+        assert_eq!(view.document(), ("foafnaut://newtab".to_owned(), "<p>New tab</p>".to_owned()));
+        assert_eq!(view.page_kind(), Some("newtab"));
+        assert_eq!(view.bundled_url, "foafnaut://app/first");
+        assert_eq!(view.bundled_source, "<p>Bundled</p>");
+        let focus: Vec<Value> = log.borrow().iter().filter(|(_, r)| r["op"] == "shellCommitFocus")
+            .map(|(_, r)| r.clone()).collect();
+        assert!(focus.iter().any(|r| r["appStart"] == true && r["screenKeyboard"] == true), "{focus:?}");
         Ok(())
     }
 }

@@ -16,7 +16,7 @@ client carried by the host as one wire of the browser's network code (a DNS look
 HTTP exchange through the socket and TLS code of page loads). Lean builds every request and reads
 every answer; the host moves bytes.
 
-* `load`: list `<pod>foafnaut/bookmarks/` and `<pod>foafnaut/history/`, then read each bookmark
+* `load`: list `<pod>foafnaut/bookmarks/` and `<pod>foafnaut/history/`, read `<pod>foafnaut/feeds.jsonld` (the list of feeds of the new tab page, `WebFeeds`), then read each bookmark
   and the newest `historyDays` days of history.
 * `flush`: each queued resource is written with a precondition: `If-Match` with the entity tag
   the device knows, else `If-None-Match: *` (create only). A 412 reads the pod's copy, merges it
@@ -351,7 +351,8 @@ def nextTask : Nat → Sync → Out
 
 /-- Starts a sync: `job` is `load` or `flush` (`PodCopy.due`). -/
 def begin (copy : WebState.PodCopy) (job token : String) : Out :=
-  let tasks := if job == "load" then [Task.list WebState.bookmarksDir, Task.list WebState.historyDir]
+  let tasks := if job == "load" then [Task.list WebState.bookmarksDir, Task.list WebState.historyDir,
+      Task.read WebState.feedsPath none 0]
     else (copy.entries.filter (·.queued)).map fun e => Task.write e.path e.body e.etag 0
   let s : Sync := { pod := copy.pod, token := token, job := job, tasks := tasks }
   nextTask (tasks.length + maxWires) s
@@ -537,7 +538,7 @@ private def wireOf (o : Out) : Option (Sync × Json) :=
     | none => false
   | none => false
 
--- A load lists both containers and reads the members that are bookmarks or days.
+-- A load lists both containers, reads the list of feeds, and reads the members that are bookmarks or days.
 #guard
   let pod := "http://127.0.0.1:3000/me/"
   match wireOf (begin { pod } "load" "") with
@@ -550,11 +551,16 @@ private def wireOf (o : Out) : Option (Sync × Json) :=
       -- The history container is missing: no problem.
       jStr w "url" == pod ++ "foafnaut/history/" &&
       match wireOf (reply s (resp 404 [])) with
-      | some (s, w) => jStr w "url" == pod ++ "foafnaut/bookmarks/abc.jsonld" &&
-        match reply s (resp 200 [("Content-Type", "application/ld+json"), ("ETag", "\"b\"")] "{}") with
-        | .done r => r.field? "loaded" == some (.bool true) &&
-            ((r.getArray? "got").getD []).map (jStr · "path") == ["/foafnaut/bookmarks/abc.jsonld"]
-        | _ => false
+      | some (s, w) =>
+        -- The list of feeds is missing too: no problem.
+        jStr w "url" == pod ++ "foafnaut/feeds.jsonld" &&
+        match wireOf (reply s (resp 404 [])) with
+        | some (s, w) => jStr w "url" == pod ++ "foafnaut/bookmarks/abc.jsonld" &&
+          match reply s (resp 200 [("Content-Type", "application/ld+json"), ("ETag", "\"b\"")] "{}") with
+          | .done r => r.field? "loaded" == some (.bool true) &&
+              ((r.getArray? "got").getD []).map (jStr · "path") == ["/foafnaut/bookmarks/abc.jsonld"]
+          | _ => false
+        | none => false
       | none => false
     | none => false
   | none => false

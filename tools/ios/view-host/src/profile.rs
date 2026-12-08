@@ -69,6 +69,8 @@ pub(crate) struct Profile {
     /// The device's copy of the remote pod (bookmarks and history when a pod is set) and the
     /// sync that runs on its own thread (`BrowserView::pod_tick`); one for all tabs.
     pub(crate) pod: PodHost,
+    /// When the feeds of the new tab page are due, and the fetch that runs (`BrowserView::feed_tick`).
+    pub(crate) feeds: bubblepop_native_core::feeds::FeedHost,
 }
 
 pub(crate) type SharedProfile = Rc<RefCell<Profile>>;
@@ -77,13 +79,13 @@ impl Profile {
     /// The profile of the app's directory, or one in memory.
     pub(crate) fn shared() -> SharedProfile {
         let directory = DIRECTORY.get().cloned();
-        Rc::new(RefCell::new(Self { pod: PodHost::open(directory.clone()), directory, memory: String::new() }))
+        Rc::new(RefCell::new(Self { pod: PodHost::open(directory.clone()), directory, memory: String::new(), feeds: Default::default() }))
     }
 
     /// A profile in memory only (tests).
     #[cfg(test)]
     pub(crate) fn memory() -> SharedProfile {
-        Rc::new(RefCell::new(Self { directory: None, memory: String::new(), pod: PodHost::open(None) }))
+        Rc::new(RefCell::new(Self { directory: None, memory: String::new(), pod: PodHost::open(None), feeds: Default::default() }))
     }
 
     /// True when the profile is kept in a file.
@@ -169,7 +171,7 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("bubblepop-profile-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         let profile = Rc::new(RefCell::new(Profile { directory: Some(directory.clone()), memory: String::new(),
-            pod: PodHost::open(None) }));
+            pod: PodHost::open(None), feeds: Default::default() }));
         let mut store = Store(Vec::new());
         profile.borrow_mut().transact(&mut store, json!({"action":"bookmark","url":"https://a.test/"}))?;
         assert_eq!(std::fs::read_to_string(directory.join(FILE))?, "|https://a.test/");

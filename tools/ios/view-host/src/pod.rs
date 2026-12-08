@@ -24,3 +24,14 @@ pub(crate) fn run(copy: String, job: String, token: String) -> std::result::Resu
     })();
     outcome.map_err(|error| error.to_string())
 }
+
+/// Runs one fetch of the feeds of the new tab page (`native-core` `feeds`): the runner that the
+/// view host gives `BrowserView::set_feed_runner`. The same carrier as the pod sync.
+pub(crate) fn run_feeds(feeds: Vec<String>) -> std::result::Result<Value, String> {
+    let outcome = (|| -> Result<Value> {
+        let mut session = crate::SESSION_API.session()?;
+        let codec = Http1::load(&LIBRARY)?;
+        crate::pod_carrier::carry_feeds(&mut session, &codec, crate::pod_carrier::worker()?, &feeds)
+    })();
+    outcome.map_err(|error| error.to_string())
+}

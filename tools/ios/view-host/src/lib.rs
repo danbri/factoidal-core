@@ -210,6 +210,9 @@ struct ViewHost {
     webdriver: Option<WebDriverEndpoint>,
     /// The engine draws the browser chrome (`bpk_view_set_browser`; issue 1473).
     browser_enabled: bool,
+    /// The browser starts on the bundled page, not on the new tab page (`bpk_view_set_browser`
+    /// with 2: the launch option of the measured phone runs).
+    start_bundled: bool,
     /// The name of the page that the app bundles (`bpk_view_set_bundled_name`); its address is
     /// the engine's `appPageURL` of it.
     bundled_name: Option<String>,
@@ -385,6 +388,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         composite_errors: 0,
         webdriver: None,
         browser_enabled: false,
+        start_bundled: false,
         bundled_name: None,
         browser: None,
         offline_page: None,
@@ -1234,14 +1238,31 @@ unsafe extern "C" fn bpk_view_document_start(
             _ => None,
         };
         let url = declared.as_deref().unwrap_or(url);
+        let mut first: Option<(String, String)> = None;
         if view.browser_enabled && view.browser.is_none() {
-            // The bundled document is the first one; its URL loads it again (history, reload).
+            // The bundled document keeps its URL, which loads it again (history, reload, the link
+            // "Foafnaut ident" of the new tab page). The engine chooses the first page
+            // (`appStartPage`): the new tab page, or the bundled document when the launch asks.
             let bundled = if url.is_empty() { "about:blank" } else { url };
             let scale = zoom.saturating_add(50) / 100;
-            let mut browser = BrowserView::open(&mut view.session, bundled, source, scale)?;
+            let start = view.session.call("", &json!({"op":"appStartPage","startBundled":view.start_bundled,
+                "bundled":view.bundled_name.clone().unwrap_or_default()}), [1, 1])?;
+            let mut browser = if start["page"] == "newtab" {
+                let browser = BrowserView::open_start(&mut view.session, bundled, source, scale)?;
+                first = Some(browser.document());
+                browser
+            } else {
+                BrowserView::open(&mut view.session, bundled, source, scale)?
+            };
+            eprintln!("{}", json!({"bubblepopStartPage":start["page"],"url":browser.committed()}));
             browser.set_offline_page(view.offline_page.clone());
             view.browser = Some(browser);
         }
+        let first_html = first.as_ref().map(|(_, html)| CString::new(html.as_str())).transpose()?;
+        let (url, source) = match &first {
+            Some((start_url, start_source)) => (start_url.as_str(), start_source.as_str()),
+            None => (url, source),
+        };
         if let Some(browser) = &view.browser {
             view.runtime.set_scripts(&browser.scripts);
         }
@@ -1254,7 +1275,10 @@ unsafe extern "C" fn bpk_view_document_start(
         // answer names the faces of the page's text and of its inline canvas scripts.
         view.font_plan.forget();
         view.runtime.set_url(url);
-        let html_text = unsafe { required_text(html)? };
+        let html_text = match &first_html {
+            Some(text) => text.as_c_str(),
+            None => unsafe { required_text(html)? },
+        };
         let mut frame = view.runtime.frame_request(json!({"zoomUnit": zoom}), &view.presented_links)?;
         if let Some(browser) = view.browser.as_mut() {
             browser.frame_fields(&mut view.session, &mut frame, f64::from(zoom) / 100.0)?;
@@ -1458,13 +1482,17 @@ unsafe extern "C" fn bpk_view_touch(
 
 /// Turns the engine-drawn browser chrome on (`on` not 0) or off: address bar, back, forward
 /// and reload, as on the desktop host (issue 1473, step 1). Call it before the first document
-/// start. Answers 1, or 0 when the browser is already open (no change).
+/// start. With the chrome the browser starts on the new tab page (`appStartPage`); `on` = 2 starts
+/// it on the bundled page (the launch option of the measured phone runs, `-BubblePopStartPage
+/// bundled` on iOS, intent extra `browser` 2 on Android). Answers 1, or 0 when the browser is
+/// already open (no change).
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_set_browser(view: &mut ViewHost, on: u32) -> i32 {
     if view.browser.is_some() {
         return 0;
     }
     view.browser_enabled = on != 0;
+    view.start_bundled = on == 2;
     1
 }
 
@@ -1779,8 +1807,10 @@ unsafe extern "C" fn bpk_view_poll_navigation(view: &mut ViewHost) -> u32 {
     }
 }
 
-/// One step of the pod sync of bookmarks and history (issue 1500; `BrowserView::pod_tick`): call
-/// it from the display link. Answers `INPUT_REDRAW` when a sync ended (the star may change).
+/// One step of the pod sync of bookmarks and history (issue 1500; `BrowserView::pod_tick`) and of
+/// the feeds of the new tab page (`BrowserView::feed_tick`): call it from the display link. Answers
+/// `INPUT_REDRAW` when a sync ended (the star may change), and `INPUT_NAVIGATED` when the new tab
+/// page shown was made again with new feed items (take it with `bpk_view_document`).
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_poll_pod(view: &mut ViewHost) -> u32 {
     let outcome = catch_unwind(AssertUnwindSafe(|| poll_pod(view)));
@@ -1802,8 +1832,27 @@ fn poll_pod(view: &mut ViewHost) -> Result<u32> {
     if !browser.has_pod_runner() {
         browser.set_pod_runner(std::sync::Arc::new(pod::run));
     }
+    if !browser.has_feed_runner() {
+        browser.set_feed_runner(std::sync::Arc::new(pod::run_feeds));
+    }
     let now_ms = u64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis())?;
-    Ok(if browser.pod_tick(&mut view.session, now_ms)? { INPUT_REDRAW } else { 0 })
+    let mut bits = if browser.pod_tick(&mut view.session, now_ms)? { INPUT_REDRAW } else { 0 };
+    // The feeds of the new tab page: when a fetch ended and that page is shown, it starts again with
+    // the new items (the view takes it with `bpk_view_document`, as after a navigation).
+    let reload = match browser.feed_tick(&mut view.session, now_ms) {
+        Ok(reload) => reload,
+        Err(error) => {
+            eprintln!("{}", json!({"bubblepopFeeds":{"error":error.to_string()}}));
+            None
+        }
+    };
+    if let Some((url, source)) = reload {
+        view.runtime = DocumentRuntime::default();
+        view.presented_links = PresentedLinks::default();
+        view.next_document = Some((url, source));
+        bits |= INPUT_NAVIGATED | INPUT_REDRAW;
+    }
+    Ok(bits)
 }
 
 fn poll_navigation(view: &mut ViewHost) -> Result<u32> {

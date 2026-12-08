@@ -107,7 +107,9 @@ command and needs no tool.
 6. Records: `adb logcat -s Foafnaut` (one `bubblepopFrames` line each second while frames run,
    `bubblepopIdle` when the loop stops). Options: `adb shell am start -n
    org.factoidal.foafnaut.android/.FoafnautActivity --ei layers 0` (plain path), `--ei browser 0`
-   (the bundled page only), `--es tlsRoots webpki` (the Mozilla roots).
+   (the bundled page only, no chrome), `--ei browser 2` (the chrome, started on the bundled ident
+   page; the default `1` starts on the new tab page, owner 2026-12-08: "Also we need a start
+   page"), `--es tlsRoots webpki` (the Mozilla roots).
 7. After the tests, turn USB debugging off again.
 
 ## Build (Linux)

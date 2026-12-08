@@ -1603,6 +1603,11 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         (str request "remotePod") (request.field? "podToken" == some (.bool true)) (str request "podState")
         (request.field? "podInUse" == some (.bool true))
         (WebPod.tokenStore (str request "platform")).name (str request "platform" "ios"))
+    -- The Feeds section, when the host gives the list (`desktopSettingsRead` `feeds`) and the
+    -- Settings forms reach the profile (`storageRootForm`).
+    let html := match request.field? "feeds" with
+      | some (.array fs) => if form then WebFeeds.withSettings html (fs.map fun f => (str f "url", str f "name")) else html
+      | _ => html
     return some (JSON.Json.object [("source",.string html)]).toString
   if op == "torSettingsNote" then
     let some (.string source) := request.field? "source" | throw "settings source required"
@@ -1831,8 +1836,19 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   -- Where the keyboard focus goes when a page commits (issue 1077): "page" or "address".
   if op == "shellCommitFocus" then
     let flag (k : String) : Bool := match request.field? k with | some (.bool b) => b | _ => false
-    return some (JSON.Json.object [("focus",.string (WebShell.desktopCommitFocus (str request "url") (flag "newTab")
-      (flag "focused") (flag "typed")))]).toString
+    -- The first page at the start of an app with an on-screen keyboard keeps the focus on the page:
+    -- the keyboard would cover half of the start page (owner, 2026-12-08: a start page on the phones).
+    let focus := if flag "appStart" && flag "screenKeyboard" then "page"
+      else WebShell.desktopCommitFocus (str request "url") (flag "newTab") (flag "focused") (flag "typed")
+    return some (JSON.Json.object [("focus",.string focus)]).toString
+  -- The first page of a browser host (owner, 2026-12-08, verbatim: "Also we need a start page - i
+  -- can't watch that animation every time we browse."): the new tab page, or the page that the app
+  -- bundles when the launch asks for it (`startBundled`, for the measured phone runs).
+  if op == "appStartPage" then
+    let bundled := if request.field? "startBundled" == some (.bool true) then WebRoute.appPageURL (str request "bundled") else none
+    return some (match bundled with
+      | some url => JSON.Json.object [("page", .string "app"), ("url", .string url)]
+      | none => JSON.Json.object [("page", .string "newtab"), ("url", .string WebShell.desktopNewTabURL)]).toString
   -- The canonical address of a page that the app bundles (`WebRoute.appPageURL`): the host
   -- declares the name; an error when the name is not allowed (issue 1473).
   if op == "appPageURL" then
@@ -1870,6 +1886,11 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some root := WebRoute.storageRootForm site document base url method target activated then
           let preference : JSON.Json := .object [("action",.string "storageRoot"),
             ("argument",.string root),("refreshSettings",.bool true)]
+          return some (JSON.Json.object [("route",.string "command"),("preference",preference)]).toString
+        -- The feed list of the new tab page (`WebFeeds.settingsForm`): a profile change.
+        if let some (action, url) := WebFeeds.settingsForm site document base url method target activated then
+          let preference : JSON.Json := .object [("action",.string action),
+            ("argument",.string url),("refreshSettings",.bool true)]
           return some (JSON.Json.object [("route",.string "command"),("preference",preference)]).toString
         -- The pod's access token: a command for the host (Keychain), never a profile value.
         if let some token := WebRoute.podTokenForm site document base url method target activated then
@@ -1975,6 +1996,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
   -- WebAssembly run by Lean's own engine, WasmVM (WebWasm; issue 1244).
   if let some answer ← WebWasm.op op request then return some answer
   if op == "stateProfile" then return some (← WebState.profileTransaction request)
+  -- The feeds of the new tab page: one top-level GET of `Net.Navigation` per feed, step by step
+  -- (`WebFeeds.syncOp`; the host carries each wire as for a pod sync).
+  if op == "feedSync" then return some (WebFeeds.syncOp request).toString
   -- Bookmarks, history, settings and tabs as LWS resources (WebState; browser_state_test.ts).
   if let some answer ← WebState.op op request then return some answer
   -- Bookmarks and history in a remote LWS pod (WebPod; issue 1500): the sync, when it is due,

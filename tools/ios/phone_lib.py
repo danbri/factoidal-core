@@ -1044,8 +1044,11 @@ def one_run(o, cfg, name, seconds, args, window):
         raise Fail("the phone is locked: ask the owner to unlock it, then run again", 3)
     if s == "unknown" and not o.print_only:
         o.say("warning: lock state unknown; a launch on a locked phone fails with reason Locked")
+    # The app starts on the new tab page (owner, 2026-12-08: "Also we need a start page"); a measured
+    # run starts on the bundled ident page unless its arguments name a start page.
+    start = [] if "-BubblePopStartPage" in args else ["-BubblePopStartPage", "bundled"]
     cmd = ["xcrun", "devicectl", "device", "process", "launch", "--console", "--terminate-existing",
-           "--device", dev, cfg.bundle] + list(args)
+           "--device", dev, cfg.bundle] + start + list(args)
     o.say("run %s: the app restarts on the phone (--terminate-existing) and runs %d s" % (name, seconds))
     show(o, cmd, redirect="> %s 2>&1   # stopped after %d s; exit 124 is the normal end" % (shlex.quote(console), seconds))
     pull = [os.path.join(HERE, "perf", "pull-window.sh"), name, cfg.out]
