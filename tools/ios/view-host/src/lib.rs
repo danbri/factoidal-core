@@ -447,7 +447,7 @@ fn layer_facts(view: &ViewHost) -> LayerRequest {
         return gpu.layer_request(view.layers, device);
     }
     LayerRequest {
-        enabled: view.layers, have: Vec::new(), shaders: 0,
+        enabled: view.layers, have: Vec::new(), shaders: 0, shader_kinds: Vec::new(),
         limits: LayerLimits {
             texture_dimension: None,
             layer_bytes: layers::LAYER_BUDGET_BYTES,
@@ -487,13 +487,22 @@ unsafe fn make_gpu(view: &mut ViewHost, layer: *mut c_void) -> Result<()> {
     Ok(())
 }
 
+/// The kernel thread id of the engine thread (`engine_thread.rs`), 0 before the first engine
+/// call: the Android host adds it to its performance hint session, so that the thread that does
+/// the work gets the clocks that the frame loop asks for (issue 1495).
+#[unsafe(no_mangle)]
+pub extern "C" fn bpk_view_engine_tid() -> i32 {
+    engine_thread::engine_tid()
+}
+
 /// Before the first frame: makes the GPU device for the surface `layer` and starts the compile
 /// of the frame path's pipeline on another thread (the layer raster shader with layers on, else
 /// the plain scene shader), with the texts of the engine's `gpuShaders` answer. The host calls
 /// it before the document start, so the driver compiles while the page's scripts start (issue
 /// 1495: the moto g06 compiled the layer raster pipeline for 23.8 s after a document start of
-/// about 4 s). Only with a pipeline cache (Vulkan). Returns 1 when a compile started, 0 when not
-/// (no cache, a GPU already made, an engine without `gpuShaders`), -1 on an error.
+/// about 4 s). The pipelines are kept for the frames they cover; with a pipeline cache (Vulkan)
+/// the driver also keeps their binaries for the next start. Returns 1 when a compile started, 0
+/// when not (a GPU already made, an engine without `gpuShaders`), -1 on an error.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_prepare_gpu(view: &mut ViewHost, layer: *mut c_void, width: u32, height: u32) -> i32 {
     if layer.is_null() || view.gpu.is_some() {
@@ -504,15 +513,11 @@ unsafe extern "C" fn bpk_view_prepare_gpu(view: &mut ViewHost, layer: *mut c_voi
         unsafe { make_gpu(view, layer)? };
         let device_ms = ms_since(start);
         let answer = view.session.call("", &json!({"op":"gpuShaders"}), [width.max(1), height.max(1)]);
+        // The texts of the base kinds first (about 0.05 s on lavapipe), then those of all kinds;
+        // the first frame takes whichever pipeline is done and covers its page, and compiles its
+        // own small text when none is (issue 1495, record section 15).
         let texts = match &answer {
-            Ok(value) => {
-                let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-                if view.layers {
-                    gpu::WarmTexts { raster: text("rasterWgsl"), scene: None }
-                } else {
-                    gpu::WarmTexts { raster: None, scene: text("sceneWgsl") }
-                }
-            }
+            Ok(value) => gpu::WarmTexts::from_answer(value, view.layers),
             Err(_) => gpu::WarmTexts::default(),
         };
         let started = view.gpu.as_mut().is_some_and(|gpu| gpu.warm_pipelines(texts));

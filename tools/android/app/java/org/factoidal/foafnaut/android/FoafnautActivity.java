@@ -64,6 +64,8 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
      *  label: the first start compiled pipelines for 24 s on the moto g06, 2026-12-08, and the
      *  person saw only a black screen). Main thread only. */
     private TextView starting;
+    /** The theme's canvas colour that covers the page view until a new surface has a picture. */
+    private int canvas = 0xffffffff;
     /** uptimeMillis at onCreate, for the startup line. */
     private long createdMs;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -152,9 +154,20 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
             }
             return insets;
         });
+        // Until the first engine picture the page view shows the canvas colour of the theme (CSS
+        // Color 4 system colour Canvas: white, or dark in night mode), not the black of an empty
+        // surface (owner, 2026-12-08: "black screen"). A view background is drawn over the
+        // surface, so it goes at the first presented frame. The page's own background colour
+        // from the engine is not used yet (record section 15).
+        boolean night = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        canvas = night ? 0xff121212 : 0xffffffff;
+        root.setBackgroundColor(canvas);
+        page.setBackgroundColor(canvas);
         starting = new TextView(this);
         starting.setText("Foafnaut: starting");
-        starting.setTextColor(0xffb0b0b0);
+        starting.setTextColor(night ? 0xffb0b0b0 : 0xff606060);
         starting.setTextSize(16);
         root.addView(starting, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -175,7 +188,7 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
             String html = new String(bytes, StandardCharsets.UTF_8);
             File fonts = new File(getFilesDir(), "fonts");
             long t1 = SystemClock.uptimeMillis();
-            copyAssetDir(getAssets(), "fonts", fonts);
+            copyFonts(fonts);
             long t2 = SystemClock.uptimeMillis();
             String commit = "";
             try { commit = new String(readAsset("build-commit.txt"), StandardCharsets.UTF_8).trim(); }
@@ -221,6 +234,8 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
     @Override
     public void surfaceCreated(SurfaceHolder h) {
         Log.i(TAG, "{\"bubblepopSurface\":\"created\",\"uptimeMs\":" + SystemClock.uptimeMillis() + "}");
+        // a new surface is empty (a return to the app): the canvas colour until its first picture
+        page.setBackgroundColor(canvas);
     }
 
     @Override
@@ -300,6 +315,8 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
                     ((FrameLayout) starting.getParent()).removeView(starting);
                     starting = null;
                 }
+                // the cover colour goes: the surface has a picture now
+                page.setBackground(null);
             });
         }
         if ((bits & BubblePopNative.HOST_ACTION) != 0) {
@@ -361,8 +378,13 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
             PerformanceHintManager phm = getSystemService(PerformanceHintManager.class);
             if (phm == null) return;
             hintTargetNs = (long) (1e9 / displayHz);
-            hint = phm.createHintSession(new int[] {Process.myTid()}, hintTargetNs);
-            Log.i(TAG, "{\"bubblepopHint\":{\"session\":" + (hint != null) + ",\"targetMs\":"
+            // The render thread waits for the engine thread (engine_thread.rs), which does the
+            // work: both are in the session. With the render thread alone the engine ran at a low
+            // clock: 4.4 s for a turn that took 0.5 s on the start before (2026-12-08, issue 1495).
+            int engine = BubblePopNative.engineTid();
+            int[] tids = engine > 0 ? new int[] {Process.myTid(), engine} : new int[] {Process.myTid()};
+            hint = phm.createHintSession(tids, hintTargetNs);
+            Log.i(TAG, "{\"bubblepopHint\":{\"session\":" + (hint != null) + ",\"engineTid\":" + engine + ",\"targetMs\":"
                     + hintTargetNs / 1e6 + ",\"preferredRateNs\":" + phm.getPreferredUpdateRateNanos() + "}}");
         } catch (RuntimeException e) {
             Log.w(TAG, "{\"bubblepopHint\":{\"error\":\"" + e.getClass().getSimpleName() + "\"}}");
@@ -477,6 +499,57 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
         byte[] buf = new byte[65536];
         for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
         return out.toByteArray();
+    }
+
+    /** The fonts of the APK to `to`, once for each font list: a start whose marker file names the
+     *  list copies nothing (the walk of the assets took 118 ms on a second start of the moto g06,
+     *  2026-12-08). The first start copies the files of `fonts-index.txt` on 4 threads with no
+     *  walk of the assets (482 ms before; issue 1495). An APK with no index copies as before. */
+    private void copyFonts(File to) throws IOException {
+        byte[] index;
+        try { index = readAsset("fonts-index.txt"); }
+        catch (IOException e) { copyAssetDir(getAssets(), "fonts", to); return; }
+        File marker = new File(to, ".copied");
+        String key = Integer.toHexString(java.util.Arrays.hashCode(index)) + " " + index.length;
+        if (marker.exists()) {
+            try (InputStream in = new java.io.FileInputStream(marker)) {
+                if (new String(readAll(in), StandardCharsets.UTF_8).equals(key)) return;
+            }
+        }
+        final java.util.List<String> paths = new java.util.ArrayList<>();
+        for (String line : new String(index, StandardCharsets.UTF_8).split("\n")) {
+            int space = line.lastIndexOf(' ');
+            if (space > 0) paths.add(line.substring(0, space));
+        }
+        final AssetManager assets = getAssets();
+        final IOException[] failed = new IOException[1];
+        Thread[] workers = new Thread[4];
+        for (int w = 0; w < workers.length; w++) {
+            final int first = w;
+            workers[w] = new Thread(() -> {
+                byte[] buf = new byte[1 << 18];
+                for (int i = first; i < paths.size(); i += workers.length) {
+                    File out = new File(to, paths.get(i));
+                    try {
+                        out.getParentFile().mkdirs();
+                        try (InputStream in = assets.open("fonts/" + paths.get(i));
+                             FileOutputStream os = new FileOutputStream(out)) {
+                            for (int n; (n = in.read(buf)) > 0; ) os.write(buf, 0, n);
+                        }
+                    } catch (IOException e) {
+                        synchronized (failed) { failed[0] = e; }
+                    }
+                }
+            }, "fonts-copy-" + w);
+            workers[w].start();
+        }
+        for (Thread t : workers) {
+            try { t.join(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
+        if (failed[0] != null) throw failed[0];
+        try (FileOutputStream os = new FileOutputStream(marker)) {
+            os.write(key.getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     /** The view host reads fonts from a directory (and checks each file's SHA-256), so the

@@ -125,6 +125,9 @@ structure Raster where
   tiles : ByteArray := .empty
   /-- Why the raster was made (one of `rasterReasons`); sent as `reason`. -/
   reason : String := ""
+  /-- The shader kinds of its sub-scene (`NativeSVG.Scene.shaderKinds`), sent as `shaderKinds`;
+  all kinds for a host that does not send `rasterShaderKinds`. -/
+  kinds : Nat := NativeSVG.shaderKindsAll
 
 def Raster.bytes (r : Raster) : Nat := r.width * r.height * 4
 
@@ -201,6 +204,10 @@ structure Input where
   deviceScale : Float
   hostHas : List Nat := []
   shaders : Nat := 0
+  /-- `rasterShaderKinds`: the raster shaders the host holds, each `2 * kinds + grouped`. None: a
+  host that takes only the shaders of all kinds (`rasterWgsl`, `rasterGroupedWgsl`). Issue 1495:
+  a raster's shader holds only the kinds of its sub-scene, so that a phone driver compiles less. -/
+  shaderKindsHave : Option (List Nat) := none
   /-- `layerLimits.textureDimension`. A host that does not send it gets 8192, the
   `maxTextureDimension2D` that WebGPU guarantees on every adapter (WebGPU §3.6.2, default limits).
   Until 2026-12-03 the default was 16384, the value of the iPhone's Metal device. -/
@@ -221,6 +228,30 @@ structure Input where
   /-- `compositeCpu: true` (tests): each new raster also carries its CPU pixels
   (`NativeSVG.Scene.rgbaLayer`, premultiplied RGBA) as `pixelsSection`. -/
   cpu : Bool := false
+
+/-- The kinds of a new raster: those of its sub-scene for a host that takes a shader for each set
+of kinds (`rasterShaderKinds`), else all kinds. -/
+def Input.rasterKinds (input : Input) (kinds : Nat) : Nat :=
+  if input.shaderKindsHave.isSome then kinds else NativeSVG.shaderKindsAll
+
+/-- The `shaderKinds` field of a raster entry, for a host that sends `rasterShaderKinds`. -/
+def Input.kindsField (input : Input) (r : Raster) : List (String × JSON.Json) :=
+  if input.shaderKindsHave.isSome then [("shaderKinds", .number (toString r.kinds))] else []
+
+/-- The `rasterShaders` field of a head: for each `(kinds, grouped)` of the new rasters that the
+host does not hold (`rasterShaderKinds`), the shader text; empty for a host that does not send
+`rasterShaderKinds`. -/
+def Input.rasterShadersField (input : Input) (made : Array Raster) : String :=
+  match input.shaderKindsHave with
+  | none => ""
+  | some have =>
+    let keys := made.foldl (fun (ks : List Nat) r =>
+      let key := 2 * r.kinds + (if r.grouped then 1 else 0)
+      if have.contains key || ks.contains key then ks else ks ++ [key]) []
+    if keys.isEmpty then "" else
+    ",\"rasterShaders\":[" ++ ",".intercalate (keys.map fun key =>
+      "{\"key\":" ++ toString key ++ ",\"kinds\":" ++ toString (key / 2) ++ ",\"grouped\":" ++
+        toString (key % 2 == 1) ++ ",\"wgsl\":" ++ NativeSVG.layerShaderKindsJSON (key % 2 == 1) (key / 2) ++ "}") ++ "]"
 
 /-! ## Bounds, clips and the sub-scene -/
 
@@ -525,7 +556,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
       let moved := {r with serial := input.serial, view := input.view, layer := op.layer, slice := op.start}
       match WebRenderSVG.toScene (WebPaint.cull (subScene lt moved)) with
       | .ok n => match n.layerSections with
-        | .ok (data, tiles, _) => data == r.data && tiles == r.tiles
+        | .ok (data, tiles, _, _) => data == r.data && tiles == r.tiles
         | .error _ => false
       | .error _ => false
     let otherScene := fun (r : Raster) => !r.sameScene input.serial input.view && r.name == name &&
@@ -609,9 +640,9 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
       | .error x => .error x
     match native with
     | .error x => return (.fallback ["raster-error: " ++ x], st)
-    | .ok (n, data, tiles, nesting) =>
+    | .ok (n, data, tiles, nesting, kinds) =>
       if nesting > groupedDepth then return (.fallback ["raster-nesting"], st)
-      let r := {p.raster with grouped := nesting > 0, data := data, tiles := tiles}
+      let r := {p.raster with grouped := nesting > 0, data := data, tiles := tiles, kinds := input.rasterKinds kinds}
       let k := sections.size
       sections := (sections.push data).push tiles
       let mut cpuField : List (String × JSON.Json) := []
@@ -622,7 +653,7 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
       rasterJson := rasterJson ++ [.object ([("id", .number (toString r.id)), ("serial", .number (toString r.serial)),
         ("width", .number (toString r.width)), ("height", .number (toString r.height)),
         ("dataSection", .number (toString k)), ("tilesSection", .number (toString (k+1))),
-        ("grouped", .bool r.grouped), ("reason", .string r.reason)] ++ cpuField)]
+        ("grouped", .bool r.grouped), ("reason", .string r.reason)] ++ input.kindsField r ++ cpuField)]
   let opsBytes := planned.foldl (fun b p =>
     opRecord b p.raster.id p.matrix p.opacity p.scissor p.raster.slice) (ByteArray.emptyWithCapacity (planned.size * 64))
   -- Release (record section 13.8; it replaces rule 4 of section 10). A held raster stays held
@@ -646,7 +677,8 @@ def frameOf (st : State) (input : Input) : Outcome × State := Id.run do
     ",\"clear\":[1,1,1,1],\"rasters\":" ++ (JSON.Json.array rasterJson).toString ++
     ",\"release\":" ++ (JSON.Json.array (release.map fun i => .number (toString i))).toString ++
     ",\"compositeSection\":" ++ num sections.size ++ ",\"compositeOps\":" ++ num planned.size ++
-    ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"" ++ pol.name ++ "\"" ++ ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ "}"
+    ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"" ++ pol.name ++ "\"" ++ ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++
+    input.rasterShadersField made ++ "}"
   let st := {st with nextId, held := kept ++ made, rest := restNext, lastFrame := some (opsBytes, input.width, input.height)}
   return (.composite (head, sections.push opsBytes), st)
 
@@ -709,7 +741,7 @@ def rectBytes (bitmap : ByteArray) (W x y w h : Nat) : ByteArray := Id.run do
 def fixedName (key : String) : String := "fixed:" ++ key
 
 /-- The raster sections of a fixed item: its scene culled, compiled and tiled. -/
-def fixedSections (item : Fixed) : Except String (ByteArray × ByteArray × Nat) :=
+def fixedSections (item : Fixed) : Except String (ByteArray × ByteArray × Nat × Nat) :=
   match WebRenderSVG.toScene (WebPaint.cull (item.scene ())) with
   | .error x => .error x
   | .ok n => n.layerSections
@@ -795,7 +827,7 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
         madeAhead := true
       if !tooBig && (item.draw || (input.cpu && !madeDrawn && !madeAhead)) then
         -- the sections: a task started for this tile, else made now (with CPU pixels for tests)
-        let (built, pixels) : Except String (ByteArray × ByteArray × Nat) × Option ByteArray :=
+        let (built, pixels) : Except String (ByteArray × ByteArray × Nat × Nat) × Option ByteArray :=
           match pend with
           | some task => (task.get, none)
           | none =>
@@ -805,13 +837,13 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
         if pend.isSome then taken := item.key :: taken
         match built with
           | .error x => return (.fallback ["raster-error: " ++ x], st)
-          | .ok (data, tiles, nesting) =>
+          | .ok (data, tiles, nesting, kinds) =>
             if nesting > groupedDepth then return (.fallback ["raster-nesting"], st)
             let r : Raster := {
               id := nextId, serial := 0, view := fixedView, layer := 0, slice := 0,
               step := 0, scale := 1, exact := true,
               region := (0, 0, Float.ofNat item.width, Float.ofNat item.height),
-              width := item.width, height := item.height, grouped := nesting > 0,
+              width := item.width, height := item.height, grouped := nesting > 0, kinds := input.rasterKinds kinds,
               name := fixedName item.key, data := data, tiles := tiles,
               reason := if st.held.any (·.name == fixedName item.key) then "host" else "new" }
             nextId := nextId + 1
@@ -828,7 +860,7 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
               ("serial", .number "0"), ("width", .number (toString r.width)),
               ("height", .number (toString r.height)), ("dataSection", .number (toString k)),
               ("tilesSection", .number (toString (k+1))), ("grouped", .bool r.grouped),
-              ("reason", .string r.reason)] ++ cpuField)]
+              ("reason", .string r.reason)] ++ input.kindsField r ++ cpuField)]
             found := some r
     match found with
     | none => if item.draw then return (.fallback ["raster-missing"], st)
@@ -855,7 +887,7 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
     ",\"release\":" ++ (JSON.Json.array (release.map fun i => .number (toString i))).toString ++
     ",\"compositeSection\":" ++ num sections.size ++ ",\"compositeOps\":" ++ num opCount ++
     ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"fixed\"" ++
-    ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ "}"
+    ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ input.rasterShadersField made ++ "}"
   -- the tasks of tiles still named ahead are kept; a task of a tile no item names is dropped
   let pending := (st.pending.filter fun (key, _) =>
     !taken.contains key && items.any fun i => !i.draw && i.key == key) ++ started

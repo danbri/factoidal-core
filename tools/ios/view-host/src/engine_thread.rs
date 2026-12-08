@@ -58,12 +58,77 @@ unsafe fn lean_initialize_thread() {}
 #[cfg(test)]
 unsafe fn lean_finalize_thread() {}
 
+/// The kernel thread id of the last engine thread made (0 before one): the Android host puts it in
+/// its performance hint session (`bpk_view_engine_tid`).
+static ENGINE_TID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The thread id of the last engine thread made, 0 before one.
+pub fn engine_tid() -> i32 {
+    ENGINE_TID.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod sched {
+    unsafe extern "C" {
+        fn gettid() -> i32;
+        fn getpriority(which: i32, who: u32) -> i32;
+        fn setpriority(which: i32, who: u32, prio: i32) -> i32;
+    }
+    #[cfg(not(target_os = "android"))]
+    unsafe extern "C" {
+        fn __errno_location() -> *mut i32;
+    }
+    #[cfg(target_os = "android")]
+    unsafe extern "C" {
+        #[link_name = "__errno"]
+        fn errno_android() -> *mut i32;
+    }
+    const PRIO_PROCESS: i32 = 0;
+    pub fn tid() -> i32 {
+        // SAFETY: gettid has no preconditions.
+        unsafe { gettid() }
+    }
+    /// The nice value of thread `tid`, or None.
+    pub fn nice_of(tid: i32) -> Option<i32> {
+        // getpriority may answer -1 for a nice of -1: errno tells them apart.
+        unsafe {
+            #[cfg(target_os = "android")]
+            let errno = errno_android();
+            #[cfg(not(target_os = "android"))]
+            let errno = __errno_location();
+            *errno = 0;
+            let nice = getpriority(PRIO_PROCESS, tid as u32);
+            (nice != -1 || *errno == 0).then_some(nice)
+        }
+    }
+    /// Sets the nice value of the calling thread; true when the kernel took it.
+    pub fn set_own_nice(nice: i32) -> bool {
+        // SAFETY: PRIO_PROCESS with a thread id changes that thread only (Linux).
+        unsafe { setpriority(PRIO_PROCESS, gettid() as u32, nice) == 0 }
+    }
+}
+
 fn start() -> std::io::Result<Companion> {
     let (jobs, queue) = mpsc::channel::<Job>();
+    // The engine thread runs at the caller's priority. The Android render thread runs at
+    // THREAD_PRIORITY_URGENT_DISPLAY and is in a performance hint session, but it only waits for
+    // this thread; at normal priority the engine ran on a slow core at a low clock: the first
+    // presentation turn of the second start of the moto g06 took 4.4 s against 0.5 s on the first
+    // start, when a pipeline compile on another thread kept the clocks up (2026-12-08, issue 1495).
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let caller_nice = sched::nice_of(sched::tid());
     let thread = std::thread::Builder::new()
         .name("bubblepop-engine".into())
         .stack_size(ENGINE_STACK_BYTES)
         .spawn(move || {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            {
+                ENGINE_TID.store(sched::tid(), std::sync::atomic::Ordering::Relaxed);
+                if let Some(nice) = caller_nice.filter(|n| *n < 0) {
+                    let took = sched::set_own_nice(nice);
+                    eprintln!("{{\"bubblepopEngineThread\":{{\"tid\":{},\"nice\":{nice},\"set\":{took}}}}}", sched::tid());
+                }
+            }
             ON_ENGINE_THREAD.with(|on| on.set(true));
             // SAFETY: the Lean runtime is initialised before the first engine call.
             unsafe { lean_initialize_thread() };

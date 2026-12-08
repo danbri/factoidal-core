@@ -39,6 +39,7 @@ unsafe extern "C" {
     fn bpk_loop_device(frame_loop: *mut c_void, memory_available: u64, memory_warning: u32,
         low_power: u32, thermal: u32, thermal_name: *const c_char, display_hz: f64);
     fn bpk_loop_invalidate(frame_loop: *mut c_void);
+    fn bpk_view_engine_tid() -> i32;
 }
 
 #[link(name = "android")]
@@ -134,6 +135,13 @@ pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setTl
         Some(n) => unsafe { bpk_view_set_tls_roots(n.as_ptr()) },
         None => -1,
     }
+}
+
+/// The thread id of the engine thread (0 before the first engine call), for the hint session.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_engineTid(
+    _env: JNIEnv, _class: JClass) -> jint {
+    unsafe { bpk_view_engine_tid() }
 }
 
 /// A host with the first document. Answers 0 when the engine session could not start.

@@ -337,6 +337,16 @@ def step_apk(ctx):
     with open(os.path.join(assets, "build-commit.txt"), "w") as f:
         f.write(build_commit() + "\n")
     shutil.copytree(os.path.join(REPO, "third_party", "fonts"), os.path.join(assets, "fonts"))
+    # The list of the font files (path and size), so that the app copies them on the first start
+    # with no walk of the assets (assets.list took most of 482 ms on the moto g06; issue 1495),
+    # and skips the copy when its marker names this list.
+    index = []
+    for root, _d, names in os.walk(os.path.join(assets, "fonts")):
+        for n in sorted(names):
+            path = os.path.join(root, n)
+            index.append("%s %d" % (os.path.relpath(path, os.path.join(assets, "fonts")), os.path.getsize(path)))
+    with open(os.path.join(assets, "fonts-index.txt"), "w") as f:
+        f.write("\n".join(sorted(index)) + "\n")
     shutil.rmtree(classes, ignore_errors=True)
     os.makedirs(classes)
     for c in cmds:

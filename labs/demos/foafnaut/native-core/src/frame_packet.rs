@@ -135,6 +135,14 @@ pub fn scene_from_frame(header: &Value, sections: &[&[u8]]) -> Result<Scene> {
             .as_str()
             .ok_or("Lean frame has no WGSL shader")?
             .to_owned(),
+        kinds: header["shaderKinds"]
+            .as_u64()
+            .and_then(|k| u32::try_from(k).ok())
+            .unwrap_or(crate::SHADER_KINDS_ALL),
+        form: header["shaderForm"]
+            .as_u64()
+            .and_then(|k| u32::try_from(k).ok())
+            .unwrap_or(u32::MAX),
     })
 }
 

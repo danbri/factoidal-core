@@ -37,4 +37,6 @@ final class BubblePopNative {
     static native void device(long host, long memoryAvailable, int memoryWarning, int lowPower,
                               int thermal, String thermalName, double displayHz);
     static native String hostAction(long host);
+    /** The kernel thread id of the engine thread (0 before the first engine call). */
+    static native int engineTid();
 }

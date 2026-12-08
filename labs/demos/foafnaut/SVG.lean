@@ -4201,15 +4201,66 @@ private def sampleLoop : String :=
   s!"if(k<{first}u)" ++ "{lo=min(lo,s);hi=max(hi,s);}}" ++
   "return total/" ++ toString all.length ++ ".0;}\n"
 
+/-! ### Shader kinds
+
+The draw kinds that a scene shader holds code for (issue 1495, record
+`2026-12-07-foafnaut-android.md` section 15). A phone driver compiles every case of the shader:
+the Mali-G52 of the moto g06 took 23.8 s for the shader with all kinds, and Mesa lavapipe takes
+397 ms for all kinds against 54 ms for rectangles, circles and paths only. A scene's shader holds
+the kinds that its primitives use; a shader with more kinds draws the same pixels (the code it
+adds is for records that the scene does not have), so a host may draw a scene with any compiled
+shader whose kinds hold the scene's kinds. Rectangles and circles are in every shader. -/
+
+/-- Bit of ellipse records. -/ def shaderKindEllipse : Nat := 1
+/-- Bit of line records. -/ def shaderKindLine : Nat := 2
+/-- Bit of polygon records. -/ def shaderKindPolygon : Nat := 4
+/-- Bit of path records. -/ def shaderKindPath : Nat := 8
+/-- Bit of dash pieces (a stroke drawn as pieces: dashes, and the stroke of every line). -/
+def shaderKindDash : Nat := 16
+/-- Bit of paint records (gradients and images). -/ def shaderKindPaint : Nat := 32
+/-- Every kind: the shader that draws any scene. -/ def shaderKindsAll : Nat := 63
+/-- The kinds that the host compiles first, before it knows the page (`gpuShaders`): rectangles,
+circles and paths, the kinds of the bundled ident page. -/
+def shaderKindsBase : Nat := shaderKindPath
+
+private def hasKind (kinds bit : Nat) : Bool := kinds &&& bit != 0
+
+private def Paint.shaderKinds : Paint → Nat
+  | .gradientRecord .. | .imageRecord .. | .gradient _ | .image _ => shaderKindPaint
+  | _ => 0
+
+/-- The kinds of one primitive. -/
+def Primitive.shaderKinds (p : BackendPrimitive) : Nat :=
+  (match p.geometry with
+   | .ellipse .. => shaderKindEllipse
+   | .line .. => shaderKindLine
+   | .polygon _ => shaderKindPolygon
+   | .path _ => shaderKindPath
+   | _ => 0) |||
+  (if p.dashParts.isSome then shaderKindDash else 0) |||
+  p.style.fill.shaderKinds ||| p.style.stroke.shaderKinds
+
+/-- The kinds of a list of primitives. -/
+def shaderKindsOf (compiled : List BackendPrimitive) : Nat :=
+  compiled.foldl (fun k p => k ||| p.shaderKinds) 0
+
+-- Every kind bit is in `shaderKindsAll`, and the bits are distinct.
+#guard [shaderKindEllipse,shaderKindLine,shaderKindPolygon,shaderKindPath,shaderKindDash,shaderKindPaint].foldl (· ||| ·) 0 == shaderKindsAll
+#guard [shaderKindEllipse,shaderKindLine,shaderKindPolygon,shaderKindPath,shaderKindDash,shaderKindPaint].foldl (· + ·) 0 == shaderKindsAll
+
 /-- The shader does not depend on the scene: all scene values are storage data. A grouped
 shader depends only on the size `depth` of its group stack (`gpuDepthSteps`). `transparent`: the
 form for a layer raster of the GPU compositor (record `2026-12-03-gpu-compositor-layers.md`,
 section 9.5): a sample starts from `(0,0,0,0)`, not from white, and the output is premultiplied. -/
-private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDepth) (transparent : Bool := false) : String :=
+private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDepth) (transparent : Bool := false)
+    (kinds : Nat := shaderKindsAll) : String :=
+  let polygonOrPath := hasKind kinds shaderKindPolygon || hasKind kinds shaderKindPath
+  let paint := hasKind kinds shaderKindPaint
   "struct Params {rows:array<vec4f>};\n" ++
   "@group(0) @binding(0) var<storage,read> params:Params;\n" ++
   "@group(0) @binding(1) var<storage,read> tiles:array<u32>;\n" ++
   "fn parameter(base:u32,offset:u32)->f32{return params.rows[base+offset/4u][offset%4u];}\n" ++
+  (if !polygonOrPath then "" else
   "fn windingContains(base:u32,count:u32,rule:u32,p:vec2f,stride:u32)->bool {var winding:i32=0;" ++
   "for(var i=0u;i<count;i++){let ai=select(2u*i,4u*i,stride==4u);let bi=select(2u*((i+1u)%count),4u*i+2u,stride==4u);" ++
   "let a=vec2f(parameter(base,20u+ai),parameter(base,21u+ai));" ++
@@ -4217,10 +4268,11 @@ private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDept
   "let cross=(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);" ++
   "if(a.y<=p.y&&p.y<b.y&&cross>0.0){winding+=1;}" ++
   "if(b.y<=p.y&&p.y<a.y&&cross<0.0){winding-=1;}}" ++
-  "if(rule==1u){return (winding%2)!=0;}return winding!=0; }\n" ++
+  "if(rule==1u){return (winding%2)!=0;}return winding!=0; }\n") ++
   -- A path's fill over the tile's edge list (`tilesOf`): a count, then edge indices; the word
   -- `allEdges` walks every edge. The test of each edge is `windingContains`'s.
   -- In cell form (`cellMark`) the list of the sample's row band of the tile (`edgeBands`).
+  (if !hasKind kinds shaderKindPath then "" else
   "fn pathWinding(base:u32,count:u32,rule:u32,p:vec2f,list:u32,band:u32)->bool {if(list==" ++ toString allEdges ++ "u){return windingContains(base,count,rule,p,4u);}" ++
   "let n0=tiles[list];if(n0==" ++ toString allEdges ++ "u){return windingContains(base,count,rule,p,4u);}" ++
   "var first=list+1u;var n=min(n0,count);if(n0==" ++ toString cellMark ++ "u){let s=tiles[list+1u+band];first=list+" ++ toString (2+cellsPerSide) ++ "u+s;n=min(tiles[list+2u+band]-s,count);}" ++
@@ -4229,9 +4281,12 @@ private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDept
   "let cross=(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);" ++
   "if(a.y<=p.y&&p.y<b.y&&cross>0.0){winding+=1;}" ++
   "if(b.y<=p.y&&p.y<a.y&&cross<0.0){winding-=1;}}" ++
-  "if(rule==1u){return (winding%2)!=0;}return winding!=0; }\n" ++
-  "fn withinBounds(base:u32,p:vec2f)->bool{let b=params.rows[base];return all(p>=b.xy)&&all(p<=b.zw);}" ++
+  "if(rule==1u){return (winding%2)!=0;}return winding!=0; }\n") ++
+  (if !polygonOrPath then "" else
+  "fn withinBounds(base:u32,p:vec2f)->bool{let b=params.rows[base];return all(p>=b.xy)&&all(p<=b.zw);}") ++
   "fn word(i:u32)->f32{return bitcast<f32>(tiles[i]);}" ++
+  -- With no paint record (`shaderKindPaint`) every paint row is a colour (`w >= 0`).
+  (if !paint then "fn paintSample(row:vec4f,p:vec2f)->vec4f{return row;}\n" else
   "fn stopColor(s:u32)->vec4f{return vec4f(word(s+1u),word(s+2u),word(s+3u),word(s+4u));}" ++
   -- `ImageRecord.colorAt`: map, bilinear on premultiplied pixels, edge pixels beyond the edge.
   "fn texel(base:u32,w:u32,h:u32,x:f32,y:f32)->vec4f{let i=u32(clamp(x,0.0,f32(w-1u)));let j=u32(clamp(y,0.0,f32(h-1u)));" ++
@@ -4257,7 +4312,7 @@ private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDept
   "var s=r+" ++ toString L4Factoidal.Rendering.gradientRecordHeaderWords ++ "u;var c=stopColor(s);" ++
   "for(var i=1u;i<n;i++){let q=s+" ++ toString L4Factoidal.Rendering.gradientStopWords ++ "u;let o0=word(s);let o1=word(q);" ++
   "if(t>=o1){c=stopColor(q);s=q;continue;}if(t>o0){let f=(t-o0)/(o1-o0);c=c*(1.0-f)+stopColor(q)*f;}break;}" ++
-  "return vec4f(c.rgb,c.a*row.y);}\n" ++
+  "return vec4f(c.rgb,c.a*row.y);}\n") ++
   "@vertex fn vertex(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {" ++
   "let vertices=array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3));return vec4f(vertices[i],0,1); }\n" ++
   "fn samplePixel(pixel:vec4f)->vec4f {" ++
@@ -4284,13 +4339,19 @@ private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDept
   -- a large path clipped to a small box (a zoomed SVG) cost seconds a frame (issue 450).
   "if(!clipHit){continue;}" ++
   "var fillHit=false;var strokeHit=false;switch tag {\n" ++
-  shaderCase Geometry.rectRecordTag (.rect 0 0 0 0) ++ shaderCase Geometry.circleRecordTag (.circle 0 0 0) ++ shaderCase Geometry.ellipseRecordTag (.ellipse 0 0 0 0) ++
+  shaderCase Geometry.rectRecordTag (.rect 0 0 0 0) ++ shaderCase Geometry.circleRecordTag (.circle 0 0 0) ++
+  (if hasKind kinds shaderKindEllipse then shaderCase Geometry.ellipseRecordTag (.ellipse 0 0 0 0) else "") ++
+  (if !hasKind kinds shaderKindLine then "" else
   s!"case {Geometry.lineRecordTag}u: " ++ "{if((header.w%2u)==1u){strokeHit=" ++ relativeCondition (strokeCondition (.line 0 0 0 0) 0 .round) ++
-  ";}else{strokeHit=" ++ relativeCondition (strokeCondition (.line 0 0 0 0) 0 .butt) ++ ";}}\n" ++
-  s!"case {Geometry.polygonRecordTag}u:" ++ "{if(withinBounds(base,p.xy)){fillHit=windingContains(base,count,header.z,p.xy,2u);}}" ++
-  s!"case {Geometry.pathRecordTag}u:" ++ "{if(withinBounds(base,p.xy)){fillHit=pathWinding(base,count,header.z,p.xy,edgeList,band);}} default:{} }\n" ++
+  ";}else{strokeHit=" ++ relativeCondition (strokeCondition (.line 0 0 0 0) 0 .butt) ++ ";}}\n") ++
+  (if !hasKind kinds shaderKindPolygon then "" else
+  s!"case {Geometry.polygonRecordTag}u:" ++ "{if(withinBounds(base,p.xy)){fillHit=windingContains(base,count,header.z,p.xy,2u);}}") ++
+  (if !hasKind kinds shaderKindPath then "" else
+  s!"case {Geometry.pathRecordTag}u:" ++ "{if(withinBounds(base,p.xy)){fillHit=pathWinding(base,count,header.z,p.xy,edgeList,band);}}") ++
+  " default:{} }\n" ++
   -- The stroke pieces: the tile's piece list (after the edge part of the record), else every
   -- piece; the first piece that holds the sample ends the loop (the pieces are a union).
+  (if !hasKind kinds shaderKindDash then "" else
   "if(params.rows[base+4u].w==1.0)" ++ "{strokeHit=false;let parentBase=base;" ++
   -- In cell form (`cellMark`) the list of the sample's cell (`tileCells`).
   "var pl=" ++ toString allEdges ++ "u;if(edgeList!=" ++ toString allEdges ++ "u){let ne=tiles[edgeList];pl=select(edgeList+1u+ne,edgeList+1u,ne==" ++ toString allEdges ++ "u);" ++
@@ -4301,7 +4362,7 @@ private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDept
   "for(var dj=0u;dj<pieceCount;dj++){var di=dj;if(listed){di=tiles[first+dj];}if(di>=dashCount){break;}base=parentBase+" ++ toString primitiveFixedRowCount ++ s!"u+shapeRows+di*{dashPieceRowCount}u;let dt=u32(params.rows[base+1u].x);var piece=false;" ++
   "if(dt==4u){piece=" ++ relativeCondition (strokeCondition (.line 0 0 0 0) 0 .butt) ++ ";}" ++
   "else if(dt==2u){piece=" ++ relativeCondition (fillCondition (.circle 0 0 0) 0) ++ ";}" ++
-  "else if(dt==7u){piece=" ++ relativeCondition (triangleCondition 0) ++ ";}strokeHit=strokeHit||piece;if(strokeHit){break;}}base=parentBase;}" ++
+  "else if(dt==7u){piece=" ++ relativeCondition (triangleCondition 0) ++ ";}strokeHit=strokeHit||piece;if(strokeHit){break;}}base=parentBase;}") ++
   "fillHit=fillHit&&clipHit;strokeHit=strokeHit&&clipHit;var element=vec4f(0.0);" ++
   "if fillHit {let fill=paintSample(params.rows[base+2u],p.xy);element=vec4f(fill.rgb*fill.a,fill.a);}" ++
   "if strokeHit {let stroke=paintSample(params.rows[base+3u],p.xy);element=vec4f(stroke.rgb*stroke.a,stroke.a)+element*(1.0-stroke.a);}" ++
@@ -4314,6 +4375,9 @@ private def sceneShader (grouped : Bool := false) (depth : Nat := gpuOpacityDept
   "@fragment fn fragment(@builtin(position) pixel:vec4f)->@location(0) vec4f {" ++
   sampleLoop
 
+/-- The kinds of a scene (`shaderKindsOf` of its primitives). -/
+def Scene.shaderKinds (s : Scene) : Nat := shaderKindsOf s.compiled
+
 private def Scene.wgsl (_s : Scene) : String := sceneShader false
 
 /-- The group stack of the grouped layer raster shader (contract 9.5 of the compositor layers
@@ -4325,8 +4389,26 @@ private def layerShaderFlatJSON : String := quote (sceneShader false gpuOpacityD
 private def layerShaderGroupedJSON : String := quote (sceneShader true layerGroupedDepth true)
 def layerShaderJSON (grouped : Bool) : String :=
   if grouped then layerShaderGroupedJSON else layerShaderFlatJSON
+/-- The JSON texts of the layer raster shaders for each set of kinds (`shaderKindsAll + 1`
+entries for each form), each made at its first use and kept for the process. -/
+private def layerShaderKindsJSONs (grouped : Bool) : Array (Thunk String) :=
+  (Array.range (shaderKindsAll+1)).map fun k => Thunk.mk fun _ =>
+    if grouped then quote (sceneShader true layerGroupedDepth true k)
+    else quote (sceneShader false gpuOpacityDepth true k)
+private def layerFlatKindsJSONs : Array (Thunk String) := layerShaderKindsJSONs false
+private def layerGroupedKindsJSONs : Array (Thunk String) := layerShaderKindsJSONs true
+/-- The layer raster shader for `kinds` (`shaderKindsAll` when `kinds` is not a set of kinds). -/
+def layerShaderKindsJSON (grouped : Bool) (kinds : Nat) : String :=
+  let k := if kinds > shaderKindsAll then shaderKindsAll else kinds
+  ((if grouped then layerGroupedKindsJSONs else layerFlatKindsJSONs)[k]!).get
 /-- JSON text of the shader, made once for the process. -/
 private def sceneShaderJSON : String := quote (sceneShader false)
+/-- The JSON texts of the plain scene shader for each set of kinds, made at first use. -/
+private def sceneKindsJSONs : Array (Thunk String) :=
+  (Array.range (shaderKindsAll+1)).map fun k => Thunk.mk fun _ => quote (sceneShader false gpuOpacityDepth false k)
+/-- The plain scene shader for `kinds`. -/
+def sceneShaderKindsJSON (kinds : Nat) : String :=
+  if kinds ≥ shaderKindsAll then sceneShaderJSON else (sceneKindsJSONs[kinds]!).get
 /-- The JSON text of the plain scene shader (`gpuShaders` op of `WebDocument`). -/
 def sceneShaderText : String := sceneShaderJSON
 /-- JSON text of the grouped shader for each of `gpuDepthSteps`, made at its first use and kept
@@ -4334,11 +4416,20 @@ for the process (issue 1398: the six texts cost 520 M instructions at process st
 with no group opacity uses none of them). -/
 private def groupedShaderJSONs : Array (Thunk String) :=
   gpuDepthSteps.toArray.map fun d => Thunk.mk fun _ => quote (sceneShader true d)
+/-- The grouped shaders for each depth step and each set of kinds, made at first use. -/
+private def groupedKindsJSONs : Array (Array (Thunk String)) :=
+  gpuDepthSteps.toArray.map fun d =>
+    (Array.range (shaderKindsAll+1)).map fun k => Thunk.mk fun _ => quote (sceneShader true d false k)
 /-- The grouped shader for scopes nested `nesting` deep: the text of `gpuDepthFor nesting`. -/
 private def groupedShaderJSON (nesting : Nat) : String :=
   match gpuDepthSteps.findIdx? (· ≥ nesting) with
   | some i => (groupedShaderJSONs[i]!).get
   | none => (groupedShaderJSONs.back!).get
+/-- The grouped shader for scopes nested `nesting` deep, with the code of `kinds`. -/
+private def groupedShaderKindsJSON (nesting kinds : Nat) : String :=
+  if kinds ≥ shaderKindsAll then groupedShaderJSON nesting else
+  let i := (gpuDepthSteps.findIdx? (· ≥ nesting)).getD (gpuDepthSteps.length - 1)
+  ((groupedKindsJSONs[i]!)[kinds]!).get
 
 -- Only the three array sizes change with the step: each text, with the sizes of 64 put back,
 -- is the default grouped text (the text before the step existed).
@@ -4354,6 +4445,18 @@ private def groupedShaderJSON (nesting : Nat) : String :=
 #guard quote (sceneShader false) == quoteRef (sceneShader false)
 #guard quote (sceneShader false gpuOpacityDepth true) == quoteRef (sceneShader false gpuOpacityDepth true)
 #guard quote (sceneShader true layerGroupedDepth true) == quoteRef (sceneShader true layerGroupedDepth true)
+-- The kinds tables hold one text for each set of kinds; the text of all kinds is the default text.
+#guard sceneShaderKindsJSON shaderKindsAll == sceneShaderJSON
+#guard layerShaderKindsJSON false shaderKindsAll == layerShaderJSON false
+#guard layerShaderKindsJSON true shaderKindsAll == layerShaderJSON true
+#guard groupedShaderKindsJSON 3 shaderKindsAll == groupedShaderJSON 3
+-- A text with fewer kinds is shorter, and the base text has no dash loop and no paint table.
+#guard (sceneShader false gpuOpacityDepth false shaderKindsBase).length < (sceneShader false).length
+#guard ((sceneShader false gpuOpacityDepth false shaderKindsBase).splitOn "for(var dj=0u").length == 1
+#guard ((sceneShader false).splitOn "for(var dj=0u").length == 2
+#guard ((sceneShader false gpuOpacityDepth false shaderKindsBase).splitOn "fn stopColor").length == 1
+#guard ((sceneShader false gpuOpacityDepth false shaderKindsBase).splitOn "fn pathWinding").length == 2
+#guard quote (sceneShader false gpuOpacityDepth true shaderKindsBase) == quoteRef (sceneShader false gpuOpacityDepth true shaderKindsBase)
 
 
 /-- The clip rectangles of a record, from its first clip row: every one must hold the
@@ -5372,7 +5475,8 @@ private def Scene.jsonWith (s : Scene) (live : Bool) (form : DataForm) (checks t
   if nesting > gpuOpacityDepth then
     throw s!"GPU opacity nesting exceeds {gpuOpacityDepth}"
   let tiles := if grouped then s.gpuTiles tiles else tiles
-  let shader := if grouped then groupedShaderJSON nesting else sceneShaderJSON
+  let kinds := s.shaderKinds
+  let shader := if grouped then groupedShaderKindsJSON nesting kinds else sceneShaderKindsJSON kinds
   let checks := if checks && !s.hasOpacityScopes then s.checks s.data live else []
   let tree := if tree && DisplayNode.listNodeCount s.tree <= maxInspectorNodes
     then DisplayNode.listJSON s.tree else "null"
@@ -5387,17 +5491,20 @@ private def Scene.jsonWith (s : Scene) (live : Bool) (form : DataForm) (checks t
         #[s.float32Bytes,wordBytes tiles])
   return ("{\"abi\":\"lean-svg-v1\",\"profile\":\"painted-primitives-experiment\",\"binding\":\"read-only-storage\",\"width\":" ++ toString s.width ++
     ",\"height\":" ++ toString s.height ++ ",\"primitiveCount\":" ++ toString s.compiled.length ++
-    ",\"tree\":" ++ tree ++ dataText ++ tilesText ++ ",\"wgsl\":" ++ shader ++ ",\"checks\":" ++ jsonArray checks ++ "}",
+    ",\"tree\":" ++ tree ++ dataText ++ tilesText ++ ",\"wgsl\":" ++ shader ++ ",\"shaderKinds\":" ++ toString kinds ++
+    ",\"shaderForm\":" ++ toString (if grouped then gpuDepthFor nesting else 0) ++
+    ",\"checks\":" ++ jsonArray checks ++ "}",
     sections)
 /-- The sections of a layer raster of the GPU compositor (contract 9.4): the storage floats
 (binary32), the tile words with the group words when the scene has static group opacity
-(uint32), and the deepest nesting of group scopes (0: the flat shader). -/
-def Scene.layerSections (s : Scene) : Except String (ByteArray × ByteArray × Nat) := do
+(uint32), the deepest nesting of group scopes (0: the flat shader), and the shader kinds of the
+scene (`Scene.shaderKinds`). -/
+def Scene.layerSections (s : Scene) : Except String (ByteArray × ByteArray × Nat × Nat) := do
   if s.dataSize > maxDataFloats then throw s!"storage data exceeds {maxDataFloats} floats"
   let tiles := s.tiles
   if tiles.back! > maxPaintTableWords then throw s!"paint table exceeds {maxPaintTableWords} words"
   let nesting := s.compiled.foldl (fun n p => max n p.opacityScopes.length) 0
-  return (s.float32Bytes, wordBytes (s.gpuTiles tiles), nesting)
+  return (s.float32Bytes, wordBytes (s.gpuTiles tiles), nesting, s.shaderKinds)
 
 /-! ### Retained compile of a layer (issue 1268, "partial compile")
 
@@ -5642,11 +5749,13 @@ def Retained.json {κ : Type} (r : Retained κ) (first : Nat) (tiles : Array Nat
     insertOpacityWords tiles (opacityWords (r.items.toList.map (·.compiled))
       (r.items.foldl (fun n item => n + item.rows) 2))
     else tiles
-  let shader := if grouped then groupedShaderJSON nesting else sceneShaderJSON
+  let kinds := r.items.foldl (fun k item => k ||| item.compiled.shaderKinds) 0
+  let shader := if grouped then groupedShaderKindsJSON nesting kinds else sceneShaderKindsJSON kinds
   return ("{\"abi\":\"lean-svg-v1\",\"profile\":\"painted-primitives-experiment\",\"binding\":\"read-only-storage\",\"width\":" ++ toString r.width ++
     ",\"height\":" ++ toString r.height ++ ",\"primitiveCount\":" ++ toString r.items.size ++
     ",\"tree\":null,\"dataSection\":" ++ toString first ++ ",\"tilesSection\":" ++ toString (first+1) ++
-    ",\"wgsl\":" ++ shader ++ ",\"checks\":[]}",
+    ",\"wgsl\":" ++ shader ++ ",\"shaderKinds\":" ++ toString kinds ++
+    ",\"shaderForm\":" ++ toString (if grouped then gpuDepthFor nesting else 0) ++ ",\"checks\":[]}",
    #[r.dataBytes,wordBytes tiles])
 
 /-- A damage rectangle: pixels `x .. x+w`, `y .. y+h`. -/

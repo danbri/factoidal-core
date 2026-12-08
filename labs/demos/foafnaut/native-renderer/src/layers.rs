@@ -524,6 +524,9 @@ pub struct CompositeOp {
     pub words: [u32; OP_WORDS],
 }
 
+/// Raster pipelines held (`Compositor::raster_pipeline`): the oldest goes past this count.
+const MAX_RASTER_PIPELINES: usize = 12;
+
 /// One raster of a composite frame (contract 9.3, 9.4).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RasterData {
@@ -535,6 +538,9 @@ pub struct RasterData {
     pub tiles: Vec<u32>,
     /// True: draw with `rasterGroupedWgsl`; false: with `rasterWgsl`.
     pub grouped: bool,
+    /// The shader kinds of the raster's sub-scene (`shaderKinds`; all kinds when absent): any
+    /// raster pipeline of the same `grouped` whose kinds hold these draws it (issue 1495).
+    pub kinds: u32,
     /// A pixel raster (contract 9.11, a page canvas): the texture's premultiplied RGBA8
     /// bytes, `width * height * 4`, copied to the texture with no raster pass. `data` and
     /// `tiles` are empty.
@@ -578,6 +584,9 @@ pub struct CompositeFrame {
     pub shader_version: u32,
     /// The three texts, when the reply has them.
     pub shaders: Option<Shaders>,
+    /// `rasterShaders`: the raster shader of each `2 * kinds + grouped` key that the request did
+    /// not name in `rasterShaderKinds` (issue 1495).
+    pub raster_shaders: Vec<(u32, String)>,
 }
 
 /// A composite frame that the host must refuse with the steps of contract 9.4 (no
@@ -722,6 +731,7 @@ impl CompositeFrame {
             same: false,
             shader_version: self.shader_version,
             shaders: None,
+            raster_shaders: Vec::new(),
         }
     }
 
@@ -779,6 +789,7 @@ impl CompositeFrame {
                     data: Vec::new(),
                     tiles: Vec::new(),
                     grouped: false,
+                    kinds: bubblepop_native_core::SHADER_KINDS_ALL,
                     pixels: Some(bytes.to_vec()),
                 });
                 continue;
@@ -800,6 +811,10 @@ impl CompositeFrame {
                 data,
                 tiles: words(tiles).collect(),
                 grouped,
+                kinds: raster["shaderKinds"]
+                    .as_u64()
+                    .and_then(|k| u32::try_from(k).ok())
+                    .unwrap_or(bubblepop_native_core::SHADER_KINDS_ALL),
                 pixels: None,
             });
         }
@@ -863,6 +878,14 @@ impl CompositeFrame {
             [None, None, None] => None,
             _ => return refuse("only some of the three shader texts"),
         };
+        let mut raster_shaders = Vec::new();
+        for (index, item) in header["rasterShaders"].as_array().into_iter().flatten().enumerate() {
+            let key = number_u32(&item["key"], &format!("rasterShaders[{index}].key"))?;
+            let Some(text) = item["wgsl"].as_str().filter(|t| !t.is_empty()) else {
+                return refuse(format!("rasterShaders[{index}].wgsl is not a text"));
+            };
+            raster_shaders.push((key, text.to_owned()));
+        }
         Ok(CompositeFrame {
             width,
             height,
@@ -874,6 +897,7 @@ impl CompositeFrame {
             same,
             shader_version,
             shaders,
+            raster_shaders,
         })
     }
 }
@@ -1077,7 +1101,12 @@ pub struct Compositor {
     pub stats: LayerStats,
     /// The shader texts held; `compositeShaders` of the request is their version.
     pub shaders: Option<Shaders>,
-    raster_pipelines: HashMap<bool, (String, RasterPlan, wgpu::RenderPipeline)>,
+    /// The raster pipelines made: (grouped, kinds, text, plan, pipeline); a plan of `None` is a
+    /// pipeline of the warm thread (entries `vertex` and `fragment`).
+    raster_pipelines: Vec<(bool, u32, String, Option<RasterPlan>, wgpu::RenderPipeline)>,
+    /// The raster shader texts by key `2 * kinds + grouped` (`rasterShaders`, warm texts);
+    /// the keys go to the engine as `rasterShaderKinds`.
+    kind_texts: HashMap<u32, String>,
     composite_layout: wgpu::BindGroupLayout,
     composite_pipeline_layout: wgpu::PipelineLayout,
     composite_pipelines:
@@ -1171,7 +1200,8 @@ impl Compositor {
                 ..Default::default()
             },
             shaders: None,
-            raster_pipelines: HashMap::new(),
+            raster_pipelines: Vec::new(),
+            kind_texts: HashMap::new(),
             composite_layout,
             composite_pipeline_layout,
             composite_pipelines: HashMap::new(),
@@ -1354,8 +1384,11 @@ impl Compositor {
             && self.shaders.as_ref() != Some(shaders)
         {
             self.shaders = Some(shaders.clone());
-            self.raster_pipelines.clear();
+            // pipelines of other texts are not used again (`raster_pipeline` compares the text)
             self.composite_pipelines.clear();
+        }
+        for (key, text) in &frame.raster_shaders {
+            self.kind_texts.insert(*key, text.clone());
         }
         if self.shader_version() != frame.shader_version || self.shaders.is_none() {
             return refuse(format!(
@@ -1401,37 +1434,92 @@ impl Compositor {
         Ok((raster, composite))
     }
 
+    /// The index in `raster_pipelines` of a pipeline that draws a raster of `grouped` and
+    /// `kinds` with `plan`: the exact text of those kinds, else any held pipeline of the same
+    /// `grouped` whose kinds hold `kinds` (issue 1495: a small text compiles in a fraction of the
+    /// time on a phone, and a larger text draws the same pixels). Compiles the exact text when no
+    /// pipeline is held for it: the text of `rasterShaders` for those kinds, else the text of all
+    /// kinds.
     fn raster_pipeline(
         &mut self,
         device: &wgpu::Device,
         grouped: bool,
+        kinds: u32,
         plan: &RasterPlan,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         let shaders = self.shaders.as_ref().ok_or("no raster shader held")?;
-        let wgsl = if grouped {
+        let all_text = if grouped {
             &shaders.raster_grouped
         } else {
             &shaders.raster
         };
-        if self
+        let all = bubblepop_native_core::SHADER_KINDS_ALL;
+        let usable = |text: &str, k: u32, kept: &Option<RasterPlan>| {
+            let plan_fits = match kept {
+                Some(kept) => kept == plan,
+                None => plan.vertex_entry == "vertex" && plan.fragment_entry == "fragment",
+            };
+            // a text of all kinds is used only when it is the text of the version held
+            plan_fits
+                && bubblepop_native_core::kinds_cover(k, kinds)
+                && (k != all || text == all_text.as_str())
+        };
+        if let Some(at) = self
             .raster_pipelines
-            .get(&grouped)
-            .is_some_and(|(text, kept, _)| text == wgsl && kept == plan)
+            .iter()
+            .rposition(|(g, k, text, kept, _)| *g == grouped && usable(text, *k, kept))
         {
-            return Ok(());
+            return Ok(at);
         }
+        let key = 2 * kinds + u32::from(grouped);
+        let (wgsl, made_kinds) = match self.kind_texts.get(&key) {
+            Some(text) if kinds != all => (text.clone(), kinds),
+            _ => (all_text.clone(), all),
+        };
         let compile_start = std::time::Instant::now();
         let pipeline = make_raster_pipeline(
             device,
             self.pipeline_cache.as_ref(),
-            wgsl,
+            &wgsl,
             &plan.vertex_entry,
             &plan.fragment_entry,
         );
-        crate::gpu::pipeline_made(if grouped { "rasterGrouped" } else { "raster" }, wgsl.len(), compile_start);
+        crate::gpu::pipeline_made_kinds(
+            if grouped { "rasterGrouped" } else { "raster" },
+            Some(made_kinds),
+            wgsl.len(),
+            compile_start,
+        );
         self.raster_pipelines
-            .insert(grouped, (wgsl.clone(), plan.clone(), pipeline));
-        Ok(())
+            .push((grouped, made_kinds, wgsl, Some(plan.clone()), pipeline));
+        if self.raster_pipelines.len() > MAX_RASTER_PIPELINES {
+            self.raster_pipelines.remove(0);
+        }
+        Ok(self.raster_pipelines.len() - 1)
+    }
+
+    /// A pipeline of the warm thread (`Gpu::warm_pipelines`): held for the rasters it covers.
+    pub fn hold_warmed(&mut self, item: crate::gpu::Warmed) {
+        self.kind_texts
+            .insert(2 * item.kinds + u32::from(item.grouped), item.text.clone());
+        self.raster_pipelines
+            .push((item.grouped, item.kinds, item.text, None, item.pipeline));
+        if self.raster_pipelines.len() > MAX_RASTER_PIPELINES {
+            self.raster_pipelines.remove(0);
+        }
+    }
+
+    /// `rasterShaderKinds` for the next request: the keys `2 * kinds + grouped` of the raster
+    /// texts held (the texts of all kinds once a shader version is held).
+    pub fn shader_kinds_have(&self) -> Vec<u32> {
+        let all = bubblepop_native_core::SHADER_KINDS_ALL;
+        let mut keys: Vec<u32> = self.kind_texts.keys().copied().collect();
+        if self.shaders.is_some() {
+            keys.extend([2 * all, 2 * all + 1]);
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        keys
     }
 
     fn composite_pipeline(
@@ -1598,7 +1686,7 @@ impl Compositor {
                     return Err("raster section outside the device limits".into());
                 }
             }
-            self.raster_pipeline(device, raster.grouped, plan)?;
+            let at = self.raster_pipeline(device, raster.grouped, raster.kinds, plan)?;
             let storage = |bytes: u64| {
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("raster scene"),
@@ -1611,7 +1699,7 @@ impl Compositor {
             let tiles = storage(tile_bytes);
             queue.write_buffer(&data, 0, bytemuck::cast_slice(&raster.data));
             queue.write_buffer(&tiles, 0, bytemuck::cast_slice(&raster.tiles));
-            let pipeline = &self.raster_pipelines[&raster.grouped].2;
+            let pipeline = &self.raster_pipelines[at].4;
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("raster scene"),
                 layout: &pipeline.get_bind_group_layout(plan.layout_index),

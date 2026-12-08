@@ -709,6 +709,12 @@ pub(crate) mod layers_run {
                 request["compositeLayers"] = json!(1);
                 request["compositeHave"] = json!(compositor.cache.have());
                 request["compositeShaders"] = json!(compositor.shader_version());
+                // the request contract of the desktop host (native-core `LayerRequest::augment`):
+                // page canvases as pixel rasters (contract 9.11), a raster shader for each set of
+                // kinds (issue 1495). Without compositeCanvas a canvas page (Particle Rex) gave
+                // plain frames (2026-12-08).
+                request["compositeCanvas"] = json!(true);
+                request["rasterShaderKinds"] = json!(compositor.shader_kinds_have());
                 request["layerLimits"] = json!({"textureDimension": device_limits.texture_dimension,
                     "layerBytes": layers::LAYER_BUDGET_BYTES, "pageBytes": layers::PAGE_BUDGET_BYTES});
                 if let Some(ids) = compositor.take_refused() {

@@ -80,6 +80,9 @@ pub struct LayerRequest {
     pub enabled: bool,
     pub have: Vec<u32>,
     pub shaders: u32,
+    /// `rasterShaderKinds`: the raster shader keys (`2 * kinds + grouped`) the host holds. A
+    /// host that sends it gets for each raster the shader of its own kinds (issue 1495).
+    pub shader_kinds: Vec<u32>,
     pub limits: LayerLimits,
 }
 
@@ -113,6 +116,7 @@ impl LayerRequest {
         fields.insert("compositeCanvas".into(), true.into());
         fields.insert("compositeHave".into(), Value::from(self.have.clone()));
         fields.insert("compositeShaders".into(), self.shaders.into());
+        fields.insert("rasterShaderKinds".into(), Value::from(self.shader_kinds.clone()));
         fields.insert("layerLimits".into(), Value::Object(self.limits.fields()));
         if kind == RequestKind::Render
             && let Some(ids) = refused
@@ -133,6 +137,7 @@ mod tests {
             enabled: true,
             have: vec![7, 19],
             shaders: 2,
+            shader_kinds: vec![126, 127],
             limits: LayerLimits {
                 texture_dimension: Some(4096),
                 layer_bytes: 100,

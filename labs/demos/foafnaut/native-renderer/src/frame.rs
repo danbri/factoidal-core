@@ -221,6 +221,7 @@ mod tests {
             same: true,
             shader_version: 2,
             shaders: None,
+            raster_shaders: Vec::new(),
         }
     }
 

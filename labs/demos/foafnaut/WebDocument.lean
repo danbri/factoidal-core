@@ -6258,6 +6258,11 @@ def compositeInput (laid : Laid) (request : JSON.Json)
   let shaders := match request.field? "compositeShaders" with
     | some (.number n) => n.toNat?.getD 0
     | _ => 0
+  let shaderKindsHave := match request.field? "rasterShaderKinds" with
+    | some (.array xs) => some (xs.filterMap fun x => match x with
+      | .number n => n.toNat?
+      | _ => none)
+    | _ => none
   let maxDim := match request.field? "layerLimits" with
     | some lim@(.object _) => match lim.field? "textureDimension" with
       | some (.number n) => n.toNat?.getD WebLayers.defaultTextureDimension
@@ -6279,7 +6284,7 @@ def compositeInput (laid : Laid) (request : JSON.Json)
   let input : WebLayers.Input := {
     scene := scene.getD laid.scene, plan := laid.paint, values := values, transformMoving := transformMoving,
     serial := laid.serial, view, width := width, height := height,
-    deviceScale := Float.ofNat (zoomUnit request) / 100, hostHas := hostHas, shaders := shaders,
+    deviceScale := Float.ofNat (zoomUnit request) / 100, hostHas := hostHas, shaders := shaders, shaderKindsHave := shaderKindsHave,
     maxDim := maxDim, marks := marks, cpu := request.field? "compositeCpu" == some (.bool true),
     layerBytes := limit "layerBytes", pageBytes := limit "pageBytes", refusedIds := refusedIds,
     memoryAvailable := limit "memoryAvailableBytes", memoryWarning := flag "memoryWarning",
@@ -6670,7 +6675,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       ",\"rasterWgsl\":" ++ NativeSVG.layerShaderJSON false ++
       ",\"rasterGroupedWgsl\":" ++ NativeSVG.layerShaderJSON true ++
       ",\"compositeWgsl\":" ++ (JSON.Json.string WebLayers.compositeWgsl).toString ++
-      ",\"sceneWgsl\":" ++ NativeSVG.sceneShaderText ++ "}",#[])
+      ",\"sceneWgsl\":" ++ NativeSVG.sceneShaderText ++
+      -- the texts of the base kinds (rectangles, circles, paths), which compile first: about 0.05 s
+      -- on lavapipe against 0.4 s for all kinds (issue 1495, record section 15)
+      ",\"kindsAll\":" ++ toString NativeSVG.shaderKindsAll ++ ",\"kindsBase\":" ++ toString NativeSVG.shaderKindsBase ++
+      ",\"rasterWgslBase\":" ++ NativeSVG.layerShaderKindsJSON false NativeSVG.shaderKindsBase ++
+      ",\"sceneWgslBase\":" ++ NativeSVG.sceneShaderKindsJSON NativeSVG.shaderKindsBase ++ "}",#[])
   if op == "bundledFonts" && str request "purpose" == "session" then
     let holds := (← get).holds
     return (bundledFontAnswer (WebBundledFonts.standardRequests holds.font.isNone false false []),#[])
@@ -7157,9 +7167,21 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let scene := if canvasDeferred then
           {scene with tree := withCanvasNodes scene.tree (canvasNodesOf canvasHeld (canvasBoxes laid.dom boxes))}
         else scene
+      -- A host that asked for composite frames gets the reason of a plain frame (contract 9.7),
+      -- also when the frame did not try to composite: a page canvas that the host does not take
+      -- as pixel rasters (no `compositeCanvas`) gave a frame with no `compositeFallback` field,
+      -- and the layers gate stopped on Particle Rex ("sample with no composite frame", 2026-12-08).
+      let notAsked : List String :=
+        if natField request "compositeLayers" != 1 || op != "render" then []
+        else if !canvasSources.isEmpty && !canvasComposite then
+          [if request.field? "compositeCanvas" != some (.bool true) then "canvas-not-taken"
+           else if !marks.isEmpty then "canvas-marks" else "canvas-paint"]
+        else if !(match form with | .sections _ => true | _ => false) then ["form"]
+        else if shell.any WebShell.drawsOverPage then ["shell-over-page"]
+        else []
       let fallbackReasons := match composite with
         | some (.fallback reasons) => reasons
-        | _ => []
+        | _ => notAsked
       let plainSections := request.field? "layoutSections" == some (.bool true) &&
         (match form with | .sections _ | .sectionsCpu _ => true | _ => false)
       let plainKey : Option PlainKey :=

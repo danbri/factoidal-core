@@ -378,6 +378,20 @@ def main():
     check("startup and tick records: bubblepopStartup, lag, gap, turns",
           '"bubblepopStartup"' in loop_rs and '"lag"' in loop_rs and '"gap"' in loop_rs
           and '"presentation"' in loop_rs and "bubblepopStartup" in act)
+    # Issue 1495, moto g06 runs of 2026-12-08 (f354c2d4f5): the second start's first presentation
+    # turn took 4.4 s against 0.5 s; the engine thread ran at normal priority outside the hint
+    # session. Fonts: 482 ms copy on the first start, 118 ms walk of the assets on the second.
+    engine_rs = open(os.path.join(REPO, "tools", "ios", "view-host", "src", "engine_thread.rs")).read()
+    jni_rs = open(os.path.join(REPO, "tools", "android", "jni-host", "src", "lib.rs")).read()
+    check("the engine thread takes the caller's priority and is in the hint session",
+          "set_own_nice" in engine_rs and "engineTid" in jni_rs and "BubblePopNative.engineTid()" in act
+          and act.index("BubblePopNative.engineTid()") < act.index("createHintSession"))
+    lib_py = open(os.path.join(HERE, "build_android_lib.py")).read()
+    check("the fonts are copied from an index with no walk of the assets, once for each index",
+          "fonts-index.txt" in lib_py and "copyFonts(fonts)" in act and '".copied"' in act)
+    gpu_rs = open(os.path.join(REPO, "labs", "demos", "foafnaut", "native-renderer", "src", "gpu.rs")).read()
+    check("the warm thread compiles the base kinds first and a frame does not wait for it",
+          "rasterWgslBase" in gpu_rs and "fn wait_warm" not in gpu_rs and "take_warmed" in gpu_rs)
 
     passed = sum(T.RESULTS)
     print("%d pass, %d fail (out of %d)" % (passed, len(T.RESULTS) - passed, len(T.RESULTS)))

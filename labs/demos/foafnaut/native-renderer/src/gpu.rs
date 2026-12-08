@@ -153,8 +153,52 @@ struct PlanKey {
 struct CompiledPipeline {
     descriptor: Pipeline,
     wgsl: String,
+    /// `Scene::kinds` and `Scene::form` of the text (issue 1495).
+    kinds: u32,
+    form: u32,
     handle: wgpu::RenderPipeline,
 }
+
+impl CompiledPipeline {
+    /// True when this pipeline draws `scene` with `descriptor` as the engine's own text would:
+    /// the same text, or (no test change) a text of the same form whose kinds hold the scene's.
+    /// A pipeline of the warm thread has a descriptor with the entries and topology of the
+    /// engine's plan only (`take_warmed`), so only those are compared for it.
+    fn draws(&self, descriptor: &Pipeline, scene: &Scene, exact_only: bool) -> bool {
+        let same_descriptor = if self.descriptor.layout == "warm" {
+            self.descriptor.vertex_entry == descriptor.vertex_entry
+                && self.descriptor.fragment_entry == descriptor.fragment_entry
+                && self.descriptor.topology == descriptor.topology
+                && descriptor.blend.is_none()
+        } else {
+            self.descriptor == *descriptor
+        };
+        same_descriptor
+            && (self.wgsl == scene.wgsl
+                || (!exact_only
+                    && scene.form != u32::MAX
+                    && self.form == scene.form
+                    && bubblepop_native_core::kinds_cover(self.kinds, scene.kinds)))
+    }
+}
+
+/// Scene pipelines held besides the current one: a scene whose kinds a held pipeline covers
+/// draws with it and compiles nothing (issue 1495).
+const HELD_SCENE_PIPELINES: usize = 6;
+
+/// A pipeline compiled on the thread of `Gpu::warm_pipelines`: kept for the first frame that it
+/// covers (`raster`: a layer raster pipeline, else a scene pipeline).
+pub struct Warmed {
+    pub raster: bool,
+    pub grouped: bool,
+    pub form: u32,
+    pub kinds: u32,
+    pub text: String,
+    pub pipeline: wgpu::RenderPipeline,
+}
+
+/// The pipelines that the warm thread has finished, in the order it made them.
+pub type WarmShelf = Arc<std::sync::Mutex<Vec<Warmed>>>;
 
 /// The time split of the last `Gpu::present` call, in milliseconds, and the
 /// bytes it wrote. A stage that the call did not reach (an early return, for
@@ -654,6 +698,10 @@ pub struct Gpu<'window> {
     alpha: wgpu::CompositeAlphaMode,
     config: Option<wgpu::SurfaceConfiguration>,
     pipeline: Option<CompiledPipeline>,
+    /// Other scene pipelines made before (`HELD_SCENE_PIPELINES`), newest last.
+    held_pipelines: Vec<CompiledPipeline>,
+    /// The pipelines that the warm thread finished and no frame took yet.
+    warmed: WarmShelf,
     /// The last plan from Lean and the inputs it was made for. `RenderPlan.request`
     /// is a pure function of those inputs, so a frame with the same inputs uses it
     /// without another engine call.
@@ -688,7 +736,8 @@ pub struct Gpu<'window> {
     /// The Vulkan pipeline cache and its file (`use_pipeline_cache_dir`), and the
     /// `PIPELINES_MADE` count at its last save.
     pipeline_cache: Option<(wgpu::PipelineCache, std::path::PathBuf, u64)>,
-    /// The thread of `warm_pipelines`; joined before this device makes a pipeline.
+    /// The thread of `warm_pipelines`. A frame does not wait for it: it takes the pipelines it
+    /// has finished (`warmed`) and compiles its own small one when none covers it.
     warm: Option<std::thread::JoinHandle<()>>,
     /// Bytes of the pipeline cache file read at start (`use_pipeline_cache_dir`): 0 on the first
     /// start after an install (the driver compiles every pipeline), None with no cache.
@@ -1000,6 +1049,8 @@ impl<'window> Gpu<'window> {
             alpha,
             config: None,
             pipeline: None,
+            held_pipelines: Vec::new(),
+            warmed: WarmShelf::default(),
             plan: None,
             data: None,
             tiles: None,
@@ -1060,24 +1111,40 @@ impl<'window> Gpu<'window> {
     /// Issue 1495: on the moto g06 the first frame compiled the layer raster pipeline for 23.8 s
     /// after a document start of about 4 s.
     pub fn warm_pipelines(&mut self, texts: WarmTexts) -> bool {
-        if self.warm.is_some() || (texts.raster.is_none() && texts.scene.is_none()) {
+        if self.warm.is_some() || texts.items.is_empty() {
             return false;
         }
-        let Some((cache, _, _)) = self.pipeline_cache.as_ref() else { return false };
-        let (device, cache, format) = (self.device.clone(), cache.clone(), self.format);
+        let cache = self.pipeline_cache.as_ref().map(|(cache, _, _)| cache.clone());
+        let (device, format, shelf) = (self.device.clone(), self.format, self.warmed.clone());
         let spawned = std::thread::Builder::new()
             .name("gpu-warm".into())
             .stack_size(16 << 20)
             .spawn(move || {
-                if let Some(text) = texts.raster {
+                // In the order given: the small texts of the base kinds first, so that a first
+                // page with those kinds finds its pipeline soon; then the texts of all kinds.
+                for item in texts.items {
                     let start = Instant::now();
-                    drop(layers::make_raster_pipeline(&device, Some(&cache), &text, "vertex", "fragment"));
-                    pipeline_made("warmRaster", text.len(), start);
-                }
-                if let Some(text) = texts.scene {
-                    let start = Instant::now();
-                    drop(make_scene_pipeline(&device, Some(&cache), &text, "vertex", "fragment", format));
-                    pipeline_made("warmScene", text.len(), start);
+                    let pipeline = if item.raster {
+                        layers::make_raster_pipeline(&device, cache.as_ref(), &item.text, "vertex", "fragment")
+                    } else {
+                        make_scene_pipeline(&device, cache.as_ref(), &item.text, "vertex", "fragment", format)
+                    };
+                    pipeline_made_kinds(
+                        if item.raster { "warmRaster" } else { "warmScene" },
+                        Some(item.kinds),
+                        item.text.len(),
+                        start,
+                    );
+                    if let Ok(mut held) = shelf.lock() {
+                        held.push(Warmed {
+                            raster: item.raster,
+                            grouped: item.grouped,
+                            form: item.form,
+                            kinds: item.kinds,
+                            text: item.text,
+                            pipeline,
+                        });
+                    }
                 }
             });
         match spawned {
@@ -1089,16 +1156,45 @@ impl<'window> Gpu<'window> {
         }
     }
 
-    /// Waits for the thread of `warm_pipelines`, if one runs; one line with the wait.
-    fn wait_warm(&mut self) {
-        let Some(handle) = self.warm.take() else { return };
-        let start = Instant::now();
-        let finished = handle.is_finished();
-        let _ = handle.join();
-        eprintln!(
-            "{{\"gpuWarm\":{{\"finishedBefore\":{finished},\"waitMs\":{:.1}}}}}",
-            ms_since(start)
-        );
+    /// Moves the pipelines that the warm thread has finished to the scene pipelines and to the
+    /// compositor; no wait. One line when the thread has ended.
+    fn take_warmed(&mut self) {
+        let finished: Vec<Warmed> = match self.warmed.lock() {
+            Ok(mut held) => held.drain(..).collect(),
+            Err(_) => Vec::new(),
+        };
+        for item in finished {
+            if item.raster {
+                if let Some(compositor) = self.layers.as_mut() {
+                    compositor.hold_warmed(item);
+                } else if let Ok(mut held) = self.warmed.lock() {
+                    // kept until the compositor exists (the first composite frame)
+                    held.push(item);
+                    break;
+                }
+            } else {
+                self.held_pipelines.push(CompiledPipeline {
+                    descriptor: Pipeline {
+                        layout: "warm".into(),
+                        vertex_entry: "vertex".into(),
+                        fragment_entry: "fragment".into(),
+                        topology: "triangle-list".into(),
+                        blend: None,
+                    },
+                    wgsl: item.text,
+                    kinds: item.kinds,
+                    form: item.form,
+                    handle: item.pipeline,
+                });
+                if self.held_pipelines.len() > HELD_SCENE_PIPELINES {
+                    self.held_pipelines.remove(0);
+                }
+            }
+        }
+        if self.warm.as_ref().is_some_and(|handle| handle.is_finished()) {
+            let _ = self.warm.take().map(|handle| handle.join());
+            eprintln!("{{\"gpuWarm\":{{\"finished\":true}}}}");
+        }
     }
 
     /// Writes the pipeline cache to its file when a pipeline was made since the last write
@@ -1164,6 +1260,10 @@ impl<'window> Gpu<'window> {
                 .layers
                 .as_ref()
                 .map_or(0, layers::Compositor::shader_version),
+            shader_kinds: self
+                .layers
+                .as_ref()
+                .map_or_else(Vec::new, layers::Compositor::shader_kinds_have),
             limits: LayerLimits {
                 texture_dimension: Some(self.texture_dimension()),
                 layer_bytes: layers::LAYER_BUDGET_BYTES,
@@ -1197,7 +1297,7 @@ impl<'window> Gpu<'window> {
         engine: &dyn RenderEngine,
         payload: Payload,
     ) -> Result<CompositeOutcome> {
-        self.wait_warm();
+        self.take_warmed();
         match payload {
             Payload::Plain(scene) => self.present(engine, scene).map(|shown| {
                 if shown {
@@ -1536,6 +1636,8 @@ impl<'window> Gpu<'window> {
             compositor.set_pool_budget(self.pool_budget);
             compositor.pipeline_cache = self.pipeline_cache.as_ref().map(|(cache, _, _)| cache.clone());
             self.layers = Some(compositor);
+            // the raster pipelines that the warm thread made before the compositor existed
+            self.take_warmed();
         }
         let mut compositor = self.layers.take().expect("compositor made");
         let result = self.present_composite_with(engine, frame, &mut compositor, plan_start);
@@ -1696,12 +1798,36 @@ impl<'window> Gpu<'window> {
         let setup_start = Instant::now();
         self.configure(&plan);
 
-        // Reuse only the exact shader and descriptor supplied by the engine.
-        // The surface format and device are fixed for this window.
+        // Reuse the engine's exact text, or a text of the same form whose kinds hold the scene's
+        // kinds (issue 1495). The surface format and device are fixed for this window.
+        let exact_only = self.shader_test.is_some();
         if self
             .pipeline
             .as_ref()
-            .is_none_or(|cached| cached.descriptor != plan.pipeline || cached.wgsl != scene.wgsl)
+            .is_none_or(|cached| !cached.draws(&plan.pipeline, &scene, exact_only))
+            && let Some(at) = self
+                .held_pipelines
+                .iter()
+                .rposition(|held| held.draws(&plan.pipeline, &scene, exact_only))
+        {
+            let mut found = self.held_pipelines.remove(at);
+            if found.descriptor.layout == "warm" {
+                found.descriptor = plan.pipeline.clone();
+            }
+            eprintln!(
+                "{{\"gpuPipeline\":{{\"kind\":\"frameHeld\",\"kinds\":{},\"sceneKinds\":{}}}}}",
+                found.kinds, scene.kinds
+            );
+            if let Some(old) = self.pipeline.replace(found) {
+                self.held_pipelines.push(old);
+            }
+            // A bind group belongs to the layout of the pipeline that made it.
+            self.group = None;
+        }
+        if self
+            .pipeline
+            .as_ref()
+            .is_none_or(|cached| !cached.draws(&plan.pipeline, &scene, exact_only))
         {
             self.trace("creating frame pipeline");
             // The cache compares the text from Lean; a test change is made again with it.
@@ -1727,14 +1853,22 @@ impl<'window> Gpu<'window> {
             );
             // One line for each pipeline made: on a phone the driver's shader compiler can take
             // seconds, and this is the only place that shows it (issue 1495).
-            pipeline_made("frame", wgsl_bytes, compile_start);
+            pipeline_made_kinds("frame", Some(scene.kinds), wgsl_bytes, compile_start);
             // A bind group belongs to the layout of the pipeline that made it.
             self.group = None;
-            self.pipeline = Some(CompiledPipeline {
+            let made = CompiledPipeline {
                 descriptor: plan.pipeline.clone(),
                 wgsl: scene.wgsl,
+                kinds: scene.kinds,
+                form: scene.form,
                 handle: pipeline,
-            });
+            };
+            if let Some(old) = self.pipeline.replace(made) {
+                self.held_pipelines.push(old);
+                if self.held_pipelines.len() > HELD_SCENE_PIPELINES {
+                    self.held_pipelines.remove(0);
+                }
+            }
         }
         self.last_timing.plan_ms += ms_since(setup_start);
         let upload_start = Instant::now();
@@ -2384,12 +2518,47 @@ mod surface_alpha_tests {
     }
 }
 
-/// The shader texts that `Gpu::warm_pipelines` compiles: the layer raster shader and the plain
-/// scene shader (the engine's `gpuShaders` answer).
+/// One text for `Gpu::warm_pipelines`: a layer raster text (`raster`) or a scene text, with its
+/// kinds and form (`Scene::kinds`, `Scene::form`).
+#[derive(Clone, Debug)]
+pub struct WarmText {
+    pub raster: bool,
+    pub grouped: bool,
+    pub form: u32,
+    pub kinds: u32,
+    pub text: String,
+}
+
+/// The shader texts that `Gpu::warm_pipelines` compiles, in order (the engine's `gpuShaders`
+/// answer: the texts of the base kinds, then those of all kinds).
 #[derive(Clone, Debug, Default)]
 pub struct WarmTexts {
-    pub raster: Option<String>,
-    pub scene: Option<String>,
+    pub items: Vec<WarmText>,
+}
+
+impl WarmTexts {
+    /// The texts of the engine's `gpuShaders` answer for one frame path (`raster`: the layer
+    /// raster path): the base kinds first, then all kinds. An engine without the base texts
+    /// gives the text of all kinds only.
+    pub fn from_answer(answer: &serde_json::Value, raster: bool) -> Self {
+        let kinds = |key: &str, default: u32| {
+            answer[key].as_u64().and_then(|k| u32::try_from(k).ok()).unwrap_or(default)
+        };
+        let all = kinds("kindsAll", bubblepop_native_core::SHADER_KINDS_ALL);
+        let base = kinds("kindsBase", all);
+        let (base_key, all_key) = if raster {
+            ("rasterWgslBase", "rasterWgsl")
+        } else {
+            ("sceneWgslBase", "sceneWgsl")
+        };
+        let mut items = Vec::new();
+        for (key, k) in [(base_key, base), (all_key, all)] {
+            if let Some(text) = answer[key].as_str().filter(|t| !t.is_empty()) {
+                items.push(WarmText { raster, grouped: false, form: 0, kinds: k, text: text.to_owned() });
+            }
+        }
+        Self { items }
+    }
 }
 
 /// The render pipeline of the plain scene shader: one function for the frame and for the
@@ -2436,9 +2605,15 @@ fn make_scene_pipeline(
 static PIPELINES_MADE: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn pipeline_made(kind: &str, wgsl_bytes: usize, start: Instant) {
+    pipeline_made_kinds(kind, None, wgsl_bytes, start);
+}
+
+/// `pipeline_made` with the shader kinds of the text (issue 1495).
+pub(crate) fn pipeline_made_kinds(kind: &str, kinds: Option<u32>, wgsl_bytes: usize, start: Instant) {
     PIPELINES_MADE.fetch_add(1, Ordering::Relaxed);
+    let kinds = kinds.map_or(String::new(), |k| format!(",\"kinds\":{k}"));
     eprintln!(
-        "{{\"gpuPipeline\":{{\"kind\":\"{kind}\",\"wgslBytes\":{wgsl_bytes},\"ms\":{:.1}}}}}",
+        "{{\"gpuPipeline\":{{\"kind\":\"{kind}\"{kinds},\"wgslBytes\":{wgsl_bytes},\"ms\":{:.1}}}}}",
         ms_since(start)
     );
 }

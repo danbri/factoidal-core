@@ -40,6 +40,21 @@ pub struct Scene {
     pub data: Vec<f32>,
     pub tiles: Vec<u32>,
     pub wgsl: String,
+    /// The draw kinds that `wgsl` holds code for (`shaderKinds`, a bit set; `SHADER_KINDS_ALL`
+    /// when the engine did not send it). A pipeline of the same `form` whose kinds hold these
+    /// draws the same pixels (issue 1495).
+    pub kinds: u32,
+    /// The shader form (`shaderForm`): 0 plain, else the group stack depth of the grouped form;
+    /// `u32::MAX` when the engine did not send it (then only the exact text is used).
+    pub form: u32,
+}
+
+/// Every draw kind of the scene shader (`NativeSVG.shaderKindsAll`).
+pub const SHADER_KINDS_ALL: u32 = 63;
+
+/// True when a shader with kinds `have` draws every record of a scene with kinds `need`.
+pub fn kinds_cover(have: u32, need: u32) -> bool {
+    have & need == need
 }
 
 /// Device facts passed to the engine's render-plan operation.
