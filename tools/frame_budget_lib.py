@@ -928,7 +928,7 @@ UNITS = (("hotShare.", "% of render call"), ("instructions", "instructions"),
          ("layoutRenderCalls", "layout render calls"),
          ("literalParseSites", "sites"), ("coreConversions", "sites"),
          ("floatLiterals", "sites"), ("layersAsked", "% of layers off"), ("calls.", "calls"),
-         ("TurnCalls.", "calls"), ("Kernels", "kernels"))
+         ("TurnCalls.", "calls"), ("Kernels", "kernels"), ("WholeStyles", "whole-document cascades"))
 
 
 def unit_of(metric):
@@ -1091,3 +1091,95 @@ def load_average():
         return os.getloadavg()[0]
     except OSError:
         return None
+
+
+# --------------------------------------------------------------------------------------------
+# Key turns in a page text control (pages with `keys`; issue 1518)
+# --------------------------------------------------------------------------------------------
+
+KEY_METRICS = ("keyWholeStyles", "keyLayoutsMax")
+
+
+def key_session(replay, lib, page):
+    """A script session on the page of a `keys` page, its text control focused, as the phone
+    hosts do it (`frame_loop.rs`): the Settings page that the view host asks the engine for
+    (`desktopSettingsPage` with the page's `settings` fields), a session start in a viewport
+    tall enough for the control, a touch tap on the control (WebDriver pointer actions, element
+    reference `path:`), then a presentation turn at the viewport that the soft keyboard leaves
+    (`keys.surface`, `keys.zoomUnit`). Returns (call, script session id, surface)."""
+    keys = page["keys"]
+    session = lib.web_session_new()
+    zoom = keys.get("zoomUnit", 191)
+    surface = tuple(keys.get("surface", [720, 905]))
+    tall = (surface[0], keys.get("startHeight", 6000))
+
+    def call(html, request, size=surface):
+        answer, _ = replay.query(lib, session, html, request, *size)
+        if answer is None:
+            raise RuntimeError("no answer to %s %s" % (request.get("op"), request.get("action", "")))
+        return answer
+
+    html = call(b"", dict({"op": "desktopSettingsPage"}, **keys["settings"]), (1, 1))["source"]
+    spec = importlib.util.spec_from_file_location("page_text_input", REPO / "tools/ios/test_page_text_input.py")
+    texts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(texts)
+    layout = keys.get("layout", {})
+    script = call(html.encode(), {"op": "scriptSession", "action": "start", "engine": "bubblepop",
+                                  "url": keys.get("url", "foafnaut://settings"), "width": tall[0],
+                                  "height": tall[1], "zoomUnit": zoom, "instructionsPerMs": 7000,
+                                  "layout": layout}, tall)["session"]
+    call(b"", {"op": "scriptSession", "action": "presentation", "session": script, "ms": 0, "full": True,
+               "zoomUnit": zoom, "compositor": True}, tall)
+    ref = texts.element_ref(html, keys["field"])
+    tapped = call(b"", {"op": "scriptSession", "action": "actions", "session": script, "zoomUnit": zoom,
+                        "actions": [{"type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"},
+                                     "actions": [{"type": "pointerMove", "x": 0, "y": 0,
+                                                  "origin": {"element-6066-11e4-a52e-4f735466cecf": ref}},
+                                                 {"type": "pointerDown", "button": 0},
+                                                 {"type": "pointerUp", "button": 0}]}]}, tall)
+    if not tapped.get("textEntry"):
+        raise RuntimeError("the tap on #%s gave no text entry" % keys["field"])
+    call(b"", {"op": "scriptSession", "action": "presentation", "session": script, "ms": 16, "full": False,
+               "zoomUnit": zoom})
+    return call, script, surface
+
+
+def key_metrics(lib, page):
+    """The counts and times of the key turns of a `keys` page: one `key` request for each code
+    point of `keys.text`, as UIKit's insertText and Android's commitText give it. Returns
+    (metrics, reported, notRun). Gated counts: `keyWholeStyles` (key turns that styled the whole
+    document; each one is a cascade of every element) and `keyLayoutsMax` (the most layouts of one
+    key turn). Times are reported only."""
+    replay = replay_module()
+    call, script, _ = key_session(replay, lib, page)
+    whole, layouts, times, last = 0, [], [], {}
+    for ch in page["keys"]["text"]:
+        t = time.perf_counter()
+        last = call(b"", {"op": "scriptSession", "action": "key", "session": script, "text": ch})
+        times.append((time.perf_counter() - t) * 1e3)
+        whole += int(last.get("wholeStyles", 0) or 0)
+        layouts.append(int(last.get("layouts", 0) or 0))
+    values = [c.get("value") for c in last.get("commands") or [] if c.get("op") == "setValue"]
+    if not values or values[-1] != page["keys"]["text"]:
+        reason = "the typed text did not reach the control's value"
+        return {}, {}, {m: reason for m in KEY_METRICS}
+    metrics = {"keyWholeStyles": whole, "keyLayoutsMax": max(layouts)}
+    reported = {"keyMsMedian": round(statistics.median(times), 2), "keyMsMax": round(max(times), 2),
+                "keys": len(times), "keyWholeWhy": last.get("wholeWhy", "")}
+    return metrics, reported, {}
+
+
+def key_instruction_metrics(lib_path, page, workdir):
+    """`instructionsPerKeyTurn`: callgrind over the key turns of a `keys` page after 3 warm-up
+    keys (driver tools/frame-budget/callgrind-keys.py). Returns (metrics, notRun)."""
+    if shutil.which("valgrind") is None or shutil.which("callgrind_annotate") is None:
+        return {}, {"instructionsPerKeyTurn": "valgrind (callgrind) is not installed"}
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    page_path = workdir / "page.json"
+    page_path.write_text(json.dumps(page))
+    driver = HERE / "frame-budget" / "callgrind-keys.py"
+    dump = run_callgrind([sys.executable, str(driver), str(Path(lib_path).resolve()), str(page_path)],
+                         workdir / "keys")
+    total, _ = annotate(dump)
+    return {"instructionsPerKeyTurn": total // len(page["keys"]["text"])}, {}

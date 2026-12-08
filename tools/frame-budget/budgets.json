@@ -650,6 +650,26 @@
         "xfail": null,
         "finding": "issue https://github.com/danbri/factoidal-core/issues/1398 (trap 24): shown, wide margin (+25%); fitted on these pages, Linux, callgrind, library of 3f8148857 (branch wip/ios-host-next), 2026-12-04; measured 3,297,205. Counts the frees of unshared objects too, so it is not a count of shared values only."
       }
+    },
+    "settings-typing": {
+      "keyWholeStyles": {
+        "max": 0,
+        "target": null,
+        "xfail": null,
+        "finding": "Issue https://github.com/danbri/factoidal-core/issues/1518, 2026-12-08: each typed character in the Settings pod field styled the whole document and made a layout (the value write, node query op 169, forgot the kept styles; the key's check that the control is rendered, PageEvents.rendered, then measured): 32 whole cascades for 33 keys, 96,984,867 instructions a key, about 70 ms of engine time a key on the moto g06. A value write is neutral for the styles when no rule reads a state that the value decides (CSS.readsValueState)."
+      },
+      "keyLayoutsMax": {
+        "max": 1,
+        "target": null,
+        "xfail": null,
+        "finding": "Issue https://github.com/danbri/factoidal-core/issues/1518, 2026-12-08: each typed character in the Settings pod field styled the whole document and made a layout (the value write, node query op 169, forgot the kept styles; the key's check that the control is rendered, PageEvents.rendered, then measured): 32 whole cascades for 33 keys, 96,984,867 instructions a key, about 70 ms of engine time a key on the moto g06. A value write is neutral for the styles when no rule reads a state that the value decides (CSS.readsValueState). One layout a key: the text of the control."
+      },
+      "instructionsPerKeyTurn": {
+        "max": 11786000,
+        "target": null,
+        "xfail": null,
+        "finding": "Issue https://github.com/danbri/factoidal-core/issues/1518, 2026-12-08: each typed character in the Settings pod field styled the whole document and made a layout (the value write, node query op 169, forgot the kept styles; the key's check that the control is rendered, PageEvents.rendered, then measured): 32 whole cascades for 33 keys, 96,984,867 instructions a key, about 70 ms of engine time a key on the moto g06. A value write is neutral for the styles when no rule reads a state that the value decides (CSS.readsValueState). After the fix: 11,224,833, 11,224,942 and 11,226,814 in 3 runs (spread 0.02%); max is the largest plus 5%."
+      }
     }
   },
   "engine": {

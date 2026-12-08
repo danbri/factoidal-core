@@ -185,6 +185,23 @@ Metrics, and the finding that each one catches. All are lower-is-better.
   16.7 ms, 11.1 ms and 8.3 ms (60, 90 and 120 Hz). The 1-minute load average is printed beside
   them, with a warning when it is above 1.0: read the times only when it is not.
 
+Key pages (`"keys": {...}` in pages.json; issue 1518, https://github.com/danbri/factoidal-core/issues/1518):
+no frames. The page is the Settings page that the engine makes (`desktopSettingsPage` with the
+fields of `keys.settings`), a session at `keys.surface` pixels and `keys.zoomUnit`, a touch tap on
+the control `#keys.field`, then one `key` request for each code point of `keys.text`, as the phone
+hosts send typed text (`frame_loop.rs` `page_key`; driver `frame_budget_lib.key_session`).
+  keyWholeStyles        key turns that styled the whole document (`wholeStyles` of each answer,
+                        summed). Until 2026-12-08 each typed character did: the value write (node
+                        query op 169) forgot the kept styles, and the key's check that the
+                        control is rendered (`PageEvents.rendered`) made a cascade of every
+                        element and a layout, about 70 ms of engine time for each key on the
+                        moto g06. A value write is neutral for the styles when no rule reads a
+                        state that the value decides (`CSS.readsValueState`). Budget 0.
+  keyLayoutsMax         the most layouts of one key turn. Budget 1.
+  instructionsPerKeyTurn (with `--instructions`) callgrind over the key turns after 3 warm-up
+                        keys, total / keys (tools/frame-budget/callgrind-keys.py).
+  Reported, not gated: keyMsMedian, keyMsMax (wall time of each key request), keyWholeWhy.
+
 Sound pages (`"sound": true` in pages.json; issue 1387, https://github.com/danbri/factoidal-core/issues/1387):
 no scene metrics. The page runs two times, each in a child process, `frames` presentation turns and
 render calls of `step` ms, with the null audio sink (FOAFNAUT_AUDIO_SINK=null): once with
@@ -431,6 +448,21 @@ def measure(args):
     result = {"schema": 1, "lib": str(args.lib), "loadAverage1m": fb.load_average(), "pages": {},
               "instructions": bool(args.instructions)}
     for page in pages:
+        if page.get("keys"):
+            print("page %s: %d key turns in #%s" % (page["name"], len(page["keys"]["text"]), page["keys"]["field"]),
+                  file=sys.stderr)
+            metrics, reported, notrun = fb.key_metrics(lib, page)
+            if args.instructions:
+                print("page %s: callgrind, the key turns" % page["name"], file=sys.stderr)
+                with tempfile.TemporaryDirectory(prefix="frame-budget-keys-") as work:
+                    extra, extra_notrun = fb.key_instruction_metrics(args.lib, page, work)
+                metrics.update(extra)
+                notrun.update(extra_notrun)
+            else:
+                notrun["instructionsPerKeyTurn"] = "run with --instructions"
+            result["pages"][page["name"]] = {"metrics": metrics, "reported": reported, "notRun": notrun,
+                                             "frames": len(page["keys"]["text"]), "keys": True}
+            continue
         print("page %s: %d frames of %d ms" % (page["name"], page["frames"], page["step"]), file=sys.stderr)
         if page.get("sound"):
             metrics, reported, notrun = audio_metrics(args.lib, page)
@@ -507,8 +539,8 @@ def print_reported(result):
             if key == "notGated":
                 parts.append("not gated: " + ", ".join("%s %s" % kv for kv in value.items()))
                 continue
-            if page.get("sound"):
-                parts.append("%s %s" % (key, value))
+            if page.get("sound") or page.get("keys"):
+                parts.append("%s %s" % (key, value) if not key.startswith("keyMs") else "%s %s ms" % (key, value))
                 continue
             parts.append("%s %s ms" % (key, value) if key.startswith(("render", "turn")) else
                          "%s %s of %s frames" % (key, value, page.get("frames", "?")))

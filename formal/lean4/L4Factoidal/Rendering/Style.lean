@@ -4967,6 +4967,48 @@ def selectorsUseHas (sels : List DOM.Selectors.Complex) : Bool := Id.run do
       pending := more
   return true
 
+/-- The pseudo-classes whose match on an element can change when the value of a form
+control changes (HTML §4.16.3, Selectors 4 §14 and §15): the control's own validity and
+range states, `:placeholder-shown`, `:autofill`, `:indeterminate`, `:blank`, and those of
+its form owner and its `fieldset` ancestors (`:valid`, `:invalid`, `FormValidity.selectorValidity`),
+and the directionality pseudo-class `:dir()`, which an auto-directionality control reads
+from its value. -/
+def valueStatePseudo (n : String) : Bool :=
+  ["valid", "invalid", "user-valid", "user-invalid", "in-range", "out-of-range", "placeholder-shown",
+   "autofill", "indeterminate", "blank"].contains n || n.startsWith "dir("
+
+/-- A selector of `sels` has a pseudo-class of `valueStatePseudo`, also inside `:not()`,
+`:is()`, `:has()` and `:nth-child(… of …)`. A `:has()` already worked out against a document
+(`Simple.anchors`) counts as one. A work list, bounded: past the bound the answer is yes. -/
+def selectorsReadValueState (sels : List DOM.Selectors.Complex) : Bool := Id.run do
+  let mut pending := sels
+  for _ in [:4096] do
+    match pending with
+    | [] => return false
+    | .mk parts :: rest =>
+      let mut more := rest
+      for (_, simples) in parts do
+        for s in simples do
+          match s with
+          | .pseudo n => if valueStatePseudo n then return true
+          | .anchors _ => return true
+          | .nth _ _ _ (some inner) => more := inner ++ more
+          | .not inner => more := inner ++ more
+          | .is inner => more := inner ++ more
+          | .has inner => more := inner ++ more
+          | _ => pure ()
+      pending := more
+  return true
+
+/-- A rule's selector reads a state that the value of a form control decides
+(`valueStatePseudo`). When none does, a write of a control's value changes no computed
+style: only the layout of the control's text (`Hosts.Page.nodeQueryWrote`). -/
+def readsValueState (rules : List Rule) : Bool :=
+  rules.any fun r => r.selectors.any fun s =>
+    match s.complex with
+    | some c => selectorsReadValueState [c]
+    | none => false
+
 /-- No selector of the rules has `:has()`. The matching of an element then reads, of the
 other elements, only its ancestors, the earlier siblings of itself and of its ancestors,
 and (for `:nth-child(… of …)`) the siblings of those: an attribute of an element is read

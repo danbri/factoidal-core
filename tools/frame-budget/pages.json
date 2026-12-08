@@ -285,5 +285,19 @@
     "profileFrames": null,
     "animatesOnly": [],
     "layoutRender": {"fromMs": 600}
+  },
+  {
+    "name": "settings-typing",
+    "keys": {
+      "settings": {"nativeRustls": true, "profile": true, "storageRootForm": true, "remotePod": "", "podToken": false,
+                   "podState": "", "podInUse": true, "platform": "android", "boringMode": true},
+      "layout": {"platform": "android", "boringMode": true},
+      "surface": [720, 905],
+      "zoomUnit": 191,
+      "field": "pod",
+      "text": "https://foafos-xmpp.fly.dev:8443/"
+    },
+    "frames": 0,
+    "step": 0
   }
 ]

@@ -624,6 +624,16 @@ older page file with no sound at load, and their frame rates were read as "with 
     clocks up. Check: `bubblepopEngineThread.set` true and `bubblepopHint.engineTid` not 0. A shader
     also holds only the draw kinds of its scene (`shaderKinds`); a host draws with any held pipeline
     whose kinds hold the scene's. Record: section 15 of `docs/designissues/2026-12-07-foafnaut-android.md`.
+33. A write that the styles do not read must not forget the kept styles (Settings, moto g06, 2026-12-08):
+    each typed character in a page text field wrote the control's value (node query op 169), which made the
+    next read style the whole document; the key's check that the control is rendered
+    (`PageEvents.rendered`) then made that cascade and a layout. 32 whole cascades for 33 keys, 97.0 M
+    instructions a key on Linux, about 70 ms of engine time a key on the phone, 1.9 s for 33 characters to
+    show. Fix: a value write is neutral for the styles when no rule reads a state that the value decides
+    (`CSS.readsValueState`, `Carry.readsValue`): 11.2 M instructions a key, median 2.8 against 17.3 ms on
+    the same load. Check: page `settings-typing` of `tools/frame-budget.py` (`keyWholeStyles` 0,
+    `keyLayoutsMax` 1, `instructionsPerKeyTurn`). The `wholeWhy` field of a turn answer names the write
+    that forgot the styles: read it before you name a cause.
 ## Not measured or not built yet
 
 GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply

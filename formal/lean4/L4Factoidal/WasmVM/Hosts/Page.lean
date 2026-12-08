@@ -226,6 +226,10 @@ structure Carry where
   attribute write that changes none of it (`CSS.HasReads.unaffected`) changes styles in the
   subtree of the element's parent alone, as with `parentOnly` (`Reads.hasSafe`). -/
   hasReads : Option L4Factoidal.Rendering.CSS.HasReads := none
+  /-- A rule reads a state that the value of a form control decides (`CSS.readsValueState`:
+  `:invalid`, `:placeholder-shown`, ...). When none does, a write of a control's value is
+  neutral for the styles (`nodeQueryWrote`). The default is the safe answer. -/
+  readsValue : Bool := true
 
 /-- The layout reads of scripts: the engine's layout of an arena at a viewport (CSS
 pixels) with the values of the page's animations, as answers. The engine gives the
@@ -1216,7 +1220,15 @@ def nodeQueryWrote (r : Reads) (dom : Arena) (n op : Nat) (q : String) : Reads :
         | none => false
       { r' with hasSafe := r'.hasSafe && hasOk,
                 forgetBy := if styleOf.isNone then s!"node_query:167={name}" else r'.forgetBy }
-  | none => { r.wrote with forgetBy := s!"node_query:{op}" }
+  | none =>
+    -- an input's value (op 169, `Hosts.Dom.valueOp`): when no kept rule reads a state that the
+    -- value decides (`Carry.readsValue`), the write changes no computed style, only the layout
+    -- of the control's text: neutral, so the next read lays out with the kept styles. Until
+    -- 2026-12-08 each typed character styled the whole document (Settings on the moto g06:
+    -- about 70 ms of engine time for each key, https://github.com/danbri/factoidal-core/issues/1518).
+    if op == Hosts.Dom.valueOp && ((r.styleKept.bind (·.base)).map (·.readsValue)) == some false then
+      r.wrote none true
+    else { r.wrote with forgetBy := s!"node_query:{op}" }
 
 /-- `why` counted once more in `ws` (a new reason is added while there are fewer than 64). -/
 def countWhy (ws : Array (String × Nat)) (why : String) : Array (String × Nat) :=

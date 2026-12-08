@@ -270,6 +270,25 @@ private def restylePage (style : String) : String :=
   | .ok rules => !CSS.readsStyleAttribute rules
   | .error _ => false)
 
+-- a rule that reads a state that a control's value decides is seen, also inside `:not()`,
+-- `:is()` and `:has()` (a write of a value then styles again; `Hosts.Page.nodeQueryWrote`)
+#guard (match CSS.parse "input:invalid { color: red }" with
+  | .ok rules => CSS.readsValueState rules
+  | .error _ => false)
+#guard (match CSS.parse "p { color: red } form:not(:valid) b { color: blue }" with
+  | .ok rules => CSS.readsValueState rules
+  | .error _ => false)
+#guard (match CSS.parse "div:has(input:placeholder-shown) { color: red }" with
+  | .ok rules => CSS.readsValueState rules
+  | .error _ => false)
+#guard (match CSS.parse ":is(p, b):dir(rtl) { color: red }" with
+  | .ok rules => CSS.readsValueState rules
+  | .error _ => false)
+-- the rules of a form page that read no such state (Foafnaut's Settings)
+#guard (match CSS.parse "input[type=url] { width: 100% } input:focus { color: red } button:hover { color: blue } label { display: block }" with
+  | .ok rules => !CSS.readsValueState rules
+  | .error _ => false)
+
 /-! ## Tests: the engine reads computed values, not resolved ones -/
 
 private def valueOn (sheet property : String) : Option String :=

@@ -5311,7 +5311,10 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
                hasReads := match carry with
                  | some (c,_) => c.hasReads
                  | none => if Rendering.CSS.attributesReachParentOnly rules then none
-                   else Rendering.CSS.hasArgumentReads rules }
+                   else Rendering.CSS.hasArgumentReads rules,
+               readsValue := match carry with
+                 | some (c,_) => c.readsValue
+                 | none => Rendering.CSS.readsValueState rules }
       else none
     | _, _ => none
   -- the position of each computed style name, for the reads by name of the animation engine
