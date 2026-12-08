@@ -23,7 +23,8 @@ final class BubblePopNative {
     /** The bookmarks pod's access token from the app's private file (never logged). */
     static native int setPodToken(String token);
     static native long create(String html, String url, String bundledName, String fontDir,
-                              String profileDir, String buildCommit, int browser, int permitAudio,
+                              String profileDir, String gpuCacheDir, String buildCommit,
+                              int browser, int permitAudio,
                               int layers);
     static native void destroy(long host);
     static native void setSurface(long host, Surface surface);

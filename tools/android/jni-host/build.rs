@@ -15,6 +15,9 @@ fn main() {
     }
     println!("cargo:rustc-link-arg={uv}");
     println!("cargo:rustc-link-arg=-Wl,--end-group");
+    // A build id, so that simpleperf and llvm-symbolizer can match the kept unstripped library
+    // with the stripped one in the APK (the first phone profile, 2026-12-07, had none).
+    println!("cargo:rustc-link-arg=-Wl,--build-id=sha1");
     // The Lean runtime is C++: the NDK's static libc++.
     for l in ["-lc++_static", "-lc++abi", "-llog", "-landroid", "-ldl", "-lm"] {
         println!("cargo:rustc-link-arg={l}");

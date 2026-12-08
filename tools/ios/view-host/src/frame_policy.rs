@@ -92,6 +92,10 @@ impl FramePolicy {
     }
 
     /// A new document: the first frame is never skipped.
+    pub fn last_render_ok(&self) -> bool {
+        self.last_render_ok
+    }
+
     pub fn reset_document(&mut self) {
         self.needs_render = true;
         self.last_render_ok = false;
@@ -142,6 +146,21 @@ pub struct Activity {
 pub fn keep_ticking(a: &Activity) -> bool {
     a.needs_render || a.navigation_loading || a.flinging || a.network_pending || a.pulled
         || (a.rendered && (a.native_animation || a.script_wake || a.rescale))
+}
+
+/// The activity of a tick that the skip rule answered with no engine call. On iOS a skipped tick
+/// returns before the display link rule, so the link keeps the decision of the last frame that
+/// rendered. Here the decision is made again from the same facts: the last render call answered
+/// (the skip rule requires it), nothing animates natively (the skip rule requires that too), and
+/// the page's script wake still holds. So a page whose script asks for a later turn
+/// (`nextWake`) keeps the loop running through the ticks before that turn.
+///
+/// Cost of the first port (2026-12-07, moto g06, issue 1495): `after_tick` was given
+/// `rendered: false` for a skipped tick, so `keep_ticking` dropped the script wake, the loop
+/// stopped at the first tick before the wake, and the ident page did not animate
+/// (`ticks:2, renders:1, skipped:1`, then `bubblepopIdle`).
+pub fn skipped_activity(last_render_ok: bool, script_wake: bool, base: Activity) -> Activity {
+    Activity { rendered: last_render_ok, native_animation: false, rescale: false, script_wake, ..base }
 }
 
 /// Page time of a script session (`BubblePopPageTimeMs`): the session's start clock plus the
@@ -367,6 +386,31 @@ mod tests {
         assert!(keep_ticking(&Activity { flinging: true, ..Activity::default() }));
         assert!(keep_ticking(&Activity { rendered: true, script_wake: true, ..Activity::default() }));
         assert!(keep_ticking(&Activity { rendered: true, rescale: true, ..Activity::default() }));
+    }
+
+    /// The facts of the ident page (`tools/ios/pages/foafnaut-ident-sound-noconv.html`) as the
+    /// engine answers them on Linux (libweb-render.so, 720 x 1517 at zoom unit 191): the start
+    /// turn has `nextWake` 26 and an `animated` list (transform and opacity values); the first
+    /// render says nothing animates natively. The ticks before the wake are skipped and must not
+    /// stop the loop; when the turn comes the frame renders again.
+    #[test]
+    fn a_page_with_a_script_wake_keeps_ticking_through_skipped_ticks() {
+        let mut p = FramePolicy::starting();
+        let f = FrameFacts { width: 720, height: 1517, animated: 1, commands: 1, turn_this_tick: true };
+        assert!(!p.skip(&f), "the first frame renders");
+        let a = p.after_render(&f, RENDER_PRESENTED, false, 191, false, 0);
+        let wake = true; // nextWake: 26 ms of page time, not reached at the next tick
+        assert!(keep_ticking(&Activity { rendered: a.rendered, script_wake: wake, ..Activity::default() }));
+        let quiet = FrameFacts { turn_this_tick: false, ..f };
+        assert!(p.skip(&quiet), "a tick before the wake makes no engine call");
+        let skipped = skipped_activity(p.last_render_ok(), wake, Activity::default());
+        assert!(keep_ticking(&skipped), "a skipped tick before the wake keeps the loop running");
+        assert!(!keep_ticking(&Activity { rendered: false, script_wake: wake, ..Activity::default() }),
+            "the first port's facts for a skipped tick: the loop stopped (the defect)");
+        let turn = FrameFacts { turn_this_tick: true, animated: 2, ..f };
+        assert!(!p.skip(&turn), "the turn at the wake renders");
+        let done = skipped_activity(p.last_render_ok(), false, Activity::default());
+        assert!(!keep_ticking(&done), "no wake and nothing animating: the loop stops");
     }
 
     #[test]

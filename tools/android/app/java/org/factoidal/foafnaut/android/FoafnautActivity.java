@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
@@ -34,21 +36,68 @@ import java.nio.charset.StandardCharsets;
  * (frame_loop.rs): this class only asks for the next Choreographer frame while the last answer
  * has bit TICK_AGAIN, and stops otherwise, so a page at rest costs no CPU.
  *
+ * Threads: every call into libfoafnaut.so runs on one render thread ("foafnaut-render", a
+ * Looper thread with its own Choreographer and a 64 MiB stack). The main thread only posts to it
+ * and never waits for it: a long engine call (25 s on the moto g06 on 2026-12-07) then cannot
+ * stop input, the system dialogs or the surface callbacks. On 2026-12-07 every call ran on the
+ * main thread, and Android showed "not responding" at start and after a return to the app
+ * (issue 1495). Answers that change the views (the keyboard, a copy or share action) are posted
+ * back to the main thread.
+ *
  * Launch options (adb shell am start -n org.factoidal.foafnaut.android/.FoafnautActivity ...):
  *   --ei layers 0       the plain frame path (default 1: compositor layers, as on iOS)
  *   --ei browser 0      the bundled page with no browser chrome (default 1)
  *   --es tlsRoots webpki  the Mozilla roots in the app (default platform: the Android store)
  */
-public final class FoafnautActivity extends Activity
-        implements SurfaceHolder.Callback, Choreographer.FrameCallback {
+public final class FoafnautActivity extends Activity implements SurfaceHolder.Callback {
     private static final String TAG = "Foafnaut";
+    /** The render thread's stack: the engine's Lean code recurses deeper than a Java thread's
+     *  default stack of about 1 MiB allows; the main thread has 8 MiB. */
+    private static final long RENDER_STACK_BYTES = 64L << 20;
 
-    private long host;
     private PageView page;
-    private boolean surfaceReady, scheduled, resumed;
-    private double displayHz = 60;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private RenderThread renderThread;
+    private Handler render;
+    /** Written on the main thread, read on both. */
+    private volatile double density = 1, displayHz = 60;
+    private volatile boolean started;
+
+    // Render thread only.
+    private long host;
+    private boolean surfaceReady, scheduled, resumed, keyboardShown;
+    private int surfaceWidth, surfaceHeight;
     private long lastDeviceMs;
     private boolean memoryWarning;
+    private final Choreographer.FrameCallback frame = this::doFrame;
+
+    /** A Looper thread with a large stack. The main thread waits only for its Handler to exist
+     *  (the thread start), never for work on it. */
+    private static final class RenderThread extends Thread {
+        private Handler handler;
+
+        RenderThread() { super(null, null, "foafnaut-render", RENDER_STACK_BYTES); }
+
+        @Override
+        public void run() {
+            Looper.prepare();
+            synchronized (this) {
+                handler = new Handler(Looper.myLooper());
+                notifyAll();
+            }
+            Looper.loop();
+        }
+
+        synchronized Handler handler() {
+            while (handler == null) {
+                try { wait(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return null; }
+            }
+            return handler;
+        }
+    }
+
+    /** One call into the library on the render thread; its answer bits go to take(). */
+    interface Call { int run(long host); }
 
     @Override
     protected void onCreate(Bundle state) {
@@ -57,7 +106,7 @@ public final class FoafnautActivity extends Activity
         int layers = intent.getIntExtra("layers", 1);
         int browser = intent.getIntExtra("browser", 1);
         String roots = intent.getStringExtra("tlsRoots");
-        if (roots != null) BubblePopNative.setTlsRoots(roots);
+        density = getResources().getDisplayMetrics().density;
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xff000000);
         page = new PageView(this);
@@ -78,7 +127,16 @@ public final class FoafnautActivity extends Activity
             return insets;
         });
         setContentView(root);
+        renderThread = new RenderThread();
+        renderThread.start();
+        render = renderThread.handler();
+        render.post(() -> start(roots, layers, browser));
+    }
+
+    /** Render thread: the fonts copy (18 MB on the first start) and the engine session. */
+    private void start(String roots, int layers, int browser) {
         try {
+            if (roots != null) BubblePopNative.setTlsRoots(roots);
             byte[] bytes = readAsset("FirstPage.html");
             String html = new String(bytes, StandardCharsets.UTF_8);
             File fonts = new File(getFilesDir(), "fonts");
@@ -87,7 +145,8 @@ public final class FoafnautActivity extends Activity
             try { commit = new String(readAsset("build-commit.txt"), StandardCharsets.UTF_8).trim(); }
             catch (IOException e) { /* a build with no commit file */ }
             Log.i(TAG, "{\"bubblepopPage\":{\"file\":\"FirstPage.html\",\"bytes\":" + bytes.length
-                    + ",\"commit\":\"" + commit + "\",\"layers\":" + layers + ",\"browser\":" + browser + "}}");
+                    + ",\"commit\":\"" + commit + "\",\"layers\":" + layers + ",\"browser\":" + browser
+                    + ",\"thread\":\"" + Thread.currentThread().getName() + "\"}}");
             // The bundled page is ours, so its sound may start with no tap (CLAUDE.md,
             // 2026-12-03). The Android build has no sound output yet (record, stage 2b).
             // The bookmarks pod's access token (issue 1500): a file of the app's private storage,
@@ -98,42 +157,63 @@ public final class FoafnautActivity extends Activity
                 Log.w(TAG, "{\"foafnautAndroid\":{\"podToken\":\"kept in a file of the app's private storage, not in the Android Keystore (risk podTokenInPlainFile, issue 1500)\"}}");
             }
             host = BubblePopNative.create(html, "", "first", fonts.getAbsolutePath(),
-                    new File(getFilesDir(), "Foafnaut").getAbsolutePath(), commit, browser, 1, layers);
+                    new File(getFilesDir(), "Foafnaut").getAbsolutePath(),
+                    new File(getCodeCacheDir(), "gpu-pipelines").getAbsolutePath(), commit, browser, 1, layers);
             if (host == 0) throw new IOException("the engine session did not start");
-            page.host = host;
+            started = true;
+            schedule();
         } catch (IOException e) {
             Log.e(TAG, "{\"foafnautAndroid\":{\"startError\":\"" + e.getMessage() + "\"}}");
         }
     }
 
-    double density() { return getResources().getDisplayMetrics().density; }
+    double density() { return density; }
+
+    boolean started() { return started; }
+
+    /** Main thread: posts one library call to the render thread and returns at once. */
+    void send(Call call) {
+        Handler r = render;
+        if (r != null) r.post(() -> { if (host != 0) take(call.run(host)); });
+    }
 
     @Override public void surfaceCreated(SurfaceHolder h) {}
 
     @Override
     public void surfaceChanged(SurfaceHolder h, int format, int w, int hgt) {
-        if (host == 0) return;
-        BubblePopNative.setSurface(host, h.getSurface());
-        surfaceReady = true;
-        schedule();
+        density = getResources().getDisplayMetrics().density;
+        android.view.Surface surface = h.getSurface();
+        render.post(() -> {
+            if (host == 0) return;
+            BubblePopNative.setSurface(host, surface);
+            surfaceReady = true;
+            surfaceWidth = w;
+            surfaceHeight = hgt;
+            schedule();
+        });
     }
 
+    /** Returns at once. The render thread lets the window go when it is free; a frame that is
+     *  being made then fails to present on the old window (an error answer, no crash: the library
+     *  holds its own reference to the window), and the next surface gets a new wgpu surface on the
+     *  same device, with its pipelines and layer textures kept (view host, replace_surface). */
     @Override
     public void surfaceDestroyed(SurfaceHolder h) {
-        surfaceReady = false;
-        if (host != 0) BubblePopNative.setSurface(host, null);
+        render.post(() -> {
+            surfaceReady = false;
+            if (host != 0) BubblePopNative.setSurface(host, null);
+        });
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        resumed = true;
-        schedule();
+        render.post(() -> { resumed = true; schedule(); });
     }
 
     @Override
     protected void onPause() {
-        resumed = false;
+        render.post(() -> resumed = false);
         super.onPause();
     }
 
@@ -141,44 +221,55 @@ public final class FoafnautActivity extends Activity
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
-            memoryWarning = true;
-            lastDeviceMs = 0;
-            schedule();
+            render.post(() -> {
+                memoryWarning = true;
+                lastDeviceMs = 0;
+                schedule();
+            });
         }
     }
 
-    /** Takes the answer bits of the engine: the next frame, the keyboard, a host action. */
-    void take(int bits) {
-        if ((bits & BubblePopNative.HOST_ACTION) != 0) hostAction();
-        page.showKeyboard((bits & BubblePopNative.KEYBOARD) != 0);
+    /** Render thread: takes the answer bits of the engine: the next frame, the keyboard, a host
+     *  action. */
+    private void take(int bits) {
+        if ((bits & BubblePopNative.HOST_ACTION) != 0) {
+            String action = BubblePopNative.hostAction(host);
+            main.post(() -> hostAction(action));
+        }
+        boolean keyboard = (bits & BubblePopNative.KEYBOARD) != 0;
+        if (keyboard != keyboardShown) {
+            keyboardShown = keyboard;
+            main.post(() -> page.showKeyboard(keyboard));
+        }
         if ((bits & BubblePopNative.TICK_AGAIN) != 0) schedule();
     }
 
-    void schedule() {
+    /** Render thread. */
+    private void schedule() {
         if (!scheduled && surfaceReady && resumed && host != 0) {
             scheduled = true;
-            Choreographer.getInstance().postFrameCallback(this);
+            Choreographer.getInstance().postFrameCallback(frame);
         }
     }
 
-    /** The time of the frame being made, for flings (Choreographer's frame time plus one period). */
+    /** The time of the frame being made, for flings (now plus one display period). */
     double targetSeconds() {
         return SystemClock.uptimeMillis() / 1000.0 + 1.0 / displayHz;
     }
 
-    @Override
-    public void doFrame(long frameTimeNanos) {
+    /** Render thread: one display tick of the render thread's Choreographer. */
+    private void doFrame(long frameTimeNanos) {
         scheduled = false;
         if (host == 0 || !surfaceReady || !resumed) return;
         sendDeviceFacts();
-        double d = density();
+        double d = density;
         double now = frameTimeNanos / 1e9;
-        int bits = BubblePopNative.tick(host, now, now + 1.0 / displayHz,
-                page.getWidth() / d, page.getHeight() / d, d);
+        int bits = BubblePopNative.tick(host, now, now + 1.0 / displayHz, surfaceWidth / d, surfaceHeight / d, d);
         take(bits);
     }
 
-    /** Memory, power and thermal facts, at most once a second (frame_loop.rs bpk_loop_device). */
+    /** Render thread: memory, power and thermal facts, at most once a second (frame_loop.rs
+     *  bpk_loop_device). */
     private void sendDeviceFacts() {
         long ms = SystemClock.uptimeMillis();
         if (lastDeviceMs != 0 && ms - lastDeviceMs < 1000) return;
@@ -212,7 +303,7 @@ public final class FoafnautActivity extends Activity
         catch (IOException e) { return ""; }
     }
 
-    /** Saves the token ("" removes the file). The token is never logged. */
+    /** Main thread: saves the token ("" removes the file). The token is never logged. */
     private void writePodToken(String token) {
         File f = podTokenFile();
         try {
@@ -222,15 +313,16 @@ public final class FoafnautActivity extends Activity
             java.nio.file.Files.write(tmp.toPath(), token.getBytes(StandardCharsets.UTF_8));
             tmp.setReadable(false, false); tmp.setReadable(true, true);
             if (!tmp.renameTo(f)) throw new IOException("rename failed");
-            BubblePopNative.setPodToken(token);
+            // No library call here (main thread): the view host already has the token from the
+            // Settings form; the file gives it back at the next start (render thread, start()).
         } catch (IOException e) {
             Log.e(TAG, "{\"foafnautAndroid\":{\"podToken\":\"not saved\"}}");
         }
     }
 
-    /** The platform part of a row of the engine's touch menu: Lean chose the row and the text. */
-    private void hostAction() {
-        String action = BubblePopNative.hostAction(host);
+    /** Main thread: the platform part of a row of the engine's touch menu (Lean chose the row
+     *  and the text). */
+    private void hostAction(String action) {
         if (action == null || action.isEmpty()) return;
         try {
             org.json.JSONObject o = new org.json.JSONObject(action);
@@ -254,9 +346,13 @@ public final class FoafnautActivity extends Activity
 
     @Override
     protected void onDestroy() {
-        if (host != 0) BubblePopNative.destroy(host);
-        host = 0;
-        page.host = 0;
+        started = false;
+        render.post(() -> {
+            if (host != 0) BubblePopNative.destroy(host);
+            host = 0;
+            Looper looper = Looper.myLooper();
+            if (looper != null) looper.quitSafely();
+        });
         super.onDestroy();
     }
 

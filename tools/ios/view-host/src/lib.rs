@@ -146,6 +146,17 @@ struct ViewHost {
     presented_links: PresentedLinks,
     first_presentation: Option<Instant>,
     gpu: Option<gpu::Gpu<'static>>,
+    /// The wgpu instance of `gpu` and the platform pointer that its surface was made from. On
+    /// Android each new `Surface` (after the app goes to the background and comes back) is a new
+    /// `ANativeWindow`: the view host then makes a new wgpu surface on the same instance and keeps
+    /// the device, its pipelines and the layer textures (`gpu::Gpu::replace_surface`). Until
+    /// 2026-12-07 the first surface was kept for the life of the view, so after a return to the
+    /// app the frames went to the old window and the screen stayed black (moto g06, issue 1495).
+    /// On iOS the `CAMetalLayer` does not change, so this never replaces the surface there.
+    gpu_instance: Option<wgpu::Instance>,
+    gpu_window: usize,
+    /// Directory of the GPU pipeline cache (`bpk_view_set_pipeline_cache_dir`; Vulkan only).
+    pipeline_cache_dir: Option<std::path::PathBuf>,
     last_error: Option<String>,
     /// The time split of the last `bpk_view_render` call, in the order of `bpk_view_timing`.
     timing: [f64; TIMING_VALUES],
@@ -317,6 +328,9 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         presented_links: PresentedLinks::default(),
         first_presentation: None,
         gpu: None,
+        gpu_instance: None,
+        gpu_window: 0,
+        pipeline_cache_dir: None,
         last_error: None,
         timing: [0.0; TIMING_VALUES],
         shader_test: None,
@@ -360,6 +374,31 @@ unsafe extern "C" fn bpk_view_presented(view: &mut ViewHost) {
 /// foregrounding without changing existing render/query signatures or clocks.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_invalidate_surface(view: &mut ViewHost) {
+    if let Some(gpu) = view.gpu.as_mut() { gpu.invalidate_surface(); }
+}
+
+/// Keeps the GPU pipelines that the driver compiles in `path` (a directory that the app owns)
+/// between runs. Only the Vulkan backend has such a cache (Android); elsewhere nothing is
+/// written. Call before the first frame. Returns 0, or -1 when `path` is null or not UTF-8.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_pipeline_cache_dir(view: &mut ViewHost, path: *const c_char) -> i32 {
+    if path.is_null() {
+        return -1;
+    }
+    let Ok(text) = unsafe { std::ffi::CStr::from_ptr(path) }.to_str() else { return -1 };
+    let dir = std::path::PathBuf::from(text);
+    let _ = std::fs::create_dir_all(&dir);
+    view.pipeline_cache_dir = Some(dir);
+    0
+}
+
+/// The platform surface went away (Android `surfaceDestroyed`, or a new `Surface` from
+/// `surfaceChanged`): the next frame makes a new wgpu surface from the pointer it is given, even
+/// when the platform reuses the old pointer value. The device, its pipelines and the layer
+/// textures stay (`gpu::Gpu::replace_surface`).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_surface_gone(view: &mut ViewHost) {
+    view.gpu_window = 0;
     if let Some(gpu) = view.gpu.as_mut() { gpu.invalidate_surface(); }
 }
 
@@ -436,9 +475,21 @@ unsafe fn render_frame(
     if view.gpu.is_none() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let surface = unsafe { surface::create(&instance, layer)? };
-        let mut gpu = gpu::Gpu::from_surface(instance, surface)?;
+        let mut gpu = gpu::Gpu::from_surface(instance.clone(), surface)?;
         gpu.set_texture_pool(u64::from(view.texture_pool_mib) << 20);
+        if let Some(dir) = view.pipeline_cache_dir.as_deref() {
+            gpu.use_pipeline_cache_dir(dir);
+        }
         view.gpu = Some(gpu);
+        view.gpu_instance = Some(instance);
+        view.gpu_window = layer as usize;
+    } else if view.gpu_window != layer as usize
+        && let (Some(gpu), Some(instance)) = (view.gpu.as_mut(), view.gpu_instance.as_ref())
+    {
+        let surface = unsafe { surface::create(instance, layer)? };
+        gpu.replace_surface(surface);
+        view.gpu_window = layer as usize;
+        eprintln!("{}", json!({"bubblepopSurface":"replaced","kept":"device, pipelines, layers"}));
     }
     if let Some(gpu) = view.gpu.as_mut() {
         gpu.bind_frame_owner(FrameOwner::new(view.session.id(), 0));
