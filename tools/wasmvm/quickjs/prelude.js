@@ -792,7 +792,7 @@
 
   // ---- reporting an exception (HTML "report an exception") -------------------------
   let reporting = false;
-  let windowOfScript = () => window, frameLoad = () => {};
+  let windowOfScript = () => window, frameLoad = () => {}, auxOf = () => null;
   // A worker's global scope sends an error that no listener canceled to its Worker object
   // (section workers); a window logs it.
   let uncaughtHook = null;
@@ -2031,6 +2031,15 @@
   };
   // A document's URL (node_query 171): the page's, or a same-origin frame document's.
   const docURL = doc => { const r = n.query(doc, 171, ''); return typeof r === 'string' ? r : 'about:blank'; };
+  // A document of a navigable that a form opened (Hosts.Dom.Auxiliary): node_query 171 "aux"
+  // answers "" for any other document, else "1" (opener) or "0", U+0000, the document's referrer.
+  auxOf = doc => {
+    if (!(doc > 0)) return null;
+    const r = n.query(doc, 171, 'aux');
+    if (typeof r !== 'string' || r === '') return null;
+    const i = r.indexOf('\u0000');
+    return { opener: r.slice(0, i) === '1', referrer: r.slice(i + 1) };
+  };
   // ---- end of encoding100 (forms) ----
   const resetForm = form => {
     const e = new Event('reset', { bubbles: true, cancelable: true });
@@ -3711,8 +3720,9 @@
     // HTML §3.1.3: the page is always shown here (never hidden or prerendered)
     get hidden() { return false; }
     get visibilityState() { return 'visible'; }
-    // the document's referrer: none is known for a page or frame of this realm
-    get referrer() { return ''; }
+    // the document's referrer (HTML §3.1.3): Lean's for a navigable a form opened
+    // (HTML.FormTarget.referrer); none is known for the page or another frame of this realm
+    get referrer() { const a = auxOf(nodeId(this)); return a === null ? '' : a.referrer; }
     // HTML §3.1.3: with no Last-Modified date known, the current local date and time, as
     // "MM/DD/YYYY hh:mm:ss"
     get lastModified() {
@@ -4342,7 +4352,15 @@
   // [Replaceable] (WebIDL §3.7.4): an assignment replaces the attribute with a data property.
   Object.defineProperty(globalThis, 'event', { get: () => globalEvent,
     set(v) { Object.defineProperty(globalThis, 'event', { value: v, writable: true, configurable: true, enumerable: true }); }, configurable: true, enumerable: true });
-  def('opener', null); def('frameElement', null); def('name', '');
+  def('frameElement', null); def('name', '');
+  // HTML §7.2.2.1 `opener`: null for the page. A navigable that a form opened (Lean's
+  // Hosts.Dom.Auxiliary, node_query 171 "aux" on its document) has the page's window as its
+  // opener unless Lean decided noopener (HTML.FormTarget.noopener). [Replaceable]: a write
+  // replaces it with a data property.
+  Object.defineProperty(globalThis, 'opener', {
+    get() { const a = scriptDocument !== null && scriptDocument !== document ? auxOf(nodeId(scriptDocument)) : null; return a !== null && a.opener ? window : null; },
+    set(v) { Object.defineProperty(globalThis, 'opener', { value: v, writable: true, configurable: true, enumerable: true }); },
+    configurable: true, enumerable: true });
   // A script of a frame's document runs in this realm with `document` its own document
   // (Hosts.Page.Session.loadFrameP sets the current script).
   let scriptDocument = null;
@@ -4709,6 +4727,13 @@
   }
   // ==== end customelements ================================================================
   def('location', location);
+  // A script of a same-origin frame's document runs in this realm; its bare `location` is its
+  // own document's Location (HTML §7.2.2.4: each Window has its own), not the page's. An
+  // assignment replaces the binding, as `def` did.
+  Object.defineProperty(globalThis, 'location', {
+    get() { const d = scriptDocument !== null && scriptDocument !== document ? nodeId(scriptDocument) : 0; return d > 0 && info(d, 12) >= 0 ? frameLocation(d) : location; },
+    set(v) { Object.defineProperty(globalThis, 'location', { value: v, writable: true, configurable: true }); },
+    configurable: true });
   // navigator.serviceWorker: the ServiceWorkerContainer of section workers, made on first use
   let serviceWorkerOf = () => undefined;
   let sendBeaconOf = null;

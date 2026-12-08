@@ -1176,7 +1176,8 @@ def navFields (h : Page.Host) : List (String × JSON.Json) :=
     [("navigate", .object ([("url", .string n.url), ("method", .string n.method)] ++
       (if n.method == "post" then [("body", .string n.body), ("bodyBase64", .string (isoBase64 n.body)),
         ("contentType", .string n.contentType)] else []) ++
-      (if n.target.isEmpty then [] else [("target", .string n.target)])))]
+      (if n.target.isEmpty then [] else [("target", .string n.target), ("noopener", .bool n.noopener)]) ++
+      (if n.referrer.isEmpty then [] else [("referrer", .string n.referrer)])))]
 
 /-- The frame fields of a turn answer, only when there is something to say: `navigations`
 for the embedder, and `frameLoads`, the `srcdoc` documents Lean loaded in the turn. -/

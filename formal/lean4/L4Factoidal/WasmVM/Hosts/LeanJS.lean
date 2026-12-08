@@ -1225,6 +1225,13 @@ def loadFrame (s : Session) (el : Nat) (source : String) (scripts : Array (Nat �
   -- before, a frame that was `about:blank` or same-origin and went to another origin had
   -- that document's scripts run in the page's realm.
   let scripts := Hosts.Dom.realmScripts dom el scripts
+  -- A navigable that a form opened (`Hosts.Dom.Auxiliary`) has a Window of its own, so the
+  -- top-level `let`, `const` and `class` of its scripts are its own (ECMA-262 §16.1.7
+  -- GlobalDeclarationInstantiation). Its scripts run in the page's realm here, so each is run
+  -- as a block: a second such window that loads the same document does not redeclare them.
+  -- Its `var` and function declarations still go to the realm's global object: the limit of
+  -- one shared realm (https://github.com/danbri/factoidal-core/issues/1536).
+  let scripts := if dom.auxiliaries.any (·.el == el) then scripts.map fun (k, src) => (k, "{" ++ src ++ "\n}") else scripts
   let mut s := s.setHost { s.host with dom }
   if let some root := root then
     for (node, src) in scripts do
