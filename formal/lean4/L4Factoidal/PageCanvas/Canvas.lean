@@ -313,13 +313,24 @@ def Canvas.paint (c : Canvas) (st : DrawState) (d : Draw) (shape : Unit → Arra
       else bm
     composite W H bm d
 
+/-- Paint polygons with edges `es` (device space) under `rule`: with source-over and no shadow,
+`fillOver` (row by row, no coverage array; the bytes of `paint` with `coverage`, `#guard`s of
+`Tests.lean`), else `paint` with the coverage. -/
+def Canvas.paintEdges (c : Canvas) (st : DrawState) (ready : Ready) (es : Array Edge) (rule : FillRule) : Canvas :=
+  if !shadowOn st && st.op == .sourceOver then
+    let box := edgeBox c.width c.height es
+    c.onBitmapIn box fun bm =>
+      fillOver c.width c.height bm es rule ⟨ready, { box, cov := .empty }, Color.clamp01 st.alpha, .sourceOver, st.clip⟩
+  else
+    let cov := coverage c.width c.height es rule
+    c.paint st ⟨ready, cov, Color.clamp01 st.alpha, st.op, st.clip⟩ fun _ => (es, rule)
+
 /-- Draw the coverage of polygons (device space) with a style. -/
 def Run.drawPolys (r : Run) (c : Canvas) (polys : Array Poly) (rule : FillRule) (style : Style) : Canvas :=
   let st := c.stack.cur
   let es := edgesOf polys
-  let cov := coverage c.width c.height es rule
   let ready := style.ready r.gradient r.pattern st.ctm st.smoothing
-  c.paint st ⟨ready, cov, Color.clamp01 st.alpha, st.op, st.clip⟩ fun _ => (es, rule)
+  c.paintEdges st ready es rule
 
 /-- Fill a path in device space. -/
 def Run.fillDevice (r : Run) (c : Canvas) (p : Path) (rule : FillRule) : Canvas :=
@@ -666,8 +677,7 @@ def Run.drawImage (r : Run) (c : Canvas) (img : Bitmap) (sx sy sw sh dx dy dw dh
   let st := c.stack.cur
   let polys := ((rectPath dx dy dw dh).map st.ctm).flatten
   let es := edgesOf polys
-  let cov := coverage c.width c.height es .nonzero
-  c.paint st ⟨Ready.ofPattern pat st.ctm st.smoothing, cov, Color.clamp01 st.alpha, st.op, st.clip⟩ fun _ => (es, .nonzero)
+  c.paintEdges st (Ready.ofPattern pat st.ctm st.smoothing) es .nonzero
 
 /-- HTML `putImageData`: the dirty rectangle of the image data, clipped to the data and
 the canvas, written as it is (no transform, alpha, operator or clip). -/

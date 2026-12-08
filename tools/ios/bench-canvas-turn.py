@@ -30,12 +30,13 @@ def main():
     ap.add_argument("--turns", type=int, default=120)
     ap.add_argument("--scale", type=int, default=3)
     ap.add_argument("--frames", default="1000,3000")
+    ap.add_argument("--page", help="another copy of the page's index.html (for a run with a part of the game cut out)")
     ap.add_argument("--skip", type=int, default=10, help="turns left out of the times (start)")
     args = ap.parse_args()
     frames = sorted(int(x) for x in args.frames.split(",") if x)
     width, height = 402 * args.scale, 874 * args.scale
     zoom = args.scale * 100
-    source = (OFFLINE / "index.html").read_bytes()
+    source = Path(args.page).read_bytes() if args.page else (OFFLINE / "index.html").read_bytes()
     url = "foafnaut://offline"
     engine = Engine(args.lib, width, height)
     layout = {"url": url, "liberal": True, "zoomUnit": zoom, "resources": []}

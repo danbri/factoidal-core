@@ -249,6 +249,29 @@ def polyCases : List (Array Poly × FillRule) :=
   let (c2, s2) := coverageInRef box es rule
   floatBits c1 == floatBits c2 && s1 == s2
 
+/-- The reference coverage of polygons: `coverageInRef` in the box of the edges. -/
+def coverageRef (W H : Nat) (es : Array Edge) (rule : FillRule) : Coverage :=
+  let box := edgeBox W H es
+  let (cov, spans) := coverageInRef box es rule
+  { box, cov, spans }
+
+/-- Every paint, alpha and clip of `diffDraws` over the polygon cases: `fillOver` (no coverage
+array) against `compositeRef` of the reference coverage. -/
+def fillOverFails : List Nat := Id.run do
+  let bm := noise (diffW * diffH * 4) 17
+  let mut bad := []
+  let mut i := 0
+  for (ps, rule) in polyCases do
+    let es := edgesOf ps
+    let ref := coverageRef diffW diffH es rule
+    for d in diffDraws.take 66 do
+      if fillOver diffW diffH bm es rule d != compositeRef diffW diffH bm { d with cov := ref } then
+        bad := i :: bad
+      i := i + 1
+  return bad
+
+#guard fillOverFails == []
+
 /-- Every draw kind of `diffDraws` over the rectangle cases: the fast composite of the
 rectangle form against `compositeRef` of the reference coverage. -/
 def rectDrawFails : List Nat := Id.run do

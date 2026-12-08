@@ -637,6 +637,17 @@ Several sessions work on the owner's laptop at once.
 - In a `for ... do` body, a structure instance whose fields go on to a second line after fields on
   the line of `{` does not parse ("unexpected identifier; expected '}'" at the end of the first
   line). Start the fields on the line after `{` (2026-12-08, two builds).
+- Do not stop a `lake build` (TaskStop, kill, a tool timeout) in a tree that a lab build will use.
+  Lean writes a module's `.c` in place; a stopped compile left `ir/L4Factoidal/Rendering/Style.c`
+  empty, Lake did not compile it again, the native step compiled an empty object, and the link
+  failed with about 100 undefined `Rendering_CSS_*` symbols after 50 minutes (2026-12-08). Check
+  before a lab build: `find formal/lean4/.lake/build/ir -name '*.c' -size 0` prints nothing. Repair:
+  remove that `.c` and the module's `.trace`, `lake build` the module, and remove its
+  `obj-native/Core_*.o` (its time is newer than the restored `.c`, so `LAB_SKIP` keeps it).
+- A Lean change that reaches `Prim.Bytes.stU64LE` or `pushU64LE` (an `@[extern c inline]`) cannot
+  be tested by a `#guard`: the interpreter has no symbol for it ("Could not find native
+  implementation of external declaration"). Put such a differential test in the native test
+  program (`SVGRasterChecks.lean`), not in `PageCanvas/Tests.lean` (2026-12-08).
 - Before a change to the paint path, the scene compile, the tile listing, a shader, animation or a
   host frame loop: [`rendering-performance`](../rendering-performance/SKILL.md) (design questions,
   checks, traps). Cost of not having it: on 2026-12-03 the ident page ran at about 7 frames in a

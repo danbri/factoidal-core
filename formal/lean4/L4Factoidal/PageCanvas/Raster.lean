@@ -259,10 +259,68 @@ def rowPush (w stop : USize) : Nat → USize → Float → FloatArray → FloatA
       else cov
     rowPush w stop fuel (i + 1) run cov (fsetU diff i 0) (fsetU direct i 0)
 
+/-- One row `j` of the scan of `coverageInRef`: the edges that reach the row join the active
+list (`sorted` from `next`), and the inside intervals of the row's `subRows` sample rows are added
+to `diff` and `direct`. Gives the new active list, `next`, `diff`, `direct`, the columns
+`lo` and `hi` (`hi` past the last column touched) and whether the active list was empty. The
+statements of the reference's loop body, in the same order, so the same sums. -/
+def scanRow (sorted : Array Edge) (box : Box) (rule : FillRule) (j : Nat) (active : Array Edge) (next : Nat)
+    (diff direct : FloatArray) : Array Edge × Nat × FloatArray × FloatArray × Nat × Nat × Bool := Id.run do
+  let mut active := active
+  let mut next := next
+  let mut diff := diff
+  let mut direct := direct
+  let bx := nf box.x
+  let wgt := 1 / nf subRows
+  let row := nf (box.y + j)
+  -- Edges that reach this row.
+  while next < sorted.size && sorted[next]!.y0 < row + 1 do
+    active := active.push sorted[next]!
+    next := next + 1
+  active := active.filter (·.y1 > row)
+  if active.isEmpty then return (active, next, diff, direct, box.w + 1, 0, true)
+  let mut lo := box.w + 1
+  let mut hi := 0
+  for s in [0:subRows] do
+    let ys := row + (nf s + halfF) * wgt
+    let mut xs : Array (Float × Int) := #[]
+    for e in active do
+      if e.y0 <= ys && ys < e.y1 then
+        let x := e.x0 + (ys - e.y0) * (e.x1 - e.x0) / (e.y1 - e.y0)
+        xs := xs.push (x, e.dir)
+    -- Few crossings: insertion; many (overlapping shapes): a sort.
+    xs := if xs.size ≤ 16 then xs.foldl (fun acc (x, d) => insertSorted acc x d) #[] else sortBy (·.1) xs
+    let mut wind : Int := 0
+    let mut start := zeroF
+    for (x, d) in xs do
+      let before := wind
+      wind := wind + d
+      let wasIn := if rule == .nonzero then before != 0 else before % 2 != 0
+      let isIn := if rule == .nonzero then wind != 0 else wind % 2 != 0
+      if !wasIn && isIn then start := x
+      else if wasIn && !isIn then
+        -- The interval [start, x), relative to the box.
+        let xa := max 0 (min (nf box.w) (start - bx))
+        let xb := max 0 (min (nf box.w) (x - bx))
+        if xb > xa then
+          let ia := xa.floor.toUInt64.toNat
+          let ib := xb.floor.toUInt64.toNat
+          lo := min lo ia
+          hi := max hi (ib + 1)
+          if ia == ib then
+            direct := direct.set! ia (direct[ia]! + (xb - xa) * wgt)
+          else
+            direct := direct.set! ia (direct[ia]! + (nf ia + 1 - xa) * wgt)
+            diff := diff.set! (ia + 1) (diff[ia+1]! + wgt)
+            diff := diff.set! ib (diff[ib]! - wgt)
+            if xb > nf ib then direct := direct.set! ib (direct[ib]! + (xb - nf ib) * wgt)
+  return (active, next, diff, direct, lo, hi, false)
+
 /-- The coverage values of polygons with edges `es` under `rule`, in `box`, and for each
 row of the box the columns `[lo, hi)` that may be covered (outside them the value is 0).
-`coverageInRef` with each row pushed (`rowPush`, `pushZeros`) in place of a zeroed array that
-`rowSums` writes into: the same values in the same places (`#guard`s of `Tests.lean`). -/
+`coverageInRef` with the row scan in `scanRow` and each row pushed (`rowPush`, `pushZeros`) in
+place of a zeroed array that `rowSums` writes into: the same values in the same places
+(`#guard`s of `Tests.lean`). -/
 def coverageIn (box : Box) (es : Array Edge) (rule : FillRule) : FloatArray × Array (Nat × Nat) := Id.run do
   if box.w == 0 || box.h == 0 then return (FloatArray.empty, #[])
   -- Edges by their first row, for an active list.
@@ -272,57 +330,19 @@ def coverageIn (box : Box) (es : Array Edge) (rule : FillRule) : FloatArray × A
   let mut spans : Array (Nat × Nat) := Array.emptyWithCapacity box.h
   let mut active : Array Edge := #[]
   let mut next := 0
-  let bx := nf box.x
-  let wgt := 1 / nf subRows
   -- One row's sums, kept zero outside the columns a row touched.
   let mut diff := fzeros (box.w + 2)
   let mut direct := fzeros (box.w + 2)
   for j in [0:box.h] do
-    let row := nf (box.y + j)
-    -- Edges that reach this row.
-    while next < sorted.size && sorted[next]!.y0 < row + 1 do
-      active := active.push sorted[next]!
-      next := next + 1
-    active := active.filter (·.y1 > row)
-    if active.isEmpty then
+    let (active', next', diff', direct', lo, hi, empty) := scanRow sorted box rule j active next diff direct
+    active := active'
+    next := next'
+    if empty then
+      diff := diff'
+      direct := direct'
       spans := spans.push (0, 0)
       cov := pushZeros box.w cov
       continue
-    let mut lo := box.w + 1
-    let mut hi := 0
-    for s in [0:subRows] do
-      let ys := row + (nf s + halfF) * wgt
-      let mut xs : Array (Float × Int) := #[]
-      for e in active do
-        if e.y0 <= ys && ys < e.y1 then
-          let x := e.x0 + (ys - e.y0) * (e.x1 - e.x0) / (e.y1 - e.y0)
-          xs := xs.push (x, e.dir)
-      -- Few crossings: insertion; many (overlapping shapes): a sort.
-      xs := if xs.size ≤ 16 then xs.foldl (fun acc (x, d) => insertSorted acc x d) #[] else sortBy (·.1) xs
-      let mut wind : Int := 0
-      let mut start := zeroF
-      for (x, d) in xs do
-        let before := wind
-        wind := wind + d
-        let wasIn := if rule == .nonzero then before != 0 else before % 2 != 0
-        let isIn := if rule == .nonzero then wind != 0 else wind % 2 != 0
-        if !wasIn && isIn then start := x
-        else if wasIn && !isIn then
-          -- The interval [start, x), relative to the box.
-          let xa := max 0 (min (nf box.w) (start - bx))
-          let xb := max 0 (min (nf box.w) (x - bx))
-          if xb > xa then
-            let ia := xa.floor.toUInt64.toNat
-            let ib := xb.floor.toUInt64.toNat
-            lo := min lo ia
-            hi := max hi (ib + 1)
-            if ia == ib then
-              direct := direct.set! ia (direct[ia]! + (xb - xa) * wgt)
-            else
-              direct := direct.set! ia (direct[ia]! + (nf ia + 1 - xa) * wgt)
-              diff := diff.set! (ia + 1) (diff[ia+1]! + wgt)
-              diff := diff.set! ib (diff[ib]! - wgt)
-              if xb > nf ib then direct := direct.set! ib (direct[ib]! + (xb - nf ib) * wgt)
     let hiC := min hi box.w
     if lo >= hiC then
       spans := spans.push (0, 0)
@@ -330,11 +350,25 @@ def coverageIn (box : Box) (es : Array Edge) (rule : FillRule) : FloatArray × A
       spans := spans.push (lo, hiC)
     -- Zeros before the first column the row touched, the sums, zeros to the end of the row.
     cov := pushZeros (min lo box.w) cov
-    let (cov', diff', direct') := rowPush box.w.toUSize (hi + 1).toUSize (hi + 1 - lo) lo.toUSize 0 cov diff direct
+    let (cov', diff'', direct'') := rowPush box.w.toUSize (hi + 1).toUSize (hi + 1 - lo) lo.toUSize 0 cov diff' direct'
     cov := pushZeros ((j + 1) * box.w - cov'.size) cov'
-    diff := diff'
-    direct := direct'
+    diff := diff''
+    direct := direct''
   return (cov, spans)
+
+/-- `rowPush` with the values written into the row buffer `buf` at their columns (in place,
+`buf` is not shared) in place of pushed. -/
+def rowSet (w stop : USize) : Nat → USize → Float → FloatArray → FloatArray → FloatArray →
+    FloatArray × FloatArray × FloatArray
+  | 0, _, _, buf, diff, direct => (buf, diff, direct)
+  | fuel+1, i, run, buf, diff, direct =>
+    if i >= stop then (buf, diff, direct) else
+    let run := run + floatAt diff i
+    let buf := if i < w then
+        let c := run + floatAt direct i
+        fsetU buf i (if c <= 0 then 0 else if c >= 1 then 1 else c)
+      else buf
+    rowSet w stop fuel (i + 1) run buf (fsetU diff i 0) (fsetU direct i 0)
 
 /-- The coverage of polygons with edges `es` under `rule`, in the canvas `W × H`. -/
 def coverage (W H : Nat) (es : Array Edge) (rule : FillRule) : Coverage :=
@@ -736,15 +770,14 @@ def tableMin : Nat := 2048
 /-- `n` pixels of one row of `compositeOver`: column `x`, mask index `idx` (the pixel's
 index in the canvas), coverage index `ci`. A tail call on `USize` indices: as a `for` loop
 over `Nat` each pixel paid `Nat` arithmetic and a bounds closure per byte (issue 1098). -/
-def overSpan (dr : Draw) (cv : FloatArray) (rect : Bool) (cy : Float) (y : Nat) (fixed opaqueRow useTable : Bool) (s : Px)
-    (b0 b1 b2 b3 : UInt8) (table : ByteArray) : Nat → Nat → USize → USize → ByteArray → ByteArray
+def overSpan (dr : Draw) (hasClip : Bool) (clip : ByteArray) (cv : FloatArray) (rect : Bool) (cy : Float) (y : Nat)
+    (fixed opaqueRow useTable : Bool) (s : Px)
+    (b0 b1 b2 b3 : UInt8) (table : ByteArray) : Nat → USize → USize → USize → ByteArray → ByteArray
   | 0, _, _, _, out => out
   | n+1, x, idx, ci, out =>
-    let mb : UInt8 := match dr.clip with
-      | none => 255
-      | some b => byteAt b idx
+    let mb : UInt8 := if hasClip then byteAt clip idx else 255
     let c := if rect then min 1 (floatAt cv ci * cy) else floatAt cv ci
-    if mb == 0 || c <= 0 then overSpan dr cv rect cy y fixed opaqueRow useTable s b0 b1 b2 b3 table n (x + 1) (idx + 1) (ci + 1) out else
+    if mb == 0 || c <= 0 then overSpan dr hasClip clip cv rect cy y fixed opaqueRow useTable s b0 b1 b2 b3 table n (x + 1) (idx + 1) (ci + 1) out else
     let w := c * dr.alpha
     let k := idx * 4
     let out :=
@@ -756,40 +789,98 @@ def overSpan (dr : Draw) (cv : FloatArray) (rect : Bool) (cy : Float) (y : Nat) 
         let out := Prim.Bytes.setU8 out (k+2) (byteAt table (512 + (byteAt out (k+2)).toUSize))
         Prim.Bytes.setU8 out (k+3) (byteAt table (768 + (byteAt out (k+3)).toUSize))
       else
-        let p := if fixed then s else dr.ready.at x y
+        let p := if fixed then s else dr.ready.at x.toNat y
         let m := mb.toFloat / 255
         let sa := p.a * w
         let out := Prim.Bytes.setU8 out k (toByte (overChannel p.r w sa m ((byteAt out k).toFloat / 255)))
         let out := Prim.Bytes.setU8 out (k+1) (toByte (overChannel p.g w sa m ((byteAt out (k+1)).toFloat / 255)))
         let out := Prim.Bytes.setU8 out (k+2) (toByte (overChannel p.b w sa m ((byteAt out (k+2)).toFloat / 255)))
         Prim.Bytes.setU8 out (k+3) (toByte (overChannel p.a w sa m ((byteAt out (k+3)).toFloat / 255)))
-    overSpan dr cv rect cy y fixed opaqueRow useTable s b0 b1 b2 b3 table n (x + 1) (idx + 1) (ci + 1) out
+    overSpan dr hasClip clip cv rect cy y fixed opaqueRow useTable s b0 b1 b2 b3 table n (x + 1) (idx + 1) (ci + 1) out
+
+/-- What `compositeOver` decides once for a draw: the solid colour, a gradient constant along
+rows, the table of a large solid draw, the clip mask. -/
+structure OverPlan where
+  solid : Bool
+  sp : Px
+  rowConst : Bool
+  fixed : Bool
+  useTable : Bool
+  table : ByteArray
+  hasClip : Bool
+  clip : ByteArray
+
+/-- The plan of a draw over `box` (the draw's coverage box). -/
+def OverPlan.of (dr : Draw) (box : Box) : OverPlan :=
+  let (solid, sp) := match dr.ready with
+    | .solid p => (true, p)
+    | _ => (false, Px.zero)
+  let rowConst := rowConstant dr.ready
+  let useTable := solid && box.w * box.h >= tableMin
+  let (hasClip, clip) := match dr.clip with
+    | none => (false, ByteArray.empty)
+    | some b => (true, b)
+  { solid, sp, rowConst, fixed := solid || rowConst, useTable,
+    table := if useTable then overTable sp dr.alpha else ByteArray.empty, hasClip, clip }
+
+/-- Columns `lo .. hi` of row `j` of `box` (relative to the box), source-over, with the coverage
+of column `lo` at `ci` of `cv` (the rectangle form: `min 1 (cv[ci] * cy)`). -/
+@[inline] def overRow (W : Nat) (dr : Draw) (pl : OverPlan) (box : Box) (cv : FloatArray) (rect : Bool) (cy : Float)
+    (ci j lo hi : Nat) (out : ByteArray) : ByteArray :=
+  let y := box.y + j
+  let s := if pl.solid then pl.sp else if pl.rowConst then dr.ready.at (box.x + lo) y else Px.zero
+  let opaqueRow := pl.fixed && s.a == 1
+  overSpan dr pl.hasClip pl.clip cv rect cy y pl.fixed opaqueRow pl.useTable s
+    (toByte s.r) (toByte s.g) (toByte s.b) (toByte s.a) pl.table
+    (hi - lo) (box.x + lo).toUSize (y * W + box.x + lo).toUSize ci.toUSize out
 
 /-- `compositeRef` for a bounded draw with source-over, with no `Px` built for most pixels
 (see the section comment). -/
 def compositeOver (W : Nat) (bm : ByteArray) (dr : Draw) : ByteArray := Id.run do
   let mut out := bm
   let box := dr.cov.box
-  let (solid, sp) := match dr.ready with
-    | .solid p => (true, p)
-    | _ => (false, Px.zero)
-  let rowConst := rowConstant dr.ready
-  let fixed := solid || rowConst
-  let useTable := solid && box.w * box.h >= tableMin
-  let table := if useTable then overTable sp dr.alpha else ByteArray.empty
+  let pl := OverPlan.of dr box
   for j in [0:box.h] do
-    let y := box.y + j
     let (lo, hi) := dr.cov.spans.getD j (0, box.w)
     if lo >= hi then continue
-    let s := if solid then sp else if rowConst then dr.ready.at (box.x + lo) y else Px.zero
-    let opaqueRow := fixed && s.a == 1
     -- The rectangle form: the column shares from `lo`, times the row's share (`Coverage.at`).
     let rect := dr.cov.rect
     let cy := if rect then dr.cov.rows[j]! else 0
     let ci := if rect then lo else j * box.w + lo
-    out := overSpan dr (if rect then dr.cov.cols else dr.cov.cov) rect cy y fixed opaqueRow useTable s
-      (toByte s.r) (toByte s.g) (toByte s.b) (toByte s.a) table
-      (hi - lo) (box.x + lo) (y * W + box.x + lo).toUSize ci.toUSize out
+    out := overRow W dr pl box (if rect then dr.cov.cols else dr.cov.cov) rect cy ci j lo hi out
+  return out
+
+/-- Fill polygons with edges `es` under `rule` with source-over into `bm` (`W × H`): the bytes of
+`compositeOver W bm` of the draw whose coverage is `coverage W H es rule`, with no coverage
+array. Each row is scanned (`scanRow`), its values written into one row buffer (`rowSet`), and
+the row composited at once (`overRow`); a polygon as large as the canvas made 1.4 M values
+before (issue 1502). `dr.cov` is not read. The `#guard`s of `Tests.lean` compare the bytes. -/
+def fillOver (W H : Nat) (bm : ByteArray) (es : Array Edge) (rule : FillRule) (dr : Draw) : ByteArray := Id.run do
+  let box := edgeBox W H es
+  if box.w == 0 || box.h == 0 then return bm
+  let pl := OverPlan.of dr box
+  let sorted := sortBy (·.y0) es
+  let mut out := bm
+  let mut active : Array Edge := #[]
+  let mut next := 0
+  let mut diff := fzeros (box.w + 2)
+  let mut direct := fzeros (box.w + 2)
+  let mut buf := fzeros box.w
+  for j in [0:box.h] do
+    let (active', next', diff', direct', lo, hi, empty) := scanRow sorted box rule j active next diff direct
+    active := active'
+    next := next'
+    if empty then
+      diff := diff'
+      direct := direct'
+      continue
+    let (buf', diff'', direct'') := rowSet box.w.toUSize (hi + 1).toUSize (hi + 1 - lo) lo.toUSize 0 buf diff' direct'
+    buf := buf'
+    diff := diff''
+    direct := direct''
+    let hiC := min hi box.w
+    if lo < hiC then
+      out := overRow W dr pl box buf false 0 lo j lo hiC out
   return out
 
 /-- Composite one draw into `bm` (`W × H`): `compositeOver` for source-over, else
