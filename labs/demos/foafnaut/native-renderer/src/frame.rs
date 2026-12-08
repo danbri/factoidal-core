@@ -123,6 +123,7 @@ impl PresentationReceipt {
             && frame.same
             && frame.rasters.is_empty()
             && frame.pixel_updates.is_empty()
+            && frame.canvas_draws.is_empty()
             && frame.release.is_empty()
             && frame.ops.iter().all(|op| held(op.raster))
             && self.valid
