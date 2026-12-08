@@ -413,3 +413,23 @@ Memory: RSS 624 MB at steady state. Not split. Command for the split on the phon
 Graphics/GL mtrack = textures and driver buffers; Code = the 75 MB library; Other mmap). The
 driver's compiler memory during a compile counts too; the pipeline cache should lower the peak at
 later starts.
+
+### 13.7 What ran for this landing (Linux VM, 2026-12-08)
+
+- APK of branch commit `9951133d8457542362e798e61f013b0eb3480e05` (before the last merge of
+  `main`): engine C lists made in the same worktree (`build-web-render.sh --source-only`), then
+  `build-device.sh core engine host apk` at `-O3`. `libfoafnaut.so` linked with `--no-undefined`;
+  313 undefined dynamic symbols, all in the NDK system libraries; build id
+  `5914c87be3f91a86f07d832f8b4a226c58048239`; `symbolize.py --apk` matches it. A first try with
+  the copied `.build/web-render` of an older commit failed to link with 4 undefined HTTP/2
+  symbols (trap 5 of the skill, again).
+- With this unstripped library the coordinator's offset `0x4347028` names a lambda of the
+  `WebAudioRun.serve` loop again. Library layouts of nearby commits are close, so this does not
+  confirm or refute the caller: the phone APK's own unstripped library is needed (`symbolize.py
+  --apk` refuses another build).
+- Tests after the last edit: `tools/android/test_build_android.py` 51 pass, 0 fail (out of 51; two
+  of them expected failures); `tools/ios/test_start_request.py --runtime` 53 pass, 0 fail (out of
+  53); `tools/ios/test_build_device.py` 62 pass, 0 fail (out of 62); `cargo test` of `native-core`
+  79 passed, 0 failed; of `native-renderer` 34 passed, 0 failed, 10 ignored (GPU); `frame_policy.rs`
+  9 passed; `cargo check` of the view host for `aarch64-apple-ios` (stub SDK) and the Android
+  `check` step: exit 0.
