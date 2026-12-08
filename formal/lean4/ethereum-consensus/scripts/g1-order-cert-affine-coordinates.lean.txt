@@ -1,0 +1,68 @@
+namespace EthereumConsensus.BLS
+
+private def certAffineCoordinates (d i : Nat) (a : Projective) : AffinePoint :=
+  let f := fun t : Nat => (i*t)%d
+  ⟨f (f (a.x%d)), f (f (f (a.y%d)))⟩
+
+/-- Kind: mathematical consequence.
+Says: two canonical modular inverses of the same residue are equal.
+Does not say: every nonzero residue has an inverse. -/
+theorem g1_order_cert_canonical_inverse_unique (d z i j : Nat)
+    (hi : i < d) (hj : j < d) (hiz : (i*z)%d = 1)
+    (hjz : (j*z)%d = 1) : i = j := by
+  have h := g1_order_cert_inverse_action z i d j hj hiz
+  have hjz' : (z*j)%d = 1 := by
+    simpa only [Nat.mul_comm z j] using hjz
+  simpa only [hjz', Nat.mul_one, Nat.mod_eq_of_lt hi] using h
+
+/-- Kind: mathematical consequence.
+Says: the canonical affine coordinate candidates reconstruct the original
+projective coordinates by two and three modular multiplications by Z.
+Does not say: the candidates satisfy the affine curve equation or group law. -/
+theorem g1_order_cert_affine_coordinates (d i : Nat) (a : Projective)
+    (hd : 1 < d) (hi : (i*a.z)%d = 1) :
+    let p := certAffineCoordinates d i a
+    p.x < d ∧ p.y < d ∧
+      (a.z*((a.z*p.x)%d))%d = a.x%d ∧
+      (a.z*((a.z*((a.z*p.y)%d))%d))%d = a.y%d := by
+  let f := fun t : Nat => (i*t)%d
+  let g := fun t : Nat => (a.z*t)%d
+  have hd0 : 0 < d := by omega
+  have bound (t : Nat) : f t < d := Nat.mod_lt _ hd0
+  have hzi : (a.z*i)%d = 1 := by
+    simpa only [Nat.mul_comm a.z i] using hi
+  have cancel (t : Nat) (ht : t < d) : g (f t) = t :=
+    g1_order_cert_inverse_action i a.z d t ht hzi
+  change f (f (a.x%d)) < d ∧ f (f (f (a.y%d))) < d ∧
+    g (g (f (f (a.x%d)))) = a.x%d ∧
+    g (g (g (f (f (f (a.y%d)))))) = a.y%d
+  refine ⟨bound _, bound _, ?_, ?_⟩
+  · calc
+      g (g (f (f (a.x%d)))) = g (f (a.x%d)) :=
+        congrArg g (cancel _ (bound _))
+      _ = a.x%d := cancel _ (Nat.mod_lt _ hd0)
+  · calc
+      g (g (g (f (f (f (a.y%d)))))) = g (g (f (f (a.y%d)))) :=
+        congrArg (fun t => g (g t)) (cancel _ (bound _))
+      _ = g (f (a.y%d)) := congrArg g (cancel _ (bound _))
+      _ = a.y%d := cancel _ (Nat.mod_lt _ hd0)
+
+/-- Kind: executable linkage.
+Says: the actual finite trace guard supplies canonical, reconstructing
+affine coordinates over every divisor greater than one.
+Does not say: affine curve validity, group law or modulus primality. -/
+theorem g1_order_cert_trace_affine_coordinates (a : Projective) (d : Nat)
+    (hd : d ∣ modulus) (hd1 : 1 < d) (hz : a.z ≠ 0)
+    (h : tracePointOK a = true) :
+    ∃ i : Nat, i < d ∧ (i*a.z)%d = 1 ∧
+      (let p := certAffineCoordinates d i a
+       p.x < d ∧ p.y < d ∧
+         (a.z*((a.z*p.x)%d))%d = a.x%d ∧
+         (a.z*((a.z*((a.z*p.y)%d))%d))%d = a.y%d) := by
+  obtain ⟨i, hib, hi⟩ := g1_order_cert_trace_z_inverse a d hd hd1 hz h
+  exact ⟨i, hib, hi, g1_order_cert_affine_coordinates d i a hd1 hi⟩
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_canonical_inverse_unique
+#print axioms EthereumConsensus.BLS.g1_order_cert_affine_coordinates
+#print axioms EthereumConsensus.BLS.g1_order_cert_trace_affine_coordinates
+end EthereumConsensus.BLS
