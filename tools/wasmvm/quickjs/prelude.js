@@ -18888,7 +18888,7 @@
         },
         // an accessor of the interface (`length`, `selectedIndex`) is called on the collection
         set(t, p, v, recv) {
-          if (isIndex(p)) return false;
+          if (isIndex(p)) { const sel = ownerOf.get(recv); if (!sel) return false; setIndexed(sel, Number(p), v); return true; }
           for (let o = t; o; o = Object.getPrototypeOf(o)) { const d = Object.getOwnPropertyDescriptor(o, p); if (d) { if (d.set) { d.set.call(recv, v); return true; } break; } }
           return Reflect.set(t, p, v, recv);
         },
@@ -18926,13 +18926,32 @@
     const optionsOf = cachedColl(), selectedOf = cachedColl();
     prop(S, 'options', function () { const sel = this; return optionsOf(sel, () => { const c = collectionOf(() => optionIds(sel), HTMLOptionsCollection.prototype, false); ownerOf.set(c, sel); return c; }); });
     prop(S, 'selectedOptions', function () { const sel = this; return selectedOf(sel, () => liveCollection(() => selectedIds(sel), false)); });
+    // HTML §2.7.2 (HTMLOptionsCollection length setter): more than 100,000 is ignored; a
+    // larger length appends the new option elements, in one DocumentFragment (one insertion,
+    // so the select steps run once), a smaller one removes the last options.
+    const newOptions = (sel, count) => {
+      const doc = sel.ownerDocument, frag = doc.createDocumentFragment();
+      for (let i = 0; i < count; i++) frag.appendChild(doc.createElement('option'));
+      return frag;
+    };
     prop(S, 'length', function () { return optionIds(this).length; }, function (v) {
       v = v >>> 0;
       const ks = optionIds(this);
       if (v > 100000) return;
       for (let i = ks.length - 1; i >= v; i--) wrap(ks[i]).remove();
-      for (let i = ks.length; i < v; i++) this.appendChild(this.ownerDocument.createElement('option'));
+      if (v > ks.length) this.appendChild(newOptions(this, v - ks.length));
     });
+    // HTML §2.7.2: "set the value of a new indexed property or set the value of an existing
+    // indexed property" of an HTMLOptionsCollection (and of a select, which acts on its options).
+    const setIndexed = (sel, index, value) => {
+      if (value === null || value === undefined) { sel.remove(index); return; }
+      if (!(value instanceof O)) throw new TypeError("Failed to set an indexed property on 'HTMLOptionsCollection': The provided value is not of type 'HTMLOptionElement'.");
+      const ks = optionIds(sel), n = index - ks.length;
+      if (n > 0) sel.appendChild(newOptions(sel, n));
+      if (n >= 0) { sel.appendChild(value); return; }
+      const old = wrap(ks[index]);
+      if (old !== value) old.parentNode.replaceChild(value, old);
+    };
     method(S, 'item', function item(i) { const k = optionIds(this)[i >>> 0]; return k === undefined ? null : wrap(k); });
     method(S, 'namedItem', function namedItem(name) { const xs = namedIn(optionIds(this), String(name)); return xs.length ? wrap(xs[0]) : null; });
     method(S, 'add', function add(element, before = null) {
@@ -18963,15 +18982,10 @@
     HTMLOptionsCollection.prototype.remove = function remove(index) { ownerOf.get(this).remove(index | 0); };
     Object.defineProperty(HTMLOptionsCollection.prototype, 'length', { get() { return ownerOf.get(this).length; }, set(v) { ownerOf.get(this).length = v; }, configurable: true, enumerable: true });
     Object.defineProperty(HTMLOptionsCollection.prototype, 'selectedIndex', { get() { return ownerOf.get(this).selectedIndex; }, set(v) { ownerOf.get(this).selectedIndex = v; }, configurable: true, enumerable: true });
+    // the setter is Lean's (tree_op 10, DOM.FormControls.setSelectedIdl): selectedness,
+    // dirtiness, then the select's selectedness reset (HTML §4.10.10)
     prop(O, 'selected', function () { const sel = selectOf(this); return sel ? selectedIds(sel).includes(nodeId(this)) : fq(this, 'x') === '1'; }, function (v) {
-      const id = nodeId(this), sel = selectOf(this);
-      setSelected(id, !!v);
-      if (v && sel && !sel.hasAttribute('multiple')) {
-        for (const k of optionIds(sel)) if (k !== id) setSelected(k, false);
-      } else if (!v && sel) {
-        const fallback = fq(this, 'r');
-        if (fallback !== '') setSelected(Number(fallback), true);
-      }
+      chk(n.treeOp(nodeId(this), v ? 1 : 0, 10));
     });
     prop(O, 'index', function () { const sel = selectOf(this); return sel ? Math.max(0, optionIds(sel).indexOf(nodeId(this))) : 0; });
     prop(O, 'form', function () { const sel = selectOf(this); return sel ? formOf(sel) : null; });

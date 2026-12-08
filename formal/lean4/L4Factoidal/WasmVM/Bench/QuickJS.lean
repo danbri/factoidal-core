@@ -153,6 +153,7 @@ def commandJson : Hosts.Dom.Command → Json
   | .adoptNode n doc => Json.mkObj [("op", Json.str "adoptNode"), ("nodeId", jn n), ("document", jn doc)]
   | .importNode n doc deep r => Json.mkObj [("op", Json.str "importNode"), ("source", jn n), ("document", jn doc), ("deep", Json.bool deep), ("nodeId", jn r)]
   | .setChecked n v => Json.mkObj [("op", Json.str "setChecked"), ("nodeId", jn n), ("value", Json.bool v)]
+  | .setSelected n v => Json.mkObj [("op", Json.str "setSelected"), ("nodeId", jn n), ("value", Json.bool v)]
   | .resetForm n => Json.mkObj [("op", Json.str "resetForm"), ("nodeId", jn n)]
   | .setValue n v => Json.mkObj [("op", Json.str "setValue"), ("nodeId", jn n), ("value", match v with | some s => Json.str s | none => Json.null)]
   | .setStates n v => Json.mkObj [("op", Json.str "setStates"), ("nodeId", jn n), ("states", jn v)]

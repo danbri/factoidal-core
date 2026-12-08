@@ -115,9 +115,13 @@ def radioGroup (d : Dom) (k : NodeId) : Array NodeId :=
       j != k && isRadio d j && attr? d j "name" == some name && formOwner d j == owner
 
 /-- Set the checkedness (and the dirty flag); checking a radio button unchecks the rest
-of its group. -/
+of its group. On an `option` this is the step of the `selectedIndex` and `value` setters (HTML
+§4.10.7): the selectedness is set, and the dirtiness (`Node.dirtyValue.isSome` on an option,
+`DOM.FormControls.optionDirty`) with it when `v` is true; the selectedness setting algorithm is
+not run. -/
 def setChecked (d : Dom) (k : NodeId) (v : Bool) : Dom :=
-  let d := d.setNode k fun x => { x with checkedness := some v }
+  let opt := isHtml d k ["option"] && v
+  let d := d.setNode k fun x => { x with checkedness := some v, dirtyValue := if opt then some "" else x.dirtyValue }
   if v && isRadio d k then
     (radioGroup d k).foldl (fun d j => d.setNode j fun x => { x with checkedness := some false }) d
   else d

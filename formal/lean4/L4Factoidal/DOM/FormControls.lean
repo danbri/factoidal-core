@@ -223,6 +223,186 @@ def implicitSubmission (d : Dom) (field : NodeId) : Option Implicit :=
     | some b => if disabledControl d b then none else some (.click b)
     | none => if ((formElements d f).filter (blocksImplicit d)).size ≤ 1 then some (.submit f) else none
 
+/-! ## Selectedness as state: the selectedness setting algorithm (HTML §4.10.7, §4.10.10)
+
+HTML §4.10.10: "The selectedness of an `option` element is a boolean state, initially false."
+and "The dirtiness of an `option` element is a boolean state, initially false." It "controls
+whether adding or removing the `selected` content attribute has any effect."
+
+The arena keeps a selectedness in `Node.checkedness` (`some v`); `none` means the selectedness
+that the parser gave (`selectedOptions` above computes it: the last option with a `selected`
+attribute, else the first enabled option when the display size is 1). An option's dirtiness is
+`Node.dirtyValue.isSome` (an option has no dirty value of its own; the form reset algorithm
+clears both, `Forms.resetForm`).
+
+Before a change that can change a select's list of options or its selectedness, `materialize`
+writes the selectedness of each option of the select as `some`, so that the steps after the
+change see the state the parser left, and not a state recomputed from the new attributes. -/
+
+/-- An option's dirtiness (HTML §4.10.10): `Node.dirtyValue.isSome` on an `option`. -/
+def optionDirty (d : Dom) (o : NodeId) : Bool := (d.get o).dirtyValue.isSome
+
+/-- Set an option's selectedness, and its dirtiness when `dirty`. -/
+def setSelectedness (d : Dom) (o : NodeId) (v : Bool) (dirty : Bool := false) : Dom :=
+  d.setNode o fun x => { x with checkedness := some v, dirtyValue := if dirty then some "" else x.dirtyValue }
+
+/-- The select whose list of options would hold a child of `p` (the walk of `optionSelect`,
+from `p` itself): `p` when it is a `select`; none when `p` is an option-list boundary. -/
+def selectOfContainer (d : Dom) (p : NodeId) : Option NodeId := Id.run do
+  let mut current := some p
+  let mut inGroup := false
+  for _ in [0:d.size] do
+    let some ancestor := current | return none
+    if isHtml d ancestor ["select"] then return some ancestor
+    if optionBoundary d ancestor then return none
+    if isHtml d ancestor ["optgroup"] then
+      if inGroup then return none
+      inGroup := true
+    current := (d.get ancestor).parent
+  return none
+
+/-- Write the selectedness of every option of `sel` as `some`, when none is written yet. -/
+def materialize (d : Dom) (sel : NodeId) : Dom :=
+  let opts := optionList d sel
+  if opts.any (fun o => (d.get o).checkedness.isSome) then d
+  else
+    let on := selectedOptions d sel
+    opts.foldl (fun d o => d.setNode o fun x => { x with checkedness := some (on.contains o) }) d
+
+/-- The selectedness setting algorithm (HTML §4.10.7), steps 1 to 6: with `multiple`, nothing;
+else every selected option but the last in the list of options is unselected, and when none is
+selected and the display size is 1, the first option that is not disabled is selected. -/
+def settingAlgorithm (d : Dom) (sel : NodeId) : Dom :=
+  if (attr? d sel "multiple").isSome then d else
+  let opts := optionList d sel
+  let (d, last, first) := opts.foldl (fun (acc : Dom × Option NodeId × Option NodeId) o =>
+    let (d, last, first) := acc
+    let on := selectedness d o
+    let d := if on then (match last with | some l => setSelectedness d l false | none => d) else d
+    (d, if on then some o else last, if first.isNone && !optionDisabled d o then some o else first))
+    (d, none, none)
+  if last.isNone && displaySize d sel == 1 then
+    match first with | some f => setSelectedness d f true | none => d
+  else d
+
+/-- Unselect every option of `sel` but `keep`. -/
+def unselectOthers (d : Dom) (sel keep : NodeId) : Dom :=
+  (optionList d sel).foldl (fun d o => if o != keep && selectedness d o then setSelectedness d o false else d) d
+
+/-- What a change did to the selects, read from the arena before it (`Hosts.Dom` fills it
+from the command). -/
+structure SelectChange where
+  /-- the selects whose list of options or selectedness the change can change -/
+  sels : Array NodeId := #[]
+  /-- the options inserted, in tree order -/
+  inserted : Array NodeId := #[]
+  /-- the option whose `selected` attribute was added or removed -/
+  selectedAttr : Option NodeId := none
+  /-- the select whose `multiple` attribute was removed -/
+  multipleRemoved : Option NodeId := none
+  deriving Inhabited
+
+/-- Before the change: `materialize` each select of the change. -/
+def SelectChange.before (c : SelectChange) (d : Dom) : Dom :=
+  c.sels.foldl materialize d
+
+/-- After the change, in the order of HTML §4.10.10 and §4.10.7:
+- the option attribute change steps for `selected`: an option whose dirtiness is false takes
+  the selectedness the attribute says;
+- the select attribute change steps for `multiple` removed: every selected option but the
+  first is unselected;
+- option insertion: in a select without `multiple`, the last inserted option whose
+  selectedness is true stays selected and the others are unselected (WPT
+  `inserted-or-removed.html`, "If an OPTION says it is selected, it should be selected after
+  it is inserted"; Chrome, Firefox and WebKit do this);
+- then the selectedness setting algorithm on each select. -/
+def SelectChange.after (c : SelectChange) (d : Dom) : Dom := Id.run do
+  let mut d := d
+  if let some o := c.selectedAttr then
+    if isHtml d o ["option"] && !optionDirty d o then
+      d := d.setNode o fun x => { x with checkedness := some (attr? d o "selected").isSome }
+  if let some s := c.multipleRemoved then
+    if (attr? d s "multiple").isNone then
+      if let some first := (optionList d s).find? (selectedness d) then d := unselectOthers d s first
+  for s in c.sels do
+    if (attr? d s "multiple").isNone && !c.inserted.isEmpty then
+      let opts := optionList d s
+      -- from the last inserted option back: the first selected one that is in the list (one
+      -- membership test for each selected inserted option, so a large insertion stays linear)
+      let w := c.inserted.foldr (fun o acc => if acc.isSome then acc
+        else if selectedness d o && opts.contains o then some o else none) none
+      if let some w := w then d := unselectOthers d s w
+    d := settingAlgorithm d s
+  return d
+
+/-- The `selected` IDL setter (HTML §4.10.10): set the selectedness to `v` and the dirtiness
+to true; then reset the select's selectedness. In a select without `multiple`, setting `true`
+unselects the other options first (WPT `select-ask-for-reset.html`, "change selectedness of
+option, non multiple"). -/
+def setSelectedIdl (d : Dom) (o : NodeId) (v : Bool) : Dom :=
+  match optionSelect d o with
+  | none => setSelectedness d o v true
+  | some s =>
+    let d := materialize d s
+    let d := setSelectedness d o v true
+    let d := if v && (attr? d s "multiple").isNone then unselectOthers d s o else d
+    settingAlgorithm d s
+
+
+/-- "Pick an option" (HTML §4.10.7) at option `o` of select `sel`, steps 4 and 5: its
+selectedness is set to true and its dirtiness to true (the other options of a select without
+`multiple` are unselected). With `multiple` the user toggles it ("the user agent must change
+the selectedness ... set dirtiness to true"). -/
+def pickOption (d : Dom) (sel o : NodeId) : Dom :=
+  if (attr? d sel "multiple").isSome then setSelectedness d o (!selectedness d o) true
+  else unselectOthers (setSelectedness d o true true) sel o
+
+/-- An option's label (HTML §4.10.10): its `label` attribute when not empty, else its text
+with ASCII whitespace stripped and collapsed. -/
+def optionLabel (d : Dom) (o : NodeId) : String :=
+  match attr? d o "label" with
+  | some l => if l.isEmpty then textLabel else l
+  | none => textLabel
+where textLabel := " ".intercalate ((d.descendantTextContent o).splitToList
+    (fun c => c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\x0C') |>.filter (!·.isEmpty))
+
+/-- The option that a key with no modifier picks in a select without `multiple` (the
+keyboard behaviour of Chrome, Firefox and WebKit; HTML leaves it to the user agent):
+ArrowDown and ArrowUp the next and previous enabled option, Home and End the first and last;
+a one-character key the next enabled option after the selected one, in order and wrapping,
+whose label starts with that character (ASCII case-insensitive). `none` when no option or
+the selected one. -/
+def keyOption (d : Dom) (sel : NodeId) (key : String) : Option NodeId :=
+  if (attr? d sel "multiple").isSome then none else
+  let opts := (optionList d sel).filter (!optionDisabled d ·)
+  let all := optionList d sel
+  let cur := (selectedOptions d sel)[0]?
+  let pos := cur.bind fun c => opts.idxOf? c
+  let pick : Option NodeId :=
+    if key == "ArrowDown" then
+      match pos with
+      | some i => opts[i + 1]?
+      | none => match cur.bind (all.idxOf? ·) with
+        | some j => (all.extract (j + 1) all.size).find? (opts.contains ·)
+        | none => opts[0]?
+    else if key == "ArrowUp" then
+      match pos with
+      | some i => if i == 0 then none else opts[i - 1]?
+      | none => match cur.bind (all.idxOf? ·) with
+        | some j => (all.extract 0 j).reverse.find? (opts.contains ·)
+        | none => none
+    else if key == "Home" then opts[0]?
+    else if key == "End" then opts.back?
+    else if key.length == 1 && key != " " then
+      let c := key.toLower
+      let start := match pos with | some i => i + 1 | none => 0
+      let rot := opts.extract start opts.size ++ opts.extract 0 start
+      rot.find? fun o => ((optionLabel d o).take 1).toString.toLower == c
+    else none
+  match pick with
+  | some o => if cur == some o then none else some o
+  | none => none
+
 /-! ## What is proved -/
 
 /-- Says: a `select` without `multiple` never has more than one selected option, whatever
@@ -364,5 +544,48 @@ private def wrappedOptions : Dom :=
 #guard optionDisabled wrappedOptions 4 && !optionDisabled wrappedOptions 7
 #guard optionFallbackAfterClear (wrappedOptions.setNode 10 fun n => {n with checkedness := some false}) 10 == some 10
 #guard optionFallbackAfterClear wrappedOptions 13 == none
+
+/-- select(0)[option a(1), option b(2), option c(3)], each with the selectedness given. -/
+private def three (a b c : Option Bool) (selAttrs : List (String × String) := []) : Dom :=
+  { nodes := #[el "select" selAttrs none [1, 2, 3], el "option" [] (some 0) [] a,
+      el "option" [] (some 0) [] b, el "option" [] (some 0) [] c] }
+
+private def sels (d : Dom) : List Bool := [1, 2, 3].map (selectedness d)
+
+-- the setting algorithm keeps the last selected option, and selects the first enabled one when none is
+#guard sels (settingAlgorithm (three (some true) none (some true)) 0) == [false, false, true]
+#guard sels (settingAlgorithm (three (some false) (some false) (some false)) 0) == [true, false, false]
+-- display size 2: no default
+#guard sels (settingAlgorithm (three (some false) (some false) (some false) [("size", "2")]) 0) == [false, false, false]
+-- multiple removed: the first selected option stays
+#guard sels (({ sels := #[0], multipleRemoved := some 0 } : SelectChange).after (three (some true) (some true) none)) ==
+  [true, false, false]
+-- an inserted selected option wins over a selected option after it
+#guard sels (({ sels := #[0], inserted := #[1] } : SelectChange).after (three (some true) (some true) none)) ==
+  [true, false, false]
+-- the selected setter: true unselects the others; false falls back to the first enabled option
+#guard sels (setSelectedIdl (three none none (some true)) 1 true) == [true, false, false]
+#guard sels (setSelectedIdl (three none (some true) none) 2 false) == [true, false, false]
+#guard optionDirty (setSelectedIdl (three none none none) 2 true) 2
+-- materialize keeps what the parser gave (the first enabled option) before attributes change
+#guard sels (materialize (three none none none) 0) == [true, false, false]
+-- a selected attribute added to a clean option selects it; on a dirty option it does nothing
+#guard sels (({ sels := #[0], selectedAttr := some 2 } : SelectChange).after
+  ((three (some true) (some false) none).setNode 2 fun x => { x with attrs := #[{ lname := "selected", value := "" }] })) ==
+  [false, true, false]
+#guard sels (({ sels := #[0], selectedAttr := some 1 } : SelectChange).after
+  (setSelectedIdl (three none none none) 1 true)) == [true, false, false]
+
+-- pick: a select without multiple keeps one; with multiple the option toggles
+#guard sels (pickOption (three (some true) none none) 0 2) == [false, true, false]
+#guard optionDirty (pickOption (three none none none) 0 3) 3
+-- keys: the next option, and the next whose label starts with the character
+private def fruit : Dom :=
+  { nodes := #[el "select" [] none [1, 2, 3], el "option" [] (some 0) [4], el "option" [] (some 0) [5],
+      el "option" [] (some 0) [6], { type := .text, data := "apple", parent := some 1 },
+      { type := .text, data := " Banana ", parent := some 2 }, { type := .text, data := "cherry", parent := some 3 }] }
+#guard keyOption fruit 0 "b" == some 2 && keyOption fruit 0 "ArrowDown" == some 2 && keyOption fruit 0 "End" == some 3
+#guard keyOption fruit 0 "a" == none && keyOption fruit 0 "ArrowUp" == none && keyOption fruit 0 "z" == none
+#guard optionLabel fruit 2 == "Banana"
 
 end L4Factoidal.DOM.FormControls

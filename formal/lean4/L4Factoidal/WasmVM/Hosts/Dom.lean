@@ -46,6 +46,7 @@ import L4Factoidal.DOM.OfXml
 import L4Factoidal.DOM.OfXmlFull
 import L4Factoidal.DOM.XmlSerialize
 import L4Factoidal.DOM.Forms
+import L4Factoidal.DOM.FormControls
 import L4Factoidal.WHATWG.URL.Parser
 import L4Factoidal.DOM.Shadow
 import L4Factoidal.HTML.Frames
@@ -93,6 +94,9 @@ inductive Command where
   | importNode (node doc : Nat) (deep : Bool) (result : Nat)
   /-- The checkedness of an `input` set to `value` (`DOM.Forms.setChecked`). -/
   | setChecked (node : Nat) (value : Bool)
+  /-- The `selected` IDL setter of `option` `node` (`DOM.FormControls.setSelectedIdl`, HTML
+  §4.10.10): selectedness, dirtiness, then the select's selectedness reset. -/
+  | setSelected (node : Nat) (value : Bool)
   /-- The dirty value of an `input` (`Node.dirtyValue`): `some v` sets its value to `v` and
   its dirty value flag, `none` clears the flag (HTML §4.10.5). -/
   | setValue (node : Nat) (value : Option String)
@@ -445,7 +449,7 @@ dirty value, which only the reading commands here read (`cloneNode`, `importNode
 replayed by every frame). -/
 def Command.reads : Command → Bool
   | .cloneNode .. | .importNode .. | .normalize _ | .setAttributeNS .. | .removeAttributeNS ..
-  | .adoptNode .. | .setChecked .. | .resetForm _ | .attachShadow .. | .assignSlot .. | .replaceData .. | .splitText .. | .frameDocument ..
+  | .adoptNode .. | .setChecked .. | .setSelected .. | .resetForm _ | .attachShadow .. | .assignSlot .. | .replaceData .. | .splitText .. | .frameDocument ..
   | .registerProperty .. => true
   | _ => false
 
@@ -659,6 +663,60 @@ def priorOf (s : State) (c : Command) (key : Option (Nat × String)) : Option Na
     | some p => p.sameWrite c
     | none => false
 
+/-! ## The selects a command changes (HTML §4.10.7, §4.10.10)
+
+HTML runs steps on a `select` after a change of its list of options or of an option's
+`selected` or `disabled` attribute, an optgroup's `disabled`, or the select's `size` or
+`multiple`: the option insertion and removing steps ("update an option's nearest ancestor
+select", which runs the selectedness setting algorithm), and the attribute change steps.
+`selectChangeOf` reads, from the arena before the command, which selects the command can
+change; `Command.apply` and `change` run `SelectChange.before` and `SelectChange.after`
+around the command, so the page and a replay of its commands give the same arena. -/
+
+/-- The options of the subtree of `n` (of its children, for a DocumentFragment), in tree order. -/
+def optionsIn (d : Dom) (n : Nat) : Array Nat :=
+  let roots := if (d.get n).type == .fragment then (d.get n).kids else #[n]
+  roots.foldl (fun acc r => acc ++ (d.treeOrder r).filter (Forms.isHtml d · ["option"])) #[]
+
+/-- Node `n` inserted into `p`: the select of `p` and the select `n` leaves. -/
+def insertChange (d : Dom) (p n : Nat) : Option L4Factoidal.DOM.FormControls.SelectChange :=
+  if n ≥ d.size || p ≥ d.size then none else
+  let s1 := L4Factoidal.DOM.FormControls.selectOfContainer d p
+  let s0 := (d.get n).parent.bind (L4Factoidal.DOM.FormControls.selectOfContainer d)
+  let sels := match s1, s0 with
+    | some a, some b => if a == b then #[a] else #[a, b]
+    | some a, none | none, some a => #[a]
+    | none, none => #[]
+  if sels.isEmpty then none else some { sels, inserted := if s1.isSome then optionsIn d n else #[] }
+
+/-- Attribute `k` (lower case) of element `n` added or changed (`removed` false) or removed. -/
+def attrChange (d : Dom) (n : Nat) (k : String) (removed : Bool) : Option L4Factoidal.DOM.FormControls.SelectChange :=
+  if n ≥ d.size then none else
+  if Forms.isHtml d n ["option"] && (k == "selected" || k == "disabled") then
+    some { sels := (L4Factoidal.DOM.FormControls.optionSelect d n).toArray,
+           selectedAttr := if k == "selected" then some n else none }
+  else if Forms.isHtml d n ["optgroup"] && k == "disabled" then
+    (L4Factoidal.DOM.FormControls.optionSelect d n).map fun s => { sels := #[s] }
+  else if Forms.isHtml d n ["select"] && (k == "size" || k == "multiple") then
+    some { sels := #[n],
+           multipleRemoved := if removed && k == "multiple" && (Forms.attr? d n "multiple").isSome then some n else none }
+  else none
+
+/-- The selects that command `c` can change, read from the arena before it. -/
+def selectChangeOf (d : Dom) : Command → Option L4Factoidal.DOM.FormControls.SelectChange
+  | .appendChild p n | .insertBefore p n _ | .replaceChild p n _ => insertChange d p n
+  | .removeChild p _ => if p ≥ d.size then none else
+    (L4Factoidal.DOM.FormControls.selectOfContainer d p).map fun s => { sels := #[s] }
+  | .setTextContent n _ =>
+    if n ≥ d.size || (d.get n).type != .element then none else
+    (L4Factoidal.DOM.FormControls.selectOfContainer d n).map fun s => { sels := #[s] }
+  | .setAttribute n k _ => attrChange d n (Dom.asciiLower k) false
+  | .removeAttribute n k => attrChange d n (Dom.asciiLower k) true
+  | .setAttributeNS n ns q _ => if ns.isEmpty then attrChange d n q false else none
+  | .removeAttributeNS n ns l => if ns.isEmpty then attrChange d n l true else none
+  | _ => none
+
+
 /-- Record command `c` of the change that made `d`, with what `change` read before it
 (`s.pre`), answering `r`: as `addCommand`. -/
 def commit (s : State) (c : Command) (d : Dom) (r : Int) : State × HostResult :=
@@ -693,12 +751,14 @@ def change (s : State) (c0 : Command) (f : Dom → Dom × Except DomError (Optio
   let prior := priorOf s c0 key
   if s.dom.size > maxNodes || (prior.isNone && s.commands.size ≥ s.commandLimit) then (s, ret (-5)) else
   let s := { s with pre := some { key, prior, live := if s.live.idle then s.live else c0.live s.dom s.live } }
-  let dom := s.dom
+  -- the select steps around the change (`selectChangeOf`, as `Command.apply` runs them)
+  let sc := selectChangeOf s.dom c0
+  let dom := match sc with | some sc => sc.before s.dom | none => s.dom
   let s := { s with dom := {} }
   match f dom with
   | (d, .error e) => ({ s with dom := d, pre := none }, ret (domErr e))
   | (d, .ok none) => ({ s with dom := d, pre := none }, ret 0)
-  | (d, .ok (some (c, r))) => commit s c d r
+  | (d, .ok (some (c, r))) => commit s c (match sc with | some sc => sc.after d | none => d) r
 
 /-- A change that always succeeds. -/
 def changed (c : Command) (d : Dom) (r : Int := 0) : Dom × Except DomError (Option (Command × Int)) := (d, .ok (some (c, r)))
@@ -1560,7 +1620,8 @@ def cloneNode (args : Array Value) (s : State) : State × HostResult :=
 `b.importNode(a, deep)` (shallow, deep; the new node); 6 set the checkedness of input `a`
 (or the selectedness of option `a`, `DOM.FormControls.selectedness`) to `b` (1 or 0); 7 the
 checkedness of `a`; 8 the other checked radio button of `a`'s
-group, or -1; 9 reset form `a` (DOM.Forms); 30 set the element states of `a` to the bits
+group, or -1; 9 reset form `a` (DOM.Forms); 10 the `selected` setter of option `a` with `b`
+(`DOM.FormControls.setSelectedIdl`); 30 set the element states of `a` to the bits
 `b` (`Node.states`: 1 popover showing, 2 modal dialog, 4 custom element defined, 8 focused,
 16 custom validation failure, 32 visible focus), 31 read them. Shadow trees: 20 `a.attachShadow(init)` with the
 state bits `b` (`shadowFlags`): the shadow root, or NotSupportedError (-10); 22 empty the
@@ -1588,6 +1649,9 @@ def treeOp (args : Array Value) (s : State) : State × HostResult :=
     else change s (.adoptNode a b) fun d => changed (.adoptNode a b) (d.adopt a b)
   | 6 => if !Forms.isHtml s.dom a ["input", "option"] then (s, ret (-2))
     else change s (.setChecked a (b != 0)) fun d => changed (.setChecked a (b != 0)) (Forms.setChecked d a (b != 0))
+  | 10 => if !Forms.isHtml s.dom a ["option"] then (s, ret (-2))
+    else change s (.setSelected a (b != 0)) fun d =>
+      changed (.setSelected a (b != 0)) (L4Factoidal.DOM.FormControls.setSelectedIdl d a (b != 0))
   | 7 => (s, ret (if Forms.checkedness s.dom a then 1 else 0))
   | 8 => match Forms.checkedInGroup s.dom a with | some k => (s, ret k) | none => (s, ret (-1))
   | 9 => if !Forms.isHtml s.dom a ["form"] then (s, ret (-2))
@@ -1936,7 +2000,7 @@ def res : Res Unit → Except String Dom
   | (d, .ok ()) => .ok d
   | (_, .error e) => .error s!"script command: {e.name}"
 
-def Command.apply (d : Dom) : Command → Except String Dom
+def Command.applyRaw (d : Dom) : Command → Except String Dom
   | .setTextContent n v => do
     checkNode d n
     let t := (d.get n).type
@@ -1989,6 +2053,10 @@ def Command.apply (d : Dom) : Command → Except String Dom
     checkNode d n
     if !Forms.isHtml d n ["input", "option"] then throw "script command: target must be an input or an option"
     return Forms.setChecked d n v
+  | .setSelected n v => do
+    checkNode d n
+    if !Forms.isHtml d n ["option"] then throw "script command: target must be an option"
+    return L4Factoidal.DOM.FormControls.setSelectedIdl d n v
   | .setStates n v => do
     checkNode d n
     if v ≥ elementStateLimit then throw "script command: states exceed bound"
@@ -2033,12 +2101,18 @@ def Command.apply (d : Dom) : Command → Except String Dom
     let (d, _, k) := L4Factoidal.DOM.Live.splitText d {} n o
     made r (d, k)
 
+/-- A command's change of the arena (`Command.applyRaw`) with the select steps around it. -/
+def Command.apply (d : Dom) (c : Command) : Except String Dom :=
+  match selectChangeOf d c with
+  | none => c.applyRaw d
+  | some sc => (c.applyRaw (sc.before d)).map sc.after
+
 -- DOMParser: an XML document, a parse error, and an HTML document joined to an arena
 /-- Replaying any accepted element-state value stores it unchanged. -/
 theorem apply_setStates (d : Dom) (n states : Nat)
     (node : n < d.size) (fits : states < elementStateLimit) :
     (Command.setStates n states).apply d = .ok (d.setNode n fun x => {x with states}) := by
-  simp [Command.apply, checkNode, node, Nat.not_le.mpr fits] <;> rfl
+  simp [Command.apply, selectChangeOf, Command.applyRaw, checkNode, node, Nat.not_le.mpr fits] <;> rfl
 
 #print axioms apply_setStates
 
