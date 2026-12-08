@@ -181,7 +181,7 @@ tick split and surface lines, a `Foafnaut: starting` label.
 2026-12-08, fifth pass (branch `wip/1495-first-use`, record section 15): shader kinds, the engine
 thread at its caller's priority and in the hint session, fonts from an index, the theme colour until
 the first picture, the resampler table made at first use; layers gate 14 of 14 pages at scale 3 and
-the three pages rerun at scale 2 (Particle Rex, both ident pages) with no failure; APK of
+with the library of `49ad4f00e3` four pages at scale 2 (Particle Rex, both ident pages, paint-write-reads) pass; APK of
 `49ad4f00e3` built, 316 undefined symbols, all in NDK system libraries. Not run on the phone yet.
 
 ## Profile on the phone
