@@ -779,7 +779,6 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
       if let some bm := d.base then
         if bm.size != item.width * item.height * 4 then
           return (.fallback ["raster-error: canvas bytes"], st)
-      let mut target : Raster := default
       match found with
         | some r =>
           if let some bm := d.base then
@@ -787,7 +786,6 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
               ("width", .number (toString item.width)), ("height", .number (toString item.height)),
               ("bytesSection", .number (toString sections.size))]]
             sections := sections.push bm
-          target := r
         | none =>
           if item.width == 0 || item.height == 0 then continue
           if item.width > input.maxDim || item.height > input.maxDim || item.width * item.height * 4 > capLayer then
@@ -809,8 +807,8 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
           if let some bm := d.base then sections := sections.push bm
           made := made.push r
           madeDrawn := true
-          target := r
-      found := some target
+          found := some r
+      let some target := found | continue
       for (id, img) in d.draws.images do
         if imageIds.contains id || input.canvasImages.contains id then continue
         imageIds := imageIds.push id

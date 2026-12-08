@@ -32,6 +32,10 @@ def main():
     ap.add_argument("--frames", default="1000,3000")
     ap.add_argument("--page", help="another copy of the page's index.html (for a run with a part of the game cut out)")
     ap.add_argument("--skip", type=int, default=10, help="turns left out of the times (start)")
+    ap.add_argument("--gpu-canvas", action="store_true",
+                    help="first a render request of a host that draws canvases on its GPU (gpuCanvas, contract 9.12): "
+                         "the turns keep the canvas draws and do not raster them; the frame hashes are of the CPU "
+                         "raster of the kept draws (Canvas.realize), which must equal those of a run without it")
     args = ap.parse_args()
     frames = sorted(int(x) for x in args.frames.split(",") if x)
     width, height = 402 * args.scale, 874 * args.scale
@@ -48,6 +52,10 @@ def main():
     commands, animated = start.get("commands"), start.get("animated")
     clock = start.get("clock", 0) or 0
     initial, wake, full_sent = clock, start.get("nextWake"), False
+    if args.gpu_canvas:
+        engine.render(source, dict(layout, op="render", compositeLayers=1, compositeCanvas=True, gpuCanvas=True,
+                                   compositeHave=[], compositeShaders=0, zoomUnit=zoom, timelineMs=initial,
+                                   animationTime=0, checks=False))
     times, cpu, hashes, errors = [], [], {}, list(start.get("errors") or [])
     t = 0
     while len(times) < args.turns + args.skip or (frames and t <= frames[-1]):

@@ -29,7 +29,8 @@ fn ms_since(start: Instant) -> f64 {
 /// Optional: FOAFNAUT_LAYERS_HTML (default the ident page of tools/ios/pages),
 /// FOAFNAUT_LAYERS_POINTS (default 402x778), FOAFNAUT_LAYERS_STEP_MS (default 25),
 /// FOAFNAUT_LAYERS_SAMPLES (seconds, default 1.5,3,8,15,24,32), FOAFNAUT_LAYERS_OUT (a
-/// directory for the RGBA images of both paths at each sample).
+/// directory for the RGBA images of both paths at each sample), FOAFNAUT_LAYERS_GPU_CANVAS=1 (page
+/// canvases drawn by the GPU, contract 9.12, against the plain session's CPU raster).
 /// One JSON line for each sample and one for the run, on standard output.
 #[cfg(test)]
 pub(crate) mod layers_run {
@@ -709,6 +710,14 @@ pub(crate) mod layers_run {
                 request["compositeLayers"] = json!(1);
                 request["compositeHave"] = json!(compositor.cache.have());
                 request["compositeShaders"] = json!(compositor.shader_version());
+                if env("FOAFNAUT_LAYERS_GPU_CANVAS").as_deref() == Some("1") {
+                    // page canvases as textures that the GPU draws (contract 9.12, issue 1502):
+                    // the plain session's canvas is the CPU raster, the reference
+                    request["compositeCanvas"] = json!(true);
+                    request["gpuCanvas"] = json!(true);
+                    request["canvasImages"] = json!(compositor.canvas.images());
+                    request["canvasShaders"] = json!(compositor.canvas.shader_version());
+                }
                 request["layerLimits"] = json!({"textureDimension": device_limits.texture_dimension,
                     "layerBytes": layers::LAYER_BUDGET_BYTES, "pageBytes": layers::PAGE_BUDGET_BYTES});
                 if let Some(ids) = compositor.take_refused() {
