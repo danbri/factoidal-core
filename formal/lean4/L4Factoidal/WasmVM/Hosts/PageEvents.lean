@@ -393,6 +393,10 @@ def key (s : σ) (up : Bool) (init : String) (k : L4Factoidal.DOM.Editing.KeyInp
     let (s, prevented) := e.dispatchWith s target "keydown" init
     let summarySpace := space && !k.shift && !k.ctrl && !k.alt && !k.cmd && focusedSummary s
     let tab := k.key == "Tab" && !k.ctrl && !k.alt && !k.cmd
+    -- Esc is the close request of this platform (HTML §6.10.1): "the user agent must interpret
+    -- the key being pressed down as the close request", after its keydown, which a listener
+    -- may cancel; the page's close watchers are then processed (`@close-request`)
+    let escape := k.key == "Escape"
     let p := (e.host s).pointer
     let s := e.setPointer s { p with
       spaceSummary := if space && !again then none else p.spaceSummary
@@ -405,6 +409,7 @@ def key (s : σ) (up : Bool) (init : String) (k : L4Factoidal.DOM.Editing.KeyInp
         if summarySpace then
           if again || !focusedSummary s then s else
             e.setPointer s { (e.host s).pointer with spaceSummary := some target }
+        else if escape then (e.dispatch s 0 "@close-request").1
         else if tab then e.sequentialFocus s k.shift
         else
           match Hosts.Dom.keyCommandOf (e.host s).dom k, Hosts.Dom.keyHost (e.host s).dom with
@@ -661,6 +666,10 @@ def lowKey (s : σ) (down : Bool) (data : Keys.KeyData) (mods : Actions.Mods) (a
 
 /-- One low-level input event as the DOM events of the user. -/
 def dispatchLow (s : σ) (low : Actions.Low) : σ :=
+  -- HTML §6.4.1: an activation triggering input event gives the window user activation before
+  -- it is dispatched; the page's close watcher manager is told (`@activation`, HTML §6.10.2
+  -- "notify the close watcher manager about user activation")
+  let s := if L4Factoidal.WebDriver.Input.activates low then (e.dispatch s 0 "@activation").1 else s
   match low with
   | .key down data mods again => e.lowKey s down data mods again
   | .pointer phase type pointerId x y button buttons mods props =>

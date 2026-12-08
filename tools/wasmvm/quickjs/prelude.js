@@ -2084,6 +2084,8 @@
   let invokerActivation = () => {};
   // "pick an option" (HTML §4.10.7) and the select update notifications: set in the forms section
   let selectPick = () => {};
+  // close watchers (the popover section): user activation, a close request, the open dialogs of the page's start
+  let noteActivation = () => {}, closeRequest = () => false, startDialogs = () => {};
   const activation = (k, targetId) => {
     if (!htmlEl(k)) {
       // An SVG a element that is a link (SVG 2 §16.2; Lean names it the activation target):
@@ -19486,6 +19488,8 @@
     return undefined;
   };
   let focusedId = -1, focusVisible = false, keyboardFocus = true;
+  // autofocus (below): the document's autofocus processed flag, and the hooks of its candidates
+  let autofocusProcessed = false, autofocusDone = () => {}, noteAutofocus = () => {}, startAutofocus = () => {};
   const focusBits = (id, focused, visible = false) => {
     const bits = n.treeOp(id, 0, 31);
     if (typeof bits !== 'number' || bits < 0) return;
@@ -19610,6 +19614,81 @@
     n.setAttr = (id, name, value) => focusedType(id, name) ? updateInputType(id, () => setAttr(id, name, value)) : setAttr(id, name, value);
     n.removeAttr = (id, name) => focusedType(id, name) ? updateInputType(id, () => removeAttr(id, name)) : removeAttr(id, name);
   }
+  // Autofocus (HTML §6.6.7 "The autofocus attribute"): an element with `autofocus` that is
+  // inserted into the document becomes an autofocus candidate, while the document's
+  // "autofocus processed flag" is false; "flush autofocus candidates" runs in the next
+  // update of the rendering (an animation frame callback of the engine), before the
+  // page's callbacks that come after it. The focusable area of a candidate is Lean's
+  // (`DOM.Focus.focusTarget`, node_query 189).
+  {
+    const candidates = [];
+    let flushQueued = false;
+    autofocusDone = () => { candidates.length = 0; autofocusProcessed = true; };
+    // the document has a target element (the indicated part of its URL's fragment)
+    const hasTarget = () => {
+      let h = '';
+      try { h = location.hash; } catch { return false; }
+      if (h.length <= 1) return false;
+      let id = h.slice(1);
+      try { id = decodeURIComponent(id); } catch {}
+      return document.getElementById(id) !== null || document.querySelector(`a[name="${CSS.escape(id)}"]`) !== null;
+    };
+    const flush = () => {
+      flushQueued = false;
+      if (autofocusProcessed || candidates.length === 0) return;
+      if (focusCurrent() >= 0 || hasTarget()) { autofocusDone(); return; }
+      while (candidates.length > 0) {
+        const el = candidates.shift();
+        if (!el.isConnected) continue;
+        const t = focusQuery(nodeId(el), '');
+        if (t >= 0) {
+          autofocusDone();
+          n.query(t, 177, 'f');
+          focusMove(t);
+          return;
+        }
+      }
+    };
+    noteAutofocus = el => {
+      if (autofocusProcessed || !el.isConnected) return;
+      const i = candidates.indexOf(el);
+      if (i >= 0) candidates.splice(i, 1);
+      candidates.push(el);
+      if (!flushQueued) { flushQueued = true; n.frame(register(flush)); }
+    };
+    const insert0 = n.insert;
+    n.insert = (p, node, child) => {
+      const r = insert0(p, node, child);
+      if (r === 0 && !autofocusProcessed && info(node, 0) === 1 && typeof n0.attr(node, 'autofocus') === 'string' && info(node, 7) === 0) noteAutofocus(wrap(node));
+      return r;
+    };
+    startAutofocus = () => { if (!autofocusProcessed) for (const el of document.querySelectorAll('[autofocus]')) noteAutofocus(el); };
+  }
+  // The focus fixup rule (HTML §6.6.4 "focus fixup rule", run in "update the rendering" after
+  // the resize observations): a focused element that is no longer a focusable area (Lean,
+  // node_query 189) or no longer being rendered gives the focus to the viewport. A change of
+  // the tree or of an attribute while an element has the focus asks for one check; it runs in
+  // the frame after the next one, so the animation frame callbacks and resize observations of
+  // the frame of the change see the old focus. A dialog keeps the focus that its focusing
+  // steps gave it. Removal from the document is handled at once (focusCurrent).
+  {
+    let fixupQueued = false;
+    const fixup = () => {
+      fixupQueued = false;
+      const id = focusCurrent();
+      if (id < 0) return;
+      const el = wrap(id);
+      if (el instanceof named.HTMLDialogElement) return;
+      let shown = true;
+      try { shown = el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'; } catch {}
+      if (focusQuery(id, '') !== id || !shown) focusMove(-1);
+    };
+    const ask = () => { if (fixupQueued) return; fixupQueued = true; n.frame(register(() => { n.frame(register(fixup)); })); };
+    for (const k of ['setAttr', 'removeAttr', 'setText', 'insert', 'remove', 'replace']) {
+      const f = n[k];
+      n[k] = (...a) => { const r = f.apply(n, a); if (focusedId >= 0) ask(); return r; };
+    }
+  }
   // ==== end focus ==========================================================================
 
   // ==== popover: popovers, dialogs and their invoker buttons (HTML §6.12, §4.11.4, §4.10.6) ====
@@ -19664,6 +19743,8 @@
 
     // ---- popovers ----
     const showing = new Set(), modal = new Set();
+    // the close watcher of each showing auto popover (HTML §6.12.2 "show popover" step 20)
+    const popWatch = new Map();
     // the popover state each showing popover was shown with, and those being hidden (their
     // "popover showing or hiding" flag: a hide inside a hide fires no events)
     const shownKind = new Map(), hidingNow = new Set();
@@ -19692,6 +19773,7 @@
         if (!showing.has(id)) return;
       }
       showing.delete(id); shownKind.delete(id); setState(id, 1, false);
+      { const w = popWatch.get(id); if (w !== undefined) { popWatch.delete(id); cwDestroy(w); } }
       if (fire) queueToggle(el, 'open', 'closed', source);
     };
     // a showing popover that leaves the document hides with no events (the popover removing
@@ -19754,6 +19836,8 @@
       }
       watch();
       showing.add(id); shownKind.set(id, kindOf(el)); setState(id, 1, true);
+      // an auto popover's close watcher: a close request hides it, with events
+      if (kindOf(el) !== 'manual') popWatch.set(id, cwEstablish(() => true, () => { if (showing.has(id)) hidePop(el, true, null); }, () => true));
       queueToggle(el, 'closed', 'open', source);
     };
     const sourceOf = options => (options !== null && typeof options === 'object' && options.source !== undefined && options.source !== null ? options.source : null);
@@ -19768,8 +19852,192 @@
       return showing.has(id);
     });
 
-    // ---- dialog ----
+    // ---- close watchers (HTML §6.10.2 "Close watcher infrastructure") ----
+    // The window's close watcher manager is Lean's (`HTML.CloseWatchers`: its groups, the
+    // allowed number of groups, "next user interaction allows a new group", the window's
+    // history-action activation); this realm keeps its wire form and asks node_query 174 on the
+    // document ("w" commands) for each decision. A watcher here is its number and its cancel
+    // action, close action and get enabled state, which fire events and read the page.
+    let cwState = '', cwNext = 1;
+    const cwById = new Map();
+    const cwAsk = cmd => {
+      const r = n.query(0, 174, 'w' + cmd + '\u0000' + cwState);
+      if (typeof r !== 'string') return '';
+      const i = r.indexOf('\u0000');
+      if (i < 0) return '';
+      cwState = r.slice(i + 1);
+      return r.slice(0, i);
+    };
+    // "establish a close watcher"
+    const cwEstablish = (cancelAction, closeAction, enabled) => {
+      const w = { id: cwNext++, cancelAction, closeAction, enabled, running: false };
+      cwById.set(w.id, w);
+      cwAsk('e ' + w.id);
+      return w;
+    };
+    const cwActive = w => cwAsk('? ' + w.id) === '1';
+    // "destroy"
+    const cwDestroy = w => { cwAsk('d ' + w.id); cwById.delete(w.id); };
+    // "close": not active or not enabled, nothing; else destroy, then the close action
+    const cwClose = w => { if (!cwActive(w) || !w.enabled()) return; cwDestroy(w); w.closeAction(); };
+    // "request to close": Lean answers whether the cancel action may prevent the close
+    // (canPreventClose), or "" when the watcher is not active; a prevented close consumes the
+    // history-action activation
+    const cwRequestClose = (w, requireHistory) => {
+      if (!w.enabled() || w.running) return true;
+      const c = cwAsk('c ' + w.id + (requireHistory ? ' 1' : ' 0'));
+      if (c === '') return true;
+      const canPrevent = c === '1';
+      w.running = true;
+      let go = true;
+      try { go = w.cancelAction(canPrevent); } finally { w.running = false; }
+      if (!go && canPrevent) { cwAsk('x'); return false; }
+      cwClose(w);
+      return true;
+    };
+    // "process close watchers": the watchers Lean names, in its order, until one stops
+    const processCloseWatchers = () => {
+      let processed = false;
+      for (const id of cwAsk('p').split(',')) {
+        const w = cwById.get(Number(id));
+        if (w === undefined) continue;
+        if (w.enabled()) processed = true;
+        if (!cwRequestClose(w, true)) break;
+      }
+      cwAsk('q');
+      return processed;
+    };
+    // "notify the close watcher manager about user activation"
+    noteActivation = () => { cwAsk('a'); };
+    // a close request of the user (Esc, Lean decided: Hosts.PageEvents.key): its keydown was
+    // not canceled, so the close watchers are processed (HTML §6.10.1 "close request steps")
+    closeRequest = () => { startDialogs(); return processCloseWatchers(); };
+
+    // the CloseWatcher interface (HTML §6.10.3)
+    const cwInternal = new WeakMap();
+    class CloseWatcher extends EventTarget {
+      constructor(options = undefined) {
+        super();
+        const self = this;
+        const signal = options !== null && typeof options === 'object' ? options.signal : undefined;
+        if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError("Failed to construct 'CloseWatcher': member signal is not of type AbortSignal.");
+        const w = cwEstablish(
+          canPrevent => { const e = new Event('cancel', { cancelable: canPrevent }); state(e).trusted = true; return dispatch(self, e); },
+          () => { const e = new Event('close'); state(e).trusted = true; dispatch(self, e); },
+          () => true);
+        cwInternal.set(this, w);
+        if (signal !== undefined) {
+          if (signal.aborted) cwDestroy(w);
+          else signal.addEventListener('abort', () => cwDestroy(w), { once: true });
+        }
+      }
+      requestClose() { const w = cwInternal.get(this); if (w === undefined) throw new TypeError('Illegal invocation'); cwRequestClose(w, false); }
+      close() { const w = cwInternal.get(this); if (w === undefined) throw new TypeError('Illegal invocation'); cwClose(w); }
+      destroy() { const w = cwInternal.get(this); if (w === undefined) throw new TypeError('Illegal invocation'); cwDestroy(w); }
+    }
+    for (const name of ['cancel', 'close']) Object.defineProperty(CloseWatcher.prototype, 'on' + name, { get() { return handlerOf(this, name); },
+      set(f) { setHandler(this, name, f); }, configurable: true, enumerable: true });
+    def('CloseWatcher', CloseWatcher);
+
+    // ---- dialog (HTML §4.11.4) ----
+    // Each dialog's close watcher, request close return value and source, "enable close watcher
+    // for request close" and previously focused element; the document's open dialogs list. The
+    // computed closed-by state and the control of the dialog focusing steps are Lean's
+    // (`DOM.Dialog`, node_query 174).
     const D = named.HTMLDialogElement, returnValues = new WeakMap();
+    const dialogState = new WeakMap();
+    const dstate = el => { let s = dialogState.get(el); if (s === undefined) { s = { watcher: null, requestReturn: null, requestSource: null, forRequest: false, previous: null }; dialogState.set(el, s); } return s; };
+    const openDialogs = [];
+    const closedByOf = el => { const r = n.query(nodeId(el), 174, 'c'); return typeof r === 'string' && r !== '' ? r : 'none'; };
+    const isModal = el => modal.has(nodeId(el));
+    // "the dialog cleanup steps": out of the open dialogs list; the close watcher destroyed
+    const dialogCleanup = el => {
+      const i = openDialogs.indexOf(el);
+      if (i >= 0) openDialogs.splice(i, 1);
+      const s = dialogState.get(el);
+      if (s !== undefined && s.watcher !== null) { cwDestroy(s.watcher); s.watcher = null; }
+    };
+    // "the dialog setup steps": into the open dialogs list, and "set the dialog close watcher"
+    const dialogSetup = el => {
+      if (openDialogs.includes(el)) return;
+      openDialogs.push(el);
+      const s = dstate(el);
+      if (s.watcher !== null) cwDestroy(s.watcher);
+      s.watcher = cwEstablish(
+        canPrevent => { const e = new Event('cancel', { cancelable: canPrevent }); state(e).trusted = true; return dispatch(el, e); },
+        () => closeDialog(el, s.requestReturn, s.requestSource),
+        () => s.forRequest || closedByOf(el) !== 'none');
+      watchDialogs();
+    };
+    // The insertion, removing and attribute change steps of dialog elements: after a change of
+    // the tree or of an `open` attribute, each dialog that is open and connected is set up, and
+    // each dialog of the list that is not any more is cleaned up (a modal dialog that leaves the
+    // document is no longer modal).
+    const dialogSweep = () => {
+      for (const el of [...openDialogs]) {
+        if (el.hasAttribute('open') && el.isConnected) continue;
+        dialogCleanup(el);
+        if (!el.isConnected && modal.delete(nodeId(el))) setState(nodeId(el), 2, false);
+      }
+    };
+    const dialogAdd = el => { if (el instanceof D && el.hasAttribute('open') && el.isConnected) dialogSetup(el); };
+    let dialogsWatched = false;
+    const watchDialogs = () => {
+      if (dialogsWatched) return;
+      dialogsWatched = true;
+      for (const k of ['remove', 'replace', 'setText', 'removeAttr']) {
+        const f = n[k];
+        n[k] = (...a) => { const r = f.apply(n, a); if (openDialogs.length > 0 || modal.size > 0) dialogSweep(); return r; };
+      }
+      // light dismiss of open dialogs (HTML §4.11.5), after the popovers' (§6.12.6)
+      let downDialog = null;
+      // "find the nearest clicked dialog" is Lean's (DOM.Dialog.nearestClicked); the fact given
+      // is whether the point is outside the bounds of a target that is a dialog
+      const nearestClicked = e => {
+        const t = e.target;
+        if (!(t instanceof Node)) return null;
+        let outside = false;
+        if (t instanceof D) { const r = t.getBoundingClientRect(); outside = e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; }
+        const r = n.query(nodeId(t), 174, outside ? 'n1' : 'n0');
+        return typeof r === 'string' && r !== '' ? wrap(Number(r)) : null;
+      };
+      document.addEventListener('pointerdown', e => { if (e.isTrusted) startDialogs(); if (e.isTrusted && openDialogs.length) downDialog = nearestClicked(e); }, true);
+      document.addEventListener('pointerup', e => {
+        if (!e.isTrusted || !openDialogs.length) return;
+        const up = nearestClicked(e), down = downDialog;
+        downDialog = null;
+        const top = openDialogs[openDialogs.length - 1];
+        // the pointerup step of "light dismiss open dialogs" (DOM.Dialog.dismisses)
+        const idOf = x => (x === null ? '-' : String(nodeId(x)));
+        if (n.query(nodeId(top), 174, 'L' + idOf(down) + ',' + idOf(up)) !== '1') return;
+        const s = dstate(top);
+        if (s.watcher !== null) cwRequestClose(s.watcher, false);
+      }, true);
+    };
+    // the `open` attribute: set by the setter of the IDL attribute (Lean's reflection, no
+    // setAttr call), by setAttribute, and by the parser for the dialogs of the page's start
+    {
+      const setAttr0 = n.setAttr;
+      n.setAttr = (id, name, value) => {
+        const had = String(name).toLowerCase() === 'open' ? n0.attr(id, 'open') : undefined;
+        const r = setAttr0(id, name, value);
+        if (r === 0 && String(name).toLowerCase() === 'open' && typeof had !== 'string') dialogAdd(wrap(id));
+        return r;
+      };
+      const insert0 = n.insert;
+      n.insert = (p, node, child) => {
+        const r = insert0(p, node, child);
+        // an inserted dialog (a subtree that holds an open dialog is found at the next close
+        // request or press: startDialogs)
+        if (r === 0 && info(node, 0) === 1 && str(node, 0) === 'dialog' && typeof n0.attr(node, 'open') === 'string') dialogAdd(wrap(node));
+        if (openDialogs.length > 0 || modal.size > 0) dialogSweep();
+        return r;
+      };
+      const d = Object.getOwnPropertyDescriptor(D.prototype, 'open');
+      if (d && d.set) Object.defineProperty(D.prototype, 'open', { ...d, set(v) { const was = this.hasAttribute('open'); d.set.call(this, v); if (!was) dialogAdd(this); else if (openDialogs.length || modal.size) dialogSweep(); } });
+      startDialogs = () => { for (const el of document.querySelectorAll('dialog[open]')) dialogAdd(el); };
+    }
+    // "close the dialog" (HTML §4.11.4)
     const closeDialog = (el, result, source) => {
       if (!el.hasAttribute('open')) return;
       const id = nodeId(el);
@@ -19777,41 +20045,71 @@
       if (!el.hasAttribute('open')) return;
       queueToggle(el, 'open', 'closed', source);
       el.removeAttribute('open');
-      if (modal.delete(id)) setState(id, 2, false);
+      dialogCleanup(el);
+      const wasModal = modal.delete(id);
+      if (wasModal) setState(id, 2, false);
       if (result !== undefined && result !== null) returnValues.set(el, String(result));
-      const back = previousFocus.get(el);
-      previousFocus.delete(el);
-      if (back !== undefined && back >= 0 && connectedId(back)) { const t = focusQuery(back, ''); if (t >= 0) focusMove(t); }
+      const s = dstate(el);
+      s.requestReturn = null; s.requestSource = null;
+      const back = s.previous;
+      s.previous = null;
+      if (back !== null && back >= 0) {
+        // the focus goes back when it is in the dialog, or the dialog was modal
+        const f = focusCurrent();
+        let inside = false;
+        for (let k = f, i = 0; k >= 0 && i < 1 << 16; i++) { if (k === id) { inside = true; break; } const p = info(k, 1); k = p >= 0 ? p : (info(k, 0) === 11 ? info(k, 21) : -1); }
+        if ((inside || wasModal) && connectedId(back)) { const t = focusQuery(back, ''); if (t >= 0) focusMove(t); }
+      }
       task(() => { const e = new Event('close'); state(e).trusted = true; dispatch(el, e); });
     };
+    // "hide popovers until" for a dialog that shows: the auto popovers that do not hold it close
+    const hidePopoversFor = el => {
+      for (const k of [...showing].reverse()) {
+        if (!showing.has(k)) continue;
+        const o = wrap(k);
+        if (kindOf(o) === 'manual') continue;
+        if (o === el || o.contains(el)) break;
+        hidePop(o, true, null);
+      }
+    };
+    // `show()` and "show a modal dialog" (HTML §4.11.4)
     const openDialog = (el, asModal, source) => {
-      const id = nodeId(el), isModal = modal.has(id) && el.hasAttribute('open');
-      if (el.hasAttribute('open') && isModal === asModal) return;
+      const id = nodeId(el), wasModal = modal.has(id);
+      if (el.hasAttribute('open') && wasModal === asModal) return;
       if (el.hasAttribute('open')) throw new DOMException('The dialog is already open in the other way.', 'InvalidStateError');
       if (asModal && !el.isConnected) throw new DOMException('The dialog is not connected.', 'InvalidStateError');
       if (asModal && showing.has(id)) throw new DOMException('The dialog is a showing popover.', 'InvalidStateError');
       if (!fireToggle(el, 'beforetoggle', 'closed', 'open', true, source)) return;
       if (el.hasAttribute('open') || (asModal && (!el.isConnected || showing.has(id)))) return;
       queueToggle(el, 'closed', 'open', source);
+      if (asModal) { modal.add(id); setState(id, 2, true); }
       el.setAttribute('open', '');
-      if (asModal) { modal.add(id); setState(id, 2, true); for (const k of [...showing]) if (kindOf(wrap(k)) !== 'manual') hidePop(wrap(k), true, null); }
-      // the dialog focusing steps (HTML §4.11.4): the focus goes to the dialog's focus delegate,
-      // and comes back to the element that had it when the dialog closes
-      previousFocus.set(el, focusCurrent());
-      const t = focusQuery(id, 'd');
-      if (t >= 0) focusMove(t); else if (asModal) focusMove(-1);
+      dialogAdd(el);
+      dstate(el).previous = focusCurrent();
+      hidePopoversFor(el);
+      // the dialog focusing steps: the control is Lean's (the dialog's autofocus, its focus
+      // delegate, else the dialog itself; nothing when it is inert)
+      const r = n.query(id, 174, 'f');
+      const t = typeof r === 'string' && r !== '' ? Number(r) : -1;
+      if (t >= 0) { if (t !== id) n.query(t, 177, 'f'); focusMove(t); }
+      // "Empty topDocument's autofocus candidates. Set topDocument's autofocus processed flag to true."
+      autofocusDone();
     };
-    const previousFocus = new WeakMap();
     method(D, 'show', function show() { openDialog(this, false, null); });
     method(D, 'showModal', function showModal() { openDialog(this, true, null); });
-    method(D, 'close', function close(returnValue = undefined) { closeDialog(this, returnValue, null); });
+    method(D, 'close', function close(returnValue = undefined) { closeDialog(this, returnValue === undefined ? null : returnValue, null); });
+    // "request to close the dialog"
     const requestClose = (el, result, source) => {
-      if (!el.hasAttribute('open')) return;
-      const e = new Event('cancel', { cancelable: true }); state(e).trusted = true;
-      if (dispatch(el, e)) closeDialog(el, result, source);
+      if (!el.hasAttribute('open') || !el.isConnected) return;
+      const s = dstate(el);
+      if (s.watcher === null) dialogAdd(el);
+      if (s.watcher === null) return;
+      s.forRequest = true; s.requestReturn = result; s.requestSource = source;
+      try { cwRequestClose(s.watcher, false); } finally { s.forRequest = false; }
     };
-    method(D, 'requestClose', function requestClose_(returnValue = undefined) { requestClose(this, returnValue, null); });
+    method(D, 'requestClose', function requestClose_(returnValue = undefined) { requestClose(this, returnValue === undefined ? null : String(returnValue), null); });
     prop(D, 'returnValue', function () { return returnValues.get(this) ?? ''; }, function (v) { returnValues.set(this, String(v)); });
+    prop(D, 'closedBy', function () { return closedByOf(this); }, function (v) { this.setAttribute('closedby', String(v)); });
 
     // ---- invoker buttons: `commandfor` with `command`, and `popovertarget` ----
     const commands = ['toggle-popover', 'show-popover', 'hide-popover', 'close', 'request-close', 'show-modal'];
@@ -20663,6 +20961,11 @@
     dispatch(target, type, flags) {
       // not an event: the default action of a press, which only Lean asks for
       if (type === '@focus') { pressFocus(target); return ''; }
+      // user activation (HTML §6.4.1; Lean decided, WebDriver.Input.activates): the close
+      // watcher manager is told, and the window has history-action activation
+      if (type === '@activation') { noteActivation(); return ''; }
+      // a close request (HTML §6.10.1; Lean decided: Esc whose keydown was not canceled)
+      if (type === '@close-request') { return closeRequest() ? '' : 'none'; }
       if (type === '@focus-key') {
         n.query(target, 177, 'f');
         focusMove(target, true);
@@ -20763,7 +21066,7 @@
     },
     // A page starts: the content event handler attributes of its elements. The host may
     // run the prelude once on an empty document and copy that state for each page.
-    start() { if (ttStart !== null) ttStart(); scanHandlers(0, false); flushViolations(); imgStart(); noteEmptyScripts(); },
+    start() { if (ttStart !== null) ttStart(); scanHandlers(0, false); flushViolations(); imgStart(); noteEmptyScripts(); startDialogs(); startAutofocus(); },
     script(id) { currentScript = id < 0 ? null : wrap(id); const d = id < 0 ? 0 : info(id, 7); scriptDocument = d > 0 ? wrap(d) : null; if (d > 0 && ttDoc !== null) ttDoc(d); },
     url(u) { href = String(u); creationHref = href; },
     release(id) { if (!kept.has(id)) callbacks.delete(id); },

@@ -42,6 +42,8 @@ import L4Factoidal.HTML.Dimension
 import L4Factoidal.HTML.TextSelection
 import L4Factoidal.DOM.FormValidity
 import L4Factoidal.DOM.Focus
+import L4Factoidal.DOM.Dialog
+import L4Factoidal.HTML.CloseWatchers
 import L4Factoidal.HTML.InnerText
 import L4Factoidal.HTML.Sanitizer
 import L4Factoidal.HTML.TrustedTypes
@@ -1100,6 +1102,13 @@ def domOpM (id op : Nat) (q : String) : Op String := do
   | 189 =>
     let n ← nodeArg d id
     return L4Factoidal.DOM.Focus.answer d n q
+  -- 174: dialogs and close watchers. `q` "w" then a command: the window's close watcher
+  -- manager (`HTML.CloseWatchers.answer`); else the dialog decisions on node `id`
+  -- (`DOM.Dialog.answer`: computed closed-by state, focusing steps, light dismiss)
+  | 174 =>
+    if q.startsWith "w" then return L4Factoidal.HTML.CloseWatchers.answer (q.drop 1).toString
+    let n ← nodeArg d id
+    return L4Factoidal.DOM.Dialog.answer d n q
   -- 191: the text of `innerText` for the collected items `q` (`HTML.InnerText.answer`)
   | 191 => return L4Factoidal.HTML.InnerText.answer q
   -- 192: the methods of a Sanitizer and the preparation of a configuration

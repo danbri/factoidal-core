@@ -192,13 +192,13 @@ private def el (lname : String) (attrs : List (String × String)) (parent : Opti
   { type := .element, ns := some htmlNS, lname, parent, kids := kids.toArray, states,
     attrs := (attrs.map fun (k, v) => ({ lname := k, value := v } : Attr)).toArray }
 
-/-- 0 document > dialog(1, modal) > [div(2), button tabindex=-1(3), button(4)];
+/-- 0 document > dialog open(1, modal) > [div(2), button tabindex=-1(3), button(4)];
 dialog(5) > [input(6), button autofocus(7)]; dialog autofocus(8) > button(9); dialog(10) > p(11);
 div inert(12) > dialog(13) > button(14); dialog closedby=any(15). -/
 private def tree : Dom :=
   { nodes := #[
       { type := .document, kids := #[1, 5, 8, 10, 12, 15] },
-      el "dialog" [] (some 0) [2, 3, 4] 2, el "div" [] (some 1) [], el "button" [("tabindex", "-1")] (some 1) [],
+      el "dialog" [("open", "")] (some 0) [2, 3, 4] 2, el "div" [] (some 1) [], el "button" [("tabindex", "-1")] (some 1) [],
       el "button" [] (some 1) [],
       el "dialog" [] (some 0) [6, 7], el "input" [] (some 5) [], el "button" [("autofocus", "")] (some 5) [],
       el "dialog" [("autofocus", "")] (some 0) [9], el "button" [] (some 8) [],
@@ -228,7 +228,7 @@ private def tree : Dom :=
 /-- Says: light dismiss closes only a dialog whose computed closed-by state is Any. -/
 theorem dismisses_any (down up : Option NodeId) (top : NodeId) (s : ClosedBy)
     (h : dismisses down up top s = true) : s = .any := by
-  simp [dismisses] at h
-  exact h.2.2
+  simp only [dismisses, Bool.and_eq_true, beq_iff_eq] at h
+  exact h.2
 
 end L4Factoidal.DOM.Dialog
