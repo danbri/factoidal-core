@@ -725,12 +725,47 @@ private def runReplayAux (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance) :
         | .ok tail => .ok ⟨tail.final, .step input out h hc tail.trace⟩
       else .error (.continuity index)
 
+/-- Kind: bounded admission predicate equivalence.
+Says: the bounded prefix inspection admits exactly the lists within the bound.
+Does not say: an admitted block is valid, or give a native time measurement. -/
+theorem replay_count_fits (n : Nat) (xs : List ReplayInput) :
+    TransactionList.countFits n xs = true ↔ xs.length ≤ n := by
+  induction n generalizing xs with
+  | zero =>
+    cases xs <;> simp [TransactionList.countFits]
+  | succ n ih =>
+    cases xs with
+    | nil => simp [TransactionList.countFits]
+    | cons x rest =>
+      simpa [TransactionList.countFits, List.length_cons, Nat.succ_le_succ_iff] using ih rest
+
 def runReplay (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (parent anchor : Array UInt8) (inputs : List ReplayInput) :
     Except ReplayError (ReplayChecked a c ⟨parent, anchor, none⟩ inputs) :=
-  if inputs.length > maxReplayBlocks then .error .resourceLimit
+  if !TransactionList.countFits maxReplayBlocks inputs then .error .resourceLimit
   else if inputs.isEmpty then .error .empty
   else runReplayAux a c maxReplayBlocks 0 ⟨parent, anchor, none⟩ inputs
+
+/-- Kind: whole-entry executable equivalence.
+Says: bounded-prefix admission preserves the previous length-based entry,
+including refusal precedence and the complete dependent result.
+Does not say: normative Ethereum refinement or a native cost theorem. -/
+theorem replay_entry_equiv (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor : Array UInt8) (inputs : List ReplayInput) :
+    runReplay a c parent anchor inputs =
+      (if inputs.length > maxReplayBlocks then .error .resourceLimit
+       else if inputs.isEmpty then .error .empty
+       else runReplayAux a c maxReplayBlocks 0 ⟨parent, anchor, none⟩ inputs) := by
+  by_cases h : inputs.length > maxReplayBlocks
+  · have hf : TransactionList.countFits maxReplayBlocks inputs = false := by
+      cases he : TransactionList.countFits maxReplayBlocks inputs with
+      | false => rfl
+      | true =>
+        exact False.elim (Nat.not_le_of_gt h ((replay_count_fits maxReplayBlocks inputs).mp he))
+    simp [runReplay, hf, h]
+  · have hf : TransactionList.countFits maxReplayBlocks inputs = true :=
+      (replay_count_fits maxReplayBlocks inputs).mpr (Nat.le_of_not_gt h)
+    simp [runReplay, hf, h]
 
 /-- Kind: executable replay linkage.
 Says: every input in order has an actual successful runCancunBlock equation;
@@ -750,8 +785,11 @@ theorem replay_limit (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (parent anchor : Array UInt8) (inputs : List ReplayInput)
     (h : inputs.length > maxReplayBlocks) :
     runReplay a c parent anchor inputs = .error .resourceLimit := by
-  simp only [runReplay, if_pos h]
+  rw [replay_entry_equiv]
+  simp only [if_pos h]
 
+#print axioms replay_count_fits
+#print axioms replay_entry_equiv
 #print axioms replay_source
 #print axioms replay_limit
 
