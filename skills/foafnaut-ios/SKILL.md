@@ -516,6 +516,25 @@ CLOCK_PROCESS_CPUTIME_ID 12. The process facts of the record (`rssMb`, `threads`
 `/proc/self/status` and are 0 on iOS. Not yet compiled on the Mac or run on the phone when written:
 run `phone.sh host` (trap 16) before a build with it.
 
+**Text input in page controls (2026-12-08, https://github.com/danbri/factoidal-core/issues/1473).**
+Owner, on the iPhone: "Settings field for Bookmarks Pod is tiny, not selectable, therefore no way to
+post/paste/type or save, despite button. Same for token." Three causes: (a) the engine gave a text
+control no focus on a touch tap (only a mouse press ran the focus steps; now the tap runs them before
+the click, as the compatibility `mousedown` of Touch Events §8 does: `lowPointer` in
+`WasmVM/Hosts/PageEvents.lean`); (b) the phone hosts sent keys only to the address field and never
+followed a turn's `navigate` (form submission); (c) Settings had no viewport `meta`, so boring mode
+laid it out at 980 CSS px. Now each script turn has `textEntry` `{type}` while the focus is in a text
+control or an editing host (`WebScripts.textEntryFields`); `frame_loop.rs` (iOS asynchronous host and
+Android) sets the keyboard bit while a turn has it, sends text, Return, Backspace and a paste to the
+page (`bpk_view_page_key`, action `key`, the desktop key wire), hides the keyboard on Escape until the
+next touch, and routes `navigate` through the engine (`bpk_view_page_form`, `BrowserView::form`, the
+desktop's `form_input`). The UITextInput copy is empty for a page control, with its type (URL
+keyboard for `url`, secure entry for `password`). Not done: the main-thread loop
+(`-BubblePopAsyncLoop 0`) sends no keys to the page; the control's value and caret are not in the
+UITextInput copy (autocorrection has no context). Test: `python3 tools/ios/test_page_text_input.py
+--lib LIB`. A typed `foafnaut://settings?pod=...` in the address bar is refused ("no such page"): a
+typed address or a link never changes a setting; only the Settings form does.
+
 **New pictures and `compositeSame` (2026-12-08, https://github.com/danbri/factoidal-core/issues/1511,
 ident page frame rate on the phone).** A render call that answers 2 (`compositeSame`) shows no new
 picture because the engine's composite ops are byte for byte those of the picture on screen, with no

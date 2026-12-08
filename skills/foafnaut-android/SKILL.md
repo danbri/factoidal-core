@@ -216,6 +216,11 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
   core, engine (from the iOS script), check, host, apk, install, logcat.
 - `tools/android/test_build_android.py`: Linux test; uses the synthetic tree of
   `tools/ios/test_build_device.py`.
+- Text controls of a page (2026-12-08, issue 1473): the keyboard bit of `bpk_loop_tick` is also set
+  while a script turn has `textEntry`, and `bpk_loop_key` then sends the keys to the page; the Java
+  needs no change. `EditorInfo` stays a URI field with no suggestions, also for a password control
+  (a gap: Android has no secure-entry flag for it yet). Test of the shared path:
+  `tools/ios/test_page_text_input.py --lib LIB`.
 - `tools/android/test_ime_text.py`: compiles `ImeText.java` with `tests/ImeTextTest.java` (javac, no
   Android SDK) and runs the keyboard edit sequences.
 - `tools/android/jni-host/`: `libfoafnaut.so`. `build.rs` links the Lean archives (one
