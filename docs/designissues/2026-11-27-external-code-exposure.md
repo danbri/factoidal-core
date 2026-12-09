@@ -56,6 +56,20 @@ which move bytes and decide nothing).
 | AES, PBKDF2 on JavaScript hosts (`npm/factoidal/lib/cipher-host.mjs`) | the host's WebCrypto (`globalThis.crypto.subtle`): OpenSSL in Node, aws-lc in Deno, the browser's own | per runtime above |
 | Tor relay crypto | ring, curve25519-dalek, aes and others from `Cargo.lock` | locked versions |
 
+## Test oracles (not on any run-time path)
+
+Code in this section runs only in test tools. No Factoidal artifact (npm package, wasm, native
+binary, Foafnaut host) links it or calls it. A difference between it and the Lean engine is a test
+result, never an answer that a user gets.
+
+| Oracle | External code, version measured 2026-12-09 | What it decides in the test | Where |
+| --- | --- | --- | --- |
+| Sophia differential (https://github.com/danbri/factoidal-core/issues/1563) | `sophia` 0.10.0 with `sophia_api`, `sophia_turtle`, `sophia_xml`, `sophia_c14n`, `sophia_isomorphism`, `sophia_inmem`, `sophia_iri`, `sophia_term`, `sophia_resource`, `sophia_bcp47`, `sophia_jsonld` (all 0.10.0, exact pins); under them `oxrdfxml` 0.2.5 (Sophia's RDF/XML parser is Oxigraph's), `oxiri` 0.2.11, `oxilangtag` 0.1.6, `json-ld` 0.15.1, `sha2` 0.11.3, `regex` 1.13.2; 132 packages in `tools/differential/sophia/Cargo.lock` | The second outcome for each W3C RDF syntax, RDF 1.2 canonical form and RDFC-1.0 test, and one of the two graph comparators | `tools/differential/sophia/`, run by `tools/sophia-differential.py` |
+
+Command for the versions: `grep -A1 '^name' tools/differential/sophia/Cargo.lock`. The RDF/XML
+column of the Sophia results measures `oxrdfxml`, not Sophia's own code. `sophia_jsonld` is built
+but not yet run (JSON-LD is not in the first join; see the design record).
+
 ## Rules for keeping this true
 
 - A change that adds a runtime call, a crate, an npm dependency or a vendored library adds or

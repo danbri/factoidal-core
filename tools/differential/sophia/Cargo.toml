@@ -1,0 +1,14 @@
+[package]
+name = "sophia-oracle"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Test oracle only: runs Sophia on the W3C RDF test files. Never linked into a Factoidal artifact (issue 1563)."
+
+[workspace]
+
+[dependencies]
+sophia = { version = "=0.10.0", features = ["xml", "jsonld"] }
+sophia_c14n = "=0.10.0"
+sophia_isomorphism = "=0.10.0"
+serde_json = "1"
