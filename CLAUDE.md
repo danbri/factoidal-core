@@ -1964,6 +1964,12 @@ the foaflet faces animation". So the portfolio pages are files of `labs/demos/fo
 (`portfolio.html`, linked from the Hub index); the apps link them and do not hold copies. The engine copies of
 commit cc79def5 are removed, so the XForms size budget raise above is not used.
 
+Owner, 2026-12-09, verbatim, with three iPhone screenshots of the Gutenberg Alice e-text: "Please set ios and moto
+settings pages up with a font size scale and a default bassd on this ^^^.  Also consider issue that pinch and stretch
+for resizing is slow." Measured from the screenshots: today about 6 pt body text (110 characters per line); first
+readable about 15 pt; comfortable about 17 to 18 pt (38 characters per line). Work and numbers:
+https://github.com/danbri/factoidal-core/issues/1568 (text size scale, readable default, fast pinch zoom).
+
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
 
 Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we
