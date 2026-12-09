@@ -2126,3 +2126,36 @@ tile's node list on the main thread and marks a new part of the page as shared; 
 Open: the first task of a page (61 to 66 ms on this VM), and the median cost of the shared
 objects; a fling that reaches a tile less than about 3 frames after its task started still waits
 for it. Not measured on the phone.
+
+### 14.2 A frame does not wait for a tile (2026-12-09)
+
+Work: https://github.com/danbri/factoidal-core/issues/1495 (moto g06: scroll frames of 285 to
+572 ms on the new tab page, build cb4f59ee6a). Section 14.1 left one wait: a frame that draws a
+tile whose task has not ended takes it with `Task.get`, and a drawn tile with no task is made in
+the frame.
+
+Change: before each request the engine's IO entry reads which tile tasks have ended
+(`WebLayers.markReady`, `IO.hasFinished`, which does not wait). When the host has shown a frame
+of the page's layout (`Fixed.group`, `State.shownGroups`), a drawn tile that is not ready is not
+drawn in this frame: its task starts if it has none, and a later frame draws it. The clear colour
+shows in its place (white; the page background is not used yet), as WebKit and Chrome show an
+empty area while a tile is not ready. The answer gives `compositeDeferred` (tiles not drawn) and
+`compositeWaited` (drawn tiles that the frame made or waited for). The first frame of a layout
+still makes its tiles. The logical model (`Id`) does not run `markReady` and keeps the rule of
+14.1. Check: `#guard readyRun` in `WebLayers.lean`; frame budget page `long-text-fling-android`
+(`scrollTileWaitFrames` and `scrollFallbackFrames`, budget 0).
+
+Measured (Linux, 4 vCPU, load about 1; `long-text.html` at 377 x 794 points, scale 1.91, the moto
+g06 view; `replay-frame-loop.py --composite --wheel --native-links --fling -6 --step 16 --pace`,
+160 frames; libraries of cac85108 and of this change, two runs each):
+
+| | render p50 | frames above 16 ms after frame 1 | tile frames deferred |
+|---|---|---|---|
+| before, runs 1 and 2 | 2.34, 2.30 ms | frame 3: 66 ms, 71 ms (a tile wait) | 0, 0 |
+| after, runs 1 and 2 | 2.38, 2.16 ms | none; frame 6: 36 ms (no raster made) | 6, 8 |
+
+Not the cause of the moto defect, as far as Linux shows: the new tab page is 3 tiles high (2,600
+rows at scale 1.91), its first frame makes all of them, and a fling or touch swipes with the moto
+fields give no engine frame above 2.2 ms after the first and no layout. The long phone frames
+are probably in a host stage (pipeline creation, upload, acquire or present on the Mali-G52); the
+`bubblepopFrameSplit` lines of the phone run name the stage. Open on issue 1495.

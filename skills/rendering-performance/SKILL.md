@@ -664,6 +664,16 @@ older page file with no sound at load, and their frame rates were read as "with 
     phone stopped responding after about 70 s. Before a speed result for a page with scripts, run it for
     90 s or more and report the turn, the render and the process memory against game time (record
     section 7 of `docs/designissues/2026-12-09-particle-rex-speed.md` has the harness).
+38. A frame must not wait for a worker task (issue https://github.com/danbri/factoidal-core/issues/1495,
+    2026-12-09): a scroll frame that drew a tile took the tile's sections with `Task.get`, and a frame
+    that reached a tile with no task made it in the frame (66 to 71 ms on the Linux VM; about 6 times
+    that on a moto g06). Now the engine reads which tasks have ended before each request
+    (`WebLayers.markReady`, `IO.hasFinished`) and a tile that is not ready is drawn in a later frame
+    (`compositeDeferred`). Check: page `long-text-fling-android` of `tools/frame-budget.py`
+    (`scrollTileWaitFrames` 0). Before you blame the engine for a long phone frame, read the
+    `bubblepopFrameSplit` line of that frame: on the moto new tab page the Linux replay with the
+    phone's fields gave no engine frame above 2.2 ms. Record: section 14.2 of
+    `docs/designissues/2026-12-03-gpu-compositor-layers.md`.
 ## Not measured or not built yet
 
 GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply
