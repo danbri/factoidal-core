@@ -50,17 +50,22 @@ classic script; "module" and "importmap" (ASCII case-insensitive) are those; any
 is a data block. -/
 def kindOfTypeString (s : String) : Kind :=
   let l := asciiLower s
-  -- only the JavaScript MIME type check strips ASCII whitespace; "module" and "importmap"
-  -- are matched on the value as written (https://github.com/whatwg/html/issues/13012; WPT
-  -- import-maps/type-whitespace.html, module/type.html)
-  if jsEssences.contains (strip l) then .classic
+  if jsEssences.contains l then .classic
   else if l == "module" then .module
   else if l == "importmap" then .importmap
   else .data
 
 /-- The kind of a script element with these `type` and `language` attribute values
 (`none`: the attribute is absent). -/
-def kind (type language : Option String) : Kind := kindOfTypeString (typeString type language)
+def kind (type language : Option String) : Kind :=
+  match type with
+  -- step 11: the `type` value with ASCII whitespace stripped is checked for a JavaScript MIME
+  -- type essence; "module" and "importmap" are matched on the value as written
+  -- (https://github.com/whatwg/html/issues/13012; WPT import-maps/type-whitespace.html,
+  -- module/type.html); the `language` path is not stripped
+  | some t => if !t.isEmpty && jsEssences.contains (asciiLower (strip t)) then .classic
+              else kindOfTypeString (typeString type language)
+  | none => kindOfTypeString (typeString type language)
 
 /-- The wire name of a kind, for the page objects and the document loader. -/
 def Kind.name : Kind → String
