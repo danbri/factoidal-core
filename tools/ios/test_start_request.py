@@ -57,12 +57,26 @@ check("bit 256 of bpk_view_input runs the engine's copy or share action",
 # {"paste":MODE}); iOS shows the person a paste notice at each read.
 reads = [line for line in view.splitlines() if "UIPasteboard.generalPasteboard.string" in line
          and "UIPasteboard.generalPasteboard.string =" not in line]
-check("the view reads UIPasteboard in one place: the engine's paste host action",
-      len(reads) == 1 and "= UIPasteboard.generalPasteboard.string;" in host_action
+# Issue 1555: a paste that a system control starts (paste:, UIPasteControl) reads with no prompt;
+# the view keeps that text for the engine's paste host action. Only the engine's menu row reads in
+# the host action.
+paste_action = view[view.index("- (void)paste:(id)sender {"):]
+paste_action = paste_action[:paste_action.index("\n}\n") + 3]
+check("the view reads UIPasteboard in two places: paste: and the engine's paste host action",
+      len(reads) == 2 and "granted ? _grantedPaste : UIPasteboard.generalPasteboard.string;" in host_action
+      and "[self grantPaste:UIPasteboard.generalPasteboard.string];" in paste_action
       and "bpk_view_paste(_host, [action[@\"paste\"] UTF8String]" in host_action)
 check("Command-V, C, X and A reach the engine as key facts through the standard edit actions",
-      "- (void)paste:(id)sender { [self editKey:UIKeyboardHIDUsageKeyboardV]; }" in view
+      "[self editKey:UIKeyboardHIDUsageKeyboardV];" in paste_action
       and "action == @selector(paste:)" in view and "canPerformAction:(SEL)action withSender:" in view)
+check("the keyboard bar has the system paste key (UIPasteControl) with the view as its target",
+      "[[UIPasteControl alloc] initWithConfiguration:pasteLook]" in view and "pasteKey.target = self;" in view
+      and "bar.items = @[ paste, space, hide ];" in view
+      and "- (void)pasteItemProviders:(NSArray<NSItemProvider *> *)itemProviders {" in view
+      and "initWithAcceptableTypeIdentifiers:" in view)
+check("a kept paste is used once and only for a short time",
+      "_pasteGranted && CACurrentMediaTime() - _grantedPasteAt < 5.0" in host_action
+      and host_action.count("_grantedPaste = nil;") == 1 and "_pasteGranted = NO;" in host_action)
 check("the view host exports bpk_view_paste and asks for the pasteboard with bit 256",
       "unsafe extern \"C\" fn bpk_view_paste(" in open(os.path.join(HERE, "view-host", "src", "lib.rs")).read()
       and "view.host_action = Some(json!({\"paste\":mode}));" in open(os.path.join(HERE, "view-host", "src", "lib.rs")).read())

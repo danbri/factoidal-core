@@ -494,6 +494,13 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     NSInteger _floatingSteps;
     // The bar above the software keyboard (inputAccessoryView), made once.
     UIToolbar *_keyboardBar;
+    // A paste that the person started with a system control (UIPasteControl in the keyboard bar,
+    // the edit menu, the keyboard's paste key, Command-V; issue 1555): iOS gives the text with no
+    // "Allow Paste" prompt. It is kept here, for a short time only, for the engine's paste host
+    // action that the Command-V key fact makes the engine ask for. Lean still decides the edit.
+    BOOL _pasteGranted;
+    NSString *_grantedPaste;
+    CFTimeInterval _grantedPasteAt;
     // The kind of the page's focused text control ("url", "password", ...; the view host's field
     // copy says "page":true), or nil when the keyboard is for the address field (issue 1473).
     NSString *_pageTextType;
@@ -1218,6 +1225,8 @@ static void logRuntimeError(NSString *problem) {
     if (!focused) {
         _marked = NSMakeRange(NSNotFound, 0);
         _pageMarkedText = nil;
+        _pasteGranted = NO;
+        _grantedPaste = nil;
     }
     if (focused && !self.isFirstResponder) [self becomeFirstResponder];
     else if (!focused && self.isFirstResponder) [self resignFirstResponder];
@@ -1240,7 +1249,13 @@ static void logRuntimeError(NSString *problem) {
     [self browserInput:kBrowserKey x:0 y:0 key:usage flags:2];
 }
 
-- (void)paste:(id)sender { [self editKey:UIKeyboardHIDUsageKeyboardV]; }
+// A paste: from the edit menu, the keyboard's paste key or Command-V is a paste that the person
+// started with a system control, so iOS 16 and later let the app read the pasteboard here with no
+// prompt (issue 1555). The text waits for the engine's paste host action (takeHostAction).
+- (void)paste:(id)sender {
+    [self grantPaste:UIPasteboard.generalPasteboard.string];
+    [self editKey:UIKeyboardHIDUsageKeyboardV];
+}
 - (void)copy:(id)sender { [self editKey:UIKeyboardHIDUsageKeyboardC]; }
 - (void)cut:(id)sender { [self editKey:UIKeyboardHIDUsageKeyboardX]; }
 - (void)selectAll:(id)sender { [self editKey:UIKeyboardHIDUsageKeyboardA]; }
@@ -1602,11 +1617,61 @@ static void logRuntimeError(NSString *problem) {
             [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace
                                                           target:nil
                                                           action:nil];
-        bar.items = @[ space, hide ];
+        // The system paste key (issue 1555): a paste from it shows no "Allow Paste" prompt.
+        UIPasteControlConfiguration *pasteLook = [[UIPasteControlConfiguration alloc] init];
+        pasteLook.displayMode = UIPasteControlDisplayModeIconAndLabel;
+        pasteLook.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        UIPasteControl *pasteKey = [[UIPasteControl alloc] initWithConfiguration:pasteLook];
+        pasteKey.frame = CGRectMake(0, 0, 96, 32);
+        pasteKey.target = self;
+        UIBarButtonItem *paste = [[UIBarButtonItem alloc] initWithCustomView:pasteKey];
+        bar.items = @[ paste, space, hide ];
         [bar sizeToFit];
         _keyboardBar = bar;
     }
     return _keyboardBar;
+}
+
+/// The types that UIPasteControl in the keyboard bar accepts for this view (its target): text and
+/// addresses. A getter, not the setter: the setter of a UIView also accepts drops.
+- (UIPasteConfiguration *)pasteConfiguration {
+    return [[UIPasteConfiguration alloc] initWithAcceptableTypeIdentifiers:@[ @"public.text", @"public.url" ]];
+}
+
+/// UIPasteControl (the paste key of the keyboard bar) gives the pasteboard items here, with no
+/// prompt (issue 1555). The text then goes to the engine as a Command-V paste does.
+- (void)pasteItemProviders:(NSArray<NSItemProvider *> *)itemProviders {
+    NSItemProvider *provider = itemProviders.firstObject;
+    if (!provider) return;
+    __weak BubblePopView *weakSelf = self;
+    void (^deliver)(NSString *) = ^(NSString *text) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BubblePopView *view = weakSelf;
+            if (!view || !view->_addressFocused) return;
+            [view grantPaste:text];
+            [view editKey:UIKeyboardHIDUsageKeyboardV];
+        });
+    };
+    if ([provider canLoadObjectOfClass:NSString.class]) {
+        [provider loadObjectOfClass:NSString.class
+                  completionHandler:^(id<NSItemProviderReading> object, NSError *error) {
+                      (void)error;
+                      deliver([object isKindOfClass:NSString.class] ? (NSString *)object : nil);
+                  }];
+    } else if ([provider canLoadObjectOfClass:NSURL.class]) {
+        [provider loadObjectOfClass:NSURL.class
+                  completionHandler:^(id<NSItemProviderReading> object, NSError *error) {
+                      (void)error;
+                      deliver([object isKindOfClass:NSURL.class] ? ((NSURL *)object).absoluteString : nil);
+                  }];
+    }
+}
+
+/// Keeps the text of a paste that a system control started, for the next paste host action.
+- (void)grantPaste:(NSString *)text {
+    _pasteGranted = YES;
+    _grantedPaste = [text copy];
+    _grantedPasteAt = CACurrentMediaTime();
 }
 
 - (void)hideKeyboardPressed {
@@ -3058,7 +3123,13 @@ static double median(double *values, int count) {
         return;
     }
     if ([action[@"paste"] isKindOfClass:NSString.class]) {
-        NSString *text = UIPasteboard.generalPasteboard.string;
+        // The text of a paste that a system control started (paste:, pasteItemProviders:) has no
+        // prompt. A paste that only the engine's menu row "Paste" started reads the pasteboard
+        // here, and iOS asks the person "Allow Paste" (issue 1555).
+        BOOL granted = _pasteGranted && CACurrentMediaTime() - _grantedPasteAt < 5.0;
+        NSString *text = granted ? _grantedPaste : UIPasteboard.generalPasteboard.string;
+        _pasteGranted = NO;
+        _grantedPaste = nil;
         if (_async) {
             bpk_async_paste(_async, [action[@"paste"] UTF8String], text ? text.UTF8String : NULL);
             [self wakeAsync];
