@@ -513,12 +513,19 @@ def hitAt (s : σ) (x y : Int) : σ × Nat :=
       | some (_, f) => (f (x.toNat * 65536 + y.toNat) 35 "").bind Input.hitOf
       | none => none
   -- HTML §6.3: "Hit-testing must act as if the 'pointer-events' CSS property were set to
-  -- 'none'" on an inert node; with the rest of the page inert under a modal dialog, the event
-  -- goes to the document element
+  -- 'none'" on an inert node. Content outside the modal dialog that blocks the document is
+  -- under that dialog's `::backdrop`, which covers the viewport and whose events target the
+  -- dialog (HTML §4.11.5, "a pointer event that hits the ::backdrop pseudo element of a dialog
+  -- will result in event having a target of the dialog element itself"); a node inert only
+  -- by an `inert` attribute gives the event to the document element
   (s, match Input.pointerTarget none hit with
     | some n =>
       let el := elementOf d n
-      if L4Factoidal.DOM.Focus.inert d (L4Factoidal.DOM.Focus.blockingDialog d) el then (d.documentElement 0).getD 0 else el
+      let blk := L4Factoidal.DOM.Focus.blockingDialog d
+      if !L4Factoidal.DOM.Focus.inert d blk el then el
+      else match blk with
+        | some b => if L4Factoidal.DOM.Focus.inert d none el then (d.documentElement 0).getD 0 else b
+        | none => (d.documentElement 0).getD 0
     | none => (d.documentElement 0).getD 0)
 
 /-- Dispatch the events of a plan (`Input.boundary`), each with the init of its related
