@@ -72,6 +72,15 @@ DEMOS = [
     {"id": "06-xslt4", "part": "Part 3. What no other browser has", "title": "XSLT 4.0 in the browser", "listed": True,
      "claim": "xslt-claim-06-xslt4", "phones": {}, "ext": "xml",
      "limits": []},
+    {"id": "07-webcrypto", "part": "Part 3. What no other browser has", "title": "Verified cryptography in the page",
+     "listed": True, "claim": "crypto-claim-07-webcrypto", "phones": {}, "areas": ["webcrypto"],
+     "source_theorems": [("formal/lean4/L4Factoidal/WasmVM/Hosts/WebApi.lean",
+                          "L4Factoidal.WasmVM.Hosts.WebApi.subtle_sign_no_usage"),
+                         ("formal/lean4/L4Factoidal/WasmVM/Hosts/WebApi.lean",
+                          "L4Factoidal.WasmVM.Hosts.WebApi.subtle_exportKey_blind")],
+     "limits": [{"text": "Algorithms with no verified implementation are refused: AES outside x86-64, RSA key "
+                         "generation, P-384 and P-521, Ed448 and X448, and the post-quantum ML-KEM and ML-DSA "
+                         "(libcrux approved on 9 December 2026, not yet in the browser).", "issue": 1551}]},
 ]
 PARTS = ["Part 1. Standards competence", "Part 2. The real web on phones",
          "Part 3. What no other browser has", "Part 4. Evidence"]
@@ -504,6 +513,42 @@ def theorems(ev, i):
     return "\n".join(out)
 
 
+def source_theorem(path, name):
+    """A theorem not in the claims register: its line and its doc comment's "Says:" and
+    "Does not say:" text, read from the source file."""
+    text = (ROOT / path).read_text()
+    lines = text.splitlines()
+    line = theorem_line(path, name)
+    if line is None:
+        raise SystemExit(f"{path}: theorem {name} not found")
+    before = "\n".join(lines[:line - 1])
+    doc = before[before.rindex("/--") + 3:before.rindex("-/")]
+    doc = " ".join(doc.split())
+    says = doc.split("Says:", 1)[1].split("Does not say:")[0].strip() if "Says:" in doc else doc
+    not_say = doc.split("Does not say:", 1)[1].strip() if "Does not say:" in doc else ""
+    return line, says, not_say
+
+
+def src_theorems(ev, i):
+    out = []
+    for path, full in demo(i).get("source_theorems", []):
+        line, says, not_say = source_theorem(path, full.rsplit(".", 1)[-1])
+        out.append(f'<div class="theorem"><p><a href="{BLOB}{esc(path)}#L{line}"><code>{esc(full)}</code></a> '
+                   f'(not in the claims register)</p><p><b>Says:</b> {esc(says)}</p>'
+                   + (f'<p><b>Does not say:</b> {esc(not_say)}</p>' if not_say else "") + "</div>")
+    return "\n".join(out)
+
+
+def crypto_claim(ev, i):
+    ans = ev.get("captures", {}).get(i, {}).get("answers")
+    if not ans:
+        return '<p class="claim">Not measured yet.</p>'
+    parts = [f'{r["same"]} of {r["n"]} at {VNAME.get(v, v)}' for v, r in ans.items()]
+    return (f'<p class="claim">Web Crypto in this browser runs on HACL*, a formally verified library, and gives the '
+            f'same answers as Chrome for the operations on this page, which use the published test vectors: '
+            f'{" and ".join(parts)}.</p>')
+
+
 def runs_claim(ev, i):
     runs = ev.get("captures", {}).get(i, {}).get("runs")
     if not runs:
@@ -630,7 +675,7 @@ def xslt_claim(ev, i):
             f'{esc(v.split(".")[0])} does not run XSLT.</p>')
 
 
-PER_DEMO = {"xslt-claim": xslt_claim, "forms-claim": forms_claim, "forms-source": forms_source, "svg-claim": svg_claim, "svgtiny": svg_tiny, "svg-source": svg_source, "theorems": theorems, "runs-claim": runs_claim,"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
+PER_DEMO = {"src-theorems": src_theorems, "crypto-claim": crypto_claim, "xslt-claim": xslt_claim, "forms-claim": forms_claim, "forms-source": forms_source, "svg-claim": svg_claim, "svgtiny": svg_tiny, "svg-source": svg_source, "theorems": theorems, "runs-claim": runs_claim,"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
             "area-bars": area_bars, "area-table": area_table, "layout-limit": layout_limit}
 
 
