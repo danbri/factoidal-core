@@ -889,6 +889,13 @@ record. Conventions, by test kind:
   set, a failed check prints `xfail LABEL (<issue URL>)`, and a check that
   holds FAILS the run as an XPASS; the score line is "N pass, M fail, K xfail
   (out of T)". Flip the case by setting ISSUE to "" in the fixing commit.
+- **Foafnaut WPT runs** (`tests/browser-wpt/wpt-score.py run`): a JSON list of WPT subtests
+  that fail today, each record with its issue URL and the reason
+  (`tests/browser-wpt/xfail-<issue>.json`), checked against a run's result directory by
+  `python3 tests/browser-wpt/xfail-check.py --list LIST --run DIR`: "N xfail, M XPASS, K missing
+  (out of T)", exit 1 on an XPASS or a missing result. First list: `xfail-1531.json`
+  (dialog, top layer, modal inertness, focus fixup, autofocus;
+  https://github.com/danbri/factoidal-core/issues/1531).
 - **`#guard`**: cannot express an expected failure; use the probe bucket or
   a Node case instead, and say so beside the header prose.
 - **F\* runners**: the `tests/local-overrides/` reason string carries the

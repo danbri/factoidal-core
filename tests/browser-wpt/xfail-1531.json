@@ -1,0 +1,164 @@
+[
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html",
+  "subtests": [
+   "clicking dialogA with modeless dialogA and modeless dialogB, normal DOM nesting",
+   "clicking outside all with modeless dialogA and modal dialogB, normal DOM nesting",
+   "clicking dialogA with modeless dialogA and modal dialogB, normal DOM nesting",
+   "clicking dialogA with modal dialogA and modeless dialogB, normal DOM nesting",
+   "clicking outside all with modal dialogA and modal dialogB, normal DOM nesting",
+   "clicking dialogA with modal dialogA and modal dialogB, normal DOM nesting",
+   "clicking outside all with modeless dialogA and modeless dialogB, same structure, but with shadow DOM slots",
+   "clicking popoverB with modeless dialogA and modeless dialogB, same structure, but with shadow DOM slots",
+   "clicking dialogB with modeless dialogA and modeless dialogB, same structure, but with shadow DOM slots",
+   "clicking popoverA with modeless dialogA and modeless dialogB, same structure, but with shadow DOM slots",
+   "clicking dialogA with modeless dialogA and modeless dialogB, same structure, but with shadow DOM slots",
+   "clicking outside all with modeless dialogA and modal dialogB, same structure, but with shadow DOM slots",
+   "clicking popoverB with modeless dialogA and modal dialogB, same structure, but with shadow DOM slots",
+   "clicking dialogB with modeless dialogA and modal dialogB, same structure, but with shadow DOM slots",
+   "clicking popoverA with modeless dialogA and modal dialogB, same structure, but with shadow DOM slots",
+   "clicking dialogA with modeless dialogA and modal dialogB, same structure, but with shadow DOM slots",
+   "clicking outside all with modal dialogA and modeless dialogB, same structure, but with shadow DOM slots",
+   "clicking popoverB with modal dialogA and modeless dialogB, same structure, but with shadow DOM slots",
+   "clicking dialogB with modal dialogA and modeless dialogB, same structure, but with shadow DOM slots",
+   "clicking popoverA with modal dialogA and modeless dialogB, same structure, but with shadow DOM slots",
+   "clicking dialogA with modal dialogA and modeless dialogB, same structure, but with shadow DOM slots",
+   "clicking outside all with modal dialogA and modal dialogB, same structure, but with shadow DOM slots",
+   "clicking popoverB with modal dialogA and modal dialogB, same structure, but with shadow DOM slots",
+   "clicking dialogB with modal dialogA and modal dialogB, same structure, but with shadow DOM slots",
+   "clicking popoverA with modal dialogA and modal dialogB, same structure, but with shadow DOM slots",
+   "clicking dialogA with modal dialogA and modal dialogB, same structure, but with shadow DOM slots"
+  ],
+  "why": "no top layer: a modal or fixed dialog is painted in tree order, so a press meant for one open dialog can land on another"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/interactive-elements/the-dialog-element/inert-node-is-unfocusable.html",
+  "subtests": [
+   "#html is not  focusable",
+   "#body is not  focusable",
+   "#bottom-dialog is not  focusable",
+   "#bottom-dialog-button is not  focusable",
+   "#text is not  focusable",
+   "#datetime is not  focusable",
+   "#color is not  focusable",
+   "#select is not  focusable",
+   "#contenteditable-div is not  focusable",
+   "#tabindex-span is not  focusable",
+   "#anchor is not  focusable"
+  ],
+  "why": "a modal dialog does not make the rest of the document inert (\"blocked by a modal dialog\")"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/interactive-elements/the-dialog-element/modal-dialog-blocks-mouse-events.html",
+  "subtests": [
+   "Ensure that mouse events are not dispatched to an inert node."
+  ],
+  "why": "a modal dialog does not make the rest of the document inert (\"blocked by a modal dialog\")"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/interactive-elements/the-dialog-element/modal-dialog-ancestor-is-inert.html",
+  "subtests": [
+   "Test that ancestors of modal dialog are inert."
+  ],
+  "why": "a modal dialog does not make the rest of the document inert (\"blocked by a modal dialog\")"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/interactive-elements/the-dialog-element/remove-dialog-should-unblock-document.html",
+  "subtests": [
+   "Test that removing dialog unblocks the document."
+  ],
+  "why": "a modal dialog does not make the rest of the document inert (\"blocked by a modal dialog\")"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/interaction/focus/processing-model/focus-fixup-rule-one-no-dialogs.html",
+  "subtests": [
+   "#button1",
+   "#button2",
+   "#button4",
+   "#button5",
+   "#div",
+   "#editable",
+   "#button6"
+  ],
+  "why": "no focus fixup rule: a focused element that stops being focusable keeps the focus"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/interactive-elements/the-dialog-element/dialog-autofocus.html",
+  "subtests": [
+   "autofocus when a modal dialog is opened"
+  ],
+  "why": "autofocus: no rendered check of the candidate or delegate, no autofocus in frames, no URL fragment target"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/interactive-elements/the-dialog-element/dialog-autofocus-multiple-times.html",
+  "subtests": [
+   "autofocus is run every time a dialog is opened"
+  ],
+  "why": "autofocus: no rendered check of the candidate or delegate, no autofocus in frames, no URL fragment target"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/interaction/focus/the-autofocus-attribute/document-with-fragment-empty.html",
+  "subtests": [
+   "Autofocus elements in iframed documents with empty fragments should work.",
+   "Autofocus elements in top-level browsing context's documents with empty fragments should work."
+  ],
+  "why": "autofocus: no rendered check of the candidate or delegate, no autofocus in frames, no URL fragment target"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/interaction/focus/the-autofocus-attribute/document-with-fragment-top.html",
+  "subtests": [
+   "Autofocus elements in iframed documents with \"top\" fragments should work.",
+   "Autofocus elements in top-level browsing context's documents with \"top\" fragments should work."
+  ],
+  "why": "autofocus: no rendered check of the candidate or delegate, no autofocus in frames, no URL fragment target"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/interaction/focus/the-autofocus-attribute/document-with-fragment-nonexistent.html",
+  "subtests": [
+   "Autofocus elements in iframed documents with non-existent fragments should work.",
+   "Autofocus elements in top-level browsing context's documents with non-existent fragments should work."
+  ],
+  "why": "autofocus: no rendered check of the candidate or delegate, no autofocus in frames, no URL fragment target"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/interactive-elements/the-dialog-element/centering.html",
+  "subtests": [
+   "horizontal-tb: tall viewport, default-sizes: true",
+   "horizontal-tb: tall viewport, default-sizes: false",
+   "horizontal-tb: wide viewport, default-sizes: true",
+   "horizontal-tb: wide viewport, default-sizes: false",
+   "horizontal-tb: square viewport, default-sizes: true",
+   "horizontal-tb: square viewport, default-sizes: false",
+   "horizontal-tb: dialog and viewport match, default-sizes: false",
+   "vertical-rl: tall viewport, default-sizes: true",
+   "vertical-rl: tall viewport, default-sizes: false",
+   "vertical-lr: tall viewport, default-sizes: true",
+   "vertical-lr: tall viewport, default-sizes: false",
+   "vertical-rl (dialog horizontal-tb): tall viewport, default-sizes: true",
+   "vertical-rl (dialog horizontal-tb): tall viewport, default-sizes: false",
+   "vertical-lr (dialog horizontal-tb): tall viewport, default-sizes: true",
+   "vertical-lr (dialog horizontal-tb): tall viewport, default-sizes: false",
+   "horizontal-tb (container vertical-rl): tall viewport, default-sizes: true",
+   "horizontal-tb (container vertical-rl): tall viewport, default-sizes: false",
+   "vertical-rl (container horizontal-tb): tall viewport, default-sizes: true",
+   "vertical-rl (container horizontal-tb): tall viewport, default-sizes: false",
+   "horizontal-tb (container vertical-rl) (dialog horizontal-tb): tall viewport, default-sizes: true",
+   "horizontal-tb (container vertical-rl) (dialog horizontal-tb): tall viewport, default-sizes: false",
+   "vertical-rl (container horizontal-tb) (dialog vertical-rl): tall viewport, default-sizes: true",
+   "vertical-rl (container horizontal-tb) (dialog vertical-rl): tall viewport, default-sizes: false"
+  ],
+  "why": "modal dialog centring in a frame is not measured right (getBoundingClientRect in the frame)"
+ }
+]
