@@ -62,6 +62,8 @@ pub struct FrameLoop {
     platform: &'static str,
     started: bool,
     session: bool,
+    /// The audio totals at the last audio line (`policy::audio_second_record`).
+    audio_totals: policy::AudioTotals,
     full_turn_sent: bool,
     script_start_view_ms: u64,
     script_initial_clock: u64,
@@ -671,6 +673,23 @@ impl FrameLoop {
         if let Some(line) = self.period.record(now, &facts, &self.device, w, h, self.last_scale, self.platform) {
             eprintln!("{line}");
             self.period_start = now;
+            self.audio_record();
+        }
+    }
+
+    /// One audio line each second while a script session runs (issue 1528): op `audioRuns`, read
+    /// by `policy::audio_second_record`. No line when no audio context renders.
+    fn audio_record(&mut self) {
+        if !self.session {
+            return;
+        }
+        let reply = unsafe {
+            crate::bpk_view_query(self.view(), c"".as_ptr(), c"{\"op\":\"audioRuns\"}".as_ptr(), 1, 1)
+        };
+        let Some(answer) = take_json(reply, runtime_free) else { return };
+        if let Some((line, totals)) = policy::audio_second_record(&answer, self.audio_totals) {
+            eprintln!("{line}");
+            self.audio_totals = totals;
         }
     }
 
@@ -971,6 +990,7 @@ pub(crate) unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *cons
         platform,
         started: false,
         session: false,
+        audio_totals: policy::AudioTotals::default(),
         full_turn_sent: false,
         script_start_view_ms: 0,
         script_initial_clock: 0,

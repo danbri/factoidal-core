@@ -106,8 +106,23 @@ l4_sink *l4_sink_open(const char *spec, double rate, uint32_t channels, uint32_t
 uint32_t l4_sink_write_f64(l4_sink *s, const double *interleaved, size_t n_values);
 /* written, read, underrun events, silent frames, device latency frames, rate, channels, capacity,
  * the most frames one consumer read asked for, the QoS class of the writer thread at its last write
- * (qos_class_t on Apple, 0 elsewhere). */
-#define L4_SINK_COUNTERS 10
+ * (qos_class_t on Apple, 0 elsewhere); then, for the AAudio consumer only (0 for the others; issue
+ * https://github.com/danbri/factoidal-core/issues/1528): the device's under-run count
+ * (AAudioStream_getXRunCount, over all streams of the sink), late callbacks (a callback more than
+ * two bursts after the one before it), callbacks, the device buffer size in frames, the burst in
+ * frames. */
+#define L4_SINK_COUNTERS 15
+
+/* The AAudio buffer size after a look at the device's under-run count (Android's guidance for
+ * AAudio, "Tuning the buffer size": start at two bursts, add one burst each time the under-run
+ * count rises, never above the buffer's capacity). Pure, so tests/audio compile and check it on any
+ * host. A burst of 0 or a capacity below one burst leaves the size unchanged. */
+static inline int32_t l4_aa_next_buffer(int32_t size, int32_t burst, int32_t capacity,
+                                        int32_t xruns_before, int32_t xruns_now) {
+  if (burst <= 0 || capacity < burst || xruns_now <= xruns_before) return size;
+  int32_t next = size + burst;
+  return next > capacity ? capacity : next;
+}
 void l4_sink_counters(l4_sink *s, double out[L4_SINK_COUNTERS]);
 void l4_sink_pause(l4_sink *s, int paused);
 void l4_sink_close(l4_sink *s);   /* stops the consumer; safe to call twice */

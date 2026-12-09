@@ -398,6 +398,48 @@ impl Period {
 /// for example `input:touch`, `input:device`), `size` (the view size or scale changed), `display`
 /// (the display link ran and nothing asked for a tick), `host` (a host that calls the frame loop
 /// directly and gives no reason, the Android host).
+/// The totals of the audio runs at the last audio record (`audio_second_record`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AudioTotals {
+    pub underruns: u64,
+    pub device_xruns: u64,
+    pub late_callbacks: u64,
+    pub callbacks: u64,
+}
+
+/// The audio line of one second (issue https://github.com/danbri/factoidal-core/issues/1528),
+/// from the engine's op `audioRuns` answer: the sums over the runs of the ring's under-runs (the
+/// render was late), the device's under-runs (AAudio xruns), late callbacks and callbacks, each as
+/// a total and as the change since `before`; the largest device buffer, burst and frames kept
+/// ahead; the fewest frames ahead in the window; the first sink error; and the sound setting. None
+/// when no run renders.
+pub fn audio_second_record(answer: &serde_json::Value, before: AudioTotals) -> Option<(String, AudioTotals)> {
+    let items = answer["items"].as_array()?;
+    if items.is_empty() {
+        return None;
+    }
+    let n = |v: &serde_json::Value, k: &str| v[k].as_u64().unwrap_or(0);
+    let sum = |k: &str| items.iter().map(|i| n(i, k)).sum::<u64>();
+    let most = |k: &str| items.iter().map(|i| n(i, k)).max().unwrap_or(0);
+    let now = AudioTotals {
+        underruns: sum("underruns"),
+        device_xruns: sum("deviceXruns"),
+        late_callbacks: sum("lateCallbacks"),
+        callbacks: sum("callbacks"),
+    };
+    let ahead_min = items.iter().filter_map(|i| i["window"]["aheadMin"].as_u64()).min();
+    let error = items.iter().filter_map(|i| i["sinkError"].as_str()).find(|e| !e.is_empty()).unwrap_or("");
+    let line = serde_json::json!({"bubblepopAudio":"second","runs":items.len(),
+        "written":sum("written"),"read":sum("read"),
+        "underruns":now.underruns,"underrunsNew":now.underruns.saturating_sub(before.underruns),
+        "deviceXruns":now.device_xruns,"deviceXrunsNew":now.device_xruns.saturating_sub(before.device_xruns),
+        "lateCallbacks":now.late_callbacks,"lateCallbacksNew":now.late_callbacks.saturating_sub(before.late_callbacks),
+        "callbacksNew":now.callbacks.saturating_sub(before.callbacks),
+        "deviceBuffer":most("deviceBuffer"),"burst":most("burst"),"keepAhead":most("keepAhead"),
+        "aheadMin":ahead_min,"sinkError":error,"sound":answer["sound"]["sound"]});
+    Some((line.to_string(), now))
+}
+
 pub fn idle_ended_record(t: f64, seconds: f64, cpu_ms: f64, wake: &str) -> String {
     let r = |v: f64| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
     format!("{{\"bubblepopIdleEnded\":{{\"t\":{:.3},\"seconds\":{:.3},\"cpuMs\":{:.1},\"wake\":\"{}\"}}}}",
@@ -486,6 +528,27 @@ pub fn text_shown_record(events: u32, ms: f64) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_audio_line_sums_the_runs_and_gives_the_change_of_each_second() {
+        let answer = serde_json::json!({"runs":2,"sound":{"sound":"on"},"items":[
+            {"written":4800,"read":4600,"underruns":3,"deviceXruns":2,"lateCallbacks":1,"callbacks":250,
+             "deviceBuffer":576,"burst":192,"keepAhead":1344,"sinkError":"","window":{"aheadMin":700}},
+            {"written":100,"read":90,"underruns":1,"deviceXruns":0,"lateCallbacks":0,"callbacks":10,
+             "deviceBuffer":384,"burst":192,"keepAhead":1024,"sinkError":"","window":{"aheadMin":300}}]});
+        let before = AudioTotals { underruns: 1, device_xruns: 2, late_callbacks: 0, callbacks: 200 };
+        let (line, now) = audio_second_record(&answer, before).expect("a line");
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["bubblepopAudio"], "second");
+        assert_eq!((v["underruns"].clone(), v["underrunsNew"].clone()), (serde_json::json!(4), serde_json::json!(3)));
+        assert_eq!((v["deviceXruns"].clone(), v["deviceXrunsNew"].clone()), (serde_json::json!(2), serde_json::json!(0)));
+        assert_eq!(v["lateCallbacksNew"], 1);
+        assert_eq!(v["callbacksNew"], 60);
+        assert_eq!((v["deviceBuffer"].clone(), v["aheadMin"].clone()), (serde_json::json!(576), serde_json::json!(300)));
+        assert_eq!(v["sound"], "on");
+        assert_eq!(now, AudioTotals { underruns: 4, device_xruns: 2, late_callbacks: 1, callbacks: 260 });
+        assert!(audio_second_record(&serde_json::json!({"runs":0,"items":[]}), now).is_none());
+    }
+
     use super::*;
 
     #[test]

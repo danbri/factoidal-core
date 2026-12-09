@@ -114,7 +114,7 @@ def main : IO UInt32 := do
   Sink.pause s true
   IO.sleep 20
   let c0 ← Sink.counters s
-  check t "counters size" (c0.size == 10)
+  check t "counters size" (c0.size == 15)
   check t "no under-run before the first write" (c0[2]! == 0.0)
   check t "counters rate, channels, capacity" (c0[5]! == 48000.0 && c0[6]! == 2.0 && c0[7]! == 256.0)
   let n1 ← Sink.write s (FloatArray.mk (Array.replicate 3 0.5))

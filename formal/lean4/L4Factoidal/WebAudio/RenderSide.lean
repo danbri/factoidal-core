@@ -385,23 +385,62 @@ the first read), and at most the ring's `capacity` less one quantum `q` (so a wr
 refused). Reason (https://github.com/danbri/factoidal-core/issues/1384): on iOS the output reads
 1,024 frames at a time (IOBufferDuration 0.0213 s at 48 kHz), the same as the `interactive`
 target; with the target alone the ring held less than one read after each read, and every delay of
-the task (a batch of messages, its sleep, a slow quantum) gave an under-run. -/
-def effectiveTarget (target ask capacity q : Nat) : Nat :=
-  min (capacity - q) (max target (2 * ask))
+the task (a batch of messages, its sleep, a slow quantum) gave an under-run.
+
+`extra`: the frames that the output's device buffer holds (the AAudio buffer size on Android, 0 for
+the other outputs; issue https://github.com/danbri/factoidal-core/issues/1528). After a late
+callback AAudio reads several bursts in a row to fill its buffer again, so the ring keeps the
+device buffer ahead as well as two reads. -/
+def effectiveTarget (target ask extra capacity q : Nat) : Nat :=
+  min (capacity - q) (max target (2 * ask + extra))
 
 /-- Says: the effective target is at least two reads of the output and at least the context's
 target, when the ring has room for them and one quantum more. Does not say: that the task renders
 them in time. -/
-theorem effectiveTarget_ge (target ask capacity q : Nat) (h : max target (2 * ask) + q ≤ capacity) :
-    target ≤ effectiveTarget target ask capacity q ∧ 2 * ask ≤ effectiveTarget target ask capacity q := by
+theorem effectiveTarget_ge (target ask extra capacity q : Nat)
+    (h : max target (2 * ask + extra) + q ≤ capacity) :
+    target ≤ effectiveTarget target ask extra capacity q ∧
+      2 * ask + extra ≤ effectiveTarget target ask extra capacity q := by
   unfold effectiveTarget
   omega
 
+/-- Says: with no device buffer (`extra` 0) the rule is the one before issue 1528. -/
+theorem effectiveTarget_no_extra (target ask capacity q : Nat) :
+    effectiveTarget target ask 0 capacity q = min (capacity - q) (max target (2 * ask)) := rfl
+
 /-- Says: the effective target and one quantum fit in the ring. -/
-theorem effectiveTarget_fits (target ask capacity q : Nat) (h : q ≤ capacity) :
-    effectiveTarget target ask capacity q + q ≤ capacity := by
+theorem effectiveTarget_fits (target ask extra capacity q : Nat) (h : q ≤ capacity) :
+    effectiveTarget target ask extra capacity q + q ≤ capacity := by
   unfold effectiveTarget
   omega
+
+/-- The frames added to the target after reads of the output found the ring short (issue
+https://github.com/danbri/factoidal-core/issues/1528, "a bit crunchy" on the moto g06): one read of
+the output more (at least one quantum `q`) each time the ring's under-run count rose since the last
+look (`seen < now`), never above `limit`. The same rule as Android's guidance for the AAudio
+buffer ("Tuning the buffer size"), here for the ring that the rendering task fills. Measured on
+Linux with the render task on one CPU (tools/ios/test_audio_slow_render.py): with the fixed target
+of 1,024 frames, 21 under-runs in 10 s; see the record of issue 1528 for the result with this rule.
+It adds latency only after an under-run. -/
+def growAhead (grow seen now ask q limit : Nat) : Nat :=
+  if seen < now then min limit (grow + max ask q) else grow
+
+/-- Says: when the added frames start at or below the limit, they stay at or below it and do not
+go down. Does not say: that the output then has no under-run. -/
+theorem growAhead_bounds (grow seen now ask q limit : Nat) (h : grow ≤ limit) :
+    grow ≤ growAhead grow seen now ask q limit ∧ growAhead grow seen now ask q limit ≤ limit := by
+  unfold growAhead
+  split <;> omega
+
+/-- Says: with no new under-run the added frames do not change. -/
+theorem growAhead_still (grow seen now ask q limit : Nat) (h : now ≤ seen) :
+    growAhead grow seen now ask q limit = grow := by
+  unfold growAhead
+  split <;> omega
+
+#guard growAhead 0 0 0 256 128 8192 == 0 && growAhead 0 0 1 256 128 8192 == 256 &&
+  growAhead 7936 3 9 256 128 8192 == 8192 && growAhead 512 5 5 256 128 8192 == 512 &&
+  growAhead 0 0 1 0 128 8192 == 128
 
 /-! ## Events and reports -/
 
@@ -562,8 +601,11 @@ private def runQuiet (skip : Bool) : Option (List (List Float) × Nat) :=
 
 -- The effective target: iOS (reads of 1,024 frames, target 1,024, ring 8,192) keeps 2,048; before
 -- the first read, the target; a large read is held within the ring.
-#guard effectiveTarget 1024 1024 8192 128 == 2048 && effectiveTarget 1024 0 8192 128 == 1024 &&
-  effectiveTarget 4096 256 16384 128 == 4096 && effectiveTarget 1024 8192 8192 128 == 8064
+#guard effectiveTarget 1024 1024 0 8192 128 == 2048 && effectiveTarget 1024 0 0 8192 128 == 1024 &&
+  effectiveTarget 4096 256 0 16384 128 == 4096 && effectiveTarget 1024 8192 0 8192 128 == 8064
+-- An AAudio output with bursts of 192 frames and a buffer of 960 (issue 1528): two reads and the
+-- buffer, 1,344 frames, above a target of 1,024.
+#guard effectiveTarget 1024 192 960 8192 128 == 1344
 
 -- Merging reports.
 #guard (mergeReport { framesRendered := 10, ended := #[1] } { framesRendered := 5, ended := #[2], confirmed := #[3] }).framesRendered == 10

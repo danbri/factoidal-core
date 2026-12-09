@@ -175,6 +175,15 @@ structure Stats where
   maxAsk : Nat := 0
   writerQos : Nat := 0
   keepAhead : Nat := 0
+  /-- From an AAudio sink (0 for the other outputs; issue 1528): the device's under-runs, late
+  callbacks, callbacks, the device buffer and the burst, in frames (`deviceOf`). -/
+  deviceXruns : Nat := 0
+  lateCallbacks : Nat := 0
+  callbacks : Nat := 0
+  deviceBuffer : Nat := 0
+  burst : Nat := 0
+  /-- Frames added to the target after under-runs (`RenderSide.growAhead`). -/
+  grown : Nat := 0
   /-- The measures since the last op `audioRuns` (`Window`). -/
   win : Window := {}
   /-- Buffer samples the task received (ops 184 and 197, the bytes of their sample fields), the
@@ -352,6 +361,12 @@ def askQosOf (c : FloatArray) : Nat × Nat :=
   let n := fun (i : Nat) => if i < c.size then (c.get! i).toUInt64.toNat else 0
   (n 8, n 9)
 
+/-- The sink's counters of an AAudio output (issue 1528): device under-runs, late callbacks,
+callbacks, device buffer frames, burst frames (0 when the sink does not give them). -/
+def deviceOf (c : FloatArray) : Nat × Nat × Nat × Nat × Nat :=
+  let n := fun (i : Nat) => if i < c.size then (c.get! i).toUInt64.toNat else 0
+  (n 10, n 11, n 12, n 13, n 14)
+
 /-- Add one quantum time to a window. -/
 @[inline] def Window.noteQuantum (w : Window) (ns : Nat) : Window :=
   { w with quanta := w.quanta + 1, quantumMaxNs := max w.quantumMaxNs ns,
@@ -430,6 +445,10 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
     let mut flowing := false
     -- the monotonic time of the last look at the sink's counters (0: none yet)
     let mut lastLook := 0
+    -- frames added to the target after under-runs, and the under-run count at the last look
+    -- (`RenderSide.growAhead`, issue 1528)
+    let mut grow := 0
+    let mut seenUnder := 0
     -- Ends when the context closes: by the page's `close()` or because its page is gone, a message
     -- from the engine on another thread: an outside event, so a `repeat` loop (CLAUDE.md, "Loops
     -- yes, new partial def no").
@@ -489,17 +508,23 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
       | some s =>
         if rs.state == .running then
           let c0 ← Sink.counters s
-          let (written, read, _, _, _) := countersOf c0
+          let (written, read, under0, _, _) := countersOf c0
           let (ask, qos) := askQosOf c0
+          let (xruns, late, calls, buffer, burst) := deviceOf c0
           let ahead := written - read
-          -- at least two reads of the output ahead (`RenderSide.effectiveTarget`)
-          let keep := RenderSide.effectiveTarget rs.target ask capacity rs.c.state.quantum
+          grow := RenderSide.growAhead grow seenUnder under0 ask rs.c.state.quantum capacity
+          seenUnder := under0
+          -- at least two reads of the output and the device buffer ahead, and one read more for
+          -- each rise of the under-run count (`RenderSide.effectiveTarget`, `RenderSide.growAhead`;
+          -- the device buffer is 0 except for AAudio)
+          let keep := RenderSide.effectiveTarget rs.target ask (buffer + grow) capacity rs.c.state.quantum
           let k := RenderSide.quantaFor keep ahead rs.c.state.quantum
           let t0 ← IO.monoNanosNow
           let gap := if lastLook == 0 then 0 else t0 - lastLook
           lastLook := t0
           sh.stats.modify fun st =>
-            { st with maxAsk := ask, writerQos := qos, keepAhead := keep,
+            { st with maxAsk := ask, writerQos := qos, keepAhead := keep, deviceXruns := xruns,
+                      lateCallbacks := late, callbacks := calls, deviceBuffer := buffer, burst, grown := grow,
                       win := { st.win with loopMaxNs := max st.win.loopMaxNs gap,
                                            aheadMin := some (match st.win.aheadMin with
                                              | some m => min m ahead | none => ahead) } }
@@ -863,6 +888,8 @@ def runsAnswer (reg : Registry) : BaseIO String := do
       ("plans", num st.plans), ("planMedianNs", num st.planMedianNs), ("planMaxNs", num st.planMaxNs),
       ("maxNodes", num st.maxNodes), ("maxEdges", num st.maxEdges),
       ("maxAsk", num st.maxAsk), ("writerQos", num st.writerQos), ("keepAhead", num st.keepAhead),
+      ("deviceXruns", num st.deviceXruns), ("lateCallbacks", num st.lateCallbacks),
+      ("callbacks", num st.callbacks), ("deviceBuffer", num st.deviceBuffer), ("burst", num st.burst), ("grown", num st.grown),
       ("window", .object [("quanta", num st.win.quanta), ("quantumMedianNs", num st.win.quantumMedianNs),
         ("quantumMaxNs", num st.win.quantumMaxNs),
         ("aheadMin", match st.win.aheadMin with | some m => num m | none => .null),

@@ -114,6 +114,8 @@ struct aaudio_api {
   __typeof__(&AAudioStream_getFramesPerBurst) get_burst;
   __typeof__(&AAudioStream_setBufferSizeInFrames) set_buffer;
   __typeof__(&AAudioStream_getBufferSizeInFrames) get_buffer;
+  __typeof__(&AAudioStream_getBufferCapacityInFrames) get_capacity;
+  __typeof__(&AAudioStream_getXRunCount) get_xruns;
 };
 #endif
 
@@ -152,6 +154,16 @@ struct l4_sink {
   _Atomic int aa_lost;            /* the error callback ran: the device went away (reopened at a write) */
   double aa_latency_frames;       /* the stream's buffer, in frames */
   uint32_t aa_reopens;
+  /* Written on AAudio's callback thread, read by l4_sink_counters (issue 1528). */
+  _Atomic int32_t aa_buffer;      /* the buffer size now (frames) */
+  _Atomic int32_t aa_burst;
+  int32_t aa_capacity;            /* set at open, before the stream starts */
+  int32_t aa_xruns_seen;          /* callback thread only: the stream's count at the last look */
+  _Atomic uint64_t aa_xruns;      /* under-runs of the closed streams plus those of this stream */
+  uint64_t aa_xruns_closed;       /* writer thread only: the count of the streams closed before */
+  _Atomic uint64_t aa_late;
+  _Atomic uint64_t aa_callbacks;
+  uint64_t aa_last_ns;            /* callback thread only */
 #endif
   FILE *wav;
   uint64_t wav_frames;
@@ -394,6 +406,8 @@ static void aa_load(void) {
   AA_SYMBOL(get_burst, AAudioStream_getFramesPerBurst);
   AA_SYMBOL(set_buffer, AAudioStream_setBufferSizeInFrames);
   AA_SYMBOL(get_buffer, AAudioStream_getBufferSizeInFrames);
+  AA_SYMBOL(get_capacity, AAudioStream_getBufferCapacityInFrames);
+  AA_SYMBOL(get_xruns, AAudioStream_getXRunCount);
 #undef AA_SYMBOL
   a.library = lib;
   g_aa = a;
@@ -404,11 +418,42 @@ static int aa_loaded(void) {
   return g_aa.library != NULL;
 }
 
+static uint64_t aa_now_ns(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+/* Counts the callback, a late one, and the device's under-runs; grows the buffer by one burst when
+ * the under-run count rose (l4_aa_next_buffer). Oboe's latency tuner makes the same calls on the
+ * callback thread. */
+static void aa_look(l4_sink *s, AAudioStream *st) {
+  uint64_t now = aa_now_ns();
+  int32_t burst = atomic_load_explicit(&s->aa_burst, memory_order_relaxed);
+  atomic_fetch_add_explicit(&s->aa_callbacks, 1, memory_order_relaxed);
+  if (s->aa_last_ns != 0 && burst > 0 && s->rate > 0) {
+    double burst_ns = (double)burst * 1e9 / s->rate;
+    if ((double)(now - s->aa_last_ns) > 2.0 * burst_ns)
+      atomic_fetch_add_explicit(&s->aa_late, 1, memory_order_relaxed);
+  }
+  s->aa_last_ns = now;
+  int32_t xruns = g_aa.get_xruns(st);
+  if (xruns < 0) return;
+  atomic_store_explicit(&s->aa_xruns, s->aa_xruns_closed + (uint64_t)xruns, memory_order_relaxed);
+  int32_t size = atomic_load_explicit(&s->aa_buffer, memory_order_relaxed);
+  int32_t next = l4_aa_next_buffer(size, burst, s->aa_capacity, s->aa_xruns_seen, xruns);
+  s->aa_xruns_seen = xruns;
+  if (next != size) {
+    int32_t got = g_aa.set_buffer(st, next);
+    if (got > 0) atomic_store_explicit(&s->aa_buffer, got, memory_order_relaxed);
+  }
+}
+
 static aaudio_data_callback_result_t aa_render(AAudioStream *st, void *user, void *data, int32_t frames) {
-  (void)st;
   l4_sink *s = (l4_sink *)user;
   float *out = (float *)data;
   if (frames <= 0 || out == NULL) return AAUDIO_CALLBACK_RESULT_CONTINUE;
+  aa_look(s, st);
   if (atomic_load_explicit(&s->paused, memory_order_acquire)) {
     memset(out, 0, (size_t)frames * s->ring.channels * sizeof(float));
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
@@ -481,6 +526,11 @@ static int aa_open(l4_sink *s, char *err, size_t errlen) {
   if (burst > 0) (void)g_aa.set_buffer(st, 2 * burst);
   int32_t buffer = g_aa.get_buffer(st);
   s->aa_latency_frames = buffer > 0 ? (double)buffer : 0;
+  atomic_store_explicit(&s->aa_buffer, buffer > 0 ? buffer : 0, memory_order_relaxed);
+  atomic_store_explicit(&s->aa_burst, burst > 0 ? burst : 0, memory_order_relaxed);
+  s->aa_capacity = g_aa.get_capacity(st);
+  s->aa_xruns_seen = 0;
+  s->aa_last_ns = 0;
   s->aa_stream = st;
   s->aa_running = 0;
   atomic_store_explicit(&s->aa_lost, 0, memory_order_release);
@@ -494,6 +544,9 @@ static void aa_stop(l4_sink *s) {
 static void aa_close(l4_sink *s) {
   if (s->aa_stream == NULL) return;
   g_aa.stop(s->aa_stream);                     /* the callback has stopped when close returns */
+  int32_t xruns = g_aa.get_xruns(s->aa_stream);
+  if (xruns > 0) s->aa_xruns_closed += (uint64_t)xruns;
+  atomic_store_explicit(&s->aa_xruns, s->aa_xruns_closed, memory_order_relaxed);
   g_aa.close(s->aa_stream);
   s->aa_stream = NULL;
   s->aa_running = 0;
@@ -806,6 +859,11 @@ l4_sink *l4_sink_open(const char *spec, double rate, uint32_t channels, uint32_t
   atomic_init(&s->writer_qos, 0);
 #ifdef L4_HAVE_AAUDIO
   atomic_init(&s->aa_lost, 0);
+  atomic_init(&s->aa_buffer, 0);
+  atomic_init(&s->aa_burst, 0);
+  atomic_init(&s->aa_xruns, 0);
+  atomic_init(&s->aa_late, 0);
+  atomic_init(&s->aa_callbacks, 0);
 #endif
   s->scratch = (float *)malloc((size_t)L4_PERIOD_FRAMES * channels * sizeof(float));
   if (l4_ring_init(&s->ring, capacity, channels) != 0 || s->scratch == NULL) {
@@ -896,8 +954,17 @@ void l4_sink_counters(l4_sink *s, double out[L4_SINK_COUNTERS]) {
 #ifdef L4_HAVE_COREAUDIO
   if (s->kind == SINK_COREAUDIO) out[4] = s->latency_frames;
 #endif
+  out[10] = out[11] = out[12] = out[13] = out[14] = 0.0;
 #ifdef L4_HAVE_AAUDIO
-  if (s->kind == SINK_AAUDIO) out[4] = s->aa_latency_frames;
+  if (s->kind == SINK_AAUDIO) {
+    int32_t buffer = atomic_load_explicit(&s->aa_buffer, memory_order_relaxed);
+    out[4] = buffer > 0 ? (double)buffer : s->aa_latency_frames;
+    out[10] = (double)atomic_load_explicit(&s->aa_xruns, memory_order_relaxed);
+    out[11] = (double)atomic_load_explicit(&s->aa_late, memory_order_relaxed);
+    out[12] = (double)atomic_load_explicit(&s->aa_callbacks, memory_order_relaxed);
+    out[13] = (double)buffer;
+    out[14] = (double)atomic_load_explicit(&s->aa_burst, memory_order_relaxed);
+  }
 #endif
   out[5] = s->rate;
   out[6] = (double)s->ring.channels;

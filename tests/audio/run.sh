@@ -50,6 +50,12 @@ if [ $rc -eq 0 ]; then
 fi
 part "ring trace replay" $rc
 
+# 2b. The AAudio buffer rule (l4_aa_next_buffer, issue 1528), on any host
+rc=0
+gcc -std=c11 -Wall -Wextra -Werror -O1 -I "$FFI" "$HERE/aa_buffer_test.c" -o "$TMP/aa_buffer_test" || rc=$?
+if [ $rc -eq 0 ]; then "$TMP/aa_buffer_test" || rc=$?; fi
+part "AAudio buffer rule" $rc
+
 # 3. Sink against a WAV file
 rc=0
 (cd "$LEAN4" && lake build audio-sink-test >/dev/null && AUDIO_TEST_DIR="$TMP" .lake/build/bin/audio-sink-test) || rc=$?

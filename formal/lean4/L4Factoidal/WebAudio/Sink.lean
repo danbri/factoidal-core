@@ -23,7 +23,12 @@ imports: an executable that imports it links `ffi/audio_sink.c` (Lake: `libl4aud
   than that, when `samples.size` is not a multiple of the channels, when it is empty, or when the
   sink is closed. Each value is rounded to binary32 (round to nearest, ties to even).
 * `counters s`: `[written, read, underrunEvents, silentFrames, deviceLatencyFrames, rate,
-  channels, capacity, maxAsk, writerQos]`, as binary64 values. `maxAsk` is the most frames one
+  channels, capacity, maxAsk, writerQos, deviceXruns, lateCallbacks, callbacks, deviceBuffer,
+  burst]`, as binary64 values. The last five are of the `aaudio` consumer only (0 for the others;
+  issue https://github.com/danbri/factoidal-core/issues/1528): the device's under-runs
+  (`AAudioStream_getXRunCount`), callbacks more than two bursts after the one before, callbacks,
+  the device buffer size and the burst, in frames. The buffer grows by one burst at each rise of
+  the under-run count (`l4_aa_next_buffer` in `ffi/audio_ring.h`). `maxAsk` is the most frames one
   consumer read has asked for (0 before the first read; 1,024 for an iOS output with
   IOBufferDuration 0.0213 s at 48 kHz). `writerQos` is the QoS class (`qos_class_t`) of the thread
   that wrote last, on Apple systems, else 0. `read` frames were given to the consumer, silence
@@ -57,7 +62,7 @@ opaque «open» (spec : @& String) (rate : Float) (channels : UInt32) (capacity 
 @[extern "l4_audio_sink_write"]
 opaque write (s : @& Sink) (interleaved : @& FloatArray) : BaseIO UInt32
 
-/-- `[written, read, underrunEvents, silentFrames, deviceLatencyFrames, rate, channels, capacity]`. -/
+/-- The 15 counters of the contract above. -/
 @[extern "l4_audio_sink_counters"]
 opaque counters (s : @& Sink) : BaseIO FloatArray
 
