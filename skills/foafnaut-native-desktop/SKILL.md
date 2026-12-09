@@ -198,3 +198,23 @@ FOAFNAUT_STATE_DIR=/tmp/foafnaut-test-profile /tmp/foafnaut-desktop-pkg/foafnaut
   failures need inputs that the run did not give (`FOAFNAUT_TEST_STREAM_ENGINE`, the codec
   engine, `FOAFNAUT_AUDIO_SINK=null`, files outside `labs/demos/foafnaut`); the layout-section
   and composite cases were not diagnosed.
+
+## How the published macOS package follows main (2026-12-09)
+
+`foafnaut --update` installs the newest release of set `foafnaut-native-darwin-arm64`. That set is
+made by a chain in danbri/factoidal-builds: a successful "Foafnaut macOS engine" run of a main
+commit, then `foafnaut-host-tests.yml` with `native_macos_engine_sha`, then
+`publish-foafnaut-native.yml` with `platforms=macos`. Since 2026-12-09 the workflow
+`foafnaut-native-macos-follow.yml` runs the chain after each macOS engine run and every 6 hours,
+when the engine release is newer than the package and files under `formal/lean4/`,
+`labs/demos/foafnaut/` or `tools/wasmvm/` changed (at most 4 times a day; `force=true` skips the
+limit). `latest/darwin-status.json` field `native_package` gives the tag and `age_h`; the Mac
+release poll warns above 36 hours.
+
+Error and cost: until 2026-12-09 the chain was run only by hand. The publish of 2026-12-01 failed
+(https://github.com/danbri/factoidal-builds/actions/runs/46763121751): the engine run was started
+with the SHA of tag v0.41.0 as `core_ref`, so the release marker step did not fetch the tag, the
+optional renderer check failed, and it ran before the publish. Nobody ran the chain after that,
+and the owner's laptop ran an 8-day-old build. Fix: the renderer check runs after the publish; the
+follow workflow starts the chain. First package of the new chain:
+https://github.com/danbri/factoidal-builds/releases/tag/build-82b74d3a5f0d-foafnaut-native-darwin-arm64.
