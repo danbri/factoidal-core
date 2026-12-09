@@ -304,9 +304,9 @@ def decodePNG (bytes : ByteArray) : Except String Bitmap := do
     start := start+rows*(1+h.rowBytes columns)
   -- HTML §4.12.5.1.10 and the image's own profile (§11.3.3.3): the samples are converted to
   -- sRGB, the space this engine draws in; an sRGB-equal profile changes nothing
-  let out := match h.profile.bind Codec.Icc.srgbTransform? with
+  let managed := match h.profile.bind Codec.Icc.srgbTransform? with
     | some t => t.applyRgba out
     | none => out
-  return {width:=h.width,height:=h.height,rgba:=out}
+  return {width:=h.width,height:=h.height,rgba:=managed}
 
 end NativeImage
