@@ -2,6 +2,9 @@ name: Ethereum bounded current-root witness path selection
 on:
   pull_request:
     paths:
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/CanonicalRLP.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/MPT.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/Keccak.lean'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/MPTPathStore*.lean'
       - 'formal/lean4/evm-cleanroom/lakefile-path-store.toml'
       - 'formal/lean4/evm-cleanroom/scripts/witness/path-store.mjs'
