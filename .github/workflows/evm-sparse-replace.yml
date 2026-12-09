@@ -2,12 +2,8 @@ name: Ethereum authenticated sparse leaf projection
 on:
   pull_request:
     paths:
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/CanonicalRLP.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/MPT.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/Keccak.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseReplace*.lean'
-      - 'formal/lean4/evm-cleanroom/lakefile-sparse.toml'
-      - 'formal/lean4/evm-cleanroom/scripts/witness/sparse-replace.mjs'
+      - 'formal/lean4/evm-cleanroom/**'
+      - 'tools/lean-tail-recursion-audit.py'
       - '.github/workflows/evm-sparse-replace.yml'
 permissions:
   contents: read

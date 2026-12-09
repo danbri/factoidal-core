@@ -2,18 +2,8 @@ name: Ethereum signed settlement sparse commitment projection
 on:
   pull_request:
     paths:
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/CanonicalRLP.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/MPT.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/Keccak.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseSettlement*.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/World.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/CallOpcode.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/TransactionList.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseInsert.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseDelete.lean'
-      - 'formal/lean4/evm-cleanroom/lakefile-sparse-settlement.toml'
-      - 'formal/lean4/evm-cleanroom/scripts/witness/sparse-settlement.mjs'
-      - 'formal/lean4/evm-cleanroom/scripts/witness/reset-create.mjs'
+      - 'formal/lean4/evm-cleanroom/**'
+      - 'tools/lean-tail-recursion-audit.py'
       - '.github/workflows/evm-sparse-settlement.yml'
 permissions:
   contents: read

@@ -1,0 +1,7 @@
+# Ethereum sparse regression input closure — 9 December 2026
+
+Parent 03572fb5e0524b37a542a49142c296f27abe9d5e (#1552). Issue #1043, comment 7545765045. SparseSequence imports MPTPathStore and SparseReplace; SparseSettlement imports SignedTransaction and SparseDelete, which imports SparseInsert and hence SparseSequence. The existing settlement identity step already lists WitnessAdmission and these sparse modules. All four workflows install the differential oracle, pin the package toolchain and call the shared recursion and witness-runtime audits. Narrow filters omitted these inputs.
+
+Use the existing raw-signed/witness package-wide trigger convention for the four sparse/path workflows, plus the shared recursion audit script and each workflow itself. This intentionally schedules four additional native jobs for package changes outside their exact import closure; it avoids stale hand-maintained lists. Other repository changes remain excluded. No job commands, assertions, permissions, protocol code, proofs, dependencies or runtime changes.
+
+Prepublication selector model: 27 old-miss/new-hit checks, 42 retained/new positive controls, 16 unrelated-path controls, 4 exact reverse-edit checks passed. The selector model tests only literal paths and simple glob semantics, not GitHub scheduling or native execution. Fresh hosted jobs required; no Linux build/premerge credit. No change to the selected integration candidate.
