@@ -15,6 +15,8 @@ use bubblepop_native_core::runtime::{
 use bubblepop_native_renderer::frame::{FrameResult, Payload};
 use bubblepop_native_renderer::layers::FrameRefusal;
 #[cfg(test)]
+mod frame_load_tests;
+#[cfg(test)]
 mod frame_tests;
 mod gpu;
 mod http1;
@@ -209,6 +211,9 @@ fn start_document_session(
     if document.remote {
         start["network"] = json!(true);
         start["nativeWorkerScripts"] = json!(true);
+        // Lean lists frame navigations for the host to fetch (`Wake::frame_request`), as
+        // in the WPT runner (https://github.com/danbri/factoidal-core/issues/1537).
+        start["navigations"] = json!(true);
         document.script_response_headers(&mut start);
     }
     let turn = document.request(page, &start, viewport.size)?;
@@ -284,6 +289,10 @@ struct Wake<'engine> {
     presentation: bubblepop_native_core::presentation::ScriptPresentation,
     allow_network: bool,
     network: script_network::Pending<'engine>,
+    /// The document URL when the session was started with `navigations:true`.
+    frame_initiator: Option<String>,
+    frames: bubblepop_native_core::frames::FrameLoads,
+    frame: Option<network::FrameTransfer<'engine>>,
 }
 
 impl<'engine> Wake<'engine> {
@@ -296,15 +305,65 @@ impl<'engine> Wake<'engine> {
             presentation: bubblepop_native_core::presentation::ScriptPresentation::new(turn)?,
             allow_network,
             network: script_network::Pending::default(),
+            frame_initiator: None,
+            frames: Default::default(),
+            frame: None,
         };
         wake.observe(turn)?;
         Ok(wake)
+    }
+
+    /// A remote document's session loads its frame navigations; `url` is the document's.
+    fn load_frames(mut self, turn: &Value, url: &str) -> Result<Self, Box<dyn Error>> {
+        self.frame_initiator = Some(url.to_owned());
+        if self.frames.observe(turn)? {
+            self.frame = None;
+        }
+        Ok(self)
+    }
+
+    fn pending(&self) -> bool {
+        self.network.pending() || (self.frame_initiator.is_some() && self.frames.pending())
+    }
+
+    /// The `frame` turn request when the active frame fetch is complete; starts the next.
+    fn frame_request(
+        &mut self,
+        page: &mut Session<'engine>,
+        session: &Value,
+    ) -> Result<Option<Value>, Box<dyn Error>> {
+        let Some(initiator) = &self.frame_initiator else {
+            return Ok(None);
+        };
+        if self.frame.is_none() {
+            let Some(navigation) = self.frames.next() else {
+                return Ok(None);
+            };
+            match network::FrameTransfer::start(page, 0, navigation.request(initiator)) {
+                Ok(transfer) => self.frame = Some(transfer),
+                Err(_) => return Ok(self.frames.finish(session, None)),
+            }
+        }
+        let Some(transfer) = self.frame.as_mut() else {
+            return Ok(None);
+        };
+        match transfer.advance(page, 0, &mut Context::from_waker(Waker::noop())) {
+            Poll::Pending => Ok(None),
+            Poll::Ready(fetched) => {
+                self.frame = None;
+                Ok(self.frames.finish(session, fetched.as_ref()))
+            }
+        }
     }
 
     fn observe(&mut self, turn: &Value) -> Result<(), Box<dyn Error>> {
         self.presentation.observe(turn)?;
         if self.allow_network {
             self.network.observe(turn);
+        }
+        if self.frame_initiator.is_some() && self.frames.observe(turn)? {
+            // the frame was removed or navigated again: its fetch is dropped
+            self.frame = None;
         }
         Ok(())
     }
@@ -318,7 +377,7 @@ impl<'engine> Wake<'engine> {
             .presentation
             .next_wake
             .map_or(250, |due| due.saturating_sub(self.elapsed()).min(250));
-        Duration::from_millis(if self.network.pending() {
+        Duration::from_millis(if self.pending() {
             wait.min(10)
         } else {
             wait
@@ -368,10 +427,13 @@ impl<'engine> Wake<'engine> {
             json!({"op":"scriptSession","action":"advance","session":session,"ms":ms})
         } else {
             let replies = self.network.next(page);
-            if replies.is_empty() {
+            if !replies.is_empty() {
+                json!({"op":"scriptSession","action":"net","session":session,"results":replies,"elapsedMs":ms})
+            } else if let Some(request) = self.frame_request(page, session)? {
+                request
+            } else {
                 return Ok(None);
             }
-            json!({"op":"scriptSession","action":"net","session":session,"results":replies,"elapsedMs":ms})
         };
         let turn = page.call("", &request, size)?;
         let turn = finish_document_turn(page, turn, size, self.allow_network)?;
@@ -1778,7 +1840,11 @@ fn page_scripting<'a>(
     }
     let wake = initial
         .as_ref()
-        .map(|turn| Wake::for_document(turn, network).map(|wake| (turn["session"].clone(), wake)))
+        .map(|turn| {
+            let wake = Wake::for_document(turn, network)?;
+            let wake = if network { wake.load_frames(turn, url)? } else { wake };
+            Ok::<_, Box<dyn Error>>((turn["session"].clone(), wake))
+        })
         .transpose()?;
     let commands = initial.map_or_else(
         || Value::Array(Vec::new()),
@@ -3869,10 +3935,13 @@ fn show_or_check<'a>(
     )?;
     if let Some(initial) = first.as_mut() {
         let mut wake = Wake::for_document(initial, document.remote)?;
+        if document.remote {
+            wake = wake.load_frames(initial, &document.url)?;
+        }
         let session = initial["session"].clone();
         let deadline = Instant::now() + script_network::TIMEOUT;
         let mut turns = 0;
-        while wake.network.pending() && Instant::now() < deadline && turns < 256 {
+        while wake.pending() && Instant::now() < deadline && turns < 256 {
             if let Some(mut turn) = wake.advance(&mut page, &session, SIZE)? {
                 turns += 1;
                 if let Some(commands) = turn.get_mut("commands") {

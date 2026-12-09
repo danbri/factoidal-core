@@ -432,6 +432,85 @@ impl<'engine> ImageTransfer<'engine> {
     }
 }
 
+/// A test's HTTP fixture for frame fetches (`frame_load_tests`).
+#[cfg(test)]
+pub(crate) static FRAME_FIXTURE: OnceLock<SocketWorker> = OnceLock::new();
+
+/// One frame navigation of a script session (`bubblepop_native_core::frames`), fetched with
+/// the engine's `navigation` operation without blocking the window: Lean writes each request
+/// (method, body, cookies, redirects) and decides whether the response is a document.
+pub(crate) struct FrameTransfer<'engine> {
+    job: TransferJob<'engine>,
+    wire: Option<ImageWire<'engine>>,
+}
+
+impl<'engine> FrameTransfer<'engine> {
+    pub(crate) fn start(
+        session: &mut Session<'engine>,
+        generation: u64,
+        request: NavigationRequest<'_>,
+    ) -> Result<Self> {
+        fn frame_worker() -> Result<&'static SocketWorker> {
+            #[cfg(test)]
+            if let Some(fixture) = FRAME_FIXTURE.get() {
+                return Ok(fixture);
+            }
+            static FRAME: OnceLock<std::io::Result<SocketWorker>> = OnceLock::new();
+            socket_worker(&FRAME)
+        }
+        Ok(Self {
+            job: TransferJob::start(
+                session,
+                generation,
+                "navigation",
+                request.start(),
+                TransferOptions {
+                    body_limit: MAX_DOCUMENT,
+                    deadline: Instant::now() + NAVIGATION_TIMEOUT,
+                    background: true,
+                    worker: frame_worker,
+                },
+            )?,
+            wire: None,
+        })
+    }
+
+    /// Ready with the document, or with `None` when the engine refused it or the transport
+    /// failed: the engine then gets a failed frame load.
+    pub(crate) fn advance(
+        &mut self,
+        session: &mut Session<'engine>,
+        generation: u64,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Fetched>> {
+        let result = (|| -> Result<Poll<Fetched>> {
+            loop {
+                if let Some(wire) = &mut self.wire {
+                    let Poll::Ready(reply) = wire.as_mut().poll(context) else {
+                        return Ok(Poll::Pending);
+                    };
+                    self.wire = None;
+                    self.job.answer(session, generation, reply)?;
+                }
+                match self.job.next(session, generation)? {
+                    TransferStep::Wire(effect) => self.wire = Some(Box::pin(effect.run())),
+                    TransferStep::Done(transfer) => {
+                        return match classify_navigation(transfer)? {
+                            Navigation::Page(fetched) => Ok(Poll::Ready(fetched)),
+                            Navigation::Download(_) => Err("a frame response is a download".into()),
+                        };
+                    }
+                }
+            }
+        })();
+        match result {
+            Ok(Poll::Pending) => Poll::Pending,
+            Ok(Poll::Ready(fetched)) => Poll::Ready(Some(fetched)),
+            Err(_) => Poll::Ready(None),
+        }
+    }
+}
+
 async fn fetch(
     session: &mut Session<'_>,
     operation: &'static str,

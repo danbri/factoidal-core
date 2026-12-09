@@ -343,6 +343,15 @@ impl Document {
         }
     }
 
+    /// A remote document with its source given, as if fetched from `url` (tests).
+    #[cfg(test)]
+    pub fn remote_fixture(html: String, url: String) -> Document {
+        Document {
+            remote: true,
+            ..Self::internal(html, url)
+        }
+    }
+
     pub fn internal(html: String, url: String) -> Document {
         Document {
             html: Cow::Owned(html),
