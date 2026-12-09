@@ -684,7 +684,12 @@ Several sessions work on the owner's laptop at once.
   raise the heartbeats.
 - In a `for ... do` body, a structure instance whose fields go on to a second line after fields on
   the line of `{` does not parse ("unexpected identifier; expected '}'" at the end of the first
-  line). Start the fields on the line after `{` (2026-12-08, two builds).
+  line). Start the fields on the line after `{` (2026-12-08, two builds). The same holds in any
+  `do` block and match arm, and a field whose value is a `match` takes the next field's comma
+  into the match. On 2026-12-09 this stopped four builds of `WebScripts.lean` (about 10 minutes
+  each with `LAB_SKIP=1`). Before a build, list the new multi-line instances with
+  `git diff -U0 | grep -nE '^\+.*:= \{[^}]*$|\{ [a-z]+ with [^}]*,$'` and put each on one line
+  or in `let`s.
 - A new formal module that only a lab module imports (not a module of the `CORE` closure) is
   compiled by Lake but not linked: `build-web-render.sh` links the C of the import closure of the
   modules in `CORE` only. On 2026-12-08 `L4Factoidal.PageCanvas.Gpu`, imported by `WebLayers`, gave
