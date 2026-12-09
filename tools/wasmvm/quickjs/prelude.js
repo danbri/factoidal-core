@@ -795,7 +795,7 @@
 
   // ---- reporting an exception (HTML "report an exception") -------------------------
   let reporting = false;
-  let windowOfScript = () => window, frameLoad = () => {}, auxOf = () => null;
+  let windowOfScript = () => window, frameLoad = () => {}, auxOf = () => null, auxHandlersOf = () => null;
   // A worker's global scope sends an error that no listener canceled to its Worker object
   // (section workers); a window logs it.
   let uncaughtHook = null;
@@ -4221,7 +4221,12 @@
     };
     const own = { document: () => wrap(cell.doc), window: () => w, self: () => w, frames: () => w, globalThis: () => w,
       parent: () => parentOfDoc(cell.doc), top: () => window, frameElement: () => wrap(info(cell.doc, 12)), length: () => 0,
-      location: () => frameLocation(cell.doc), postMessage: () => post };
+      location: () => frameLocation(cell.doc), postMessage: () => post,
+      // a navigable that a form or window.open made (Lean's Hosts.Dom.Auxiliary): its opener,
+      // and `closed`/`close()` (node_query 163 "s"/"c"); for a frame's window close() does nothing
+      opener: () => { const a = auxOf(cell.doc); return a !== null && a.opener ? window : null; },
+      closed: () => { const el = info(cell.doc, 12); return el >= 0 && n.query(el, 163, 's') === '1'; },
+      close: () => function close() { const el = info(cell.doc, 12); if (el >= 0) n.query(el, 163, 'c'); } };
     // Frames share this realm. A function reached through a frame's window runs with that
     // frame's document as `document` for the length of the call (as the frame's own scripts
     // do: n.script below), so `iframe.contentWindow.f()` resolves URLs against the frame's
@@ -15626,7 +15631,10 @@
     return list;
   });
   def('postMessage', () => {});
-  def('focus', () => {}); def('blur', () => {}); def('close', () => {}); def('stop', () => {}); 
+  // close() (HTML §7.2.2.1): a script of a navigable that a script opened closes it (Lean's
+  // node_query 163 "c"); the page's own window is not closed here.
+  def('focus', () => {}); def('blur', () => {}); def('stop', () => {});
+  def('close', function close() { const d = scriptDocument !== null && scriptDocument !== document ? nodeId(scriptDocument) : 0; if (d > 0) { const el = info(d, 12); if (el >= 0) n.query(el, 163, 'c'); } });
   def('alert', () => {}); def('confirm', () => false); def('prompt', () => null);
   // CSSOM View §4: a top-level window that a script did not open is not moved or resized
   // (moveTo, moveBy, resizeTo, resizeBy do nothing); the page does not scroll here (scroll
@@ -15641,11 +15649,63 @@
   def('captureEvents', () => {}); def('releaseEvents', () => {});
   // window.open (HTML §7.2.2.1): no new window is made here; a URL that does not parse is a
   // SyntaxError, as the "window open steps" say (the parse is Lean's).
+  // window.open (HTML §7.2.2.1 "window open steps"): Lean decides (node_query 163 "o",
+  // HTML.WindowOpen): the features, the target, the popup blocker and the consumption of the
+  // window's user activation. A URL that does not parse is a SyntaxError (the parse is Lean's).
+  // The answer is null, this window, or the WindowProxy of an auxiliary navigable (auxWindow).
   def('open', function open(url = '', target = '_blank', features = '') {
     const s = usv(url);
-    if (s !== '' && resolveURL(s, scriptBase()) === null) throw new DOMException(`Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '${s}'.`, 'SyntaxError');
+    const u = s === '' ? '' : resolveURL(s, scriptBase());
+    if (u === null) throw new DOMException(`Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '${s}'.`, 'SyntaxError');
+    const from = scriptDocument !== null && scriptDocument !== document ? nodeId(scriptDocument) : 0;
+    // a target or features string may hold U+0000, the field separator: `%` and U+0000 go as %25 and %00
+    const esc = v => String(v).replace(/%/g, '%25').replace(/\u0000/g, '%00');
+    const r = n.query(from, 163, 'o\u0000' + esc(target) + '\u0000' + esc(features) + '\u0000' + u);
+    if (r === 'w') return window;
+    if (typeof r === 'string' && r[0] === 'a') return auxWindow(Number(r.slice(1)));
     return null;
   });
+  // The WindowProxy of an auxiliary navigable (element `el`, HTML §7.3.1.7): its document is
+  // the navigable's document of the moment (about:blank, then the loaded one), so the object
+  // stays the same while the navigable navigates. Its `opener` is this window, `parent` and
+  // `top` itself, `frameElement` null; `closed` and `close()` are Lean's (node_query 163).
+  const auxWindows = new Map(), auxHandlers = new Map();
+  // the handlers set on the WindowProxy of the auxiliary navigable whose document is `doc`
+  auxHandlersOf = doc => { const el = info(doc, 12); return el >= 0 ? auxHandlers.get(el) ?? null : null; };
+  const auxWindow = el => {
+    let w = auxWindows.get(el);
+    if (w) return w;
+    const fw = () => { const d = info(el, 11); return d >= 0 ? frameWindow(d) : null; };
+    const own = { window: () => w, self: () => w, frames: () => w, parent: () => w, top: () => w, frameElement: () => null,
+      opener: () => { const d = info(el, 11), a = d >= 0 ? auxOf(d) : null; return a !== null && a.opener ? window : null; },
+      closed: () => n.query(el, 163, 's') === '1',
+      close: () => function close() { n.query(el, 163, 'c'); },
+      name: () => { const r = n.query(el, 163, 'n'); return typeof r === 'string' ? r : ''; },
+      document: () => { const d = info(el, 11); return d >= 0 ? wrap(d) : null; } };
+    const isOwn = p => Object.prototype.hasOwnProperty.call(own, p);
+    // The event handlers set on this WindowProxy (`win.onload = f`) stay when the navigable's
+    // initial about:blank document is replaced (HTML §7.4.2.3.3: the Window is reused for a
+    // same-origin document after the initial about:blank): each new document's window target
+    // gets them (frameTarget, auxHandlersOf).
+    const hs = new Map();
+    auxHandlers.set(el, hs);
+    w = new Proxy(window, {
+      get(t, p) {
+        if (isOwn(p)) return own[p]();
+        if (typeof p === 'string' && hs.has(p)) return hs.get(p);
+        const f = fw(); return f === null ? undefined : f[p];
+      },
+      set(t, p, v) {
+        if (p === 'name') { n.query(el, 163, 'N\u0000' + String(v).replace(/%/g, '%25').replace(/\u0000/g, '%00')); return true; }
+        if (isOwn(p)) return true;
+        if (typeof p === 'string' && p.startsWith('on') && handlerNames.includes(p.slice(2))) hs.set(p, v);
+        const f = fw(); if (f !== null) f[p] = v; return true;
+      },
+      has(t, p) { if (isOwn(p)) return true; const f = fw(); return f !== null && p in f; },
+    });
+    auxWindows.set(el, w);
+    return w;
+  };
   // HTML §7.2.2: the window's operations are enumerable own properties of the global
   // ([Global], Web IDL §3.7.6); print() does nothing here (no printing).
   def('print', () => {});
@@ -15684,7 +15744,16 @@
   // `load` fires there before the iframe's (HTML §4.8.5 "iframe load event steps").
   // node_info 11 answers a frame's document only for the same origin (HTML.Frames).
   const frameTargets = new Map();
-  const frameTarget = doc => { let t = frameTargets.get(doc); if (!t) { t = new EventTarget(); frameTargets.set(doc, t); } return t; };
+  const frameTarget = doc => {
+    let t = frameTargets.get(doc);
+    if (!t) {
+      t = new EventTarget(); frameTargets.set(doc, t);
+      // a document of an opened window: the handlers set on its WindowProxy (auxWindow)
+      const hs = auxHandlersOf(doc);
+      if (hs !== null) for (const [k, f] of hs) setHandler(t, k.slice(2), f);
+    }
+    return t;
+  };
   windowOfScript = () => scriptDocument ? frameTarget(nodeId(scriptDocument)) : window;
   frameLoad = el => { const d = info(el, 11), t = d >= 0 ? frameTargets.get(d) : undefined; if (t) { const e = new Event('load'); state(e).trusted = true; dispatch(t, e); } };
   // HTML §4.8.5 "process the iframe attributes": a frame that a script inserts with no URL to
