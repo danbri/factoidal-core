@@ -17,6 +17,7 @@ the expected tree, as the dump of the parser arena is.
 import L4Factoidal.DOM.Arena
 import L4Factoidal.DOM.Shadow
 import L4Factoidal.HTML.TreeBuilder
+import L4Factoidal.DOM.FormControls
 
 namespace L4Factoidal.DOM
 
@@ -103,6 +104,7 @@ def ofTreeBuilder (dom : Array DNode) (shadow : Bool := false) : Dom := Id.run d
 `shadow` (the default: a document a browsing context loads), declarative shadow roots are
 attached; `DOMParser` passes `false` (HTML §8.5.1.1). -/
 def parseHtmlDocument (src : String) (scripting : Bool := false) (shadow : Bool := true) : Dom :=
-  ofTreeBuilder (parseDocumentState src scripting).dom shadow
+  -- the selectedcontent of each select (HTML §4.10.17; `FormControls.initialSelectedContent`)
+  FormControls.initialSelectedContent (ofTreeBuilder (parseDocumentState src scripting).dom shadow)
 
 end L4Factoidal.DOM

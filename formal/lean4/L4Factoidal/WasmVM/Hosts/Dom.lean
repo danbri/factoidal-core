@@ -142,10 +142,11 @@ whose scripts stay within their budget can always be drawn. It was 4096 in four 
 test runner set 200,000 for itself. -/
 def maxCommands : Nat := 65536
 
-/-- Exclusive limit for the seven DOM element-state bits (64: the modal dialog that blocks its
-document, `DOM.Focus.blockingDialog`) shared by the script
+/-- Exclusive limit for the eight DOM element-state bits (64: the modal dialog that blocks its
+document, `DOM.Focus.blockingDialog`; 128: an open select picker,
+`DOM.FormControls.pickerBit`) shared by the script
 host and command replay. -/
-def elementStateLimit : Nat := 128
+def elementStateLimit : Nat := 256
 
 /-- What recording a command reads of the arena before the change (`change`, `commit`): the
 key of the write (`Command.writeKey`), the earlier command it takes the place of, and the
@@ -744,6 +745,9 @@ def selectChangeOf (d : Dom) : Command → Option L4Factoidal.DOM.FormControls.S
   | .removeAttribute n k => attrChange d n (Dom.asciiLower k) true
   | .setAttributeNS n ns q _ => if ns.isEmpty then attrChange d n q false else none
   | .removeAttributeNS n ns l => if ns.isEmpty then attrChange d n l true else none
+  -- the selectedIndex and value setters: only the selectedcontent update (HTML §4.10.7)
+  | .setChecked n _ => if n ≥ d.size || !Forms.isHtml d n ["option"] then none else
+    (L4Factoidal.DOM.FormControls.optionSelect d n).map fun s => { sels := #[s], contentOnly := true }
   | _ => none
 
 
@@ -1669,12 +1673,21 @@ def cloneNode (args : Array Value) (s : State) : State × HostResult :=
   let deep := arg args 1 != 0
   change s (.cloneNode n deep 0) fun d => let (d, c) := d.cloneNode n deep; changed (.cloneNode n deep c) d c
 
+/-- The states of select `a` after its picker is opened (`v`) or closed: `none` when nothing
+changes, or when `a` is not a drop-down box that may open (`DOM.FormControls.dropDown`). -/
+def pickerChange (d : Dom) (a : Nat) (v : Bool) : Option Nat :=
+  if a ≥ d.size || (v && !L4Factoidal.DOM.FormControls.dropDown d a) then none else
+  let old := (d.get a).states
+  let st := L4Factoidal.DOM.FormControls.pickerStates old v
+  if st == old then none else some st
+
 /-- `tree_op(a, b, which)`: 1 `isEqualNode` (1 or 0); 2 `normalize()` of `a`; 3
 `b.adoptNode(a)` (DOM §4.5: a document is NotSupportedError); 4 and 5
 `b.importNode(a, deep)` (shallow, deep; the new node); 6 set the checkedness of input `a`
 (or the selectedness of option `a`, `DOM.FormControls.selectedness`) to `b` (1 or 0); 7 the
 checkedness of `a`; 8 the other checked radio button of `a`'s
-group, or -1; 9 reset form `a` (DOM.Forms); 10 the `selected` setter of option `a` with `b`
+group, or -1; 9 reset form `a` (DOM.Forms); 12 open (`b` = 1) or close the picker of select
+`a` (`pickerChange`); 10 the `selected` setter of option `a` with `b`
 (`DOM.FormControls.setSelectedIdl`); 30 set the element states of `a` to the bits
 `b` (`Node.states`: 1 popover showing, 2 modal dialog, 4 custom element defined, 8 focused,
 16 custom validation failure, 32 visible focus), 31 read them. Shadow trees: 20 `a.attachShadow(init)` with the
@@ -1706,6 +1719,9 @@ def treeOp (args : Array Value) (s : State) : State × HostResult :=
   | 10 => if !Forms.isHtml s.dom a ["option"] then (s, ret (-2))
     else change s (.setSelected a (b != 0)) fun d =>
       changed (.setSelected a (b != 0)) (L4Factoidal.DOM.FormControls.setSelectedIdl d a (b != 0))
+  | 12 => match pickerChange s.dom a (b != 0) with
+    | some st => change s (.setStates a st) fun d => changed (.setStates a st) (d.setNode a fun x => { x with states := st })
+    | none => (s, ret 0)
   | 7 => (s, ret (if Forms.checkedness s.dom a then 1 else 0))
   | 8 => match Forms.checkedInGroup s.dom a with | some k => (s, ret k) | none => (s, ret (-1))
   | 9 => if !Forms.isHtml s.dom a ["form"] then (s, ret (-2))

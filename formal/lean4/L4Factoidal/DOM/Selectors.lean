@@ -1309,7 +1309,9 @@ def matchSimple (d : Dom) (scope : Option NodeId) : Nat → NodeId → Simple �
           ["checkbox", "radio"].contains (lowerAscii ((attrVal? d k "type").getD ""))) ||
         (isHtml d k ["option"] && (attrVal? d k "selected").isSome)
       | "indeterminate" => indeterminate d k
-      | "open" => isHtml d k ["details", "dialog"] && (attrVal? d k "open").isSome
+      | "open" => isHtml d k ["details", "dialog"] && (attrVal? d k "open").isSome ||
+        -- a select whose picker is open (`Node.states` bit 128, `DOM.FormControls.pickerBit`)
+        isHtml d k ["select"] && x.states / 128 % 2 == 1
       -- `:heading` and `:heading(levels)` by the heading level (headingoffset, headingreset)
       | "heading" => (headingLevel d k).isSome
       | "dir(ltr)" => !isRtl d k

@@ -266,6 +266,10 @@ theorem releaseClick_cancelledLink (s : σ) (node target : Nat) (init : String)
 (`DOM.FormControls.listBoxSelect`): "pick an option" at the row under the pointer, which the
 prelude asks Lean for (`@listbox`, node query 186 "y", `DOM.FormControls.listBoxRow`). -/
 def listBoxPress (s : σ) (k : Nat) (primary : Bool) (init : String) : σ :=
+  -- the select pickers: light dismiss, and a press on a drop-down box toggles its picker
+  let s := if !primary then s else
+    let h := e.host s
+    e.setHost s { h with dom := Hosts.Dom.pickerPress h.dom k }
   if primary && L4Factoidal.DOM.FormControls.listBoxSelect (e.host s).dom.dom k then
     (e.dispatchWith s k "@listbox" init).1
   else s
@@ -455,6 +459,9 @@ def key (s : σ) (up : Bool) (init : String) (k : L4Factoidal.DOM.Editing.KeyInp
             | none =>
               -- a key in a focused select picks an option (`selectKeyOf`; HTML §4.10.7 "pick an
               -- option"): `@pick`, where the prelude sets it and sends the select update notifications
+              match Hosts.Dom.pickerKey (e.host s).dom k with
+              | some dom => let h := e.host s; e.setHost s { h with dom }
+              | none =>
               match Hosts.Dom.selectKeyOf (e.host s).dom k with
               | some (sel, o) => (e.dispatchWith s sel "@pick" (pickInit o)).1
               | none =>

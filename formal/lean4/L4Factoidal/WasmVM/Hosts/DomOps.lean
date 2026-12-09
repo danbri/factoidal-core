@@ -1358,6 +1358,38 @@ def textKeyOf (s : State) (k : L4Factoidal.DOM.Editing.KeyInput) : Option (Nat �
     else none
   | none => none
 
+/-- Open (`v`) or close the picker of select `k`, as a recorded change (`tree_op` 12). -/
+def setPicker (s : State) (k : Nat) (v : Bool) : State :=
+  match pickerChange s.dom k v with
+  | some st => (change s (.setStates k st) fun d => changed (.setStates k st) (d.setNode k fun x => { x with states := st })).1
+  | none => s
+
+/-- The select pickers that are open, except `keep`'s. -/
+def openPickers (s : State) (keep : Nat) : List Nat :=
+  (List.range s.dom.size).filter fun k => k != keep && Forms.isHtml s.dom k ["select"] &&
+    L4Factoidal.DOM.FormControls.pickerOpen s.dom k
+
+/-- The default action of a primary press at `k` for the select pickers (HTML §4.10.7: "the
+user agent should allow the user to open the picker" on mousedown): every other open picker
+closes (light dismiss); a press on a drop-down box toggles its picker. -/
+def pickerPress (s : State) (k : Nat) : State :=
+  let s := (openPickers s k).foldl (fun s j => setPicker s j false) s
+  if L4Factoidal.DOM.FormControls.dropDown s.dom k then
+    setPicker s k (!L4Factoidal.DOM.FormControls.pickerOpen s.dom k)
+  else s
+
+/-- A key with no modifier in a focused drop-down box: Space and Enter open a closed picker and
+close an open one, Escape closes it. `none` for any other key or element. -/
+def pickerKey (s : State) (k : L4Factoidal.DOM.Editing.KeyInput) : Option State :=
+  if k.shift || k.ctrl || k.alt || k.cmd then none else
+  match focusedElement s.dom with
+  | some f =>
+    if !L4Factoidal.DOM.FormControls.dropDown s.dom f then none
+    else if k.key == " " || k.key == "Enter" then some (setPicker s f (!L4Factoidal.DOM.FormControls.pickerOpen s.dom f))
+    else if k.key == "Escape" && L4Factoidal.DOM.FormControls.pickerOpen s.dom f then some (setPicker s f false)
+    else none
+  | none => none
+
 /-- A key with no modifier in the focused `select`: the select and the option the key picks
 (`DOM.FormControls.keyOption`). -/
 def selectKeyOf (s : State) (k : L4Factoidal.DOM.Editing.KeyInput) : Option (Nat × Nat) :=
@@ -1380,7 +1412,8 @@ there instead. -/
 def keyEdits (s : State) : Bool :=
   (keyHost s).isSome ||
     match focusedElement s.dom with
-    | some f => L4Factoidal.DOM.Editing.mutableTextControl s.dom f
+    | some f => L4Factoidal.DOM.Editing.mutableTextControl s.dom f ||
+      L4Factoidal.DOM.FormControls.dropDown s.dom f
     | none => false
 
 /-- `Selection.modify(alter, direction, granularity)` (op 178, `q` the three words): the

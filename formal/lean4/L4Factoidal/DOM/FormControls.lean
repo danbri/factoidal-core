@@ -309,6 +309,134 @@ def settingAlgorithm (d : Dom) (sel : NodeId) : Dom :=
     match first with | some f => setSelectedness d f true | none => d
   else d
 
+
+/-! ## `selectedcontent` (HTML §4.10.17) -/
+
+/-- "Recalculate a selectedcontent element's disabledness": the nearest select ancestor of
+`sc`, when no ancestor is an `option` or a `selectedcontent` and no second select is above
+it; else `none` (disabled). -/
+def selectedContentSelect (d : Dom) (sc : NodeId) : Option NodeId := Id.run do
+  let mut nearest : Option NodeId := none
+  let mut cur := (d.get sc).parent
+  for _ in [0:d.size] do
+    let some a := cur | return nearest
+    if isHtml d a ["select"] then
+      if nearest.isSome then return none
+      nearest := some a
+    else if isHtml d a ["option", "selectedcontent"] then return none
+    cur := (d.get a).parent
+  return nearest
+
+/-- The enabled `selectedcontent` descendants of `sel`, in tree order. -/
+def selectedContents (d : Dom) (sel : NodeId) : Array NodeId :=
+  (d.treeOrder sel false).filter fun k => isHtml d k ["selectedcontent"] && selectedContentSelect d k == some sel
+
+/-- Nodes that "clone an option's children" leaves out: `script` (HTML or SVG), `frame`,
+`iframe`, `embed`, `object`. -/
+def excludedFromSelectedContent (d : Dom) (k : NodeId) : Bool :=
+  isHtml d k ["script", "frame", "iframe", "embed", "object"] ||
+    ((d.get k).lname == "script" && (d.get k).ns == some "http://www.w3.org/2000/svg")
+
+/-- The children of `a` and of `b` are equal nodes, pair by pair (`Dom.isEqualNode`), after
+the excluded children of `b` are left out. -/
+def sameContent (d : Dom) (a b : NodeId) : Bool :=
+  let xs := (d.get a).kids
+  let ys := (d.get b).kids.filter (!excludedFromSelectedContent d ·)
+  xs.size == ys.size && (List.range xs.size).all fun i => d.isEqualNode xs[i]! ys[i]!
+
+/-- `Dom.cloneNode` (deep) of `src`, where an excluded node (`excludedFromSelectedContent`) and
+its subtree are not copied, in the light tree and in the clonable shadow trees: "clone it with
+its subtree, excluding excluded descendants" (HTML §4.10.17). No copy of an excluded node is
+made, so no script sees one (WPT `selectedcontent-does-not-clone-omitted-subtrees.html`). The
+same loop over a work list as `Dom.cloneNode`; a template's contents are copied as there. -/
+def cloneExcluding (d : Dom) (src : NodeId) : Dom × NodeId := Id.run do
+  let (d0, top) := d.cloneSingle src none
+  let (d0, shadowWork) := d0.cloneShadowOf src top
+  let mut d := d0
+  let srcContent := fun (d : Dom) (s c : NodeId) =>
+    match (d.get s).content, (d.get c).content with
+    | some sc, some cc => (d.get sc).kids.toList.map (·, cc)
+    | _, _ => []
+  let mut work : List (NodeId × NodeId) := (d.get src).kids.toList.map (·, top) ++ srcContent d src top ++ shadowWork
+  for _ in [0:2 * d.size + 2] do
+    match work with
+    | [] => break
+    | (s, cp) :: rest =>
+      if excludedFromSelectedContent d s then work := rest; continue
+      let (d1, c) := d.cloneSingle s (some (d.get cp).doc)
+      let (d1, sw) := (d1.linkChild cp c none).cloneShadowOf s c
+      d := d1
+      work := (d.get s).kids.toList.map (·, c) ++ srcContent d s c ++ sw ++ rest
+  return (d, top)
+
+/-- "Clone an option into a selectedcontent": the children of `sc` are replaced by clones of
+the children of `o` without their excluded nodes (`cloneExcluding`). -/
+def cloneOptionInto (d : Dom) (o sc : NodeId) : Dom := Id.run do
+  let mut d := d.replaceAll none sc
+  for k in (d.get o).kids do
+    if excludedFromSelectedContent d k then continue
+    let (d1, c) := cloneExcluding d k
+    d := d1.insert c sc none
+  return d
+
+/-- "Update a select's descendant selectedcontent elements" for a select without `multiple`
+(HTML §4.10.17): each enabled `selectedcontent` of `sel` shows clones of the children of the
+first selected option, or nothing when none is selected. A `selectedcontent` whose children
+are already equal to them is left as it is, so a change that keeps the selected option
+replaces no node (WPT `selectedcontent-option-insertion.html`). With `multiple` (a clone of
+every option) nothing is done yet: https://github.com/danbri/factoidal-core/issues/1534. -/
+def updateSelectedContent (d : Dom) (sel : NodeId) : Dom := Id.run do
+  if (attr? d sel "multiple").isSome then return d
+  -- the content model puts a selectedcontent in the button that is the select's first child
+  -- (HTML §4.10.17 "Contexts"); a select whose first element child is not a button is not
+  -- scanned, so a change to a select of many options costs no walk of its subtree
+  if !((d.get sel).kids.find? (fun k => (d.get k).type == .element)).any (isHtml d · ["button"]) then return d
+  let scs := selectedContents d sel
+  if scs.isEmpty then return d
+  let first := (selectedOptions d sel)[0]?
+  let mut d := d
+  for sc in scs do
+    match first with
+    | none => if !(d.get sc).kids.isEmpty then d := d.replaceAll none sc
+    | some o => if !sameContent d sc o then d := cloneOptionInto d o sc
+  return d
+
+/-- The selectedcontent of every select of a parsed document (the option "children parsed"
+and post-connection steps of the parser's insertions, run once at the end). -/
+def initialSelectedContent (d : Dom) : Dom := Id.run do
+  let mut sels : Array NodeId := #[]
+  for k in [0:d.size] do
+    if isHtml d k ["selectedcontent"] then
+      if let some s := selectedContentSelect d k then
+        if !sels.contains s then sels := sels.push s
+  return sels.foldl updateSelectedContent d
+
+/-! ## The picker of a drop-down select (HTML §4.10.7, §15.5.16)
+
+A select whose display size is 1 and that has no `multiple` attribute is a drop-down box. Its
+picker is open while bit 128 of `Node.states` is set (bit 64 is the modal dialog that blocks
+its document, `DOM.Focus.blockingDialog`) (`:open` matches it,
+`DOM.Selectors`). The picker is drawn by the engine, the same on every host; no native picker
+of the operating system is used. -/
+
+/-- The bit of `Node.states` of an open select picker. -/
+def pickerBit : Nat := 128
+
+/-- A drop-down box that the user may open: a select with display size 1, no `multiple`, not
+disabled. -/
+def dropDown (d : Dom) (k : NodeId) : Bool :=
+  isHtml d k ["select"] && (attr? d k "multiple").isNone && displaySize d k == 1 && !disabledControl d k
+
+/-- The picker of select `k` is open. -/
+def pickerOpen (d : Dom) (k : NodeId) : Bool := (d.get k).states / pickerBit % 2 == 1
+
+/-- The states of `k` with the picker bit set to `v`. -/
+def pickerStates (states : Nat) (v : Bool) : Nat :=
+  if (states / pickerBit % 2 == 1) == v then states
+  else if v then states + pickerBit else states - pickerBit
+
+#guard pickerStates 72 true == 200 && pickerStates 200 false == 72 && pickerStates 8 false == 8
+
 /-- Unselect every option of `sel` but `keep`. -/
 def unselectOthers (d : Dom) (sel keep : NodeId) : Dom :=
   (optionList d sel).foldl (fun d o => if o != keep && selectedness d o then setSelectedness d o false else d) d
@@ -324,11 +452,15 @@ structure SelectChange where
   selectedAttr : Option NodeId := none
   /-- the select whose `multiple` attribute was removed -/
   multipleRemoved : Option NodeId := none
+  /-- only the selectedcontent update (the `selectedIndex` and `value` setters set the
+  selectedness directly, HTML §4.10.7) -/
+  contentOnly : Bool := false
   deriving Inhabited
 
 /-- Before the change: `materialize` each select of the change. -/
 def SelectChange.before (c : SelectChange) (d : Dom) : Dom :=
-  c.sels.foldl materialize d
+  -- the selectedIndex and value setters write every option's selectedness themselves
+  if c.contentOnly then d else c.sels.foldl materialize d
 
 /-- After the change, in the order of HTML §4.10.10 and §4.10.7:
 - the option attribute change steps for `selected`: an option whose dirtiness is false takes
@@ -356,7 +488,8 @@ def SelectChange.after (c : SelectChange) (d : Dom) : Dom := Id.run do
       let w := c.inserted.foldr (fun o acc => if acc.isSome then acc
         else if selectedness d o && opts.contains o then some o else none) none
       if let some w := w then d := unselectOthers d s w
-    d := settingAlgorithm d s
+    if !c.contentOnly then d := settingAlgorithm d s
+    d := updateSelectedContent d s
   return d
 
 /-- The `selected` IDL setter (HTML §4.10.10): set the selectedness to `v` and the dirtiness
@@ -370,7 +503,7 @@ def setSelectedIdl (d : Dom) (o : NodeId) (v : Bool) : Dom :=
     let d := materialize d s
     let d := setSelectedness d o v true
     let d := if v && (attr? d s "multiple").isNone then unselectOthers d s o else d
-    settingAlgorithm d s
+    updateSelectedContent (settingAlgorithm d s) s
 
 
 /-- An option's label (HTML §4.10.10): its `label` attribute when not empty, else its text
@@ -602,6 +735,17 @@ private def fruit : Dom :=
 #guard keyOption fruit 0 "b" == some 2 && keyOption fruit 0 "ArrowDown" == some 2 && keyOption fruit 0 "End" == some 3
 #guard keyOption fruit 0 "a" == none && keyOption fruit 0 "ArrowUp" == none && keyOption fruit 0 "z" == none
 #guard optionLabel fruit 2 == "Banana"
+
+-- selectedcontent: select(0)[button(1)[selectedcontent(2)], option(3)["one"], option(4)["two"]]
+private def withContent : Dom :=
+  { nodes := #[el "select" [] none [1, 3, 4], el "button" [] (some 0) [2], el "selectedcontent" [] (some 1) [],
+      el "option" [] (some 0) [5], el "option" [] (some 0) [6],
+      { type := .text, data := "one", parent := some 3 }, { type := .text, data := "two", parent := some 4 }] }
+#guard (initialSelectedContent withContent).descendantTextContent 2 == "one"
+#guard (setSelectedIdl (initialSelectedContent withContent) 4 true).descendantTextContent 2 == "two"
+-- an update that keeps the selected option replaces no node
+#guard (let d := initialSelectedContent withContent; (updateSelectedContent d 0).size == d.size)
+#guard selectedContentSelect withContent 2 == some 0
 -- a list box of three rows 60 px high: y 30 is the second option
 #guard answer (fruit.setNode 0 fun x => { x with attrs := #[{ lname := "size", value := "3" }] }) 0 "y30,60" == "2"
 #guard answer fruit 0 "y30,60" == "" && answer fruit 0 "yx,60" == ""

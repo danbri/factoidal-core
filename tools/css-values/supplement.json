@@ -18,6 +18,7 @@
     "-webkit-user-drag": {"syntax": "auto | element | none", "initial": "auto"},
     "-webkit-user-modify": {},
     "align-items": {"syntax": "normal | stretch | <baseline-position> | [ <overflow-position>? [ normal | <self-position> ] ]"},
+    "appearance": {"syntax": "none | auto | base | base-select | <compat-auto> | <compat-special>", "initial": "none"},
     "align-self": {"syntax": "auto | normal | stretch | <baseline-position> | <overflow-position>? [ normal | <self-position> ] | anchor-center"},
     "alignment-baseline": {"syntax": "baseline | text-bottom | alphabetic | ideographic | middle | central | mathematical | hanging | text-top | text-before-edge=text-top | text-after-edge=text-bottom"},
     "all": {"syntax": "initial | inherit | unset | revert | revert-layer", "initial": "", "longhands": []},

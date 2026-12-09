@@ -19151,6 +19151,8 @@
     selectPick = (sel, o) => {
       const multiple = sel.hasAttribute('multiple'), was = o.selected;
       chk(n.treeOp(nodeId(o), multiple && was ? 0 : 1, 10));
+      // step 7: a drop-down box hides its picker (tree_op 12)
+      chk(n.treeOp(nodeId(sel), 0, 12));
       // the dirtiness is set also when the option was selected; no event then
       if (!multiple && was) return;
       task(() => { fire(sel, 'input', { bubbles: true, composed: true }); fire(sel, 'change', { bubbles: true }); });
@@ -19402,6 +19404,8 @@
     method(S, 'showPicker', function showPicker() {
       if (!(this instanceof S)) throw new TypeError('Illegal invocation');
       pickerSteps(this, 's', '');
+      // "shows any applicable picker UI": the picker of a drop-down box opens (tree_op 12)
+      chk(n.treeOp(nodeId(this), 1, 12));
     });
 
     class ValidityState { constructor() { throw new TypeError('Illegal constructor'); } }

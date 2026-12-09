@@ -196,7 +196,9 @@ private def stateRoundTrip (states : Nat) : Option Nat :=
 #guard stateRoundTrip 56 == some 56
 -- bit 64: the modal dialog that blocks its document (DOM.Focus.blockingDialog)
 #guard stateRoundTrip 66 == some 66
-#guard stateRoundTrip 128 == none
+-- bit 128: an open select picker (DOM.FormControls.pickerBit)
+#guard stateRoundTrip 130 == some 130
+#guard stateRoundTrip 256 == none
 
 private def attrValue (node : DOM.Node) (name : String) : String :=
   ((node.attrs.find? (fun attr => attr.ns.isNone && attr.lname == name)).map (·.value)).getD ""
