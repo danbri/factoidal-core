@@ -8769,6 +8769,47 @@
     n.removeAttr = (id, name) => { const r = removeAttr0(id, name); if (r === 0 && imgAttrs.has(String(name).toLowerCase()) && isImg(id)) updateImage(id); return r; };
   };
   noteImg = id => imgWatch();
+  // HTML §4.8.4.3.5 "relevant mutations": an img element of the page's document that gets its
+  // source other than by a script setting an attribute (a clone of an element with src or
+  // srcset, importNode, the fragment parser of innerHTML and insertAdjacentHTML, a template's
+  // content) runs "update the image data" when it is made in that document or when its
+  // adopting steps bring it there. Without this hook such an img never loads: naturalWidth 0,
+  // no load event, and the window's load does not wait for it.
+  {
+    const pageDoc = () => (inWorker || !globalThis.document ? -1 : nodeId(document));
+    const imgsIn = id => {
+      if (id < 0) return [];
+      const t = info(id, 0);
+      if (t !== 1 && t !== 11) return [];
+      const all = t === 1 ? [id, ...elementsOf(id)] : elementsOf(id);
+      return all.filter(k => str(k, 0) === 'img' && htmlEl(k) && (typeof n0.attr(k, 'src') === 'string' || typeof n0.attr(k, 'srcset') === 'string'));
+    };
+    const startIn = id => {
+      const doc = pageDoc();
+      if (doc < 0 || id < 0 || info(id, 7) !== doc) return;
+      const found = imgsIn(id);
+      if (found.length === 0) return;
+      imgWatch();
+      for (const k of found) { imgLazy.delete(k); updateImage(k); }
+    };
+    const create0 = n.create, clone0 = n.clone, treeOp0 = n.treeOp, insert0 = n.insert, replace0 = n.replace;
+    n.create = (kind, arg) => { const r = create0(kind, arg); if (typeof r === 'number' && r >= 0 && (kind % 16 === 13 || kind % 16 === 14)) startIn(r); return r; };
+    n.clone = (id, deep) => { const r = clone0(id, deep); if (typeof r === 'number' && r >= 0) startIn(r); return r; };
+    n.treeOp = (id, arg, op) => {
+      const doc0 = op === 3 ? info(id, 7) : -1, r = treeOp0(id, arg, op);
+      if (typeof r === 'number' && r >= 0) { if (op === 4 || op === 5) startIn(r); else if (op === 3 && info(id, 7) !== doc0) startIn(id); }
+      return r;
+    };
+    // the adopting steps of an insertion: each inserted root whose node document changed
+    const adopted = (node, native) => {
+      const roots = info(node, 0) === 11 ? kids(node) : [node], docs = roots.map(k => info(k, 7));
+      const r = native();
+      if (r === 0) roots.forEach((k, i) => { if (info(k, 7) !== docs[i]) startIn(k); });
+      return r;
+    };
+    n.insert = (p, node, child) => adopted(node, () => insert0(p, node, child));
+    n.replace = (p, node, child) => adopted(node, () => replace0(p, node, child));
+  }
   // The page's own images: the first `imgStartMax` request at once (a host that draws the page
   // fetches them too, so a page with many does not fetch each twice up front); the rest when
   // a script reads their state (complete, naturalWidth, naturalHeight, decode()).
@@ -13819,6 +13860,13 @@
       return keep(new DOMException(String(value.message), String(value.name)));
     }
     if (cryptoKeys !== undefined && cryptoKeys.has(value)) return keep(cloneCryptoKey(value)); // haclweb
+    // Blob and File are serializable (File API §3, §4): a new object with the same bytes, type,
+    // and for a File its name and last modified time (as the postMessage path serializes them)
+    if (BlobC && value instanceof BlobC) {
+      const b = blobs.get(value);
+      if (FileC && value instanceof FileC) return keep(new FileC([b.bytes], value.name, { type: b.type, lastModified: value.lastModified }));
+      return keep(new BlobC([b.bytes], { type: b.type }));
+    }
     if (isPlatform(value)) throw cloneError(Object.prototype.toString.call(value));
     if (value instanceof Error) {
       const nameProp = value.name;
@@ -19289,8 +19337,8 @@
     'Blob', 'File', 'FileReader', 'FormData', 'Headers', 'Request', 'Response', 'fetch', 'XMLHttpRequest',
     'XMLHttpRequestEventTarget', 'XMLHttpRequestUpload', 'ReadableStream', 'ReadableStreamDefaultReader', 'ReadableStreamBYOBReader', 'ReadableStreamDefaultController', 'ReadableByteStreamController', 'ReadableStreamBYOBRequest', 'WritableStream', 'WritableStreamDefaultWriter',
     'WritableStreamDefaultController', 'TransformStream', 'TransformStreamDefaultController', 'ByteLengthQueuingStrategy', 'CountQueuingStrategy', 'CompressionStream', 'DecompressionStream', 'Temporal', 'MessageChannel', 'MessagePort', 'BroadcastChannel', 'webkitURL', 'WebSocket', 'WebSocketStream', 'WebSocketError', 'CloseEvent', 'EventSource',
-    // WebIDL §2.8.2: QuotaExceededError is [Exposed=*].
-    'QuotaExceededError',
+    // WebIDL §2.8.2: QuotaExceededError is [Exposed=*]; HTML §7.1.1: Origin is [Exposed=*].
+    'QuotaExceededError', 'Origin',
     // WebGL's interfaces are [Exposed=(Window,Worker)].
     'WebGLRenderingContext', 'WebGL2RenderingContext', 'WebGLObject', 'WebGLBuffer', 'WebGLFramebuffer', 'WebGLProgram',
     'WebGLRenderbuffer', 'WebGLShader', 'WebGLTexture', 'WebGLQuery', 'WebGLSampler', 'WebGLSync', 'WebGLTransformFeedback',
