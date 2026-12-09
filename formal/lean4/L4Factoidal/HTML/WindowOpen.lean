@@ -153,6 +153,16 @@ def newAllowed (blocker active : Bool) : Bool := active || !blocker
 def newName (target : String) (noopener : Bool) : String :=
   if noopener || lowerAscii target == "_blank" || target.isEmpty then "" else target
 
+/-- The host's transport of a field that may hold U+0000 (a target name or a features string,
+both any string): `%` is sent as `%25` and U+0000 as `%00`; this reads them back. -/
+def unescapeLoop : List Char → List Char → List Char
+  | '%' :: '2' :: '5' :: rest, acc => unescapeLoop rest ('%' :: acc)
+  | '%' :: '0' :: '0' :: rest, acc => unescapeLoop rest ('\x00' :: acc)
+  | c :: rest, acc => unescapeLoop rest (c :: acc)
+  | [], acc => acc.reverse
+
+def unescapeField (s : String) : String := String.ofList (unescapeLoop s.toList [])
+
 /-! ## Theorems -/
 
 /-- Kind: safety property (the popup blocker). Says: with the blocker on, no new navigable is
@@ -197,6 +207,7 @@ theorem noopener_of_noreferrer (s : String) (h : (features s).noreferrer = true)
 #guard targetOf "w" ["a", "w"] == .named 1 && targetOf "W" ["w"] == .new && targetOf "_parent" [] == .parent
 #guard newName "w" false == "w" && newName "w" true == "" && newName "_Blank" false == ""
 -- the blocker
+#guard unescapeField "a%00b%2500%" == "a\x00b%00%" && (features (unescapeField "%00noopener")).noopener == false
 #guard newAllowed true true && !newAllowed true false && newAllowed false false
 
 end L4Factoidal.HTML.WindowOpen

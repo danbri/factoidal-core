@@ -993,22 +993,30 @@ def domOpM (id op : Nat) (q : String) : Op String := do
       | none => throw (-2)
   | 163 =>
     -- `window.open` (HTML §7.2.2.1 "window open steps"; `HTML.WindowOpen` decides). `q`:
-    -- "o", U+0000, target, U+0000, features, U+0000, the URL (resolved by the caller with Lean's
+    -- "o", U+0000, target, U+0000, features (both with `%` and U+0000 escaped as `%25` and `%00`),
+    -- U+0000, the URL (resolved by the caller with Lean's
     -- parser; "" for none). `id` is the document of the calling script (0 the page). Answer:
     -- "" null (no navigable chosen: the popup blocker, or a target this host does not
     -- navigate); "w" the page's own window (`_self`, `_parent`, `_top` of the page, which the
     -- embedder navigates when there is a URL); "n" null after a navigable was made or navigated
     -- (noopener, step 14); "a" and an element number: the WindowProxy of that auxiliary
     -- navigable (`Auxiliary`). On an auxiliary's element `id`: "c" `close()` (it is script-closable:
-    -- a script made it), "s" `closed` ("1" or "0").
+    -- a script made it), "s" `closed` ("1" or "0"), "n" its target name, "N", U+0000, a new name.
     let st ← get
     match q.splitOn "\x00" with
     | ["c"] =>
       set { st with auxiliaries := st.auxiliaries.map fun (a : Auxiliary) => if a.el == id then { a with closed := true } else a }
       return ""
     | ["s"] => return (if st.auxiliaries.any fun (a : Auxiliary) => a.el == id && a.closed then "1" else "0")
+    -- the target name of the auxiliary navigable (`window.name` of the WindowProxy), read or set
+    | ["n"] => return (((st.auxiliaries.find? (·.el == id)).map (·.name)).getD "")
+    | ["N", nm] =>
+      set { st with auxiliaries := st.auxiliaries.map fun (a : Auxiliary) => if a.el == id then { a with name := L4Factoidal.HTML.WindowOpen.unescapeField nm } else a }
+      return ""
     | ["o", target, feats, url] =>
-      let f := L4Factoidal.HTML.WindowOpen.features feats
+      -- target and features may hold U+0000: the caller escapes them (`WindowOpen.unescapeField`)
+      let target := L4Factoidal.HTML.WindowOpen.unescapeField target
+      let f := L4Factoidal.HTML.WindowOpen.features (L4Factoidal.HTML.WindowOpen.unescapeField feats)
       let open_ := st.auxiliaries.filter (!·.closed)
       match L4Factoidal.HTML.WindowOpen.targetOf target (open_.toList.map (·.name)) with
       | .current | .parent | .top =>
@@ -1021,6 +1029,10 @@ def domOpM (id op : Nat) (q : String) : Op String := do
         return (if f.noopener then "n" else s!"a{a.el}")
       | .new =>
         if !L4Factoidal.HTML.WindowOpen.newAllowed st.popupBlocker st.transientActive then return ""
+        -- §7.3.1.7 step 8: a document whose sandbox sets the sandboxed auxiliary navigation
+        -- browsing context flag (no `allow-popups`) makes no new navigable
+        let fromFrame := docFrame st id
+        if id != 0 && fromFrame.flags.auxiliaryNavigation then return ""
         let docURL := if id == 0 then st.url else ((st.docURLs.find? (·.1 == id)).map (·.2)).getD "about:blank"
         let referrer :=
           let src := (L4Factoidal.HTML.ReferrerSource.answer d st.url st.frames st.docURLs st.framePolicies id).splitOn "\x00"
@@ -1034,7 +1046,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
           return (if f.noopener then "n" else "")
         let el ← make (.createNode 3 "iframe")
         let st ← get
-        let st := openAuxiliary st el url
+        let st := openAuxiliary st el url (if id != 0 && fromFrame.flags.propagatesToAuxiliary then fromFrame else docFrame st 0)
         set { st with consumeActivation := true,
                       auxiliaries := st.auxiliaries.push
                         { el := el, opener := !f.noopener, referrer := referrer,

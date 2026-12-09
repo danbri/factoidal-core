@@ -1449,10 +1449,12 @@ def connectFrames (s : State) (inserted : Array Nat) : State := Id.run do
 at once (as `connectFrames` gives one), so the WindowProxy has a document before the embedder
 loads `url` ("" keeps `about:blank` and gives its `load` event). The document takes the page's
 base URL and policies (it is "created by" the page). -/
-def openAuxiliary (s : State) (el : Nat) (url : String) : State :=
+def openAuxiliary (s : State) (el : Nat) (url : String) (opener : L4Factoidal.HTML.Frames.Frame) : State :=
   let s := s.ensureBases
   let (d, doc) := s.dom.graft aboutBlank
-  let info := frameFor s (docFrame s 0) el
+  -- its flags: the opener's when the opener's sandbox propagates to auxiliary browsing contexts
+  -- (HTML §7.1.5, `propagatesToAuxiliary`: no `allow-popups-to-escape-sandbox`), else the page's
+  let info := frameFor s opener el
   let withBase := { s with
     bases := { s.bases with
       about := s.bases.about.push (doc, s.documentBase 0)
