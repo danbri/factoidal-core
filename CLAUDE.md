@@ -2007,6 +2007,12 @@ Linux are the mainstream ones for web video, open source preferred, not required
 above). Tracking: https://github.com/danbri/factoidal-core/issues/1600. State at the 02:05 UTC full run: `html/` 94.83%, `css/` 89.75% of Chrome's passes;
 Test262 at 14:10 UTC: 49,148 pass (out of 53,795), 91.36%.
 
+Owner, 2026-12-09 ~22:40 UTC, verbatim: "You are empowered to do useful work all night- do not block on bs
+questions and busywork! Keep up the amazing progress". Coordinator's reading: for the night of 2026-12-09 to
+2026-12-10 the permission for phone builds, installs and measured runs of reviewed `main` commits continues past
+midnight (the review is still shown in the morning report; the Moto volume rule applies); the coordinator decides
+ordinary engineering questions itself and records each such decision for the morning report.
+
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
 
 Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we
