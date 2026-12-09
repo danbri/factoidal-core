@@ -31,7 +31,7 @@ WebGPU. Textnaut is the same engine in a text terminal. [Web platform](./web-pla
   <li><a href="./foafnaut/">Foafnaut</a> — the browser in a page: tabs, an address bar for URLs, searches and commands, view source, XML with XSLT, drawn by the built-in engine with WebGPU. It works at phone width.</li>
   <li><a href="./epub/">EPUB reader</a> — open an unencrypted EPUB 3 file in your browser.</li>
   <li><a href="./textnaut/">Textnaut</a> — the text-mode browser in a page: the built-in engine lays out a page and Textnaut shows it as a grid of characters with numbered links, as in a terminal. The terminal program: <code>npx @foafos/textnaut</code>.</li>
-  <li><a href="./foafnaut/pages/portfolio.html">Foafnaut portfolio</a> — what Foafnaut can do: the intro animation, a test results dashboard, charts, XSLT 4, writing systems, SVG lettering. Plain pages: open them in any browser to compare.</li>
+  <li><a href="./foafnaut/pages/portfolio.html">Demo list</a> — the demo pages in one list, plain HTML: open them in any browser to compare.</li>
   <li><a href="./foafnaut/pages/start.html">Start page</a> — the page Foafnaut and Textnaut open with: sites on the web to try, grouped, each with a note on how well it works today, and copies of some openly licensed pages that open inside Foafnaut on the Hub.</li>
   <li><a href="./foafnaut/pages/index.html">Demo pages</a> — pages that show what the engine draws: scripts, WebGPU and WebGL, SVG, text, XML and XSLT. Open them in <a href="./foafnaut/">Foafnaut</a> or <a href="./textnaut/">Textnaut</a>.</li>
   <li><a href="./foafnaut/pages/stress.html">Stress tests</a> — heavy pages kept apart, such as the Spinal Tap page and the shader gallery, with what makes each one heavy.</li>

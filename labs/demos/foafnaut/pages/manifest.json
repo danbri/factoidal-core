@@ -518,7 +518,7 @@
   },
   {
    "page": "portfolio.html",
-   "title": "Foafnaut portfolio",
+   "title": "Foafnaut demo list",
    "handwritten": true,
    "shows": "what Foafnaut can do, one link for each demo with a line on what it shows; plain HTML, so any browser can open it and compare",
    "doesNotShow": "scripts or SVG: on purpose"
