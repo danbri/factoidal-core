@@ -245,6 +245,7 @@ HTMLSourceElement sizes . s
 HTMLImageElement,HTMLObjectElement useMap . s
 HTMLImageElement isMap . b
 HTMLImageElement decoding . e auto auto async,sync,auto
+HTMLImageElement loading . e eager eager lazy,eager
 HTMLImageElement lowsrc . u
 HTMLImageElement,HTMLIFrameElement,HTMLEmbedElement,HTMLObjectElement align . s
 HTMLImageElement,HTMLObjectElement hspace . ul 0
@@ -810,6 +811,8 @@ theorem clampTo_idem (lo hi k : Nat) (h : lo ≤ hi) : clampTo lo hi (clampTo lo
 #guard enumGet [("anonymous", "anonymous"), ("", "anonymous")] none (some "anonymous") (some "") == some "anonymous"
 -- the table reads: every row parses
 #guard table.size > 200
+-- HTML §4.8.3: img `loading` is an enumerated attribute (lazy, eager), missing and invalid default eager
+#guard (table.find? fun r => r.idl == "loading" && r.iface == "HTMLImageElement").isSome
 -- HTMLOrSVGElement (HTML §3.2.6) is on SVG and MathML elements too (MathML Core §2.1.3)
 #guard (rowsOf "MathMLElement").splitOn "\x00" |>.any (·.endsWith " tabIndex i tabindex")
 #guard (rowsOf "SVGElement").splitOn "\x00" |>.any (·.endsWith " autofocus b autofocus")
