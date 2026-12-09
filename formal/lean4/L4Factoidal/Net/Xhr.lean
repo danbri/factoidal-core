@@ -112,6 +112,26 @@ structure Xhr where
   events : Array Ev := #[]
   deriving Inhabited
 
+/-- The requests of one connection group (`State.queues`) that wait for a free connection:
+`wires[head:]`, oldest first. -/
+structure Waiting where
+  group : String
+  wires : Array Wire := #[]
+  head : Nat := 0
+  deriving Inhabited
+
+/-- The connections of a page (issue 1564). One field of `State`: each `{ s with .. }` of the
+state copies its fields, so the two arrays are kept together. -/
+structure Conns where
+  /-- The fetches the embedder has (in `outbox` or sent, not answered or stopped), each with
+  the key of its connection group (`groupKey`). At most `maxInFlight`, at most
+  `maxPerGroup` for one key (`State.request`). -/
+  onWire : Array (Nat × String) := #[]
+  /-- First requests that wait for a free connection, by group, in the order the page made
+  them; each is in `live` (so the page waits for it) and goes to `outbox` in `pump`. -/
+  queues : Array Waiting := #[]
+  deriving Inhabited
+
 structure State where
   /-- The embedder turned the network on (`network:true`). -/
   enabled : Bool := false
@@ -148,6 +168,8 @@ structure State where
   nextTransfer : Nat := 1
   /-- Requests the embedder has not been told yet (a turn takes them). -/
   outbox : Array Wire := #[]
+  /-- The fetches the embedder has, and the requests that wait for a connection (`Conns`). -/
+  conns : Conns := {}
   /-- Fetches the embedder may stop. -/
   cancels : Array Nat := #[]
   /-- Response bytes held for the page. -/
@@ -197,6 +219,117 @@ def maxBody : Nat := 1 <<< 26
 /-- The response bytes one page holds: 256 MiB. -/
 def maxHeld : Nat := 1 <<< 28
 
+/-! ## Connections in flight (issue 1564)
+
+A page that starts requests in a loop (`(new Image()).src = ...` on each `setTimeout(0)`
+turn, as WPT's `resource-timing/buffer-full-eventually.html` does until a
+`resourcetimingbufferfull` event this engine does not fire) asked the host for every request
+at once: on 2026-12-09 one such test held 13,197 open sockets in the test process, 4,058
+threads in the WPT server and a load average near 1,000, and the WPT run of
+https://github.com/danbri/factoidal-builds/actions/runs/48250677062 stopped at its time limit.
+Browsers bound this in the network layer: Chromium's HTTP/1.1 socket pools allow 6
+connections per group (scheme, host, port) and 256 in all (`kDefaultMaxSocketsPerGroup`,
+`max_sockets_per_pool` in `net/socket/client_socket_pool_manager.cc`); the other requests
+wait in order. The same numbers are decided here; the embedder opens a connection for each
+wire it is given and holds no queue of its own. -/
+
+/-- The most fetches of one connection group the embedder has at a time (Chromium's
+HTTP/1.1 default). -/
+def maxPerGroup : Nat := 6
+/-- The most fetches of a page the embedder has at a time (Chromium's pool limit). -/
+def maxInFlight : Nat := 256
+
+/-- The connection group of a request: its URL's origin (scheme, host, port); the URL itself
+when the origin is opaque. -/
+def groupKey (url : String) : String :=
+  match URL.parseUrl url with
+  | some u => let o := u.origin; if o == "null" then url else o
+  | none => url
+
+/-- Fetches of group `g` the embedder has. -/
+def Conns.inGroup (c : Conns) (g : String) : Nat :=
+  c.onWire.foldl (fun n e => if e.2 == g then n + 1 else n) 0
+
+/-- A fetch of group `g` may go to the embedder now. -/
+def Conns.canSend (c : Conns) (g : String) : Bool :=
+  c.onWire.size < maxInFlight && c.inGroup g < maxPerGroup
+
+/-- Fetches of group `g` the embedder has. -/
+def State.inGroup (s : State) (g : String) : Nat := s.conns.inGroup g
+
+/-- The state with connections `c` and outbox `out`. Not inlined: each `{ s with .. }` of
+`State` is a copy of all its fields in the compiled code, and the engine library has a size
+budget (`tools/binary-budget.json`). -/
+@[noinline] def State.withConns (s : State) (c : Conns) (out : Array Wire) : State :=
+  { s with conns := c, outbox := out }
+
+/-- A first request: to the embedder when its group has a free connection and no older
+request of the group waits; else at the end of its group's queue. Connections and outbox
+after it. -/
+def Conns.request (c : Conns) (out : Array Wire) (w : Wire) : Conns × Array Wire :=
+  let g := groupKey w.url
+  match c.queues.findIdx? (·.group == g) with
+  | some i => ({ c with queues := c.queues.modify i fun q => { q with wires := q.wires.push w } }, out)
+  | none =>
+    if c.canSend g then ({ c with onWire := c.onWire.push (w.id, g) }, out.push w)
+    else ({ c with queues := c.queues.push { group := g, wires := #[w] } }, out)
+
+/-- `Conns.request` on a page's state. -/
+def State.request (s : State) (w : Wire) : State :=
+  let (c, out) := s.conns.request s.outbox w
+  s.withConns c out
+
+/-- Send what waits, oldest first in each group, while connections are free; drop empty
+queues. At most `maxInFlight` sends for each group: each send takes a slot. -/
+def Conns.pump (c : Conns) (out : Array Wire) : Conns × Array Wire := Id.run do
+  let mut c := c
+  let mut out := out
+  let mut keep : Array Waiting := #[]
+  for q in c.queues do
+    let mut q := q
+    for _ in [0:maxInFlight] do
+      match q.wires[q.head]? with
+      | some w =>
+        if c.canSend q.group then
+          c := { c with onWire := c.onWire.push (w.id, q.group) }
+          out := out.push w
+          q := { q with head := q.head + 1 }
+        else break
+      | none => break
+    if q.head < q.wires.size then
+      keep := keep.push (if q.head * 2 > q.wires.size then { q with wires := q.wires.extract q.head q.wires.size, head := 0 } else q)
+  return ({ c with queues := keep }, out)
+
+/-- The fetch `id` ended (answered or stopped): its slot frees and waiting requests go out.
+`true` when the embedder had it (a stop must then tell the embedder). -/
+def State.release (s : State) (id : Nat) : State × Bool :=
+  let c := s.conns
+  if c.onWire.any (·.1 == id) then
+    let (c, out) := Conns.pump { c with onWire := c.onWire.filter (·.1 != id) } s.outbox
+    (s.withConns c out, true)
+  else
+    (s.withConns { c with queues := c.queues.filterMap fun q =>
+        let ws := (q.wires.extract q.head q.wires.size).filter (·.id != id)
+        if ws.isEmpty then none else some { q with wires := ws, head := 0 } } s.outbox, false)
+
+/-- Take back the last cancel (`stopFetch` of a request that waited). -/
+@[noinline] def State.dropCancel (s : State) : State := { s with cancels := s.cancels.pop }
+
+/-- Kind: resource bound. Says: a first request never gives the embedder more than
+`maxInFlight` fetches at a time. Does not say: anything about WebSocket connections (they
+are not counted here) or about the order of answers. -/
+theorem request_bound (c : Conns) (out : Array Wire) (w : Wire) (h : c.onWire.size ≤ maxInFlight) :
+    (c.request out w).1.onWire.size ≤ maxInFlight := by
+  simp only [Conns.request]
+  split
+  · exact h
+  · cases hc : c.canSend (groupKey w.url)
+    · simpa [hc] using h
+    · have hc' := hc
+      simp only [Conns.canSend, Bool.and_eq_true, decide_eq_true_eq] at hc'
+      simp only [if_true, Array.size_push]
+      omega
+
 /-- Requests are waiting: settling stops here. A WebSocket in its opening handshake
 (`readyState` 0, CONNECTING) waits for the host's answer as a request does: otherwise the page's
 time ran on to its timeouts before the handshake was answered. An open socket does not count
@@ -233,7 +366,10 @@ def normalizeMethod (m : String) : String :=
 /-- Stop the object's fetch. -/
 private def stopFetch (s : State) (x : Xhr) : State × Xhr :=
   match x.transfer with
-  | some id => ({ s with live := s.live.filter (·.1 != id), cancels := s.cancels.push id }, { x with transfer := none })
+  | some id =>
+    let (s', had) := { s with live := s.live.filter (·.1 != id), cancels := s.cancels.push id }.release id
+    -- a request that still waited was never given to the embedder: nothing to cancel
+    (if had then s' else s'.dropCancel, { x with transfer := none })
   | none => (s, x)
 
 /-- The request error steps (XHR §4.5.3): `e` is `error`, `abort` or `timeout`. -/
@@ -681,7 +817,7 @@ def beginFetch (s : State) (h : Nat) (x : Xhr) : State :=
   let s := { s with nextTransfer := id + 1 }
   let t : Transfer := { id, page := s.page, method := x.method, url := x.url, headers := x.headers.toList, body := x.body, credentials := x.cred, sameOriginOnly := x.sameOnly, redirectError := x.redirectError, blob := s.blobOf x.url, referrer := referrerFor s x, referrerPolicy := policyFor s x, noCors := x.noCors, redirectManual := x.redirectManual, omitCredentials := x.omitCred, jar := s.cookies, now := s.now, pin := s.pinFor x.url, destination := x.destination }
   match plan t with
-  | .send t' w => (s.set h { x with transfer := some id }) |> fun s => { s with live := s.live.push (id, h, t'), outbox := s.outbox.push w }
+  | .send t' w => (s.set h { x with transfer := some id }) |> fun s => { s with live := s.live.push (id, h, t') }.request w
   | .deliver _ r =>
     if Integrity.okFor x.integrity r.tainting r.body then s.set h { x with deferred := some r }
     else s.set h { x with deferFail := true }
@@ -775,19 +911,22 @@ def give (s : State) (id : Nat) (a : Answer) : State × Option Nat :=
   | none => (s, none)
   | some (_, h, t) =>
     match s.get? h with
-    | none => ({ s with live := s.live.filter (·.1 != id) }, none)
+    | none => ({ s with live := s.live.filter (·.1 != id) }.release id |>.1, none)
     | some x =>
     -- the answer's cookies first: the next hop of a redirect carries them
     let jar := t.storeCookies s.cookies a
     let s := { s with cookies := jar }
-    let s1 := { s with live := s.live.filter (·.1 != id) }
+    let s1 := ({ s with live := s.live.filter (·.1 != id) }.release id).1
     match onAnswer { t with jar } a with
     | .send t' w =>
       let s := s.notePin t'
       -- a redirect's target is checked against the policy as the first URL was (CSP §4.1.2)
       let (s, blocked) := if t'.redirects != t.redirects then cspRequest s "connect-src" t'.url true else (s, false)
-      if blocked then (requestError { s with live := s.live.filter (·.1 != id) } h { x with transfer := none } "error", some x.cb) else
-      ({ s with live := s.live.map (fun e => if e.1 == id then (id, h, t') else e), outbox := s.outbox.push w }, none)
+      if blocked then (requestError ({ s with live := s.live.filter (·.1 != id) }.release id).1 h { x with transfer := none } "error", some x.cb) else
+      -- the next hop (a redirect, or the request after its name was resolved) keeps the slot
+      -- of its fetch; its group is the new URL's
+      ({ s with live := s.live.map (fun e => if e.1 == id then (id, h, t') else e), outbox := s.outbox.push w,
+                conns := { s.conns with onWire := s.conns.onWire.map fun e => if e.1 == id then (id, groupKey w.url) else e } }, none)
     | .fail _ => (requestError s1 h { x with transfer := none } "error", some x.cb)
     | .deliver _ r =>
       let r := if x.raw then rawResponse t a r else r
@@ -1387,6 +1526,39 @@ private def tryGet (s : State) (url : String) : State :=
 #guard (run1 { stp "script-src 'self'" with enabled := false } 153 []).2 == "1"
 #guard (run1 stc 152 ["1", "1", "", "alert(1)", "9"]).2 == "0"
 #guard (cspOf "" "" "script-src 'none'; report-uri /r; sandbox").map (·.directives.map (·.name)) == [["script-src"]]
+
+-- Connections in flight (issue 1564): a loop of 300 requests to one origin and 2 to another
+-- gives the embedder 6 of the first and both of the second; each answer sends the next waiting
+-- one, in order; a stop of a waiting request tells the embedder nothing; the queue drains with
+-- at most 6 of the group on the wire; 300 origins give 256. (Plain terms, no `def`: a
+-- definition here would be compiled into the engine library.)
+#guard (Id.run do
+  let w := fun (id : Nat) (url : String) => ({ id, method := "GET", url, headers := [], body := none } : Wire)
+  let mut s : State := {}
+  for i in [1:301] do s := s.request (w i s!"http://a.example/blue.png?{i}")
+  s := s.request (w 301 "http://b.example/x")
+  s := s.request (w 302 "https://a.example/y")
+  let first := s.outbox.toList.map (·.id) == [1, 2, 3, 4, 5, 6, 301, 302] && s.conns.onWire.size == 8 &&
+    s.conns.queues.size == 1 && s.conns.queues.all (·.wires.size == 294)
+  let (s3, had3) := s.release 3
+  let (s200, had200) := s.release 200
+  let stops := had3 && s3.outbox.back?.map (·.id) == some 7 && !had200 && s200.outbox.size == 8 &&
+    s200.conns.queues.all (·.wires.size == 293)
+  let mut d := { s with outbox := #[] }
+  let mut sent := 0
+  let mut ok := true
+  for _ in [0:400] do
+    match d.conns.onWire.find? (·.2 == "http://a.example") with
+    | some (id, _) =>
+      d := (d.release id).1
+      sent := sent + d.outbox.size
+      d := { d with outbox := #[] }
+      ok := ok && d.inGroup "http://a.example" ≤ maxPerGroup
+    | none => break
+  let mut wide : State := {}
+  for i in [1:301] do wide := wide.request (w i s!"http://h{i}.example/")
+  return first && stops && ok && d.conns.queues.isEmpty && sent == 294 &&
+    wide.conns.onWire.size == maxInFlight && wide.conns.queues.size == 300 - maxInFlight)
 
 /-- Kind: resource bound. Says: a session keeps at most `maxPins` addresses. -/
 theorem notePin_bounded (s : State) (t : Transfer) (h : s.pins.size ≤ maxPins) : (s.notePin t).pins.size ≤ maxPins := by
