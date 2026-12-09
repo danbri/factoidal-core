@@ -739,6 +739,7 @@ def Tok.step (t : Tok) : Tok :=
     | none => (t.err "eof-in-processing-instruction").emit .eof
     | some '?' => t.adv.to .piQuestion
     | some '>' => { t.adv.emit (.pi t.tmp t.buf) with st := .data, buf := "" }
+    | some '\x00' => { (t.err "unexpected-null-character").adv with buf := t.buf.push '\uFFFD' }
     | some c => { t.adv with buf := t.buf.push c }
   | .piQuestion =>
     match c? with

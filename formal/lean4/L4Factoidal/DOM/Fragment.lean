@@ -146,7 +146,10 @@ def serializeNodesWith (d : Dom) (top : Array NodeId) (shadows : NodeId → Bool
           | none => false
         out := out ++ (if raw then x.data else escape x.data false)
       | .comment => out := out ++ "<!--" ++ x.data ++ "-->"
-      | .pi => out := out ++ "<?" ++ x.lname ++ " " ++ x.data ++ ">"
+      -- HTML §13.3 "serializing HTML fragments": a processing instruction is written
+      -- "<?", its target, a space, its data and "?>" (WPT html/syntax/serializing-html-fragments
+      -- /processing-instructions.html)
+      | .pi => out := out ++ "<?" ++ x.lname ++ " " ++ x.data ++ "?>"
       | .doctype => out := out ++ "<!DOCTYPE " ++ x.lname ++ ">"
       | .document | .fragment => work := (serialKids d k).toList.map .node ++ work
   return out
