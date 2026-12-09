@@ -416,8 +416,7 @@ private def blobBaseFeeMain (args : List String) : IO UInt32 := do
       match profileName with
       | "cancun" => some .cancunPlus
       | "prague" => some .prague
-      | "prague" => some .prague
-  | "osaka" => some .osaka
+      | "osaka" => some .osaka
       | "shanghai" => some .shanghaiPlus
       | "preShanghai" => some .preShanghai
       | _ => none
