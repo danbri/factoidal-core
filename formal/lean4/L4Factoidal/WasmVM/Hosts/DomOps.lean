@@ -894,7 +894,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
       -- (`Auxiliary`; HTML §7.3.1.7 "the rules for choosing a navigable", step 8)
       -- a new top-level traversable (§7.3.1.7 step 8): none without transient activation while
       -- the popup blocker is on; when one is made, the window's activation is consumed
-      -- (`HTML.WindowOpen.newAllowed`; `Hosts.Page` reads `consumeActivation`)
+      -- (`HTML.WindowOpen.newAllowed`; `Hosts.Page` reads `consumeActivation`; op 163 does the same)
       if doc == 0 && tl == "_blank" && !L4Factoidal.HTML.WindowOpen.newAllowed st.popupBlocker st.transientActive then
         return "1"
       if doc == 0 && tl == "_blank" && st.hostLoads then
@@ -991,7 +991,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
       match st.docURLs.find? (·.1 == id) with
       | some (_, u) => return u
       | none => throw (-2)
-  | 174 =>
+  | 163 =>
     -- `window.open` (HTML §7.2.2.1 "window open steps"; `HTML.WindowOpen` decides). `q`:
     -- "o", U+0000, target, U+0000, features, U+0000, the URL (resolved by the caller with Lean's
     -- parser; "" for none). `id` is the document of the calling script (0 the page). Answer:

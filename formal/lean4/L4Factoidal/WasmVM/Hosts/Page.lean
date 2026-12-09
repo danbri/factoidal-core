@@ -2219,11 +2219,11 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
           let (st, r) := Hosts.Dom.answerStr mem st (a 4) (a 5) answer
           ({ h with dom, reads }, st, r)
         else
-        -- ops 170 (a form's `_blank`) and 174 (`window.open`) read the window's transient
+        -- ops 170 (a form's `_blank`) and 163 (`window.open`) read the window's transient
         -- activation (`HTML.UserActivation`, which page script cannot set) and may consume it
         -- (`HTML.WindowOpen`; HTML §7.3.1.7 step 8)
         let now := h.time.sync h.loop.clock
-        let ds := if a 1 == 170 || a 1 == 174 then
+        let ds := if a 1 == 170 || a 1 == 163 then
           { h.dom with transientActive := L4Factoidal.HTML.UserActivation.isActive h.web.activation now, consumeActivation := false }
           else h.dom
         let h := { h with dom := emptyDomHost }

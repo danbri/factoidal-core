@@ -266,9 +266,9 @@ structure State where
   turns it off (`Page.Limits.popupBlocker`). -/
   popupBlocker : Bool := true
   /-- The page's window has transient activation (`HTML.UserActivation.isActive`): set by
-  `Hosts.Page` before ops 170 and 174 only, from the activation that page script cannot set. -/
+  `Hosts.Page` before ops 170 and 163 only, from the activation that page script cannot set. -/
   transientActive : Bool := false
-  /-- Ops 170 and 174 made a new top-level traversable: `Hosts.Page` consumes the window's user
+  /-- Ops 170 and 163 made a new top-level traversable: `Hosts.Page` consumes the window's user
   activation (HTML §7.3.1.7 step 8) and clears this. -/
   consumeActivation : Bool := false
   /-- The window's `load` event waits for frames that are still loading (HTML §8.4 "the
