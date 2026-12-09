@@ -109,7 +109,10 @@ command and needs no tool.
    org.factoidal.foafnaut.android/.FoafnautActivity --ei layers 0` (plain path), `--ei browser 0`
    (the bundled page only, no chrome), `--ei browser 2` (the chrome, started on the bundled ident
    page; the default `1` starts on the new tab page, owner 2026-12-08: "Also we need a start
-   page"), `--es tlsRoots webpki` (the Mozilla roots).
+   page"), `--es tlsRoots webpki` (the Mozilla roots), `--es sound off` (the launch option of the
+   sound setting: the engine gives silence to the AAudio sink; it wins over Settings, issue
+   https://github.com/danbri/factoidal-core/issues/1528). Sound goes to AAudio (record section 16);
+   between 21:00 and 06:00 UK time set the media volume to 0 before a start on the moto g06.
 7. After the tests, turn USB debugging off again.
 
 ## Build (Linux)
@@ -223,6 +226,13 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
   needs no change. `EditorInfo` stays a URI field with no suggestions, also for a password control
   (a gap: Android has no secure-entry flag for it yet). Test of the shared path:
   `tools/ios/test_page_text_input.py --lib LIB`.
+- Sound (issue https://github.com/danbri/factoidal-core/issues/1528, record section 16): the
+  `aaudio` consumer of `formal/lean4/ffi/audio_sink.c` (dlopen of `libaaudio.so`; no new link),
+  built by default (`--audio device`; `--audio none` builds no output). `FoafnautActivity.prepareAudio`
+  sets `FOAFNAUT_AUDIO_SINK=aaudio`, `FOAFNAUT_AUDIO_RATE` and `FOAFNAUT_SOUND`. "Sound: on/off" is
+  a Lean setting (`L4Factoidal.WebAudio.Sound`); the view host gives the saved value to the engine
+  (op `sound`). Log lines `bubblepopAudio` (`session`, `setting`). Test of the engine side:
+  `python3 tools/ios/test_sound_setting.py --lib LIB` (the `wav:` sink, silence with "Sound: off").
 - `tools/android/test_ime_text.py`: compiles `ImeText.java` with `tests/ImeTextTest.java` (javac, no
   Android SDK) and runs the keyboard edit sequences.
 - `tools/android/jni-host/`: `libfoafnaut.so`. `build.rs` links the Lean archives (one

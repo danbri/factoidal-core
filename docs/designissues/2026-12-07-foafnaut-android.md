@@ -69,9 +69,8 @@ Each stage has its check. The stage list is also in the issue.
    as a PNG, and compared with the Linux render of the same page (the picture compare of
    `skills/rendering-performance`).
 2. **App with the bundled ident page.** The APK installs and shows the page; touch reaches Lean;
-   frame records as JSON lines in `adb logcat`. 2b: sound through AAudio (`audio_sink.c` has
-   CoreAudio and ALSA consumers; Android needs a third one, built today with
-   `L4_AUDIO_NO_DEVICE`).
+   frame records as JSON lines in `adb logcat`. 2b: sound through AAudio (`audio_sink.c`
+   consumer `aaudio`, section 16; not yet run on a phone).
 3. **The browser.** Address bar, navigation, network, TLS trust from the Android system store
    (`rustls-platform-verifier` on Android, which needs a JNI context and its Android component,
    with the WebPKI choice in Settings as on iOS). The view host's `platform` fact is `"ios"` in
@@ -778,3 +777,44 @@ beside the folder, because the view host serves every file of the folder), then 
 calls). Record: `bubblepopOffline` (`path`, `files`, `copyMs`, `set`; 1 is set), and `offlineCopyMs` in
 `bubblepopStartup`. Checked on Linux: the staged `index.html` has the SHA-256 of the source, the same 6
 files as the iOS folder, and the Java, JNI and view host names agree. Not run on the phone yet.
+
+## 16. Stage 2b: sound through AAudio, and the sound setting (2026-12-09)
+
+Issue https://github.com/danbri/factoidal-core/issues/1528 (a "Sound: on/off" setting on every
+platform; Android sound output). Owner, 2026-12-08, verbatim: "also how can we turn audio back on?
+It feels maybe compiled out, whereas a simple SETTING for muted would have worked better and been
+easier to reverse on all platforms". Owner, 2026-12-09: "Subagent to enable audio otherwise".
+
+- **Sink.** `formal/lean4/ffi/audio_sink.c` has a fourth consumer, `aaudio`, built on Android
+  (`__ANDROID__`) unless `L4_AUDIO_NO_DEVICE`. It loads `libaaudio.so` with `dlopen`, as the ALSA
+  consumer loads `libasound`, so `libfoafnaut.so` links no new library and the `host` step's
+  undefined-symbol check is unchanged. Stream: binary32 interleaved at the sink's rate, low-latency
+  performance mode, shared mode, buffer of two bursts; the data callback copies frames from the
+  ring (`l4_ring_read`) and decides nothing. Start at the first write, pause with the sink, close
+  with the sink; after the error callback (the device went away) the next write opens a new
+  stream on the same ring. An open fails with the reason when AAudio gives a rate or a channel
+  count other than the sink's. ALSA is no longer built on Android.
+- **Build.** `tools/android/build-device.sh --audio device` is the default; `--audio none` keeps the
+  old build (no output).
+- **Host.** `FoafnautActivity.prepareAudio` sets `FOAFNAUT_AUDIO_SINK=aaudio` (not over a value
+  already set), `FOAFNAUT_AUDIO_RATE` from `AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE`, and
+  `FOAFNAUT_SOUND` from the launch option `--es sound off|on`. The volume keys change the media
+  volume (`setVolumeControlStream`). The bundled page keeps `permitAudio 1`
+  (`Risk.audioWithoutActivation`, as on iOS); a page from the network keeps the autoplay rule.
+- **Setting.** `L4Factoidal.WebAudio.Sound`: one value, "Sound: on" or "Sound: off", in Settings on
+  every platform (`foafnaut://sound/off`, `:sound toggle`), kept in the profile
+  (`WebState.Settings.sound`, `foafnaut:sound`), given to the engine by the host (op `sound`). The
+  rendering task writes `Sound.gate setting frames`: with "Sound: off" the sink gets silence of the
+  same size (`Sound.gate_off_silent`, `Sound.gate_size`). The launch option `FOAFNAUT_SOUND` wins
+  over the saved value (`Sound.effective`).
+- **Records.** Op `audioRuns` has `sound` (`{"sound","label","from"}`, `from` is `launch`, `saved` or
+  `default`); `firstSoundNs` counts the first sample that is not 0.0 after the setting. The view
+  host writes `{"bubblepopAudio":"setting","saved","applies","label","from"}` when it gives the
+  saved value to the engine; the Android host writes `{"bubblepopAudio":"session","sink","rate",
+  "launchSound"}` at start.
+- **Moto g06.** The rule of 2026-12-09 stays: between 21:00 and 06:00 UK time the media volume is
+  set to 0 before a start. With the setting, a session can also start with `--es sound off`.
+- **Not run yet.** No phone run: no install, no sound heard, no AAudio stream opened on a device.
+  The first phone run reports the `bubblepopAudio` lines, op `audioRuns` (`sinkError` empty,
+  `written`, `read`, `underruns`, `deviceLatencyFrames`), and whether the sound is heard with
+  "Sound: on" and not heard with "Sound: off".

@@ -7,6 +7,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -137,6 +138,11 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
         int layers = intent.getIntExtra("layers", 1);
         int browser = intent.getIntExtra("browser", 1);
         String roots = intent.getStringExtra("tlsRoots");
+        // Launch option for measured runs (issue 1528): --es sound off|on. The engine decides.
+        String sound = intent.getStringExtra("sound");
+        // The volume keys change the media volume, the stream that AAudio plays on.
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        prepareAudio(sound);
         density = getResources().getDisplayMetrics().density;
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xff000000);
@@ -203,6 +209,26 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
         render.post(() -> start(roots, layers, browser));
     }
 
+    /**
+     * The page's sound goes to the engine's AAudio sink (formal/lean4/ffi/audio_sink.c, issue
+     * 1528). The engine reads its environment: FOAFNAUT_AUDIO_SINK, FOAFNAUT_AUDIO_RATE (the
+     * output rate that AudioManager reports) and FOAFNAUT_SOUND (the launch option). Set before
+     * the engine starts a page. The host decides nothing about the sound.
+     */
+    private void prepareAudio(String sound) {
+        try {
+            android.system.Os.setenv("FOAFNAUT_AUDIO_SINK", "aaudio", false);
+            AudioManager audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            String rate = audio == null ? null : audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE);
+            if (rate != null && rate.matches("[0-9]+")) android.system.Os.setenv("FOAFNAUT_AUDIO_RATE", rate, true);
+            if ("on".equals(sound) || "off".equals(sound)) android.system.Os.setenv("FOAFNAUT_SOUND", sound, true);
+            Log.i(TAG, "{\"bubblepopAudio\":\"session\",\"sink\":\"" + android.system.Os.getenv("FOAFNAUT_AUDIO_SINK")
+                    + "\",\"rate\":\"" + rate + "\",\"launchSound\":\"" + (sound == null ? "" : sound) + "\"}");
+        } catch (android.system.ErrnoException e) {
+            Log.e(TAG, "{\"bubblepopAudio\":\"session\",\"error\":\"" + e.getMessage() + "\"}");
+        }
+    }
+
     /** Render thread: the fonts copy (18 MB on the first start) and the engine session. */
     private void start(String roots, int layers, int browser) {
         long t0 = SystemClock.uptimeMillis();
@@ -228,7 +254,8 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
                     + ",\"commit\":\"" + commit + "\",\"layers\":" + layers + ",\"browser\":" + browser
                     + ",\"thread\":\"" + Thread.currentThread().getName() + "\"}}");
             // The bundled page is ours, so its sound may start with no tap (CLAUDE.md,
-            // 2026-12-03). The Android build has no sound output yet (record, stage 2b).
+            // 2026-12-03): permitAudio 1 below (Risk.audioWithoutActivation, as on iOS). A page
+            // from the network keeps the autoplay rule. Sound goes to AAudio (prepareAudio).
             // The bookmarks pod's access token (issue 1500): a file of the app's private storage,
             // not the Android Keystore (Risk.podTokenInPlainFile in Lean; Settings says so).
             String podToken = readPodToken();

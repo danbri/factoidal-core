@@ -405,8 +405,9 @@ def main(argv):
     p = argparse.ArgumentParser(prog="build-device.sh (android)")
     p.add_argument("--print-commands", action="store_true")
     p.add_argument("--jobs", type=int, default=None)
-    p.add_argument("--audio", default="none", choices=["none"],
-                   help="none only: the Android sound output (AAudio) is stage 2b of the record")
+    p.add_argument("--audio", default="device", choices=["device", "none"],
+                   help="device (default): the AAudio sink of formal/lean4/ffi/audio_sink.c (issue 1528); "
+                        "none: audio_sink.c with L4_AUDIO_NO_DEVICE (no output)")
     p.add_argument("--compile-commands", default=None)
     p.add_argument("--web-render-dir", default=None)
     p.add_argument("--page", default=None)

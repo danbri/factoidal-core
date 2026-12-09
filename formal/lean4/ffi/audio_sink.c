@@ -20,6 +20,11 @@
  *              elsewhere it answers "no CoreAudio consumer in this build".
  *   alsa       Linux, explicitly selected: interleaved binary32 PCM to the ALSA default device.
  *              libasound is opened only when this sink is requested.
+ *   aaudio     Android: an AAudio output stream (section "The aaudio consumer" below; issue
+ *              https://github.com/danbri/factoidal-core/issues/1528). libaaudio is opened only
+ *              when this sink is requested, so the library links nothing new. The Android host
+ *              selects it with FOAFNAUT_AUDIO_SINK=aaudio. Built only on Android without
+ *              L4_AUDIO_NO_DEVICE; elsewhere it answers "no AAudio consumer in this build".
  * A paused consumer takes nothing and counts no under-run. Neither does a consumer before the
  * first write: it waits (sleeping) until frames written > 0 and starts its period clock then, so
  * the time between open and the first render quantum is not an under-run. (The CoreAudio consumer
@@ -32,7 +37,8 @@
  * Named assumption of the macOS consumer, for every path that uses it: "CoreAudio plays the
  * frames it is given, in order, at the device rate".
  * With ALSA, subsequent playback and any device conversion are likewise properties of the
- * selected default PCM.
+ * selected default PCM. Named assumption of the Android consumer: "AAudio plays the frames it is
+ * given, in order, at the stream rate".
  */
 #if !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
@@ -69,15 +75,47 @@
 #define L4_HAVE_COREAUDIO 1
 #endif
 
-#if defined(__linux__) && !defined(L4_AUDIO_NO_DEVICE) && !defined(__EMSCRIPTEN__)
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(L4_AUDIO_NO_DEVICE) && !defined(__EMSCRIPTEN__)
 #include <dlfcn.h>
 #include <errno.h>
 #define L4_HAVE_ALSA 1
 #endif
 
+#if defined(__ANDROID__) && !defined(L4_AUDIO_NO_DEVICE) && !defined(__EMSCRIPTEN__)
+#include <dlfcn.h>
+#include <aaudio/AAudio.h>
+#define L4_HAVE_AAUDIO 1
+#endif
+
 #define L4_PERIOD_FRAMES 256u
 
-enum { SINK_NULL = 0, SINK_WAV = 1, SINK_COREAUDIO = 2, SINK_ALSA = 3 };
+enum { SINK_NULL = 0, SINK_WAV = 1, SINK_COREAUDIO = 2, SINK_ALSA = 3, SINK_AAUDIO = 4 };
+
+#ifdef L4_HAVE_AAUDIO
+/* libaaudio, loaded at the first aaudio open (NDK API 26 and later; the app's minimum is 29). */
+struct aaudio_api {
+  void *library;
+  __typeof__(&AAudio_createStreamBuilder) create_builder;
+  __typeof__(&AAudioStreamBuilder_setFormat) set_format;
+  __typeof__(&AAudioStreamBuilder_setChannelCount) set_channels;
+  __typeof__(&AAudioStreamBuilder_setSampleRate) set_rate;
+  __typeof__(&AAudioStreamBuilder_setPerformanceMode) set_performance;
+  __typeof__(&AAudioStreamBuilder_setSharingMode) set_sharing;
+  __typeof__(&AAudioStreamBuilder_setDataCallback) set_data_callback;
+  __typeof__(&AAudioStreamBuilder_setErrorCallback) set_error_callback;
+  __typeof__(&AAudioStreamBuilder_openStream) open_stream;
+  __typeof__(&AAudioStreamBuilder_delete) delete_builder;
+  __typeof__(&AAudioStream_requestStart) start;
+  __typeof__(&AAudioStream_requestPause) pause;
+  __typeof__(&AAudioStream_requestStop) stop;
+  __typeof__(&AAudioStream_close) close;
+  __typeof__(&AAudioStream_getSampleRate) get_rate;
+  __typeof__(&AAudioStream_getChannelCount) get_channels;
+  __typeof__(&AAudioStream_getFramesPerBurst) get_burst;
+  __typeof__(&AAudioStream_setBufferSizeInFrames) set_buffer;
+  __typeof__(&AAudioStream_getBufferSizeInFrames) get_buffer;
+};
+#endif
 
 #ifdef L4_HAVE_ALSA
 typedef struct _snd_pcm alsa_pcm;
@@ -107,6 +145,13 @@ struct l4_sink {
   _Atomic int writer_qos;         /* qos_class_self() of the writer at its last write (Apple), else 0 */
 #ifdef L4_HAVE_ALSA
   struct alsa_output alsa;
+#endif
+#ifdef L4_HAVE_AAUDIO
+  AAudioStream *aa_stream;        /* NULL for the other kinds */
+  int aa_running;                 /* touched by the writer thread only (write, pause, close) */
+  _Atomic int aa_lost;            /* the error callback ran: the device went away (reopened at a write) */
+  double aa_latency_frames;       /* the stream's buffer, in frames */
+  uint32_t aa_reopens;
 #endif
   FILE *wav;
   uint64_t wav_frames;
@@ -296,6 +341,180 @@ static void ca_close(l4_sink *s) {
 
 #endif /* L4_HAVE_COREAUDIO */
 
+/* ---- The `aaudio` consumer (Android): an AAudio output stream. ----
+ *
+ * The NDK's C API (aaudio/AAudio.h), loaded from libaaudio.so with dlopen at the first use. The
+ * stream takes interleaved binary32 frames (AAUDIO_FORMAT_PCM_FLOAT) at the sink's rate, with the
+ * low-latency performance mode and shared sharing mode; its data callback runs on AAudio's
+ * real-time thread and copies frames from the ring with l4_ring_read, which gives silence for
+ * what is missing and counts an under-run. The callback takes no lock, allocates nothing and does
+ * not call Lean. The buffer is set to two bursts (the size that the NDK's low-latency guide gives).
+ *
+ * The stream starts at the first write (no under-run is counted before the rendering task has
+ * written), pauses when the sink is paused, and is closed when the sink closes. When the device
+ * goes away (headphones out: the error callback), the next write closes the stream and opens a new
+ * one on the same ring. An open fails, with the reason, when AAudio gives a rate or a channel count
+ * other than the sink's: no conversion is made here.
+ *
+ * Named assumption, for every path that uses this consumer: "AAudio plays the frames it is given,
+ * in order, at the stream rate".
+ */
+#ifdef L4_HAVE_AAUDIO
+
+static struct aaudio_api g_aa;
+static pthread_once_t g_aa_once = PTHREAD_ONCE_INIT;
+
+static void aa_load(void) {
+  void *lib = dlopen("libaaudio.so", RTLD_NOW | RTLD_LOCAL);
+  if (lib == NULL) return;
+  struct aaudio_api a;
+  memset(&a, 0, sizeof a);
+#define AA_SYMBOL(field, name) do { \
+  void *symbol = dlsym(lib, #name); \
+  if (symbol == NULL) { dlclose(lib); return; } \
+  _Static_assert(sizeof a.field == sizeof symbol, "POSIX function pointer size"); \
+  memcpy(&a.field, &symbol, sizeof symbol); \
+} while (0)
+  AA_SYMBOL(create_builder, AAudio_createStreamBuilder);
+  AA_SYMBOL(set_format, AAudioStreamBuilder_setFormat);
+  AA_SYMBOL(set_channels, AAudioStreamBuilder_setChannelCount);
+  AA_SYMBOL(set_rate, AAudioStreamBuilder_setSampleRate);
+  AA_SYMBOL(set_performance, AAudioStreamBuilder_setPerformanceMode);
+  AA_SYMBOL(set_sharing, AAudioStreamBuilder_setSharingMode);
+  AA_SYMBOL(set_data_callback, AAudioStreamBuilder_setDataCallback);
+  AA_SYMBOL(set_error_callback, AAudioStreamBuilder_setErrorCallback);
+  AA_SYMBOL(open_stream, AAudioStreamBuilder_openStream);
+  AA_SYMBOL(delete_builder, AAudioStreamBuilder_delete);
+  AA_SYMBOL(start, AAudioStream_requestStart);
+  AA_SYMBOL(pause, AAudioStream_requestPause);
+  AA_SYMBOL(stop, AAudioStream_requestStop);
+  AA_SYMBOL(close, AAudioStream_close);
+  AA_SYMBOL(get_rate, AAudioStream_getSampleRate);
+  AA_SYMBOL(get_channels, AAudioStream_getChannelCount);
+  AA_SYMBOL(get_burst, AAudioStream_getFramesPerBurst);
+  AA_SYMBOL(set_buffer, AAudioStream_setBufferSizeInFrames);
+  AA_SYMBOL(get_buffer, AAudioStream_getBufferSizeInFrames);
+#undef AA_SYMBOL
+  a.library = lib;
+  g_aa = a;
+}
+
+static int aa_loaded(void) {
+  pthread_once(&g_aa_once, aa_load);
+  return g_aa.library != NULL;
+}
+
+static aaudio_data_callback_result_t aa_render(AAudioStream *st, void *user, void *data, int32_t frames) {
+  (void)st;
+  l4_sink *s = (l4_sink *)user;
+  float *out = (float *)data;
+  if (frames <= 0 || out == NULL) return AAUDIO_CALLBACK_RESULT_CONTINUE;
+  if (atomic_load_explicit(&s->paused, memory_order_acquire)) {
+    memset(out, 0, (size_t)frames * s->ring.channels * sizeof(float));
+    return AAUDIO_CALLBACK_RESULT_CONTINUE;
+  }
+  l4_ring_read(&s->ring, out, (uint32_t)frames);
+  return AAUDIO_CALLBACK_RESULT_CONTINUE;
+}
+
+/* The device went away. The stream may not be closed on this thread (AAudio's rule): mark it. */
+static void aa_error(AAudioStream *st, void *user, aaudio_result_t error) {
+  (void)st;
+  (void)error;
+  atomic_store_explicit(&((l4_sink *)user)->aa_lost, 1, memory_order_release);
+}
+
+/* A builder with the sink's format; `rate` 0 leaves the rate to AAudio. NULL on failure. */
+static AAudioStreamBuilder *aa_builder(uint32_t channels, int32_t rate) {
+  AAudioStreamBuilder *b = NULL;
+  if (g_aa.create_builder(&b) != AAUDIO_OK || b == NULL) return NULL;
+  g_aa.set_format(b, AAUDIO_FORMAT_PCM_FLOAT);
+  g_aa.set_channels(b, (int32_t)channels);
+  if (rate > 0) g_aa.set_rate(b, rate);
+  g_aa.set_performance(b, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+  g_aa.set_sharing(b, AAUDIO_SHARING_MODE_SHARED);
+  return b;
+}
+
+/* The rate that AAudio gives a float stereo stream with no rate asked for; 0 when none. */
+static double aa_device_rate(void) {
+  if (!aa_loaded()) return 0;
+  AAudioStreamBuilder *b = aa_builder(2, 0);
+  if (b == NULL) return 0;
+  AAudioStream *st = NULL;
+  aaudio_result_t r = g_aa.open_stream(b, &st);
+  g_aa.delete_builder(b);
+  if (r != AAUDIO_OK || st == NULL) return 0;
+  double rate = (double)g_aa.get_rate(st);
+  g_aa.close(st);
+  return rate;
+}
+
+static void aa_fail(char *err, size_t errlen, const char *what, int value) {
+  char msg[160];
+  snprintf(msg, sizeof msg, "AAudio: %s (%d)", what, value);
+  set_err(err, errlen, msg);
+}
+
+/* Opens the stream; it starts at the first write. 0, or -1 with the reason. */
+static int aa_open(l4_sink *s, char *err, size_t errlen) {
+  if (!aa_loaded()) { set_err(err, errlen, "AAudio: libaaudio.so is unavailable"); return -1; }
+  int32_t rate = (int32_t)(s->rate + 0.5);
+  AAudioStreamBuilder *b = aa_builder(s->ring.channels, rate);
+  if (b == NULL) { set_err(err, errlen, "AAudio: no stream builder"); return -1; }
+  g_aa.set_data_callback(b, aa_render, s);
+  g_aa.set_error_callback(b, aa_error, s);
+  AAudioStream *st = NULL;
+  aaudio_result_t r = g_aa.open_stream(b, &st);
+  g_aa.delete_builder(b);
+  if (r != AAUDIO_OK || st == NULL) { aa_fail(err, errlen, "openStream failed", (int)r); return -1; }
+  int32_t got_rate = g_aa.get_rate(st), got_channels = g_aa.get_channels(st);
+  if (got_rate != rate || got_channels != (int32_t)s->ring.channels) {
+    g_aa.close(st);
+    char msg[160];
+    snprintf(msg, sizeof msg, "AAudio: the stream has %d Hz and %d channels, not %d Hz and %u",
+             (int)got_rate, (int)got_channels, (int)rate, (unsigned)s->ring.channels);
+    set_err(err, errlen, msg);
+    return -1;
+  }
+  int32_t burst = g_aa.get_burst(st);
+  if (burst > 0) (void)g_aa.set_buffer(st, 2 * burst);
+  int32_t buffer = g_aa.get_buffer(st);
+  s->aa_latency_frames = buffer > 0 ? (double)buffer : 0;
+  s->aa_stream = st;
+  s->aa_running = 0;
+  atomic_store_explicit(&s->aa_lost, 0, memory_order_release);
+  return 0;
+}
+
+static void aa_stop(l4_sink *s) {
+  if (s->aa_stream != NULL && s->aa_running) { g_aa.pause(s->aa_stream); s->aa_running = 0; }
+}
+
+static void aa_close(l4_sink *s) {
+  if (s->aa_stream == NULL) return;
+  g_aa.stop(s->aa_stream);                     /* the callback has stopped when close returns */
+  g_aa.close(s->aa_stream);
+  s->aa_stream = NULL;
+  s->aa_running = 0;
+}
+
+/* Starts the stream when it is not running, not paused and the ring has frames; first opens a new
+ * stream when the device went away. Writer thread only. */
+static void aa_start_if_ready(l4_sink *s) {
+  if (atomic_load_explicit(&s->aa_lost, memory_order_acquire)) {
+    aa_close(s);
+    char err[160];
+    if (aa_open(s, err, sizeof err) != 0) return;
+    s->aa_reopens++;
+  }
+  if (s->aa_stream == NULL || s->aa_running || atomic_load_explicit(&s->paused, memory_order_acquire)) return;
+  if (atomic_load_explicit(&s->ring.written, memory_order_relaxed) == 0) return;
+  if (g_aa.start(s->aa_stream) == AAUDIO_OK) s->aa_running = 1;
+}
+
+#endif /* L4_HAVE_AAUDIO */
+
 void l4_audio_device_info_c(const char *spec, double out[2]) {
   double rate = 48000.0;
 #ifdef L4_HAVE_COREAUDIO
@@ -303,7 +522,14 @@ void l4_audio_device_info_c(const char *spec, double out[2]) {
     double r = ca_device_rate();
     if (r >= 3000.0 && r <= 768000.0) rate = r;
   }
-#else
+#endif
+#ifdef L4_HAVE_AAUDIO
+  if (spec != NULL && strcmp(spec, "aaudio") == 0) {
+    double r = aa_device_rate();
+    if (r >= 3000.0 && r <= 768000.0) rate = r;
+  }
+#endif
+#if !defined(L4_HAVE_COREAUDIO) && !defined(L4_HAVE_AAUDIO)
   (void)spec;
 #endif
   const char *env = getenv("FOAFNAUT_AUDIO_RATE");
@@ -550,9 +776,10 @@ l4_sink *l4_sink_open(const char *spec, double rate, uint32_t channels, uint32_t
   else if (strncmp(spec, "wav:", 4) == 0 && spec[4] != '\0') { kind = SINK_WAV; path = spec + 4; }
   else if (strcmp(spec, "coreaudio") == 0) kind = SINK_COREAUDIO;
   else if (strcmp(spec, "alsa") == 0) kind = SINK_ALSA;
+  else if (strcmp(spec, "aaudio") == 0) kind = SINK_AAUDIO;
   else {
     char msg[300];
-    snprintf(msg, sizeof msg, "bad audio sink spec '%.200s' (expected null, wav:PATH, coreaudio or alsa)", spec);
+    snprintf(msg, sizeof msg, "bad audio sink spec '%.200s' (expected null, wav:PATH, coreaudio, alsa or aaudio)", spec);
     set_err(err, errlen, msg);
     return NULL;
   }
@@ -566,6 +793,9 @@ l4_sink *l4_sink_open(const char *spec, double rate, uint32_t channels, uint32_t
 #ifndef L4_HAVE_ALSA
   if (kind == SINK_ALSA) { set_err(err, errlen, "no ALSA consumer in this build"); return NULL; }
 #endif
+#ifndef L4_HAVE_AAUDIO
+  if (kind == SINK_AAUDIO) { set_err(err, errlen, "no AAudio consumer in this build"); return NULL; }
+#endif
   l4_sink *s = (l4_sink *)calloc(1, sizeof *s);
   if (s == NULL) { set_err(err, errlen, "out of memory"); return NULL; }
   s->rate = rate;
@@ -574,6 +804,9 @@ l4_sink *l4_sink_open(const char *spec, double rate, uint32_t channels, uint32_t
   atomic_init(&s->stop, 0);
   atomic_init(&s->closed, 0);
   atomic_init(&s->writer_qos, 0);
+#ifdef L4_HAVE_AAUDIO
+  atomic_init(&s->aa_lost, 0);
+#endif
   s->scratch = (float *)malloc((size_t)L4_PERIOD_FRAMES * channels * sizeof(float));
   if (l4_ring_init(&s->ring, capacity, channels) != 0 || s->scratch == NULL) {
     set_err(err, errlen, "out of memory");
@@ -596,6 +829,12 @@ l4_sink *l4_sink_open(const char *spec, double rate, uint32_t channels, uint32_t
 #ifdef L4_HAVE_COREAUDIO
   if (kind == SINK_COREAUDIO) {
     if (ca_open(s, err, errlen) != 0) { l4_ring_destroy(&s->ring); free(s->scratch); free(s); return NULL; }
+    return s;
+  }
+#endif
+#ifdef L4_HAVE_AAUDIO
+  if (kind == SINK_AAUDIO) {
+    if (aa_open(s, err, errlen) != 0) { l4_ring_destroy(&s->ring); free(s->scratch); free(s); return NULL; }
     return s;
   }
 #endif
@@ -642,6 +881,9 @@ uint32_t l4_sink_write_f64(l4_sink *s, const double *interleaved, size_t n_value
 #ifdef L4_HAVE_COREAUDIO
   if (taken > 0 && s->kind == SINK_COREAUDIO) ca_start_if_ready(s);
 #endif
+#ifdef L4_HAVE_AAUDIO
+  if (taken > 0 && s->kind == SINK_AAUDIO) aa_start_if_ready(s);
+#endif
   return taken;
 }
 
@@ -650,9 +892,12 @@ void l4_sink_counters(l4_sink *s, double out[L4_SINK_COUNTERS]) {
   out[1] = (double)atomic_load_explicit(&s->ring.read, memory_order_acquire);
   out[2] = (double)atomic_load_explicit(&s->ring.underruns, memory_order_relaxed);
   out[3] = (double)atomic_load_explicit(&s->ring.silent, memory_order_relaxed);
-  out[4] = 0.0;                                /* only CoreAudio measures device latency */
+  out[4] = 0.0;                                /* only CoreAudio and AAudio measure device latency */
 #ifdef L4_HAVE_COREAUDIO
   if (s->kind == SINK_COREAUDIO) out[4] = s->latency_frames;
+#endif
+#ifdef L4_HAVE_AAUDIO
+  if (s->kind == SINK_AAUDIO) out[4] = s->aa_latency_frames;
 #endif
   out[5] = s->rate;
   out[6] = (double)s->ring.channels;
@@ -666,12 +911,18 @@ void l4_sink_pause(l4_sink *s, int paused) {
 #ifdef L4_HAVE_COREAUDIO
   if (s->kind == SINK_COREAUDIO) { if (paused) ca_stop(s); else ca_start_if_ready(s); }
 #endif
+#ifdef L4_HAVE_AAUDIO
+  if (s->kind == SINK_AAUDIO) { if (paused) aa_stop(s); else aa_start_if_ready(s); }
+#endif
 }
 
 void l4_sink_close(l4_sink *s) {
   if (atomic_exchange_explicit(&s->closed, 1, memory_order_acq_rel)) return;
 #ifdef L4_HAVE_COREAUDIO
   ca_close(s);                                 /* the callback has stopped when this returns */
+#endif
+#ifdef L4_HAVE_AAUDIO
+  aa_close(s);
 #endif
   atomic_store_explicit(&s->stop, 1, memory_order_release);
   if (s->thread_started) { pthread_join(s->thread, NULL); s->thread_started = 0; }
