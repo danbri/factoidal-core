@@ -11,6 +11,7 @@ import L4Factoidal.Rendering.AspectRatio
 import L4Factoidal.Rendering.ScrollGeometry
 import L4Factoidal.Rendering.GridLayout
 import L4Factoidal.Rendering.SelfPlace
+import L4Factoidal.Rendering.Orthogonal
 import L4Factoidal.Unicode.ScriptDirection
 import L4Factoidal.Unicode.LineBreak
 
@@ -2933,7 +2934,8 @@ Text is measured with `inlineLayout` itself: with no room, every break opportuni
 taken (min-content); with unbounded room, none is (max-content). A table's widths are
 those of its columns (`Table.columns`). Fuel is shared with `layoutTask`: one level per
 element or table. -/
-def intrinsic (dom : Dom) (styles : Array Computed) (font : FontProfile) (embedding : Embedding) (pictures : Pictures) :
+def intrinsic (dom : Dom) (styles : Array Computed) (font : FontProfile) (embedding : Embedding) (pictures : Pictures)
+    (blk : Array Computed → Nat → Float → Except String Float) :
     Nat → Task → Except String (Float × Float)
   | 0, _ => throw "unsupported HTML nesting depth (maximum 64)"
   | fuel+1, task => do
@@ -2964,12 +2966,12 @@ def intrinsic (dom : Dom) (styles : Array Computed) (font : FontProfile) (embedd
           let (a,b) ← inlineWidths inline minContent indent
           inline := #[]
           minContent := #[]
-          let (c,d) ← intrinsic dom styles font embedding pictures fuel (.table none container run)
+          let (c,d) ← intrinsic dom styles font embedding pictures blk fuel (.table none container run)
           widths := (max widths.1 (max a c),max widths.2 (max (b+beside) (d+beside)))
         | .node k =>
           if (styles[k]!).pos.isAbsolute then pure ()
           else if (styles[k]!).pos.float != .none then
-            let (c,d) ← intrinsic dom styles font embedding pictures fuel (.box k)
+            let (c,d) ← intrinsic dom styles font embedding pictures blk fuel (.box k)
             if (styles[k]!).pos.clear != .none then
               widths := (widths.1,max widths.2 beside)
               beside := 0
@@ -2981,10 +2983,10 @@ def intrinsic (dom : Dom) (styles : Array Computed) (font : FontProfile) (embedd
             minContent := #[]
             widths := (max widths.1 a,max widths.2 (b+beside))
             if (styles[k]!).pos.clear != .none then beside := 0
-            let (c,d) ← intrinsic dom styles font embedding pictures fuel (.box k)
+            let (c,d) ← intrinsic dom styles font embedding pictures blk fuel (.box k)
             widths := (max widths.1 c,max widths.2 (d+beside))
           else if (styles[k]!).display == .inlineBlock && blockInside dom styles k then
-            let (lo,hi) ← intrinsic dom styles font embedding pictures fuel (.box k)
+            let (lo,hi) ← intrinsic dom styles font embedding pictures blk fuel (.box k)
             -- These items only measure the line. Their widths already include
             -- margins, so the synthetic boxes cover that full extent.
             let style := {styles[k]! with margin := {}}
@@ -3000,7 +3002,7 @@ def intrinsic (dom : Dom) (styles : Array Computed) (font : FontProfile) (embedd
       let mut measures : Array Table.Measure := #[]
       for cell in grid.cells do
         let (c,ks) := cellContents dom cell.source
-        measures := measures.push (cellMeasure (cellStyle styles cell.source) frame.style.borderCollapse (← intrinsic dom styles font embedding pictures fuel (.contents c ks)))
+        measures := measures.push (cellMeasure (cellStyle styles cell.source) frame.style.borderCollapse (← intrinsic dom styles font embedding pictures blk fuel (.contents c ks)))
       let cols := Table.columns grid.columns grid.cells measures (grid.columnElements.map (columnMeasure styles)) frame.hs
       let spacing := if grid.columns == 0 then 0 else frame.hs*Float.ofNat (grid.columns+1)
       let edges := frame.insets.left+frame.insets.right
@@ -3019,11 +3021,11 @@ def intrinsic (dom : Dom) (styles : Array Computed) (font : FontProfile) (embedd
         | .element id => styles[id]!
         | .anonymous container _ => anonymousItem styles[container]!
       intrinsic := fun item => match item with
-        | .element id => intrinsic dom styles font embedding pictures fuel (.box id)
-        | .anonymous container kids => intrinsic dom styles font embedding pictures fuel (.contents container kids)
+        | .element id => intrinsic dom styles font embedding pictures blk fuel (.box id)
+        | .anonymous container kids => intrinsic dom styles font embedding pictures blk fuel (.contents container kids)
       contentIntrinsic := fun item => match item with
-        | .element id => intrinsic dom styles font embedding pictures fuel (.inner id 0)
-        | .anonymous container kids => intrinsic dom styles font embedding pictures fuel (.contents container kids)
+        | .element id => intrinsic dom styles font embedding pictures blk fuel (.inner id 0)
+        | .anonymous container kids => intrinsic dom styles font embedding pictures blk fuel (.contents container kids)
       layout := fun _ _ _ _ => throw "layout asked of an item while widths are measured"
       content := fun _ _ _ _ => throw "layout asked of an item while widths are measured"
       frame := fun _ _ _ _ _ r => r
@@ -3078,10 +3080,16 @@ def intrinsic (dom : Dom) (styles : Array Computed) (font : FontProfile) (embedd
     match task with
     | .contents container kids => flowWidths container kids #[]
     | .table element container kids => tableWidths element container kids
-    | .sized id _ _ | .box id | .flowed id _ => boxWidths id true
+    | .sized id _ _ | .box id | .flowed id _ =>
+      -- an orthogonal box (CSS Writing Modes 4 §7.3): its width is its block size, laid out
+      -- in its own logical space (`blk`); both intrinsic widths are that size
+      if Orthogonal.isRoot dom styles id then do
+        let b ← blk styles id 1.0e9
+        return (b,b)
+      else boxWidths id true
     | .inner id _ => boxWidths id false
     | .positioned _ _ _ _ _ => return (0,0)
-    | .rough inner => intrinsic dom styles font embedding pictures fuel inner
+    | .rough inner => intrinsic dom styles font embedding pictures blk fuel inner
 
 /-- HTML §15.5.13: the rendered legend of a `fieldset` is its first `legend` child that is
 in flow (not floated, not absolutely positioned). Its width shrinks to fit. One test of
@@ -3189,6 +3197,45 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
       | .rough inner => inner
       | other => other
     let sub := fun (t : Task) => if measure then Task.rough t else t
+    -- An orthogonal box (CSS Writing Modes 4 §7.3, issue 1602 stage 1): its subtree in its
+    -- logical space (`Orthogonal.logicalStyles`), laid out horizontally at `(ox,oy)` with
+    -- `space` as the available inline size, then mapped to the page: logical x is page y,
+    -- logical y is page x (`vertical-lr`) or page x from the right (`vertical-rl`). The
+    -- result's height is the box's physical margin-box height; the pair's second part is its
+    -- physical margin-box width. `imposedW` and `imposedH` are imposed physical border-box
+    -- sizes. Nested orthogonal boxes in the logical space measure with no orthogonal size.
+    let ortho := fun (st : Array Computed) (id : Nat) (imposedW imposedH : Option Float) (space ox oy : Float) =>
+        (do
+      let s := st[id]!
+      let rl := s.pos.writingMode == .verticalRl
+      let ls := Orthogonal.logicalStyles dom st id
+      let l := ls[id]!
+      let edges := l.padding.left+l.padding.right+l.borderEdges.left+l.borderEdges.right
+      let lTask : Task ← match imposedH with
+        | some h => pure (.sized id h imposedW)
+        | none =>
+          match l.width with
+          | .auto => do
+            let (lo,hi) ← intrinsic dom ls font embedding pictures (fun _ _ _ => pure 0) fuel (.box id)
+            let w := min hi (max lo space)-l.margin.left-l.margin.right
+            pure (.sized id (max 0 w) imposedW)
+          | given =>
+            match imposedW, CSS.resolve space given with
+            | some _, some w => pure (.sized id (if l.pos.borderBox then w else w+edges) imposedW)
+            | _, _ => pure (.box id)
+      let r ← layoutTask dom ls font embedding pictures fuel (sub lTask) ox oy space
+      let hPhys := match r.boxes.find? (·.source == id) with
+        | some b => (b.x-ox)+b.width+l.margin.right
+        | none => 0
+      let wPhys := r.height
+      let t : Transform := if rl then ⟨0,1,-1,0,ox+wPhys+oy,oy-ox⟩ else ⟨0,1,1,0,ox-oy,oy-ox⟩
+      let mapped := r.transformed t
+      let mapped : Result := {mapped with height := hPhys, marginBottom := 0, floats := #[]}
+      let mapped : Result := {mapped with grid := none, baseline := none, lastBaseline := none, inlineFlowRight := none}
+      pure (mapped, wPhys) : Except String (Result × Float))
+    let blk : Array Computed → Nat → Float → Except String Float := fun st id space => do
+      let (_, w) ← ortho st id none none space 0 0
+      pure w
     -- The flow of `kids` in a block container with style `s`: block-level children
     -- stack, inline children share line boxes, runs of internal table boxes are tables.
     -- `before` is the margin that adjoins the top of the flow (the container's own, when it
@@ -3243,7 +3290,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
             let outer ← match CSS.resolve width cs.width with
               | some w => pure (clampOpt ((CSS.resolve width cs.minWidth).getD 0) (CSS.resolve width cs.maxWidth) w+horizontalEdges cs)
               | none => do
-                let (lo,hi) ← intrinsic dom styles font embedding pictures fuel (.box child)
+                let (lo,hi) ← intrinsic dom styles font embedding pictures blk fuel (.box child)
                 pure (shrinkWidth cs.width lo hi width)
             let top := floats.foldl (fun t f => max t (LU.toPx f.y)) (innerY+content.height)
             let top := match cs.pos.clear with
@@ -3321,7 +3368,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
             let outer ← match CSS.resolve width cs.width with
               | some w => pure (clampOpt ((CSS.resolve width cs.minWidth).getD 0) (CSS.resolve width cs.maxWidth) w+horizontalEdges cs)
               | none => do
-                let (lo,hi) ← intrinsic dom styles font embedding pictures fuel (.box child)
+                let (lo,hi) ← intrinsic dom styles font embedding pictures blk fuel (.box child)
                 pure (shrinkWidth cs.width lo hi width)
             let r ← layoutTask dom styles font embedding pictures fuel (sub <| .sized child (max 0 (outer-edges)) none) 0 0 width
             -- This result is a block formatting context, whose boxes are
@@ -3349,7 +3396,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
       let mut measures : Array Table.Measure := #[]
       for cell in grid.cells do
         let (c,ks) := cellContents dom cell.source
-        measures := measures.push (cellMeasure (cellStyle styles cell.source) frame.style.borderCollapse (← intrinsic dom styles font embedding pictures fuel (.contents c ks)))
+        measures := measures.push (cellMeasure (cellStyle styles cell.source) frame.style.borderCollapse (← intrinsic dom styles font embedding pictures blk fuel (.contents c ks)))
       let elements := grid.columnElements.map (columnMeasure styles)
       let cols := Table.columns grid.columns grid.cells measures elements hs
       let spacing := if grid.columns == 0 then 0 else hs*Float.ofNat (grid.columns+1)
@@ -3469,11 +3516,11 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
         | .element id => styles[id]!
         | .anonymous container _ => anonymousItem styles[container]!
       intrinsic := fun item => match item with
-        | .element id => intrinsic dom styles font embedding pictures fuel (.box id)
-        | .anonymous container kids => intrinsic dom styles font embedding pictures fuel (.contents container kids)
+        | .element id => intrinsic dom styles font embedding pictures blk fuel (.box id)
+        | .anonymous container kids => intrinsic dom styles font embedding pictures blk fuel (.contents container kids)
       contentIntrinsic := fun item => match item with
-        | .element id => intrinsic dom styles font embedding pictures fuel (.inner id 0)
-        | .anonymous container kids => intrinsic dom styles font embedding pictures fuel (.contents container kids)
+        | .element id => intrinsic dom styles font embedding pictures blk fuel (.inner id 0)
+        | .anonymous container kids => intrinsic dom styles font embedding pictures blk fuel (.contents container kids)
       layout := fun item ix iy c => match item with
         | .element id => match c.width with
           | some w => layoutTask dom styles font embedding pictures fuel
@@ -3589,11 +3636,11 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
             -- between two insets the box fills the room, unless its width is a keyword or
             -- it is aligned (then it is as wide as its content: fit-content)
             if s.width.isKeyword || placeX != .stretch then do
-              let (lo,hi) ← intrinsic dom styles font embedding pictures fuel (.box id)
+              let (lo,hi) ← intrinsic dom styles font embedding pictures blk fuel (.box id)
               pure (shrinkWidth s.width lo hi (cw-l-r)-m.left-m.right-edgesX)
             else pure (cw-l-r-m.left-m.right-edgesX)
           | _,_ => do
-            let (lo,hi) ← intrinsic dom styles font embedding pictures fuel (.box id)
+            let (lo,hi) ← intrinsic dom styles font embedding pictures blk fuel (.box id)
             pure (shrinkWidth s.width lo hi (cw-left.getD 0-right.getD 0)-m.left-m.right-edgesX)
       let widthC := max 0 (clampOpt ((CSS.resolve cw s.minWidth).getD 0) (CSS.resolve cw s.maxWidth) widthC)
       let borderW := widthC+edgesX
@@ -3718,7 +3765,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
         (match s.minWidth with | .auto => true | _ => false)
       let keyed := imposedWidth.isNone && (s.width.contentSized || s.minWidth.contentSized || s.maxWidth.contentSized)
       let (contentLo,contentHi) ← if keyed || ratioMinContent then
-          intrinsic dom styles font embedding pictures fuel (.inner id 0)
+          intrinsic dom styles font embedding pictures blk fuel (.inner id 0)
         else pure (0,0)
       let widthOf := fun (l : CSS.Length) => match keywordWidth l contentLo contentHi fill with
         | some w => some w
@@ -3936,9 +3983,15 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
       let content ← flow (styles[container]!) container kids #[] x y available
       return {content with height := max content.height (floatsHeight content.floats y), floats := #[]}
     | .table element container kids => table element container kids none none
-    | .flowed id floats => box id none none false floats true
-    | .box id => box id none none false
-    | .sized id width height => box id (some width) height false
+    | .flowed id floats =>
+      if Orthogonal.isRoot dom styles id then return (← ortho styles id none none available x y).1
+      else box id none none false floats true
+    | .box id =>
+      if Orthogonal.isRoot dom styles id then return (← ortho styles id none none available x y).1
+      else box id none none false
+    | .sized id width height =>
+      if Orthogonal.isRoot dom styles id then return (← ortho styles id (some width) height available x y).1
+      else box id (some width) height false
     | .inner id width => box id (some width) none true
     | .positioned content cx cy cw ch => place content cx cy cw ch true fun _ => none
     | .rough inner => layoutTask dom styles font embedding pictures fuel (.rough inner) x y available
