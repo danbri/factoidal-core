@@ -722,6 +722,10 @@ pub struct Gpu<'window> {
     frame_latency: u32,
     /// Compositor layers (iOS `-BubblePopLayers 1`): made at the first composite frame.
     pub layers: Option<layers::Compositor>,
+    /// Page WebGPU and WebGL objects of each page session (issue 1311): the replay of the
+    /// `gpu` commands of script turns (`replay_page_gpu`), drawn into the pixel rasters of
+    /// composite frames (`pageGpuCanvases`).
+    pub page_gpu: crate::page_gpu::PageGpu,
     /// The texture pool bound for the compositor (`set_texture_pool`); 0, no pool.
     pool_budget: u64,
     /// The layer render plans from Lean, by their inputs (`layer_plan`).
@@ -948,6 +952,14 @@ impl<'window> Gpu<'window> {
         self.frame_latency
     }
 
+    /// Replays the page GPU commands of one script turn (`gpu`, of page session `gpuPage`; issue
+    /// https://github.com/danbri/factoidal-core/issues/1311) on this device. The answer is the
+    /// readbacks for Lean (`scriptSession` action `gpuRead`, field `results`); empty when the
+    /// commands asked for none.
+    pub fn replay_page_gpu(&mut self, page: u64, commands: &[serde_json::Value]) -> Vec<serde_json::Value> {
+        self.page_gpu.replay(&self.device, &self.queue, page, commands)
+    }
+
     /// Sets `desired_maximum_frame_latency` of the surface to `latency` (1, 2 or 3)
     /// and makes the next `configure` call configure the surface again. Another
     /// value changes nothing and gives false.
@@ -1062,6 +1074,7 @@ impl<'window> Gpu<'window> {
             shader_test_result: None,
             frame_latency: 1,
             layers: None,
+            page_gpu: Default::default(),
             pool_budget: layers::POOL_BUDGET_BYTES,
             layer_plans: Vec::new(),
             presented_composite: PresentationReceipt::default(),
@@ -1762,6 +1775,8 @@ impl<'window> Gpu<'window> {
                     raster_timed,
                 )?;
             }
+            // page WebGPU and WebGL canvases into their pixel rasters (issue 1311)
+            compositor.encode_page_gpu(&self.device, &mut encoder, &mut self.page_gpu, frame)?;
             compositor.encode_composite(
                 &self.device,
                 &self.queue,

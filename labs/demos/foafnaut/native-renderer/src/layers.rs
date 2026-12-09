@@ -568,6 +568,15 @@ pub struct Shaders {
     pub composite: String,
 }
 
+/// A pixel raster that shows the page GPU canvas of DOM node `node` of page session `page`
+/// (`pageGpuCanvases`, issue https://github.com/danbri/factoidal-core/issues/1311).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageGpuCanvas {
+    pub id: u32,
+    pub page: u64,
+    pub node: u64,
+}
+
 /// A composite frame (contract 9.3), decoded and checked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompositeFrame {
@@ -585,6 +594,10 @@ pub struct CompositeFrame {
     /// `canvasShaderVersion` and `canvasWgsl` (9.12).
     pub canvas_shader_version: u32,
     pub canvas_wgsl: Option<String>,
+    /// Pixel rasters that show a page's WebGPU or WebGL canvas (issue 1311): the host draws the
+    /// canvas texture of (page, node) of its page GPU replay into each, with `page_gpu_wgsl`.
+    pub page_gpu_canvases: Vec<PageGpuCanvas>,
+    pub page_gpu_wgsl: Option<String>,
     pub release: Vec<u32>,
     pub ops: Vec<CompositeOp>,
     pub same: bool,
@@ -737,6 +750,8 @@ impl CompositeFrame {
             canvas_images: Vec::new(),
             canvas_shader_version: self.canvas_shader_version,
             canvas_wgsl: None,
+            page_gpu_canvases: Vec::new(),
+            page_gpu_wgsl: None,
             release: Vec::new(),
             ops: self.ops.clone(),
             same: false,
@@ -898,6 +913,22 @@ impl CompositeFrame {
         }
         let canvas_shader_version = header["canvasShaderVersion"].as_u64().unwrap_or(0) as u32;
         let canvas_wgsl = header["canvasWgsl"].as_str().map(str::to_owned);
+        let mut page_gpu_canvases = Vec::new();
+        for (index, c) in header["pageGpuCanvases"].as_array().map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
+            let what = |f: &str| format!("pageGpuCanvases[{index}].{f}");
+            let id = number_u32(&c["id"], &what("id"))?;
+            let (Some(page), Some(node)) = (c["page"].as_u64(), c["node"].as_u64()) else {
+                return refuse(format!("{} or {} is not a number", what("page"), what("node")));
+            };
+            page_gpu_canvases.push(PageGpuCanvas { id, page, node });
+        }
+        if same && !page_gpu_canvases.is_empty() {
+            return refuse("compositeSame with pageGpuCanvases");
+        }
+        let page_gpu_wgsl = header["pageGpuWgsl"].as_str().map(str::to_owned);
+        if !page_gpu_canvases.is_empty() && page_gpu_wgsl.is_none() {
+            return refuse("pageGpuCanvases with no pageGpuWgsl");
+        }
         let shader_version = number_u32(&header["shaderVersion"], "shaderVersion")?;
         let texts = [
             &header["rasterWgsl"],
@@ -932,6 +963,8 @@ impl CompositeFrame {
             canvas_images,
             canvas_shader_version,
             canvas_wgsl,
+            page_gpu_canvases,
+            page_gpu_wgsl,
             release,
             ops,
             same,
@@ -1878,6 +1911,32 @@ impl Compositor {
     /// (binding 3) and its scissor. An op whose raster the cache does not hold is an error
     /// and nothing is encoded.
     #[allow(clippy::too_many_arguments)]
+    /// Draws each page GPU canvas of the frame (`pageGpuCanvases`, issue 1311) into its held
+    /// pixel raster, after `encode_rasters` and before `encode_composite`. A raster whose page
+    /// has no texture for the node keeps its pixels.
+    pub fn encode_page_gpu(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        page_gpu: &mut crate::page_gpu::PageGpu,
+        frame: &CompositeFrame,
+    ) -> Result<()> {
+        let Some(wgsl) = frame.page_gpu_wgsl.as_deref() else {
+            return Ok(());
+        };
+        for c in &frame.page_gpu_canvases {
+            self.failed_raster = Some(c.id);
+            let Some(layer) = self.cache.get(c.id) else {
+                return Err(format!("page GPU canvas of raster {} that is not held", c.id).into());
+            };
+            let view = layer.view.clone();
+            page_gpu.blit(device, encoder, c.page, c.node, &view, LAYER_FORMAT, wgsl);
+            self.frame_touched.push(c.id);
+            self.failed_raster = None;
+        }
+        Ok(())
+    }
+
     pub fn encode_composite(
         &mut self,
         device: &wgpu::Device,
@@ -3231,6 +3290,65 @@ struct Params { rows: array<f32> };
         near(px[7 * 8 + 1], [0, 255, 0, 255], "lighter green on the transparent canvas, then over white");
         assert_eq!(compositor.stats.canvas_ops, 3);
         assert_eq!(compositor.canvas.shader_version(), 1);
+    }
+
+    /// Issue 1311: a page GPU canvas (the red triangle of the replay tests, on blue) drawn into a
+    /// `clearPixels` raster named in `pageGpuCanvases`, composited at scale 1 over white.
+    #[test]
+    #[ignore = "needs a GPU adapter, for example lavapipe"]
+    fn a_page_gpu_canvas_lands_in_its_pixel_raster() {
+        let (device, queue, _) = device();
+        let mut compositor = Compositor::new(&device, &queue, false);
+        let mut page_gpu = crate::page_gpu::PageGpu::default();
+        let verts: Vec<f32> = vec![-0.5, -0.5, 0.5, -0.5, 0.0, 0.5];
+        let data = crate::page_gpu::base64_encode(bytemuck::cast_slice(&verts));
+        let code = "@vertex fn vs(@location(0) p:vec2f)->@builtin(position) vec4f {return vec4f(p,0.0,1.0);}\n@fragment fn fs()->@location(0) vec4f {return vec4f(1.0,0.0,0.0,1.0);}\n";
+        page_gpu.replay(&device, &queue, 3, &[
+            json!({"k":"canvas","g":[3,1],"node":12,"w":8,"h":8,"usage":20}),
+            json!({"k":"buffer","g":[3,2],"size":24,"usage":40}),
+            json!({"k":"write","g":[3,2],"offset":0,"data":data}),
+            json!({"k":"shader","g":[3,3],"code":code}),
+            json!({"k":"pipeline","g":[3,4],"shader":[3,3],"vs":"vs","fs":"fs","topology":"triangle-list",
+                   "buffers":[{"arrayStride":8,"attributes":[{"format":"float32x2","offset":0,"shaderLocation":0}]}]}),
+            json!({"k":"pass","canvas":[3,1],"clear":[0,0,255,255],"draws":[{"pipeline":[3,4],"bind":null,"vbufs":[[3,2]],
+                   "count":3,"instances":1,"first":0,"firstInstance":0}]}),
+        ]);
+        assert_eq!(page_gpu.stats.passes, 1);
+        let op = op_record(9, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 1.0, None, 0);
+        let head = json!({
+            "compositeAbi": "lean-composite-v1", "width": 8, "height": 8, "clear": [1, 1, 1, 1],
+            "rasters": [{"id": 9, "serial": 0, "width": 8, "height": 8, "clearPixels": true}],
+            "pageGpuCanvases": [{"id": 9, "page": 3, "node": 12}],
+            "pageGpuWgsl": crate::page_gpu::tests::BLIT,
+            "release": [], "compositeSection": 0, "compositeOps": 1, "compositeSame": false,
+            "shaderVersion": 1, "rasterWgsl": TEST_RASTER_WGSL, "rasterGroupedWgsl": TEST_RASTER_WGSL,
+            "compositeWgsl": CONTRACT_COMPOSITE_WGSL,
+        });
+        let bytes = packet(&head, &[op]);
+        let (head, sections) = super::decode_tests::split(&bytes);
+        let frame = CompositeFrame::decode(&head, &sections).unwrap();
+        assert_eq!(frame.page_gpu_canvases, vec![PageGpuCanvas { id: 9, page: 3, node: 12 }]);
+        compositor.prepare(&device, &frame).unwrap();
+        let out = target(&device, [8, 8]);
+        let view = out.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        compositor.encode_rasters(&device, &queue, &mut encoder, None, &frame, false).unwrap();
+        compositor.encode_page_gpu(&device, &mut encoder, &mut page_gpu, &frame).unwrap();
+        compositor
+            .encode_composite(&device, &queue, &mut encoder, &view, wgpu::TextureFormat::Rgba8Unorm,
+                &composite_plan(), &frame, false)
+            .unwrap();
+        queue.submit([encoder.finish()]);
+        compositor.after_submit();
+        if let Some(error) = pollster::block_on(scope.pop()) {
+            panic!("validation: {error}");
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let px = read(&device, &queue, &out);
+        near(px[4 * 8 + 4], [255, 0, 0, 255], "the triangle at the centre");
+        near(px[0], [0, 0, 255, 255], "the page's clear colour at the corner");
+        assert_eq!(page_gpu.stats.blits, 1);
     }
 
     #[test]

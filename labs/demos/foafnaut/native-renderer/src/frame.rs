@@ -214,6 +214,8 @@ mod tests {
             canvas_images: vec![],
             canvas_shader_version: 0,
             canvas_wgsl: None,
+            page_gpu_canvases: Vec::new(),
+            page_gpu_wgsl: None,
             release: vec![],
             ops: vec![layers::CompositeOp {
                 raster: 7,
