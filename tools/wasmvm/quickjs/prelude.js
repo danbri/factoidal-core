@@ -7277,8 +7277,12 @@
       // effectAllowed "uninitialized"); each drag event gets a new DataTransfer object over it
       // ("fire a DND event" step 4), in `mode` with `dropEffect`.
       let drag = null;
-      const dragTransfer = (fresh, mode, dropEffect) => {
-        if (fresh || drag === null) drag = { items: [], effectAllowed: 'uninitialized' };
+      const dragTransfer = (fresh, mode, dropEffect, first = [], source = null) => {
+        if (fresh || drag === null) {
+          drag = { items: [], effectAllowed: 'uninitialized' };
+          // the dragged element's data (Lean chose the formats, DOM.DragDrop.initialItems)
+          for (const [type, prop] of first) if (source !== null && typeof source[prop] === 'string') drag.items.push({ kind: 'string', type, data: source[prop] });
+        }
         const shared = drag, o = Object.create(DataTransfer.prototype);
         const st = { items: shared.items, dropEffect: drops.includes(dropEffect) ? dropEffect : 'none', mode, types: null, files: null, list: null };
         Object.defineProperty(st, 'effectAllowed', { get() { return shared.effectAllowed; }, set(v) { shared.effectAllowed = v; } });
@@ -21046,9 +21050,10 @@
       // a drag event of the user (Hosts.PageEvents.dragEvent): its DataTransfer over the drag's store
       let transfer = null;
       if (C === DragEvent && typeof data.dragMode === 'string') {
-        transfer = makeFileList().dragTransfer(data.dragNew === true, data.dragMode, String(data.dropEffect));
+        transfer = makeFileList().dragTransfer(data.dragNew === true, data.dragMode, String(data.dropEffect),
+          Array.isArray(data.dragItems) ? data.dragItems : [], wrap(target));
         data.dataTransfer = transfer;
-        delete data.dragMode; delete data.dropEffect; delete data.dragNew;
+        delete data.dragMode; delete data.dropEffect; delete data.dragNew; delete data.dragItems;
       }
       let via = -1;
       if (C === MessageEvent) { try { data.data = JSON.parse(data.data); } catch { data.data = null; } via = data.frame; data.source = data.frame >= 0 ? opaqueWindow(data.frame) : parentWindow(); delete data.frame; }

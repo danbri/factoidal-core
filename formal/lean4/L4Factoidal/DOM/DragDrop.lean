@@ -71,11 +71,12 @@ def editable (d : Dom) (k : NodeId) : Bool := Id.run do
     | none => return false
   return false
 
-/-- A press at `k` starts a text selection, not a drag: `k` is in a text control, a `select`
-with `multiple`, or an editable region (Chrome: no `dragstart` from these, WPT
-`interactiveelements/draggable_input_text.html`, `draggable_select_multiple.html`). -/
+/-- A press at `k` starts a text selection or works the control, not a drag: `k` is a text
+control, a `select` (its list opens or its options are chosen), or in an editable region
+(Chrome: no `dragstart` from these, WPT `interactiveelements/draggable_input_text.html`,
+`draggable_select.html`, `draggable_select_multiple.html`). -/
 def pressSelects (d : Dom) (k : NodeId) : Bool :=
-  textControl d k || (isHtml d k ["select"] && (attr? d k "multiple").isSome) || editable d k
+  textControl d k || isHtml d k ["select"] || editable d k
 
 /-- The source node of a drag that starts with a press at `k`: the innermost inclusive
 ancestor whose `draggable` IDL attribute is true; none when the press starts a text
@@ -111,6 +112,16 @@ def kindOf (d : Dom) (src : NodeId) : Kind :=
   if isHtml d src ["a"] && (attr? d src "href").isSome then .link
   else if textControl d src then .controlText
   else .other
+
+/-- The items a drag data store starts with for a dragged element (HTML §6.11.5 step 3: the
+user agent adds the dragged element's data): for an `img`, "text/uri-list" with its URL; for
+an `a` with `href`, "text/uri-list" and "text/plain" with its URL. Each pair is the format and
+the IDL attribute (`src`, `href`) whose value, the absolute URL, the prelude reads. Other
+elements start with no item (WPT `interactiveelements/draggable_button.html`). -/
+def initialItems (d : Dom) (src : NodeId) : List (String × String) :=
+  if isHtml d src ["img"] && (attr? d src "src").isSome then [("text/uri-list", "src")]
+  else if kindOf d src == .link then [("text/uri-list", "href"), ("text/plain", "href")]
+  else []
 
 /-- The values of `effectAllowed` (HTML §6.11.3). -/
 def effectsAllowed : List String :=
@@ -223,6 +234,7 @@ private def sample : Dom :=
       { type := .text, data := "x", parent := some 1 },
       { ns := some htmlNS, lname := "textarea", parent := some 0 }] }
 
+#guard initialItems sample 3 == []
 #guard acceptsText sample 3
 #guard editable sample 2
 #guard source sample 2 == none
@@ -230,6 +242,11 @@ private def sample : Dom :=
 -- editing host is not inserted yet, so an editable region does not accept dropped text. When
 -- it does, this check fails: change it to `acceptsText sample 1` and close the item.
 #guard acceptsText sample 1 == false
+-- Expected failure (https://github.com/danbri/factoidal-core/issues/1532): a drag of selected
+-- text (in a text control or in the document) is not started; a press in a text control
+-- starts a selection only (WPT `drop/002.xhtml`, `009.xhtml`, `016.xhtml`, `019.xhtml`). When a
+-- selection drag is done, a press on the selected text of the `textarea` gives a source.
+#guard source sample 3 == none
 
 #guard initialDropEffect "uninitialized" .link == "link"
 #guard initialDropEffect "uninitialized" .other == "copy"
