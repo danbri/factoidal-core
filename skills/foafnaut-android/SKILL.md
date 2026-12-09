@@ -406,3 +406,9 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
    focus opens the engine's edit menu for it (Select All, Paste): trap 21 of
    `skills/foafnaut-ios/SKILL.md`, issue https://github.com/danbri/factoidal-core/issues/1518. Not
    run on the moto g06 when written.
+
+## Sound on the moto g06 (owner, 2026-12-09)
+
+Owner, verbatim: "Volume 0 on moto between 9pm and 6am when building". Between 21:00 and 06:00 UK time
+(Europe/London), set the media volume to 0 before an install or a start:
+`adb shell cmd media_session volume --stream 3 --set 0`. Outside those hours, do not change the volume.

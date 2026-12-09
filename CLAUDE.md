@@ -1938,6 +1938,14 @@ is not HACL* needs the owner's approval. Sources: https://www.anthropic.com/news
 https://www.anthropic.com/news/joint-statement-post-quantum-cryptography,
 https://www.securityweek.com/openai-anthropic-confirm-cryptographic-flaws-as-browsers-move-away-from-p-256/.
 
+Owner, 2026-12-09, verbatim: "libcrux approved". Cryspen libcrux may supply the ML-KEM and ML-DSA primitives of
+page WebCrypto, beside HACL*. It is pinned by commit or version, its provenance and licence are recorded, and the
+constant-time checks of skills/crypto-policy apply to it.
+
+Owner, 2026-12-09, verbatim: "Volume 0 on moto between 9pm and 6am when building". Between 21:00 and 06:00 UK time
+(Europe/London), a session that builds, installs or starts Foafnaut on the moto g06 sets its media volume to 0
+first. Outside those hours it does not change the volume.
+
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
 
 Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we
