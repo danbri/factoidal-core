@@ -1173,7 +1173,7 @@ private def gutenbergLike (extra : String := "") (head : String := "") : String 
   "<p>" ++ String.join (List.replicate 30 "The reader turned the page and found more words waiting there. ") ++ "</p></body></html>"
 private def phoneRuns (html : String) (boring : Bool := true) : List (Float × String) :=
   match WebDocument.layOut {} ⟨html,WebDocument.layoutRequest (json [("zoomUnit",.number "300"),
-      ("platform",.string "ios"),("boringMode",.bool boring)]),1206,2622,0,[],[],(none,none)⟩ with
+      ("textScalePercent",.number "300"),("platform",.string "ios"),("boringMode",.bool boring)]),1206,2622,0,[],[],(none,none)⟩ with
   | .ok l => l.scene.glyphRuns.toList.map fun r => (r.fontSize, r.text)
   | .error _ => []
 private def runSize (runs : List (Float × String)) (word : String) : Float :=
@@ -1190,11 +1190,6 @@ private def runSize (runs : List (Float × String)) (word : String) : Float :=
 -- Boring mode off: no viewport `meta` width and no autosizing (the window width, 16 × 3).
 #guard runSize (phoneRuns gutenbergLike false) "reader" == 48
 
-#eval [runSize (phoneRuns gutenbergLike) "reader", runSize (phoneRuns gutenbergLike) "CHAPTER",
-  runSize (phoneRuns (gutenbergLike "body{text-size-adjust:none}")) "reader",
-  runSize (phoneRuns (gutenbergLike "" "<meta name=viewport content='width=device-width'>")) "reader",
-  runSize (phoneRuns gutenbergLike false) "reader"]
-#eval (phoneRuns gutenbergLike false).take 3
 
 /-! `WebPaint.cull`: curves off the canvas made lines and long curves cut draw the same
 pixels (the CPU raster of the backend, with and without it). -/
