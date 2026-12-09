@@ -1,0 +1,12 @@
+{
+  "comment": "Tests where only the Lean engine is wrong. Each entry names an open issue. tools/sophia-differential.py fails on a new case and on an entry that no longer fails.",
+  "entries": [
+    {
+      "manifest": "third_party/testing/rdf-canon/tests/manifest.ttl",
+      "name": "poison - Clique Graph (negative test)",
+      "occurrence": 0,
+      "issue": "https://github.com/danbri/factoidal-core/issues/1565",
+      "reason": "l4factoidal canonicalize (budget defaultHndqBudget = 1000000) does not stop on the 10-node clique; only l4w3c applies negativeBudget = 1000"
+    }
+  ]
+}

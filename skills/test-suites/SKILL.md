@@ -301,6 +301,19 @@ negativeSyntax fixtures. Advisory only — disagreements are triaged
 dispositions live in
 `docs/designissues/2026-07-10-shexc-treesitter-grammar-audit.md`.
 
+Sophia differential (https://github.com/danbri/factoidal-core/issues/1563, owner 2026-12-09):
+`tools/sophia-differential.sh` runs Sophia 0.10.0 (Rust, pinned in
+`tools/differential/sophia/Cargo.lock`, a test oracle only) and the Lean CLI on every W3C RDF
+syntax, RDF 1.2 canonical-form and RDFC-1.0 test, joins both with the expected outcome on the same
+manifest, name and file, and classifies each test (agree, only Factoidal wrong, only Sophia wrong,
+both wrong the same way, both wrong differently). It is a gate: exit 1 on a new "only Factoidal
+wrong" case or a stale entry of `tools/differential/sophia/expected-lean-failures.json`. It also
+reports `lean-paths-disagree`, a test where the `l4w3c` verdict and the Lean CLI outcome differ.
+Cost of not having it: the RDFC-1.0 poison-graph test passed in `l4w3c` only because the harness
+sets its own budget; the shipped canonicaliser does not stop
+(https://github.com/danbri/factoidal-core/issues/1565). Results and method:
+`docs/designissues/2026-12-09-sophia-differential.md`.
+
 ## Random differential campaigns (https://github.com/danbri/factoidal-core/issues/1184)
 
 `tools/diffcampaign/sparql.py` with `sparql-factoidal.mjs`, workflow `differential-sparql.yml`
