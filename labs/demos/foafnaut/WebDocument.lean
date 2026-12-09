@@ -5946,14 +5946,18 @@ where fresh (key : String) :=
   let made := WebPaint.patch laid.paint values laid.scene
   (made,{e with paintedScene := some (laid.serial,key,made),paintWork := e.paintWork+1})
 
-/-- The request field `glyphWarp`: an object of the numbers `x`, `y`, `strength` and
-`radius` (`WebGlyphWarp.Warp`); none when it is absent or a number is missing. -/
+/-- The request field `glyphWarp`: an object of numbers (`WebGlyphWarp.Warp`); `x`, `y` and
+`radius` are required, the terms default to 0 (`noiseScale` to 40). -/
 def glyphWarpOf (request : JSON.Json) : Option WebGlyphWarp.Warp := do
   let w ← request.field? "glyphWarp"
   let num := fun (k : String) => match w.field? k with
     | some (.number lexical) => (Rendering.CSS.number lexical).toOption
     | _ => none
-  pure ⟨← num "x", ← num "y", ← num "strength", ← num "radius"⟩
+  let opt := fun (k : String) (d : Float) => (num k).getD d
+  pure { x := ← num "x", y := ← num "y", strength := opt "strength" 0, radius := ← num "radius",
+         swirl := opt "swirl" 0, waves := opt "waves" 0, waveAmp := opt "waveAmp" 0,
+         waveSpeed := opt "waveSpeed" 0, noiseAmp := opt "noiseAmp" 0, noiseScale := opt "noiseScale" 40,
+         noiseSpeed := opt "noiseSpeed" 0, t := opt "t" 0 }
 
 /-- `cpu:true`: each scene of a bytes answer also carries its CPU pixels. -/
 private def cpuPixels (request : JSON.Json) : Bool := request.field? "cpu" == some (.bool true)
@@ -7429,7 +7433,9 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let plainSections := request.field? "layoutSections" == some (.bool true) &&
         (match form with | .sections _ | .sectionsCpu _ => true | _ => false)
       let plainKey : Option PlainKey :=
-        if laid.paint.empty && laid.serial != 0 && marks.isEmpty && canvasSources.isEmpty then
+        -- a warped frame (`glyphWarp`) is never kept whole: the key does not hold the warp
+        if laid.paint.empty && laid.serial != 0 && marks.isEmpty && canvasSources.isEmpty &&
+            (glyphWarpOf request).isNone then
           some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome,
             fallbackReasons,plainSections⟩
         else none
