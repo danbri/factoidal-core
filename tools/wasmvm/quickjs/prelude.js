@@ -93,11 +93,14 @@
   let EventTargetProto, protoOf;
   // The interface of an SVG element by its local name (the SVG DOM section assigns it).
   let svgProtoOf = null;
+  let selectWrapper = null;
   const make = id => {
     const t = info(id, 0);
     if (t < 0) return null;
-    const o = Object.create(protoOf(id, t));
-    ids.set(o, id); wrappers.set(id, o);
+    const o0 = Object.create(protoOf(id, t));
+    // a select is a Proxy with its indexed properties (set in the forms section)
+    const o = selectWrapper ? selectWrapper(o0) : o0;
+    ids.set(o, id); if (o !== o0) ids.set(o0, id); wrappers.set(id, o);
     return o;
   };
   const isElement = x => x instanceof Element;
@@ -19023,6 +19026,21 @@
       for (const k of ks) if (wrap(k).value === v) { setSelected(k, true); break; }
     });
     prop(S, 'type', function () { return this.hasAttribute('multiple') ? 'select-multiple' : 'select-one'; });
+    // HTML §4.10.7: a select "supports indexed properties" (its options, as item(index)), and
+    // setting one acts on its options collection (setIndexed). The wrapper of a select is a
+    // Proxy that answers its integer keys; every other key goes to the wrapper object.
+    selectWrapper = o => !(o instanceof S) ? o : new Proxy(o, {
+      get(t, p, recv) { if (isIndex(p)) { const k = optionIds(recv)[Number(p)]; return k === undefined ? undefined : wrap(k); } return Reflect.get(t, p, recv); },
+      set(t, p, v, recv) { if (isIndex(p)) { setIndexed(recv, Number(p), v); return true; } return Reflect.set(t, p, v, recv); },
+      has(t, p) { return isIndex(p) ? Number(p) < optionIds(t).length : Reflect.has(t, p); },
+      defineProperty(t, p, d) { return isIndex(p) ? false : Reflect.defineProperty(t, p, d); },
+      getOwnPropertyDescriptor(t, p) {
+        if (!isIndex(p)) return Reflect.getOwnPropertyDescriptor(t, p);
+        const k = optionIds(t)[Number(p)];
+        return k === undefined ? undefined : { value: wrap(k), enumerable: true, configurable: true, writable: true };
+      },
+      ownKeys(t) { return [...optionIds(t).keys()].map(String).concat(Reflect.ownKeys(t)); },
+    });
     HTMLOptionsCollection.prototype.add = function add(element, before = null) { ownerOf.get(this).add(element, before); };
     HTMLOptionsCollection.prototype.remove = function remove(index) { ownerOf.get(this).remove(index | 0); };
     Object.defineProperty(HTMLOptionsCollection.prototype, 'length', { get() { return ownerOf.get(this).length; }, set(v) { ownerOf.get(this).length = v; }, configurable: true, enumerable: true });
