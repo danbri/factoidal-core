@@ -198,6 +198,41 @@ pub fn earlier(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     }
 }
 
+/// A script wake (`nextWake`) at most this far ahead (ms of page time) keeps the display link
+/// on; a later wake stops the loop and comes back as a timer tick (`script_wake_plan`). The value
+/// is the quiet time after which the asynchronous host makes timer ticks (`async_loop::UI_QUIET`),
+/// so a timer tick is never late because the display link was on just before.
+pub const SCRIPT_WAKE_LINK_MS: u64 = 100;
+
+/// The wait after a presentation turn that gave no answer, ms of page time (issue 1553).
+pub const FAILED_TURN_RETRY_MS: u64 = 250;
+
+/// What a script wake asks of the loop (issue https://github.com/danbri/factoidal-core/issues/1553):
+/// `wake` the engine's `nextWake`, `page_ms` the page time of this tick, `now` the loop's clock
+/// (seconds). Answers (keep the display link on, the time of a timer tick). A wake within
+/// `SCRIPT_WAKE_LINK_MS` keeps the link on (animation frames, short timers); a later one stops
+/// the loop until a timer tick at the wake time.
+///
+/// Cost of the earlier rule (2026-12-09, iPhone 17 Pro, build cb4f59ee6a, new tab page at rest):
+/// any `nextWake`, however far ahead, kept the display link on, so a page with one slow timer, or
+/// a wake that a failed turn left behind, ticked at the display rate.
+pub fn script_wake_plan(wake: Option<u64>, page_ms: u64, now: f64) -> (bool, Option<f64>) {
+    let Some(wake) = wake else { return (false, None) };
+    let ahead = wake.saturating_sub(page_ms);
+    if ahead <= SCRIPT_WAKE_LINK_MS {
+        (true, None)
+    } else {
+        (false, Some(now + ahead as f64 / 1000.0))
+    }
+}
+
+/// The script wake after a presentation turn that gave no answer (an error, a panic, no script
+/// session in the runtime): `page_ms` the page time of that turn. A wake that was due stays due
+/// and makes a failed turn at every tick (issue 1553).
+pub fn failed_turn_wake(page_ms: u64) -> u64 {
+    page_ms.saturating_add(FAILED_TURN_RETRY_MS)
+}
+
 /// Whether the display link of such a host stays on after a display tick: an engine tick is
 /// queued or running (its answer is not known yet), an input is queued, or a tick is wanted.
 pub fn link_stays_on(in_flight: bool, inputs_pending: u64, wanted: bool) -> bool {
@@ -617,6 +652,21 @@ mod tests {
         assert_eq!(background_wake(10.0, 9.8, false, Some(5_000)), Some(15.0), "Lean's time");
         assert_eq!(background_wake(10.0, 9.8, true, None), Some(10.3), "a fetch runs: poll again");
         assert_eq!(background_wake(10.0, f64::NEG_INFINITY, false, Some(0)), Some(10.0));
+    }
+
+    #[test]
+    fn a_far_script_wake_is_a_timer_tick_not_a_display_link() {
+        assert_eq!(script_wake_plan(None, 5_000, 10.0), (false, None), "no wake: nothing");
+        assert_eq!(script_wake_plan(Some(5_016), 5_000, 10.0), (true, None), "an animation frame");
+        assert_eq!(script_wake_plan(Some(4_000), 5_000, 10.0), (true, None), "a wake that is due");
+        assert_eq!(script_wake_plan(Some(5_100), 5_000, 10.0), (true, None), "the limit keeps the link");
+        assert_eq!(script_wake_plan(Some(6_000), 5_000, 10.0), (false, Some(11.0)), "a timer 1 s ahead");
+        // A failed turn at page time 5,000 with a due wake: the next try is 250 ms later, by timer.
+        let retry = failed_turn_wake(5_000);
+        assert_eq!(retry, 5_250);
+        assert_eq!(script_wake_plan(Some(retry), 5_000, 10.0), (false, Some(10.25)));
+        assert!(!keep_ticking(&Activity { rendered: true, script_wake: script_wake_plan(Some(retry), 5_000, 10.0).0,
+            ..Activity::default() }), "a failed turn does not keep the loop ticking");
     }
 
     #[test]

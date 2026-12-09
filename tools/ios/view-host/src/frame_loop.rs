@@ -78,6 +78,9 @@ pub struct FrameLoop {
     background_at: Option<f64>,
     /// When a host with a timer tries again after a failed render call (`policy::RETRY_SECONDS`).
     retry_at: Option<f64>,
+    /// When the loop must tick again for a script wake that is too far ahead to keep the display
+    /// link on (`policy::script_wake_plan`), on the clock of `now`.
+    script_wake_at: Option<f64>,
     navigation_loading: bool,
     /// The display link time of the last pod poll (seconds).
     pod_polled: f64,
@@ -435,6 +438,14 @@ impl FrameLoop {
             self.turn_this_tick = true;
             self.take_turn(&turn, full);
             self.follow_page_form();
+        } else {
+            // No answer (the view host wrote the reason): try again later, not at the next tick.
+            // A wake that was due stayed due, and the loop made a failed turn at every display
+            // tick (issue https://github.com/danbri/factoidal-core/issues/1553).
+            let retry = policy::failed_turn_wake(elapsed);
+            eprintln!("{}", json!({"bubblepopTurnFailed":{"full":full,"pageMs":elapsed,
+                "wake":self.script_wake,"retryMs":retry}}));
+            self.script_wake = Some(retry);
         }
     }
 
@@ -899,10 +910,15 @@ impl FrameLoop {
         if pulled {
             self.policy.needs_render = true;
         }
+        // A script wake near enough keeps the display link on; a later one is a timer tick.
+        let view_now = self.view_ms(now);
+        let page_now = if self.session { self.page_ms(view_now) } else { 0 };
+        let (script_soon, script_at) = policy::script_wake_plan(self.script_wake, page_now, now);
+        self.script_wake_at = script_at;
         let mut activity = Activity {
             needs_render: self.policy.needs_render, navigation_loading: self.navigation_loading,
             flinging: self.flinging, network_pending: self.network_pending, pulled,
-            rendered, native_animation, script_wake: self.script_wake.is_some(), rescale,
+            rendered, native_animation, script_wake: script_soon, rescale,
             background: self.background && !self.timer_wake,
             // No presented frame of this document yet (`startup` is taken at the first one).
             starting: self.startup.is_some(),
@@ -913,9 +929,9 @@ impl FrameLoop {
         } else {
             None
         };
-        self.background_at = policy::earlier(background, self.retry_at);
+        self.background_at = policy::earlier(policy::earlier(background, self.retry_at), self.script_wake_at);
         if skipped {
-            activity = policy::skipped_activity(self.policy.last_render_ok(), self.script_wake.is_some(), activity);
+            activity = policy::skipped_activity(self.policy.last_render_ok(), script_soon, activity);
         }
         let mut bits = 0;
         if shown { bits |= LOOP_PRESENTED; }
@@ -981,6 +997,7 @@ pub(crate) unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *cons
         timer_wake: false,
         background_at: None,
         retry_at: None,
+        script_wake_at: None,
         navigation_loading: false,
         pod_polled: f64::NEG_INFINITY,
         flinging: false,
