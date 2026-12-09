@@ -8773,6 +8773,19 @@
       return;
     }
     if (cspBlocksRequest('img-src', url, '', false, id)) { flushViolations(); Promise.resolve().then(() => { if (imgStates.get(id)?.gen === gen) settle(false); }); return; }
+    // HTML §4.8.4.3.5 step "await a stable state", then "will lazy load element steps": a
+    // `loading=lazy` image waits until it intersects the viewport. This engine has no
+    // intersection observer for script images: a lazy image loads when its box is in the
+    // viewport at that point, else it waits (`lazyHeld`) until a change of its `loading`
+    // attribute or a relevant mutation restarts it.
+    const start = () => {
+      if (imgStates.get(id)?.gen !== gen) return;
+      if (lazyWaits(el)) { lazyHeld.add(id); imgUndelay(id); return; }
+      lazyHeld.delete(id);
+      fetchImage();
+    };
+    Promise.resolve().then(start);
+    const fetchImage = () => {
     const cors = corsSettings(el);
     elementFetch(url, { destination: 'image', ...cors, referrerPolicy: (el.getAttribute('referrerpolicy') ?? '').toLowerCase() }).then(r => {
       if (imgStates.get(id)?.gen !== gen) return;
@@ -8787,15 +8800,28 @@
       st.decodable = true;
       settle(true);
     });
+    };
+  };
+  // the lazy images that wait (`updateImage`), and whether one waits now: `loading=lazy` and no
+  // box in the viewport
+  const lazyHeld = new Set();
+  const lazyWaits = el => {
+    if ((el.getAttribute('loading') ?? '').toLowerCase() !== 'lazy') return false;
+    if (!el.isConnected) return true;
+    const r = el.getBoundingClientRect(), [w, h] = viewport();
+    return !(r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < w && r.top < h);
   };
   const imgWatch = () => {
     if (imgWatching) return;
     imgWatching = true;
-    for (const a of ['src', 'srcset', 'sizes', 'crossOrigin', 'crossorigin', 'referrerPolicy', 'referrerpolicy']) attrHooks.add('HTMLImageElement ' + a);
+    for (const a of ['src', 'srcset', 'sizes', 'crossOrigin', 'crossorigin', 'referrerPolicy', 'referrerpolicy', 'loading']) attrHooks.add('HTMLImageElement ' + a);
     const setAttr0 = n.setAttr, removeAttr0 = n.removeAttr;
     const isImg = id => info(id, 0) === 1 && htmlEl(id) && str(id, 0) === 'img';
-    n.setAttr = (id, name, value) => { const r = setAttr0(id, name, value); if (r === 0 && imgAttrs.has(String(name).toLowerCase()) && isImg(id)) updateImage(id); return r; };
-    n.removeAttr = (id, name) => { const r = removeAttr0(id, name); if (r === 0 && imgAttrs.has(String(name).toLowerCase()) && isImg(id)) updateImage(id); return r; };
+    // a change of `loading` restarts a lazy image that waits (HTML §4.8.4.3.? "lazy load
+    // resumption steps", when the attribute is no longer lazy)
+    const restart = (id, name) => { if (String(name).toLowerCase() === 'loading' && lazyHeld.has(id) && isImg(id)) updateImage(id); };
+    n.setAttr = (id, name, value) => { const r = setAttr0(id, name, value); if (r === 0 && imgAttrs.has(String(name).toLowerCase()) && isImg(id)) updateImage(id); else if (r === 0) restart(id, name); return r; };
+    n.removeAttr = (id, name) => { const r = removeAttr0(id, name); if (r === 0 && imgAttrs.has(String(name).toLowerCase()) && isImg(id)) updateImage(id); else if (r === 0) restart(id, name); return r; };
   };
   noteImg = id => imgWatch();
   // The page's own images: the first `imgStartMax` request at once (a host that draws the page
