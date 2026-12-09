@@ -2125,11 +2125,6 @@
     } else if (name === 'label') {
       const c = chk(n.query(k, 13, String(targetId)));
       if (c !== null) wrap(Number(c)).click();
-    } else if (name === 'option') {
-      // a click on an option of a select shown as a list box picks it (HTML §4.10.7)
-      // (Lean decides: DOM.FormControls.listBoxPick, node_query 186 "k")
-      const r = n.query(k, 186, 'k');
-      if (typeof r === 'string' && r !== '') selectPick(wrap(Number(r)), el);
     } else if (name === 'summary') {
       const details = el.parentNode;
       details.toggleAttribute('open');
@@ -20999,6 +20994,18 @@
       // Enter in a field of a form with no submit button (HTML §4.10.21.2; Lean decided,
       // DOM.FormControls.implicitSubmission): the form is submitted from itself
       // a key in a focused select (Lean chose the option, Hosts.PageEvents.key): pick it
+      // a press on a select shown as a list box (Hosts.PageEvents.listBoxPress): the row
+      // under the pointer is Lean's (node_query 186 "y<y>,<h>", DOM.FormControls.listBoxRow)
+      if (type === '@listbox') {
+        let d = {}; try { d = JSON.parse(n.query(0, 16, '')); } catch {}
+        const sel = wrap(target), b = layoutOf(sel);
+        if (sel && typeof d.pageY === 'number') {
+          const y = Math.floor(d.pageY - b[1] - b[5]), h = Math.floor(b[7]);
+          const r = y >= 0 ? n.query(target, 186, `y${y},${h}`) : '';
+          if (typeof r === 'string' && r !== '') selectPick(sel, wrap(Number(r)));
+        }
+        return '';
+      }
       if (type === '@pick') {
         let d = {}; try { d = JSON.parse(n.query(0, 16, '')); } catch {}
         const sel = wrap(target), o = typeof d.option === 'number' ? wrap(d.option) : null;

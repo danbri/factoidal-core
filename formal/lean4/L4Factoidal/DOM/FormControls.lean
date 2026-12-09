@@ -158,14 +158,21 @@ def selectedOptions (d : Dom) (sel : NodeId) : Array NodeId :=
         | none => #[]
       else #[]
 
-/-- A click on option `o` picks it (HTML §4.10.7 "pick an option") when its select is shown
-as a list box (`multiple`, or a display size above 1) and neither the select nor the option
-is disabled: that select. A drop-down list is picked from its picker, not here. -/
-def listBoxPick (d : Dom) (o : NodeId) : Option NodeId := do
-  let sel ← optionSelect d o
-  if !((attr? d sel "multiple").isSome || displaySize d sel > 1) then none
-  else if disabledControl d sel || optionDisabled d o then none
-  else some sel
+/-- A select shown as a list box (HTML §4.10.7 "rendering": `multiple`, or a display size
+above 1) that is not disabled. -/
+def listBoxSelect (d : Dom) (k : NodeId) : Bool :=
+  isHtml d k ["select"] && ((attr? d k "multiple").isSome || displaySize d k > 1) && !disabledControl d k
+
+/-- The option at height `y` (CSS px, from the top of the client box) of list box `sel`
+whose client box is `h` px high: the rows are the options in list order, the display size
+of them in the box, the first at the top (no scroll offset is read). `none` for a disabled
+option, a row past the last option, or `h` = 0. -/
+def listBoxRow (d : Dom) (sel : NodeId) (y h : Nat) : Option NodeId :=
+  if !listBoxSelect d sel || h == 0 then none else
+  let row := y * displaySize d sel / h
+  match (optionList d sel)[row]? with
+  | some o => if optionDisabled d o then none else some o
+  | none => none
 
 /-- The labels of a labelable element (HTML §4.10.4): the `label` elements of its tree whose
 labeled control it is, in tree order. -/
@@ -190,8 +197,15 @@ def answer (d : Dom) (k : NodeId) (q : String) : String :=
   | "l" => wire (labelsOf d k)
   | "c" => match labeledControl d k with | some c => toString c | none => ""
   | "x" => if selectedness d k then "1" else "0"
-  | "k" => (listBoxPick d k).map toString |>.getD ""
-  | _ => ""
+  | q =>
+    -- "y<y>,<h>": the option of list box `k` at height y of a client box h high (`listBoxRow`)
+    match q.toList with
+    | 'y' :: rest => match (String.ofList rest).splitOn "," with
+      | [y, h] => match y.toNat?, h.toNat? with
+        | some y, some h => (listBoxRow d k y h).map toString |>.getD ""
+        | _, _ => ""
+      | _ => ""
+    | _ => ""
 
 /-! ## Implicit submission (HTML §4.10.21.2) -/
 
@@ -588,7 +602,8 @@ private def fruit : Dom :=
 #guard keyOption fruit 0 "b" == some 2 && keyOption fruit 0 "ArrowDown" == some 2 && keyOption fruit 0 "End" == some 3
 #guard keyOption fruit 0 "a" == none && keyOption fruit 0 "ArrowUp" == none && keyOption fruit 0 "z" == none
 #guard optionLabel fruit 2 == "Banana"
-#guard listBoxPick fruit 2 == none
-#guard listBoxPick (fruit.setNode 0 fun x => { x with attrs := #[{ lname := "size", value := "3" }] }) 2 == some 0
+-- a list box of three rows 60 px high: y 30 is the second option
+#guard answer (fruit.setNode 0 fun x => { x with attrs := #[{ lname := "size", value := "3" }] }) 0 "y30,60" == "2"
+#guard answer fruit 0 "y30,60" == "" && answer fruit 0 "yx,60" == ""
 
 end L4Factoidal.DOM.FormControls

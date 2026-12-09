@@ -262,6 +262,14 @@ theorem releaseClick_cancelledLink (s : σ) (node target : Nat) (init : String)
     ((e.releaseClick s (some node) target init presentedLink).2.bind (·.href)).isNone = true := by
   simp [releaseClick, h]
 
+/-- The default action of a primary press on a select shown as a list box
+(`DOM.FormControls.listBoxSelect`): "pick an option" at the row under the pointer, which the
+prelude asks Lean for (`@listbox`, node query 186 "y", `DOM.FormControls.listBoxRow`). -/
+def listBoxPress (s : σ) (k : Nat) (primary : Bool) (init : String) : σ :=
+  if primary && L4Factoidal.DOM.FormControls.listBoxSelect (e.host s).dom.dom k then
+    (e.dispatchWith s k "@listbox" init).1
+  else s
+
 /-- Pointer input of the user at `node` (as `Page.Session.pointerP`). -/
 def pointer (s : σ) (kind : PointerKind) (node : Nat) (init : String)
     (presentedLink : Option Nat := none) : σ :=
@@ -277,7 +285,8 @@ def pointer (s : σ) (kind : PointerKind) (node : Nat) (init : String)
       -- element loses it (`DOM.Focus.pressTarget`, through the prelude's focus update steps)
       let s := Input.afterCancelable prevented (fun s =>
         let (s, downCanceled) := e.dispatchWith s target "mousedown" init
-        Input.afterCancelable downCanceled (fun s => (e.dispatch s target "@focus").1) s) s
+        Input.afterCancelable downCanceled (fun s =>
+          e.listBoxPress (e.dispatch s target "@focus").1 target true init) s) s
       e.setPointer s { (e.host s).pointer with pressed := some target, canceled := prevented }
     | .up =>
       let s := (e.dispatchWith s target "pointerup" init).1
@@ -732,7 +741,8 @@ def lowPointer (s : σ) (phase : Actions.Phase) (type : Actions.PointerType) (po
           -- the default action of the press: the focusable area there takes the focus, else
           -- the focused element loses it (`DOM.Focus.pressTarget`; "@focus" is not an event
           -- but the prelude's focus update steps)
-          (Input.afterCancelable downCanceled (fun s => (e.dispatch s hit "@focus").1) s, downCanceled)
+          (Input.afterCancelable downCanceled (fun s =>
+            e.listBoxPress (e.dispatch s hit "@focus").1 hit (b == 0) (init count none)) s, downCanceled)
       -- a press of the mouse's primary button that `mousedown` left alone may start a drag
       -- (`DragDrop.source`; HTML §6.11.5)
       let src := if type == Actions.PointerType.mouse && b == 0 && first && !downCanceled then
