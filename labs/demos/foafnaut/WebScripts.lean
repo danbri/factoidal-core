@@ -14,6 +14,7 @@ import L4Factoidal.WebDriver.Carry
 import L4Factoidal.WebDriver.Page
 import L4Factoidal.WebDriver.Cookies
 import L4Factoidal.WebDriver.Prompts
+import L4Factoidal.WebDriver.BiDi
 
 /-!
 # WebScripts: page scripts run by Lean in the Foafnaut engine
@@ -362,6 +363,12 @@ structure Held where
   /-- A file upload that waits for the host's read (`webdriverFiles`): the request for the host,
   the file input, the paths, and whether the files are appended (`multiple`). -/
   wdFiles : Option (JSON.Json × JSON.Json × List String × Bool) := none
+  /-- WebDriver BiDi (`WebDriver.BiDi`): the BiDi state of the session, and the open WebSocket
+  connections by the number that the host was given (`bidiConnect`). A connection value is made
+  only by `BiDi.connect` and `session.new`; the host holds only its number. -/
+  wdBidi : WebDriver.BiDi.State := {}
+  wdConns : List (Nat × WebDriver.BiDi.Conn) := []
+  wdNextConn : Nat := 1
   /-- The engine's audio output, set by the engine before each call (`WebAudioRun.before`); a
   session started then takes it (`audioLimits`). -/
   audio : AudioEnv := {}
@@ -441,7 +448,7 @@ def frameEntropyOf (id : Nat) (parent b : ByteArray) : Nat → ByteArray :=
   fun el => if parent.isEmpty || b.isEmpty then ByteArray.empty
     else b ++ ("frame:" ++ toString id ++ ":" ++ toString el).toUTF8
 
-def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriverCarry", "webdriver", "webdriverFiles", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
+def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriverCarry", "webdriver", "webdriverFiles", "bidiConnect", "bidi", "bidiClose", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
   "aotModule", "resume", "host", "frame", "navResponse", "fetched", "net", "syncAnswer", "cookies", "gpuRead", "replaceCheck", "sequentialFocus"]
 
 /-- The actions that name a session the engine holds (`session` in the request). -/
@@ -2791,7 +2798,9 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
     let launch : WebDriver.Gate.Launch := { enabled, address := str request "address", entropy, network }
     match WebDriver.Gate.start launch, natField request "port" with
     | .ok secret, some port =>
-      let browser : WebDriver.Protocol.Browser := { platform := (match str request "platform" with | "" => "linux" | p => p) }
+      -- `socketBase`: the BiDi upgrade URL's base (`ws://address:port/secret`), for `webSocketUrl`
+      let browser : WebDriver.Protocol.Browser := { platform := (match str request "platform" with | "" => "linux" | p => p),
+        socketBase := "ws://" ++ str request "address" ++ ":" ++ toString port ++ "/" ++ secret }
       -- `carry`: the state that `webdriverCarry` gave in the engine session that this one
       -- replaces at a navigation (the iOS view host; `WebDriver.Carry`). The start checks above
       -- ran as for a first start; the secret, the lock count and the WebDriver session stay, and
@@ -2878,6 +2887,59 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
             | .error _ => .error { code := .unknownError, message := "the page's answer is not JSON" }
           return (held, .ok (reply r))
     | _, _ => return (held, .error "scriptSession: no file upload waits for the host")
+  | "bidiConnect" =>
+    -- a WebSocket upgrade on the endpoint's port (`BiDi.connect`: the gate, then the resource);
+    -- answers `{conn}` (the number the host gives with each frame) or `{status}` (403, 404)
+    match held.webdriver with
+    | none => return (held, .error "scriptSession: no WebDriver endpoint")
+    | some (cfg, srv, browser, window, doc) =>
+      let origin : Option String := match request.field? "origin" with
+        | some (.string o) => some o
+        | _ => none
+      let r : WebDriver.Gate.Request := { path := str request "path", host := str request "host", origin, peer := str request "peer" }
+      let (srv, st, out) := WebDriver.BiDi.connect cfg srv held.wdBidi r
+      let held := { held with webdriver := some (cfg, srv, browser, window, doc), wdBidi := st }
+      match out with
+      | .error status => return (held, .ok (JSON.Json.object [("status", .number (toString status))]).toString)
+      | .ok conn =>
+        let n := held.wdNextConn
+        return ({ held with wdConns := held.wdConns ++ [(n, conn)], wdNextConn := n + 1 },
+          .ok (JSON.Json.object [("conn", .number (toString n))]).toString)
+  | "bidi" =>
+    -- one frame of an open connection (`BiDi.handle`); answers `{message?, navigate?, close?}`:
+    -- the host loads `navigate` before it sends `message`, and closes the session's connections
+    -- after it when `close`
+    match held.webdriver, natField request "conn" with
+    | some (cfg, srv, browser, window, doc), some n =>
+      match held.wdConns.lookup n with
+      | none => return (held, .error "scriptSession: no such BiDi connection")
+      | some conn =>
+        let entropy ← turnBytes
+        let env : WebDriver.BiDi.Env := { browser, entropy,
+          contexts := [{ id := window.handle, url := doc.url, clientWindow := window.handle }] }
+        let frame : WebDriver.BiDi.Frame := match request.field? "text" with
+          | some (.string t) => .text t
+          | _ => .binary
+        let (srv, st, conn, out) := WebDriver.BiDi.handle env srv held.wdBidi conn frame
+        let conns := held.wdConns.map fun (k, c) => if k == n then (k, conn) else (k, c)
+        match out with
+        | .silent =>
+          return ({ held with webdriver := some (cfg, srv, browser, window, doc), wdBidi := st, wdConns := conns }, .ok "{}")
+        | .reply msg effect =>
+          let (doc, extra) := match effect with
+            | .navigate _ url => (doc.visit url, [("navigate", JSON.Json.string url)])
+            | .close => (doc, [("close", JSON.Json.bool true)])
+            | .none => (doc, [])
+          -- the session ended: its connections go
+          let conns := if effect == .close then conns.filter (fun (k, _) => k != n) else conns
+          return ({ held with webdriver := some (cfg, srv, browser, window, doc), wdBidi := st, wdConns := conns },
+            .ok (JSON.Json.object ([("message", .string msg.toString)] ++ extra)).toString)
+    | _, _ => return (held, .error "scriptSession: no WebDriver endpoint or no conn")
+  | "bidiClose" =>
+    -- the host's connection closed
+    match natField request "conn" with
+    | some n => return ({ held with wdConns := held.wdConns.filter (fun (k, _) => k != n) }, .ok "{}")
+    | none => return (held, .error "scriptSession: no conn")
   | "close" => return ({ held with session := none, turn := none, leanSession := none, startTodo := none, leanWorkers := {}, frames := #[], leanFrames := #[], frameScan := 0 }, .ok "{\"closed\":true}")
   | _ =>
   if held.turn.isSome then return (held, .error "scriptSession: a turn waits for the host")
