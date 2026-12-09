@@ -529,6 +529,17 @@
    "handwritten": true,
    "shows": "this browser's WPT and Test262 results drawn by page script as SVG bar and line charts, from a snapshot of runs.csv and one WPT run's directory table in the page",
    "doesNotShow": "newer runs than the snapshot (tools/showcase-dashboard-snapshot.py makes it again)"
+  },
+  {
+   "page": "mathml-display.html",
+   "title": "MathML display",
+   "handwritten": true,
+   "size": [
+    900,
+    1300
+   ],
+   "shows": "MathML Core formulas drawn by the engine: rows with operator spacing, mspace, fractions, roots, scripts, under and over scripts, a table (issue https://github.com/danbri/factoidal-core/issues/1592)",
+   "doesNotShow": "stretchy operators and the OpenType MATH table: later steps of the issue"
   }
  ]
 }

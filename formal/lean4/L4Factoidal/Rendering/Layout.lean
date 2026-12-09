@@ -6,6 +6,7 @@ import L4Factoidal.Rendering.TextCase
 import L4Factoidal.Rendering.FontFace
 import L4Factoidal.Rendering.TableLayout
 import L4Factoidal.Rendering.FlexLayout
+import L4Factoidal.Rendering.MathLayout
 import L4Factoidal.Rendering.OffsetParent
 import L4Factoidal.Rendering.AspectRatio
 import L4Factoidal.Rendering.ScrollGeometry
@@ -3070,6 +3071,9 @@ def intrinsic (dom : Dom) (styles : Array Computed) (font : FontProfile) (embedd
         if s.display.isGrid then
           let (a,b) ← gridIntrinsic children s (collectItems dom styles id)
           return (within a+add,within b+add)
+        if MathML.isMathBox dom styles id then
+          let (a,b) ← MathML.mathIntrinsic dom styles children id (collectItems dom styles id)
+          return (within a+add,within b+add)
         -- an outside marker (the default) takes no room in the item's lines
         let lead := if s.pos.listItem && s.pos.listInside then listMarkerItems dom styles font id s
           else if n.lname == "img" then altItems id s n else controlItems dom id s
@@ -3748,7 +3752,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
       let shift := move (margin.left+width+edgesX+margin.right)
       -- CSS 2.1 §8.3.1: a block in a block formatting context whose top margin adjoins its
       -- first child's shows the larger of the two, and the child starts at its top edge.
-      let joinsTop := imposedWidth.isNone && !contentOnly && collapsesTop dom s id
+      let joinsTop := imposedWidth.isNone && !contentOnly && collapsesTop dom s id && !MathML.isMathBox dom styles id
       let marginTop := if joinsTop then leadMargin dom styles fuel id else margin.top
       let outerX := x+shift+margin.left
       let outerY := y+marginTop
@@ -3821,6 +3825,9 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
         else if s.display.isGrid then
           gridLayout (if defersGridEdges s then gridChildren else children) s (collectItems dom styles id)
             {x := innerX, y := innerY, width, height := definite, minHeight, maxHeight, source := some id, measure}
+        else if MathML.isMathBox dom styles id then
+          MathML.mathLayout dom styles children id (collectItems dom styles id)
+            {x := innerX, y := innerY, width, height := definite, minHeight, maxHeight, measure}
         else if s.columnCount.isNone && s.columnWidth.isNone then
           flow s id n.kids lead innerX innerY width (if joinsTop then unbounded else 0) around definite
         else
@@ -3871,7 +3878,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
         throw "layout work limit: the page's boxes take too many layouts (nested containers that are laid out again and again)"
       if contentOnly then return content
       -- The same at the bottom: the last child's margin sticks out of a block with no height.
-      let joinsBottom := imposedWidth.isNone && imposedHeight.isNone && collapsesBottom dom s id && !s.display.isFlex && !s.display.isGrid
+      let joinsBottom := imposedWidth.isNone && imposedHeight.isNone && collapsesBottom dom s id && !s.display.isFlex && !s.display.isGrid && !MathML.isMathBox dom styles id
       let marginBottom := if joinsBottom then collapsePx margin.bottom content.marginBottom else margin.bottom
       let content := if joinsBottom then {content with height := content.height-content.marginBottom} else content
       let height := match definite with
@@ -3894,6 +3901,8 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
           {content with pending := content.pending ++ flexAbsolutes dom styles id innerX innerY width height}
         else if s.display.isGrid then
           {content with pending := content.pending ++ gridAbsolutes dom styles id innerX innerY width height}
+        else if MathML.isMathBox dom styles id then
+          {content with pending := content.pending ++ MathML.mathAbsolutes dom styles id innerX innerY}
         else content
       -- A positioned box is the containing block of its absolutely positioned descendants:
       -- its padding box (CSS 2.1 §10.1).

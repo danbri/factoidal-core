@@ -1621,6 +1621,34 @@ def number (source : String) : Except String Float := do
   if !value.isFinite || value.abs > 1000000 then throw "CSS number exceeds finite range"
   return value
 
+/-- A MathML `<length-percentage>` attribute value (§2.1.2): a length in px, or a share. -/
+inductive MathLen where
+  | px (v : Float)
+  | share (p : Float)
+  deriving Repr, BEq
+
+/-- `Len` of an attribute value: a CSS `<length-percentage>` with the absolute and font
+relative units (`ex` is half an `em`: this profile has no x-height here). `none` for an
+invalid value. -/
+def mathLength (text : String) (fontSize : Float) : Option MathLen :=
+  let s := text.trimAscii.toString.toLower
+  if s == "0" then some (.px 0) else
+  let unit := fun (u : String) (k : Float) =>
+    if s.endsWith u && s.length > u.length then
+      (number (s.dropEnd u.length).toString).toOption.map fun v => MathLen.px (v*k)
+    else none
+  if s.endsWith "%" then (number (s.dropEnd 1).toString).toOption.map fun v => MathLen.share (v/100) else
+  (unit "px" 1).orElse fun _ => (unit "rem" 16).orElse fun _ => (unit "em" fontSize).orElse fun _ =>
+  (unit "ex" (fontSize/2)).orElse fun _ => (unit "in" 96).orElse fun _ => (unit "cm" (96/2.54)).orElse fun _ =>
+  (unit "mm" (96/25.4)).orElse fun _ => (unit "pt" (96/72)).orElse fun _ => (unit "pc" 16).orElse fun _ =>
+  (unit "q" (96/101.6))
+
+#guard mathLength "20px" 16 == some (.px 20)
+#guard mathLength " 2em " 10 == some (.px 20)
+#guard mathLength "50%" 16 == some (.share 0.5)
+#guard mathLength "20" 16 == none
+#guard mathLength "px" 16 == none
+
 def length (s : String) : Except String Length := do
   let s := trim s
   if s == "auto" then return .auto
@@ -2564,8 +2592,10 @@ def tableStaticRead (prop val : String) : Option String :=
     match (CssValues.specified "display" val) with
     | none => none
     | some t =>
-      if ["flex", "grid", "flow-root", "grid-lanes", "block ruby", "math", "block math"].contains t then value "block"
-      else if ["inline-flex", "inline-grid", "inline-grid-lanes", "ruby", "inline list-item"].contains t then value "inline-block"
+      if ["flex", "grid", "flow-root", "grid-lanes", "block ruby", "block math"].contains t then value "block"
+      -- CSS Display 4 §2: `math` is `inline math`; MathML Core §4.1 lays out an inline math
+      -- box as an atomic inline (`Rendering/MathLayout.lean`)
+      else if ["inline-flex", "inline-grid", "inline-grid-lanes", "ruby", "inline list-item", "math", "inline math"].contains t then value "inline-block"
       else if t == "run-in" then value "inline"
       -- the legacy flexible boxes (CSS Display 3 §2.6 note: -webkit-box) as flex containers
       else if t == "-webkit-box" then value "flex"
@@ -4629,6 +4659,52 @@ theorem uaUnicodeBidi_dir (tag dir type : String) (hd : dir = "ltr" ∨ dir = "r
 #guard uaUnicodeBidi "textarea" "auto" "" == some .plaintext
 #guard uaUnicodeBidi "pre" "" "" == some .isolate
 
+/-- The user agent styles of MathML elements (MathML Core Appendix A) that this profile
+reads, and the presentational hints of `mspace` (§3.2.5), applied to the style `s` of the
+MathML element `id` before the author's rules. `display` (§3.1.1): `math` is `inline math`,
+or `block math` with `display="block"`; `mtable`, `mtr` and `mtd` are table boxes; the
+children of `semantics` and `maction` after the first are not rendered; every other MathML
+element is `block math`. `block math` and `inline math` are `block` and `inline-block` here,
+and `Layout` lays out their contents with `MathLayout`. -/
+def mathDefaults (dom : Dom) (id : Nat) (n : DOM.Node) (s : Computed) : Computed := Id.run do
+  if s.display == .none then return s
+  let name := n.lname
+  let firstElement := fun (p : Nat) => ((dom.get p).kids.find? fun k => (dom.get k).type == .element) == some id
+  let hiddenChild := (n.parent.map fun p =>
+      let q := dom.get p
+      q.ns == some DOM.mathmlNS && (q.lname == "semantics" || q.lname == "maction") && !firstElement p).getD false
+  let display :=
+    if hiddenChild then "none"
+    else if name == "math" then (if (attrValue n "display").toLower == "block" then "block" else "inline-block")
+    else if name == "mtable" then "inline-table"
+    else if name == "mtr" then "table-row"
+    else if name == "mtd" then "table-cell"
+    else "block"
+  let mut s := applyOrKeep s ⟨"display", display, false⟩
+  if name == "math" then
+    s := {s with direction := .ltr, oblique := false, fontWeight := 400, textIndent := .px 0}
+  if name == "mphantom" then s := applyOrKeep s ⟨"visibility", "hidden", false⟩
+  if name == "merror" then
+    s := applyOrKeep s ⟨"border", "1px solid red", false⟩
+    s := applyOrKeep s ⟨"background-color", "lightyellow", false⟩
+  if name == "mfrac" then
+    s := {s with padding := {s.padding with left := 1, right := 1}}
+  if name == "mtd" then
+    s := {s with padding := {top := 0.25*s.fontSize, bottom := 0.25*s.fontSize, left := 0.4*s.fontSize, right := 0.4*s.fontSize},
+                 textAlign := .center}
+  -- §3.2.5: `width` of `mspace` sets `width`; `height` and `depth` set `height` (their sum)
+  if name == "mspace" then
+    let px := fun (attr : String) => match mathLength (attrValue n attr) s.fontSize with
+      | some (.px v) => some v
+      | _ => none
+    if let some w := px "width" then s := {s with width := .px (max 0 w)}
+    match px "height", px "depth" with
+    | some h, some d => s := {s with height := .px (max 0 (h + d))}
+    | some h, none => s := {s with height := .px (max 0 h)}
+    | none, some d => s := {s with height := .px (max 0 d)}
+    | none, none => pure ()
+  return s
+
 /-- Winning declarations are keyed by property, with importance, origin, specificity
 and source order compared lexicographically (CSS Cascade 4 §6.1). The user agent
 origin (`userAgentRules`) is below the author origin. Inheritance is applied first.
@@ -4733,6 +4809,7 @@ def computedFrom (dom : Dom) (id : Nat) (matched : List Match) (parent : Compute
     for (attr, property) in [("mathcolor", "color"), ("mathbackground", "background-color"), ("mathsize", "font-size")] do
       let value := attrValue n attr
       if !value.isEmpty then initial := applyOrKeep initial ⟨property, value, false⟩
+    initial := mathDefaults dom id n initial
   if n.ns == some DOM.htmlNS || n.ns.isNone then
     initial := alignHints n (bodyMarginHints n (sourceDimensionHints dom id (replacedHints n (tableHints dom id initial parent)))) parent
   let legacyFontHint := if html && n.lname == "font" then
