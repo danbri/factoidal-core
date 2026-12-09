@@ -966,10 +966,15 @@ answer says whether anything moved (a call, an answer, a job that ended). -/
 def Session.modulesRound (s : Session) : Session × Bool := Id.run do
   let mut s := s
   let mut moved := false
+  let mut ran := false
   -- the `import()` calls of the turn
   let q := s.heap.importQueue.getD #[]
   if !q.isEmpty then
     moved := true
+    -- a call settled here (a specifier that does not resolve, a module type) has reactions:
+    -- the checkpoint at the end of the round runs them, so a later `import()` that they make
+    -- is served in the next round, not at an unrelated later task
+    ran := true
     s := { s with heap := { s.heap with importQueue := some #[] } }
     let d := s.host.dom.ensureBases
     s := s.setHost { s.host with dom := d }
@@ -1011,7 +1016,6 @@ def Session.modulesRound (s : Session) : Session × Bool := Id.run do
   let jobs := s.dyn.jobs
   s := { s with dyn := { s.dyn with jobs := #[] } }
   let mut keep : Array LeanJSModules.DynJob := #[]
-  let mut ran := false
   for j in jobs do
     match j.root with
     | some root =>
