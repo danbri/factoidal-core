@@ -3248,7 +3248,7 @@ def Session.startP (s : Session) (url : String) (scripts : Array (Nat × String)
       aboutPolicies := aboutPolicyURL.toArray.map fun u => (0, u, [])
       encoding := L4Factoidal.WHATWG.Encoding.getEncoding s.limits.encoding
       policies := L4Factoidal.Net.Xhr.cspOf s.limits.csp s.limits.cspReportOnly s.limits.cspMeta } }
-  let web := { s.host.web with net := { enabled := s.limits.network, page := L4Factoidal.Net.PageFetch.Page.ofUrl url s.limits.hostCors s.limits.pageAddress s.limits.tor, client := url, policy := L4Factoidal.Net.Xhr.policyOfHeader s.limits.referrerPolicy, csp := L4Factoidal.Net.Xhr.cspOf s.limits.csp s.limits.cspReportOnly s.limits.cspMeta, violations := s.limits.cspViolations, syncOk := s.limits.syncOk, syncAnswers := s.limits.syncAnswers, mayBlock := s.limits.mayBlock } }
+  let web := { s.host.web with net := { enabled := s.limits.network, page := L4Factoidal.Net.PageFetch.Page.ofUrl url s.limits.hostCors s.limits.pageAddress s.limits.tor, client := url, policy := L4Factoidal.Net.Xhr.policyOfHeader s.limits.referrerPolicy, csp := L4Factoidal.Net.Xhr.cspOf s.limits.csp s.limits.cspReportOnly s.limits.cspMeta, cspHeader := !(L4Factoidal.Net.Xhr.cspOf s.limits.csp s.limits.cspReportOnly "").isEmpty, violations := s.limits.cspViolations, syncOk := s.limits.syncOk, syncAnswers := s.limits.syncAnswers, mayBlock := s.limits.mayBlock } }
   -- the engine's audio output and autoplay setting (`Limits.audioDevice`, `autoplay`)
   let web := { web with audio := { web.audio with device := s.limits.audioDevice, autoplay := s.limits.autoplay } }
   let s := { s with host := { s.host with web } }

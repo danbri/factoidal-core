@@ -147,6 +147,9 @@ structure State where
   (`connect-src`), and the prelude asks for scripts, workers, inline blocks and `eval`
   (ops 150 to 153). -/
   csp : List CspPolicy.Policy := []
+  /-- The client's CSP list holds a policy that its response's header fields delivered
+  (`Content-Security-Policy` or `-Report-Only`): HTML §2.6.4 nonce hiding applies. -/
+  cspHeader : Bool := false
   /-- Violations not yet reported (`report`): one record each, taken by op 150. -/
   violations : Array String := #[]
   /-- The blob URLs of the session (`URL.createObjectURL`), each its origin's (`Net.BlobUrls`). -/

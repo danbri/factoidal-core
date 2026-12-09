@@ -854,6 +854,9 @@ def run (s : State) (op flags : Nat) (fs : Array ByteArray) (dom : L4Factoidal.D
   -- 44: `self.origin` (HTML §8.1.3.5 WindowOrWorkerGlobalScope): the serialization of the
   -- realm's page origin as the engine knows it ("null" for an opaque origin), never as the page says
   | 44 => pure' (ofStr (let o := s.net.page.origin; if o.isEmpty then "null" else o))
+  -- 45: nonce hiding (HTML §2.6.4): "1" when the realm's CSP list holds a policy that the
+  -- response's header fields delivered (`Net.Xhr.State.cspHeader`), else "0"
+  | 45 => pure' (ofStr (if s.net.cspHeader then "1" else "0"))
   | 42 => match natArg fs 0 with
     | .ok h => let (s, n) := dropKey s h; (s, ofStr (toString n))
     | .error e => (s, .error e)

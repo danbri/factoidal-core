@@ -4604,7 +4604,8 @@
   // opener unless Lean decided noopener (HTML.FormTarget.noopener). [Replaceable]: a write
   // replaces it with a data property.
   Object.defineProperty(globalThis, 'opener', {
-    get() { const a = scriptDocument !== null && scriptDocument !== document ? auxOf(nodeId(scriptDocument)) : null; return a !== null && a.opener ? window : null; },
+    // the page's window as a view whose postMessage posts to the page (`pageWindowView`)
+    get() { const a = scriptDocument !== null && scriptDocument !== document ? auxOf(nodeId(scriptDocument)) : null; return a !== null && a.opener ? pageWindowView() : null; },
     set(v) { Object.defineProperty(globalThis, 'opener', { value: v, writable: true, configurable: true, enumerable: true }); },
     configurable: true, enumerable: true });
   // A script of a frame's document runs in this realm with `document` its own document
@@ -16670,7 +16671,7 @@
   const reflectConv = { s: String, n: v => v === null ? '' : String(v), u: String, b: v => (v ? '1' : '0'), i: v => String(v | 0),
     I: v => String(v | 0), U: v => String(v >>> 0), P: v => String(v >>> 0), F: v => String(v >>> 0), C: v => String(v >>> 0),
     d: finite, D: finite, e: String, E: v => (v === null || v === undefined ? '\u0001' : String(v)) };
-  const reflectTokens = new WeakMap(), nonces = new WeakMap();
+  const reflectTokens = new WeakMap();
   const reflectInstall = C => {
     // up to Element, whose rows are the ARIA attributes (ARIAMixin) and `slot`
     for (let P = C; P && P !== Node && !reflected.has(P); P = Object.getPrototypeOf(P)) {
@@ -16682,11 +16683,9 @@
         if (k === 'N') {
           // nonce hiding (HTML §2.6.5): the IDL attribute is the element's internal slot, which a
           // change of the content attribute sets
-          Object.defineProperty(P.prototype, idl, { get() {
-            let n = nonces.get(this); const a = this.getAttribute(content);
-            if (!n || n.attr !== a) nonces.set(this, n = { attr: a, value: a ?? '' });
-            return n.value;
-          }, set(v) { nonces.set(this, { attr: this.getAttribute(content), value: String(v) }); }, configurable: true, enumerable: true });
+          // (the slot is `nonceSlot`, which nonce hiding and the content attribute's changes keep)
+          Object.defineProperty(P.prototype, idl, { get() { return nonceOfElement(nodeId(this)); },
+            set(v) { nonceSlot.set(nodeId(this), String(v)); }, configurable: true, enumerable: true });
           continue;
         }
         if (k === 't') {
@@ -21017,7 +21016,7 @@
       // whose answer is the error to report at the window, if any.
       if (kind === 'importmap') {
         if (typeof src === 'string') { Promise.resolve().then(() => fire(el, 'error')); return; }
-        const nonce = n0.attr(id, 'nonce');
+        const nonce = nonceOfElement(id);
         if (cspBlocksInline(true, true, typeof nonce === 'string' ? nonce : '', text, id)) { flushViolations(); return; }
         const r = n.query(id, 138, text);
         if (typeof r === 'string' && r !== '') {
@@ -21033,7 +21032,7 @@
       // Content Security Policy: an inline script by its nonce or the digest of its text, an
       // external one by its URL and nonce (script-src-elem); a script the policy forbids does
       // not run, and an external one fires `error` as a failed load does
-      const nonce = n0.attr(id, 'nonce');
+      const nonce = nonceOfElement(id);
       if (typeof src !== 'string') { if (cspBlocksInline(true, true, typeof nonce === 'string' ? nonce : '', text, id)) { flushViolations(); return; } execute(el, text); return; }
       const url = src === '' ? null : resolveURL(src);
       if (url !== null && url !== undefined && cspBlocksRequest('script-src-elem', url, typeof nonce === 'string' ? nonce : '', false, id)) {
@@ -21838,6 +21837,48 @@
     try { return JSON.stringify({ value: clone(r) }); }
     catch (e) { return e && e.stale ? fail('stale element reference', 'the element is not in the document') : fail('javascript error', e && e.message); }
   };
+  // Nonce attributes (HTML §2.6.4): an HTML, SVG or MathML element's [[CryptographicNonce]]
+  // (the `nonce` IDL attribute, set by the content attribute's changes and kept by clones), and
+  // nonce hiding: an element inserted into a document whose CSP list holds a header-delivered
+  // policy (Lean, web_api op 45) has its `nonce` content attribute set to "" and keeps its slot.
+  const nonceSlot = new Map();
+  let nonceStart = () => {};
+  function nonceOfElement(id) { return nonceSlot.has(id) ? nonceSlot.get(id) : (n0.attr(id, 'nonce') ?? ''); }
+  if (!inWorker) {
+    const NONCE_NS = ['http://www.w3.org/1999/xhtml', 'http://www.w3.org/2000/svg', 'http://www.w3.org/1998/Math/MathML'];
+    const nonceElement = id => info(id, 0) === 1 && NONCE_NS.includes(str(id, 2));
+    let hideOn;
+    const hiding = () => hideOn ?? (hideOn = apiCall(45, [], 0, false) === '1');
+    const setAttrN = n.setAttr, removeAttrN = n.removeAttr, insertN = n.insert, cloneN = n.clone;
+    let hidingNow = false;
+    const hide = id => {
+      if (!nonceElement(id)) return;
+      const v = n0.attr(id, 'nonce');
+      if (typeof v !== 'string' || v === '') return;
+      nonceSlot.set(id, nonceOfElement(id));
+      hidingNow = true;
+      try { setAttrN(id, 'nonce', ''); } finally { hidingNow = false; }
+    };
+    const hideTree = id => { if (!hiding()) return; if (info(id, 0) === 1) hide(id); const el = wrap(id); if (el && typeof el.querySelectorAll === 'function') for (const e of el.querySelectorAll('[nonce]')) hide(nodeId(e)); };
+    n.setAttr = (id, name, value) => { const r = setAttrN(id, name, value); if (r === 0 && !hidingNow && name === 'nonce' && nonceElement(id)) nonceSlot.set(id, String(value)); return r; };
+    n.removeAttr = (id, name) => { const r = removeAttrN(id, name); if (r === 0 && name === 'nonce' && nonceElement(id)) nonceSlot.set(id, ''); return r; };
+    n.insert = (p, node, child) => {
+      const frag = info(node, 0) === 11, moved = frag ? kids(node) : [node];
+      const r = insertN(p, node, child);
+      if (r === 0 && hiding()) for (const k of moved) if (wrap(k).isConnected) hideTree(k);
+      return r;
+    };
+    n.clone = (id, deep) => { const c = cloneN(id, deep); if (typeof c === 'number' && c >= 0 && nonceSlot.has(id)) nonceSlot.set(c, nonceSlot.get(id)); return c; };
+    for (const C of [globalThis.HTMLElement, globalThis.SVGElement, globalThis.MathMLElement]) {
+      if (typeof C !== 'function') continue;
+      Object.defineProperty(C.prototype, 'nonce', { configurable: true, enumerable: true,
+        get() { return nonceOfElement(nodeId(this)); },
+        set(v) { nonceSlot.set(nodeId(this), String(v)); } });
+    }
+    // the elements the parser made: hidden once, when the page's scripts start (`start`; the
+    // prelude itself runs when the realm snapshot is made, with no page)
+    nonceStart = () => { hideOn = undefined; if (hiding()) for (const e of document.querySelectorAll('[nonce]')) hide(nodeId(e)); };
+  }
   // Worklets (HTML §11.3): addModule resolves the URL against the document's base, then Lean
   // fetches the module graph (CORS mode, CSP script-src-elem for each module: LeanJS
   // modulesRound, prelude importFetch) and settles the promise (workletDone). The worklet
@@ -22069,7 +22110,7 @@
     },
     // A page starts: the content event handler attributes of its elements. The host may
     // run the prelude once on an empty document and copy that state for each page.
-    start() { foafnautStart(); if (ttStart !== null) ttStart(); scanHandlers(0, false); flushViolations(); imgStart(); noteEmptyScripts(); startDialogs(); startAutofocus(); },
+    start() { foafnautStart(); if (ttStart !== null) ttStart(); scanHandlers(0, false); flushViolations(); nonceStart(); imgStart(); noteEmptyScripts(); startDialogs(); startAutofocus(); },
     script(id) { currentScript = id < 0 ? null : wrap(id); const d = id < 0 ? 0 : info(id, 7); scriptDocument = d > 0 ? wrap(d) : null; if (d > 0 && ttDoc !== null) ttDoc(d); },
     url(u) { href = String(u); creationHref = href; },
     release(id) { if (!kept.has(id)) callbacks.delete(id); },
