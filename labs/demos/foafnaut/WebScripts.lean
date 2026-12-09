@@ -2916,8 +2916,8 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
       | none => return (held, .error "scriptSession: no such BiDi connection")
       | some conn =>
         let entropy ← turnBytes
-        let env : WebDriver.BiDi.Env := { browser, entropy,
-          contexts := [{ id := window.handle, url := doc.url, clientWindow := window.handle }] }
+        let ctx : WebDriver.BiDi.Context := { id := window.handle, url := doc.url, clientWindow := window.handle }
+        let env : WebDriver.BiDi.Env := { browser, entropy, contexts := [ctx] }
         let frame : WebDriver.BiDi.Frame := match request.field? "text" with
           | some (.string t) => .text t
           | _ => .binary
