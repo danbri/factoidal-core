@@ -20960,11 +20960,11 @@
       n.setText = (id2, value) => (fresh.size ? after(setText0(id2, value)) : setText0(id2, value));
     };
   }
-  // HTMLScriptElement.supports(type): Lean's answer (HTML.ImportMap.supports, node_query 158).
+  // HTMLScriptElement.supports(type): Lean's answer (HTML.ImportMap.supports, node_query 159).
   Object.defineProperty(named.HTMLScriptElement, 'supports', {
     value: function supports(type) {
       if (arguments.length < 1) throw new TypeError("Failed to execute 'supports' on 'HTMLScriptElement': 1 argument required, but only 0 present.");
-      return n.query(0, 158, String(type)) === '1';
+      return n.query(0, 159, String(type)) === '1';
     }, writable: true, configurable: true, enumerable: true });
   // ==== end dynscripts ====================================================================
 

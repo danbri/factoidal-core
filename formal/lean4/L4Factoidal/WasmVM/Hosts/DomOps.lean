@@ -615,10 +615,10 @@ Sanitizer (`HTML.Sanitizer.answer`); 194 the decisions of Trusted Types
 (`HTML.ImageSource.answer`); 196 the entry list of a form (`HTML.FormEntries.answer`); 197
 the session history (`HTML.SessionHistory.answer`); 199 the tables (`HTML.TableDom.answer`); 198
 whether a protocol handler call may go on (`HTML.ProtocolHandler.answer`). One op changes the tree: 193 sanitizes the children of
-node `id` (`sanitizeM`). Import maps (ops 138 and 158) and module scripts that a page script
+node `id` (`sanitizeM`). Import maps (ops 138 and 159) and module scripts that a page script
 inserts (op 139): 138 registers the import map of inline `importmap` script `id`, whose text is
 `q` ("" or "S"/"T", U+0000, the error to report); 139 gives module script `id` to the session's
-loader; 158 is `HTMLScriptElement.supports(q)`. -/
+loader; 159 is `HTMLScriptElement.supports(q)`. -/
 def domOpM (id op : Nat) (q : String) : Op String := do
   let xs := nums q
   let d ← dom
@@ -1174,7 +1174,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
       let x := d.get k
       x.type == .element && x.attrs.any fun a => eventHandlerLike a.qname
     return " ".intercalate (xs.toList.map toString)
-  -- ==== importmaps (ops 138, 139, 158): import maps and inserted module scripts (HTML §8.1.5) ====
+  -- ==== importmaps (ops 138, 139, 159): import maps and inserted module scripts (HTML §8.1.5) ====
   -- 138: register the import map of inline `importmap` script element `id`, whose text is `q`,
   -- for its node document (HTML "prepare the script element" step 24.2 and "register an
   -- import map", `HTML.ImportMap.Global.register`): "" when registered, or "S" (SyntaxError)
@@ -1196,8 +1196,8 @@ def domOpM (id op : Nat) (q : String) : Op String := do
     let n ← nodeArg d id
     modify fun st => { st with modules := { st.modules with inserted := st.modules.inserted.push n } }
     return ""
-  -- 158: `HTMLScriptElement.supports(q)` (`HTML.ImportMap.supports`): "1" or "0"
-  | 158 => return if L4Factoidal.HTML.ImportMap.supports q then "1" else "0"
+  -- 159: `HTMLScriptElement.supports(q)` (`HTML.ImportMap.supports`): "1" or "0"
+  | 159 => return if L4Factoidal.HTML.ImportMap.supports q then "1" else "0"
   -- ==== domhtml (ops 180 to 199): decisions of DOM and HTML features, read-only ====
   -- 180: named access on the Window object (HTML §7.3.3, `DOM.Named.answer`): the value of
   -- the named property `q` of the Window of document `id`

@@ -24,7 +24,7 @@ Tracking: https://github.com/danbri/factoidal-core/issues/1582 (import maps for 
 - `import()` and the run-time loader (`LeanJS.Session.modulesRound`) resolve with the document's
   map. Inserted module scripts (node query 139) now run through the same loader.
 - Scripts that a page script inserts: the prelude asks Lean (node query 138 registers an
-  `importmap`, 139 gives a module script to the loader, 158 is `supports`). The prelude decides
+  `importmap`, 139 gives a module script to the loader, 159 is `supports`). The prelude decides
   nothing.
 
 ## Choices that the fetched specification text did not settle
