@@ -425,10 +425,23 @@ def moveFirstLine (dest : NodeId) (before : Option NodeId) (eb : NodeId) (from_ 
       if empty && isEditable e c then removeNode c else break
     | none => break
 
+/-- The range holds a line break: a `br` element in it, or a line feed in the selected part
+of a Text node. -/
+def rangeHasLineBreak (d : Dom) (r : Rng) : Bool :=
+  let textPart := fun (n : NodeId) (a b : Nat) =>
+    isText d n && ((splitAtUnits (splitAtUnits (d.get n).data b).1 a).2).contains '\n'
+  (containedNodes d r fun n => isHtml d n ["br"] || (isText d n && (d.get n).data.contains '\n')).size > 0 ||
+    (if r.start.node == r.stop.node then textPart r.start.node r.start.offset r.stop.offset
+     else textPart r.start.node r.start.offset (nodeLength d r.start.node) || textPart r.stop.node 0 r.stop.offset)
+
 /-- "Delete the selection". -/
-def deleteSelection (blockMerging : Bool := true) (stripWrappers : Bool := true) (backward : Bool := false) : M Unit := do
+def deleteSelection (blockMerging : Bool := true) (stripWrappers : Bool := true) (backward : Bool := false)
+    (blockKeepsFirstLine : Bool := true) : M Unit := do
   if !(← rd hasActive) then return
   let r ← getActive
+  -- a deletion that takes a line break before a block inside the start block keeps that
+  -- block's first line in it (below); a deletion of the boundary alone joins the line
+  let blockKeepsFirstLine := blockKeepsFirstLine && rangeHasLineBreak (← rd (·.dom)) r
   modify fun e => if e.target.isNone then { e with target := some r } else e
   canonicalizeWhitespace r.start.node r.start.offset
   let r ← getActive
@@ -542,6 +555,14 @@ def deleteSelection (blockMerging : Bool := true) (stripWrappers : Bool := true)
         | some p => insertBefore p br (d.nextSibling ebCur)
         | none => pure ()
       if (← rd fun e => isEditable e ebCur) then removeNode ebCur
+      restoreStatesAndValues overrides
+      return
+    -- a block inside the start block keeps its first line: only what was selected before it
+    -- goes, and the caret goes to its start (browsers; the draft moves the line out of it.
+    -- WPT editing/other/delete-without-unwrapping-first-line-of-child-block.html, issue
+    -- https://github.com/danbri/factoidal-core/issues/1558)
+    if blockKeepsFirstLine then
+      setActive ⟨⟨eb, 0⟩, ⟨eb, 0⟩⟩
       restoreStatesAndValues overrides
       return
     if !isInlineNodeO e (firstChild d eb) then

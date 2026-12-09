@@ -1266,6 +1266,15 @@ def domOpM (id op : Nat) (q : String) : Op String := do
   -- (`DOM.Focus.answer`); "" for none
   | 189 =>
     let n ← nodeArg d id
+    -- the body of a document in design mode is editable, and takes the focus as an editing
+    -- host does (HTML §6.6.2 "focusable area": an editing host; design mode makes the
+    -- document's content editable). The design flag is that of the element's own document.
+    if q == "" then
+      let doc := ownerDoc d n
+      let design := (useDoc (← get) doc).edit.design
+      if design && (d.get n).parent.bind (fun p => (d.get p).parent) == some doc &&
+          (d.get n).lname == "body" && (d.get n).ns == some htmlNS then
+        return toString n
     return L4Factoidal.DOM.Focus.answer d n q
   -- 174: dialogs and close watchers. `q` "w" then a command: the window's close watcher
   -- manager (`HTML.CloseWatchers.answer`); else the dialog decisions on node `id`

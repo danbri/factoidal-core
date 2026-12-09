@@ -157,6 +157,12 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
 #guard let (d, _, sel) := setup "a[b]c"
   let ed := Ed.start d sel {} {}
   (["copy", "cut", "paste", "undo", "redo"].map fun c => isEnabled ed c) == [false, false, false, false, false]
+-- a deletion that takes the empty line before a child block keeps the block's first line in
+-- it (editing/other/delete-without-unwrapping-first-line-of-child-block.html)
+#guard run "abc<br>{<br><div id=child>]def<br>ghi</div>" [("delete", "")] ==
+  "abc<br><div id=\"child\">def<br>ghi</div>"
+#guard run "<br>[abc<br><div id=child>d]ef<br>ghi</div>" [("delete", ""), ("inserttext", "X")] ==
+  "<br><div id=\"child\">Xef<br>ghi</div>"
 -- Enter with the caret in an option splits before the select
 #guard run "<div><select><option>{}abc</option></select></div>" [("insertparagraph", "")] ==
   "<div><br></div><div><select><option>abc</option></select></div>"
