@@ -65,10 +65,19 @@ scripts, page layout, the network or the pod, and gives a changed frame within o
 touch while the page task is busy. Measure: `queuedToActionMs` and the first frame that shows the
 response, on a Linux test with the page task kept busy for 2 s, then on both phones.
 
-## 4. Haptics (not started)
+## 4. Haptics (written; not run on a phone)
 
-"Haptics: on/off" in Settings where the OS gives it; Lean asks for a haptic at a press
-(`UIImpactFeedbackGenerator` on iOS, `HapticFeedbackConstants.VIRTUAL_KEY` on Android).
+- Setting `WebState.Settings.haptics`, off by default (`foafnaut:haptics`). Choice: off, because
+  Safari on iOS and Chrome on Android give no haptic on a toolbar tap; the person turns it on.
+- Settings item "Haptics: on" / "Haptics: off" after the toolbar size, only when the platform is
+  `ios` or `android` (`WebShell.hapticsSettingsHTML`). Command `foafnaut://haptics/on|off|toggle`
+  from Settings or the address bar only (`WebState.hapticsCommand_untrusted`).
+- Decision: `WebShell.pressHaptic` gives "press" when the setting is on and the control can be
+  pressed now (`pressable`); `shellHit` answers it as `haptic`. Theorem `pressHaptic_off`.
+- OS operation: native-core `ChromeOutcome::haptic` on a press down; the view host gives the
+  host action `{"haptic":"press"}`; iOS plays `UIImpactFeedbackGenerator` (light), Android
+  `performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)`. The host action is read at the
+  next display tick, so the haptic comes about one frame after the press.
 
 ## 5. Toolbar position and hide on scroll (not started)
 
