@@ -177,6 +177,7 @@ def fullOnlyOpNames : List String :=
   , "solidSnapshot"
   , "solidFetched"
   , "authzOpen", "authzStep", "authzFetched", "authzKeys", "authzRotate", "authzOwns", "authzClose"
+  , "wagIdp"
   , "webdavOpen", "webdavLoad", "webdavStep", "webdavResume", "webdavClose", "webdavUser"
   , "solidClientRequest", "solidClientResponse"
   , "lwsClientStart", "lwsClientStep", "lwsClientNewKey", "lwsViewPlan", "lwsDatasetView"

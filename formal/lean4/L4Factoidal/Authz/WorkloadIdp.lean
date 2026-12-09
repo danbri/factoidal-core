@@ -116,9 +116,9 @@ def checkCtx (C : Crypto) (r : AssertionRequest) : Ctx :=
 def selfCheck (C : Crypto) (ks : KeyStore) (r : AssertionRequest) (t : String) : Bool :=
   decide (validateAssertion (checkCtx C r) [registrationOf ks r] [] t = .valid (agentUri r.issuer r.sub))
 
-/-- Sign one assertion. `rnd`: bytes 0..64 two ECDSA nonce candidates,
-64..80 the `jti`. -/
-def signAssertion (C : Crypto) (ks : KeyStore) (r : AssertionRequest) (rnd : ByteArray) :
+/-- The signed assertion before the self-check. `rnd`: bytes 0..64 two
+ECDSA nonce candidates, 64..80 the `jti`. -/
+def signRaw (C : Crypto) (ks : KeyStore) (r : AssertionRequest) (rnd : ByteArray) :
     Except String String :=
   match requestOk r with
   | .error e => .error e
@@ -138,10 +138,14 @@ def signAssertion (C : Crypto) (ks : KeyStore) (r : AssertionRequest) (rnd : Byt
             | .eddsa => some (C.eddsaSign k.secret input)
           match sig? with
           | none => .error "wag: the signing primitive refused both nonce candidates"
-          | some sig =>
-              let t := h64 ++ "." ++ p64 ++ "." ++ Base64Url.encode sig
-              if selfCheck C ks r t then .ok t
-              else .error "wag: the assertion failed its own check"
+          | some sig => .ok (h64 ++ "." ++ p64 ++ "." ++ Base64Url.encode sig)
+
+/-- Sign one assertion: `signRaw`, then the self-check (module header). -/
+def signAssertion (C : Crypto) (ks : KeyStore) (r : AssertionRequest) (rnd : ByteArray) :
+    Except String String :=
+  match signRaw C ks r rnd with
+  | .error e => .error e
+  | .ok t => if selfCheck C ks r t then .ok t else .error "wag: the assertion failed its own check"
 
 /-! ## Theorems -/
 
@@ -158,17 +162,11 @@ theorem signAssertion_valid {C : Crypto} {ks : KeyStore} {r : AssertionRequest}
   split at h
   · cases h
   · split at h
+    · rename_i hc
+      cases h
+      unfold selfCheck at hc
+      exact of_decide_eq_true hc
     · cases h
-    · split at h
-      · cases h
-      · split at h
-        · cases h
-        · split at h
-          · rename_i hc
-            cases h
-            unfold selfCheck at hc
-            exact of_decide_eq_true hc
-          · cases h
 
 /-- No assertion is signed for a request that `requestOk` refuses. -/
 theorem signAssertion_requestOk {C : Crypto} {ks : KeyStore} {r : AssertionRequest}
@@ -177,6 +175,10 @@ theorem signAssertion_requestOk {C : Crypto} {ks : KeyStore} {r : AssertionReque
   unfold signAssertion at h
   split at h
   · cases h
-  · assumption
+  · rename_i t' hraw
+    unfold signRaw at hraw
+    split at hraw
+    · cases hraw
+    · assumption
 
 end L4Factoidal.Authz.WorkloadIdp

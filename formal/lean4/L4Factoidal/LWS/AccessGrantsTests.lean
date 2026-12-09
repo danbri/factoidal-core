@@ -373,7 +373,7 @@ def lwsGuardAccessConstraints : Bool :=
     status wK (req "GET" "/doc.txt" asBob) == 403 && status wP (req "GET" "/doc.txt" asBob) == 403
 
 -- The extension matcher ContainerAndMembers (issue 1590) reaches the members.
-private def wT0 : W :=
+private def wTree0 : W :=
   { w0 with st := { st0 with entries := st0.entries ++
       [ { path := "/box/in.txt", kind := .dataResource, contentType := "text/plain",
           body := textBytes "inside", mtime := 1 }
@@ -382,23 +382,23 @@ private def wT0 : W :=
           body := textBytes "deep", mtime := 1 }
       , { path := "/boxed.txt", kind := .dataResource, contentType := "text/plain",
           body := textBytes "beside", mtime := 1 } ] } }
-private def wT : W :=
-  postGrant wT0 (grantDoc ["read", "create", "modify"] bob ["box/"] (targetType := containerAndMembersType))
-#guard wT.resp.status == 201
-#guard status wT (req "GET" "/box/" asBob) == 200
-#guard status wT (req "GET" "/box/in.txt" asBob) == 200
-#guard status wT (req "GET" "/box/sub/deep.txt" asBob) == 200
-#guard status wT (req "PUT" "/box/new.txt" (("content-type", "text/plain") :: asBob) "x") == 201
-#guard status wT (req "PUT" "/box/in.txt" (("content-type", "text/plain") :: asBob) "x") == 204
-#guard status wT (req "PUT" "/dest/new.txt" (("content-type", "text/plain") :: asBob) "x") == 403
-#guard status wT (req "GET" "/boxed.txt" asBob) == 403
-#guard status wT (req "GET" "/doc.txt" asBob) == 403
-#guard status wT (req "DELETE" "/box/in.txt" asBob) == 403
+private def wTree : W :=
+  postGrant wTree0 (grantDoc ["read", "create", "modify"] bob ["box/"] (targetType := containerAndMembersType))
+#guard wTree.resp.status == 201
+#guard status wTree (req "GET" "/box/" asBob) == 200
+#guard status wTree (req "GET" "/box/in.txt" asBob) == 200
+#guard status wTree (req "GET" "/box/sub/deep.txt" asBob) == 200
+#guard status wTree (req "PUT" "/box/new.txt" (("content-type", "text/plain") :: asBob) "x") == 201
+#guard status wTree (req "PUT" "/box/in.txt" (("content-type", "text/plain") :: asBob) "x") == 204
+#guard status wTree (req "PUT" "/dest/new.txt" (("content-type", "text/plain") :: asBob) "x") == 403
+#guard status wTree (req "GET" "/boxed.txt" asBob) == 403
+#guard status wTree (req "GET" "/doc.txt" asBob) == 403
+#guard status wTree (req "DELETE" "/box/in.txt" asBob) == 403
 -- Without the grant, and for another agent, nothing.
-#guard status wT0 (req "GET" "/box/in.txt" asBob) == 403
+#guard status wTree0 (req "GET" "/box/in.txt" asBob) == 403
 -- A ContainerAndMembers value must be a container; the term alone is not accepted.
-#guard (postGrant wT0 (grantDoc ["read"] bob ["doc.txt"] (targetType := containerAndMembersType))).resp.status == 400
-#guard (postGrant wT0 (grantDoc ["read"] bob ["box/"] (targetType := "ContainerAndMembers"))).resp.status == 400
+#guard (postGrant wTree0 (grantDoc ["read"] bob ["doc.txt"] (targetType := containerAndMembersType))).resp.status == 400
+#guard (postGrant wTree0 (grantDoc ["read"] bob ["box/"] (targetType := "ContainerAndMembers"))).resp.status == 400
 #guard lwsGuardAccessDiscovery
 #guard lwsGuardAccessCreate
 #guard lwsGuardAccessConstraints

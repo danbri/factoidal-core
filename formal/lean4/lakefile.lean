@@ -650,7 +650,7 @@ lean_lib ClosureChecks where
              `Wasm.Ops.LwsClient,
              `Wasm.Ops.WebDAV,
              `Wasm.Ops.LwsDataset,
-             `Wasm.Ops.Authz,
+             `Wasm.Ops.Authz, `Wasm.Ops.Wag,
              `Wasm.Ops.Toan,
              `Wasm.Ops.Xmpp,
              `Wasm.Ops.XmppSession,
