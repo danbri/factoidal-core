@@ -182,6 +182,27 @@ Where it lives (`danbri/factoidal-builds`):
 - Local runs are for development: before and after a change, on the names it affects, plus a regression
   sample. A local full run counts as a score only if it meets section 2 and is recorded in `runs.csv`
   as `trigger=manual`.
+- **The runner's watchdog (trap, issue 1564).** A page that starts requests in a loop and never stops
+  can exhaust the machine, not only its own test. Cost: one invalid full run on 2026-12-09
+  (https://github.com/danbri/factoidal-builds/actions/runs/48250677062, row 20261209T0717Z): in shard 7
+  `resource-timing/buffer-full-eventually.html` (one image per `setTimeout(0)` turn until a
+  `resourcetimingbufferfull` event the engine does not fire) made the test process hold 13,197 open
+  sockets; wptserve makes one thread per connection, the load average reached about 9,000, every later
+  test of the shard waited, and the shard stopped at its 200-minute limit. The STALL kill (300 s) did
+  not help: the test had already ended (TIMEOUT after 72 s) and the server stayed full of threads for
+  two hours. The same spike was in shard 7 of every earlier run examined (load 280 to 470, then
+  recovery), and `resource-timing/tentative/initiator-url/set-interval.any.worker.html` and
+  `.sharedworker.html` (a `fetch` every 10 ms in a worker) gave loads of 1,304 to 2,004 in shards 1
+  and 2. Two repairs: the engine gives the host at most 6 fetches per connection group and 256 per
+  page (`Net.Xhr.maxPerGroup`, `maxInFlight`, theorem `request_bound`; Chromium's HTTP/1.1 limits),
+  and `wpt-score.py run` checks every 2 s that each test's process tree stays under 256 threads, 32
+  processes and 1,024 open files (else CRASH "runner watchdog: ...", whole tree killed, the part goes
+  on) and that wptserve stays under 1,024 threads (else the test with the most open files is killed,
+  and the server is started again after 60 s more, at most 3 times). Watch `watchdog.log`,
+  `resources.log` and `watchdog-peaks.json` in the results directory (`meta.watchdog` of a shard).
+  The limits need `/proc`: on macOS only `--stall` holds. Reproduce with no WPT `tools/` tree (the
+  cloud proxy refuses GitHub's tarball of WPT): see the record on
+  https://github.com/danbri/factoidal-core/issues/1564.
 
 ## 6. Planning from the numbers
 
