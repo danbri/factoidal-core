@@ -850,6 +850,16 @@ Several sessions work on the owner's laptop at once.
   takes about 60 minutes after its wait in the queue. The size growth of those days was
   checked by no build, so no single change was seen to pass the tolerance. Repair a red
   engines job on the day it goes red.
+- Element state bits (`Node.states`, tree_op 30 and 31) are allocated in one table: the doc of
+  `states` in `formal/lean4/L4Factoidal/DOM/Arena.lean`. Take the next free bit there and raise
+  `Hosts.Dom.elementStateLimit` past it in the same commit; fetch `main` first. Cost, 2026-12-09:
+  three sessions took bit 64 or 128 for different states (modal block, select picker, user
+  validity) within hours; it showed only as rebase conflicts in a guard of `WebRenderScript.lean`,
+  and user validity moved twice (64, 128, then 256).
+- The reflected IDL setters (`prelude.js` reflectInstall, node query 167) set the content
+  attribute in Lean and skip the page's attribute hooks. An element with attribute change steps
+  in the page (today `details` `open` and `name`) must be excluded from that path (`hooked`).
+  Cost, 2026-12-09: `details.open = true` closed no other details while `setAttribute` did.
 - Lake does not track `include_str`. `build-web-render.sh` removes the `LeanJS` outputs when
   `prelude.js` is newer. A direct `lake build` does not, and the prelude stays old.
 - The GPU commands of the script's start turn must be replayed. The start turn's commands
