@@ -735,6 +735,16 @@ def runWorkers (a : Agents) : Agents := Id.run do
         if isModuleWorker x.name then
           match moduleGraph x0.scriptUrl src imports with
           | .ok (.inl u) =>
+            -- the module graph of a worker is fetched with its owner document as the client
+            -- (HTML "fetch a module worker script graph": the outside settings), destination
+            -- "worker": the document's CSP decides each import (`worker-src`, then `child-src`,
+            -- `script-src`, `default-src`); a blocked import fails the graph (an `error` event
+            -- at the Worker) and its violation is the document's
+            let (pn, blocked) := Net.Xhr.cspRequest (netOf page) "worker-src" u
+            if blocked then
+              page := deliver (setNet page pn) { worker := x.id, kind := "loaderror" }
+              x := x.stop
+            else
             if response.isNone then w := w.request u else
               page := deliver page {
                 worker := x.id

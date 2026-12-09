@@ -213,6 +213,9 @@ structure LHost where
   prelude's element requests got (`n.moduleAnswer`): the request URL and the request's handle
   (0 for a network error). The session takes them after the turn (`Session.serveModules`). -/
   modAnswers : Array (String × Nat) := #[]
+  /-- The `addModule` calls of worklets (`n.workletLoad`): the module URL (resolved by the
+  prelude's URL parser), the credentials flag and the prelude's number for the promise. -/
+  workletReqs : Array (String × Bool × Nat) := #[]
   deriving Inhabited
 
 abbrev JHeap := JS.HeapOf LHost
@@ -225,7 +228,7 @@ def natives : Array (String × Nat) :=
     ("removeAttr", 2), ("setText", 2), ("create", 2), ("insert", 3), ("remove", 2), ("replace", 3),
     ("clone", 2), ("treeOp", 3), ("listen", 4), ("unlisten", 1), ("plan", 3), ("timer", 3),
     ("clearTimer", 1), ("frame", 1), ("cancelFrame", 1), ("log", 1), ("gpu", 3), ("api", 3), ("wasm", 6), ("detach", 1),
-    ("wasmGlue", 0), ("gpuBytes", 3), ("worker", 4), ("moduleAnswer", 2)]
+    ("wasmGlue", 0), ("gpuBytes", 3), ("worker", 4), ("moduleAnswer", 2), ("workletLoad", 3)]
 
 /-! ## The natives: each is an import of `foafnaut_dom`, served by `Hosts.Page` -/
 
@@ -487,6 +490,14 @@ def hostCall (lh : LHost) (k : Nat) (args : Array JS.HostArg) (left : Nat) : LHo
     | .val (.str u) =>
       if lh.modAnswers.size ≥ LeanJSModules.maxDynFetches then (lh, .val .undef) else
       ({ lh with modAnswers := lh.modAnswers.push (JS.Str.toHost u, (intOf (args.getD 1 (.val .undef))).toNat) }, .val .undef)
+    | _ => (lh, .val .undef)
+  else if k == 31 then
+    -- `n.workletLoad(url, credentials, id)`: a worklet's `addModule` (`Session.modulesRound`)
+    match args.getD 0 (.val .undef) with
+    | .val (.str u) =>
+      if lh.workletReqs.size ≥ LeanJSModules.maxDynJobs then (lh, .val .undef) else
+      let cred := match args.getD 1 (.val .undef) with | .val (.bool b) => b | _ => false
+      ({ lh with workletReqs := lh.workletReqs.push (JS.Str.toHost u, cred, (intOf (args.getD 2 (.val .undef))).toNat) }, .val .undef)
     | _ => (lh, .val .undef)
   else if k == JS.hostScriptId then
     let (page, ans) := serveScript lh.page lh.wk (args.getD 0 (.val .undef))
@@ -883,6 +894,13 @@ def Session.evalJob (s : Session) (j : LeanJSModules.DynJob) (root : Nat) (exter
 def Session.finishJob (s : Session) (j : LeanJSModules.DynJob) (e : LeanJSModules.Entry) :
     Session × Option LeanJSModules.DynJob :=
   let external := match j.target with | .url _ => true | _ => false
+  match j.worklet with
+  | some id =>
+    -- HTML §11.3 addModule: a graph that did not fetch or parse rejects with an AbortError;
+    -- else the promise resolves (the worklet's global scope is not made here)
+    let ok := match LeanJSModules.outcome s.dyn.l e external with | .run _ _ => true | _ => false
+    ((s.api? "workletDone" #[.num (Float.ofNat id), .bool ok]).1, none)
+  | none =>
   match LeanJSModules.outcome s.dyn.l e external with
   | .fetchError =>
     match j.promise, j.node with
@@ -921,6 +939,15 @@ def Session.modulesRound (s : Session) : Session × Bool := Id.run do
           if s.dyn.jobs.size ≥ LeanJSModules.maxDynJobs then
             s := s.rejectImport pid .type "import(): too many module loads at once"
           else s := { s with dyn := { s.dyn with jobs := s.dyn.jobs.push { target := .url u, promise := some pid } } }
+  -- the worklets' `addModule` calls
+  let wq := (s.heap.host.map (·.workletReqs)).getD #[]
+  if !wq.isEmpty then
+    moved := true
+    s := { s with heap := { s.heap with host := s.heap.host.map fun lh => { lh with workletReqs := #[] } } }
+    for (u, cred, id) in wq do
+      if s.dyn.jobs.size ≥ LeanJSModules.maxDynJobs then
+        s := (s.api? "workletDone" #[.num (Float.ofNat id), .bool false]).1
+      else s := { s with dyn := { s.dyn with jobs := s.dyn.jobs.push { target := .url u, credentials := cred, worklet := some id } } }
   -- the answers that came
   let ans := (s.heap.host.map (·.modAnswers)).getD #[]
   if !ans.isEmpty then
@@ -960,7 +987,7 @@ def Session.modulesRound (s : Session) : Session × Bool := Id.run do
           let d := s.dyn
           if !d.requested.contains u && !d.fetched.any (·.url == u) && d.fetched.size + d.requested.size < LeanJSModules.maxDynFetches then
             s := { s with dyn := { d with requested := d.requested.push u } }
-            s := (s.api? "importFetch" #[.str (JS.Str.ofHost u), .bool j.credentials]).1
+            s := (s.api? "importFetch" #[.str (JS.Str.ofHost u), .bool j.credentials, .bool j.worklet.isSome]).1
         keep := keep.push j
   s := { s with dyn := { s.dyn with jobs := keep ++ s.dyn.jobs } }
   if ran then s := s.checkpointJobs
@@ -972,6 +999,7 @@ evaluating does nothing. -/
 def Session.serveModules (s : Session) : Session := Id.run do
   let busy := fun (s : Session) =>
     !(s.heap.importQueue.getD #[]).isEmpty || !((s.heap.host.map (·.modAnswers)).getD #[]).isEmpty ||
+      !((s.heap.host.map (·.workletReqs)).getD #[]).isEmpty ||
       s.dyn.jobs.any (·.root.isSome)
   if !busy s then return s
   let trusted := s.trusted

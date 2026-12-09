@@ -18643,6 +18643,8 @@
     // a shared worker's events are its ports': the page's SharedWorker objects, the scope's connections
     // a service worker's events are its registration's (page) or its scope's own (worker)
     if (inWorker ? swScope : swById.has(w)) { if (inWorker) swScopeEvent(k, h); else swEvent(w, k, h); return; }
+    // a worker whose module graph the document's CSP refused: its violation first (Lean recorded it)
+    if (k === 'loaderror' && !inWorker) flushViolations();
     const shared = inWorker ? (sharedScope ? sharedScope : null) : sharedById.get(w);
     if (shared) { sharedEvent(shared, k, h); return; }
     const target = inWorker ? globalThis : workerObjects.get(w);
@@ -21570,16 +21572,57 @@
     try { return JSON.stringify({ value: clone(r) }); }
     catch (e) { return e && e.stale ? fail('stale element reference', 'the element is not in the document') : fail('javascript error', e && e.message); }
   };
+  // Worklets (HTML §11.3): addModule resolves the URL against the document's base, then Lean
+  // fetches the module graph (CORS mode, CSP script-src-elem for each module: LeanJS
+  // modulesRound, prelude importFetch) and settles the promise (workletDone). The worklet
+  // global scopes do not run (no paint, layout or animation code runs):
+  // https://github.com/danbri/factoidal-core/issues/1567.
+  const workletWaits = new Map();
+  let workletNext = 0;
+  const workletSettle = (id, ok) => {
+    const w = workletWaits.get(id);
+    if (!w) return;
+    workletWaits.delete(id);
+    if (ok) w.res(); else w.rej(new DOMException('Unable to load a worklet\'s module.', 'AbortError'));
+  };
+  if (!inWorker && typeof n.workletLoad === 'function' && typeof globalThis.CSS === 'object' && globalThis.CSS !== null) {
+    const WK = Symbol('worklet');
+    class Worklet {
+      constructor(key) { if (key !== WK) throw new TypeError('Illegal constructor'); }
+      addModule(moduleURL, options = undefined) {
+        let url;
+        try { url = new URL(String(moduleURL), document.baseURI).href; }
+        catch { return Promise.reject(new DOMException("Failed to execute 'addModule' on 'Worklet': The URL is invalid.", 'SyntaxError')); }
+        const cred = options && options.credentials === 'include';
+        return new Promise((res, rej) => {
+          const id = ++workletNext;
+          workletWaits.set(id, { res, rej });
+          n.workletLoad(url, cred, id);
+        });
+      }
+    }
+    Object.defineProperty(globalThis, 'Worklet', { configurable: true, writable: true, value: Worklet });
+    for (const name of ['paintWorklet', 'layoutWorklet', 'animationWorklet']) {
+      let w = null;
+      Object.defineProperty(globalThis.CSS, name, { configurable: true, enumerable: true, get() { return w ?? (w = new Worklet(WK)); } });
+    }
+  }
   return {
     // Lean asks for a module that `import()` or a frame's module script needs (LeanJS
     // `serveModules`): an element request (destination script, CORS mode; Lean decides every
     // hop), whose handle goes back to Lean, which reads the answer from its own record of it.
-    importFetch(url, credentials) {
+    importFetch(url, credentials, worklet) {
       if (typeof n.moduleAnswer !== 'function') return '';
+      // CSP for a worklet's modules (script-src-elem; Lean decides, op 151): a blocked module is a
+      // network error for the loader, and the violation is reported. An import() request is not
+      // checked here: the nonce of the script that asks is not tracked (issue 1549).
+      if (worklet && cspBlocksRequest('script-src-elem', url, '', false, 0)) { flushViolations(); n.moduleAnswer(url, 0); return ''; }
       elementFetch(url, { destination: 'script', mode: 'cors', credentials: credentials ? 'include' : 'same-origin' })
         .then(r => n.moduleAnswer(url, r && r.h !== undefined ? r.h : 0));
       return '';
     },
+    // Lean settles a worklet's addModule (LeanJS finishJob): resolved, or an AbortError
+    workletDone(id, ok) { workletSettle(id, ok); return ''; },
     // Lean runs a timer (target -1) or an animation frame callback (target -2, `arg` the time).
     call(id, target, arg) {
       leanMutations();

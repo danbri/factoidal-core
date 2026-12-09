@@ -372,6 +372,10 @@ structure DynJob where
   node : Option Nat := none
   credentials : Bool := false
   root : Option Nat := none
+  /-- A worklet's `addModule` (HTML §11.3 "fetch a worklet script graph"): the prelude's
+  number for its promise. The graph is fetched and parsed, never evaluated in the page's realm
+  (`LeanJS.Session.finishJob`). -/
+  worklet : Option Nat := none
   deriving Inhabited
 
 /-- The run-time module loader of a session. -/
