@@ -296,6 +296,9 @@ def query (p : Parts) : Except String Query := do
   | 9 => return .addStop (nat (g 1)) (g 2) (str (g 3))
   | 10 => return .pattern (nat (g 1)) (nat (g 2)) (nat (g 3)) (str (g 3)) (str (g 4))
   | 11 => return .size (nat (g 1)) (nat (g 2)) (str (g 2))
+  -- textAt: canvas, then string indexes of the text, font, align, baseline and direction, then
+  -- what, a, b
+  | 12 => return .textAt (nat (g 1)) (str (g 2)) (str (g 3)) (str (g 4)) (str (g 5)) (str (g 6)) (nat (g 7)) (g 8) (g 9)
   | q => throw s!"canvas: unknown query {q}"
 
 /-- Most pixels one `getImageData` answers. -/
