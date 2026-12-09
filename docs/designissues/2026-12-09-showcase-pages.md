@@ -23,10 +23,13 @@ mathml, xforms, svg, xslt4, d3 style visual dashboard of our test tesults?"
   XSLT 4.0 stylesheet, run by `WebXslt.transform`).
 - An `xforms` page (`pages/showcase-xforms.xml` run by `L4Factoidal.XForms.Model`: initialisation,
   then three scripted value changes; the page shows the view model after each step) is built and
-  checked on branch `wip/1562-xforms`. It is not on main: the XForms model adds about 0.95 MB of
-  objects to the native engine, and with it `libweb-render.so` measured 89,208,216 B against the
-  ceiling 88,429,356 B of `tools/binary-budget.json` (issue
+  checked on branch `wip/1562-xforms`. It is not on main: with it `libweb-render.so` (Linux,
+  local `--native` build) measured 89,208,216 B, without it 88,678,400 B (+529,816 B), and the
+  ceiling of `tools/binary-budget.json` was then 88,429,356 B (issue
   https://github.com/danbri/factoidal-core/issues/551). A budget raise is a reviewed decision.
+- Size of the landing (Linux, local `--native` build): main 3a9b9197 measured 88,587,608 B; the same
+  with the showcase and no XForms, 88,678,400 B (+90,792 B). After main raised the budget, the
+  landing commit measured 89,003,800 B, +0.63% against the new baseline.
 - A relative `href` or `src` of a held page goes to the held page of that name, else to the
   published pages folder (`WebShowcase.demoPages`). A relative link on a `foafnaut:` page has no
   base to resolve against (`WebRoute.relative_resolves_against_base`).
@@ -39,7 +42,7 @@ mathml, xforms, svg, xslt4, d3 style visual dashboard of our test tesults?"
 The brief proposed a folder in the iOS and Android apps, as for the offline page (Particle Rex).
 Pages in the engine give the same pages on every platform, desktop included, with no file list in
 three build scripts and no host code that reads files. Cost: the engine library grows by the size
-of the pages (about 0.4 MB of objects for the pages and the module, measured). Particle Rex stays a folder of the apps (fonts and a game).
+of the pages (+90,792 B of `libweb-render.so` on Linux, measured). Particle Rex stays a folder of the apps (fonts and a game).
 
 ## Check
 

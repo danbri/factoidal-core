@@ -12,8 +12,8 @@ the same pages with no network and no host file list. The host only asks for the
 address (engine op `showcasePage`). One page is made by the engine when it is asked for:
 `books-xslt4` is `pages/books-xslt4.xml` transformed by its XSLT 4.0 stylesheet (`WebXslt`).
 An XForms page (the XForms 1.1 model run on `pages/showcase-xforms.xml`) is on branch
-`wip/1562-xforms`: it adds about 0.95 MB to the native engine, over the size budget of issue
-https://github.com/danbri/factoidal-core/issues/551, and waits for that decision.
+`wip/1562-xforms`: it adds 529,816 B to the Linux native engine (measured 2026-12-09), and waits
+for a decision on the size budget of issue https://github.com/danbri/factoidal-core/issues/551.
 
 A relative link of a held page goes to the held page of that name, or to the published copy of
 the pages folder (`demoPages`) when the page is not held: a relative link on a `foafnaut:` page
