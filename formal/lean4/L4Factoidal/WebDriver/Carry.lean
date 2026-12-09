@@ -135,6 +135,6 @@ private def sample : Carry :=
 #guard (decode (toJson { sample with secret := "short" })).isNone
 #guard (decode (toJson { sample with secret := "0123456789ABCDEF0123456789ABCDEF" })).isNone
 #guard (decode (.object [])).isNone
-#guard (resume sample {} 4444 "https://example.org/next").2.2.2.refPrefix == "d3"
+#guard (resume sample {} 4444 "https://example.org/next").2.2.2.refPrefix == "w1d3"
 
 end L4Factoidal.WebDriver.Carry

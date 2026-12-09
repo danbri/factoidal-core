@@ -339,6 +339,9 @@ structure Held where
   /-- The user prompt of the WebDriver session's page that is open (`WebDriver.Prompts`), and
   the command whose page run opened it; that run was undone and is made again with the answer. -/
   wdPrompt : Option (WebDriver.Prompts.Open × WebDriver.Protocol.Command × List String × JSON.Json) := none
+  /-- The answers that the next page start of the WebDriver session gives to the dialogs it
+  opens (`Page.Limits.prompts`): those given so far to the dialogs of this load. -/
+  wdLoadAnswers : Array String := #[]
   /-- The engine's audio output, set by the engine before each call (`WebAudioRun.before`); a
   session started then takes it (`audioLimits`). -/
   audio : AudioEnv := {}
@@ -1927,6 +1930,8 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
     | some e => if held.syncCache.isEmpty then entropy id else pure e
     | none => entropy id
   let lim : Page.Limits := startLimits held request { commands, logs, gpuPage := id, gpuReplay := request.field? "gpuReplay" == some (.bool true), entropy := ent, encoding := str request "encoding", frames := true, hostLoads, network, hostCors, tor, pageAddress := str request "pageAddress", referrerPolicy := str request "referrerPolicy", syncOk := true, syncAnswers := held.syncCache }
+  -- a page that a WebDriver session loads: its dialogs are the session's (`HTML.UserPrompts`)
+  let lim := if held.webdriver.isSome then { lim with prompts := ({} : L4Factoidal.HTML.UserPrompts.State).forRun held.wdLoadAnswers } else lim
   let syn := str request "syntax"
   let kept := match held.startParsed with
     | some (h, u, sy, p) => if !held.syncCache.isEmpty && h == html && u == url && sy == syn then some p else none
@@ -2401,7 +2406,8 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
       -- the last window closed ends the session (§11.3 step 5); another window's page is a
       -- new document
       let srv := if window'.handles.isEmpty then { srv with session := none } else srv
-      let doc := if WebDriver.Window.switched window window' then doc.navigate "about:blank" else doc
+      let doc := if WebDriver.Window.switched window window' then
+          { doc.navigate "about:blank" with win := WebDriver.Window.handleNumber window'.handle } else doc
       return answer { held with webdriver := some (cfg, srv, browser, window', doc) } result
     | none =>
     -- the cookie commands on the page's jar (`WebDriver.Cookies`)
@@ -2412,6 +2418,19 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
     match cookies with
     | some (ls, r) => return answer { held with leanSession := some ls } r
     | none =>
+      -- a frame that is gone answers `no such window` before anything else of the command
+      let gone : Option WebDriver.Error := if doc.frames.isEmpty || WebDriver.Page.frameFree command then none else
+        held.leanSession.bind fun (_, s, _) =>
+          match (s.api? "webdriverCall" #[.str WebDriver.Page.contextCheck, .str "[]", .str "", .str (doc.frameArg command)]).2 with
+          | .str t => match JSON.parseJson t with
+            | .ok j => match WebDriver.Page.finish doc.refPrefix window.handle .value j with
+              | .error e => if e.code == .noSuchWindow then some e else none
+              | .ok _ => none
+            | .error _ => none
+          | _ => none
+      match gone with
+      | some e => return answer held (.error e)
+      | none =>
       let step := WebDriver.Page.step doc.url command params body (!doc.frames.isEmpty)
       match step with
       | .reply result => return answer held result
@@ -2545,6 +2564,9 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
             | .error e, _ => return answer { held with leanSession := some (id, s, marks) } (.error e)
             | .ok _, none => return answer { held with leanSession := some (id, s, marks) } (.error WebDriver.Page.noElement)
             | .ok _, some k =>
+              if what == "screenshot" then
+                return answer { held with leanSession := some (id, s, marks) }
+                  (.error { code := .unsupportedOperation, message := "not supported by this endpoint yet: https://github.com/danbri/factoidal-core/issues/1386" })
               let (host, value) := computedOf s.host k what
               return answer { held with leanSession := some (id, s.setHost host, marks) } (.ok (.string value))
       -- Take Screenshot needs the host's frame; this endpoint does not have it yet
@@ -2566,6 +2588,7 @@ def webdriverCaptured {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : 
     let s := s.setHost { s.host with web := { s.host.web with prompts := s.host.web.prompts.forRun answers } }
     let before := { held with leanSession := some (id, s, marks) }
     let (after, result, nav) ← webdriverPage before command params body session
+    let after := if nav.isSome then { after with wdLoadAnswers := #[] } else after
     match after.leanSession.bind fun (_, s', _) => s'.host.web.prompts.wanted with
     | some dialog =>
       return ({ before with wdPrompt := some ({ dialog, answers }, command, params, body) }, .ok .null, none)
@@ -2584,27 +2607,52 @@ session's handler for the others (`WebDriver.Prompts.decide`), and the run of th
 def webdriverPrompted {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held)
     (command : WebDriver.Protocol.Command) (params : List String) (body : JSON.Json) (session : WebDriver.Protocol.Session) :
     M (Held × Except WebDriver.Error JSON.Json × Option String) := do
+  -- a dialog that the page opened while it loaded is open now
+  let held := match held.wdPrompt, held.leanSession with
+    | none, some (id, s, marks) =>
+      match s.host.web.prompts.wanted with
+      | some dialog =>
+        let s := s.setHost { s.host with web := { s.host.web with prompts := { s.host.web.prompts with wanted := none } } }
+        let o : WebDriver.Prompts.Open := { dialog, answers := held.wdLoadAnswers, atLoad := true }
+        let wdPrompt := some (o, command, params, body)
+        { held with leanSession := some (id, s, marks), wdPrompt }
+      | none => held
+    | _, _ => held
   match held.wdPrompt with
   | none => webdriverCaptured held #[] command params body session
   | some (o, c, ps, b) =>
-    -- the prompt is answered: the run that opened it is made again with its answer
-    let close := fun (held : Held) (accept : Bool) =>
-      webdriverCaptured { held with wdPrompt := none } (o.answers.push (WebDriver.Prompts.answerOf o accept)) c ps b session
+    -- the prompt is answered: the run that opened it is made again with its answer; a dialog of
+    -- the load is answered by loading the page again with the answers
+    let close := fun (held : Held) (accept : Bool) => do
+      let answers := o.answers.push (WebDriver.Prompts.answerOf o accept)
+      -- the page already had the default answer (`HTML.UserPrompts.defaultAnswer`): nothing to load again
+      if o.atLoad && answers.back? == some (L4Factoidal.HTML.UserPrompts.defaultAnswer o.dialog.kind) then
+        return ({ held with wdPrompt := none }, (Except.ok JSON.Json.null : Except WebDriver.Error JSON.Json), (none : Option String))
+      else if o.atLoad then
+        match held.webdriver with
+        | some (cfg, srv, browser, window, doc) =>
+          let doc := doc.navigate doc.url
+          return ({ held with wdPrompt := none, wdLoadAnswers := answers, webdriver := some (cfg, srv, browser, window, doc) },
+            (Except.ok JSON.Json.null : Except WebDriver.Error JSON.Json), some doc.url)
+        | none => return ({ held with wdPrompt := none }, .ok .null, none)
+      else webdriverCaptured { held with wdPrompt := none } answers c ps b session
     match command with
     | .getAlertText => return (held, .ok (.string o.dialog.message), none)
     | .sendAlertText =>
       match WebDriver.Prompts.sendText o body with
       | .ok o' => return ({ held with wdPrompt := some (o', c, ps, b) }, .ok .null, none)
       | .error e => return (held, .error e, none)
-    | .acceptAlert => let (held, _, _) ← close held true; return (held, .ok .null, none)
-    | .dismissAlert => let (held, _, _) ← close held false; return (held, .ok .null, none)
+    | .acceptAlert => let (held, _, nav) ← close held true; return (held, .ok .null, if o.atLoad then nav else none)
+    | .dismissAlert => let (held, _, nav) ← close held false; return (held, .ok .null, if o.atLoad then nav else none)
     | _ =>
       match WebDriver.Prompts.decide session.capabilities command o with
       | .run => webdriverPage held command params body session
       | .refuse => return (held, .error (WebDriver.Prompts.unexpected o), none)
       | .answer accept notify =>
-        let (held, _, _) ← close held accept
-        if notify then return (held, .error (WebDriver.Prompts.unexpected o), none)
+        let (held, _, nav) ← close held accept
+        -- a reload after a dialog of the load comes first; the command is not run then
+        if o.atLoad && nav.isSome then return (held, (if notify then .error (WebDriver.Prompts.unexpected o) else .ok .null), nav)
+        else if notify then return (held, .error (WebDriver.Prompts.unexpected o), none)
         else if held.wdPrompt.isSome then return (held, .ok .null, none)
         else webdriverCaptured held #[] command params body session
 

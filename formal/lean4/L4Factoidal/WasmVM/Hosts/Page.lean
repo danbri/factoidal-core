@@ -540,6 +540,10 @@ structure Limits where
   cspViolations : Array String := #[]
   /-- Sync requests: the run is redone with these answers (`Net.Xhr.syncAnswers`). -/
   syncAnswers : Array L4Factoidal.Net.PageFetch.Answer := #[]
+  /-- The simple dialogs of the page (`HTML.UserPrompts`): a WebDriver session's start sets
+  them managed, with the answers of the dialogs that this load opened before (a reload after
+  Accept Alert or Dismiss Alert, `WebScripts.webdriverPrompted`). -/
+  prompts : L4Factoidal.HTML.UserPrompts.State := {}
   /-- The embedder can undo and redo a run (not the AOT path). -/
   syncOk : Bool := false
   /-- The page's scripts may make a sync request in a later action (`Net.Xhr.State.mayBlock`). -/

@@ -4344,7 +4344,8 @@
     get host() { return /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(href)?.[1] ?? ''; },
     get hostname() { return this.host.replace(/:\d+$/, ''); },
     get origin() { const m = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)/i.exec(href); return m ? m[1] : 'null'; },
-    reload() {}, assign() {}, replace() {},
+    // HTML §7.10.5: assign() and replace() navigate as the href setter does
+    reload() {}, assign(v) { this.href = v; }, replace(v) { this.href = v; },
   };
   // URLs are parsed by Lean (WHATWG URL, node_query 12).
   const resolveURL = (input, base = href) => { const r = n.query(0, 12, base + '\u0000' + String(input)); return typeof r === 'string' ? r : null; };
@@ -4355,7 +4356,12 @@
   const followHyperlink = url => {
     if (url === null || url === undefined) return;
     const oldURL = href, strip = u => u.split('#')[0];
-    if (strip(url) !== strip(oldURL) || !url.includes('#') || url === oldURL) return;
+    // another document: Lean decides the navigation (node_query 163 "o" with target _self,
+    // HTML.WindowOpen); the embedder loads it (a turn's `navigate`)
+    if (strip(url) !== strip(oldURL) || !url.includes('#') || url === oldURL) {
+      if (strip(url) !== strip(oldURL) || !url.includes('#')) n.query(0, 163, 'o\u0000_self\u0000\u0000' + url);
+      return;
+    }
     href = url;
     if (sessionHistoryFragment !== null) sessionHistoryFragment(url, oldURL);
     setTimeout(() => { const e = new HashChangeEvent('hashchange', { oldURL, newURL: url }); state(e).trusted = true; dispatch(window, e); }, 0);
@@ -21259,7 +21265,7 @@
       if (depth >= 64) throw new TypeError('the result is nested more than 64 levels deep');
       seen.add(v); depth++;
       try {
-        if (Array.isArray(v) || v instanceof NodeList || v instanceof HTMLCollection) return Array.from(v, clone);
+        if (Array.isArray(v) || v instanceof NodeList || v instanceof HTMLCollection || (typeof DOMTokenList === 'function' && v instanceof DOMTokenList)) return Array.from(v, clone);
         if (typeof v.toJSON === 'function') return v.toJSON();
         // own enumerable properties only (§13.2 "internal JSON clone")
         const o = {}; for (const k of Object.keys(v)) o[k] = clone(v[k]); return o;

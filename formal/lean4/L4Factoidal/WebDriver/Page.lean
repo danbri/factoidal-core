@@ -47,6 +47,34 @@ def refNode (p : String) (s : String) : Option Nat :=
   | _ => none
 
 def noElement : Error := { code := .noSuchElement, message := "no such element" }
+
+/-- The parts of a reference prefix `w<window>d<count><frames>` (`Doc.refPrefix`): the window's
+number, the document's count, and the frames. -/
+def prefixParts (q : String) : Option (Nat × Nat × String) :=
+  match q.toList with
+  | 'w' :: rest =>
+    let win := rest.takeWhile Char.isDigit
+    match rest.dropWhile Char.isDigit with
+    | 'd' :: r =>
+      match (String.ofList win).toNat?, (String.ofList (r.takeWhile Char.isDigit)).toNat? with
+      | some w, some c => some (w, c, String.ofList (r.dropWhile Char.isDigit))
+      | _, _ => none
+    | _ => none
+  | _ => none
+
+/-- A reference of an earlier document of the same window and browsing context (§12.1 "get a
+known element": the node of an inactive document is stale), as against one that this window
+never had (`no such element`). -/
+def refStale (p s : String) : Bool :=
+  match s.splitOn "." with
+  | [q, _] =>
+    match prefixParts p, prefixParts q with
+    | some (w, c, f), some (w', c', f') => w == w' && f == f' && c' < c
+    | _, _ => false
+  | _ => false
+
+def staleElement : Error := { code := .staleElementReference, message := "the element is of a document that is no longer shown" }
+def detachedShadow : Error := { code := .detachedShadowRoot, message := "the shadow root is of a document that is no longer shown" }
 def bad (m : String) : Error := { code := .invalidArgument, message := m }
 
 def frameKey : String := "frame-075b-4da1-b6ba-e579c2d3230a"
@@ -67,7 +95,9 @@ def toWire (p window : String) : Nat → Json → Except Error Json
       if k == elementKey || k == shadowKey then
         match refNode p r with
         | some n => .ok (.object [(if k == elementKey then "@node" else "@shadow", .number (toString n))])
-        | none => .error (if k == elementKey then noElement else { code := .noSuchShadowRoot, message := "no such shadow root" })
+        | none =>
+          if refStale p r then .error (if k == elementKey then staleElement else detachedShadow)
+          else .error (if k == elementKey then noElement else { code := .noSuchShadowRoot, message := "no such shadow root" })
       else if k == windowKey then
         if r == window then .ok (.object [("@window", .bool true)])
         else .error { code := .noSuchWindow, message := "no such window" }
@@ -134,13 +164,15 @@ structure Doc where
   innermost; empty for the top-level one. Each frame of the page is a same-origin frame of the
   engine's realm, so its element is a node of the page's arena. -/
   frames : List Nat := []
+  /-- The number of the window whose page this is (`Window.handleNumber`). -/
+  win : Nat := 1
   deriving DecidableEq, Repr, Inhabited
 
 /-- The prefix of the element references of the current browsing context: the document's
 count and the frames, so a reference of one context is not one of another (§12.1: each
 browsing context has its own references). -/
 def Doc.refPrefix (d : Doc) : String :=
-  "d" ++ toString d.count ++ String.join (d.frames.reverse.map fun k => "f" ++ toString k)
+  "w" ++ toString d.win ++ "d" ++ toString d.count ++ String.join (d.frames.reverse.map fun k => "f" ++ toString k)
 
 /-- A navigation: the new document's URL and a prefix no earlier document had; the current
 browsing context is the top-level one. -/
@@ -430,6 +462,18 @@ def booleanAttributes : List String :=
 def isBooleanAttribute (name : String) : Bool :=
   booleanAttributes.contains (name.map fun c => if 'A' ≤ c ∧ c ≤ 'Z' then Char.ofNat (c.toNat + 32) else c)
 
+/-- The commands that run when the current browsing context is a frame that is gone: those of
+the top-level browsing context (the navigation commands, Get Title) and the frame switches
+(§11.7 with null, §11.8). Every other page command answers `no such window` first (§11.7,
+"if the current browsing context is no longer open"). -/
+def frameFree (c : Command) : Bool :=
+  c == .switchToFrame || c == .switchToParentFrame || c == .navigateTo || c == .back ||
+    c == .forward || c == .refresh || c == .getTitle
+
+/-- The check that the current browsing context is open: the glue answers `no such window` for
+a frame that is gone (`webdriverCall`). -/
+def contextCheck : String := "return null"
+
 /-- The step of a page command. `url`: the page's URL. -/
 def step (url : String) (c : Command) (params : List String) (body : Json) (inFrame : Bool := false) : Step :=
   let el := elementParam params
@@ -458,7 +502,8 @@ def step (url : String) (c : Command) (params : List String) (body : Json) (inFr
   | .back => .history false
   | .forward => .history true
   | .getTitle => .call "return document.title" (.array []) .value
-  | .getPageSource => .call "return new XMLSerializer().serializeToString(document)" (.array []) .value
+  -- §13.1: the fragment serialization of the document element (its outer HTML)
+  | .getPageSource => .call "return document.documentElement ? document.documentElement.outerHTML : ''" (.array []) .value
   | .findElement => find (.object [("@document", .bool true)]) body .one
   | .findElements => find (.object [("@document", .bool true)]) body .all
   | .findElementFromElement => find el body .one
@@ -469,6 +514,9 @@ def step (url : String) (c : Command) (params : List String) (body : Json) (inFr
   -- the element's qualified name (§12.4.6): its prefix and local name, in the case of its markup
   | .getElementTagName => .call "const e = arguments[0]; return e.prefix ? e.prefix + ':' + e.localName : e.localName" (.array [el]) .value
   | .getComputedRole => .computed "role" (.array [el])
+  -- Take Element Screenshot: the element is checked; the engine has no picture of it yet
+  -- (https://github.com/danbri/factoidal-core/issues/1386)
+  | .takeElementScreenshot => .computed "screenshot" (.array [el])
   | .getComputedLabel => .computed "label" (.array [el])
   | .getElementText => .call "return arguments[0].innerText ?? arguments[0].textContent" (.array [el]) .value
   | .getElementAttribute =>
@@ -582,10 +630,16 @@ theorem finish_error (p w : String) (f : Finish) (answer : Json) (name : String)
   simp [finish, h]
 
 /-- Unknown references. Says: an argument naming an element of no document of this
-prefix is refused with `no such element` before the page sees anything. -/
-theorem toWire_unknown (p w r : String) (fuel : Nat) (h : refNode p r = none) :
+prefix, and of no earlier document of this window, is refused with `no such element` before the page sees anything. -/
+theorem toWire_unknown (p w r : String) (fuel : Nat) (h : refNode p r = none) (hs : refStale p r = false) :
     toWire p w (fuel + 1) (.object [(elementKey, .string r)]) = .error noElement := by
-  simp [toWire, h]
+  simp [toWire, h, hs]
+
+/-- Earlier documents. Says: a reference of an earlier document of the same window and browsing
+context is `stale element reference`, not `no such element`. -/
+theorem toWire_stale (p w r : String) (fuel : Nat) (h : refNode p r = none) (hs : refStale p r = true) :
+    toWire p w (fuel + 1) (.object [(elementKey, .string r)]) = .error staleElement := by
+  simp [toWire, h, hs]
 
 /-! ## Tests -/
 
@@ -593,6 +647,9 @@ theorem toWire_unknown (p w r : String) (fuel : Nat) (h : refNode p r = none) :
 #guard ({} : Doc).refPrefix != (({} : Doc).navigate "x").refPrefix
 #guard refNode "a1b2" (refString "ffff" 42) == none
 #guard refNode "a1b2" "a1b2.x" == none
+#guard refStale (({} : Doc).navigate "x").refPrefix (refString ({} : Doc).refPrefix 5)
+#guard !refStale ({ ({} : Doc).navigate "x" with win := 2 }).refPrefix (refString ({} : Doc).refPrefix 5)
+#guard prefixParts "w1d3f17" == some (1, 3, "f17")
 #guard match actionRefs "d1" 8 (.object [("origin", .object [(elementKey, .string "d1.7")])]) with
   | .ok j => j.toString == "{\"origin\":{\"element-6066-11e4-a52e-4f735466cecf\":\"node:7\"}}"
   | .error _ => false

@@ -55,6 +55,9 @@ def freeOfWindow (c : Command) : Bool :=
   c == .getWindowHandles || c == .switchToWindow || c == .deleteSession || c == .getTimeouts ||
     c == .setTimeouts || c == .status
 
+/-- The number of a window handle `foafnaut-window-N`. -/
+def handleNumber (h : String) : Nat := ((h.splitOn "-").getLast?.bind String.toNat?).getD 0
+
 /-- Switch To Window changed the current window: the host shows that window's page, which is
 a new document. -/
 def switched (old new : State) : Bool := old.handle != new.handle

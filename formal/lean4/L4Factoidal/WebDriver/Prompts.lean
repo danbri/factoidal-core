@@ -29,6 +29,9 @@ structure Open where
   dialog : L4Factoidal.HTML.UserPrompts.Dialog
   text : Option String := none
   answers : Array String := #[]
+  /-- The dialog opened while the page loaded: answering it loads the page again, with the
+  answers (the load can not be undone in part). -/
+  atLoad : Bool := false
   deriving Repr, Inhabited
 
 /-- The commands that do not handle user prompts: the session's, the timeouts, the window
