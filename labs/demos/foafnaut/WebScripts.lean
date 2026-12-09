@@ -2799,8 +2799,9 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
     match WebDriver.Gate.start launch, natField request "port" with
     | .ok secret, some port =>
       -- `socketBase`: the BiDi upgrade URL's base (`ws://address:port/secret`), for `webSocketUrl`
-      let browser : WebDriver.Protocol.Browser := { platform := (match str request "platform" with | "" => "linux" | p => p),
-        socketBase := "ws://" ++ str request "address" ++ ":" ++ toString port ++ "/" ++ secret }
+      let platform := match str request "platform" with | "" => "linux" | p => p
+      let socketBase := "ws://" ++ str request "address" ++ ":" ++ toString port ++ "/" ++ secret
+      let browser : WebDriver.Protocol.Browser := { platform, socketBase }
       -- `carry`: the state that `webdriverCarry` gave in the engine session that this one
       -- replaces at a navigation (the iOS view host; `WebDriver.Carry`). The start checks above
       -- ran as for a first start; the secret, the lock count and the WebDriver session stay, and
