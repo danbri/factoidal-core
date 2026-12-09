@@ -40,9 +40,23 @@ def valid_row(x):
             and ("nanos" not in x or (type(x["nanos"]) is int and x["nanos"] >= 0)))
 
 
+def decode_invocation(line):
+    """Check host-recorded invocation identity before accepting a Lean row."""
+    try:
+        f, fork, raw = json.loads(line)
+        x = json.loads(raw)
+    except (ValueError, TypeError):
+        return None, "malformed"
+    if not valid_row(x):
+        return None, "malformed"
+    if x["file"] != f or (x["fork"] != fork and not (x["id"] == "*" and x["fork"] == "*")):
+        return None, "wrong-invocation"
+    return x, None
+
+
 def evidence_problems(report, missing_without_timeout):
     problems = []
-    for field in ("fileProblems", "unexpectedLines", "hostUnparsedLines", "duplicateLines"):
+    for field in ("fileProblems", "unexpectedLines", "hostUnparsedLines", "duplicateLines", "wrongInvocationLines"):
         if report[field]:
             problems.append("invalid evidence: " + field)
     if any(s["nonzeroExit"] for s in report["shards"]):
@@ -80,20 +94,34 @@ def eip_dir(rel):
 def run_shard(binary, fork, files, out_path, timeout, log):
     """One Lean process per fixture file, each with a wall-clock limit.
 
-    Lines Lean printed before a limit is reached are kept; the remaining
-    cases of that file are counted as not-executed (local-time-limit)."""
+    Preserve the invocation identity alongside each output line. Lines
+    emitted before a timeout are retained; the remaining cases of that
+    file are counted as not-executed (local-time-limit)."""
     start = time.monotonic()
     timed_out, failed, err = [], [], ""
-    with open(out_path, "w") as out:
+    with open(out_path, "w", encoding="utf-8") as out:
         for f in files:
-            try:
-                proc = subprocess.run([binary, KECCAK, SECP, "--forks", fork, f],
-                                      stdout=out, stderr=subprocess.PIPE, timeout=timeout)
-                if proc.returncode != 0:
+            with tempfile.TemporaryFile() as captured:
+                try:
+                    proc = subprocess.run([binary, KECCAK, SECP, "--forks", fork, f],
+                                          stdout=captured, stderr=subprocess.PIPE, timeout=timeout)
+                    if proc.returncode != 0:
+                        failed.append(f)
+                        err = proc.stderr.decode("utf-8", "replace")[-500:]
+                except subprocess.TimeoutExpired:
+                    timed_out.append(f)
+                except OSError as exc:
                     failed.append(f)
-                    err = proc.stderr.decode("utf-8", "replace")[-500:]
-            except subprocess.TimeoutExpired:
-                timed_out.append(f)
+                    err = str(exc)[-500:]
+                captured.seek(0)
+                for line in captured:
+                    if not line.strip():
+                        continue
+                    try:
+                        raw = line.decode("utf-8")
+                    except UnicodeDecodeError:
+                        raw = None
+                    out.write(json.dumps([f, fork, raw]) + "\n")
             out.flush()
     log.append({"fork": fork, "files": len(files), "timedOut": timed_out, "nonzeroExit": failed,
                 "seconds": round(time.monotonic() - start, 3), "stderr": err})
@@ -180,18 +208,18 @@ def main():
     host_lines = []
     duplicates = set()
     unexpected = 0
+    wrong_invocation = 0
     for path in outs:
         with open(path) as fh:
             for line in fh:
                 line = line.strip()
                 if not line:
                     continue
-                try:
-                    x = json.loads(line)
-                except ValueError:
-                    host_lines.append(line[:200])
+                x, problem = decode_invocation(line)
+                if problem == "wrong-invocation":
+                    wrong_invocation += 1
                     continue
-                if not valid_row(x):
+                if problem:
                     host_lines.append(line[:200])
                     continue
                 if x.get("id") == "*":
@@ -265,6 +293,7 @@ def main():
         "fails": {f: sorted(v, key=lambda r: (r["id"], r["index"])) for f, v in fails.items()},
         "fileProblems": file_problems,
         "unexpectedLines": unexpected,
+        "wrongInvocationLines": wrong_invocation,
         "duplicateLines": len(duplicates),
         "hostUnparsedLines": host_lines[:20],
         "shards": log,

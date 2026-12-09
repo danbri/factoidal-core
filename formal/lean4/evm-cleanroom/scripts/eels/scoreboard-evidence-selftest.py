@@ -21,6 +21,17 @@ def emit(x):
     print(json.dumps(x), flush=True)
 if mode == 'timeout':
     time.sleep(10)
+elif mode == 'timeout-after-pass':
+    emit(row); time.sleep(10)
+elif mode == 'cross-fork':
+    other = 'Prague' if fork == 'Cancun' else 'Cancun'
+    other_path = os.path.join(os.path.dirname(os.path.dirname(path)), 'for_' + other.lower(), os.path.basename(path))
+    emit(dict(row, file=other_path, fork=other))
+elif mode == 'cross-file':
+    other_name = 'other.json' if os.path.basename(path) == 'case.json' else 'case.json'
+    emit(dict(row, file=os.path.join(os.path.dirname(path), other_name)))
+elif mode == 'bad-utf8':
+    sys.stdout.buffer.write(b'\\xff\\n')
 elif mode == 'missing':
     pass
 elif mode == 'duplicate-conflict':
@@ -97,6 +108,9 @@ with tempfile.TemporaryDirectory() as tmp:
     check('valid', 0, ratchet=True, verdict='pass')
     check('unsupported', 0, verdict='unsupported')
     check('timeout', 0, verdict='not-executed')
+    check('timeout-after-pass', 0, ratchet=True, verdict='pass')
+    check('cross-fork', 1, ratchet=True, reason='wrongInvocationLines', verdict='not-executed')
+    check('bad-utf8', 1, reason='hostUnparsedLines', verdict='not-executed')
     check('duplicate-conflict', 1, ratchet=True, reason='duplicateLines', verdict='not-executed')
     check('duplicate-identical', 1, reason='duplicateLines', verdict='not-executed')
     check('unexpected', 1, ratchet=True, reason='unexpectedLines', verdict='pass')
@@ -120,4 +134,8 @@ with tempfile.TemporaryDirectory() as tmp:
     base['fails'] = {'Cancun': [{'file': 'for_cancun/case.json', 'id': 'test', 'index': 0}]}
     baseline.write_text(json.dumps(base))
     check('fail', 1, ratchet=True, reason='new fail')
+    for fork in ('Cancun', 'Prague'):
+        d = fixtures / ('for_' + fork.lower())
+        (d / 'other.json').write_text(json.dumps({'test': {'post': {fork: [{}]}}}))
+    check('cross-file', 1, reason='wrongInvocationLines', verdict='not-executed')
     print(f'{total} host evidence controls passed; no protocol execution claimed')
