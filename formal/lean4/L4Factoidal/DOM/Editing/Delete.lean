@@ -342,41 +342,61 @@ def lineEndFrom (e : Ed) (eb : NodeId) (from_ : Nat) : BP × Option NodeId × Bo
         if !post.isEmpty then return (⟨n, utf16Length (String.ofList pre)⟩, some n, true)
   return (⟨eb, nodeLength d eb⟩, none, false)
 
-/-- The white-space of the line that starts at child `from_` of `eb`: that of the parent
-of its first Text node or line break, else that of `eb`. -/
-def lineWhiteSpace (e : Ed) (eb : NodeId) (from_ : Nat) : String := Id.run do
+/-- The node whose style gives the white-space of the line that starts at child `from_` of
+`eb`: the parent of its first Text node or line break, else `eb`. -/
+def lineStyleNode (e : Ed) (eb : NodeId) (from_ : Nat) : NodeId := Id.run do
   let d := e.dom
   for top in (kidsOf d eb).extract from_ (kidsOf d eb).size do
     if isEl d top && isBlockNode e top then break
     for n in d.treeOrder top true do
-      if isEl d n && isBlockNode e n then return whiteSpaceOf e eb
+      if isEl d n && isBlockNode e n then return eb
       if (isText d n && !(d.get n).data.isEmpty) || isHtml d n ["br", "img"] then
-        return whiteSpaceOf e ((parentOf d n).getD eb)
-  return whiteSpaceOf e eb
+        return (parentOf d n).getD eb
+  return eb
+
+/-- The white-space of the line that starts at child `from_` of `eb` (`lineStyleNode`). -/
+def lineWhiteSpace (e : Ed) (eb : NodeId) (from_ : Nat) : String :=
+  whiteSpaceOf e (lineStyleNode e eb from_)
+
+/-- The white-space that the moved line keeps (`moveFirstLine`): its author white-space when
+that differs from the author white-space of the destination `dest`, else none. A difference
+that comes only from rendering defaults (`pre`) is not kept (browsers; WPT
+editing/other/join-pre-and-other-block.html, issue
+https://github.com/danbri/factoidal-core/issues/1558). -/
+def keptWhiteSpace (e : Ed) (dest from_ : NodeId) : Option String :=
+  let ws := authorWhiteSpaceOf e from_
+  if authorWhiteSpaceOf e dest == ws then none else some ws
 
 /-- Move the line that starts at child `from_` of block `eb` into `dest` (before its child
-`before`, else at its end), inside a `span` with the white-space `ws` of `eb`; the line
-break that ended the line is removed, and so is what the move left empty in `eb`. -/
-def moveFirstLine (dest : NodeId) (before : Option NodeId) (eb : NodeId) (from_ : Nat) (ws : String) : M Unit := do
+`before`, else at its end); with `ws` the line keeps that white-space (on its one inline
+element, else in a new `span`); the line break that ended the line is removed, and so is
+what the move left empty in `eb`. -/
+def moveFirstLine (dest : NodeId) (before : Option NodeId) (eb : NodeId) (from_ : Nat) (ws : Option String) : M Unit := do
   let e ← get
   let d := e.dom
   let (stop, breaker, isFeed) := lineEndFrom e eb from_
   let frag ← extractRange (d.size + 1) ⟨⟨eb, from_⟩, stop⟩
   let d ← rd (·.dom)
   if hasKids d frag then
-    -- a line that is one `span` keeps its white-space on that `span` (browsers: no
-    -- second `span` around it); else a new `span` holds the line
-    let only := if (kidsOf d frag).size == 1 then (kidsOf d frag)[0]? else none
-    match only.filter fun c => isHtml d c ["span"] with
-    | some c =>
-      if getDecl (styleDecls d c) "white-space" != some ws then
-        setAttr c "style" (serializeDecls (setDecl (styleDecls d c) "white-space" ws))
-      insertBefore dest c before
+    match ws with
     | none =>
-      let span ← createElement "span"
-      setAttr span "style" ("white-space: " ++ ws)
-      appendChild span frag
-      insertBefore dest span before
+      -- no white-space to keep: the line's nodes join `dest` as they are
+      for c in kidsOf d frag do insertBefore dest c before
+    | some ws =>
+      -- a line that is one inline element keeps its white-space on that element (browsers:
+      -- no `span` around it); else a new `span` holds the line
+      let only := if (kidsOf d frag).size == 1 then (kidsOf d frag)[0]? else none
+      let e ← get
+      match only.filter fun c => isEl d c && !isBlockNode e c with
+      | some c =>
+        if getDecl (styleDecls d c) "white-space" != some ws then
+          setAttr c "style" (serializeDecls (setDecl (styleDecls d c) "white-space" ws))
+        insertBefore dest c before
+      | none =>
+        let span ← createElement "span"
+        setAttr span "style" ("white-space: " ++ ws)
+        appendChild span frag
+        insertBefore dest span before
   match breaker with
   | some b =>
     if isFeed then replaceData b 0 1 ""
@@ -530,7 +550,7 @@ def deleteSelection (blockMerging : Bool := true) (stripWrappers : Bool := true)
     if whiteSpaceOf e sb != whiteSpaceOf e eb then
       -- a block inside the start block, with another white-space: its first line leaves it
       -- in a span that keeps its white-space (browsers)
-      moveFirstLine sb (some ref) eb 0 (whiteSpaceOf e eb)
+      moveFirstLine sb (some ref) eb 0 (keptWhiteSpace e sb (lineStyleNode e eb 0))
       for _ in [0:d.size + 1] do
         let e ← get
         let d := e.dom
@@ -580,7 +600,7 @@ def deleteSelection (blockMerging : Bool := true) (stripWrappers : Bool := true)
     let lineWs := lineWhiteSpace e eb (indexOf d ref + 1)
     if whiteSpaceOf e sb != lineWs then
       -- the line after the start block, with another white-space, joins it in a span
-      moveFirstLine sb none eb (indexOf d ref + 1) lineWs
+      moveFirstLine sb none eb (indexOf d ref + 1) (keptWhiteSpace e sb (lineStyleNode e eb (indexOf d ref + 1)))
       let d ← rd (·.dom)
       if !hasKids d sb then
         let br ← createElement "br"
@@ -609,7 +629,7 @@ def deleteSelection (blockMerging : Bool := true) (stripWrappers : Bool := true)
     if whiteSpaceOf e sb != whiteSpaceOf e eb then
       -- blocks with different white-space: only the first line of the end block joins the
       -- start block, in a span that keeps its white-space (browsers; the draft moves all)
-      moveFirstLine sb none eb 0 (whiteSpaceOf e eb)
+      moveFirstLine sb none eb 0 (keptWhiteSpace e sb (lineStyleNode e eb 0))
     else
       values := recordValues e (kidsOf d eb)
       for c in kidsOf d eb do movePreservingRanges c sb none

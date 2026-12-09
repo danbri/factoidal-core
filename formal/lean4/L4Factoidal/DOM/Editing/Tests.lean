@@ -117,8 +117,13 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
   "<div style=\"white-space:normal\">abc<span style=\"white-space: pre\">def</span></div>"
 #guard run "<div style=\"white-space:normal\">abc</div><div style=\"white-space:pre\">[]def\nghi</div>" [("delete", "")] ==
   "<div style=\"white-space:normal\">abc<span style=\"white-space: pre\">def</span></div><div style=\"white-space:pre\">ghi</div>"
+-- a moved line that is one inline element keeps the white-space on that element
 #guard run "<div style=\"white-space:pre\">abc[]</div><div style=\"white-space:normal\"><b>def<br></b>ghi</div>" [("forwarddelete", "")] ==
-  "<div style=\"white-space:pre\">abc<span style=\"white-space: normal\"><b>def</b></span></div><div style=\"white-space:normal\">ghi</div>"
+  "<div style=\"white-space:pre\">abc<b style=\"white-space: normal\">def</b></div><div style=\"white-space:normal\">ghi</div>"
+-- a white-space that comes only from the rendering defaults of `pre` is not kept (issue 1558;
+-- editing/other/join-pre-and-other-block.html)
+#guard run "<pre>abc[]</pre><div>def</div>" [("forwarddelete", "")] == "<pre>abcdef</pre>"
+#guard run "<div>abc[]</div><pre>def\nghi</pre>" [("forwarddelete", "")] == "<div>abcdef</div><pre>ghi</pre>"
 #guard run "abc[]<div style=\"white-space:pre\">def\nghi</div>" [("forwarddelete", "")] ==
   "abc<span style=\"white-space: pre\">def</span><div style=\"white-space:pre\">ghi</div>"
 #guard run "<div style=\"white-space:pre\">abc[]</div>def<br>ghi" [("forwarddelete", "")] ==

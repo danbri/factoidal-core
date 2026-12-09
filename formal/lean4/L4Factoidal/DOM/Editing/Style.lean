@@ -471,6 +471,12 @@ structure CStyle where
   fontSize : Nat := 16000
   textAlign : String := "start"
   whiteSpace : String := "normal"
+  /-- `white-space` from the author's style sheets and `style` attributes only, with no
+  rendering default of HTML §15 (`pre` and the like). Browsers keep an element's white-space
+  on content that an edit moves only when an author set it (WPT
+  editing/other/join-pre-and-other-block.html; issue
+  https://github.com/danbri/factoidal-core/issues/1558). -/
+  authorWhiteSpace : String := "normal"
   deriving Repr, Inhabited
 
 def attrOf (x : Node) (name : String) : Option String :=
@@ -597,6 +603,8 @@ def styleStep (env : Env) (d : Dom) (parent : CStyle) (n : NodeId) : CStyle :=
   let ds : Decls := (if html then uaDecls x else [("display", "inline")]) ++ env.sheet d n ++
     parseDecls ((attrOf x "style").getD "")
   let pick := fun (names : List String) => (lastDecl ds names).map fun v => lower (trimStr v)
+  let authorDs : Decls := env.sheet d n ++ parseDecls ((attrOf x "style").getD "")
+  let pickAuthor := fun (names : List String) => (lastDecl authorDs names).map fun v => lower (trimStr v)
   { display := own (pick ["display"]) parent.display "inline" some
     fontWeight := inheritOr (pick ["font-weight"]) parent.fontWeight 400 (fontWeightOf parent.fontWeight)
     fontStyle := inheritOr (pick ["font-style"]) parent.fontStyle "normal"
@@ -609,7 +617,8 @@ def styleStep (env : Env) (d : Dom) (parent : CStyle) (n : NodeId) : CStyle :=
     fontFamily := inheritOr ((lastDecl ds ["font-family"]).map trimStr) parent.fontFamily "serif" some
     fontSize := inheritOr (lastDecl ds ["font-size"]) parent.fontSize 16000 (parseFontSize parent.fontSize)
     textAlign := inheritOr (pick ["text-align"]) parent.textAlign "start" some
-    whiteSpace := inheritOr (pick ["white-space"]) parent.whiteSpace "normal" some }
+    whiteSpace := inheritOr (pick ["white-space"]) parent.whiteSpace "normal" some
+    authorWhiteSpace := inheritOr (pickAuthor ["white-space"]) parent.authorWhiteSpace "normal" some }
 
 /-- The inclusive ancestors of `n` that are elements, outermost first. -/
 def elementChain (d : Dom) (n : NodeId) : List NodeId := Id.run do

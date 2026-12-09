@@ -468,6 +468,9 @@ def isInlineNodeO (e : Ed) (n : Option NodeId) : Bool :=
 
 def whiteSpaceOf (e : Ed) (n : NodeId) : String := (styleOf e.env e.dom n).whiteSpace
 
+/-- `white-space` of `n` from author style only (`CStyle.authorWhiteSpace`). -/
+def authorWhiteSpaceOf (e : Ed) (n : NodeId) : String := (styleOf e.env e.dom n).authorWhiteSpace
+
 /-- "Whitespace node": an empty Text node, or one of only whitespace whose parent
 collapses it. -/
 def isWhitespaceNode (e : Ed) (n : NodeId) : Bool :=
