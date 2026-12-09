@@ -642,6 +642,21 @@ older page file with no sound at load, and their frame rates were read as "with 
     (`Command.writeKey`, `valueWriteKey`), so the last write takes the place of the earlier one. Check:
     `keyCommandsGrowth` 0 on page `settings-typing` of `tools/frame-budget.py`. Before you mark a new
     command kind as reading, name the command kinds that read what it writes.
+35. Measure the request contract that the phone sends, not the one a tool sends by default (Particle
+    Rex, 2026-12-09, issue https://github.com/danbri/factoidal-core/issues/1561). Both phone apps have
+    layers on by default, and native-core `LayerRequest::augment` adds `compositeLayers` 1,
+    `compositeCanvas` and `gpuCanvas`: then canvas draws go to the phone's GPU as ops and the CPU raster
+    does not run. `replay-frame-loop.py` without `--composite` sends none of these, so it measures the
+    plain path (the fallback). The first hours of that session profiled the plain path (2,632 M
+    instructions a frame) when the phones' path was 59.6 M. Check: pages with `compositeHost` in
+    `tools/frame-budget/pages.json` (driver `tools/frame-budget/callgrind-canvas-frames.py`; "layers" is
+    the phone default, "plain" the fallback). A whole frame on the engine thread only: valgrind
+    `--separate-threads=yes`, or the sound render thread is in the count (12 M a frame for Rex).
+    Record: `docs/designissues/2026-12-09-particle-rex-speed.md`.
+36. A host sends the same document text with each render call; the C entry made a new Lean string of
+    it each time (`lean_mk_string` checks UTF-8: 3 M instructions a frame for a 169 KB page, 5.6% of a
+    Rex frame). `web_render_shim.c` `session_text` keeps the last one per plain session. Check:
+    `lean::validate_utf8` in the profile of a frame is below 0.5%.
 ## Not measured or not built yet
 
 GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply

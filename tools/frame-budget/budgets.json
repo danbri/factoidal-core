@@ -676,6 +676,22 @@
         "xfail": null,
         "finding": "Issue https://github.com/danbri/factoidal-core/issues/1518, 2026-12-08: each typed character in the Settings pod field styled the whole document and made a layout (the value write, node query op 169, forgot the kept styles; the key's check that the control is rendered, PageEvents.rendered, then measured): 32 whole cascades for 33 keys, 96,984,867 instructions a key, about 70 ms of engine time a key on the moto g06. A value write is neutral for the styles when no rule reads a state that the value decides (CSS.readsValueState). After the fix: 11,224,833, 11,224,942 and 11,226,814 in 3 runs (spread 0.02%); max is the largest plus 5%."
       }
+    },
+    "particle-rex-layers": {
+      "instructionsPerCanvasFrame": {
+        "max": 55505000,
+        "target": 25000000,
+        "xfail": "https://github.com/danbri/factoidal-core/issues/1561",
+        "finding": "docs/designissues/2026-12-09-particle-rex-speed.md section 5: 52,861,777, 52,851,532 and 52,810,293 in 3 runs of 0ee31ca9 (59.6 M before the repairs); max is the largest plus 5%; target: the engine part of a frame inside one 60 Hz period on the moto g06"
+      }
+    },
+    "particle-rex-plain": {
+      "instructionsPerCanvasFrame": {
+        "max": 1605458000,
+        "target": 300000000,
+        "xfail": "https://github.com/danbri/factoidal-core/issues/1561",
+        "finding": "docs/designissues/2026-12-09-particle-rex-speed.md section 5: 1,499,487,286, 1,529,007,572 and 1,447,655,754 in 3 runs of 0ee31ca9 (2,632 M before the repairs); the spread (5.6%, Math.random) is https://github.com/danbri/factoidal-core/issues/1597; max is the largest plus 5%"
+      }
     }
   },
   "engine": {

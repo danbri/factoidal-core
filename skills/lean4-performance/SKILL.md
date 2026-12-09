@@ -1542,6 +1542,28 @@ median; the raster was about 75% of it.
   the reference (`Record.materialize` calls the CPU functions with the same inputs; the `#guard`s
   compare bytes).
 
+## Per-item closures, list literals and tuple folds in a frame loop (paid for 2026-12-09)
+
+Issue https://github.com/danbri/factoidal-core/issues/1561 (Particle Rex on the phone hosts);
+record `docs/designissues/2026-12-09-particle-rex-speed.md`. Four shapes, each in a loop that runs
+for each pixel, op or edge of each frame:
+
+- `let un := fun v => ...` inside a pixel loop, and `Nat` arithmetic on `Int` indexes: about 800
+  instructions a pixel (`Canvas.straight`). Copy the rows (`ByteArray.copySlice`), then change only
+  the pixels that need it, in a tail call (`straightenFrom`).
+- `let at_ := fun k => (b.rgba.get! (i*4+k)).toNat` read through a closure: about 240 instructions a
+  pixel (`Bitmap.word`). Use 32-bit operations with no closure (`SVG.bitmapWord`).
+- `for x in [a, b, c, ...] do out := push out x` with `Float` or `Nat` values: each element is a
+  heap object and each list cell another, freed at once (about 64 objects for each canvas op in
+  `Gpu.addOpRef`). Write one push call for each value.
+- A `foldl` whose state is a tuple of `Float`s boxes each number at each step (`edgeBoxRef`). Use a
+  tail call with the numbers as arguments (`edgeBoxGo`): they stay unboxed `double`s in the C.
+
+Each repair keeps the old function as `...Ref` and compares bytes in `#guard`s
+(`PageCanvas/Tests.lean`). Signs in a callgrind profile: `lean_apply_1` under a pixel loop;
+`lean_dec_ref_cold` with hundreds of thousands of calls in a frame; `mi_malloc_small` called from
+a function that only writes bytes.
+
 ## Verification and measurement
 
 After a semantic hot-path change, run the closest Lean guards and targeted
