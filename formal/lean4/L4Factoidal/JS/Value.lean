@@ -122,6 +122,9 @@ inductive NativeX where
   /-- The Temporal proposal's decisions (`Temporal.Iso`, `Temporal.Parse`) for the prelude's
   Temporal classes: `n.temporal(op, ...)` (ops listed at the native's case in JS/Interp.lean). -/
   | temporal
+  /-- ECMA-402's language tags and `Intl.Locale` (`Intl.Tag`) for the prelude's `Intl`:
+  `n.intl(op, ...)` (ops listed at `Intl.Tag.op`). -/
+  | intl
   /-- `Iterator.zip` (false) and `Iterator.zipKeyed` (true): a helper of kind 7. -/
   | iteratorZip (keyed : Bool)
   /-- `Promise.race` (0) and `Promise.allSettled` (1) (§27.2.4.5, §27.2.4.2), and the

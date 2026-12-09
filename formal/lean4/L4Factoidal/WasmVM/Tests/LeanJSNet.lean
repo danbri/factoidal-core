@@ -223,14 +223,16 @@ def dynImport : Except String (List String) :=
 #guard importLog "import('/w.mjs').then(m => console.log(m.v));"
     [("/w.mjs", "export const v = await Promise.resolve(7);")] == .ok ["7"]
 
--- Expected failure, https://github.com/danbri/factoidal-core/issues/505 (Intl): the page realm
--- has no `Intl`. Observable Plot calls `new Intl.NumberFormat("en-US")` when its module loads,
--- so the Hub's Rendering scores page and Hub home load no Plot module
--- (https://github.com/danbri/factoidal-core/issues/1161).
+-- `Intl` (https://github.com/danbri/factoidal-core/issues/505): the language tag foundation is
+-- there (getCanonicalLocales, Locale, supportedValuesOf, in Lean: `Intl.Tag`); the formatters
+-- (NumberFormat, DateTimeFormat and the others) are not yet. Observable Plot calls
+-- `new Intl.NumberFormat("en-US")` when its module loads, so the Hub's Rendering scores page
+-- still loads no Plot module (https://github.com/danbri/factoidal-core/issues/1161).
 def noIntl : Except String (List String) := do
-  let s ← startPage "console.log(typeof Intl);"
+  let s ← startPage ("console.log(typeof Intl, Intl.getCanonicalLocales('EN-us')[0], new Intl.Locale('en').maximize().toString(), " ++
+    "typeof Intl.NumberFormat);")
   return logOf s
 
-#guard noIntl == .ok ["undefined"]
+#guard noIntl == .ok ["object en-US en-Latn-US undefined"]
 
 end L4Factoidal.WasmVM.Tests.LeanJSNet

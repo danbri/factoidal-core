@@ -1055,7 +1055,9 @@ def prepareSource (lim : Page.Limits := {}) : Except String Session := do
     -- the Streams Standard's queue and fill plan (`WHATWG.Streams`), for the prelude's classes
     ("streams", .x .streams, 6),
     -- the Temporal proposal's calendar arithmetic and strings (`Temporal`), for the prelude
-    ("temporal", .x .temporal, 9)]
+    ("temporal", .x .temporal, 9),
+    -- ECMA-402's language tags and Intl.Locale (`Intl.Tag`), for the prelude's Intl
+    ("intl", .x .intl, 13)]
   let ((o, f), heap) := JS.evalValue heap prelude
   if let some m := failure o then throw s!"prelude: {m}"
   let ((o, api), heap) := JS.callFunction heap f .undef #[nobj]

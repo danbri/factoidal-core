@@ -178,7 +178,7 @@ def runtimeNatives : Array Native :=
     .promiseAllElement, (.x (.promiseSettleElement 0)), (.x (.promiseSettleElement 1)), (.x .proxyRevoke), (.x .promiseAnyReject),
     (.x .cloneSerialize), (.x .cloneDeserialize), (.x .classicScript), (.x .classicScriptHost),
     (.x (.asyncFromSync 3)), (.x (.asyncFromSync 4)), (.x (.asyncFromSync 5)),
-    (.x (.promiseThenableFn false)), (.x (.promiseThenableFn true)), (.x .namedGetterSet), (.x .urlPattern), (.x .streams), (.x .temporal),
+    (.x (.promiseThenableFn false)), (.x (.promiseThenableFn true)), (.x .namedGetterSet), (.x .urlPattern), (.x .streams), (.x .temporal), (.x .intl),
     (.x .capabilityExecutor), (.x .adoptClosure), (.x (.asyncDsStep false)), (.x (.asyncDsStep true)),
     (.x .asyncDsSyncWrap)]
 

@@ -10,6 +10,7 @@ import L4Factoidal.JS.JsonText
 import L4Factoidal.WHATWG.URLPattern
 import L4Factoidal.Temporal.Parse
 import L4Factoidal.Temporal.Calendar
+import L4Factoidal.Intl.Tag
 import L4Factoidal.Prim.Float16
 import L4Factoidal.Unicode.Normalization
 
@@ -4534,6 +4535,15 @@ def moreNativeDate (core : CoreFn H) (r : Realm) (id : Native) (thisV : Value) (
             | .int i => num i | .str t => .str t | .bool b => .bool b | .undef => .undef)
         | .error m => if m.startsWith "TypeError: " then throwErr .type (m.drop 11).toString else throwErr .range m
       | _ => throwErr .type "temporal: unknown operation"
+    | (.x .intl) =>
+      -- `n.intl(op, ...strings)`: `Intl.Tag.op`; an answer `none` is `undefined`
+      let k := match argD args 0 with | .num x => if x.isFinite && x ≥ 0 then x.toUInt64.toNat else 0 | _ => 0
+      let xs : Array String := (args.extract 1 args.size).map fun v => match v with
+        | .str s => Str.toHost s
+        | _ => ""
+      match Intl.Tag.op k xs with
+      | .ok outs => newArray (outs.toArray.map fun o => match o with | some t => Value.str (Str.ofHost t) | none => .undef)
+      | .error m => throwErr .range m
     | (.x .dateUTC) =>
       let mut xs : Array Float := #[]
       for i in [0:min 7 args.size] do xs := xs.push (← core.toNum args[i]!)
@@ -5677,6 +5687,7 @@ def moreNative (core : CoreFn H) (id : Native) (thisV : Value) (args : Array Val
     | (.x (.asyncDsStep _)) => moreNativeAsyncDisposable core r id thisV args newTarget
     | (.x .iteratorDispose) => moreNativeDisposable core r id thisV args newTarget
     | (.x .temporal) => moreNativeDate core r id thisV args newTarget
+    | (.x .intl) => moreNativeDate core r id thisV args newTarget
     | (.x .errorIsError) => moreNativeObject core r id thisV args newTarget
     | (.x .promiseTry) => moreNativePromise core r id thisV args newTarget
     | (.x (.regexpSym _)) => moreNativeString core r id thisV args newTarget

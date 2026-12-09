@@ -13087,6 +13087,119 @@
     return Temporal;
   };
   lazy('Temporal', () => typeof n.temporal !== 'function' ? undefined : makeTemporal());
+  // ---- Intl (ECMA-402): language tags, Intl.getCanonicalLocales, Intl.Locale,
+  // Intl.supportedValuesOf. Every decision (tag syntax, canonical form, CLDR aliases, likely
+  // subtags, which option values are valid) is Lean's (n.intl: L4Factoidal.Intl.Tag); this block
+  // reads the arguments in the order ECMA-402 reads them and holds the objects.
+  const makeIntl = () => {
+    const I = n.intl;
+    const isObj = x => (typeof x === 'object' && x !== null) || typeof x === 'function';
+    const RE = m => new RangeError(m), TE = m => new TypeError(m);
+    const locales = new WeakMap();
+    const canon = tag => { const r = I(0, tag)[0]; if (r === undefined) throw RE(`Incorrect locale information provided: ${tag}`); return r; };
+    const toLength = v => { const x = Math.trunc(Number(v)); return x > 0 ? Math.min(x, 2 ** 53 - 1) : 0; };
+    // CanonicalizeLocaleList (§9.2.1)
+    const canonicalizeLocaleList = list => {
+      if (list === undefined) return [];
+      if (list === null) throw TE('Cannot convert null to an object');
+      const O = (typeof list === 'string' || locales.has(list)) ? [list] : Object(list);
+      const len = toLength(O.length), seen = [];
+      for (let k = 0; k < len; k++) {
+        const pk = String(k);
+        if (!(pk in O)) continue;
+        const v = O[pk];
+        if (typeof v !== 'string' && !isObj(v)) throw TE('a locale must be a string or an object');
+        const c = canon(locales.has(v) ? locales.get(v).tag : toStr(v));
+        if (!seen.includes(c)) seen[seen.length] = c;
+      }
+      return seen;
+    };
+    const Intl = {};
+    const method = (o, name, f) => Object.defineProperty(o, name, { value: f, writable: true, configurable: true, enumerable: false });
+    method(Intl, 'getCanonicalLocales', { getCanonicalLocales(locales) { return canonicalizeLocaleList(locales); } }.getCanonicalLocales);
+    // a string option that must have a valid syntax (Lean's check `what`)
+    const toStr = v => { if (typeof v === 'symbol') throw TE('Cannot convert a Symbol value to a string'); return String(v); };
+    const strOpt = (o, name, what) => {
+      const v = o[name];
+      if (v === undefined) return undefined;
+      const x = toStr(v);
+      if (I(5, what, x)[0] !== '1') throw RE(`${name}: '${x}' is not a valid value`);
+      return x;
+    };
+    const enumOpt = (o, name, values) => {
+      const v = o[name];
+      if (v === undefined) return undefined;
+      const x = toStr(v);
+      if (!values.includes(x)) throw RE(`${name}: '${x}' is not one of ${values.join(', ')}`);
+      return x;
+    };
+    const WEEKDAYS = { '0': 'sun', '1': 'mon', '2': 'tue', '3': 'wed', '4': 'thu', '5': 'fri', '6': 'sat', '7': 'sun' };
+    const slot = (o, what) => { const s = isObj(o) ? locales.get(o) : undefined; if (!s) throw TE(`${what}: the receiver is not an Intl.Locale`); return s; };
+    const parts = s => s.parts || (s.parts = I(1, s.tag));
+    class Locale {
+      constructor(tag, options = undefined) {
+        if (new.target === undefined) throw TE("Constructor Intl.Locale requires 'new'");
+        if (typeof tag !== 'string' && !isObj(tag)) throw TE('the tag must be a string or an object');
+        tag = locales.has(tag) ? locales.get(tag).tag : toStr(tag);
+        const o = options === undefined ? Object.create(null) : (options === null ? (() => { throw TE('Cannot convert null to an object'); })() : Object(options));
+        const c = canon(tag);
+        const lang = strOpt(o, 'language', 'language'), script = strOpt(o, 'script', 'script');
+        const region = strOpt(o, 'region', 'region'), variants = strOpt(o, 'variants', 'variants');
+        const ca = strOpt(o, 'calendar', 'type'), co = strOpt(o, 'collation', 'type');
+        let fw = o.firstDayOfWeek;
+        if (fw !== undefined) { fw = toStr(fw); fw = WEEKDAYS[fw] ?? fw; if (I(5, 'type', fw)[0] !== '1') throw RE(`firstDayOfWeek: '${fw}' is not valid`); }
+        const hc = enumOpt(o, 'hourCycle', ['h11', 'h12', 'h23', 'h24']);
+        const kf = enumOpt(o, 'caseFirst', ['upper', 'lower', 'false']);
+        let kn = o.numeric;
+        if (kn !== undefined) kn = String(!!kn);
+        const nu = strOpt(o, 'numberingSystem', 'type');
+        const r = I(4, c, lang ?? '', script ?? '', region ?? '', variants ?? '', ca ?? '', co ?? '', fw ?? '', hc ?? '', kf ?? '', kn ?? '', nu ?? '')[0];
+        locales.set(this, { tag: r });
+      }
+      maximize() { const s = slot(this, 'maximize'); return new Locale(I(2, s.tag)[0]); }
+      minimize() { const s = slot(this, 'minimize'); return new Locale(I(3, s.tag)[0]); }
+      toString() { return slot(this, 'toString').tag; }
+      toJSON() { return slot(this, 'toJSON').tag; }
+      // Locale info (§14.3): every value is Lean's (n.intl op 6), from the tag and CLDR data
+      getCalendars() { return I(6, slot(this, 'getCalendars').tag, 'ca'); }
+      getCollations() { return I(6, slot(this, 'getCollations').tag, 'co'); }
+      getHourCycles() { return I(6, slot(this, 'getHourCycles').tag, 'hc'); }
+      getNumberingSystems() { return I(6, slot(this, 'getNumberingSystems').tag, 'nu'); }
+      getTimeZones() { const r = I(6, slot(this, 'getTimeZones').tag, 'tz'); return r.length === 0 ? undefined : r; }
+      getTextInfo() { const r = I(6, slot(this, 'getTextInfo').tag, 'dir'); const o = {}; o.direction = r.length === 0 ? undefined : r[0]; return o; }
+      getWeekInfo() {
+        const r = I(6, slot(this, 'getWeekInfo').tag, 'week');
+        const o = {}; o.firstDay = +r[0]; o.weekend = r.slice(2).map(Number); return o;
+      }
+      get baseName() { return parts(slot(this, 'baseName'))[4]; }
+      get calendar() { return parts(slot(this, 'calendar'))[5]; }
+      get collation() { return parts(slot(this, 'collation'))[6]; }
+      get firstDayOfWeek() { return parts(slot(this, 'firstDayOfWeek'))[7]; }
+      get hourCycle() { return parts(slot(this, 'hourCycle'))[8]; }
+      get caseFirst() { return parts(slot(this, 'caseFirst'))[9]; }
+      get numeric() { const v = parts(slot(this, 'numeric'))[10]; return v === '' || v === 'true'; }
+      get numberingSystem() { return parts(slot(this, 'numberingSystem'))[11]; }
+      get language() { return parts(slot(this, 'language'))[0]; }
+      get script() { return parts(slot(this, 'script'))[1]; }
+      get region() { return parts(slot(this, 'region'))[2]; }
+      get variants() { return parts(slot(this, 'variants'))[3]; }
+    }
+    Object.defineProperty(Locale.prototype, Symbol.toStringTag, { value: 'Intl.Locale', configurable: true });
+    Object.defineProperty(Locale, 'prototype', { writable: false });
+    method(Intl, 'Locale', Locale);
+    // the values this engine supports, sorted (§8.3.2)
+    const SUPPORTED = { calendar: ['buddhist', 'coptic', 'ethioaa', 'ethiopic', 'gregory', 'hebrew', 'indian', 'islamic-civil', 'islamic-tbla',
+      'iso8601', 'japanese', 'persian', 'roc'], collation: [], currency: [], numberingSystem: ['latn'], timeZone: ['UTC'], unit: [] };
+    method(Intl, 'supportedValuesOf', { supportedValuesOf(key) {
+      const k = toStr(key);
+      if (!Object.prototype.hasOwnProperty.call(SUPPORTED, k)) throw RE(`supportedValuesOf: '${k}' is not a supported key`);
+      return SUPPORTED[k].slice();
+    } }.supportedValuesOf);
+    Object.defineProperty(Intl, Symbol.toStringTag, { value: 'Intl', configurable: true });
+    return Intl;
+  };
+  lazy('Intl', () => typeof n.intl !== 'function' ? undefined : makeIntl());
+
   // ---- end of Temporal -------------------------------------------------------------------
 
   // ---- HTML §8.3: atob, btoa (forgiving-base64 of Infra, in Lean) ---------------------------
