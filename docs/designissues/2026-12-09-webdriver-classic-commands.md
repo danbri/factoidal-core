@@ -60,7 +60,8 @@ the subtests that lost a pass. To see a value inside a wdspec test, put it in an
 message: the runner drops pytest's own output.
 
 Results on Linux x86-64, WPT 6bb79b12e9, BubblePopJS (base 791b9705): 877 pass of 3,890 before
-this work; 3,245 after the third step (3ced6593); the issue has each step.
+this work; 3,245 after the third step (3ced6593); 3,288 after file upload with the option on
+(engine b18 of 2026-12-09); the issue has each step.
 
 ## 4. Open, with the reason
 
@@ -70,5 +71,18 @@ this work; 3,245 after the third step (3ced6593); the issue has each step.
   endpoint.
 - Window states (about 50): maximize, minimize and fullscreen need the page to see the window
   (`screen`, `outerWidth`, `document.hidden`); the screen size is a constant of the glue today.
-- File upload (about 18): Send Keys to a file input needs the remote end to read local files.
+- File upload: done 2026-12-09 behind `--dangerously-enable-webdriver-file-read` (owner, relayed:
+  "2. yes"). Lean decides the paths (`Page.filePaths`: an empty text and more than one path for an
+  input with no `multiple` are `invalid argument`), refuses without the token of
+  `Risk.webdriverFileRead` (`Page.fileRead`: `unsupported operation`, and no path goes to the
+  host), checks the host's read (`Page.filesOf`: a file that is not there, or larger than
+  `Page.maxFileBytes`, is `invalid argument`) and appends for `multiple`; the WPT runner reads the
+  files (`readFiles`, then the engine action `webdriverFiles`); `Page.setFilesBody` gives them to
+  the input and fires `input` and `change`. With the option: `file_upload.py` 17 of 18 (then 18
+  of 18 with the next item), `events.py` 5 of 5. Without it, every file upload test answers
+  `unsupported operation`. The page's `value` of a file input follows HTML's mode "filename".
+- `<input hidden>` was laid out: the user agent sheet's `input { display: inline-block }` won over
+  the default of the `hidden` attribute. The sheet now has HTML's
+  `[hidden]:not([hidden=until-found i]):not(embed) { display: none }` (a mechanism shared with every
+  form control, found by `test_strict_hidden`).
 - Cross-origin frames (about 50 across files).

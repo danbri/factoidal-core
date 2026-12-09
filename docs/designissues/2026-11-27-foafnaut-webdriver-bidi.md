@@ -136,7 +136,8 @@ plus an open issue: https://github.com/danbri/factoidal-core/issues/1203 (WebDri
 shortfalls).
 
 1. One top-level context only: `getTree` reports no child contexts for iframes.
-2. `browsingContext.create` and `close` are `unknown command` (stage 2).
+2. ~~`browsingContext.create` and `close` are `unknown command` (stage 2).~~ Done 2026-12-09
+   (section 9).
 3. No event is sent, although subscriptions are accepted.
 4. No limit on the size of a message or the number of open connections (I13).
 5. `navigate` with `wait` absent, `none` or `interactive` waits for the load, not for the commit
@@ -150,4 +151,35 @@ shortfalls).
 
 ## 9. Measurements
 
-None yet.
+2026-12-09 (https://github.com/danbri/factoidal-core/issues/1547), Linux x86-64, native engine,
+BubblePopJS, the 443 files of `webdriver/tests/bidi/` (6,523 to 6,669 subtests; the count depends
+on how far each file gets), same machine and WPT tree:
+
+- Before (engine of 8aa7f76e, no WebSocket listener): 0 pass of 6,669.
+- Stage 1 wired (engine actions `bidiConnect`, `bidi`, `bidiClose`; the runner upgrades WebSocket
+  requests on the endpoint's port): 26 pass of 6,523.
+- Stage 2 (`browsingContext.create`, `close`, `activate`, `input.releaseActions`) and the
+  runner's `webdriverEndSession` after a stopped client: 242 pass of 6,523.
+
+Two findings of the first runs:
+
+1. The WPT BiDi client (`tools/webdriver/webdriver/bidi/client.py`) requires the path of
+   `webSocketUrl` to be exactly `/session/<id>`. Ours starts with the secret. The test client is
+   adjusted in `tests/browser-wpt/wdspec-run.py` (the check sees the path without the secret; the
+   client connects to the whole URL), as it already is for classic requests. The endpoint does not
+   change.
+2. A file whose tests wait for events that the engine does not send is stopped at the runner's
+   time limit with its session open; every later file then failed at setup (`StopAsyncIteration`
+   from the `bidi_session` fixture: New Session refused, a session is active). The runner now ends
+   that session through the engine action `webdriverEndSession`, which only the host sends.
+
+How a context maps to the engine (stage 2): each BiDi top-level context is a window of
+`WebDriver.Window.State`. The engine shows the page of one window; when `create` (not
+`background`), `close` of the shown window or `activate` changes the window it shows, the engine
+answers `navigate: about:blank` and the host loads it. The pages of other windows are not kept,
+as for classic Switch To Window.
+
+Largest remaining groups (b18 run, subtests that are not passing): `script.evaluate` and
+`script.callFunction` (878 subtests directly, and the fixtures of many other directories), the
+`network` module (about 1,300), `input.performActions` (659), `browsingContext.locateNodes` (204),
+`browser.createUserContext` (180), events (none is sent yet, item 3 of section 7).
