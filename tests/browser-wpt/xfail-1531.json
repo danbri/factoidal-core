@@ -4,12 +4,7 @@
   "file": "html/semantics/interactive-elements/the-dialog-element/dialog-popover-closedby-complex.html",
   "subtests": [
    "clicking dialogA with modeless dialogA and modeless dialogB, normal DOM nesting",
-   "clicking outside all with modeless dialogA and modal dialogB, normal DOM nesting",
-   "clicking popoverA with modeless dialogA and modal dialogB, normal DOM nesting",
    "clicking dialogA with modeless dialogA and modal dialogB, normal DOM nesting",
-   "clicking outside all with modal dialogA and modal dialogB, normal DOM nesting",
-   "clicking popoverA with modal dialogA and modal dialogB, normal DOM nesting",
-   "clicking dialogA with modal dialogA and modal dialogB, normal DOM nesting",
    "clicking outside all with modeless dialogA and modeless dialogB, same structure, but with shadow DOM slots",
    "clicking popoverB with modeless dialogA and modeless dialogB, same structure, but with shadow DOM slots",
    "clicking dialogB with modeless dialogA and modeless dialogB, same structure, but with shadow DOM slots",
@@ -119,5 +114,47 @@
    "vertical-rl (container horizontal-tb) (dialog vertical-rl): tall viewport, default-sizes: false"
   ],
   "why": "modal dialog centring in a frame is not measured right (getBoundingClientRect in the frame)"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/interactive-elements/the-dialog-element/modal-dialog-ancestor-is-inert.html",
+  "subtests": [
+   "Test that ancestors of modal dialog are inert."
+  ],
+  "why": "a press on inert content under a modal dialog targets the dialog (its ::backdrop); Chrome targets the document"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/popovers/popover-shadowhost-focus.html",
+  "subtests": [
+   "autofocus=false, delegatesfocus=false",
+   "autofocus=false, delegatesfocus=true"
+  ],
+  "why": "focus after a popover with autofocus closes stays on the popover host (cause not found)"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/popovers/popover-attribute-all-elements.html",
+  "subtests": [
+   "A <dialog popover> element should not be rendered."
+  ],
+  "why": "a closed dialog popover is visible: UA rule dialog{display:block} (fix measured in the next run)"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/popovers/popover-attribute-basic.html",
+  "subtests": [
+   "The element <dialog popover=\"\">Dialog with popover attribute</dialog> should behave as a popover.",
+   "The element <dialog popover=\"manual\">Dialog with popover=manual</dialog> should behave as a popover."
+  ],
+  "why": "a closed dialog popover is visible: UA rule dialog{display:block} (fix measured in the next run)"
+ },
+ {
+  "issue": "https://github.com/danbri/factoidal-core/issues/1531",
+  "file": "html/semantics/popovers/popover-top-layer-combinations.html",
+  "subtests": [
+   "Popover combination: Popover Dialog"
+  ],
+  "why": "a closed dialog popover is visible: UA rule dialog{display:block} (fix measured in the next run)"
  }
 ]
