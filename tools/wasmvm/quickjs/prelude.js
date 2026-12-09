@@ -3929,14 +3929,8 @@
     get hidden() { return false; }
     get visibilityState() { return 'visible'; }
     // the document's referrer (HTML §3.1.3): Lean's for a navigable a form opened
-    // (HTML.FormTarget.referrer) and for a frame's document (node_query 171 "ref"); none is
-    // known for the page
-    get referrer() {
-      const id = nodeId(this), a = auxOf(id);
-      if (a !== null) return a.referrer;
-      const r = id > 0 ? n.query(id, 171, 'ref') : '';
-      return typeof r === 'string' ? r : '';
-    }
+    // (HTML.FormTarget.referrer); none is known for the page or another frame of this realm
+    get referrer() { const a = auxOf(nodeId(this)); return a === null ? '' : a.referrer; }
     // HTML §3.1.3: with no Last-Modified date known, the current local date and time, as
     // "MM/DD/YYYY hh:mm:ss"
     get lastModified() {

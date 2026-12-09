@@ -1075,26 +1075,6 @@ def domOpM (id op : Nat) (q : String) : Op String := do
     -- `q` "aux": "" when the document is not that of a navigable a form opened (`Auxiliary`),
     -- else "1" (its window's opener is the page's window) or "0", U+0000, its referrer.
     let st ← get
-    if q == "ref" then
-      -- (issue 1601) `document.referrer` of frame document `id` (HTML §3.1.3: the referrer of
-      -- the request that loaded it): the URL of its container document under the iframe's
-      -- `referrerpolicy`, else that document's policy (`ReferrerSource.answer`), to the frame's
-      -- URL (`FormTarget.referrer`, `Net.PageFetch.referrerOf`). "" when the frame's URL is not
-      -- http(s), and for a document that is not a frame's. The navigation is taken to be the
-      -- container's (an `iframe` `src`), not one that the frame's own document started.
-      match st.frames.find? (·.2 == id) with
-      | none => return ""
-      | some (el, _) =>
-        let url := ((st.docURLs.find? (·.1 == id)).map (·.2)).getD ""
-        if !(url.startsWith "http:" || url.startsWith "https:") then return ""
-        let src := L4Factoidal.HTML.ReferrerSource.answer d st.url st.frames st.docURLs st.framePolicies (d.get el).doc
-        let (srcUrl, tok) := match src.splitOn "\x00" with
-          | [u, t] => (u, t)
-          | _ => (src, "")
-        let pol := match (attrValue? d el "referrerpolicy").bind L4Factoidal.Net.ReferrerPolicy.Policy.ofAttribute with
-          | some p => p.token
-          | none => tok
-        return L4Factoidal.HTML.FormTarget.referrer "" srcUrl pol url
     if q == "aux" then
       let doc := (st.frames.find? (·.2 == id)).map (·.1)
       return match doc.bind fun el => st.auxiliaries.find? (·.el == el) with
