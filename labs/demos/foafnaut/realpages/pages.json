@@ -210,6 +210,33 @@
    "on_request": true,
    "scroll": false,
    "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
+  },
+  {
+   "id": "live-google-search",
+   "url": "https://www.google.com/search?q=web+browser",
+   "note": "Search target (issue 1600): a results page for a plain query, no login. robots.txt: User-agent * Disallow /search. Not run yet: an automated session refused the fetch; run only with the owner's go-ahead.",
+   "live_only": true,
+   "on_request": true,
+   "scroll": false,
+   "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
+  },
+  {
+   "id": "live-bing-search",
+   "url": "https://www.bing.com/search?q=web+browser",
+   "note": "Search target (issue 1600): a results page for a plain query, no login. robots.txt: User-agent * Disallow /search. Not run yet: an automated session refused the fetch; run only with the owner's go-ahead.",
+   "live_only": true,
+   "on_request": true,
+   "scroll": false,
+   "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
+  },
+  {
+   "id": "live-duckduckgo-search",
+   "url": "https://duckduckgo.com/?q=web+browser",
+   "note": "Search target (issue 1600): a results page for a plain query, no login. robots.txt allows query strings at the root (/?*); /html and /lite are disallowed.",
+   "live_only": true,
+   "on_request": true,
+   "scroll": false,
+   "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
   }
  ]
 }

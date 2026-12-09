@@ -3,7 +3,12 @@
 Tracking: https://github.com/danbri/factoidal-core/issues/1600 (real-page survey: YouTube and social login pages).
 
 Owner, 2026-12-09, verbatim: "How far are we from: Playing popular video sites esp YouTube / Logging into
-popular social media sites - IG, X, FB, etc?" then "Yes - add those to target pages".
+popular social media sites - IG, X, FB, etc?" then "Yes - add those to target pages". Later the same day, verbatim, relayed by the coordinator: "We should
+finish test262 and get wpt for html and css into high 90s before targeting specific socials. Oh also search
+engines." So this record is measurement only. No engine work aims at these sites before test262 is
+finished and the WPT `html/` and `css/` scores are in the high 90s. The plan in section 8 is the order
+after that point; the gaps of stage L0 are general engine mechanisms that WPT also measures, so WPT work
+may close them first.
 
 ## 1. Result
 
@@ -105,7 +110,19 @@ listener) and the running of a module script element that is inserted by a scrip
 HTTP 429 `text/html` at the first request, in both runs, 1 request, 0 rows. The site refused the address
 before any engine behaviour. No engine gap can be measured from a cloud address.
 
-### 3.5 Run in realpages.yml
+### 3.5 Search engine results pages
+
+Added as live targets with the same rules (`live_only`, `on_request`, one load, no login), for the query
+`web browser`: `live-google-search` https://www.google.com/search?q=web+browser,
+`live-bing-search` https://www.bing.com/search?q=web+browser,
+`live-duckduckgo-search` https://duckduckgo.com/?q=web+browser.
+
+Not measured. The permission check of the automated session refused the run (reason: unauthorized
+access). robots.txt, `User-agent: *`: google.com `Disallow: /search`; bing.com `Disallow: /search`;
+duckduckgo.com allows a query at the root (`Allow: /?*`) and disallows `/html` and `/lite`. A run needs the
+owner's go-ahead (section 9).
+
+### 3.6 Run in realpages.yml
 
 Dispatched on `danbri/factoidal-builds` branch `wip/1600-sites`, engine release
 `build-9fae60660886-foafnaut-linux-x86_64`, survey tools `wip/1600-sites`, record off:
@@ -205,6 +222,9 @@ Rules for this work:
 | instagram.com | `Disallow: /` | robots.txt header: automated collection is prohibited without written permission; Meta's Automated Data Collection Terms apply (https://www.facebook.com/legal/automated_data_collection_terms) |
 | x.com | `Disallow: /`, `Crawl-delay: 1` | The Terms of Service forbid crawling or scraping "in any form, for any purpose without our prior written consent" (https://x.com/tos) |
 | facebook.com | `Disallow: /` | as Instagram (Meta) |
+| google.com | `Disallow: /search` | not checked |
+| bing.com | `Disallow: /search` | not checked |
+| duckduckgo.com | root query allowed (`Allow: /?*`); `/html`, `/lite` disallowed | not checked |
 
 What the survey does about this: no snapshot of these pages is made or vendored (`snapshot.ts` skips a
 `live_only` page); the survey keeps no page content in git (the record is deleted after the run; the
@@ -275,6 +295,8 @@ owner decision.
    named with `--only`)? Their robots.txt disallows all agents (Instagram, X, Facebook), and the terms of
    all four restrict automated access.
 2. A video decoder on Linux (stage V3): which codecs, from which source.
+3. The search results pages (section 3.5): may a session load them for the survey? An automated session
+   refused the load; Google and Bing disallow `/search` in robots.txt, DuckDuckGo allows its root query.
 
 ## 10. How to repeat
 
