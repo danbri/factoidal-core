@@ -1991,7 +1991,7 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
       let b ← turnBytes
       let wEnt := workerEntropyOf id b
       let lim := { lim with mayBlock := network && mentionsXhr scripts }
-      let begin := LeanJS.startBegin base dom url lim reads { instructionsPerMs := rate }
+      let begin := LeanJS.startBegin base dom url lim reads { instructionsPerMs := rate } (resolved := mods.resolved)
       -- a page that may make sync requests stops at the first classic script that waits for an
       -- answer and keeps the point (`LeanJS.startUntil`); any other page runs them all (`LeanJS.start`)
       -- a host that gave a step budget (`sliceSteps`) gets the start in slices (`startRestSliced`)

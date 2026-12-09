@@ -20910,7 +20910,25 @@
       const text = typeof src === 'string' ? '' : kids(id).filter(k => info(k, 0) === 3).map(k => str(k, 3) ?? '').join('');
       if (typeof src !== 'string' && text === '') return;
       fresh.delete(id);
-      if (n.query(id, 183, '') !== 'classic') return;
+      const kind = n.query(id, 183, '');
+      // An import map (HTML "prepare the script element" steps 23.1 and 24.2): one with `src`
+      // fires `error`; an inline one is registered by Lean (node_query 138, HTML.ImportMap),
+      // whose answer is the error to report at the window, if any.
+      if (kind === 'importmap') {
+        if (typeof src === 'string') { Promise.resolve().then(() => fire(el, 'error')); return; }
+        const nonce = n0.attr(id, 'nonce');
+        if (cspBlocksInline(true, true, typeof nonce === 'string' ? nonce : '', text, id)) { flushViolations(); return; }
+        const r = n.query(id, 138, text);
+        if (typeof r === 'string' && r !== '') {
+          const msg = r.slice(2);
+          report(r[0] === 'S' ? new SyntaxError(msg) : new TypeError(msg));
+        }
+        return;
+      }
+      // A module script: Lean's module loader fetches, resolves (with the document's import
+      // map) and runs its graph, then fires `load` or `error` (node_query 139).
+      if (kind === 'module') { n.query(id, 139, ''); return; }
+      if (kind !== 'classic') return;
       // Content Security Policy: an inline script by its nonce or the digest of its text, an
       // external one by its URL and nonce (script-src-elem); a script the policy forbids does
       // not run, and an external one fires `error` as a failed load does
@@ -20942,6 +20960,12 @@
       n.setText = (id2, value) => (fresh.size ? after(setText0(id2, value)) : setText0(id2, value));
     };
   }
+  // HTMLScriptElement.supports(type): Lean's answer (HTML.ImportMap.supports, node_query 158).
+  Object.defineProperty(named.HTMLScriptElement, 'supports', {
+    value: function supports(type) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'supports' on 'HTMLScriptElement': 1 argument required, but only 0 present.");
+      return n.query(0, 158, String(type)) === '1';
+    }, writable: true, configurable: true, enumerable: true });
   // ==== end dynscripts ====================================================================
 
   // ==== imagesource: the image an img element asks for (HTML §4.8.4.3) =====================

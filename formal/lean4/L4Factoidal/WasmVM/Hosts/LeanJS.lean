@@ -852,6 +852,50 @@ namespace or the error; for the others it asks the prelude for the requests not 
 `import()` call is resolved against the document's base URL (not yet the base of the module or
 the frame document that called it). -/
 
+/-- The loader job of module script element `id` of document `doc` (inline, or with `src`
+resolved against the document's base URL), or `none` when its `src` is empty or does not parse
+(the element then gets `error`). -/
+def moduleJobOf (d : Page.DomHost) (id doc : Nat) : Option LeanJSModules.DynJob :=
+  let base := d.documentBase doc
+  let cred := ((Hosts.Dom.attrValue? d.dom id "crossorigin").map (·.trimAscii.toString.toLower)) == some "use-credentials"
+  match Hosts.Dom.attrValue? d.dom id "src" with
+  | some src =>
+    (if src.isEmpty then none else (WHATWG.URL.parseUrl src (some base)).map (·.serialize)).map fun u =>
+      { target := .url u, node := some id, credentials := cred, doc }
+  | none => some { target := .inline base ((d.dom.textContent id).getD ""), node := some id, credentials := cred, doc }
+
+/-- Give the module scripts that page scripts inserted to the loader (a job each, in the
+document's import map), or fire `error` at one whose `src` does not parse. -/
+def Session.takeInserted (s : Session) : Session := Id.run do
+  let d := s.host.dom.ensureBases
+  let ins := d.modules.inserted
+  let mut s := s.setHost { s.host with dom := { d with modules := { d.modules with inserted := #[] } } }
+  for id in ins do
+    let doc := Hosts.Dom.docOf s.host.dom.dom id
+    match moduleJobOf s.host.dom id doc with
+    | some j =>
+      if s.dyn.jobs.size < LeanJSModules.maxDynJobs then
+        s := { s with dyn := { s.dyn with jobs := s.dyn.jobs.push j } }
+    | none => s := (s.dispatchOnly id "error").1
+  return s
+
+/-- Resolve the specifier of an `import()` call with the page document's import map; on success
+the session keeps the record in the resolved module set. -/
+def Session.resolveImport (s : Session) (base spec : String) : Except String String × Session :=
+  match (s.host.dom.modules.globalOf 0).resolve base spec with
+  | (.error msg, _) => (.error msg, s)
+  | (.ok u, g) => (.ok u, s.setHost { s.host with dom := { s.host.dom with modules := s.host.dom.modules.setGlobal 0 g } })
+
+/-- Try to have the graph of job `j` with the import map of its document. -/
+def Session.attemptJob (s : Session) (j : LeanJSModules.DynJob) :
+    Except (Array String) (LeanJSModules.Loader × LeanJSModules.Entry) :=
+  ({ s.dyn with l := { s.dyn.l with imap := s.host.dom.modules.globalOf j.doc } }).attempt j.target
+
+/-- Commit the loader of a job of document `doc`, with its import map back on the document. -/
+def Session.commitLoader (s : Session) (doc : Nat) (l : LeanJSModules.Loader) : Session :=
+  let s := { s with dyn := { s.dyn with l } }
+  s.setHost { s.host with dom := { s.host.dom with modules := s.host.dom.modules.setGlobal doc l.imap } }
+
 /-- The most rounds of `serveModules` after one checkpoint. -/
 def maxImportRounds : Nat := 64
 
@@ -933,9 +977,10 @@ def Session.modulesRound (s : Session) : Session × Bool := Id.run do
     for (spec, ty, pid) in q do
       if ty != "" then
         s := s.rejectImport pid .type s!"import(): a module of type '{ty}' is not supported"
-      else match LeanJSModules.resolveSpecifier spec base with
-        | none => s := s.rejectImport pid .type s!"Failed to resolve module specifier \"{spec}\": import maps are not supported, and a relative specifier must start with \"/\", \"./\" or \"../\""
-        | some u =>
+      else match s.resolveImport base spec with
+        | (.error msg, _) => s := s.rejectImport pid .type msg
+        | (.ok u, s') =>
+          s := s'
           if s.dyn.jobs.size ≥ LeanJSModules.maxDynJobs then
             s := s.rejectImport pid .type "import(): too many module loads at once"
           else s := { s with dyn := { s.dyn with jobs := s.dyn.jobs.push { target := .url u, promise := some pid } } }
@@ -948,6 +993,10 @@ def Session.modulesRound (s : Session) : Session × Bool := Id.run do
       if s.dyn.jobs.size ≥ LeanJSModules.maxDynJobs then
         s := (s.api? "workletDone" #[.num (Float.ofNat id), .bool false]).1
       else s := { s with dyn := { s.dyn with jobs := s.dyn.jobs.push { target := .url u, credentials := cred, worklet := some id } } }
+  -- the module scripts that page scripts inserted (`Hosts.Dom` op 139)
+  if !s.host.dom.modules.inserted.isEmpty then
+    moved := true
+    s := s.takeInserted
   -- the answers that came
   let ans := (s.heap.host.map (·.modAnswers)).getD #[]
   if !ans.isEmpty then
@@ -973,9 +1022,9 @@ def Session.modulesRound (s : Session) : Session × Bool := Id.run do
       | some k => keep := keep.push k
       | none => moved := true
     | none =>
-      match s.dyn.attempt j.target with
+      match s.attemptJob j with
       | .ok (l, e) =>
-        s := { s with dyn := { s.dyn with l } }
+        s := s.commitLoader j.doc l
         let (s', k) := s.finishJob j e
         s := s'
         ran := true
@@ -998,7 +1047,7 @@ most `maxImportRounds` rounds). A session with no `import()` call, no answer and
 evaluating does nothing. -/
 def Session.serveModules (s : Session) : Session := Id.run do
   let busy := fun (s : Session) =>
-    !(s.heap.importQueue.getD #[]).isEmpty || !((s.heap.host.map (·.modAnswers)).getD #[]).isEmpty ||
+    !(s.heap.importQueue.getD #[]).isEmpty || !s.host.dom.modules.inserted.isEmpty || !((s.heap.host.map (·.modAnswers)).getD #[]).isEmpty ||
       !((s.heap.host.map (·.workletReqs)).getD #[]).isEmpty ||
       s.dyn.jobs.any (·.root.isSome)
   if !busy s then return s
@@ -1032,6 +1081,47 @@ def engine : PageEvents.Engine Session :=
     callbackOnly := Session.callbackOnly, release := Session.release, runJobs := Session.runJobs,
     lastFrame := Session.lastFrame, setLastFrame := fun s f => { s with lastFrame := f } }
 
+/-! ## Import maps of parsed documents (`HTML.ImportMap`)
+
+HTML "prepare the script element" for a parsed `importmap` script: an inline one is parsed and
+registered at once ("register an import map"), its error to rethrow is reported at the window;
+one with `src` fires `error` (a task). The parsed import maps of the page are registered in
+tree order, each before the first classic script after it (`registerImportMaps`), the rest
+before the module scripts run (https://github.com/danbri/factoidal-core/issues/1582). -/
+
+/-- Register the parsed `importmap` script elements with a node in `[lo, hi)`. -/
+def Session.registerImportMapRange (s : Session) (lo hi : Nat) : Session := Id.run do
+  let mut s := s
+  for id in [lo:hi] do
+    let n := s.host.dom.dom.get id
+    if !(DOM.Dom.isHtmlElement n "script" && LeanJSModules.kindOf n == .importmap) then continue
+    if (Hosts.Dom.attrValue? s.host.dom.dom id "src").isSome then
+      s := engine.setLoop s ((engine.loop s).queueTask .domManipulation 0 (some { type := "error", target := id }))
+      continue
+    let text := (s.host.dom.dom.textContent id).getD ""
+    if text.isEmpty then continue
+    let doc := Hosts.Dom.docOf s.host.dom.dom id
+    let d := s.host.dom.ensureBases
+    let (g, _, err) := (d.modules.globalOf doc).register text (d.documentBase doc)
+    s := s.setHost { s.host with dom := { d with modules := d.modules.setGlobal doc g } }
+    if let some e := err then s := s.reportNew e.isSyntax e.msg
+  return s
+
+/-- Register the page's parsed import maps with a node below `upTo` that are not registered yet
+(only the nodes the parser made: `bases.parsed`). -/
+def Session.registerImportMaps (s : Session) (upTo : Nat) : Session :=
+  let m := s.host.dom.modules
+  let hi := min upTo (s.host.dom.bases.parsed.getD s.host.dom.dom.size)
+  if hi ≤ m.scanned then s else
+  let s := s.setHost { s.host with dom := { s.host.dom with modules := { m with scanned := hi } } }
+  let s := s.registerImportMapRange m.scanned hi
+  -- at the end of the parsed nodes: the specifiers that the start-up graphs resolved join the
+  -- page's resolved module set (after its parsed import maps, which they were resolved with)
+  if hi < (s.host.dom.bases.parsed.getD s.host.dom.dom.size) || s.host.dom.modules.pending.isEmpty then s else
+  let m := s.host.dom.modules
+  let g := m.globalOf 0
+  s.setHost { s.host with dom := { s.host.dom with modules := { m.setGlobal 0 { g with resolved := g.resolved ++ m.pending } with pending := #[] } } }
+
 /-! ## Module scripts (`LeanJSModules`, `JS.Modules`) -/
 
 /-- Run one module script (HTML "execute the script element" for a module script): fire
@@ -1039,6 +1129,9 @@ def engine : PageEvents.Engine Session :=
 report what it threw; a microtask checkpoint after it, then `load` for an external one. -/
 def Session.runModule (s : Session) (g : JS.ModGraph) (lives : JS.ModLives) (node : Nat)
     (oc : LeanJSModules.Outcome) : Session × JS.ModLives :=
+  -- the parsed import maps after the last classic script are registered before the first
+  -- module script runs (`registerImportMaps` registers each once)
+  let s := s.registerImportMaps s.host.dom.dom.size
   match oc with
   | .fetchError => ((s.dispatchOnly node "error").1, lives)
   | .rethrow isSyntax msg => (s.reportNew isSyntax msg, lives)
@@ -1132,7 +1225,8 @@ objects. -/
 def startBegin (base : Session) (dom : Arena) (url : String) (lim : Page.Limits := {})
     (reads : Reads := {}) (time : ScriptClock := {})
     (origins : Option (L4Factoidal.HTML.Frames.Origin × L4Factoidal.HTML.Frames.Origin) := none)
-    (aboutBase : Option String := none) (aboutPolicyURL : Option String := none) : Session := Id.run do
+    (aboutBase : Option String := none) (aboutPolicyURL : Option String := none)
+    (resolved : Array L4Factoidal.HTML.ImportMap.Record := #[]) : Session := Id.run do
   let gpu := L4Factoidal.PageGpu.State.empty lim.gpuPage lim.gpuReplay
   let domHost : Page.DomHost := {
     dom := dom, commandLimit := lim.commands, logLimit := lim.logs, framing := lim.frames, gpu := gpu, url,
@@ -1142,7 +1236,9 @@ def startBegin (base : Session) (dom : Arena) (url : String) (lim : Page.Limits 
       aboutPolicies := aboutPolicyURL.toArray.map fun u => (0, u, [])
       encoding := L4Factoidal.WHATWG.Encoding.getEncoding lim.encoding
       policies := L4Factoidal.Net.Xhr.cspOf lim.csp lim.cspReportOnly lim.cspMeta }
-    selfOrigin := origins.map (·.1), parentOrigin := origins.map (·.2), hostLoads := lim.hostLoads, popupBlocker := lim.popupBlocker }
+    selfOrigin := origins.map (·.1), parentOrigin := origins.map (·.2), hostLoads := lim.hostLoads, popupBlocker := lim.popupBlocker
+    -- the specifiers that the start-up module graphs resolved (`LeanJSModules.Loaded.resolved`)
+    modules := { pending := resolved } }
   -- the page's own iframes get browsing contexts before its scripts run (as `Page.Session.startP`)
   let domHost := if domHost.framing && dom.nodes.any Hosts.Dom.frameOwner then
     let d1 := Hosts.Dom.connectFrames domHost #[0]
@@ -1164,6 +1260,7 @@ def startBegin (base : Session) (dom : Arena) (url : String) (lim : Page.Limits 
 
 /-- One classic script of a start: the current script set, the script, a checkpoint. -/
 def startScript (s : Session) (node : Nat) (src : String) : Session :=
+  let s := s.registerImportMaps node
   let (s, muted) := s.scriptMuted node
   let s := (s.api? "script" #[.num (Float.ofNat node)]).1
   engine.checkpoint (if muted then s.evalMuted src else s.eval src)
@@ -1176,6 +1273,8 @@ def startScripts (s : Session) (scripts : List (Nat × String)) : Session :=
 `load` event as a task, and the tasks due at time 0. -/
 def startFinish (s : Session) (mods : LeanJSModules.Loaded := {}) : Session := Id.run do
   let mut s := (s.api? "script" #[.num (-1)]).1
+  -- the parsed import maps after the last classic script, and the specifiers that the module
+  -- graphs resolved (the document's resolved module set)
   -- module scripts, deferred: after the classic scripts, in document order, before
   -- `DOMContentLoaded` (`document.currentScript` is null for them)
   let mut lives : JS.ModLives := #[]
@@ -1183,6 +1282,7 @@ def startFinish (s : Session) (mods : LeanJSModules.Loaded := {}) : Session := I
     let (s', lv) := s.runModule mods.graph lives node oc
     s := s'
     lives := lv
+  s := s.registerImportMaps s.host.dom.dom.size
   s := (engine.dispatch s 0 "DOMContentLoaded").1
   if Hosts.Dom.framesLoading s.host.dom then
     s := s.setHost { s.host with dom := { s.host.dom with loadWaits := true } }
@@ -1313,6 +1413,8 @@ def startModules (g : JS.ModGraph) (s : Session) (lives : JS.ModLives) :
 /-- After the module scripts of a start: `DOMContentLoaded`, and the window's `load` event
 queued as a task (or waiting for the page's frames). -/
 def startEvents (s : Session) : Session :=
+  -- the parsed import maps after the last classic script (when no module script ran)
+  let s := s.registerImportMaps s.host.dom.dom.size
   let s := (engine.dispatch s 0 "DOMContentLoaded").1
   if Hosts.Dom.framesLoading s.host.dom then
     s.setHost { s.host with dom := { s.host.dom with loadWaits := true } }
@@ -1447,6 +1549,9 @@ def loadFrame (s : Session) (el : Nat) (source : String) (scripts : Array (Nat �
   let scripts := if dom.auxiliaries.any (·.el == el) then scripts.map fun (k, src) => (k, "{" ++ src ++ "\n}") else scripts
   let mut s := s.setHost { s.host with dom }
   if let some root := root then
+    -- the frame document's parsed import maps, each before the first classic script after it
+    let mut scanned := root
+    let parsedEnd := s.host.dom.dom.size
     for (node, src) in scripts do
       let (s', muted) := s.scriptMuted (node + root)
       s := (s'.api? "script" #[.num (Float.ofNat (node + root))]).1
@@ -1458,17 +1563,10 @@ def loadFrame (s : Session) (el : Nat) (source : String) (scripts : Array (Nat �
     if !(Hosts.Dom.realmScripts dom el #[(0, "")]).isEmpty then
       let d := s.host.dom.ensureBases
       s := s.setHost { s.host with dom := d }
-      let base := d.documentBase root
       for id in d.dom.treeOrder root do
         let n := d.dom.get id
         if DOM.Dom.isHtmlElement n "script" && LeanJSModules.isModuleType n then
-          let cred := ((Hosts.Dom.attrValue? d.dom id "crossorigin").map (·.trimAscii.toString.toLower)) == some "use-credentials"
-          let job : Option LeanJSModules.DynJob := match Hosts.Dom.attrValue? d.dom id "src" with
-            | some src =>
-              (if src.isEmpty then none else (WHATWG.URL.parseUrl src (some base)).map (·.serialize)).map fun u =>
-                { target := .url u, node := some id, credentials := cred }
-            | none => some { target := .inline base ((d.dom.textContent id).getD ""), node := some id, credentials := cred }
-          match job with
+          match moduleJobOf d id root with
           | some j => s := { s with dyn := { s.dyn with jobs := s.dyn.jobs.push j } }
           | none => s := engine.setLoop s ((engine.loop s).queueTask .networking 0 (some { type := "error", target := id }))
       s := s.modulesRound.1.serveModules

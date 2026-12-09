@@ -49,6 +49,7 @@ import L4Factoidal.DOM.Forms
 import L4Factoidal.DOM.FormControls
 import L4Factoidal.HTML.Details
 import L4Factoidal.WHATWG.URL.Parser
+import L4Factoidal.HTML.ImportMap
 import L4Factoidal.DOM.Shadow
 import L4Factoidal.HTML.Frames
 import L4Factoidal.DOM.Live
@@ -232,6 +233,30 @@ structure HostEdits where
   docStates : Array (Nat × Option Nat × Nat × L4Factoidal.DOM.Editing.Flags) := #[]
   deriving Inhabited
 
+/-- The import maps of a page's documents and the module scripts that page scripts inserted
+(https://github.com/danbri/factoidal-core/issues/1582). -/
+structure ImportMaps where
+  /-- Each document's import map and resolved module set, by its root node (0: the page). -/
+  globals : Array (Nat × L4Factoidal.HTML.ImportMap.Global) := #[]
+  /-- The parsed `importmap` script elements of the page that are registered: those with a
+  node below this one (they are registered in tree order, before each classic script). -/
+  scanned : Nat := 0
+  /-- Module script elements that a page script inserted, not yet given to the loader. -/
+  inserted : Array Nat := #[]
+  /-- The specifiers that the start-up module graphs resolved, for the page's resolved module
+  set once its parsed import maps are registered (`LeanJS.Session.registerImportMaps`). -/
+  pending : Array L4Factoidal.HTML.ImportMap.Record := #[]
+  deriving Inhabited
+
+/-- The import map of document `doc`. -/
+def ImportMaps.globalOf (m : ImportMaps) (doc : Nat) : L4Factoidal.HTML.ImportMap.Global :=
+  ((m.globals.find? (·.1 == doc)).map (·.2)).getD {}
+
+def ImportMaps.setGlobal (m : ImportMaps) (doc : Nat) (g : L4Factoidal.HTML.ImportMap.Global) : ImportMaps :=
+  match m.globals.findIdx? (·.1 == doc) with
+  | some i => { m with globals := m.globals.set! i (doc, g) }
+  | none => { m with globals := m.globals.push (doc, g) }
+
 /-- The host's state: the arena and what the page asked for. -/
 structure State where
   dom : Dom
@@ -341,6 +366,10 @@ structure State where
   /-- The records and stores of Lean's own editing (`HostEdits`): one field, so that the
   many updates of this structure copy one more field, not four (binary size, issue 551). -/
   hostEdits : HostEdits := {}
+  /-- Import maps (`HTML.ImportMap`): the import map and resolved module set of each document
+  (`ImportMaps`), and the module script elements that a page script inserted, for the session's
+  module loader. One field, as `hostEdits`. -/
+  modules : ImportMaps := {}
   deriving Inhabited
 
 /-- Bounds, as in `WebRenderScript`. A string a script gives the DOM (text, an attribute

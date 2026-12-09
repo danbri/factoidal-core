@@ -15,8 +15,11 @@ makes the requests it is told to make:
   JavaScript MIME type (`isJavaScriptMime`); its body is decoded as UTF-8 (BOM sniffed).
 * The module map is per document: a URL is fetched once, and a module that two scripts import
   is one module. Its key is the request URL; the module's base URL is the response URL.
-* A module specifier is a URL (`/`, `./`, `../` relative to the module, or absolute). A bare
-  specifier is a TypeError: import maps are not supported.
+* A module specifier is resolved by the document's import map (`HTML.ImportMap.Global.resolve`,
+  https://github.com/danbri/factoidal-core/issues/1582): its scopes and imports, else a URL
+  (`/`, `./`, `../` relative to the module, or absolute); a bare specifier that no rule maps is
+  a TypeError. The start-up loader uses the import map of the document's parsed inline
+  `importmap` scripts, in tree order (`staticImportMap`).
 * Fetching uses the sync answers of a start (`netSync`): the requests are made one at a time
   in a fixed order, and the start is made again with each answer; no script runs until the
   whole graph is there, so nothing runs twice.
@@ -30,6 +33,8 @@ import L4Factoidal.JS.Modules
 import L4Factoidal.Net.Xhr
 import L4Factoidal.WHATWG.Encoding.Core
 import L4Factoidal.DOM.Arena
+import L4Factoidal.HTML.ImportMap
+import L4Factoidal.HTML.ScriptType
 
 namespace L4Factoidal.WasmVM.Hosts.LeanJSModules
 open L4Factoidal
@@ -73,7 +78,7 @@ inductive Entry where
 /-- A request of a module: the module map's entry, or a specifier that is not a URL. -/
 inductive Child where
   | entry (e : Entry)
-  | unresolved (spec : String)
+  | unresolved (spec : String) (msg : String)
   deriving Inhabited, BEq, Repr
 
 /-- What a module script does. -/
@@ -118,6 +123,8 @@ structure Loader where
   single module script" takes them from the fetch options): `""` names none. -/
   referrer : String := ""
   policy : Net.ReferrerPolicy.Policy := .default
+  /-- The import map that resolves the specifiers, and its resolved module set. -/
+  imap : HTML.ImportMap.Global := {}
   deriving Inhabited
 
 /-- Follow a transfer through the answers: the response, why it failed, or `none` when the
@@ -228,9 +235,10 @@ def visitKids : Nat → Loader → Nat → List String → Bool → Loader × Bo
   | _ + 1, l, _, [], _ => (l, true)
   | n + 1, l, i, spec :: rest, cred =>
     let base := (l.graph[i]?.map (·.url)).getD ""
-    match resolveSpecifier spec base with
-    | none => visitKids n (addKid l i spec (.unresolved spec)) i rest cred
-    | some u =>
+    match l.imap.resolve base spec with
+    | (.error msg, _) => visitKids n (addKid l i spec (.unresolved spec msg)) i rest cred
+    | (.ok u, imap) =>
+      let l := { l with imap }
       match visit n l u cred with
       | (l, none) => (l, false)
       | (l, some e) => visitKids n (addKid l i spec (.entry e)) i rest cred
@@ -250,7 +258,7 @@ def outcome (l : Loader) (root : Entry) (external : Bool) : Outcome :=
     let firstErr := (reach.reverse.flatMap fun i => ((l.kids[i]?).getD #[]).toList).findSome? fun (_, c) =>
       match c with
       | .entry (.parseError m) => some (Outcome.rethrow true m)
-      | .unresolved s => some (.rethrow false s!"Failed to resolve module specifier \"{s}\": import maps are not supported, and a relative specifier must start with \"/\", \"./\" or \"../\"")
+      | .unresolved _ msg => some (.rethrow false msg)
       | _ => none
     firstErr.getD (.run r external)
 
@@ -280,6 +288,28 @@ def baseOf (dom : DOM.Dom) (url : String) : String := Id.run do
         return ((WHATWG.URL.parseUrl h (some url)).map (·.serialize)).getD url
   return url
 
+/-- What a script element of the document is (`HTML.ScriptType.kind`: its `type`, and the
+`language` of an HTML script). -/
+def kindOf (n : DOM.Node) : HTML.ScriptType.Kind :=
+  HTML.ScriptType.kind (attrOf n "type") (if n.ns == some DOM.htmlNS then attrOf n "language" else none)
+
+/-- An inline `importmap` script element with text (one with `src` fires `error`; one with no
+text is not prepared). -/
+def isInlineImportMap (dom : DOM.Dom) (id : Nat) : Bool :=
+  let n := dom.get id
+  DOM.Dom.isHtmlElement n "script" && kindOf n == .importmap && (attrOf n "src").isNone &&
+    !((dom.textContent id).getD "").isEmpty
+
+/-- The import map of the document's parsed inline `importmap` scripts, registered in tree order
+(HTML "register an import map"; a map with an error to rethrow is skipped: the session reports
+it, `LeanJS.Session.registerImportMaps`). -/
+def staticImportMap (dom : DOM.Dom) (base : String) : HTML.ImportMap.Global := Id.run do
+  let mut g : HTML.ImportMap.Global := {}
+  for id in dom.treeOrder 0 do
+    if isInlineImportMap dom id then
+      g := (g.register ((dom.textContent id).getD "") base).1
+  return g
+
 /-- The module script elements of the document, in tree order. -/
 def scriptsOf (dom : DOM.Dom) : Array Script := Id.run do
   let mut out := #[]
@@ -296,6 +326,8 @@ structure Loaded where
   scripts : Array (Nat × Outcome) := #[]
   /-- The sync answers the fetches used (the ones after are a script's `XMLHttpRequest`s). -/
   used : Nat := 0
+  /-- The specifiers that the graphs resolved (the resolved module set of the document). -/
+  resolved : Array HTML.ImportMap.Record := #[]
   deriving Inhabited
 
 /-- Load the module scripts of a document: `.error w` asks the host for request `w` (the
@@ -308,7 +340,8 @@ def load (dom : DOM.Dom) (docUrl : String) (page : Page) (answers : Array Answer
   let scripts := scriptsOf dom
   if scripts.isEmpty then return (.ok {}, memo)
   let base := baseOf dom docUrl
-  let mut l : Loader := { page, answers, memo }
+  let imap0 := staticImportMap dom base
+  let mut l : Loader := { page, answers, memo, imap := imap0 }
   let mut out : Array (Nat × Outcome) := #[]
   for sc in scripts do
     match sc.src with
@@ -331,7 +364,8 @@ def load (dom : DOM.Dom) (docUrl : String) (page : Page) (answers : Array Answer
         if !ok then return (.error (l.wanted.getD (moduleTransfer page base sc.credentials).mainWire), l.memo)
         out := out.push (sc.node, outcome l e false)
       | e => out := out.push (sc.node, outcome l e false)
-  return (.ok { graph := l.graph, scripts := out, used := l.used }, l.memo)
+  let fresh := l.imap.resolved.extract imap0.resolved.size l.imap.resolved.size
+  return (.ok { graph := l.graph, scripts := out, used := l.used, resolved := fresh }, l.memo)
 where
   /-- The `src` of a script element: any URL, relative to the document's base URL. -/
   resolveSpecifier' (src base : String) : Option String :=
@@ -376,6 +410,8 @@ structure DynJob where
   number for its promise. The graph is fetched and parsed, never evaluated in the page's realm
   (`LeanJS.Session.finishJob`). -/
   worklet : Option Nat := none
+  /-- The document whose import map resolves the graph's specifiers (its root node). -/
+  doc : Nat := 0
   deriving Inhabited
 
 /-- The run-time module loader of a session. -/
@@ -425,9 +461,10 @@ def visitKidsD : Nat → Array DynFetched → Loader × Array String → Nat →
   | _ + 1, _, lw, _, [] => (lw, true)
   | n + 1, f, (l, w), i, spec :: rest =>
     let base := (l.graph[i]?.map (·.url)).getD ""
-    match resolveSpecifier spec base with
-    | none => visitKidsD n f (addKid l i spec (.unresolved spec), w) i rest
-    | some u =>
+    match l.imap.resolve base spec with
+    | (.error msg, _) => visitKidsD n f (addKid l i spec (.unresolved spec msg), w) i rest
+    | (.ok u, imap) =>
+      let l := { l with imap }
       match visitD n f (l, w) u with
       | (lw, none) => ((visitKidsD n f lw i rest).1, false)
       | ((l, w), some e) => visitKidsD n f (addKid l i spec (.entry e), w) i rest
