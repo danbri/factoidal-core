@@ -5977,6 +5977,19 @@ def sessionWarp (held : WebScripts.Held) : Option WebGlyphWarp.Warp :=
 def frameWarp (request : JSON.Json) (held : WebScripts.Held) : Option WebGlyphWarp.Warp :=
   (glyphWarpOf request).orElse fun _ => sessionWarp held
 
+/-- The scene of a frame with its warp, if any. -/
+def warpedScene (warp : Option WebGlyphWarp.Warp) (scene : Rendering.Scene) : Rendering.Scene :=
+  match warp with
+  | some w => WebGlyphWarp.scene w scene
+  | none => scene
+
+/-- Op `builtinPage`: a built-in page that needs no host data (`WebRoute.builtinPages`), its
+address and source. -/
+def builtinPageAnswer (request : JSON.Json) : String :=
+  if str request "name" == "warp" then
+    (JSON.Json.object [("url", .string WebGlyphWarp.pageURL), ("source", .string WebGlyphWarp.pageSource)]).toString
+  else (JSON.Json.object [("error", .string "no such built-in page")]).toString
+
 /-- `cpu:true`: each scene of a bytes answer also carries its CPU pixels. -/
 private def cpuPixels (request : JSON.Json) : Bool := request.field? "cpu" == some (.bool true)
 
@@ -6722,11 +6735,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let fields := [("url", JSON.Json.string WebShell.desktopStartURL),
       ("source", .string WebShell.desktopStartSource)]
     return ((JSON.Json.object fields).toString, #[])
-  -- A built-in page that needs no host data (`WebRoute.builtinPages`): its address and source.
-  if str request "op" == "builtinPage" then
-    if str request "name" == "warp" then
-      return ((JSON.Json.object [("url", .string WebGlyphWarp.pageURL), ("source", .string WebGlyphWarp.pageSource)]).toString, #[])
-    return ((JSON.Json.object [("error", .string "no such built-in page")]).toString, #[])
+  if str request "op" == "builtinPage" then return (builtinPageAnswer request, #[])
   if str request "op" == "nativeNewTabPage" then
     let fields := [("url", JSON.Json.string WebShell.desktopNewTabURL),
       ("source", .string WebShell.desktopNewTabSource)]
@@ -7114,9 +7123,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- fallback reason "glyph-warp").
   -- The page's own warp (`foafnaut.glyphWarp`) is read from its script session (`sessionWarp`).
   let warp := frameWarp request scriptsNow
-  let scene := match warp with
-    | some w => WebGlyphWarp.scene w scene
-    | none => scene
+  let scene := warpedScene warp scene
   -- A composited frame (`timelineMs`) depends on the time while one of its CSS animations runs
   -- or will start (`Compositor.motion`): the reply says so as for a running SMIL animation, so
   -- that a host keeps drawing frames with no presentation turn (`nativeAnimation`, `animating`).
