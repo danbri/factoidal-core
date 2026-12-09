@@ -110,13 +110,15 @@ def decimalToRat (s : String) : Option (Int × Int) :=
 
 /-- Read one Content MathML node. `fuel` bounds the nesting; a
     document deeper than that is refused rather than looped over. -/
-partial def exprOf (n : Node) : Option Expr :=
+def exprOfFuel : Nat → Node → Option Expr
+  | 0, _ => none
+  | fuel + 1, n =>
   match n with
   | .element tag _ _ =>
       let ln := localName tag
       if ln == "math" || ln == "semantics" then
         match (elementChildren n).head? with
-        | some c => exprOf c
+        | some c => exprOfFuel fuel c
         | none   => none
       else if ln == "cn" then
         match (attrOf "type" n).getD "integer" with
@@ -142,12 +144,12 @@ partial def exprOf (n : Node) : Option Expr :=
            match r with
            | .element t _ _ =>
                if localName t == "matrixrow"
-               then (elementChildren r).mapM exprOf
+               then (elementChildren r).mapM (exprOfFuel fuel)
                else none
            | _ => none)
          (rws.mapM id).map Expr.mat)
       else if ln == "vector" then
-        ((elementChildren n).mapM exprOf).map Expr.vec
+        ((elementChildren n).mapM (exprOfFuel fuel)).map Expr.vec
       else if ln == "ci" then some (.sym (trim (textOf n)))
       -- MathML 3 section 4.2.3.1: a strict `csymbol` names a symbol of a content dictionary. Not
       -- applied, it is a truth value or `app "csymbol" [sym key]` (see `MathML/Strict.lean`); a
@@ -187,9 +189,9 @@ partial def exprOf (n : Node) : Option Expr :=
                | .element t _ _ =>
                    if localName t == "degree" then
                      match (elementChildren c).head? with
-                     | some d => exprOf d
+                     | some d => exprOfFuel fuel d
                      | none   => none
-                   else exprOf c
+                   else exprOfFuel fuel c
                | _ => none)
              match fn?, args.mapM id with
              | some fn, some as => some (.app fn as)
@@ -197,6 +199,12 @@ partial def exprOf (n : Node) : Option Expr :=
          | [] => none)
       else none
   | _ => none
+
+/-- The most nested elements that `exprOf` reads; a deeper document is refused (`none`). -/
+def maxDepth : Nat := 10000
+
+/-- Read one Content MathML node, at most `maxDepth` elements deep. -/
+def exprOf (n : Node) : Option Expr := exprOfFuel maxDepth n
 
 /-- Parse a Content MathML document and read its expression. -/
 def parseMathML (src : String) : Option Expr :=

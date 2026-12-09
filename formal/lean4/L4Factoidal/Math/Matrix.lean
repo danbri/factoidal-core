@@ -136,21 +136,28 @@ mutual
 /-- Laplace expansion along the first row. The determinant of the
     0 × 0 matrix is `1` by convention, which is what makes the
     expansion bottom out. -/
-partial def detRows (n : Nat) (rows : List (List MEnt)) : MEnt :=
-  if n == 0 then entOne
+def detRows (n : Nat) (rows : List (List MEnt)) : MEnt :=
+  if h : n = 0 then entOne
   else match rows with
     | head :: tail => cofactorSum n 0 head tail
     | []           => entZero
+termination_by (n, n + 1)
+decreasing_by apply Prod.Lex.right; omega
 
-partial def cofactorSum (n j : Nat) (head : List MEnt) (tail : List (List MEnt))
+def cofactorSum (n j : Nat) (head : List MEnt) (tail : List (List MEnt))
     : MEnt :=
-  if j ≥ n then entZero
+  if h : j ≥ n then entZero
   else
     let a0j := (head[j]?).getD none
     let sign : MEnt := if j % 2 == 0 then entOne else some (-1, 1)
     let minor := delCol j tail
     let sub := detRows (n - 1) minor
     entAdd (entMul sign (entMul a0j sub)) (cofactorSum n (j + 1) head tail)
+termination_by (n, n - j)
+decreasing_by
+  all_goals first
+    | (apply Prod.Lex.left; omega)
+    | (apply Prod.Lex.right; omega)
 
 end
 

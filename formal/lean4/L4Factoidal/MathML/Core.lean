@@ -178,8 +178,9 @@ def exactRootRat (n : Nat) (a : Int × Int) : Option (Int × Int) :=
 def factorialInt (n : Nat) : Int :=
   (List.range n).foldl (fun (acc : Int) (k : Nat) => acc * ((k : Int) + 1)) (1 : Int)
 
-private partial def gcdInt (a b : Int) : Int :=
-  if b == 0 then (if a < 0 then -a else a) else gcdInt b (a % b)
+/-- The greatest common divisor, non-negative: Euclid's algorithm on the absolute values
+    (`Nat.gcd`, which is total). -/
+private def gcdInt (a b : Int) : Int := Int.ofNat (Nat.gcd a.natAbs b.natAbs)
 
 /-- Is this rational an integer? The n-ary integer operators refuse a
     fractional argument rather than truncating it. -/
@@ -256,7 +257,7 @@ def linAlg (fn : String) (vs : List Value) : Option Value :=
 /-- Evaluate against a symbol environment. `none` is a REFUSAL — an
     unbound symbol, an unknown operator, or a division by zero — never
     a default value. -/
-partial def eval (env : String → Option (Int × Int)) : Expr → Option Value
+def eval (env : String → Option (Int × Int)) : Expr → Option Value
   | .int n     => some (.num (n, 1))
   | .rat n d   => if d == 0 then none else some (.num (normRat n d))
   | .bool b    => some (.bool b)
@@ -369,6 +370,13 @@ partial def eval (env : String → Option (Int × Int)) : Expr → Option Value
                  | none => none
              | _ => none)
           else none
+decreasing_by
+  all_goals
+    simp_wf
+    first
+    | omega
+    | (rename_i h1 h2; have := List.sizeOf_lt_of_mem h1; have := List.sizeOf_lt_of_mem h2; omega)
+    | (rename_i h1; have := List.sizeOf_lt_of_mem h1; omega)
 
 /-! ## Presentation rendering -/
 
@@ -411,9 +419,9 @@ def relationToken (fn : String) : String :=
 
 /-- Render to Presentation MathML, fencing a child whose precedence
     is looser than its parent's. -/
-partial def render (e : Expr) : String :=
-  let sub (parent : Int) (child : Expr) : String :=
-    let s := render child
+def render (e : Expr) : String :=
+  -- `child`'s rendering `s`, fenced when its precedence is looser than `parent`'s.
+  let sub (parent : Int) (child : Expr) (s : String) : String :=
     if prec child < parent then fence s else s
   match e with
   -- Presentation output for a matrix or vector is NOT modelled: this
@@ -428,24 +436,24 @@ partial def render (e : Expr) : String :=
   | .sym s   => "<mi>" ++ escapeXml s ++ "</mi>"
   | .app fn args =>
       if fn == "plus" then
-        "<mrow>" ++ String.intercalate "<mo>+</mo>" (args.map (sub 1)) ++ "</mrow>"
+        "<mrow>" ++ String.intercalate "<mo>+</mo>" (args.map (fun a => sub 1 a (render a))) ++ "</mrow>"
       else if fn == "times" then
-        "<mrow>" ++ String.intercalate "<mo>&#x22C5;</mo>" (args.map (sub 2)) ++ "</mrow>"
+        "<mrow>" ++ String.intercalate "<mo>&#x22C5;</mo>" (args.map (fun a => sub 2 a (render a))) ++ "</mrow>"
       else if fn == "minus" then
         match args with
-        | [x]  => "<mrow><mo>-</mo>" ++ sub 2 x ++ "</mrow>"
-        | args => "<mrow>" ++ String.intercalate "<mo>-</mo>" (args.map (sub 1)) ++ "</mrow>"
+        | [x]  => "<mrow><mo>-</mo>" ++ sub 2 x (render x) ++ "</mrow>"
+        | args => "<mrow>" ++ String.intercalate "<mo>-</mo>" (args.map (fun a => sub 1 a (render a))) ++ "</mrow>"
       else if fn == "divide" then
         match args with
         | [x, y] => "<mfrac>" ++ render x ++ render y ++ "</mfrac>"
         | _      => "<mrow/>"
       else if fn == "power" then
         match args with
-        | [x, y] => "<msup>" ++ sub 4 x ++ render y ++ "</msup>"
+        | [x, y] => "<msup>" ++ sub 4 x (render x) ++ render y ++ "</msup>"
         | _      => "<mrow/>"
       else if isRelation fn then
         match args with
-        | [x, y] => "<mrow>" ++ sub 1 x ++ relationToken fn ++ sub 1 y ++ "</mrow>"
+        | [x, y] => "<mrow>" ++ sub 1 x (render x) ++ relationToken fn ++ sub 1 y (render y) ++ "</mrow>"
         | _      => "<mrow/>"
       else
         "<mrow><mi>" ++ escapeXml fn ++ "</mi><mo>(</mo>" ++

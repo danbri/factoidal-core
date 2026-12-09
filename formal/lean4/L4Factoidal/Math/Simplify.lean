@@ -48,7 +48,7 @@ open L4Factoidal.MathML
 
 mutual
 
-partial def exprKey : Expr → String
+def exprKey : Expr → String
   | .int n     => "0i:" ++ toString n
   | .rat n d   => "1r:" ++ toString n ++ "/" ++ toString d
   | .bool b    => "2b:" ++ (if b then "t" else "f")
@@ -57,11 +57,17 @@ partial def exprKey : Expr → String
   -- A matrix and a vector with the same entries are DIFFERENT terms,
   -- so their keys differ in the tag, not only in the entries.
   | .vec xs    => "5v:[" ++ exprKeyList xs ++ "]"
-  | .mat rws   => "6m:[" ++ exprKeyList (rws.map Expr.vec) ++ "]"
+  | .mat rws   => "6m:[" ++ exprKeyRows rws ++ "]"
 
-partial def exprKeyList : List Expr → String
+def exprKeyList : List Expr → String
   | []     => ""
   | h :: t => exprKey h ++ "," ++ exprKeyList t
+
+/-- The keys of the rows of a matrix, each as the key of a vector of that row:
+    `exprKeyList (rws.map Expr.vec)`, written as a recursion on the rows. -/
+def exprKeyRows : List (List Expr) → String
+  | []      => ""
+  | r :: rs => "5v:[" ++ exprKeyList r ++ "]" ++ "," ++ exprKeyRows rs
 
 end
 
@@ -262,7 +268,7 @@ def simplifyApp (fn : String) (args : List Expr) : Expr :=
 mutual
 
 /-- Normalise an expression: children first, then the node. -/
-partial def simplify : Expr → Expr
+def simplify : Expr → Expr
   | .int n     => .int n
   | .rat n d   => .rat n d
   | .bool b    => .bool b
@@ -274,9 +280,14 @@ partial def simplify : Expr → Expr
   | .vec xs    => .vec (simplifyList xs)
   | .mat rws   => .mat (rws.map simplifyList)
 
-partial def simplifyList : List Expr → List Expr
+def simplifyList : List Expr → List Expr
   | []     => []
   | h :: t => simplify h :: simplifyList t
+
+/-- `simplifyList` on each row of a matrix literal. -/
+def simplifyRows : List (List Expr) → List (List Expr)
+  | []      => []
+  | r :: rs => simplifyList r :: simplifyRows rs
 
 end
 

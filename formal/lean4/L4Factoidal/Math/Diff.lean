@@ -44,7 +44,7 @@ def diffUnknown (e : Expr) : Expr := .app "diff_unsupported" [e]
 
 mutual
 
-partial def diff (x : String) : Expr → Expr
+def diff (x : String) : Expr → Expr
   | .int _   => .int 0
   | .rat _ _ => .int 0
   | .bool _  => .int 0
@@ -53,7 +53,7 @@ partial def diff (x : String) : Expr → Expr
   -- reading, and it is the only one this module can state without
   -- deciding what the term denotes. The shape is preserved.
   | .vec xs  => .vec (diffList x xs)
-  | .mat rws => .mat (rws.map (diffList x))
+  | .mat rws => .mat (diffRows x rws)
   | .app "plus" args => .app "plus" (diffList x args)
   | .app "minus" args =>
       (match args with
@@ -114,14 +114,19 @@ partial def diff (x : String) : Expr → Expr
        | _   => diffUnknown (.app "tan" args))
   | .app fn args => diffUnknown (.app fn args)
 
-partial def diffList (x : String) : List Expr → List Expr
+def diffList (x : String) : List Expr → List Expr
   | []     => []
   | h :: t => diff x h :: diffList x t
+
+/-- `diffList` on each row of a matrix literal. -/
+def diffRows (x : String) : List (List Expr) → List (List Expr)
+  | []      => []
+  | r :: rs => diffList x r :: diffRows x rs
 
 /-- The product rule for an n-ary product: the sum over `i` of the
     product with the `i`-th factor differentiated. `pre` accumulates
     the factors already passed, undifferentiated. -/
-partial def diffProd (x : String) (pre : List Expr) : List Expr → List Expr
+def diffProd (x : String) (pre : List Expr) : List Expr → List Expr
   | []       => []
   | a :: rest =>
       .app "times" (pre ++ (diff x a :: rest)) :: diffProd x (pre ++ [a]) rest

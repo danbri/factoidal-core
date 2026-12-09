@@ -17,7 +17,7 @@ namespace L4Factoidal.MathML
 
 /-! ## Exact rational arithmetic -/
 
-private partial def gcdNat (a b : Nat) : Nat := if b == 0 then a else gcdNat b (a % b)
+private def gcdNat (a b : Nat) : Nat := Nat.gcd a b
 
 /-- Normalise to lowest terms with a positive denominator. A zero
     denominator collapses to `0/1` rather than propagating — Content
