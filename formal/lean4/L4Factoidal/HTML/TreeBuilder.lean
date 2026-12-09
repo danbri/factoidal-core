@@ -33,9 +33,11 @@ Not implemented: script execution (`document.write`, the parser pause; 6 WPT
 cases, https://github.com/danbri/factoidal/issues/1205); the DOM steps that
 keep `selectedcontent` up to date (4 WPT cases,
 https://github.com/danbri/factoidal/issues/1206); the parser sanitizer
-configuration and `<template for>` insertion target redirection (no test
-in the vendored suites uses them); `<meta charset>` change of encoding (the
-caller sniffs first).
+configuration (no test in the vendored suites uses it); `<meta charset>` change
+of encoding (the caller sniffs first). `<template for>` is applied when its end
+tag closes it (`patchFor`, WICG declarative partial updates); the streaming form
+that parses the template's content into the target as it arrives is not
+(https://github.com/danbri/factoidal-core/issues/1601).
 
 Tests: web-platform-tests tree construction `.dat` files
 (`tests/html5lib/run.sh`): 1963 pass, 0 fail (out of 1963), plus the 10
@@ -349,6 +351,110 @@ def popUntilId (id : Nat) : P Unit := do
     | some i =>
       set { tb with stack := tb.stack.pop }
       if i == id then return
+
+/-! ## `<template for>`: declarative partial updates
+
+WICG declarative partial updates (https://github.com/WICG/declarative-partial-updates), as
+WPT `html/semantics/scripting-1/the-template-element/template-for/` tests it. When the
+parser closes a `template` element with a non-empty `for` attribute, the first marker
+processing instruction (`<?marker name=N>`, or `<?start name=N>` with its range) of that
+name, in tree order in the template's parent (the document's `html` element when the
+parent is the document's `body`), takes the template's children; the template leaves the
+tree. A `start` range is its following siblings up to the `end` processing instruction
+that closes it (`start` and `end` nest; their names do not matter), or to the end of the
+parent. With no marker, the template stays a template. -/
+
+/-- One step of reading the pseudo-attributes of a processing instruction's data
+(`name="p"`, `name='p'`, `name=p`): mode 0 between attributes, 1 in a name, 2 after a
+name, 3 before a value, 4 and 5 in a quoted value, 6 in an unquoted value. -/
+structure PiAttrSt where
+  mode : Nat := 0
+  key : String := ""
+  val : String := ""
+  out : Array (String × String) := #[]
+
+def piAttrStep (s : PiAttrSt) (c : Char) : PiAttrSt :=
+  let ws := isTreeWs c
+  let done (s : PiAttrSt) : PiAttrSt := { mode := 0, out := s.out.push (s.key, s.val) }
+  match s.mode with
+  | 0 => if ws || c == '=' then s else { s with mode := 1, key := c.toString, val := "" }
+  | 1 => if ws then { s with mode := 2 } else if c == '=' then { s with mode := 3 } else { s with key := s.key.push c }
+  | 2 => if ws then s else if c == '=' then { s with mode := 3 }
+         else { mode := 1, key := c.toString, val := "", out := s.out.push (s.key, "") }
+  | 3 => if ws then s else if c == '"' then { s with mode := 4 } else if c == '\'' then { s with mode := 5 }
+         else { s with mode := 6, val := c.toString }
+  | 4 => if c == '"' then done s else { s with val := s.val.push c }
+  | 5 => if c == '\'' then done s else { s with val := s.val.push c }
+  | _ => if ws then done s else { s with val := s.val.push c }
+
+/-- The pseudo-attributes of a processing instruction's data, in order. -/
+def piAttrs (data : String) : Array (String × String) :=
+  let s := data.foldl piAttrStep {}
+  if s.mode == 0 then s.out else s.out.push (s.key, s.val)
+
+/-- The `name` pseudo-attribute of a processing instruction's data. -/
+def piName (data : String) : Option String :=
+  ((piAttrs data).find? (·.1 == "name")).map (·.2)
+
+#guard piName "name=\"p\"" == some "p"
+#guard piName "name='a b'" == some "a b"
+#guard piName "x=1 name=q" == some "q"
+#guard piName "name=\"\"" == some ""
+#guard piName "" == none
+
+/-- The first marker named `nm` under `scope`, in tree order: a `marker` or `start`
+processing instruction. `template` elements are not entered (their children are template
+contents, not in the tree). Each node is visited once, so `dom.size` steps suffice. -/
+def findMarker (dom : Array DNode) (scope : Nat) (nm : String) : Option Nat := Id.run do
+  let mut todo : Array Nat := (dom[scope]!.kids).reverse
+  for _ in [0:dom.size] do
+    match todo.back? with
+    | none => return none
+    | some k =>
+      todo := todo.pop
+      let x := dom[k]!
+      if x.kind == .pi && (x.name == "marker" || x.name == "start") && piName x.data == some nm then
+        return some k
+      if x.kind == .elem && !(x.is "template") then todo := todo ++ x.kids.reverse
+  return none
+
+/-- The end (exclusive) of the range of the `start` processing instruction at `pos` in
+`kids`: after the `end` that closes it, or the end of the list. -/
+def startRangeEnd (dom : Array DNode) (kids : Array Nat) (pos : Nat) : Nat := Id.run do
+  let mut depth := 1
+  for i in [pos + 1:kids.size] do
+    let x := dom[kids[i]!]!
+    if x.kind == .pi && x.name == "start" then depth := depth + 1
+    else if x.kind == .pi && x.name == "end" then
+      depth := depth - 1
+      if depth == 0 then return i + 1
+  return kids.size
+
+/-- The patch of a closed `template for` element `t` (see the section comment). -/
+def patchFor (t : Nat) : P Unit := do
+  let tb ← get
+  let tn := tb.dom[t]!
+  if !(tn.is "template") then return
+  let some nm := (tn.attrs.find? (·.1 == "for")).map (·.2) | return
+  if nm == "" then return
+  let some par := tn.parent | return
+  -- the body element of the document (not a fragment's context): the html element
+  let scope := match tb.ctx, tb.dom[par]!.parent with
+    | none, some h => if tb.dom[par]!.is "body" && tb.dom[h]!.is "html" && tb.dom[h]!.parent == some 0 then h else par
+    | _, _ => par
+  let some m := findMarker tb.dom scope nm | return
+  detach t
+  let tb ← get
+  let some mp := tb.dom[m]!.parent | return
+  let kids := tb.dom[mp]!.kids
+  let some pos := kids.findIdx? (· == m) | return
+  let stop := if tb.dom[m]!.name == "marker" then pos + 1 else startRangeEnd tb.dom kids pos
+  let before := kids[stop]?
+  for k in kids.extract pos stop do detach k
+  let content := (← get).dom[t]!.kids
+  for k in content do
+    detach k
+    insertAt mp before k
 
 def impliedNames : List String := ["dd", "dt", "li", "optgroup", "option", "p", "rb", "rp", "rt", "rtc"]
 def impliedThoroughNames : List String :=
@@ -817,10 +923,13 @@ def inHeadH (tok : Token) : P Act := do
       if !(← hasOnStack (·.is "template")) then perr "unexpected-end-tag"; return .done
       genImplied true
       if !(← curNode).is "template" then perr "unclosed-element-in-template"
+      let tb ← get
+      let closing := (lastIdx tb (·.is "template")).map (tb.stack[·]!)
       popUntil (·.is "template")
       clearAfeToMarker
       modify fun tb => { tb with tmodes := tb.tmodes.pop }
       resetMode
+      if let some t := closing then patchFor t
       return .done
     else if n == "body" || n == "html" || n == "br" then anything
     else perr "unexpected-end-tag"; return .done
