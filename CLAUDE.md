@@ -1988,6 +1988,11 @@ reviewed commit of `main` in the phone build tree on the Mac, build it, install 
 and run measured runs, without asking each time. The review (commit id, the two diff lists) is still made and
 shown in the report.
 
+Owner, 2026-12-09: "1. size approved 2. yes", to: (1) the Linux engine size budget raise to 88,442,360 bytes made
+by the WebDriver session (https://github.com/danbri/factoidal-core/issues/1547), and a session for the WebDriver
+BiDi endpoint next; (2) WebDriver Send Keys to a file input may read local files, only in runs started with the
+`--dangerously-` WebDriver option (a risk token in Lean, `skills/lean-risk-flags`).
+
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
 
 Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we
