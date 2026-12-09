@@ -434,3 +434,7 @@ logcat (tag `Foafnaut`): `bubblepopPinchUpdate`, `bubblepopPinchEnd`, `bubblepop
 does not autosize pages with no viewport `meta`: its host lays pages out at the window width. Java
 check on Linux: `javac` against the public `android.jar` (API 16) with a stub activity; the APK build
 compiles the rest.
+
+## adb over Wi-Fi from the Mac (2026-12-09)
+
+With the phone on the cable: `adb -s SERIAL tcpip 5555`, then `adb connect PHONE_IP:5555` (the address from `adb shell ip -f inet addr show wlan0`). The phone keeps TCP mode until it restarts; after a restart, do it again on the cable, or use Developer options, Wireless debugging (`adb pair`). Trap: `adb connect` said "No route to host" while `ping` and `nc -z PHONE_IP 5555` from the same Mac succeeded. The `adb` server had been started earlier from another context; `adb kill-server` and a new `adb connect` fixed it.
