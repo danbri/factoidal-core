@@ -43,16 +43,22 @@ def toLogical (rl : Bool) (s : Computed) : Computed :=
           pos := {p with top := insets.top, right := insets.right, bottom := insets.bottom, left := insets.left,
                          writingMode := if isVertical s then .horizontalTb else .verticalLr}}
 
-/-- Whether `id` is the root of an orthogonal flow: its orientation differs from its parent
-element's (the initial containing block is horizontal). -/
+/-- Whether `id` is the root of an orthogonal flow that stage 1 lays out: its orientation
+differs from its parent element's (the initial containing block is horizontal), it is not a
+flex or grid container, and its parent is not one. Flex and grid layout read the writing mode
+themselves (`FlexLayout`, `GridLayout`); routing their containers or items through the logical
+space lost 280 flexbox subtests (2026-12-09, `position-absolute-013.html`: 216), so they are
+stage 4 of issue 1602. -/
 def isRoot (dom : Dom) (styles : Array Computed) (id : Nat) : Bool :=
   match styles[id]? with
   | none => false
   | some s =>
-    let parentVertical := match (dom.get id).parent with
-      | some p => if (dom.get p).type == .element then (styles[p]?.map isVertical).getD false else false
-      | none => false
-    isVertical s != parentVertical
+    let parent : Option Computed := match (dom.get id).parent with
+      | some p => if (dom.get p).type == .element then styles[p]? else none
+      | none => none
+    let parentVertical := (parent.map isVertical).getD false
+    let flexOrGrid := fun (c : Computed) => c.display.isFlex || c.display.isGrid
+    isVertical s != parentVertical && !flexOrGrid s && !((parent.map flexOrGrid).getD false)
 
 /-- The styles with the subtree of `root` in the logical space of `root` (`toLogical`). A
 loop over an explicit stack: each node of the subtree once, at most `dom.nodes.size` steps. -/
