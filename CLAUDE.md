@@ -1998,7 +1998,13 @@ targeting specific socials. Oh also search engines." Order: Test262 complete on 
 `css/` in the high 90s (share of Chrome's passing subtests), before work aimed at specific social sites. The
 survey of YouTube and the Instagram, X and Facebook login pages only measures until then. Coordinator's reading,
 not the owner's words: search engines (results pages of Google, Bing and DuckDuckGo) join the measured target
-pages under the same rule. State at the 02:05 UTC full run: `html/` 94.83%, `css/` 89.75% of Chrome's passes;
+pages under the same rule. Owner, 2026-12-09, verbatim, on the three questions of
+`docs/designissues/2026-12-09-video-and-social-sites.md` section 9: "1 each release 2 yes 3 whatever codecs
+are mainstream conventional for this, ideally opensource but we are not zealots on this point". So the seven
+live pages (YouTube watch, Instagram, X and Facebook login, Google, Bing and DuckDuckGo results) run on each
+release in the live survey, information only; a session may load the search results pages; video codecs on
+Linux are the mainstream ones for web video, open source preferred, not required (work after the order
+above). Tracking: https://github.com/danbri/factoidal-core/issues/1600. State at the 02:05 UTC full run: `html/` 94.83%, `css/` 89.75% of Chrome's passes;
 Test262 at 14:10 UTC: 49,148 pass (out of 53,795), 91.36%.
 
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)

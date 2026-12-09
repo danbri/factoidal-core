@@ -169,7 +169,7 @@ the first text that matched. Read from the text the page shows (Textnaut's dump)
 const REFUSALS:[string,RegExp][]=[
   ["unsupported-browser",/(browser (?:is|isn't|is not) (?:not )?supported|unsupported browser|update your browser|switch to a supported browser|upgrade (?:to )?a (?:modern|supported) browser)/i],
   ["javascript-required",/((?:enable|turn on) javascript|javascript is (?:disabled|required|not available)|requires javascript)/i],
-  ["captcha",/(captcha|are you a robot|not a robot|verify (?:you are|you're) (?:a )?human|prove you(?:'re| are) human)/i],
+  ["captcha",/(captcha|are you a robot|not a robot|verify (?:you are|you're) (?:a )?human|prove you(?:'re| are) human|made by a human|bots use [\w.]+ too|complete the following challenge)/i],
   ["bot-check",/(unusual traffic|automated (?:queries|requests|access)|suspicious activity|access denied|request blocked|blocked by|checking your browser|just a moment)/i],
   ["error-page",/(something went wrong|try again later|page isn't available|page not found|sorry, (?:this|that) page)/i],
 ];

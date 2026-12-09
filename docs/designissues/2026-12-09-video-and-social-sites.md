@@ -35,7 +35,7 @@ the decoders; (4) WebAuthn for passkeys. The bot checks are not ours to control 
   13543f95c at the time of the run), Linux x86-64, Textnaut `--dump --timing --verbose`, through
   `labs/demos/foafnaut/realpages/survey.ts --platform linux` (Deno 2.9.4). The picture is the engine's CPU
   raster (`tests/browser-wpt/reftest-render.ts`), drawn from the recorded responses of the same load.
-- Pages (in `realpages/pages.json`, `live_only` and `on_request`):
+- Pages (in `realpages/pages.json`, `live_only`):
   `live-youtube-watch` https://www.youtube.com/watch?v=jNQXAC9IVRw (a public video of 2005),
   `live-instagram-login` https://www.instagram.com/accounts/login/,
   `live-x-login` https://x.com/i/flow/login,
@@ -117,15 +117,25 @@ From the GitHub runner (section 3.6): HTTP 200, 43 requests, all 2xx, load 5.3 s
 
 ### 3.5 Search engine results pages
 
-Added as live targets with the same rules (`live_only`, `on_request`, one load, no login), for the query
+Added as live targets with the same rules (`live_only`, one load, no login), for the query
 `web browser`: `live-google-search` https://www.google.com/search?q=web+browser,
 `live-bing-search` https://www.bing.com/search?q=web+browser,
 `live-duckduckgo-search` https://duckduckgo.com/?q=web+browser.
 
-Not measured. The permission check of the automated session refused the run (reason: unauthorized
-access). robots.txt, `User-agent: *`: google.com `Disallow: /search`; bing.com `Disallow: /search`;
-duckduckgo.com allows a query at the root (`Allow: /?*`) and disallows `/html` and `/lite`. A run needs the
-owner's go-ahead (section 9).
+robots.txt, `User-agent: *`: google.com `Disallow: /search`; bing.com `Disallow: /search`;
+duckduckgo.com allows a query at the root (`Allow: /?*`) and disallows `/html` and `/lite`. The first try to
+load them was refused by the permission check of the automated session; the owner then approved the load
+(section 9). One run from the cloud container, 2026-12-09, same engine:
+
+| page | HTTP | requests | load | rows | peak RSS | result |
+|---|---|---|---|---|---|---|
+| Google | 200 | 1 | 2.2 s | 0 | 211 MB | blank picture, no script error; cause not known (the record was not kept) |
+| Bing | 200 | 123, all 2xx | 22.4 s | 167, 35 links | 259 MB | the results are drawn (titles, addresses, snippets, the tabs) |
+| DuckDuckGo | 202 | 104, all 2xx | 95.0 s, first layout 40.3 s, 129 s CPU | 103 | 636 MB | a CAPTCHA page: "Unfortunately, bots use DuckDuckGo too ... Select all squares containing a duck" |
+
+Gaps: Google, the cause of the blank page (next run keeps the record locally with
+`REALPAGES_KEEP_RECORD`); Bing, load time (22 s, 123 requests); DuckDuckGo, a bot check from the cloud
+address, and 40 s of layout for the challenge page.
 
 ### 3.6 Run in realpages.yml
 
@@ -245,9 +255,8 @@ Rules for this work:
 
 What the survey does about this: no snapshot of these pages is made or vendored (`snapshot.ts` skips a
 `live_only` page); the survey keeps no page content in git (the record is deleted after the run; the
-summary keeps status codes, counts, error messages and the URL path without query); the pages run only
-when named with `--only` (`on_request`), so no release run loads them by default. One load a run, no
-retry, no probe fetch. Whether these pages run on every release is the owner's decision (section 9).
+summary keeps status codes, counts, error messages and the URL path without query). One load a run, no
+retry, no probe fetch. They run on each release (owner's decision, section 9).
 
 ## 8. Staged plan
 
@@ -306,23 +315,29 @@ Stage L4. Bot checks: observe only. Record each refusal by class (`site-refused`
 words) from cloud runs and from the owner's own network. No change to the engine's identity without an
 owner decision.
 
-## 9. Decisions for the owner
+## 9. Decisions of the owner
 
-1. Run these four pages on every release (live, informational), or only when dispatched (now: only when
-   named with `--only`)? Their robots.txt disallows all agents (Instagram, X, Facebook), and the terms of
-   all four restrict automated access.
-2. A video decoder on Linux (stage V3): which codecs, from which source.
-3. The search results pages (section 3.5): may a session load them for the survey? An automated session
-   refused the load; Google and Bing disallow `/search` in robots.txt, DuckDuckGo allows its root query.
+Owner, 2026-12-09, verbatim: "1 each release 2 yes 3 whatever codecs are mainstream conventional for this,
+ideally opensource but we are not zealots on this point", to these questions:
+
+1. Run the seven live pages on every release, or only when dispatched? Answer: each release (live,
+   information only). `on_request` is removed from them.
+2. May a session load the Google, Bing and DuckDuckGo results pages for the survey? Answer: yes.
+3. Which video codecs on Linux (stage V3), from which source? Answer: the mainstream conventional codecs
+   for web video; open source is preferred, not required. Coordinator's reading, not the owner's words:
+   H.264 and AAC in MP4, VP9 and Opus in WebM, AV1; open-source decoders where they exist (for example
+   dav1d for AV1, libvpx for VP9, Opus); the OS decoder where the OS has one (VideoToolbox, MediaCodec);
+   each with the Lean contract and the vendoring rules of 2026-11-26. This stays after the order rule of
+   section 0 (Test262 and WPT `html/` and `css/` first).
 
 ## 10. How to repeat
 
 ```bash
 cd labs/demos/foafnaut
 deno run -A realpages/survey.ts --platform linux --engine libweb-render.so --out /tmp/rp \
-  --only live-youtube-watch,live-instagram-login,live-x-login,live-facebook-login
+  --only live-youtube-watch,live-instagram-login,live-x-login,live-facebook-login,live-google-search,live-bing-search,live-duckduckgo-search
 ```
 
-`--only` is needed: the pages are `on_request`. A Linux host checkout needs `tests/browser-wpt` for the
+Without `--only` the run takes every live page. A Linux host checkout needs `tests/browser-wpt` for the
 picture. `REALPAGES_KEEP_RECORD=DIR` keeps the recorded responses for local study; they hold the sites'
 bytes and are never committed or published.

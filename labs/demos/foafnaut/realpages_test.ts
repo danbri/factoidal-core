@@ -165,5 +165,6 @@ Deno.test("parseScriptErrors counts messages and the names they show missing (is
 Deno.test("siteRefusal names a bot check and an unsupported browser page", ()=>{
   assert.deepEqual(siteRefusal("Our systems have detected unusual traffic from your computer network. Not a robot?").map(x=>x.kind),["captcha","bot-check"]);
   assert.deepEqual(siteRefusal("This browser is no longer supported. Please switch to a supported browser.").map(x=>x.kind),["unsupported-browser"]);
+  assert.deepEqual(siteRefusal("Unfortunately, bots use DuckDuckGo too. Please complete the following challenge to confirm this search was made by a human.").map(x=>x.kind),["captcha"]);
   assert.deepEqual(siteRefusal("Log into Facebook Email or mobile number Password"),[]);
 });

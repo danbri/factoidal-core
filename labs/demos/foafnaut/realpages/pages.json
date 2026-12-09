@@ -180,7 +180,6 @@
    "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
    "note": "Video target (issue 1600): a public watch page (\"Me at the zoo\", 2005). robots.txt allows /watch for all agents; the terms forbid automated access except search engines and written permission. Player path: MSE, canPlayType, isTypeSupported, the video element.",
    "live_only": true,
-   "on_request": true,
    "scroll": false,
    "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
   },
@@ -189,7 +188,6 @@
    "url": "https://www.instagram.com/accounts/login/",
    "note": "Social login target (issue 1600). No login, no credentials, no form submitted. robots.txt: User-agent * Disallow /; Meta's Automated Data Collection Terms apply.",
    "live_only": true,
-   "on_request": true,
    "scroll": false,
    "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
   },
@@ -198,7 +196,6 @@
    "url": "https://x.com/i/flow/login",
    "note": "Social login target (issue 1600). No login, no credentials, no form submitted. robots.txt: User-agent * Disallow /; the terms forbid crawling without written consent.",
    "live_only": true,
-   "on_request": true,
    "scroll": false,
    "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
   },
@@ -207,25 +204,22 @@
    "url": "https://www.facebook.com/login/",
    "note": "Social login target (issue 1600). No login, no credentials, no form submitted. robots.txt: User-agent * Disallow /; Meta's Automated Data Collection Terms apply.",
    "live_only": true,
-   "on_request": true,
    "scroll": false,
    "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
   },
   {
    "id": "live-google-search",
    "url": "https://www.google.com/search?q=web+browser",
-   "note": "Search target (issue 1600): a results page for a plain query, no login. robots.txt: User-agent * Disallow /search. Not run yet: an automated session refused the fetch; run only with the owner's go-ahead.",
+   "note": "Search target (issue 1600): a results page for a plain query, no login. robots.txt: User-agent * Disallow /search. Owner, 2026-12-09: runs on each release.",
    "live_only": true,
-   "on_request": true,
    "scroll": false,
    "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
   },
   {
    "id": "live-bing-search",
    "url": "https://www.bing.com/search?q=web+browser",
-   "note": "Search target (issue 1600): a results page for a plain query, no login. robots.txt: User-agent * Disallow /search. Not run yet: an automated session refused the fetch; run only with the owner's go-ahead.",
+   "note": "Search target (issue 1600): a results page for a plain query, no login. robots.txt: User-agent * Disallow /search. Owner, 2026-12-09: runs on each release.",
    "live_only": true,
-   "on_request": true,
    "scroll": false,
    "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
   },
@@ -234,7 +228,6 @@
    "url": "https://duckduckgo.com/?q=web+browser",
    "note": "Search target (issue 1600): a results page for a plain query, no login. robots.txt allows query strings at the root (/?*); /html and /lite are disallowed.",
    "live_only": true,
-   "on_request": true,
    "scroll": false,
    "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
   }

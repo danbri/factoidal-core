@@ -37,9 +37,10 @@ or only the one that renders well enough to be measured?).
 
 - **Live-only pages (issue 1600).** A page with `live_only` has no snapshot by rule (its site's terms or
   robots.txt): it is left out of offline runs, gets no probe fetch and no retry (the engine's own load is
-  the one fetch of a run), and on macOS no scroll run and no Chrome picture. `on_request` pages run only
-  when `--only` names them. The YouTube watch page and the Instagram, X and Facebook login pages are such
-  pages; no login is attempted and no credentials are used. On Linux a live-only run records its responses
+  the one fetch of a run), and on macOS no scroll run and no Chrome picture. (`on_request`, run only when
+  `--only` names them, is in the code but no page uses it: owner, 2026-12-09, "each release".) The YouTube
+  watch page, the Instagram, X and Facebook login pages and the Google, Bing and DuckDuckGo results pages are
+  live-only pages; no login is attempted and no credentials are used. On Linux a live-only run records its responses
   (replay.ts record mode), gives the document's HTTP chain, script errors with the names they show missing
   (`missing_apis`), `site-refused` for a document status of 400 or more or bot-check words, and a CPU raster
   picture replayed from the record; the record is then deleted. Measured state, ranked gaps and plan:
