@@ -13094,16 +13094,21 @@
         const s = get(this, 'ZonedDateTime', 'with');
         if (!isObj(like)) throw TE('with needs an object');
         rejectTemporalLike(like);
-        const [f, any] = readFields(like, ['day', 'hour', 'microsecond', 'millisecond', 'minute', 'month', 'monthCode', 'nanosecond', 'offset', 'second', 'year'], []);
+        const [f, any] = readFields(like, isoCal(s.cal) ? ['day', 'hour', 'microsecond', 'millisecond', 'minute', 'month', 'monthCode', 'nanosecond', 'offset', 'second', 'year'] :
+          ['day', 'era', 'eraYear', 'hour', 'microsecond', 'millisecond', 'minute', 'month', 'monthCode', 'nanosecond', 'offset', 'second', 'year'], []);
         if (!any) throw TE('with needs at least one field');
         const { offset, overflow } = (() => { const o = optionsObject(options); stringOption(o, 'disambiguation', ['compatible', 'earlier', 'later', 'reject'], 'compatible'); const offset = stringOption(o, 'offset', ['prefer', 'use', 'ignore', 'reject'], 'prefer'); return { offset, overflow: overflowOption(o) }; })();
-        const merged = { year: f.year === undefined ? s.y : f.year, day: f.day === undefined ? s.d : f.day };
-        if (f.month !== undefined || f.monthCode !== undefined) { merged.month = f.month; merged.monthCode = f.monthCode; } else merged.month = s.m;
-        const m = resolveMonth(merged);
-        const [y, mm, d] = regulate(merged.year, m, merged.day, overflow);
+        let y, mm, d;
+        if (!isoCal(s.cal)) [y, mm, d] = calFields(s.cal, calMerge(s, f), overflow, 1);
+        else {
+          const merged = { year: f.year === undefined ? s.y : f.year, day: f.day === undefined ? s.d : f.day };
+          if (f.month !== undefined || f.monthCode !== undefined) { merged.month = f.month; merged.monthCode = f.monthCode; } else merged.month = s.m;
+          const m = resolveMonth(merged);
+          [y, mm, d] = regulate(merged.year, m, merged.day, overflow);
+        }
         const t = regulateTime([f.hour, f.minute, f.second, f.millisecond, f.microsecond, f.nanosecond].map((v, i) => v === undefined ? s.t[i] : v), overflow);
         const tz = { id: s.tz, off: s.off };
-        return newZoned(interpret(y, mm, d, t, tz, f.offset === undefined ? s.off : BigInt((T(7, '00:00' + f.offset) || (() => { throw RE('not an offset'); })())[10]), offset), tz);
+        return newZoned(interpret(y, mm, d, t, tz, f.offset === undefined ? s.off : BigInt((T(7, '00:00' + f.offset) || (() => { throw RE('not an offset'); })())[10]), offset), tz, undefined, s.cal);
       }
       withPlainTime(time = undefined) { const s = get(this, 'ZonedDateTime', 'withPlainTime'); const t = time === undefined ? [0, 0, 0, 0, 0, 0] : slots.get(toTime(time)).t; return newZoned(epochOf(s.y, s.m, s.d, t, s.off), { id: s.tz, off: s.off }, undefined, s.cal); }
       withTimeZone(timeZone) { const s = get(this, 'ZonedDateTime', 'withTimeZone'); return newZoned(s.ns, tzOf(timeZone), undefined, s.cal); }
@@ -13326,8 +13331,8 @@
     Object.defineProperty(Locale, 'prototype', { writable: false });
     method(Intl, 'Locale', Locale);
     // the values this engine supports, sorted (§8.3.2)
-    const SUPPORTED = { calendar: ['buddhist', 'coptic', 'ethioaa', 'ethiopic', 'gregory', 'hebrew', 'indian', 'islamic-civil', 'islamic-tbla',
-      'iso8601', 'japanese', 'persian', 'roc'], collation: [], currency: [], numberingSystem: ['latn'], timeZone: ['UTC'], unit: [] };
+    const SUPPORTED = { calendar: ['buddhist', 'chinese', 'coptic', 'dangi', 'ethioaa', 'ethiopic', 'gregory', 'hebrew', 'indian', 'islamic-civil',
+      'islamic-tbla', 'iso8601', 'japanese', 'persian', 'roc'], collation: [], currency: [], numberingSystem: ['latn'], timeZone: ['UTC'], unit: [] };
     method(Intl, 'supportedValuesOf', { supportedValuesOf(key) {
       const k = toStr(key);
       if (!Object.prototype.hasOwnProperty.call(SUPPORTED, k)) throw RE(`supportedValuesOf: '${k}' is not a supported key`);

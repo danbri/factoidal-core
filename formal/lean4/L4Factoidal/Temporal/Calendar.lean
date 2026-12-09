@@ -1,4 +1,5 @@
 import L4Factoidal.Temporal.Iso
+import L4Factoidal.Temporal.Lunisolar
 
 /-!
 # Temporal: calendars other than ISO 8601
@@ -6,8 +7,8 @@ import L4Factoidal.Temporal.Iso
 The calendars of the Intl era and monthCode proposal (https://tc39.es/proposal-intl-era-monthcode/,
 Tables 1 to 4) that are arithmetic: `gregory`, `japanese`, `buddhist`, `roc`, `coptic`,
 `ethiopic`, `ethioaa`, `indian`, `islamic-civil`, `islamic-tbla`, `persian`, `hebrew`
-(https://github.com/danbri/factoidal-core/issues/1548). Not here: `chinese`, `dangi` (lunisolar,
-from published data) and `islamic-umalqura` (KACST tables); they stay an unknown calendar.
+(https://github.com/danbri/factoidal-core/issues/1548). `chinese` and `dangi` are computed
+(`Temporal.Lunisolar`). Not here: `islamic-umalqura` (KACST tables); it stays an unknown calendar.
 
 A calendar date is (arithmetic year, ordinal month, day). Each calendar converts it to and from
 a day count (`rd`: Rata Die, day 1 is 0001-01-01 ISO, as in Reingold and Dershowitz,
@@ -34,18 +35,18 @@ open L4Factoidal.Temporal
 
 inductive Cal where
   | gregory | japanese | buddhist | roc | coptic | ethiopic | ethioaa | indian
-  | islamicCivil | islamicTbla | persian | hebrew
+  | islamicCivil | islamicTbla | persian | hebrew | chinese | dangi
   deriving BEq, Repr, Inhabited, DecidableEq
 
 def Cal.id : Cal → String
   | .gregory => "gregory" | .japanese => "japanese" | .buddhist => "buddhist" | .roc => "roc"
   | .coptic => "coptic" | .ethiopic => "ethiopic" | .ethioaa => "ethioaa" | .indian => "indian"
   | .islamicCivil => "islamic-civil" | .islamicTbla => "islamic-tbla" | .persian => "persian"
-  | .hebrew => "hebrew"
+  | .hebrew => "hebrew" | .chinese => "chinese" | .dangi => "dangi"
 
 def all : List Cal :=
   [.gregory, .japanese, .buddhist, .roc, .coptic, .ethiopic, .ethioaa, .indian, .islamicCivil,
-   .islamicTbla, .persian, .hebrew]
+   .islamicTbla, .persian, .hebrew, .chinese, .dangi]
 
 /-- A calendar identifier (ASCII case-insensitive), with the aliases of Table 1. -/
 def ofId (s : String) : Option Cal :=
@@ -102,7 +103,15 @@ def indianStart (y : Int) : Int :=
   let g := y + 78
   rdOfIso g 3 (if isLeapYear g then 21 else 22)
 
+/-- The lunisolar calendars (`Temporal.Lunisolar`). -/
+def lunar? : Cal → Option Lunisolar.Kind
+  | .chinese => some .chinese | .dangi => some .dangi | _ => none
+
+/-- The months of a lunisolar year: first day, month number, leap mark. -/
+def lunarMonths (k : Lunisolar.Kind) (y : Int) : Array (Int × Nat × Bool) := Lunisolar.months k y
+
 def monthsInYear (c : Cal) (y : Int) : Nat :=
+  if let some k := lunar? c then (lunarMonths k y).size else
   if copticLike c then 13 else if c == .hebrew then (if hebrewLeap y then 13 else 12) else 12
 
 /-- The year's first day, as RD. -/
@@ -116,11 +125,14 @@ def yearStart (c : Cal) (y : Int) : Int :=
   | .islamicCivil | .islamicTbla => islamicEpoch c - 1 + (y - 1) * 354 + fdiv (3 + 11 * y) 30 + 1
   | .persian => persianStart y
   | .hebrew => hebrewNewYear y
+  | .chinese => Lunisolar.yearStart .chinese y
+  | .dangi => Lunisolar.yearStart .dangi y
 
 def daysInYear (c : Cal) (y : Int) : Nat := (yearStart c (y + 1) - yearStart c y).toNat
 
 def inLeapYear (c : Cal) (y : Int) : Bool :=
   if c == .hebrew then hebrewLeap y else
+  if (lunar? c).isSome then monthsInYear c y == 13 else
   daysInYear c y == (if c == .islamicCivil || c == .islamicTbla then 355 else 366)
 
 def daysInMonth (c : Cal) (y : Int) (m : Nat) : Nat :=
@@ -143,10 +155,17 @@ def daysInMonth (c : Cal) (y : Int) (m : Nat) : Nat :=
     | 3 => if n % 10 == 3 then 29 else 30
     | 4 => 29 | 5 => 30 | 6 => 30 | 7 => 29 | 8 => 30 | 9 => 29 | 10 => 30 | 11 => 29 | 12 => 30
     | _ => 29
+  | .chinese | .dangi =>
+    let ms := lunarMonths (if c == .chinese then .chinese else .dangi) y
+    let start := (ms[m - 1]?.map (·.1)).getD 0
+    let next := (ms[m]?.map (·.1)).getD (yearStart c (y + 1))
+    (next - start).toNat
 
 /-- RD of a calendar date. -/
 def toRd (c : Cal) (y : Int) (m d : Nat) : Int := Id.run do
   if gregLike c then return rdOfIso (y - gregOffset c) m d
+  if let some k := lunar? c then
+    return ((lunarMonths k y)[m - 1]?.map (·.1)).getD (yearStart c y) + d - 1
   let mut r := yearStart c y
   for k in [1:m] do r := r + daysInMonth c y k
   return r + d - 1
@@ -162,6 +181,13 @@ def fromRd (c : Cal) (rd : Int) : Int × Nat × Nat := Id.run do
     | .coptic => iy - 283 | .ethiopic => iy - 7 | .ethioaa => iy + 5493 | .indian => iy - 78
     | .islamicCivil | .islamicTbla => fdiv (30 * (rd - islamicEpoch c) + 10646) 10631
     | .persian => iy - 621 | .hebrew => iy + 3761 | _ => iy
+  if let some k := lunar? c then
+    let ly := if yearStart c iy > rd then iy - 1 else iy
+    let ms := lunarMonths k ly
+    let mut lm := 1
+    for i in [0:ms.size] do
+      if ms[i]!.1 ≤ rd then lm := i + 1
+    return (ly, lm, (rd - ms[lm - 1]!.1 + 1).toNat)
   for _ in [0:4] do
     if yearStart c y > rd then y := y - 1
   for _ in [0:4] do
@@ -180,6 +206,7 @@ def fromRd (c : Cal) (rd : Int) : Int × Nat × Nat := Id.run do
 
 /-- The month code of ordinal month `m` of year `y`: its number and whether it is a leap month. -/
 def monthCode (c : Cal) (y : Int) (m : Nat) : Nat × Bool :=
+  if let some k := lunar? c then ((lunarMonths k y)[m - 1]?.map (·.2)).getD (m, false) else
   if c == .hebrew && hebrewLeap y then
     if m < 6 then (m, false) else if m == 6 then (5, true) else (m - 1, false)
   else (m, false)
@@ -198,12 +225,15 @@ def parseCode (s : String) : Option (Nat × Bool) :=
 
 /-- A code that the calendar has in some year (Table 3). -/
 def codeValid (c : Cal) (code : Nat × Bool) : Bool :=
+  if (lunar? c).isSome then 1 ≤ code.1 && code.1 ≤ 12 else
   if code.2 then c == .hebrew && code.1 == 5
   else 1 ≤ code.1 && code.1 ≤ (if copticLike c then 13 else 12)
 
 /-- The ordinal month of a code in year `y`, or none when the year does not have it. -/
 def ordinalOf (c : Cal) (y : Int) (code : Nat × Bool) : Option Nat :=
   if !codeValid c code then none
+  else if let some k := lunar? c then
+    ((lunarMonths k y).toList.findIdx? (·.2 == code)).map (· + 1)
   else if c == .hebrew && hebrewLeap y then
     if code.2 then some 6 else if code.1 ≤ 5 then some code.1 else some (code.1 + 1)
   else if code.2 then none else some code.1
@@ -213,7 +243,11 @@ becomes M06). -/
 def constrainOrdinal (c : Cal) (y : Int) (code : Nat × Bool) : Option Nat :=
   match ordinalOf c y code with
   | some m => some m
-  | none => if codeValid c code then ordinalOf c y (code.1 + (if code.2 then 1 else 0), false) else none
+  | none =>
+    if !codeValid c code then none
+    -- Chinese and Dangi skip backward (MxxL becomes Mxx); Hebrew forward (M05L becomes M06)
+    else if (lunar? c).isSome then ordinalOf c y (code.1, false)
+    else ordinalOf c y (code.1 + (if code.2 then 1 else 0), false)
 
 /-- A key that orders the month codes of a calendar as months fall in a year. -/
 def codeKey (code : Nat × Bool) : Nat := code.1 * 2 + (if code.2 then 1 else 0)
@@ -228,6 +262,7 @@ def japaneseEras : List (String × Int × Nat × Nat × Int) :=
 /-- The era and era year of a date (Table 2). -/
 def eraOf (c : Cal) (y : Int) (rd : Int) : String × Int :=
   match c with
+  | .chinese | .dangi => ("", y)
   | .gregory => if y ≥ 1 then ("ce", y) else ("bce", 1 - y)
   | .japanese =>
     match japaneseEras.find? (fun (_, sy, sm, sd, _) => rd ≥ rdOfIso sy sm sd) with
@@ -300,6 +335,8 @@ structure Fields where
 /-- The arithmetic year of the fields (CalendarResolveFields): from `year`, or from `era` and
 `eraYear`; both must agree. -/
 def resolveYear (c : Cal) (f : Fields) : Except String Int :=
+  -- a calendar with no eras reads no era fields
+  let f := if (lunar? c).isSome then { f with era := none, eraYear := none } else f
   match f.era, f.eraYear with
   | some e, some ey =>
     match yearOfEra c e ey with
@@ -364,10 +401,17 @@ def yearMonthFromFields (c : Cal) (f : Fields) (reject : Bool) : Except String (
 
 /-- A month's index from the epoch: years times months, or the Hebrew 235 months in 19 years. -/
 def monthIndex (c : Cal) (y : Int) (m : Nat) : Int :=
+  if let some k := lunar? c then
+    -- the lunation number of the new moon that starts the month
+    Lunisolar.newMoonIndexBefore (Lunisolar.midnight k (toRd c y m 1) + 1.0)
+  else
   if c == .hebrew then hebrewMonthsBefore y + m else y * (monthsInYear c 0 : Int) + m
 
 /-- The year and ordinal month of a month index (the inverse of `monthIndex`). -/
 def ofMonthIndex (c : Cal) (i : Int) : Int × Nat := Id.run do
+  if let some k := lunar? c then
+    let (y, m, _) := fromRd c (Lunisolar.localDay k (Lunisolar.nthNewMoon i))
+    return (y, m)
   if c != .hebrew then
     let miy : Int := monthsInYear c 0
     let y := fdiv (i - 1) miy
@@ -414,12 +458,13 @@ def dateUntil (c : Cal) (a b : Int × Nat × Nat) (largest : Nat) : Int × Int �
   let (yb, mb, db) := fromRd c rb
   let kb := codeKey (monthCode c yb mb)
   -- the date moved to year y and ordinal month m, day unconstrained, is past `b`
-  let surpasses (y : Int) (m : Nat) : Bool :=
-    let k := codeKey (monthCode c y m)
+  -- (NonISODateSurpasses: the month code as moved, before ConstrainMonthCode)
+  let surpassesK (y : Int) (k : Nat) : Bool :=
     let cmp : Int := if y != yb then (if y > yb then 1 else -1)
       else if k != kb then (if k > kb then 1 else -1)
       else if da != db then (if da > db then 1 else -1) else 0
     sign * cmp > 0
+  let surpasses (y : Int) (m : Nat) : Bool := surpassesK y (codeKey (monthCode c y m))
   let codeA := monthCode c ya ma
   let atYears (n : Int) : Int × Nat :=
     let y1 := ya + n
@@ -429,8 +474,7 @@ def dateUntil (c : Cal) (a b : Int × Nat × Nat) (largest : Nat) : Int × Int �
   if largest == 0 then
     years := yb - ya
     for _ in [0:3] do
-      let (y1, m1) := atYears years
-      if years != 0 && surpasses y1 m1 then
+      if years != 0 && surpassesK (ya + years) (codeKey codeA) then
         years := years - sign
   let (y1, m1) := atYears years
   -- then whole months, by month index
@@ -481,7 +525,7 @@ def monthDayFromFields (c : Cal) (f : Fields) (reject : Bool) : Except String (I
       let d ← regulateDay (daysInMonth c y m) d reject
       pure (monthCode c y m, d)
     else do
-      let some s := f.monthCode | throw "monthCode is required without a year"
+      let some s := f.monthCode | throw "a month-day without a year needs monthCode: year is required"
       let some code := parseCode s | throw s!"'{s}' is not a month code"
       if !codeValid c code then throw s!"'{s}' is not a month code of the {c.id} calendar"
       let d ← regulateDay (maxDays c code) d reject
@@ -490,9 +534,12 @@ def monthDayFromFields (c : Cal) (f : Fields) (reject : Bool) : Except String (I
   | some r => return r
   | none =>
     if reject then throw "no reference year has that month and day"
-    match monthDayReference c code (d - 1) with
-    | some r => return r
-    | none => throw "no reference year has that month and day"
+    -- a leap month that no reference year has with that day: the common month (Chinese and
+    -- Dangi M01L to M12L, the proposal's table of reference years), then a day less
+    let tries := (if code.2 then [((code.1, false), d)] else []) ++ [(code, d - 1)]
+    for (c2, d2) in tries do
+      if let some r := monthDayReference c c2 d2 then return r
+    throw "no reference year has that month and day"
 
 /-! ## The operations the page's Temporal classes call (`n.temporal(17, calendar, k, ...)`) -/
 
@@ -541,7 +588,9 @@ def op (cal : String) (k : Nat) (xs : Array Arg) : Except String (List Out) := d
   match k with
   | 0 =>
     let f := facts c (i 0) (n 1) (n 2)
-    return [.int f.year, .int f.month, .str f.monthCode, .int f.day, .str f.era, .int f.eraYear,
+    let noEra := (lunar? c).isSome
+    return [.int f.year, .int f.month, .str f.monthCode, .int f.day, (if noEra then .undef else .str f.era),
+      (if noEra then .undef else .int f.eraYear),
       .int f.daysInMonth, .int f.daysInYear, .int f.monthsInYear, .bool f.inLeapYear, .int f.dayOfYear]
   | 1 => lift (dateFromFields c fields reject)
   | 2 => lift (yearMonthFromFields c fields reject)
@@ -584,5 +633,9 @@ def op (cal : String) (k : Nat) (xs : Array Arg) : Except String (List Out) := d
 #guard (dateAdd .japanese 2018 3 15 1 0 0 0 true).toOption == some (2019, 3, 15)
 #guard (dateFromFields .japanese { era := some "heisei", eraYear := some 31, monthCode := some "M04", day := some 15 } true).toOption == some (2019, 4, 15)
 #guard dateUntil .gregory (1997, 12, 1) (2001, 6, 18) 0 == (3, 6, 0, 17)
+-- 2023-03-22 is the first day of the leap second month of 4720 (M02L)
+#guard (let f := facts .chinese 2023 3 22; (f.year, f.month, f.monthCode, f.day, f.monthsInYear)) == (2023, 3, "M02L", 1, 13)
+#guard (let f := facts .chinese 2024 2 10; (f.year, f.month, f.monthCode, f.day)) == (2024, 1, "M01", 1)
+#guard (dateAdd .chinese 2023 2 20 0 1 0 0 true).toOption == some (2023, 3, 22)
 
 end L4Factoidal.Temporal.Calendar
