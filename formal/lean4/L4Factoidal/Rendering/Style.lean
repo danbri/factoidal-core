@@ -1634,6 +1634,13 @@ def resolve (basis : Float) : Length → Option Float
   | .auto | .vw _ | .vh _ | .viewportMath _ _ => none | .px n => some n | .percent n => some (basis*n)
   | .calc p n => some (basis*p+n)
   | .minContent | .maxContent | .fitContent | .stretch => none
+  -- `calc-size()` whose basis is a length or a percentage of `basis`; a keyword basis is
+  -- sized by the layout (`Length.calcSizeOf`)
+  | .calcSize b s p x => match b with
+    | .px v => some (s*v+basis*p+x)
+    | .percent q => some (s*(basis*q)+basis*p+x)
+    | .calc q v => some (s*(basis*q+v)+basis*p+x)
+    | _ => none
 /-- The used `letter-spacing` and `word-spacing` in px: a percentage is of this element's font
 size (CSS Text 4 §8.1, §8.2). -/
 def Computed.letterSpacingPx (s : Computed) : Float := (resolve s.fontSize s.letterSpacing).getD 0
@@ -1912,6 +1919,12 @@ private def sizeLength (fontSize : Float) (source : String) : Except String Leng
   match length source with
   | .ok value => .ok value
   | .error error =>
+    -- `calc-size()` (CSS Values 5 §7.1), read from its computed text
+    if (trim source).toLower.startsWith "calc-size(" then
+      match calcSizeOfText fontSize "height" source with
+      | some value => .ok value
+      | none => .error error
+    else
     match if source.contains '(' then viewportSizeMath fontSize source else none with
     | some value => .ok value
     | none => .error error

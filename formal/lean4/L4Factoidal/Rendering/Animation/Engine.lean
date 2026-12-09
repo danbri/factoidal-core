@@ -258,6 +258,30 @@ def withCurrentColor (ac : Access) (e : Nat) (property : String) (v : Value) : V
     | some [c] => v.map fun t => if t == .ident "currentcolor" then c else t
     | _ => v
 
+/-- The sizing properties whose `auto` and content keywords `interpolate-size:
+allow-keywords` makes interpolable (CSS Values 5 §7.2). -/
+def keywordSizeProperties : List String :=
+  ["width", "height", "min-width", "min-height", "max-width", "max-height", "inline-size", "block-size",
+   "min-inline-size", "min-block-size", "max-inline-size", "max-block-size", "flex-basis"]
+
+/-- A value of a sizing property for animation: with `interpolate-size: allow-keywords` on
+the element, `auto`, `min-content`, `max-content` and `fit-content` are
+`calc-size(keyword, size)`, which interpolates with a length and with a `calc-size()` of the
+same basis (CSS Values 5 §7.2). -/
+def withKeywordSizes (ac : Access) (e : Nat) (property : String) (v : Value) : Value :=
+  match v with
+  | [.ident k] =>
+    if ["auto", "min-content", "max-content", "fit-content"].contains k && keywordSizeProperties.contains property
+        && ac.base e "interpolate-size" == some "allow-keywords" then
+      Value.calcSizeTokens k {s := Fix.one}
+    else v
+  | _ => v
+
+/-- The value of `property` of element `e` for animation: `currentcolor` as the element's
+colour (`withCurrentColor`) and sizing keywords by `interpolate-size` (`withKeywordSizes`). -/
+def forAnimation (ac : Access) (e : Nat) (property : String) (v : Value) : Value :=
+  withKeywordSizes ac e property (withCurrentColor ac e property v)
+
 /-- Kind: zero cost and identity. Says: a value with no `currentcolor` is itself, whatever
 the element's colour (it is not read). -/
 theorem withCurrentColor_plain (ac : Access) (e : Nat) (property : String) (v : Value)
@@ -473,8 +497,8 @@ def updateTransitions (s : State) (ac : Access) (e : Nat) (scripted : List Strin
         let current := (ac.prev e property).getD a.toText
         s := kill s i
         let kind := kindOf property
-        if current != after && (Value.interpolable kind (withCurrentColor ac e property (Value.parse current))
-              (withCurrentColor ac e property (Value.parse after)) || sp.allowDiscrete)
+        if current != after && (Value.interpolable kind (forAnimation ac e property (Value.parse current))
+              (forAnimation ac e property (Value.parse after)) || sp.allowDiscrete)
             && sp.duration + sp.delay > 0 then
           s := startTransition s e property current after sp
     | _, _ => s := kill s i
@@ -504,8 +528,8 @@ def updateTransitions (s : State) (ac : Access) (e : Nat) (scripted : List Strin
     if before == after then continue
     if sp.duration + sp.delay ≤ 0 then continue
     let kind := kindOf property
-    if Value.interpolable kind (withCurrentColor ac e property (Value.parse before))
-        (withCurrentColor ac e property (Value.parse after)) || sp.allowDiscrete then
+    if Value.interpolable kind (forAnimation ac e property (Value.parse before))
+        (forAnimation ac e property (Value.parse after)) || sp.allowDiscrete then
       s := startTransition s e property before after sp
   return s
 
@@ -556,9 +580,9 @@ def overridesWhere (s : State) (ac : Access) (keep : Nat → Bool) : List Overri
         | none =>
           -- a property the engine does not compute is not animated
           let some baseText := ac.base e property | continue
-          pure (withCurrentColor ac e property (Value.parse baseText))
+          pure (forAnimation ac e property (Value.parse baseText))
       let compute := fun (text : String) =>
-        (ac.compute e property text).map fun t => withCurrentColor ac e property (Value.parse t)
+        (ac.compute e property text).map fun t => forAnimation ac e property (Value.parse t)
       match Effect.value eff.keyframes eff.composite property (kindOf property) p underlying compute eff.neutralEasing with
       | some v =>
         if !stack.contains (e, property) then keys := keys.push (e, property)
@@ -965,9 +989,9 @@ def snapshot (s : State) (ac : Access) (keep : Nat → Bool := fun _ => true) : 
       let props := Thunk.mk fun _ => names.filterMap fun property =>
         if !animatable property then none else
         let compute := fun (text : String) =>
-          (ac.compute e property text).map fun t => withCurrentColor ac e property (Value.parse t)
+          (ac.compute e property text).map fun t => forAnimation ac e property (Value.parse t)
         some { property, kind := kindOf property,
-               base := (ac.base e property).map fun t => withCurrentColor ac e property (Value.parse t),
+               base := (ac.base e property).map fun t => forAnimation ac e property (Value.parse t),
                pks := Thunk.mk fun _ => Effect.propertyKeyframes eff.keyframes eff.composite property compute eff.neutralEasing }
       pure { node := e, timing := eff.timing, player := keyPlayer s a, timeline := a.timeline,
              transition := isCssTransition a.origin, animates := names.any animatable, props } }

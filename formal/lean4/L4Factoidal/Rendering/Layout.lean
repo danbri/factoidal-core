@@ -3716,13 +3716,21 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
       let ratioMinContent := transfer.preferred.isSome && !s.pos.scrolls &&
         (!s.clipOverflow || s.overflowClipOnly) &&
         (match s.minWidth with | .auto => true | _ => false)
-      let keyed := imposedWidth.isNone && (s.width.isKeyword || s.minWidth.isKeyword || s.maxWidth.isKeyword)
+      let keyed := imposedWidth.isNone && (s.width.contentSized || s.minWidth.contentSized || s.maxWidth.contentSized)
       let (contentLo,contentHi) ← if keyed || ratioMinContent then
           intrinsic dom styles font embedding pictures fuel (.inner id 0)
         else pure (0,0)
       let widthOf := fun (l : CSS.Length) => match keywordWidth l contentLo contentHi fill with
         | some w => some w
-        | none => CSS.resolve available l
+        | none =>
+          -- `calc-size()` over a keyword or `auto` (CSS Values 5 §7.1): the basis's width
+          match l.calcSizeBasis with
+          | some b =>
+            let bw := match b with
+              | .auto => fill
+              | b => (keywordWidth b contentLo contentHi fill).getD ((CSS.resolve available b).getD fill)
+            l.calcSizeWith bw (some available)
+          | none => CSS.resolve available l
       let width := match imposedWidth with
         | some w => max 0 (w-edgesX)
         | none =>
@@ -3799,7 +3807,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
       -- `min-height` or `max-height` of `min-content`, `max-content` or `fit-content` (CSS
       -- Sizing 3 §3.2): the limit is the height of the content, known after it is laid out.
       let contentKeyword := fun (l : CSS.Length) => match l with
-        | .minContent | .maxContent | .fitContent => true
+        | .minContent | .maxContent | .fitContent | .calcSize .. => true
         | _ => false
       let contentLimits := contentKeyword s.minHeight || contentKeyword s.maxHeight
       let definite : Option Float := match imposedHeight with
@@ -3872,10 +3880,15 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
           if contentLimits && imposedHeight.isNone then
             let own := match s.height with
               | .px h => max 0 h
-              | _ => content.height
-            clampOpt (if contentKeyword s.minHeight then content.height else minHeight)
-              (if contentKeyword s.maxHeight then some content.height else maxHeight) own
-          else clampOpt minHeight maxHeight content.height
+              | h => (h.calcSizeWith content.height none).getD content.height
+            -- a limit of a content keyword is the content's height; of a `calc-size()`, its
+            -- sum over that height (CSS Values 5 §7.1)
+            let limitOf := fun (l : CSS.Length) => (l.calcSizeWith content.height none).getD content.height
+            clampOpt (if contentKeyword s.minHeight then limitOf s.minHeight else minHeight)
+              (if contentKeyword s.maxHeight then some (limitOf s.maxHeight) else maxHeight) own
+          else clampOpt minHeight maxHeight
+            -- `calc-size()` over `auto` or a content keyword: the content's height as the basis
+            (if imposedHeight.isSome then content.height else (s.height.calcSizeWith content.height none).getD content.height)
       -- The absolutely positioned children of a flex or grid container are not its items.
       let content := if s.display.isFlex then
           {content with pending := content.pending ++ flexAbsolutes dom styles id innerX innerY width height}
@@ -3943,7 +3956,7 @@ may leave `fixed` descendants pending: a few rounds. A document with no such box
 def layoutRoot (dom : Dom) (styles : Array Computed) (font : FontProfile) (embedding : Embedding)
     (pictures : Pictures) (vw vh : Float) : Except String Result := do
   -- CSS 2.1 §10.5: percentage heights against heights that the styles make definite.
-  let styles := percentHeights dom styles
+  let styles := calcSizeHeights dom (percentHeights dom styles)
   -- `line-height: normal` from the font's metrics (issue 1485).
   let styles := font.usedLineHeights styles
   let mut laid ← block dom styles font embedding pictures 64 0 0 0 vw

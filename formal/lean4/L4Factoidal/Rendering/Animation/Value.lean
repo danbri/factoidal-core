@@ -294,6 +294,152 @@ def lerpGo (p : Int) : List Tok → List Tok → List Tok → Option (List Tok)
 /-- Two values of the same shape at progress `p`; none when the shapes differ. -/
 def lerpList (p : Int) (a b : List Tok) : Option (List Tok) := lerpGo p a b []
 
+/-! ## `calc-size()` (CSS Values 5 §7.1.3) -/
+
+/-- A sum `s * size + p% + x px`, or the number `n` when `num` (Fix numbers). -/
+structure SizeSum where
+  s : Int := 0
+  p : Int := 0
+  x : Int := 0
+  n : Int := 0
+  num : Bool := false
+  deriving Inhabited
+
+def SizeSum.plus (a b : SizeSum) : Option SizeSum :=
+  if a.num != b.num then none else some {s := a.s + b.s, p := a.p + b.p, x := a.x + b.x, n := a.n + b.n, num := a.num}
+
+def SizeSum.times (k : Int) (a : SizeSum) : SizeSum :=
+  {a with s := Fix.mul k a.s, p := Fix.mul k a.p, x := Fix.mul k a.x, n := Fix.mul k a.n}
+
+def SizeSum.mul (a b : SizeSum) : Option SizeSum :=
+  if a.num then some (b.times a.n) else if b.num then some (a.times b.n) else none
+
+mutual
+  /-- One operand of a computed sum: a number, px, %, `size`, a length-percentage, or a
+  parenthesised or `calc()` sum. The rest of the tokens after it. -/
+  def sizeOperand : Nat → List Tok → Option (SizeSum × List Tok)
+    | 0, _ => none
+    | fuel + 1, ts =>
+      match ts with
+      | .num n :: r => some ({n, num := true}, r)
+      | .dim n "px" :: r => some ({x := n}, r)
+      | .dim n "%" :: r => some ({p := n}, r)
+      | .lp px pct :: r => some ({x := px, p := pct}, r)
+      | .ident "size" :: r => some ({s := one}, r)
+      | .ident "-" :: r => (sizeOperand fuel r).map fun (v, r') => (v.times (-one), r')
+      | .op name :: r =>
+        if name == "" || name == "calc" then
+          match sizeSumOf fuel r with
+          | some (v, .close :: r') => some (v, r')
+          | _ => none
+        else none
+      | _ => none
+  /-- A product of operands joined by `*` and `/`. -/
+  def sizeProduct : Nat → SizeSum → List Tok → Option (SizeSum × List Tok)
+    | 0, _, _ => none
+    | fuel + 1, acc, ts =>
+      match ts with
+      | .ident "*" :: r => do
+        let (v, r') ← sizeOperand fuel r
+        sizeProduct fuel (← acc.mul v) r'
+      | .slash :: r => do
+        let (v, r') ← sizeOperand fuel r
+        if !v.num then none else
+        let inv ← Fix.div one v.n
+        sizeProduct fuel (acc.times inv) r'
+      | _ => some (acc, ts)
+  /-- A sum of products joined by `+` and `-`. -/
+  def sizeSumRest : Nat → SizeSum → List Tok → Option (SizeSum × List Tok)
+    | 0, _, _ => none
+    | fuel + 1, acc, ts =>
+      match ts with
+      | .ident sign :: r =>
+        if sign == "+" || sign == "-" then do
+          let (v, r') ← sizeOperand fuel r
+          let (v, r'') ← sizeProduct fuel v r'
+          sizeSumRest fuel (← acc.plus (if sign == "-" then v.times (-one) else v)) r''
+        else some (acc, ts)
+      | _ => some (acc, ts)
+  def sizeSumOf : Nat → List Tok → Option (SizeSum × List Tok)
+    | 0, _ => none
+    | fuel + 1, ts => do
+      let (v, r) ← sizeOperand fuel ts
+      let (v, r) ← sizeProduct fuel v r
+      sizeSumRest fuel v r
+end
+
+/-- A value as `calc-size(basis, s * size + p% + x px)` for interpolation (CSS Values 5
+§7.1.3): nested bases folded in, a length-percentage basis put in for `size` (basis `any`),
+and a plain length-percentage as `calc-size(any, value)`. `none` for a keyword, which
+interpolates only as `calc-size(keyword, size)` (`interpolate-size: allow-keywords`). -/
+def calcSizeOf : Nat → List Tok → Option (String × SizeSum × List Tok)
+  | 0, _ => none
+  | fuel + 1, ts =>
+    match ts with
+    | .op "calc-size" :: r => do
+      let (basis, inner, r) ← match r with
+        | .ident k :: .comma :: r' =>
+          if k == "any" then some ("any", ({} : SizeSum), r') else some (k, ({s := one} : SizeSum), r')
+        | .op "calc-size" :: _ => do
+          let (b, v, r') ← calcSizeOf fuel r
+          match r' with
+          | .comma :: r'' => some (b, v, r'')
+          | _ => none
+        | _ => do
+          let (v, r') ← sizeSumOf fuel r
+          if v.num || v.s != 0 then none else
+          match r' with
+          | .comma :: r'' => some ("any", v, r'')
+          | _ => none
+      let (e, r) ← sizeSumOf fuel r
+      if e.num then none else
+      match r with
+      | .close :: r' =>
+        some (basis, {s := Fix.mul e.s inner.s, p := Fix.mul e.s inner.p + e.p, x := Fix.mul e.s inner.x + e.x}, r')
+      | _ => none
+    | _ => do
+      let (v, r) ← sizeSumOf fuel ts
+      if v.num || v.s != 0 then none else some ("any", v, r)
+
+/-- The tokens of `calc-size(basis, s * size + p% + x px)`. -/
+def calcSizeTokens (basis : String) (v : SizeSum) : List Tok :=
+  [.op "calc-size", .ident basis, .comma] ++
+    (if basis == "any" then [] else [.num v.s, .ident "*", .ident "size", .ident "+"]) ++
+    [.dim v.p "%", .ident "+", .dim v.x "px", .close]
+
+/-- Whether a value holds a `calc-size()`. -/
+def hasCalcSize (v : List Tok) : Bool := v.contains (.op "calc-size")
+
+/-- Two sizes at progress `p` when one is a `calc-size()` (CSS Values 5 §7.1.3): the same
+basis, or `any` and another, interpolate their sums; other pairs do not. -/
+def lerpCalcSize (p : Int) (a b : List Tok) : Option (List Tok) := do
+  let (ba, va, ra) ← calcSizeOf 64 a
+  let (bb, vb, rb) ← calcSizeOf 64 b
+  if !ra.isEmpty || !rb.isEmpty then none else
+  if !(ba == bb || ba == "any" || bb == "any") then none else
+  let basis := if ba == "any" then bb else ba
+  some (calcSizeTokens basis {s := Fix.lerp va.s vb.s p, p := Fix.lerp va.p vb.p p, x := Fix.lerp va.x vb.x p})
+
+/-- The sum of two sizes when one is a `calc-size()` (CSS Values 5 §7.1.4: as interpolation,
+with both sums added). -/
+def addCalcSize (a b : List Tok) : Option (List Tok) := do
+  let (ba, va, ra) ← calcSizeOf 64 a
+  let (bb, vb, rb) ← calcSizeOf 64 b
+  if !ra.isEmpty || !rb.isEmpty then none else
+  if !(ba == bb || ba == "any" || bb == "any") then none else
+  let basis := if ba == "any" then bb else ba
+  some (calcSizeTokens basis {s := va.s + vb.s, p := va.p + vb.p, x := va.x + vb.x})
+
+#guard (lerpCalcSize half (parse "calc-size(auto, size)") (parse "calc-size(auto, 2 * size)")).map toText
+  == some "calc-size(auto, 1.5 * size + 0% + 0px)"
+#guard (lerpCalcSize half (parse "calc-size(any, 50px)") (parse "calc-size(min-content, 2 * size)")).map toText
+  == some "calc-size(min-content, 1 * size + 0% + 25px)"
+#guard (lerpCalcSize half (parse "20px") (parse "calc-size(fit-content, 30px + (0.5 * size))")).map toText
+  == some "calc-size(fit-content, 0.25 * size + 0% + 25px)"
+#guard (lerpCalcSize half (parse "calc-size(auto, size)") (parse "calc-size(min-content, size)")).isNone
+#guard (lerpCalcSize half (parse "calc-size(calc-size(auto, 0.5 * size), 3 * size)") (parse "calc-size(auto, size)")).map toText
+  == some "calc-size(auto, 1.25 * size + 0% + 0px)"
+
 /-- What a property's definition says of an animated value beyond its components. -/
 inductive Kind where
   /-- By computed value: component-wise when the shapes agree, else discrete. -/
@@ -1954,6 +2100,7 @@ def zeroOf (word : String) (v : List Tok) : List Tok := if v == [.ident word] th
 /-- The interpolation of a kind that is a list or has components to fill in; none when
 the values do not interpolate. -/
 def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
+  if hasCalcSize a || hasCalcSize b then lerpCalcSize p a b else
   match k with
   | .transformList => lerpTransformList p a b
   | .filterList =>
@@ -2123,6 +2270,7 @@ lists of functions and of shadows are joined; `translate` adds, `scale` multipli
 product of two scales); other values add component-wise, or `value` replaces when they
 do not add. -/
 def add (k : Kind) (underlying value : Value) : Value :=
+  if hasCalcSize underlying || hasCalcSize value then (addCalcSize underlying value).getD value else
   match k with
   | .discrete | .visibility | .avoid _ => value
   | .transformList | .filterList =>

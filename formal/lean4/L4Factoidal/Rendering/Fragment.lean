@@ -351,6 +351,34 @@ def percentHeight (dom : Dom) (styles : Array Computed) (id : Nat) : Computed :=
     | none => s.height
   {s with height, minHeight := limitLength dom styles id s.minHeight, maxHeight := limitLength dom styles id s.maxHeight}
 
+/-- A `calc-size()` height of `id` with what the styles decide (CSS Values 5 §7.1): a
+length or percentage basis against a definite containing height gives a length; the sum's
+percentage is of that height, or 0 when it is indefinite; a percentage basis of an
+indefinite height is `auto`. A keyword basis is sized in layout. -/
+def calcSizeHeight (dom : Dom) (styles : Array Computed) (id : Nat) : CSS.Length :=
+  let s := styles[id]!
+  match s.height with
+  | .calcSize b sc p x =>
+    let cb : Option Float :=
+      if s.pos.isAbsolute then none else
+      match (dom.get id).parent with
+      | some parent => if (dom.get parent).type == .element then definiteHeight dom styles parent else none
+      | none => none
+    let pp := match cb with | some h => p*h | none => 0
+    match b, cb with
+    | .px v, _ => .px (max 0 (sc*v+pp+x))
+    | .percent q, some h => .px (max 0 (sc*(q*h)+pp+x))
+    | .calc q v, some h => .px (max 0 (sc*(q*h+v)+pp+x))
+    | .percent _, none => .calcSize .auto sc 0 (pp+x)
+    | .calc _ _, none => .calcSize .auto sc 0 (pp+x)
+    | other, _ => .calcSize other sc 0 (pp+x)
+  | h => h
+
+/-- The styles with each `calc-size()` height as far as the styles decide it. -/
+def calcSizeHeights (dom : Dom) (styles : Array Computed) : Array Computed :=
+  if !styles.any (fun s => match s.height with | .calcSize .. => true | _ => false) then styles
+  else (Array.range styles.size).map fun id => {styles[id]! with height := calcSizeHeight dom styles id}
+
 /-- The styles with each percentage `height` that `definiteHeight` resolves as that
 length (CSS 2.1 §10.5); a percentage of a height that depends on content stays, and is
 read as `auto`. -/

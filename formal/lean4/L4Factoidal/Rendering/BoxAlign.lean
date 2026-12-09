@@ -24,6 +24,12 @@ inductive Length where
   `stretch`, the size that fills the containing block. They are not numbers: `resolve`
   answers `none` for them, and the layout gives them their sizes (`Layout.sizeKeyword`). -/
   | minContent | maxContent | fitContent | stretch
+  /-- `calc-size(basis, scale * size + pct% + px)` (CSS Values 5 §7.1) when the basis is not a
+  plain length: a sizing keyword or `auto` (its size is known in layout), or a percentage
+  (`.percent`, `.calc`: a percentage of an indefinite size makes the basis `auto`). The
+  basis `.px 0` stands for `any` (no `size`), kept only when the sum has a percentage, which
+  is 0 against an indefinite size. `pct` is a fraction. -/
+  | calcSize (basis : Length) (scale : Float) (pct : Float) (px : Float)
   deriving Repr
 
 /-- The same length (a NaN is not the same as itself, as with `==` on floats). -/
@@ -38,6 +44,7 @@ def Length.same : Length → Length → Bool
   | .maxContent, .maxContent => true
   | .fitContent, .fitContent => true
   | .stretch, .stretch => true
+  | .calcSize b s p x, .calcSize b' s' p' x' => Length.same b b' && s == s' && p == p' && x == x'
   | _, _ => false
 
 /-- A sizing keyword: a size that the layout takes from the contents or the containing block. -/
@@ -143,6 +150,138 @@ def lengthOfComponent : CssValues.CV → Option Length
     | [.tok (.dim v _ "px"), .tok (.delim '-'), .tok (.pct p)] => some (.calc (-(ratToFloat p / 100)) (ratToFloat v))
     | _ => none
   | _ => none
+
+/-! ### `calc-size()` as a length (CSS Values 5 §7.1) -/
+
+/-- A sum `s * size + p + x px` (`p` a fraction), or the plain number `n` when `num`. -/
+structure SizeLin where
+  s : Float := 0
+  p : Float := 0
+  x : Float := 0
+  n : Float := 0
+  num : Bool := false
+
+def SizeLin.plus (a b : SizeLin) : Option SizeLin :=
+  if a.num != b.num then none
+  else some {s := a.s+b.s, p := a.p+b.p, x := a.x+b.x, n := a.n+b.n, num := a.num}
+
+def SizeLin.times (k : Float) (a : SizeLin) : SizeLin :=
+  {a with s := k*a.s, p := k*a.p, x := k*a.x, n := k*a.n}
+
+/-- The product of two factors when at most one is not a number. -/
+def SizeLin.mul (a b : SizeLin) : Option SizeLin :=
+  if a.num then some (b.times a.n) else if b.num then some (a.times b.n) else none
+
+/-- A computed calculation (lengths in px, percentages, numbers, `size`) as a sum linear in
+`size`; `none` for anything else (a math function other than a sum or product). -/
+def sizeLin : Nat → CssValues.Calc → Option SizeLin
+  | 0, _ => none
+  | fuel + 1, c =>
+    match c with
+    | .val v "" => some {n := ratToFloat v, num := true}
+    | .val v "%" => some {p := ratToFloat v / 100}
+    | .val v "px" => some {x := ratToFloat v}
+    | .kw "size" => some {s := 1}
+    | .sum terms => terms.foldlM (init := ({} : SizeLin)) fun acc t => do
+        let v ← sizeLin fuel t
+        if acc.s == 0 && acc.p == 0 && acc.x == 0 && acc.n == 0 && !acc.num then some v else acc.plus v
+    | .prod factors => factors.foldlM (init := ({n := 1, num := true} : SizeLin)) fun acc f => do
+        acc.mul (← sizeLin fuel f)
+    | .neg inner => (sizeLin fuel inner).map (·.times (-1))
+    | .inv inner => do
+        let v ← sizeLin fuel inner
+        if v.num && v.n != 0 then some {n := 1 / v.n, num := true} else none
+    | _ => none
+
+/-- A basis and the sum over it: `calc-size(basis, s * size + p + x)`. `.px 0` is `any`. -/
+def calcSizeLength (basis : Length) (v : SizeLin) : Length :=
+  match basis with
+  | .px b => if v.p == 0 then .px (v.s*b+v.x) else .calcSize (.px 0) 0 v.p (v.s*b+v.x)
+  | b => .calcSize b v.s v.p v.x
+
+/-- The computed component `calc-size(basis, sum)` as a length; nested bases are folded in
+(`calc-size(calc-size(auto, size / 2), size * 3)` is `calc-size(auto, 1.5 * size)`). The
+recursion is on the nesting of the basis. -/
+def calcSizeOfComponent : Nat → CssValues.CV → Option Length
+  | 0, _ => none
+  | fuel + 1, cv =>
+    match cv with
+    | .fn name args =>
+      if name.toLower != "calc-size" then none else
+      match CssValues.splitCommas args with
+      | [b, e] => do
+        let es := e
+        let eLin ← sizeLin 64 (← CssValues.calcExpr true (CssValues.cvSize 64 es + 8) es)
+        if eLin.num then none else
+        -- the basis, and the basis's size as a sum (`size` itself for a keyword)
+        let (basis, inner) : Length × SizeLin ← match CssValues.stripWs b with
+          | [.tok (.ident k)] =>
+            match k.toLower with
+            | "any" => some (.px 0, {})
+            | "auto" => some (.auto, {s := 1})
+            | other => (sizeKeyword? other).map (·, {s := 1})
+          | [nested@(.fn n _)] =>
+            if n.toLower == "calc-size" then
+              match calcSizeOfComponent fuel nested with
+              | some (.calcSize b' s p x) => some (b', {s, p, x})
+              | some (.px x) => some (.px 0, {x})
+              | _ => none
+            else do
+              let bs := b
+              let v ← sizeLin 64 (← CssValues.calcExpr false (CssValues.cvSize 64 bs + 8) bs)
+              if v.num then none else
+              some (if v.p == 0 then (.px 0, {x := v.x}) else (.calc v.p v.x, {s := 1}))
+          | _ => do
+            let v ← sizeLin 64 (← CssValues.calcExpr false (CssValues.cvSize 64 b + 8) b)
+            if v.num then none else
+            some (if v.p == 0 then (.px 0, {x := v.x}) else (.calc v.p v.x, {s := 1}))
+        -- `size` in the sum is the basis's size
+        let composed : SizeLin := {s := eLin.s*inner.s, p := eLin.s*inner.p+eLin.p, x := eLin.s*inner.x+eLin.x}
+        some (calcSizeLength basis composed)
+      | _ => none
+    | _ => none
+
+/-- A `calc-size()` value of a sizing property as a length, by its computed text. -/
+def calcSizeOfText (fontSize : Float) (property value : String) : Option Length :=
+  match tableComponents fontSize property value with
+  | some [c] => calcSizeOfComponent 16 c
+  | _ => none
+
+#guard match calcSizeOfText 20 "height" "calc-size(auto, size * 1.5)" with
+  | some (.calcSize .auto s 0 0) => s == 1.5 | _ => false
+#guard match calcSizeOfText 20 "height" "calc-size(83px, size * 3)" with
+  | some (.px v) => v == 249 | _ => false
+#guard match calcSizeOfText 20 "height" "calc-size(30px, 15em)" with
+  | some (.px v) => v == 300 | _ => false
+#guard match calcSizeOfText 20 "height" "calc-size(calc-size(min-content, size), size)" with
+  | some (.calcSize .minContent s 0 0) => s == 1 | _ => false
+#guard match calcSizeOfText 20 "height" "calc-size(fit-content, size / 2 + 30px)" with
+  | some (.calcSize .fitContent s 0 x) => s == 0.5 && x == 30 | _ => false
+#guard match calcSizeOfText 20 "height" "calc-size(any, 31% + 12px)" with
+  | some (.calcSize (.px 0) 0 p x) => p == 0.31 && x == 12 | _ => false
+#guard match calcSizeOfText 20 "height" "calc-size(31%, size)" with
+  | some (.calcSize (.calc p 0) 1 0 0) => p == 0.31 | _ => false
+#guard match calcSizeOfText 20 "width" "calc-size(calc-size(auto, size / 2), size * 3)" with
+  | some (.calcSize .auto s 0 0) => s == 1.5 | _ => false
+
+/-- The used size of a `calc-size()` whose basis has the size `basisSize` (CSS Values 5
+§7.1); its percentages are of `pctBasis`, and 0 when that is indefinite. `none` for any
+other length. -/
+def Length.calcSizeWith (l : Length) (basisSize : Float) (pctBasis : Option Float) : Option Float :=
+  match l with
+  | .calcSize _ s p x => some (max 0 (s*basisSize+p*(pctBasis.getD 0)+x))
+  | _ => none
+
+/-- The basis of a `calc-size()`. -/
+def Length.calcSizeBasis : Length → Option Length
+  | .calcSize b _ _ _ => some b
+  | _ => none
+
+/-- A size taken from the contents: a sizing keyword, or a `calc-size()` over one. -/
+def Length.contentSized : Length → Bool
+  | .minContent | .maxContent | .fitContent | .stretch => true
+  | .calcSize b _ _ _ => b.isKeyword
+  | _ => false
 
 /-- The text `calc(P% + Npx)` or `calc(P% - Npx)` as a length: the computed form of a sum
 of a percentage and a length. -/
