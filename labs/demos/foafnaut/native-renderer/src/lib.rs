@@ -14,6 +14,7 @@ pub mod canvas_gpu;
 pub mod frame;
 pub mod gpu;
 pub mod layers;
+pub mod page_gpu;
 
 /// The engine's render-plan operation, independent of how its C ABI is linked.
 /// A host forwards these values to the existing Lean operation unchanged.
