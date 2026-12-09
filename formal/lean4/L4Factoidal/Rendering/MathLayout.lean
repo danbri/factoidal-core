@@ -14,8 +14,8 @@ of `mrow` and of every element that falls back to it (§3.3.1.2), the spacing of
 operators from the operator dictionary (§3.2.4, Appendix B.1), `mspace` (§3.2.5), `display:
 block math` centred in its box, `mfrac` (§3.3.2), `msqrt` and `mroot` (§3.3.3, the sign drawn
 as a polygon), `msub`, `msup`, `msubsup` (§3.4.1) and `munder`, `mover`, `munderover`
-(§3.4.2) with the fallback parameters of §5.1 (no font's MATH table is read). Not yet:
-`mmultiscripts`, `mpadded`, `movablelimits`, stretchy operators, the OpenType MATH table. -/
+(§3.4.2) with the fallback parameters of §5.1 (no font's MATH table is read). `mpadded` (§3.3.6). Not yet:
+`mmultiscripts`, `movablelimits`, stretchy operators, the OpenType MATH table. -/
 namespace L4Factoidal.Rendering.Layout
 open DOM CSS
 
@@ -409,6 +409,28 @@ def underOverLayout (s : Computed) (base : Placed) (under over : Option Placed) 
     out := join out (u.result.shift (x + (width - u.width)/2) (baseline + base.descent + gap))
   return {out with height := ascent + descent, baseline := some baseline, lastBaseline := some baseline}
 
+/-- §3.3.6.1: an `mpadded` attribute resolved against the inner box's value `inner`: a length
+(negative clamped to 0 for sizes), a percentage of `inner`; absent or invalid: `inner`. -/
+def paddedValue (n : DOM.Node) (attr : String) (fontSize inner : Float) (size : Bool) : Float :=
+  match CSS.mathLength (CSS.attrValue n attr) fontSize with
+  | some (CSS.MathLen.px v) => if size then max 0 v else v
+  | some (CSS.MathLen.share p) => if size then max 0 (p*inner) else p*inner
+  | none => inner
+
+/-- §3.3.6.2: `mpadded` around its inner row `row`: the requested inline size, line-ascent and
+line-descent, the content moved by `lspace` and up by `voffset`. Returns the fragment and its
+width. -/
+def paddedLayout (n : DOM.Node) (s : Computed) (row : Placed) (x y : Float) : Result × Float :=
+  let fs := s.fontSize
+  let width := paddedValue n "width" fs row.width true
+  let ascent := paddedValue n "height" fs row.ascent true
+  let descent := paddedValue n "depth" fs row.descent true
+  let lspace := paddedValue n "lspace" fs 0 false
+  let voffset := paddedValue n "voffset" fs 0 false
+  let baseline := y + ascent
+  let r := row.result.shift (x + lspace) (baseline - voffset - row.ascent)
+  ({r with height := ascent + descent, baseline := some baseline, lastBaseline := some baseline}, width)
+
 /-- The contents of the MathML box `id` (`isMathBox`) in its content box `box`: the result's
 `height` is the content height and its baseline the box's alphabetic baseline. -/
 def mathLayout (dom : Dom) (styles : Array Computed) (kids : Children) (id : Nat)
@@ -453,6 +475,9 @@ def mathLayout (dom : Dom) (styles : Array Computed) (kids : Children) (id : Nat
     return finish (underOverLayout s placed[0]! (some placed[1]!) (some placed[2]!) box.x box.y) (max (wOf 0) (max (wOf 1) (wOf 2)))
   -- §3.3.1.2: the row of the in-flow children on one baseline
   let row := rowOf placed (rowSpaces dom styles id items) rtl
+  if name == "mpadded" then
+    let (r, w) := paddedLayout n s row box.x box.y
+    return finish r w
   -- `display: block math` (§4.1): the math content centred in the content box
   let center := name == "math" && s.display == .block
   let x0 := box.x + (if center then max 0 ((box.width - row.width)/2) else if rtl then box.width - row.width else 0)
@@ -482,6 +507,13 @@ def mathIntrinsic (dom : Dom) (styles : Array Computed) (kids : Children) (id : 
     return (sizes[0]!.1 + sizes[1]!.1, sizes[0]!.2 + sizes[1]!.2)
   if name == "msubsup" && count == 3 then
     return (sizes[0]!.1 + max sizes[1]!.1 sizes[2]!.1, sizes[0]!.2 + max sizes[1]!.2 sizes[2]!.2)
+  if name == "mpadded" then
+    let spaces := rowSpaces dom styles id items
+    let (lo, hi) := (List.range count).foldl (fun (lo, hi) i =>
+      let (a, b) := sizes[i]!
+      let (l, r) := spaces[i]!
+      (lo + l + a + r, hi + l + b + r)) (0, 0)
+    return (paddedValue n "width" s.fontSize lo true, paddedValue n "width" s.fontSize hi true)
   let spaces := rowSpaces dom styles id items
   let mut lo : Float := if name == "msqrt" then signW else 0
   let mut hi : Float := lo

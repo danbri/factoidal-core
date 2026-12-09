@@ -161,6 +161,10 @@ def cascadedAll (v : View) (id : Nat) (p : String) (also : Option String := none
         best := consider best (ruleKey d.important origin rule.scope.isSome rule.layer specificity order) d rule.expands[di]?
       order := order + 1
       di := di + 1
+  -- MathML Core Appendix A: the user agent declarations of MathML elements
+  if n.type == .element && n.ns == some DOM.mathmlNS then
+    for (prop, value, important) in CSS.mathUserAgent v.dom id do
+      if prop == p || some prop == also then best := (CSS.ruleKey important 0 false 0 (0, 0, 0) 0, value) :: best
   for d in CssValues.Block.parseOnly names (attrValue n "style") do
     let key := inlineKey d.important order
     if d.name == p || d.name == "all" || some d.name == also then best := (key, d.value) :: best

@@ -4684,6 +4684,49 @@ def mathDisplayStyle (dom : Dom) (id : Nat) : Bool := Id.run do
       cur := p
   return false
 
+/-- The `display` that MathML Core §3.1.1 and Appendix A give the MathML element `id`:
+`inline math` for `math`, `block math` with `display="block"`; `inline-table`, `table-row`
+and `table-cell` for `mtable`, `mtr`, `mtd`; `none` for the children of `semantics` and
+`maction` after the first; `block math` for every other MathML element. -/
+def mathDisplay (dom : Dom) (id : Nat) (n : DOM.Node) : String :=
+  let name := n.lname
+  let firstElement := fun (p : Nat) => ((dom.get p).kids.find? fun k => (dom.get k).type == .element) == some id
+  let hiddenChild := (n.parent.map fun p =>
+      let q := dom.get p
+      q.ns == some DOM.mathmlNS && (q.lname == "semantics" || q.lname == "maction") && !firstElement p).getD false
+  if hiddenChild then "none"
+  else if name == "math" then (if (attrValue n "display").toLower == "block" then "block math" else "inline math")
+  else if name == "mtable" then "inline-table"
+  else if name == "mtr" then "table-row"
+  else if name == "mtd" then "table-cell"
+  else "block math"
+
+/-- The declarations of the user agent style sheet of MathML Core (Appendix A) that apply to
+the MathML element `id`, as `(property, value, important)`: the cascade of
+`getComputedStyle` (`ComputedGeneric.cascadedAll`) takes them as user agent declarations.
+Longhands only; `mfrac`'s `padding-inline` is written as the physical paddings of a
+left-to-right line. -/
+def mathUserAgent (dom : Dom) (id : Nat) : List (String × String × Bool) :=
+  let n := dom.get id
+  let name := n.lname
+  let common := [("writing-mode", "horizontal-tb", true), ("display", mathDisplay dom id n, false)]
+  let own : List (String × String × Bool) :=
+    if name == "math" then
+      [("direction", "ltr", false), ("text-indent", "0px", false), ("letter-spacing", "normal", false),
+       ("line-height", "normal", false), ("word-spacing", "normal", false), ("font-style", "normal", false),
+       ("font-weight", "normal", false), ("math-shift", "normal", false), ("math-depth", "0", false),
+       ("math-style", if (attrValue n "display").toLower == "block" then "normal" else "compact", false)]
+    else if name == "mi" then [("text-transform", "math-auto", false)]
+    else if name == "mphantom" then [("visibility", "hidden", false)]
+    else if name == "merror" then [("background-color", "lightyellow", false)]
+    else if name == "mtable" then [("math-style", "compact", false)]
+    else if name == "mtd" then
+      [("text-align", "center", false), ("padding-top", "0.5ex", false), ("padding-bottom", "0.5ex", false),
+       ("padding-left", "0.4em", false), ("padding-right", "0.4em", false)]
+    else if name == "mfrac" then [("padding-left", "1px", false), ("padding-right", "1px", false)]
+    else []
+  common ++ own
+
 /-- The user agent styles of MathML elements (MathML Core Appendix A) that this profile
 reads, and the presentational hints of `mspace` (§3.2.5), applied to the style `s` of the
 MathML element `id` before the author's rules. `display` (§3.1.1): `math` is `inline math`,
@@ -4694,17 +4737,10 @@ and `Layout` lays out their contents with `MathLayout`. -/
 def mathDefaults (dom : Dom) (id : Nat) (n : DOM.Node) (s : Computed) : Computed := Id.run do
   if s.display == .none then return s
   let name := n.lname
-  let firstElement := fun (p : Nat) => ((dom.get p).kids.find? fun k => (dom.get k).type == .element) == some id
-  let hiddenChild := (n.parent.map fun p =>
-      let q := dom.get p
-      q.ns == some DOM.mathmlNS && (q.lname == "semantics" || q.lname == "maction") && !firstElement p).getD false
-  let display :=
-    if hiddenChild then "none"
-    else if name == "math" then (if (attrValue n "display").toLower == "block" then "block" else "inline-block")
-    else if name == "mtable" then "inline-table"
-    else if name == "mtr" then "table-row"
-    else if name == "mtd" then "table-cell"
-    else "block"
+  let display := match mathDisplay dom id n with
+    | "block math" => "block"
+    | "inline math" => "inline-block"
+    | d => d
   let mut s := applyOrKeep s ⟨"display", display, false⟩
   if name == "math" then
     -- `direction: ltr` of the user agent sheet; a valid `dir` attribute is a hint above it
@@ -5018,7 +5054,10 @@ The step of `computeAllWith` and of `restyleWith`. -/
 def styleOfNode (matchesOf : Nat → List Match) (dom : Dom) (id : Nat) (parent : Computed) : Except String Computed := do
   let n := dom.get id
   let svgDescendant := n.ns == some DOM.svgNS && (n.parent.map (fun p => (dom.get p).ns == some DOM.svgNS)).getD false
-  if n.type == .element && !svgDescendant then return ← computedFrom dom id (matchesOf id) parent
+  if n.type == .element && !svgDescendant then
+    let c ← computedFrom dom id (matchesOf id) parent
+    -- MathML Core Appendix A: `writing-mode: horizontal-tb !important` on MathML elements
+    return if n.ns == some DOM.mathmlNS then {c with pos := {c.pos with writingMode := .horizontalTb}} else c
   let inherited : Computed := {parent with
     svgAuthor := [], display := .inline, width := .auto, height := .auto,
     margin := {}, padding := {}, background := none, backgroundGradient := none, borderImage := {}, clipOverflow := false,
