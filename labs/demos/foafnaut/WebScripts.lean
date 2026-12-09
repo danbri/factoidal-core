@@ -2943,8 +2943,8 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
     match held.webdriver with
     | none => return (held, .error "scriptSession: no WebDriver endpoint")
     | some (cfg, srv, browser, window, doc) =>
-      return ({ held with webdriver := some (cfg, { srv with session := none }, browser, window, doc),
-        wdBidi := {}, wdConns := [], wdPrompt := none, wdFiles := none }, .ok "{}")
+      let held := { held with webdriver := some (cfg, { srv with session := none }, browser, window, doc) }
+      return ({ held with wdBidi := {}, wdConns := [], wdPrompt := none, wdFiles := none }, .ok "{}")
   | "bidiClose" =>
     -- the host's connection closed
     match natField request "conn" with
