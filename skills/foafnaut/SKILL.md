@@ -272,6 +272,14 @@ Hub host, `docs/web/hub/foafnaut/`:
   QuickJS guest in `docs/web/hub/wasm-guests/qjs-wasmvm.wasm`. Neither is in git.
   Both come from one `factoidal-builds` release (`tools/fetch-builds.sh --set foafnaut-web`).
 
+Focus, paste, Tab and the text caret (issue https://github.com/danbri/factoidal-core/issues/1578;
+record `docs/designissues/2026-12-09-focus-paste-caret.md`): the hosts keep the turn's `textEntry`
+and send it as `pageTextEntry` and `textEntry`; Lean decides the edit target (`WebShell.editTarget`),
+Tab out of the address bar (`WebShell.tabFromAddress`, script action `sequentialFocus`), Tab out of
+the page (`keyDefault` of a Tab, `PageEvents.sequentialFocusFrom`), the caret's blink
+(`WebShell.caretBlink`, native-core `caret.rs`: the loop wakes only for blink frames) and the text
+field menu (`WebShell.nativePageEditItems`). Test: `LAB/native-desktop/test_focus_tab_caret.py --lib`.
+
 Pages and generators (do not edit generated files by hand):
 
 - `LAB/pages/`: demo pages and `manifest.json`. `LAB/pages/README.md` gives the rules.
