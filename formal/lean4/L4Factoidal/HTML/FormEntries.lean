@@ -9,9 +9,11 @@ tree order. The form owner is `DOM.FormControls.formOwner` (the `form` attribute
 and a `select`'s selected options are `DOM.FormControls.selectedOptions` (a selectedness
 that a script set counts).
 
-Limits, as elsewhere in the forms code: an `input`'s value is its `value` attribute; no
-file is ever selected, so a file control gives one empty file; an image button's
-coordinates are 0, 0; form-associated custom elements give nothing.
+Limits, as elsewhere in the forms code: an `input`'s value is its `value` attribute; an
+image button's coordinates are 0, 0; form-associated custom elements give nothing. The
+files that a file control has selected are the prelude's `File` objects (set by script from
+a `DataTransfer`, `input.files = dt.files`): the prelude gives their count for each control
+(`answer`), and `fileEntries` decides the entries.
 -/
 import L4Factoidal.DOM.FormControls
 import L4Factoidal.HTML.FormSubmission
@@ -20,12 +22,27 @@ import L4Factoidal.Unicode.Bidi
 namespace L4Factoidal.HTML.FormEntries
 open L4Factoidal.DOM L4Factoidal.DOM.Forms
 
-/-- An entry: a name and a string, or (with `file`) a file control's empty file. -/
+/-- An entry: a name and a string, or (with `file`) a file of file control `control`. -/
 structure Entry where
   name : String
   value : String := ""
   file : Bool := false
+  control : NodeId := 0
   deriving Repr, BEq, Inhabited
+
+/-- The entries of a file control with `count` selected files (HTML §4.10.21.4 "constructing
+the entry list", the step for an `input` in the File Upload state): with no selected file, one
+entry with a new empty `File` (name "", type "application/octet-stream": `none`); else one
+entry for each selected file, in order (`some i`, the i-th file). -/
+def fileEntries (e : Entry) (count : Nat) : List (Entry × Option Nat) :=
+  if count == 0 then [(e, none)] else (List.range count).map fun i => (e, some i)
+
+/-- Says: a file control gives one entry for each selected file, and one when none is selected. -/
+theorem fileEntries_length (e : Entry) (count : Nat) : (fileEntries e count).length = max count 1 := by
+  unfold fileEntries
+  by_cases h : count = 0
+  · simp [h]
+  · simp [h]; omega
 
 /-- A submit button (§4.10.18.6.4): a `button` whose type is submit, or an `input` whose
 type is submit or image. -/
@@ -70,7 +87,7 @@ def controlEntries (d : Dom) (submitter : Option NodeId) (charset : String) (k :
         ((FormControls.selectedOptions d k).toList.filter fun o => !FormControls.optionDisabled d o).map fun o =>
           { name, value := FormSubmission.optionValue d o }
       else if isInput && (t == "checkbox" || t == "radio") then [{ name, value := (attr? d k "value").getD "on" }]
-      else if isInput && t == "file" then [{ name, file := true }]
+      else if isInput && t == "file" then [{ name, file := true, control := k }]
       else if isInput && t == "hidden" && Dom.asciiLower name == "_charset_" then [{ name, value := charset }]
       else if isHtml d k ["textarea"] then let v := textareaApiValue d k; { name, value := v } :: dirnameEntry d k v
       else if isInput then let v := inputValue d k; { name, value := v } :: dirnameEntry d k v
@@ -106,12 +123,29 @@ above it, so the separators never occur inside one. -/
 def esc (s : String) : String :=
   String.ofList (s.toList.flatMap fun c => if c.toNat < 8 then ['\x07', Char.ofNat (c.toNat + 64)] else [c])
 
-/-- node_query 196 on a form: `q` is the submitter's node number, or "" for none. Answers
-"T" (the submitter is not a submit button), "N" (it is not owned by the form), or "K" and
-the entries separated by U+0002, each its name, U+0001, its value, U+0001, "1" for a file
-control's empty file. -/
+/-- The selected file counts that the prelude gives: "control:count" separated by spaces. -/
+def parseCounts (s : String) : List (NodeId × Nat) :=
+  (s.splitOn " ").filterMap fun w => match w.splitOn ":" with
+    | [a, b] => do pure (← a.toNat?, ← b.toNat?)
+    | _ => none
+
+/-- One entry on the wire: name, U+0001, value, U+0001, then "0" for a string; "1" for the
+empty file of a file control; "2" for a selected file, whose value is "control index". -/
+def wireEntry (e : Entry) (sel : Option Nat) : String :=
+  match e.file, sel with
+  | false, _ => esc e.name ++ "\x01" ++ esc e.value ++ "\x01" ++ "0"
+  | true, none => esc e.name ++ "\x01" ++ "\x01" ++ "1"
+  | true, some i => esc e.name ++ "\x01" ++ s!"{e.control} {i}" ++ "\x01" ++ "2"
+
+/-- node_query 196 on a form: `q` is the submitter's node number ("" for none), then
+optionally U+0000 and the selected file counts (`parseCounts`). Answers "T" (the submitter is
+not a submit button), "N" (it is not owned by the form), or "K" and the entries separated by
+U+0002 (`wireEntry`; a file control's entries are `fileEntries`). -/
 def answer (d : Dom) (form : NodeId) (q : String) : String :=
-  let submitter := if q.isEmpty then none else q.toNat?
+  let parts := q.splitOn "\x00"
+  let sq := parts.headD ""
+  let counts := parseCounts (parts.getD 1 "")
+  let submitter := if sq.isEmpty then none else sq.toNat?
   let check := match submitter with
     | some s => checkSubmitter d form s
     | none => .ok
@@ -119,8 +153,11 @@ def answer (d : Dom) (form : NodeId) (q : String) : String :=
   | .notSubmitButton => "T"
   | .notOwned => "N"
   | .ok =>
-    "K" ++ "\x02".intercalate ((entries d form submitter).map fun e =>
-      esc e.name ++ "\x01" ++ esc e.value ++ "\x01" ++ (if e.file then "1" else "0"))
+    "K" ++ "\x02".intercalate ((entries d form submitter).flatMap fun e =>
+      if e.file then
+        let count := ((counts.find? (·.1 == e.control)).map (·.2)).getD 0
+        (fileEntries e count).map fun (e, sel) => wireEntry e sel
+      else [wireEntry e none])
 
 /-! ## What is proved -/
 
@@ -190,6 +227,7 @@ private def formDoc : Dom := { nodes := #[
 #guard answer formDoc 1 "2" == "T" && answer formDoc 1 "14" == "N"
 #guard answer formDoc 1 "" == "Ka\x011\x010\x02d\x01on\x010\x02s\x01two\x010\x02t\x01\x010\x02up\x01\x011"
 #guard esc "a\x01b" == "a\x07Ab"
+#guard answer formDoc 1 "\x0012:2" == "Ka\x011\x010\x02d\x01on\x010\x02s\x01two\x010\x02t\x01\x010\x02up\x0112 0\x012\x02up\x0112 1\x012"
 
 -- dirname with dir=auto: the first strong character of the value
 -- (https://github.com/danbri/factoidal-core/issues/1481)

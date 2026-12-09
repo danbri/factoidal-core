@@ -32,6 +32,8 @@
   // `new FormData(form, submitter)`: the entry list of a form (section forms; Lean's
   // HTML.FormEntries). Null in a worker, where there are no forms.
   let formEntryList = null;
+  // the selected files of a file input (its FileList, as script set it), for the entry list
+  let selectedFiles = el => [];
   const consts = (o, table) => { for (const k in table) Object.defineProperty(o, k, { value: table[k], enumerable: true }); };
 
   // ---- DOMException -------------------------------------------------------------
@@ -7157,151 +7159,128 @@
       Object.defineProperty(FileList.prototype, Symbol.iterator, { value: Array.prototype.values, writable: true, configurable: true });
       setTag(FileList, 'FileList');
       const fileList = files => { const st = { files }, o = Object.create(FileList.prototype); lists.set(o, st); const p = indexed(o, () => st.files); lists.set(p, st); return p; };
-      // a store: its items ({ kind, type, data }) in order, and the effects
+      // Each DataTransfer object: its store (a holder of the state text that Lean gives back,
+      // shared by the DataTransfer objects of one drag), its mode and its dropEffect. Every
+      // operation is Lean's (HTML.DataTransfer.serve, node_query op 44); this code keeps the
+      // state text, the File objects of file items (`fileRefs`, by the number Lean stores) and
+      // the item objects.
       const S = (o, what) => brand(stores, o, 'DataTransfer.' + what);
-      const norm = f => { f = String(f).replace(/[A-Z]/g, c => c.toLowerCase()); return f === 'text' ? 'text/plain' : f === 'url' ? 'text/uri-list' : f; };
-      // an item object belongs to one DataTransfer's list (`ref.st`): it reads that one's mode
-      const off = st => st.mode === 'off';
-      const readable = st => st.mode === 'rw' || st.mode === 'ro';
+      const fileRefs = [];
+      const fileNum = f => { let i = fileRefs.indexOf(f); if (i < 0) { fileRefs.push(f); i = fileRefs.length - 1; } return i; };
+      const ask = (st, op, args = []) => {
+        const req = { op, args, mode: st.mode, dropEffect: st.dropEffect };
+        if (st.holder.state !== null) req.store = st.holder.state;
+        const r = JSON.parse(n.query(0, 44, JSON.stringify(req)));
+        if (r.error) throw new DOMException("Failed to execute '" + op + "' on 'DataTransfer': " + r.error, r.error);
+        st.holder.state = r.store; st.dropEffect = r.dropEffect;
+        return r.value;
+      };
+      const newState = (holder, mode, dropEffect) => ({ holder, mode, dropEffect, list: null, objs: new Map() });
       class DataTransferItem {
         constructor() { illegal(); }
-        get kind() { const r = brand(itemOf, this, 'DataTransferItem.kind'); return r.it.removed || off(r.st) ? '' : r.it.kind; }
-        get type() { const r = brand(itemOf, this, 'DataTransferItem.type'); return r.it.removed || off(r.st) ? '' : r.it.type; }
+        get kind() { const r = brand(itemOf, this, 'DataTransferItem.kind'); return ask(r.st, 'kind', [r.id]); }
+        get type() { const r = brand(itemOf, this, 'DataTransferItem.type'); return ask(r.st, 'type', [r.id]); }
         getAsString(callback) {
-          const r = brand(itemOf, this, 'DataTransferItem.getAsString'), it = r.it;
+          const r = brand(itemOf, this, 'DataTransferItem.getAsString');
           if (arguments.length < 1) throw new TypeError("Failed to execute 'getAsString' on 'DataTransferItem': 1 argument required, but only 0 present.");
-          if (callback === null || typeof callback !== 'function' || it.removed || it.kind !== 'string' || !readable(r.st)) return;
-          const data = it.data;
+          if (callback === null || typeof callback !== 'function') return;
+          const data = ask(r.st, 'itemString', [r.id]);
+          if (data === null) return;
           chk(n.timer(register(() => callback(data)), 0, 0));
         }
-        getAsFile() { const r = brand(itemOf, this, 'DataTransferItem.getAsFile'), it = r.it; return it.removed || it.kind !== 'file' || !readable(r.st) ? null : it.data; }
+        getAsFile() { const r = brand(itemOf, this, 'DataTransferItem.getAsFile'); const k = ask(r.st, 'itemFile', [r.id]); return k === null ? null : fileRefs[k] ?? null; }
       }
       setTag(DataTransferItem, 'DataTransferItem');
-      const itemObj = (st, it) => {
-        if (!st.objs) st.objs = new Map();
-        let o = st.objs.get(it);
-        if (!o) { o = Object.create(DataTransferItem.prototype); itemOf.set(o, { it, st }); st.objs.set(it, o); }
+      const itemObj = (st, id) => {
+        let o = st.objs.get(id);
+        if (!o) { o = Object.create(DataTransferItem.prototype); itemOf.set(o, { st, id }); st.objs.set(id, o); }
         return o;
       };
       class DataTransferItemList {
         constructor() { illegal(); }
-        get length() { const st = brand(itemLists, this, 'DataTransferItemList.length'); return off(st) ? 0 : st.items.length; }
+        get length() { return ask(brand(itemLists, this, 'DataTransferItemList.length'), 'items').length; }
         add(data, type = undefined) {
           const st = brand(itemLists, this, 'DataTransferItemList.add');
           if (arguments.length < 1) throw new TypeError("Failed to execute 'add' on 'DataTransferItemList': 1 argument required, but only 0 present.");
-          if (st.mode !== 'rw') return null;
-          if (data instanceof File) {
-            const it = { kind: 'file', type: data.type, data };
-            st.items.push(it); st.changed(); return itemObj(st, it);
+          let id;
+          if (data instanceof File) id = ask(st, 'addFile', [fileNum(data), data.type]);
+          else {
+            if (arguments.length < 2) throw new TypeError("Failed to execute 'add' on 'DataTransferItemList': parameter 1 is not of type 'File'.");
+            id = ask(st, 'add', [String(data), String(type)]);
           }
-          if (arguments.length < 2) throw new TypeError("Failed to execute 'add' on 'DataTransferItemList': parameter 1 is not of type 'File'.");
-          const t = String(type).replace(/[A-Z]/g, c => c.toLowerCase());
-          if (st.items.some(x => x.kind === 'string' && x.type === t))
-            throw new DOMException("Failed to execute 'add' on 'DataTransferItemList': An item already exists for type '" + t + "'.", 'NotSupportedError');
-          const it = { kind: 'string', type: t, data: String(data) };
-          st.items.push(it); st.changed(); return itemObj(st, it);
+          return id === null ? null : itemObj(st, id);
         }
         remove(index) {
           const st = brand(itemLists, this, 'DataTransferItemList.remove');
           if (arguments.length < 1) throw new TypeError("Failed to execute 'remove' on 'DataTransferItemList': 1 argument required, but only 0 present.");
-          if (st.mode !== 'rw') throw new DOMException("Failed to execute 'remove' on 'DataTransferItemList': The list is not editable.", 'InvalidStateError');
-          const i = index >>> 0;
-          if (i < st.items.length) { st.items[i].removed = true; st.items.splice(i, 1); st.changed(); }
+          ask(st, 'remove', [index >>> 0]);
         }
-        clear() { const st = brand(itemLists, this, 'DataTransferItemList.clear'); if (st.mode !== 'rw') return; for (const it of st.items) it.removed = true; st.items.length = 0; st.changed(); }
+        clear() { ask(brand(itemLists, this, 'DataTransferItemList.clear'), 'clear'); }
       }
       setTag(DataTransferItemList, 'DataTransferItemList');
-      const drops = ['none', 'copy', 'link', 'move'];
-      const alloweds = ['none', 'copy', 'copyLink', 'copyMove', 'link', 'linkMove', 'move', 'all', 'uninitialized'];
       class DataTransfer {
-        constructor() {
-          const st = { items: [], dropEffect: 'none', effectAllowed: 'none', mode: 'rw', types: null, files: null, list: null };
-          st.changed = () => { st.types = null; st.files = null; };
-          stores.set(this, st);
-        }
+        constructor() { stores.set(this, newState({ state: null }, 'rw', 'none')); }
         get dropEffect() { return S(this, 'dropEffect').dropEffect; }
-        set dropEffect(v) { const st = S(this, 'dropEffect'); v = String(v); if (drops.includes(v)) st.dropEffect = v; }
-        get effectAllowed() { return S(this, 'effectAllowed').effectAllowed; }
-        set effectAllowed(v) { const st = S(this, 'effectAllowed'); v = String(v); if (st.mode === 'rw' && alloweds.includes(v)) st.effectAllowed = v; }
+        set dropEffect(v) { ask(S(this, 'dropEffect'), 'setDropEffect', [String(v)]); }
+        get effectAllowed() { const st = S(this, 'effectAllowed'); return st.holder.state === null ? 'none' : st.holder.state.ea; }
+        set effectAllowed(v) { ask(S(this, 'effectAllowed'), 'setEffectAllowed', [String(v)]); }
         get items() {
           const st = S(this, 'items');
-          if (!st.list) { const o = Object.create(DataTransferItemList.prototype), p = indexed(o, () => off(st) ? [] : st.items.map(it => itemObj(st, it))); itemLists.set(o, st); itemLists.set(p, st); st.list = p; }
+          if (!st.list) { const o = Object.create(DataTransferItemList.prototype), p = indexed(o, () => ask(st, 'items').map(id => itemObj(st, id))); itemLists.set(o, st); itemLists.set(p, st); st.list = p; }
           return st.list;
         }
         setDragImage(image, x, y) { S(this, 'setDragImage'); if (arguments.length < 3) throw new TypeError("Failed to execute 'setDragImage' on 'DataTransfer': 3 arguments required, but only " + arguments.length + ' present.'); }
         get types() {
-          const st = S(this, 'types');
-          if (off(st)) return Object.freeze([]);
-          if (!st.types) {
-            const t = st.items.filter(x => x.kind === 'string').map(x => x.type);
-            if (st.items.some(x => x.kind === 'file')) t.push('Files');
-            st.types = Object.freeze(t);
-          }
-          return st.types;
+          const st = S(this, 'types'), t = ask(st, 'types'), key = t.join('\u0000');
+          // the same frozen array while the types do not change
+          if (st.typesKey !== key) { st.typesKey = key; st.typesArr = Object.freeze(t); }
+          return st.typesArr;
         }
         getData(format) {
           const st = S(this, 'getData');
           if (arguments.length < 1) throw new TypeError("Failed to execute 'getData' on 'DataTransfer': 1 argument required, but only 0 present.");
-          const f = String(format).replace(/[A-Z]/g, c => c.toLowerCase()), url = f === 'url', key = norm(f);
-          if (!readable(st)) return '';
-          const it = st.items.find(x => x.kind === 'string' && x.type === key);
-          if (!it) return '';
-          if (url) { for (const line of it.data.split(/\r\n|\r|\n/)) if (line !== '' && line[0] !== '#') return line; return ''; }
-          return it.data;
+          return ask(st, 'getData', [String(format)]);
         }
         setData(format, data) {
           const st = S(this, 'setData');
           if (arguments.length < 2) throw new TypeError("Failed to execute 'setData' on 'DataTransfer': 2 arguments required, but only " + arguments.length + ' present.');
-          if (st.mode !== 'rw') return;
-          const key = norm(format), i = st.items.findIndex(x => x.kind === 'string' && x.type === key);
-          if (i >= 0) { st.items[i].removed = true; st.items.splice(i, 1); }
-          st.items.push({ kind: 'string', type: key, data: String(data) }); st.changed();
+          ask(st, 'setData', [String(format), String(data)]);
         }
-        clearData(format = undefined) {
-          const st = S(this, 'clearData');
-          if (st.mode !== 'rw') return;
-          // in place: the store's list is shared by the DataTransfer objects of one drag
-          if (format === undefined) { for (const x of st.items) if (x.kind === 'string') x.removed = true; const kept = st.items.filter(x => x.kind !== 'string'); st.items.splice(0, st.items.length, ...kept); }
-          else { const key = norm(format), i = st.items.findIndex(x => x.kind === 'string' && x.type === key); if (i >= 0) { st.items[i].removed = true; st.items.splice(i, 1); } }
-          st.changed();
-        }
+        clearData(format = undefined) { ask(S(this, 'clearData'), 'clearData', format === undefined ? [] : [String(format)]); }
         get files() {
-          const st = S(this, 'files');
-          if (!readable(st)) return fileList([]);
-          if (!st.files) st.files = fileList(st.items.filter(x => x.kind === 'file').map(x => x.data));
-          return st.files;
+          const st = S(this, 'files'), nums = ask(st, 'files'), key = nums.join(' ');
+          if (st.filesKey !== key) { st.filesKey = key; st.filesList = fileList(nums.map(k => fileRefs[k])); }
+          return st.filesList;
         }
       }
       setTag(DataTransfer, 'DataTransfer');
-      // The store of the user's drag (HTML §6.11.5): a new one at `dragstart` (`fresh`, its
-      // effectAllowed "uninitialized"); each drag event gets a new DataTransfer object over it
+      // The store of the user's drag (HTML §6.11.5): a new one at `dragstart` (Lean starts it
+      // with the dragged element's data: the formats from DOM.DragDrop.initialItems, the values
+      // of the element's IDL attributes); each drag event gets a new DataTransfer over it
       // ("fire a DND event" step 4), in `mode` with `dropEffect`.
       let drag = null;
       const dragTransfer = (fresh, mode, dropEffect, first = [], source = null) => {
         if (fresh || drag === null) {
-          drag = { items: [], effectAllowed: 'uninitialized' };
-          // the dragged element's data (Lean chose the formats, DOM.DragDrop.initialItems)
-          for (const [type, prop] of first) if (source !== null && typeof source[prop] === 'string') drag.items.push({ kind: 'string', type, data: source[prop] });
+          drag = { state: null };
+          const items = [];
+          for (const [type, prop] of first) if (source !== null && typeof source[prop] === 'string') items.push([type, source[prop]]);
+          ask(newState(drag, 'rw', 'none'), 'newDrag', items);
         }
-        const shared = drag, o = Object.create(DataTransfer.prototype);
-        const st = { items: shared.items, dropEffect: drops.includes(dropEffect) ? dropEffect : 'none', mode, types: null, files: null, list: null };
-        Object.defineProperty(st, 'effectAllowed', { get() { return shared.effectAllowed; }, set(v) { shared.effectAllowed = v; } });
-        st.changed = () => { st.types = null; st.files = null; };
-        stores.set(o, st);
+        const o = Object.create(DataTransfer.prototype);
+        stores.set(o, newState(drag, mode, dropEffect));
         return o;
       };
-      // After the event: Lean reads effectAllowed, dropEffect and whether there is text
-      // (DOM.DragDrop.Echo); the object is then disabled ("fire a DND event" step 12).
+      // After the event: Lean's echo (HTML.DataTransfer.echo) for Lean's drag code; the object
+      // is then disabled ("fire a DND event" step 12).
       const dragDone = o => {
         const st = stores.get(o);
         if (!st) return '';
-        const text = st.items.some(x => x.kind === 'string' && x.type === 'text/plain');
-        const echo = st.effectAllowed + ' ' + st.dropEffect + ' ' + (text ? '1' : '0');
-        st.mode = 'off'; st.changed();
+        const echo = ask(st, 'echo');
+        st.mode = 'off';
         return echo;
       };
       // The "text/plain" data of the user's drag, for the default action of a drop.
-      const dragText = () => { const it = drag && drag.items.find(x => x.kind === 'string' && x.type === 'text/plain'); return it ? it.data : ''; };
+      const dragText = () => drag === null ? '' : ask(newState(drag, 'ro', 'none'), 'getData', ['text/plain']);
       return made = { DataTransfer, DataTransferItemList, DataTransferItem, FileList, fileList, lists, dragTransfer, dragDone, dragText };
     };
     makeFileList = make;
@@ -19264,6 +19243,7 @@
       const m = makeFileList();
       if (m && m.lists.has(v)) inputFiles.set(this, v);
     });
+    selectedFiles = el => { const f = inputFiles.get(el); return f ? Array.from(f) : []; };
 
     // ---- the selection of a text control (HTML §4.10.20) ----
     const selState = new WeakMap();
@@ -19496,12 +19476,17 @@
       if (!(form instanceof named.HTMLFormElement)) throw new TypeError(`${what}: parameter 1 is not of type 'HTMLFormElement'.`);
       if (submitter !== null && !(submitter instanceof HTMLElement)) throw new TypeError(`${what}: parameter 2 is not of type 'HTMLElement'.`);
       const id = nodeId(form);
-      const r = op(id, 196, submitter === null ? '' : String(nodeId(submitter)));
+      // the count of selected files of each file control of the form; Lean decides the
+      // entries (HTML.FormEntries.fileEntries)
+      const counts = [];
+      for (const c of form.elements) if (c instanceof named.HTMLInputElement && c.type === 'file') { const k = selectedFiles(c).length; if (k > 0) counts.push(nodeId(c) + ':' + k); }
+      const r = op(id, 196, (submitter === null ? '' : String(nodeId(submitter))) + (counts.length ? '\u0000' + counts.join(' ') : ''));
       if (r[0] === 'T') throw new TypeError(`${what}: The specified element is not a submit button.`);
       if (r[0] === 'N') throw new DOMException(`${what}: The specified element is not owned by this form element.`, 'NotFoundError');
       if (constructing.has(id)) throw new DOMException(`${what}: The form is constructing its entry list.`, 'InvalidStateError');
       const entries = r.length === 1 ? [] : r.slice(1).split('\u0002').map(e => {
         const [name, value, file] = e.split('\u0001');
+        if (file === '2') { const [control, index] = value.split(' ').map(Number); return [unesc(name), selectedFiles(wrap(control))[index]]; }
         return [unesc(name), file === '1' ? new globalThis.File([], '', { type: 'application/octet-stream' }) : unesc(value)];
       });
       const fd = make(entries);

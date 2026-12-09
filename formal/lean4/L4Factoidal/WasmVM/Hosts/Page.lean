@@ -38,6 +38,7 @@ import L4Factoidal.WebDriver.Input
 import L4Factoidal.WebDriver.Touch
 import L4Factoidal.WebDriver.Capture
 import L4Factoidal.DOM.DragDrop
+import L4Factoidal.HTML.DataTransfer
 import L4Factoidal.Rendering.Animation.Api
 import L4Factoidal.Rendering.Animation.Computed
 
@@ -1822,6 +1823,10 @@ def pointerCaptureOp : Nat := 42
 `effectAllowed`, `dropEffect` and whether the drag data store has a "text/plain" item. -/
 def dragEchoOp : Nat := 43
 
+/-- The `node_query` op of the prelude's `DataTransfer` objects: every operation is
+`HTML.DataTransfer.serve` (JSON text in, JSON text out; the host keeps nothing). -/
+def dataTransferOp : Nat := 44
+
 
 /-- The `node_query` ops of `getComputedStyle` and of the resolved grid values: 200 and up
 (200 + k, the k-th computed property; 100200 + k, the computed value; 200 + 1000000 × (i + 1)
@@ -1842,6 +1847,12 @@ theorem pointerCaptureOp_route :
 theorem dragEchoOp_route :
     computedRange dragEchoOp = false ∧ domQueryOps dragEchoOp = false ∧ domOpRange dragEchoOp = false ∧
     dragEchoOp ≠ pointerCaptureOp ∧ ¬ (dragEchoOp ≥ 60 ∧ dragEchoOp < 70) := by
+  decide
+
+/-- Kind: correctness theorem. Says: the `DataTransfer` op is routed to no other server. -/
+theorem dataTransferOp_route :
+    computedRange dataTransferOp = false ∧ domQueryOps dataTransferOp = false ∧ domOpRange dataTransferOp = false ∧
+    dataTransferOp ≠ pointerCaptureOp ∧ dataTransferOp ≠ dragEchoOp ∧ ¬ (dataTransferOp ≥ 60 ∧ dataTransferOp < 70) := by
   decide
 
 /-- Kind: correctness theorem. Says: every op that `Hosts.Dom.serve` or `Hosts.Dom.domOp`
@@ -2244,6 +2255,12 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
         | .ok q =>
           let (h, answer) := captureOp h (a 0) q
           let (st, r) := Hosts.Dom.answerStr mem st (a 4) (a 5) (.ok answer)
+          (h, st, r))
+      else if a 1 == dataTransferOp then
+        (match Hosts.Dom.readStr mem st (a 2) (a 3) Hosts.Dom.maxString with
+        | .error e => (h, st, Hosts.Dom.codeOrTrap e)
+        | .ok q =>
+          let (st, r) := Hosts.Dom.answerStr mem st (a 4) (a 5) (.ok (L4Factoidal.HTML.DataTransfer.serve q))
           (h, st, r))
       else if a 1 == dragEchoOp then
         -- the prelude's answer after a drag event (`PageEvents.Engine.dragEvent`)
