@@ -159,3 +159,42 @@ python3 tools/frame-budget.py measure --lib $LIB --pages REX.json --instructions
 # the same driver with no wait, as a check
 python3 tools/frame-budget/callgrind-canvas-frames.py $LIB PAGE.json --free
 ```
+
+## 7. The cost grows with play time (added 2026-12-09, evening)
+
+Phone report of the coordinator on https://github.com/danbri/factoidal-core/issues/1561: on the
+iPhone the game starts at 57 frames a second, falls to 20, and stops responding after about 70 s.
+
+Linux, library of 0ee31ca9, the phones' request (layers on), 360 x 800 points at scale 2, a tap
+each 1.5 s (harness: whole frames as in section 4, for 1,200 to 6,000 frames, with the process
+memory each 30 frames):
+
+| Game time | Turn | Render | Process memory |
+| --- | --- | --- | --- |
+| 2 s | 12 ms | 1.5 ms | 229 MB |
+| 20 s | 50 ms | 12.6 ms | 864 MB |
+| 43 s | 115 ms | 44 ms | 1,904 MB |
+
+Script instructions a turn do not grow. On the title screen with no input the same happens more
+slowly (memory about 15 MB a second; turn 8 ms at 2.6 s, 26 ms at 17.9 s), so the cause is in the
+engine and not in the game's state.
+
+Causes, measured:
+
+1. BubblePopJS has no collector (`docs/bubblepopjs-heap.md` section 2.6, designed, not built).
+   Every object that the page or the engine's canvas prelude makes stays. Issue
+   https://github.com/danbri/factoidal-core/issues/1599 (no collector; a heap-sized copy each turn).
+2. Each frame callback copies the heap's environment array and its object array once, and frees
+   the old copies: 49% of the CPU samples after about 20 s of play (`lean_copy_expand_array` from
+   `JS.callClosure` and `JS.Natives.callNativeMap`; `lean_del_core_other`). gdb at the copy: the
+   object array has reference count 3. The session and its heap are exclusive where the
+   callback enters (`LeanJSWorkers.engine`, count 1 for the agents, the page and the heap), so
+   two other objects hold the arrays themselves. Not found yet; two candidates tried and
+   rejected (the heap record kept in `callClosure` after `set`, and the page kept by
+   `{ a with page := f a.page }`: the compiler already reuses that cell).
+
+Repair here: the canvas prelude empties its command array, string list, string map and tail list
+in place at each flush (`tools/wasmvm/quickjs/prelude.js`, `make2dSource`), in place of new ones.
+Measured, play, at 17.9 s: memory 695 MB against 809 MB; turn 40.8 ms against 52.5 ms.
+`tools/ios/test_offline_page_draws.py`: 16 pass, 0 fail. This slows the growth; it does not stop
+it. The repairs that stop it are the collector and the removal of the second holder (issue 1599).

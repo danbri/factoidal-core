@@ -3042,7 +3042,10 @@
       let text = tailLen === 0;
       if (text) for (let i = 0; i < q.length; i++) { const v = q[i]; if (v !== Math.trunc(v)) { text = false; break; } }
       const payload = text ? q.join(',') : pack(q, tails, tailLen), header = JSON.stringify(strs);
-      q = []; strs = []; strIx = new Map(); tails = []; tailLen = 0; selected = -1;
+      // Emptied in place, not replaced: BubblePopJS has no collector yet, so each replaced
+      // array (about 3,000 numbers a frame in Particle Rex) and map stayed in the heap
+      // (issue https://github.com/danbri/factoidal-core/issues/1599).
+      q.length = 0; strs.length = 0; strIx.clear(); tails.length = 0; tailLen = 0; selected = -1;
       const r = n.gpu(text ? 203 : 200, header, payload);
       if (typeof r === 'number') console.warn('Canvas 2D: import error ' + r);
       else if (r.charCodeAt(0) === 2) console.warn('Canvas 2D:', r.slice(1));

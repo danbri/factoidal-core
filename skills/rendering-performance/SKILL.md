@@ -657,6 +657,13 @@ older page file with no sound at load, and their frame rates were read as "with 
     it each time (`lean_mk_string` checks UTF-8: 3 M instructions a frame for a 169 KB page, 5.6% of a
     Rex frame). `web_render_shim.c` `session_text` keeps the last one per plain session. Check:
     `lean::validate_utf8` in the profile of a frame is below 0.5%.
+37. A frame cost can grow with play time (Particle Rex, 2026-12-09, issue
+    https://github.com/danbri/factoidal-core/issues/1599). A window of 16 frames after 1 s showed 52.8 M
+    instructions a frame; at 43 s of play the turn was 10 times longer and the process held 1.9 GB,
+    because BubblePopJS has no collector and each frame callback copied two heap-sized arrays. The
+    phone stopped responding after about 70 s. Before a speed result for a page with scripts, run it for
+    90 s or more and report the turn, the render and the process memory against game time (record
+    section 7 of `docs/designissues/2026-12-09-particle-rex-speed.md` has the harness).
 ## Not measured or not built yet
 
 GPU time on the phone; heat and energy on the phone; the engine's own phase times in the render reply
