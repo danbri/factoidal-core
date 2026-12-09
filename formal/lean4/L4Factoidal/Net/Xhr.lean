@@ -1175,7 +1175,10 @@ def op (s : State) (code : Nat) (fs : Array ByteArray) : State × Except Int Byt
     match s.get? h with
     | none => (s, .error errType)
     | some _ =>
-      let s := if strAt fs 3 == "" && strAt fs 4 == "" then s else setClient s h (strAt fs 3) (strAt fs 4)
+      -- a call that names the asking document (fields 3 and 4) only sets the client: the
+      -- request's own referrer and policy (an element's `referrerpolicy`, `fetch`'s option),
+      -- given before or after it, stay
+      if strAt fs 3 != "" || strAt fs 4 != "" then (setClient s h (strAt fs 3) (strAt fs 4), okStr "") else
       let s := if strAt fs 1 == "about:client" then s else setReferrer s h (strAt fs 1)
       match s.get? h with
       | none => (s, .error errType)

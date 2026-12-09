@@ -714,6 +714,9 @@ def run (s : State) (op flags : Nat) (fs : Array ByteArray) (dom : L4Factoidal.D
   -- Secure Contexts: is the environment with this top-level creation URL a secure context
   -- ("1" or "0"); decides whether the `[SecureContext]` members of `crypto` exist.
   | 43 => pure' do ofStr (if L4Factoidal.Net.SecureContext.secureContext (← strArg fs 0) then "1" else "0")
+  -- 44: `self.origin` (HTML §8.1.3.5 WindowOrWorkerGlobalScope): the serialization of the
+  -- realm's page origin as the engine knows it ("null" for an opaque origin), never as the page says
+  | 44 => pure' (ofStr (let o := s.net.page.origin; if o.isEmpty then "null" else o))
   | 42 => match natArg fs 0 with
     | .ok h => let (s, n) := dropKey s h; (s, ofStr (toString n))
     | .error e => (s, .error e)

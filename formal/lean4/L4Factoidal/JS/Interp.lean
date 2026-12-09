@@ -4686,6 +4686,9 @@ def moreNativePromise (core : CoreFn H) (r : Realm) (id : Native) (thisV : Value
           -- is a Source Text Module Record, whose GetModuleSource throws a SyntaxError
           core.rejectPromise pid (← mkError .syntax "import.source(): a JavaScript module has no source phase representation")
         else
+        if (← get).importNoTypes && !ty.isEmpty then
+          core.rejectPromise pid (← mkError .type ("import(): the module type " ++ ty ++ " is not supported"))
+        else
         match (← get).importQueue with
         | some q => modify fun h => { h with importQueue := some (q.push (Str.toHost spec, ty, pid)) }
         | none => core.rejectPromise pid (← mkError .type "import() is not supported in this script")

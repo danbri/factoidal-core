@@ -13428,6 +13428,10 @@
   // ==== end haclweb ====
   for (const k of ['Crypto', 'SubtleCrypto', 'CryptoKey'])
     Object.defineProperty(globalThis, k, { configurable: true, enumerable: false, get() { void globalThis.crypto; const d = Object.getOwnPropertyDescriptor(globalThis, k); return d && 'value' in d ? d.value : undefined; } });
+  // HTML §8.1.3.5 origin (WindowOrWorkerGlobalScope): the realm's origin, from Lean (web_api op 44).
+  if (!Object.getOwnPropertyDescriptor(globalThis, 'origin'))
+    Object.defineProperty(globalThis, 'origin', { configurable: true, enumerable: true, get() { return apiCall(44, [], 0, false); },
+      set(v) { Object.defineProperty(globalThis, 'origin', { configurable: true, enumerable: true, writable: true, value: v }); } });
   // HTML §8.1.3.5 isSecureContext (WindowOrWorkerGlobalScope), decided in Lean (web_api op 43).
   if (!Object.getOwnPropertyDescriptor(globalThis, 'isSecureContext'))
     Object.defineProperty(globalThis, 'isSecureContext', { configurable: true, enumerable: true, get() { return apiCall(43, [href], 0, false) === '1'; } });

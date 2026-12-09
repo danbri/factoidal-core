@@ -754,6 +754,10 @@ structure ColdHeap (H : Type) where
   the specifier, the `type` import attribute (or ""), and the promise to settle. `none` when
   the host loads no modules for scripts (`import()` then answers a rejected promise). -/
   importQueue : Option (Array (String × String × Nat)) := none
+  /-- The host supports no `type` import attribute (HTML: a page host with no JSON or CSS
+  modules): an `import()` that names one is rejected with a TypeError in the call, before any
+  queued job runs (HostLoadImportedModule's validation of the attributes). -/
+  importNoTypes : Bool := false
   /-- The description of each Symbol; the well-known ones first (`wellKnown`). -/
   syms : Array String := wellKnown.map ("Symbol." ++ ·)
   /-- The host's state; `none` while one of its natives runs (taken out, so the host

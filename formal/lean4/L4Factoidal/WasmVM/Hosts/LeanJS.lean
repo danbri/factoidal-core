@@ -1119,7 +1119,7 @@ def startBegin (base : Session) (dom : Arena) (url : String) (lim : Page.Limits 
     { d1 with navigations := d1.navigations.filter (!·.2.isEmpty) } else domHost
   let s := { base with
     -- `import()` calls queue for the session (`serveModules`), which loads their modules
-    heap := { base.heap with maxDepth := callDepth.toUInt32, importQueue := some #[] }, dyn := {},
+    heap := { base.heap with maxDepth := callDepth.toUInt32, importQueue := some #[], importNoTypes := true }, dyn := {},
     limits := lim, steps := 0, jobs := 0, tasks := 0, errors := #[], lastFrame := none }
   -- Math.random: a seed of this session's own, not the realm snapshot's constant
   -- (`WebApi.mathRandomSeed`; as `LeanJSWorkers.start` does for a worker). With the constant
