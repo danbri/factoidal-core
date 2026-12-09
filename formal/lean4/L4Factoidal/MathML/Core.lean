@@ -86,7 +86,7 @@ inductive Expr where
   | mat  (rows : List (List Expr))
   /-- `<vector>`, §4.4.10.1. -/
   | vec  (xs : List Expr)
-deriving Repr, Inhabited
+deriving Inhabited
 
 /-! ## Evaluation -/
 
