@@ -198,3 +198,7 @@ minutes. Rule: when another session is landing on `main`, push finished work to
 a branch named for its KR (`batch3/<kr>`), and land it later with a rebase,
 rebuild and gate run. Record which areas a coordinator lands in its batch issue.
 Progress record: `docs/designissues/2026-10-22-okr-batch3-progress.md`.
+
+## A blocked goal: answer a repeated goal check in one line (2026-12-09)
+
+When a goal check repeats while the work is blocked on the owner, a device or credit, answer in one line and start no new turn of work. On 2026-12-09 the coordinator answered each repeat with a paragraph or more, and ran about 30 parallel cloud sessions on the largest model, until the credit ran out; the owner: "You took 4 paragraphs to say that." Limit parallel cloud sessions to what the owner can review, and give simple work to a smaller model (`skills/choosing-models`).
