@@ -741,6 +741,11 @@ structure Fixed where
   /-- A canvas drawn by the host's GPU (9.12): its draws, given whether the host holds the
   texture. -/
   canvas : Option (Bool → CanvasDraws) := none
+  /-- A page WebGPU or WebGL canvas (issue https://github.com/danbri/factoidal-core/issues/1311):
+  the page session and the DOM node of the canvas whose texture the host's page GPU replay holds.
+  The raster is made with `clearPixels`; each frame that draws it names it in `pageGpuCanvases`, and
+  the host draws the texture into it with `pageGpuWgsl` before the composite pass. -/
+  pageGpu : Option (Nat × Nat) := none
 
 /-- The bytes of the rectangle `(x, y, w, h)` of RGBA8 rows of width `W`, row by row. -/
 def rectBytes (bitmap : ByteArray) (W x y w h : Nat) : ByteArray := Id.run do
@@ -753,6 +758,18 @@ def rectBytes (bitmap : ByteArray) (W x y w h : Nat) : ByteArray := Id.run do
 
 #guard (rectBytes ⟨#[0,0,0,0, 1,1,1,1, 2,2,2,2, 3,3,3,3]⟩ 2 1 0 1 2).toList == [1,1,1,1, 3,3,3,3]
 #guard (rectBytes ⟨#[0,0,0,0, 1,1,1,1, 2,2,2,2, 3,3,3,3]⟩ 2 0 1 2 1).toList == [2,2,2,2, 3,3,3,3]
+
+/-- The blit of a page GPU canvas texture into its pixel raster of the same size (issue
+https://github.com/danbri/factoidal-core/issues/1311): texel for pixel, premultiplied (the page
+canvas holds straight colour, as `WebDocument.canvasBlitShader` reads it). The host compiles it with
+entry points `vertex` and `fragment` and binds the texture at group 0, binding 0. -/
+def pageGpuWgsl : String :=
+  "@group(0) @binding(0) var src:texture_2d<f32>;\n" ++
+  "@vertex fn vertex(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {" ++
+  "let v=array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3));return vec4f(v[min(i,2u)],0,1);}\n" ++
+  "@fragment fn fragment(@builtin(position) p:vec4f)->@location(0) vec4f {" ++
+  "let size=vec2f(textureDimensions(src));let t=vec2u(clamp(p.xy,vec2f(0.0),size-vec2f(1.0)));" ++
+  "let c=textureLoad(src,t,0);return vec4f(c.rgb*c.a,c.a);}\n"
 
 /-- The raster name of a fixed key. -/
 def fixedName (key : String) : String := "fixed:" ++ key
@@ -799,6 +816,7 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
   let mut updates : List JSON.Json := []
   let mut canvasDraws : List JSON.Json := []
   let mut canvasImages : List JSON.Json := []
+  let mut pageGpuCanvases : List JSON.Json := []
   let mut imageIds : Array UInt32 := #[]
   -- drawn items first, so that a tile ahead is made only in a frame that makes no drawn raster
   for item in items.filter (·.draw) ++ items.filter (!·.draw) do
@@ -853,6 +871,31 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
           ("edgesSection", .number (toString (sections.size + 1))),
           ("tablesSection", .number (toString (sections.size + 2)))]]
         sections := ((sections.push d.draws.ops).push d.draws.edges).push d.draws.tables
+    else if let some (page, node) := item.pageGpu then
+      -- a page WebGPU or WebGL canvas (issue 1311): a pixel raster that the host fills from its
+      -- page GPU replay in each frame that draws it
+      if found.isNone then
+        if item.width == 0 || item.height == 0 then continue
+        if item.width > input.maxDim || item.height > input.maxDim || item.width * item.height * 4 > capLayer then
+          return (.fallback ["raster-above-cap"], st)
+        let r : Raster := {
+          id := nextId, serial := 0, view := fixedView, layer := 0, slice := 0,
+          step := 0, scale := 1, exact := true,
+          region := (0, 0, Float.ofNat item.width, Float.ofNat item.height),
+          width := item.width, height := item.height, grouped := false,
+          name := fixedName item.key,
+          reason := if st.held.any (·.name == fixedName item.key) then "host" else "new" }
+        nextId := nextId + 1
+        rasterJson := rasterJson ++ [.object [("id", .number (toString r.id)),
+          ("serial", .number "0"), ("width", .number (toString r.width)),
+          ("height", .number (toString r.height)), ("reason", .string r.reason), ("clearPixels", .bool true)]]
+        made := made.push r
+        madeDrawn := true
+        found := some r
+      if let some r := found then
+        if item.draw then
+          pageGpuCanvases := pageGpuCanvases ++ [.object [("id", .number (toString r.id)),
+            ("page", .number (toString page)), ("node", .number (toString node))]]
     else if let some px := item.pixels then
       -- a pixel raster (9.11): bytes for a new texture, else the changed rectangle
       if px.bitmap.size != item.width * item.height * 4 then
@@ -942,7 +985,7 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
   if total > capPage then return (.fallback ["raster-above-cap"], st)
   let usedIds := used.toList.map (·.id)
   let release := st.held.toList.filter (fun r => !usedIds.contains r.id) |>.map (·.id)
-  let same := made.isEmpty && updates.isEmpty && canvasDraws.isEmpty && release.isEmpty && st.lastFrame.any fun (b, w, h) =>
+  let same := made.isEmpty && updates.isEmpty && canvasDraws.isEmpty && pageGpuCanvases.isEmpty && release.isEmpty && st.lastFrame.any fun (b, w, h) =>
     b == ops && w == input.width && h == input.height
   let shaders := if input.shaders == shaderVersion then "" else
     ",\"rasterWgsl\":" ++ NativeSVG.layerShaderJSON false ++
@@ -957,6 +1000,8 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
       (if input.canvasShaders == L4Factoidal.PageCanvas.Gpu.shaderVersion then "" else
         ",\"canvasWgsl\":" ++ quote L4Factoidal.PageCanvas.Gpu.wgsl)) ++
     (if canvasImages.isEmpty then "" else ",\"canvasImages\":" ++ (JSON.Json.array canvasImages).toString) ++
+    (if pageGpuCanvases.isEmpty then "" else ",\"pageGpuCanvases\":" ++ (JSON.Json.array pageGpuCanvases).toString ++
+      ",\"pageGpuWgsl\":" ++ quote pageGpuWgsl) ++
     ",\"release\":" ++ (JSON.Json.array (release.map fun i => .number (toString i))).toString ++
     ",\"compositeSection\":" ++ num sections.size ++ ",\"compositeOps\":" ++ num opCount ++
     ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"fixed\"" ++

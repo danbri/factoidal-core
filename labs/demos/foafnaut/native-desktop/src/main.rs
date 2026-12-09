@@ -29,6 +29,8 @@ mod network;
 mod profile;
 #[cfg(test)]
 mod pod_tests;
+#[cfg(test)]
+mod page_gpu_engine_tests;
 mod pod_carrier;
 mod pod_token;
 mod save_page;

@@ -275,6 +275,12 @@ structure NativePressedKey where
 /-- What the engine holds between calls: the prepared module and one session. -/
 structure Held where
   module : Option Page.Module' := none
+  /-- Canvas 2D pixels go in script turns as host commands (`gpu`) when the host replays page GPU
+  commands (`gpuReplay: true`: the Deno host and the Hub). False for a host that replays only
+  page WebGPU and WebGL (`gpuReplay: "commands"`: the Rust desktop host and the iOS and Android
+  view host, issue https://github.com/danbri/factoidal-core/issues/1311), which gets Canvas 2D
+  in its composite frames. Set by each `start`. -/
+  gpuCanvasTurns : Bool := true
   moduleBytes : Nat := 0
   session : Option (Nat × Page.Session × Marks) := none
   nextSession : Nat := 1
@@ -558,9 +564,14 @@ theorem animatedOf_earlier (reads : Page.Reads) (now : Int) (hn : reads.keptNow 
 /-- The most time between two turns while a real-time audio context runs (plan 13.3). -/
 def audioTurnMs : Nat := 25
 
-/-- The answer of a turn. -/
+/-- The host replays page GPU commands (`gpuReplay`: `true`, or `"commands"` for a host that takes
+Canvas 2D in its frames; issue https://github.com/danbri/factoidal-core/issues/1311). -/
+def gpuReplayAsked (request : JSON.Json) : Bool :=
+  request.field? "gpuReplay" == some (.bool true) || request.field? "gpuReplay" == some (.string "commands")
+
+/-- The answer of a turn. `canvasTurns`: `Held.gpuCanvasTurns`. -/
 def turnAnswerOf (id : Nat) (before : Before) (s : View) (marks : Marks) (full : Bool) (ns : Nat)
-    (extra : List (String × JSON.Json) := []) : String × Marks :=
+    (extra : List (String × JSON.Json) := []) (canvasTurns : Bool := true) : String × Marks :=
   let dom := s.host.dom
   let changed := dom.changes != before.changes
   let loop := s.host.loop
@@ -606,15 +617,15 @@ def turnAnswerOf (id : Nat) (before : Before) (s : View) (marks : Marks) (full :
   -- another host gets the canvas pixels in its frames (`WebDocument.canvasImageNodes`), and the
   -- pixels of each drawn canvas in each turn (RLE, base64) would be work that it throws away
   -- (issue 1473: Particle Rex on the iPhone).
-  let canvas := if dom.gpu.replay then dom.canvas.hostCmds else []
+  let canvas := if dom.gpu.replay && canvasTurns then dom.canvas.hostCmds else []
   let text := if gpu.isEmpty && canvas.isEmpty then text else
     (text.dropEnd 1).toString ++ ",\"gpuPage\":" ++ toString dom.gpu.page ++ ",\"gpu\":[" ++
       ",".intercalate (gpu.toList.map PageGpu.Wire.HostCmd.json ++ canvas.map (PageCanvas.HostCmd.json dom.gpu.page)) ++ "]}"
   (text, { logs := logs.size, errors := s.errors.size })
 
 def turnAnswer (id : Nat) (before : Before) (s : Page.Session) (marks : Marks) (full : Bool) (ns : Nat)
-    (extra : List (String × JSON.Json) := []) : String × Marks :=
-  turnAnswerOf id before (View.ofPage s) marks full ns extra
+    (extra : List (String × JSON.Json) := []) (canvasTurns : Bool := true) : String × Marks :=
+  turnAnswerOf id before (View.ofPage s) marks full ns extra canvasTurns
 
 /-- The page requests and cancels a turn carries away (the host keeps them from here). -/
 def netDrained (w : WebApi.State) : WebApi.State :=
@@ -624,22 +635,22 @@ def netDrained (w : WebApi.State) : WebApi.State :=
 them (`gpuReplay`). Another host gets them from a frame, which resets the damage itself
 (`WebDocument.canvasesSent`, issue https://github.com/danbri/factoidal-core/issues/1502): until
 2026-12-08 the damage was reset after every turn, so a composite frame had no drawn rectangle. -/
-def canvasAfterTurn (dom : Dom.State) : PageCanvas.Store :=
-  if dom.gpu.replay then dom.canvas.sent else dom.canvas
+def canvasAfterTurn (dom : Dom.State) (canvasTurns : Bool := true) : PageCanvas.Store :=
+  if dom.gpu.replay && canvasTurns then dom.canvas.sent else dom.canvas
 
 /-- The session after a turn answer: the GPU commands it carried are the host's now. -/
-def drained (s : Page.Session) : Page.Session :=
-  { s with host := { s.host with dom := { s.host.dom with gpuOut := #[], canvas := canvasAfterTurn s.host.dom,
+def drained (s : Page.Session) (canvasTurns : Bool := true) : Page.Session :=
+  { s with host := { s.host with dom := { s.host.dom with gpuOut := #[], canvas := canvasAfterTurn s.host.dom canvasTurns,
                                                            gpu := s.host.dom.gpu.newFrame, pageNavigation := none },
                                   web := netDrained s.host.web } }
 
-def drainedLean (s : LeanJS.Session) : LeanJS.Session :=
+def drainedLean (s : LeanJS.Session) (canvasTurns : Bool := true) : LeanJS.Session :=
   -- the page's own navigation is said once (`navFields`)
   let s := if s.host.dom.pageNavigation.isNone then s else s.setHost { s.host with dom := { s.host.dom with pageNavigation := none } }
   let h := s.host
   let web := if h.web.net.outbox.isEmpty && h.web.net.cancels.isEmpty && h.web.net.syncAnswers.isEmpty then h.web else netDrained h.web
   if h.dom.gpuOut.isEmpty && (h.dom.canvas.drawn.isEmpty || !h.dom.gpu.replay) && h.web.net.outbox.isEmpty && h.web.net.cancels.isEmpty && h.web.net.syncAnswers.isEmpty then s else
-  s.setHost { h with dom := { h.dom with gpuOut := #[], canvas := canvasAfterTurn h.dom, gpu := h.dom.gpu.newFrame }, web }
+  s.setHost { h with dom := { h.dom with gpuOut := #[], canvas := canvasAfterTurn h.dom canvasTurns, gpu := h.dom.gpu.newFrame }, web }
 
 /-- The host's answers to the page's GPU readbacks (`PageGpu.deliver`; record
 2026-11-14-gpu-compute-and-webnn.md): `results` of `{ticket, dataBase64}` or
@@ -1048,8 +1059,8 @@ def answerTurn (held : Held) (t : Turn) (r : Option Result) (ns : Nat) : Held ×
      .ok (JSON.Json.object [("session",num t.id),("aot",ask),writes]).toString)
   | some (.error e) => ({ held with turn := none, session := none }, .error s!"scriptSession: {e}")
   | some (.ok s) =>
-    let (answer, marks) := turnAnswer t.id t.before s t.marks t.full t.ns [writes,("memSize",num t.memSize)]
-    ({ held with turn := none, session := some (t.id, drained s, marks), memSize := t.memSize }, .ok answer)
+    let (answer, marks) := turnAnswer t.id t.before s t.marks t.full t.ns [writes,("memSize",num t.memSize)] held.gpuCanvasTurns
+    ({ held with turn := none, session := some (t.id, drained s held.gpuCanvasTurns, marks), memSize := t.memSize }, .ok answer)
 
 /-- Begin an AOT turn with a program. -/
 def beginTurn {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (id : Nat) (before : Before) (marks : Marks) (full : Bool) (fresh : Bool)
@@ -1804,9 +1815,10 @@ def leanTurn (held : Held) (id : Nat) (before : Before) (a : LeanJSWorkers.Agent
   let (answer, marks) := turnAnswerOf id before view marks full ns
     ([("engine",.string "bubblepop")] ++ (if held.startTodo.isSome then [("startMore", .bool true)] else []) ++
       frameFields s.host loads ++ workers ++ netFields s.host ++ inputFields s ++ textEntryFields s ++ navFields s.host ++ titleFields)
+    held.gpuCanvasTurns
   let lastTabTitle := title.orElse (fun _ => held.lastTabTitle)
   let held := { held with
-    leanSession := some (id, inputReported (drainedLean s), marks)
+    leanSession := some (id, inputReported (drainedLean s held.gpuCanvasTurns), marks)
     leanWorkers := a.w
     leanFrames := frames
     frameScan := scan
@@ -1929,7 +1941,7 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
   let ent ← match held.startEntropy with
     | some e => if held.syncCache.isEmpty then entropy id else pure e
     | none => entropy id
-  let lim : Page.Limits := startLimits held request { commands, logs, gpuPage := id, gpuReplay := request.field? "gpuReplay" == some (.bool true), entropy := ent, encoding := str request "encoding", frames := true, hostLoads, network, hostCors, tor, pageAddress := str request "pageAddress", referrerPolicy := str request "referrerPolicy", syncOk := true, syncAnswers := held.syncCache }
+  let lim : Page.Limits := startLimits held request { commands, logs, gpuPage := id, gpuReplay := gpuReplayAsked request, entropy := ent, encoding := str request "encoding", frames := true, hostLoads, network, hostCors, tor, pageAddress := str request "pageAddress", referrerPolicy := str request "referrerPolicy", syncOk := true, syncAnswers := held.syncCache }
   -- a page that a WebDriver session loads: its dialogs are the session's (`HTML.UserPrompts`)
   let lim := if held.webdriver.isSome then { lim with prompts := ({} : L4Factoidal.HTML.UserPrompts.State).forRun held.wdLoadAnswers } else lim
   let syn := str request "syntax"
@@ -2782,6 +2794,8 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
   if held.turn.isSome then return (held, .error "scriptSession: a turn waits for the host")
   match action with
   | "start" =>
+    -- a host that takes Canvas 2D in its frames (`gpuReplay: "commands"`, issue 1311)
+    let held := { held with gpuCanvasTurns := request.field? "gpuReplay" != some (.string "commands") }
     if boolField request "inputOnly" && str request "engine" != "bubblepop" then
       return (held, .error "scriptSession: default input uses the built-in engine")
     if str request "engine" == "bubblepop" then startLean held html request measure canvas else
@@ -2801,7 +2815,7 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
         let (vw, vh) := (pageViewport (layoutOf request) request dom).getD (800, 600)
         let reads : Page.Reads := { measure := measure ((request.field? "layout").getD (.object [])), width := vw, height := vh, canvasEnv := canvas }
         let rate := max 1 ((natField request "instructionsPerMs").getD 100000)
-        let prog := PageAot.startProg aot dom url scripts (startLimits held request { commands, logs, gpuPage := held.nextSession, gpuReplay := request.field? "gpuReplay" == some (.bool true), entropy := ← entropy held.nextSession, encoding := str request "encoding", network := request.field? "network" == some (.bool true), hostCors := request.field? "hostCors" == some (.bool true), tor := request.field? "tor" == some (.bool true), pageAddress := str request "pageAddress" }) #[] missing
+        let prog := PageAot.startProg aot dom url scripts (startLimits held request { commands, logs, gpuPage := held.nextSession, gpuReplay := gpuReplayAsked request, entropy := ← entropy held.nextSession, encoding := str request "encoding", network := request.field? "network" == some (.bool true), hostCors := request.field? "hostCors" == some (.bool true), tor := request.field? "tor" == some (.bool true), pageAddress := str request "pageAddress" }) #[] missing
           reads { instructionsPerMs := rate }
         let id := held.nextSession
         beginTurn { held with session := none, leanSession := none, startTodo := none, nextSession := id + 1, layoutRequest := layoutOf request } id {} {} true true prog
@@ -2818,7 +2832,7 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
         let reads : Page.Reads := { measure := measure ((request.field? "layout").getD (.object [])), width := vw, height := vh, canvasEnv := canvas }
         let rate := max 1 ((natField request "instructionsPerMs").getD 100000)
         let hostLoads := request.field? "navigations" == some (.bool true)
-        let s ← Page.start m dom url scripts (startLimits held request { commands, logs, gpuPage := held.nextSession, gpuReplay := request.field? "gpuReplay" == some (.bool true), entropy := ent, encoding := str request "encoding", network := request.field? "network" == some (.bool true), hostCors := request.field? "hostCors" == some (.bool true), tor := request.field? "tor" == some (.bool true), pageAddress := str request "pageAddress", syncOk := true, syncAnswers := held.syncCache, frames := true, hostLoads, mayBlock := request.field? "network" == some (.bool true) && mentionsXhr scripts }) #[] reads { instructionsPerMs := rate }
+        let s ← Page.start m dom url scripts (startLimits held request { commands, logs, gpuPage := held.nextSession, gpuReplay := gpuReplayAsked request, entropy := ent, encoding := str request "encoding", network := request.field? "network" == some (.bool true), hostCors := request.field? "hostCors" == some (.bool true), tor := request.field? "tor" == some (.bool true), pageAddress := str request "pageAddress", syncOk := true, syncAnswers := held.syncCache, frames := true, hostLoads, mayBlock := request.field? "network" == some (.bool true) && mentionsXhr scripts }) #[] reads { instructionsPerMs := rate }
         return missing.foldl Page.Session.fail s
       match started with
       | (.error e, _) => return (held, .error s!"scriptSession: {e}")
@@ -2831,8 +2845,8 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
         let (s, loads) := srcdocLoads (·.host) (fun s el src scripts => s.loadFrame el src scripts) s
         let fEnt ← frameEntropyIf id s.limits.entropy s.host.dom.dom 0
         let (s, frames, scan) := pumpFrames (pageFrameOps m s.limits fEnt) s #[] 0
-        let (answer, marks) := turnAnswer id {} s {} true ns (frameFields s.host loads ++ netFields s.host ++ navFields s.host)
-        let s := drained s
+        let (answer, marks) := turnAnswer id {} s {} true ns (frameFields s.host loads ++ netFields s.host ++ navFields s.host) held.gpuCanvasTurns
+        let s := drained s held.gpuCanvasTurns
         return ({ held with session := some (id, s, marks), leanSession := none, startTodo := none, nextSession := id + 1, layoutRequest := layoutOf request, frames, leanFrames := #[], frameScan := scan }, .ok answer)
   | _ =>
     match held.leanSession with
@@ -2865,8 +2879,8 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
               let fEnt ← frameEntropyIf id s'.limits.entropy s'.host.dom.dom held.frameScan
               pure (pumpFrames (pageFrameOps m s'.limits fEnt) s' held.frames held.frameScan)
             | none => pure (s', held.frames, held.frameScan)
-          let (answer, marks) := turnAnswer id before s' marks full ns (frameFields s'.host loads ++ netFields s'.host ++ navFields s'.host)
-          return ({ held with session := some (id, drained s', marks), frames, frameScan := scan, syncCache := #[], pendingSync := none }, Except.ok answer)
+          let (answer, marks) := turnAnswer id before s' marks full ns (frameFields s'.host loads ++ netFields s'.host ++ navFields s'.host) held.gpuCanvasTurns
+          return ({ held with session := some (id, drained s' held.gpuCanvasTurns, marks), frames, frameScan := scan, syncCache := #[], pendingSync := none }, Except.ok answer)
       match action with
       | "click" =>
         match natField request "node" with

@@ -2310,6 +2310,34 @@ def heldCanvases (held : WebScripts.Held) : Option L4Factoidal.PageCanvas.Store 
   | some (_, s, _) => some s.host.dom.canvas
   | none => held.session.map fun (_, s, _) => s.host.dom.canvas
 
+/-- The page WebGPU and WebGL canvases of the page's script session (issue
+https://github.com/danbri/factoidal-core/issues/1311): its page session number and, for each
+canvas texture that the page configured, (DOM node, width, height). None when the host does not
+replay page GPU commands (`PageGpu.State.replay`). -/
+def heldGpuCanvases (held : WebScripts.Held) : Option (Nat × List (Nat × Nat × Nat)) :=
+  let gpu := match held.leanSession with
+    | some (_, s, _) => some s.host.dom.gpu
+    | none => held.session.map fun (_, s, _) => s.host.dom.gpu
+  gpu.bind fun g => if !g.replay then none else
+    some (g.page, g.objs.filterMap fun (_, o) => match o with
+      | .canvas node w h => some (node, w, h)
+      | _ => none)
+
+/-- The pixel raster of the page WebGPU or WebGL canvas of node `source` (issue
+https://github.com/danbri/factoidal-core/issues/1311): a texture of the canvas size `w × h`, which
+the host fills from the canvas texture of its page GPU replay, drawn over the layout box `b` moved
+by `(dx, dy)` target pixels with the scissor `clip`. The key names the page session, the canvas and
+its size: a new size is a new texture. -/
+def gpuCanvasFixedItem (page source w h : Nat) (b : Rendering.Layout.Box) (dx dy : Float)
+    (clip : Option (Nat × Nat × Nat × Nat × UInt32)) : Option WebLayers.Fixed :=
+  if w == 0 || h == 0 || !(b.width > (0 : Float)) || !(b.height > (0 : Float)) then none else
+  let m : Rendering.Transform := ⟨b.width / Float.ofNat w, 0, 0, b.height / Float.ofNat h, b.x + dx, b.y + dy⟩
+  let item : WebLayers.Fixed := {
+    key := s!"gpucanvas|{page}|{source}|{w}x{h}", width := w, height := h,
+    transform := some m, scissor := clip, pageGpu := some (page, source),
+    scene := fun _ => {width := 1, height := 1, mapping := {viewportWidth := 1, viewportHeight := 1}, tree := []} }
+  some item
+
 /-- The paint id of the pixels of the `canvas` element `node`, apart from the ids of page images
 and of tab icons (`WebShell.iconPaintId`, 1048576 and up). -/
 def canvasPaintId (node : Nat) : Nat := 2097152 + node
@@ -2420,16 +2448,18 @@ def canvasPlanOf (request : JSON.Json) (dom : DOM.Dom) (boxes : Array Rendering.
   if request.field? "layers" == some (.bool true) then ([], none, false) else
   let cs := canvasBoxes dom boxes
   if cs.isEmpty then ([], none, false) else
-  match heldCanvases scripts with
-  | none => ([], none, false)
-  | some store =>
-    let sources := cs.reverse.filterMap fun b => match store.canvases.get? b.source with
-      | some c => if c.width == 0 || c.height == 0 || !(b.width > (0 : Float)) || !(b.height > (0 : Float)) then none
-        else some b.source
-      | none => none
-    let deferred := !sources.isEmpty && paintEmpty && natField request "compositeLayers" == 1 &&
-      request.field? "compositeCanvas" == some (.bool true)
-    (sources, some store, deferred)
+  let store? := heldCanvases scripts
+  -- page WebGPU and WebGL canvases (issue 1311): pixel rasters that the host fills
+  let gpu := (heldGpuCanvases scripts).map (·.2) |>.getD []
+  if store?.isNone && gpu.isEmpty then ([], none, false) else
+  let sources := cs.reverse.filterMap fun b =>
+    if !(b.width > (0 : Float)) || !(b.height > (0 : Float)) then none else
+    match store?.bind (·.canvases.get? b.source) with
+    | some c => if c.width == 0 || c.height == 0 then none else some b.source
+    | none => if gpu.any (·.1 == b.source) then some b.source else none
+  let deferred := !sources.isEmpty && paintEmpty && natField request "compositeLayers" == 1 &&
+    request.field? "compositeCanvas" == some (.bool true)
+  (sources, store?, deferred)
 
 /-- The canvas images of a plain frame (`canvasImageNodes`). -/
 def canvasNodesOf (store : Option L4Factoidal.PageCanvas.Store) (cs : List Rendering.Layout.Box) :
@@ -2440,24 +2470,29 @@ def canvasNodesOf (store : Option L4Factoidal.PageCanvas.Store) (cs : List Rende
 
 /-- The pixel items (`canvasFixedItem`) of the canvas of node `source`, moved by `(dx, dy)`. -/
 def canvasItemsAt (store : Option L4Factoidal.PageCanvas.Store) (cs : List Rendering.Layout.Box)
-    (dx dy : Float) (clip : Option (Nat × Nat × Nat × Nat × UInt32)) (source : Nat) : List WebLayers.Fixed :=
-  match store with
-  | none => []
-  | some store => match store.canvases.get? source, cs.find? (·.source == source) with
-    | some c, some b => (canvasFixedItem source c b dx dy clip).toList
-    | _, _ => []
+    (dx dy : Float) (clip : Option (Nat × Nat × Nat × Nat × UInt32)) (source : Nat)
+    (gpu : Option (Nat × List (Nat × Nat × Nat)) := none) : List WebLayers.Fixed :=
+  match store.bind (·.canvases.get? source), cs.find? (·.source == source) with
+  | some c, some b => (canvasFixedItem source c b dx dy clip).toList
+  | none, some b => match gpu with
+    | some (page, canvases) => match canvases.find? (·.1 == source) with
+      | some (_, w, h) => (gpuCanvasFixedItem page source w h b dx dy clip).toList
+      | none => []
+    | none => []
+  | _, _ => []
 
 /-- The fixed items of a canvas page with no chrome: each run of the page as one raster of the
 target's size (`key` names the layout, size and fonts), each canvas a pixel item between them. -/
 def canvasRunItems (page : Rendering.Scene) (sources : List Nat) (store : Option L4Factoidal.PageCanvas.Store)
-    (cs : List Rendering.Layout.Box) (key : String) (width height : Nat) : List WebLayers.Fixed :=
+    (cs : List Rendering.Layout.Box) (key : String) (width height : Nat)
+    (gpu : Option (Nat × List (Nat × Nat × Nat)) := none) : List WebLayers.Fixed :=
   (canvasSegments page.tree sources).zipIdx.flatMap fun (part, i) => match part with
     | .inl nodes =>
       let item : WebLayers.Fixed := {
         key := s!"run{i}|{key}", width := width, height := height,
         scene := fun _ => {page with tree := nodes} }
       [item]
-    | .inr source => canvasItemsAt store cs 0 0 none source
+    | .inr source => canvasItemsAt store cs 0 0 none source gpu
 
 /-- The fixed items of a canvas page in the browser (scroll tiles, record section 14 of the
 layers record): the runs of the page as tiles (`tiles page prefix decor`, `scrollFixedItems`),
@@ -2465,14 +2500,15 @@ each canvas a pixel item between them at its row below the chrome, then the scro
 the chrome. -/
 def canvasScrollItems (page : Rendering.Scene) (sources : List Nat) (store : Option L4Factoidal.PageCanvas.Store)
     (cs : List Rendering.Layout.Box) (shell : WebShell.Shell) (width height : Nat) (pullShown : Int)
-    (tiles : Rendering.Scene → String → Bool → List WebLayers.Fixed) : List WebLayers.Fixed :=
+    (tiles : Rendering.Scene → String → Bool → List WebLayers.Fixed)
+    (gpu : Option (Nat × List (Nat × Nat × Nat)) := none) : List WebLayers.Fixed :=
   let top := min height (WebShell.height shell width)
   let dy : Float := Float.ofInt ((top : Int) - (shell.scroll : Int) + pullShown)
   let decor := (tiles {page with tree := []} "decor" true).filter fun i =>
     i.key.startsWith "thumb|" || i.key.startsWith "chrome|"
   ((canvasSegments page.tree sources).zipIdx.flatMap fun (part, i) => match part with
     | .inl nodes => tiles {page with tree := nodes} s!"tile{i}" false
-    | .inr source => canvasItemsAt store cs 0 dy (some (0, top, width, height, 0)) source) ++ decor
+    | .inr source => canvasItemsAt store cs 0 dy (some (0, top, width, height, 0)) source gpu) ++ decor
 
 /-- Each canvas box in the page layer of band `b`: its rectangle (layer pixels) and the
 part of it inside the layer (`clip`), for the host's blit. Boxes outside are left out. -/
@@ -6542,9 +6578,10 @@ def scrollFixedFrame {M : Type → Type} [Monad M] (laid : Laid) (request : JSON
     scrollFixedItems page shell width height addressFont fonts laid.serial
       scrollContent motion (WebLayers.tileRowsFor page.width capLayer) pullShown
       (natField request "flingRemaining") tilePrefix decor
+  let gpu := heldGpuCanvases (← get).scripts
   let items := match canvases with
     | none => tiles scene "tile" true
-    | some (page, sources, store, cs) => canvasScrollItems page sources store cs shell width height pullShown tiles
+    | some (page, sources, store, cs) => canvasScrollItems page sources store cs shell width height pullShown tiles gpu
   let (outcome,st) := WebLayers.fixedFrameOf (← get).layers input items
   modify fun e => {e with layers := st}
   if canvases.isSome then canvasesSent outcome
@@ -6558,6 +6595,7 @@ def canvasRunFrame {M : Type → Type} [Monad M] (laid : Laid) (request : JSON.J
     (cs : List Rendering.Layout.Box) (fonts : String) : DocM M WebLayers.Outcome := do
   let input := compositeInput laid request {} false width height [] (some page) WebLayers.fixedView
   let items := canvasRunItems page sources store cs s!"{laid.serial}|{width}|{height}|{fonts}" width height
+    (heldGpuCanvases (← get).scripts)
   let (outcome,st) := WebLayers.fixedFrameOf (← get).layers input items
   modify fun e => {e with layers := st}
   canvasesSent outcome
