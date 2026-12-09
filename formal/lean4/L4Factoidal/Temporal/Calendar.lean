@@ -523,8 +523,15 @@ def monthDayFromFields (c : Cal) (f : Fields) (reject : Bool) : Except String (I
   let hasYear := f.year.isSome || f.era.isSome || f.eraYear.isSome
   -- CalendarResolveFields (Intl era and monthCode proposal): outside ISO, a month-day with an
   -- ordinal month needs a year; this TypeError comes before a month and monthCode conflict
-  if c != .iso && f.month.isSome && !hasYear then
+  if f.month.isSome && !hasYear then
     throw "a month-day with month needs a year: year is required"
+  -- a leap month that never has day `d` in the reference years constrains to the common month
+  -- with the same day (Chinese and Dangi M01L to M12L)
+  if !hasYear && !reject then
+    if let some s := f.monthCode then
+      if let some code := parseCode s then
+        if codeValid c code && code.2 && d > (maxDays c code : Int) then
+          if let some r := monthDayReference c (code.1, false) d.toNat then return r
   let (code, d) ← if hasYear then do
       let y ← resolveYear c f
       let m ← resolveMonth c y f reject
@@ -534,10 +541,6 @@ def monthDayFromFields (c : Cal) (f : Fields) (reject : Bool) : Except String (I
       let some s := f.monthCode | throw "a month-day without a year needs monthCode: year is required"
       let some code := parseCode s | throw s!"'{s}' is not a month code"
       if !codeValid c code then throw s!"'{s}' is not a month code of the {c.id} calendar"
-      -- a leap month that never has day `d` in the reference years constrains to the common
-      -- month with the same day (Chinese and Dangi M01L to M12L)
-      if !reject && code.2 && d > maxDays c code then
-        if let some r := monthDayReference c (code.1, false) d then return r
       let d ← regulateDay (maxDays c code) d reject
       pure (code, d)
   match monthDayReference c code d with
