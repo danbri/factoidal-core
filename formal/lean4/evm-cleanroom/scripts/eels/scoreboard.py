@@ -15,6 +15,7 @@ Exit status 1 for invalid evidence, or when the full-corpus ratchet fails.
 A bounded diagnostic run without a ratchet is not full-corpus evidence.
 """
 import argparse
+import base64
 import collections
 import hashlib
 import json
@@ -24,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 
 KECCAK = "--dangerously-enable-unverified-keccak"
 SECP = "--dangerously-enable-unverified-secp256k1"
@@ -66,6 +68,40 @@ def identity_digest(keys, root):
 def inventory_problems(report, base):
     if not base.get('inventoryDigestV1') or report['inventoryDigestV1'] != base['inventoryDigestV1']:
         return ['fixture identity inventory digest differs from baseline']
+    return []
+
+
+def pass_set_problems(report, base, expected, seen, root):
+    """Require the original passing identities, not just their count."""
+    if inventory_problems(report, base):
+        return []  # the inventory gate rejects before bitmap interpretation
+    ordered = sorted(expected, key=lambda k: (os.path.relpath(k[0], root).replace(os.sep, '/'), *k[1:]))
+    size = (len(ordered) + 7) // 8
+    try:
+        pin = base['passingBitmapV1']
+        if pin['encoding'] != 'zlib-base64-lsb0':
+            raise ValueError('encoding')
+        packed = base64.b64decode(pin['data'], validate=True)
+        decoder = zlib.decompressobj()
+        bitmap = decoder.decompress(packed, size + 1)
+        if (len(bitmap) != size or not decoder.eof or decoder.unused_data
+                or decoder.unconsumed_tail):
+            raise ValueError('length or framing')
+        if len(ordered) % 8 and bitmap[-1] >> (len(ordered) % 8):
+            raise ValueError('padding')
+        if hashlib.sha256(bitmap).hexdigest() != pin['sha256']:
+            raise ValueError('digest')
+        required = [k for i, k in enumerate(ordered) if bitmap[i // 8] & (1 << (i % 8))]
+        if len(required) != sum(c['pass'] for c in base['counts'].values()):
+            raise ValueError('population')
+        if identity_digest(required, root) != pin['passingDigestV2']:
+            raise ValueError('passing identity digest')
+    except (KeyError, TypeError, ValueError, zlib.error, AttributeError):
+        return ['invalid baseline passing bitmap']
+    lost = [k for k in required if seen.get(k, {}).get('verdict') != 'pass']
+    if lost:
+        return ['baseline passing identities lost: %d; first: %s' % (
+            len(lost), json.dumps([os.path.relpath(lost[0][0], root), *lost[0][1:]]))]
     return []
 
 
@@ -333,6 +369,7 @@ def main():
             base = json.load(fh)
         problems = list(report["evidenceProblems"])
         problems.extend(inventory_problems(report, base))
+        problems.extend(pass_set_problems(report, base, expected, seen, args.fixtures))
         if not args.source or args.source != base.get("fixtures"):
             problems.append("fixture provenance differs from baseline")
         if set(report["counts"]) != set(base.get("counts", {})):
