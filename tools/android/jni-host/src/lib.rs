@@ -42,6 +42,10 @@ unsafe extern "C" {
         low_power: u32, thermal: u32, thermal_name: *const c_char, display_hz: f64);
     fn bpk_loop_invalidate(frame_loop: *mut c_void);
     fn bpk_view_engine_tid() -> i32;
+    fn bpk_loop_pinch(frame_loop: *mut c_void, factor: f64, focus_y: f64) -> u32;
+    fn bpk_set_os_font_scale(scale: f64);
+    fn bpk_pinch_limits(min: *mut u32, max: *mut u32);
+    fn bpk_pinch_done() -> u64;
 }
 
 #[link(name = "android")]
@@ -258,6 +262,39 @@ pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_pan(
     now: jdouble) -> jint {
     let Some(h) = host(handle) else { return 0 };
     unsafe { bpk_loop_pan(h.frame_loop, state as u32, dy, velocity, now) as jint }
+}
+
+/// The end of a pinch on the page (issue https://github.com/danbri/factoidal-core/issues/1568):
+/// `factor` the scale of the gesture, `focus_y` the fingers' centre in dp from the top of the view.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_pinch(
+    _env: JNIEnv, _class: JClass, handle: jlong, factor: jdouble, focus_y: jdouble) -> jint {
+    let Some(h) = host(handle) else { return 0 };
+    unsafe { bpk_loop_pinch(h.frame_loop, factor, focus_y) as jint }
+}
+
+/// The limits of the pinch scale that the engine gave for the page, in thousandths:
+/// (smallest << 32) | largest (`bpk_pinch_limits`). Any thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_pinchLimits(
+    _env: JNIEnv, _class: JClass) -> jlong {
+    let (mut min, mut max) = (0u32, 0u32);
+    unsafe { bpk_pinch_limits(&mut min, &mut max) };
+    ((i64::from(min)) << 32) | i64::from(max)
+}
+
+/// The last pinch end that the view host has taken: (sequence << 1) | changed (`bpk_pinch_done`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_pinchDone(
+    _env: JNIEnv, _class: JClass) -> jlong {
+    unsafe { bpk_pinch_done() as jlong }
+}
+
+/// The system font scale (`Configuration.fontScale`), a fact for the engine's text size.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_setFontScale(
+    _env: JNIEnv, _class: JClass, scale: jdouble) {
+    unsafe { bpk_set_os_font_scale(scale) }
 }
 
 #[unsafe(no_mangle)]

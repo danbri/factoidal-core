@@ -682,3 +682,16 @@ did this, so the pod token that the Settings form saves (`{"podToken":...}`) nev
 after a restart. Cost: one owner test round on the phone (2026-12-09). Fix 35406141ea: a caller that
 does not answer the bits calls `note_browser_bits`, which keeps the flag for the tick. Confirmed on the
 iPhone the same day: "Access token: set" after the app was closed and opened again.
+
+## Text size, autosizing and the pinch (issue 1568, 2026-12-09)
+
+Record: `docs/designissues/2026-12-09-mobile-text-size.md`; tracking
+https://github.com/danbri/factoidal-core/issues/1568 (text size in Settings, readable default, fast
+pinch). Settings has `Text size: N%` with Safari's page zoom steps; a pinch saves the website's own
+size; the Dynamic Type category goes to the view host (`bpk_set_os_text_category`,
+`view-host/src/text_facts.rs`) and the engine multiplies by it. A page with no viewport `meta` in
+Boring mode is autosized in Lean (`Layout.autosizeStyles`): 16 px text shows at 17 pt. While the
+fingers pinch, the view's transform scales the frame on the screen (no engine call); the scale stays
+until the new frame is presented. Records: `bubblepopPinchUpdate`, `bubblepopPinchEnd`,
+`bubblepopPinchSettle`, `bubblepopTextSize`. Linux test: `python3 tools/ios/test_text_autosize.py
+--lib LIB`. The Objective-C is checked only by `tools/ios/phone.sh host` on the Mac.

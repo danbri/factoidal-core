@@ -213,6 +213,10 @@ structure Computed where
   columnCount : Option Nat := none
   columnWidth : Option Float := none
   fontSize : Float := 16
+  /-- `text-size-adjust` (inherited; CSS Mobile Text Size Adjustment 1 §2; `-webkit-` prefix as
+  WebKit and Blink read it): none for `auto` (the engine may enlarge the text,
+  `Layout.autosizeStyles`); a percentage as a fraction; `none` is 1 (no change). -/
+  textSizeAdjust : Option Float := none
   /-- CSS Fonts 4 §2.1: the initial value is the user agent's; as in browsers, `serif`
   (`FontFaceRule.genericOf`: drawn with the serif face when the engine holds one, else with
   its first font, as before). -/
@@ -2146,6 +2150,15 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
       | some (.calc p n) => pure (Length.calc p n)
       | _ => throw "letter-spacing and word-spacing require a length"
     return if d.property == "letter-spacing" then {s with letterSpacing := n} else {s with wordSpacing := n}
+  | "text-size-adjust" | "-webkit-text-size-adjust" =>
+    let v := (trim d.value).toLower
+    if v == "auto" then return {s with textSizeAdjust := none}
+    else if v == "none" then return {s with textSizeAdjust := some 1}
+    else if v.endsWith "%" then
+      let p ← number ((v.dropEnd 1).toString)
+      if p.isFinite && p >= 0 then return {s with textSizeAdjust := some (p / 100)}
+      else throw "text-size-adjust requires a percentage of 0 or more"
+    else throw "text-size-adjust requires auto, none or a percentage"
   | "text-indent" =>
     match ← length d.value with
     | .px n => return {s with textIndent := .px n}
@@ -2702,7 +2715,7 @@ def ownProperties : List String :=
    "border-top-color","border-right-color","border-bottom-color","border-left-color",
    "border-width","border-color","border","border-spacing","border-collapse","caption-side","table-layout",
    "vertical-align","min-width","max-width","min-height","max-height","object-fit","object-position","font-weight","font-style",
-   "font-family","letter-spacing","word-spacing","text-indent","background-image","background-clip","background-size","background-repeat",
+   "font-family","letter-spacing","word-spacing","text-indent","text-size-adjust","-webkit-text-size-adjust","background-image","background-clip","background-size","background-repeat",
    "background-position-x","background-position-y","border-image","border-image-source","border-image-slice","border-image-width","border-image-outset","border-image-repeat","column-count","column-width","columns","mask-image","mask","-webkit-mask-image","-webkit-mask","clip","clip-path","-webkit-clip-path"]
 
 /-- A property `apply` may read: its own arms (`ownProperties`), the names the flex,
@@ -2906,6 +2919,7 @@ def copyProperty (property : String) (source s : Computed) : Option Computed :=
   | "letter-spacing" => some {s with letterSpacing := source.letterSpacing}
   | "word-spacing" => some {s with wordSpacing := source.wordSpacing}
   | "text-indent" => some {s with textIndent := source.textIndent}
+  | "text-size-adjust" | "-webkit-text-size-adjust" => some {s with textSizeAdjust := source.textSizeAdjust}
   | "direction" => some {s with direction := source.direction}
   | "unicode-bidi" => some {s with unicodeBidi := source.unicodeBidi}
   | _ => none
@@ -2914,7 +2928,8 @@ def copyProperty (property : String) (source s : Computed) : Option Computed :=
 them). -/
 def inheritedProperties : List String :=
   ["color","font","font-size","font-family","font-weight","font-style","line-height","visibility","border-spacing","border-collapse",
-   "caption-side","text-align","direction","white-space","white-space-collapse","text-wrap-style","text-wrap-mode"]
+   "caption-side","text-align","direction","white-space","white-space-collapse","text-wrap-style","text-wrap-mode",
+   "text-size-adjust","-webkit-text-size-adjust"]
 
 /-- The style a CSS-wide keyword takes the property from (CSS Cascade 4 §7.3): `inherit`
 the parent's; `initial` the initial values (the fields of an empty `Computed`); `unset`
@@ -4687,6 +4702,7 @@ def computedFrom (dom : Dom) (id : Nat) (matched : List Match) (parent : Compute
     textAlign := parent.textAlign, direction := parent.direction, vars := parent.vars,
     balanceText := parent.balanceText, balanceWrap := parent.balanceWrap,
     letterSpacing := parent.letterSpacing, wordSpacing := parent.wordSpacing, textIndent := parent.textIndent,
+    textSizeAdjust := parent.textSizeAdjust,
     -- `writing-mode` and `list-style-type` are inherited (CSS Writing Modes 4 §3.2, CSS
     -- Lists 3 §3.1); the rest of `pos` is not
     pos := {writingMode := parent.pos.writingMode, listStyle := parent.pos.listStyle,

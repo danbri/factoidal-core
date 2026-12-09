@@ -1096,6 +1096,25 @@ pub(crate) unsafe extern "C" fn bpk_loop_pan(frame_loop: *mut FrameLoop, state: 
     l.wake_bits()
 }
 
+/// The end of a pinch on the page (the Android host; the iOS host posts it to `async_view`):
+/// `factor` the pinch scale, `focus_y` the fingers' centre in units from the top of the view. The
+/// engine saves the site's text size (`bpk_view_pinch`); a change draws one new frame.
+///
+/// # Safety
+/// `frame_loop` is null or a loop of `bpk_loop_create`.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn bpk_loop_pinch(frame_loop: *mut FrameLoop, factor: f64, focus_y: f64) -> u32 {
+    let Some(l) = (unsafe { frame_loop.as_mut() }) else { return 0 };
+    if !l.browser {
+        return 0;
+    }
+    let (width, height, zoom) = last_size(l);
+    if crate::bpk_view_pinch(l.view(), factor, focus_y, width, height, zoom) > 0 {
+        l.policy.needs_render = true;
+    }
+    l.wake_bits()
+}
+
 /// A key for the browser chrome (the address field): `kind` 9 one typed code point in `key`, 16
 /// a key down with the USB HID usage in `key` and the modifiers in `flags` (`bpk_view_input`).
 #[unsafe(no_mangle)]

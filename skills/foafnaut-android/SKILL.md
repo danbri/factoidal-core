@@ -422,3 +422,15 @@ pipeline made) and `bubblepopFrameSplit` (stages of a slow frame).
 Owner, verbatim: "Volume 0 on moto between 9pm and 6am when building". Between 21:00 and 06:00 UK time
 (Europe/London), set the media volume to 0 before an install or a start:
 `adb shell cmd media_session volume --stream 3 --set 0`. Outside those hours, do not change the volume.
+
+## Text size and the pinch (issue 1568, 2026-12-09)
+
+Record: `docs/designissues/2026-12-09-mobile-text-size.md`. `FoafnautActivity.start` gives
+`Configuration.fontScale` to the view host (`BubblePopNative.setFontScale`); the engine multiplies the
+text size of Settings or of the site by it. A pinch on `PageView` (`ScaleGestureDetector`) scales the
+`SurfaceView` about the focus while the fingers move (no engine call), then `BubblePopNative.pinch`
+saves the site's size; the scale stays until the next `PRESENTED` frame (`pinchDone`). Records in
+logcat (tag `Foafnaut`): `bubblepopPinchUpdate`, `bubblepopPinchEnd`, `bubblepopPinchSettle`. Android
+does not autosize pages with no viewport `meta`: its host lays pages out at the window width. Java
+check on Linux: `javac` against the public `android.jar` (API 16) with a stub activity; the APK build
+compiles the rest.

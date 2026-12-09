@@ -234,6 +234,9 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
         long t0 = SystemClock.uptimeMillis();
         try {
             if (roots != null) BubblePopNative.setTlsRoots(roots);
+            // The system font size (Settings, Display, Font size): a fact for the engine's text
+            // size (issue 1568). A change of it starts the activity again, so this call sees it.
+            BubblePopNative.setFontScale(getResources().getConfiguration().fontScale);
             byte[] bytes = readAsset("FirstPage.html");
             String html = new String(bytes, StandardCharsets.UTF_8);
             File fonts = new File(getFilesDir(), "fonts");
@@ -367,9 +370,28 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
         }
     }
 
+    /** Render thread: the end of a pinch waits for the next presented frame (issue 1568). */
+    private boolean awaitingPinchFrame;
+
+    /** Main thread: the end of a pinch goes to the engine on the render thread. When the text size
+     *  changed, the scaled frame stays until the next presented frame (take); else it ends now. */
+    void pinchEnd(double factor, double focusYDp) {
+        send(h -> {
+            int bits = BubblePopNative.pinch(h, factor, focusYDp);
+            boolean changed = (BubblePopNative.pinchDone() & 1) != 0;
+            awaitingPinchFrame = changed;
+            if (!changed) main.post(() -> page.pinchSettled("unchanged"));
+            return bits;
+        });
+    }
+
     /** Render thread: takes the answer bits of the engine: the next frame, the keyboard, a host
      *  action. */
     private void take(int bits) {
+        if ((bits & BubblePopNative.PRESENTED) != 0 && awaitingPinchFrame) {
+            awaitingPinchFrame = false;
+            main.post(() -> page.pinchSettled("presented"));
+        }
         if ((bits & BubblePopNative.PRESENTED) != 0 && !presentedSinceSurface) {
             // Which black screen (start, return to the app, navigation) ends here, and when.
             presentedSinceSurface = true;

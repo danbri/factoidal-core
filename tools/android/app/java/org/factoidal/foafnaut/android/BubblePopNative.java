@@ -38,6 +38,16 @@ final class BubblePopNative {
     static native int touch(long host, int kind, double xDp, double yDp, double seconds);
     static native int pan(long host, int state, double dyDp, double velocityDpPerMs, double now);
     static native int key(long host, int kind, int key, int flags);
+    /** The end of a pinch (issue 1568): the scale of the gesture and the fingers' centre in dp
+     *  from the top of the view. The engine saves the site's text size; a change draws one frame. */
+    static native int pinch(long host, double factor, double focusYDp);
+    /** The limits of the pinch scale that the engine gave for the page, in thousandths:
+     *  (smallest << 32) | largest. */
+    static native long pinchLimits();
+    /** The last pinch end that the library has taken: (sequence << 1) | 1 when the size changed. */
+    static native long pinchDone();
+    /** Configuration.fontScale, a fact for the engine's text size (WebSelection.osTextPercent). */
+    static native void setFontScale(double scale);
     static native int longPress(long host, double xDp, double yDp);
     /** The clipboard's text for a {"paste":MODE} host action (issue 1518). */
     static native int paste(long host, String mode, String text);

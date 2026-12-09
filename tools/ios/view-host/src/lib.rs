@@ -41,6 +41,7 @@ mod script_network;
 mod subresources;
 mod tls_roots;
 mod build_id;
+mod text_facts;
 mod profile;
 mod pod;
 mod tabs;
@@ -1204,7 +1205,8 @@ extern "C" fn bpk_view_pulled(view: &ViewHost) -> u8 {
 
 /// The end of a pinch on the page (browser mode): `factor` the pinch scale, `focus_y` the
 /// fingers' centre in UIKit points from the top of the view. The engine chooses the new text
-/// zoom (`textZoom`). Answers 1 when it changed (draw a frame), 0 when not, -1 on an error.
+/// size (`textSizePinch`, issue 1568). Answers 1 when it changed (draw a frame), 0 when not, -1 on
+/// an error.
 #[unsafe(no_mangle)]
 extern "C" fn bpk_view_pinch(view: &mut ViewHost, factor: f64, focus_y: f64, width: u32, height: u32,
     zoom: u32) -> i32 {
@@ -1215,14 +1217,18 @@ extern "C" fn bpk_view_pinch(view: &mut ViewHost, factor: f64, focus_y: f64, wid
         let focus = if focus_y.is_finite() { focus_y * f64::from(zoom.max(1)) / 100.0 - chrome } else { 0.0 };
         browser.pinch(&mut view.session, factor, focus.round() as i64, zoom)
     };
-    match catch_unwind(AssertUnwindSafe(run)) {
+    let answer = match catch_unwind(AssertUnwindSafe(run)) {
         Ok(Ok(changed)) => i32::from(changed),
         Ok(Err(error)) => {
             eprintln!("{}", json!({"bubblepopPinch":"failed","error":error.to_string()}));
             -1
         }
         Err(_) => -1,
-    }
+    };
+    // For the UI thread of the asynchronous host, which keeps the scaled frame until the new
+    // frame is presented, or ends it at once when the size did not change (issue 1568).
+    text_facts::pinch_done(answer);
+    answer
 }
 
 fn runtime_answer<T: serde::Serialize>(operation: impl FnOnce() -> Result<Option<T>>) -> *mut c_char {

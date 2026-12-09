@@ -2715,7 +2715,8 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     (tlsRoots : Option String := none) (boringMode : Bool := true)
     (buildCommit : Option String := none) (pod : String := "") (podToken : Bool := false)
     (podState : String := "") (podInUse : Bool := false) (tokenStore : String := "keychain")
-    (platform : String := "ios") (sound : Bool := true) : String :=
+    (platform : String := "ios") (sound : Bool := true) (textSize : Nat := 100)
+    (osTextLabel : String := "") : String :=
   -- The first item (owner, 2026-12-07): the state with a colon, then the change as a link.
   let boring := "<p><strong>" ++ (if boringMode then "Boring mode: on" else "Boring mode: off") ++
     "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
@@ -2725,6 +2726,15 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   let soundItem := "<p><strong>" ++ (L4Factoidal.WebAudio.Sound.ofBool sound).label ++ "</strong> · <a href=\"foafnaut://sound/" ++
     (if sound then "off" else "on") ++ "\">Turn sound " ++ (if sound then "off" else "on") ++
     "</a></p><p class=\"dim\">With sound off, pages make no sound on any output.</p>"
+  -- The third item (issue https://github.com/danbri/factoidal-core/issues/1568): the text size of
+  -- pages, with the steps of Safari's page zoom. A pinch on a page sets that website's own size.
+  let stepLink := fun (n : Nat) => if n == textSize then s!"<a class=\"chosen\" href=\"foafnaut://text-size/{n}\" aria-current=\"true\">{n}%</a>"
+    else s!"<a href=\"foafnaut://text-size/{n}\">{n}%</a>"
+  let textSizeItem := "<p><strong>" ++ WebSelection.textSizeLabel textSize ++ "</strong> · " ++
+    "<a href=\"foafnaut://text-size/down\">Smaller</a> · <a href=\"foafnaut://text-size/up\">Larger</a></p>" ++
+    "<p class=\"presets\">" ++ " ".intercalate (WebSelection.safariSteps.map stepLink) ++ "</p>" ++
+    "<p class=\"dim\">Pages use this size, except a site where a pinch chose its own size. " ++
+    (if osTextLabel.isEmpty then "The system text size multiplies it." else "The system text size (" ++ osTextLabel ++ ") multiplies it.") ++ "</p>"
   -- One-of-N choices are radio rows (`WebRuntimeSettings.radioHTML`; owner, 2026-12-07).
   let trust := match tlsRoots with
     | none => ""
@@ -2758,7 +2768,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   ".presets a{display:inline-block;padding:2px 5px}.presets .chosen{font-weight:bold}" ++
   ".box{display:inline-block;width:12px;height:12px;border:1px solid #39516b;margin-right:4px}" ++
   ".boxon{background:#39516b}" ++ WebRuntimeSettings.radioCSS ++ "</style><main>" ++
-  "<h1>Settings</h1>" ++ boring ++ soundItem ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
+  "<h1>Settings</h1>" ++ boring ++ soundItem ++ textSizeItem ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
   desktopTlsChoices available ++
   "<p>" ++ httpVersionNote ++ "</p>" ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
@@ -2799,6 +2809,13 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" [] (sound := false)
   html.contains "<strong>Sound: off</strong>" && html.contains "href=\"foafnaut://sound/on\""
 #guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut://history\""
+-- Text size is the third item: its state label, the two steps beside it, and Safari's steps (issue 1568).
+#guard let html := desktopSettingsHTML {nativeRustls := true} true "next" [] (textSize := 125)
+  html.contains "<p><strong>Text size: 125%</strong> · <a href=\"foafnaut://text-size/down\">Smaller</a>" &&
+    html.contains "<a class=\"chosen\" href=\"foafnaut://text-size/125\" aria-current=\"true\">125%</a>" &&
+    html.contains "<a href=\"foafnaut://text-size/300\">300%</a>" &&
+    (html.splitOn "<strong>Sound: on</strong>").length == 2 &&
+    ((html.splitOn "<strong>Sound: on</strong>")[1]!.splitOn "Text size: 125%").length == 2
 -- The Build line is the last item of Settings and read-only (no link); no fact: unknown.
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" []
   html.endsWith "<p class=\"dim\"><strong>Build: unknown</strong></p></main></html>"

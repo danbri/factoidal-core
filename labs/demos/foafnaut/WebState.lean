@@ -431,6 +431,11 @@ structure Settings where
   gives it to the engine (op `sound`); with it off the audio sink gets silence
   (`L4Factoidal.WebAudio.Sound.gate`). -/
   sound : Bool := true
+  /-- The text size of a site that has none of its own, in percent (a Safari step,
+  `WebSelection.safariSteps`; issue https://github.com/danbri/factoidal-core/issues/1568). -/
+  textSize : Nat := 100
+  /-- The text size of each website (its host name), as Safari keeps it: set by a pinch. -/
+  siteTextSizes : List (String × Nat) := []
   modified : Nat := 0
   deriving BEq, Repr
 
@@ -482,7 +487,20 @@ def Settings.doc (s : Settings) : Json :=
     (if s.remotePod.isEmpty then [] else [("foafnaut:remotePod", .string s.remotePod)]) ++
     (if s.tlsRoots.isEmpty then [] else [("foafnaut:tlsRoots", .string s.tlsRoots)]) ++
     [("foafnaut:boringMode", .bool s.boringMode), ("foafnaut:sound", .bool s.sound)] ++
+    (if s.textSize == 100 then [] else [("foafnaut:textSize", num s.textSize)]) ++
+    (if s.siteTextSizes.isEmpty then [] else [("foafnaut:siteTextSize", .array (s.siteTextSizes.map fun (site, n) =>
+      .object [("foafnaut:site", .string site), ("foafnaut:textSize", num n)]))]) ++
     [("dateModified", .string (isoOf s.modified))])
+
+/-- The site text sizes of a JSON array of `{"foafnaut:site","foafnaut:textSize"}`: each size a
+Safari step, a site at most once (the first), at most 1000 sites. -/
+def siteTextSizesOf (j : Option Json) : List (String × Nat) :=
+  let items := match j with | some (.array items) => items | _ => []
+  let pairs := items.filterMap fun item => match item.field? "foafnaut:site", item.field? "foafnaut:textSize" with
+    | some (.string site), some (.number n) =>
+      if site.isEmpty || site.length > 253 then none else n.toNat?.map fun v => (site, WebSelection.textSizeSetting v)
+    | _, _ => none
+  (pairs.foldl (fun acc p => if acc.any (·.1 == p.1) then acc else acc ++ [p]) []).take 1000
 
 def Settings.ofDoc (j : Json) : Settings :=
   { theme := str j "foafnaut:theme" "next", textZoom := max 50 (natField j "foafnaut:textZoom" 150),
@@ -495,7 +513,10 @@ def Settings.ofDoc (j : Json) : Settings :=
     fonts := strings j "foafnaut:font", fallback := strings j "foafnaut:fontFallback",
     remotePod := str j "foafnaut:remotePod", tlsRoots := tlsRootsSetting (str j "foafnaut:tlsRoots"),
     boringMode := j.field? "foafnaut:boringMode" != some (.bool false),
-    sound := j.field? "foafnaut:sound" != some (.bool false), modified := (millisOf (str j "dateModified")).getD 0 }
+    sound := j.field? "foafnaut:sound" != some (.bool false),
+    textSize := WebSelection.textSizeSetting (natField j "foafnaut:textSize" 100),
+    siteTextSizes := siteTextSizesOf (j.field? "foafnaut:siteTextSize"),
+    modified := (millisOf (str j "dateModified")).getD 0 }
 
 -- The classic UI is on unless a settings document says false; it survives a round trip.
 #guard (Settings.ofDoc (Json.object [])).classicUI
@@ -515,6 +536,12 @@ def Settings.ofDoc (j : Json) : Settings :=
 #guard (Settings.ofDoc (Json.object [])).sound && ({} : Settings).sound
 #guard !(Settings.ofDoc ({sound := false} : Settings).doc).sound
 #guard (Settings.ofDoc (Json.object [("foafnaut:sound", .string "false")])).sound
+-- Text size (issue 1568): 100% and no sites until a choice; both survive a round trip; a size off
+-- the Safari steps is read as the nearest step.
+#guard (Settings.ofDoc (Json.object [])).textSize == 100 && (Settings.ofDoc (Json.object [])).siteTextSizes == []
+#guard let s := Settings.ofDoc ({textSize := 125, siteTextSizes := [("www.gutenberg.org", 175)]} : Settings).doc
+  s.textSize == 125 && s.siteTextSizes == [("www.gutenberg.org", 175)]
+#guard (Settings.ofDoc (Json.object [("foafnaut:textSize", num 120)])).textSize == 125
 -- The TLS trust anchors: the platform until a choice; "webpki" survives a round trip.
 #guard (Settings.ofDoc (Json.object [])).tlsRoots == "" &&
   (Settings.ofDoc ({tlsRoots := "webpki"} : Settings).doc).tlsRoots == "webpki"
@@ -869,6 +896,10 @@ def op (name : String) (request : Json) : Except String (Option String) := do
       fonts := fonts, fallback := fallback, remotePod := str request "remotePod" old.remotePod,
       boringMode := (match request.field? "boringMode" with | some (.bool b) => b | _ => old.boringMode),
       sound := (match request.field? "sound" with | some (.bool b) => b | _ => old.sound),
+      textSize := WebSelection.textSizeSetting (natField request "textSize" old.textSize),
+      siteTextSizes := (match request.field? "siteTextSizes" with
+        | some j => siteTextSizesOf (some j)
+        | none => old.siteTextSizes),
       tlsRoots := (match request.field? "tlsRoots" with
         | some (.string v) => tlsRootsSetting v
         | _ => old.tlsRoots), modified := now }
@@ -1081,6 +1112,24 @@ theorem soundCommand_untrusted (name argument : String) :
 #print axioms soundCommand_untrusted
 #guard (soundCommand false true "sound" "off").isSome && (soundCommand true false "sound" "loud").isNone
 #guard (soundCommand false false "sound" "off").isNone
+
+/-- The text size of Settings is changed from Settings or the address bar
+(`foafnaut://text-size/up`, `/down`, `/reset`, `/125`; issue 1568). -/
+def textSizeCommand (typed onSettings : Bool) (name argument : String) : Option Json :=
+  if name == "text-size" && (typed || onSettings) && (WebSelection.textSizeAsk argument 100).isSome then
+    some (.object [("action", .string "textSize"), ("argument", .string argument), ("refreshSettings", .bool onSettings)])
+  else none
+
+/-- Authority invariant.
+Says: A page outside Settings cannot change the text size of Settings by link.
+Does not say: That the host correctly reports committed page identity or typed input. -/
+theorem textSizeCommand_untrusted (name argument : String) :
+    textSizeCommand false false name argument = none := by
+  simp [textSizeCommand]
+
+#print axioms textSizeCommand_untrusted
+#guard (textSizeCommand false true "text-size" "up").isSome && (textSizeCommand true false "text-size" "125").isSome
+#guard (textSizeCommand false true "text-size" "120").isNone && (textSizeCommand false false "text-size" "up").isNone
 
 /-- The new sound value for an argument: "on", "off" or "toggle". -/
 def chooseSound (current : Bool) (argument : String) : Option Bool :=
@@ -1348,12 +1397,50 @@ private def runProfileOp (name : String) (request : Json) : Except String Json :
   let some result := parse answer | throw "browser profile operation returned invalid JSON"
   return result
 
+/-- The text size of a page at `url`: its website's own size (a pinch set it), else the size of
+Settings (issue 1568). -/
+def Settings.textSizeFor (s : Settings) (url : String) : Nat :=
+  (s.siteTextSizes.lookup (WebFeeds.hostOf url)).getD s.textSize
+
+/-- `sizes` with the size of `site` set to `n`. A size equal to the default of Settings removes
+the site's own size, so the site follows the default again. -/
+def setSiteTextSize (sizes : List (String × Nat)) (site : String) (n default : Nat) : List (String × Nat) :=
+  let rest := sizes.filter (·.1 != site)
+  if n == default || site.isEmpty then rest else ((site, n) :: rest).take 1000
+
+private def siteTextSizesJson (sizes : List (String × Nat)) : Json :=
+  .array (sizes.map fun (site, n) => .object [("foafnaut:site", .string site), ("foafnaut:textSize", num n)])
+
+#guard ({siteTextSizes := [("www.gutenberg.org", 175)]} : Settings).textSizeFor "https://www.gutenberg.org/cache/epub/11/pg11-images.html" == 175
+#guard ({textSize := 125, siteTextSizes := [("www.gutenberg.org", 175)]} : Settings).textSizeFor "https://example.org/" == 125
+#guard setSiteTextSize [("a.test", 150)] "a.test" 100 100 == [] && setSiteTextSize [] "a.test" 150 100 == [("a.test", 150)]
+
+/-- The text size of a page and the zoom to draw it with (`textSizeFor` of a profile transaction):
+the chosen size, the system text size from the host's facts (`osTextCategory`, iOS Dynamic Type;
+`osFontScaleMilli`, Android's font scale in thousandths), the size drawn and its zoom
+(`textScalePercent`) at the request's `zoomUnit`, and the state label. -/
+def textSizeAnswer (settings : Settings) (request : Json) : Json :=
+  let chosen := settings.textSizeFor (str request "url")
+  let os := WebSelection.osTextPercent (str request "osTextCategory")
+    (match request.field? "osFontScaleMilli" with | some (.number n) => n.toNat? | _ => none)
+  let unit := natField request "zoomUnit" 100
+  let (lo, hi) := WebSelection.pinchScaleLimits chosen
+  .object [("textSize", num chosen), ("osText", num os), ("drawn", num (WebSelection.drawnTextSize chosen os)),
+    ("textScalePercent", num (WebSelection.textSizeZoom chosen os (max 1 unit))),
+    ("label", .string (WebSelection.textSizeLabel chosen)), ("minScale", num lo), ("maxScale", num hi)]
+
+#guard (textSizeAnswer {} (.object [("url",.string "https://a.test/"),("zoomUnit",num 300)])).field? "textScalePercent" == some (num 300)
+#guard (textSizeAnswer {textSize := 125} (.object [("url",.string "https://a.test/"),("zoomUnit",num 300),
+  ("osTextCategory",.string "UICTContentSizeCategoryXL")])).field? "drawn" == some (num 140)
+#guard (textSizeAnswer {} (.object [("osFontScaleMilli",num 1300)])).field? "textScalePercent" == some (num 130)
+
 /-- Canonical runtime values accompany every native settings read/write. Hosts
 need no independent default, alias or permission parser. -/
 def desktopRuntimeFields (settings : Settings) : List (String × Json) :=
   [("scripts",.string (WebRuntimeSettings.storedScriptSetting settings.scripts)),
     ("permitAudio",.bool settings.permitAudio),("boringMode",.bool settings.boringMode),
-    ("sound",.bool settings.sound)]
+    ("sound",.bool settings.sound),("textSize",num settings.textSize),
+    ("textSizeLabel",.string (WebSelection.textSizeLabel settings.textSize))]
 
 /-- A whole profile transaction, using the existing WebState operations and
 the original JSON-LD bodies. Reads and skipped visits give no new snapshot. -/
@@ -1385,6 +1472,10 @@ def profileTransaction (request : Json) : Except String String := do
         desktopRuntimeFields settings ++
         [("diagnostics",WebRuntimeSettings.audioDiagnostics settings.permitAudio true)]))).toString
   if action == "show" then return (← pageAnswer resources).toString
+  -- Text size (issue 1568): the size of a page and its zoom, and the rule of a pinch gesture.
+  if action == "textSizeFor" then return (textSizeAnswer (storedSettings resources) request).toString
+  if action == "pinchPlan" then
+    return WebSelection.pinchPlan ((storedSettings resources).textSizeFor (str request "site"))
   if action == "bookmarked" then
     return (Json.object [("bookmarked", .bool (bookmarkedIn resources (str request "url")))]).toString
   if action == "read" then
@@ -1461,8 +1552,27 @@ def profileTransaction (request : Json) : Except String String := do
     | some choice => pure [("sound", Json.bool choice)]
     | none => throw "sound must be on, off or toggle"
     else pure []
+  let settingsNow := storedSettings resources
+  let textSizeFields ← if action == "textSize" then do
+      -- From Settings (no `site`): the default; with `site`: that website's own size.
+      let site := str request "site"
+      let current := if site.isEmpty then settingsNow.textSize else settingsNow.textSizeFor site
+      let some n := WebSelection.textSizeAsk (str request "argument") current |
+        throw "text size must be up, down, reset or a step of Safari's page zoom"
+      if site.isEmpty then pure [("textSize", num n)]
+      else pure [("siteTextSizes", siteTextSizesJson
+        (setSiteTextSize settingsNow.siteTextSizes (WebFeeds.hostOf site) n settingsNow.textSize))]
+    else if action == "textSizePinch" then do
+      -- The end of a pinch on a page: the website's size is the step nearest to its size times
+      -- the pinch scale (`factor`, thousandths).
+      let site := str request "site"
+      if site.isEmpty then throw "a pinch needs the page's site"
+      let n := WebSelection.pinchTextSize (settingsNow.textSizeFor site) (natField request "factor" 1000)
+      pure [("siteTextSizes", siteTextSizesJson
+        (setSiteTextSize settingsNow.siteTextSizes (WebFeeds.hostOf site) n settingsNow.textSize))]
+    else pure []
   let stateAction ←
-    if theme.isSome || action == "textZoom" || action == "search" || action == "encoding" ||
+    if theme.isSome || action == "textZoom" || action == "textSize" || action == "textSizePinch" || action == "search" || action == "encoding" ||
         action == "scripts" || action == "permitAudio" || action == "tlsRoots" ||
         action == "storageRoot" || action == "boringMode" || action == "sound" then pure "stateSettings"
     else if action == "visit" then pure "stateVisit"
@@ -1474,7 +1584,7 @@ def profileTransaction (request : Json) : Except String String := do
     ("from", .string (str request "from")), ("now", num (natField request "now"))] ++
     (if tags.isEmpty then [] else [("tags", .array (tags.map .string))]) ++
     (theme.toList.map fun choice => ("theme", .string choice)) ++
-    search ++ encoding ++ scripts ++ audio ++ tlsRoots ++ pod ++ boring ++ sound ++
+    search ++ encoding ++ scripts ++ audio ++ tlsRoots ++ pod ++ boring ++ sound ++ textSizeFields ++
     (if action == "textZoom" then
       [("textZoom", num (natField request "textZoom")), ("textZoomUnit", num (natField request "textZoomUnit"))] else [])
   let plan ← runProfileOp stateAction (.object fields)
@@ -1573,6 +1683,22 @@ private def starredAnswer (snapshot url : String) : Option String :=
 #guard let off := snapshotOf (profileTransaction (.object [("action",.string "boringMode"),("argument",.string "toggle")]))
   (profileTransaction (.object [("action",.string "desktopSettingsRead"),("snapshot",.string off)])).toOption.any
     (·.contains "\"boringMode\":false")
+-- Text size (issue 1568): Settings steps the default; a pinch sets the site's own size; the read
+-- for a page gives the site's size times the system size, as a zoom at the screen's unit.
+#guard (profileTransaction (.object [("action",.string "desktopSettingsRead")])).toOption.any
+  (·.contains "\"textSize\":100,\"textSizeLabel\":\"Text size: 100%\"")
+#guard let up := snapshotOf (profileTransaction (.object [("action",.string "textSize"),("argument",.string "up")]))
+  (profileTransaction (.object [("action",.string "desktopSettingsRead"),("snapshot",.string up)])).toOption.any
+    (·.contains "\"textSize\":115")
+#guard (profileTransaction (.object [("action",.string "textSize"),("argument",.string "120")])).isOk == false
+#guard let pinched := snapshotOf (profileTransaction (.object [("action",.string "textSizePinch"),
+    ("site",.string "https://www.gutenberg.org/cache/epub/11/pg11-images.html"),("factor",num 1500)]))
+  let read := fun (url : String) => (profileTransaction (.object [("action",.string "textSizeFor"),("url",.string url),
+    ("zoomUnit",num 300),("osTextCategory",.string "UICTContentSizeCategoryL"),("snapshot",.string pinched)])).toOption
+  read "https://www.gutenberg.org/cache/epub/11/" == some "{\"textSize\":150,\"osText\":100,\"drawn\":150,\"textScalePercent\":450,\"label\":\"Text size: 150%\",\"minScale\":334,\"maxScale\":2000}" &&
+    (read "https://example.org/").any (·.contains "\"textSize\":100")
+#guard (profileTransaction (.object [("action",.string "pinchPlan"),("site",.string "https://a.test/")])).toOption.any
+  (·.contains "\"maxScale\":3000")
 -- Sound (issue 1528): on by default in a settings read; "off" turns it off, the read says so, and
 -- the other settings stay.
 #guard (profileTransaction (.object [("action",.string "desktopSettingsRead")])).toOption.any (·.contains "\"sound\":true")

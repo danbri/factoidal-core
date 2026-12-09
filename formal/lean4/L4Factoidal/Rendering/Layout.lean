@@ -4137,6 +4137,92 @@ def renderStyled (dom : Dom) (computed : Array Computed) (font : FontProfile) (e
     throw "unsupported link region count or href exceeding 2048 UTF-8 bytes"
   return (⟨width,height,⟨1,1,0,0,0,0,Float.ofNat width,Float.ofNat height⟩, result.nodes.toList,result.runs,links⟩,result.boxes)
 
+/-! ### Text autosizing (issue https://github.com/danbri/factoidal-core/issues/1568)
+
+A phone lays out a page that has no viewport `meta` element 980 CSS px wide and shows it scaled
+to the screen (`WebScripts.viewportLayoutWidth`), so its body text is about 6 pt on a 402 pt
+screen. Mobile Safari enlarges such text (WebKit `RenderBlockFlow::adjustFontSizes`,
+`Source/WebCore/rendering/RenderBlockFlow.cpp`; called by `LocalFrameViewLayoutContext` with the
+setting `minimumZoomFontSize`, 15, and the page's `textAutosizingWidth`, the screen width): a block
+whose border box is not wider than the screen is left as it is; in a wider block, text is
+enlarged, and the size is recomputed after a first layout, which then runs again. Blink's
+`TextAutosizer::ComputeAutosizedFontSize` grows text above a pleasant size (16 px) by half a
+pixel for each pixel, so headings keep their order.
+
+This engine keeps those two rules and takes its target from the owner's measurements on the
+iPhone 17 Pro (issue 1568, 2026-12-09): text of 16 CSS px shows at the system body size, 17 pt at
+Dynamic Type "Large", times the reader's text size. WebKit's own coefficients (1.95 / log10 of the
+size, at most 15 / (screen / block width)) give about 13 pt for the Project Gutenberg Alice
+e-text, which the owner found too small. The multiplier is the same for every block wider than
+the screen: `bodyPt × layoutWidth / (16 × screenWidth)`. `text-size-adjust: none` (and `100%`)
+keeps an element's text as it is; another percentage is used in place of the multiplier (CSS
+Mobile Text Size Adjustment 1 §2). -/
+
+/-- The facts of a layout with text autosizing: the screen width and the layout width in CSS px,
+the text scale of the cascade (the reader's and the system's text size), and the body text size
+in pt that text of 16 CSS px shows at. -/
+structure Autosize where
+  screenWidth : Float
+  layoutWidth : Float
+  textScale : Float := 1
+  bodyPt : Float := 17
+  deriving Repr
+
+/-- The multiplier of text in a block wider than the screen: at least 1. -/
+def Autosize.multiplier (a : Autosize) : Float :=
+  if !(a.screenWidth > 0) || !(a.layoutWidth > 0) || !a.bodyPt.isFinite then 1
+  else max 1 (a.bodyPt * a.layoutWidth / (16 * a.screenWidth))
+
+/-- Blink's rule: a size up to `pleasant` is multiplied; above it, the size grows by half a pixel
+for each pixel, and never shrinks. -/
+def autosizedFontSize (size m pleasant : Float) : Float :=
+  if size <= pleasant then size * m else max size (pleasant * m + 0.5 * (size - pleasant))
+
+#guard autosizedFontSize 16 2.5 16 == 40 && autosizedFontSize 8 2.5 16 == 20
+#guard autosizedFontSize 48 2.5 16 == 56 && autosizedFontSize 200 2.5 16 == 200
+
+/-- The widest box of each node below `n`. -/
+def boxWidths (n : Nat) (boxes : Array Box) : Array Float :=
+  boxes.foldl (fun acc b => if b.source < n then acc.modify b.source (max b.width) else acc) (Array.replicate n 0)
+
+/-- For each node, the width of the block its text is laid out in: its own box when it is not
+inline-level and has one, else its parent's block (tree order, so a parent comes first). -/
+def blockWidths (dom : Dom) (styles : Array Computed) (widths : Array Float) : Array Float := Id.run do
+  let mut out := Array.replicate styles.size (0 : Float)
+  for id in dom.treeOrder 0 do
+    if id < out.size then
+      let own := widths[id]?.getD 0
+      let inline := (styles[id]?.map (·.display)).getD .inline == .inline
+      let fromParent := match (dom.get id).parent with
+        | some p => out[p]?.getD 0
+        | none => 0
+      out := out.set! id (if !inline && own > 0 then own else fromParent)
+  return out
+
+/-- The styles of a second layout with autosized text, from the boxes of the first; none when no
+text changes (then the first layout stands). -/
+def autosizeStyles (a : Autosize) (dom : Dom) (styles : Array Computed) (boxes : Array Box) : Option (Array Computed) :=
+  let m := a.multiplier
+  if m <= 1 then none else
+  let held := blockWidths dom styles (boxWidths styles.size boxes)
+  let pleasant := 16 * a.textScale
+  let next := styles.mapIdx fun id s =>
+    if !(s.fontSize > 0) || (held[id]?.getD 0) <= a.screenWidth then s else
+    let size := match s.textSizeAdjust with
+      | none => autosizedFontSize s.fontSize m pleasant
+      | some p => s.fontSize * p
+    if size == s.fontSize then s else s.scaleText (size / s.fontSize)
+  if (next.zip styles).all (fun (x, y) => x.fontSize == y.fontSize) then none else some next
+
+/-- `renderStyled`'s answer `drawn` for `styles`, with text autosizing: a second layout when
+`autosizeStyles` changes a text size. Answers the layout and the styles it was made with. -/
+def autosizeAgain (a : Autosize) (dom : Dom) (styles : Array Computed) (drawn : Scene × Array Box)
+    (font : FontProfile) (embedding : Embedding) (width height : Nat) (pictures : Pictures := noPictures) :
+    Except String ((Scene × Array Box) × Array Computed) :=
+  match autosizeStyles a dom styles drawn.2 with
+  | none => pure (drawn, styles)
+  | some next => do return (← renderStyled dom next font embedding width height pictures, next)
+
 /-- The boxes of the original page's nodes, used by script geometry and frame
 answers. The limit also excludes generated content and anonymous control text. -/
 def pageBoxes (nodes : Nat) (boxes : Array Box) : Array Box :=

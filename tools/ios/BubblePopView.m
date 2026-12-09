@@ -66,6 +66,14 @@ extern uint32_t bpk_view_poll_pod(ViewHost *);
 // Mozilla roots in the app). Answers 1, 0 after the first TLS load (no change), -1 unknown name.
 extern int32_t bpk_view_set_tls_roots(const char *);
 extern int32_t bpk_view_set_build_commit(const char *);
+// The system text size (issue 1568): the raw value of the Dynamic Type category. The engine decides
+// the text size from it (WebSelection.osTextPercent); view-host/src/text_facts.rs only keeps it.
+extern void bpk_set_os_text_category(const char *);
+// The pinch (issue 1568): the scale limits in thousandths that the engine gave for the page
+// (WebSelection.pinchScaleLimits), and the last pinch end that the view host has taken:
+// (sequence << 1) | 1 when the text size changed (a new frame follows). Both may be read on any thread.
+extern void bpk_pinch_limits(uint32_t *minScale, uint32_t *maxScale);
+extern uint64_t bpk_pinch_done(void);
 // Long press, tabs (issue 1473; owner, 2026-12-07: "Lean, so it is portable. We can do more native
 // later."). bpk_view_context_menu opens the engine's touch menu for the link under the press and
 // answers {"href","handled"}; Lean draws the menu over the page and takes the taps on it through
@@ -220,6 +228,7 @@ extern uint32_t bpk_async_paste(const AsyncView *, const char *mode, const char 
 extern char *bpk_async_address_field(const AsyncView *);
 extern char *bpk_async_host_action(const AsyncView *);
 static const uint32_t kAsyncTickAgain = 1;
+static const uint32_t kAsyncPresented = 2;
 static const uint32_t kAsyncKeyboard = 8;
 static const uint32_t kAsyncHostAction = 16;
 static const uint32_t kAsyncFieldChanged = 32;
@@ -573,6 +582,16 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     // per ms, 0 when none) and the time of its last step.
     UIPanGestureRecognizer *_pagePan;
     UIPinchGestureRecognizer *_pagePinch;
+    // The pinch while the fingers move (issue 1568): the frame on the screen is scaled about the
+    // focus by Core Animation (the view's transform), with no engine call, no layout, no raster.
+    // The scale stays after the end until the engine's frame at the new size is presented.
+    CGPoint _pinchFocus;
+    CGFloat _pinchScale, _pinchMin, _pinchMax;
+    CFTimeInterval _pinchStart, _pinchLast, _pinchEnd;
+    NSInteger _pinchUpdates;
+    double _pinchMaxGapMs;
+    BOOL _pinchSettling, _pinchAwaitFrame, _pinchDoneSeen;
+    uint64_t _pinchPosted, _pinchGestures;
     // True while the engine's fling runs (bpk_view_fling_start, bpk_view_fling_step).
     BOOL _flinging;
     // A touch that stopped a fling (it goes no further), and whether the frame rate is the scroll
@@ -637,6 +656,7 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     BOOL _memoryWarning;
     id _memoryObserver;
     id _surfaceObserver;
+    id _textSizeObserver;
     // bpk_view_layer_policy at the start of the record period (plainRedraws, forgotAll).
     double _layerPlainBase;
     double _layerForgotBase;
@@ -788,6 +808,7 @@ static void prepareAudio(void) {
         [self readLayers];
         [self readTlsRoots];
         [self readBuildCommit];
+        [self readTextSizeCategory];
         [self readAnimationScale];
         [self readDisplayHz];
         [self readFrameTime];
@@ -816,9 +837,24 @@ static void prepareAudio(void) {
                     [view setNeedsLayout];
                 }
             }];
+        // A change of the system text size: the fact goes to the view host now; the app is active
+        // again after the change in Settings, and the frame of that observer uses the new size.
+        _textSizeObserver = [NSNotificationCenter.defaultCenter
+            addObserverForName:UIContentSizeCategoryDidChangeNotification object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                (void)note;
+                [weakSelf readTextSizeCategory];
+            }];
         BubblePopStartupMark(kStartupEngineReady);
     }
     return self;
+}
+
+/// Gives the view host the system text size: the Dynamic Type category (public UIKit API,
+/// UIApplication.preferredContentSizeCategory), issue 1568.
+- (void)readTextSizeCategory {
+    UIContentSizeCategory category = UIApplication.sharedApplication.preferredContentSizeCategory;
+    bpk_set_os_text_category(category.UTF8String);
 }
 
 /// Reads the test option kShaderTestKey and gives it to the view host. A name that the host does
@@ -934,6 +970,7 @@ static void prepareAudio(void) {
 - (void)dealloc {
     if (_memoryObserver) [NSNotificationCenter.defaultCenter removeObserver:_memoryObserver];
     if (_surfaceObserver) [NSNotificationCenter.defaultCenter removeObserver:_surfaceObserver];
+    if (_textSizeObserver) [NSNotificationCenter.defaultCenter removeObserver:_textSizeObserver];
     [_displayLink invalidate];
     [_webdriverTimer invalidate];
     if (_async) bpk_async_destroy(_async);
@@ -2212,30 +2249,129 @@ static void printLine(NSDictionary *fields) {
     }
 }
 
-/// The end of a pinch: the engine chooses the new text zoom from the pinch scale; the scroll
-/// keeps the text under the fingers about where it was.
+/// A pinch (issue https://github.com/danbri/factoidal-core/issues/1568). While the fingers move,
+/// the frame on the screen is scaled about the point between them (pinchChanged:), within the
+/// limits that the engine gave. At the end the engine saves the site's text size (the step of
+/// Safari's page zoom nearest to the size times the scale) and draws one frame at it; the scale
+/// stays until that frame is presented, so the page does not jump back to the old size first.
 - (void)pagePinch:(UIPinchGestureRecognizer *)pinch {
+    UIGestureRecognizerState state = pinch.state;
+    if (state == UIGestureRecognizerStateBegan) {
+        if (_flinging) {
+            _flinging = NO;
+            if (_host && ![self asyncLoop]) bpk_view_fling_stop(_host);
+        }
+        [self pinchBegan:pinch];
+    } else if (state == UIGestureRecognizerStateChanged) {
+        [self pinchChanged:pinch];
+    } else if (state == UIGestureRecognizerStateCancelled || state == UIGestureRecognizerStateFailed) {
+        _pinchSettling = YES;
+        [self pinchSettled:@"cancelled"];
+    }
     if ([self asyncLoop]) {
-        if (pinch.state == UIGestureRecognizerStateEnded && _async)
-            bpk_async_pinch(_async, pinch.scale, [pinch locationInView:self].y);
+        if (state == UIGestureRecognizerStateEnded && _async) {
+            [self pinchEnded];
+            _pinchPosted++;
+            _pinchDoneSeen = NO;
+            bpk_async_pinch(_async, _pinchScale, _pinchFocus.y);
+        }
         [self wakeAsync];
         return;
     }
-    if (pinch.state == UIGestureRecognizerStateBegan && _flinging) {
-        _flinging = NO;
-        if (_host) bpk_view_fling_stop(_host);
-    }
-    if (pinch.state != UIGestureRecognizerStateEnded || !_host) return;
+    if (state != UIGestureRecognizerStateEnded || !_host) return;
+    [self pinchEnded];
     CGFloat scale = [self renderScale];
     uint32_t width = (uint32_t)ceil(self.bounds.size.width * scale);
     uint32_t height = (uint32_t)ceil(self.bounds.size.height * scale);
-    double focusY = [pinch locationInView:self].y;
-    int32_t changed = bpk_view_pinch(_host, pinch.scale, focusY, width, height, [self gestureZoomUnit]);
-    fprintf(stderr, "{\"bubblepopPinch\":{\"scale\":%.3f,\"changed\":%d}}\n", pinch.scale, changed);
+    int32_t changed = bpk_view_pinch(_host, _pinchScale, _pinchFocus.y, width, height, [self gestureZoomUnit]);
+    fprintf(stderr, "{\"bubblepopPinch\":{\"scale\":%.3f,\"changed\":%d}}\n", _pinchScale, changed);
     if (changed == 1) {
+        _pinchAwaitFrame = YES;
         _needsRender = YES;
         [self setNeedsLayout];
+    } else {
+        [self pinchSettled:@"unchanged"];
     }
+}
+
+- (void)pinchBegan:(UIPinchGestureRecognizer *)pinch {
+    uint32_t lo = 500, hi = 3000;
+    bpk_pinch_limits(&lo, &hi);
+    _pinchMin = lo / 1000.0;
+    _pinchMax = hi / 1000.0;
+    _pinchScale = 1;
+    _pinchFocus = [pinch locationInView:self];
+    _pinchStart = _pinchLast = CACurrentMediaTime();
+    _pinchUpdates = 0;
+    _pinchMaxGapMs = 0;
+    _pinchSettling = NO;
+    _pinchAwaitFrame = NO;
+    _pinchGestures++;
+}
+
+/// The scale of the gesture, within the engine's limits, about the focus of its start: a
+/// transform of the view (Core Animation composes it on the GPU at the display rate).
+- (void)pinchChanged:(UIPinchGestureRecognizer *)pinch {
+    _pinchScale = MAX(_pinchMin, MIN(_pinchMax, pinch.scale));
+    CGPoint c = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    CGFloat dx = _pinchFocus.x - c.x, dy = _pinchFocus.y - c.y;
+    CGAffineTransform t = CGAffineTransformMakeTranslation(dx, dy);
+    t = CGAffineTransformScale(t, _pinchScale, _pinchScale);
+    t = CGAffineTransformTranslate(t, -dx, -dy);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.transform = t;
+    [CATransaction commit];
+    CFTimeInterval now = CACurrentMediaTime();
+    double gap = (now - _pinchLast) * 1000.0;
+    _pinchLast = now;
+    _pinchUpdates++;
+    if (_pinchUpdates > 1) _pinchMaxGapMs = MAX(_pinchMaxGapMs, gap);
+    fprintf(stderr, "{\"bubblepopPinchUpdate\":{\"ms\":%.1f,\"gapMs\":%.1f,\"scale\":%.3f}}\n",
+        (now - _pinchStart) * 1000.0, gap, _pinchScale);
+}
+
+- (void)pinchEnded {
+    _pinchSettling = YES;
+    _pinchEnd = CACurrentMediaTime();
+    fprintf(stderr, "{\"bubblepopPinchEnd\":{\"gestureMs\":%.1f,\"updates\":%ld,\"maxGapMs\":%.1f,\"scale\":%.3f}}\n",
+        (_pinchEnd - _pinchStart) * 1000.0, (long)_pinchUpdates, _pinchMaxGapMs, _pinchScale);
+    fflush(stderr);
+    // A frame that never comes (an engine error) does not keep the scale.
+    __weak BubblePopView *weakSelf = self;
+    uint64_t gesture = _pinchGestures;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        BubblePopView *view = weakSelf;
+        if (view && view->_pinchGestures == gesture) [view pinchSettled:@"timeout"];
+    });
+}
+
+/// The engine's frame at the new size is on the screen, or none comes: the scale ends.
+- (void)pinchSettled:(NSString *)why {
+    if (!_pinchSettling) return;
+    _pinchSettling = NO;
+    _pinchAwaitFrame = NO;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.transform = CGAffineTransformIdentity;
+    [CATransaction commit];
+    fprintf(stderr, "{\"bubblepopPinchSettle\":{\"ms\":%.1f,\"by\":\"%s\"}}\n",
+        (CACurrentMediaTime() - _pinchEnd) * 1000.0, why.UTF8String);
+    fflush(stderr);
+}
+
+/// The asynchronous host: the end of a pinch waits for the view host's result (bpk_pinch_done),
+/// then, when the size changed, for a frame presented in a later tick than the one that saw it.
+- (void)pinchAfterTick:(uint32_t)bits {
+    if (!_pinchSettling || _pinchPosted == 0) return;
+    if (_pinchDoneSeen) {
+        if (bits & kAsyncPresented) [self pinchSettled:@"presented"];
+        return;
+    }
+    uint64_t done = bpk_pinch_done();
+    if ((done >> 1) < _pinchPosted) return;
+    if (!(done & 1)) [self pinchSettled:@"unchanged"];
+    else _pinchDoneSeen = YES;
 }
 
 - (void)startDocumentWidth:(uint32_t)width height:(uint32_t)height zoomUnit:(uint32_t)zoomUnit {
@@ -2536,6 +2672,7 @@ static void printLine(NSDictionary *fields) {
     }
     if (shown) {
         bpk_view_presented(_host);
+        if (_pinchAwaitFrame) [self pinchSettled:@"presented"];
         // The one origin of all host times, taken once (BubblePopFrameTime.h).
         if (!(_frameOrigin > 0)) _frameOrigin = CACurrentMediaTime();
         // The step of the animation time from the last frame that the engine made.
@@ -3295,7 +3432,8 @@ static double median(double *values, int count) {
         if (focused != _addressFocused) [self showKeyboard:focused];
     }
     if (bits & kAsyncHostAction) [self takeHostAction];
-    if (!(bits & kAsyncTickAgain)) {
+    [self pinchAfterTick:bits];
+    if (!(bits & kAsyncTickAgain) && !_pinchSettling) {
         _displayLink.paused = YES;
         [self setScrollRate:NO];
     }

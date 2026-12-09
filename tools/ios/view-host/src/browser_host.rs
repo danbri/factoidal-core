@@ -404,11 +404,12 @@ pub(super) struct BrowserView {
     /// Content movement of one-finger pans and flings not yet sent (`wheelMotion`: device
     /// pixels, positive when the content moves down, as the desktop trackpad sends it).
     wheel: i64,
-    /// The text zoom that a pinch chose (`textScalePercent`) and the zoom unit it was chosen
-    /// at; None: the zoom unit, as the desktop host sends it.
-    text_zoom: Option<(u64, u32)>,
-    /// The last `restoreTextZoom` answer: (percent, its unit, the frame's unit) and the zoom.
-    text_restored: Option<((u64, u32, u32), u64)>,
+    /// The last text zoom that the engine gave for a page (`textSizeFor`, issue 1568): its key
+    /// (the committed address, the zoom unit, the generation of the system text facts and of the
+    /// saved sizes) and the zoom (`textScalePercent`).
+    text_size: Option<((String, u32, u64, u64), u64)>,
+    /// Increased when a saved text size can have changed (a Settings change, a pinch).
+    text_size_generation: u64,
     /// The rubber band (boring mode, UIScrollView): the pull past an edge that the engine gave
     /// (`overscroll`, rows; positive past the top), whether a finger or a fling moves the page
     /// (`overscrollElastic`), and the time the finger lifted with a pull (`overscrollMs`). The
@@ -495,8 +496,8 @@ impl BrowserView {
             clipboard: Pasteboard::default(),
             page_size: None,
             wheel: 0,
-            text_zoom: None,
-            text_restored: None,
+            text_size: None,
+            text_size_generation: 0,
             pull: 0,
             elastic: false,
             released: None,
@@ -708,6 +709,7 @@ impl BrowserView {
             return Ok(());
         }
         let answer = self.profile.borrow_mut().transact(page, effect)?;
+        self.text_size_generation += 1;
         self.absorb(page, &answer);
         if let Some(roots) = answer["tlsRoots"].as_str() {
             eprintln!("{}", json!({"bubblepopTlsRoots":{"saved":roots,"applies":"next start"}}));
@@ -733,9 +735,13 @@ impl BrowserView {
             "boringMode":read["boringMode"],
             // The saved sound setting (issue 1528), shown as "Sound: on" or "Sound: off".
             "sound":read["sound"],
+            // The text size of Settings (issue 1568), shown as "Text size: 100%".
+            "textSize":read["textSize"],
             // The last fact about the pod (issue 1500), and where the token is kept (Lean:
             // `WebPod.tokenStore`, from the platform).
             "podState":self.profile.borrow().pod.reach(),"podInUse":POD_TRANSPORT,"platform":HOST_OS});
+        // The system text size facts (`text_facts.rs`), for the label of the text size item.
+        crate::text_facts::fields(&mut request);
         // The build's source commit, a fact from the app (`build_id.rs`); absent when none was given.
         if let Some(commit) = crate::build_id::get() {
             request["buildCommit"] = json!(commit);
@@ -818,27 +824,43 @@ impl BrowserView {
         Ok(())
     }
 
-    /// The text zoom for a request at zoom unit `zoom`: the desktop host's default (the zoom
-    /// unit: CSS text at the screen's device pixel ratio), or the zoom of the last pinch, which
-    /// the engine converts to another unit (`restoreTextZoom`) when the scale rule draws at
-    /// another scale.
+    /// The text zoom for a request at zoom unit `zoom`: the engine gives it for the committed
+    /// page (`textSizeFor`: the site's saved size or the size of Settings, times the system text
+    /// size, issue https://github.com/danbri/factoidal-core/issues/1568). The host keeps the last
+    /// answer and asks again when its key changes. An unreadable profile gives the zoom unit (the
+    /// default size), with a record.
     pub fn text_scale(&mut self, page: &mut impl EngineQuery, zoom: u32) -> Result<u64> {
         let zoom = zoom.max(1);
-        let Some((percent, unit)) = self.text_zoom else { return Ok(u64::from(zoom)) };
-        if unit == zoom {
-            return Ok(percent);
-        }
-        let key = (percent, unit, zoom);
-        if let Some((known, answer)) = self.text_restored
-            && known == key
+        let key = (self.committed.clone(), zoom, crate::text_facts::generation(), self.text_size_generation);
+        if let Some((known, answer)) = &self.text_size
+            && *known == key
         {
-            return Ok(answer);
+            return Ok(*answer);
         }
-        let answer = page.call("", &json!({"op":"restoreTextZoom","textScalePercent":percent,
-            "textZoomUnit":unit,"zoomUnit":zoom}), [1, 1])?["textScalePercent"].as_u64()
-            .ok_or("restoreTextZoom gave no textScalePercent")?;
-        self.text_restored = Some((key, answer));
+        let mut request = json!({"action":"textSizeFor","url":self.committed,"zoomUnit":zoom});
+        crate::text_facts::fields(&mut request);
+        let answer = match self.profile.borrow_mut().transact(page, request) {
+            Ok(answer) => {
+                // The limits of a pinch on this page, for the UI thread (`bpk_pinch_limits`).
+                if let (Some(min), Some(max)) = (answer["minScale"].as_u64(), answer["maxScale"].as_u64()) {
+                    crate::text_facts::set_pinch_limits(min, max);
+                }
+                answer["textScalePercent"].as_u64().unwrap_or(u64::from(zoom))
+            }
+            Err(error) => {
+                eprintln!("{}", json!({"bubblepopTextSize":"unreadable","error":error.to_string()}));
+                u64::from(zoom)
+            }
+        };
+        self.text_size = Some((key, answer));
         Ok(answer)
+    }
+
+    /// The rule of a pinch on the committed page (`pinchPlan`, issue 1568): what the host does
+    /// while the fingers move (scale the frame on the screen about the focus, no layout, no
+    /// raster) and the limits of the scale, in thousandths.
+    pub fn pinch_plan(&mut self, page: &mut impl EngineQuery) -> Result<Value> {
+        self.profile.borrow_mut().transact(page, json!({"action":"pinchPlan","site":self.committed}))
     }
 
     /// A one-finger pan or fling step: `motion` device pixels of content movement (positive:
@@ -849,28 +871,25 @@ impl BrowserView {
     }
 
     /// The end of a pinch: `factor` is the pinch scale (fingers apart / at the start). The
-    /// engine chooses the text size (`textZoom` with `zoom` the size asked, which it rounds
-    /// and clamps, as the settings page does). `focus` is the distance in device pixels from
-    /// the top of the page area to the fingers: the scroll keeps that point of the text about
-    /// where it was. Answers true when the text zoom changed.
+    /// engine saves the website's text size, the step of Safari's page zoom nearest to the size
+    /// times the factor (`textSizePinch`, issue 1568), and gives the new zoom (`text_scale`).
+    /// `focus` is the distance in device pixels from the top of the page area to the fingers: the
+    /// scroll keeps that point of the text about where it was. Answers true when the text zoom
+    /// changed.
     pub fn pinch(&mut self, page: &mut impl EngineQuery, factor: f64, focus: i64, zoom: u32) -> Result<bool> {
         if !factor.is_finite() || factor <= 0.0 {
             return Ok(false);
         }
         let zoom = zoom.max(1);
         let current = self.text_scale(page, zoom)?;
-        let mut request = json!({"op":"textZoom","textScalePercent":current,"zoomUnit":zoom});
-        let shown = page.call("", &request, [1, 1])?["shown"].as_u64()
-            .ok_or("textZoom gave no shown size")?;
-        let target = (shown as f64 * factor).round().clamp(1.0, 999_999.0) as u64;
-        request["zoom"] = json!(target.to_string());
-        let next = page.call("", &request, [1, 1])?["textScalePercent"].as_u64()
-            .ok_or("textZoom gave no textScalePercent")?;
+        let milli = (factor * 1000.0).round().clamp(1.0, 1_000_000.0) as u64;
+        self.profile.borrow_mut().transact(page, json!({"action":"textSizePinch","site":self.committed,"factor":milli}))?;
+        self.text_size_generation += 1;
+        let next = self.text_scale(page, zoom)?;
+        eprintln!("{}", json!({"bubblepopTextSize":{"pinch":milli,"zoomFrom":current,"zoomTo":next}}));
         if next == current {
             return Ok(false);
         }
-        self.text_zoom = Some((next, zoom));
-        self.text_restored = None;
         let scroll = self.browser.shell().and_then(|shell| shell["scroll"].as_i64()).unwrap_or(0);
         let focus = focus.max(0);
         let anchor = (scroll + focus) as f64 * next as f64 / current as f64;
@@ -1537,6 +1556,15 @@ mod tests {
                             "scripts":"bubblepop","permitAudio":false,"boringMode":true}),
                         "search" => json!({"snapshot":snapshot,"search":request["argument"]}),
                         "sound" => json!({"snapshot":snapshot,"sound":request["argument"] == "on"}),
+                        // The text size in small (WebState.textSizeAnswer, WebSelection.pinchTextSize
+                        // without the steps): the snapshot keeps `size=N` of the one site.
+                        "textSizePinch" => json!({"snapshot":format!("size={}",
+                            request["factor"].as_u64().unwrap_or(1000) / 10)}),
+                        "textSizeFor" => {
+                            let size = snapshot.strip_prefix("size=").and_then(|n| n.parse::<u64>().ok()).unwrap_or(100);
+                            json!({"textSize":size,"textScalePercent":size * request["zoomUnit"].as_u64().unwrap_or(100) / 100})
+                        }
+                        "pinchPlan" => json!({"during":"scaleAboutFocus","minScale":500,"maxScale":3000}),
                         "show" => json!({"source":format!("<p>{}</p>", request["page"].as_str().unwrap_or(""))}),
                         // The new tab page with the profile's feeds (`WebFeeds`).
                         "newTabPage" => json!({"url":"foafnaut://newtab","page":"newtab","source":"<p>New tab</p>"}),
@@ -1779,31 +1807,32 @@ mod tests {
     }
 
     #[test]
-    fn a_pinch_asks_the_engine_for_the_text_zoom() -> Result<()> {
+    fn a_pinch_saves_the_sites_text_size_and_the_engine_gives_the_zoom() -> Result<()> {
         let log = Rc::new(RefCell::new(Vec::new()));
         let (mut view, mut page) = open(&log)?;
         view.frame_done(5, Some(100), [1206, 2334], true);
         log.borrow_mut().clear();
         assert!(view.pinch(&mut page, 1.5, 200, 300)?);
         let asked: Vec<Value> = log.borrow().iter().map(|(_, r)| r.clone()).collect();
-        assert_eq!(asked.len(), 2);
-        assert_eq!(asked[0]["op"], "textZoom");
-        assert_eq!(asked[0]["textScalePercent"], 300);
-        assert!(asked[0].get("zoom").is_none());
-        assert_eq!(asked[1]["zoom"], "150");
+        let actions: Vec<&str> = asked.iter().map(|r| r["action"].as_str().unwrap_or("")).collect();
+        assert_eq!(actions, vec!["textSizeFor", "textSizePinch", "textSizeFor"]);
+        assert_eq!(asked[1]["factor"], 1500);
+        assert_eq!(asked[1]["site"], json!(view.committed()));
         assert_eq!(view.text_scale(&mut page, 300)?, 450);
         let mut request = json!({"url":"about:blank","zoomUnit":300});
         view.frame_fields(&mut page, &mut request, 3.0)?;
         assert_eq!(request["textScalePercent"], 450);
         // The point 200 px below the page top stays: (100 + 200) × 1.5 − 200 = 250.
         assert_eq!(request["wheelMotion"], 100 - 250);
-        // At another zoom unit the engine converts the zoom (restoreTextZoom), once.
+        // At another zoom unit the engine gives the zoom, once.
         log.borrow_mut().clear();
         assert_eq!(view.text_scale(&mut page, 200)?, 300);
         assert_eq!(view.text_scale(&mut page, 200)?, 300);
-        assert_eq!(ops(&log), vec![(0, "restoreTextZoom".to_owned())]);
-        // A pinch that the engine answers with the same zoom changes nothing.
-        assert!(!view.pinch(&mut page, 1.0, 0, 300)?);
+        assert_eq!(log.borrow().len(), 1);
+        // A pinch that leaves the size as it was changes nothing.
+        assert!(!view.pinch(&mut page, 1.5, 0, 300)?);
+        // The rule while the fingers move comes from the engine.
+        assert_eq!(view.pinch_plan(&mut page)?["during"], "scaleAboutFocus");
         Ok(())
     }
 

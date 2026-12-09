@@ -1629,7 +1629,11 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         (str request "remotePod") (request.field? "podToken" == some (.bool true)) (str request "podState")
         (request.field? "podInUse" == some (.bool true))
         (WebPod.tokenStore (str request "platform")).name (str request "platform" "ios")
-        (request.field? "sound" != some (.bool false)))
+        (request.field? "sound" != some (.bool false))
+        (match request.field? "textSize" with
+          | some (.number n) => WebSelection.textSizeSetting (n.toNat?.getD 100) | _ => 100)
+        (WebSelection.osTextLabel (str request "osTextCategory")
+          (match request.field? "osFontScaleMilli" with | some (.number n) => n.toNat? | _ => none)))
     -- The Feeds section, when the host gives the list (`desktopSettingsRead` `feeds`) and the
     -- Settings forms reach the profile (`storageRootForm`).
     let html := match request.field? "feeds" with
@@ -1993,6 +1997,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some effect := WebState.boringModeCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.soundCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some effect := WebState.textSizeCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.tlsRootsCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
@@ -3585,13 +3591,31 @@ private def bundledFontAnswer (requested : Array WebBundledFonts.Resource)
     (if system.isEmpty then [] else [("systemFonts",.array (system.toList.map fun c =>
       c.json (if c.mode == 1 then afterStandard else 0)))]))).toString
 
+/-- Whether a layout enlarges the text of a page with no viewport `meta` (`Layout.Autosize`, issue
+https://github.com/danbri/factoidal-core/issues/1568): an iOS host with Boring mode on, as Mobile
+Safari does. The layout differential's captures (`viewportMeta: true`) are not autosized. -/
+def textAutosizeOn (request : JSON.Json) : Bool :=
+  request.field? "platform" == some (.string "ios") && request.field? "boringMode" == some (.bool true)
+
+/-- The screen width in CSS px that `viewportRequest` gave for text autosizing, if any. -/
+def textAutosizeScreen (request : JSON.Json) : Option Nat :=
+  match request.field? "textAutosize" with
+  | some (.number n) => n.toNat?.filter (· > 0)
+  | _ => none
+
 /-- The layout of `dom` with a cascade already made for it (`made`, from
 `Generated.styled`): what `Layout.renderWithStyles` does after its own cascade. -/
 def drawMade (dom : DOM.Dom) (made : DOM.Dom × Array Rendering.CSS.Computed) (font : Rendering.Layout.FontProfile)
-    (embedding : Rendering.Layout.Embedding) (width rows : Nat) (pictures : Rendering.Layout.Pictures) :
+    (embedding : Rendering.Layout.Embedding) (width rows : Nat) (pictures : Rendering.Layout.Pictures)
+    (autosize : Option Rendering.Layout.Autosize := none) :
     Except String ((Rendering.Scene × Array Rendering.Layout.Box) × Array Rendering.CSS.Computed) := do
-  let drawn ← Rendering.Layout.renderStyled (Rendering.Generated.flattenContents made.1 made.2) made.2 font embedding width rows pictures
-  return ((drawn.1,Rendering.Layout.pageBoxes dom.size drawn.2),made.2.extract 0 dom.size)
+  let flat := Rendering.Generated.flattenContents made.1 made.2
+  let drawn ← Rendering.Layout.renderStyled flat made.2 font embedding width rows pictures
+  -- Text autosizing (issue 1568, `textAutosizeScreen`): a second layout when text is enlarged.
+  let (drawn,styles) ← match autosize with
+    | none => pure (drawn,made.2)
+    | some a => Rendering.Layout.autosizeAgain a flat made.2 drawn font embedding width rows pictures
+  return ((drawn.1,Rendering.Layout.pageBoxes dom.size drawn.2),styles.extract 0 dom.size)
 
 /-- Kind: correctness of the shared cascade. Says: the layout of a page whose cascade is made
 first (`layOutDOMIn`, so that the fonts can know whether the page has serif text) is the
@@ -4554,7 +4578,10 @@ def layOutDOMIn (h : Holds) (m : WebAccept.Mode) (request : JSON.Json) (graph : 
   let limits := faceLimits env sheets faces ++ declarationLimits rules ++ (match made with | .ok (_,styles) => gridLimits styles | .error _ => []) ++ webFontLimits request ++ bgLimits ++ WebAccept.LimitHit.check "maxVectorRedraws" maxVectorRedraws picturesWanted
     "SVG images shown larger than their pictures"
   let draw := fun (d : DOM.Dom) (e : Rendering.Layout.Embedding) => Rendering.Layout.renderWithStyles d rules font e width rows textScale state pictures treeScope
-  let drawPage := fun (e : Rendering.Layout.Embedding) => made.bind fun m => drawMade dom m font e width rows pictures
+  -- Text autosizing of a page with no viewport `meta` on a phone (`textAutosizeScreen`, issue 1568).
+  let autosize : Option Rendering.Layout.Autosize := (textAutosizeScreen request).map fun screen =>
+    {screenWidth := Float.ofNat screen, layoutWidth := Float.ofNat width, textScale}
+  let drawPage := fun (e : Rendering.Layout.Embedding) => made.bind fun m => drawMade dom m font e width rows pictures autosize
   -- Inline SVG is a skip point, checked so that liberal mode lays the page out once
   -- (2026-11-09: BBC News took three layouts). In the layout: the embedding draws a refused
   -- `svg` as nothing (`quiet`). After it: each `svg` root that was laid out is read again at
@@ -4717,16 +4744,22 @@ def withField (key : String) (value : JSON.Json) : JSON.Json → JSON.Json
 width (`viewportLayoutWidth`), and `textScalePercent` keeps its ratio to `zoomUnit`, so
 the reader's text size is unchanged; otherwise the request as it is. -/
 def viewportRequest (request : JSON.Json) (dom : DOM.Dom) (width : Nat) : JSON.Json :=
+  let request := withoutField "textAutosize" request
   if !viewportMetaOn request || width == 0 then request else
   let unit := zoomUnit request
   let deviceCss := max 1 (width * 100 / unit)
-  let layoutWidth := viewportLayoutWidth (viewportMetaContent dom) deviceCss
+  let content := viewportMetaContent dom
+  let layoutWidth := viewportLayoutWidth content deviceCss
   if layoutWidth == deviceCss then request else
   let unit' := max 1 (width * 100 / layoutWidth)
   let percent := match request.field? "textScalePercent" with
     | some (.number n) => n.toNat?.getD unit | _ => unit
   let percent' := max WebSelection.minPercent (percent * unit' / unit)
-  withField "textScalePercent" (.number (toString percent')) (withField "zoomUnit" (.number (toString unit')) request)
+  let request := withField "textScalePercent" (.number (toString percent')) (withField "zoomUnit" (.number (toString unit')) request)
+  -- Text autosizing (issue 1568): a page with no viewport `meta`, on an iOS host in Boring mode
+  -- (Mobile Safari's convention); the screen width in CSS px for `Layout.Autosize`.
+  if content.isNone && textAutosizeOn request then withField "textAutosize" (.number (toString deviceCss)) request
+  else request
 
 #guard zoomUnit (viewportRequest (.object [("viewportMeta",.bool true),("zoomUnit",.number "300"),("textScalePercent",.number "300")])
   (DOM.parseHtmlDocument "<p>no meta</p>") 1170) == 119

@@ -544,6 +544,175 @@ theorem reset_eq_normal_text (percent unit : Nat) :
 #guard (List.range 2000).all fun p => zoomIn p > p && (p <= minPercent || (zoomOut p < p && zoomOut p >= minPercent))
 #guard isClick 10 10 12 8 && !isClick 10 10 14 10
 
+/-! ### Text size on a phone (issue https://github.com/danbri/factoidal-core/issues/1568)
+
+Owner, 2026-12-09: "Please set ios and moto settings pages up with a font size scale and a default
+bassd on this". The text size is a percent of the default size, as the reader sees it. The steps are
+those of Safari's page zoom (the "AA" menu of Safari on iOS: 50, 75, 85, 100, 115, 125, 150, 175,
+200, 250 and 300%). Safari keeps a size for each website; Settings sets the size of a site that has
+none. The size the engine draws is the chosen size times the system text size (`osTextPercent`):
+iOS Dynamic Type, Android's font scale. A host passes the system fact; it decides nothing. -/
+
+/-- The text sizes of Safari's page zoom, in percent. -/
+def safariSteps : List Nat := [50, 75, 85, 100, 115, 125, 150, 175, 200, 250, 300]
+
+/-- The step above `s` (the largest step stays). -/
+def safariUp (s : Nat) : Nat := (safariSteps.find? (· > s)).getD 300
+
+/-- The step below `s` (the smallest step stays). -/
+def safariDown (s : Nat) : Nat := (safariSteps.reverse.find? (· < s)).getD 50
+
+private def gap (a b : Nat) : Nat := if a ≤ b then b - a else a - b
+
+/-- The step nearest to `s` (between two steps, the larger one). A pinch ends on a step. -/
+def safariNearest (s : Nat) : Nat :=
+  safariSteps.foldl (fun best k => if gap k s < gap best s || (gap k s == gap best s && k > best) then k else best) 50
+
+/-- A text size as stored: a Safari step, else the nearest one. -/
+def textSizeSetting (s : Nat) : Nat := safariNearest s
+
+/-- The state label of the text size (the form "name: value", owner, 2026-12-03). -/
+def textSizeLabel (s : Nat) : String := s!"Text size: {s}%"
+
+/-- What a `foafnaut://text-size/ARGUMENT` link asks, from the size `s`: "up", "down", "reset"
+(100%), or a step. Anything else is not a size. -/
+def textSizeAsk (argument : String) (s : Nat) : Option Nat :=
+  if argument == "up" then some (safariUp s)
+  else if argument == "down" then some (safariDown s)
+  else if argument == "reset" then some 100
+  else match argument.toNat? with
+    | some n => if safariSteps.contains n then some n else none
+    | none => none
+
+#guard safariUp 100 == 115 && safariUp 300 == 300 && safariUp 90 == 100 && safariDown 100 == 85 && safariDown 50 == 50
+#guard safariNearest 100 == 100 && safariNearest 160 == 150 && safariNearest 163 == 175 && safariNearest 10 == 50
+#guard safariNearest 1000 == 300 && safariNearest 80 == 85 && safariSteps.all (fun s => safariNearest s == s)
+#guard textSizeLabel 100 == "Text size: 100%"
+#guard textSizeAsk "up" 100 == some 115 && textSizeAsk "125" 100 == some 125 && textSizeAsk "120" 100 == none
+#guard textSizeAsk "reset" 250 == some 100 && textSizeAsk "x" 100 == none
+
+/-- Every size that a link or a pinch gives is a Safari step. -/
+theorem safariUp_step (s : Nat) : safariUp s ∈ safariSteps := by
+  unfold safariUp
+  cases h : safariSteps.find? (· > s) with
+  | none => decide
+  | some k => exact List.mem_of_find?_eq_some h
+
+#print axioms safariUp_step
+
+/-- The body text point size of an iOS Dynamic Type category (`UIContentSizeCategory`, its raw
+string value): Apple Human Interface Guidelines, Typography, "Dynamic Type sizes", style Body:
+xSmall 14, Small 15, Medium 16, Large 17 (the default), xLarge 19, xxLarge 21, xxxLarge 23, and the
+accessibility sizes AX1 to AX5: 28, 33, 40, 47, 53. -/
+def dynamicTypeBodyPoints (category : String) : Option Nat :=
+  match category with
+  | "UICTContentSizeCategoryXS" => some 14
+  | "UICTContentSizeCategoryS" => some 15
+  | "UICTContentSizeCategoryM" => some 16
+  | "UICTContentSizeCategoryL" => some 17
+  | "UICTContentSizeCategoryXL" => some 19
+  | "UICTContentSizeCategoryXXL" => some 21
+  | "UICTContentSizeCategoryXXXL" => some 23
+  | "UICTContentSizeCategoryAccessibilityM" => some 28
+  | "UICTContentSizeCategoryAccessibilityL" => some 33
+  | "UICTContentSizeCategoryAccessibilityXL" => some 40
+  | "UICTContentSizeCategoryAccessibilityXXL" => some 47
+  | "UICTContentSizeCategoryAccessibilityXXXL" => some 53
+  | _ => none
+
+/-- The system text size in percent of the default, from the facts a host gives: on iOS the
+Dynamic Type category (`osTextCategory`; Body points over 17), on Android the font scale in
+thousandths (`osFontScale`, `Configuration.fontScale`; 1000 is the default). Unknown or absent
+facts give 100. Between 50 and 400. -/
+def osTextPercent (category : String) (fontScale : Option Nat) : Nat :=
+  let p := match dynamicTypeBodyPoints category, fontScale with
+    | some pt, _ => (pt * 200 + 17) / 34
+    | none, some t => if t == 0 then 100 else (t + 5) / 10
+    | none, none => 100
+  max 50 (min 400 p)
+
+#guard osTextPercent "UICTContentSizeCategoryL" none == 100
+#guard osTextPercent "UICTContentSizeCategoryXL" none == 112 && osTextPercent "UICTContentSizeCategoryXS" none == 82
+#guard osTextPercent "UICTContentSizeCategoryAccessibilityXXXL" none == 312
+#guard osTextPercent "" (some 1000) == 100 && osTextPercent "" (some 1300) == 130 && osTextPercent "" (some 850) == 85
+#guard osTextPercent "" none == 100 && osTextPercent "other" (some 9000) == 400
+
+/-- The system text size as Settings names it, from the same facts; "" when the host gives none. -/
+def osTextLabel (category : String) (fontScale : Option Nat) : String :=
+  let p := osTextPercent category fontScale
+  if (dynamicTypeBodyPoints category).isSome then s!"iOS Dynamic Type: {p}%"
+  else if fontScale.isSome then s!"Android font size: {p}%"
+  else ""
+
+#guard osTextLabel "UICTContentSizeCategoryXL" none == "iOS Dynamic Type: 112%" && osTextLabel "" (some 1150) == "Android font size: 115%"
+#guard osTextLabel "" none == ""
+
+/-- The text size the engine draws for a page, in percent of the default: the site's size (or the
+default of Settings) times the system text size. -/
+def drawnTextSize (chosen osPercent : Nat) : Nat := max minPercent ((chosen * osPercent + 50) / 100)
+
+#guard drawnTextSize 100 100 == 100 && drawnTextSize 125 112 == 140 && drawnTextSize 50 82 == 50
+
+/-- The zoom (`textScalePercent`) for a page on a screen of `unit`: `drawnTextSize` as a zoom. -/
+def textSizeZoom (chosen osPercent unit : Nat) : Nat := unitPercent (drawnTextSize chosen osPercent) unit
+
+#guard textSizeZoom 100 100 300 == 300 && textSizeZoom 125 100 300 == 375 && textSizeZoom 100 112 300 == 335
+
+/-- The site's size after a pinch by `factor` (thousandths; 1000 is no change) from `s`: the step
+nearest to the size times the factor. -/
+def pinchTextSize (s factor : Nat) : Nat := safariNearest ((s * factor + 500) / 1000)
+
+#guard pinchTextSize 100 1000 == 100 && pinchTextSize 100 1500 == 150 && pinchTextSize 100 1050 == 100 && pinchTextSize 100 1080 == 115
+#guard pinchTextSize 100 1100 == 115 && pinchTextSize 300 2000 == 300 && pinchTextSize 100 100 == 50
+/-- Every size that a pinch gives is a Safari step. -/
+theorem safariNearest_step (t : Nat) : safariNearest t ∈ safariSteps := by
+  unfold safariNearest
+  suffices ∀ (l : List Nat) (b : Nat), b ∈ safariSteps → (∀ k ∈ l, k ∈ safariSteps) →
+      l.foldl (fun best k => if gap k t < gap best t || (gap k t == gap best t && k > best) then k else best) b
+        ∈ safariSteps by
+    exact this safariSteps 50 (by decide) (fun _ h => h)
+  intro l
+  induction l with
+  | nil => intro b hb _; simpa using hb
+  | cons k rest ih =>
+    intro b hb hall
+    simp only [List.foldl_cons]
+    apply ih
+    · split
+      · exact hall k (List.mem_cons_self ..)
+      · exact hb
+    · intro x hx; exact hall x (List.mem_cons_of_mem _ hx)
+
+theorem pinchTextSize_step (s factor : Nat) : pinchTextSize s factor ∈ safariSteps :=
+  safariNearest_step _
+
+#print axioms safariNearest_step
+#print axioms pinchTextSize_step
+
+/-! ### The pinch gesture (issue 1568, item 3)
+
+Owner, 2026-12-09: "pinch and stretch for resizing is slow. You have to guess and let go before it
+eventually redraws whole page". While the fingers move, the host scales the frame on the screen on
+the GPU (a compositor transform about the point between the fingers): no layout, no new raster.
+At the end the text size is the step nearest to the size times the pinch scale (`pinchTextSize`),
+and one layout and raster at that size follow. This rule gives the host the limits of the scale:
+the scale that takes the size to the smallest and the largest step. -/
+
+/-- The scale limits of a pinch from the size `s`, in thousandths: (smallest, largest). -/
+def pinchScaleLimits (s : Nat) : Nat × Nat :=
+  let s := max 1 s
+  ((50 * 1000 + s - 1) / s, 300 * 1000 / s)
+
+#guard pinchScaleLimits 100 == (500, 3000) && pinchScaleLimits 300 == (167, 1000) && pinchScaleLimits 50 == (1000, 6000)
+
+/-- What the host does while a pinch moves, as JSON: scale the frame on the screen about the
+focus (`transform: "scaleAboutFocus"`), with no layout and no raster, and the scale limits. -/
+def pinchPlan (s : Nat) : String :=
+  let (lo, hi) := pinchScaleLimits s
+  s!"\{\"during\":\"scaleAboutFocus\",\"layout\":false,\"raster\":false,\"minScale\":{lo},\"maxScale\":{hi},\"textSize\":{s},\"after\":\"layoutOnce\"}"
+
+#guard pinchPlan 100 == "{\"during\":\"scaleAboutFocus\",\"layout\":false,\"raster\":false,\"minScale\":500,\"maxScale\":3000,\"textSize\":100,\"after\":\"layoutOnce\"}"
+
 private def sampleRun (source : Nat) (text : String) (x y : Float) (start : Nat := 0) : GlyphRun :=
   ⟨source,"test",10,text,text.toList.toArray.mapIdx fun i _ =>
     ({index := 0,x := x+Float.ofNat i*6,y,advance := 6,clusterStart := start+i,clusterEnd := start+i+1} : Glyph)⟩
