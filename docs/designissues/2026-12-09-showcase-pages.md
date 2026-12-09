@@ -70,7 +70,7 @@ content in foafnaut:// pages at top level (not included in frames or added via s
 - API: `foafnaut.glyphWarp({x, y, radius, strength, swirl, waves, waveAmp, waveSpeed, noiseAmp,
   noiseScale, noiseSpeed, t, mode, spread, spin, hue, weight})` and `foafnaut.glyphWarp(null)`, on
   the page's own document. Lean stores the warp as JSON text of at most 4096 bytes
-  (`WebApi.privilegedOp`); the render reads it from the page's session (`WebDocument.sessionWarp`)
+  (`WebApi.privilegedOp`); the render reads it from the page's session (`WebDocument.withPageWarp`)
   when the request has no `glyphWarp` field. A turn that changes the warp is a changed turn
   (`WebScripts.Before.glyphWarp`), so the host draws a new frame; a turn that does not change it
   is not.

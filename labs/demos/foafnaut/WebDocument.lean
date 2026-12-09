@@ -5966,16 +5966,24 @@ def glyphWarpOf (request : JSON.Json) : Option WebGlyphWarp.Warp :=
 /-- The glyph warp that the page's own script asked for (`foafnaut.glyphWarp`, `WebApi` op 230).
 Only a privileged session holds one (`WebApi.privilegedOp_keeps`); a frame's session is never
 read here. -/
-def sessionWarp (held : WebScripts.Held) : Option WebGlyphWarp.Warp :=
+def sessionWarpJson (held : WebScripts.Held) : Option JSON.Json :=
   let web : Option WasmVM.Hosts.WebApi.State := match held.leanSession with
     | some (_, s, _) => some s.host.web
     | none => held.session.map fun (_, s, _) => s.host.web
   web >>= fun w => if !w.privileged then none else
-    w.glyphWarp >>= JSON.parseJson? >>= warpOfJson
+    w.glyphWarp >>= JSON.parseJson?
 
-/-- The warp of a frame: the request's (`glyphWarpOf`), else the page's (`sessionWarp`). -/
-def frameWarp (request : JSON.Json) (held : WebScripts.Held) : Option WebGlyphWarp.Warp :=
-  (glyphWarpOf request).orElse fun _ => sessionWarp held
+/-- A render request with the page's own warp (`foafnaut.glyphWarp`, a privileged session's
+`WebApi.State.glyphWarp`) as its `glyphWarp` field, when the request has none. `answerWith` then
+reads one field for both (and keeps such a frame off the composite layers path). -/
+def withPageWarp (request : JSON.Json) (held : WebScripts.Held) : JSON.Json :=
+  match request with
+  | .object fields =>
+    if str request "op" != "render" || (request.field? "glyphWarp").isSome then request else
+    match sessionWarpJson held with
+    | some w => .object (fields ++ [("glyphWarp", w)])
+    | none => request
+  | _ => request
 
 /-- The scene of a frame with its warp, if any. -/
 def warpedScene (warp : Option WebGlyphWarp.Warp) (scene : Rendering.Scene) : Rendering.Scene :=
@@ -7121,9 +7129,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- field, after layout (`WebGlyphWarp`, issue 1562). Only the picture moves. The composite
   -- layers path draws from `laid.scene`, so a warped frame is a plain frame (`compositeAsked`,
   -- fallback reason "glyph-warp").
-  -- The page's own warp (`foafnaut.glyphWarp`) is read from its script session (`sessionWarp`).
-  let warp := frameWarp request scriptsNow
-  let scene := warpedScene warp scene
+  -- The page's own warp (`foafnaut.glyphWarp`) comes in the request too (`withPageWarp`).
+  let scene := warpedScene (glyphWarpOf request) scene
   -- A composited frame (`timelineMs`) depends on the time while one of its CSS animations runs
   -- or will start (`Compositor.motion`): the reply says so as for a running SMIL animation, so
   -- that a host keeps drawing frames with no presentation turn (`nativeAnimation`, `animating`).
@@ -7368,7 +7375,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- the rectangle drawn since its last frame (`canvasSegments`, `canvasFixedItem`), in place of
   -- the canvas bitmap in the scene of every frame.
   let canvasComposite := canvasDeferred && marks.isEmpty
-  let compositeAsked := natField request "compositeLayers" == 1 && op == "render" && warp.isNone &&
+  let compositeAsked := natField request "compositeLayers" == 1 && op == "render" && (request.field? "glyphWarp").isNone &&
     (canvasSources.isEmpty || canvasComposite) &&
     (match form with | .sections _ => true | _ => false) && !shell.any WebShell.drawsOverPage
   let canvasStore := if canvasComposite then canvasHeld else none
@@ -7454,7 +7461,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       -- and the layers gate stopped on Particle Rex ("sample with no composite frame", 2026-12-08).
       let notAsked : List String :=
         if natField request "compositeLayers" != 1 || op != "render" then []
-        else if warp.isSome then ["glyph-warp"]
+        else if (request.field? "glyphWarp").isSome then ["glyph-warp"]
         else if !canvasSources.isEmpty && !canvasComposite then
           [if request.field? "compositeCanvas" != some (.bool true) then "canvas-not-taken"
            else if !marks.isEmpty then "canvas-marks" else "canvas-paint"]
@@ -7469,7 +7476,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let plainKey : Option PlainKey :=
         -- a warped frame (`glyphWarp`) is never kept whole: the key does not hold the warp
         if laid.paint.empty && laid.serial != 0 && marks.isEmpty && canvasSources.isEmpty &&
-            warp.isNone then
+            (request.field? "glyphWarp").isNone then
           some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome,
             fallbackReasons,plainSections⟩
         else none
@@ -7602,6 +7609,7 @@ def answerIn {M : Type → Type} [Monad M] [WebWasm.Machine M] (e : Engine) (byt
     (request : JSON.Json) (width height : Nat) : M (Engine × Except String (String × Array ByteArray)) := do
   let stats := request.field? "stats" == some (.bool true)
   let e := if stats then {e with renderWhy := "other"} else e
+  let request := withPageWarp request e.scripts
   let (r,e') ← ((answerWith keptFrame bytes html request width height).run).run e
   return (e',withFrameClass request e e' r)
 
