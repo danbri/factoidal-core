@@ -150,6 +150,13 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
   "<p>abc</p><select><option>def</option><option>ghi</option></select><p>jkl</p>"
 #guard run "<p>ab[c</p><select><option>d]ef</option></select>" [("delete", "")] ==
   "<p>abc</p><select><option>def</option></select>"
+-- Expected failure, https://github.com/danbri/factoidal-core/issues/1558: in editable content
+-- of the document, copy, cut, paste, undo and redo are supported but not enabled (no document
+-- clipboard or undo history). Browsers enable them. When they are enabled, this guard fails:
+-- change it to the real assertion and update the issue.
+#guard let (d, _, sel) := setup "a[b]c"
+  let ed := Ed.start d sel {} {}
+  (["copy", "cut", "paste", "undo", "redo"].map fun c => isEnabled ed c) == [false, false, false, false, false]
 -- Enter with the caret in an option splits before the select
 #guard run "<div><select><option>{}abc</option></select></div>" [("insertparagraph", "")] ==
   "<div><br></div><div><select><option>abc</option></select></div>"
