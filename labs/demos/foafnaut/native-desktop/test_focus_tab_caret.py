@@ -23,6 +23,8 @@ This sends the engine the requests that the hosts send (native-core `navigation.
 4. Paste into the control: the host types the clipboard's text (action `key` with `text`).
 5. The caret's blink (`caretBlink`): shown at an input, hidden after one period, no more frames
    after the stop time on Linux, hidden in a window that is not the key window.
+8. Item 6: ArrowLeft, ArrowRight, Home, End, Shift to extend, Command-A then Backspace in a page
+   text control.
 6. The caret in the frame: a render with `caret: true` differs from the same render without it
    while a text control has the focus, and does not differ when none has it.
 7. Right click on the page with a focused text control: the native menu has Select All and
@@ -192,6 +194,28 @@ def main():
     act({"action": "key", "key": "ArrowLeft", "modifiers": 0})
     moved = frame(True, commands)
     xfail("the caret is drawn at the control's selection after ArrowLeft", at_end != moved, ISSUE_1580)
+
+    # 8. Item 6: the caret keys in a page text control (`TextKeys.caretKeyCommand`).
+    act({"action": "sequentialFocus", "backward": False})  # field a, value "one"
+
+    def key(name, modifiers=0):
+        return act({"action": "key", "key": name, "modifiers": modifiers})
+
+    def typed(text):
+        turn = act({"action": "key", "text": text})
+        return [c.get("value") for c in turn.get("commands") or [] if c.get("op") == "setValue"]
+    key("End")
+    check("End, then typing, appends", "oneX" in typed("X"))
+    key("ArrowLeft")
+    check("ArrowLeft moves the caret one character", "oneYX" in typed("Y"))
+    key("Home")
+    check("Home moves the caret to the start", "ZoneYX" in typed("Z"))
+    key("ArrowRight")
+    key("ArrowRight", 1)  # Shift-ArrowRight selects "n"
+    check("Shift-ArrowRight selects; typing replaces the selection", "ZoNeYX" in typed("N"))
+    key("a", 2)  # Command-A
+    key("Backspace")
+    check("Command-A then Backspace deletes the whole value", "Q" in typed("Q"))
 
     # 7. The native context menu on a text field.
     menu_shell = {"address": URL, "scale": 1, "platform": "other"}
