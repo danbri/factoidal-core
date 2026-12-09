@@ -5946,10 +5946,9 @@ where fresh (key : String) :=
   let made := WebPaint.patch laid.paint values laid.scene
   (made,{e with paintedScene := some (laid.serial,key,made),paintWork := e.paintWork+1})
 
-/-- The request field `glyphWarp`: an object of numbers (`WebGlyphWarp.Warp`); `x`, `y` and
-`radius` are required, the terms default to 0 (`noiseScale` to 40). -/
-def glyphWarpOf (request : JSON.Json) : Option WebGlyphWarp.Warp := do
-  let w ← request.field? "glyphWarp"
+/-- A glyph warp from its JSON object (`WebGlyphWarp.Warp`): `x`, `y` and `radius` are
+required, the terms default to 0 (`noiseScale` to 40). -/
+def warpOfJson (w : JSON.Json) : Option WebGlyphWarp.Warp := do
   let num := fun (k : String) => match w.field? k with
     | some (.number lexical) => (Rendering.CSS.number lexical).toOption
     | _ => none
@@ -5959,6 +5958,24 @@ def glyphWarpOf (request : JSON.Json) : Option WebGlyphWarp.Warp := do
          waveSpeed := opt "waveSpeed" 0, noiseAmp := opt "noiseAmp" 0, noiseScale := opt "noiseScale" 40,
          noiseSpeed := opt "noiseSpeed" 0, t := opt "t" 0, mode := (opt "mode" 0).toUInt64.toNat,
          spread := opt "spread" 0, spin := opt "spin" 0, hue := opt "hue" 0, weight := opt "weight" 0 }
+
+/-- The request field `glyphWarp` (a host's or a tool's request, `tools/glyph-warp-demo.py`). -/
+def glyphWarpOf (request : JSON.Json) : Option WebGlyphWarp.Warp :=
+  request.field? "glyphWarp" >>= warpOfJson
+
+/-- The glyph warp that the page's own script asked for (`foafnaut.glyphWarp`, `WebApi` op 230).
+Only a privileged session holds one (`WebApi.privilegedOp_keeps`); a frame's session is never
+read here. -/
+def sessionWarp (held : WebScripts.Held) : Option WebGlyphWarp.Warp :=
+  let web : Option WasmVM.Hosts.WebApi.State := match held.leanSession with
+    | some (_, s, _) => some s.host.web
+    | none => held.session.map fun (_, s, _) => s.host.web
+  web >>= fun w => if !w.privileged then none else
+    w.glyphWarp >>= JSON.parseJson? >>= warpOfJson
+
+/-- The warp of a frame: the request's (`glyphWarpOf`), else the page's (`sessionWarp`). -/
+def frameWarp (request : JSON.Json) (held : WebScripts.Held) : Option WebGlyphWarp.Warp :=
+  (glyphWarpOf request).orElse fun _ => sessionWarp held
 
 /-- `cpu:true`: each scene of a bytes answer also carries its CPU pixels. -/
 private def cpuPixels (request : JSON.Json) : Bool := request.field? "cpu" == some (.bool true)
@@ -6705,6 +6722,11 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
     let fields := [("url", JSON.Json.string WebShell.desktopStartURL),
       ("source", .string WebShell.desktopStartSource)]
     return ((JSON.Json.object fields).toString, #[])
+  -- A built-in page that needs no host data (`WebRoute.builtinPages`): its address and source.
+  if str request "op" == "builtinPage" then
+    if str request "name" == "warp" then
+      return ((JSON.Json.object [("url", .string WebGlyphWarp.pageURL), ("source", .string WebGlyphWarp.pageSource)]).toString, #[])
+    return ((JSON.Json.object [("error", .string "no such built-in page")]).toString, #[])
   if str request "op" == "nativeNewTabPage" then
     let fields := [("url", JSON.Json.string WebShell.desktopNewTabURL),
       ("source", .string WebShell.desktopNewTabSource)]
@@ -7086,10 +7108,13 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let (scene,animating,paintValues) ← if laid.paint.empty then pure (laid.scene,false,{}) else do
     let (values,running) := WebPaint.state laid.paint laid.dom slotValues now clicks
     pure (← modifyGet (·.paint laid values),running,values)
-  -- `glyphWarp` {x, y, strength, radius}: every glyph of the page's HTML text pulled towards a
-  -- point, after layout (`WebGlyphWarp`, issue 1562). Only the picture moves. Not applied on the
-  -- compositor layers path yet, which draws from `laid.scene`.
-  let scene := match glyphWarpOf request with
+  -- `glyphWarp` {x, y, strength, radius, ...}: every glyph of the page's HTML text moved by a
+  -- field, after layout (`WebGlyphWarp`, issue 1562). Only the picture moves. The composite
+  -- layers path draws from `laid.scene`, so a warped frame is a plain frame (`compositeAsked`,
+  -- fallback reason "glyph-warp").
+  -- The page's own warp (`foafnaut.glyphWarp`) is read from its script session (`sessionWarp`).
+  let warp := frameWarp request scriptsNow
+  let scene := match warp with
     | some w => WebGlyphWarp.scene w scene
     | none => scene
   -- A composited frame (`timelineMs`) depends on the time while one of its CSS animations runs
@@ -7336,7 +7361,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- the rectangle drawn since its last frame (`canvasSegments`, `canvasFixedItem`), in place of
   -- the canvas bitmap in the scene of every frame.
   let canvasComposite := canvasDeferred && marks.isEmpty
-  let compositeAsked := natField request "compositeLayers" == 1 && op == "render" &&
+  let compositeAsked := natField request "compositeLayers" == 1 && op == "render" && warp.isNone &&
     (canvasSources.isEmpty || canvasComposite) &&
     (match form with | .sections _ => true | _ => false) && !shell.any WebShell.drawsOverPage
   let canvasStore := if canvasComposite then canvasHeld else none
@@ -7422,6 +7447,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       -- and the layers gate stopped on Particle Rex ("sample with no composite frame", 2026-12-08).
       let notAsked : List String :=
         if natField request "compositeLayers" != 1 || op != "render" then []
+        else if warp.isSome then ["glyph-warp"]
         else if !canvasSources.isEmpty && !canvasComposite then
           [if request.field? "compositeCanvas" != some (.bool true) then "canvas-not-taken"
            else if !marks.isEmpty then "canvas-marks" else "canvas-paint"]
@@ -7436,7 +7462,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       let plainKey : Option PlainKey :=
         -- a warped frame (`glyphWarp`) is never kept whole: the key does not hold the warp
         if laid.paint.empty && laid.serial != 0 && marks.isEmpty && canvasSources.isEmpty &&
-            (glyphWarpOf request).isNone then
+            warp.isNone then
           some ⟨laid.serial,shell,width,height,scrollContent,holds.fontNames,live,formCode form,checks,tree,nativeFrame.isSome,
             fallbackReasons,plainSections⟩
         else none

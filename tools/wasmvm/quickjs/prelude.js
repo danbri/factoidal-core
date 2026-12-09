@@ -5149,6 +5149,34 @@
   // `call(op, args, flags, bytes)`: the native `n.api(op, flags, bytes, ...args)`.
   const apiCall = (op, args, flags = 0, bytes = false) => n0.api(op, flags, bytes, ...args);
   const apiOn = (() => { let on; return () => on ??= (typeof n0.api === 'function' && apiCall(1, []) === '1'); })();
+  // ---- foafnaut: the page API of the browser's own pages (web_api op 230, issue 1562) ----
+  // Lean decides at the session start whether this document may have it: a page whose address
+  // is foafnaut://... at the top level of a tab (WebApi.browserPage, WebScripts.startLimits);
+  // never a frame (WebScripts.frameLimits). Elsewhere the global does not exist at all
+  // (typeof foafnaut === 'undefined'), and op 230 refuses a write (WebApi.privilegedOp).
+  const warpKeys = ['x', 'y', 'strength', 'radius', 'swirl', 'waves', 'waveAmp', 'waveSpeed', 'noiseAmp',
+    'noiseScale', 'noiseSpeed', 't', 'mode', 'spread', 'spin', 'hue', 'weight'];
+  const foafnautStart = () => {
+    if (!apiOn() || apiCall(230, ['q']) !== '1') return;
+    const api = Object.create(null);
+    define(api, 'glyphWarp', function glyphWarp(w) {
+      if (w === null || w === undefined) { apiCall(230, ['c']); return; }
+      if (typeof w !== 'object') throw new TypeError('foafnaut.glyphWarp: the argument is an object or null');
+      const o = {};
+      for (const k of warpKeys) {
+        if (w[k] === undefined) continue;
+        const x = Number(w[k]);
+        if (!Number.isFinite(x)) throw new TypeError(`foafnaut.glyphWarp: ${k} is not a finite number`);
+        o[k] = Math.round(x * 10000) / 10000;
+      }
+      if (o.x === undefined || o.y === undefined || o.radius === undefined)
+        throw new TypeError('foafnaut.glyphWarp: x, y and radius are required');
+      if (typeof apiCall(230, ['w', JSON.stringify(o)]) !== 'string')
+        throw new DOMException('foafnaut.glyphWarp: refused', 'NotSupportedError');
+    });
+    Object.freeze(api);
+    Object.defineProperty(globalThis, 'foafnaut', { value: api, writable: false, configurable: false, enumerable: false });
+  };
   const lazy = (name, make) => Object.defineProperty(globalThis, name, { configurable: true, enumerable: false,
     get() {
       const v = apiOn() ? make() : undefined;
@@ -22041,7 +22069,7 @@
     },
     // A page starts: the content event handler attributes of its elements. The host may
     // run the prelude once on an empty document and copy that state for each page.
-    start() { if (ttStart !== null) ttStart(); scanHandlers(0, false); flushViolations(); imgStart(); noteEmptyScripts(); startDialogs(); startAutofocus(); },
+    start() { foafnautStart(); if (ttStart !== null) ttStart(); scanHandlers(0, false); flushViolations(); imgStart(); noteEmptyScripts(); startDialogs(); startAutofocus(); },
     script(id) { currentScript = id < 0 ? null : wrap(id); const d = id < 0 ? 0 : info(id, 7); scriptDocument = d > 0 ? wrap(d) : null; if (d > 0 && ttDoc !== null) ttDoc(d); },
     url(u) { href = String(u); creationHref = href; },
     release(id) { if (!kept.has(id)) callbacks.delete(id); },

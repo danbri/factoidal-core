@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glyph warp</title>
+<!-- foafnaut://warp, a page of the browser itself (WebRoute.builtinPages; source
+     labs/demos/foafnaut/builtin/warp.html, served by the engine's op builtinPage).
+     Its script uses foafnaut.glyphWarp, which only a top-level foafnaut:// page has
+     (WebApi op 230, issue https://github.com/danbri/factoidal-core/issues/1562).
+     The script reads nothing of the address, the history or other documents. -->
+<style>
+:root{--ink:#15122e;--paper:#f5eedc;--muted:#5a6270;--accent:#c0392b;--chip:#ffffff;--line:#d8cfb8}
+html,body{margin:0;background:var(--paper);color:var(--ink)}
+body{font-family:"Noto Sans",sans-serif;padding:20px 28px 28px}
+header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+h1{font-size:22px;margin:0;font-weight:700;letter-spacing:.02em}
+.lede{margin:0;color:var(--muted);font-size:14px}
+.stage p{margin:0;line-height:1.22}
+.latin{font-size:64px;font-weight:700}
+.ar{font-family:"Noto Sans Arabic",sans-serif;font-size:58px;direction:rtl;text-align:left}
+.ja{font-family:"Noto Sans CJK JP","Noto Sans CJK",sans-serif;font-size:56px}
+.body{font-size:17px;line-height:1.5;max-width:44em;color:#2c2946;margin-top:10px}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 10px}
+button{font:inherit;font-size:14px;padding:6px 12px;border:1px solid var(--line);border-radius:16px;background:var(--chip);color:var(--ink)}
+button[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+#play{border-color:var(--accent);color:var(--accent)}
+#play[aria-pressed="true"]{background:var(--accent);color:#fff}
+.note{color:var(--muted);font-size:13px;margin-top:14px}
+#missing{display:none;color:var(--accent);font-size:14px}
+</style></head>
+<body>
+<header><h1>Glyph warp</h1>
+<p class="lede">Each letter is drawn from its outline by Foafnaut's own engine, so the engine can bend it.</p></header>
+<div class="controls" role="toolbar" aria-label="Warp mode">
+  <button type="button" data-mode="pull" aria-pressed="true">Pull</button>
+  <button type="button" data-mode="swirl" aria-pressed="false">Swirl</button>
+  <button type="button" data-mode="waves" aria-pressed="false">Waves</button>
+  <button type="button" data-mode="noise" aria-pressed="false">Noise</button>
+  <button type="button" data-mode="contour" aria-pressed="false">Contours</button>
+  <button type="button" data-mode="segment" aria-pressed="false">Segments</button>
+  <button type="button" id="play" aria-pressed="true">Motion: on</button>
+</div>
+<p id="missing">This page needs the Foafnaut browser, at the address foafnaut://warp in a tab of its own.</p>
+<div class="stage">
+<p class="latin">Letters in motion</p>
+<p lang="ar" class="ar">حروف تتحرك</p>
+<p lang="ja" class="ja">動く文字の書</p>
+<p class="body">The point moves across the page and the glyph outlines bend towards it. Layout, links and
+selection do not change: only the picture moves. Choose a mode above. Move the pointer over the page
+to lead the point; press Space or the motion button to keep the picture still.</p>
+</div>
+<p class="note">A page of the browser itself. Web pages and frames do not get this interface.</p>
+<script>
+(function () {
+  'use strict';
+  var api = typeof foafnaut === 'undefined' ? null : foafnaut;
+  if (api === null) { document.getElementById('missing').style.display = 'block'; return; }
+  // Each mode is a set of warp terms (WebGlyphWarp.Warp); f(t, x, y) gives the moving parts.
+  var modes = {
+    pull: function (t, x, y) { return { x: x, y: y, radius: 110, strength: 0.9 }; },
+    swirl: function (t, x, y) { return { x: x, y: y, radius: 150, strength: 0.25, swirl: 1.6 * Math.sin(t * 0.9) }; },
+    waves: function (t, x, y) { return { x: x, y: y, radius: 220, waves: 7, waveAmp: 26, waveSpeed: 3, t: t }; },
+    noise: function (t, x, y) { return { x: x, y: y, radius: 260, noiseAmp: 9, noiseScale: 34, noiseSpeed: 0.8, t: t }; },
+    contour: function (t, x, y) { return { x: x, y: y, radius: 170, mode: 1, spread: 22, spin: 0.9, hue: 1, t: t }; },
+    segment: function (t, x, y) { return { x: x, y: y, radius: 170, mode: 2, spread: 16, spin: 0.6, hue: 1, weight: 2, t: t }; }
+  };
+  var mode = 'pull', running = true, frame = 0, start = performance.now(), lead = null, held = 0;
+  var buttons = document.querySelectorAll('button[data-mode]');
+  var play = document.getElementById('play');
+  function centre(t) {
+    if (lead !== null) return lead;
+    var w = window.innerWidth || 800, h = window.innerHeight || 600;
+    return { x: w * (0.5 + 0.38 * Math.sin(t * 0.7)), y: h * (0.36 + 0.2 * Math.sin(t * 1.4)) };
+  }
+  function draw(t) {
+    var c = centre(t);
+    api.glyphWarp(modes[mode](t, c.x, c.y));
+  }
+  function tick(now) {
+    frame = 0;
+    if (!running) return;
+    held = (now - start) / 1000;
+    draw(held);
+    frame = requestAnimationFrame(tick);
+  }
+  function setMode(name) {
+    mode = name;
+    for (var i = 0; i < buttons.length; i++)
+      buttons[i].setAttribute('aria-pressed', buttons[i].getAttribute('data-mode') === name ? 'true' : 'false');
+    if (!running) draw(held);
+  }
+  for (var i = 0; i < buttons.length; i++)
+    buttons[i].addEventListener('click', function (e) { setMode(e.currentTarget.getAttribute('data-mode')); });
+  function toggle() {
+    running = !running;
+    play.setAttribute('aria-pressed', running ? 'true' : 'false');
+    play.textContent = running ? 'Motion: on' : 'Motion: off';
+    if (running) { start = performance.now() - held * 1000; if (frame === 0) frame = requestAnimationFrame(tick); }
+    else if (frame !== 0) { cancelAnimationFrame(frame); frame = 0; }
+  }
+  play.addEventListener('click', toggle);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === ' ' && (e.target === document.body || e.target === document.documentElement || e.target === document)) { e.preventDefault(); toggle(); }
+  });
+  document.addEventListener('pointermove', function (e) {
+    lead = { x: e.clientX, y: e.clientY };
+    if (!running) draw(held);
+  });
+  document.addEventListener('pointerleave', function () { lead = null; });
+  draw(0);
+  frame = requestAnimationFrame(tick);
+})();
+</script>
+</body></html>

@@ -560,6 +560,10 @@ structure Limits where
   the engine's start request has `allowPopups: true` (the WPT runner's setting, as browsers' WPT
   configurations turn their blockers off). Never set by a page. -/
   popupBlocker : Bool := true
+  /-- The document is a page of the browser itself at the top level of a tab
+  (`WebApi.browserPage`): its session gets `WebApi.State.privileged`, and the page global
+  `foafnaut` (op 230). False for every frame (`WebScripts.frameLimits`). Never set by a page. -/
+  privileged : Bool := false
   deriving Inhabited
 
 /-- The exports of the module, by function address. -/
@@ -3299,11 +3303,11 @@ def start (m : Module') (dom : Arena) (url : String) (scripts : Array (Nat × St
   let s : Session ← match m.base with
     | some b =>
       let domHost : DomHost := { dom, commandLimit := lim.commands, logLimit := lim.logs, frames := framed, framing := lim.frames, hostLoads := lim.hostLoads, popupBlocker := lim.popupBlocker, selfOrigin := origins.map (·.1), parentOrigin := origins.map (·.2) }
-      let host : Host := { dom := domHost, reads, time, web := { entropy := lim.entropy, docEncoding := lim.encoding } }
+      let host : Host := { dom := domHost, reads, time, web := { entropy := lim.entropy, docEncoding := lim.encoding, privileged := lim.privileged } }
       pure { b with host, limits := lim, steps := 0 }
     | none => do
       let s ← instantiatePage m dom lim
-      let web : Hosts.WebApi.State := { entropy := lim.entropy, docEncoding := lim.encoding }
+      let web : Hosts.WebApi.State := { entropy := lim.entropy, docEncoding := lim.encoding, privileged := lim.privileged }
       let dh := { s.host.dom with frames := framed, framing := lim.frames, hostLoads := lim.hostLoads, popupBlocker := lim.popupBlocker, selfOrigin := origins.map (·.1), parentOrigin := origins.map (·.2) }
       pure { s with host := { s.host with dom := dh, reads, time, web } }
   let s := { s with host := { s.host with dom := { s.host.dom with gpu := L4Factoidal.PageGpu.State.empty lim.gpuPage lim.gpuReplay } } }

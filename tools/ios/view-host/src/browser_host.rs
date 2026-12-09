@@ -1303,6 +1303,11 @@ impl BrowserView {
                     .to_owned();
                 Ok((url, source(reply)?))
             }
+            // A built-in page that needs no host data (`builtinPage`): `foafnaut://warp`.
+            Some(name @ "warp") => {
+                let reply = session.call("", &json!({"op":"builtinPage","name":name}), [1, 1])?;
+                Ok((url, source(reply)?))
+            }
             Some("search") => {
                 let reply = session.call("", &json!({"op":"searchPage","url":url}), [1, 1])?;
                 Ok((url, source(reply)?))

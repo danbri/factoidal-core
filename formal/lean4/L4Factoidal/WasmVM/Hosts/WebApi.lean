@@ -130,7 +130,82 @@ structure State where
   /-- The simple dialogs (`alert`, `confirm`, `prompt`; `HTML.UserPrompts`, op 212): answered
   at once, or by a WebDriver session when one manages them. -/
   prompts : L4Factoidal.HTML.UserPrompts.State := {}
+  /-- The session's document is a page of the browser itself at the top level of a tab
+  (`browserPage`, op 230): set once at the session start from `Page.Limits.privileged`, never by
+  page script, and false in every frame's session (`WebScripts.frameLimits`). -/
+  privileged : Bool := false
+  /-- The glyph warp that the page asked for (`foafnaut.glyphWarp`, op 230), as compact JSON
+  text of an object; the render reads it (`WebDocument.sessionWarp`). Issue
+  https://github.com/danbri/factoidal-core/issues/1562. -/
+  glyphWarp : Option String := none
   deriving Inhabited
+
+/-! ## Pages of the browser itself (`foafnaut://`, op 230)
+
+Owner, 2026-12-09, verbatim: "the APIs that support warp demo should be exposed to code (even JS
+code) that is authorized to have god powers. [...] obviously not to be exposed to arbitrary web
+pages. Perhaps only content in foafnaut:// pages at top level (not included in frames or added via
+script?)". The page global `foafnaut` exists only in a session whose `privileged` is true. The
+engine sets that flag at the start of the session of the top-level document when the document's
+address is `foafnaut://...` (`browserPage`); a frame's session never has it. Invariants of
+https://github.com/danbri/factoidal/issues/1120 that this touches, and their checks:
+`docs/designissues/2026-12-09-showcase-pages.md`, section "Glyph warp". -/
+
+/-- The scheme and the slashes of the browser's own pages (`WebRoute.pageAddress`). -/
+def browserPageScheme : String := "foafnaut://"
+
+/-- A document address that names a page of the browser itself. Exact, case-sensitive prefix:
+the engine's own routes give the canonical lower-case form, so a different spelling gets no
+authority. -/
+def browserPage (url : String) : Bool := url.startsWith browserPageScheme
+
+#guard browserPage "foafnaut://warp" && browserPage "foafnaut://app/first"
+#guard !browserPage "https://example.test/" && !browserPage "FOAFNAUT://warp" &&
+  !browserPage "foafnaut:warp" && !browserPage "about:srcdoc" && !browserPage "" &&
+  !browserPage "https://evil.test/foafnaut://warp" && !browserPage "data:text/html,foafnaut://"
+
+/-- The largest warp text that op 230 takes, in UTF-8 bytes. -/
+def warpTextLimit : Nat := 4096
+
+/-- Op 230: `["q"]` answers "1" in a privileged session, else "0"; `["w", JSON]` stores the
+warp (an object, at most `warpTextLimit` bytes) and `["c"]` clears it. Every other call in a
+session that is not privileged is refused with -10 (NotSupportedError) and changes nothing. -/
+def privilegedOp (privileged : Bool) (warp : Option String) (args : List String) :
+    Option String × Except Int String :=
+  match args with
+  | ["q"] => (warp, .ok (if privileged then "1" else "0"))
+  | _ =>
+    if !privileged then (warp, .error (-10)) else
+    match args with
+    | ["w", text] =>
+      if text.utf8ByteSize > warpTextLimit then (warp, .error (-5)) else
+      match L4Factoidal.JSON.parseJson? text with
+      | some (.object fields) => (some (L4Factoidal.JSON.toStringCompact (.object fields)), .ok "")
+      | _ => (warp, .error (-2))
+    | ["c"] => (none, .ok "")
+    | _ => (warp, .error (-2))
+
+/-- Kind: authority. Says: in a session that is not privileged, op 230 leaves the stored warp
+as it was, whatever the page passes. Does not say: which sessions are privileged (that is
+`Page.Limits.privileged` at the start, `WebScripts.frameLimits_unprivileged`). -/
+theorem privilegedOp_keeps (warp : Option String) (args : List String) :
+    (privilegedOp false warp args).1 = warp := by
+  unfold privilegedOp
+  split <;> simp
+
+/-- Kind: authority. Says: in a session that is not privileged, every op 230 call other than the
+query is refused with -10. -/
+theorem privilegedOp_refused (warp : Option String) (args : List String) (h : args ≠ ["q"]) :
+    (privilegedOp false warp args).2 = .error (-10) := by
+  unfold privilegedOp
+  split
+  · exact absurd rfl h
+  · simp
+
+#guard (privilegedOp true none ["w", "{\"x\": 1, \"y\": 2, \"radius\": 3}"]).1 == some "{\"x\":1,\"y\":2,\"radius\":3}"
+#guard (privilegedOp true (some "{}") ["c"]).1 == none
+#guard (privilegedOp true none ["w", "[1]"]).1 == none
+#guard (privilegedOp false none ["q"]).2 == .ok "0" && (privilegedOp true none ["q"]).2 == .ok "1"
 
 /-! ## Arguments -/
 
@@ -668,6 +743,13 @@ def run (s : State) (op flags : Nat) (fs : Array ByteArray) (dom : L4Factoidal.D
     | some args =>
       let (activation, r) := L4Factoidal.HTML.UserActivation.op s.activation now args
       ({ s with activation }, match r with | some x => ofStr x | none => .error (-2))
+  -- The pages of the browser itself (`privilegedOp`): the glyph warp of `foafnaut.glyphWarp`.
+  | 230 =>
+    match fs.toList.mapM fun b => String.fromUTF8? b with
+    | none => (s, .error (-20))
+    | some args =>
+      let (glyphWarp, r) := privilegedOp s.privileged s.glyphWarp args
+      ({ s with glyphWarp }, match r with | .ok x => ofStr x | .error e => .error e)
   -- The document's encoding (the name, as `characterSet` gives it).
   | 9 => pure' (ofStr (match Encoding.getEncoding s.docEncoding with
     | some e => e.name

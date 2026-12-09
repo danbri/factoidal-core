@@ -629,6 +629,8 @@ export type RemoteEngine={
   /** about:foafnaut, written by the engine (WebAbout) from its own build facts; `host` is what
   this program reports, which the page shows as reported and does not check. */
   aboutPage(host:AboutHost):string;
+  /** A built-in page that needs no host data (`builtinPage`, `foafnaut://warp`): its source. */
+  builtinPage(name:string):string;
   /** The engine's own build facts (WebBuild), its --version line, and a line when `host`'s record disagrees. */
   engineBuild(host?:AboutHost):{version:string;commit:string;builtAt:string;dirty:boolean;release:boolean;line:string;mismatch?:string};
 };
@@ -689,6 +691,7 @@ function remoteMethods(k:Kernel):RemoteEngine {
     findInPage:(source,width,height,options)=>doc(source,{...options,op:"findInPage"},width,height),
     accessibilityTree:(source,width,height,options)=>doc(source,{...options,op:"accessibilityTree"},width,height),
     aboutPage:host=>then(doc("",{op:"aboutPage",host}),field("source")),
+    builtinPage:name=>then(doc("",{op:"builtinPage",name}),field("source")),
     engineBuild:(host={})=>doc("",{op:"engineBuild",host}),
   };
 }

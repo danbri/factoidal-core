@@ -112,6 +112,19 @@ DEMOS = [
      "standards": [("SPARQL 1.1 Query Language", "https://www.w3.org/TR/sparql11-query/", "W3C")],
      "limits": [{"text": "The browser does not yet read the linked data of a web page (JSON-LD, RDFa, microdata) "
                          "into this engine; the page queries its built-in sample.", "issue": 1576}]},
+    {"id": "09-glyph-warp", "part": "Part 3. Built into the browser", "title": "Letters that bend",
+     "listed": True,
+     "text": "The browser draws each letter from its outline with its own engine, so a page of the browser "
+             "itself can bend the letters while they move. The page foafnaut://warp does this live; web pages "
+             "do not get this interface.",
+     "checked": "The animation drawn frame by frame by this browser's native engine on Linux; an engine test "
+                "checks that web pages, frames and opened windows have no access to the interface, and that the "
+                "page draws nothing while its motion is off.",
+     "source_theorems": [("labs/demos/foafnaut/WebScripts.lean", "WebScripts.startLimits_privileged"),
+                         ("labs/demos/foafnaut/WebScripts.lean", "WebScripts.frameLimits_unprivileged")],
+     "standards": [],
+     "limits": [{"text": "Only the browser's own pages have this interface; a web page cannot ask for it.",
+                 "issue": 1562}]},
 ]
 PARTS = ["Part 1. Standards competence", "Part 2. The real web on phones",
          "Part 3. Built into the browser", "Part 4. How the pages were checked"]

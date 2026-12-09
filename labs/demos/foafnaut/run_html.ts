@@ -308,7 +308,7 @@ async function main() {
   // Each takes its calls in order. `lean` is that
   // engine (promises), or the main-thread engine when the worker can not start (said once, loudly) or in --check-engine.
   let worker:TabWorkers|undefined,mainFont=false;
-  type Lean=Pick<typeof engine,"xmlStylesheet"|"xslt"|"inspect"|"compile"|"selectedText"|"findInPage"|"aboutPage"|"graphStart"|"graphEvent"|"graphPage"|"sourcePage"|"wasmPage"|"sparqlPage"|"printLayout"|"encodingSetting"|"encodingChoices">;
+  type Lean=Pick<typeof engine,"xmlStylesheet"|"xslt"|"inspect"|"compile"|"selectedText"|"findInPage"|"aboutPage"|"builtinPage"|"graphStart"|"graphEvent"|"graphPage"|"sourcePage"|"wasmPage"|"sparqlPage"|"printLayout"|"encodingSetting"|"encodingChoices">;
   let lean:Lean=engine;
   const prepareHTML:typeof prepareDocument=(reader,url,signal,inline,accept)=>
     prepareDocument(reader,url,signal,inline,{...accept,epubReader:engine.epubReader});
@@ -1152,6 +1152,7 @@ async function main() {
   // about:foafnaut: the engine that renders pages writes it (WebAbout), from its own build
   // facts. This program only reports what it knows, as data the page labels as reported.
   const aboutURL="foafnaut://about";
+  const warpURL="foafnaut://warp";
   const aboutPage=async()=>{
     const info=await buildInfo(),library=await engineInfo;
     const rows:[string,string][]=[
@@ -1775,7 +1776,7 @@ async function main() {
     console.log(JSON.stringify({type:"native-html-loading",url:target}));
     // Every engine call of this navigation goes to the worker of this tab, also after another tab is shown.
     const tabId=tabs[active].id;
-    const load=()=>(target===aboutURL?aboutPage().then(source=>prepareHTML(lean,target,undefined,source)):STATE_PAGES.includes(target)?(browserState?browserState.page(target):Promise.reject(new Error("Browser state is off"))).then(source=>prepareHTML(lean,target,undefined,source)):target===settingsURL?settingsSource().then(source=>prepareHTML(lean,target,current.signal,source)):target.startsWith(searchURL+"/")?searchPage(target):isOtherProgram(target)?outsidePage(target):target===graphURL?graphPage():target===wasmURL||target.startsWith(wasmURL+"/")?wasmPage(target):isSparql(target)?sparqlPage(target):isConsole(target)?consolePage(target):target===accessibilityURL?accessibilityPage(target):prepareHTML(lean,target,current.signal,undefined,{liberal,downloads,cookies:cookiesFor(initiator),...(request?{request}:{})}));
+    const load=()=>(target===aboutURL?aboutPage().then(source=>prepareHTML(lean,target,undefined,source)):target===warpURL?Promise.resolve(lean.builtinPage("warp")).then(source=>prepareHTML(lean,target,undefined,source)):STATE_PAGES.includes(target)?(browserState?browserState.page(target):Promise.reject(new Error("Browser state is off"))).then(source=>prepareHTML(lean,target,undefined,source)):target===settingsURL?settingsSource().then(source=>prepareHTML(lean,target,current.signal,source)):target.startsWith(searchURL+"/")?searchPage(target):isOtherProgram(target)?outsidePage(target):target===graphURL?graphPage():target===wasmURL||target.startsWith(wasmURL+"/")?wasmPage(target):isSparql(target)?sparqlPage(target):isConsole(target)?consolePage(target):target===accessibilityURL?accessibilityPage(target):prepareHTML(lean,target,current.signal,undefined,{liberal,downloads,cookies:cookiesFor(initiator),...(request?{request}:{})}));
     (worker?worker.withTab(tabId,load):load()).then(next=>{
       if(current===controller&&!current.signal.aborted&&running){
         candidate=next;dirty=true;loading=false;

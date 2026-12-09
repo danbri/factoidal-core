@@ -52,15 +52,48 @@ content in foafnaut:// pages at top level (not included in frames or added via s
   coordinates and are mapped back into the glyph's frame (its transform and style stay). Layout,
   links and selection do not change. CPU path only so far; the compositor layers path draws from
   `laid.scene` and does not have it yet. Branch `wip/1562-glyph-warp`.
-- Authorization (proposal, not built): a page script gets the global `foafnaut` only when its
-  document's own address is `foafnaut://...` and the document is the top level of a tab. Lean
-  decides from the host's facts (address, top level). A frame never gets it. Elsewhere
-  `typeof foafnaut === "undefined"` (a test), with a theorem of kind authority.
+- Authorization (built, 2026-12-09; owner, 2026-12-09: "yes" to landing the warp as a
+  `foafnaut://warp` page with the `foafnaut.glyphWarp` API, only for `foafnaut://` pages): a page
+  script gets the global `foafnaut` only when its session is privileged. Lean decides it once, at
+  the start of the session of the top-level document: `WebScripts.startLimits` sets
+  `Page.Limits.privileged` to `WebApi.browserPage url` (exact prefix `foafnaut://`, case-sensitive),
+  and the session's `WebApi.State.privileged` takes it. Every frame's limits come from
+  `WebScripts.frameLimits`, which sets it to false. The prelude defines the global at the page's
+  `start` only when `web_api` op 230 answers "1" to the query; elsewhere
+  `typeof foafnaut === "undefined"` and `'foafnaut' in window` is false. Op 230 refuses every
+  write in a session that is not privileged, and stores nothing.
 - Open risk: authority belongs to the page's script realm, so a script that such a page adds to
-  itself has it too. The defence is that `foafnaut://` pages insert no unescaped outside markup
-  (feed items, bookmark titles, search words are escaped). Register of open risks:
-  `skills/lean-risk-flags`.
-- First API: `foafnaut.glyphWarp({x, y, strength, radius})` and `foafnaut.glyphWarp(null)`, on the
-  page's own document. Demo: the built-in page `foafnaut://warp` (an easter egg, allowed in the app
-  by the owner's rule), with text and an input line for expressions of `mouse.x`, `mouse.y`, `t`
-  and `Math.sin`.
+  itself has it too, and a same-origin frame of a `foafnaut://` page runs in its realm. The defence
+  is that `foafnaut://` pages insert no unescaped outside markup (feed items, bookmark titles,
+  search words are escaped), and `foafnaut://warp` has no frame and reads nothing of its address.
+  Register of open risks: `skills/lean-risk-flags`.
+- API: `foafnaut.glyphWarp({x, y, radius, strength, swirl, waves, waveAmp, waveSpeed, noiseAmp,
+  noiseScale, noiseSpeed, t, mode, spread, spin, hue, weight})` and `foafnaut.glyphWarp(null)`, on
+  the page's own document. Lean stores the warp as JSON text of at most 4096 bytes
+  (`WebApi.privilegedOp`); the render reads it from the page's session (`WebDocument.sessionWarp`)
+  when the request has no `glyphWarp` field. A turn that changes the warp is a changed turn
+  (`WebScripts.Before.glyphWarp`), so the host draws a new frame; a turn that does not change it
+  is not.
+- Frames: a warped frame is a plain frame. The composite layers path draws from the layout's
+  scene, so `compositeAsked` is false while a warp is set and the fallback reason is `glyph-warp`.
+  When the page stops its motion it asks for no animation frame and its warp stays: the host draws
+  nothing until the person acts.
+- Page: `foafnaut://warp` (`WebRoute.builtinPages`), source
+  `labs/demos/foafnaut/builtin/warp.html`, served by the engine's op `builtinPage` to the desktop
+  host (`native-desktop`), the iOS and Android view host and the Deno host. Controls: Pull, Swirl,
+  Waves, Noise, Contours, Segments, and "Motion: on/off" (also the Space key). Text in Latin,
+  Arabic and Japanese. The pointer leads the point; with no pointer the point follows a path.
+
+### Invariants of https://github.com/danbri/factoidal/issues/1120 and their checks
+
+The surface is a page interface with more authority than a web page has. Rows of section 3 of
+`docs/designissues/2026-10-28-feature-combination-safety.md` that it touches: I8 (an action has the
+authority of its caller, never more: here, a script has the authority of its own document) and I7
+(browser reach: a web origin reaches nothing through a frame or a window reference).
+
+| Invariant | Check |
+|---|---|
+| A web page cannot call it. | Theorem `WebScripts.startLimits_privileged`: a privileged start has a `foafnaut://` address. Theorems `WebApi.privilegedOp_keeps` and `privilegedOp_refused`: an unprivileged session stores no warp, and every write is refused with -10. `#guard`s of `WebApi.browserPage` (look-alike addresses). Test `tools/glyph-warp/test_privileged_api.py`, cases "web page", "look-alike path", "look-alike case", "about:blank". |
+| A web page cannot frame `foafnaut://warp` and reach it. | Theorem `WebScripts.frameLimits_unprivileged`: every frame session is unprivileged. Test case "frame of a web page": the host gives a web page's frame the warp source at `foafnaut://warp`; the frame's script sees no `foafnaut`. Test case "frame of ours": a sandboxed frame inside a `foafnaut://` page sees none. |
+| A web page cannot navigate a `foafnaut://` page to script it. | A link or `location` change to `foafnaut://warp` replaces the web page's document and its session: the new session runs only the engine's own source. `window.open` makes an auxiliary navigable whose session has frame limits (unprivileged). Test case "window.open": the opener reaches no `foafnaut` through the window. `foafnaut://warp` takes no argument (`WebRoute.builtin` refuses one), and its script reads no address, opener, parent or message (`#guard`s in `WebGlyphWarp.lean`). |
+| The page does not keep the frame loop busy when nothing moves. | Test cases "warp page animates" and "warp page stops": after Space, no turn asks for a frame and no turn is changed. |

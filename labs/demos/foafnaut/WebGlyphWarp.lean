@@ -295,4 +295,17 @@ private def twoPart : PaintItem :=
 #guard (warpItem {x := 50, y := 50, strength := 0, radius := 100, mode := 2, spread := 5} identity twoPart).length == 8
 #guard (warpItem {x := 5000, y := 5000, strength := 0, radius := 1, mode := 2, spread := 5} identity twoPart).length == 1
 
+/-- The built-in page `foafnaut://warp` (`WebRoute.builtinPages`): text in three scripts and
+controls for the modes; its script calls `foafnaut.glyphWarp` (`WebApi` op 230), which only a
+top-level `foafnaut://` page has. The engine serves it (op `builtinPage`); no site page is copied. -/
+def pageSource : String := include_str "builtin/warp.html"
+
+/-- The canonical address of the page. -/
+def pageURL : String := "foafnaut://warp"
+
+#guard (pageSource.splitOn "foafnaut.glyphWarp").length > 1 || (pageSource.splitOn "api.glyphWarp").length > 1
+-- the page's script reads nothing of its address or of other documents
+#guard ["location", "document.cookie", "opener", "parent.", "top.", "postMessage", "innerHTML", "document.write"].all
+  fun s => (pageSource.splitOn s).length == 1
+
 end WebGlyphWarp

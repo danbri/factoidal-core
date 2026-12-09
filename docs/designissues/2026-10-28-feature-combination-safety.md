@@ -912,3 +912,13 @@ that names it.
   after 16 refusals: `admit_locked`, `admit_failures_mono`). The loopback
   mode is unchanged: `start_loopback_mode_unchanged`,
   `admit_loopback_unchanged`.
+- 2026-12-09, the page global `foafnaut` of the browser's own pages
+  (`foafnaut.glyphWarp`, `web_api` op 230;
+  https://github.com/danbri/factoidal-core/issues/1562). Not a listener: a page
+  interface with more authority than a web page has. Invariants: I8 (a script has
+  the authority of its own document: `startLimits_privileged`,
+  `privilegedOp_keeps`, `privilegedOp_refused`), I7 (no reach from a web origin
+  through a frame or a window reference: `frameLimits_unprivileged`). Tests and
+  the open risk (a script that a `foafnaut://` page adds to itself has its
+  authority): `docs/designissues/2026-12-09-showcase-pages.md`, "Invariants of
+  issue 1120 and their checks".

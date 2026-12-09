@@ -196,6 +196,9 @@ structure Marks where
 alive would copy the module's memory at its first write. -/
 structure Before where
   changes : Nat := 0
+  /-- The glyph warp of the page (`WebApi.State.glyphWarp`): a turn that changes it is a
+  changed turn, so the host draws a new frame. -/
+  glyphWarp : Option String := none
   steps : Nat := 0
   jobs : Nat := 0
   tasks : Nat := 0
@@ -209,12 +212,12 @@ structure Before where
   queryOps : Array (Nat × Nat) := #[]
 
 def Before.of (s : Page.Session) : Before :=
-  { changes := s.changes, steps := s.steps, jobs := s.jobs, tasks := s.tasks, layouts := s.layouts,
+  { changes := s.changes, glyphWarp := s.host.web.glyphWarp, steps := s.steps, jobs := s.jobs, tasks := s.tasks, layouts := s.layouts,
     wholeStyles := s.host.reads.wholeStyles, partStyles := s.host.reads.partStyles,
     queries := s.host.reads.queries, queryOps := s.host.reads.queryOps }
 
 def Before.ofLean (s : LeanJS.Session) : Before :=
-  { changes := s.changes, steps := s.steps, jobs := s.jobs, tasks := s.tasks, layouts := s.layouts,
+  { changes := s.changes, glyphWarp := s.host.web.glyphWarp, steps := s.steps, jobs := s.jobs, tasks := s.tasks, layouts := s.layouts,
     wholeStyles := s.host.reads.wholeStyles, partStyles := s.host.reads.partStyles,
     queries := s.host.reads.queries, queryOps := s.host.reads.queryOps }
 
@@ -372,7 +375,16 @@ sends it, as the WPT configurations of Chrome (`--disable-popup-blocking`) and F
 (`dom.disable_open_during_load`) turn their blockers off; the start request is the host's, and no
 page content reaches it. Issue https://github.com/danbri/factoidal-core/issues/1538. -/
 def startLimits (held : Held) (request : JSON.Json) (lim : Page.Limits) : Page.Limits :=
-  { audioLimits held request lim with popupBlocker := request.field? "allowPopups" != some (.bool true) }
+  { audioLimits held request lim with popupBlocker := request.field? "allowPopups" != some (.bool true),
+    privileged := WebApi.browserPage (str request "url") }
+
+/-- Kind: authority. Says: a session started by `startLimits` is privileged (the page global
+`foafnaut`, `WebApi` op 230) only when the start request's document address is a page of the
+browser itself (`foafnaut://...`). Does not say: that the host sends the true address (the
+hosts load `foafnaut://` addresses only from the engine's own page sources). -/
+theorem startLimits_privileged (held : Held) (request : JSON.Json) (lim : Page.Limits)
+    (h : (startLimits held request lim).privileged = true) :
+    WebApi.browserPage (str request "url") = true := h
 
 /-! `Held` is a field of the engine's state (`WebDocument.Engine`), passed in and given back
 by each operation here (issue 390). The caller takes it out of the state before the call,
@@ -573,7 +585,7 @@ def gpuReplayAsked (request : JSON.Json) : Bool :=
 def turnAnswerOf (id : Nat) (before : Before) (s : View) (marks : Marks) (full : Bool) (ns : Nat)
     (extra : List (String × JSON.Json) := []) (canvasTurns : Bool := true) : String × Marks :=
   let dom := s.host.dom
-  let changed := dom.changes != before.changes
+  let changed := dom.changes != before.changes || s.host.web.glyphWarp != before.glyphWarp
   let loop := s.host.loop
   let logs := dom.logs
   let fields : List (String × JSON.Json) := [
@@ -1281,7 +1293,16 @@ def frameLimits (lim : Page.Limits) (fEnt : Nat → ByteArray) (el : Nat) : Page
   { lim with entropy := fEnt el, fuel := lim.fuel / 8, pages := min lim.pages 512, commands := min lim.commands 4096, logs := 256, frames := false,
              -- a frame's session has its own outbox, which the engine does not take (`WebAudioRun`):
              -- no real-time audio in a sandboxed frame (`new AudioContext()` answers NotSupportedError)
-             audioDevice := none }
+             audioDevice := none,
+             -- no frame is privileged: not a `foafnaut://` page framed by a web page, not a frame
+             -- of a `foafnaut://` page (`WebApi.State.privileged`, op 230; issue 1562)
+             privileged := false }
+
+/-- Kind: authority. Says: the session of every frame (a sandboxed `srcdoc` frame, a frame of
+another origin, the auxiliary of `window.open`) has no page global `foafnaut`, whatever the
+page's limits were. -/
+theorem frameLimits_unprivileged (lim : Page.Limits) (fEnt : Nat → ByteArray) (el : Nat) :
+    (frameLimits lim fEnt el).privileged = false := rfl
 
 /-- Tasks a frame's session may run in one round; rounds of messages in one pump; frames
 with sessions in one page. -/

@@ -1572,6 +1572,13 @@ async fn load_page<'a>(
     let mut session = engine.session()?;
     let document = match destination.page.as_deref() {
         Some("start") => start_page(&mut session)?,
+        // A built-in page that needs no host data (`builtinPage`): `foafnaut://warp`.
+        Some(name @ "warp") => {
+            let reply = session.call("", &json!({"op":"builtinPage","name":name}), [1, 1])?;
+            let url = reply["url"].as_str().ok_or("missing built-in page URL")?;
+            let source = reply["source"].as_str().ok_or("missing built-in page source")?;
+            Document::internal(source.to_owned(), url.to_owned())
+        }
         Some("newtab") => new_tab_document(&mut session, profile.as_ref())?,
         Some("app") => app_page(&destination.url)?,
         Some("wasm") => wasm_page(&mut session, &destination.url)?,
