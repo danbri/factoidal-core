@@ -1970,6 +1970,11 @@ for resizing is slow." Measured from the screenshots: today about 6 pt body text
 readable about 15 pt; comfortable about 17 to 18 pt (38 characters per line). Work and numbers:
 https://github.com/danbri/factoidal-core/issues/1568 (text size scale, readable default, fast pinch zoom).
 
+Owner, 2026-12-09, verbatim, on the portfolio order: "dont over push the rdf" and "Or brag re crypto - we are far
+from reliable on security". So in the portfolio (https://github.com/danbri/factoidal-core/issues/1570) linked data
+is at most one demo, there is no cryptography demo, and no page claims security, privacy protection or verified
+cryptography.
+
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
 
 Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we
