@@ -121,6 +121,24 @@ impl Target for Loop {
         }
     }
 
+    /// Two queued pointer moves of one touch are one (the newer); two pan steps are one with the
+    /// sum of their distances (issue 1553).
+    fn merge(prev: &mut Input, next: Input) -> Option<Input> {
+        match (prev, next) {
+            (Input::Touch { kind: fl::TOUCH_MOVE, x, y, timestamp, taps },
+             Input::Touch { kind: fl::TOUCH_MOVE, x: nx, y: ny, timestamp: nt, taps: ntaps }) if *taps == ntaps => {
+                (*x, *y, *timestamp) = (nx, ny, nt);
+                None
+            }
+            (Input::Pan { state: 2, dy, now, .. }, Input::Pan { state: 2, dy: ndy, now: nnow, .. }) => {
+                *dy += ndy;
+                *now = nnow;
+                None
+            }
+            (_, next) => Some(next),
+        }
+    }
+
     fn next_wake(&mut self) -> Option<f64> {
         let l = unsafe { self.frame_loop.as_ref() }?;
         fl::next_wake(l, fl::clock_seconds())

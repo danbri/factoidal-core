@@ -592,7 +592,13 @@ above), found and fixed in the same issue. Fourth item (2026-12-09): `-BubblePop
 in the main-thread loop; the async loop now writes `native-html-frame` and `native-html-script` itself
 (`bpk_view_set_trace`, `frame_policy::frame_trace_record`). A render thread message of more than 2 s
 gives `bubblepopRenderBusy` (from the UI thread, while it runs, with `doing`: `tick:first`, `tick`,
-`timer`, `input:KIND`) and `bubblepopRenderBusyEnded`; use them before you guess why records stop.
+`timer`, `input:KIND`) and `bubblepopRenderBusyEnded`; use them before you guess why records stop. Fifth item (2026-12-09): scripted drags (`-BubblePopTaps`) reached only
+the page touch path, and UIKit's pan recognizer, which scrolls, never sees synthetic touches; so a
+scripted drag did not scroll and every frame was "same" (`presented` 0). Now `scriptedPan:` does what
+UIKit does for a finger (cancel the page touch at the first move, then `bpk_async_pan`). And queued
+pointer moves and pan steps merge (`Target::merge`, `inputsMerged` in `bubblepopMain`): each touch
+move cost the render thread about 50 ms (an engine touch turn), so moves waited 55 to 84 ms and ticks
+waited behind them.
 
 **Text input in page controls (2026-12-08, https://github.com/danbri/factoidal-core/issues/1473).**
 Owner, on the iPhone: "Settings field for Bookmarks Pod is tiny, not selectable, therefore no way to

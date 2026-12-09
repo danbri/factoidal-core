@@ -581,6 +581,12 @@ static NSString *const kTexturePoolKey = @"BubblePopTexturePoolMiB";
     BOOL _scrollRate;
     // The events of kTapsKey ({ms, phase, x, y}, sorted), nil without the argument or after a refusal.
     NSArray<NSDictionary *> *_touchScript;
+    // A scripted drag in the async host (scriptedTouch:): the last point and time, the speed of
+    // the last step (points per ms), and whether the pan has begun.
+    CGPoint _scriptPanAt;
+    CFTimeInterval _scriptPanTime;
+    double _scriptPanVelocity;
+    BOOL _scriptPanning;
     // kWebDriverNetworkKey: the client address and the port asked for; _webdriverMode is the mode
     // of the running endpoint ("network"), nil when none runs. The timer answers its requests.
     NSString *_webdriverClient;
@@ -1905,8 +1911,47 @@ static NSArray<NSDictionary *> *parseTouchScript(NSString *spec, NSString **erro
     NSString *phase = e[@"phase"];
     BubblePopTouchKind kind = [phase isEqualToString:@"down"] ? BubblePopTouchDown
         : [phase isEqualToString:@"up"] ? BubblePopTouchUp : BubblePopTouchMove;
-    [self pointer:kind at:CGPointMake([e[@"x"] doubleValue], [e[@"y"] doubleValue])
-        timestamp:CACurrentMediaTime() scripted:YES];
+    CGPoint at = CGPointMake([e[@"x"] doubleValue], [e[@"y"] doubleValue]);
+    CFTimeInterval now = CACurrentMediaTime();
+    if ([self asyncLoop] && _async && [self scriptedPan:kind at:at now:now]) return;
+    [self pointer:kind at:at timestamp:now scripted:YES];
+}
+
+/// A scripted drag in the async host does what UIKit does for a finger (issue 1553): the page
+/// pan recognizer takes the drag at the first move, the page's touch is cancelled, and the moves
+/// and the end go to bpk_async_pan (the scroll and the fling). Before, scripted drags reached
+/// only the page's touch path, so the page did not scroll and no frame was presented. Answers
+/// YES when the event went to the pan.
+- (BOOL)scriptedPan:(BubblePopTouchKind)kind at:(CGPoint)at now:(CFTimeInterval)now {
+    if (kind == BubblePopTouchDown) {
+        _scriptPanning = NO;
+        _scriptPanAt = at;
+        _scriptPanTime = now;
+        _scriptPanVelocity = 0;
+        return NO;
+    }
+    if (kind == BubblePopTouchMove) {
+        if (!_scriptPanning) {
+            _scriptPanning = YES;
+            [self pointer:BubblePopTouchCancel at:at timestamp:now scripted:YES];
+            bpk_async_pan(_async, 1, 0, 0, now);
+        }
+        double dy = at.y - _scriptPanAt.y;
+        double dtMs = (now - _scriptPanTime) * 1000.0;
+        if (dtMs > 0) _scriptPanVelocity = dy / dtMs;
+        _scriptPanAt = at;
+        _scriptPanTime = now;
+        bpk_async_pan(_async, 2, dy, 0, now);
+        [self wakeAsync];
+        return YES;
+    }
+    if (kind == BubblePopTouchUp && _scriptPanning) {
+        _scriptPanning = NO;
+        bpk_async_pan(_async, 3, 0, _scriptPanVelocity, now);
+        [self wakeAsync];
+        return YES;
+    }
+    return NO;
 }
 
 /// The IPv4 address of the Wi-Fi interface (en0), or nil.

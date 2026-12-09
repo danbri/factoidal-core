@@ -455,6 +455,13 @@ pointer = view[view.index("- (void)pointer:(BubblePopTouchKind)kind at:(CGPoint)
 pointer = pointer[:pointer.index("\n}\n") + 3]
 scripted = view[view.index("- (void)scriptedTouch:(NSDictionary *)e {"):]
 scripted = scripted[:scripted.index("\n}\n") + 3]
+scripted_pan = view[view.index("- (BOOL)scriptedPan:(BubblePopTouchKind)kind"):]
+scripted_pan = scripted_pan[:scripted_pan.index("\n}\n") + 3]
+check("a scripted drag in the async host cancels the page touch and scrolls through the pan path",
+      "[self scriptedPan:kind at:at now:now]" in view
+      and "BubblePopTouchCancel" in scripted_pan and "bpk_async_pan(_async, 1, 0, 0, now)" in scripted_pan
+      and "bpk_async_pan(_async, 2, dy, 0, now)" in scripted_pan
+      and "bpk_async_pan(_async, 3, 0, _scriptPanVelocity, now)" in scripted_pan)
 check("a scripted touch takes the path of a real touch to the async loop",
       "[self pointer:kind at:" in scripted and "scripted:YES]" in scripted
       and "bpk_async_touch(_async, (uint32_t)kind, point.x, point.y, timestamp, taps)" in pointer

@@ -84,15 +84,28 @@ pub trait Target {
         static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
         ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64()
     }
+    /// Merges `next` into `prev`, an input posted earlier that the render thread has not taken
+    /// yet, when the two can be one (two pointer moves, two pan steps); answers `next` back when
+    /// they cannot. Issue 1553: on the iPhone each touch move cost the render thread about 50 ms
+    /// (an engine touch turn), so 20 moves a second waited 55 to 84 ms each and ticks waited
+    /// behind them; a pointer move that a newer one replaces before it runs is not needed
+    /// (browsers coalesce pointer moves to one for each frame, Pointer Events 3 "coalesced events").
+    fn merge(_prev: &mut Self::Input, next: Self::Input) -> Option<Self::Input> {
+        Some(next)
+    }
     /// The host action that waits (JSON), taken once.
     fn host_action(&mut self) -> Option<String> {
         None
     }
 }
 
+/// One posted input, in a slot that a later input may still merge into until the render thread
+/// takes it (`Target::merge`).
+type Slot<I> = Arc<Mutex<Option<I>>>;
+
 enum Message<I> {
     Tick,
-    Input(I, Instant),
+    Input(Slot<I>, Instant),
     Stop,
 }
 
@@ -113,6 +126,8 @@ struct Stats {
     wake_size: u64,
     /// Ticks the render thread made itself at `Target::next_wake` (the display link was off).
     wake_timer: u64,
+    /// Inputs merged into an input that was still queued (`Target::merge`).
+    inputs_merged: u64,
     /// Display ticks that posted no tick (`frame_policy::post_tick` false).
     ticks_not_posted: u64,
 }
@@ -156,6 +171,9 @@ pub struct Async<I: Send + 'static> {
     shared: Arc<Mutex<Shared>>,
     /// `Target::input_name` and `Target::input_needs_tick` of the loop.
     describe: fn(&I) -> (&'static str, bool),
+    merge: fn(&mut I, I) -> Option<I>,
+    /// The slot of the input posted last: a newer input may merge into it while it is queued.
+    last_slot: Mutex<Option<Slot<I>>>,
     queue: mpsc::Sender<Message<I>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -184,7 +202,7 @@ impl<I: Send + 'static> Async<I> {
             run(&mut target, &inner, &messages, &record);
         })?;
         let describe: fn(&I) -> (&'static str, bool) = |input| (T::input_name(input), T::input_needs_tick(input));
-        Ok(Self { shared, describe, queue, thread: Some(thread) })
+        Ok(Self { shared, describe, merge: T::merge, last_slot: Mutex::new(None), queue, thread: Some(thread) })
     }
 
     fn with<T>(&self, body: impl FnOnce(&mut Shared) -> T) -> T {
@@ -267,15 +285,35 @@ impl<I: Send + 'static> Async<I> {
     /// behind the input in the queue.
     pub fn input(&self, input: I) -> u32 {
         let (name, needs_tick) = (self.describe)(&input);
-        let sent = self.with(|s| {
+        let mut last = self.last_slot.lock().unwrap();
+        let mut input = Some(input);
+        if let Some(slot) = last.as_ref() {
+            let mut queued = slot.lock().unwrap();
+            if let Some(prev) = queued.as_mut() {
+                input = (self.merge)(prev, input.take().expect("an input"));
+            }
+        }
+        let Some(input) = input else {
+            // Merged into the queued input: no new message.
+            self.with(|s| {
+                s.stats.inputs_merged += 1;
+                if needs_tick {
+                    s.wanted = true;
+                    s.input_since_tick = Some(name);
+                }
+            });
+            return TICK_AGAIN;
+        };
+        self.with(|s| {
             s.inputs_pending += 1;
             if needs_tick {
                 s.wanted = true;
                 s.input_since_tick = Some(name);
             }
-            true
         });
-        if sent && self.queue.send(Message::Input(input, Instant::now())).is_err() {
+        let slot: Slot<I> = Arc::new(Mutex::new(Some(input)));
+        *last = Some(slot.clone());
+        if self.queue.send(Message::Input(slot, Instant::now())).is_err() {
             self.with(|s| s.inputs_pending -= 1);
             return 0;
         }
@@ -447,10 +485,17 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
                 }
                 s.stats.ticks_run += 1;
             }
-            Some(Message::Input(input, posted)) => {
+            Some(Message::Input(slot, posted)) => {
                 let waited = start.duration_since(posted).as_secs_f64() * 1000.0;
-                mark_busy(shared, Some(T::input_name(&input)));
-                let bits = target.input(input);
+                // Taken under the slot's lock: no input merges into it after this.
+                let input = slot.lock().unwrap().take();
+                let bits = match input {
+                    Some(input) => {
+                        mark_busy(shared, Some(T::input_name(&input)));
+                        target.input(input)
+                    }
+                    None => 0,
+                };
                 // An input's answer does not say whether the loop keeps ticking: `wanted` (set
                 // when the input was posted) asks for the tick that shows its result.
                 publish(target, shared, bits & !TICK_AGAIN);
@@ -487,7 +532,7 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
                 "inputs":st.inputs,"presented":st.presented,"renderMessageMsMax":r(st.message_ms_max),
                 "inputQueueWaitMsMax":r(st.queue_wait_ms_max),
                 "wakes":{"first":st.wake_first,"input":st.wake_input,"again":st.wake_again,
-                    "size":st.wake_size,"timer":st.wake_timer},"ticksNotPosted":st.ticks_not_posted}}).to_string());
+                    "size":st.wake_size,"timer":st.wake_timer},"ticksNotPosted":st.ticks_not_posted,"inputsMerged":st.inputs_merged}}).to_string());
         }
     }
     shared.lock().unwrap().stopped = true;
@@ -531,6 +576,15 @@ mod tests {
         }
         fn input_needs_tick(input: &u32) -> bool {
             *input != 9
+        }
+        fn merge(prev: &mut u32, next: u32) -> Option<u32> {
+            // 50..59: moves; a newer move replaces a queued one
+            if (50..60).contains(prev) && (50..60).contains(&next) {
+                *prev = next;
+                None
+            } else {
+                Some(next)
+            }
         }
         fn next_wake(&mut self) -> Option<f64> {
             self.wakes.lock().unwrap().pop()
@@ -715,6 +769,29 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(engine_ticks(&log), 2, "the retry ran");
         assert_ne!(a.shared.lock().unwrap().stats.presented, 0);
+    }
+
+    /// Issue 1553: moves posted while the render thread is busy merge into the queued move, so the
+    /// render thread runs the newest one once; a move after another kind of input is not merged
+    /// across it, and the order of kinds stays.
+    #[test]
+    fn queued_moves_merge_and_keep_the_order_of_other_inputs() {
+        let (a, log, gate) = start(0, false);
+        gate.store(true, Ordering::SeqCst);
+        a.tick(facts(1.0)); // the render thread waits in this tick
+        std::thread::sleep(Duration::from_millis(20));
+        a.input(2); // down
+        for m in 50..56 {
+            a.input(m);
+        }
+        a.input(3); // up
+        a.input(57);
+        gate.store(false, Ordering::SeqCst);
+        settle(&a);
+        let log = log.lock().unwrap().clone();
+        assert_eq!(log[1..], ["input 2", "input 55", "input 3", "input 57"], "{log:?}");
+        assert_eq!(a.shared.lock().unwrap().stats.inputs_merged, 5);
+        assert_eq!(a.shared.lock().unwrap().inputs_pending, 0);
     }
 
     #[test]
