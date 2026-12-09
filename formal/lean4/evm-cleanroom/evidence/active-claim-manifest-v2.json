@@ -19,7 +19,7 @@
     "EVMCleanroom/MemoryGas.lean": "cd52b70946e13e005b1242b8734720eed748f072",
     "EVMCleanroom/EELSBridge.lean": "56913328b037db8e48d43b1e47719922b795868d",
     "EVMCleanroom/TxAccounting.lean": "53f4f80178d2dc74ae1bb70d9d51cc6af0d84345",
-    "EVMCleanroom/CLI.lean": "67b934bf0b4d3cb4f7eb5c6b8342a41f3608012d",
+    "EVMCleanroom/CLI.lean": "d73577e38cbffb077ceaa47c9821aea2bd53ada0",
     "EVMCleanroom.lean": "4b006a6bf0764471af5a86895a2cc5fbb3b49611",
     "scripts/eels/run-lean-contract-state-tests.mjs": "5ad7f6042bedf508f3847ac4d999caf2134e1394",
     "scripts/eels/contract-selftest.mjs": "c77302841e95f37c60d84e98aa839eb7749263ed",
@@ -93,7 +93,7 @@
     "scripts/rpc/evidence/ethereum-mainnet-26473707-swaprouter-factory.json": "f65142e9ea2680bcae1f37a08474b0220b8e671f",
     "scripts/rpc/evidence/ethereum-mainnet-26473707-swaprouter-code-proof.json": "63e3d0056f977342910b11b5977b0ba8081a6825",
     "scripts/rpc/evidence/ethereum-sepolia-12191766-swaprouter02-factory.json": "a3ea5a1a4a2c118a32e92c9aeee7c05c4f2a9de2",
-    "EVMCleanroom/CallTransaction.lean": "4186d5e8506f2f0846ba01bde9d660526c92c56f",
+    "EVMCleanroom/CallTransaction.lean": "1a5d2a105afd4293099fd28b24fb6a332960bd78",
     "EVMCleanroom/CallTransactionProofs.lean": "0e140cd15c3b2bb6b565bacc20e84dc96dbce830",
     "EVMCleanroom/HashLogProofs.lean": "71107d9dcdae0cd7fa5246607dee95ddff1ff37c",
     "EVMCleanroom/HashLogTests.lean": "bb5929112dfebaa2e70ca2c29fbd47eea360d97e",
@@ -101,7 +101,7 @@
     "README.md": "ab2b2a808ca989753e277fa101525cc327505652",
     "evidence/historical-1cat-shanghai-19100013.json": "2aea250f921b10e9ad22abd8fc68314d1ac610f0",
     "scripts/differential/hash-log.mjs": "91703959a8c3c60b9f61d1bda54d69eeb59e87a8",
-    "scripts/eels/call-transaction-differential.mjs": "e32c075294cee7f891033ffafbcd51f803722cac",
+    "scripts/eels/call-transaction-differential.mjs": "96cf5a498409546b3b1a68ed9fc9240321fce7f3",
     "scripts/eels/replay-authenticated-contract.mjs": "4b0f7257abbb96a2fbee8003c42aa1f9ba9d33f3",
     "SOUNDNESS.md": "6e751b3413efc1e655c4f81a63b392273e5c2482",
     "ROADMAP.md": "bcf5b808df8f645cdb7deefb13459ca9d078001f",
@@ -138,7 +138,7 @@
     "EVMCleanroom/TransactionCodec.lean": "9ede7f7f3bb35d2b8cae37f973d6df9aca36ae36",
     "EVMCleanroom/TransactionList.lean": "f5a78cbea6216c2a543bf7bebfd5fa30faa9e336",
     "EVMCleanroom/TransactionListCLI.lean": "84312831746c588cceb7c9b0574e6512c4fe97d4",
-    "EVMCleanroom/TransactionListProofs.lean": "3e8e228d335849cae72acf66f5365f6aa116f6fa",
+    "EVMCleanroom/TransactionListProofs.lean": "025a6ef500f4ce5319402d59366b7be076a9b3d5",
     "EVMCleanroom/TransactionListTests.lean": "84e5661d8b6b3b9b32d96c1601e4566390f0ee0f",
     "evidence/active-london-claims.json": "e4cc502481594eca10853e5c87bf43a20062e77d",
     "lakefile-london.toml": "1499bba3f28b0cc01e37575113b4be6fe51197e1",
@@ -168,9 +168,9 @@
     "evidence/mpt-upstream-rlp-invalid.json": "21d0b2d14332292c9a9bd5becb73ad6a5bacba62",
     "evidence/mpt-upstream-rlp-valid.json": "cb0d9fd399f140d6bab9d411033f8be131df8df0",
     "evidence/mpt-upstream-secure-trie.json": "473f96419a49ca6493a1460f93f46b254fb095a7",
-    "evidence/witness-source-manifest.json": "2e327dd1803e079a312a782b540c7f6573cfca1b",
+    "evidence/witness-source-manifest.json": "d6a7076d9ed060a8157a7068d2db3a98d7c7e1a7",
     "lakefile-witness.toml": "cec738d6474febe6858e0171df2bd29ef50c6288",
-    "scripts/check-witness-axioms.py": "a4996c20ff796838679afe53926c3be8b82c7f79",
+    "scripts/check-witness-axioms.py": "7b47a991f6f753e07a5c8594d4afe53dd416268d",
     "scripts/witness/README.md": "3139a47f208b7e13152b7e011151b1037f1fff38",
     "scripts/witness/corpus.mjs": "ca5f362bdeae00b2155d9d7689c2294a7e03b873",
     "scripts/witness/oracle.mjs": "8242ed0c5707b841bbaf7c26aac94afefbe5af81",
@@ -2647,8 +2647,8 @@
       "source_symbol": "witnessWorld_fresh_warmth",
       "source": "EVMCleanroom/TransactionListProofs.lean",
       "axioms_printed": [],
-      "scope": "Kind: executable transaction boundary. Says: initial warmth is determined only by the new transaction's sender, recipient, beneficiary, precompile range and access list; slot warmth is precisely the new access list, with no earlier world involved. Does not say: that the externally supplied access list is valid.",
-      "provenance": "Actual Lean 4.33.1 #print axioms observed on 24 November 2026 in transaction-list-proof-guards-build-5.log; defining source Git blob 3e8e228d335849cae72acf66f5365f6aa116f6fa. The dedicated and complete active compiler-output gates recheck these exact local-model claims."
+      "scope": "Kind: executable transaction boundary. Says: initial warmth is determined only by the new transaction's sender, recipient, beneficiary, fork precompile set (including Osaka P256VERIFY) and access list; slot warmth is precisely the new access list, with no earlier world involved. Does not say: that the externally supplied access list is valid.",
+      "provenance": "Actual Lean 4.33.1 #print axioms (no axioms) in https://github.com/danbri/factoidal-core/actions/runs/48357386582/job/148494242229, tested merge 9e7d42db00dded2fbc16d251b23aaa70fbab122a, identical tree 947cad7592a8110213467dbdd63ced8fe6fa1209 to head 35b4a366983d6edee5b1de3b13953fdaf7dbeca4; defining source Git blob 025a6ef500f4ce5319402d59366b7be076a9b3d5. Fresh dedicated and complete active compiler-output gates remain mandatory."
     },
     {
       "name": "EVMCleanroom.TransactionList.finish_cumulativeGasUsed",
@@ -5070,5 +5070,37 @@
     "runtime_source_modules": 422,
     "source_pins": 170,
     "prior_runtime_evidence": "evidence/2026-11-25-mpt-witness/pre-import-pruning/"
+  },
+  "scoreboard_osaka_warmth_revision": {
+    "supersededClaim": {
+      "name": "EVMCleanroom.TransactionList.witnessWorld_fresh_warmth",
+      "source_symbol": "witnessWorld_fresh_warmth",
+      "source": "EVMCleanroom/TransactionListProofs.lean",
+      "axioms_printed": [],
+      "scope": "Kind: executable transaction boundary. Says: initial warmth is determined only by the new transaction's sender, recipient, beneficiary, precompile range and access list; slot warmth is precisely the new access list, with no earlier world involved. Does not say: that the externally supplied access list is valid.",
+      "provenance": "Actual Lean 4.33.1 #print axioms observed on 24 November 2026 in transaction-list-proof-guards-build-5.log; defining source Git blob 3e8e228d335849cae72acf66f5365f6aa116f6fa. The dedicated and complete active compiler-output gates recheck these exact local-model claims."
+    },
+    "testedHead": "35b4a366983d6edee5b1de3b13953fdaf7dbeca4",
+    "testedMerge": "9e7d42db00dded2fbc16d251b23aaa70fbab122a",
+    "testedTree": "947cad7592a8110213467dbdd63ced8fe6fa1209",
+    "actualSelectedAxiomSetsMatched": 324,
+    "newScoreboardTheorems": [
+      {
+        "name": "EVMCleanroom.CallTransaction.witnessWorld_precompile_warm",
+        "axioms_printed": [
+          "Quot.sound",
+          "propext"
+        ]
+      },
+      {
+        "name": "EVMCleanroom.CallTransaction.witnessWorld_osaka_p256_warm",
+        "axioms_printed": [
+          "Quot.sound",
+          "propext"
+        ]
+      }
+    ],
+    "source": "https://github.com/danbri/factoidal-core/actions/runs/48357386542/job/148494241166",
+    "status": "prior exact-tree compiler reports observed; full successor gates pending"
   }
 }
