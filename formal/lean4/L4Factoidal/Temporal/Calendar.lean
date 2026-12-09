@@ -511,8 +511,11 @@ def monthDayReference (c : Cal) (code : Nat × Bool) (d : Nat) : Option (Int × 
 def maxDays (c : Cal) (code : Nat × Bool) : Nat := Id.run do
   let (y0, _, _) := fromRd c (rdOfIso 1972 12 31)
   let mut n := 0
-  for k in [0:40] do
+  -- the reference years: back to 1900, then forward to 2035 (monthDayReference)
+  for k in [0:80] do
     if let some m := ordinalOf c (y0 - k) code then n := max n (daysInMonth c (y0 - k) m)
+  for k in [1:70] do
+    if let some m := ordinalOf c (y0 + k) code then n := max n (daysInMonth c (y0 + k) m)
   return n
 
 /-- CalendarMonthDayFromFields: the reference ISO date. With a year, the month and day are
