@@ -641,3 +641,13 @@ See [`docs/20261201-ios-bubblepopview.md`](../../docs/20261201-ios-bubblepopview
   page is `foafnaut://app/first`. Measured runs need `-BubblePopStartPage bundled`, which
   `tools/ios/phone.sh run` and `runs` add unless the run names a start page. Record:
   `docs/designissues/2026-12-08-foafnaut-start-page-feeds.md`.
+
+## Trap: a dropped loop answer loses the host action (2026-12-09)
+
+`FrameLoop::take_browser_bits` ends with `wake_bits`, which clears the "host action waits" flag and
+returns it as `LOOP_HOST_ACTION`. A caller that drops the answer loses the action. `follow_page_form`
+did this, so the pod token that the Settings form saves (`{"podToken":...}`) never reached
+`takeHostAction`, and the Keychain kept nothing: Settings showed "Access token: set", then "not set"
+after a restart. Cost: one owner test round on the phone (2026-12-09). Fix 35406141ea: a caller that
+does not answer the bits calls `note_browser_bits`, which keeps the flag for the tick. Confirmed on the
+iPhone the same day: "Access token: set" after the app was closed and opened again.
