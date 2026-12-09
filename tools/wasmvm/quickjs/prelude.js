@@ -13281,7 +13281,7 @@
     };
     const formatOf = f => { const x = domString(f); if (!formatNames.includes(x)) throw new TypeError(`KeyFormat: '${x}' is not a valid enum value`); return x; };
     // JsonWebKey (WebIDL dictionary, members in lexicographic order).
-    const jwkMembers = ['alg', 'crv', 'd', 'dp', 'dq', 'e', 'ext', 'k', 'key_ops', 'kty', 'n', 'oth', 'p', 'q', 'qi', 'use', 'x', 'y'];
+    const jwkMembers = ['alg', 'crv', 'd', 'dp', 'dq', 'e', 'ext', 'k', 'key_ops', 'kty', 'n', 'oth', 'p', 'priv', 'pub', 'q', 'qi', 'use', 'x', 'y'];
     const jwkPairs = o => {
       const out = [];
       if (o === null || o === undefined) return out;
