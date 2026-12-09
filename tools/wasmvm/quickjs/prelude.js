@@ -3114,6 +3114,42 @@
       close() { if (!this[K].closed) { this[K].closed = true; q.push(94, 4, this[K].id); later(); } }
     }
     class TextMetrics { constructor() { throw new TypeError('Illegal constructor'); } }
+    // Enhanced TextMetrics (proposal https://github.com/fserb/canvas2D/blob/master/spec/enhanced-textmetrics.md,
+    // issue 1586): each method asks Lean (PageCanvas TextClusters) about the measured text
+    const metricsOf = new WeakMap();
+    const textAt = (m, what, a, b) => {
+      const st = metricsOf.get(m);
+      if (!st) throw new TypeError('Illegal invocation');
+      return nums(ask([12, st.id, 0, 1, 2, 3, 4, what, a, b], [st.text, st.font, st.align, st.baseline, st.direction]));
+    };
+    // an index argument: a negative number is a TypeError; one past the text's length an IndexSizeError
+    const indexArg = (v, name) => {
+      const x = Number(v);
+      if (!(x >= 0)) throw new TypeError("Failed to execute '" + name + "' on 'TextMetrics': The index is negative.");
+      return Math.trunc(x);
+    };
+    const textLength = m => metricsOf.get(m).text.length;
+    define(TextMetrics.prototype, 'getIndexFromOffset', function getIndexFromOffset(offset) {
+      need(arguments.length, 1, 'getIndexFromOffset');
+      return textAt(this, 1, Number(offset), 0)[0] ?? 0;
+    });
+    define(TextMetrics.prototype, 'getSelectionRects', function getSelectionRects(start, end) {
+      need(arguments.length, 2, 'getSelectionRects');
+      const a = indexArg(start, 'getSelectionRects'), b = indexArg(end, 'getSelectionRects');
+      if (!metricsOf.get(this)) throw new TypeError('Illegal invocation');
+      if (a > textLength(this) || b > textLength(this)) throw new DOMException('The index is past the end of the text.', 'IndexSizeError');
+      const v = textAt(this, 2, a, b), out = [];
+      for (let i = 0; i + 3 < v.length; i += 4) out.push(new DOMRect(v[i], v[i + 1], v[i + 2], v[i + 3]));
+      return out;
+    });
+    define(TextMetrics.prototype, 'getActualBoundingBox', function getActualBoundingBox(start, end) {
+      need(arguments.length, 2, 'getActualBoundingBox');
+      const a = indexArg(start, 'getActualBoundingBox'), b = indexArg(end, 'getActualBoundingBox');
+      if (!metricsOf.get(this)) throw new TypeError('Illegal invocation');
+      if (a >= textLength(this) || b > textLength(this)) throw new DOMException('The index is past the end of the text.', 'IndexSizeError');
+      const v = textAt(this, 3, a, b);
+      return new DOMRect(v[0] ?? 0, v[1] ?? 0, v[2] ?? 0, v[3] ?? 0);
+    });
     // HTML §4.12.5.2 ImageBitmapRenderingContext: the canvas shows the ImageBitmap transferred to
     // it (drawn over the canvas's size on the canvas's bitmap in Lean), and the ImageBitmap is
     // detached; null shows transparent black.
@@ -3313,6 +3349,9 @@
       const v = nums(ask([3, s.id, 0], [String(t)]));
       const m = Object.create(TextMetrics.prototype);
       metricNames.forEach((k, i) => Object.defineProperty(m, k, { value: v[i] ?? 0, enumerable: true }));
+      // the text and the state of this call, for the enhanced TextMetrics methods (Lean
+      // TextClusters, query 12)
+      metricsOf.set(m, { id: s.id, text: String(t), font: this.font, align: this.textAlign, baseline: this.textBaseline, direction: this.direction });
       return m;
     });
     define(P, 'drawImage', function (img, ...a) {
