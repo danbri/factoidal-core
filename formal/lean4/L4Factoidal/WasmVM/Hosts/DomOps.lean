@@ -368,6 +368,38 @@ def selectionDoc : Nat := 0
 def setSelection (rid : Option Nat) (dir : Nat) : Op Unit :=
   modify fun s => { s with selection := rid, selDirection := dir }
 
+/-- The document that holds node `n`: the root of its tree when that is a document, else
+the page's document (0). A frame's document is a root of its own in the arena. -/
+def ownerDoc (d : Dom) (n : Nat) : Nat := Id.run do
+  let mut cur := n
+  for _ in [0:d.size + 1] do
+    if cur ≥ d.size then return 0
+    match (d.get cur).parent with
+    | some p => cur := p
+    | none => return if (d.get cur).type == .document then cur else 0
+  return 0
+
+/-- Make `doc`'s selection and editing flags the current ones (`HostEdits.selectionDoc`):
+the current ones are kept for their document, and a document with none has no selection
+and the initial flags. -/
+def useDoc (s : State) (doc : Nat) : State :=
+  let cur := s.hostEdits.selectionDoc
+  if cur == doc then s else
+  let kept := (s.hostEdits.docStates.filter (·.1 != cur)).push (cur, s.selection, s.selDirection, s.edit)
+  let (sel, dir, fl) := match kept.find? (·.1 == doc) with
+    | some (_, sel, dir, fl) => (sel, dir, fl)
+    | none => (none, 0, {})
+  { s with selection := sel, selDirection := dir, edit := fl,
+           hostEdits := { s.hostEdits with selectionDoc := doc, docStates := kept.filter (·.1 != doc) } }
+
+/-- After `useDoc s d`, `d` is the current document. -/
+theorem useDoc_current (s : State) (d : Nat) : (useDoc s d).hostEdits.selectionDoc = d := by
+  unfold useDoc
+  dsimp only
+  split
+  · rename_i h; exact beq_iff_eq.mp h
+  · split <;> rfl
+
 /-- Anchor and focus of the selection's range: the start and end, swapped when backwards. -/
 def anchorFocus (s : State) : Option (BP × BP) := do
   let rid ← s.selection
@@ -842,6 +874,13 @@ def domOpM (id op : Nat) (q : String) : Op String := do
     -- the property names of a computed style (`ComputedGeneric.namesText`): the page
     -- reads the value of the k-th name with measure op 200 + k
     return L4Factoidal.Rendering.ComputedGeneric.namesText
+  | 158 =>
+    -- make document `id`'s selection and editing flags the current ones (`useDoc`); the
+    -- answer is the document that was current
+    let s ← get
+    if id != 0 && (id ≥ s.dom.size || (s.dom.get id).type != .document) then throw (-2)
+    set (useDoc s id)
+    return toString s.hostEdits.selectionDoc
   | 157 =>
     -- the mutation records of Lean's own changes (`MutationRec`), read once: the glue
     -- queues them for the page's observers; `o` says that an observer observes a node
@@ -1369,7 +1408,8 @@ active range and flags are kept. -/
 def editRun {α : Type} (ix : L4Factoidal.Rendering.CSS.RuleIndex) (prog : L4Factoidal.DOM.Editing.M α) : Op α := do
   let s ← get
   let sel := s.selection.bind fun k => (s.live.ranges[k]?).join
-  let ed := L4Factoidal.DOM.Editing.Ed.start s.dom sel s.edit { sheet := editSheet ix }
+  let ed := { L4Factoidal.DOM.Editing.Ed.start s.dom sel s.edit { sheet := editSheet ix } with
+    doc := s.hostEdits.selectionDoc }
   let (a, ed) := prog.run ed
   let log := ed.log
   let size := ed.dom.size
@@ -1403,10 +1443,20 @@ def editRun {α : Type} (ix : L4Factoidal.Rendering.CSS.RuleIndex) (prog : L4Fac
 
 /-- The editing state of the page for a decision that reads no style. -/
 def editView (s : State) : L4Factoidal.DOM.Editing.Ed :=
-  L4Factoidal.DOM.Editing.Ed.start s.dom (s.selection.bind fun k => (s.live.ranges[k]?).join) s.edit {}
+  { L4Factoidal.DOM.Editing.Ed.start s.dom (s.selection.bind fun k => (s.live.ranges[k]?).join) s.edit {} with
+    doc := s.hostEdits.selectionDoc }
+
+/-- The document a key edits: that of the focused element, else the current one. -/
+def keyDoc (s : State) : Nat :=
+  match (List.range s.dom.size).find? fun k => (s.dom.get k).states &&& 8 != 0 with
+  | some f => ownerDoc s.dom f
+  | none => s.hostEdits.selectionDoc
+
+/-- The state with the key's document current (`keyDoc`). -/
+def keyView (s : State) : State := useDoc s (keyDoc s)
 
 /-- The editing host a key edits: the affected editing host of the selection. -/
-def keyHost (s : State) : Option Nat := L4Factoidal.DOM.Editing.affectedHost (editView s)
+def keyHost (s : State) : Option Nat := L4Factoidal.DOM.Editing.affectedHost (editView (keyView s))
 
 /-- The editing command of a key where the selection is (`Editing.keyCommandIn`). -/
 def keyCommandOf (s : State) (k : L4Factoidal.DOM.Editing.KeyInput) : Option (String × String) :=
@@ -1506,6 +1556,36 @@ def keyEdits (s : State) : Bool :=
       L4Factoidal.DOM.FormControls.dropDown s.dom f
     | none => false
 
+/-- Op 177 in the current document: `contentEditable` (c), editability (i), design mode
+(d, d1, d0) and the focus of an editing host (f). -/
+def editingHostOp (id : Nat) (q : String) : Op String := do
+  let s ← get
+  let d := s.dom
+  let ed := { L4Factoidal.DOM.Editing.Ed.start d none s.edit {} with doc := s.hostEdits.selectionDoc }
+  match q with
+  | "c" => if id < d.size && (d.get id).type == .element then return L4Factoidal.DOM.Editing.contentEditable d id else throw (-2)
+  | "i" => return if id < d.size && (L4Factoidal.DOM.Editing.isEditable ed id || L4Factoidal.DOM.Editing.isEditingHost ed id) then "1" else "0"
+  | "d" => return if s.edit.design then "on" else "off"
+  | "d1" => set { s with edit := { s.edit with design := true } }; return ""
+  | "d0" => set { s with edit := { s.edit with design := false } }; return ""
+  | "f" =>
+    -- `focus()` of an editing host: the selection moves into it (a caret at its first
+    -- caret position, `Editing.firstCaret`) unless it is in it already
+    if id ≥ d.size || !L4Factoidal.DOM.Editing.isEditingHost ed id then return ""
+    let inside := match s.selection.bind fun k => (s.live.ranges[k]?).join with
+      | some r => d.isInclusiveAncestor id r.start.node
+      | none => false
+    if inside then return ""
+    let bp := L4Factoidal.DOM.Editing.firstCaret ed id
+    let r : Rng := ⟨bp, bp⟩
+    match s.selection with
+    | some k => setRange k r
+    | none =>
+      let rid ← newRange r
+      setSelection (some rid) 1
+    return ""
+  | _ => throw (-2)
+
 /-- `Selection.modify(alter, direction, granularity)` (op 178, `q` the three words): the
 focus moves (`Editing.modifyFocus`), inside the editing host of the selection when there
 is one, else inside the `body`; with "move" the selection collapses there (a selection
@@ -1604,32 +1684,15 @@ def editOpM (ix : L4Factoidal.Rendering.CSS.RuleIndex) (id op : Nat) (q : String
           "\x00" ++ String.ofList r.chars
     | _ => throw (-2)
   | 177 =>
-    let s ← get
-    let d := s.dom
-    let ed := L4Factoidal.DOM.Editing.Ed.start d none s.edit {}
-    match q with
-    | "c" => if id < d.size && (d.get id).type == .element then return L4Factoidal.DOM.Editing.contentEditable d id else throw (-2)
-    | "i" => return b (id < d.size && (L4Factoidal.DOM.Editing.isEditable ed id || L4Factoidal.DOM.Editing.isEditingHost ed id))
-    | "d" => return if s.edit.design then "on" else "off"
-    | "d1" => set { s with edit := { s.edit with design := true } }; return ""
-    | "d0" => set { s with edit := { s.edit with design := false } }; return ""
-    | "f" =>
-      -- `focus()` of an editing host: the selection moves into it (a caret at its first
-      -- caret position, `Editing.firstCaret`) unless it is in it already
-      if id ≥ d.size || !L4Factoidal.DOM.Editing.isEditingHost ed id then return ""
-      let inside := match s.selection.bind fun k => (s.live.ranges[k]?).join with
-        | some r => d.isInclusiveAncestor id r.start.node
-        | none => false
-      if inside then return ""
-      let bp := L4Factoidal.DOM.Editing.firstCaret ed id
-      let r : Rng := ⟨bp, bp⟩
-      match s.selection with
-      | some k => setRange k r
-      | none =>
-        let rid ← newRange r
-        setSelection (some rid) 1
-      return ""
-    | _ => throw (-2)
+    if (q == "i" || q == "f") && id < (← get).dom.size then
+      -- an element's editability and the focus of an editing host are of its own document
+      -- (a frame's has its own design mode and selection)
+      let cur := (← get).hostEdits.selectionDoc
+      modify fun s => useDoc s (ownerDoc s.dom id)
+      let r ← editingHostOp id q
+      modify fun s => useDoc s cur
+      return r
+    editingHostOp id q
   | _ => throw (-2)
 
 /-- Run editing op `op` with the rules of the page's style sheets. -/
@@ -1644,23 +1707,29 @@ def editOp (s : State) (ix : L4Factoidal.Rendering.CSS.RuleIndex) (id op : Nat) 
 and changed the document, and the `input` event to fire (host, `inputType`, `data`). -/
 def editKey (s : State) (ix : L4Factoidal.Rendering.CSS.RuleIndex) (command value : String) :
     State × Bool × Option (Nat × String × Option String) :=
-  match (editRun ix (L4Factoidal.DOM.Editing.execCommandWithEvent command value)).run s with
+  -- in the document of the focus (a frame's, `keyDoc`), then the current one again
+  let cur := s.hostEdits.selectionDoc
+  match (editRun ix (L4Factoidal.DOM.Editing.execCommandWithEvent command value)).run (keyView s) with
   -- a key whose command changed nothing fires no `input` event
-  | .ok ((ok, ev), s') => (s', ok && s'.changes != s.changes, ev)
+  | .ok ((ok, ev), s') => (useDoc s' cur, ok && s'.changes != s.changes, ev)
   | .error _ => (s, false, none)
 
 /-- The target range of the `beforeinput` event of a key's editing command
 (`Editing.targetRange`): the page is not changed. -/
 def editTarget (s : State) (ix : L4Factoidal.Rendering.CSS.RuleIndex) (command value : String) : Option Rng :=
-  let ed := L4Factoidal.DOM.Editing.Ed.start s.dom (s.selection.bind fun k => (s.live.ranges[k]?).join) s.edit
-    { sheet := editSheet ix }
+  let s := keyView s
+  let ed := { L4Factoidal.DOM.Editing.Ed.start s.dom (s.selection.bind fun k => (s.live.ranges[k]?).join) s.edit
+    { sheet := editSheet ix } with doc := s.hostEdits.selectionDoc }
   ((L4Factoidal.DOM.Editing.targetRange command value).run ed).1
 
 /-- ArrowLeft or ArrowRight in an editing host: the selection moves. -/
 def caretMove (s : State) (k : L4Factoidal.DOM.Editing.KeyInput) : State :=
-  match L4Factoidal.DOM.Editing.caretKey (editView s) k, s.selection with
-  | some r, some rid => { s with live := { s.live with ranges := s.live.ranges.set! rid (some r) } }
-  | _, _ => s
+  let cur := s.hostEdits.selectionDoc
+  let s := keyView s
+  let s := match L4Factoidal.DOM.Editing.caretKey (editView s) k, s.selection with
+    | some r, some rid => { s with live := { s.live with ranges := s.live.ranges.set! rid (some r) } }
+    | _, _ => s
+  useDoc s cur
 
 /-- Run op `op`: the state after it (unchanged when it throws) and the answer. -/
 def domOp (s : State) (id op : Nat) (q : String) : State × Except Int String :=

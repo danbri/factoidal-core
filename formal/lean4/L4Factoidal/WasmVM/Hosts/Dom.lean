@@ -222,6 +222,14 @@ structure HostEdits where
   clipboard : List Char := []
   /-- The undo history of each text control that a command edited, by element. -/
   textHistories : Array (Nat × L4Factoidal.DOM.Editing.TextHistory) := #[]
+  /-- The document whose selection and editing flags are `State.selection`,
+  `State.selDirection` and `State.edit` (Selection API §2: each document has its own
+  selection; the editing flags, design mode included, are of one document). The page's
+  document is 0. -/
+  selectionDoc : Nat := 0
+  /-- The selection, its direction and the editing flags of each other document that has
+  had them (`DomOps.useDoc`). -/
+  docStates : Array (Nat × Option Nat × Nat × L4Factoidal.DOM.Editing.Flags) := #[]
   deriving Inhabited
 
 /-- The host's state: the arena and what the page asked for. -/

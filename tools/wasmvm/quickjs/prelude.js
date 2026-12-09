@@ -4293,6 +4293,8 @@
     const own = { document: () => wrap(cell.doc), window: () => w, self: () => w, frames: () => w, globalThis: () => w,
       parent: () => parentOfDoc(cell.doc), top: () => window, frameElement: () => wrap(info(cell.doc, 12)), length: () => 0,
       location: () => frameLocation(cell.doc), postMessage: () => post,
+      // the frame document's own selection (Selection API §2)
+      getSelection: () => function getSelection() { return selectionOfDoc(cell.doc); },
       // a navigable that a form or window.open made (Lean's Hosts.Dom.Auxiliary): its opener,
       // and `closed`/`close()` (node_query 163 "s"/"c"); for a frame's window close() does nothing
       opener: () => { const a = auxOf(cell.doc); return a !== null && a.opener ? window : null; },
@@ -16586,6 +16588,26 @@
   // ---- Selection (Selection API): one per document with a browsing context ----------------
   class Selection { constructor() { throw new TypeError('Illegal constructor'); } }
   const selection = Object.create(Selection.prototype);
+  // Each document with a browsing context has its own selection and editing flags (Selection
+  // API §2; a frame's design mode is its own). Lean keeps them (Hosts.Dom.useDoc): op 158 makes
+  // a document's the current ones. `curDoc` mirrors Lean's current document; only this glue
+  // changes it, and Lean's key edits restore it.
+  let curDoc = 0;
+  const inDoc = (doc, f) => {
+    if (doc === curDoc) return f();
+    const prev = curDoc;
+    n.query(doc, 158, ''); curDoc = doc;
+    try { return f(); } finally { n.query(prev, 158, ''); curDoc = prev; }
+  };
+  // the number of a document of this realm with a browsing context (the page's is 0), or null
+  const docNumber = d => d === document ? 0 : (d instanceof Document && info(nodeId(d), 12) >= 0 ? nodeId(d) : null);
+  const selectionDoc = new WeakMap([[selection, 0]]), docSelections = new Map([[0, selection]]);
+  const selectionOfDoc = k => {
+    let sel = docSelections.get(k);
+    if (!sel) { sel = Object.create(Selection.prototype); selectionDoc.set(sel, k); docSelections.set(k, sel); }
+    return sel;
+  };
+  const onDoc = f => function (...args) { return inDoc(selectionDoc.get(this) ?? 0, () => f.apply(this, args)); };
   const selState = () => { const r = op(0, 140); if (r === null) return null; const [k, dir] = r.split(' ').map(Number); return { k, dir, b: boundsOf(k) }; };
   const collapsedB = b => b[0] === b[2] && b[1] === b[3];
   // Selection API §3: a change of the selection queues a task to fire selectionchange at the
@@ -16620,8 +16642,8 @@
     modify(alter = '', direction = '', granularity = '') { n.query(0, 178, [alter, direction, granularity].map(String).join(' ')); },
     getComposedRanges() { const s = selState(); return s ? [new StaticRange({ startContainer: wrap(s.b[0]), startOffset: s.b[1], endContainer: wrap(s.b[2]), endOffset: s.b[3] })] : []; },
     toString() { const s = selState(); return s ? op(s.k, 111) : ''; },
-  })) define(Selection.prototype, k, ['addRange', 'removeRange', 'removeAllRanges', 'empty', 'collapse', 'setPosition', 'collapseToStart',
-    'collapseToEnd', 'extend', 'setBaseAndExtent', 'selectAllChildren', 'deleteFromDocument', 'modify'].includes(k) ? selChanging(f) : f);
+  })) define(Selection.prototype, k, onDoc(['addRange', 'removeRange', 'removeAllRanges', 'empty', 'collapse', 'setPosition', 'collapseToStart',
+    'collapseToEnd', 'extend', 'setBaseAndExtent', 'selectAllChildren', 'deleteFromDocument', 'modify'].includes(k) ? selChanging(f) : f));
   for (const [k, f] of Object.entries({
     anchorNode() { const s = selState(); return s ? wrap(s.dir === 2 ? s.b[2] : s.b[0]) : null; },
     anchorOffset() { const s = selState(); return s ? (s.dir === 2 ? s.b[3] : s.b[1]) : 0; },
@@ -16631,9 +16653,14 @@
     rangeCount() { return selState() ? 1 : 0; },
     type() { const s = selState(); return !s ? 'None' : collapsedB(s.b) ? 'Caret' : 'Range'; },
     direction() { const s = selState(); return !s || collapsedB(s.b) || s.dir === 0 ? 'none' : s.dir === 2 ? 'backward' : 'forward'; },
-  })) Object.defineProperty(Selection.prototype, k, { get: f, configurable: true, enumerable: true });
-  const getSelection = function () { return this === undefined || this === window || this === document ? selection : null; };
-  define(Document.prototype, 'getSelection', function () { return this === document ? selection : null; });
+  })) Object.defineProperty(Selection.prototype, k, { get: onDoc(f), configurable: true, enumerable: true });
+  // a frame's own scripts call getSelection() with their document as `document` (scriptDocument)
+  const getSelection = function () {
+    if (this !== undefined && this !== window && this !== document) return null;
+    const k = scriptDocument !== null ? docNumber(scriptDocument) : 0;
+    return k === null ? null : selectionOfDoc(k);
+  };
+  define(Document.prototype, 'getSelection', function () { const k = docNumber(this); return k === null ? null : selectionOfDoc(k); });
   // ---- Editing (W3C Editing APIs draft): execCommand and the queryCommand methods ----------
   // The algorithms are the engine's (DOM.Editing, node_query ops 175 to 177); this is the
   // WebIDL glue. No method throws for a command name: an unknown command answers false or ''.
@@ -16683,7 +16710,9 @@
   for (const [k, f] of Object.entries({
     execCommand(commandId, showUI = false, value = '') {
       needArgs(arguments, 1, 'execCommand');
-      if (this !== document) return false;
+      const k = docNumber(this);
+      if (k === null) return false;
+      if (k !== curDoc) return inDoc(k, () => this.execCommand(commandId, showUI, value));
       const control = editControl();
       if (control !== null) {
         const done = controlCommand(control, commandId, value);
@@ -16703,7 +16732,9 @@
     },
     queryCommandEnabled(commandId) {
       needArgs(arguments, 1, 'queryCommandEnabled');
-      if (this !== document) return false;
+      const k = docNumber(this);
+      if (k === null) return false;
+      if (k !== curDoc) return inDoc(k, () => this.queryCommandEnabled(commandId));
       const control = editControl();
       if (control !== null) {
         const command = String(commandId).toLowerCase();
@@ -16712,10 +16743,10 @@
       }
       return editQuery(176, 'e\u0000' + String(commandId)) === '1';
     },
-    queryCommandIndeterm(commandId) { needArgs(arguments, 1, 'queryCommandIndeterm'); return this === document && editQuery(176, 'i\u0000' + String(commandId)) === '1'; },
-    queryCommandState(commandId) { needArgs(arguments, 1, 'queryCommandState'); return this === document && editQuery(176, 's\u0000' + String(commandId)) === '1'; },
+    queryCommandIndeterm(commandId) { needArgs(arguments, 1, 'queryCommandIndeterm'); const k = docNumber(this); return k !== null && inDoc(k, () => editQuery(176, 'i\u0000' + String(commandId)) === '1'); },
+    queryCommandState(commandId) { needArgs(arguments, 1, 'queryCommandState'); const k = docNumber(this); return k !== null && inDoc(k, () => editQuery(176, 's\u0000' + String(commandId)) === '1'); },
     queryCommandSupported(commandId) { needArgs(arguments, 1, 'queryCommandSupported'); return editQuery(176, 'u\u0000' + String(commandId)) === '1'; },
-    queryCommandValue(commandId) { needArgs(arguments, 1, 'queryCommandValue'); return this === document ? editQuery(176, 'v\u0000' + String(commandId)) : ''; },
+    queryCommandValue(commandId) { needArgs(arguments, 1, 'queryCommandValue'); const k = docNumber(this); return k === null ? '' : inDoc(k, () => editQuery(176, 'v\u0000' + String(commandId))); },
   })) {
     // Web IDL §3.7.6: an operation called on an object that is not a Document throws
     const g = { [k](...a) { if (!(this instanceof Document)) throw new TypeError('Illegal invocation'); return f.apply(this, a); } }[k];
@@ -16723,8 +16754,8 @@
     define(Document.prototype, k, g);
   }
   Object.defineProperty(Document.prototype, 'designMode', {
-    get() { if (!(this instanceof Document)) throw new TypeError('Illegal invocation'); return this === document ? editQuery(177, 'd') : 'off'; },
-    set(v) { if (!(this instanceof Document)) throw new TypeError('Illegal invocation'); v = String(v).toLowerCase(); if (this === document && (v === 'on' || v === 'off')) n.query(0, 177, v === 'on' ? 'd1' : 'd0'); },
+    get() { if (!(this instanceof Document)) throw new TypeError('Illegal invocation'); const k = docNumber(this); return k === null ? 'off' : inDoc(k, () => editQuery(177, 'd')); },
+    set(v) { if (!(this instanceof Document)) throw new TypeError('Illegal invocation'); v = String(v).toLowerCase(); const k = docNumber(this); if (k !== null && (v === 'on' || v === 'off')) inDoc(k, () => n.query(0, 177, v === 'on' ? 'd1' : 'd0')); },
     configurable: true, enumerable: true });
   // The page of a script session does not scroll (as window.scrollTo): nothing to bring into view.
   if (!('scrollIntoView' in Element.prototype)) define(Element.prototype, 'scrollIntoView', function scrollIntoView() {});

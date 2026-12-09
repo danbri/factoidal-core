@@ -203,12 +203,13 @@ def isSelectPart (d : Dom) (n : NodeId) : Bool :=
   isHtmlEl d n && ["select", "option", "optgroup"].contains (d.get n).lname
 
 /-- "Editing host": an HTML element with `contenteditable` true (or plaintext-only), or a
-child HTML element of a document in design mode. -/
+child HTML element of the editing state's document (`Ed.doc`) in design mode. -/
 def isEditingHost (e : Ed) (n : NodeId) : Bool :=
   isHtmlEl e.dom n && !isSelectPart e.dom n &&
     (contentEditable e.dom n == "true" || contentEditable e.dom n == "plaintext-only" ||
       (e.design && match parentOf e.dom n with
-        | some p => (e.dom.get p).type == .document
+        -- design mode is of one document (`Ed.doc`): a frame's has its own
+        | some p => p == e.doc && (e.dom.get p).type == .document
         | none => false))
 
 /-- "Editable": not an editing host, not `contenteditable=false`, its parent an editing
