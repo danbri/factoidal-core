@@ -309,7 +309,7 @@ def keyFields (handle : Nat) (k : Key) : List ByteArray :=
   let algo := k.algo
   let pairs : List (String × String) :=
     (match algo.hash with | some h => [("hash", h.name)] | none => []) ++
-    (if algo.alg == .hmac then [("length", toString algo.length)] else []) ++
+    (if algo.alg == .hmac || algo.alg == .aesGcm then [("length", toString algo.length)] else []) ++
     (if algo.curve != "" then [("namedCurve", algo.curve)] else []) ++
     (if algo.alg.isRsa then [("modulusLength", toString algo.modulusLength),
       ("publicExponent", Crypto.bytesToHex algo.publicExponent)] else [])
@@ -951,7 +951,7 @@ private def runStr (op flags : Nat) (xs : List String) : String :=
 -- crypto.subtle without HACL* (the interpreter cannot call it): the registry, an HMAC key
 -- imported, exported only when extractable, and the errors in order.
 #guard runStr 40 0 ["sign", "ecdsa"] == "ECDSA\nhash:h!"
-#guard runStr 40 0 ["encrypt", "AES-GCM"] == "error -23"
+#guard runStr 40 0 ["encrypt", "AES-CBC"] == "error -23"
 private def subtleRun (s : State) (xs : List String) : State × String :=
   let (s, r) := run s 41 0 (((fields (pack (xs.map (·.toUTF8)))).getD #[]))
   (s, match r with

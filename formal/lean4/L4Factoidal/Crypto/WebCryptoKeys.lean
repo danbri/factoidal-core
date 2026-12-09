@@ -28,6 +28,7 @@ import L4Factoidal.JOSE.Base64Url
 import L4Factoidal.JOSE.Pkcs1
 import L4Factoidal.Crypto.OaepEncoding
 import L4Factoidal.Crypto.PqNative
+import L4Factoidal.Crypto.AesGcmNative
 import Std.Data.HashMap
 
 namespace L4Factoidal.Crypto.WebCryptoKeys
@@ -97,17 +98,18 @@ def KeyType.name : KeyType → String
 (record, "What stays off"). RSA keys are imported, never generated: HACL* has no prime
 generation (`generateKey_rsa_refused`). ML-KEM-768 and ML-KEM-1024 are libcrux's
 (`Crypto.PqNative`; owner, 2026-12-09: "libcrux approved"); the C at the pin has no
-ML-KEM-512. -/
+ML-KEM-512. AES-GCM is HACL*'s Vale assembly on native x86-64 (`Crypto.AesGcmNative`) and is
+refused wherever `AesGcmNative.available` is false (other CPUs, the Wasm engine), as before. -/
 inductive Alg where
   | hmac | hkdf | pbkdf2 | ecdsa | ecdh | ed25519 | x25519 | chacha | rsaPkcs1 | rsaPss | rsaOaep
-  | mlkem768 | mlkem1024
+  | mlkem768 | mlkem1024 | aesGcm
   deriving DecidableEq, Repr, Inhabited
 
 def Alg.name : Alg → String
   | .hmac => "HMAC" | .hkdf => "HKDF" | .pbkdf2 => "PBKDF2" | .ecdsa => "ECDSA" | .ecdh => "ECDH"
   | .ed25519 => "Ed25519" | .x25519 => "X25519" | .chacha => "ChaCha20-Poly1305"
   | .rsaPkcs1 => "RSASSA-PKCS1-v1_5" | .rsaPss => "RSA-PSS" | .rsaOaep => "RSA-OAEP"
-  | .mlkem768 => "ML-KEM-768" | .mlkem1024 => "ML-KEM-1024"
+  | .mlkem768 => "ML-KEM-768" | .mlkem1024 => "ML-KEM-1024" | .aesGcm => "AES-GCM"
 
 /-- The ML-KEM parameter set of an ML-KEM algorithm. -/
 def Alg.mlkem? : Alg → Option MlKemSet
@@ -174,6 +176,7 @@ def allowedUsages : Alg → KeyType → List Usage
   | .rsaOaep, _ => [.encrypt, .wrapKey]
   | .mlkem768, .privateKey | .mlkem1024, .privateKey => [.decapsulateBits, .decapsulateKey]
   | .mlkem768, _ | .mlkem1024, _ => [.encapsulateBits, .encapsulateKey]
+  | .aesGcm, _ => [.encrypt, .decrypt, .wrapKey, .unwrapKey]
 
 /-- The usage check of every import and generate step: SyntaxError when a usage is not
 the algorithm's. -/
@@ -274,6 +277,10 @@ def normalizeSpec (op name : String) : Res (String × List String) :=
     | "encapsulateKey", "ML-KEM-768" | "encapsulateKey", "ML-KEM-1024" | "encapsulateBits", "ML-KEM-768"
     | "encapsulateBits", "ML-KEM-1024" | "decapsulateKey", "ML-KEM-768" | "decapsulateKey", "ML-KEM-1024"
     | "decapsulateBits", "ML-KEM-768" | "decapsulateBits", "ML-KEM-1024" => r []
+    -- AES-GCM (§30): encrypt, decrypt and exportKey; generateKey, importKey and "get key length"
+    -- are below with the other AES algorithms.
+    | "encrypt", "AES-GCM" | "decrypt", "AES-GCM" => r ["additionalData:b", "iv:b!", "tagLength:o"]
+    | "exportKey", "AES-GCM" => r []
     -- Algorithms this engine has no keys for (`refusedSpec?`): registered for generateKey,
     -- importKey and "get key length" only, so those operations make their checks of the
     -- arguments in the specification's order before they refuse (`generateRefusedErr`,
@@ -292,7 +299,7 @@ def normalizeSpec (op name : String) : Res (String × List String) :=
 
 def algOf? (name : String) : Option Alg :=
   [Alg.hmac, .hkdf, .pbkdf2, .ecdsa, .ecdh, .ed25519, .x25519, .chacha, .rsaPkcs1, .rsaPss, .rsaOaep,
-   .mlkem768, .mlkem1024].find? (·.name == name)
+   .mlkem768, .mlkem1024, .aesGcm].find? (·.name == name)
 
 
 /-! ## The store -/
@@ -693,6 +700,41 @@ def importMlKem (alg : Alg) (s : MlKemSet) (format : String) (data : ByteArray) 
     pubKey pub
   | _ => throw .notSupported
 
+/-- AES-GCM runs here: HACL*'s Vale AES-GCM is linked and the CPU has its instructions
+(`AesGcmNative.available`). Where it is false every AES-GCM operation is refused, as before
+2026-12-09 (`generateRefusedErr`, `importRefusedErr`, NotSupportedError). Owner, 2026-10-27,
+verbatim: "HACL* Vale on x86-64 and a refusal on other CPU"; coordinator's reading,
+2026-12-09, not the owner's words: this covers page WebCrypto
+(https://github.com/danbri/factoidal-core/issues/1551). -/
+def aesGcmUsable : Bool := AesGcmNative.available
+
+/-- The AES-GCM key sizes in bytes that EverCrypt has (AES-128-GCM, AES-256-GCM). A 192-bit
+key is refused with NotSupportedError: no key is made that cannot encrypt. -/
+def aesGcmKeyBytesOk (n : Nat) : Bool := n == 16 || n == 32
+
+/-- The JWK `alg` of an AES-GCM key (RFC 7518 §4.7). -/
+def aesGcmJwkAlg (n : Nat) : String := if n == 16 then "A128GCM" else if n == 24 then "A192GCM" else "A256GCM"
+
+/-- AES-GCM "import key" (§30.4): usages, then the format and the length (128, 192 or 256
+bits, else DataError), then the JWK members; a 192-bit key is then refused. -/
+def importAesGcm (format : String) (data : ByteArray) (j : Args) (us : List Usage) (extractable : Bool) :
+    Res Made := do
+  checkUsages (allowedUsages .aesGcm .secret) us
+  let raw ← match format with
+    | "raw" | "raw-secret" => pure data
+    | "jwk" => do
+      if j.str? "kty" != some "oct" then throw .data
+      let some k := (j.str? "k").bind unb64? | throw .data
+      if !(k.size == 16 || k.size == 24 || k.size == 32) then throw .data
+      if let some a := j.str? "alg" then
+        if a != aesGcmJwkAlg k.size then throw .data
+      jwkCommon j us extractable "enc"
+      pure k
+    | _ => throw .notSupported
+  if !(raw.size == 16 || raw.size == 24 || raw.size == 32) then throw .data
+  if !aesGcmKeyBytesOk raw.size then throw .notSupported
+  return { type := .secret, algo := { alg := .aesGcm, length := raw.size * 8 }, material := raw }
+
 def hmacJwkAlg (h : HashAlg) : String :=
   match h with | .sha1 => "HS1" | .sha256 => "HS256" | .sha384 => "HS384" | .sha512 => "HS512"
 
@@ -979,6 +1021,9 @@ def importMade (algName : String) (p : Args) (format : String) (data : ByteArray
     | .rsaPkcs1 | .rsaPss | .rsaOaep => importRsa alg format data j p us extractable
     | .mlkem768 => importMlKem alg .k768 format data j us extractable
     | .mlkem1024 => importMlKem alg .k1024 format data j us extractable
+    | .aesGcm =>
+      if aesGcmUsable then importAesGcm format data j us extractable
+      else .error (importRefusedErr algName format data j extractable us)
     | _ => importSecret alg format data j p us extractable
 
 /-- §14.3.9 steps 10-11: a secret or private key with no usages is a SyntaxError; then
@@ -1072,6 +1117,12 @@ def exportBody (k : Key) (format : String) : Res Exported := do
       return .jwk ([("kty", JwkVal.str "AKP"), ("alg", .str alg.name), ("pub", .str (b64 pub))] ++ priv ++ jwkCommonOut k)
     | "spki", _ | "raw-public", _ | "pkcs8", _ | "raw-seed", _ => throw .invalidAccess
     | _, _ => throw .notSupported
+  | .aesGcm =>
+    match format with
+    | "raw" | "raw-secret" => return .bytes k.material
+    | "jwk" => return .jwk ([("kty", JwkVal.str "oct"), ("k", .str (b64 k.material)),
+        ("alg", .str (aesGcmJwkAlg k.material.size))] ++ jwkCommonOut k)
+    | _ => throw .notSupported
   | .hkdf | .pbkdf2 => throw .notSupported
 
 /-- §14.3.10 exportKey: InvalidAccessError unless the key is extractable; only then are
@@ -1175,6 +1226,19 @@ def generateKey (algName : String) (p : Args) (extractable : Bool) (us : List Us
     let some (ek, _) := keygen? s seed | throw .operation
     return .pair { type := .publicKey, extractable := true, algo := { alg }, usages := pubUs, material := ek }
       { type := .privateKey, extractable, algo := { alg }, usages := privUs, material := seed, pub := ek }
+  | .aesGcm =>
+    -- §30.4 "generate key": usages, then the length (OperationError), then the key; a secret key
+    -- with no usage is a SyntaxError (§14.3.6). 192 bits: refused (`aesGcmKeyBytesOk`).
+    if !aesGcmUsable then throw (generateRefusedErr algName p us)
+    checkUsages (allowedUsages .aesGcm .secret) us
+    let len := (p.nat? "length").getD 0
+    if !aesLengthOk len then throw .operation
+    if !aesGcmKeyBytesOk (len / 8) then throw .notSupported
+    if us.isEmpty then throw .syntax
+    if rand.size < len / 8 then throw .operation
+    let key : Key := { type := .secret, extractable, algo := { alg, length := len }, usages := us,
+                       material := rand.extract 0 (len / 8) }
+    return .one key
   | _ => throw .notSupported
 
 /-! ## Sign, verify, derive, encrypt (§14.3.1-8) -/
@@ -1326,6 +1390,10 @@ def keyLength (algName : String) (t : Args) : Res (Option Nat) := do
     | none => return some (h.block * 8)
   | some .hkdf | some .pbkdf2 => return none
   | some .chacha => return some 256
+  | some .aesGcm =>
+    let some l := t.nat? "length" | throw .typeError
+    if !aesLengthOk l then throw .operation
+    return some l
   | none =>
     -- AES (§27-§30 "get key length"): its length, which must be 128, 192 or 256. The key's
     -- import is then refused (`importRefusedErr`), after the derivation's own checks.
@@ -1373,6 +1441,27 @@ def crypt (enc : Bool) (algName : String) (p : Args) (k : Key) (data : ByteArray
       let some em := rsaPrivate? r.n r.d data | throw .operation
       let some m := RsaOaep.emeDecode oh r.n.size label em.toList | throw .operation
       return ByteArray.mk m.toArray
+  | .aesGcm =>
+    -- §30.3: tagLength 32, 64, 96, 104, 112, 120 or 128 (default 128), else OperationError.
+    -- HACL*'s EverCrypt is called with a 96-bit IV and a 128-bit tag only (`AesGcmNative`):
+    -- another IV length is refused (NotSupportedError). Encryption with a shorter tag answers
+    -- the first t bits of the 128-bit tag (NIST SP 800-38D §7.1 step 6, T = MSB_t); decryption
+    -- with a shorter tag is refused (NotSupportedError), because EverCrypt checks only the whole
+    -- tag. Both refusals: https://github.com/danbri/factoidal-core/issues/1551.
+    let iv := (p.get? "iv").getD .empty
+    let tagBits := (p.nat? "tagLength").getD 128
+    if ![32, 64, 96, 104, 112, 120, 128].contains tagBits then throw .operation
+    let aad := (p.get? "additionalData").getD .empty
+    if !aesGcmUsable then throw .notSupported
+    if iv.size != AesGcmNative.ivBytes then throw .notSupported
+    if enc then
+      let some c := AesGcmNative.aesGcmEncrypt? k.material iv aad data | throw .operation
+      return c.extract 0 (data.size + tagBits / 8)
+    else
+      if tagBits != 128 then throw .notSupported
+      if data.size < AesGcmNative.tagBytes then throw .operation
+      let some m := AesGcmNative.aesGcmDecrypt? k.material iv aad data | throw .operation
+      return m
   | _ => throw .invalidAccess
 
 /-! ## Digests beyond SHA-1 and SHA-2: SHA-3 and cSHAKE (modern algorithms draft)
@@ -1529,6 +1618,7 @@ def importSupported (algName : String) (p : Args) : Bool :=
   | some .ecdsa | some .ecdh => p.str? "namedCurve" == some "P-256"
   | some .rsaPss => match hashOf p with | some h => h != .sha1 | none => false
   | some .rsaPkcs1 | some .rsaOaep => (hashOf p).isSome
+  | some .aesGcm => aesGcmUsable
   | some _ => true
   | none => false
 
@@ -1554,6 +1644,8 @@ def cryptSupported (algName : String) (p : Args) : Bool :=
   | some .chacha => ((p.get? "iv").getD .empty).size == 12 &&
       (match p.nat? "tagLength" with | some t => t == 128 | none => true)
   | some .rsaOaep => true
+  | some .aesGcm => aesGcmUsable && ((p.get? "iv").getD .empty).size == 12 &&
+      (match p.nat? "tagLength" with | some t => t == 128 | none => true)
   | _ => false
 
 /-- `supports(operation, algorithm, lengthOrAdditionalAlgorithm)`, after prelude.js has
@@ -1573,12 +1665,14 @@ def supports (op algName : String) (p t g : Args) (length : Option Nat) (store :
     | some .hmac => (hashOf p).isSome && p.nat? "length" != some 0
     | some .ecdsa | some .ecdh => p.str? "namedCurve" == some "P-256"
     | some .ed25519 | some .x25519 | some .chacha | some .mlkem768 | some .mlkem1024 => true
+    | some .aesGcm => aesGcmUsable && (p.nat? "length" == some 128 || p.nat? "length" == some 256)
     -- RSA: keys are imported, never generated (no prime generation in HACL*).
     | _ => false
   | "importKey" => importSupported algName p
   | "exportKey" =>
     match algOf? algName with
     | some .hkdf | some .pbkdf2 | none => false
+    | some .aesGcm => aesGcmUsable
     | some _ => true
   | "getPublicKey" => match algOf? algName with | some a => a.hasPair | none => false
   | "sign" | "verify" =>
@@ -1624,8 +1718,8 @@ theorem supports_refused (op algName : String) (p t g : Args) (length : Option N
 #guard supports "generateKey" "RSA-OAEP" #[("hash", "SHA-256".toUTF8)] #[] #[] none {} == false
 #guard supports "importKey" "RSA-OAEP" #[("hash", "SHA-256".toUTF8)] #[] #[] none {} == true
 #guard supports "importKey" "RSA-PSS" #[("hash", "SHA-1".toUTF8)] #[] #[] none {} == false
-#guard supports "generateKey" "AES-GCM" #[("length", "256".toUTF8)] #[] #[] none {} == false
-#guard supports "encrypt" "AES-GCM" #[] #[] #[] none {} == false
+#guard supports "generateKey" "AES-CBC" #[("length", "256".toUTF8)] #[] #[] none {} == false
+#guard supports "encrypt" "AES-CBC" #[] #[] #[] none {} == false
 #guard supports "digest" "SHA-256" #[] #[] #[] none {} == true
 #guard supports "digest" "SHA3-512" #[] #[] #[] none {} == true
 #guard supports "digest" "cSHAKE128" #[("outputLength", "256".toUTF8)] #[] #[] none {} == true
@@ -1645,13 +1739,13 @@ theorem supports_refused (op algName : String) (p t g : Args) (length : Option N
 #guard supports "deriveKey" "HKDF" #[("hash", "SHA-256".toUTF8)]
   #[("name", "HMAC".toUTF8), ("hash", "SHA-256".toUTF8)] #[] none {} == true
 #guard supports "deriveKey" "HKDF" #[("hash", "SHA-256".toUTF8)]
-  #[("name", "AES-GCM".toUTF8)] #[("name", "AES-GCM".toUTF8), ("length", "256".toUTF8)] none {} == false
+  #[("name", "AES-CBC".toUTF8)] #[("name", "AES-CBC".toUTF8), ("length", "256".toUTF8)] none {} == false
 #guard supports "getPublicKey" "Ed25519" #[] #[] #[] none {} == true
 #guard supports "getPublicKey" "HMAC" #[] #[] #[] none {} == false
 #guard supports "encapsulateBits" "ML-KEM-768" #[] #[] #[] none {} == true
 #guard supports "encapsulateBits" "ML-KEM-512" #[] #[] #[] none {} == false
 #guard supports "encapsulateKey" "ML-KEM-1024" #[] #[("name", "HMAC".toUTF8), ("hash", "SHA-256".toUTF8)] #[] none {} == true
-#guard supports "encapsulateKey" "ML-KEM-1024" #[] #[("name", "AES-GCM".toUTF8)] #[] none {} == false
+#guard supports "encapsulateKey" "ML-KEM-1024" #[] #[("name", "AES-CBC".toUTF8)] #[] none {} == false
 #guard supports "GENERATEKEY" "HMAC" #[("hash", "SHA-256".toUTF8)] #[] #[] none {} == false
 
 /-! ## Theorems: extractability and the usages rules -/
@@ -2274,7 +2368,8 @@ theorem unb64_b64 (b : ByteArray) : unb64? (b64 b) = some b := by
 #guard ed25519IsSmallOrder (ByteArray.mk ((List.replicate 32 (0 : UInt8)).set 31 0x80).toArray)
 #guard !ed25519IsSmallOrder (ByteArray.mk (List.replicate 32 (9 : UInt8)).toArray)
 #guard (normalizeSpec "deriveBits" "pbkdf2").toOption.map (·.1) == some "PBKDF2"
-#guard (normalizeSpec "encrypt" "AES-GCM").isOk == false
+#guard (normalizeSpec "encrypt" "AES-CBC").isOk == false
+#guard (normalizeSpec "encrypt" "AES-GCM").toOption.map (·.1) == some "AES-GCM"
 #guard (normalizeSpec "generateKey" "aes-gcm").toOption == some ("AES-GCM", ["length:l!"])
 #guard (normalizeSpec "sign" "ML-DSA-44").isOk == false
 /-- Kind: security invariant (refused algorithms, by type and by case). Says: for a name that

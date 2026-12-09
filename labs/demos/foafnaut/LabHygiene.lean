@@ -213,8 +213,12 @@ having RSA or SHA-3. -/
 -- `ekValidRaw`, `encapsRaw`, `decapsRaw`), each with its length precondition as a proof and one
 -- libcrux call in `ffi/libcrux_pqc.c`. The approval names the library, not this count: the
 -- coordinator puts the raise to the owner in issue 1551.
+-- formal extern 42 → 45 (2026-12-09, issue 1551): page WebCrypto AES-GCM reaches the three existing
+-- entry points of `Crypto/AesGcmNative.lean` (`availableRaw`, `encryptRaw`, `decryptRaw`; HACL* Vale
+-- on native x86-64, a refusal elsewhere). Owner, 2026-10-27, verbatim: "HACL* Vale on x86-64 and a
+-- refusal on other CPU"; the coordinator read it as covering page WebCrypto (2026-12-09). No new C.
 def baseline : Counts :=
-  ⟨⟨50, 2, 2, 1, 0, 1⟩, ⟨369, 0, 0, 153, 42, 2⟩⟩
+  ⟨⟨50, 2, 2, 1, 0, 1⟩, ⟨369, 0, 0, 153, 45, 2⟩⟩
 
 /-- Fails to compile when a count rises above `baseline`, or when either part read fewer
 modules than the baseline says (an empty walk does not pass). -/

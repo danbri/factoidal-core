@@ -396,6 +396,11 @@ HACL_SOURCES=("$PROJECT/ffi/hacl_webcrypto.c")
 # is built with the same flags as the HACL* units; the native build adds -pthread, the Wasm build
 # takes its `__EMSCRIPTEN__` branch (every open fails, no thread symbol). No CoreAudio consumer yet.
 HACL_SOURCES+=("$PROJECT/ffi/audio_sink.c")
+# AES-GCM for crypto.subtle (L4Factoidal/Crypto/AesGcmNative.lean through WebCryptoKeys; issue 1551;
+# skills/aes-hardware-only). The shim is compiled for every target: off x86-64 and under Emscripten it
+# has no AES and refuses every call. Its EverCrypt and Vale units are added below for native x86-64
+# only (VALE_SOURCES).
+HACL_SOURCES+=("$PROJECT/ffi/hacl_aesgcm.c")
 for unit in Hacl_Hash_SHA1 Hacl_Hash_SHA2 Hacl_Hash_SHA3 Hacl_HMAC Hacl_Hash_Blake2s Hacl_Hash_Blake2b Hacl_Hash_MD5 Hacl_Ed25519 \
   Hacl_Curve25519_51 Hacl_P256 Hacl_AEAD_Chacha20Poly1305 Hacl_Chacha20 Hacl_MAC_Poly1305 Hacl_Bignum Hacl_Bignum64 Hacl_RSAPSS Lib_Memzero0; do
   HACL_SOURCES+=("$HACL/src/$unit.c")
@@ -510,6 +515,19 @@ if [ "$MODE" = --native ]; then
     compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "$HACL_CC" -O3 -DNDEBUG -fPIC -pthread -I "$HACL/include" -I "$TOOLCHAIN/include" -c "$source" -o "$object"
     OBJECTS+=("$object")
   done
+  # HACL* Vale AES-GCM: EverCrypt's AEAD and CPU detection and the Vale assembly, native x86-64
+  # Linux and macOS only (the same units as libl4hacl in formal/lean4/lakefile.lean).
+  if [ "$(uname -m)" = x86_64 ]; then
+    case "$(uname -s)" in Darwin) VALE_FLAVOUR=darwin ;; *) VALE_FLAVOUR=linux ;; esac
+    VALE_SOURCES=("$HACL/src/EverCrypt_AEAD.c" "$HACL/src/EverCrypt_AutoConfig2.c" "$HACL/src/EverCrypt_Chacha20Poly1305.c"
+      "$HACL/vale/src/aesgcm-x86_64-$VALE_FLAVOUR.S" "$HACL/vale/src/cpuid-x86_64-$VALE_FLAVOUR.S")
+    for source in "${VALE_SOURCES[@]}"; do
+      base="$(basename "$source")"; object="$BUILD/obj-native/vale_${base%.*}.o"
+      printf 'NATIVE %s %s\n' "$base" "$(date -u)"
+      compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "$HACL_CC" -O2 -DNDEBUG -fPIC -I "$HACL/include" -I "$PROJECT/ffi/hacl_vale_config" -c "$source" -o "$object"
+      OBJECTS+=("$object")
+    done
+  fi
   for source in "${LIBCRUX_SOURCES[@]}"; do
     object="$BUILD/obj-native/libcrux_$(basename "$source" .c).o"
     printf 'NATIVE %s %s\n' "$(basename "$source" .c)" "$(date -u)"
