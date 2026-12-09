@@ -1951,6 +1951,12 @@ portfolio (the intro linked from the new tab page, showcase pages on every platf
 a dashboard of our test results) comes before the Particle Rex speed work
 (https://github.com/danbri/factoidal-core/issues/1561). Tracking: the portfolio issue linked from issue 1561.
 
+Owner, 2026-12-09, answers: "Raise budget (Recommended)" to raising the Linux engine size budget by about
+0.95 MB so the XForms page is in the showcase (https://github.com/danbri/factoidal-core/issues/1562); and "Low
+default limit (Recommended)" for the shipped RDFC-1.0 canonicaliser, which did not stop on the W3C poison graph
+(https://github.com/danbri/factoidal-core/issues/1565): a low default step limit, a refusal that names the limit,
+and an option to raise it.
+
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
 
 Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we
