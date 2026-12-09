@@ -107,7 +107,13 @@ say "step 0 — build the Lean library natively (also emits its C)"
 # outside it (2026-10-27: L4Factoidal.JSONLD.Tests, built before a change to
 # parseJsonLd's arity) links with an old signature and the link stops on the
 # mismatch. Build the whole library too.
-if [ "${L4_WASM_RUNTIME_ONLY:-0}" != "1" ]; then
+# L4_WASM_CLOSURE_ONLY=1 builds only the l4wasm import closure. Use it only
+# on a .lake/build/ir that holds no module outside that closure (a fresh
+# checkout), so step 7 meets no stale .c (issue 1590: a cloud session with
+# 4 cores and no release download).
+if [ "${L4_WASM_RUNTIME_ONLY:-0}" != "1" ] && [ "${L4_WASM_CLOSURE_ONLY:-0}" = "1" ]; then
+  ( cd "$LEAN_DIR" && lake build l4wasm )
+elif [ "${L4_WASM_RUNTIME_ONLY:-0}" != "1" ]; then
   ( cd "$LEAN_DIR" && lake build l4wasm L4Factoidal )
 else
   echo "  L4_WASM_RUNTIME_ONLY=1: skip the full Factoidal library build"

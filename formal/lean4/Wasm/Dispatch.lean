@@ -70,6 +70,7 @@ import Wasm.Ops.LwsClient
 import Wasm.Ops.WebDAV
 import Wasm.Ops.LwsDataset
 import Wasm.Ops.Authz
+import Wasm.Ops.Wag
 import Wasm.Ops.Toan
 import Wasm.Ops.Xmpp
 import Wasm.Ops.XmppSession
@@ -487,7 +488,7 @@ private def opsReflection : String := opsReflectionFor (opNames ++ formatOpNames
 def opsReflectionIO : String :=
   opsReflectionFor
     (opNames ++ handleOpNames ++ storeHandleOpNames ++ Ops.sbm11OpNames ++ storeServeOpNames ++ packOpNames
-       ++ extOpNames ++ lwsSolidOpNames ++ Ops.authzOpNames ++ Ops.webdavOpNames ++ xmppSessionOpNamesList ++ Ops.xmppClientOpNames
+       ++ extOpNames ++ lwsSolidOpNames ++ Ops.authzOpNames ++ Ops.wagOpNames ++ Ops.webdavOpNames ++ xmppSessionOpNamesList ++ Ops.xmppClientOpNames
        ++ formatOpNames ++ serviceOpNames
        ++ query12OpNames)
 
@@ -730,6 +731,7 @@ def callIOUncoded (op : String) (argsJson : String) : IO String :=
   -- arguments as strings and answer one envelope, like every other op.
   -- The authorization server component (https://github.com/danbri/factoidal/issues/916).
   | "authzOpen"        => withArgs (arityIO1 op Ops.authzOpen)
+  | "wagIdp"           => withArgs (arityIO1 op Ops.wagIdp)
   | "authzStep"        => withArgs (arityIO2 op Ops.authzStep)
   | "authzFetched"     => withArgs (arityIO2 op Ops.authzFetched)
   | "authzKeys"        => withArgs (fun args =>

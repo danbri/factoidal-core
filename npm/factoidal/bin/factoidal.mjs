@@ -98,7 +98,7 @@ const REVIEW_WARNING = 'EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NO
 
 /** The commands that serve, speak a protocol, or handle keys and tokens. */
 const WARNED_COMMANDS = new Set(['serve', 'lws-serve', 'solid-serve', 'solid-client', 'lws-client',
-  'authz-serve', 'authz-keys', 'xmpp-serve', 'webdav-serve', 'webdav-user', 'xmpp-http-proxy', 'lws-keygen', 'lws-acl-reset'])
+  'authz-serve', 'authz-keys', 'wag-idp', 'xmpp-serve', 'webdav-serve', 'webdav-user', 'xmpp-http-proxy', 'lws-keygen', 'lws-acl-reset'])
 
 const USAGE = `factoidal - the Factoidal persisted store, from Node or Deno
 
@@ -131,6 +131,9 @@ commands:
   authz-serve DIR             serve an OAuth 2.0 authorization server for LWS
                               (RFC 8414 metadata, JWK Set, RFC 8693 token exchange)
   authz-keys DIR              print the public JWK Set of an authorization server
+  wag-idp DIR --issuer IRI    a local workload identity provider: print its
+                              registration for authz-serve, or sign a Workload
+                              Authorization Grant assertion for one tool
   xmpp-serve DIR              serve XMPP (RFC 6120/6121): TCP, STARTTLS or direct TLS
   webdav-serve CONFIGDIR      serve local and remote LWS storages to file
                               browsers over WebDAV (RFC 4918)
@@ -480,6 +483,36 @@ usage: factoidal authz-keys DIR [--private]
 Prints the published JWK Set of the key file in DIR. --private prints the
 private keys (with d): for a conformance harness that mints test tokens
 (tools/lws-touchstone.sh --authz factoidal). Never publish that output.`,
+
+  'wag-idp': `factoidal wag-idp - a local workload identity provider (Workload Authorization Grant)
+
+usage: factoidal wag-idp DIR --issuer IRI [--claim NAME=VALUE]...
+       factoidal wag-idp DIR --issuer IRI --sign SUB --aud IRI [--life SECONDS]
+                                          [--claim NAME=VALUE]...
+
+DIR holds the provider's P-256 signing key (DIR/wag-idp-keys.json, mode 0600,
+sealed with FACTOIDAL_LWS_KEY when it is set); the first run makes it. --issuer
+is this provider's issuer identifier (the iss of its assertions).
+
+With no --sign, prints the registration of this provider as JSON: write it to
+a file and give that file to authz-serve --workload-issuer. Each --claim is a
+claim that the registration requires (for example a tenant).
+
+With --sign SUB, prints one assertion (typ oauth-wag+jwt, draft
+draft-carleton-workload-authz-grant-02) for the tool SUB, for the
+authorization server whose issuer identifier is --aud, valid for --life
+seconds (default 120, at most 600). The tool sends it to that server's token
+endpoint with grant_type urn:ietf:params:oauth:grant-type:jwt-bearer. Its
+token's subject is the agent URI ISSUER#workload:SUB (percent-encoded), which
+the storage controller names in an access grant.
+
+The assertion is a bearer assertion: whoever copies it can use it once before
+it expires. Whoever can read the key file can sign for any SUB. Use this for
+the tools of one person on one machine (issue
+https://github.com/danbri/factoidal-core/issues/1590).
+
+Every decision is made in formal/lean4/L4Factoidal/Authz/WorkloadIdp.lean;
+this command only carries the key file, the clock and random bytes.`,
 
   'lws-serve': `factoidal lws-serve - serve Linked Web Storage 1.0 over HTTP
 
@@ -1333,7 +1366,7 @@ function parseArguments (args, valueOptions) {
 class UsageError extends Error {}
 
 /** Options that may be given more than once; their value is the list. */
-const REPEATABLE_OPTIONS = new Set(['cors-origin', 'saml-idp', 'saml-decrypt-key', 'workload-issuer', 'allow-host', 'allow-origin', 'ws-origin'])
+const REPEATABLE_OPTIONS = new Set(['claim', 'cors-origin', 'saml-idp', 'saml-decrypt-key', 'workload-issuer', 'allow-host', 'allow-origin', 'ws-origin'])
 
 const VALUE_OPTIONS = {
   xpath4: new Set(['expression', 'file', 'input', 'format']),
@@ -1361,6 +1394,7 @@ const VALUE_OPTIONS = {
   'authz-serve': new Set(['port', 'host', 'issuer', 'resource', 'alg', 'token-lifetime', 'rotate-after',
     'cors-origin', 'saml-idp', 'saml-decrypt-key', 'workload-issuer']),
   'authz-keys': new Set([]),
+  'wag-idp': new Set(['issuer', 'sign', 'aud', 'life', 'claim']),
   'xmpp-serve': new Set(['port', 'host', 'domain', 'accounts', 'cert', 'key', 'tls-port', 'ws-port', 'ws-path', 'ws-origin', 'muc', 'muc-members', 'muc-owners', 'mix', 'gc3', 'state-key', 'max-connections', 'login-timeout', 'ping-interval', 'ping-timeout', 'verifier', 'iterations']),
   'webdav-serve': new Set(['port', 'host', 'users', 'guest', 'cert', 'key', 'login-limit', 'login-window', 'xmpp', 'xmpp-password-file',
     'xmpp-host', 'xmpp-port', 'xmpp-allow', 'xmpp-resource', 'xmpp-ca', 'allow-host', 'allow-origin']),
@@ -2679,6 +2713,42 @@ async function commandLwsKeygen (positional, options) {
   return EXIT_OK
 }
 
+async function commandWagIdp (positional, options) {
+  if (positional.length !== 1) throw new UsageError('wag-idp needs one DIR')
+  if (typeof options.issuer !== 'string') throw new UsageError('wag-idp needs --issuer IRI')
+  const claims = {}
+  for (const c of options.claim ?? []) {
+    const at = c.indexOf('=')
+    if (at <= 0) throw new UsageError(`--claim ${c}: write NAME=VALUE`)
+    claims[c.slice(0, at)] = c.slice(at + 1)
+  }
+  const { openWorkloadIdp } = await import('../authz/wag-idp.mjs')
+  try {
+    const idp = await openWorkloadIdp({ dir: positional[0], issuer: options.issuer })
+    if (idp.created) err(`factoidal wag-idp: made a new signing key in ${positional[0]}`)
+    if (options.sign === undefined) {
+      out(JSON.stringify(idp.registration(claims)))
+      return EXIT_OK
+    }
+    if (typeof options.sign !== 'string') throw new UsageError('--sign needs the tool name (sub)')
+    if (typeof options.aud !== 'string') throw new UsageError('--sign needs --aud IRI (the authorization server issuer)')
+    const answer = idp.sign({
+      sub: options.sign,
+      aud: options.aud,
+      ...(options.life !== undefined ? { life: natOption('life', options.life) } : {}),
+      ...(Object.keys(claims).length > 0 ? { claims } : {})
+    })
+    out(answer.assertion)
+    return EXIT_OK
+  } catch (error) {
+    if (error !== null && typeof error === 'object' && error.name === 'WagHostError') {
+      err(`factoidal ${error.message}`)
+      return EXIT_FAILURE
+    }
+    throw error
+  }
+}
+
 async function commandAuthzKeys (positional, options) {
   if (positional.length !== 1) throw new UsageError('authz-keys needs one DIR')
   const { openAuthorizationServer, readKeyFile } = await import('../authz/server.mjs')
@@ -3428,6 +3498,7 @@ const COMMANDS = {
   'lws-client': commandLwsClient,
   'authz-serve': commandAuthzServe,
   'authz-keys': commandAuthzKeys,
+  'wag-idp': commandWagIdp,
   'xmpp-serve': commandXmppServe,
   'webdav-serve': commandWebdavServe,
   'webdav-user': commandWebdavUser,

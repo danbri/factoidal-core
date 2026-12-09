@@ -72,7 +72,16 @@ holds what `Authorization.decide` needs and nothing that depends on it.
   a resource whose path it lists, to the agent it names (or anyone, for
   `foaf:Agent`), when every constraint holds (theorem `grantsPermit_sound`).
   A grant on a container does not reach its members (the draft does not say
-  that it does). A policy without `target` names no resource and permits
+  that it does), except under the extension matcher below.
+* Extension matcher `containerAndMembersType` (a full IRI; not an LWS term;
+  https://github.com/danbri/factoidal-core/issues/1590): each `value` is a
+  container, and the policy names that container and every resource whose
+  path starts with the container's path (its members, at any depth). Owner,
+  2026-12-09, verbatim: "We might want to give a tool access to read some of
+  the pod but only write in its dedicated subfolder." A value that is not a
+  container is refused at POST. Paths are compared as strings after the
+  binding's `validTarget` check (no dot segment, no `//`, no encoded `/`),
+  and a container path ends with `/`, so `/a/b/` never reaches `/a/bc`. A policy without `target` names no resource and permits
   nothing. A grant never reaches an ACL resource (`actionOf`; the draft's
   four actions do not include control).
 * `actionOf` maps a request to one action and one target: GET, HEAD and
@@ -123,16 +132,22 @@ def Action.ofString? : String → Option Action
   | "delete" => some .delete
   | _ => none
 
-/-- The three target matchers of §Targets. -/
+/-- The three target matchers of §Targets, and one extension
+(`containerAndMembers`, module header). -/
 inductive Matcher where
-  | storageResource | dataResource | container
+  | storageResource | dataResource | container | containerAndMembers
 deriving DecidableEq, Repr, Inhabited
+
+/-- The IRI of the extension matcher. It is not an LWS term, so it is only
+accepted as this full IRI. -/
+def containerAndMembersType : String := "https://danbri.github.io/factoidal/ns/lws-ext#ContainerAndMembers"
 
 /-- A matcher written as a term or as its absolute URL. -/
 def Matcher.ofString? (s : String) : Option Matcher :=
   if s == "StorageResource" || s == lwsNs ++ "StorageResource" then some .storageResource
   else if s == "DataResource" || s == lwsDataResourceType then some .dataResource
   else if s == "Container" || s == lwsContainerType then some .container
+  else if s == containerAndMembersType then some .containerAndMembers
   else none
 
 /-- Does the matcher match a resource that is (or is not) a container? -/
@@ -140,6 +155,14 @@ def Matcher.accepts : Matcher → Bool → Bool
   | .storageResource, _ => true
   | .dataResource, c => !c
   | .container, c => c
+  | .containerAndMembers, _ => true
+
+/-- Does a target value `q` of this matcher name the path `p`? The three
+matchers of the draft name exactly `q`; `containerAndMembers` names the
+container `q` and every path below it. -/
+def Matcher.reaches : Matcher → String → String → Bool
+  | .containerAndMembers, q, p => pathIsContainer q && p.startsWith q
+  | _, q, p => p == q
 
 /-- The five leftOperands of §Constraints. -/
 inductive Operand where
@@ -281,7 +304,7 @@ def assigneeMatches (p : Policy) (agent : Option String) : Bool :=
 def targetMatches (p : Policy) (c : Ctx) : Bool :=
   match p.target with
   | none => false
-  | some (m, ps) => ps.contains c.path && m.accepts c.isContainer
+  | some (m, ps) => ps.any (fun q => m.reaches q c.path) && m.accepts c.isContainer
 
 /-- Does one policy permit the request? -/
 def policyPermits (p : Policy) (c : Ctx) : Bool :=
@@ -353,7 +376,8 @@ that accepts it, names the agent (or `foaf:Agent`), and every one of its
 constraints holds. Nothing else makes `grantsPermit` true. -/
 theorem grantsPermit_sound {gs : List Record} {c : Ctx} (h : grantsPermit gs c = true) :
     ∃ g ∈ gs, ∃ p ∈ g.policies, c.action ∈ p.actions ∧
-      (∃ m ps, p.target = some (m, ps) ∧ c.path ∈ ps ∧ m.accepts c.isContainer = true) ∧
+      (∃ m ps, p.target = some (m, ps) ∧ (∃ q ∈ ps, m.reaches q c.path = true) ∧
+        m.accepts c.isContainer = true) ∧
       (p.assignee = foafAgent ∨ c.agent = some p.assignee) ∧
       ∀ k ∈ p.constraints, satisfied k c = true := by
   unfold grantsPermit at h
@@ -370,11 +394,24 @@ theorem grantsPermit_sound {gs : List Record} {c : Ctx} (h : grantsPermit gs c =
     · simp at ht
     · rename_i m ps hpt
       simp only [Bool.and_eq_true] at ht
-      exact ⟨m, ps, hpt, by simpa using ht.1, ht.2⟩
+      exact ⟨m, ps, hpt, List.any_eq_true.mp ht.1, ht.2⟩
   · unfold assigneeMatches at hs
     simpa using hs
   · intro k hk
     exact List.all_eq_true.mp hc k hk
+
+/-- **The draft's matchers name one path.** For `StorageResource`,
+`DataResource` and `Container`, a target value names exactly its own path. -/
+theorem reaches_exact {m : Matcher} {q p : String} (hm : m ≠ .containerAndMembers)
+    (h : m.reaches q p = true) : p = q := by
+  cases m <;> simp_all [Matcher.reaches]
+
+/-- **The extension matcher stays below its container.** A path that a
+`containerAndMembers` value names starts with that value, and the value is a
+container path (it ends with `/`). -/
+theorem reaches_members {q p : String} (h : Matcher.containerAndMembers.reaches q p = true) :
+    pathIsContainer q = true ∧ p.startsWith q = true := by
+  simpa [Matcher.reaches] using h
 
 /-- **A constraint outside its window is not satisfied.** -/
 theorem satisfied_excluded {k : Constraint} {c : Ctx} (h : k.excludes c.now = true) :
@@ -436,7 +473,7 @@ theorem grantAllows_sound {S : Store σ} {st : σ} {gs : List Record} {who clien
     {now : Int} {method p : String} (h : grantAllows S st gs who client now method p = true) :
     targetsAcl p = false ∧ ∃ act q, actionOf S st method p = some (act, q) ∧
       ∃ g ∈ gs, ∃ pol ∈ g.policies, act ∈ pol.actions ∧
-        (∃ m ps, pol.target = some (m, ps) ∧ q ∈ ps) ∧
+        (∃ m ps, pol.target = some (m, ps) ∧ ∃ q' ∈ ps, m.reaches q' q = true) ∧
         (pol.assignee = foafAgent ∨ who = some pol.assignee) := by
   unfold grantAllows at h
   split at h
@@ -592,6 +629,8 @@ def parseTarget (baseIri : String) (t : Json) : Except String (Matcher × List S
     .error "target value is a collection of one or more strings"
   let ps ← vs.mapM (fun v => (targetPath? baseIri v).elim
     (.error ("target value " ++ v ++ " is not a resource of this storage")) .ok)
+  if m == .containerAndMembers && !ps.all pathIsContainer then
+    .error "every value of a ContainerAndMembers target is a container (its IRI ends with /)"
   .ok (m, ps.eraseDups)
 
 /-- Read one access policy (§Access Profile). -/

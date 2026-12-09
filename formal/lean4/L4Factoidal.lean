@@ -1158,6 +1158,8 @@ import L4Factoidal.Authz.Keys
 import L4Factoidal.Authz.Fetch
 import L4Factoidal.Authz.SubjectToken
 import L4Factoidal.Authz.Workload
+import L4Factoidal.Authz.WorkloadIdp
+import L4Factoidal.Authz.WorkloadIdpTests
 import L4Factoidal.Authz.Server
 import L4Factoidal.Authz.Mount
 import L4Factoidal.Authz.Theorems

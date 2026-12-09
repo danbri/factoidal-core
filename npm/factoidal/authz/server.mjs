@@ -88,12 +88,12 @@ export function readKeyFile (dir) {
   }
 }
 
-/** Write the key file of DIR: temporary file, fsync, rename, mode 0600. */
-export function writeKeyFile (dir, doc) {
+/** Write the key file of DIR (or the file `name` in DIR): temporary file, fsync, rename, mode 0600. */
+export function writeKeyFile (dir, doc, name = KEY_FILE) {
   const root = resolve(dir)
   mkdirSync(root, { recursive: true })
-  const file = join(root, KEY_FILE)
-  const temporary = join(root, `.${KEY_FILE}.${process.pid}.tmp`)
+  const file = join(root, name)
+  const temporary = join(root, `.${name}.${process.pid}.tmp`)
   const fd = openSync(temporary, 'w', 0o600)
   try {
     writeSync(fd, JSON.stringify(doc))
