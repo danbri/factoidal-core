@@ -712,3 +712,7 @@ fingers pinch, the view's transform scales the frame on the screen (no engine ca
 until the new frame is presented. Records: `bubblepopPinchUpdate`, `bubblepopPinchEnd`,
 `bubblepopPinchSettle`, `bubblepopTextSize`. Linux test: `python3 tools/ios/test_text_autosize.py
 --lib LIB`. The Objective-C is checked only by `tools/ios/phone.sh host` on the Mac.
+
+## iPhone over Wi-Fi from the Mac: not working yet (2026-12-09)
+
+Xcode 27.3 beta 2, iPhone 17 Pro, same Wi-Fi as the Mac. Off the cable, `devicectl` shows the phone as "unavailable" (CoreDeviceError 1011, "not currently reachable"). Checked and not the cause: the Mac's Tailscale VPN (turned off), Local Network permission (on for claude, Claude, Ghostty, python), the router (mDNS works: AirPlay, Google Cast, Sonos and the Moto's `_adb` service are seen). Re-pairing in Device Hub (the Devices window of Xcode 27) makes the phone advertise `_remotepairing._tcp`, but only on the USB network interfaces; after unplugging it is unreachable again. Still open: a network option for the device in Device Hub. Until then, iPhone installs and runs use the cable. Search for "Device Hub" in Xcode's help when this is next tried.
