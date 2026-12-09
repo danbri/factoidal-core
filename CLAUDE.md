@@ -1924,6 +1924,12 @@ first. Get some progress on Web Platform Tests for CSS/HTML and forms etc.? look
   work waits. A forms result names the WPT directory, its pass and fail counts, the engine commit and the
   baseline run it is compared with (`skills/wpt-runs`).
 
+Owner, 2026-12-09, verbatim: "yes, largest failing WPT directories next" and "Also forms - it may shake out
+deeper flaws in our design causing fails elsewhere". So the forms work continues beside work on the WPT
+directories with the most failing subtests. A forms fix names its cause as a shared engine mechanism or as
+local to forms; a shared cause is fixed at the mechanism, measured outside forms, and recorded on
+https://github.com/danbri/factoidal-core/issues/1546 (shared engine causes found by forms work).
+
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
 
 Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we
