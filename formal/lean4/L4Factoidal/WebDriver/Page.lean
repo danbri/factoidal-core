@@ -459,8 +459,9 @@ def fileRead (accepted : Option (Risk.Accepted .webdriverFileRead)) (text : Stri
   | .error e => .error e
   | .ok paths =>
     match accepted with
-    | none => .error { code := .unsupportedOperation,
-        message := "a file input reads local files: the endpoint was not started with --dangerously-enable-webdriver-file-read" }
+    | none =>
+      let m := "a file input reads local files: the endpoint was not started with --dangerously-enable-webdriver-file-read"
+      .error { code := .unsupportedOperation, message := m }
     | some a => .ok (fileReadRequest a paths)
 
 /-- The last component of a path (`/` or `\\` separated): the selected file's name. -/
