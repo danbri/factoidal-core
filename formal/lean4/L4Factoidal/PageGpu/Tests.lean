@@ -1,4 +1,5 @@
 import L4Factoidal.PageGpu.Theorems
+import L4Factoidal.PageGpu.Isolation
 import L4Factoidal.PageGpu.Wire
 
 /-! Build-time tests of the page GPU model. Each `#guard` runs while the module
@@ -315,6 +316,14 @@ def graphRun : State × List HostCmd := run (State.empty 1) graph
 #print axioms dispatch_bounds
 #print axioms computePass_owned
 #print axioms computeBind_owned
+#print axioms safe_uses_owned
+#print axioms safe_gids_page
+#print axioms run_page
+#print axioms run_names_page
+#print axioms run_isolated
+#print axioms run_reads_page
+#print axioms step_destroy_gone
+#print axioms destroyed_not_used
 #print axioms copy_in_bounds
 #print axioms readBuffer_owned
 #print axioms run_frameWork
