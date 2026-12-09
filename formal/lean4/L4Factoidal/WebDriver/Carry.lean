@@ -51,7 +51,8 @@ def toJson (c : Carry) : Json :=
   .object [("secret", .string c.secret), ("failures", num c.failures),
     ("session", match c.session with | some s => sessionJson s | none => .null),
     ("window", .object [("handle", .string c.window.handle), ("x", int c.window.x), ("y", int c.window.y),
-      ("width", num c.window.width), ("height", num c.window.height)]),
+      ("width", num c.window.width), ("height", num c.window.height),
+      ("others", .array (c.window.others.map .string)), ("closed", .bool c.window.closed), ("next", num c.window.next)]),
     ("doc", .object [("url", .string c.doc.url), ("count", num c.doc.count)])]
 
 /-- A secret of the form that `Gate.secretOf` makes: 32 lower-case hexadecimal digits. -/
@@ -86,9 +87,14 @@ def decode (j : Json) : Option Carry := do
   let failures ← natOf j "failures"
   let session ← sessionOf ((j.field? "session").getD .null)
   let w ← j.field? "window"
+  let others := match w.field? "others" with
+    | some (.array xs) => xs.filterMap fun x => match x with | .string h => some h | _ => none
+    | _ => []
+  let closed := match w.field? "closed" with | some (.bool b) => b | _ => false
   let window : Window.State :=
     { handle := ← strOf w "handle", x := ← intOf w "x", y := ← intOf w "y",
-      width := ← natOf w "width", height := ← natOf w "height" }
+      width := ← natOf w "width", height := ← natOf w "height", others, closed,
+      next := (natOf w "next").getD 2 }
   let d ← j.field? "doc"
   let doc : Page.Doc := { url := ← strOf d "url", count := ← natOf d "count" }
   return { secret, failures, session, window, doc }
@@ -113,7 +119,7 @@ theorem resume_secret (c : Carry) (l : Gate.Launch) (port : Nat) (url : String) 
 /-- Says: the new document has the committed URL and a count one more than the old one, so its
 element references have a new prefix (`Page.Doc.navigate_count`). -/
 theorem resume_doc (c : Carry) (l : Gate.Launch) (port : Nat) (url : String) :
-    (resume c l port url).2.2.2 = { url, count := c.doc.count + 1 } := rfl
+    (resume c l port url).2.2.2.url = url ∧ (resume c l port url).2.2.2.count = c.doc.count + 1 := ⟨rfl, rfl⟩
 
 private def sample : Carry :=
   { secret := "0123456789abcdef0123456789abcdef", failures := 3,

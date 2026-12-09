@@ -15614,7 +15614,20 @@
   // node_query 163 "c"); the page's own window is not closed here.
   def('focus', () => {}); def('blur', () => {}); def('stop', () => {});
   def('close', function close() { const d = scriptDocument !== null && scriptDocument !== document ? nodeId(scriptDocument) : 0; if (d > 0) { const el = info(d, 12); if (el >= 0) n.query(el, 163, 'c'); } });
-  def('alert', () => {}); def('confirm', () => false); def('prompt', () => null);
+  // HTML §8.8.1, the simple dialogs: the answer is Lean's (web_api op 212, HTML.UserPrompts):
+  // at once, or a WebDriver session's answer to a modal dialog.
+  const dialog = (kind, message, deflt) => {
+    const r = !apiOn() ? undefined : apiCall(212, [kind, message === undefined ? '' : String(message), deflt === undefined ? '' : String(deflt)]);
+    if (r === undefined) return kind === 'confirm' ? false : kind === 'prompt' ? null : undefined;
+    if (typeof r !== 'string' || r === 'u') return undefined;
+    if (r === 't') return true;
+    if (r === 'f') return false;
+    if (r.startsWith('v')) return r.slice(1);
+    return null;
+  };
+  def('alert', function alert(message) { dialog('alert', message, ''); });
+  def('confirm', function confirm(message) { return dialog('confirm', message, ''); });
+  def('prompt', function prompt(message, deflt) { return dialog('prompt', message, deflt); });
   // CSSOM View §4: a top-level window that a script did not open is not moved or resized
   // (moveTo, moveBy, resizeTo, resizeBy do nothing); the page does not scroll here (scroll
   // is scrollTo); HTML §7.2.2.3: captureEvents and releaseEvents do nothing.
@@ -20986,6 +20999,88 @@
     idlShape(name, gd && gd.value);
   }
 
+  // WebDriver's "JSON clone" (§13.2) of a script's result: an element is {"@node": n}, a shadow
+  // root {"@shadow": n}, the window {"@window": true}; Lean makes the references.
+  let webdriverPending = null;
+  const webdriverRun = (body, argsText, mode, fdoc, fe, fail) => {
+    const revive = v => {
+      if (Array.isArray(v)) return v.map(revive);
+      if (v === null || typeof v !== 'object') return v;
+      if ('@document' in v) return fdoc ?? document;
+      if ('@node' in v) {
+        const el = wrap(Number(v['@node']));
+        // a reference of a node that is not an element (a shadow root) names no element
+        if (el && !(el instanceof Element)) throw { missing: 'no such element' };
+        if (!el || !el.isConnected) throw { stale: true };
+        return el;
+      }
+      if ('@shadow' in v) {
+        const sr = wrap(Number(v['@shadow']));
+        if (!sr || typeof ShadowRoot !== 'function' || !(sr instanceof ShadowRoot)) throw { missing: 'no such shadow root' };
+        if (!sr.host || !sr.host.isConnected) throw { detached: true };
+        return sr;
+      }
+      const o = {}; for (const k of Object.keys(v)) o[k] = revive(v[k]); return o;
+    };
+    let args;
+    try { args = revive(JSON.parse(argsText)); }
+    catch (e) {
+      if (e && e.stale) return fail('stale element reference', 'the element is not in the document');
+      if (e && e.detached) return fail('detached shadow root', 'the shadow root is not in the document');
+      if (e && e.missing) return fail(e.missing, e.missing);
+      return fail('invalid argument', e);
+    }
+    const thrown = e => {
+      // a body that Lean chose (mode '') names a WebDriver error as {webdriver, message}
+      if (!mode && e && typeof e.webdriver === 'string') return fail(e.webdriver, e.message);
+      const m = String(e && e.message !== undefined ? e.message : e);
+      return m.startsWith('no such ') || m.startsWith('invalid selector') ? fail(m.split(':')[0], m) : fail('javascript error', m);
+    };
+    // Execute Script and Execute Async Script (§13.2.1, §13.2.2): the body's result goes
+    // through a promise; Lean asks for it again (webdriverResult) while it runs the event
+    // loop, until it settles or the session's script timeout ends (Lean decides that).
+    if (mode === 'sync' || mode === 'async') {
+      const slot = { state: 'pending' };
+      webdriverPending = slot;
+      let p;
+      try {
+        p = mode === 'async'
+          ? new Promise((resolve, reject) => { args.push(resolve); try { Function(body).apply(fe ? (fe.contentWindow ?? window) : window, args); } catch (e) { reject(e); } })
+          : Promise.resolve(Function(body).apply(fe ? (fe.contentWindow ?? window) : window, args));
+      } catch (e) { webdriverPending = null; return thrown(e); }
+      p.then(v => { slot.state = 'done'; slot.value = v; }, e => { slot.state = 'error'; slot.value = e; });
+      return '{"pending":true}';
+    }
+    let r;
+    try { r = Function(body).apply(fe ? (fe.contentWindow ?? window) : window, args); }
+    catch (e) { return thrown(e); }
+    return webdriverClone(r);
+  };
+  const webdriverClone = r => {
+    const fail = (error, message) => JSON.stringify({ error, message: String(message) });
+    const seen = new Set();
+    // bounded as Lean's fromWire is (64 levels): a deeper result is refused
+    let depth = 0;
+    const clone = v => {
+      if (v === undefined || v === null) return null;
+      if (typeof v === 'boolean' || typeof v === 'string') return v;
+      if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+      if (v === window) return { '@window': true };
+      if (typeof ShadowRoot === 'function' && v instanceof ShadowRoot) return { '@shadow': nodeId(v) };
+      if (v instanceof Element) { if (!v.isConnected) throw { stale: true }; return { '@node': nodeId(v) }; }
+      if (typeof v !== 'object' && typeof v !== 'function') return null;
+      if (seen.has(v)) throw new TypeError('cyclic object value');
+      if (depth >= 64) throw new TypeError('the result is nested more than 64 levels deep');
+      seen.add(v); depth++;
+      try {
+        if (Array.isArray(v) || v instanceof NodeList || v instanceof HTMLCollection) return Array.from(v, clone);
+        if (typeof v.toJSON === 'function') return v.toJSON();
+        const o = {}; for (const k in v) o[k] = clone(v[k]); return o;
+      } finally { seen.delete(v); depth--; }
+    };
+    try { return JSON.stringify({ value: clone(r) }); }
+    catch (e) { return e && e.stale ? fail('stale element reference', 'the element is not in the document') : fail('javascript error', e && e.message); }
+  };
   return {
     // Lean runs a timer (target -1) or an animation frame callback (target -2, `arg` the time).
     call(id, target, arg) {
@@ -20998,50 +21093,31 @@
     // arguments and answer its result as JSON, as WebDriver's "execute a function body" and
     // "JSON clone" do (§13.2). Lean chose the function and makes the element references:
     // here an element is {"@node": n}, the document {"@document": true}.
-    webdriverCall(body, argsText) {
+    webdriverCall(body, argsText, mode, frame) {
       const fail = (error, message) => JSON.stringify({ error, message: String(message) });
-      const revive = v => {
-        if (Array.isArray(v)) return v.map(revive);
-        if (v === null || typeof v !== 'object') return v;
-        if ('@document' in v) return document;
-        if ('@node' in v) {
-          const el = wrap(Number(v['@node']));
-          if (!el || !el.isConnected) throw { stale: true };
-          return el;
-        }
-        const o = {}; for (const k of Object.keys(v)) o[k] = revive(v[k]); return o;
-      };
-      let args;
-      try { args = revive(JSON.parse(argsText)); }
-      catch (e) { return e && e.stale ? fail('stale element reference', 'the element is not in the document') : fail('invalid argument', e); }
-      let r;
-      try { r = Function(body).apply(window, args); }
-      catch (e) {
-        const m = String(e && e.message !== undefined ? e.message : e);
-        return m.startsWith('no such ') || m.startsWith('invalid selector') ? fail(m.split(':')[0], m) : fail('javascript error', m);
+      // the current browsing context (Lean's, WebDriver.Page.Doc.frames): a same-origin frame of
+      // this realm, named by its element, whose document is `document` for the call
+      const fe = frame === undefined || frame === '' || Number(frame) < 0 ? null : wrap(Number(frame));
+      let fdoc = null;
+      if (fe !== null) {
+        fdoc = fe && fe.isConnected ? fe.contentDocument : null;
+        if (!fdoc) return fail('no such window', 'the frame is closed');
       }
-      const seen = new Set();
-      // bounded as Lean's fromWire is (64 levels): a deeper result is refused
-      let depth = 0;
-      const clone = v => {
-        if (v === undefined || v === null) return null;
-        if (typeof v === 'boolean' || typeof v === 'string') return v;
-        if (typeof v === 'number') return Number.isFinite(v) ? v : null;
-        if (v === window) return { '@window': true };
-        if (typeof ShadowRoot === 'function' && v instanceof ShadowRoot) return { '@shadow': nodeId(v) };
-        if (v instanceof Element) { if (!v.isConnected) throw { stale: true }; return { '@node': nodeId(v) }; }
-        if (typeof v !== 'object' && typeof v !== 'function') return null;
-        if (seen.has(v)) throw new TypeError('cyclic object value');
-        if (depth >= 64) throw new TypeError('the result is nested more than 64 levels deep');
-        seen.add(v); depth++;
-        try {
-          if (Array.isArray(v) || v instanceof NodeList || v instanceof HTMLCollection) return Array.from(v, clone);
-          if (typeof v.toJSON === 'function') return v.toJSON();
-          const o = {}; for (const k in v) o[k] = clone(v[k]); return o;
-        } finally { seen.delete(v); depth--; }
-      };
-      try { return JSON.stringify({ value: clone(r) }); }
-      catch (e) { return e && e.stale ? fail('stale element reference', 'the element is not in the document') : fail('javascript error', e && e.message); }
+      const before = scriptDocument;
+      if (fdoc) scriptDocument = fdoc;
+      try { return webdriverRun(body, argsText, mode, fdoc, fe, fail); } finally { scriptDocument = before; }
+    },
+    // The state of the script that Execute Script started: still pending, or its answer.
+    webdriverResult() {
+      const slot = webdriverPending;
+      if (!slot) return JSON.stringify({ error: 'unknown error', message: 'no script is running' });
+      if (slot.state === 'pending') return '{"pending":true}';
+      webdriverPending = null;
+      if (slot.state === 'error') {
+        const e = slot.value;
+        return JSON.stringify({ error: 'javascript error', message: String(e && e.message !== undefined ? e.message : e) });
+      }
+      return webdriverClone(slot.value);
     },
     // Lean dispatches an event of the user agent at a node, the document (0) or the window.
     dispatch(target, type, flags) {

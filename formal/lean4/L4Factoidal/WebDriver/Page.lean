@@ -61,11 +61,33 @@ def toWire (p : String) : Nat → Json → Except Error Json
     | .object [(k, .string r)] =>
       if k == elementKey || k == shadowKey then
         match refNode p r with
-        | some n => .ok (.object [("@node", .number (toString n))])
+        | some n => .ok (.object [(if k == elementKey then "@node" else "@shadow", .number (toString n))])
         | none => .error (if k == elementKey then noElement else { code := .noSuchShadowRoot, message := "no such shadow root" })
       else .ok (.object [(k, .string r)])
     | .object fs => do
       let gs ← fs.mapM fun (k, v) => do return (k, ← toWire p fuel v)
+      return .object gs
+    | j => .ok j
+
+/-- The element references of a Perform Actions body (the `origin` of a pointer move or a
+scroll) in the form the engine's input path reads (`node:N`); a reference that is not of
+this document is `no such element` (§15.4.2, "get a known element"). `fuel` bounds the
+depth. -/
+def actionRefs (p : String) : Nat → Json → Except Error Json
+  | 0, _ => .error (bad "the actions are nested too deeply")
+  | fuel + 1, j =>
+    match j with
+    | .array xs => do
+      let ys ← xs.mapM (actionRefs p fuel)
+      return .array ys
+    | .object [(k, .string r)] =>
+      if k == elementKey then
+        match refNode p r with
+        | some n => .ok (.object [(k, .string ("node:" ++ toString n))])
+        | none => .error noElement
+      else .ok (.object [(k, .string r)])
+    | .object fs => do
+      let gs ← fs.mapM fun (k, v) => do return (k, ← actionRefs p fuel v)
       return .object gs
     | j => .ok j
 
@@ -87,12 +109,57 @@ references, new at each navigation. -/
 structure Doc where
   url : String := "about:blank"
   count : Nat := 0
+  /-- The session history of the window (HTML §7.4): the URLs before this one, the nearest
+  first, and the URLs after it (after a Back). -/
+  back : List String := []
+  ahead : List String := []
+  /-- The current browsing context (§11.7 Switch To Frame): the frame elements from the
+  innermost; empty for the top-level one. Each frame of the page is a same-origin frame of the
+  engine's realm, so its element is a node of the page's arena. -/
+  frames : List Nat := []
   deriving DecidableEq, Repr, Inhabited
 
-def Doc.refPrefix (d : Doc) : String := "d" ++ toString d.count
+/-- The prefix of the element references of the current browsing context: the document's
+count and the frames, so a reference of one context is not one of another (§12.1: each
+browsing context has its own references). -/
+def Doc.refPrefix (d : Doc) : String :=
+  "d" ++ toString d.count ++ String.join (d.frames.reverse.map fun k => "f" ++ toString k)
 
-/-- A navigation: the new document's URL and a prefix no earlier document had. -/
-def Doc.navigate (d : Doc) (url : String) : Doc := { url, count := d.count + 1 }
+/-- A navigation: the new document's URL and a prefix no earlier document had; the current
+browsing context is the top-level one. -/
+def Doc.navigate (d : Doc) (url : String) : Doc := { d with url, count := d.count + 1, frames := [] }
+
+/-- The browsing context in which the glue runs a command's function: the innermost frame
+element, or `-1` for the top-level one. Get Title reads the top-level document (§10.6). -/
+def Doc.frameArg (d : Doc) (c : Command) : String :=
+  if c == .getTitle then "-1" else
+  match d.frames with
+  | k :: _ => toString k
+  | [] => "-1"
+
+/-- Navigate To (§10.1): a new entry of the session history; the entries after this one go. -/
+def Doc.visit (d : Doc) (url : String) : Doc := { d.navigate url with back := d.url :: d.back, ahead := [] }
+
+/-- Back (§10.3): the entry before this one, if there is one. -/
+def Doc.goBack (d : Doc) : Option Doc :=
+  match d.back with
+  | u :: rest => some { d.navigate u with back := rest, ahead := d.url :: d.ahead }
+  | [] => none
+
+/-- Forward (§10.4): the entry after this one, if there is one. -/
+def Doc.goForward (d : Doc) : Option Doc :=
+  match d.ahead with
+  | u :: rest => some { d.navigate u with back := d.url :: d.back, ahead := rest }
+  | [] => none
+
+/-- Back then Forward. Says: going back and then forward returns to the same URL with the same
+history. -/
+theorem Doc.goBack_goForward (d d' : Doc) (h : d.goBack = some d') :
+    d'.goForward = some { d'.navigate d.url with back := d.back, ahead := d.ahead } := by
+  unfold Doc.goBack at h
+  split at h
+  · cases h; simp [Doc.goForward, Doc.navigate]; rename_i u rest heq; simp [heq]
+  · cases h
 
 /-- New references. Says: after a navigation the document is counted anew, so its
 references never take an earlier document's prefix (the counts differ). -/
@@ -115,6 +182,12 @@ inductive Step where
   | reply (r : Except Error Json)
   | navigate (url : String)
   | call (body : String) (args : Json) (finish : Finish)
+  /-- Execute Script (`async` false) and Execute Async Script (`async` true), §13.2.1 and
+  §13.2.2: the glue runs the body as a promise job (`webdriverCall` with mode `sync` or
+  `async`); the host runs the page's event loop until the promise settles, and answers
+  `script timeout` when it has not settled after the session's script timeout
+  (`scriptDeadline`). -/
+  | execute (body : String) (args : Json) (async : Bool)
   /-- Perform Actions (WebDriver §15.7): the body's `actions` member, a JSON array of input
   source action sequences. The host gives it to the same input path as the engine's
   `actions` action (`WebDriver.Actions.perform`), which checks each sequence; the answer is
@@ -127,6 +200,28 @@ inductive Step where
   /-- Take Screenshot (WebDriver §17.1): the host renders the top-level browsing context's
   viewport and answers the PNG as base64 text. No PNG code here: the host owns the frame. -/
   | screenshot
+  /-- Back (`forward` false, §10.3) and Forward (`forward` true, §10.4) in the session
+  history (`Doc.goBack`, `Doc.goForward`); the host loads the URL of the entry. -/
+  | history (forward : Bool)
+  /-- Element Click (§12.5.1), first half: the glue runs `body` on the element (scroll into
+  view, the in-view centre point, the checks of `element not interactable` and `element click
+  intercepted`) and answers the point `{x, y}`; the host then performs `clickActions` at that
+  point on the engine's input path. -/
+  | click (body : String) (args : Json)
+  /-- Element Send Keys (§12.5.3): the glue runs `body` (the checks, and focus moves to the
+  element with the caret at its end); the host then types `text` on the engine's input path as
+  the keyboard source of §12.5.3 step 11 (`WebDriver.Actions.typeableSource`). -/
+  | typeInto (body : String) (args : Json) (text : String)
+  /-- Get Computed Role (`what` = `role`, §12.4.8) and Get Computed Label (`label`, §12.4.9):
+  the glue checks the element (`elementCheck`); the engine answers from its accessibility
+  computation (`HTML.AccessibleRole`). -/
+  | computed (what : String) (args : Json)
+  /-- Switch To Frame (§11.7) to a frame: the glue answers its element (`frameByIndex`,
+  `frameByElement`); it becomes the innermost frame of the current browsing context. -/
+  | frame (body : String) (args : Json)
+  /-- Switch To Frame with `null` (the top-level browsing context, `parent` false) and Switch
+  To Parent Frame (§11.8, `parent` true). -/
+  | frameUp (parent : Bool)
   deriving Repr
 
 def str (body : Json) (k : String) : Option String :=
@@ -153,6 +248,26 @@ def elementParam (params : List String) : Json :=
 
 def nodeOf (params : List String) : Json := elementParam params
 
+/-- The longest wait of a script or an implicit wait, in ms of the page's clock, and the
+slice of the page's event loop between two looks. -/
+def maxScriptMs : Nat := 600000
+
+def scriptSlice : Nat := 10
+
+/-- The shadow root of a command's path. -/
+def shadowParam (params : List String) : Json :=
+  match params with
+  | e :: _ => .object [(shadowKey, .string e)]
+  | [] => .null
+
+/-- A find whose glue found nothing is tried again while the session's implicit wait lasts
+(§12.3.2 "find", step 6): the number of retries, one for each `scriptSlice` ms. -/
+def implicitSteps (implicit : Nat) : Nat := (implicit.min maxScriptMs + scriptSlice - 1) / scriptSlice
+
+/-- The glue found no element (an empty list, no error): a find may be tried again. -/
+def foundNothing (answer : Json) : Bool :=
+  answer.field? "error" == none && answer.field? "value" == some (.array [])
+
 /-- A find: from the document (`root` none) or from an element or shadow root. -/
 def find (root : Json) (body : Json) (finish : Finish) : Step :=
   match str body "using", body.field? "value" with
@@ -161,6 +276,128 @@ def find (root : Json) (body : Json) (finish : Finish) : Step :=
     | some fn => .call fn (.array [.string value, root]) finish
     | none => .reply (.error (bad "unknown locator strategy"))
   | _, _ => .reply (.error (bad "using and value are required strings"))
+
+/-- The check of Element Click (§12.5.1 steps 4 to 9) as a function of the element
+`arguments[0]`: it is an element and not a file input, it is scrolled into view, its in-view
+centre point is in the viewport and the element is at that point (`element not
+interactable`), and no other element is above it there (`element click intercepted`). It
+answers the point. An error is thrown as `{webdriver: code, message}`. -/
+def clickCheck : String :=
+  "const e = arguments[0]; const no = (webdriver, message) => { throw { webdriver, message }; };" ++
+  " if (!(e instanceof Element)) no('no such element', 'not an element');" ++
+  " if (e.localName === 'input' && String(e.type).toLowerCase() === 'file') no('invalid argument', 'a file input is not clicked');" ++
+  " const target = e.localName === 'option' ? (e.closest('select') || e) : e;" ++
+  " target.scrollIntoView({ block: 'end', inline: 'nearest' });" ++
+  " const rs = target.getClientRects(); const r = rs.length > 0 ? rs[0] : target.getBoundingClientRect();" ++
+  " const vw = innerWidth, vh = innerHeight;" ++
+  " const l = Math.max(0, Math.min(r.left, r.right)), rt = Math.min(vw, Math.max(r.left, r.right));" ++
+  " const t = Math.max(0, Math.min(r.top, r.bottom)), b = Math.min(vh, Math.max(r.top, r.bottom));" ++
+  " const x = Math.floor((l + rt) / 2), y = Math.floor((t + b) / 2);" ++
+  " if (rt < l || b < t || x < 0 || y < 0 || x >= vw || y >= vh) no('element not interactable', 'the element is not in view');" ++
+  " const hits = document.elementsFromPoint(x, y);" ++
+  " if (!hits.some(h => target.contains(h) || h === target)) no('element not interactable', 'the element is not at its in-view centre point');" ++
+  " if (!target.contains(hits[0])) no('element click intercepted', 'another element receives the click at (' + x + ', ' + y + ')');" ++
+  " return { x, y };"
+
+/-- The prologue of the checks below: `e` is `arguments[0]`, `no` throws a WebDriver error,
+`inView` scrolls the element into view and answers its in-view centre point or `null`. -/
+def checkPrologue : String :=
+  "const e = arguments[0]; const no = (webdriver, message) => { throw { webdriver, message }; };" ++
+  " if (!(e instanceof Element)) no('no such element', 'not an element');" ++
+  " const inView = t => { t.scrollIntoView({ block: 'end', inline: 'nearest' });" ++
+  " const rs = t.getClientRects(); const r = rs.length > 0 ? rs[0] : t.getBoundingClientRect();" ++
+  " const l = Math.max(0, Math.min(r.left, r.right)), rt = Math.min(innerWidth, Math.max(r.left, r.right));" ++
+  " const tp = Math.max(0, Math.min(r.top, r.bottom)), b = Math.min(innerHeight, Math.max(r.top, r.bottom));" ++
+  " const x = Math.floor((l + rt) / 2), y = Math.floor((tp + b) / 2);" ++
+  " if (rt < l || b < tp || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;" ++
+  " return document.elementsFromPoint(x, y).some(h => t.contains(h)) ? { x, y } : null; };" ++
+  " const mutableTypes = ['text', 'search', 'url', 'tel', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number', 'range', 'color', 'file'];" ++
+  " const isInput = e.localName === 'input', isArea = e.localName === 'textarea';" ++
+  " const typ = isInput ? String(e.type).toLowerCase() : '';"
+
+/-- The element of `arguments[0]` (an element, connected), answered as itself. -/
+def elementCheck : String :=
+  "const e = arguments[0]; if (!(e instanceof Element)) throw { webdriver: 'no such element', message: 'not an element' }; return e"
+
+/-- The node of a glue answer whose value is one element (`{"@node": n}`). -/
+def answerNode (answer : Json) : Option Nat :=
+  match answer.field? "value" with
+  | some (.object [("@node", .number n)]) => n.toNat?
+  | _ => none
+
+/-- The frame of index `arguments[0]` of the current document (§11.7 step 6: the child
+browsing contexts in document order), or `no such frame`. -/
+def frameByIndex : String :=
+  "const fs = Array.from(document.querySelectorAll('iframe, frame')); const f = fs[arguments[0]];" ++
+  " if (!f || !f.contentDocument) throw { webdriver: 'no such frame', message: 'no frame of index ' + arguments[0] }; return f"
+
+/-- The frame of element `arguments[0]` (§11.7 step 7): an `iframe` or `frame` element with a
+document, or `no such frame`. -/
+def frameByElement : String :=
+  "const e = arguments[0]; if (!(e instanceof Element) || (e.localName !== 'iframe' && e.localName !== 'frame'))" ++
+  " throw { webdriver: 'no such frame', message: 'not a frame element' };" ++
+  " if (!e.contentDocument) throw { webdriver: 'no such frame', message: 'the frame has no document' }; return e"
+
+/-- The check of Element Clear (§12.5.2) and the clear itself. An element that is neither a
+mutable form control nor content editable is `invalid element state`; one that is not in
+view is `element not interactable`. A content editable element is focused, emptied and
+unfocused; a form control whose value is not empty is focused, given its reset value (with
+`input` and `change` events, as browsers fire them) and unfocused. -/
+def clearBody : String :=
+  checkPrologue ++
+  " const control = (isInput && mutableTypes.includes(typ)) || isArea;" ++
+  " const editable = e.isContentEditable || (document.designMode === 'on' && e === document.body);" ++
+  " if (!control && !editable) no('invalid element state', 'the element is not editable');" ++
+  " if (control && (e.disabled || e.readOnly)) no('invalid element state', 'the element is disabled or read-only');" ++
+  " if (inView(e) === null) no('element not interactable', 'the element is not in view');" ++
+  " if (editable && !control) { if (e.innerHTML === '') return null; e.focus(); e.innerHTML = ''; e.blur(); return null; }" ++
+  " const empty = typ === 'file' ? !(e.files && e.files.length) : e.value === '';" ++
+  " if (empty) return null;" ++
+  " e.focus(); e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true }));" ++
+  " e.dispatchEvent(new Event('change', { bubbles: true })); e.blur(); return null;"
+
+/-- The check of Element Send Keys (§12.5.3 steps 6 to 10): the element is keyboard
+interactable (focusable, or the body), else `element not interactable`; focus moves to it,
+with the caret at the end of its text. -/
+def sendKeysBody : String :=
+  checkPrologue ++
+  " const focusable = e === document.body || e.isContentEditable || e.tabIndex >= 0 || (isInput && typ !== 'hidden') || isArea || e.localName === 'select' || e.localName === 'button';" ++
+  " if (!focusable || ((isInput || isArea || e.localName === 'select' || e.localName === 'button') && e.disabled)) no('element not interactable', 'the element is not keyboard-interactable');" ++
+  " if (isInput && typ === 'file') no('unsupported operation', 'files are not given to a file input yet');" ++
+  " if (document.activeElement !== e) { e.focus();" ++
+  " if ((isInput || isArea) && typeof e.setSelectionRange === 'function') { try { const n = e.value.length; e.setSelectionRange(n, n); } catch (_) {} } }" ++
+  " if (document.activeElement !== e && e !== document.body) no('element not interactable', 'the element did not take focus');" ++
+  " return null;"
+
+/-- The input of Element Click at viewport point (`x`, `y`): a mouse moves there, presses
+and releases its primary button (§12.5.1 steps 10 to 15). -/
+def clickActions (x y : Int) : List Json :=
+  [.object [("type", .string "pointer"), ("id", .string "webdriver-element-click"),
+    ("parameters", .object [("pointerType", .string "mouse")]),
+    ("actions", .array [
+      .object [("type", .string "pointerMove"), ("x", .number (toString x)), ("y", .number (toString y))],
+      .object [("type", .string "pointerDown"), ("button", .number "0")],
+      .object [("type", .string "pointerUp"), ("button", .number "0")]])]]
+
+/-- The point of the check's answer. -/
+def clickPoint (v : Json) : Option (Int × Int) :=
+  match v.field? "x", v.field? "y" with
+  | some (.number x), some (.number y) => match x.toInt?, y.toInt? with
+    | some a, some b => some (a, b)
+    | _, _ => none
+  | _, _ => none
+
+/-- The boolean attributes of HTML (the index of attributes of the HTML Standard, values
+"Boolean attribute"), which Get Element Attribute answers as `"true"` or `null`. -/
+def booleanAttributes : List String :=
+  ["allowfullscreen", "alpha", "async", "autofocus", "autoplay", "checked", "controls", "default",
+   "defer", "disabled", "formnovalidate", "hidden", "inert", "ismap", "itemscope", "loop", "multiple",
+   "muted", "nomodule", "novalidate", "open", "playsinline", "readonly", "required", "reversed",
+   "selected", "shadowrootclonable", "shadowrootcustomelementregistry", "shadowrootdelegatesfocus",
+   "shadowrootserializable"]
+
+def isBooleanAttribute (name : String) : Bool :=
+  booleanAttributes.contains (name.map fun c => if 'A' ≤ c ∧ c ≤ 'Z' then Char.ofNat (c.toNat + 32) else c)
 
 /-- The step of a page command. `url`: the page's URL. -/
 def step (url : String) (c : Command) (params : List String) (body : Json) : Step :=
@@ -175,17 +412,40 @@ def step (url : String) (c : Command) (params : List String) (body : Json) : Ste
     | none => .reply (.error (bad "url is not a string"))
   | .getCurrentUrl => .reply (.ok (.string url))
   | .refresh => .navigate url
+  | .switchToFrame =>
+    match body.field? "id" with
+    | some .null => .frameUp false
+    | some (.number n) =>
+      match n.toNat? with
+      | some k => if k ≤ 65535 then .frame frameByIndex (.array [.number n]) else .reply (.error (bad "id is larger than 65535"))
+      | none => .reply (.error (bad "id is not an integer from 0 to 65535"))
+    | some (.object [(k, .string r)]) =>
+      if k == elementKey then .frame frameByElement (.array [.object [(k, .string r)]])
+      else .reply (.error (bad "id is not null, a number or an element"))
+    | _ => .reply (.error (bad "id is not null, a number or an element"))
+  | .switchToParentFrame => .frameUp true
+  | .back => .history false
+  | .forward => .history true
   | .getTitle => .call "return document.title" (.array []) .value
   | .getPageSource => .call "return new XMLSerializer().serializeToString(document)" (.array []) .value
   | .findElement => find (.object [("@document", .bool true)]) body .one
   | .findElements => find (.object [("@document", .bool true)]) body .all
   | .findElementFromElement => find el body .one
   | .findElementsFromElement => find el body .all
+  | .findElementFromShadowRoot => find (shadowParam params) body .one
+  | .findElementsFromShadowRoot => find (shadowParam params) body .all
   | .getActiveElement => .call "const a = document.activeElement; if (a === null) throw new Error('no such element'); return a" (.array []) .value
-  | .getElementTagName => .call "return arguments[0].tagName" (.array [el]) .value
+  -- the element's qualified name (§12.4.6): its prefix and local name, in the case of its markup
+  | .getElementTagName => .call "const e = arguments[0]; return e.prefix ? e.prefix + ':' + e.localName : e.localName" (.array [el]) .value
+  | .getComputedRole => .computed "role" (.array [el])
+  | .getComputedLabel => .computed "label" (.array [el])
   | .getElementText => .call "return arguments[0].innerText ?? arguments[0].textContent" (.array [el]) .value
   | .getElementAttribute =>
-    .call "const v = arguments[0].getAttribute(arguments[1]); return v" (.array [el, .string ((params.drop 1).headD "")]) .value
+    let name := (params.drop 1).headD ""
+    -- a boolean attribute is "true" when present (§12.4.2 step 5)
+    if isBooleanAttribute name then
+      .call "return arguments[0].hasAttribute(arguments[1]) ? 'true' : null" (.array [el, .string name]) .value
+    else .call "const v = arguments[0].getAttribute(arguments[1]); return v" (.array [el, .string name]) .value
   | .getElementProperty =>
     .call "const v = arguments[0][arguments[1]]; return v === undefined ? null : v" (.array [el, .string ((params.drop 1).headD "")]) .value
   | .getElementCssValue =>
@@ -198,20 +458,25 @@ def step (url : String) (c : Command) (params : List String) (body : Json) : Ste
     .call "const e = arguments[0]; return e.localName === 'option' ? e.selected : (e.localName === 'input' && (e.type === 'checkbox' || e.type === 'radio')) ? e.checked : false" (.array [el]) .value
   | .getElementShadowRoot =>
     .call "const s = arguments[0].shadowRoot; if (s === null) throw new Error('no such shadow root'); return s" (.array [el]) .value
-  | .executeScript =>
+  | .executeScript | .executeAsyncScript =>
+    let async := c == .executeAsyncScript
     match str body "script", body.field? "args" with
-    | some s, some (.array xs) => .call s (.array xs) .value
-    | some s, none => .call s (.array []) .value
-    | _, _ => .reply (.error (bad "script is not a string or args is not an array"))
+    | some s, some (.array xs) => .execute s (.array xs) async
+    | some _, some _ => .reply (.error (bad "args is not an array"))
+    | some s, none => .execute s (.array []) async
+    | _, _ => .reply (.error (bad "script is not a string"))
   | .performActions =>
     match body.field? "actions" with
     | some (.array xs) => .actions xs
     | _ => .reply (.error (bad "actions is not an array"))
   | .releaseActions => .release
   | .takeScreenshot => .screenshot
-  -- Element Click (§12.5.1) stays unsupported: it needs scrolling into view, the
-  -- in-view centre point and the check that no other element obscures it (`element click
-  -- intercepted`), which one `call` plus one `actions` step cannot state.
+  | .elementClick => .click clickCheck (.array [el])
+  | .elementClear => .call clearBody (.array [el]) .value
+  | .elementSendKeys =>
+    match str body "text" with
+    | some text => .typeInto sendKeysBody (.array [el]) text
+    | none => .reply (.error (bad "text is not a string"))
   | _ => .reply (.error { code := .unsupportedOperation, message := "this command is not supported yet" })
 
 /-- The answer of the glue (`{"value": …}` or `{"error": name, "message": …}`) finished as
@@ -233,7 +498,28 @@ def finish (p window : String) (f : Finish) (answer : Json) : Except Error Json 
       | .array (x :: _) => .ok x
       | _ => .error noElement
 
+/-- The script timeout of §13.2 as a number of steps of the page's event loop of
+`slice` ms each: the session's script timeout (`none`, no timeout, is the bound
+`maxScriptMs`), rounded up, and at least one step so a script whose promise settles in a
+timer of 0 ms is answered. -/
+def scriptSteps (timeout : Option Nat) : Nat :=
+  let ms := (timeout.getD maxScriptMs).min maxScriptMs
+  (ms + scriptSlice - 1) / scriptSlice + 1
+
+def scriptTimeout : Error := { code := .scriptTimeout, message := "the script did not finish before the script timeout" }
+
+/-- The answer of the glue while a script runs: still pending (`none`), or finished. -/
+def pending (answer : Json) : Bool := answer.field? "pending" == some (.bool true)
+
 /-! ## Theorems -/
+
+/-- Steps are bounded. Says: however large the session's script timeout, the host runs at
+most `maxScriptMs / scriptSlice + 1` steps of the event loop for one script. -/
+theorem scriptSteps_le (t : Option Nat) : scriptSteps t ≤ maxScriptMs / scriptSlice + 1 := by
+  unfold scriptSteps maxScriptMs scriptSlice
+  have : (t.getD 600000).min 600000 ≤ 600000 := Nat.min_le_right _ _
+  simp only []
+  omega
 
 /-- Not a URL. Says: a navigation whose `url` is not a string is `invalid argument`, and
 nothing is loaded. -/
@@ -276,6 +562,12 @@ theorem toWire_unknown (p r : String) (fuel : Nat) (h : refNode p r = none) :
 #guard ({} : Doc).refPrefix != (({} : Doc).navigate "x").refPrefix
 #guard refNode "a1b2" (refString "ffff" 42) == none
 #guard refNode "a1b2" "a1b2.x" == none
+#guard match actionRefs "d1" 8 (.object [("origin", .object [(elementKey, .string "d1.7")])]) with
+  | .ok j => j.toString == "{\"origin\":{\"element-6066-11e4-a52e-4f735466cecf\":\"node:7\"}}"
+  | .error _ => false
+#guard match actionRefs "d1" 8 (.object [(elementKey, .string "d0.7")]) with
+  | .error e => e.code == .noSuchElement
+  | .ok _ => false
 #guard match toWire "p" 8 (.array [.object [(elementKey, .string "p.7")], .number "1"]) with
   | .ok j => j.toString == "[{\"@node\":7},1]"
   | .error _ => false
@@ -305,8 +597,19 @@ theorem toWire_unknown (p r : String) (fuel : Nat) (h : refNode p r = none) :
 #guard match step "u" .takeScreenshot [] (.object []) with
   | .screenshot => true
   | _ => false
-#guard match step "u" .elementClick ["p.1"] (.object []) with
-  | .reply (.error e) => e.code == .unsupportedOperation
+#guard match step "u" .executeAsyncScript [] (.object [("script", .string "arguments[0](1)")]) with
+  | .execute _ _ true => true
   | _ => false
+#guard match step "u" .executeScript [] (.object [("script", .string "return 1"), ("args", .object [])]) with
+  | .reply (.error e) => e.code == .invalidArgument
+  | _ => false
+#guard scriptSteps (some 0) == 1
+#guard scriptSteps (some 1000) == 101
+#guard scriptSteps none == 60001
+#guard match step "u" .elementClick ["p.1"] (.object []) with
+  | .click _ _ => true
+  | _ => false
+#guard clickPoint (.object [("x", .number "10"), ("y", .number "20")]) == some (10, 20)
+#guard (clickActions 1 2).length == 1
 
 end L4Factoidal.WebDriver.Page

@@ -67,6 +67,7 @@ import L4Factoidal.WebAudio.Api
 import L4Factoidal.WebNN.Api
 import L4Factoidal.HTML.UserActivation
 import L4Factoidal.JSON.Parser
+import L4Factoidal.HTML.UserPrompts
 import L4Factoidal.JSON.Serialize
 import Std.Data.HashMap
 
@@ -125,6 +126,9 @@ structure State where
   /-- The window's user activation (`HTML.UserActivation`, op 207): set by the engine from
   trusted input only (`WebScripts.activateLean`), read and consumed by page script. -/
   activation : L4Factoidal.HTML.UserActivation.State := {}
+  /-- The simple dialogs (`alert`, `confirm`, `prompt`; `HTML.UserPrompts`, op 212): answered
+  at once, or by a WebDriver session when one manages them. -/
+  prompts : L4Factoidal.HTML.UserPrompts.State := {}
   deriving Inhabited
 
 /-! ## Arguments -/
@@ -790,6 +794,12 @@ def run (s : State) (op flags : Nat) (fs : Array ByteArray) (dom : L4Factoidal.D
     -- The values the SVG DOM reflects: a length, a number, a number list, a transform list.
     else if 92 ≤ code && code < 96 then pure' (L4Factoidal.DOM.SvgValues.op code fs)
     -- SVG Tiny 1.2 uDOM TraitAccess: a trait's type, computed value and setter checks, on the arena.
+    -- HTML §8.8.1, the simple dialogs: the answer of `alert`, `confirm` or `prompt` (fields:
+    -- the kind, the message, a prompt's default), `HTML.UserPrompts.ask`
+    else if code == 212 then
+      let str := fun (i : Nat) => (strArg fs i).toOption.getD ""
+      let (prompts, a) := L4Factoidal.HTML.UserPrompts.ask s.prompts { kind := str 0, message := str 1, default := str 2 }
+      ({ s with prompts }, ofStr a)
     else if code == 210 || code == 211 then pure' (L4Factoidal.DOM.SvgTinyTraits.op code fs dom)
     -- WebGL: the rendering context interfaces (and, later ops, the contexts' state machine).
     else if 100 ≤ code && code < 120 then

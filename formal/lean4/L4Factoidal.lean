@@ -1345,6 +1345,8 @@ import L4Factoidal.WebDriver.BiDi
 import L4Factoidal.WebDriver.Page
 import L4Factoidal.WebDriver.Carry
 import L4Factoidal.WebDriver.Capture
+import L4Factoidal.WebDriver.Cookies
+import L4Factoidal.WebDriver.Prompts
 import L4Factoidal.Rendering.Tests
 import L4Factoidal.Rendering.CascadeTests
 import L4Factoidal.Rendering.ReplacedTests
