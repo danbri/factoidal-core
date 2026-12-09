@@ -3624,6 +3624,14 @@ def userAgentSheet : String :=
   -- and Firefox give and WPT `modal-dialog-in-visibility-hidden.html` asks for.
   -- `display: block` only with the `open` attribute: a closed `dialog popover` stays hidden
   -- (HTML §15.3.1 `dialog:not([open]) { display: none; }`, and the popover rule above)
+  -- HTML §15.5 (widgets): form controls have `appearance: auto`; an image button, a file
+  -- chooser and a hidden input do not (WPT `html/rendering/widgets/appearance/default-styles.html`)
+  "input:not([type=image i]):not([type=file i]):not([type=hidden i]),select,button,textarea,meter,progress{appearance:auto}" ++
+  -- HTML §15.3.1: "embed[hidden] { display: inline; height: 0; width: 0; }"
+  "embed[hidden]{display:inline;height:0;width:0}" ++
+  -- HTML §15.3.11: "hr { color: gray; border-style: inset; border-width: 1px; margin-block:
+  -- 0.5em; margin-inline: auto; overflow: hidden; }"
+  "hr{color:gray;border-style:inset;border-width:1px;margin-block:0.5em;margin-inline:auto;overflow:hidden}" ++
   "dialog[open]{display:block}" ++
   "dialog{position:absolute;inset-inline-start:0;inset-inline-end:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:1em;background-color:Canvas;color:CanvasText}" ++
   "dialog:modal{overflow:auto;position:fixed;inset-block:0;max-width:calc(100% - 6px - 2em);max-height:calc(100% - 6px - 2em);visibility:visible}"
@@ -4626,15 +4634,27 @@ def computedFrom (dom : Dom) (id : Nat) (matched : List Match) (parent : Compute
   -- `noscript`: scripts run in this engine, so what it holds is not rendered (HTML §15.3.1,
   -- `noscript { display: none }` with scripting enabled; `SfntProfile.unrenderedText` already
   -- shapes none of its text). It was laid out: lean-lang.org began with its noscript notice.
-  let hidden := ["head","style","script","title","meta","link","template","base","area","param","noscript"].contains n.lname ||
+  -- HTML §15.3.1: "area, base, basefont, datalist, head, link, meta, noembed, noframes, param,
+  -- rp, script, style, template, title { display: none; }"
+  let hidden := ["head","style","script","title","meta","link","template","base","area","param","noscript",
+      "basefont","datalist","noembed","noframes","rp"].contains n.lname ||
     -- the `hidden` attribute (HTML §15.3.1, the user agent's `[hidden] { display: none }`; an
     -- author rule for `display` wins, as over any user agent rule). It was not read: gov.uk's
     -- cookie notice showed the paragraphs of both of its answers.
     -- (`dialog:popover-open { display: block }`: a dialog showing as a popover is rendered)
     (n.ns == some DOM.htmlNS && ((n.lname == "dialog" && !hasAttr "open" && !(hasAttr "popover" && n.states % 2 == 1)) || (hasAttr "popover" && n.states % 2 == 0) ||
-      hasAttr "hidden")) ||
+      -- `[hidden]:not(embed)`: a hidden `embed` is an empty inline box (the sheet's
+      -- `embed[hidden]` rule)
+      (hasAttr "hidden" && n.lname != "embed"))) ||
     -- the content of a `details` that is not open (it was drawn open)
-    closedDetailsContent dom id
+    closedDetailsContent dom id ||
+    -- HTML §15.3.8, in an HTML document: "table > form, thead > form, tbody > form, tfoot >
+    -- form, tr > form { display: none !important; }" (a `form` that the HTML parser left in
+    -- a table part; an XML document keeps it, WPT `form-in-tables-xhtml.xhtml`). The
+    -- `!important` is not kept: an author `display` still wins here.
+    (n.ns == some DOM.htmlNS && n.lname == "form" && (dom.get n.doc).htmlDoc &&
+      (n.parent.map fun p => let q := dom.get p
+        q.ns == some DOM.htmlNS && ["table","thead","tbody","tfoot","tr"].contains q.lname).getD false)
   let svgDescendant := n.ns == some DOM.svgNS &&
     (n.parent.map (fun p => (dom.get p).ns == some DOM.svgNS)).getD false
   let svgViewport := n.ns == some DOM.svgNS && n.lname == "svg" && !svgDescendant

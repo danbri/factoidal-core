@@ -317,7 +317,9 @@ private def rgb255 (c : Color) : Nat × Nat × Nat :=
 private def page := "<p><a id='a' href='u'><span id='s'>AA</span></a> <a id='b'>B</a> <button id='k'>OK</button></p>"
 -- 25: `:focus-visible{outline:auto}` added (issue 1545)
 -- 26: `dialog[open]{display:block}` split from the `dialog` rule (issue 1531)
-#guard userAgentRules.length == 26
+-- 27: `appearance:auto` for the form controls (HTML §15.5, issue 1559)
+-- 29: `embed[hidden]` and `hr` (HTML §15.3, issue 1559)
+#guard userAgentRules.length == 29
 -- an open dialog is a block (HTML §15.3 `dialog` rules), placed absolutely
 #guard ((stateAt "<dialog id='d' open>x</dialog>" "" "d").toOption.map (·.display)) == some .block
 -- the form controls have boxes: a text field and a checkbox are inline-blocks of a fixed size; a hidden input none
