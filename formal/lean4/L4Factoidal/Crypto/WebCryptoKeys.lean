@@ -732,6 +732,9 @@ def importAesGcm (format : String) (data : ByteArray) (j : Args) (us : List Usag
       pure k
     | _ => throw .notSupported
   if !(raw.size == 16 || raw.size == 24 || raw.size == 32) then throw .data
+  -- §14.3.9 step 10 (a secret key with no usage: SyntaxError) comes before the refusal of a
+  -- 192-bit key, as an engine with AES-192 would answer (WPT symmetric_importKey).
+  if us.isEmpty then throw .syntax
   if !aesGcmKeyBytesOk raw.size then throw .notSupported
   return { type := .secret, algo := { alg := .aesGcm, length := raw.size * 8 }, material := raw }
 
@@ -1233,8 +1236,8 @@ def generateKey (algName : String) (p : Args) (extractable : Bool) (us : List Us
     checkUsages (allowedUsages .aesGcm .secret) us
     let len := (p.nat? "length").getD 0
     if !aesLengthOk len then throw .operation
-    if !aesGcmKeyBytesOk (len / 8) then throw .notSupported
     if us.isEmpty then throw .syntax
+    if !aesGcmKeyBytesOk (len / 8) then throw .notSupported
     if rand.size < len / 8 then throw .operation
     let key : Key := { type := .secret, extractable, algo := { alg, length := len }, usages := us,
                        material := rand.extract 0 (len / 8) }
