@@ -4221,7 +4221,12 @@
     };
     const own = { document: () => wrap(cell.doc), window: () => w, self: () => w, frames: () => w, globalThis: () => w,
       parent: () => parentOfDoc(cell.doc), top: () => window, frameElement: () => wrap(info(cell.doc, 12)), length: () => 0,
-      location: () => frameLocation(cell.doc), postMessage: () => post };
+      location: () => frameLocation(cell.doc), postMessage: () => post,
+      // a navigable that a form or window.open made (Lean's Hosts.Dom.Auxiliary): its opener,
+      // and `closed`/`close()` (node_query 174 "s"/"c"); for a frame's window close() does nothing
+      opener: () => { const a = auxOf(cell.doc); return a !== null && a.opener ? window : null; },
+      closed: () => { const el = info(cell.doc, 12); return el >= 0 && n.query(el, 174, 's') === '1'; },
+      close: () => function close() { const el = info(cell.doc, 12); if (el >= 0) n.query(el, 174, 'c'); } };
     // Frames share this realm. A function reached through a frame's window runs with that
     // frame's document as `document` for the length of the call (as the frame's own scripts
     // do: n.script below), so `iframe.contentWindow.f()` resolves URLs against the frame's
@@ -4342,6 +4347,13 @@
     let run;
     if (typeof f === 'function') run = () => f.apply(window, args);
     else { const code = ttValue === null ? String(f) : ttValue('TrustedScript', null, f, repeat ? 'Window setInterval' : 'Window setTimeout'); run = () => (0, eval)(code); }
+    // A timer that a script of a frame's (or an opened window's) document sets belongs to that
+    // document's window (HTML §8.6 "timer initialization steps": the global of `this`): its
+    // callback runs with that document as `document`, as the frame's own scripts do.
+    if (scriptDocument !== null && scriptDocument !== document) {
+      const own = scriptDocument, inner = run;
+      run = () => { const before = scriptDocument; scriptDocument = own; try { return inner(); } finally { scriptDocument = before; } };
+    }
     const t = Number(delay) | 0;
     return chk(n.timer(register(run), t < 0 ? 0 : t, repeat));
   };
@@ -15578,7 +15590,10 @@
     return list;
   });
   def('postMessage', () => {});
-  def('focus', () => {}); def('blur', () => {}); def('close', () => {}); def('stop', () => {}); 
+  // close() (HTML §7.2.2.1): a script of a navigable that a script opened closes it (Lean's
+  // node_query 174 "c"); the page's own window is not closed here.
+  def('focus', () => {}); def('blur', () => {}); def('stop', () => {});
+  def('close', function close() { const d = scriptDocument !== null && scriptDocument !== document ? nodeId(scriptDocument) : 0; if (d > 0) { const el = info(d, 12); if (el >= 0) n.query(el, 174, 'c'); } });
   def('alert', () => {}); def('confirm', () => false); def('prompt', () => null);
   // CSSOM View §4: a top-level window that a script did not open is not moved or resized
   // (moveTo, moveBy, resizeTo, resizeBy do nothing); the page does not scroll here (scroll
@@ -15593,11 +15608,43 @@
   def('captureEvents', () => {}); def('releaseEvents', () => {});
   // window.open (HTML §7.2.2.1): no new window is made here; a URL that does not parse is a
   // SyntaxError, as the "window open steps" say (the parse is Lean's).
+  // window.open (HTML §7.2.2.1 "window open steps"): Lean decides (node_query 174 "o",
+  // HTML.WindowOpen): the features, the target, the popup blocker and the consumption of the
+  // window's user activation. A URL that does not parse is a SyntaxError (the parse is Lean's).
+  // The answer is null, this window, or the WindowProxy of an auxiliary navigable (auxWindow).
   def('open', function open(url = '', target = '_blank', features = '') {
     const s = usv(url);
-    if (s !== '' && resolveURL(s, scriptBase()) === null) throw new DOMException(`Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '${s}'.`, 'SyntaxError');
+    const u = s === '' ? '' : resolveURL(s, scriptBase());
+    if (u === null) throw new DOMException(`Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '${s}'.`, 'SyntaxError');
+    const from = scriptDocument !== null && scriptDocument !== document ? nodeId(scriptDocument) : 0;
+    const r = n.query(from, 174, 'o\u0000' + String(target) + '\u0000' + String(features) + '\u0000' + u);
+    if (r === 'w') return window;
+    if (typeof r === 'string' && r[0] === 'a') return auxWindow(Number(r.slice(1)));
     return null;
   });
+  // The WindowProxy of an auxiliary navigable (element `el`, HTML §7.3.1.7): its document is
+  // the navigable's document of the moment (about:blank, then the loaded one), so the object
+  // stays the same while the navigable navigates. Its `opener` is this window, `parent` and
+  // `top` itself, `frameElement` null; `closed` and `close()` are Lean's (node_query 174).
+  const auxWindows = new Map();
+  const auxWindow = el => {
+    let w = auxWindows.get(el);
+    if (w) return w;
+    const fw = () => { const d = info(el, 11); return d >= 0 ? frameWindow(d) : null; };
+    const own = { window: () => w, self: () => w, frames: () => w, parent: () => w, top: () => w, frameElement: () => null,
+      opener: () => { const d = info(el, 11), a = d >= 0 ? auxOf(d) : null; return a !== null && a.opener ? window : null; },
+      closed: () => n.query(el, 174, 's') === '1',
+      close: () => function close() { n.query(el, 174, 'c'); },
+      document: () => { const d = info(el, 11); return d >= 0 ? wrap(d) : null; } };
+    const isOwn = p => Object.prototype.hasOwnProperty.call(own, p);
+    w = new Proxy(window, {
+      get(t, p) { if (isOwn(p)) return own[p](); const f = fw(); return f === null ? undefined : f[p]; },
+      set(t, p, v) { if (isOwn(p)) return true; const f = fw(); if (f !== null) f[p] = v; return true; },
+      has(t, p) { if (isOwn(p)) return true; const f = fw(); return f !== null && p in f; },
+    });
+    auxWindows.set(el, w);
+    return w;
+  };
   // HTML §7.2.2: the window's operations are enumerable own properties of the global
   // ([Global], Web IDL §3.7.6); print() does nothing here (no printing).
   def('print', () => {});

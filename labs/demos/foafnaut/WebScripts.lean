@@ -348,6 +348,14 @@ def audioLimits (held : Held) (request : JSON.Json) (lim : Page.Limits) : Page.L
              autoplay := if request.field? "dangerouslyPermitAudio" == some (.bool true)
                then some (Risk.dangerouslyAccept .audioWithoutActivation) else none }
 
+/-- The limits of a new session from the engine's start request: `audioLimits`, and the popup
+blocker (`Page.Limits.popupBlocker`), off when the request has `allowPopups: true`. The WPT runner
+sends it, as the WPT configurations of Chrome (`--disable-popup-blocking`) and Firefox
+(`dom.disable_open_during_load`) turn their blockers off; the start request is the host's, and no
+page content reaches it. Issue https://github.com/danbri/factoidal-core/issues/1538. -/
+def startLimits (held : Held) (request : JSON.Json) (lim : Page.Limits) : Page.Limits :=
+  { audioLimits held request lim with popupBlocker := request.field? "allowPopups" != some (.bool true) }
+
 /-! `Held` is a field of the engine's state (`WebDocument.Engine`), passed in and given back
 by each operation here (issue 390). The caller takes it out of the state before the call,
 so the session is not shared and its arrays change in place. -/
@@ -1906,7 +1914,7 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
   let ent ← match held.startEntropy with
     | some e => if held.syncCache.isEmpty then entropy id else pure e
     | none => entropy id
-  let lim : Page.Limits := audioLimits held request { commands, logs, gpuPage := id, gpuReplay := request.field? "gpuReplay" == some (.bool true), entropy := ent, encoding := str request "encoding", frames := true, hostLoads, network, hostCors, tor, pageAddress := str request "pageAddress", referrerPolicy := str request "referrerPolicy", syncOk := true, syncAnswers := held.syncCache }
+  let lim : Page.Limits := startLimits held request { commands, logs, gpuPage := id, gpuReplay := request.field? "gpuReplay" == some (.bool true), entropy := ent, encoding := str request "encoding", frames := true, hostLoads, network, hostCors, tor, pageAddress := str request "pageAddress", referrerPolicy := str request "referrerPolicy", syncOk := true, syncAnswers := held.syncCache }
   let syn := str request "syntax"
   let kept := match held.startParsed with
     | some (h, u, sy, p) => if !held.syncCache.isEmpty && h == html && u == url && sy == syn then some p else none
@@ -2434,7 +2442,7 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
         let (vw, vh) := (pageViewport (layoutOf request) request dom).getD (800, 600)
         let reads : Page.Reads := { measure := measure ((request.field? "layout").getD (.object [])), width := vw, height := vh, canvasEnv := canvas }
         let rate := max 1 ((natField request "instructionsPerMs").getD 100000)
-        let prog := PageAot.startProg aot dom url scripts (audioLimits held request { commands, logs, gpuPage := held.nextSession, gpuReplay := request.field? "gpuReplay" == some (.bool true), entropy := ← entropy held.nextSession, encoding := str request "encoding", network := request.field? "network" == some (.bool true), hostCors := request.field? "hostCors" == some (.bool true), tor := request.field? "tor" == some (.bool true), pageAddress := str request "pageAddress" }) #[] missing
+        let prog := PageAot.startProg aot dom url scripts (startLimits held request { commands, logs, gpuPage := held.nextSession, gpuReplay := request.field? "gpuReplay" == some (.bool true), entropy := ← entropy held.nextSession, encoding := str request "encoding", network := request.field? "network" == some (.bool true), hostCors := request.field? "hostCors" == some (.bool true), tor := request.field? "tor" == some (.bool true), pageAddress := str request "pageAddress" }) #[] missing
           reads { instructionsPerMs := rate }
         let id := held.nextSession
         beginTurn { held with session := none, leanSession := none, startTodo := none, nextSession := id + 1, layoutRequest := layoutOf request } id {} {} true true prog
@@ -2451,7 +2459,7 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
         let reads : Page.Reads := { measure := measure ((request.field? "layout").getD (.object [])), width := vw, height := vh, canvasEnv := canvas }
         let rate := max 1 ((natField request "instructionsPerMs").getD 100000)
         let hostLoads := request.field? "navigations" == some (.bool true)
-        let s ← Page.start m dom url scripts (audioLimits held request { commands, logs, gpuPage := held.nextSession, gpuReplay := request.field? "gpuReplay" == some (.bool true), entropy := ent, encoding := str request "encoding", network := request.field? "network" == some (.bool true), hostCors := request.field? "hostCors" == some (.bool true), tor := request.field? "tor" == some (.bool true), pageAddress := str request "pageAddress", syncOk := true, syncAnswers := held.syncCache, frames := true, hostLoads, mayBlock := request.field? "network" == some (.bool true) && mentionsXhr scripts }) #[] reads { instructionsPerMs := rate }
+        let s ← Page.start m dom url scripts (startLimits held request { commands, logs, gpuPage := held.nextSession, gpuReplay := request.field? "gpuReplay" == some (.bool true), entropy := ent, encoding := str request "encoding", network := request.field? "network" == some (.bool true), hostCors := request.field? "hostCors" == some (.bool true), tor := request.field? "tor" == some (.bool true), pageAddress := str request "pageAddress", syncOk := true, syncAnswers := held.syncCache, frames := true, hostLoads, mayBlock := request.field? "network" == some (.bool true) && mentionsXhr scripts }) #[] reads { instructionsPerMs := rate }
         return missing.foldl Page.Session.fail s
       match started with
       | (.error e, _) => return (held, .error s!"scriptSession: {e}")

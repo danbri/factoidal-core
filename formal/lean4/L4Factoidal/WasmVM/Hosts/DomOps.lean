@@ -29,6 +29,7 @@ import L4Factoidal.Rendering.CssTyped
 import L4Factoidal.Rendering.CssRegister
 import L4Factoidal.HTML.FormSubmission
 import L4Factoidal.HTML.FormTarget
+import L4Factoidal.HTML.WindowOpen
 import L4Factoidal.DOM.Editing.Keys
 import L4Factoidal.DOM.Editing.TextControl
 import L4Factoidal.DOM.Editing.TextKeys
@@ -889,19 +890,25 @@ def domOpM (id op : Nat) (q : String) : Op String := do
       -- `_blank` where the embedder loads frames (`hostLoads`): the new navigable is made here,
       -- an `iframe` in no document whose document the embedder loads as a frame's
       -- (`Auxiliary`; HTML §7.3.1.7 "the rules for choosing a navigable", step 8)
+      -- a new top-level traversable (§7.3.1.7 step 8): none without transient activation while
+      -- the popup blocker is on; when one is made, the window's activation is consumed
+      -- (`HTML.WindowOpen.newAllowed`; `Hosts.Page` reads `consumeActivation`)
+      if doc == 0 && tl == "_blank" && !L4Factoidal.HTML.WindowOpen.newAllowed st.popupBlocker st.transientActive then
+        return "1"
       if doc == 0 && tl == "_blank" && st.hostLoads then
         let el ← make (.createNode (3 + 16 * doc) "iframe")
         let st ← get
         let reqs := if p.method == "post" then st.frameRequests.push (el, p.url, p.body, p.contentType) else st.frameRequests
         set { st with navigations := st.navigations.push (el, p.url), frameRequests := reqs,
-                      auxiliaries := st.auxiliaries.push { el, opener := !noopener, referrer } }
+                      auxiliaries := st.auxiliaries.push { el, opener := !noopener, referrer },
+                      consumeActivation := true }
         return "1"
       if doc == 0 && ["", "_self", "_parent", "_top", "_blank"].contains tl then
         let nav : PageNavigation :=
           { url := p.url, method := p.method, body := p.body, contentType := p.contentType,
             target := if tl == "_blank" then "_blank" else "",
             noopener := tl == "_blank" && noopener, referrer }
-        set { st with pageNavigation := some nav }
+        set { st with pageNavigation := some nav, consumeActivation := st.consumeActivation || tl == "_blank" }
         return "1"
       let target := if tl == "" || tl == "_self" then docEl
         else if tl.startsWith "_" then none
@@ -982,6 +989,55 @@ def domOpM (id op : Nat) (q : String) : Op String := do
       match st.docURLs.find? (·.1 == id) with
       | some (_, u) => return u
       | none => throw (-2)
+  | 174 =>
+    -- `window.open` (HTML §7.2.2.1 "window open steps"; `HTML.WindowOpen` decides). `q`:
+    -- "o", U+0000, target, U+0000, features, U+0000, the URL (resolved by the caller with Lean's
+    -- parser; "" for none). `id` is the document of the calling script (0 the page). Answer:
+    -- "" null (no navigable chosen: the popup blocker, or a target this host does not
+    -- navigate); "w" the page's own window (`_self`, `_parent`, `_top` of the page, which the
+    -- embedder navigates when there is a URL); "n" null after a navigable was made or navigated
+    -- (noopener, step 14); "a" and an element number: the WindowProxy of that auxiliary
+    -- navigable (`Auxiliary`). On an auxiliary's element `id`: "c" `close()` (it is script-closable:
+    -- a script made it), "s" `closed` ("1" or "0").
+    let st ← get
+    match q.splitOn "\x00" with
+    | ["c"] =>
+      set { st with auxiliaries := st.auxiliaries.map fun a => if a.el == id then { a with closed := true } else a }
+      return ""
+    | ["s"] => return (if st.auxiliaries.any fun a => a.el == id && a.closed then "1" else "0")
+    | ["o", target, feats, url] =>
+      let f := L4Factoidal.HTML.WindowOpen.features feats
+      let open_ := st.auxiliaries.filter (!·.closed)
+      match L4Factoidal.HTML.WindowOpen.targetOf target (open_.toList.map (·.name)) with
+      | .current | .parent | .top =>
+        if id != 0 then return ""
+        if !url.isEmpty then set { st with pageNavigation := some { url, method := "get" } }
+        return (if f.noopener then "n" else "w")
+      | .named i =>
+        let a := open_[i]!
+        if !url.isEmpty then set { st with navigations := st.navigations.push (a.el, url) }
+        return (if f.noopener then "n" else s!"a{a.el}")
+      | .new =>
+        if !L4Factoidal.HTML.WindowOpen.newAllowed st.popupBlocker st.transientActive then return ""
+        let docURL := if id == 0 then st.url else ((st.docURLs.find? (·.1 == id)).map (·.2)).getD "about:blank"
+        let referrer :=
+          let src := (L4Factoidal.HTML.ReferrerSource.answer d st.url st.frames st.docURLs st.framePolicies id).splitOn "\x00"
+          if url.isEmpty then "" else
+          L4Factoidal.HTML.FormTarget.referrer (if f.noreferrer then "noreferrer" else "") (src.headD docURL) (src.getD 1 "") url
+        if !st.hostLoads then
+          -- the embedder opens the new top-level page (a turn's `navigate` with `_blank`)
+          set { st with consumeActivation := true,
+                        pageNavigation := if url.isEmpty then st.pageNavigation else
+                          some { url, method := "get", target := "_blank", noopener := f.noopener, referrer } }
+          return (if f.noopener then "n" else "")
+        let el ← make (.createNode 3 "iframe")
+        let st ← get
+        let st := openAuxiliary st el url
+        set { st with consumeActivation := true,
+                      auxiliaries := st.auxiliaries.push { el, opener := !f.noopener, referrer,
+                        name := L4Factoidal.HTML.WindowOpen.newName target f.noopener } }
+        return (if f.noopener then "n" else s!"a{el}")
+    | _ => throw (-2)
   | 172 =>
     -- the encoding name of frame document `id` the page may reach (`characterSet`), as the
     -- embedder's decode named it; UTF-8 when it did not say
