@@ -43,6 +43,18 @@ def toLogical (rl : Bool) (s : Computed) : Computed :=
           pos := {p with top := insets.top, right := insets.right, bottom := insets.bottom, left := insets.left,
                          writingMode := if isVertical s then .horizontalTb else .verticalLr}}
 
+/-- Whether a descendant of `root` is absolutely positioned. A loop over an explicit stack,
+at most `dom.nodes.size` steps. -/
+def hasAbsoluteDescendant (dom : Dom) (styles : Array Computed) (root : Nat) : Bool := Id.run do
+  let mut stack : List Nat := (dom.get root).kids.toList
+  for _ in [0:dom.nodes.size + 1] do
+    match stack with
+    | [] => break
+    | id :: rest =>
+      if (styles[id]?.map (·.pos.isAbsolute)).getD false then return true
+      stack := (dom.get id).kids.toList ++ rest
+  return false
+
 /-- Whether `id` is the root of an orthogonal flow that stage 1 lays out: its orientation
 differs from its parent element's (the initial containing block is horizontal), it is not a
 flex or grid container, and its parent is not one. Flex and grid layout read the writing mode
@@ -58,7 +70,12 @@ def isRoot (dom : Dom) (styles : Array Computed) (id : Nat) : Bool :=
       | none => none
     let parentVertical := (parent.map isVertical).getD false
     let flexOrGrid := fun (c : Computed) => c.display.isFlex || c.display.isGrid
+    -- An absolutely positioned descendant is placed (anchor(), position-area, insets) against
+    -- the writing mode of its containing block, which the logical space changes: 50 subtests
+    -- of css-anchor-position were lost (2026-12-09, anchor-position-writing-modes-002.html: 32).
+    -- Stage 4 of issue 1602.
     isVertical s != parentVertical && !flexOrGrid s && !((parent.map flexOrGrid).getD false)
+      && !hasAbsoluteDescendant dom styles id
 
 /-- The styles with the subtree of `root` in the logical space of `root` (`toLogical`). A
 loop over an explicit stack: each node of the subtree once, at most `dom.nodes.size` steps. -/
