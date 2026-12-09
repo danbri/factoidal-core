@@ -246,6 +246,9 @@ structure ImportMaps where
   /-- The specifiers that the start-up module graphs resolved, for the page's resolved module
   set once its parsed import maps are registered (`LeanJS.Session.registerImportMaps`). -/
   pending : Array L4Factoidal.HTML.ImportMap.Record := #[]
+  /-- The parsed `importmap` script elements that the Content Security Policy blocks
+  (`HTML.CspSource.filterScripts`): they are not registered. -/
+  blocked : Array Nat := #[]
   deriving Inhabited
 
 /-- The import map of document `doc`. -/

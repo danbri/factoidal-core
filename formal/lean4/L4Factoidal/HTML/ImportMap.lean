@@ -36,17 +36,23 @@ open L4Factoidal
 
 /-- The UTF-16 code units of a string. -/
 def units (s : String) : List Nat :=
-  s.toList.foldr (fun c acc =>
+  (s.toList.foldl (fun acc c =>
     let v := c.toNat
     if v < 0x10000 then v :: acc
     else let w := v - 0x10000
-      (0xD800 + w / 0x400) :: (0xDC00 + w % 0x400) :: acc) []
+      (0xDC00 + w % 0x400) :: (0xD800 + w / 0x400) :: acc) []).reverse
 
 /-- `p` is a code unit prefix of `s`. -/
 def isPrefix (p s : String) : Bool := (units p).isPrefixOf (units s)
 
+/-- Lexicographic less than on lists of code units (a loop). -/
+def listLt : List Nat → List Nat → Bool
+  | _, [] => false
+  | [], _ :: _ => true
+  | x :: xs, y :: ys => if x < y then true else if y < x then false else listLt xs ys
+
 /-- Code unit less than. -/
-def unitLt (a b : String) : Bool := decide (units a < units b)
+def unitLt (a b : String) : Bool := listLt (units a) (units b)
 
 /-- An ordered map with string keys (Infra): set replaces the value in place, or appends. -/
 abbrev OMap (α : Type) := Array (String × α)
@@ -229,9 +235,12 @@ def Global.merge (g : Global) (new : ImportMap) : Global × Array String := Id.r
       warn := warn.push s!"An import map integrity entry for \"{url}\" was ignored: an earlier import map has one."
     else old := { old with integrity := old.integrity.set url md }
   let mut imports := new.imports
+  -- step 6: a rule that applies to an already resolved specifier, by the condition of step
+  -- 4.1.1.1 (equal, or a package prefix of a bare or special specifier): WPT
+  -- multiple-import-maps/already-resolved-dropped.html drops "https:/" for a resolved URL
   for r in g.resolved do
     for (key, _) in imports do
-      if key.startsWith r.specifier then
+      if keyApplies key r.specifier r.bareOrSpecial then
         warn := warn.push s!"An import map rule for specifier \"{key}\" was ignored: a module already resolved with it."
         imports := imports.erase key
   let (m, w) := mergeMaps imports old.imports
@@ -483,6 +492,11 @@ private def res (m base spec : String) : String :=
 #guard (let g := ((({} : Global).register "{\"imports\":{\"a\":\"/1\"}}" B).1.register "{\"imports\":{\"a\":\"/2\",\"b\":\"/3\"}}" B).1
   (g.resolve B "a").1 == .ok "https://example.com/1" && (g.resolve B "b").1 == .ok "https://example.com/3")
 -- merging: a rule for an already resolved specifier is dropped
+-- merging: a package rule that would apply to an already resolved URL is dropped (WPT
+-- multiple-import-maps/already-resolved-dropped.html)
+#guard (let g1 := (({} : Global).resolve B "./a.js").2
+  let g2 := (g1.register "{\"imports\":{\"https:/\":\"/x\"}}" B).1
+  (g2.resolve B "./a.js").1 == .ok "https://example.com/app/a.js")
 #guard (let g0 := (({} : Global).register "{\"imports\":{}}" B).1
   let g1 := (g0.resolve B "./a.js").2
   let g2 := (g1.register "{\"imports\":{\"https://example.com/app/a.js\":\"/z.js\"}}" B).1
@@ -492,6 +506,9 @@ private def res (m base spec : String) : String :=
 -- integrity
 #guard ((({} : Global).register "{\"integrity\":{\"/a.js\":\"sha384-x\",\"b\":\"sha384-y\"}}" B).1.integrityOf "https://example.com/a.js") == "sha384-x"
 #guard ((({} : Global).register "{\"integrity\":{\"/a.js\":\"sha384-x\",\"b\":\"sha384-y\"}}" B).1.map.integrity.size) == 1
+-- code units: a character outside the BMP is two units, and sorts below U+FFFF
+#guard units ("a" ++ String.singleton (Char.ofNat 0x1F600)) == [0x61, 0xD83D, 0xDE00]
+#guard unitLt (String.singleton (Char.ofNat 0x1F600)) (String.singleton (Char.ofNat 0xFFFF)) && !unitLt "b" "a" && unitLt "a" "a/" && !unitLt "a" "a"
 -- supports
 #guard supports "importmap" && supports "module" && !supports "IMPORTMAP" && !supports "json"
 

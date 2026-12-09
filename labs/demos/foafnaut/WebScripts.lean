@@ -1962,8 +1962,14 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
     -- `meta` elements) decides which of its classic scripts run; the others are violations
     let cspMeta := L4Factoidal.HTML.CspSource.metaText dom 0
     let scripts0 := scripts
-    let (scripts, cspViolations) := L4Factoidal.HTML.CspSource.filterScripts (str request "csp") (str request "cspReportOnly")
-      (L4Factoidal.Net.PageFetch.Page.ofUrl url hostCors (str request "pageAddress") tor) dom (LeanJSModules.baseOf dom url) scripts
+    -- the inline import maps are inline scripts for the policy too (HTML "prepare the script
+    -- element" step 19); one that it blocks is not registered (`blockedMaps`)
+    let maps := LeanJSModules.importMapSources dom
+    let (kept, cspViolations) := L4Factoidal.HTML.CspSource.filterScripts (str request "csp") (str request "cspReportOnly")
+      (L4Factoidal.Net.PageFetch.Page.ofUrl url hostCors (str request "pageAddress") tor) dom (LeanJSModules.baseOf dom url) (scripts ++ maps)
+    let mapIds := maps.map (·.1)
+    let scripts := kept.filter fun ks => !mapIds.contains ks.1
+    let blockedMaps := mapIds.filter fun k => !kept.any (·.1 == k)
     let lim := { lim with csp := str request "csp", cspReportOnly := str request "cspReportOnly", cspMeta, cspViolations }
     let (base, ns0) ← WebWasm.timed fun _ => match held.leanBase with
       | some b => Except.ok b
@@ -1977,7 +1983,7 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
       -- the modules of the attempts before, while this start's answers are held (a first
       -- attempt, with no answers, takes none)
       let memo := if held.syncCache.isEmpty then #[] else held.moduleMemo
-      let (loaded, memo) := if hasModule then LeanJSModules.load dom url page held.syncCache memo else (.ok {}, #[])
+      let (loaded, memo) := if hasModule then LeanJSModules.load dom url page held.syncCache memo blockedMaps else (.ok {}, #[])
       if let .error w := loaded then
         -- no script ran: the parse is kept for the next attempt (`startParsed`)
         let parsed := some (html, url, syn, (scripts0, missing, hasModule, dom))
@@ -1991,7 +1997,7 @@ def startLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (h
       let b ← turnBytes
       let wEnt := workerEntropyOf id b
       let lim := { lim with mayBlock := network && mentionsXhr scripts }
-      let begin := LeanJS.startBegin base dom url lim reads { instructionsPerMs := rate } (resolved := mods.resolved)
+      let begin := LeanJS.startBegin base dom url lim reads { instructionsPerMs := rate } (resolved := mods.resolved) (blockedImportMaps := blockedMaps)
       -- a page that may make sync requests stops at the first classic script that waits for an
       -- answer and keeps the point (`LeanJS.startUntil`); any other page runs them all (`LeanJS.start`)
       -- a host that gave a step budget (`sliceSteps`) gets the start in slices (`startRestSliced`)

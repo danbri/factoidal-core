@@ -41,7 +41,7 @@ or for no `type` and an empty or absent `language`; else the `type` stripped; el
 and the `language`. -/
 def typeString (type language : Option String) : String :=
   match type, language with
-  | some t, _ => if t.isEmpty then "text/javascript" else strip t
+  | some t, _ => if t.isEmpty then "text/javascript" else t
   | none, some l => if l.isEmpty then "text/javascript" else "text/" ++ l
   | none, none => "text/javascript"
 
@@ -50,7 +50,10 @@ classic script; "module" and "importmap" (ASCII case-insensitive) are those; any
 is a data block. -/
 def kindOfTypeString (s : String) : Kind :=
   let l := asciiLower s
-  if jsEssences.contains l then .classic
+  -- only the JavaScript MIME type check strips ASCII whitespace; "module" and "importmap"
+  -- are matched on the value as written (https://github.com/whatwg/html/issues/13012; WPT
+  -- import-maps/type-whitespace.html, module/type.html)
+  if jsEssences.contains (strip l) then .classic
   else if l == "module" then .module
   else if l == "importmap" then .importmap
   else .data
@@ -97,6 +100,8 @@ theorem name_injective (a b : Kind) (h : a.name = b.name) : a = b := by
 #guard kind (some "text/javascript;charset=utf-8") none == .data
 #guard kind (some "MODULE") none == .module
 #guard kind (some "importmap") none == .importmap
+#guard kind (some " importmap") none == .data && kind (some "importmap ") none == .data
+#guard kind (some "module ") none == .data && kind (some " module") none == .data
 #guard kind (some "text/plain") none == .data
 #guard kind none (some "javascript") == .classic
 #guard kind none (some "JavaScript1.5") == .classic

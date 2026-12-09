@@ -1095,6 +1095,7 @@ def Session.registerImportMapRange (s : Session) (lo hi : Nat) : Session := Id.r
   for id in [lo:hi] do
     let n := s.host.dom.dom.get id
     if !(DOM.Dom.isHtmlElement n "script" && LeanJSModules.kindOf n == .importmap) then continue
+    if s.host.dom.modules.blocked.contains id then continue
     if (Hosts.Dom.attrValue? s.host.dom.dom id "src").isSome then
       s := engine.setLoop s ((engine.loop s).queueTask .domManipulation 0 (some { type := "error", target := id }))
       continue
@@ -1226,7 +1227,7 @@ def startBegin (base : Session) (dom : Arena) (url : String) (lim : Page.Limits 
     (reads : Reads := {}) (time : ScriptClock := {})
     (origins : Option (L4Factoidal.HTML.Frames.Origin × L4Factoidal.HTML.Frames.Origin) := none)
     (aboutBase : Option String := none) (aboutPolicyURL : Option String := none)
-    (resolved : Array L4Factoidal.HTML.ImportMap.Record := #[]) : Session := Id.run do
+    (resolved : Array L4Factoidal.HTML.ImportMap.Record := #[]) (blockedImportMaps : Array Nat := #[]) : Session := Id.run do
   let gpu := L4Factoidal.PageGpu.State.empty lim.gpuPage lim.gpuReplay
   let domHost : Page.DomHost := {
     dom := dom, commandLimit := lim.commands, logLimit := lim.logs, framing := lim.frames, gpu := gpu, url,
@@ -1238,7 +1239,7 @@ def startBegin (base : Session) (dom : Arena) (url : String) (lim : Page.Limits 
       policies := L4Factoidal.Net.Xhr.cspOf lim.csp lim.cspReportOnly lim.cspMeta }
     selfOrigin := origins.map (·.1), parentOrigin := origins.map (·.2), hostLoads := lim.hostLoads, popupBlocker := lim.popupBlocker
     -- the specifiers that the start-up module graphs resolved (`LeanJSModules.Loaded.resolved`)
-    modules := { pending := resolved } }
+    modules := { pending := resolved, blocked := blockedImportMaps } }
   -- the page's own iframes get browsing contexts before its scripts run (as `Page.Session.startP`)
   let domHost := if domHost.framing && dom.nodes.any Hosts.Dom.frameOwner then
     let d1 := Hosts.Dom.connectFrames domHost #[0]

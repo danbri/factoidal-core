@@ -276,7 +276,9 @@ private def attrOf (n : DOM.Node) (name : String) : Option String :=
 
 /-- The `type` of a script element names a module script. -/
 def isModuleType (n : DOM.Node) : Bool :=
-  ((attrOf n "type").getD "").trimAscii.toString.toLower == "module"
+  match attrOf n "type" with
+  | some t => !t.isEmpty && HTML.ScriptType.kindOfTypeString t == .module
+  | none => false
 
 /-- The document's base URL: the first `base` element with `href`, resolved against the
 document's URL (HTML §2.4.1, frozen base URL). -/
@@ -303,12 +305,18 @@ def isInlineImportMap (dom : DOM.Dom) (id : Nat) : Bool :=
 /-- The import map of the document's parsed inline `importmap` scripts, registered in tree order
 (HTML "register an import map"; a map with an error to rethrow is skipped: the session reports
 it, `LeanJS.Session.registerImportMaps`). -/
-def staticImportMap (dom : DOM.Dom) (base : String) : HTML.ImportMap.Global := Id.run do
+def staticImportMap (dom : DOM.Dom) (base : String) (blocked : Array Nat := #[]) : HTML.ImportMap.Global := Id.run do
   let mut g : HTML.ImportMap.Global := {}
   for id in dom.treeOrder 0 do
-    if isInlineImportMap dom id then
+    if isInlineImportMap dom id && !blocked.contains id then
       g := (g.register ((dom.textContent id).getD "") base).1
   return g
+
+/-- The inline `importmap` script elements of the document and their text, in tree order (for
+the Content Security Policy check of inline scripts, `HTML.CspSource.filterScripts`). -/
+def importMapSources (dom : DOM.Dom) : Array (Nat × String) :=
+  (dom.treeOrder 0).filterMap fun id =>
+    if isInlineImportMap dom id then some (id, (dom.textContent id).getD "") else none
 
 /-- The module script elements of the document, in tree order. -/
 def scriptsOf (dom : DOM.Dom) : Array Script := Id.run do
@@ -336,11 +344,11 @@ attempts of the same start fetched and parsed (`memo`, `Fetched`), and those of 
 after them, for the next. A document with no module
 script makes no request and reads nothing but its tree. -/
 def load (dom : DOM.Dom) (docUrl : String) (page : Page) (answers : Array Answer)
-    (memo : Array Fetched := #[]) : Except Wire Loaded × Array Fetched := Id.run do
+    (memo : Array Fetched := #[]) (blockedMaps : Array Nat := #[]) : Except Wire Loaded × Array Fetched := Id.run do
   let scripts := scriptsOf dom
   if scripts.isEmpty then return (.ok {}, memo)
   let base := baseOf dom docUrl
-  let imap0 := staticImportMap dom base
+  let imap0 := staticImportMap dom base blockedMaps
   let mut l : Loader := { page, answers, memo, imap := imap0 }
   let mut out : Array (Nat × Outcome) := #[]
   for sc in scripts do
