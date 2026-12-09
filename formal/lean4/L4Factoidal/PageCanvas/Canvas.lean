@@ -1139,8 +1139,10 @@ def bits (x : Float) : String := JS.numToString x
 /-- Bytes as a string of the characters U+0000..U+00FF (the page reads `charCodeAt`). -/
 def latin1 (b : ByteArray) : String := b.foldl (fun s x => s.push (Char.ofNat x.toNat)) ""
 
-/-- Straight (not premultiplied) RGBA of `x .. x+w`, `y .. y+h`; transparent outside. -/
-def Canvas.straight (c : Canvas) (x y : Int) (w h : Nat) : ByteArray := Id.run do
+/-- Straight (not premultiplied) RGBA of `x .. x+w`, `y .. y+h`; transparent outside. The
+reference form, one pixel at a time; `Canvas.straight` gives the same bytes (`#guard`s in
+`PageCanvas/Tests.lean`). -/
+def Canvas.straightRef (c : Canvas) (x y : Int) (w h : Nat) : ByteArray := Id.run do
   let mut out := ByteArray.emptyWithCapacity (w * h * 4)
   for j in [0:h] do
     let yy := y + j
@@ -1154,6 +1156,47 @@ def Canvas.straight (c : Canvas) (x y : Int) (w h : Nat) : ByteArray := Id.run d
         let un := fun (v : UInt8) => if a == 0 then 0 else (min 255 ((v.toNat * 255 + a / 2) / a)).toUInt8
         out := (((out.push (un c.bitmap[k]!)).push (un c.bitmap[k+1]!)).push (un c.bitmap[k+2]!)).push a.toUInt8
   return out
+
+/-- One premultiplied channel made straight with opacity `a` (0 < `a` < 255), as
+`Canvas.straightRef` does it. -/
+@[inline] def unpremultiply (v a : UInt8) : UInt8 :=
+  (min 255 ((v.toNat * 255 + a.toNat / 2) / a.toNat)).toUInt8
+
+/-- The pixels `i .. n` of premultiplied RGBA bytes made straight in place: a pixel of opacity
+255 is the same in both forms (`(v * 255 + 127) / 255 = v` for `v ≤ 255`), one of opacity 0
+is all zero, other pixels are divided by their opacity. One tail call per pixel. -/
+def straightenFrom (n : Nat) (i : Nat) (out : ByteArray) : ByteArray :=
+  if i < n then
+    let k := 4 * i
+    let a := out.get! (k + 3)
+    if a == 255 then straightenFrom n (i + 1) out
+    else if a == 0 then
+      straightenFrom n (i + 1) ((((out.set! k 0).set! (k + 1) 0).set! (k + 2) 0).set! (k + 3) 0)
+    else
+      let r := unpremultiply (out.get! k) a
+      let g := unpremultiply (out.get! (k + 1)) a
+      let b := unpremultiply (out.get! (k + 2)) a
+      straightenFrom n (i + 1) (((out.set! k r).set! (k + 1) g).set! (k + 2) b)
+  else out
+termination_by n - i
+
+/-- Straight (not premultiplied) RGBA of `x .. x+w`, `y .. y+h`; transparent outside. When the
+rectangle is inside the canvas: its rows copied (`copySlice`), then only the pixels with opacity
+below 255 changed (`straightenFrom`). Otherwise `Canvas.straightRef`. Same bytes as
+`Canvas.straightRef` (`#guard`s in `PageCanvas/Tests.lean`). Cost before, Particle Rex on the
+iOS and Android host path (`WebDocument.canvasImageNodes`, the whole canvas, about 290,000 pixels, each frame):
+30% of all instructions of the run, about 800 instructions a pixel (issue
+https://github.com/danbri/factoidal-core/issues/1561). -/
+def Canvas.straight (c : Canvas) (x y : Int) (w h : Nat) : ByteArray :=
+  if 0 ≤ x && 0 ≤ y && x.toNat + w ≤ c.width && y.toNat + h ≤ c.height &&
+      c.bitmap.size == c.width * c.height * 4 then Id.run do
+    let x0 := x.toNat
+    let y0 := y.toNat
+    let mut out := ByteArray.emptyWithCapacity (w * h * 4)
+    for j in [0:h] do
+      out := c.bitmap.copySlice (((y0 + j) * c.width + x0) * 4) out out.size (w * 4)
+    return straightenFrom (w * h) 0 out
+  else c.straightRef x y w h
 
 def styleText : Style → String
   | .color c => Color.serialize c

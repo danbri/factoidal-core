@@ -3575,6 +3575,21 @@ private def Paint.tableWordsAt (paint : Paint) (start : Nat) (offsets : Std.Hash
   | .imageRecord _ record => record.words (start+offsets.getD record.id 0)
   | other => other.tableWords
 
+/-- `Bitmap.word` of the bytes `rgba`: the pixel as one word, red in the low byte, with 32-bit
+operations and no closure. A canvas frame of Particle Rex on the iOS and Android host path pushes
+each canvas pixel through this (about 290,000 a frame); `Bitmap.word` cost about 240
+instructions a pixel there (issue https://github.com/danbri/factoidal-core/issues/1561). -/
+@[inline] def bitmapWord (rgba : ByteArray) (i : Nat) : Nat :=
+  let k := 4 * i
+  ((rgba.get! k).toUInt32 ||| ((rgba.get! (k+1)).toUInt32 <<< 8) |||
+    ((rgba.get! (k+2)).toUInt32 <<< 16) ||| ((rgba.get! (k+3)).toUInt32 <<< 24)).toNat
+
+#guard let b : L4Factoidal.Rendering.Bitmap := ⟨3,1,⟨#[0,0,0,0, 1,2,3,4, 255,128,7,255]⟩⟩
+  (List.range 3).all fun i => bitmapWord b.rgba i == b.word i
+#guard let bytes := (List.range 1024).foldl (fun (a : ByteArray) i => a.push ((i * 37 + i / 5) % 256).toUInt8) ByteArray.empty
+  let b : L4Factoidal.Rendering.Bitmap := ⟨256,1,bytes⟩
+  (List.range 256).all fun i => bitmapWord b.rgba i == b.word i
+
 /-- The words of all records as binary32 bit patterns, in the order that
 `compilePrimitives` gave their cursors; then the pixels of each image once, one
 word for each pixel; then the count of those words. -/
@@ -3595,7 +3610,7 @@ private def paintTailOf (compiled : List BackendPrimitive) : Array Nat := Id.run
   let mut out := (words.map (·.toFloat32.toBits.toNat)).toArray
   for bitmap in bitmaps do
     for i in [0:bitmap.width*bitmap.height] do
-      out := out.push (bitmap.word i)
+      out := out.push (bitmapWord bitmap.rgba i)
   return out.push (start+used)
 
 /-- The edge list word of a tile entry that names no list: the shader walks every edge. -/

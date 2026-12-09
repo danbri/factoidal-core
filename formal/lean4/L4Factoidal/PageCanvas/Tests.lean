@@ -432,4 +432,32 @@ def finalBytes (gpu : Bool) (w h : Nat) (batches : List (List Cmd)) : List UInt8
 #guard ((({ gpu := true } : Store).run {} (#[Cmd.init 1 8 8 true, .fillRect 0 0 2 2, .shadowColor "#000", .shadowBlur 2,
     .fillRect 3 3 2 2])).canvases.get? 1).map (fun c => c.log.size) == some 1
 
+/-! `Canvas.straight` (rows copied, then only the pixels with opacity below 255 changed) gives the
+bytes of `Canvas.straightRef` (one pixel at a time): opacities 0, 1, 128, 254 and 255, every
+channel value at those opacities, rectangles inside, on the edge of and outside the canvas (issue https://github.com/danbri/factoidal-core/issues/1561). -/
+/-- A 16 × 16 premultiplied bitmap: pixel `i` has opacity `alphas[i % 5]` and channels at most
+that opacity, so every value 0 .. a appears for small `a`. -/
+def straightCase : Canvas :=
+  let alphas : Array Nat := #[0, 1, 128, 254, 255]
+  let bytes := (List.range 256).foldl (fun (b : ByteArray) i =>
+    let a := alphas[i % 5]!
+    let v := fun (k : Nat) => if a == 0 then 0 else (i * 7 + k * 31) % (a + 1)
+    (((b.push (v 0).toUInt8).push (v 1).toUInt8).push (v 2).toUInt8).push a.toUInt8) ByteArray.empty
+  { width := 16, height := 16, bitmap := bytes }
+def straightSame (c : Canvas) (x y : Int) (w h : Nat) : Bool :=
+  (c.straight x y w h).toList == (c.straightRef x y w h).toList
+#guard straightSame straightCase 0 0 16 16
+#guard straightSame straightCase 3 5 7 4
+#guard straightSame straightCase 15 15 1 1
+#guard straightSame straightCase 0 0 0 0
+#guard straightSame straightCase (-2) 3 6 4
+#guard straightSame straightCase 12 12 8 8
+#guard straightSame straightCase 20 0 2 2
+-- every channel value 0 .. a at each opacity a of 1 .. 255, one pixel each
+#guard (List.range 255).all fun a1 =>
+  let a := a1 + 1
+  let bytes := (List.range (a + 1)).foldl (fun (b : ByteArray) v =>
+    (((b.push v.toUInt8).push (a - v).toUInt8).push (v / 2).toUInt8).push a.toUInt8) ByteArray.empty
+  straightSame { width := a + 1, height := 1, bitmap := bytes } 0 0 (a + 1) 1
+
 end L4Factoidal.PageCanvas.Tests
