@@ -21030,14 +21030,15 @@
       } catch (e) { report(e); } finally { currentScript = before; docSet(beforeDocument); }
     };
     const fire = (el, type) => { const e = new Event(type); state(e).trusted = true; dispatch(el, e); };
-    // Scripting is enabled only in a document with a browsing context: the page's (0), or
-    // a frame's (node_info 12 answers its iframe) while that iframe is in a document.
+    // Scripting is enabled only in a document with a browsing context: the page's (0), a
+    // frame's (node_info 12 answers its iframe) while that iframe is in a document, or that of
+    // a window.open navigable (its element is in no document: auxOf answers it).
     const scripting = id => {
       const doc = info(id, 7);
       if (doc === 0) return true;
       const frame = info(doc, 12);
       // and its sandbox lets scripts run (frame bit 2: allow-scripts or no sandbox)
-      return frame >= 0 && connectedId(frame) && (info(frame, 29) & 2) !== 0;
+      return frame >= 0 && (connectedId(frame) || auxOf(doc) !== null) && (info(frame, 29) & 2) !== 0;
     };
     const prepare = id => {
       if (info(id, 0) !== 1 || str(id, 0) !== 'script') { fresh.delete(id); return; }
@@ -21072,7 +21073,11 @@
       // not run, and an external one fires `error` as a failed load does
       const nonce = n0.attr(id, 'nonce');
       if (typeof src !== 'string') { if (cspBlocksInline(true, true, typeof nonce === 'string' ? nonce : '', text, id)) { flushViolations(); return; } execute(el, text); return; }
-      const url = src === '' ? null : resolveURL(src);
+      // the URL is parsed against the base URL of the element's node document (a frame's or a
+      // window's; Lean's document base, which a srcdoc document takes from its parent)
+      const sdoc = info(id, 7);
+      const sbase = sdoc > 0 ? el.baseURI : null;
+      const url = src === '' ? null : typeof sbase === 'string' && sbase !== '' ? resolveURL(src, sbase) : resolveURL(src);
       if (url !== null && url !== undefined && cspBlocksRequest('script-src-elem', url, typeof nonce === 'string' ? nonce : '', false, id)) {
         flushViolations(); Promise.resolve().then(() => fire(el, 'error')); return;
       }
