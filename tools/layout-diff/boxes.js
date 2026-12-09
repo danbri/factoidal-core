@@ -46,8 +46,13 @@
     }
     function result() {
       var se = document.scrollingElement || root;
+      // texts: the text of each element with an id and the attribute data-capture-text, so that
+      // the answers that a page script writes can be compared between renderers (the portfolio
+      // pages, tools/portfolio-check.py).
+      var texts = {}, marked = document.querySelectorAll("[data-capture-text]");
+      for (var i = 0; i < marked.length; i++) if (marked[i].id) texts[marked[i].id] = marked[i].textContent;
       return JSON.stringify({scrollWidth: se ? se.scrollWidth : 0, scrollHeight: se ? se.scrollHeight : 0,
-        innerWidth: window.innerWidth, innerHeight: window.innerHeight, elements: out});
+        innerWidth: window.innerWidth, innerHeight: window.innerHeight, elements: out, texts: texts});
     }
     if (!chunk) { while (stack.length) { var it = stack.pop(); one(it[0], it[1]); } return result(); }
     function step() {

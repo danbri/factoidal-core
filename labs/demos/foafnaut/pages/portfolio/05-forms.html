@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Forms that work</title>
+<link rel="stylesheet" href="portfolio.css">
+<style>
+form.demo { background: #ffffff; border: 1px solid #dcd8cf; padding: 12px 14px; margin: 12px 0; }
+form.demo label { display: block; margin: 8px 0; font-size: 16px; }
+form.demo label.inline { display: inline-block; margin-right: 14px; }
+form.demo input[type=text], form.demo input[type=email], form.demo input[type=number], form.demo select, form.demo textarea {
+  display: block; margin-top: 3px; border: 2px solid #8a8f99; background: #ffffff; }
+form.demo input:invalid, form.demo select:invalid { border-color: #c4455a; }
+form.demo input:valid { border-color: #3d8a6b; }
+form.demo button { font-size: 16px; padding: 6px 14px; margin-top: 8px; }
+table.answers { border-collapse: collapse; width: 100%; font-size: 14px; background: #ffffff; }
+table.answers th, table.answers td { border-bottom: 1px solid #e6e2da; padding: 5px 6px; text-align: left; vertical-align: top; }
+table.answers td.v { font-family: monospace; word-break: break-all; }
+</style>
+</head>
+<body>
+<nav class="trail"><a href="index.html">Portfolio</a> <a href="evidence.html">All claims and evidence</a></nav>
+<p class="part">Part 1. Standards competence</p>
+<h1>Forms that work</h1>
+<!-- evidence:forms-claim-05-forms -->
+<p class="claim">Asked 15 questions about this form through the standard HTML form APIs, this browser gives the same answers as Chrome: 15 of 15 at desktop width (1000 CSS px) and 15 of 15 at phone width (390 CSS px).</p>
+<!-- /evidence -->
+<p>The form below has the usual controls and constraints. A red border marks a control that does
+not satisfy its constraint (<code>:invalid</code>), a green border one that does. When the page
+loads, a script asks the browser's form APIs the questions in the table, and writes the answers.
+The same page in Chrome gives the answers that the evidence section lists.</p>
+
+<form class="demo" id="f" action="https://example.invalid/submit" method="get">
+<label>Name (required, at least 2 letters) <input type="text" name="name" required minlength="2" value=""></label>
+<label>Email <input type="email" name="email" value="not-an-email"></label>
+<label>Age (18 to 120) <input type="number" name="age" min="18" max="120" value="15"></label>
+<label>Code (three capitals, a hyphen, two digits) <input type="text" name="code" pattern="[A-Z]{3}-[0-9]{2}" value="ABC-12"></label>
+<label class="inline"><input type="checkbox" name="news" value="yes" checked> News</label>
+<label class="inline"><input type="radio" name="size" value="s"> Small</label>
+<label class="inline"><input type="radio" name="size" value="m" checked> Medium</label>
+<label>Colour <select name="colour"><option>red</option><option selected>green</option><option>blue</option></select></label>
+<label>Message <textarea name="msg" rows="2">Hello &amp; welcome</textarea></label>
+<input type="hidden" name="h" value="a b+c/é">
+<label>Not sent (disabled) <input type="text" name="off" disabled value="x"></label>
+<button type="submit">Send</button>
+</form>
+
+<h2>The questions and this browser's answers</h2>
+<table class="answers" id="answers"><tr><th>Question</th><th>Answer</th></tr></table>
+
+<h2 id="compare-end">Chrome's picture and the difference</h2>
+<!-- evidence:layout-pictures-05-forms -->
+<div class="figure"><img src="img/05-forms-desktop.png" alt="This browser, Chrome and the difference, desktop width (1000 CSS px)" style="width:100%"><p class="caption">Desktop width (1000 CSS px): this browser (left), Chrome (middle), and Chrome's picture with a red outline on each box of this browser whose width or height differs from Chrome's by more than 4 CSS px (right). The pictures stop at this section.</p></div>
+<div class="figure"><img src="img/05-forms-phone.png" alt="This browser, Chrome and the difference, phone width (390 CSS px)" style="width:100%"><p class="caption">Phone width (390 CSS px): this browser (left), Chrome (middle), and Chrome's picture with a red outline on each box of this browser whose width or height differs from Chrome's by more than 4 CSS px (right). The pictures stop at this section.</p></div>
+<!-- /evidence -->
+<h2>The same features in the Web Platform Tests</h2>
+<div class="figure">
+<!-- evidence:area-bars-05-forms -->
+<svg viewBox="0 0 420 128" xmlns="http://www.w3.org/2000/svg" role="img">
+<text x="0" y="16" font-size="15" font-weight="bold" fill="#14213d">HTML forms (5,734 subtests)</text>
+<text x="0" y="39" font-size="14" fill="#1d2330">Foafnaut</text>
+<rect x="74" y="27" width="253.5" height="15" fill="#1f4fa8"/>
+<text x="333.5" y="39" font-size="14" fill="#1d2330">88.0%</text>
+<text x="0" y="61" font-size="14" fill="#1d2330">Chrome</text>
+<rect x="74" y="49" width="268.6" height="15" fill="#8a8f99"/>
+<text x="348.6" y="61" font-size="14" fill="#1d2330">93.3%</text>
+<text x="0" y="83" font-size="14" fill="#1d2330">Firefox</text>
+<rect x="74" y="71" width="245.8" height="15" fill="#b5651d"/>
+<text x="325.8" y="83" font-size="14" fill="#1d2330">85.3%</text>
+<text x="0" y="105" font-size="14" fill="#1d2330">Safari</text>
+<rect x="74" y="93" width="254.5" height="15" fill="#3d8a6b"/>
+<text x="334.5" y="105" font-size="14" fill="#1d2330">88.4%</text>
+</svg>
+<p class="caption">WPT subtests of these directories in the run of 9 December 2026. Chrome 158.0.8127.107, Firefox 161.0.1 and Safari 27.2: their runs on <a href="https://wpt.fyi/">wpt.fyi</a> at the same WPT commit (<a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/chrome-158.0.8127.107-linux-22.04-1eb9c180e0-summary_v2.json.gz">Chrome</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/firefox-161.0.1-linux-22.04-a802e59d5b-summary_v2.json.gz">Firefox</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/safari-27.2__22625.2.8.11.9_-mac-27.20-053986b402-summary_v2.json.gz">Safari</a> summary files). Every share is over the subtests that Chrome reports, so Chrome is favoured by the denominator.</p>
+<!-- /evidence -->
+</div>
+<h2>A theorem about text editing in form controls</h2>
+<!-- evidence:theorems-05-forms -->
+<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/formal/lean4/L4Factoidal/DOM/Editing/TextControl.lean#L107"><code>L4Factoidal.DOM.Editing.textEdit_delete_caret</code></a> (claims register entry <code>text-control-backspace-logical</code>, status proposed)</p><p><b>Says:</b> Backspace at a collapsed caret after position 0 removes the one character before the caret in logical order (index start - 1 of the stored value) and puts the caret there. textEdit takes no direction, so this holds in left-to-right, right-to-left and mixed text alike.</p><p><b>Does not say:</b> It does not say that the caret a person sees in mixed text is placed at the logical caret (visual caret placement is not done), nor that a grapheme cluster is kept whole. Issue https://github.com/danbri/factoidal-core/issues/1481.</p></div>
+<!-- /evidence -->
+<!-- evidence:layout-limit-05-forms -->
+<div class="limit"><b>Known limits.</b> Text fields and text areas have a fixed height, so a page that sets their font size or padding gets text that overflows the field; this page keeps the default size. (<a href="https://github.com/danbri/factoidal-core/issues/1575">issue 1575</a>) Form controls are drawn in this browser&#x27;s own style, not Chrome&#x27;s; the pictures show the differences. (<a href="https://github.com/danbri/factoidal-core/issues/1570">issue 1570</a>)</div>
+<!-- /evidence -->
+<div class="evidence">
+<h2>Evidence</h2>
+<!-- evidence:forms-source-05-forms -->
+<p>Chrome's answers, read from the page in Chromium (Playwright build) by <a href="https://github.com/danbri/factoidal-core/blob/main/tools/portfolio-check.py">tools/portfolio-check.py</a> and compared with the answers of this browser's native engine (commit <code>82b74d3a</code>), at desktop width:</p><table class="answers"><tr><th>Question</th><th>Chrome's answer</th><th>This browser</th></tr><tr><td>1</td><td class="v">false</td><td>same</td></tr><tr><td>2</td><td class="v">3</td><td>same</td></tr><tr><td>3</td><td class="v">true</td><td>same</td></tr><tr><td>4</td><td class="v">true</td><td>same</td></tr><tr><td>5</td><td class="v">true, 15</td><td>same</td></tr><tr><td>6</td><td class="v">&quot;20&quot;</td><td>same</td></tr><tr><td>7</td><td class="v">false</td><td>same</td></tr><tr><td>8</td><td class="v">&quot;m&quot;</td><td>same</td></tr><tr><td>9</td><td class="v">1</td><td>same</td></tr><tr><td>10</td><td class="v">&quot;&quot;</td><td>same</td></tr><tr><td>11</td><td class="v">&quot;text&quot;</td><td>same</td></tr><tr><td>12</td><td class="v">true</td><td>same</td></tr><tr><td>13</td><td class="v">1</td><td>same</td></tr><tr><td>14</td><td class="v">&quot;name=&amp;email=not-an-email&amp;age=20&amp;code=ABC-12&amp;news=yes&amp;size=m&amp;colour=green&amp;msg=Hello+%26+welcome&amp;h=a+b%2Bc%2F%C3%A9&quot;</td><td>same</td></tr><tr><td>15</td><td class="v">true</td><td>same</td></tr></table><p>The wording of validation messages (<code>validationMessage</code>) is left out: HTML lets each browser choose it.</p>
+<!-- /evidence -->
+</div>
+<nav class="next"><!-- evidence:nav-05-forms --><a href="index.html">Portfolio</a> <a href="04-svg.html">Previous: SVG beside Chrome</a> <a href="evidence.html">All claims and evidence</a><!-- /evidence --></nav>
+<script>
+(function () {
+  var f = document.getElementById("f"), el = f.elements;
+  var start = {name: el.name.value, email: el.email.value, age: el.age.value};
+  function show(v) { return typeof v === "string" ? JSON.stringify(v) : String(v); }
+  var questions = [
+    ["form.checkValidity()", function () { return f.checkValidity(); }],
+    ["number of :invalid elements in the form", function () { return f.querySelectorAll(":invalid").length; }],
+    ["name: validity.valueMissing", function () { return el.name.validity.valueMissing; }],
+    ["email: validity.typeMismatch", function () { return el.email.validity.typeMismatch; }],
+    ["age: validity.rangeUnderflow, valueAsNumber", function () { return el.age.validity.rangeUnderflow + ", " + el.age.valueAsNumber; }],
+    ["age: value after stepUp(5)", function () { el.age.stepUp(5); return show(el.age.value); }],
+    ["code: validity.patternMismatch", function () { return el.code.validity.patternMismatch; }],
+    ["size (radio group): elements.size.value", function () { return show(el.size.value); }],
+    ["colour: selectedIndex", function () { return el.colour.selectedIndex; }],
+    ["number input: value after setting \"abc\" (sanitised)", function () { var i = document.createElement("input"); i.type = "number"; i.value = "abc"; return show(i.value); }],
+    ["input with type=\"foo\": type", function () { var i = document.createElement("input"); i.setAttribute("type", "foo"); return show(i.type); }],
+    ["code: customError after setCustomValidity(\"x\")", function () { el.code.setCustomValidity("x"); var r = el.code.validity.customError; el.code.setCustomValidity(""); return r; }],
+    ["name: labels.length", function () { return el.name.labels.length; }],
+    ["form data, URL-encoded", function () { return show(new URLSearchParams(new FormData(f)).toString()); }],
+    ["form.checkValidity() after fixing name, email and age", function () {
+      el.name.value = "Ada"; el.email.value = "ada@example.org"; el.age.value = "36"; return f.checkValidity(); }],
+  ];
+  var t = document.getElementById("answers");
+  for (var i = 0; i < questions.length; i++) {
+    var tr = document.createElement("tr"), q = document.createElement("td"), a = document.createElement("td");
+    q.textContent = questions[i][0];
+    a.className = "v"; a.id = "answer-" + (i + 1); a.setAttribute("data-capture-text", "");
+    try { a.textContent = String(questions[i][1]()); } catch (e) { a.textContent = "error: " + e.name; }
+    tr.appendChild(q); tr.appendChild(a); t.appendChild(tr);
+  }
+  // Put the starting values back, so that the form shows its constraints.
+  el.name.value = start.name; el.email.value = start.email; el.age.value = start.age;
+})();
+</script>
+</body>
+</html>

@@ -62,6 +62,13 @@ DEMOS = [
      "limits": [{"text": "SVG text is drawn in the regular sans-serif face whatever its font-weight, font-style "
                          "and serif family; a clip path must be one rectangle.", "issue": 1574},
                 {"text": "A polyline or polygon of more than 64 points is refused.", "issue": 1571}]},
+    {"id": "05-forms", "part": "Part 1. Standards competence", "title": "Forms that work", "listed": True,
+     "claim": "forms-claim-05-forms", "phones": {}, "pictures": True, "areas": ["forms"],
+     "theorems": ["text-control-backspace-logical"],
+     "limits": [{"text": "Text fields and text areas have a fixed height, so a page that sets their font size or "
+                         "padding gets text that overflows the field; this page keeps the default size.", "issue": 1575},
+                {"text": "Form controls are drawn in this browser's own style, not Chrome's; the pictures show the "
+                         "differences.", "issue": 1570}]},
 ]
 PARTS = ["Part 1. Standards competence", "Part 2. The real web on phones",
          "Part 3. What no other browser has", "Part 4. Evidence"]
@@ -550,7 +557,33 @@ def svg_source(ev, i):
             f'it in Chrome\'s picture.</p><ul>{"".join(li)}</ul>')
 
 
-PER_DEMO = {"svg-claim": svg_claim, "svgtiny": svg_tiny, "svg-source": svg_source, "theorems": theorems, "runs-claim": runs_claim,"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
+def forms_claim(ev, i):
+    ans = ev.get("captures", {}).get(i, {}).get("answers")
+    if not ans:
+        return '<p class="claim">Not measured yet.</p>'
+    parts = [f'{r["same"]} of {r["n"]} at {VNAME.get(v, v)}' for v, r in ans.items()]
+    return (f'<p class="claim">Asked {next(iter(ans.values()))["n"]} questions about this form through the standard '
+            f'HTML form APIs, this browser gives the same answers as Chrome: {" and ".join(parts)}.</p>')
+
+
+def forms_source(ev, i):
+    c = ev.get("captures", {}).get(i, {})
+    ans = c.get("answers", {})
+    d = ans.get("desktop") or next(iter(ans.values()), None)
+    rows = ""
+    if d:
+        keys = sorted(d["chrome"], key=lambda k: int(k.split("-")[1]))
+        rows = "".join(f'<tr><td>{k.split("-")[1]}</td><td class="v">{esc(d["chrome"][k])}</td>'
+                       f'<td>{"same" if d["ours"].get(k) == d["chrome"][k] else "differs"}</td></tr>' for k in keys)
+    return (f'<p>Chrome\'s answers, read from the page in Chromium (Playwright build) by '
+            f'<a href="{BLOB}tools/portfolio-check.py">tools/portfolio-check.py</a> and compared with the answers of '
+            f'this browser\'s native engine (commit <code>{esc(c.get("engine_commit", "?")[:8])}</code>), at desktop '
+            f'width:</p><table class="answers"><tr><th>Question</th><th>Chrome\'s answer</th><th>This browser</th></tr>'
+            f'{rows}</table><p>The wording of validation messages (<code>validationMessage</code>) is left out: HTML '
+            f'lets each browser choose it.</p>')
+
+
+PER_DEMO = {"forms-claim": forms_claim, "forms-source": forms_source, "svg-claim": svg_claim, "svgtiny": svg_tiny, "svg-source": svg_source, "theorems": theorems, "runs-claim": runs_claim,"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
             "area-bars": area_bars, "area-table": area_table, "layout-limit": layout_limit}
 
 

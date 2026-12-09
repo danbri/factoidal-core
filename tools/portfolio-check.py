@@ -150,6 +150,17 @@ def drawings(out, demo):
     return res
 
 
+def answers(out, demo):
+    """The texts of the elements marked data-capture-text (boxes.js), ours against Chrome's."""
+    res = {}
+    for v in VARIANTS:
+        o = json.loads((out / "ours" / demo / v["name"] / "boxes.json").read_text()).get("texts", {})
+        c = json.loads((out / "chrome" / demo / v["name"] / "boxes.json").read_text()).get("texts", {})
+        res[v["name"]] = {"n": len(c), "same": sum(1 for k in c if o.get(k) == c[k]),
+                          "chrome": c, "ours": o}
+    return res
+
+
 def engine_commit(lib):
     info = Path(lib).resolve().parent / "BUILD-INFO.json"
     if info.exists():
@@ -204,6 +215,7 @@ def main():
         result["layout_summary"] = str(out / "diff/summary.json")
         result["runs"] = text_runs(out, a.demo)
         result["drawings"] = drawings(out, a.demo)
+        result["answers"] = answers(out, a.demo)
     print(json.dumps(result, indent=1))
     if a.record:
         rec = out / "capture.json"

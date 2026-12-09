@@ -470,6 +470,119 @@
      "script_errors": []
     }
    }
+  },
+  "05-forms": {
+   "answers": {
+    "desktop": {
+     "chrome": {
+      "answer-1": "false",
+      "answer-10": "\"\"",
+      "answer-11": "\"text\"",
+      "answer-12": "true",
+      "answer-13": "1",
+      "answer-14": "\"name=&email=not-an-email&age=20&code=ABC-12&news=yes&size=m&colour=green&msg=Hello+%26+welcome&h=a+b%2Bc%2F%C3%A9\"",
+      "answer-15": "true",
+      "answer-2": "3",
+      "answer-3": "true",
+      "answer-4": "true",
+      "answer-5": "true, 15",
+      "answer-6": "\"20\"",
+      "answer-7": "false",
+      "answer-8": "\"m\"",
+      "answer-9": "1"
+     },
+     "n": 15,
+     "ours": {
+      "answer-1": "false",
+      "answer-10": "\"\"",
+      "answer-11": "\"text\"",
+      "answer-12": "true",
+      "answer-13": "1",
+      "answer-14": "\"name=&email=not-an-email&age=20&code=ABC-12&news=yes&size=m&colour=green&msg=Hello+%26+welcome&h=a+b%2Bc%2F%C3%A9\"",
+      "answer-15": "true",
+      "answer-2": "3",
+      "answer-3": "true",
+      "answer-4": "true",
+      "answer-5": "true, 15",
+      "answer-6": "\"20\"",
+      "answer-7": "false",
+      "answer-8": "\"m\"",
+      "answer-9": "1"
+     },
+     "same": 15
+    },
+    "phone": {
+     "chrome": {
+      "answer-1": "false",
+      "answer-10": "\"\"",
+      "answer-11": "\"text\"",
+      "answer-12": "true",
+      "answer-13": "1",
+      "answer-14": "\"name=&email=not-an-email&age=20&code=ABC-12&news=yes&size=m&colour=green&msg=Hello+%26+welcome&h=a+b%2Bc%2F%C3%A9\"",
+      "answer-15": "true",
+      "answer-2": "3",
+      "answer-3": "true",
+      "answer-4": "true",
+      "answer-5": "true, 15",
+      "answer-6": "\"20\"",
+      "answer-7": "false",
+      "answer-8": "\"m\"",
+      "answer-9": "1"
+     },
+     "n": 15,
+     "ours": {
+      "answer-1": "false",
+      "answer-10": "\"\"",
+      "answer-11": "\"text\"",
+      "answer-12": "true",
+      "answer-13": "1",
+      "answer-14": "\"name=&email=not-an-email&age=20&code=ABC-12&news=yes&size=m&colour=green&msg=Hello+%26+welcome&h=a+b%2Bc%2F%C3%A9\"",
+      "answer-15": "true",
+      "answer-2": "3",
+      "answer-3": "true",
+      "answer-4": "true",
+      "answer-5": "true, 15",
+      "answer-6": "\"20\"",
+      "answer-7": "false",
+      "answer-8": "\"m\"",
+      "answer-9": "1"
+     },
+     "same": 15
+    }
+   },
+   "demo": "05-forms",
+   "drawings": {
+    "desktop": [],
+    "phone": []
+   },
+   "engine_commit": "82b74d3a5f0d60a5a8ddf8e3e79355536dcda4cd",
+   "pass": true,
+   "runs": {
+    "desktop": {
+     "agree": 0,
+     "differ": [],
+     "runs": 0
+    },
+    "phone": {
+     "agree": 0,
+     "differ": [],
+     "runs": 0
+    }
+   },
+   "variants": {
+    "desktop": {
+     "colours": 7,
+     "elements": 206,
+     "pass": true,
+     "script_errors": []
+    },
+    "phone": {
+     "colours": 12,
+     "elements": 206,
+     "pass": true,
+     "script_errors": []
+    }
+   }
   }
  },
  "layout": {
@@ -706,6 +819,66 @@
      "pages": 1,
      "pixel_diff_mean": 0.0846,
      "size_agreement_mean": 0.9167
+    }
+   }
+  },
+  "05-forms": {
+   "classes": {
+    "height": 2,
+    "size-and-position": 130,
+    "width": 4
+   },
+   "classes_by_display": {
+    "height:block": 2,
+    "size-and-position:block": 11,
+    "size-and-position:inline": 4,
+    "size-and-position:table-cell": 115,
+    "width:block": 3,
+    "width:inline": 1
+   },
+   "pairs": 2,
+   "rows": [
+    {
+     "box_agreement": 0.0396,
+     "box_error": null,
+     "drawn_ref": 202,
+     "error": null,
+     "joined": 206,
+     "layout_similarity": 0.46,
+     "longest_row": 760,
+     "page": "05-forms",
+     "pixel_diff": 0.1121,
+     "size_agreement": 0.5495,
+     "variant": "desktop"
+    },
+    {
+     "box_agreement": 0.0495,
+     "box_error": null,
+     "drawn_ref": 202,
+     "error": null,
+     "joined": 206,
+     "layout_similarity": 0.26,
+     "longest_row": 353,
+     "page": "05-forms",
+     "pixel_diff": 0.182,
+     "size_agreement": 0.505,
+     "variant": "phone"
+    }
+   ],
+   "threshold": 32,
+   "tol_css_px": 4.0,
+   "variants": {
+    "desktop": {
+     "box_agreement_mean": 0.0396,
+     "pages": 1,
+     "pixel_diff_mean": 0.1121,
+     "size_agreement_mean": 0.5495
+    },
+    "phone": {
+     "box_agreement_mean": 0.0495,
+     "pages": 1,
+     "pixel_diff_mean": 0.182,
+     "size_agreement_mean": 0.505
     }
    }
   }
