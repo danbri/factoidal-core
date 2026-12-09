@@ -41,6 +41,14 @@ ISSUE = "https://github.com/danbri/factoidal-core/issues/"
 DEMOS = [
     {"id": "01-score", "part": "Part 1. Standards competence", "title": "The Web Platform Tests score", "listed": True,
      "claim": "wpt-claim", "phones": {}},
+    {"id": "02-layout", "part": "Part 1. Standards competence", "title": "CSS layout beside Chrome", "listed": True,
+     "claim": "layout-claim-02-layout", "phones": {}, "layout_claim": True, "pictures": True,
+     "areas": ["css-grid", "css-flexbox", "css-tables"],
+     "limits": [{"text": "A table's box does not hold its caption, and the automatic column widths of a table with "
+                         "spanned cells differ from Chrome's by up to 6 px; a list's indent is a margin, not padding.",
+                 "issue": 1572},
+                {"text": "The WPT shares of grid, flexbox and tables are below those of Chrome, Firefox and Safari.",
+                 "issue": 1570}]},
 ]
 PARTS = ["Part 1. Standards competence", "Part 2. The real web on phones",
          "Part 3. What no other browser has", "Part 4. Evidence"]
@@ -365,7 +373,8 @@ def evidence_table(ev):
     out = []
     caps, lay = ev.get("captures", {}), ev.get("layout", {})
     for d in listed(ev):
-        claim = FRAGMENTS[d["claim"]](ev).replace('<p class="claim">', "<p>")
+        claim = fill(f"<!-- evidence:{d['claim']} --><!-- /evidence -->", ev)
+        claim = re.sub(r"<!--.*?-->", "", claim).strip().replace('<p class="claim">', "<p>")
         c = caps[d["id"]]
         checks = [f'Drawn by the engine on Linux (engine commit <code>{c["engine_commit"][:8]}</code>) at desktop '
                   f'and phone width: pictures not blank, no script error.']
@@ -384,6 +393,88 @@ def evidence_table(ev):
     return "\n".join(out)
 
 
+def demo(i):
+    return next(d for d in DEMOS if d["id"] == i)
+
+
+def layout_rows(ev, i):
+    return {r["variant"]: r for r in ev.get("layout", {}).get(i, {}).get("rows", [])}
+
+
+VNAME = {"desktop": "desktop width (1000 CSS px)", "phone": "phone width (390 CSS px)"}
+
+
+def layout_claim(ev, i):
+    rows = layout_rows(ev, i)
+    if not rows:
+        return '<p class="claim">Not measured yet.</p>'
+    parts = [f'{100*r["size_agreement"]:.0f}% at {VNAME.get(v, v)}' for v, r in rows.items()]
+    return (f'<p class="claim">Of the boxes on this page, {" and ".join(parts)} have the width and height that '
+            f'Chrome gives them, within 4 CSS px.</p>')
+
+
+def layout_pictures(ev, i):
+    out = []
+    for v in ("desktop", "phone"):
+        f = DIR / "img" / f"{i}-{v}.png"
+        if f.exists():
+            out.append(f'<div class="figure"><img src="img/{i}-{v}.png" alt="This browser, Chrome and the difference, '
+                       f'{VNAME.get(v, v)}" style="width:100%"><p class="caption">{VNAME.get(v, v)[:1].upper() + VNAME.get(v, v)[1:]}: '
+                       f'this browser (left), Chrome (middle), and Chrome\'s picture with a red outline on each box of this '
+                       f'browser whose width or height differs from Chrome\'s by more than 4 CSS px (right). '
+                       f'The pictures stop at this section.</p></div>')
+    return "\n".join(out) or "<p>No pictures yet.</p>"
+
+
+def layout_source(ev, i):
+    rows = layout_rows(ev, i)
+    c = ev.get("captures", {}).get(i, {})
+    lines = []
+    for v, r in rows.items():
+        lines.append(f'<li>{esc(VNAME.get(v, v))}: {num(r["drawn_ref"])} boxes drawn by Chrome; same size within 4 CSS px: '
+                     f'{100*r["size_agreement"]:.1f}%; same size and position: {100*r["box_agreement"]:.1f}%; '
+                     f'pixels that differ: {100*r["pixel_diff"]:.1f}%; layout similarity (SSIM): {r["layout_similarity"]}.</li>')
+    return (f'<p>Measured with <a href="{BLOB}tools/layout-diff.py">tools/layout-diff.py</a> on this page, through '
+            f'<a href="{BLOB}tools/portfolio-check.py">tools/portfolio-check.py</a>: this browser\'s native engine '
+            f'(commit <code>{esc(c.get("engine_commit", "?")[:8])}</code>) against Chromium '
+            f'{esc(ev.get("layout", {}).get(i, {}).get("reference", "(Playwright build)"))}, with the same fonts. A box is '
+            f'the rectangle that <code>getBoundingClientRect()</code> gives for an element, read by page script in each '
+            f'browser. A position difference below a box often only follows a height difference above it.</p>'
+            f'<ul>{"".join(lines)}</ul>')
+
+
+def area_bars(ev, i):
+    return bars(ev, demo(i)["areas"], "WPT subtests of these directories in the run of " + date_of(ev["wpt"]["started_utc"])
+                + ". " + browser_note(ev))
+
+
+def area_table(ev, i):
+    br = ev["browsers"]["areas"]
+    rows = ['<table class="tt"><caption>Numbers aligned right: WPT subtests of the features on this page</caption>'
+            '<thead><tr><th>Directory</th><th>Subtests</th><th>Passed here</th><th>Share</th></tr></thead><tbody>']
+    tot = [0, 0]
+    for a in demo(i)["areas"]:
+        r = br[a]
+        tot[0] += r["den"]; tot[1] += r["ours"]
+        rows.append(f'<tr><td>{esc(AREAS[a][1])}</td><td class="n">{num(r["den"])}</td><td class="n">{num(r["ours"])}</td>'
+                    f'<td class="n">{pct(r, "ours"):.1f}%</td></tr>')
+    rows.append(f'<tr><th>Total</th><td class="n"><b>{num(tot[0])}</b></td><td class="n"><b>{num(tot[1])}</b></td>'
+                f'<td class="n"><b>{100*tot[1]/tot[0]:.1f}%</b></td></tr></tbody></table>')
+    return "\n".join(rows)
+
+
+def layout_limit(ev, i):
+    lim = demo(i).get("limits", [])
+    if not lim:
+        return ""
+    return '<div class="limit"><b>Known limits.</b> ' + " ".join(
+        f'{esc(l["text"])} (<a href="{ISSUE}{l["issue"]}">issue {l["issue"]}</a>)' for l in lim) + "</div>"
+
+
+PER_DEMO = {"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
+            "area-bars": area_bars, "area-table": area_table, "layout-limit": layout_limit}
+
+
 FRAGMENTS = {
     "wpt-claim": wpt_claim, "wpt-big": wpt_big, "wpt-trend": wpt_trend,
     "wpt-dirs": wpt_dirs, "wpt-compare": wpt_compare, "evidence-table": evidence_table, "wpt-source": wpt_source, "contents": contents,
@@ -399,6 +490,9 @@ def fill(text, ev):
             body = nav(ev, name[4:])
         elif name in FRAGMENTS:
             body = FRAGMENTS[name](ev)
+        elif any(name.startswith(k + "-") for k in PER_DEMO):
+            k = next(k for k in PER_DEMO if name.startswith(k + "-"))
+            body = PER_DEMO[k](ev, name[len(k) + 1:])
         else:
             raise SystemExit(f"unknown evidence name {name}")
         inline = "\n" not in m.group(3) and name.startswith("nav-")

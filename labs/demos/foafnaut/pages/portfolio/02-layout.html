@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>CSS layout beside Chrome</title>
+<link rel="stylesheet" href="portfolio.css">
+<style>
+.demo { background: #ffffff; border: 1px solid #dcd8cf; padding: 12px; margin: 12px 0; }
+.page-grid { display: grid; grid-template-columns: 1fr; grid-template-areas: "head" "main" "side" "foot"; gap: 8px; }
+.page-grid > div { padding: 10px; color: #ffffff; font-size: 15px; }
+.g-head { grid-area: head; background: #14213d; }
+.g-main { grid-area: main; background: #1f4fa8; min-height: 90px; }
+.g-side { grid-area: side; background: #3d8a6b; }
+.g-foot { grid-area: foot; background: #8a5a12; }
+@media (min-width: 600px) {
+  .page-grid { grid-template-columns: 180px 1fr; grid-template-areas: "head head" "side main" "foot foot"; }
+}
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.card { border: 1px solid #dcd8cf; background: #f7f5ef; padding: 10px; }
+.card b { display: block; font-size: 16px; }
+.card span { font-size: 14px; color: #5a6272; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  background: #14213d; color: #ffffff; padding: 8px 12px; }
+.toolbar .brand { font-weight: bold; }
+.toolbar .actions { display: flex; gap: 6px; }
+.toolbar .actions span { background: #ffffff; color: #14213d; padding: 3px 8px; font-size: 14px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.tags span { border: 1px solid #1f4fa8; color: #1f4fa8; padding: 2px 9px; font-size: 14px; }
+.media { display: flex; gap: 12px; align-items: flex-start; margin-top: 12px; }
+.media .pic { flex: 0 0 64px; height: 64px; background: #c98a12; }
+.media .body { flex: 1 1 auto; font-size: 15px; }
+.cols { display: flex; gap: 8px; margin-top: 12px; }
+.cols div { padding: 8px; background: #eef1f6; font-size: 14px; }
+.cols .one { flex: 1; } .cols .two { flex: 2; } .cols .fixed { flex: 0 0 70px; }
+table.tt { border-collapse: collapse; width: 100%; font-size: 14px; }
+table.tt caption { text-align: left; font-weight: bold; padding-bottom: 6px; }
+table.tt th, table.tt td { border: 1px solid #b9b4a8; padding: 5px 6px; }
+table.tt thead th { background: #eef1f6; }
+table.tt td.n { text-align: right; }
+table.tt td.span { background: #fff6e0; text-align: center; }
+</style>
+</head>
+<body>
+<nav class="trail"><a href="index.html">Portfolio</a> <a href="evidence.html">All claims and evidence</a></nav>
+<p class="part">Part 1. Standards competence</p>
+<h1>CSS layout beside Chrome</h1>
+<!-- evidence:layout-claim-02-layout -->
+<p class="claim">Of the boxes on this page, 91% at desktop width (1000 CSS px) and 93% at phone width (390 CSS px) have the width and height that Chrome gives them, within 4 CSS px.</p>
+<!-- /evidence -->
+<p>The boxes below use CSS grid, flexbox and tables. The browser lays them out with its own layout
+engine. A tool loads this page in the browser and in Chrome at a desktop width and a phone width,
+reads the position and size of every box from each, and compares them.</p>
+
+<h2>Grid</h2>
+<div class="demo">
+<div class="page-grid">
+<div class="g-head">Header: grid area "head"</div>
+<div class="g-side">Sidebar: 180 px column on a wide screen, below the main area on a phone</div>
+<div class="g-main">Main area: the flexible column (1fr)</div>
+<div class="g-foot">Footer: grid area "foot", across both columns</div>
+</div>
+</div>
+<div class="demo">
+<div class="cards">
+<div class="card"><b>auto-fill</b><span>As many columns as fit</span></div>
+<div class="card"><b>minmax()</b><span>Each at least 150 px</span></div>
+<div class="card"><b>1fr</b><span>Spare space shared equally</span></div>
+<div class="card"><b>gap</b><span>10 px between cells</span></div>
+<div class="card"><b>Rows</b><span>Made as needed</span></div>
+<div class="card"><b>Height</b><span>Each row as tall as its tallest card, so the cards in a row align</span></div>
+</div>
+</div>
+
+<h2>Flexbox</h2>
+<div class="demo">
+<div class="toolbar"><span class="brand">Toolbar</span><span class="actions"><span>Open</span><span>Save</span><span>Share</span></span></div>
+<div class="tags"><span>justify-content</span><span>align-items</span><span>flex-wrap</span><span>gap</span><span>flex-grow</span><span>flex-shrink</span><span>flex-basis</span><span>order</span></div>
+<div class="media"><div class="pic"></div><div class="body">A media object: a fixed 64 px picture and a text column that takes the rest of the width. The text wraps beside the picture, and the picture keeps its size.</div></div>
+<div class="cols"><div class="one">flex: 1</div><div class="two">flex: 2, twice the spare space</div><div class="fixed">70 px</div></div>
+</div>
+
+<h2>Tables</h2>
+<div class="demo">
+<table class="tt">
+<caption>A timetable with spanned cells</caption>
+<thead><tr><th>Time</th><th>Room A</th><th>Room B</th><th>Room C</th></tr></thead>
+<tbody>
+<tr><th>09:00</th><td class="span" colspan="3">Opening session (colspan 3)</td></tr>
+<tr><th>10:00</th><td rowspan="2" class="span">Workshop (rowspan 2)</td><td>Talk 1</td><td>Talk 2</td></tr>
+<tr><th>11:00</th><td>Talk 3</td><td>Talk 4</td></tr>
+<tr><th>12:00</th><td class="span" colspan="2">Lunch (colspan 2)</td><td>Demo</td></tr>
+</tbody>
+</table>
+</div>
+<div class="demo">
+<!-- evidence:area-table-02-layout -->
+<table class="tt"><caption>Numbers aligned right: WPT subtests of the features on this page</caption><thead><tr><th>Directory</th><th>Subtests</th><th>Passed here</th><th>Share</th></tr></thead><tbody>
+<tr><td>/css/css-grid/</td><td class="n">16,049</td><td class="n">11,309</td><td class="n">70.5%</td></tr>
+<tr><td>/css/css-flexbox/</td><td class="n">4,941</td><td class="n">3,912</td><td class="n">79.2%</td></tr>
+<tr><td>/css/css-tables/</td><td class="n">979</td><td class="n">584</td><td class="n">59.7%</td></tr>
+<tr><th>Total</th><td class="n"><b>21,969</b></td><td class="n"><b>15,805</b></td><td class="n"><b>71.9%</b></td></tr></tbody></table>
+<!-- /evidence -->
+</div>
+
+<h2 id="compare-end">Chrome's picture and the difference</h2>
+<!-- evidence:layout-pictures-02-layout -->
+<div class="figure"><img src="img/02-layout-desktop.png" alt="This browser, Chrome and the difference, desktop width (1000 CSS px)" style="width:100%"><p class="caption">Desktop width (1000 CSS px): this browser (left), Chrome (middle), and Chrome's picture with a red outline on each box of this browser whose width or height differs from Chrome's by more than 4 CSS px (right). The pictures stop at this section.</p></div>
+<div class="figure"><img src="img/02-layout-phone.png" alt="This browser, Chrome and the difference, phone width (390 CSS px)" style="width:100%"><p class="caption">Phone width (390 CSS px): this browser (left), Chrome (middle), and Chrome's picture with a red outline on each box of this browser whose width or height differs from Chrome's by more than 4 CSS px (right). The pictures stop at this section.</p></div>
+<!-- /evidence -->
+
+<h2>The same features in the Web Platform Tests</h2>
+<div class="figure">
+<!-- evidence:area-bars-02-layout -->
+<svg viewBox="0 0 420 384" xmlns="http://www.w3.org/2000/svg" role="img">
+<text x="0" y="16" font-size="15" font-weight="bold" fill="#14213d">CSS grid (16,049 subtests)</text>
+<text x="0" y="39" font-size="14" fill="#1d2330">Foafnaut</text>
+<rect x="74" y="27" width="202.9" height="15" fill="#1f4fa8"/>
+<text x="282.9" y="39" font-size="14" fill="#1d2330">70.5%</text>
+<text x="0" y="61" font-size="14" fill="#1d2330">Chrome</text>
+<rect x="74" y="49" width="259.8" height="15" fill="#8a8f99"/>
+<text x="339.8" y="61" font-size="14" fill="#1d2330">90.2%</text>
+<text x="0" y="83" font-size="14" fill="#1d2330">Firefox</text>
+<rect x="74" y="71" width="257.2" height="15" fill="#b5651d"/>
+<text x="337.2" y="83" font-size="14" fill="#1d2330">89.3%</text>
+<text x="0" y="105" font-size="14" fill="#1d2330">Safari</text>
+<rect x="74" y="93" width="273.8" height="15" fill="#3d8a6b"/>
+<text x="353.8" y="105" font-size="14" fill="#1d2330">95.1%</text>
+<text x="0" y="144" font-size="15" font-weight="bold" fill="#14213d">CSS flexbox (4,941 subtests)</text>
+<text x="0" y="167" font-size="14" fill="#1d2330">Foafnaut</text>
+<rect x="74" y="155" width="228.0" height="15" fill="#1f4fa8"/>
+<text x="308.0" y="167" font-size="14" fill="#1d2330">79.2%</text>
+<text x="0" y="189" font-size="14" fill="#1d2330">Chrome</text>
+<rect x="74" y="177" width="284.5" height="15" fill="#8a8f99"/>
+<text x="364.5" y="189" font-size="14" fill="#1d2330">98.8%</text>
+<text x="0" y="211" font-size="14" fill="#1d2330">Firefox</text>
+<rect x="74" y="199" width="276.9" height="15" fill="#b5651d"/>
+<text x="356.9" y="211" font-size="14" fill="#1d2330">96.1%</text>
+<text x="0" y="233" font-size="14" fill="#1d2330">Safari</text>
+<rect x="74" y="221" width="273.4" height="15" fill="#3d8a6b"/>
+<text x="353.4" y="233" font-size="14" fill="#1d2330">94.9%</text>
+<text x="0" y="272" font-size="15" font-weight="bold" fill="#14213d">CSS tables (979 subtests)</text>
+<text x="0" y="295" font-size="14" fill="#1d2330">Foafnaut</text>
+<rect x="74" y="283" width="171.8" height="15" fill="#1f4fa8"/>
+<text x="251.8" y="295" font-size="14" fill="#1d2330">59.7%</text>
+<text x="0" y="317" font-size="14" fill="#1d2330">Chrome</text>
+<rect x="74" y="305" width="275.6" height="15" fill="#8a8f99"/>
+<text x="355.6" y="317" font-size="14" fill="#1d2330">95.7%</text>
+<text x="0" y="339" font-size="14" fill="#1d2330">Firefox</text>
+<rect x="74" y="327" width="253.3" height="15" fill="#b5651d"/>
+<text x="333.3" y="339" font-size="14" fill="#1d2330">87.9%</text>
+<text x="0" y="361" font-size="14" fill="#1d2330">Safari</text>
+<rect x="74" y="349" width="238.3" height="15" fill="#3d8a6b"/>
+<text x="318.3" y="361" font-size="14" fill="#1d2330">82.7%</text>
+</svg>
+<p class="caption">WPT subtests of these directories in the run of 9 December 2026. Chrome 158.0.8127.107, Firefox 161.0.1 and Safari 27.2: their runs on <a href="https://wpt.fyi/">wpt.fyi</a> at the same WPT commit (<a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/chrome-158.0.8127.107-linux-22.04-1eb9c180e0-summary_v2.json.gz">Chrome</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/firefox-161.0.1-linux-22.04-a802e59d5b-summary_v2.json.gz">Firefox</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/safari-27.2__22625.2.8.11.9_-mac-27.20-053986b402-summary_v2.json.gz">Safari</a> summary files). Every share is over the subtests that Chrome reports, so Chrome is favoured by the denominator.</p>
+<!-- /evidence -->
+</div>
+<!-- evidence:layout-limit-02-layout -->
+<div class="limit"><b>Known limits.</b> A table&#x27;s box does not hold its caption, and the automatic column widths of a table with spanned cells differ from Chrome&#x27;s by up to 6 px; a list&#x27;s indent is a margin, not padding. (<a href="https://github.com/danbri/factoidal-core/issues/1572">issue 1572</a>) The WPT shares of grid, flexbox and tables are below those of Chrome, Firefox and Safari. (<a href="https://github.com/danbri/factoidal-core/issues/1570">issue 1570</a>)</div>
+<!-- /evidence -->
+<div class="evidence">
+<h2>Evidence</h2>
+<!-- evidence:layout-source-02-layout -->
+<p>Measured with <a href="https://github.com/danbri/factoidal-core/blob/main/tools/layout-diff.py">tools/layout-diff.py</a> on this page, through <a href="https://github.com/danbri/factoidal-core/blob/main/tools/portfolio-check.py">tools/portfolio-check.py</a>: this browser's native engine (commit <code>82b74d3a</code>) against Chromium (Playwright build), with the same fonts. A box is the rectangle that <code>getBoundingClientRect()</code> gives for an element, read by page script in each browser. A position difference below a box often only follows a height difference above it.</p><ul><li>desktop width (1000 CSS px): 192 boxes drawn by Chrome; same size within 4 CSS px: 91.1%; same size and position: 37.5%; pixels that differ: 11.9%; layout similarity (SSIM): 0.791.</li><li>phone width (390 CSS px): 192 boxes drawn by Chrome; same size within 4 CSS px: 93.2%; same size and position: 37.5%; pixels that differ: 16.5%; layout similarity (SSIM): 0.693.</li></ul>
+<!-- /evidence -->
+</div>
+<nav class="next"><!-- evidence:nav-02-layout --><a href="index.html">Portfolio</a> <a href="01-score.html">Previous: The Web Platform Tests score</a> <a href="evidence.html">All claims and evidence</a><!-- /evidence --></nav>
+</body>
+</html>

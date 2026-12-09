@@ -6,7 +6,8 @@ docs/designissues/2026-12-09-portfolio.md, section 5).
     portfolio-check.py --native-engine LIB --demo ID [--out DIR] [--chrome] [--record]
 
 Draws pages/portfolio/ID.html with the native engine (tools/layout-diff/ours-capture.ts) at a
-desktop width (1000 CSS px) and a phone width (390 CSS px, scale 3), then checks: the first
+desktop width (1000 CSS px) and a phone width (390 CSS px), scale 1, with a 4,000 px viewport (the engine allows 4,096) so that the
+picture holds the whole page, then checks: the first
 screen has at least 3 colours that each cover 0.5% of it (not blank), the page's scripts
 reported no error, and the page drew at least 10 elements. With --chrome it also captures the
 page in Chromium (tools/layout-diff/chrome-capture.mjs) and runs tools/layout-diff.py compare.
@@ -20,8 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PAGES = ROOT / "labs/demos/foafnaut/pages/portfolio"
 VARIANTS = [
-    {"name": "desktop", "width": 1000, "height": 800, "scale": 1, "text": 100},
-    {"name": "phone", "width": 390, "height": 844, "scale": 3, "text": 100, "mobile": True},
+    {"name": "desktop", "width": 1000, "height": 4000, "scale": 1, "text": 100},
+    {"name": "phone", "width": 390, "height": 4000, "scale": 1, "text": 100, "mobile": True},
 ]
 
 
@@ -32,6 +33,58 @@ def colours(png):
     counts = collections.Counter((r // 16, g // 16, b // 16) for r, g, b in im.getdata())
     n = im.width * im.height
     return sum(1 for c in counts.values() if c >= 0.005 * n)
+
+
+def pictures(out, demo):
+    """img/DEMO-VARIANT.png: ours, Chrome and the difference side by side, 380 px each."""
+    from PIL import Image, ImageChops
+    dest = PAGES / "img"
+    dest.mkdir(exist_ok=True)
+    for v in VARIANTS:
+        a = Image.open(out / "ours" / demo / v["name"] / "screenshot.png").convert("RGB")
+        b = Image.open(out / "chrome" / demo / v["name"] / "screenshot.png").convert("RGB")
+        w, h = min(a.width, b.width), min(a.height, b.height)
+        # Crop at the element with id "compare-end" (the pictures section, so a picture does not hold
+        # itself), else at the end of the content (rows of more than one colour) in either picture.
+        def end(side, im):
+            boxes = json.loads((out / side / demo / v["name"] / "boxes.json").read_text())
+            for e in boxes["elements"]:
+                if e.get("id") == "compare-end":
+                    return int(e["y"] * v["scale"])
+            for y in range(h - 1, 0, -8):
+                row = im.crop((0, y, w, y + 1)).getcolors(w)
+                if row and len(row) > 1:
+                    return y + 16
+            return h
+        h = min(h, max(end("ours", a), end("chrome", b)))
+        a, b = a.crop((0, 0, w, h)), b.crop((0, 0, w, h))
+        # The third panel: Chrome's picture, faded, with a red outline on each box of ours whose width or
+        # height differs from Chrome's box of the same element by more than 4 CSS px (the measure of the
+        # claim; elements joined by path, as tools/layout-diff.py does). Pixels are not compared: the
+        # two engines rasterise glyphs differently, so every line of text would differ.
+        from PIL import ImageDraw
+        def boxes(side):
+            data = json.loads((out / side / demo / v["name"] / "boxes.json").read_text())
+            return {e["path"]: e for e in data["elements"]}
+        ref, ours_b = boxes("chrome"), boxes("ours")
+        d = Image.blend(b, Image.new("RGB", b.size, "white"), 0.55)
+        draw = ImageDraw.Draw(d)
+        k = v["scale"]
+        for path, r in ref.items():
+            o = ours_b.get(path)
+            if path in ("html", "html/body[0]") or r["w"] <= 0 or r["h"] <= 0 or r.get("visibility") == "hidden" or o is None:
+                continue
+            if abs(o["w"] - r["w"]) > 4 or abs(o["h"] - r["h"]) > 4:
+                x0, y0 = o["x"] * k, o["y"] * k
+                if y0 < h:
+                    draw.rectangle([x0, y0, x0 + max(1, o["w"] * k), y0 + max(1, o["h"] * k)], outline=(220, 30, 30), width=3)
+        pw = 380
+        ph = round(h * pw / w)
+        sheet = Image.new("RGB", (pw * 3 + 20, ph), "white")
+        for k, im in enumerate((a, b, d)):
+            sheet.paste(im.resize((pw, ph), Image.LANCZOS), (k * (pw + 10), 0))
+        sheet = sheet.convert("P", palette=Image.ADAPTIVE, colors=128)
+        sheet.save(dest / f"{demo}-{v['name']}.png", optimize=True)
 
 
 def engine_commit(lib):
@@ -89,6 +142,7 @@ def main():
         ev = [sys.executable, str(ROOT / "tools/portfolio-evidence.py")]
         subprocess.run(ev + ["update-capture", "--demo", a.demo, "--capture-json", str(rec)], check=True)
         if a.chrome:
+            pictures(out, a.demo)
             subprocess.run(ev + ["update-layout", "--demo", a.demo, "--summary", result["layout_summary"]], check=True)
     return 0 if result["pass"] else 1
 
