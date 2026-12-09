@@ -408,12 +408,16 @@ pub fn idle_ended_record(t: f64, seconds: f64, cpu_ms: f64, wake: &str) -> Strin
 /// (`tools/ios/BubblePopTrace.h`), which `trace_to_perfetto.py` reads: `t` ms since the loop
 /// started, the frame number, the tick's time to the end of the render call, the render call
 /// (`sessionMs`), the script work of the tick (`turnMs`), the page clock, the result and the scale.
+/// Two more fields than the Objective-C record (issue 1553): `shown` (result 1: a new picture on
+/// screen, a composite-only frame of the layers path included; result 2 is the picture already
+/// shown) and `displayMs`, the display link time of the tick (ms on the same origin as `t`), so
+/// that the interval between two shown frames is read on the display's clock.
 pub fn frame_trace_record(t_ms: f64, frame: u64, total_ms: f64, render_ms: f64, turn_ms: f64,
-    page_clock_ms: u64, result: i32, scale: f64) -> String {
+    page_clock_ms: u64, result: i32, scale: f64, display_ms: f64) -> String {
     let r = |v: f64| if v.is_finite() { (v * 100.0).round() / 100.0 } else { 0.0 };
     format!("{{\"type\":\"native-html-frame\",\"t\":{},\"frame\":{frame},\"totalMs\":{},\"sessionMs\":{},\
-\"turnMs\":{},\"pageClockMs\":{page_clock_ms},\"result\":{result},\"scale\":{}}}",
-        r(t_ms), r(total_ms), r(render_ms), r(turn_ms), r(scale))
+\"turnMs\":{},\"pageClockMs\":{page_clock_ms},\"result\":{result},\"scale\":{},\"shown\":{},\"displayMs\":{}}}",
+        r(t_ms), r(total_ms), r(render_ms), r(turn_ms), r(scale), result == RENDER_PRESENTED, r(display_ms))
 }
 
 /// The trace record of one script turn (`native-html-script`; `cause`: "presentation" or "net").
@@ -707,9 +711,10 @@ mod tests {
 
     #[test]
     fn trace_records_have_the_fields_of_the_objective_c_trace() {
-        assert_eq!(frame_trace_record(1234.567, 7, 16.666, 9.5, 2.0, 500, 1, 3.0),
+        assert_eq!(frame_trace_record(1234.567, 7, 16.666, 9.5, 2.0, 500, 1, 3.0, 1220.0),
             "{\"type\":\"native-html-frame\",\"t\":1234.57,\"frame\":7,\"totalMs\":16.67,\"sessionMs\":9.5,\
-\"turnMs\":2,\"pageClockMs\":500,\"result\":1,\"scale\":3}");
+\"turnMs\":2,\"pageClockMs\":500,\"result\":1,\"scale\":3,\"shown\":true,\"displayMs\":1220}");
+        assert!(frame_trace_record(1.0, 1, 1.0, 1.0, 0.0, 0, 2, 3.0, 0.0).contains("\"shown\":false"));
         assert_eq!(script_trace_record(5.0, "presentation", f64::NAN, 16),
             "{\"type\":\"native-html-script\",\"cause\":\"presentation\",\"t\":5,\"leanMs\":0,\"advanceMs\":16}");
     }

@@ -736,7 +736,8 @@ impl FrameLoop {
             let page_clock = if self.session { self.page_ms(time) } else { 0 };
             eprintln!("{}", policy::frame_trace_record((end - self.trace_origin) * 1000.0, self.trace_frame,
                 (end - frame_start) * 1000.0, (end - render_start) * 1000.0,
-                self.tick.start + self.tick.presentation + self.tick.network, page_clock, result, scale));
+                self.tick.start + self.tick.presentation + self.tick.network, page_clock, result, scale,
+                (now - self.trace_origin) * 1000.0));
             self.trace_frame += 1;
         }
         if result == 2 {
