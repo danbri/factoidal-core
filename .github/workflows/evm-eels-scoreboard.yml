@@ -67,7 +67,16 @@ jobs:
           for name, _, axioms in rows:
               used = {a.strip() for a in axioms.split(",") if a.strip()}
               assert used <= allowed, (name, used)
-          print("axioms ok for", len(rows), "theorems")
+          required = {"witnessWorld_precompile_warm", "witnessWorld_osaka_p256_warm"}
+          warm = re.findall(r"'EVMCleanroom\.CallTransaction\.([^']+)' (depends on axioms: \[([^\]]*)\]|does not depend on any axioms)", text)
+          found = {name for name, _, _ in warm if name in required}
+          assert found == required, (required, found)
+          for name, _, axioms in warm:
+              if name in required:
+                  used = {a.strip() for a in axioms.split(",") if a.strip()}
+                  assert used <= allowed, (name, used)
+                  print("warmth axiom report:", name, sorted(used))
+          print("axioms ok for", len(rows), "state theorems and", len(found), "warmth theorems")
           PY
       - name: Restore the pinned fixture release
         id: cache
