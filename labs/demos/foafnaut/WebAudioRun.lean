@@ -1,6 +1,7 @@
 import L4Factoidal.WebAudio.Decode
 import L4Factoidal.WebAudio.RenderSide
 import L4Factoidal.WebAudio.Sink
+import L4Factoidal.WebAudio.Sound
 import WebScripts
 
 /-! # WebAudioRun: real-time Web Audio contexts in the engine
@@ -155,7 +156,8 @@ structure Stats where
   batchMaxNs : Nat := 0
   batchMaxMsgs : Nat := 0
   /-- Nanoseconds from the start of the task to its first write to the sink, and to its first
-  write with a sample that is not zero; 0 before. -/
+  write with a sample that is not zero (after the sound setting: with "Sound: off" there is
+  none); 0 before. -/
   firstWriteNs : Nat := 0
   firstSoundNs : Nat := 0
   /-- Plans made (`RenderSide.freshPlan` after a batch that changed the graph), the longest in
@@ -216,6 +218,9 @@ structure Shared where
   /-- Set by `endRun`: the task stops between two messages of a batch (a batch can hold thousands
   of messages, and the engine waits for the task before it frees the session). -/
   stop : IO.Ref Bool
+  /-- The sound setting that applies (`soundNow`), set by `setSound`; the task reads it at each
+  write (issue 1528). -/
+  sound : IO.Ref Sound
 
 /-- A rendering task: the page session and the context it renders. -/
 structure Run where
@@ -247,6 +252,9 @@ structure Registry where
   env : Option WebScripts.AudioEnv := none
   /-- The sink spec (`Sink.defaultSpec`), read with `env`. -/
   spec : String := "null"
+  /-- The saved sound setting that the host gave (op `sound`, or `sound` in a session start
+  request; issue 1528); `none` before. -/
+  soundSaved : Option Sound := none
 
 /-! ## The output -/
 
@@ -273,6 +281,35 @@ def probe (reg : Registry) : BaseIO (Registry × WebScripts.AudioEnv) := do
       else pure none
     let env : WebScripts.AudioEnv := { device }
     return ({ reg with env := some env, spec }, env)
+
+/-! ## The sound setting (issue https://github.com/danbri/factoidal-core/issues/1528) -/
+
+/-- The launch option `FOAFNAUT_SOUND` (`on` or `off`; another value is ignored). A host sets it
+from its launch argument before the engine makes sound. -/
+def soundLaunch : BaseIO (Option Sound) :=
+  return (← IO.getEnv "FOAFNAUT_SOUND").bind Sound.ofWord?
+
+/-- The value that applies now (`Sound.effective`: the launch option, else the saved value that the
+host gave this engine session, else on). -/
+def soundNow (reg : Registry) : BaseIO Sound :=
+  return Sound.effective (← soundLaunch) reg.soundSaved
+
+/-- The saved value from the host (op `sound`, or `sound` in a session start): kept in the
+registry, and given to every running task of this engine session at once, so a change applies to
+the sound that plays now. -/
+def setSound (reg : Registry) (saved : Sound) : BaseIO Registry := do
+  let reg := { reg with soundSaved := some saved }
+  let now ← soundNow reg
+  for r in reg.runs do r.shared.sound.set now
+  return reg
+
+/-- The answer of op `sound` and the `sound` field of op `audioRuns`: the value that applies, its
+label and where it came from. -/
+def soundAnswer (reg : Registry) : BaseIO JSON.Json := do
+  let launch ← soundLaunch
+  let now := Sound.effective launch reg.soundSaved
+  return .object [("sound", .string now.word), ("label", .string now.label),
+    ("from", .string (if launch.isSome then "launch" else if reg.soundSaved.isSome then "saved" else "default"))]
 
 /-! ## The rendering task -/
 
@@ -468,13 +505,16 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
                                              | some m => min m ahead | none => ahead) } }
           let mut wrote := 0
           let mut sound := false
+          -- "Sound: off" gives silence of the same size at the sink (`Sound.gate_off_silent`).
+          let setting ← sh.sound.get
           if flowing then
             -- Plan 13.4, step 3: one quantum at a time, rendered and then written, so the output
             -- has the next frames after one quantum's work.
             for _ in [0:k] do
               let tq0 ← IO.monoNanosNow
-              let (rs', frames) ← evalNow fun _ => RenderSide.quantum rs
+              let (rs', rendered) ← evalNow fun _ => RenderSide.quantum rs
               rs := rs'
+              let frames := setting.gate rendered
               if (← Sink.write s frames) > 0 then wrote := wrote + 1
               let tq1 ← IO.monoNanosNow
               sh.stats.modify fun st => { st with win := st.win.noteQuantum (tq1 - tq0) }
@@ -483,8 +523,9 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
             -- The output takes nothing yet: the quanta up to the target in one write
             -- (`RenderSide.fill`), so that the output starts with the whole target ahead of it
             -- (the `null` and `wav` consumers take 256 frames at once, more than one quantum).
-            let (rs', frames) ← evalNow fun _ => RenderSide.fill k rs ⟨#[]⟩
+            let (rs', rendered) ← evalNow fun _ => RenderSide.fill k rs ⟨#[]⟩
             rs := rs'
+            let frames := setting.gate rendered
             if k > 0 then
               if (← Sink.write s frames) > 0 then wrote := k
             if frames.data.any (· != 0.0) then sound := true
@@ -557,14 +598,15 @@ def serve (sh : Shared) (spec : String) (open190 : Array ByteArray) : BaseIO Uni
 
 /-- A new run of context `ctx` of page session `page`: its task is started with the opening's
 fields; the messages after the opening wait in its inbox. -/
-def startRun (spec : String) (page ctx : Nat) (open190 : Array ByteArray)
+def startRun (spec : String) (sound : Sound) (page ctx : Nat) (open190 : Array ByteArray)
     (rest : Array (Nat × Array ByteArray)) : BaseIO Run := do
   let inbox ← IO.mkRef (some rest)
   let wake ← IO.mkRef (none : Option (IO.Promise Unit))
   let report ← IO.mkRef (none : Option Api.Report)
   let stats ← IO.mkRef ({} : Stats)
   let stop ← IO.mkRef false
-  let sh : Shared := { inbox, wake, report, stats, stop }
+  let sound ← IO.mkRef sound
+  let sh : Shared := { inbox, wake, report, stats, stop, sound }
   let task ← BaseIO.asTask (serve sh spec open190) Task.Priority.dedicated
   return { page, ctx, shared := sh, task }
 
@@ -772,7 +814,7 @@ def after (reg : Registry) (held : WebScripts.Held) : BaseIO (Registry × WebScr
       | none =>
         match ms[0]? with
         | some (190, fs) =>
-          let run ← startRun reg.spec page ctx fs (ms.extract 1 ms.size)
+          let run ← startRun reg.spec (← soundNow reg) page ctx fs (ms.extract 1 ms.size)
           reg := { reg with runs := reg.runs.push run }
         -- a context whose run has ended: nothing renders its messages
         | _ => pure ()
@@ -837,7 +879,9 @@ def runsAnswer (reg : Registry) : BaseIO String := do
   let device : JSON.Json := match reg.env.bind (·.device) with
     | some (rate, ch) => .object [("rate", .number (toString rate.toUInt64.toNat)), ("channels", num ch)]
     | none => .null
+  -- The setting with the output (issue 1528): a record names both.
+  let sound ← soundAnswer reg
   return (JSON.Json.object [("runs", num reg.runs.size), ("items", .array items.toList), ("device", device),
-    ("spec", .string reg.spec)]).toString
+    ("spec", .string reg.spec), ("sound", sound)]).toString
 
 end WebAudioRun

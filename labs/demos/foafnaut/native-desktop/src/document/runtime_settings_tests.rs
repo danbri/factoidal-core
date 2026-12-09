@@ -22,6 +22,7 @@ fn choose(page: &Session<'_>, scripts: &str, permit_audio: bool) {
     page.set_runtime_preferences(RuntimePreferences {
         scripts: scripts.to_owned(),
         permit_audio,
+        sound: None,
     });
 }
 

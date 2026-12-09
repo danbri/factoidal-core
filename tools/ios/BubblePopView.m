@@ -723,6 +723,13 @@ static void prepareAudio(void) {
         return;
     }
     setenv("FOAFNAUT_AUDIO_SINK", "coreaudio", 0);
+    // Launch option for measured runs (issue 1528): -BubblePopSound off|on. The engine reads
+    // FOAFNAUT_SOUND (WebAudioRun.soundLaunch) and decides; it wins over the saved Settings value.
+    NSString *sound = [NSUserDefaults.standardUserDefaults stringForKey:@"BubblePopSound"];
+    if ([sound isEqualToString:@"off"] || [sound isEqualToString:@"on"]) {
+        setenv("FOAFNAUT_SOUND", sound.UTF8String, 1);
+        fprintf(stderr, "{\"bubblepopAudio\":\"launchSound\",\"sound\":\"%s\"}\n", sound.UTF8String);
+    }
     char value[64];
     snprintf(value, sizeof value, "%.0f", session.sampleRate);
     setenv("FOAFNAUT_AUDIO_RATE", value, 1);

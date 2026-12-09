@@ -1602,7 +1602,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         (match request.field? "buildCommit" with | some (.string v) => some v | _ => none)
         (str request "remotePod") (request.field? "podToken" == some (.bool true)) (str request "podState")
         (request.field? "podInUse" == some (.bool true))
-        (WebPod.tokenStore (str request "platform")).name (str request "platform" "ios"))
+        (WebPod.tokenStore (str request "platform")).name (str request "platform" "ios")
+        (request.field? "sound" != some (.bool false)))
     -- The Feeds section, when the host gives the list (`desktopSettingsRead` `feeds`) and the
     -- Settings forms reach the profile (`storageRootForm`).
     let html := match request.field? "feeds" with
@@ -1942,6 +1943,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some effect := WebState.encodingCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.boringModeCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some effect := WebState.soundCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.tlsRootsCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
@@ -7397,10 +7400,30 @@ def answerAudio (e : Engine) (bytes : Bool) (html : String) (request : JSON.Json
   | some (.string "audioEnd") =>
     let reg ← WebAudioRun.endAll e.audio
     return ({ e with audio := reg }, .ok (← WebAudioRun.runsAnswer reg, #[]))
+  | some (.string "sound") =>
+    -- The saved sound setting from the host's profile (issue 1528): `sound` "on" or "off" sets
+    -- it for this engine session and its running tasks; no `sound` field only reads it. The
+    -- answer names the value that applies (a launch option `FOAFNAUT_SOUND` wins:
+    -- `Sound.effective`).
+    match request.field? "sound" with
+    | some (.string w) =>
+      match L4Factoidal.WebAudio.Sound.ofWord? w with
+      | some v =>
+        let reg ← WebAudioRun.setSound e.audio v
+        return ({ e with audio := reg }, .ok ((← WebAudioRun.soundAnswer reg).toString, #[]))
+      | none => return (e, .error "sound must be on or off")
+    | some _ => return (e, .error "sound must be on or off")
+    | none => return (e, .ok ((← WebAudioRun.soundAnswer e.audio).toString, #[]))
   | some (.string "scriptSession") =>
     let held := e.scripts
     let e := { e with scripts := {} }
-    let reg := e.audio
+    -- A start request may carry the host's saved sound setting (`sound`: "on" or "off"; issue
+    -- 1528), as it carries the other runtime choices.
+    let reg ← match request.field? "sound" with
+      | some (.string w) => match L4Factoidal.WebAudio.Sound.ofWord? w with
+        | some v => WebAudioRun.setSound e.audio v
+        | none => pure e.audio
+      | _ => pure e.audio
     let e := { e with audio := {} }
     let (reg, held) ← WebAudioRun.before reg held
     let (e, r) ← answerIn { e with scripts := held, audio := reg } bytes html request width height

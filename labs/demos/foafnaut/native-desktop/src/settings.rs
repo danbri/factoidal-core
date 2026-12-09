@@ -14,6 +14,9 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub struct Preferences {
     pub theme: Value,
     pub search: String,
+    /// The saved sound setting (issue https://github.com/danbri/factoidal-core/issues/1528), as
+    /// the last settings answer gave it; None before one.
+    pub sound: Option<bool>,
     // Memory-only windows use the same Lean profile transaction as saved
     // windows. This snapshot never reaches the filesystem.
     memory_snapshot: String,
@@ -116,6 +119,9 @@ pub fn source(
         "encoding":page.document_encoding().as_str(),"locale":page.system_locale().as_str(),
         "storageRootForm":STORAGE_ROOT_FORM && store.is_some(),
         "platform":crate::pod_token::PLATFORM});
+    if let Some(sound) = preferences.sound {
+        request["sound"] = json!(sound);
+    }
     if let Some(store) = store {
         let Value::Object(pod) = store.pod_settings(page)? else {
             return Err("missing pod settings".into());
@@ -192,7 +198,7 @@ pub fn apply(
 /// transports canonical choices; it does not normalize engines or reduce a
 /// sound toggle. In particular a malformed permission field is never accepted.
 fn absorb(
-    page: &Session<'_>,
+    page: &mut Session<'_>,
     preferences: &mut Preferences,
     answer: &mut Value,
 ) -> Result<Vec<Value>> {
@@ -210,6 +216,16 @@ fn absorb(
     }
     if let Value::String(encoding) = answer["encoding"].take() {
         page.set_document_encoding(encoding);
+    }
+    if let Some(sound) = answer["sound"].as_bool() {
+        // The engine decides what the value does (`WebAudioRun.soundNow`); the host passes it.
+        preferences.sound = Some(sound);
+        let request = json!({"op":"sound","sound":if sound {"on"} else {"off"}});
+        match page.call("", &request, [1, 1]) {
+            Ok(applied) => eprintln!("{}", json!({"foafnautAudio":"setting","saved":request["sound"],
+                "applies":applied["sound"],"label":applied["label"],"from":applied["from"]})),
+            Err(error) => eprintln!("Foafnaut could not give the sound setting to the engine: {error}"),
+        }
     }
     page.set_runtime_preferences(runtime);
     Ok(diagnostics)

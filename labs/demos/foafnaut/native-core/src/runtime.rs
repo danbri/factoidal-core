@@ -16,6 +16,11 @@ use crate::{Result, document::DocumentInputs, query::EngineQuery};
 pub struct RuntimePreferences {
     pub scripts: String,
     pub permit_audio: bool,
+    /// The saved sound setting (`sound` of the Settings reply; issue
+    /// https://github.com/danbri/factoidal-core/issues/1528). Optional: an engine
+    /// before that issue has none. The engine decides what it does.
+    #[serde(default)]
+    pub sound: Option<bool>,
 }
 
 impl RuntimePreferences {
@@ -47,6 +52,14 @@ impl RuntimePreferences {
             fields.insert("dangerouslyPermitAudio".to_owned(), Value::Bool(true));
         } else {
             fields.remove("dangerouslyPermitAudio");
+        }
+        match self.sound {
+            Some(sound) => {
+                fields.insert("sound".to_owned(), json!(if sound { "on" } else { "off" }));
+            }
+            None => {
+                fields.remove("sound");
+            }
         }
         Ok(())
     }
@@ -403,6 +416,9 @@ mod tests {
         let preferences = RuntimePreferences::from_settings(&reply)?;
         assert_eq!(preferences.scripts, "none");
         assert!(!preferences.permit_audio);
+        assert_eq!(preferences.sound, None);
+        let muted = RuntimePreferences::from_settings(&json!({"scripts":"", "permitAudio":false, "sound":false}))?;
+        assert_eq!(muted.sound, Some(false));
         for malformed in [
             json!({"scripts":"none"}),
             json!({"permitAudio":true}),
@@ -419,6 +435,7 @@ mod tests {
         let mut current = RuntimePreferences {
             scripts: "none".to_owned(),
             permit_audio: false,
+            sound: None,
         };
         let original = static_plan();
         let cached = CachedScriptPlan::new(&current, ScriptPlan::from_reply(&original)?);
@@ -440,6 +457,7 @@ mod tests {
         let mut current = RuntimePreferences {
             scripts: "bubblepop".to_owned(),
             permit_audio: true,
+            sound: None,
         };
         let chosen = current.clone();
         let mut start = json!({"op":"scriptSession", "action":"start"});
@@ -450,6 +468,14 @@ mod tests {
         current.apply_start(&mut start)?;
         assert!(start.get("dangerouslyPermitAudio").is_none());
         assert!(current.apply_start(&mut Value::Null).is_err());
+        // The saved sound setting goes to each new session start (issue 1528).
+        assert!(start.get("sound").is_none());
+        current.sound = Some(false);
+        current.apply_start(&mut start)?;
+        assert_eq!(start["sound"], "off");
+        current.sound = None;
+        current.apply_start(&mut start)?;
+        assert!(start.get("sound").is_none());
         Ok(())
     }
 
@@ -482,6 +508,7 @@ mod tests {
         let current = RuntimePreferences {
             scripts: "quickjs".to_owned(),
             permit_audio: false,
+            sound: None,
         };
         let ordinary = json!({
             "engine":"quickjs", "name":"QuickJS-NG", "run":true,
@@ -650,6 +677,7 @@ mod tests {
         let mut current = RuntimePreferences {
             scripts: "none".to_owned(),
             permit_audio: false,
+            sound: None,
         };
         let LoadedDocumentStart { startup, session } = loaded_document_start(
             &mut page,

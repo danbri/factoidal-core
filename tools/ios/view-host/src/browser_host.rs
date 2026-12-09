@@ -566,12 +566,12 @@ impl BrowserView {
     fn read_settings(&mut self, page: &mut impl EngineQuery) {
         let read = self.profile.borrow_mut().transact(page, json!({"action":"desktopSettingsRead"}));
         match read {
-            Ok(answer) => self.absorb(&answer),
+            Ok(answer) => self.absorb(page, &answer),
             Err(error) => eprintln!("{}", json!({"bubblepopProfile":"unreadable","error":error.to_string()})),
         }
     }
 
-    fn absorb(&mut self, answer: &Value) {
+    fn absorb(&mut self, page: &mut impl EngineQuery, answer: &Value) {
         if let Some(search) = answer["search"].as_str() {
             search.clone_into(&mut self.browser.search_provider);
         }
@@ -583,6 +583,9 @@ impl BrowserView {
         }
         if let Some(boring) = answer["boringMode"].as_bool() {
             self.browser.boring_mode = boring;
+        }
+        if let Some(sound) = answer["sound"].as_bool() {
+            give_sound(page, sound);
         }
     }
 
@@ -695,7 +698,7 @@ impl BrowserView {
             return Ok(());
         }
         let answer = self.profile.borrow_mut().transact(page, effect)?;
-        self.absorb(&answer);
+        self.absorb(page, &answer);
         if let Some(roots) = answer["tlsRoots"].as_str() {
             eprintln!("{}", json!({"bubblepopTlsRoots":{"saved":roots,"applies":"next start"}}));
         }
@@ -718,6 +721,8 @@ impl BrowserView {
             "remotePod":read["remotePod"],"podToken":crate::profile::pod_token().is_some(),
             // The saved boring mode: without it Settings showed "Boring mode: on" after a change.
             "boringMode":read["boringMode"],
+            // The saved sound setting (issue 1528), shown as "Sound: on" or "Sound: off".
+            "sound":read["sound"],
             // The last fact about the pod (issue 1500), and where the token is kept (Lean:
             // `WebPod.tokenStore`, from the platform).
             "podState":self.profile.borrow().pod.reach(),"podInUse":POD_TRANSPORT,"platform":HOST_OS});
@@ -1307,6 +1312,19 @@ fn chrome_unsupported(outcome: &shared::ChromeOutcome<NoFile>) -> Option<&'stati
     }
 }
 
+/// Gives the saved sound setting to the engine (op `sound`, issue
+/// https://github.com/danbri/factoidal-core/issues/1528). The engine decides what it does
+/// (`WebAudioRun.soundNow`: a launch option `FOAFNAUT_SOUND` wins; with "Sound: off" the sink
+/// gets silence); the host only passes the saved value and writes the record.
+fn give_sound(page: &mut impl EngineQuery, sound: bool) {
+    let request = json!({"op":"sound","sound":if sound {"on"} else {"off"}});
+    match page.call("", &request, [1, 1]) {
+        Ok(answer) => eprintln!("{}", json!({"bubblepopAudio":"setting","saved":request["sound"],
+            "applies":answer["sound"],"label":answer["label"],"from":answer["from"]})),
+        Err(error) => eprintln!("{}", json!({"bubblepopAudio":"setting","error":error.to_string()})),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1508,12 +1526,16 @@ mod tests {
                         "desktopSettingsRead" => json!({"search":"mojeek","tlsRoots":"webpki","shell":{"theme":"next"},
                             "scripts":"bubblepop","permitAudio":false,"boringMode":true}),
                         "search" => json!({"snapshot":snapshot,"search":request["argument"]}),
+                        "sound" => json!({"snapshot":snapshot,"sound":request["argument"] == "on"}),
                         "show" => json!({"source":format!("<p>{}</p>", request["page"].as_str().unwrap_or(""))}),
                         // The new tab page with the profile's feeds (`WebFeeds`).
                         "newTabPage" => json!({"url":"foafnaut://newtab","page":"newtab","source":"<p>New tab</p>"}),
                         _ => json!({}),
                     }
                 }
+                // `WebAudioRun.soundAnswer` in small (no launch option).
+                "sound" => json!({"sound":request["sound"],"label":format!("Sound: {}", request["sound"].as_str().unwrap_or("")),
+                    "from":"saved"}),
                 "desktopSettingsPage" => json!({"source":format!("<p>Settings {}</p>", request["tlsRoots"].as_str().unwrap_or(""))}),
                 // Lean's arithmetic in small (WebSelection.shownPercent, unitPercent,
                 // scaleAtUnit), without the rounding to 5 and the clamps.
@@ -1911,6 +1933,27 @@ mod tests {
         assert!(log.borrow().iter().all(|(_, r)| r["op"] != "stateProfile"), "the token reached the profile");
         assert_eq!(crate::profile::pod_token().as_deref(), Some("s3cret"));
         crate::profile::set_pod_token("");
+        Ok(())
+    }
+
+    #[test]
+    fn a_sound_change_in_settings_goes_to_the_engine() -> Result<()> {
+        // Issue 1528: the host gives the saved value to the engine (op `sound`); it decides nothing.
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let (mut view, mut page) = open(&log)?;
+        let mut input = Input::default();
+        log.borrow_mut().clear();
+        view.apply_preference(&mut page, json!({"action":"sound","argument":"off"}), &mut input)?;
+        let sent: Vec<Value> = log.borrow().iter().filter(|(_, r)| r["op"] == "sound").map(|(_, r)| r.clone()).collect();
+        assert_eq!(sent, vec![json!({"op":"sound","sound":"off"})]);
+        log.borrow_mut().clear();
+        view.apply_preference(&mut page, json!({"action":"sound","argument":"on"}), &mut input)?;
+        let sent: Vec<Value> = log.borrow().iter().filter(|(_, r)| r["op"] == "sound").map(|(_, r)| r.clone()).collect();
+        assert_eq!(sent, vec![json!({"op":"sound","sound":"on"})]);
+        // A settings read with no `sound` field (an engine before issue 1528) sends nothing.
+        log.borrow_mut().clear();
+        view.read_settings(&mut page);
+        assert!(log.borrow().iter().all(|(_, r)| r["op"] != "sound"));
         Ok(())
     }
 

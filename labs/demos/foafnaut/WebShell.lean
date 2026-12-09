@@ -6,6 +6,7 @@ import L4Factoidal.Rendering.Smil
 import L4Factoidal.HTML.AccessibleTree
 import L4Factoidal.Net.TlsSetting
 import WebRuntimeSettings
+import L4Factoidal.WebAudio.Sound
 
 /-! The browser's own face: tabs, the address bar and its buttons, drawn into the
 same scene as the page, so one WebGPU pass draws the window. The default look is flat
@@ -2601,12 +2602,16 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     (tlsRoots : Option String := none) (boringMode : Bool := true)
     (buildCommit : Option String := none) (pod : String := "") (podToken : Bool := false)
     (podState : String := "") (podInUse : Bool := false) (tokenStore : String := "keychain")
-    (platform : String := "ios") : String :=
+    (platform : String := "ios") (sound : Bool := true) : String :=
   -- The first item (owner, 2026-12-07): the state with a colon, then the change as a link.
   let boring := "<p><strong>" ++ (if boringMode then "Boring mode: on" else "Boring mode: off") ++
     "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
     (if boringMode then "off" else "on") ++ "</a></p><p class=\"dim\">Boring mode follows the common browser " ++
     "conventions: WebKit and Safari on iOS, Firefox and Tor Browser on the desktop.</p>"
+  -- The second item (issue 1528; owner, 2026-12-08: "a simple SETTING for muted"): the same form.
+  let soundItem := "<p><strong>" ++ (L4Factoidal.WebAudio.Sound.ofBool sound).label ++ "</strong> · <a href=\"foafnaut://sound/" ++
+    (if sound then "off" else "on") ++ "\">Turn sound " ++ (if sound then "off" else "on") ++
+    "</a></p><p class=\"dim\">With sound off, pages make no sound on any output.</p>"
   -- One-of-N choices are radio rows (`WebRuntimeSettings.radioHTML`; owner, 2026-12-07).
   let trust := match tlsRoots with
     | none => ""
@@ -2640,7 +2645,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   ".presets a{display:inline-block;padding:2px 5px}.presets .chosen{font-weight:bold}" ++
   ".box{display:inline-block;width:12px;height:12px;border:1px solid #39516b;margin-right:4px}" ++
   ".boxon{background:#39516b}" ++ WebRuntimeSettings.radioCSS ++ "</style><main>" ++
-  "<h1>Settings</h1>" ++ boring ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
+  "<h1>Settings</h1>" ++ boring ++ soundItem ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
   desktopTlsChoices available ++
   "<p>" ++ httpVersionNote ++ "</p>" ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
@@ -2674,6 +2679,12 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   (html.splitOn "<h1>Settings</h1><p><strong>Boring mode: on</strong>").length == 2 &&
     html.contains "href=\"foafnaut://boring-mode/off\""
 #guard (desktopSettingsHTML {nativeRustls := true} true "next" [] (boringMode := false)).contains "Boring mode: off"
+-- Sound is the second item: "Sound: on" by default with a link that turns it off; off says so.
+#guard let html := desktopSettingsHTML {nativeRustls := true} true "next" []
+  html.contains "Turn boring mode off</a></p><p class=\"dim\">Boring mode follows the common browser conventions: WebKit and Safari on iOS, Firefox and Tor Browser on the desktop.</p><p><strong>Sound: on</strong>" &&
+    html.contains "href=\"foafnaut://sound/off\""
+#guard let html := desktopSettingsHTML {nativeRustls := true} true "next" [] (sound := false)
+  html.contains "<strong>Sound: off</strong>" && html.contains "href=\"foafnaut://sound/on\""
 #guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut://history\""
 -- The Build line is the last item of Settings and read-only (no link); no fact: unknown.
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" []

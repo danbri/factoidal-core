@@ -3,6 +3,7 @@ import WebFeeds
 import L4Factoidal.JSON.Parser
 import L4Factoidal.JSON.Serialize
 import L4Factoidal.WHATWG.Encoding.Sniff
+import L4Factoidal.WebAudio.Sound
 
 /-! Browser state: bookmarks, history, settings and open tabs, as Linked Web Storage
 resources (design record: docs/designissues/2026-11-08-browser-state-lws.md).
@@ -425,6 +426,11 @@ structure Settings where
   deaktop."): on unless a settings document says false. Decisions that have a common convention
   read it (`desktopRuntimeFields`, the touch link menu `WebShell.touchPopupItems`). -/
   boringMode : Bool := true
+  /-- The sound setting (issue https://github.com/danbri/factoidal-core/issues/1528; owner,
+  2026-12-08: "a simple SETTING for muted"): on unless a settings document says false. The host
+  gives it to the engine (op `sound`); with it off the audio sink gets silence
+  (`L4Factoidal.WebAudio.Sound.gate`). -/
+  sound : Bool := true
   modified : Nat := 0
   deriving BEq, Repr
 
@@ -475,7 +481,7 @@ def Settings.doc (s : Settings) : Json :=
     [("foafnaut:font", .array (s.fonts.map .string)), ("foafnaut:fontFallback", .array (s.fallback.map .string))] ++
     (if s.remotePod.isEmpty then [] else [("foafnaut:remotePod", .string s.remotePod)]) ++
     (if s.tlsRoots.isEmpty then [] else [("foafnaut:tlsRoots", .string s.tlsRoots)]) ++
-    [("foafnaut:boringMode", .bool s.boringMode)] ++
+    [("foafnaut:boringMode", .bool s.boringMode), ("foafnaut:sound", .bool s.sound)] ++
     [("dateModified", .string (isoOf s.modified))])
 
 def Settings.ofDoc (j : Json) : Settings :=
@@ -488,7 +494,8 @@ def Settings.ofDoc (j : Json) : Settings :=
     search := searchStored (str j "foafnaut:searchEngine"),
     fonts := strings j "foafnaut:font", fallback := strings j "foafnaut:fontFallback",
     remotePod := str j "foafnaut:remotePod", tlsRoots := tlsRootsSetting (str j "foafnaut:tlsRoots"),
-    boringMode := j.field? "foafnaut:boringMode" != some (.bool false), modified := (millisOf (str j "dateModified")).getD 0 }
+    boringMode := j.field? "foafnaut:boringMode" != some (.bool false),
+    sound := j.field? "foafnaut:sound" != some (.bool false), modified := (millisOf (str j "dateModified")).getD 0 }
 
 -- The classic UI is on unless a settings document says false; it survives a round trip.
 #guard (Settings.ofDoc (Json.object [])).classicUI
@@ -504,6 +511,10 @@ def Settings.ofDoc (j : Json) : Settings :=
 -- Boring mode: on unless a settings document says false; off survives a round trip.
 #guard (Settings.ofDoc (Json.object [])).boringMode && ({} : Settings).boringMode
 #guard !(Settings.ofDoc ({boringMode := false} : Settings).doc).boringMode
+-- Sound: on unless a settings document says false; off survives a round trip (issue 1528).
+#guard (Settings.ofDoc (Json.object [])).sound && ({} : Settings).sound
+#guard !(Settings.ofDoc ({sound := false} : Settings).doc).sound
+#guard (Settings.ofDoc (Json.object [("foafnaut:sound", .string "false")])).sound
 -- The TLS trust anchors: the platform until a choice; "webpki" survives a round trip.
 #guard (Settings.ofDoc (Json.object [])).tlsRoots == "" &&
   (Settings.ofDoc ({tlsRoots := "webpki"} : Settings).doc).tlsRoots == "webpki"
@@ -857,6 +868,7 @@ def op (name : String) (request : Json) : Except String (Option String) := do
         | _ => old.search),
       fonts := fonts, fallback := fallback, remotePod := str request "remotePod" old.remotePod,
       boringMode := (match request.field? "boringMode" with | some (.bool b) => b | _ => old.boringMode),
+      sound := (match request.field? "sound" with | some (.bool b) => b | _ => old.sound),
       tlsRoots := (match request.field? "tlsRoots" with
         | some (.string v) => tlsRootsSetting v
         | _ => old.tlsRoots), modified := now }
@@ -1045,6 +1057,36 @@ def chooseBoring (current : Bool) (argument : String) : Option Bool :=
   else if argument == "toggle" || argument.isEmpty then some !current else none
 
 #guard chooseBoring true "toggle" == some false && chooseBoring false "on" == some true && chooseBoring true "x" == none
+
+/-- The state label of the sound setting in Settings: "Sound: on" or "Sound: off". -/
+def soundLabel (on : Bool) : String := (L4Factoidal.WebAudio.Sound.ofBool on).label
+
+#guard soundLabel true == "Sound: on" && soundLabel false == "Sound: off"
+
+/-- The sound setting is changed from Settings or the address bar (`foafnaut://sound/off`,
+`:sound toggle`): "on", "off" or "toggle" (issue 1528). -/
+def soundCommand (typed onSettings : Bool) (name argument : String) : Option Json :=
+  if name == "sound" && (typed || onSettings) && ["on", "off", "toggle", ""].contains argument then
+    some (.object [("action", .string "sound"), ("argument", .string (if argument.isEmpty then "toggle" else argument)),
+      ("refreshSettings", .bool onSettings)])
+  else none
+
+/-- Authority invariant.
+Says: A page outside Settings cannot turn the sound on or off by link.
+Does not say: That the host correctly reports committed page identity or typed input. -/
+theorem soundCommand_untrusted (name argument : String) :
+    soundCommand false false name argument = none := by
+  simp [soundCommand]
+
+#print axioms soundCommand_untrusted
+#guard (soundCommand false true "sound" "off").isSome && (soundCommand true false "sound" "loud").isNone
+#guard (soundCommand false false "sound" "off").isNone
+
+/-- The new sound value for an argument: "on", "off" or "toggle". -/
+def chooseSound (current : Bool) (argument : String) : Option Bool :=
+  (L4Factoidal.WebAudio.Sound.choose (L4Factoidal.WebAudio.Sound.ofBool current) argument).map (·.toBool)
+
+#guard chooseSound true "toggle" == some false && chooseSound false "on" == some true && chooseSound true "x" == none
 
 /-- The TLS trust anchors of the iOS host can be changed from Settings or the address bar
 (`foafnaut://tls-roots/webpki`, `:tls-roots platform`). -/
@@ -1310,7 +1352,8 @@ private def runProfileOp (name : String) (request : Json) : Except String Json :
 need no independent default, alias or permission parser. -/
 def desktopRuntimeFields (settings : Settings) : List (String × Json) :=
   [("scripts",.string (WebRuntimeSettings.storedScriptSetting settings.scripts)),
-    ("permitAudio",.bool settings.permitAudio),("boringMode",.bool settings.boringMode)]
+    ("permitAudio",.bool settings.permitAudio),("boringMode",.bool settings.boringMode),
+    ("sound",.bool settings.sound)]
 
 /-- A whole profile transaction, using the existing WebState operations and
 the original JSON-LD bodies. Reads and skipped visits give no new snapshot. -/
@@ -1413,10 +1456,15 @@ def profileTransaction (request : Json) : Except String String := do
     | some choice => pure [("boringMode", Json.bool choice)]
     | none => throw "boring mode must be on, off or toggle"
     else pure []
+  let sound ← if action == "sound" then
+    match chooseSound (storedSettings resources).sound (str request "argument") with
+    | some choice => pure [("sound", Json.bool choice)]
+    | none => throw "sound must be on, off or toggle"
+    else pure []
   let stateAction ←
     if theme.isSome || action == "textZoom" || action == "search" || action == "encoding" ||
         action == "scripts" || action == "permitAudio" || action == "tlsRoots" ||
-        action == "storageRoot" || action == "boringMode" then pure "stateSettings"
+        action == "storageRoot" || action == "boringMode" || action == "sound" then pure "stateSettings"
     else if action == "visit" then pure "stateVisit"
     else if action == "bookmark" then pure "stateBookmark"
     else if action == "unbookmark" then pure "stateUnbookmark"
@@ -1426,7 +1474,7 @@ def profileTransaction (request : Json) : Except String String := do
     ("from", .string (str request "from")), ("now", num (natField request "now"))] ++
     (if tags.isEmpty then [] else [("tags", .array (tags.map .string))]) ++
     (theme.toList.map fun choice => ("theme", .string choice)) ++
-    search ++ encoding ++ scripts ++ audio ++ tlsRoots ++ pod ++ boring ++
+    search ++ encoding ++ scripts ++ audio ++ tlsRoots ++ pod ++ boring ++ sound ++
     (if action == "textZoom" then
       [("textZoom", num (natField request "textZoom")), ("textZoomUnit", num (natField request "textZoomUnit"))] else [])
   let plan ← runProfileOp stateAction (.object fields)
@@ -1525,6 +1573,13 @@ private def starredAnswer (snapshot url : String) : Option String :=
 #guard let off := snapshotOf (profileTransaction (.object [("action",.string "boringMode"),("argument",.string "toggle")]))
   (profileTransaction (.object [("action",.string "desktopSettingsRead"),("snapshot",.string off)])).toOption.any
     (·.contains "\"boringMode\":false")
+-- Sound (issue 1528): on by default in a settings read; "off" turns it off, the read says so, and
+-- the other settings stay.
+#guard (profileTransaction (.object [("action",.string "desktopSettingsRead")])).toOption.any (·.contains "\"sound\":true")
+#guard let off := snapshotOf (profileTransaction (.object [("action",.string "sound"),("argument",.string "off")]))
+  (profileTransaction (.object [("action",.string "desktopSettingsRead"),("snapshot",.string off)])).toOption.any
+    (fun r => r.contains "\"sound\":false" && r.contains "\"boringMode\":true")
+#guard (profileTransaction (.object [("action",.string "sound"),("argument",.string "loud")])).isOk == false
 
 #guard profileEdit false "bookmark" == none && profileEdit true "bookmark" == some "bookmark"
 #guard (profileTransaction (.object [("action", .string "visit"), ("url", .string "foafnaut:history")])).toOption == some "{}"
@@ -1562,7 +1617,8 @@ private def starredAnswer (snapshot url : String) : Option String :=
     (profileTransaction (.object [("action", .string "desktopSettingsRead"), ("snapshot", .string saved)])).toOption ==
       some (Json.object [themeShell "arcade", ("textZoom", num 265), ("textZoomUnit", num 200),
         ("tlsRoots",.string "platform"),("remotePod",.string ""),("feeds",.array (WebFeeds.defaults.map fun (u, n) => .object [("url",.string u),("name",.string n)])),
-        ("scripts",.string "quickjs"),("permitAudio",.bool false),("boringMode",.bool true),("diagnostics",.array [])]).toString &&
+        ("scripts",.string "quickjs"),("permitAudio",.bool false),("boringMode",.bool true),("sound",.bool true),
+        ("diagnostics",.array [])]).toString &&
     ((readProfile saved).toOption.bind (·.lookup settingsPath) >>= parse).map
       (fun json => let next := Settings.ofDoc json; (next.theme, next.scripts)) == some ("arcade", "quickjs")
   | _ => false

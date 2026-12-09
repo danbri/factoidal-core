@@ -62,5 +62,6 @@ import L4Factoidal.WebAudio.Decode
 import L4Factoidal.WebAudio.Ring
 import L4Factoidal.WebAudio.Api
 import L4Factoidal.WebAudio.RenderSide
+import L4Factoidal.WebAudio.Sound
 import L4Factoidal.WebAudio.FFT
 import L4Factoidal.WebAudio.Convolver

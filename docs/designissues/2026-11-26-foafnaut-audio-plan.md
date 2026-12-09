@@ -1007,3 +1007,17 @@ waits for 46 s of context time). Library of this branch: `audioKernelsQuantumAtR
 `audioKernelsSecondMax` 29,154 (max 33,000; the replay gives 31,866: the live run applies the score
 at a frame that depends on wall time, so this second differs by a few thousand between runs).
 Both budgets are fitted on this page only.
+
+## The sound setting and the Android output (2026-12-09)
+
+Issue https://github.com/danbri/factoidal-core/issues/1528. "Sound: on" or "Sound: off" is one Lean
+value (`L4Factoidal.WebAudio.Sound`), shown in Settings on every platform and kept in the profile
+(`WebState.Settings.sound`). The host gives the saved value to the engine (op `sound`); the
+environment variable `FOAFNAUT_SOUND` is the launch option and wins (`Sound.effective`). Every block
+that a rendering task writes to the sink goes through `Sound.gate`: with "Sound: off" it is silence
+of the same size (`Sound.gate_off_silent`, `Sound.gate_size`), so the output's clock, `currentTime`
+and the all-or-nothing write do not change. The autoplay rule (sticky activation,
+`Risk.audioWithoutActivation`) is not changed: it decides when a context may start; the setting
+decides whether its samples reach the output. Android output: the `aaudio` consumer of
+`ffi/audio_sink.c` (section 16 of `docs/designissues/2026-12-07-foafnaut-android.md`). Test:
+`tools/ios/test_sound_setting.py`.
