@@ -39,7 +39,7 @@ fix by writing AES. A failing WPT AES subtest on such a platform is the correct 
 | Native x86-64, Linux and macOS | AES-128-GCM and AES-256-GCM: `Crypto/AesGcmNative.lean` over `ffi/hacl_aesgcm.c`, EverCrypt's AEAD, and `third_party/hacl/vale/src/aesgcm-x86_64-*.S` | only when the CPU reports AES-NI, PCLMULQDQ, AVX, SSE and MOVBE |
 | Native arm64, the Wasm builds, x86-64 without those instructions | none: refused | the Wasm modules never contain AES code |
 | JavaScript hosts (Node, Deno, browsers), for XML Encryption and JWE | the host's own WebCrypto, called through the request-and-resume step | not our code; decided in `crypto-policy`, checked by differential tests |
-| Foafnaut's `crypto.subtle` for page scripts | none: every AES algorithm is refused | AES key objects without an AES operation are an open owner decision |
+| Foafnaut's `crypto.subtle` for page scripts | AES-GCM with 128- and 256-bit keys and a 96-bit IV on native x86-64 (the same `AesGcmNative` entry points, linked into the engine since 2026-12-09, https://github.com/danbri/factoidal-core/issues/1551); refused where `AesGcmNative.available` is false (other CPUs, the Wasm engine) | AES-CBC, AES-CTR, AES-KW, AES-OCB, AES-192, other IV lengths and decryption with a tag shorter than 128 bits stay refused. Encryption with a shorter tag answers the first t bits of the full tag (SP 800-38D §7.1). Owner, 2026-10-27: "HACL* Vale on x86-64 and a refusal on other CPU"; coordinator's reading, 2026-12-09, not the owner's words: this covers page WebCrypto |
 
 The engine has no AES-CBC, AES-CTR, AES-KW, AES-OCB or AES-192 implementation.
 
