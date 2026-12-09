@@ -87,7 +87,7 @@ def main():
             host.check("xforms: the engine's model recalculates the total", "45" in source and "not valid" in source,
                        "total 45 and the refused -1")
         if name == "books-xslt4":
-            host.check("books-xslt4: the XSLT 4.0 stylesheet ran", "<html" in source.lower() and "xsl:" not in source,
+            host.check("books-xslt4: the XSLT 4.0 stylesheet ran", "<html" in source.lower() and "<xsl:stylesheet" not in source and "XSLT 4" in source,
                        f"{len(source)} characters")
 
     passed = sum(host.results)
