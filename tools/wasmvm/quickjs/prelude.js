@@ -2746,6 +2746,9 @@
     return out;
   };
   const placeholders = new Set();
+  // reflected attributes ("Interface content") whose changes a page hook watches on setAttr:
+  // their IDL setters go through setAttribute (the reflect section)
+  const attrHooks = new Set();
   const glContextFor = (canvas, version, attributes) => {
     const C = glInterface(version);
     if (!C) return null;
@@ -3736,6 +3739,7 @@
   const canvasWatch = () => {
     if (canvasWatching) return;
     canvasWatching = true;
+    attrHooks.add('HTMLCanvasElement width'); attrHooks.add('HTMLCanvasElement height');
     const setAttr0 = n.setAttr, removeAttr0 = n.removeAttr;
     const hit = (id, name) => {
       const k = String(name), local = k.includes('\u0000') ? (k.startsWith('\u0000') ? k.slice(1) : '') : k.toLowerCase();
@@ -8768,6 +8772,7 @@
   const imgWatch = () => {
     if (imgWatching) return;
     imgWatching = true;
+    for (const a of ['src', 'srcset', 'sizes', 'crossOrigin', 'crossorigin', 'referrerPolicy', 'referrerpolicy']) attrHooks.add('HTMLImageElement ' + a);
     const setAttr0 = n.setAttr, removeAttr0 = n.removeAttr;
     const isImg = id => info(id, 0) === 1 && htmlEl(id) && str(id, 0) === 'img';
     n.setAttr = (id, name, value) => { const r = setAttr0(id, name, value); if (r === 0 && imgAttrs.has(String(name).toLowerCase()) && isImg(id)) updateImage(id); return r; };
@@ -16643,8 +16648,13 @@
           continue;
         }
         // `details` `open` and `name` have attribute change steps in the page (HTML §4.11.1,
-        // the popover block): their setters go through setAttribute
+        // the popover block): their setters go through setAttribute; so do the attributes that a
+        // page hook watches once it is installed (`attrHooks`: a canvas's width and height, the
+        // request attributes of img), whose changes the hook acts on
         const hooked = P === named.HTMLDetailsElement && (content === 'open' || content === 'name');
+        const hookKey = P.name + ' ' + content;
+        // HTML §4.12.5: a placeholder canvas's width and height cannot be set
+        const placeholderSize = P === named.HTMLCanvasElement && (content === 'width' || content === 'height');
         Object.defineProperty(P.prototype, idl, {
           // the hot path of every reflected read: one host call and no helper calls
           get() {
@@ -16664,7 +16674,9 @@
             // one host call: Lean decides and sets the content attribute (with no observer or
             // custom element to tell, and no URL, whose iframe src navigates); else the decision,
             // then setAttribute
-            if (!observed.size && !ceActive && k !== 'u' && !hooked) {
+            if (placeholderSize && placeholders.has(nodeId(this)))
+              throw new DOMException("Failed to set the '" + idl + "' property on 'HTMLCanvasElement': Cannot resize canvas after call to transferControlToOffscreen().", 'InvalidStateError');
+            if (!observed.size && !ceActive && k !== 'u' && !hooked && !attrHooks.has(hookKey)) {
               const id = ids.get(this);
               if (id === undefined || id >= WINDOW) throw new TypeError("parameter is not of type 'Node'");
               const r = n.query(id, 167, row + '\u0000' + reflectConv[k](v));
