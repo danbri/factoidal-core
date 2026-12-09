@@ -121,6 +121,15 @@ impl Target for Loop {
         }
     }
 
+    fn next_wake(&mut self) -> Option<f64> {
+        let l = unsafe { self.frame_loop.as_ref() }?;
+        fl::next_wake(l, fl::clock_seconds())
+    }
+
+    fn clock(&mut self) -> f64 {
+        fl::clock_seconds()
+    }
+
     /// The device facts of each second change no frame (issue 1553): they post no tick.
     fn input_needs_tick(input: &Input) -> bool {
         !matches!(input, Input::Device { .. })
@@ -183,6 +192,10 @@ unsafe extern "C" fn bpk_async_create(view: *mut ViewHost, surface: *mut c_void,
         let s = start;
         let frame_loop = unsafe { fl::bpk_loop_create(s.view, s.html.as_ptr(), s.url.as_ptr(), s.bundled.as_ptr(),
             s.browser, s.permit_audio, s.layers) };
+        // The render thread ticks by itself at the loop's background times (`Target::next_wake`).
+        if let Some(l) = unsafe { frame_loop.as_mut() } {
+            fl::use_timer_wake(l);
+        }
         (!frame_loop.is_null()).then(|| Loop { view: s.view, frame_loop, surface: s.surface, browser: s.browser != 0 })
     }, |line| eprintln!("{line}"));
     match made {

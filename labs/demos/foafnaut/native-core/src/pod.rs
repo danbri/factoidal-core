@@ -133,6 +133,17 @@ impl PodHost {
         self.job.is_some()
     }
 
+    /// The time (ms since 1970) at which `tick` next asks Lean (`podDue`); None while a sync runs,
+    /// with no copy yet, or when Lean gave no time (`waitMs` 0: after the next change). A host
+    /// that ticks only when something changes wakes at this time (issue 1553).
+    pub fn next_due_ms(&self) -> Option<u64> {
+        if self.job.is_some() || self.running || self.copy.is_empty() || self.next_check_ms == u64::MAX {
+            None
+        } else {
+            Some(self.next_check_ms)
+        }
+    }
+
     /// The copy kept in `directory` (`pod.json`), or one in memory.
     pub fn open(directory: Option<PathBuf>) -> Self {
         let copy = directory
@@ -381,6 +392,21 @@ mod tests {
         assert_eq!(pod.reach(), "reachable");
         assert!(engine.calls.iter().any(|c| c["op"] == "podSettle"));
         assert!(engine.calls.iter().all(|c| !c.to_string().contains("t0k")), "the token goes to the runner only");
+        Ok(())
+    }
+
+    /// Issue 1553: a host that ticks only when something changes reads when the next sync is due.
+    #[test]
+    fn the_next_due_time_follows_lean_and_the_running_sync() -> Result<()> {
+        let mut host = PodHost::open(None);
+        assert_eq!(host.next_due_ms(), None, "no copy yet: nothing is due");
+        host.keep("{}")?;
+        assert_eq!(host.next_due_ms(), Some(0), "a new copy: due now");
+        let mut engine = Script { calls: Vec::new() };
+        assert_eq!(host.due(&mut engine, 1_000)?.as_deref(), Some("flush"));
+        assert_eq!(host.next_due_ms(), None, "a sync runs");
+        host.failed(2_000, RETRY_MS);
+        assert_eq!(host.next_due_ms(), Some(2_000 + RETRY_MS));
         Ok(())
     }
 

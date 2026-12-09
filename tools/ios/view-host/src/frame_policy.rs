@@ -166,6 +166,23 @@ pub fn post_tick(in_flight: bool, wanted: bool, size_changed: bool) -> bool {
     !in_flight && (wanted || size_changed)
 }
 
+/// The least time between two pod and feed polls of the frame loop (`bpk_view_poll_pod`), s.
+pub const POLL_SECONDS: f64 = 0.5;
+
+/// When an idle loop must tick again for its background work (issue 1553), on the loop's clock
+/// (seconds), or None. `busy`: a pod sync or a feed fetch runs (its result comes with a poll);
+/// `due_in_ms`: ms to the earliest time Lean gave for the next sync or feed check. Never before
+/// the next poll that the poll interval allows.
+///
+/// Cost of not having it (2026-12-09, iPhone, build 11ec7ae4bf): when the loop stopped making
+/// empty ticks, nothing polled the pod or the feeds again; the pod load that `podDue` gives at
+/// start and the feed fetches never ran.
+pub fn background_wake(now: f64, last_poll: f64, busy: bool, due_in_ms: Option<u64>) -> Option<f64> {
+    let earliest = last_poll + POLL_SECONDS;
+    let at = if busy { now } else { now + due_in_ms? as f64 / 1000.0 };
+    Some(at.max(earliest))
+}
+
 /// Whether the display link of such a host stays on after a display tick: an engine tick is
 /// queued or running (its answer is not known yet), an input is queued, or a tick is wanted.
 pub fn link_stays_on(in_flight: bool, inputs_pending: u64, wanted: bool) -> bool {
@@ -534,6 +551,15 @@ mod tests {
     fn a_background_fetch_keeps_the_loop_running() {
         assert!(keep_ticking(&Activity { background: true, ..Activity::default() }));
         assert!(keep_ticking(&skipped_activity(true, false, Activity { background: true, ..Activity::default() })));
+    }
+
+    #[test]
+    fn background_work_wakes_an_idle_loop() {
+        assert_eq!(background_wake(10.0, 9.8, false, None), None, "nothing due: no wake");
+        assert_eq!(background_wake(10.0, 9.8, false, Some(0)), Some(10.3), "due now: at the next poll");
+        assert_eq!(background_wake(10.0, 9.8, false, Some(5_000)), Some(15.0), "Lean's time");
+        assert_eq!(background_wake(10.0, 9.8, true, None), Some(10.3), "a fetch runs: poll again");
+        assert_eq!(background_wake(10.0, f64::NEG_INFINITY, false, Some(0)), Some(10.0));
     }
 
     #[test]

@@ -576,7 +576,13 @@ that tick was queued, so the loop paused only when the render thread won a race 
 `bubblepopIdle` and `bubblepopIdleEnded` have `t` (monotonic seconds) and `wake` (`first`, `again`,
 `input:KIND`, `size`, `host`); `bubblepopMain` has `wakes` (ticks posted by reason) and `ticksNotPosted`.
 Test: the `async_loop` tests (`a_loop_at_rest_makes_one_tick_and_the_display_link_pauses`). A wake of
-the display link with nothing to do (`layoutSubviews`) now gives one display callback and no engine call.
+the display link with nothing to do (`layoutSubviews`) now gives one display callback and no engine call. Second
+cost, the same day (build 11ec7ae4bf): with no empty ticks nothing polled the pod or the feeds, so the
+pod load that `podDue` gives at start and the feed fetches never ran. Now the render thread ticks by
+itself at `Target::next_wake` (`frame_policy::background_wake`: Lean's next due time of a pod sync or a
+feed check from `PodHost::next_due_ms` and `FeedHost::next_due_ms`, or each 0.5 s while one runs), only
+when the UI thread posted no tick for 100 ms; the record says `"wake":"timer"`. Test:
+`a_due_background_job_runs_with_no_input`. The Android host (synchronous) has no timer wake yet.
 
 **Text input in page controls (2026-12-08, https://github.com/danbri/factoidal-core/issues/1473).**
 Owner, on the iPhone: "Settings field for Bookmarks Pod is tiny, not selectable, therefore no way to

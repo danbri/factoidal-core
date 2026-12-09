@@ -70,6 +70,12 @@ pub struct FrameLoop {
     network_pending: bool,
     /// A pod sync or a feed fetch runs (`INPUT_BACKGROUND` of the last pod poll).
     background: bool,
+    /// The host wakes the loop with a timer (`next_wake`; the async host): a running sync or fetch
+    /// then does not keep the display link on, the timer polls it (issue 1553).
+    timer_wake: bool,
+    /// When the loop must tick again for a pod sync or a feed fetch (`policy::background_wake`),
+    /// on the clock of `now`.
+    background_at: Option<f64>,
     navigation_loading: bool,
     /// The display link time of the last pod poll (seconds).
     pod_polled: f64,
@@ -794,8 +800,12 @@ impl FrameLoop {
             needs_render: self.policy.needs_render, navigation_loading: self.navigation_loading,
             flinging: self.flinging, network_pending: self.network_pending, pulled,
             rendered, native_animation, script_wake: self.script_wake.is_some(), rescale,
-            background: self.background,
+            background: self.background && !self.timer_wake,
         };
+        if self.browser {
+            let (busy, due_in_ms) = crate::background_due(unsafe { &*self.view });
+            self.background_at = policy::background_wake(now, self.pod_polled, busy, due_in_ms);
+        }
         if skipped {
             activity = policy::skipped_activity(self.policy.last_render_ok(), self.script_wake.is_some(), activity);
         }
@@ -857,6 +867,8 @@ pub(crate) unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *cons
         script_wake: None,
         network_pending: false,
         background: false,
+        timer_wake: false,
+        background_at: None,
         navigation_loading: false,
         pod_polled: f64::NEG_INFINITY,
         flinging: false,
@@ -1138,6 +1150,23 @@ pub(crate) unsafe extern "C" fn bpk_loop_invalidate(frame_loop: *mut FrameLoop) 
 /// state, the same as an input's; answers the bits of `bpk_loop_tick`.
 pub(crate) fn take_bits(l: &mut FrameLoop, bits: u32) -> u32 {
     l.take_browser_bits(bits)
+}
+
+/// The host wakes the loop with a timer at `next_wake` (the async host, issue 1553).
+pub(crate) fn use_timer_wake(l: &mut FrameLoop) {
+    l.timer_wake = true;
+}
+
+/// Seconds from `now` (the clock of the tick's `now`) to the time at which the loop must tick
+/// for a pod sync or a feed fetch, or None.
+pub(crate) fn next_wake(l: &FrameLoop, now: f64) -> Option<f64> {
+    l.background_at.map(|at| (at - now).max(0.0))
+}
+
+/// The clock of the tick's `now` on this platform (the display link's clock on iOS, the
+/// Choreographer's on Android), in seconds.
+pub(crate) fn clock_seconds() -> f64 {
+    now_seconds()
 }
 
 /// The reason of the next tick, for the idle records (`policy::idle_ended_record`).

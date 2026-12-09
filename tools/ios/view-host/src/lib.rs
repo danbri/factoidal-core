@@ -1843,6 +1843,15 @@ unsafe extern "C" fn bpk_view_poll_pod(view: &mut ViewHost) -> u32 {
     }
 }
 
+/// For the frame loop (issue 1553): a pod sync or a feed fetch runs, and the ms from now to the
+/// earliest time one can be due (0 when due now; None with no browser or no time).
+pub(crate) fn background_due(view: &ViewHost) -> (bool, Option<u64>) {
+    let Some(browser) = view.browser.as_ref() else { return (false, None) };
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    (browser.background_busy(), browser.background_due_ms().map(|due| due.saturating_sub(now_ms)))
+}
+
 fn poll_pod(view: &mut ViewHost) -> Result<u32> {
     let Some(browser) = view.browser.as_mut() else { return Ok(0) };
     if !browser.has_pod_runner() {

@@ -74,6 +74,16 @@ pub trait Target {
     fn input_needs_tick(_input: &Self::Input) -> bool {
         true
     }
+    /// Seconds from now to the time at which the loop must tick with no input and no display
+    /// tick (a pod sync or a feed fetch, issue 1553), or None.
+    fn next_wake(&mut self) -> Option<f64> {
+        None
+    }
+    /// The clock of `TickFacts::now` (the display link's clock), in seconds.
+    fn clock(&mut self) -> f64 {
+        static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64()
+    }
     /// The host action that waits (JSON), taken once.
     fn host_action(&mut self) -> Option<String> {
         None
@@ -101,6 +111,8 @@ struct Stats {
     wake_input: u64,
     wake_again: u64,
     wake_size: u64,
+    /// Ticks the render thread made itself at `Target::next_wake` (the display link was off).
+    wake_timer: u64,
     /// Display ticks that posted no tick (`frame_policy::post_tick` false).
     ticks_not_posted: u64,
 }
@@ -125,6 +137,8 @@ struct Shared {
     wanted: bool,
     /// The view size and scale of the last tick posted.
     posted_size: Option<(f64, f64, f64)>,
+    /// When the UI thread last posted a tick.
+    ui_posted: Option<Instant>,
     /// The record name of the last input posted since the last tick was posted (`input:KIND`).
     input_since_tick: Option<&'static str>,
     /// Ticks posted since the start.
@@ -213,6 +227,7 @@ impl<I: Send + 'static> Async<I> {
             s.input_since_tick = None;
             s.wanted = false;
             s.posted_size = Some(size);
+            s.ui_posted = Some(Instant::now());
             s.tick_in_flight = true;
             true
         });
@@ -317,14 +332,69 @@ fn publish<T: Target>(target: &mut T, shared: &Mutex<Shared>, bits: u32) {
     }
 }
 
+/// A timer tick is made only when the UI thread posted no tick for this long (its display link
+/// is off); else the display ticks poll.
+const UI_QUIET: std::time::Duration = std::time::Duration::from_millis(100);
+/// The interval of timer ticks while a timer tick answers TICK_AGAIN.
+const TIMER_FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
+
+/// Whether the render thread may tick by itself now (issue 1553): no tick is queued, the UI
+/// thread gave the view size once, and its display link is off. Else the time to ask again.
+fn timer_tick_allowed(s: &Shared, now: Instant) -> Result<(), Instant> {
+    if s.tick_in_flight || s.posted_size.is_none() {
+        return Err(now + UI_QUIET);
+    }
+    match s.ui_posted {
+        Some(at) if now.duration_since(at) < UI_QUIET => Err(at + UI_QUIET),
+        _ => Ok(()),
+    }
+}
+
 fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, messages: &mpsc::Receiver<Message<T::Input>>,
     record: &R) {
     let mut period = Instant::now();
-    for message in messages {
+    // The time of the next timer tick, and whether the last timer tick asked for one more.
+    let mut deadline: Option<Instant> = None;
+    let mut timer_again = false;
+    loop {
+        let message = match deadline {
+            None => match messages.recv() {
+                Ok(message) => Some(message),
+                Err(_) => break,
+            },
+            Some(at) => match messages.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                Ok(message) => Some(message),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            },
+        };
         let start = Instant::now();
         match message {
-            Message::Stop => break,
-            Message::Tick => {
+            None => {
+                let allowed = timer_tick_allowed(&shared.lock().unwrap(), start);
+                if let Err(retry) = allowed {
+                    deadline = Some(retry);
+                    continue;
+                }
+                let mut facts = shared.lock().unwrap().facts;
+                let now = target.clock();
+                facts.now = now;
+                facts.target = now + TIMER_FRAME.as_secs_f64();
+                facts.wake = "timer";
+                let bits = target.tick(&facts);
+                publish(target, shared, bits);
+                timer_again = bits & TICK_AGAIN != 0;
+                let mut s = shared.lock().unwrap();
+                if timer_again {
+                    s.wanted = true;
+                }
+                s.facts.wake = "timer";
+                s.stats.ticks_run += 1;
+                s.stats.wake_timer += 1;
+            }
+            Some(Message::Stop) => break,
+            Some(Message::Tick) => {
+                timer_again = false;
                 let facts = shared.lock().unwrap().facts;
                 let bits = target.tick(&facts);
                 publish(target, shared, bits);
@@ -335,7 +405,7 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
                 }
                 s.stats.ticks_run += 1;
             }
-            Message::Input(input, posted) => {
+            Some(Message::Input(input, posted)) => {
                 let waited = start.duration_since(posted).as_secs_f64() * 1000.0;
                 let bits = target.input(input);
                 // An input's answer does not say whether the loop keeps ticking: `wanted` (set
@@ -349,6 +419,13 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
                 }
             }
         }
+        // A timer tick that asked for more runs again a frame later (the display link may be off);
+        // else the loop's next background time.
+        deadline = if timer_again {
+            Some(Instant::now() + TIMER_FRAME)
+        } else {
+            target.next_wake().map(|seconds| Instant::now() + std::time::Duration::from_secs_f64(seconds.min(86_400.0)))
+        };
         let took = ms(start);
         let mut s = shared.lock().unwrap();
         if took > s.stats.message_ms_max {
@@ -364,7 +441,7 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
                 "inputs":st.inputs,"presented":st.presented,"renderMessageMsMax":r(st.message_ms_max),
                 "inputQueueWaitMsMax":r(st.queue_wait_ms_max),
                 "wakes":{"first":st.wake_first,"input":st.wake_input,"again":st.wake_again,
-                    "size":st.wake_size},"ticksNotPosted":st.ticks_not_posted}}).to_string());
+                    "size":st.wake_size,"timer":st.wake_timer},"ticksNotPosted":st.ticks_not_posted}}).to_string());
         }
     }
     shared.lock().unwrap().stopped = true;
@@ -382,6 +459,8 @@ mod tests {
         tick_ms: u64,
         again: bool,
         gate: Arc<AtomicBool>,
+        /// The answers of `next_wake`, last first (empty: None).
+        wakes: Arc<Mutex<Vec<f64>>>,
     }
 
     impl Target for Fake {
@@ -407,13 +486,16 @@ mod tests {
         fn input_needs_tick(input: &u32) -> bool {
             *input != 9
         }
+        fn next_wake(&mut self) -> Option<f64> {
+            self.wakes.lock().unwrap().pop()
+        }
     }
 
     fn start(tick_ms: u64, again: bool) -> (Async<u32>, Arc<Mutex<Vec<String>>>, Arc<AtomicBool>) {
         let log = Arc::new(Mutex::new(Vec::new()));
         let gate = Arc::new(AtomicBool::new(false));
         let (l, g) = (log.clone(), gate.clone());
-        let a = Async::start(move || Some(Fake { log: l, tick_ms, again, gate: g }), |_| {}).unwrap();
+        let a = Async::start(move || Some(Fake { log: l, tick_ms, again, gate: g, wakes: Arc::default() }), |_| {}).unwrap();
         (a, log, gate)
     }
 
@@ -547,6 +629,41 @@ mod tests {
         assert_eq!(a.tick(f) & TICK_AGAIN, 0);
         settle(&a);
         assert_eq!(engine_ticks(&log), 3, "a facts-only input posts no tick");
+    }
+
+    /// Issue 1553 (iPhone, build 11ec7ae4bf): with no empty ticks, nothing polled the pod sync
+    /// and the feed fetches. A loop at rest whose target gives a wake time ticks once at that time,
+    /// with no input and no display tick, and then rests.
+    #[test]
+    fn a_due_background_job_runs_with_no_input() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let wakes = Arc::new(Mutex::new(Vec::new()));
+        let (l, w) = (log.clone(), wakes.clone());
+        let a = Async::start(move || Some(Fake { log: l, tick_ms: 0, again: false, gate: Arc::default(), wakes: w }),
+            |_| {}).unwrap();
+        // the first tick: then the pod load is due at once, and a feed check 0.3 s later
+        wakes.lock().unwrap().extend([0.3, 0.0]);
+        assert!(display_link(&a, 1.0, 5, 50) <= 3);
+        assert_eq!(engine_ticks(&log), 1);
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(engine_ticks(&log), 2, "the due pod load: one timer tick after the UI went quiet");
+        assert_eq!(a.shared.lock().unwrap().facts.wake, "timer");
+        std::thread::sleep(Duration::from_millis(450));
+        assert_eq!(engine_ticks(&log), 3, "the due feed check: one more timer tick");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(engine_ticks(&log), 3, "nothing due: no tick");
+        assert_eq!(a.shared.lock().unwrap().stats.wake_timer, 2);
+    }
+
+    #[test]
+    fn no_timer_tick_while_the_display_link_runs() {
+        let s = Shared { posted_size: Some((1.0, 1.0, 1.0)), ui_posted: Some(Instant::now()), ..Shared::default() };
+        assert!(timer_tick_allowed(&s, Instant::now()).is_err());
+        let quiet = Instant::now() + UI_QUIET;
+        assert!(timer_tick_allowed(&s, quiet).is_ok());
+        let busy = Shared { tick_in_flight: true, ..s };
+        assert!(timer_tick_allowed(&busy, quiet).is_err());
+        assert!(timer_tick_allowed(&Shared::default(), quiet).is_err(), "no view size yet");
     }
 
     #[test]

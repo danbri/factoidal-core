@@ -623,6 +623,16 @@ impl BrowserView {
         profile.pod.busy() || profile.feeds.busy()
     }
 
+    /// The earliest time (ms since 1970) at which a pod sync or a feed fetch can be due; None when
+    /// neither has a time (issue 1553: an idle loop wakes at this time).
+    pub fn background_due_ms(&self) -> Option<u64> {
+        let profile = self.profile.borrow();
+        match (profile.pod.next_due_ms(), profile.feeds.next_due_ms()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
     /// Sets the runner of pod syncs (the view host's network, `pod.rs`).
     pub fn set_pod_runner(&mut self, runner: PodRunner) {
         self.pod_runner = Some(runner);

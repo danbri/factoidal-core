@@ -89,6 +89,12 @@ impl FeedHost {
         self.job.is_some()
     }
 
+    /// The time (ms since 1970) at which `tick` next asks Lean for due feeds; None while a fetch
+    /// runs. A host that ticks only when something changes wakes at this time (issue 1553).
+    pub fn next_due_ms(&self) -> Option<u64> {
+        if self.job.is_some() { None } else { Some(self.next_check_ms) }
+    }
+
     /// A fetch runs now.
     pub fn running(&self) -> bool {
         self.job.is_some()
@@ -182,6 +188,31 @@ mod tests {
                 _ => json!({"done":{"results":[{"url":"https://a.test/rss","title":"A","items":[]}]}}),
             })
         }
+    }
+
+    /// Issue 1553: the host reads when Lean next asks for due feeds, and a due fetch runs with
+    /// no input to the view.
+    #[test]
+    fn the_next_due_time_follows_lean_and_a_due_fetch_starts() -> Result<()> {
+        let mut host = FeedHost::default();
+        assert_eq!(host.next_due_ms(), Some(0), "at start: due now");
+        let runner: FeedRunner = std::sync::Arc::new(|_feeds: Vec<String>| Ok(json!({"results":[]})));
+        let tick = host.tick(1_000, Some(&runner), |_| Ok(json!({"feeds":[],"waitMs":5_000})))?;
+        assert_eq!(tick, Tick::Idle);
+        assert_eq!(host.next_due_ms(), Some(6_000), "Lean's waitMs");
+        let tick = host.tick(6_000, Some(&runner), |_| Ok(json!({"feeds":["https://a.test/rss"]})))?;
+        assert_eq!(tick, Tick::Started);
+        assert!(host.busy());
+        assert_eq!(host.next_due_ms(), None, "a fetch runs");
+        let mut settled = Tick::Idle;
+        for _ in 0..1000 {
+            settled = host.tick(6_100, Some(&runner), |_| Ok(json!({})))?;
+            if settled != Tick::Idle { break; }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(settled, Tick::Settled);
+        assert_eq!(host.next_due_ms(), Some(0), "after a fetch: ask Lean again at once");
+        Ok(())
     }
 
     #[test]
