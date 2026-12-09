@@ -319,7 +319,10 @@ private def page := "<p><a id='a' href='u'><span id='s'>AA</span></a> <a id='b'>
 -- 26: `dialog[open]{display:block}` split from the `dialog` rule (issue 1531)
 -- 27: `appearance:auto` for the form controls (HTML §15.5, issue 1559)
 -- 29: `embed[hidden]` and `hr` (HTML §15.3, issue 1559)
-#guard userAgentRules.length == 29
+-- 30: `[hidden]:not([hidden=until-found i]):not(embed){display:none}` (HTML §15.3.1, issue 1547)
+#guard userAgentRules.length == 30
+-- a hidden form control is not rendered: the sheet's `[hidden]` rule wins over its `input` rule
+#guard ((stateAt "<p><input id='i' hidden></p>" "" "i").toOption.map (·.display)) == some .none
 -- an open dialog is a block (HTML §15.3 `dialog` rules), placed absolutely
 #guard ((stateAt "<dialog id='d' open>x</dialog>" "" "d").toOption.map (·.display)) == some .block
 -- the form controls have boxes: a text field and a checkbox are inline-blocks of a fixed size; a hidden input none
