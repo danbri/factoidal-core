@@ -316,15 +316,18 @@ def rowOf (placed : Array Placed) (spaces : Array (Float × Float)) (rtl : Bool)
 
 /-- The radical sign of §3.3.3.1 drawn as a polygon (this profile reads no glyph for it):
 `w` wide, from `top` to `bottom`, its stem `t` thick. -/
-def radicalSign (id : Nat) (s : Computed) (x top bottom w t : Float) : Array Node :=
+def radicalSign (id : Nat) (s : Computed) (x top bottom w t : Float) (flip : Bool := false) : Array Node :=
   if !s.paintVisible || w <= 0 then #[] else
   let h := bottom - top
-  let pts : List Point := [⟨x, top + h*0.55⟩, ⟨x + w*0.3, top + h*0.45⟩, ⟨x + w*0.55, bottom - h*0.25⟩,
+  -- right to left, the sign is mirrored (§3.3.3.1: glyph-level mirroring)
+  let fx := fun (p : Point) => if flip then (⟨2*x + w - p.x, p.y⟩ : Point) else p
+  let pts : List Point := List.map fx [⟨x, top + h*0.55⟩, ⟨x + w*0.3, top + h*0.45⟩, ⟨x + w*0.55, bottom - h*0.25⟩,
     ⟨x + w - t, top⟩, ⟨x + w, top⟩, ⟨x + w*0.6, bottom⟩, ⟨x + w*0.5, bottom⟩, ⟨x + w*0.25, top + h*0.55⟩]
   #[.paint ⟨some id, {geometry := .polygon pts, style := {fill := .solid s.color}}⟩]
 
 /-- §3.3.3: a radical over `base`, with the index `index` for `mroot`. -/
-def radicalLayout (dom : Dom) (id : Nat) (s : Computed) (base : Placed) (index : Option Placed) (x y : Float) : Result := Id.run do
+def radicalLayout (dom : Dom) (id : Nat) (s : Computed) (base : Placed) (index : Option Placed) (x y : Float)
+    (rtl : Bool := false) : Result := Id.run do
   let rule := ruleThickness s.fontSize
   let normal := CSS.mathDisplayStyle dom id
   let gap := if normal then rule + s.fontSize/8 else 1.25*rule
@@ -349,20 +352,23 @@ def radicalLayout (dom : Dom) (id : Nat) (s : Computed) (base : Placed) (index :
     | some (i, _, raise) => max signDescent (i.descent - (raise - signDescent))
     | none => signDescent
   let baseline := y + ascent
+  -- right to left, every inline position is mirrored in the content's width
+  let total := lead + signW + base.width
+  let mirrorX := fun (px w : Float) => if rtl then x + total - (px - x) - w else px
   let signX := x + lead
   let baseX := signX + signW
-  let mut out := base.result.shift baseX (baseline - base.ascent)
+  let mut out := base.result.shift (mirrorX baseX base.width) (baseline - base.ascent)
   if let some (i, before, raise) := indexBox then
-    out := join out (i.result.shift (x + before) (baseline + signDescent - raise - i.ascent))
+    out := join out (i.result.shift (mirrorX (x + before) i.width) (baseline + signDescent - raise - i.ascent))
   let top := baseline - signAscent
-  let paint := radicalSign id s signX top (baseline + signDescent) signW thickness ++
-    bar id s (baseX - thickness) top (base.width + thickness) thickness
+  let paint := radicalSign id s (mirrorX signX signW) top (baseline + signDescent) signW thickness rtl ++
+    bar id s (mirrorX (baseX - thickness) (base.width + thickness)) top (base.width + thickness) thickness
   out := {out with nodes := out.nodes ++ paint}
   return {out with height := ascent + descent, baseline := some baseline, lastBaseline := some baseline}
 
 /-- §3.4.1: `base` with a subscript and/or a superscript. Fallback parameters of §5.1 with
 an x-height of half an em. -/
-def scriptsLayout (s : Computed) (base : Placed) (sub sup : Option Placed) (x y : Float) : Result := Id.run do
+def scriptsLayout (s : Computed) (base : Placed) (sub sup : Option Placed) (x y : Float) (rtl : Bool := false) : Result := Id.run do
   let em := s.fontSize
   let xh := em/2
   let rule := ruleThickness em
@@ -379,10 +385,12 @@ def scriptsLayout (s : Computed) (base : Placed) (sub sup : Option Placed) (x y 
   let ascent := max base.ascent (((sup.map fun p => supShift + p.ascent)).getD 0)
   let descent := max base.descent (((sub.map fun b => subShift + b.descent)).getD 0)
   let baseline := y + ascent
-  let mut out := base.result.shift x (baseline - base.ascent)
+  let total := base.width + max ((sub.map (·.width)).getD 0) ((sup.map (·.width)).getD 0)
+  let mirrorX := fun (px w : Float) => if rtl then x + total - (px - x) - w else px
+  let mut out := base.result.shift (mirrorX x base.width) (baseline - base.ascent)
   let sx := x + base.width
-  if let some b := sub then out := join out (b.result.shift sx (baseline + subShift - b.ascent))
-  if let some p := sup then out := join out (p.result.shift sx (baseline - supShift - p.ascent))
+  if let some b := sub then out := join out (b.result.shift (mirrorX sx b.width) (baseline + subShift - b.ascent))
+  if let some p := sup then out := join out (p.result.shift (mirrorX sx p.width) (baseline - supShift - p.ascent))
   return {out with height := ascent + descent, baseline := some baseline, lastBaseline := some baseline}
 
 /-- §3.4.2: `base` with an underscript and/or an overscript, centred. -/
@@ -427,16 +435,16 @@ def mathLayout (dom : Dom) (styles : Array Computed) (kids : Children) (id : Nat
   let signW := 0.556*s.fontSize
   if name == "msqrt" then
     let base := rowOf placed (rowSpaces dom styles id items) rtl
-    return finish (radicalLayout dom id s base none box.x box.y) (signW + base.width)
+    return finish (radicalLayout dom id s base none box.x box.y rtl) (signW + base.width)
   if name == "mroot" && count == 2 then
     let lead := max 0 (5/18*s.fontSize + wOf 1 - 10/18*s.fontSize)
-    return finish (radicalLayout dom id s placed[0]! (some placed[1]!) box.x box.y) (lead + signW + wOf 0)
+    return finish (radicalLayout dom id s placed[0]! (some placed[1]!) box.x box.y rtl) (lead + signW + wOf 0)
   if name == "msub" && count == 2 then
-    return finish (scriptsLayout s placed[0]! (some placed[1]!) none box.x box.y) (wOf 0 + wOf 1)
+    return finish (scriptsLayout s placed[0]! (some placed[1]!) none box.x box.y rtl) (wOf 0 + wOf 1)
   if name == "msup" && count == 2 then
-    return finish (scriptsLayout s placed[0]! none (some placed[1]!) box.x box.y) (wOf 0 + wOf 1)
+    return finish (scriptsLayout s placed[0]! none (some placed[1]!) box.x box.y rtl) (wOf 0 + wOf 1)
   if name == "msubsup" && count == 3 then
-    return finish (scriptsLayout s placed[0]! (some placed[1]!) (some placed[2]!) box.x box.y) (wOf 0 + max (wOf 1) (wOf 2))
+    return finish (scriptsLayout s placed[0]! (some placed[1]!) (some placed[2]!) box.x box.y rtl) (wOf 0 + max (wOf 1) (wOf 2))
   if name == "munder" && count == 2 then
     return finish (underOverLayout s placed[0]! (some placed[1]!) none box.x box.y) (max (wOf 0) (wOf 1))
   if name == "mover" && count == 2 then
