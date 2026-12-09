@@ -54,6 +54,21 @@ def decode_invocation(line):
     return x, None
 
 
+def identity_digest(keys, root):
+    """Unambiguous, root-independent digest of full fixture identities."""
+    identities = sorted((os.path.relpath(f, root).replace(os.sep, '/'), tid, fork, i)
+                        for f, tid, fork, i in keys)
+    canonical = '\n'.join(json.dumps(k, ensure_ascii=True, separators=(',', ':'))
+                          for k in identities)
+    return hashlib.sha256(canonical.encode('ascii')).hexdigest()
+
+
+def inventory_problems(report, base):
+    if not base.get('inventoryDigestV1') or report['inventoryDigestV1'] != base['inventoryDigestV1']:
+        return ['fixture identity inventory digest differs from baseline']
+    return []
+
+
 def evidence_problems(report, missing_without_timeout):
     problems = []
     for field in ("fileProblems", "unexpectedLines", "hostUnparsedLines", "duplicateLines", "wrongInvocationLines"):
@@ -301,6 +316,9 @@ def main():
     passing = sorted("%s|%s|%d" % (k[1], k[2], k[3]) for k, x in seen.items()
                      if x.get("verdict") == "pass")
     report["passingDigest"] = hashlib.sha256("\n".join(passing).encode()).hexdigest()
+    report["inventoryDigestV1"] = identity_digest(expected, args.fixtures)
+    report["passingDigestV2"] = identity_digest((k for k, x in seen.items()
+                                               if x["verdict"] == "pass"), args.fixtures)
     report["evidenceProblems"] = evidence_problems(report, missing_without_timeout)
     with open(os.path.join(args.out, "scoreboard.json"), "w") as fh:
         json.dump(report, fh, indent=1, sort_keys=True)
@@ -314,6 +332,7 @@ def main():
         with open(args.ratchet) as fh:
             base = json.load(fh)
         problems = list(report["evidenceProblems"])
+        problems.extend(inventory_problems(report, base))
         if not args.source or args.source != base.get("fixtures"):
             problems.append("fixture provenance differs from baseline")
         if set(report["counts"]) != set(base.get("counts", {})):

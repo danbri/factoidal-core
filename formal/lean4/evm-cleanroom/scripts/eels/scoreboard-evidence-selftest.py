@@ -77,6 +77,7 @@ with tempfile.TemporaryDirectory() as tmp:
     count = dict(pass_=1, fail=0, unsupported=0, **{'not-executed': 0})
     count['pass'] = count.pop('pass_')
     base = {'fixtures': 'pinned fixture', 'counts': {'Cancun': count, 'Prague': count}, 'fails': {}}
+    base['inventoryDigestV1'] = '9e2251056f39a9d7683c76a59e3a21e11f58680b86e0cbc69c2eb9c756116ff6'
     baseline.write_text(json.dumps(base))
     total = 0
 
@@ -106,6 +107,21 @@ with tempfile.TemporaryDirectory() as tmp:
         total += 1
 
     check('valid', 0, ratchet=True, verdict='pass')
+    initial = json.loads((root / 'out-0' / 'scoreboard.json').read_text())
+    assert initial['passingDigestV2'] == base['inventoryDigestV1']
+    original = fixtures / 'for_cancun' / 'case.json'
+    renamed = original.with_name('renamed.json')
+    original.rename(renamed)
+    check('valid', 1, ratchet=True, reason='identity inventory digest', verdict='pass')
+    changed = json.loads((root / 'out-1' / 'scoreboard.json').read_text())
+    assert changed['counts'] == initial['counts']
+    assert changed['passingDigestV2'] != initial['passingDigestV2']
+    original = renamed.rename(original)
+    saved = base.pop('inventoryDigestV1')
+    baseline.write_text(json.dumps(base))
+    check('valid', 1, ratchet=True, reason='identity inventory digest', verdict='pass')
+    base['inventoryDigestV1'] = saved
+    baseline.write_text(json.dumps(base))
     check('unsupported', 0, verdict='unsupported')
     check('timeout', 0, verdict='not-executed')
     check('timeout-after-pass', 0, ratchet=True, verdict='pass')
