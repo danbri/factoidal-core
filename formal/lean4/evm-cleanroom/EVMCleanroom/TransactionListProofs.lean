@@ -28,13 +28,15 @@ theorem witnessWorld_fresh (p : CallTransaction.Request) :
 
 /-- Kind: executable transaction boundary.
     Says: initial warmth is determined only by the new transaction's sender,
-    recipient, beneficiary, precompile range and access list; slot warmth is
+    recipient, beneficiary, fork precompile set (including Osaka P256VERIFY)
+    and access list; slot warmth is
     precisely the new access list, with no earlier world involved.
     Does not say: that the externally supplied access list is valid. -/
 theorem witnessWorld_fresh_warmth (p : CallTransaction.Request) (address key : Nat) :
     (CallTransaction.witnessWorld p).warmAddresses address =
       (address == p.tx.sender || address == p.tx.to || address == p.block.coinbase ||
-        decide (1 ≤ address ∧ address ≤ p.fork.precompileLimit) ||
+        (decide (1 ≤ address ∧ address ≤ p.fork.precompileLimit) ||
+          decide (p.fork = .osaka ∧ address = 0x100)) ||
         p.tx.accessList.any (fun entry => entry.address == address)) ∧
     (CallTransaction.witnessWorld p).warmSlots address key =
       p.tx.accessList.any (fun entry =>
