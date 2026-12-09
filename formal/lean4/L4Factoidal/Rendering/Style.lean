@@ -3672,6 +3672,12 @@ def userAgentSheet : String :=
   -- HTML §15.5 (widgets): form controls have `appearance: auto`; an image button, a file
   -- chooser and a hidden input do not (WPT `html/rendering/widgets/appearance/default-styles.html`)
   "input:not([type=image i]):not([type=file i]):not([type=hidden i]),select,button,textarea,meter,progress{appearance:auto}" ++
+  -- HTML §15.3.1: "[hidden]:not([hidden=until-found i]):not(embed) { display: none; }" in the
+  -- sheet, so that it wins over this sheet's own `display` of form controls (`input`, `button`,
+  -- `select`, `textarea` are inline-blocks here; `<input hidden>` was laid out, found by the
+  -- wdspec test `element_send_keys/file_upload.py::test_strict_hidden`). The default in
+  -- `styleOf` stays for elements that no sheet rule names.
+  "[hidden]:not([hidden=until-found i]):not(embed){display:none}" ++
   -- HTML §15.3.1: "embed[hidden] { display: inline; height: 0; width: 0; }"
   "embed[hidden]{display:inline;height:0;width:0}" ++
   -- HTML §15.3.11: "hr { color: gray; border-style: inset; border-width: 1px; margin-block:
