@@ -140,6 +140,27 @@
     return typeof s === 'string' && s !== '' ? s.split(' ').map(k => wrap(Number(k))) : [];
   };
   const viewport = () => { const v = query(0, 19, 2); return v[0] > 0 ? v : [800, 600]; };
+  // CSSOM View §5.2 CaretPosition: a text node, an offset in it, and the caret's box
+  const caretState = new WeakMap();
+  class CaretPosition {
+    constructor() { throw new TypeError('Illegal constructor'); }
+    get offsetNode() { const c = caretState.get(this); if (!c) throw new TypeError('Illegal invocation'); return c.node; }
+    get offset() { const c = caretState.get(this); if (!c) throw new TypeError('Illegal invocation'); return c.offset; }
+    getClientRect() { const c = caretState.get(this); if (!c) throw new TypeError('Illegal invocation'); return new DOMRect(c.x, c.y, 0, c.h); }
+  }
+  // CSSOM View §5.1 caretPositionFromPoint: the caret under the point, from Lean's layout of the
+  // page (node_query 37: the glyph runs, WebSelection.caretAt); null off the viewport or with no
+  // text on the point's line
+  const caretAtPoint = (x, y) => {
+    const px = Math.floor(Number(x)), py = Math.floor(Number(y)), [w, h] = viewport();
+    if (!(px >= 0 && py >= 0 && px < w && py < h && px < 65536 && py < 65536)) return null;
+    const s = n.query(px * 65536 + py, 37, '');
+    if (typeof s !== 'string' || s === '') return null;
+    const v = s.split(' ').map(Number);
+    const c = Object.create(CaretPosition.prototype);
+    caretState.set(c, { node: wrap(v[0]), offset: v[1], x: v[2], y: v[3], h: v[4] });
+    return c;
+  };
   // ==== geometry ==== Geometry Interfaces 1: DOMPoint, DOMRect, DOMQuad, DOMMatrix and
   // their read-only forms. The objects keep their numbers; every new matrix (from a string,
   // a dictionary, a sequence, a product, a rotation, an inverse) and every transformed point
@@ -3992,6 +4013,7 @@
     // the point as x × 65536 + y in whole CSS pixels). Off the viewport, none.
     elementFromPoint(x, y) { pointArgs(arguments, 'elementFromPoint'); return pointHits(x, y)[0] ?? null; }
     elementsFromPoint(x, y) { pointArgs(arguments, 'elementsFromPoint'); const r = pointHits(x, y); return r.length || !this.documentElement ? r : (inViewport(x, y) ? [this.documentElement] : []); }
+    caretPositionFromPoint(x, y, options = undefined) { pointArgs(arguments, 'caretPositionFromPoint'); return caretAtPoint(x, y); }
     get implementation() { let i = implementations.get(this); if (!i) { i = Object.create(DOMImplementation.prototype); implDoc.set(i, nodeId(this)); implementations.set(this, i); } return i; }
   }
   // DOMImplementation (DOM §4.5.1): documents and doctypes made in the arena by Lean.
@@ -4566,6 +4588,7 @@
     return chk(n.timer(register(run), t < 0 ? 0 : t, repeat));
   };
   const def = (name, value) => define(globalThis, name, value);
+  def('CaretPosition', CaretPosition);
   def('window', window); def('self', window); def('globalThis', window); def('frames', window);
   Object.defineProperty(globalThis, 'parent', { get: () => window, configurable: true });
   Object.defineProperty(globalThis, 'top', { get: () => window, configurable: true });
@@ -16722,10 +16745,34 @@
       for (const k of elementsOf(f)) if (str(k, 0) === 'script') noteFreshScript(k);
       return wrap(f);
     }
-    // CSSOM View §6.1: the boxes of the range's common ancestor element in Lean's layout.
-    getBoundingClientRect() { let k = Number(op(rid(this), 110)); if (info(k, 0) !== 1) k = info(k, 1); if (k < 0 || info(k, 0) !== 1) return new DOMRect(0, 0, 0, 0); return wrap(k).getBoundingClientRect(); }
-    getClientRects() { const r = this.getBoundingClientRect(); return geometry.rectList(r.width === 0 && r.height === 0 ? [] : [r]); }
+    // CSSOM View §6.1: a range in one text node has the boxes of its characters, a line each
+    // (node_query 39, Lean's glyph runs: WebSelection.textRects); another range the boxes of
+    // its common ancestor element in Lean's layout.
+    getBoundingClientRect() {
+      const t = textRangeRects(this);
+      if (t !== null && t.length) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const r of t) { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.width); y1 = Math.max(y1, r.y + r.height); }
+        return new DOMRect(x0, y0, x1 - x0, y1 - y0);
+      }
+      let k = Number(op(rid(this), 110)); if (info(k, 0) !== 1) k = info(k, 1); if (k < 0 || info(k, 0) !== 1) return new DOMRect(0, 0, 0, 0); return wrap(k).getBoundingClientRect();
+    }
+    getClientRects() {
+      const t = textRangeRects(this);
+      if (t !== null && t.length) return geometry.rectList(t);
+      const r = this.getBoundingClientRect(); return geometry.rectList(r.width === 0 && r.height === 0 ? [] : [r]);
+    }
   }
+  // the line boxes of a range whose start and end are in one text node; null for another range
+  const textRangeRects = range => {
+    const node = range.startContainer;
+    if (node !== range.endContainer || !node || node.nodeType !== 3) return null;
+    const r = n.query(nodeId(node), 39, range.startOffset + ' ' + range.endOffset);
+    if (typeof r !== 'string' || r === '') return [];
+    const v = r.split(' ').map(Number), out = [];
+    for (let i = 0; i + 3 < v.length; i += 4) out.push(new DOMRect(v[i], v[i + 1], v[i + 2], v[i + 3]));
+    return out;
+  };
   const howConsts = { START_TO_START: 0, START_TO_END: 1, END_TO_END: 2, END_TO_START: 3 };
   consts(Range, howConsts); consts(Range.prototype, howConsts);
   const staticState = new WeakMap();
