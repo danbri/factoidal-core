@@ -9,6 +9,7 @@ import L4Factoidal.JSON.Parser
 import L4Factoidal.JS.JsonText
 import L4Factoidal.WHATWG.URLPattern
 import L4Factoidal.Temporal.Parse
+import L4Factoidal.Temporal.Calendar
 import L4Factoidal.Prim.Float16
 import L4Factoidal.Unicode.Normalization
 
@@ -4518,6 +4519,20 @@ def moreNativeDate (core : CoreFn H) (r : Realm) (id : Native) (thisV : Value) (
         | some (k, ns) => arr [num k, .big ns]
         | none => pure .null
       | 16 => pure (.str (Temporal.formatOffset (int 1) (toBool (argD args 2))))
+      | 17 =>
+        -- the calendars other than ISO 8601 (`Temporal.Calendar.op`): (calendar, k, ...)
+        let cal ← str 1
+        let xs : Array Temporal.Calendar.Arg := (args.extract 3 args.size).map fun v => match v with
+          | .num x => if x.isFinite then .int (truncInt x) else .none
+          | .str s => .str s
+          | .bool b => .int (if b then 1 else 0)
+          | _ => .none
+        match Temporal.Calendar.op cal (nat 2) xs with
+        | .ok outs =>
+          if outs.isEmpty then pure .null else
+          arr (outs.map fun o => match o with
+            | .int i => num i | .str t => .str t | .bool b => .bool b | .undef => .undef)
+        | .error m => if m.startsWith "TypeError: " then throwErr .type (m.drop 11).toString else throwErr .range m
       | _ => throwErr .type "temporal: unknown operation"
     | (.x .dateUTC) =>
       let mut xs : Array Float := #[]

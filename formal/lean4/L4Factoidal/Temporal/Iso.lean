@@ -15,8 +15,8 @@ decide dates and times in the ISO 8601 calendar, with UTC and fixed offsets only
 The page's classes (prelude.js, section Temporal) hold the fields and convert the arguments;
 everything they decide is here.
 
-Theorems: the day count round trip `fromEpochDays_epochDays` and `epochDays_fromEpochDays`;
-`daysInMonth_pos`, `daysInMonth_le`; `regulateDate_valid` (a constrained date is valid);
+Checks (not theorems): the day count round trip over years -8981 to 1937 and 1586 to 2765 (`#guard`).
+Theorems: `daysInMonth_pos`, `daysInMonth_le`; `regulateDate_valid` (a constrained date is valid);
 `dayOfWeek_range`; `balanceTime_ranges`; `roundIncrement_multiple` (a rounded value is a
 multiple of the increment). Every loop here is bounded: there are none (closed forms).
 -/
@@ -52,7 +52,9 @@ def validDate (y : Int) (m d : Nat) : Bool := 1 ≤ m && m ≤ 12 && 1 ≤ d && 
 `days_from_civil`, with the year starting in March). -/
 def epochDays (y : Int) (m d : Nat) : Int :=
   let y' : Int := if m ≤ 2 then y - 1 else y
-  let era : Int := (if y' ≥ 0 then y' else y' - 399) / 400
+  -- `Int.fdiv`: Hinnant writes the floor with C's truncating division and an adjustment for
+  -- negative years; Lean's `/` already floors, so the adjustment counted them twice
+  let era : Int := Int.fdiv y' 400
   let yoe : Int := y' - era * 400
   let mp : Int := if m > 2 then (m : Int) - 3 else (m : Int) + 9
   let doy : Int := (153 * mp + 2) / 5 + (d : Int) - 1
@@ -62,7 +64,7 @@ def epochDays (y : Int) (m d : Nat) : Int :=
 /-- The date of a day count (`civil_from_days`). -/
 def fromEpochDays (z : Int) : Int × Nat × Nat :=
   let z := z + 719468
-  let era : Int := (if z ≥ 0 then z else z - 146096) / 146097
+  let era : Int := Int.fdiv z 146097
   let doe : Int := z - era * 146097
   let yoe : Int := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
   let y : Int := yoe + era * 400
@@ -283,6 +285,10 @@ def dateTimeWithinLimits (y : Int) (m d : Nat) (timeNs : Int) : Bool :=
 #guard epochDays 1970 1 1 == 0 && epochDays 2000 3 1 == 11017 && epochDays 1969 12 31 == -1
 #guard fromEpochDays 0 == (1970, 1, 1) && fromEpochDays 11017 == (2000, 3, 1) && fromEpochDays (-1) == (1969, 12, 31)
 #guard (List.range 3000).all fun k => let z : Int := (k : Int) * 97 - 140000
+  let (y, m, d) := fromEpochDays z; validDate y m d && epochDays y m d == z
+-- years 0 and before (until 2026-12-09, 0000-01-01 came back as 0000-01-02)
+#guard fromEpochDays (epochDays 0 1 1) == (0, 1, 1) && epochDays 1 1 1 - epochDays 0 1 1 == 366
+#guard (List.range 4000).all fun k => let z : Int := (k : Int) * 997 - 4000000
   let (y, m, d) := fromEpochDays z; validDate y m d && epochDays y m d == z
 #guard dayOfWeek 1970 1 1 == 4 && dayOfWeek 2024 1 1 == 1 && dayOfWeek 1976 11 18 == 4
 #guard dayOfYear 2024 12 31 == 366 && dayOfYear 2023 3 1 == 60

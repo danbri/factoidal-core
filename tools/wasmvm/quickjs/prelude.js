@@ -11614,19 +11614,45 @@
       return t;
     };
     const negateMode = m => ({ ceil: 'floor', floor: 'ceil', halfCeil: 'halfFloor', halfFloor: 'halfCeil' })[m] || m;
+    // the calendars: ISO 8601, and the others of Lean's Temporal.Calendar (n.temporal op 17)
+    const canonCal = id => { if (id.toLowerCase() === 'iso8601') return 'iso8601'; const r = T(17, id, 6); return r === null ? null : r[0]; };
     const calendarId = v => {
       if (v === undefined) return 'iso8601';
       if (typeof v !== 'string') throw TE('the calendar is not a string');
-      let id = v;
-      if (id.toLowerCase() !== 'iso8601') {
+      let c = canonCal(v);
+      if (c === null) {
         const p = T(6, v);
         if (p === null) throw RE(`unknown calendar '${v}'`);
-        id = p[12] || 'iso8601';
+        c = canonCal(p[12] || 'iso8601');
+        if (c === null) throw RE(`unknown calendar '${v}'`);
       }
-      if (id.toLowerCase() !== 'iso8601') throw RE(`unknown calendar '${v}'`);
-      return 'iso8601';
+      return c;
     };
-    const checkCalendarAnnotation = cal => { if (cal !== '' && cal.toLowerCase() !== 'iso8601') throw RE(`unknown calendar '${cal}'`); };
+    const checkCalendarAnnotation = cal => { if (cal === '') return 'iso8601'; const c = canonCal(cal); if (c === null) throw RE(`unknown calendar '${cal}'`); return c; };
+    const isoCal = c => c === undefined || c === 'iso8601';
+    // the facts of a date in its calendar: [year, month, monthCode, day, era, eraYear,
+    // daysInMonth, daysInYear, monthsInYear, inLeapYear, dayOfYear]
+    const calFacts = s => T(17, s.cal, 0, s.y, s.m, s.d);
+    const CAL_FIELDS = ['day', 'era', 'eraYear', 'month', 'monthCode', 'year'];
+    // CalendarDateFromFields (k 1), CalendarYearMonthFromFields (2), CalendarMonthDayFromFields (3)
+    const calFields = (cal, f, overflow, k) => T(17, cal, k, f.year, f.era, f.eraYear, f.month, f.monthCode, f.day, overflow === 'reject');
+    const calAnno = (cal, opt) => (opt === 'never' || (opt === 'auto' && isoCal(cal))) ? '' : (opt === 'critical' ? '[!u-ca=' : '[u-ca=') + (cal || 'iso8601') + ']';
+    // AddISODate or the calendar's CalendarDateAdd ([y, m, d], or null when rejected)
+    const addCal = (cal, y, m, d, years, months, weeks, days, reject) => {
+      if (isoCal(cal)) return T(2, y, m, d, years, months, weeks, days, reject);
+      try { return T(17, cal, 4, y, m, d, years, months, weeks, days, reject); } catch (e) { if (reject) return null; throw e; }
+    };
+    const untilCal = (cal, a, b, largestIdx) => isoCal(cal) ? T(3, a.y, a.m, a.d, b.y, b.m, b.d, largestIdx) : T(17, cal, 5, a.y, a.m, a.d, b.y, b.m, b.d, largestIdx);
+    // CalendarMergeFields: the date's own fields, less those the new ones replace
+    const calMerge = (s, f) => {
+      const x = calFacts(s);
+      const m = { year: x[0], era: x[4], eraYear: x[5], month: x[1], monthCode: x[2], day: x[3] };
+      if (f.month !== undefined || f.monthCode !== undefined) { m.month = undefined; m.monthCode = undefined; }
+      if (f.year !== undefined || f.era !== undefined || f.eraYear !== undefined) { m.year = undefined; m.era = undefined; m.eraYear = undefined; }
+      for (const k of CAL_FIELDS) if (f[k] !== undefined) m[k] = f[k];
+      return m;
+    };
+    const sameCal = (a, b) => { if ((a.cal || 'iso8601') !== (b.cal || 'iso8601')) throw RE('the calendars of the two dates differ'); };
     const pad2 = x => (x < 10 ? '0' : '') + x;
     const monthCodeOf = m => 'M' + pad2(m);
     const monthFromCode = code => {
@@ -11654,6 +11680,7 @@
         if (v !== undefined) {
           any = true;
           if (name === 'monthCode') { if (typeof v === 'symbol') throw TE('monthCode is a Symbol'); out.monthCode = String(v); }
+          else if (name === 'era') { if (typeof v === 'symbol') throw TE('era is a Symbol'); out.era = String(v); }
           else if (name === 'month' || name === 'day') out[name] = toPosIntTrunc(v, name);
           else if (name === 'offset') { if (typeof v === 'symbol') throw TE('offset is a Symbol'); out.offset = String(v); }
           else if (name === 'timeZone') out.timeZone = v;
@@ -11963,26 +11990,32 @@
     };
 
     // ---- PlainDate
-    const newDate = (y, m, d, nt) => {
+    const newDate = (y, m, d, nt, cal = 'iso8601') => {
       if (!dateWithinLimits(y, m, d)) throw RE('the date is outside the range Temporal supports');
-      return make(PlainDate, 'PlainDate', { y, m, d }, nt);
+      return make(PlainDate, 'PlainDate', { y, m, d, cal }, nt);
     };
     const parseDateString = (s) => {
       const p = T(6, s);
       if (p === null) throw RE(`'${s}' is not an ISO 8601 date`);
       if (p[9] === 1) throw RE('a date string with Z is not a plain date');
-      checkCalendarAnnotation(p[12]);
+      const cal = checkCalendarAnnotation(p[12]);
       if (!isoDateValid(p[0], p[1], p[2])) throw RE(`'${s}' is not a valid date`);
+      p.cal = cal;
       return p;
     };
     // ToTemporalDate
     const toDate = (item, options) => {
       if (isObj(item)) {
         const k = kindOf(item);
-        if (k === 'PlainDate') { overflowOption(optionsObject(options)); const s = slots.get(item); return newDate(s.y, s.m, s.d); }
-        if (k === 'PlainDateTime') { overflowOption(optionsObject(options)); const s = slots.get(item); return newDate(s.y, s.m, s.d); }
-        if (k === 'ZonedDateTime') { overflowOption(optionsObject(options)); const s = slots.get(item); return newDate(s.y, s.m, s.d); }
-        calendarId(item.calendar === undefined ? undefined : calendarOf(item.calendar));
+        if (k === 'PlainDate') { overflowOption(optionsObject(options)); const s = slots.get(item); return newDate(s.y, s.m, s.d, undefined, s.cal); }
+        if (k === 'PlainDateTime') { overflowOption(optionsObject(options)); const s = slots.get(item); return newDate(s.y, s.m, s.d, undefined, s.cal); }
+        if (k === 'ZonedDateTime') { overflowOption(optionsObject(options)); const s = slots.get(item); return newDate(s.y, s.m, s.d, undefined, s.cal); }
+        const cal = calendarId(item.calendar === undefined ? undefined : calendarOf(item.calendar));
+        if (!isoCal(cal)) {
+          const [f] = readFields(item, CAL_FIELDS, ['day']);
+          const r = calFields(cal, f, overflowOption(optionsObject(options)), 1);
+          return newDate(r[0], r[1], r[2], undefined, cal);
+        }
         const [f] = readFields(item, DATE_FIELDS, ['day', 'year']);
         const overflow = overflowOption(optionsObject(options));
         const m = resolveMonth(f);
@@ -11992,18 +12025,18 @@
       if (typeof item !== 'string') throw TE('a date is required');
       const p = parseDateString(item);
       overflowOption(optionsObject(options));
-      return newDate(p[0], p[1], p[2]);
+      return newDate(p[0], p[1], p[2], undefined, p.cal);
     };
     // a calendar argument: a string or a Temporal object's calendar
     const calendarOf = v => {
-      if (isObj(v)) { const k = kindOf(v); if (k !== undefined && k !== 'Duration' && k !== 'Instant') return 'iso8601'; throw TE('the calendar is not a string'); }
+      if (isObj(v)) { const k = kindOf(v); if (k !== undefined && k !== 'Duration' && k !== 'Instant') return slots.get(v).cal || 'iso8601'; throw TE('the calendar is not a string'); }
       return calendarId(v);
     };
     const addDateDuration = (s, f, overflow) => {
       const timeDays = durTimeNs(f, false) / NS_PER_DAY;
-      const r = T(2, s.y, s.m, s.d, f[0], f[1], f[2], f[3] + Number(timeDays), overflow === 'reject');
+      const r = addCal(s.cal, s.y, s.m, s.d, f[0], f[1], f[2], f[3] + Number(timeDays), overflow === 'reject');
       if (r === null) throw RE('the result is not a valid date');
-      return { y: r[0], m: r[1], d: r[2] };
+      return { y: r[0], m: r[1], d: r[2], cal: s.cal };
     };
     const dateAdd = (self, temporalDurationLike, options, sign, what) => {
       const s = get(self, 'PlainDate', what);
@@ -12011,7 +12044,7 @@
       const overflow = overflowOption(optionsObject(options));
       const f = slots.get(dur).f.map(v => v * sign);
       const r = addDateDuration(s, f, overflow);
-      return newDate(r.y, r.m, r.d);
+      return newDate(r.y, r.m, r.d, undefined, s.cal);
     };
     const DATE_UNITS = ['year', 'month', 'week', 'day'];
     const dateDifference = (self, other, options, sign, what) => {
@@ -12025,8 +12058,9 @@
       const largest = lu === 'auto' ? (unitIndex(su) < 3 ? su : 'day') : lu;
       if (unitIndex(largest) > unitIndex(su)) throw RE('largestUnit is smaller than smallestUnit');
       if (sign < 0) mode = negateMode(mode);
+      sameCal(s, o2);
       if (s.y === o2.y && s.m === o2.m && s.d === o2.d) return newDuration([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-      const r = T(3, s.y, s.m, s.d, o2.y, o2.m, o2.d, unitIndex(largest));
+      const r = untilCal(s.cal, s, o2, unitIndex(largest));
       let f = [r[0], r[1], r[2], r[3], 0, 0, 0, 0, 0, 0];
       if (su === 'day' && inc !== 1) f[3] = Number(roundNs(BigInt(f[3]), BigInt(inc), mode));
       else if (su !== 'day' && (inc !== 1 || f.slice(unitIndex(su) + 1, 4).some(v => v !== 0))) {
@@ -12045,7 +12079,7 @@
       const n0 = Math.trunc(base[ui] / inc) * inc;
       const lo = base.slice(), hi = base.slice();
       lo[ui] = n0; hi[ui] = n0 + inc * sign;
-      const at = g => { const r = T(2, start.y, start.m, start.d, g[0], g[1], g[2], g[3], false); return T(4, r[0], r[1], r[2]); };
+      const at = g => { const r = addCal(start.cal, start.y, start.m, start.d, g[0], g[1], g[2], g[3], false); return T(4, r[0], r[1], r[2]); };
       const t0 = BigInt(at(lo)), t1 = BigInt(at(hi)), te = BigInt(T(4, end.y, end.m, end.d));
       // the progress from lo to hi, as a fraction, rounded with the mode to 0 or 1 increment
       const num = (te - t0) * BigInt(inc), den = t1 - t0;
@@ -12057,20 +12091,16 @@
       if (largestIdx < ui && ui === 1 && Math.abs(out[1]) >= 12) { out[0] += Math.trunc(out[1] / 12); out[1] %= 12; }
       return out;
     };
-    const dateString = (s, cal) => {
-      let r = T(9, s.y, s.m, s.d);
-      if (cal === 'always' || cal === 'critical') r += (cal === 'critical' ? '[!u-ca=iso8601]' : '[u-ca=iso8601]');
-      return r;
-    };
+    const dateString = (s, cal) => T(9, s.y, s.m, s.d) + calAnno(s.cal, cal);
     const calendarNameOption = o => stringOption(o, 'calendarName', ['auto', 'always', 'never', 'critical'], 'auto');
     class PlainDate {
       constructor(isoYear, isoMonth, isoDay, calendar = undefined) {
         if (new.target === undefined) throw TE("Constructor Temporal.PlainDate requires 'new'");
         const y = toIntTrunc(isoYear, 'isoYear'), m = toIntTrunc(isoMonth, 'isoMonth'), d = toIntTrunc(isoDay, 'isoDay');
-        calendarId(calendar);
+        const cal = calendarId(calendar);
         if (!isoDateValid(y, m, d)) throw RE('not a valid ISO date');
         if (!dateWithinLimits(y, m, d)) throw RE('the date is outside the range Temporal supports');
-        slots.set(this, { kind: 'PlainDate', y, m, d });
+        slots.set(this, { kind: 'PlainDate', y, m, d, cal });
       }
       static from(item, options = undefined) { return toDate(item, options); }
       static compare(one, two) {
@@ -12097,9 +12127,10 @@
         const s = get(this, 'PlainDate', 'with');
         if (!isObj(temporalDateLike)) throw TE('with needs an object');
         rejectTemporalLike(temporalDateLike);
-        const [f, any] = readFields(temporalDateLike, DATE_FIELDS, []);
+        const [f, any] = readFields(temporalDateLike, isoCal(s.cal) ? DATE_FIELDS : CAL_FIELDS, []);
         if (!any) throw TE('with needs at least one date field');
         const overflow = overflowOption(optionsObject(options));
+        if (!isoCal(s.cal)) { const r = calFields(s.cal, calMerge(s, f), overflow, 1); return newDate(r[0], r[1], r[2], undefined, s.cal); }
         const merged = { year: f.year === undefined ? s.y : f.year, day: f.day === undefined ? s.d : f.day };
         if (f.month !== undefined || f.monthCode !== undefined) { merged.month = f.month; merged.monthCode = f.monthCode; }
         else merged.month = s.m;
@@ -12107,27 +12138,55 @@
         const [y, mm, d] = regulate(merged.year, m, merged.day, overflow);
         return newDate(y, mm, d);
       }
-      withCalendar(calendar) { const s = get(this, 'PlainDate', 'withCalendar'); if (calendar === undefined) throw TE('a calendar is required'); calendarOf(calendar); return newDate(s.y, s.m, s.d); }
+      withCalendar(calendar) { const s = get(this, 'PlainDate', 'withCalendar'); if (calendar === undefined) throw TE('a calendar is required'); return newDate(s.y, s.m, s.d, undefined, calendarId(calendarOf(calendar))); }
       add(duration, options = undefined) { return dateAdd(this, duration, options, 1, 'add'); }
       subtract(duration, options = undefined) { return dateAdd(this, duration, options, -1, 'subtract'); }
       until(other, options = undefined) { return dateDifference(this, other, options, 1, 'until'); }
       since(other, options = undefined) { return dateDifference(this, other, options, -1, 'since'); }
       equals(other) {
         const s = get(this, 'PlainDate', 'equals'), o = slots.get(toDate(other));
-        return s.y === o.y && s.m === o.m && s.d === o.d;
+        return s.y === o.y && s.m === o.m && s.d === o.d && s.cal === o.cal;
       }
       toPlainDateTime(temporalTime = undefined) {
         const s = get(this, 'PlainDate', 'toPlainDateTime');
         const t = temporalTime === undefined ? [0, 0, 0, 0, 0, 0] : slots.get(toTime(temporalTime)).t;
-        return newDateTime(s.y, s.m, s.d, t);
+        return newDateTime(s.y, s.m, s.d, t, undefined, s.cal);
       }
-      toPlainYearMonth() { const s = get(this, 'PlainDate', 'toPlainYearMonth'); return newYearMonth(s.y, s.m, 1); }
-      toPlainMonthDay() { const s = get(this, 'PlainDate', 'toPlainMonthDay'); return newMonthDay(s.m, s.d, 1972); }
+      toPlainYearMonth() { const s = get(this, 'PlainDate', 'toPlainYearMonth'); return toYearMonthOf(s); }
+      toPlainMonthDay() { const s = get(this, 'PlainDate', 'toPlainMonthDay'); return toMonthDayOf(s); }
       toString(options = undefined) { const s = get(this, 'PlainDate', 'toString'); return dateString(s, calendarNameOption(optionsObject(options))); }
       toJSON() { return dateString(get(this, 'PlainDate', 'toJSON'), 'auto'); }
       toLocaleString(locales = undefined, options = undefined) { return dateString(get(this, 'PlainDate', 'toLocaleString'), 'auto'); }
       valueOf() { throw TE('use Temporal.PlainDate.compare to compare dates'); }
     }
+    // a date's year-month and month-day in its calendar
+    const toYearMonthOf = s => {
+      if (isoCal(s.cal)) return newYearMonth(s.y, s.m, 1);
+      const x = calFacts(s), r = calFields(s.cal, { year: x[0], monthCode: x[2] }, 'constrain', 2);
+      return newYearMonth(r[0], r[1], r[2], undefined, s.cal);
+    };
+    const toMonthDayOf = s => {
+      if (isoCal(s.cal)) return newMonthDay(s.m, s.d, 1972);
+      const x = calFacts(s), r = calFields(s.cal, { monthCode: x[2], day: x[3] }, 'constrain', 3);
+      return newMonthDay(r[1], r[2], r[0], undefined, s.cal);
+    };
+    // the getters that read the calendar: ISO 8601 keeps its own, another calendar asks Lean
+    const calGetters = (C, kind, names) => {
+      const at = { calendarId: s => s.cal, year: s => calFacts(s)[0], month: s => calFacts(s)[1], monthCode: s => calFacts(s)[2],
+        day: s => calFacts(s)[3], era: s => calFacts(s)[4], eraYear: s => calFacts(s)[5], daysInMonth: s => calFacts(s)[6],
+        daysInYear: s => calFacts(s)[7], monthsInYear: s => calFacts(s)[8], inLeapYear: s => calFacts(s)[9],
+        dayOfYear: s => calFacts(s)[10], weekOfYear: () => undefined, yearOfWeek: () => undefined };
+      for (const name of names) {
+        const d = Object.getOwnPropertyDescriptor(C.prototype, name);
+        if (d === undefined || typeof d.get !== 'function') continue;
+        const old = d.get, f = at[name];
+        const g = Object.getOwnPropertyDescriptor({ get [name]() { const s = get(this, kind, name); return isoCal(s.cal) ? apply(old, this, []) : f(s); } }, name).get;
+        Object.defineProperty(C.prototype, name, { ...d, get: g });
+      }
+    };
+    const DATE_GETTERS = ['calendarId', 'era', 'eraYear', 'year', 'month', 'monthCode', 'day', 'dayOfYear', 'weekOfYear', 'yearOfWeek',
+      'daysInMonth', 'daysInYear', 'monthsInYear', 'inLeapYear'];
+    calGetters(PlainDate, 'PlainDate', DATE_GETTERS);
 
     // ---- PlainTime
     const newTime = (t, nt) => make(PlainTime, 'PlainTime', { t }, nt);
@@ -12240,16 +12299,23 @@
     };
 
     // ---- PlainDateTime
-    const newDateTime = (y, m, d, t, nt) => {
+    const newDateTime = (y, m, d, t, nt, cal = 'iso8601') => {
       if (!T(13, y, m, d, timeNs(t))) throw RE('the date-time is outside the range Temporal supports');
-      return make(PlainDateTime, 'PlainDateTime', { y, m, d, t }, nt);
+      return make(PlainDateTime, 'PlainDateTime', { y, m, d, t, cal }, nt);
     };
     const toDateTime = (item, options) => {
       if (isObj(item)) {
         const k = kindOf(item);
-        if (k === 'PlainDateTime' || k === 'ZonedDateTime') { overflowOption(optionsObject(options)); const s = slots.get(item); return newDateTime(s.y, s.m, s.d, s.t.slice()); }
-        if (k === 'PlainDate') { overflowOption(optionsObject(options)); const s = slots.get(item); return newDateTime(s.y, s.m, s.d, [0, 0, 0, 0, 0, 0]); }
-        calendarId(item.calendar === undefined ? undefined : calendarOf(item.calendar));
+        if (k === 'PlainDateTime' || k === 'ZonedDateTime') { overflowOption(optionsObject(options)); const s = slots.get(item); return newDateTime(s.y, s.m, s.d, s.t.slice(), undefined, s.cal); }
+        if (k === 'PlainDate') { overflowOption(optionsObject(options)); const s = slots.get(item); return newDateTime(s.y, s.m, s.d, [0, 0, 0, 0, 0, 0], undefined, s.cal); }
+        const cal = calendarId(item.calendar === undefined ? undefined : calendarOf(item.calendar));
+        if (!isoCal(cal)) {
+          const [f] = readFields(item, ['day', 'era', 'eraYear', 'hour', 'microsecond', 'millisecond', 'minute', 'month', 'monthCode', 'nanosecond', 'second', 'year'], ['day']);
+          const overflow = overflowOption(optionsObject(options));
+          const r = calFields(cal, f, overflow, 1);
+          const t = regulateTime([f.hour, f.minute, f.second, f.millisecond, f.microsecond, f.nanosecond].map(v => v === undefined ? 0 : v), overflow);
+          return newDateTime(r[0], r[1], r[2], t, undefined, cal);
+        }
         const [f] = readFields(item, ['day', 'hour', 'microsecond', 'millisecond', 'minute', 'month', 'monthCode', 'nanosecond', 'second', 'year'], ['day', 'year']);
         const overflow = overflowOption(optionsObject(options));
         const m = resolveMonth(f);
@@ -12260,18 +12326,18 @@
       if (typeof item !== 'string') throw TE('a date-time is required');
       const p = parseDateString(item);
       overflowOption(optionsObject(options));
-      return newDateTime(p[0], p[1], p[2], p[4] ? timeFromParts(p) : [0, 0, 0, 0, 0, 0]);
+      return newDateTime(p[0], p[1], p[2], p[4] ? timeFromParts(p) : [0, 0, 0, 0, 0, 0], undefined, p.cal);
     };
     class PlainDateTime {
       constructor(isoYear, isoMonth, isoDay, hour = 0, minute = 0, second = 0, millisecond = 0, microsecond = 0, nanosecond = 0, calendar = undefined) {
         if (new.target === undefined) throw TE("Constructor Temporal.PlainDateTime requires 'new'");
         const y = toIntTrunc(isoYear, 'isoYear'), m = toIntTrunc(isoMonth, 'isoMonth'), d = toIntTrunc(isoDay, 'isoDay');
         const t = [hour, minute, second, millisecond, microsecond, nanosecond].map((v, i) => toIntTrunc(v, TIME_UNITS[i]));
-        calendarId(calendar);
+        const cal = calendarId(calendar);
         if (!isoDateValid(y, m, d)) throw RE('not a valid ISO date');
         regulateTime(t, 'reject');
         if (!T(13, y, m, d, timeNs(t))) throw RE('the date-time is outside the range Temporal supports');
-        slots.set(this, { kind: 'PlainDateTime', y, m, d, t });
+        slots.set(this, { kind: 'PlainDateTime', y, m, d, t, cal });
       }
       static from(item, options = undefined) { return toDateTime(item, options); }
       static compare(one, two) {
@@ -12283,24 +12349,29 @@
       }
       equals(other) {
         const s = get(this, 'PlainDateTime', 'equals'), o = slots.get(toDateTime(other));
-        return s.y === o.y && s.m === o.m && s.d === o.d && s.t.every((v, i) => v === o.t[i]);
+        return s.y === o.y && s.m === o.m && s.d === o.d && s.t.every((v, i) => v === o.t[i]) && s.cal === o.cal;
       }
       with(like, options = undefined) {
         const s = get(this, 'PlainDateTime', 'with');
         if (!isObj(like)) throw TE('with needs an object');
         rejectTemporalLike(like);
-        const [f, any] = readFields(like, ['day', 'hour', 'microsecond', 'millisecond', 'minute', 'month', 'monthCode', 'nanosecond', 'second', 'year'], []);
+        const [f, any] = readFields(like, isoCal(s.cal) ? ['day', 'hour', 'microsecond', 'millisecond', 'minute', 'month', 'monthCode', 'nanosecond', 'second', 'year'] :
+          ['day', 'era', 'eraYear', 'hour', 'microsecond', 'millisecond', 'minute', 'month', 'monthCode', 'nanosecond', 'second', 'year'], []);
         if (!any) throw TE('with needs at least one field');
         const overflow = overflowOption(optionsObject(options));
-        const merged = { year: f.year === undefined ? s.y : f.year, day: f.day === undefined ? s.d : f.day };
-        if (f.month !== undefined || f.monthCode !== undefined) { merged.month = f.month; merged.monthCode = f.monthCode; } else merged.month = s.m;
-        const m = resolveMonth(merged);
-        const [y, mm, d] = regulate(merged.year, m, merged.day, overflow);
+        let y, mm, d;
+        if (!isoCal(s.cal)) [y, mm, d] = calFields(s.cal, calMerge(s, f), overflow, 1);
+        else {
+          const merged = { year: f.year === undefined ? s.y : f.year, day: f.day === undefined ? s.d : f.day };
+          if (f.month !== undefined || f.monthCode !== undefined) { merged.month = f.month; merged.monthCode = f.monthCode; } else merged.month = s.m;
+          const m = resolveMonth(merged);
+          [y, mm, d] = regulate(merged.year, m, merged.day, overflow);
+        }
         const t = regulateTime([f.hour, f.minute, f.second, f.millisecond, f.microsecond, f.nanosecond].map((v, i) => v === undefined ? s.t[i] : v), overflow);
-        return newDateTime(y, mm, d, t);
+        return newDateTime(y, mm, d, t, undefined, s.cal);
       }
-      withPlainTime(time = undefined) { const s = get(this, 'PlainDateTime', 'withPlainTime'); return newDateTime(s.y, s.m, s.d, time === undefined ? [0, 0, 0, 0, 0, 0] : slots.get(toTime(time)).t.slice()); }
-      withCalendar(calendar) { const s = get(this, 'PlainDateTime', 'withCalendar'); if (calendar === undefined) throw TE('a calendar is required'); calendarOf(calendar); return newDateTime(s.y, s.m, s.d, s.t.slice()); }
+      withPlainTime(time = undefined) { const s = get(this, 'PlainDateTime', 'withPlainTime'); return newDateTime(s.y, s.m, s.d, time === undefined ? [0, 0, 0, 0, 0, 0] : slots.get(toTime(time)).t.slice(), undefined, s.cal); }
+      withCalendar(calendar) { const s = get(this, 'PlainDateTime', 'withCalendar'); if (calendar === undefined) throw TE('a calendar is required'); return newDateTime(s.y, s.m, s.d, s.t.slice(), undefined, calendarId(calendarOf(calendar))); }
       add(duration, options = undefined) { return dateTimeAdd(this, duration, options, 1, 'add'); }
       subtract(duration, options = undefined) { return dateTimeAdd(this, duration, options, -1, 'subtract'); }
       until(other, options = undefined) { return dateTimeDifference(this, other, options, 1, 'until'); }
@@ -12318,9 +12389,9 @@
         const per = UNIT_NS[unitIndex(su)] * BigInt(inc);
         const b = balance(roundNs(timeNs(s.t), per, mode));
         const r = b[0] !== 0 ? T(2, s.y, s.m, s.d, 0, 0, 0, b[0], false) : [s.y, s.m, s.d];
-        return newDateTime(r[0], r[1], r[2], b.slice(1));
+        return newDateTime(r[0], r[1], r[2], b.slice(1), undefined, s.cal);
       }
-      toPlainDate() { const s = get(this, 'PlainDateTime', 'toPlainDate'); return newDate(s.y, s.m, s.d); }
+      toPlainDate() { const s = get(this, 'PlainDateTime', 'toPlainDate'); return newDate(s.y, s.m, s.d, undefined, s.cal); }
       toPlainTime() { return newTime(get(this, 'PlainDateTime', 'toPlainTime').t.slice()); }
       toString(options = undefined) {
         const s = get(this, 'PlainDateTime', 'toString');
@@ -12333,22 +12404,21 @@
           if (b[0] !== 0) { const r = T(2, y, m, d, 0, 0, 0, b[0], false); y = r[0]; m = r[1]; d = r[2]; }
           t = b.slice(1);
         }
-        let r = T(9, y, m, d) + 'T' + formatTime(t, p.precision);
-        if (cal === 'always' || cal === 'critical') r += cal === 'critical' ? '[!u-ca=iso8601]' : '[u-ca=iso8601]';
-        return r;
+        return T(9, y, m, d) + 'T' + formatTime(t, p.precision) + calAnno(s.cal, cal);
       }
-      toJSON() { const s = get(this, 'PlainDateTime', 'toJSON'); return T(9, s.y, s.m, s.d) + 'T' + formatTime(s.t, undefined); }
-      toLocaleString(locales = undefined, options = undefined) { const s = get(this, 'PlainDateTime', 'toLocaleString'); return T(9, s.y, s.m, s.d) + 'T' + formatTime(s.t, undefined); }
+      toJSON() { const s = get(this, 'PlainDateTime', 'toJSON'); return T(9, s.y, s.m, s.d) + 'T' + formatTime(s.t, undefined) + calAnno(s.cal, 'auto'); }
+      toLocaleString(locales = undefined, options = undefined) { const s = get(this, 'PlainDateTime', 'toLocaleString'); return T(9, s.y, s.m, s.d) + 'T' + formatTime(s.t, undefined) + calAnno(s.cal, 'auto'); }
       valueOf() { throw TE('use Temporal.PlainDateTime.compare to compare date-times'); }
     }
+    calGetters(PlainDateTime, 'PlainDateTime', DATE_GETTERS);
     const dateTimeAdd = (self, durationLike, options, sign, what) => {
       const s = get(self, 'PlainDateTime', what);
       const f = slots.get(toDuration(durationLike)).f.map(v => v * sign);
       const overflow = overflowOption(optionsObject(options));
       const b = balance(timeNs(s.t) + durTimeNs(f, false));
-      const r = T(2, s.y, s.m, s.d, f[0], f[1], f[2], f[3] + b[0], overflow === 'reject');
+      const r = addCal(s.cal, s.y, s.m, s.d, f[0], f[1], f[2], f[3] + b[0], overflow === 'reject');
       if (r === null) throw RE('the result is not a valid date');
-      return newDateTime(r[0], r[1], r[2], b.slice(1));
+      return newDateTime(r[0], r[1], r[2], b.slice(1), undefined, s.cal);
     };
     const dateTimeDifference = (self, other, options, sign, what) => {
       const s = get(self, 'PlainDateTime', what);
@@ -12372,7 +12442,8 @@
       }
       let f;
       if (unitIndex(largest) <= 3) {
-        const r = T(3, s.y, s.m, s.d, end.y, end.m, end.d, unitIndex(largest));
+        sameCal(s, o2);
+        const r = untilCal(s.cal, s, end, unitIndex(largest));
         if (unitIndex(su) > 3) tdiff = roundNs(tdiff, UNIT_NS[unitIndex(su)] * BigInt(inc), mode);
         const tb = balanceDurationTime([0, 0, 0, 0, 0, 0, 0, 0, 0, 0], tdiff, 'hour');
         f = [r[0], r[1], r[2], r[3]].concat(tb.slice(4));
@@ -12396,7 +12467,7 @@
     // the date getters of PlainDate, also on PlainDateTime
     for (const k of ['year', 'month', 'monthCode', 'day', 'dayOfWeek', 'dayOfYear', 'weekOfYear', 'yearOfWeek', 'daysInWeek', 'daysInMonth', 'daysInYear', 'monthsInYear', 'inLeapYear', 'calendarId', 'era', 'eraYear']) {
       const g = Object.getOwnPropertyDescriptor(PlainDate.prototype, k).get;
-      Object.defineProperty(PlainDateTime.prototype, k, { get: { [k]() { const s = get(this, 'PlainDateTime', k); return apply(g, newDate(s.y, s.m, s.d), []); } }[k], configurable: true });
+      Object.defineProperty(PlainDateTime.prototype, k, { get: { [k]() { const s = get(this, 'PlainDateTime', k); return apply(g, newDate(s.y, s.m, s.d, undefined, s.cal), []); } }[k], configurable: true });
     }
     for (const k of ['hour', 'minute', 'second', 'millisecond', 'microsecond', 'nanosecond']) {
       const i = TIME_UNITS.indexOf(k);
@@ -12404,21 +12475,26 @@
     }
 
     // ---- PlainYearMonth and PlainMonthDay
-    const newYearMonth = (y, m, refDay, nt) => make(PlainYearMonth, 'PlainYearMonth', { y, m, d: refDay }, nt);
-    const newMonthDay = (m, d, refYear, nt) => make(PlainMonthDay, 'PlainMonthDay', { y: refYear, m, d }, nt);
+    const newYearMonth = (y, m, refDay, nt, cal = 'iso8601') => make(PlainYearMonth, 'PlainYearMonth', { y, m, d: refDay, cal }, nt);
+    const newMonthDay = (m, d, refYear, nt, cal = 'iso8601') => make(PlainMonthDay, 'PlainMonthDay', { y: refYear, m, d, cal }, nt);
     class PlainYearMonth {
       constructor(isoYear, isoMonth, calendar = undefined, referenceISODay = 1) {
         if (new.target === undefined) throw TE("Constructor Temporal.PlainYearMonth requires 'new'");
         const y = toIntTrunc(isoYear, 'isoYear'), m = toIntTrunc(isoMonth, 'isoMonth');
-        calendarId(calendar);
+        const cal = calendarId(calendar);
         const d = toIntTrunc(referenceISODay, 'referenceISODay');
         if (!isoDateValid(y, m, d)) throw RE('not a valid ISO date');
-        slots.set(this, { kind: 'PlainYearMonth', y, m, d });
+        slots.set(this, { kind: 'PlainYearMonth', y, m, d, cal });
       }
       static from(item, options = undefined) {
         if (isObj(item)) {
-          if (kindOf(item) === 'PlainYearMonth') { overflowOption(optionsObject(options)); const s = slots.get(item); return newYearMonth(s.y, s.m, s.d); }
-          calendarId(item.calendar === undefined ? undefined : calendarOf(item.calendar));
+          if (kindOf(item) === 'PlainYearMonth') { overflowOption(optionsObject(options)); const s = slots.get(item); return newYearMonth(s.y, s.m, s.d, undefined, s.cal); }
+          const cal = calendarId(item.calendar === undefined ? undefined : calendarOf(item.calendar));
+          if (!isoCal(cal)) {
+            const [f] = readFields(item, ['era', 'eraYear', 'month', 'monthCode', 'year'], []);
+            const r = calFields(cal, f, overflowOption(optionsObject(options)), 2);
+            return newYearMonth(r[0], r[1], r[2], undefined, cal);
+          }
           const [f] = readFields(item, ['month', 'monthCode', 'year'], ['year']);
           const overflow = overflowOption(optionsObject(options));
           const m = resolveMonth(f);
@@ -12428,6 +12504,7 @@
         if (typeof item !== 'string') throw TE('a year-month is required');
         const p = parseDateString(/^[+-]?\d{4,6}-?\d\d$/.test(item) ? item + (item.includes('-', 1) ? '-01' : '01') : item);
         overflowOption(optionsObject(options));
+        if (!isoCal(p.cal)) return toYearMonthOf({ y: p[0], m: p[1], d: p[2], cal: p.cal });
         return newYearMonth(p[0], p[1], 1);
       }
       get year() { return get(this, 'PlainYearMonth', 'year').y; }
@@ -12440,14 +12517,15 @@
       get inLeapYear() { const s = get(this, 'PlainYearMonth', 'inLeapYear'); return T(1, s.y, s.m, 1)[6]; }
       get era() { get(this, 'PlainYearMonth', 'era'); return undefined; }
       get eraYear() { get(this, 'PlainYearMonth', 'eraYear'); return undefined; }
-      equals(other) { const s = get(this, 'PlainYearMonth', 'equals'), o = slots.get(PlainYearMonth.from(other)); return s.y === o.y && s.m === o.m && s.d === o.d; }
+      equals(other) { const s = get(this, 'PlainYearMonth', 'equals'), o = slots.get(PlainYearMonth.from(other)); return s.y === o.y && s.m === o.m && s.d === o.d && s.cal === o.cal; }
       with(like, options = undefined) {
         const s = get(this, 'PlainYearMonth', 'with');
         if (!isObj(like)) throw TE('with needs an object');
         rejectTemporalLike(like);
-        const [f, any] = readFields(like, ['month', 'monthCode', 'year'], []);
+        const [f, any] = readFields(like, isoCal(s.cal) ? ['month', 'monthCode', 'year'] : ['era', 'eraYear', 'month', 'monthCode', 'year'], []);
         if (!any) throw TE('with needs at least one field');
         const overflow = overflowOption(optionsObject(options));
+        if (!isoCal(s.cal)) { const r = calFields(s.cal, calMerge(s, f), overflow, 2); return newYearMonth(r[0], r[1], r[2], undefined, s.cal); }
         const merged = { year: f.year === undefined ? s.y : f.year };
         if (f.month !== undefined || f.monthCode !== undefined) { merged.month = f.month; merged.monthCode = f.monthCode; } else merged.month = s.m;
         const m = resolveMonth(merged);
@@ -12462,6 +12540,7 @@
         const s = get(this, 'PlainYearMonth', 'toPlainDate');
         if (!isObj(item)) throw TE('toPlainDate needs an object with day');
         const [f] = readFields(item, ['day'], ['day']);
+        if (!isoCal(s.cal)) { const x = calFacts(s); const r = calFields(s.cal, { year: x[0], monthCode: x[2], day: f.day }, 'constrain', 1); return newDate(r[0], r[1], r[2], undefined, s.cal); }
         const [y, m, d] = regulate(s.y, s.m, f.day, 'constrain');
         return newDate(y, m, d);
       }
@@ -12469,10 +12548,10 @@
         const s = get(this, 'PlainYearMonth', 'toString');
         const cal = calendarNameOption(optionsObject(options));
         const base = T(9, s.y, s.m, s.d);
-        if (cal === 'always' || cal === 'critical') return base + (cal === 'critical' ? '[!u-ca=iso8601]' : '[u-ca=iso8601]');
+        if (!isoCal(s.cal) || cal === 'always' || cal === 'critical') return base + calAnno(s.cal, cal);
         return base.slice(0, base.length - 3);
       }
-      toJSON() { const s = get(this, 'PlainYearMonth', 'toJSON'); const b = T(9, s.y, s.m, s.d); return b.slice(0, b.length - 3); }
+      toJSON() { const s = get(this, 'PlainYearMonth', 'toJSON'); const b = T(9, s.y, s.m, s.d); return isoCal(s.cal) ? b.slice(0, b.length - 3) : b + calAnno(s.cal, 'auto'); }
       toLocaleString() { const s = get(this, 'PlainYearMonth', 'toLocaleString'); const b = T(9, s.y, s.m, s.d); return b.slice(0, b.length - 3); }
       valueOf() { throw TE('use Temporal.PlainYearMonth.compare to compare year-months'); }
       static compare(one, two) {
@@ -12483,11 +12562,17 @@
     // PlainYearMonth's limits: -271821-04 to 275760-09
     const ymWithin = (y, m) => !(y < -271821 || (y === -271821 && m < 4) || y > 275760 || (y === 275760 && m > 9));
     const checkedYearMonth = (y, m) => { if (!ymWithin(y, m)) throw RE('the year-month is outside the range Temporal supports'); return newYearMonth(y, m, 1); };
+    calGetters(PlainYearMonth, 'PlainYearMonth', DATE_GETTERS);
     const yearMonthAdd = (self, durationLike, options, sign, what) => {
       const s = get(self, 'PlainYearMonth', what);
       const f = slots.get(toDuration(durationLike)).f.map(v => v * sign);
       const overflow = overflowOption(optionsObject(options));
       if (f.slice(2).some(v => v !== 0)) throw RE('a PlainYearMonth adds years and months only');
+      if (!isoCal(s.cal)) {
+        const r = addCal(s.cal, s.y, s.m, s.d, f[0], f[1], 0, 0, overflow === 'reject');
+        if (r === null) throw RE('the result is not a valid date');
+        return toYearMonthOf({ y: r[0], m: r[1], d: r[2], cal: s.cal });
+      }
       const r = T(2, s.y, s.m, 1, f[0], f[1], 0, 0, overflow === 'reject');
       if (r === null) throw RE('the result is not a valid date');
       return checkedYearMonth(r[0], r[1]);
@@ -12503,9 +12588,10 @@
       const largest = lu === 'auto' ? 'year' : lu;
       if (unitIndex(largest) > unitIndex(su)) throw RE('largestUnit is smaller than smallestUnit');
       if (sign < 0) mode = negateMode(mode);
-      if (s.y === o2.y && s.m === o2.m) return newDuration([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-      const a = { y: s.y, m: s.m, d: 1 }, b = { y: o2.y, m: o2.m, d: 1 };
-      const r = T(3, a.y, a.m, 1, b.y, b.m, 1, unitIndex(largest));
+      sameCal(s, o2);
+      if (s.y === o2.y && s.m === o2.m && s.d === o2.d) return newDuration([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+      const a = { y: s.y, m: s.m, d: isoCal(s.cal) ? 1 : s.d, cal: s.cal }, b = { y: o2.y, m: o2.m, d: isoCal(s.cal) ? 1 : o2.d };
+      const r = untilCal(s.cal, a, b, unitIndex(largest));
       let f = [r[0], r[1], 0, 0, 0, 0, 0, 0, 0, 0];
       if (su !== 'month' || inc !== 1) f = nudgeCalendar(a, b, f, su, inc, mode, unitIndex(largest));
       if (sign < 0) f = f.map(v => v === 0 ? 0 : -v);
@@ -12515,15 +12601,20 @@
       constructor(isoMonth, isoDay, calendar = undefined, referenceISOYear = 1972) {
         if (new.target === undefined) throw TE("Constructor Temporal.PlainMonthDay requires 'new'");
         const m = toIntTrunc(isoMonth, 'isoMonth'), d = toIntTrunc(isoDay, 'isoDay');
-        calendarId(calendar);
+        const cal = calendarId(calendar);
         const y = toIntTrunc(referenceISOYear, 'referenceISOYear');
         if (!isoDateValid(y, m, d)) throw RE('not a valid ISO date');
-        slots.set(this, { kind: 'PlainMonthDay', y, m, d });
+        slots.set(this, { kind: 'PlainMonthDay', y, m, d, cal });
       }
       static from(item, options = undefined) {
         if (isObj(item)) {
-          if (kindOf(item) === 'PlainMonthDay') { overflowOption(optionsObject(options)); const s = slots.get(item); return newMonthDay(s.m, s.d, s.y); }
-          calendarId(item.calendar === undefined ? undefined : calendarOf(item.calendar));
+          if (kindOf(item) === 'PlainMonthDay') { overflowOption(optionsObject(options)); const s = slots.get(item); return newMonthDay(s.m, s.d, s.y, undefined, s.cal); }
+          const cal = calendarId(item.calendar === undefined ? undefined : calendarOf(item.calendar));
+          if (!isoCal(cal)) {
+            const [f] = readFields(item, CAL_FIELDS, ['day']);
+            const r = calFields(cal, f, overflowOption(optionsObject(options)), 3);
+            return newMonthDay(r[1], r[2], r[0], undefined, cal);
+          }
           const [f] = readFields(item, ['day', 'month', 'monthCode', 'year'], ['day']);
           const overflow = overflowOption(optionsObject(options));
           if (f.monthCode === undefined && f.year === undefined && f.month !== undefined) throw TE('a month needs a year here; give monthCode');
@@ -12536,19 +12627,27 @@
         if (md) { const m = +md[1], d = +md[2]; if (!isoDateValid(1972, m, d)) throw RE(`'${item}' is not a month-day`); overflowOption(optionsObject(options)); return newMonthDay(m, d, 1972); }
         const p = parseDateString(item);
         overflowOption(optionsObject(options));
+        if (!isoCal(p.cal)) return toMonthDayOf({ y: p[0], m: p[1], d: p[2], cal: p.cal });
         return newMonthDay(p[1], p[2], 1972);
       }
       get monthCode() { return monthCodeOf(get(this, 'PlainMonthDay', 'monthCode').m); }
       get day() { return get(this, 'PlainMonthDay', 'day').d; }
       get calendarId() { get(this, 'PlainMonthDay', 'calendarId'); return 'iso8601'; }
-      equals(other) { const s = get(this, 'PlainMonthDay', 'equals'), o = slots.get(PlainMonthDay.from(other)); return s.y === o.y && s.m === o.m && s.d === o.d; }
+      equals(other) { const s = get(this, 'PlainMonthDay', 'equals'), o = slots.get(PlainMonthDay.from(other)); return s.y === o.y && s.m === o.m && s.d === o.d && s.cal === o.cal; }
       with(like, options = undefined) {
         const s = get(this, 'PlainMonthDay', 'with');
         if (!isObj(like)) throw TE('with needs an object');
         rejectTemporalLike(like);
-        const [f, any] = readFields(like, ['day', 'month', 'monthCode', 'year'], []);
+        const [f, any] = readFields(like, isoCal(s.cal) ? ['day', 'month', 'monthCode', 'year'] : CAL_FIELDS, []);
         if (!any) throw TE('with needs at least one field');
         const overflow = overflowOption(optionsObject(options));
+        if (!isoCal(s.cal)) {
+          const x = calFacts(s), m = { monthCode: x[2], day: x[3] };
+          if (f.month !== undefined || f.monthCode !== undefined) m.monthCode = undefined;
+          for (const k of CAL_FIELDS) if (f[k] !== undefined) m[k] = f[k];
+          const r = calFields(s.cal, m, overflow, 3);
+          return newMonthDay(r[1], r[2], r[0], undefined, s.cal);
+        }
         const merged = { day: f.day === undefined ? s.d : f.day, year: f.year };
         if (f.month !== undefined || f.monthCode !== undefined) { merged.month = f.month; merged.monthCode = f.monthCode; } else merged.monthCode = monthCodeOf(s.m);
         if (merged.monthCode === undefined && merged.year === undefined) throw TE('a month needs a year here; give monthCode');
@@ -12559,6 +12658,12 @@
       toPlainDate(item) {
         const s = get(this, 'PlainMonthDay', 'toPlainDate');
         if (!isObj(item)) throw TE('toPlainDate needs an object with year');
+        if (!isoCal(s.cal)) {
+          const [f] = readFields(item, ['era', 'eraYear', 'year'], []);
+          const x = calFacts(s);
+          const r = calFields(s.cal, { year: f.year, era: f.era, eraYear: f.eraYear, monthCode: x[2], day: x[3] }, 'constrain', 1);
+          return newDate(r[0], r[1], r[2], undefined, s.cal);
+        }
         const [f] = readFields(item, ['year'], ['year']);
         const [y, m, d] = regulate(f.year, s.m, s.d, 'constrain');
         return newDate(y, m, d);
@@ -12566,13 +12671,14 @@
       toString(options = undefined) {
         const s = get(this, 'PlainMonthDay', 'toString');
         const cal = calendarNameOption(optionsObject(options));
-        if (cal === 'always' || cal === 'critical') return T(9, s.y, s.m, s.d) + (cal === 'critical' ? '[!u-ca=iso8601]' : '[u-ca=iso8601]');
+        if (!isoCal(s.cal) || cal === 'always' || cal === 'critical') return T(9, s.y, s.m, s.d) + calAnno(s.cal, cal);
         return pad2(s.m) + '-' + pad2(s.d);
       }
-      toJSON() { const s = get(this, 'PlainMonthDay', 'toJSON'); return pad2(s.m) + '-' + pad2(s.d); }
+      toJSON() { const s = get(this, 'PlainMonthDay', 'toJSON'); return isoCal(s.cal) ? pad2(s.m) + '-' + pad2(s.d) : T(9, s.y, s.m, s.d) + calAnno(s.cal, 'auto'); }
       toLocaleString() { const s = get(this, 'PlainMonthDay', 'toLocaleString'); return pad2(s.m) + '-' + pad2(s.d); }
       valueOf() { throw TE('PlainMonthDay cannot be compared with relational operators'); }
     }
+    calGetters(PlainMonthDay, 'PlainMonthDay', ['calendarId', 'monthCode', 'day']);
 
     // ---- Instant (epoch nanoseconds, a BigInt)
     const NS_LIMIT = 8640000000000000000000n;
@@ -12713,9 +12819,9 @@
       return { y: d[0], m: d[1], d: d[2], t: b.slice(1) };
     };
     const epochOf = (y, m, d, t, off) => BigInt(T(4, y, m, d)) * NS_PER_DAY + timeNs(t) - off;
-    const newZoned = (ns, tz, nt) => {
+    const newZoned = (ns, tz, nt, cal = 'iso8601') => {
       if (ns < -NS_LIMIT || ns > NS_LIMIT) throw RE('the instant is outside the range Temporal supports');
-      return make(ZonedDateTime, 'ZonedDateTime', Object.assign({ ns, tz: tz.id, off: tz.off }, localOf(ns, tz.off)), nt);
+      return make(ZonedDateTime, 'ZonedDateTime', Object.assign({ ns, tz: tz.id, off: tz.off, cal }, localOf(ns, tz.off)), nt);
     };
     const zonedOptions = options => {
       const o = optionsObject(options);
@@ -12735,31 +12841,33 @@
     };
     const toZoned = (item, options) => {
       if (isObj(item)) {
-        if (kindOf(item) === 'ZonedDateTime') { zonedOptions(options); const s = slots.get(item); return newZoned(s.ns, { id: s.tz, off: s.off }); }
-        calendarId(item.calendar === undefined ? undefined : calendarOf(item.calendar));
-        const [f] = readFields(item, ['day', 'hour', 'microsecond', 'millisecond', 'minute', 'month', 'monthCode', 'nanosecond', 'offset', 'second', 'timeZone', 'year'], ['day', 'year']);
+        if (kindOf(item) === 'ZonedDateTime') { zonedOptions(options); const s = slots.get(item); return newZoned(s.ns, { id: s.tz, off: s.off }, undefined, s.cal); }
+        const cal = calendarId(item.calendar === undefined ? undefined : calendarOf(item.calendar));
+        const [f] = readFields(item, isoCal(cal) ? ['day', 'hour', 'microsecond', 'millisecond', 'minute', 'month', 'monthCode', 'nanosecond', 'offset', 'second', 'timeZone', 'year'] :
+          ['day', 'era', 'eraYear', 'hour', 'microsecond', 'millisecond', 'minute', 'month', 'monthCode', 'nanosecond', 'offset', 'second', 'timeZone', 'year'], isoCal(cal) ? ['day', 'year'] : ['day']);
         if (f.timeZone === undefined) throw TE('timeZone is required');
         const tz = tzOf(f.timeZone);
         const { offset, overflow } = zonedOptions(options);
-        const m = resolveMonth(f);
-        const [y, mm, d] = regulate(f.year, m, f.day, overflow);
+        let y, mm, d;
+        if (!isoCal(cal)) [y, mm, d] = calFields(cal, f, overflow, 1);
+        else { const m = resolveMonth(f); [y, mm, d] = regulate(f.year, m, f.day, overflow); }
         const t = regulateTime([f.hour, f.minute, f.second, f.millisecond, f.microsecond, f.nanosecond].map(v => v === undefined ? 0 : v), overflow);
         let offNs;
         if (f.offset !== undefined) { const r = T(15, f.offset); if (r === null || /^[+-]?$/.test(f.offset)) { const q = /^[+-]\d\d(:?\d\d(:?\d\d([.,]\d{1,9})?)?)?$/.test(f.offset) ? T(7, '00:00' + f.offset) : null; if (q === null) throw RE(`'${f.offset}' is not an offset`); offNs = BigInt(q[10]); } else offNs = BigInt(r[1]); }
-        return newZoned(interpret(y, mm, d, t, tz, offNs, offset), tz);
+        return newZoned(interpret(y, mm, d, t, tz, offNs, offset), tz, undefined, cal);
       }
       if (typeof item !== 'string') throw TE('a zoned date-time is required');
       const p = T(6, item);
       if (p === null) throw RE(`'${item}' is not an ISO 8601 date-time`);
       if (p[11] === '') throw RE('a zoned date-time string needs a [time zone] annotation');
-      checkCalendarAnnotation(p[12]);
+      const cal = checkCalendarAnnotation(p[12]);
       if (!isoDateValid(p[0], p[1], p[2])) throw RE(`'${item}' is not a valid date`);
       const tz = tzOf(p[11]);
       const { offset } = zonedOptions(options);
       const t = p[4] ? timeFromParts(p) : [0, 0, 0, 0, 0, 0];
       const offNs = p[9] === 2 ? BigInt(p[10]) : p[9] === 1 ? undefined : undefined;
       const ns = p[9] === 1 ? epochOf(p[0], p[1], p[2], t, 0n) : interpret(p[0], p[1], p[2], t, tz, offNs, offset);
-      return newZoned(ns, tz);
+      return newZoned(ns, tz, undefined, cal);
     };
     class ZonedDateTime {
       constructor(epochNanoseconds, timeZone, calendar = undefined) {
@@ -12769,9 +12877,9 @@
         if (typeof timeZone !== 'string') throw TE('the time zone is a string');
         const r = T(15, timeZone);
         if (r === null) throw RE(`unknown time zone '${timeZone}'`);
-        calendarId(calendar);
+        const cal = calendarId(calendar);
         const off = BigInt(r[1]);
-        slots.set(this, Object.assign({ kind: 'ZonedDateTime', ns, tz: r[0] === 0 ? 'UTC' : T(16, off, false), off }, localOf(ns, off)));
+        slots.set(this, Object.assign({ kind: 'ZonedDateTime', ns, tz: r[0] === 0 ? 'UTC' : T(16, off, false), off, cal }, localOf(ns, off)));
       }
       static from(item, options = undefined) { return toZoned(item, options); }
       static compare(one, two) { const a = slots.get(toZoned(one)).ns, b = slots.get(toZoned(two)).ns; return a < b ? -1 : a > b ? 1 : 0; }
@@ -12781,7 +12889,7 @@
       get epochMilliseconds() { const ns = get(this, 'ZonedDateTime', 'epochMilliseconds').ns; return Number(ns / 1000000n - (ns % 1000000n < 0n ? 1n : 0n)); }
       get epochNanoseconds() { return get(this, 'ZonedDateTime', 'epochNanoseconds').ns; }
       get hoursInDay() { get(this, 'ZonedDateTime', 'hoursInDay'); return 24; }
-      equals(other) { const s = get(this, 'ZonedDateTime', 'equals'), o = slots.get(toZoned(other)); return s.ns === o.ns && s.tz === o.tz; }
+      equals(other) { const s = get(this, 'ZonedDateTime', 'equals'), o = slots.get(toZoned(other)); return s.ns === o.ns && s.tz === o.tz && s.cal === o.cal; }
       with(like, options = undefined) {
         const s = get(this, 'ZonedDateTime', 'with');
         if (!isObj(like)) throw TE('with needs an object');
@@ -12797,9 +12905,9 @@
         const tz = { id: s.tz, off: s.off };
         return newZoned(interpret(y, mm, d, t, tz, f.offset === undefined ? s.off : BigInt((T(7, '00:00' + f.offset) || (() => { throw RE('not an offset'); })())[10]), offset), tz);
       }
-      withPlainTime(time = undefined) { const s = get(this, 'ZonedDateTime', 'withPlainTime'); const t = time === undefined ? [0, 0, 0, 0, 0, 0] : slots.get(toTime(time)).t; return newZoned(epochOf(s.y, s.m, s.d, t, s.off), { id: s.tz, off: s.off }); }
-      withTimeZone(timeZone) { const s = get(this, 'ZonedDateTime', 'withTimeZone'); return newZoned(s.ns, tzOf(timeZone)); }
-      withCalendar(calendar) { const s = get(this, 'ZonedDateTime', 'withCalendar'); if (calendar === undefined) throw TE('a calendar is required'); calendarOf(calendar); return newZoned(s.ns, { id: s.tz, off: s.off }); }
+      withPlainTime(time = undefined) { const s = get(this, 'ZonedDateTime', 'withPlainTime'); const t = time === undefined ? [0, 0, 0, 0, 0, 0] : slots.get(toTime(time)).t; return newZoned(epochOf(s.y, s.m, s.d, t, s.off), { id: s.tz, off: s.off }, undefined, s.cal); }
+      withTimeZone(timeZone) { const s = get(this, 'ZonedDateTime', 'withTimeZone'); return newZoned(s.ns, tzOf(timeZone), undefined, s.cal); }
+      withCalendar(calendar) { const s = get(this, 'ZonedDateTime', 'withCalendar'); if (calendar === undefined) throw TE('a calendar is required'); return newZoned(s.ns, { id: s.tz, off: s.off }, undefined, calendarId(calendarOf(calendar))); }
       add(duration, options = undefined) { return zonedAdd(this, duration, options, 1, 'add'); }
       subtract(duration, options = undefined) { return zonedAdd(this, duration, options, -1, 'subtract'); }
       until(other, options = undefined) { return zonedDifference(this, other, options, 1, 'until'); }
@@ -12808,9 +12916,9 @@
         const s = get(this, 'ZonedDateTime', 'round');
         const local = newDateTime(s.y, s.m, s.d, s.t.slice());
         const r = slots.get(apply(PlainDateTime.prototype.round, local, [roundTo]));
-        return newZoned(epochOf(r.y, r.m, r.d, r.t, s.off), { id: s.tz, off: s.off });
+        return newZoned(epochOf(r.y, r.m, r.d, r.t, s.off), { id: s.tz, off: s.off }, undefined, s.cal);
       }
-      startOfDay() { const s = get(this, 'ZonedDateTime', 'startOfDay'); return newZoned(epochOf(s.y, s.m, s.d, [0, 0, 0, 0, 0, 0], s.off), { id: s.tz, off: s.off }); }
+      startOfDay() { const s = get(this, 'ZonedDateTime', 'startOfDay'); return newZoned(epochOf(s.y, s.m, s.d, [0, 0, 0, 0, 0, 0], s.off), { id: s.tz, off: s.off }, undefined, s.cal); }
       getTimeZoneTransition(direction) {
         get(this, 'ZonedDateTime', 'getTimeZoneTransition');
         if (direction === undefined) throw TE('a direction is required');
@@ -12820,9 +12928,9 @@
         return null;
       }
       toInstant() { return newInstant(get(this, 'ZonedDateTime', 'toInstant').ns); }
-      toPlainDate() { const s = get(this, 'ZonedDateTime', 'toPlainDate'); return newDate(s.y, s.m, s.d); }
+      toPlainDate() { const s = get(this, 'ZonedDateTime', 'toPlainDate'); return newDate(s.y, s.m, s.d, undefined, s.cal); }
       toPlainTime() { return newTime(get(this, 'ZonedDateTime', 'toPlainTime').t.slice()); }
-      toPlainDateTime() { const s = get(this, 'ZonedDateTime', 'toPlainDateTime'); return newDateTime(s.y, s.m, s.d, s.t.slice()); }
+      toPlainDateTime() { const s = get(this, 'ZonedDateTime', 'toPlainDateTime'); return newDateTime(s.y, s.m, s.d, s.t.slice(), undefined, s.cal); }
       toString(options = undefined) {
         const s = get(this, 'ZonedDateTime', 'toString');
         const o = optionsObject(options);
@@ -12842,8 +12950,7 @@
       let r = T(9, l.y, l.m, l.d) + 'T' + formatTime(l.t, p.precision);
       if (offOpt !== 'never') r += T(16, s.off, false);
       if (tzName !== 'never') r += (tzName === 'critical' ? '[!' : '[') + s.tz + ']';
-      if (cal === 'always' || cal === 'critical') r += cal === 'critical' ? '[!u-ca=iso8601]' : '[u-ca=iso8601]';
-      return r;
+      return r + calAnno(s.cal, cal);
     };
     const zonedAdd = (self, durationLike, options, sign, what) => {
       const s = get(self, 'ZonedDateTime', what);
@@ -12851,11 +12958,11 @@
       const overflow = overflowOption(optionsObject(options));
       let ns = s.ns;
       if (f[0] || f[1] || f[2] || f[3]) {
-        const r = T(2, s.y, s.m, s.d, f[0], f[1], f[2], f[3], overflow === 'reject');
+        const r = addCal(s.cal, s.y, s.m, s.d, f[0], f[1], f[2], f[3], overflow === 'reject');
         if (r === null) throw RE('the result is not a valid date');
         ns = epochOf(r[0], r[1], r[2], s.t, s.off);
       }
-      return newZoned(ns + durTimeNs(f, false), { id: s.tz, off: s.off });
+      return newZoned(ns + durTimeNs(f, false), { id: s.tz, off: s.off }, undefined, s.cal);
     };
     const zonedDifference = (self, other, options, sign, what) => {
       const s = get(self, 'ZonedDateTime', what);
@@ -12873,14 +12980,15 @@
         const a = newInstant(s.ns), b = newInstant(o2.ns);
         return apply(sign > 0 ? Instant.prototype.until : Instant.prototype.since, a, [b, opts]);
       }
-      const a = newDateTime(s.y, s.m, s.d, s.t.slice());
+      sameCal(s, o2);
+      const a = newDateTime(s.y, s.m, s.d, s.t.slice(), undefined, s.cal);
       const bl = localOf(o2.ns, s.off);
-      const b = newDateTime(bl.y, bl.m, bl.d, bl.t);
+      const b = newDateTime(bl.y, bl.m, bl.d, bl.t, undefined, s.cal);
       return dateTimeDifference(a, b, opts, sign, what);
     };
     for (const k of ['year', 'month', 'monthCode', 'day', 'dayOfWeek', 'dayOfYear', 'weekOfYear', 'yearOfWeek', 'daysInWeek', 'daysInMonth', 'daysInYear', 'monthsInYear', 'inLeapYear', 'calendarId', 'era', 'eraYear']) {
       const g = Object.getOwnPropertyDescriptor(PlainDate.prototype, k).get;
-      Object.defineProperty(ZonedDateTime.prototype, k, { get: { [k]() { const s = get(this, 'ZonedDateTime', k); return apply(g, newDate(s.y, s.m, s.d), []); } }[k], configurable: true });
+      Object.defineProperty(ZonedDateTime.prototype, k, { get: { [k]() { const s = get(this, 'ZonedDateTime', k); return apply(g, newDate(s.y, s.m, s.d, undefined, s.cal), []); } }[k], configurable: true });
     }
     for (const k of ['hour', 'minute', 'second', 'millisecond', 'microsecond', 'nanosecond']) {
       const i = TIME_UNITS.indexOf(k);
@@ -12891,7 +12999,7 @@
     Object.defineProperty(PlainDateTime.prototype, 'toZonedDateTime', { value: function toZonedDateTime(timeZone, options = undefined) {
       const s = get(this, 'PlainDateTime', 'toZonedDateTime'); const tz = tzOf(timeZone);
       stringOption(optionsObject(options), 'disambiguation', ['compatible', 'earlier', 'later', 'reject'], 'compatible');
-      return newZoned(epochOf(s.y, s.m, s.d, s.t, tz.off), tz); }, writable: true, configurable: true });
+      return newZoned(epochOf(s.y, s.m, s.d, s.t, tz.off), tz, undefined, s.cal); }, writable: true, configurable: true });
     Object.defineProperty(PlainDate.prototype, 'toZonedDateTime', { value: function toZonedDateTime(item) {
       const s = get(this, 'PlainDate', 'toZonedDateTime');
       let tz, t = [0, 0, 0, 0, 0, 0];
@@ -12899,7 +13007,7 @@
         const tzv = item.timeZone;
         if (tzv === undefined) tz = tzOf(item); else { tz = tzOf(tzv); const pt = item.plainTime; if (pt !== undefined) t = slots.get(toTime(pt)).t; }
       } else tz = tzOf(item);
-      return newZoned(epochOf(s.y, s.m, s.d, t, tz.off), tz); }, writable: true, configurable: true });
+      return newZoned(epochOf(s.y, s.m, s.d, t, tz.off), tz, undefined, s.cal); }, writable: true, configurable: true });
     Now.zonedDateTimeISO = function zonedDateTimeISO(tz = undefined) { return newZoned(nowNs(), tz === undefined ? { id: 'UTC', off: 0n } : tzOf(tz)); };
     // ---- the namespace, as Web IDL-like built-ins: methods writable and configurable, not enumerable
     const tag = (C, name) => {
