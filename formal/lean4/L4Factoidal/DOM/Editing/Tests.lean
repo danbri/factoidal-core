@@ -150,6 +150,9 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
   "<p>abc</p><select><option>def</option><option>ghi</option></select><p>jkl</p>"
 #guard run "<p>ab[c</p><select><option>d]ef</option></select>" [("delete", "")] ==
   "<p>abc</p><select><option>def</option></select>"
+-- Enter with the caret in an option splits before the select
+#guard run "<div><select><option>{}abc</option></select></div>" [("insertparagraph", "")] ==
+  "<div><br></div><div><select><option>abc</option></select></div>"
 -- an emptied inline editing host alone on its line keeps a `br`; after text it does not
 -- (editing/other/trailing-linebreak-of-inline-editing-host.tentative.html)
 def inlineHostPage (before after : String) : String :=

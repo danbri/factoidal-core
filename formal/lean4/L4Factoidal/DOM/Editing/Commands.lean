@@ -140,10 +140,31 @@ def leaveVoid (d : Dom) (bp : BP) : BP :=
     | none => bp
   else bp
 
+/-- A boundary point in a `select` (in it, or in an option or optgroup of it) moved to the
+point before the outermost such `select`. -/
+def leaveSelect (d : Dom) (bp : BP) : BP :=
+  match (chain d bp.node).toList.find? (fun a => isHtml d a ["select"]) with
+  | some sel =>
+    match parentOf d sel with
+    | some p => ⟨p, indexOf d sel⟩
+    | none => bp
+  | none => bp
+
 /-- `document.execCommand(command, showUI, value)`: the command name in any case. -/
 def execCommand (command value : String) : M Bool := do
   let command := lower command
   if !isSupported command then return false
+  -- a new paragraph or line from a caret in a `select` (which is replaced, and whose content
+  -- is not editable, `isSelectPart`) is made before the select (browsers; WPT
+  -- editing/other/insertparagraph-in-non-splittable-element.html, issue
+  -- https://github.com/danbri/factoidal-core/issues/1558)
+  if command == "insertparagraph" || command == "insertlinebreak" then
+    let e ← get
+    if hasActive e then
+      let r := activeOf e
+      if r.collapsed then
+        let bp := leaveSelect e.dom r.start
+        if bp != r.start then setActive ⟨bp, bp⟩
   if !(← rd fun e => isEnabled e command) then return false
   if !miscCommands.contains command then
     let e ← get
