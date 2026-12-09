@@ -393,6 +393,83 @@
      "script_errors": []
     }
    }
+  },
+  "04-svg": {
+   "demo": "04-svg",
+   "drawings": {
+    "desktop": [
+     {
+      "path": "html/body[0]/div[0]/svg[0]",
+      "pixels": 299628,
+      "share": 0.0027500767618513625
+     },
+     {
+      "path": "html/body[0]/div[1]/svg[0]",
+      "pixels": 217710,
+      "share": 0.009305957466354325
+     },
+     {
+      "path": "html/body[0]/div[2]/svg[0]",
+      "pixels": 272322,
+      "share": 0.005401693583331498
+     },
+     {
+      "path": "html/body[0]/div[3]/svg[0]",
+      "pixels": 245016,
+      "share": 0.007860711137231854
+     }
+    ],
+    "phone": [
+     {
+      "path": "html/body[0]/div[0]/svg[0]",
+      "pixels": 60756,
+      "share": 0.006369741260122457
+     },
+     {
+      "path": "html/body[0]/div[1]/svg[0]",
+      "pixels": 43824,
+      "share": 0.006320737495436291
+     },
+     {
+      "path": "html/body[0]/div[2]/svg[0]",
+      "pixels": 55112,
+      "share": 0.004554362026418929
+     },
+     {
+      "path": "html/body[0]/div[3]/svg[0]",
+      "pixels": 49800,
+      "share": 0.009437751004016065
+     }
+    ]
+   },
+   "engine_commit": "82b74d3a5f0d60a5a8ddf8e3e79355536dcda4cd",
+   "pass": true,
+   "runs": {
+    "desktop": {
+     "agree": 0,
+     "differ": [],
+     "runs": 0
+    },
+    "phone": {
+     "agree": 0,
+     "differ": [],
+     "runs": 0
+    }
+   },
+   "variants": {
+    "desktop": {
+     "colours": 11,
+     "elements": 157,
+     "pass": true,
+     "script_errors": []
+    },
+    "phone": {
+     "colours": 13,
+     "elements": 157,
+     "pass": true,
+     "script_errors": []
+    }
+   }
   }
  },
  "layout": {
@@ -570,6 +647,65 @@
      "pages": 1,
      "pixel_diff_mean": 0.1737,
      "size_agreement_mean": 0.9514
+    }
+   }
+  },
+  "04-svg": {
+   "classes": {
+    "height": 1,
+    "position-y": 1,
+    "size-and-position": 14
+   },
+   "classes_by_display": {
+    "height:table-row-group": 1,
+    "position-y:inline": 1,
+    "size-and-position:block": 4,
+    "size-and-position:inline": 9,
+    "size-and-position:table-row-group": 1
+   },
+   "pairs": 2,
+   "rows": [
+    {
+     "box_agreement": 0.5,
+     "box_error": null,
+     "drawn_ref": 132,
+     "error": null,
+     "joined": 157,
+     "layout_similarity": 0.997,
+     "longest_row": 738,
+     "page": "04-svg",
+     "pixel_diff": 0.0254,
+     "size_agreement": 0.9167,
+     "variant": "desktop"
+    },
+    {
+     "box_agreement": 0.4545,
+     "box_error": null,
+     "drawn_ref": 132,
+     "error": null,
+     "joined": 157,
+     "layout_similarity": 0.822,
+     "longest_row": 354,
+     "page": "04-svg",
+     "pixel_diff": 0.0846,
+     "size_agreement": 0.9167,
+     "variant": "phone"
+    }
+   ],
+   "threshold": 32,
+   "tol_css_px": 4.0,
+   "variants": {
+    "desktop": {
+     "box_agreement_mean": 0.5,
+     "pages": 1,
+     "pixel_diff_mean": 0.0254,
+     "size_agreement_mean": 0.9167
+    },
+    "phone": {
+     "box_agreement_mean": 0.4545,
+     "pages": 1,
+     "pixel_diff_mean": 0.0846,
+     "size_agreement_mean": 0.9167
     }
    }
   }

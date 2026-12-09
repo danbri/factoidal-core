@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>SVG beside Chrome</title>
+<link rel="stylesheet" href="portfolio.css">
+<style>
+.art { background: #ffffff; border: 1px solid #dcd8cf; padding: 10px; margin: 10px 0; }
+.art svg { display: block; width: 100%; height: auto; }
+.art p { font-size: 15px; color: #5a6272; margin: 6px 0 0; }
+</style>
+</head>
+<body>
+<nav class="trail"><a href="index.html">Portfolio</a> <a href="evidence.html">All claims and evidence</a></nav>
+<p class="part">Part 1. Standards competence</p>
+<h1>SVG beside Chrome</h1>
+<!-- evidence:svg-claim-04-svg -->
+<p class="claim">In each of the 4 SVG drawings on this page, at least 99.1% of the pixels match Chrome's picture of the same drawing, at desktop and phone width.</p>
+<!-- /evidence -->
+<p>The drawings below are SVG in the page. The browser parses them and draws them with its own
+renderer; the same tool as on the other pages draws them in Chrome and compares the pixels of each
+drawing.</p>
+
+<h2>A landscape: gradients and curves</h2>
+<div class="art">
+<svg viewBox="0 0 400 220" width="400" height="220" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#1f4fa8"/><stop offset="0.6" stop-color="#7fa7d9"/><stop offset="1" stop-color="#f4d9a6"/>
+</linearGradient>
+<radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+<stop offset="0" stop-color="#fff6c8"/><stop offset="0.5" stop-color="#ffd25e"/><stop offset="1" stop-color="#ffd25e" stop-opacity="0"/>
+</radialGradient>
+<linearGradient id="hill1" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#5d9a5a"/><stop offset="1" stop-color="#2f5d34"/>
+</linearGradient>
+<linearGradient id="hill2" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#3d7a4a"/><stop offset="1" stop-color="#1d3d26"/>
+</linearGradient>
+</defs>
+<rect x="0" y="0" width="400" height="220" fill="url(#sky)"/>
+<circle cx="300" cy="80" r="56" fill="url(#sun)"/>
+<path d="M0 150 C 60 110, 120 120, 180 140 S 300 110, 400 130 L 400 220 L 0 220 Z" fill="url(#hill1)"/>
+<path d="M0 185 C 80 160, 160 175, 240 170 S 360 150, 400 165 L 400 220 L 0 220 Z" fill="url(#hill2)"/>
+<path d="M60 60 q 8 -6 16 0 q 8 -6 16 0" fill="none" stroke="#14213d" stroke-width="2" stroke-linecap="round"/>
+<path d="M110 45 q 6 -5 12 0 q 6 -5 12 0" fill="none" stroke="#14213d" stroke-width="2" stroke-linecap="round"/>
+</svg>
+<p>Linear and radial gradients with several stops and stop opacity; cubic and quadratic Bézier curves.</p>
+</div>
+
+<h2>Strokes: joins, caps and dashes</h2>
+<div class="art">
+<svg viewBox="0 0 400 160" width="400" height="160" xmlns="http://www.w3.org/2000/svg">
+<g fill="none" stroke="#1f4fa8" stroke-width="14">
+<polyline points="20,130 60,40 100,130" stroke-linejoin="miter"/>
+<polyline points="140,130 180,40 220,130" stroke-linejoin="round"/>
+<polyline points="260,130 300,40 340,130" stroke-linejoin="bevel"/>
+</g>
+<g stroke="#c98a12" stroke-width="10">
+<line x1="30" y1="20" x2="110" y2="20" stroke-linecap="butt"/>
+<line x1="150" y1="20" x2="230" y2="20" stroke-linecap="round"/>
+<line x1="270" y1="20" x2="350" y2="20" stroke-linecap="square"/>
+</g>
+<path d="M20 150 H 380" stroke="#3d8a6b" stroke-width="4" stroke-dasharray="16 6 4 6"/>
+</svg>
+<p>Miter, round and bevel joins; butt, round and square caps; a dash pattern.</p>
+</div>
+
+<h2>Transforms, clipping, opacity and fill rules</h2>
+<div class="art">
+<svg viewBox="0 0 400 200" width="400" height="200" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<clipPath id="disc"><rect x="20" y="30" width="120" height="140"/></clipPath>
+</defs>
+<g clip-path="url(#disc)">
+<rect x="0" y="0" width="160" height="200" fill="#f4d9a6"/>
+<g fill="#1f4fa8">
+<rect x="10" y="20" width="140" height="14"/><rect x="10" y="50" width="140" height="14"/>
+<rect x="10" y="80" width="140" height="14"/><rect x="10" y="110" width="140" height="14"/>
+<rect x="10" y="140" width="140" height="14"/><rect x="10" y="170" width="140" height="14"/>
+</g>
+</g>
+<g transform="translate(230 100) rotate(-20)">
+<rect x="-50" y="-35" width="100" height="70" fill="#3d8a6b" opacity="0.85"/>
+<g transform="skewX(25)"><rect x="-30" y="-20" width="60" height="40" fill="#ffffff" opacity="0.6"/></g>
+</g>
+<g opacity="0.7">
+<circle cx="320" cy="70" r="38" fill="#c98a12"/>
+<circle cx="350" cy="105" r="38" fill="#8a5a12"/>
+</g>
+<path fill="#14213d" fill-rule="evenodd" d="M300 150 h 90 v 45 h -90 Z M 315 160 h 60 v 25 h -60 Z"/>
+</svg>
+<p>A clip path (a rectangle); nested rotate, translate and skew; group opacity; the even-odd fill rule.</p>
+</div>
+
+<h2>Text in SVG</h2>
+<div class="art">
+<svg viewBox="0 0 400 180" width="400" height="180" xmlns="http://www.w3.org/2000/svg">
+<defs><path id="arc" d="M 40 150 Q 200 10 360 150"/></defs>
+<path d="M 40 150 Q 200 10 360 150" fill="none" stroke="#dcd8cf" stroke-width="2"/>
+<text font-family="sans-serif" font-size="20" fill="#14213d"><textPath href="#arc">Text set along a quadratic curve</textPath></text>
+<text x="200" y="172" font-family="sans-serif" font-size="16" text-anchor="middle" fill="#8a5a12">text-anchor: middle</text>
+<text x="20" y="40" font-family="sans-serif" font-size="26" font-weight="bold" fill="#1f4fa8">SVG</text>
+<text x="380" y="40" font-family="serif" font-size="18" font-style="italic" text-anchor="end" fill="#3d8a6b">serif, italic</text>
+</svg>
+<p>Text on a path, anchored text, weights, styles and font families.</p>
+</div>
+
+<h2 id="compare-end">Chrome's picture and the difference</h2>
+<!-- evidence:layout-pictures-04-svg -->
+<div class="figure"><img src="img/04-svg-desktop.png" alt="This browser, Chrome and the difference, desktop width (1000 CSS px)" style="width:100%"><p class="caption">Desktop width (1000 CSS px): this browser (left), Chrome (middle), and Chrome's picture with a red outline on each box of this browser whose width or height differs from Chrome's by more than 4 CSS px (right). The pictures stop at this section.</p></div>
+<div class="figure"><img src="img/04-svg-phone.png" alt="This browser, Chrome and the difference, phone width (390 CSS px)" style="width:100%"><p class="caption">Phone width (390 CSS px): this browser (left), Chrome (middle), and Chrome's picture with a red outline on each box of this browser whose width or height differs from Chrome's by more than 4 CSS px (right). The pictures stop at this section.</p></div>
+<!-- /evidence -->
+<h2>The W3C SVG Tiny 1.2 suite</h2>
+<!-- evidence:svgtiny-04-svg -->
+<p>The W3C SVG Tiny 1.2 test suite has 496 files, each with a reference picture. The newest recorded pixel run (from <a href="https://github.com/danbri/factoidal-core/blob/main/tools/render-dashboard/history.jsonl">tools/render-dashboard/history.jsonl</a>, 2026-11-27, engine commit <code>37618475</code>; the run needs a GPU, so it is not made again for this page):</p><table class="data"><tr><th>Result</th><th class="n">Files</th></tr><tr><td>Match (the W3C picture, our bands)</td><td class="n">76</td></tr><tr><td>Close</td><td class="n">111</td></tr><tr><td>Mismatch</td><td class="n">126</td></tr><tr><td>Animated: first frame only, counted apart</td><td class="n">178</td></tr><tr><td>Refused</td><td class="n">4</td></tr><tr><td>Unavailable</td><td class="n">1</td></tr></table><p class="caption">Bands of <a href="https://github.com/danbri/factoidal-core/blob/main/tests/browser-wpt/svg-tiny-pixels.py">svg-tiny-pixels.py</a>; they are not a W3C verdict (W3C pass criteria are read by a person). Tracking: <a href="https://github.com/danbri/factoidal-core/issues/1166">issue 1166</a>.</p>
+<!-- /evidence -->
+<h2>SVG in the Web Platform Tests</h2>
+<div class="figure">
+<!-- evidence:area-bars-04-svg -->
+<svg viewBox="0 0 420 128" xmlns="http://www.w3.org/2000/svg" role="img">
+<text x="0" y="16" font-size="15" font-weight="bold" fill="#14213d">SVG (15,920 subtests)</text>
+<text x="0" y="39" font-size="14" fill="#1d2330">Foafnaut</text>
+<rect x="74" y="27" width="228.5" height="15" fill="#1f4fa8"/>
+<text x="308.5" y="39" font-size="14" fill="#1d2330">79.3%</text>
+<text x="0" y="61" font-size="14" fill="#1d2330">Chrome</text>
+<rect x="74" y="49" width="275.8" height="15" fill="#8a8f99"/>
+<text x="355.8" y="61" font-size="14" fill="#1d2330">95.8%</text>
+<text x="0" y="83" font-size="14" fill="#1d2330">Firefox</text>
+<rect x="74" y="71" width="280.6" height="15" fill="#b5651d"/>
+<text x="360.6" y="83" font-size="14" fill="#1d2330">97.4%</text>
+<text x="0" y="105" font-size="14" fill="#1d2330">Safari</text>
+<rect x="74" y="93" width="262.0" height="15" fill="#3d8a6b"/>
+<text x="342.0" y="105" font-size="14" fill="#1d2330">91.0%</text>
+</svg>
+<p class="caption">WPT subtests of these directories in the run of 9 December 2026. Chrome 158.0.8127.107, Firefox 161.0.1 and Safari 27.2: their runs on <a href="https://wpt.fyi/">wpt.fyi</a> at the same WPT commit (<a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/chrome-158.0.8127.107-linux-22.04-1eb9c180e0-summary_v2.json.gz">Chrome</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/firefox-161.0.1-linux-22.04-a802e59d5b-summary_v2.json.gz">Firefox</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/safari-27.2__22625.2.8.11.9_-mac-27.20-053986b402-summary_v2.json.gz">Safari</a> summary files). Every share is over the subtests that Chrome reports, so Chrome is favoured by the denominator.</p>
+<!-- /evidence -->
+</div>
+<!-- evidence:layout-limit-04-svg -->
+<div class="limit"><b>Known limits.</b> SVG text is drawn in the regular sans-serif face whatever its font-weight, font-style and serif family; a clip path must be one rectangle. (<a href="https://github.com/danbri/factoidal-core/issues/1574">issue 1574</a>) A polyline or polygon of more than 64 points is refused. (<a href="https://github.com/danbri/factoidal-core/issues/1571">issue 1571</a>)</div>
+<!-- /evidence -->
+<div class="evidence">
+<h2>Evidence</h2>
+<!-- evidence:svg-source-04-svg -->
+<p>Measured with <a href="https://github.com/danbri/factoidal-core/blob/main/tools/portfolio-check.py">tools/portfolio-check.py</a>: this browser's native engine (commit <code>82b74d3a</code>) and Chromium (Playwright build, font hinting off, the same font files) draw the page; inside Chrome's box of each drawing, a pixel differs when its colour is more than 32 of 255 levels from every pixel within 1 px of it in Chrome's picture.</p><ul><li>desktop width (1000 CSS px): pixels that differ, drawing by drawing: 0.28%, 0.93%, 0.54%, 0.79%.</li><li>phone width (390 CSS px): pixels that differ, drawing by drawing: 0.64%, 0.63%, 0.46%, 0.94%.</li></ul>
+<!-- /evidence -->
+</div>
+<nav class="next"><!-- evidence:nav-04-svg --><a href="index.html">Portfolio</a> <a href="03-scripts.html">Previous: Writing systems beside Chrome</a> <a href="evidence.html">All claims and evidence</a><!-- /evidence --></nav>
+</body>
+</html>

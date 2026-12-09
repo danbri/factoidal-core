@@ -111,6 +111,45 @@ def text_runs(out, demo):
     return res
 
 
+def drawings(out, demo):
+    """Each svg element inside a div of class "art": the share of its pixels (inside Chrome's box of the
+    svg, at the variant's scale) whose colour differs by more than 32 levels (largest channel) from
+    every pixel within 1 px in Chrome's picture. Anti-aliased edges of the two rasterisers differ
+    by less than that or within 1 px; a missing, moved or recoloured shape does not."""
+    from PIL import Image, ImageChops
+    res = {}
+    for v in VARIANTS:
+        def load(side):
+            data = json.loads((out / side / demo / v["name"] / "boxes.json").read_text())
+            return {e["path"]: e for e in data["elements"]}
+        ref, ours = load("chrome"), load("ours")
+        a = Image.open(out / "ours" / demo / v["name"] / "screenshot.png").convert("RGB")
+        b = Image.open(out / "chrome" / demo / v["name"] / "screenshot.png").convert("RGB")
+        k = v["scale"]
+        items = []
+        for path, r in ref.items():
+            parent = ref.get(path.rsplit("/", 1)[0])
+            if r["tag"] != "svg" or not parent or parent.get("cls") != "art":
+                continue
+            o = ours.get(path)
+            box = (int(r["x"] * k), int(r["y"] * k), int((r["x"] + r["w"]) * k), int((r["y"] + r["h"]) * k))
+            if o is None or abs(o["y"] - r["y"]) > 4 or abs(o["x"] - r["x"]) > 4:
+                items.append({"path": path, "share": None, "note": "box moved"})
+                continue
+            ca, cb = a.crop(box), b.crop(box)
+            diff = None
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    d1 = ImageChops.difference(ca, ImageChops.offset(cb, dx, dy))
+                    r1, g1, b1 = d1.split()
+                    m = ImageChops.lighter(ImageChops.lighter(r1, g1), b1)
+                    diff = m if diff is None else ImageChops.darker(diff, m)
+            bad = sum(1 for c in diff.getdata() if c > 32)
+            items.append({"path": path, "share": bad / max(1, ca.width * ca.height), "pixels": ca.width * ca.height})
+        res[v["name"]] = items
+    return res
+
+
 def engine_commit(lib):
     info = Path(lib).resolve().parent / "BUILD-INFO.json"
     if info.exists():
@@ -164,6 +203,7 @@ def main():
                         "--ours", str(ours), "--out", str(out / "diff")], check=True, timeout=600)
         result["layout_summary"] = str(out / "diff/summary.json")
         result["runs"] = text_runs(out, a.demo)
+        result["drawings"] = drawings(out, a.demo)
     print(json.dumps(result, indent=1))
     if a.record:
         rec = out / "capture.json"

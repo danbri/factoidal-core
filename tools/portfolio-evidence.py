@@ -57,6 +57,11 @@ DEMOS = [
                          "their consonant are drawn after it, and Thai is not broken into lines.", "issue": 1573},
                 {"text": "The English line with a Hebrew and an Arabic word differs because, in this test setup, "
                          "Chrome draws the Arabic word with unjoined letters; this browser joins them.", "issue": 1573}]},
+    {"id": "04-svg", "part": "Part 1. Standards competence", "title": "SVG beside Chrome", "listed": True,
+     "claim": "svg-claim-04-svg", "phones": {}, "pictures": True, "areas": ["svg"],
+     "limits": [{"text": "SVG text is drawn in the regular sans-serif face whatever its font-weight, font-style "
+                         "and serif family; a clip path must be one rectangle.", "issue": 1574},
+                {"text": "A polyline or polygon of more than 64 points is refused.", "issue": 1571}]},
 ]
 PARTS = ["Part 1. Standards competence", "Part 2. The real web on phones",
          "Part 3. What no other browser has", "Part 4. Evidence"]
@@ -498,7 +503,54 @@ def runs_claim(ev, i):
             f'{" and ".join(parts)} have the width and height that Chrome gives them, within 4 CSS px.</p>')
 
 
-PER_DEMO = {"theorems": theorems, "runs-claim": runs_claim,"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
+def svg_claim(ev, i):
+    dr = ev.get("captures", {}).get(i, {}).get("drawings")
+    if not dr:
+        return '<p class="claim">Not measured yet.</p>'
+    n = len(next(iter(dr.values())))
+    worst = max(d["share"] for v in dr.values() for d in v if d["share"] is not None)
+    moved = sum(1 for v in dr.values() for d in v if d["share"] is None)
+    extra = "" if not moved else f" ({moved} drawings moved and were not compared)"
+    return (f'<p class="claim">In each of the {n} SVG drawings on this page, at least {100 - 100*worst:.1f}% of the '
+            f'pixels match Chrome\'s picture of the same drawing, at desktop and phone width{extra}.</p>')
+
+
+def svg_tiny(ev, i):
+    lines = (ROOT / "tools/render-dashboard/history.jsonl").read_text().splitlines()
+    recs = [json.loads(l) for l in lines if l.strip()]
+    recs = [r for r in recs if r.get("format") == "factoidal-render-score-v1" and r.get("denominator") == 496]
+    if not recs:
+        return "<p>No record.</p>"
+    r = recs[-1]
+    c = r["counts"]
+    names = [("match", "Match (the W3C picture, our bands)"), ("close", "Close"), ("mismatch", "Mismatch"),
+             ("needs_animation", "Animated: first frame only, counted apart"), ("refused", "Refused"),
+             ("unavailable", "Unavailable")]
+    rows = "".join(f'<tr><td>{esc(t)}</td><td class="n">{num(c.get(k, 0))}</td></tr>' for k, t in names)
+    return (f'<p>The W3C SVG Tiny 1.2 test suite has 496 files, each with a reference picture. The newest recorded '
+            f'pixel run (from <a href="{BLOB}tools/render-dashboard/history.jsonl">tools/render-dashboard/history.jsonl</a>, '
+            f'{esc(r["date"])}, engine commit <code>{esc(r["commit"][:8])}</code>; the run needs a GPU, so it is not made '
+            f'again for this page):</p><table class="data"><tr><th>Result</th><th class="n">Files</th></tr>{rows}</table>'
+            f'<p class="caption">Bands of <a href="{BLOB}tests/browser-wpt/svg-tiny-pixels.py">svg-tiny-pixels.py</a>; '
+            f'they are not a W3C verdict (W3C pass criteria are read by a person). Tracking: '
+            f'<a href="{ISSUE}1166">issue 1166</a>.</p>')
+
+
+def svg_source(ev, i):
+    dr = ev.get("captures", {}).get(i, {}).get("drawings", {})
+    c = ev.get("captures", {}).get(i, {})
+    li = []
+    for v, items in dr.items():
+        vals = ", ".join("not compared" if d["share"] is None else f'{100*d["share"]:.2f}%' for d in items)
+        li.append(f'<li>{esc(VNAME.get(v, v))}: pixels that differ, drawing by drawing: {vals}.</li>')
+    return (f'<p>Measured with <a href="{BLOB}tools/portfolio-check.py">tools/portfolio-check.py</a>: this browser\'s '
+            f'native engine (commit <code>{esc(c.get("engine_commit", "?")[:8])}</code>) and Chromium '
+            f'(Playwright build, font hinting off, the same font files) draw the page; inside Chrome\'s box of each '
+            f'drawing, a pixel differs when its colour is more than 32 of 255 levels from every pixel within 1 px of '
+            f'it in Chrome\'s picture.</p><ul>{"".join(li)}</ul>')
+
+
+PER_DEMO = {"svg-claim": svg_claim, "svgtiny": svg_tiny, "svg-source": svg_source, "theorems": theorems, "runs-claim": runs_claim,"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
             "area-bars": area_bars, "area-table": area_table, "layout-limit": layout_limit}
 
 
