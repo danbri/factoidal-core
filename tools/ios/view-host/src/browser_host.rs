@@ -589,6 +589,10 @@ impl BrowserView {
         if let Some(boring) = answer["boringMode"].as_bool() {
             self.browser.boring_mode = boring;
         }
+        // The chrome settings (issue 1609), given to the engine in each `shell`.
+        if answer["toolbar"].is_object() {
+            self.browser.toolbar = answer["toolbar"].clone();
+        }
         if let Some(sound) = answer["sound"].as_bool() {
             give_sound(page, sound);
         }
@@ -777,6 +781,10 @@ impl BrowserView {
             "sound":read["sound"],
             // The text size of Settings (issue 1568), shown as "Text size: 100%".
             "textSize":read["textSize"],
+            // The toolbar size (issue 1609) and the device scale: the item offers the steps of
+            // this screen (`WebShell.toolbarSettingsHTML`).
+            "toolbarSize":read["toolbar"]["toolbarSize"],
+            "scale":self.browser.chrome.as_ref().map_or(1, |chrome| chrome.scale()),
             // The last fact about the pod (issue 1500), and where the token is kept (Lean:
             // `WebPod.tokenStore`, from the platform).
             "podState":self.profile.borrow().pod.reach(),"podLastTry":self.profile.borrow().pod.last_try(),

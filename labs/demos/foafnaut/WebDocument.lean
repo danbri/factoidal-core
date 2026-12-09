@@ -1636,7 +1636,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         (WebSelection.osTextLabel (str request "osTextCategory")
           (match request.field? "osFontScaleMilli" with | some (.number n) => n.toNat? | _ => none))
         -- The time of the last pod sync try (ms since 1970; issue 1500).
-        (WebState.podTryLabel (match request.field? "podLastTry" with | some (.number n) => n.toNat?.getD 0 | _ => 0)))
+        (WebState.podTryLabel (match request.field? "podLastTry" with | some (.number n) => n.toNat?.getD 0 | _ => 0))
+        -- The toolbar size and the device scale (issue 1609): the item offers the steps of this screen.
+        (WebShell.toolbarSizeSetting (match request.field? "toolbarSize" with | some (.number n) => n.toNat?.getD 100 | _ => 100))
+        (match request.field? "scale" with | some (.number n) => max 1 (n.toNat?.getD 1) | _ => 1))
     -- The Feeds section, when the host gives the list (`desktopSettingsRead` `feeds`) and the
     -- Settings forms reach the profile (`storageRootForm`).
     let html := match request.field? "feeds" with
@@ -2006,6 +2009,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some effect := WebState.soundCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.textSizeCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some effect := WebState.toolbarSizeCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.tlsRootsCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
@@ -6610,7 +6615,7 @@ def scrollFixedItems (page : Rendering.Scene) (shell : WebShell.Shell) (width he
         mapping := {viewportWidth := Float.ofNat thumbWidth, viewportHeight := Float.ofNat thumbRows},
         tree := WebShell.scrollThumbNodes shell thumbRows }
       [{
-        key := s!"thumb|{thumbWidth}|{thumbRows}|{shell.scale}", width := thumbWidth, height := thumbRows,
+        key := s!"thumb|{thumbWidth}|{thumbRows}|{shell.scale}|{shell.toolbarSize}", width := thumbWidth, height := thumbRows,
         scene := fun _ => thumbScene,
         dx := WebShell.scrollThumbLeft shell width, dy := ((top+offset : Nat) : Int), scissor := pageClip }]
   let chromeRows := max 1 top

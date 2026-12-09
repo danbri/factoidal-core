@@ -185,6 +185,9 @@ pub struct Browser<G, H> {
     /// The saved boring mode (`WebState.Settings.boringMode`, on by default): the engine's
     /// menus follow the platform's common conventions while it is on.
     pub boring_mode: bool,
+    /// The chrome settings of the profile (`desktopSettingsRead` `toolbar`, issue 1609): put in
+    /// each `shell`. The engine decides what they do (`WebShell.toolbarUnit`). Null: none.
+    pub toolbar: Value,
     /// A text control of the page has the focus: the `textEntry` of the last script turn, which
     /// the host sets after each turn. The engine then sends Paste and Select All to the control
     /// (target "control", `WebShell.editTarget`; issue 1578).
@@ -229,6 +232,7 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             script_marker: String::new(),
             bookmarked: None,
             boring_mode: true,
+            toolbar: Value::Null,
             page_text_entry: false,
             press: None,
             load_progress: Value::Null,
@@ -283,6 +287,11 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
         data["canBack"] = json!(self.history.can_back);
         data["canForward"] = json!(self.history.can_forward);
         data["scale"] = json!(chrome.scale);
+        // The control under a finger or button that is down (`:active`, `WebShell.Shell.pressed`):
+        // the engine draws it pressed on the next frame (issue 1609).
+        if let Some(pressed) = &chrome.pressed {
+            data["pressed"] = json!(pressed);
+        }
         if !self.theme.is_null() {
             data["theme"] = self.theme.clone();
         }
@@ -305,6 +314,11 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             && target.get("box").is_some()
         {
             data["linkPress"] = target["box"].clone();
+        }
+        if let Some(fields) = self.toolbar.as_object() {
+            data.as_object_mut()
+                .expect("shell fields")
+                .extend(fields.clone());
         }
         if let Some(fields) = self.find_shell.as_object() {
             data.as_object_mut()
@@ -1086,8 +1100,10 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             }
             return Ok(Some(outcome));
         }
-        if event.kind == 14 {
-            chrome.pressed = None;
+        if event.kind == 14 && chrome.pressed.take().is_some() {
+            // A cancelled touch: the pressed control is drawn up again.
+            outcome.redraw = true;
+            return Ok(Some(outcome));
         }
         if matches!(event.kind, 2 | 4) && event.a >= 0 && event.b >= 0 {
             let hit = page.call(
@@ -1120,8 +1136,11 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                 chrome.pressed = control
                     .filter(|_| (event.flags >> 16) & 3 == 0)
                     .map(str::to_owned);
+                // Press feedback on the next frame (issue 1609): the shell now carries `pressed`.
+                outcome.redraw |= chrome.pressed.is_some();
             } else {
                 let pressed = chrome.pressed.take();
+                outcome.redraw |= pressed.is_some();
                 if pressed.is_some() && pressed.as_deref() == control {
                     match control {
                         // The touch menu (issue 1473): a row does its item for the menu's link;
@@ -1403,6 +1422,11 @@ impl Chrome {
 
     pub fn set_scale(&mut self, scale: u32) {
         self.scale = scale;
+    }
+
+    /// The device scale of the chrome (backing pixels for one logical pixel).
+    pub fn scale(&self) -> u32 {
+        self.scale
     }
 
     fn focus(&mut self, page: &mut impl EngineQuery, shell: &Value, url: &str) -> Result<()> {

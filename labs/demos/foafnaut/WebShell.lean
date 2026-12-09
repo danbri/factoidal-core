@@ -142,6 +142,10 @@ structure Shell where
   Boring mode on (`progressColor`). -/
   platform : String := ""
   boringMode : Bool := true
+  /-- The toolbar size of Settings, in percent of the device's chrome (100 to 200; issue
+  https://github.com/danbri/factoidal-core/issues/1609): every measure of the chrome is drawn with
+  `toolbarUnit`. -/
+  toolbarSize : Nat := 100
   deriving Repr, BEq
 
 private structure Theme where
@@ -188,9 +192,64 @@ private def themeOf (s : Shell) : Theme :=
   | "dark" => darkTheme
   | _ => if s.dark then darkTheme else light
 
+/-! ### Toolbar size (issue 1609)
+
+Owner, 2026-12-09: "navigation bar at page top is slightly too small for my screen(s), both moto
+and ios. In settings can we have a size slider after the similar one for fonts?" Every measure of
+the chrome is a whole number of chrome pixels, and a chrome pixel is a whole number of backing
+pixels (`unit`): the bitmap lettering and the 1-pixel lines stay sharp. So the size is rounded to
+a whole number of backing pixels for each chrome pixel, and Settings offers one step for each
+whole number from the device scale to two times it (`toolbarSteps`). -/
+
+/-- A toolbar size as stored: 100 to 200 percent. -/
+def toolbarSizeSetting (n : Nat) : Nat := max 100 (min 200 n)
+
+/-- Backing pixels for one chrome pixel, at device scale `scale` and toolbar size `size`
+percent: the nearest whole number (a half goes up), at least 1. -/
+def toolbarUnit (scale size : Nat) : Nat := max 1 ((max 1 scale * toolbarSizeSetting size + 50) / 100)
+
+/-- The steps of the Settings item at device scale `scale`, in percent: one for each whole
+chrome pixel from `scale` to `2 * scale` (scale 3: 100, 133, 166, 200; scale 2: 100, 150, 200). -/
+def toolbarSteps (scale : Nat) : List Nat :=
+  let d := max 1 scale
+  (List.range (d+1)).map fun k => (d+k)*100/d
+
+/-- The size that the chrome is drawn at, in percent of the device scale. -/
+def toolbarShown (scale size : Nat) : Nat := toolbarUnit scale size * 100 / max 1 scale
+
+/-- The state label of the toolbar size (the form "name: value", owner, 2026-12-03). -/
+def toolbarSizeLabel (n : Nat) : String := s!"Toolbar size: {n}%"
+
+#guard toolbarSteps 3 == [100, 133, 166, 200] && toolbarSteps 2 == [100, 150, 200] && toolbarSteps 1 == [100, 200]
+#guard (toolbarSteps 3).map (toolbarUnit 3) == [3, 4, 5, 6] && (toolbarSteps 2).map (toolbarUnit 2) == [2, 3, 4]
+#guard toolbarUnit 3 100 == 3 && toolbarUnit 3 0 == 3 && toolbarUnit 3 999 == 6 && toolbarUnit 0 100 == 1
+#guard (toolbarSteps 3).map (toolbarShown 3) == [100, 133, 166, 200] && toolbarShown 2 133 == 150
+
+/-- Kind: presentation.
+Says: at toolbar size 100 the chrome pixel is the device scale (no change from before issue 1609).
+Does not say: which size a person finds right for a screen. -/
+theorem toolbarUnit_default (scale : Nat) (h : 0 < scale) : toolbarUnit scale 100 = scale := by
+  simp only [toolbarUnit, toolbarSizeSetting]
+  have : max 1 scale = scale := by omega
+  rw [this]
+  omega
+
+/-- Kind: presentation.
+Says: a larger toolbar size never draws a smaller chrome pixel.
+Does not say: that two different sizes draw different chrome pixels (they are rounded). -/
+theorem toolbarUnit_mono (scale : Nat) {a b : Nat} (h : a ≤ b) : toolbarUnit scale a ≤ toolbarUnit scale b := by
+  simp only [toolbarUnit, toolbarSizeSetting]
+  have : max 1 scale * max 100 (min 200 a) ≤ max 1 scale * max 100 (min 200 b) :=
+    Nat.mul_le_mul_left _ (by omega)
+  have := Nat.div_le_div_right (c := 100) (Nat.add_le_add_right this 50)
+  omega
+
+#print axioms toolbarUnit_default
+#print axioms toolbarUnit_mono
+
 /-! ### Measures, in backing pixels -/
 
-private def unit (s : Shell) : Nat := max 1 s.scale
+private def unit (s : Shell) : Nat := toolbarUnit s.scale s.toolbarSize
 /-- One lettering pixel: 2 backing pixels at scale 1, 3 at scale 2. -/
 private def dot (s : Shell) : Nat := (3*unit s+1)/2
 private def narrow (s : Shell) (width : Nat) : Bool := width/unit s < 560
@@ -2720,6 +2779,28 @@ def platformTrustLabel (platform : String) : String :=
 #guard platformTrustLabel "android" == "The system trust store (Android)"
 #guard platformTrustLabel "linux" == "The system trust store"
 
+/-- The toolbar size item of Settings (issue 1609): the state label with the size drawn at device
+scale `scale`, Smaller and Larger, and one link for each step (`toolbarSteps`). The links carry
+the step as a number, so the command needs no scale. -/
+def toolbarSettingsHTML (size scale : Nat) : String :=
+  let steps := toolbarSteps scale
+  let shown := toolbarShown scale size
+  let smaller := (steps.reverse.find? (· < shown)).getD 100
+  let larger := (steps.find? (· > shown)).getD 200
+  let stepLink := fun (n : Nat) => if n == shown then s!"<a class=\"chosen\" href=\"foafnaut://toolbar-size/{n}\" aria-current=\"true\">{n}%</a>"
+    else s!"<a href=\"foafnaut://toolbar-size/{n}\">{n}%</a>"
+  "<p><strong>" ++ toolbarSizeLabel shown ++ "</strong> · " ++
+    s!"<a href=\"foafnaut://toolbar-size/{smaller}\">Smaller</a> · <a href=\"foafnaut://toolbar-size/{larger}\">Larger</a></p>" ++
+    "<p class=\"presets\">" ++ " ".intercalate (steps.map stepLink) ++ "</p>" ++
+    "<p class=\"dim\">The size of the address bar, its buttons and the tab strip. The steps are whole " ++
+    "pixels of this screen.</p>"
+
+#guard (toolbarSettingsHTML 100 3).contains "<strong>Toolbar size: 100%</strong> · <a href=\"foafnaut://toolbar-size/100\">Smaller</a> · <a href=\"foafnaut://toolbar-size/133\">Larger</a>"
+#guard (toolbarSettingsHTML 133 3).contains "<a class=\"chosen\" href=\"foafnaut://toolbar-size/133\" aria-current=\"true\">133%</a>"
+#guard (toolbarSettingsHTML 200 2).contains "<a href=\"foafnaut://toolbar-size/150\">Smaller</a> · <a href=\"foafnaut://toolbar-size/200\">Larger</a>"
+-- A size saved on a scale-3 screen shows the size drawn on a scale-2 screen.
+#guard (toolbarSettingsHTML 133 2).contains "Toolbar size: 150%"
+
 /-- Settings for the native renderer. Lean supplies the selected TLS choice and
 the choices offered by the reported transport capabilities. -/
 def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
@@ -2729,7 +2810,8 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     (buildCommit : Option String := none) (pod : String := "") (podToken : Bool := false)
     (podState : String := "") (podInUse : Bool := false) (tokenStore : String := "keychain")
     (platform : String := "ios") (sound : Bool := true) (textSize : Nat := 100)
-    (osTextLabel : String := "") (podLastTry : String := "") : String :=
+    (osTextLabel : String := "") (podLastTry : String := "") (toolbarSize : Nat := 100)
+    (scale : Nat := 1) : String :=
   -- The first item (owner, 2026-12-07): the state with a colon, then the change as a link.
   let boring := "<p><strong>" ++ (if boringMode then "Boring mode: on" else "Boring mode: off") ++
     "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
@@ -2748,6 +2830,9 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     "<p class=\"presets\">" ++ " ".intercalate (WebSelection.safariSteps.map stepLink) ++ "</p>" ++
     "<p class=\"dim\">Pages use this size, except a site where a pinch chose its own size. " ++
     (if osTextLabel.isEmpty then "The system text size multiplies it." else "The system text size (" ++ osTextLabel ++ ") multiplies it.") ++ "</p>"
+  -- The fourth item (issue https://github.com/danbri/factoidal-core/issues/1609), after the text
+  -- size: the size of the chrome, one step for each whole chrome pixel at this device scale.
+  let toolbarItem := toolbarSettingsHTML toolbarSize scale
   -- One-of-N choices are radio rows (`WebRuntimeSettings.radioHTML`; owner, 2026-12-07).
   let trust := match tlsRoots with
     | none => ""
@@ -2781,7 +2866,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
   ".presets a{display:inline-block;padding:2px 5px}.presets .chosen{font-weight:bold}" ++
   ".box{display:inline-block;width:12px;height:12px;border:1px solid #39516b;margin-right:4px}" ++
   ".boxon{background:#39516b}" ++ WebRuntimeSettings.radioCSS ++ "</style><main>" ++
-  "<h1>Settings</h1>" ++ boring ++ soundItem ++ textSizeItem ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
+  "<h1>Settings</h1>" ++ boring ++ soundItem ++ textSizeItem ++ toolbarItem ++ appearance ++ "<h2>Connections</h2><fieldset><legend>HTTPS transport</legend>" ++
   desktopTlsChoices available ++
   "<p>" ++ httpVersionNote ++ "</p>" ++
   "<p>The Lean TLS choices require entering <code>" ++ Net.TlsSetting.confirmText ++ "</code>.</p>" ++
@@ -2822,6 +2907,10 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" [] (sound := false)
   html.contains "<strong>Sound: off</strong>" && html.contains "href=\"foafnaut://sound/on\""
 #guard !(desktopSettingsHTML {nativeRustls := true} false "next" []).contains "href=\"foafnaut://history\""
+-- Toolbar size is the fourth item, after the text size (issue 1609).
+#guard let html := desktopSettingsHTML {nativeRustls := true} true "next" [] (toolbarSize := 133) (scale := 3)
+  html.contains "<strong>Toolbar size: 133%</strong>" &&
+    ((html.splitOn "Text size: 100%")[1]!.splitOn "Toolbar size: 133%").length == 2
 -- Text size is the third item: its state label, the two steps beside it, and Safari's steps (issue 1568).
 #guard let html := desktopSettingsHTML {nativeRustls := true} true "next" [] (textSize := 125)
   html.contains "<p><strong>Text size: 125%</strong> · <a href=\"foafnaut://text-size/down\">Smaller</a>" &&
@@ -3512,6 +3601,7 @@ def Shell.ofJson (j : JSON.Json) : Shell :=
     scale := max 1 (nat j "scale" 1),theme := str j "theme" "next",pages := nat j "pages",script := str j "script" "",
     dark := flag j "dark", bookmarks := flag j "bookmarks", bookmarked := flag j "bookmarked",
     platform := str j "platform", boringMode := j.field? "boringMode" != some (.bool false),
+    toolbarSize := toolbarSizeSetting (nat j "toolbarSize" 100),
     scroll := nat j "scroll", pressed := str j "pressed",
     collapse := min 100 (nat j "collapse"), collapsible := flag j "collapsible",
     swipe := match j.field? "swipe" with

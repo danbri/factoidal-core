@@ -94,13 +94,13 @@ def graphURL : String := "foafnaut://graph"
 def commands : List String :=
   ["back","forward","reload","new","close","home","source","theme","zoom",
    "bookmark","unbookmark","pod","sync","sparql-step","classic","liberal","encoding","search-engine",
-   "permit-audio", "scripts", "tls-roots", "boring-mode", "sound", "text-size"]
+   "permit-audio", "scripts", "tls-roots", "boring-mode", "sound", "text-size", "toolbar-size"]
 
 /-- Commands a link may give only on the Settings page; the address bar may type them
 (`:search-engine ...`). A page of any site could otherwise choose the search engine, or let
 every page make sound before it is used (`permit-audio`: owner, 2026-11-26, "with a Settings or
 CLI setting --dangerously-permit-audio"; `Risk.audioWithoutActivation`). -/
-def settingsOnly : List String := ["search-engine", "permit-audio", "encoding", "scripts", "tls-roots", "boring-mode", "sound", "text-size"]
+def settingsOnly : List String := ["search-engine", "permit-audio", "encoding", "scripts", "tls-roots", "boring-mode", "sound", "text-size", "toolbar-size"]
 
 /-- Why a link on another page may not give the settings-only command `name`. -/
 def settingsOnlyReason (name : String) : String :=
@@ -110,6 +110,7 @@ def settingsOnlyReason (name : String) : String :=
   else if name == "boring-mode" then "only the Settings page, or the address bar, changes boring mode"
   else if name == "sound" then "only the Settings page, or the address bar, turns the sound on or off"
   else if name == "text-size" then "only the Settings page, or the address bar, changes the text size of Settings"
+  else if name == "toolbar-size" then "only the Settings page, or the address bar, changes the toolbar size"
   else if name == "tls-roots" then "only the Settings page, or the address bar, chooses the TLS trust anchors"
   else "only the Settings page, or the address bar, chooses a search engine"
 

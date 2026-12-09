@@ -2243,6 +2243,7 @@ fn apply_tab_intent<'a>(
                 }
                 browser.theme.clone_from(&preferences.theme);
                 browser.search_provider.clone_from(&preferences.search);
+                browser.toolbar.clone_from(&preferences.toolbar);
                 if let Some(destination) = destination {
                     let mut pending = begin_navigation(
                         engine,
@@ -2534,6 +2535,7 @@ fn show_document<'a>(
         if dirty && let Some(browser) = &mut tabs[active].browser {
             browser.theme.clone_from(&preferences.theme);
             browser.search_provider.clone_from(&preferences.search);
+            browser.toolbar.clone_from(&preferences.toolbar);
             browser.text_scale = text_scale;
             browser.closed_tabs = closed_tabs.len();
         }

@@ -17,6 +17,9 @@ pub struct Preferences {
     /// The saved sound setting (issue https://github.com/danbri/factoidal-core/issues/1528), as
     /// the last settings answer gave it; None before one.
     pub sound: Option<bool>,
+    /// The chrome settings (`desktopSettingsRead` `toolbar`, issue 1609) that each tab's
+    /// `shell` carries; Null before an answer.
+    pub toolbar: Value,
     // Memory-only windows use the same Lean profile transaction as saved
     // windows. This snapshot never reaches the filesystem.
     memory_snapshot: String,
@@ -122,6 +125,10 @@ pub fn source(
     if let Some(sound) = preferences.sound {
         request["sound"] = json!(sound);
     }
+    // The toolbar size (issue 1609); the window's scale is the Settings page's scale.
+    if let Some(size) = preferences.toolbar["toolbarSize"].as_u64() {
+        request["toolbarSize"] = json!(size);
+    }
     if let Some(store) = store {
         let Value::Object(pod) = store.pod_settings(page)? else {
             return Err("missing pod settings".into());
@@ -217,6 +224,9 @@ fn absorb(
     }
     if let Value::String(search) = answer["search"].take() {
         preferences.search = search;
+    }
+    if answer["toolbar"].is_object() {
+        preferences.toolbar = answer["toolbar"].take();
     }
     if let Value::String(encoding) = answer["encoding"].take() {
         page.set_document_encoding(encoding);
