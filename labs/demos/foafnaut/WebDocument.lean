@@ -3700,14 +3700,17 @@ def canvasEnv (h : Holds) (opaqueKeys : Std.HashSet String := {}) (opaqueFull : 
     -- `canvasFaceFonts`), then the monospace or the serif face the host gave
     familyFaces := L4Factoidal.PageCanvas.Text.familyFaces faces h.serif h.mono held,
     svgPath := fun d => (NativeSVGPath.parse NativeSVG.number d).toOption,
+    -- a raster format, else an SVG document drawn at its natural size (`vectorPictureNatural`)
     image := fun key => (h.images.find? (·.key == key)).bind fun img =>
       match NativeImage.decode img.bytes with
       | .ok b => some (L4Factoidal.PageCanvas.Bitmap.ofStraight b.width b.height b.rgba)
-      | .error _ => none,
+      | .error _ => (WebRender.vectorPictureNatural img.bytes).map fun b =>
+          L4Factoidal.PageCanvas.Bitmap.ofStraight b.width b.height b.rgba,
     decode := fun bytes =>
       match NativeImage.decode bytes with
       | .ok b => some (L4Factoidal.PageCanvas.Bitmap.ofStraight b.width b.height b.rgba)
-      | .error _ => none }
+      | .error _ => (WebRender.vectorPictureNatural bytes).map fun b =>
+          L4Factoidal.PageCanvas.Bitmap.ofStraight b.width b.height b.rgba }
 
 /-- The request fields that a render reads before its layout ends. `shell` gives only
 the height of the chrome, which the key holds as `top`; `selection`, `live`, `binary`,

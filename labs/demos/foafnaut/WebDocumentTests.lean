@@ -560,6 +560,13 @@ private def svgPicture := (WebRender.vectorPicture svgFile.toUTF8).bind (·.toOp
 #guard svgPicture.map (fun (b,_,_) => (b.rgba.extract ((10*40+10)*4) ((10*40+10)*4+4)).toList) == some [255,0,0,255]
 #guard svgPicture.map (fun (b,_,_) => (b.rgba.extract ((10*40+30)*4) ((10*40+30)*4+4)).toList) == some [0,0,0,0]
 #guard (WebRender.vectorPicture "not an image".toUTF8).isNone
+-- for a canvas (`canvasEnv`, issue 1557): the same file at its natural size, 20 by 10 pixels,
+-- red at (5, 5) and transparent at (15, 5)
+private def svgNatural := WebRender.vectorPictureNatural svgFile.toUTF8
+#guard svgNatural.map (fun b => (b.width, b.height, b.rgba.size)) == some (20, 10, 20*10*4)
+#guard svgNatural.map (fun b => (b.rgba.extract ((5*20+5)*4) ((5*20+5)*4+4)).toList) == some [255,0,0,255]
+#guard svgNatural.map (fun b => (b.rgba.extract ((5*20+15)*4) ((5*20+15)*4+4)).toList) == some [0,0,0,0]
+#guard (WebRender.vectorPictureNatural "not an image".toUTF8).isNone
 -- The image an `img` shows (2026-11-14; before, its `src` alone): chosen from `srcset` and the
 -- `source` elements of a `picture`, passing over formats the engine does not decode.
 private def keysOf (html : String) : List String :=

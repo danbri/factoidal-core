@@ -525,6 +525,30 @@ def vectorPictureOf (edit : XML.NamespaceNode → XML.NamespaceNode) : NativeIma
 /-- An SVG document as a picture: `vectorPictureOf` with the document as it is. -/
 def vectorPicture : NativeImage.VectorReader := vectorPictureOf id
 
+/-- An SVG image file drawn at its natural size, one pixel for each CSS pixel (HTML
+§4.12.5.1.14: `drawImage` uses the image's natural dimensions; a canvas bitmap has no device
+scale): its bitmap, of `imageSize` pixels. None for bytes that are not an SVG document, for a
+picture over `NativeSVGForgiving.maxImagePixels`, and for a document that does not draw. -/
+def vectorPictureNatural (bytes : ByteArray) : Option Rendering.Bitmap :=
+  if !looksLikeSVG bytes then none else
+    match (do
+      let some xml := String.fromUTF8? bytes | throw "SVG image is not UTF-8 text"
+      if xml.length > NativeSVG.maxInputChars then throw "SVG image exceeds 1048576 characters"
+      let root ← XML.parseNamespaceView xml
+      let .element _ attrs _ := root | throw "SVG image has no root element"
+      let (w,h) := NativeSVGForgiving.imageSize attrs
+      if w == 0 || h == 0 || w*h > NativeSVGForgiving.maxImagePixels then throw "SVG image size out of range"
+      let draw : Option String → Except String ByteArray := fun ground => do
+        let (scene,_) ← NativeSVGForgiving.parseNode (NativeSVGForgiving.imageRoot root w h ground) w h none [] none #[] 64
+        pure scene.rgba
+      let white ← draw none
+      let rgba ← if (NativeSVGText.plainAttr attrs "viewport-fill").isSome then pure white
+        else do pure (alphaFrom white (← draw (some "#000000")))
+      if rgba.size != w*h*4 then throw "SVG image: the picture drawn has another size than asked"
+      pure ({width := w, height := h, rgba} : Rendering.Bitmap) : Except String Rendering.Bitmap) with
+    | .ok b => some b
+    | .error _ => none
+
 /-- A number of a spatial fragment (Media Fragments URI 1.0 §4.2.2): digits for pixels,
 digits with an optional `.` and digits for percentages. No sign. -/
 private def fragmentNumber (decimals : Bool) (s : String) : Option Float :=

@@ -3545,7 +3545,18 @@
       if (!(bytes instanceof ArrayBuffer)) throw new DOMException('The image could not be read.', 'InvalidStateError');
       return { w, h, bytes: new Uint8Array(bytes) };
     };
-    return { CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D, OffscreenCanvas, Path2D, ImageData, pixelsOf, decodeImage,
+    // HTML §2.7.2: ImageBitmap and ImageData are serializable objects. An ImageBitmap's
+    // deserialization is a new bitmap of a copy of its bitmap data (Lean copies it: op 93 of
+    // kind 2); a closed one throws DataCloneError. undefined: not one of these.
+    const cloneImage = v => {
+      if (v instanceof ImageBitmap) {
+        if (v[K].closed) throw new DOMException('An ImageBitmap is detached and could not be cloned.', 'DataCloneError');
+        return bitmapOf(2, v[K].id, NaN, NaN, NaN, NaN, v[K].w, v[K].h);
+      }
+      if (v instanceof ImageData) return new ImageData(new Uint8ClampedArray(v.data), v.width, v.height, { colorSpace: v.colorSpace });
+      return undefined;
+    };
+    return { CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D, OffscreenCanvas, Path2D, ImageData, pixelsOf, decodeImage, cloneImage,
       ImageBitmap, CanvasGradient, CanvasPattern, TextMetrics, DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, createImageBitmap,
       context: (canvas, options) => contextFor(CanvasRenderingContext2D, canvas, nodeId(canvas), canvasSize(canvas, 'width', 300), canvasSize(canvas, 'height', 150), true, options),
       resized: canvas => { const id = nodeId(canvas); q.push(2, id, canvasSize(canvas, 'width', 300), canvasSize(canvas, 'height', 150), 1); selected = id; later(); },
@@ -13453,6 +13464,8 @@
       return out;
     }
     { const g = geometry.clone(value); if (g !== undefined) return keep(g); }
+    // ImageBitmap and ImageData (HTML §2.7.2, serializable): the canvas section clones them
+    if (c2dMade) { const c = c2dMade.cloneImage(value); if (c !== undefined) return keep(c); }
     if (value instanceof DOMException) {
       return keep(new DOMException(String(value.message), String(value.name)));
     }
