@@ -583,6 +583,27 @@
      "script_errors": []
     }
    }
+  },
+  "06-xslt4": {
+   "chrome_result": "Chrome did not make the page (no heading and no table in its document).",
+   "chrome_version": "158.0.8127.88",
+   "demo": "06-xslt4",
+   "engine_commit": "82b74d3a5f0d60a5a8ddf8e3e79355536dcda4cd",
+   "pass": true,
+   "variants": {
+    "desktop": {
+     "colours": 7,
+     "elements": 175,
+     "pass": true,
+     "script_errors": []
+    },
+    "phone": {
+     "colours": 9,
+     "elements": 175,
+     "pass": true,
+     "script_errors": []
+    }
+   }
   }
  },
  "layout": {

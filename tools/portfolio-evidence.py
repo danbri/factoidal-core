@@ -69,6 +69,9 @@ DEMOS = [
                          "padding gets text that overflows the field; this page keeps the default size.", "issue": 1575},
                 {"text": "Form controls are drawn in this browser's own style, not Chrome's; the pictures show the "
                          "differences.", "issue": 1570}]},
+    {"id": "06-xslt4", "part": "Part 3. What no other browser has", "title": "XSLT 4.0 in the browser", "listed": True,
+     "claim": "xslt-claim-06-xslt4", "phones": {}, "ext": "xml",
+     "limits": []},
 ]
 PARTS = ["Part 1. Standards competence", "Part 2. The real web on phones",
          "Part 3. What no other browser has", "Part 4. Evidence"]
@@ -365,7 +368,7 @@ def contents(ev):
         if part == "Part 4. Evidence":
             items_html = '<a href="evidence.html">All claims and their evidence</a>'
         elif items:
-            items_html = ", ".join(f'<a href="{d["id"]}.html">{esc(d["title"])}</a>' for d in items)
+            items_html = ", ".join(f'<a href="{d["id"]}.{d.get("ext", "html")}">{esc(d["title"])}</a>' for d in items)
         else:
             items_html = "pages in work"
         out.append(f"<li>{esc(part)}<span>{items_html}</span></li>")
@@ -380,9 +383,9 @@ def nav(ev, page_id):
     if page_id in ids:
         i = ids.index(page_id)
         if i > 0:
-            links.append(f'<a href="{ids[i-1]}.html">Previous: {esc(shown[i-1]["title"])}</a>')
+            links.append(f'<a href="{ids[i-1]}.{shown[i-1].get("ext", "html")}">Previous: {esc(shown[i-1]["title"])}</a>')
         if i + 1 < len(ids):
-            links.append(f'<a href="{ids[i+1]}.html">Next: {esc(shown[i+1]["title"])}</a>')
+            links.append(f'<a href="{ids[i+1]}.{shown[i+1].get("ext", "html")}">Next: {esc(shown[i+1]["title"])}</a>')
     elif page_id == "index" and ids:
         links = [f'<a href="{ids[0]}.html">Start: {esc(shown[0]["title"])}</a>']
     links.append('<a href="evidence.html">All claims and evidence</a>')
@@ -406,7 +409,7 @@ def evidence_table(ev):
                 checks.append("Compared with Chromium (tools/layout-diff.py): " + "; ".join(parts) + ".")
         phones = d.get("phones", {})
         checks.append("Phones: " + (", ".join(f"{k}: {esc(v)}" for k, v in phones.items()) if phones else "not checked yet") + ".")
-        out.append(f'<h2><a href="{d["id"]}.html">{esc(d["title"])}</a></h2>\n{claim}\n'
+        out.append(f'<h2><a href="{d["id"]}.{d.get("ext", "html")}">{esc(d["title"])}</a></h2>\n{claim}\n'
                    f'<p class="caption">{" ".join(checks)}</p>')
     if not out:
         out.append("<p>No page is listed yet.</p>")
@@ -583,13 +586,57 @@ def forms_source(ev, i):
             f'lets each browser choose it.</p>')
 
 
-PER_DEMO = {"forms-claim": forms_claim, "forms-source": forms_source, "svg-claim": svg_claim, "svgtiny": svg_tiny, "svg-source": svg_source, "theorems": theorems, "runs-claim": runs_claim,"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
+def xml_status_row(name):
+    """The row of the XML family status record whose first cell starts with name: its suite and the
+    measured cell (pass / fail / unsupported of total), with the record's date and commit."""
+    path = "docs/designissues/2026-11-14-xml-family-status.md"
+    text = (ROOT / path).read_text()
+    head = re.search(r"counts\s+measured on (\d{4}-\d{2}-\d{2}) on origin/main (\w+)", text)
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) >= 3 and cells[0].startswith(name):
+            m = re.match(r"([\d,]+) / ([\d,]+) / ([\d,]+) of ([\d,]+)", cells[2])
+            if m:
+                p, f, u, t = (int(x.replace(",", "")) for x in m.groups())
+                suite = re.sub(r"[`*]", "", cells[1]).split(",")[0]
+                return {"pass": p, "fail": f, "unsupported": u, "total": t, "suite": suite,
+                        "date": head.group(1), "commit": head.group(2), "record": BLOB + path}
+    raise SystemExit(f"{path}: no row {name}")
+
+
+def xslt_data(ev):
+    w, br = ev["wpt"], ev["browsers"]
+    out = [f'<run id="{esc(w["run_id"])}" date="{date_of(w["started_utc"])}" engine="{w["engine_commit"][:8]}"/>']
+    for d in w["dirs"]:
+        r = br["dirs"][d["dir"]]
+        out.append(f'<dir name="{esc(d["dir"])}" label="{esc(WPT_NAMES.get(d["dir"], d["dir"]))}" subtests="{r["den"]}" '
+                   f'ours="{r["ours"]}" chrome="{r["chrome"]}" firefox="{r["firefox"]}" safari="{r["safari"]}"/>')
+    x = xml_status_row("XSLT 4.0")
+    out.append(f'<xsltsuite suite="{esc(x["suite"])}" pass="{x["pass"]}" fail="{x["fail"]}" unsupported="{x["unsupported"]}" '
+               f'total="{x["total"]}" date="{x["date"]}" commit="{esc(x["commit"])}" record="{esc(x["record"])}"/>')
+    c = ev.get("captures", {}).get("06-xslt4", {})
+    pic = "img/06-xslt4-chrome.png" if (DIR / "img/06-xslt4-chrome.png").exists() else ""
+    out.append(f'<check engine="{esc(c.get("engine_commit", "?")[:8])}" chrome-version="{esc(c.get("chrome_version", ""))}" '
+               f'chrome-result="{esc(c.get("chrome_result", ""))}"' + (f' chrome-picture="{pic}"' if pic else "") + "/>")
+    return "\n".join(out)
+
+
+def xslt_claim(ev, i):
+    x = xml_status_row("XSLT 4.0")
+    v = ev.get("captures", {}).get(i, {}).get("chrome_version", "")
+    return (f'<p class="claim">This page is an XML file, and the browser makes the HTML from it by running an XSLT 4.0 '
+            f'stylesheet. On the XSLT 4.0 test suite of the W3C QT4 Community Group the browser\'s engine passes '
+            f'{num(x["pass"])} of {num(x["total"])} tests. Other browsers implement XSLT 1.0 at most; Chrome '
+            f'{esc(v.split(".")[0])} does not run XSLT.</p>')
+
+
+PER_DEMO = {"xslt-claim": xslt_claim, "forms-claim": forms_claim, "forms-source": forms_source, "svg-claim": svg_claim, "svgtiny": svg_tiny, "svg-source": svg_source, "theorems": theorems, "runs-claim": runs_claim,"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
             "area-bars": area_bars, "area-table": area_table, "layout-limit": layout_limit}
 
 
 FRAGMENTS = {
     "wpt-claim": wpt_claim, "wpt-big": wpt_big, "wpt-trend": wpt_trend,
-    "wpt-dirs": wpt_dirs, "wpt-compare": wpt_compare, "evidence-table": evidence_table, "wpt-source": wpt_source, "contents": contents,
+    "wpt-dirs": wpt_dirs, "wpt-compare": wpt_compare, "xslt-data": xslt_data, "evidence-table": evidence_table, "wpt-source": wpt_source, "contents": contents,
 }
 
 MARK = re.compile(r"(<!-- evidence:([a-z0-9-]+) -->)(.*?)(<!-- /evidence -->)", re.S)
@@ -613,7 +660,7 @@ def fill(text, ev):
 
 
 def pages():
-    return sorted(p for p in DIR.glob("*.html"))
+    return sorted(list(DIR.glob("*.html")) + list(DIR.glob("*.xml")))
 
 
 def render(check):

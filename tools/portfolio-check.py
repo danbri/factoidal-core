@@ -177,12 +177,24 @@ def main():
     ap.add_argument("--record", action="store_true")
     a = ap.parse_args()
     page = PAGES / f"{a.demo}.html"
-    if not page.exists():
-        sys.exit(f"{page}: no such page")
+    xml = PAGES / f"{a.demo}.xml"
     out = Path(a.out or tempfile.mkdtemp(prefix="portfolio-"))
     ours = out / "ours"
+    drawn = page
+    if xml.exists():
+        # An XML page: the engine runs its stylesheet (tools/portfolio-xslt.ts), and the HTML result
+        # is drawn beside copies of the style sheet and pictures. Chrome opens the XML file itself.
+        import shutil
+        site = out / "site"
+        shutil.copytree(PAGES, site, dirs_exist_ok=True)
+        drawn = site / f"{a.demo}.html"
+        subprocess.run(["deno", "run", "-A", "--unstable-ffi", str(ROOT / "tools/portfolio-xslt.ts"), "--native-engine",
+                        a.native_engine, "--xml", str(xml), "--out", str(drawn)], check=True, timeout=600)
+        page = xml
+    elif not page.exists():
+        sys.exit(f"{page}: no such page")
     cmd = ["deno", "run", "-A", "--unstable-ffi", str(ROOT / "tools/layout-diff/ours-capture.ts"),
-           "--native-engine", a.native_engine, "--page", a.demo, "--url", page.as_uri(),
+           "--native-engine", a.native_engine, "--page", a.demo, "--url", drawn.as_uri(),
            "--variants", json.dumps(VARIANTS), "--out", str(ours)]
     run = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     lines = [json.loads(l) for l in run.stdout.splitlines() if l.startswith("{")]
@@ -203,7 +215,23 @@ def main():
         ok = c >= 3 and line.get("errors", 1) == 0 and line.get("elements", 0) >= 10
         result["variants"][v] = {"colours": c, "elements": line.get("elements"), "script_errors": errs, "pass": ok}
         result["pass"] = result["pass"] and ok
-    if a.chrome:
+    if a.chrome and xml.exists():
+        manifest = out / "pages.json"
+        manifest.write_text(json.dumps({"variants": VARIANTS[:1], "pages": [
+            {"id": a.demo, "file": str(xml.relative_to(ROOT)), "variants": [VARIANTS[0]["name"]]}]}))
+        ref = out / "chrome"
+        subprocess.run(["node", str(ROOT / "tools/layout-diff/chrome-capture.mjs"), "--pages", str(manifest),
+                        "--snapshots", str(out), "--out", str(ref), "--no-hinting"], check=True, timeout=600)
+        cb = json.loads((ref / a.demo / VARIANTS[0]["name"] / "boxes.json").read_text())
+        made = any(e["tag"] == "h1" for e in cb["elements"]) and any(e["tag"] == "table" for e in cb["elements"])
+        result["chrome_version"] = cb["renderer"].split(" ", 1)[1]
+        result["chrome_result"] = ("Chrome ran the stylesheet." if made else
+                                   "Chrome did not make the page (no heading and no table in its document).")
+        from PIL import Image
+        im = Image.open(ref / a.demo / VARIANTS[0]["name"] / "screenshot.png").convert("RGB").crop((0, 0, 1000, 500))
+        if a.record:
+            im.resize((760, 380), Image.LANCZOS).save(PAGES / "img" / f"{a.demo}-chrome.png", optimize=True)
+    elif a.chrome:
         manifest = out / "pages.json"
         manifest.write_text(json.dumps({"variants": VARIANTS, "pages": [
             {"id": a.demo, "file": str(page.relative_to(ROOT)), "variants": [v["name"] for v in VARIANTS]}]}))

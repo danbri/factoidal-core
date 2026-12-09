@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="06-xslt4.xsl"?>
+<!-- Portfolio page 3d (issue https://github.com/danbri/factoidal-core/issues/1570). This file is the
+     page: data only. The browser runs 06-xslt4.xsl, an XSLT 4.0 stylesheet, to make the HTML.
+     The data between the evidence comments is written by tools/portfolio-evidence.py. -->
+<portfolio>
+<!-- evidence:xslt-data -->
+<run id="20261209T1010Z-wpt-linux-x86_64-gh48256735874a1" date="9 December 2026" engine="35406141"/>
+<dir name="encoding" label="Encoding" subtests="1152422" ours="1152013" chrome="1152148" firefox="1152145" safari="1152404"/>
+<dir name="css" label="CSS" subtests="199496" ours="167112" chrome="185933" firefox="170390" safari="172111"/>
+<dir name="wasm" label="WebAssembly" subtests="192490" ours="191569" chrome="192097" firefox="192266" safari="188178"/>
+<dir name="html" label="HTML" subtests="160391" ours="140987" chrome="154582" firefox="150294" safari="149085"/>
+<dir name="editing" label="Editing" subtests="117178" ours="112370" chrome="108542" firefox="111638" safari="105402"/>
+<dir name="WebCryptoAPI" label="Web Crypto" subtests="70802" ours="51879" chrome="55952" firefox="52508" safari="47878"/>
+<dir name="dom" label="DOM" subtests="67165" ours="64648" chrome="66684" firefox="65299" safari="65112"/>
+<dir name="third_party" label="Third-party test sets" subtests="53871" ours="46433" chrome="52444" firefox="52719" safari="45275"/>
+<dir name="selection" label="Selection" subtests="34569" ours="34007" chrome="34472" firefox="33660" safari="34393"/>
+<dir name="svg" label="SVG" subtests="15920" ours="12631" chrome="15244" firefox="15512" safari="14481"/>
+<dir name="shadow-dom" label="Shadow DOM" subtests="14773" ours="14181" chrome="14374" firefox="14453" safari="14466"/>
+<dir name="webnn" label="Web Neural Network" subtests="14473" ours="14413" chrome="14105" firefox="480" safari="477"/>
+<dir name="fetch" label="Fetch" subtests="13329" ours="8869" chrome="12494" firefox="12117" safari="11448"/>
+<dir name="url" label="URL" subtests="13093" ours="13012" chrome="12361" firefox="11757" safari="13083"/>
+<dir name="webdriver" label="WebDriver" subtests="10591" ours="889" chrome="10000" firefox="9616" safari="588"/>
+<xsltsuite suite="qt4cg/xslt40-test 91328fbf" pass="11687" fail="703" unsupported="1400" total="13790" date="2026-11-14" commit="19fb349c1" record="https://github.com/danbri/factoidal-core/blob/main/docs/designissues/2026-11-14-xml-family-status.md"/>
+<check engine="82b74d3a" chrome-version="158.0.8127.88" chrome-result="Chrome did not make the page (no heading and no table in its document)." chrome-picture="img/06-xslt4-chrome.png"/>
+<!-- /evidence -->
+</portfolio>
