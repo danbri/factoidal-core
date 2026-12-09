@@ -78,7 +78,16 @@
 
   // ---- callbacks, by number ------------------------------------------------------
   const callbacks = new Map(); let nextCallback = 1;
-  const register = f => { const id = nextCallback++; callbacks.set(id, f); return id; };
+  // A callback runs with the document of the script that registered it (HTML: a timer's or a
+  // frame callback's task runs the callback of that script's realm), not with the document of
+  // whichever script ran last.
+  const callbackDocs = new Map();
+  const register = f => {
+    const id = nextCallback++; callbacks.set(id, f);
+    const d = typeof docGet === 'function' ? docGet() : null;
+    if (d !== null) callbackDocs.set(id, d);
+    return id;
+  };
   // Callbacks the engine queues as a task more than once (the event delivery of a real-time
   // AudioContext, op 190): the host's release after each such task leaves them, and the page
   // deletes them itself.
@@ -4464,13 +4473,13 @@
     // Frames share this realm. A function reached through a frame's window runs with that
     // frame's document as `document` for the length of the call (as the frame's own scripts
     // do: n.script below), so `iframe.contentWindow.f()` resolves URLs against the frame's
-    // document. Callbacks that f leaves behind run later with the top document: one realm
-    // can not tell which frame a function belongs to.
+    // document. Promise callbacks and timers that f queues keep that document (docGet, the
+    // engine's host value of the job); an event listener runs with the document of its dispatch.
     const inFrame = new WeakMap();
     const asFrame = f => {
       let g = inFrame.get(f);
       if (g) return g;
-      const enter = run => { const before = scriptDocument; scriptDocument = wrap(cell.doc); try { return run(); } finally { scriptDocument = before; } };
+      const enter = run => { const before = docGet(); docSet(wrap(cell.doc)); try { return run(); } finally { docSet(before); } };
       // A plain function, not a Proxy of f: BubblePopJS does not call a Proxy of a function.
       g = function (...args) { return enter(() => new.target ? Reflect.construct(f, args, new.target === g ? f : new.target) : f.apply(this, args)); };
       Object.setPrototypeOf(g, f);
@@ -4604,13 +4613,20 @@
   // opener unless Lean decided noopener (HTML.FormTarget.noopener). [Replaceable]: a write
   // replaces it with a data property.
   Object.defineProperty(globalThis, 'opener', {
-    get() { const a = scriptDocument !== null && scriptDocument !== document ? auxOf(nodeId(scriptDocument)) : null; return a !== null && a.opener ? window : null; },
+    get() { const a = docGet() !== null && docGet() !== document ? auxOf(nodeId(docGet())) : null; return a !== null && a.opener ? window : null; },
     set(v) { Object.defineProperty(globalThis, 'opener', { value: v, writable: true, configurable: true, enumerable: true }); },
     configurable: true, enumerable: true });
   // A script of a frame's document runs in this realm with `document` its own document
   // (Hosts.Page.Session.loadFrameP sets the current script).
-  let scriptDocument = null;
-  Object.defineProperty(globalThis, 'document', { get: () => scriptDocument ?? document, configurable: true, enumerable: true });
+  // The document of the running script is the engine's host value of the job (BubblePopJS:
+  // n.hostDefined, ECMA-262 HostMakeJobCallback), so a promise callback that a script of an
+  // auxiliary window or frame queued runs with that script's document. Another engine keeps
+  // it in a variable here.
+  let scriptDocument0 = null;
+  const hostSlot = typeof n0.hostDefined === 'function' && typeof n0.setHostDefined === 'function';
+  const docGet = hostSlot ? () => n0.hostDefined() ?? null : () => scriptDocument0;
+  const docSet = hostSlot ? d => { n0.setHostDefined(d ?? undefined); } : d => { scriptDocument0 = d; };
+  Object.defineProperty(globalThis, 'document', { get: () => docGet() ?? document, configurable: true, enumerable: true });
   // ---- Named access on the Window object (HTML §7.3.3) ----
   // A name with no binding, or a property the global and its prototype chain lack, is asked
   // of Lean (DOM.Named, node_query 180) for the document of the running script: an element by
@@ -4625,7 +4641,7 @@
       if (asking || typeof name !== 'string' || name === '') return undefined;
       asking = true;
       try {
-        const doc = scriptDocument ? nodeId(scriptDocument) : 0;
+        const doc = docGet() ? nodeId(docGet()) : 0;
         const r = n.query(doc, 180, name);
         if (typeof r !== 'string' || r === '') return undefined;
         const kind = r[0], rest = r.slice(1);
@@ -4748,7 +4764,7 @@
     htmlConstructed = (self, def) => {
       const st0 = { state: 'custom', def };
       if (def.stack.length === 0) {
-        const id = chk(n0.create(3 + 16 * (scriptDocument ? nodeId(scriptDocument) : 0), def.localName));
+        const id = chk(n0.create(3 + 16 * (docGet() ? nodeId(docGet()) : 0), def.localName));
         ids.set(self, id); wrappers.set(id, self); ceState.set(self, st0);
         if (def.localName !== def.name) isValues.set(id, def.name);
         markDefined(id);
@@ -4977,7 +4993,7 @@
   // own document's Location (HTML §7.2.2.4: each Window has its own), not the page's. An
   // assignment replaces the binding, as `def` did.
   Object.defineProperty(globalThis, 'location', {
-    get() { const d = scriptDocument !== null && scriptDocument !== document ? nodeId(scriptDocument) : 0; return d > 0 && info(d, 12) >= 0 ? frameLocation(d) : location; },
+    get() { const d = docGet() !== null && docGet() !== document ? nodeId(docGet()) : 0; return d > 0 && info(d, 12) >= 0 ? frameLocation(d) : location; },
     set(v) { Object.defineProperty(globalThis, 'location', { value: v, writable: true, configurable: true }); },
     configurable: true });
   // navigator.serviceWorker: the ServiceWorkerContainer of section workers, made on first use
@@ -5044,7 +5060,7 @@
     const brand = new WeakSet();
     const check = (o, what) => { if (!brand.has(o)) throw new TypeError(`Illegal invocation: '${what}' on 'History'`); };
     // a frame's script shares this realm but not the page's history: its calls change nothing
-    const inFrame = () => scriptDocument !== null && scriptDocument !== document;
+    const inFrame = () => docGet() !== null && docGet() !== document;
     class History {
       constructor() { throw new TypeError('Illegal constructor'); }
       get length() { check(this, 'length'); return length; }
@@ -7865,7 +7881,7 @@
   // A worker has no document: its client is its script, which the session holds.
   const referrerClient = h => {
     if (inWorker) return;
-    const d = scriptDocument !== null && scriptDocument !== document ? nodeId(scriptDocument) : 0;
+    const d = docGet() !== null && docGet() !== document ? nodeId(docGet()) : 0;
     // the page document's URL as its history has it now (pushState may change it in its origin)
     const r = n.query(d, 173, d === 0 ? String(href) : '');
     if (typeof r !== 'string') return;
@@ -9696,15 +9712,15 @@
     storageCall(kind, op, args, what);
     const now = key === null ? null : value;
     if (key === null ? !had : had === now) return;
-    const own = windowOfScript(), from = scriptDocument !== null && scriptDocument !== document ? docURL(nodeId(scriptDocument)) : href;
+    const own = windowOfScript(), from = docGet() !== null && docGet() !== document ? docURL(nodeId(docGet())) : href;
     const tell = (target, doc) => {
       if (target === own) return;
       setTimeout(() => {
         const e = new globalThis.StorageEvent('storage', { key, oldValue: key === null ? null : had, newValue: now, url: from, storageArea: storageAreas[kind] });
         state(e).trusted = true;
-        const before = scriptDocument;
-        scriptDocument = doc > 0 ? wrap(doc) : null;
-        try { dispatch(target, e); } finally { scriptDocument = before; }
+        const before = docGet();
+        docSet(doc > 0 ? wrap(doc) : null);
+        try { dispatch(target, e); } finally { docSet(before); }
       }, 0);
     };
     tell(window, 0);
@@ -16138,7 +16154,7 @@
   // close() (HTML §7.2.2.1): a script of a navigable that a script opened closes it (Lean's
   // node_query 163 "c"); the page's own window is not closed here.
   def('focus', () => {}); def('blur', () => {}); def('stop', () => {});
-  def('close', function close() { const d = scriptDocument !== null && scriptDocument !== document ? nodeId(scriptDocument) : 0; if (d > 0) { const el = info(d, 12); if (el >= 0) n.query(el, 163, 'c'); } });
+  def('close', function close() { const d = docGet() !== null && docGet() !== document ? nodeId(docGet()) : 0; if (d > 0) { const el = info(d, 12); if (el >= 0) n.query(el, 163, 'c'); } });
   // HTML §8.8.1, the simple dialogs: the answer is Lean's (web_api op 212, HTML.UserPrompts):
   // at once, or a WebDriver session's answer to a modal dialog.
   const dialog = (kind, message, deflt) => {
@@ -16174,7 +16190,7 @@
     const s = usv(url);
     const u = s === '' ? '' : resolveURL(s, scriptBase());
     if (u === null) throw new DOMException(`Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '${s}'.`, 'SyntaxError');
-    const from = scriptDocument !== null && scriptDocument !== document ? nodeId(scriptDocument) : 0;
+    const from = docGet() !== null && docGet() !== document ? nodeId(docGet()) : 0;
     // a target or features string may hold U+0000, the field separator: `%` and U+0000 go as %25 and %00
     const esc = v => String(v).replace(/%/g, '%25').replace(/\u0000/g, '%00');
     const r = n.query(from, 163, 'o\u0000' + esc(target) + '\u0000' + esc(features) + '\u0000' + u);
@@ -16271,7 +16287,7 @@
     }
     return t;
   };
-  windowOfScript = () => scriptDocument ? frameTarget(nodeId(scriptDocument)) : window;
+  windowOfScript = () => docGet() ? frameTarget(nodeId(docGet())) : window;
   frameLoad = el => { const d = info(el, 11), t = d >= 0 ? frameTargets.get(d) : undefined; if (t) { const e = new Event('load'); state(e).trusted = true; dispatch(t, e); } };
   // HTML §4.8.5 "process the iframe attributes": a frame that a script inserts with no URL to
   // load runs the iframe load event steps at once (its initial about:blank), not in a task:
@@ -16299,14 +16315,14 @@
     define(Window.prototype, k, function (...a) {
       // a frame's window (`frame.contentWindow.addEventListener`): that frame's target
       const cell = this == null ? undefined : frameOfWindow.get(this);
-      return EventTarget.prototype[k].apply(cell ? frameTarget(cell.doc) : (this === window || this == null) && scriptDocument ? windowOfScript() : this, a);
+      return EventTarget.prototype[k].apply(cell ? frameTarget(cell.doc) : (this === window || this == null) && docGet() ? windowOfScript() : this, a);
     });
   // The window's event handler attributes too: `onmessage = f` in a frame's script is that
   // frame's window's handler, not the page's (it would replace the page's own).
   // They are own properties of the window: the members of a [Global] interface are on the
   // global object itself (Web IDL §3.7.6), so `window.hasOwnProperty('onload')` holds.
   for (const name of handlerNames) {
-    const of = t => ((t === window || t == null) && scriptDocument ? windowOfScript() : t);
+    const of = t => ((t === window || t == null) && docGet() ? windowOfScript() : t);
     delete Window.prototype['on' + name];
     Object.defineProperty(globalThis, 'on' + name, { get() { return handlerOf(of(this), name); },
       set(f) { setHandler(of(this), name, f); }, configurable: true, enumerable: true });
@@ -16411,15 +16427,15 @@
     const origin = r.slice(2);
     // HTML §9.3.3 step 8.3: the source is the window of the script that posts. A frame's
     // script (running with its document as `document`) posts as its frame's window.
-    const from = scriptDocument !== null && scriptDocument !== document ? frameWindow(nodeId(scriptDocument)) : window;
+    const from = docGet() !== null && docGet() !== document ? frameWindow(nodeId(docGet())) : window;
     setTimeout(() => {
       const e = new MessageEvent('message', { data, origin, source: from, ports });
       state(e).trusted = true;
       if (doc <= 0) { dispatch(window, e); return; }
       // To a frame's window: its listeners run with the frame's document as `document`.
-      const before = scriptDocument;
-      scriptDocument = wrap(doc);
-      try { dispatch(frameTarget(doc), e); } finally { scriptDocument = before; }
+      const before = docGet();
+      docSet(wrap(doc));
+      try { dispatch(frameTarget(doc), e); } finally { docSet(before); }
     }, 0);
   };
   postFrame = postTo;
@@ -16443,38 +16459,15 @@
     get window() { return parentProxy; }, get self() { return parentProxy; }, get closed() { return false; },
     get parent() { return parentProxy; }, get top() { return parentProxy; }, get length() { return 1; },
     close() {}, focus() {}, blur() {} }));
-  // A same-origin frame's script runs in this realm, where its `window` is the page's: its
-  // `parent` (and `top`) when that is the page is a view of the page's window whose
-  // postMessage posts to the page (HTML §9.3.3), not to the frame's own window as the global
-  // postMessage of a frame's script does.
-  let pageView;
-  const pagePost = function postMessage(message, targetOrigin, transfer) {
-    if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
-    postTo(0, message, targetOrigin, transfer);
-  };
-  const pageWindowView = () => pageView ?? (pageView = new Proxy(window, {
-    get(t, k) {
-      if (k === 'postMessage') return pagePost;
-      const v = Reflect.get(t, k);
-      return typeof v === 'function' && !/^[A-Z]/.test(String(k)) ? v.bind(t) : v;
-    },
-    set(t, k, v) { return Reflect.set(t, k, v); },
-  }));
-  const inFrameScript = () => scriptDocument && scriptDocument !== document;
   if (frameEngine()) {
-    Object.defineProperty(globalThis, 'parent', { get: () => {
-      if (frameSession()) return parentWindow();
-      if (!inFrameScript()) return window;
-      const p = parentOfDoc(nodeId(scriptDocument));
-      return p === window ? pageWindowView() : p;
-    }, configurable: true });
-    Object.defineProperty(globalThis, 'top', { get: () => frameSession() ? parentWindow() : inFrameScript() ? pageWindowView() : window, configurable: true });
+    Object.defineProperty(globalThis, 'parent', { get: () => frameSession() ? parentWindow() : docGet() && docGet() !== document ? parentOfDoc(nodeId(docGet())) : window, configurable: true });
+    Object.defineProperty(globalThis, 'top', { get: () => frameSession() ? parentWindow() : window, configurable: true });
   }
   if (frameEngine()) Object.defineProperty(globalThis, 'postMessage', { writable: true, configurable: true, enumerable: true, value: function postMessage(message, targetOrigin, transfer) {
     if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
     // `postMessage(…)` in a frame's script is that frame's window's: it posts to the frame's
     // own window, where the frame's listeners are, not to the page's
-    postTo(scriptDocument !== null && scriptDocument !== document ? nodeId(scriptDocument) : 0, message, targetOrigin, transfer);
+    postTo(docGet() !== null && docGet() !== document ? nodeId(docGet()) : 0, message, targetOrigin, transfer);
   } });
   // HTML §9.4 MessageChannel and MessagePort: two entangled ports in this realm; a message
   // waits in the port's queue until the port is started (start() or onmessage).
@@ -16917,10 +16910,10 @@
     type() { const s = selState(); return !s ? 'None' : collapsedB(s.b) ? 'Caret' : 'Range'; },
     direction() { const s = selState(); return !s || collapsedB(s.b) || s.dir === 0 ? 'none' : s.dir === 2 ? 'backward' : 'forward'; },
   })) Object.defineProperty(Selection.prototype, k, { get: onDoc(f), configurable: true, enumerable: true });
-  // a frame's own scripts call getSelection() with their document as `document` (scriptDocument)
+  // a frame's own scripts call getSelection() with their document as `document` (docGet)
   const getSelection = function () {
     if (this !== undefined && this !== window && this !== document) return null;
-    const k = scriptDocument !== null ? docNumber(scriptDocument) : 0;
+    const k = docGet() !== null ? docNumber(docGet()) : 0;
     return k === null ? null : selectionOfDoc(k);
   };
   define(Document.prototype, 'getSelection', function () { const k = docNumber(this); return k === null ? null : selectionOfDoc(k); });
@@ -19401,7 +19394,8 @@
     // are Lean's (web_api op 207 `q`, HTML.UserActivation), set only from trusted input.
     class UserActivation { constructor() { throw new TypeError('Illegal constructor'); } }
     const userActivation = Object.create(UserActivation.prototype);
-    const activationBits = () => { const r = apiCall(207, ['q']); return typeof r === 'string' && r.length === 2 ? r : '00'; };
+    // the window is the one of the running script's document (flags: its node, 0 the page)
+    const activationBits = () => { const d = docGet(); const r = apiCall(207, ['q'], d !== null && d !== document ? nodeId(d) : 0); return typeof r === 'string' && r.length === 2 ? r : '00'; };
     for (const [k, i] of [['hasBeenActive', 0], ['isActive', 1]])
       Object.defineProperty(UserActivation.prototype, k, { get() { if (this !== userActivation) throw new TypeError('Illegal invocation'); return activationBits()[i] === '1'; }, configurable: true, enumerable: true });
     Object.defineProperty(UserActivation.prototype, Symbol.toStringTag, { value: 'UserActivation', configurable: true });
@@ -19844,7 +19838,7 @@
     prop(O, 'text', function () { return this.textContent.replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, ''); }, function (v) { this.textContent = v; });
     const OptionFactory = function Option(text = undefined, value = undefined, defaultSelected = false, selected = false) {
       if (!new.target) throw new TypeError("Failed to construct 'Option': Please use the 'new' operator.");
-      const o = (scriptDocument ?? document).createElement('option');
+      const o = (docGet() ?? document).createElement('option');
       if (text !== undefined && String(text) !== '') o.textContent = String(text);
       if (value !== undefined) o.setAttribute('value', String(value));
       if (defaultSelected) o.setAttribute('selected', '');
@@ -19854,7 +19848,7 @@
     OptionFactory.prototype = O.prototype; def('Option', OptionFactory);
     const ImageFactory = function Image(width = undefined, height = undefined) {
       if (!new.target) throw new TypeError("Failed to construct 'Image': Please use the 'new' operator.");
-      const img = (scriptDocument ?? document).createElement('img');
+      const img = (docGet() ?? document).createElement('img');
       if (width !== undefined) img.setAttribute('width', String(width >>> 0));
       if (height !== undefined) img.setAttribute('height', String(height >>> 0));
       return img;
@@ -20075,7 +20069,7 @@
       const lay = kind === 's' ? query(k, 17, 8) : [];
       const rendered = kind !== 's' || (el.isConnected && !(lay.length >= 12 && lay[11] === -1));
       const r = apiCall(207, [kind, bit(chk(n.query(k, 11, '')) === '1'), bit(el.hasAttribute('readonly')),
-        bit(frameEngine() && (info(0, 29) & 128) !== 0), bit(rendered), type]);
+        bit(frameEngine() && (info(0, 29) & 128) !== 0), bit(rendered), type], k);
       if (typeof r !== 'string') throw new DOMException('showPicker() is not supported by this engine.', 'NotSupportedError');
       if (r !== '') throw new DOMException(pickerMessages[r] ?? r, r);
     };
@@ -20981,16 +20975,16 @@
     // The script runs with its element's node document as `document` (a frame's document
     // for a script inserted there), as the engine does for the scripts of a parsed frame.
     const execute = (el, text, h) => {
-      const before = currentScript, beforeDocument = scriptDocument;
+      const before = currentScript, beforeDocument = docGet();
       const d = info(nodeId(el), 7);
       currentScript = el;
-      scriptDocument = d > 0 ? wrap(d) : null;
+      docSet(d > 0 ? wrap(d) : null);
       try {
         // the engine runs the fetched script by its request's handle: the realm never holds the
         // source of a script of another origin, and its errors are muted (answer 1)
         if (h !== undefined && typeof n0.runFetched === 'function') { if (n0.runFetched(h) === 1) reportMuted(); }
         else runText(text);
-      } catch (e) { report(e); } finally { currentScript = before; scriptDocument = beforeDocument; }
+      } catch (e) { report(e); } finally { currentScript = before; docSet(beforeDocument); }
     };
     const fire = (el, type) => { const e = new Event(type); state(e).trusted = true; dispatch(el, e); };
     // Scripting is enabled only in a document with a browsing context: the page's (0), or
@@ -21158,7 +21152,7 @@
     // ---- the policies of a document, and reports ----------------------------------------------
     // the document whose policies govern a node: a frame's own document, else the page's
     const docOf = id => { const d = info(id, 7); return d > 0 && info(d, 12) >= 0 ? d : 0; };
-    const globalDoc = () => (scriptDocument ? docOf(nodeId(scriptDocument)) : 0);
+    const globalDoc = () => (docGet() ? docOf(nodeId(docGet())) : 0);
     const seenPolicies = new Map();
     const cspOf = doc => {
       const now = ask(doc, 'm');
@@ -21894,7 +21888,9 @@
       leanMutations();
       const f = callbacks.get(id);
       if (!f) return '';
-      try { if (target === -2) f(arg); else f(); } catch (e) { report(e); }
+      const before = docGet();
+      docSet(callbackDocs.get(id) ?? null);
+      try { if (target === -2) f(arg); else f(); } catch (e) { report(e); } finally { docSet(before); }
       return '';
     },
     // WebDriver (the engine's endpoint, L4Factoidal.WebDriver.Page): run a function body with
@@ -21913,9 +21909,9 @@
         for (const k of path) { const f = wrap(k); if (!f || !f.isConnected || !f.contentDocument) return fail('no such window', 'the frame is closed'); }
         fdoc = fe.contentDocument;
       }
-      const before = scriptDocument;
-      if (fdoc) scriptDocument = fdoc;
-      try { return webdriverRun(body, argsText, mode, fdoc, fe, fail); } finally { scriptDocument = before; }
+      const before = docGet();
+      if (fdoc) docSet(fdoc);
+      try { return webdriverRun(body, argsText, mode, fdoc, fe, fail); } finally { docSet(before); }
     },
     // The state of the script that Execute Script started: still pending, or its answer.
     webdriverResult() {
@@ -22043,7 +22039,7 @@
       // its iframe: a same-origin frame's window when the iframe is in that frame's document.
       if (via >= 0 && target === WINDOW) {
         const d = info(via, 7);
-        if (d > 0) { const before = scriptDocument; scriptDocument = wrap(d); try { return dispatch(frameTarget(d), e) ? '' : 'prevented'; } finally { scriptDocument = before; } }
+        if (d > 0) { const before = docGet(); docSet(wrap(d)); try { return dispatch(frameTarget(d), e) ? '' : 'prevented'; } finally { docSet(before); } }
       }
       const ok = dispatch(wrapTarget(target), e);
       if (transfer !== null) n.query(0, 43, makeFileList().dragDone(transfer));
@@ -22070,9 +22066,9 @@
     // A page starts: the content event handler attributes of its elements. The host may
     // run the prelude once on an empty document and copy that state for each page.
     start() { foafnautStart(); if (ttStart !== null) ttStart(); scanHandlers(0, false); flushViolations(); imgStart(); noteEmptyScripts(); startDialogs(); startAutofocus(); },
-    script(id) { currentScript = id < 0 ? null : wrap(id); const d = id < 0 ? 0 : info(id, 7); scriptDocument = d > 0 ? wrap(d) : null; if (d > 0 && ttDoc !== null) ttDoc(d); },
+    script(id) { currentScript = id < 0 ? null : wrap(id); const d = id < 0 ? 0 : info(id, 7); docSet(d > 0 ? wrap(d) : null); if (d > 0 && ttDoc !== null) ttDoc(d); },
     url(u) { href = String(u); creationHref = href; },
-    release(id) { if (!kept.has(id)) callbacks.delete(id); },
+    release(id) { if (!kept.has(id)) { callbacks.delete(id); callbackDocs.delete(id); } },
     // Section workers: this realm becomes a dedicated worker's global scope.
     worker(url, name) { makeWorkerScope(String(url), String(name)); },
   };

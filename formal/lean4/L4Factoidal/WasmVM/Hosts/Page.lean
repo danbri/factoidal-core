@@ -792,6 +792,27 @@ def animationAccess (dom : Arena) (base : Answers) (prev : Option Answers) (cand
 
 /-- What keeps the render from compositing the page's animations, apart from the
 animations themselves: a script listens for their events, or the host does not composite. -/
+/-- The user activation of window `key` (HTML §6.4.3, one state per Window): 0 is the page,
+another key the auxiliary navigable of `window.open` (`Hosts.Dom.traversableOf`). -/
+def Host.activationOf (h : Host) (key : Nat) : L4Factoidal.HTML.UserActivation.State :=
+  if key == 0 then h.web.activation else L4Factoidal.HTML.UserActivation.lookup h.web.auxActivation key
+
+/-- Window `key` now has user activation state `st`. -/
+def Host.setActivation (h : Host) (key : Nat) (st : L4Factoidal.HTML.UserActivation.State) : Host :=
+  if key == 0 then { h with web := { h.web with activation := st } }
+  else { h with web := { h.web with auxActivation := L4Factoidal.HTML.UserActivation.store h.web.auxActivation key st } }
+
+theorem Host.activationOf_set (h : Host) (k : Nat) (st : L4Factoidal.HTML.UserActivation.State) :
+    (h.setActivation k st).activationOf k = st := by
+  unfold Host.setActivation Host.activationOf
+  by_cases hk : k = 0 <;> simp [hk, L4Factoidal.HTML.UserActivation.lookup_store]
+
+/-- A change of one window's activation leaves the page's unchanged. -/
+theorem Host.setActivation_page (h : Host) (k : Nat) (st : L4Factoidal.HTML.UserActivation.State) (hk : k ≠ 0) :
+    (h.setActivation k st).activationOf 0 = h.activationOf 0 := by
+  unfold Host.setActivation Host.activationOf
+  simp [hk]
+
 def Host.compositorBlock (h : Host) : Bool := h.reads.animEvents || !h.compositorHost
 
 /-- The animations as the compositor checks see them: on a page whose host composites
@@ -2248,13 +2269,15 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
         -- activation (`HTML.UserActivation`, which page script cannot set) and may consume it
         -- (`HTML.WindowOpen`; HTML §7.3.1.7 step 8)
         let now := h.time.sync h.loop.clock
+        -- the window is the one of the asking document (`a 0`, 0 for the page)
+        let key := h.dom.traversableOf (Hosts.Dom.nodeDoc h.dom.dom (a 0))
         let ds := if a 1 == 170 || a 1 == 163 then
-          { h.dom with transientActive := L4Factoidal.HTML.UserActivation.isActive h.web.activation now, consumeActivation := false }
+          { h.dom with transientActive := L4Factoidal.HTML.UserActivation.isActive (h.activationOf key) now, consumeActivation := false }
           else h.dom
         let h := { h with dom := emptyDomHost }
         let (dom, answer) := Hosts.Dom.domOp ds (a 0) (a 1) q
         let h := if dom.consumeActivation then
-          { h with web := { h.web with activation := L4Factoidal.HTML.UserActivation.consume h.web.activation } } else h
+          h.setActivation key (L4Factoidal.HTML.UserActivation.consume (h.activationOf key)) else h
         let dom := { dom with consumeActivation := false, transientActive := false }
         -- 169 writes an input's value or `value` attribute, except when it reads ("v")
         let writes := Hosts.Dom.treeOps.contains (a 1) || (a 1 == Hosts.Dom.valueOp && !q.startsWith "v")
@@ -2345,6 +2368,13 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
     else
     -- The clock is for user activation (op 207, `HTML.UserActivation`): the time of the
     -- script's run, as timers read it.
+    if a 0 == 207 then
+      -- User activation is the state of the window whose script asks (flags: its document,
+      -- 0 for the page; `Hosts.Dom.traversableOf`), lent to the call as the page's.
+      let key := h.dom.traversableOf (Hosts.Dom.nodeDoc h.dom.dom (a 1))
+      let (web, st, r) := Hosts.WebApi.serve mem args { h.web with activation := h.activationOf key } st h.dom.dom (h.time.sync h.loop.clock)
+      ({ h with web := { web with activation := h.web.activation } }.setActivation key web.activation, st, r)
+    else
     let (web, st, r) := Hosts.WebApi.serve mem args h.web st h.dom.dom (h.time.sync h.loop.clock)
     ({ h with web }, st, r)
   | "wasm_call" =>

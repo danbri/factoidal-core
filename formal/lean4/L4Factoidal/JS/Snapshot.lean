@@ -178,7 +178,7 @@ def runtimeNatives : Array Native :=
     .promiseAllElement, (.x (.promiseSettleElement 0)), (.x (.promiseSettleElement 1)), (.x .proxyRevoke), (.x .promiseAnyReject),
     (.x .cloneSerialize), (.x .cloneDeserialize), (.x .classicScript), (.x .classicScriptHost),
     (.x (.asyncFromSync 3)), (.x (.asyncFromSync 4)), (.x (.asyncFromSync 5)),
-    (.x (.promiseThenableFn false)), (.x (.promiseThenableFn true)), (.x .namedGetterSet), (.x .urlPattern), (.x .streams), (.x .temporal), (.x .intl),
+    (.x (.promiseThenableFn false)), (.x (.promiseThenableFn true)), (.x .namedGetterSet), (.x .hostDefinedGet), (.x .hostDefinedSet), (.x .urlPattern), (.x .streams), (.x .temporal), (.x .intl),
     (.x .capabilityExecutor), (.x .adoptClosure), (.x (.asyncDsStep false)), (.x (.asyncDsStep true)),
     (.x .asyncDsSyncWrap)]
 
@@ -534,7 +534,7 @@ def eKind (k : Kind) : EM Unit :=
       | some (a, b) => do putNat 1; eValue a; eValue b
   | .promise st r rs locked => do
     putNat 6; putNat st; eValue r; putNat rs.size
-    for (a, b, c) in rs do eValue a; eValue b; eValue c
+    for (a, b, c, d) in rs do eValue a; eValue b; eValue c; eValue d
     putBool locked
   | .coro fs p => do putNat 7; eFrames fs; putNat p
   | .agen fs st q => do
@@ -1072,8 +1072,8 @@ def dKind (base : HeapOf H) : DM Kind := do
     let k ← getNat
     let mut rs := #[]
     for _ in [0:k] do
-      let a ← dValue; let b ← dValue; let c ← dValue
-      rs := rs.push (a, b, c)
+      let a ← dValue; let b ← dValue; let c ← dValue; let d ← dValue
+      rs := rs.push (a, b, c, d)
     pure (.promise st r rs (← getBool))
   | 7 => let fs ← dFrames; pure (.coro fs (← getNat))
   | 8 =>

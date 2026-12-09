@@ -222,6 +222,53 @@ theorem run_disabled (s : State) (now : Nat) (sel : Bool) (f : Facts) (h : f.dis
 
 #guard isActive (notify {} 100) 100 && isActive (notify {} 100) 5099 && !isActive (notify {} 100) 5100
 #guard !isActive (notify {} 100) 99
+/-! ## One state for each window
+
+HTML §6.4.3: "Each Window W has a last activation timestamp". A window that `window.open`
+makes (an auxiliary navigable, HTML §7.3.1.7) has a Window of its own, so its timestamp starts
+at positive infinity: the opener's activation does not reach it. "Activation notification"
+(HTML §6.4.3 steps 4 and 5) reaches the ancestors of the document and its same-origin
+descendants, never another top-level traversable. The engine keys each window by its
+top-level traversable: 0 for the page, the element id of the navigable for an auxiliary one
+(`Hosts.Dom.traversableOf`). A same-origin frame shares the state of its top-level traversable
+here; a separate state for a cross-origin frame is
+https://github.com/danbri/factoidal-core/issues/1556. -/
+
+/-- The states of the auxiliary windows, by key (never 0). -/
+abbrev Others := List (Nat × State)
+
+/-- The state of window `key` (a key with no entry: never activated). -/
+def lookup (others : Others) (key : Nat) : State :=
+  ((others.find? (·.1 == key)).map (·.2)).getD {}
+
+/-- Window `key` now has state `st`. -/
+def store (others : Others) (key : Nat) (st : State) : Others :=
+  (key, st) :: others.filter (·.1 != key)
+
+theorem lookup_store (o : Others) (k : Nat) (st : State) : lookup (store o k st) k = st := by
+  simp [lookup, store]
+
+theorem find_filter_other (xs : Others) (k j : Nat) (h : j ≠ k) :
+    (xs.filter (·.1 != k)).find? (·.1 == j) = xs.find? (·.1 == j) := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    by_cases hx : x.1 = k
+    · have hj : x.1 ≠ j := fun e => h (e ▸ hx)
+      rw [List.filter_cons_of_neg (by simp [hx]), ih, List.find?_cons_of_neg (by simp [hj])]
+    · rw [List.filter_cons_of_pos (by simp [hx]), List.find?_cons, List.find?_cons, ih]
+
+theorem lookup_store_other (o : Others) (k j : Nat) (st : State) (h : j ≠ k) :
+    lookup (store o k st) j = lookup o j := by
+  have hk : k ≠ j := Ne.symm h
+  simp only [lookup, store]
+  rw [List.find?_cons_of_neg (by simp [hk]), find_filter_other o k j h]
+
+/-- A new window has no activation. -/
+theorem lookup_new (k : Nat) : hasBeenActive (lookup [] k) = false := rfl
+
+#guard hasBeenActive (lookup (store [] 5 (notify {} 1)) 5) && !hasBeenActive (lookup (store [] 5 (notify {} 1)) 6)
+
 #guard !isActive {} 0 && !hasBeenActive {} && hasBeenActive (consume (notify {} 3))
 #guard (op (notify {} 10) 20 ["q"]).2 == some "11"
 #guard (op {} 20 ["q"]).2 == some "00"

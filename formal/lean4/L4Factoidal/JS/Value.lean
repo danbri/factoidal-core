@@ -191,6 +191,10 @@ inductive NativeX where
   host's named properties (`namedGetterKey`, `namedGlobal`). A String key cannot name that
   slot (`strKey`), so the page host sets it through this built-in. -/
   | namedGetterSet
+  /-- A host's `n.hostDefined()` and `n.setHostDefined(v)`: the value that the next promise job
+  carries (`ColdHeap.hostDefined`; ECMA-262 §9.5.2 HostMakeJobCallback, [[HostDefined]]). -/
+  | hostDefinedGet
+  | hostDefinedSet
   /-- The URL Pattern Standard for the page object `URLPattern` (`WHATWG/URLPattern.lean`),
   a host's `n.urlPattern(op, ...)`: op 0 `(input, baseURL, ignoreCase)` compiles a pattern
   and answers its record (the eight pattern strings, `hasRegExpGroups`, and hidden: each
@@ -432,9 +436,10 @@ inductive Kind where
   1 Set, 2 WeakMap, 3 WeakSet. -/
   | coll (kind : Nat) (entries : Array (Option (Value × Value))) (index : Std.HashMap VKey Nat)
   /-- A Promise (§27.2.6): state (0 pending, 1 fulfilled, 2 rejected), result,
-  reactions (on fulfilled, on rejected, derived promise or `undefined`), and whether
+  reactions (on fulfilled, on rejected, derived promise or `undefined`, the host's value of
+  the job, `ColdHeap.hostDefined` at PerformPromiseThen), and whether
   a resolving function has been called (`[[AlreadyResolved]]`, kept per promise). -/
-  | promise (state : Nat) (result : Value) (reactions : Array (Value × Value × Value)) (locked : Bool)
+  | promise (state : Nat) (result : Value) (reactions : Array (Value × Value × Value × Value)) (locked : Bool)
   /-- A running async function (§27.7): its frames and the promise it returns. -/
   | coro (frames : List GFrame) (promise : Nat)
   /-- An async generator (§27.6): frames, state (0 start, 1 suspended at a yield,
@@ -731,6 +736,13 @@ structure ColdHeap (H : Type) where
   /-- The job queue (§9.5 HostEnqueuePromiseJob): a function and its arguments.
   In a page these are the microtasks of the Lean event loop (record, section 6). -/
   jobs : Array (Value × Array Value) := #[]
+  /-- The host's value for the jobs that a script queues now (ECMA-262 §9.5.2 HostMakeJobCallback:
+  the JobCallback's [[HostDefined]]; HTML §8.1.6.3 keeps the incumbent settings object in it).
+  A promise reaction takes it at PerformPromiseThen and its job runs with it set
+  (§9.5.3 HostCallJobCallback), then the value before. A page host keeps the document of the
+  running script in it (`n.setHostDefined`), so a callback that an auxiliary window's script
+  leaves behind runs with that window's document. `undefined`: none. -/
+  hostDefined : Value := .undef
   jobHead : Nat := 0
   /-- Jobs run in total (a host counts its microtasks with it). -/
   jobsRun : Nat := 0

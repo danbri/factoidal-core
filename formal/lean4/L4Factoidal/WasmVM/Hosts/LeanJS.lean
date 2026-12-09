@@ -1176,6 +1176,7 @@ def prepareSource (lim : Page.Limits := {}) : Except String Session := do
     ("runFetched", .x .classicScriptHost, 1),
     -- the global object's slot for the page's named properties (`JS.namedGetterKey`)
     ("setNamedGetter", .x .namedGetterSet, 1),
+    ("hostDefined", .x .hostDefinedGet, 0), ("setHostDefined", .x .hostDefinedSet, 1),
     -- the URL Pattern Standard (`WHATWG.URLPattern`), for the prelude's URLPattern class
     ("urlPattern", .x .urlPattern, 4),
     -- the Streams Standard's queue and fill plan (`WHATWG.Streams`), for the prelude's classes

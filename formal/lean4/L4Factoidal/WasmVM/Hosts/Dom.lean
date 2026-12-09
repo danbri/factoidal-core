@@ -1030,6 +1030,25 @@ def docFrameGo (s : State) : Nat → Nat → L4Factoidal.HTML.Frames.Frame
 
 def docFrame (s : State) (doc : Nat) : L4Factoidal.HTML.Frames.Frame := docFrameGo s (s.frames.size + 1) doc
 
+/-- The top-level traversable of a document (HTML §7.3.1.1), through at most `fuel` containing
+frames: 0 for the page, or the element id of the auxiliary navigable that `window.open` made
+(`auxiliaries`). The key of the window's user activation (`HTML.UserActivation.lookup`). -/
+def traversableGo (s : State) : Nat → Nat → Nat
+  | 0, _ => 0
+  | f + 1, doc =>
+    match s.frames.find? (·.2 == doc) with
+    | some (el, _) => if s.auxiliaries.any (·.el == el) then el else traversableGo s f (s.dom.get el).doc
+    | none => 0
+
+def traversableOf (s : State) (doc : Nat) : Nat := traversableGo s (s.frames.size + 1) doc
+
+/-- The page's own document is in the page's top-level traversable. -/
+theorem traversableGo_page (s : State) (f doc : Nat) (h : s.frames.find? (·.2 == doc) = none) :
+    traversableGo s f doc = 0 := by
+  cases f with
+  | zero => rfl
+  | succ f => simp [traversableGo, h]
+
 /-- The frame of `iframe` element `el`. -/
 def elementFrame (s : State) (el : Nat) : L4Factoidal.HTML.Frames.Frame :=
   frameFor s (docFrame s (s.dom.get el).doc) el

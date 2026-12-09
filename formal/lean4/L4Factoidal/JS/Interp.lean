@@ -4493,6 +4493,10 @@ def moreNativeObject (core : CoreFn H) (r : Realm) (id : Native) (thisV : Value)
       -- the host's function for the named properties of the global object (`namedGlobal`)
       defineOwn r.globalObj namedGetterKey (.data a0 false false false)
       pure .undef
+    | (.x .hostDefinedGet) => pure (← get).hostDefined
+    | (.x .hostDefinedSet) =>
+      modify fun h => { h with hostDefined := a0 }
+      pure .undef
     | (.x (.protoAccessor false)) =>
       -- get Object.prototype.__proto__ (B.2.2.1.1)
       let id ← core.toObj thisV
@@ -5803,7 +5807,7 @@ def moreNative (core : CoreFn H) (id : Native) (thisV : Value) (args : Array Val
     | (.x .dateUTC) => moreNativeDate core r id thisV args newTarget
     | (.x .dateParse) => moreNativeDate core r id thisV args newTarget
     | (.x (.dateMethod _)) => moreNativeDate core r id thisV args newTarget
-    | (.x .namedGetterSet) => moreNativeObject core r id thisV args newTarget
+    | (.x .namedGetterSet) | (.x .hostDefinedGet) | (.x .hostDefinedSet) => moreNativeObject core r id thisV args newTarget
     | (.x .symbolFor) | (.x .symbolKeyFor) => moreNativeString core r id thisV args newTarget
     | (.x .stringRaw) => moreNativeString core r id thisV args newTarget
     | (.x .weakRefCtor) => moreNativeWeak core r id thisV args newTarget
@@ -7844,13 +7848,18 @@ def callNativePromise (core : CoreFn H) (r : Realm) (id : Native) (thisV : Value
       let derived := a1
       let arg := argD args 2
       let rejected := toBool (argD args 3)
+      -- HostCallJobCallback (§9.5.3): the job runs with the host's value of its reaction
+      -- (arg 4, `ColdHeap.hostDefined`), and the value before comes back after it
+      let before := (← get).hostDefined
+      modify fun h => { h with hostDefined := argD args 4 }
       if ← isCallable handler then
         let x ← catchJS (do pure (Except.ok (← core.callV handler .undef #[arg]))) (fun a => pure (Except.error a))
         match x with
-        | .error (.halt w) => throw (.halt w)
+        | .error (.halt w) => modify (fun h => { h with hostDefined := before }); throw (.halt w)
         | .ok v => settleDerived derived false v
         | .error (.throw e) => settleDerived derived true e
       else settleDerived derived rejected arg
+      modify fun h => { h with hostDefined := before }
       pure .undef
     | .promiseThenableJob =>
       match a0 with
@@ -11484,8 +11493,8 @@ def settlePromise : Nat → Nat → Nat → Value → M Unit
       -- RejectPromise step 7: with no reaction, [[PromiseIsHandled]] is false
       if st == 2 && reactions.isEmpty then trackRejected pid
       let job ← nativeFn .promiseReactionJob
-      for (onF, onR, derived) in reactions do
-        enqueue job #[if st == 1 then onF else onR, derived, v, .bool (st == 2)]
+      for (onF, onR, derived, ctx) in reactions do
+        enqueue job #[if st == 1 then onF else onR, derived, v, .bool (st == 2), ctx]
     | _ => pure ()
 termination_by structural n _ _ _ => n
 
@@ -11494,11 +11503,15 @@ def performThen : Nat → Nat → Value → Value → Value → M Unit
   | 0, _, _, _, _ => throw (.halt "fuel")
   | _ + 1, pid, onF, onR, derived => do
     match (← getObj pid).kind with
-    | .promise 0 v rs l => modifyObj pid fun o => { o with kind := .promise 0 v (rs.push (onF, onR, derived)) l }
+    -- HostMakeJobCallback (§9.5.2): the reaction keeps the host's value of now
+    | .promise 0 v rs l =>
+      let ctx := (← get).hostDefined
+      modifyObj pid fun o => { o with kind := .promise 0 v (rs.push (onF, onR, derived, ctx)) l }
     | .promise st v _ _ =>
       -- PerformPromiseThen step 11.b: a rejected promise that gets a handler
       if st == 2 then trackHandled pid
-      enqueue (← nativeFn .promiseReactionJob) #[if st == 1 then onF else onR, derived, v, .bool (st == 2)]
+      let ctx := (← get).hostDefined
+      enqueue (← nativeFn .promiseReactionJob) #[if st == 1 then onF else onR, derived, v, .bool (st == 2), ctx]
     | _ => pure ()
 termination_by structural n _ _ _ _ => n
 

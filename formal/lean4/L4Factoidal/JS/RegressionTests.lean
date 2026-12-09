@@ -294,7 +294,8 @@ function nothing changes: the last script. -/
 natives object has (the slot's key is a private-name key: no String key of a script is it). -/
 private def outHost (src : String) : List String :=
   let (nobj, h) := hostObject freshHeap #[]
-  let h := addNatives h nobj #[("setNamedGetter", .x .namedGetterSet, 1)]
+  let h := addNatives h nobj #[("setNamedGetter", .x .namedGetterSet, 1), ("hostDefined", .x .hostDefinedGet, 0),
+    ("setHostDefined", .x .hostDefinedSet, 1)]
   let ((_, f), h) := evalValue h "(function (n) { globalThis.host = n })"
   let (_, h) := callFunction h f .undef #[nobj]
   match runScript h src with
@@ -304,6 +305,11 @@ private def outHost (src : String) : List String :=
   | (.halted w, _) => ["halted " ++ w]
 
 #guard outHost "host.setNamedGetter(function (name) { return name === 'foo' ? 42 : undefined; }); print(typeof foo, foo, globalThis.foo, typeof bar, globalThis.bar); try { bar } catch (e) { print(e.name) } print(Object.getOwnPropertyNames(globalThis).some(function (k) { return k.indexOf('WindowNamed') >= 0; }))" == ["number 42 42 undefined undefined", "ReferenceError", "false"]
+-- HostMakeJobCallback and HostCallJobCallback (ECMA-262 §9.5.2, §9.5.3): a promise job runs with
+-- the host's value at PerformPromiseThen (`ColdHeap.hostDefined`), then the value before it
+#guard outHost "host.setHostDefined('A'); Promise.resolve().then(function () { print(host.hostDefined()) }); host.setHostDefined('B'); var q = new Promise(function (r) { globalThis.r = r }); q.then(function () { print(host.hostDefined()) }); host.setHostDefined('C'); r(); print(host.hostDefined())" == ["C", "A", "B"]
+#guard outHost "host.setHostDefined('X'); (async function () { await 0; print(host.hostDefined()); await null; print(host.hostDefined()) })(); host.setHostDefined('Y'); Promise.resolve().then(function () { print(host.hostDefined()) })" == ["X", "Y", "X"]
+#guard outHost "print(host.hostDefined())" == ["undefined"]
 -- a declared name shadows a named property
 #guard outHost "host.setNamedGetter(function (name) { return 42; }); var foo; print(typeof foo, foo); foo = 5; print(foo, globalThis.foo)" == ["undefined undefined", "5 5"]
 #guard out "print(typeof nothing, globalThis.nothing); try { nothing } catch (e) { print(e.name) }" == ["undefined undefined", "ReferenceError"]

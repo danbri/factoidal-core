@@ -127,6 +127,9 @@ structure State where
   /-- The window's user activation (`HTML.UserActivation`, op 207): set by the engine from
   trusted input only (`WebScripts.activateLean`), read and consumed by page script. -/
   activation : L4Factoidal.HTML.UserActivation.State := {}
+  /-- The user activation of each auxiliary window (`window.open`), by the element id of its
+  navigable (`Hosts.Dom.traversableOf`); `activation` is the page's. -/
+  auxActivation : L4Factoidal.HTML.UserActivation.Others := []
   /-- The simple dialogs (`alert`, `confirm`, `prompt`; `HTML.UserPrompts`, op 212): answered
   at once, or by a WebDriver session when one manages them. -/
   prompts : L4Factoidal.HTML.UserPrompts.State := {}
