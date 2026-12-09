@@ -557,6 +557,13 @@ The module headers quote each statement and list the server choices.
   `isController`) makes and revokes grants (403). A request is visible to its
   maker and the controller, a grant to its assignees and the controller;
   others get 404.
+* Targets: the draft's `StorageResource`, `DataResource` and `Container`
+  name one path each; a grant on a container does not reach its members.
+  Extension (https://github.com/danbri/factoidal-core/issues/1590): target
+  type `https://danbri.github.io/factoidal/ns/lws-ext#ContainerAndMembers`
+  (full IRI only) names a container and every path below it; a value that is
+  not a container is 400. Use it for "read this folder, write only in that
+  subfolder" grants (`tests/authz/wag-pod.mjs`).
 * Validation (`parseDoc`): `@context` with the LWS context, `type` with
   `AccessGrant`/`AccessRequest`, `storage` naming THIS storage, optional
   `inbox` URI, `access` with one or more policies (`type` with

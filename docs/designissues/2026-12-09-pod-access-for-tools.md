@@ -20,7 +20,10 @@ Earlier record: `2026-12-08-agent-identity-and-delegation-in-the-browser.md` (wh
   Its access tokens carry no scope; the token's subject is an agent URI or a person.
 - LWS access requests and access grants (`L4Factoidal/LWS/AccessGrants.lean`,
   https://github.com/danbri/factoidal/issues/913, closed): the controller of a storage grants a
-  subject access modes on a resource or a container and its members.
+  subject access modes on a resource or a container. Correction, 2026-12-09
+  (https://github.com/danbri/factoidal-core/issues/1590): this line said "a container and its
+  members". The code did not do that: "A grant on a container does not reach its members"
+  (`LWS/AccessPolicy.lean`). Stage A below adds a target that does.
 - Web Access Control in the Solid server (`L4Factoidal/Solid/Server/`).
 
 So the parts are there. The Fly pod does not use them: it has no authorization server and no
@@ -57,3 +60,24 @@ proof of possession in draft -02, and it is an individual draft: it stays opt-in
 - The invariants of https://github.com/danbri/factoidal/issues/1120 (feature-combination safety)
   for the new combination of grants and the pod.
 - The experimental code notice applies; the Fly pod stays test data.
+
+## 5. Stage A as built (2026-12-09, https://github.com/danbri/factoidal-core/issues/1590)
+
+The owner chose WAG for stage A ("keep WAG firmly in sights"), not the self-issued `did:key` of
+section 3. Both work with `authz-serve`; WAG gives each tool a name (`sub`) under one issuer that
+the operator registers once.
+
+- `factoidal wag-idp DIR --issuer IRI` (`L4Factoidal/Authz/WorkloadIdp.lean`, op `wagIdp`): a local
+  Workload Identity Provider. One ES256 key (HACL\* through the `Crypto` record), a registration
+  for `authz-serve --workload-issuer` with the JWK Set in it (no fetch), and `--sign SUB --aud IRI`
+  for one assertion of 120 s. Each assertion passes the authorization server's own
+  `validateAssertion` before it is printed (`signAssertion_valid`).
+- LWS grant target `https://danbri.github.io/factoidal/ns/lws-ext#ContainerAndMembers`
+  (`Matcher.containerAndMembers`): the container and every path below it. Not an LWS term; theorems
+  `reaches_exact` (the draft's matchers name one path) and `reaches_members`.
+- Test: `node tests/authz/wag-pod.mjs` (qwen-enricher reads bookmarks and history, writes only in
+  `/foafnaut/enrichment/qwen/`, reuse, expiry and revocation refused). `#guard`s:
+  `Authz/WorkloadIdpTests.lean`, `LWS/AccessGrantsTests.lean`.
+- Stage B (a login service on Fly that issues assertions for each person's agents): design only,
+  `2026-12-09-oidc-login-wag-issuer.md`. Its section 9 has the result for GitHub Actions and Fly.io
+  workload tokens.

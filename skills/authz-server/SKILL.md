@@ -232,4 +232,13 @@ Tutorial `docs/web/hub/agent-grants-tutorial.md`; test `node tests/authz/workloa
 and surface gate in section 8 of
 `docs/designissues/2026-12-08-agent-identity-and-delegation-in-the-browser.md`; open work
 https://github.com/danbri/factoidal-core/issues/1535. Our own agents use a self-issued CID or
-`did:key` subject token, not this grant.
+`did:key` subject token, or the local provider below.
+
+Local Workload Identity Provider (https://github.com/danbri/factoidal-core/issues/1590):
+`factoidal wag-idp DIR --issuer IRI` prints a registration (JWK Set inline) for
+`--workload-issuer`; `--sign SUB --aud AS_ISSUER [--life S] [--claim K=V]` prints one assertion.
+Lean: `Authz/WorkloadIdp.lean` (`signAssertion` runs `validateAssertion` on its own output;
+`signAssertion_valid`), op `wagIdp` in `Wasm/Ops/Wag.lean`, host `npm/factoidal/authz/wag-idp.mjs`.
+Test: `node tests/authz/wag-pod.mjs`. GitHub Actions and Fly.io workload tokens are refused today
+(no `azp` for the OIDC suite; `typ` `JWT` for WAG): section 9 of
+`docs/designissues/2026-12-09-oidc-login-wag-issuer.md`.
