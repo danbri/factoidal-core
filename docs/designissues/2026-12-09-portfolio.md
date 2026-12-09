@@ -16,6 +16,10 @@ session's reading of issue 1570, not owner decisions.
 
 ## 1. Rules for every demo
 
+Rules 2, 3 and 4 below are replaced by the owner's rulings of 2026-12-09 in section 8: the pages
+show things working and carry no measured figures; the measurements are in section 7 and in the
+issue.
+
 1. It is new and made for the portfolio. It does not reuse an old demo page; it can reuse code and
    data from the tree.
 2. It makes one claim in one sentence, at the top of the page.
@@ -259,3 +263,36 @@ Not built yet, and why:
   6 inapplicable of 221 (2026-10-22, `docs/designissues/2026-10-21-lws-touchstone-run.md`).
 - Phones for parts 1 and 3: the pages are on the project site; each needs a look on each phone
   before the phone is listed for it.
+
+## 8. Owner rulings of 2026-12-09 and the changes they made
+
+Owner, 2026-12-09, verbatim, relayed by the coordinator and recorded in `CLAUDE.md`: "dont over
+push the rdf"; "Or brag re crypto - we are far from reliable on security"; "Dont put numbers on
+the pages just show things working".
+
+Changes made the same day:
+
+- No page shows a score, a share, a frame time or another measured figure. The cover lists each
+  page with a one-line description; each page has a short "how this page was checked" note that
+  links this record. The measurements stay in section 7 and in
+  https://github.com/danbri/factoidal-core/issues/1570.
+- Page 1.1 (the WPT score) is removed: its content was the figures. The figures are in section 7.
+- Page 3e (Web Crypto) is removed. No page claims security, privacy protection or verified
+  cryptography.
+- Linked data is one demo: 3b (`foafnaut://sparql`). The rdflib comparison stays as a check, and
+  its result is in section 7, not on the page.
+- The pictures show this browser and Chrome side by side; the panel that outlined differing boxes
+  is removed. The boxes that differ are in the issues of section 7.
+- Theorem quotes on the pages are the first sentence of "Says" and "Does not say": the full
+  texts can hold test counts.
+- Page 3d's XML data is now the list of standards that the pages show, grouped by the stylesheet
+  (no measured figures); Chrome's picture of the file is kept.
+- The page "Every claim and its evidence" is now "How the pages were checked".
+
+Weight of the remaining work, as the coordinator relayed: standards competence, the real web on
+phones (part 2), and the browser explaining its own decisions (3a). 3c (the pod) stays after
+those.
+
+The glyph warp branch (`wip/1562-glyph-warp`) is not used by the portfolio now: it is an easter
+egg of `foafnaut://` documents, not a standard feature working on a web page. It can be a later
+page in part 3 if the owner wants it.

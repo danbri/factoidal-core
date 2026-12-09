@@ -39,56 +39,65 @@ ISSUE = "https://github.com/danbri/factoidal-core/issues/"
 # The demos in order. A page is listed only when it is in this list with listed=True and its
 # Linux check passed (evidence.json "captures"). Order: record section 2.
 DEMOS = [
-    {"id": "01-score", "part": "Part 1. Standards competence", "title": "The Web Platform Tests score", "listed": True,
-     "claim": "wpt-claim", "phones": {}},
-    {"id": "02-layout", "part": "Part 1. Standards competence", "title": "CSS layout beside Chrome", "listed": True,
-     "claim": "layout-claim-02-layout", "phones": {}, "layout_claim": True, "pictures": True,
-     "areas": ["css-grid", "css-flexbox", "css-tables"],
+    {"id": "02-layout", "part": "Part 1. Standards competence", "title": "CSS layout", "listed": True,
+     "text": "The browser lays out CSS grid, flexbox and tables with its own layout engine, as Chrome does.",
+     "checked": "Drawn by this browser's engine and by Chrome at a desktop width and a phone width; the size and "
+                "place of every box compared.",
+     "standards": [("CSS Grid Layout Module Level 2", "https://www.w3.org/TR/css-grid-2/", "W3C CSS Working Group"),
+                   ("CSS Flexible Box Layout Module Level 1", "https://www.w3.org/TR/css-flexbox-1/", "W3C CSS Working Group"),
+                   ("CSS 2.1, tables", "https://www.w3.org/TR/CSS21/tables.html", "W3C CSS Working Group")],
      "limits": [{"text": "A table's box does not hold its caption, and the automatic column widths of a table with "
-                         "spanned cells differ from Chrome's by up to 6 px; a list's indent is a margin, not padding.",
-                 "issue": 1572},
-                {"text": "The WPT shares of grid, flexbox and tables are below those of Chrome, Firefox and Safari.",
-                 "issue": 1570}]},
-    {"id": "03-scripts", "part": "Part 1. Standards competence", "title": "Writing systems beside Chrome", "listed": True,
-     "claim": "runs-claim-03-scripts", "phones": {}, "pictures": True, "scripts": 15,
-     "areas": ["css-text", "css-writing-modes", "css-fonts"],
+                         "spanned cells differ a little from Chrome's; a list's indent is a margin, not padding.",
+                 "issue": 1572}]},
+    {"id": "03-scripts", "part": "Part 1. Standards competence", "title": "Writing systems", "listed": True,
+     "text": "The browser shapes and orders text in many writing systems: right to left, joined letters, "
+             "marks, and scripts with no spaces between words.",
+     "checked": "Drawn by this browser's engine and by Chrome with the same font files; the width of each line of "
+                "text compared.",
      "theorems": ["bidi-visual-order-permutation", "bidi-isolated-pieces-blocks", "dir-auto-form-control-value"],
+     "standards": [("Unicode Bidirectional Algorithm (UAX 9)", "https://www.unicode.org/reports/tr9/", "Unicode Consortium"),
+                   ("CSS Text Module Level 3", "https://www.w3.org/TR/css-text-3/", "W3C CSS Working Group")],
      "limits": [{"text": "Devanagari and Bengali conjuncts are not formed, Bengali vowel signs that stand before "
-                         "their consonant are drawn after it, and Thai is not broken into lines.", "issue": 1573},
-                {"text": "The English line with a Hebrew and an Arabic word differs because, in this test setup, "
-                         "Chrome draws the Arabic word with unjoined letters; this browser joins them.", "issue": 1573}]},
-    {"id": "04-svg", "part": "Part 1. Standards competence", "title": "SVG beside Chrome", "listed": True,
-     "claim": "svg-claim-04-svg", "phones": {}, "pictures": True, "areas": ["svg"],
+                         "their consonant are drawn after it, and Thai is not broken into lines.", "issue": 1573}]},
+    {"id": "04-svg", "part": "Part 1. Standards competence", "title": "SVG", "listed": True,
+     "text": "The browser draws SVG in the page: gradients, curves, strokes, transforms, clipping, opacity and "
+             "text on a path.",
+     "checked": "Drawn by this browser's engine and by Chrome; the pixels of each drawing compared.",
+     "standards": [("Scalable Vector Graphics (SVG) 2", "https://www.w3.org/TR/SVG2/", "W3C SVG Working Group")],
      "limits": [{"text": "SVG text is drawn in the regular sans-serif face whatever its font-weight, font-style "
                          "and serif family; a clip path must be one rectangle.", "issue": 1574},
                 {"text": "A polyline or polygon of more than 64 points is refused.", "issue": 1571}]},
     {"id": "05-forms", "part": "Part 1. Standards competence", "title": "Forms that work", "listed": True,
-     "claim": "forms-claim-05-forms", "phones": {}, "pictures": True, "areas": ["forms"],
+     "text": "Form controls, their constraints and the form APIs work as the HTML standard says.",
+     "checked": "The answers of the page script in this browser compared with Chrome's answers to the same page.",
      "theorems": ["text-control-backspace-logical"],
+     "standards": [("HTML Living Standard, forms", "https://html.spec.whatwg.org/multipage/forms.html", "WHATWG")],
      "limits": [{"text": "Text fields and text areas have a fixed height, so a page that sets their font size or "
-                         "padding gets text that overflows the field; this page keeps the default size.", "issue": 1575},
-                {"text": "Form controls are drawn in this browser's own style, not Chrome's; the pictures show the "
-                         "differences.", "issue": 1570}]},
-    {"id": "06-xslt4", "part": "Part 3. What no other browser has", "title": "XSLT 4.0 in the browser", "listed": True,
-     "claim": "xslt-claim-06-xslt4", "phones": {}, "ext": "xml",
+                         "padding gets text that overflows the field; this page keeps the default size.", "issue": 1575}]},
+    {"id": "06-xslt4", "part": "Part 3. What no other browser has", "title": "XSLT 4.0 in the browser",
+     "listed": True, "ext": "xml",
+     "text": "This browser runs XSLT 4.0 stylesheets: an XML page becomes an HTML page in the browser. Other "
+             "browsers implement XSLT 1.0 at most, and Chrome no longer runs XSLT.",
+     "checked": "The stylesheet run by this browser's engine and the result drawn; Chrome's picture of the same "
+                "XML file kept.",
+     "standards": [("XSL Transformations (XSLT) Version 4.0", "https://qt4cg.org/specifications/xslt-40/",
+                    "W3C QT4 Community Group"),
+                   ("XML Path Language (XPath) 4.0", "https://qt4cg.org/specifications/xquery-40/xpath-40.html",
+                    "W3C QT4 Community Group")],
      "limits": []},
-    {"id": "07-webcrypto", "part": "Part 3. What no other browser has", "title": "Verified cryptography in the page",
-     "listed": True, "claim": "crypto-claim-07-webcrypto", "phones": {}, "areas": ["webcrypto"],
-     "source_theorems": [("formal/lean4/L4Factoidal/WasmVM/Hosts/WebApi.lean",
-                          "L4Factoidal.WasmVM.Hosts.WebApi.subtle_sign_no_usage"),
-                         ("formal/lean4/L4Factoidal/WasmVM/Hosts/WebApi.lean",
-                          "L4Factoidal.WasmVM.Hosts.WebApi.subtle_exportKey_blind")],
-     "limits": [{"text": "Algorithms with no verified implementation are refused: AES outside x86-64, RSA key "
-                         "generation, P-384 and P-521, Ed448 and X448, and the post-quantum ML-KEM and ML-DSA "
-                         "(libcrux approved on 9 December 2026, not yet in the browser).", "issue": 1551}]},
     {"id": "08-sparql", "part": "Part 3. What no other browser has", "title": "SPARQL built into the browser",
-     "listed": True, "claim": "sparql-claim-08-sparql", "phones": {},
+     "listed": True,
+     "text": "The browser has a SPARQL query engine built in, at the address foafnaut://sparql, and shows how it "
+             "plans and runs each query.",
+     "checked": "The answers of the built-in engine to the example queries compared with rdflib, an independent "
+                "SPARQL engine, on the same data.",
      "theorems": ["sparql-eval-lawful-dataset"],
+     "standards": [("SPARQL 1.1 Query Language", "https://www.w3.org/TR/sparql11-query/", "W3C")],
      "limits": [{"text": "The browser does not yet read the linked data of a web page (JSON-LD, RDFa, microdata) "
                          "into this engine; the page queries its built-in sample.", "issue": 1576}]},
 ]
 PARTS = ["Part 1. Standards competence", "Part 2. The real web on phones",
-         "Part 3. What no other browser has", "Part 4. Evidence"]
+         "Part 3. What no other browser has", "Part 4. How the pages were checked"]
 
 # WPT directories shown: every top-level directory with at least this many subtests in Chrome.
 WPT_DIR_MIN = 10000
@@ -216,7 +225,7 @@ def theorem_link(claim_id):
     if line is None:
         raise SystemExit(f"claims.toml {claim_id}: theorem {c['theorem']} not found in {c['file']}")
     return (f'<a href="{BLOB}{esc(c["file"])}#L{line}"><code>{esc(c["theorem"])}</code></a> '
-            f'(claims register entry <code>{esc(claim_id)}</code>, status {esc(c["status"])})')
+            f'(claims register entry <code>{esc(claim_id)}</code>)')
 
 
 # ---------------------------------------------------------------- page fragments
@@ -407,11 +416,11 @@ def contents(ev):
     out = ['<ol class="parts">']
     for part in PARTS:
         items = [d for d in shown if d["part"] == part]
-        if part == "Part 4. Evidence":
-            items_html = '<span><a href="evidence.html">All claims and their evidence</a></span>'
+        if part == "Part 4. How the pages were checked":
+            items_html = '<span><a href="evidence.html">How the pages were checked</a></span>'
         elif items:
             items_html = "".join(f'<span><a href="{d["id"]}.{d.get("ext", "html")}">{esc(d["title"])}</a>: '
-                                 f'{esc(summary(ev, d))}</span>' for d in items)
+                                 f'{esc(d["text"])}</span>' for d in items)
         else:
             items_html = "<span>pages in work</span>"
         out.append(f"<li>{esc(part)}{items_html}</li>")
@@ -431,32 +440,18 @@ def nav(ev, page_id):
             links.append(f'<a href="{ids[i+1]}.{shown[i+1].get("ext", "html")}">Next: {esc(shown[i+1]["title"])}</a>')
     elif page_id == "index" and ids:
         links = [f'<a href="{ids[0]}.html">Start: {esc(shown[0]["title"])}</a>']
-    links.append('<a href="evidence.html">All claims and evidence</a>')
+    links.append('<a href="evidence.html">How the pages were checked</a>')
     return " ".join(links)
 
 
 def evidence_table(ev):
     out = []
-    caps, lay = ev.get("captures", {}), ev.get("layout", {})
     for d in listed(ev):
-        claim = fill(f"<!-- evidence:{d['claim']} --><!-- /evidence -->", ev)
-        claim = re.sub(r"<!--.*?-->", "", claim).strip().replace('<p class="claim">', "<p>")
-        c = caps[d["id"]]
-        checks = [f'Drawn by the engine on Linux (engine commit <code>{c["engine_commit"][:8]}</code>) at desktop '
-                  f'and phone width: pictures not blank, no script error.']
-        if d["id"] in lay and d.get("layout_claim"):
-            v = lay[d["id"]].get("variants", {})
-            parts = [f'{k}: {100*x["box_agreement_mean"]:.0f}% of boxes within 4 CSS px, '
-                     f'{100*x["pixel_diff_mean"]:.1f}% of pixels differ' for k, x in v.items()]
-            if parts:
-                checks.append("Compared with Chromium (tools/layout-diff.py): " + "; ".join(parts) + ".")
-        phones = d.get("phones", {})
-        checks.append("Phones: " + (", ".join(f"{k}: {esc(v)}" for k, v in phones.items()) if phones else "not checked yet") + ".")
-        out.append(f'<h2><a href="{d["id"]}.{d.get("ext", "html")}">{esc(d["title"])}</a></h2>\n{claim}\n'
-                   f'<p class="caption">{" ".join(checks)}</p>')
-    if not out:
-        out.append("<p>No page is listed yet.</p>")
-    return "\n".join(out)
+        lim = "".join(f' Known limit: {esc(l["text"])} (<a href="{ISSUE}{l["issue"]}">issue {l["issue"]}</a>).'
+                      for l in d.get("limits", []))
+        out.append(f'<h2><a href="{d["id"]}.{d.get("ext", "html")}">{esc(d["title"])}</a></h2>\n'
+                   f'<p>{esc(d["text"])}</p>\n<p class="caption">Checked: {esc(d["checked"])}{lim}</p>')
+    return "\n".join(out) or "<p>No page is listed yet.</p>"
 
 
 def demo(i):
@@ -484,11 +479,9 @@ def layout_pictures(ev, i):
     for v in ("desktop", "phone"):
         f = DIR / "img" / f"{i}-{v}.png"
         if f.exists():
-            out.append(f'<div class="figure"><img src="img/{i}-{v}.png" alt="This browser, Chrome and the difference, '
+            out.append(f'<div class="figure"><img src="img/{i}-{v}.png" alt="This browser and Chrome, '
                        f'{VNAME.get(v, v)}" style="width:100%"><p class="caption">{VNAME.get(v, v)[:1].upper() + VNAME.get(v, v)[1:]}: '
-                       f'this browser (left), Chrome (middle), and Chrome\'s picture with a red outline on each box of this '
-                       f'browser whose width or height differs from Chrome\'s by more than 4 CSS px (right). '
-                       f'The pictures stop at this section.</p></div>')
+                       f'this browser (left) and Chrome (right), the page above this section.</p></div>')
     return "\n".join(out) or "<p>No pictures yet.</p>"
 
 
@@ -542,8 +535,11 @@ def theorems(ev, i):
     out = []
     for cid in demo(i).get("theorems", []):
         c = reg[cid]
-        out.append(f'<div class="theorem"><p>{theorem_link(cid)}</p><p><b>Says:</b> {esc(c["says"])}</p>'
-                   f'<p><b>Does not say:</b> {esc(c["does_not_say"])}</p></div>')
+        # The first sentence of each text only: the full text can hold test counts, and the pages
+        # show no measured figures (owner, 2026-12-09). The full text is behind the link.
+        first = lambda t: re.split(r"(?<=[.])\s", " ".join(t.split()), maxsplit=1)[0]
+        out.append(f'<div class="theorem"><p>{theorem_link(cid)}</p><p><b>Says:</b> {esc(first(c["says"]))}</p>'
+                   f'<p><b>Does not say:</b> {esc(first(c["does_not_say"]))}</p></div>')
     return "\n".join(out)
 
 
@@ -684,19 +680,15 @@ def xml_status_row(name):
 
 
 def xslt_data(ev):
-    w, br = ev["wpt"], ev["browsers"]
-    out = [f'<run id="{esc(w["run_id"])}" date="{date_of(w["started_utc"])}" engine="{w["engine_commit"][:8]}"/>']
-    for d in w["dirs"]:
-        r = br["dirs"][d["dir"]]
-        out.append(f'<dir name="{esc(d["dir"])}" label="{esc(WPT_NAMES.get(d["dir"], d["dir"]))}" subtests="{r["den"]}" '
-                   f'ours="{r["ours"]}" chrome="{r["chrome"]}" firefox="{r["firefox"]}" safari="{r["safari"]}"/>')
-    x = xml_status_row("XSLT 4.0")
-    out.append(f'<xsltsuite suite="{esc(x["suite"])}" pass="{x["pass"]}" fail="{x["fail"]}" unsupported="{x["unsupported"]}" '
-               f'total="{x["total"]}" date="{x["date"]}" commit="{esc(x["commit"])}" record="{esc(x["record"])}"/>')
-    c = ev.get("captures", {}).get("06-xslt4", {})
+    """The standards that the portfolio pages show, one element for each (page, standard)."""
+    out = []
+    for d in listed(ev):
+        for name, url, body in d.get("standards", []):
+            out.append(f'<standard page="{d["id"]}.{d.get("ext", "html")}" title="{esc(d["title"])}" '
+                       f'name="{esc(name)}" href="{esc(url)}" by="{esc(body)}"/>')
     pic = "img/06-xslt4-chrome.png" if (DIR / "img/06-xslt4-chrome.png").exists() else ""
-    out.append(f'<check engine="{esc(c.get("engine_commit", "?")[:8])}" chrome-version="{esc(c.get("chrome_version", ""))}" '
-               f'chrome-result="{esc(c.get("chrome_result", ""))}"' + (f' chrome-picture="{pic}"' if pic else "") + "/>")
+    if pic:
+        out.append(f'<chrome picture="{pic}"/>')
     return "\n".join(out)
 
 
@@ -755,7 +747,16 @@ def sparql_source(ev, i):
             f'(<a href="{BLOB}docs/20260831-repo-review.md">review of 2026-08-31</a>).</p>')
 
 
-PER_DEMO = {"sparql-claim": sparql_claim, "sparql-picture": sparql_picture, "sparql-table": sparql_table,
+def claim(ev, i):
+    return f'<p class="claim">{esc(demo(i)["text"])}</p>'
+
+
+def checked(ev, i):
+    return (f'<p class="caption">How this page was checked: {esc(demo(i)["checked"])} The results are in the '
+            f'<a href="{BLOB}docs/designissues/2026-12-09-portfolio.md">design record</a>.</p>')
+
+
+PER_DEMO = {"claim": claim, "checked": checked,"sparql-claim": sparql_claim, "sparql-picture": sparql_picture, "sparql-table": sparql_table,
             "sparql-source": sparql_source, "src-theorems": src_theorems, "crypto-claim": crypto_claim, "xslt-claim": xslt_claim, "forms-claim": forms_claim, "forms-source": forms_source, "svg-claim": svg_claim, "svgtiny": svg_tiny, "svg-source": svg_source, "theorems": theorems, "runs-claim": runs_claim,"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
             "area-bars": area_bars, "area-table": area_table, "layout-limit": layout_limit}
 

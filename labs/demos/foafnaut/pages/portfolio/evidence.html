@@ -3,44 +3,37 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Claims and evidence</title>
+<title>How the pages were checked</title>
 <link rel="stylesheet" href="portfolio.css">
 </head>
 <body>
 <nav class="trail"><a href="index.html">Portfolio</a></nav>
-<p class="part">Part 4. Evidence</p>
-<h1>Every claim and its evidence</h1>
-<p>Each portfolio page makes one claim. This page lists the claims with the checks behind them. A tool
-(<a href="https://github.com/danbri/factoidal-core/blob/main/tools/portfolio-evidence.py">tools/portfolio-evidence.py</a>)
-writes every number on these pages from its source data; it fails when a page and its data differ.
-How the set was chosen and what is still missing:
-<a href="https://github.com/danbri/factoidal-core/blob/main/docs/designissues/2026-12-09-portfolio.md">design record</a>,
-<a href="https://github.com/danbri/factoidal-core/issues/1570">issue 1570</a>.</p>
+<p class="part">Part 4. How the pages were checked</p>
+<h1>How the pages were checked</h1>
+<p>Each page was drawn by the browser's engine on Linux and, where the page says so, by Chrome,
+by <a href="https://github.com/danbri/factoidal-core/blob/main/tools/portfolio-check.py">tools/portfolio-check.py</a>.
+The measurements and the known differences are in the
+<a href="https://github.com/danbri/factoidal-core/blob/main/docs/designissues/2026-12-09-portfolio.md">design record</a>
+and <a href="https://github.com/danbri/factoidal-core/issues/1570">issue 1570</a>, not on these pages.</p>
 <!-- evidence:evidence-table -->
-<h2><a href="01-score.html">The Web Platform Tests score</a></h2>
-<p>On the full Web Platform Tests this browser passes 2,115,781 of 2,279,476 subtests (92.8%); on the same subtests Safari passes 93.2%, Firefox 94.9% and Chrome 97.2% (run of 9 December 2026, engine commit <code>35406141</code>).</p>
-<p class="caption">Drawn by the engine on Linux (engine commit <code>82b74d3a</code>) at desktop and phone width: pictures not blank, no script error. Phones: not checked yet.</p>
-<h2><a href="02-layout.html">CSS layout beside Chrome</a></h2>
-<p>Of the boxes on this page, 94% at desktop width (1000 CSS px) and 96% at phone width (390 CSS px) have the width and height that Chrome gives them, within 4 CSS px.</p>
-<p class="caption">Drawn by the engine on Linux (engine commit <code>82b74d3a</code>) at desktop and phone width: pictures not blank, no script error. Compared with Chromium (tools/layout-diff.py): desktop: 40% of boxes within 4 CSS px, 10.9% of pixels differ; phone: 40% of boxes within 4 CSS px, 13.4% of pixels differ. Phones: not checked yet.</p>
-<h2><a href="03-scripts.html">Writing systems beside Chrome</a></h2>
-<p>Of the lines of text on this page, in 15 writing systems, 15 of 18 at desktop width (1000 CSS px) and 15 of 18 at phone width (390 CSS px) have the width and height that Chrome gives them, within 4 CSS px.</p>
-<p class="caption">Drawn by the engine on Linux (engine commit <code>82b74d3a</code>) at desktop and phone width: pictures not blank, no script error. Phones: not checked yet.</p>
-<h2><a href="04-svg.html">SVG beside Chrome</a></h2>
-<p>In each of the 4 SVG drawings on this page, at least 99.1% of the pixels match Chrome's picture of the same drawing, at desktop and phone width.</p>
-<p class="caption">Drawn by the engine on Linux (engine commit <code>82b74d3a</code>) at desktop and phone width: pictures not blank, no script error. Phones: not checked yet.</p>
+<h2><a href="02-layout.html">CSS layout</a></h2>
+<p>The browser lays out CSS grid, flexbox and tables with its own layout engine, as Chrome does.</p>
+<p class="caption">Checked: Drawn by this browser&#x27;s engine and by Chrome at a desktop width and a phone width; the size and place of every box compared. Known limit: A table&#x27;s box does not hold its caption, and the automatic column widths of a table with spanned cells differ a little from Chrome&#x27;s; a list&#x27;s indent is a margin, not padding. (<a href="https://github.com/danbri/factoidal-core/issues/1572">issue 1572</a>).</p>
+<h2><a href="03-scripts.html">Writing systems</a></h2>
+<p>The browser shapes and orders text in many writing systems: right to left, joined letters, marks, and scripts with no spaces between words.</p>
+<p class="caption">Checked: Drawn by this browser&#x27;s engine and by Chrome with the same font files; the width of each line of text compared. Known limit: Devanagari and Bengali conjuncts are not formed, Bengali vowel signs that stand before their consonant are drawn after it, and Thai is not broken into lines. (<a href="https://github.com/danbri/factoidal-core/issues/1573">issue 1573</a>).</p>
+<h2><a href="04-svg.html">SVG</a></h2>
+<p>The browser draws SVG in the page: gradients, curves, strokes, transforms, clipping, opacity and text on a path.</p>
+<p class="caption">Checked: Drawn by this browser&#x27;s engine and by Chrome; the pixels of each drawing compared. Known limit: SVG text is drawn in the regular sans-serif face whatever its font-weight, font-style and serif family; a clip path must be one rectangle. (<a href="https://github.com/danbri/factoidal-core/issues/1574">issue 1574</a>). Known limit: A polyline or polygon of more than 64 points is refused. (<a href="https://github.com/danbri/factoidal-core/issues/1571">issue 1571</a>).</p>
 <h2><a href="05-forms.html">Forms that work</a></h2>
-<p>Asked 15 questions about this form through the standard HTML form APIs, this browser gives the same answers as Chrome: 15 of 15 at desktop width (1000 CSS px) and 15 of 15 at phone width (390 CSS px).</p>
-<p class="caption">Drawn by the engine on Linux (engine commit <code>82b74d3a</code>) at desktop and phone width: pictures not blank, no script error. Phones: not checked yet.</p>
+<p>Form controls, their constraints and the form APIs work as the HTML standard says.</p>
+<p class="caption">Checked: The answers of the page script in this browser compared with Chrome&#x27;s answers to the same page. Known limit: Text fields and text areas have a fixed height, so a page that sets their font size or padding gets text that overflows the field; this page keeps the default size. (<a href="https://github.com/danbri/factoidal-core/issues/1575">issue 1575</a>).</p>
 <h2><a href="06-xslt4.xml">XSLT 4.0 in the browser</a></h2>
-<p>This page is an XML file, and the browser makes the HTML from it by running an XSLT 4.0 stylesheet. On the XSLT 4.0 test suite of the W3C QT4 Community Group the browser's engine passes 11,687 of 13,790 tests. Other browsers implement XSLT 1.0 at most; Chrome 158 does not run XSLT.</p>
-<p class="caption">Drawn by the engine on Linux (engine commit <code>82b74d3a</code>) at desktop and phone width: pictures not blank, no script error. Phones: not checked yet.</p>
-<h2><a href="07-webcrypto.html">Verified cryptography in the page</a></h2>
-<p>Web Crypto in this browser runs on HACL*, a formally verified library, and gives the same answers as Chrome for the operations on this page, which use the published test vectors: 9 of 9 at desktop width (1000 CSS px) and 9 of 9 at phone width (390 CSS px).</p>
-<p class="caption">Drawn by the engine on Linux (engine commit <code>82b74d3a</code>) at desktop and phone width: pictures not blank, no script error. Phones: not checked yet.</p>
+<p>This browser runs XSLT 4.0 stylesheets: an XML page becomes an HTML page in the browser. Other browsers implement XSLT 1.0 at most, and Chrome no longer runs XSLT.</p>
+<p class="caption">Checked: The stylesheet run by this browser&#x27;s engine and the result drawn; Chrome&#x27;s picture of the same XML file kept.</p>
 <h2><a href="08-sparql.html">SPARQL built into the browser</a></h2>
-<p>The browser has a SPARQL query engine built in, at the address foafnaut://sparql, which shows how it plans and runs each query. Its answers to the 6 example queries of that page are the same as those of rdflib 7.6.0, an independent SPARQL engine, on the same data: 6 of 6.</p>
-<p class="caption">Drawn by the engine on Linux (engine commit <code>82b74d3a</code>) at desktop and phone width: pictures not blank, no script error. Phones: not checked yet.</p>
+<p>The browser has a SPARQL query engine built in, at the address foafnaut://sparql, and shows how it plans and runs each query.</p>
+<p class="caption">Checked: The answers of the built-in engine to the example queries compared with rdflib, an independent SPARQL engine, on the same data. Known limit: The browser does not yet read the linked data of a web page (JSON-LD, RDFa, microdata) into this engine; the page queries its built-in sample. (<a href="https://github.com/danbri/factoidal-core/issues/1576">issue 1576</a>).</p>
 <!-- /evidence -->
 <nav class="next"><a href="index.html">Portfolio</a></nav>
 </body>

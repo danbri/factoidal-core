@@ -16,11 +16,11 @@
 </style>
 </head>
 <body>
-<nav class="trail"><a href="index.html">Portfolio</a> <a href="evidence.html">All claims and evidence</a></nav>
+<nav class="trail"><a href="index.html">Portfolio</a> <a href="evidence.html">How the pages were checked</a></nav>
 <p class="part">Part 1. Standards competence</p>
 <h1>Writing systems beside Chrome</h1>
-<!-- evidence:runs-claim-03-scripts -->
-<p class="claim">Of the lines of text on this page, in 15 writing systems, 15 of 18 at desktop width (1000 CSS px) and 15 of 18 at phone width (390 CSS px) have the width and height that Chrome gives them, within 4 CSS px.</p>
+<!-- evidence:claim-03-scripts -->
+<p class="claim">The browser shapes and orders text in many writing systems: right to left, joined letters, marks, and scripts with no spaces between words.</p>
 <!-- /evidence -->
 <p>Each line below is one run of text, not wrapped, shaped by the browser's own text engine: letters joined and placed, marks
 positioned, the right-to-left and mixed-direction lines ordered by the Unicode Bidirectional
@@ -72,73 +72,23 @@ a browser must find the places where a line may break.</p>
 <p class="brk" lang="th">มนุษย์ทั้งหลายเกิดมามีอิสระและเสมอภาคกันในเกียรติศักดิ์และสิทธิ</p>
 <p class="brk" lang="zh-Hans">人人生而自由，在尊严和权利上一律平等。</p>
 <p class="brk" lang="ja">すべての人間は、生まれながらにして自由であり、かつ、尊厳と権利とについて平等である。</p>
-<h2 id="compare-end">Chrome's picture and the difference</h2>
+<h2 id="compare-end">This browser beside Chrome</h2>
 <!-- evidence:layout-pictures-03-scripts -->
-<div class="figure"><img src="img/03-scripts-desktop.png" alt="This browser, Chrome and the difference, desktop width (1000 CSS px)" style="width:100%"><p class="caption">Desktop width (1000 CSS px): this browser (left), Chrome (middle), and Chrome's picture with a red outline on each box of this browser whose width or height differs from Chrome's by more than 4 CSS px (right). The pictures stop at this section.</p></div>
-<div class="figure"><img src="img/03-scripts-phone.png" alt="This browser, Chrome and the difference, phone width (390 CSS px)" style="width:100%"><p class="caption">Phone width (390 CSS px): this browser (left), Chrome (middle), and Chrome's picture with a red outline on each box of this browser whose width or height differs from Chrome's by more than 4 CSS px (right). The pictures stop at this section.</p></div>
+<div class="figure"><img src="img/03-scripts-desktop.png" alt="This browser and Chrome, desktop width (1000 CSS px)" style="width:100%"><p class="caption">Desktop width (1000 CSS px): this browser (left) and Chrome (right), the page above this section.</p></div>
+<div class="figure"><img src="img/03-scripts-phone.png" alt="This browser and Chrome, phone width (390 CSS px)" style="width:100%"><p class="caption">Phone width (390 CSS px): this browser (left) and Chrome (right), the page above this section.</p></div>
 <!-- /evidence -->
 <h2>Theorems about text direction</h2>
 <!-- evidence:theorems-03-scripts -->
-<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/formal/lean4/L4Factoidal/Unicode/BidiTheorems.lean#L155"><code>L4Factoidal.Unicode.visualOrder_perm</code></a> (claims register entry <code>bidi-visual-order-permutation</code>, status proposed)</p><p><b>Says:</b> The visual order of a line holds each position that has a level (each character that rule X9 keeps) exactly once, and no other position: bidi reordering never drops or repeats a character of mixed right-to-left and left-to-right text.</p><p><b>Does not say:</b> It does not say that the order is the one UAX #9 requires: that is measured by the Unicode 18.0.0 conformance files (tests/unicode/run.sh: BidiTest.txt 770241 pass, 0 fail; BidiCharacterTest.txt 91707 pass, 0 fail, on 2026-12-07). It says nothing of the levels, of visualOrderLines (a paragraph broken into lines), or of how a host draws the order. Issue https://github.com/danbri/factoidal-core/issues/1481.</p></div>
-<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/formal/lean4/L4Factoidal/Unicode/BidiIsolate.lean#L129"><code>L4Factoidal.Unicode.isolatedOrder_blocks</code></a> (claims register entry <code>bidi-isolated-pieces-blocks</code>, status proposed)</p><p><b>Says:</b> The display order of text cut into pieces is the display of the first piece, then of the second, and so on, in the order of the pieces. No character of one piece is shown among those of another, so right-to-left text in one piece (a host label, a page title) cannot move a character of another piece (a delimiter, another label, the chrome text).</p><p><b>Does not say:</b> It does not say that the pieces cover the text (urlDisplayOrder_perm adds that for URLs), that the order inside a piece is the UAX #9 order (measured by the Unicode conformance files), or that the browser draws this order: on 2026-12-07 the address field and the chrome do not call it (expected failures in tests/unicode/run.sh). Issue https://github.com/danbri/factoidal-core/issues/1481.</p></div>
-<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/formal/lean4/L4Factoidal/Unicode/BidiTheorems.lean#L180"><code>L4Factoidal.Unicode.valueIsRtl_iff</code></a> (claims register entry <code>dir-auto-form-control-value</code>, status proposed)</p><p><b>Says:</b> valueIsRtl of a value is true exactly when the value has a character of bidi class R or AL and no character of class L anywhere before it: the HTML rule for the directionality of an auto-directionality form-associated element.</p><p><b>Does not say:</b> It does not say which elements are auto-directionality form-associated elements (autoDirInputTypes, checked by #guard in DOM/Tests.lean), that callers pass the current value (the DOM path passes the value attribute of an input and the text of a textarea), nor anything of a control with no dir (dirnameEntry gives ltr there). Issue https://github.com/danbri/factoidal-core/issues/1481.</p></div>
+<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/formal/lean4/L4Factoidal/Unicode/BidiTheorems.lean#L155"><code>L4Factoidal.Unicode.visualOrder_perm</code></a> (claims register entry <code>bidi-visual-order-permutation</code>)</p><p><b>Says:</b> The visual order of a line holds each position that has a level (each character that rule X9 keeps) exactly once, and no other position: bidi reordering never drops or repeats a character of mixed right-to-left and left-to-right text.</p><p><b>Does not say:</b> It does not say that the order is the one UAX #9 requires: that is measured by the Unicode 18.0.0 conformance files (tests/unicode/run.sh: BidiTest.txt 770241 pass, 0 fail; BidiCharacterTest.txt 91707 pass, 0 fail, on 2026-12-07).</p></div>
+<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/formal/lean4/L4Factoidal/Unicode/BidiIsolate.lean#L129"><code>L4Factoidal.Unicode.isolatedOrder_blocks</code></a> (claims register entry <code>bidi-isolated-pieces-blocks</code>)</p><p><b>Says:</b> The display order of text cut into pieces is the display of the first piece, then of the second, and so on, in the order of the pieces.</p><p><b>Does not say:</b> It does not say that the pieces cover the text (urlDisplayOrder_perm adds that for URLs), that the order inside a piece is the UAX #9 order (measured by the Unicode conformance files), or that the browser draws this order: on 2026-12-07 the address field and the chrome do not call it (expected failures in tests/unicode/run.sh).</p></div>
+<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/formal/lean4/L4Factoidal/Unicode/BidiTheorems.lean#L180"><code>L4Factoidal.Unicode.valueIsRtl_iff</code></a> (claims register entry <code>dir-auto-form-control-value</code>)</p><p><b>Says:</b> valueIsRtl of a value is true exactly when the value has a character of bidi class R or AL and no character of class L anywhere before it: the HTML rule for the directionality of an auto-directionality form-associated element.</p><p><b>Does not say:</b> It does not say which elements are auto-directionality form-associated elements (autoDirInputTypes, checked by #guard in DOM/Tests.lean), that callers pass the current value (the DOM path passes the value attribute of an input and the text of a textarea), nor anything of a control with no dir (dirnameEntry gives ltr there).</p></div>
 <!-- /evidence -->
-<h2>The same features in the Web Platform Tests</h2>
-<div class="figure">
-<!-- evidence:area-bars-03-scripts -->
-<svg viewBox="0 0 420 384" xmlns="http://www.w3.org/2000/svg" role="img">
-<text x="0" y="16" font-size="15" font-weight="bold" fill="#14213d">CSS text (5,893 subtests)</text>
-<text x="0" y="39" font-size="14" fill="#1d2330">Foafnaut</text>
-<rect x="74" y="27" width="218.9" height="15" fill="#1f4fa8"/>
-<text x="298.9" y="39" font-size="14" fill="#1d2330">76.0%</text>
-<text x="0" y="61" font-size="14" fill="#1d2330">Chrome</text>
-<rect x="74" y="49" width="251.8" height="15" fill="#8a8f99"/>
-<text x="331.8" y="61" font-size="14" fill="#1d2330">87.4%</text>
-<text x="0" y="83" font-size="14" fill="#1d2330">Firefox</text>
-<rect x="74" y="71" width="202.8" height="15" fill="#b5651d"/>
-<text x="282.8" y="83" font-size="14" fill="#1d2330">70.4%</text>
-<text x="0" y="105" font-size="14" fill="#1d2330">Safari</text>
-<rect x="74" y="93" width="181.0" height="15" fill="#3d8a6b"/>
-<text x="261.0" y="105" font-size="14" fill="#1d2330">62.8%</text>
-<text x="0" y="144" font-size="15" font-weight="bold" fill="#14213d">CSS writing modes (424 subtests)</text>
-<text x="0" y="167" font-size="14" fill="#1d2330">Foafnaut</text>
-<rect x="74" y="155" width="158.9" height="15" fill="#1f4fa8"/>
-<text x="238.9" y="167" font-size="14" fill="#1d2330">55.2%</text>
-<text x="0" y="189" font-size="14" fill="#1d2330">Chrome</text>
-<rect x="74" y="177" width="271.0" height="15" fill="#8a8f99"/>
-<text x="351.0" y="189" font-size="14" fill="#1d2330">94.1%</text>
-<text x="0" y="211" font-size="14" fill="#1d2330">Firefox</text>
-<rect x="74" y="199" width="264.2" height="15" fill="#b5651d"/>
-<text x="344.2" y="211" font-size="14" fill="#1d2330">91.7%</text>
-<text x="0" y="233" font-size="14" fill="#1d2330">Safari</text>
-<rect x="74" y="221" width="209.9" height="15" fill="#3d8a6b"/>
-<text x="289.9" y="233" font-size="14" fill="#1d2330">72.9%</text>
-<text x="0" y="272" font-size="15" font-weight="bold" fill="#14213d">CSS fonts (8,744 subtests)</text>
-<text x="0" y="295" font-size="14" fill="#1d2330">Foafnaut</text>
-<rect x="74" y="283" width="259.0" height="15" fill="#1f4fa8"/>
-<text x="339.0" y="295" font-size="14" fill="#1d2330">89.9%</text>
-<text x="0" y="317" font-size="14" fill="#1d2330">Chrome</text>
-<rect x="74" y="305" width="276.5" height="15" fill="#8a8f99"/>
-<text x="356.5" y="317" font-size="14" fill="#1d2330">96.0%</text>
-<text x="0" y="339" font-size="14" fill="#1d2330">Firefox</text>
-<rect x="74" y="327" width="274.5" height="15" fill="#b5651d"/>
-<text x="354.5" y="339" font-size="14" fill="#1d2330">95.3%</text>
-<text x="0" y="361" font-size="14" fill="#1d2330">Safari</text>
-<rect x="74" y="349" width="273.9" height="15" fill="#3d8a6b"/>
-<text x="353.9" y="361" font-size="14" fill="#1d2330">95.1%</text>
-</svg>
-<p class="caption">WPT subtests of these directories in the run of 9 December 2026. Chrome 158.0.8127.107, Firefox 161.0.1 and Safari 27.2: their runs on <a href="https://wpt.fyi/">wpt.fyi</a> at the same WPT commit (<a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/chrome-158.0.8127.107-linux-22.04-1eb9c180e0-summary_v2.json.gz">Chrome</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/firefox-161.0.1-linux-22.04-a802e59d5b-summary_v2.json.gz">Firefox</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/safari-27.2__22625.2.8.11.9_-mac-27.20-053986b402-summary_v2.json.gz">Safari</a> summary files). Every share is over the subtests that Chrome reports, so Chrome is favoured by the denominator.</p>
-<!-- /evidence -->
-</div>
 <!-- evidence:layout-limit-03-scripts -->
-<div class="limit"><b>Known limits.</b> Devanagari and Bengali conjuncts are not formed, Bengali vowel signs that stand before their consonant are drawn after it, and Thai is not broken into lines. (<a href="https://github.com/danbri/factoidal-core/issues/1573">issue 1573</a>) The English line with a Hebrew and an Arabic word differs because, in this test setup, Chrome draws the Arabic word with unjoined letters; this browser joins them. (<a href="https://github.com/danbri/factoidal-core/issues/1573">issue 1573</a>)</div>
+<div class="limit"><b>Known limits.</b> Devanagari and Bengali conjuncts are not formed, Bengali vowel signs that stand before their consonant are drawn after it, and Thai is not broken into lines. (<a href="https://github.com/danbri/factoidal-core/issues/1573">issue 1573</a>)</div>
 <!-- /evidence -->
-<div class="evidence">
-<h2>Evidence</h2>
-<!-- evidence:layout-source-03-scripts -->
-<p>Measured with <a href="https://github.com/danbri/factoidal-core/blob/main/tools/layout-diff.py">tools/layout-diff.py</a> on this page, through <a href="https://github.com/danbri/factoidal-core/blob/main/tools/portfolio-check.py">tools/portfolio-check.py</a>: this browser's native engine (commit <code>82b74d3a</code>) against Chromium (Playwright build), with the same fonts. A box is the rectangle that <code>getBoundingClientRect()</code> gives for an element, read by page script in each browser. A position difference below a box often only follows a height difference above it.</p><ul><li>desktop width (1000 CSS px): 185 boxes drawn by Chrome; same size within 4 CSS px: 86.5%; same size and position: 43.8%; pixels that differ: 7.4%; layout similarity (SSIM): 0.752.</li><li>phone width (390 CSS px): 185 boxes drawn by Chrome; same size within 4 CSS px: 95.1%; same size and position: 42.2%; pixels that differ: 17.4%; layout similarity (SSIM): 0.386.</li></ul>
+<!-- evidence:checked-03-scripts -->
+<p class="caption">How this page was checked: Drawn by this browser&#x27;s engine and by Chrome with the same font files; the width of each line of text compared. The results are in the <a href="https://github.com/danbri/factoidal-core/blob/main/docs/designissues/2026-12-09-portfolio.md">design record</a>.</p>
 <!-- /evidence -->
-</div>
-<nav class="next"><!-- evidence:nav-03-scripts --><a href="index.html">Portfolio</a> <a href="02-layout.html">Previous: CSS layout beside Chrome</a> <a href="04-svg.html">Next: SVG beside Chrome</a> <a href="evidence.html">All claims and evidence</a><!-- /evidence --></nav>
+<nav class="next"><!-- evidence:nav-03-scripts --><a href="index.html">Portfolio</a> <a href="02-layout.html">Previous: CSS layout</a> <a href="04-svg.html">Next: SVG</a> <a href="evidence.html">How the pages were checked</a><!-- /evidence --></nav>
 </body>
 </html>

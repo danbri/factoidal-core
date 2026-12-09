@@ -5,23 +5,16 @@
      The data between the evidence comments is written by tools/portfolio-evidence.py. -->
 <portfolio>
 <!-- evidence:xslt-data -->
-<run id="20261209T1010Z-wpt-linux-x86_64-gh48256735874a1" date="9 December 2026" engine="35406141"/>
-<dir name="encoding" label="Encoding" subtests="1152422" ours="1152013" chrome="1152148" firefox="1152145" safari="1152404"/>
-<dir name="css" label="CSS" subtests="199496" ours="167112" chrome="185933" firefox="170390" safari="172111"/>
-<dir name="wasm" label="WebAssembly" subtests="192490" ours="191569" chrome="192097" firefox="192266" safari="188178"/>
-<dir name="html" label="HTML" subtests="160391" ours="140987" chrome="154582" firefox="150294" safari="149085"/>
-<dir name="editing" label="Editing" subtests="117178" ours="112370" chrome="108542" firefox="111638" safari="105402"/>
-<dir name="WebCryptoAPI" label="Web Crypto" subtests="70802" ours="51879" chrome="55952" firefox="52508" safari="47878"/>
-<dir name="dom" label="DOM" subtests="67165" ours="64648" chrome="66684" firefox="65299" safari="65112"/>
-<dir name="third_party" label="Third-party test sets" subtests="53871" ours="46433" chrome="52444" firefox="52719" safari="45275"/>
-<dir name="selection" label="Selection" subtests="34569" ours="34007" chrome="34472" firefox="33660" safari="34393"/>
-<dir name="svg" label="SVG" subtests="15920" ours="12631" chrome="15244" firefox="15512" safari="14481"/>
-<dir name="shadow-dom" label="Shadow DOM" subtests="14773" ours="14181" chrome="14374" firefox="14453" safari="14466"/>
-<dir name="webnn" label="Web Neural Network" subtests="14473" ours="14413" chrome="14105" firefox="480" safari="477"/>
-<dir name="fetch" label="Fetch" subtests="13329" ours="8869" chrome="12494" firefox="12117" safari="11448"/>
-<dir name="url" label="URL" subtests="13093" ours="13012" chrome="12361" firefox="11757" safari="13083"/>
-<dir name="webdriver" label="WebDriver" subtests="10591" ours="889" chrome="10000" firefox="9616" safari="588"/>
-<xsltsuite suite="qt4cg/xslt40-test 91328fbf" pass="11687" fail="703" unsupported="1400" total="13790" date="2026-11-14" commit="19fb349c1" record="https://github.com/danbri/factoidal-core/blob/main/docs/designissues/2026-11-14-xml-family-status.md"/>
-<check engine="82b74d3a" chrome-version="158.0.8127.88" chrome-result="Chrome did not make the page (no heading and no table in its document)." chrome-picture="img/06-xslt4-chrome.png"/>
+<standard page="02-layout.html" title="CSS layout" name="CSS Grid Layout Module Level 2" href="https://www.w3.org/TR/css-grid-2/" by="W3C CSS Working Group"/>
+<standard page="02-layout.html" title="CSS layout" name="CSS Flexible Box Layout Module Level 1" href="https://www.w3.org/TR/css-flexbox-1/" by="W3C CSS Working Group"/>
+<standard page="02-layout.html" title="CSS layout" name="CSS 2.1, tables" href="https://www.w3.org/TR/CSS21/tables.html" by="W3C CSS Working Group"/>
+<standard page="03-scripts.html" title="Writing systems" name="Unicode Bidirectional Algorithm (UAX 9)" href="https://www.unicode.org/reports/tr9/" by="Unicode Consortium"/>
+<standard page="03-scripts.html" title="Writing systems" name="CSS Text Module Level 3" href="https://www.w3.org/TR/css-text-3/" by="W3C CSS Working Group"/>
+<standard page="04-svg.html" title="SVG" name="Scalable Vector Graphics (SVG) 2" href="https://www.w3.org/TR/SVG2/" by="W3C SVG Working Group"/>
+<standard page="05-forms.html" title="Forms that work" name="HTML Living Standard, forms" href="https://html.spec.whatwg.org/multipage/forms.html" by="WHATWG"/>
+<standard page="06-xslt4.xml" title="XSLT 4.0 in the browser" name="XSL Transformations (XSLT) Version 4.0" href="https://qt4cg.org/specifications/xslt-40/" by="W3C QT4 Community Group"/>
+<standard page="06-xslt4.xml" title="XSLT 4.0 in the browser" name="XML Path Language (XPath) 4.0" href="https://qt4cg.org/specifications/xquery-40/xpath-40.html" by="W3C QT4 Community Group"/>
+<standard page="08-sparql.html" title="SPARQL built into the browser" name="SPARQL 1.1 Query Language" href="https://www.w3.org/TR/sparql11-query/" by="W3C"/>
+<chrome picture="img/06-xslt4-chrome.png"/>
 <!-- /evidence -->
 </portfolio>

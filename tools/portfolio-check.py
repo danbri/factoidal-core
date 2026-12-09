@@ -36,7 +36,8 @@ def colours(png):
 
 
 def pictures(out, demo):
-    """img/DEMO-VARIANT.png: ours, Chrome and the difference side by side, 380 px each."""
+    """img/DEMO-VARIANT.png: ours and Chrome side by side, 380 px each. (The owner, 2026-12-09: no
+    numbers on the pages, show things working; the boxes that differ are listed in the record.)"""
     from PIL import Image, ImageChops
     dest = PAGES / "img"
     dest.mkdir(exist_ok=True)
@@ -80,8 +81,8 @@ def pictures(out, demo):
                     draw.rectangle([x0, y0, x0 + max(1, o["w"] * k), y0 + max(1, o["h"] * k)], outline=(220, 30, 30), width=3)
         pw = 380
         ph = round(h * pw / w)
-        sheet = Image.new("RGB", (pw * 3 + 20, ph), "white")
-        for k, im in enumerate((a, b, d)):
+        sheet = Image.new("RGB", (pw * 2 + 10, ph), "white")
+        for k, im in enumerate((a, b)):
             sheet.paste(im.resize((pw, ph), Image.LANCZOS), (k * (pw + 10), 0))
         sheet = sheet.convert("P", palette=Image.ADAPTIVE, colors=128)
         sheet.save(dest / f"{demo}-{v['name']}.png", optimize=True)

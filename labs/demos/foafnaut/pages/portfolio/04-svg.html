@@ -12,15 +12,14 @@
 </style>
 </head>
 <body>
-<nav class="trail"><a href="index.html">Portfolio</a> <a href="evidence.html">All claims and evidence</a></nav>
+<nav class="trail"><a href="index.html">Portfolio</a> <a href="evidence.html">How the pages were checked</a></nav>
 <p class="part">Part 1. Standards competence</p>
 <h1>SVG beside Chrome</h1>
-<!-- evidence:svg-claim-04-svg -->
-<p class="claim">In each of the 4 SVG drawings on this page, at least 99.1% of the pixels match Chrome's picture of the same drawing, at desktop and phone width.</p>
+<!-- evidence:claim-04-svg -->
+<p class="claim">The browser draws SVG in the page: gradients, curves, strokes, transforms, clipping, opacity and text on a path.</p>
 <!-- /evidence -->
 <p>The drawings below are SVG in the page. The browser parses them and draws them with its own
-renderer; the same tool as on the other pages draws them in Chrome and compares the pixels of each
-drawing.</p>
+renderer. The pictures at the end show them in this browser and in Chrome.</p>
 
 <h2>A landscape: gradients and curves</h2>
 <div class="art">
@@ -107,45 +106,17 @@ drawing.</p>
 <p>Text on a path, anchored text, weights, styles and font families.</p>
 </div>
 
-<h2 id="compare-end">Chrome's picture and the difference</h2>
+<h2 id="compare-end">This browser beside Chrome</h2>
 <!-- evidence:layout-pictures-04-svg -->
-<div class="figure"><img src="img/04-svg-desktop.png" alt="This browser, Chrome and the difference, desktop width (1000 CSS px)" style="width:100%"><p class="caption">Desktop width (1000 CSS px): this browser (left), Chrome (middle), and Chrome's picture with a red outline on each box of this browser whose width or height differs from Chrome's by more than 4 CSS px (right). The pictures stop at this section.</p></div>
-<div class="figure"><img src="img/04-svg-phone.png" alt="This browser, Chrome and the difference, phone width (390 CSS px)" style="width:100%"><p class="caption">Phone width (390 CSS px): this browser (left), Chrome (middle), and Chrome's picture with a red outline on each box of this browser whose width or height differs from Chrome's by more than 4 CSS px (right). The pictures stop at this section.</p></div>
+<div class="figure"><img src="img/04-svg-desktop.png" alt="This browser and Chrome, desktop width (1000 CSS px)" style="width:100%"><p class="caption">Desktop width (1000 CSS px): this browser (left) and Chrome (right), the page above this section.</p></div>
+<div class="figure"><img src="img/04-svg-phone.png" alt="This browser and Chrome, phone width (390 CSS px)" style="width:100%"><p class="caption">Phone width (390 CSS px): this browser (left) and Chrome (right), the page above this section.</p></div>
 <!-- /evidence -->
-<h2>The W3C SVG Tiny 1.2 suite</h2>
-<!-- evidence:svgtiny-04-svg -->
-<p>The W3C SVG Tiny 1.2 test suite has 496 files, each with a reference picture. The newest recorded pixel run (from <a href="https://github.com/danbri/factoidal-core/blob/main/tools/render-dashboard/history.jsonl">tools/render-dashboard/history.jsonl</a>, 2026-11-27, engine commit <code>37618475</code>; the run needs a GPU, so it is not made again for this page):</p><table class="data"><tr><th>Result</th><th class="n">Files</th></tr><tr><td>Match (the W3C picture, our bands)</td><td class="n">76</td></tr><tr><td>Close</td><td class="n">111</td></tr><tr><td>Mismatch</td><td class="n">126</td></tr><tr><td>Animated: first frame only, counted apart</td><td class="n">178</td></tr><tr><td>Refused</td><td class="n">4</td></tr><tr><td>Unavailable</td><td class="n">1</td></tr></table><p class="caption">Bands of <a href="https://github.com/danbri/factoidal-core/blob/main/tests/browser-wpt/svg-tiny-pixels.py">svg-tiny-pixels.py</a>; they are not a W3C verdict (W3C pass criteria are read by a person). Tracking: <a href="https://github.com/danbri/factoidal-core/issues/1166">issue 1166</a>.</p>
-<!-- /evidence -->
-<h2>SVG in the Web Platform Tests</h2>
-<div class="figure">
-<!-- evidence:area-bars-04-svg -->
-<svg viewBox="0 0 420 128" xmlns="http://www.w3.org/2000/svg" role="img">
-<text x="0" y="16" font-size="15" font-weight="bold" fill="#14213d">SVG (15,920 subtests)</text>
-<text x="0" y="39" font-size="14" fill="#1d2330">Foafnaut</text>
-<rect x="74" y="27" width="228.5" height="15" fill="#1f4fa8"/>
-<text x="308.5" y="39" font-size="14" fill="#1d2330">79.3%</text>
-<text x="0" y="61" font-size="14" fill="#1d2330">Chrome</text>
-<rect x="74" y="49" width="275.8" height="15" fill="#8a8f99"/>
-<text x="355.8" y="61" font-size="14" fill="#1d2330">95.8%</text>
-<text x="0" y="83" font-size="14" fill="#1d2330">Firefox</text>
-<rect x="74" y="71" width="280.6" height="15" fill="#b5651d"/>
-<text x="360.6" y="83" font-size="14" fill="#1d2330">97.4%</text>
-<text x="0" y="105" font-size="14" fill="#1d2330">Safari</text>
-<rect x="74" y="93" width="262.0" height="15" fill="#3d8a6b"/>
-<text x="342.0" y="105" font-size="14" fill="#1d2330">91.0%</text>
-</svg>
-<p class="caption">WPT subtests of these directories in the run of 9 December 2026. Chrome 158.0.8127.107, Firefox 161.0.1 and Safari 27.2: their runs on <a href="https://wpt.fyi/">wpt.fyi</a> at the same WPT commit (<a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/chrome-158.0.8127.107-linux-22.04-1eb9c180e0-summary_v2.json.gz">Chrome</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/firefox-161.0.1-linux-22.04-a802e59d5b-summary_v2.json.gz">Firefox</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/safari-27.2__22625.2.8.11.9_-mac-27.20-053986b402-summary_v2.json.gz">Safari</a> summary files). Every share is over the subtests that Chrome reports, so Chrome is favoured by the denominator.</p>
-<!-- /evidence -->
-</div>
 <!-- evidence:layout-limit-04-svg -->
 <div class="limit"><b>Known limits.</b> SVG text is drawn in the regular sans-serif face whatever its font-weight, font-style and serif family; a clip path must be one rectangle. (<a href="https://github.com/danbri/factoidal-core/issues/1574">issue 1574</a>) A polyline or polygon of more than 64 points is refused. (<a href="https://github.com/danbri/factoidal-core/issues/1571">issue 1571</a>)</div>
 <!-- /evidence -->
-<div class="evidence">
-<h2>Evidence</h2>
-<!-- evidence:svg-source-04-svg -->
-<p>Measured with <a href="https://github.com/danbri/factoidal-core/blob/main/tools/portfolio-check.py">tools/portfolio-check.py</a>: this browser's native engine (commit <code>82b74d3a</code>) and Chromium (Playwright build, font hinting off, the same font files) draw the page; inside Chrome's box of each drawing, a pixel differs when its colour is more than 32 of 255 levels from every pixel within 1 px of it in Chrome's picture.</p><ul><li>desktop width (1000 CSS px): pixels that differ, drawing by drawing: 0.28%, 0.93%, 0.54%, 0.79%.</li><li>phone width (390 CSS px): pixels that differ, drawing by drawing: 0.64%, 0.63%, 0.46%, 0.94%.</li></ul>
+<!-- evidence:checked-04-svg -->
+<p class="caption">How this page was checked: Drawn by this browser&#x27;s engine and by Chrome; the pixels of each drawing compared. The results are in the <a href="https://github.com/danbri/factoidal-core/blob/main/docs/designissues/2026-12-09-portfolio.md">design record</a>.</p>
 <!-- /evidence -->
-</div>
-<nav class="next"><!-- evidence:nav-04-svg --><a href="index.html">Portfolio</a> <a href="03-scripts.html">Previous: Writing systems beside Chrome</a> <a href="05-forms.html">Next: Forms that work</a> <a href="evidence.html">All claims and evidence</a><!-- /evidence --></nav>
+<nav class="next"><!-- evidence:nav-04-svg --><a href="index.html">Portfolio</a> <a href="03-scripts.html">Previous: Writing systems</a> <a href="05-forms.html">Next: Forms that work</a> <a href="evidence.html">How the pages were checked</a><!-- /evidence --></nav>
 </body>
 </html>
