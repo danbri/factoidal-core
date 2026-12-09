@@ -509,7 +509,9 @@ def vectorPictureOf (edit : XML.NamespaceNode → XML.NamespaceNode) : NativeIma
   if !looksLikeSVG bytes then none else some do
     let some xml := String.fromUTF8? bytes | throw "SVG image is not UTF-8 text"
     if xml.length > NativeSVG.maxInputChars then throw "SVG image exceeds 1048576 characters"
-    let root := edit (← XML.parseNamespaceView xml)
+    -- CSS Color 4 colours the reader does not read, as `#rrggbb` (`SVGCssColour`), as for a
+    -- page's own SVG
+    let root := edit (NativeSVGCssColour.tree 256 (← XML.parseNamespaceView xml))
     let .element _ attrs _ := root | throw "SVG image has no root element"
     let (w,h) := NativeSVGForgiving.imageSize attrs
     let (rw,rh) := NativeSVGForgiving.imageRaster w h
@@ -534,7 +536,7 @@ def vectorPictureNatural (bytes : ByteArray) : Option Rendering.Bitmap :=
     match (do
       let some xml := String.fromUTF8? bytes | throw "SVG image is not UTF-8 text"
       if xml.length > NativeSVG.maxInputChars then throw "SVG image exceeds 1048576 characters"
-      let root ← XML.parseNamespaceView xml
+      let root := NativeSVGCssColour.tree 256 (← XML.parseNamespaceView xml)
       let .element _ attrs _ := root | throw "SVG image has no root element"
       -- a natural width or height of 0 is an image with no pixels: a canvas draws nothing and
       -- `createPattern` answers null (HTML §4.12.5.1.14, "has no natural dimensions")
