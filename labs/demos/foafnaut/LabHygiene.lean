@@ -54,6 +54,7 @@ import WebHistory
 import WebRoute
 import WebGesture
 import WebShell
+import WebGlyphWarp
 import WebPrint
 import Geometry
 import SceneSVG

@@ -10,6 +10,7 @@ import L4Factoidal.Syntax.IriResolve
 import WebSelection
 import WebHistory
 import WebShell
+import WebGlyphWarp
 import WebGesture
 import WebPrint
 import WebAbout
@@ -5945,6 +5946,15 @@ where fresh (key : String) :=
   let made := WebPaint.patch laid.paint values laid.scene
   (made,{e with paintedScene := some (laid.serial,key,made),paintWork := e.paintWork+1})
 
+/-- The request field `glyphWarp`: an object of the numbers `x`, `y`, `strength` and
+`radius` (`WebGlyphWarp.Warp`); none when it is absent or a number is missing. -/
+def glyphWarpOf (request : JSON.Json) : Option WebGlyphWarp.Warp := do
+  let w ← request.field? "glyphWarp"
+  let num := fun (k : String) => match w.field? k with
+    | some (.number lexical) => (Rendering.CSS.number lexical).toOption
+    | _ => none
+  pure ⟨← num "x", ← num "y", ← num "strength", ← num "radius"⟩
+
 /-- `cpu:true`: each scene of a bytes answer also carries its CPU pixels. -/
 private def cpuPixels (request : JSON.Json) : Bool := request.field? "cpu" == some (.bool true)
 
@@ -7071,6 +7081,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let (scene,animating,paintValues) ← if laid.paint.empty then pure (laid.scene,false,{}) else do
     let (values,running) := WebPaint.state laid.paint laid.dom slotValues now clicks
     pure (← modifyGet (·.paint laid values),running,values)
+  -- `glyphWarp` {x, y, strength, radius}: every glyph of the page's HTML text pulled towards a
+  -- point, after layout (`WebGlyphWarp`, issue 1562). Only the picture moves. Not applied on the
+  -- compositor layers path yet, which draws from `laid.scene`.
+  let scene := match glyphWarpOf request with
+    | some w => WebGlyphWarp.scene w scene
+    | none => scene
   -- A composited frame (`timelineMs`) depends on the time while one of its CSS animations runs
   -- or will start (`Compositor.motion`): the reply says so as for a running SMIL animation, so
   -- that a host keeps drawing frames with no presentation turn (`nativeAnimation`, `animating`).
