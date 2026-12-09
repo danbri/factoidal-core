@@ -144,6 +144,8 @@ inductive Cmd where
   | lineWidth (v : Float) | lineCap (s : String) | lineJoin (s : String) | miterLimit (v : Float)
   | lineDash (v : Array Float) | dashOffset (v : Float)
   | shadowColor (s : String) | shadowBlur (v : Float) | shadowX (v : Float) | shadowY (v : Float)
+  /-- `font` with the canvas element's computed font size (`em`) and the root element's (`rem`) -/
+  | fontIn (s : String) (em rem : Float)
   | font (s : String) | textAlign (s : String) | textBaseline (s : String) | direction (s : String)
   | smoothing (b : Bool) | smoothingQuality (s : String) | filter (s : String)
   | letterSpacing (s : String) | wordSpacing (s : String) | fontKerning (s : String)
@@ -657,6 +659,10 @@ def setterOf (r : Run) : Cmd → Option (DrawState → DrawState)
   | .shadowX v => some fun s => if v.isFinite then { s with shadowX := v } else s
   | .shadowY v => some fun s => if v.isFinite then { s with shadowY := v } else s
   | .font t => some fun s => match Text.parseFont? t with | some f => { s with font := f } | none => s
+  | .fontIn t em rem => some fun s =>
+    let ok := fun (x : Float) => x.isFinite && x > 0
+    match Text.parseFont? t (if ok em then em else 10) (if ok rem then rem else 10) with
+    | some f => { s with font := f } | none => s
   | .textAlign t => some fun s => match alignOf? t with | some a => { s with align := a } | none => s
   | .textBaseline t => some fun s => match baselineOf? t with | some b => { s with baseline := b } | none => s
   | .direction t => some fun s => match directionOf? t with | some d => { s with direction := d } | none => s

@@ -3248,6 +3248,25 @@
           q.push(op, t === 'n' ? +v : t === 'b' ? (v ? 1 : 0) : str(v));
         } });
     }
+    // HTML §4.12.5.1.6: a font with relative units resolves them against the canvas element's
+    // computed font size (em) and the root element's (rem), at the time it is set; Lean reads
+    // the font (PageCanvas fontIn, op 97). An OffscreenCanvas, or a canvas not in a document,
+    // uses 10px for both.
+    {
+      const plain = Object.getOwnPropertyDescriptor(P, 'font');
+      Object.defineProperty(P, 'font', { configurable: true, enumerable: true, get: plain.get,
+        set(v) {
+          const s = (this == null ? undefined : this[K]);
+          if (s === undefined || s.kind !== 'ctx') throw new TypeError('Illegal invocation');
+          const t = String(v), c = s.canvas;
+          if (!/[0-9.](r?em|ex|ch|%)/i.test(t) || !(c instanceof named.HTMLCanvasElement) || !c.isConnected) { plain.set.call(this, v); return; }
+          const size = el => { const x = parseFloat(getComputedStyle(el).fontSize); return x > 0 ? x : 10; };
+          const em = size(c), rem = size(c.ownerDocument.documentElement);
+          if (selected !== s.id) { q.push(1, s.id); selected = s.id; }
+          if (!queued) { queued = true; Promise.resolve().then(flush); }
+          q.push(97, str(t), em, rem);
+        } });
+    }
     for (const [name, ops] of [['fillStyle', [22, 24]], ['strokeStyle', [23, 25]]]) {
       Object.defineProperty(P, name, { configurable: true, enumerable: true,
         get() { const s = self(this); const r = ask([1, s.id, 0], [name]);

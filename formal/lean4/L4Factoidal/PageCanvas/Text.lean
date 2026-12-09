@@ -21,8 +21,9 @@ namespace Text
 
 def words (s : String) : List String := ((s.split Color.isSpace).toList.map (·.toString)).filter (· != "")
 
-/-- A CSS length for `font-size`, in px; relative units against `base` (10px). -/
-def sizePx? (s : String) (base : Float := 10) : Option Float :=
+/-- A CSS length for `font-size`, in px; relative units against `base` (10px), `rem` against
+`rem` (the root element's font size; 10px with none: HTML §4.12.5.1.6, "the default font"). -/
+def sizePx? (s : String) (base : Float := 10) (rem : Float := 10) : Option Float :=
   let kw : List (String × Float) := [("xx-small", 9), ("x-small", 10), ("small", 13), ("medium", 16),
     ("large", 18), ("x-large", 24), ("xx-large", 32), ("xxx-large", 48), ("larger", base * 1.2), ("smaller", base / 1.2)]
   match kw.find? (·.1 == s) with
@@ -31,7 +32,7 @@ def sizePx? (s : String) (base : Float := 10) : Option Float :=
     let unit := fun (u : String) (k : Float) =>
       if s.endsWith u then (· * k) <$> Color.number? (s.dropEnd u.length).toString else none
     (unit "px" 1).orElse fun _ => (unit "pt" (4/3)).orElse fun _ => (unit "pc" 16).orElse fun _ =>
-    (unit "rem" 10).orElse fun _ => (unit "em" base).orElse fun _ => (unit "%" (base / 100)).orElse fun _ =>
+    (unit "rem" rem).orElse fun _ => (unit "em" base).orElse fun _ => (unit "%" (base / 100)).orElse fun _ =>
     (unit "in" 96).orElse fun _ => (unit "cm" (96 / 2.54)).orElse fun _ => (unit "mm" (96 / 25.4)).orElse fun _ =>
     (unit "q" (96 / 101.6)).orElse fun _ => (unit "ex" (base / 2)).orElse fun _ => (unit "ch" (base / 2))
 
@@ -76,8 +77,11 @@ def splitAtSize (pre : List String) : List String → Option (List String × Str
       && !(lw.toList.all Char.isDigit && lw.length == 3) then some (pre.reverse, w, rest)
     else splitAtSize (w :: pre) rest
 
-/-- Parse a CSS `font` value. `none` when it is not a font (the attribute keeps its value). -/
-def parseFont? (source : String) : Option Font := do
+/-- Parse a CSS `font` value. `none` when it is not a font (the attribute keeps its value).
+HTML §4.12.5.1.6: relative units resolve against the canvas element's font (`em`, its computed
+font size) and the root element's (`rem`); 10px each for an OffscreenCanvas or a canvas with
+none. -/
+def parseFont? (source : String) (em : Float := 10) (rem : Float := 10) : Option Font := do
   let s := Color.trim source
   if s.isEmpty then none
   let lower := Color.asciiLower s
@@ -112,7 +116,7 @@ def parseFont? (source : String) : Option Font := do
     else none
   let lsize := Color.asciiLower sizeWord
   let parts := lsize.splitOn "/"
-  let size ← sizePx? (parts.headD "")
+  let size ← sizePx? (parts.headD "") em rem
   if size < 0 then none
   -- A line height may follow, attached or as the next word.
   let (rest, _) := match parts, rest with
@@ -282,6 +286,10 @@ def colourImages (s : Shaped) (x0 y0 sx : Float) : Array (Bitmap × Float × Flo
       x0 + (g.x * k + f * toF img.left) * sx, y0 + (g.y + c.baseline) * k + f * toF img.top,
       f * nf b.width * sx, f * nf b.height)
   return out
+
+#guard (parseFont? "2rem sans-serif" 20 5).map (·.text) == some "10px sans-serif"
+#guard (parseFont? "2em sans-serif" 20 5).map (·.text) == some "40px sans-serif"
+#guard (parseFont? "2em sans-serif").map (·.text) == some "20px sans-serif"
 
 end Text
 end L4Factoidal.PageCanvas
