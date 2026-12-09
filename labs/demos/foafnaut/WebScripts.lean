@@ -375,7 +375,8 @@ sends it, as the WPT configurations of Chrome (`--disable-popup-blocking`) and F
 (`dom.disable_open_during_load`) turn their blockers off; the start request is the host's, and no
 page content reaches it. Issue https://github.com/danbri/factoidal-core/issues/1538. -/
 def startLimits (held : Held) (request : JSON.Json) (lim : Page.Limits) : Page.Limits :=
-  { audioLimits held request lim with popupBlocker := request.field? "allowPopups" != some (.bool true),
+  { audioLimits held request lim with
+    popupBlocker := (request.field? "allowPopups" != some (.bool true))
     privileged := WebApi.browserPage (str request "url") }
 
 /-- Kind: authority. Says: a session started by `startLimits` is privileged (the page global
