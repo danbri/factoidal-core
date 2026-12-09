@@ -1,0 +1,218 @@
+/-
+L4Factoidal.Math.Solve — equations of degree 1 and 2 in one variable, and numeric approximation.
+
+`solveIn x lhs rhs` expands `lhs - rhs` (`Math/Expand.lean`) and reads it as a polynomial in `x`
+with coefficients free of `x`:
+
+- degree 1, `b x + c = 0`: the answer `-c / b`;
+- degree 2, `a x^2 + b x + c = 0`: the discriminant `D = b^2 - 4 a c` (expanded). When `D` is a
+  number: a negative `D` is refused ("no real solution"); a `D` that is the square of a rational
+  gives the exact rational answers; any other `D` gives `(-b ± √D) / (2a)`. When `D` has symbols,
+  the two answers are `(-b ± √D) / (2a)` in that form.
+- degree 0, a degree above 2, or a term that is not a polynomial in `x` (`sin x`, `1/x`, `x^y`):
+  refused, with the reason.
+
+`solveRat x lhs rhs` gives the exact rational answers of an equation whose only symbol is `x`;
+each one is checked by exact evaluation. Theorem `solveRat_sound`: every answer of `solveRat`
+satisfies the equation: `lhs - rhs` evaluates to exactly 0 at `x = r`.
+
+`approx env e`: the value of `e` as a double (`Float`), with `root`, `sin`, `cos`, `tan`, `exp`,
+`ln` and non-integer powers, which the exact evaluator `MathML.eval` refuses. It is an
+approximation for drawing, never an exact value.
+
+Issue https://github.com/danbri/factoidal-core/issues/1593 (equation page: the thrown ball).
+
+Does not say: that the symbolic answers `(-b ± √D) / (2a)` satisfy the equation (that needs the
+rule `(√D)^2 = D`, which `simplify` does not have), that the case analysis of the symbolic
+coefficients is complete (a coefficient with symbols may be 0 for some of their values), or
+anything about the error of `approx`.
+-/
+import L4Factoidal.Math.Expand
+
+namespace L4Factoidal.Math
+
+open L4Factoidal.MathML
+
+mutual
+
+/-- Does the symbol `x` occur in the expression? -/
+def occurs (x : String) : Expr → Bool
+  | .sym s     => s == x
+  | .app _ as  => occursL x as
+  | .vec xs    => occursL x xs
+  | .mat rws   => occursRows x rws
+  | _          => false
+
+def occursL (x : String) : List Expr → Bool
+  | []     => false
+  | h :: t => occurs x h || occursL x t
+
+def occursRows (x : String) : List (List Expr) → Bool
+  | []      => false
+  | r :: rs => occursL x r || occursRows x rs
+
+end
+
+/-- The degree in `x` of one factor of a product, or `none` when it is not a power of `x` with a
+    non-negative integer exponent and still mentions `x`. Degree 0: the factor is free of `x`. -/
+def factorDeg (x : String) : Expr → Option Nat
+  | .sym s => if s == x then some 1 else some 0
+  | .app "power" [.sym s, .int n] =>
+      if s == x then (if n ≥ 0 then some n.toNat else none) else some 0
+  | e => if occurs x e then none else some 0
+
+/-- One summand as (degree in `x`, coefficient), or `none`. -/
+def termDeg (x : String) (t : Expr) : Option (Nat × Expr) :=
+  let fs := match t with
+    | .app "times" fs => fs
+    | e               => [e]
+  match fs.mapM (factorDeg x) with
+  | none => none
+  | some degs =>
+      let coeff := simplify (.app "times" ((fs.zip degs).filterMap (fun (f, d) => if d == 0 then some f else none)))
+      some (degs.foldl (· + ·) 0, coeff)
+
+/-- The coefficients `[c0, c1, c2, ...]` of `e` as a polynomial in `x`, after `expand`. -/
+def coeffsIn (x : String) (e : Expr) : Option (List Expr) := do
+  let terms ← (summandsOf (expand e)).mapM (termDeg x)
+  let deg := terms.foldl (fun m (d, _) => max m d) 0
+  pure ((List.range (deg + 1)).map (fun k =>
+    simplify (.app "plus" (terms.filterMap (fun (d, c) => if d == k then some c else none)))))
+
+/-- The negation of an expression, normalised. -/
+def negE (e : Expr) : Expr := expand (.app "times" [.int (-1), e])
+
+/-- Is the leading numeric coefficient of a normalised expression negative? -/
+def negLead (e : Expr) : Bool :=
+  match splitCoeff e with
+  | (some (n, _), _) => n < 0
+  | _                => false
+
+/-- `num / den`, with both negated when `den` has a negative coefficient (`v0 / g`, not
+    `(-v0) / (-g)`), normalised. -/
+def quotient (num den : Expr) : Expr :=
+  let num := simplify num
+  let den := simplify den
+  if negLead den then expand (.app "divide" [negE num, negE den])
+  else expand (.app "divide" [num, den])
+
+/-- The two answers `(-b ± √D) / (2a)`. -/
+def quadraticRoots (a b d : Expr) : List Expr :=
+  let twoA := simplify (.app "times" [.int 2, a])
+  [ quotient (.app "plus" [negE b, .app "root" [d]]) twoA,
+    quotient (.app "minus" [negE b, .app "root" [d]]) twoA ]
+
+/-- The answers of `lhs = rhs` for `x`, or the reason for a refusal. -/
+def solveIn (x : String) (lhs rhs : Expr) : Except String (List Expr) :=
+  match coeffsIn x (.app "minus" [lhs, rhs]) with
+  | none => .error s!"not a polynomial in {x}"
+  | some cs =>
+    match cs with
+    | [c0] =>
+        if isZeroLit (simplify c0) then .error "every value is a solution" else .error s!"{x} does not occur"
+    | [c0, c1] => .ok [quotient (negE c0) c1]
+    | [c0, c1, c2] =>
+        let d := expand (.app "minus" [.app "power" [c1, .int 2], .app "times" [.int 4, c2, c0]])
+        match litValue d with
+        | some v =>
+            if v.1 < 0 then .error "no real solution"
+            else match exactRootRat 2 v with
+              | some r =>
+                  let twoA := simplify (.app "times" [.int 2, c2])
+                  let r1 := expand (.app "divide" [.app "plus" [negE c1, valueToLit r], twoA])
+                  let r2 := expand (.app "divide" [.app "minus" [negE c1, valueToLit r], twoA])
+                  .ok (if exprKey r1 == exprKey r2 then [r1] else [r1, r2])
+              | none => .ok (quadraticRoots c2 c1 d)
+        | none => .ok (quadraticRoots c2 c1 d)
+    | _ => .error s!"degree {cs.length - 1} in {x}: only degree 1 and 2 are solved"
+
+/-! ## Exact rational answers, checked -/
+
+/-- The exact value of `e` at `x = r`, when `x` is its only symbol. -/
+def evalAt (x : String) (e : Expr) (r : Int × Int) : Option (Int × Int) :=
+  match eval (fun s => if s == x then some r else none) e with
+  | some (.num v) => some v
+  | _             => none
+
+/-- The candidates: the rational answers that `solveIn` gives, as numbers. -/
+def candidates (x : String) (lhs rhs : Expr) : List (Int × Int) :=
+  match solveIn x lhs rhs with
+  | .ok rs => rs.filterMap litValue
+  | .error _ => []
+
+/-- The exact rational answers of `lhs = rhs`, each checked by exact evaluation. -/
+def solveRat (x : String) (lhs rhs : Expr) : List (Int × Int) :=
+  (candidates x lhs rhs).filter (fun r => evalAt x (.app "minus" [lhs, rhs]) r == some (0, 1))
+
+/-- Says: each answer `r` of `solveRat` satisfies the equation: `lhs - rhs` evaluates exactly to 0
+    at `x = r`.
+    Does not say: that `solveRat` finds every rational answer, or anything about irrational ones. -/
+theorem solveRat_sound (x : String) (lhs rhs : Expr) (r : Int × Int)
+    (h : r ∈ solveRat x lhs rhs) : evalAt x (.app "minus" [lhs, rhs]) r = some (0, 1) := by
+  unfold solveRat at h
+  have := (List.mem_filter.1 h).2
+  simpa using this
+
+#print axioms solveRat_sound
+
+/-! ## Numeric approximation -/
+
+mutual
+
+/-- The value of `e` as a double, under the values `env` of its symbols. -/
+def approx (env : String → Option Float) : Expr → Option Float
+  | .int n   => some (Float.ofInt n)
+  | .rat n d => if d == 0 then none else some (Float.ofInt n / Float.ofInt d)
+  | .sym s   => env s
+  | .bool _  => none
+  | .vec _   => none
+  | .mat _   => none
+  | .app fn as =>
+      match approxL env as with
+      | none => none
+      | some vs =>
+        if fn == "plus" then some (vs.foldl (· + ·) 0)
+        else if fn == "times" then some (vs.foldl (· * ·) 1)
+        else match fn, vs with
+          | "minus", [a]       => some (-a)
+          | "minus", a :: t    => some (t.foldl (· - ·) a)
+          | "divide", [a, b]   => if b == 0 then none else some (a / b)
+          | "power", [a, b]    => some (Float.pow a b)
+          | "root", [a]        => if a < 0 then none else some (Float.sqrt a)
+          | "root", [n, a]     => if a < 0 || n == 0 then none else some (Float.pow a (1 / n))
+          | "sin", [a]         => some (Float.sin a)
+          | "cos", [a]         => some (Float.cos a)
+          | "tan", [a]         => some (Float.tan a)
+          | "exp", [a]         => some (Float.exp a)
+          | "ln", [a]          => if a ≤ 0 then none else some (Float.log a)
+          | "abs", [a]         => some (Float.abs a)
+          | _, _               => none
+
+def approxL (env : String → Option Float) : List Expr → Option (List Float)
+  | []     => some []
+  | h :: t =>
+      match approx env h, approxL env t with
+      | some v, some vs => some (v :: vs)
+      | _, _            => none
+
+end
+
+-- 2x - 6 = 0: x = 3, checked
+#guard solveRat "x" (.app "minus" [.app "times" [.int 2, .sym "x"], .int 6]) (.int 0) == [(3, 1)]
+-- x^2 = 4: x = 2 and x = -2, checked
+#guard (solveRat "x" (.app "power" [.sym "x", .int 2]) (.int 4)).length == 2
+-- x^2 = 2: no rational answer; the symbolic answers have a square root
+#guard solveRat "x" (.app "power" [.sym "x", .int 2]) (.int 2) == []
+#guard (match solveIn "x" (.app "power" [.sym "x", .int 2]) (.int 2) with
+  | .ok [_, _] => true | _ => false)
+-- x^2 = -1: refused
+#guard (match solveIn "x" (.app "power" [.sym "x", .int 2]) (.int (-1)) with
+  | .error e => e == "no real solution" | _ => false)
+-- sin x = 0: refused
+#guard (match solveIn "x" (.app "sin" [.sym "x"]) (.int 0) with
+  | .error e => e == "not a polynomial in x" | _ => false)
+-- √2 ≈ 1.41421
+#guard (match approx (fun _ => none) (.app "root" [.int 2]) with
+  | some v => (v - 1.41421356).abs < 1e-6 | none => false)
+
+end L4Factoidal.Math

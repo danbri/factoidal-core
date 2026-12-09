@@ -20,6 +20,13 @@ given back to these functions.
   toan:present($e)                     Presentation MathML of the expression
   toan:value($e)                       the exact value, `p` or `p/q`; empty when the
                                        expression has a free symbol or no value
+  toan:expand($e)                      products and small powers distributed over sums (`Math.expand`)
+  toan:units($e, $decls)               the SI units of $e under declarations `v0=m s^-1;g=m s^-2`,
+                                       or a refusal when a sum mixes units (`Math.Units.dimOf`)
+  toan:solve($lhs, $rhs, $var)         the answers of $lhs = $rhs for $var, degree 1 or 2
+                                       (`Math.solveIn`; rational answers are checked, `solveRat`)
+  toan:approx($e)                      the value as xs:double, with roots, sin, exp, ln
+                                       (`Math.approx`); empty when it has none
   toan:sample($e, $var, $from, $to, $n)  the values at $n + 1 equally spaced points
                                        from $from to $to, as xs:double (NaN where the
                                        expression has no value); the points are exact
@@ -31,15 +38,17 @@ Numbers in arguments are plain decimals or `p/q`, at most 40 characters, with no
 exponent (an exponent from a document could ask for a power of ten of any size).
 At most 2,000 sample points.
 
-Does not say: that TOAN solves, integrates or factors, or that `sin`, `exp` or `ln`
-have numeric values; they do not (expected failures in `XPath4/ToanTests.lean`,
-https://github.com/danbri/factoidal-core/issues/1594).
+Does not say: that TOAN solves equations above degree 2, integrates or factors, or that
+`toan:value` gives `sin`, `exp` or `ln` an exact value; it does not (expected failures in
+`XPath4/ToanTests.lean`, https://github.com/danbri/factoidal-core/issues/1594).
 -/
 import L4Factoidal.XPath4.Lib
 import L4Factoidal.MathML.FromXml
 import L4Factoidal.MathML.Present
 import L4Factoidal.Math.Series
 import L4Factoidal.Math.Diff
+import L4Factoidal.Math.Solve
+import L4Factoidal.Math.Units
 
 namespace L4Factoidal.XPath4.Toan
 
@@ -159,6 +168,27 @@ def table : List (String × LibFn) := [
   ("value", fun _ env a => do
     match exactValue (← argExpr "value" env a 0) with
     | some r => pure (sStr (showRat r))
+    | none => pure []),
+  ("expand", fun _ env a => do exprResult (expand (← argExpr "expand" env a 0))),
+  ("units", fun _ env a => do
+    let e ← argExpr "units" env a 0
+    let declSrc ← argStr env a 1
+    match Units.parseDecls declSrc with
+    | none => refuse "units" s!"argument 2 is not a list name=units;...: {declSrc}"
+    | some decls =>
+      match Units.dimOf (fun n => decls.lookup n) e with
+      | some d => pure (sStr (Units.showUnits d))
+      | none => refuse "units" "the units do not match (a sum of terms with different units, a function of a quantity with units, or a symbol with no declared units)"),
+  ("solve", fun _ env a => do
+    let l ← argValue "solve" env a 0
+    let r ← argValue "solve" env a 1
+    let var := (← argStr env a 2).trimAscii.toString
+    match solveIn var l r with
+    | .ok roots => pure (roots.map (fun e => Item.atom (Atomic.ofStr (toContentMathML e))))
+    | .error why => refuse "solve" why),
+  ("approx", fun _ env a => do
+    match approx (fun _ => none) (← argExpr "approx" env a 0) with
+    | some v => pure [Item.atom (Atomic.ofDbl v)]
     | none => pure []),
   ("sample", fun _ env a => do
     let e ← argExpr "sample" env a 0

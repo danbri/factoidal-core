@@ -365,3 +365,39 @@ Costs paid to land it:
   has "−" and "+" buttons.
 - Presentation MathML writes `x + -2` and orders terms by TOAN's internal key (`MathML/Present.lean`
   follows the F* module `MathML.Present.fst`); recorded on issue 1594.
+
+### 9a. Second version: the thrown ball (same day)
+
+Coordinator, relaying the owner, 2026-12-09 (two messages that reached this session after the first
+version landed): "scenario 1, a thrown ball. Library: A height h(t)=h0+v0 t-1/2 g t^2; B velocity
+v=dh/dt (TOAN diff of A); C kinetic energy 1/2 m v^2; D potential energy m g h. Combination E = C(B)
++ D(A) ... Also add to TOAN in Lean: (1) a units check ... with a theorem that an accepted sum has
+one dimension; (2) a solver for linear and quadratic equations in one variable over exact rationals
+... with a theorem that each answer satisfies the equation". Owner, verbatim, relayed in the second
+message: "The things combined ideally have visually complex math expressions which combine and are
+redrawn differently in the derrived expression".
+
+New in Lean (`formal/lean4/L4Factoidal/Math/`):
+
+- `Expand.lean`: products and integer powers (0 to 12) distributed over sums, `minus` as a sum with
+  coefficient -1, division by a number literal as a product. `simplify` alone does not distribute,
+  so E = C(B) + D(A) kept its `t` terms; after `expand` they cancel and E = 1/2 m v0^2 + g h0 m.
+- `Units.lean`: dimensions as exponent vectors over the seven SI base units; `dimOf` refuses a sum
+  with mixed dimensions, a function of a quantity with units and an undeclared symbol. Theorem
+  `dimOf_plus_one_dimension`: when a sum is accepted with dimension d, every summand has dimension d.
+- `Solve.lean`: degree 1 and 2 in one variable (`solveIn`), with the coefficients read after
+  `expand`; a numeric negative discriminant is refused, a square rational one gives exact answers,
+  any other gives `(-b ± √D) / (2a)`, with the sign of the denominator made positive. `solveRat`
+  gives the exact rational answers, each checked by exact evaluation; theorem `solveRat_sound`:
+  each answer makes `lhs - rhs` evaluate exactly to 0. Not proved: that the symbolic answers with
+  √D satisfy the equation (`simplify` has no rule `(√D)^2 = D`). `approx`: a double value with
+  roots, sin, cos, tan, exp, ln, for drawing only.
+- XPath functions `toan:expand`, `toan:units`, `toan:solve`, `toan:approx`.
+
+The page shows the library (with units computed by `toan:units`), v = d/dt of h, the energy in
+three forms (from the library, substituted, simplified), the kinetic energy that grows when
+multiplied out, the highest point v0/g and the landing (v0 ± √(v0² + 2 g h0))/g, a sum with Σ and
+its closed form, and the refusal of Ek + h by the units check. The formulas have symbols only; the
+drawing (75 combinations of v0, h0, m) shows the ball's height over time and three bars, Ek, Ep and
+their sum, which stays level. In the display step the stylesheet writes "+ (-1) x" as "− x";
+`MathML/Present.lean` is unchanged (it follows `MathML.Present.fst`).

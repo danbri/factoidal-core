@@ -1,15 +1,16 @@
 // portfolio-equation-check.ts: the headless check of the portfolio page 09-equation.xml (issue
 // https://github.com/danbri/factoidal-core/issues/1593). With the native engine LIB:
 //   1. the engine runs the page's XSLT 4.0 stylesheet (xmlStylesheet, xslt: the calls of
-//      prepareHTML), which calls the TOAN functions; the result must have one plot group and one
-//      formula block for each combination of the constants, and the formulas must be MathML;
-//   2. the page starts with its script on BubblePopJS; a probe script logs which plot group and
-//      which formula block are shown, the points of the curve, and the value shown for `a`;
-//   3. the test clicks the "+" button of the slider of `a` (the node that Lean's layout finds at the
+//      prepareHTML), which calls the TOAN functions; the result must have one drawing for each
+//      combination of the constants (75), formulas as MathML with a fraction, a square root and a
+//      sum, the units of the energy, and the refusal of the units check;
+//   2. the page starts with its script on BubblePopJS; a probe script logs which drawing is shown,
+//      the points of the ball's path, and the value shown for v0;
+//   3. the test clicks the "+" button of the slider of v0 (the node that Lean's layout finds at the
 //      button's centre, as a host finds a click target) and the probe logs again;
 //   4. the page is drawn before and after the click (CPU raster).
-// It passes when the shown group, the curve's points, the formula block and the value of `a`
-// change as the stylesheet says (a: 1/2 to 1), the page script reports no error, and the two
+// It passes when the shown drawing, the path's points and the value of v0 change as the
+// stylesheet says (v0: 6 to 8), the page script reports no error, and the two
 // pictures differ inside the plot.
 //
 //   deno run -A --unstable-ffi tools/portfolio-equation-check.ts --native-engine LIB [--out DIR]
@@ -24,7 +25,7 @@ const library=opt("--native-engine"),outDir=opt("--out");
 if(!library){console.error("--native-engine LIB [--out DIR]");Deno.exit(2);}
 const xmlPath=new URL("../labs/demos/foafnaut/pages/portfolio/09-equation.xml",import.meta.url);
 const fontFile=decodeURIComponent(new URL("../third_party/fonts/noto-sans/NotoSans-Regular.ttf",import.meta.url).pathname);
-const W=1000,H=2600;
+const W=1000,H=4000;
 
 type Turn=import("../labs/demos/foafnaut/native_html_engine.ts").ScriptTurn&{logs:string[];errors:string[]};
 const failures:string[]=[];
@@ -44,20 +45,19 @@ const t0=performance.now();
 const made=await engine.xslt(xmlSource,{url,stylesheet:sheet.source,stylesheetURL:sheet.url}) as {source:string;syntax?:string};
 const xsltMs=Math.round(performance.now()-t0);
 const html=made.source;
-const groups=[...html.matchAll(/<g id="plot-/g)].length,blocks=[...html.matchAll(/<div id="math-/g)].length;
-check(groups===125&&blocks===125,`125 plot groups and 125 formula blocks (got ${groups} and ${blocks})`);
-check(/<math xmlns="http:\/\/www.w3.org\/1998\/Math\/MathML"><mfrac><mn>1<\/mn><mn>2<\/mn><\/mfrac>|<mfrac><mn>1<\/mn><mn>2<\/mn><\/mfrac>/.test(html),
-  "a formula shows the constant 1/2 as an mfrac");
-check(html.includes("<b>34</b>"),"the exact sum for a = 1/2, b = -2, c = 1 (34) is on the page");
+const groups=[...html.matchAll(/<g id="plot-/g)].length;
+check(groups===75,`75 drawings (got ${groups})`);
+for(const [what,text] of [["a fraction","<mfrac>"],["a square root","<msqrt>"],["a sum with bounds","<munderover>"],
+  ["the units of the energy","m² kg s⁻²"],["the refusal of the units check","Refused by the units check"]])
+  check(html.includes(text),`the page has ${what} (${text})`);
 
 // 2. The page with a probe script, its scripts on BubblePopJS.
-const PROBE=`<script>(function(){function state(t){var g=null,m=null;`+
+const PROBE=`<script>(function(){function state(t){var g=null;`+
   `document.querySelectorAll("g[id^=plot-]").forEach(function(e){if(e.getAttribute("display")==="inline")g=e;});`+
-  `document.querySelectorAll("div[id^=math-]").forEach(function(e){if(!e.hidden)m=e;});`+
-  `var b=document.getElementById("up-a").getBoundingClientRect(),r=document.getElementById("in-b").getBoundingClientRect();`+
-  `console.log("probe "+JSON.stringify({t:t,plot:g&&g.id,points:g&&g.querySelectorAll("polyline")[1].getAttribute("points").slice(0,80),`+
-  `math:m&&m.id,a:document.getElementById("out-a").textContent,button:[b.left+b.width/2,b.top+b.height/2],range:[r.left+r.width/2,r.top+r.height/2],`+
-  `b:document.getElementById("in-b").value,focus:document.activeElement&&document.activeElement.id}));}`+
+  `var b=document.getElementById("up-v0").getBoundingClientRect(),r=document.getElementById("in-h0").getBoundingClientRect();`+
+  `console.log("probe "+JSON.stringify({t:t,plot:g&&g.id,points:g&&g.querySelector("polyline").getAttribute("points").slice(0,80),`+
+  `v0:document.getElementById("out-v0").textContent,button:[b.left+b.width/2,b.top+b.height/2],range:[r.left+r.width/2,r.top+r.height/2],`+
+  `b:document.getElementById("in-h0").value,focus:document.activeElement&&document.activeElement.id}));}`+
   `state("load");setTimeout(function(){state("late");},40);document.addEventListener("click",function(){state("click");});`+
   `document.addEventListener("keyup",function(){state("key");});})();</script>`;
 const source=html.replace(/<\/body\s*>/i,PROBE+"</body>");
@@ -86,10 +86,10 @@ function draw():Uint8Array{
 }
 const before=draw();
 const first=probes()[0];
-check(!!first&&first.plot==="plot-3-0-3"&&first.math==="math-3-0-3"&&first.a==="1/2",
+check(!!first&&first.plot==="plot-2-2-0"&&first.v0==="6",
   `the default combination is shown at load (got ${JSON.stringify(first)})`);
 
-// 3. Click "+" of the slider of a, at the button's centre.
+// 3. Click "+" of the slider of v0, at the button's centre.
 const late=probes().find(p=>p.t==="late");
 const [bx,by]=late?.button??[0,0];
 const {source:now,options:nowOptions}=page.request(W,H,{textScalePercent:100,zoomUnit:100});
@@ -99,14 +99,14 @@ if(typeof node==="number")take(call("",{action:"click",session:script.session,no
 for(let i=0;i<2;i++)take(call("",{action:"advance",session:script.session,ms:16}));
 const after=draw();
 const second=probes().find(p=>p.t==="click");
-check(!!second&&second.plot==="plot-4-0-3"&&second.math==="math-4-0-3"&&second.a==="1",
-  `after the click a = 1 and its curve and formulas are shown (got ${JSON.stringify(second)})`);
-check(!!second&&!!first&&second.points!==first.points,"the points of the shown curve change");
+check(!!second&&second.plot==="plot-3-2-0"&&second.v0==="8",
+  `after the click v0 = 8 and its drawing is shown (got ${JSON.stringify(second)})`);
+check(!!second&&!!first&&second.points!==first.points,"the points of the ball's path change");
 check(errors.length===0,`no page script error (${errors.slice(0,3).join(" | ")})`);
 
 // Expected failure, https://github.com/danbri/factoidal-core/issues/1603: a click does not focus a
-// range input, and ArrowRight does not step its value. When it starts to (b goes from 0 to 1), this check
-// fails as a stale expected failure: then assert the step, the shown curve and the formulas.
+// range input, and ArrowRight does not step its value. When it starts to (the input of h0 goes from 2 to 3),
+// this check fails as a stale expected failure: then assert the step and the shown drawing.
 const [rx,ry]=late?.range??[0,0];
 const {source:now2,options:nowOptions2}=page.request(W,H,{textScalePercent:100,zoomUnit:100});
 const rangeNode=engine.nodeAt(now2,W,H,{...nowOptions2,url:pageURL,x:Math.round(rx),y:Math.round(ry)});
@@ -117,7 +117,7 @@ if(typeof rangeNode==="number"){
   for(let i=0;i<2;i++)take(call("",{action:"advance",session:script.session,ms:16}));
   keyed=probes().find(p=>p.t==="key");
 }
-const rangeStepped=!!keyed&&keyed.b!=="0";
+const rangeStepped=!!keyed&&keyed.b!=="2";
 check(!!keyed,"the key reached the page (keyup)");
 check(!rangeStepped,"STALE expected failure (issue 1603): ArrowRight now steps a range input; change this check to assert the step");
 
@@ -128,7 +128,7 @@ for(let p=0;p<Math.min(before.length,after.length);p+=4)
 check(differ>3000,`the pictures before and after the click differ (${differ} pixels)`);
 try{engine.scriptSession("",{action:"close"});}catch{/* closed */}
 
-const result={pass:failures.length===0,failures,expectedFailures:[{issue:1603,what:"ArrowRight on a focused range input",stepped:rangeStepped,probe:keyed}],xsltMs,htmlBytes:html.length,groups,blocks,first,second,differentPixels:differ,scriptErrors:errors};
+const result={pass:failures.length===0,failures,expectedFailures:[{issue:1603,what:"ArrowRight on a focused range input",stepped:rangeStepped,probe:keyed}],xsltMs,htmlBytes:html.length,groups,first,second,differentPixels:differ,scriptErrors:errors};
 if(outDir){
   await Deno.mkdir(outDir,{recursive:true});
   const opaque=(rgba:Uint8Array)=>{const o=new Uint8Array(rgba.length);for(let p=0;p<rgba.length;p+=4){const a=rgba[p+3];

@@ -2,26 +2,40 @@
 <?xml-stylesheet type="text/xsl" href="09-equation.xsl"?>
 <!-- Portfolio page (issues https://github.com/danbri/factoidal-core/issues/1570 and
      https://github.com/danbri/factoidal-core/issues/1593). This file is the page: data only.
-     The browser runs 09-equation.xsl, an XSLT 4.0 stylesheet, which reads the equation (Content
-     MathML) and the values of its constants, and calls the browser's computer algebra (TOAN, the
-     functions of the namespace urn:factoidal:toan) to substitute, differentiate, sum and evaluate
-     with exact fractions. The result is an HTML page with an SVG plot and MathML formulas. -->
-<equation-demo title="An equation, from data to a plot">
-  <!-- f(x) = a x^3 + b x + c, in Content MathML (MathML 3, chapter 4). -->
-  <equation name="f" var="x" from="-3" to="3" samples="48" y-from="-8" y-to="8">
+     The browser runs 09-equation.xsl, an XSLT 4.0 stylesheet, which reads the formulas below
+     (Content MathML, MathML 3 chapter 4) with their units, and calls the browser's computer
+     algebra (TOAN, the functions of the namespace urn:factoidal:toan) to differentiate, substitute,
+     expand, check units and solve, with exact fractions. The result is an HTML page with the
+     formulas as MathML and an animated SVG drawing. -->
+<ball-demo title="A thrown ball: formulas that the browser combines">
+  <!-- The library: each formula with the symbol it defines and its units. -->
+  <formula id="A" name="Height" symbol="h" var="t">
     <math xmlns="http://www.w3.org/1998/Math/MathML">
-      <apply><plus/>
-        <apply><times/><ci>a</ci><apply><power/><ci>x</ci><cn>3</cn></apply></apply>
-        <apply><times/><ci>b</ci><ci>x</ci></apply>
-        <ci>c</ci>
+      <apply><minus/>
+        <apply><plus/><ci>h0</ci><apply><times/><ci>v0</ci><ci>t</ci></apply></apply>
+        <apply><times/><cn type="rational">1<sep/>2</cn><ci>g</ci><apply><power/><ci>t</ci><cn>2</cn></apply></apply>
       </apply>
     </math>
-  </equation>
-  <!-- The constants. The range input of each one steps through its values, which are exact
-       numbers: decimals or fractions p/q. -->
-  <constant name="a" values="-1 -1/2 0 1/2 1" default="1/2"/>
-  <constant name="b" values="-2 -1 0 1 2" default="-2"/>
-  <constant name="c" values="-2 -1 0 1 2" default="1"/>
-  <!-- A finite sum of f over integer points. -->
+  </formula>
+  <formula id="C" name="Kinetic energy" symbol="Ek">
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><times/><cn type="rational">1<sep/>2</cn><ci>m</ci><apply><power/><ci>v</ci><cn>2</cn></apply></apply>
+    </math>
+  </formula>
+  <formula id="D" name="Potential energy" symbol="Ep">
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><times/><ci>m</ci><ci>g</ci><ci>h</ci></apply>
+    </math>
+  </formula>
+  <!-- The units of every symbol (SI base units: m, kg, s). -->
+  <units>h0=m;v0=m s^-1;g=m s^-2;t=s;m=kg;v=m s^-1;h=m</units>
+  <!-- The constants. A range input steps through each list of values. -->
+  <constant name="v0" label="Speed of the throw" values="2 4 6 8 10" default="6"/>
+  <constant name="h0" label="Height of the hand" values="0 1 2 3 4" default="2"/>
+  <constant name="m" label="Mass of the ball" values="1 2 3" default="1"/>
+  <fixed name="g" value="981/100"/>
+  <!-- A finite sum: the heights at the first whole seconds. -->
   <sum index="k" from="1" to="4"/>
-</equation-demo>
+  <!-- The drawing: time from 0 to t-to, height from 0 to h-to. -->
+  <plot t-to="2.5" h-to="10" samples="40"/>
+</ball-demo>

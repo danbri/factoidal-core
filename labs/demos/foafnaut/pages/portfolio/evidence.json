@@ -679,14 +679,14 @@
    "pass": true,
    "variants": {
     "desktop": {
-     "colours": 6,
-     "elements": 5222,
+     "colours": 7,
+     "elements": 1744,
      "pass": true,
      "script_errors": []
     },
     "phone": {
-     "colours": 7,
-     "elements": 5222,
+     "colours": 10,
+     "elements": 1744,
      "pass": true,
      "script_errors": []
     }

@@ -385,6 +385,10 @@ def catalogToan : List (String × String × String × List (String × String × 
   ("toan", "product", "xs:string", [("expr", "xs:string", none), ("index", "xs:string", none), ("lo", "xs:integer", none), ("hi", "xs:integer", none)]),
   ("toan", "present", "xs:string", [("expr", "xs:string", none)]),
   ("toan", "value", "xs:string?", [("expr", "xs:string", none)]),
+  ("toan", "expand", "xs:string", [("expr", "xs:string", none)]),
+  ("toan", "units", "xs:string", [("expr", "xs:string", none), ("declarations", "xs:string", none)]),
+  ("toan", "solve", "xs:string*", [("lhs", "xs:anyAtomicType", none), ("rhs", "xs:anyAtomicType", none), ("var", "xs:string", none)]),
+  ("toan", "approx", "xs:double?", [("expr", "xs:string", none)]),
   ("toan", "sample", "xs:double*", [("expr", "xs:string", none), ("var", "xs:string", none), ("from", "xs:anyAtomicType", none), ("to", "xs:anyAtomicType", none), ("count", "xs:integer", none)])
 ]
 
