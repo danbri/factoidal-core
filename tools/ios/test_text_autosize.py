@@ -6,21 +6,20 @@ engine with the fonts that the app bundles (issue https://github.com/danbri/fact
     python3 tools/ios/test_text_autosize.py --lib LIB --page pg11-images.html   # the real e-text
 
 The view host's requests: `bundledFonts` and the font bytes (`test_offline_page_draws.Engine`), then
-`selectedText` with `selection: "all"` on the frame of an iPhone 17 Pro (402 x 874 pt, scale 3,
+`findInPage` for a long passage on the frame of an iPhone 17 Pro (402 x 874 pt, scale 3,
 zoom unit 300) with `platform: "ios"` and `boringMode: true`, as `document_runtime.layout_facts`
-sends them. The text comes back one line for each line of the layout.
+sends them. The match has one rectangle for each line it covers.
 
 Checks (owner's measurements on the iPhone, 2026-12-09: comfortable at about 17 pt and 38
 characters for each line, first readable at 15 pt and 46):
 - a page with the CSS of the Project Gutenberg e-texts (body margins 10%) and no viewport `meta`:
-  the median line of its long paragraph has 34 to 50 characters (before: about 110);
+  a line of its long paragraph has 34 to 50 characters (before: about 110);
 - the same page with `text-size-adjust: none`: more than 90 characters (not autosized);
 - the same page with a viewport `meta` of `width=device-width`: the same as with Boring mode off
   (not autosized).
 Exit 0 when every check passes.
 """
 import argparse
-import statistics
 import sys
 from pathlib import Path
 
@@ -38,24 +37,28 @@ def page(extra="", head=""):
             "</style></head><body><h2>CHAPTER ONE</h2><p>" + WORDS * 40 + "</p></body></html>")
 
 
-def line_lengths(lib, source, boring=True, points=(402, 874), scale=3):
+def chars_per_line(lib, source, query, boring=True, points=(402, 874), scale=3):
+    """Characters for each line of the passage `query` (a soft-wrapped run of text): the match of
+    `findInPage` has one rectangle for each line it covers; the widest is a full line."""
     width, height = points[0] * scale, points[1] * scale
     engine = Engine(lib, width, height)
     try:
         request = {"url": "https://example.test/book.html", "liberal": True, "zoomUnit": scale * 100,
-                   "platform": "ios", "boringMode": boring}
+                   "textScalePercent": scale * 100, "platform": "ios", "boringMode": boring}
         engine.bundled_fonts(source, request)
-        answer = engine.call(source, dict(request, op="selectedText", selection="all", commands=[]))
+        answer = engine.call(source, dict(request, op="findInPage", find={"query": query}, commands=[]))
     finally:
         engine.close()
-    lines = [line.strip() for line in answer.get("text", "").split("\n")]
-    return [len(line) for line in lines if len(line) > 0]
+    widths = [r[2] for r in answer.get("rects", []) if r[2] > 0]
+    if answer.get("count", 0) < 1 or len(widths) < 2:
+        return 0
+    return round(len(query) * max(widths) / sum(widths), 1)
 
 
-def body_median(lengths):
-    # The paragraph's lines: all but the last of the long run (the heading is short).
-    long = [n for n in lengths if n > 12]
-    return statistics.median(long[:-1]) if len(long) > 2 else 0
+PASSAGE = (WORDS * 12).strip()
+ALICE = ("Alice was beginning to get very tired of sitting by her sister on the bank, and of having "
+         "nothing to do: once or twice she had peeped into the book her sister was reading, but it had "
+         "no pictures or conversations in it,")
 
 
 def main():
@@ -70,19 +73,21 @@ def main():
         print(("PASS " if ok else "FAIL ") + what + f" ({detail})", flush=True)
 
     source = page().encode()
-    autosized = body_median(line_lengths(args.lib, source))
+    autosized = chars_per_line(args.lib, source, PASSAGE)
     check("no viewport meta, Boring mode on: 34 to 50 characters for each line", 34 <= autosized <= 50,
-          f"median {autosized}")
-    none = body_median(line_lengths(args.lib, page("body{text-size-adjust:none}").encode()))
-    check("text-size-adjust: none keeps the text of the 980 px layout", none > 90, f"median {none}")
+          f"{autosized}")
+    none = chars_per_line(args.lib, page("body{text-size-adjust:none}").encode(), PASSAGE)
+    check("text-size-adjust: none keeps the text of the 980 px layout", none > 90, f"{none}")
     meta = page(head="<meta name=viewport content='width=device-width'>").encode()
-    with_meta = body_median(line_lengths(args.lib, meta))
-    boring_off = body_median(line_lengths(args.lib, meta, boring=False))
+    with_meta = chars_per_line(args.lib, meta, PASSAGE)
+    boring_off = chars_per_line(args.lib, meta, PASSAGE, boring=False)
     check("a page with a viewport meta is not autosized", with_meta == boring_off,
-          f"median {with_meta} on, {boring_off} with Boring mode off")
+          f"{with_meta} on, {boring_off} with Boring mode off")
     if args.page:
-        lengths = line_lengths(args.lib, Path(args.page).read_bytes())
-        print(f"PAGE {args.page}: {len(lengths)} lines on the first screen, median {body_median(lengths)} characters")
+        on = chars_per_line(args.lib, Path(args.page).read_bytes(), ALICE)
+        off = chars_per_line(args.lib, Path(args.page).read_bytes(), ALICE, boring=False)
+        print(f"PAGE {args.page}: first paragraph of chapter I, {on} characters for each line "
+              f"(Boring mode off: {off})")
     print(f"{sum(results)} pass, {len(results) - sum(results)} fail (out of {len(results)})")
     return 0 if all(results) else 1
 
