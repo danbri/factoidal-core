@@ -16947,7 +16947,7 @@
       faceState.set(this, st);
       if (typeof source === 'string') {
         const m = /url\(\s*(['"]?)([^'")]+)\1\s*\)/.exec(source);
-        if (m) st.url = new URL(m[2], document.baseURI).href;
+        if (m) st.url = new URL(m[2], inWorker ? href : document.baseURI).href;
         else { st.status = 'error'; st.rej(new DOMException("Failed to construct 'FontFace': The source provided could not be parsed as a value list.", 'SyntaxError')); }
       } else if (source instanceof ArrayBuffer || ArrayBuffer.isView(source)) {
         const bytes = source instanceof ArrayBuffer ? new Uint8Array(source.slice(0)) : new Uint8Array(source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength));
@@ -18888,6 +18888,8 @@
     // Canvas 2D's worker side (HTML §4.12.5: [Exposed=(Window,Worker)]); the worker's host
     // keeps its own canvas bitmaps in Lean (PageCanvas), as a page's does.
     'OffscreenCanvas', 'OffscreenCanvasRenderingContext2D', 'ImageData', 'ImageBitmap', 'createImageBitmap', 'Path2D',
+    // CSS Font Loading 3 §2.5: WorkerGlobalScope includes FontFaceSource (self.fonts).
+    'FontFace', 'FontFaceSet',
     'CanvasGradient', 'CanvasPattern', 'TextMetrics', 'DOMMatrix', 'DOMMatrixReadOnly', 'DOMPoint', 'DOMPointReadOnly',
     // WebCodecs' are [Exposed=(Window,DedicatedWorker)].
     'VideoColorSpace', 'VideoFrame', 'EncodedVideoChunk', 'EncodedAudioChunk', 'AudioData', 'AudioDecoder', 'VideoDecoder',
@@ -19035,6 +19037,8 @@
     { const cd = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
       if (cd && cd.get) { delete globalThis.crypto; Object.defineProperty(WP, 'crypto', { get: cd.get, configurable: true, enumerable: true }); } }
     getter(WP, 'crossOriginIsolated', () => false);
+    // CSS Font Loading 3 §2.5: `fonts` of FontFaceSource, on WorkerGlobalScope
+    getter(WP, 'fonts', () => fontSet);
     define(WP, 'importScripts', function importScripts(...urls) {
       if (isModuleScope) throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().");
       const abs = urls.map(x => {
