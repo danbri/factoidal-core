@@ -1,0 +1,193 @@
+# Foafnaut portfolio: an ordered set of demos, each with one claim and its evidence
+
+Issue: https://github.com/danbri/factoidal-core/issues/1570 (portfolio, second design).
+Infrastructure: https://github.com/danbri/factoidal-core/issues/1562 (showcase card on the new tab
+page, pages on the project site, test results dashboard); record
+`docs/designissues/2026-12-09-showcase-pages.md`.
+
+Owner, 2026-12-09, verbatim: "This \"portfolio\" is weak. You have just taken the existing bunch of
+crappy part broken disparate demos we had a list of. I want a fresh new PERSUASIVE and genuinely
+portfolio-flavoured set of demos that build up from showing basic WPT competence to showing that we
+are the real deal and have interesting new capabilities". Earlier the same day: "I need to prepare
+a portfolio of what it *can* do."
+
+Status: proposal of a Claude session, for the owner to change. The order and the demo list are the
+session's reading of issue 1570, not owner decisions.
+
+## 1. Rules for every demo
+
+1. It is new and made for the portfolio. It does not reuse an old demo page; it can reuse code and
+   data from the tree.
+2. It makes one claim in one sentence, at the top of the page.
+3. The page shows the evidence for the claim: a measured number with its date, engine commit and
+   source (the run id or the tool), a picture compare against Chrome, a frame time on a named phone,
+   or a named theorem with a link to its source line. A number on a page is written by a tool from
+   its source data (section 4), not typed by hand.
+4. A known limit is written on the page with its issue URL. A demo that is part broken is not listed.
+5. Before a demo is listed: it is drawn by the engine on Linux (picture not blank, no script error,
+   evidence values computed). Before a phone platform is listed for it: it is drawn on that phone.
+6. Pages are files of the project site (`labs/demos/foafnaut/pages/portfolio/`, served at
+   https://danbri.github.io/factoidal/web/hub/foafnaut/pages/portfolio/), so other browsers can show
+   them for comparison. No copies in the apps (owner, 2026-12-09, record of issue 1562).
+7. One style sheet (`portfolio/portfolio.css`) for the set: one column, system font stack, body
+   text 17 px or more with `<meta name="viewport" content="width=device-width">`, so the text is
+   readable on a phone at the default text size (issue
+   https://github.com/danbri/factoidal-core/issues/1568, text size). No web fonts, no script for
+   layout. Each page links the previous page, the next page and the evidence page.
+8. Text on the pages says "the browser" or "the built-in engine"; it names Lean only where the
+   language matters (theorems). No slogans.
+
+## 2. The demos, in order
+
+Each entry: claim (draft wording), evidence, platforms, what exists in the tree, risk. "Desktop" is
+the macOS and Linux desktop browser; "phones" is the iPhone app and the Android app (moto g06).
+
+### Part 1. Standards competence
+
+**1.1 The score.** Claim: "On the full Web Platform Tests, this browser passes N of M subtests
+(P%), measured on DATE at engine commit C." Evidence: the newest valid full run of `runs.csv`
+(branch `wpt-scores` of danbri/factoidal-builds), with and without `encoding/` (skill `wpt-runs`);
+the trend of all valid full runs drawn as an SVG line chart by the engine; the table of the largest
+directories with their share. Values on 2026-12-09: run `20261209T1010Z-wpt-linux-x86_64-gh48256735874a1`,
+2,115,781 pass of 2,279,476 (92.82%; 85.51% without `encoding/`), engine `35406141`. Platforms:
+desktop, phones. Exists: `pages/showcase-dashboard.html`, `tools/showcase-dashboard-snapshot.py`
+(issue 1562). New: a page that is static SVG made by the tool (no page script), so the chart is
+the same in every browser. Risk: low.
+
+**1.2 CSS layout as Chrome lays it out.** Claim: "Grid, flexbox and table layouts on this page are
+placed within 4 CSS px of Chrome for K of N boxes." Evidence: `tools/layout-diff.py` (box agreement
+and pixel share, Chromium captured by `tools/layout-diff/chrome-capture.mjs`, ours by
+`ours-capture.ts`) on the page itself, at desktop and phone widths; the difference picture beside
+the two pictures; the WPT share of `css/css-grid`, `css/css-flexbox`, `css/css-tables` from the
+run's result file. Platforms: desktop, phones. Exists: layout-diff (issue
+https://github.com/danbri/factoidal-core/issues/1473). Risk: medium. Where a layout differs, the
+page keeps only cases that agree and the difference goes to an issue; the claim gives the measured
+count.
+
+**1.3 Text in many writing systems.** Claim: "Arabic, Hebrew, Devanagari, Thai, Chinese, Japanese
+and emoji are shaped and ordered as in Chrome." Evidence: layout-diff pixel share against Chrome;
+the bidirectional-text theorems of the claims register (`bidi-visual-order-permutation`,
+`bidi-isolated-pieces-blocks`, `dir-auto-form-control-value`, `foundation/claims.toml`) with links;
+WPT `css/css-text` and `i18n` shares. Platforms: desktop, phones. Exists: `L4Factoidal/Unicode`,
+HarfBuzz differential (skill `i18n-layout-testing`), the vendored OFL fonts. Risk: medium (font
+fallback on phones).
+
+**1.4 SVG.** Claim: "This browser draws N of 496 files of the W3C SVG Tiny 1.2 suite within the
+suite's pixel tolerance." Evidence: `tests/browser-wpt/svg-tiny-pixels.py` result (admitted and
+pixel counts together, as CLAUDE.md asks), WPT `svg/` share (79.3% on 2026-12-09), and one new
+drawing (gradients, paths, text on a path, transforms) with its Chrome compare. Platforms:
+desktop, phones. Exists: SVG in `labs/demos/foafnaut/SVG*.lean`. Risk: low.
+
+**1.5 Forms that work.** Claim: "Text fields, checkboxes, selects, constraint validation and form
+submission behave as the HTML standard says." Evidence: a working form (validation messages, a
+submit that shows the encoded form data set) and the WPT `html/semantics/forms` share; theorem
+`text-control-backspace-logical` (`L4Factoidal.DOM.Editing.textEdit_delete_caret`). Platforms:
+desktop, phones (virtual keyboard). Exists: forms work of 2026-12-08 and 2026-12-09 (issue
+https://github.com/danbri/factoidal-core/issues/1546). Risk: medium; only behaviour that passes on
+the phones is shown.
+
+### Part 2. The real web on phones
+
+**2.1 A long text, readable.** Claim: "A full book (Alice's Adventures in Wonderland, Project
+Gutenberg) opens at a readable size and scrolls at F frames per second on an iPhone 17 Pro and a
+moto g06." Evidence: frame time and memory from the phone frame records, with phone, build commit
+and date. Exists: text size work (issue 1568), phone frame records (`skills/foafnaut-ios`,
+`skills/foafnaut-android`). Risk: high for this session: no phone is attached to it. The page is
+listed only after a phone run.
+
+**2.2 Everyday pages.** Claim: "These K everyday pages load and are usable; their layout matches
+Chrome with similarity S." Evidence: the realpages survey (skill `realpages-survey`): verdict,
+first frame, memory, layout similarity against Chrome, per page, with run id. Platforms: desktop;
+phones after a phone run. Risk: medium; pages are chosen from those the survey marks usable, not
+by hand.
+
+**2.3 Canvas game and sound.** Claim: "A canvas game (Particle Rex) runs at F frames per second and
+Web Audio plays sound, with our own JavaScript engine." Evidence: timer turn times from
+`--perf-summary` on the Linux rig and on the phone; WPT `webaudio/` share (65.5%). Exists:
+`particle-rex.html`, `tone.html`, `jukebox.html`, WebAudio in Lean. Risk: medium (phone sound rule:
+the page needs a tap first; that is the autoplay rule, stated on the page).
+
+### Part 3. What no other browser has
+
+**3a. The browser explains its own layout.** Claim: "For any element, the browser shows which CSS
+rule set each property and which layout rule placed the box, and names the theorem that covers the
+rule where one exists." Evidence: the live view itself on a sample page, plus the theorem links.
+Exists: `foafnaut://sparql` explains query plans step by step (`WebSparql.lean`); the cascade and
+layout code (`L4Factoidal/Rendering/Style.lean`, `Layout.lean`). New: a Lean engine op that gives,
+for one element, the winning declaration of each computed property and its layout mode; a built-in
+page `foafnaut://explain`. Risk: high (new engine work, an engine build, a decision in Lean). If it
+does not land, 3a uses the query explanation that exists today (`foafnaut://sparql`), with a claim
+about query plans only.
+
+**3b. Linked data in the page.** Claim: "The browser reads the JSON-LD in a page as RDF, shows the
+graph and answers SPARQL queries over it, with no server and no extension." Evidence: the triples
+and the query answer on the page; the theorems `reader-result-is-a-set`
+(`L4Factoidal.RDF.Source.parseDocument_set`) and `sparql-eval-lawful-dataset`
+(`L4Factoidal.Dataflow.query_sound`); the W3C JSON-LD and SPARQL suite scores of the Lean engine.
+Exists: `L4Factoidal/JSONLD`, `L4Factoidal/SPARQL`, `foafnaut://sparql` with a Turtle dataset.
+Not in the tree: RDFa and microdata readers (new issue, written on the page as a limit). Risk:
+medium (a route that takes the page's JSON-LD to the SPARQL page; a decision in Lean).
+
+**3c. Your data in your own pod.** Claim: "Bookmarks and history are stored in a Linked Web Storage
+pod that you choose, and the browser queries them with SPARQL." Evidence: Touchstone result of
+`tools/lws-touchstone.sh` (skill `lws-solid`), the pod request log of one bookmark, the query.
+Exists: `WebPod.lean`, LWS client, pod at https://foafos-xmpp.fly.dev:8443/, enrichment design
+`docs/designissues/2026-12-08-pod-llm-enrichment.md`. Risk: high (network, credentials, a
+public demo pod; the enrichment needs the Mac). The page shows a recorded session if the live pod
+cannot be used without credentials.
+
+**3d. XML pipelines in the browser.** Claim: "The browser runs XSLT 4 stylesheets, which no other
+browser runs (they run XSLT 1.0)." Evidence: an XML page styled by an XSLT 4 stylesheet with
+features that XSLT 1.0 does not have (maps, `xsl:iterate`, higher-order functions), the same file
+in Chrome (fails), and the W3C XSLT test suite score of the Lean engine. Exists: `WebXslt.lean`,
+`L4Factoidal/XSLT4`, `pages/books-xslt4.xml`. XForms and XProc have Lean engines
+(`L4Factoidal/XForms`, `L4Factoidal/XProc31`) and no page path: limits with issues on the page.
+Risk: low for XSLT 4.
+
+**3e. Verified cryptography in the page.** Claim: "Web Crypto in a page runs on HACL\*, a library
+whose C code is proved correct and constant-time, and the page API has theorems about key use."
+Evidence: a page that signs and verifies with Ed25519 and ECDSA P-256 and derives a key with X25519;
+WPT `WebCryptoAPI/` share (73.3% on 2026-12-09); theorems `subtle_sign_no_usage` and
+`subtle_exportKey_blind` (`formal/lean4/L4Factoidal/WasmVM/Hosts/WebApi.lean`). Exists: page
+WebCrypto (`docs/designissues/2026-11-14-webcrypto.md`). Not yet: ML-KEM and ML-DSA through
+libcrux (approved 2026-12-09); a limit with its issue until they land. Risk: low for the algorithms
+that exist.
+
+### Part 4. Evidence
+
+**4. Every claim and its evidence.** One page with a row for each demo: the claim, the evidence
+(value, date, commit, source link), the platforms where it was checked, and the limits with issue
+URLs. Made by the same tool as the values on the pages, so the two cannot differ.
+
+## 3. Order of work
+
+1.1, 1.2, 1.3, 1.4, 1.5, 3d, 3e, 3b, 4 (first version), then 2.1 to 2.3 when a phone run is
+possible, then 3a and 3c. Reason: the parts with evidence that this Linux session can compute come
+first. A part that needs a phone or new engine work does not block the others. Section 4 is made
+again each time a demo lands.
+
+## 4. How the numbers get on the pages
+
+`tools/portfolio-evidence.py` reads the sources (`runs.csv` and `meta.json` of the newest valid
+full WPT run, layout-diff `summary.json` files, `foundation/claims.toml` with the line of each
+theorem, the SVG Tiny result) and writes each value into the pages between the comments
+`<!-- evidence:NAME -->` and `<!-- /evidence -->`, and writes `portfolio/evidence.json`. Its
+`--check` mode fails when a page value differs from the sources. Hand-typed numbers are not allowed
+on a portfolio page.
+
+## 5. Checks before a demo is listed
+
+- Linux: `tools/layout-diff/ours-capture.ts` draws the page with the released native engine (or
+  an engine built from this checkout when the demo needs engine work): the picture has more than
+  one colour in the first screen, and the console has no script error.
+- Chrome: `chrome-capture.mjs` draws the same page; for parts 1.2 to 1.4 the compare is the
+  evidence.
+- Phones: listed for a phone only after it was drawn on that phone (skill `foafnaut-ios`,
+  `foafnaut-android`).
+
+## 6. Open questions for the owner
+
+1. Is the order of section 3 acceptable (Linux-measurable parts first; phone parts and new engine
+   work after)?
+2. 3a needs new engine work (a Lean op that names the winning CSS declaration and the layout rule
+   for an element). Start it now, or after parts 1 and 3b, 3d, 3e?
