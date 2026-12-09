@@ -3744,7 +3744,12 @@
     n.setAttr = (id, name, value) => { const r = setAttr0(id, name, value); if (r === 0) hit(id, name); return r; };
     n.removeAttr = (id, name) => { const r = removeAttr0(id, name); if (r === 0) hit(id, name); return r; };
   };
-  const sized = (el, name, v) => { el.setAttribute(name, String(v >>> 0)); };
+  // HTML §4.12.5: the width and height of a placeholder canvas (transferControlToOffscreen)
+  // are its OffscreenCanvas's to change; setting them throws InvalidStateError
+  const sized = (el, name, v) => {
+    if (placeholders.has(nodeId(el))) throw new DOMException("Failed to set the '" + name + "' property on 'HTMLCanvasElement': Cannot resize canvas after call to transferControlToOffscreen().", 'InvalidStateError');
+    el.setAttribute(name, String(v >>> 0));
+  };
   Object.defineProperties(named.HTMLCanvasElement.prototype, {
     width: { get() { return canvasSize(this, 'width', 300); }, set(v) { sized(this, 'width', v); }, configurable: true },
     height: { get() { return canvasSize(this, 'height', 150); }, set(v) { sized(this, 'height', v); }, configurable: true },
