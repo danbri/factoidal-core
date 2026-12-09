@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>SPARQL built into the browser</title>
+<link rel="stylesheet" href="portfolio.css">
+<style>
+table.answers { border-collapse: collapse; width: 100%; font-size: 14px; background: #ffffff; }
+table.answers th, table.answers td { border-bottom: 1px solid #e6e2da; padding: 5px 6px; text-align: left; vertical-align: top; }
+pre.q { font-size: 13px; background: #f2f0ea; padding: 6px 8px; margin: 4px 0 0; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<nav class="trail"><a href="index.html">Portfolio</a> <a href="evidence.html">All claims and evidence</a></nav>
+<p class="part">Part 3. What no other browser has</p>
+<h1>SPARQL built into the browser</h1>
+<!-- evidence:sparql-claim-08-sparql -->
+<p class="claim">The browser has a SPARQL query engine built in, at the address foafnaut://sparql, which shows how it plans and runs each query. Its answers to the 6 example queries of that page are the same as those of rdflib 7.6.0, an independent SPARQL engine, on the same data: 6 of 6.</p>
+<!-- /evidence -->
+<p>SPARQL is the W3C query language for RDF, the data model of linked data. In this browser, the
+address <a href="foafnaut://sparql">foafnaut://sparql</a> opens a page of the browser itself: type a
+query, and the page shows the plan that the engine chose, each operator in the order it runs, how many
+rows each one gave, and why the planner chose it. Step through the plan with the step links. The
+address works in Foafnaut only; the picture below is that page, drawn by the browser's engine.</p>
+<!-- evidence:sparql-picture-08-sparql -->
+<div class="figure"><img src="img/08-sparql-page.png" alt="The page foafnaut://sparql drawn by the browser" style="width:100%"><p class="caption">foafnaut://sparql with its first example query (a join of four triple patterns), drawn by this browser's native engine on Linux. The plan diagram, the operator table and the capability planner's choices are made by the engine.</p></div>
+<!-- /evidence -->
+<h2>The answers, checked against an independent engine</h2>
+<!-- evidence:sparql-table-08-sparql -->
+<p>The data: the built-in FOAF sample of the page (40 triples: people, names, ages, mailboxes, who knows whom). Rows are compared as sets with repeats; the order is not compared.</p><table class="answers"><tr><th>Query</th><th class="n">Rows</th><th class="n">rdflib</th><th>Answers</th></tr><tr><td>BGP join<pre class="q">PREFIX foaf: &lt;http://xmlns.com/foaf/0.1/&gt;
+SELECT ?name ?friend WHERE {
+  ?p foaf:name ?name .
+  ?p foaf:knows ?f .
+  ?f foaf:name ?friend .
+  ?p foaf:mbox ?m .
+}</pre></td><td class="n">5</td><td class="n">5</td><td>same</td></tr><tr><td>OPTIONAL<pre class="q">PREFIX foaf: &lt;http://xmlns.com/foaf/0.1/&gt;
+SELECT ?name ?mbox WHERE {
+  ?p a foaf:Person ; foaf:name ?name .
+  OPTIONAL { ?p foaf:mbox ?mbox }
+}</pre></td><td class="n">8</td><td class="n">8</td><td>same</td></tr><tr><td>FILTER<pre class="q">PREFIX foaf: &lt;http://xmlns.com/foaf/0.1/&gt;
+SELECT ?name ?age WHERE {
+  ?p foaf:name ?name ; foaf:age ?age .
+  FILTER(?age &gt; 30)
+}</pre></td><td class="n">4</td><td class="n">4</td><td>same</td></tr><tr><td>UNION<pre class="q">PREFIX foaf: &lt;http://xmlns.com/foaf/0.1/&gt;
+SELECT ?x ?y WHERE {
+  { ?x foaf:knows ?y }
+  UNION
+  { ?y foaf:member ?x }
+}</pre></td><td class="n">11</td><td class="n">11</td><td>same</td></tr><tr><td>Aggregate<pre class="q">PREFIX foaf: &lt;http://xmlns.com/foaf/0.1/&gt;
+SELECT ?name (COUNT(?f) AS ?friends) WHERE {
+  ?p foaf:name ?name ; foaf:knows ?f .
+}
+GROUP BY ?name
+ORDER BY DESC(?friends)</pre></td><td class="n">7</td><td class="n">7</td><td>same</td></tr><tr><td>Property path<pre class="q">PREFIX foaf: &lt;http://xmlns.com/foaf/0.1/&gt;
+PREFIX ex: &lt;https://example.org/friends/&gt;
+SELECT ?name WHERE {
+  ex:alice foaf:knows+ ?p .
+  ?p foaf:name ?name .
+}</pre></td><td class="n">8</td><td class="n">8</td><td>same</td></tr></table>
+<!-- /evidence -->
+<h2>A theorem about the query engine</h2>
+<!-- evidence:theorems-08-sparql -->
+<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/formal/lean4/L4Factoidal/Dataflow/Compose.lean#L273"><code>L4Factoidal.Dataflow.query_sound</code></a> (claims register entry <code>sparql-eval-lawful-dataset</code>, status proposed)</p><p><b>Says:</b> For a store with a lawful dataset S and a lawful evaluator, the answer to any SPARQL query satisfies EvalContract: it is the SPARQL 1.1 reference answer of the foundation (referenceAnswer), or, on the backend path for SELECT and ASK, an answer that SPARQL 1.1 section 18.5 allows and that equals the reference WHERE answer up to the order of solutions. When the solution modifiers do not read the order (OrderFree), the answer equals the reference answer up to row order.</p><p><b>Does not say:</b> It does not say that the Lean definition referenceAnswer is SPARQL 1.1: that is a fidelity question for the W3C suites (P6, https://github.com/danbri/factoidal-core/issues/1183). It does not cover any particular store until its assumptions are discharged; it says nothing about time or memory.</p></div>
+<!-- /evidence -->
+<!-- evidence:layout-limit-08-sparql -->
+<div class="limit"><b>Known limits.</b> The browser does not yet read the linked data of a web page (JSON-LD, RDFa, microdata) into this engine; the page queries its built-in sample. (<a href="https://github.com/danbri/factoidal-core/issues/1576">issue 1576</a>)</div>
+<!-- /evidence -->
+<div class="evidence">
+<h2>Evidence</h2>
+<!-- evidence:sparql-source-08-sparql -->
+<p>The browser's native engine (commit <code>82b74d3a</code>) answers each query through its own operation <code>sparqlExplain</code> (<a href="https://github.com/danbri/factoidal-core/blob/main/tools/portfolio-sparql.ts">tools/portfolio-sparql.ts</a>); <a href="https://github.com/danbri/factoidal-core/blob/main/tools/portfolio-sparql-check.py">tools/portfolio-sparql-check.py</a> runs the same queries in rdflib on the same Turtle, read from <a href="https://github.com/danbri/factoidal-core/blob/main/labs/demos/foafnaut/WebSparql.lean">WebSparql.lean</a>, and compares the rows. The W3C SPARQL 1.1 suite score of the library is not quoted here: its comparator accepts extra bindings (<a href="https://github.com/danbri/factoidal-core/blob/main/docs/20260831-repo-review.md">review of 2026-08-31</a>).</p>
+<!-- /evidence -->
+</div>
+<nav class="next"><!-- evidence:nav-08-sparql --><a href="index.html">Portfolio</a> <a href="07-webcrypto.html">Previous: Verified cryptography in the page</a> <a href="evidence.html">All claims and evidence</a><!-- /evidence --></nav>
+</body>
+</html>

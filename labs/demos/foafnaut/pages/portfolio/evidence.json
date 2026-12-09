@@ -693,6 +693,73 @@
      "script_errors": []
     }
    }
+  },
+  "08-sparql": {
+   "demo": "08-sparql",
+   "engine_commit": "82b74d3a5f0d60a5a8ddf8e3e79355536dcda4cd",
+   "pass": true,
+   "sparql": {
+    "queries": [
+     {
+      "name": "BGP join",
+      "query": "PREFIX foaf: <http://xmlns.com/foaf/0.1/>\nSELECT ?name ?friend WHERE {\n  ?p foaf:name ?name .\n  ?p foaf:knows ?f .\n  ?f foaf:name ?friend .\n  ?p foaf:mbox ?m .\n}",
+      "rdflib_rows": 5,
+      "rows": 5,
+      "same": true
+     },
+     {
+      "name": "OPTIONAL",
+      "query": "PREFIX foaf: <http://xmlns.com/foaf/0.1/>\nSELECT ?name ?mbox WHERE {\n  ?p a foaf:Person ; foaf:name ?name .\n  OPTIONAL { ?p foaf:mbox ?mbox }\n}",
+      "rdflib_rows": 8,
+      "rows": 8,
+      "same": true
+     },
+     {
+      "name": "FILTER",
+      "query": "PREFIX foaf: <http://xmlns.com/foaf/0.1/>\nSELECT ?name ?age WHERE {\n  ?p foaf:name ?name ; foaf:age ?age .\n  FILTER(?age > 30)\n}",
+      "rdflib_rows": 4,
+      "rows": 4,
+      "same": true
+     },
+     {
+      "name": "UNION",
+      "query": "PREFIX foaf: <http://xmlns.com/foaf/0.1/>\nSELECT ?x ?y WHERE {\n  { ?x foaf:knows ?y }\n  UNION\n  { ?y foaf:member ?x }\n}",
+      "rdflib_rows": 11,
+      "rows": 11,
+      "same": true
+     },
+     {
+      "name": "Aggregate",
+      "query": "PREFIX foaf: <http://xmlns.com/foaf/0.1/>\nSELECT ?name (COUNT(?f) AS ?friends) WHERE {\n  ?p foaf:name ?name ; foaf:knows ?f .\n}\nGROUP BY ?name\nORDER BY DESC(?friends)",
+      "rdflib_rows": 7,
+      "rows": 7,
+      "same": true
+     },
+     {
+      "name": "Property path",
+      "query": "PREFIX foaf: <http://xmlns.com/foaf/0.1/>\nPREFIX ex: <https://example.org/friends/>\nSELECT ?name WHERE {\n  ex:alice foaf:knows+ ?p .\n  ?p foaf:name ?name .\n}",
+      "rdflib_rows": 8,
+      "rows": 8,
+      "same": true
+     }
+    ],
+    "rdflib": "7.6.0",
+    "triples": 40
+   },
+   "variants": {
+    "desktop": {
+     "colours": 8,
+     "elements": 83,
+     "pass": true,
+     "script_errors": []
+    },
+    "phone": {
+     "colours": 13,
+     "elements": 83,
+     "pass": true,
+     "script_errors": []
+    }
+   }
   }
  },
  "layout": {

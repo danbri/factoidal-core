@@ -244,6 +244,28 @@ def main():
         result["runs"] = text_runs(out, a.demo)
         result["drawings"] = drawings(out, a.demo)
         result["answers"] = answers(out, a.demo)
+    if "evidence:sparql-claim" in page.read_text():
+        # Page 3b: the engine's SPARQL answers against rdflib, and the picture of foafnaut://sparql.
+        sp = out / "sparql"
+        subprocess.run(["deno", "run", "-A", "--unstable-ffi", str(ROOT / "tools/portfolio-sparql.ts"), "--native-engine",
+                        a.native_engine, "--out", str(sp)], check=True, timeout=600)
+        cmp = subprocess.run([sys.executable, str(ROOT / "tools/portfolio-sparql-check.py"), str(sp / "sparql.json")],
+                             check=True, capture_output=True, text=True, timeout=600)
+        res = json.loads(cmp.stdout)
+        data = json.loads((sp / "sparql.json").read_text())
+        for q, ex in zip(res["queries"], data["examples"]):
+            q["query"] = ex["query"]
+        result["sparql"] = res
+        result["pass"] = result["pass"] and all(q["same"] for q in res["queries"])
+        pv = [{"name": "desktop", "width": 1000, "height": 1500, "scale": 1, "text": 100}]
+        subprocess.run(["deno", "run", "-A", "--unstable-ffi", str(ROOT / "tools/layout-diff/ours-capture.ts"),
+                        "--native-engine", a.native_engine, "--page", "sparql-page", "--url", (sp / "sparql-page.html").as_uri(),
+                        "--variants", json.dumps(pv), "--out", str(sp / "cap")], check=True, timeout=600)
+        if a.record:
+            from PIL import Image
+            im = Image.open(sp / "cap" / "sparql-page" / "desktop" / "screenshot.png").convert("RGB")
+            im.resize((760, round(im.height * 760 / im.width)), Image.LANCZOS).convert(
+                "P", palette=Image.ADAPTIVE, colors=128).save(PAGES / "img" / f"{a.demo}-page.png", optimize=True)
     print(json.dumps(result, indent=1))
     if a.record:
         rec = out / "capture.json"

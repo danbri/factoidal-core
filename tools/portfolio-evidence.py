@@ -81,6 +81,11 @@ DEMOS = [
      "limits": [{"text": "Algorithms with no verified implementation are refused: AES outside x86-64, RSA key "
                          "generation, P-384 and P-521, Ed448 and X448, and the post-quantum ML-KEM and ML-DSA "
                          "(libcrux approved on 9 December 2026, not yet in the browser).", "issue": 1551}]},
+    {"id": "08-sparql", "part": "Part 3. What no other browser has", "title": "SPARQL built into the browser",
+     "listed": True, "claim": "sparql-claim-08-sparql", "phones": {},
+     "theorems": ["sparql-eval-lawful-dataset"],
+     "limits": [{"text": "The browser does not yet read the linked data of a web page (JSON-LD, RDFa, microdata) "
+                         "into this engine; the page queries its built-in sample.", "issue": 1576}]},
 ]
 PARTS = ["Part 1. Standards competence", "Part 2. The real web on phones",
          "Part 3. What no other browser has", "Part 4. Evidence"]
@@ -675,7 +680,54 @@ def xslt_claim(ev, i):
             f'{esc(v.split(".")[0])} does not run XSLT.</p>')
 
 
-PER_DEMO = {"src-theorems": src_theorems, "crypto-claim": crypto_claim, "xslt-claim": xslt_claim, "forms-claim": forms_claim, "forms-source": forms_source, "svg-claim": svg_claim, "svgtiny": svg_tiny, "svg-source": svg_source, "theorems": theorems, "runs-claim": runs_claim,"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
+def sparql_claim(ev, i):
+    sp = ev.get("captures", {}).get(i, {}).get("sparql")
+    if not sp:
+        return '<p class="claim">Not measured yet.</p>'
+    q = sp["queries"]
+    same = sum(1 for x in q if x["same"])
+    return (f'<p class="claim">The browser has a SPARQL query engine built in, at the address foafnaut://sparql, '
+            f'which shows how it plans and runs each query. Its answers to the {len(q)} example queries of that '
+            f'page are the same as those of rdflib {esc(sp["rdflib"])}, an independent SPARQL engine, on the same '
+            f'data: {same} of {len(q)}.</p>')
+
+
+def sparql_picture(ev, i):
+    f = DIR / "img" / f"{i}-page.png"
+    if not f.exists():
+        return ""
+    return (f'<div class="figure"><img src="img/{i}-page.png" alt="The page foafnaut://sparql drawn by the browser" '
+            f'style="width:100%"><p class="caption">foafnaut://sparql with its first example query (a join of four '
+            f'triple patterns), drawn by this browser\'s native engine on Linux. The plan diagram, the operator table '
+            f'and the capability planner\'s choices are made by the engine.</p></div>')
+
+
+def sparql_table(ev, i):
+    sp = ev.get("captures", {}).get(i, {}).get("sparql")
+    if not sp:
+        return "<p>Not measured yet.</p>"
+    rows = "".join(f'<tr><td>{esc(x["name"])}<pre class="q">{esc(x["query"])}</pre></td><td class="n">{x["rows"]}</td>'
+                   f'<td class="n">{x["rdflib_rows"]}</td><td>{"same" if x["same"] else "differs"}</td></tr>'
+                   for x in sp["queries"])
+    return (f'<p>The data: the built-in FOAF sample of the page ({sp["triples"]} triples: people, names, ages, '
+            f'mailboxes, who knows whom). Rows are compared as sets with repeats; the order is not compared.</p>'
+            f'<table class="answers"><tr><th>Query</th><th class="n">Rows</th><th class="n">rdflib</th><th>Answers</th></tr>'
+            f'{rows}</table>')
+
+
+def sparql_source(ev, i):
+    c = ev.get("captures", {}).get(i, {})
+    return (f'<p>The browser\'s native engine (commit <code>{esc(c.get("engine_commit", "?")[:8])}</code>) answers each '
+            f'query through its own operation <code>sparqlExplain</code> (<a href="{BLOB}tools/portfolio-sparql.ts">'
+            f'tools/portfolio-sparql.ts</a>); <a href="{BLOB}tools/portfolio-sparql-check.py">tools/portfolio-sparql-check.py</a> '
+            f'runs the same queries in rdflib on the same Turtle, read from '
+            f'<a href="{BLOB}labs/demos/foafnaut/WebSparql.lean">WebSparql.lean</a>, and compares the rows. '
+            f'The W3C SPARQL 1.1 suite score of the library is not quoted here: its comparator accepts extra bindings '
+            f'(<a href="{BLOB}docs/20260831-repo-review.md">review of 2026-08-31</a>).</p>')
+
+
+PER_DEMO = {"sparql-claim": sparql_claim, "sparql-picture": sparql_picture, "sparql-table": sparql_table,
+            "sparql-source": sparql_source, "src-theorems": src_theorems, "crypto-claim": crypto_claim, "xslt-claim": xslt_claim, "forms-claim": forms_claim, "forms-source": forms_source, "svg-claim": svg_claim, "svgtiny": svg_tiny, "svg-source": svg_source, "theorems": theorems, "runs-claim": runs_claim,"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
             "area-bars": area_bars, "area-table": area_table, "layout-limit": layout_limit}
 
 
