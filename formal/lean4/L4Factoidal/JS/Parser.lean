@@ -660,6 +660,26 @@ def usingMarker? : Stmt → Option (String × Bool)
     if f == usingFn 0 then some (ds, a) else none
   | _ => none
 
+/-- At a `using` declaration (`some false`) or an `await using` one (`some true`): `using`, then
+a name on the same line; `await using` in async code. In a `for` head (`inFor`), `using of`
+is not a declaration. -/
+def usingStart? (inFor : Bool) : P (Option Bool) := do
+  let t ← peek
+  if t.kind != .ident || t.escaped then return none
+  let t2 ← peekAt 1
+  if t.text == "using" then
+    if t2.kind == .ident && !t2.nl && !(inFor && t2.text == "of") then return some false
+    return none
+  if t.text == "await" then
+    let st ← get
+    let t3 ← peekAt 2
+    if (st.inAsync || st.tla) && t2.kind == .ident && t2.text == "using" && !t2.escaped && !t2.nl &&
+        t3.kind == .ident && !t3.nl then return some true
+  return none
+
+def usingDecl (ds : String) (isAsync : Bool) (name : String) (e : Expr) : Decl :=
+  Decl.mk (.id name) (some (.call (.ident (usingFn 0)) [.ident ds, e, .bool isAsync]))
+
 /-- A statement list with `using` declarations (explicit resource management,
 DisposeResources at the end of the block), as statements the evaluator already has:
 
@@ -693,6 +713,9 @@ def usingBlock (awaitInGen : Bool) (ss : List Stmt) : List Stmt :=
      .tryS ss (some (.id c)) (some [.expr (.assign none (.ident e) (.ident c)),
        .expr (.assign none (.ident h) (.bool true))]) (some fin)]
 
+-- the statement parsers are one mutual group; the compiler needs more than the default budget
+-- for it since the `using` declarations (2026-12-09)
+set_option maxHeartbeats 1000000 in
 mutual
 
 def parseStmt : Nat → P Stmt
@@ -701,33 +724,8 @@ def parseStmt : Nat → P Stmt
     let t ← peek
     if isP t "{" then return .block (← parseBlock n)
     if isP t ";" then advance; return .empty
-    -- `using x = e` and `await using x = e` (explicit resource management): the next name on
-    -- the same line makes it a declaration
-    let t2 ← peekAt 1
-    let t3 ← peekAt 2
-    let st0 ← get
-    let isUsing := t.kind == .ident && t.text == "using" && !t.escaped && t2.kind == .ident && !t2.nl
-    let isAwaitUsing := t.kind == .ident && t.text == "await" && !t.escaped && (st0.inAsync || st0.tla) &&
-      t2.kind == .ident && t2.text == "using" && !t2.escaped && !t2.nl && t3.kind == .ident && !t3.nl
-    if isUsing || isAwaitUsing then
-      if !st0.inFun && st0.depth == st0.topDepth && !st0.module then
-        fail "a using declaration is not allowed at the top level of a script"
-      advance
-      if isAwaitUsing then
-        advance
-        if st0.tla then modify fun s => { s with usesTLA := true }
-      let ds := "%ds" ++ toString st0.depth
-      let mut acc : Array Decl := #[]
-      for _ in [0:n] do
-        let name ← bindingName
-        if name == "let" then fail "'let' cannot be a lexically bound name"
-        if !(← atP "=") then fail "a using declaration needs an initializer"
-        advance
-        let init ← parseAssign n false
-        acc := acc.push (Decl.mk (.id name) (some (.call (.ident (usingFn 0)) [.ident ds, init, .bool isAwaitUsing])))
-        if ← atP "," then advance else break
-      addLex (acc.toList.flatMap Decl.names)
-      semi; return .decl .constK acc.toList
+    -- `using x = e` and `await using x = e` (explicit resource management)
+    if let some isAwaitUsing ← usingStart? false then return ← parseUsingStmt n isAwaitUsing
     if t.kind == .kw then
       match t.text with
       | "var" =>
@@ -820,6 +818,10 @@ def parseStmt : Nat → P Stmt
         pushScope
         let cs ← parseCases n false []
         popScope
+        -- a using declaration is not a StatementListItem of a case clause (explicit resource
+        -- management: an early error)
+        if cs.any (fun c => match c with | .mk _ b => b.any (fun x => (usingMarker? x).isSome)) then
+          fail "a using declaration is not allowed directly in a case or default clause"
         modify fun s => { s with breakables := st.breakables }
         let after := (← get).realVars
         checkDecls (cs.flatMap fun c => match c with | .mk _ b => b) (after.extract st.realVars.size after.size).toList
@@ -995,6 +997,10 @@ def parseFor : Nat → P Stmt
     expectP "("
     let t ← peek
     let t2 ← peekAt 1
+    -- `for (using x of e)`, `for (using x = e; ...)` and their `await using` forms: the loop
+    -- in a block that disposes of the resources (`usingBlock`); a for-of declaration's
+    -- resource is disposed of at the end of each iteration
+    if let some awaitUsingHead ← usingStart? true then return ← parseForUsing n isAwait t awaitUsingHead
     let declKind : Option DeclKind :=
       if isK t "var" then some .var
       else if isK t "const" then some .constK
@@ -1060,6 +1066,81 @@ def parseFor : Nat → P Stmt
     -- §14.7.4.1: no name of a lexical head is also a `var` of the body
     if lexVarClash lex (← get).realVars varsBefore then fail "identifier has already been declared"
     return .forS init test update body
+
+/-- The head `using ...` or `await using ...` of a `for` statement (after `(`), and the rest of
+the statement (`parseFor`). `t` is the first token of the head. -/
+def parseForUsing : Nat → Bool → Token → Bool → P Stmt
+  | 0, _, _, _ => fail "parser fuel exhausted"
+  | n + 1, isAwait, t, awaitUsingHead => do
+    let st0 ← get
+    advance
+    if awaitUsingHead then
+      advance
+      if st0.tla then modify fun s => { s with usesTLA := true }
+    let ds := "%dsf" ++ toString t.pos
+    let decls ← parseUsingList n true #[]
+    let names := (decls.map (·.1)).toList
+    if names.eraseDups.length != names.length then fail "identifier has already been declared"
+    let mk (nm : String) (e : Expr) : Decl := usingDecl ds awaitUsingHead nm e
+    let aw := st0.inGen || st0.tla
+    let isOf := (← peek).kind == .ident && (← peek).text == "of" && !(← peek).escaped
+    if isOf then
+      if decls.size != 1 || (decls[0]!).2.isSome then fail "for-of declarations may not have initializers"
+      advance
+      let obj ← parseAssign n false
+      expectP ")"
+      pushScope names
+      let body ← parseLoopBody n
+      popScope
+      let tmp := "%dt" ++ toString t.pos
+      let body' := Stmt.block (usingBlock aw [.decl .constK [mk (decls[0]!).1 (.ident tmp)], body])
+      if isAwait then
+        if st0.tla then modify fun s => { s with usesTLA := true }
+        return forAwaitStmt aw t.pos (some .constK) (.id tmp) obj body'
+      return .forOf (some .constK) (.id tmp) obj body'
+    if isAwait then fail "expected 'of' in a for await statement"
+    if ← atK "in" then fail "a using declaration is not allowed in a for-in head"
+    let ds' ← decls.toList.mapM fun (nm, init) => do
+      let some e := init | fail "a using declaration needs an initializer"
+      pure (mk nm e)
+    expectP ";"
+    let test ← if ← atP ";" then pure none else pure (some (← parseExpr n false))
+    expectP ";"
+    let update ← if ← atP ")" then pure none else pure (some (← parseExpr n false))
+    expectP ")"
+    pushScope names
+    let body ← parseLoopBody n
+    popScope
+    return .block (usingBlock aw [.decl .constK ds', .forS none test update body])
+
+/-- A `using` or `await using` declaration statement (`parseStmt`), at `using` or `await`. -/
+def parseUsingStmt : Nat → Bool → P Stmt
+  | 0, _ => fail "parser fuel exhausted"
+  | n + 1, isAwaitUsing => do
+    let st0 ← get
+    if !st0.inFun && st0.depth == st0.topDepth && !st0.module then
+      fail "a using declaration is not allowed at the top level of a script"
+    advance
+    if isAwaitUsing then
+      advance
+      if st0.tla then modify fun s => { s with usesTLA := true }
+    let ds := "%ds" ++ toString st0.depth
+    let decls ← parseUsingList n false #[]
+    let acc ← decls.toList.mapM fun (nm, init) => do
+      let some e := init | fail "a using declaration needs an initializer"
+      pure (usingDecl ds isAwaitUsing nm e)
+    addLex (acc.flatMap Decl.names)
+    semi; return .decl .constK acc
+
+/-- The declarators of a `using` declaration: names, each with its initialiser if any. -/
+def parseUsingList : Nat → Bool → Array (String × Option Expr) → P (Array (String × Option Expr))
+  | 0, _, _ => fail "parser fuel exhausted"
+  | n + 1, noIn, acc => do
+    let name ← bindingName
+    if name == "let" then fail "'let' cannot be a lexically bound name"
+    let init ← if ← atP "=" then do advance; pure (some (← parseAssign n noIn)) else pure none
+    let acc := acc.push (name, init)
+    if ← atP "," then advance; parseUsingList n noIn acc else pure acc
 
 def parseTry : Nat → P Stmt
   | 0 => fail "parser fuel exhausted"
