@@ -79,6 +79,28 @@ def main():
 
         http.client.HTTPConnection.request = request_with_secret
 
+        # WebDriver BiDi: the endpoint's webSocketUrl also starts with the secret
+        # (ws://host:port/<secret>/session/<id>, L4Factoidal.WebDriver.BiDi). The WPT BiDi client
+        # checks that the URL's path is exactly /session/<id>; it is checked here without the
+        # secret, and the client then connects to the whole URL.
+        from webdriver.bidi import client as bidi_client
+        bidi_init = bidi_client.BidiSession.__init__
+
+        def bidi_with_secret(self, websocket_url, *args, **kwargs):
+            from urllib.parse import urlparse
+            u = urlparse(websocket_url)
+            if u.path.startswith(prefix + "/"):
+                bidi_init(self, u._replace(path=u.path[len(prefix):]).geturl(), *args, **kwargs)
+                self.websocket_url = websocket_url
+            elif u.path in ("", "/", prefix, prefix + "/"):
+                # a BiDi-only session (session.new): the client adds /session to the base
+                bidi_init(self, u._replace(path="").geturl(), *args, **kwargs)
+                self.websocket_url = u._replace(path=prefix + urlparse(self.websocket_url).path).geturl()
+            else:
+                bidi_init(self, websocket_url, *args, **kwargs)
+
+        bidi_client.BidiSession.__init__ = bidi_with_secret
+
     class Harness:
         outcomes = {"failed": "ERROR", "passed": "OK", "skipped": "SKIP"}
 
@@ -113,7 +135,8 @@ def main():
                         message = line[1:].strip()
                         break
                 if report.when != "call":
-                    self.record(report.nodeid, "ERROR", f"{report.when} error: {message}")
+                    tail = report.longreprtext.strip().splitlines()[-12:] if os.environ.get("WDSPEC_LONG") else []
+                    self.record(report.nodeid, "ERROR", f"{report.when} error: {message}" + ("\n" + "\n".join(tail) if tail else ""))
                 else:
                     self.record(report.nodeid, "FAIL", message)
             elif report.skipped:
