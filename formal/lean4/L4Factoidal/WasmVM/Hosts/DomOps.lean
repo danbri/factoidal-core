@@ -1061,7 +1061,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
       set { st with navigations := (st.navigations.filter fun (nv : Nat × String) => nv.1 != el).push (el, u),
                     frameRequests := st.frameRequests.filter (·.1 != el) }
       return "1"
-  | 157 =>
+  | 158 =>
     -- A Location of another navigable is set (HTML §7.10.5 "Location-object navigate", then
     -- §7.4.2.2 "navigate" step 7): document `id` (0 the page) navigates the navigable `q`
     -- names (U+0000 then the URL, resolved by the caller): 0 for the page, else the element of a
