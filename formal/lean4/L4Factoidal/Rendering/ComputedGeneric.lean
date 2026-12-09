@@ -1059,6 +1059,56 @@ theorem viewportEdgeValue_paddingTop (c : CSS.Computed) (w h fraction : Float) :
 
 #print axioms viewportEdgeValue_paddingTop
 
+/-- The `aspect-ratio` that the `width` and `height` attributes map to (HTML §15.4.1 "map to
+the aspect-ratio property (using dimension rules)"): for `img`, `video` and an image button,
+both attributes dimension values that are not percentages; for `canvas` (HTML §15.4.3),
+both non-negative integers (`10%` reads as 10). As text, `auto W / H`. -/
+def hintedAspectRatio (v : View) (id : Nat) : Option String :=
+  let n := v.dom.get id
+  let num := fun (x : Float) => ((ComputedValues.px x).dropEnd 2).toString
+  if DOM.Dom.isHtmlElement n "canvas" then
+    match HTML.Dimension.parseNonNegative (CSS.attrValue n "width"),
+        HTML.Dimension.parseNonNegative (CSS.attrValue n "height") with
+    | some w, some h => some s!"auto {w} / {h}"
+    | _, _ => none
+  else if DOM.Dom.isHtmlElement n "img" || DOM.Dom.isHtmlElement n "video" ||
+      (DOM.Dom.isHtmlElement n "input" && (CSS.attrValue n "type").toLower == "image") then
+    match CSS.dimensionAttribute (CSS.attrValue n "width"), CSS.dimensionAttribute (CSS.attrValue n "height") with
+    | some (.px w), some (.px h) => some s!"auto {num w} / {num h}"
+    | _, _ => none
+  else none
+
+/-- A margin with a percentage part (`Computed.pos.marginOf`: from a declaration or from a
+presentational hint such as `hspace="200%"`, HTML §15.4.3): its resolved value (CSSOM §9:
+the used value in px when the element is rendered, else the computed value, `P%` or
+`calc(P% + Lpx)`). The percentage is of the containing block's width (CSS 2.1 §8.3), here
+the content box of the parent's laid-out box. `none` when the margin has no percentage part. -/
+def marginResolved (v : View) (id : Nat) (name : String) : Option String := do
+  let c := v.styles[id]?.getD {}
+  let (t, r, b, l) := c.pos.marginOf
+  let (frac, px) ← match name with
+    | "margin-top" => some (t, c.margin.top) | "margin-right" => some (r, c.margin.right)
+    | "margin-bottom" => some (b, c.margin.bottom) | "margin-left" => some (l, c.margin.left)
+    | _ => none
+  if frac == 0 then none
+  let pct := ((ComputedValues.px (frac * 100)).dropEnd 2).toString ++ "%"
+  let computed := if px == 0 then pct else s!"calc({pct} + {ComputedValues.px px})"
+  match v.paddingBox id, (v.dom.get id).parent with
+  | some _, some p =>
+    match v.paddingBox p with
+    | some (w, _) =>
+      let pc := v.styles[p]?.getD {}
+      return ComputedValues.px (frac * (w - pc.padding.left - pc.padding.right) + px)
+    | none => return computed
+  | _, _ => return computed
+
+private def marginView (m : Float × Float × Float × Float) : View :=
+  let c : Computed := {}
+  { dom := {}, matchesOf := fun _ => [], styles := #[{ c with pos := { c.pos with marginOf := m } }] }
+
+#guard marginResolved (marginView (0, 2, 0, 2)) 0 "margin-left" == some "200%"
+#guard marginResolved (marginView (0, 0, 0, 0)) 0 "margin-left" == none
+
 /-- The resolved value of a longhand (CSSOM §9.1): for a property of the layout profile, the
 profile's answer, or the declaration's computed value where that is the answer
 (`declaredWins`, `absoluteWins`); for any other, the computed value by the property table. -/
@@ -1067,6 +1117,10 @@ def resolvedLonghand (v : View) (id : Nat) (name : String) : String :=
   let c := v.styles[id]?.getD {}
   let also := alsoOf v id name
   if let some edge := viewportEdgeValue c (Float.ofNat v.viewportW) (Float.ofNat v.viewportH) name then edge
+  else if let some m := marginResolved v id name then m
+  -- the attributes' ratio, unless an author or user declaration sets `aspect-ratio`
+  else if name == "aspect-ratio" && ((cascadedAll v id name also).filter fun (key, _) => !uaNormal key).isEmpty &&
+      (hintedAspectRatio v id).isSome then (hintedAspectRatio v id).getD "auto"
   else if name == "line-height" then
     -- CSSOM §9: the resolved line height is the used one, `normal` or a length; the
     -- profile keeps a number as a factor it shows as `normal`, so the table answers
