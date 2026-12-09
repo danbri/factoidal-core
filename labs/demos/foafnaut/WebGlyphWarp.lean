@@ -93,12 +93,13 @@ def noise (x y : Float) (seed : UInt64) : Float :=
   a + v * (b - a)
 
 /-- The point `(x, y)` moved by the field. Pull first (`min maxPull (strength / (1 + (r /
-radius)²))` of the distance to the centre), then swirl and waves around the centre, then noise. -/
+radius)⁴))` of the distance to the centre), then swirl and waves around the centre, then noise. -/
 def Warp.point (w : Warp) (x y : Float) : Float × Float :=
   let dx := w.x - x
   let dy := w.y - y
   let r := if w.radius > 0 then w.radius else 1
-  let fall := 1 / (1 + (dx * dx + dy * dy) / (r * r))
+  let q := (dx * dx + dy * dy) / (r * r)
+  let fall := 1 / (1 + q * q)
   let k := min maxPull (max 0 (w.strength * fall))
   let (px, py) := (x + dx * k, y + dy * k)
   -- from the centre to the pulled point, in polar form
@@ -162,12 +163,14 @@ def centroid (full : Transform) (ps : List Point) : Point :=
 def phase (e f : Float) (k : Nat) : Float :=
   Float.ofNat ((hash (lattice e) (lattice f) (UInt64.ofNat k + 7)) % 1000).toNat / 1000 * 6.2831853
 
-/-- The pull of the field at page point `c`: 1 at the centre, 1/2 at `radius`. -/
+/-- The pull of the field at page point `c`: 1 at the centre, 1/2 at `radius`, 1/17 at twice
+`radius` (`1 / (1 + (d / radius)⁴)`: the bend stays near the point). -/
 def Warp.fall (w : Warp) (c : Point) : Float :=
   let dx := c.x - w.x
   let dy := c.y - w.y
   let r := if w.radius > 0 then w.radius else 1
-  1 / (1 + (dx * dx + dy * dy) / (r * r))
+  let q := (dx * dx + dy * dy) / (r * r)
+  1 / (1 + q * q)
 
 /-- A piece of a glyph (contour or segment) with page centre `c` and phase `ph` moved: a turn
 `spin * fall * sin(1.7 t + ph)` around `c`, then an offset of `spread * fall` along the angle

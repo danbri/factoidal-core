@@ -44,6 +44,8 @@ def main():
     ap.add_argument("--hue", type=float, default=0.0)
     ap.add_argument("--weight", type=float, default=0.0)
     ap.add_argument("--file", help="an HTML file to draw in place of --page")
+    ap.add_argument("--y-centre", type=float, default=0.35, help="centre of the path, share of the height")
+    ap.add_argument("--y-amp", type=float, default=0.25, help="half the path's height, share of the height")
     args = ap.parse_args()
     width, height = (int(v) for v in args.size.split("x"))
     path = Path(args.file) if args.file else PAGES / args.page
@@ -69,7 +71,7 @@ def main():
             t = 2 * math.pi * k / args.frames
             # a Lissajous path over the upper part of the page
             x = width * (0.5 + 0.35 * math.sin(t))
-            y = height * (0.35 + 0.25 * math.sin(2 * t))
+            y = height * (args.y_centre + args.y_amp * math.sin(2 * t))
             seconds = 4.0 * k / args.frames
             warp = {"x": round(x, 2), "y": round(y, 2), "strength": args.strength, "radius": args.radius,
                     "swirl": round(args.swirl * math.sin(t), 4), "waves": args.waves, "waveAmp": args.wave_amp,

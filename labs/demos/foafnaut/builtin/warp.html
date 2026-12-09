@@ -66,10 +66,12 @@ to lead the point; press Space or the motion button to keep the picture still.</
   var mode = 'pull', running = true, frame = 0, start = performance.now(), lead = null, held = 0;
   var buttons = document.querySelectorAll('button[data-mode]');
   var play = document.getElementById('play');
+  var stage = document.querySelector('.stage');
   function centre(t) {
     if (lead !== null) return lead;
-    var w = window.innerWidth || 800, h = window.innerHeight || 600;
-    return { x: w * (0.5 + 0.38 * Math.sin(t * 0.7)), y: h * (0.36 + 0.2 * Math.sin(t * 1.4)) };
+    // over the text block only: the controls keep their labels in place
+    var r = stage.getBoundingClientRect();
+    return { x: r.left + r.width * (0.5 + 0.4 * Math.sin(t * 0.7)), y: r.top + r.height * (0.4 + 0.3 * Math.sin(t * 1.4)) };
   }
   function draw(t) {
     var c = centre(t);
