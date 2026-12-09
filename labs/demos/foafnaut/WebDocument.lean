@@ -5957,7 +5957,8 @@ def glyphWarpOf (request : JSON.Json) : Option WebGlyphWarp.Warp := do
   pure { x := ← num "x", y := ← num "y", strength := opt "strength" 0, radius := ← num "radius",
          swirl := opt "swirl" 0, waves := opt "waves" 0, waveAmp := opt "waveAmp" 0,
          waveSpeed := opt "waveSpeed" 0, noiseAmp := opt "noiseAmp" 0, noiseScale := opt "noiseScale" 40,
-         noiseSpeed := opt "noiseSpeed" 0, t := opt "t" 0 }
+         noiseSpeed := opt "noiseSpeed" 0, t := opt "t" 0, mode := (opt "mode" 0).toUInt64.toNat,
+         spread := opt "spread" 0, spin := opt "spin" 0, hue := opt "hue" 0, weight := opt "weight" 0 }
 
 /-- `cpu:true`: each scene of a bytes answer also carries its CPU pixels. -/
 private def cpuPixels (request : JSON.Json) : Bool := request.field? "cpu" == some (.bool true)
