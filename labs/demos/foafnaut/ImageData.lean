@@ -1,5 +1,6 @@
 import ImageJPEG
 import ImageGIF
+import ImageBMP
 import L4Factoidal.Codec.VP8Alpha
 import L4Factoidal.WHATWG.URL.PercentDecode
 import Std.Data.HashMap
@@ -45,6 +46,7 @@ def decode (bytes : ByteArray) : Except String Bitmap :=
   if bytes.size >= 2 && bytes.get! 0 == 0xFF && bytes.get! 1 == 0xD8 then decodeJPEG bytes
   else if bytes.size >= 8 && bytes.get! 0 == 137 && bytes.get! 1 == 80 then decodePNG bytes
   else if bytes.size >= 6 && bytes.get! 0 == 71 && bytes.get! 1 == 73 && bytes.get! 2 == 70 then decodeGIF bytes
+  else if isBMP bytes then decodeBMP bytes
   else if isWebP bytes then do
     let image ← L4Factoidal.Codec.WebP.inspect bytes maxImageBytes maxImagePixels
     match image.encoding with
@@ -261,6 +263,7 @@ def naturalSize (bytes : ByteArray) : Option (Nat × Nat) :=
       else if code == 0xD8 || code == 0x01 || (code >= 0xD0 && code <= 0xD7) then i := i+2
       else i := i+2+be16 (i+2)
     return none
+  else if isBMP bytes then bmpNaturalSize bytes
   else if isWebP bytes then do
     let image ← (L4Factoidal.Codec.WebP.inspect bytes maxImageBytes maxImagePixels).toOption
     some (image.width,image.height)

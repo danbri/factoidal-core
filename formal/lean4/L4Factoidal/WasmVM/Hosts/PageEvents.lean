@@ -210,7 +210,7 @@ def moveWake (s : σ) : Option Nat :=
   | some _, some f => some ((f + 1) * 16)
   | _, _ => none
 
-/-- The live href of an HTML or SVG link. A detached element has no link effect. -/
+/-- The live href of an HTML, SVG or MathML link. A detached element has no link effect. -/
 def activeLinkHref (d : L4Factoidal.DOM.Dom) (n : Nat) : Option String :=
   if !d.connected n then none
   else if L4Factoidal.DOM.Forms.isHtml d n ["a", "area"] then
@@ -218,6 +218,7 @@ def activeLinkHref (d : L4Factoidal.DOM.Dom) (n : Nat) : Option String :=
   else if L4Factoidal.DOM.Forms.isSvgLink d n then
     (L4Factoidal.DOM.Forms.attr? d n "href").orElse
       (fun _ => d.getAttributeNS? n (some "http://www.w3.org/1999/xlink") "href")
+  else if L4Factoidal.DOM.Forms.isMathmlLink d n then L4Factoidal.DOM.Forms.attr? d n "href"
   else none
 
 /-- Dispatch a click for a released press. When the presented link is the

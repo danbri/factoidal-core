@@ -29,6 +29,7 @@ import SVGStroke
 import ImagePNG
 import ImageJPEG
 import ImageGIF
+import ImageBMP
 import ImageData
 import SVG
 import SVGAnimate

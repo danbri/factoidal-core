@@ -216,9 +216,20 @@ def isSvgLink (d : Dom) (k : NodeId) : Bool :=
   x.type == .element && x.ns == some svgNS && x.lname == "a" &&
     x.attrs.any fun a => a.lname == "href" && (a.ns.isNone || a.ns == some "http://www.w3.org/1999/xlink")
 
+/-- A MathML element that is a link: it has an `href` attribute in no namespace. MathML 3 §2.1.6
+gives `href` to every MathML element; Chromium, WebKit and Gecko follow it on activation, and the
+WPT `referrer-policy/*/mathml-a-tag` tests click a MathML `a`. -/
+def isMathmlLink (d : Dom) (k : NodeId) : Bool :=
+  let x := d.get k
+  x.type == .element && x.ns == some "http://www.w3.org/1998/Math/MathML" &&
+    x.attrs.any fun a => a.lname == "href" && a.ns.isNone
+
+/-- An SVG or MathML link (the hyperlinks that are not HTML `a` or `area`). -/
+def isForeignLink (d : Dom) (k : NodeId) : Bool := isSvgLink d k || isMathmlLink d k
+
 /-- Elements with activation behaviour. -/
 def hasActivationBehavior (d : Dom) (k : NodeId) : Bool :=
-  (isHtml d k ["a", "area"] && (attr? d k "href").isSome) || isSvgLink d k ||
+  (isHtml d k ["a", "area"] && (attr? d k "href").isSome) || isForeignLink d k ||
   isHtml d k ["button", "input", "label"] || isDetailsSummary d k
 
 /-- The activation target of a `click` MouseEvent dispatched to `target` (DOM §2.9

@@ -2166,8 +2166,9 @@ engine knows it, never as the page says (origin isolation, C2 of issue 518). -/
 def canvasEnvOf (h : Host) : L4Factoidal.PageCanvas.Env :=
   let env := h.reads.canvasEnv
   -- an image the host holds, else one an image element of the page fetched (`Net.Xhr.keep`,
-  -- `keptImageIn`): a script's `new Image()` draws once it has loaded (HTML §4.12.5.1.14)
-  { env with imageClean := h.web.net.page.imageClean,
+  -- `keptImageIn`): a script's `new Image()` draws once it has loaded (HTML §4.12.5.1.14); it is
+  -- origin-clean when it is of the page's origin or its answer passed CORS (`keptImageCorsClean`)
+  { env with imageClean := fun key => h.web.net.page.imageClean key || L4Factoidal.Net.Xhr.keptImageCorsClean h.web.net.xhrs key,
              image := fun key => (env.image key).orElse fun _ => (L4Factoidal.Net.Xhr.keptImageIn h.web.net.xhrs key).bind env.decode }
 
 /-- Serve one `foafnaut_dom` import, or `env.emscripten_notify_memory_growth`. -/

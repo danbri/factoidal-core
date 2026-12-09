@@ -929,7 +929,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
         return "1"
   | 190 =>
     -- HTML §4.6.4 "follow the hyperlink" of the `a` or `area` element `id` (or an SVG `a`
-    -- that is a link: SVG 2 §16.2), as far as frames
+    -- that is a link: SVG 2 §16.2, or a MathML element with `href`), as far as frames
     -- go: `q` is its target ("" for none), U+0000, the URL (resolved by the caller). The
     -- navigable is chosen as for a form (op 170): "" and `_self` the element's own frame; a
     -- name, the first frame of that name. A navigation of that frame is queued for the
@@ -940,7 +940,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
       | [a, b] => (a, b)
       | _ => ("", q)
     let link ← nodeArg d id
-    if !(L4Factoidal.DOM.Forms.isHtml d link ["a", "area"] || L4Factoidal.DOM.Forms.isSvgLink d link) then throw (-2)
+    if !(L4Factoidal.DOM.Forms.isHtml d link ["a", "area"] || L4Factoidal.DOM.Forms.isForeignLink d link) then throw (-2)
     let st ← get
     let doc := (d.get link).doc
     let docEl := (st.frames.find? (·.2 == doc)).map (·.1)
@@ -1196,7 +1196,23 @@ def domOpM (id op : Nat) (q : String) : Op String := do
   -- 194: the decisions of Trusted Types for document `id` (`HTML.TrustedTypes.answer`)
   | 194 => return L4Factoidal.HTML.TrustedTypes.answer d id q
   -- 195: the image an `img` element asks for (`HTML.ImageSource.answer`)
-  | 195 => let n ← nodeArg d id; return L4Factoidal.HTML.ImageSource.answer d n q
+  | 195 =>
+    let n ← nodeArg d id
+    let a := L4Factoidal.HTML.ImageSource.answer d n q
+    -- an `img` whose request completed (`natural`) or that has no image now (`clear`): its
+    -- natural size, recorded for layout (`Node.imageSize`, a recorded command), only when it changes
+    let size : Option (Option (Nat × Nat)) :=
+      if q == "clear" then some none
+      else if q.startsWith "natural\x00" then
+        match a.splitOn " " with
+        | [w, h] => (do return some (← w.toNat?, ← h.toNat?))
+        | _ => some none
+      else none
+    match size with
+    | some v =>
+      if (d.get n).imageSize != v && L4Factoidal.DOM.Forms.isHtml d n ["img"] then exec (.setImageSize n v)
+      return a
+    | none => return a
   -- 196: the entry list of form `id` for `new FormData(form, submitter)` (`HTML.FormEntries.answer`)
   | 196 => let n ← nodeArg d id; return L4Factoidal.HTML.FormEntries.answer d n q
   -- 197: the session history of the page's document (`HTML.SessionHistory.answer`): `q` is an

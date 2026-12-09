@@ -145,6 +145,11 @@ structure Node where
   bit is added here, with `Hosts.Dom.elementStateLimit` raised past it, in the same commit (on
   2026-12-09 three sessions took bit 64 or 128 for different states within hours). 0 for every node a parser makes; a clone starts at 0. -/
   states : Nat := 0
+  /-- On an `img` element: the natural size in CSS pixels of its current request once the image
+  came and was read (HTML §4.8.4.3 "completely available"), as the page's scripts see it
+  (`naturalWidth`, `naturalHeight`). Layout sizes the element from it when the engine holds no
+  picture of the image (`WebRender.requestedPictures`). `none` before and for a broken image. -/
+  imageSize : Option (Nat × Nat) := none
 deriving Inhabited, Repr
 
 structure Dom where

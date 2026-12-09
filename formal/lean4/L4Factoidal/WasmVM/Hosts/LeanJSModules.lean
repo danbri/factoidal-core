@@ -114,6 +114,10 @@ structure Loader where
   kids : Array (Array (String × Child)) := #[]
   /-- The modules fetched and parsed, by this attempt and the attempts before (`Fetched`). -/
   memo : Array Fetched := #[]
+  /-- The referrer and referrer policy of every module request (Fetch §2.2.5; HTML "fetch a
+  single module script" takes them from the fetch options): `""` names none. -/
+  referrer : String := ""
+  policy : Net.ReferrerPolicy.Policy := .default
   deriving Inhabited
 
 /-- Follow a transfer through the answers: the response, why it failed, or `none` when the
@@ -131,12 +135,14 @@ def fetchSteps : Nat → Loader → Step → Loader × Option (Except String Res
 
 /-- The first request of a module fetch: `GET` in CORS mode (`credentials` only for the CORS
 check of `crossorigin="use-credentials"`). -/
-def moduleTransfer (p : Page) (url : String) (credentials : Bool) : Transfer :=
-  { id := 0, page := p, method := "GET", url, headers := [("Accept", "*/*")], body := none, credentials }
+def moduleTransfer (p : Page) (url : String) (credentials : Bool) (referrer : String := "")
+    (referrerPolicy : Net.ReferrerPolicy.Policy := .default) : Transfer :=
+  { id := 0, page := p, method := "GET", url, headers := [("Accept", "*/*")], body := none, credentials,
+    referrer, referrerPolicy, destination := "script" }
 
 /-- Fetch `url` as a module: its response URL and text, why it failed, or `none` (waiting). -/
 def fetchModule (l : Loader) (url : String) (credentials : Bool) : Loader × Option (Except String (String × String)) :=
-  match fetchSteps 64 l (plan (moduleTransfer l.page url credentials)) with
+  match fetchSteps 64 l (plan (moduleTransfer l.page url credentials l.referrer l.policy)) with
   | (l, none) => (l, none)
   | (l, some (.error why)) => (l, some (.error why))
   | (l, some (.ok r)) => (l, some ((moduleText r).map fun t => (if r.url.isEmpty then url else r.url, t)))

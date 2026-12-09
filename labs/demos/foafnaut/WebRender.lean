@@ -793,14 +793,28 @@ theorem densityPicture_resource (p : Rendering.Layout.Picture) (d : Rat) (v : Op
 
 #print axioms densityPicture_resource
 
+/-- The paint-table id of the pictures that have a size and no pixels (`sizeOnlyPicture`), past
+every id of an image store and of the background and generated pictures (`WebDocument`). -/
+def sizeOnlyPictureId : Nat := 5*1099511627776
+
+/-- A picture of natural size `w` by `h` CSS px with one transparent pixel: the box of an image
+that a page's script loaded and the engine holds no pixels of. -/
+def sizeOnlyPicture (w h : Nat) : Rendering.Layout.Picture :=
+  ⟨sizeOnlyPictureId,{width := 1, height := 1, rgba := ByteArray.mk #[0,0,0,0]},some (Rendering.Layout.PictureSize.fromPixels w h)⟩
+
 /-- Each element takes its selected density, while every use of a URL shares the
-bitmap and its paint-table ID. The optional SVG axes came from the same decode. -/
-@[noinline] def requestedPictures (store : NativeImage.Store) (requests : List (Nat × String × Rat)) :
-    Std.TreeMap Nat Rendering.Layout.Picture := Id.run do
+bitmap and its paint-table ID. The optional SVG axes came from the same decode. An
+element with no stored picture and a recorded size (`Node.imageSize`) gets `sizeOnlyPicture`. -/
+@[noinline] def requestedPictures (store : NativeImage.Store) (requests : List (Nat × String × Rat))
+    (dom : DOM.Dom := {}) : Std.TreeMap Nat Rendering.Layout.Picture := Id.run do
   let mut found : Std.TreeMap Nat Rendering.Layout.Picture := {}
   for (id,key,density) in requests do
     if let some (p,axes) := storedPicture store key then
       found := found.insert id (densityPicture p density axes)
+    else if let some (w,h) := (dom.get id).imageSize then
+      -- an image the page's scripts loaded (`Node.imageSize`, already in CSS px at its density)
+      -- whose pixels the store does not hold: its box has the natural size, drawn as nothing
+      found := found.insert id (sizeOnlyPicture w h)
   return found
 
 /-- Reference lookup for the pictures of `keys` in `store`. The layout paths bind
@@ -1015,7 +1029,7 @@ def makeReplacedIn (kept : StoresKept) (words : NativeSVGText.Words) (dom : DOM.
   let imgs := htmlImageRequests dom documentURL env
   if !(dom.nodes.any (fun node => node.type == .element && node.ns == some DOM.svgNS)) then
     let (store,made) := storeIn kept (imgs.map (·.2.1)) images
-    let found := requestedPictures store imgs
+    let found := requestedPictures store imgs dom
     return (embedding dom,(fun id => found.get? id),made,{})
   if documentURL.isNone && dom.nodes.any (fun node => DOM.Dom.isHtmlElement node "base" && Rendering.CSS.hasAttribute node "href") then
     throw "unsupported HTML base href without explicit document URL/base transport"
@@ -1031,7 +1045,7 @@ def makeReplacedIn (kept : StoresKept) (words : NativeSVGText.Words) (dom : DOM.
   let (store,made) := storeIn kept (NativeSVG.imageKeys source documentURL ++ imgs.map (·.2.1)) images
   -- A viewport of fractional CSS pixels (a percentage width with `height:auto`) keeps its
   -- exact size: the viewBox maps onto it, and the backing raster is the next whole pixel.
-  let found := requestedPictures store imgs
+  let found := requestedPictures store imgs dom
   return (fun id style width height => do
     let path ← sourcePath dom root (dom.size+1) id []
     let inherited : NativeSVG.Style := {currentColor := WebRenderSVG.toColor style.color, visible := style.visible}
@@ -1048,7 +1062,7 @@ def makeReplacedNoSvg (kept : StoresKept) (dom : DOM.Dom) (documentURL : Option 
       Option StoreEntry × NativeSVGText.Words :=
   let imgs := htmlImageRequests dom documentURL env
   let (store,made) := storeIn kept (imgs.map (·.2.1)) images
-  let found := requestedPictures store imgs
+  let found := requestedPictures store imgs dom
   (fun _ _ _ _ => .error refusal,(fun id => found.get? id),made,{})
 
 /-- Precomputing the lookup table in the SVG fallback preserves the picture
@@ -1057,7 +1071,7 @@ theorem makeReplacedNoSvg_pictures (kept : StoresKept) (dom : DOM.Dom)
     (documentURL : Option String) (images : List (String × ByteArray)) (refusal : String) :
     (makeReplacedNoSvg kept dom documentURL images refusal).2.1 =
       let imgs := htmlImageRequests dom documentURL
-      let found := requestedPictures (storeIn kept (imgs.map (·.2.1)) images).1 imgs
+      let found := requestedPictures (storeIn kept (imgs.map (·.2.1)) images).1 imgs dom
       fun id => found.get? id := rfl
 
 /-- Kind: safety. Says: the embedding of `makeReplacedNoSvg` answers every `svg` root with its

@@ -195,3 +195,13 @@ private def grey (w h : Nat) (v : Nat → UInt8) : L4Factoidal.Rendering.Bitmap 
   | (store,used) => used == maxDocumentPixels-1 && (store.get? "a").any (·.toOption.isNone)
 #guard match Store.addBytes ({} : Store) (maxDocumentPixels-2) "a" rgbPng with
   | (store,used) => used == maxDocumentPixels && (store.get? "a").any (·.toOption.isSome)
+
+/- BMP (ImageBMP): a 2 by 2 24-bit file stored bottom-up, a 3 by 1 1-bit file with a palette,
+   and hostile changes of them. -/
+private def bmp24 := hex "424d46000000000000003600000028000000020000000200000001001800000000001000000000000000000000000000000000000000ff000000ff0000000000ffffffff0000"
+private def bmp1 := hex "424d42000000000000003e0000002800000003000000010000000100010000000000040000000000000000000000020000000000000000000000ffffff00a0000000"
+#guard naturalSize bmp24 == some (2,2)
+#guard pixels (decode bmp24) == [255,0,0,255, 255,255,255,255, 0,0,255,255, 0,255,0,255]
+#guard pixels (decode bmp1) == [255,255,255,255, 0,0,0,255, 255,255,255,255]
+#guard refused (decodeBMP (bmp24.extract 0 60)) "runs past the end"
+#guard refused (decodeBMP ((bmp24.set! 28 7))) "depth 7"

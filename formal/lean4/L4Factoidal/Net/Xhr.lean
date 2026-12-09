@@ -549,6 +549,34 @@ def keptImageIn (xs : Array Xhr) (url : String) : Option ByteArray :=
 #guard (keptImageIn #[({ url := "u", raw := true, destination := "image" } : Xhr).withAnswer
   { status := 404, statusText := "", url := "u", headers := [], body := "x".toUTF8 }] "u").isNone
 
+/-- Whether the last ok answer the engine keeps for an image element's request of `url`
+(`keptImageIn`) is origin-clean for a canvas (HTML §4.12.5.1.14): its tainting is not
+"opaque", so it is a same-origin answer or a CORS answer that passed (`crossorigin`). -/
+def keptImageCorsClean (xs : Array Xhr) (url : String) : Bool :=
+  match xs.reverse.find? fun x => x.raw && x.destination == "image" && x.url == url &&
+      (x.kept.map fun r => 200 ≤ r.status && r.status < 300).getD false with
+  | some x => (x.kept.map fun r => r.tainting != "opaque").getD false
+  | none => false
+
+/-- Kind: security lemma (origin isolation, C2). Says: an image counted clean by
+`keptImageCorsClean` has a kept answer whose tainting is not "opaque". Does not say: that the
+host reported the tainting correctly (`Net.PageFetch` computes it). -/
+theorem keptImageCorsClean_tainting (xs : Array Xhr) (url : String) (h : keptImageCorsClean xs url = true) :
+    ∃ (x : Xhr) (r : Response), x.kept = some r ∧ r.tainting ≠ "opaque" := by
+  unfold keptImageCorsClean at h
+  split at h
+  · rename_i x _
+    cases hk : x.kept with
+    | none => simp [hk] at h
+    | some r => exact ⟨x, r, hk, by simpa [hk] using h⟩
+  · simp at h
+
+-- a CORS answer is clean, an opaque one is not
+#guard keptImageCorsClean #[({ url := "u", raw := true, destination := "image" } : Xhr).withAnswer
+  { status := 200, statusText := "OK", url := "u", headers := [], body := "png".toUTF8, tainting := "cors" }] "u"
+#guard !keptImageCorsClean #[({ url := "u", raw := true, destination := "image" } : Xhr).withAnswer
+  { status := 200, statusText := "OK", url := "u", headers := [], body := "png".toUTF8, tainting := "opaque" }] "u"
+
 /-- The bytes object `x` holds for answer `r` (both copies), for `held`. -/
 def Xhr.heldFor (x : Xhr) (r : Response) : Nat :=
   (x.forRealm r).body.size + ((x.keep r).map (·.body.size)).getD 0

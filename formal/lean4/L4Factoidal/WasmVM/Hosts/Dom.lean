@@ -106,6 +106,9 @@ inductive Command where
   /-- The element states of `node` (`Node.states`: a showing popover, a modal dialog, a
   defined custom element) set to `states`. -/
   | setStates (node : Nat) (states : Nat)
+  /-- The natural size of `img` element `node`'s image as its request completed
+  (`Node.imageSize`); `none` when it has none (a new request, a broken image). -/
+  | setImageSize (node : Nat) (size : Option (Nat × Nat))
   /-- `attachShadow` of `host` (`DOM.Dom.attachShadow`, the state as `shadowFlags`) made or
   reused shadow root `result`. -/
   | attachShadow (host flags result : Nat)
@@ -2134,6 +2137,10 @@ def Command.applyRaw (d : Dom) : Command → Except String Dom
     checkNode d n
     if v ≥ elementStateLimit then throw "script command: states exceed bound"
     return d.setNode n fun x => { x with states := v }
+  | .setImageSize n v => do
+    checkNode d n
+    if !Forms.isHtml d n ["img"] then throw "script command: target must be an img"
+    return d.setNode n fun x => { x with imageSize := v }
   | .registerProperty name entry => do
     if d.nodes.isEmpty || (d.get 0).type != .document then throw "script command: no document"
     if entry.utf8ByteSize > 65536 then throw "script command: registration exceeds bound"

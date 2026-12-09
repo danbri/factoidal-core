@@ -2106,8 +2106,10 @@
     if (!htmlEl(k)) {
       // An SVG a element that is a link (SVG 2 §16.2; Lean names it the activation target):
       // its link navigates a frame as an HTML a's does (node_query 190).
-      if (str(k, 0) === 'a' && str(k, 2) === 'http://www.w3.org/2000/svg') {
-        const raw = n.attr(k, 'href') ?? wrap(k).getAttributeNS('http://www.w3.org/1999/xlink', 'href'), target = n.attr(k, 'target');
+      // A MathML element with `href` is a link too (Lean: Forms.isMathmlLink, op 190 refuses others).
+      const svgA = str(k, 0) === 'a' && str(k, 2) === 'http://www.w3.org/2000/svg';
+      if (svgA || str(k, 2) === 'http://www.w3.org/1998/Math/MathML') {
+        const raw = n.attr(k, 'href') ?? (svgA ? wrap(k).getAttributeNS('http://www.w3.org/1999/xlink', 'href') : null), target = n.attr(k, 'target');
         const url = typeof raw === 'string' ? resolveURL(raw, wrap(k).baseURI || href) : null;
         if (url !== null && /^(https?|data|blob|about):/i.test(url) && (typeof target === 'string' && target !== '' || info(k, 7) > 0))
           n.query(k, 190, (typeof target === 'string' ? target : '') + '\u0000' + url);
@@ -8548,6 +8550,8 @@
     if (readyState !== 'complete') imgDelay.add(id);
     const settle = ok => {
       st.complete = true;
+      // a broken image has no size for layout: Lean clears the recorded one (Node.imageSize)
+      if (!ok) n.query(id, 195, 'clear');
       for (const [res, rej] of st.waiters.splice(0)) ok ? res() : rej(new DOMException('The source image cannot be decoded.', 'EncodingError'));
       imgFire(el, ok ? 'load' : 'error');
       imgUndelay(id);
