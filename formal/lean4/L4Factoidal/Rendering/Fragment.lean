@@ -369,8 +369,14 @@ def calcSizeHeight (dom : Dom) (styles : Array Computed) (id : Nat) : CSS.Length
     | .px v, _ => .px (max 0 (sc*v+pp+x))
     | .percent q, some h => .px (max 0 (sc*(q*h)+pp+x))
     | .calc q v, some h => .px (max 0 (sc*(q*h+v)+pp+x))
-    | .percent _, none => .calcSize .auto sc 0 (pp+x)
-    | .calc _ _, none => .calcSize .auto sc 0 (pp+x)
+    -- a percentage basis of an indefinite height: the value is `auto` (as Chrome computes
+    -- calc-size-height.html and the interpolations of calc-size-height-interpolation.html)
+    | .percent _, none => .auto
+    | .calc _ _, none => .auto
+    -- `stretch`: what fills a definite containing height inside the margins, borders and padding
+    | .stretch, some h =>
+      let fill := max 0 (h-s.margin.top-s.margin.bottom-s.borderEdges.top-s.borderEdges.bottom-s.padding.top-s.padding.bottom)
+      .px (max 0 (sc*fill+pp+x))
     | other, _ => .calcSize other sc 0 (pp+x)
   | h => h
 

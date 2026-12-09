@@ -556,6 +556,8 @@ def ordered (s : State) (keep : Nat → Bool := fun _ => true) : List (Nat × An
 /-- The text of an animated value for the cascade: a transform's matrices keep six
 significant digits (their small entries matter). -/
 def overrideText (property : String) (v : Value) : String :=
+  -- `calc-size(keyword, 1 * size + 0% + 0px)` is the keyword itself (`withKeywordSizes`)
+  let v := Value.plainCalcSize v
   if kindOf property == .transformList then Value.toTextPrecise v
   else if lineWidth property then Value.toText (Value.snapWidths v)
   else if nonNegativeList property then Value.toText (v.map Value.clampTok0) else Value.toText v

@@ -386,10 +386,14 @@ def calcSizeOf : Nat → List Tok → Option (String × SizeSum × List Tok)
           | .comma :: r'' => some (b, v, r'')
           | _ => none
         | _ => do
+          -- a length basis is `any` with the length put in for `size`; a percentage basis
+          -- is `100%` with `size` scaled (`calc-size(20%, size)` is `calc-size(100%, 0.2 * size)`),
+          -- which interpolates with another percentage basis and with `any`
           let (v, r') ← sizeSumOf fuel r
           if v.num || v.s != 0 then none else
           match r' with
-          | .comma :: r'' => some ("any", v, r'')
+          | .comma :: r'' =>
+            if v.p == 0 then some ("any", v, r'') else some ("100%", {s := v.p / 100, x := v.x}, r'')
           | _ => none
       let (e, r) ← sizeSumOf fuel r
       if e.num then none else
@@ -397,6 +401,10 @@ def calcSizeOf : Nat → List Tok → Option (String × SizeSum × List Tok)
       | .close :: r' =>
         some (basis, {s := Fix.mul e.s inner.s, p := Fix.mul e.s inner.p + e.p, x := Fix.mul e.s inner.x + e.x}, r')
       | _ => none
+    | [.ident k] =>
+      -- a sizing keyword next to a `calc-size()` is `calc-size(keyword, size)` (CSS Values 5 §7.1.3)
+      if ["auto", "min-content", "max-content", "fit-content", "stretch"].contains k then some (k, {s := one}, [])
+      else none
     | _ => do
       let (v, r) ← sizeSumOf fuel ts
       if v.num || v.s != 0 then none else some ("any", v, r)
@@ -406,6 +414,15 @@ def calcSizeTokens (basis : String) (v : SizeSum) : List Tok :=
   [.op "calc-size", .ident basis, .comma] ++
     (if basis == "any" then [] else [.num v.s, .ident "*", .ident "size", .ident "+"]) ++
     [.dim v.p "%", .ident "+", .dim v.x "px", .close]
+
+/-- `calc-size(keyword, 1 * size + 0% + 0px)` as the keyword; any other value as it is. -/
+def plainCalcSize (v : List Tok) : List Tok :=
+  match v with
+  | [.op "calc-size", .ident k, .comma, .num s, .ident "*", .ident "size", .ident "+", .dim p "%", .ident "+",
+     .dim x "px", .close] => if s == one && p == 0 && x == 0 && k != "any" then [.ident k] else v
+  | _ => v
+
+#guard plainCalcSize (calcSizeTokens "auto" {s := one}) == [.ident "auto"]
 
 /-- Whether a value holds a `calc-size()`. -/
 def hasCalcSize (v : List Tok) : Bool := v.contains (.op "calc-size")
@@ -437,6 +454,11 @@ def addCalcSize (a b : List Tok) : Option (List Tok) := do
 #guard (lerpCalcSize half (parse "20px") (parse "calc-size(fit-content, 30px + (0.5 * size))")).map toText
   == some "calc-size(fit-content, 0.25 * size + 0% + 25px)"
 #guard (lerpCalcSize half (parse "calc-size(auto, size)") (parse "calc-size(min-content, size)")).isNone
+#guard (lerpCalcSize half (parse "calc-size(auto, size)") (parse "calc-size(50%, size)")).isNone
+#guard (lerpCalcSize half (parse "calc-size(20%, size)") (parse "calc-size(60%, size)")).map toText
+  == some "calc-size(100%, 0.4 * size + 0% + 0px)"
+#guard (lerpCalcSize half (parse "auto") (parse "calc-size(auto, 2 * size)")).map toText
+  == some "calc-size(auto, 1.5 * size + 0% + 0px)"
 #guard (lerpCalcSize half (parse "calc-size(calc-size(auto, 0.5 * size), 3 * size)") (parse "calc-size(auto, size)")).map toText
   == some "calc-size(auto, 1.25 * size + 0% + 0px)"
 
