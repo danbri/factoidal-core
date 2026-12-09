@@ -238,4 +238,89 @@ theorem textEditWithLimit_ok (multiline : Bool) (command : String) (arg : List C
 #guard insertTextLimited true "a\nbc".toList ⟨[], 0, 0⟩ 3 ==
   (⟨"a\nb".toList, 3, 3⟩, some "insertText")
 
+/-! ## Clipboard and undo history in a text control -/
+
+/-- The undo history of one text control (browsers keep one for each control): the states
+before each change (newest first), the states undone, and the value that the last recorded
+change left. A value that differs from `last` was changed by another path (a script set
+`value`), and then the history is forgotten (WPT
+`editing/other/exec-command-with-text-editor.tentative.html`: "Setting value should forget
+any transactions"). -/
+structure TextHistory where
+  undo : List TextSel := []
+  redo : List TextSel := []
+  last : List Char := []
+  deriving Repr, BEq, Inhabited
+
+/-- The most states one control's history keeps. -/
+def textHistoryLimit : Nat := 256
+
+/-- A command in a text control with the clipboard (`clip`) and the control's history:
+`textEditWithLimit` for the editing commands, and also `copy`, `cut`, `paste`, `undo` and
+`redo` (browsers; the WPT file above). `none` when the command is not enabled. Else the
+state after it, the `inputType` of its `input` event, the clipboard after it and the
+history after it. `copy` and `cut` need a selection that is not empty; `undo` and `redo`
+need a state to go back or forward to. The clipboard is the engine's: the host's
+pasteboard is not read or written here. -/
+def textCommand (multiline : Bool) (command : String) (arg : List Char) (t : TextSel)
+    (limit : Option Nat) (clip : List Char) (h0 : TextHistory) :
+    Option (TextSel × Option String × List Char × TextHistory) :=
+  let h := if h0.last == t.chars then h0 else {}
+  let sel := (t.chars.drop t.start).take (t.stop - t.start)
+  let record := fun (r : TextSel) =>
+    ({ undo := (t :: h.undo).take textHistoryLimit, redo := [], last := r.chars } : TextHistory)
+  match command with
+  | "copy" => if t.start < t.stop then some (t, none, sel, h) else none
+  | "cut" =>
+    if t.start < t.stop then
+      let r := t.replace t.start t.stop []
+      some (r, some "deleteByCut", sel, record r)
+    else none
+  | "paste" =>
+    let r := match textEditWithLimit multiline "inserttext" clip t limit with
+      | some (r, _) => r
+      | none => t
+    if r == t then some (t, none, clip, h) else some (r, some "insertFromPaste", clip, record r)
+  | "undo" =>
+    match h.undo with
+    | p :: rest => some (p, some "historyUndo", clip, { undo := rest, redo := t :: h.redo, last := p.chars })
+    | [] => none
+  | "redo" =>
+    match h.redo with
+    | n :: rest => some (n, some "historyRedo", clip, { undo := t :: h.undo, redo := rest, last := n.chars })
+    | [] => none
+  | _ =>
+    match textEditWithLimit multiline command arg t limit with
+    | some (r, it) => some (r, it, clip, if it.isSome then record r else h)
+    | none => none
+
+/-- Undo after a change. Says: after a change recorded in the history (its state before was
+`t`), `undo` gives `t` back, selection included, and keeps the changed state for `redo`.
+Does not say: what browsers do with a history that is longer than `textHistoryLimit`. -/
+theorem textCommand_undo (m : Bool) (a : List Char) (t r : TextSel) (l : Option Nat)
+    (c : List Char) (u : List TextSel) :
+    textCommand m "undo" a r l c { undo := t :: u, redo := [], last := r.chars } =
+      some (t, some "historyUndo", c, { undo := u, redo := [r], last := t.chars }) := by
+  simp [textCommand]
+
+/-- Cut. Says: `cut` of a selection puts the selected characters on the clipboard, removes
+them, and records the state before it. Does not say: anything of the host's pasteboard. -/
+theorem textCommand_cut (m : Bool) (a : List Char) (t : TextSel) (l : Option Nat)
+    (c : List Char) (h : TextHistory) (hs : t.start < t.stop) (hl : h.last = t.chars) :
+    textCommand m "cut" a t l c h =
+      some (t.replace t.start t.stop [], some "deleteByCut", (t.chars.drop t.start).take (t.stop - t.start),
+        { undo := (t :: h.undo).take textHistoryLimit, redo := [], last := (t.replace t.start t.stop []).chars }) := by
+  simp [textCommand, hs, hl]
+
+/-- A value set by another path forgets the history: with no recorded state for this
+value, `undo` is not enabled. -/
+theorem textCommand_undo_forgets (m : Bool) (a : List Char) (t : TextSel) (l : Option Nat)
+    (c : List Char) (h : TextHistory) (hl : h.last ≠ t.chars) :
+    textCommand m "undo" a t l c h = none := by
+  simp [textCommand, hl]
+
+#guard (textCommand false "paste" [] ⟨"ac".toList, 1, 1⟩ none "b".toList {}).map (fun x => (String.ofList x.1.chars, x.1.start, x.2.1)) ==
+  some ("abc", 2, some "insertFromPaste")
+#guard (textCommand false "copy" [] ⟨"abcd".toList, 3, 3⟩ none [] {}).isNone
+
 end L4Factoidal.DOM.Editing

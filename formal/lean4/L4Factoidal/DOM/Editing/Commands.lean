@@ -20,11 +20,17 @@ open L4Factoidal.DOM L4Factoidal.DOM.Range
 /-- The commands that are enabled with no active range ("Miscellaneous commands"). -/
 def miscCommands : List String := ["defaultparagraphseparator", "selectall", "stylewithcss", "usecss"]
 
+/-- The clipboard and history commands. They are supported (browsers answer true to
+`queryCommandSupported`); they act in a focused text control (`textCommand`). In editable
+content of the document they are not enabled yet: no clipboard or undo history of the
+document is kept (https://github.com/danbri/factoidal-core/issues/1558). -/
+def controlOnlyCommands : List String := ["copy", "cut", "paste", "redo", "undo"]
+
 /-- The supported commands. -/
 def supportedCommands : List String :=
   ["backcolor", "bold", "createlink", "fontname", "fontsize", "forecolor", "hilitecolor", "italic",
    "removeformat", "strikethrough", "subscript", "superscript", "underline", "unlink"] ++ blockCommands ++
-    deleteCommands ++ miscCommands
+    deleteCommands ++ miscCommands ++ controlOnlyCommands
 
 def isSupported (command : String) : Bool := supportedCommands.contains command
 
@@ -38,7 +44,8 @@ def stylingCommands : List String :=
 nodes are editable or editing hosts, inside one editing host (and for a formatting
 command, not a `plaintext-only` one). -/
 def isEnabled (e : Ed) (command : String) : Bool :=
-  miscCommands.contains command ||
+  !controlOnlyCommands.contains command && miscCommands.contains command ||
+  !controlOnlyCommands.contains command &&
     (hasActive e &&
       (let r := activeOf e
        (isEditable e r.start.node || isEditingHost e r.start.node) &&

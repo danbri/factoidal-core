@@ -1575,10 +1575,17 @@ def editOpM (ix : L4Factoidal.Rendering.CSS.RuleIndex) (id op : Nat) (q : String
         let d := (← get).dom
         let max := d.getAttributeNS? id none "maxlength" >>= L4Factoidal.HTML.Dimension.parseNonNegative
         pure (max.filter (· ≤ 2147483647))
-      match L4Factoidal.DOM.Editing.textEditWithLimit (multi == "1") name arg.toList t limit with
+      let st ← get
+      let hist := ((st.textHistories.find? (·.1 == id)).map (·.2)).getD {}
+      match L4Factoidal.DOM.Editing.textCommand (multi == "1") name arg.toList t limit st.clipboard hist with
       | none => return if query then "0" else ""
-      | some (r, inputType) =>
+      | some (r, inputType, clip, hist') =>
         if query then return "1"
+        -- the clipboard and the control's history after the command (at most 64 controls
+        -- keep one: the oldest is dropped first)
+        let others := st.textHistories.filter (·.1 != id)
+        let kept := if others.size ≥ 64 then others.extract 1 others.size else others
+        set { st with clipboard := clip, textHistories := kept.push (id, hist') }
         let units := L4Factoidal.DOM.Editing.unitsOfIndex
         -- The limited insert's actual event data is the new value from here to the caret.
         let dataStart := if limit.isSome && inputType == some "insertText" then s!" {units t.chars t.start}" else ""

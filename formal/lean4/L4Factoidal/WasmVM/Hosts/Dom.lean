@@ -54,6 +54,7 @@ import L4Factoidal.HTML.Frames
 import L4Factoidal.DOM.Live
 import L4Factoidal.DOM.Fragment
 import L4Factoidal.DOM.Editing.Core
+import L4Factoidal.DOM.Editing.TextControl
 
 namespace L4Factoidal.WasmVM.Hosts.Dom
 open L4Factoidal.WasmVM L4Factoidal.DOM
@@ -320,6 +321,11 @@ structure State where
   /-- A MutationObserver of the page observes a node (the glue said so, op 157 `o`): only
   then does Lean make records of its own changes. -/
   observing : Bool := false
+  /-- The engine's clipboard of the text control commands (`Editing.textCommand`: copy,
+  cut, paste). The host's pasteboard is not joined to it yet. -/
+  clipboard : List Char := []
+  /-- The undo history of each text control that a command edited, by element. -/
+  textHistories : Array (Nat × L4Factoidal.DOM.Editing.TextHistory) := #[]
   deriving Inhabited
 
 /-- Bounds, as in `WebRenderScript`. A string a script gives the DOM (text, an attribute
