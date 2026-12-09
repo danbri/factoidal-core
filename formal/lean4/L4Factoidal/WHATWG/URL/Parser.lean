@@ -930,6 +930,24 @@ def Url.set (u : Url) (attr value : String) : Option Url :=
       some (basicParse input none (some { u with fragment := some "" }) (some .fragment)).url
   | _ => some u
 
+/-- The setters of the `Location` interface (HTML §7.2.4) other than `href` and `hash`:
+`none` is a "SyntaxError" DOMException (the `protocol` setter, when the basic URL parser
+fails), `some none` is "terminate these steps" (no navigation: `protocol` of a URL whose
+scheme is then not an HTTP(S) scheme), `some (some v)` is "Location-object navigate to `v`".
+The other attributes change the copy as the URL class setters do (`Url.set`). -/
+def Url.setLocation (u : Url) (attr value : String) : Option (Option Url) :=
+  match attr with
+  | "protocol" =>
+    match basicParse (value ++ ":") none (some u) (some .schemeStart) with
+    | .failure _ => none
+    | .ok v => some (if v.scheme == "http" || v.scheme == "https" then some v else none)
+  | _ => some (u.set attr value)
+
+#guard ((parseUrl "http://a/").map fun u => (u.setLocation "protocol" "\x00").isNone) == some true
+#guard ((parseUrl "http://a/").map fun u => (u.setLocation "protocol" "x!").isNone) == some true
+#guard ((parseUrl "http://a/").map fun u => ((u.setLocation "protocol" "https").map (·.map Url.href))) == some (some (some "https://a/"))
+#guard ((parseUrl "http://a/b").map fun u => ((u.setLocation "pathname" "c").map (·.map Url.href))) == some (some (some "http://a/c"))
+
 #guard (parseUrl "http://example.com/a/../b").map Url.href == some "http://example.com/b"
 #guard (parseUrl "../c?d#e" (some "http://x/a/b")).map Url.href == some "http://x/c?d#e"
 #guard (parseUrl "file:///C|/x").map Url.href == some "file:///C:/x"

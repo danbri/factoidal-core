@@ -4564,6 +4564,18 @@
     // HTML §7.10.5: assign() and replace() navigate as the href setter does
     reload() {}, assign(v) { this.href = v; }, replace(v) { this.href = v; },
   };
+  // HTML §7.2.4: the protocol, host, hostname, port, pathname and search setters. Lean
+  // decides (web_api 11 with flag 1, URL.Url.setLocation): a SyntaxError, no navigation, or
+  // the URL to navigate to.
+  for (const k of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search']) {
+    const d = Object.getOwnPropertyDescriptor(location, k) ?? {};
+    Object.defineProperty(location, k, { configurable: true, enumerable: true, get: d.get ?? (() => { try { return new URL(href)[k]; } catch { return ''; } }),
+      set(v) {
+        const r = apiCall(11, [href, k, String(v)], 1, false);
+        if (r === -3) throw new DOMException(`Failed to set the '${k}' property on 'Location': '${String(v)}' is an invalid ${k}.`, 'SyntaxError');
+        if (typeof r === 'string' && r !== '') followHyperlink(r.split('\0')[0]);
+      } });
+  }
   // URLs are parsed by Lean (WHATWG URL, node_query 12).
   const resolveURL = (input, base = href) => { const r = n.query(0, 12, base + '\u0000' + String(input)); return typeof r === 'string' ? r : null; };
   // Navigate to a fragment of this document (HTML §7.4.2.3.3): the URL changes and a

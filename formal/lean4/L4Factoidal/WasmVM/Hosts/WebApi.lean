@@ -695,7 +695,15 @@ def run (s : State) (op flags : Nat) (fs : Array ByteArray) (dom : L4Factoidal.D
   | 11 => pure' do
     match URL.parseUrl (← strArg fs 0) with
     | none => .error (-2)
-    | some u => match u.set (← strArg fs 1) (← strArg fs 2) with
+    | some u =>
+      -- flag 1: a setter of the Location interface (HTML §7.2.4, `Url.setLocation`): -3 a
+      -- SyntaxError, "" no navigation, else the URL to navigate to
+      if flag flags 0 then
+        match u.setLocation (← strArg fs 1) (← strArg fs 2) with
+        | none => .error (-3)
+        | some none => ofStr ""
+        | some (some v) => ofStr (components v)
+      else match u.set (← strArg fs 1) (← strArg fs 2) with
       | some u => ofStr (components u)
       | none => .error (-1)
   | 12 => pure' do
