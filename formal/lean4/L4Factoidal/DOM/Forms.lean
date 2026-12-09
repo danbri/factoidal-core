@@ -132,7 +132,14 @@ theorem textareaRawValue_clean (d : Dom) (k : NodeId) (h : (d.get k).dirtyValue 
 /-- A `button`'s type: "submit" unless the attribute says "reset" or "button". -/
 def buttonType (d : Dom) (k : NodeId) : String :=
   let t := Dom.asciiLower ((attr? d k "type").getD "")
-  if t == "reset" || t == "button" then t else "submit"
+  if t == "reset" || t == "button" || t == "submit" then t
+  -- HTML §4.10.6: the missing and invalid value defaults are the Auto state, which is the
+  -- Button state for a button with a `command` or `commandfor` attribute or with a `select`
+  -- parent, else the Submit state (WPT the-button-element/button-type.html; issue
+  -- https://github.com/danbri/factoidal-core/issues/1544)
+  else if (attr? d k "command").isSome || (attr? d k "commandfor").isSome ||
+      ((d.get k).parent.map fun p => isHtml d p ["select"]).getD false then "button"
+  else "submit"
 
 def checkedness (d : Dom) (k : NodeId) : Bool :=
   match (d.get k).checkedness with
@@ -177,6 +184,12 @@ def setChecked (d : Dom) (k : NodeId) (v : Bool) : Dom :=
 def checkedInGroup (d : Dom) (k : NodeId) : Option NodeId :=
   (radioGroup d k).find? (checkedness d ·)
 
+/-- Element state bit 256, a form control's user validity (HTML §4.10.18.5), cleared: the
+reset algorithm of each control sets user validity to false. -/
+def clearUserValidity (states : Nat) : Nat := if states / 256 % 2 == 1 then states - 256 else states
+
+#guard clearUserValidity 264 == 8 && clearUserValidity 136 == 136
+
 /-- The reset algorithm of a form (HTML §4.10.22): its inputs lose the dirty checkedness
 and dirty value flags (their value is again the `value` attribute), its textareas the dirty
 value flag (their raw value is again the child text content, HTML §4.10.11), and the options of its
@@ -184,7 +197,9 @@ selects their dirtiness (the selectedness is again the `selected` attribute). -/
 def resetForm (d : Dom) (form : NodeId) : Dom :=
   (d.treeOrder form false).foldl (fun d j =>
     if (isHtml d j ["input", "textarea"] && formOwner d j == some form) || isHtml d j ["option"] then
-      d.setNode j fun x => { x with checkedness := none, dirtyValue := none }
+      d.setNode j fun x => { x with checkedness := none, dirtyValue := none, states := clearUserValidity x.states }
+    else if isHtml d j ["select"] && formOwner d j == some form then
+      d.setNode j fun x => { x with states := clearUserValidity x.states }
     else d) d
 
 /-- The summary of its parent details (HTML §4.11.2): the first `summary` child of a

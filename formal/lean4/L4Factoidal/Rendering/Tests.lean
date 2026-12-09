@@ -315,7 +315,8 @@ private def stateAt (html css id : String) (hover active : Option String := none
 private def rgb255 (c : Color) : Nat × Nat × Nat :=
   ((c.r*255).round.toUInt32.toNat,(c.g*255).round.toUInt32.toNat,(c.b*255).round.toUInt32.toNat)
 private def page := "<p><a id='a' href='u'><span id='s'>AA</span></a> <a id='b'>B</a> <button id='k'>OK</button></p>"
-#guard userAgentRules.length == 24
+-- 25: `:focus-visible{outline:auto}` added (issue 1545)
+#guard userAgentRules.length == 25
 -- an open dialog is a block (HTML §15.3 `dialog` rules), placed absolutely
 #guard ((stateAt "<dialog id='d' open>x</dialog>" "" "d").toOption.map (·.display)) == some .block
 -- the form controls have boxes: a text field and a checkbox are inline-blocks of a fixed size; a hidden input none

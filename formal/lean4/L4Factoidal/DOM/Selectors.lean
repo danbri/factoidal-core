@@ -1294,6 +1294,9 @@ def matchSimple (d : Dom) (scope : Option NodeId) : Nat → NodeId → Simple �
            | some s => (CustomElements.reach d s).any fun j => showsFocus (d.get j).states
            | none => false)
       | "focus-within" => (CustomElements.reach d k).any fun j => (d.get j).states / 8 % 2 == 1
+      -- user validity is element state bit 256 (HTML §4.10.18.5; Selectors 4 §13.3.4)
+      | "user-valid" => x.states / 256 % 2 == 1 && FormValidity.selectorValidity d k == some true
+      | "user-invalid" => x.states / 256 % 2 == 1 && FormValidity.selectorValidity d k == some false
       | "valid" => FormValidity.selectorValidity d k == some true
       | "invalid" => FormValidity.selectorValidity d k == some false
       | "required" => isHtml d k ["input", "select", "textarea"] && (attrVal? d k "required").isSome

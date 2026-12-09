@@ -198,7 +198,9 @@ private def stateRoundTrip (states : Nat) : Option Nat :=
 #guard stateRoundTrip 66 == some 66
 -- bit 128: an open select picker (DOM.FormControls.pickerBit)
 #guard stateRoundTrip 130 == some 130
-#guard stateRoundTrip 256 == none
+-- bit 256: a form control's user validity (issue 1545); the bound is `elementStateLimit`, 512
+#guard stateRoundTrip 386 == some 386
+#guard stateRoundTrip 512 == none
 
 private def attrValue (node : DOM.Node) (name : String) : String :=
   ((node.attrs.find? (fun attr => attr.ns.isNone && attr.lname == name)).map (·.value)).getD ""

@@ -138,7 +138,12 @@ structure Node where
   (`DOM.Selectors`), as bits: 1 a popover that is showing (`:popover-open`, HTML §6.12);
   2 a modal dialog (`:modal`); 4 a custom element that is defined (HTML §4.13.3: an element
   with a custom element name matches `:defined` only then); 8 the focused element (`:focus`,
-  `DOM.Focus`); 16 a custom validity error (`DOM.FormValidity`). 0 for every node a parser makes; a clone starts at 0. -/
+  `DOM.Focus`); 16 a custom validity error (`DOM.FormValidity`); 64 the modal dialog that
+  blocks its document (`DOM.Focus.blockingDialog`); 128 an open `select` picker
+  (`DOM.FormControls.pickerBit`); 256 a form control's user validity (HTML §4.10.18.5,
+  `:user-valid` and `:user-invalid`). This list is the one allocation table of the bits: a new
+  bit is added here, with `Hosts.Dom.elementStateLimit` raised past it, in the same commit (on
+  2026-12-09 three sessions took bit 64 or 128 for different states within hours). 0 for every node a parser makes; a clone starts at 0. -/
   states : Nat := 0
 deriving Inhabited, Repr
 

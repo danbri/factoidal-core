@@ -1794,7 +1794,7 @@ def animOp (h : Host) (node op : Nat) (q : String) : Host × Except Int String :
 composed path, the postMessage origin check). Ops 100 to 199 are `Hosts.Dom.domOp`'s; the
 others (16 to 29, 33, 34, 41, 42, 200 and up) are this module's (`pageQuery`, `postToFrame`,
 `mediaAnswer`, `captureOp`). -/
-def domQueryOps (op : Nat) : Bool := op < 16 || (op ≥ 30 && op ≤ 32)
+def domQueryOps (op : Nat) : Bool := op < 16 || (op ≥ 30 && op ≤ 32) || op == 50
 
 /-- The `node_query` ops that `Hosts.Dom.domOp` answers: 100 to 199. -/
 def domOpRange (op : Nat) : Bool := op ≥ 100 && op < 200
@@ -1862,7 +1862,7 @@ theorem computedRange_others (op : Nat)
     (h : domQueryOps op = true ∨ domOpRange op = true ∨ op = referrerSourceOp ∨ op = pointerCaptureOp) :
     computedRange op = false := by
   simp only [domQueryOps, domOpRange, referrerSourceOp, pointerCaptureOp, computedRange,
-    Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, decide_eq_false_iff_not] at *
+    Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, decide_eq_false_iff_not, beq_iff_eq] at *
   omega
 
 /-- The most messages a session may have waiting for the host. -/

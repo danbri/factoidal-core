@@ -901,7 +901,7 @@
     // DOM §2.9 steps 6 and 10: the target is the one at the target; it is cleared when it is
     // in a shadow tree.
     if (sh) s.target = tid < WINDOW && info(info(tid, 28), 22) >= 0 ? null : target;
-    if (act !== null) { if (s.canceled || (below !== null && !below.has(act))) canceledActivation(act, actState); else activation(act, tid); }
+    if (act !== null) { if (s.canceled || (below !== null && !below.has(act))) canceledActivation(act, actState); else activation(act, tid, s.trusted); }
     return !s.canceled;
   };
   const wrapTarget = id => id === WINDOW ? window : (id >= 0x10000000 ? targets.get(id) ?? null : wrap(id));
@@ -1994,6 +1994,9 @@
       (button !== null && n.attr(nodeId(button), 'formnovalidate') !== null);
     firingSubmissionEvents.add(form);
     try {
+      // HTML §4.10.21.3 (form submission algorithm, interactive validation): each submittable
+      // element of the form has its user validity set to true
+      if (!skipValidation) for (const el of form.elements) userValidity(el);
       if (!skipValidation && !checkForm(form)) return;
       const e = new SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: button });
       state(e).trusted = true;
@@ -2046,6 +2049,17 @@
     return { opener: r.slice(0, i) === '1', referrer: r.slice(i + 1) };
   };
   // ---- end of encoding100 (forms) ----
+  // A form control's user validity (HTML §4.10.18.5; issue
+  // https://github.com/danbri/factoidal-core/issues/1545): element state bit 256 (tree_op 30 and
+  // 31), read by Lean's `:user-valid` and `:user-invalid` (DOM.Selectors) and cleared by the
+  // form's reset (DOM.Forms.resetForm). Set here when the user changes the control's value or
+  // checkedness and commits it, and for each control of a form whose submission validates.
+  const userValidity = el => {
+    const id = ids.get(el);
+    if (id === undefined || id >= WINDOW) return;
+    const b = n.treeOp(id, 0, 31);
+    if (typeof b === 'number' && b >= 0 && (b & 256) === 0) n.treeOp(id, b | 256, 30);
+  };
   const resetForm = form => {
     const e = new Event('reset', { bubbles: true, cancelable: true });
     state(e).trusted = true;
@@ -2088,7 +2102,7 @@
   let selectPick = () => {};
   // close watchers (the popover section): user activation, a close request, the open dialogs of the page's start
   let noteActivation = () => {}, closeRequest = () => false, startDialogs = () => {};
-  const activation = (k, targetId) => {
+  const activation = (k, targetId, trusted = false) => {
     if (!htmlEl(k)) {
       // An SVG a element that is a link (SVG 2 §16.2; Lean names it the activation target):
       // its link navigates a frame as an HTML a's does (node_query 190).
@@ -2105,6 +2119,8 @@
       const t = chk(n.query(k, 14, ''));
       if (t === 'checkbox' || t === 'radio') {
         if (!el.isConnected) return;
+        // a change of checkedness by the user sets user validity (HTML §4.10.18.5)
+        if (trusted) userValidity(el);
         fire(el, 'input', { bubbles: true, composed: true }); fire(el, 'change', { bubbles: true });
         return;
       }
@@ -2128,9 +2144,11 @@
       const c = chk(n.query(k, 13, String(targetId)));
       if (c !== null) wrap(Number(c)).click();
     } else if (name === 'summary') {
+      // HTML §4.11.2: the activation behaviour of a summary for its parent details toggles the
+      // details' `open` attribute; the toggle event comes from the details' attribute change
+      // steps (popover block, `detailsChanged`), queued and coalesced there.
       const details = el.parentNode;
       details.toggleAttribute('open');
-      setTimeout(() => fire(details, 'toggle', {}), 0);
     }
   };
   for (const C of [named.HTMLBodyElement, named.HTMLFrameSetElement])
@@ -16133,6 +16151,9 @@
           }, set(v) { this[idl].value = v; }, configurable: true, enumerable: true });
           continue;
         }
+        // `details` `open` and `name` have attribute change steps in the page (HTML §4.11.1,
+        // the popover block): their setters go through setAttribute
+        const hooked = P === named.HTMLDetailsElement && (content === 'open' || content === 'name');
         Object.defineProperty(P.prototype, idl, {
           // the hot path of every reflected read: one host call and no helper calls
           get() {
@@ -16152,7 +16173,7 @@
             // one host call: Lean decides and sets the content attribute (with no observer or
             // custom element to tell, and no URL, whose iframe src navigates); else the decision,
             // then setAttribute
-            if (!observed.size && !ceActive && k !== 'u') {
+            if (!observed.size && !ceActive && k !== 'u' && !hooked) {
               const id = ids.get(this);
               if (id === undefined || id >= WINDOW) throw new TypeError("parameter is not of type 'Node'");
               const r = n.query(id, 167, row + '\u0000' + reflectConv[k](v));
@@ -19155,6 +19176,8 @@
       chk(n.treeOp(nodeId(sel), 0, 12));
       // the dirtiness is set also when the option was selected; no event then
       if (!multiple && was) return;
+      // the user picked an option: the select's user validity is set (HTML §4.10.18.5)
+      userValidity(sel);
       task(() => { fire(sel, 'input', { bubbles: true, composed: true }); fire(sel, 'change', { bubbles: true }); });
     };
     prop(O, 'index', function () { const sel = selectOf(this); return sel ? Math.max(0, optionIds(sel).indexOf(nodeId(this))) : 0; });
@@ -19640,6 +19663,8 @@
       focusedId = -1;
       focusVisible = false;
       if (edit?.edited) {
+        // the user edited the control and it loses focus: its user validity is set (HTML §4.10.18.5)
+        userValidity(oldEl);
         const value = textControlValue(oldEl);
         if (value !== undefined && value !== edit.initialValue) fire(oldEl, 'change', { bubbles: true });
       }
@@ -19818,6 +19843,52 @@
       pendingToggle.set(el, rec);
       task(() => { if (rec.cancelled) return; pendingToggle.delete(el); fireToggle(el, 'toggle', oldState, newState, false, source); });
     };
+
+    // ---- details (HTML §4.11.1; issue https://github.com/danbri/factoidal-core/issues/1543) ----
+    // The attribute change steps and the insertion steps of `details`. Which element closes is
+    // Lean's (node_query 50, HTML.Details); the toggle event task is queued and coalesced as the
+    // popover's ("queue a details toggle event task").
+    {
+      const isDetails = id => id >= 0 && id < WINDOW && info(id, 0) === 1 && htmlEl(id) && str(id, 0) === 'details';
+      const dq = (id, q) => { const r = n.query(id, 50, q); return typeof r === 'string' ? r : ''; };
+      const hasOpen = id => typeof n0.attr(id, 'open') === 'string';
+      const setAttr1 = n.setAttr, removeAttr1 = n.removeAttr;
+      const around = (id, name, f) => {
+        const ln = String(name).toLowerCase();
+        if ((ln !== 'open' && ln !== 'name') || !isDetails(id)) return f();
+        const was = hasOpen(id);
+        const r = f();
+        if (r !== 0) return r;
+        if (ln === 'name') {
+          // "ensure details exclusivity by closing the given element if needed"
+          if (dq(id, 's') === '1') n.removeAttr(id, 'open');
+          return r;
+        }
+        const now = hasOpen(id);
+        if (was && !now) queueToggle(wrap(id), 'open', 'closed', null);
+        else if (!was && now) {
+          queueToggle(wrap(id), 'closed', 'open', null);
+          // "ensure details exclusivity by closing other elements if needed"
+          const o = dq(id, 'o');
+          if (o !== '') n.removeAttr(Number(o), 'open');
+        }
+        return r;
+      };
+      n.setAttr = (id, name, value) => around(id, name, () => setAttr1(id, name, value));
+      n.removeAttr = (id, name) => around(id, name, () => removeAttr1(id, name));
+      // The insertion steps: each inserted details runs "closing the given element if needed"
+      // (Lean answers the elements to close, in the order the steps run).
+      const afterInsert = moved => {
+        const roots = moved.filter(k => info(k, 0) === 1);
+        if (!roots.length) return;
+        const r = dq(roots[0], 'i' + roots.join(' '));
+        if (r !== '') for (const k of r.split(' ')) n.removeAttr(Number(k), 'open');
+      };
+      const insert1 = n.insert, replace1 = n.replace;
+      const movedOf = node => (info(node, 0) === 11 ? kids(node) : [node]);
+      n.insert = (p, node, child) => { const m = movedOf(node), r = insert1(p, node, child); if (r === 0) afterInsert(m); return r; };
+      n.replace = (p, node, child) => { const m = movedOf(node), r = replace1(p, node, child); if (r === 0) afterInsert(m); return r; };
+    }
 
     // ---- popovers ----
     const showing = new Set(), modal = new Set();

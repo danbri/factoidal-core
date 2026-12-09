@@ -47,6 +47,7 @@ import L4Factoidal.DOM.OfXmlFull
 import L4Factoidal.DOM.XmlSerialize
 import L4Factoidal.DOM.Forms
 import L4Factoidal.DOM.FormControls
+import L4Factoidal.HTML.Details
 import L4Factoidal.WHATWG.URL.Parser
 import L4Factoidal.DOM.Shadow
 import L4Factoidal.HTML.Frames
@@ -146,7 +147,7 @@ def maxCommands : Nat := 65536
 document, `DOM.Focus.blockingDialog`; 128: an open select picker,
 `DOM.FormControls.pickerBit`) shared by the script
 host and command replay. -/
-def elementStateLimit : Nat := 256
+def elementStateLimit : Nat := 512
 
 /-- What recording a command reads of the arena before the change (`change`, `commit`): the
 key of the write (`Command.writeKey`), the earlier command it takes the place of, and the
@@ -1833,6 +1834,8 @@ def nodeQueryOf (d : Dom) (n op : Nat) (q : String) : Except Int String :=
         | none => .error (-1)) else .error (-2)
     | none => .error (-2)
   | 14 => .ok (if Forms.isHtml d n ["button"] then Forms.buttonType d n else Forms.inputType d n)
+  -- `details` exclusivity (HTML §4.11.1, `HTML.Details.answer`; issue 1543)
+  | 50 => L4Factoidal.HTML.Details.answer d n q
   -- `q` "g" then 1 or 0 (serializableShadowRoots) and the shadow roots' numbers: `getHTML`.
   | 15 => if q.startsWith "g" then
       match (q.drop 1).toString.splitOn " " with

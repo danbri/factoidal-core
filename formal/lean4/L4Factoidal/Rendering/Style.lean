@@ -3570,6 +3570,9 @@ def userAgentSheet : String :=
   -- `:link,:visited` in HTML; one `:any-link` rule, so that the `:visited` colour rule stays colour only.
   ":any-link{text-decoration:underline}" ++
   ":link:active,:visited:active{color:#ff0000}" ++
+  -- HTML §15.3.1: ":focus-visible { outline: auto; }" (issue
+  -- https://github.com/danbri/factoidal-core/issues/1545)
+  ":focus-visible{outline:auto}" ++
   "button{display:inline-block;box-sizing:border-box;padding:1px 6px;border:2px outset #767676;background-color:#efefef;color:#000000}" ++
   "button:hover{background-color:#e5e5e5}" ++
   "button:active{border-style:inset;background-color:#c8c8c8}" ++
