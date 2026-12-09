@@ -8822,6 +8822,13 @@
     const restart = (id, name) => { if (String(name).toLowerCase() === 'loading' && lazyHeld.has(id) && isImg(id)) updateImage(id); };
     n.setAttr = (id, name, value) => { const r = setAttr0(id, name, value); if (r === 0 && imgAttrs.has(String(name).toLowerCase()) && isImg(id)) updateImage(id); else if (r === 0) restart(id, name); return r; };
     n.removeAttr = (id, name) => { const r = removeAttr0(id, name); if (r === 0 && imgAttrs.has(String(name).toLowerCase()) && isImg(id)) updateImage(id); else if (r === 0) restart(id, name); return r; };
+    // HTML §4.8.4.3 relevant mutations: the element is inserted into a picture element
+    const insert0 = n.insert;
+    n.insert = (p, node, child) => {
+      const r = insert0(p, node, child);
+      if (r === 0 && isImg(node) && info(p, 0) === 1 && htmlEl(p) && str(p, 0) === 'picture') updateImage(node);
+      return r;
+    };
   };
   noteImg = id => imgWatch();
   // The page's own images: the first `imgStartMax` request at once (a host that draws the page
