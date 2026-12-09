@@ -1004,9 +1004,9 @@ def domOpM (id op : Nat) (q : String) : Op String := do
     let st ← get
     match q.splitOn "\x00" with
     | ["c"] =>
-      set { st with auxiliaries := st.auxiliaries.map fun a => if a.el == id then { a with closed := true } else a }
+      set { st with auxiliaries := st.auxiliaries.map fun (a : Auxiliary) => if a.el == id then { a with closed := true } else a }
       return ""
-    | ["s"] => return (if st.auxiliaries.any fun a => a.el == id && a.closed then "1" else "0")
+    | ["s"] => return (if st.auxiliaries.any fun (a : Auxiliary) => a.el == id && a.closed then "1" else "0")
     | ["o", target, feats, url] =>
       let f := L4Factoidal.HTML.WindowOpen.features feats
       let open_ := st.auxiliaries.filter (!·.closed)
@@ -1036,8 +1036,9 @@ def domOpM (id op : Nat) (q : String) : Op String := do
         let st ← get
         let st := openAuxiliary st el url
         set { st with consumeActivation := true,
-                      auxiliaries := st.auxiliaries.push { el, opener := !f.noopener, referrer,
-                        name := L4Factoidal.HTML.WindowOpen.newName target f.noopener } }
+                      auxiliaries := st.auxiliaries.push
+                        { el := el, opener := !f.noopener, referrer := referrer,
+                          name := L4Factoidal.HTML.WindowOpen.newName target f.noopener } }
         return (if f.noopener then "n" else s!"a{el}")
     | _ => throw (-2)
   | 172 =>
