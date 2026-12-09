@@ -2271,7 +2271,7 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
         let now := h.time.sync h.loop.clock
         -- the window is the one of the asking document (`a 0`, 0 for the page)
         let key := Hosts.Dom.traversableOf h.dom (Hosts.Dom.nodeDoc h.dom.dom (a 0))
-        let ds := if a 1 == 170 || a 1 == 163 || a 1 == 158 then
+        let ds := if a 1 == 170 || a 1 == 163 || a 1 == 125 then
           { h.dom with transientActive := L4Factoidal.HTML.UserActivation.isActive (h.activationOf key) now, consumeActivation := false }
           else h.dom
         let h := { h with dom := emptyDomHost }

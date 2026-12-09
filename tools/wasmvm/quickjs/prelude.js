@@ -4578,14 +4578,14 @@
     return l;
   };
   // "Location-object navigate" (HTML §7.10.5) of navigable `target` (an element; 0 the page) by
-  // the running script's document: Lean decides (node_query 158, HTML.Frames.allowedToNavigate)
+  // the running script's document: Lean decides (node_query 125, HTML.Frames.allowedToNavigate)
   // and queues the navigation; a refusal is a SecurityError. Answers "1" (queued) or "p" (the
   // page, which the caller navigates as its own Location does).
   const locationNavigate = (target, v) => {
     const str = String(v), u = resolveURL(str, scriptBase());
     if (u === null) throw new DOMException(`Failed to set the 'href' property on 'Location': '${str}' is not a valid URL.`, 'SyntaxError');
     const d = docGet(), from = d !== null && d !== document ? nodeId(d) : 0;
-    const r = n.query(from, 158, String(target) + '\u0000' + u);
+    const r = n.query(from, 125, String(target) + '\u0000' + u);
     if (r === '0') throw new DOMException(`Failed to set the 'href' property on 'Location': The current window does not have permission to navigate the target frame to '${u}'.`, 'SecurityError');
     return r;
   };
