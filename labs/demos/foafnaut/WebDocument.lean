@@ -1897,7 +1897,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
             ("argument",.string url),("refreshSettings",.bool true)]
           return some (JSON.Json.object [("route",.string "command"),("preference",preference)]).toString
         -- The pod's access token: a command for the host (Keychain), never a profile value.
-        if let some token := WebRoute.podTokenForm site document base url method target activated then
+        if let some field := WebRoute.podTokenForm site document base url method target activated then
+          -- The field shows `podTokenMask` when a token is saved: unchanged, it keeps the token.
+          let some token := WebRoute.podTokenEdit field | return some "{}"
           let preference : JSON.Json := .object [("action",.string "podToken"),
             ("argument",.string token.trimAscii.toString),("refreshSettings",.bool true)]
           return some (JSON.Json.object [("route",.string "command"),("preference",preference)]).toString

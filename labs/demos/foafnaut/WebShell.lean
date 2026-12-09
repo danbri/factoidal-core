@@ -2536,7 +2536,7 @@ def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool
   "saved before are not copied to the pod. http is allowed only for a pod on this network.</p>" ++
   "<input id=\"pod\" name=\"pod\" type=\"url\" maxlength=\"4096\" placeholder=\"https://pod.example/bookmarks/\" value=\"" ++
   esc pod ++ "\"> <button type=\"submit\">Save pod address</button></form>" ++
-  "<p><strong>" ++ (if token then "Access token: set" else "Access token: not set") ++ "</strong></p>" ++
+  "<p><strong>" ++ (if token then "Pod token: set" else "Pod token: not set") ++ "</strong></p>" ++
   "<form method=\"get\" action=\"foafnaut://settings\">" ++
   "<label for=\"token\">Access token (optional)</label>" ++
   "<p class=\"dim\">A bearer token for a pod that needs one. " ++
@@ -2552,8 +2552,14 @@ def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool
    else if platform == "macos" then "It is kept in the macOS Keychain. "
    else "It is kept in the iOS Keychain. ") ++
   "It is sent only to addresses under the pod address. A pod that lets in the app with no login " ++
-  "needs none. Save an empty field to remove the token.</p>" ++
-  "<input id=\"token\" name=\"token\" type=\"password\" maxlength=\"4096\" autocomplete=\"off\"> " ++
+  "needs none. " ++
+  (if token then "The dots stand for the saved token, not its length. Type a new token to replace it. " else "") ++
+  "Save an empty field to remove the token.</p>" ++
+  -- `token` is only a fact ("a token is saved"): the value is in the Keychain or the token file
+  -- and never reaches this function. The mask is fixed (`WebRoute.podTokenMask`, issue
+  -- https://github.com/danbri/factoidal-core/issues/1555); submitted unchanged it keeps the token.
+  "<input id=\"token\" name=\"token\" type=\"password\" maxlength=\"4096\" autocomplete=\"off\"" ++
+  (if token then " value=\"" ++ WebRoute.podTokenMask ++ "\"" else "") ++ "> " ++
   "<button type=\"submit\">Save token</button></form>"
 
 #guard (podSettingsHTML "" false "").contains "<strong>Bookmarks: stored on this device</strong>"
@@ -2563,7 +2569,13 @@ def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool
   (podSettingsHTML "https://pod.example/b/" false "" true "keychain" "macos").contains "the macOS Keychain"
 #guard (podSettingsHTML "https://pod.example/b/" true "reachable" true).contains "<strong>Bookmarks: stored at pod.example</strong>"
 #guard (podSettingsHTML "https://pod.example/b/" true "").contains "<strong>Bookmarks: stored on this device (pod pod.example saved"
-#guard (podSettingsHTML "https://pod.example/b/" true "reachable").contains "<strong>Access token: set</strong>"
+#guard (podSettingsHTML "https://pod.example/b/" true "reachable").contains "<strong>Pod token: set</strong>"
+#guard (podSettingsHTML "https://pod.example/b/" false "").contains "<strong>Pod token: not set</strong>"
+-- Issue https://github.com/danbri/factoidal-core/issues/1555: the field holds the fixed mask
+-- when a token is saved, and no value when none is.
+#guard (podSettingsHTML "https://pod.example/b/" true "").contains
+  ("name=\"token\" type=\"password\" maxlength=\"4096\" autocomplete=\"off\" value=\"" ++ WebRoute.podTokenMask ++ "\">")
+#guard !(podSettingsHTML "https://pod.example/b/" false "").contains WebRoute.podTokenMask
 #guard (podSettingsHTML "https://pod.example/b/" false "HTTP 401").contains "<strong>Pod: not reachable (HTTP 401)</strong>"
 #guard (podSettingsHTML "" false "").contains "placeholder=\"https://pod.example/bookmarks/\""
 #guard !(podSettingsHTML "\"><script>" false "").contains "<script>"

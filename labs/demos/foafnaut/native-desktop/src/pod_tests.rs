@@ -347,7 +347,10 @@ fn a_desktop_bookmark_reaches_the_pod_and_a_phone_reads_it() -> Result<()> {
         assert!(html.contains("not in a system keyring"), "Linux token text");
         store.save_pod_token(&mut page, "t0k")?;
         assert!(crate::settings::source(&mut page, true, Some(&store), &crate::settings::Preferences::default())?
-            .contains("Access token: set"));
+            .contains("Pod token: set"));
+        // Issue 1555: the field shows a fixed mask, never the token.
+        assert!(!crate::settings::source(&mut page, true, Some(&store), &crate::settings::Preferences::default())?
+            .contains("t0k"), "the token is in the Settings source");
         assert!(!std::fs::read_to_string(profile_dir.join("state.json"))?.contains("t0k"));
         assert!(!std::fs::read_to_string(profile_dir.join("pod.json"))?.contains("t0k"));
         store.save_pod_token(&mut page, "")?;

@@ -391,7 +391,7 @@ syncing or copying until that works." Work: https://github.com/danbri/factoidal-
 
 - Settings, section "Bookmarks pod" (`WebShell.podSettingsHTML`): the address field says what goes
   there (the URL of an LWS or Solid container, with a placeholder), and state lines in the
-  `name: value` form: `Bookmarks: ...`, `Access token: set` or `not set`, and `Pod: reachable` or
+  `name: value` form: `Bookmarks: ...`, `Pod token: set` or `not set`, and `Pod: reachable` or
   `Pod: not reachable (reason)` once the host has a fact about the pod.
 - The address is checked in Lean (`WebState.podAddress`): https, or http only for a host of the
   local network (`privateHost`: loopback, `.local`, RFC 1918, link-local, IPv6 ULA), no user name,

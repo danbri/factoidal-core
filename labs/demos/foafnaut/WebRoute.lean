@@ -722,6 +722,27 @@ def podTokenForm (site : Site) (document base url method target : String) (activ
       some (decodeQuery (field.drop 6).toString)
     else none
 
+/-- The fixed text of the token field when a token is saved (issue
+https://github.com/danbri/factoidal-core/issues/1555; owner, 2026-12-09, verbatim: "It says \"set\"
+but we should see the form field filled out with *********"). Eight U+2022 characters: it does not
+depend on the token, so the page never shows its length or a character of it. A bearer token
+(RFC 6750 §2.1, `b64token`) is ASCII, so no token contains U+2022. -/
+def podTokenMask : String := "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"
+
+/-- The token change that a submitted field gives: `none` keeps the saved token (the field holds
+only mask characters, the person did not edit it); else the new token, with every mask character
+removed (an edit replaces the whole token; "" removes it). -/
+def podTokenEdit (field : String) : Option String :=
+  if !field.isEmpty && field.all (· == '\u2022') then none
+  else some (String.ofList (field.toList.filter (· != '\u2022')))
+
+#guard podTokenMask.length == 8 && podTokenMask.all (· == '\u2022')
+#guard podTokenEdit podTokenMask == none
+#guard podTokenEdit "\u2022\u2022\u2022" == none
+#guard podTokenEdit "" == some ""
+#guard podTokenEdit "abc" == some "abc"
+#guard podTokenEdit (podTokenMask ++ "new") == some "new"
+
 theorem podTokenForm_untrusted (site : Site) (document base url method target : String)
     (h : document ≠ pageURL site "settings") (activated : Bool) :
     podTokenForm site document base url method target activated = none := by
