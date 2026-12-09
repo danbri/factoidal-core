@@ -1993,6 +1993,14 @@ by the WebDriver session (https://github.com/danbri/factoidal-core/issues/1547),
 BiDi endpoint next; (2) WebDriver Send Keys to a file input may read local files, only in runs started with the
 `--dangerously-` WebDriver option (a risk token in Lean, `skills/lean-risk-flags`).
 
+Owner, 2026-12-09, verbatim: "We should finish test262 and get wpt for html and css into high 90s before
+targeting specific socials. Oh also search engines." Order: Test262 complete on BubblePopJS, and WPT `html/` and
+`css/` in the high 90s (share of Chrome's passing subtests), before work aimed at specific social sites. The
+survey of YouTube and the Instagram, X and Facebook login pages only measures until then. Coordinator's reading,
+not the owner's words: search engines (results pages of Google, Bing and DuckDuckGo) join the measured target
+pages under the same rule. State at the 02:05 UTC full run: `html/` 94.83%, `css/` 89.75% of Chrome's passes;
+Test262 at 14:10 UTC: 49,148 pass (out of 53,795), 91.36%.
+
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
 
 Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we
