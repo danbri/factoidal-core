@@ -366,3 +366,19 @@ DSA (https://github.com/danbri/factoidal/issues/1224) and ECDSA P-384/P-521
 real use, and the verified libraries that exist (no verified DSA is known; NSS ships HACL\*-generated
 `Hacl_P384`/`Hacl_P521`, upstream HACL\* does not):
 `docs/designissues/2026-11-17-xmldsig-dsa-p384-p521-status.md`.
+
+## libcrux for ML-KEM and ML-DSA (owner, 2026-12-09)
+
+Owner, 2026-12-09, verbatim: "libcrux approved". Cryspen libcrux may supply the ML-KEM and ML-DSA
+primitives of page WebCrypto, beside HACL\* (HACL\* at the pin has neither). Same rules as HACL\*:
+pinned, unmodified, provenance and licence recorded, decisions in Lean, constant-time checks on the
+compiled code.
+
+- Vendored: `third_party/libcrux/` (tag `libcrux-ml-kem-v0.0.12`, commit `24330863`), provenance and
+  what libcrux states is proved: `third_party/libcrux/PROVENANCE.md`. The proofs are partial; the C is
+  generated from the Rust and the translation is not verified.
+- Boundary: `formal/lean4/ffi/libcrux_pqc.c` (shape of `ffi/hacl_webcrypto.c`). Known-answer test:
+  `python3 tests/crypto/libcrux_mlkem_kat.py` (NIST files of libcrux, 200 cases).
+- At the pin the C extraction has ML-KEM-768 and ML-KEM-1024 only; ML-DSA C is ML-DSA-65 only and is
+  C++. ML-KEM-512, ML-DSA-44 and ML-DSA-87 stay refused.
+- Tracking: https://github.com/danbri/factoidal-core/issues/1551.
