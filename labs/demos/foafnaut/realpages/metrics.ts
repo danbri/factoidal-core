@@ -175,6 +175,6 @@ const REFUSALS:[string,RegExp][]=[
 ];
 export function siteRefusal(text:string):{kind:string;text:string}[]{
   const out:{kind:string;text:string}[]=[];
-  for(const [kind,re] of REFUSALS){const m=re.exec(text);if(m)out.push({kind,text:text.slice(Math.max(0,m.index-40),m.index+m[0].length+40).replace(/\s+/g," ").trim()});}
+  for(const [kind,re] of REFUSALS){const m=re.exec(text);if(m)out.push({kind,text:text.slice(Math.max(0,m.index-40),m.index+m[0].length).replace(/\s+/g," ").trim()});}
   return out;
 }

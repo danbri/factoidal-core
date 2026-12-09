@@ -35,6 +35,16 @@ or only the one that renders well enough to be measured?).
   is `unreachable`; offline, a page with no snapshot is. A run that ends by a signal or an error of the
   browser is a `crash`: a hard failure offline.
 
+- **Live-only pages (issue 1600).** A page with `live_only` has no snapshot by rule (its site's terms or
+  robots.txt): it is left out of offline runs, gets no probe fetch and no retry (the engine's own load is
+  the one fetch of a run), and on macOS no scroll run and no Chrome picture. `on_request` pages run only
+  when `--only` names them. The YouTube watch page and the Instagram, X and Facebook login pages are such
+  pages; no login is attempted and no credentials are used. On Linux a live-only run records its responses
+  (replay.ts record mode), gives the document's HTTP chain, script errors with the names they show missing
+  (`missing_apis`), `site-refused` for a document status of 400 or more or bot-check words, and a CPU raster
+  picture replayed from the record; the record is then deleted. Measured state, ranked gaps and plan:
+  [`docs/designissues/2026-12-09-video-and-social-sites.md`](../../docs/designissues/2026-12-09-video-and-social-sites.md).
+
 ## Run it locally (macOS)
 
 ```bash
