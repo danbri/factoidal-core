@@ -68,6 +68,7 @@ foaf_wasm_check() {
 check "wasm/build.sh --check" foaf_wasm_check
 # The Spinal Tap page's queries and inlined results match its Wikidata snapshot (no network).
 check "spinal-tap-snapshot.py" python3 "$LAB/tools/spinal-tap-snapshot.py" --check
+check "portfolio-evidence.py" python3 "$LAB/../../../tools/portfolio-evidence.py" --check
 if [ -x "$LAB/.build/web-render/web-render-native" ]; then
   check "check-demo-pages.py" python3 "$LAB/../../../tools/check-demo-pages.py" "$LAB/.build/web-render/web-render-native"
 else

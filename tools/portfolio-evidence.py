@@ -39,7 +39,8 @@ ISSUE = "https://github.com/danbri/factoidal-core/issues/"
 # The demos in order. A page is listed only when it is in this list with listed=True and its
 # Linux check passed (evidence.json "captures"). Order: record section 2.
 DEMOS = [
-    {"id": "01-score", "part": "Part 1. Standards competence", "title": "The Web Platform Tests score", "listed": True},
+    {"id": "01-score", "part": "Part 1. Standards competence", "title": "The Web Platform Tests score", "listed": True,
+     "claim": "wpt-claim", "phones": {}},
 ]
 PARTS = ["Part 1. Standards competence", "Part 2. The real web on phones",
          "Part 3. What no other browser has", "Part 4. Evidence"]
@@ -360,9 +361,32 @@ def nav(ev, page_id):
     return " ".join(links)
 
 
+def evidence_table(ev):
+    out = []
+    caps, lay = ev.get("captures", {}), ev.get("layout", {})
+    for d in listed(ev):
+        claim = FRAGMENTS[d["claim"]](ev).replace('<p class="claim">', "<p>")
+        c = caps[d["id"]]
+        checks = [f'Drawn by the engine on Linux (engine commit <code>{c["engine_commit"][:8]}</code>) at desktop '
+                  f'and phone width: pictures not blank, no script error.']
+        if d["id"] in lay and d.get("layout_claim"):
+            v = lay[d["id"]].get("variants", {})
+            parts = [f'{k}: {100*x["box_agreement_mean"]:.0f}% of boxes within 4 CSS px, '
+                     f'{100*x["pixel_diff_mean"]:.1f}% of pixels differ' for k, x in v.items()]
+            if parts:
+                checks.append("Compared with Chromium (tools/layout-diff.py): " + "; ".join(parts) + ".")
+        phones = d.get("phones", {})
+        checks.append("Phones: " + (", ".join(f"{k}: {esc(v)}" for k, v in phones.items()) if phones else "not checked yet") + ".")
+        out.append(f'<h2><a href="{d["id"]}.html">{esc(d["title"])}</a></h2>\n{claim}\n'
+                   f'<p class="caption">{" ".join(checks)}</p>')
+    if not out:
+        out.append("<p>No page is listed yet.</p>")
+    return "\n".join(out)
+
+
 FRAGMENTS = {
     "wpt-claim": wpt_claim, "wpt-big": wpt_big, "wpt-trend": wpt_trend,
-    "wpt-dirs": wpt_dirs, "wpt-compare": wpt_compare, "wpt-source": wpt_source, "contents": contents,
+    "wpt-dirs": wpt_dirs, "wpt-compare": wpt_compare, "evidence-table": evidence_table, "wpt-source": wpt_source, "contents": contents,
 }
 
 MARK = re.compile(r"(<!-- evidence:([a-z0-9-]+) -->)(.*?)(<!-- /evidence -->)", re.S)
