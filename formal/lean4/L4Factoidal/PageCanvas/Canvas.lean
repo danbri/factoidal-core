@@ -124,6 +124,9 @@ structure Store where
   taint : Taint := {}
   /-- The host draws the page's element canvases on its GPU (`gpuCanvas`, issue 1502). -/
   gpu : Bool := false
+  /-- Font faces that page scripts added (CSS Font Loading 3 §2.1 `FontFace`, loaded and added to
+  `document.fonts`), by family key (`Text.familyKey`); a later face of a family replaces it. -/
+  faces : Array (String × SfntProfile.Font) := #[]
   deriving Inhabited
 
 /-- One command of a batch: the display list of a canvas. -/
@@ -159,6 +162,9 @@ inductive Cmd where
   | patternTransform (id : Nat) (m : Matrix)
   | bitmapNew (id : Nat) (kind src : Nat) (key : String) (data : ByteArray) (sx sy sw sh : Float)
   | release (kind id : Nat)
+  /-- A font face of a page script (`FontFace` loaded, CSS Font Loading 3): its family and its
+  font file. -/
+  | faceAdd (family : String) (data : ByteArray)
   deriving Inhabited
 
 /-! ### The current canvas while a batch runs
@@ -667,13 +673,24 @@ def setterOf (r : Run) : Cmd → Option (DrawState → DrawState)
   | .lang t => some fun s => { s with lang := t }
   | _ => none
 
+/-- The faces of page scripts (`Store.faces`) for a canvas `font` family list, in the order of
+the list (CSS Font Loading 3 §2.4: a FontFace in `document.fonts` is a font source of its family). -/
+def scriptFaces {α : Type} (faces : Array (String × α)) (family : String) : Array α :=
+  if faces.isEmpty then #[] else
+  ((family.splitOn ",").map Text.familyKey).foldl (fun out n => out ++ (faces.filter (·.1 == n)).map (·.2)) #[]
+
+-- a family list takes the script faces of its families, in its order; no face of another family
+#guard scriptFaces #[("canvastest", 1), ("x", 2)] "\"CanvasTest\", serif" == #[1]
+#guard scriptFaces #[("a", 1), ("b", 2)] "b, a" == #[2, 1]
+#guard scriptFaces (#[] : Array (String × Nat)) "a" == #[]
+
 /-- The text of `s` shaped with the state's font, kept for later frames. -/
 def Run.shape (r : Run) (font : Font) (s : String) : Run × Option Text.Shaped :=
   let key := font.text ++ "\x00" ++ s
   match r.store.shaped.get? key with
   | some w => (r, some w)
   | none =>
-    match Text.shape r.env.fonts font s (r.env.familyFaces font.family) with
+    match Text.shape r.env.fonts font s (scriptFaces r.store.faces font.family ++ r.env.familyFaces font.family) with
     | some w =>
       let cache := if r.store.shaped.size ≥ 1024 then {} else r.store.shaped
       ({ r with store := { r.store with shaped := cache.insert key w } }, some w)
@@ -971,6 +988,12 @@ def Run.step (r : Run) (cmd : Cmd) : Run :=
     match b with
     | some b => { r with store := { r.store with bitmaps := bound (r.store.bitmaps.insert id b) } }
     | none => r
+  | .faceAdd family data =>
+    -- the shaped text cache goes: a family may now draw with the new face
+    let key := Text.familyKey family
+    match SfntProfile.Font.read data family "" with
+    | .ok f => { r with store := { r.store with faces := ((r.store.faces.filter (·.1 != key)).push (key, f)), shaped := {} } }
+    | .error e => { r with errors := r.errors.push ("FontFace " ++ family ++ ": " ++ e) }
   | .release kind id =>
     match kind with
     | 1 => { r with store := { r.store with gradients := r.store.gradients.erase id } }

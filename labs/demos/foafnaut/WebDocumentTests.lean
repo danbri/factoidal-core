@@ -567,6 +567,7 @@ private def svgNatural := WebRender.vectorPictureNatural svgFile.toUTF8
 #guard svgNatural.map (fun b => (b.rgba.extract ((5*20+5)*4) ((5*20+5)*4+4)).toList) == some [255,0,0,255]
 #guard svgNatural.map (fun b => (b.rgba.extract ((5*20+15)*4) ((5*20+15)*4+4)).toList) == some [0,0,0,0]
 #guard (WebRender.vectorPictureNatural "not an image".toUTF8).isNone
+#guard (WebRender.vectorPictureNatural "<svg xmlns='http://www.w3.org/2000/svg' width='0' height='10'><rect width='10' height='10'/></svg>".toUTF8).isNone
 -- The image an `img` shows (2026-11-14; before, its `src` alone): chosen from `srcset` and the
 -- `source` elements of a `picture`, passing over formats the engine does not decode.
 private def keysOf (html : String) : List String :=

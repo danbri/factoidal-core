@@ -522,14 +522,32 @@ def Xhr.forRealm (x : Xhr) (r : Response) : Response :=
   else if x.hidesScript r then scriptRaw r else r
 
 /-- What the engine keeps of answer `r` for itself: the whole answer of an opaque classic
-script, else nothing. -/
+script (it runs the bytes by the request's handle); the whole answer of an image element's
+request (HTML §4.12.5.1.14: a canvas draws the image's pixels, which only the engine reads;
+the realm gets `imageRaw`); else nothing. -/
 def Xhr.keep (x : Xhr) (r : Response) : Option Response :=
-  if x.hidesScript r then some r else none
+  if x.hidesScript r then some r
+  else if x.raw && x.destination == "image" then some r
+  else none
 
 /-- Object `x` with answer `r`: the realm's response (`forRealm`) and the engine's copy
 (`keep`). -/
 def Xhr.withAnswer (x : Xhr) (r : Response) : Xhr :=
   { x with response := some (x.forRealm r), kept := x.keep r }
+
+/-- The bytes of the last ok answer (status 200 to 299) the engine keeps for an image element's
+request of `url` (`Xhr.keep`): what a canvas draws for an image of that URL (`Hosts.Page.canvasEnvOf`). -/
+def keptImageIn (xs : Array Xhr) (url : String) : Option ByteArray :=
+  (xs.reverse.find? fun x => x.raw && x.destination == "image" && x.url == url &&
+    (x.kept.map fun r => 200 ≤ r.status && r.status < 300).getD false).bind fun x => x.kept.map (·.body)
+
+-- an image element's ok answer is kept for the engine; a fetch's is not, nor a 404 image
+#guard (keptImageIn #[({ url := "u", raw := true, destination := "image" } : Xhr).withAnswer
+  { status := 200, statusText := "OK", url := "u", headers := [], body := "png".toUTF8 }] "u").map (·.size) == some 3
+#guard (keptImageIn #[({ url := "u" } : Xhr).withAnswer
+  { status := 200, statusText := "OK", url := "u", headers := [], body := "png".toUTF8 }] "u").isNone
+#guard (keptImageIn #[({ url := "u", raw := true, destination := "image" } : Xhr).withAnswer
+  { status := 404, statusText := "", url := "u", headers := [], body := "x".toUTF8 }] "u").isNone
 
 /-- The bytes object `x` holds for answer `r` (both copies), for `held`. -/
 def Xhr.heldFor (x : Xhr) (r : Response) : Nat :=
@@ -551,10 +569,15 @@ theorem forRealm_script_noninterference (x : Xhr) (r r' : Response) (hr : x.raw 
 `forRealm` of it, and an answer the engine keeps is exactly one `forRealm` hides. -/
 theorem withAnswer_response (x : Xhr) (r : Response) :
     (x.withAnswer r).response = some (x.forRealm r) ∧
-      ((x.withAnswer r).kept.isSome = true → x.hidesScript r = true) := by
+      ((x.withAnswer r).kept.isSome = true →
+        x.hidesScript r = true ∨ (x.raw && x.destination == "image") = true) := by
   refine ⟨rfl, fun h => ?_⟩
   simp only [Xhr.withAnswer, Xhr.keep] at h
-  split at h <;> simp_all
+  split at h
+  · exact Or.inl (by assumption)
+  · split at h
+    · exact Or.inr (by assumption)
+    · simp at h
 
 #guard (scriptRaw { status := 200, statusText := "OK", url := "https://b.example/s.js", headers := [("Content-Type", "text/javascript")], body := "secret".toUTF8, tainting := "opaque" }).body.size == 0
 #guard (scriptRaw { status := 404, statusText := "", url := "", headers := [], body := .empty, tainting := "opaque" }).status == 0

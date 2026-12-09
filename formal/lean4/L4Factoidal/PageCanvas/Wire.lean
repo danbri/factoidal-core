@@ -183,7 +183,7 @@ def arity : Nat → Option Nat
   | 62 => some 2 | 63 => some 2 | 64 => some 8
   | 70 => some 2 | 71 => some 1 | 72 => some 2 | 73 | 74 | 75 => some 4
   | 76 | 77 => some 4 | 80 => some 10 | 81 => some 9
-  | 90 => some 8 | 92 => some 7 | 93 => some 9 | 94 => some 2
+  | 90 => some 8 | 92 => some 7 | 93 => some 9 | 94 => some 2 | 95 => some 3
   | _ => none
 
 def rule (x : Float) : FillRule := if x == 1 then .evenodd else .nonzero
@@ -270,6 +270,8 @@ def decode (p : Parts) : Except String (Array Cmd) := do
           .bitmapNew (nat (g 0)) 5 0 "" (p.tail.extract off (off + nat (g 7))) (g 3) (g 4) (g 5) (g 6)
         else .bitmapNew (nat (g 0)) kind (nat (g 2)) (str (g 2)) ByteArray.empty (g 3) (g 4) (g 5) (g 6)
       | 94 => .release (nat (g 0)) (nat (g 1))
+      -- faceAdd: family (string index), tail offset, length
+      | 95 => .faceAdd (str (g 0)) (p.tail.extract (nat (g 1)) (nat (g 1) + nat (g 2)))
       | _ => .beginPath
     out := out.push cmd
     i := i + 1 + size

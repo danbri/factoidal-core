@@ -536,6 +536,14 @@ def vectorPictureNatural (bytes : ByteArray) : Option Rendering.Bitmap :=
       if xml.length > NativeSVG.maxInputChars then throw "SVG image exceeds 1048576 characters"
       let root ← XML.parseNamespaceView xml
       let .element _ attrs _ := root | throw "SVG image has no root element"
+      -- a natural width or height of 0 is an image with no pixels: a canvas draws nothing and
+      -- `createPattern` answers null (HTML §4.12.5.1.14, "has no natural dimensions")
+      match NativeSVGForgiving.naturalSize attrs with
+      | (some nw, _, _) => if nw <= 0 then throw "SVG image has a natural width of 0"
+      | _ => pure ()
+      match NativeSVGForgiving.naturalSize attrs with
+      | (_, some nh, _) => if nh <= 0 then throw "SVG image has a natural height of 0"
+      | _ => pure ()
       let (w,h) := NativeSVGForgiving.imageSize attrs
       if w == 0 || h == 0 || w*h > NativeSVGForgiving.maxImagePixels then throw "SVG image size out of range"
       let draw : Option String → Except String ByteArray := fun ground => do

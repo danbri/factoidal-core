@@ -3556,7 +3556,9 @@
       if (v instanceof ImageData) return new ImageData(new Uint8ClampedArray(v.data), v.width, v.height, { colorSpace: v.colorSpace });
       return undefined;
     };
-    return { CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D, OffscreenCanvas, Path2D, ImageData, pixelsOf, decodeImage, cloneImage,
+    // a FontFace of the page, loaded: its family and font file for canvas text (op 95, PageCanvas Cmd.faceAdd)
+    const addFace = (family, bytes) => { q.push(95, str(family), tail(bytes), bytes.length); later(); };
+    return { CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D, OffscreenCanvas, Path2D, ImageData, pixelsOf, decodeImage, cloneImage, addFace,
       ImageBitmap, CanvasGradient, CanvasPattern, TextMetrics, DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, createImageBitmap,
       context: (canvas, options) => contextFor(CanvasRenderingContext2D, canvas, nodeId(canvas), canvasSize(canvas, 'width', 300), canvasSize(canvas, 'height', 150), true, options),
       resized: canvas => { const id = nodeId(canvas); q.push(2, id, canvasSize(canvas, 'width', 300), canvasSize(canvas, 'height', 150), 1); selected = id; later(); },
@@ -16902,24 +16904,78 @@
     if (!m) throw new DOMException(`'${font}' is not a valid font`, 'SyntaxError');
     const names = m[1].split(',').map(x => x.trim().replace(/^(['"])(.*)\1$/, '$2').toLowerCase());
     const chars = [...String(text)].map(c => c.codePointAt(0));
-    return facesNow().filter(face => names.includes(face.family.toLowerCase()) &&
+    return allFaces().filter(face => names.includes(face.family.toLowerCase()) &&
       chars.some(c => faceRanges(face).some(([lo, hi]) => lo <= c && c <= hi)));
   };
+  // FontFace (CSS Font Loading 3 §2.1): a face that a script makes from a `url()` source or
+  // from bytes. Its file is fetched by load(); a loaded face is given to the canvas text of the
+  // page (PageCanvas Store.faces, which Lean parses and chooses from by family). The face's
+  // descriptors are kept as given; the document's own text does not use script faces yet.
+  const faceState = new WeakMap(), scriptFaces = new Set();
+  const faceOf = f => { const st = faceState.get(f); if (!st) throw new TypeError('Illegal invocation'); return st; };
+  const giveFace = (face, bytes) => {
+    const st = faceOf(face);
+    try { c2d().addFace(st.family, bytes); } catch {}
+    st.status = 'loaded'; st.res(face);
+  };
+  const failFace = (face, e) => { const st = faceOf(face); st.status = 'error'; st.rej(e); };
+  class FontFace {
+    constructor(family, source, descriptors = {}) {
+      if (arguments.length < 2) throw new TypeError("Failed to construct 'FontFace': 2 arguments required.");
+      const d = descriptors === null || descriptors === undefined ? {} : descriptors;
+      const st = { family: String(family), status: 'unloaded', url: null, style: String(d.style ?? 'normal'), weight: String(d.weight ?? 'normal'),
+        stretch: String(d.stretch ?? 'normal'), unicodeRange: String(d.unicodeRange ?? 'U+0-10FFFF'), variant: 'normal',
+        featureSettings: String(d.featureSettings ?? 'normal'), display: String(d.display ?? 'auto') };
+      st.loaded = new Promise((res, rej) => { st.res = res; st.rej = rej; });
+      st.loaded.catch(() => {});
+      faceState.set(this, st);
+      if (typeof source === 'string') {
+        const m = /url\(\s*(['"]?)([^'")]+)\1\s*\)/.exec(source);
+        if (m) st.url = new URL(m[2], document.baseURI).href;
+        else { st.status = 'error'; st.rej(new DOMException("Failed to construct 'FontFace': The source provided could not be parsed as a value list.", 'SyntaxError')); }
+      } else if (source instanceof ArrayBuffer || ArrayBuffer.isView(source)) {
+        const bytes = source instanceof ArrayBuffer ? new Uint8Array(source.slice(0)) : new Uint8Array(source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength));
+        st.status = 'loading';
+        giveFace(this, bytes);
+      } else { st.status = 'error'; st.rej(new DOMException('The source is not a string or a buffer.', 'SyntaxError')); }
+    }
+    get family() { return faceOf(this).family; }
+    get style() { return faceOf(this).style; }
+    get weight() { return faceOf(this).weight; }
+    get stretch() { return faceOf(this).stretch; }
+    get unicodeRange() { return faceOf(this).unicodeRange; }
+    get variant() { return faceOf(this).variant; }
+    get featureSettings() { return faceOf(this).featureSettings; }
+    get display() { return faceOf(this).display; }
+    get status() { return faceOf(this).status; }
+    get loaded() { return faceOf(this).loaded; }
+    load() {
+      const st = faceOf(this);
+      if (st.status !== 'unloaded' || st.url === null) return st.loaded;
+      st.status = 'loading';
+      fetch(st.url).then(r => { if (!r.ok) throw new DOMException('The font file could not be fetched.', 'NetworkError'); return r.arrayBuffer(); })
+        .then(b => giveFace(this, new Uint8Array(b)), e => failFace(this, e instanceof DOMException ? e : new DOMException(String(e && e.message || e), 'NetworkError')));
+      return st.loaded;
+    }
+  }
+  def('FontFace', FontFace);
+  const allFaces = () => [...facesNow(), ...scriptFaces];
   class FontFaceSet extends EventTarget {
     constructor(key) { if (key !== fontKey) throw new TypeError('Illegal constructor'); super(); }
-    get status() { return 'loaded'; }
-    get size() { return facesNow().length; }
-    get ready() { return fontsReady; }
+    get status() { return [...scriptFaces].some(f => faceOf(f).status === 'loading') ? 'loading' : 'loaded'; }
+    get size() { return allFaces().length; }
+    // ready: after the faces of the set that are loading (CSS Font Loading 3 §2.4)
+    get ready() { const pend = [...scriptFaces].filter(f => faceOf(f).status === 'loading').map(f => faceOf(f).loaded.catch(() => {})); return pend.length ? Promise.all(pend).then(() => this) : fontsReady; }
     check(font, text = ' ') { if (arguments.length < 1) throw new TypeError('check: 1 argument required');
       return matchingFaces(font, text).every(f => f.status === 'loaded'); }
     load(font, text = ' ') { if (arguments.length < 1) throw new TypeError('load: 1 argument required');
       try { return Promise.resolve(matchingFaces(font, text).filter(f => f.status === 'loaded')); } catch (e) { return Promise.reject(e); } }
-    has(face) { return facesNow().includes(face); }
-    add() { return this; }
-    delete() { return false; }
-    clear() {}
-    forEach(f, self) { for (const face of facesNow()) f.call(self, face, face, this); }
-    *entries() { for (const f of facesNow()) yield [f, f]; } *keys() { yield* facesNow(); } *values() { yield* facesNow(); }
+    has(face) { return allFaces().includes(face); }
+    add(face) { faceOf(face); scriptFaces.add(face); return this; }
+    delete(face) { return scriptFaces.delete(face); }
+    clear() { scriptFaces.clear(); }
+    forEach(f, self) { for (const face of allFaces()) f.call(self, face, face, this); }
+    *entries() { for (const f of allFaces()) yield [f, f]; } *keys() { yield* allFaces(); } *values() { yield* allFaces(); }
   }
   define(FontFaceSet.prototype, Symbol.iterator, FontFaceSet.prototype.values);
   Object.defineProperty(FontFaceSet.prototype, Symbol.toStringTag, { value: 'FontFaceSet', configurable: true });
