@@ -1,0 +1,30 @@
+/* Foafnaut portfolio: one style sheet for every page (docs/designissues/2026-12-09-portfolio.md). */
+html { background: #fbfaf7; color: #1d2330; }
+body { margin: 0 auto; max-width: 760px; padding: 20px 18px 48px; font-family: sans-serif;
+  font-size: 17px; line-height: 1.5; }
+a { color: #1f4fa8; }
+nav.trail { font-size: 15px; color: #5a6272; border-bottom: 1px solid #dcd8cf; padding-bottom: 8px; }
+nav.trail a { margin-right: 10px; }
+.part { font-size: 14px; letter-spacing: 1px; text-transform: uppercase; color: #8a5a12; margin: 28px 0 4px; }
+h1 { font-size: 30px; line-height: 1.2; margin: 0 0 14px; color: #14213d; }
+h2 { font-size: 21px; margin: 32px 0 8px; color: #14213d; }
+p.claim { font-size: 21px; line-height: 1.4; margin: 0 0 18px; padding: 14px 16px;
+  background: #ffffff; border-left: 5px solid #1f4fa8; }
+.figure { background: #ffffff; border: 1px solid #dcd8cf; padding: 12px; margin: 12px 0; }
+.figure svg { display: block; width: 100%; height: auto; }
+.caption { font-size: 15px; color: #5a6272; margin-top: 6px; }
+.big { font-size: 40px; font-weight: bold; color: #14213d; line-height: 1.1; }
+.big span { display: block; font-size: 16px; font-weight: normal; color: #5a6272; line-height: 1.4; }
+.big { margin: 10px 0 14px; }
+table.data { border-collapse: collapse; width: 100%; font-size: 15px; background: #ffffff; }
+table.data th, table.data td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e6e2da; }
+table.data th { background: #eef1f6; }
+table.data td.n, table.data th.n { text-align: right; }
+.evidence { font-size: 15px; background: #f2f0ea; padding: 10px 14px; margin: 18px 0; }
+.evidence h2 { font-size: 17px; margin: 0 0 6px; }
+.limit { font-size: 15px; background: #fff6e0; border-left: 5px solid #c98a12; padding: 10px 14px; margin: 18px 0; }
+ol.parts li { margin: 0 0 12px; }
+ol.parts li span { display: block; font-size: 15px; color: #5a6272; }
+nav.next { margin-top: 36px; border-top: 1px solid #dcd8cf; padding-top: 10px; font-size: 15px; }
+nav.next a { margin-right: 14px; }
+code { font-size: 15px; }
