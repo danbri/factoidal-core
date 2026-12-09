@@ -228,7 +228,7 @@ def rFun : Nat → Frames → Bool → FunDef → R FunDef
   | 0, _, _, f => pure f
   | n + 1, fs, decl, f => do
     match f with
-    | .mk name params rest body vars usesArgs strict kind gen async _ =>
+    | .mk name params rest body vars usesArgs strict kind gen async info0 =>
       -- `arguments` whose only use is to read `arguments.length`: the function is resolved
       -- as if it did not use `arguments` (no arguments object, the plain slot frame), with
       -- `Expr.argCount` for each read. Any other use, a direct `eval`, or a `with`, and it
@@ -238,7 +238,7 @@ def rFun : Nat → Frames → Bool → FunDef → R FunDef
       let candidate := usesArgs && kind != .arrow && !gen && !async && !names.contains "arguments"
       let start ← get
       if candidate then
-        let f' : FunDef := .mk name params rest body vars false strict kind gen async default
+        let f' : FunDef := .mk name params rest body vars false strict kind gen async { (default : FunInfo) with source := info0.source }
         let (r, own) ← rFunAs n fs decl true f'
         if !own.argsOther && !own.dynamic && own.argsLen > 0 then return r
         set start
@@ -251,7 +251,7 @@ def rFunAs : Nat → Frames → Bool → Bool → FunDef → R (FunDef × St)
   | 0, _, _, _, f => pure (f, {})
   | n + 1, fs, decl, rewrite, f => do
     match f with
-    | .mk name params rest body vars usesArgs strict kind gen async _ =>
+    | .mk name params rest body vars usesArgs strict kind gen async info0 =>
       let outer ← get
       -- a function has its own `arguments`, an arrow function shares its parent's
       let arrow := kind == .arrow
@@ -282,7 +282,8 @@ def rFunAs : Nat → Frames → Bool → Bool → FunDef → R (FunDef × St)
           index := FunInfo.indexOf frame
           nParams := params.length
           plain := plainParams f
-          frameLocal := !inner.closure && !inner.dynamic && !gen && !async }
+          frameLocal := !inner.closure && !inner.dynamic && !gen && !async
+          source := info0.source }
       let fd : FunDef := .mk name params' rest' body' vars usesArgs strict kind gen async info
       let dynamic := inner.dynamic
       if (← get).counting then

@@ -6694,9 +6694,15 @@ def callNativeObjectProto (core : CoreFn H) (r : Realm) (id : Native) (thisV : V
     | .functionProtoToString =>
       match thisV with
       | .obj id => match (← getObj id).kind with
-        -- the engine keeps no source text of functions (§20.2.3.5 step 2 wants it): the
-        -- NativeFunction form instead, which Test262's assertToStringOrNativeFunction accepts
-        | .closure f .. => pure (.str s!"function {f.name.getD ""}() {"{"} [native code] }")
+        -- §20.2.3.5 step 2: the function's [[SourceText]] (`FunInfo.source`, recorded by the
+        -- parser); a function with none (made by the engine, a class constructor, a function of
+        -- a decoded realm) gives the NativeFunction form, which Test262's
+        -- assertToStringOrNativeFunction accepts
+        | .closure f .. =>
+          match f with
+          | .mk _ _ _ _ _ _ _ _ _ _ info =>
+            if info.source.isEmpty then pure (.str s!"function {f.name.getD ""}() {"{"} [native code] }")
+            else pure (.str info.source)
         | .native _ | .bound .. => pure (.str "function () { [native code] }")
         -- a callable Proxy (§20.2.3.5 step 3): a NativeFunction string
         | .proxy .. =>

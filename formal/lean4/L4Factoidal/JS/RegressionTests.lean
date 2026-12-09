@@ -26,6 +26,16 @@ regular expression: 19 of these 46 scripts gave a SyntaxError (for example
 -- A `/` after the `)` of an `if`, `while`, `for` or `with` header, after `else` and `do`, after a
 -- `case` label and after the `}` of a block starts a regular expression literal.
 #guard out "var s = 'x'; if (s) /x/.test(s); print(1)" == ["1"]
+-- Function.prototype.toString gives the source text (§20.2.3.5, FunInfo.source); Node prints
+-- the same lines (https://github.com/danbri/factoidal-core/issues/1556)
+#guard out "print((() => 1 + 2).toString())" == ["() => 1 + 2"]
+#guard out "function f(a, b) { return a + b }\nprint(f.toString())" == ["function f(a, b) { return a + b }"]
+#guard out "var o = { m(x) { return x }, get g() { return 1 } }; print(o.m.toString()); print(Object.getOwnPropertyDescriptor(o, 'g').get.toString())" == ["m(x) { return x }", "get g() { return 1 }"]
+#guard out "print((async (a) => { await a }).toString())" == ["async (a) => { await a }"]
+#guard out "class C { static m() { return 2 } }; print(C.m.toString())" == ["m() { return 2 }"]
+#guard out "print((function (a = () => 0) { return a }).toString())" == ["function (a = () => 0) { return a }"]
+#guard out "print((async function* g() {}).toString())" == ["async function* g() {}"]
+#guard out "print(eval('(x => x * 2)').toString())" == ["x => x * 2"]
 #guard out "var n = 0; for (var i = 0; i < 2; i++) /a/.test('a') ? n++ : 0; print(n)" == ["2"]
 #guard out "if (1) {} /re/.test('re'); print(2)" == ["2"]
 #guard out "function q() {} /stmt/.test('a'); print(3)" == ["3"]

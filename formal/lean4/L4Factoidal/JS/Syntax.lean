@@ -233,6 +233,12 @@ structure FunInfo where
   function shares it, so a name that the layout does not have is found absent with one hash
   and not with a comparison for each name. -/
   index : Option (Std.HashMap String Nat) := none
+  /-- The function's source text (ECMA-262 §10.2 [[SourceText]], read by
+  `Function.prototype.toString`, §20.2.3.5): the characters of the source from the start of the
+  function's first token to the end of its body. "" when the parser did not record it (a
+  function the engine made, a class constructor, a function of a decoded realm): then
+  `toString` gives the NativeFunction form. -/
+  source : String := ""
   deriving Inhabited
 
 /-- Layouts with more names than this get an index (the same limit as `envIndexed` for an

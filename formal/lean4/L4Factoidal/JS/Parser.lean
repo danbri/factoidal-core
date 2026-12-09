@@ -78,6 +78,11 @@ structure PState where
   `parseBody` reads next is a static block. -/
   fieldInit : Bool := false
   staticNext : Bool := false
+  /-- The token where the function literal that `parseFunction`, `parseBody` or
+  `parseArrowBody` reads next starts (`markFn`): the start of its source text (§10.2
+  [[SourceText]]). Each of them takes it and clears it, so a function nested in the parameters
+  or body records its own. -/
+  fnStart : Option Nat := none
   /-- The classes around the current position, and the private names used in the class
   being read that it has not been seen to declare yet (§15.7.1: AllPrivateIdentifiersValid).
   `privAny`: code of a direct `eval`, which may use the private names of the classes around
@@ -137,6 +142,21 @@ Test262 run allocated, `docs/bubblepopjs-heap.md`, step 7). -/
 @[inline] def peek : P Token := do let s ← get; pure (s.toks.getD s.pos default)
 @[inline] def peekAt (k : Nat) : P Token := do let s ← get; pure (s.toks.getD (s.pos + k) default)
 @[inline] def advance : P Unit := modify fun s => { s with pos := s.pos + 1 }
+
+/-- The function literal that is parsed next starts at the current token (`PState.fnStart`). -/
+def markFn : P Unit := modify fun s => { s with fnStart := some s.pos }
+
+/-- The source text of a function literal that started at token `start` and whose last token
+was the one before `s.pos` (§10.2 [[SourceText]]): to the end of a `}`, else to the start of
+the next token, without the white space before it. -/
+def sourceFrom (s : PState) (start : Nat) : String :=
+  let a := (s.toks.getD start default).pos
+  let last := s.toks.getD (s.pos - 1) default
+  let b := if last.kind == .punct && last.text == "}" then last.pos + 1
+    else min (s.toks.getD s.pos default).pos s.src.size
+  let b := if b ≤ a then s.src.size else b
+  let cs := (s.src.extract a b).toList.reverse.dropWhile (fun c => c == ' ' || c == '\n' || c == '\r' || c == '\t')
+  String.ofList cs.reverse
 def isP (t : Token) (p : String) : Bool := t.kind == .punct && t.text == p
 def isK (t : Token) (k : String) : Bool := t.kind == .kw && t.text == k
 @[inline] def atP (p : String) : P Bool := do pure (isP (← peek) p)
@@ -652,6 +672,7 @@ def parseStmt : Nat → P Stmt
         addLex (ds.flatMap Decl.names)
         semi; return .decl .constK ds
       | "function" =>
+        markFn
         advance
         let gen ← eatP "*"
         let name ← bindingName
@@ -782,6 +803,7 @@ def parseStmt : Nat → P Stmt
         addLex (ds.flatMap Decl.names)
         semi; return .decl .letK ds
       if t.text == "async" && isK t2 "function" && !t2.nl then
+        markFn
         advance; advance
         let g ← eatP "*"
         let name ← bindingName
@@ -1026,6 +1048,7 @@ def parseFunction : Nat → Option String → FunKind → Nat → P FunDef
   | n + 1, name, kind, gen => do
     expectP "("
     let outer ← get
+    modify fun s => { s with fnStart := none }
     -- at a module's top level `await` is an operator (`tla`), but not in the parameters of a
     -- function there, which are not module code's top level (§16.2.1.6.1: the early error of
     -- `await` in a FormalParameters does not see the module's [+Await])
@@ -1034,7 +1057,7 @@ def parseFunction : Nat → Option String → FunKind → Nat → P FunDef
                              inParams := gen != 0, awaitReserved := gen == 2 || gen == 3 }
     let (ps, rest) ← parseMethodParams n (kind != FunKind.normal) (kind == FunKind.ctor true)
     modify fun s => { s with inGen := outer.inGen, inAsync := outer.inAsync, tla := outer.tla,
-                             inParams := outer.inParams, awaitReserved := outer.awaitReserved }
+                             inParams := outer.inParams, awaitReserved := outer.awaitReserved, fnStart := outer.fnStart }
     parseBody n name ps rest kind gen
 
 /-- The parameter list of a function that is not an arrow function: `arguments` there is the
@@ -1049,10 +1072,10 @@ def parseMethodParams : Nat → Bool → Bool → P (List PatElem × Option Pat)
     -- (§15.4.1, §15.7.1: HasDirectSuper of a method that is not the constructor).
     -- (a function boundary: `await` of an enclosing static block is an identifier again)
     modify fun s => { s with fieldInit := false, superCall := superCallOk, superProp := method, newTargetOk := true,
-                             awaitReserved := false }
+                             awaitReserved := false, fnStart := none }
     let r ← parseParams n #[]
     modify fun s => { s with fieldInit := o.fieldInit, superCall := o.superCall, superProp := o.superProp,
-                             newTargetOk := o.newTargetOk, awaitReserved := o.awaitReserved }
+                             newTargetOk := o.newTargetOk, awaitReserved := o.awaitReserved, fnStart := o.fnStart }
     return r
 
 /-- A parameter list after `(`, to the `)` (consumed): patterns with initialisers
@@ -1089,7 +1112,8 @@ def parseBody : Nat → Option String → List PatElem → Option Pat → FunKin
       fail "a function with a 'use strict' directive needs a simple parameter list"
     if (strict || kind == .arrow || kind == .method || !simple) && names.eraseDups.length != names.length then
       fail "duplicate parameter name not allowed in this context"
-    set { outer with vars := #[], varSet := {}, realVars := #[], usesArgs := false, strict, inFun := true, loops := 0,
+    let start := outer.fnStart
+    set { outer with fnStart := none, vars := #[], varSet := {}, realVars := #[], usesArgs := false, strict, inFun := true, loops := 0,
                      breakables := 0, labels := [],
                      inGen := gen == 1 || gen == 3, inAsync := gen == 2 || gen == 3, tla := false,
                      depth := 0, topDepth := 1, lexStack := [names], pending := #[],
@@ -1111,8 +1135,11 @@ def parseBody : Nat → Option String → List PatElem → Option Pat → FunKin
                      pending := outer.pending, fieldInit := outer.fieldInit, staticNext := false,
                      staticBody := outer.staticBody, awaitReserved := outer.awaitReserved, inParams := outer.inParams,
                      superCall := outer.superCall, superProp := outer.superProp, newTargetOk := outer.newTargetOk }
+    let source := match start with
+      | some k => sourceFrom inner k
+      | none => ""
     return FunDef.mk name params rest body inner.vars.toList (usesArgs && !arrow) strict kind
-      (gen == 1 || gen == 3) (gen == 2 || gen == 3) {}
+      (gen == 1 || gen == 3) (gen == 2 || gen == 3) { source }
 
 /-- An arrow function after its parameters and `=>`. -/
 def parseArrowBody : Nat → List PatElem → Option Pat → Nat → P Expr
@@ -1127,14 +1154,18 @@ def parseArrowBody : Nat → List PatElem → Option Pat → Nat → P Expr
       fail "'eval' or 'arguments' cannot be a parameter in strict mode code"
     if names.eraseDups.length != names.length then
       fail "duplicate parameter name not allowed in this context"
-    set { outer with vars := #[], varSet := {}, inFun := true, inAsync := coro == 2, inGen := false, tla := false,
+    let start := outer.fnStart
+    set { outer with fnStart := none, vars := #[], varSet := {}, inFun := true, inAsync := coro == 2, inGen := false, tla := false,
                      inParams := false, awaitReserved := false }
     let e ← parseAssign n false
     let inner ← get
+    let source := match start with
+      | some k => sourceFrom inner k
+      | none => ""
     set { inner with vars := outer.vars, varSet := outer.varSet, inFun := outer.inFun, inAsync := outer.inAsync,
                      inGen := outer.inGen, tla := outer.tla, inParams := outer.inParams,
                      awaitReserved := outer.awaitReserved }
-    return .func (FunDef.mk none params rest [.ret (some e)] inner.vars.toList false outer.strict .arrow false (coro == 2) {})
+    return .func (FunDef.mk none params rest [.ret (some e)] inner.vars.toList false outer.strict .arrow false (coro == 2) { source })
 
 def parseExpr : Nat → Bool → P Expr
   | 0, _ => fail "parser fuel exhausted"
@@ -1175,22 +1206,27 @@ def parseAssign : Nat → Bool → P Expr
     -- arrow functions
     if (t.kind == .ident || (t.kind == .kw && t.text == "yield")) && isP t2 "=>" && !t2.nl then
       if t.text == "async" then fail "async functions are not supported"
-      advance; advance
+      markFn; advance; advance
       return ← parseArrowBody n [.mk (.id t.text) none] none 0
     if isP t "(" && arrowAhead (← get).toks (← get).pos then
+      let st0 := (← get).pos
       advance
       let (ps, rest) ← parseParams n #[]
       expectP "=>"
+      modify fun s => { s with fnStart := some st0 }
       return ← parseArrowBody n ps rest 0
     if t.kind == .ident && t.text == "async" && !t2.nl && t2.kind == .ident && isP (← peekAt 2) "=>" then
+      markFn
       advance
       let x ← bindingName
       expectP "=>"
       return ← parseArrowBody n [.mk (.id x) none] none 2
     if t.kind == .ident && t.text == "async" && !t2.nl && isP t2 "(" && arrowAhead (← get).toks ((← get).pos + 1) then
+      let st0 := (← get).pos
       advance; advance
       let (ps, rest) ← parseParams n #[]
       expectP "=>"
+      modify fun s => { s with fnStart := some st0 }
       return ← parseArrowBody n ps rest 2
     let lhs ← parseCond n noIn
     match assignOp (← peek) with
@@ -1432,6 +1468,7 @@ def parsePrimary : Nat → P Expr
       return .template t.tmpl.cooked.toList subs
     | .ident =>
       if t.text == "async" && !t.escaped && isK (← peekAt 1) "function" && !(← peekAt 1).nl then
+        markFn
         advance; advance
         let g ← eatP "*"
         let name ← if (← peek).kind == .ident then pure (some (← bindingName)) else pure none
@@ -1459,6 +1496,7 @@ def parsePrimary : Nat → P Expr
       | "true" => advance; return .bool true
       | "false" => advance; return .bool false
       | "function" =>
+        markFn
         advance
         let gen ← eatP "*"
         -- a function expression's name is in its own scope: `await` of an enclosing static
@@ -1594,6 +1632,9 @@ def parseObject : Nat → List PropDef → P (List PropDef)
     if ← atP "}" then advance; return acc.reverse
     let t ← peek
     let t2 ← peekAt 1
+    -- a method's source text starts at its first token (§15.4: the MethodDefinition)
+    let st0 := (← get).pos
+    let mark : P Unit := modify fun s => { s with fnStart := some st0 }
     let p ← do
       if isP t "..." then
         advance; pure (PropDef.spread (← parseAssign n false))
@@ -1602,6 +1643,7 @@ def parseObject : Nat → List PropDef → P (List PropDef)
         advance
         let k ← parsePropKey n
         expectP "("
+        mark
         let (ps, rest) ← parseMethodParams n true false
         if !accessorParamsOk (t.text == "get") ps.length rest.isSome then fail "wrong number of accessor parameters"
         let f ← parseBody n none ps rest .method 0
@@ -1611,6 +1653,7 @@ def parseObject : Nat → List PropDef → P (List PropDef)
         let k ← parsePropKey n
         expectP "("
         let og := (← get).inGen
+        mark
         let (ps, rest) ← parseMethodParams n true false
         let f ← parseBody n none ps rest .method 1
         modify fun s => { s with inGen := og }
@@ -1621,6 +1664,7 @@ def parseObject : Nat → List PropDef → P (List PropDef)
         let k ← parsePropKey n
         expectP "("
         let og := (← get).inAsync
+        mark
         let (ps, rest) ← parseMethodParams n true false
         let f ← parseBody n none ps rest .method (if g then 3 else 2)
         modify fun s => { s with inAsync := og }
@@ -1642,6 +1686,7 @@ def parseObject : Nat → List PropDef → P (List PropDef)
         let k ← parsePropKey n
         if ← atP "(" then
           advance
+          mark
           let (ps, rest) ← parseMethodParams n true false
           pure (PropDef.init k (.func (← parseBody n none ps rest .method 0)))
         else
@@ -1762,6 +1807,8 @@ def parseMembers : Nat → Bool → Option FunDef → List Member → P (Option 
       modify fun s => { s with staticNext := true }
       let f ← parseBody n none [] none .method 0
       return ← parseMembers n derived ctor (.mk true .staticBlock (.lit "") f :: acc)
+    -- a method's source text starts after `static` (§15.7: the MethodDefinition)
+    let st0 := (← get).pos
     let t ← peek
     let t2 ← peekAt 1
     let gen := isP t "*"
@@ -1786,6 +1833,8 @@ def parseMembers : Nat → Bool → Option FunDef → List Member → P (Option 
     if ← atP "(" then
       advance
       let isCtor := !static && !accessor && (kt.kind == .ident || kt.kind == .kw || kt.kind == .str) && kt.text == "constructor"
+      -- a class constructor's source text is the class's (§20.2.3.5): not recorded here
+      if !isCtor then modify fun s => { s with fnStart := some st0 }
       let (ps, rest) ← parseMethodParams n true (isCtor && derived)
       if isCtor then
         if ctor.isSome then fail "a class may only have one constructor"
