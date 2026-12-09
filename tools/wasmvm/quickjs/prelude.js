@@ -3454,6 +3454,12 @@
     };
     const createImageBitmap = (img, ...a) => new Promise((resolve, reject) => {
       try {
+        // the ImageBitmapOptions (HTML §8.10 createImageBitmap step 3): "If options's
+        // resizeWidth or resizeHeight is present and is 0, then return a promise rejected with
+        // an InvalidStateError"
+        const opts = a.length >= 5 ? a[4] : a.length === 1 ? a[0] : undefined;
+        if (opts !== undefined && opts !== null && typeof opts === 'object' && (opts.resizeWidth === 0 || opts.resizeHeight === 0))
+          throw new DOMException('The resize width or height is 0.', 'InvalidStateError');
         let sx = NaN, sy = NaN, sw = NaN, sh = NaN;
         if (a.length >= 4) {
           [sx, sy, sw, sh] = a.slice(0, 4).map(Number);
