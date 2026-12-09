@@ -550,6 +550,10 @@ structure Limits where
   (`WebAudio.Api.State.autoplay`, `Risk.audioWithoutActivation`). Made only from the engine's
   start request (`labs/demos/foafnaut/WebScripts.lean`, `audioLimits`), never by a page. -/
   autoplay : Option (Risk.Accepted .audioWithoutActivation) := none
+  /-- The popup blocker (`HTML.WindowOpen.newAllowed`, `Hosts.Dom.State.popupBlocker`): on unless
+  the engine's start request has `allowPopups: true` (the WPT runner's setting, as browsers' WPT
+  configurations turn their blockers off). Never set by a page. -/
+  popupBlocker : Bool := true
   deriving Inhabited
 
 /-- The exports of the module, by function address. -/
@@ -2215,9 +2219,18 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
           let (st, r) := Hosts.Dom.answerStr mem st (a 4) (a 5) answer
           ({ h with dom, reads }, st, r)
         else
-        let ds := h.dom
+        -- ops 170 (a form's `_blank`) and 174 (`window.open`) read the window's transient
+        -- activation (`HTML.UserActivation`, which page script cannot set) and may consume it
+        -- (`HTML.WindowOpen`; HTML §7.3.1.7 step 8)
+        let now := h.time.sync h.loop.clock
+        let ds := if a 1 == 170 || a 1 == 174 then
+          { h.dom with transientActive := L4Factoidal.HTML.UserActivation.isActive h.web.activation now, consumeActivation := false }
+          else h.dom
         let h := { h with dom := emptyDomHost }
         let (dom, answer) := Hosts.Dom.domOp ds (a 0) (a 1) q
+        let h := if dom.consumeActivation then
+          { h with web := { h.web with activation := L4Factoidal.HTML.UserActivation.consume h.web.activation } } else h
+        let dom := { dom with consumeActivation := false, transientActive := false }
         -- 169 writes an input's value or `value` attribute, except when it reads ("v")
         let writes := Hosts.Dom.treeOps.contains (a 1) || (a 1 == Hosts.Dom.valueOp && !q.startsWith "v")
         let reads := if writes then nodeQueryWrote h.reads ds.dom (a 0) (a 1) q else h.reads
@@ -3258,13 +3271,13 @@ def start (m : Module') (dom : Arena) (url : String) (scripts : Array (Nat × St
   let (dom, framed) := graftFrames dom frames
   let s : Session ← match m.base with
     | some b =>
-      let domHost : DomHost := { dom, commandLimit := lim.commands, logLimit := lim.logs, frames := framed, framing := lim.frames, hostLoads := lim.hostLoads, selfOrigin := origins.map (·.1), parentOrigin := origins.map (·.2) }
+      let domHost : DomHost := { dom, commandLimit := lim.commands, logLimit := lim.logs, frames := framed, framing := lim.frames, hostLoads := lim.hostLoads, popupBlocker := lim.popupBlocker, selfOrigin := origins.map (·.1), parentOrigin := origins.map (·.2) }
       let host : Host := { dom := domHost, reads, time, web := { entropy := lim.entropy, docEncoding := lim.encoding } }
       pure { b with host, limits := lim, steps := 0 }
     | none => do
       let s ← instantiatePage m dom lim
       let web : Hosts.WebApi.State := { entropy := lim.entropy, docEncoding := lim.encoding }
-      let dh := { s.host.dom with frames := framed, framing := lim.frames, hostLoads := lim.hostLoads, selfOrigin := origins.map (·.1), parentOrigin := origins.map (·.2) }
+      let dh := { s.host.dom with frames := framed, framing := lim.frames, hostLoads := lim.hostLoads, popupBlocker := lim.popupBlocker, selfOrigin := origins.map (·.1), parentOrigin := origins.map (·.2) }
       pure { s with host := { s.host with dom := dh, reads, time, web } }
   let s := { s with host := { s.host with dom := { s.host.dom with gpu := L4Factoidal.PageGpu.State.empty lim.gpuPage lim.gpuReplay } } }
   -- the documents the embedder gave for frames are recorded for `Hosts.Dom.nodeReachable`

@@ -688,8 +688,10 @@ export async function engineBackend(fetcher?:Pick<ReturnType<typeof wptFetcher>,
         if(bytes)try{engine.imageLoad(bytes,key,key);}catch{/* refused */}
       }
     // navigations:true: this runner loads frames' URLs (scriptSession action `frame`).
+    // allowPopups:true: the popup blocker is off (Lean's HTML.WindowOpen.newAllowed), as Chrome's WPT runs pass
+    // --disable-popup-blocking and Firefox's set dom.disable_open_during_load=false (issue 1538).
     let turn=start(html,{action:"start",url,resources,...layout,commandLimit:200000,logLimit:100000,instructionsPerMs:scriptRate,...(encoding?{encoding}:{}),
-      navigations:true,...(permitAudio?{dangerouslyPermitAudio:true}:{}),...(http?{network:true,pageAddress:"127.0.0.1"}:{}),...(pagePolicy?{referrerPolicy:pagePolicy}:{}),...(pageCsp?{csp:pageCsp}:{}),...(pageCspReportOnly?{cspReportOnly:pageCspReportOnly}:{}),...(scriptEngine==="bubblepop"?{engine:"bubblepop"}:{})});
+      navigations:true,allowPopups:true,...(permitAudio?{dangerouslyPermitAudio:true}:{}),...(http?{network:true,pageAddress:"127.0.0.1"}:{}),...(pagePolicy?{referrerPolicy:pagePolicy}:{}),...(pageCsp?{csp:pageCsp}:{}),...(pageCspReportOnly?{cspReportOnly:pageCspReportOnly}:{}),...(scriptEngine==="bubblepop"?{engine:"bubblepop"}:{})});
     // The engine's page requests in flight (each from one turn): http.fetch to wptserve.
     type NetWire={id:number;method:string;url:string;headers:[string,string][];bodyBase64?:string};
     const inflight=new Map<number,Promise<{id:number;answer:Record<string,unknown>}>>();

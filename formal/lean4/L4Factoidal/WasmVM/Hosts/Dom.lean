@@ -178,6 +178,10 @@ structure Auxiliary where
   el : Nat
   opener : Bool
   referrer : String
+  /-- Its target name (HTML §7.3.1.7): `window.open`'s target, "" for `_blank` or noopener. -/
+  name : String := ""
+  /-- `close()` was called (HTML §7.2.2.1 "is closing"): `closed` is true. -/
+  closed : Bool := false
   deriving Repr, BEq, Inhabited
 
 /-- The host's state: the arena and what the page asked for. -/
@@ -258,6 +262,15 @@ structure State where
   /-- The embedder loads URLs for frames (it answers `navigations`). Without it, a frame
   whose `src` is a URL keeps its `about:blank` document and gets its `load` event. -/
   hostLoads : Bool := false
+  /-- The popup blocker (`HTML.WindowOpen.newAllowed`): on unless the engine's start request
+  turns it off (`Page.Limits.popupBlocker`). -/
+  popupBlocker : Bool := true
+  /-- The page's window has transient activation (`HTML.UserActivation.isActive`): set by
+  `Hosts.Page` before ops 170 and 174 only, from the activation that page script cannot set. -/
+  transientActive : Bool := false
+  /-- Ops 170 and 174 made a new top-level traversable: `Hosts.Page` consumes the window's user
+  activation (HTML §7.3.1.7 step 8) and clears this. -/
+  consumeActivation : Bool := false
   /-- The window's `load` event waits for frames that are still loading (HTML §8.4 "the
   end": the document's load event is delayed by its iframes' navigations). -/
   loadWaits : Bool := false
@@ -1430,6 +1443,26 @@ def connectFrames (s : State) (inserted : Array Nat) : State := Id.run do
           s := noteFrameDoc s'' k doc
         | _ => pure ()
   return s
+
+/-- A new auxiliary navigable for `window.open` (HTML §7.2.2.1 step 12; `Auxiliary`): the
+`iframe` element `el`, in no document, gets its browsing context with an `about:blank` document
+at once (as `connectFrames` gives one), so the WindowProxy has a document before the embedder
+loads `url` ("" keeps `about:blank` and gives its `load` event). The document takes the page's
+base URL and policies (it is "created by" the page). -/
+def openAuxiliary (s : State) (el : Nat) (url : String) : State :=
+  let s := s.ensureBases
+  let (d, doc) := s.dom.graft aboutBlank
+  let info := frameFor s (docFrame s 0) el
+  let withBase := { s with
+    bases := { s.bases with
+      about := s.bases.about.push (doc, s.documentBase 0)
+      aboutPolicies := s.bases.aboutPolicies.push (doc,
+        (s.baseContext 0).policyURL.getD (s.baseContext 0).url, (s.baseContext 0).policies) } }
+  match addCommand withBase (.frameDocument el "" false doc) d with
+  | (s', .values #[.i32 0]) =>
+    noteFrameDoc { s' with frames := s'.frames.push (el, doc), frameInfo := s'.frameInfo.push (el, info),
+                           navigations := s'.navigations.push (el, url) } el doc
+  | _ => s
 
 /-- A frame's document from its source: `about:blank` for "", else what the HTML parser
 makes of it, or with `xml` the XML parser (an XHTML document; a parse error gives the
