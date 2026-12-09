@@ -302,3 +302,44 @@ browser", not "What no other browser has"; the SPARQL page is "A SPARQL query pa
 that the browser includes a SPARQL engine whose page shows the plan of a query on a small sample;
 the data of the removed pages 1.1 and 3e is taken out of `evidence.json` (the figures stay in
 section 7).
+
+## 9. The equation page (issue 1593)
+
+Issue: https://github.com/danbri/factoidal-core/issues/1593 (equation page from XML data, XSLT 4.0
+and TOAN). Owner, 2026-12-09, verbatim: "Does our TOAN (think of a number) do enough sympy stuff that
+it can manipulate expressions and compute with them? Eg data xsltd into variable bindings, plotted in
+animated svg, tweak the equations visually or even editor for visual mathml?" then "Yes start those
+sessions".
+
+Page: `pages/portfolio/09-equation.xml` with the stylesheet `09-equation.xsl`. The XML holds the
+equation f(x) = a x^3 + b x + c as Content MathML and the values of a, b and c. The browser runs the
+XSLT 4.0 stylesheet (the `<?xml-stylesheet?>` path, `WebXslt.lean`), which calls TOAN to substitute
+the constants, differentiate, take a finite sum and evaluate at 49 points with exact fractions, and
+writes an HTML page: an SVG plot of f and f' with a point that moves along each curve
+(`animateTransform`), and the formulas as Presentation MathML. Range inputs, each with a "−" and a
+"+" button, choose the constants.
+
+How a page reaches TOAN (the choice, made by the session that built the page):
+
+- Before this, a page script could not call TOAN: page JavaScript has no API to the engine's
+  operations, and `XSLTProcessor` is XSLT 1.0.
+- Chosen: TOAN as XPath 4.0 extension functions in the namespace `urn:factoidal:toan`
+  (`formal/lean4/L4Factoidal/XPath4/Toan.lean`), reached through the extension hook that the EXPath
+  modules use (`EXPath/Hook.lean`), with signatures in `XPath4/Catalog.lean`. XPath 4.0 §2.2.4
+  allows functions of a host in a namespace of its own. Any XSLT 4.0 or XQuery 4.0 program in the
+  engine can call them; every algebra decision stays in Lean; no host changes.
+- Not chosen: a `foafnaut://` page (each host keeps a list of pages and calls, so it changes the
+  Deno, Rust, iOS and Android hosts), and a global object for page scripts (not available in other
+  browsers, and a new surface of the page API).
+- The page script only shows one of the prepared combinations (125: five values for each
+  constant). It does no algebra. Every curve and formula is computed by the stylesheet when the page
+  loads.
+
+Functions: `toan:simplify`, `diff`, `subst`, `sum`, `product`, `present`, `value`, `sample`.
+Checks and expected failures: `formal/lean4/L4Factoidal/XPath4/ToanTests.lean`. What TOAN cannot do
+(solve, integrate, factor, numeric sin/exp/ln, inexact roots):
+https://github.com/danbri/factoidal-core/issues/1594. A visual MathML editor is later work:
+https://github.com/danbri/factoidal-core/issues/1595.
+
+Test: `tools/portfolio-equation-check.ts` (engine headless: the stylesheet, the page script on
+BubblePopJS, a click on the "+" of slider a, the shown curve, formula and pixels before and after).

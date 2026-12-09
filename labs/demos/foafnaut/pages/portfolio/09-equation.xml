@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="09-equation.xsl"?>
+<!-- Portfolio page (issues https://github.com/danbri/factoidal-core/issues/1570 and
+     https://github.com/danbri/factoidal-core/issues/1593). This file is the page: data only.
+     The browser runs 09-equation.xsl, an XSLT 4.0 stylesheet, which reads the equation (Content
+     MathML) and the values of its constants, and calls the browser's computer algebra (TOAN, the
+     functions of the namespace urn:factoidal:toan) to substitute, differentiate, sum and evaluate
+     with exact fractions. The result is an HTML page with an SVG plot and MathML formulas. -->
+<equation-demo title="An equation, from data to a plot">
+  <!-- f(x) = a x^3 + b x + c, in Content MathML (MathML 3, chapter 4). -->
+  <equation name="f" var="x" from="-3" to="3" samples="48" y-from="-8" y-to="8">
+    <math xmlns="http://www.w3.org/1998/Math/MathML">
+      <apply><plus/>
+        <apply><times/><ci>a</ci><apply><power/><ci>x</ci><cn>3</cn></apply></apply>
+        <apply><times/><ci>b</ci><ci>x</ci></apply>
+        <ci>c</ci>
+      </apply>
+    </math>
+  </equation>
+  <!-- The constants. The range input of each one steps through its values, which are exact
+       numbers: decimals or fractions p/q. -->
+  <constant name="a" values="-1 -1/2 0 1/2 1" default="1/2"/>
+  <constant name="b" values="-2 -1 0 1 2" default="-2"/>
+  <constant name="c" values="-2 -1 0 1 2" default="1"/>
+  <!-- A finite sum of f over integer points. -->
+  <sum index="k" from="1" to="4"/>
+</equation-demo>

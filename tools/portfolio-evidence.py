@@ -85,6 +85,21 @@ DEMOS = [
                    ("XML Path Language (XPath) 4.0", "https://qt4cg.org/specifications/xquery-40/xpath-40.html",
                     "W3C QT4 Community Group")],
      "limits": []},
+    {"id": "09-equation", "part": "Part 3. Built into the browser", "title": "An equation, from data to a plot",
+     "listed": True, "ext": "xml",
+     "text": "An XML file holds an equation and its constants. The browser runs an XSLT 4.0 stylesheet that "
+             "calls its built-in computer algebra to substitute, differentiate, sum and evaluate with exact "
+             "fractions, and draws the plot and the formulas; sliders choose the constants.",
+     "checked": "The stylesheet run by this browser's engine and the result drawn; a test clicks a button of a "
+                "slider and checks that another curve and other formulas are shown (tools/portfolio-equation-check.ts).",
+     "standards": [("XSL Transformations (XSLT) Version 4.0", "https://qt4cg.org/specifications/xslt-40/",
+                    "W3C QT4 Community Group"),
+                   ("Mathematical Markup Language (MathML) Version 3.0, Content Markup",
+                    "https://www.w3.org/TR/MathML3/chapter4.html", "W3C"),
+                   ("Scalable Vector Graphics (SVG) 2", "https://www.w3.org/TR/SVG2/", "W3C SVG Working Group")],
+     "limits": [{"text": "The computer algebra does not solve equations, integrate or factor, and gives no numeric "
+                         "value for sin, exp or ln.", "issue": 1594},
+                {"text": "A formula is not yet edited by hand on the page.", "issue": 1595}]},
     {"id": "08-sparql", "part": "Part 3. Built into the browser", "title": "A SPARQL query page",
      "listed": True,
      "text": "The browser includes a SPARQL query engine. The page foafnaut://sparql runs a query on a small "
