@@ -40,6 +40,7 @@ anything but XPath expressions in this evaluator.
 -/
 import L4Factoidal.XPath4.Eval
 import L4Factoidal.XPath4.FeatureTests
+import L4Factoidal.XPath4.ToanTests
 import L4Factoidal.XPath4.StaticTypingTests
 import L4Factoidal.XPath4.StaticTypingTheorems
 import L4Factoidal.XSD11.Load

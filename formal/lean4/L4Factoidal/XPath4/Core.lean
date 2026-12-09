@@ -587,6 +587,8 @@ def pfxUri : String → String
   | "fn" => nsFN | "math" => nsMATH | "map" => nsMAP | "array" => nsARR | "op" => nsOP
   -- EXPath hook (`L4Factoidal.EXPath.Catalog`)
   | "bin" => "http://expath.org/ns/binary" | "file" => "http://expath.org/ns/file"
+  -- TOAN computer algebra (`XPath4.Toan`, issue https://github.com/danbri/factoidal-core/issues/1593)
+  | "toan" => "urn:factoidal:toan"
   | _ => ""
 
 def parseTy (t : String) : IType :=

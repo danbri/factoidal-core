@@ -373,8 +373,23 @@ def catalogRaw : List (String × String × String × List (String × String × O
   ("fn", "jvalue", "item()*", [("input", "jnode()?", some ".")])
 ]
 
+/-- The signatures of the TOAN computer algebra functions (namespace `urn:factoidal:toan`, the
+    implementations are `XPath4.Toan`; issue https://github.com/danbri/factoidal-core/issues/1593).
+    An expression is Content MathML as `xs:string`; a number argument is any atomic value whose
+    string is a decimal or `p/q`. -/
+def catalogToan : List (String × String × String × List (String × String × Option String)) := [
+  ("toan", "simplify", "xs:string", [("expr", "xs:string", none)]),
+  ("toan", "diff", "xs:string", [("expr", "xs:string", none), ("var", "xs:string", none)]),
+  ("toan", "subst", "xs:string", [("expr", "xs:string", none), ("var", "xs:string", none), ("value", "xs:anyAtomicType", none)]),
+  ("toan", "sum", "xs:string", [("expr", "xs:string", none), ("index", "xs:string", none), ("lo", "xs:integer", none), ("hi", "xs:integer", none)]),
+  ("toan", "product", "xs:string", [("expr", "xs:string", none), ("index", "xs:string", none), ("lo", "xs:integer", none), ("hi", "xs:integer", none)]),
+  ("toan", "present", "xs:string", [("expr", "xs:string", none)]),
+  ("toan", "value", "xs:string?", [("expr", "xs:string", none)]),
+  ("toan", "sample", "xs:double*", [("expr", "xs:string", none), ("var", "xs:string", none), ("from", "xs:anyAtomicType", none), ("to", "xs:anyAtomicType", none), ("count", "xs:integer", none)])
+]
+
 /-- EXPath hook: the signatures of the EXPath Binary and File 4.0
     functions (`L4Factoidal.EXPath.Catalog`), added to the table above. -/
-def catalogExt := L4Factoidal.EXPath.catalogRaw
+def catalogExt := L4Factoidal.EXPath.catalogRaw ++ catalogToan
 
 end L4Factoidal.XPath4

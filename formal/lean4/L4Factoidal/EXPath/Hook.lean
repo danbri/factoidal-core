@@ -13,6 +13,7 @@ execution is predictable").
 -/
 import L4Factoidal.EXPath.Binary.Lib
 import L4Factoidal.EXPath.File.Ops
+import L4Factoidal.XPath4.Toan
 
 namespace L4Factoidal.EXPath
 
@@ -33,10 +34,13 @@ def fileFnPure (loc : String) : Option LibFn :=
         | some f => (f hk env args).run' fs
         | none => err "XPST0017" ("unknown function file:" ++ loc))
 
-/-- The implementation of an EXPath Binary 4.0 or File 4.0 function. -/
+/-- The implementation of an EXPath Binary 4.0 or File 4.0 function, or of a TOAN
+    function (`XPath4.Toan`, namespace `urn:factoidal:toan`). -/
 def expathLookup (q : QN) : Option LibFn :=
   if q.uri == Binary.nsBIN then Binary.binTable.lookup q.loc
   else if q.uri == File.nsFILE then fileFnPure q.loc
-  else none
+  -- TOAN computer algebra (`urn:factoidal:toan`), issue
+  -- https://github.com/danbri/factoidal-core/issues/1593
+  else Toan.toanLookup q
 
 end L4Factoidal.EXPath
