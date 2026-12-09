@@ -37,6 +37,9 @@ and <a href="https://github.com/danbri/factoidal-core/issues/1570">issue 1570</a
 <h2><a href="08-sparql.html">A SPARQL query page</a></h2>
 <p>The browser includes a SPARQL query engine. The page foafnaut://sparql runs a query on a small sample of data and shows the plan, step by step.</p>
 <p class="caption">Checked: The answers of the built-in engine to the example queries compared with rdflib, an independent SPARQL engine, on the same data. Known limit: The browser does not yet read the linked data of a web page (JSON-LD, RDFa, microdata) into this engine; the page queries its built-in sample. (<a href="https://github.com/danbri/factoidal-core/issues/1576">issue 1576</a>).</p>
+<h2><a href="09-glyph-warp.html">Letters that bend</a></h2>
+<p>The browser draws each letter from its outline with its own engine, so a page of the browser itself can bend the letters while they move. The page foafnaut://warp does this live; web pages do not get this interface.</p>
+<p class="caption">Checked: The animation drawn frame by frame by this browser&#x27;s native engine on Linux; an engine test checks that web pages, frames and opened windows have no access to the interface, and that the page draws nothing while its motion is off. Known limit: Only the browser&#x27;s own pages have this interface; a web page cannot ask for it. (<a href="https://github.com/danbri/factoidal-core/issues/1562">issue 1562</a>).</p>
 <!-- /evidence -->
 <nav class="next"><a href="index.html">Portfolio</a></nav>
 </body>

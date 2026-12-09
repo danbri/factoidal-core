@@ -30,8 +30,8 @@ in a document of the browser itself (an address that starts with <code>foafnaut:
 a tab. A web page does not have it, a frame does not have it, and a web page that opens or frames
 foafnaut://warp cannot reach it. The engine decides this in Lean when the page's scripts start.</p>
 <!-- evidence:src-theorems-09-glyph-warp -->
-<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/labs/demos/foafnaut/WebScripts.lean#L385"><code>WebScripts.startLimits_privileged</code></a> (not in the claims register)</p><p><b>Says:</b> a session started by `startLimits` is privileged (the page global `foafnaut`, `WebApi` op 230) only when the start request&#x27;s document address is a page of the browser itself (`foafnaut://...`).</p><p><b>Does not say:</b> that the host sends the true address (the hosts load `foafnaut://` addresses only from the engine&#x27;s own page sources).</p></div>
-<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/labs/demos/foafnaut/WebScripts.lean#L1304"><code>WebScripts.frameLimits_unprivileged</code></a> (not in the claims register)</p><p><b>Says:</b> the session of every frame (a sandboxed `srcdoc` frame, a frame of another origin, the auxiliary of `window.open`) has no page global `foafnaut`, whatever the page&#x27;s limits were.</p></div>
+<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/labs/demos/foafnaut/WebScripts.lean#L386"><code>WebScripts.startLimits_privileged</code></a> (not in the claims register)</p><p><b>Says:</b> a session started by `startLimits` is privileged (the page global `foafnaut`, `WebApi` op 230) only when the start request&#x27;s document address is a page of the browser itself (`foafnaut://...`).</p><p><b>Does not say:</b> that the host sends the true address (the hosts load `foafnaut://` addresses only from the engine&#x27;s own page sources).</p></div>
+<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/labs/demos/foafnaut/WebScripts.lean#L1305"><code>WebScripts.frameLimits_unprivileged</code></a> (not in the claims register)</p><p><b>Says:</b> the session of every frame (a sandboxed `srcdoc` frame, a frame of another origin, the auxiliary of `window.open`) has no page global `foafnaut`, whatever the page&#x27;s limits were.</p></div>
 <!-- /evidence -->
 <!-- evidence:layout-limit-09-glyph-warp -->
 <div class="limit"><b>Known limits.</b> Only the browser&#x27;s own pages have this interface; a web page cannot ask for it. (<a href="https://github.com/danbri/factoidal-core/issues/1562">issue 1562</a>)</div>
@@ -39,6 +39,6 @@ foafnaut://warp cannot reach it. The engine decides this in Lean when the page's
 <!-- evidence:checked-09-glyph-warp -->
 <p class="caption">How this page was checked: The animation drawn frame by frame by this browser&#x27;s native engine on Linux; an engine test checks that web pages, frames and opened windows have no access to the interface, and that the page draws nothing while its motion is off. The results are in the <a href="https://github.com/danbri/factoidal-core/blob/main/docs/designissues/2026-12-09-portfolio.md">design record</a>.</p>
 <!-- /evidence -->
-<nav class="next"><!-- evidence:nav-09-glyph-warp --><a href="index.html">Portfolio</a> <a href="evidence.html">How the pages were checked</a><!-- /evidence --></nav>
+<nav class="next"><!-- evidence:nav-09-glyph-warp --><a href="index.html">Portfolio</a> <a href="08-sparql.html">Previous: A SPARQL query page</a> <a href="evidence.html">How the pages were checked</a><!-- /evidence --></nav>
 </body>
 </html>

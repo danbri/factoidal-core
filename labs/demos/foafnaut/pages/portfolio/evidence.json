@@ -691,6 +691,25 @@
      "script_errors": []
     }
    }
+  },
+  "09-glyph-warp": {
+   "demo": "09-glyph-warp",
+   "engine_commit": "f7714a624da3932167f803abe8573eedfc4bd873",
+   "pass": true,
+   "variants": {
+    "desktop": {
+     "colours": 8,
+     "elements": 41,
+     "pass": true,
+     "script_errors": []
+    },
+    "phone": {
+     "colours": 10,
+     "elements": 41,
+     "pass": true,
+     "script_errors": []
+    }
+   }
   }
  },
  "layout": {
