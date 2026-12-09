@@ -3384,16 +3384,21 @@
     class OffscreenCanvasRenderingContext2D { constructor() { throw new TypeError('Illegal constructor'); } }
     for (const k of Reflect.ownKeys(P)) if (k !== 'constructor') Object.defineProperty(OffscreenCanvasRenderingContext2D.prototype, k, Object.getOwnPropertyDescriptor(P, k));
     // CanvasRenderingContext2DSettings (HTML §4.12.5.1), as getContextAttributes() answers them.
+    // CanvasRenderingContext2DSettings (HTML §4.12.5.1): a dictionary, so each member is read
+    // once, in lexicographic order (WebIDL §3.2.17 "dictionary"): alpha, colorSpace, colorType,
+    // desynchronized, toneMapping, willReadFrequently.
     const settingsOf = o => {
       // getContext's options are of type any: a value that is not an object gives the defaults.
       if (o === undefined || o === null || (typeof o !== 'object' && typeof o !== 'function')) o = {};
-      const colorType = o.colorType === undefined ? 'unorm8' : String(o.colorType);
+      const alpha = o.alpha, cs = o.colorSpace, ct = o.colorType, desync = o.desynchronized, tmv = o.toneMapping, wrf = o.willReadFrequently;
+      const colorSpace = cs === undefined ? 'srgb' : spaceOf(cs, 'getContext');
+      const colorType = ct === undefined ? 'unorm8' : String(ct);
       if (colorType !== 'unorm8' && colorType !== 'float16') throw new TypeError("Failed to execute 'getContext': The provided value '" + colorType + "' is not a valid enum value of type CanvasColorType.");
-      const tm = o.toneMapping === undefined || o.toneMapping === null ? {} : o.toneMapping;
-      const mode = tm.mode === undefined ? 'standard' : String(tm.mode);
+      const tm = tmv === undefined || tmv === null ? {} : tmv;
+      const tmMode = tm.mode;
+      const mode = tmMode === undefined ? 'standard' : String(tmMode);
       if (mode !== 'standard' && mode !== 'extended') throw new TypeError("Failed to execute 'getContext': The provided value '" + mode + "' is not a valid enum value of type CanvasToneMappingMode.");
-      return { alpha: o.alpha === undefined ? true : !!o.alpha, colorSpace: o.colorSpace === undefined ? 'srgb' : spaceOf(o.colorSpace, 'getContext'),
-        colorType, desynchronized: !!o.desynchronized, willReadFrequently: !!o.willReadFrequently, toneMapping: { mode } };
+      return { alpha: alpha === undefined ? true : !!alpha, colorSpace, colorType, desynchronized: !!desync, willReadFrequently: !!wrf, toneMapping: { mode } };
     };
     const contextFor = (C, canvas, id, w, h, element, options) => {
       const settings = settingsOf(options);
@@ -3415,9 +3420,11 @@
         need(arguments.length, 1, 'getContext');
         const s = this[K]; kind = String(kind);
         if (!['2d', 'webgl', 'webgl2', 'webgpu', 'bitmaprenderer'].includes(kind)) throw new TypeError("The provided value '" + (kind) + "' is not a valid enum value of type OffscreenRenderingContextType.");
+        // the options are converted before the context mode is read (their getters may call getContext)
+        const settings = kind === '2d' ? settingsOf(options) : options;
         if (s.kind) return s.kind === kind ? s.ctx : null;
         if (kind !== '2d') return null;
-        s.kind = kind; s.ctx = contextFor(OffscreenCanvasRenderingContext2D, this, s.id, s.w, s.h, false, options);
+        s.kind = kind; s.ctx = contextFor(OffscreenCanvasRenderingContext2D, this, s.id, s.w, s.h, false, settings);
         return s.ctx;
       }
       // HTML §4.12.5.3.1: the bitmap encoded (Lean's encoder: PNG, the type it falls back to) as a Blob.
@@ -3564,7 +3571,7 @@
     };
     // a FontFace of the page, loaded: its family and font file for canvas text (op 95, PageCanvas Cmd.faceAdd)
     const addFace = (family, bytes) => { q.push(95, str(family), tail(bytes), bytes.length); later(); };
-    return { CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D, OffscreenCanvas, Path2D, ImageData, pixelsOf, decodeImage, cloneImage, addFace,
+    return { CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D, OffscreenCanvas, Path2D, ImageData, pixelsOf, decodeImage, cloneImage, addFace, settings: settingsOf,
       ImageBitmap, CanvasGradient, CanvasPattern, TextMetrics, DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, createImageBitmap,
       context: (canvas, options) => contextFor(CanvasRenderingContext2D, canvas, nodeId(canvas), canvasSize(canvas, 'width', 300), canvasSize(canvas, 'height', 150), true, options),
       resized: canvas => { const id = nodeId(canvas); q.push(2, id, canvasSize(canvas, 'width', 300), canvasSize(canvas, 'height', 150), 1); selected = id; later(); },
@@ -3607,11 +3614,14 @@
       setTimeout(() => callback.call(undefined, blob), 0);
     }, writable: true, configurable: true },
     getContext: { value(kind) {
-      // One context kind per canvas, as in HTML.
+      // HTML §4.12.5 getContext: the options are converted first (their getters may run script,
+      // even a getContext of their own), then the canvas's context mode decides; one context
+      // kind per canvas. The 2D settings are read once and passed on as plain values.
+      const options = kind === '2d' ? c2d().settings(arguments[1]) : arguments[1];
       const id = nodeId(this), held = gpuContexts.get(id);
       if (held && held.kind !== 'blank') return held.kind === kind ? held.context : null;
       let context = null;
-      if (kind === '2d') { context = c2d().context(this, arguments[1]); canvasWatch(); }
+      if (kind === '2d') { context = c2d().context(this, options); canvasWatch(); }
       else if (kind === 'webgpu') context = new GPUCanvasContext(this);
       else if (kind === 'webgl2') context = glContextFor(this, 2, arguments[1]);
       else if (kind === 'webgl' || kind === 'experimental-webgl') context = glContextFor(this, 1, arguments[1]);
