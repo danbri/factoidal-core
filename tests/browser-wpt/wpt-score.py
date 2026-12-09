@@ -112,14 +112,106 @@ class VariantRng(random.Random):
     """The generator of the variant strata (seed + 1)."""
 
 
+_DONE = {}
+
+
 def done_in(jsonl):
+    """The names with a line in a results file. Read on from where the last call stopped (the
+    runner checks every --poll seconds; a full part's file is tens of MB)."""
     try:
+        size = os.path.getsize(jsonl)
+    except OSError:
+        return set()
+    at, names = _DONE.get(jsonl, (0, set()))
+    if size < at:
+        at, names = 0, set()
+    if size > at:
         # Workers append newline-terminated JSON records. A concurrent read can
         # see part of the last record, including part of a UTF-8 character.
         with open(jsonl, "rb") as results:
-            return {json.loads(line)["file"] for line in results if line.endswith(b"\n") and line.strip()}
-    except FileNotFoundError:
-        return set()
+            results.seek(at)
+            for line in results:
+                if not line.endswith(b"\n"):
+                    break
+                at += len(line)
+                if line.strip():
+                    names.add(json.loads(line)["file"])
+        _DONE[jsonl] = (at, names)
+    return set(names)
+
+
+def proc_table():
+    """{pid: (ppid, threads)} of every process, from /proc (Linux). None where there is no
+    /proc (macOS): the watchdog is then off and the run says so once."""
+    if not os.path.isdir("/proc/self/task"):
+        return None
+    out = {}
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            with open(f"/proc/{d}/stat", "rb") as f:
+                st = f.read().decode(errors="replace")
+            # the command name is in parentheses and may hold spaces: split after the last ')'
+            rest = st[st.rindex(")") + 2:].split()
+            out[int(d)] = (int(rest[1]), int(rest[17]))
+        except (OSError, ValueError, IndexError):
+            continue
+    return out
+
+
+def tree_stats(root, table):
+    """Processes, threads and open files of `root` and every process below it."""
+    if table is None or root not in table:
+        return {"procs": 0, "threads": 0, "fds": 0}
+    kids = defaultdict(list)
+    for pid, (ppid, _) in table.items():
+        kids[ppid].append(pid)
+    todo, seen = [root], []
+    while todo:
+        pid = todo.pop()
+        seen.append(pid)
+        todo.extend(kids.get(pid, []))
+    fds = 0
+    for pid in seen:
+        try:
+            fds += len(os.listdir(f"/proc/{pid}/fd"))
+        except OSError:
+            pass
+    return {"procs": len(seen), "threads": sum(table[p][1] for p in seen if p in table), "fds": fds}
+
+
+def kill_tree(root):
+    """SIGKILL the process group of `root` and every process below it by parent links (a
+    child that left the group with setsid is found that way too)."""
+    table = proc_table()
+    pids = []
+    if table is not None:
+        kids = defaultdict(list)
+        for pid, (ppid, _) in table.items():
+            kids[ppid].append(pid)
+        todo = [root]
+        while todo:
+            pid = todo.pop()
+            pids.append(pid)
+            todo.extend(kids.get(pid, []))
+    try:
+        os.killpg(root, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+def over_limit(stats, a):
+    """The first limit a test's process tree is over, as words; None when it is under all."""
+    for key, limit in (("threads", a.max_test_threads), ("procs", a.max_test_procs), ("fds", a.max_test_fds)):
+        if limit and stats[key] > limit:
+            return f"{stats[key]} {'processes' if key == 'procs' else 'open files' if key == 'fds' else 'threads'} (limit {limit})"
+    return None
 
 
 def cmd_run(a):
@@ -142,26 +234,41 @@ def cmd_run(a):
                      "two runs cannot share one machine's WPT ports")
         except OSError:
             pass
-        server = subprocess.Popen([sys.executable, os.path.abspath(__file__), "serve", "--wpt-root", a.wpt_root, "--state", a.dir],
-                                  stdout=subprocess.DEVNULL, stderr=open(os.path.join(a.dir, "wptserve.log"), "a"))
+        server = start_server(a)
         a.extra = ["--wptserve"] + a.extra
-        for _ in range(120):
-            if server.poll() is not None:
-                sys.exit("wptserve exited at start (see wptserve.log in --dir)")
-            try:
-                socket.create_connection(("127.0.0.1", 8000), timeout=1).close()
-                break
-            except OSError:
-                time.sleep(0.5)
-        else:
-            server.kill()
-            sys.exit("wptserve did not start (see wptserve.log in --dir)")
 
     def start(i):
         lst, jsonl, err = (os.path.join(a.dir, f"part{i}.{x}") for x in ("list", "jsonl", "log"))
-        cmd = ["nice", "-n", "10", "deno", "run", "-A", os.path.join(HERE, "testharness-run.ts"), "--engine", "native",
-               "--native-engine", a.native_engine, "--wpt-root", a.wpt_root, "--list", lst, "--jsonl", jsonl] + a.extra
+        # WPT_SCORE_TEST_RUNNER: a stand-in for testharness-run.ts (tests/browser-wpt/wpt_score_watchdog_test.py)
+        runner = os.environ.get("WPT_SCORE_TEST_RUNNER")
+        cmd = ([sys.executable, runner] if runner else
+               ["nice", "-n", "10", "deno", "run", "-A", os.path.join(HERE, "testharness-run.ts"), "--engine", "native"]) + \
+              ["--native-engine", a.native_engine, "--wpt-root", a.wpt_root, "--list", lst, "--jsonl", jsonl] + a.extra
         return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=open(err, "a"), start_new_session=True)
+
+    def started_test(i):
+        log = open(os.path.join(a.dir, f"part{i}.log"), errors="replace").read().split("\n")
+        started = [l[6:] for l in log if l.startswith("START ")]
+        return started[-1] if started else None
+
+    def kill_part(i, harness, message):
+        """Kill part i's whole process group, record the test it was on (when it has no line
+        yet), and start the part again past it."""
+        slot = procs[i]
+        jsonl = os.path.join(a.dir, f"part{i}.jsonl")
+        stuck = started_test(i)
+        kill_tree(slot[0].pid)
+        slot[0].wait()
+        if stuck and stuck not in done_in(jsonl):
+            with open(jsonl, "a") as f:
+                f.write(json.dumps({"file": stuck, "harness": harness, "message": message, "subtests": []}) + "\n")
+        watch_log(f"part{i}: {harness} {stuck}: {message}")
+        slot[0], slot[1], slot[2] = start(i), time.time(), len(done_in(jsonl))
+
+    def watch_log(line):
+        with open(os.path.join(a.dir, "watchdog.log"), "a") as f:
+            f.write(f"{time.strftime('%H:%M:%S')} {line}\n")
+        print(f"watchdog: {line}", file=sys.stderr, flush=True)
 
     for i, p in enumerate(parts):
         with open(os.path.join(a.dir, f"part{i}.list"), "w") as f:
@@ -169,7 +276,63 @@ def cmd_run(a):
         # [process, time of the last new line, lines, restarts in a row that added no line]
         procs.append([start(i), time.time(), len(done_in(os.path.join(a.dir, f"part{i}.jsonl"))), 0])
     t0 = time.time()
+    table0 = proc_table()
+    if table0 is None:
+        watch_log("no /proc here: the thread, process and open-file limits are off (the --stall limit holds)")
+    peak = [{} for _ in procs]
+    server_over_since = None
+    server_restarts = 0
+    last_status = 0
+    last_resources = 0
     while True:
+        table = proc_table()
+        # The WPT server (issue 1564): one thread per connection, so a page that opens
+        # connections without end gives it thousands of threads, and every other test then
+        # waits. First the test process with the most open files is killed (it holds the
+        # connections); if the server is still over the limit a minute later, it is started
+        # again (at most 3 times a run).
+        if server is not None and table is not None and a.max_server_threads:
+            sst = tree_stats(server.pid, table)
+            if time.time() - last_resources > 60:
+                last_resources = time.time()
+                parts_now = [tree_stats(s0[0].pid, table) for s0 in procs]
+                with open(os.path.join(a.dir, "resources.log"), "a") as f:
+                    f.write(json.dumps({"utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "load": os.getloadavg()[0],
+                                        "server": sst, "parts": parts_now}) + "\n")
+            if sst["threads"] > a.max_server_threads:
+                if server_over_since is None:
+                    server_over_since = time.time()
+                    live_parts = [(tree_stats(s0[0].pid, table)["fds"], j) for j, s0 in enumerate(procs) if s0[0].poll() is None]
+                    if live_parts:
+                        fds, j = max(live_parts)
+                        kill_part(j, "CRASH", f"runner watchdog: the WPT server had {sst['threads']} threads (limit "
+                                  f"{a.max_server_threads}); this test's process tree had the most open files ({fds}); "
+                                  "the runner killed its process group")
+                elif time.time() - server_over_since > 60:
+                    if server_restarts >= 3:
+                        watch_log(f"the WPT server has {sst['threads']} threads after 3 restarts: the run stops")
+                        for slot in procs:
+                            if slot[0].poll() is None:
+                                kill_tree(slot[0].pid)
+                        stop_server(server)
+                        server = None
+                        print("wptserve overloaded: the run stops", file=sys.stderr)
+                        break
+                    server_restarts += 1
+                    watch_log(f"the WPT server still has {sst['threads']} threads after 60 s: restart {server_restarts}")
+                    for j, s0 in enumerate(procs):
+                        if s0[0].poll() is None:
+                            # these tests did not cause it: no line, so each runs again
+                            kill_tree(s0[0].pid)
+                            s0[0].wait()
+                    stop_server(server)
+                    server = start_server(a)
+                    for j, s0 in enumerate(procs):
+                        s0[0], s0[1] = start(j), time.time()
+                    server_over_since = None
+                    continue
+            else:
+                server_over_since = None
         alive = 0
         for i, slot in enumerate(procs):
             p, since, count, idle = slot
@@ -180,16 +343,19 @@ def cmd_run(a):
             if p.poll() is None:
                 alive += 1
                 if time.time() - slot[1] > a.stall:
-                    # The test after the last line stalls: record it, and go on past it.
-                    log = open(os.path.join(a.dir, f"part{i}.log")).read().split("\n")
-                    started = [l[6:] for l in log if l.startswith("START ")]
-                    stuck = started[-1] if started else None
-                    os.killpg(p.pid, signal.SIGKILL)
-                    p.wait()
-                    if stuck and stuck not in done_in(jsonl):
-                        with open(jsonl, "a") as f:
-                            f.write(json.dumps({"file": stuck, "harness": "STALL", "message": f"no result in {a.stall}s of wall time", "subtests": []}) + "\n")
-                    slot[0], slot[1], slot[2] = start(i), time.time(), len(done_in(jsonl))
+                    # The test after the last line stalls: kill its whole process group (the
+                    # engine and anything it started), record it, and go on past it.
+                    kill_part(i, "STALL", f"no result in {a.stall}s of wall time; the runner killed the test's process group")
+                    continue
+                # The watchdog (issue 1564): a test whose process tree holds more threads,
+                # processes or open files than the limits is killed at once, not at --stall.
+                if table is not None:
+                    st = tree_stats(p.pid, table)
+                    peak[i] = {k: max(peak[i].get(k, 0), v) for k, v in st.items()}
+                    why = over_limit(st, a)
+                    if why:
+                        kill_part(i, "CRASH", f"runner watchdog: the test's process tree had {why}; the runner killed its process group")
+                        continue
             elif now < len({n.lstrip("/") for n in parts[i]}) and idle < 3:
                 # Ended before its list was done, with any exit code: mark the started test
                 # as a crash and resume. (Before 2026-11-14 only a non-zero exit did this: a
@@ -213,7 +379,7 @@ def cmd_run(a):
             # Without its server every remaining test would be recorded "fetch failed".
             for slot in procs:
                 if slot[0].poll() is None:
-                    os.killpg(slot[0].pid, signal.SIGKILL)
+                    kill_tree(slot[0].pid)
             print("wptserve exited (see wptserve.log in --dir): the run stops; lines written in its last "
                   "seconds may say \"fetch failed\" and need running again", file=sys.stderr)
             server = None
@@ -223,18 +389,45 @@ def cmd_run(a):
         if time.time() - t0 > a.max_hours * 3600:
             for slot in procs:
                 if slot[0].poll() is None:
-                    os.killpg(slot[0].pid, signal.SIGKILL)
+                    kill_tree(slot[0].pid)
             print("stopped at --max-hours", file=sys.stderr)
             break
-        print(f"{time.strftime('%H:%M:%S')} {total}/{len(names)} done", file=sys.stderr, flush=True)
-        time.sleep(20)
+        if time.time() - last_status >= 20:
+            last_status = time.time()
+            print(f"{time.strftime('%H:%M:%S')} {total}/{len(names)} done", file=sys.stderr, flush=True)
+        time.sleep(a.poll)
     if server:
-        server.send_signal(signal.SIGTERM)
-        try:
-            server.wait(timeout=20)
-        except subprocess.TimeoutExpired:
-            server.kill()
+        stop_server(server)
+    with open(os.path.join(a.dir, "watchdog-peaks.json"), "w") as f:
+        json.dump({"limits": {"test_threads": a.max_test_threads, "test_procs": a.max_test_procs, "test_fds": a.max_test_fds,
+                              "server_threads": a.max_server_threads}, "server_restarts": server_restarts,
+                   "parts": peak}, f, indent=1)
     print(f"run: {time.time() - t0:.0f}s wall for {len(names)} names in {a.jobs} processes")
+
+
+def start_server(a):
+    """Start wpt-score.py serve for this run and wait until it answers on port 8000."""
+    import socket
+    server = subprocess.Popen([sys.executable, os.path.abspath(__file__), "serve", "--wpt-root", a.wpt_root, "--state", a.dir],
+                              stdout=subprocess.DEVNULL, stderr=open(os.path.join(a.dir, "wptserve.log"), "a"))
+    for _ in range(120):
+        if server.poll() is not None:
+            sys.exit("wptserve exited at start (see wptserve.log in --dir)")
+        try:
+            socket.create_connection(("127.0.0.1", 8000), timeout=1).close()
+            return server
+        except OSError:
+            time.sleep(0.5)
+    server.kill()
+    sys.exit("wptserve did not start (see wptserve.log in --dir)")
+
+
+def stop_server(server):
+    server.send_signal(signal.SIGTERM)
+    try:
+        server.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        server.kill()
 
 
 def read_results(dirs):
@@ -580,6 +773,14 @@ def main():
     r.add_argument("--native-engine", required=True)
     r.add_argument("--jobs", type=int, default=3)
     r.add_argument("--stall", type=int, default=300)
+    # The watchdog's limits (issue 1564; 0 turns one off). A test process tree of the engine
+    # holds about 10 threads, 1 process and 20 to 300 open files; the WPT server about 10
+    # threads plus one per open connection.
+    r.add_argument("--max-test-threads", type=int, default=256)
+    r.add_argument("--max-test-procs", type=int, default=32)
+    r.add_argument("--max-test-fds", type=int, default=1024)
+    r.add_argument("--max-server-threads", type=int, default=1024)
+    r.add_argument("--poll", type=float, default=2.0, help="seconds between the runner's checks")
     r.add_argument("--max-hours", type=float, default=6)
     r.add_argument("--files", dest="wptserve", action="store_false",
                    help="read test files from the checkout and make wptserve's wrappers in the runner (the path before 2026-11-09); "
