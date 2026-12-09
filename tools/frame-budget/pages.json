@@ -299,5 +299,43 @@
     },
     "frames": 0,
     "step": 0
+  },
+  {
+    "name": "particle-rex-layers",
+    "html": "tools/ios/pages/particle-rex/index.html",
+    "url": "foafnaut://offline",
+    "points": "360x800",
+    "scale": 2,
+    "frames": 40,
+    "step": 17,
+    "sampleFrames": [],
+    "profileFrames": null,
+    "compositeHost": "layers",
+    "canvasFrames": [24, 40],
+    "actions": [
+      {"atMs": 300, "actions": [{"type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"},
+        "actions": [{"type": "pointerMove", "x": 180, "y": 400}, {"type": "pointerDown", "button": 0}]}]},
+      {"atMs": 900, "actions": [{"type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"},
+        "actions": [{"type": "pointerUp", "button": 0}]}]}
+    ]
+  },
+  {
+    "name": "particle-rex-plain",
+    "html": "tools/ios/pages/particle-rex/index.html",
+    "url": "foafnaut://offline",
+    "points": "360x800",
+    "scale": 2,
+    "frames": 32,
+    "step": 17,
+    "sampleFrames": [],
+    "profileFrames": null,
+    "compositeHost": "plain",
+    "canvasFrames": [24, 32],
+    "actions": [
+      {"atMs": 300, "actions": [{"type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"},
+        "actions": [{"type": "pointerMove", "x": 180, "y": 400}, {"type": "pointerDown", "button": 0}]}]},
+      {"atMs": 900, "actions": [{"type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"},
+        "actions": [{"type": "pointerUp", "button": 0}]}]}
+    ]
   }
 ]

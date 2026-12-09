@@ -4,6 +4,7 @@ small scenes against the values a browser gives (record
 docs/designissues/2026-11-08-canvas-2d.md).
 -/
 import L4Factoidal.PageCanvas.Theorems
+import L4Factoidal.PageCanvas.Gpu
 
 namespace L4Factoidal.PageCanvas.Tests
 open L4Factoidal.PageCanvas
@@ -459,5 +460,39 @@ def straightSame (c : Canvas) (x y : Int) (w h : Nat) : Bool :=
   let bytes := (List.range (a + 1)).foldl (fun (b : ByteArray) v =>
     (((b.push v.toUInt8).push (a - v).toUInt8).push (v / 2).toUInt8).push a.toUInt8) ByteArray.empty
   straightSame { width := a + 1, height := 1, bitmap := bytes } 0 0 (a + 1) 1
+
+/-! `edgeBox` (a tail call per edge) gives the box of `edgeBoxRef` (a fold of tuples), and
+`Gpu.encode` with `Gpu.addOp` (one push call per word) gives the bytes of the same fold with
+`Gpu.addOpRef` (words pushed from lists), on the logs of GPU canvases with rectangles, paths,
+a clip, a gradient, global alpha, a transform and a drawn image (issue
+https://github.com/danbri/factoidal-core/issues/1561). -/
+def edgeCase : Array Edge :=
+  (List.range 40).toArray.map fun i =>
+    let f := Float.ofNat i
+    { x0 := f * 3.7 - 20, y0 := f * 1.3 - 5, x1 := f * 2.1 + 1, y1 := f * 1.3 + 7.5, dir := if i % 2 == 0 then 1 else -1 }
+#guard (List.range 41).all fun n =>
+  let es := edgeCase.extract 0 n
+  [(64, 64), (10, 10), (200, 30)].all fun (W, H) => edgeBox W H es == edgeBoxRef W H es
+
+def gpuLog (cmds : Array Cmd) : Array GOp :=
+  (((({ gpu := true } : Store).run {} (#[Cmd.init 2 4 4 false, .select 2, .fillColor "#08f", .fillRect 0 0 4 4,
+    Cmd.init 1 32 32 true, .select 1] ++ cmds)).canvases.get? 1).map (·.log)).getD #[]
+def encodeRef (W H : Nat) (log : Array GOp) : Gpu.Draws := log.foldl (Gpu.addOpRef W H) {}
+def sameEncoding (W H : Nat) (log : Array GOp) : Bool :=
+  let a := Gpu.encode W H log 0
+  let b := encodeRef W H log
+  a.count == b.count && a.ops.toList == b.ops.toList && a.edges.toList == b.edges.toList &&
+    a.edgeCount == b.edgeCount && a.tables.toList == b.tables.toList && a.images.size == b.images.size
+def gpuCase : Array Cmd := #[.fillColor "#f00", .fillRect 1 1 5 5, .alpha 0.5, .fillRect 3 3 20 20, .alpha 1,
+  .beginPath, .moveTo 2 2, .lineTo 30 4, .lineTo 16 28, .closePath, .fill 0 .nonzero,
+  .arc 16 16 9 0 6.3 false, .fill 0 .evenodd,
+  .translate 3 2, .rotate 0.3, .fillRect 4 4 8 8, .resetTransform,
+  .gradientNew 7 (.linear 0 0 32 0), .fillObj 1 7, .fillRect 0 0 32 10,
+  .rect 4 4 20 20, .clip 0 .nonzero, .fillColor "#0a0", .fillRect 0 0 32 32,
+  .drawImage 1 2 "" 0 0 4 4 6 6 12 12, .composite "lighter", .fillRect 10 10 4 4]
+-- the ops before the canvas-source `drawImage` (which sends the canvas to the CPU path) are kept
+#guard (gpuLog (gpuCase.extract 0 23)).size == 7
+#guard sameEncoding 32 32 (gpuLog gpuCase)
+#guard (List.range gpuCase.size).all fun n => sameEncoding 32 32 (gpuLog (gpuCase.extract 0 n))
 
 end L4Factoidal.PageCanvas.Tests

@@ -73,11 +73,30 @@ theorem boxOf_within (W H : Nat) (a b c d : Float) :
   constructor <;> omega
 
 /-- The box of edges, inside the canvas. -/
-def edgeBox (W H : Nat) (es : Array Edge) : Box :=
+def edgeBoxRef (W H : Nat) (es : Array Edge) : Box :=
   if es.isEmpty then ⟨0, 0, 0, 0⟩ else
   let init := (es[0]!.x0, es[0]!.y0, es[0]!.x0, es[0]!.y0)
   let (a, b, c, d) := es.foldl (init := init) fun (a, b, c, d) e =>
     (min a (min e.x0 e.x1), min b e.y0, max c (max e.x0 e.x1), max d e.y1)
+  boxOf W H a b c d
+
+/-- The fold of `edgeBoxRef` from edge `i`, with the four bounds as `Float` arguments: one tail
+call per edge and no tuple of boxed numbers for each edge (issue
+https://github.com/danbri/factoidal-core/issues/1561: about 88,000 instructions a path fill of
+Particle Rex in `edgeBoxRef`). -/
+def edgeBoxGo (es : Array Edge) (i : Nat) (a b c d : Float) : Float × Float × Float × Float :=
+  if h : i < es.size then
+    let e := es[i]
+    edgeBoxGo es (i + 1) (min a (min e.x0 e.x1)) (min b e.y0) (max c (max e.x0 e.x1)) (max d e.y1)
+  else (a, b, c, d)
+termination_by es.size - i
+
+/-- The pixel box of the edges `es` in the canvas `W × H`: `edgeBoxRef` with the fold as
+`edgeBoxGo` (`#guard`s in `PageCanvas/Tests.lean`). -/
+def edgeBox (W H : Nat) (es : Array Edge) : Box :=
+  if es.isEmpty then ⟨0, 0, 0, 0⟩ else
+  let e := es[0]!
+  let (a, b, c, d) := edgeBoxGo es 0 e.x0 e.y0 e.x0 e.y0
   boxOf W H a b c d
 
 /-- Sample rows a pixel row is cut at. -/

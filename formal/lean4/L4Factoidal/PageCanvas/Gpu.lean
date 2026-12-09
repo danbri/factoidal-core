@@ -103,8 +103,9 @@ def quadOf (W H : Nat) (b : Box) (clip : Option (Float × Float × Float × Floa
     let c := boxOf W H cx0 cy0 cx1 cy1
     (max x0 (nf c.x), max y0 (nf c.y), min x1 (nf (c.x + c.w)), min y1 (nf (c.y + c.h)))
 
-/-- One op's words, edges, tables and images added to `d`; an op with no pixel adds nothing. -/
-def addOp (W H : Nat) (d : Draws) (g : GOp) : Draws := Id.run do
+/-- One op's words, edges, tables and images added to `d`; an op with no pixel adds nothing. The
+reference form: the words pushed from lists. `addOp` gives the same bytes. -/
+def addOpRef (W H : Nat) (d : Draws) (g : GOp) : Draws := Id.run do
   let (kind, es, rule, rect, paint, alpha, op, clips) := match g with
     | .edges es rule paint alpha op _ clips => (0, es, rule, (0.0, 0.0, 0.0, 0.0), paint, alpha, op, clips)
     | .rect x0 y0 x1 y1 paint alpha op _ clips => (1, #[], .nonzero, (x0, y0, x1, y1), paint, alpha, op, clips)
@@ -136,6 +137,55 @@ def addOp (W H : Nat) (d : Draws) (g : GOp) : Draws := Id.run do
   for w in [ix, iy, iw, ih, 0] do b := pushU32 b w.toUInt32
   let (rx0, ry0, rx1, ry1) := rect
   for x in [rx0, ry0, rx1, ry1, 0.0, 0.0, 0.0, 0.0] do b := pushF b x
+  return { d with ops := b, edges, edgeCount := first + es.size, count := d.count + 1 }
+
+/-- `addOpRef` with each word pushed by its own call: no list of boxed numbers for each op. In
+Particle Rex (about 318 ops a frame) the lists were about 64 heap objects an op (issue
+https://github.com/danbri/factoidal-core/issues/1561). Same bytes as `addOpRef` (`#guard`s in
+`PageCanvas/Tests.lean`). -/
+def addOp (W H : Nat) (d : Draws) (g : GOp) : Draws := Id.run do
+  let (kind, es, rule, rect, paint, alpha, op, clips) := match g with
+    | .edges es rule paint alpha op _ clips => (0, es, rule, (0.0, 0.0, 0.0, 0.0), paint, alpha, op, clips)
+    | .rect x0 y0 x1 y1 paint alpha op _ clips => (1, #[], .nonzero, (x0, y0, x1, y1), paint, alpha, op, clips)
+    | _ => (2, #[], .nonzero, (0.0, 0.0, 0.0, 0.0), .ready .blank "", 0.0, .sourceOver, #[])
+  if kind == 2 then return d
+  let some blend := Op.gpuBlend? op | return d
+  let some clip := clipRect? clips | return d
+  let box := if kind == 0 then edgeBox W H es else
+    let (x0, y0, x1, y1) := rect
+    boxOf W H x0 y0 x1 y1
+  let (qx0, qy0, qx1, qy1) := quadOf W H box clip
+  if !(qx1 > qx0) || !(qy1 > qy0) then return d
+  let (d, pw) := paintOf d paint
+  let some pw := pw | return d
+  let (cx0, cy0, cx1, cy1) := clip.getD (-1.0e9, -1.0e9, 1.0e9, 1.0e9)
+  let first := d.edgeCount
+  let mut edges := d.edges
+  for e in es do
+    edges := pushF (pushF (pushF (pushF (pushF edges e.x0) e.y0) e.x1) e.y1) (if e.dir > 0 then 1.0 else -1.0)
+  let b := d.ops
+  let b := pushU32 b kind.toUInt32
+  let b := pushU32 b blend.toUInt32
+  let b := pushU32 b (if rule == .nonzero then 0 else 1)
+  let b := pushU32 b first.toUInt32
+  let b := pushU32 b es.size.toUInt32
+  let b := pushU32 b pw.kind.toUInt32
+  let b := pushU32 b pw.image
+  let b := pushU32 b pw.flags.toUInt32
+  let b := pushF (pushF (pushF (pushF b qx0) qy0) qx1) qy1
+  let b := pushF (pushF (pushF (pushF b cx0) cy0) cx1) cy1
+  let b := pushF b alpha
+  let b := pushF (pushF (pushF (pushF b pw.color.r) pw.color.g) pw.color.b) pw.color.a
+  let b := pushF (pushF (pushF (pushF (pushF (pushF b pw.inv.a) pw.inv.b) pw.inv.c) pw.inv.d) pw.inv.e) pw.inv.f
+  let g := pw.grad
+  let b := pushF (pushF (pushF (pushF b (g.getD 0 0)) (g.getD 1 0)) (g.getD 2 0)) (g.getD 3 0)
+  let b := pushF (pushF (pushF b (g.getD 4 0)) (g.getD 5 0)) (g.getD 6 0)
+  let b := pushU32 b pw.table.toUInt32
+  let (ix, iy, iw, ih) := pw.crop
+  let b := pushU32 (pushU32 (pushU32 (pushU32 (pushU32 b ix.toUInt32) iy.toUInt32) iw.toUInt32) ih.toUInt32) 0
+  let (rx0, ry0, rx1, ry1) := rect
+  let b := pushF (pushF (pushF (pushF b rx0) ry0) rx1) ry1
+  let b := pushF (pushF (pushF (pushF b 0.0) 0.0) 0.0) 0.0
   return { d with ops := b, edges, edgeCount := first + es.size, count := d.count + 1 }
 
 /-- The words of ops `from ..` of a log (`.base` and `.clear` add nothing: the host takes the

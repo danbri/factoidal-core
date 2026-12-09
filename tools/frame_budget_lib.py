@@ -616,12 +616,15 @@ def hot_share(total, rows, patterns):
     return out
 
 
-def run_callgrind(command, workdir, timeout=1800):
+def run_callgrind(command, workdir, timeout=1800, threads=False):
     """Run `valgrind --tool=callgrind --instr-atstart=no COMMAND` in WORKDIR, where COMMAND is a
     driver that writes `ready` (its process id) after its warm-up, waits for `go`, writes `ran`
     and waits for `quit` (tools/ios/perf/callgrind-loop.py and tools/frame-budget/callgrind-turns.py).
     Instrumentation is turned on after the warm-up and off after the calls. Returns the path of
-    the dump of the measured calls. Jobs are run one at a time by the caller."""
+    the dump of the measured calls. Jobs are run one at a time by the caller. With `threads`,
+    valgrind runs with `--separate-threads=yes` and the dump is that of the first thread (the
+    driver's thread, which calls the engine): the sound render thread and other Lean tasks are
+    not counted."""
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)
     for name in ("ready", "go", "ran", "quit"):
@@ -630,8 +633,9 @@ def run_callgrind(command, workdir, timeout=1800):
         old.unlink()
     log = open(workdir / "run.log", "w")
     proc = subprocess.Popen(
-        ["valgrind", "--tool=callgrind", "--instr-atstart=no",
-         "--callgrind-out-file=%s" % (workdir / "callgrind.out")] + command,
+        ["valgrind", "--tool=callgrind", "--instr-atstart=no"] +
+        (["--separate-threads=yes"] if threads else []) +
+        ["--callgrind-out-file=%s" % (workdir / "callgrind.out")] + command,
         cwd=workdir, stdout=log, stderr=subprocess.STDOUT)
     try:
         deadline = time.time() + timeout
@@ -654,7 +658,7 @@ def run_callgrind(command, workdir, timeout=1800):
         if proc.poll() is None:
             proc.kill()
         log.close()
-    dump = workdir / "callgrind.out.1"
+    dump = workdir / ("callgrind.out.1-01" if threads else "callgrind.out.1")
     if not dump.exists():
         raise RuntimeError("callgrind wrote no dump of the measured calls in %s" % workdir)
     return dump
@@ -664,6 +668,39 @@ def annotate(dump):
     out = subprocess.run(["callgrind_annotate", "--inclusive=yes", "--threshold=100", str(dump)],
                          check=True, capture_output=True, text=True).stdout
     return parse_annotate(out)
+
+
+def canvas_frame_metrics(lib_path, page, workdir):
+    """The callgrind metric of a page with `compositeHost` ("layers" or "plain"): the instructions
+    of one whole frame of the host's engine thread (the input calls that are due, the presentation
+    turn and the render call), over the frames `canvasFrames` [first, last), with the request
+    fields of the iOS and Android view hosts (driver tools/frame-budget/callgrind-canvas-frames.py).
+    Issue https://github.com/danbri/factoidal-core/issues/1561: Particle Rex, about 72 M
+    instructions a frame on the phones' path (layers on) before the repairs of 2026-12-09.
+    Returns (metrics, notrun)."""
+    names = ("instructionsPerCanvasFrame", "canvasAnswerBytesMax")
+    if shutil.which("valgrind") is None or shutil.which("callgrind_annotate") is None:
+        return {}, {k: "valgrind (callgrind) is not installed" for k in names}
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    page_path = workdir / "page.json"
+    page_path.write_text(json.dumps(page))
+    driver = HERE / "frame-budget" / "callgrind-canvas-frames.py"
+    dump = run_callgrind([sys.executable, str(driver), str(Path(lib_path).resolve()), str(page_path)],
+                         workdir / "frames", timeout=3600, threads=True)
+    total, _ = annotate(dump)
+    first, last = page["canvasFrames"]
+    # run.log holds valgrind's lines too: the driver's summary is its last JSON object line
+    summary = json.loads([line for line in (workdir / "frames" / "run.log").read_text().splitlines()
+                          if line.startswith("{")][-1])
+    metrics = {"instructionsPerCanvasFrame": total // (last - first),
+               "canvasAnswerBytesMax": summary["answerBytesMax"]}
+    notrun = {}
+    want = last - first if page["compositeHost"] == "layers" else 0
+    if summary["compositeFrames"] != want:
+        raise RuntimeError("page %s: %d of %d frames were composite frames, expected %d" % (
+            page["name"], summary["compositeFrames"], last - first, want))
+    return metrics, notrun
 
 
 def instruction_metrics(lib_path, recording, page, info, patterns, workdir):

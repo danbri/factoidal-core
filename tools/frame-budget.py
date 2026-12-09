@@ -62,6 +62,11 @@ Files:
                                    render calls of each window), `scroll` (`{step, layers}`: frame
                                    k scrolls to k x step CSS px with the desktop host's fields;
                                    `layers` adds `layers:true`).
+                                   A page with `compositeHost` ("layers" or "plain"; Particle
+                                   Rex, issue 1561) is measured by whole frames only: its `html` is
+                                   loaded with the files of its folder at `url`, as the iOS and
+                                   Android view hosts load the offline page, and `canvasFrames`
+                                   [first, last) is the callgrind window (see the metric below).
   tools/frame-budget/budgets.json  for each page and metric `{max, target, xfail, finding}`;
                                    `engine` holds the static counts; `hotWatch` the watch list.
                                    `finding` is the section of the design record above.
@@ -148,6 +153,20 @@ Metrics, and the finding that each one catches. All are lower-is-better.
                     and write each animated transform as text; `lean_byte_array_push` (11.8%) is
                     one call for each byte of the data section. The watch list is `hotWatch` in
                     the budgets file.
+  With `--instructions`, pages with `compositeHost` (driver tools/frame-budget/callgrind-canvas-frames.py,
+  valgrind `--separate-threads=yes`, the driver's thread only: the sound render thread is not counted):
+  instructionsPerCanvasFrame
+                    one whole frame of the host's engine thread: the input calls that are due, the
+                    presentation turn and the render call, total over `canvasFrames` / frames.
+                    "layers": the render request of the phone apps with layers on (`compositeLayers`
+                    1, `compositeCanvas`, `gpuCanvas`, the rasters and images the host holds), so the
+                    canvas draws go to the host's GPU as ops; "plain": `compositeLayers` 0, the canvas
+                    rastered on the CPU and sent as an image. Issue 1561, Particle Rex at 360 x 800
+                    points, scale 2 (moto g06): "layers" about 72 M instructions a frame and "plain"
+                    about 430 M before the repairs of 2026-12-09. The game uses Math.random, so the
+                    count moves between runs: set `max` from three runs (rule of `ratchet`).
+  canvasAnswerBytesMax
+                    the largest render answer in the window, in bytes.
   With `--instructions`, pages with `layoutRender` ({"fromMs": N}; a page may also give `append`, text
   put after its document, such as a script that changes one class at 600 ms):
   instructionsLayoutRender
@@ -469,6 +488,18 @@ def measure(args):
                                              "frames": len(page["keys"]["text"]), "keys": True}
             continue
         print("page %s: %d frames of %d ms" % (page["name"], page["frames"], page["step"]), file=sys.stderr)
+        if page.get("compositeHost"):
+            if args.instructions:
+                print("page %s: callgrind, whole frames %s with the %s request of the phone hosts"
+                      % (page["name"], page["canvasFrames"], page["compositeHost"]), file=sys.stderr)
+                with tempfile.TemporaryDirectory(prefix="frame-budget-canvas-") as work:
+                    metrics, notrun = fb.canvas_frame_metrics(args.lib, page, work)
+            else:
+                metrics, notrun = {}, {k: "run with --instructions"
+                                       for k in ("instructionsPerCanvasFrame", "canvasAnswerBytesMax")}
+            result["pages"][page["name"]] = {"metrics": metrics, "reported": {}, "notRun": notrun,
+                                             "frames": page["frames"]}
+            continue
         if page.get("sound"):
             metrics, reported, notrun = audio_metrics(args.lib, page)
             result["pages"][page["name"]] = {"metrics": metrics, "reported": reported, "notRun": notrun,
