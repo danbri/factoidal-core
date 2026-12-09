@@ -205,3 +205,39 @@ goes from 48,427 (main d799500c7) to about 51,440 of 70,798.
 - 43577958280: `wip/webcrypto-land` (glue, RSA and SHA-3, extern 27), `/WebCryptoAPI/,sample:40`.
 - 43578477604, 43581516145, 43585629355: `wip/webcrypto-pkcs8` (the above, PKCS #8 exactness,
   secure contexts; the last also `crypto` as an accessor), `/WebCryptoAPI/,/secure-contexts/,sample:40`.
+
+## 9. ML-KEM through libcrux (2026-12-09)
+
+Issue https://github.com/danbri/factoidal-core/issues/1551 (WebCryptoAPI plan after the December
+2026 cryptography statements). Owner, 2026-12-09, verbatim: "libcrux approved".
+
+- Source: `third_party/libcrux/ml-kem` (Cryspen libcrux tag `libcrux-ml-kem-v0.0.12`, commit
+  `24330863`), unmodified; what libcrux states it proves, and what it does not, is in
+  `third_party/libcrux/PROVENANCE.md`. The C extraction has ML-KEM-768 and ML-KEM-1024 only.
+- Boundary: `ffi/libcrux_pqc.c` (length checks, a fresh output, one libcrux call, temporaries
+  wiped) and `Crypto/PqNative.lean` (four externs, each with its length precondition as a proof;
+  `keygen?_size`, `encaps?_size`, `decaps?_size`, `keygen?_none_of_not`).
+- Decisions in `Crypto/WebCryptoKeys.lean`:
+  - A private key keeps its 64-byte seed `d ‖ z` (FIPS 203 §6.1) and the encapsulation key that
+    the seed generates. The decapsulation key is generated again from the seed at each
+    decapsulation (one key generation per call), so the store holds no expanded key.
+  - Formats: `raw-public` and `spki` (id-alg-ml-kem-768 and -1024, no parameters) for a public key,
+    which must pass the FIPS 203 §7.2 encapsulation key check (else DataError); `raw-seed` and
+    `pkcs8` in the seed form `[0] IMPLICIT OCTET STRING (SIZE (64))` for a private key; `jwk`
+    with `kty` "AKP", `alg` the algorithm name, `pub`, and `priv` the seed (a `priv` whose key
+    does not give `pub` is a DataError). The expanded and "both" PKCS #8 forms are refused with
+    DataError.
+  - `encapsulate` and `decapsulate`: algorithm and usage first (InvalidAccessError, theorems
+    `encapsulate_usage`, `decapsulate_usage`), then the key type, then the primitive. A
+    ciphertext of the wrong length is an OperationError. A ciphertext of the right length that
+    was not made for the key gives the implicit-rejection secret (FIPS 203 §6.3), not an error.
+  - encapsulateKey and decapsulateKey import the shared secret as `raw-secret` with the shared
+    key algorithm, so the shared key's own rules apply (an AES shared key is refused as AES is).
+  - `supports` answers true for ML-KEM-768 and ML-KEM-1024 and false for ML-KEM-512.
+- Wasm: the engine's Wasm build compiles `libcrux_pqc.c` with `-DL4PQ_REFUSE` and no libcrux unit,
+  so ML-KEM is refused there until the libcrux C is built and tested for wasm32.
+- Checks: `tests/crypto/libcrux_mlkem_kat.py` (200 NIST cases), `tests/ct/run-libcrux.sh valgrind`
+  (encapsulation and decapsulation; key generation not covered, the file says why).
+- The WPT score counts few of these subtests: the ML-KEM files have 0 Chrome subtests in the
+  wpt.fyi summary at WPT `6bb79b12` (Chrome has no ML-KEM), so only `supports-modern` and
+  `getPublicKey` subtests count.

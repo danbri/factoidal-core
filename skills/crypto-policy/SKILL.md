@@ -382,3 +382,9 @@ compiled code.
 - At the pin the C extraction has ML-KEM-768 and ML-KEM-1024 only; ML-DSA C is ML-DSA-65 only and is
   C++. ML-KEM-512, ML-DSA-44 and ML-DSA-87 stay refused.
 - Tracking: https://github.com/danbri/factoidal-core/issues/1551.
+- A known-answer test of the plain C does not test the Lean boundary. On 2026-12-09 three ML-KEM
+  externs took the parameter set as an implicit argument of their precondition beside an explicit
+  `code`; Lean passed both to C, every later argument was one place off, and encapsulation,
+  decapsulation and the key check failed in the engine while the C known-answer test passed 200 of
+  200. Check: `lake env lean -c OUT.c Module.lean`, then compare each `l4_*` prototype in OUT.c with
+  the shim's definition. An implicit non-`Prop` argument of an `@[extern]` is passed to C.

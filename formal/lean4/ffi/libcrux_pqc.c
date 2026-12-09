@@ -10,7 +10,8 @@
  *   2. a FRESH output of exactly the size libcrux writes;
  *   3. one libcrux call;
  *   4. secret temporaries are zeroed with a volatile-pointer loop before return.
- * Parameter sets: 2 = ML-KEM-768, 3 = ML-KEM-1024. The C extraction at the pin has no
+ * Parameter sets of the plain C functions: 2 = ML-KEM-768, 3 = ML-KEM-1024 (the Lean externs
+ * receive the `MlKemSet` index 0 or 1 and map it with l4pq_set). The C extraction at the pin has no
  * ML-KEM-512, so code 1 is refused (an empty answer), as is every other code.
  *
  * -DL4PQ_REFUSE (the Wasm engine build): no libcrux unit is linked and every entry point
@@ -138,9 +139,12 @@ static lean_obj_res l4pq_empty(void) { return lean_alloc_sarray(1, 0, 0); }
 static lean_obj_res l4pq_fresh(size_t n) { return lean_alloc_sarray(1, n, n); }
 #define L4PQ_SIZE(x) lean_sarray_size(x)
 #define L4PQ_PTR(x) lean_sarray_cptr(x)
+/* The Lean `MlKemSet` arrives as its constructor index (0 = ML-KEM-768, 1 = ML-KEM-1024). */
+static uint8_t l4pq_set(uint8_t idx) { return idx == 0 ? 2 : idx == 1 ? 3 : 0; }
 
 /* seed (64) -> ek || dk, or empty on a refused parameter set or a wrong seed length. */
-LEAN_EXPORT lean_obj_res l4_web_pq_mlkem_keygen(uint8_t ps, b_lean_obj_arg seed) {
+LEAN_EXPORT lean_obj_res l4_web_pq_mlkem_keygen(uint8_t set, b_lean_obj_arg seed) {
+  uint8_t ps = l4pq_set(set);
   size_t el = l4pq_mlkem_ek_len(ps), dl = l4pq_mlkem_dk_len(ps);
   if (el == 0 || L4PQ_SIZE(seed) != 64) return l4pq_empty();
   lean_obj_res out = l4pq_fresh(el + dl);
@@ -150,14 +154,16 @@ LEAN_EXPORT lean_obj_res l4_web_pq_mlkem_keygen(uint8_t ps, b_lean_obj_arg seed)
 }
 
 /* ek -> 1 when it passes the FIPS 203 §7.2 encapsulation key check, else 0. */
-LEAN_EXPORT uint8_t l4_web_pq_mlkem_ek_valid(uint8_t ps, b_lean_obj_arg ek) {
+LEAN_EXPORT uint8_t l4_web_pq_mlkem_ek_valid(uint8_t set, b_lean_obj_arg ek) {
+  uint8_t ps = l4pq_set(set);
   size_t el = l4pq_mlkem_ek_len(ps);
   if (el == 0 || L4PQ_SIZE(ek) != el) return 0;
   return (uint8_t)l4pq_mlkem_ek_valid(ps, L4PQ_PTR(ek));
 }
 
 /* ek, rand (32) -> ct || ss, or empty on a wrong length or an ek that fails the check. */
-LEAN_EXPORT lean_obj_res l4_web_pq_mlkem_encaps(uint8_t ps, b_lean_obj_arg ek, b_lean_obj_arg rand) {
+LEAN_EXPORT lean_obj_res l4_web_pq_mlkem_encaps(uint8_t set, b_lean_obj_arg ek, b_lean_obj_arg rand) {
+  uint8_t ps = l4pq_set(set);
   size_t el = l4pq_mlkem_ek_len(ps), cl = l4pq_mlkem_ct_len(ps);
   if (el == 0 || L4PQ_SIZE(ek) != el || L4PQ_SIZE(rand) != 32) return l4pq_empty();
   if (!l4pq_mlkem_ek_valid(ps, L4PQ_PTR(ek))) return l4pq_empty();
@@ -168,7 +174,8 @@ LEAN_EXPORT lean_obj_res l4_web_pq_mlkem_encaps(uint8_t ps, b_lean_obj_arg ek, b
 }
 
 /* dk, ct -> ss (32), or empty on a wrong length. */
-LEAN_EXPORT lean_obj_res l4_web_pq_mlkem_decaps(uint8_t ps, b_lean_obj_arg dk, b_lean_obj_arg ct) {
+LEAN_EXPORT lean_obj_res l4_web_pq_mlkem_decaps(uint8_t set, b_lean_obj_arg dk, b_lean_obj_arg ct) {
+  uint8_t ps = l4pq_set(set);
   size_t dl = l4pq_mlkem_dk_len(ps), cl = l4pq_mlkem_ct_len(ps);
   if (dl == 0 || L4PQ_SIZE(dk) != dl || L4PQ_SIZE(ct) != cl) return l4pq_empty();
   lean_obj_res out = l4pq_fresh(32);

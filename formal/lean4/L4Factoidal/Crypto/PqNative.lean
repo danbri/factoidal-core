@@ -27,8 +27,12 @@ inductive MlKemSet where
   | k768 | k1024
   deriving DecidableEq, Repr, Inhabited
 
-/-- The code of `ffi/libcrux_pqc.c`: 2 = ML-KEM-768, 3 = ML-KEM-1024. -/
-def MlKemSet.code : MlKemSet → UInt8 | .k768 => 2 | .k1024 => 3
+/-! An `MlKemSet` crosses the C boundary as its constructor index (Lean passes an enumeration
+as `uint8_t`): 0 = ML-KEM-768, 1 = ML-KEM-1024; `ffi/libcrux_pqc.c` maps it to its own codes 2
+and 3. Every extern takes the set as its first, explicit argument. Cost of the first version
+(2026-12-09): three externs took the set as an implicit argument of their precondition and a
+`code : UInt8` beside it; Lean passed both, so the C read the set's index as the code and every
+later argument one place off; the plain C known-answer test could not see it. -/
 
 /-- FIPS 203 Table 3: encapsulation key, decapsulation key and ciphertext sizes in bytes. -/
 def MlKemSet.ekLen : MlKemSet → Nat | .k768 => 1184 | .k1024 => 1568
@@ -58,31 +62,31 @@ abbrev EncapsPre (s : MlKemSet) (ek rand : ByteArray) : Prop := ek.size = s.ekLe
 abbrev DecapsPre (s : MlKemSet) (dk ct : ByteArray) : Prop := dk.size = s.dkLen ∧ ct.size = s.ctLen
 
 @[extern "l4_web_pq_mlkem_keygen"]
-opaque keygenRaw (code : UInt8) (seed : @& ByteArray) (h : KeygenPre seed) : ByteArray
+opaque keygenRaw (s : MlKemSet) (seed : @& ByteArray) (h : KeygenPre seed) : ByteArray
 @[extern "l4_web_pq_mlkem_ek_valid"]
-opaque ekValidRaw (code : UInt8) (ek : @& ByteArray) (h : EkPre s ek) : UInt8
+opaque ekValidRaw (s : MlKemSet) (ek : @& ByteArray) (h : EkPre s ek) : UInt8
 @[extern "l4_web_pq_mlkem_encaps"]
-opaque encapsRaw (code : UInt8) (ek rand : @& ByteArray) (h : EncapsPre s ek rand) : ByteArray
+opaque encapsRaw (s : MlKemSet) (ek rand : @& ByteArray) (h : EncapsPre s ek rand) : ByteArray
 @[extern "l4_web_pq_mlkem_decaps"]
-opaque decapsRaw (code : UInt8) (dk ct : @& ByteArray) (h : DecapsPre s dk ct) : ByteArray
+opaque decapsRaw (s : MlKemSet) (dk ct : @& ByteArray) (h : DecapsPre s dk ct) : ByteArray
 
 /-- ML-KEM.KeyGen_internal(d, z) from the 64-byte seed: `(ek, dk)`, or `none` on a wrong
 seed length or an answer of the wrong size (the C answers empty when it refuses). -/
 def keygen? (s : MlKemSet) (seed : ByteArray) : Option (ByteArray × ByteArray) :=
   if h : KeygenPre seed then
-    let out := keygenRaw s.code seed h
+    let out := keygenRaw s seed h
     if out.size = s.ekLen + s.dkLen then some (out.extract 0 s.ekLen, out.extract s.ekLen out.size) else none
   else none
 
 /-- The encapsulation key check of FIPS 203 §7.2 (decode then re-encode is the identity). -/
 def ekValid (s : MlKemSet) (ek : ByteArray) : Bool :=
-  if h : EkPre s ek then ekValidRaw (s := s) s.code ek h == 1 else false
+  if h : EkPre s ek then ekValidRaw s ek h == 1 else false
 
 /-- ML-KEM.Encaps_internal(ek, m): `(ciphertext, shared secret)`, or `none` on a wrong length
 or an encapsulation key that fails the check. -/
 def encaps? (s : MlKemSet) (ek rand : ByteArray) : Option (ByteArray × ByteArray) :=
   if h : EncapsPre s ek rand then
-    let out := encapsRaw (s := s) s.code ek rand h
+    let out := encapsRaw s ek rand h
     if out.size = s.ctLen + ssLen then some (out.extract 0 s.ctLen, out.extract s.ctLen out.size) else none
   else none
 
@@ -90,7 +94,7 @@ def encaps? (s : MlKemSet) (ek rand : ByteArray) : Option (ByteArray × ByteArra
 `none` on a wrong length. -/
 def decaps? (s : MlKemSet) (dk ct : ByteArray) : Option ByteArray :=
   if h : DecapsPre s dk ct then
-    let out := decapsRaw (s := s) s.code dk ct h
+    let out := decapsRaw s dk ct h
     if out.size = ssLen then some out else none
   else none
 
