@@ -218,3 +218,17 @@ optional renderer check failed, and it ran before the publish. Nobody ran the ch
 and the owner's laptop ran an 8-day-old build. Fix: the renderer check runs after the publish; the
 follow workflow starts the chain. First package of the new chain:
 https://github.com/danbri/factoidal-builds/releases/tag/build-82b74d3a5f0d-foafnaut-native-darwin-arm64.
+
+## When the desktop app closes or misbehaves, get the terminal log first (2026-12-09)
+
+Ask the owner to start the browser from a terminal with `foafnaut` (or start it on the Mac
+with its output sent to a file under `~/Library/Caches/foafnaut-phone/logs/`) and to paste the
+last lines. The host writes one JSON line for each pod, feed and GPU step, and a fatal error
+as `Error: ...` on standard error. The macOS system log (`/usr/bin/log show --predicate
+'process == "foafnaut-native-desktop"'`) shows only a normal exit and no reason.
+Cost of not doing it: on 2026-12-09 the app closed after "Save token"; the system log showed
+the Keychain write and a normal exit, and two reads of the Rust source found nothing. The
+owner's terminal log named the cause in one line ("Lean refused GPU frame: script command:
+target must be an input or a textarea", https://github.com/danbri/factoidal-core/issues/1578)
+and also showed that the pod address had been typed as `fly.io`, not `fly.dev`.
+
