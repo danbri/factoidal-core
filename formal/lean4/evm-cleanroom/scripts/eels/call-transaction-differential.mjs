@@ -382,7 +382,7 @@ const boundaryCases = [
   [fixture('missing beneficiary witness'), r => removeAddress(r, beneficiary),
     { reason: 'incompleteState', address: decimal(beneficiary), slot: null }],
   [fixture('fuel exhaustion', { code: logAndReturn }), r => { r.fuel = '1' }, { reason: 'stepLimit' }],
-  [fixture('simulation gas cap', { gas: 100_000_001n, blockGas: 150_000_000n, funds: 1_000_000_000n }),
+  [fixture('simulation gas cap', { gas: 268_435_457n, blockGas: 300_000_000n, funds: 2_000_000_000n }),
     () => {}, { reason: 'resourceLimit' }],
   [fixture('simulation fuel cap'), r => { r.fuel = '1000001' }, { reason: 'resourceLimit' }],
   [fixture('Keccak without explicit permission', { code: '5f5f205000' }), () => {}, { reason: 'unsupportedFork' }],
@@ -476,7 +476,15 @@ try {
   for (const [test, reason, message] of admissionCases)
     await report(test.name, rejections, () => compareAdmission(test, reason, message))
   for (const [test, obscure, expected] of boundaryCases)
-    await report(test.name, boundaries, () => compareBoundary(test, obscure, expected))
+    await report(test.name, boundaries, async () => {
+      // The historical scoreboard has a separate 2^28 simulation cap.
+      // Pin both sides: changing or removing the cap must fail this pair.
+      const atCap = test.name === 'simulation gas cap'
+        ? await compareExecution({ ...test, name: 'simulation gas exactly at cap', gas: test.gas - 1n })
+        : null
+      const refusal = await compareBoundary(test, obscure, expected)
+      return atCap === null ? refusal : { ...refusal, atCap }
+    })
   const overNonce = fixture('sender nonce cannot be incremented', { txNonce: maxNonce, stateNonce: maxNonce })
   try {
     const env = context(overNonce)
