@@ -21,7 +21,9 @@ may close them first.
 - X login: the page is blank. The form comes from a module script that an inline script adds after the
   `load` event of a `<link rel=stylesheet>`. The engine fires no `load` event for a style sheet, and a
   module script that a script adds does not run.
-- Instagram login: HTTP 429 at the first request, from a cloud address. No measure of the engine.
+- Instagram login: from the cloud container, HTTP 429 at the first request. From a GitHub runner, HTTP
+  200, but only the loading screen (logo, "from Meta") is drawn: the form is drawn by script, and all 38
+  page scripts are `<script src="data:...">`, which the host refuses (the same gap as Facebook).
 
 So the order of work is: (1) the three script loading gaps (data: script URLs, style sheet `load`,
 script-added module scripts), which are shared engine mechanisms; (2) the YouTube shell limits; (3) MSE and
@@ -107,8 +109,11 @@ listener) and the running of a module script element that is inserted by a scrip
 
 ### 3.4 Instagram login page
 
-HTTP 429 `text/html` at the first request, in both runs, 1 request, 0 rows. The site refused the address
-before any engine behaviour. No engine gap can be measured from a cloud address.
+From the cloud container: HTTP 429 `text/html` at the first request, in both runs, 1 request, 0 rows.
+
+From the GitHub runner (section 3.6): HTTP 200, 43 requests, all 2xx, load 5.3 s, first layout 270 ms,
+0 rows, peak RSS 592 MB. The picture shows only the loading screen (the logo, "from Meta"). Script errors:
+38, all `script data:... was not supplied`. The login form is made by those scripts, so it does not show.
 
 ### 3.5 Search engine results pages
 
@@ -127,7 +132,19 @@ owner's go-ahead (section 9).
 Dispatched on `danbri/factoidal-builds` branch `wip/1600-sites`, engine release
 `build-9fae60660886-foafnaut-linux-x86_64`, survey tools `wip/1600-sites`, record off:
 https://github.com/danbri/factoidal-builds/actions/runs/48375083930 (Linux survey of the four pages).
-Result: RESULT_PLACEHOLDER
+Result: success (no page crashed). The offline survey had 0 pages (the four pages are live only). Live,
+from the GitHub runner:
+
+| page | HTTP | requests | load | rows | peak RSS | script errors | picture |
+|---|---|---|---|---|---|---|---|
+| YouTube watch | 200 | 24 | refused: `resources exceed 4MiB` after 129 s wall, 127 s CPU | none | 1,773 MB | 1 | none (the replayed picture run hit the same limit) |
+| Instagram login | 200 | 43 | 5.3 s | 0 | 592 MB | 38, `data:` scripts | loading screen only |
+| X login | 200 | 6 | 1.1 s | 1 | 241 MB | 0 | blank |
+| Facebook login | 200 | 29 | 1.8 s | 37 | 442 MB | 48, `data:` scripts | the form |
+
+No site refused the GitHub runner in this run. The Linux verdict counts X (1 row) and Instagram (0 rows)
+as "usable", because on Linux the verdict reads only the exit and the first-frame time; read the rows and
+the picture.
 
 ## 4. API surface (local probe, same engine)
 
@@ -176,13 +193,13 @@ Counts are from the runs above. "Blocks" means: the target cannot pass this poin
 
 ### Login pages: what stops the form from showing
 
-1. `data:` script and style sheet URLs refused by the host. Facebook: 48 scripts and 1 style sheet. The
-   form shows without them, but nothing on it works.
+1. `data:` script and style sheet URLs refused by the host. Facebook: 48 scripts and 1 style sheet (the
+   form shows without them, but nothing on it works). Instagram: 38 scripts (the form does not show).
 2. No `load` event for `<link rel=stylesheet>`. X: 1, and it blocks the page.
 3. Module script added by a script does not run. X: 1 (the entry script), blocks.
 4. No `load` event for `<img>` (seen in the local test; the targets did not reach it).
 5. `DOMStringMap` missing (Facebook's bootloader tests `dataset instanceof DOMStringMap`).
-6. Instagram: no measurement (HTTP 429).
+6. Instagram: after the `data:` scripts run, the next gaps are not known yet.
 
 ### Login pages: what the bot checks and the login need
 
