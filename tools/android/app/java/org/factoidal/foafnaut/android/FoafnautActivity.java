@@ -20,6 +20,7 @@ import android.view.Choreographer;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.SurfaceHolder;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -78,6 +79,8 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
     // Render thread only.
     private long host;
     private boolean surfaceReady, scheduled, resumed, keyboardShown;
+    /** Main thread: the paste key above the soft keyboard (issue 1555). */
+    private Button pasteKey;
     private int surfaceWidth, surfaceHeight;
     private long lastDeviceMs;
     private boolean memoryWarning;
@@ -142,6 +145,19 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
         FrameLayout.LayoutParams fill = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.TOP);
         root.addView(page, fill);
+        // The paste key above the soft keyboard (issue 1555), shown while a text field of the page
+        // or the chrome has the keyboard. It sends the Command-V key fact, as a hardware keyboard
+        // does: the engine decides the edit and asks for the clipboard (host action paste). A
+        // Button does not take the focus in touch mode, so the keyboard stays.
+        pasteKey = new Button(this);
+        pasteKey.setText("Paste");
+        pasteKey.setContentDescription("Paste");
+        pasteKey.setAllCaps(false);
+        pasteKey.setVisibility(android.view.View.GONE);
+        pasteKey.setOnClickListener(v -> send(h -> BubblePopNative.key(h, BubblePopNative.KEY_DOWN,
+                BubblePopNative.HID_V, BubblePopNative.FLAG_COMMAND)));
+        root.addView(pasteKey, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START));
         // Android 15 draws apps under the system bars (edge to edge): the page goes inside the
         // bars, as the iOS view goes inside the safe area.
         root.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -151,6 +167,14 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
             if (p.topMargin != top || p.bottomMargin != bottom || p.leftMargin != left || p.rightMargin != right) {
                 p.setMargins(left, top, right, bottom);
                 page.setLayoutParams(p);
+            }
+            // The paste key sits on the top edge of the keyboard (adjustResize: the bottom inset
+            // includes the keyboard).
+            FrameLayout.LayoutParams k = (FrameLayout.LayoutParams) pasteKey.getLayoutParams();
+            int gap = (int) Math.round(4 * density);
+            if (k.bottomMargin != bottom + gap || k.leftMargin != left + gap) {
+                k.setMargins(left + gap, 0, 0, bottom + gap);
+                pasteKey.setLayoutParams(k);
             }
             return insets;
         });
@@ -344,7 +368,10 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
             // One line for each change: a keyboard that the loop shows and hides at each tick shows
             // here as a run of lines (trap 28 of skill foafnaut-android).
             Log.i(TAG, "{\"bubblepopKeyboard\":{\"show\":" + keyboard + ",\"uptimeMs\":" + SystemClock.uptimeMillis() + "}}");
-            main.post(() -> page.showKeyboard(keyboard));
+            main.post(() -> {
+                page.showKeyboard(keyboard);
+                pasteKey.setVisibility(keyboard ? android.view.View.VISIBLE : android.view.View.GONE);
+            });
         }
         if ((bits & BubblePopNative.TICK_AGAIN) != 0) schedule();
     }

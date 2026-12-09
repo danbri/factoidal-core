@@ -17,7 +17,9 @@ final class BubblePopNative {
     /** Key kinds of bpk_view_input: one typed code point, or a key down with a USB HID usage. */
     static final int KEY_TEXT = 9, KEY_DOWN = 16;
     static final int HID_RETURN = 0x28, HID_BACKSPACE = 0x2A, HID_ESCAPE = 0x29,
-            HID_RIGHT = 0x4F, HID_LEFT = 0x50;
+            HID_RIGHT = 0x4F, HID_LEFT = 0x50, HID_V = 0x19;
+    /** Modifier bits of a key fact: bit 1 is Command (browser_host.rs page_key). */
+    static final int FLAG_COMMAND = 2;
 
     static native int setTlsRoots(String name);
     /** The bookmarks pod's access token from the app's private file (never logged). */

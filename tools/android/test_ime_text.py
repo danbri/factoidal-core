@@ -52,6 +52,16 @@ def main():
     show = pv[pv.index("void showKeyboard"):pv.index("private final ImeText ime")]
     check("showKeyboard calls restartInput before showSoftInput",
           "imm.restartInput(this)" in show and show.index("imm.restartInput(this)") < show.index("showSoftInput"))
+    # Issue 1555: the paste key above the keyboard sends the Command-V key fact; the engine asks
+    # for the clipboard (host action paste), and the key shows only with the keyboard.
+    act = open(os.path.join(JAVA, "FoafnautActivity.java"), encoding="utf-8").read()
+    native = open(os.path.join(JAVA, "BubblePopNative.java"), encoding="utf-8").read()
+    check("the paste key sends Command-V as a key fact",
+          "BubblePopNative.key(h, BubblePopNative.KEY_DOWN,\n                BubblePopNative.HID_V, BubblePopNative.FLAG_COMMAND)" in act
+          and "HID_V = 0x19" in native and "FLAG_COMMAND = 2" in native)
+    check("the paste key shows only while the keyboard shows",
+          "pasteKey.setVisibility(keyboard ? android.view.View.VISIBLE : android.view.View.GONE);" in act
+          and "pasteKey.setVisibility(android.view.View.GONE);" in act)
     n = sum(results)
     print("%d pass, %d fail (out of %d)" % (n, len(results) - n, len(results)))
     return 0 if all(results) else 1
