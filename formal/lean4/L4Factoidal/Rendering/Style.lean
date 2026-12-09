@@ -3609,7 +3609,10 @@ def userAgentSheet : String :=
   -- overflow: auto; position: fixed; inset-block: 0; max-width: calc(100% - 6px - 2em);
   -- max-height: calc(100% - 6px - 2em); }". `visibility: visible` on `:modal` is what Chrome
   -- and Firefox give and WPT `modal-dialog-in-visibility-hidden.html` asks for.
-  "dialog{display:block;position:absolute;inset-inline-start:0;inset-inline-end:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:1em;background-color:Canvas;color:CanvasText}" ++
+  -- `display: block` only with the `open` attribute: a closed `dialog popover` stays hidden
+  -- (HTML §15.3.1 `dialog:not([open]) { display: none; }`, and the popover rule above)
+  "dialog[open]{display:block}" ++
+  "dialog{position:absolute;inset-inline-start:0;inset-inline-end:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:1em;background-color:Canvas;color:CanvasText}" ++
   "dialog:modal{overflow:auto;position:fixed;inset-block:0;max-width:calc(100% - 6px - 2em);max-height:calc(100% - 6px - 2em);visibility:visible}"
 
 def userAgentRules : List Rule := (parse userAgentSheet).toOption.getD []
