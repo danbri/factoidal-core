@@ -431,9 +431,9 @@ def key (s : σ) (up : Bool) (init : String) (k : L4Factoidal.DOM.Editing.KeyInp
         else if tab then
           -- No further focusable area: the key is left to the host (`keyDefault`), which moves
           -- the focus to its chrome (issue 1578).
-          match e.sequentialFocus s k.shift with
+          (match e.sequentialFocus s k.shift with
           | (s, true) => s
-          | (s, false) => e.setPointer s { (e.host s).pointer with keyDefault := some true }
+          | (s, false) => e.setPointer s { (e.host s).pointer with keyDefault := some true })
         else
           match Hosts.Dom.keyCommandOf (e.host s).dom k, Hosts.Dom.keyHost (e.host s).dom with
           | some (command, value), some host =>
