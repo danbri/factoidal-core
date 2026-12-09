@@ -25,7 +25,7 @@
    </head>
    <body>
     <nav class="trail"><a href="index.html">Portfolio</a><xsl:text> </xsl:text><a href="evidence.html">How the pages were checked</a></nav>
-    <p class="part">Part 3. What no other browser has</p>
+    <p class="part">Part 3. Built into the browser</p>
     <h1>XSLT 4.0 in the browser</h1>
     <p class="claim">This page is an XML file. The browser makes this HTML page from it by running an
      XSLT 4.0 stylesheet. Other browsers implement XSLT 1.0 at most, and Chrome no longer runs XSLT.</p>

@@ -74,7 +74,7 @@ DEMOS = [
      "standards": [("HTML Living Standard, forms", "https://html.spec.whatwg.org/multipage/forms.html", "WHATWG")],
      "limits": [{"text": "Text fields and text areas have a fixed height, so a page that sets their font size or "
                          "padding gets text that overflows the field; this page keeps the default size.", "issue": 1575}]},
-    {"id": "06-xslt4", "part": "Part 3. What no other browser has", "title": "XSLT 4.0 in the browser",
+    {"id": "06-xslt4", "part": "Part 3. Built into the browser", "title": "XSLT 4.0 in the browser",
      "listed": True, "ext": "xml",
      "text": "This browser runs XSLT 4.0 stylesheets: an XML page becomes an HTML page in the browser. Other "
              "browsers implement XSLT 1.0 at most, and Chrome no longer runs XSLT.",
@@ -85,10 +85,10 @@ DEMOS = [
                    ("XML Path Language (XPath) 4.0", "https://qt4cg.org/specifications/xquery-40/xpath-40.html",
                     "W3C QT4 Community Group")],
      "limits": []},
-    {"id": "08-sparql", "part": "Part 3. What no other browser has", "title": "SPARQL built into the browser",
+    {"id": "08-sparql", "part": "Part 3. Built into the browser", "title": "A SPARQL query page",
      "listed": True,
-     "text": "The browser has a SPARQL query engine built in, at the address foafnaut://sparql, and shows how it "
-             "plans and runs each query.",
+     "text": "The browser includes a SPARQL query engine. The page foafnaut://sparql runs a query on a small "
+             "sample of data and shows the plan, step by step.",
      "checked": "The answers of the built-in engine to the example queries compared with rdflib, an independent "
                 "SPARQL engine, on the same data.",
      "theorems": ["sparql-eval-lawful-dataset"],
@@ -97,7 +97,7 @@ DEMOS = [
                          "into this engine; the page queries its built-in sample.", "issue": 1576}]},
 ]
 PARTS = ["Part 1. Standards competence", "Part 2. The real web on phones",
-         "Part 3. What no other browser has", "Part 4. How the pages were checked"]
+         "Part 3. Built into the browser", "Part 4. How the pages were checked"]
 
 # WPT directories shown: every top-level directory with at least this many subtests in Chrome.
 WPT_DIR_MIN = 10000

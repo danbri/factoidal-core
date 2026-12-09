@@ -296,3 +296,9 @@ those.
 The glyph warp branch (`wip/1562-glyph-warp`) is not used by the portfolio now: it is an easter
 egg of `foafnaut://` documents, not a standard feature working on a web page. It can be a later
 page in part 3 if the owner wants it.
+
+Later the same day (coordinator's request, from the same rulings): part 3 is named "Built into the
+browser", not "What no other browser has"; the SPARQL page is "A SPARQL query page" and says only
+that the browser includes a SPARQL engine whose page shows the plan of a query on a small sample;
+the data of the removed pages 1.1 and 3e is taken out of `evidence.json` (the figures stay in
+section 7).

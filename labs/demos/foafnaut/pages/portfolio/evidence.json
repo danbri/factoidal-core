@@ -233,37 +233,6 @@
   }
  },
  "captures": {
-  "01-score": {
-   "demo": "01-score",
-   "engine_commit": "82b74d3a5f0d60a5a8ddf8e3e79355536dcda4cd",
-   "pass": true,
-   "runs": {
-    "desktop": {
-     "agree": 0,
-     "differ": [],
-     "runs": 0
-    },
-    "phone": {
-     "agree": 0,
-     "differ": [],
-     "runs": 0
-    }
-   },
-   "variants": {
-    "desktop": {
-     "colours": 7,
-     "elements": 242,
-     "pass": true,
-     "script_errors": []
-    },
-    "phone": {
-     "colours": 10,
-     "elements": 242,
-     "pass": true,
-     "script_errors": []
-    }
-   }
-  },
   "02-layout": {
    "answers": {
     "desktop": {
@@ -655,95 +624,6 @@
     }
    }
   },
-  "07-webcrypto": {
-   "answers": {
-    "desktop": {
-     "chrome": {
-      "answer-1": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-      "answer-2": "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\u2026",
-      "answer-3": "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
-      "answer-4": "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
-      "answer-5": "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a",
-      "answer-6": "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
-      "answer-7": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
-      "answer-8": "signature 64 bytes, verify true",
-      "answer-9": "refused: InvalidAccessError"
-     },
-     "n": 9,
-     "ours": {
-      "answer-1": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-      "answer-2": "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\u2026",
-      "answer-3": "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
-      "answer-4": "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
-      "answer-5": "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a",
-      "answer-6": "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
-      "answer-7": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
-      "answer-8": "signature 64 bytes, verify true",
-      "answer-9": "refused: InvalidAccessError"
-     },
-     "same": 9
-    },
-    "phone": {
-     "chrome": {
-      "answer-1": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-      "answer-2": "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\u2026",
-      "answer-3": "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
-      "answer-4": "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
-      "answer-5": "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a",
-      "answer-6": "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
-      "answer-7": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
-      "answer-8": "signature 64 bytes, verify true",
-      "answer-9": "refused: InvalidAccessError"
-     },
-     "n": 9,
-     "ours": {
-      "answer-1": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-      "answer-2": "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\u2026",
-      "answer-3": "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
-      "answer-4": "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
-      "answer-5": "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a",
-      "answer-6": "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
-      "answer-7": "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
-      "answer-8": "signature 64 bytes, verify true",
-      "answer-9": "refused: InvalidAccessError"
-     },
-     "same": 9
-    }
-   },
-   "demo": "07-webcrypto",
-   "drawings": {
-    "desktop": [],
-    "phone": []
-   },
-   "engine_commit": "82b74d3a5f0d60a5a8ddf8e3e79355536dcda4cd",
-   "pass": true,
-   "runs": {
-    "desktop": {
-     "agree": 0,
-     "differ": [],
-     "runs": 0
-    },
-    "phone": {
-     "agree": 0,
-     "differ": [],
-     "runs": 0
-    }
-   },
-   "variants": {
-    "desktop": {
-     "colours": 8,
-     "elements": 137,
-     "pass": true,
-     "script_errors": []
-    },
-    "phone": {
-     "colours": 13,
-     "elements": 137,
-     "pass": true,
-     "script_errors": []
-    }
-   }
-  },
   "08-sparql": {
    "answers": {
     "desktop": {
@@ -795,66 +675,6 @@
   }
  },
  "layout": {
-  "01-score": {
-   "classes": {
-    "height": 2,
-    "position-y": 2,
-    "size-and-position": 2,
-    "width": 1
-   },
-   "classes_by_display": {
-    "height:table-row-group": 2,
-    "position-y:inline": 2,
-    "size-and-position:block": 1,
-    "size-and-position:inline": 1,
-    "width:inline": 1
-   },
-   "pairs": 2,
-   "rows": [
-    {
-     "box_agreement": 0.4118,
-     "box_error": null,
-     "drawn_ref": 221,
-     "error": null,
-     "joined": 242,
-     "layout_similarity": 0.783,
-     "longest_row": 760,
-     "page": "01-score",
-     "pixel_diff": 0.0344,
-     "size_agreement": 0.9593,
-     "variant": "desktop"
-    },
-    {
-     "box_agreement": 0.5068,
-     "box_error": null,
-     "drawn_ref": 221,
-     "error": null,
-     "joined": 242,
-     "layout_similarity": 0.774,
-     "longest_row": 354,
-     "page": "01-score",
-     "pixel_diff": 0.0696,
-     "size_agreement": 0.9774,
-     "variant": "phone"
-    }
-   ],
-   "threshold": 32,
-   "tol_css_px": 4.0,
-   "variants": {
-    "desktop": {
-     "box_agreement_mean": 0.4118,
-     "pages": 1,
-     "pixel_diff_mean": 0.0344,
-     "size_agreement_mean": 0.9593
-    },
-    "phone": {
-     "box_agreement_mean": 0.5068,
-     "pages": 1,
-     "pixel_diff_mean": 0.0696,
-     "size_agreement_mean": 0.9774
-    }
-   }
-  },
   "02-layout": {
    "classes": {
     "height": 2,
