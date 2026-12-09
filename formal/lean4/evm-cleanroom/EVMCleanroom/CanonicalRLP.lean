@@ -506,5 +506,8 @@ theorem validateSegments_input_fuel (input : Array UInt8) (m : Nat)
 #print axioms decode_source
 #print axioms decode_keeps_encoded
 #print axioms scalar_success
+#print axioms readHeader_list_prefix
+#print axioms validateSegments_fuel_stable
+#print axioms validateSegments_input_fuel
 
 end EVMCleanroom.CanonicalRLP

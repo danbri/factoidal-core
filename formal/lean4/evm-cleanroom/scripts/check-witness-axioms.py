@@ -2,7 +2,7 @@
 """Audit actual witness theorem output and the sources of both native entry points.
 
 The original 292 active claim records are retained exactly. This gate checks all
-32 added theorem reports, recursively pins the Lean import closure, and records
+35 added theorem reports, recursively pins the Lean import closure, and records
 the compiled C, object-interface and native executable hashes. These checks bind
 evidence to source; they do not prove Ethereum refinement or compiler correctness.
 """
@@ -34,6 +34,7 @@ INVENTORY = {
             "decode_over_limit", "admitHeader_bounds", "readHeader_bounds",
             "validateSegments_zero", "decode_input_bound", "decode_source",
             "decode_keeps_encoded", "scalar_success",
+            "readHeader_list_prefix", "validateSegments_fuel_stable", "validateSegments_input_fuel",
         )
     ],
     "EVMCleanroom/MPT.lean": [
@@ -324,7 +325,7 @@ def main():
     witness = json.loads(WITNESS_MANIFEST.read_text())
     selected = selected_claims(manifest)
     pins, repo_pins, closure = source_pins(manifest, witness, args.require_head)
-    evidence = {"status": "witness-sources-consistent", "selectedTheorems": 32,
+    evidence = {"status": "witness-sources-consistent", "selectedTheorems": 35,
                 "activeTheorems": len(manifest["theorem_inventory"]), "retainedClaims": RETAINED_COUNT,
                 "sourceFiles": len(selected), "leanSourceFiles": len(closure),
                 "sources": pins, "repositorySources": repo_pins,

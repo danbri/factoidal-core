@@ -3,7 +3,7 @@
   "issue": "https://github.com/danbri/factoidal-core/issues/1043",
   "retained_claims": 292,
   "retained_claim_inventory_sha256": "bc5badb53226cc284931c79660b1ba4c6dd2ee16f945c2ff6ec98f5b77461752",
-  "added_claims": 32,
+  "added_claims": 35,
   "source_roots": [
     "EVMCleanroom/CanonicalRLP.lean",
     "EVMCleanroom/MPT.lean",
@@ -67,8 +67,8 @@
     "EVMCleanroom/World.lean"
   ],
   "repository_source_blobs": {
-    ".github/workflows/evm-cleanroom.yml": "cb476a86185be79af3a20f7955eef467bfce70a0",
-    ".github/workflows/evm-witness.yml": "04937c3563d77fd5d6a04a150f2c7db68707f349",
+    ".github/workflows/evm-cleanroom.yml": "73bc5d658aad243fe0c7922c8d5687b010d3bcb5",
+    ".github/workflows/evm-witness.yml": "0ca2c7b59b961956cbea76daac2aefa0131bbd3a",
     "tools/lean-tail-recursion-audit.py": "d1c53ce322b491381ea0a7b50bf608ad48035b6e"
   },
   "native_targets": {
