@@ -16412,9 +16412,32 @@
     get window() { return parentProxy; }, get self() { return parentProxy; }, get closed() { return false; },
     get parent() { return parentProxy; }, get top() { return parentProxy; }, get length() { return 1; },
     close() {}, focus() {}, blur() {} }));
+  // A same-origin frame's script runs in this realm, where its `window` is the page's: its
+  // `parent` (and `top`) when that is the page is a view of the page's window whose
+  // postMessage posts to the page (HTML §9.3.3), not to the frame's own window as the global
+  // postMessage of a frame's script does.
+  let pageView;
+  const pagePost = function postMessage(message, targetOrigin, transfer) {
+    if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
+    postTo(0, message, targetOrigin, transfer);
+  };
+  const pageWindowView = () => pageView ?? (pageView = new Proxy(window, {
+    get(t, k) {
+      if (k === 'postMessage') return pagePost;
+      const v = Reflect.get(t, k);
+      return typeof v === 'function' && !/^[A-Z]/.test(String(k)) ? v.bind(t) : v;
+    },
+    set(t, k, v) { return Reflect.set(t, k, v); },
+  }));
+  const inFrameScript = () => scriptDocument && scriptDocument !== document;
   if (frameEngine()) {
-    Object.defineProperty(globalThis, 'parent', { get: () => frameSession() ? parentWindow() : scriptDocument && scriptDocument !== document ? parentOfDoc(nodeId(scriptDocument)) : window, configurable: true });
-    Object.defineProperty(globalThis, 'top', { get: () => frameSession() ? parentWindow() : window, configurable: true });
+    Object.defineProperty(globalThis, 'parent', { get: () => {
+      if (frameSession()) return parentWindow();
+      if (!inFrameScript()) return window;
+      const p = parentOfDoc(nodeId(scriptDocument));
+      return p === window ? pageWindowView() : p;
+    }, configurable: true });
+    Object.defineProperty(globalThis, 'top', { get: () => frameSession() ? parentWindow() : inFrameScript() ? pageWindowView() : window, configurable: true });
   }
   if (frameEngine()) Object.defineProperty(globalThis, 'postMessage', { writable: true, configurable: true, enumerable: true, value: function postMessage(message, targetOrigin, transfer) {
     if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");

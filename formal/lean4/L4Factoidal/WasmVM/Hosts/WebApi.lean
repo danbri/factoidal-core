@@ -58,6 +58,7 @@ import L4Factoidal.Net.EventSource
 import L4Factoidal.Net.SecureContext
 import L4Factoidal.Net.Multipart
 import L4Factoidal.HTML.ImageSize
+import L4Factoidal.HTML.CspSource
 import L4Factoidal.DOM.SvgValues
 import L4Factoidal.DOM.SvgTinyTraits
 import L4Factoidal.HTML.DocumentEncoding
@@ -637,6 +638,23 @@ end Subtle
 
 /-! ## The operations -/
 
+/-- For CSP ops 151 and 152 (the node is field 4): the `meta` policy text of the node's
+document when it is a frame's document (not the page's, 0) that has one; else none, and the
+session's policy list decides. A frame document with no `meta` keeps the session's list. -/
+def cspDocument (dom : L4Factoidal.DOM.Dom) (code : Nat) (fs : Array ByteArray) : Option String :=
+  if code != 151 && code != 152 then none else
+  match (String.fromUTF8? (fs.getD 4 ByteArray.empty)).bind String.toNat? with
+  | none => none
+  | some node =>
+    if node == 0 || node ≥ dom.size then none else
+    let n := dom.get node
+    let doc := if n.type == .document then node else n.doc
+    if doc == 0 then none else
+    let metas := L4Factoidal.HTML.CspSource.metaText dom doc
+    if metas.isEmpty then none else some metas
+
+#guard cspDocument default 151 #[] == none
+
 def run (s : State) (op flags : Nat) (fs : Array ByteArray) (dom : L4Factoidal.DOM.Dom := default)
     (now : Nat := 0) : State × Except Int ByteArray :=
   let pure' := fun (r : Except Int ByteArray) => (s, r)
@@ -758,7 +776,16 @@ def run (s : State) (op flags : Nat) (fs : Array ByteArray) (dom : L4Factoidal.D
     | .ok h => let (s, n) := dropKey s h; (s, ofStr (toString n))
     | .error e => (s, .error e)
   | code =>
-    if (60 ≤ code && code < 80) || code == 98 || code == 99 || code == 165 || (150 ≤ code && code ≤ 153) then
+    if code == 151 || code == 152 then
+      -- a request or an inline block of a frame's document in this realm: that document's own
+      -- `meta` policies decide when it has any (CSP §4.2.1: each document has its own policy
+      -- list); the violations stay the session's
+      let net := match cspDocument dom code fs with
+        | some metas => { s.net with csp := L4Factoidal.Net.Xhr.cspOf "" "" metas }
+        | none => s.net
+      let (net, r) := L4Factoidal.Net.Xhr.op net code fs
+      ({ s with net := { net with csp := s.net.csp } }, r)
+    else if (60 ≤ code && code < 80) || code == 98 || code == 99 || code == 165 || (150 ≤ code && code ≤ 153) then
       let (net, r) := L4Factoidal.Net.Xhr.op s.net code fs
       ({ s with net }, r)
     -- Web Storage: the area is named by the session's page origin, never by an argument.
