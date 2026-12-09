@@ -37,8 +37,8 @@ configuration (no test in the vendored suites uses it); `<meta charset>` change
 of encoding (the caller sniffs first). `<template for>` is applied when its end
 tag closes it (`patchFor`, WICG declarative partial updates); the streaming form
 that parses the template's content into the target as it arrives is not, and a
-document parse with scripting does not patch, because this parser does not run
-scripts as it reaches them (https://github.com/danbri/factoidal-core/issues/1601).
+page or frame load does not patch (`TB.templateFor` is off), because this parser
+does not run scripts as it reaches them (https://github.com/danbri/factoidal-core/issues/1601).
 
 Tests: web-platform-tests tree construction `.dat` files
 (`tests/html5lib/run.sh`): 1963 pass, 0 fail (out of 1963), plus the 10
@@ -97,6 +97,10 @@ structure TB where
   done : Bool := false
   /-- The scripting flag (§13.2.4.5). -/
   scripting : Bool := false
+  /-- Whether a closed `template for` patches its marker in a document parse (`patchFor`):
+  on for a document no script runs in as it is parsed (`DOMParser`), off for a page or frame
+  load, whose scripts this parser does not run as it reaches them. Fragments always patch. -/
+  templateFor : Bool := false
   /-- The context element of the HTML fragment parsing algorithm (§13.4): an
   arena node that is not a child of the Document. -/
   ctx : Option Nat := none
@@ -457,10 +461,10 @@ def startRangeEnd (dom : Array DNode) (kids : Array Nat) (pos : Nat) : Nat := Id
 /-- The patch of a closed `template for` element `t` (see the section comment). -/
 def patchFor (t : Nat) : P Unit := do
   let tb ← get
-  -- a document parse with scripting runs scripts as the parser reaches them; this parser does
-  -- not pause for them, so a patch here would remove a script before it runs
-  -- (template-for-scripting-nested.html): only fragments and documents without scripting
-  if tb.ctx.isNone && tb.scripting then return
+  -- a page or frame load runs scripts as the parser reaches them; this parser does not pause
+  -- for them, so a patch here would remove a script before it runs
+  -- (template-for-scripting-nested.html): only fragments, and documents with `templateFor`
+  if tb.ctx.isNone && !tb.templateFor then return
   let tn := tb.dom[t]!
   if !(tn.is "template") then return
   -- `shadowrootmode` takes precedence (template-for-superseded-by-shadowrootmode.html)
@@ -2031,9 +2035,9 @@ def runAll : P Unit := do
 
 /-- Parse a whole document (§13.2) and return the final parser state; its
 `dom` is the document arena (index 0 is the Document). -/
-def parseDocumentState (src : String) (scripting : Bool := false) : TB :=
+def parseDocumentState (src : String) (scripting : Bool := false) (templateFor : Bool := false) : TB :=
   let inp := normalizeNewlines src
-  let tb0 : TB := { tk := { inp }, errs := inputErrors inp, scripting }
+  let tb0 : TB := { tk := { inp }, errs := inputErrors inp, scripting, templateFor }
   (runAll.run tb0).2
 
 /-- Parse a whole document (§13.2). -/

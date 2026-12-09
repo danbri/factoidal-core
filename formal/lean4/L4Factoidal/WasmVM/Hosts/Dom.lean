@@ -1416,7 +1416,7 @@ def createKind (d : Dom) (kind : Nat) (data : String) : Res Nat :=
     let ct := if data == htmlNS then "application/xhtml+xml" else if data == svgNS then "image/svg+xml" else ""
     ok (d.setNode doc fun n => { n with contentType := ct }, doc)
   | 9, [name, pub, sys] => d.createDocumentType doc name pub sys
-  | 11, _ => ok (d.graft (parseHtmlDocument data (shadow := false)))
+  | 11, _ => ok (d.graft (parseHtmlDocument data (shadow := false) (templateFor := true)))
   | 12, ct :: rest => ok (d.graft (xmlDocument ct ("\x00".intercalate rest) (forScript := true)))
   | 13, ns :: name :: rest => ok (L4Factoidal.DOM.Fragment.parseInto d doc ns name ("\x00".intercalate rest))
   -- 14: the same with declarative shadow roots (`setHTMLUnsafe`).

@@ -103,8 +103,9 @@ def ofTreeBuilder (dom : Array DNode) (shadow : Bool := false) : Dom := Id.run d
 /-- Parse an HTML document (HTML §13.2) into a DOM arena; node 0 is the Document. With
 `shadow` (the default: a document a browsing context loads), declarative shadow roots are
 attached; `DOMParser` passes `false` (HTML §8.5.1.1). -/
-def parseHtmlDocument (src : String) (scripting : Bool := false) (shadow : Bool := true) : Dom :=
+def parseHtmlDocument (src : String) (scripting : Bool := false) (shadow : Bool := true)
+    (templateFor : Bool := false) : Dom :=
   -- the selectedcontent of each select (HTML §4.10.17; `FormControls.initialSelectedContent`)
-  FormControls.initialSelectedContent (ofTreeBuilder (parseDocumentState src scripting).dom shadow)
+  FormControls.initialSelectedContent (ofTreeBuilder (parseDocumentState src scripting templateFor).dom shadow)
 
 end L4Factoidal.DOM

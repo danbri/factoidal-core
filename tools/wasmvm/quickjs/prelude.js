@@ -8807,7 +8807,9 @@
     const startIn = (id, adopted) => {
       const doc = pageDoc();
       if (doc < 0 || id < 0 || info(id, 7) !== doc) return;
-      const found = imgsIn(id).filter(k => adopted || !imgStates.has(k));
+      // a lazy image (HTML §4.8.4.3.5 step 4.2, loading=lazy) waits for the host's
+      // intersection check, as before this hook
+      const found = imgsIn(id).filter(k => (adopted || !imgStates.has(k)) && String(n0.attr(k, 'loading') ?? '').toLowerCase() !== 'lazy');
       if (found.length === 0) return;
       imgWatch();
       for (const k of found) { imgLazy.delete(k); updateImage(k); }
