@@ -400,6 +400,17 @@ for unit in Hacl_Hash_SHA1 Hacl_Hash_SHA2 Hacl_Hash_SHA3 Hacl_HMAC Hacl_Hash_Bla
   Hacl_Curve25519_51 Hacl_P256 Hacl_AEAD_Chacha20Poly1305 Hacl_Chacha20 Hacl_MAC_Poly1305 Hacl_Bignum Hacl_Bignum64 Hacl_RSAPSS Lib_Memzero0; do
   HACL_SOURCES+=("$HACL/src/$unit.c")
 done
+# libcrux ML-KEM for crypto.subtle (formal/lean4/ffi/libcrux_pqc.c, L4Factoidal/Crypto/PqNative.lean;
+# owner 2026-12-09 "libcrux approved"; issue 1551; third_party/libcrux/PROVENANCE.md). Native only:
+# the Wasm build compiles libcrux_pqc.c with -DL4PQ_REFUSE and no libcrux unit (not yet built for
+# wasm32), so ML-KEM is refused there. Each libcrux unit takes libcrux's own include paths, which
+# hold their own KaRaMeL headers, never HACL*'s.
+LIBCRUX="$ROOT/third_party/libcrux/ml-kem"
+LIBCRUX_INC=(-I "$LIBCRUX" -I "$LIBCRUX/internal" -I "$LIBCRUX/karamel/include" -I "$LIBCRUX/karamel/krmllib/dist/minimal")
+LIBCRUX_SOURCES=("$PROJECT/ffi/libcrux_pqc.c")
+for unit in libcrux_core libcrux_ct_ops libcrux_mlkem768_portable libcrux_mlkem1024_portable libcrux_mlkem_portable libcrux_sha3_portable; do
+  LIBCRUX_SOURCES+=("$LIBCRUX/$unit.c")
+done
 for module in "${LAB_MODULES[@]}"; do SOURCES+=("$BUILD/ir/$module.c"); done
 # The C files that the native build compiles besides core-c-files.txt and ir/*.c, listed on EVERY run
 # (compile-commands.txt holds only the files that this run compiled): tools/ios/build-device.sh
@@ -408,6 +419,7 @@ EXTRA_LIST="$BUILD/native-extra-c-files.txt"
 : > "$EXTRA_LIST"
 for module in "${NATIVE_HTTP_MODULES[@]}"; do printf 'lean\t%s\n' "$PROJECT/.lake/build/ir/${module//.//}.c" >> "$EXTRA_LIST"; done
 for source in "${HACL_SOURCES[@]}"; do printf 'hand\t%s\t-I\t%s\n' "$source" "$HACL/include" >> "$EXTRA_LIST"; done
+for source in "${LIBCRUX_SOURCES[@]}"; do (IFS=$'\t'; printf 'hand\t%s\t%s\n' "$source" "${LIBCRUX_INC[*]}") >> "$EXTRA_LIST"; done
 printf 'hand\t%s\n' "$LAB/web_http1_shim.c" "$LAB/web_render_shim.c" >> "$EXTRA_LIST"
 if [ "$MODE" = --source-only ]; then
   publish_lake_targets
@@ -496,6 +508,12 @@ if [ "$MODE" = --native ]; then
     # Hacl_Hash_SHA3.c name `stderr` (KaRaMeL's error print), which a shared object must reach
     # through the GOT ("relocation R_X86_64_PC32 cannot be used against symbol 'stderr'").
     compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "$HACL_CC" -O3 -DNDEBUG -fPIC -pthread -I "$HACL/include" -I "$TOOLCHAIN/include" -c "$source" -o "$object"
+    OBJECTS+=("$object")
+  done
+  for source in "${LIBCRUX_SOURCES[@]}"; do
+    object="$BUILD/obj-native/libcrux_$(basename "$source" .c).o"
+    printf 'NATIVE %s %s\n' "$(basename "$source" .c)" "$(date -u)"
+    compile_bg ${LAUNCH[@]+"${LAUNCH[@]}"} "$HACL_CC" -std=gnu11 -O3 -DNDEBUG -fPIC -pthread "${LIBCRUX_INC[@]}" -I "$TOOLCHAIN/include" -c "$source" -o "$object"
     OBJECTS+=("$object")
   done
   # The native test program's own object (not in OBJECTS: neither the engine nor the library holds it).
@@ -694,6 +712,9 @@ else
     compile_bg emcc "${FLAGS[@]}" -I "$HACL/include" -c "$source" -o "$object"
     OBJECTS+=("$object")
   done
+  printf 'WASM libcrux_pqc (refusing, -DL4PQ_REFUSE) %s\n' "$(date -u)"
+  compile_bg emcc "${FLAGS[@]}" -DL4PQ_REFUSE -c "$PROJECT/ffi/libcrux_pqc.c" -o "$BUILD/obj-wasm/libcrux_pqc_refuse.o"
+  OBJECTS+=("$BUILD/obj-wasm/libcrux_pqc_refuse.o")
   compile_wait
   # Link at -O3 (wasm-opt -O3): 3.8 % less over gzip (6.20 -> 5.97 MB) for everyone who loads the Hub,
   # the same time to first frame and a few percent less stack per call (2026-11-09).

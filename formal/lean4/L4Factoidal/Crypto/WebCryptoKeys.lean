@@ -27,12 +27,14 @@ import L4Factoidal.Crypto.WebHacl
 import L4Factoidal.JOSE.Base64Url
 import L4Factoidal.JOSE.Pkcs1
 import L4Factoidal.Crypto.OaepEncoding
+import L4Factoidal.Crypto.PqNative
 import Std.Data.HashMap
 
 namespace L4Factoidal.Crypto.WebCryptoKeys
 
 open L4Factoidal.Crypto
 open L4Factoidal.Crypto.WebHacl
+open L4Factoidal.Crypto.PqNative (MlKemSet keygen? ekValid encaps? decaps? seedLen ssLen)
 
 /-! ## Errors -/
 
@@ -93,15 +95,23 @@ def KeyType.name : KeyType → String
 
 /-- The algorithms this engine has keys for. AES is not here: HACL* has no portable AES
 (record, "What stays off"). RSA keys are imported, never generated: HACL* has no prime
-generation (`generateKey_rsa_refused`). -/
+generation (`generateKey_rsa_refused`). ML-KEM-768 and ML-KEM-1024 are libcrux's
+(`Crypto.PqNative`; owner, 2026-12-09: "libcrux approved"); the C at the pin has no
+ML-KEM-512. -/
 inductive Alg where
   | hmac | hkdf | pbkdf2 | ecdsa | ecdh | ed25519 | x25519 | chacha | rsaPkcs1 | rsaPss | rsaOaep
+  | mlkem768 | mlkem1024
   deriving DecidableEq, Repr, Inhabited
 
 def Alg.name : Alg → String
   | .hmac => "HMAC" | .hkdf => "HKDF" | .pbkdf2 => "PBKDF2" | .ecdsa => "ECDSA" | .ecdh => "ECDH"
   | .ed25519 => "Ed25519" | .x25519 => "X25519" | .chacha => "ChaCha20-Poly1305"
   | .rsaPkcs1 => "RSASSA-PKCS1-v1_5" | .rsaPss => "RSA-PSS" | .rsaOaep => "RSA-OAEP"
+  | .mlkem768 => "ML-KEM-768" | .mlkem1024 => "ML-KEM-1024"
+
+/-- The ML-KEM parameter set of an ML-KEM algorithm. -/
+def Alg.mlkem? : Alg → Option MlKemSet
+  | .mlkem768 => some .k768 | .mlkem1024 => some .k1024 | _ => none
 
 def Alg.isRsa (a : Alg) : Bool := a == .rsaPkcs1 || a == .rsaPss || a == .rsaOaep
 
@@ -162,6 +172,8 @@ def allowedUsages : Alg → KeyType → List Usage
   | .rsaPkcs1, _ | .rsaPss, _ => [.verify]
   | .rsaOaep, .privateKey => [.decrypt, .unwrapKey]
   | .rsaOaep, _ => [.encrypt, .wrapKey]
+  | .mlkem768, .privateKey | .mlkem1024, .privateKey => [.decapsulateBits, .decapsulateKey]
+  | .mlkem768, _ | .mlkem1024, _ => [.encapsulateBits, .encapsulateKey]
 
 /-- The usage check of every import and generate step: SyntaxError when a usage is not
 the algorithm's. -/
@@ -256,6 +268,12 @@ def normalizeSpec (op name : String) : Res (String × List String) :=
     | "sign", "RSASSA-PKCS1-v1_5" | "verify", "RSASSA-PKCS1-v1_5" => r []
     | "sign", "RSA-PSS" | "verify", "RSA-PSS" => r ["saltLength:l!"]
     | "encrypt", "RSA-OAEP" | "decrypt", "RSA-OAEP" => r ["label:b"]
+    -- ML-KEM (modern algorithms draft): no parameters. ML-KEM-512 stays refused below.
+    | "importKey", "ML-KEM-768" | "importKey", "ML-KEM-1024" | "exportKey", "ML-KEM-768"
+    | "exportKey", "ML-KEM-1024" | "getPublicKey", "ML-KEM-768" | "getPublicKey", "ML-KEM-1024"
+    | "encapsulateKey", "ML-KEM-768" | "encapsulateKey", "ML-KEM-1024" | "encapsulateBits", "ML-KEM-768"
+    | "encapsulateBits", "ML-KEM-1024" | "decapsulateKey", "ML-KEM-768" | "decapsulateKey", "ML-KEM-1024"
+    | "decapsulateBits", "ML-KEM-768" | "decapsulateBits", "ML-KEM-1024" => r []
     -- Algorithms this engine has no keys for (`refusedSpec?`): registered for generateKey,
     -- importKey and "get key length" only, so those operations make their checks of the
     -- arguments in the specification's order before they refuse (`generateRefusedErr`,
@@ -273,7 +291,8 @@ def normalizeSpec (op name : String) : Res (String × List String) :=
     | _, _ => .error .notSupported
 
 def algOf? (name : String) : Option Alg :=
-  [Alg.hmac, .hkdf, .pbkdf2, .ecdsa, .ecdh, .ed25519, .x25519, .chacha, .rsaPkcs1, .rsaPss, .rsaOaep].find? (·.name == name)
+  [Alg.hmac, .hkdf, .pbkdf2, .ecdsa, .ecdh, .ed25519, .x25519, .chacha, .rsaPkcs1, .rsaPss, .rsaOaep,
+   .mlkem768, .mlkem1024].find? (·.name == name)
 
 
 /-! ## The store -/
@@ -624,6 +643,56 @@ def importOkp (alg : Alg) (format : String) (data : ByteArray) (j : Args) (us : 
     return { type := .publicKey, algo := { alg }, material := x }
   | _ => throw .notSupported
 
+/-- ML-KEM-768 and ML-KEM-1024 ("import key" of the modern algorithms draft): `raw-public`
+and `spki` (id-alg-ml-kem-*, no parameters) for an encapsulation key, which must pass the
+FIPS 203 §7.2 check; `raw-seed` and `pkcs8` (the seed form `[0] IMPLICIT OCTET STRING (SIZE
+(64))`) for a decapsulation key, kept as its 64-byte seed `d ‖ z` with the encapsulation key
+it generates; `jwk` (`kty` "AKP", `alg` the algorithm, `pub`, and `priv` the seed). -/
+def importMlKem (alg : Alg) (s : MlKemSet) (format : String) (data : ByteArray) (j : Args) (us : List Usage)
+    (extractable : Bool) : Res Made := do
+  let pubU := allowedUsages alg .publicKey
+  let privU := allowedUsages alg .privateKey
+  let pubKey (ek : ByteArray) : Res Made :=
+    if ek.size != s.ekLen || !ekValid s ek then .error .data
+    else .ok { type := .publicKey, algo := { alg }, material := ek }
+  let privKey (seed : ByteArray) : Res Made :=
+    if seed.size != seedLen then .error .data else
+    match keygen? s seed with
+    | some (ek, _) => .ok { type := .privateKey, algo := { alg }, material := seed, pub := ek }
+    | none => .error .operation
+  match format with
+  | "spki" =>
+    checkUsages pubU us
+    let some (oid, params, key) := readSpki data.toList | throw .data
+    if oid != s.oid || params.isSome then throw .data
+    pubKey (ByteArray.mk key.toArray)
+  | "raw-public" =>
+    checkUsages pubU us
+    pubKey data
+  | "pkcs8" =>
+    checkUsages privU us
+    let some (oid, params, pk) := readPkcs8 data.toList | throw .data
+    if oid != s.oid || params.isSome then throw .data
+    let some (seed, []) := expect 0x80 pk | throw .data
+    privKey (ByteArray.mk seed.toArray)
+  | "raw-seed" =>
+    checkUsages privU us
+    privKey data
+  | "jwk" =>
+    let hasPriv := j.has "priv"
+    checkUsages (if hasPriv then privU else pubU) us
+    if j.str? "kty" != some "AKP" then throw .data
+    if j.str? "alg" != some alg.name then throw .data
+    jwkCommon j us extractable "enc"
+    let some pub := (j.str? "pub").bind unb64? | throw .data
+    if hasPriv then
+      let some seed := (j.str? "priv").bind unb64? | throw .data
+      let m ← privKey seed
+      if m.pub != pub then throw .data
+      return m
+    pubKey pub
+  | _ => throw .notSupported
+
 def hmacJwkAlg (h : HashAlg) : String :=
   match h with | .sha1 => "HS1" | .sha256 => "HS256" | .sha384 => "HS384" | .sha512 => "HS512"
 
@@ -908,6 +977,8 @@ def importMade (algName : String) (p : Args) (format : String) (data : ByteArray
     | .ecdsa | .ecdh => importEc alg format data j ((p.str? "namedCurve").getD "") us extractable
     | .ed25519 | .x25519 => importOkp alg format data j us extractable
     | .rsaPkcs1 | .rsaPss | .rsaOaep => importRsa alg format data j p us extractable
+    | .mlkem768 => importMlKem alg .k768 format data j us extractable
+    | .mlkem1024 => importMlKem alg .k1024 format data j us extractable
     | _ => importSecret alg format data j p us extractable
 
 /-- §14.3.9 steps 10-11: a secret or private key with no usages is a SyntaxError; then
@@ -988,6 +1059,19 @@ def exportBody (k : Key) (format : String) : Res Exported := do
       return .jwk (base ++ priv ++ a ++ jwkCommonOut k)
     | "spki", _ | "pkcs8", _ => throw .invalidAccess
     | _, _ => throw .notSupported
+  | .mlkem768 | .mlkem1024 =>
+    let s := alg.mlkem?.getD .k768
+    match format, k.type with
+    | "spki", .publicKey => return .bytes (ByteArray.mk (spkiOf s.oid [] k.material.toList).toArray)
+    | "raw-public", .publicKey => return .bytes k.material
+    | "pkcs8", .privateKey => return .bytes (ByteArray.mk (pkcs8Of s.oid [] (tlv 0x80 k.material.toList)).toArray)
+    | "raw-seed", .privateKey => return .bytes k.material
+    | "jwk", t =>
+      let pub := if t == .privateKey then k.pub else k.material
+      let priv := if t == .privateKey then [("priv", JwkVal.str (b64 k.material))] else []
+      return .jwk ([("kty", JwkVal.str "AKP"), ("alg", .str alg.name), ("pub", .str (b64 pub))] ++ priv ++ jwkCommonOut k)
+    | "spki", _ | "raw-public", _ | "pkcs8", _ | "raw-seed", _ => throw .invalidAccess
+    | _, _ => throw .notSupported
   | .hkdf | .pbkdf2 => throw .notSupported
 
 /-- §14.3.10 exportKey: InvalidAccessError unless the key is extractable; only then are
@@ -1014,6 +1098,7 @@ def randNeeded (algName : String) (p : Args) : Nat :=
     ((p.nat? "length").getD (blk * 8) + 7) / 8
   | some .ecdsa | some .ecdh => 256
   | some .rsaPkcs1 | some .rsaPss | some .rsaOaep => 0
+  | some .mlkem768 | some .mlkem1024 => seedLen
   | some _ => 32
   | none => 0
 
@@ -1076,6 +1161,20 @@ def generateKey (algName : String) (p : Args) (extractable : Bool) (us : List Us
     if privUs.isEmpty then throw .syntax
     return .pair { type := .publicKey, extractable := true, algo, usages := pubUs, material := pub }
       { type := .privateKey, extractable, algo, usages := privUs, material := sk, pub }
+  | .mlkem768 | .mlkem1024 =>
+    -- The key pair is ML-KEM.KeyGen_internal of a fresh 64-byte seed; the private key keeps
+    -- the seed (the `raw-seed` and `pkcs8` exports), the decapsulation key is made again
+    -- from it when it is used.
+    let s := alg.mlkem?.getD .k768
+    checkUsages ((allowedUsages alg .publicKey) ++ (allowedUsages alg .privateKey)) us
+    let pubUs := us.filter (allowedUsages alg .publicKey).contains
+    let privUs := us.filter (allowedUsages alg .privateKey).contains
+    if privUs.isEmpty then throw .syntax
+    if rand.size < seedLen then throw .operation
+    let seed := rand.extract 0 seedLen
+    let some (ek, _) := keygen? s seed | throw .operation
+    return .pair { type := .publicKey, extractable := true, algo := { alg }, usages := pubUs, material := ek }
+      { type := .privateKey, extractable, algo := { alg }, usages := privUs, material := seed, pub := ek }
   | _ => throw .notSupported
 
 /-! ## Sign, verify, derive, encrypt (§14.3.1-8) -/
@@ -1331,11 +1430,39 @@ theorem cshakeLen_named_refused (p : Args) (h : ((p.get? "functionName").getD .e
 #guard (normalizeSpec "digest" "KMAC128").isOk == false
 #guard (normalizeSpec "sign" "SHA3-256").isOk == false
 
+/-! ## Key encapsulation (modern algorithms draft: encapsulateBits, decapsulateBits)
+
+ML-KEM-768 and ML-KEM-1024 through libcrux (`Crypto.PqNative`). The key checks come first
+(InvalidAccessError: the algorithm name, the usage, the key type), then the primitive. -/
+
+/-- encapsulateBits and the first step of encapsulateKey (`u` is the usage the operation
+needs): `(ciphertext, shared secret)` for the encapsulation key `k`, with `rand` the 32 random
+bytes m that the caller drew. -/
+def encapsulate (algName : String) (k : Key) (u : Usage) (rand : Rand) : Res (ByteArray × ByteArray) := do
+  keyFor k algName u
+  if k.type != .publicKey then throw .invalidAccess
+  let some s := k.algo.alg.mlkem? | throw .notSupported
+  let some r := encaps? s k.material (rand.extract 0 ssLen) | throw .operation
+  return r
+
+/-- decapsulateBits and the first step of decapsulateKey: the shared secret of `ct` for the
+decapsulation key `k`. OperationError for a ciphertext of the wrong length. A ciphertext of the
+right length that was not made for this key gives the implicit-rejection secret of FIPS 203
+§6.3 (libcrux's), not an error. -/
+def decapsulate (algName : String) (k : Key) (u : Usage) (ct : ByteArray) : Res ByteArray := do
+  keyFor k algName u
+  if k.type != .privateKey then throw .invalidAccess
+  let some s := k.algo.alg.mlkem? | throw .notSupported
+  if ct.size != s.ctLen then throw .operation
+  let some (_, dk) := keygen? s k.material | throw .operation
+  let some ss := decaps? s dk ct | throw .operation
+  return ss
+
 /-! ## getPublicKey (modern algorithms draft): the public key of a private key -/
 
 /-- The algorithms whose private keys carry their public key. -/
 def Alg.hasPair : Alg → Bool
-  | .ecdsa | .ecdh | .ed25519 | .x25519 | .rsaPkcs1 | .rsaPss | .rsaOaep => true
+  | .ecdsa | .ecdh | .ed25519 | .x25519 | .rsaPkcs1 | .rsaPss | .rsaOaep | .mlkem768 | .mlkem1024 => true
   | _ => false
 
 /-- `getPublicKey(key, usages)`: NotSupportedError for an algorithm without key pairs,
@@ -1445,7 +1572,7 @@ def supports (op algName : String) (p t g : Args) (length : Option Nat) (store :
     match algOf? algName with
     | some .hmac => (hashOf p).isSome && p.nat? "length" != some 0
     | some .ecdsa | some .ecdh => p.str? "namedCurve" == some "P-256"
-    | some .ed25519 | some .x25519 | some .chacha => true
+    | some .ed25519 | some .x25519 | some .chacha | some .mlkem768 | some .mlkem1024 => true
     -- RSA: keys are imported, never generated (no prime generation in HACL*).
     | _ => false
   | "importKey" => importSupported algName p
@@ -1467,7 +1594,9 @@ def supports (op algName : String) (p t g : Args) (length : Option Nat) (store :
       (match keyLength tName (if g.isEmpty then t else g) with
        | .ok len => deriveSupported algName p len store
        | .error _ => false)
-  -- encapsulateKey, encapsulateBits, decapsulateKey, decapsulateBits: no KEM here.
+  | "encapsulateBits" | "decapsulateBits" => (algOf? algName).bind Alg.mlkem? |>.isSome
+  -- The shared key is imported as `raw-secret` with the additional algorithm.
+  | "encapsulateKey" | "decapsulateKey" => ((algOf? algName).bind Alg.mlkem?).isSome && importSupported tName t
   | _ => false
 
 /-- Kind: policy invariant (refused algorithms are never advertised). Says: for a name that
@@ -1519,7 +1648,10 @@ theorem supports_refused (op algName : String) (p t g : Args) (length : Option N
   #[("name", "AES-GCM".toUTF8)] #[("name", "AES-GCM".toUTF8), ("length", "256".toUTF8)] none {} == false
 #guard supports "getPublicKey" "Ed25519" #[] #[] #[] none {} == true
 #guard supports "getPublicKey" "HMAC" #[] #[] #[] none {} == false
-#guard supports "encapsulateBits" "ML-KEM-768" #[] #[] #[] none {} == false
+#guard supports "encapsulateBits" "ML-KEM-768" #[] #[] #[] none {} == true
+#guard supports "encapsulateBits" "ML-KEM-512" #[] #[] #[] none {} == false
+#guard supports "encapsulateKey" "ML-KEM-1024" #[] #[("name", "HMAC".toUTF8), ("hash", "SHA-256".toUTF8)] #[] none {} == true
+#guard supports "encapsulateKey" "ML-KEM-1024" #[] #[("name", "AES-GCM".toUTF8)] #[] none {} == false
 #guard supports "GENERATEKEY" "HMAC" #[("hash", "SHA-256".toUTF8)] #[] #[] none {} == false
 
 /-! ## Theorems: extractability and the usages rules -/
@@ -1586,6 +1718,17 @@ theorem sign_usage {a : String} {p : Args} {k : Key} {d r : ByteArray} {out : By
 
 theorem verify_usage {a : String} {p : Args} {k : Key} {s d : ByteArray} {out : Bool}
     (h : verify a p k s d = .ok out) : k.algo.alg.name = a ∧ k.usages.contains .verify = true :=
+  keyFor_of_bind h
+
+/-- Kind: security invariant (usages). Says: `encapsulate` and `decapsulate` answer only for a
+key of the algorithm asked for whose usages contain the operation's usage. Does not say: that
+the answer is ML-KEM's (libcrux's part). -/
+theorem encapsulate_usage {a : String} {k : Key} {u : Usage} {r : Rand} {out : ByteArray × ByteArray}
+    (h : encapsulate a k u r = .ok out) : k.algo.alg.name = a ∧ k.usages.contains u = true :=
+  keyFor_of_bind h
+
+theorem decapsulate_usage {a : String} {k : Key} {u : Usage} {ct out : ByteArray}
+    (h : decapsulate a k u ct = .ok out) : k.algo.alg.name = a ∧ k.usages.contains u = true :=
   keyFor_of_bind h
 
 theorem deriveBits_usage {a : String} {p : Args} {k : Key} {l : Option Nat} {s : KeyStore} {out : ByteArray}

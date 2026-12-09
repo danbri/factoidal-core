@@ -207,8 +207,14 @@ having RSA or SHA-3. -/
 -- `SinkPointed`. The C copies frames, counts and keeps time; it decides nothing about the audio
 -- (plan 13.1). The lab itself adds no `extern`: whether Lean's task manager runs is asked of Lean
 -- (`WebAudioRun.taskManagerRuns`).
+-- formal extern 38 → 42 (2026-12-09, issue https://github.com/danbri/factoidal-core/issues/1551):
+-- page WebCrypto gets ML-KEM-768 and ML-KEM-1024 from libcrux. Owner, 2026-12-09, verbatim:
+-- "libcrux approved" (CLAUDE.md). Four entry points of `Crypto/PqNative.lean` (`keygenRaw`,
+-- `ekValidRaw`, `encapsRaw`, `decapsRaw`), each with its length precondition as a proof and one
+-- libcrux call in `ffi/libcrux_pqc.c`. The approval names the library, not this count: the
+-- coordinator puts the raise to the owner in issue 1551.
 def baseline : Counts :=
-  ⟨⟨50, 2, 2, 1, 0, 1⟩, ⟨369, 0, 0, 153, 38, 2⟩⟩
+  ⟨⟨50, 2, 2, 1, 0, 1⟩, ⟨369, 0, 0, 153, 42, 2⟩⟩
 
 /-- Fails to compile when a count rises above `baseline`, or when either part read fewer
 modules than the baseline says (an empty walk does not pass). -/

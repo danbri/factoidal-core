@@ -235,6 +235,40 @@ target vale_aesgcm.o pkg : FilePath :=
 target vale_cpuid.o pkg : FilePath :=
   buildHaclValeO pkg "vale_cpuid" (haclDir pkg / "vale" / "src" / s!"cpuid-x86_64-{valeFlavour}.S")
 
+/-! libcrux ML-KEM (2026-12-09). `L4Factoidal/Crypto/PqNative.lean` declares
+`@[extern "l4_web_pq_mlkem_*"]` opaques realised by `ffi/libcrux_pqc.c` over the vendored
+libcrux C of `third_party/libcrux/ml-kem` (tag libcrux-ml-kem-v0.0.12; provenance in
+`third_party/libcrux/PROVENANCE.md`). Owner, 2026-12-09, verbatim: "libcrux approved"
+(issue https://github.com/danbri/factoidal-core/issues/1551). The libcrux units take
+libcrux's own include paths, which carry their own KaRaMeL headers, never HACL*'s. -/
+
+def libcruxDir (pkg : Package) : FilePath :=
+  pkg.dir / ".." / ".." / "third_party" / "libcrux" / "ml-kem"
+
+def buildLibcruxO (pkg : Package) (oName : String) (src : FilePath) : SpawnM (Job FilePath) := do
+  let oFile := pkg.buildDir / "ffi" / (oName ++ ".o")
+  let srcJob ← inputTextFile src
+  let d := libcruxDir pkg
+  let weakArgs := #["-I", (← getLeanIncludeDir).toString, "-I", d.toString, "-I", (d / "internal").toString,
+                    "-I", (d / "karamel" / "include").toString,
+                    "-I", (d / "karamel" / "krmllib" / "dist" / "minimal").toString]
+  buildO oFile srcJob weakArgs #["-std=gnu11", "-O2", "-fPIC"] (← haclCompiler) getLeanTrace
+
+target libcrux_pqc_shim.o pkg : FilePath :=
+  buildLibcruxO pkg "libcrux_pqc_shim" (pkg.dir / "ffi" / "libcrux_pqc.c")
+target libcrux_core.o pkg : FilePath :=
+  buildLibcruxO pkg "libcrux_core" (libcruxDir pkg / "libcrux_core.c")
+target libcrux_ct_ops.o pkg : FilePath :=
+  buildLibcruxO pkg "libcrux_ct_ops" (libcruxDir pkg / "libcrux_ct_ops.c")
+target libcrux_mlkem768_portable.o pkg : FilePath :=
+  buildLibcruxO pkg "libcrux_mlkem768_portable" (libcruxDir pkg / "libcrux_mlkem768_portable.c")
+target libcrux_mlkem1024_portable.o pkg : FilePath :=
+  buildLibcruxO pkg "libcrux_mlkem1024_portable" (libcruxDir pkg / "libcrux_mlkem1024_portable.c")
+target libcrux_mlkem_portable.o pkg : FilePath :=
+  buildLibcruxO pkg "libcrux_mlkem_portable" (libcruxDir pkg / "libcrux_mlkem_portable.c")
+target libcrux_sha3_portable.o pkg : FilePath :=
+  buildLibcruxO pkg "libcrux_sha3_portable" (libcruxDir pkg / "libcrux_sha3_portable.c")
+
 extern_lib libl4hacl pkg := do
   let shim ← hacl_ed25519_shim.o.fetch
   let ed ← Hacl_Ed25519.o.fetch
@@ -267,6 +301,9 @@ extern_lib libl4hacl pkg := do
   let k256 ← Hacl_K256_ECDSA.o.fetch
   let ecK256 ← Hacl_EC_K256.o.fetch
   let drbg ← Hacl_HMAC_DRBG.o.fetch
+  let libcrux := #[← libcrux_pqc_shim.o.fetch, ← libcrux_core.o.fetch, ← libcrux_ct_ops.o.fetch,
+    ← libcrux_mlkem768_portable.o.fetch, ← libcrux_mlkem1024_portable.o.fetch,
+    ← libcrux_mlkem_portable.o.fetch, ← libcrux_sha3_portable.o.fetch]
   let vale ← if valeHost then do
       pure #[← EverCrypt_AEAD.o.fetch, ← EverCrypt_AutoConfig2.o.fetch,
              ← EverCrypt_Chacha20Poly1305.o.fetch, ← vale_aesgcm.o.fetch,
@@ -277,7 +314,7 @@ extern_lib libl4hacl pkg := do
     (#[shim, ed, curve, sha2, p256Shim, rsaShim, p256, bn64, bn,
       cpShim, kdfShim, hpkeShim, webShim, rsapss, sha3,
       aead, chacha, poly, hkdf, hmac, sha1, blake2s, blake2b, md5, memzero, hpke,
-      aesShim, k256Shim, k256, ecK256, drbg] ++ vale)
+      aesShim, k256Shim, k256, ecK256, drbg] ++ libcrux ++ vale)
 
 /-- Build the deliberately small POSIX `pread` host adapter used only by the
     native IBK2 range-read probe. The pure planner/decoder remains in Lean;

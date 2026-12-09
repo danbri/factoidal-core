@@ -13490,20 +13490,41 @@
         return ascii(call(args, 'supports')[1]) === '1';
       } catch (e) { return false; }
     };
-    // The KEM operations of the modern algorithms draft. No KEM algorithm is registered in
-    // Lean, so "normalize an algorithm" refuses every call with NotSupportedError.
-    const noKem = (op, algorithm) => { normalize(op, algorithm); throw new DOMException(`${op}: no key encapsulation algorithm is supported`, 'NotSupportedError'); };
+    // The KEM operations of the modern algorithms draft: the WebIDL conversions and the
+    // normalization here, every decision in Lean (WebCryptoKeys.encapsulate, decapsulate;
+    // ML-KEM-768 and ML-KEM-1024 through libcrux, issue 1551).
     subtleMethods.encapsulateKey = function encapsulateKey(encapsulationAlgorithm, encapsulationKey, sharedKeyAlgorithm, extractable, keyUsages) {
-      return start(() => { if (arguments.length < 5) throw new TypeError('encapsulateKey: 5 arguments required'); return noKem('encapsulateKey', encapsulationAlgorithm); });
+      return start(() => {
+        if (arguments.length < 5) throw new TypeError('encapsulateKey: 5 arguments required');
+        const a = normalize('encapsulateKey', encapsulationAlgorithm), t = normalize('importKey', sharedKeyAlgorithm, 't:');
+        const k = keyOf(encapsulationKey), us = usagesOf(keyUsages);
+        const args = ['encapsulateKey', 'key', String(k.handle), 'extractable', extractable ? '1' : '0', ...usagePairs(us), ...a.pairs, ...t.pairs];
+        return later(() => { const f = call(args, 'encapsulateKey'); return { sharedKey: makeKey(f, 2)[0], ciphertext: buffer(f[1]) }; }, [encapsulationKey]);
+      });
     };
     subtleMethods.encapsulateBits = function encapsulateBits(encapsulationAlgorithm, encapsulationKey) {
-      return start(() => { if (arguments.length < 2) throw new TypeError('encapsulateBits: 2 arguments required'); return noKem('encapsulateBits', encapsulationAlgorithm); });
+      return start(() => {
+        if (arguments.length < 2) throw new TypeError('encapsulateBits: 2 arguments required');
+        const a = normalize('encapsulateBits', encapsulationAlgorithm), k = keyOf(encapsulationKey);
+        return later(() => { const f = call(['encapsulateBits', 'key', String(k.handle), ...a.pairs], 'encapsulateBits');
+          return { sharedKey: buffer(f[2]), ciphertext: buffer(f[1]) }; }, [encapsulationKey]);
+      });
     };
     subtleMethods.decapsulateKey = function decapsulateKey(decapsulationAlgorithm, decapsulationKey, ciphertext, sharedKeyAlgorithm, extractable, keyUsages) {
-      return start(() => { if (arguments.length < 6) throw new TypeError('decapsulateKey: 6 arguments required'); return noKem('decapsulateKey', decapsulationAlgorithm); });
+      return start(() => {
+        if (arguments.length < 6) throw new TypeError('decapsulateKey: 6 arguments required');
+        const a = normalize('decapsulateKey', decapsulationAlgorithm), t = normalize('importKey', sharedKeyAlgorithm, 't:');
+        const k = keyOf(decapsulationKey), d = copyBytes(bufferSource(ciphertext, 'decapsulateKey')), us = usagesOf(keyUsages);
+        const args = ['decapsulateKey', 'key', String(k.handle), 'data', d, 'extractable', extractable ? '1' : '0', ...usagePairs(us), ...a.pairs, ...t.pairs];
+        return later(() => keyAnswer(call(args, 'decapsulateKey')), [decapsulationKey]);
+      });
     };
     subtleMethods.decapsulateBits = function decapsulateBits(decapsulationAlgorithm, decapsulationKey, ciphertext) {
-      return start(() => { if (arguments.length < 3) throw new TypeError('decapsulateBits: 3 arguments required'); return noKem('decapsulateBits', decapsulationAlgorithm); });
+      return start(() => {
+        if (arguments.length < 3) throw new TypeError('decapsulateBits: 3 arguments required');
+        const a = normalize('decapsulateBits', decapsulationAlgorithm), k = keyOf(decapsulationKey), d = copyBytes(bufferSource(ciphertext, 'decapsulateBits'));
+        return later(() => bytesAnswer(call(['decapsulateBits', 'key', String(k.handle), 'data', d, ...a.pairs], 'decapsulateBits')), [decapsulationKey]);
+      });
     };
     class SubtleCrypto { constructor() { throw new TypeError('Illegal constructor'); } }
     if (subtleOn) for (const [k, f] of Object.entries(subtleMethods)) define(SubtleCrypto.prototype, k, f);

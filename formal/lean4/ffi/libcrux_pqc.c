@@ -13,6 +13,10 @@
  * Parameter sets: 2 = ML-KEM-768, 3 = ML-KEM-1024. The C extraction at the pin has no
  * ML-KEM-512, so code 1 is refused (an empty answer), as is every other code.
  *
+ * -DL4PQ_REFUSE (the Wasm engine build): no libcrux unit is linked and every entry point
+ * refuses (an empty answer, or 0), so page WebCrypto answers NotSupportedError or
+ * OperationError for ML-KEM there. The libcrux C has not been built for wasm32 yet.
+ *
  * The plain C functions `l4pq_*` take and give byte buffers and do not need Lean; the
  * known-answer test tests/crypto/libcrux_mlkem_kat.py builds them with -DL4PQ_NO_LEAN.
  * The `l4_web_pq_*` functions below them are the Lean externs (Crypto/PqNative.lean).
@@ -20,9 +24,20 @@
 #include <stdint.h>
 #include <string.h>
 
+#ifndef L4PQ_REFUSE
 #include "libcrux_mlkem768_portable.h"
 #include "libcrux_mlkem1024_portable.h"
+#endif
 
+#ifdef L4PQ_REFUSE
+size_t l4pq_mlkem_ek_len(uint8_t ps) { (void)ps; return 0; }
+size_t l4pq_mlkem_dk_len(uint8_t ps) { (void)ps; return 0; }
+size_t l4pq_mlkem_ct_len(uint8_t ps) { (void)ps; return 0; }
+int l4pq_mlkem_keygen(uint8_t ps, const uint8_t seed[64], uint8_t *ek, uint8_t *dk) { (void)ps; (void)seed; (void)ek; (void)dk; return 0; }
+int l4pq_mlkem_ek_valid(uint8_t ps, const uint8_t *ek) { (void)ps; (void)ek; return 0; }
+int l4pq_mlkem_encaps(uint8_t ps, const uint8_t *ek, const uint8_t rand[32], uint8_t *ct, uint8_t ss[32]) { (void)ps; (void)ek; (void)rand; (void)ct; (void)ss; return 0; }
+int l4pq_mlkem_decaps(uint8_t ps, const uint8_t *dk, const uint8_t *ct, uint8_t ss[32]) { (void)ps; (void)dk; (void)ct; (void)ss; return 0; }
+#else
 /* Sizes (FIPS 203, Table 3): encapsulation key, decapsulation key, ciphertext. */
 size_t l4pq_mlkem_ek_len(uint8_t ps) { return ps == 2 ? 1184 : ps == 3 ? 1568 : 0; }
 size_t l4pq_mlkem_dk_len(uint8_t ps) { return ps == 2 ? 2400 : ps == 3 ? 3168 : 0; }
@@ -114,6 +129,7 @@ int l4pq_mlkem_decaps(uint8_t ps, const uint8_t *dk, const uint8_t *ct, uint8_t 
   }
   return 0;
 }
+#endif /* L4PQ_REFUSE */
 
 #ifndef L4PQ_NO_LEAN
 #include <lean/lean.h>

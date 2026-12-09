@@ -517,6 +517,43 @@ def subtle (s : State) (fs : Array ByteArray) : State × Except Int ByteArray :=
         addKey s.keys nk) with
     | .ok (st, f) => ({ s with keys := st }, .ok (pack f))
     | .error e => fail e
+  -- Key encapsulation (modern algorithms draft): ML-KEM-768 and ML-KEM-1024 through libcrux
+  -- (`WebCryptoKeys.encapsulate`, `decapsulate`; issue 1551). encapsulateKey and decapsulateKey
+  -- import the shared secret as a "raw-secret" key of the shared key algorithm (`t:`).
+  | "encapsulateBits" | "encapsulateKey" =>
+    let u : Usage := if method == "encapsulateBits" then .encapsulateBits else .encapsulateKey
+    match errInt (keyOf s.keys a "key") with
+    | .error e => fail e
+    | .ok k =>
+      match drawFor s 32 with
+      | .error e => fail e
+      | .ok (rand, s) =>
+        if method == "encapsulateBits" then
+          (s, errInt ((encapsulate algName k u rand).map fun (ct, ss) => pack ["kem".toUTF8, ct, ss]))
+        else
+          let t := sub a "t:"
+          match errInt (do
+              let us ← usagesOf a
+              let (ct, ss) ← encapsulate algName k u rand
+              let nk ← importKey ((t.str? "name").getD "") t "raw-secret" ss #[] ext us
+              let (st, f) ← addKey s.keys nk
+              pure (st, ct, f)) with
+          | .ok (st, ct, f) => ({ s with keys := st }, .ok (pack ("kemkey".toUTF8 :: ct :: f)))
+          | .error e => (s, .error e)
+  | "decapsulateBits" => (s, errInt (do
+      let k ← keyOf s.keys a "key"
+      let ss ← decapsulate algName k .decapsulateBits ((a.get? "data").getD .empty)
+      pure (pack ["bytes".toUTF8, ss])))
+  | "decapsulateKey" =>
+    let t := sub a "t:"
+    match errInt (do
+        let us ← usagesOf a
+        let k ← keyOf s.keys a "key"
+        let ss ← decapsulate algName k .decapsulateKey ((a.get? "data").getD .empty)
+        let nk ← importKey ((t.str? "name").getD "") t "raw-secret" ss #[] ext us
+        addKey s.keys nk) with
+    | .ok (st, f) => ({ s with keys := st }, .ok (pack f))
+    | .error e => fail e
   -- getPublicKey (modern algorithms draft): a new handle for the public key of a private key.
   | "getPublicKey" =>
     match errInt (do
