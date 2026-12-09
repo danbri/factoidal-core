@@ -19420,6 +19420,18 @@
       for (const k of ['item', 'namedItem']) Object.defineProperty(C.prototype, k, { value: function () { return null; }, writable: true, configurable: true, enumerable: true });
     }
     Object.defineProperty(PluginArray.prototype, 'refresh', { value: function refresh() {}, writable: true, configurable: true, enumerable: true });
+    // HTML §8.9.1.6: the Plugin and MimeType interfaces. The lists above are empty, so no object
+    // of either exists and each member is an illegal invocation.
+    class Plugin { constructor() { throw new TypeError('Illegal constructor'); } }
+    class MimeType { constructor() { throw new TypeError('Illegal constructor'); } }
+    const noObject = (C, k, isGet, len = 0) => {
+      const f = { [isGet ? 'get ' + k : k]: function () { throw new TypeError(`Illegal invocation: '${C.name}'`); } }[isGet ? 'get ' + k : k];
+      Object.defineProperty(f, 'length', { value: len, configurable: true });
+      Object.defineProperty(C.prototype, k, isGet ? { get: f, configurable: true, enumerable: true } : { value: f, writable: true, configurable: true, enumerable: true });
+    };
+    for (const k of ['name', 'description', 'filename', 'length']) noObject(Plugin, k, true);
+    for (const k of ['item', 'namedItem']) noObject(Plugin, k, false, 1);
+    for (const k of ['type', 'description', 'suffixes', 'enabledPlugin']) noObject(MimeType, k, true);
     const plugins = Object.create(PluginArray.prototype), mimeTypes = Object.create(MimeTypeArray.prototype);
     const extra = { appCodeName: 'Mozilla', appName: 'Netscape', product: 'Gecko', productSub: '20100101', vendor: '', vendorSub: '',
       pdfViewerEnabled: false, plugins, mimeTypes };
@@ -19442,6 +19454,7 @@
     Object.defineProperty(UserActivation.prototype, Symbol.toStringTag, { value: 'UserActivation', configurable: true });
     getter('userActivation', () => userActivation);
     def('Navigator', Navigator); def('PluginArray', PluginArray); def('MimeTypeArray', MimeTypeArray);
+    def('Plugin', Plugin); def('MimeType', MimeType);
     def('UserActivation', UserActivation);
     def('navigator', nav); def('clientInformation', nav);
   }
