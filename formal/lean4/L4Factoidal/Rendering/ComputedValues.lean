@@ -36,6 +36,18 @@ def length : CSS.Length → String
   | .maxContent => "max-content"
   | .fitContent => "fit-content"
   | .stretch => "stretch"
+  | .calcSize b s p x =>
+    let basis := match b with
+      | .px _ => "any"
+      | .percent v => percent v
+      | .calc q v => "calc(" ++ FloatFormat.format (q * 100) ++ "% + " ++ px v ++ ")"
+      | .auto => "auto"
+      | .minContent => "min-content"
+      | .maxContent => "max-content"
+      | .fitContent => "fit-content"
+      | _ => "stretch"
+    let sum := (if s == 0 then "" else FloatFormat.format s ++ " * size + ") ++ percent p ++ " + " ++ px x
+    "calc-size(" ++ basis ++ ", " ++ sum ++ ")"
 
 /-- `none` for a maximum that is `auto` here (CSS 2.1 §10.4, §10.7). -/
 def maxLength : CSS.Length → String

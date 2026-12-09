@@ -519,6 +519,12 @@ inductive Kind where
   | zeroWord (word : String) (keep : Bool)
   deriving DecidableEq, Repr, Inhabited
 
+/-- The kinds a `calc-size()` value can have (the sizing properties: `width` is
+`nonNegative`, a custom property `generic`). -/
+def Kind.takesCalcSize : Kind → Bool
+  | .generic | .nonNegative => true
+  | _ => false
+
 /-- A number of a non-negative kind. -/
 def clampTok0 : Tok → Tok
   | .num n => .num (max 0 n)
@@ -2100,7 +2106,7 @@ def zeroOf (word : String) (v : List Tok) : List Tok := if v == [.ident word] th
 /-- The interpolation of a kind that is a list or has components to fill in; none when
 the values do not interpolate. -/
 def lerpKind (k : Kind) (p : Int) (a b : Value) : Option Value :=
-  if hasCalcSize a || hasCalcSize b then lerpCalcSize p a b else
+  if k.takesCalcSize && (hasCalcSize a || hasCalcSize b) then lerpCalcSize p a b else
   match k with
   | .transformList => lerpTransformList p a b
   | .filterList =>
@@ -2270,7 +2276,7 @@ lists of functions and of shadows are joined; `translate` adds, `scale` multipli
 product of two scales); other values add component-wise, or `value` replaces when they
 do not add. -/
 def add (k : Kind) (underlying value : Value) : Value :=
-  if hasCalcSize underlying || hasCalcSize value then (addCalcSize underlying value).getD value else
+  if k.takesCalcSize && (hasCalcSize underlying || hasCalcSize value) then (addCalcSize underlying value).getD value else
   match k with
   | .discrete | .visibility | .avoid _ => value
   | .transformList | .filterList =>
@@ -2403,7 +2409,7 @@ or accumulate: the keyframe's value replaces the underlying one (css-masking's
 clip-path-composition: a circle with a keyword radius). -/
 theorem add_shape_replace (underlying value : Value) (h : interpolable .shape underlying value = false) :
     add .shape underlying value = value ∧ accumulate .shape underlying value = value := by
-  simp [accumulate, add, h]
+  simp [accumulate, add, h, Kind.takesCalcSize]
 
 /-! ## Theorems -/
 
@@ -2514,14 +2520,17 @@ theorem clampTok0_nonNeg (t : Tok) : tokNonNeg (clampTok0 t) := by
 negative clamps an interpolated result). Says: for the non-negative kind, when the start
 and end values hold no negative number or dimension, the value at every progress (also
 outside [0, 1], where the arithmetic goes below 0) holds none. Does not say: anything of
-a mixed length-percentage (`lp`), whose sign depends on the percentage basis. -/
+a mixed length-percentage (`lp`), whose sign depends on the percentage basis, or of a
+`calc-size()` (excluded by `hc`), whose coefficient of `size` goes below 0 when the
+progress is past an end; the layout clamps that size at 0. -/
 theorem nonNegative_range (a b : Value) (p : Int)
-    (ha : ∀ t ∈ a, tokNonNeg t) (hb : ∀ t ∈ b, tokNonNeg t) :
+    (ha : ∀ t ∈ a, tokNonNeg t) (hb : ∀ t ∈ b, tokNonNeg t)
+    (hc : (hasCalcSize a || hasCalcSize b) = false) :
     ∀ t ∈ interpolate .nonNegative a b p, tokNonNeg t := by
   unfold interpolate
   split
   · exact ha
-  · simp only [lerpKind]
+  · simp only [lerpKind, Kind.takesCalcSize, hc, Bool.and_false, Bool.false_eq_true, ite_false]
     cases hl : lerpList p a b with
     | some r =>
       intro t ht
