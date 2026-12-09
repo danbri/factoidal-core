@@ -4576,8 +4576,15 @@
         if (typeof r === 'string' && r !== '') followHyperlink(r.split('\0')[0]);
       } });
   }
-  // URLs are parsed by Lean (WHATWG URL, node_query 12).
-  const resolveURL = (input, base = href) => { const r = n.query(0, 12, base + '\u0000' + String(input)); return typeof r === 'string' ? r : null; };
+  // URLs are parsed by Lean (WHATWG URL, node_query 12). HTML §2.4.2 "encoding-parse a URL":
+  // in a document whose encoding is not UTF-8, the query is percent-encoded in that encoding
+  // (web_api 10 with flag 2, the encoding label; set where the document's encoding is read).
+  let urlEncoding = () => 'UTF-8';
+  const resolveURL = (input, base = href) => {
+    const enc = urlEncoding();
+    if (enc !== 'UTF-8') { const r = apiCall(10, [String(input), base, enc], 3, false); return typeof r === 'string' ? r.split('\0')[0] : null; }
+    const r = n.query(0, 12, base + '\u0000' + String(input)); return typeof r === 'string' ? r : null;
+  };
   // Navigate to a fragment of this document (HTML §7.4.2.3.3): the URL changes and a
   // hashchange event is queued; any other navigation loads nothing here.
   // set where the History object is made: a fragment navigation adds a session history entry
@@ -16104,6 +16111,7 @@
   // read, as a document's encoding is. An element's URL is parsed with it (op 10, flag 2),
   // so a query is percent-encoded in the document's encoding.
   const docEncoding = (() => { let e; return () => e ??= (apiOn() ? apiCall(9, []) : 'UTF-8'); })();
+  urlEncoding = () => { try { if (inWorker) return 'UTF-8'; } catch { /* before the worker section */ } return apiOn() ? docEncoding() : 'UTF-8'; };
   for (const C of [named.HTMLAnchorElement, named.HTMLAreaElement]) {
     const urlOf = el => {
       const v = el.getAttribute('href');
