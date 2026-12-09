@@ -1946,6 +1946,11 @@ Owner, 2026-12-09, verbatim: "Volume 0 on moto between 9pm and 6am when building
 (Europe/London), a session that builds, installs or starts Foafnaut on the moto g06 sets its media volume to 0
 first. Outside those hours it does not change the volume.
 
+Owner, 2026-12-09, verbatim: "However a new priority: I need to prepare a portfolio of what it *can* do." The
+portfolio (the intro linked from the new tab page, showcase pages on every platform, MathML, XForms, SVG, XSLT 4 and
+a dashboard of our test results) comes before the Particle Rex speed work
+(https://github.com/danbri/factoidal-core/issues/1561). Tracking: the portfolio issue linked from issue 1561.
+
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
 
 Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we
