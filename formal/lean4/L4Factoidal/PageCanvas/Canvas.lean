@@ -993,7 +993,14 @@ def Run.step (r : Run) (cmd : Cmd) : Run :=
     | none => r
   | .bitmapResize id rw rh flip =>
     match r.store.bitmaps.get? id with
-    | some b => { r with store := { r.store with bitmaps := r.store.bitmaps.insert id (b.resized rw rh flip) } }
+    | some b =>
+      -- an output larger than a canvas may be (`maxSide`, `maxArea`) is not made: the bitmap
+      -- goes, and the script's promise rejects with an InvalidStateError (HTML §8.10: the
+      -- bitmap data cannot be allocated)
+      let (w, h) := resizeSize b.width b.height (resizeMember rw) (resizeMember rh)
+      if w == 0 || h == 0 || w > maxSide || h > maxSide || w * h > maxArea then
+        { r with store := { r.store with bitmaps := r.store.bitmaps.erase id } }
+      else { r with store := { r.store with bitmaps := r.store.bitmaps.insert id (b.resized rw rh flip) } }
     | none => r
   | .faceAdd family data =>
     -- the shaped text cache goes: a family may now draw with the new face

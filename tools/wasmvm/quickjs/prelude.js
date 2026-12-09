@@ -3472,8 +3472,11 @@
       if (Number.isNaN(rw) && Number.isNaN(rh) && !flip) return b;
       const s = b[K];
       q.push(96, s.id, rw, rh, flip ? 1 : 0); later();
-      const size = nums(ask([11, 2, s.id]));
-      if (size.length >= 2) { s.w = size[0]; s.h = size[1]; }
+      let size = [];
+      try { size = nums(ask([11, 2, s.id])); } catch (e) {}
+      // no bitmap: the output was too large for the engine to hold
+      if (size.length < 2 || !(size[0] > 0 && size[1] > 0)) throw new DOMException('The ImageBitmap could not be allocated.', 'InvalidStateError');
+      s.w = size[0]; s.h = size[1];
       return b;
     };
     const createImageBitmap = (img, ...a) => new Promise((resolve, reject) => {
@@ -3485,7 +3488,7 @@
         if (opts !== undefined && opts !== null && typeof opts === 'object' && (opts.resizeWidth === 0 || opts.resizeHeight === 0))
           throw new DOMException('The resize width or height is 0.', 'InvalidStateError');
         const [rw, rh, flip] = resizeOf(opts);
-        resolve = (res => b => res(b instanceof ImageBitmap ? resizeBitmap(b, rw, rh, flip) : b))(resolve);
+        resolve = (res => b => { try { res(b instanceof ImageBitmap ? resizeBitmap(b, rw, rh, flip) : b); } catch (e) { reject(e); } })(resolve);
         let sx = NaN, sy = NaN, sw = NaN, sh = NaN;
         if (a.length >= 4) {
           [sx, sy, sw, sh] = a.slice(0, 4).map(Number);
