@@ -191,3 +191,71 @@ on a portfolio page.
    work after)?
 2. 3a needs new engine work (a Lean op that names the winning CSS declaration and the layout rule
    for an element). Start it now, or after parts 1 and 3b, 3d, 3e?
+
+## 7. State on 2026-12-09 (end of the first working session)
+
+Built and listed (each drawn on Linux by the released native engine 82b74d3a and, except 3d's
+result, compared with Chromium 158 by `tools/portfolio-check.py`; phones not checked):
+
+| Page | Claim measured by | Value on 2026-12-09 |
+|---|---|---|
+| 1.1 `01-score.html` | newest valid full WPT run and the wpt.fyi summary files of Chrome 158, Firefox 161, Safari 27.2 at the same WPT commit, Chrome's subtest count as the denominator for all four | Foafnaut 92.8%, Safari 93.2%, Firefox 94.9%, Chrome 97.2% of 2,279,476 |
+| 1.2 `02-layout.html` | boxes with Chrome's width and height within 4 CSS px (`getBoundingClientRect`, joined by path) | 94.3% (1000 px), 95.9% (390 px) |
+| 1.3 `03-scripts.html` | unwrapped text runs with Chrome's width and height within 4 CSS px | 15 of 18 at each width |
+| 1.4 `04-svg.html` | pixels of each drawing more than 32 levels from every pixel within 1 px in Chrome's picture | at most 0.94% differ |
+| 1.5 `05-forms.html` | answers of the form APIs equal to Chrome's | 15 of 15 |
+| 3b `08-sparql.html` | answers of the built-in SPARQL engine equal to rdflib 7.6.0's on the same data | 6 of 6 queries |
+| 3d `06-xslt4.xml` | XSLT 4.0 suite record (2026-11-14) and Chrome's picture of the same file | 11,687 of 13,790; Chrome 158 does not run XSLT |
+| 3e `07-webcrypto.html` | `crypto.subtle` answers equal to Chrome's, on published test vectors | 9 of 9 |
+| 4 `evidence.html` | the claims above with their checks | |
+
+Tools: `tools/portfolio-evidence.py` (every number on the pages; `--check` runs in
+`labs/demos/foafnaut/test.sh`), `tools/portfolio-check.py` (engine and Chromium captures,
+measures, pictures), `tools/portfolio-xslt.ts`, `tools/portfolio-sparql.ts`,
+`tools/portfolio-sparql-check.py`. `tools/layout-diff/boxes.js` also returns the text of
+elements marked `data-capture-text`; `chrome-capture.mjs --no-hinting` is new (below).
+
+Changes from section 2, decided by the session:
+
+- 1.1 compares four browsers on one denominator. The wpt.fyi summary of Chrome at the run's WPT
+  commit has the same subtest total as the run's denominator (2,279,476), so the shares are
+  comparable. Chrome is favoured by that denominator; the page says so.
+- 1.2 to 1.4 measure sizes, not positions. A height difference of a few pixels moves every box
+  below it, so "same size and position" (37 to 50%) measures the first difference many times.
+  The pages give both numbers in the evidence; the claim uses the size.
+- The Chromium reference is captured with font hinting off. With hinting, headless Chromium on
+  Linux rounds each glyph advance to a whole pixel (44 "i" of Noto Sans at 20 px: 220 px, not
+  227.05), which Chrome on macOS does not do; Latin lines were 2.7 to 3.7% narrower than the
+  font's advances. The switch `--font-render-hinting=none` has no effect; the fontconfig
+  setting does (`chrome-capture.mjs --no-hinting`, opt-in). Note on
+  https://github.com/danbri/factoidal-core/issues/1473.
+- 1.4 compares pixels inside each drawing with a 1 px neighbourhood, because the two
+  rasterisers draw anti-aliased edges differently. The measure under-counts text differences;
+  the page states the SVG text limit beside it.
+- 1.5 and 3e compare the answers of page scripts, not pixels: `validationMessage` wording is
+  left out (HTML lets each browser choose it).
+- 3b is the browser's built-in SPARQL engine (`foafnaut://sparql`), not the linked data of a
+  page: the browser does not read a page's JSON-LD, RDFa or microdata yet
+  (https://github.com/danbri/factoidal-core/issues/1576). The W3C SPARQL 1.1 score is not
+  quoted, because its comparator accepts extra bindings (`docs/20260831-repo-review.md`).
+- 3d uses a recorded suite score (no Lean build here) and shows Chrome's own notice.
+
+Defects found by the pages, each with an issue: polyline over 64 points
+(https://github.com/danbri/factoidal-core/issues/1571); table box without caption, colspan
+widths, list indent (https://github.com/danbri/factoidal-core/issues/1572); Devanagari and
+Bengali shaping, Thai line breaking (https://github.com/danbri/factoidal-core/issues/1573);
+clip paths other than one rect, SVG text weight, style and family
+(https://github.com/danbri/factoidal-core/issues/1574); fixed UA height of text inputs, block
+`select` width, check marks (https://github.com/danbri/factoidal-core/issues/1575).
+
+Not built yet, and why:
+
+- Part 2 (the real web on phones): each claim needs a run on the iPhone and the moto g06; this
+  Linux session has no phone.
+- 3a (the browser explains its layout): a new Lean engine operation and an engine build; this
+  session has no Lean toolchain.
+- 3c (your data in your own pod): needs the browser connected to a pod with credentials. The
+  server side has its evidence ready: Touchstone with authorization on, 215 pass, 0 fail,
+  6 inapplicable of 221 (2026-10-22, `docs/designissues/2026-10-21-lws-touchstone-run.md`).
+- Phones for parts 1 and 3: the pages are on the project site; each needs a look on each phone
+  before the phone is listed for it.
