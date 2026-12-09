@@ -245,6 +245,48 @@ fn process_facts() -> ProcessFacts {
     ProcessFacts { cpu_ms: process_cpu_ms(), rss_mb, rss_peak_mb, threads }
 }
 
+/// The trace line of a turn that asks for a later turn (`nextWake`), with the engine's facts that
+/// decide it (`WebScripts.turnAnswerOf`: the loop not idle, the first timer, an animation frame
+/// request, a pointer move that waits, audio). `source` is the first match: "timer" (the first
+/// timer is due at `nextWake`), "frame" (animation frame callbacks wait), "now" (due at the
+/// turn's own clock: the loop has tasks, or a move or the compositor asks), else "other".
+/// None when the turn asks for no later turn. Issue 1553.
+fn turn_wake_record(turn: &Value) -> Option<String> {
+    let wake = turn.get("nextWake").and_then(Value::as_u64)?;
+    let clock = turn.get("clock").and_then(Value::as_u64).unwrap_or(0);
+    let next_timer = turn.get("nextTimer").and_then(Value::as_u64);
+    let frames = turn.get("frames").and_then(Value::as_u64).unwrap_or(0);
+    let source = if next_timer == Some(wake) {
+        "timer"
+    } else if frames > 0 {
+        "frame"
+    } else if wake <= clock {
+        "now"
+    } else {
+        "other"
+    };
+    Some(json!({"bubblepopTurnWake":{"source":source,"nextWake":wake,"clock":clock,
+        "timers":turn.get("timers"),"nextTimer":next_timer,"frames":frames,"quiet":turn.get("quiet"),
+        "changed":turn.get("changed"),"animated":turn.get("animated").and_then(Value::as_array).map(Vec::len),
+        "audio":turn.get("audio").and_then(Value::as_object).map(|a| a.len())}}).to_string())
+}
+
+#[cfg(test)]
+mod wake_tests {
+    use super::*;
+
+    #[test]
+    fn the_wake_record_names_its_source() {
+        let timer = json!({"nextWake":500,"clock":100,"timers":1,"nextTimer":500,"frames":0});
+        assert!(turn_wake_record(&timer).unwrap().contains("\"source\":\"timer\""));
+        let frame = json!({"nextWake":116,"clock":100,"timers":0,"frames":2});
+        assert!(turn_wake_record(&frame).unwrap().contains("\"source\":\"frame\""));
+        let now = json!({"nextWake":100,"clock":100,"timers":0,"frames":0});
+        assert!(turn_wake_record(&now).unwrap().contains("\"source\":\"now\""));
+        assert_eq!(turn_wake_record(&json!({"nextWake":null,"clock":5})), None);
+    }
+}
+
 impl FrameLoop {
     fn view(&mut self) -> &mut ViewHost {
         // SAFETY: the host gives a live view at create and destroys the loop before the view.
@@ -382,6 +424,13 @@ impl FrameLoop {
                 (now - turn_started) * 1000.0, advance));
         }
         if let Some(turn) = take_json(reply, engine_free) {
+            if self.trace {
+                // Why the engine asks for the next turn (issue 1553: on the iPhone the new tab
+                // page at rest had a presentation turn in every frame): the engine's own facts.
+                if let Some(line) = turn_wake_record(&turn) {
+                    eprintln!("{line}");
+                }
+            }
             self.full_turn_sent = true;
             self.turn_this_tick = true;
             self.take_turn(&turn, full);
