@@ -827,7 +827,7 @@
 
   // ---- reporting an exception (HTML "report an exception") -------------------------
   let reporting = false;
-  let windowOfScript = () => window, frameLoad = () => {}, auxOf = () => null, auxHandlersOf = () => null;
+  let windowOfScript = () => window, frameLoad = () => {}, auxOf = () => null, auxHandlersOf = () => null, auxWindowOf = el => null;
   // A worker's global scope sends an error that no listener canceled to its Worker object
   // (section workers); a window logs it.
   let uncaughtHook = null;
@@ -4447,7 +4447,48 @@
   let postFrame = () => {};
   // The parent window of a frame's document in this realm: the window of the document that
   // holds its iframe (the page's, or another frame's).
-  const parentOfDoc = doc => { const el = info(doc, 12), pd = el >= 0 ? info(el, 7) : 0; return pd > 0 ? frameWindow(pd) : window; };
+  // The page's window as a frame's script sees it (`parent`, `top`): this realm's global, but
+  // with its own `postMessage`, which posts to the page (HTML §9.3.3), not to the frame's window
+  // where the global's `postMessage` of a frame's script posts. The page's scripts see `window`.
+  let pageProxy = null;
+  const pageForFrames = () => {
+    if (docGet() === null || docGet() === document) return window;
+    if (pageProxy) return pageProxy;
+    const post = function postMessage(message, targetOrigin, transfer) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
+      postFrame(0, message, targetOrigin, transfer);
+    };
+    // a read runs as the page's script (`document` is the page's)
+    const asPage = f => { const before = docGet(); docSet(null); try { return f(); } finally { docSet(before); } };
+    pageProxy = new Proxy(window, {
+      get(t, p) {
+        if (p === 'window' || p === 'self' || p === 'parent' || p === 'top' || p === 'frames') return pageProxy;
+        if (p === 'postMessage') return post;
+        return asPage(() => Reflect.get(t, p, t));
+      },
+      set(t, p, v) { return asPage(() => Reflect.set(t, p, v, t)); },
+    });
+    return pageProxy;
+  };
+  // The parent of a document's window: the window of the document that holds its iframe; for
+  // the document of an auxiliary navigable (window.open, HTML §7.3.1.7), its own window.
+  const parentOfDoc = doc => {
+    if (auxOf(doc) !== null) { const w = auxWindowOf(info(doc, 12)); if (w) return w; }
+    const el = info(doc, 12), pd = el >= 0 ? info(el, 7) : 0;
+    return pd > 0 ? frameWindow(pd) : pageForFrames();
+  };
+  // The top-level window of a document's window (HTML §7.3.1.1 top-level traversable): the
+  // page's, or that of the auxiliary navigable at the top of its frames.
+  const topOfDoc = doc => {
+    let d = doc;
+    for (let i = 0; i < 64 && d > 0; i++) {
+      if (auxOf(d) !== null) { const w = auxWindowOf(info(d, 12)); return w ?? pageForFrames(); }
+      const el = info(d, 12);
+      if (el < 0) break;
+      d = info(el, 7);
+    }
+    return pageForFrames();
+  };
   const frameWindow = doc0 => {
     let w = frameWindows.get(doc0);
     if (w) return w;
@@ -4461,7 +4502,7 @@
       postFrame(cell.doc, message, targetOrigin, transfer);
     };
     const own = { document: () => wrap(cell.doc), window: () => w, self: () => w, frames: () => w, globalThis: () => w,
-      parent: () => parentOfDoc(cell.doc), top: () => window, frameElement: () => wrap(info(cell.doc, 12)), length: () => 0,
+      parent: () => parentOfDoc(cell.doc), top: () => topOfDoc(cell.doc), frameElement: () => wrap(info(cell.doc, 12)), length: () => 0,
       location: () => frameLocation(cell.doc), postMessage: () => post,
       // the frame document's own selection (Selection API §2)
       getSelection: () => function getSelection() { return selectionOfDoc(cell.doc); },
@@ -16239,6 +16280,7 @@
     auxWindows.set(el, w);
     return w;
   };
+  auxWindowOf = auxWindow;
   // HTML §7.2.2: the window's operations are enumerable own properties of the global
   // ([Global], Web IDL §3.7.6); print() does nothing here (no printing).
   def('print', () => {});
@@ -16461,7 +16503,7 @@
     close() {}, focus() {}, blur() {} }));
   if (frameEngine()) {
     Object.defineProperty(globalThis, 'parent', { get: () => frameSession() ? parentWindow() : docGet() && docGet() !== document ? parentOfDoc(nodeId(docGet())) : window, configurable: true });
-    Object.defineProperty(globalThis, 'top', { get: () => frameSession() ? parentWindow() : window, configurable: true });
+    Object.defineProperty(globalThis, 'top', { get: () => frameSession() ? parentWindow() : docGet() && docGet() !== document ? topOfDoc(nodeId(docGet())) : window, configurable: true });
   }
   if (frameEngine()) Object.defineProperty(globalThis, 'postMessage', { writable: true, configurable: true, enumerable: true, value: function postMessage(message, targetOrigin, transfer) {
     if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
