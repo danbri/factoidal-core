@@ -241,3 +241,19 @@ Issue https://github.com/danbri/factoidal-core/issues/1551 (WebCryptoAPI plan af
 - The WPT score counts few of these subtests: the ML-KEM files have 0 Chrome subtests in the
   wpt.fyi summary at WPT `6bb79b12` (Chrome has no ML-KEM), so only `supports-modern` and
   `getPublicKey` subtests count.
+
+## 10. AES-GCM through HACL\* Vale on native x86-64 (2026-12-09)
+
+Owner, 2026-10-27, verbatim: "HACL* Vale on x86-64 and a refusal on other CPU"; the coordinator read it
+as covering page WebCrypto (2026-12-09). Owner, 2026-12-09, "WebCrypto: approved x3": the size budget
+and the extern ratchet raised; no short-tag check built from two HACL\* encryptions.
+
+- `WebCryptoKeys` uses the existing `AesGcmNative` entry points (`aesGcmEncrypt?`, `aesGcmDecrypt?`,
+  `available`); no new C. Every AES-GCM operation is gated by `aesGcmUsable` (`AesGcmNative.available`):
+  where it is false (other CPUs, the Wasm engine) the refusal paths of before answer.
+- Keys of 128 and 256 bits; encrypt and decrypt with a 96-bit IV; encryption with a tag shorter than
+  128 bits answers the first t bits of the full tag (SP 800-38D §7.1 step 6).
+- Refused, expected failures in https://github.com/danbri/factoidal-core/issues/1584: decryption with a
+  short tag, 192-bit keys, IVs other than 96 bits.
+- The engine build compiles `ffi/hacl_aesgcm.c` for every target and EverCrypt AEAD, EverCrypt
+  AutoConfig2 and the Vale assembly on native x86-64 only (`build-web-render.sh`).
