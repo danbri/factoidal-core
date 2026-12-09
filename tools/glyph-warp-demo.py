@@ -38,9 +38,15 @@ def main():
     ap.add_argument("--wave-amp", type=float, default=0.0)
     ap.add_argument("--noise-amp", type=float, default=0.0)
     ap.add_argument("--noise-scale", type=float, default=40.0)
+    ap.add_argument("--mode", type=int, default=0, help="0 point field, 1 contours, 2 segments")
+    ap.add_argument("--spread", type=float, default=0.0)
+    ap.add_argument("--spin", type=float, default=0.0)
+    ap.add_argument("--hue", type=float, default=0.0)
+    ap.add_argument("--weight", type=float, default=0.0)
+    ap.add_argument("--file", help="an HTML file to draw in place of --page")
     args = ap.parse_args()
     width, height = (int(v) for v in args.size.split("x"))
-    path = PAGES / args.page
+    path = Path(args.file) if args.file else PAGES / args.page
     source = path.read_bytes()
     url = "https://danbri.github.io/factoidal/web/hub/foafnaut/pages/" + args.page
     engine = host.Engine(args.lib, width, height)
@@ -68,7 +74,8 @@ def main():
             warp = {"x": round(x, 2), "y": round(y, 2), "strength": args.strength, "radius": args.radius,
                     "swirl": round(args.swirl * math.sin(t), 4), "waves": args.waves, "waveAmp": args.wave_amp,
                     "waveSpeed": 3.0, "noiseAmp": args.noise_amp, "noiseScale": args.noise_scale,
-                    "noiseSpeed": 0.8, "t": round(seconds, 4)}
+                    "noiseSpeed": 0.8, "t": round(seconds, 4), "mode": args.mode, "spread": args.spread,
+                    "spin": args.spin, "hue": args.hue, "weight": args.weight}
             start = time.perf_counter()
             head, sections = engine.render(source, dict(base, glyphWarp=warp))
             ms = (time.perf_counter() - start) * 1000
