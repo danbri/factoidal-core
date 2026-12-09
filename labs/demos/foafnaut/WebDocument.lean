@@ -2315,11 +2315,11 @@ https://github.com/danbri/factoidal-core/issues/1311): its page session number a
 canvas texture that the page configured, (DOM node, width, height). None when the host does not
 replay page GPU commands (`PageGpu.State.replay`). -/
 def heldGpuCanvases (held : WebScripts.Held) : Option (Nat × List (Nat × Nat × Nat)) :=
-  let gpu := match held.leanSession with
+  let gpu : Option L4Factoidal.PageGpu.State := match held.leanSession with
     | some (_, s, _) => some s.host.dom.gpu
     | none => held.session.map fun (_, s, _) => s.host.dom.gpu
-  gpu.bind fun g => if !g.replay then none else
-    some (g.page, g.objs.filterMap fun (_, o) => match o with
+  gpu.bind fun (g : L4Factoidal.PageGpu.State) => if !g.replay then none else
+    some (g.page, g.objs.filterMap fun ((_, o) : Nat × L4Factoidal.PageGpu.Obj) => match o with
       | .canvas node w h => some (node, w, h)
       | _ => none)
 
