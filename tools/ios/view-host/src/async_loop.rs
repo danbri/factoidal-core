@@ -50,6 +50,8 @@ pub struct TickFacts {
     pub width_units: f64,
     pub height_units: f64,
     pub screen_scale: f64,
+    /// Why the tick was posted (`frame_policy::idle_ended_record`); set by `Async::tick`.
+    pub wake: &'static str,
 }
 
 /// The loop that the render thread owns.
@@ -62,6 +64,10 @@ pub trait Target {
     /// The address field state for UITextInput (JSON), or None when there is no browser chrome.
     fn field(&mut self) -> Option<String> {
         None
+    }
+    /// The kind of an input for the records (`input:KIND`).
+    fn input_name(_input: &Self::Input) -> &'static str {
+        "input"
     }
     /// The host action that waits (JSON), taken once.
     fn host_action(&mut self) -> Option<String> {
@@ -85,6 +91,11 @@ struct Stats {
     message_ms_max: f64,
     queue_wait_ms_max: f64,
     presented: u64,
+    /// Ticks posted, by reason (`wake_reason`).
+    wake_first: u64,
+    wake_input: u64,
+    wake_again: u64,
+    wake_display: u64,
 }
 
 #[derive(Default)]
@@ -102,6 +113,10 @@ struct Shared {
     field_version: u64,
     field_read: u64,
     host_action: Option<String>,
+    /// The record name of the last input finished since the last tick was posted (`input:KIND`).
+    input_since_tick: Option<&'static str>,
+    /// Ticks posted since the start.
+    ticks_posted: u64,
     stats: Stats,
     stopped: bool,
 }
@@ -157,11 +172,23 @@ impl<I: Send + 'static> Async<I> {
     /// the copy of the address field changed (`field`).
     pub fn tick(&self, facts: TickFacts) -> u32 {
         let post = self.with(|s| {
+            let posted_wake = s.facts.wake;
             s.facts = facts;
             if s.tick_in_flight {
+                // The queued tick keeps the reason it was posted for.
+                s.facts.wake = posted_wake;
                 s.stats.ticks_busy += 1;
                 false
             } else {
+                s.facts.wake = wake_reason(s);
+                match s.facts.wake {
+                    "first" => s.stats.wake_first += 1,
+                    "again" => s.stats.wake_again += 1,
+                    "display" => s.stats.wake_display += 1,
+                    _ => s.stats.wake_input += 1,
+                }
+                s.ticks_posted += 1;
+                s.input_since_tick = None;
                 s.tick_in_flight = true;
                 true
             }
@@ -226,6 +253,20 @@ impl<I: Send + 'static> Drop for Async<I> {
     }
 }
 
+/// Why the tick that is posted now comes: the first tick, an input finished since the last tick,
+/// the last tick asked for one more, else only because the display link ran.
+fn wake_reason(s: &Shared) -> &'static str {
+    if s.ticks_posted == 0 {
+        "first"
+    } else if let Some(name) = s.input_since_tick {
+        name
+    } else if s.last_bits & TICK_AGAIN != 0 {
+        "again"
+    } else {
+        "display"
+    }
+}
+
 fn publish<T: Target>(target: &mut T, shared: &Mutex<Shared>, bits: u32) {
     let field = target.field();
     let action = if bits & HOST_ACTION != 0 { target.host_action() } else { None };
@@ -261,12 +302,14 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
             }
             Message::Input(input, posted) => {
                 let waited = start.duration_since(posted).as_secs_f64() * 1000.0;
+                let name = T::input_name(&input);
                 let bits = target.input(input);
                 // An input's answer does not say whether the loop keeps ticking: keep the last
                 // tick's TICK_AGAIN, and ask for one more tick to show the input's result.
                 publish(target, shared, bits | TICK_AGAIN);
                 let mut s = shared.lock().unwrap();
                 s.inputs_pending = s.inputs_pending.saturating_sub(1);
+                s.input_since_tick = Some(name);
                 s.stats.inputs += 1;
                 if waited > s.stats.queue_wait_ms_max {
                     s.stats.queue_wait_ms_max = waited;
@@ -286,7 +329,9 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
             record(serde_json::json!({"bubblepopMain":{"mainCalls":st.main_calls,
                 "mainBlockedMsMax":r(st.main_blocked_ms_max),"ticksRun":st.ticks_run,"ticksBusy":st.ticks_busy,
                 "inputs":st.inputs,"presented":st.presented,"renderMessageMsMax":r(st.message_ms_max),
-                "inputQueueWaitMsMax":r(st.queue_wait_ms_max)}}).to_string());
+                "inputQueueWaitMsMax":r(st.queue_wait_ms_max),
+                "wakes":{"first":st.wake_first,"input":st.wake_input,"again":st.wake_again,
+                    "display":st.wake_display}}}).to_string());
         }
     }
     shared.lock().unwrap().stopped = true;
@@ -337,7 +382,7 @@ mod tests {
     }
 
     fn facts(now: f64) -> TickFacts {
-        TickFacts { now, target: now, width_units: 10.0, height_units: 10.0, screen_scale: 1.0 }
+        TickFacts { now, target: now, width_units: 10.0, height_units: 10.0, screen_scale: 1.0, wake: "" }
     }
 
     fn settle(a: &Async<u32>) {

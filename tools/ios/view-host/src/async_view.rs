@@ -57,6 +57,9 @@ impl Target for Loop {
     type Input = Input;
 
     fn tick(&mut self, f: &TickFacts) -> u32 {
+        if let Some(l) = unsafe { self.frame_loop.as_mut() } {
+            fl::note_wake(l, f.wake);
+        }
         unsafe { fl::bpk_loop_tick(self.frame_loop, self.surface, f.now, f.target, f.width_units, f.height_units,
             f.screen_scale) }
     }
@@ -101,6 +104,20 @@ impl Target for Loop {
                     fl::take_bits(&mut *l, if changed > 0 { BROWSER_REDRAW } else { 0 })
                 }
             }
+        }
+    }
+
+    fn input_name(input: &Input) -> &'static str {
+        match input {
+            Input::Touch { .. } => "input:touch",
+            Input::Pan { .. } => "input:pan",
+            Input::Key { .. } => "input:key",
+            Input::LongPress { .. } => "input:longPress",
+            Input::Device { .. } => "input:device",
+            Input::Invalidate => "input:invalidate",
+            Input::AddressSelect { .. } => "input:addressSelect",
+            Input::Paste { .. } => "input:paste",
+            Input::Pinch { .. } => "input:pinch",
         }
     }
 
@@ -192,7 +209,7 @@ unsafe extern "C" fn bpk_async_tick(a: *const AsyncView, now: f64, target: f64, 
     if !(width_units >= 1.0) || !(height_units >= 1.0) {
         return 0;
     }
-    a.0.tick(TickFacts { now, target, width_units, height_units, screen_scale })
+    a.0.tick(TickFacts { now, target, width_units, height_units, screen_scale, wake: "" })
 }
 
 macro_rules! post {

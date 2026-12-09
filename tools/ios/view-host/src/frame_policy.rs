@@ -318,21 +318,39 @@ impl Period {
         Some(line)
     }
 
-    /// The loop stops: the idle line for the open period (seconds and CPU ms), then no period.
-    pub fn idle(&mut self, now: f64, cpu_ms: f64) -> String {
+    /// The loop stops: the idle line for the open period, then no period. Fields: `t` (seconds on the
+    /// monotonic clock of the host process, so that a log gives the rate of idle
+    /// lines), `seconds` and `cpuMs` of the period, `ticks` of the period, and `wake`, the reason
+    /// of the tick that went idle (`idle_ended_record`).
+    pub fn idle(&mut self, now: f64, cpu_ms: f64, t: f64, wake: &str) -> String {
         let (seconds, cpu) = if self.open() {
             (now - self.start, (cpu_ms - self.cpu_start_ms).max(0.0))
         } else {
             (0.0, 0.0)
         };
+        let ticks = self.ticks;
         *self = Period::default();
-        format!("{{\"bubblepopIdle\":{{\"seconds\":{seconds:.3},\"cpuMs\":{cpu:.1}}}}}")
+        format!("{{\"bubblepopIdle\":{{\"t\":{t:.3},\"seconds\":{seconds:.3},\"cpuMs\":{cpu:.1},\
+\"ticks\":{ticks},\"wake\":\"{wake}\"}}}}", wake = json_text(wake))
     }
+}
+
+/// The line of the first tick after an idle period (issue
+/// https://github.com/danbri/factoidal-core/issues/1553): `t` (monotonic seconds), the idle time
+/// (`seconds`), the CPU time of the process during it (`cpuMs`), and `wake`, why the tick came:
+/// `first` (the first tick), `again` (the last tick asked for one more), `input:KIND` (an input,
+/// for example `input:touch`, `input:device`), `size` (the view size or scale changed), `display`
+/// (the display link ran and nothing asked for a tick), `host` (a host that calls the frame loop
+/// directly and gives no reason, the Android host).
+pub fn idle_ended_record(t: f64, seconds: f64, cpu_ms: f64, wake: &str) -> String {
+    let r = |v: f64| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
+    format!("{{\"bubblepopIdleEnded\":{{\"t\":{:.3},\"seconds\":{:.3},\"cpuMs\":{:.1},\"wake\":\"{}\"}}}}",
+        r(t), r(seconds), r(cpu_ms), json_text(wake))
 }
 
 /// A text for a JSON string: only letters, digits and a few signs are kept.
 fn json_text(text: &str) -> String {
-    text.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')).collect()
+    text.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':')).collect()
 }
 
 /// Facts of `/proc/self/status` (Linux and Android): `VmRSS`, `VmHWM` and `Threads`.
@@ -559,8 +577,12 @@ mod tests {
         assert!(line.contains("\"lagMsMax\":6.0"), "{line}");
         assert!(line.contains("\"tickGapMsMax\":450.0"), "{line}");
         assert!(period.open(), "a new period starts at once");
-        assert!(period.idle(11.5, 450.0).contains("\"cpuMs\":50.0"));
+        let idle = period.idle(11.5, 450.0, 1234.5, "input:device");
+        assert!(idle.contains("\"cpuMs\":50.0"), "{idle}");
+        assert!(idle.contains("\"t\":1234.500") && idle.contains("\"wake\":\"input:device\""), "{idle}");
         assert!(!period.open());
+        assert_eq!(idle_ended_record(1235.0, 0.5, f64::NAN, "display"),
+            "{\"bubblepopIdleEnded\":{\"t\":1235.000,\"seconds\":0.500,\"cpuMs\":0.0,\"wake\":\"display\"}}");
     }
 
     #[test]

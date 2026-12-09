@@ -90,6 +90,12 @@ pub struct FrameLoop {
     /// not read /proc).
     period_start: f64,
     idle: bool,
+    /// `now_seconds` and the process CPU ms when the loop went idle (for `bubblepopIdleEnded`).
+    idle_since: f64,
+    idle_cpu_ms: f64,
+    /// Why the current tick came (`policy::idle_ended_record`); the async host sets it before
+    /// each tick (`note_wake`), a host that calls `bpk_loop_tick` directly leaves "host".
+    wake: &'static str,
     device: DeviceFacts,
     host_action: bool,
     /// Split lines printed (`split_line`).
@@ -594,7 +600,8 @@ impl FrameLoop {
         }
         if self.idle {
             self.idle = false;
-            eprintln!("{{\"bubblepopIdleEnded\":true}}");
+            eprintln!("{}", policy::idle_ended_record(tick_start, tick_start - self.idle_since,
+                process_cpu_ms() - self.idle_cpu_ms, self.wake));
         }
         self.period.ticks += 1;
         self.period.lag(self.tick.lag);
@@ -794,9 +801,12 @@ impl FrameLoop {
             bits |= LOOP_TICK_AGAIN;
         } else if !self.idle {
             self.idle = true;
-            let line = self.period.idle(now, process_cpu_ms());
+            self.idle_since = now_seconds();
+            self.idle_cpu_ms = process_cpu_ms();
+            let line = self.period.idle(now, self.idle_cpu_ms, self.idle_since, self.wake);
             eprintln!("{line}");
         }
+        self.wake = "host";
         if self.keyboard_wanted() {
             bits |= LOOP_KEYBOARD;
         }
@@ -862,6 +872,9 @@ pub(crate) unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *cons
         period: Period::default(),
         period_start: 0.0,
         idle: false,
+        idle_since: 0.0,
+        idle_cpu_ms: 0.0,
+        wake: "host",
         device: DeviceFacts::default(),
         host_action: false,
         split_lines: 0,
@@ -1119,6 +1132,11 @@ pub(crate) unsafe extern "C" fn bpk_loop_invalidate(frame_loop: *mut FrameLoop) 
 /// state, the same as an input's; answers the bits of `bpk_loop_tick`.
 pub(crate) fn take_bits(l: &mut FrameLoop, bits: u32) -> u32 {
     l.take_browser_bits(bits)
+}
+
+/// The reason of the next tick, for the idle records (`policy::idle_ended_record`).
+pub(crate) fn note_wake(l: &mut FrameLoop, wake: &'static str) {
+    l.wake = wake;
 }
 
 /// The size in pixels and the zoom unit of the last tick (for a pinch).
