@@ -1054,8 +1054,8 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
   -- the groups shown: those drawn now, and those still named that were shown before
   let shownGroups := shown ++ (st.shownGroups.filter fun g =>
     !shown.contains g && items.any (·.group == g))
-  let st := {st with nextId, held := used, pending, shownGroups, ready := [], readyKnown := false,
-    lastFrame := some (ops, input.width, input.height)}
+  let st := {st with nextId, held := used, pending, lastFrame := some (ops, input.width, input.height)}
+  let st := {st with shownGroups, ready := [], readyKnown := false}
   return (.composite (head, sections.push ops), st)
 
 /-- The scroll tiles of a page: tile `k` holds page rows `k * rows .. (k+1) * rows`. -/
