@@ -2,12 +2,8 @@ name: Ethereum ordered authenticated sparse writes
 on:
   pull_request:
     paths:
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/CanonicalRLP.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/MPT.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/Keccak.lean'
-      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseSequence*.lean'
-      - 'formal/lean4/evm-cleanroom/lakefile-sparse-sequence.toml'
-      - 'formal/lean4/evm-cleanroom/scripts/witness/sparse-sequence.mjs'
+      - 'formal/lean4/evm-cleanroom/**'
+      - 'tools/lean-tail-recursion-audit.py'
       - '.github/workflows/evm-sparse-sequence.yml'
 permissions:
   contents: read
