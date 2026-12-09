@@ -3543,7 +3543,12 @@ def moreNativeAsyncDisposable (core : CoreFn H) (r : Realm) (id : Native) (thisV
       match o.getOwn adsKey, o.getOwn dsStateKey with
       | some _, some (.data (.bool b) ..) => pure (.bool b)
       | _, _ => throwErr .type "get AsyncDisposableStack.prototype.disposed: the receiver is not an AsyncDisposableStack"
-    | (.x (.usingOp k)) =>
+    | (.x (.usingOp _)) =>
+      -- the operation's number, then its arguments
+      let k := match a0 with | .num x => x.toUInt64.toNat | _ => 0
+      let args := args.extract 1 args.size
+      let a0 := argD args 0
+      let a1 := argD args 1
       -- `using` and `await using` (the statements of `usingBlock` in JS/Parser.lean). The
       -- block's resources are a hidden array of (value, method) pairs; a pair (undefined,
       -- undefined) is an `await using` of null or undefined, which still awaits once.
@@ -13888,8 +13893,8 @@ def initRealm : M Unit := do
   setHidden g asyncFromSyncProtoKey (.obj asyncFromSyncProto)
   for k in [0:3] do
     setHidden g (forAwaitFn k) (← mkNative (.x (.forAwait k)) "" 1)
-    setHidden g (usingFn k) (← mkNative (.x (.usingOp k)) "" 3)
   setHidden g dynImportName (← mkNative (.x .dynImport) "" 1)
+  setHidden g usingFn (← mkNative (.x (.usingOp 0)) "" 4)
   let asyncGenProto ← alloc { proto := .obj asyncIterProto }
   modify fun h => { h with realm := { h.realm with asyncGenProto := asyncGenProto } }
   method asyncGenProto "next" .agenNext 1

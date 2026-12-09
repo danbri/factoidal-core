@@ -653,11 +653,11 @@ def labelForAwait (l : String) (s : Stmt) : Stmt :=
   | _ => s
 
 /-- A `using` or `await using` declaration as the parser writes it: a `const` whose initialisers
-call `usingFn 0` with the block's hidden resource list. Its list name and whether it is
+call `usingFn` (operation 0) with the block's hidden resource list. Its list name and whether it is
 `await using`. -/
 def usingMarker? : Stmt → Option (String × Bool)
-  | .decl .constK (Decl.mk _ (some (.call (.ident f) [.ident ds, _, .bool a])) :: _) =>
-    if f == usingFn 0 then some (ds, a) else none
+  | .decl .constK (Decl.mk _ (some (.call (.ident f) [_, .ident ds, _, .bool a])) :: _) =>
+    if f == usingFn then some (ds, a) else none
   | _ => none
 
 /-- At a `using` declaration (`some false`) or an `await using` one (`some true`): `using`, then
@@ -678,20 +678,20 @@ def usingStart? (inFor : Bool) : P (Option Bool) := do
   return none
 
 def usingDecl (ds : String) (isAsync : Bool) (name : String) (e : Expr) : Decl :=
-  Decl.mk (.id name) (some (.call (.ident (usingFn 0)) [.ident ds, e, .bool isAsync]))
+  Decl.mk (.id name) (some (.call (.ident usingFn) [.lit (.num 0), .ident ds, e, .bool isAsync]))
 
 /-- A statement list with `using` declarations (explicit resource management,
 DisposeResources at the end of the block), as statements the evaluator already has:
 
 ```
 const %ds = []; let %dh = false, %de;
-try { ...statements, each `using x = e` as `const x = %using0(%ds, e, async)`... }
+try { ...statements, each `using x = e` as `const x = %using(0, %ds, e, async)`... }
 catch (%dc) { %de = %dc; %dh = true }
-finally { %using1(%ds, %dh, %de) }     // `await using`: const %dr = %using2(...);
+finally { %using(1, %ds, %dh, %de) }     // `await using`: const %dr = %using(2, ...);
                                        //   if (%dr !== undefined) await %dr
 ```
 
-`%using1` and `%using2` dispose of the resources last in, first out, and throw the block's
+`%using(1, ...)` and `%using(2, ...)` dispose of the resources last in, first out, and throw the block's
 error (wrapped in SuppressedErrors when a disposal throws too). A `break`, `continue` or
 `return` passes through the `finally` unchanged. The names start with `%`, so source text
 cannot name them; the suffix is the block's depth, so a nested block has its own. -/
@@ -705,9 +705,9 @@ def usingBlock (awaitInGen : Bool) (ss : List Stmt) : List Stmt :=
     let aw (x : Expr) : Expr :=
       if awaitInGen then .yieldE false (some (.call (.ident "%await") [x])) else .yieldE false (some x)
     let fin : List Stmt := if isAsync then
-        [.decl .constK [Decl.mk (.id r) (some (.call (.ident (usingFn 2)) [.ident ds, .ident h, .ident e]))],
+        [.decl .constK [Decl.mk (.id r) (some (.call (.ident usingFn) [.lit (.num 2), .ident ds, .ident h, .ident e]))],
          .ifS (.binary .sne (.ident r) (.lit .undef)) (.expr (aw (.ident r))) none]
-      else [.expr (.call (.ident (usingFn 1)) [.ident ds, .ident h, .ident e])]
+      else [.expr (.call (.ident usingFn) [.lit (.num 1), .ident ds, .ident h, .ident e])]
     [.decl .constK [Decl.mk (.id ds) (some (.array []))],
      .decl .letK [Decl.mk (.id h) (some (.bool false)), Decl.mk (.id e) none],
      .tryS ss (some (.id c)) (some [.expr (.assign none (.ident e) (.ident c)),

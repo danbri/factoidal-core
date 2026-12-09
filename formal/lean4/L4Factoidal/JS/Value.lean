@@ -173,7 +173,8 @@ inductive NativeX where
   done), 5 closes the sync iterator when its value was a rejected promise. -/
   | forAwait (k : Nat) | asyncFromSync (k : Nat)
   /-- `using` and `await using` declarations (explicit resource management), called only by
-  the statements the parser makes for them (`usingFn`): 0 AddDisposableResource (the list,
+  the statements the parser makes for them (`usingFn`, whose first argument is the operation;
+  the `k` of the constructor is not used): 0 AddDisposableResource (the list,
   the value, whether `await using`), 1 DisposeResources with the completion of the block
   (the list, whether it threw, the thrown value), 2 the same with the async-dispose hint: a
   promise, or undefined when nothing is to be awaited. -/
