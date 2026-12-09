@@ -6,3 +6,6 @@
 !pages/images-*.png
 # The FFmpeg-sourced pictures of the Images showcase page.
 !pages/images/*.png
+# The pictures of the portfolio pages (this browser, Chrome, the boxes that differ), written by
+# tools/portfolio-check.py --chrome --record (issue 1570).
+!pages/portfolio/img/*.png

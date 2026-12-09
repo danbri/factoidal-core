@@ -210,7 +210,7 @@ def main():
         rec.write_text(json.dumps({k: v for k, v in result.items() if k != "layout_summary"}))
         ev = [sys.executable, str(ROOT / "tools/portfolio-evidence.py")]
         subprocess.run(ev + ["update-capture", "--demo", a.demo, "--capture-json", str(rec)], check=True)
-        if a.chrome:
+        if a.chrome and f"evidence:layout-pictures-{a.demo}" in page.read_text():
             pictures(out, a.demo)
             subprocess.run(ev + ["update-layout", "--demo", a.demo, "--summary", result["layout_summary"]], check=True)
     return 0 if result["pass"] else 1
