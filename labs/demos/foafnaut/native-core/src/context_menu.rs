@@ -24,6 +24,11 @@ pub enum Action {
     },
     CopySelection,
     ViewSource,
+    /// A row of the edit menu of the page's focused text control (issue 1578,
+    /// `WebShell.nativePageEditItems`): `text` is "paste" or "selectAll".
+    PageTextEdit {
+        text: String,
+    },
     /// Open the link in this tab (the touch menu's first item, `WebShell.touchPopupItems`).
     Open {
         destination: Value,

@@ -254,6 +254,25 @@ fn script_window_key(
     finish_document_turn(page, turn, size, allow_network)
 }
 
+/// A row of the edit menu, or an edit command, for the page's focused text control (issue
+/// 1578; `ChromeOutcome::page_text_edit`): "paste" types `text` (the clipboard's text) into the
+/// control, "selectAll" sends Select All (A with Command; Lean's `isSelectAllKey`).
+fn page_text_edit_turn(
+    page: &mut Session<'_>,
+    session: &Value,
+    edit: &str,
+    text: String,
+    size: [u32; 2],
+    allow_network: bool,
+) -> Result<Value, Box<dyn Error>> {
+    let request = match edit {
+        "paste" => json!({"op":"scriptSession","action":"key","session":session,"text":text}),
+        _ => json!({"op":"scriptSession","action":"key","session":session,"key":"a","modifiers":2}),
+    };
+    let turn = page.call("", &request, size)?;
+    finish_document_turn(page, turn, size, allow_network)
+}
+
 #[cfg(test)]
 fn finish_script_start(
     turn: Value,
@@ -828,6 +847,9 @@ struct FrameDetails<'a> {
     animation_time: Option<u64>,
     animation_clicks: Option<&'a [Value]>,
     presented_animation: Option<&'a bubblepop_native_core::presentation::AnimationFrame>,
+    /// The text caret of the page's focused text control is in its shown phase (issue 1578;
+    /// request field `caret`, `WebDocument.caretMark`).
+    caret: bool,
 }
 
 fn frame_with_shell(
@@ -1066,6 +1088,9 @@ fn frame_request(
     }
     if let Some(selection) = details.selection {
         selection.fields(&mut request);
+    }
+    if details.caret {
+        request["caret"] = json!(true);
     }
     if let Some(frame) = details.link_frame {
         request["nativeLinkFrame"] = json!(frame);
@@ -2454,6 +2479,8 @@ fn show_document<'a>(
     let mut early_input = bubblepop_native_core::input::FirstFrameInput::default();
     let mut presented_once = false;
     let mut find = WindowFind::default();
+    // The text caret's blink (issue 1578): Lean decides the phases (`caretBlink`).
+    let mut caret = bubblepop_native_core::caret::Caret::default();
     let mut startup_splash = chrome.then(|| (window.reduced_motion(), None::<Instant>));
     let mut closed_tabs = Vec::new();
     let mut accessibility = window
@@ -2599,6 +2626,16 @@ fn show_document<'a>(
         if let Some((_, wake)) = scripting.as_mut() {
             dirty |= wake.presentation.take_changed();
         }
+        // The caret shows while a text control of the page has the focus and the address bar
+        // has not; Lean says when it blinks (issue 1578).
+        let text_entry = console.view.is_none()
+            && !browser.as_ref().is_some_and(navigation::Browser::address_focused)
+            && scripting.as_ref().is_some_and(|(_, wake)| wake.presentation.text_entry);
+        dirty |= caret.update(
+            page,
+            <navigation::DesktopHost as bubblepop_native_core::navigation::Host>::PLATFORM,
+            text_entry,
+        )?;
         let mut retry_present = false;
         if dirty {
             let frame_start = measure.then(Instant::now);
@@ -2683,6 +2720,7 @@ fn show_document<'a>(
                         animation_time: None,
                         animation_clicks: None,
                         presented_animation: Some(&sampled_animation),
+                        caret: caret.shown,
                     },
                     *generation,
                 )?
@@ -2867,6 +2905,7 @@ fn show_document<'a>(
         } else {
             wait
         };
+        let wait = caret.wait(wait);
         let animation_due = console.view.is_none()
             && animation.as_ref().is_some_and(|clock| clock.running)
             && window.can_present();
@@ -2934,6 +2973,14 @@ fn show_document<'a>(
                     break;
                 }
                 continue;
+            }
+            // The caret: hidden while the window is not the key window; shown again, with its
+            // blink from the start, at each press or key (issue 1578).
+            if event.kind == 14 {
+                caret.set_window_key(false);
+            } else if matches!(event.kind, 2 | 5 | 9 | 16) {
+                caret.set_window_key(true);
+                caret.restart();
             }
             let window_lost_focus = event.kind == 14 && *keys_held;
             if event.kind == 14 {
@@ -3032,8 +3079,11 @@ fn show_document<'a>(
                 && console.view.is_none()
                 && window.supports_popup_menu()
                 && (event.kind == 13 || (event.kind == 2 && event.flags & 8 != 0))
-                && let Some(browser) = browser.as_ref()
+                && let Some(browser) = browser.as_mut()
             {
+                browser.page_text_entry = scripting
+                    .as_ref()
+                    .is_some_and(|(_, wake)| wake.presentation.text_entry);
                 match browser.popup_menu(page, &document.url, &document.base_url, &event) {
                     Ok(menu) if menu.handled => {
                         popup_release = event.kind == 2;
@@ -3053,6 +3103,26 @@ fn show_document<'a>(
                             }
                             Some(context_menu::Action::ViewSource) => {
                                 tab_intent = source_intent(page, browser, document);
+                            }
+                            Some(context_menu::Action::PageTextEdit { text: edit }) => {
+                                // Select All or Paste for the page's focused text control
+                                // (issue 1578; the same rows as the phones' menu).
+                                if let Some((session, wake)) = scripting.as_mut() {
+                                    let text = if edit == "paste" {
+                                        navigation::Clipboard::read(&window)
+                                    } else {
+                                        String::new()
+                                    };
+                                    let turn = page_text_edit_turn(
+                                        page, session, &edit, text, size, document.remote,
+                                    )?;
+                                    wake.observe(&turn)?;
+                                    report_page_errors(&document.url, &turn);
+                                    if let Some(updated) = turn.get("commands") {
+                                        *commands = updated.clone();
+                                    }
+                                    dirty = true;
+                                }
                             }
                             Some(context_menu::Action::OpenTab {
                                 change,
@@ -3088,6 +3158,9 @@ fn show_document<'a>(
             let mut click_action = None;
             let mut key_scroll = None;
             if let Some(browser) = browser.as_mut() {
+                browser.page_text_entry = scripting
+                    .as_ref()
+                    .is_some_and(|(_, wake)| wake.presentation.text_entry);
                 if let Some(outcome) = browser.address_input(
                     page,
                     &document.url,
@@ -3158,6 +3231,51 @@ fn show_document<'a>(
                     }
                     if outcome.view_source {
                         tab_intent = source_intent(page, browser, document);
+                        continue;
+                    }
+                    if let Some(backward) = outcome.focus_page {
+                        // Tab left the address bar: the page focuses its first or last
+                        // focusable area (issue 1578; `PageEvents.sequentialFocusFrom`).
+                        if let Some((session, wake)) = scripting.as_mut() {
+                            let turn = page.call(
+                                "",
+                                &json!({"op":"scriptSession","action":"sequentialFocus",
+                                    "session":session,"backward":backward}),
+                                size,
+                            )?;
+                            let turn = finish_document_turn(page, turn, size, document.remote)?;
+                            wake.observe(&turn)?;
+                            report_page_errors(&document.url, &turn);
+                            if let Some(updated) = turn.get("commands") {
+                                *commands = updated.clone();
+                            }
+                        }
+                        dirty = true;
+                        break;
+                    }
+                    if let Some(edit) = outcome.page_text_edit {
+                        if let Some((session, wake)) = scripting.as_mut() {
+                            let text = if edit == "paste" {
+                                navigation::Clipboard::read(&window)
+                            } else {
+                                String::new()
+                            };
+                            let turn = page_text_edit_turn(
+                                page,
+                                session,
+                                edit,
+                                text,
+                                size,
+                                document.remote,
+                            )?;
+                            wake.observe(&turn)?;
+                            report_page_errors(&document.url, &turn);
+                            if let Some(updated) = turn.get("commands") {
+                                *commands = updated.clone();
+                            }
+                            dirty = true;
+                            break;
+                        }
                         continue;
                     }
                     if let Some(action) = outcome.page_edit {
@@ -3454,6 +3572,16 @@ fn show_document<'a>(
                     .and_then(|object| object.remove("navigate"))
                 {
                     submission = Some((nav, true));
+                    break;
+                }
+                // A Tab that the page left to the host went past its last (or first)
+                // focusable area: the address bar takes the focus (issue 1578).
+                if turn["keyDefault"] == true
+                    && navigation::field_key(&event).is_some_and(|(key, _)| key == 48)
+                    && let Some(browser) = browser.as_mut()
+                    && browser.focus_address(page, &document.url)?
+                {
+                    dirty = true;
                     break;
                 }
                 if let Some(command) = key_scroll

@@ -2036,7 +2036,66 @@ private def family : String := String.ofList ([0x61,0x1F468,0x200D,0x1F469,0x200
 def shiftBit : Nat := 1
 def commandBit : Nat := 2
 def optionBit : Nat := 4
+def controlBit : Nat := 8
 private def has (modifiers bit : Nat) : Bool := modifiers / bit % 2 == 1
+
+/-- The text caret's blink (issue https://github.com/danbri/factoidal-core/issues/1578): the
+time of each phase (shown, then hidden) in ms, and the time after the last input when the blink
+stops with the caret shown. `periodMs` is the host's platform rate when it has one (0: none).
+Defaults: macOS 530 ms with no stop, as AppKit text fields; other hosts 600 ms (GTK
+`gtk-cursor-blink-time` 1,200 ms for a whole cycle) and a stop after 10 s
+(`gtk-cursor-blink-timeout`). -/
+def caretTiming (platform : String) (periodMs : Nat) : Nat × Option Nat :=
+  let period := if periodMs > 0 then periodMs else if platform == "mac" then 530 else 600
+  (max 100 period, if platform == "mac" then none else some 10000)
+
+/-- Whether the caret is shown `elapsedMs` after the last input or focus change, and the time
+(ms from that input) of its next change; `none` when it does not change again. The caret shows
+at once after an input, so a person sees where the text goes. In a window that is not the key
+window the caret is hidden and does not blink. After the stop time it stays shown, with no more
+frames: a field at rest costs no frames (`skills/rendering-performance`). -/
+def caretBlink (platform : String) (periodMs elapsedMs : Nat) (windowKey : Bool) : Bool × Option Nat :=
+  if !windowKey then (false, none) else
+  let (period, stop) := caretTiming platform periodMs
+  match stop with
+  | some t => if elapsedMs ≥ t then (true, none) else
+    let phase := elapsedMs / period
+    let next := (phase + 1) * period
+    (phase % 2 == 0, some (if next ≥ t then t else next))
+  | none =>
+    let phase := elapsedMs / period
+    (phase % 2 == 0, some ((phase + 1) * period))
+
+/-- Says: the caret is shown at the moment of an input, in a key window. -/
+theorem caretBlink_shown_at_input (p : String) (period : Nat) :
+    (caretBlink p period 0 true).1 = true := by
+  unfold caretBlink caretTiming
+  by_cases hp : p = "mac" <;> simp [hp]
+
+/-- Says: after the stop time the caret stays shown and asks for no more frames. Does not say
+that every platform has a stop time (macOS has none). -/
+theorem caretBlink_rest (p : String) (period elapsed : Nat) (h : elapsed ≥ 10000) (hp : p ≠ "mac") :
+    caretBlink p period elapsed true = (true, none) := by
+  simp [caretBlink, caretTiming, hp, h]
+
+/-- Says: in a window that is not the key window the caret is hidden and needs no frames. -/
+theorem caretBlink_not_key (p : String) (period elapsed : Nat) :
+    caretBlink p period elapsed false = (false, none) := by
+  simp [caretBlink]
+
+#guard caretBlink "mac" 0 0 true == (true, some 530)
+#guard caretBlink "mac" 0 600 true == (false, some 1060)
+#guard caretBlink "other" 0 9000 true == (false, some 9600) && caretBlink "other" 0 9900 true == (true, some 10000)
+#guard caretBlink "other" 0 10000 true == (true, none)
+
+/-- Tab in the focused address bar (issue https://github.com/danbri/factoidal-core/issues/1578):
+sequential focus navigation (HTML §6.6.5) leaves the browser's chrome for the page, as in
+Firefox. `some backward`: the bar gives up the focus and the page focuses its first (Tab) or
+last (Shift-Tab) focusable area. `none` for any other key, or Tab with Command, Option or
+Control (tab and window shortcuts). `code` is the macOS key code (48 is Tab). -/
+def tabFromAddress (code modifiers : Nat) : Option Bool :=
+  if code == 48 && !has modifiers commandBit && !has modifiers optionBit && !has modifiers controlBit
+  then some (has modifiers shiftBit) else none
 
 /-- macOS key codes that edit: delete, forward delete, left, right, up, down, home,
 end. Shift extends the selection; Option moves or deletes by word; Command moves to
@@ -2178,6 +2237,21 @@ def nativePopupItems (s : Shell) (control link : Option String) (selection : Boo
         some (menuLabel name, action, text)
       else none
 
+/-- The native context menu of a right click or Control-click on the page while a text control
+of the page has the focus and no link is under the press (issue
+https://github.com/danbri/factoidal-core/issues/1578): the rows of the phones' edit menu for a
+page control (`pageEditRows`: Select All, Paste), each with action "pageTextEdit" and the edit
+("selectAll" or "paste") that the host gives the control. Cut and Copy are not offered: the
+engine does not hold the control's selection (https://github.com/danbri/factoidal-core/issues/1518). -/
+def nativePageEditItems (boring : Bool) : List (String × String × Option String) :=
+  pageEditRows.filterMap fun name =>
+    (fieldAction name).map fun (_, edit) => (popupLabel boring name, "pageTextEdit", some edit)
+
+/-- Says: the text field menu of the desktop has the same rows as the phones' (`pageEditRows`). -/
+theorem nativePageEditItems_rows (boring : Bool) :
+    (nativePageEditItems boring).map (·.2.2) = [some "selectAll", some "paste"] := by
+  simp [nativePageEditItems, pageEditRows, fieldAction]
+
 /-- On a touch platform (iOS) a long press on a link has no click to follow it beside the menu,
 so the menu's first item opens the link in this tab, as phone browsers do; other items as
 `nativePopupItems`. -/
@@ -2221,6 +2295,32 @@ theorem nativePopupItems_other_control (s : Shell) (name : String) (link : Optio
 
 /-- The menu commands that act on the address bar when it has the focus. -/
 def addressCommands : List String := ["copy","selectAll","cut","paste","undo","redo"]
+
+/-- The edit commands that act on a focused text control of the page (issue
+https://github.com/danbri/factoidal-core/issues/1578): Paste types the clipboard's text into the
+control, Select All selects its value. Copy, Cut, Undo and Redo of a page control are not here
+yet: they act on the page's selection. -/
+def controlCommands : List String := ["paste","selectAll"]
+
+/-- Where an edit command acts (issue https://github.com/danbri/factoidal-core/issues/1578):
+"address" when the address bar has the focus; "control" for a command of `controlCommands`
+when a text control of the page has the focus (`pageText`); else paste goes to the address bar
+and the other commands act on the page ("page"). -/
+def editTarget (action : String) (addressFocused pageText : Bool) : String :=
+  if addressCommands.contains action && addressFocused then "address"
+  else if controlCommands.contains action && pageText then "control"
+  else if action == "paste" then "address"
+  else "page"
+
+/-- Says: when the address bar has the focus, an edit command acts on it. Does not say which
+field a person sees as focused; the host gives that fact. -/
+theorem editTarget_address (a : String) (p : Bool) (h : addressCommands.contains a = true) :
+    editTarget a true p = "address" := by
+  rw [editTarget, h]; rfl
+
+/-- Says: Paste with a page text control focused, and the address bar not focused, goes to the
+control (the defect of issue 1578 was paste into the address bar here). -/
+theorem editTarget_paste_control : editTarget "paste" false true = "control" := by decide
 
 /-! ### What an address and a link mean -/
 

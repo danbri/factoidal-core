@@ -47,6 +47,8 @@ pub struct ScriptPresentation {
     animated: Option<Value>,
     initialized: bool,
     changed: bool,
+    /// The last turn had `textEntry`: a text control of the page has the focus (issue 1578).
+    pub text_entry: bool,
 }
 
 impl ScriptPresentation {
@@ -59,6 +61,7 @@ impl ScriptPresentation {
             animated: None,
             initialized: false,
             changed: false,
+            text_entry: false,
         };
         presentation.observe(turn)?;
         presentation.initial_clock = presentation.clock;
@@ -87,6 +90,7 @@ impl ScriptPresentation {
         }
         self.clock = clock;
         self.next_wake = next_wake;
+        self.text_entry = turn.get("textEntry").is_some_and(Value::is_object);
         Ok(())
     }
 

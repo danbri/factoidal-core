@@ -185,6 +185,10 @@ pub struct Browser<G, H> {
     /// The saved boring mode (`WebState.Settings.boringMode`, on by default): the engine's
     /// menus follow the platform's common conventions while it is on.
     pub boring_mode: bool,
+    /// A text control of the page has the focus: the `textEntry` of the last script turn, which
+    /// the host sets after each turn. The engine then sends Paste and Select All to the control
+    /// (target "control", `WebShell.editTarget`; issue 1578).
+    pub page_text_entry: bool,
     press: Option<(i32, i32, u32, u32, Value, bool)>,
     /// The host's facts about the load in flight (`WebShell.Shell.loadProgress`): elapsed time,
     /// the document's bytes done, the subresources started and done. Null: none.
@@ -225,6 +229,7 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             script_marker: String::new(),
             bookmarked: None,
             boring_mode: true,
+            page_text_entry: false,
             press: None,
             load_progress: Value::Null,
             selection: selection::State::default(),
@@ -458,6 +463,21 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
         self.displayed_scroll = self.scroll;
     }
 
+    /// Tab or Shift-Tab went past the page's last or first focusable area (the turn's
+    /// `keyDefault` of a Tab, from `PageEvents.sequentialFocusFrom`; issue 1578): the address
+    /// bar takes the focus, with its text selected, as in Firefox. Answers whether it did.
+    pub fn focus_address(&mut self, page: &mut impl EngineQuery, url: &str) -> Result<bool> {
+        let Some(shell) = self.shell() else {
+            return Ok(false);
+        };
+        let display = self.navigation["display"].as_str().unwrap_or(url).to_owned();
+        let Some(chrome) = self.chrome.as_mut() else {
+            return Ok(false);
+        };
+        chrome.focus(page, &shell, &display)?;
+        Ok(true)
+    }
+
     pub fn address_focused(&self) -> bool {
         self.chrome.as_ref().is_some_and(|chrome| chrome.focused)
     }
@@ -683,7 +703,7 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                 "modifiers":event.flags & 15,"width":self.viewport[0],"height":self.viewport[1],
                 "x":event.a,"y":event.b,"document":document,"base":base,"link":target["href"],
                 "selection":self.selection.selected.is_some(),"tabs":self.tab_count(),"active":self.active,
-                "boringMode":self.boring_mode}),
+                "boringMode":self.boring_mode,"textEntry":self.page_text_entry}),
             [1, 1],
         )?;
         Ok(Menu::from_reply(reply)?)
@@ -921,7 +941,7 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
             &json!({
                 "op":"command","tabChanges":true,"command":code,"history":self.history.history,
                 "textScalePercent":self.text_scale.unwrap_or(zoom_unit),"zoomUnit":zoom_unit,
-                "focused":self.address_focused(),"active":self.active,"tabs":self.tab_count(),
+                "focused":self.address_focused(),"pageTextEntry":self.page_text_entry,"active":self.active,"tabs":self.tab_count(),
                 "closedTabs":self.closed_tabs
             }),
             [1, 1],
@@ -1031,6 +1051,14 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                 }
                 Some("copy") if command["target"] == "page" => {
                     outcome.page_edit = Some(selection::Edit::Copy);
+                }
+                // Paste and Select All for the page's focused text control (issue 1578): the
+                // host types the clipboard's text into it, or sends Select All to it.
+                Some("paste") if command["target"] == "control" => {
+                    outcome.page_text_edit = Some("paste");
+                }
+                Some("selectAll") if command["target"] == "control" => {
+                    outcome.page_text_edit = Some("selectAll");
                 }
                 Some(action) if command["target"] == "address" => {
                     if !chrome.focused {
@@ -1250,12 +1278,19 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                 },
                 53 => chrome.reset(display),
                 _ => {
-                    chrome.typed = true;
-                    chrome.field = page.call(
+                    let reply = page.call(
                         "",
                         &json!({"op":"shellKey","shell":shell,"key":key,"modifiers":modifiers}),
                         [1, 1],
-                    )?
+                    )?;
+                    // Tab leaves the bar for the page (`WebShell.tabFromAddress`, issue 1578).
+                    if let Some(direction) = reply["focusPage"].as_str() {
+                        chrome.reset(display);
+                        outcome.focus_page = Some(direction == "backward");
+                    } else {
+                        chrome.typed = true;
+                        chrome.field = reply;
+                    }
                 }
             }
         } else {
@@ -1296,6 +1331,9 @@ pub struct ChromeOutcome<G> {
     /// A row of the edit menu of the page's focused text control (issue 1518): "paste" (the host
     /// reads its pasteboard and types the text into the control) or "selectAll".
     pub page_text_edit: Option<&'static str>,
+    /// Tab left the address bar (issue 1578): the host asks the page to focus its first
+    /// focusable area (`false`) or its last (`true`, Shift-Tab): script action `sequentialFocus`.
+    pub focus_page: Option<bool>,
 }
 
 impl<G> Default for ChromeOutcome<G> {
@@ -1321,6 +1359,7 @@ impl<G> Default for ChromeOutcome<G> {
             share: None,
             paste: None,
             page_text_edit: None,
+            focus_page: None,
         }
     }
 }

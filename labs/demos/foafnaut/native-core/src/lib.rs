@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+pub mod caret;
 pub mod context_menu;
 pub mod document;
 pub mod feeds;

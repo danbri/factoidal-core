@@ -285,6 +285,12 @@ private def zoomLink (argument : String) (percent unit : Nat) : List (String × 
 private def focusedMenu (number : Nat) : Option JSON.Json :=
   historyField' [("op",.string "command"),("command",.number (toString number)),("textScalePercent",.number "100"),("focused",.bool true)] "target"
 #guard focusedMenu 5 == some (.string "address") && focusedMenu 15 == some (.string "address") && focusedMenu 1 == none
+-- Paste and Select All act on a focused text control of the page, not the address bar (issue 1578).
+private def controlMenu (number : Nat) (addressFocused : Bool) : Option JSON.Json :=
+  historyField' [("op",.string "command"),("command",.number (toString number)),("textScalePercent",.number "100"),
+    ("focused",.bool addressFocused),("pageTextEntry",.bool true)] "target"
+#guard controlMenu 14 false == some (.string "control") && controlMenu 5 false == some (.string "control")
+#guard controlMenu 4 false == some (.string "page") && controlMenu 14 true == some (.string "address")
 #guard (menu 14).map (fun t => decide ((t.splitOn "address").length > 1)) == some true
 #guard menu 6 == some "{\"action\":\"back\",\"textScalePercent\":100}"
 private def pages : JSON.Json := json [("entries",.array [.string "a",.string "b"]),("index",.number "1")]
