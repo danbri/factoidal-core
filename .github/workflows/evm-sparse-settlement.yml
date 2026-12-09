@@ -2,6 +2,9 @@ name: Ethereum signed settlement sparse commitment projection
 on:
   pull_request:
     paths:
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/CanonicalRLP.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/MPT.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/Keccak.lean'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseSettlement*.lean'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/World.lean'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/CallOpcode.lean'
