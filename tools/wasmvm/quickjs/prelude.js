@@ -15897,7 +15897,9 @@
     const r = doc < 0 ? '0 null' : n.query(doc, 32, to);
     if (r === -12) throw new DOMException(`Invalid target origin '${to}' in a call to 'postMessage'.`, 'SyntaxError');
     const ports = [...(options.transfer ?? [])].filter(p => p instanceof MessagePort);
-    const data = globalThis.structuredClone(message);
+    // StructuredSerializeWithTransfer (§9.3.3 step 6), before the origin check: a transferred
+    // ArrayBuffer is detached here whether or not the message is delivered
+    const data = globalThis.structuredClone(message, { transfer: [...(options.transfer ?? [])].filter(p => !(p instanceof MessagePort)) });
     if (typeof r !== 'string' || !r.startsWith('1')) return;
     const origin = r.slice(2);
     // HTML §9.3.3 step 8.3: the source is the window of the script that posts. A frame's
