@@ -24,6 +24,11 @@ impl FrameOwner {
             generation,
         }
     }
+
+    /// The engine session of the frames (the key of its page GPU tables, issue 1311).
+    pub fn session(&self) -> &SessionId {
+        &self.session
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

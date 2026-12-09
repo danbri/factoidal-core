@@ -726,6 +726,9 @@ pub struct Gpu<'window> {
     /// `gpu` commands of script turns (`replay_page_gpu`), drawn into the pixel rasters of
     /// composite frames (`pageGpuCanvases`).
     pub page_gpu: crate::page_gpu::PageGpu,
+    /// The engine session of the frames (`bind_frame_owner`): the key of the page GPU tables
+    /// that a composite frame's `pageGpuCanvases` name.
+    page_gpu_owner: Option<bubblepop_native_core::SessionId>,
     /// The texture pool bound for the compositor (`set_texture_pool`); 0, no pool.
     pool_budget: u64,
     /// The layer render plans from Lean, by their inputs (`layer_plan`).
@@ -952,12 +955,13 @@ impl<'window> Gpu<'window> {
         self.frame_latency
     }
 
-    /// Replays the page GPU commands of one script turn (`gpu`, of page session `gpuPage`; issue
-    /// https://github.com/danbri/factoidal-core/issues/1311) on this device. The answer is the
+    /// Replays the page GPU commands of one script turn of engine session `owner` (`gpu`, of page
+    /// session `gpuPage`; issue https://github.com/danbri/factoidal-core/issues/1311) on this device. The answer is the
     /// readbacks for Lean (`scriptSession` action `gpuRead`, field `results`); empty when the
     /// commands asked for none.
-    pub fn replay_page_gpu(&mut self, page: u64, commands: &[serde_json::Value]) -> Vec<serde_json::Value> {
-        self.page_gpu.replay(&self.device, &self.queue, page, commands)
+    pub fn replay_page_gpu(&mut self, owner: &bubblepop_native_core::SessionId, page: u64,
+        commands: &[serde_json::Value]) -> Vec<serde_json::Value> {
+        self.page_gpu.replay(&self.device, &self.queue, owner, page, commands)
     }
 
     /// Sets `desired_maximum_frame_latency` of the surface to `latency` (1, 2 or 3)
@@ -1075,6 +1079,7 @@ impl<'window> Gpu<'window> {
             frame_latency: 1,
             layers: None,
             page_gpu: Default::default(),
+            page_gpu_owner: None,
             pool_budget: layers::POOL_BUDGET_BYTES,
             layer_plans: Vec::new(),
             presented_composite: PresentationReceipt::default(),
@@ -1232,6 +1237,7 @@ impl<'window> Gpu<'window> {
     /// cache feedback. A tab, Console or document change must not advertise the
     /// previous owner's identically numbered rasters or refusal receipts.
     pub fn bind_frame_owner(&mut self, owner: FrameOwner) {
+        self.page_gpu_owner = Some(owner.session().clone());
         if self.presented_composite.bind(owner) {
             // The rasters, their ids and the refusals belong to the old owner and go. The
             // shader texts, pipelines, layouts and sampler belong to the device and stay
@@ -1776,7 +1782,9 @@ impl<'window> Gpu<'window> {
                 )?;
             }
             // page WebGPU and WebGL canvases into their pixel rasters (issue 1311)
-            compositor.encode_page_gpu(&self.device, &mut encoder, &mut self.page_gpu, frame)?;
+            if let Some(owner) = &self.page_gpu_owner {
+                compositor.encode_page_gpu(&self.device, &mut encoder, &mut self.page_gpu, owner, frame)?;
+            }
             compositor.encode_composite(
                 &self.device,
                 &self.queue,

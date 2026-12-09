@@ -278,6 +278,7 @@ impl Engine {
             native: self.session_api.session()?,
             font_plan: None,
             layer_request: None,
+            page_gpu: Vec::new(),
         })
     }
 }
@@ -287,6 +288,8 @@ pub struct Session<'a> {
     native: NativeSession<'a>,
     pub(crate) font_plan: Option<(bool, crate::Viewport, Value)>,
     layer_request: Option<LayerRequest>,
+    /// Page GPU commands of script turns not yet replayed (issue 1311): taken by the next frame.
+    page_gpu: Vec<(u64, Vec<Value>)>,
 }
 
 #[derive(Deserialize)]
@@ -558,7 +561,19 @@ impl Session<'_> {
 
     pub fn call(&mut self, html: &str, request: &Value, size: [u32; 2]) -> Result<Value> {
         let request = self.request_with_layers(request)?;
-        self.native.call(html, &request, size)
+        let answer = self.native.call(html, &request, size)?;
+        // every script turn passes here: keep its page GPU commands for the next frame's replay
+        if request["op"] == "scriptSession"
+            && let Some(commands) = bubblepop_native_core::runtime::turn_page_gpu(&answer)
+        {
+            self.page_gpu.push(commands);
+        }
+        Ok(answer)
+    }
+
+    /// The page GPU commands of the script turns since the last call, in order (issue 1311).
+    pub fn take_page_gpu(&mut self) -> Vec<(u64, Vec<Value>)> {
+        std::mem::take(&mut self.page_gpu)
     }
 
     /// The same session transport as the iOS view. Decode borrowed sections before

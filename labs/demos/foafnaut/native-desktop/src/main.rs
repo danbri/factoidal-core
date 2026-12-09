@@ -208,6 +208,8 @@ fn start_document_session(
     )?;
     start["resources"] = json!(document.scripts);
     start["tabTitleHint"] = json!(true);
+    // This host replays page WebGPU and WebGL commands (issue 1311; `Gpu::replay_page_gpu`).
+    start["gpuReplay"] = json!(bubblepop_native_core::runtime::GPU_REPLAY_COMMANDS);
     if document.remote {
         start["network"] = json!(true);
         start["nativeWorkerScripts"] = json!(true);
@@ -933,6 +935,14 @@ fn present_browser_frame(
     generation: u64,
 ) -> Result<(FrameResult, Instant), Box<dyn Error>> {
     gpu.bind_frame_owner(FrameOwner::new(page.identity(), generation));
+    // The page GPU commands of the turns since the last frame, before the frame that draws them.
+    for (page_session, commands) in page.take_page_gpu() {
+        let reads = gpu.replay_page_gpu(&page.identity(), page_session, &commands);
+        if !reads.is_empty() {
+            // readbacks to Lean (`gpuRead`) are not wired in this host yet
+            eprintln!("{}", json!({"pageGpuReadsDropped": reads.len(), "page": page_session}));
+        }
+    }
     let facts = gpu.layer_request(true, None);
     page.set_layer_request(facts.clone());
     let link_frame = details.link_frame;
@@ -2564,6 +2574,8 @@ fn show_document<'a>(
             && let Some(turn) = wake.presentation(page, session, size)?
         {
             report_page_errors(&document.url, &turn);
+            // a turn that drew with WebGPU or WebGL (issue 1311): the next frame replays it
+            dirty |= bubblepop_native_core::runtime::turn_page_gpu(&turn).is_some();
             if update_script_title(title, &turn) {
                 window.set_title(title);
                 dirty = true;

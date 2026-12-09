@@ -4,6 +4,10 @@
 
 use super::*;
 
+fn owner() -> SessionId {
+    SessionId::new()
+}
+
 /// The blit of `WebLayers.pageGpuWgsl`, copied here so the crate's test needs no engine.
 pub const BLIT: &str = "@group(0) @binding(0) var src:texture_2d<f32>;\n@vertex fn vertex(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {let v=array<vec2f,3>(vec2f(-1,-1),vec2f(3,-1),vec2f(-1,3));return vec4f(v[min(i,2u)],0,1);}\n@fragment fn fragment(@builtin(position) p:vec4f)->@location(0) vec4f {let size=vec2f(textureDimensions(src));let t=vec2u(clamp(p.xy,vec2f(0.0),size-vec2f(1.0)));let c=textureLoad(src,t,0);return vec4f(c.rgb*c.a,c.a);}\n";
 
@@ -38,7 +42,7 @@ fn triangle_page(page: u64, node: u64, clear: [u8; 4]) -> Vec<Value> {
 }
 
 /// Blits the canvas of `node` into a new 16x16 raster and reads its bytes.
-fn blit_bytes(gpu: &mut PageGpu, device: &wgpu::Device, queue: &wgpu::Queue, page: u64, node: u64) -> Option<Vec<u8>> {
+fn blit_bytes(gpu: &mut PageGpu, device: &wgpu::Device, queue: &wgpu::Queue, tab: &SessionId, page: u64, node: u64) -> Option<Vec<u8>> {
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
@@ -51,7 +55,7 @@ fn blit_bytes(gpu: &mut PageGpu, device: &wgpu::Device, queue: &wgpu::Queue, pag
     });
     let view = target.create_view(&Default::default());
     let mut encoder = device.create_command_encoder(&Default::default());
-    if !gpu.blit(device, &mut encoder, page, node, &view, wgpu::TextureFormat::Rgba8Unorm, BLIT) {
+    if !gpu.blit(device, &mut encoder, tab, page, node, &view, wgpu::TextureFormat::Rgba8Unorm, BLIT) {
         return None;
     }
     let out = device.create_buffer(&wgpu::BufferDescriptor {
@@ -100,12 +104,13 @@ fn two_pages_draw_apart() {
         return;
     };
     let mut gpu = PageGpu::default();
-    assert!(gpu.replay(&device, &queue, 1, &triangle_page(1, 7, [0, 0, 255, 255])).is_empty());
-    assert!(gpu.replay(&device, &queue, 2, &triangle_page(2, 7, [0, 255, 0, 255])).is_empty());
+    let tab = owner();
+    assert!(gpu.replay(&device, &queue, &tab, 1, &triangle_page(1, 7, [0, 0, 255, 255])).is_empty());
+    assert!(gpu.replay(&device, &queue, &tab, 2, &triangle_page(2, 7, [0, 255, 0, 255])).is_empty());
     assert_eq!(gpu.stats.passes, 2);
     assert_eq!(gpu.stats.skipped, 0, "{:?}", gpu.stats);
-    let one = blit_bytes(&mut gpu, &device, &queue, 1, 7).expect("page 1 canvas");
-    let two = blit_bytes(&mut gpu, &device, &queue, 2, 7).expect("page 2 canvas");
+    let one = blit_bytes(&mut gpu, &device, &queue, &tab, 1, 7).expect("page 1 canvas");
+    let two = blit_bytes(&mut gpu, &device, &queue, &tab, 2, 7).expect("page 2 canvas");
     assert_eq!(at(&one, 8, 9), [255, 0, 0, 255], "triangle of page 1");
     assert_eq!(at(&one, 0, 0), [0, 0, 255, 255], "clear of page 1");
     assert_eq!(at(&two, 8, 9), [255, 0, 0, 255], "triangle of page 2");
@@ -120,18 +125,19 @@ fn a_command_of_another_page_is_skipped() {
         return;
     };
     let mut gpu = PageGpu::default();
-    gpu.replay(&device, &queue, 1, &triangle_page(1, 3, [0, 0, 255, 255]));
+    let tab = owner();
+    gpu.replay(&device, &queue, &tab, 1, &triangle_page(1, 3, [0, 0, 255, 255]));
     let before = gpu.stats.skipped;
     // a pass of page 2 on page 1's canvas, and a destroy of page 1's canvas from page 2
-    gpu.replay(&device, &queue, 2, &[
+    gpu.replay(&device, &queue, &tab, 2, &[
         json!({"k":"pass","canvas":[1,1],"clear":[255,255,255,255],"draws":[]}),
         json!({"k":"destroy","g":[1,1]}),
         json!({"k":"pass","canvas":[2,1],"clear":[255,255,255,255],"draws":[]}),
     ]);
     assert_eq!(gpu.stats.skipped, before + 3);
-    let one = blit_bytes(&mut gpu, &device, &queue, 1, 3).expect("page 1 canvas");
+    let one = blit_bytes(&mut gpu, &device, &queue, &tab, 1, 3).expect("page 1 canvas");
     assert_eq!(at(&one, 0, 0), [0, 0, 255, 255]);
-    assert!(blit_bytes(&mut gpu, &device, &queue, 2, 3).is_none(), "page 2 has no canvas");
+    assert!(blit_bytes(&mut gpu, &device, &queue, &tab, 2, 3).is_none(), "page 2 has no canvas");
 }
 
 /// After a destroy the canvas is gone and a later pass on it is skipped.
@@ -142,11 +148,12 @@ fn a_destroyed_canvas_is_not_drawn() {
         return;
     };
     let mut gpu = PageGpu::default();
-    gpu.replay(&device, &queue, 4, &triangle_page(4, 5, [0, 0, 0, 255]));
-    gpu.replay(&device, &queue, 4, &[json!({"k":"destroy","g":[4,1]}),
+    let tab = owner();
+    gpu.replay(&device, &queue, &tab, 4, &triangle_page(4, 5, [0, 0, 0, 255]));
+    gpu.replay(&device, &queue, &tab, 4, &[json!({"k":"destroy","g":[4,1]}),
         json!({"k":"pass","canvas":[4,1],"clear":[0,0,0,0],"draws":[]})]);
     assert_eq!(gpu.stats.skipped, 1);
-    assert!(!gpu.has_canvas(4, 5));
+    assert!(!gpu.has_canvas(&tab, 4, 5));
 }
 
 /// A readback of a MAP_READ buffer after a copy returns the bytes written.
@@ -157,8 +164,9 @@ fn readback_returns_the_page_bytes() {
         return;
     };
     let mut gpu = PageGpu::default();
+    let tab = owner();
     let data = [1.0f32, 2.0, 3.0, 4.0];
-    let answers = gpu.replay(&device, &queue, 9, &[
+    let answers = gpu.replay(&device, &queue, &tab, 9, &[
         json!({"k":"buffer","g":[9,1],"size":16,"usage":(128|4|8)}),
         json!({"k":"write","g":[9,1],"offset":0,"data":b64(&data)}),
         json!({"k":"buffer","g":[9,2],"size":16,"usage":(1|8)}),
@@ -166,4 +174,24 @@ fn readback_returns_the_page_bytes() {
         json!({"k":"read","g":[9,2],"size":16,"ticket":77}),
     ]);
     assert_eq!(answers, vec![json!({"ticket":77,"dataBase64":b64(&data)})]);
+}
+
+/// Two tabs (two engine sessions) both number their first page 1: each blit shows its own tab's
+/// canvas, and closing one tab drops only its table.
+#[test]
+fn two_tabs_with_the_same_page_number_draw_apart() {
+    let Some((device, queue)) = device() else {
+        eprintln!("NOT RUN: no adapter");
+        return;
+    };
+    let mut gpu = PageGpu::default();
+    let (a, b) = (owner(), owner());
+    gpu.replay(&device, &queue, &a, 1, &triangle_page(1, 7, [0, 0, 255, 255]));
+    gpu.replay(&device, &queue, &b, 1, &triangle_page(1, 7, [0, 255, 0, 255]));
+    assert_eq!(gpu.table_count(), 2);
+    assert_eq!(at(&blit_bytes(&mut gpu, &device, &queue, &a, 1, 7).unwrap(), 0, 0), [0, 0, 255, 255]);
+    assert_eq!(at(&blit_bytes(&mut gpu, &device, &queue, &b, 1, 7).unwrap(), 0, 0), [0, 255, 0, 255]);
+    gpu.forget_owner(&a);
+    assert!(!gpu.has_canvas(&a, 1, 7));
+    assert!(gpu.has_canvas(&b, 1, 7));
 }

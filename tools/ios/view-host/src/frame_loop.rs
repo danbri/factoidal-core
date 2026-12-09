@@ -262,6 +262,23 @@ impl FrameLoop {
 
     fn take_turn(&mut self, turn: &Value, full: bool) {
         self.policy.needs_render = true;
+        // Page WebGPU and WebGL commands (issue 1311): replayed on the view's device before the
+        // frame that draws them. A view with no GPU yet drops them (its page has no adapter
+        // until the GPU exists: the start request says `gpuReplay` for every document).
+        if let Some((page, commands)) = bubblepop_native_core::runtime::turn_page_gpu(turn) {
+            let view = self.view();
+            let owner = view.session.id();
+            match view.gpu.as_mut() {
+                Some(gpu) => {
+                    let reads = gpu.replay_page_gpu(&owner, page, &commands);
+                    if !reads.is_empty() {
+                        // readbacks to Lean (`gpuRead`) are not wired in this host yet
+                        eprintln!("{}", json!({"pageGpuReadsDropped": reads.len(), "page": page}));
+                    }
+                }
+                None => eprintln!("{}", json!({"pageGpuDropped": commands.len(), "page": page})),
+            }
+        }
         // Every turn says where the focus is: `textEntry` is present only while the focused
         // element is a text control or an editing host (`WebScripts.textEntryFields`).
         self.page_text = turn.get("textEntry").filter(|t| t.is_object()).cloned();

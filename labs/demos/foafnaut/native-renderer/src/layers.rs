@@ -1919,6 +1919,7 @@ impl Compositor {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         page_gpu: &mut crate::page_gpu::PageGpu,
+        owner: &bubblepop_native_core::SessionId,
         frame: &CompositeFrame,
     ) -> Result<()> {
         let Some(wgsl) = frame.page_gpu_wgsl.as_deref() else {
@@ -1930,7 +1931,7 @@ impl Compositor {
                 return Err(format!("page GPU canvas of raster {} that is not held", c.id).into());
             };
             let view = layer.view.clone();
-            page_gpu.blit(device, encoder, c.page, c.node, &view, LAYER_FORMAT, wgsl);
+            page_gpu.blit(device, encoder, owner, c.page, c.node, &view, LAYER_FORMAT, wgsl);
             self.frame_touched.push(c.id);
             self.failed_raster = None;
         }
@@ -3300,10 +3301,11 @@ struct Params { rows: array<f32> };
         let (device, queue, _) = device();
         let mut compositor = Compositor::new(&device, &queue, false);
         let mut page_gpu = crate::page_gpu::PageGpu::default();
+        let tab = bubblepop_native_core::SessionId::new();
         let verts: Vec<f32> = vec![-0.5, -0.5, 0.5, -0.5, 0.0, 0.5];
         let data = crate::page_gpu::base64_encode(bytemuck::cast_slice(&verts));
         let code = "@vertex fn vs(@location(0) p:vec2f)->@builtin(position) vec4f {return vec4f(p,0.0,1.0);}\n@fragment fn fs()->@location(0) vec4f {return vec4f(1.0,0.0,0.0,1.0);}\n";
-        page_gpu.replay(&device, &queue, 3, &[
+        page_gpu.replay(&device, &queue, &tab, 3, &[
             json!({"k":"canvas","g":[3,1],"node":12,"w":8,"h":8,"usage":20}),
             json!({"k":"buffer","g":[3,2],"size":24,"usage":40}),
             json!({"k":"write","g":[3,2],"offset":0,"data":data}),
@@ -3334,7 +3336,7 @@ struct Params { rows: array<f32> };
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         compositor.encode_rasters(&device, &queue, &mut encoder, None, &frame, false).unwrap();
-        compositor.encode_page_gpu(&device, &mut encoder, &mut page_gpu, &frame).unwrap();
+        compositor.encode_page_gpu(&device, &mut encoder, &mut page_gpu, &tab, &frame).unwrap();
         compositor
             .encode_composite(&device, &queue, &mut encoder, &view, wgpu::TextureFormat::Rgba8Unorm,
                 &composite_plan(), &frame, false)

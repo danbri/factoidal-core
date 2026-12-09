@@ -8,9 +8,11 @@
 //! gives the host commands of a script turn (`gpu`, `gpuPage`). Every id, size, offset, usage,
 //! vertex layout, topology, shader text and clear colour here is Lean's. The theorems of
 //! `PageGpu/Theorems.lean` and `PageGpu/Isolation.lean` are about those commands; this replay
-//! decides nothing. It keeps one object table for each page session and looks up a command's
-//! objects only in the table of that page, so a command of one page cannot reach an object of
-//! another page or of the browser (layer textures, the chrome): those are not in any table.
+//! decides nothing. It keeps one object table for each page session of each engine session
+//! (a tab's engine session numbers its pages from 1, so the engine session is part of the key)
+//! and looks up a command's objects only in the table of that page, so a command of one page
+//! cannot reach an object of another page, of another tab, or of the browser (layer textures,
+//! the chrome): those are not in any table.
 //! A command whose object is absent (a host compile error made none) is skipped and counted.
 //!
 //! The page canvas textures are drawn into the pixel rasters that the engine names in a
@@ -19,6 +21,7 @@
 
 use std::collections::HashMap;
 
+use bubblepop_native_core::SessionId;
 use serde_json::{Value, json};
 
 /// The format of every page canvas texture (`PageGpu.Command.configure`).
@@ -77,10 +80,12 @@ impl Table {
     }
 }
 
-/// The page GPU objects of one host device: one table for each page session.
+/// The page GPU objects of one host device: one table for each (engine session, page session).
 #[derive(Default)]
 pub struct PageGpu {
-    tables: HashMap<u64, Table>,
+    tables: Vec<(SessionId, u64, Table)>,
+    /// The engine session of the replay in progress.
+    current: Option<SessionId>,
     clock: u64,
     blit: Option<(String, wgpu::RenderPipeline, wgpu::Sampler)>,
     pub stats: PageGpuStats,
@@ -201,52 +206,78 @@ fn layouts(v: &Value) -> Option<Vec<(u64, Vec<wgpu::VertexAttribute>)>> {
 }
 
 impl PageGpu {
-    /// The pages with a table, for a host that drops the tables of closed tabs.
-    pub fn pages(&self) -> Vec<u64> {
-        let mut p: Vec<u64> = self.tables.keys().copied().collect();
-        p.sort_unstable();
-        p
+    /// The number of page tables held.
+    pub fn table_count(&self) -> usize {
+        self.tables.len()
     }
 
-    /// Drops the table of `page` (its tab closed, or its session ended) and its GPU objects.
-    pub fn forget_page(&mut self, page: u64) {
-        if let Some(mut t) = self.tables.remove(&page) {
-            t.clear();
-        }
+    fn find(&self, owner: &SessionId, page: u64) -> Option<&Table> {
+        self.tables.iter().find(|(o, p, _)| o == owner && *p == page).map(|(_, _, t)| t)
+    }
+
+    /// Drops the table of page `page` of engine session `owner` and its GPU objects.
+    pub fn forget_page(&mut self, owner: &SessionId, page: u64) {
+        self.tables.retain_mut(|(o, p, t)| {
+            let gone = o == owner && *p == page;
+            if gone {
+                t.clear();
+            }
+            !gone
+        });
+    }
+
+    /// Drops every table of engine session `owner` (its tab closed or its document went).
+    pub fn forget_owner(&mut self, owner: &SessionId) {
+        self.tables.retain_mut(|(o, _, t)| {
+            let gone = o == owner;
+            if gone {
+                t.clear();
+            }
+            !gone
+        });
     }
 
     /// Drops every table (a lost device).
     pub fn forget(&mut self) {
-        for t in self.tables.values_mut() {
+        for (_, _, t) in &mut self.tables {
             t.clear();
         }
         self.tables.clear();
         self.blit = None;
     }
 
-    /// True when page `page` has a canvas texture for DOM node `node`.
-    pub fn has_canvas(&self, page: u64, node: u64) -> bool {
-        self.tables.get(&page).is_some_and(|t| t.canvases.contains_key(&node))
+    /// True when page `page` of engine session `owner` has a canvas texture for DOM node `node`.
+    pub fn has_canvas(&self, owner: &SessionId, page: u64, node: u64) -> bool {
+        self.find(owner, page).is_some_and(|t| t.canvases.contains_key(&node))
     }
 
+    /// The table of `page` of the replay's engine session, made if absent.
     fn table(&mut self, page: u64) -> &mut Table {
         self.clock += 1;
-        if !self.tables.contains_key(&page) && self.tables.len() >= MAX_PAGES {
-            let oldest = self.tables.iter().min_by_key(|(_, t)| t.used).map(|(p, _)| *p);
-            if let Some(p) = oldest {
-                self.forget_page(p);
+        let owner = self.current.clone().expect("a replay sets its engine session");
+        let at = match self.tables.iter().position(|(o, p, _)| *o == owner && *p == page) {
+            Some(at) => at,
+            None => {
+                if self.tables.len() >= MAX_PAGES
+                    && let Some(oldest) = (0..self.tables.len()).min_by_key(|&i| self.tables[i].2.used)
+                {
+                    let (_, _, mut t) = self.tables.remove(oldest);
+                    t.clear();
+                }
+                self.tables.push((owner, page, Table::default()));
+                self.tables.len() - 1
             }
-        }
-        let clock = self.clock;
-        let t = self.tables.entry(page).or_default();
-        t.used = clock;
+        };
+        let t = &mut self.tables[at].2;
+        t.used = self.clock;
         t
     }
 
     /// Replays the host commands of one script turn of page session `page`, in order. The
     /// answer is the readbacks the commands asked for, for Lean (`gpuRead` `results`): each
     /// `{ticket, dataBase64}`, or `{ticket, error:true}`.
-    pub fn replay(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, page: u64, commands: &[Value]) -> Vec<ReadResult> {
+    pub fn replay(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, owner: &SessionId, page: u64, commands: &[Value]) -> Vec<ReadResult> {
+        self.current = Some(owner.clone());
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut reads: Vec<(u64, u64, u64)> = Vec::new();
         for c in commands {
@@ -261,7 +292,7 @@ impl PageGpu {
         }
         let mut out = Vec::new();
         for (ticket, id, size) in reads {
-            let buffer = match self.tables.get(&page).and_then(|t| t.objs.get(&id)) {
+            let buffer = match self.find(owner, page).and_then(|t| t.objs.get(&id)) {
                 Some(Obj::Buffer(b)) => b.clone(),
                 _ => {
                     out.push(json!({"ticket": ticket, "error": true}));
@@ -581,7 +612,7 @@ impl PageGpu {
         Some(())
     }
 
-    /// Draws the canvas texture of DOM node `node` of page `page` into `target` (a pixel
+    /// Draws the canvas texture of DOM node `node` of page `page` of engine session `owner` into `target` (a pixel
     /// raster, premultiplied), scaled to the whole target, with the engine's blit WGSL
     /// (entry points `vertex` and `fragment`, group 0: binding 0 the texture). False when the
     /// page has no texture for that node (the raster keeps its pixels).
@@ -590,13 +621,14 @@ impl PageGpu {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
+        owner: &SessionId,
         page: u64,
         node: u64,
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
         wgsl: &str,
     ) -> bool {
-        let Some(texture) = self.tables.get(&page).and_then(|t| {
+        let Some(texture) = self.find(owner, page).and_then(|t| {
             let id = t.canvases.get(&node)?;
             match t.objs.get(id) {
                 Some(Obj::Canvas { texture, node: n }) if *n == node => Some(texture.clone()),

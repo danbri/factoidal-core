@@ -305,6 +305,19 @@ pub fn session_start_request(
     Ok(request)
 }
 
+/// The `gpuReplay` value of a start request from a host that replays page WebGPU and WebGL
+/// commands on its device and takes Canvas 2D in its composite frames (issue
+/// https://github.com/danbri/factoidal-core/issues/1311): the Rust desktop host and the iOS and
+/// Android view host. The Deno host sends `true` (Canvas 2D in turns as well).
+pub const GPU_REPLAY_COMMANDS: &str = "commands";
+
+/// The page GPU commands of a script turn, for the host's replay: the page session (`gpuPage`)
+/// and the commands (`gpu`, `PageGpu.Wire.HostCmd.json`). None when the turn has none.
+pub fn turn_page_gpu(turn: &Value) -> Option<(u64, Vec<Value>)> {
+    let commands = turn.get("gpu")?.as_array().filter(|c| !c.is_empty())?;
+    Some((turn.get("gpuPage")?.as_u64()?, commands.clone()))
+}
+
 /// Check a completed turn before a host replaces its session or presentation
 /// state. Suspended turns carry a separate continuation contract.
 pub fn validate_complete_turn(turn: &Value) -> Result<()> {

@@ -374,6 +374,8 @@ impl DocumentRuntime {
         let inputs = self.inputs(source);
         let mut request = session_start_request(inputs, plan, &self.preferences, viewport)?;
         request["instructionsPerMs"] = json!(self.instructions_per_ms);
+        // This host replays page WebGPU and WebGL commands (issue 1311; `FrameLoop::take_turn`).
+        request["gpuReplay"] = json!(bubblepop_native_core::runtime::GPU_REPLAY_COMMANDS);
         if let Some(boring) = self.boring_mode {
             if !request["layout"].is_object() {
                 request["layout"] = json!({});
