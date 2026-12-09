@@ -11,8 +11,8 @@ its reason comes from the Lean executable.
         --forks Cancun,Prague --jobs 4 --out OUTDIR [--ratchet baseline.json]
 
 Outputs OUTDIR/scoreboard.json, OUTDIR/scoreboard.md and OUTDIR/cases.jsonl.
-Exit status 1 when the ratchet is given and a fork's pass count fell below
-the baseline or a case outside the baseline's known-fail list fails.
+Exit status 1 for invalid evidence, or when the full-corpus ratchet fails.
+A bounded diagnostic run without a ratchet is not full-corpus evidence.
 """
 import argparse
 import collections
@@ -27,6 +27,29 @@ import time
 
 KECCAK = "--dangerously-enable-unverified-keccak"
 SECP = "--dangerously-enable-unverified-secp256k1"
+VERDICTS = ("pass", "fail", "unsupported", "not-executed")
+
+
+def valid_row(x):
+    """Validate transport fields, not the Ethereum verdict itself."""
+    return (isinstance(x, dict)
+            and all(isinstance(x.get(k), str) for k in ("file", "id", "fork"))
+            and type(x.get("index")) is int and x["index"] >= 0
+            and isinstance(x.get("verdict"), str) and x["verdict"] in VERDICTS
+            and (x["verdict"] == "pass" or isinstance(x.get("reason"), str))
+            and ("nanos" not in x or (type(x["nanos"]) is int and x["nanos"] >= 0)))
+
+
+def evidence_problems(report, missing_without_timeout):
+    problems = []
+    for field in ("fileProblems", "unexpectedLines", "hostUnparsedLines", "duplicateLines"):
+        if report[field]:
+            problems.append("invalid evidence: " + field)
+    if any(s["nonzeroExit"] for s in report["shards"]):
+        problems.append("invalid evidence: nonzero subprocess exit")
+    if missing_without_timeout:
+        problems.append("invalid evidence: missing output without timeout")
+    return problems
 
 
 def fork_dir(fork):
@@ -99,6 +122,10 @@ def main():
     wall0 = time.monotonic()
 
     forks = [f for f in args.forks.split(",") if f]
+    if not forks or len(set(forks)) != len(forks):
+        ap.error("select one or more distinct forks")
+    if args.ratchet and args.limit:
+        ap.error("a limited run cannot apply the full-corpus ratchet")
     expected = {}        # (file, id, fork, index) -> eip dir
     file_problems = []
     shards = []          # (fork, [files])
@@ -110,6 +137,8 @@ def main():
                 if n.endswith(".json"):
                     files.append(os.path.join(dirpath, n))
         files.sort()
+        if not files:
+            file_problems.append({"file": fork_dir(fork), "reason": "empty-fork-inventory"})
         if args.limit:
             files = files[: args.limit]
         for f in files:
@@ -149,6 +178,8 @@ def main():
 
     seen = {}
     host_lines = []
+    duplicates = set()
+    unexpected = 0
     for path in outs:
         with open(path) as fh:
             for line in fh:
@@ -160,11 +191,22 @@ def main():
                 except ValueError:
                     host_lines.append(line[:200])
                     continue
+                if not valid_row(x):
+                    host_lines.append(line[:200])
+                    continue
                 if x.get("id") == "*":
                     file_problems.append({"file": os.path.relpath(x["file"], args.fixtures),
                                           "reason": x.get("reason")})
                     continue
-                seen[(x["file"], x["id"], x["fork"], x["index"])] = x
+                key = (x["file"], x["id"], x["fork"], x["index"])
+                if key not in expected:
+                    unexpected += 1
+                    continue
+                if key in seen or key in duplicates:
+                    duplicates.add(key)
+                    seen.pop(key, None)
+                    continue
+                seen[key] = x
         os.unlink(path)
 
     timed_out_files = {f for entry in log for f in entry.get("timedOut", [])}
@@ -173,12 +215,19 @@ def main():
     reasons = collections.defaultdict(collections.Counter)
     fails = collections.defaultdict(list)
     nanos = collections.defaultdict(list)
+    missing_without_timeout = 0
     with open(os.path.join(args.out, "cases.jsonl"), "w") as cases_out:
         for key in sorted(expected):
             f, tid, pf, i = key
             x = seen.get(key)
             if x is None:
-                why = "local-time-limit" if f in timed_out_files else "no-lean-output"
+                if key in duplicates:
+                    why = "duplicate-lean-output"
+                elif f in timed_out_files:
+                    why = "local-time-limit"
+                else:
+                    why = "no-lean-output"
+                    missing_without_timeout += 1
                 x = {"file": f, "id": tid, "fork": pf, "index": i,
                      "verdict": "not-executed", "reason": why}
             v = x["verdict"]
@@ -194,7 +243,6 @@ def main():
                 nanos[pf].append(x["nanos"])
             x = dict(x, file=os.path.relpath(f, args.fixtures))
             cases_out.write(json.dumps(x, sort_keys=True) + "\n")
-    extra = [k for k in seen if k not in expected]
 
     def timing(vals):
         s = sorted(vals)
@@ -216,30 +264,41 @@ def main():
         "byEip": {"%s %s" % k: dict(v) for k, v in sorted(by_eip.items())},
         "fails": {f: sorted(v, key=lambda r: (r["id"], r["index"])) for f, v in fails.items()},
         "fileProblems": file_problems,
-        "unexpectedLines": len(extra),
+        "unexpectedLines": unexpected,
+        "duplicateLines": len(duplicates),
         "hostUnparsedLines": host_lines[:20],
         "shards": log,
     }
     passing = sorted("%s|%s|%d" % (k[1], k[2], k[3]) for k, x in seen.items()
                      if x.get("verdict") == "pass")
     report["passingDigest"] = hashlib.sha256("\n".join(passing).encode()).hexdigest()
+    report["evidenceProblems"] = evidence_problems(report, missing_without_timeout)
     with open(os.path.join(args.out, "scoreboard.json"), "w") as fh:
         json.dump(report, fh, indent=1, sort_keys=True)
     with open(os.path.join(args.out, "scoreboard.md"), "w") as fh:
         fh.write(markdown(report))
 
-    status = 0
+    status = 1 if report["evidenceProblems"] else 0
+    for problem in report["evidenceProblems"]:
+        print(problem, file=sys.stderr)
     if args.ratchet:
         with open(args.ratchet) as fh:
             base = json.load(fh)
-        problems = []
+        problems = list(report["evidenceProblems"])
+        if not args.source or args.source != base.get("fixtures"):
+            problems.append("fixture provenance differs from baseline")
+        if set(report["counts"]) != set(base.get("counts", {})):
+            problems.append("fork selection differs from baseline")
         for f, c in base.get("counts", {}).items():
+            if f in report["counts"] and sum(report["counts"][f].values()) != sum(c[k] for k in VERDICTS):
+                problems.append("%s inventory differs from baseline" % f)
             if f in report["counts"] and report["counts"][f]["pass"] < c.get("pass", 0):
                 problems.append("%s pass count fell: %d < %d" % (f, report["counts"][f]["pass"], c["pass"]))
-        known = {(r["id"], r["index"]) for v in base.get("fails", {}).values() for r in v}
+        known = {(f, r["file"], r["id"], r["index"])
+                 for f, v in base.get("fails", {}).items() for r in v}
         for f, v in report["fails"].items():
             for r in v:
-                if (r["id"], r["index"]) not in known:
+                if (f, r["file"], r["id"], r["index"]) not in known:
                     problems.append("new fail %s [%d]: %s" % (r["id"], r["index"], r["reason"]))
         report["ratchet"] = {"baseline": args.ratchet, "problems": problems}
         with open(os.path.join(args.out, "scoreboard.json"), "w") as fh:
@@ -263,6 +322,8 @@ def markdown(r):
         lines.append("| %s | %d | %d | %d | %d | %s | %s | %s |" % (
             f, c["pass"], c["fail"], c["unsupported"], c["not-executed"], t["p50ms"], t["p95ms"], t["maxms"]))
     lines += ["", "Runner wall time: %.1f s with %d jobs." % (r["wallSeconds"], r["jobs"]), ""]
+    if r["evidenceProblems"]:
+        lines += ["## Invalid evidence", ""] + ["- " + p for p in r["evidenceProblems"]] + [""]
     for key, reasons in r["reasons"].items():
         lines.append("## Top reasons: %s" % key)
         lines.append("")

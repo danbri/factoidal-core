@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       forks:
-        description: "Comma-separated fork names (fixture directories for_<fork>)"
+        description: "All baseline forks required for ratchet; subset diagnostics use CLI without ratchet"
         default: "Shanghai,Cancun,Prague,Osaka"
 
 concurrency:
@@ -39,6 +39,9 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+      - name: Host scoreboard evidence controls
+        working-directory: formal/lean4/evm-cleanroom
+        run: python3 -I scripts/eels/scoreboard-evidence-selftest.py
       - name: Install the pinned Lean toolchain
         uses: leanprover/lean-action@v1
         with:
