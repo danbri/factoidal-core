@@ -32,6 +32,12 @@ typedef struct web_session {
   /* A session on its own Lean task (WebSession.Handle; web_session_new_task), or NULL: then
      `engine` is the state and the caller's thread runs the calls. */
   lean_object *task;
+  /* The last document text of a call (a Lean string), or NULL: a host sends the same document
+     with each frame (the iOS and Android view hosts: about 169 KB for Particle Rex), and
+     lean_mk_string checks its UTF-8 at each call (about 3 M instructions a frame, 5.6% of a
+     frame of Particle Rex; issue https://github.com/danbri/factoidal-core/issues/1561).
+     `session_text` gives this object again when the bytes are the same. Plain sessions only. */
+  lean_object *document;
 #ifndef __EMSCRIPTEN__
   pthread_mutex_t lock;
 #endif
@@ -64,6 +70,25 @@ static void session_unlock(web_session *s) {
 #else
   (void)s;
 #endif
+}
+/* The Lean string of `text` for a call on `s`: the session's last document string when its
+   bytes are those of `text` (the same value as lean_mk_string(text): lean_mk_string of valid
+   UTF-8 keeps the bytes, and a string whose bytes were changed by it never compares equal), else
+   a new string, kept as the last document when it is at least 4 KiB. The caller holds the
+   session's lock. A task session (`task`) gets a new string each time: its strings go to
+   another thread. */
+static lean_object *session_text(web_session *s,const char *text) {
+  size_t n=strlen(text);
+  if (s->task) return lean_mk_string(text);
+  lean_object *d=s->document;
+  if (d && lean_string_size(d)-1==n && memcmp(lean_string_cstr(d),text,n)==0) { lean_inc(d); return d; }
+  lean_object *h=lean_mk_string(text);
+  if (n>=4096) {
+    if (d) lean_dec(d);
+    lean_inc(h);
+    s->document=h;
+  }
+  return h;
 }
 /* Take the state and the answer out of a pair (Engine × answer); the pair is freed. The
    caller holds the session's lock. */
@@ -222,7 +247,9 @@ void web_session_free(web_session *s) {
 #endif
   session_lock(s);
   lean_object *e=s->engine; s->engine=NULL;
+  lean_object *d=s->document; s->document=NULL;
   session_unlock(s);
+  if (d) lean_dec(d);
   if (e) lean_dec(web_document_end(e));
 #ifndef __EMSCRIPTEN__
   pthread_mutex_destroy(&s->lock);
@@ -282,7 +309,10 @@ extern lean_object *web_document_compile(lean_object *,lean_object *,lean_object
 /* A document request on session `s` (WebDocument.compile); the answer is JSON text. */
 char *web_session_call(web_session *s,const char *html,const char *request,uint32_t width,uint32_t height) {
   if (!ready() || !s) return NULL;
-  lean_object *h=lean_mk_string(html),*r=lean_mk_string(request),*value;
+  session_lock(s);
+  lean_object *h=session_text(s,html);
+  session_unlock(s);
+  lean_object *r=lean_mk_string(request),*value;
 #ifndef __EMSCRIPTEN__
   if (s->task) { lean_inc(s->task); value=web_session_task_call(s->task,h,r,width,height); } else
 #endif
@@ -303,7 +333,10 @@ extern lean_object *web_document_compile_bin(lean_object *,lean_object *,lean_ob
    The first uint32 is the total length; out_len, if not NULL, gets it too. */
 uint8_t *web_session_call_bin(web_session *s,const char *html,const char *request,uint32_t width,uint32_t height,uint32_t *out_len) {
   if (!ready() || !s) return NULL;
-  lean_object *h=lean_mk_string(html),*r=lean_mk_string(request),*value;
+  session_lock(s);
+  lean_object *h=session_text(s,html);
+  session_unlock(s);
+  lean_object *r=lean_mk_string(request),*value;
 #ifndef __EMSCRIPTEN__
   if (s->task) { lean_inc(s->task); value=web_session_task_call_bin(s->task,h,r,width,height); } else
 #endif
