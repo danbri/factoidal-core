@@ -154,7 +154,7 @@
     "EVMCleanroom/TransactionTransportProofs.lean": "b3696ee6afb178673c5ddd88428caacb908577e1",
     "EVMCleanroom/TransactionTransportTests.lean": "226e739168fc17df4991b11da303d0cf3f34d015",
     "scripts/check-transaction-json-guard.py": "8dfbd45fbe08337cc908360ae5dfc27c69b51b5a",
-    "EVMCleanroom/CanonicalRLP.lean": "973a0360d2806707e828dfaa2af406dbc86b3b95",
+    "EVMCleanroom/CanonicalRLP.lean": "f900b4e10230ff9f651488000bf53cffe554828f",
     "EVMCleanroom/CanonicalRLPTests.lean": "0ff14367da267ea241579f0129327bb3193626ba",
     "EVMCleanroom/MPT.lean": "29c7a91e3269243865ac912b9bdb44784caeb915",
     "EVMCleanroom/WitnessAdmission.lean": "2903bcff4898556464584ea1daa61efae19d1df3",
@@ -168,9 +168,9 @@
     "evidence/mpt-upstream-rlp-invalid.json": "21d0b2d14332292c9a9bd5becb73ad6a5bacba62",
     "evidence/mpt-upstream-rlp-valid.json": "cb0d9fd399f140d6bab9d411033f8be131df8df0",
     "evidence/mpt-upstream-secure-trie.json": "473f96419a49ca6493a1460f93f46b254fb095a7",
-    "evidence/witness-source-manifest.json": "b3d8d3e99c8a4aac42e8a16b8bf1e7da9fdbb1db",
+    "evidence/witness-source-manifest.json": "77027e838ac1982f2675d2677611096731137e52",
     "lakefile-witness.toml": "cec738d6474febe6858e0171df2bd29ef50c6288",
-    "scripts/check-witness-axioms.py": "a4996c20ff796838679afe53926c3be8b82c7f79",
+    "scripts/check-witness-axioms.py": "122681d346175306c2bb25bb6c0c6d0f72b645bb",
     "scripts/witness/README.md": "3139a47f208b7e13152b7e011151b1037f1fff38",
     "scripts/witness/corpus.mjs": "ca5f362bdeae00b2155d9d7689c2294a7e03b873",
     "scripts/witness/oracle.mjs": "8242ed0c5707b841bbaf7c26aac94afefbe5af81",
@@ -3452,6 +3452,41 @@
       ],
       "scope": "Kind: actual execution authentication linkage. Says: every accepted authenticated-list result is the existing list executor's result on exactly the inventory admitted under field 3 of its own parent header. Does not say: signatures, canonical-chain membership or post-state roots are checked.",
       "provenance": "Actual Lean 4.33.1 #print axioms observed on 25 November 2026 in the successful 66-job witness build; defining source Git blob 17fc82f8ff15fff9a6547dff25748532b118b837. The dedicated witness gate re-elaborates this declaration and compares its exact printed dependencies; current transcripts are under evidence/2026-11-25-mpt-witness/axiom-transcripts/."
+    },
+    {
+      "name": "EVMCleanroom.CanonicalRLP.readHeader_list_prefix",
+      "source_symbol": "readHeader_list_prefix",
+      "source": "EVMCleanroom/CanonicalRLP.lean",
+      "axioms_printed": [
+        "propext",
+        "Quot.sound"
+      ],
+      "scope": "Kind: actual header parser geometry. Says: an admitted list header consumes a byte before its payload. Does not say: whole RLP grammar refinement.",
+      "provenance": "Actual Lean 4.33.1 #print axioms, 9 December 2026, source head 3d569b5e135c3a8807908969d7c4ed176ee31f3f, parser blob 3408d214229ea604740c8b89317e3ea9eb33df0c, job https://github.com/danbri/factoidal-core/actions/runs/48225645896/job/148036553555. This ledger revision adds only print commands to that parser; fresh actual audit required."
+    },
+    {
+      "name": "EVMCleanroom.CanonicalRLP.validateSegments_fuel_stable",
+      "source_symbol": "validateSegments_fuel_stable",
+      "source": "EVMCleanroom/CanonicalRLP.lean",
+      "axioms_printed": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "scope": "Kind: actual validator fuel independence. Says: two fuels each at least segmentWork of the arbitrary initial ranges give the exact same validation verdict, including malformed reasons and depth refusal. Does not say: grammar refinement or physical stack, memory or time bounds.",
+      "provenance": "Actual Lean 4.33.1 #print axioms, 9 December 2026, source head 3d569b5e135c3a8807908969d7c4ed176ee31f3f, parser blob 3408d214229ea604740c8b89317e3ea9eb33df0c, job https://github.com/danbri/factoidal-core/actions/runs/48225645896/job/148036553555. This ledger revision adds only print commands to that parser; fresh actual audit required."
+    },
+    {
+      "name": "EVMCleanroom.CanonicalRLP.validateSegments_input_fuel",
+      "source_symbol": "validateSegments_input_fuel",
+      "source": "EVMCleanroom/CanonicalRLP.lean",
+      "axioms_printed": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "scope": "Kind: whole-range fuel sufficiency. Says: the size + 1 budget gives the same result as any larger budget for the initial entire input range, including an empty range. Does not say: decoded Ethereum state validity or a protocol byte limit.",
+      "provenance": "Actual Lean 4.33.1 #print axioms, 9 December 2026, source head 3d569b5e135c3a8807908969d7c4ed176ee31f3f, parser blob 3408d214229ea604740c8b89317e3ea9eb33df0c, job https://github.com/danbri/factoidal-core/actions/runs/48225645896/job/148036553555. This ledger revision adds only print commands to that parser; fresh actual audit required."
     }
   ],
   "external_evidence": {
@@ -5292,5 +5327,15 @@
       "stale": "9b3da4d6d5f24af7932dbc9668e785812239689b73e74b4c660e4474b800e3ca"
     },
     "prior_claims_retained": "advance_exact now includes preservation of the cursor journal; all historical selected theorem records retained"
+  },
+  "rlp_fuel_revision": {
+    "issue": "https://github.com/danbri/factoidal-core/issues/1043",
+    "proof_head": "3d569b5e135c3a8807908969d7c4ed176ee31f3f",
+    "proof_job": "https://github.com/danbri/factoidal-core/actions/runs/48225645896/job/148036553555",
+    "selected_additions": 3,
+    "active_theorems": 327,
+    "witness_selected_theorems": 35,
+    "retained_original_claims": 292,
+    "scope": "Retains the historical witness_admission_integration record unchanged. Fresh ledger/source pins and actual 327-claim audit, including 35 witness reports, required. No runtime changes or full grammar refinement."
   }
 }

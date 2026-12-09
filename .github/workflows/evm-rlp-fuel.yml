@@ -1,0 +1,76 @@
+name: Ethereum RLP validation fuel candidate
+on:
+  pull_request:
+    paths:
+      - "formal/lean4/evm-cleanroom/EVMCleanroom/CanonicalRLP.lean"
+      - ".github/workflows/evm-rlp-fuel.yml"
+permissions:
+  contents: read
+jobs:
+  rlp-fuel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LEAN_NUM_THREADS: "1"
+      LEAN_STACK_SIZE_KB: "32768"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean4/evm-cleanroom
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-mathlib-cache: false
+          use-github-cache: false
+      - name: Check actual parser proofs and report source and compiler
+        working-directory: formal/lean4
+        run: |
+          set -euo pipefail
+          ulimit -v 4194304
+          test "$(cat evm-cleanroom/lean-toolchain)" = "leanprover/lean4:v4.33.1"
+          git rev-parse HEAD
+          git rev-parse HEAD:formal/lean4/evm-cleanroom/EVMCleanroom/CanonicalRLP.lean
+          lake -d evm-cleanroom env lean --version
+          mkdir -p evm-cleanroom/.lake/rlp-fuel-evidence
+          lake -d evm-cleanroom build EVMCleanroom.CanonicalRLP
+          cat > evm-cleanroom/.lake/rlp-fuel-evidence/Check.lean <<'LEAN'
+          import EVMCleanroom.CanonicalRLP
+          open EVMCleanroom.CanonicalRLP
+          #print axioms EVMCleanroom.CanonicalRLP.readHeader_list_prefix
+          #print axioms EVMCleanroom.CanonicalRLP.validateSegments_fuel_stable
+          #print axioms EVMCleanroom.CanonicalRLP.validateSegments_input_fuel
+          #guard match validateSegments #[1, 2] 2 [⟨0, 2, 0⟩] with
+                 | .ok () => true | _ => false
+          #guard match validateSegments #[1, 2] 1 [⟨0, 2, 0⟩] with
+                 | .error .resourceLimit => true | _ => false
+          #guard match validateSegments #[193, 1] 2 [⟨0, 2, 0⟩] with
+                 | .ok () => true | _ => false
+          #guard match validateSegments #[192] 1 [⟨0, 1, 64⟩] with
+                 | .error .resourceLimit => true | _ => false
+          #guard match validateSegments #[1] 1 [⟨1, 0, 0⟩] with
+                 | .error (.malformed "missing prefix") => true | _ => false
+          #guard match validateSegments #[1] 0 [] with
+                 | .ok () => true | _ => false
+          LEAN
+          lake -d evm-cleanroom env lean "$PWD/evm-cleanroom/.lake/rlp-fuel-evidence/Check.lean" 2>&1 | tee evm-cleanroom/.lake/rlp-fuel-evidence/actual.txt
+          python3 - <<'PY'
+          import importlib.util
+          from pathlib import Path
+          root = Path("evm-cleanroom")
+          spec = importlib.util.spec_from_file_location("audit", root / "scripts/check-axiom-output.py")
+          audit = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(audit)
+          reports = audit.extract_printed((root / ".lake/rlp-fuel-evidence/actual.txt").read_text())
+          expected = {"EVMCleanroom.CanonicalRLP." + name for name in (
+              "readHeader_list_prefix", "validateSegments_fuel_stable", "validateSegments_input_fuel")}
+          assert set(reports) == expected, reports
+          assert all(len(v) == 1 and set(v[0]) <= audit.ALLOWED for v in reports.values()), reports
+          print(dict(reports))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rlp-fuel-proof-evidence
+          path: formal/lean4/evm-cleanroom/.lake/rlp-fuel-evidence/
