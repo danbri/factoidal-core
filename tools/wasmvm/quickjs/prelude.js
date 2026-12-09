@@ -4447,39 +4447,10 @@
   let postFrame = () => {};
   // The parent window of a frame's document in this realm: the window of the document that
   // holds its iframe (the page's, or another frame's).
-  // The page's window as a frame's script sees it (`parent`, `top`): this realm's global, but
-  // with its own `postMessage`, which posts to the page (HTML §9.3.3), not to the frame's window
-  // where the global's `postMessage` of a frame's script posts. The page's scripts see `window`.
-  let pageProxy = null;
-  const pageForFrames = () => {
-    if (docGet() === null || docGet() === document) return window;
-    if (pageProxy) return pageProxy;
-    const post = function postMessage(message, targetOrigin, transfer) {
-      if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
-      postFrame(0, message, targetOrigin, transfer);
-    };
-    // the page's Location as a frame's script sees it: a navigation is the frame's (Lean checks
-    // its sandbox), then the page's own Location does it
-    const pageLocation = Object.create(location, {
-      href: { get() { return location.href; }, set(v) { if (locationNavigate(0, v) === 'p') asPage(() => { location.href = v; }); }, enumerable: true },
-      assign: { value(v) { if (locationNavigate(0, v) === 'p') asPage(() => location.assign(v)); } },
-      replace: { value(v) { if (locationNavigate(0, v) === 'p') asPage(() => location.replace(v)); } },
-      toString: { value() { return location.href; } } });
-    // a read runs as the page's script (`document` is the page's)
-    const asPage = f => { const before = docGet(); docSet(null); try { return f(); } finally { docSet(before); } };
-    pageProxy = new Proxy(window, {
-      get(t, p) {
-        if (p === 'window' || p === 'self' || p === 'parent' || p === 'top' || p === 'frames') return pageProxy;
-        if (p === 'postMessage') return post;
-        if (p === 'location') return pageLocation;
-        return asPage(() => Reflect.get(t, p, t));
-      },
-      set(t, p, v) { return asPage(() => Reflect.set(t, p, v, t)); },
-    });
-    return pageProxy;
-  };
-  // The parent of a document's window: the window of the document that holds its iframe; for
-  // the document of an auxiliary navigable (window.open, HTML §7.3.1.7), its own window.
+  // The page's window as a frame's script sees it (`parent`, `top`): `window` itself, so that
+  // `top === window` holds in the page's scripts (one WindowProxy). Which window a
+  // `postMessage` call is for is decided by its receiver (the global postMessage below).
+  const pageForFrames = () => window;
   const parentOfDoc = doc => {
     if (auxOf(doc) !== null) { const w = auxWindowOf(info(doc, 12)); if (w) return w; }
     const el = info(doc, 12), pd = el >= 0 ? info(el, 7) : 0;
@@ -16534,7 +16505,12 @@
     if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
     // `postMessage(…)` in a frame's script is that frame's window's: it posts to the frame's
     // own window, where the frame's listeners are, not to the page's
-    postTo(docGet() !== null && docGet() !== document ? nodeId(docGet()) : 0, message, targetOrigin, transfer);
+    // A bare call (`postMessage(…)`: no receiver) is the frame's own window. A call through a
+    // window object (`parent.postMessage`, `top.postMessage`) has this realm's global as its
+    // receiver, which is the page's window: one realm cannot tell `window.postMessage` in a
+    // frame from `parent.postMessage`, and the second is the common one.
+    const own = this === undefined || this === null;
+    postTo(own && docGet() !== null && docGet() !== document ? nodeId(docGet()) : 0, message, targetOrigin, transfer);
   } });
   // HTML §9.4 MessageChannel and MessagePort: two entangled ports in this realm; a message
   // waits in the port's queue until the port is started (start() or onmessage).
