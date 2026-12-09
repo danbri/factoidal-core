@@ -22,6 +22,13 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
 <p class="sr">One-button game. Tap, click, or press space. Shimmering rainbow things are good to collect. Bombs with a red glow cost a heart. Each zone shows what a tap does. Press M to mute. In god mode, press G for the cheat panel.</p>
 <script>(() => {
   "use strict";
+  // STOPGAP for https://github.com/danbri/factoidal-core/issues/1599 (BubblePopJS has no garbage
+  // collector, so every object, array and closure that a frame makes stays in the heap, and each
+  // turn costs more). Decision of the owner, 2026-12-09: make the game playable now; the engine
+  // fix stays issue 1599. So steady play allocates almost nothing per frame: indexed loops in
+  // place of for...of (each for...of step makes an iterator result object), particle objects
+  // from a pool, reused scratch arrays for projected points, no closures or array literals made
+  // per frame. Revert these changes to idiomatic JavaScript when the engine has a collector.
 
   const canvas = document.getElementById("c"), ctx2d = canvas.getContext("2d");
   let ctx = ctx2d, gpu = null, bumpAt = 0, frameMs = 0;
@@ -470,6 +477,12 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     fy: 0,
   };
   const FOCAL = 240, Z_FAR = 1500, Z_SPEED = 1.6;
+  const SIGNS_PM = [1, -1], SIGNS_MP = [-1, 1], PAL_KEYS = ["top", "bot", "ink"];
+  // Scratch arrays for projected points: a ring of 16, so a caller may hold a few at a time
+  // (no caller holds more than 4) but must copy the numbers before the next frame.
+  const TUPLES = [...Array(16)].map(() => [0, 0, 0, 0]);
+  let tupleAt = 0;
+  function tuple3(a, b, c) { const t = TUPLES[tupleAt]; tupleAt = (tupleAt + 1) & 15; t[0] = a; t[1] = b; t[2] = c; t[3] = 0; return t; }
   const hash2 = (x, y) => {
     let h = (M.imul(x, 374761393) + M.imul(y, 668265263)) | 0;
     h = M.imul(h ^ (h >>> 13), 1274126177);
@@ -480,22 +493,25 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     return lerp(lerp(hash2(xi, yi), hash2(xi + 1, yi), u), lerp(hash2(xi, yi + 1), hash2(xi + 1, yi + 1), u), w);
   }
   const fbm = (x, y) => noise(x, y) * 0.6 + noise(x * 2.1 + 7, y * 2.1 + 3) * 0.3 + noise(x * 4.3 + 1, y * 4.3 + 9) * 0.1;
+  const BOID_GRID = new Map(), NO_CELLS = [], clearCell = (a) => { a.length = 0; };
   function stepBoids(dt, v) {
     if (gpu) return gpu.bd.step(dt, v);
     const n = boidList.length, my = clipT + (playH - clipT) * 0.45, vert = mode.view === "top";
-    const grid = new Map(), cellOf = (x, y) => (M.floor(x / 60) + 1000) * 4096 + (M.floor(y / 60) + 1000);
-    for (const b of boidList) { const k = cellOf(b.x, b.y); let a = grid.get(k); if (!a) grid.set(k, (a = [])); a.push(b); }
+    const grid = BOID_GRID;
+    if (grid.size > 4096) grid.clear();
+    grid.forEach(clearCell);
+    for (let i$0 = 0, a$0 = boidList; i$0 < a$0.length; i$0++) { const b = a$0[i$0]; { const k = (M.floor(b.x / 60) + 1000) * 4096 + (M.floor(b.y / 60) + 1000); let a = grid.get(k); if (!a) grid.set(k, (a = [])); a.push(b); } }
     for (let i = 0; i < n; i++) {
       const b = boidList[i];
       let cx = 0, cy = 0, ax = 0, ay = 0, sx = 0, sy = 0, k = 0;
       const gx = M.floor(b.x / 60) + 1000, gy = M.floor(b.y / 60) + 1000;
       for (let ox = -1; ox <= 1; ox++)
         for (let oy = -1; oy <= 1; oy++)
-          for (const o of grid.get((gx + ox) * 4096 + gy + oy) || []) {
+          for (let i$1 = 0, a$1 = grid.get((gx + ox) * 4096 + gy + oy) || NO_CELLS; i$1 < a$1.length; i$1++) { const o = a$1[i$1]; {
             if (o === b || o.f !== b.f) continue;
             const dx = o.x - b.x, dy = o.y - b.y, d2 = dx * dx + dy * dy;
             if (d2 < 3600) { k++; cx += dx; cy += dy; ax += o.vx; ay += o.vy; if (d2 < 420) { sx -= dx; sy -= dy; } }
-          }
+          } }
       if (k) { b.vx += ((cx / k) * 0.9 + (ax / k - b.vx) * 1.3 + sx * 7) * dt; b.vy += ((cy / k) * 0.9 + (ay / k - b.vy) * 1.3 + sy * 7) * dt; }
       const a = fbm(b.x * 0.004 + time * 0.05, b.y * 0.004 + (b.f ? 9 : 0)) * TAU * 2;
       b.vx += cos(a) * 70 * dt;
@@ -580,12 +596,12 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     const key = spec + N + (flip | 0);
     if (spriteCache[key]) return spriteCache[key];
     let d, ok = 0, mono = 0;
-    for (const ch of spec.split("|")) {
+    for (let i$2 = 0, a$2 = spec.split("|"); i$2 < a$2.length; i$2++) { const ch = a$2[i$2]; {
       d = rasterEmoji(ch);
       const [n, c, s] = scanPixels(d);
       if (c > 8) { ok = 1; break; }
       if (n > 40 && s !== TOFU_SUM) { ok = mono = 1; break; }
-    }
+    } }
     const tint = "hsl(" + ((spec.codePointAt(0) * 47) % 360) + ",65%,62%)", cells = [];
     let w, h, x0 = 96, y0 = 96, x1 = -1, y1 = -1;
     if (ok)
@@ -647,12 +663,12 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
       o = kind ? 5 : 0,
       c = mk(sp.w * q + o * 2, sp.h * q + o * 2),
       x = c.getContext("2d");
-    for (const e of sp.cells) {
+    for (let i$3 = 0, a$3 = sp.cells; i$3 < a$3.length; i$3++) { const e = a$3[i$3]; {
       const l = (e.l * 255) | 0;
       x.globalAlpha = e.a;
       x.fillStyle = kind > 1 ? "rgb(" + l + "," + l + "," + l + ")" : e.c;
       x.fillRect((e.x + sp.w / 2 - 0.5) * q + o, (e.y + sp.h / 2 - 0.5) * q + o, kind ? 1 : 5, kind ? 1 : 5);
-    }
+    } }
     if (!kind) return (sp[key] = c);
     const b = mk(c.width * 4, c.height * 4), y = b.getContext("2d");
     y.imageSmoothingEnabled = true;
@@ -702,7 +718,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     c.width = sp.w * 6;
     c.height = sp.h * 6;
     x.fillStyle = gpu ? "#fff" : inkCss;
-    for (const e of sp.cells) { x.globalAlpha = e.a * (1 - 0.45 * e.l); x.fillRect((e.x + sp.w / 2 - 0.5) * 6, (e.y + sp.h / 2 - 0.5) * 6, 5, 5); }
+    for (let i$4 = 0, a$4 = sp.cells; i$4 < a$4.length; i$4++) { const e = a$4[i$4]; { x.globalAlpha = e.a * (1 - 0.45 * e.l); x.fillRect((e.x + sp.w / 2 - 0.5) * 6, (e.y + sp.h / 2 - 0.5) * 6, 5, 5); } }
     sp.ink = c;
     sp.inkKey = key;
     return c;
@@ -723,10 +739,14 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     ctx.drawImage(textureOf(sp, 0), x - w / 2, y - h / 2, w, h);
   }
   const drawSprite = (sp, x, y, size, al) => (chroma < 0.99 ? drawCells(sp, x, y, size, al, 0) : drawTexture(sp, x, y, size, al));
+  const particlePool = [];
   function emit(x, y, vx, vy, life, s, c, gv, sc, fl) {
     if (gpu) return gpu.ps.add(x, y, vx, vy, life, s, c, gv || 0, sc == null ? 0.6 : sc, fl | 0);
-    if (particles.length < MAX_PARTICLES)
-      particles.push({ x, y, vx, vy, l: life, m: life, s, c, g: gv || 0, sc: sc == null ? 0.6 : sc, to: fl & 1, ff: fl & 2 });
+    if (particles.length >= MAX_PARTICLES) return;
+    const p = particlePool.length ? particlePool.pop() : { x: 0, y: 0, vx: 0, vy: 0, l: 0, m: 0, s: 0, c: "", g: 0, sc: 0, to: 0, ff: 0 };
+    p.x = x; p.y = y; p.vx = vx; p.vy = vy; p.l = p.m = life; p.s = s; p.c = c;
+    p.g = gv || 0; p.sc = sc == null ? 0.6 : sc; p.to = fl & 1; p.ff = fl & 2;
+    particles.push(p);
   }
   function burst(o) {
     const sp = o.sp, u = (o.size * o.sc) / max(sp.w, sp.h), st = max(1, (sp.cells.length / 40) | 0);
@@ -767,7 +787,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     const Q = 6, P = 2, c = document.createElement("canvas"), x = c.getContext("2d");
     c.width = (sp.w + P * 2) * Q;
     c.height = (sp.h + P * 2) * Q;
-    const pass = (r) => { for (const e of sp.cells) if (e.a > 0.3) x.fillRect((e.x + sp.w / 2 - 0.5 + P - r) * Q, (e.y + sp.h / 2 - 0.5 + P - r) * Q, (1 + 2 * r) * Q, (1 + 2 * r) * Q); };
+    const pass = (r) => { for (let i$5 = 0, a$5 = sp.cells; i$5 < a$5.length; i$5++) { const e = a$5[i$5]; if (e.a > 0.3) x.fillRect((e.x + sp.w / 2 - 0.5 + P - r) * Q, (e.y + sp.h / 2 - 0.5 + P - r) * Q, (1 + 2 * r) * Q, (1 + 2 * r) * Q); } };
     x.fillStyle = "#0b0d1e";
     pass(1.15);
     x.fillStyle = "#fffaf0";
@@ -1067,7 +1087,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
         300,
         0.3,
       );
-    for (const q of swarm.p) { q.vx += randRange(-300, 300); q.vy += randRange(-300, 300); }
+    for (let i$6 = 0, a$6 = swarm.p; i$6 < a$6.length; i$6++) { const q = a$6[i$6]; { q.vx += randRange(-300, 300); q.vy += randRange(-300, 300); } }
     if (gpu) gpu.sw.kick = 300;
     if (it.sp) burst(it);
     boidList = boidList.filter((b) => {
@@ -1115,11 +1135,11 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     enterZone("dunes", 1);
   }
   function enterZone(k, first) {
-    for (const it of items) if (it.bad && it.sp && it.sx > -200) burst(it);
+    for (let i$7 = 0, a$7 = items; i$7 < a$7.length; i$7++) { const it = a$7[i$7]; if (it.bad && it.sp && it.sx > -200) burst(it); }
     items.length = 0;
     bullets.length = 0;
-    for (const d of decor) d.die = 1;
-    for (const b of backdrops) b.die = 1;
+    for (let i$8 = 0, a$8 = decor; i$8 < a$8.length; i$8++) { const d = a$8[i$8]; d.die = 1; }
+    for (let i$9 = 0, a$9 = backdrops; i$9 < a$9.length; i$9++) { const b = a$9[i$9]; b.die = 1; }
     zoneKey = k;
     zone = ZONES[k];
     zoneDist = 0;
@@ -1151,7 +1171,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     player.ang = 0;
     player.vy = 0;
     swarm.set(spriteFor(zone.hero, player.sz, zone.flip), player.sz, player.sx, player.sy);
-    if (gpu) for (const b of boidList) if (!b.f) gpu.bd.kill(b);
+    if (gpu) for (let i$10 = 0, a$10 = boidList; i$10 < a$10.length; i$10++) { const b = a$10[i$10]; if (!b.f) gpu.bd.kill(b); }
     boidList = boidList.filter((b) => b.f);
     if (zone.flock)
       for (let i = 0; i < zone.flock[0]; i++) {
@@ -1197,11 +1217,10 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     state = "over";
     overTime = 0;
     held = 0;
-    for (const q of swarm.p)
-      if (q.on) {
+    for (let i$11 = 0, a$11 = swarm.p; i$11 < a$11.length; i$11++) { const q = a$11[i$11]; if (q.on) {
         q.on = 0;
         emit(cellX(q), cellY(q), randRange(-200, 200), randRange(-260, 120), randRange(0.8, 1.8), swarm.u * 0.9, chroma > 0.5 ? q.c : inkCss, 220, 0);
-      }
+      } }
     sfxOver();
     if (!godMode) hiScore = max(hiScore, score | 0);
     saveProgress();
@@ -1257,9 +1276,20 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
   function gateSide(dt, v) {
     gate.x -= v * dt;
     const r = this.rings(gate.x), big = zone.mode === "turn";
-    gate.r = [ [gate.x, groundY - r[0], big ? 46 : 34], [gate.x, groundY - r[1], big ? 46 : 28]];
+    const g = gate.r.length ? gate.r : (gate.r = [[0, 0, 0], [0, 0, 0]]);
+    g[0][0] = g[1][0] = gate.x; g[0][1] = groundY - r[0]; g[1][1] = groundY - r[1];
+    g[0][2] = big ? 46 : 34; g[1][2] = big ? 46 : 28;
     return gate.x < player.sx;
   }
+  const SNOW_COLS = ["#ffffff", "#dfeaff", "#c6d8f8"], isFoe = (i) => i.foe, byFarFirst = (a, b) => b.z - a.z;
+  const padAhead = (p) => p.x > playerX + 50;
+  function padHop(G, v) {
+    const p = pads.find(padAhead);
+    player.vy = (G * (p.x - playerX)) / v / 2;
+    player.on = 0;
+    player.jumps = 0;
+  }
+  const turnY = (f) => (zone.cave ? lerp(caveFloor(scrollX + spawnX()) + 34, caveCeil(scrollX + spawnX()) - 34, f) : f * bandH);
   const initSide = () => { player.y = clamp(groundY - player.sy - player.sz / 2, 0, bandH - player.sz); };
   // SLOPES terrain: runs of SKI_RUN px; each run holds n cosine hills of one length and one height,
   // chosen from the run index, so the height is a function of the position only. A run starts and
@@ -1343,7 +1373,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
       },
       mv: moveSide,
       gate: gateSide,
-      rings: () => [90, 24],
+      rings: () => tuple3(90, 24, 0),
       hi: () => player.y > 26,
     },
     ski: {
@@ -1446,7 +1476,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
         }
       },
       back() {
-        const cols = ["#ffffff", "#dfeaff", "#c6d8f8"];
+        const cols = SNOW_COLS;
         for (let k = 0; k < 3; k++) {
           ctx.fillStyle = cols[k];
           ctx.globalAlpha = zoneVis;
@@ -1462,7 +1492,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
       },
       mv: moveSide,
       gate: gateSide,
-      rings: (x) => { const h = terrainAt(x + scrollX); return [h + 132, h + 34]; },
+      rings: (x) => { const h = terrainAt(x + scrollX); return tuple3(h + 132, h + 34, 0); },
       hi: () => player.y - terrainAt(scrollX + playerX) > 48,
     },
     lane: {
@@ -1495,15 +1525,14 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
           this.t -= dt;
           if (this.t <= 0) { addTreat({ x: spawnX(), y: this.L((rand() * 4) | 0) }); this.t = randRange(1.4, 2.4); }
         }
-        for (const it of items)
-          if (it.ghost) {
+        for (let i$12 = 0, a$12 = items; i$12 < a$12.length; i$12++) { const it = a$12[i$12]; if (it.ghost) {
             it.cd -= dt;
             if (it.cd <= 0 && it.lane === player.lane && it.x > player.sx && it.x - player.sx < 280) {
               it.lane += it.lane <= 0 ? 1 : it.lane >= 3 ? -1 : rand() < 0.5 ? 1 : -1;
               it.cd = 1;
             }
             it.y0 += (this.L(it.lane) - it.y0) * min(1, dt * 5);
-          }
+          } }
         if (player.k > 2.3 && rand() < dt * 50)
           emit(rand() * viewW, groundY - bandH * (0.02 + 0.24 * ((rand() * 5) | 0)), randRange(-30, 30), randRange(-60, 60), 0.9, 3, "#4d7bff", 0, 0.6);
       },
@@ -1539,6 +1568,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     },
     turn: {
       view: "side",
+      // turnY: hoisted from step() so that no closure is made per frame (issue 1599 stopgap).
       init() { initSide(); player.on = 0; player.dir = player.y > bandH / 2 ? -1 : 1; },
       step(dt) {
         if (tapped) { player.dir = -player.dir; sfxTurn(); }
@@ -1546,7 +1576,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
           X = scrollX + playerX,
           lo = cv_ ? caveFloor(X) + 6 : 0,
           top = (cv_ ? caveCeil(X) - 6 : bandH) - player.sz,
-          yy = (f) => (cv_ ? lerp(caveFloor(scrollX + spawnX()) + 34, caveCeil(scrollX + spawnX()) - 34, f) : f * bandH);
+          yy = turnY;
         player.vy += (player.dir * 170 - player.vy) * min(1, 5 * dt);
         player.y += player.vy * dt;
         if (player.y < lo) { player.y = lo; player.dir = 1; }
@@ -1575,7 +1605,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
       },
       back() {
         if (!zone.cave) return;
-        for (const s of [1, -1]) {
+        for (let i$13 = 0, a$13 = SIGNS_PM; i$13 < a$13.length; i$13++) { const s = a$13[i$13]; {
           const f = s > 0 ? caveFloor : caveCeil;
           ctx.fillStyle = "#07050f";
           ctx.globalAlpha = zoneVis;
@@ -1596,14 +1626,14 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
               ctx.fillStyle = hue(250 + hash2(c, 8) * 90);
               ctx.fillRect(x - k / 2, y - k, k, k * 2);
             }
-        }
+        } }
       },
       mv: moveSide,
       gate: gateSide,
       rings: (x) =>
         zone.cave
-          ? [lerp(caveFloor(x + scrollX), caveCeil(x + scrollX), 0.76), lerp(caveFloor(x + scrollX), caveCeil(x + scrollX), 0.24)]
-          : [bandH * 0.75, bandH * 0.25],
+          ? tuple3(lerp(caveFloor(x + scrollX), caveCeil(x + scrollX), 0.76), lerp(caveFloor(x + scrollX), caveCeil(x + scrollX), 0.24), 0)
+          : tuple3(bandH * 0.75, bandH * 0.25, 0),
       hi: () => player.y + player.sz / 2 > (zone.cave ? caveMid(scrollX + playerX) : bandH / 2),
     },
     hop: {
@@ -1627,18 +1657,12 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
       },
       step(dt, v) {
         const G = 1500;
-        for (const p of pads) { p.x -= v * dt; p.d = max(0, p.d - dt * 3); }
+        for (let i$14 = 0, a$14 = pads; i$14 < a$14.length; i$14++) { const p = a$14[i$14]; { p.x -= v * dt; p.d = max(0, p.d - dt * 3); } }
         this.x -= v * dt;
         while (pads.length && pads[0].x < -90) pads.shift();
         this.fill(v);
-        const go = () => {
-          const p = pads.find((p) => p.x > playerX + 50);
-          player.vy = (G * (p.x - playerX)) / v / 2;
-          player.on = 0;
-          player.jumps = 0;
-        };
         if (player.on) {
-          if ((player.hopT -= dt) <= 0) { go(); playTone(noteHz((rand() * 5) | 0), 0.1, "triangle", 0.04, 1); }
+          if ((player.hopT -= dt) <= 0) { padHop(G, v); playTone(noteHz((rand() * 5) | 0), 0.1, "triangle", 0.04, 1); }
         } else {
           player.vy -= G * dt;
           player.y += player.vy * dt;
@@ -1654,7 +1678,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
               p.d = 1;
             } else if (player.y <= -8) {
               player.y = -8;
-              go();
+              padHop(G, v);
               for (let i = 0; i < 10; i++) emit(playerX + randRange(-14, 14), groundY, randRange(-80, 80), randRange(-230, -80), 0.6, 3.5, "#e6f8ff", 520, 0.5);
               playTone(180, 0.2, "sine", 0.08, 1, 90);
             }
@@ -1665,7 +1689,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
         player.ang = -player.spin;
       },
       back() {
-        for (const p of pads) {
+        for (let i$15 = 0, a$15 = pads; i$15 < a$15.length; i$15++) { const p = a$15[i$15]; {
           const y = groundY - 3 + sin(time * 2 + p.ph) * 1.5 + p.d * 4;
           ctx.globalAlpha = zoneVis;
           ctx.fillStyle = "#2a7d42";
@@ -1685,11 +1709,11 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
             ctx.ellipse(p.x, y + 3, p.w / 2 + (1 - p.d) * 26, 10 + (1 - p.d) * 7, 0, 0, TAU);
             ctx.stroke();
           }
-        }
+        } }
       },
       mv: moveSide,
       gate: gateSide,
-      rings: () => [150, 34],
+      rings: () => tuple3(150, 34, 0),
       hi: () => player.y > 75,
     },
     shoot: {
@@ -1703,7 +1727,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
         scrollY += v * dt;
         formX = viewW / 2 + sin(time * 0.7) * viewW * 0.12 + (noise(time * 0.35, 1) - 0.5) * viewW * 0.16;
         formY = clipT + (playH < 520 ? 74 : 110) + sin(time * 1.3) * 12;
-        if (quietT <= 0 && !items.some((i) => i.foe)) {
+        if (quietT <= 0 && !items.some(isFoe)) {
           const cols = clamp(((viewW - 70) / 72) | 0, 3, 6), rows = playH < 520 ? 2 : 3, em = ["👾", "👽", "🛸", "🤖"][this.e++ % 4];
           for (let r = 0; r < rows; r++)
             for (let c = 0; c < cols; c++) addItem(em, 42, 0, { foe: 1, bad: 0, ox: (c - (cols - 1) / 2) * 72, oy: r * 58, ent: 1 + r * 0.15 });
@@ -1714,8 +1738,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
           const b = bullets[i];
           b.y -= 560 * dt;
           let gone = b.y < clipT - 20;
-          for (const it of items)
-            if (it.foe && !it.dead && abs(it.sx - b.x) < 28 && abs(it.sy - b.y) < 26) {
+          for (let i$16 = 0, a$16 = items; i$16 < a$16.length; i$16++) { const it = a$16[i$16]; if (it.foe && !it.dead && abs(it.sx - b.x) < 28 && abs(it.sy - b.y) < 26) {
               it.dead = gone = 1;
               burst(it);
               addRing(it.sx, it.sy, 1);
@@ -1723,7 +1746,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
               playTone(noteHz(rand() * 8), 0.2, "triangle", 0.07, 1);
               rand() < 0.3 ? addTreat({ x: it.sx, y: it.sy, vy: randRange(120, 160) }) : addSpark(it.sx, it.sy, { vy: randRange(130, 180) });
               break;
-            }
+            } }
           if (gone) bullets.splice(i, 1);
         }
         bombT -= dt;
@@ -1747,7 +1770,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
         it.sy = it.y;
         return it.sy < playH + 60 ? 2 : 0;
       },
-      fore() { for (const b of bullets) { ctx.globalAlpha = 1; ctx.fillStyle = hue(time * 300 + b.y); ctx.fillRect(b.x - 2.5, b.y - 9, 5, 18); } },
+      fore() { for (let i$17 = 0, a$17 = bullets; i$17 < a$17.length; i$17++) { const b = a$17[i$17]; { ctx.globalAlpha = 1; ctx.fillStyle = hue(time * 300 + b.y); ctx.fillRect(b.x - 2.5, b.y - 9, 5, 18); } } },
     },
     flow: {
       view: "top",
@@ -1778,7 +1801,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
         return it.sy < playH + 80 ? 2 : 0;
       },
       back() {
-        for (const s of [-1, 1]) {
+        for (let i$18 = 0, a$18 = SIGNS_MP; i$18 < a$18.length; i$18++) { const s = a$18[i$18]; {
           ctx.globalAlpha = zoneVis;
           ctx.fillStyle = "#3f8a4a";
           ctx.beginPath();
@@ -1788,7 +1811,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
           ctx.fill();
           ctx.fillStyle = "#efe2ae";
           for (let y = -(12 - (scrollY % 12)); y < viewH; y += 12) ctx.fillRect(riverMid(scrollY - y) + s * (riverHalf(scrollY - y) + 18) - 2, y, 4, 5);
-        }
+        } }
         ctx.fillStyle = "#fff";
         for (let i = 0; i < 34; i++) {
           const y = ((i * 97 + scrollY * 1.2) % (viewH + 40)) - 20, Y = scrollY - y;
@@ -1801,7 +1824,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
       view: "depth",
       init() { player.lx = 0; player.dir = 1; player.vx = 0; this.r = 1; this.t = 0; this.geo(); },
       geo() { laneHalfW = min(150, viewW * 0.36); horizonY = clipT + (playH - clipT) * 0.34; floorY = playH - 44; },
-      pr(x, y, z) { const s = FOCAL / (z + FOCAL); return [viewW / 2 + (x - player.lx * 0.55) * s, horizonY + (floorY - horizonY) * s - y * s, s]; },
+      pr(x, y, z) { const s = FOCAL / (z + FOCAL); return tuple3(viewW / 2 + (x - player.lx * 0.55) * s, horizonY + (floorY - horizonY) * s - y * s, s); },
       step(dt) {
         this.geo();
         steer(dt, 170, 5, -laneHalfW, laneHalfW);
@@ -1844,14 +1867,14 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
       },
       back() {
         this.geo();
-        const z = zone, W2 = laneHalfW + 34, pr = (x, y, d) => this.pr(x, y, d);
+        const z = zone, W2 = laneHalfW + 34, pr = this.prBound || (this.prBound = (x, y, d) => this.pr(x, y, d));
         ctx.globalAlpha = zoneVis;
         ctx.fillStyle = z.ground;
         ctx.fillRect(-9, horizonY, viewW + 18, viewH);
         ctx.strokeStyle = z.line;
         ctx.lineWidth = 1.6;
         if (z.walls) {
-          for (const s of [-1, 1]) {
+          for (let i$19 = 0, a$19 = SIGNS_MP; i$19 < a$19.length; i$19++) { const s = a$19[i$19]; {
             const a = pr(s * W2, 0, -90), b = pr(s * W2, 0, Z_FAR), c = pr(s * W2, 170, Z_FAR), d = pr(s * W2, 170, -90);
             ctx.globalAlpha = 0.85 * zoneVis;
             ctx.fillStyle = "#0d1530";
@@ -1870,7 +1893,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
             ctx.moveTo(d[0], d[1]);
             ctx.lineTo(c[0], c[1]);
             ctx.stroke();
-          }
+          } }
         }
         for (let k = 0; k < 12; k++) {
           const zz = k * 140 - (scrollZ % 140), p = pr(-W2, 0, zz), q = pr(W2, 0, zz);
@@ -1891,9 +1914,9 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
       gate(dt, v) {
         gate.z = max(gate.hole ? 70 : -9, gate.z - v * Z_SPEED * dt);
         const a = this.pr(gate.hole ? 0 : -laneHalfW * 0.62, gate.hole ? 80 : 60, gate.z), b = this.pr(laneHalfW * 0.62, 60, gate.z);
-        gate.r = gate.hole
-          ? [[a[0], a[1], 100 * a[2]]]
-          : [ [a[0], a[1], 62 * a[2]], [b[0], b[1], 62 * b[2]]];
+        const g = gate.r.length ? gate.r : (gate.r = gate.hole ? [[0, 0, 0]] : [[0, 0, 0], [0, 0, 0]]);
+        g[0][0] = a[0]; g[0][1] = a[1]; g[0][2] = (gate.hole ? 100 : 62) * a[2];
+        if (!gate.hole) { g[1][0] = b[0]; g[1][1] = b[1]; g[1][2] = 62 * b[2]; }
         return gate.z < 0;
       },
       hi: () => player.lx < 0,
@@ -1921,7 +1944,9 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
       },
       end(r) {
         const th = 0.95 * sin(r.w * time + r.ph);
-        return [r.ax + r.L * sin(th), r.ay - r.L * cos(th), th, 0.95 * r.w * cos(r.w * time + r.ph)];
+        const t = tuple3(r.ax + r.L * sin(th), r.ay - r.L * cos(th), th);
+        t[3] = 0.95 * r.w * cos(r.w * time + r.ph);
+        return t;
       },
       step(dt) {
         while (ropes.length < player.best + 7) this.rope();
@@ -1993,7 +2018,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
           ctx.stroke();
         }
         ctx.lineCap = "round";
-        for (const r of ropes) {
+        for (let i$20 = 0, a$20 = ropes; i$20 < a$20.length; i$20++) { const r = a$20[i$20]; {
           const e = this.end(r), ay = groundY - (r.ay - camY);
           if (ay < -260 || ay > viewH + 260) continue;
           const kx = e[0], ky = groundY - (e[1] - camY);
@@ -2015,7 +2040,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
           ctx.globalAlpha = zoneVis;
           ctx.fillStyle = hue(time * 60 + r.ph * 20);
           ctx.fillRect(kx - 7, ky - 7, 14, 14);
-        }
+        } }
       },
     },
     loop: {
@@ -2073,7 +2098,14 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
       },
       at(th, h) {
         const a = th - this.w * this.t - M.PI / 2, r = (150 + h) * this.k * this.zoom;
-        return [this.cx + cos(a) * r, this.cy + sin(a) * r, a];
+        return tuple3(this.cx + cos(a) * r, this.cy + sin(a) * r, a);
+      },
+      runAt(k, i, th, h) {
+        const ro = this.runObjs || (this.runObjs = []), o = ro[k] || (ro[k] = { i: 0, th: 0, h: 0 });
+        o.i = i;
+        o.th = th;
+        o.h = h;
+        this.runBuf[k] = o;
       },
       past(t) {
         const H = this.hist;
@@ -2092,7 +2124,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
         flashColor = zone.accent;
         sfxWake();
         addRing(this.cx, this.cy, 1, 1);
-        for (const f of this.fruit) { const [x, y] = this.at(f.th, f.h); emitStars(x, y, 4); }
+        for (let i$21 = 0, a$21 = this.fruit; i$21 < a$21.length; i$21++) { const f = a$21[i$21]; { const t$ = this.at(f.th, f.h), x = t$[0], y = t$[1]; emitStars(x, y, 4); } }
         score += 100;
       },
       finish() { this.bloom(""); this.end = max(this.end, 1.6); },
@@ -2107,13 +2139,18 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
           player.y += player.vy * dt;
           if (player.y <= 0) { player.y = 0; player.vy = 0; player.on = 1; }
         }
-        this.hist.push([T, player.y]);
-        while (this.hist[0][0] < T - (this.ECHOES + 0.5) * L) this.hist.shift();
-        const run = [{ i: 0, th: this.w * T, h: player.y }];
+        const hf = this.histFree || (this.histFree = []), he = hf.length ? hf.pop() : [0, 0];
+        he[0] = T;
+        he[1] = player.y;
+        this.hist.push(he);
+        while (this.hist[0][0] < T - (this.ECHOES + 0.5) * L) hf.push(this.hist.shift());
+        const run = this.runBuf || (this.runBuf = []);
+        run.length = 0;
+        this.runAt(0, 0, this.w * T, player.y);
         for (let i = 1; i <= this.ECHOES; i++) {
           const h = this.past(T - i * L);
           if (h == null) break;
-          run.push({ i, th: this.w * (T - i * L), h });
+          this.runAt(run.length, i, this.w * (T - i * L), h);
           if (h > 0 && !(this.prevH[i] > 0)) this.sing(i, 2 + i);
           this.prevH[i] = h;
         }
@@ -2131,18 +2168,18 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
           if (lapNow >= 12) this.bloom("THE LOOP LETS YOU GO");
         }
         let lit = 0;
-        for (const f of this.fruit) {
-          for (const r of run) {
+        for (let i$23 = 0, a$23 = this.fruit; i$23 < a$23.length; i$23++) { const f = a$23[i$23]; {
+          for (let i$22 = 0, a$22 = run; i$22 < a$22.length; i$22++) { const r = a$22[i$22]; {
             const d = ((((r.th - f.th) % TAU) + TAU + M.PI) % TAU) - M.PI;
             if (abs(d) * 150 < 26 && abs(r.h + 23 - f.h) < 26) {
-              if (f.lit < T) { const [x, y] = this.at(f.th, f.h); addRing(x, y, 1); emitStars(x, y, r.i ? 3 : 6); score += 5; scoreBump = 1; }
+              if (f.lit < T) { const t$ = this.at(f.th, f.h), x = t$[0], y = t$[1]; addRing(x, y, 1); emitStars(x, y, r.i ? 3 : 6); score += 5; scoreBump = 1; }
               if (T - (f.last[r.i] || -9) > 1) this.sing(r.i, f.lv * 2 + (f.th * 3) / TAU);
               f.last[r.i] = T;
               f.lit = T + this.LAP + 1.2;
             }
-          }
+          } }
           if (f.lit > T) lit++;
-        }
+        } }
         this.lit = lit;
         if (lit === this.fruit.length) this.bloom("EVERY LAP OF YOU, AT ONCE");
         const m = this.mctx;
@@ -2153,31 +2190,31 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
         }
         m.globalCompositeOperation = "lighter";
         m.lineWidth = 1.6;
-        for (const r of run) {
-          const rr = 256 * (0.93 - clamp(r.h / 120, 0, 1) * 0.8), p = this.pen[r.i];
-          this.pen[r.i] = [r.th, rr];
-          if (!p || abs(p[0] - r.th) > 0.3) continue;
+        for (let i$25 = 0, a$25 = run; i$25 < a$25.length; i$25++) { const r = a$25[i$25]; {
+          const rr = 256 * (0.93 - clamp(r.h / 120, 0, 1) * 0.8), pe = this.pen[r.i], p0 = pe ? pe[0] : 0, p1 = pe ? pe[1] : 0;
+          if (pe) { pe[0] = r.th; pe[1] = rr; } else this.pen[r.i] = [r.th, rr];
+          if (!pe || abs(p0 - r.th) > 0.3) continue;
           m.strokeStyle = r.i ? this.tint(r.i) : hue(time * 25);
           m.globalAlpha = r.i ? 0.3 : 0.45;
           m.beginPath();
           for (let j = 0; j < 6; j++)
-            for (const s of [1, -1]) {
+            for (let i$24 = 0, a$24 = SIGNS_PM; i$24 < a$24.length; i$24++) { const s = a$24[i$24]; {
               const o = (j * TAU) / 6;
-              m.moveTo(256 + cos(s * p[0] + o) * p[1], 256 + sin(s * p[0] + o) * p[1]);
+              m.moveTo(256 + cos(s * p0 + o) * p1, 256 + sin(s * p0 + o) * p1);
               m.lineTo(256 + cos(s * r.th + o) * rr, 256 + sin(s * r.th + o) * rr);
-            }
+            } }
           m.stroke();
-        }
-        const [px, py] = this.at(this.w * T, player.y + 23);
+        } }
+        const t$ = this.at(this.w * T, player.y + 23), px = t$[0], py = t$[1];
         player.sx = px;
         player.sy = py;
         player.k = this.k * this.zoom;
         player.ang = 0;
         if (rand() < dt * 30)
-          for (const r of run) {
-            const [x, y] = this.at(r.th, r.h + 10);
+          for (let i$26 = 0, a$26 = run; i$26 < a$26.length; i$26++) { const r = a$26[i$26]; {
+            const t$ = this.at(r.th, r.h + 10), x = t$[0], y = t$[1];
             emit(x, y, randRange(-20, 20), randRange(-20, 20), 0.7, 3, r.i ? this.tint(r.i) : zone.accent, 0, 0);
-          }
+          } }
       },
       mv: () => 0,
       back() {
@@ -2213,8 +2250,8 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
         ctx.lineTo(cx + cos(a0) * (R + 14), cy + sin(a0) * (R + 14));
         ctx.stroke();
         const fs = 30 * k, fade = 1 - clamp(this.end / 1.5, 0, 1);
-        for (const f of this.fruit) {
-          const [x, y] = this.at(f.th, f.h), [bx, by] = this.at(f.th, 0), on = f.lit > T;
+        for (let i$27 = 0, a$27 = this.fruit; i$27 < a$27.length; i$27++) { const f = a$27[i$27]; {
+          const t$ = this.at(f.th, f.h), x = t$[0], y = t$[1], u$ = this.at(f.th, 0), bx = u$[0], by = u$[1], on = f.lit > T;
           ctx.strokeStyle = inkCss;
           ctx.lineWidth = 2;
           ctx.globalAlpha = 0.16 * zoneVis * fade;
@@ -2237,10 +2274,10 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
             drawHalo(x, y, fs, 8);
             drawTexture(f.sp, x, y, fs, 0.9 * fade);
           }
-        }
-        for (const r of this.run || []) {
+        } }
+        for (let i$28 = 0, a$28 = this.run || []; i$28 < a$28.length; i$28++) { const r = a$28[i$28]; {
           if (!r.i) continue;
-          const [x, y, a] = this.at(r.th, r.h + 23), s = zone.size * k, img = this.ghost[r.i - 1];
+          const t$ = this.at(r.th, r.h + 23), x = t$[0], y = t$[1], a = t$[2], s = zone.size * k, img = this.ghost[r.i - 1];
           ctx.globalAlpha = 0.35;
           ctx.drawImage(GLOW_WHITE, x - s * 0.8, y - s * 0.8, s * 1.6, s * 1.6);
           ctx.save();
@@ -2249,7 +2286,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
           ctx.globalAlpha = 0.85 - r.i * 0.08;
           ctx.drawImage(img, -s / 2, (-s * this.ghostR) / 2, s, s * this.ghostR);
           ctx.restore();
-        }
+        } }
         if (!this.end) {
           ctx.fillStyle = "#ffffff";
           ctx.globalAlpha = zoneVis;
@@ -2279,7 +2316,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     tapped = 0;
     player.hw = player.sz * player.k * 0.3;
     player.hh = player.sz * player.k * 0.32;
-    if (depth) items.sort((a, b) => b.z - a.z);
+    if (depth) items.sort(byFarFirst);
     for (let i = items.length; i--;) {
       const it = items[i], r = m.mv(it, dt, v);
       if (!r) { items.splice(i, 1); continue; }
@@ -2342,10 +2379,16 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
         );
     }
   }
+  const CLASSIC_TARGET = { top: null, bot: null, ink: null, st: 0 };
+  function classicTarget() {
+    CLASSIC_TARGET.top = CLASSIC_TARGET.bot = classicPal.bg;
+    CLASSIC_TARGET.ink = classicPal.ink;
+    return CLASSIC_TARGET;
+  }
   function tick(dt, v) {
-    const tg = zoneKey === "dunes" && !awake ? { top: classicPal.bg, bot: classicPal.bg, ink: classicPal.ink, st: 0 } : zone.pal,
+    const tg = zoneKey === "dunes" && !awake ? classicTarget() : zone.pal,
       k = 1 - M.exp(-dt * 1.5);
-    for (const n of ["top", "bot", "ink"]) for (let i = 0; i < 3; i++) palette[n][i] += (tg[n][i] - palette[n][i]) * k;
+    for (let i$29 = 0, a$29 = PAL_KEYS; i$29 < a$29.length; i$29++) { const n = a$29[i$29]; for (let i = 0; i < 3; i++) palette[n][i] += (tg[n][i] - palette[n][i]) * k; }
     palette.st += (tg.st - palette.st) * k;
     inkCss = rgbCss(palette.ink);
     outlineCss = 0.3 * palette.ink[0] + 0.59 * palette.ink[1] + 0.11 * palette.ink[2] > 140 ? "rgba(0,0,20,.6)" : "rgba(255,255,255,.8)";
@@ -2385,7 +2428,7 @@ canvas:focus-visible{box-shadow:inset 0 0 0 2px var(--focus)}
     if (gpu) { gpu.ps.dt += dt; gpu.ps.v = v; } else
       for (let i = particles.length; i--;) {
         const p = particles[i];
-        if ((p.l -= dt) <= 0) { particles[i] = particles[particles.length - 1]; particles.pop(); continue; }
+        if ((p.l -= dt) <= 0) { particles[i] = particles[particles.length - 1]; particles.pop(); particlePool.push(p); continue; }
         if (p.to) {
           if (p.m - p.l > 0.22) {
             p.vx += (scoreX - p.x) * 30 * dt;
@@ -2958,7 +3001,7 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
       },
       fill() {
         const gr = typeof this.fillStyle === "string" ? null : this.fillStyle, col = gr ? 0 : fillCol();
-        for (const s of path) {
+        for (let i$30 = 0, a$30 = path; i$30 < a$30.length; i$30++) { const s = a$30[i$30]; {
           const p = s.p, n = p.length / 2;
           if (n < 3) continue;
           let cx = 0, cy = 0;
@@ -2989,11 +3032,11 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
             vert(x0, y1, c);
             tri(3, 6);
           }
-        }
+        } }
       },
       stroke() {
         const col = strokeCol(), m = this.m, hw = (this.lineWidth * M.sqrt(abs(m[0] * m[3] - m[1] * m[2]))) / 2;
-        for (const sp of path) {
+        for (let i$32 = 0, a$32 = path; i$32 < a$32.length; i$32++) { const sp = a$32[i$32]; {
           const raw = sp.p;
           let n = 0;
           if (SPTS.length < raw.length) SPTS = new Float64Array(raw.length * 2);
@@ -3048,7 +3091,7 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
           }
           tri(1, segs * 6);
           if (!closed && this.lineCap === "round" && hw > 1.5)
-            for (const e of [0, n - 1]) {
+            for (let i$31 = 0, a$31 = [0, n - 1]; i$31 < a$31.length; i$31++) { const e = a$31[i$31]; {
               for (let k = 0; k < 10; k++) {
                 const a = (k / 10) * TAU, b = ((k + 1) / 10) * TAU;
                 vert(SPTS[e * 2], SPTS[e * 2 + 1], col);
@@ -3056,8 +3099,8 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
                 vert(SPTS[e * 2] + cos(b) * hw, SPTS[e * 2 + 1] + sin(b) * hw, col);
               }
               tri(1, 30);
-            }
-        }
+            } }
+        } }
       },
       fillRect(x, y, w, h) {
         const gr = this.fillStyle;
@@ -3078,10 +3121,10 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
         const vertical = !gr.kind && a[0] === a[2], horizontal = !gr.kind && a[1] === a[3];
         if (vertical || horizontal) {
           const cuts = [0, 1];
-          for (const st of gr.stops) {
+          for (let i$33 = 0, a$33 = gr.stops; i$33 < a$33.length; i$33++) { const st = a$33[i$33]; {
             const c = vertical ? (a[1] + (a[3] - a[1]) * st[0] - y) / h : (a[0] + (a[2] - a[0]) * st[0] - x) / w;
             if (c > 0 && c < 1) cuts.push(c);
-          }
+          } }
           cuts.sort((p, q) => p - q);
           for (let i = 0; i < cuts.length - 1; i++) {
             const c0 = cuts[i],
@@ -3134,7 +3177,7 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
         const by = this.textBaseline === "middle" ? y + 16 * k : y;
         const smooth = this.imageSmoothingEnabled;
         this.imageSmoothingEnabled = true;
-        for (const g of gs) { if (g.at) quad(px - 4 * k + ox, by - 50 * k + oy, g.w * k, g.h * k, g.at, col); px += g.adv * k; }
+        for (let i$34 = 0, a$34 = gs; i$34 < a$34.length; i$34++) { const g = a$34[i$34]; { if (g.at) quad(px - 4 * k + ox, by - 50 * k + oy, g.w * k, g.h * k, g.at, col); px += g.adv * k; } }
         this.imageSmoothingEnabled = smooth;
       },
       fillText(s, x, y) { this._text(String(s), x, y, fillCol(), 0, 0); },
@@ -3428,7 +3471,7 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
         });
         rp.setBindGroup(0, atlasGroups[0]);
         let clip = undefined;
-        for (const c of cmds) {
+        for (let i$35 = 0, a$35 = cmds; i$35 < a$35.length; i$35++) { const c = a$35[i$35]; {
           if (c.clip !== clip) { clip = c.clip; if (clip) rp.setScissorRect(clip[0], clip[1], clip[2], clip[3]); else rp.setScissorRect(0, 0, W, H); }
           if (c.type === 4) { rp.setBindGroup(0, atlasGroups[0]); systems[c.sys[0]].render(rp, c); continue; }
           if (c.type === 0) {
@@ -3442,7 +3485,7 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
             rp.setVertexBuffer(0, tbuf);
             rp.draw(c.n, 1, c.first);
           }
-        }
+        } }
         rp.end();
         Q.submit([enc.finish()]);
       },
@@ -3460,9 +3503,9 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
     g.ps.clear();
     g.bd.clear();
     g.sw.set(swarm.p, 0, 0, player.sx, player.sy, true);
-    for (const p of particles) g.ps.add(p.x, p.y, p.vx, p.vy, p.l, p.s, p.c, p.g, p.sc, (p.to ? 1 : 0) | (p.ff ? 2 : 0));
+    for (let i$36 = 0, a$36 = particles; i$36 < a$36.length; i$36++) { const p = a$36[i$36]; g.ps.add(p.x, p.y, p.vx, p.vy, p.l, p.s, p.c, p.g, p.sc, (p.to ? 1 : 0) | (p.ff ? 2 : 0)); }
     particles.length = 0;
-    for (const b of boidList) g.bd.add(b);
+    for (let i$37 = 0, a$37 = boidList; i$37 < a$37.length; i$37++) { const b = a$37[i$37]; g.bd.add(b); }
     ctx = g.ctx;
     ctx2d.setTransform(1, 0, 0, 1, 0, 0);
     ctx2d.clearRect(0, 0, canvas.width, canvas.height);
@@ -3488,17 +3531,20 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
     if (!g) return;
     gpu = null;
     ctx = ctx2d;
-    for (const q of swarm.p) { q.x = player.sx + q.hx * player.k; q.y = player.sy + q.hy * player.k; q.vx = q.vy = 0; }
-    for (const b of boidList) b.slot = null;
+    for (let i$38 = 0, a$38 = swarm.p; i$38 < a$38.length; i$38++) { const q = a$38[i$38]; { q.x = player.sx + q.hx * player.k; q.y = player.sy + q.hy * player.k; q.vx = q.vy = 0; } }
+    for (let i$39 = 0, a$39 = boidList; i$39 < a$39.length; i$39++) { const b = a$39[i$39]; b.slot = null; }
   }
   function setRenderer(on) { try { localStorage.setItem("particle-rex-renderer", on ? "gpu" : "2d"); } catch (e) {} on ? startGpu() : stopGpu(); }
+  let waveBase = 0, wavePh = 0, waveL = 1, waveA = 0;
+  const waveY = (x) => waveBase - waveA * (sin((x + wavePh) / waveL) + 0.4 * sin(((x + wavePh) / waveL) * 2.7 + 1));
   function drawWave(w, al) {
     const base = groundY - (w[7] ? bandH + w[1] : w[1]),
       ph = scrollX * w[4],
       L = w[3],
       a = w[2],
       edge = w[5] > 0 ? viewH + 10 : -10,
-      f = (x) => base - a * (sin((x + ph) / L) + 0.4 * sin(((x + ph) / L) * 2.7 + 1));
+      f = waveY;
+    waveBase = base; wavePh = ph; waveL = L; waveA = a;
     ctx.fillStyle = w[0];
     ctx.globalAlpha = w[6] * al;
     ctx.beginPath();
@@ -3590,11 +3636,11 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
     ctx.beginPath();
     for (const k in ZONES) {
       const r = ZONES[k];
-      for (const t of r.hole ? [r.hole] : r.next ? [r.next] : [r.forkA, r.forkB]) {
+      for (let i$40 = 0, a$40 = r.links || (r.links = r.hole ? [r.hole] : r.next ? [r.next] : [r.forkA, r.forkB]); i$40 < a$40.length; i$40++) { const t = a$40[i$40]; {
         const q = ZONES[t];
         ctx.moveTo(x + r.mapPos[0] * s, y + r.mapPos[1] * s);
         ctx.lineTo(x + q.mapPos[0] * s, y + q.mapPos[1] * s);
-      }
+      } }
     }
     ctx.stroke();
     for (const k in ZONES) {
@@ -3616,19 +3662,19 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
     if (palette.st > 0.02 && gpu) ctx.system(["stars"]);
     else if (palette.st > 0.02) {
       ctx.fillStyle = inkCss;
-      for (const s of STARS) {
+      for (let i$41 = 0, a$41 = STARS; i$41 < a$41.length; i$41++) { const s = a$41[i$41]; {
         const x = (((s.x * viewW - scrollX * s.z * 0.03) % viewW) + viewW) % viewW, y = (s.y * viewH + scrollY * s.z * 0.12) % viewH;
         ctx.globalAlpha = palette.st * (0.35 + 0.65 * abs(sin(time * s.tw + s.ph))) * s.z;
         ctx.fillRect(x, y, s.s, s.s);
-      }
+      } }
     }
     ctx.imageSmoothingEnabled = true;
-    for (const b of backdrops) {
+    for (let i$42 = 0, a$42 = backdrops; i$42 < a$42.length; i$42++) { const b = a$42[i$42]; {
       ctx.globalAlpha = b.al * max(0, b.a) * (zoneKey === "dunes" ? chroma : 1);
       ctx.drawImage(b.img, b.x - b.size / 2, clipT + b.y * (playH - clipT) - (b.size * b.r) / 2, b.size, b.size * b.r);
-    }
+    } }
     ctx.imageSmoothingEnabled = false;
-    for (const b of zone.skyObjects) drawCells(spriteFor(b[0], b[1]), b[2] * viewW, clipT + b[3] * (playH - clipT), b[1], b[4] * zoneVis, 0);
+    for (let i$43 = 0, a$43 = zone.skyObjects; i$43 < a$43.length; i$43++) { const b = a$43[i$43]; drawCells(spriteFor(b[0], b[1]), b[2] * viewW, clipT + b[3] * (playH - clipT), b[1], b[4] * zoneVis, 0); }
     if (zone.rays) {
       ctx.fillStyle = "#fff";
       const t = groundY - bandH - 14, sp = viewW + 300;
@@ -3645,36 +3691,35 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
     }
   }
   function drawWorld() {
-    for (const w of zone.waves) drawWave(w, zoneVis);
+    for (let i$44 = 0, a$44 = zone.waves; i$44 < a$44.length; i$44++) { const w = a$44[i$44]; drawWave(w, zoneVis); }
     if (mode.back) mode.back();
     if (state !== "ready")
-      for (const d of decor) drawCells(d.sp, d.x, groundY - d.f * skyH - (d.sp.h * d.size) / max(d.sp.w, d.sp.h) / 2, d.size, d.al * max(0, d.a), 0);
+      for (let i$45 = 0, a$45 = decor; i$45 < a$45.length; i$45++) { const d = a$45[i$45]; drawCells(d.sp, d.x, groundY - d.f * skyH - (d.sp.h * d.size) / max(d.sp.w, d.sp.h) / 2, d.size, d.al * max(0, d.a), 0); }
     if (groundAlpha > 0.01) {
       ctx.fillStyle = inkCss;
       ctx.globalAlpha = groundAlpha;
       ctx.fillRect(0, groundY, viewW, 1.3);
       const sp = viewW + 60;
       ctx.globalAlpha = groundAlpha * 0.8;
-      for (const s of GROUND_SPECKS) { const x = ((((s.x - scrollX) % sp) + sp) % sp) - 30; ctx.fillRect(x, groundY + s.dy, s.w, 1.2); }
+      for (let i$46 = 0, a$46 = GROUND_SPECKS; i$46 < a$46.length; i$46++) { const s = a$46[i$46]; { const x = ((((s.x - scrollX) % sp) + sp) % sp) - 30; ctx.fillRect(x, groundY + s.dy, s.w, 1.2); } }
     }
     if (gate) drawGate();
-    for (const it of items) drawItem(it);
+    for (let i$47 = 0, a$47 = items; i$47 < a$47.length; i$47++) { const it = a$47[i$47]; drawItem(it); }
     if (mode.fore) mode.fore();
     if (godMode && cheats.box) {
       ctx.lineWidth = 1.5;
       ctx.globalAlpha = 1;
-      for (const it of items)
-        if (it.good || it.bad) {
+      for (let i$48 = 0, a$48 = items; i$48 < a$48.length; i$48++) { const it = a$48[i$48]; if (it.good || it.bad) {
           ctx.strokeStyle = it.good ? "#3f6" : "#f33";
           ctx.strokeRect(it.sx - it.hw * it.sc, it.sy - it.hh * it.sc, it.hw * it.sc * 2, it.hh * it.sc * 2);
-        }
+        } }
       ctx.strokeStyle = "#fff";
       ctx.strokeRect(player.sx - player.hw, player.sy - player.hh, player.hw * 2, player.hh * 2);
     }
     const fe = zone.follower && spriteFor(zone.follower, 20), fc = zone.flock && zone.flock[1];
     if (gpu) ctx.system(["bd"]);
     else
-      for (const b of boidList) {
+      for (let i$49 = 0, a$49 = boidList; i$49 < a$49.length; i$49++) { const b = a$49[i$49]; {
         const sp = M.hypot(b.vx, b.vy) || 1, ux = b.vx / sp, uy = b.vy / sp;
         if (!b.f) {
           ctx.globalAlpha = 0.75 * zoneVis;
@@ -3691,7 +3736,7 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
           ctx.globalAlpha = 0.6;
           ctx.fillRect(b.x - ux * 6 - 1.6, b.y - uy * 6 - 1.6, 3.2, 3.2);
         }
-      }
+      } }
     if (state === "play" && (palette.st > 0.4 || zone.mode === "turn")) {
       const A = zone.accentRgb,
         c = "rgba(" + A[0] + "," + A[1] + "," + A[2] + ",",
@@ -3707,7 +3752,7 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
   function drawEffects() {
     if (gpu) ctx.system(["ps"]);
     else
-      for (const p of particles) {
+      for (let i$50 = 0, a$50 = particles; i$50 < a$50.length; i$50++) { const p = a$50[i$50]; {
         ctx.globalAlpha = min(1, (p.l / p.m) * 1.6);
         ctx.fillStyle = p.c;
         if (p.to) {
@@ -3715,8 +3760,8 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
           ctx.fillRect(p.x - s, p.y - s * 0.3, s * 2, s * 0.6);
           ctx.fillRect(p.x - s * 0.3, p.y - s, s * 0.6, s * 2);
         } else ctx.fillRect(p.x - p.s / 2, p.y - p.s / 2, p.s, p.s);
-      }
-    for (const r of rings) {
+      } }
+    for (let i$51 = 0, a$51 = rings; i$51 < a$51.length; i$51++) { const r = a$51[i$51]; {
       const L = r.big ? 1.4 : 0.9, k = r.t / L, al = 1 - k;
       if (r.good) {
         ctx.lineWidth = (r.big ? 8 : 5) * al + 1;
@@ -3746,8 +3791,8 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
         ctx.fillRect(-5, -28, 10, 56);
         ctx.restore();
       }
-    }
-    for (const f of floaters) { ctx.globalAlpha = min(1, (1.1 - f.t) * 2.5); ctx.fillStyle = f.c || "#fff"; drawText(f.s, f.x, f.y, 17); }
+    } }
+    for (let i$52 = 0, a$52 = floaters; i$52 < a$52.length; i$52++) { const f = a$52[i$52]; { ctx.globalAlpha = min(1, (1.1 - f.t) * 2.5); ctx.fillStyle = f.c || "#fff"; drawText(f.s, f.x, f.y, 17); } }
   }
   function drawCard() {
     if (card) {
@@ -3757,13 +3802,12 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
       if (card.sp) {
         const sp = card.sp, u = min(7, min(viewW * 0.72, 320) / sp.w);
         ctx.globalAlpha = al;
-        for (const c of sp.cells)
-          ctx.fillRect(
+        for (let i$53 = 0, a$53 = sp.cells; i$53 < a$53.length; i$53++) { const c = a$53[i$53]; ctx.fillRect(
             cx + c.x * u + cos(c.k) * 170 * (1 - i) + ou * (60 + c.k * 24),
             y + c.y * u + sin(c.k * 1.3) * 100 * (1 - i) - ou * sin(c.k) * 46,
             u * 0.86,
             u * 0.86,
-          );
+          ); }
         y += (sp.h * u) / 2 + 26;
       }
       if (card.how) { ctx.globalAlpha = al; drawText(card.how, cx, y, 15, 700, "center", viewW - 30); y += 38; }
@@ -4054,13 +4098,13 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
     drawTexture(spriteFor(EGG_EMOJI, 30), m.x + 16, m.y + 17, 26, 1);
     ctx.fillStyle = "#fff";
     drawLabel("GOD MODE", m.x + 36, m.y + 24, 17, "left", m.w - 44);
-    for (const b of m.b) {
+    for (let i$54 = 0, a$54 = m.b; i$54 < a$54.length; i$54++) { const b = a$54[i$54]; {
       ctx.globalAlpha = 1;
       ctx.fillStyle = b.on ? "#ffd24a" : "#2b3170";
       ctx.fillRect(b.x, b.y, b.w, b.h);
       ctx.fillStyle = b.on ? "#14173a" : "#fff";
       drawLabel(b.s, b.x + b.w / 2, b.y + b.h / 2 + 5, 12, "center", b.w - 8);
-    }
+    } }
   }
   function beginRun() {
     state = "play";
@@ -4095,8 +4139,7 @@ struct TU { m: vec4f, t: vec2f, view: vec2f, scroll: vec2f, time: f32, st: f32, 
     if (menuOpen) {
       initAudio();
       const m = menuButtons();
-      for (const b of m.b)
-        if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) { b.a(); playTone(880, 0.06, "square", 0.03); return; }
+      for (let i$55 = 0, a$55 = m.b; i$55 < a$55.length; i$55++) { const b = a$55[i$55]; if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) { b.a(); playTone(880, 0.06, "square", 0.03); return; } }
       if (x < m.x - 8 || x > m.x + m.w + 8 || y < m.y - 6 || y > m.y + m.h + 4) menuOpen = 0;
       return;
     }
