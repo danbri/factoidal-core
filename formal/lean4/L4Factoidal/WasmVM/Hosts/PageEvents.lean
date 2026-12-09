@@ -352,11 +352,15 @@ def rendered (s : σ) (n : Nat) : σ × Bool :=
         | none => break
     return (s, true)
 
-/-- Sequential focus within the current document. Evaluate display against the current
-cascade and move the focus through the same event path as the page's focus method. -/
-def sequentialFocus (s : σ) (backward : Bool) : σ := Id.run do
+/-- Sequential focus within the current document, from `current` (none: from the start, or
+from the end when `backward`). Evaluate display against the current cascade and move the focus
+through the same event path as the page's focus method. The flag is false when the document
+has no further focusable area in that direction: then the focus leaves the document for the
+browser's chrome (HTML §6.6.5, "sequential navigation search algorithm": the user agent may
+move to a focusable area outside the document; issue
+https://github.com/danbri/factoidal-core/issues/1578). -/
+def sequentialFocusFrom (s : σ) (current : Option Nat) (backward : Bool) : σ × Bool := Id.run do
   let d := (e.host s).dom.dom
-  let current := Hosts.Dom.focusedElement d
   let root := (current.map (d.shadowIncludingRoot ·)).getD 0
   let mut work := s
   for id in L4Factoidal.DOM.Focus.sequentialCandidates d root current backward do
@@ -366,8 +370,12 @@ def sequentialFocus (s : σ) (backward : Bool) : σ := Id.run do
       let visible := match (e.host work).reads.kept with
         | none => true
         | some (_, f) => f id 42 "" != some "hidden"
-      if visible then return (e.dispatch work id "@focus-key").1
-  return work
+      if visible then return ((e.dispatch work id "@focus-key").1, true)
+  return (work, false)
+
+/-- `sequentialFocusFrom` the focused element. -/
+def sequentialFocus (s : σ) (backward : Bool) : σ × Bool :=
+  e.sequentialFocusFrom s (Hosts.Dom.focusedElement (e.host s).dom.dom) backward
 
 /-- A key of the user (`up`: its release). `keydown` is fired at the focused element,
 then falls back to the editing host or body when there is no focus. A focused disclosure
@@ -420,7 +428,12 @@ def key (s : σ) (up : Bool) (init : String) (k : L4Factoidal.DOM.Editing.KeyInp
           if again || !focusedSummary s then s else
             e.setPointer s { (e.host s).pointer with spaceSummary := some target }
         else if escape then (e.dispatch s 0 "@close-request").1
-        else if tab then e.sequentialFocus s k.shift
+        else if tab then
+          -- No further focusable area: the key is left to the host (`keyDefault`), which moves
+          -- the focus to its chrome (issue 1578).
+          match e.sequentialFocus s k.shift with
+          | (s, true) => s
+          | (s, false) => e.setPointer s { (e.host s).pointer with keyDefault := some true }
         else
           match Hosts.Dom.keyCommandOf (e.host s).dom k, Hosts.Dom.keyHost (e.host s).dom with
           | some (command, value), some host =>

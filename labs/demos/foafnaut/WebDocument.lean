@@ -1164,6 +1164,28 @@ private def points (j : JSON.Json) : Except String (Float × Float × Float × F
   let .array [ax,ay,fx,fy] := j | throw "selection must be all or four numbers"
   return (← float ax,← float ay,← float fx,← float fy)
 
+/-- The text caret of the page's focused text control (issue
+https://github.com/danbri/factoidal-core/issues/1578), drawn over the page while the host's
+request has `caret: true` (the shown phase of `WebShell.caretBlink`): a bar 1 px wide in the
+control's text colour (`caret-color: auto`, CSS Basic User Interface 4 §4.1.1), after the
+control's last glyph; in an empty control at the start of its content box, as high as its
+font. None when no mutable text control has the focus (`DOM.Editing.mutableTextControl`).
+Limit: the bar is at the end of the value, not at the control's selection, which the page's
+glue holds (https://github.com/danbri/factoidal-core/issues/1580). -/
+def caretMark (dom : DOM.Dom) (items : Array WebSelection.Cell) (boxes : Array Rendering.Layout.Box)
+    (styles : Array Rendering.CSS.Computed) (textScale : Float) : Option Rendering.Node := do
+  let f ← WebScripts.focusedNode dom
+  if !DOM.Editing.mutableTextControl dom f then none
+  let st := styles[f]?.getD {}
+  let last := items.foldl (fun acc c => if c.source == f then some c else acc) none
+  let (x, y, h) ← match last with
+    | some c => some (if c.rtl then c.x else c.x + c.width, c.y, c.height)
+    | none => do
+      let b ← boxes.find? (·.source == f)
+      let h := st.fontSize * textScale
+      some (b.x + (st.borderWidth.left + st.padding.left) * textScale, b.y + (b.height - h) / 2, h)
+  return .paint ⟨none, {geometry := .rect x y 1 h, style := {fill := .solid st.color}}⟩
+
 private def selection (request : JSON.Json) : Except String (Option WebSelection.Selection) :=
   match request.field? "selection" with
   | none => pure none
@@ -1536,10 +1558,14 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let some command := raw.toNat? | throw "command must be natural"
     let percent ← scalePercent request
     let action := WebSelection.commandName command
-    -- An edit command acts on the address bar when it has the focus; paste always does,
-    -- since the bar is the only text field. Else it acts on the page (issue 1268).
+    -- An edit command acts on the focused text field (issue 1578): the address bar when it has
+    -- the focus; else Paste and Select All act on the page's focused text control when one has
+    -- the focus (`pageTextEntry`, from the `textEntry` of the last script turn; target
+    -- "control"); else paste goes to the address bar and the others act on the page's
+    -- selection (issue 1268).
     let focused := request.field? "focused" == some (.bool true)
-    let target := if WebShell.addressCommands.contains action && (focused || action == "paste") then "address" else "page"
+    let pageText := request.field? "pageTextEntry" == some (.bool true)
+    let target := WebShell.editTarget action focused pageText
     let nat := fun (name : String) => match request.field? name with
       | some (.number n) => n.toNat?.getD 0 | _ => 0
     -- A tab command answers the tab to show, from `tabs` and `active`; a scroll command the
@@ -1777,10 +1803,27 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
       | some (.string t) => shell.replaceAt anchor cursor t
       | _ => shell.select anchor cursor
     return some next.editJson.toString
+  -- The text caret's blink (issue 1578; `WebShell.caretBlink`): `elapsedMs` since the last
+  -- input or focus change, the host's `platform` and its rate `periodMs` (0: none), and whether
+  -- the window is the key window. The answer: `shown`, and `nextMs` (ms from that input) of
+  -- the next change, null when the caret does not change again.
+  if op == "caretBlink" then
+    let (shown, next) := WebShell.caretBlink (str request "platform") (natField request "periodMs")
+      (natField request "elapsedMs") (request.field? "windowKey" != some (.bool false))
+    return some (JSON.Json.object [("shown",.bool shown),
+      ("nextMs", match next with | some n => .number (toString n) | none => .null)]).toString
   if op == "shellKey" then
     let some (.number code) := request.field? "key" | throw "key required"
     let modifiers := match request.field? "modifiers" with | some (.number m) => m.toNat?.getD 0 | _ => 0
-    return some (WebShell.Shell.ofJson ((request.field? "shell").getD .null) |>.key (code.toNat?.getD 0) modifiers).editJson.toString
+    -- Tab leaves the address bar for the page (issue 1578): the answer is the shell with
+    -- `focusPage` ("forward" or "backward"); the host takes the focus from the bar and the
+    -- page focuses its first or last focusable area.
+    match WebShell.tabFromAddress (code.toNat?.getD 0) modifiers with
+    | some backward =>
+      let .object fields := (WebShell.Shell.ofJson ((request.field? "shell").getD .null)).editJson | throw "edit state"
+      return some (JSON.Json.object (fields ++ [("focusPage", .string (if backward then "backward" else "forward"))])).toString
+    | none =>
+      return some (WebShell.Shell.ofJson ((request.field? "shell").getD .null) |>.key (code.toNat?.getD 0) modifiers).editJson.toString
   -- Select all, copy, cut, paste (`text` is the clipboard), undo, redo, and focus (`text`
   -- is the page address). The answer is the edit state and the text for the clipboard.
   if op == "shellEdit" then
@@ -1810,7 +1853,12 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
     let link := match request.field? "link" with
       | some (.string href) => if href.isEmpty then none else some href
       | _ => none
-    let items := if !accepted then [] else
+    -- A text control of the page has the focus (`textEntry`, a fact from the host) and no link
+    -- or chrome control is under the press: that control's edit menu (issue 1578).
+    let fieldMenu := request.field? "textEntry" == some (.bool true) && link.isNone &&
+      (WebShell.hit shell width x y).isNone
+    let items := if !accepted then [] else if fieldMenu then
+      WebShell.nativePageEditItems (request.field? "boringMode" != some (.bool false)) else
       WebShell.touchPopupItems (str request "platform" "other") (request.field? "boringMode" != some (.bool false))
         (WebShell.nativePopupItems shell (WebShell.hit shell width x y) link
           (request.field? "selection" == some (.bool true))) link
@@ -7022,7 +7070,8 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       | _ => none
     | _ => none
   -- The glyph cells only for a selection or find: a frame with neither does not read them.
-  let items := if op == "selectedText" || op == "findInPage" || chosen.isSome || finding.isSome
+  let caretShown := request.field? "caret" == some (.bool true)
+  let items := if op == "selectedText" || op == "findInPage" || chosen.isSome || finding.isSome || caretShown
     then WebSelection.cells scene.glyphRuns else #[]
   let found := match finding with
     | some (q,_) => WebSelection.findMatches items q
@@ -7063,7 +7112,10 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   let splash := splashRequest.getD []
   let marks := WebSelection.findHighlight items found current ++ (match chosen with
     | some value => WebSelection.highlight items value
-    | none => []) ++ splash
+    | none => []) ++ splash ++
+    (if caretShown then
+      (caretMark laid.dom items boxes ((laid.styles.get).toOption.getD #[]) laid.textScale).toList
+    else [])
   let live := request.field? "live" == some (.bool true)
   let binary := request.field? "binary" == some (.bool true)
   let form : NativeSVG.DataForm :=

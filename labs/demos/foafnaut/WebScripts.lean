@@ -412,7 +412,7 @@ def frameEntropyOf (id : Nat) (parent b : ByteArray) : Nat → ByteArray :=
     else b ++ ("frame:" ++ toString id ++ ":" ++ toString el).toUTF8
 
 def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriverCarry", "webdriver", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
-  "aotModule", "resume", "host", "frame", "navResponse", "fetched", "net", "syncAnswer", "cookies", "gpuRead", "replaceCheck"]
+  "aotModule", "resume", "host", "frame", "navResponse", "fetched", "net", "syncAnswer", "cookies", "gpuRead", "replaceCheck", "sequentialFocus"]
 
 /-- The actions that name a session the engine holds (`session` in the request). -/
 def sessionActions : List String := ["click", "pointer", "key", "actions", "message", "computed", "resize", "advance", "presentation", "settle", "turn",
@@ -2212,6 +2212,10 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
     let receipt := if held.nativePressedKeys.isEmpty then "false" else "true"
     return (held, answer.map fun json =>
       if json.endsWith "}" then (json.dropEnd 1).toString ++ ",\"nativeKeysHeld\":" ++ receipt ++ "}" else json)
+  | "sequentialFocus" =>
+    -- Tab left the browser's address bar (issue 1578): the page focuses its first focusable
+    -- area, or its last with `backward` (HTML §6.6.5, from the start of the document).
+    run fun a => (e.sequentialFocusFrom a none (boolField request "backward")).1
   | "key" =>
     -- a key a person pressed in a host (the window, the Hub): its WebDriver key actions
     -- (`WebDriver.HostKeys`) on the same trusted path as `actions`

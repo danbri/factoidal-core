@@ -265,6 +265,11 @@ impl FrameLoop {
         // Every turn says where the focus is: `textEntry` is present only while the focused
         // element is a text control or an editing host (`WebScripts.textEntryFields`).
         self.page_text = turn.get("textEntry").filter(|t| t.is_object()).cloned();
+        // The same fact for the engine's edit commands (Paste, Select All; issue 1578).
+        let text_entry = self.page_text.is_some();
+        if let Some(view) = self.view().browser.as_mut() {
+            view.browser.page_text_entry = text_entry;
+        }
         if self.page_text.is_none() {
             self.page_text_hidden = false;
         }
