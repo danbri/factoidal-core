@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Host evidence controls; the fake runner is not an Ethereum oracle."""
+import base64
+import hashlib
 import json
 import os
+import zlib
 from pathlib import Path
 import subprocess
 import sys
@@ -55,6 +58,9 @@ elif mode == 'file-error':
     emit(dict(row, id='*', fork='*', verdict='not-executed', reason='fixture-io'))
 elif mode == 'nonzero':
     emit(row); sys.exit(1)
+elif mode in ('baseline-pass', 'swap-pass'):
+    passing = (os.path.basename(path) == 'case.json') == (mode == 'baseline-pass')
+    emit(row if passing else dict(row, verdict='unsupported', reason='not implemented'))
 elif mode == 'unsupported':
     emit(dict(row, verdict='unsupported', reason='not implemented'))
 elif mode == 'fail':
@@ -78,6 +84,16 @@ with tempfile.TemporaryDirectory() as tmp:
     count['pass'] = count.pop('pass_')
     base = {'fixtures': 'pinned fixture', 'counts': {'Cancun': count, 'Prague': count}, 'fails': {}}
     base['inventoryDigestV1'] = '9e2251056f39a9d7683c76a59e3a21e11f58680b86e0cbc69c2eb9c756116ff6'
+    def bitmap_pin(raw, digest):
+        return {'encoding': 'zlib-base64-lsb0',
+                'data': base64.b64encode(zlib.compress(raw)).decode('ascii'),
+                'sha256': hashlib.sha256(raw).hexdigest(), 'passingDigestV2': digest}
+
+    def key_digest(keys):
+        return hashlib.sha256('\n'.join(json.dumps(k, ensure_ascii=True, separators=(',', ':'))
+                                        for k in sorted(keys)).encode('ascii')).hexdigest()
+
+    base['passingBitmapV1'] = bitmap_pin(bytes([3]), base['inventoryDigestV1'])
     baseline.write_text(json.dumps(base))
     total = 0
 
@@ -154,4 +170,19 @@ with tempfile.TemporaryDirectory() as tmp:
         d = fixtures / ('for_' + fork.lower())
         (d / 'other.json').write_text(json.dumps({'test': {'post': {fork: [{}]}}}))
     check('cross-file', 1, reason='wrongInvocationLines', verdict='not-executed')
+    keys = [(f'for_{fork.lower()}/{name}.json', 'test', fork, 0)
+            for fork in ('Cancun', 'Prague') for name in ('case', 'other')]
+    base['counts'] = {fork: dict(count, unsupported=1) for fork in ('Cancun', 'Prague')}
+    base['fails'] = {}
+    base['inventoryDigestV1'] = key_digest(keys)
+    base['passingBitmapV1'] = bitmap_pin(bytes([5]), key_digest(k for k in keys if '/case.json' in k[0]))
+    baseline.write_text(json.dumps(base))
+    check('baseline-pass', 0, ratchet=True)
+    check('swap-pass', 1, ratchet=True, reason='baseline passing identities lost: 2')
+    saved_pin = base.pop('passingBitmapV1')
+    baseline.write_text(json.dumps(base))
+    check('baseline-pass', 1, ratchet=True, reason='invalid baseline passing bitmap')
+    base['passingBitmapV1'] = dict(saved_pin, sha256='wrong')
+    baseline.write_text(json.dumps(base))
+    check('baseline-pass', 1, ratchet=True, reason='invalid baseline passing bitmap')
     print(f'{total} host evidence controls passed; no protocol execution claimed')
