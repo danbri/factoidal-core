@@ -21,6 +21,7 @@ pixel outside the clip region keeps its value (`Raster.blendPixel_outside_clip`)
 host gets pixels of exactly the canvas's size; `save`/`restore` is a stack
 (`State.Stack.restore_setters_save`).
 -/
+import L4Factoidal.PageCanvas.Resize
 import L4Factoidal.PageCanvas.Text
 import L4Factoidal.PageCanvas.Record
 import L4Factoidal.PageCanvas.Png
@@ -160,6 +161,8 @@ inductive Cmd where
   | putImageData (data : ByteArray) (w h : Nat) (dx dy : Int) (rx ry rw rh : Int)
   | gradientNew (id : Nat) (kind : GradientKind)
   | patternTransform (id : Nat) (m : Matrix)
+  /-- createImageBitmap's resizeWidth and resizeHeight (`NaN`: not present) and imageOrientation "flipY", HTML §8.10 -/
+  | bitmapResize (id : Nat) (rw rh : Float) (flip : Bool)
   | bitmapNew (id : Nat) (kind src : Nat) (key : String) (data : ByteArray) (sx sy sw sh : Float)
   | release (kind id : Nat)
   /-- A font face of a page script (`FontFace` loaded, CSS Font Loading 3): its family and its
@@ -987,6 +990,10 @@ def Run.step (r : Run) (cmd : Cmd) : Run :=
       b.crop x0 y0 (x1 - x0) (y1 - y0)
     match b with
     | some b => { r with store := { r.store with bitmaps := bound (r.store.bitmaps.insert id b) } }
+    | none => r
+  | .bitmapResize id rw rh flip =>
+    match r.store.bitmaps.get? id with
+    | some b => { r with store := { r.store with bitmaps := r.store.bitmaps.insert id (b.resized rw rh flip) } }
     | none => r
   | .faceAdd family data =>
     -- the shaped text cache goes: a family may now draw with the new face

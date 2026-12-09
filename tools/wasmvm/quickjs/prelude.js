@@ -3461,6 +3461,23 @@
       const b = Object.create(ImageBitmap.prototype); define(b, K, { id, w, h, closed: false });
       return b;
     };
+    // HTML §8.10 resizeWidth and resizeHeight: the engine scales the new bitmap (PageCanvas
+    // Resize, op 96), and the ImageBitmap takes the size it gives
+    const resizeOf = opts => {
+      const o = opts !== undefined && opts !== null && typeof opts === 'object' ? opts : {};
+      const rh = o.resizeHeight === undefined ? NaN : Number(o.resizeHeight) >>> 0;
+      const rw = o.resizeWidth === undefined ? NaN : Number(o.resizeWidth) >>> 0;
+      const flip = o.imageOrientation !== undefined && String(o.imageOrientation) === 'flipY';
+      return [rw, rh, flip];
+    };
+    const resizeBitmap = (b, rw, rh, flip) => {
+      if (Number.isNaN(rw) && Number.isNaN(rh) && !flip) return b;
+      const s = b[K];
+      q.push(96, s.id, rw, rh, flip ? 1 : 0); later();
+      const size = nums(ask([11, 2, s.id]));
+      if (size.length >= 2) { s.w = size[0]; s.h = size[1]; }
+      return b;
+    };
     const createImageBitmap = (img, ...a) => new Promise((resolve, reject) => {
       try {
         // the ImageBitmapOptions (HTML §8.10 createImageBitmap step 3): "If options's
@@ -3469,6 +3486,8 @@
         const opts = a.length >= 5 ? a[4] : a.length === 1 ? a[0] : undefined;
         if (opts !== undefined && opts !== null && typeof opts === 'object' && (opts.resizeWidth === 0 || opts.resizeHeight === 0))
           throw new DOMException('The resize width or height is 0.', 'InvalidStateError');
+        const [rw, rh, flip] = resizeOf(opts);
+        resolve = (res => b => res(b instanceof ImageBitmap ? resizeBitmap(b, rw, rh, flip) : b))(resolve);
         let sx = NaN, sy = NaN, sw = NaN, sh = NaN;
         if (a.length >= 4) {
           [sx, sy, sw, sh] = a.slice(0, 4).map(Number);
