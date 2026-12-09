@@ -33,6 +33,19 @@ inductive Risk where
   `-BubblePopDangerouslyEnableWebDriverOverNetwork`. Owner, 2026-12-03: "2 dangerously
   webdriver, over wifi not need cable". -/
   | webdriverEndpointNetwork
+  /-- Element Send Keys to a file input (WebDriver §12.5.3, "set the selected files") reads
+  the local files that the WebDriver client names (`WebDriver.Page.fileRead`). Not shown: that
+  the client may read those files. A client with the endpoint's secret names any path that the
+  browser process can read, and the file's bytes then go into the page, where page script can
+  read them and send them out. The page never names a path and never reads a file: the host
+  reads only the paths of the client's command, after Lean checks them (`Page.filePaths`).
+  Bounded by: the endpoint's own risk and checks (`webdriverEndpoint`), a size limit for each
+  file (`Page.maxFileBytes`). Accepted only by the engine's `webdriverStart` request with
+  `dangerouslyEnableFileRead: true`, which the WPT runner sends only for its option
+  `--dangerously-enable-webdriver-file-read`. Owner, 2026-12-09, relayed by the coordinator:
+  "2. yes", to: Send Keys to a file input may read local files, only when the endpoint was
+  started with the --dangerously- WebDriver option. -/
+  | webdriverFileRead
   /-- Verification of an RSA signature under a 1024-bit modulus
   (`Crypto.Rsa.rsaPublicOp1024`, XML Signature 1.1 through
   `XML.DSig11.nativeBackendRsa1024`). The arithmetic is HACL*'s, as for 2048 bits and more.

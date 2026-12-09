@@ -413,18 +413,108 @@ def clearBody : String :=
 
 /-- The check of Element Send Keys (§12.5.3 steps 6 to 10): the element is keyboard
 interactable (focusable, or the body), else `element not interactable`; focus moves to it,
-with the caret at the end of its text. -/
+with the caret at the end of its text. A file input (step 6, "file") answers
+`{"file": true, "multiple": …}`: with the session's strict file interactability
+(`arguments[2]` true) only after the checks and the focus, else at once. -/
 def sendKeysBody : String :=
   checkPrologue ++
+  " if (isInput && typ === 'file') { if (arguments[2] === true) {" ++
+  " if (e.disabled || inView(e) === null) no('element not interactable', 'the file input is not interactable');" ++
+  " if (document.activeElement !== e) e.focus(); }" ++
+  " return { file: true, multiple: e.multiple === true }; }" ++
   " const focusable = e === document.body || e.isContentEditable || e.tabIndex >= 0 || (isInput && typ !== 'hidden') || isArea || e.localName === 'select' || e.localName === 'button';" ++
   " if (!focusable || ((isInput || isArea || e.localName === 'select' || e.localName === 'button') && e.disabled)) no('element not interactable', 'the element is not keyboard-interactable');" ++
-  " if (isInput && typ === 'file') no('unsupported operation', 'files are not given to a file input yet');" ++
   -- §12.5.3 step 7: the element is scrolled into view
   " inView(e);" ++
   " if (document.activeElement !== e) { e.focus();" ++
   " if ((isInput || isArea) && typeof e.setSelectionRange === 'function') { try { const n = e.value.length; e.setSelectionRange(n, n); } catch (_) {} } }" ++
   " if (document.activeElement !== e && e !== document.body) no('element not interactable', 'the element did not take focus');" ++
   " return null;"
+
+/-- The largest file that Element Send Keys gives to a file input: 64 MiB. The host reads no
+more than this of a file, and answers `tooLarge` for a larger one. -/
+def maxFileBytes : Nat := 64 * 1024 * 1024
+
+/-- §12.5.3 step 8 for a file input: the paths of `text`, one for each line. An empty text,
+or more than one path for an input with no `multiple` attribute, is `invalid argument`. -/
+def filePaths (text : String) (multiple : Bool) : Except Error (List String) :=
+  if text.isEmpty then .error (bad "the text names no file")
+  else
+    let paths := text.splitOn "\n"
+    if !multiple && paths.length > 1 then .error (bad "the file input takes one file")
+    else if paths.any (·.isEmpty) then .error (bad "a line of the text names no file")
+    else .ok paths
+
+/-- The request to the host to read the files at `paths` (each at most `maxFileBytes`).
+Only a caller that has the token of `Risk.webdriverFileRead` makes it. -/
+def fileReadRequest (_ : Risk.Accepted .webdriverFileRead) (paths : List String) : Json :=
+  .object [("paths", .array (paths.map .string)), ("maxBytes", .number (toString maxFileBytes))]
+
+/-- The decision for Element Send Keys to a file input: the paths of `text`, and the request to
+read them; `unsupported operation` when the endpoint has no token of `Risk.webdriverFileRead`
+(the read is refused, and no path goes to the host). -/
+def fileRead (accepted : Option (Risk.Accepted .webdriverFileRead)) (text : String) (multiple : Bool) :
+    Except Error Json :=
+  match filePaths text multiple with
+  | .error e => .error e
+  | .ok paths =>
+    match accepted with
+    | none => .error { code := .unsupportedOperation,
+        message := "a file input reads local files: the endpoint was not started with --dangerously-enable-webdriver-file-read" }
+    | some a => .ok (fileReadRequest a paths)
+
+/-- The last component of a path (`/` or `\\` separated): the selected file's name. -/
+def baseName (path : String) : String :=
+  ((path.splitOn "/").getLast!.splitOn "\\").getLast!
+
+/-- The host's answer to `fileReadRequest`: for each path, `{"path", "base64"}`, or
+`{"path", "missing": true}` or `{"path", "tooLarge": true}`. A file that is not there, or too
+large, is `invalid argument` (§12.5.3 step 8.4, "if any file does not exist"); otherwise the
+pairs of file name and Base64 content, in the order of `paths`. -/
+def filesOf (paths : List String) (answer : Json) : Except Error (List Json) :=
+  match answer.field? "files" with
+  | some (.array xs) =>
+    if xs.length != paths.length then .error { code := .unknownError, message := "the host read another number of files" }
+    else
+      (paths.zip xs).foldlM (init := ([] : List Json)) fun acc (p, x) =>
+        if x.field? "path" != some (.string p) then .error { code := .unknownError, message := "the host read another file" }
+        else match x.field? "base64" with
+          | some (.string b) => .ok (acc ++ [.array [.string (baseName p), .string b]])
+          | _ => .error (bad s!"the file {p} does not exist or is not readable, or is larger than {maxFileBytes} bytes")
+  | _ => .error { code := .unknownError, message := "the host's answer has no files" }
+
+/-- The selected files of a file input (§12.5.3 step 8.5, "set the selected files"):
+`arguments[1]` the pairs of name and Base64 content; `arguments[2]` true appends them to the
+files already selected (an input with `multiple`). Then `input` and `change` are fired. -/
+def setFilesBody : String :=
+  "const e = arguments[0], list = arguments[1], append = arguments[2];" ++
+  " if (!(e instanceof Element)) throw { webdriver: 'no such element', message: 'not an element' };" ++
+  " const dt = new DataTransfer();" ++
+  " if (append && e.files) for (let i = 0; i < e.files.length; i++) dt.items.add(e.files[i]);" ++
+  " for (const [name, b64] of list) { const s = atob(b64), u = new Uint8Array(s.length);" ++
+  " for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); dt.items.add(new File([u], name)); }" ++
+  " e.files = dt.files;" ++
+  " e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));" ++
+  " e.dispatchEvent(new Event('change', { bubbles: true })); return null"
+
+#guard (filePaths "" true).toOption == none
+#guard (filePaths "/a\n/b" false).toOption == none
+#guard (filePaths "/a\n/b" true).toOption == some ["/a", "/b"]
+-- without the token the read is refused, and no request goes to the host
+#guard match fileRead none "/etc/hostname" false with
+  | .error e => e.code == .unsupportedOperation
+  | .ok _ => false
+#guard (fileRead (some (Risk.dangerouslyAccept .webdriverFileRead)) "/tmp/a" false).toOption ==
+  some (.object [("paths", .array [.string "/tmp/a"]), ("maxBytes", .number (toString maxFileBytes))])
+-- a bad text is refused before the token is looked at
+#guard match fileRead none "" false with
+  | .error e => e.code == .invalidArgument
+  | .ok _ => false
+#guard baseName "/tmp/x/foo" == "foo"
+#guard baseName "C:\\a\\bar.txt" == "bar.txt"
+#guard (filesOf ["/t/foo"] (.object [("files", .array [.object [("path", .string "/t/foo"), ("base64", .string "Zm9v")]])])).toOption ==
+  some [.array [.string "foo", .string "Zm9v"]]
+#guard (filesOf ["/t/foo"] (.object [("files", .array [.object [("path", .string "/t/foo"), ("missing", .bool true)]])])).toOption == none
 
 /-- The check of Element Click in a frame: an element, not a file input; it answers the
 element. -/
@@ -475,8 +565,10 @@ def frameFree (c : Command) : Bool :=
 a frame that is gone (`webdriverCall`). -/
 def contextCheck : String := "return null"
 
-/-- The step of a page command. `url`: the page's URL. -/
-def step (url : String) (c : Command) (params : List String) (body : Json) (inFrame : Bool := false) : Step :=
+/-- The step of a page command. `url`: the page's URL. `strictFiles`: the session's strict
+file interactability (§7.2, `strictFileInteractability`). -/
+def step (url : String) (c : Command) (params : List String) (body : Json) (inFrame : Bool := false)
+    (strictFiles : Bool := false) : Step :=
   let el := elementParam params
   match c with
   | .navigateTo =>
@@ -556,7 +648,7 @@ def step (url : String) (c : Command) (params : List String) (body : Json) (inFr
   | .elementClear => .call clearBody (.array [el, .bool inFrame]) .value
   | .elementSendKeys =>
     match str body "text" with
-    | some text => .typeInto sendKeysBody (.array [el, .bool inFrame]) text
+    | some text => .typeInto sendKeysBody (.array [el, .bool inFrame, .bool strictFiles]) text
     | none => .reply (.error (bad "text is not a string"))
   | _ => .reply (.error { code := .unsupportedOperation, message := "this command is not supported yet" })
 

@@ -98,9 +98,14 @@ const layoutImageHost=args.includes("--diagnostic-layout-images")
 // of the browser: off without this flag, on 127.0.0.1 only, behind a 128-bit secret the engine makes
 // (L4Factoidal.WebDriver.Gate; risk Risk.webdriverEndpoint in skills/lean-risk-flags). Nothing else starts it.
 const webdriverOn=args.includes("--dangerously-enable-webdriver-endpoint");
+// --dangerously-enable-webdriver-file-read (with the endpoint): Element Send Keys to a file input reads the local
+// files that the WebDriver client names (risk Risk.webdriverFileRead). Without it the engine refuses the command
+// (unsupported operation) and asks for no read.
+const webdriverFileRead=webdriverOn&&args.includes("--dangerously-enable-webdriver-file-read");
 // A listening endpoint is a security surface: the experimental code notice (CLAUDE.md) and a warning at start.
 if(webdriverOn)console.error("EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.\n"+
   "Warning: --dangerously-enable-webdriver-endpoint is on: a WebDriver endpoint on 127.0.0.1 gives remote control of this browser to a process that has its secret.");
+if(webdriverFileRead)console.error("Warning: --dangerously-enable-webdriver-file-read is on: the WebDriver client may give any local file that this process can read to a page.");
 // --dangerously-permit-audio: each page's start request has dangerouslyPermitAudio, so a real-time
 // AudioContext starts with no user activation (Lean's Risk.audioWithoutActivation), as Chrome's WPT
 // runs pass --autoplay-policy=no-user-gesture-required. Off, an AudioContext starts suspended and
@@ -983,12 +988,29 @@ function webdriverEndpoint(engine:Engine){
   const address="127.0.0.1";
   if(!webdriverPort){const l=Deno.listen({hostname:address,port:0});webdriverPort=(l.addr as Deno.NetAddr).port;l.close();}
   const {secret}=engine.scriptSession("",{action:"webdriverStart",address,port:webdriverPort,
-    platform:Deno.build.os==="darwin"?"mac":Deno.build.os,dangerouslyEnable:true}) as {secret:string};
+    platform:Deno.build.os==="darwin"?"mac":Deno.build.os,dangerouslyEnable:true,
+    ...(webdriverFileRead?{dangerouslyEnableFileRead:true}:{})}) as {secret:string};
   const server=Deno.serve({hostname:address,port:webdriverPort,onListen:()=>{}},async request=>{
     const url=new URL(request.url);
     const body=request.method==="POST"?await request.text():"";
     const answer=engine.scriptSession("",{action:"webdriver",method:request.method,path:url.pathname+url.search,
       host:request.headers.get("host")??"",...(request.headers.has("origin")?{origin:request.headers.get("origin")}:{}),body}) as {status:number;body:string;navigate?:string};
+    // Lean asked for the files of a file upload (it checked the paths and its token): read each, at most maxBytes,
+    // and give the bytes back; Lean decides the answer.
+    if((answer as {readFiles?:unknown}).readFiles!==undefined){
+      const want=(answer as unknown as {readFiles:{paths:string[];maxBytes:number}}).readFiles;
+      const files=[];
+      for(const path of want.paths){
+        try{
+          const info=await Deno.stat(path);
+          if(!info.isFile||info.size>want.maxBytes){files.push({path,tooLarge:info.size>want.maxBytes,missing:!info.isFile});continue;}
+          const bytes=await Deno.readFile(path);
+          let bin="";for(let i=0;i<bytes.length;i+=0x8000)bin+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+          files.push({path,base64:btoa(bin)});
+        }catch{files.push({path,missing:true});}
+      }
+      Object.assign(answer,engine.scriptSession("",{action:"webdriverFiles",read:{files}}));
+    }
     // Lean decided a navigation: the page is loaded (fetched from wptserve, started, settled), then answered.
     if(answer.navigate!==undefined&&loadPage)try{await loadPage(answer.navigate);}catch(e){console.error(`webdriver: navigation failed: ${e}`);}
     return new Response(answer.body,{status:answer.status,headers:{"content-type":"application/json; charset=utf-8","cache-control":"no-cache"}});

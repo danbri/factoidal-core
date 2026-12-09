@@ -20004,9 +20004,14 @@
       const now = inputValue(el);
       if (now !== before) { const s = selOf(el); s.start = s.end = now.length; s.dir = 'none'; }
     };
-    prop(I, 'value', function () { return inputValue(this); }, function (v) {
+    // a file input (mode "filename", HTML §4.10.5.4): "C:\fakepath\" and the first selected
+    // file's name, or the empty string; setting the empty string empties the selected files
+    prop(I, 'value', function () {
+      if (typeState(this) === 'file') { const f = selectedFiles(this); return f.length ? 'C:\\fakepath\\' + f[0].name : ''; }
+      return inputValue(this);
+    }, function (v) {
       v = v === null ? '' : String(v);
-      if (typeState(this) === 'file') { if (v !== '') throw new DOMException('The value of a file input can only be set to the empty string.', 'InvalidStateError'); return; }
+      if (typeState(this) === 'file') { if (v !== '') throw new DOMException('The value of a file input can only be set to the empty string.', 'InvalidStateError'); inputFiles.delete(this); return; }
       setInputValue(this, v);
     });
     prop(I, 'defaultValue', function () { return this.getAttribute('value') ?? ''; }, function (v) { this.setAttribute('value', String(v)); });

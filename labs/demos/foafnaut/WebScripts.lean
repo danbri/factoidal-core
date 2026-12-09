@@ -86,7 +86,11 @@ argument for `start`:
   session that this one replaces at a navigation) and `url`, the same checks run and the
   secret, lock count and WebDriver session stay (`WebDriver.Carry.resume`). `webdriver` (`method`, `path`, `host`, `origin`, `body`,
   `peer`): one request of its
-  listener, answered `{status, body}` (`WebDriver.Protocol.handle`: the gate first).
+  listener, answered `{status, body}` (`WebDriver.Protocol.handle`: the gate first), or
+  `{readFiles: {paths, maxBytes}}` for Element Send Keys to a file input when `webdriverStart`
+  had `dangerouslyEnableFileRead` (`Risk.webdriverFileRead`). The host then reads those files
+  and sends `webdriverFiles` (`read`: `{files: [{path, base64} | {path, missing} | {path,
+  tooLarge}]}`), answered `{status, body}`.
 - `message` (`data`: JSON text, `origin`): a message of the embedder to the page, as a
   `message` event at the window (a test host answers a page's request this way).
 - `resize` (`width`, `height`): the viewport in CSS pixels; `resize` at the window.
@@ -351,6 +355,13 @@ structure Held where
   /-- The answers that the next page start of the WebDriver session gives to the dialogs it
   opens (`Page.Limits.prompts`): those given so far to the dialogs of this load. -/
   wdLoadAnswers : Array String := #[]
+  /-- The token of `Risk.webdriverFileRead`, when `webdriverStart` accepted it
+  (`dangerouslyEnableFileRead`): Element Send Keys to a file input may then ask the host to read
+  the files that the client names (`WebDriver.Page.fileRead`). -/
+  wdFileRead : Option (Risk.Accepted .webdriverFileRead) := none
+  /-- A file upload that waits for the host's read (`webdriverFiles`): the request for the host,
+  the file input, the paths, and whether the files are appended (`multiple`). -/
+  wdFiles : Option (JSON.Json × JSON.Json × List String × Bool) := none
   /-- The engine's audio output, set by the engine before each call (`WebAudioRun.before`); a
   session started then takes it (`audioLimits`). -/
   audio : AudioEnv := {}
@@ -2490,7 +2501,8 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
       match gone with
       | some e => return answer held (.error e)
       | none =>
-      let step := WebDriver.Page.step doc.url command params body (!doc.frames.isEmpty)
+      let strictFiles := session.capabilities.lookup "strictFileInteractability" == some (.bool true)
+      let step := WebDriver.Page.step doc.url command params body (!doc.frames.isEmpty) strictFiles
       match step with
       | .reply result => return answer held result
       | .navigate url =>
@@ -2557,9 +2569,20 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
             | .error _ => .error { code := .unknownError, message := "the page's answer is not JSON" }
           match checked, step with
           | .error e, _ => return answer held (.error e)
-          | .ok _, .typeInto _ _ text =>
-            let (held', r) ← webdriverInput { held with webdriver := none } doc.refPrefix [] false (some text)
-            return answer { held' with webdriver := some (cfg, srv, browser, window, doc) } r
+          | .ok v, .typeInto _ args text =>
+            if v.field? "file" == some (.bool true) then
+              -- a file input (§12.5.3 step 8): Lean checks the paths and the token, then the
+              -- host reads the files (`webdriverFiles`); without the token nothing is read
+              let multiple := v.field? "multiple" == some (.bool true)
+              match WebDriver.Page.fileRead held.wdFileRead text multiple, args with
+              | .error e, _ => return answer held (.error e)
+              | .ok request, .array (el :: _) =>
+                let paths := (WebDriver.Page.filePaths text multiple).toOption.getD []
+                return answer { held with wdFiles := some (request, el, paths, multiple) } (.ok .null)
+              | .ok _, _ => return answer held (.error { code := .unknownError, message := "no file input" })
+            else
+              let (held', r) ← webdriverInput { held with webdriver := none } doc.refPrefix [] false (some text)
+              return answer { held' with webdriver := some (cfg, srv, browser, window, doc) } r
           | .ok point, _ =>
             match WebDriver.Page.clickPoint point with
             | none => return answer held (.error { code := .unknownError, message := "the click check gave no point" })
@@ -2757,6 +2780,12 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
       | some (.bool true), some (.string client) =>
         some { accepted := Risk.dangerouslyAccept .webdriverEndpointNetwork, client }
       | _, _ => none
+    -- File upload (Element Send Keys to a file input): only the WPT runner sends
+    -- `dangerouslyEnableFileRead`, and only with its `--dangerously-enable-webdriver-file-read`;
+    -- this is the one acceptance of `Risk.webdriverFileRead` (skills/lean-risk-flags §5).
+    let fileRead : Option (Risk.Accepted .webdriverFileRead) :=
+      if request.field? "dangerouslyEnableFileRead" == some (.bool true) then some (Risk.dangerouslyAccept .webdriverFileRead) else none
+    let held := { held with wdFileRead := fileRead }
     let entropy ← turnBytes
     -- One launch: `Gate.start` checks it, and `Gate.configOf` makes the configuration from it.
     let launch : WebDriver.Gate.Launch := { enabled, address := str request "address", entropy, network }
@@ -2810,13 +2839,45 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
       match out with
       | .reply status body => return (held, .ok (reply status body))
       | .page command params body session =>
-        let (held, result, nav) ← webdriverPrompted held command params body session
+        let (held, result, nav) ← webdriverPrompted { held with wdFiles := none } command params body session
+        -- a file upload: the host reads the files that Lean named, then `webdriverFiles` answers
+        match held.wdFiles, result with
+        | some (req, _, _, _), .ok _ =>
+          return (held, .ok (JSON.Json.object [("readFiles", req)]).toString)
+        | _, _ =>
+        let held := { held with wdFiles := none }
         let (status, out) := match result with
           | .ok v => (200, WebDriver.successBody v)
           | .error e => (e.code.status, e.body)
         -- `navigate`: the host loads that URL as the session's page, then gives this answer
         return (held, .ok (JSON.Json.object ([("status", .number (toString status)), ("body", .string out.toString)] ++
           (match nav with | some u => [("navigate", .string u)] | none => []))).toString)
+  | "webdriverFiles" =>
+    -- the host's read of the files of a file upload (`readFiles`): Lean checks the answer
+    -- (`Page.filesOf`), then the page's file input takes the files (`Page.setFilesBody`)
+    match held.webdriver, held.wdFiles with
+    | some (cfg, srv, browser, window, doc), some (_, el, paths, multiple) =>
+      let held := { held with wdFiles := none }
+      let reply := fun (r : Except WebDriver.Error JSON.Json) =>
+        let (status, out) := match r with
+          | .ok v => (200, WebDriver.successBody v)
+          | .error e => (e.code.status, e.body)
+        (JSON.Json.object [("status", .number (toString status)), ("body", .string out.toString)]).toString
+      match WebDriver.Page.filesOf paths ((request.field? "read").getD .null), held.leanSession with
+      | .error e, _ => return (held, .ok (reply (.error e)))
+      | .ok _, none => return (held, .ok (reply (.error { code := .noSuchWindow, message := "no page is loaded" })))
+      | .ok files, some (id, s, marks) =>
+        match WebDriver.Page.toWire doc.refPrefix window.handle 64 (.array [el, .array files, .bool multiple]) with
+        | .error e => return (held, .ok (reply (.error e)))
+        | .ok wire =>
+          let (s, v) := s.api? "webdriverCall" #[.str WebDriver.Page.setFilesBody, .str wire.toString, .str "", .str (doc.frameArg .elementSendKeys)]
+          let s := s.runJobs
+          let held := { held with leanSession := some (id, s, marks), webdriver := some (cfg, srv, browser, window, doc) }
+          let r := match JSON.parseJson (match v with | .str t => t | _ => "") with
+            | .ok j => (WebDriver.Page.finish doc.refPrefix window.handle .value j).map fun _ => JSON.Json.null
+            | .error _ => .error { code := .unknownError, message := "the page's answer is not JSON" }
+          return (held, .ok (reply r))
+    | _, _ => return (held, .error "scriptSession: no file upload waits for the host")
   | "close" => return ({ held with session := none, turn := none, leanSession := none, startTodo := none, leanWorkers := {}, frames := #[], leanFrames := #[], frameScan := 0 }, .ok "{\"closed\":true}")
   | _ =>
   if held.turn.isSome then return (held, .error "scriptSession: a turn waits for the host")
