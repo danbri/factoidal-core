@@ -3019,16 +3019,46 @@
     make2dSource)(n, define, named, nodeId, canvasSize, gpuContexts, DOMException, EventTarget, codecsHost);
   const make2dSource = `'use strict';
     const K = Symbol('canvas2d');
-    let q = [], strs = [], strIx = new Map(), tails = [], tailLen = 0, queued = false, selected = -1;
+    let q = [], strs = [], tails = [], tailLen = 0, queued = false, selected = -1;
     let nextObj = 1, nextOffscreen = 0x20000000;
     const objs = new Map(); // Lean's object ids, for the fillStyle and strokeStyle getters
-    const str = s => { s = String(s); let i = strIx.get(s); if (i === undefined) { i = strs.length; strs.push(s); strIx.set(s, i); } return i; };
+    // The batch's strings. strIx maps a string to its slot for as long as the page runs, and a
+    // slot holds the batch (strGen) and the index in that batch's strs (strPos): a flush only
+    // starts a new batch number. Clearing the Map at each flush (5f281146) kept its entry array,
+    // which grew by the batch's strings at each frame, and each clear walked all of it
+    // (BubblePopJS has no collector yet: https://github.com/danbri/factoidal-core/issues/1599).
+    let strIx = new Map(), strGen = [], strPos = [], strBatch = 0;
+    const str = s => {
+      s = String(s);
+      let j = strIx.get(s);
+      if (j === undefined) {
+        if (strGen.length >= 8192) { strIx = new Map(); strGen.length = 0; strPos.length = 0; }
+        j = strGen.length; strIx.set(s, j); strGen.push(-1); strPos.push(0);
+      }
+      if (strGen[j] !== strBatch) { strGen[j] = strBatch; strPos[j] = strs.length; strs.push(s); }
+      return strPos[j];
+    };
     const pack = (nums, ts, tl) => {
       const k = nums.length, buf = new ArrayBuffer(8 + 8 * k + tl);
       new Uint32Array(buf, 0, 2)[0] = k;
       if (k) new Float64Array(buf, 8, k).set(nums);
       if (tl) { const u8 = new Uint8Array(buf); let o = 8 + 8 * k; for (const t of ts) { u8.set(t, o); o += t.length; } }
       return buf;
+    };
+    // One buffer for the batches, kept between flushes and grown when a batch does not fit; a
+    // batch goes to Lean as a view of its exact length. A new ArrayBuffer for each batch (about
+    // 30 KB a frame in Particle Rex) stayed in the heap (issue 1599).
+    let pkBuf = null, pkU32 = null, pkF64 = null, pkU8 = null;
+    const packKept = (nums, ts, tl) => {
+      const k = nums.length, size = 8 + 8 * k + tl;
+      if (pkBuf === null || pkBuf.byteLength < size) {
+        const cap = Math.max(65536, pkBuf === null ? 0 : pkBuf.byteLength * 2, (size + 7) & ~7);
+        pkBuf = new ArrayBuffer(cap); pkU32 = new Uint32Array(pkBuf, 0, 2); pkF64 = new Float64Array(pkBuf, 8); pkU8 = new Uint8Array(pkBuf);
+      }
+      pkU32[0] = k; pkU32[1] = 0;
+      if (k) pkF64.set(nums);
+      if (tl) { let o = 8 + 8 * k; for (let i = 0; i < ts.length; i++) { pkU8.set(ts[i], o); o += ts[i].length; } }
+      return pkU8.subarray(0, size);
     };
     const flush = () => {
       queued = false;
@@ -3041,11 +3071,11 @@
       // join (issue 1031, Particle Rex).
       let text = tailLen === 0;
       if (text) for (let i = 0; i < q.length; i++) { const v = q[i]; if (v !== Math.trunc(v)) { text = false; break; } }
-      const payload = text ? q.join(',') : pack(q, tails, tailLen), header = JSON.stringify(strs);
+      const payload = text ? q.join(',') : packKept(q, tails, tailLen), header = JSON.stringify(strs);
       // Emptied in place, not replaced: BubblePopJS has no collector yet, so each replaced
       // array (about 3,000 numbers a frame in Particle Rex) and map stayed in the heap
       // (issue https://github.com/danbri/factoidal-core/issues/1599).
-      q.length = 0; strs.length = 0; strIx.clear(); tails.length = 0; tailLen = 0; selected = -1;
+      q.length = 0; strs.length = 0; strBatch++; tails.length = 0; tailLen = 0; selected = -1;
       const r = n.gpu(text ? 203 : 200, header, payload);
       if (typeof r === 'number') console.warn('Canvas 2D: import error ' + r);
       else if (r.charCodeAt(0) === 2) console.warn('Canvas 2D:', r.slice(1));

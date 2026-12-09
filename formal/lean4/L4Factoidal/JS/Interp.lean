@@ -9440,7 +9440,19 @@ def callBody : Nat → FunDef → Nat → Value → Value → Value → Value �
       if info.frameLocal then releaseEnv fenv
       pure v
     | _ =>
-      let c ← evalBody n ctx fd.body
+      -- A frame-local function (nothing made during the call can hold its environments) also
+      -- gives back the environment of its body's `let`, `const` and `class` names, as `.blockF`
+      -- does for a block: without that each call of such a function in the evaluator left one
+      -- environment, about 400 a frame in Particle Rex's canvas calls (the canvas setters and
+      -- `fillRect` of the prelude), and with no collector they stayed
+      -- (https://github.com/danbri/factoidal-core/issues/1599). After a throw it stays
+      -- allocated, which is only memory.
+      let c ← if info.frameLocal then do
+          let ctx' ← enterBlock n ctx fd.body
+          let c ← evalStmts n ctx' fd.body
+          if ctx'.env != ctx.env then releaseEnv ctx'.env
+          pure c
+        else evalBody n ctx fd.body
       modify fun h => { h with depth := h.depth - 1 }
       if info.frameLocal then releaseEnv fenv
       match c with
