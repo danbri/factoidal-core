@@ -1089,9 +1089,12 @@ def parseForUsing : Nat → Bool → Token → Bool → P Stmt
       advance
       let obj ← parseAssign n false
       expectP ")"
+      let varsBefore := (← get).realVars.size
       pushScope names
       let body ← parseLoopBody n
       popScope
+      -- §14.7.5.1, §14.7.4.1: no name of a lexical head is also a `var` of the body
+      if lexVarClash names (← get).realVars varsBefore then fail "identifier has already been declared"
       let tmp := "%dt" ++ toString t.pos
       let body' := Stmt.block (usingBlock aw [.decl .constK [mk (decls[0]!).1 (.ident tmp)], body])
       if isAwait then
@@ -1108,9 +1111,11 @@ def parseForUsing : Nat → Bool → Token → Bool → P Stmt
     expectP ";"
     let update ← if ← atP ")" then pure none else pure (some (← parseExpr n false))
     expectP ")"
+    let varsBefore := (← get).realVars.size
     pushScope names
     let body ← parseLoopBody n
     popScope
+    if lexVarClash names (← get).realVars varsBefore then fail "identifier has already been declared"
     return .block (usingBlock aw [.decl .constK ds', .forS none test update body])
 
 /-- A `using` or `await using` declaration statement (`parseStmt`), at `using` or `await`. -/

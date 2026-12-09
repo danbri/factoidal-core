@@ -960,4 +960,15 @@ exact path (`toFixed(20)`, `toExponential(18)` of the largest double). -/
 #guard out "class L extends Uint8Array { get length() { return super.length * 10 } } print(new L(2).length)" == ["20"]
 #guard out "var g = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Int8Array.prototype), 'length').get; var o = Object.defineProperty({}, 'length', { get: g }); try { o.length } catch (e) { print(e.name) } print(g.call(new Int8Array(4)))" == ["TypeError", "4"]
 
+/-! ## `using` declarations (explicit resource management; `usingBlock` in JS/Parser.lean)
+
+The resources of a block are disposed of last in, first out when the block ends; a disposal
+error wraps the block's error in a SuppressedError; `using` at the top level of a script and
+directly in a case clause are early errors; the helpers are not names of the language. -/
+#guard out "function f() { var r = []; { using a = { [Symbol.dispose]() { r.push('a') } }, b = { [Symbol.dispose]() { r.push('b') } }; r.push('body') } return r.join() } print(f())" == ["body,b,a"]
+#guard out "function f() { try { using a = { [Symbol.dispose]() { throw 'd' } }; throw 'e' } catch (x) { return x.constructor.name + ' ' + x.error + ' ' + x.suppressed } } print(f())" == ["SuppressedError d e"]
+#guard out "function f() { var r = []; for (using x of [{ [Symbol.dispose]() { r.push(1) } }, null]) r.push(0); return r.join() } print(f())" == ["0,1,0"]
+#guard out "var r = []; for (var t of ['using x = null;', 'switch (1) { case 1: using x = null; }', '{ using x; }']) { try { eval(t); r.push('ok') } catch (e) { r.push(e.name) } } print(r.join())" == ["SyntaxError,SyntaxError,SyntaxError"]
+#guard out "var using = 2; print(using + 1)" == ["3"]
+
 end L4Factoidal.JS.Tests
