@@ -1685,6 +1685,10 @@ fn apply_input(view: &mut ViewHost, input: browser_host::Input) -> Result<u32> {
         // A row of the page control's edit menu (issue 1518): the frame loop does it.
         view.page_text_edit = Some(edit);
         bits |= INPUT_REDRAW;
+    } else if let Some(style) = input.haptic {
+        // A haptic that the engine asks for on a press (issue 1609): an OS operation.
+        view.host_action = Some(json!({"haptic":style}));
+        bits |= INPUT_HOST_ACTION;
     }
     let stopping = input.unsupported == Some("stop") && view.loading.is_some();
     if let Some(action) = input.unsupported.filter(|_| !stopping) {

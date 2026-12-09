@@ -3321,6 +3321,15 @@ static double median(double *values, int count) {
         UIPasteboard.generalPasteboard.string = action[@"copy"];
         return;
     }
+    if ([action[@"haptic"] isKindOfClass:NSString.class]) {
+        // A haptic that the engine asks for on a press, with "Haptics: on" (issue 1609). A light
+        // impact is the feedback of a tap on a control (Apple Human Interface Guidelines, Playing
+        // haptics).
+        UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc]
+            initWithStyle:UIImpactFeedbackStyleLight];
+        [haptic impactOccurred];
+        return;
+    }
     if ([action[@"paste"] isKindOfClass:NSString.class]) {
         // The text of a paste that a system control started (paste:, pasteItemProviders:) has no
         // prompt. A paste that only the engine's menu row "Paste" started reads the pasteboard

@@ -1639,7 +1639,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         (WebState.podTryLabel (match request.field? "podLastTry" with | some (.number n) => n.toNat?.getD 0 | _ => 0))
         -- The toolbar size and the device scale (issue 1609): the item offers the steps of this screen.
         (WebShell.toolbarSizeSetting (match request.field? "toolbarSize" with | some (.number n) => n.toNat?.getD 100 | _ => 100))
-        (match request.field? "scale" with | some (.number n) => max 1 (n.toNat?.getD 1) | _ => 1))
+        (match request.field? "scale" with | some (.number n) => max 1 (n.toNat?.getD 1) | _ => 1)
+        (request.field? "haptics" == some (.bool true)))
     -- The Feeds section, when the host gives the list (`desktopSettingsRead` `feeds`) and the
     -- Settings forms reach the profile (`storageRootForm`).
     let html := match request.field? "feeds" with
@@ -1721,7 +1722,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         [("popupAction",JSON.Json.object ([("action",.string action),("text",.string href)] ++ route))]
       | none => []
     return some (JSON.Json.object ([("control",match control with
-      | some name => .string name | none => .null), ("menu",.bool menu)] ++ tab ++ navigation ++ destination ++ popup)).toString
+      | some name => .string name | none => .null), ("menu",.bool menu)] ++ tab ++ navigation ++ destination ++ popup ++
+      -- "Haptics: on" (issue 1609): the host plays the haptic of a press (`WebShell.pressHaptic`).
+      ((WebShell.pressHaptic shell control).toList.map fun h => ("haptic", JSON.Json.string h)))).toString
   -- The touch menu of a long press (issue 1473; `WebShell.openPopup`): `action` "open" with the
   -- press (`x`, `y`), the window (`width`, `height`), the `link` under the press from the frame
   -- on screen (null: none) and `boringMode`; "tabs" opens the list of tabs (the tabs control on a
@@ -2011,6 +2014,8 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some effect := WebState.textSizeCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.toolbarSizeCommand typed onSettings name argument then
+          return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
+        if let some effect := WebState.hapticsCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString
         if let some effect := WebState.tlsRootsCommand typed onSettings name argument then
           return some (JSON.Json.object [("route", .string "command"), ("preference", effect)]).toString

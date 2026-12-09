@@ -1138,6 +1138,9 @@ impl<G: FileGrant, H: Host> Browser<G, H> {
                     .map(str::to_owned);
                 // Press feedback on the next frame (issue 1609): the shell now carries `pressed`.
                 outcome.redraw |= chrome.pressed.is_some();
+                if chrome.pressed.is_some() {
+                    outcome.haptic = hit["haptic"].as_str().map(str::to_owned);
+                }
             } else {
                 let pressed = chrome.pressed.take();
                 outcome.redraw |= pressed.is_some();
@@ -1353,6 +1356,10 @@ pub struct ChromeOutcome<G> {
     /// Tab left the address bar (issue 1578): the host asks the page to focus its first
     /// focusable area (`false`) or its last (`true`, Shift-Tab): script action `sequentialFocus`.
     pub focus_page: Option<bool>,
+    /// The engine asks for a haptic on this press (`shellHit` `haptic`, issue 1609): the host
+    /// plays it with the OS (UIImpactFeedbackGenerator, HapticFeedbackConstants). The engine
+    /// asks only when the setting "Haptics: on" is in the shell.
+    pub haptic: Option<String>,
 }
 
 impl<G> Default for ChromeOutcome<G> {
@@ -1379,6 +1386,7 @@ impl<G> Default for ChromeOutcome<G> {
             paste: None,
             page_text_edit: None,
             focus_page: None,
+            haptic: None,
         }
     }
 }

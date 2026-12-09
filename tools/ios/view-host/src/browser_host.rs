@@ -199,6 +199,9 @@ pub(super) struct Input {
     pub copy: Option<String>,
     /// An address that the engine's touch menu shares; the host shows the system share sheet.
     pub share: Option<String>,
+    /// The engine asks for a haptic on a press (issue 1609): "press". The app plays it with the
+    /// OS (`UIImpactFeedbackGenerator`, `HapticFeedbackConstants.VIRTUAL_KEY`).
+    pub haptic: Option<String>,
     /// The engine asks for the pasteboard's text: "paste" or "pasteGo". The app reads
     /// `UIPasteboard` and calls `bpk_view_paste` with the same name.
     pub paste: Option<&'static str>,
@@ -784,6 +787,8 @@ impl BrowserView {
             // The toolbar size (issue 1609) and the device scale: the item offers the steps of
             // this screen (`WebShell.toolbarSettingsHTML`).
             "toolbarSize":read["toolbar"]["toolbarSize"],
+            // "Haptics: on" or "off" (issue 1609); the item is shown on iOS and Android.
+            "haptics":read["toolbar"]["haptics"],
             "scale":self.browser.chrome.as_ref().map_or(1, |chrome| chrome.scale()),
             // The last fact about the pod (issue 1500), and where the token is kept (Lean:
             // `WebPod.tokenStore`, from the platform).
@@ -1116,6 +1121,7 @@ impl BrowserView {
             input.tab = outcome.tab;
             input.copy = outcome.copy.or_else(|| self.clipboard.take_written());
             input.share = outcome.share;
+            input.haptic = outcome.haptic;
             input.paste = outcome.paste;
             input.page_text_edit = outcome.page_text_edit;
             if let Some(action) = &outcome.bookmark {

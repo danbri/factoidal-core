@@ -449,6 +449,8 @@ structure Settings where
   /-- The toolbar size in percent, 100 to 200 (`WebShell.toolbarSizeSetting`; issue
   https://github.com/danbri/factoidal-core/issues/1609). -/
   toolbarSize : Nat := 100
+  /-- "Haptics: on" (issue 1609): off unless a settings document says true. -/
+  haptics : Bool := false
   modified : Nat := 0
   deriving BEq, Repr
 
@@ -504,6 +506,7 @@ def Settings.doc (s : Settings) : Json :=
     (if s.siteTextSizes.isEmpty then [] else [("foafnaut:siteTextSize", .array (s.siteTextSizes.map fun (site, n) =>
       .object [("foafnaut:site", .string site), ("foafnaut:textSize", num n)]))]) ++
     (if s.toolbarSize == 100 then [] else [("foafnaut:toolbarSize", num s.toolbarSize)]) ++
+    (if s.haptics then [("foafnaut:haptics", .bool true)] else []) ++
     [("dateModified", .string (isoOf s.modified))])
 
 /-- The site text sizes of a JSON array of `{"foafnaut:site","foafnaut:textSize"}`: each size a
@@ -531,6 +534,7 @@ def Settings.ofDoc (j : Json) : Settings :=
     textSize := WebSelection.textSizeSetting (natField j "foafnaut:textSize" 100),
     siteTextSizes := siteTextSizesOf (j.field? "foafnaut:siteTextSize"),
     toolbarSize := WebShell.toolbarSizeSetting (natField j "foafnaut:toolbarSize" 100),
+    haptics := j.field? "foafnaut:haptics" == some (.bool true),
     modified := (millisOf (str j "dateModified")).getD 0 }
 
 -- The classic UI is on unless a settings document says false; it survives a round trip.
@@ -556,6 +560,8 @@ def Settings.ofDoc (j : Json) : Settings :=
 #guard (Settings.ofDoc (Json.object [])).toolbarSize == 100
 #guard (Settings.ofDoc ({toolbarSize := 133} : Settings).doc).toolbarSize == 133
 #guard (Settings.ofDoc (Json.object [("foafnaut:toolbarSize", num 900)])).toolbarSize == 200
+-- Haptics (issue 1609): off unless a settings document says true; on survives a round trip.
+#guard !(Settings.ofDoc (Json.object [])).haptics && (Settings.ofDoc ({haptics := true} : Settings).doc).haptics
 -- Text size (issue 1568): 100% and no sites until a choice; both survive a round trip; a size off
 -- the Safari steps is read as the nearest step.
 #guard (Settings.ofDoc (Json.object [])).textSize == 100 && (Settings.ofDoc (Json.object [])).siteTextSizes == []
@@ -921,6 +927,7 @@ def op (name : String) (request : Json) : Except String (Option String) := do
         | some j => siteTextSizesOf (some j)
         | none => old.siteTextSizes),
       toolbarSize := WebShell.toolbarSizeSetting (natField request "toolbarSize" old.toolbarSize),
+      haptics := (match request.field? "haptics" with | some (.bool b) => b | _ => old.haptics),
       tlsRoots := (match request.field? "tlsRoots" with
         | some (.string v) => tlsRootsSetting v
         | _ => old.tlsRoots), modified := now }
@@ -1169,6 +1176,24 @@ theorem toolbarSizeCommand_untrusted (name argument : String) :
 #print axioms toolbarSizeCommand_untrusted
 #guard (toolbarSizeCommand false true "toolbar-size" "133").isSome && (toolbarSizeCommand true false "toolbar-size" "big").isNone
 #guard (toolbarSizeCommand false false "toolbar-size" "133").isNone
+
+/-- Haptics are turned on or off from Settings or the address bar (`foafnaut://haptics/on`,
+`:haptics toggle`; issue 1609). -/
+def hapticsCommand (typed onSettings : Bool) (name argument : String) : Option Json :=
+  if name == "haptics" && (typed || onSettings) && ["on", "off", "toggle", ""].contains argument then
+    some (.object [("action", .string "haptics"), ("argument", .string (if argument.isEmpty then "toggle" else argument)),
+      ("refreshSettings", .bool onSettings)])
+  else none
+
+/-- Authority invariant.
+Says: A page outside Settings cannot turn haptics on or off by link.
+Does not say: That the host correctly reports committed page identity or typed input. -/
+theorem hapticsCommand_untrusted (name argument : String) :
+    hapticsCommand false false name argument = none := by
+  simp [hapticsCommand]
+
+#print axioms hapticsCommand_untrusted
+#guard (hapticsCommand false true "haptics" "on").isSome && (hapticsCommand false false "haptics" "on").isNone
 
 /-- The new sound value for an argument: "on", "off" or "toggle". -/
 def chooseSound (current : Bool) (argument : String) : Option Bool :=
@@ -1505,7 +1530,7 @@ def desktopRuntimeFields (settings : Settings) : List (String × Json) :=
     ("sound",.bool settings.sound),("textSize",num settings.textSize),
     ("textSizeLabel",.string (WebSelection.textSizeLabel settings.textSize)),
     -- The chrome settings that the host puts in each `shell` (issue 1609).
-    ("toolbar",.object [("toolbarSize",num settings.toolbarSize)])]
+    ("toolbar",.object [("toolbarSize",num settings.toolbarSize),("haptics",.bool settings.haptics)])]
 
 /-- A whole profile transaction, using the existing WebState operations and
 the original JSON-LD bodies. Reads and skipped visits give no new snapshot. -/
@@ -1639,6 +1664,11 @@ def profileTransaction (request : Json) : Except String String := do
       pure [("siteTextSizes", siteTextSizesJson
         (setSiteTextSize settingsNow.siteTextSizes (WebFeeds.hostOf site) n settingsNow.textSize))]
     else pure []
+  let hapticsFields ← if action == "haptics" then
+    match chooseBoring (storedSettings resources).haptics (str request "argument") with
+    | some choice => pure [("haptics", Json.bool choice)]
+    | none => throw "haptics must be on, off or toggle"
+    else pure []
   let toolbarFields ← if action == "toolbarSize" then
       match (str request "argument").toNat? with
       | some n => pure [("toolbarSize", num (WebShell.toolbarSizeSetting n))]
@@ -1647,7 +1677,7 @@ def profileTransaction (request : Json) : Except String String := do
   let stateAction ←
     if theme.isSome || action == "textZoom" || action == "textSize" || action == "textSizePinch" || action == "search" || action == "encoding" ||
         action == "scripts" || action == "permitAudio" || action == "tlsRoots" ||
-        action == "storageRoot" || action == "boringMode" || action == "sound" || action == "toolbarSize" then pure "stateSettings"
+        action == "storageRoot" || action == "boringMode" || action == "sound" || action == "toolbarSize" || action == "haptics" then pure "stateSettings"
     else if action == "visit" then pure "stateVisit"
     else if action == "bookmark" then pure "stateBookmark"
     else if action == "unbookmark" then pure "stateUnbookmark"
@@ -1657,7 +1687,7 @@ def profileTransaction (request : Json) : Except String String := do
     ("from", .string (str request "from")), ("now", num (natField request "now"))] ++
     (if tags.isEmpty then [] else [("tags", .array (tags.map .string))]) ++
     (theme.toList.map fun choice => ("theme", .string choice)) ++
-    search ++ encoding ++ scripts ++ audio ++ tlsRoots ++ pod ++ boring ++ sound ++ textSizeFields ++ toolbarFields ++
+    search ++ encoding ++ scripts ++ audio ++ tlsRoots ++ pod ++ boring ++ sound ++ textSizeFields ++ toolbarFields ++ hapticsFields ++
     (if action == "textZoom" then
       [("textZoom", num (natField request "textZoom")), ("textZoomUnit", num (natField request "textZoomUnit"))] else [])
   let plan ← runProfileOp stateAction (.object fields)
@@ -1820,7 +1850,7 @@ private def starredAnswer (snapshot url : String) : Option String :=
         ("tlsRoots",.string "platform"),("remotePod",.string ""),("feeds",.array (WebFeeds.defaults.map fun (u, n) => .object [("url",.string u),("name",.string n)])),
         ("scripts",.string "quickjs"),("permitAudio",.bool false),("boringMode",.bool true),("sound",.bool true),
         ("textSize",num 100),("textSizeLabel",.string "Text size: 100%"),
-        ("toolbar",.object [("toolbarSize",num 100)]),
+        ("toolbar",.object [("toolbarSize",num 100),("haptics",.bool false)]),
         ("diagnostics",.array [])]).toString &&
     ((readProfile saved).toOption.bind (·.lookup settingsPath) >>= parse).map
       (fun json => let next := Settings.ofDoc json; (next.theme, next.scripts)) == some ("arcade", "quickjs")
@@ -1830,11 +1860,11 @@ private def starredAnswer (snapshot url : String) : Option String :=
 #guard
   match (profileTransaction (.object [("action",.string "toolbarSize"),("argument",.string "166")])).toOption >>= parse with
   | some answer =>
-    answer.field? "toolbar" == some (.object [("toolbarSize",num 166)]) &&
+    answer.field? "toolbar" == some (.object [("toolbarSize",num 166),("haptics",.bool false)]) &&
     (match answer.field? "snapshot" with
      | some (.string saved) =>
        (profileTransaction (.object [("action",.string "desktopSettingsRead"),("snapshot",.string saved)])).toOption.any
-         (·.contains "\"toolbar\":{\"toolbarSize\":166}")
+         (·.contains "\"toolbar\":{\"toolbarSize\":166,\"haptics\":false}")
      | _ => false)
   | none => false
 #guard (profileTransaction (.object [("action",.string "toolbarSize"),("argument",.string "big")])).toOption.isNone

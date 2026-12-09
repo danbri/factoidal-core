@@ -580,6 +580,10 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
                 // Lean chose the store (WebPod.tokenStore): "file" on Android.
                 if ("file".equals(o.optString("store"))) writePodToken(o.getString("podToken"));
                 else Log.e(TAG, "{\"foafnautAndroid\":{\"podToken\":\"no store\"}}");
+            } else if (o.has("haptic")) {
+                // A haptic that the engine asks for on a press, with "Haptics: on" (issue 1609).
+                // VIRTUAL_KEY is the feedback of a key of the system navigation bar.
+                if (page != null) page.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
             } else if (o.has("share")) {
                 Intent send = new Intent(Intent.ACTION_SEND);
                 send.setType("text/plain");

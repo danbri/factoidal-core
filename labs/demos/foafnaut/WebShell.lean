@@ -146,6 +146,9 @@ structure Shell where
   https://github.com/danbri/factoidal-core/issues/1609): every measure of the chrome is drawn with
   `toolbarUnit`. -/
   toolbarSize : Nat := 100
+  /-- The setting "Haptics: on" (issue 1609): a press on a control asks the host for a haptic
+  (`pressHaptic`). Off unless the profile says on. -/
+  haptics : Bool := false
   deriving Repr, BEq
 
 private structure Theme where
@@ -229,19 +232,19 @@ def toolbarSizeLabel (n : Nat) : String := s!"Toolbar size: {n}%"
 Says: at toolbar size 100 the chrome pixel is the device scale (no change from before issue 1609).
 Does not say: which size a person finds right for a screen. -/
 theorem toolbarUnit_default (scale : Nat) (h : 0 < scale) : toolbarUnit scale 100 = scale := by
-  simp only [toolbarUnit, toolbarSizeSetting]
-  have : max 1 scale = scale := by omega
-  rw [this]
+  have e1 : toolbarSizeSetting 100 = 100 := by decide
+  have e2 : max 1 scale = scale := by omega
+  simp only [toolbarUnit, e1, e2]
   omega
 
 /-- Kind: presentation.
 Says: a larger toolbar size never draws a smaller chrome pixel.
 Does not say: that two different sizes draw different chrome pixels (they are rounded). -/
 theorem toolbarUnit_mono (scale : Nat) {a b : Nat} (h : a ≤ b) : toolbarUnit scale a ≤ toolbarUnit scale b := by
-  simp only [toolbarUnit, toolbarSizeSetting]
-  have : max 1 scale * max 100 (min 200 a) ≤ max 1 scale * max 100 (min 200 b) :=
-    Nat.mul_le_mul_left _ (by omega)
-  have := Nat.div_le_div_right (c := 100) (Nat.add_le_add_right this 50)
+  unfold toolbarUnit
+  have hs : toolbarSizeSetting a ≤ toolbarSizeSetting b := by unfold toolbarSizeSetting; omega
+  have hm := Nat.mul_le_mul_left (max 1 scale) hs
+  have hd := Nat.div_le_div_right (c := 100) (Nat.add_le_add_right hm 50)
   omega
 
 #print axioms toolbarUnit_default
@@ -2801,6 +2804,42 @@ def toolbarSettingsHTML (size scale : Nat) : String :=
 -- A size saved on a scale-3 screen shows the size drawn on a scale-2 screen.
 #guard (toolbarSettingsHTML 133 2).contains "Toolbar size: 150%"
 
+/-! ### Haptics (issue 1609)
+
+Owner, 2026-12-09: "If the underlying platform allows for haptics, those should be an option
+(again in Settings)." The engine asks; the host plays the haptic with the OS
+(`UIImpactFeedbackGenerator` on iOS, `HapticFeedbackConstants.VIRTUAL_KEY` on Android). -/
+
+/-- The haptic of a press on `control`: "press" when "Haptics: on" and the control can be pressed
+now (`pressable`), else none. -/
+def pressHaptic (s : Shell) (control : Option String) : Option String :=
+  if s.haptics && control.any (pressable s) then some "press" else none
+
+/-- Kind: authority.
+Says: with "Haptics: off" no press asks for a haptic.
+Does not say: that the OS plays the haptic, or that the device has a haptic engine. -/
+theorem pressHaptic_off (s : Shell) (control : Option String) :
+    pressHaptic {s with haptics := false} control = none := by
+  simp [pressHaptic]
+
+#print axioms pressHaptic_off
+#guard pressHaptic {haptics := true} (some "reload") == some "press"
+#guard pressHaptic {haptics := true} (some "back") == none && pressHaptic {haptics := true} none == none
+#guard pressHaptic {} (some "reload") == none
+
+/-- The state label of the haptics setting: "Haptics: on" or "Haptics: off". -/
+def hapticsLabel (on : Bool) : String := if on then "Haptics: on" else "Haptics: off"
+
+/-- The haptics item of Settings: only on a platform whose OS gives haptics ("ios", "android"). -/
+def hapticsSettingsHTML (platform : String) (on : Bool) : String :=
+  if platform != "ios" && platform != "android" then "" else
+  "<p><strong>" ++ hapticsLabel on ++ "</strong> · <a href=\"foafnaut://haptics/" ++ (if on then "off" else "on") ++
+    "\">Turn haptics " ++ (if on then "off" else "on") ++ "</a></p><p class=\"dim\">With haptics on, a press on " ++
+    "a button of the toolbar gives a light tap.</p>"
+
+#guard hapticsSettingsHTML "linux" true == ""
+#guard (hapticsSettingsHTML "ios" false).contains "<strong>Haptics: off</strong> · <a href=\"foafnaut://haptics/on\">Turn haptics on</a>"
+
 /-- Settings for the native renderer. Lean supplies the selected TLS choice and
 the choices offered by the reported transport capabilities. -/
 def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Bool)
@@ -2811,7 +2850,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     (podState : String := "") (podInUse : Bool := false) (tokenStore : String := "keychain")
     (platform : String := "ios") (sound : Bool := true) (textSize : Nat := 100)
     (osTextLabel : String := "") (podLastTry : String := "") (toolbarSize : Nat := 100)
-    (scale : Nat := 1) : String :=
+    (scale : Nat := 1) (haptics : Bool := false) : String :=
   -- The first item (owner, 2026-12-07): the state with a colon, then the change as a link.
   let boring := "<p><strong>" ++ (if boringMode then "Boring mode: on" else "Boring mode: off") ++
     "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
@@ -2832,7 +2871,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     (if osTextLabel.isEmpty then "The system text size multiplies it." else "The system text size (" ++ osTextLabel ++ ") multiplies it.") ++ "</p>"
   -- The fourth item (issue https://github.com/danbri/factoidal-core/issues/1609), after the text
   -- size: the size of the chrome, one step for each whole chrome pixel at this device scale.
-  let toolbarItem := toolbarSettingsHTML toolbarSize scale
+  let toolbarItem := toolbarSettingsHTML toolbarSize scale ++ hapticsSettingsHTML platform haptics
   -- One-of-N choices are radio rows (`WebRuntimeSettings.radioHTML`; owner, 2026-12-07).
   let trust := match tlsRoots with
     | none => ""
@@ -3601,7 +3640,7 @@ def Shell.ofJson (j : JSON.Json) : Shell :=
     scale := max 1 (nat j "scale" 1),theme := str j "theme" "next",pages := nat j "pages",script := str j "script" "",
     dark := flag j "dark", bookmarks := flag j "bookmarks", bookmarked := flag j "bookmarked",
     platform := str j "platform", boringMode := j.field? "boringMode" != some (.bool false),
-    toolbarSize := toolbarSizeSetting (nat j "toolbarSize" 100),
+    toolbarSize := toolbarSizeSetting (nat j "toolbarSize" 100), haptics := flag j "haptics",
     scroll := nat j "scroll", pressed := str j "pressed",
     collapse := min 100 (nat j "collapse"), collapsible := flag j "collapsible",
     swipe := match j.field? "swipe" with
