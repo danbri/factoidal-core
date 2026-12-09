@@ -190,6 +190,25 @@ structure Auxiliary where
   closed : Bool := false
   deriving Repr, BEq, Inhabited
 
+/-- A mutation record (DOM §4.3.2 "queue a mutation record") of a change that Lean made to
+the tree with no script call: the editing commands (`DomOps.editRun`). The page's glue reads
+them (op 157) and queues them for its observers, as it does for the changes it makes itself.
+`kind` 0 is `childList`, 1 `characterData`, 2 `attributes`. -/
+structure MutationRec where
+  kind : Nat
+  target : Nat
+  added : Array Nat := #[]
+  removed : Array Nat := #[]
+  prev : Option Nat := none
+  next : Option Nat := none
+  name : String := ""
+  old : Option String := none
+  deriving Repr, BEq, Inhabited
+
+/-- The most mutation records the host keeps before the glue reads them: more are dropped,
+oldest first kept (an observer then misses the rest, as a full queue would). -/
+def mutationLimit : Nat := 65536
+
 /-- The host's state: the arena and what the page asked for. -/
 structure State where
   dom : Dom
@@ -296,6 +315,11 @@ structure State where
   styling flag, the default paragraph separator, design mode, and the state and value
   overrides of the active range. -/
   edit : L4Factoidal.DOM.Editing.Flags := {}
+  /-- The mutation records of Lean's own changes that the glue has not read yet (op 157). -/
+  mutations : Array MutationRec := #[]
+  /-- A MutationObserver of the page observes a node (the glue said so, op 157 `o`): only
+  then does Lean make records of its own changes. -/
+  observing : Bool := false
   deriving Inhabited
 
 /-- Bounds, as in `WebRenderScript`. A string a script gives the DOM (text, an attribute

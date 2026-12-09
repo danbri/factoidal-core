@@ -1549,7 +1549,9 @@ def insertText (value : String) : M Unit := do
     -- each character deletes the (now collapsed) selection first, as the draft's recursion does
     deleteSelection (stripWrappers := false)
     if !(← rd startIsEditable) then return
-    if c == '\n' then insertParagraph else insertChar c
+    -- a newline runs the insertParagraph command, which keeps the overrides (the editing
+    -- draft, insertText step 4; WPT editing/other/insertparagraph-with-white-space-style)
+    if c == '\n' then let _ ← preservingOverrides (do insertParagraph; return true) else insertChar c
 
 /-- An inline editing host that is the only content of its line: the nearest visible node
 before it is none, a block or a `br`, and the nearest visible node after it is none or a

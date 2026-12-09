@@ -4105,6 +4105,24 @@
     childList(p, moved, [child], prev, next);
     return r;
   };
+  // The changes Lean made to the tree with no call of this glue (the editing commands, a
+  // key's edit): Lean keeps their records (Hosts.Dom.MutationRec) and they are queued here,
+  // after the command and before any script that Lean runs next (dispatch, call).
+  let leanObserving = false;
+  const leanMutations = () => {
+    if (!leanObserving) return;
+    const t = n.query(0, 157, '');
+    if (typeof t !== 'string' || t === '') return;
+    const list = s => s === '' ? [] : s.split(' ').map(Number);
+    const sib = s => s === '' ? -1 : Number(s);
+    for (const line of t.split('\u0001')) {
+      const [kind, target, added, removed, prev, next, name, old] = line.split('\u0000');
+      const id = Number(target), oldValue = old === undefined || old === '' ? null : old.slice(1);
+      if (kind === '0') childList(id, list(added), list(removed), sib(prev), sib(next));
+      else if (kind === '1') queueRecord('characterData', id, { oldValue });
+      else queueRecord('attributes', id, { attributeName: name, attributeNamespace: null, oldValue }, name);
+    }
+  };
   class MutationObserver {
     constructor(callback) {
       if (typeof callback !== 'function') throw new TypeError("parameter 1 is not of type 'MutationCallback'");
@@ -4129,6 +4147,8 @@
         existing.options = options;
       } else list.push({ observer: this, options });
       observed.set(id, list); observerState.get(this).nodes.add(id);
+      // from now on Lean makes records of the changes it makes itself (op 157)
+      if (!leanObserving) { leanObserving = true; n.query(0, 157, 'o'); }
     }
     disconnect() {
       const st = observerState.get(this);
@@ -16558,6 +16578,7 @@
         if (!controlInEditable(control)) return false;
       }
       const r = selChanging(() => editQuery(175, String(commandId) + '\u0000' + String(value)))().split('\u0000');
+      leanMutations();
       if (r[0] !== '1') return false;
       if (r.length > 2) {
         // the `input` event of the command (the draft's step 7; no `beforeinput`, as browsers)
@@ -21396,6 +21417,7 @@
     },
     // Lean runs a timer (target -1) or an animation frame callback (target -2, `arg` the time).
     call(id, target, arg) {
+      leanMutations();
       const f = callbacks.get(id);
       if (!f) return '';
       try { if (target === -2) f(arg); else f(); } catch (e) { report(e); }
@@ -21435,6 +21457,7 @@
     },
     // Lean dispatches an event of the user agent at a node, the document (0) or the window.
     dispatch(target, type, flags) {
+      leanMutations();
       // not an event: the default action of a press, which only Lean asks for
       if (type === '@focus') { pressFocus(target); return ''; }
       // user activation (HTML §6.4.1; Lean decided, WebDriver.Input.activates): the close

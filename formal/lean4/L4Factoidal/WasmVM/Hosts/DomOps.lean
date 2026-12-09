@@ -480,6 +480,53 @@ def eventHandlerLike (name : String) : Bool :=
 #guard eventHandlerLike "onclick" && eventHandlerLike "onx" && !eventHandlerLike "on" &&
   !eventHandlerLike "onClick" && !eventHandlerLike "xon" && !eventHandlerLike "on-x" && !eventHandlerLike "one1"
 
+/-- The mutation records (DOM §4.3.2) of a primitive change of the editing algorithms, from
+the arena before (`b`) and after (`a`) it, in the order the DOM's algorithms queue them:
+"insert" moves the nodes out of their old parent or fragment first (DOM §4.2.3 "remove"),
+then adds them; `splitText` adds the new node, then replaces the data (DOM §4.11 step 7). -/
+def primRecords (b a : Dom) : L4Factoidal.DOM.Editing.Prim → Array MutationRec
+  | .insertBefore parent node _ =>
+    let frag := (b.get node).type == .fragment
+    let moved := if frag then (b.get node).kids else #[node]
+    let out : Array MutationRec :=
+      if frag then (if moved.isEmpty then #[] else #[{ kind := 0, target := node, removed := moved }])
+      else match (b.get node).parent with
+        | some op => #[{ kind := 0, target := op, removed := #[node], prev := b.previousSibling node, next := b.nextSibling node }]
+        | none => #[]
+    match moved[0]?, moved.back? with
+    | some f, some l => out.push { kind := 0, target := parent, added := moved, prev := a.previousSibling f, next := a.nextSibling l }
+    | _, _ => out
+  | .remove parent node =>
+    #[{ kind := 0, target := parent, removed := #[node], prev := b.previousSibling node, next := b.nextSibling node }]
+  | .setAttr node name _ =>
+    #[{ kind := 2, target := node, name, old := ((b.get node).attrs.find? (·.qname == name)).map (·.value) }]
+  | .removeAttr node name =>
+    match (b.get node).attrs.find? (·.qname == name) with
+    | some x => #[{ kind := 2, target := node, name, old := some x.value }]
+    | none => #[]
+  | .replaceData node _ _ _ => #[{ kind := 1, target := node, old := some (b.get node).data }]
+  | .splitText node _ r =>
+    let data : MutationRec := { kind := 1, target := node, old := some (b.get node).data }
+    match (a.get r).parent with
+    | some p => #[{ kind := 0, target := p, added := #[r], prev := a.previousSibling r, next := a.nextSibling r }, data]
+    | none => #[data]
+  | _ => #[]
+
+/-- The text of mutation records for the glue (op 157): one record a line (U+0001 between
+them), fields separated by U+0000: the kind, the target, the added and the removed nodes
+(numbers separated by spaces), the previous and next sibling (empty when none), the
+attribute name, and the old value with a leading `=` (empty when none). -/
+def mutationsText (rs : Array MutationRec) : String :=
+  let nums := fun (xs : Array Nat) => " ".intercalate (xs.toList.map toString)
+  let opt := fun (x : Option Nat) => match x with | some k => toString k | none => ""
+  "\x01".intercalate (rs.toList.map fun r =>
+    "\x00".intercalate [toString r.kind, toString r.target, nums r.added, nums r.removed, opt r.prev,
+      opt r.next, r.name, match r.old with | some v => "=" ++ v | none => ""])
+
+#guard mutationsText #[{ kind := 0, target := 3, added := #[5, 6], prev := some 4 },
+    { kind := 2, target := 5, name := "style", old := some "" }] ==
+  "0\x003\x005 6\x00\x004\x00\x00\x00\x012\x005\x00\x00\x00\x00\x00style\x00="
+
 /-- Op `op` of `node_query` from 100, on the node or range number `id`, with argument `q`.
 
 Ranges: 100 a new range of document `id` (its number); 101 the range: "startNode
@@ -795,6 +842,15 @@ def domOpM (id op : Nat) (q : String) : Op String := do
     -- the property names of a computed style (`ComputedGeneric.namesText`): the page
     -- reads the value of the k-th name with measure op 200 + k
     return L4Factoidal.Rendering.ComputedGeneric.namesText
+  | 157 =>
+    -- the mutation records of Lean's own changes (`MutationRec`), read once: the glue
+    -- queues them for the page's observers; `o` says that an observer observes a node
+    if q == "o" then
+      modify fun s => { s with observing := true }
+      return ""
+    let rs := (← get).mutations
+    modify fun s => { s with mutations := #[] }
+    return mutationsText rs
   | 156 =>
     -- Geometry Interfaces 1: the matrices of DOMMatrix and the points they transform
     -- (`Rendering.Geometry.answer`)
@@ -1324,7 +1380,14 @@ def editRun {α : Type} (ix : L4Factoidal.Rendering.CSS.RuleIndex) (prog : L4Fac
     | .createElement _ r | .createText _ r | .splitText _ _ r | .cloneNode _ _ r | .createFragment r =>
       if r != (← dom).size then throw (-5)
     | _ => pure ()
-    exec (primCommand 0 p)
+    if (← get).observing then
+      -- the arena before the change is kept for its records only when an observer reads them
+      let b ← dom
+      exec (primCommand 0 p)
+      let rs := primRecords b (← dom) p
+      if !rs.isEmpty then
+        modify fun s => if s.mutations.size + rs.size > mutationLimit then s else { s with mutations := s.mutations ++ rs }
+    else exec (primCommand 0 p)
   if !log.isEmpty && (← dom).size != size then throw (-5)
   match active with
   | some r =>

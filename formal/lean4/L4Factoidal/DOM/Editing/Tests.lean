@@ -140,6 +140,9 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
 -- with the separator `p`, a line that holds an inline `div` or `p` is wrapped in a `div`
 #guard run "<p style=\"display:inline\">a[]bc</p>" [("defaultparagraphseparator", "p"), ("insertparagraph", "")] ==
   "<div><p style=\"display:inline\">a</p></div><div><p style=\"display:inline\">bc</p></div>"
+-- an override is kept across a newline of insertText (editing/other/insertparagraph-with-white-space-style)
+#guard run "<div>abc[]</div>" [("italic", ""), ("inserttext", "\n"), ("inserttext", "def")] ==
+  "<div>abc</div><div><i>def</i></div>"
 -- nothing inside a `select` is edited (editing/other/editing-around-select-element.tentative.html)
 #guard run "<p>abc</p><select><option>d[]ef</option></select>" [("delete", "")] ==
   "<p>abc</p><select><option>def</option></select>"
