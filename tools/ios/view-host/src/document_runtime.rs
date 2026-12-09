@@ -1248,6 +1248,23 @@ mod tests {
         Ok(())
     }
 
+    /// Expected failure: the iOS and Android hosts do not yet load the frame navigations that
+    /// Lean gives with `navigations:true` (the desktop does: `native-core` `frames.rs`), so a
+    /// frame with a URL stays `about:blank` here
+    /// (https://github.com/danbri/factoidal-core/issues/1537). When the start request asks for
+    /// them, this test fails: remove `should_panic` and close the iOS part of the issue.
+    #[test]
+    #[should_panic(expected = "issue 1537")]
+    fn a_network_document_asks_lean_for_frame_navigations() {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut runtime = DocumentRuntime::with_resources(Default::default())
+            .with_network(fake_network(seen));
+        let mut page = Page::default();
+        network_start(&mut page, &mut runtime, fetch_turn(7)).expect("start");
+        let request = &page.calls.last().unwrap().1;
+        assert_eq!(request["navigations"], true, "issue 1537");
+    }
+
     #[test]
     fn a_synchronous_effect_is_answered_before_the_turn_is_taken() -> Result<()> {
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
