@@ -2378,10 +2378,11 @@ private def demoPages : String := "https://danbri.github.io/factoidal/web/hub/fo
 private def publishedDemoLink (source file : String) : String :=
   source.replace ("href=\"" ++ file ++ "\"") ("href=\"" ++ demoPages ++ file ++ "\"")
 
-/-- The pages folder files that the new tab page links: the demo index, the showcase demos
-(issue https://github.com/danbri/factoidal-core/issues/1562) and the sound and game pages. -/
+/-- The pages folder files that the new tab page links: the demo index, the portfolio (issue
+https://github.com/danbri/factoidal-core/issues/1570), the showcase demos (issue
+https://github.com/danbri/factoidal-core/issues/1562) and the sound and game pages. -/
 def newTabDemoFiles : List String :=
-  ["index.html", "particle-rex.html", "tone.html", "portfolio.html", "showcase-dashboard.html",
+  ["index.html", "particle-rex.html", "tone.html", "portfolio/index.html", "portfolio.html", "showcase-dashboard.html",
    "showcase-dataviz.html", "books-xslt4.xml", "showcase-lettering.html", "showcase-scripts.html",
    "showcase-emoji.html", "canvas-chart.html", "wordmarks.html", "spinal-tap-sparql.html"]
 
