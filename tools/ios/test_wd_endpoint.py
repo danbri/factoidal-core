@@ -126,8 +126,9 @@ def engine_cases(lib_path):
     check("a wrong secret is refused", wrong.get("status") not in (None, 200), json.dumps(wrong)[:300])
     check("the client still gets 200 after 4 refusals", get(s, secret, "status").get("status") == 200)
 
-    # Perform Actions, Release Actions and Take Screenshot answer "unsupported operation" (issue 1386):
-    # the endpoint does not yet give them the host's input path and frame. Each passes when it answers 200.
+    # Perform Actions and Release Actions go to the engine's input path (issue 1547); this session
+    # has no page, so they answer "no such window". Take Screenshot answers "unsupported operation"
+    # (issue 1386): the endpoint does not yet have the host's frame. It passes when it answers 200.
     s = lib.web_session_new()
     secret = start(s, PHONE, MAC).get("secret", "")
 
@@ -146,7 +147,11 @@ def engine_cases(lib_path):
         for name, method, path, body in [
                 ("Perform Actions", "POST", "session/%s/actions" % sid,
                  json.dumps({"actions": [{"type": "none", "id": "n", "actions": [{"type": "pause", "duration": 0}]}]})),
-                ("Release Actions", "DELETE", "session/%s/actions" % sid, ""),
+                ("Release Actions", "DELETE", "session/%s/actions" % sid, "")]:
+            got = call(method, path, body)
+            check(name + " with no page answers 'no such window'", "no such window" in str(got.get("body", "")),
+                  json.dumps(got)[:300])
+        for name, method, path, body in [
                 ("Take Screenshot", "GET", "session/%s/screenshot" % sid, "")]:
             got = call(method, path, body)
             detail = json.dumps(got)[:300]

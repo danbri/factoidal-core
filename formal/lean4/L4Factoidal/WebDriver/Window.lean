@@ -28,7 +28,53 @@ structure State where
   y : Int := 0
   width : Nat := 800
   height : Nat := 600
+  /-- The other open top-level browsing contexts (New Window, §11.5). The engine shows the
+  page of one window, the current one; the page of another window is not kept, so switching
+  to it gives a new document (`switched`). -/
+  others : List String := []
+  /-- The current window was closed (Close Window, §11.3): the commands that need it are
+  `no such window` until Switch To Window selects an open one. -/
+  closed : Bool := false
+  /-- The number of the next window handle. -/
+  next : Nat := 2
   deriving DecidableEq, Repr, Inhabited
+
+/-- The window of a new session (New Session, §8.1): the window that the engine shows, open,
+with no other. -/
+def State.fresh (w : State) : State := { w with others := [], closed := false }
+
+def noWindow : Error := { code := .noSuchWindow, message := "no such window" }
+
+/-- The handles of the open windows (§11.4): the current one, unless it was closed, then the
+others. -/
+def State.handles (w : State) : List String := (if w.closed then [] else [w.handle]) ++ w.others
+
+/-- The command may run while the current window is closed: Get Window Handles and Switch To
+Window (§11.4, §11.6), which do not need a current window. -/
+def freeOfWindow (c : Command) : Bool :=
+  c == .getWindowHandles || c == .switchToWindow || c == .deleteSession || c == .getTimeouts ||
+    c == .setTimeouts || c == .status
+
+/-- Switch To Window changed the current window: the host shows that window's page, which is
+a new document. -/
+def switched (old new : State) : Bool := old.handle != new.handle
+
+/-- Switch To Window (§11.6). -/
+def switchTo (w : State) (h : String) : Except Error State :=
+  if h == w.handle && !w.closed then .ok w
+  else if w.others.contains h then
+    .ok { w with handle := h, closed := false, others := (w.others.erase h) ++ (if w.closed then [] else [w.handle]) }
+  else .error noWindow
+
+/-- New Window (§11.5): a new handle; the current window stays current. The body's `type`
+must be a string or null. -/
+def newWindow (w : State) (body : Json) : Except Error (State × Json) :=
+  match body.field? "type" with
+  | none | some .null | some (.string _) =>
+    let h := "foafnaut-window-" ++ toString w.next
+    .ok ({ w with others := w.others ++ [h], next := w.next + 1 },
+      .object [("handle", .string h), ("type", .string "tab")])
+  | some _ => .error { code := .invalidArgument, message := "type is not a string" }
 
 def State.rectJson (w : State) : Json :=
   .object [("x", .number (toString w.x)), ("y", .number (toString w.y)),
@@ -66,13 +112,23 @@ def noAlert : Error := { code := .noSuchAlert, message := "no user prompt is ope
 /-- The answer of a window command, and the window after it; `none` for a command of the
 page. -/
 def answer (w : State) (c : Command) (body : Json) : Option (State × Except Error Json) :=
+  if w.closed && !freeOfWindow c then some (w, .error noWindow) else
   match c with
   | .getWindowHandle => some (w, .ok (.string w.handle))
-  | .getWindowHandles => some (w, .ok (.array [.string w.handle]))
+  | .getWindowHandles => some (w, .ok (.array (w.handles.map .string)))
   | .switchToWindow =>
-    some (w, match body.field? "handle" with
-      | some (.string h) => if h == w.handle then .ok .null else .error { code := .noSuchWindow, message := "no such window" }
-      | _ => .error (bad "handle is not a string"))
+    match body.field? "handle" with
+    | some (.string h) => match switchTo w h with
+      | .ok w' => some (w', .ok .null)
+      | .error e => some (w, .error e)
+    | _ => some (w, .error (bad "handle is not a string"))
+  | .newWindow =>
+    match newWindow w body with
+    | .ok (w', j) => some (w', .ok j)
+    | .error e => some (w, .error e)
+  | .closeWindow =>
+    let w' := { w with closed := true }
+    some (w', .ok (.array (w'.handles.map .string)))
   | .getWindowRect => some (w, .ok w.rectJson)
   | .setWindowRect =>
     match setRect w body with
@@ -84,31 +140,43 @@ def answer (w : State) (c : Command) (body : Json) : Option (State × Except Err
 
 /-! ## Theorems -/
 
-theorem handles_one (w : State) (b : Json) :
-    answer w .getWindowHandles b = some (w, .ok (.array [.string w.handle])) := rfl
+/-- One window. Says: with no other window open, Get Window Handles is the current one. -/
+theorem handles_one (w : State) (b : Json) (ho : w.others = []) (hc : w.closed = false) :
+    answer w .getWindowHandles b = some (w, .ok (.array [.string w.handle])) := by
+  simp [answer, State.handles, ho, hc]
 
-theorem switch_own (w : State) (b : Json) (h : b.field? "handle" = some (.string w.handle)) :
-    answer w .switchToWindow b = some (w, .ok .null) := by
-  simp [answer, h]
+theorem switch_own (w : State) (b : Json) (h : b.field? "handle" = some (.string w.handle))
+    (hc : w.closed = false) : answer w .switchToWindow b = some (w, .ok .null) := by
+  simp [answer, h, switchTo, hc]
 
+/-- Unknown handles. Says: switching to a handle that is not an open window is an error and
+changes nothing. -/
 theorem switch_other (w : State) (b : Json) (o : String) (h : b.field? "handle" = some (.string o))
-    (hne : o ≠ w.handle) : ∃ e, answer w .switchToWindow b = some (w, .error e) := by
-  simp [answer, h, hne]
+    (hne : o ≠ w.handle) (hn : w.others.contains o = false) :
+    ∃ e, answer w .switchToWindow b = some (w, .error e) := by
+  have hn' : o ∉ w.others := by simpa using hn
+  by_cases hc : w.closed <;> simp [answer, h, hne, switchTo, hn', hc, freeOfWindow]
 
-theorem prompt_none (w : State) (b : Json) (c : Command)
+/-- Closed windows. Says: after Close Window, every command but Get Window Handles, Switch To
+Window and the session's own is `no such window`. -/
+theorem closed_noWindow (w : State) (b : Json) (c : Command) (hc : w.closed = true) (hf : freeOfWindow c = false) :
+    answer w c b = some (w, .error noWindow) := by
+  simp [answer, hc, hf]
+
+theorem prompt_none (w : State) (b : Json) (c : Command) (hw : w.closed = false)
     (hc : c = .dismissAlert ∨ c = .acceptAlert ∨ c = .getAlertText ∨ c = .sendAlertText) :
     answer w c b = some (w, .error noAlert) := by
-  rcases hc with rfl | rfl | rfl | rfl <;> rfl
+  rcases hc with rfl | rfl | rfl | rfl <;> simp [answer, hw]
 
 /-- A failed Set Window Rect changes nothing. -/
-theorem setRect_bad (w : State) (b : Json) (e : Error) (h : setRect w b = .error e) :
+theorem setRect_bad (w : State) (b : Json) (e : Error) (h : setRect w b = .error e) (hw : w.closed = false) :
     answer w .setWindowRect b = some (w, .error e) := by
-  simp [answer, h]
+  simp [answer, h, hw]
 
 /-- What is set reads back: a rect set from the window's own rect is that rect. -/
-theorem setRect_keeps (w : State) (b : Json) (w' : State) (h : setRect w b = .ok w') :
+theorem setRect_keeps (w : State) (b : Json) (w' : State) (h : setRect w b = .ok w') (hw : w.closed = false) :
     answer w .setWindowRect b = some (w', .ok w'.rectJson) := by
-  simp [answer, h]
+  simp [answer, h, hw]
 
 /-! ## Tests (`webdriver/tests/classic/set_window_rect`) -/
 
@@ -118,5 +186,17 @@ theorem setRect_keeps (w : State) (b : Json) (w' : State) (h : setRect w b = .ok
 #guard (setRect {} (.object [("width", .number "1.5")])).toOption.isNone
 #guard (setRect {} (.object [("width", .string "1")])).toOption.isNone
 #guard (answer {} .getAlertText .null).map (·.2.toOption) == some none
+-- new window, close the current one, switch to the new one
+#guard match answer {} .newWindow (.object []) with
+  | some (w, .ok _) => match answer w .closeWindow (.object []) with
+    | some (w, .ok _) => (answer w .getTitle (.object [])).map (·.2.toOption.isNone) == some true &&
+      (match answer w .switchToWindow (.object [("handle", .string "foafnaut-window-2")]) with
+        | some (w', .ok _) => w'.handles == ["foafnaut-window-2"] && switched w w'
+        | _ => false)
+    | _ => false
+  | _ => false
+#guard match answer {} .newWindow (.object [("type", .bool true)]) with
+  | some (_, .error e) => e.code == .invalidArgument
+  | _ => false
 
 end L4Factoidal.WebDriver.Window

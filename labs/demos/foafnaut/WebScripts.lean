@@ -8,6 +8,12 @@ import L4Factoidal.HTML.CspSource
 import WebRenderScript
 import WebWasm
 import WebShell
+import L4Factoidal.WebDriver.Protocol
+import L4Factoidal.WebDriver.Window
+import L4Factoidal.WebDriver.Carry
+import L4Factoidal.WebDriver.Page
+import L4Factoidal.WebDriver.Cookies
+import L4Factoidal.WebDriver.Prompts
 
 /-!
 # WebScripts: page scripts run by Lean in the Foafnaut engine
@@ -330,6 +336,9 @@ structure Held where
   /-- The WebDriver endpoint, when the test runner started one (`webdriverStart`): the
   gate's configuration (secret, port), the protocol's state and what this browser is. -/
   webdriver : Option (WebDriver.Gate.Config × WebDriver.Protocol.Server × WebDriver.Protocol.Browser × WebDriver.Window.State × WebDriver.Page.Doc) := none
+  /-- The user prompt of the WebDriver session's page that is open (`WebDriver.Prompts`), and
+  the command whose page run opened it; that run was undone and is made again with the answer. -/
+  wdPrompt : Option (WebDriver.Prompts.Open × WebDriver.Protocol.Command × List String × JSON.Json) := none
   /-- The engine's audio output, set by the engine before each call (`WebAudioRun.before`); a
   session started then takes it (`audioLimits`). -/
   audio : AudioEnv := {}
@@ -1571,6 +1580,9 @@ from the document (`WebDriver.Input.resolvePath`). -/
 def refNode (d : DOM.Dom) (ref : String) : Option Nat :=
   if ref.startsWith "path:" then
     WebDriver.Input.resolvePath (fun n => (d.get n).kids) (fun n => (d.get n).shadow) 0 (String.ofList (ref.toList.drop 5))
+  -- `node:N`: the node number of a WebDriver element reference (`WebDriver.Page.actionRefs`)
+  else if ref.startsWith "node:" then
+    (String.ofList (ref.toList.drop 5)).toNat?.bind fun n => if n < d.size then some n else none
   else none
 
 /-- The input sources of an `actions` request: its `text` typed at the keyboard, else its
@@ -2071,6 +2083,59 @@ def withCompositorHost (flag : Bool) (host : Page.Host) : Page.Host :=
   let host := { host with compositorHost := flag }
   if !flag && L4Factoidal.Rendering.Animation.needsFrame host.anim then host.askAnimationFrame else host
 
+/-- The computed role (`role`), the accessible name (`label`) or the accessibility properties
+(`properties`, `nodeProperties`) of node `k` of the page (`HTML.AccessibleRole`,
+`HTML.AccessibleTree`): WebDriver's Get Computed Role and Get Computed Label (§12.4.8,
+§12.4.9). The host after the layout reads that the name needs. -/
+def computedOf (h : Page.Host) (k : Nat) (what : String) : Page.Host × String :=
+  let d := h.dom.dom
+  match what with
+  | "role" => (h, L4Factoidal.HTML.AccessibleRole.computedRole d k)
+  | "label" =>
+    let (host, answers) := h.measured
+    let style : L4Factoidal.HTML.AccessibleRole.NameStyle :=
+      { displayed := fun n => (answers.bind fun f => f n 42 "") != some "none"
+        visible := fun n => (answers.bind fun f => f n 42 "") != some "hidden"
+        allowUnboxedRoot := (answers.bind fun f => f k 42 "label-root") == some "native-unboxed" }
+    (host, L4Factoidal.HTML.AccessibleRole.accessibleName d k style)
+  | "properties" | "nodeProperties" => (h, (L4Factoidal.HTML.AccessibleTree.propertiesIn d k).toString)
+  | _ => (h, "")
+
+/-- A find of WebDriver whose glue found nothing (§12.3.2 step 6, the implicit wait): the page's
+event loop runs a slice of `WebDriver.Page.scriptSlice` ms and the find runs again, at most
+`fuel` times. -/
+def webdriverFindWait (a : LeanJSWorkers.Agents) (fn args frame : String) (text : String) (fuel : Nat) :
+    LeanJSWorkers.Agents × String :=
+  let empty := match JSON.parseJson text with
+    | .ok j => WebDriver.Page.foundNothing j
+    | .error _ => false
+  if !empty then (a, text) else
+  match fuel with
+  | 0 => (a, text)
+  | n + 1 =>
+    let e := LeanJSWorkers.engine
+    let a := (e.advance a ((e.loop a).clock + WebDriver.Page.scriptSlice)).1
+    let (page, v) := a.page.api? "webdriverCall" #[.str fn, .str args, .str "", .str frame]
+    let page := page.runJobs
+    webdriverFindWait { a with page := page } fn args frame (match v with | .str t => t | _ => "") n
+
+/-- WebDriver's Execute Script and Execute Async Script (§13.2): the page's event loop runs in
+slices of `WebDriver.Page.scriptSlice` ms until the script's promise has settled (the glue's
+`webdriverResult` is no longer pending), at most `steps` slices; `none` when it has not settled
+(`script timeout`). `first` is the glue's answer to the start. -/
+def webdriverAwait (a : LeanJSWorkers.Agents) (first : String) (fuel : Nat) : LeanJSWorkers.Agents × Option String :=
+  let pendingNow := match JSON.parseJson first with
+    | .ok j => WebDriver.Page.pending j
+    | .error _ => false
+  if !pendingNow then (a, some first) else
+  match fuel with
+  | 0 => (a, none)
+  | n + 1 =>
+    let e := LeanJSWorkers.engine
+    let a := (e.advance a ((e.loop a).clock + WebDriver.Page.scriptSlice)).1
+    let (page, v) := a.page.api? "webdriverResult" #[]
+    webdriverAwait { a with page := page } (match v with | .str t => t | _ => "") n
+
 /-- A later action on the Lean engine's session (the actions of `act`). -/
 def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action : String) (request : JSON.Json) (id : Nat) (s : LeanJS.Session) (marks : Marks) :
     M (Held × Except String String) := do
@@ -2170,18 +2235,9 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
     let node := if str request "what" == "nodeProperties" then
         (L4Factoidal.HTML.AccessibleTree.ofAccId (str request "element")).bind fun k => if k < d.size then some k else none
       else refNode d (str request "element")
-    let (host, value) := match node, str request "what" with
-      | some k, "role" => (a.page.host, L4Factoidal.HTML.AccessibleRole.computedRole d k)
-      | some k, "label" =>
-        let (host, answers) := a.page.host.measured
-        let style : L4Factoidal.HTML.AccessibleRole.NameStyle :=
-          { displayed := fun n => (answers.bind fun f => f n 42 "") != some "none"
-            visible := fun n => (answers.bind fun f => f n 42 "") != some "hidden"
-            allowUnboxedRoot := (answers.bind fun f => f k 42 "label-root") == some "native-unboxed" }
-        (host, L4Factoidal.HTML.AccessibleRole.accessibleName d k style)
-      | some k, "properties" | some k, "nodeProperties" =>
-        (a.page.host, (L4Factoidal.HTML.AccessibleTree.propertiesIn d k).toString)
-      | _, _ => (a.page.host, "")
+    let (host, value) := match node with
+      | some k => computedOf a.page.host k (str request "what")
+      | none => (a.page.host, "")
     let found := node.isSome
     let reply := (JSON.Json.object [("type", .string "testdriver-complete"),
       ("id", .number (toString ((natField request "id").getD 0))),
@@ -2291,6 +2347,228 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
       { a with page := a.page.setHost { h with web := { h.web with net := { h.web.net with cookies := {} } } } }
   | _ => keep "scriptSession: unknown action"
 
+/-- Perform Actions and Release Actions of the WebDriver endpoint (§15.7, §15.8): the engine's
+trusted input path, as the host's `actions` request (`performInput`). The answer is `null`, or
+the error that WebDriver's actions gave (`inputError`). -/
+def webdriverInput {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (refPrefix : String)
+    (seqs : List JSON.Json) (release : Bool) (text : Option String := none) : M (Held × Except WebDriver.Error JSON.Json) := do
+  match held.leanSession, WebDriver.Page.actionRefs refPrefix 64 (.array seqs) with
+  | none, _ => return (held, .error { code := .noSuchWindow, message := "no page is loaded" })
+  | _, .error e => return (held, .error e)
+  | some (id, s, marks), .ok acts =>
+    -- `text`: typed at the keyboard as Element Send Keys types it (`inputSources`)
+    let req := JSON.Json.object ([("action", .string "actions"), ("session", .number (toString id)),
+      ("actions", acts), ("release", .bool release)] ++ (match text with | some t => [("text", .string t)] | none => []))
+    let (held', turn) ← actLean { held with leanSession := none } "actions" req id s marks
+    match turn with
+    | .error m => return (held', .error { code := .unknownError, message := m })
+    | .ok text =>
+      match JSON.parseJson text with
+      | .ok j =>
+        match j.field? "inputError" with
+        | some err =>
+          let name := match err.field? "error" with | some (.string n) => n | _ => ""
+          let message := match err.field? "message" with | some (.string m) => m | _ => ""
+          return (held', .error { code := (WebDriver.Code.ofName name).getD .unknownError, message })
+        | none => return (held', .ok .null)
+      | .error _ => return (held', .ok .null)
+
+/-- A page command of the WebDriver endpoint (`Protocol.handle` gave it to the page): the
+window's commands (`WebDriver.Window`), the cookies (`WebDriver.Cookies`), then the page's
+(`WebDriver.Page`). The answer, and the URL the host loads when the command navigates. -/
+def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (command : WebDriver.Protocol.Command)
+    (params : List String) (body : JSON.Json) (session : WebDriver.Protocol.Session) :
+    M (Held × Except WebDriver.Error JSON.Json × Option String) := do
+  match held.webdriver with
+  | none => return (held, .error { code := .noSuchWindow, message := "no WebDriver endpoint" }, none)
+  | some (cfg, srv, browser, window, doc) =>
+    let answer : Held → Except WebDriver.Error JSON.Json → Held × Except WebDriver.Error JSON.Json × Option String :=
+      fun held result => (held, result, none)
+    -- the window's own commands (`WebDriver.Window`), then the page's (`WebDriver.Page`)
+    match WebDriver.Window.answer window command body with
+    | some (window', result) =>
+      -- the last window closed ends the session (§11.3 step 5); another window's page is a
+      -- new document
+      let srv := if window'.handles.isEmpty then { srv with session := none } else srv
+      let doc := if WebDriver.Window.switched window window' then doc.navigate "about:blank" else doc
+      return answer { held with webdriver := some (cfg, srv, browser, window', doc) } result
+    | none =>
+    -- the cookie commands on the page's jar (`WebDriver.Cookies`)
+    let cookies := held.leanSession.bind fun (id, s, marks) =>
+      let net := s.host.web.net
+      (WebDriver.Cookies.command command params body (L4Factoidal.Net.Cookies.siteOfUrl doc.url) net.cookies net.now).map
+        fun (jar, r) => ((id, s.setHost { s.host with web := { s.host.web with net := { net with cookies := jar } } }, marks), r)
+    match cookies with
+    | some (ls, r) => return answer { held with leanSession := some ls } r
+    | none =>
+      let step := WebDriver.Page.step doc.url command params body
+      match step with
+      | .reply result => return answer held result
+      | .navigate url =>
+        -- the host loads the URL as the session's page (`start`), then gives this answer;
+        -- Navigate To makes a new history entry, Refresh does not
+        let doc := if command == .refresh then doc.navigate url else doc.visit url
+        return ({ held with webdriver := some (cfg, srv, browser, window, doc) }, .ok .null, some url)
+      | .call fn args finish =>
+        match WebDriver.Page.toWire doc.refPrefix 64 args, held.leanSession with
+        | .error e, _ => return answer held (.error e)
+        | .ok _, none => return answer held (.error { code := .noSuchWindow, message := "no page is loaded" })
+        | .ok wire, some (id, s, marks) =>
+          -- the page's glue runs the function (`webdriverCall`), then the microtasks it queued
+          let (s, v) := s.api? "webdriverCall" #[.str fn, .str wire.toString, .str "", .str (doc.frameArg command)]
+          let s := s.runJobs
+          let text := match v with
+            | .str t => t
+            | _ => "{\"error\":\"unknown error\",\"message\":\"the page gave no answer\"}"
+          -- a find that found nothing is tried again while the implicit wait lasts
+          let (s, workers, text) := if finish == .value then (s, held.leanWorkers, text) else
+            let a : LeanJSWorkers.Agents := { page := s, w := held.leanWorkers, base := held.leanBase }
+            let (a, t) := webdriverFindWait a fn wire.toString (doc.frameArg command) text (WebDriver.Page.implicitSteps session.timeouts.implicit)
+            (a.page, a.w, t)
+          let held := { held with leanWorkers := workers }
+          let result := match JSON.parseJson text with
+            | .ok j => WebDriver.Page.finish doc.refPrefix window.handle finish j
+            | .error _ => .error { code := .unknownError, message := "the page's answer is not JSON" }
+          return answer { held with leanSession := some (id, s, marks) } result
+      | .execute fn args async =>
+        match WebDriver.Page.toWire doc.refPrefix 64 args, held.leanSession with
+        | .error e, _ => return answer held (.error e)
+        | .ok _, none => return answer held (.error { code := .noSuchWindow, message := "no page is loaded" })
+        | .ok wire, some (id, s, marks) =>
+          -- the glue starts the body as a promise job; the page's event loop runs until the
+          -- promise settles or the session's script timeout ends (`webdriverAwait`)
+          let (s, v) := s.api? "webdriverCall" #[.str fn, .str wire.toString, .str (if async then "async" else "sync"), .str (doc.frameArg command)]
+          let s := s.runJobs
+          let a : LeanJSWorkers.Agents := { page := s, w := held.leanWorkers, base := held.leanBase }
+          let (a, text) := webdriverAwait a (match v with | .str t => t | _ => "") (WebDriver.Page.scriptSteps session.timeouts.script)
+          let result := match text with
+            | none => .error WebDriver.Page.scriptTimeout
+            | some t => match JSON.parseJson t with
+              | .ok j => WebDriver.Page.finish doc.refPrefix window.handle .value j
+              | .error _ => .error { code := .unknownError, message := "the page's answer is not JSON" }
+          return answer { held with leanSession := some (id, a.page, marks), leanWorkers := a.w } result
+      | .actions seqs =>
+        let (held', r) ← webdriverInput { held with webdriver := none } doc.refPrefix seqs false
+        return answer { held' with webdriver := some (cfg, srv, browser, window, doc) } r
+      | .release =>
+        let (held', r) ← webdriverInput { held with webdriver := none } doc.refPrefix [] true
+        return answer { held' with webdriver := some (cfg, srv, browser, window, doc) } r
+      | .click fn args | .typeInto fn args _ =>
+        -- Element Click: the check on the page, then a mouse click at the point it answered;
+        -- Element Send Keys: the check and focus on the page, then the text typed
+        match WebDriver.Page.toWire doc.refPrefix 64 args, held.leanSession with
+        | .error e, _ => return answer held (.error e)
+        | .ok _, none => return answer held (.error { code := .noSuchWindow, message := "no page is loaded" })
+        | .ok wire, some (id, s, marks) =>
+          let (s, v) := s.api? "webdriverCall" #[.str fn, .str wire.toString, .str "", .str (doc.frameArg command)]
+          let s := s.runJobs
+          let held := { held with leanSession := some (id, s, marks) }
+          let checked := match JSON.parseJson (match v with | .str t => t | _ => "") with
+            | .ok j => WebDriver.Page.finish doc.refPrefix window.handle .value j
+            | .error _ => .error { code := .unknownError, message := "the page's answer is not JSON" }
+          match checked, step with
+          | .error e, _ => return answer held (.error e)
+          | .ok _, .typeInto _ _ text =>
+            let (held', r) ← webdriverInput { held with webdriver := none } doc.refPrefix [] false (some text)
+            return answer { held' with webdriver := some (cfg, srv, browser, window, doc) } r
+          | .ok point, _ =>
+            match WebDriver.Page.clickPoint point with
+            | none => return answer held (.error { code := .unknownError, message := "the click check gave no point" })
+            | some (x, y) =>
+              let (held', r) ← webdriverInput { held with webdriver := none } doc.refPrefix (WebDriver.Page.clickActions x y) false
+              return answer { held' with webdriver := some (cfg, srv, browser, window, doc) } r
+      | .history forward =>
+        match (if forward then doc.goForward else doc.goBack) with
+        | none => return answer held (.ok .null)
+        | some doc =>
+          return ({ held with webdriver := some (cfg, srv, browser, window, doc) }, .ok .null, some doc.url)
+      | .frameUp parent =>
+        let doc := { doc with frames := if parent then doc.frames.drop 1 else [] }
+        return answer { held with webdriver := some (cfg, srv, browser, window, doc) } (.ok .null)
+      | .frame fn args =>
+        match WebDriver.Page.toWire doc.refPrefix 64 args, held.leanSession with
+        | .error e, _ => return answer held (.error e)
+        | .ok _, none => return answer held (.error { code := .noSuchWindow, message := "no page is loaded" })
+        | .ok wire, some (id, s, marks) =>
+          let (s, v) := s.api? "webdriverCall" #[.str fn, .str wire.toString, .str "", .str (doc.frameArg command)]
+          let held := { held with leanSession := some (id, s, marks) }
+          match JSON.parseJson (match v with | .str t => t | _ => "") with
+          | .error _ => return answer held (.error { code := .unknownError, message := "the page's answer is not JSON" })
+          | .ok j =>
+            match WebDriver.Page.finish doc.refPrefix window.handle .value j, WebDriver.Page.answerNode j with
+            | .error e, _ => return answer held (.error e)
+            | .ok _, none => return answer held (.error { code := .noSuchFrame, message := "no such frame" })
+            | .ok _, some k =>
+              let doc := { doc with frames := k :: doc.frames }
+              return answer { held with webdriver := some (cfg, srv, browser, window, doc) } (.ok .null)
+      | .computed what args =>
+        match WebDriver.Page.toWire doc.refPrefix 64 args, held.leanSession with
+        | .error e, _ => return answer held (.error e)
+        | .ok _, none => return answer held (.error { code := .noSuchWindow, message := "no page is loaded" })
+        | .ok wire, some (id, s, marks) =>
+          let (s, v) := s.api? "webdriverCall" #[.str WebDriver.Page.elementCheck, .str wire.toString, .str "", .str (doc.frameArg command)]
+          match JSON.parseJson (match v with | .str t => t | _ => "") with
+          | .error _ => return answer { held with leanSession := some (id, s, marks) } (.error { code := .unknownError, message := "the page's answer is not JSON" })
+          | .ok j =>
+            match WebDriver.Page.finish doc.refPrefix window.handle .value j, WebDriver.Page.answerNode j with
+            | .error e, _ => return answer { held with leanSession := some (id, s, marks) } (.error e)
+            | .ok _, none => return answer { held with leanSession := some (id, s, marks) } (.error WebDriver.Page.noElement)
+            | .ok _, some k =>
+              let (host, value) := computedOf s.host k what
+              return answer { held with leanSession := some (id, s.setHost host, marks) } (.ok (.string value))
+      -- Take Screenshot needs the host's frame; this endpoint does not have it yet
+      -- (expected failures in tools/ios/test_wd_endpoint.py).
+      | .screenshot =>
+        let msg := "not supported by this endpoint yet: https://github.com/danbri/factoidal-core/issues/1386"
+        return answer held (.error { code := .unsupportedOperation, message := msg })
+
+/-- A page command whose run may open a user prompt (`HTML.UserPrompts`): the run is made with
+the `answers` of the dialogs it opens. When it opens one with no answer, it is undone (the held
+state from before it is kept) and the prompt is open; the command answers `null`, as a command
+that a user prompt aborts (§13.2 "abort by user prompt"). -/
+def webdriverCaptured {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (answers : Array String)
+    (command : WebDriver.Protocol.Command) (params : List String) (body : JSON.Json) (session : WebDriver.Protocol.Session) :
+    M (Held × Except WebDriver.Error JSON.Json × Option String) := do
+  match held.leanSession with
+  | none => webdriverPage held command params body session
+  | some (id, s, marks) =>
+    let s := s.setHost { s.host with web := { s.host.web with prompts := s.host.web.prompts.forRun answers } }
+    let before := { held with leanSession := some (id, s, marks) }
+    let (after, result, nav) ← webdriverPage before command params body session
+    match after.leanSession.bind fun (_, s', _) => s'.host.web.prompts.wanted with
+    | some dialog =>
+      return ({ before with wdPrompt := some ({ dialog, answers }, command, params, body) }, .ok .null, none)
+    | none => return (after, result, nav)
+
+/-- A page command while a user prompt may be open (§16): the four prompt commands, the
+session's handler for the others (`WebDriver.Prompts.decide`), and the run of the command. -/
+def webdriverPrompted {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held)
+    (command : WebDriver.Protocol.Command) (params : List String) (body : JSON.Json) (session : WebDriver.Protocol.Session) :
+    M (Held × Except WebDriver.Error JSON.Json × Option String) := do
+  match held.wdPrompt with
+  | none => webdriverCaptured held #[] command params body session
+  | some (o, c, ps, b) =>
+    -- the prompt is answered: the run that opened it is made again with its answer
+    let close := fun (held : Held) (accept : Bool) =>
+      webdriverCaptured { held with wdPrompt := none } (o.answers.push (WebDriver.Prompts.answerOf o accept)) c ps b session
+    match command with
+    | .getAlertText => return (held, .ok (.string o.dialog.message), none)
+    | .sendAlertText =>
+      match WebDriver.Prompts.sendText o body with
+      | .ok o' => return ({ held with wdPrompt := some (o', c, ps, b) }, .ok .null, none)
+      | .error e => return (held, .error e, none)
+    | .acceptAlert => let (held, _, _) ← close held true; return (held, .ok .null, none)
+    | .dismissAlert => let (held, _, _) ← close held false; return (held, .ok .null, none)
+    | _ =>
+      match WebDriver.Prompts.decide session.capabilities command o with
+      | .run => webdriverPage held command params body session
+      | .refuse => return (held, .error (WebDriver.Prompts.unexpected o), none)
+      | .answer accept notify =>
+        let (held, _, _) ← close held accept
+        if notify then return (held, .error (WebDriver.Prompts.unexpected o), none)
+        else if held.wdPrompt.isSome then return (held, .ok .null, none)
+        else webdriverCaptured held #[] command params body session
+
 /-- One action on what the engine holds. `measure` lays out an arena for the layout reads
 of its scripts (`WebDocument.measure`), with the `layout` request of `start`. -/
 def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action html : String) (request : JSON.Json)
@@ -2374,50 +2652,25 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
         | _ => none
       let entropy ← turnBytes
       let r : WebDriver.Protocol.Request := { method := str request "method", path := str request "path", host := str request "host", body := str request "body", entropy, origin, peer := str request "peer" }
+      let started := srv.session.isNone
       let (srv, out) := WebDriver.Protocol.handle cfg browser srv r
+      -- a new session has the engine's window, open, and no other
+      let window := if started && srv.session.isSome then window.fresh else window
       let reply := fun (status : Nat) (body : JSON.Json) =>
         (JSON.Json.object [("status", .number (toString status)), ("body", .string body.toString)]).toString
-      let held := { held with webdriver := some (cfg, srv, browser, window, doc) }
+      -- a new session has no open user prompt
+      let wdPrompt := if started && srv.session.isSome then none else held.wdPrompt
+      let held := { held with webdriver := some (cfg, srv, browser, window, doc), wdPrompt }
       match out with
       | .reply status body => return (held, .ok (reply status body))
-      | .page command params body _ =>
-        let answer : Held → Except WebDriver.Error JSON.Json → Held × Except String String := fun held result =>
-          match result with
-          | .ok v => (held, .ok (reply 200 (WebDriver.successBody v)))
-          | .error e => (held, .ok (reply e.code.status e.body))
-        -- the window's own commands (`WebDriver.Window`), then the page's (`WebDriver.Page`)
-        match WebDriver.Window.answer window command body with
-        | some (window, result) => return answer { held with webdriver := some (cfg, srv, browser, window, doc) } result
-        | none =>
-          match WebDriver.Page.step doc.url command params body with
-          | .reply result => return answer held result
-          | .navigate url =>
-            -- the host loads the URL as the session's page (`start`), then gives this answer
-            let doc := doc.navigate url
-            return ({ held with webdriver := some (cfg, srv, browser, window, doc) },
-              .ok (JSON.Json.object [("status", .number "200"), ("body", .string (WebDriver.successBody .null).toString),
-                ("navigate", .string url)]).toString)
-          | .call fn args finish =>
-            match WebDriver.Page.toWire doc.refPrefix 64 args, held.leanSession with
-            | .error e, _ => return answer held (.error e)
-            | .ok _, none => return answer held (.error { code := .noSuchWindow, message := "no page is loaded" })
-            | .ok wire, some (id, s, marks) =>
-              -- the page's glue runs the function (`webdriverCall`), then the microtasks it queued
-              let (s, v) := s.api? "webdriverCall" #[.str fn, .str wire.toString]
-              let s := s.runJobs
-              let text := match v with
-                | .str t => t
-                | _ => "{\"error\":\"unknown error\",\"message\":\"the page gave no answer\"}"
-              let result := match JSON.parseJson text with
-                | .ok j => WebDriver.Page.finish doc.refPrefix window.handle finish j
-                | .error _ => .error { code := .unknownError, message := "the page's answer is not JSON" }
-              return answer { held with leanSession := some (id, s, marks) } result
-          -- Perform Actions, Release Actions and Take Screenshot need the host's input path and
-          -- frame; this endpoint does not have them yet (expected failures in
-          -- tools/ios/test_wd_endpoint.py).
-          | .actions _ | .release | .screenshot =>
-            let msg := "not supported by this endpoint yet: https://github.com/danbri/factoidal-core/issues/1386"
-            return answer held (.error { code := .unsupportedOperation, message := msg })
+      | .page command params body session =>
+        let (held, result, nav) ← webdriverPrompted held command params body session
+        let (status, out) := match result with
+          | .ok v => (200, WebDriver.successBody v)
+          | .error e => (e.code.status, e.body)
+        -- `navigate`: the host loads that URL as the session's page, then gives this answer
+        return (held, .ok (JSON.Json.object ([("status", .number (toString status)), ("body", .string out.toString)] ++
+          (match nav with | some u => [("navigate", .string u)] | none => []))).toString)
   | "close" => return ({ held with session := none, turn := none, leanSession := none, startTodo := none, leanWorkers := {}, frames := #[], leanFrames := #[], frameScan := 0 }, .ok "{\"closed\":true}")
   | _ =>
   if held.turn.isSome then return (held, .error "scriptSession: a turn waits for the host")
