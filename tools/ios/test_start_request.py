@@ -484,6 +484,8 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         # The asynchronous frame loop (issue 1505): the UI thread never waits for a tick; inputs
         # and ticks keep their order; the idle rule (a fake loop in place of frame_loop.rs).
         async_loop = json.dumps(str(host / "src" / "async_loop.rs"))
+        # Its tick and wake rules (issue 1553) are in the pure policy module.
+        frame_policy = json.dumps(str(host / "src" / "frame_policy.rs"))
         # The decision on the wgpu surface before a frame (moto g06, 2026-12-08: the soft
         # keyboard changed the size; a second wgpu surface for the same window failed).
         surface_step = json.dumps(str(host / "src" / "surface_step.rs"))
@@ -505,6 +507,7 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
                                     f"#[path = {wire_fact}]\nmod wire_fact;\n"
                                     f"#[allow(dead_code)]\n#[path = {engine_thread}]\nmod engine_thread;\n"
                                     f"#[allow(dead_code)]\n#[path = {async_loop}]\nmod async_loop;\n"
+                                    f"#[allow(dead_code)]\n#[path = {frame_policy}]\nmod frame_policy;\n"
                                     f"#[allow(dead_code)]\n#[path = {surface_step}]\nmod surface_step;\n",
                                     encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",

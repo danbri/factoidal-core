@@ -655,6 +655,22 @@ mod tests {
         assert_eq!(a.shared.lock().unwrap().stats.wake_timer, 2);
     }
 
+    /// Issue 1553, second regression: the first tick answered no TICK_AGAIN and gave a retry time
+    /// (a render call that failed at start). The loop tries again with no input and no display
+    /// tick, and the frame comes.
+    #[test]
+    fn a_failed_first_tick_is_tried_again_with_no_input() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let wakes = Arc::new(Mutex::new(vec![0.05]));
+        let (l, w) = (log.clone(), wakes.clone());
+        let a = Async::start(move || Some(Fake { log: l, tick_ms: 0, again: false, gate: Arc::default(), wakes: w }),
+            |_| {}).unwrap();
+        display_link(&a, 1.0, 5, 50);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(engine_ticks(&log), 2, "the retry ran");
+        assert_ne!(a.shared.lock().unwrap().stats.presented, 0);
+    }
+
     #[test]
     fn no_timer_tick_while_the_display_link_runs() {
         let s = Shared { posted_size: Some((1.0, 1.0, 1.0)), ui_posted: Some(Instant::now()), ..Shared::default() };

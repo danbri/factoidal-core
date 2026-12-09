@@ -582,7 +582,13 @@ pod load that `podDue` gives at start and the feed fetches never ran. Now the re
 itself at `Target::next_wake` (`frame_policy::background_wake`: Lean's next due time of a pod sync or a
 feed check from `PodHost::next_due_ms` and `FeedHost::next_due_ms`, or each 0.5 s while one runs), only
 when the UI thread posted no tick for 100 ms; the record says `"wake":"timer"`. Test:
-`a_due_background_job_runs_with_no_input`. The Android host (synchronous) has no timer wake yet.
+`a_due_background_job_runs_with_no_input`. The Android host (synchronous) has no timer wake yet. Third cost,
+the same build: the app showed only the start stripes and never drew the new tab page; the empty
+ticks had also been the only retry of a first frame that did not present. Now the loop keeps ticking
+until the document has a presented frame (`Activity::starting`), and a failed render call or a tick
+that panicked is tried again after `RETRY_SECONDS` by the timer. Gate: `test_start_request.py
+--runtime` builds `async_loop.rs` with `frame_policy.rs`; 9e295a8cd broke it by a new import (trap
+above), found and fixed in the same issue.
 
 **Text input in page controls (2026-12-08, https://github.com/danbri/factoidal-core/issues/1473).**
 Owner, on the iPhone: "Settings field for Bookmarks Pod is tiny, not selectable, therefore no way to

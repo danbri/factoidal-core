@@ -142,12 +142,15 @@ pub struct Activity {
     /// A pod sync or a feed fetch runs on its own thread (`bpk_view_poll_pod`); its result comes
     /// with a later poll.
     pub background: bool,
+    /// The document has no presented frame yet (the first page, or the page after a navigation).
+    pub starting: bool,
 }
 
 /// The loop runs while one of these holds (`drawFrame`, the display link rule). When it stops,
 /// no timer runs until an input comes.
 pub fn keep_ticking(a: &Activity) -> bool {
     a.needs_render || a.navigation_loading || a.flinging || a.network_pending || a.pulled || a.background
+        || a.starting
         || (a.rendered && (a.native_animation || a.script_wake || a.rescale))
 }
 
@@ -181,6 +184,18 @@ pub fn background_wake(now: f64, last_poll: f64, busy: bool, due_in_ms: Option<u
     let earliest = last_poll + POLL_SECONDS;
     let at = if busy { now } else { now + due_in_ms? as f64 / 1000.0 };
     Some(at.max(earliest))
+}
+
+/// The time after a failed render call (an error answer, or a tick that panicked) at which a host
+/// with a timer tries again, s. A failed call does not start a retry at every display tick.
+pub const RETRY_SECONDS: f64 = 0.25;
+
+/// The earlier of two wake times.
+pub fn earlier(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x.min(y)),
+        (x, y) => x.or(y),
+    }
 }
 
 /// Whether the display link of such a host stays on after a display tick: an engine tick is
@@ -551,6 +566,25 @@ mod tests {
     fn a_background_fetch_keeps_the_loop_running() {
         assert!(keep_ticking(&Activity { background: true, ..Activity::default() }));
         assert!(keep_ticking(&skipped_activity(true, false, Activity { background: true, ..Activity::default() })));
+    }
+
+    /// Issue 1553, second regression (iPhone, build 11ec7ae4bf): the app showed only the start
+    /// stripes and never drew the new tab page. Until a document has a presented frame the loop
+    /// keeps ticking, whatever the render call answered (an error, nothing presented).
+    #[test]
+    fn a_document_with_no_presented_frame_keeps_the_loop_running() {
+        let starting = Activity { starting: true, ..Activity::default() };
+        assert!(keep_ticking(&starting));
+        assert!(keep_ticking(&skipped_activity(false, false, starting)));
+        // the first render call failed: needs_render is false, nothing rendered
+        let mut p = FramePolicy::starting();
+        p.after_render(&facts(10, 10), -2, false, 100, false, 0);
+        assert!(!p.needs_render);
+        assert!(keep_ticking(&Activity { starting: true, ..Activity::default() }), "the first frame is tried again");
+        assert!(!keep_ticking(&Activity::default()), "with a presented frame and nothing else: the loop rests");
+        assert_eq!(earlier(Some(2.0), Some(1.5)), Some(1.5));
+        assert_eq!(earlier(None, Some(1.5)), Some(1.5));
+        assert_eq!(earlier(None, None), None);
     }
 
     #[test]

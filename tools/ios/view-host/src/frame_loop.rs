@@ -76,6 +76,8 @@ pub struct FrameLoop {
     /// When the loop must tick again for a pod sync or a feed fetch (`policy::background_wake`),
     /// on the clock of `now`.
     background_at: Option<f64>,
+    /// When a host with a timer tries again after a failed render call (`policy::RETRY_SECONDS`).
+    retry_at: Option<f64>,
     navigation_loading: bool,
     /// The display link time of the last pod poll (seconds).
     pod_polled: f64,
@@ -728,6 +730,9 @@ impl FrameLoop {
         let after = self.policy.after_render(&facts, result, native_animation != 0, zoom, scale_rule, next_zoom);
         if result < 0 {
             eprintln!("{}", json!({"bubblepopRender":{"result":result}}));
+            self.retry_at = Some(now + policy::RETRY_SECONDS);
+        } else {
+            self.retry_at = None;
         }
         let first_shown = after.shown && !(self.origin > 0.0);
         if after.shown {
@@ -801,11 +806,16 @@ impl FrameLoop {
             flinging: self.flinging, network_pending: self.network_pending, pulled,
             rendered, native_animation, script_wake: self.script_wake.is_some(), rescale,
             background: self.background && !self.timer_wake,
+            // No presented frame of this document yet (`startup` is taken at the first one).
+            starting: self.startup.is_some(),
         };
-        if self.browser {
+        let background = if self.browser {
             let (busy, due_in_ms) = crate::background_due(unsafe { &*self.view });
-            self.background_at = policy::background_wake(now, self.pod_polled, busy, due_in_ms);
-        }
+            policy::background_wake(now, self.pod_polled, busy, due_in_ms)
+        } else {
+            None
+        };
+        self.background_at = policy::earlier(background, self.retry_at);
         if skipped {
             activity = policy::skipped_activity(self.policy.last_render_ok(), self.script_wake.is_some(), activity);
         }
@@ -869,6 +879,7 @@ pub(crate) unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *cons
         background: false,
         timer_wake: false,
         background_at: None,
+        retry_at: None,
         navigation_loading: false,
         pod_polled: f64::NEG_INFINITY,
         flinging: false,
@@ -936,7 +947,9 @@ pub(crate) unsafe extern "C" fn bpk_loop_tick(frame_loop: *mut FrameLoop, surfac
         Ok(bits) => bits,
         Err(_) => {
             eprintln!("{{\"bubblepopLoop\":\"tick panicked\"}}");
-            0
+            // Not a stop: the next tick tries again (a host with a timer at `RETRY_SECONDS`).
+            l.retry_at = Some(now + policy::RETRY_SECONDS);
+            if l.startup.is_some() { LOOP_TICK_AGAIN } else { 0 }
         }
     }
 }
@@ -1160,7 +1173,7 @@ pub(crate) fn use_timer_wake(l: &mut FrameLoop) {
 /// Seconds from `now` (the clock of the tick's `now`) to the time at which the loop must tick
 /// for a pod sync or a feed fetch, or None.
 pub(crate) fn next_wake(l: &FrameLoop, now: f64) -> Option<f64> {
-    l.background_at.map(|at| (at - now).max(0.0))
+    policy::earlier(l.background_at, l.retry_at).map(|at| (at - now).max(0.0))
 }
 
 /// The clock of the tick's `now` on this platform (the display link's clock on iOS, the
