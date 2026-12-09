@@ -856,13 +856,6 @@ impl BrowserView {
         Ok(answer)
     }
 
-    /// The rule of a pinch on the committed page (`pinchPlan`, issue 1568): what the host does
-    /// while the fingers move (scale the frame on the screen about the focus, no layout, no
-    /// raster) and the limits of the scale, in thousandths.
-    pub fn pinch_plan(&mut self, page: &mut impl EngineQuery) -> Result<Value> {
-        self.profile.borrow_mut().transact(page, json!({"action":"pinchPlan","site":self.committed}))
-    }
-
     /// A one-finger pan or fling step: `motion` device pixels of content movement (positive:
     /// the content moves down, with the finger). The next frame sends the sum (`wheelMotion`);
     /// the engine decides the position and its limits (`WebHistory.wheelScroll`).
@@ -1564,7 +1557,6 @@ mod tests {
                             let size = snapshot.strip_prefix("size=").and_then(|n| n.parse::<u64>().ok()).unwrap_or(100);
                             json!({"textSize":size,"textScalePercent":size * request["zoomUnit"].as_u64().unwrap_or(100) / 100})
                         }
-                        "pinchPlan" => json!({"during":"scaleAboutFocus","minScale":500,"maxScale":3000}),
                         "show" => json!({"source":format!("<p>{}</p>", request["page"].as_str().unwrap_or(""))}),
                         // The new tab page with the profile's feeds (`WebFeeds`).
                         "newTabPage" => json!({"url":"foafnaut://newtab","page":"newtab","source":"<p>New tab</p>"}),
@@ -1831,8 +1823,6 @@ mod tests {
         assert_eq!(log.borrow().len(), 1);
         // A pinch that leaves the size as it was changes nothing.
         assert!(!view.pinch(&mut page, 1.5, 0, 300)?);
-        // The rule while the fingers move comes from the engine.
-        assert_eq!(view.pinch_plan(&mut page)?["during"], "scaleAboutFocus");
         Ok(())
     }
 
