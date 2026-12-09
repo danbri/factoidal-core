@@ -32,3 +32,5 @@ code { font-size: 15px; }
 table.data.small { font-size: 14px; }
 table.data.small th, table.data.small td { padding: 5px 5px; }
 .sub { color: #5a6272; font-size: 13px; }
+.theorem { background: #ffffff; border-left: 5px solid #3d8a6b; padding: 8px 14px; margin: 10px 0; font-size: 15px; }
+.theorem p { margin: 4px 0; }

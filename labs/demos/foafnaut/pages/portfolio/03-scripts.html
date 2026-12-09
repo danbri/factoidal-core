@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Writing systems beside Chrome</title>
+<link rel="stylesheet" href="portfolio.css">
+<style>
+.sample { background: #ffffff; border: 1px solid #dcd8cf; padding: 8px 12px; margin: 8px 0; }
+.sample .name { font-size: 14px; color: #5a6272; margin: 0; }
+.sample .text { font-size: 20px; line-height: 1.5; margin: 2px 0 0; overflow-x: auto; }
+.sample .text span { white-space: nowrap; }
+.brk { width: 220px; font-size: 18px; line-height: 1.5; background: #ffffff; border: 1px solid #dcd8cf; padding: 6px 10px; margin: 8px 0; }
+.rtl { text-align: right; }
+.emoji { font-size: 30px; }
+</style>
+</head>
+<body>
+<nav class="trail"><a href="index.html">Portfolio</a> <a href="evidence.html">All claims and evidence</a></nav>
+<p class="part">Part 1. Standards competence</p>
+<h1>Writing systems beside Chrome</h1>
+<!-- evidence:runs-claim-03-scripts -->
+<p class="claim">Of the lines of text on this page, in 15 writing systems, 15 of 18 at desktop width (1000 CSS px) and 15 of 18 at phone width (390 CSS px) have the width and height that Chrome gives them, within 4 CSS px.</p>
+<!-- /evidence -->
+<p>Each line below is one run of text, not wrapped, shaped by the browser's own text engine: letters joined and placed, marks
+positioned, the right-to-left and mixed-direction lines ordered by the Unicode Bidirectional
+Algorithm. The fonts are the open Noto fonts; Chrome gets the same font files for the comparison.
+The longer lines are the first sentence of Article 1 of the Universal Declaration of Human Rights.
+On a narrow screen, scroll a long line sideways.</p>
+<h2>Sentences</h2>
+<div class="sample"><p class="name">Latin, French</p>
+<p class="text" lang="fr" dir="ltr"><span>Tous les êtres humains naissent libres et égaux en dignité et en droits.</span></p></div>
+<div class="sample"><p class="name">Greek</p>
+<p class="text" lang="el" dir="ltr"><span>Όλοι οι άνθρωποι γεννιούνται ελεύθεροι και ίσοι στην αξιοπρέπεια και τα δικαιώματα.</span></p></div>
+<div class="sample"><p class="name">Cyrillic, Russian</p>
+<p class="text" lang="ru" dir="ltr"><span>Все люди рождаются свободными и равными в своем достоинстве и правах.</span></p></div>
+<div class="sample"><p class="name">Arabic: letters joined, right to left</p>
+<p class="text" class="rtl" lang="ar" dir="rtl"><span>يولد جميع الناس أحرارًا متساوين في الكرامة والحقوق.</span></p></div>
+<div class="sample"><p class="name">Hebrew: right to left</p>
+<p class="text" class="rtl" lang="he" dir="rtl"><span>כל בני האדם נולדו בני חורין ושווים בערכם ובזכויותיהם.</span></p></div>
+<div class="sample"><p class="name">Devanagari, Hindi: conjuncts and vowel signs</p>
+<p class="text" lang="hi" dir="ltr"><span>सभी मनुष्यों को गौरव और अधिकारों के मामले में जन्मजात स्वतन्त्रता और समानता प्राप्त है।</span></p></div>
+<div class="sample"><p class="name">Bengali</p>
+<p class="text" lang="bn" dir="ltr"><span>সমস্ত মানুষ স্বাধীনভাবে সমান মর্যাদা এবং অধিকার নিয়ে জন্মগ্রহণ করে।</span></p></div>
+<div class="sample"><p class="name">Thai: no spaces between words</p>
+<p class="text" lang="th" dir="ltr"><span>มนุษย์ทั้งหลายเกิดมามีอิสระและเสมอภาคกันในเกียรติศักดิ์และสิทธิ</span></p></div>
+<div class="sample"><p class="name">Chinese, simplified</p>
+<p class="text" lang="zh-Hans" dir="ltr"><span>人人生而自由，在尊严和权利上一律平等。</span></p></div>
+<div class="sample"><p class="name">Japanese: kanji and kana</p>
+<p class="text" lang="ja" dir="ltr"><span>すべての人間は、生まれながらにして自由であり、かつ、尊厳と権利とについて平等である。</span></p></div>
+<div class="sample"><p class="name">Korean, Hangul</p>
+<p class="text" lang="ko" dir="ltr"><span>모든 인간은 태어날 때부터 자유로우며 그 존엄과 권리에 있어 동등하다.</span></p></div>
+<h2>Greetings in more scripts</h2>
+<div class="sample"><p class="name">Armenian</p>
+<p class="text" lang="hy" dir="ltr"><span>Բարեւ աշխարհ</span></p></div>
+<div class="sample"><p class="name">Georgian</p>
+<p class="text" lang="ka" dir="ltr"><span>გამარჯობა მსოფლიო</span></p></div>
+<div class="sample"><p class="name">Ethiopic</p>
+<p class="text" lang="am" dir="ltr"><span>ሰላም ልዑል</span></p></div>
+<div class="sample"><p class="name">Tamil</p>
+<p class="text" lang="ta" dir="ltr"><span>வணக்கம் உலகம்</span></p></div>
+<h2>Mixed direction</h2>
+<div class="sample"><p class="name">Latin and a number inside Hebrew, dir="rtl"</p>
+<p class="text" class="rtl" lang="he" dir="rtl"><span>התוכנה foafnaut כתובה ב-Lean 4 משנת 2026.</span></p></div>
+<div class="sample"><p class="name">Hebrew and Arabic inside an English line</p>
+<p class="text" lang="en" dir="ltr"><span>The Hebrew word שלום means peace, and the Arabic word سلام too.</span></p></div>
+<div class="sample"><p class="name">Arabic with Arabic-Indic digits, dir="rtl"</p>
+<p class="text" class="rtl" lang="ar" dir="rtl"><span>السعر ١٢٣٫٤٥ دينار</span></p></div>
+<h2>Line breaking</h2>
+<p>The same sentences in a box 220 px wide. Thai, Chinese and Japanese have no spaces between words;
+a browser must find the places where a line may break.</p>
+<p class="brk" lang="th">มนุษย์ทั้งหลายเกิดมามีอิสระและเสมอภาคกันในเกียรติศักดิ์และสิทธิ</p>
+<p class="brk" lang="zh-Hans">人人生而自由，在尊严和权利上一律平等。</p>
+<p class="brk" lang="ja">すべての人間は、生まれながらにして自由であり、かつ、尊厳と権利とについて平等である。</p>
+<h2 id="compare-end">Chrome's picture and the difference</h2>
+<!-- evidence:layout-pictures-03-scripts -->
+<div class="figure"><img src="img/03-scripts-desktop.png" alt="This browser, Chrome and the difference, desktop width (1000 CSS px)" style="width:100%"><p class="caption">Desktop width (1000 CSS px): this browser (left), Chrome (middle), and Chrome's picture with a red outline on each box of this browser whose width or height differs from Chrome's by more than 4 CSS px (right). The pictures stop at this section.</p></div>
+<div class="figure"><img src="img/03-scripts-phone.png" alt="This browser, Chrome and the difference, phone width (390 CSS px)" style="width:100%"><p class="caption">Phone width (390 CSS px): this browser (left), Chrome (middle), and Chrome's picture with a red outline on each box of this browser whose width or height differs from Chrome's by more than 4 CSS px (right). The pictures stop at this section.</p></div>
+<!-- /evidence -->
+<h2>Theorems about text direction</h2>
+<!-- evidence:theorems-03-scripts -->
+<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/formal/lean4/L4Factoidal/Unicode/BidiTheorems.lean#L155"><code>L4Factoidal.Unicode.visualOrder_perm</code></a> (claims register entry <code>bidi-visual-order-permutation</code>, status proposed)</p><p><b>Says:</b> The visual order of a line holds each position that has a level (each character that rule X9 keeps) exactly once, and no other position: bidi reordering never drops or repeats a character of mixed right-to-left and left-to-right text.</p><p><b>Does not say:</b> It does not say that the order is the one UAX #9 requires: that is measured by the Unicode 18.0.0 conformance files (tests/unicode/run.sh: BidiTest.txt 770241 pass, 0 fail; BidiCharacterTest.txt 91707 pass, 0 fail, on 2026-12-07). It says nothing of the levels, of visualOrderLines (a paragraph broken into lines), or of how a host draws the order. Issue https://github.com/danbri/factoidal-core/issues/1481.</p></div>
+<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/formal/lean4/L4Factoidal/Unicode/BidiIsolate.lean#L129"><code>L4Factoidal.Unicode.isolatedOrder_blocks</code></a> (claims register entry <code>bidi-isolated-pieces-blocks</code>, status proposed)</p><p><b>Says:</b> The display order of text cut into pieces is the display of the first piece, then of the second, and so on, in the order of the pieces. No character of one piece is shown among those of another, so right-to-left text in one piece (a host label, a page title) cannot move a character of another piece (a delimiter, another label, the chrome text).</p><p><b>Does not say:</b> It does not say that the pieces cover the text (urlDisplayOrder_perm adds that for URLs), that the order inside a piece is the UAX #9 order (measured by the Unicode conformance files), or that the browser draws this order: on 2026-12-07 the address field and the chrome do not call it (expected failures in tests/unicode/run.sh). Issue https://github.com/danbri/factoidal-core/issues/1481.</p></div>
+<div class="theorem"><p><a href="https://github.com/danbri/factoidal-core/blob/main/formal/lean4/L4Factoidal/Unicode/BidiTheorems.lean#L180"><code>L4Factoidal.Unicode.valueIsRtl_iff</code></a> (claims register entry <code>dir-auto-form-control-value</code>, status proposed)</p><p><b>Says:</b> valueIsRtl of a value is true exactly when the value has a character of bidi class R or AL and no character of class L anywhere before it: the HTML rule for the directionality of an auto-directionality form-associated element.</p><p><b>Does not say:</b> It does not say which elements are auto-directionality form-associated elements (autoDirInputTypes, checked by #guard in DOM/Tests.lean), that callers pass the current value (the DOM path passes the value attribute of an input and the text of a textarea), nor anything of a control with no dir (dirnameEntry gives ltr there). Issue https://github.com/danbri/factoidal-core/issues/1481.</p></div>
+<!-- /evidence -->
+<h2>The same features in the Web Platform Tests</h2>
+<div class="figure">
+<!-- evidence:area-bars-03-scripts -->
+<svg viewBox="0 0 420 384" xmlns="http://www.w3.org/2000/svg" role="img">
+<text x="0" y="16" font-size="15" font-weight="bold" fill="#14213d">CSS text (5,893 subtests)</text>
+<text x="0" y="39" font-size="14" fill="#1d2330">Foafnaut</text>
+<rect x="74" y="27" width="218.9" height="15" fill="#1f4fa8"/>
+<text x="298.9" y="39" font-size="14" fill="#1d2330">76.0%</text>
+<text x="0" y="61" font-size="14" fill="#1d2330">Chrome</text>
+<rect x="74" y="49" width="251.8" height="15" fill="#8a8f99"/>
+<text x="331.8" y="61" font-size="14" fill="#1d2330">87.4%</text>
+<text x="0" y="83" font-size="14" fill="#1d2330">Firefox</text>
+<rect x="74" y="71" width="202.8" height="15" fill="#b5651d"/>
+<text x="282.8" y="83" font-size="14" fill="#1d2330">70.4%</text>
+<text x="0" y="105" font-size="14" fill="#1d2330">Safari</text>
+<rect x="74" y="93" width="181.0" height="15" fill="#3d8a6b"/>
+<text x="261.0" y="105" font-size="14" fill="#1d2330">62.8%</text>
+<text x="0" y="144" font-size="15" font-weight="bold" fill="#14213d">CSS writing modes (424 subtests)</text>
+<text x="0" y="167" font-size="14" fill="#1d2330">Foafnaut</text>
+<rect x="74" y="155" width="158.9" height="15" fill="#1f4fa8"/>
+<text x="238.9" y="167" font-size="14" fill="#1d2330">55.2%</text>
+<text x="0" y="189" font-size="14" fill="#1d2330">Chrome</text>
+<rect x="74" y="177" width="271.0" height="15" fill="#8a8f99"/>
+<text x="351.0" y="189" font-size="14" fill="#1d2330">94.1%</text>
+<text x="0" y="211" font-size="14" fill="#1d2330">Firefox</text>
+<rect x="74" y="199" width="264.2" height="15" fill="#b5651d"/>
+<text x="344.2" y="211" font-size="14" fill="#1d2330">91.7%</text>
+<text x="0" y="233" font-size="14" fill="#1d2330">Safari</text>
+<rect x="74" y="221" width="209.9" height="15" fill="#3d8a6b"/>
+<text x="289.9" y="233" font-size="14" fill="#1d2330">72.9%</text>
+<text x="0" y="272" font-size="15" font-weight="bold" fill="#14213d">CSS fonts (8,744 subtests)</text>
+<text x="0" y="295" font-size="14" fill="#1d2330">Foafnaut</text>
+<rect x="74" y="283" width="259.0" height="15" fill="#1f4fa8"/>
+<text x="339.0" y="295" font-size="14" fill="#1d2330">89.9%</text>
+<text x="0" y="317" font-size="14" fill="#1d2330">Chrome</text>
+<rect x="74" y="305" width="276.5" height="15" fill="#8a8f99"/>
+<text x="356.5" y="317" font-size="14" fill="#1d2330">96.0%</text>
+<text x="0" y="339" font-size="14" fill="#1d2330">Firefox</text>
+<rect x="74" y="327" width="274.5" height="15" fill="#b5651d"/>
+<text x="354.5" y="339" font-size="14" fill="#1d2330">95.3%</text>
+<text x="0" y="361" font-size="14" fill="#1d2330">Safari</text>
+<rect x="74" y="349" width="273.9" height="15" fill="#3d8a6b"/>
+<text x="353.9" y="361" font-size="14" fill="#1d2330">95.1%</text>
+</svg>
+<p class="caption">WPT subtests of these directories in the run of 9 December 2026. Chrome 158.0.8127.107, Firefox 161.0.1 and Safari 27.2: their runs on <a href="https://wpt.fyi/">wpt.fyi</a> at the same WPT commit (<a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/chrome-158.0.8127.107-linux-22.04-1eb9c180e0-summary_v2.json.gz">Chrome</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/firefox-161.0.1-linux-22.04-a802e59d5b-summary_v2.json.gz">Firefox</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/safari-27.2__22625.2.8.11.9_-mac-27.20-053986b402-summary_v2.json.gz">Safari</a> summary files). Every share is over the subtests that Chrome reports, so Chrome is favoured by the denominator.</p>
+<!-- /evidence -->
+</div>
+<!-- evidence:layout-limit-03-scripts -->
+<div class="limit"><b>Known limits.</b> Devanagari and Bengali conjuncts are not formed, Bengali vowel signs that stand before their consonant are drawn after it, and Thai is not broken into lines. (<a href="https://github.com/danbri/factoidal-core/issues/1573">issue 1573</a>) The English line with a Hebrew and an Arabic word differs because, in this test setup, Chrome draws the Arabic word with unjoined letters; this browser joins them. (<a href="https://github.com/danbri/factoidal-core/issues/1573">issue 1573</a>)</div>
+<!-- /evidence -->
+<div class="evidence">
+<h2>Evidence</h2>
+<!-- evidence:layout-source-03-scripts -->
+<p>Measured with <a href="https://github.com/danbri/factoidal-core/blob/main/tools/layout-diff.py">tools/layout-diff.py</a> on this page, through <a href="https://github.com/danbri/factoidal-core/blob/main/tools/portfolio-check.py">tools/portfolio-check.py</a>: this browser's native engine (commit <code>82b74d3a</code>) against Chromium (Playwright build), with the same fonts. A box is the rectangle that <code>getBoundingClientRect()</code> gives for an element, read by page script in each browser. A position difference below a box often only follows a height difference above it.</p><ul><li>desktop width (1000 CSS px): 185 boxes drawn by Chrome; same size within 4 CSS px: 86.5%; same size and position: 43.8%; pixels that differ: 7.4%; layout similarity (SSIM): 0.752.</li><li>phone width (390 CSS px): 185 boxes drawn by Chrome; same size within 4 CSS px: 95.1%; same size and position: 42.2%; pixels that differ: 17.4%; layout similarity (SSIM): 0.386.</li></ul>
+<!-- /evidence -->
+</div>
+<nav class="next"><!-- evidence:nav-03-scripts --><a href="index.html">Portfolio</a> <a href="02-layout.html">Previous: CSS layout beside Chrome</a> <a href="evidence.html">All claims and evidence</a><!-- /evidence --></nav>
+</body>
+</html>

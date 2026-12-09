@@ -49,6 +49,14 @@ DEMOS = [
                  "issue": 1572},
                 {"text": "The WPT shares of grid, flexbox and tables are below those of Chrome, Firefox and Safari.",
                  "issue": 1570}]},
+    {"id": "03-scripts", "part": "Part 1. Standards competence", "title": "Writing systems beside Chrome", "listed": True,
+     "claim": "runs-claim-03-scripts", "phones": {}, "pictures": True, "scripts": 15,
+     "areas": ["css-text", "css-writing-modes", "css-fonts"],
+     "theorems": ["bidi-visual-order-permutation", "bidi-isolated-pieces-blocks", "dir-auto-form-control-value"],
+     "limits": [{"text": "Devanagari and Bengali conjuncts are not formed, Bengali vowel signs that stand before "
+                         "their consonant are drawn after it, and Thai is not broken into lines.", "issue": 1573},
+                {"text": "The English line with a Hebrew and an Arabic word differs because, in this test setup, "
+                         "Chrome draws the Arabic word with unjoined letters; this browser joins them.", "issue": 1573}]},
 ]
 PARTS = ["Part 1. Standards competence", "Part 2. The real web on phones",
          "Part 3. What no other browser has", "Part 4. Evidence"]
@@ -471,7 +479,26 @@ def layout_limit(ev, i):
         f'{esc(l["text"])} (<a href="{ISSUE}{l["issue"]}">issue {l["issue"]}</a>)' for l in lim) + "</div>"
 
 
-PER_DEMO = {"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
+def theorems(ev, i):
+    reg = claims()
+    out = []
+    for cid in demo(i).get("theorems", []):
+        c = reg[cid]
+        out.append(f'<div class="theorem"><p>{theorem_link(cid)}</p><p><b>Says:</b> {esc(c["says"])}</p>'
+                   f'<p><b>Does not say:</b> {esc(c["does_not_say"])}</p></div>')
+    return "\n".join(out)
+
+
+def runs_claim(ev, i):
+    runs = ev.get("captures", {}).get(i, {}).get("runs")
+    if not runs:
+        return '<p class="claim">Not measured yet.</p>'
+    parts = [f'{r["agree"]} of {r["runs"]} at {VNAME.get(v, v)}' for v, r in runs.items()]
+    return (f'<p class="claim">Of the lines of text on this page, in {demo(i)["scripts"]} writing systems, '
+            f'{" and ".join(parts)} have the width and height that Chrome gives them, within 4 CSS px.</p>')
+
+
+PER_DEMO = {"theorems": theorems, "runs-claim": runs_claim,"layout-claim": layout_claim, "layout-pictures": layout_pictures, "layout-source": layout_source,
             "area-bars": area_bars, "area-table": area_table, "layout-limit": layout_limit}
 
 

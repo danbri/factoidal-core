@@ -2,6 +2,7 @@
 //
 //   node tools/layout-diff/chrome-capture.mjs --pages tools/layout-diff/pages.json \
 //     --snapshots DIR --out CAPTURE_DIR [--only id,id] [--variants phone-t100,desktop-t100]
+//     [--no-hinting]
 //
 // For each page of the manifest and each variant, Chromium (Playwright's build; no install)
 // loads the page with every request answered from the page's snapshot ZIP (realpages format;
@@ -34,13 +35,21 @@ const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleW
 
 mkdirSync(outDir, {recursive: true});
 const fontsConf = join(resolve(outDir), "fonts.conf");
+// --no-hinting (opt-in): font hinting off in the fontconfig file. With hinting (the default here),
+// Chromium on Linux rounds each glyph advance to a whole pixel: 44 "i" of Noto Sans at 20 px are
+// 220 px wide, not 227.05 (0.258 em each); Latin lines are 2 to 4% narrower than the font's
+// advances. Chrome on macOS and Foafnaut use the unrounded advances. Measured 2026-12-09
+// (https://github.com/danbri/factoidal-core/issues/1570). The switch --font-render-hinting=none
+// does not change this; the fontconfig setting does.
+const noHinting = args.includes("--no-hinting") ? `
+<match target="font"><edit name="hinting" mode="assign"><bool>false</bool></edit><edit name="hintstyle" mode="assign"><const>hintnone</const></edit><edit name="autohint" mode="assign"><bool>false</bool></edit></match>` : "";
 writeFileSync(fontsConf, `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>
 <dir>${join(ROOT, "third_party/fonts")}</dir><cachedir>${join(resolve(outDir), ".fontcache")}</cachedir>
 <alias><family>sans-serif</family><prefer><family>Noto Sans</family></prefer></alias>
 <alias><family>serif</family><prefer><family>Liberation Serif</family></prefer></alias>
 <alias><family>monospace</family><prefer><family>Liberation Mono</family></prefer></alias>
 <match target="pattern"><test qual="all" name="family" compare="not_eq"><string>sans-serif</string></test>
-<edit name="family" mode="append_last"><string>Noto Sans</string></edit></match>
+<edit name="family" mode="append_last"><string>Noto Sans</string></edit></match>${noHinting}
 </fontconfig>`);
 
 const browser = await chromium.launch({env: {...process.env, FONTCONFIG_FILE: fontsConf}});

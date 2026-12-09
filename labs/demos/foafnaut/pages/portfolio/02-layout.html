@@ -46,7 +46,7 @@ table.tt td.span { background: #fff6e0; text-align: center; }
 <p class="part">Part 1. Standards competence</p>
 <h1>CSS layout beside Chrome</h1>
 <!-- evidence:layout-claim-02-layout -->
-<p class="claim">Of the boxes on this page, 91% at desktop width (1000 CSS px) and 93% at phone width (390 CSS px) have the width and height that Chrome gives them, within 4 CSS px.</p>
+<p class="claim">Of the boxes on this page, 94% at desktop width (1000 CSS px) and 96% at phone width (390 CSS px) have the width and height that Chrome gives them, within 4 CSS px.</p>
 <!-- /evidence -->
 <p>The boxes below use CSS grid, flexbox and tables. The browser lays them out with its own layout
 engine. A tool loads this page in the browser and in Chrome at a desktop width and a phone width,
@@ -162,9 +162,9 @@ reads the position and size of every box from each, and compares them.</p>
 <div class="evidence">
 <h2>Evidence</h2>
 <!-- evidence:layout-source-02-layout -->
-<p>Measured with <a href="https://github.com/danbri/factoidal-core/blob/main/tools/layout-diff.py">tools/layout-diff.py</a> on this page, through <a href="https://github.com/danbri/factoidal-core/blob/main/tools/portfolio-check.py">tools/portfolio-check.py</a>: this browser's native engine (commit <code>82b74d3a</code>) against Chromium (Playwright build), with the same fonts. A box is the rectangle that <code>getBoundingClientRect()</code> gives for an element, read by page script in each browser. A position difference below a box often only follows a height difference above it.</p><ul><li>desktop width (1000 CSS px): 192 boxes drawn by Chrome; same size within 4 CSS px: 91.1%; same size and position: 37.5%; pixels that differ: 11.9%; layout similarity (SSIM): 0.791.</li><li>phone width (390 CSS px): 192 boxes drawn by Chrome; same size within 4 CSS px: 93.2%; same size and position: 37.5%; pixels that differ: 16.5%; layout similarity (SSIM): 0.693.</li></ul>
+<p>Measured with <a href="https://github.com/danbri/factoidal-core/blob/main/tools/layout-diff.py">tools/layout-diff.py</a> on this page, through <a href="https://github.com/danbri/factoidal-core/blob/main/tools/portfolio-check.py">tools/portfolio-check.py</a>: this browser's native engine (commit <code>82b74d3a</code>) against Chromium (Playwright build), with the same fonts. A box is the rectangle that <code>getBoundingClientRect()</code> gives for an element, read by page script in each browser. A position difference below a box often only follows a height difference above it.</p><ul><li>desktop width (1000 CSS px): 193 boxes drawn by Chrome; same size within 4 CSS px: 94.3%; same size and position: 40.4%; pixels that differ: 10.9%; layout similarity (SSIM): 0.799.</li><li>phone width (390 CSS px): 193 boxes drawn by Chrome; same size within 4 CSS px: 95.9%; same size and position: 40.4%; pixels that differ: 13.4%; layout similarity (SSIM): 0.798.</li></ul>
 <!-- /evidence -->
 </div>
-<nav class="next"><!-- evidence:nav-02-layout --><a href="index.html">Portfolio</a> <a href="01-score.html">Previous: The Web Platform Tests score</a> <a href="evidence.html">All claims and evidence</a><!-- /evidence --></nav>
+<nav class="next"><!-- evidence:nav-02-layout --><a href="index.html">Portfolio</a> <a href="01-score.html">Previous: The Web Platform Tests score</a> <a href="03-scripts.html">Next: Writing systems beside Chrome</a> <a href="evidence.html">All claims and evidence</a><!-- /evidence --></nav>
 </body>
 </html>

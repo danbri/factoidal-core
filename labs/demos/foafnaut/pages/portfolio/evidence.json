@@ -237,16 +237,28 @@
    "demo": "01-score",
    "engine_commit": "82b74d3a5f0d60a5a8ddf8e3e79355536dcda4cd",
    "pass": true,
+   "runs": {
+    "desktop": {
+     "agree": 0,
+     "differ": [],
+     "runs": 0
+    },
+    "phone": {
+     "agree": 0,
+     "differ": [],
+     "runs": 0
+    }
+   },
    "variants": {
     "desktop": {
-     "colours": 13,
-     "elements": 241,
+     "colours": 7,
+     "elements": 242,
      "pass": true,
      "script_errors": []
     },
     "phone": {
-     "colours": 5,
-     "elements": 241,
+     "colours": 10,
+     "elements": 242,
      "pass": true,
      "script_errors": []
     }
@@ -256,16 +268,127 @@
    "demo": "02-layout",
    "engine_commit": "82b74d3a5f0d60a5a8ddf8e3e79355536dcda4cd",
    "pass": true,
+   "runs": {
+    "desktop": {
+     "agree": 0,
+     "differ": [],
+     "runs": 0
+    },
+    "phone": {
+     "agree": 0,
+     "differ": [],
+     "runs": 0
+    }
+   },
    "variants": {
     "desktop": {
      "colours": 12,
-     "elements": 192,
+     "elements": 193,
      "pass": true,
      "script_errors": []
     },
     "phone": {
      "colours": 17,
-     "elements": 192,
+     "elements": 193,
+     "pass": true,
+     "script_errors": []
+    }
+   }
+  },
+  "03-scripts": {
+   "demo": "03-scripts",
+   "engine_commit": "82b74d3a5f0d60a5a8ddf8e3e79355536dcda4cd",
+   "pass": true,
+   "runs": {
+    "desktop": {
+     "agree": 15,
+     "differ": [
+      {
+       "ours": [
+        683.8,
+        27.2
+       ],
+       "path": "html/body[0]/div[5]/p[1]/span[0]",
+       "ref": [
+        642.4,
+        27
+       ]
+      },
+      {
+       "ours": [
+        611.3,
+        27.2
+       ],
+       "path": "html/body[0]/div[6]/p[1]/span[0]",
+       "ref": [
+        557.5,
+        27
+       ]
+      },
+      {
+       "ours": [
+        629.3,
+        27.2
+       ],
+       "path": "html/body[0]/div[16]/p[1]/span[0]",
+       "ref": [
+        644.5,
+        27
+       ]
+      }
+     ],
+     "runs": 18
+    },
+    "phone": {
+     "agree": 15,
+     "differ": [
+      {
+       "ours": [
+        683.8,
+        27.2
+       ],
+       "path": "html/body[0]/div[5]/p[1]/span[0]",
+       "ref": [
+        642.4,
+        27
+       ]
+      },
+      {
+       "ours": [
+        611.3,
+        27.2
+       ],
+       "path": "html/body[0]/div[6]/p[1]/span[0]",
+       "ref": [
+        557.5,
+        27
+       ]
+      },
+      {
+       "ours": [
+        629.3,
+        27.2
+       ],
+       "path": "html/body[0]/div[16]/p[1]/span[0]",
+       "ref": [
+        644.5,
+        27
+       ]
+      }
+     ],
+     "runs": 18
+    }
+   },
+   "variants": {
+    "desktop": {
+     "colours": 6,
+     "elements": 185,
+     "pass": true,
+     "script_errors": []
+    },
+    "phone": {
+     "colours": 11,
+     "elements": 185,
      "pass": true,
      "script_errors": []
     }
@@ -276,44 +399,43 @@
   "01-score": {
    "classes": {
     "height": 2,
-    "position-y": 1,
-    "size-and-position": 3,
-    "width": 3
+    "position-y": 2,
+    "size-and-position": 2,
+    "width": 1
    },
    "classes_by_display": {
     "height:table-row-group": 2,
-    "position-y:inline": 1,
+    "position-y:inline": 2,
     "size-and-position:block": 1,
-    "size-and-position:inline": 2,
-    "width:block": 2,
+    "size-and-position:inline": 1,
     "width:inline": 1
    },
    "pairs": 2,
    "rows": [
     {
-     "box_agreement": 0.4045,
+     "box_agreement": 0.4118,
      "box_error": null,
-     "drawn_ref": 220,
+     "drawn_ref": 221,
      "error": null,
-     "joined": 241,
-     "layout_similarity": 0.953,
-     "longest_row": 488,
+     "joined": 242,
+     "layout_similarity": 0.783,
+     "longest_row": 760,
      "page": "01-score",
-     "pixel_diff": 0.0689,
-     "size_agreement": 0.9455,
+     "pixel_diff": 0.0344,
+     "size_agreement": 0.9593,
      "variant": "desktop"
     },
     {
-     "box_agreement": 0.5,
+     "box_agreement": 0.5068,
      "box_error": null,
-     "drawn_ref": 220,
+     "drawn_ref": 221,
      "error": null,
-     "joined": 241,
-     "layout_similarity": 0.956,
-     "longest_row": 1062,
+     "joined": 242,
+     "layout_similarity": 0.774,
+     "longest_row": 354,
      "page": "01-score",
-     "pixel_diff": 0.0517,
-     "size_agreement": 0.9682,
+     "pixel_diff": 0.0696,
+     "size_agreement": 0.9774,
      "variant": "phone"
     }
    ],
@@ -321,60 +443,56 @@
    "tol_css_px": 4.0,
    "variants": {
     "desktop": {
-     "box_agreement_mean": 0.4045,
+     "box_agreement_mean": 0.4118,
      "pages": 1,
-     "pixel_diff_mean": 0.0689,
-     "size_agreement_mean": 0.9455
+     "pixel_diff_mean": 0.0344,
+     "size_agreement_mean": 0.9593
     },
     "phone": {
-     "box_agreement_mean": 0.5,
+     "box_agreement_mean": 0.5068,
      "pages": 1,
-     "pixel_diff_mean": 0.0517,
-     "size_agreement_mean": 0.9682
+     "pixel_diff_mean": 0.0696,
+     "size_agreement_mean": 0.9774
     }
    }
   },
   "02-layout": {
    "classes": {
-    "position-x": 3,
-    "size-and-position": 14,
-    "width": 4
+    "height": 2,
+    "size-and-position": 7
    },
    "classes_by_display": {
-    "position-x:block": 2,
-    "position-x:table-cell": 1,
-    "size-and-position:block": 3,
-    "size-and-position:inline": 4,
-    "size-and-position:table": 4,
-    "size-and-position:table-cell": 3,
-    "width:table-cell": 4
+    "height:table-row": 2,
+    "size-and-position:block": 2,
+    "size-and-position:inline": 1,
+    "size-and-position:table": 4
    },
    "pairs": 2,
    "rows": [
     {
-     "box_agreement": 0.375,
+     "box_agreement": 0.4041,
      "box_error": null,
-     "drawn_ref": 192,
+     "drawn_ref": 193,
      "error": null,
-     "joined": 192,
-     "layout_similarity": 0.791,
+     "joined": 193,
+     "layout_similarity": 0.799,
      "longest_row": 760,
      "page": "02-layout",
-     "pixel_diff": 0.1191,
-     "size_agreement": 0.9115,
+     "pixel_diff": 0.1086,
+     "size_agreement": 0.943,
      "variant": "desktop"
     },
     {
-     "box_agreement": 0.375,
+     "box_agreement": 0.4041,
      "box_error": null,
-     "drawn_ref": 192,
+     "drawn_ref": 193,
      "error": null,
-     "joined": 192,
-     "layout_similarity": 0.693,
+     "joined": 193,
+     "layout_similarity": 0.798,
      "longest_row": 354,
      "page": "02-layout",
-     "pixel_diff": 0.1649,
-     "size_agreement": 0.9323,
+     "pixel_diff": 0.1344,
+     "size_agreement": 0.9585,
      "variant": "phone"
     }
    ],
@@ -382,16 +500,76 @@
    "tol_css_px": 4.0,
    "variants": {
     "desktop": {
-     "box_agreement_mean": 0.375,
+     "box_agreement_mean": 0.4041,
      "pages": 1,
-     "pixel_diff_mean": 0.1191,
-     "size_agreement_mean": 0.9115
+     "pixel_diff_mean": 0.1086,
+     "size_agreement_mean": 0.943
     },
     "phone": {
-     "box_agreement_mean": 0.375,
+     "box_agreement_mean": 0.4041,
      "pages": 1,
-     "pixel_diff_mean": 0.1649,
-     "size_agreement_mean": 0.9323
+     "pixel_diff_mean": 0.1344,
+     "size_agreement_mean": 0.9585
+    }
+   }
+  },
+  "03-scripts": {
+   "classes": {
+    "height": 2,
+    "position-x": 3,
+    "size-and-position": 10,
+    "width": 6
+   },
+   "classes_by_display": {
+    "height:block": 2,
+    "position-x:inline": 3,
+    "size-and-position:block": 3,
+    "size-and-position:inline": 7,
+    "width:inline": 6
+   },
+   "pairs": 2,
+   "rows": [
+    {
+     "box_agreement": 0.4378,
+     "box_error": null,
+     "drawn_ref": 185,
+     "error": null,
+     "joined": 185,
+     "layout_similarity": 0.752,
+     "longest_row": 758,
+     "page": "03-scripts",
+     "pixel_diff": 0.0739,
+     "size_agreement": 0.8649,
+     "variant": "desktop"
+    },
+    {
+     "box_agreement": 0.4216,
+     "box_error": null,
+     "drawn_ref": 185,
+     "error": null,
+     "joined": 185,
+     "layout_similarity": 0.386,
+     "longest_row": 347,
+     "page": "03-scripts",
+     "pixel_diff": 0.1737,
+     "size_agreement": 0.9514,
+     "variant": "phone"
+    }
+   ],
+   "threshold": 32,
+   "tol_css_px": 4.0,
+   "variants": {
+    "desktop": {
+     "box_agreement_mean": 0.4378,
+     "pages": 1,
+     "pixel_diff_mean": 0.0739,
+     "size_agreement_mean": 0.8649
+    },
+    "phone": {
+     "box_agreement_mean": 0.4216,
+     "pages": 1,
+     "pixel_diff_mean": 0.1737,
+     "size_agreement_mean": 0.9514
     }
    }
   }

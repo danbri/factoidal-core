@@ -87,6 +87,30 @@ def pictures(out, demo):
         sheet.save(dest / f"{demo}-{v['name']}.png", optimize=True)
 
 
+def text_runs(out, demo):
+    """Text runs: each span that is the child of a p of class "text". For each variant, the runs whose
+    width and height are within 4 CSS px of Chrome's, and the language of those that are not."""
+    res = {}
+    for v in VARIANTS:
+        def load(side):
+            data = json.loads((out / side / demo / v["name"] / "boxes.json").read_text())
+            return {e["path"]: e for e in data["elements"]}
+        ref, ours = load("chrome"), load("ours")
+        n, ok, bad = 0, 0, []
+        for path, r in ref.items():
+            parent = ref.get(path.rsplit("/", 1)[0])
+            if r["tag"] != "span" or not parent or parent.get("cls") != "text":
+                continue
+            n += 1
+            o = ours.get(path)
+            if o and abs(o["w"] - r["w"]) <= 4 and abs(o["h"] - r["h"]) <= 4:
+                ok += 1
+            else:
+                bad.append({"path": path, "ref": [r["w"], r["h"]], "ours": [o["w"], o["h"]] if o else None})
+        res[v["name"]] = {"runs": n, "agree": ok, "differ": bad}
+    return res
+
+
 def engine_commit(lib):
     info = Path(lib).resolve().parent / "BUILD-INFO.json"
     if info.exists():
@@ -118,6 +142,10 @@ def main():
         result["pass"] = False
     for line in lines:
         v = line["variant"]
+        if "error" in line:
+            result["variants"][v] = {"error": line["error"], "pass": False}
+            result["pass"] = False
+            continue
         png = ours / a.demo / v / "screenshot.png"
         boxes = json.loads((ours / a.demo / v / "boxes.json").read_text())
         c = colours(png) if png.exists() else 0
@@ -131,10 +159,11 @@ def main():
             {"id": a.demo, "file": str(page.relative_to(ROOT)), "variants": [v["name"] for v in VARIANTS]}]}))
         ref = out / "chrome"
         subprocess.run(["node", str(ROOT / "tools/layout-diff/chrome-capture.mjs"), "--pages", str(manifest),
-                        "--snapshots", str(out), "--out", str(ref)], check=True, timeout=600)
+                        "--snapshots", str(out), "--out", str(ref), "--no-hinting"], check=True, timeout=600)
         subprocess.run([sys.executable, str(ROOT / "tools/layout-diff.py"), "compare", "--ref", str(ref),
                         "--ours", str(ours), "--out", str(out / "diff")], check=True, timeout=600)
         result["layout_summary"] = str(out / "diff/summary.json")
+        result["runs"] = text_runs(out, a.demo)
     print(json.dumps(result, indent=1))
     if a.record:
         rec = out / "capture.json"
