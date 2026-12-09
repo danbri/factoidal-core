@@ -1471,3 +1471,7 @@ names. Host test: `node tests/solid/server/oidc.mjs`.
    suites stop skipping.
 5. Nothing goes in a host. If a rule seems to need host code, the ABI is
    missing a field — extend the ABI record in the ledger instead.
+
+## Pod access for tools and agents (2026-12-09)
+
+One credential per tool or device, path-scoped access grants, WAG for agents of other platforms: `docs/designissues/2026-12-09-pod-access-for-tools.md`.

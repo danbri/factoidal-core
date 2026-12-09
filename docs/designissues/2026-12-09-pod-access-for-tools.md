@@ -1,0 +1,59 @@
+# Pod access for tools and agents: one credential per tool, path-scoped grants (2026-12-09)
+
+Owner, 2026-12-09, verbatim: "we want to explore Anthropic WAG for giving agents access to a POD.
+https://claude.com/resources/articles/workload-authorization-grant ... I have some qwen demo code
+for enriching bookmarks, but I don't want to keep sharing the same token to all these tools. We
+might want to give a tool access to read some of the pod but only write in its dedicated
+subfolder." And: "also our LWS infrastructure only has handwavy plan for auth in general".
+
+Earlier record: `2026-12-08-agent-identity-and-delegation-in-the-browser.md` (what WAG is, draft
+-02, and where it fits). This record says where to start for the pod.
+
+## 1. What exists
+
+- The Fly pod (`deploy/foafos-xmpp/README.md`) accepts one bearer token, the Fly secret
+  `POD_TOKEN`. Every holder has the owner's full access. The phones, the desktop and the Qwen
+  enrichment demo all use it.
+- `authz-serve` (`skills/authz-server`): an OAuth 2.0 authorization server with RFC 8693 token
+  exchange. Subject tokens: OpenID Connect, CID (`https` and `did:key` subjects), SAML 2.0, and,
+  off by default, the Workload Authorization Grant (`L4Factoidal/Authz/Workload.lean`, draft -02).
+  Its access tokens carry no scope; the token's subject is an agent URI or a person.
+- LWS access requests and access grants (`L4Factoidal/LWS/AccessGrants.lean`,
+  https://github.com/danbri/factoidal/issues/913, closed): the controller of a storage grants a
+  subject access modes on a resource or a container and its members.
+- Web Access Control in the Solid server (`L4Factoidal/Solid/Server/`).
+
+So the parts are there. The Fly pod does not use them: it has no authorization server and no
+grants, only the shared token.
+
+## 2. Gaps
+
+1. No record says how a pod is set up with an authorization server and grants, as a whole.
+2. The Fly pod runs in shared-token mode.
+3. A tool has no identity of its own to present.
+4. Revoking one tool means changing the token for every device and tool.
+
+## 3. Where to start
+
+Stage A, a credential for each local tool (no WAG needed). A tool on the Mac (the Qwen enricher)
+makes its own key pair and presents a self-issued `did:key` CID subject token to `authz-serve`
+(RFC 8693). The pod's owner adds an access grant for that `did:key` subject: Read on
+`/foafnaut/bookmarks/` and `/foafnaut/history/`, Read and Write on `/foafnaut/enrichment/qwen/`.
+Revoking the tool removes its grant; other tools and devices keep working.
+
+Stage B, the devices. Each phone and the desktop gets a subject of its own (a `did:key` kept in
+the OS keychain), with a grant on `/foafnaut/`. The shared `POD_TOKEN` becomes the owner's
+administration credential only.
+
+Stage C, agents of other platforms. A Claude Managed Agent or a Claude Tag agent presents a WAG
+assertion; `authz-serve` maps `iss` and `sub` to an agent URI (already implemented, off by
+default), and the owner grants that URI paths as in stage A. WAG is a bearer assertion with no
+proof of possession in draft -02, and it is an individual draft: it stays opt-in.
+
+## 4. Checks
+
+- A test pod with `authz-serve` and access grants on: the Qwen tool reads bookmarks, writes in its
+  folder, and gets 403 on a write elsewhere and after its grant is removed.
+- The invariants of https://github.com/danbri/factoidal/issues/1120 (feature-combination safety)
+  for the new combination of grants and the pod.
+- The experimental code notice applies; the Fly pod stays test data.
