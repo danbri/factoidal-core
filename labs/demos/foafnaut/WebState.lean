@@ -1744,6 +1744,7 @@ private def starredAnswer (snapshot url : String) : Option String :=
       some (Json.object [themeShell "arcade", ("textZoom", num 265), ("textZoomUnit", num 200),
         ("tlsRoots",.string "platform"),("remotePod",.string ""),("feeds",.array (WebFeeds.defaults.map fun (u, n) => .object [("url",.string u),("name",.string n)])),
         ("scripts",.string "quickjs"),("permitAudio",.bool false),("boringMode",.bool true),("sound",.bool true),
+        ("textSize",num 100),("textSizeLabel",.string "Text size: 100%"),
         ("diagnostics",.array [])]).toString &&
     ((readProfile saved).toOption.bind (·.lookup settingsPath) >>= parse).map
       (fun json => let next := Settings.ofDoc json; (next.theme, next.scripts)) == some ("arcade", "quickjs")
