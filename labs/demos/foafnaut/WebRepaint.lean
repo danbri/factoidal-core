@@ -60,7 +60,7 @@ to `Computed` stops this from compiling until it is sorted here. The custom prop
 its descendants, each of which is compared itself. -/
 def sameShape (a b : Computed) : Bool :=
   match a with
-  | ⟨display,width,height,margin,padding,_color,background,backgroundGradient,columnCount,columnWidth,fontSize,fontFamily,lineHeight,
+  | ⟨display,width,height,margin,padding,_color,background,backgroundGradient,columnCount,columnWidth,fontSize,textSizeAdjust,fontFamily,lineHeight,
     lineHeightFactor,lineHeightNormal,visible,clipOverflow,overflowClipOnly,underline,decorationColor,preformatted,preserveSegmentBreaks,borderWidth,borderStyles,
     borderColors,cornerLengths,borderSpacingX,borderSpacingY,borderCollapse,captionBottom,verticalAlign,tableFixed,
     minWidth,maxWidth,minHeight,maxHeight,objectFit,objectPosition,textAlign,balanceText,balanceWrap,letterSpacing,wordSpacing,textIndent,direction,unicodeBidi,autoMarginLeft,autoMarginRight,
@@ -70,6 +70,8 @@ def sameShape (a b : Computed) : Bool :=
   display == b.display && lengthEq width b.width && lengthEq height b.height &&
   edgesEq margin b.margin && edgesEq padding b.padding &&
   background.isSome == b.background.isSome && fontSize == b.fontSize && fontFamily == b.fontFamily &&
+  -- text autosizing reads it (issue 1568)
+  optEq (· == ·) textSizeAdjust b.textSizeAdjust &&
   -- a gradient background is painted from its stops: a style with one is never the same shape
   backgroundGradient.isNone && b.backgroundGradient.isNone &&
   -- so is a background image: its tiles are made with the box's size
