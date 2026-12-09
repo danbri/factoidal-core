@@ -362,8 +362,9 @@ def contextualFragment (rid : Nat) (src : String) : Op Nat := do
 
 /-! ## The selection (Selection API, w3c/selection-api) -/
 
-/-- The document a selection belongs to: the page's (node 0). -/
-def selectionDoc : Nat := 0
+/-- The document the current selection belongs to (`HostEdits.selectionDoc`; the page's is
+node 0, a frame's document has its own, `useDoc`). -/
+def selectionDocOf (s : State) : Nat := s.hostEdits.selectionDoc
 
 def setSelection (rid : Option Nat) (dir : Nat) : Op Unit :=
   modify fun s => { s with selection := rid, selDirection := dir }
@@ -410,7 +411,7 @@ def anchorFocus (s : State) : Option (BP × BP) := do
 def selCollapse (node offset : Nat) : Op Unit := do
   let d ← dom
   liftR (checkPoint d node offset)
-  if d.root node != selectionDoc then return
+  if d.root node != selectionDocOf (← get) then return
   let rid ← newRange ⟨⟨node, offset⟩, ⟨node, offset⟩⟩
   setSelection (some rid) 0
 
@@ -419,7 +420,7 @@ def selExtend (node offset : Nat) : Op Unit := do
   let s ← get
   let some (anchor, _) := anchorFocus s | throw (-16)
   let d ← dom
-  if d.root node != selectionDoc then return
+  if d.root node != selectionDocOf (← get) then return
   liftR (checkPoint d node offset)
   let focus : BP := ⟨node, offset⟩
   let rng : Rng :=
@@ -432,7 +433,7 @@ def selExtend (node offset : Nat) : Op Unit := do
 def selSetBaseAndExtent (an ao fn fo : Nat) : Op Unit := do
   let d ← dom
   if ao > nodeLength d an || fo > nodeLength d fn then throw (-14)
-  if d.root an != selectionDoc || d.root fn != selectionDoc then return
+  if d.root an != selectionDocOf (← get) || d.root fn != selectionDocOf (← get) then return
   let a : BP := ⟨an, ao⟩
   let f : BP := ⟨fn, fo⟩
   let back := position d f a == .before
@@ -445,7 +446,7 @@ def selContainsNode (s : State) (node : Nat) (partial_ : Bool) : Bool :=
   | none => false
   | some r =>
     let d := s.dom
-    if d.root node != selectionDoc || d.root r.start.node != d.root node then false else
+    if d.root node != selectionDocOf s || d.root r.start.node != d.root node then false else
     let first : BP := ⟨node, 0⟩
     let lastBP : BP := ⟨node, nodeLength d node⟩
     if partial_ then position d r.start lastBP != .after && position d r.stop first != .before
@@ -781,7 +782,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
     | none => throw (-1)
   | 141 =>
     let r ← getRange id
-    if (← get).selection.isNone && d.root r.start.node == selectionDoc then setSelection (some id) 0
+    if (← get).selection.isNone && d.root r.start.node == selectionDocOf (← get) then setSelection (some id) 0
     return ""
   | 142 => if (← get).selection == some id then setSelection none 0; return "" else throw (-9)
   | 143 => setSelection none 0; return ""
@@ -806,7 +807,7 @@ def domOpM (id op : Nat) (q : String) : Op String := do
   | 148 =>
     let n ← nodeArg d (num xs 0)
     if (d.get n).type == .doctype then throw (-13)
-    if d.root n != selectionDoc then return ""
+    if d.root n != selectionDocOf (← get) then return ""
     let rid ← newRange ⟨⟨n, 0⟩, ⟨n, (d.get n).kids.size⟩⟩
     setSelection (some rid) 1
     return ""
