@@ -1517,6 +1517,8 @@ const INPUT_LOADING: u32 = 64;
 /// A row of the engine's touch menu asks the app for a platform action (copy to the
 /// pasteboard, the share sheet): take it with `bpk_view_host_action`.
 const INPUT_HOST_ACTION: u32 = 256;
+/// `bpk_view_poll_pod`: a pod sync or a feed fetch runs on its own thread; poll again later.
+const INPUT_BACKGROUND: u32 = 512;
 
 /// One UIKit input for the browser chrome and the page's links, before the page's own touch
 /// transport (`bpk_view_touch`). `kind`: 2 touch down, 3 move, 4 up, 14 cancel (`x`, `y` in
@@ -1823,7 +1825,8 @@ unsafe extern "C" fn bpk_view_poll_navigation(view: &mut ViewHost) -> u32 {
 /// One step of the pod sync of bookmarks and history (issue 1500; `BrowserView::pod_tick`) and of
 /// the feeds of the new tab page (`BrowserView::feed_tick`): call it from the display link. Answers
 /// `INPUT_REDRAW` when a sync ended (the star may change), and `INPUT_NAVIGATED` when the new tab
-/// page shown was made again with new feed items (take it with `bpk_view_document`).
+/// page shown was made again with new feed items (take it with `bpk_view_document`), and
+/// `INPUT_BACKGROUND` while a sync or a fetch runs (its result comes with a later poll).
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_poll_pod(view: &mut ViewHost) -> u32 {
     let outcome = catch_unwind(AssertUnwindSafe(|| poll_pod(view)));
@@ -1861,6 +1864,9 @@ fn poll_pod(view: &mut ViewHost) -> Result<u32> {
     };
     if reload.is_some() {
         view.feeds_redraw = reload;
+    }
+    if browser.background_busy() {
+        bits |= INPUT_BACKGROUND;
     }
     if browser.page_kind() != Some("newtab") {
         view.feeds_redraw = None;

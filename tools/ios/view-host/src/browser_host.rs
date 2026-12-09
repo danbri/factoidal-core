@@ -613,6 +613,13 @@ impl BrowserView {
         Ok(Some((url, source)))
     }
 
+    /// A pod sync or a feed fetch runs on its own thread; its result comes with a later
+    /// `pod_tick` or `feed_tick` (issue 1553).
+    pub fn background_busy(&self) -> bool {
+        let profile = self.profile.borrow();
+        profile.pod.busy() || profile.feeds.busy()
+    }
+
     /// Sets the runner of pod syncs (the view host's network, `pod.rs`).
     pub fn set_pod_runner(&mut self, runner: PodRunner) {
         self.pod_runner = Some(runner);

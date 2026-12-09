@@ -121,6 +121,11 @@ impl Target for Loop {
         }
     }
 
+    /// The device facts of each second change no frame (issue 1553): they post no tick.
+    fn input_needs_tick(input: &Input) -> bool {
+        !matches!(input, Input::Device { .. })
+    }
+
     fn field(&mut self) -> Option<String> {
         if !self.browser {
             return None;

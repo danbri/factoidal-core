@@ -128,6 +128,11 @@ pub struct PodHost {
 }
 
 impl PodHost {
+    /// A sync runs on its own thread: its result comes with a later `tick` (see `FeedHost::busy`).
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
     /// The copy kept in `directory` (`pod.json`), or one in memory.
     pub fn open(directory: Option<PathBuf>) -> Self {
         let copy = directory

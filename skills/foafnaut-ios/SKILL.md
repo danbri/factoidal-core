@@ -554,6 +554,21 @@ CLOCK_PROCESS_CPUTIME_ID 12. The process facts of the record (`rssMb`, `threads`
 `/proc/self/status` and are 0 on iOS. Not yet compiled on the Mac or run on the phone when written:
 run `phone.sh host` (trap 16) before a build with it.
 
+**When the asynchronous host posts a tick (2026-12-09, https://github.com/danbri/factoidal-core/issues/1553,
+empty ticks at rest).** A display tick posts an engine tick only when one is wanted
+(`frame_policy::post_tick`): the first tick, the last tick answered TICK_AGAIN, an input that changes the
+frame was posted, or the view size or scale changed. The display link stays on only while a tick is
+queued or running, an input is queued, or a tick is wanted (`frame_policy::link_stays_on`). The device
+facts of each second (`Input::Device`) post no tick (`Target::input_needs_tick`). A pod sync or a feed
+fetch that runs keeps the loop ticking (`INPUT_BACKGROUND` of `bpk_view_poll_pod`), so that its result
+is read. Cost of the earlier rule: each display tick posted a tick and the answer kept the link on while
+that tick was queued, so the loop paused only when the render thread won a race with the main thread:
+1,623 `bubblepopIdle` lines in 5 to 8 minutes on the new tab page at rest (build 35406141ea). Records:
+`bubblepopIdle` and `bubblepopIdleEnded` have `t` (monotonic seconds) and `wake` (`first`, `again`,
+`input:KIND`, `size`, `host`); `bubblepopMain` has `wakes` (ticks posted by reason) and `ticksNotPosted`.
+Test: the `async_loop` tests (`a_loop_at_rest_makes_one_tick_and_the_display_link_pauses`). A wake of
+the display link with nothing to do (`layoutSubviews`) now gives one display callback and no engine call.
+
 **Text input in page controls (2026-12-08, https://github.com/danbri/factoidal-core/issues/1473).**
 Owner, on the iPhone: "Settings field for Bookmarks Pod is tiny, not selectable, therefore no way to
 post/paste/type or save, despite button. Same for token." Three causes: (a) the engine gave a text

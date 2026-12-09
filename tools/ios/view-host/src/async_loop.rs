@@ -69,6 +69,11 @@ pub trait Target {
     fn input_name(_input: &Self::Input) -> &'static str {
         "input"
     }
+    /// The input changes what is drawn, so a tick follows it. An input that only gives facts to
+    /// the loop (the device facts of each second) answers false: it posts no tick (issue 1553).
+    fn input_needs_tick(_input: &Self::Input) -> bool {
+        true
+    }
     /// The host action that waits (JSON), taken once.
     fn host_action(&mut self) -> Option<String> {
         None
@@ -95,7 +100,9 @@ struct Stats {
     wake_first: u64,
     wake_input: u64,
     wake_again: u64,
-    wake_display: u64,
+    wake_size: u64,
+    /// Display ticks that posted no tick (`frame_policy::post_tick` false).
+    ticks_not_posted: u64,
 }
 
 #[derive(Default)]
@@ -113,7 +120,12 @@ struct Shared {
     field_version: u64,
     field_read: u64,
     host_action: Option<String>,
-    /// The record name of the last input finished since the last tick was posted (`input:KIND`).
+    /// A tick is wanted at the next display tick (`frame_policy::post_tick`): the last tick
+    /// answered TICK_AGAIN, or an input that needs a frame was posted.
+    wanted: bool,
+    /// The view size and scale of the last tick posted.
+    posted_size: Option<(f64, f64, f64)>,
+    /// The record name of the last input posted since the last tick was posted (`input:KIND`).
     input_since_tick: Option<&'static str>,
     /// Ticks posted since the start.
     ticks_posted: u64,
@@ -124,6 +136,8 @@ struct Shared {
 /// The UI thread's handle.
 pub struct Async<I: Send + 'static> {
     shared: Arc<Mutex<Shared>>,
+    /// `Target::input_name` and `Target::input_needs_tick` of the loop.
+    describe: fn(&I) -> (&'static str, bool),
     queue: mpsc::Sender<Message<I>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -141,7 +155,7 @@ impl<I: Send + 'static> Async<I> {
         M: FnOnce() -> Option<T> + Send + 'static,
         R: Fn(String) + Send + 'static,
     {
-        let shared = Arc::new(Mutex::new(Shared::default()));
+        let shared = Arc::new(Mutex::new(Shared { wanted: true, ..Shared::default() }));
         let (queue, messages) = mpsc::channel::<Message<I>>();
         let inner = shared.clone();
         let thread = crate::engine_thread::spawn("bubblepop-render", move || {
@@ -151,7 +165,8 @@ impl<I: Send + 'static> Async<I> {
             };
             run(&mut target, &inner, &messages, &record);
         })?;
-        Ok(Self { shared, queue, thread: Some(thread) })
+        let describe: fn(&I) -> (&'static str, bool) = |input| (T::input_name(input), T::input_needs_tick(input));
+        Ok(Self { shared, describe, queue, thread: Some(thread) })
     }
 
     fn with<T>(&self, body: impl FnOnce(&mut Shared) -> T) -> T {
@@ -166,7 +181,8 @@ impl<I: Send + 'static> Async<I> {
         answer
     }
 
-    /// One display tick. Answers: TICK_AGAIN while the loop has work (keep the display link on),
+    /// One display tick. It posts an engine tick only when one is wanted (`frame_policy::post_tick`).
+    /// Answers: TICK_AGAIN while the loop has work (keep the display link on),
     /// PRESENTED when a frame was presented since the last call, KEYBOARD when the address field
     /// has the focus, HOST_ACTION when an action waits (`take_host_action`), FIELD_CHANGED when
     /// the copy of the address field changed (`field`).
@@ -174,31 +190,38 @@ impl<I: Send + 'static> Async<I> {
         let post = self.with(|s| {
             let posted_wake = s.facts.wake;
             s.facts = facts;
+            // The queued tick keeps the reason it was posted for.
+            s.facts.wake = posted_wake;
+            let size = (facts.width_units, facts.height_units, facts.screen_scale);
+            let size_changed = s.posted_size != Some(size);
             if s.tick_in_flight {
-                // The queued tick keeps the reason it was posted for.
-                s.facts.wake = posted_wake;
                 s.stats.ticks_busy += 1;
-                false
-            } else {
-                s.facts.wake = wake_reason(s);
-                match s.facts.wake {
-                    "first" => s.stats.wake_first += 1,
-                    "again" => s.stats.wake_again += 1,
-                    "display" => s.stats.wake_display += 1,
-                    _ => s.stats.wake_input += 1,
-                }
-                s.ticks_posted += 1;
-                s.input_since_tick = None;
-                s.tick_in_flight = true;
-                true
+                return false;
             }
+            if !crate::frame_policy::post_tick(false, s.wanted, size_changed) {
+                s.stats.ticks_not_posted += 1;
+                return false;
+            }
+            s.facts.wake = wake_reason(s, size_changed);
+            match s.facts.wake {
+                "first" => s.stats.wake_first += 1,
+                "again" => s.stats.wake_again += 1,
+                "size" => s.stats.wake_size += 1,
+                _ => s.stats.wake_input += 1,
+            }
+            s.ticks_posted += 1;
+            s.input_since_tick = None;
+            s.wanted = false;
+            s.posted_size = Some(size);
+            s.tick_in_flight = true;
+            true
         });
         if post && self.queue.send(Message::Tick).is_err() {
             self.with(|s| s.tick_in_flight = false);
         }
         self.with(|s| {
             let mut bits = s.last_bits & KEYBOARD;
-            if s.tick_in_flight || s.inputs_pending > 0 || s.last_bits & TICK_AGAIN != 0 {
+            if crate::frame_policy::link_stays_on(s.tick_in_flight, s.inputs_pending, s.wanted) {
                 bits |= TICK_AGAIN;
             }
             if std::mem::take(&mut s.presented) {
@@ -217,10 +240,17 @@ impl<I: Send + 'static> Async<I> {
         })
     }
 
-    /// Posts one input. Answers TICK_AGAIN (the display link must run to show its result).
+    /// Posts one input. Answers TICK_AGAIN (the display link must run to show its result). An
+    /// input that needs a frame makes a tick wanted now, so that the next display tick posts it
+    /// behind the input in the queue.
     pub fn input(&self, input: I) -> u32 {
+        let (name, needs_tick) = (self.describe)(&input);
         let sent = self.with(|s| {
             s.inputs_pending += 1;
+            if needs_tick {
+                s.wanted = true;
+                s.input_since_tick = Some(name);
+            }
             true
         });
         if sent && self.queue.send(Message::Input(input, Instant::now())).is_err() {
@@ -253,15 +283,17 @@ impl<I: Send + 'static> Drop for Async<I> {
     }
 }
 
-/// Why the tick that is posted now comes: the first tick, an input finished since the last tick,
-/// the last tick asked for one more, else only because the display link ran.
-fn wake_reason(s: &Shared) -> &'static str {
+/// Why the tick that is posted now comes: the first tick, an input posted since the last tick,
+/// the last tick asked for one more, else a new view size or scale.
+fn wake_reason(s: &Shared, size_changed: bool) -> &'static str {
     if s.ticks_posted == 0 {
         "first"
     } else if let Some(name) = s.input_since_tick {
         name
-    } else if s.last_bits & TICK_AGAIN != 0 {
+    } else if s.wanted {
         "again"
+    } else if size_changed {
+        "size"
     } else {
         "display"
     }
@@ -298,18 +330,19 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
                 publish(target, shared, bits);
                 let mut s = shared.lock().unwrap();
                 s.tick_in_flight = false;
+                if bits & TICK_AGAIN != 0 {
+                    s.wanted = true;
+                }
                 s.stats.ticks_run += 1;
             }
             Message::Input(input, posted) => {
                 let waited = start.duration_since(posted).as_secs_f64() * 1000.0;
-                let name = T::input_name(&input);
                 let bits = target.input(input);
-                // An input's answer does not say whether the loop keeps ticking: keep the last
-                // tick's TICK_AGAIN, and ask for one more tick to show the input's result.
-                publish(target, shared, bits | TICK_AGAIN);
+                // An input's answer does not say whether the loop keeps ticking: `wanted` (set
+                // when the input was posted) asks for the tick that shows its result.
+                publish(target, shared, bits & !TICK_AGAIN);
                 let mut s = shared.lock().unwrap();
                 s.inputs_pending = s.inputs_pending.saturating_sub(1);
-                s.input_since_tick = Some(name);
                 s.stats.inputs += 1;
                 if waited > s.stats.queue_wait_ms_max {
                     s.stats.queue_wait_ms_max = waited;
@@ -331,7 +364,7 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
                 "inputs":st.inputs,"presented":st.presented,"renderMessageMsMax":r(st.message_ms_max),
                 "inputQueueWaitMsMax":r(st.queue_wait_ms_max),
                 "wakes":{"first":st.wake_first,"input":st.wake_input,"again":st.wake_again,
-                    "display":st.wake_display}}}).to_string());
+                    "size":st.wake_size},"ticksNotPosted":st.ticks_not_posted}}).to_string());
         }
     }
     shared.lock().unwrap().stopped = true;
@@ -370,6 +403,9 @@ mod tests {
         }
         fn host_action(&mut self) -> Option<String> {
             Some("{\"copy\":\"x\"}".into())
+        }
+        fn input_needs_tick(input: &u32) -> bool {
+            *input != 9
         }
     }
 
@@ -446,7 +482,83 @@ mod tests {
         assert_eq!(after & TICK_AGAIN, 0);
         assert_ne!(a.input(4) & TICK_AGAIN, 0);
         settle(&a);
-        assert_ne!(a.shared.lock().unwrap().last_bits & TICK_AGAIN, 0, "an input asks for one more tick");
+        assert!(a.shared.lock().unwrap().wanted, "an input asks for one more tick");
+    }
+
+    /// The display link as `BubblePopView.m` (`asyncTick:`) runs it: one display tick each
+    /// `period_ms`, paused when the answer has no TICK_AGAIN. Answers the display ticks made.
+    fn display_link(a: &Async<u32>, first: f64, period_ms: u64, max: u32) -> u32 {
+        for n in 0..max {
+            let bits = a.tick(facts(first));
+            if bits & TICK_AGAIN == 0 {
+                return n + 1;
+            }
+            std::thread::sleep(Duration::from_millis(period_ms));
+        }
+        max
+    }
+
+    fn engine_ticks(log: &Arc<Mutex<Vec<String>>>) -> usize {
+        log.lock().unwrap().iter().filter(|l| l.starts_with("tick ")).count()
+    }
+
+    /// Issue 1553 (iPhone 17 Pro, new tab page at rest): the loop says stop after each tick, but
+    /// each display tick posted a new tick and kept the link on while it was queued. Here the
+    /// engine tick takes 2 ms and the display ticks come each 5 ms, so the UI thread always reads
+    /// the answer before the tick ends: with the earlier rule the link never paused (50 ticks).
+    #[test]
+    fn a_loop_at_rest_makes_one_tick_and_the_display_link_pauses() {
+        let (a, log, _) = start(2, false);
+        let display_ticks = display_link(&a, 1.0, 5, 50);
+        assert!(display_ticks <= 3, "the display link did not pause: {display_ticks} display ticks");
+        assert_eq!(engine_ticks(&log), 1, "one engine tick, the first");
+        // The host wakes the link (layoutSubviews, a surface change) with nothing new: no tick.
+        let again = display_link(&a, 1.0, 5, 50);
+        assert_eq!(again, 1, "a wake with nothing to do pauses at the first display tick");
+        assert_eq!(engine_ticks(&log), 1);
+        assert!(a.shared.lock().unwrap().stats.ticks_not_posted >= 1);
+    }
+
+    #[test]
+    fn a_new_size_an_input_and_a_tick_again_post_ticks() {
+        let (a, log, _) = start(0, false);
+        display_link(&a, 1.0, 2, 50);
+        settle(&a);
+        assert_eq!(engine_ticks(&log), 1);
+        // a new size
+        let mut f = facts(2.0);
+        f.width_units = 20.0;
+        a.tick(f);
+        settle(&a);
+        assert_eq!(engine_ticks(&log), 2);
+        assert_eq!(a.shared.lock().unwrap().facts.wake, "size");
+        a.tick(f);
+        settle(&a);
+        assert_eq!(engine_ticks(&log), 2, "the same size again: no tick");
+        // an input that needs a frame: the next display tick posts a tick behind it
+        a.input(4);
+        a.tick(f);
+        settle(&a);
+        assert_eq!(engine_ticks(&log), 3);
+        assert_eq!(a.shared.lock().unwrap().facts.wake, "input");
+        // facts only (the device facts of each second): no tick
+        a.input(9);
+        settle(&a);
+        assert_eq!(a.tick(f) & TICK_AGAIN, 0);
+        settle(&a);
+        assert_eq!(engine_ticks(&log), 3, "a facts-only input posts no tick");
+    }
+
+    #[test]
+    fn a_target_that_asks_for_more_keeps_ticking() {
+        let (a, log, _) = start(0, true);
+        for n in 0..5 {
+            let bits = a.tick(facts(f64::from(n)));
+            assert_ne!(bits & TICK_AGAIN, 0);
+            settle(&a);
+        }
+        assert_eq!(engine_ticks(&log), 5);
+        assert_eq!(a.shared.lock().unwrap().facts.wake, "again");
     }
 
     #[test]

@@ -33,6 +33,7 @@ const INPUT_NAVIGATED: u32 = 4;
 const INPUT_REDRAW: u32 = 8;
 const INPUT_LOADING: u32 = 64;
 const INPUT_HOST_ACTION: u32 = 256;
+const INPUT_BACKGROUND: u32 = 512;
 /// The USB HID usage of the A key and the Command bit of a key's modifiers (`bpk_view_input`
 /// kind 16; UIKit's `selectAll:` sends the same, BubblePopView.m `editKey:`).
 const HID_KEY_A: i32 = 4;
@@ -67,6 +68,8 @@ pub struct FrameLoop {
     script_clock: u64,
     script_wake: Option<u64>,
     network_pending: bool,
+    /// A pod sync or a feed fetch runs (`INPUT_BACKGROUND` of the last pod poll).
+    background: bool,
     navigation_loading: bool,
     /// The display link time of the last pod poll (seconds).
     pod_polled: f64,
@@ -619,6 +622,7 @@ impl FrameLoop {
             // A sync ended (REDRAW), or the new tab page was made again with new feed items
             // (NAVIGATED: take it as after a navigation).
             let bits = unsafe { crate::bpk_view_poll_pod(self.view()) };
+            self.background = bits & INPUT_BACKGROUND != 0;
             if bits & INPUT_NAVIGATED != 0 {
                 self.take_navigated();
             }
@@ -790,6 +794,7 @@ impl FrameLoop {
             needs_render: self.policy.needs_render, navigation_loading: self.navigation_loading,
             flinging: self.flinging, network_pending: self.network_pending, pulled,
             rendered, native_animation, script_wake: self.script_wake.is_some(), rescale,
+            background: self.background,
         };
         if skipped {
             activity = policy::skipped_activity(self.policy.last_render_ok(), self.script_wake.is_some(), activity);
@@ -851,6 +856,7 @@ pub(crate) unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *cons
         script_clock: 0,
         script_wake: None,
         network_pending: false,
+        background: false,
         navigation_loading: false,
         pod_polled: f64::NEG_INFINITY,
         flinging: false,

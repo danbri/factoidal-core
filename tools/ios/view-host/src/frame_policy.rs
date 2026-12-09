@@ -139,13 +139,37 @@ pub struct Activity {
     pub native_animation: bool,
     pub script_wake: bool,
     pub rescale: bool,
+    /// A pod sync or a feed fetch runs on its own thread (`bpk_view_poll_pod`); its result comes
+    /// with a later poll.
+    pub background: bool,
 }
 
 /// The loop runs while one of these holds (`drawFrame`, the display link rule). When it stops,
 /// no timer runs until an input comes.
 pub fn keep_ticking(a: &Activity) -> bool {
-    a.needs_render || a.navigation_loading || a.flinging || a.network_pending || a.pulled
+    a.needs_render || a.navigation_loading || a.flinging || a.network_pending || a.pulled || a.background
         || (a.rendered && (a.native_animation || a.script_wake || a.rescale))
+}
+
+/// The rule of a host whose render thread is not the UI thread (`async_loop`, issue
+/// https://github.com/danbri/factoidal-core/issues/1553): a display tick posts an engine tick only
+/// when no tick is queued or running and one is wanted: the first tick, the last tick answered
+/// "tick again" (`keep_ticking`), an input that needs a frame was posted, or the view's size or
+/// scale changed. Otherwise the display tick makes no engine call.
+///
+/// Cost of the earlier rule (2026-12-09, iPhone 17 Pro, build 35406141ea, new tab page at rest):
+/// every display tick posted an engine tick, and the answer kept the display link on while that
+/// tick was queued. So the loop stopped only when the render thread finished the tick before the
+/// UI thread read the answer: 1,623 `bubblepopIdle` lines in 5 to 8 minutes, each after one empty
+/// tick.
+pub fn post_tick(in_flight: bool, wanted: bool, size_changed: bool) -> bool {
+    !in_flight && (wanted || size_changed)
+}
+
+/// Whether the display link of such a host stays on after a display tick: an engine tick is
+/// queued or running (its answer is not known yet), an input is queued, or a tick is wanted.
+pub fn link_stays_on(in_flight: bool, inputs_pending: u64, wanted: bool) -> bool {
+    in_flight || inputs_pending > 0 || wanted
 }
 
 /// The activity of a tick that the skip rule answered with no engine call. On iOS a skipped tick
@@ -493,6 +517,23 @@ mod tests {
         assert_eq!(zoom_unit(1.75), 175);
         assert_eq!(pixels(360.0, 2.0), 720);
         assert_eq!(pixels(0.0, 2.0), 1);
+    }
+
+    #[test]
+    fn async_host_posts_a_tick_only_when_one_is_wanted() {
+        assert!(post_tick(false, true, false));
+        assert!(post_tick(false, false, true), "a new size or scale is drawn");
+        assert!(!post_tick(false, false, false), "the display link alone posts no tick (issue 1553)");
+        assert!(!post_tick(true, true, true), "one tick at a time");
+        assert!(link_stays_on(true, 0, false), "the answer of the queued tick is not known yet");
+        assert!(link_stays_on(false, 1, false));
+        assert!(!link_stays_on(false, 0, false));
+    }
+
+    #[test]
+    fn a_background_fetch_keeps_the_loop_running() {
+        assert!(keep_ticking(&Activity { background: true, ..Activity::default() }));
+        assert!(keep_ticking(&skipped_activity(true, false, Activity { background: true, ..Activity::default() })));
     }
 
     #[test]

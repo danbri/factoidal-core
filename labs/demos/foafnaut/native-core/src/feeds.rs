@@ -83,6 +83,12 @@ pub struct FeedHost {
 }
 
 impl FeedHost {
+    /// A fetch runs on its own thread: its result comes with a later `tick`, so a host that ticks
+    /// only when something changes keeps ticking until then (issue 1553).
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
     /// A fetch runs now.
     pub fn running(&self) -> bool {
         self.job.is_some()
