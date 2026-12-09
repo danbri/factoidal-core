@@ -318,6 +318,186 @@ theorem scalar_success (item : Item) (maxBytes value : Nat)
           · exact Or.inl empty
           · exact Or.inr (fun zero => minimal ⟨empty, zero⟩)
 
+/-- Kind: parser geometry.
+Says: a successful long header consumes its tag byte.
+Does not say: payload canonicality. -/
+private theorem longHeader_payload_strict (input : Array UInt8)
+    (start limit width : Nat) (ls : Bool) (h : Header)
+    (ok : longHeader input start limit width ls = .ok h) :
+    start < h.payloadStart := by
+  unfold longHeader at ok
+  split at ok
+  next _ => cases ok
+  next _ =>
+    split at ok
+    next _ => cases ok
+    next _ =>
+      split at ok
+      next _ => cases ok
+      next _ =>
+        cases ok
+        change start < start + 1 + width
+        omega
+
+/-- Kind: parser geometry.
+Says: a list header consumes a byte before its payload.
+Does not say: descendant validity. -/
+private theorem headerShape_list_prefix (input : Array UInt8)
+    (start limit : Nat) (h : Header)
+    (ok : headerShape input start limit = .ok h)
+    (ls : h.isList = true) : start < h.payloadStart := by
+  unfold headerShape at ok
+  split at ok
+  next _ => cases ok
+  next _ =>
+    split at ok
+    next _ => cases ok; cases ls
+    next _ =>
+      split at ok
+      next _ =>
+        split at ok
+        next _ => cases ok
+        next _ => cases ok; cases ls
+      next _ =>
+        split at ok
+        next _ => exact longHeader_payload_strict _ _ _ _ _ _ ok
+        next _ =>
+          split at ok
+          next _ =>
+            cases ok
+            change start < start + 1
+            omega
+          next _ => exact longHeader_payload_strict _ _ _ _ _ _ ok
+
+/-- Kind: actual header parser geometry.
+Says: an admitted list header consumes a byte before its payload.
+Does not say: whole RLP grammar refinement. -/
+theorem readHeader_list_prefix (input : Array UInt8)
+    (start limit : Nat) (h : Header)
+    (ok : readHeader input start limit = .ok h)
+    (ls : h.isList = true) : start < h.payloadStart := by
+  unfold readHeader at ok
+  cases parsed : headerShape input start limit with
+  | error e => simp only [parsed] at ok; cases ok
+  | ok candidate =>
+    simp only [parsed] at ok
+    unfold admitHeader at ok
+    split at ok
+    next _ =>
+      cases ok
+      exact headerShape_list_prefix input start limit _ parsed ls
+    next _ => cases ok
+
+/-- Proof measure; empty or reversed pending ranges require a step to
+report their error. Not used by the validator. -/
+noncomputable def segmentWork (ss : List Segment) : Nat :=
+  (ss.map (fun s => max 1 (s.stop - s.start))).sum
+
+/-- Kind: measure equation.
+Says: each pending range contributes nonzero work.
+Does not say: native timing. -/
+private theorem segmentWork_cons (s : Segment) (rest : List Segment) :
+    segmentWork (s :: rest) =
+      max 1 (s.stop - s.start) + segmentWork rest := by
+  simp [segmentWork]
+
+/-- Kind: measure lower bound.
+Says: each nonempty pending stack has positive work.
+Does not say: range validity. -/
+private theorem segmentWork_positive (s : Segment) (rest : List Segment) :
+    0 < segmentWork (s :: rest) := by
+  rw [segmentWork_cons]
+  have h : 1 ≤ max 1 (s.stop - s.start) := Nat.le_max_left _ _
+  omega
+
+/-- Kind: actual validator fuel independence.
+Says: two sufficient fuels give exactly the same result, including malformed
+reasons and list-depth refusal, on arbitrary initial ranges.
+Does not say: grammar refinement or physical stack, memory or time bounds. -/
+theorem validateSegments_fuel_stable (input : Array UInt8) (n m : Nat)
+    (ss : List Segment) (hn : segmentWork ss ≤ n) (hm : segmentWork ss ≤ m) :
+    validateSegments input n ss = validateSegments input m ss := by
+  induction n generalizing m ss with
+  | zero =>
+    cases ss with
+    | nil => simp only [validateSegments]
+    | cons s rest =>
+      have positive := segmentWork_positive s rest
+      omega
+  | succ n ih =>
+    cases ss with
+    | nil => simp only [validateSegments]
+    | cons s rest =>
+      cases m with
+      | zero =>
+        have positive := segmentWork_positive s rest
+        omega
+      | succ m =>
+        cases parsed : readHeader input s.start s.stop with
+        | error e => simp only [validateSegments, parsed]
+        | ok h =>
+          have bounds := readHeader_bounds input s.start s.stop h parsed
+          rcases bounds with ⟨advance, _, payloadInside, inside, _⟩
+          let next : List Segment := if h.stop < s.stop then
+              { s with start := h.stop } :: rest else rest
+          have oldWork : segmentWork (s :: rest) =
+              s.stop - s.start + segmentWork rest := by
+            rw [segmentWork_cons, Nat.max_eq_right (by omega : 1 ≤ s.stop - s.start)]
+          have nextWork : segmentWork next =
+              s.stop - h.stop + segmentWork rest := by
+            dsimp only [next]
+            split
+            next hs =>
+              rw [segmentWork_cons]
+              change max 1 (s.stop - h.stop) + segmentWork rest = _
+              rw [Nat.max_eq_right (by omega : 1 ≤ s.stop - h.stop)]
+            next hs =>
+              have z : s.stop - h.stop = 0 := by omega
+              simp only [z, Nat.zero_add]
+          have descNext : segmentWork next < segmentWork (s :: rest) := by
+            rw [nextWork, oldWork]
+            omega
+          have lower (tail : List Segment)
+              (desc : segmentWork tail < segmentWork (s :: rest)) :
+              validateSegments input n tail = validateSegments input m tail :=
+            ih m tail (by omega) (by omega)
+          simp only [validateSegments, parsed]
+          by_cases ls : h.isList = true
+          · simp only [if_pos ls]
+            by_cases depth : s.listDepth ≥ maxListDepth
+            · simp only [if_pos depth]
+            · simp only [if_neg depth]
+              by_cases payload : h.payloadStart < h.stop
+              · simp only [if_pos payload]
+                let child : Segment := ⟨h.payloadStart, h.stop, s.listDepth + 1⟩
+                have childWork : segmentWork (child :: next) =
+                    h.stop - h.payloadStart + segmentWork next := by
+                  rw [segmentWork_cons]
+                  change max 1 (h.stop - h.payloadStart) + segmentWork next = _
+                  rw [Nat.max_eq_right (by omega : 1 ≤ h.stop - h.payloadStart)]
+                have prefixAdvance := readHeader_list_prefix input s.start s.stop h parsed ls
+                have descChild : segmentWork (child :: next) <
+                    segmentWork (s :: rest) := by
+                  rw [childWork, nextWork, oldWork]
+                  omega
+                simpa only [child, next] using lower (child :: next) descChild
+              · simp only [if_neg payload]
+                simpa only [next] using lower next descNext
+          · simp only [if_neg ls]
+            simpa only [next] using lower next descNext
+
+/-- Kind: whole-range fuel sufficiency.
+Says: the decoder's size + 1 budget is stable under a larger budget, even
+when the range is empty.
+Does not say: decoded Ethereum state validity or a protocol byte limit. -/
+theorem validateSegments_input_fuel (input : Array UInt8) (m : Nat)
+    (hm : input.size + 1 ≤ m) :
+    validateSegments input (input.size + 1) [⟨0, input.size, 0⟩] =
+      validateSegments input m [⟨0, input.size, 0⟩] := by
+  have h : segmentWork [⟨0, input.size, 0⟩] ≤ input.size + 1 := by
+    simp [segmentWork] <;> omega
+  exact validateSegments_fuel_stable input _ _ _ h (by omega)
+
 #print axioms decode_over_limit
 #print axioms admitHeader_bounds
 #print axioms readHeader_bounds

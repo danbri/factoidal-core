@@ -154,7 +154,7 @@
     "EVMCleanroom/TransactionTransportProofs.lean": "b3696ee6afb178673c5ddd88428caacb908577e1",
     "EVMCleanroom/TransactionTransportTests.lean": "226e739168fc17df4991b11da303d0cf3f34d015",
     "scripts/check-transaction-json-guard.py": "8dfbd45fbe08337cc908360ae5dfc27c69b51b5a",
-    "EVMCleanroom/CanonicalRLP.lean": "973a0360d2806707e828dfaa2af406dbc86b3b95",
+    "EVMCleanroom/CanonicalRLP.lean": "58d08fa079e37e278bdf78b30ae9497f6e2d5c11",
     "EVMCleanroom/CanonicalRLPTests.lean": "0ff14367da267ea241579f0129327bb3193626ba",
     "EVMCleanroom/MPT.lean": "29c7a91e3269243865ac912b9bdb44784caeb915",
     "EVMCleanroom/WitnessAdmission.lean": "2903bcff4898556464584ea1daa61efae19d1df3",
