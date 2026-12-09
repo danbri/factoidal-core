@@ -232,3 +232,15 @@ owner's terminal log named the cause in one line ("Lean refused GPU frame: scrip
 target must be an input or a textarea", https://github.com/danbri/factoidal-core/issues/1578)
 and also showed that the pod address had been typed as `fly.io`, not `fly.dev`.
 
+## Typing into the desktop browser from a script (2026-12-09)
+
+Until https://github.com/danbri/factoidal-core/issues/1578 is on the Mac, paste could go to the
+address bar and the caret could not move, so values were typed with System Events:
+`osascript -e 'tell application "System Events" to set frontmost of process "foafnaut-native-desktop" to true' -e 'delay 0.6' -e 'tell application "System Events" to keystroke "TEXT"'`.
+Forward delete is `key code 117` (it cleared a field where the caret stayed at offset 0). macOS
+refuses the keystrokes ("osascript is not allowed to send keystrokes", 1002) until the program
+that runs the command has Accessibility access; for Claude Code that can be the `claude`
+command-line program, which is listed apart from the Claude app. Read a secret into the script
+with `do shell script "cat FILE"`, so it is not in the command line or the chat. The person
+clicks the field first: the keystrokes go to whatever has focus.
+

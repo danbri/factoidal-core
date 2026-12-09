@@ -1475,3 +1475,36 @@ names. Host test: `node tests/solid/server/oidc.mjs`.
 ## Pod access for tools and agents (2026-12-09)
 
 One credential per tool or device, path-scoped access grants, WAG for agents of other platforms: `docs/designissues/2026-12-09-pod-access-for-tools.md`.
+
+## Browse a remote pod in Finder over WebDAV (macOS, 2026-12-09)
+
+Tested against the Fly pod (bearer token) with `@factoidal/core` 0.42.0. The mount is read only
+(emergency mode, https://github.com/danbri/factoidal/issues/1147).
+
+1. A configuration folder, mode 0700, outside any synced folder, with three files:
+   - `NAME.md`, one mount: `- kind: lws`, `- url: https://POD/`, `- auth: bearer`,
+     `- token-file: NAME.token`, `- allow-external-token: true`, `- users: USER`. The mount is
+     served at `/NAME/` (the file name).
+   - `NAME.token`, mode 0600: the pod's bearer token.
+   - `users`, made by `factoidal webdav-user users USER` with the password on standard input
+     (a random password from `openssl rand -base64 18`, kept in a 0600 file).
+2. `npx -y -p @factoidal/core@0.42.0 factoidal webdav-serve DIR --users DIR/users --port 8090`
+   (start it detached with `nohup ... &` when an agent starts it). It listens on 127.0.0.1 only.
+   Check: `curl -u USER:PASS -X PROPFIND -H 'Depth: 1' http://127.0.0.1:8090/NAME/` gives 207.
+3. Finder, Command-K, `http://127.0.0.1:8090/NAME/`, Registered User, name USER (Finder offers
+   the account's full name: replace it), the WebDAV password, not the Mac password. Finder can
+   keep it in the Keychain. The volume is `/Volumes/NAME`; a link from a folder in the home
+   directory gives a stable path.
+
+Traps:
+- An agent cannot do step 3: `mount_webdav` with the credentials in the URL exits 22, and the
+  AppleScript `mount volume ... with password` ends with "User cancelled" (-128). The person
+  connects in Finder; the agent then checks `mount` and makes the link.
+- A second start of the server fails with `EADDRINUSE` when one already runs; that is not a
+  fault of the mount.
+- The first read of the volume by a program asks the person for access to a network volume
+  (System Settings, Privacy & Security, Files and Folders).
+- The server stops at a restart of the Mac; the Keychain keeps the Finder password.
+- Without WebDAV, a container listing is one request:
+  `curl -H "Authorization: Bearer $(cat TOKENFILE)" -H 'Accept: application/ld+json' https://POD/foafnaut/`.
+
