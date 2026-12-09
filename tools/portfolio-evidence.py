@@ -374,18 +374,47 @@ def listed(ev):
     return [d for d in DEMOS if d["listed"] and caps.get(d["id"], {}).get("pass")]
 
 
+def summary(ev, d):
+    """One line of measured result for the cover page."""
+    i, caps = d["id"], ev.get("captures", {}).get(d["id"], {})
+    if i == "01-score":
+        r = ev["browsers"]["areas"]["all"]
+        return (f'{pct(r, "ours"):.1f}% of {num(r["den"])} subtests; Safari {pct(r, "safari"):.1f}%, '
+                f'Firefox {pct(r, "firefox"):.1f}%, Chrome {pct(r, "chrome"):.1f}%')
+    if "runs" in caps and caps["runs"] and next(iter(caps["runs"].values()))["runs"]:
+        r = caps["runs"]["desktop"]
+        return f'{r["agree"]} of {r["runs"]} text runs as wide as in Chrome'
+    if caps.get("drawings") and next(iter(caps["drawings"].values())):
+        worst = max(x["share"] for v in caps["drawings"].values() for x in v if x["share"] is not None)
+        return f'at least {100 - 100*worst:.1f}% of each drawing\'s pixels as in Chrome'
+    if caps.get("answers") and next(iter(caps["answers"].values()))["n"]:
+        r = caps["answers"]["desktop"]
+        return f'{r["same"]} of {r["n"]} answers the same as Chrome\'s'
+    if caps.get("sparql"):
+        q = caps["sparql"]["queries"]
+        return f'{sum(1 for x in q if x["same"])} of {len(q)} queries answered as rdflib answers them'
+    if i == "06-xslt4":
+        x = xml_status_row("XSLT 4.0")
+        return f'{num(x["pass"])} of {num(x["total"])} XSLT 4.0 suite tests; Chrome does not run XSLT'
+    rows = layout_rows(ev, i)
+    if rows:
+        return " and ".join(f'{100*r["size_agreement"]:.0f}%' for r in rows.values()) + " of boxes sized as in Chrome"
+    return ""
+
+
 def contents(ev):
     shown = listed(ev)
     out = ['<ol class="parts">']
     for part in PARTS:
         items = [d for d in shown if d["part"] == part]
         if part == "Part 4. Evidence":
-            items_html = '<a href="evidence.html">All claims and their evidence</a>'
+            items_html = '<span><a href="evidence.html">All claims and their evidence</a></span>'
         elif items:
-            items_html = ", ".join(f'<a href="{d["id"]}.{d.get("ext", "html")}">{esc(d["title"])}</a>' for d in items)
+            items_html = "".join(f'<span><a href="{d["id"]}.{d.get("ext", "html")}">{esc(d["title"])}</a>: '
+                                 f'{esc(summary(ev, d))}</span>' for d in items)
         else:
-            items_html = "pages in work"
-        out.append(f"<li>{esc(part)}<span>{items_html}</span></li>")
+            items_html = "<span>pages in work</span>"
+        out.append(f"<li>{esc(part)}{items_html}</li>")
     out.append("</ol>")
     return "\n".join(out)
 
