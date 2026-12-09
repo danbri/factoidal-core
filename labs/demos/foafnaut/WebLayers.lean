@@ -185,8 +185,27 @@ structure State where
   /-- Scroll tiles ahead of the view whose raster sections a worker thread makes
   (`fixedFrameOf`), by fixed key; a frame that draws one takes its result. -/
   pending : Array (String × Task (Except String (ByteArray × ByteArray × Nat × Nat))) := #[]
+  /-- The keys of `pending` whose tasks had ended when this frame's request came (`markReady`,
+  run by the engine's IO entry before each request). -/
+  ready : List String := []
+  /-- True when `markReady` ran for this frame: only then may a frame draw without a scroll tile
+  whose task has not ended (`fixedFrameOf`). The logical model (`Id`) never sets it, so there a
+  frame takes each task's result (`Task.get`), as before. -/
+  readyKnown : Bool := false
+  /-- The tile groups (`Fixed.group`) that a frame has drawn: the layout of a page that the host
+  has shown. A missing tile of such a group can wait for its task. -/
+  shownGroups : List String := []
 
 instance : Inhabited State := ⟨{}⟩
+
+/-- Before a frame: which tasks of scroll tiles have ended (issue
+https://github.com/danbri/factoidal-core/issues/1495, long frames while scrolling on the moto g06).
+`IO.hasFinished` does not wait. -/
+def markReady (st : State) : BaseIO State := do
+  let mut ready : List String := []
+  for (key, task) in st.pending do
+    if ← IO.hasFinished task then ready := key :: ready
+  return {st with ready, readyKnown := true}
 
 /-- The inputs of one frame. -/
 structure Input where
@@ -741,6 +760,10 @@ structure Fixed where
   /-- A canvas drawn by the host's GPU (9.12): its draws, given whether the host holds the
   texture. -/
   canvas : Option (Bool → CanvasDraws) := none
+  /-- The tile group of a scroll tile: the key prefix of the tiles of one page layout (empty: not
+  a tile). When the host has shown a frame of the group, a drawn tile that is not made yet is made
+  on a worker thread and the frame is drawn without it (`fixedFrameOf`). -/
+  group : String := ""
   /-- A page WebGPU or WebGL canvas (issue https://github.com/danbri/factoidal-core/issues/1311):
   the page session and the DOM node of the canvas whose texture the host's page GPU replay holds.
   The raster is made with `clearPixels`; each frame that draws it names it in `pageGpuCanvases`, and
@@ -813,6 +836,10 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
   let mut madeAhead := false
   let mut started : Array (String × Task (Except String (ByteArray × ByteArray × Nat × Nat))) := #[]
   let mut taken : List String := []
+  let mut deferred : List String := []
+  -- drawn tiles whose sections this frame made or waited for (`Task.get` of a task not ended)
+  let mut waited := 0
+  let mut shown : List String := []
   let mut updates : List JSON.Json := []
   let mut canvasDraws : List JSON.Json := []
   let mut canvasImages : List JSON.Json := []
@@ -932,6 +959,17 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
       let tooBig := item.width > input.maxDim || item.height > input.maxDim ||
         item.width * item.height * 4 > capLayer
       if tooBig && item.draw then return (.fallback ["raster-above-cap"], st)
+      -- a drawn tile of a page layout that the host has shown, whose task has not ended or not
+      -- started: the frame is drawn without it (the clear colour shows there) and a later frame
+      -- takes it, so a scroll frame never waits for a tile (issue 1495)
+      let ready := pend.isSome && st.ready.contains item.key
+      let wait := st.readyKnown && !input.cpu && item.draw && !tooBig && !ready &&
+        item.group != "" && st.shownGroups.contains item.group
+      if wait then
+        if pend.isNone && !started.any (·.1 == item.key) then
+          started := started.push (item.key, Task.spawn fun _ => fixedSections item)
+        deferred := item.key :: deferred
+        continue
       if !tooBig && !item.draw && !input.cpu && pend.isNone && !madeDrawn && !madeAhead then
         -- a tile ahead: its sections on a worker thread; a later frame that draws it takes them
         started := started.push (item.key, Task.spawn fun _ => fixedSections item)
@@ -946,6 +984,7 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
             | .error x => (.error x, none)
             | .ok n => (n.layerSections, if input.cpu then some n.rgbaLayer else none)
         if pend.isSome then taken := item.key :: taken
+        if item.draw && item.group != "" && !ready then waited := waited + 1
         match built with
           | .error x => return (.fallback ["raster-error: " ++ x], st)
           | .ok (data, tiles, nesting, kinds) =>
@@ -978,6 +1017,7 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
     | some r =>
       if !used.any (·.id == r.id) then used := used.push r
       if item.draw then
+        if item.group != "" && !shown.contains item.group then shown := item.group :: shown
         let m : Transform := item.transform.getD ⟨1, 0, 0, 1, Float.ofNat item.dx, Float.ofInt item.dy⟩
         ops := opRecord ops r.id m 1 item.scissor 0
         opCount := opCount + 1
@@ -1005,11 +1045,17 @@ def fixedFrameOf (st : State) (input : Input) (items : List Fixed) : Outcome × 
     ",\"release\":" ++ (JSON.Json.array (release.map fun i => .number (toString i))).toString ++
     ",\"compositeSection\":" ++ num sections.size ++ ",\"compositeOps\":" ++ num opCount ++
     ",\"compositeSame\":" ++ toString same ++ ",\"compositePolicy\":\"fixed\"" ++
+    (if deferred.isEmpty then "" else ",\"compositeDeferred\":" ++ num deferred.length) ++
+    (if waited == 0 then "" else ",\"compositeWaited\":" ++ num waited) ++
     ",\"shaderVersion\":" ++ num shaderVersion ++ shaders ++ input.rasterShadersField made ++ "}"
   -- the tasks of tiles still named ahead are kept; a task of a tile no item names is dropped
   let pending := (st.pending.filter fun (key, _) =>
-    !taken.contains key && items.any fun i => !i.draw && i.key == key) ++ started
-  let st := {st with nextId, held := used, pending, lastFrame := some (ops, input.width, input.height)}
+    !taken.contains key && items.any fun i => i.key == key) ++ started
+  -- the groups shown: those drawn now, and those still named that were shown before
+  let shownGroups := shown ++ (st.shownGroups.filter fun g =>
+    !shown.contains g && items.any (·.group == g))
+  let st := {st with nextId, held := used, pending, shownGroups, ready := [], readyKnown := false,
+    lastFrame := some (ops, input.width, input.height)}
   return (.composite (head, sections.push ops), st)
 
 /-- The scroll tiles of a page: tile `k` holds page rows `k * rows .. (k+1) * rows`. -/
@@ -1333,6 +1379,42 @@ private def fixedItem (key : String) (dy : Int) (draw : Bool) (sc : Scene) : Fix
     [fixedItem "a" 0 true, fixedItem "b" 40 true], [fixedItem "a" 5 true, fixedItem "b" 40 false],
     [fixedItem "a" 5 true]] ==
   some [(1, false, [], 1), (0, true, [], 1), (1, false, [], 2), (0, false, [], 2), (0, false, [2], 1)]
+/-- Frames of tiles of one group `g` with `markReady`'s facts (issue 1495): each frame gives the
+keys whose tasks have ended. Each result: (rasters made, `compositeDeferred` count). -/
+private def readyRun (frames : List (List (Scene → Fixed) × List String)) :
+    Option (List (Nat × Nat)) := do
+  let scene ← settleScene
+  let mut st : State := {}
+  let mut out : List (Nat × Nat) := []
+  for (items, ready) in frames do
+    let st0 : State := {st with readyKnown := true, ready := ready}
+    let input : Input := {
+      scene := scene, plan := settlePlan, values := {}, serial := 1, width := 48,
+      height := 40, deviceScale := 1, hostHas := st.held.toList.map (·.id) }
+    match fixedFrameOf st0 input (items.map (· scene)) with
+    | (.composite (head, _), st') =>
+      let fresh := st'.held.toList.filter fun r => !(st.held.any (·.id == r.id))
+      let deferred := match (head.splitOn "\"compositeDeferred\":").drop 1 with
+        | rest :: _ => (rest.takeWhile Char.isDigit).toNat!
+        | [] => 0
+      out := out ++ [(fresh.length, deferred)]
+      st := st'
+    | (.fallback _, _) => none
+  return out
+
+private def tileItem (key : String) (dy : Int) (draw : Bool) (sc : Scene) : Fixed :=
+  { key, group := "g|", width := 48, height := 40, scene := fun _ => sc, dy, draw }
+
+-- frame 1: the group is not shown yet, so `a` is made in the frame and the task of `b` starts;
+-- frame 2: `b` is drawn but its task has not ended: the frame is drawn without it (no wait);
+-- frame 3: the task has ended: `b` is made from it; frame 4: `c` was never started: its task
+-- starts and the frame is drawn without it; frame 5: `c` is made from its task
+#guard readyRun [([tileItem "a" 0 true, tileItem "b" 40 false], []),
+    ([tileItem "a" 0 true, tileItem "b" 40 true], []),
+    ([tileItem "a" 0 true, tileItem "b" 40 true], ["b"]),
+    ([tileItem "b" 0 true, tileItem "c" 40 true], []),
+    ([tileItem "b" 0 true, tileItem "c" 40 true], ["c"])] ==
+  some [(1, 0), (0, 1), (1, 0), (0, 1), (1, 0)]
 -- with `cpu`: frame 1 makes `a` only, frame 2 makes `b`, frame 3 makes nothing
 #guard fixedRun (cpu := true) [[fixedItem "a" 0 true, fixedItem "b" 0 false],
     [fixedItem "a" 0 true, fixedItem "b" 0 false], [fixedItem "a" 0 true, fixedItem "b" 0 false]] ==

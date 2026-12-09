@@ -337,5 +337,10 @@
       {"atMs": 900, "actions": [{"type": "pointer", "id": "touch1", "parameters": {"pointerType": "touch"},
         "actions": [{"type": "pointerUp", "button": 0}]}]}
     ]
+  },
+  {
+    "name": "newtab-fling-android", "html": "labs/demos/foafnaut/pages/newtab.html",
+    "points": "377x794", "scale": 1.91, "frames": 120, "step": 16,
+    "replay": ["--wheel", "--native-links", "--fling", "-3", "--step", "16", "--pace"]
   }
 ]

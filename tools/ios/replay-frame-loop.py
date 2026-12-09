@@ -780,7 +780,9 @@ class CompositeHost:
             line.update(kind="same" if header.get("compositeSame") else "composite",
                         rasters=len(rasters), rasterPx=sum(r["width"] * r["height"] for r in rasters),
                         rasterReasons=[r.get("reason", "") for r in rasters],
-                        ops=len(ops), textureBytes=sum(4 * w * h for (w, h) in self.sizes.values()),
+                        ops=len(ops), waited=header.get("compositeWaited", 0),
+                        deferred=header.get("compositeDeferred", 0),
+                        textureBytes=sum(4 * w * h for (w, h) in self.sizes.values()),
                         sceneBytes=sum(self.scene.values()))
             if want_check and self.pixels is not None:
                 plain_head, plain_sections, _ = render_raw(lib, session, document, dict(request, cpu=True), width, height)
@@ -822,6 +824,10 @@ class CompositeHost:
             "compositeOps": {"min": ops[0], "median": statistics.median(ops), "max": ops[-1]},
             "renderMsCompositeMedian": statistics.median(ms), "renderMsCompositeMax": ms[-1],
             "renderMsFallbackMedian": statistics.median(fb_ms),
+            # scroll tiles (issue 1495): frames after the first that waited for a tile's sections
+            # (made them or waited for their task), and frames drawn without a tile not ready
+            "tileWaitFrames": sum(1 for x in comp[1:] if x.get("waited")),
+            "tileDeferredFrames": sum(1 for x in comp if x.get("deferred")),
             "checks": self.checks,
         }
 

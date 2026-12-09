@@ -6599,6 +6599,7 @@ def scrollFixedItems (page : Rendering.Scene) (shell : WebShell.Shell) (width he
   let pageClip : Option (Nat × Nat × Nat × Nat × UInt32) := some (0,top,width,height,0)
   let tile := fun (k : Nat) (draw : Bool) => ({
     key := s!"{tilePrefix}|{serial}|{page.width}|{rows}|{k}", width := page.width, height := rows,
+    group := s!"{tilePrefix}|{serial}|{page.width}|{rows}|",
     scene := fun _ => pageLayer page [] ⟨k*rows,rows⟩,
     dy := (top : Int) + ((k*rows : Nat) : Int) - (scroll : Int) + pullShown, scissor := pageClip, draw } : WebLayers.Fixed)
   let thumb : List WebLayers.Fixed := match WebShell.scrollThumb shell width view content with
@@ -7627,6 +7628,8 @@ measures (`WebAudioRun.runsAnswer`); op `audioEnd` ends them all first (`WebAudi
 host that drops an engine it does not free (a tab worker's default session). -/
 def answerAudio (e : Engine) (bytes : Bool) (html : String) (request : JSON.Json) (width height : Nat) :
     BaseIO (Engine × Except String (String × Array ByteArray)) := do
+  -- which scroll tiles' tasks have ended, without waiting (issue 1495)
+  let e := {e with layers := ← WebLayers.markReady e.layers}
   match request.field? "op" with
   | some (.string "audioRuns") =>
     let (reg, _) ← WebAudioRun.probe e.audio

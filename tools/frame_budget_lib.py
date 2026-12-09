@@ -1225,3 +1225,33 @@ def key_instruction_metrics(lib_path, page, workdir):
                          workdir / "keys")
     total, _ = annotate(dump)
     return {"instructionsPerKeyTurn": total // len(page["keys"]["text"])}, {}
+
+
+def replay_metrics(lib_path, page, root=REPO):
+    """A page with `replay` (a list of arguments of tools/ios/replay-frame-loop.py): the run of that
+    tool with `--composite`, as a phone host sends its frames (layers on), and the metrics of its
+    composite summary. Issue https://github.com/danbri/factoidal-core/issues/1495: on the moto g06 a
+    scroll frame waited for a scroll tile's sections (285 to 572 ms), because the frame that drew
+    the tile took them with `Task.get` or made them in the frame.
+      scrollTileWaitFrames  frames after the first that made or waited for a drawn tile (budget 0)
+      scrollFallbackFrames  frames that fell back to the plain path (budget 0)
+    The render times are reported, not gated (they follow the load of the machine)."""
+    pw, ph = (int(x) for x in page["points"].split("x"))
+    with tempfile.TemporaryDirectory(prefix="frame-budget-replay-") as work:
+        out = Path(work) / "summary.json"
+        command = [sys.executable, str(Path(root) / "tools/ios/replay-frame-loop.py"), "--lib", str(lib_path),
+                   "--html", str(Path(root) / page["html"]), "--points", "%dx%d" % (pw, ph),
+                   "--scale", str(page["scale"]), "--frames", str(page["frames"]),
+                   "--composite", "--composite-summary", str(out)] + [str(a) for a in page["replay"]]
+        run = subprocess.run(command, capture_output=True, text=True, timeout=1800)
+        if run.returncode != 0 or not out.exists():
+            raise RuntimeError("replay of page %s failed (exit %d): %s"
+                               % (page["name"], run.returncode, run.stderr[-2000:]))
+        summary = json.loads(out.read_text())
+    metrics = {"scrollTileWaitFrames": summary.get("tileWaitFrames", 0),
+               "scrollFallbackFrames": summary.get("fallbackFrames", 0)}
+    reported = {"renderMsCompositeMedian": summary.get("renderMsCompositeMedian"),
+                "renderMsCompositeMax": summary.get("renderMsCompositeMax"),
+                "tileDeferredFrames": summary.get("tileDeferredFrames"),
+                "fallbackReasons": summary.get("fallbackReasons")}
+    return metrics, reported, {}

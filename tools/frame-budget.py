@@ -153,6 +153,16 @@ Metrics, and the finding that each one catches. All are lower-is-better.
                     and write each animated transform as text; `lean_byte_array_push` (11.8%) is
                     one call for each byte of the data section. The watch list is `hotWatch` in
                     the budgets file.
+  Pages with `replay` (a list of arguments of tools/ios/replay-frame-loop.py, run with
+  `--composite`: the request of the phone hosts with layers on):
+  scrollTileWaitFrames
+                    frames after the first that made a drawn scroll tile in the frame or waited
+                    for its worker task. Issue https://github.com/danbri/factoidal-core/issues/1495:
+                    on the moto g06 (720 x 1517 pixels, scale 1.91) such frames took 285 to 572 ms
+                    while the other scroll frames took 5 to 8 ms. Budget 0: a tile that is not
+                    ready is drawn in a later frame (`compositeDeferred`).
+  scrollFallbackFrames
+                    frames of the run that fell back to the plain path. Budget 0.
   With `--instructions`, pages with `compositeHost` (driver tools/frame-budget/callgrind-canvas-frames.py,
   valgrind `--separate-threads=yes`, the driver's thread only: the sound render thread is not counted):
   instructionsPerCanvasFrame
@@ -498,6 +508,11 @@ def measure(args):
                 metrics, notrun = {}, {k: "run with --instructions"
                                        for k in ("instructionsPerCanvasFrame", "canvasAnswerBytesMax")}
             result["pages"][page["name"]] = {"metrics": metrics, "reported": {}, "notRun": notrun,
+                                             "frames": page["frames"]}
+            continue
+        if page.get("replay"):
+            metrics, reported, notrun = fb.replay_metrics(args.lib, page)
+            result["pages"][page["name"]] = {"metrics": metrics, "reported": reported, "notRun": notrun,
                                              "frames": page["frames"]}
             continue
         if page.get("sound"):
