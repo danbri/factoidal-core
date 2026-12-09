@@ -1061,6 +1061,42 @@ def domOpM (id op : Nat) (q : String) : Op String := do
       set { st with navigations := (st.navigations.filter fun (nv : Nat × String) => nv.1 != el).push (el, u),
                     frameRequests := st.frameRequests.filter (·.1 != el) }
       return "1"
+  | 157 =>
+    -- A Location of another navigable is set (HTML §7.10.5 "Location-object navigate", then
+    -- §7.4.2.2 "navigate" step 7): document `id` (0 the page) navigates the navigable `q`
+    -- names (U+0000 then the URL, resolved by the caller): 0 for the page, else the element of a
+    -- frame or of a `window.open` navigable. "0" when the source is not "allowed by sandboxing
+    -- to navigate" it (`HTML.Frames.allowedToNavigate`; the caller throws a SecurityError);
+    -- "1" when a navigation of the element is queued for the embedder; "p" when the target is
+    -- the page, which is not navigated here.
+    let (tgt, url) := match q.splitOn "\x00" with
+      | [a, b] => (a.toNat?.getD 0, b)
+      | _ => (0, q)
+    let st ← get
+    let src := (st.frames.find? (·.2 == id)).map (·.1)
+    let isAux := fun (el : Nat) => st.auxiliaries.any (·.el == el)
+    -- A is an ancestor of B: from B's element up through the documents that hold it
+    let rec up : Nat → Nat → Bool
+      | 0, _ => false
+      | f + 1, el =>
+        if isAux el then false else
+        match st.frames.find? (·.2 == (d.get el).doc) with
+        | some (pel, _) => src == some pel || up f pel
+        | none => src.isNone
+    let rel : L4Factoidal.HTML.Frames.NavTarget :=
+      if tgt == 0 then (if src.isNone then .same else .topLevel)
+      else if src == some tgt then .same
+      else if isAux tgt then .topLevel
+      else if up (st.frames.size + 1) tgt then .descendant
+      else .other
+    let flags := (docFrame st id).flags
+    if !L4Factoidal.HTML.Frames.allowedToNavigate flags st.transientActive rel then return "0"
+    if tgt == 0 then return "p"
+    if !(st.frames.any (·.1 == tgt)) then throw (-2)
+    let u := if st.hostLoads then url else ""
+    set { st with navigations := (st.navigations.filter fun (nv : Nat × String) => nv.1 != tgt).push (tgt, u),
+                  frameRequests := st.frameRequests.filter (·.1 != tgt) }
+    return "1"
   | 173 =>
     -- the referrer source of document `id` (0: the page's) for a request one of its scripts
     -- makes (Referrer Policy §8.3 steps 1 to 3): the URL it names, U+0000, the token of its

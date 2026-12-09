@@ -352,4 +352,56 @@ theorem nested_no_scripts (parentFlags : SandboxFlags) (parentOrigin : Origin) (
 #guard postMessageDelivers (.tuple "https" "a.example" none) (.tuple "https" "a.example" none) "not a url" == none
 #guard (Origin.opaque 3).serialize == "null" && (Origin.tuple "http" "x.test" (some 81)).serialize == "http://x.test:81"
 
+/-! ## Navigation by another navigable's script (HTML §7.4.2.2) -/
+
+/-- Where navigable B stands from navigable A (the navigable of the script that navigates). -/
+inductive NavTarget where
+  /-- B is A. -/
+  | same
+  /-- A is an ancestor of B. -/
+  | descendant
+  /-- B is a top-level traversable (the page, or a window that `window.open` made), not A. -/
+  | topLevel
+  /-- Any other navigable. -/
+  | other
+  deriving DecidableEq, Repr
+
+/-- HTML §7.4.2.2, "allowed by sandboxing to navigate": A, whose document has the sandboxing
+flags `flags` and whose window has transient activation `activated`, may navigate B. The
+steps: A is B, or A is an ancestor of B: true. B is a top-level traversable: false when the
+"sandboxed top-level navigation with (without) user activation" flag is set and A's window has
+(has not) transient activation, else true. Otherwise false when the sandboxed navigation flag
+is set. -/
+def allowedToNavigate (flags : SandboxFlags) (activated : Bool) : NavTarget → Bool
+  | .same => true
+  | .descendant => true
+  | .topLevel =>
+    if activated then !flags.topLevelNavigationWithUserActivation
+    else !flags.topLevelNavigationWithoutUserActivation
+  | .other => !flags.navigation
+
+/-- A document with no sandbox may navigate any navigable. -/
+theorem allowedToNavigate_unsandboxed (a : Bool) (t : NavTarget) : allowedToNavigate {} a t = true := by
+  cases t <;> cases a <;> rfl
+
+/-- With neither top-level navigation flag set (as `allow-top-navigation` gives), a sandboxed
+frame may navigate a top-level traversable, with or without activation. -/
+theorem allowedToNavigate_top (f : SandboxFlags) (a : Bool)
+    (h1 : f.topLevelNavigationWithoutUserActivation = false) (h2 : f.topLevelNavigationWithUserActivation = false) :
+    allowedToNavigate f a .topLevel = true := by
+  cases a <;> simp [allowedToNavigate, h1, h2]
+
+/-- The sandboxed navigation flag refuses a navigable that is not A, a descendant or top-level. -/
+theorem allowedToNavigate_other (f : SandboxFlags) (a : Bool) (h : f.navigation = true) :
+    allowedToNavigate f a .other = false := by
+  simp [allowedToNavigate, h]
+
+#guard allowedToNavigate (parseSandbox "allow-scripts allow-top-navigation") false .topLevel
+
+#guard !allowedToNavigate (parseSandbox "allow-scripts") false .topLevel
+#guard !allowedToNavigate (parseSandbox "allow-scripts allow-top-navigation-by-user-activation") false .topLevel
+#guard allowedToNavigate (parseSandbox "allow-scripts allow-top-navigation-by-user-activation") true .topLevel
+#guard !allowedToNavigate (parseSandbox "allow-scripts allow-top-navigation") false .other
+#guard allowedToNavigate (parseSandbox "") false .same && allowedToNavigate (parseSandbox "") false .descendant
+
 end L4Factoidal.HTML.Frames

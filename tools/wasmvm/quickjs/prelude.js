@@ -4458,12 +4458,20 @@
       if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.");
       postFrame(0, message, targetOrigin, transfer);
     };
+    // the page's Location as a frame's script sees it: a navigation is the frame's (Lean checks
+    // its sandbox), then the page's own Location does it
+    const pageLocation = Object.create(location, {
+      href: { get() { return location.href; }, set(v) { if (locationNavigate(0, v) === 'p') asPage(() => { location.href = v; }); }, enumerable: true },
+      assign: { value(v) { if (locationNavigate(0, v) === 'p') asPage(() => location.assign(v)); } },
+      replace: { value(v) { if (locationNavigate(0, v) === 'p') asPage(() => location.replace(v)); } },
+      toString: { value() { return location.href; } } });
     // a read runs as the page's script (`document` is the page's)
     const asPage = f => { const before = docGet(); docSet(null); try { return f(); } finally { docSet(before); } };
     pageProxy = new Proxy(window, {
       get(t, p) {
         if (p === 'window' || p === 'self' || p === 'parent' || p === 'top' || p === 'frames') return pageProxy;
         if (p === 'postMessage') return post;
+        if (p === 'location') return pageLocation;
         return asPage(() => Reflect.get(t, p, t));
       },
       set(t, p, v) { return asPage(() => Reflect.set(t, p, v, t)); },
@@ -4475,6 +4483,7 @@
   const parentOfDoc = doc => {
     if (auxOf(doc) !== null) { const w = auxWindowOf(info(doc, 12)); if (w) return w; }
     const el = info(doc, 12), pd = el >= 0 ? info(el, 7) : 0;
+    if (pd > 0 && auxOf(pd) !== null) { const w = auxWindowOf(info(pd, 12)); if (w) return w; }
     return pd > 0 ? frameWindow(pd) : pageForFrames();
   };
   // The top-level window of a document's window (HTML §7.3.1.1 top-level traversable): the
@@ -4587,11 +4596,27 @@
     let l = frameLocations.get(doc);
     if (l) return l;
     const parts = () => { try { return new URL(docURL(doc)); } catch { return null; } };
-    l = { get href() { return docURL(doc); }, toString() { return docURL(doc); } };
+    // HTML §7.10.5: setting href, assign() and replace() navigate the frame's navigable (or the
+    // window.open navigable whose document this is), as Lean allows (locationNavigate)
+    const go = v => { const el = info(doc, 12); if (el >= 0) locationNavigate(el, v); };
+    l = { get href() { return docURL(doc); }, set href(v) { go(v); }, toString() { return docURL(doc); },
+      assign(v) { go(v); }, replace(v) { go(v); }, reload() {} };
     for (const k of ['protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin'])
       Object.defineProperty(l, k, { get() { const u = parts(); return u ? u[k] : ''; }, enumerable: true });
     frameLocations.set(doc, l);
     return l;
+  };
+  // "Location-object navigate" (HTML §7.10.5) of navigable `target` (an element; 0 the page) by
+  // the running script's document: Lean decides (node_query 157, HTML.Frames.allowedToNavigate)
+  // and queues the navigation; a refusal is a SecurityError. Answers "1" (queued) or "p" (the
+  // page, which the caller navigates as its own Location does).
+  const locationNavigate = (target, v) => {
+    const str = String(v), u = resolveURL(str, scriptBase());
+    if (u === null) throw new DOMException(`Failed to set the 'href' property on 'Location': '${str}' is not a valid URL.`, 'SyntaxError');
+    const d = docGet(), from = d !== null && d !== document ? nodeId(d) : 0;
+    const r = n.query(from, 157, String(target) + '\u0000' + u);
+    if (r === '0') throw new DOMException(`Failed to set the 'href' property on 'Location': The current window does not have permission to navigate the target frame to '${u}'.`, 'SecurityError');
+    return r;
   };
   let href = 'about:blank';
   // the document's creation URL (HTML §7.5): history.pushState changes `href`, not this
