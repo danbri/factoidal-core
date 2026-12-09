@@ -652,6 +652,47 @@ def labelForAwait (l : String) (s : Stmt) : Stmt :=
     | _ => s
   | _ => s
 
+/-- A `using` or `await using` declaration as the parser writes it: a `const` whose initialisers
+call `usingFn 0` with the block's hidden resource list. Its list name and whether it is
+`await using`. -/
+def usingMarker? : Stmt → Option (String × Bool)
+  | .decl .constK (Decl.mk _ (some (.call (.ident f) [.ident ds, _, .bool a])) :: _) =>
+    if f == usingFn 0 then some (ds, a) else none
+  | _ => none
+
+/-- A statement list with `using` declarations (explicit resource management,
+DisposeResources at the end of the block), as statements the evaluator already has:
+
+```
+const %ds = []; let %dh = false, %de;
+try { ...statements, each `using x = e` as `const x = %using0(%ds, e, async)`... }
+catch (%dc) { %de = %dc; %dh = true }
+finally { %using1(%ds, %dh, %de) }     // `await using`: const %dr = %using2(...);
+                                       //   if (%dr !== undefined) await %dr
+```
+
+`%using1` and `%using2` dispose of the resources last in, first out, and throw the block's
+error (wrapped in SuppressedErrors when a disposal throws too). A `break`, `continue` or
+`return` passes through the `finally` unchanged. The names start with `%`, so source text
+cannot name them; the suffix is the block's depth, so a nested block has its own. -/
+def usingBlock (awaitInGen : Bool) (ss : List Stmt) : List Stmt :=
+  match ss.findSome? usingMarker? with
+  | none => ss
+  | some (ds, _) =>
+    let isAsync := ss.any fun s => match usingMarker? s with | some (_, true) => true | _ => false
+    let sfx := ds.drop 3
+    let h := "%dh" ++ sfx; let e := "%de" ++ sfx; let c := "%dc" ++ sfx; let r := "%dr" ++ sfx
+    let aw (x : Expr) : Expr :=
+      if awaitInGen then .yieldE false (some (.call (.ident "%await") [x])) else .yieldE false (some x)
+    let fin : List Stmt := if isAsync then
+        [.decl .constK [Decl.mk (.id r) (some (.call (.ident (usingFn 2)) [.ident ds, .ident h, .ident e]))],
+         .ifS (.binary .sne (.ident r) (.lit .undef)) (.expr (aw (.ident r))) none]
+      else [.expr (.call (.ident (usingFn 1)) [.ident ds, .ident h, .ident e])]
+    [.decl .constK [Decl.mk (.id ds) (some (.array []))],
+     .decl .letK [Decl.mk (.id h) (some (.bool false)), Decl.mk (.id e) none],
+     .tryS ss (some (.id c)) (some [.expr (.assign none (.ident e) (.ident c)),
+       .expr (.assign none (.ident h) (.bool true))]) (some fin)]
+
 mutual
 
 def parseStmt : Nat → P Stmt
@@ -660,6 +701,33 @@ def parseStmt : Nat → P Stmt
     let t ← peek
     if isP t "{" then return .block (← parseBlock n)
     if isP t ";" then advance; return .empty
+    -- `using x = e` and `await using x = e` (explicit resource management): the next name on
+    -- the same line makes it a declaration
+    let t2 ← peekAt 1
+    let t3 ← peekAt 2
+    let st0 ← get
+    let isUsing := t.kind == .ident && t.text == "using" && !t.escaped && t2.kind == .ident && !t2.nl
+    let isAwaitUsing := t.kind == .ident && t.text == "await" && !t.escaped && (st0.inAsync || st0.tla) &&
+      t2.kind == .ident && t2.text == "using" && !t2.escaped && !t2.nl && t3.kind == .ident && !t3.nl
+    if isUsing || isAwaitUsing then
+      if !st0.inFun && st0.depth == st0.topDepth && !st0.module then
+        fail "a using declaration is not allowed at the top level of a script"
+      advance
+      if isAwaitUsing then
+        advance
+        if st0.tla then modify fun s => { s with usesTLA := true }
+      let ds := "%ds" ++ toString st0.depth
+      let mut acc : Array Decl := #[]
+      for _ in [0:n] do
+        let name ← bindingName
+        if name == "let" then fail "'let' cannot be a lexically bound name"
+        if !(← atP "=") then fail "a using declaration needs an initializer"
+        advance
+        let init ← parseAssign n false
+        acc := acc.push (Decl.mk (.id name) (some (.call (.ident (usingFn 0)) [.ident ds, init, .bool isAwaitUsing])))
+        if ← atP "," then advance else break
+      addLex (acc.toList.flatMap Decl.names)
+      semi; return .decl .constK acc.toList
     if t.kind == .kw then
       match t.text with
       | "var" =>
@@ -882,7 +950,7 @@ def parseBlock : Nat → P (List Stmt)
     let after := (← get).realVars
     checkDecls ss (after.extract before.size after.size).toList inBlock
     expectP "}"
-    return ss
+    return usingBlock ((← get).inGen || (← get).tla) ss
 
 def parseDecls : Nat → DeclKind → Bool → List Decl → P (List Decl)
   | 0, _, _, _ => fail "parser fuel exhausted"

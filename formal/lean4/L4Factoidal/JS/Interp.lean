@@ -3543,6 +3543,81 @@ def moreNativeAsyncDisposable (core : CoreFn H) (r : Realm) (id : Native) (thisV
       match o.getOwn adsKey, o.getOwn dsStateKey with
       | some _, some (.data (.bool b) ..) => pure (.bool b)
       | _, _ => throwErr .type "get AsyncDisposableStack.prototype.disposed: the receiver is not an AsyncDisposableStack"
+    | (.x (.usingOp k)) =>
+      -- `using` and `await using` (the statements of `usingBlock` in JS/Parser.lean). The
+      -- block's resources are a hidden array of (value, method) pairs; a pair (undefined,
+      -- undefined) is an `await using` of null or undefined, which still awaits once.
+      let listV := a0
+      let push (v m : Value) : M Unit := do
+        let es ← core.elemsOf listV
+        if let .obj aid := listV then modifyObj aid fun o => { o with kind := .array ((es.push v).push m) }
+      let pending : Option Value := if a1 matches .bool true then some (argD args 2) else none
+      match k with
+      | 0 =>
+        -- AddDisposableResource(list, value, hint): GetDisposeMethod
+        let v := a1
+        let isAsync := argD args 2 matches .bool true
+        match v with
+        | .undef | .null =>
+          if isAsync then push .undef .undef
+          pure v
+        | .obj _ =>
+          if isAsync then
+            match ← core.getV v (symKey 14) with
+            | .undef | .null =>
+              let sm ← core.getV v (symKey symDispose)
+              if !(← isCallable sm) then
+                throwErr .type "await using: the value has no callable [Symbol.asyncDispose] or [Symbol.dispose]"
+              let w ← alloc { proto := .obj r.functionProto, kind := .bound (← nativeFn (.x .asyncDsSyncWrap)) .undef #[sm] }
+              push v (.obj w)
+            | m =>
+              if !(← isCallable m) then throwErr .type "await using: [Symbol.asyncDispose] is not callable"
+              push v m
+          else
+            let m ← core.getV v (symKey symDispose)
+            if !(← isCallable m) then throwErr .type "using: the value has no callable [Symbol.dispose]"
+            push v m
+          pure v
+        | _ => throwErr .type "using: the value is not an object"
+      | 1 =>
+        -- DisposeResources(list, completion): last in, first out; each error wraps the error
+        -- so far (the block's own error first) in a SuppressedError
+        let es ← core.elemsOf listV
+        let mut err := pending
+        let mut i := es.size / 2
+        for _ in [0:es.size / 2] do
+          i := i - 1
+          let m := es.getD (2 * i + 1) .undef
+          if m matches .undef then continue
+          let x ← catchJS (do let _ ← core.callV m (es.getD (2 * i) .undef) #[]; pure none) fun e => match e with
+            | .throw v => pure (some v)
+            | a => throw a
+          if let some v := x then
+            match err with
+            | none => err := some v
+            | some old =>
+              let s ← alloc { proto := .obj r.suppressedErrorProto, kind := .error }
+              setHidden s "error" v
+              setHidden s "suppressed" old
+              err := some (.obj s)
+        match err with
+        | some v => throw (.throw v)
+        | none => pure .undef
+      | _ =>
+        -- DisposeResources with the async-dispose hint, by the steps of AsyncDisposableStack
+        let es ← core.elemsOf listV
+        if es.size == 0 then
+          if let some v := pending then throw (.throw v)
+          return .undef
+        let cap ← core.callNative (.x .promiseWithResolvers) (.obj r.promiseCtor) #[] none
+        let capP ← core.getV cap "promise"
+        let res ← core.getV cap "resolve"
+        let rej ← core.getV cap "reject"
+        let holder ← alloc { proto := .null }
+        if let some v := pending then setHidden holder adsErrKey v
+        let _ ← core.callNative (.x (.asyncDsStep false)) .undef
+          #[← newArray es, .num (Float.ofNat (es.size / 2)), .obj holder, res, rej, .undef, .bool true] none
+        pure capP
     | (.x .asyncDsSyncWrap) =>
       -- a resource with only @@dispose: called on the value, its result dropped
       let _ ← core.callV a0 thisV #[]
@@ -5685,6 +5760,7 @@ def moreNative (core : CoreFn H) (id : Native) (thisV : Value) (args : Array Val
     | (.x .asyncDsSyncWrap) => moreNativeAsyncDisposable core r id thisV args newTarget
     | (.x (.asyncDsMethod _)) => moreNativeAsyncDisposable core r id thisV args newTarget
     | (.x (.asyncDsStep _)) => moreNativeAsyncDisposable core r id thisV args newTarget
+    | (.x (.usingOp _)) => moreNativeAsyncDisposable core r id thisV args newTarget
     | (.x .iteratorDispose) => moreNativeDisposable core r id thisV args newTarget
     | (.x .temporal) => moreNativeDate core r id thisV args newTarget
     | (.x .intl) => moreNativeDate core r id thisV args newTarget
@@ -13812,6 +13888,7 @@ def initRealm : M Unit := do
   setHidden g asyncFromSyncProtoKey (.obj asyncFromSyncProto)
   for k in [0:3] do
     setHidden g (forAwaitFn k) (← mkNative (.x (.forAwait k)) "" 1)
+    setHidden g (usingFn k) (← mkNative (.x (.usingOp k)) "" 3)
   setHidden g dynImportName (← mkNative (.x .dynImport) "" 1)
   let asyncGenProto ← alloc { proto := .obj asyncIterProto }
   modify fun h => { h with realm := { h.realm with asyncGenProto := asyncGenProto } }

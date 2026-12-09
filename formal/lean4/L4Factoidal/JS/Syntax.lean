@@ -97,6 +97,11 @@ def keyStr (k : String) : String :=
 with U+10FFFE like a private name's key, so no identifier of source text is one of them. -/
 def forAwaitFn (k : Nat) : String := privKey ("forAwait" ++ toString k)
 
+/-- The names that the parser's reading of `using` and `await using` declarations calls
+(`usingBlock` in `JS/Parser.lean`, `NativeX.usingOp`): hidden properties of the global object,
+named like `forAwaitFn`. -/
+def usingFn (k : Nat) : String := privKey ("using" ++ toString k)
+
 /-- JavaScript values (§6.1); see `Value.lean`. -/
 inductive Value where
   | undef

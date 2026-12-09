@@ -172,6 +172,12 @@ inductive NativeX where
   AsyncFromSyncIteratorContinuation (§27.1.6.4): 3 and 4 make the result object (not done,
   done), 5 closes the sync iterator when its value was a rejected promise. -/
   | forAwait (k : Nat) | asyncFromSync (k : Nat)
+  /-- `using` and `await using` declarations (explicit resource management), called only by
+  the statements the parser makes for them (`usingFn`): 0 AddDisposableResource (the list,
+  the value, whether `await using`), 1 DisposeResources with the completion of the block
+  (the list, whether it threw, the thrown value), 2 the same with the async-dispose hint: a
+  promise, or undefined when nothing is to be awaited. -/
+  | usingOp (k : Nat)
   /-- The resolving functions that NewPromiseResolveThenableJob makes for a promise that was
   resolved with a thenable (§27.2.2.2, §27.2.1.3): bound to the promise and to the pair's own
   [[AlreadyResolved]] record. `reject`: the reject function. -/
