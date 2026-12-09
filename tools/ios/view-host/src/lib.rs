@@ -217,6 +217,9 @@ struct ViewHost {
     /// The browser starts on the bundled page, not on the new tab page (`bpk_view_set_browser`
     /// with 2: the launch option of the measured phone runs).
     start_bundled: bool,
+    /// A built-in page that the browser opens after its first frame (`bpk_view_set_start_page`;
+    /// "offline": Particle Rex), for the measured phone runs.
+    start_page: Option<String>,
     /// The name of the page that the app bundles (`bpk_view_set_bundled_name`); its address is
     /// the engine's `appPageURL` of it.
     bundled_name: Option<String>,
@@ -401,6 +404,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         webdriver: None,
         browser_enabled: false,
         start_bundled: false,
+        start_page: None,
         bundled_name: None,
         browser: None,
         offline_page: None,
@@ -1003,6 +1007,50 @@ unsafe extern "C" fn bpk_view_shader_test(view: &ViewHost, text: *mut c_char, ca
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bpk_view_set_trace(view: &mut ViewHost, on: u32) {
     view.trace = on != 0;
+    // The device log shows where the trace flag stops (issue 1553: no frame records on the phone).
+    eprintln!("{}", json!({"bubblepopTraceHost":{"on":view.trace}}));
+}
+
+/// A built-in page that the browser opens after its first presented frame, for measured runs
+/// (`tools/ios/phone.sh run --start offline`): "offline" (Particle Rex, `foafnaut://offline`).
+/// Answers 1 when the name is known, else 0 (nothing changes).
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_start_page(view: &mut ViewHost, name: *const c_char) -> i32 {
+    let Ok(name) = (unsafe { required_text(name) }).map(|n| n.to_string_lossy().into_owned()) else { return 0 };
+    if name != "offline" {
+        return 0;
+    }
+    view.start_page = Some(name);
+    1
+}
+
+/// The navigation of `bpk_view_set_start_page`, once: the input bits of the navigation
+/// (`INPUT_NAVIGATED` when the page was opened), 0 when there is none or no browser.
+pub(crate) fn take_start_navigation(view: &mut ViewHost) -> u32 {
+    if view.browser.is_none() {
+        return 0;
+    }
+    let Some(page) = view.start_page.take() else { return 0 };
+    let destination = browser_host::Destination {
+        url: offline_page::OFFLINE_URL.to_owned(),
+        page: Some(page),
+        profile_edit: None,
+        history: None,
+        initiator: String::new(),
+        post: None,
+        local_file: None,
+        prepared_page: None,
+    };
+    match go(view, destination) {
+        Ok(bits) => {
+            eprintln!("{}", json!({"bubblepopStartPage":"offline","bits":bits}));
+            bits
+        }
+        Err(error) => {
+            eprintln!("{}", json!({"bubblepopStartPage":"offline","error":error.to_string()}));
+            0
+        }
+    }
 }
 
 /// Sets `desired_maximum_frame_latency` of the surface for the frames that follow: 1, 2 or 3

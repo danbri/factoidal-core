@@ -170,6 +170,7 @@ extern int32_t bpk_view_redraw(ViewHost *);
 // is 2.
 extern int32_t bpk_view_set_frame_latency(ViewHost *, uint32_t);
 extern void bpk_view_set_trace(ViewHost *, uint32_t on);
+extern int32_t bpk_view_set_start_page(ViewHost *, const char *name);
 extern uint32_t bpk_view_frame_latency(const ViewHost *);
 // nextZoomUnit of the last render reply (view-host/src/lib.rs): the zoom unit the engine gives for
 // the next frame when the request had animationZoomUnit; 0 when the reply had none.
@@ -1894,6 +1895,11 @@ static NSArray<NSDictionary *> *parseTouchScript(NSString *spec, NSString **erro
     // The async host's frame loop writes the same records (issue 1553); before, only the
     // main-thread loop below wrote them.
     if (_trace && _host) bpk_view_set_trace(_host, 1);
+    // -BubblePopStartPage offline (tools/ios/phone.sh run --start rex): the browser opens Particle
+    // Rex after its first frame (issue 1553: the measured runs could start only on the bundled
+    // ident page or the new tab page). The engine routes the address; the host only names it.
+    NSString *startPage = [NSUserDefaults.standardUserDefaults stringForKey:@"BubblePopStartPage"];
+    if ([startPage isEqualToString:@"offline"] && _host) bpk_view_set_start_page(_host, "offline");
     _snapshotTimes = @[@(kBubblePopSnapshotDefaultMs)];
     id spec = args[kSnapshotAtKey];
     if (!spec) return;

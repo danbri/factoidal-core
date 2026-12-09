@@ -13,7 +13,7 @@
 #   build --sha SHA --page-sha256 HEX     host, engine, app
 #   install                               install a kept copy of the app (never uninstalls)
 #   lockstate                             lock state of the phone (read only)
-#   run NAME SECONDS [--window] [-- LAUNCH ARGUMENTS]
+#   run NAME SECONDS [--window] [--start bundled|newtab|rex] [-- LAUNCH ARGUMENTS]
 #   runs FILE [--window]                  one run for each line: NAME SECONDS [--window] ARGS...
 #   wait-for FILE PATTERN SECONDS         wait for a marker line in a log
 #

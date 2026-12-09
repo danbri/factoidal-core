@@ -451,6 +451,9 @@ check("-BubblePopTrace 1 turns on the frame trace of the async host's frame loop
       "bpk_view_set_trace(_host, 1)" in trace_options
       and "extern void bpk_view_set_trace(ViewHost *, uint32_t on);" in view
       and view.index("[self readTraceOptions];") < view.index("- (BOOL)startAsync {"))
+check("-BubblePopStartPage offline names the start page to the view host (phone.sh run --start rex)",
+      'bpk_view_set_start_page(_host, "offline")' in trace_options
+      and "extern int32_t bpk_view_set_start_page(ViewHost *, const char *name);" in view)
 pointer = view[view.index("- (void)pointer:(BubblePopTouchKind)kind at:(CGPoint)point"):]
 pointer = pointer[:pointer.index("\n}\n") + 3]
 scripted = view[view.index("- (void)scriptedTouch:(NSDictionary *)e {"):]
@@ -511,6 +514,8 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
         async_loop = json.dumps(str(host / "src" / "async_loop.rs"))
         # Its tick and wake rules (issue 1553) are in the pure policy module.
         frame_policy = json.dumps(str(host / "src" / "frame_policy.rs"))
+        # The text size facts of each frame request (issue 1568), used by browser_host.rs.
+        text_facts = json.dumps(str(host / "src" / "text_facts.rs"))
         # The decision on the wgpu surface before a frame (moto g06, 2026-12-08: the soft
         # keyboard changed the size; a second wgpu surface for the same window failed).
         surface_step = json.dumps(str(host / "src" / "surface_step.rs"))
@@ -533,6 +538,7 @@ bubblepop-native-core = {{ path = {json.dumps(str(core))} }}
                                     f"#[allow(dead_code)]\n#[path = {engine_thread}]\nmod engine_thread;\n"
                                     f"#[allow(dead_code)]\n#[path = {async_loop}]\nmod async_loop;\n"
                                     f"#[allow(dead_code)]\n#[path = {frame_policy}]\nmod frame_policy;\n"
+                                    f"#[allow(dead_code)]\n#[path = {text_facts}]\nmod text_facts;\n"
                                     f"#[allow(dead_code)]\n#[path = {surface_step}]\nmod surface_step;\n",
                                     encoding="utf-8")
         run = subprocess.run(["cargo", "test", "--lib", "--offline", "-j2", "--manifest-path",

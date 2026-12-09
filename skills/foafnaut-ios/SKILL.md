@@ -598,7 +598,14 @@ scripted drag did not scroll and every frame was "same" (`presented` 0). Now `sc
 UIKit does for a finger (cancel the page touch at the first move, then `bpk_async_pan`). And queued
 pointer moves and pan steps merge (`Target::merge`, `inputsMerged` in `bubblepopMain`): each touch
 move cost the render thread about 50 ms (an engine touch turn), so moves waited 55 to 84 ms and ticks
-waited behind them.
+waited behind them. Sixth item (2026-12-09): `phone.sh run --start bundled|newtab|rex` names the
+start page of a measured run (`rex`: `-BubblePopStartPage offline`, the browser opens Particle Rex
+after its first frame, `bpk_view_set_start_page`); with no `--start` the run still starts on the
+bundled ident page. The trace flag writes three start lines: `bubblepopTrace` (Objective-C),
+`bubblepopTraceHost` (view host) and `bubblepopTraceLoop` (frame loop); the first one that is missing
+names where the flag stopped. The pod sync and the feed fetch share one socket worker with one queue
+slot: a wire now takes `WIRE_LANE` in `pod_carrier.rs` for its exchange, so the other job waits and
+is not refused ("HTTP socket worker is busy").
 
 **Text input in page controls (2026-12-08, https://github.com/danbri/factoidal-core/issues/1473).**
 Owner, on the iPhone: "Settings field for Bookmarks Pod is tiny, not selectable, therefore no way to

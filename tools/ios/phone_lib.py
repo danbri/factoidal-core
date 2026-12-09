@@ -1030,7 +1030,12 @@ def terminate(p, grace=10):
         p.wait()
 
 
-def one_run(o, cfg, name, seconds, args, window):
+# `run --start PAGE`: the start page of a measured run (issue 1553): the bundled ident page, the
+# new tab page, or Particle Rex (the engine's offline page, opened after the first frame).
+START_PAGES = {"bundled": "bundled", "newtab": "newtab", "rex": "offline"}
+
+
+def one_run(o, cfg, name, seconds, args, window, start_page=None):
     if not NAME_RE.fullmatch(name):
         raise Fail("run name %r: use letters, digits, dot, dash and underscore" % name)
     if seconds <= 0:
@@ -1046,7 +1051,14 @@ def one_run(o, cfg, name, seconds, args, window):
         o.say("warning: lock state unknown; a launch on a locked phone fails with reason Locked")
     # The app starts on the new tab page (owner, 2026-12-08: "Also we need a start page"); a measured
     # run starts on the bundled ident page unless its arguments name a start page.
-    start = [] if "-BubblePopStartPage" in args else ["-BubblePopStartPage", "bundled"]
+    if start_page is not None:
+        if start_page not in START_PAGES:
+            raise Fail("--start %s: use one of %s" % (start_page, ", ".join(sorted(START_PAGES))))
+        if "-BubblePopStartPage" in args:
+            raise Fail("--start and -BubblePopStartPage: give one of the two")
+        start = ["-BubblePopStartPage", START_PAGES[start_page]]
+    else:
+        start = [] if "-BubblePopStartPage" in args else ["-BubblePopStartPage", "bundled"]
     # "--" ends devicectl's own options: without it devicectl reads "-BubblePopStartPage" as its
     # short options and stops with "Missing value for '-t <seconds>'" (2026-12-08, run of 77862f8dd8).
     cmd = ["xcrun", "devicectl", "device", "process", "launch", "--console", "--terminate-existing",
@@ -1088,7 +1100,7 @@ def one_run(o, cfg, name, seconds, args, window):
 
 
 def cmd_run(o, cfg, a):
-    return one_run(o, cfg, a.name, a.seconds, a.args, a.window)
+    return one_run(o, cfg, a.name, a.seconds, a.args, a.window, a.start)
 
 
 def parse_run_list(path):
@@ -1100,8 +1112,15 @@ def parse_run_list(path):
         w = shlex.split(line)
         if len(w) < 2 or not w[1].isdigit():
             raise Fail("%s line %d: NAME SECONDS [--window] [ARGS...]" % (path, n))
-        window = len(w) > 2 and w[2] == "--window"
-        runs.append((w[0], int(w[1]), w[3:] if window else w[2:], window))
+        rest, window, start = w[2:], False, None
+        while rest and rest[0] in ("--window", "--start"):
+            if rest[0] == "--window":
+                window, rest = True, rest[1:]
+            elif len(rest) > 1:
+                start, rest = rest[1], rest[2:]
+            else:
+                raise Fail("%s line %d: --start needs a page" % (path, n))
+        runs.append((w[0], int(w[1]), rest, window, start))
     if not runs:
         raise Fail("%s has no run" % path)
     return runs
@@ -1114,8 +1133,8 @@ def cmd_runs(o, cfg, a):
     if len(set(names)) != len(names):
         raise Fail("a run name is used twice in %s" % a.file)
     o.say("%d runs: %s" % (len(runs), " ".join(names)))
-    for name, sec, args, window in runs:
-        rc = one_run(o, cfg, name, sec, args, window or a.window)
+    for name, sec, args, window, start in runs:
+        rc = one_run(o, cfg, name, sec, args, window or a.window, start)
         if rc:
             o.say("run %s ended with exit %d: the list stops" % (name, rc))
             return rc
@@ -1178,7 +1197,9 @@ def parser():
     sub.add_parser("install", parents=[common])
     sub.add_parser("lockstate", parents=[common])
     s = sub.add_parser("run", parents=[common]); s.add_argument("name"); s.add_argument("seconds", type=int)
-    s.add_argument("--window", action="store_true"); s.add_argument("args", nargs=argparse.REMAINDER)
+    s.add_argument("--window", action="store_true")
+    s.add_argument("--start", default=None, help="start page: " + ", ".join(sorted(START_PAGES)))
+    s.add_argument("args", nargs=argparse.REMAINDER)
     s = sub.add_parser("runs", parents=[common]); s.add_argument("file"); s.add_argument("--window", action="store_true")
     s = sub.add_parser("wait-for", parents=[common]); s.add_argument("file"); s.add_argument("pattern")
     s.add_argument("seconds", type=int); s.add_argument("--interval", type=float, default=5.0)
@@ -1193,8 +1214,14 @@ TABLE = {"review": cmd_review, "apply": cmd_apply, "source": cmd_source, "host":
 def main(argv):
     a = parser().parse_args(argv)
     if a.step == "run":
-        while a.args and a.args[0] == "--window":
-            a.window, a.args = True, a.args[1:]
+        while a.args and a.args[0] in ("--window", "--start"):
+            if a.args[0] == "--window":
+                a.window, a.args = True, a.args[1:]
+            elif len(a.args) > 1:
+                a.start, a.args = a.args[1], a.args[2:]
+            else:
+                print("phone: --start needs a page", file=sys.stderr)
+                return 2
         if a.args and a.args[0] == "--":
             a.args = a.args[1:]
     if hasattr(a, "page"):

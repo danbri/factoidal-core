@@ -476,6 +476,14 @@ def test_print_modes(root):
     rc, out, err = run(["--print-commands", "run", "first", "45", "--", "-BubblePopStartPage", "newtab"], dev)
     check("run --print-commands: a start page in the arguments is not added again",
           "-BubblePopStartPage newtab > " in out and "bundled" not in out, out + err)
+    # Issue 1553: `run --start` names the start page of a measured run.
+    rc, out, err = run(["--print-commands", "run", "rexrun", "45", "--start", "rex", "--", "-BubblePopTrace", "1"], dev)
+    check("run --start rex: the app opens the offline page (Particle Rex)",
+          rc == 0 and "-- -BubblePopStartPage offline -BubblePopTrace 1 > " in out and "bundled" not in out, out + err)
+    rc, out, err = run(["--print-commands", "run", "ntrun", "45", "--start", "newtab"], dev)
+    check("run --start newtab", rc == 0 and "-- -BubblePopStartPage newtab > " in out, out + err)
+    rc, out, err = run(["--print-commands", "run", "badrun", "45", "--start", "moon"], dev)
+    check("run --start with an unknown page is refused", rc != 0 and "use one of" in out + err, out + err)
     rc, out, err = run(["--print-commands", "run", "first", "45", "--window"], dev)
     check("run --window prints pull-window.sh", "%s first %s" % (os.path.join(HERE, "perf/pull-window.sh"),
                                                                  os.path.join(work, "out")) in out, out)

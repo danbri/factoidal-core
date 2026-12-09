@@ -785,6 +785,14 @@ impl FrameLoop {
                 self.origin = now_seconds();
             }
         }
+        if first_shown {
+            // A start page asked for a measured run (`bpk_view_set_start_page`): after the first
+            // frame, as a person's navigation would come.
+            let bits = crate::take_start_navigation(unsafe { &mut *self.view });
+            if bits != 0 {
+                self.note_browser_bits(bits);
+            }
+        }
         if first_shown || self.pending_drain {
             self.pending_drain = false;
             self.submit_touch(None, now);
@@ -901,6 +909,9 @@ pub(crate) unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *cons
     unsafe { crate::bpk_view_set_browser(host, browser) };
     unsafe { crate::bpk_view_set_layers(host, layers) };
     let platform = if cfg!(target_os = "android") { "android" } else if cfg!(target_os = "ios") { "ios" } else { "test" };
+    if host.trace {
+        eprintln!("{{\"bubblepopTraceLoop\":{{\"on\":true}}}}");
+    }
     Box::into_raw(Box::new(FrameLoop {
         view,
         document: cstring(text(html).unwrap_or_default()),

@@ -10,7 +10,7 @@
 
 use std::future::Future;
 use std::pin::pin;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,17 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub(crate) const MAX_ANSWER: usize = 4 * 1024 * 1024;
 /// The time of one wire.
 pub(crate) const WIRE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The pod sync and the feed fetch share `worker()`, which takes one job at a time (one queue
+/// slot, `socket_http1::queue`). A wire takes this lock for its whole exchange, so a wire of the
+/// other job waits for it and is not refused (issue https://github.com/danbri/factoidal-core/issues/1553:
+/// on the iPhone the pod's history write at start failed with "HTTP socket worker is busy" while
+/// the feeds were fetched). A panic in an earlier wire leaves the lock usable.
+static WIRE_LANE: Mutex<()> = Mutex::new(());
+
+fn take_lane() -> std::sync::MutexGuard<'static, ()> {
+    WIRE_LANE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// The socket worker of pod syncs: one for the process, with the TLS stream of page loads.
 pub(crate) fn worker() -> Result<&'static SocketWorker> {
@@ -73,6 +84,7 @@ pub(crate) fn carry(
     token: &str,
 ) -> Result<Value> {
     let mut carry = |wire: &Value| -> Result<(Value, Vec<u8>)> {
+        let _lane = take_lane();
         let started = Instant::now();
         let outcome = block(socket_http1::complete_wire(
             codec,
@@ -98,6 +110,7 @@ pub(crate) fn carry_feeds(
     feeds: &[String],
 ) -> Result<Value> {
     let mut carry = |wire: &Value| -> Result<(Value, Vec<u8>)> {
+        let _lane = take_lane();
         let started = Instant::now();
         let outcome = block(socket_http1::complete_wire(
             codec,
@@ -111,4 +124,27 @@ pub(crate) fn carry_feeds(
         outcome
     };
     bubblepop_native_core::feeds::run_sync(session, &mut carry, feeds, tor_mode())
+}
+
+#[cfg(test)]
+mod lane_tests {
+    use super::*;
+
+    /// Issue 1553: a wire of the feeds waits for a pod wire in progress (it is not refused).
+    #[test]
+    fn a_second_wire_waits_for_the_lane() {
+        let first = take_lane();
+        let (sent, got) = std::sync::mpsc::channel();
+        let other = std::thread::spawn(move || {
+            let _lane = take_lane();
+            sent.send(Instant::now()).unwrap();
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(got.try_recv().is_err(), "the second wire waits while the first holds the lane");
+        let released = Instant::now();
+        drop(first);
+        let entered = got.recv_timeout(Duration::from_secs(5)).expect("the second wire runs");
+        assert!(entered >= released);
+        other.join().unwrap();
+    }
 }
