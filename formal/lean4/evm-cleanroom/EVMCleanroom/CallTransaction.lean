@@ -38,6 +38,27 @@ def Fork.precompileLimit : Fork → Nat
   | .prague => 0x11
   | .osaka => 0x11
 
+/-- The precompile part of the initial transaction access set. Identity
+    remains warm even though it is dispatched separately. Osaka additionally
+    warms the non-contiguous P256VERIFY address (EIP-7951). -/
+def Fork.initialPrecompileWarm (fork : Fork) (address : Nat) : Bool :=
+  decide (1 ≤ address ∧ address ≤ fork.precompileLimit) ||
+    decide (fork = .osaka ∧ address = 0x100)
+
+#guard Fork.initialPrecompileWarm .shanghai 4
+#guard !(Fork.initialPrecompileWarm .shanghai 0x0a)
+#guard Fork.initialPrecompileWarm .cancun 0x0a
+#guard !(Fork.initialPrecompileWarm .cancun 0x0b)
+#guard Fork.initialPrecompileWarm .prague 0x11
+#guard !(Fork.initialPrecompileWarm .prague 0x100)
+#guard !(Fork.initialPrecompileWarm .cancun 0x100)
+#guard !(Fork.initialPrecompileWarm .shanghai 0x100)
+#guard Fork.initialPrecompileWarm .osaka 0x100
+#guard !(Fork.initialPrecompileWarm .osaka 0xff)
+#guard !(Fork.initialPrecompileWarm .osaka 0x101)
+#guard !(Fork.initialPrecompileWarm .osaka 0x12)
+#guard !(Fork.initialPrecompileWarm .osaka 0)
+
 structure Access where
   address : Nat
   storageKeys : List Nat
@@ -203,7 +224,7 @@ def witnessWorld (p : Request) : TxWorld :=
       account := fun address => (find address).isSome
       slot := fun address key => (find address).any (fun item => item.storage.any (fun slot => slot.key == key)) }
     warmAddresses := fun address => address == p.tx.sender || address == p.tx.to ||
-      address == p.block.coinbase || decide (1 ≤ address ∧ address ≤ p.fork.precompileLimit) ||
+      address == p.block.coinbase || p.fork.initialPrecompileWarm address ||
       p.tx.accessList.any (fun entry => entry.address == address)
     warmSlots := fun address key => p.tx.accessList.any (fun entry =>
       entry.address == address && entry.storageKeys.contains key)
@@ -216,6 +237,27 @@ def witnessWorld (p : Request) : TxWorld :=
     blockBaseFee := p.block.baseFee
     blockBlobBaseFee := p.block.blobBaseFee
     keccakAcceptance := p.keccakAcceptance }
+
+/-- Kind: implementation connection.
+    Says: every address in the fork's initial precompile access set is
+    warm in the actual witness world, for every request.
+    Does not say: the rest of the access set or later gas settlement is correct. -/
+theorem witnessWorld_precompile_warm (p : Request) (address : Nat)
+    (h : p.fork.initialPrecompileWarm address = true) :
+    (witnessWorld p).warmAddresses address = true := by
+  simp [witnessWorld, h]
+
+/-- Kind: fork-specific implementation connection.
+    Says: Osaka's P256VERIFY address is initially warm regardless of the
+    sender, recipient, beneficiary or access list.
+    Does not say: P256 signature verification or CALL gas settlement is correct. -/
+theorem witnessWorld_osaka_p256_warm (p : Request) (h : p.fork = .osaka) :
+    (witnessWorld p).warmAddresses 0x100 = true := by
+  apply witnessWorld_precompile_warm
+  simp [Fork.initialPrecompileWarm, h]
+
+#print axioms witnessWorld_precompile_warm
+#print axioms witnessWorld_osaka_p256_warm
 
 /-- Escrow is outside the execution checkpoint. Storage and the initial log
     journal retain the pre-transaction projection. -/
