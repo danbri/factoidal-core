@@ -846,10 +846,10 @@ def domOpM (id op : Nat) (q : String) : Op String := do
     -- the mutation records of Lean's own changes (`MutationRec`), read once: the glue
     -- queues them for the page's observers; `o` says that an observer observes a node
     if q == "o" then
-      modify fun s => { s with observing := true }
+      modify fun s => { s with hostEdits := { s.hostEdits with observing := true } }
       return ""
-    let rs := (← get).mutations
-    modify fun s => { s with mutations := #[] }
+    let rs := (← get).hostEdits.mutations
+    modify fun s => { s with hostEdits := { s.hostEdits with mutations := #[] } }
     return mutationsText rs
   | 156 =>
     -- Geometry Interfaces 1: the matrices of DOMMatrix and the points they transform
@@ -1380,13 +1380,14 @@ def editRun {α : Type} (ix : L4Factoidal.Rendering.CSS.RuleIndex) (prog : L4Fac
     | .createElement _ r | .createText _ r | .splitText _ _ r | .cloneNode _ _ r | .createFragment r =>
       if r != (← dom).size then throw (-5)
     | _ => pure ()
-    if (← get).observing then
+    if (← get).hostEdits.observing then
       -- the arena before the change is kept for its records only when an observer reads them
       let b ← dom
       exec (primCommand 0 p)
       let rs := primRecords b (← dom) p
       if !rs.isEmpty then
-        modify fun s => if s.mutations.size + rs.size > mutationLimit then s else { s with mutations := s.mutations ++ rs }
+        modify fun s => if s.hostEdits.mutations.size + rs.size > mutationLimit then s
+          else { s with hostEdits := { s.hostEdits with mutations := s.hostEdits.mutations ++ rs } }
     else exec (primCommand 0 p)
   if !log.isEmpty && (← dom).size != size then throw (-5)
   match active with
@@ -1576,16 +1577,16 @@ def editOpM (ix : L4Factoidal.Rendering.CSS.RuleIndex) (id op : Nat) (q : String
         let max := d.getAttributeNS? id none "maxlength" >>= L4Factoidal.HTML.Dimension.parseNonNegative
         pure (max.filter (· ≤ 2147483647))
       let st ← get
-      let hist := ((st.textHistories.find? (·.1 == id)).map (·.2)).getD {}
-      match L4Factoidal.DOM.Editing.textCommand (multi == "1") name arg.toList t limit st.clipboard hist with
+      let hist := ((st.hostEdits.textHistories.find? (·.1 == id)).map (·.2)).getD {}
+      match L4Factoidal.DOM.Editing.textCommand (multi == "1") name arg.toList t limit st.hostEdits.clipboard hist with
       | none => return if query then "0" else ""
       | some (r, inputType, clip, hist') =>
         if query then return "1"
         -- the clipboard and the control's history after the command (at most 64 controls
         -- keep one: the oldest is dropped first)
-        let others := st.textHistories.filter (·.1 != id)
+        let others := st.hostEdits.textHistories.filter (·.1 != id)
         let kept := if others.size ≥ 64 then others.extract 1 others.size else others
-        set { st with clipboard := clip, textHistories := kept.push (id, hist') }
+        set { st with hostEdits := { st.hostEdits with clipboard := clip, textHistories := kept.push (id, hist') } }
         let units := L4Factoidal.DOM.Editing.unitsOfIndex
         -- The limited insert's actual event data is the new value from here to the caret.
         let dataStart := if limit.isSome && inputType == some "insertText" then s!" {units t.chars t.start}" else ""

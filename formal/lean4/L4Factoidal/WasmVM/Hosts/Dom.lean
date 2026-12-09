@@ -210,6 +210,20 @@ structure MutationRec where
 oldest first kept (an observer then misses the rest, as a full queue would). -/
 def mutationLimit : Nat := 65536
 
+/-- What the host keeps of Lean's own editing between calls. -/
+structure HostEdits where
+  /-- The mutation records of Lean's own changes that the glue has not read yet (op 157). -/
+  mutations : Array MutationRec := #[]
+  /-- A MutationObserver of the page observes a node (the glue said so, op 157 `o`): only
+  then does Lean make records of its own changes. -/
+  observing : Bool := false
+  /-- The engine's clipboard of the text control commands (`Editing.textCommand`: copy,
+  cut, paste). The host's pasteboard is not joined to it yet. -/
+  clipboard : List Char := []
+  /-- The undo history of each text control that a command edited, by element. -/
+  textHistories : Array (Nat × L4Factoidal.DOM.Editing.TextHistory) := #[]
+  deriving Inhabited
+
 /-- The host's state: the arena and what the page asked for. -/
 structure State where
   dom : Dom
@@ -316,16 +330,9 @@ structure State where
   styling flag, the default paragraph separator, design mode, and the state and value
   overrides of the active range. -/
   edit : L4Factoidal.DOM.Editing.Flags := {}
-  /-- The mutation records of Lean's own changes that the glue has not read yet (op 157). -/
-  mutations : Array MutationRec := #[]
-  /-- A MutationObserver of the page observes a node (the glue said so, op 157 `o`): only
-  then does Lean make records of its own changes. -/
-  observing : Bool := false
-  /-- The engine's clipboard of the text control commands (`Editing.textCommand`: copy,
-  cut, paste). The host's pasteboard is not joined to it yet. -/
-  clipboard : List Char := []
-  /-- The undo history of each text control that a command edited, by element. -/
-  textHistories : Array (Nat × L4Factoidal.DOM.Editing.TextHistory) := #[]
+  /-- The records and stores of Lean's own editing (`HostEdits`): one field, so that the
+  many updates of this structure copy one more field, not four (binary size, issue 551). -/
+  hostEdits : HostEdits := {}
   deriving Inhabited
 
 /-- Bounds, as in `WebRenderScript`. A string a script gives the DOM (text, an attribute
