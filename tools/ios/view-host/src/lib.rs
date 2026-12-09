@@ -2397,7 +2397,12 @@ unsafe extern "C" fn bpk_view_script_presentation(
     height: u32,
     zoom: u32,
 ) -> *mut c_char {
-    let Some(session) = view.runtime.session() else { return std::ptr::null_mut() };
+    let Some(session) = view.runtime.session() else {
+        // The frame loop has a session and the runtime has none (issue 1553): say so, as for the
+        // other failures below, so that a phone log names why the turn gave no answer.
+        eprintln!("BubblePopView presentation turn: no script session in the runtime");
+        return std::ptr::null_mut();
+    };
     let run = || -> Result<*mut c_char> {
         let viewport = page_viewport(view, width, height, zoom)?;
         let [width, height] = viewport.size;
@@ -2429,7 +2434,10 @@ unsafe extern "C" fn bpk_view_script_presentation(
             eprintln!("BubblePopView presentation turn: {error}");
             std::ptr::null_mut()
         }
-        Err(_) => std::ptr::null_mut(),
+        Err(_) => {
+            eprintln!("BubblePopView presentation turn: panicked");
+            std::ptr::null_mut()
+        }
     }
 }
 

@@ -605,7 +605,17 @@ bundled ident page. The trace flag writes three start lines: `bubblepopTrace` (O
 `bubblepopTraceHost` (view host) and `bubblepopTraceLoop` (frame loop); the first one that is missing
 names where the flag stopped. The pod sync and the feed fetch share one socket worker with one queue
 slot: a wire now takes `WIRE_LANE` in `pod_carrier.rs` for its exchange, so the other job waits and
-is not refused ("HTTP socket worker is busy").
+is not refused ("HTTP socket worker is busy"). Seventh item (2026-12-09): on the iPhone (build
+cb4f59ee6a) the new tab page after drags made about 58 frames a second with a presentation turn in
+each (CPU about 457 ms a second). On Linux the engine answers that page idle with the iOS request
+fields, at rest and after the drag's touch sequence (`tools/ios/test_newtab_idle.py --lib`). The host
+had two rules that can make such a loop: any `nextWake`, however far ahead, kept the display link on;
+and a presentation turn with no answer left a due wake due (or the first full turn unsent), so the
+next tick tried again. Now a wake more than `SCRIPT_WAKE_LINK_MS` (100) ahead is a timer tick
+(`frame_policy::script_wake_plan`), a failed turn is tried again 250 ms later
+(`failed_turn_wake`, record `bubblepopTurnFailed`), and the view host writes why a presentation
+turn gave no answer (no runtime session, an error, a panic). If a phone log still shows a turn in
+each frame, read `bubblepopTurnWake` (the engine asks) and `bubblepopTurnFailed` (the host failed).
 
 **Text input in page controls (2026-12-08, https://github.com/danbri/factoidal-core/issues/1473).**
 Owner, on the iPhone: "Settings field for Bookmarks Pod is tiny, not selectable, therefore no way to
