@@ -160,6 +160,16 @@ def isoOf (ms : Nat) : String :=
   let r := ms % 86400000
   s!"{dayOf ms}T{pad 2 (r / 3600000)}:{pad 2 (r / 60000 % 60)}:{pad 2 (r / 1000 % 60)}.{pad 3 (r % 1000)}Z"
 
+/-- The time of the last pod sync try for Settings (issue 1500), `YYYY-MM-DD HH:MM UTC`, or "" for
+no try (0). Settings shows it beside the last fact, so an old failure is not read as a new one. -/
+def podTryLabel (ms : Nat) : String :=
+  if ms == 0 then "" else
+  let r := ms % 86400000
+  s!"{dayOf ms} {pad 2 (r / 3600000)}:{pad 2 (r / 60000 % 60)} UTC"
+
+#guard podTryLabel 0 == ""
+#guard podTryLabel 1794102985123 == "2026-11-08 01:56 UTC"
+
 #guard isoOf 0 == "1970-01-01T00:00:00.000Z"
 #guard isoOf 951782400000 == "2000-02-29T00:00:00.000Z"
 #guard isoOf 1794102985123 == "2026-11-08T01:56:25.123Z"
@@ -1354,6 +1364,23 @@ def PodCopy.due (c : PodCopy) (now : Nat) : String × Nat :=
   else if days then ("", flushAt - now)
   else ("", c.loadedAt + podReloadAfter - now)
 
+/-- The copy after the person saved the pod address or the access token, or pressed "Sync now"
+(issue https://github.com/danbri/factoidal-core/issues/1500): no failure wait, and a full read is
+due at once (`syncNow_due`). Queued changes stay queued. The last fact (`reach`) and the time of
+the last try (`lastTry`) stay until the sync ends, so Settings shows when that fact was found.
+Cost of not having it (moto g06, build cb4f59ee6a, 2026-12-09): a token saved after a 401 waited
+for the failure backoff (up to 10 minutes, kept across a restart), and Settings kept the old 401. -/
+def PodCopy.syncNow (c : PodCopy) : PodCopy :=
+  { c with failures := 0, loadedAt := 0, loaded := false }
+
+/-- Kind: behaviour. Says: after `syncNow`, a copy with a pod address has a sync due now (a load),
+whatever its failures, last try and queued changes were. Does not say: that the sync succeeds. -/
+theorem syncNow_due (c : PodCopy) (now : Nat) (h : c.pod.isEmpty = false) :
+    (c.syncNow.due now).1 = "load" := by
+  simp [PodCopy.syncNow, PodCopy.due, h, podBackoff]
+
+#print axioms syncNow_due
+
 #guard
   let c : PodCopy := { pod := "https://pod.example/" }
   match c.record (bookmarkPath "https://a.test/") "{\"x\":1}" 10 with
@@ -1376,6 +1403,13 @@ def PodCopy.due (c : PodCopy) (now : Nat) : String × Nat :=
   let failed := c.settle [] "HTTP 503" false 1000
   failed.failures == 1 && (failed.due 2000).1 == "" && (failed.due 2000).2 == 29000 &&
     podBackoff 2 == 60000 && podBackoff 99 == 600000
+-- A failed copy waits; after `syncNow` a load is due at once and the old fact stays until it ends.
+#guard
+  let c : PodCopy := { pod := "p", loaded := true }
+  let failed := ((c.settle [] "HTTP 401" false 1000).settle [] "HTTP 401" false 2000).settle [] "HTTP 401" false 3000
+  (failed.due 4000).1 == "" && (failed.syncNow.due 4000) == ("load", 0) &&
+    failed.syncNow.reach == "HTTP 401" && failed.syncNow.lastTry == 3000 &&
+    (PodCopy.ofText failed.syncNow.text).due 4000 == ("load", 0)
 -- Settle: a change made during the sync is kept, merged, still queued; a written one is not.
 #guard
   let c : PodCopy := { pod := "p", loaded := true }
@@ -1515,6 +1549,9 @@ def profileTransaction (request : Json) : Except String String := do
           [("pod", Json.string (copy.forPod (storedSettings local_).remotePod).text)] else []
         pure ([("snapshot", Json.string snapshot)], podField)
     return (Json.object (kept ++ podField)).toString
+  -- Settings, "Sync now", and a saved access token (the host asks): no failure wait, a read now.
+  if action == "podSyncNow" then
+    return (Json.object (if podMode then [("pod", Json.string copy.syncNow.text)] else [])).toString
   let theme ← if action == "theme" then
     match chooseTheme (storedTheme resources) (str request "argument") with
     | some choice => pure (some choice)
@@ -1605,9 +1642,11 @@ def profileTransaction (request : Json) : Except String String := do
       let local_ := replaceProfileResource stored path body
       let snapshot := profileSnapshot local_
       if snapshot.utf8ByteSize > profileMaxBytes then throw "browser profile exceeds its byte limit"
-      -- A new pod address starts an empty copy (`forPod`).
+      -- A new pod address starts an empty copy (`forPod`); a saved address, new or the same,
+      -- makes a read due at once (`syncNow`, issue 1500).
+      let forNew := copy.forPod (storedSettings local_).remotePod
       let podField := if hasPod then
-        [("pod", Json.string (copy.forPod (storedSettings local_).remotePod).text)] else []
+        [("pod", Json.string (if action == "storageRoot" then forNew.syncNow else forNew).text)] else []
       pure ([("snapshot", Json.string snapshot)], podField)
   let response ← if page.isEmpty then pure [] else do
     let .object response ← pageAnswer next | throw "browser profile page returned no document"

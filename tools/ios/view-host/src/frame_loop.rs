@@ -1058,6 +1058,18 @@ pub(crate) unsafe extern "C" fn bpk_loop_tick(frame_loop: *mut FrameLoop, surfac
     }
 }
 
+/// Seconds from `now` (the clock of `bpk_loop_tick`) to the time at which an idle loop must tick
+/// again for a pod sync, a feed fetch or a retry, or -1 for none. A host with no timer of its own
+/// (Android's Choreographer loop) posts one tick at that time after a tick that answered "stop".
+/// Cost of not having it (issue https://github.com/danbri/factoidal-core/issues/1500, moto g06,
+/// build cb4f59ee6a): the Android loop stopped at rest, so a pod sync that Lean made due after the
+/// failure wait never started, and Settings kept an old "HTTP 401" for more than 10 minutes.
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn bpk_loop_next_wake(frame_loop: *const FrameLoop, now: f64) -> f64 {
+    let Some(l) = (unsafe { frame_loop.as_ref() }) else { return -1.0 };
+    next_wake(l, now).unwrap_or(-1.0)
+}
+
 /// One touch (`kind` TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP or TOUCH_CANCEL; `x`, `y` in view units
 /// from the top left of the view; `timestamp` in seconds). The browser chrome takes it first
 /// (`bpk_view_input`); else it goes to the page. A touch down during a fling stops the fling and

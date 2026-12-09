@@ -281,6 +281,12 @@ impl PodHost {
         Ok(Tick::Started)
     }
 
+    /// The time of the last sync try in the copy (ms since 1970; 0: none), for Settings (issue
+    /// 1500: the time beside the fact, so an old failure is not read as a new one).
+    pub fn last_try(&self) -> u64 {
+        serde_json::from_str::<Value>(&self.copy).ok().and_then(|copy| copy["lastTry"].as_u64()).unwrap_or(0)
+    }
+
     /// The last fact about the pod in the copy: "" (not tried), `reachable`, or the reason.
     pub fn reach(&self) -> String {
         serde_json::from_str::<Value>(&self.copy)
@@ -407,6 +413,36 @@ mod tests {
         assert_eq!(host.next_due_ms(), None, "a sync runs");
         host.failed(2_000, RETRY_MS);
         assert_eq!(host.next_due_ms(), Some(2_000 + RETRY_MS));
+        Ok(())
+    }
+
+    /// Issue 1500 (moto g06): after a restart the copy keeps its failure wait (Lean answers a
+    /// wait); the host gives the wake time of that wait, so a loop that stopped at rest can tick
+    /// then; and a copy that `podSyncNow` changed (a token or "Sync now") is asked at once.
+    #[test]
+    fn a_restart_keeps_the_wait_and_a_sync_now_asks_at_once() -> Result<()> {
+        struct Wait;
+        impl EngineQuery for Wait {
+            fn call(&mut self, _: &str, request: &Value, _: [u32; 2]) -> Result<Value> {
+                Ok(if request["pod"].as_str().unwrap_or("").contains("\"failures\":0") {
+                    json!({"job":"load","waitMs":0})
+                } else {
+                    json!({"job":"","waitMs":240_000})
+                })
+            }
+        }
+        let directory = std::env::temp_dir().join(format!("bubblepop-pod-restart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        PodHost::open(Some(directory.clone())).absorb(&mut json!({"pod":"{\"failures\":3,\"lastTry\":1000}"}))?;
+        let mut host = PodHost::open(Some(directory.clone()));
+        assert_eq!(host.last_try(), 1000);
+        assert_eq!(host.next_due_ms(), Some(0), "after a restart: ask Lean at once");
+        assert_eq!(host.due(&mut Wait, 10_000)?, None, "Lean says: wait");
+        assert_eq!(host.next_due_ms(), Some(250_000), "the wake time of the wait");
+        host.absorb(&mut json!({"pod":"{\"failures\":0,\"lastTry\":1000}"}))?;
+        assert_eq!(host.next_due_ms(), Some(0), "a changed copy: ask Lean at once");
+        assert_eq!(host.due(&mut Wait, 10_001)?.as_deref(), Some("load"));
+        std::fs::remove_dir_all(&directory)?;
         Ok(())
     }
 

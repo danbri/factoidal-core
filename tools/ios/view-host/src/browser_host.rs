@@ -437,6 +437,9 @@ pub(super) struct BrowserView {
     pod_runner: Option<PodRunner>,
     /// The runner of feed fetches (`set_feed_runner`); None: the new tab page shows the cache.
     feed_runner: Option<FeedRunner>,
+    /// The person asked for a pod sync (a token, an address or "Sync now"): Settings is made again
+    /// when the next sync ends (`settings_reload`).
+    pod_asked: bool,
 }
 
 /// The phases of a scroll gesture (`bpk_view_scroll_phase`).
@@ -510,6 +513,7 @@ impl BrowserView {
             offline: None,
             pod_runner: None,
             feed_runner: None,
+            pod_asked: false,
         };
         view.read_settings(page);
         view.refresh_bookmarked(page);
@@ -658,6 +662,34 @@ impl BrowserView {
         Ok(true)
     }
 
+    /// A read of the pod now (`podSyncNow`): Lean clears the failure wait of the copy; the next
+    /// `pod_tick` starts the sync. Settings is made again when it ends.
+    fn pod_sync_now(&mut self, page: &mut impl EngineQuery) {
+        self.pod_asked = true;
+        if let Err(error) = self.profile.borrow_mut().transact(page, json!({"action":"podSyncNow"})) {
+            eprintln!("{}", json!({"bubblepopPod":{"syncNow":"refused","error":error.to_string()}}));
+        }
+    }
+
+    /// Settings made again, when it is shown, after a pod sync that changed the fact about the pod
+    /// or that the person asked for (issue 1500): its time and result. Not after every sync, so a
+    /// field being typed is not cleared by a sync of the 15-minute read.
+    pub fn settings_reload(&mut self, page: &mut impl EngineQuery, reach_before: &str) -> Result<Option<(String, String)>> {
+        let asked = std::mem::take(&mut self.pod_asked);
+        let changed = self.profile.borrow().pod.reach() != reach_before;
+        if self.page.as_deref() != Some("settings") || !(asked || changed) {
+            return Ok(None);
+        }
+        let source = self.settings_source(page)?;
+        self.source.clone_from(&source);
+        Ok(Some((self.committed.clone(), source)))
+    }
+
+    /// The fact about the pod now (`reachable`, the reason, or "").
+    pub fn pod_reach(&self) -> String {
+        self.profile.borrow().pod.reach()
+    }
+
     /// The engine's answer whether the committed page is bookmarked: the star of the chrome.
     fn refresh_bookmarked(&mut self, page: &mut impl EngineQuery) {
         let request = json!({"action":"bookmarked","url":self.committed});
@@ -700,6 +732,10 @@ impl BrowserView {
             crate::profile::set_pod_token(&token);
             eprintln!("{}", json!({"bubblepopPod":{"token":if token.is_empty() {"removed"} else {"set"}}}));
             input.pod_token = Some(token);
+            // A new token: a read of the pod now, with no failure wait (Lean, `PodCopy.syncNow`).
+            // Cost of not doing it (issue 1500, moto g06): the 401 found before the token was
+            // saved stayed for the failure backoff, up to 10 minutes.
+            self.pod_sync_now(page);
             if refresh && self.page.as_deref() == Some("settings") {
                 let source = self.settings_source(page)?;
                 self.source.clone_from(&source);
@@ -707,6 +743,10 @@ impl BrowserView {
             }
             input.redraw = true;
             return Ok(());
+        }
+        if effect["action"] == "podSyncNow" || effect["action"] == "storageRoot" {
+            // The person asked: Settings is made again when this sync ends (`settings_reload`).
+            self.pod_asked = true;
         }
         let answer = self.profile.borrow_mut().transact(page, effect)?;
         self.text_size_generation += 1;
@@ -739,7 +779,8 @@ impl BrowserView {
             "textSize":read["textSize"],
             // The last fact about the pod (issue 1500), and where the token is kept (Lean:
             // `WebPod.tokenStore`, from the platform).
-            "podState":self.profile.borrow().pod.reach(),"podInUse":POD_TRANSPORT,"platform":HOST_OS});
+            "podState":self.profile.borrow().pod.reach(),"podLastTry":self.profile.borrow().pod.last_try(),
+            "podInUse":POD_TRANSPORT,"platform":HOST_OS});
         // The system text size facts (`text_facts.rs`), for the label of the text size item.
         crate::text_facts::fields(&mut request);
         // The build's source commit, a fact from the app (`build_id.rs`); absent when none was given.

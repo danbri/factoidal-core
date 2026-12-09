@@ -151,6 +151,10 @@ pub fn apply(
             let token = effect["argument"].as_str().unwrap_or("");
             store.save_pod_token(page, token)?;
             eprintln!("{}", json!({"foafnautPod":{"token":if token.is_empty() {"removed"} else {"set"}}}));
+            // A new token: a read of the pod now, with no failure wait (`PodCopy.syncNow`, issue 1500).
+            if let Err(error) = store.transact(page, json!({"action":"podSyncNow"})) {
+                eprintln!("{}", json!({"foafnautPod":{"syncNow":"refused","error":error.to_string()}}));
+            }
             if refresh {
                 *html = source(page, true, Some(store), preferences)?.into();
             }

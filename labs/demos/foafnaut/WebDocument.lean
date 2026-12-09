@@ -1633,7 +1633,9 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         (match request.field? "textSize" with
           | some (.number n) => WebSelection.textSizeSetting (n.toNat?.getD 100) | _ => 100)
         (WebSelection.osTextLabel (str request "osTextCategory")
-          (match request.field? "osFontScaleMilli" with | some (.number n) => n.toNat? | _ => none)))
+          (match request.field? "osFontScaleMilli" with | some (.number n) => n.toNat? | _ => none))
+        -- The time of the last pod sync try (ms since 1970; issue 1500).
+        (WebState.podTryLabel (match request.field? "podLastTry" with | some (.number n) => n.toNat?.getD 0 | _ => 0)))
     -- The Feeds section, when the host gives the list (`desktopSettingsRead` `feeds`) and the
     -- Settings forms reach the profile (`storageRootForm`).
     let html := match request.field? "feeds" with
@@ -1948,6 +1950,10 @@ private def inputOp {M : Type → Type} [Monad M] [WebWasm.Machine M] (op : Stri
         if let some (action, url) := WebFeeds.settingsForm site document base url method target activated then
           let preference : JSON.Json := .object [("action",.string action),
             ("argument",.string url),("refreshSettings",.bool true)]
+          return some (JSON.Json.object [("route",.string "command"),("preference",preference)]).toString
+        -- "Sync now": a read of the pod now, with no failure wait (issue 1500, `PodCopy.syncNow`).
+        if WebRoute.podSyncForm site document base url method target activated then
+          let preference : JSON.Json := .object [("action",.string "podSyncNow"),("refreshSettings",.bool true)]
           return some (JSON.Json.object [("route",.string "command"),("preference",preference)]).toString
         -- The pod's access token: a command for the host (Keychain), never a profile value.
         if let some field := WebRoute.podTokenForm site document base url method target activated then

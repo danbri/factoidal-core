@@ -54,6 +54,9 @@ final class BubblePopNative {
     static native void device(long host, long memoryAvailable, int memoryWarning, int lowPower,
                               int thermal, String thermalName, double displayHz);
     static native String hostAction(long host);
+    /** Seconds from now (the clock of tick) to the time at which the stopped loop must tick again
+     *  for a pod sync, a feed fetch or a retry, or -1 for none (issue 1500). */
+    static native double nextWake(long host, double now);
     /** The kernel thread id of the engine thread (0 before the first engine call). */
     static native int engineTid();
 }

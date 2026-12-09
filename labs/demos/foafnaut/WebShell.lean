@@ -2629,7 +2629,7 @@ first step, do not obsess on syncing or copying until that works."). The state l
 Keychain; `state`: the host's last fact about the pod ("" not tried, "reachable", else the
 reason it could not be reached). -/
 def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool := false)
-    (tokenStore : String := "keychain") (platform : String := "ios") : String :=
+    (tokenStore : String := "keychain") (platform : String := "ios") (lastTry : String := "") : String :=
   let esc := WebRuntimeSettings.htmlEscape
   -- `inUse`: the host writes and reads bookmarks and history in the pod (the iOS and Android
   -- view host since issue https://github.com/danbri/factoidal-core/issues/1500); a host without
@@ -2641,7 +2641,14 @@ def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool
   let reach := if pod.isEmpty || state.isEmpty then ""
     else if state == "reachable" then "<p><strong>Pod: reachable</strong></p>"
     else "<p><strong>Pod: not reachable (" ++ esc state ++ ")</strong></p>"
-  "<h2>Bookmarks pod</h2><p><strong>" ++ where_ ++ "</strong></p>" ++ reach ++
+  -- The time of the try that found that fact (issue 1500): an old 401 is not read as current.
+  let tried := if pod.isEmpty || lastTry.isEmpty then ""
+    else "<p class=\"dim\">Last sync try: " ++ esc lastTry ++ "</p>"
+  -- "Sync now" (issue 1500): a read of the pod now, with no failure wait (`PodCopy.syncNow`).
+  let syncNow := if pod.isEmpty || !inUse then ""
+    else "<form method=\"get\" action=\"foafnaut://settings\"><input type=\"hidden\" name=\"sync\" " ++
+      "value=\"now\"> <button type=\"submit\">Sync now</button></form>"
+  "<h2>Bookmarks pod</h2><p><strong>" ++ where_ ++ "</strong></p>" ++ reach ++ tried ++ syncNow ++
   "<form method=\"get\" action=\"foafnaut://settings\">" ++
   "<label for=\"pod\">Bookmarks pod address</label>" ++
   "<p class=\"dim\">URL of an LWS or Solid container where bookmarks and history are stored (as " ++
@@ -2685,6 +2692,12 @@ def podSettingsHTML (pod : String) (token : Bool) (state : String) (inUse : Bool
 #guard (podSettingsHTML "https://pod.example/b/" true "").contains "<strong>Bookmarks: stored on this device (pod pod.example saved"
 #guard (podSettingsHTML "https://pod.example/b/" true "reachable").contains "<strong>Pod token: set</strong>"
 #guard (podSettingsHTML "https://pod.example/b/" false "").contains "<strong>Pod token: not set</strong>"
+-- Issue 1500: the time of the last try is beside the fact, and "Sync now" is there when the pod is used.
+#guard (podSettingsHTML "https://pod.example/b/" true "HTTP 401" true "file" "android" "2026-12-09 17:43 UTC").contains
+  "<p class=\"dim\">Last sync try: 2026-12-09 17:43 UTC</p>"
+#guard (podSettingsHTML "https://pod.example/b/" true "reachable" true).contains "name=\"sync\" value=\"now\"> <button type=\"submit\">Sync now</button>"
+#guard !(podSettingsHTML "" false "" true).contains "Sync now" && !(podSettingsHTML "" false "" true "keychain" "ios" "x").contains "Last sync try"
+
 -- Issue https://github.com/danbri/factoidal-core/issues/1555: the field holds the fixed mask
 -- when a token is saved, and no value when none is.
 #guard (podSettingsHTML "https://pod.example/b/" true "").contains
@@ -2716,7 +2729,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     (buildCommit : Option String := none) (pod : String := "") (podToken : Bool := false)
     (podState : String := "") (podInUse : Bool := false) (tokenStore : String := "keychain")
     (platform : String := "ios") (sound : Bool := true) (textSize : Nat := 100)
-    (osTextLabel : String := "") : String :=
+    (osTextLabel : String := "") (podLastTry : String := "") : String :=
   -- The first item (owner, 2026-12-07): the state with a colon, then the change as a link.
   let boring := "<p><strong>" ++ (if boringMode then "Boring mode: on" else "Boring mode: off") ++
     "</strong> · <a href=\"foafnaut://boring-mode/" ++ (if boringMode then "off" else "on") ++ "\">Turn boring mode " ++
@@ -2747,7 +2760,7 @@ def desktopSettingsHTML (available : Net.TlsSetting.Availability) (profile : Boo
     WebRuntimeSettings.radioHTML "Appearance" theme
       (choices.map fun (id, label) => ⟨id, label, s!"foafnaut://theme/{id}"⟩)
     else ""
-  let storage := if profile && storageRootForm then podSettingsHTML pod podToken podState podInUse tokenStore platform else ""
+  let storage := if profile && storageRootForm then podSettingsHTML pod podToken podState podInUse tokenStore platform podLastTry else ""
   let browsingData := if profile then
     "<h2>Browsing data</h2><p><a href=\"foafnaut://bookmarks\">Bookmarks</a> · " ++
     "<a href=\"foafnaut://history\">Saved history</a></p>"

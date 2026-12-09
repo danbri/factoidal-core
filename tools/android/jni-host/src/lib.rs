@@ -41,6 +41,7 @@ unsafe extern "C" {
     fn bpk_loop_device(frame_loop: *mut c_void, memory_available: u64, memory_warning: u32,
         low_power: u32, thermal: u32, thermal_name: *const c_char, display_hz: f64);
     fn bpk_loop_invalidate(frame_loop: *mut c_void);
+    fn bpk_loop_next_wake(frame_loop: *const c_void, now: f64) -> f64;
     fn bpk_view_engine_tid() -> i32;
     fn bpk_loop_pinch(frame_loop: *mut c_void, factor: f64, focus_y: f64) -> u32;
     fn bpk_set_os_font_scale(scale: f64);
@@ -247,6 +248,16 @@ pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_tick(
     let Some(h) = host(handle) else { return 0 };
     if h.window.is_null() { return 0 }
     unsafe { bpk_loop_tick(h.frame_loop, h.window, now, target, width_dp, height_dp, density) as jint }
+}
+
+/// Seconds from `now` (the clock of `tick`) to the time at which the stopped loop must tick again
+/// for a pod sync, a feed fetch or a retry (`bpk_loop_next_wake`), or -1 for none. The render
+/// thread posts one tick at that time (issue https://github.com/danbri/factoidal-core/issues/1500).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_factoidal_foafnaut_android_BubblePopNative_nextWake(
+    _env: JNIEnv, _class: JClass, handle: jlong, now: jdouble) -> jdouble {
+    let Some(h) = host(handle) else { return -1.0 };
+    unsafe { bpk_loop_next_wake(h.frame_loop, now) }
 }
 
 #[unsafe(no_mangle)]

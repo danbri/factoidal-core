@@ -724,6 +724,26 @@ def podTokenForm (site : Site) (document base url method target : String) (activ
       some (decodeQuery (field.drop 6).toString)
     else none
 
+/-- The "Sync now" form of Settings (issue https://github.com/danbri/factoidal-core/issues/1500):
+the one field `sync=now`, by the same rule as `storageRootForm`. It is a command for the host (a
+read of the pod now, `PodCopy.syncNow`), not a navigation. -/
+def podSyncForm (site : Site) (document base url method target : String) (activated : Bool) : Bool :=
+  if document != pageURL site "settings" || !activated || method != "get" || !target.isEmpty then false
+  else match analyze base url with
+    | .ok (.foafnaut rest) => String.ofList rest == "settings?sync=now"
+    | _ => false
+
+theorem podSyncForm_untrusted (site : Site) (document base url method target : String)
+    (h : document ≠ pageURL site "settings") (activated : Bool) :
+    podSyncForm site document base url method target activated = false := by
+  simp [podSyncForm, h]
+
+#print axioms podSyncForm_untrusted
+#guard podSyncForm {} "foafnaut://settings" "" "foafnaut://settings?sync=now" "get" "" true
+#guard !podSyncForm {} "https://example.test/" "" "foafnaut://settings?sync=now" "get" "" true
+#guard !podSyncForm {} "foafnaut://settings" "" "foafnaut://settings?sync=now" "get" "" false
+#guard !podSyncForm {} "foafnaut://settings" "" "foafnaut://settings?token=now" "get" "" true
+
 /-- The fixed text of the token field when a token is saved (issue
 https://github.com/danbri/factoidal-core/issues/1555; owner, 2026-12-09, verbatim: "It says \"set\"
 but we should see the form field filled out with *********"). Eight U+2022 characters: it does not

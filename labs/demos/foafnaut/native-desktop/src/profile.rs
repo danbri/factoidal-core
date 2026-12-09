@@ -99,13 +99,13 @@ impl ProfileStore {
     /// fact about the pod, that this host uses the pod, and the platform (Lean words the text).
     pub fn pod_settings(&self, page: &mut Session<'_>) -> Result<Value> {
         let read = self.transact(page, json!({"action":"desktopSettingsRead"}))?;
-        let reach = {
+        let (reach, last_try) = {
             let mut pod = self.pod()?;
             pod.reload();
-            pod.reach()
+            (pod.reach(), pod.last_try())
         };
         Ok(json!({"remotePod":read["remotePod"],"feeds":read["feeds"],"podToken":self.pod_token(page).is_some(),
-            "podState":reach,"podInUse":true,"platform":crate::pod_token::PLATFORM}))
+            "podState":reach,"podLastTry":last_try,"podInUse":true,"platform":crate::pod_token::PLATFORM}))
     }
 
     pub fn discover() -> Option<Self> {

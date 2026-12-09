@@ -1927,7 +1927,11 @@ fn poll_pod(view: &mut ViewHost) -> Result<u32> {
         browser.set_feed_runner(std::sync::Arc::new(pod::run_feeds));
     }
     let now_ms = u64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis())?;
-    let mut bits = if browser.pod_tick(&mut view.session, now_ms)? { INPUT_REDRAW } else { 0 };
+    let reach_before = browser.pod_reach();
+    let pod_settled = browser.pod_tick(&mut view.session, now_ms)?;
+    let mut bits = if pod_settled { INPUT_REDRAW } else { 0 };
+    // Settings shown: made again with the new fact and the time of the try (issue 1500).
+    let settings = if pod_settled { browser.settings_reload(&mut view.session, &reach_before)? } else { None };
     // The feeds of the new tab page: when a fetch ended and that page is shown, it starts again with
     // the new items (the view takes it with `bpk_view_document`, as after a navigation).
     let reload = match browser.feed_tick(&mut view.session, now_ms) {
@@ -1945,6 +1949,9 @@ fn poll_pod(view: &mut ViewHost) -> Result<u32> {
     }
     if browser.page_kind() != Some("newtab") {
         view.feeds_redraw = None;
+    }
+    if settings.is_some() {
+        view.feeds_redraw = settings;
     }
     let replace = view.feeds_redraw.is_some() && match view.runtime.session() {
         Some(session) => view

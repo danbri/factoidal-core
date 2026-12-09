@@ -86,6 +86,9 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
     private long lastDeviceMs;
     private boolean memoryWarning;
     private final Choreographer.FrameCallback frame = this::doFrame;
+    /** Render thread: one tick at the loop's wake time (a pod sync or a feed fetch that Lean made
+     *  due while the loop is stopped; issue 1500). iOS has the same timer (async_view.rs). */
+    private final Runnable wakeTick = this::schedule;
     /** The first presented frame after start or after a new surface; ms of the surface change. */
     private boolean presentedSinceSurface;
     /** The last tick answered TICK_AGAIN (render thread). */
@@ -460,6 +463,13 @@ public final class FoafnautActivity extends Activity implements SurfaceHolder.Ca
         if (!tickAgain && scheduled) {
             Choreographer.getInstance().removeFrameCallback(frame);
             scheduled = false;
+        }
+        // The loop stops at rest; a pod sync or a feed fetch that becomes due later needs a tick
+        // then (cost: issue 1500, moto g06, an old 401 kept for more than 10 minutes).
+        render.removeCallbacks(wakeTick);
+        if (!tickAgain) {
+            double wake = BubblePopNative.nextWake(host, now);
+            if (wake >= 0) render.postDelayed(wakeTick, (long) Math.ceil(Math.min(wake, 86400.0) * 1000.0));
         }
         take(bits);
     }

@@ -347,6 +347,23 @@ def main():
           and "bpk_view_set_pod_token(t.as_ptr())" in jni
           and not re.search(r'Log\.\w\(TAG,[^;]*podToken\s*\+', activity))
 
+    # Issue 1500 (moto g06, build cb4f59ee6a): the Choreographer loop stops at rest, so a pod sync
+    # that Lean made due after the failure wait needs a timer. The render thread posts one tick at
+    # bpk_loop_next_wake, as the iOS async host does (async_view.rs, use_timer_wake).
+    do_frame_wake = activity[activity.index("private void doFrame("):]
+    do_frame_wake = do_frame_wake[:do_frame_wake.index("\n    }\n")]
+    fl_rs = open(os.path.join(REPO, "tools", "ios", "view-host", "src", "frame_loop.rs")).read()
+    check("the stopped Android loop ticks again at the loop's wake time (issue 1500)",
+          "static native double nextWake(long host, double now);" in open(os.path.join(REPO, "tools",
+              "android", "app", "java", "org", "factoidal", "foafnaut", "android", "BubblePopNative.java")).read()
+          and "Java_org_factoidal_foafnaut_android_BubblePopNative_nextWake" in jni
+          and "bpk_loop_next_wake(h.frame_loop, now)" in jni
+          and "fn bpk_loop_next_wake(" in fl_rs
+          and "BubblePopNative.nextWake(host, now)" in do_frame_wake
+          and "render.postDelayed(wakeTick" in do_frame_wake
+          and "render.removeCallbacks(wakeTick)" in do_frame_wake
+          and "Runnable wakeTick = this::schedule" in activity)
+
     # Expected failure, https://github.com/danbri/factoidal-core/issues/1495: Android gives no
     # system font inventory (no fontconfig; /system/etc/fonts.xml is not read yet), so text uses
     # the bundled fonts only. When a reader of fonts.xml lands, this check fails: make it plain.
