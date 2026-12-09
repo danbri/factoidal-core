@@ -325,7 +325,7 @@ private theorem longHeader_payload_strict (input : Array UInt8)
     (start limit width : Nat) (ls : Bool) (h : Header)
     (ok : longHeader input start limit width ls = .ok h) :
     start < h.payloadStart := by
-  unfold longHeader at ok
+  dsimp only [longHeader] at ok
   split at ok
   next _ => cases ok
   next _ =>
@@ -346,7 +346,7 @@ private theorem headerShape_list_prefix (input : Array UInt8)
     (start limit : Nat) (h : Header)
     (ok : headerShape input start limit = .ok h)
     (ls : h.isList = true) : start < h.payloadStart := by
-  unfold headerShape at ok
+  dsimp only [headerShape] at ok
   split at ok
   next _ => cases ok
   next _ =>
