@@ -339,8 +339,8 @@
     ]
   },
   {
-    "name": "newtab-fling-android", "html": "labs/demos/foafnaut/pages/newtab.html",
-    "points": "377x794", "scale": 1.91, "frames": 120, "step": 16,
-    "replay": ["--wheel", "--native-links", "--fling", "-3", "--step", "16", "--pace"]
+    "name": "long-text-fling-android", "html": "tools/ios/fixtures/long-text.html",
+    "points": "377x794", "scale": 1.91, "frames": 160, "step": 16,
+    "replay": ["--wheel", "--native-links", "--fling", "-6", "--step", "16", "--pace"]
   }
 ]
