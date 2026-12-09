@@ -59,6 +59,29 @@ def textKeyCommand (k : KeyInput) : Option (String × String) :=
   | some (c, v) => if textCommands.contains c then some (c, v) else none
   | none => none
 
+/-- The caret key of a key in a text control (issue
+https://github.com/danbri/factoidal-core/issues/1578): ArrowLeft and ArrowRight move the caret
+one character, Home and End (and Command with ArrowLeft or ArrowRight, the macOS form) to the
+start or end of the value; Shift extends the selection (`TextControl.textEdit`, the `@caret` and
+`@extend` commands). Control and Option (word moves) are not here yet. -/
+def caretKeyCommand (k : KeyInput) : Option String :=
+  if k.ctrl || k.alt then none else
+  let ext := k.shift
+  let pick := fun (move extend : String) => some (if ext then extend else move)
+  match k.key, k.cmd with
+  | "ArrowLeft", false => pick "@caretleft" "@extendleft"
+  | "ArrowRight", false => pick "@caretright" "@extendright"
+  | "ArrowLeft", true => pick "@caretstart" "@extendstart"
+  | "ArrowRight", true => pick "@caretend" "@extendend"
+  | "Home", false => pick "@caretstart" "@extendstart"
+  | "End", false => pick "@caretend" "@extendend"
+  | _, _ => none
+
+#guard caretKeyCommand { key := "ArrowRight" } == some "@caretright"
+#guard caretKeyCommand { key := "End", shift := true } == some "@extendend"
+#guard caretKeyCommand { key := "ArrowLeft", cmd := true } == some "@caretstart"
+#guard caretKeyCommand { key := "a" } == none
+
 /-- The command of a key in a text control (`multiline`: a `textarea`): Enter breaks a line
 in a `textarea` (`insertLineBreak`, as browsers fire it there) and edits nothing in an
 `input` (where it submits the form instead). -/

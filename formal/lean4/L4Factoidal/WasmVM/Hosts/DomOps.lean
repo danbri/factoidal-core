@@ -1438,6 +1438,16 @@ def textKeyOf (s : State) (k : L4Factoidal.DOM.Editing.KeyInput) : Option (Nat Ã
     else none
   | none => none
 
+/-- A caret key in the focused mutable text control: the control and its `@caret` or `@extend`
+command (`Editing.caretKeyCommand`; issue 1578). -/
+def caretKeyOf (s : State) (k : L4Factoidal.DOM.Editing.KeyInput) : Option (Nat Ã— String) :=
+  match focusedElement s.dom with
+  | some f =>
+    if L4Factoidal.DOM.Editing.mutableTextControl s.dom f then
+      (L4Factoidal.DOM.Editing.caretKeyCommand k).map fun c => (f, c)
+    else none
+  | none => none
+
 /-- Open (`v`) or close the picker of select `k`, as a recorded change (`tree_op` 12). -/
 def setPicker (s : State) (k : Nat) (v : Bool) : State :=
   match pickerChange s.dom k v with

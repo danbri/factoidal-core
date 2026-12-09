@@ -453,6 +453,11 @@ def key (s : σ) (up : Bool) (init : String) (k : L4Factoidal.DOM.Editing.KeyInp
               | true, some (at_, it, d) => (e.dispatchWith s at_ "input" (inputInit it d)).1
               | _, _ => s) s
           | _, _ =>
+            -- a caret key in a text control: the page's glue moves the control's selection
+            -- (`@edit` with a `@caret` command, op 179); no `beforeinput` or `input` (issue 1578)
+            match Hosts.Dom.caretKeyOf (e.host s).dom k with
+            | some (control, command) => (e.dispatchWith s control "@edit" (editInit command "")).1
+            | none =>
             match Hosts.Dom.textKeyOf (e.host s).dom k with
             | some (control, command, value) =>
               -- a text control: `beforeinput` at it, then the page's glue runs the command on

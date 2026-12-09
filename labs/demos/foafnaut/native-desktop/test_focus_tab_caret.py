@@ -209,8 +209,64 @@ def main():
     check("right click with no focused text control: the page menu (View source)",
           any(i.get("action") == "viewSource" for i in page_menu.get("items") or []),
           json.dumps(page_menu)[:300])
+    settings_rebuilt(call, lib, session)
     lib.web_session_free(session)
     return finish()
+
+
+def settings_rebuilt(call, lib, session):
+    """Item 5 of issue 1578: after "Save token" the desktop rebuilds Settings
+    (`settings::apply`). The old session's commands (a `setValue` for the token field) name
+    nodes of the old source; Lean refuses them on the new one, so the host starts the page's
+    scripts again (`restart_scripts`), and the new session's frame renders."""
+    def settings(token):
+        return call(b"", {"op": "desktopSettingsPage", "nativeRustls": True, "profile": True,
+                          "storageRootForm": True, "remotePod": "https://foafos-xmpp.fly.dev:8443/",
+                          "podToken": token, "podState": "", "podInUse": True, "platform": "other",
+                          "boringMode": True}, (1, 1))["source"]
+    before, after = settings(False), settings(True)
+    check("Settings changes after a token is saved", before != after)
+
+    def start(html):
+        turn = call(html.encode(), {"op": "scriptSession", "action": "start", "engine": "bubblepop",
+                                    "url": "foafnaut://settings", "width": W, "height": H, "zoomUnit": ZOOM,
+                                    "instructionsPerMs": 7000, "layout": {"platform": "other"}})
+        return turn.get("session"), turn.get("commands") or []
+
+    script, commands = start(before)
+    # Tab through Settings to the token field (a password control), then type into it.
+    turn = call(b"", {"op": "scriptSession", "action": "sequentialFocus", "session": script, "backward": False})
+    for _ in range(60):
+        if turn.get("textEntry") == {"type": "password"}:
+            break
+        commands = turn.get("commands", commands)
+        turn = call(b"", {"op": "scriptSession", "action": "key", "session": script, "key": "Tab", "modifiers": 0})
+    commands = turn.get("commands", commands)
+    typed = call(b"", {"op": "scriptSession", "action": "key", "session": script, "text": "s3cret"})
+    commands = typed.get("commands", commands)
+    check("Settings: Tab reaches the token field and typing writes its value",
+          any(c.get("op") == "setValue" for c in commands), json.dumps(typed)[:200])
+
+    def frame(html, cmds):
+        request = {"url": "foafnaut://settings", "commands": cmds, "checks": False, "zoomUnit": ZOOM}
+        n = ctypes.c_uint32(0)
+        p = lib.web_session_call_bin(session, html.encode(), json.dumps(request).encode(), W, H, ctypes.byref(n))
+        if not p:
+            return None
+        packet = ctypes.string_at(p, n.value)
+        lib.web_render_free(p)
+        return packet
+
+    # The refusal that exited the browser: the same tree with the field no longer an input (as
+    # when Settings is rebuilt with other content at that node).
+    replaced = after.replace("<input", "<span")
+    stale = frame(replaced, commands)
+    check("old commands whose field is no longer an input are refused (the exit of 2026-12-09)",
+          stale is None or b"must be an input or a textarea" in stale)
+    _, fresh = start(after)
+    good = frame(after, fresh)
+    check("after the scripts start again the rebuilt Settings renders",
+          good is not None and b"must be an input" not in good and b"refused" not in good[:4096])
 
 
 def finish():

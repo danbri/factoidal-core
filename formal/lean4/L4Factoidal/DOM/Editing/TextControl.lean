@@ -65,6 +65,22 @@ def textEdit (multiline : Bool) (command : String) (arg : List Char) (t : TextSe
   | "insertlinebreak" =>
     if multiline then some (t.replace t.start t.stop ['\n'], some "insertLineBreak") else none
   | "selectall" => some ({ t with start := 0, stop := t.chars.length }, none)
+  -- Caret keys of the user (issue https://github.com/danbri/factoidal-core/issues/1578;
+  -- `TextKeys.caretKeyCommand`): the selection moves, the value does not, and no `input`
+  -- event is fired. With no selection direction kept, Shift extends the start to the left and
+  -- the end to the right.
+  | "@caretleft" =>
+    let p := if t.start < t.stop then t.start else t.start - 1
+    some ({ t with start := p, stop := p }, none)
+  | "@caretright" =>
+    let p := if t.start < t.stop then t.stop else min t.chars.length (t.stop + 1)
+    some ({ t with start := p, stop := p }, none)
+  | "@caretstart" => some ({ t with start := 0, stop := 0 }, none)
+  | "@caretend" => some ({ t with start := t.chars.length, stop := t.chars.length }, none)
+  | "@extendleft" => some ({ t with start := t.start - 1 }, none)
+  | "@extendright" => some ({ t with stop := min t.chars.length (t.stop + 1) }, none)
+  | "@extendstart" => some ({ t with start := 0 }, none)
+  | "@extendend" => some ({ t with stop := t.chars.length }, none)
   | _ => none
 
 theorem TextSel.replace_ok (t : TextSel) (a b : Nat) (ins : List Char) (hab : a ≤ b) (hb : b ≤ t.chars.length) :
@@ -84,6 +100,8 @@ theorem textEdit_ok (multiline : Bool) (command : String) (arg : List Char) (t :
     | (cases hr; exact ⟨h1, h2⟩)
     | (cases hr; exact ⟨Nat.zero_le _, Nat.le_refl _⟩)
     | (cases hr; apply TextSel.replace_ok <;> simp_all <;> omega)
+    | (cases hr; simp only [TextSel.ok]; omega)
+    | (cases hr; simp only [TextSel.ok]; split <;> omega)
     | cases hr
 
 /-- Deleting a selection. Says: `delete` with a selection that is not collapsed removes
@@ -145,6 +163,11 @@ theorem textEdit_singleLine (arg : List Char) (t : TextSel) (r : TextSel × Opti
 #guard textEdit false "delete" [] ⟨"aשb".toList, 2, 2⟩ == some (⟨"ab".toList, 1, 1⟩, some "deleteContentBackward")
 #guard textEdit false "forwarddelete" [] ⟨"abc".toList, 1, 1⟩ == some (⟨"ac".toList, 1, 1⟩, some "deleteContentForward")
 #guard textEdit false "selectall" [] ⟨"abc".toList, 1, 2⟩ == some (⟨"abc".toList, 0, 3⟩, none)
+#guard textEdit false "@caretright" [] ⟨"abc".toList, 0, 0⟩ == some (⟨"abc".toList, 1, 1⟩, none)
+#guard textEdit false "@caretright" [] ⟨"abc".toList, 3, 3⟩ == some (⟨"abc".toList, 3, 3⟩, none)
+#guard textEdit false "@caretleft" [] ⟨"abc".toList, 0, 3⟩ == some (⟨"abc".toList, 0, 0⟩, none)
+#guard textEdit false "@caretend" [] ⟨"abc".toList, 0, 0⟩ == some (⟨"abc".toList, 3, 3⟩, none)
+#guard textEdit false "@extendleft" [] ⟨"abc".toList, 2, 2⟩ == some (⟨"abc".toList, 1, 2⟩, none)
 #guard textEdit false "inserttext" "**inserted**".toList ⟨"abc".toList, 1, 2⟩ ==
   some (⟨"a**inserted**c".toList, 13, 13⟩, some "insertText")
 #guard textEdit true "insertparagraph" [] ⟨"abc".toList, 1, 2⟩ == some (⟨"a\nc".toList, 2, 2⟩, some "insertParagraph")
