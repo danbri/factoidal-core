@@ -32,6 +32,16 @@ character, no bidi control and direction ltr takes none of this path. -/
 namespace L4Factoidal.Rendering.Layout
 open DOM CSS
 
+/-- The paint key of a positioned box: its `z-index`, or for an element in the top layer (a
+modal dialog: `Node.states` bit 2) a key above every `z-index` (2^31), and one more for the
+dialog that blocks its document (bit 64). CSS Position 4 §3.2: the top layer is painted after
+the root stacking context, in the order the elements entered it. -/
+def topLayerKey (states : Nat) (z : Int) : Int :=
+  if states / 2 % 2 == 1 then 2147483648 + (if states / 64 % 2 == 1 then 1 else 0) else z
+
+#guard topLayerKey 0 5 == 5 && topLayerKey 2 2147483647 == 2147483648 && topLayerKey 66 0 == 2147483649
+
+
 structure FontProfile where
   family : String
   /-- Advance and painted em box in font units; this profile is monospace. -/
@@ -3629,7 +3639,11 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
     let place (content : Result) (cx cy cw ch : Float) (root : Bool)
         (area : Pending → Option (Float × Float × Float × Float)) : Except String Result := do
       if content.pending.isEmpty then return content
-      let keyed := content.pending.map fun p => (((styles[p.id]!).pos.zIndex.getD 0 : Int),p)
+      -- The top layer (CSS Position 4 §3, HTML §4.11.4 "add an element to the top layer"): a
+      -- modal dialog (`Node.states` bit 2) is drawn over every box of the document, and the
+      -- dialog that blocks the document (bit 64, the last one shown) over the other modal
+      -- dialogs. Its key is above every `z-index`, so the sort puts it last.
+      let keyed := content.pending.map fun p => (topLayerKey (dom.get p.id).states ((styles[p.id]!).pos.zIndex.getD 0 : Int), p)
       -- a stable sort: equal `z-index` keeps tree order
       let ordered := if keyed.all (fun k => k.1 == 0) then keyed
         else (keyed.toList.mergeSort fun a b => decide (a.1 ≤ b.1)).toArray
