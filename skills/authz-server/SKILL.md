@@ -239,6 +239,7 @@ Local Workload Identity Provider (https://github.com/danbri/factoidal-core/issue
 `--workload-issuer`; `--sign SUB --aud AS_ISSUER [--life S] [--claim K=V]` prints one assertion.
 Lean: `Authz/WorkloadIdp.lean` (`signAssertion` runs `validateAssertion` on its own output;
 `signAssertion_valid`), op `wagIdp` in `Wasm/Ops/Wag.lean`, host `npm/factoidal/authz/wag-idp.mjs`.
-Test: `node tests/authz/wag-pod.mjs`. GitHub Actions and Fly.io workload tokens are refused today
+Test: `node tests/authz/wag-pod.mjs` (2026-12-09, wasm built in a cloud session from commit of
+this landing: 25 pass, 0 fail, 2 xfail, 0 skipped (out of 27)). GitHub Actions and Fly.io workload tokens are refused today
 (no `azp` for the OIDC suite; `typ` `JWT` for WAG): section 9 of
 `docs/designissues/2026-12-09-oidc-login-wag-issuer.md`.

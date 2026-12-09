@@ -81,3 +81,13 @@ the operator registers once.
 - Stage B (a login service on Fly that issues assertions for each person's agents): design only,
   `2026-12-09-oidc-login-wag-issuer.md`. Its section 9 has the result for GitHub Actions and Fly.io
   workload tokens.
+
+Results, 2026-12-09 (wasm built in a cloud session with `L4_WASM_CLOSURE_ONLY=1`):
+`tests/authz/wag-pod.mjs` 25 pass, 0 fail, 2 xfail, 0 skipped (out of 27); the two expected
+failures are the GitHub Actions and Fly.io tokens with `typ` `JWT`. No regression:
+`tests/authz/server.mjs` 49 pass, 0 fail (out of 49); `tests/authz/e2e.mjs` 7 pass, 0 fail, 1 xfail
+(out of 8); `tests/authz/mounted.mjs` 6 pass, 0 fail (out of 6); `tests/authz/workload-tutorial.mjs`
+17 pass, 0 fail, 2 xfail (out of 19); `tests/lws/authorization.mjs` 29 pass, 0 fail (out of 29);
+`tests/lws/draft-binding.mjs` 84 pass, 0 fail (out of 84); `tests/lws/server.mjs` 8 pass, 0 fail
+(out of 8). `lake build l4wasm L4Factoidal.Authz.WorkloadIdpTests L4Factoidal.LWS.AccessGrantsTests`
+passes. Not done: the Fly pod still runs with the shared `POD_TOKEN`; nothing was deployed.
