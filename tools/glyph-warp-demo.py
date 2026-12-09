@@ -33,6 +33,11 @@ def main():
     ap.add_argument("--size", default="600x800")
     ap.add_argument("--strength", type=float, default=0.9)
     ap.add_argument("--radius", type=float, default=90.0)
+    ap.add_argument("--swirl", type=float, default=0.0, help="radians at the centre, times sin(t)")
+    ap.add_argument("--waves", type=float, default=0.0, help="lobes around the centre")
+    ap.add_argument("--wave-amp", type=float, default=0.0)
+    ap.add_argument("--noise-amp", type=float, default=0.0)
+    ap.add_argument("--noise-scale", type=float, default=40.0)
     args = ap.parse_args()
     width, height = (int(v) for v in args.size.split("x"))
     path = PAGES / args.page
@@ -59,7 +64,11 @@ def main():
             # a Lissajous path over the upper part of the page
             x = width * (0.5 + 0.35 * math.sin(t))
             y = height * (0.35 + 0.25 * math.sin(2 * t))
-            warp = {"x": round(x, 2), "y": round(y, 2), "strength": args.strength, "radius": args.radius}
+            seconds = 4.0 * k / args.frames
+            warp = {"x": round(x, 2), "y": round(y, 2), "strength": args.strength, "radius": args.radius,
+                    "swirl": round(args.swirl * math.sin(t), 4), "waves": args.waves, "waveAmp": args.wave_amp,
+                    "waveSpeed": 3.0, "noiseAmp": args.noise_amp, "noiseScale": args.noise_scale,
+                    "noiseSpeed": 0.8, "t": round(seconds, 4)}
             start = time.perf_counter()
             head, sections = engine.render(source, dict(base, glyphWarp=warp))
             ms = (time.perf_counter() - start) * 1000
