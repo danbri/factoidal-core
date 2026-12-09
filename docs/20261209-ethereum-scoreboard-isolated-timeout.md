@@ -1,6 +1,6 @@
 # Prague state-test timeout isolation — 9 December 2026
 
-Parent: #649, #725, #1607. Exact failing head 4e09ac8f4cd8edca1b28b03c4ef0b3839cb7cee1; checkout 768b974a4d91684ab67251e38e4a7e94a7ad4556. Both the first attempt and the exact-revision rerun failed the original passing identity gate for for_prague/ported_static/stSpecialTest/block504980/block504980.json, index 0. Rerun: https://github.com/danbri/factoidal-core/actions/runs/48403947243/job/148705829735. 33 host controls and native tamper controls passed. 25,382 pass, 0 fail, 18,818 unsupported, 36 not executed; wall 887.34 s. Rerun artifact 16341449160, GitHub-reported SHA256 26fa19b10b3068b01da6842070445e83509789c1973f1ded8e7f862d1701d97c (not independently downloaded).
+Parent: #649, #725, #1607. Exact failing head 4e09ac8f4cd8edca1b28b03c4ef0b3839cb7cee1; checkout 768b974a4d91684ab67251e38e4a7e94a7ad4556. Both the first attempt and the exact-revision rerun failed the original passing identity gate for for_prague/ported_static/stSpecialTest/block504980/block504980.json, index 0. Rerun: https://github.com/danbri/factoidal-core/actions/runs/48403947243/job/148705829735. 33 host controls and native tamper controls passed. 25,380 pass, 0 fail, 18,818 unsupported, 38 not executed; wall 887.34 s (sum of rerun fork rows; the first attempt had 25,382 pass and 36 not executed). Rerun artifact 16341449160, GitHub-reported SHA256 26fa19b10b3068b01da6842070445e83509789c1973f1ded8e7f862d1701d97c (not independently downloaded).
 
 ## Diagnostic
 
