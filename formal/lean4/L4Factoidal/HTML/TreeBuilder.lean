@@ -36,8 +36,9 @@ https://github.com/danbri/factoidal/issues/1206); the parser sanitizer
 configuration (no test in the vendored suites uses it); `<meta charset>` change
 of encoding (the caller sniffs first). `<template for>` is applied when its end
 tag closes it (`patchFor`, WICG declarative partial updates); the streaming form
-that parses the template's content into the target as it arrives is not
-(https://github.com/danbri/factoidal-core/issues/1601).
+that parses the template's content into the target as it arrives is not, and a
+document parse with scripting does not patch, because this parser does not run
+scripts as it reaches them (https://github.com/danbri/factoidal-core/issues/1601).
 
 Tests: web-platform-tests tree construction `.dat` files
 (`tests/html5lib/run.sh`): 1963 pass, 0 fail (out of 1963), plus the 10
@@ -364,6 +365,13 @@ tree. A `start` range is its following siblings up to the `end` processing instr
 that closes it (`start` and `end` nest; their names do not matter), or to the end of the
 parent. With no marker, the template stays a template. -/
 
+/-- XML 1.0 §2.3 NameStartChar and NameChar (the ranges above U+007F as one class). -/
+def xmlNameStartChar (c : Char) : Bool :=
+  ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z') || c == '_' || c == ':' || c.toNat ≥ 0xC0
+
+def xmlNameChar (c : Char) : Bool :=
+  xmlNameStartChar c || ('0' ≤ c && c ≤ '9') || c == '-' || c == '.' || c.toNat == 0xB7
+
 /-- One step of reading the pseudo-attributes of a processing instruction's data
 (`name="p" other='q'`): mode 0 between attributes (`sep`: whitespace or the start was
 seen since the last one), 1 in a name, 2 after a name, 3 before a value, 4 and 5 in a
@@ -380,9 +388,10 @@ def piAttrStep (s : PiAttrSt) (c : Char) : PiAttrSt :=
   let ws := isTreeWs c
   let done (s : PiAttrSt) : PiAttrSt := { mode := 0, sep := false, out := s.out.push (s.key, s.val) }
   match s.mode with
-  | 0 => if ws then { s with sep := true } else if c == '=' || !s.sep then { s with mode := 6 }
+  | 0 => if ws then { s with sep := true } else if !s.sep || !xmlNameStartChar c then { s with mode := 6 }
          else { s with mode := 1, key := c.toString, val := "" }
-  | 1 => if ws then { s with mode := 2 } else if c == '=' then { s with mode := 3 } else { s with key := s.key.push c }
+  | 1 => if ws then { s with mode := 2 } else if c == '=' then { s with mode := 3 }
+         else if xmlNameChar c then { s with key := s.key.push c } else { s with mode := 6 }
   | 2 => if ws then s else if c == '=' then { s with mode := 3 } else { s with mode := 6 }
   | 3 => if ws then s else if c == '"' then { s with mode := 4 } else if c == '\'' then { s with mode := 5 }
          else { s with mode := 6 }
@@ -413,6 +422,9 @@ def piName (data : String) : Option String :=
 #guard piName "junk name=\"k\"" == none
 #guard piName "name=\"n\"other=\"1\"" == none
 #guard piName "name=p" == none
+#guard piName "name=\"e\" 1x=\"y\"" == none
+#guard piName "name=\"f\" -x=\"y\"" == none
+#guard piName "name=\"a\" ><lol" == none
 
 /-- The first marker named `nm` under `scope`, in tree order: a `marker` or `start`
 processing instruction. `template` elements are not entered (their children are template
@@ -445,8 +457,14 @@ def startRangeEnd (dom : Array DNode) (kids : Array Nat) (pos : Nat) : Nat := Id
 /-- The patch of a closed `template for` element `t` (see the section comment). -/
 def patchFor (t : Nat) : P Unit := do
   let tb ← get
+  -- a document parse with scripting runs scripts as the parser reaches them; this parser does
+  -- not pause for them, so a patch here would remove a script before it runs
+  -- (template-for-scripting-nested.html): only fragments and documents without scripting
+  if tb.ctx.isNone && tb.scripting then return
   let tn := tb.dom[t]!
   if !(tn.is "template") then return
+  -- `shadowrootmode` takes precedence (template-for-superseded-by-shadowrootmode.html)
+  if tn.attrs.any (·.1 == "shadowrootmode") then return
   let some nm := (tn.attrs.find? (·.1 == "for")).map (·.2) | return
   if nm == "" then return
   let some par := tn.parent | return
