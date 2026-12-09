@@ -11,7 +11,7 @@
 <p class="part">Part 1. Standards competence</p>
 <h1>The Web Platform Tests score</h1>
 <!-- evidence:wpt-claim -->
-<p class="claim">On the full Web Platform Tests, this browser passes 2,115,781 of 2,279,476 subtests (92.82%), measured on 9 December 2026 at engine commit <code>35406141</code>.</p>
+<p class="claim">On the full Web Platform Tests this browser passes 2,115,781 of 2,279,476 subtests (92.8%); on the same subtests Safari passes 93.2%, Firefox 94.9% and Chrome 97.2% (run of 9 December 2026, engine commit <code>35406141</code>).</p>
 <!-- /evidence -->
 <p>The Web Platform Tests are the shared test suite of the browser makers. The browser runs every
 test file of the suite, not a sample. The denominator is the number of subtests that Chrome
@@ -20,54 +20,88 @@ reports for the same files.</p>
 <p class="big">92.8% <span>of 2,279,476 subtests</span></p>
 <p class="big">85.5% <span>without the <code>encoding/</code> directory, which holds about half of all subtests</span></p>
 <!-- /evidence -->
+<h2>Beside Chrome, Firefox and Safari</h2>
+<div class="figure">
+<!-- evidence:wpt-compare -->
+<svg viewBox="0 0 420 256" xmlns="http://www.w3.org/2000/svg" role="img">
+<text x="0" y="16" font-size="15" font-weight="bold" fill="#14213d">All directories (2,279,476 subtests)</text>
+<text x="0" y="39" font-size="14" fill="#1d2330">Foafnaut</text>
+<rect x="74" y="27" width="267.3" height="15" fill="#1f4fa8"/>
+<text x="347.3" y="39" font-size="14" fill="#1d2330">92.8%</text>
+<text x="0" y="61" font-size="14" fill="#1d2330">Chrome</text>
+<rect x="74" y="49" width="279.9" height="15" fill="#8a8f99"/>
+<text x="359.9" y="61" font-size="14" fill="#1d2330">97.2%</text>
+<text x="0" y="83" font-size="14" fill="#1d2330">Firefox</text>
+<rect x="74" y="71" width="273.4" height="15" fill="#b5651d"/>
+<text x="353.4" y="83" font-size="14" fill="#1d2330">94.9%</text>
+<text x="0" y="105" font-size="14" fill="#1d2330">Safari</text>
+<rect x="74" y="93" width="268.4" height="15" fill="#3d8a6b"/>
+<text x="348.4" y="105" font-size="14" fill="#1d2330">93.2%</text>
+<text x="0" y="144" font-size="15" font-weight="bold" fill="#14213d">All directories except encoding/ (1,127,054 subtests)</text>
+<text x="0" y="167" font-size="14" fill="#1d2330">Foafnaut</text>
+<rect x="74" y="155" width="246.3" height="15" fill="#1f4fa8"/>
+<text x="326.3" y="167" font-size="14" fill="#1d2330">85.5%</text>
+<text x="0" y="189" font-size="14" fill="#1d2330">Chrome</text>
+<rect x="74" y="177" width="271.7" height="15" fill="#8a8f99"/>
+<text x="351.7" y="189" font-size="14" fill="#1d2330">94.3%</text>
+<text x="0" y="211" font-size="14" fill="#1d2330">Firefox</text>
+<rect x="74" y="199" width="258.5" height="15" fill="#b5651d"/>
+<text x="338.5" y="211" font-size="14" fill="#1d2330">89.7%</text>
+<text x="0" y="233" font-size="14" fill="#1d2330">Safari</text>
+<rect x="74" y="221" width="248.3" height="15" fill="#3d8a6b"/>
+<text x="328.3" y="233" font-size="14" fill="#1d2330">86.2%</text>
+</svg>
+<p class="caption">Same test files, same WPT commit, same denominator. Chrome 158.0.8127.107, Firefox 161.0.1 and Safari 27.2: their runs on <a href="https://wpt.fyi/">wpt.fyi</a> at the same WPT commit (<a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/chrome-158.0.8127.107-linux-22.04-1eb9c180e0-summary_v2.json.gz">Chrome</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/firefox-161.0.1-linux-22.04-a802e59d5b-summary_v2.json.gz">Firefox</a>, <a href="https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/safari-27.2__22625.2.8.11.9_-mac-27.20-053986b402-summary_v2.json.gz">Safari</a> summary files). Every share is over the subtests that Chrome reports, so Chrome is favoured by the denominator.</p>
+<!-- /evidence -->
+</div>
 <h2>Progress, run by run</h2>
 <div class="figure">
 <!-- evidence:wpt-trend -->
-<svg viewBox="0 0 640 300" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Share of subtests passed, each valid full run">
-<line x1="44" y1="266.0" x2="628" y2="266.0" stroke="#e6e2da" stroke-width="1"/>
-<text x="38" y="271.0" font-size="13" text-anchor="end" fill="#5a6272">50%</text>
-<line x1="44" y1="215.6" x2="628" y2="215.6" stroke="#e6e2da" stroke-width="1"/>
-<text x="38" y="220.6" font-size="13" text-anchor="end" fill="#5a6272">60%</text>
-<line x1="44" y1="165.2" x2="628" y2="165.2" stroke="#e6e2da" stroke-width="1"/>
-<text x="38" y="170.2" font-size="13" text-anchor="end" fill="#5a6272">70%</text>
-<line x1="44" y1="114.8" x2="628" y2="114.8" stroke="#e6e2da" stroke-width="1"/>
-<text x="38" y="119.8" font-size="13" text-anchor="end" fill="#5a6272">80%</text>
-<line x1="44" y1="64.4" x2="628" y2="64.4" stroke="#e6e2da" stroke-width="1"/>
-<text x="38" y="69.4" font-size="13" text-anchor="end" fill="#5a6272">90%</text>
-<line x1="44" y1="14.0" x2="628" y2="14.0" stroke="#e6e2da" stroke-width="1"/>
-<text x="38" y="19.0" font-size="13" text-anchor="end" fill="#5a6272">100%</text>
-<text x="44.0" y="288" font-size="13" text-anchor="middle" fill="#5a6272">13 Nov</text>
-<text x="184.7" y="288" font-size="13" text-anchor="middle" fill="#5a6272">20 Nov</text>
-<text x="344.4" y="288" font-size="13" text-anchor="middle" fill="#5a6272">27 Nov</text>
-<text x="504.2" y="288" font-size="13" text-anchor="middle" fill="#5a6272">4 Dec</text>
-<path d="M44.0,200.0 L48.0,159.1 L48.1,153.4 L49.4,144.9 L49.8,127.6 L50.2,127.7 L50.4,122.1 L50.8,97.5 L52.7,96.9 L53.6,91.4 L54.2,89.3 L55.3,89.1 L55.7,85.7 L56.4,85.7 L57.1,83.2 L57.7,80.0 L58.4,77.5 L59.0,64.1 L59.8,63.5 L60.5,60.4 L61.3,59.3 L62.0,56.8 L64.4,56.1 L65.3,55.5 L65.7,56.0 L66.0,55.3 L66.9,55.1 L70.1,55.1 L70.3,55.1 L73.6,55.1 L79.2,55.1 L81.0,55.1 L85.0,55.1 L86.0,55.1 L86.8,55.1 L87.6,55.1 L89.1,55.1 L92.1,55.1 L92.9,55.1 L93.5,55.1 L98.6,54.6 L100.0,54.4 L102.5,54.4 L103.1,54.4 L104.0,54.4 L105.0,54.4 L105.9,54.4 L107.2,54.5 L108.0,54.4 L108.9,54.4 L109.9,54.3 L110.7,54.3 L111.3,54.2 L112.7,54.2 L115.6,54.2 L115.6,54.2 L116.4,54.2 L117.3,54.2 L118.3,53.6 L119.3,53.2 L119.9,53.2 L122.9,52.1 L123.8,52.0 L124.4,52.0 L125.2,52.0 L126.0,52.0 L128.2,52.0 L130.8,52.0 L132.3,51.9 L132.7,51.9 L133.4,51.9 L134.1,51.1 L134.9,51.1 L135.6,51.1 L137.0,51.1 L141.0,51.4 L155.4,51.3 L160.3,51.3 L161.1,51.3 L162.9,51.3 L163.5,51.3 L163.8,51.3 L164.7,51.3 L165.5,51.2 L166.3,51.2 L167.8,51.2 L168.7,51.2 L170.1,51.2 L171.8,51.5 L182.9,51.5 L192.7,51.2 L193.8,51.5 L206.0,51.5 L208.4,51.5 L215.8,51.5 L220.8,51.2 L222.0,51.5 L225.7,51.2 L226.5,51.2 L226.7,51.2 L228.4,51.5 L230.2,51.8 L238.7,51.5 L239.0,51.2 L240.2,51.2 L240.9,51.2 L241.7,51.5 L245.3,51.2 L247.3,51.5 L248.3,51.2 L249.0,51.1 L249.9,51.4 L250.5,51.4 L251.1,51.3 L252.6,51.1 L253.6,51.3 L253.8,51.1 L254.5,51.1 L255.4,51.1 L263.4,51.1 L263.8,51.1 L274.8,51.1 L277.2,51.1 L277.6,51.1 L280.7,51.1 L282.4,51.1 L288.0,51.2 L289.0,51.2 L289.8,51.2 L290.6,51.2 L291.7,51.2 L292.7,51.2 L294.6,51.2 L296.2,51.1 L297.2,51.1 L298.2,51.1 L298.3,51.1 L299.2,51.1 L300.3,51.1 L301.0,51.1 L301.8,51.1 L302.0,51.1 L302.5,51.1 L303.4,51.1 L304.3,51.1 L311.4,51.1 L312.1,51.1 L313.2,51.1 L314.1,51.1 L315.0,51.1 L315.8,51.1 L316.5,51.1 L316.9,51.1 L318.9,51.1 L320.1,51.1 L321.0,51.1 L321.3,51.1 L322.4,51.1 L323.4,51.0 L324.3,51.0 L324.8,51.0 L325.3,51.0 L326.2,51.0 L330.7,51.0 L331.5,51.0 L332.7,51.0 L333.6,51.0 L334.6,51.0 L339.3,51.0 L340.0,51.0 L340.7,51.0 L341.6,51.1 L342.4,51.0 L343.1,51.0 L343.9,50.4 L343.9,51.0 L346.8,50.4 L346.9,50.4 L348.8,50.4 L349.7,50.2 L350.5,50.3 L351.3,50.3 L352.0,50.2 L358.3,50.2 L361.3,50.2 L362.1,50.2 L366.1,50.2 L369.5,50.2 L379.2,50.2 L382.8,50.2 L383.8,50.2 L387.5,50.2 L390.9,50.2 L399.0,50.2 L410.5,50.2 L414.4,50.2 L423.0,50.2 L425.0,50.9 L435.3,50.2 L439.8,50.2 L440.1,50.3 L443.0,50.2 L444.4,50.2 L444.4,50.2 L445.2,50.2 L445.9,50.2 L450.4,50.2 L457.0,50.2 L469.9,50.3 L473.6,50.2 L483.4,50.4 L494.6,50.4 L496.7,50.4 L500.7,50.4 L502.2,50.3 L517.5,50.3 L523.2,50.4 L524.8,50.4 L529.0,50.4 L542.8,50.3 L547.4,50.3 L551.0,50.3 L558.8,50.3 L570.3,50.3 L575.0,50.3 L575.5,50.3 L583.0,50.4 L583.1,50.4 L584.7,50.4 L586.1,50.4 L598.0,50.4 L598.5,50.4 L601.7,50.4 L605.0,50.5 L608.8,50.5 L609.8,50.5 L614.4,50.5 L616.2,50.5 L617.7,50.4 L618.6,50.4 L618.7,50.4 L619.5,50.4 L620.3,50.3 L628.0,50.2" fill="none" stroke="#1f4fa8" stroke-width="2.5"/>
-<path d="M44.0,266.0 L48.0,266.0 L48.1,266.0 L49.4,266.0 L49.8,244.3 L50.2,244.5 L50.4,233.2 L50.8,183.1 L52.7,181.9 L53.6,170.8 L54.2,166.0 L55.3,166.0 L55.7,159.3 L56.4,159.2 L57.1,154.1 L57.7,147.7 L58.4,142.7 L59.0,115.7 L59.8,114.3 L60.5,108.1 L61.3,105.8 L62.0,100.7 L64.4,99.2 L65.3,98.2 L65.7,99.2 L66.0,97.7 L66.9,97.3 L70.1,97.3 L70.3,97.3 L73.6,97.3 L79.2,97.3 L81.0,97.2 L85.0,97.2 L86.0,97.2 L86.8,97.3 L87.6,97.2 L89.1,97.2 L92.1,97.1 L92.9,97.1 L93.5,97.1 L98.6,96.3 L100.0,95.9 L102.5,95.9 L103.1,95.9 L104.0,95.9 L105.0,95.9 L105.9,95.9 L107.2,95.9 L108.0,95.9 L108.9,95.9 L109.9,95.6 L110.7,95.6 L111.3,95.3 L112.7,95.3 L115.6,95.3 L115.6,95.3 L116.4,95.3 L117.3,95.3 L118.3,94.1 L119.3,93.5 L119.9,93.5 L122.9,91.1 L123.8,91.0 L124.4,91.0 L125.2,91.0 L126.0,90.9 L128.2,90.9 L130.8,90.9 L132.3,90.8 L132.7,90.8 L133.4,90.8 L134.1,89.2 L134.9,89.2 L135.6,89.2 L137.0,89.2 L141.0,89.7 L155.4,89.5 L160.3,89.5 L161.1,89.5 L162.9,89.5 L163.5,89.5 L163.8,89.5 L164.7,89.5 L165.5,89.2 L166.3,89.3 L167.8,89.2 L168.7,89.2 L170.1,89.3 L171.8,89.8 L182.9,89.9 L192.7,89.3 L193.8,89.9 L206.0,89.9 L208.4,89.8 L215.8,89.8 L220.8,89.3 L222.0,89.9 L225.7,89.3 L226.5,89.3 L226.7,89.3 L228.4,89.9 L230.2,90.5 L238.7,89.9 L239.0,89.3 L240.2,89.3 L240.9,89.3 L241.7,89.8 L245.3,89.3 L247.3,89.8 L248.3,89.2 L249.0,89.1 L249.9,89.6 L250.5,89.6 L251.1,89.6 L252.6,89.0 L253.6,89.5 L253.8,89.1 L254.5,89.0 L255.4,89.1 L263.4,89.1 L263.8,89.1 L274.8,89.1 L277.2,89.1 L277.6,89.1 L280.7,89.1 L282.4,89.0 L288.0,89.2 L289.0,89.2 L289.8,89.2 L290.6,89.2 L291.7,89.2 L292.7,89.1 L294.6,89.1 L296.2,89.1 L297.2,89.1 L298.2,89.1 L298.3,89.1 L299.2,89.1 L300.3,89.1 L301.0,89.1 L301.8,89.1 L302.0,89.1 L302.5,89.1 L303.4,89.1 L304.3,89.1 L311.4,89.1 L312.1,89.1 L313.2,89.0 L314.1,89.0 L315.0,89.1 L315.8,89.1 L316.5,89.0 L316.9,89.0 L318.9,89.0 L320.1,88.9 L321.0,88.9 L321.3,88.9 L322.4,88.9 L323.4,88.8 L324.3,88.8 L324.8,88.7 L325.3,88.8 L326.2,88.8 L330.7,88.7 L331.5,88.7 L332.7,88.8 L333.6,88.8 L334.6,88.8 L339.3,88.8 L340.0,88.8 L340.7,88.8 L341.6,89.1 L342.4,88.8 L343.1,88.8 L343.9,87.6 L343.9,88.8 L346.8,87.6 L346.9,87.6 L348.8,87.6 L349.7,87.2 L350.5,87.4 L351.3,87.4 L352.0,87.1 L358.3,87.1 L361.3,87.1 L362.1,87.1 L366.1,87.1 L369.5,87.1 L379.2,87.2 L382.8,87.1 L383.8,87.1 L387.5,87.2 L390.9,87.1 L399.0,87.1 L410.5,87.1 L414.4,87.1 L423.0,87.2 L425.0,88.5 L435.3,87.1 L439.8,87.1 L440.1,87.4 L443.0,87.1 L444.4,87.1 L444.4,87.1 L445.2,87.1 L445.9,87.2 L450.4,87.1 L457.0,87.1 L469.9,87.4 L473.6,87.1 L483.4,87.5 L494.6,87.5 L496.7,87.5 L500.7,87.5 L502.2,87.4 L517.5,87.4 L523.2,87.5 L524.8,87.5 L529.0,87.5 L542.8,87.3 L547.4,87.3 L551.0,87.3 L558.8,87.3 L570.3,87.3 L575.0,87.3 L575.5,87.3 L583.0,87.4 L583.1,87.4 L584.7,87.5 L586.1,87.5 L598.0,87.5 L598.5,87.5 L601.7,87.5 L605.0,87.6 L608.8,87.6 L609.8,87.6 L614.4,87.6 L616.2,87.6 L617.7,87.5 L618.6,87.5 L618.7,87.5 L619.5,87.4 L620.3,87.2 L628.0,87.0" fill="none" stroke="#c98a12" stroke-width="2.5"/>
-<rect x="458" y="181.4" width="14" height="4" fill="#1f4fa8"/><text x="478" y="187.4" font-size="14" fill="#1d2330">all subtests</text>
-<rect x="458" y="211.6" width="14" height="4" fill="#c98a12"/><text x="478" y="217.6" font-size="14" fill="#1d2330">without encoding/</text>
+<svg viewBox="0 0 420 260" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Share of subtests passed, each valid full run">
+<line x1="40" y1="230.0" x2="412" y2="230.0" stroke="#e6e2da" stroke-width="1"/>
+<text x="34" y="235.0" font-size="13" text-anchor="end" fill="#5a6272">50%</text>
+<line x1="40" y1="186.4" x2="412" y2="186.4" stroke="#e6e2da" stroke-width="1"/>
+<text x="34" y="191.4" font-size="13" text-anchor="end" fill="#5a6272">60%</text>
+<line x1="40" y1="142.8" x2="412" y2="142.8" stroke="#e6e2da" stroke-width="1"/>
+<text x="34" y="147.8" font-size="13" text-anchor="end" fill="#5a6272">70%</text>
+<line x1="40" y1="99.2" x2="412" y2="99.2" stroke="#e6e2da" stroke-width="1"/>
+<text x="34" y="104.2" font-size="13" text-anchor="end" fill="#5a6272">80%</text>
+<line x1="40" y1="55.6" x2="412" y2="55.6" stroke="#e6e2da" stroke-width="1"/>
+<text x="34" y="60.6" font-size="13" text-anchor="end" fill="#5a6272">90%</text>
+<line x1="40" y1="12.0" x2="412" y2="12.0" stroke="#e6e2da" stroke-width="1"/>
+<text x="34" y="17.0" font-size="13" text-anchor="end" fill="#5a6272">100%</text>
+<text x="40.0" y="248" font-size="13" text-anchor="middle" fill="#5a6272">13 Nov</text>
+<text x="129.6" y="248" font-size="13" text-anchor="middle" fill="#5a6272">20 Nov</text>
+<text x="231.4" y="248" font-size="13" text-anchor="middle" fill="#5a6272">27 Nov</text>
+<text x="333.1" y="248" font-size="13" text-anchor="middle" fill="#5a6272">4 Dec</text>
+<path d="M40.0,172.9 L42.5,137.5 L42.6,132.6 L43.4,125.2 L43.7,110.3 L43.9,110.4 L44.1,105.5 L44.3,84.2 L45.6,83.7 L46.1,79.0 L46.5,77.1 L47.2,76.9 L47.5,74.1 L47.9,74.0 L48.3,71.8 L48.7,69.1 L49.2,66.9 L49.6,55.4 L50.1,54.8 L50.5,52.2 L51.0,51.2 L51.5,49.0 L53.0,48.4 L53.6,47.9 L53.8,48.4 L54.0,47.7 L54.6,47.6 L56.6,47.6 L56.7,47.5 L58.8,47.5 L62.4,47.5 L63.6,47.5 L66.1,47.5 L66.8,47.5 L67.2,47.6 L67.8,47.5 L68.8,47.5 L70.6,47.5 L71.1,47.5 L71.5,47.5 L74.8,47.2 L75.6,47.0 L77.2,47.0 L77.7,47.0 L78.2,47.0 L78.8,47.0 L79.4,47.0 L80.2,47.0 L80.8,47.0 L81.3,47.0 L82.0,46.9 L82.5,46.9 L82.9,46.7 L83.8,46.7 L85.6,46.7 L85.6,46.7 L86.1,46.7 L86.7,46.7 L87.3,46.2 L88.0,46.0 L88.3,46.0 L90.2,44.9 L90.8,44.9 L91.2,44.9 L91.7,44.9 L92.3,44.9 L93.6,44.8 L95.3,44.9 L96.3,44.8 L96.5,44.8 L96.9,44.8 L97.4,44.1 L97.9,44.1 L98.4,44.1 L99.2,44.1 L101.8,44.4 L111.0,44.3 L114.1,44.3 L114.6,44.3 L115.8,44.3 L116.1,44.3 L116.3,44.3 L116.9,44.3 L117.4,44.2 L117.9,44.2 L118.8,44.2 L119.4,44.2 L120.3,44.2 L121.4,44.4 L128.5,44.4 L134.7,44.2 L135.4,44.4 L143.2,44.4 L144.7,44.4 L149.4,44.4 L152.6,44.2 L153.4,44.4 L155.7,44.2 L156.2,44.2 L156.4,44.2 L157.4,44.4 L158.6,44.7 L164.0,44.4 L164.2,44.2 L165.0,44.2 L165.4,44.2 L165.9,44.4 L168.2,44.2 L169.5,44.4 L170.1,44.2 L170.6,44.1 L171.2,44.3 L171.6,44.3 L171.9,44.3 L172.9,44.1 L173.5,44.3 L173.7,44.1 L174.1,44.1 L174.7,44.1 L179.7,44.1 L180.0,44.1 L187.0,44.1 L188.5,44.1 L188.8,44.1 L190.7,44.1 L191.9,44.1 L195.4,44.2 L196.1,44.2 L196.6,44.2 L197.1,44.2 L197.8,44.2 L198.4,44.1 L199.6,44.1 L200.7,44.1 L201.3,44.1 L201.9,44.1 L202.0,44.1 L202.6,44.1 L203.2,44.1 L203.7,44.1 L204.2,44.1 L204.4,44.1 L204.7,44.1 L205.2,44.1 L205.8,44.1 L210.3,44.1 L210.8,44.1 L211.5,44.1 L212.1,44.1 L212.6,44.1 L213.2,44.1 L213.5,44.1 L213.9,44.1 L215.1,44.1 L215.8,44.1 L216.4,44.1 L216.6,44.1 L217.4,44.1 L217.9,44.0 L218.5,44.0 L218.9,44.0 L219.2,44.0 L219.8,44.0 L222.6,44.0 L223.1,44.0 L223.9,44.0 L224.5,44.0 L225.1,44.0 L228.1,44.0 L228.5,44.0 L229.0,44.0 L229.6,44.1 L230.1,44.0 L230.5,44.0 L231.0,43.5 L231.1,44.0 L232.9,43.5 L233.0,43.5 L234.1,43.5 L234.7,43.3 L235.2,43.4 L235.7,43.4 L236.2,43.3 L240.2,43.3 L242.1,43.3 L242.6,43.3 L245.1,43.3 L247.4,43.3 L253.5,43.3 L255.8,43.3 L256.4,43.3 L258.8,43.3 L260.9,43.3 L266.1,43.3 L273.4,43.3 L276.0,43.3 L281.4,43.3 L282.7,43.9 L289.2,43.3 L292.1,43.3 L292.3,43.4 L294.2,43.3 L295.0,43.3 L295.1,43.3 L295.6,43.3 L296.0,43.3 L298.9,43.3 L303.0,43.3 L311.3,43.4 L313.6,43.3 L319.9,43.5 L327.0,43.5 L328.3,43.5 L330.9,43.5 L331.9,43.4 L341.6,43.4 L345.3,43.5 L346.2,43.5 L348.9,43.5 L357.7,43.4 L360.7,43.4 L363.0,43.4 L367.9,43.4 L375.2,43.4 L378.3,43.4 L378.6,43.4 L383.4,43.5 L383.4,43.5 L384.4,43.5 L385.3,43.5 L392.9,43.5 L393.2,43.5 L395.3,43.5 L397.3,43.6 L399.8,43.6 L400.4,43.6 L403.4,43.6 L404.5,43.6 L405.5,43.5 L406.0,43.5 L406.1,43.5 L406.6,43.5 L407.1,43.4 L412.0,43.3" fill="none" stroke="#1f4fa8" stroke-width="2.5"/>
+<path d="M40.0,230.0 L42.5,230.0 L42.6,230.0 L43.4,230.0 L43.7,211.3 L43.9,211.4 L44.1,201.6 L44.3,158.2 L45.6,157.3 L46.1,147.7 L46.5,143.5 L47.2,143.5 L47.5,137.7 L47.9,137.6 L48.3,133.2 L48.7,127.7 L49.2,123.4 L49.6,99.9 L50.1,98.8 L50.5,93.4 L51.0,91.4 L51.5,87.0 L53.0,85.7 L53.6,84.8 L53.8,85.7 L54.0,84.4 L54.6,84.1 L56.6,84.1 L56.7,84.0 L58.8,84.0 L62.4,84.0 L63.6,84.0 L66.1,84.0 L66.8,84.0 L67.2,84.1 L67.8,84.0 L68.8,84.0 L70.6,83.9 L71.1,83.9 L71.5,83.9 L74.8,83.2 L75.6,82.8 L77.2,82.8 L77.7,82.8 L78.2,82.8 L78.8,82.8 L79.4,82.8 L80.2,82.9 L80.8,82.8 L81.3,82.8 L82.0,82.6 L82.5,82.6 L82.9,82.4 L83.8,82.4 L85.6,82.4 L85.6,82.4 L86.1,82.3 L86.7,82.3 L87.3,81.3 L88.0,80.7 L88.3,80.7 L90.2,78.7 L90.8,78.6 L91.2,78.6 L91.7,78.6 L92.3,78.5 L93.6,78.5 L95.3,78.5 L96.3,78.4 L96.5,78.4 L96.9,78.4 L97.4,77.0 L97.9,77.0 L98.4,77.0 L99.2,77.0 L101.8,77.5 L111.0,77.3 L114.1,77.3 L114.6,77.3 L115.8,77.3 L116.1,77.3 L116.3,77.3 L116.9,77.3 L117.4,77.1 L117.9,77.1 L118.8,77.1 L119.4,77.1 L120.3,77.1 L121.4,77.6 L128.5,77.6 L134.7,77.1 L135.4,77.6 L143.2,77.6 L144.7,77.6 L149.4,77.6 L152.6,77.1 L153.4,77.6 L155.7,77.1 L156.2,77.1 L156.4,77.1 L157.4,77.6 L158.6,78.2 L164.0,77.6 L164.2,77.1 L165.0,77.1 L165.4,77.1 L165.9,77.6 L168.2,77.1 L169.5,77.6 L170.1,77.1 L170.6,76.9 L171.2,77.4 L171.6,77.4 L171.9,77.4 L172.9,76.9 L173.5,77.3 L173.7,76.9 L174.1,76.9 L174.7,76.9 L179.7,76.9 L180.0,76.9 L187.0,76.9 L188.5,77.0 L188.8,77.0 L190.7,76.9 L191.9,76.9 L195.4,77.0 L196.1,77.0 L196.6,77.0 L197.1,77.0 L197.8,77.0 L198.4,77.0 L199.6,77.0 L200.7,77.0 L201.3,77.0 L201.9,77.0 L202.0,77.0 L202.6,77.0 L203.2,76.9 L203.7,76.9 L204.2,76.9 L204.4,76.9 L204.7,77.0 L205.2,76.9 L205.8,76.9 L210.3,76.9 L210.8,76.9 L211.5,76.9 L212.1,76.9 L212.6,76.9 L213.2,76.9 L213.5,76.9 L213.9,76.9 L215.1,76.9 L215.8,76.8 L216.4,76.8 L216.6,76.8 L217.4,76.8 L217.9,76.7 L218.5,76.7 L218.9,76.7 L219.2,76.7 L219.8,76.7 L222.6,76.7 L223.1,76.7 L223.9,76.7 L224.5,76.7 L225.1,76.7 L228.1,76.7 L228.5,76.7 L229.0,76.7 L229.6,77.0 L230.1,76.7 L230.5,76.7 L231.0,75.7 L231.1,76.7 L232.9,75.7 L233.0,75.7 L234.1,75.7 L234.7,75.3 L235.2,75.5 L235.7,75.5 L236.2,75.3 L240.2,75.2 L242.1,75.2 L242.6,75.2 L245.1,75.2 L247.4,75.2 L253.5,75.3 L255.8,75.3 L256.4,75.3 L258.8,75.3 L260.9,75.3 L266.1,75.3 L273.4,75.3 L276.0,75.3 L281.4,75.3 L282.7,76.4 L289.2,75.3 L292.1,75.3 L292.3,75.5 L294.2,75.3 L295.0,75.3 L295.1,75.3 L295.6,75.3 L296.0,75.3 L298.9,75.3 L303.0,75.3 L311.3,75.5 L313.6,75.3 L319.9,75.6 L327.0,75.6 L328.3,75.6 L330.9,75.6 L331.9,75.5 L341.6,75.5 L345.3,75.6 L346.2,75.6 L348.9,75.6 L357.7,75.4 L360.7,75.4 L363.0,75.4 L367.9,75.4 L375.2,75.4 L378.3,75.4 L378.6,75.4 L383.4,75.5 L383.4,75.5 L384.4,75.5 L385.3,75.6 L392.9,75.5 L393.2,75.5 L395.3,75.6 L397.3,75.7 L399.8,75.7 L400.4,75.7 L403.4,75.7 L404.5,75.7 L405.5,75.6 L406.0,75.6 L406.1,75.6 L406.6,75.5 L407.1,75.3 L412.0,75.2" fill="none" stroke="#c98a12" stroke-width="2.5"/>
+<rect x="272" y="156.2" width="14" height="4" fill="#1f4fa8"/><text x="292" y="162.2" font-size="14" fill="#1d2330">all subtests</text>
+<rect x="272" y="182.4" width="14" height="4" fill="#c98a12"/><text x="292" y="188.4" font-size="14" fill="#1d2330">without encoding/</text>
 </svg>
 <p class="caption">244 valid full runs on Linux x86-64, from 13 November 2026 (63.1%) to 9 December 2026 (92.8%). The line starts at 50%. The number of subtests also grows as the suite grows.</p>
 <!-- /evidence -->
 </div>
 <h2>By part of the web platform</h2>
 <!-- evidence:wpt-dirs -->
-<table class="data"><tr><th>Directory</th><th class="n">Subtests</th><th class="n">Passed</th><th class="n">Share</th></tr>
-<tr><td>Encoding <code>encoding/</code></td><td class="n">1,152,422</td><td class="n">1,152,013</td><td class="n">100.0%</td></tr>
-<tr><td>CSS <code>css/</code></td><td class="n">199,496</td><td class="n">167,112</td><td class="n">83.8%</td></tr>
-<tr><td>WebAssembly <code>wasm/</code></td><td class="n">192,490</td><td class="n">191,569</td><td class="n">99.5%</td></tr>
-<tr><td>HTML <code>html/</code></td><td class="n">160,391</td><td class="n">140,987</td><td class="n">87.9%</td></tr>
-<tr><td>Editing <code>editing/</code></td><td class="n">117,178</td><td class="n">112,370</td><td class="n">95.9%</td></tr>
-<tr><td>Web Crypto <code>WebCryptoAPI/</code></td><td class="n">70,802</td><td class="n">51,879</td><td class="n">73.3%</td></tr>
-<tr><td>DOM <code>dom/</code></td><td class="n">67,165</td><td class="n">64,648</td><td class="n">96.3%</td></tr>
-<tr><td>Third-party test sets <code>third_party/</code></td><td class="n">53,871</td><td class="n">46,433</td><td class="n">86.2%</td></tr>
-<tr><td>Selection <code>selection/</code></td><td class="n">34,569</td><td class="n">34,007</td><td class="n">98.4%</td></tr>
-<tr><td>SVG <code>svg/</code></td><td class="n">15,920</td><td class="n">12,631</td><td class="n">79.3%</td></tr>
-<tr><td>Shadow DOM <code>shadow-dom/</code></td><td class="n">14,773</td><td class="n">14,181</td><td class="n">96.0%</td></tr>
-<tr><td>Web Neural Network <code>webnn/</code></td><td class="n">14,473</td><td class="n">14,413</td><td class="n">99.6%</td></tr>
-<tr><td>Fetch <code>fetch/</code></td><td class="n">13,329</td><td class="n">8,869</td><td class="n">66.5%</td></tr>
-<tr><td>URL <code>url/</code></td><td class="n">13,093</td><td class="n">13,012</td><td class="n">99.4%</td></tr>
-<tr><td>WebDriver <code>webdriver/</code></td><td class="n">10,591</td><td class="n">889</td><td class="n">8.4%</td></tr>
-</table>
-<p class="caption">Every top-level directory with 10,000 subtests or more in Chrome, largest first. The full table of all directories is in the run record (link below).</p>
+<div class="scroll"><table class="data small"><tr><th>Directory (subtests)</th><th class="n">Foafnaut</th><th class="n">Chrome</th><th class="n">Firefox</th><th class="n">Safari</th></tr>
+<tr><td>Encoding<br><span class="sub">1,152,422</span></td><td class="n"><b>100.0%</b></td><td class="n"><b>100.0%</b></td><td class="n"><b>100.0%</b></td><td class="n"><b>100.0%</b></td></tr>
+<tr><td>CSS<br><span class="sub">199,496</span></td><td class="n">83.8%</td><td class="n"><b>93.2%</b></td><td class="n">85.4%</td><td class="n">86.3%</td></tr>
+<tr><td>WebAssembly<br><span class="sub">192,490</span></td><td class="n">99.5%</td><td class="n">99.8%</td><td class="n"><b>99.9%</b></td><td class="n">97.8%</td></tr>
+<tr><td>HTML<br><span class="sub">160,391</span></td><td class="n">87.9%</td><td class="n"><b>96.4%</b></td><td class="n">93.7%</td><td class="n">93.0%</td></tr>
+<tr><td>Editing<br><span class="sub">117,178</span></td><td class="n"><b>95.9%</b></td><td class="n">92.6%</td><td class="n">95.3%</td><td class="n">90.0%</td></tr>
+<tr><td>Web Crypto<br><span class="sub">70,802</span></td><td class="n">73.3%</td><td class="n"><b>79.0%</b></td><td class="n">74.2%</td><td class="n">67.6%</td></tr>
+<tr><td>DOM<br><span class="sub">67,165</span></td><td class="n">96.3%</td><td class="n"><b>99.3%</b></td><td class="n">97.2%</td><td class="n">96.9%</td></tr>
+<tr><td>Third-party test sets<br><span class="sub">53,871</span></td><td class="n">86.2%</td><td class="n">97.4%</td><td class="n"><b>97.9%</b></td><td class="n">84.0%</td></tr>
+<tr><td>Selection<br><span class="sub">34,569</span></td><td class="n">98.4%</td><td class="n"><b>99.7%</b></td><td class="n">97.4%</td><td class="n">99.5%</td></tr>
+<tr><td>SVG<br><span class="sub">15,920</span></td><td class="n">79.3%</td><td class="n">95.8%</td><td class="n"><b>97.4%</b></td><td class="n">91.0%</td></tr>
+<tr><td>Shadow DOM<br><span class="sub">14,773</span></td><td class="n">96.0%</td><td class="n">97.3%</td><td class="n">97.8%</td><td class="n"><b>97.9%</b></td></tr>
+<tr><td>Web Neural Network<br><span class="sub">14,473</span></td><td class="n"><b>99.6%</b></td><td class="n">97.5%</td><td class="n">3.3%</td><td class="n">3.3%</td></tr>
+<tr><td>Fetch<br><span class="sub">13,329</span></td><td class="n">66.5%</td><td class="n"><b>93.7%</b></td><td class="n">90.9%</td><td class="n">85.9%</td></tr>
+<tr><td>URL<br><span class="sub">13,093</span></td><td class="n">99.4%</td><td class="n">94.4%</td><td class="n">89.8%</td><td class="n"><b>99.9%</b></td></tr>
+<tr><td>WebDriver<br><span class="sub">10,591</span></td><td class="n">8.4%</td><td class="n"><b>94.4%</b></td><td class="n">90.8%</td><td class="n">5.6%</td></tr>
+</table></div>
+<p class="caption">Every top-level directory with 10,000 subtests or more in Chrome, largest first. Share of the subtests that Chrome reports; the highest share in each row is bold. The full table of all directories is in the run record (link below).</p>
 <!-- /evidence -->
 <div class="evidence">
 <h2>Evidence</h2>

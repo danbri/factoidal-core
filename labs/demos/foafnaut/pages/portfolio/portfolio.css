@@ -28,3 +28,7 @@ ol.parts li span { display: block; font-size: 15px; color: #5a6272; }
 nav.next { margin-top: 36px; border-top: 1px solid #dcd8cf; padding-top: 10px; font-size: 15px; }
 nav.next a { margin-right: 14px; }
 code { font-size: 15px; }
+.scroll { overflow-x: auto; }
+table.data.small { font-size: 14px; }
+table.data.small th, table.data.small td { padding: 5px 5px; }
+.sub { color: #5a6272; font-size: 13px; }

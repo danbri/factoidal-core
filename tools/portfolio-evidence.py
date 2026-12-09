@@ -12,6 +12,12 @@ show (the pages work with no network).
         runs.csv and the newest valid full run's meta.json, from branch wpt-scores of
         danbri/factoidal-builds:
         https://raw.githubusercontent.com/danbri/factoidal-builds/wpt-scores/runs.csv
+    portfolio-evidence.py update-browsers --full RESULT.json.gz --chrome C.json --firefox F.json --safari S.json
+                    --chrome-url U --chrome-version V (and the same for firefox and safari)
+        the run's full result file (result_url in runs.csv) and the wpt.fyi summary_v2 files of
+        Chrome, Firefox and Safari at the same WPT commit (https://wpt.fyi/api/runs?sha=SHA&product=B,
+        field results_url). Shares of every browser over Chrome's subtest count, as the run's own
+        denominator; a browser's passes in a test are capped at Chrome's count for that test.
     portfolio-evidence.py update-layout --demo ID --summary layout-diff/summary.json
         a tools/layout-diff.py compare summary of the demo's page against Chromium
     portfolio-evidence.py update-capture --demo ID --capture-json FILE
@@ -95,6 +101,44 @@ def update_wpt(ev, runs_path, meta_path):
     }
 
 
+# Areas (path prefixes of WPT) whose share the pages show, for each browser.
+AREAS = {
+    "all": ("All directories", "/"), "css": ("CSS", "/css/"), "css-grid": ("CSS grid", "/css/css-grid/"),
+    "css-flexbox": ("CSS flexbox", "/css/css-flexbox/"), "css-tables": ("CSS tables", "/css/css-tables/"),
+    "css-text": ("CSS text", "/css/css-text/"), "css-writing-modes": ("CSS writing modes", "/css/css-writing-modes/"),
+    "css-fonts": ("CSS fonts", "/css/css-fonts/"), "css-color": ("CSS color", "/css/css-color/"),
+    "css-backgrounds": ("CSS backgrounds and borders", "/css/css-backgrounds/"), "svg": ("SVG", "/svg/"),
+    "forms": ("HTML forms", "/html/semantics/forms/"), "webcrypto": ("Web Crypto", "/WebCryptoAPI/"),
+    "mathml": ("MathML", "/mathml/"), "webaudio": ("Web Audio", "/webaudio/"),
+}
+BROWSERS = ["chrome", "firefox", "safari"]
+
+
+def update_browsers(ev, full_path, summaries):
+    import gzip
+    full = json.load(gzip.open(full_path))
+    if "wpt" not in ev or full["notes"]["run_id"] != ev["wpt"]["run_id"]:
+        sys.exit("the full result file is not of the run in evidence.json (run update-wpt first)")
+    ours = full["passing"]
+    data = {b: json.load(open(summaries[b])) for b in BROWSERS}
+    ch = data["chrome"]
+    total = sum(v["c"][1] for v in ch.values())
+    if total != full["denominator"]["subtests"]:
+        sys.exit(f"Chrome summary has {total} subtests, the run's denominator is {full['denominator']['subtests']}")
+    def area(pred):
+        keys = [k for k in ch if pred(k)]
+        den = sum(ch[k]["c"][1] for k in keys)
+        r = {"den": den, "ours": sum(v[0] for k, v in ours.items() if pred(k))}
+        for b in BROWSERS:
+            r[b] = sum(min(data[b].get(k, {"c": [0, 0]})["c"][0], ch[k]["c"][1]) for k in keys)
+        return r
+    areas = {a: area(lambda k, pre=pre: k.startswith(pre)) for a, (label, pre) in AREAS.items()}
+    areas["ex-encoding"] = area(lambda k: not k.startswith("/encoding/"))
+    dirs = {d["dir"]: area(lambda k, pre="/" + d["dir"] + "/": k.startswith(pre)) for d in ev["wpt"]["dirs"]}
+    ev["browsers"] = {"areas": areas, "dirs": dirs, "sources": {b: summaries[b + "_url"] for b in BROWSERS},
+                      "versions": {b: summaries[b + "_version"] for b in BROWSERS}}
+
+
 def update_layout(ev, demo, summary_path):
     ev.setdefault("layout", {})[demo] = json.load(open(summary_path))
 
@@ -137,9 +181,11 @@ def date_of(t):
 
 def wpt_claim(ev):
     w = ev["wpt"]
-    return (f'<p class="claim">On the full Web Platform Tests, this browser passes {num(w["passed"])} of '
-            f'{num(w["denominator"])} subtests ({w["share_pct"]:.2f}%), measured on {date_of(w["started_utc"])} '
-            f'at engine commit <code>{w["engine_commit"][:8]}</code>.</p>')
+    r = ev["browsers"]["areas"]["all"]
+    return (f'<p class="claim">On the full Web Platform Tests this browser passes {num(w["passed"])} of '
+            f'{num(w["denominator"])} subtests ({w["share_pct"]:.1f}%); on the same subtests Safari passes '
+            f'{pct(r, "safari"):.1f}%, Firefox {pct(r, "firefox"):.1f}% and Chrome {pct(r, "chrome"):.1f}% '
+            f'(run of {date_of(w["started_utc"])}, engine commit <code>{w["engine_commit"][:8]}</code>).</p>')
 
 
 def wpt_big(ev):
@@ -152,7 +198,7 @@ def wpt_big(ev):
 def wpt_trend(ev):
     w = ev["wpt"]
     pts = w["trend"]
-    W, H, L, R, T, B = 640, 300, 44, 12, 14, 34
+    W, H, L, R, T, B = 420, 260, 40, 8, 12, 30
     lo, hi = 50.0, 100.0
     t0 = datetime.strptime(pts[0]["t"][:19], "%Y-%m-%dT%H:%M:%S").timestamp()
     t1 = datetime.strptime(pts[-1]["t"][:19], "%Y-%m-%dT%H:%M:%S").timestamp()
@@ -183,7 +229,7 @@ def wpt_trend(ev):
         # (https://github.com/danbri/factoidal-core/issues/1571).
         path = " ".join(("M" if i == 0 else "L") + f'{x(p["t"]):.1f},{y(max(lo, p[key])):.1f}' for i, p in enumerate(pts))
         out.append(f'<path d="{path}" fill="none" stroke="{colour}" stroke-width="2.5"/>')
-    lx = W - R - 170
+    lx = W - R - 140
     out.append(f'<rect x="{lx}" y="{y(66)-4:.1f}" width="14" height="4" fill="#1f4fa8"/>'
                f'<text x="{lx+20}" y="{y(66)+2:.1f}" font-size="14" fill="#1d2330">all subtests</text>')
     out.append(f'<rect x="{lx}" y="{y(60)-4:.1f}" width="14" height="4" fill="#c98a12"/>'
@@ -196,18 +242,71 @@ def wpt_trend(ev):
     return "\n".join(out)
 
 
+BNAME = {"ours": "Foafnaut", "chrome": "Chrome", "firefox": "Firefox", "safari": "Safari"}
+BCOLOUR = {"ours": "#1f4fa8", "chrome": "#8a8f99", "firefox": "#b5651d", "safari": "#3d8a6b"}
+
+
+def pct(r, b):
+    return 100 * r[b] / r["den"] if r["den"] else 0.0
+
+
 def wpt_dirs(ev):
-    w = ev["wpt"]
-    rows = ['<table class="data"><tr><th>Directory</th><th class="n">Subtests</th>'
-            '<th class="n">Passed</th><th class="n">Share</th></tr>']
+    w, br = ev["wpt"], ev["browsers"]
+    rows = ['<div class="scroll"><table class="data small"><tr><th>Directory (subtests)</th>'
+            + "".join(f'<th class="n">{BNAME[b]}</th>' for b in ["ours"] + BROWSERS) + "</tr>"]
     for d in w["dirs"]:
+        r = br["dirs"][d["dir"]]
         name = WPT_NAMES.get(d["dir"], d["dir"])
-        rows.append(f'<tr><td>{esc(name)} <code>{esc(d["dir"])}/</code></td><td class="n">{num(d["chrome"])}</td>'
-                    f'<td class="n">{num(d["passed"])}</td><td class="n">{100*d["passed"]/d["chrome"]:.1f}%</td></tr>')
-    rows.append("</table>")
+        best = max(round(pct(r, b), 1) for b in ["ours"] + BROWSERS)
+        top = {b: round(pct(r, b), 1) == best for b in ["ours"] + BROWSERS}
+        cells = "".join(f'<td class="n">{"<b>" if top[b] else ""}{pct(r, b):.1f}%{"</b>" if top[b] else ""}</td>'
+                        for b in ["ours"] + BROWSERS)
+        rows.append(f'<tr><td>{esc(name)}<br><span class="sub">{num(r["den"])}</span></td>{cells}</tr>')
+    rows.append("</table></div>")
     rows.append(f'<p class="caption">Every top-level directory with {num(w["dir_min"])} subtests or more in Chrome, '
-                f'largest first. The full table of all directories is in the run record (link below).</p>')
+                f'largest first. Share of the subtests that Chrome reports; the highest share in each row is bold. '
+                f'The full table of all directories is in the run record (link below).</p>')
     return "\n".join(rows)
+
+
+def bars(ev, area_ids, caption):
+    """Horizontal bars: for each area, the share of each browser."""
+    br = ev["browsers"]["areas"]
+    W, row, gap = 420, 22, 16
+    order = ["ours"] + BROWSERS
+    H = len(area_ids) * (len(order) * row + gap + 24)
+    out = [f'<svg viewBox="0 0 {W} {H}" xmlns="http://www.w3.org/2000/svg" role="img">']
+    yy = 0
+    for a in area_ids:
+        r = br[a]
+        label = AREAS[a][0] if a in AREAS else "All directories except encoding/"
+        out.append(f'<text x="0" y="{yy+16}" font-size="15" font-weight="bold" fill="#14213d">{esc(label)} '
+                   f'({num(r["den"])} subtests)</text>')
+        yy += 24
+        for b in order:
+            v = pct(r, b)
+            bw = (W - 74 - 58) * v / 100
+            out.append(f'<text x="0" y="{yy+15}" font-size="14" fill="#1d2330">{BNAME[b]}</text>')
+            out.append(f'<rect x="74" y="{yy+3}" width="{bw:.1f}" height="{row-7}" fill="{BCOLOUR[b]}"/>')
+            out.append(f'<text x="{74+bw+6:.1f}" y="{yy+15}" font-size="14" fill="#1d2330">{v:.1f}%</text>')
+            yy += row
+        yy += gap
+    out.append("</svg>")
+    out.append(f'<p class="caption">{caption}</p>')
+    return "\n".join(out)
+
+
+def browser_note(ev):
+    v = ev["browsers"]["versions"]
+    src = ev["browsers"]["sources"]
+    return (f'Chrome {esc(v["chrome"])}, Firefox {esc(v["firefox"])} and Safari {esc(v["safari"])}: their runs on '
+            f'<a href="https://wpt.fyi/">wpt.fyi</a> at the same WPT commit (<a href="{esc(src["chrome"])}">Chrome</a>, '
+            f'<a href="{esc(src["firefox"])}">Firefox</a>, <a href="{esc(src["safari"])}">Safari</a> summary files). '
+            f'Every share is over the subtests that Chrome reports, so Chrome is favoured by the denominator.')
+
+
+def wpt_compare(ev):
+    return bars(ev, ["all", "ex-encoding"], "Same test files, same WPT commit, same denominator. " + browser_note(ev))
 
 
 def wpt_source(ev):
@@ -263,7 +362,7 @@ def nav(ev, page_id):
 
 FRAGMENTS = {
     "wpt-claim": wpt_claim, "wpt-big": wpt_big, "wpt-trend": wpt_trend,
-    "wpt-dirs": wpt_dirs, "wpt-source": wpt_source, "contents": contents,
+    "wpt-dirs": wpt_dirs, "wpt-compare": wpt_compare, "wpt-source": wpt_source, "contents": contents,
 }
 
 MARK = re.compile(r"(<!-- evidence:([a-z0-9-]+) -->)(.*?)(<!-- /evidence -->)", re.S)
@@ -318,6 +417,12 @@ def main(argv):
     opts = dict(zip(argv[1::2], argv[2::2]))
     if argv[0] == "update-wpt":
         update_wpt(ev, opts["--runs"], opts["--meta"])
+    elif argv[0] == "update-browsers":
+        summ = {b: opts["--" + b] for b in BROWSERS}
+        for b in BROWSERS:
+            summ[b + "_url"] = opts["--" + b + "-url"]
+            summ[b + "_version"] = opts["--" + b + "-version"]
+        update_browsers(ev, opts["--full"], summ)
     elif argv[0] == "update-layout":
         update_layout(ev, opts["--demo"], opts["--summary"])
     elif argv[0] == "update-capture":

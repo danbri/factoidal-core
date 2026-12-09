@@ -1,4 +1,237 @@
 {
+ "browsers": {
+  "areas": {
+   "all": {
+    "chrome": 2215251,
+    "den": 2279476,
+    "firefox": 2163668,
+    "ours": 2115781,
+    "safari": 2124010
+   },
+   "css": {
+    "chrome": 185933,
+    "den": 199496,
+    "firefox": 170390,
+    "ours": 167112,
+    "safari": 172111
+   },
+   "css-backgrounds": {
+    "chrome": 3136,
+    "den": 3434,
+    "firefox": 3208,
+    "ours": 3272,
+    "safari": 3199
+   },
+   "css-color": {
+    "chrome": 11960,
+    "den": 12798,
+    "firefox": 11670,
+    "ours": 12390,
+    "safari": 11859
+   },
+   "css-flexbox": {
+    "chrome": 4881,
+    "den": 4941,
+    "firefox": 4750,
+    "ours": 3912,
+    "safari": 4690
+   },
+   "css-fonts": {
+    "chrome": 8395,
+    "den": 8744,
+    "firefox": 8335,
+    "ours": 7864,
+    "safari": 8316
+   },
+   "css-grid": {
+    "chrome": 14479,
+    "den": 16049,
+    "firefox": 14332,
+    "ours": 11309,
+    "safari": 15255
+   },
+   "css-tables": {
+    "chrome": 937,
+    "den": 979,
+    "firefox": 861,
+    "ours": 584,
+    "safari": 810
+   },
+   "css-text": {
+    "chrome": 5153,
+    "den": 5893,
+    "firefox": 4149,
+    "ours": 4479,
+    "safari": 3703
+   },
+   "css-writing-modes": {
+    "chrome": 399,
+    "den": 424,
+    "firefox": 389,
+    "ours": 234,
+    "safari": 309
+   },
+   "ex-encoding": {
+    "chrome": 1063103,
+    "den": 1127054,
+    "firefox": 1011523,
+    "ours": 963768,
+    "safari": 971606
+   },
+   "forms": {
+    "chrome": 5347,
+    "den": 5734,
+    "firefox": 4893,
+    "ours": 5047,
+    "safari": 5067
+   },
+   "mathml": {
+    "chrome": 4568,
+    "den": 4678,
+    "firefox": 3529,
+    "ours": 1589,
+    "safari": 3745
+   },
+   "svg": {
+    "chrome": 15244,
+    "den": 15920,
+    "firefox": 15512,
+    "ours": 12631,
+    "safari": 14481
+   },
+   "webaudio": {
+    "chrome": 5765,
+    "den": 5882,
+    "firefox": 4930,
+    "ours": 3850,
+    "safari": 5541
+   },
+   "webcrypto": {
+    "chrome": 55952,
+    "den": 70802,
+    "firefox": 52508,
+    "ours": 51879,
+    "safari": 47878
+   }
+  },
+  "dirs": {
+   "WebCryptoAPI": {
+    "chrome": 55952,
+    "den": 70802,
+    "firefox": 52508,
+    "ours": 51879,
+    "safari": 47878
+   },
+   "css": {
+    "chrome": 185933,
+    "den": 199496,
+    "firefox": 170390,
+    "ours": 167112,
+    "safari": 172111
+   },
+   "dom": {
+    "chrome": 66684,
+    "den": 67165,
+    "firefox": 65299,
+    "ours": 64648,
+    "safari": 65112
+   },
+   "editing": {
+    "chrome": 108542,
+    "den": 117178,
+    "firefox": 111638,
+    "ours": 112370,
+    "safari": 105402
+   },
+   "encoding": {
+    "chrome": 1152148,
+    "den": 1152422,
+    "firefox": 1152145,
+    "ours": 1152013,
+    "safari": 1152404
+   },
+   "fetch": {
+    "chrome": 12494,
+    "den": 13329,
+    "firefox": 12117,
+    "ours": 8869,
+    "safari": 11448
+   },
+   "html": {
+    "chrome": 154582,
+    "den": 160391,
+    "firefox": 150294,
+    "ours": 140987,
+    "safari": 149085
+   },
+   "selection": {
+    "chrome": 34472,
+    "den": 34569,
+    "firefox": 33660,
+    "ours": 34007,
+    "safari": 34393
+   },
+   "shadow-dom": {
+    "chrome": 14374,
+    "den": 14773,
+    "firefox": 14453,
+    "ours": 14181,
+    "safari": 14466
+   },
+   "svg": {
+    "chrome": 15244,
+    "den": 15920,
+    "firefox": 15512,
+    "ours": 12631,
+    "safari": 14481
+   },
+   "third_party": {
+    "chrome": 52444,
+    "den": 53871,
+    "firefox": 52719,
+    "ours": 46433,
+    "safari": 45275
+   },
+   "url": {
+    "chrome": 12361,
+    "den": 13093,
+    "firefox": 11757,
+    "ours": 13012,
+    "safari": 13083
+   },
+   "wasm": {
+    "chrome": 192097,
+    "den": 192490,
+    "firefox": 192266,
+    "ours": 191569,
+    "safari": 188178
+   },
+   "webdriver": {
+    "chrome": 10000,
+    "den": 10591,
+    "firefox": 9616,
+    "ours": 889,
+    "safari": 588
+   },
+   "webnn": {
+    "chrome": 14105,
+    "den": 14473,
+    "firefox": 480,
+    "ours": 14413,
+    "safari": 477
+   }
+  },
+  "sources": {
+   "chrome": "https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/chrome-158.0.8127.107-linux-22.04-1eb9c180e0-summary_v2.json.gz",
+   "firefox": "https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/firefox-161.0.1-linux-22.04-a802e59d5b-summary_v2.json.gz",
+   "safari": "https://storage.googleapis.com/wptd/6bb79b12e9632a7c44df936246deac88f6bb69d1/safari-27.2__22625.2.8.11.9_-mac-27.20-053986b402-summary_v2.json.gz"
+  },
+  "versions": {
+   "chrome": "158.0.8127.107",
+   "firefox": "161.0.1",
+   "safari": "27.2"
+  }
+ },
  "captures": {
   "01-score": {
    "demo": "01-score",
@@ -6,14 +239,14 @@
    "pass": true,
    "variants": {
     "desktop": {
-     "colours": 7,
-     "elements": 157,
+     "colours": 13,
+     "elements": 241,
      "pass": true,
      "script_errors": []
     },
     "phone": {
      "colours": 5,
-     "elements": 157,
+     "elements": 241,
      "pass": true,
      "script_errors": []
     }
@@ -24,43 +257,44 @@
   "01-score": {
    "classes": {
     "height": 2,
-    "size-and-position": 66,
-    "width": 2
+    "position-y": 1,
+    "size-and-position": 3,
+    "width": 3
    },
    "classes_by_display": {
     "height:table-row-group": 2,
+    "position-y:inline": 1,
     "size-and-position:block": 1,
-    "size-and-position:inline": 13,
-    "size-and-position:table-cell": 52,
-    "width:inline": 1,
-    "width:table-cell": 1
+    "size-and-position:inline": 2,
+    "width:block": 2,
+    "width:inline": 1
    },
    "pairs": 2,
    "rows": [
     {
-     "box_agreement": 0.2318,
+     "box_agreement": 0.4045,
      "box_error": null,
-     "drawn_ref": 151,
+     "drawn_ref": 220,
      "error": null,
-     "joined": 157,
-     "layout_similarity": 0.962,
-     "longest_row": 162,
+     "joined": 241,
+     "layout_similarity": 0.953,
+     "longest_row": 488,
      "page": "01-score",
-     "pixel_diff": 0.0492,
-     "size_agreement": 0.4437,
+     "pixel_diff": 0.0689,
+     "size_agreement": 0.9455,
      "variant": "desktop"
     },
     {
-     "box_agreement": 0.4172,
+     "box_agreement": 0.5,
      "box_error": null,
-     "drawn_ref": 151,
+     "drawn_ref": 220,
      "error": null,
-     "joined": 157,
-     "layout_similarity": 0.932,
+     "joined": 241,
+     "layout_similarity": 0.956,
      "longest_row": 1062,
      "page": "01-score",
-     "pixel_diff": 0.0534,
-     "size_agreement": 0.9603,
+     "pixel_diff": 0.0517,
+     "size_agreement": 0.9682,
      "variant": "phone"
     }
    ],
@@ -68,16 +302,16 @@
    "tol_css_px": 4.0,
    "variants": {
     "desktop": {
-     "box_agreement_mean": 0.2318,
+     "box_agreement_mean": 0.4045,
      "pages": 1,
-     "pixel_diff_mean": 0.0492,
-     "size_agreement_mean": 0.4437
+     "pixel_diff_mean": 0.0689,
+     "size_agreement_mean": 0.9455
     },
     "phone": {
-     "box_agreement_mean": 0.4172,
+     "box_agreement_mean": 0.5,
      "pages": 1,
-     "pixel_diff_mean": 0.0534,
-     "size_agreement_mean": 0.9603
+     "pixel_diff_mean": 0.0517,
+     "size_agreement_mean": 0.9682
     }
    }
   }
