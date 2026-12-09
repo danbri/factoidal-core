@@ -1982,6 +1982,12 @@ Owner, 2026-12-09, "WebCrypto: approved x3", to three proposals of the WebCrypto
 for libcrux ML-KEM and Vale AES-GCM; (2) raise the formal extern count of `LabHygiene.lean` from 38 to 45;
 (3) no AES-GCM short-tag check built from two HACL* encryptions: those subtests stay expected failures.
 
+Owner, 2026-12-09, verbatim: "yes you may, and in general have permission to do so for rest of today (Dec 9th
+2026)", then "uk timezone:)". To 23:59 on 2026-12-09 UK time (Europe/London), the coordinator may check out a
+reviewed commit of `main` in the phone build tree on the Mac, build it, install it on the iPhone and the moto g06,
+and run measured runs, without asking each time. The review (commit id, the two diff lists) is still made and
+shown in the report.
+
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
 
 Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we
