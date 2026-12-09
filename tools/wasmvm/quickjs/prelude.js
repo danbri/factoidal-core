@@ -8543,6 +8543,9 @@
     if (before) for (const [, rej] of before.waiters.splice(0)) rej(new DOMException('The source image cannot be decoded.', 'EncodingError'));
     const st = { gen, complete: false, decodable: false, w: 0, h: 0, waiters: [] };
     imgStates.set(id, st);
+    // HTML §4.8.4.3 "update the image data": the request delays the load event of the
+    // element's node document, whether or not the element is connected (a script's `new Image`)
+    if (readyState !== 'complete') imgDelay.add(id);
     const settle = ok => {
       st.complete = true;
       for (const [res, rej] of st.waiters.splice(0)) ok ? res() : rej(new DOMException('The source image cannot be decoded.', 'EncodingError'));
