@@ -13355,7 +13355,7 @@
     method(Intl, 'Locale', Locale);
     // the values this engine supports, sorted (§8.3.2)
     const SUPPORTED = { calendar: ['buddhist', 'chinese', 'coptic', 'dangi', 'ethioaa', 'ethiopic', 'gregory', 'hebrew', 'indian', 'islamic-civil',
-      'islamic-tbla', 'iso8601', 'japanese', 'persian', 'roc'], collation: [], currency: [], numberingSystem: ['latn'], timeZone: ['UTC'], unit: [] };
+      'islamic-tbla', 'islamic-umalqura', 'iso8601', 'japanese', 'persian', 'roc'], collation: [], currency: [], numberingSystem: ['latn'], timeZone: ['UTC'], unit: [] };
     method(Intl, 'supportedValuesOf', { supportedValuesOf(key) {
       const k = toStr(key);
       if (!Object.prototype.hasOwnProperty.call(SUPPORTED, k)) throw RE(`supportedValuesOf: '${k}' is not a supported key`);

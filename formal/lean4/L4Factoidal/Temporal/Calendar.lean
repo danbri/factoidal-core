@@ -1,5 +1,6 @@
 import L4Factoidal.Temporal.Iso
 import L4Factoidal.Temporal.Lunisolar
+import L4Factoidal.Temporal.Umalqura
 
 /-!
 # Temporal: calendars other than ISO 8601
@@ -35,18 +36,19 @@ open L4Factoidal.Temporal
 
 inductive Cal where
   | gregory | japanese | buddhist | roc | coptic | ethiopic | ethioaa | indian
-  | islamicCivil | islamicTbla | persian | hebrew | chinese | dangi
+  | islamicCivil | islamicTbla | islamicUmalqura | persian | hebrew | chinese | dangi
   deriving BEq, Repr, Inhabited, DecidableEq
 
 def Cal.id : Cal → String
   | .gregory => "gregory" | .japanese => "japanese" | .buddhist => "buddhist" | .roc => "roc"
   | .coptic => "coptic" | .ethiopic => "ethiopic" | .ethioaa => "ethioaa" | .indian => "indian"
-  | .islamicCivil => "islamic-civil" | .islamicTbla => "islamic-tbla" | .persian => "persian"
+  | .islamicCivil => "islamic-civil" | .islamicTbla => "islamic-tbla"
+  | .islamicUmalqura => "islamic-umalqura" | .persian => "persian"
   | .hebrew => "hebrew" | .chinese => "chinese" | .dangi => "dangi"
 
 def all : List Cal :=
   [.gregory, .japanese, .buddhist, .roc, .coptic, .ethiopic, .ethioaa, .indian, .islamicCivil,
-   .islamicTbla, .persian, .hebrew, .chinese, .dangi]
+   .islamicTbla, .islamicUmalqura, .persian, .hebrew, .chinese, .dangi]
 
 /-- A calendar identifier (ASCII case-insensitive), with the aliases of Table 1. -/
 def ofId (s : String) : Option Cal :=
@@ -123,6 +125,9 @@ def yearStart (c : Cal) (y : Int) : Int :=
   | .ethioaa => ethiopicEpoch - 1 + 365 * (y - 5501) + fdiv (y - 5500) 4 + 1
   | .indian => indianStart y
   | .islamicCivil | .islamicTbla => islamicEpoch c - 1 + (y - 1) * 354 + fdiv (3 + 11 * y) 30 + 1
+  | .islamicUmalqura =>
+    if Umalqura.inTable y then islamicEpoch c + Umalqura.yearStartDays y
+    else islamicEpoch c - 1 + (y - 1) * 354 + fdiv (3 + 11 * y) 30 + 1
   | .persian => persianStart y
   | .hebrew => hebrewNewYear y
   | .chinese => Lunisolar.yearStart .chinese y
@@ -133,7 +138,8 @@ def daysInYear (c : Cal) (y : Int) : Nat := (yearStart c (y + 1) - yearStart c y
 def inLeapYear (c : Cal) (y : Int) : Bool :=
   if c == .hebrew then hebrewLeap y else
   if (lunar? c).isSome then monthsInYear c y == 13 else
-  daysInYear c y == (if c == .islamicCivil || c == .islamicTbla then 355 else 366)
+  daysInYear c y == (if c == .islamicCivil || c == .islamicTbla || c == .islamicUmalqura then 355
+    else 366)
 
 def daysInMonth (c : Cal) (y : Int) (m : Nat) : Nat :=
   match c with
@@ -141,6 +147,9 @@ def daysInMonth (c : Cal) (y : Int) (m : Nat) : Nat :=
   | .coptic | .ethiopic | .ethioaa => if m ≤ 12 then 30 else if daysInYear c y == 366 then 6 else 5
   | .indian =>
     if m == 1 then (if daysInYear c y == 366 then 31 else 30) else if m ≤ 6 then 31 else 30
+  | .islamicUmalqura =>
+    if Umalqura.inTable y then Umalqura.monthLength y m
+    else if m == 12 then (if daysInYear c y == 355 then 30 else 29) else if m % 2 == 1 then 30 else 29
   | .islamicCivil | .islamicTbla =>
     if m == 12 then (if daysInYear c y == 355 then 30 else 29) else if m % 2 == 1 then 30 else 29
   | .persian => if m ≤ 6 then 31 else if m ≤ 11 then 30 else (if daysInYear c y == 366 then 30 else 29)
@@ -179,7 +188,7 @@ def fromRd (c : Cal) (rd : Int) : Int × Nat × Nat := Id.run do
   -- the calendar year that starts in or before ISO year iy
   let mut y : Int := match c with
     | .coptic => iy - 283 | .ethiopic => iy - 7 | .ethioaa => iy + 5493 | .indian => iy - 78
-    | .islamicCivil | .islamicTbla => fdiv (30 * (rd - islamicEpoch c) + 10646) 10631
+    | .islamicCivil | .islamicTbla | .islamicUmalqura => fdiv (30 * (rd - islamicEpoch c) + 10646) 10631
     | .persian => iy - 621 | .hebrew => iy + 3761 | _ => iy
   if let some k := lunar? c then
     let ly := if yearStart c iy > rd then iy - 1 else iy
@@ -274,7 +283,7 @@ def eraOf (c : Cal) (y : Int) (rd : Int) : String × Int :=
   | .ethiopic => if y ≥ 1 then ("am", y) else ("aa", y + 5500)
   | .ethioaa => ("aa", y)
   | .indian => ("shaka", y)
-  | .islamicCivil | .islamicTbla => if y ≥ 1 then ("ah", y) else ("bh", 1 - y)
+  | .islamicCivil | .islamicTbla | .islamicUmalqura => if y ≥ 1 then ("ah", y) else ("bh", 1 - y)
   | .persian => ("ap", y)
   | .hebrew => ("am", y)
 
@@ -293,8 +302,8 @@ def yearOfEra (c : Cal) (era : String) (eraYear : Int) : Option Int :=
   | .ethiopic, "aa" => some (eraYear - 5500)
   | .ethioaa, "aa" => some eraYear
   | .indian, "shaka" => some eraYear
-  | .islamicCivil, "ah" | .islamicTbla, "ah" => some eraYear
-  | .islamicCivil, "bh" | .islamicTbla, "bh" => some (1 - eraYear)
+  | .islamicCivil, "ah" | .islamicTbla, "ah" | .islamicUmalqura, "ah" => some eraYear
+  | .islamicCivil, "bh" | .islamicTbla, "bh" | .islamicUmalqura, "bh" => some (1 - eraYear)
   | .persian, "ap" => some eraYear
   | _, _ => none
 
@@ -637,6 +646,9 @@ def op (cal : String) (k : Nat) (xs : Array Arg) : Except String (List Out) := d
 #guard (let f := facts .indian 2022 3 22; (f.year, f.month, f.day)) == (1944, 1, 1)
 -- 2023-07-19 is 1 Muharram 1445 (civil); 2025-03-21 is 1 Farvardin 1404
 #guard (let f := facts .islamicCivil 2023 7 19; (f.year, f.month, f.day)) == (1445, 1, 1)
+-- Umm al-Qura: 1 Ramadan 1445 was 2024-03-11, 1 Muharram 1446 was 2024-07-07
+#guard (let f := facts .islamicUmalqura 2024 3 11; (f.year, f.month, f.day)) == (1445, 9, 1)
+#guard (let f := facts .islamicUmalqura 2024 7 7; (f.year, f.month, f.day)) == (1446, 1, 1)
 #guard (let f := facts .persian 2025 3 21; (f.year, f.month, f.day)) == (1404, 1, 1)
 -- 2023-09-16 is 1 Tishri 5784; 2024 (5784) is a leap year: 2024-03-11 is 1 Adar II = M06
 #guard (let f := facts .hebrew 2023 9 16; (f.year, f.month, f.day)) == (5784, 1, 1)
