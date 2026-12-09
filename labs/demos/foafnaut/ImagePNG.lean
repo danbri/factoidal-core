@@ -1,4 +1,5 @@
 import L4Factoidal.Codec.Inflate
+import L4Factoidal.Codec.Icc
 import L4Factoidal.Rendering.Scene
 -- The `csimp` theorems of `Prim.FloatOfNat` make this module's `Float.ofNat`, `Float.ofInt` and
 -- `n.toFloat` calls the fast twins (no decimal parse of 2^53 at each call, Lean 4.33.1): keep
@@ -60,6 +61,8 @@ private structure Header where
   transparency : ByteArray := .empty
   /-- gAMA value times 100000, unless an sRGB chunk is present. -/
   gamma : Option Nat := none
+  /-- The embedded ICC profile (§11.3.3.3 iCCP), inflated; none with an sRGB chunk. -/
+  profile : Option ByteArray := none
 
 private def Header.channels (h : Header) : Nat :=
   match h.colour with | 2 => 3 | 4 => 2 | 6 => 4 | _ => 1
@@ -138,7 +141,19 @@ private def readChunks (d : ByteArray) : Except String (Header × ByteArray) := 
       header := header.map fun h => if h.gamma.isNone then {h with gamma:=some (u32 d body)} else h
     | "sRGB" =>
       -- §11.3.3.5: sRGB takes precedence over gAMA, and needs no correction here.
-      header := header.map ({· with gamma:=some 45455})
+      header := header.map ({· with gamma:=some 45455, profile:=none})
+    | "iCCP" =>
+      -- §11.3.3.3: a profile name (1 to 79 bytes), a null, the compression method (0), then
+      -- the zlib stream of the profile. A profile that does not inflate is ignored (an
+      -- ancillary chunk); one of 1 MiB or more is too.
+      let name := (List.range (min length 80)).find? fun i => d.get! (body+i) == 0
+      match name with
+      | some n =>
+        if n ≥ 1 && n+2 < length && d.get! (body+n+1) == 0 then
+          match Codec.inflateAt (d.extract (body+n+2) (body+length)) 2 1048576 with
+          | .ok (profile, _) => header := header.map fun h => if h.gamma == some 45455 then h else {h with profile:=some profile}
+          | .error _ => pure ()
+      | none => pure ()
     | "IDAT" => data := data ++ d.extract body (body+length)
     | "IEND" => ended := true
     | _ =>
@@ -216,6 +231,8 @@ is a call into the runtime's big-number code, and this runs for each sample. -/
 /-- §12.1: sample^(1/(gamma*2.2)) for a display exponent of 2.2. `none` when the
     file gamma is within 2 percent of 1/2.2, where a byte hardly changes. -/
 private def gammaTable (h : Header) : Option (Array UInt8) := do
+  -- §11.3.3.3: with an iCCP profile that is used, gAMA is ignored
+  if (h.profile.bind Codec.Icc.srgbTransform?).isSome then none
   let value ← h.gamma
   if value == 0 then none
   let exponent := 1/(Float.ofNat value/100000*2.2)
@@ -285,6 +302,11 @@ def decodePNG (bytes : ByteArray) : Except String Bitmap := do
     raw ← unfilter raw start rows (h.rowBytes columns) step
     out := expandPass h raw start rows columns pass table out
     start := start+rows*(1+h.rowBytes columns)
+  -- HTML §4.12.5.1.10 and the image's own profile (§11.3.3.3): the samples are converted to
+  -- sRGB, the space this engine draws in; an sRGB-equal profile changes nothing
+  let out := match h.profile.bind Codec.Icc.srgbTransform? with
+    | some t => t.applyRgba out
+    | none => out
   return {width:=h.width,height:=h.height,rgba:=out}
 
 end NativeImage
