@@ -532,10 +532,15 @@ export async function engineBackend(fetcher?:Pick<ReturnType<typeof wptFetcher>,
   type FrameRequest={method?:string;bodyBase64?:string;contentType?:string};
   const requestInit=(req:FrameRequest|undefined):RequestInit=>req?.method==="post"
     ?{method:"POST",body:Uint8Array.from(atob(req.bodyBase64??""),c=>c.charCodeAt(0)),headers:{"content-type":req.contentType??""}}:{};
-  const frameSource=async(url:string,req?:FrameRequest):Promise<string|undefined>=>{
+  // `handling`: the engine's answer for a response's Content-Disposition (scriptSession
+  // `navResponse`, HTML.Download.handling): "refuse" stops reading the body, "download" reads it
+  // and loads no document. A download ends the navigation as a failed one (undefined).
+  const frameSource=async(url:string,req?:FrameRequest,handling?:(cd:string)=>string):Promise<string|undefined>=>{
     frameEncoding=undefined;frameFinal=undefined;framePolicy="";frameType="";
     let u:URL;try{u=new URL(url);}catch{return undefined;}
-    if(http){try{const r=await http.fetch(url,requestInit(req));if(!r.ok){await r.body?.cancel();return undefined;}frameFinal=(r as Response&{finalURL?:string}).finalURL;framePolicy=r.headers.get("referrer-policy")??"";frameType=r.headers.get("content-type")??"";const d=decode(new Uint8Array(await r.arrayBuffer()),frameType);frameEncoding=d.encoding;return d.html;}catch{return undefined;}}
+    if(http){try{const r=await http.fetch(url,requestInit(req));if(!r.ok){await r.body?.cancel();return undefined;}
+      const cd=r.headers.get("content-disposition");
+      if(cd!==null&&handling){const h=handling(cd);if(h==="refuse"){await r.body?.cancel();return undefined;}if(h==="download"){await r.arrayBuffer();return undefined;}}frameFinal=(r as Response&{finalURL?:string}).finalURL;framePolicy=r.headers.get("referrer-policy")??"";frameType=r.headers.get("content-type")??"";const d=decode(new Uint8Array(await r.arrayBuffer()),frameType);frameEncoding=d.encoding;return d.html;}catch{return undefined;}}
     // the files of the checkout answer no POST (no wptserve handlers here)
     if(req?.method==="post")return undefined;
     if(!isWptHost(url))return undefined;
@@ -879,7 +884,7 @@ export async function engineBackend(fetcher?:Pick<ReturnType<typeof wptFetcher>,
         const session=turn.session;
         did=true;framesLeft--;
         for(const nav of turn.navigations??[]){
-          const source=await frameSource(nav.url,nav);
+          const source=await frameSource(nav.url,nav,cd=>{try{return (engine.scriptSession("",{action:"navResponse",session,node:nav.nodeId,contentDisposition:cd}) as {handling?:string}).handling??"document";}catch{return "document";}});
           // responseUrl: where the document came from after redirects; the engine takes the
           // frame's origin from it (a redirect to another origin is a document of that origin).
           const from=frameFinal&&frameFinal!==nav.url?frameFinal:undefined;

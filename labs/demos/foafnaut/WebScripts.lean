@@ -409,11 +409,11 @@ def frameEntropyOf (id : Nat) (parent b : ByteArray) : Nat → ByteArray :=
     else b ++ ("frame:" ++ toString id ++ ":" ++ toString el).toUTF8
 
 def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriverCarry", "webdriver", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
-  "aotModule", "resume", "host", "frame", "fetched", "net", "syncAnswer", "cookies", "gpuRead", "replaceCheck"]
+  "aotModule", "resume", "host", "frame", "navResponse", "fetched", "net", "syncAnswer", "cookies", "gpuRead", "replaceCheck"]
 
 /-- The actions that name a session the engine holds (`session` in the request). -/
 def sessionActions : List String := ["click", "pointer", "key", "actions", "message", "computed", "resize", "advance", "presentation", "settle", "turn",
-  "resume", "host", "frame", "fetched", "net", "cookies", "gpuRead"]
+  "resume", "host", "frame", "navResponse", "fetched", "net", "cookies", "gpuRead"]
 
 /-- The start of the error answer that says the session is gone: the host ends the page's
 scripts on it (stops its timers and frames) and asks nothing more of that session. -/
@@ -2288,6 +2288,17 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
         (e.advanceUntil s ((e.loop s).clock + ms) (fun a => limit ≤ a.page.steps)).1
   | "settle" => runAll fun s => (e.settle (e.flushMove s) ((natField request "budgetMs").getD 30000) 100000 LeanJSWorkers.Agents.waits).1
   | "turn" => runAll fun s => let s := e.flushMove s; (e.advance s (e.loop s).clock).1
+  | "navResponse" =>
+    -- the headers of the response to a navigation of `iframe` `node`, before its body: what the
+    -- embedder does with it (`HTML.Download.handling`: a document, a download, or a download
+    -- that the navigable's sandboxed downloads flag refuses, whose body is not read)
+    match natField request "node" with
+    | some node =>
+      let flags := (L4Factoidal.WasmVM.Hosts.Dom.elementFrame s.host.dom node).flags
+      let h := L4Factoidal.HTML.Download.handling flags.downloads (str request "contentDisposition")
+      pure ({ held with leanSession := some (id, undoEnd s, marks) },
+        Except.ok (JSON.Json.object [("handling", .string h.name)]).toString)
+    | none => keep "scriptSession: navResponse needs node"
   | "frame" =>
     match natField request "node", frameDocument request with
     | some node, .ok (src, xml, scripts, enc) =>

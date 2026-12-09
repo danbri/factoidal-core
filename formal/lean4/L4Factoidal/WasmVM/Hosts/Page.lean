@@ -39,6 +39,7 @@ import L4Factoidal.WebDriver.Touch
 import L4Factoidal.WebDriver.Capture
 import L4Factoidal.DOM.DragDrop
 import L4Factoidal.HTML.DataTransfer
+import L4Factoidal.HTML.Download
 import L4Factoidal.Rendering.Animation.Api
 import L4Factoidal.Rendering.Animation.Computed
 
