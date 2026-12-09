@@ -1176,19 +1176,25 @@ private def phoneRuns (html : String) (boring : Bool := true) : List (Float × S
       ("platform",.string "ios"),("boringMode",.bool boring)]),1206,2622,0,[],[],(none,none)⟩ with
   | .ok l => l.scene.glyphRuns.toList.map fun r => (r.fontSize, r.text)
   | .error _ => []
-private def sizeOf (runs : List (Float × String)) (word : String) : Float :=
+private def runSize (runs : List (Float × String)) (word : String) : Float :=
   ((runs.find? fun (_, t) => (t.splitOn word).length > 1).map (·.1)).getD 0
 -- The body text: 41 CSS px (16 × 17 × 980 / (16 × 402), rounded) at 1206/980 device px each: 50 to 51.
-#guard let z := sizeOf (phoneRuns gutenbergLike) "reader"; z >= 49 && z <= 52
+#guard let z := runSize (phoneRuns gutenbergLike) "reader"; z >= 49 && z <= 52
 -- The heading keeps a larger size than the body (Blink's slope above 16 px).
-#guard sizeOf (phoneRuns gutenbergLike) "CHAPTER" > sizeOf (phoneRuns gutenbergLike) "reader"
+#guard runSize (phoneRuns gutenbergLike) "CHAPTER" > runSize (phoneRuns gutenbergLike) "reader"
 -- `text-size-adjust: none` (and the prefixed form): the text of before, 16 × 1206 / 980 = 19.7 device px.
-#guard let z := sizeOf (phoneRuns (gutenbergLike "body{text-size-adjust:none}")) "reader"; z >= 19 && z <= 20.5
-#guard let z := sizeOf (phoneRuns (gutenbergLike "html{-webkit-text-size-adjust:100%}")) "reader"; z >= 19 && z <= 20.5
+#guard let z := runSize (phoneRuns (gutenbergLike "body{text-size-adjust:none}")) "reader"; z >= 19 && z <= 20.5
+#guard let z := runSize (phoneRuns (gutenbergLike "html{-webkit-text-size-adjust:100%}")) "reader"; z >= 19 && z <= 20.5
 -- A page with a viewport `meta` element is not autosized: 16 CSS px at scale 3 is 48 device px.
-#guard sizeOf (phoneRuns (gutenbergLike "" "<meta name=viewport content='width=device-width'>")) "reader" == 48
+#guard runSize (phoneRuns (gutenbergLike "" "<meta name=viewport content='width=device-width'>")) "reader" == 48
 -- Boring mode off: no viewport `meta` width and no autosizing (the window width, 16 × 3).
-#guard sizeOf (phoneRuns gutenbergLike false) "reader" == 48
+#guard runSize (phoneRuns gutenbergLike false) "reader" == 48
+
+#eval [runSize (phoneRuns gutenbergLike) "reader", runSize (phoneRuns gutenbergLike) "CHAPTER",
+  runSize (phoneRuns (gutenbergLike "body{text-size-adjust:none}")) "reader",
+  runSize (phoneRuns (gutenbergLike "" "<meta name=viewport content='width=device-width'>")) "reader",
+  runSize (phoneRuns gutenbergLike false) "reader"]
+#eval (phoneRuns gutenbergLike false).take 3
 
 /-! `WebPaint.cull`: curves off the canvas made lines and long curves cut draw the same
 pixels (the CPU raster of the backend, with and without it). -/
