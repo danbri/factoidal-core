@@ -398,6 +398,16 @@ impl FrameLoop {
 
     /// The bits of `bpk_view_input` (or of a menu choice) as loop state; the answer bits.
     fn take_browser_bits(&mut self, bits: u32) -> u32 {
+        self.note_browser_bits(bits);
+        self.wake_bits()
+    }
+
+    /// The state part of `take_browser_bits`, for a caller that does not answer the bits: the
+    /// host action flag stays set, and the tick answers it (`LOOP_HOST_ACTION`). Before, such a
+    /// caller called `take_browser_bits` and dropped its answer, which cleared the flag: the pod
+    /// token that Settings saved (a page form, `follow_page_form`) never reached the app, so the
+    /// Keychain did not keep it and Settings showed "Not set" after a restart (2026-12-09).
+    fn note_browser_bits(&mut self, bits: u32) {
         if bits & INPUT_LOADING != 0 {
             self.navigation_loading = true;
             eprintln!("{{\"bubblepopNavigation\":\"loading\"}}");
@@ -412,7 +422,6 @@ impl FrameLoop {
             self.host_action = true;
         }
         self.page_text_edit();
-        self.wake_bits()
     }
 
     /// A row of the edit menu of the page's focused text control (issue 1518; `WebShell.pageEditRows`):
@@ -482,7 +491,7 @@ impl FrameLoop {
         let nav = cstring(nav.to_string());
         let bits = unsafe { crate::bpk_view_page_form(self.view(), nav.as_ptr()) };
         eprintln!("{}", json!({"bubblepopPageForm":{"bits":bits}}));
-        self.take_browser_bits(bits);
+        self.note_browser_bits(bits);
     }
 
     /// A key for the page's focused text control (`bpk_view_page_key`): `key` has `text`, or
@@ -932,7 +941,7 @@ pub(crate) unsafe extern "C" fn bpk_loop_touch_taps(frame_loop: *mut FrameLoop, 
         if bits & (INPUT_CONSUMED | INPUT_NAVIGATED) != 0 {
             return l.take_browser_bits(bits);
         }
-        l.take_browser_bits(bits & !INPUT_ADDRESS_FOCUSED);
+        l.note_browser_bits(bits & !INPUT_ADDRESS_FOCUSED);
     }
     let phase = match kind {
         TOUCH_DOWN => "down",
