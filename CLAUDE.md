@@ -1977,6 +1977,11 @@ cryptography.
 Owner, the same day, verbatim: "Dont put numbers on the pages just show things working". Portfolio pages show no
 scores, frame times or other measured figures; the measurements stay in the design record and the issue.
 
+Owner, 2026-12-09, "WebCrypto: approved x3", to three proposals of the WebCrypto session
+(https://github.com/danbri/factoidal-core/issues/1551): (1) raise the Linux engine size budget by about 2 MB
+for libcrux ML-KEM and Vale AES-GCM; (2) raise the formal extern count of `LabHygiene.lean` from 38 to 45;
+(3) no AES-GCM short-tag check built from two HACL* encryptions: those subtests stay expected failures.
+
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
 
 Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we
