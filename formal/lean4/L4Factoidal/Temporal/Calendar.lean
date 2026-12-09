@@ -530,8 +530,10 @@ def monthDayFromFields (c : Cal) (f : Fields) (reject : Bool) : Except String (I
   if !hasYear && !reject then
     if let some s := f.monthCode then
       if let some code := parseCode s then
-        if codeValid c code && code.2 && d > (maxDays c code : Int) then
-          if let some r := monthDayReference c (code.1, false) d.toNat then return r
+        -- NonISOMonthDayToISOReferenceDate 4.c: the day is first constrained to 30
+        let d1 := min d.toNat (maxDays c (code.1, false))
+        if codeValid c code && code.2 && d1 > maxDays c code then
+          if let some r := monthDayReference c (code.1, false) d1 then return r
   let (code, d) ← if hasYear then do
       let y ← resolveYear c f
       let m ← resolveMonth c y f reject
