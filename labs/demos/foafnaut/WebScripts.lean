@@ -448,7 +448,7 @@ def frameEntropyOf (id : Nat) (parent b : ByteArray) : Nat → ByteArray :=
   fun el => if parent.isEmpty || b.isEmpty then ByteArray.empty
     else b ++ ("frame:" ++ toString id ++ ":" ++ toString el).toUTF8
 
-def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriverCarry", "webdriver", "webdriverFiles", "bidiConnect", "bidi", "bidiClose", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
+def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriverCarry", "webdriver", "webdriverFiles", "bidiConnect", "bidi", "bidiClose", "webdriverEndSession", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
   "aotModule", "resume", "host", "frame", "navResponse", "fetched", "net", "syncAnswer", "cookies", "gpuRead", "replaceCheck", "sequentialFocus"]
 
 /-- The actions that name a session the engine holds (`session` in the request). -/
@@ -2936,6 +2936,15 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
           return ({ held with webdriver := some (cfg, srv, browser, window, doc), wdBidi := st, wdConns := conns },
             .ok (JSON.Json.object ([("message", .string msg.toString)] ++ extra)).toString)
     | _, _ => return (held, .error "scriptSession: no WebDriver endpoint or no conn")
+  | "webdriverEndSession" =>
+    -- the host ends the WebDriver session that a client left (a test runner after a client it
+    -- stopped): no session, no BiDi state or connections; the next New Session can start. Only
+    -- the host sends this action; no request of the endpoint reaches it.
+    match held.webdriver with
+    | none => return (held, .error "scriptSession: no WebDriver endpoint")
+    | some (cfg, srv, browser, window, doc) =>
+      return ({ held with webdriver := some (cfg, { srv with session := none }, browser, window, doc),
+        wdBidi := {}, wdConns := [], wdPrompt := none, wdFiles := none }, .ok "{}")
   | "bidiClose" =>
     -- the host's connection closed
     match natField request "conn" with

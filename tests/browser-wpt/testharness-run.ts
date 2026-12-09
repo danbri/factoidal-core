@@ -1058,7 +1058,12 @@ async function runWdspec(engine:Engine,id:string):Promise<Case>{
   try{
     const r=JSON.parse(line) as {harness:string;message?:string;subtests:{name:string;status:string;message?:string}[]};
     return {file:id,harness:r.harness,...(r.message?{message:r.message.slice(0,300)}:{}),subtests:r.subtests,ms:Math.round(performance.now()-t0)} as Case;
-  }catch{return {file:id,harness:"ERROR",message:`wdspec-run.py gave no result (exit ${out.code})`,subtests:[]};}
+  }catch{
+    // The client was stopped (the time limit) with its session open: end it, so the next file can make one.
+    try{engine.scriptSession("",{action:"webdriverEndSession"});}catch{/* no endpoint */}
+    for(const [k,s] of bidiSockets){bidiSockets.delete(k);try{s.close();}catch{/* closed */}}
+    return {file:id,harness:"ERROR",message:`wdspec-run.py gave no result (exit ${out.code})`,subtests:[]};
+  }
 }
 
 async function runList(listFile:string) {
