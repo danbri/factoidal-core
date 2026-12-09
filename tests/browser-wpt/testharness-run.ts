@@ -1009,7 +1009,8 @@ function webdriverEndpoint(engine:Engine){
           files.push({path,base64:btoa(bin)});
         }catch{files.push({path,missing:true});}
       }
-      Object.assign(answer,engine.scriptSession("",{action:"webdriverFiles",read:{files}}));
+      let done:unknown;try{done=engine.scriptSession("",{action:"webdriverFiles",read:{files}});}catch(e){console.error("webdriverFiles failed",String(e));throw e;}
+      Object.assign(answer,done);
     }
     // Lean decided a navigation: the page is loaded (fetched from wptserve, started, settled), then answered.
     if(answer.navigate!==undefined&&loadPage)try{await loadPage(answer.navigate);}catch(e){console.error(`webdriver: navigation failed: ${e}`);}

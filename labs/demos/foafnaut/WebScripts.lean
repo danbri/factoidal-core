@@ -441,7 +441,7 @@ def frameEntropyOf (id : Nat) (parent b : ByteArray) : Nat → ByteArray :=
   fun el => if parent.isEmpty || b.isEmpty then ByteArray.empty
     else b ++ ("frame:" ++ toString id ++ ":" ++ toString el).toUTF8
 
-def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriverCarry", "webdriver", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
+def actions : List String := ["info", "load", "start", "click", "pointer", "key", "nativeKey", "actions", "message", "webdriverStart", "webdriverCarry", "webdriver", "webdriverFiles", "computed", "resize", "advance", "presentation", "settle", "turn", "close",
   "aotModule", "resume", "host", "frame", "navResponse", "fetched", "net", "syncAnswer", "cookies", "gpuRead", "replaceCheck", "sequentialFocus"]
 
 /-- The actions that name a session the engine holds (`session` in the request). -/
