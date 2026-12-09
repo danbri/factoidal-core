@@ -6,6 +6,7 @@ import L4Factoidal.DOM.OfXml
 import L4Factoidal.DOM.Forms
 import WebRenderScript
 import WebXslt
+import WebShowcase
 import L4Factoidal.Syntax.IriResolve
 import WebSelection
 import WebHistory
@@ -6531,6 +6532,14 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   if str request "op" == "nativeNewTabPage" then
     let fields := [("url", JSON.Json.string WebShell.desktopNewTabURL),
       ("source", .string WebShell.desktopNewTabSource)]
+    return ((JSON.Json.object fields).toString, #[])
+  if str request "op" == "showcasePage" then
+    -- A page of the showcase (`foafnaut://showcase/NAME`, issue 1562): the engine holds it, so
+    -- every host shows it with no network.
+    let url := str request "url"
+    let fields := match WebShowcase.pageSource url with
+      | .ok source => [("url", JSON.Json.string url), ("page", .string "showcase"), ("source", .string source)]
+      | .error why => [("url", JSON.Json.string url), ("error", .string why)]
     return ((JSON.Json.object fields).toString, #[])
   if str request "op" == "nativeSourceView" then
     let some (change, source) := WebShell.nativeSourceView (natField request "active")
