@@ -49,23 +49,40 @@ def refNode (p : String) (s : String) : Option Nat :=
 def noElement : Error := { code := .noSuchElement, message := "no such element" }
 def bad (m : String) : Error := { code := .invalidArgument, message := m }
 
-/-- The arguments of a script: every element reference becomes `{"@node": n}` (an unknown
-reference is `no such element`). `fuel` bounds the depth. -/
-def toWire (p : String) : Nat → Json → Except Error Json
+def frameKey : String := "frame-075b-4da1-b6ba-e579c2d3230a"
+
+/-- The arguments of a script (§13.2 "JSON deserialize"): every element reference becomes
+`{"@node": n}` and every shadow root reference `{"@shadow": n}` (an unknown reference is `no
+such element` or `no such shadow root`); the reference of the session's window (handle
+`window`) becomes `{"@window": true}` (another handle is `no such window`); a reference whose
+value is not a string is `invalid argument`. `fuel` bounds the depth. -/
+def toWire (p window : String) : Nat → Json → Except Error Json
   | 0, _ => .error (bad "the arguments are nested too deeply")
   | fuel + 1, j =>
     match j with
     | .array xs => do
-      let ys ← xs.mapM (toWire p fuel)
+      let ys ← xs.mapM (toWire p window fuel)
       return .array ys
     | .object [(k, .string r)] =>
       if k == elementKey || k == shadowKey then
         match refNode p r with
         | some n => .ok (.object [(if k == elementKey then "@node" else "@shadow", .number (toString n))])
         | none => .error (if k == elementKey then noElement else { code := .noSuchShadowRoot, message := "no such shadow root" })
+      else if k == windowKey then
+        if r == window then .ok (.object [("@window", .bool true)])
+        else .error { code := .noSuchWindow, message := "no such window" }
+      else if k == frameKey then .error { code := .noSuchFrame, message := "no such frame" }
       else .ok (.object [(k, .string r)])
+    | .object [(k, _)] =>
+      if k == elementKey || k == shadowKey || k == windowKey || k == frameKey then
+        .error (bad "a reference is not a string")
+      else match j with
+        | .object fs => do
+          let gs ← fs.mapM fun (k, v) => do return (k, ← toWire p window fuel v)
+          return .object gs
+        | j => .ok j
     | .object fs => do
-      let gs ← fs.mapM fun (k, v) => do return (k, ← toWire p fuel v)
+      let gs ← fs.mapM fun (k, v) => do return (k, ← toWire p window fuel v)
       return .object gs
     | j => .ok j
 
@@ -208,6 +225,10 @@ inductive Step where
   intercepted`) and answers the point `{x, y}`; the host then performs `clickActions` at that
   point on the engine's input path. -/
   | click (body : String) (args : Json)
+  /-- Element Click in a frame (§12.5.1): the engine lays out no frame document, so the glue
+  checks the element only (`clickFrameCheck`) and the engine dispatches a trusted click at its
+  node (the input path's `click` of a node). -/
+  | clickNode (body : String) (args : Json)
   /-- Element Send Keys (§12.5.3): the glue runs `body` (the checks, and focus moves to the
   element with the caret at its end); the host then types `text` on the engine's input path as
   the keyboard source of §12.5.3 step 11 (`WebDriver.Actions.typeableSource`). -/
@@ -262,7 +283,7 @@ def shadowParam (params : List String) : Json :=
 
 /-- A find whose glue found nothing is tried again while the session's implicit wait lasts
 (§12.3.2 "find", step 6): the number of retries, one for each `scriptSlice` ms. -/
-def implicitSteps (implicit : Nat) : Nat := (implicit.min maxScriptMs + scriptSlice - 1) / scriptSlice
+def implicitSteps (implicit : Option Nat) : Nat := ((implicit.getD maxScriptMs).min maxScriptMs + scriptSlice - 1) / scriptSlice
 
 /-- The glue found no element (an empty list, no error): a find may be tried again. -/
 def foundNothing (answer : Json) : Bool :=
@@ -304,7 +325,8 @@ def clickCheck : String :=
 def checkPrologue : String :=
   "const e = arguments[0]; const no = (webdriver, message) => { throw { webdriver, message }; };" ++
   " if (!(e instanceof Element)) no('no such element', 'not an element');" ++
-  " const inView = t => { t.scrollIntoView({ block: 'end', inline: 'nearest' });" ++
+  -- `arguments[1]` true: the element is in a frame, whose document the engine does not lay out
+  " const inView = t => { if (arguments[1] === true) return { x: 0, y: 0 }; t.scrollIntoView({ block: 'end', inline: 'nearest' });" ++
   " const rs = t.getClientRects(); const r = rs.length > 0 ? rs[0] : t.getBoundingClientRect();" ++
   " const l = Math.max(0, Math.min(r.left, r.right)), rt = Math.min(innerWidth, Math.max(r.left, r.right));" ++
   " const tp = Math.max(0, Math.min(r.top, r.bottom)), b = Math.min(innerHeight, Math.max(r.top, r.bottom));" ++
@@ -348,7 +370,7 @@ def clearBody : String :=
   " const control = (isInput && mutableTypes.includes(typ)) || isArea;" ++
   " const editable = e.isContentEditable || (document.designMode === 'on' && e === document.body);" ++
   " if (!control && !editable) no('invalid element state', 'the element is not editable');" ++
-  " if (control && (e.disabled || e.readOnly)) no('invalid element state', 'the element is disabled or read-only');" ++
+  " if (control && (e.matches(':disabled') || e.readOnly)) no('invalid element state', 'the element is disabled or read-only');" ++
   " if (inView(e) === null) no('element not interactable', 'the element is not in view');" ++
   " if (editable && !control) { if (e.innerHTML === '') return null; e.focus(); e.innerHTML = ''; e.blur(); return null; }" ++
   " const empty = typ === 'file' ? !(e.files && e.files.length) : e.value === '';" ++
@@ -364,10 +386,19 @@ def sendKeysBody : String :=
   " const focusable = e === document.body || e.isContentEditable || e.tabIndex >= 0 || (isInput && typ !== 'hidden') || isArea || e.localName === 'select' || e.localName === 'button';" ++
   " if (!focusable || ((isInput || isArea || e.localName === 'select' || e.localName === 'button') && e.disabled)) no('element not interactable', 'the element is not keyboard-interactable');" ++
   " if (isInput && typ === 'file') no('unsupported operation', 'files are not given to a file input yet');" ++
+  -- §12.5.3 step 7: the element is scrolled into view
+  " inView(e);" ++
   " if (document.activeElement !== e) { e.focus();" ++
   " if ((isInput || isArea) && typeof e.setSelectionRange === 'function') { try { const n = e.value.length; e.setSelectionRange(n, n); } catch (_) {} } }" ++
   " if (document.activeElement !== e && e !== document.body) no('element not interactable', 'the element did not take focus');" ++
   " return null;"
+
+/-- The check of Element Click in a frame: an element, not a file input; it answers the
+element. -/
+def clickFrameCheck : String :=
+  "const e = arguments[0]; if (!(e instanceof Element)) throw { webdriver: 'no such element', message: 'not an element' };" ++
+  " if (e.localName === 'input' && String(e.type).toLowerCase() === 'file') throw { webdriver: 'invalid argument', message: 'a file input is not clicked' };" ++
+  " return e"
 
 /-- The input of Element Click at viewport point (`x`, `y`): a mouse moves there, presses
 and releases its primary button (§12.5.1 steps 10 to 15). -/
@@ -400,7 +431,7 @@ def isBooleanAttribute (name : String) : Bool :=
   booleanAttributes.contains (name.map fun c => if 'A' ≤ c ∧ c ≤ 'Z' then Char.ofNat (c.toNat + 32) else c)
 
 /-- The step of a page command. `url`: the page's URL. -/
-def step (url : String) (c : Command) (params : List String) (body : Json) : Step :=
+def step (url : String) (c : Command) (params : List String) (body : Json) (inFrame : Bool := false) : Step :=
   let el := elementParam params
   match c with
   | .navigateTo =>
@@ -471,11 +502,11 @@ def step (url : String) (c : Command) (params : List String) (body : Json) : Ste
     | _ => .reply (.error (bad "actions is not an array"))
   | .releaseActions => .release
   | .takeScreenshot => .screenshot
-  | .elementClick => .click clickCheck (.array [el])
-  | .elementClear => .call clearBody (.array [el]) .value
+  | .elementClick => if inFrame then .clickNode clickFrameCheck (.array [el]) else .click clickCheck (.array [el])
+  | .elementClear => .call clearBody (.array [el, .bool inFrame]) .value
   | .elementSendKeys =>
     match str body "text" with
-    | some text => .typeInto sendKeysBody (.array [el]) text
+    | some text => .typeInto sendKeysBody (.array [el, .bool inFrame]) text
     | none => .reply (.error (bad "text is not a string"))
   | _ => .reply (.error { code := .unsupportedOperation, message := "this command is not supported yet" })
 
@@ -552,8 +583,8 @@ theorem finish_error (p w : String) (f : Finish) (answer : Json) (name : String)
 
 /-- Unknown references. Says: an argument naming an element of no document of this
 prefix is refused with `no such element` before the page sees anything. -/
-theorem toWire_unknown (p r : String) (fuel : Nat) (h : refNode p r = none) :
-    toWire p (fuel + 1) (.object [(elementKey, .string r)]) = .error noElement := by
+theorem toWire_unknown (p w r : String) (fuel : Nat) (h : refNode p r = none) :
+    toWire p w (fuel + 1) (.object [(elementKey, .string r)]) = .error noElement := by
   simp [toWire, h]
 
 /-! ## Tests -/
@@ -568,7 +599,7 @@ theorem toWire_unknown (p r : String) (fuel : Nat) (h : refNode p r = none) :
 #guard match actionRefs "d1" 8 (.object [(elementKey, .string "d0.7")]) with
   | .error e => e.code == .noSuchElement
   | .ok _ => false
-#guard match toWire "p" 8 (.array [.object [(elementKey, .string "p.7")], .number "1"]) with
+#guard match toWire "p" "w" 8 (.array [.object [(elementKey, .string "p.7")], .number "1"]) with
   | .ok j => j.toString == "[{\"@node\":7},1]"
   | .error _ => false
 #guard (fromWire "p" "w" 8 (.array [.object [("@node", .number "7")]])).toString == "[{\"element-6066-11e4-a52e-4f735466cecf\":\"p.7\"}]"

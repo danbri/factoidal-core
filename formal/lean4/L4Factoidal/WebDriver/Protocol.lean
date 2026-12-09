@@ -189,35 +189,38 @@ def safeInteger : Json → Option Nat
 /-! ## Timeouts (§9) -/
 
 structure Timeouts where
-  /-- `none`: no script timeout (JSON null). -/
+  /-- `none`: no timeout (JSON null), for each of the three. -/
   script : Option Nat := some 30000
-  pageLoad : Nat := 300000
-  implicit : Nat := 0
+  pageLoad : Option Nat := some 300000
+  implicit : Option Nat := some 0
   deriving DecidableEq, Repr, Inhabited
 
-def Timeouts.toJson (t : Timeouts) : Json :=
-  .object [("script", match t.script with | some n => .number (toString n) | none => .null),
-    ("pageLoad", .number (toString t.pageLoad)), ("implicit", .number (toString t.implicit))]
+private def optJson : Option Nat → Json
+  | some n => .number (toString n)
+  | none => .null
 
-/-- "Deserialize as timeouts" (§9): an object whose members are `script` (null or a safe
-integer), `pageLoad` and `implicit` (safe integers); any other member is refused. -/
-def Timeouts.merge (t : Timeouts) (j : Json) : Except Error Timeouts :=
+def Timeouts.toJson (t : Timeouts) : Json :=
+  .object [("script", optJson t.script), ("pageLoad", optJson t.pageLoad), ("implicit", optJson t.implicit)]
+
+/-- One timeout value of "deserialize as timeouts" (§9): null (no timeout) or a safe integer. -/
+def timeoutValue (k : String) (val : Json) : Except Error (Option Nat) :=
+  match val, safeInteger val with
+  | .null, _ => .ok none
+  | _, some n => .ok (some n)
+  | _, none => .error { code := .invalidArgument, message := k ++ " is not null or an integer from 0 to 2^53 - 1" }
+
+/-- "Deserialize as timeouts" (§9): an object whose members `script`, `pageLoad` and
+`implicit` are each null or a safe integer. Another member is refused in a capability
+(`webdriver/tests/classic/new_session/invalid_capabilities.py`) and ignored by Set Timeouts
+(`unknownOk`, `set_timeouts/set.py`). -/
+def Timeouts.merge (t : Timeouts) (j : Json) (unknownOk : Bool := false) : Except Error Timeouts :=
   match j with
   | .object fields =>
     fields.foldlM (init := t) fun t (k, val) =>
-      if k == "script" then
-        match val, safeInteger val with
-        | .null, _ => .ok { t with script := none }
-        | _, some n => .ok { t with script := some n }
-        | _, none => .error { code := .invalidArgument, message := "script is not null or an integer from 0 to 2^53 - 1" }
-      else if k == "pageLoad" then
-        match safeInteger val with
-        | some n => .ok { t with pageLoad := n }
-        | none => .error { code := .invalidArgument, message := "pageLoad is not an integer from 0 to 2^53 - 1" }
-      else if k == "implicit" then
-        match safeInteger val with
-        | some n => .ok { t with implicit := n }
-        | none => .error { code := .invalidArgument, message := "implicit is not an integer from 0 to 2^53 - 1" }
+      if k == "script" then do return { t with script := ← timeoutValue k val }
+      else if k == "pageLoad" then do return { t with pageLoad := ← timeoutValue k val }
+      else if k == "implicit" then do return { t with implicit := ← timeoutValue k val }
+      else if unknownOk then .ok t
       else .error { code := .invalidArgument, message := k ++ " is not a timeout" }
   | _ => .error { code := .invalidArgument, message := "timeouts is not an object" }
 
@@ -438,7 +441,7 @@ def handle (cfg : Gate.Config) (b : Browser) (srv : Server) (r : Request) : Serv
               | .deleteSession => ({ srv with session := none }, .reply 200 (successBody .null))
               | .getTimeouts => (srv, .reply 200 (successBody session.timeouts.toJson))
               | .setTimeouts =>
-                match session.timeouts.merge params with
+                match session.timeouts.merge params (unknownOk := true) with
                 | .ok t => ({ srv with session := some { session with timeouts := t } }, .reply 200 (successBody .null))
                 | .error e => (srv, .ofError e)
               | c => (srv, .page c routed.params params session)
@@ -533,7 +536,7 @@ private def live : Server := (newSession "{}").1
 -- new_session: defaults, sessionId, one session at a time
 #guard statusOf (newSession "{}").2 == 200 && (live.session.map (·.id)) == some sid
 #guard statusOf (newSession "{\"alwaysMatch\":{\"pageLoadStrategy\":\"eager\",\"timeouts\":{\"script\":50,\"pageLoad\":25}}}").2 == 200
-#guard ((newSession "{\"alwaysMatch\":{\"timeouts\":{\"script\":50,\"pageLoad\":2.0}}}").1.session.map (·.timeouts)) == some { script := some 50, pageLoad := 2, implicit := 0 }
+#guard ((newSession "{\"alwaysMatch\":{\"timeouts\":{\"script\":50,\"pageLoad\":2.0}}}").1.session.map (·.timeouts)) == some { script := some 50, pageLoad := some 2, implicit := some 0 }
 #guard errorOf (send live "POST" "/session" "{\"capabilities\":{}}").2 == "session not created"
 -- invalid_capabilities.py
 #guard errorOf (send {} "POST" "/session" "{}").2 == "invalid argument"
@@ -558,8 +561,8 @@ private def live : Server := (newSession "{}").1
 #guard errorOf (send live "GET" "/session/nope/timeouts").2 == "invalid session id"
 #guard errorOf (send {} "GET" ("/session/" ++ sid ++ "/timeouts")).2 == "invalid session id"
 #guard statusOf (send live "GET" ("/session/" ++ sid ++ "/timeouts")).2 == 200
-#guard ((send live "POST" ("/session/" ++ sid ++ "/timeouts") "{\"script\":null,\"implicit\":5}").1.session.map (·.timeouts)) == some { script := none, pageLoad := 300000, implicit := 5 }
-#guard errorOf (send live "POST" ("/session/" ++ sid ++ "/timeouts") "{\"foo\":1}").2 == "invalid argument"
+#guard ((send live "POST" ("/session/" ++ sid ++ "/timeouts") "{\"script\":null,\"implicit\":5}").1.session.map (·.timeouts)) == some { script := none, pageLoad := some 300000, implicit := some 5 }
+#guard statusOf (send live "POST" ("/session/" ++ sid ++ "/timeouts") "{\"foo\":1}").2 == 200
 #guard errorOf (send live "POST" ("/session/" ++ sid ++ "/timeouts") "[]").2 == "invalid argument"
 #guard (send live "DELETE" ("/session/" ++ sid)).1.session.isNone
 -- a session with no HTTP flag (BiDi `session.new`) is not reached over HTTP, and blocks New Session
@@ -568,7 +571,7 @@ private def bidiOnly : Server := { session := some { id := sid, http := false } 
 #guard (send bidiOnly "DELETE" ("/session/" ++ sid)).1.session.isSome
 #guard errorOf (send bidiOnly "POST" "/session" "{\"capabilities\":{}}").2 == "session not created"
 -- the timeouts a session reports read back as themselves
-#guard (Timeouts.merge {} ({ script := none, pageLoad := 7, implicit := 9 } : Timeouts).toJson).toOption == some { script := none, pageLoad := 7, implicit := 9 }
+#guard (Timeouts.merge {} ({ script := none, pageLoad := some 7, implicit := some 9 } : Timeouts).toJson).toOption == some { script := none, pageLoad := some 7, implicit := some 9 }
 #guard (Timeouts.merge {} ({} : Timeouts).toJson).toOption == some {}
 #guard errorOf (send live "POST" ("/session/" ++ sid ++ "/url") "{\"url\":\"about:blank\"}").2 == "page"
 -- the gate: without the secret nothing happens

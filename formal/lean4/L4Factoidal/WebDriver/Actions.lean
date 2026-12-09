@@ -128,8 +128,16 @@ def roundOf (lexeme : String) : Option Int :=
   (milliOf lexeme).map fun m =>
     if m < 0 then -(Int.ofNat ((m.natAbs + 500) / 1000)) else Int.ofNat ((m.natAbs + 500) / 1000)
 
+/-- A JSON number that is an integer from 0 to 2^53 - 1 (WebDriver's "integer", §15.3): its
+digits, with a fraction of zeros allowed (`1000.0`, as a client that multiplies by a float
+sends it). -/
 def natOf : Json → Option Nat
-  | .number n => n.toNat?
+  | .number n =>
+    let ok := fun (k : Nat) => if k ≤ 9007199254740991 then some k else Option.none
+    match n.splitOn "." with
+    | [i] => i.toNat?.bind ok
+    | [i, f] => if !f.isEmpty && f.all (· == '0') then i.toNat?.bind ok else Option.none
+    | _ => Option.none
   | _ => Option.none
 
 def intOf : Json → Option Int
@@ -189,6 +197,18 @@ def coordOf (o : Json) (name : String) : Except Error Int :=
   | some i => .ok i
   | Option.none => .error (bad (name ++ " is not a number"))
 
+/-- A scroll's coordinate or delta (§15.4.4 "process a wheel action"): an integer from
+-(2^53 - 1) to 2^53 - 1, with no fraction. -/
+def wholeOf (o : Json) (name : String) : Except Error Int :=
+  let bad' := bad (name ++ " is not an integer from -(2^53 - 1) to 2^53 - 1")
+  match o.field? name with
+  | some (.number n) =>
+    let digits := if n.startsWith "-" then (n.drop 1).toString else n
+    match natOf (.number digits) with
+    | some k => .ok (if n.startsWith "-" then -(k : Int) else k)
+    | Option.none => .error bad'
+  | _ => .error bad'
+
 def typeOf (o : Json) : Except Error String :=
   match o.field? "type" with
   | some (.string t) => .ok t
@@ -215,15 +235,16 @@ def actionOf (kind : Kind) (o : Json) : Except Error Action := do
     | _ => throw (bad "value is not a string")
   | .pointer _ =>
     if t == "pointerDown" then return .pointerDown (← buttonOf o) (← propsOf o)
-    else if t == "pointerUp" then return .pointerUp (← buttonOf o)
+    -- §15.4.3: a pointerUp takes the same pointer properties as a pointerDown
+    else if t == "pointerUp" then do let _ ← propsOf o; return .pointerUp (← buttonOf o)
     else if t == "pointerCancel" then return .pointerCancel
     else if t == "pointerMove" then
       return .pointerMove (← durationOf o) (← originOf o true) (← coordOf o "x") (← coordOf o "y") (← propsOf o)
     else throw (bad ("unknown pointer action " ++ t))
   | .wheel =>
     if t != "scroll" then throw (bad ("unknown wheel action " ++ t))
-    return .scroll (← durationOf o) (← originOf o false) (← coordOf o "x") (← coordOf o "y")
-      (← coordOf o "deltaX") (← coordOf o "deltaY")
+    return .scroll (← durationOf o) (← originOf o false) (← wholeOf o "x") (← wholeOf o "y")
+      (← wholeOf o "deltaX") (← wholeOf o "deltaY")
 
 /-- The kind of a source: its `type`, and for a pointer its `parameters.pointerType`
 (mouse when absent). -/
@@ -355,9 +376,15 @@ def State.admit (st : State) (ss : List Source) : Except Error State :=
     | Option.none => .ok { st with kinds := st.kinds ++ [(s.id, s.kind)] }
 
 /-- The `buttons` bit of a WebDriver button (UI Events `MouseEvent.buttons`): 0 primary is
-1, 1 auxiliary is 4, 2 secondary is 2, then 8, 16 and so on. -/
+1, 1 auxiliary is 4, 2 secondary is 2, 3 is 8 and 4 is 16. UI Events gives no bit to a
+button above 4, so it has none (a button number may be as large as 2^53 - 1: no power of
+two is computed for it). -/
 def buttonBit : Nat → Nat
-  | 0 => 1 | 1 => 4 | 2 => 2 | n => 2 ^ n
+  | 0 => 1 | 1 => 4 | 2 => 2 | 3 => 8 | 4 => 16 | _ => 0
+
+/-- Says: every button's bit is at most 16, whatever the button number. -/
+theorem buttonBit_le (n : Nat) : buttonBit n ≤ 16 := by
+  unfold buttonBit; split <;> omega
 
 def buttonsOf (pressed : List Nat) : Nat := (pressed.eraseDups.map buttonBit).foldl (· + ·) 0
 
@@ -669,6 +696,8 @@ private def lowsOf (s : String) : String × List Low :=
 #guard milliOf "12" == some 12000 && milliOf "-0.5" == some (-500) && milliOf "1.2345" == some 1234 && milliOf "1e3" == Option.none
 #guard roundOf "2.5" == some 3 && roundOf "-2.5" == some (-3) && roundOf "2.4" == some 2 && roundOf "7" == some 7
 #guard buttonsOf [0] == 1 && buttonsOf [0, 2] == 3 && buttonsOf [1] == 4 && buttonsOf [] == 0
+#guard buttonsOf [9007199254740991] == 0 && buttonsOf [4] == 16
+#guard natOf (.number "1000.0") == some 1000 && natOf (.number "1.5") == Option.none && natOf (.number "9007199254740992") == Option.none
 #guard inViewCentre 800 600 10 20 100 50 == (60, 45)
 #guard inViewCentre 800 600 (-50) 20 100 50 == (25, 45)
 

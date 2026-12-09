@@ -123,13 +123,13 @@ theorem resume_doc (c : Carry) (l : Gate.Launch) (port : Nat) (url : String) :
 
 private def sample : Carry :=
   { secret := "0123456789abcdef0123456789abcdef", failures := 3,
-    session := some { id := "s-1", timeouts := { script := none, pageLoad := 7, implicit := 9 } },
+    session := some { id := "s-1", timeouts := { script := none, pageLoad := some 7, implicit := some 9 } },
     window := { x := -4, width := 390, height := 844 }, doc := { url := "https://example.org/", count := 2 } }
 
 #guard (decode (toJson sample)).map (fun c => (c.secret, c.failures, c.window, c.doc)) ==
   some (sample.secret, 3, sample.window, sample.doc)
 #guard ((decode (toJson sample)).bind (·.session)).map (fun s => (s.id, s.timeouts, s.http)) ==
-  some ("s-1", { script := none, pageLoad := 7, implicit := 9 }, true)
+  some ("s-1", { script := none, pageLoad := some 7, implicit := some 9 }, true)
 #guard (decode (toJson { sample with session := none })).map (·.session.isNone) == some true
 -- a secret of another form is refused
 #guard (decode (toJson { sample with secret := "short" })).isNone

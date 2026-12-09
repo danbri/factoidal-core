@@ -85,13 +85,21 @@ def bound : Nat := 2147483647
 
 def bad (message : String) : Error := { code := .invalidArgument, message }
 
+/-- The integer part of a JSON number in decimal form (§11.8.2 steps 6 and 7 take the integer
+part of a Number), or `none` for a number with an exponent. -/
+def truncNumber (n : String) : Option Int :=
+  match n.splitOn "." with
+  | [i] => i.toInt?
+  | [i, f] => if !f.isEmpty && f.all Char.isDigit then i.toInt? else none
+  | _ => none
+
 /-- A parameter of Set Window Rect: absent or `null` is none; an integer in the bound (a
 size not negative) is its value; anything else is `invalid argument`. -/
 def param (body : Json) (name : String) (size : Bool) : Except Error (Option Int) :=
   match body.field? name with
   | none | some .null => .ok none
   | some (.number n) =>
-    match n.toInt? with
+    match truncNumber n with
     | some i =>
       if (size && i < 0) || i > bound || i < -((bound : Int) + 1) then .error (bad s!"{name} is out of range")
       else .ok (some i)
@@ -183,7 +191,8 @@ theorem setRect_keeps (w : State) (b : Json) (w' : State) (h : setRect w b = .ok
 #guard (setRect {} (.object [("width", .number "400"), ("height", .number "300")])).toOption.map (·.width) == some 400
 #guard (setRect {} (.object [("width", .number "-1")])).toOption.isNone
 #guard (setRect {} (.object [("x", .number "-10"), ("y", .null)])).toOption.map (fun w => (w.x, w.y)) == some (-10, 0)
-#guard (setRect {} (.object [("width", .number "1.5")])).toOption.isNone
+#guard (setRect {} (.object [("width", .number "650.5")])).toOption.map (·.width) == some 650
+#guard (setRect {} (.object [("x", .number "-10.5")])).toOption.map (·.x) == some (-10)
 #guard (setRect {} (.object [("width", .string "1")])).toOption.isNone
 #guard (answer {} .getAlertText .null).map (·.2.toOption) == some none
 -- new window, close the current one, switch to the new one

@@ -21084,6 +21084,7 @@
       if (Array.isArray(v)) return v.map(revive);
       if (v === null || typeof v !== 'object') return v;
       if ('@document' in v) return fdoc ?? document;
+      if ('@window' in v) return window;
       if ('@node' in v) {
         const el = wrap(Number(v['@node']));
         // a reference of a node that is not an element (a shadow root) names no element
@@ -21152,7 +21153,8 @@
       try {
         if (Array.isArray(v) || v instanceof NodeList || v instanceof HTMLCollection) return Array.from(v, clone);
         if (typeof v.toJSON === 'function') return v.toJSON();
-        const o = {}; for (const k in v) o[k] = clone(v[k]); return o;
+        // own enumerable properties only (§13.2 "internal JSON clone")
+        const o = {}; for (const k of Object.keys(v)) o[k] = clone(v[k]); return o;
       } finally { seen.delete(v); depth--; }
     };
     try { return JSON.stringify({ value: clone(r) }); }

@@ -2412,7 +2412,7 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
     match cookies with
     | some (ls, r) => return answer { held with leanSession := some ls } r
     | none =>
-      let step := WebDriver.Page.step doc.url command params body
+      let step := WebDriver.Page.step doc.url command params body (!doc.frames.isEmpty)
       match step with
       | .reply result => return answer held result
       | .navigate url =>
@@ -2421,7 +2421,7 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
         let doc := if command == .refresh then doc.navigate url else doc.visit url
         return ({ held with webdriver := some (cfg, srv, browser, window, doc) }, .ok .null, some url)
       | .call fn args finish =>
-        match WebDriver.Page.toWire doc.refPrefix 64 args, held.leanSession with
+        match WebDriver.Page.toWire doc.refPrefix window.handle 64 args, held.leanSession with
         | .error e, _ => return answer held (.error e)
         | .ok _, none => return answer held (.error { code := .noSuchWindow, message := "no page is loaded" })
         | .ok wire, some (id, s, marks) =>
@@ -2442,7 +2442,7 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
             | .error _ => .error { code := .unknownError, message := "the page's answer is not JSON" }
           return answer { held with leanSession := some (id, s, marks) } result
       | .execute fn args async =>
-        match WebDriver.Page.toWire doc.refPrefix 64 args, held.leanSession with
+        match WebDriver.Page.toWire doc.refPrefix window.handle 64 args, held.leanSession with
         | .error e, _ => return answer held (.error e)
         | .ok _, none => return answer held (.error { code := .noSuchWindow, message := "no page is loaded" })
         | .ok wire, some (id, s, marks) =>
@@ -2467,7 +2467,7 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
       | .click fn args | .typeInto fn args _ =>
         -- Element Click: the check on the page, then a mouse click at the point it answered;
         -- Element Send Keys: the check and focus on the page, then the text typed
-        match WebDriver.Page.toWire doc.refPrefix 64 args, held.leanSession with
+        match WebDriver.Page.toWire doc.refPrefix window.handle 64 args, held.leanSession with
         | .error e, _ => return answer held (.error e)
         | .ok _, none => return answer held (.error { code := .noSuchWindow, message := "no page is loaded" })
         | .ok wire, some (id, s, marks) =>
@@ -2488,6 +2488,26 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
             | some (x, y) =>
               let (held', r) ← webdriverInput { held with webdriver := none } doc.refPrefix (WebDriver.Page.clickActions x y) false
               return answer { held' with webdriver := some (cfg, srv, browser, window, doc) } r
+      | .clickNode fn args =>
+        -- Element Click in a frame: the check, then a trusted click at the element's node
+        match WebDriver.Page.toWire doc.refPrefix window.handle 64 args, held.leanSession with
+        | .error e, _ => return answer held (.error e)
+        | .ok _, none => return answer held (.error { code := .noSuchWindow, message := "no page is loaded" })
+        | .ok wire, some (id, s, marks) =>
+          let (s, v) := s.api? "webdriverCall" #[.str fn, .str wire.toString, .str "", .str (doc.frameArg command)]
+          let s := s.runJobs
+          match JSON.parseJson (match v with | .str t => t | _ => "") with
+          | .error _ => return answer { held with leanSession := some (id, s, marks) } (.error { code := .unknownError, message := "the page's answer is not JSON" })
+          | .ok j =>
+            match WebDriver.Page.finish doc.refPrefix window.handle .value j, WebDriver.Page.answerNode j with
+            | .error e, _ => return answer { held with leanSession := some (id, s, marks) } (.error e)
+            | .ok _, none => return answer { held with leanSession := some (id, s, marks) } (.error WebDriver.Page.noElement)
+            | .ok _, some k =>
+              let req := JSON.Json.object [("action", .string "click"), ("session", .number (toString id)), ("node", .number (toString k))]
+              let (held', turn) ← actLean { held with leanSession := none } "click" req id s marks
+              match turn with
+              | .error m => return answer held' (.error { code := .unknownError, message := m })
+              | .ok _ => return answer held' (.ok .null)
       | .history forward =>
         match (if forward then doc.goForward else doc.goBack) with
         | none => return answer held (.ok .null)
@@ -2497,7 +2517,7 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
         let doc := { doc with frames := if parent then doc.frames.drop 1 else [] }
         return answer { held with webdriver := some (cfg, srv, browser, window, doc) } (.ok .null)
       | .frame fn args =>
-        match WebDriver.Page.toWire doc.refPrefix 64 args, held.leanSession with
+        match WebDriver.Page.toWire doc.refPrefix window.handle 64 args, held.leanSession with
         | .error e, _ => return answer held (.error e)
         | .ok _, none => return answer held (.error { code := .noSuchWindow, message := "no page is loaded" })
         | .ok wire, some (id, s, marks) =>
@@ -2513,7 +2533,7 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
               let doc := { doc with frames := k :: doc.frames }
               return answer { held with webdriver := some (cfg, srv, browser, window, doc) } (.ok .null)
       | .computed what args =>
-        match WebDriver.Page.toWire doc.refPrefix 64 args, held.leanSession with
+        match WebDriver.Page.toWire doc.refPrefix window.handle 64 args, held.leanSession with
         | .error e, _ => return answer held (.error e)
         | .ok _, none => return answer held (.error { code := .noSuchWindow, message := "no page is loaded" })
         | .ok wire, some (id, s, marks) =>
@@ -2549,7 +2569,15 @@ def webdriverCaptured {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : 
     match after.leanSession.bind fun (_, s', _) => s'.host.web.prompts.wanted with
     | some dialog =>
       return ({ before with wdPrompt := some ({ dialog, answers }, command, params, body) }, .ok .null, none)
-    | none => return (after, result, nav)
+    | none =>
+      -- a navigation that the run started (a link activated, `location` set, a form sent with
+      -- GET): the host loads it, and it is a new entry of the session history (§10.1)
+      match nav, after.leanSession.bind (fun (_, s', _) => s'.host.dom.pageNavigation), after.webdriver with
+      | none, some n, some (cfg, srv, browser, window, doc) =>
+        if n.method == "get" && n.target.isEmpty && result.isOk then
+          return ({ after with webdriver := some (cfg, srv, browser, window, doc.visit n.url) }, result, some n.url)
+        else return (after, result, nav)
+      | _, _, _ => return (after, result, nav)
 
 /-- A page command while a user prompt may be open (§16): the four prompt commands, the
 session's handler for the others (`WebDriver.Prompts.decide`), and the run of the command. -/
