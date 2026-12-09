@@ -47,8 +47,10 @@ files `ml-kem/tests/mlkem{768,1024}_nistkats.json` that `tests/crypto/libcrux_ml
 - These are properties of the Rust source. The C here is generated from it by Charon and Eurydice; the
   translation is not verified. So the C is checked here by the NIST known-answer files
   (`tests/crypto/libcrux_mlkem_kat.py`: 200 of 200 on 2026-12-09, gcc 13, x86-64). Timing of the
-  compiled code is not checked yet; the Valgrind check of `skills/crypto-policy` (`tests/ct/run.sh`)
-  comes before page WebCrypto uses it (issue 1551).
+  compiled code: `tests/ct/run-libcrux.sh valgrind` (gcc 13 -O2, x86-64, 2026-12-09): 0 memcheck
+  errors in encapsulation (m secret) and decapsulation (dk_PKE and z secret, valid and changed
+  ciphertext) of both parameter sets; the control reports 128. Key generation is not checked (the
+  test file says why).
 
 ## How it is used
 
