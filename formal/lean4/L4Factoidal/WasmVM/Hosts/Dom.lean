@@ -142,9 +142,10 @@ whose scripts stay within their budget can always be drawn. It was 4096 in four 
 test runner set 200,000 for itself. -/
 def maxCommands : Nat := 65536
 
-/-- Exclusive limit for the six DOM element-state bits shared by the script
+/-- Exclusive limit for the seven DOM element-state bits (64: the modal dialog that blocks its
+document, `DOM.Focus.blockingDialog`) shared by the script
 host and command replay. -/
-def elementStateLimit : Nat := 64
+def elementStateLimit : Nat := 128
 
 /-- What recording a command reads of the arena before the change (`change`, `commit`): the
 key of the write (`Command.writeKey`), the earlier command it takes the place of, and the

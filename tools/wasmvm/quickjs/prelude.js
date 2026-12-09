@@ -20024,6 +20024,18 @@
     const openDialogs = [];
     const closedByOf = el => { const r = n.query(nodeId(el), 174, 'c'); return typeof r === 'string' && r !== '' ? r : 'none'; };
     const isModal = el => modal.has(nodeId(el));
+    // The modal dialog that blocks the document is the last one shown that is still modal
+    // (the top of the top layer): its element state bit 64, which Lean reads for inertness
+    // (DOM.Focus.blockingDialog, inert): focus, sequential focus and hit testing
+    let blocking = -1;
+    const updateBlocker = () => {
+      let top = -1;
+      for (const k of modal) top = k;
+      if (top === blocking) return;
+      if (blocking >= 0) setState(blocking, 64, false);
+      blocking = top;
+      if (top >= 0) setState(top, 64, true);
+    };
     // "the dialog cleanup steps": out of the open dialogs list; the close watcher destroyed
     const dialogCleanup = el => {
       const i = openDialogs.indexOf(el);
@@ -20051,7 +20063,7 @@
       for (const el of [...openDialogs]) {
         if (el.hasAttribute('open') && el.isConnected) continue;
         dialogCleanup(el);
-        if (!el.isConnected && modal.delete(nodeId(el))) setState(nodeId(el), 2, false);
+        if (!el.isConnected && modal.delete(nodeId(el))) { setState(nodeId(el), 2, false); updateBlocker(); }
       }
     };
     const dialogAdd = el => { if (el instanceof D && el.hasAttribute('open') && el.isConnected) dialogSetup(el); };
@@ -20121,7 +20133,7 @@
       el.removeAttribute('open');
       dialogCleanup(el);
       const wasModal = modal.delete(id);
-      if (wasModal) setState(id, 2, false);
+      if (wasModal) { setState(id, 2, false); updateBlocker(); }
       if (result !== undefined && result !== null) returnValues.set(el, String(result));
       const s = dstate(el);
       s.requestReturn = null; s.requestSource = null;
@@ -20156,7 +20168,7 @@
       if (!fireToggle(el, 'beforetoggle', 'closed', 'open', true, source)) return;
       if (el.hasAttribute('open') || (asModal && (!el.isConnected || showing.has(id)))) return;
       queueToggle(el, 'closed', 'open', source);
-      if (asModal) { modal.add(id); setState(id, 2, true); }
+      if (asModal) { modal.add(id); setState(id, 2, true); updateBlocker(); }
       el.setAttribute('open', '');
       dialogAdd(el);
       dstate(el).previous = focusCurrent();

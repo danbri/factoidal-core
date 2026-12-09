@@ -512,8 +512,13 @@ def hitAt (s : σ) (x y : Int) : σ × Nat :=
     else match h.reads.kept with
       | some (_, f) => (f (x.toNat * 65536 + y.toNat) 35 "").bind Input.hitOf
       | none => none
+  -- HTML §6.3: "Hit-testing must act as if the 'pointer-events' CSS property were set to
+  -- 'none'" on an inert node; with the rest of the page inert under a modal dialog, the event
+  -- goes to the document element
   (s, match Input.pointerTarget none hit with
-    | some n => elementOf d n
+    | some n =>
+      let el := elementOf d n
+      if L4Factoidal.DOM.Focus.inert d (L4Factoidal.DOM.Focus.blockingDialog d) el then (d.documentElement 0).getD 0 else el
     | none => (d.documentElement 0).getD 0)
 
 /-- Dispatch the events of a plan (`Input.boundary`), each with the init of its related

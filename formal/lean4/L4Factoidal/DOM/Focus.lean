@@ -66,10 +66,49 @@ def firstFocusableGo (d : Dom) : Nat → List NodeId → Option NodeId
       let shadow := match nd.shadow with | some s => [s] | none => []
       firstFocusableGo d fuel (shadow ++ nd.kids.toList ++ rest)
 
-/-- "Get the focusable area" for `element.focus()` (HTML §6.6.4): the element when it is a
-focusable area; for a shadow host whose shadow root has `delegatesFocus`, the first
+/-- The modal dialog that blocks its document (HTML §4.11.4 "Set subject's node document to
+be blocked by the modal dialog subject"; HTML §6.6.1 "blocked by a modal dialog"): the element
+whose `Node.states` bit 64 is set. The page objects set it on the topmost modal dialog only. -/
+def blockingDialog (d : Dom) : Option NodeId :=
+  (List.range d.size).find? fun k => (d.get k).type == .element && (d.get k).states / 64 % 2 == 1
+
+/-- The root of `k` across shadow roots: the last node of the walk from `k` by parents, and
+from a shadow root to its host. -/
+def rootOf (d : Dom) (k : NodeId) : NodeId := Id.run do
+  let mut n := k
+  for _ in [0:d.size + 1] do
+    if n ≥ d.size then return n
+    let node := d.get n
+    match node.parent.orElse (fun _ => if d.isShadowRoot n then node.host else none) with
+    | some p => n := p
+    | none => return n
+  return n
+
+/-- Node `k` is inert (HTML §6.3 "inert subtrees"): it or a shadow-including ancestor has the
+`inert` attribute (HTML §6.3.1), or its document is blocked by the modal dialog `blk` (from
+`blockingDialog`) and `k` is not a shadow-including inclusive descendant of it ("While document
+is so blocked, every node that is connected to document, with the exception of the subject
+element and its flat tree descendants, must become inert"). A node of another document (a
+frame's) is not made inert by `blk`. -/
+def inert (d : Dom) (blk : Option NodeId) (k : NodeId) : Bool := Id.run do
+  let mut n := k
+  let mut seenBlocker := false
+  for _ in [0:d.size + 1] do
+    if n ≥ d.size then break
+    let node := d.get n
+    if node.type == .element && (attr? d n "inert").isSome then return true
+    if blk == some n then seenBlocker := true
+    match node.parent.orElse (fun _ => if d.isShadowRoot n then node.host else none) with
+    | some p => n := p
+    | none => break
+  match blk with
+  | some b => return !seenBlocker && rootOf d b == n
+  | none => return false
+
+/-- "Get the focusable area" for `element.focus()` (HTML §6.6.4), before inertness: the element
+when it is a focusable area; for a shadow host whose shadow root has `delegatesFocus`, the first
 focusable area in its shadow tree; else none (the focus does not move). -/
-def focusTarget (d : Dom) (k : NodeId) : Option NodeId :=
+def focusTargetTree (d : Dom) (k : NodeId) : Option NodeId :=
   if focusable d k then some k
   else match (d.get k).shadow with
     | some s =>
@@ -77,6 +116,13 @@ def focusTarget (d : Dom) (k : NodeId) : Option NodeId :=
         firstFocusableGo d (d.size + 1) [s]
       else none
     | none => none
+
+/-- `focusTargetTree`, and none when that area is inert: "inert nodes cannot be focused"
+(HTML §6.3; the focusing steps stop on an inert area). -/
+def focusTarget (d : Dom) (k : NodeId) : Option NodeId :=
+  match focusTargetTree d k with
+  | some t => if inert d (blockingDialog d) t then none else some t
+  | none => none
 
 /-- The focus delegate of `k` (HTML §6.6.4, used by the dialog focusing steps): the first
 focusable area among its shadow-including descendants, `k` itself excluded. -/
@@ -136,9 +182,9 @@ theorem firstFocusableGo_focusable (d : Dom) (fuel : Nat) (work : List NodeId) (
 
 /-- Says: `focus()` only ever focuses a focusable area: whatever element it is called on,
 the node that takes the focus satisfies `focusable`. -/
-theorem focusTarget_focusable (d : Dom) (k t : NodeId) (h : focusTarget d k = some t) :
+theorem focusTargetTree_focusable (d : Dom) (k t : NodeId) (h : focusTargetTree d k = some t) :
     focusable d t = true := by
-  unfold focusTarget at h
+  unfold focusTargetTree at h
   split at h
   · rename_i hk
     simp only [Option.some.injEq] at h
@@ -149,6 +195,35 @@ theorem focusTarget_focusable (d : Dom) (k t : NodeId) (h : focusTarget d k = so
       · exact firstFocusableGo_focusable d _ _ t h
       · simp at h
     · simp at h
+
+/-- Says: `focus()` only ever focuses a focusable area. -/
+theorem focusTarget_focusable (d : Dom) (k t : NodeId) (h : focusTarget d k = some t) :
+    focusable d t = true := by
+  unfold focusTarget at h
+  split at h
+  · rename_i t' ht
+    split at h
+    · simp at h
+    · simp only [Option.some.injEq] at h
+      subst h
+      exact focusTargetTree_focusable d k t' ht
+  · simp at h
+
+/-- Says: `focus()` never focuses an inert node (an `inert` subtree, or content outside the
+modal dialog that blocks the document). Does not say: that the blocking dialog is the right one
+(the page objects choose it). -/
+theorem focusTarget_not_inert (d : Dom) (k t : NodeId) (h : focusTarget d k = some t) :
+    inert d (blockingDialog d) t = false := by
+  unfold focusTarget at h
+  split at h
+  · rename_i t' _
+    split at h
+    · simp at h
+    · rename_i hi
+      simp only [Option.some.injEq] at h
+      subst h
+      simpa using hi
+  · simp at h
 
 /-- Says: a press of a pointer only ever focuses a focusable area, wherever in the tree the
 press is. Does not say: that the area is the nearest one on an arena whose parent links
@@ -228,8 +303,8 @@ private def inertForTab (d : Dom) (k : NodeId) : Bool := Id.run do
 
 /-- A sequential focus stop's rank within its document scope. A negative explicit
 `tabindex` still permits programmatic focus but excludes sequential traversal. -/
-def sequentialIndex (d : Dom) (k : NodeId) : Option Nat := do
-  if !focusable d k || inertForTab d k then none else
+def sequentialIndex (d : Dom) (k : NodeId) (blk : Option NodeId := none) : Option Nat := do
+  if !focusable d k || inertForTab d k || (blk.isSome && inert d blk k) then none else
   let i := ((attr? d k "tabindex").bind tabindex?).getD 0
   if i < 0 then none else some i.toNat
 
@@ -240,7 +315,8 @@ or reverses tree order from that node. The caller checks current render visibili
 def sequentialCandidates (d : Dom) (root : NodeId) (current : Option NodeId)
     (backward : Bool) : List NodeId :=
   let tree := (d.treeOrder root).toList
-  let stops := tree.filterMap fun k => (sequentialIndex d k).map fun i => (k,i)
+  let blk := blockingDialog d
+  let stops := tree.filterMap fun k => (sequentialIndex d k blk).map fun i => (k,i)
   let ordered := (stops.mergeSort fun a b => b.2 == 0 || (a.2 != 0 && a.2 ≤ b.2)).map (·.1)
   let travel := fun (nodes : List NodeId) => if backward then nodes.reverse else nodes
   let next := match current with
@@ -249,12 +325,12 @@ def sequentialCandidates (d : Dom) (root : NodeId) (current : Option NodeId)
       let suffix := fun steps => ((travel steps).dropWhile (· != k)).drop 1
       if ordered.contains k then suffix ordered
       else if tree.contains k then suffix tree else travel ordered
-  next.filter fun k => (sequentialIndex d k).isSome
+  next.filter fun k => (sequentialIndex d k blk).isSome
 
 /-- Every candidate permits sequential focus before checking renderer visibility. -/
 theorem sequentialCandidates_isStop (d : Dom) (root : NodeId) (current : Option NodeId)
     (backward : Bool) (k : NodeId) (h : k ∈ sequentialCandidates d root current backward) :
-    (sequentialIndex d k).isSome = true := by
+    (sequentialIndex d k (blockingDialog d)).isSome = true := by
   unfold sequentialCandidates at h
   exact (List.mem_filter.mp h).2
 
@@ -289,5 +365,16 @@ private def tabIds (current : Option String := none) (backward := false) : List 
 #guard tabIds (some "skip") true == ["tie1", "first"]
 #guard tabIds (some "invalid") == []
 #guard sequentialIndex tabFixture 10 == none
+
+/-- A document blocked by a modal dialog: 0 document > button(1), dialog open, modal and
+blocking (states 2 + 64) (2) > button(3). -/
+private def blocked : Dom :=
+  { nodes := #[{ type := .document, kids := #[1, 2] }, el "button" [] (some 0) [],
+      { el "dialog" [("open", "")] (some 0) [3] with states := 66 }, el "button" [] (some 2) []] }
+
+-- outside the dialog nothing takes the focus; inside it does
+#guard blockingDialog blocked == some 2 && focusTarget blocked 1 == none && focusTarget blocked 3 == some 3
+#guard inert blocked (some 2) 1 && !inert blocked (some 2) 3 && !inert blocked none 1 && !inert blocked (some 2) 2
+#guard sequentialCandidates blocked 0 none false == [3]
 
 end L4Factoidal.DOM.Focus
