@@ -795,7 +795,13 @@ Several sessions work on the owner's laptop at once.
   the log before you edit. 2026-11-24, in one session: an edit of `Layout.lean` and then a
   `lake build` of `WasmVM.Hosts` were each made during the Lean stage. Each time, the session
   stopped the build and started it again: about 25 minutes lost each time. No mixed library
-  was used for a measurement.
+  was used for a measurement. The rule holds in the native stage too (`NATIVE …` lines): that
+  stage compiles the `.c` files of `formal/lean4/.lake/build/ir`, and a `lake build` rewrites
+  them. 2026-12-09: a `lake build L4Factoidal.PageCanvas.Tests` in the native stage gave a new
+  `Canvas.c` that called a new module (`PageCanvas.TextClusters`) which the stage had not
+  listed; the link failed with undefined symbols at the end, about 50 minutes lost. To check a
+  Lean change while a build runs, use `lake env lean FILE` (it writes nothing) or a second
+  worktree.
 - A proof module that imports `Lean.Elab.*` or `Lean.Meta.*` (tactics, `elab`, `MetaM`) must not be in the
   import closure of an executable or engine. 2026-11-16: `L4Factoidal.JS` imported `JS/FuelMono` (tactics),
   so `leanjs` linked Lean's elaborator and grew from 11 MB to 111 MB unnoticed (issue 551). Make such a
