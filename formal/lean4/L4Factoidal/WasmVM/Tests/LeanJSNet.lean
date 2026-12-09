@@ -172,15 +172,56 @@ def off : Except String (List String) := do
 
 #guard off == .ok ["undefined"]
 
--- Expected failure, https://github.com/danbri/factoidal-core/issues/1170: a page's `import()`
--- is refused (only the Test262 runner serves the import queue). When the page host serves it,
--- this guard fails: then answer the module request and assert its namespace.
-def dynImport : Except String (List String) := do
-  let s ← startPage "import('/m.mjs').then(m => console.log('ok'), e => console.log(e.name + ': ' + e.message));"
-  let s := answerAll s fun _ => { status := 200, headers := [("Content-Type", "text/javascript")], body := "export const x = 1;".toUTF8 }
-  return logOf s
+-- `import()` in a page (https://github.com/danbri/factoidal-core/issues/1170): the module is an
+-- element request of the page, its answer a task; the graph is linked and evaluated, the promise
+-- settled with the namespace or the error (`LeanJS.Session.serveModules`).
 
-#guard dynImport == .ok ["TypeError: import() is not supported in this script"]
+/-- `answerAll` again while requests wait: a module graph asks for its imports after each answer. -/
+def answerRounds (s : LeanJS.Session) (a : Wire → Answer) (n : Nat := 6) : LeanJS.Session := Id.run do
+  let mut s := s
+  for _ in [0:n] do
+    s := answerAll s a
+  return s
+
+/-- A server of JavaScript modules by path; another path is 404. -/
+def modules (files : List (String × String)) (w : Wire) : Answer :=
+  match files.find? (fun (p, _) => w.url.endsWith p) with
+  | some (_, src) => { status := 200, headers := [("Content-Type", "text/javascript")], body := src.toUTF8, url := w.url }
+  | none => { status := 404, headers := [("Content-Type", "text/plain")], body := "no".toUTF8, url := w.url }
+
+def importLog (src : String) (files : List (String × String)) : Except String (List String) := do
+  let s ← startPage src
+  return logOf (answerRounds s (modules files))
+
+def dynImport : Except String (List String) :=
+  importLog "import('/m.mjs').then(m => console.log('ok ' + m.x), e => console.log(e.name + ': ' + e.message));"
+    [("/m.mjs", "export const x = 1;")]
+
+#guard dynImport == .ok ["ok 1"]
+
+-- A static import of the module, resolved against its URL; the shared module is evaluated once.
+#guard importLog ("Promise.all([import('/a/m.mjs'), import('./a/n.mjs')]).then(([m, n]) => console.log(m.y, n.z, globalThis.count)," ++
+    "e => console.log(e.name + ': ' + e.message));")
+    [("/a/m.mjs", "import { x } from './dep.mjs'; export const y = x + 1;"),
+     ("/a/n.mjs", "import { x } from '../a/dep.mjs'; export const z = x + 2;"),
+     ("/a/dep.mjs", "globalThis.count = (globalThis.count || 0) + 1; export const x = 10;")] ==
+  .ok ["11 12 1"]
+
+-- A module that is not there, one that does not parse, one that throws, a bare specifier.
+#guard importLog "import('/none.mjs').catch(e => console.log(e.name));" [] == .ok ["TypeError"]
+#guard importLog "import('/bad.mjs').catch(e => console.log(e.name));" [("/bad.mjs", "export let = ;")] == .ok ["SyntaxError"]
+#guard importLog "import('/t.mjs').catch(e => console.log(e.message));" [("/t.mjs", "throw new Error('boom');")] == .ok ["boom"]
+#guard importLog "import('lib').catch(e => console.log(e.name));" [] == .ok ["TypeError"]
+
+-- A module served as `text/plain` is not run.
+#guard (do
+    let s ← startPage "import('/p.mjs').catch(e => console.log(e.name));"
+    return logOf (answerRounds s fun w => { status := 200, headers := [("Content-Type", "text/plain")], body := "globalThis.ran = 1;".toUTF8, url := w.url })) ==
+  .ok ["TypeError"]
+
+-- Top-level `await` in the imported module: the promise waits for its evaluation.
+#guard importLog "import('/w.mjs').then(m => console.log(m.v));"
+    [("/w.mjs", "export const v = await Promise.resolve(7);")] == .ok ["7"]
 
 -- Expected failure, https://github.com/danbri/factoidal-core/issues/505 (Intl): the page realm
 -- has no `Intl`. Observable Plot calls `new Intl.NumberFormat("en-US")` when its module loads,

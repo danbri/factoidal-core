@@ -331,6 +331,124 @@ where
   resolveSpecifier' (src base : String) : Option String :=
     if src.isEmpty then none else (WHATWG.URL.parseUrl src (some base)).map (·.serialize)
 
+/-! ## Modules loaded while the page runs: `import()` and the module scripts of frames
+
+HTML §8.1.5.5 HostLoadImportedModule for a script or module referrer, and "fetch an external
+module script graph" / "fetch an inline module script graph" for a frame's module scripts
+(https://github.com/danbri/factoidal-core/issues/1170). The requests are not sync: each one is
+an element request of the page (destination `script`, CORS mode, `Net.PageFetch` decides every
+hop, as for a classic script), made when the session asks for it, and its answer comes in a
+later task. A graph is evaluated when every module it needs has an answer. The module map
+(`Dyn.l`) is the document's for the whole session: a module that two imports name is one module,
+evaluated once. -/
+
+/-- A module request's answer as the loader keeps it: why the fetch failed, or the parse of its
+text (an error, or the module), by request URL. -/
+structure DynFetched where
+  url : String
+  result : Except String (Except String JS.ModNode)
+  deriving Inhabited
+
+/-- What a run-time module load is for. -/
+inductive DynTarget where
+  /-- The graph from this URL (`import()`, an external module script). -/
+  | url (u : String)
+  /-- An inline module script: its base URL and its text. -/
+  | inline (base src : String)
+  deriving Inhabited, BEq, Repr
+
+/-- A run-time module load: an `import()` call (its promise) or a module script element of a
+frame (its node). `root`: set once the graph is there and its evaluation has started (an async
+module still evaluating is run again at the next turn). -/
+structure DynJob where
+  target : DynTarget
+  promise : Option Nat := none
+  node : Option Nat := none
+  credentials : Bool := false
+  root : Option Nat := none
+  deriving Inhabited
+
+/-- The run-time module loader of a session. -/
+structure Dyn where
+  /-- The module map and the graph of every module loaded so far (`answers` unused). -/
+  l : Loader := { page := Page.ofUrl "", answers := #[] }
+  lives : JS.ModLives := #[]
+  fetched : Array DynFetched := #[]
+  /-- Request URLs asked of the page, with no answer yet. -/
+  requested : Array String := #[]
+  jobs : Array DynJob := #[]
+  deriving Inhabited
+
+/-- The most module graphs waiting at once, and the most requests one session makes. -/
+def maxDynJobs : Nat := 4096
+def maxDynFetches : Nat := 4096
+
+mutual
+/-- `visit` with the answers that came (`fetched`): the module map's entry for `url`, or `none`
+while an answer is missing; the URLs with no answer are added to `want`. A URL already in the map
+is not visited again. -/
+def visitD : Nat → Array DynFetched → Loader × Array String → String → (Loader × Array String) × Option Entry
+  | 0, _, lw, _ => (lw, some (.failed "module graph too deep"))
+  | n + 1, f, (l, w), url =>
+    match l.map.find? (·.1 == url) with
+    | some (_, e) => ((l, w), some e)
+    | none =>
+      match f.find? (·.url == url) with
+      | none => ((l, if w.contains url then w else w.push url), none)
+      | some d =>
+        match d.result with
+        | .error why => (({ l with map := l.map.push (url, .failed why) }, w), some (.failed why))
+        | .ok parsed =>
+          let (l, e) := addParsed l parsed
+          let l := { l with map := l.map.push (url, e) }
+          match e with
+          | .node i =>
+            match visitKidsD n f (l, w) i ((l.graph[i]?.map (·.syn.requests.toList)).getD []) with
+            | (lw, true) => (lw, some e)
+            | (lw, false) => (lw, none)
+          | _ => ((l, w), some e)
+
+/-- The requests of module `i` in order; `false` when an answer is missing (the requests after
+it are still visited, so every missing URL of the graph is asked for at once). -/
+def visitKidsD : Nat → Array DynFetched → Loader × Array String → Nat → List String → (Loader × Array String) × Bool
+  | 0, _, lw, _, _ => (lw, true)
+  | _ + 1, _, lw, _, [] => (lw, true)
+  | n + 1, f, (l, w), i, spec :: rest =>
+    let base := (l.graph[i]?.map (·.url)).getD ""
+    match resolveSpecifier spec base with
+    | none => visitKidsD n f (addKid l i spec (.unresolved spec), w) i rest
+    | some u =>
+      match visitD n f (l, w) u with
+      | (lw, none) => ((visitKidsD n f lw i rest).1, false)
+      | ((l, w), some e) => visitKidsD n f (addKid l i spec (.entry e), w) i rest
+end
+
+/-- Try to have the graph of a job (`visitD` from the committed loader): the loader with it and
+the root's entry, or the URLs that have no answer yet (the committed loader is then kept as it
+was: a module whose requests are not all there is not in the map). -/
+def Dyn.attempt (d : Dyn) (t : DynTarget) : Except (Array String) (Loader × Entry) :=
+  match t with
+  | .url u =>
+    match visitD 4096 d.fetched (d.l, #[]) u with
+    | ((l, w), some e) => if w.isEmpty then .ok (l, e) else .error w
+    | ((_, w), none) => .error w
+  | .inline base src =>
+    let (l, e) := addModule d.l base src
+    match e with
+    | .node i =>
+      match visitKidsD 4096 d.fetched (l, #[]) i ((l.graph[i]?.map (·.syn.requests.toList)).getD []) with
+      | ((l, w), true) => if w.isEmpty then .ok (l, e) else .error w
+      | ((_, w), false) => .error w
+    | e => .ok (l, e)
+
+/-- A module request URL's answer (`moduleText`, `parseAt` at the response URL), from the
+response the page's element request got (`none`: a network error, or no network). -/
+def dynAnswer (url : String) (r : Option Response) : DynFetched :=
+  match r with
+  | none => { url, result := .error "network error" }
+  | some r =>
+    { url, result := (moduleText r).map fun t => parseAt (if r.url.isEmpty then url else r.url) t }
+
 /-! ## Theorems -/
 
 /-- Kind: security property. Says: a response is never a module unless its status is ok and its
@@ -357,5 +475,16 @@ uses no answer, and keeps the modules it was given. Does not say: anything about
 theorem load_none (dom : DOM.Dom) (url : String) (p : Page) (a : Array Answer) (m : Array Fetched) (h : scriptsOf dom = #[]) :
     load dom url p a m = (.ok {}, m) := by
   simp [load, h]
+
+/-- Kind: security property. Says: an answer becomes a module only when the response's status is
+ok and its `Content-Type` names a JavaScript MIME type (as for a module script, `moduleText_ok`).
+Does not say: anything about the request; `Net.PageFetch` decides that. -/
+theorem dynAnswer_module (url : String) (r : Response) (m : JS.ModNode)
+    (h : (dynAnswer url (some r)).result = .ok (.ok m)) :
+    200 ≤ r.status ∧ r.status ≤ 299 ∧ ∃ ct, headerGet r.headers "content-type" = some ct ∧ isJavaScriptMime ct = true := by
+  unfold dynAnswer at h
+  cases ht : moduleText r with
+  | error e => simp [ht, Except.map] at h
+  | ok t => exact moduleText_ok r t ht
 
 end L4Factoidal.WasmVM.Hosts.LeanJSModules

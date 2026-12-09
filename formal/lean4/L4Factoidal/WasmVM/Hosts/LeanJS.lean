@@ -209,6 +209,10 @@ structure LHost where
   wk : WorkerHost := {}
   /-- The step budget of a run (`runBudget`; a worker's is smaller). -/
   budget : Nat := runBudget
+  /-- Answers of the module requests of `import()` and of the module scripts of frames that the
+  prelude's element requests got (`n.moduleAnswer`): the request URL and the request's handle
+  (0 for a network error). The session takes them after the turn (`Session.serveModules`). -/
+  modAnswers : Array (String × Nat) := #[]
   deriving Inhabited
 
 abbrev JHeap := JS.HeapOf LHost
@@ -221,7 +225,7 @@ def natives : Array (String × Nat) :=
     ("removeAttr", 2), ("setText", 2), ("create", 2), ("insert", 3), ("remove", 2), ("replace", 3),
     ("clone", 2), ("treeOp", 3), ("listen", 4), ("unlisten", 1), ("plan", 3), ("timer", 3),
     ("clearTimer", 1), ("frame", 1), ("cancelFrame", 1), ("log", 1), ("gpu", 3), ("api", 3), ("wasm", 6), ("detach", 1),
-    ("wasmGlue", 0), ("gpuBytes", 3), ("worker", 4)]
+    ("wasmGlue", 0), ("gpuBytes", 3), ("worker", 4), ("moduleAnswer", 2)]
 
 /-! ## The natives: each is an import of `foafnaut_dom`, served by `Hosts.Page` -/
 
@@ -475,25 +479,31 @@ the session before this run and the steps of this run (`runBudget` less the step
 as `Page.Session.run` counts the instructions of a run at each host call. -/
 def hostCall (lh : LHost) (k : Nat) (args : Array JS.HostArg) (left : Nat) : LHost × JS.HostAns :=
   if k == 29 then
-    let ⟨page, base, wasm0, wk, budget⟩ := lh
-    let (wk, ans) := serveWorker wk args
-    (⟨page, base, wasm0, wk, budget⟩, ans)
+    let (wk, ans) := serveWorker lh.wk args
+    ({ lh with wk }, ans)
+  else if k == 30 then
+    -- `n.moduleAnswer(url, handle)`: the answer of a module request (`Session.serveModules`)
+    match args.getD 0 (.val .undef) with
+    | .val (.str u) =>
+      if lh.modAnswers.size ≥ LeanJSModules.maxDynFetches then (lh, .val .undef) else
+      ({ lh with modAnswers := lh.modAnswers.push (JS.Str.toHost u, (intOf (args.getD 1 (.val .undef))).toNat) }, .val .undef)
+    | _ => (lh, .val .undef)
   else if k == JS.hostScriptId then
-    let ⟨page, base, wasm0, wk, budget⟩ := lh
-    let (page, ans) := serveScript page wk (args.getD 0 (.val .undef))
-    (⟨page, base, wasm0, wk, budget⟩, ans)
+    let (page, ans) := serveScript lh.page lh.wk (args.getD 0 (.val .undef))
+    ({ lh with page }, ans)
   else
   let base := lh.base
   let wasm0 := lh.wasm0
   let wk := lh.wk
   let budget := lh.budget
+  let modAnswers := lh.modAnswers
   let steps := base + (budget - left) + (lh.page.wasm.steps - wasm0)
   -- `lh` is not used again: the page host is then the only reference to the DOM state, and
   -- a change of the arena is in place (`Hosts.Dom.change`)
   let h := lh.page
   let h := { h with time := h.time.atRun h.loop.clock steps }
   let (h, ans) := serveNative h k args
-  ({ page := h, base, wasm0, wk, budget }, ans)
+  ({ page := h, base, wasm0, wk, budget, modAnswers }, ans)
 
 /-! ## The session -/
 
@@ -517,6 +527,9 @@ structure Session where
   reads or changes it (`Session.run_trusted`). Only `setTrusted` changes it, and only the
   host's input actions call that (`WebScripts`, action `actions`). -/
   trusted : L4Factoidal.WebDriver.Input.Trusted := {}
+  /-- The modules that `import()` and the module scripts of frames load while the page runs
+  (`LeanJSModules.Dyn`, `serveModules`). -/
+  dyn : LeanJSModules.Dyn := {}
   deriving Inhabited
 
 def Session.setTrusted (s : Session) (t : L4Factoidal.WebDriver.Input.Trusted) : Session := { s with trusted := t }
@@ -525,18 +538,18 @@ def Session.host (s : Session) : Host := (s.heap.host.map (·.page)).getD defaul
 
 /-- Set the page host. The heap is taken apart first, so the arena is not copied. -/
 def Session.setHost (s : Session) (h : Host) : Session :=
-  let ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩ := s
+  let ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩ := s
   let lh := heap.host.getD default
-  ⟨{ heap with host := some { lh with page := h } }, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩
+  ⟨{ heap with host := some { lh with page := h } }, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩
 
 /-- The worker part of the host (`Hosts.LeanJSWorkers`). -/
 def Session.wk (s : Session) : WorkerHost := (s.heap.host.map (·.wk)).getD {}
 
 /-- Set the worker part of the host (the heap taken apart, as `setHost`). -/
 def Session.setWk (s : Session) (wk : WorkerHost) : Session :=
-  let ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩ := s
+  let ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩ := s
   let lh := heap.host.getD default
-  ⟨{ heap with host := some { lh with wk } }, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩
+  ⟨{ heap with host := some { lh with wk } }, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩
 
 /-- Whether the realm has made no ask of workers and holds no event from them: the case of
 every page that makes no worker, checked once per microtask checkpoint. -/
@@ -547,9 +560,9 @@ def Session.wkIdle (s : Session) : Bool :=
 
 /-- The step budget of each run of this session (`runBudget` for a page). -/
 def Session.setBudget (s : Session) (budget : Nat) : Session :=
-  let ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩ := s
+  let ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩ := s
   let lh := heap.host.getD default
-  ⟨{ heap with host := some { lh with budget } }, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩
+  ⟨{ heap with host := some { lh with budget } }, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩
 
 def Session.fail (s : Session) (what : String) : Session :=
   { s with errors := if s.errors.size < 256 then s.errors.push what else s.errors }
@@ -557,7 +570,7 @@ def Session.fail (s : Session) (what : String) : Session :=
 /-- One run of the engine: the budget is set, the steps it used counted, and the loop's
 clock moves up to script time at the end (as `Page.Session.run`). -/
 def Session.run (s : Session) (f : JHeap → (JS.Outcome × JS.Value) × JHeap) : Session × JS.Outcome × JS.Value :=
-  let ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩ := s
+  let ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩ := s
   let lh := heap.host.getD default
   let page := lh.page
   let page := { page with time := page.time.atRun page.loop.clock steps }
@@ -571,11 +584,11 @@ def Session.run (s : Session) (f : JHeap → (JS.Outcome × JS.Value) × JHeap) 
   let page := lh.page
   let time := page.time.atRun page.loop.clock steps
   let page := { page with time, loop := { page.loop with clock := time.sync page.loop.clock } }
-  (⟨{ heap with host := some { lh with page } }, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩, o, v)
+  (⟨{ heap with host := some { lh with page } }, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩, o, v)
 
 /-- One run of the engine with any answer (as `run`). -/
 def Session.runG {α : Type} (s : Session) (f : JHeap → α × JHeap) : Session × α :=
-  let ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩ := s
+  let ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩ := s
   let lh := heap.host.getD default
   let page := lh.page
   let page := { page with time := page.time.atRun page.loop.clock steps }
@@ -588,7 +601,7 @@ def Session.runG {α : Type} (s : Session) (f : JHeap → α × JHeap) : Session
   let page := lh.page
   let time := page.time.atRun page.loop.clock steps
   let page := { page with time, loop := { page.loop with clock := time.sync page.loop.clock } }
-  (⟨{ heap with host := some { lh with page } }, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩, a)
+  (⟨{ heap with host := some { lh with page } }, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩, a)
 
 /-- The text of an outcome that is not normal. -/
 def failure : JS.Outcome → Option String
@@ -650,8 +663,8 @@ def Session.notifyRejected (s : Session) : Session :=
   if r.1.isEmpty then s else (r.1.foldl Session.rejectionStep (s, 0)).1.drainJobs
 
 /-- The microtask checkpoint (HTML "perform a microtask checkpoint"): the jobs, then the
-notification about rejected promises. -/
-def Session.runJobs (s : Session) : Session :=
+notification about rejected promises. With no module loads (`runJobs`). -/
+def Session.checkpointJobs (s : Session) : Session :=
   s.drainJobs.notifyRejected
 
 /-- Report a new error at the window: a SyntaxError (`isSyntax`) or a TypeError with `msg`
@@ -734,22 +747,22 @@ script can not make events of its own (it can; `dispatchEvent` marks them untrus
 the prelude, which Lean does not check). -/
 theorem Session.run_trusted (s : Session) (f : JHeap → (JS.Outcome × JS.Value) × JHeap) :
     (s.run f).1.trusted = s.trusted := by
-  obtain ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩ := s
+  obtain ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩ := s
   rfl
 
 /-- Isolation (run with any answer). Says: as `run_trusted`, for `runG`. Does not say:
 more than that. -/
 theorem Session.runG_trusted {α : Type} (s : Session) (f : JHeap → α × JHeap) :
     (s.runG f).1.trusted = s.trusted := by
-  obtain ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩ := s
+  obtain ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩ := s
   rfl
 
 theorem Session.setBudget_trusted (s : Session) (budget : Nat) : (s.setBudget budget).trusted = s.trusted := by
-  obtain ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩ := s
+  obtain ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩ := s
   rfl
 
 theorem Session.setHost_trusted (s : Session) (h : Host) : (s.setHost h).trusted = s.trusted := by
-  obtain ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted⟩ := s
+  obtain ⟨heap, api, limits, steps, jobs, tasks, errors, lastFrame, trusted, dyn⟩ := s
   rfl
 
 theorem Session.fail_trusted (s : Session) (what : String) : (s.fail what).trusted = s.trusted := rfl
@@ -807,14 +820,183 @@ theorem Session.notifyRejected_trusted (s : Session) : s.notifyRejected.trusted 
     · rfl
     · rw [Session.drainJobs_trusted, ← Array.foldl_toList, hf]
 
-theorem Session.runJobs_trusted (s : Session) : s.runJobs.trusted = s.trusted := by
-  simp only [Session.runJobs, Session.notifyRejected_trusted, Session.drainJobs_trusted]
+theorem Session.checkpointJobs_trusted (s : Session) : s.checkpointJobs.trusted = s.trusted := by
+  simp only [Session.checkpointJobs, Session.notifyRejected_trusted, Session.drainJobs_trusted]
 
 /-- Only the setter. Says: `setTrusted` gives exactly the state it is given, and changes
 nothing a script can read: the host, and so the DOM and the event loop, stay as they
 were. Does not say: who calls it (the host's input actions; read `WebScripts`). -/
 theorem Session.setTrusted_spec (s : Session) (t : L4Factoidal.WebDriver.Input.Trusted) :
     (s.setTrusted t).trusted = t ∧ (s.setTrusted t).host = s.host := ⟨rfl, rfl⟩
+
+/-! ## Modules loaded while the page runs (`LeanJSModules.Dyn`)
+
+HTML §8.1.5.5 HostLoadImportedModule for `import()`, and the module scripts of frames
+(https://github.com/danbri/factoidal-core/issues/1170). After each microtask checkpoint
+(`runJobs`) the session takes the `import()` calls of the heap (`JS.HeapOf.importQueue`) and
+the answers that came (`LHost.modAnswers`); for each load whose graph has every answer it links
+and evaluates the graph (`JS.runModuleGraph`, once per module) and settles the promise with the
+namespace or the error; for the others it asks the prelude for the requests not made yet
+(`importFetch`: an element request, destination `script`, CORS mode). The specifier of an
+`import()` call is resolved against the document's base URL (not yet the base of the module or
+the frame document that called it). -/
+
+/-- The most rounds of `serveModules` after one checkpoint. -/
+def maxImportRounds : Nat := 64
+
+def Session.settleImport (s : Session) (pid : Nat) (v : JS.Value) (reject : Bool) : Session :=
+  { s with heap := JS.settleImport s.heap pid v reject }
+
+def Session.rejectImport (s : Session) (pid : Nat) (k : JS.ErrKind) (msg : String) : Session :=
+  let (s, v) := s.runG fun h => JS.newError h k msg
+  s.settleImport pid v true
+
+/-- Evaluate the committed graph of job `j` from `root` (`JS.runModuleGraph`): settle the
+promise of an `import()` with the namespace or the error, or report a module script's error and
+fire `load` at an external one. The job is kept while its root is an async module still
+evaluating. -/
+def Session.evalJob (s : Session) (j : LeanJSModules.DynJob) (root : Nat) (external : Bool) :
+    Session × Option LeanJSModules.DynJob :=
+  let g := s.dyn.l.graph
+  let (s, (o, lv)) := s.runG fun h => JS.runModuleGraph h g root s.dyn.lives
+  let s := { s with dyn := { s.dyn with lives := lv } }
+  match o with
+  | .threw v m =>
+    match j.promise with
+    | some pid => (s.settleImport pid v true, none)
+    | none => ((s.api? "report" #[v]).1.fail m, none)
+  | .ok =>
+    let pending := match lv[root]? with | some (some l) => l.state == 3 | _ => false
+    if pending then (s, some { j with root := some root }) else
+    match j.promise with
+    | some pid =>
+      let (s, (ns, lv)) := s.runG fun h => JS.moduleNamespace h g root s.dyn.lives
+      let s := { s with dyn := { s.dyn with lives := lv } }
+      (s.settleImport pid (ns.getD .undef) false, none)
+    | none =>
+      match j.node with
+      | some node => (if external then (s.dispatchOnly node "load").1 else s, none)
+      | none => (s, none)
+  | o => (s.fail ((failure o).getD ""), none)
+
+/-- A job whose graph is committed: what `LeanJSModules.outcome` says it does. -/
+def Session.finishJob (s : Session) (j : LeanJSModules.DynJob) (e : LeanJSModules.Entry) :
+    Session × Option LeanJSModules.DynJob :=
+  let external := match j.target with | .url _ => true | _ => false
+  match LeanJSModules.outcome s.dyn.l e external with
+  | .fetchError =>
+    match j.promise, j.node with
+    | some pid, _ =>
+      let what := match j.target with | .url u => u | _ => "an inline module"
+      (s.rejectImport pid .type s!"Failed to fetch dynamically imported module: {what}", none)
+    | none, some node => ((s.dispatchOnly node "error").1, none)
+    | none, none => (s, none)
+  | .rethrow isSyntax msg =>
+    match j.promise with
+    | some pid =>
+      let msg := if msg.startsWith "SyntaxError: " then (msg.drop 13).toString else msg
+      (s.rejectImport pid (if isSyntax then .syntax else .type) msg, none)
+    | none => (s.reportNew isSyntax msg, none)
+  | .run root external => s.evalJob j root external
+
+/-- One round of `serveModules`: the `import()` calls, the answers, then each waiting job. The
+answer says whether anything moved (a call, an answer, a job that ended). -/
+def Session.modulesRound (s : Session) : Session × Bool := Id.run do
+  let mut s := s
+  let mut moved := false
+  -- the `import()` calls of the turn
+  let q := s.heap.importQueue.getD #[]
+  if !q.isEmpty then
+    moved := true
+    s := { s with heap := { s.heap with importQueue := some #[] } }
+    let d := s.host.dom.ensureBases
+    s := s.setHost { s.host with dom := d }
+    let base := d.documentBase 0
+    for (spec, ty, pid) in q do
+      if ty != "" then
+        s := s.rejectImport pid .type s!"import(): a module of type '{ty}' is not supported"
+      else match LeanJSModules.resolveSpecifier spec base with
+        | none => s := s.rejectImport pid .type s!"Failed to resolve module specifier \"{spec}\": import maps are not supported, and a relative specifier must start with \"/\", \"./\" or \"../\""
+        | some u =>
+          if s.dyn.jobs.size ≥ LeanJSModules.maxDynJobs then
+            s := s.rejectImport pid .type "import(): too many module loads at once"
+          else s := { s with dyn := { s.dyn with jobs := s.dyn.jobs.push { target := .url u, promise := some pid } } }
+  -- the answers that came
+  let ans := (s.heap.host.map (·.modAnswers)).getD #[]
+  if !ans.isEmpty then
+    moved := true
+    s := { s with heap := { s.heap with host := s.heap.host.map fun lh => { lh with modAnswers := #[] } } }
+    for (url, h) in ans do
+      let r := (s.host.web.net.get? h).bind (·.response)
+      let d := s.dyn
+      s := { s with dyn := { d with fetched := d.fetched.push (LeanJSModules.dynAnswer url r),
+                                    requested := d.requested.filter (· != url) } }
+  -- the jobs
+  let jobs := s.dyn.jobs
+  s := { s with dyn := { s.dyn with jobs := #[] } }
+  let mut keep : Array LeanJSModules.DynJob := #[]
+  let mut ran := false
+  for j in jobs do
+    match j.root with
+    | some root =>
+      let (s', k) := s.evalJob j root false
+      s := s'
+      ran := true
+      match k with
+      | some k => keep := keep.push k
+      | none => moved := true
+    | none =>
+      match s.dyn.attempt j.target with
+      | .ok (l, e) =>
+        s := { s with dyn := { s.dyn with l } }
+        let (s', k) := s.finishJob j e
+        s := s'
+        ran := true
+        match k with
+        | some k => keep := keep.push k
+        | none => moved := true
+      | .error want =>
+        for u in want do
+          let d := s.dyn
+          if !d.requested.contains u && !d.fetched.any (·.url == u) && d.fetched.size + d.requested.size < LeanJSModules.maxDynFetches then
+            s := { s with dyn := { d with requested := d.requested.push u } }
+            s := (s.api? "importFetch" #[.str (JS.Str.ofHost u), .bool j.credentials]).1
+        keep := keep.push j
+  s := { s with dyn := { s.dyn with jobs := keep ++ s.dyn.jobs } }
+  if ran then s := s.checkpointJobs
+  return (s, moved)
+
+/-- The module loads of the session after a checkpoint (`modulesRound`, until nothing moves, at
+most `maxImportRounds` rounds). A session with no `import()` call, no answer and no async module
+evaluating does nothing. -/
+def Session.serveModules (s : Session) : Session := Id.run do
+  let busy := fun (s : Session) =>
+    !(s.heap.importQueue.getD #[]).isEmpty || !((s.heap.host.map (·.modAnswers)).getD #[]).isEmpty ||
+      s.dyn.jobs.any (·.root.isSome)
+  if !busy s then return s
+  let trusted := s.trusted
+  let mut s := s
+  for _ in [0:maxImportRounds] do
+    if !busy s then break
+    let (s', moved) := s.modulesRound
+    s := s'
+    if !moved then break
+  return { s with trusted }
+
+/-- Isolation (module loads). Says: the module loads after a checkpoint leave the trusted input
+state unchanged. Does not say: more than that. -/
+theorem Session.serveModules_trusted (s : Session) : s.serveModules.trusted = s.trusted := by
+  unfold Session.serveModules
+  dsimp only [Id.run]
+  split <;> rfl
+
+/-- The microtask checkpoint (HTML "perform a microtask checkpoint"): the jobs, then the
+notification about rejected promises, then the module loads they asked for (`serveModules`). -/
+def Session.runJobs (s : Session) : Session :=
+  s.checkpointJobs.serveModules
+
+theorem Session.runJobs_trusted (s : Session) : s.runJobs.trusted = s.trusted := by
+  simp only [Session.runJobs, Session.serveModules_trusted, Session.checkpointJobs_trusted]
 
 /-- The session as an engine of `Hosts.PageEvents`. -/
 def engine : PageEvents.Engine Session :=
@@ -936,7 +1118,8 @@ def startBegin (base : Session) (dom : Arena) (url : String) (lim : Page.Limits 
     let d1 := Hosts.Dom.connectFrames domHost #[0]
     { d1 with navigations := d1.navigations.filter (!·.2.isEmpty) } else domHost
   let s := { base with
-    heap := { base.heap with maxDepth := callDepth.toUInt32 },
+    -- `import()` calls queue for the session (`serveModules`), which loads their modules
+    heap := { base.heap with maxDepth := callDepth.toUInt32, importQueue := some #[] }, dyn := {},
     limits := lim, steps := 0, jobs := 0, tasks := 0, errors := #[], lastFrame := none }
   -- Math.random: a seed of this session's own, not the realm snapshot's constant
   -- (`WebApi.mathRandomSeed`; as `LeanJSWorkers.start` does for a worker). With the constant
@@ -1240,6 +1423,25 @@ def loadFrame (s : Session) (el : Nat) (source : String) (scripts : Array (Nat �
       s := if muted then s.evalMuted src else s.eval src
       s := engine.checkpoint s
     s := (s.api? "script" #[.num (-1)]).1
+    -- the frame's module scripts, when its scripts run in this realm: loaded and run after its
+    -- classic scripts, in tree order (`serveModules`; their `load` comes when their graph is there)
+    if !(Hosts.Dom.realmScripts dom el #[(0, "")]).isEmpty then
+      let d := s.host.dom.ensureBases
+      s := s.setHost { s.host with dom := d }
+      let base := d.documentBase root
+      for id in d.dom.treeOrder root do
+        let n := d.dom.get id
+        if DOM.Dom.isHtmlElement n "script" && LeanJSModules.isModuleType n then
+          let cred := ((Hosts.Dom.attrValue? d.dom id "crossorigin").map (·.trimAscii.toString.toLower)) == some "use-credentials"
+          let job : Option LeanJSModules.DynJob := match Hosts.Dom.attrValue? d.dom id "src" with
+            | some src =>
+              (if src.isEmpty then none else (WHATWG.URL.parseUrl src (some base)).map (·.serialize)).map fun u =>
+                { target := .url u, node := some id, credentials := cred }
+            | none => some { target := .inline base ((d.dom.textContent id).getD ""), node := some id, credentials := cred }
+          match job with
+          | some j => s := { s with dyn := { s.dyn with jobs := s.dyn.jobs.push j } }
+          | none => s := engine.setLoop s ((engine.loop s).queueTask .networking 0 (some { type := "error", target := id }))
+      s := s.modulesRound.1.serveModules
   s := engine.setLoop s ((engine.loop s).queueTask .networking 0 (some { type := "load", target := el }))
   if s.host.dom.loadWaits && !Hosts.Dom.framesLoading s.host.dom then
     s := s.setHost { s.host with dom := { s.host.dom with loadWaits := false } }

@@ -21157,6 +21157,15 @@
     catch (e) { return e && e.stale ? fail('stale element reference', 'the element is not in the document') : fail('javascript error', e && e.message); }
   };
   return {
+    // Lean asks for a module that `import()` or a frame's module script needs (LeanJS
+    // `serveModules`): an element request (destination script, CORS mode; Lean decides every
+    // hop), whose handle goes back to Lean, which reads the answer from its own record of it.
+    importFetch(url, credentials) {
+      if (typeof n.moduleAnswer !== 'function') return '';
+      elementFetch(url, { destination: 'script', mode: 'cors', credentials: credentials ? 'include' : 'same-origin' })
+        .then(r => n.moduleAnswer(url, r && r.h !== undefined ? r.h : 0));
+      return '';
+    },
     // Lean runs a timer (target -1) or an animation frame callback (target -2, `arg` the time).
     call(id, target, arg) {
       const f = callbacks.get(id);
