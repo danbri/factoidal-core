@@ -28,7 +28,8 @@
 // that host lacks (--shot-at-end, --liberal-report) are left out and the summary says so.
 // --lock FILE: hold an exclusive lock on FILE during each engine run (on the shared Mac,
 // /tmp/foafnaut-timing.lock, so timings do not overlap with other agents' runs).
-import {cpuShare,FETCH_FAILURE,logFloods,overBudget,parseScroll,parseTextnaut,parseWatch,psSeconds,verdictOf,type Budgets} from "./metrics.ts";
+import {cpuShare,FETCH_FAILURE,logFloods,overBudget,parseScriptErrors,parseScroll,parseTextnaut,parseWatch,psSeconds,siteRefusal,verdictOf,type Budgets} from "./metrics.ts";
+import {writeZip} from "./zip.ts";
 import {pageSimilarity} from "./visual.ts";
 
 const here=decodeURIComponent(new URL("./",import.meta.url).pathname);
@@ -51,9 +52,14 @@ const mode=snapshots?"offline":"live";
 const chrome=flag("--no-chrome")||platform!=="macos"?undefined:opt("--chrome",Deno.env.get("CHROME")??"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
 const UA_IPHONE="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 
-type Page={id:string;url:string;snapshot?:string;viewport?:string;mobile?:boolean;scripts?:boolean;scroll?:boolean;budgets?:Budgets;note?:string};
+type Page={id:string;url:string;snapshot?:string;viewport?:string;mobile?:boolean;scripts?:boolean;scroll?:boolean;budgets?:Budgets;note?:string;live_only?:boolean;on_request?:boolean};
 const spec=JSON.parse(await Deno.readTextFile(pagesFile)) as {defaults:{viewport:string;budgets:Budgets};pages:Page[]};
-const pages=spec.pages.filter(p=>!only||only.includes(p.id));
+// live_only: a page with no snapshot by rule (a site whose terms forbid one; issue 1600). It is
+// left out of offline runs, gets no probe fetch before the run and no retry: the engine's own
+// load is the one fetch of the page in a run.
+// on_request: run only when --only names the page (sites whose robots.txt disallows all agents;
+// the owner decides whether they run on every release; issue 1600).
+const pages=spec.pages.filter(p=>(only?only.includes(p.id):!p.on_request)&&!(snapshots&&p.live_only));
 await Deno.mkdir(`${out}/shots`,{recursive:true});await Deno.mkdir(`${out}/logs`,{recursive:true});
 
 const hostSource=await Deno.readTextFile(host+"run_html.ts").catch(()=>"");
@@ -143,7 +149,8 @@ async function macPage(p:Page,row:Row,zip:string|null){
   const base=[...DENO_RUN,...o.flags,host+"run_html.ts","--native-engine",engine,"--offscreen","--offscreen-size",`${w}x${h}@1`,"--no-state",
     "--be-liberal-in-what-we-accept","--perf-summary",...(p.scripts===false?["--no-scripts"]:[]),"--url",url];
   let watch:Run|undefined;
-  for(let attempt=1;attempt<=retries+1;attempt++){
+  const tries=p.live_only?0:retries;
+  for(let attempt=1;attempt<=tries+1;attempt++){
     row.attempts=attempt;
     try{await Deno.remove(shot);}catch{/* none */}
     watch=await run([...base,"--shot",shot,...(caps.shotAtEnd?["--shot-at-end"]:[]),...(caps.liberalReport?["--liberal-report","json"]:[]),"--watch-sweep",String(watchS)],
@@ -152,7 +159,7 @@ async function macPage(p:Page,row:Row,zip:string|null){
     if(zip&&watch.firstAt===null&&watch.rc!==0&&watch.log.includes(`HTTP 404: ${url}`)){row.state="unreachable";row.unreachable_reason="the page is not in its snapshot";return;}
     const fetchFailed=!zip&&watch.firstAt===null&&!watch.timedOut&&watch.rc!==0&&FETCH_FAILURE.test(watch.log);
     if(!fetchFailed)break;
-    if(attempt===retries+1){row.state="unreachable";row.unreachable_reason=firstError(watch.log)??"page fetch failed";return;}
+    if(attempt===tries+1){row.state="unreachable";row.unreachable_reason=firstError(watch.log)??"page fetch failed";return;}
     await new Promise(r=>setTimeout(r,5000*attempt));
   }
   const wf=parseWatch(watch!.log);
@@ -160,7 +167,7 @@ async function macPage(p:Page,row:Row,zip:string|null){
   Object.assign(row,{exit_code:watch!.rc,first_frame_s:watch!.firstAt===null?null:Math.round(watch!.firstAt*10)/10,
     first_layout_ms:wf.first_layout_ms,prims:wf.prims,gpu_p50_ms:wf.gpu_p50_ms,gpu_p95_ms:wf.gpu_p95_ms,
     cpu_idle_pct:cpu?.pct??null,cpu_window_s:cpu?.window_s??null,script_turns:wf.script_turns,script_turn_max_ms:wf.script_turn_max_ms,
-    scripts_off:p.scripts===false?"--no-scripts":wf.scripts_off,page_errors:wf.page_errors,
+    scripts_off:p.scripts===false?"--no-scripts":wf.scripts_off,page_errors:wf.page_errors,missing_apis:parseScriptErrors(watch!.log).missing,
     skips_count:caps.liberalReport?wf.skips.length:null,skips:caps.liberalReport?wf.skips:null,chrome_top:wf.chrome_top,
     log_floods:wf.log_floods,log_flood_top:wf.log_flood_top,
     shot:wf.shot?(caps.shotAtEnd?"end":"first idle frame"):null,rss_peak_mb:rssPeak(watch!),wall_s:Math.round(watch!.wall*10)/10,
@@ -169,7 +176,7 @@ async function macPage(p:Page,row:Row,zip:string|null){
   if(watch!.signal&&!watch!.timedOut){row.state="crash";row.crash_reason=`signal ${watch!.signal}`;return;}
   if(watch!.rc!==0&&!watch!.timedOut){row.state="crash";row.crash_reason=firstError(watch!.log)??`exit ${watch!.rc}`;return;}
   row.state="ok";
-  if(p.scroll!==false){
+  if(p.scroll!==false&&!p.live_only){
     const sc=await run([...base,"--scroll-sweep","--idle-checks-only"],`${out}/logs/${p.id}.scroll.log`,null,host,o.env);
     const sf=parseScroll(sc.log);
     Object.assign(row,{scroll_latency_p50_ms:sf.latency_p50_ms,scroll_latency_p95_ms:sf.latency_p95_ms,
@@ -191,7 +198,7 @@ async function macPage(p:Page,row:Row,zip:string|null){
       if(ref){await Deno.writeFile(`${out}/shots/${p.id}-reference.png`,ref);
         row.layout_similarity=await pageSimilarity(await Deno.readFile(shot),ref,wf.chrome_top??m.reference.top??65);}
     }catch(e){row.layout_similarity=null;row.chrome_error=String(e).slice(0,160);}
-  } else if(chrome&&wf.shot){
+  } else if(chrome&&wf.shot&&!p.live_only){
     const top=wf.chrome_top??65,ref=`${out}/shots/${p.id}-chrome.png`,profile=await Deno.makeTempDir();
     try{
       await new Deno.Command(chrome,{args:["--headless=new",`--user-data-dir=${profile}`,"--disable-gpu","--hide-scrollbars","--force-device-scale-factor=1",
@@ -203,18 +210,76 @@ async function macPage(p:Page,row:Row,zip:string|null){
   }
 }
 
+/** The requests of a live_only run (replay.ts record mode): the document's chain of HTTP
+answers (status, and the next address with no query), counts of all requests by status class
+and host, then a picture of the page drawn from the record by the engine's CPU raster
+(tests/browser-wpt/reftest-render.ts of the host, replayed: no second fetch). The record holds
+the sites' bytes and header fields; it is deleted here and never written to the output. */
+async function recorded(p:Page,dir:string,width:number):Promise<Row>{
+  type Rec={url:string;status:number;statusText?:string;headers:[string,string][];file?:string;remote_ip?:string};
+  const recs:Rec[]=[];
+  try{for(const l of (await Deno.readTextFile(`${dir}/index.jsonl`)).split("\n").filter(Boolean))recs.push(JSON.parse(l));}catch{/* nothing recorded */}
+  const bare=(u:string)=>{try{const x=new URL(u);return x.origin+x.pathname;}catch{return u.slice(0,120);}};
+  const key=(u:string)=>{try{const x=new URL(u);x.hash="";return x.href;}catch{return u;}};
+  const chain:{url:string;status:number;location?:string;content_type?:string}[]=[];
+  let at=key(urlOf(p));
+  for(let hop=0;hop<10;hop++){
+    const e=recs.find(x=>key(x.url)===at);if(!e)break;
+    const h=(n:string)=>e.headers.find(([k])=>k.toLowerCase()===n)?.[1];
+    const loc=h("location");
+    chain.push({url:bare(e.url),status:e.status,...(loc?{location:bare(new URL(loc,e.url).href)}:{}),...(h("content-type")?{content_type:h("content-type")!.split(";")[0]}:{})});
+    if(!(e.status>=300&&e.status<400&&loc))break;
+    at=key(new URL(loc,e.url).href);
+  }
+  const byClass:Record<string,number>={},hosts:Record<string,number>={};
+  for(const e of recs){const c=`${Math.floor(e.status/100)}xx`;byClass[c]=(byClass[c]??0)+1;try{const hn=new URL(e.url).hostname;hosts[hn]=(hosts[hn]??0)+1;}catch{/* not a URL */}}
+  const row:Row={http_chain:chain,requests:recs.length,requests_by_status:byClass,request_hosts:hosts};
+  const render=host+"../../../tests/browser-wpt/reftest-render.ts";
+  try{await Deno.stat(render);}catch{row.picture_error="the host has no tests/browser-wpt/reftest-render.ts";await Deno.remove(dir,{recursive:true}).catch(()=>{});return row;}
+  // Textnaut's fetch resolves names itself, so the record has no addresses; the picture run's
+  // host asks Deno.resolveDns and replay.ts answers from remote_ip. One A lookup per host (DNS only).
+  const ips=new Map<string,string>();
+  for(const hn of Object.keys(hosts))try{const a=await Deno.resolveDns(hn,"A");if(a.length)ips.set(hn,a[0]);}catch{/* no address */}
+  for(const e of recs)if(!e.remote_ip)try{const ip=ips.get(new URL(e.url).hostname);if(ip)e.remote_ip=ip;}catch{/* not a URL */}
+  const files:{name:string;data:Uint8Array}[]=[],entries:Record<string,unknown>[]=[];
+  for(const e of recs){
+    const ent:Record<string,unknown>={url:e.url,status:e.status,statusText:e.statusText??"",headers:e.headers.filter(([k])=>!/^(content-encoding|content-length|transfer-encoding|set-cookie)$/i.test(k)),...(e.remote_ip?{remote_ip:e.remote_ip}:{})};
+    if(e.file){const name=`bodies/${e.file}`;files.push({name,data:await Deno.readFile(`${dir}/${e.file}`)});ent.body=name;}
+    entries.push(ent);
+  }
+  files.push({name:"manifest.json",data:new TextEncoder().encode(JSON.stringify({entries}))});
+  const zip=`${dir}/replay.zip`,job=`${dir}/job.jsonl`,shot=`${p.id}-foafnaut.png`;
+  await Deno.writeFile(zip,await writeZip(files));
+  await Deno.writeTextFile(job,JSON.stringify({url:urlOf(p),width,height:Number((p.viewport??spec.defaults.viewport).split("x")[1]),file:shot})+"\n");
+  const pic=await run([...DENO_RUN,"--preload",REPLAY,render,"--native-engine",engine,"--list",job,"--out",`${out}/shots`],`${out}/logs/${p.id}.picture.log`,null,host,{REALPAGES_REPLAY:zip});
+  const done=pic.log.split("\n").filter(l=>l.startsWith("__done ")).at(-1);
+  const d=done?JSON.parse(done.slice(7)):null;
+  Object.assign(row,{picture:d?.status==="ok"?`shots/${shot}`:null,picture_status:d?.status??(pic.timedOut?"timeout":`exit ${pic.rc}`),picture_ms:d?.ms??null,
+    picture_message:d?.message?String(d.message).slice(0,200):null,picture_replay:replayOf(pic.log),
+    picture_skipped:Array.isArray(d?.skipped)?d.skipped.slice(0,20):null,picture_script_errors:Array.isArray(d?.scriptErrors)?d.scriptErrors:null,
+    picture_script_instructions:d?.scriptCost?.instructions??null});
+  // Local diagnosis only (never in CI): REALPAGES_KEEP_RECORD=DIR keeps the replay zip, so the page
+  // can be studied again with no second fetch. It holds the site's bytes: do not commit or publish it.
+  const keep=Deno.env.get("REALPAGES_KEEP_RECORD");
+  if(keep){await Deno.mkdir(keep,{recursive:true});await Deno.copyFile(zip,`${keep}/${p.id}.zip`);}
+  await Deno.remove(dir,{recursive:true}).catch(()=>{});
+  return row;
+}
+
 async function linuxPage(p:Page,row:Row,zip:string|null){
-  const o=offline(zip);
+  const record=!zip&&p.live_only?await Deno.makeTempDir({prefix:"realpages-record-"}):null;
+  const o=record?{flags:["--preload",REPLAY],env:{REALPAGES_RECORD:record}}:offline(zip);
   const [w]=(p.viewport??spec.defaults.viewport).split("x").map(Number);
-  const cmd=[deno,"run",...o.flags,"--no-prompt","--allow-read","--allow-ffi","--allow-net","--allow-env",`--import-map=${host}textnaut/import_map.json`,
-    host+"textnaut/textnaut.ts","--dump","--width",String(Math.max(40,Math.round(w/8))),"--timing","--engine",engine,...(p.scripts===false?["--no-scripts"]:[]),urlOf(p)];
+  const cmd=[deno,"run",...o.flags,"--no-prompt","--allow-read","--allow-ffi","--allow-net","--allow-env",...(record?[`--allow-write=${record}`]:[]),`--import-map=${host}textnaut/import_map.json`,
+    host+"textnaut/textnaut.ts","--dump","--width",String(Math.max(40,Math.round(w/8))),"--timing","--verbose","--engine",engine,...(p.scripts===false?["--no-scripts"]:[]),urlOf(p)];
   let r:Run|undefined;
-  for(let attempt=1;attempt<=retries+1;attempt++){
+  const tries=p.live_only?0:retries;
+  for(let attempt=1;attempt<=tries+1;attempt++){
     row.attempts=attempt;
     r=await run(cmd,`${out}/logs/${p.id}.textnaut.log`,"timing: engine",host,o.env);
     const tf=parseTextnaut(r.log);
     if(zip||!(r.rc!==0&&!r.timedOut&&tf.refused&&FETCH_FAILURE.test(tf.refused)))break;
-    if(attempt===retries+1){row.state="unreachable";row.unreachable_reason=tf.refused;return;}
+    if(attempt===tries+1){row.state="unreachable";row.unreachable_reason=tf.refused;if(record)Object.assign(row,await recorded(p,record,w));return;}
     await new Promise(res=>setTimeout(res,5000*attempt));
   }
   const tf=parseTextnaut(r!.log);
@@ -222,11 +287,19 @@ async function linuxPage(p:Page,row:Row,zip:string|null){
     rows:tf.rows,links:tf.links,scripts_off:p.scripts===false?"--no-scripts":tf.scripts==="off"?"off":null,
     ...logFloods(r!.log),cpu_s:r!.samples.length?r!.samples[r!.samples.length-1][1]:null,rss_peak_mb:rssPeak(r!),wall_s:Math.round(r!.wall*10)/10,refused:tf.refused,
     ...(zip?{replay:replayOf(r!.log)}:{})});
+  const se=parseScriptErrors(r!.log);
+  Object.assign(row,{page_errors:se.errors,page_error_top:se.top,missing_apis:se.missing,
+    site_refusal:siteRefusal(r!.log.split("\n").filter(l=>!/^(page|settle|timing|textnaut): /.test(l)).join("\n"))});
+  if(record)Object.assign(row,await recorded(p,record,w));
+  // The site's answer: a document status of 400 or more, or words that refuse this browser.
+  const docStatus=(row.http_chain as {status:number}[]|undefined)?.at(-1)?.status;
+  if(docStatus!==undefined&&docStatus>=400)row.site_refused=`HTTP ${docStatus}`;
+  else if((row.site_refusal as unknown[]).length)row.site_refused=(row.site_refusal as {kind:string}[]).map(x=>x.kind).join(",");
   if(r!.timedOut){row.state="timeout";return;}
   if(r!.signal){row.state="crash";row.crash_reason=`signal ${r!.signal}`;return;}
   // A refusal is the browser's answer (exit 1 with a reason), not a crash; any other exit is.
   if(r!.rc!==0&&!tf.refused){row.state="crash";row.crash_reason=firstError(r!.log)??`exit ${r!.rc}`;return;}
-  row.state=tf.refused?"refused":"ok";
+  row.state=tf.refused?"refused":row.site_refused?"site-refused":"ok";
 }
 
 const started=new Date().toISOString();
@@ -236,14 +309,14 @@ for(const p of pages){
   const t=performance.now();
   const zip=await snapshotOf(p);
   if(zip)row.snapshot=zip.slice(zip.lastIndexOf("/")+1);
-  const why=snapshots?(p.url.startsWith("lab:")||zip?null:"no snapshot"):await reachable(urlOf(p));
+  const why=snapshots?(p.url.startsWith("lab:")||zip?null:"no snapshot"):p.live_only?null:await reachable(urlOf(p));
   if(why){row.state="unreachable";row.unreachable_reason=why;}
   else if(platform==="macos")await macPage(p,row,zip);else await linuxPage(p,row,zip);
   row.crashed=row.state==="crash";
   row.verdict=platform==="macos"?verdictOf({crashed:row.crashed as boolean,unreachable:row.state==="unreachable",first_frame_s:(row.first_frame_s??null) as number|null,
     prims:(row.prims??null) as number|null,scroll_latency_p95_ms:(row.scroll_latency_p95_ms??null) as number|null,cpu_idle_pct:(row.cpu_idle_pct??null) as number|null,
     script_turn_max_ms:(row.script_turn_max_ms??null) as number|null})
-    :row.state==="ok"?((row.first_frame_s as number)>10?"slow":"usable"):row.state==="refused"?"blank":row.state;
+    :row.state==="ok"?((row.first_frame_s as number)>10?"slow":"usable"):row.state==="refused"||row.state==="site-refused"?"blank":row.state;
   row.over_budget=overBudget(row,{...spec.defaults.budgets,...p.budgets});
   rows.push(row);
   console.log(`${p.id}: ${row.verdict} (${row.state}) in ${Math.round((performance.now()-t)/1000)} s`+(row.crash_reason?`: ${row.crash_reason}`:""));

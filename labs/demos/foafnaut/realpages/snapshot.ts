@@ -148,7 +148,8 @@ async function foafnautRequests(p:Page):Promise<{entries:Entry[];bodies:Map<stri
 
 const today=new Date().toISOString().slice(0,10).replaceAll("-","");
 let total=0;
-for(const p of spec.pages.filter(p=>!p.url.startsWith("lab:")&&!p.snapshot&&(!only||only.includes(p.id)))){
+// A live_only page is never snapshotted (issue 1600: the site's terms and robots.txt).
+for(const p of spec.pages.filter(p=>!p.url.startsWith("lab:")&&!p.snapshot&&!(p as {live_only?:boolean}).live_only&&(!only||only.includes(p.id)))){
   const fetchedAt=new Date().toISOString();
   const deno=chromeDocument?[]:await denoChain(p.url) as (Entry&{_data?:Uint8Array})[];
   const c=await capture(p);

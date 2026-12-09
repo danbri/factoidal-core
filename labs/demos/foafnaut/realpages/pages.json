@@ -1,5 +1,5 @@
 {
- "note": "Real pages of the survey: URLs only (no page content here). Snapshots for offline runs (snapshot.ts) are vendored in danbri/factoidal-builds third_party/realpages/<site>/, with the licence and attribution given here. lab: URLs are pages of this lab. viewport is WIDTHxHEIGHT in CSS px at scale 1; mobile rows give Chrome an iPhone user agent (Foafnaut sends its own). scripts:false runs with --no-scripts. budgets: the goal for each summary field; a page over a budget is listed, not failed. A page's own budgets override the defaults. snapshot: the id of another page whose snapshot this page uses (the same URL).",
+ "note": "Real pages of the survey: URLs only (no page content here). Snapshots for offline runs (snapshot.ts) are vendored in danbri/factoidal-builds third_party/realpages/<site>/, with the licence and attribution given here. lab: URLs are pages of this lab. viewport is WIDTHxHEIGHT in CSS px at scale 1; mobile rows give Chrome an iPhone user agent (Foafnaut sends its own). scripts:false runs with --no-scripts. budgets: the goal for each summary field; a page over a budget is listed, not failed. A page's own budgets override the defaults. snapshot: the id of another page whose snapshot this page uses (the same URL). live_only: no snapshot is made or vendored, the page is left out of offline runs, gets no probe fetch and no retry (one load a run). on_request: the page runs only when --only names it.",
  "defaults": {
   "viewport": "1280x800",
   "budgets": {
@@ -174,6 +174,42 @@
    },
    "licence": "copyright W3C and the page's author; W3C site (https://www.w3.org/copyright/); public page vendored as fair use for testing",
    "attribution": "Max Froumentin, W3C, https://www.w3.org/People/maxf/"
+  },
+  {
+   "id": "live-youtube-watch",
+   "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+   "note": "Video target (issue 1600): a public watch page (\"Me at the zoo\", 2005). robots.txt allows /watch for all agents; the terms forbid automated access except search engines and written permission. Player path: MSE, canPlayType, isTypeSupported, the video element.",
+   "live_only": true,
+   "on_request": true,
+   "scroll": false,
+   "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
+  },
+  {
+   "id": "live-instagram-login",
+   "url": "https://www.instagram.com/accounts/login/",
+   "note": "Social login target (issue 1600). No login, no credentials, no form submitted. robots.txt: User-agent * Disallow /; Meta's Automated Data Collection Terms apply.",
+   "live_only": true,
+   "on_request": true,
+   "scroll": false,
+   "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
+  },
+  {
+   "id": "live-x-login",
+   "url": "https://x.com/i/flow/login",
+   "note": "Social login target (issue 1600). No login, no credentials, no form submitted. robots.txt: User-agent * Disallow /; the terms forbid crawling without written consent.",
+   "live_only": true,
+   "on_request": true,
+   "scroll": false,
+   "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
+  },
+  {
+   "id": "live-facebook-login",
+   "url": "https://www.facebook.com/login/",
+   "note": "Social login target (issue 1600). No login, no credentials, no form submitted. robots.txt: User-agent * Disallow /; Meta's Automated Data Collection Terms apply.",
+   "live_only": true,
+   "on_request": true,
+   "scroll": false,
+   "licence": "no snapshot (live only); nothing of the page is kept but the summary and a picture in a 7-day artifact"
   }
  ]
 }

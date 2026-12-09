@@ -4,7 +4,7 @@
 // for the test (no page content). The survey itself runs live pages: realpages_check.ts and
 // factoidal-builds' realpages.yml.
 import {strict as assert} from "node:assert";
-import {cpuShare,FETCH_FAILURE,overBudget,parseScroll,parseTextnaut,parseWatch,psSeconds,verdictOf} from "./realpages/metrics.ts";
+import {cpuShare,FETCH_FAILURE,overBudget,parseScriptErrors,parseScroll,parseTextnaut,parseWatch,psSeconds,siteRefusal,verdictOf} from "./realpages/metrics.ts";
 import {crop,decodePNG,ssim} from "./realpages/visual.ts";
 import {findings,markdown,trendRows,TREND_COLUMNS,type Summary} from "./realpages/compare.ts";
 import {pngOf} from "./png_write.ts";
@@ -140,4 +140,30 @@ Deno.test("snapshot ZIP: written, read back, the same bytes for the same files",
   assert(zip.length<big.length/10,"text is deflated");
   for(const f of files)assert.deepEqual(back.get(f.name),f.data,f.name);
   assert.deepEqual(await writeZip(files),zip,"deterministic");
+});
+
+Deno.test("parseScriptErrors counts messages and the names they show missing (issue 1600)", ()=>{
+  const log=["settle: start net=[] fetches=[]",
+    "page: Uncaught ReferenceError: solveSimpleChallenge is not defined",
+    "page: Uncaught TypeError: Cannot read properties of undefined (reading 'isTypeSupported')",
+    "page: script data:text/javascript;base64,cmVx== was not supplied",
+    "page: script data:application/x-javascript; charset=utf-8;base64,Oy8q== was not supplied",
+    "textnaut: … the line above repeated 3 more times in 0.0 s",
+    "page: module script 12 is not run",
+    "page: halted: step budget exhausted",
+    "page: hello from the page"].join("\n");
+  const r=parseScriptErrors(log);
+  assert.equal(r.errors,9);
+  const names=Object.fromEntries(r.missing.map(m=>[m.name,m.count]));
+  assert.equal(names["solveSimpleChallenge"],1);
+  assert.equal(names["isTypeSupported"],1);
+  assert.equal(names["data: script URL"],5);
+  assert.equal(names["module script"],1);
+  assert.ok(r.top.some(t=>t.message==="script data:… was not supplied"&&t.count===5));
+});
+
+Deno.test("siteRefusal names a bot check and an unsupported browser page", ()=>{
+  assert.deepEqual(siteRefusal("Our systems have detected unusual traffic from your computer network. Not a robot?").map(x=>x.kind),["captcha","bot-check"]);
+  assert.deepEqual(siteRefusal("This browser is no longer supported. Please switch to a supported browser.").map(x=>x.kind),["unsupported-browser"]);
+  assert.deepEqual(siteRefusal("Log into Facebook Email or mobile number Password"),[]);
 });

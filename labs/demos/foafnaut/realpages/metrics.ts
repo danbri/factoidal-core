@@ -126,3 +126,55 @@ export function overBudget(row:Record<string,unknown>,budgets:Budgets):string[]{
   }
   return out;
 }
+
+/** Page script errors of a run (Textnaut `--verbose` lines `page: ...`; run_html.ts lines with
+`Uncaught`), counted by message, and the names they show to be missing: `X is not defined`
+(a global), `X is not a function` and `X is not a constructor` (a member or a global), and
+`Cannot read properties of undefined (reading 'X')` (the member read from a missing object).
+A name is a hint to a missing API, not a proof: a page's own code can throw the same errors. */
+export type ScriptErrors={errors:number;top:{message:string;count:number}[];missing:{name:string;kind:string;count:number}[]};
+export function parseScriptErrors(log:string):ScriptErrors{
+  const msgs=new Map<string,number>(),missing=new Map<string,{name:string;kind:string;count:number}>();
+  let errors=0;
+  // The console gate collapses repeats ("… the line above repeated N more times"): they count.
+  let last:{m:string;hits:[string,string][]}|null=null;
+  const add=(m:string,hits:[string,string][],n:number)=>{
+    errors+=n;msgs.set(m,(msgs.get(m)??0)+n);
+    for(const [name,kind] of hits){const k=`${name}\u0000${kind}`;const e=missing.get(k)??{name,kind,count:0};e.count+=n;missing.set(k,e);}
+  };
+  for(const raw of log.replace(/\u001b\[[0-9;]*m/g,"").split("\n")){
+    const rep=/the line above repeated (\d+) more times/.exec(raw);
+    if(rep){if(last)add(last.m,last.hits,Number(rep[1]));continue;}
+    if(!raw.startsWith("page: ")&&!/Uncaught /.test(raw)){if(raw.trim())last=null;continue;}
+    const line=raw.replace(/^page: /,"");
+    if(!(raw.startsWith("page: ")&&/(Error|Uncaught|not defined|not a function|not a constructor|Cannot read|not supported|not implemented|was not supplied|is not run|halted)/.test(line))&&!/Uncaught /.test(raw)){last=null;continue;}
+    const m=line.replace(/data:[^,]*,\S+/g,"data:…").replace(/\s+/g," ").trim().slice(0,160);
+    const hits:[string,string][]=[];
+    for(const r of line.matchAll(/([A-Za-z_$][\w$.]*) is not defined/g))hits.push([r[1],"not defined"]);
+    for(const r of line.matchAll(/([A-Za-z_$][\w$.]*) is not a (function|constructor)/g))hits.push([r[1],`not a ${r[2]}`]);
+    for(const r of line.matchAll(/Cannot read properties of (?:undefined|null) \(reading '([^']+)'\)/g))hits.push([r[1],"read of missing object"]);
+    for(const r of line.matchAll(/([A-Za-z_$][\w$.]*) is not (?:supported|implemented)/g))hits.push([r[1],"not supported"]);
+    // A script the host did not hand to the engine: counted by URL scheme (data: URLs on facebook.com).
+    for(const r of line.matchAll(/^script ([a-z][a-z0-9+.-]*):.*? was not supplied/g))hits.push([`${r[1]}: script URL`,"script not supplied"]);
+    if(/^module script \d+ is not run/.test(line))hits.push(["module script","not run"]);
+    add(m,hits,1);last={m,hits};
+  }
+  return {errors,top:[...msgs].sort((a,b)=>b[1]-a[1]).slice(0,12).map(([message,count])=>({message,count})),
+    missing:[...missing.values()].sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name)).slice(0,40)};
+}
+
+/** Words of a page that say the site refused this browser: a block page, an "unsupported
+browser" page, a CAPTCHA or a bot check, a page that asks for JavaScript. Each class once, with
+the first text that matched. Read from the text the page shows (Textnaut's dump). */
+const REFUSALS:[string,RegExp][]=[
+  ["unsupported-browser",/(browser (?:is|isn't|is not) (?:not )?supported|unsupported browser|update your browser|switch to a supported browser|upgrade (?:to )?a (?:modern|supported) browser)/i],
+  ["javascript-required",/((?:enable|turn on) javascript|javascript is (?:disabled|required|not available)|requires javascript)/i],
+  ["captcha",/(captcha|are you a robot|not a robot|verify (?:you are|you're) (?:a )?human|prove you(?:'re| are) human)/i],
+  ["bot-check",/(unusual traffic|automated (?:queries|requests|access)|suspicious activity|access denied|request blocked|blocked by|checking your browser|just a moment)/i],
+  ["error-page",/(something went wrong|try again later|page isn't available|page not found|sorry, (?:this|that) page)/i],
+];
+export function siteRefusal(text:string):{kind:string;text:string}[]{
+  const out:{kind:string;text:string}[]=[];
+  for(const [kind,re] of REFUSALS){const m=re.exec(text);if(m)out.push({kind,text:text.slice(Math.max(0,m.index-40),m.index+m[0].length+40).replace(/\s+/g," ").trim()});}
+  return out;
+}
