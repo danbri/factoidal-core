@@ -790,8 +790,6 @@ def animationAccess (dom : Arena) (base : Answers) (prev : Option Answers) (cand
     sheet := fun _ => (base 0 25 "").getD ""
     longhands := L4Factoidal.Rendering.Animation.Css.longhandsOf }
 
-/-- What keeps the render from compositing the page's animations, apart from the
-animations themselves: a script listens for their events, or the host does not composite. -/
 /-- The user activation of window `key` (HTML §6.4.3, one state per Window): 0 is the page,
 another key the auxiliary navigable of `window.open` (`Hosts.Dom.traversableOf`). -/
 def Host.activationOf (h : Host) (key : Nat) : L4Factoidal.HTML.UserActivation.State :=
@@ -813,6 +811,8 @@ theorem Host.setActivation_page (h : Host) (k : Nat) (st : L4Factoidal.HTML.User
   unfold Host.setActivation Host.activationOf
   simp [hk]
 
+/-- What keeps the render from compositing the page's animations, apart from the
+animations themselves: a script listens for their events, or the host does not composite. -/
 def Host.compositorBlock (h : Host) : Bool := h.reads.animEvents || !h.compositorHost
 
 /-- The animations as the compositor checks see them: on a page whose host composites
@@ -2270,7 +2270,7 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
         -- (`HTML.WindowOpen`; HTML §7.3.1.7 step 8)
         let now := h.time.sync h.loop.clock
         -- the window is the one of the asking document (`a 0`, 0 for the page)
-        let key := h.dom.traversableOf (Hosts.Dom.nodeDoc h.dom.dom (a 0))
+        let key := Hosts.Dom.traversableOf h.dom (Hosts.Dom.nodeDoc h.dom.dom (a 0))
         let ds := if a 1 == 170 || a 1 == 163 then
           { h.dom with transientActive := L4Factoidal.HTML.UserActivation.isActive (h.activationOf key) now, consumeActivation := false }
           else h.dom
@@ -2371,7 +2371,7 @@ def serveExtra (mem : Nat) (mo nm : String) (args : Array Value) (h : Host) (st 
     if a 0 == 207 then
       -- User activation is the state of the window whose script asks (flags: its document,
       -- 0 for the page; `Hosts.Dom.traversableOf`), lent to the call as the page's.
-      let key := h.dom.traversableOf (Hosts.Dom.nodeDoc h.dom.dom (a 1))
+      let key := Hosts.Dom.traversableOf h.dom (Hosts.Dom.nodeDoc h.dom.dom (a 1))
       let (web, st, r) := Hosts.WebApi.serve mem args { h.web with activation := h.activationOf key } st h.dom.dom (h.time.sync h.loop.clock)
       ({ h with web := { web with activation := h.web.activation } }.setActivation key web.activation, st, r)
     else
