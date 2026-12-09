@@ -139,6 +139,10 @@ struct Shared {
     posted_size: Option<(f64, f64, f64)>,
     /// When the UI thread last posted a tick.
     ui_posted: Option<Instant>,
+    /// The message the render thread works on now and when it started it (`tick:WAKE`,
+    /// `input:KIND`, `timer`), for the stall record; and whether the stall was reported.
+    busy: Option<(Instant, &'static str)>,
+    busy_reported: bool,
     /// The record name of the last input posted since the last tick was posted (`input:KIND`).
     input_since_tick: Option<&'static str>,
     /// Ticks posted since the start.
@@ -201,6 +205,9 @@ impl<I: Send + 'static> Async<I> {
     /// has the focus, HOST_ACTION when an action waits (`take_host_action`), FIELD_CHANGED when
     /// the copy of the address field changed (`field`).
     pub fn tick(&self, facts: TickFacts) -> u32 {
+        if let Some(line) = self.with(|s| stall_record(s, Instant::now())) {
+            eprintln!("{line}");
+        }
         let post = self.with(|s| {
             let posted_wake = s.facts.wake;
             s.facts = facts;
@@ -332,6 +339,38 @@ fn publish<T: Target>(target: &mut T, shared: &Mutex<Shared>, bits: u32) {
     }
 }
 
+/// A render thread message longer than this is reported by the UI thread while it runs
+/// (`bubblepopRenderBusy`), so that a log shows a render thread that does not answer and what it
+/// works on (issue 1553: with `-BubblePopTrace 1` the records stopped after 0.6 s; cause unknown).
+const STALL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The stall record, once for each long message.
+fn stall_record(s: &mut Shared, now: Instant) -> Option<String> {
+    let (since, doing) = s.busy?;
+    let ms = now.duration_since(since).as_secs_f64() * 1000.0;
+    if s.busy_reported || ms < STALL.as_secs_f64() * 1000.0 {
+        return None;
+    }
+    s.busy_reported = true;
+    Some(format!("{{\"bubblepopRenderBusy\":{{\"ms\":{ms:.0},\"doing\":\"{doing}\"}}}}"))
+}
+
+/// Marks the start (Some) or the end (None) of a render thread message; at the end of a long one,
+/// its record (`bubblepopRenderBusyEnded`).
+fn mark_busy(shared: &Mutex<Shared>, doing: Option<&'static str>) -> Option<String> {
+    let mut s = shared.lock().unwrap();
+    let now = Instant::now();
+    let ended = match (doing, s.busy) {
+        (None, Some((since, what))) if now.duration_since(since) >= STALL => Some(format!(
+            "{{\"bubblepopRenderBusyEnded\":{{\"ms\":{:.0},\"doing\":\"{what}\"}}}}",
+            now.duration_since(since).as_secs_f64() * 1000.0)),
+        _ => None,
+    };
+    s.busy = doing.map(|d| (now, d));
+    s.busy_reported = false;
+    ended
+}
+
 /// A timer tick is made only when the UI thread posted no tick for this long (its display link
 /// is off); else the display ticks poll.
 const UI_QUIET: std::time::Duration = std::time::Duration::from_millis(100);
@@ -377,6 +416,7 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
                     continue;
                 }
                 let mut facts = shared.lock().unwrap().facts;
+                mark_busy(shared, Some("timer"));
                 let now = target.clock();
                 facts.now = now;
                 facts.target = now + TIMER_FRAME.as_secs_f64();
@@ -395,6 +435,8 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
             Some(Message::Stop) => break,
             Some(Message::Tick) => {
                 timer_again = false;
+                let wake = shared.lock().unwrap().facts.wake;
+                mark_busy(shared, Some(if wake == "first" { "tick:first" } else { "tick" }));
                 let facts = shared.lock().unwrap().facts;
                 let bits = target.tick(&facts);
                 publish(target, shared, bits);
@@ -407,6 +449,7 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
             }
             Some(Message::Input(input, posted)) => {
                 let waited = start.duration_since(posted).as_secs_f64() * 1000.0;
+                mark_busy(shared, Some(T::input_name(&input)));
                 let bits = target.input(input);
                 // An input's answer does not say whether the loop keeps ticking: `wanted` (set
                 // when the input was posted) asks for the tick that shows its result.
@@ -418,6 +461,9 @@ fn run<T: Target, R: Fn(String)>(target: &mut T, shared: &Mutex<Shared>, message
                     s.stats.queue_wait_ms_max = waited;
                 }
             }
+        }
+        if let Some(line) = mark_busy(shared, None) {
+            record(line);
         }
         // A timer tick that asked for more runs again a frame later (the display link may be off);
         // else the loop's next background time.
@@ -669,6 +715,20 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(engine_ticks(&log), 2, "the retry ran");
         assert_ne!(a.shared.lock().unwrap().stats.presented, 0);
+    }
+
+    #[test]
+    fn a_long_render_message_is_reported_once_while_it_runs() {
+        let start = Instant::now();
+        let mut s = Shared { busy: Some((start, "tick:first")), ..Shared::default() };
+        assert_eq!(stall_record(&mut s, start + Duration::from_millis(500)), None);
+        let line = stall_record(&mut s, start + Duration::from_millis(2500)).unwrap();
+        assert_eq!(line, "{\"bubblepopRenderBusy\":{\"ms\":2500,\"doing\":\"tick:first\"}}");
+        assert_eq!(stall_record(&mut s, start + Duration::from_millis(3000)), None, "once");
+        let shared = Mutex::new(Shared { busy: Some((Instant::now() - Duration::from_secs(3), "input:touch")),
+            ..Shared::default() });
+        assert!(mark_busy(&shared, None).unwrap().contains("\"doing\":\"input:touch\""));
+        assert!(mark_busy(&shared, Some("timer")).is_none());
     }
 
     #[test]

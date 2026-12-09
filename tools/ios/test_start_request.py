@@ -442,6 +442,24 @@ for name in ("create", "destroy", "tick", "touch", "pan", "key", "long_press", "
     if f"bpk_async_{name}(" not in host_async:
         check(f"view host exports bpk_async_{name}", False)
 
+# Issue 1553: with -BubblePopTrace 1 the async host wrote no frame records; the option now turns
+# the trace of the Rust frame loop on, before the render thread starts. Scripted touches
+# (-BubblePopTaps) go to the async loop by the path of real touches.
+trace_options = view[view.index("- (void)readTraceOptions {"):]
+trace_options = trace_options[:trace_options.index("\n}\n") + 3]
+check("-BubblePopTrace 1 turns on the frame trace of the async host's frame loop",
+      "bpk_view_set_trace(_host, 1)" in trace_options
+      and "extern void bpk_view_set_trace(ViewHost *, uint32_t on);" in view
+      and view.index("[self readTraceOptions];") < view.index("- (BOOL)startAsync {"))
+pointer = view[view.index("- (void)pointer:(BubblePopTouchKind)kind at:(CGPoint)point"):]
+pointer = pointer[:pointer.index("\n}\n") + 3]
+scripted = view[view.index("- (void)scriptedTouch:(NSDictionary *)e {"):]
+scripted = scripted[:scripted.index("\n}\n") + 3]
+check("a scripted touch takes the path of a real touch to the async loop",
+      "[self pointer:kind at:" in scripted and "scripted:YES]" in scripted
+      and "bpk_async_touch(_async, (uint32_t)kind, point.x, point.y, timestamp, taps)" in pointer
+      and "[self wakeAsync];" in pointer)
+
 if args.runtime:
     import tomllib
 

@@ -175,6 +175,9 @@ struct ViewHost {
     shader_test: Option<gpu::ShaderTest>,
     /// `desired_maximum_frame_latency` of the surface (`bpk_view_set_frame_latency`).
     frame_latency: u32,
+    /// `-BubblePopTrace 1`: the frame loop writes a `native-html-frame` record for each render
+    /// call and a `native-html-script` record for each presentation turn (`bpk_view_set_trace`).
+    pub(crate) trace: bool,
     /// The texture pool bound in MiB (`bpk_view_set_texture_pool`); 0, no pool.
     texture_pool_mib: u32,
     /// `nextZoomUnit` of the last render reply (the zoom unit the engine gives for the next
@@ -381,6 +384,7 @@ extern "C" fn bpk_view_create() -> *mut ViewHost {
         timing: [0.0; TIMING_VALUES],
         shader_test: None,
         frame_latency: IOS_FRAME_LATENCY,
+        trace: false,
         texture_pool_mib: 0,
         next_zoom_unit: 0,
         frame_class: Vec::new(),
@@ -990,6 +994,14 @@ unsafe extern "C" fn bpk_view_shader_test(view: &ViewHost, text: *mut c_char, ca
         }
     }
     i32::from(applied)
+}
+
+/// Turns the frame trace of the frame loop on (1) or off (0): the records that
+/// `labs/demos/foafnaut/tools/trace_to_perfetto.py` reads (issue 1553: the async host wrote none).
+/// Call before `bpk_async_create` or `bpk_loop_create`.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn bpk_view_set_trace(view: &mut ViewHost, on: u32) {
+    view.trace = on != 0;
 }
 
 /// Sets `desired_maximum_frame_latency` of the surface for the frames that follow: 1, 2 or 3

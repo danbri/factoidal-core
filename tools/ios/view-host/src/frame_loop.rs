@@ -104,6 +104,11 @@ pub struct FrameLoop {
     /// `now_seconds` and the process CPU ms when the loop went idle (for `bubblepopIdleEnded`).
     idle_since: f64,
     idle_cpu_ms: f64,
+    /// The frame trace (`bpk_view_set_trace`): records for each render call and script turn.
+    trace: bool,
+    trace_frame: u64,
+    /// `now_seconds` at create: the origin of the trace times (`created` restarts at a navigation).
+    trace_origin: f64,
     /// Why the current tick came (`policy::idle_ended_record`); the async host sets it before
     /// each tick (`note_wake`), a host that calls `bpk_loop_tick` directly leaves "host".
     wake: &'static str,
@@ -344,10 +349,16 @@ impl FrameLoop {
         let advance = elapsed.saturating_sub(self.script_clock);
         let full = !self.full_turn_sent;
         let view = self.view;
+        let turn_started = now_seconds();
         let reply = unsafe {
             crate::bpk_view_script_presentation(&mut *view, advance, u8::from(full), width, height, zoom)
         };
         self.period.turns += 1;
+        if self.trace {
+            let now = now_seconds();
+            eprintln!("{}", policy::script_trace_record((now - self.trace_origin) * 1000.0, "presentation",
+                (now - turn_started) * 1000.0, advance));
+        }
         if let Some(turn) = take_json(reply, engine_free) {
             self.full_turn_sent = true;
             self.turn_this_tick = true;
@@ -721,6 +732,13 @@ impl FrameLoop {
             s.render += (end - render_start) * 1000.0;
         }
         self.split_line(result, (end - frame_start) * 1000.0, (end - render_start) * 1000.0);
+        if self.trace {
+            let page_clock = if self.session { self.page_ms(time) } else { 0 };
+            eprintln!("{}", policy::frame_trace_record((end - self.trace_origin) * 1000.0, self.trace_frame,
+                (end - frame_start) * 1000.0, (end - render_start) * 1000.0,
+                self.tick.start + self.tick.presentation + self.tick.network, page_clock, result, scale));
+            self.trace_frame += 1;
+        }
         if result == 2 {
             self.period.composite_same += 1;
         } else {
@@ -904,6 +922,9 @@ pub(crate) unsafe extern "C" fn bpk_loop_create(view: *mut ViewHost, html: *cons
         idle_since: 0.0,
         idle_cpu_ms: 0.0,
         wake: "host",
+        trace: host.trace,
+        trace_frame: 0,
+        trace_origin: now_seconds(),
         device: DeviceFacts::default(),
         host_action: false,
         split_lines: 0,

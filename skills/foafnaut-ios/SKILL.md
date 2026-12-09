@@ -588,7 +588,11 @@ ticks had also been the only retry of a first frame that did not present. Now th
 until the document has a presented frame (`Activity::starting`), and a failed render call or a tick
 that panicked is tried again after `RETRY_SECONDS` by the timer. Gate: `test_start_request.py
 --runtime` builds `async_loop.rs` with `frame_policy.rs`; 9e295a8cd broke it by a new import (trap
-above), found and fixed in the same issue.
+above), found and fixed in the same issue. Fourth item (2026-12-09): `-BubblePopTrace 1` wrote frame records only
+in the main-thread loop; the async loop now writes `native-html-frame` and `native-html-script` itself
+(`bpk_view_set_trace`, `frame_policy::frame_trace_record`). A render thread message of more than 2 s
+gives `bubblepopRenderBusy` (from the UI thread, while it runs, with `doing`: `tick:first`, `tick`,
+`timer`, `input:KIND`) and `bubblepopRenderBusyEnded`; use them before you guess why records stop.
 
 **Text input in page controls (2026-12-08, https://github.com/danbri/factoidal-core/issues/1473).**
 Owner, on the iPhone: "Settings field for Bookmarks Pod is tiny, not selectable, therefore no way to

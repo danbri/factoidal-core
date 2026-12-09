@@ -161,6 +161,7 @@ extern int32_t bpk_view_redraw(ViewHost *);
 // another value: no change), and read the value that the next frame uses. The view host's default
 // is 2.
 extern int32_t bpk_view_set_frame_latency(ViewHost *, uint32_t);
+extern void bpk_view_set_trace(ViewHost *, uint32_t on);
 extern uint32_t bpk_view_frame_latency(const ViewHost *);
 // nextZoomUnit of the last render reply (view-host/src/lib.rs): the zoom unit the engine gives for
 // the next frame when the request had animationZoomUnit; 0 when the reply had none.
@@ -1847,6 +1848,9 @@ static NSArray<NSDictionary *> *parseTouchScript(NSString *spec, NSString **erro
         BubblePopThreadCpu(_threadCpuLast, 0);
     }
     if (_trace) fprintf(stderr, "{\"bubblepopTrace\":{\"on\":true}}\n");
+    // The async host's frame loop writes the same records (issue 1553); before, only the
+    // main-thread loop below wrote them.
+    if (_trace && _host) bpk_view_set_trace(_host, 1);
     _snapshotTimes = @[@(kBubblePopSnapshotDefaultMs)];
     id spec = args[kSnapshotAtKey];
     if (!spec) return;
