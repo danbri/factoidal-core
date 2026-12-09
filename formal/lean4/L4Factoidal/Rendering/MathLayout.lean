@@ -410,12 +410,12 @@ def underOverLayout (s : Computed) (base : Placed) (under over : Option Placed) 
   return {out with height := ascent + descent, baseline := some baseline, lastBaseline := some baseline}
 
 /-- §3.3.6.1: an `mpadded` attribute resolved against the inner box's value `inner`: a length
-(negative clamped to 0 for sizes), a percentage of `inner`; absent or invalid: `inner`. -/
+(negative clamped to 0 for sizes); a percentage, absent or invalid: `inner` (MathML Core
+gives percentages no meaning here; WPT `mpadded-percentage-002.html`). -/
 def paddedValue (n : DOM.Node) (attr : String) (fontSize inner : Float) (size : Bool) : Float :=
   match CSS.mathLength (CSS.attrValue n attr) fontSize with
   | some (CSS.MathLen.px v) => if size then max 0 v else v
-  | some (CSS.MathLen.share p) => if size then max 0 (p*inner) else p*inner
-  | none => inner
+  | _ => inner
 
 /-- §3.3.6.2: `mpadded` around its inner row `row`: the requested inline size, line-ascent and
 line-descent, the content moved by `lspace` and up by `voffset`. Returns the fragment and its

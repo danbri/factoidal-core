@@ -4709,10 +4709,15 @@ left-to-right line. -/
 def mathUserAgent (dom : Dom) (id : Nat) : List (String × String × Bool) :=
   let n := dom.get id
   let name := n.lname
-  let common := [("writing-mode", "horizontal-tb", true), ("display", mathDisplay dom id n, false)]
+  -- the table parts keep the display of the cascade (its blockification of floats and
+  -- absolutely positioned boxes included)
+  let display := mathDisplay dom id n
+  let common := [("writing-mode", "horizontal-tb", true)] ++
+    (if ["inline-table", "table-row", "table-cell"].contains display then [] else [("display", display, false)])
   let own : List (String × String × Bool) :=
     if name == "math" then
-      [("direction", "ltr", false), ("text-indent", "0px", false), ("letter-spacing", "normal", false),
+      -- a valid `dir` is a presentational hint above the sheet's `direction: ltr`
+      [("direction", if (attrValue n "dir").toLower == "rtl" then "rtl" else "ltr", false), ("text-indent", "0px", false), ("letter-spacing", "normal", false),
        ("line-height", "normal", false), ("word-spacing", "normal", false), ("font-style", "normal", false),
        ("font-weight", "normal", false), ("math-shift", "normal", false), ("math-depth", "0", false),
        ("math-style", if (attrValue n "display").toLower == "block" then "normal" else "compact", false)]
