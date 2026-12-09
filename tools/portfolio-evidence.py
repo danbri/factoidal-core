@@ -99,7 +99,9 @@ DEMOS = [
                    ("Scalable Vector Graphics (SVG) 2", "https://www.w3.org/TR/SVG2/", "W3C SVG Working Group")],
      "limits": [{"text": "The computer algebra does not solve equations, integrate or factor, and gives no numeric "
                          "value for sin, exp or ln.", "issue": 1594},
-                {"text": "A formula is not yet edited by hand on the page.", "issue": 1595}]},
+                {"text": "A formula is not yet edited by hand on the page.", "issue": 1595},
+                {"text": "A range input is drawn as an empty box and takes no drag or arrow key; the page has "
+                         "buttons beside each one.", "issue": 1603}]},
     {"id": "08-sparql", "part": "Part 3. Built into the browser", "title": "A SPARQL query page",
      "listed": True,
      "text": "The browser includes a SPARQL query engine. The page foafnaut://sparql runs a query on a small "

@@ -14,6 +14,9 @@
 <standard page="05-forms.html" title="Forms that work" name="HTML Living Standard, forms" href="https://html.spec.whatwg.org/multipage/forms.html" by="WHATWG"/>
 <standard page="06-xslt4.xml" title="XSLT 4.0 in the browser" name="XSL Transformations (XSLT) Version 4.0" href="https://qt4cg.org/specifications/xslt-40/" by="W3C QT4 Community Group"/>
 <standard page="06-xslt4.xml" title="XSLT 4.0 in the browser" name="XML Path Language (XPath) 4.0" href="https://qt4cg.org/specifications/xquery-40/xpath-40.html" by="W3C QT4 Community Group"/>
+<standard page="09-equation.xml" title="An equation, from data to a plot" name="XSL Transformations (XSLT) Version 4.0" href="https://qt4cg.org/specifications/xslt-40/" by="W3C QT4 Community Group"/>
+<standard page="09-equation.xml" title="An equation, from data to a plot" name="Mathematical Markup Language (MathML) Version 3.0, Content Markup" href="https://www.w3.org/TR/MathML3/chapter4.html" by="W3C"/>
+<standard page="09-equation.xml" title="An equation, from data to a plot" name="Scalable Vector Graphics (SVG) 2" href="https://www.w3.org/TR/SVG2/" by="W3C SVG Working Group"/>
 <standard page="08-sparql.html" title="A SPARQL query page" name="SPARQL 1.1 Query Language" href="https://www.w3.org/TR/sparql11-query/" by="W3C"/>
 <chrome picture="img/06-xslt4-chrome.png"/>
 <!-- /evidence -->

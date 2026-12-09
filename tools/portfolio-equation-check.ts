@@ -54,22 +54,24 @@ check(html.includes("<b>34</b>"),"the exact sum for a = 1/2, b = -2, c = 1 (34) 
 const PROBE=`<script>(function(){function state(t){var g=null,m=null;`+
   `document.querySelectorAll("g[id^=plot-]").forEach(function(e){if(e.getAttribute("display")==="inline")g=e;});`+
   `document.querySelectorAll("div[id^=math-]").forEach(function(e){if(!e.hidden)m=e;});`+
-  `var b=document.getElementById("up-a").getBoundingClientRect();`+
+  `var b=document.getElementById("up-a").getBoundingClientRect(),r=document.getElementById("in-b").getBoundingClientRect();`+
   `console.log("probe "+JSON.stringify({t:t,plot:g&&g.id,points:g&&g.querySelectorAll("polyline")[1].getAttribute("points").slice(0,80),`+
-  `math:m&&m.id,a:document.getElementById("out-a").textContent,button:[b.left+b.width/2,b.top+b.height/2]}));}`+
-  `state("load");document.addEventListener("click",function(){state("click");});})();</script>`;
+  `math:m&&m.id,a:document.getElementById("out-a").textContent,button:[b.left+b.width/2,b.top+b.height/2],range:[r.left+r.width/2,r.top+r.height/2],`+
+  `b:document.getElementById("in-b").value,focus:document.activeElement&&document.activeElement.id}));}`+
+  `state("load");setTimeout(function(){state("late");},40);document.addEventListener("click",function(){state("click");});`+
+  `document.addEventListener("keyup",function(){state("key");});})();</script>`;
 const source=html.replace(/<\/body\s*>/i,PROBE+"</body>");
 const pageURL=new URL("09-equation.html",xmlPath).href;
 const call=(src:string,request:Record<string,unknown>)=>engine.scriptSession(src,request) as unknown as Turn;
-setScriptHost({start:async(src,u,resources)=>call(src,{action:"start",url:u,resources,width:W,height:H,zoomUnit:100,
-  layout:{url:u,textScalePercent:100,zoomUnit:100},engine:"bubblepop"})});
+setScriptHost({start:async(src,u,resources,encoding,mode={})=>call(src,{action:"start",url:u,resources,width:W,height:H,zoomUnit:100,
+  layout:{url:u,textScalePercent:100,zoomUnit:100,...mode},engine:"bubblepop",...(encoding?{encoding}:{})})});
 const page=await prepareHTML(engine,pageURL,undefined,source,{liberal:true});
 const script=page.script;
 if(!script){console.log(JSON.stringify({pass:false,error:"no script session"}));Deno.exit(1);}
 const logs:string[]=[],errors:string[]=[];
 const take=(t:Turn)=>{for(const l of t.logs??[])logs.push(String(l));for(const e of t.errors??[])errors.push(String(e).slice(0,300));page.applyTurn(t as never);};
 take(script.turn as unknown as Turn);
-for(let i=0;i<4;i++){take(call("",{action:"advance",session:script.session,ms:16}));
+for(let i=0;i<8;i++){take(call("",{action:"advance",session:script.session,ms:16}));
   const layout=page.takeLayoutChange();if(layout)take(call("",{action:"advance",session:script.session,ms:0,layout}));}
 const probes=()=>logs.filter(l=>l.startsWith("probe ")).map(l=>JSON.parse(l.slice(6)));
 
@@ -88,7 +90,8 @@ check(!!first&&first.plot==="plot-3-0-3"&&first.math==="math-3-0-3"&&first.a==="
   `the default combination is shown at load (got ${JSON.stringify(first)})`);
 
 // 3. Click "+" of the slider of a, at the button's centre.
-const [bx,by]=first?.button??[0,0];
+const late=probes().find(p=>p.t==="late");
+const [bx,by]=late?.button??[0,0];
 const {source:now,options:nowOptions}=page.request(W,H,{textScalePercent:100,zoomUnit:100});
 const node=engine.nodeAt(now,W,H,{...nowOptions,url:pageURL,x:Math.round(bx),y:Math.round(by)});
 check(typeof node==="number",`a node at the "+" button (${bx}, ${by})`);
@@ -101,14 +104,31 @@ check(!!second&&second.plot==="plot-4-0-3"&&second.math==="math-4-0-3"&&second.a
 check(!!second&&!!first&&second.points!==first.points,"the points of the shown curve change");
 check(errors.length===0,`no page script error (${errors.slice(0,3).join(" | ")})`);
 
+// Expected failure, https://github.com/danbri/factoidal-core/issues/1603: a click does not focus a
+// range input, and ArrowRight does not step its value. When it starts to (b goes from 0 to 1), this check
+// fails as a stale expected failure: then assert the step, the shown curve and the formulas.
+const [rx,ry]=late?.range??[0,0];
+const {source:now2,options:nowOptions2}=page.request(W,H,{textScalePercent:100,zoomUnit:100});
+const rangeNode=engine.nodeAt(now2,W,H,{...nowOptions2,url:pageURL,x:Math.round(rx),y:Math.round(ry)});
+let keyed:Record<string,unknown>|undefined;
+if(typeof rangeNode==="number"){
+  take(call("",{action:"click",session:script.session,node:rangeNode}));
+  take(call("",{action:"key",session:script.session,key:"ArrowRight"}));
+  for(let i=0;i<2;i++)take(call("",{action:"advance",session:script.session,ms:16}));
+  keyed=probes().find(p=>p.t==="key");
+}
+const rangeStepped=!!keyed&&keyed.b!=="0";
+check(!!keyed,"the key reached the page (keyup)");
+check(!rangeStepped,"STALE expected failure (issue 1603): ArrowRight now steps a range input; change this check to assert the step");
+
 // 4. The pictures differ inside the plot (the svg element: below the controls).
 let differ=0;
 for(let p=0;p<Math.min(before.length,after.length);p+=4)
   if(Math.abs(before[p]-after[p])+Math.abs(before[p+1]-after[p+1])+Math.abs(before[p+2]-after[p+2])>48)differ++;
-check(differ>500,`the pictures before and after the click differ (${differ} pixels)`);
+check(differ>3000,`the pictures before and after the click differ (${differ} pixels)`);
 try{engine.scriptSession("",{action:"close"});}catch{/* closed */}
 
-const result={pass:failures.length===0,failures,xsltMs,htmlBytes:html.length,groups,blocks,first,second,differentPixels:differ,scriptErrors:errors};
+const result={pass:failures.length===0,failures,expectedFailures:[{issue:1603,what:"ArrowRight on a focused range input",stepped:rangeStepped,probe:keyed}],xsltMs,htmlBytes:html.length,groups,blocks,first,second,differentPixels:differ,scriptErrors:errors};
 if(outDir){
   await Deno.mkdir(outDir,{recursive:true});
   const opaque=(rgba:Uint8Array)=>{const o=new Uint8Array(rgba.length);for(let p=0;p<rgba.length;p+=4){const a=rgba[p+3];

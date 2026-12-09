@@ -115,6 +115,14 @@
      .key {{ font-size: 14px; color: #5a6270; }}
      .key b.f {{ color: #1a4fa0; }}
      .key b.d {{ color: #b0461e; }}
+     /* Until this engine lays out MathML (issue 1593 names the session), superscripts and fractions
+        are drawn with these rules. Only this browser makes this page: other browsers do not run
+        XSLT 4.0. Remove them when MathML layout lands. */
+     .formula mi {{ font-style: italic; }}
+     .formula msup > :last-child {{ vertical-align: super; font-size: 70%; }}
+     .formula mfrac {{ display: inline-block; vertical-align: middle; text-align: center; margin: 0 2px; }}
+     .formula mfrac > * {{ display: block; font-size: 80%; line-height: 1.15; }}
+     .formula mfrac > :first-child {{ border-bottom: 1px solid currentColor; }}
     </style>
    </head>
    <body>
@@ -184,7 +192,7 @@
 
     <h2>The algebra with the constants as symbols</h2>
     <div class="formula">f′(<i>{$var}</i>) = <xsl:sequence select="f:show(toan:diff($expr, $var))"/></div>
-    <div class="formula">∑ f({$sum/@index}), {$sum/@index} = {$sum/@from} to {$sum/@to}: <xsl:sequence
+    <div class="formula">f({$sum/@from}) + … + f({$sum/@to}) = <xsl:sequence
       select="f:show($sumExpr)"/></div>
 
     <h2>How the page is made</h2>
@@ -200,7 +208,9 @@
     <div class="limit"><b>Known limits.</b> The computer algebra does not solve equations, integrate or
      factor, and it gives no numeric value for sin, exp or ln, so the page uses a polynomial
      (<a href="https://github.com/danbri/factoidal-core/issues/1594">issue 1594</a>). A formula
-     is not yet edited by hand on the page (<a href="https://github.com/danbri/factoidal-core/issues/1595">issue 1595</a>).</div>
+     is not yet edited by hand on the page (<a href="https://github.com/danbri/factoidal-core/issues/1595">issue 1595</a>).
+     This browser draws a range input as an empty box that takes no drag or arrow key yet, so each one has
+     − and + buttons (<a href="https://github.com/danbri/factoidal-core/issues/1603">issue 1603</a>).</div>
     <p class="caption">Other browsers do not run XSLT 4.0 and have no such functions; they show the XML file.</p>
 
     <script xsl:expand-text="no">
@@ -233,7 +243,7 @@
      });
     </script>
 
-    <nav class="next"><a href="index.html">Portfolio</a><xsl:text> </xsl:text><a href="evidence.html">How the pages were checked</a></nav>
+    <nav class="next"><a href="index.html">Portfolio</a><xsl:text> </xsl:text><a href="06-xslt4.xml">Previous: XSLT 4.0 in the browser</a><xsl:text> </xsl:text><a href="08-sparql.html">Next: A SPARQL query page</a><xsl:text> </xsl:text><a href="evidence.html">How the pages were checked</a></nav>
    </body>
   </html>
  </xsl:template>

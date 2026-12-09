@@ -343,3 +343,25 @@ https://github.com/danbri/factoidal-core/issues/1595.
 
 Test: `tools/portfolio-equation-check.ts` (engine headless: the stylesheet, the page script on
 BubblePopJS, a click on the "+" of slider a, the shown curve, formula and pixels before and after).
+
+Result, 2026-12-09 (Linux cloud machine, 4 vCPUs; engine built from branch `wip/1593-toan-demo` with
+`build-web-render.sh --native`): `tools/portfolio-equation-check.ts` passes. The stylesheet makes
+125 plot groups and 125 formula blocks (an HTML page of 410 KB) in 2.0 to 2.4 s in the native engine
+(4 runs). After a click on the "+" of slider a, a = 1 is shown with its curve and formulas, and the
+picture of the page changes. `tools/portfolio-check.py --record` passed for desktop and phone width;
+the page is listed on the cover. Not checked on a phone.
+
+Costs paid to land it:
+
+- The engine's hygiene ratchet (`LabHygiene.lean`) counts the `partial def`s of the engine's import
+  closure. TOAN brought 17 into the closure (170 against the baseline 153). They are now total
+  definitions with the same results, and `MathML.Expr` no longer derives `Repr` (that instance was a
+  `partial def` of a nested inductive, and nothing used it). The repository count went from 163 to
+  146 (`tools/lean-partial-def-baseline.txt`).
+- `msup` and `mfrac` are drawn with CSS rules in the page's style element until the engine lays out
+  MathML; remove them then.
+- A range input is drawn as an empty box and takes no drag or arrow key:
+  https://github.com/danbri/factoidal-core/issues/1603 (expected failure in the check). Each slider
+  has "−" and "+" buttons.
+- Presentation MathML writes `x + -2` and orders terms by TOAN's internal key (`MathML/Present.lean`
+  follows the F* module `MathML.Present.fst`); recorded on issue 1594.

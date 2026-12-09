@@ -672,6 +672,25 @@
      "script_errors": []
     }
    }
+  },
+  "09-equation": {
+   "demo": "09-equation",
+   "engine_commit": "unknown",
+   "pass": true,
+   "variants": {
+    "desktop": {
+     "colours": 6,
+     "elements": 5222,
+     "pass": true,
+     "script_errors": []
+    },
+    "phone": {
+     "colours": 7,
+     "elements": 5222,
+     "pass": true,
+     "script_errors": []
+    }
+   }
   }
  },
  "layout": {

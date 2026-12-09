@@ -112,6 +112,15 @@ if [ -n "$SESSION_LIB" ]; then
 else
   echo 'NOT RUN: engine_sessions_test.ts needs the native library (build-web-render.sh --native)'
 fi
+# The equation page of the portfolio (issue 1593): the engine runs its XSLT 4.0 stylesheet, which
+# calls the TOAN functions; the page script on BubblePopJS; a click on the "+" of a slider changes
+# the shown curve, formulas and pixels; the expected failure of issue 1603 (range input keys).
+if [ -n "$SESSION_LIB" ]; then
+  check "portfolio-equation-check.ts" deno run --no-check --no-config --no-npm --node-modules-dir=none --unstable-ffi \
+    --allow-read --allow-ffi --allow-env "$LAB/../../../tools/portfolio-equation-check.ts" --native-engine "$SESSION_LIB"
+else
+  echo 'NOT RUN: portfolio-equation-check.ts needs the native library (build-web-render.sh --native)'
+fi
 # Unhandled promise rejections (HTML "notify about rejected promises"): `unhandledrejection` at the
 # window, then the reason in the turn answer's errors; the answer's activation and audio fields.
 if [ -n "$SESSION_LIB" ]; then
