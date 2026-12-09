@@ -1233,7 +1233,12 @@ def insertParagraph : M Unit := do
       match d.nextSibling nodeList.back! with
       | some ns => if lineNode ns then nodeList := nodeList.push ns else break
       | none => break
-    match ← wrap nodeList (fun _ _ => false) (do return some (← createElement tag)) with
+    -- a line that holds a node a `p` may not hold (a `div` or `p` shown as an inline box) is
+    -- wrapped in a `div`, whatever the default paragraph separator (browsers; WPT
+    -- editing/other/insertparagraph-with-white-space-style.tentative.html, issue
+    -- https://github.com/danbri/factoidal-core/issues/1558)
+    let wrapTag := if tag == "p" && nodeList.any (fun n => !isAllowedChildOfName e (.node n) "p") then "div" else tag
+    match ← wrap nodeList (fun _ _ => false) (do return some (← createElement wrapTag)) with
     | some c => container := c
     | none => return
   let e ← get
@@ -1546,11 +1551,47 @@ def insertText (value : String) : M Unit := do
     if !(← rd startIsEditable) then return
     if c == '\n' then insertParagraph else insertChar c
 
+/-- An inline editing host that is the only content of its line: the nearest visible node
+before it is none, a block or a `br`, and the nearest visible node after it is none or a
+block. -/
+def aloneOnLine (e : Ed) (h : NodeId) : Bool :=
+  match parentOf e.dom h with
+  | none => true
+  | some par =>
+    let ks := kidsOf e.dom par
+    let i := indexOf e.dom h
+    let before := (ks.extract 0 i).filter (isVisible e)
+    let after := (ks.extract (i + 1) ks.size).filter (isVisible e)
+    (match before.back? with
+      | none => true
+      | some s => isBlockNode e s || isHtml e.dom s ["br"]) &&
+    (match after[0]? with
+      | none => true
+      | some s => isBlockNode e s)
+
+/-- After a deletion, an inline editing host that is the only content of its line and has
+no visible content left gets a `br`, so that the empty line stays (browsers; WPT
+editing/other/trailing-linebreak-of-inline-editing-host.tentative.html, issue
+https://github.com/danbri/factoidal-core/issues/1558). A host after text on the same line,
+or before a `br`, stays empty: its line does not collapse. -/
+def keepInlineHostLine : M Unit := do
+  if !(← rd hasActive) then return
+  let e ← get
+  let r := activeOf e
+  let some h := (chain e.dom r.start.node).toList.reverse.find? (isEditingHost e) | return
+  let d := e.dom
+  if isBlockNode e h || !aloneOnLine e h then return
+  if (kidsOf d h).any (fun k => isVisible e k || isHtml d k ["br"]) then return
+  let br ← createElement "br"
+  appendChild h br
+  let bp : BP := ⟨h, 0⟩
+  setActive ⟨bp, bp⟩
+
 /-- The action of a deleting or inserting command; `none` when `command` is not one. -/
 def deleteAction (command value : String) : M (Option Bool) := do
   match command with
-  | "delete" => return some (← preservingOverrides (do deleteCommand; return true))
-  | "forwarddelete" => return some (← preservingOverrides (do forwardDeleteCommand; return true))
+  | "delete" => return some (← preservingOverrides (do deleteCommand; keepInlineHostLine; return true))
+  | "forwarddelete" => return some (← preservingOverrides (do forwardDeleteCommand; keepInlineHostLine; return true))
   | "inserthorizontalrule" => return some (← preservingOverrides (do insertHorizontalRule; return true))
   | "inserthtml" => return some (← preservingOverrides (do insertHTML value; return true))
   | "insertimage" =>

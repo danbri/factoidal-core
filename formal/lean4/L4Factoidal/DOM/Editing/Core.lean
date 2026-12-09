@@ -194,10 +194,18 @@ def contentEditable (d : Dom) (n : NodeId) : String :=
     else "inherit"
   | none => "inherit"
 
+/-- A `select`, `option` or `optgroup` element. A select is a form control whose options
+are its value list, not text in the page: no editing command changes what is inside it, and
+none of these elements is an editing host (browsers; WPT
+editing/other/editing-around-select-element.tentative.html, issue
+https://github.com/danbri/factoidal-core/issues/1558). -/
+def isSelectPart (d : Dom) (n : NodeId) : Bool :=
+  isHtmlEl d n && ["select", "option", "optgroup"].contains (d.get n).lname
+
 /-- "Editing host": an HTML element with `contenteditable` true (or plaintext-only), or a
 child HTML element of a document in design mode. -/
 def isEditingHost (e : Ed) (n : NodeId) : Bool :=
-  isHtmlEl e.dom n &&
+  isHtmlEl e.dom n && !isSelectPart e.dom n &&
     (contentEditable e.dom n == "true" || contentEditable e.dom n == "plaintext-only" ||
       (e.design && match parentOf e.dom n with
         | some p => (e.dom.get p).type == .document
@@ -215,6 +223,8 @@ def isEditableF (e : Ed) : Nat → NodeId → Bool
     else match parentOf d n with
       | none => false
       | some p =>
+        -- what is inside a `select` is not editable (`isSelectPart`)
+        !isSelectPart d p &&
         (isEditingHost e p || isEditableF e fuel p) &&
           (isHtmlEl d n ||
             (isEl d n && (d.get n).ns == some svgNS && (d.get n).lname == "svg") ||

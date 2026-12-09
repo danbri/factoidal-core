@@ -22,8 +22,8 @@ def page : String :=
 def removeChars (s : String) (cs : List Char) : String := String.ofList (s.toList.filter fun c => !cs.contains c)
 
 /-- The editable `div` with `html` as its content and the selection its markers give. -/
-def setup (html : String) : Dom × NodeId × Option Rng := Id.run do
-  let d0 := parseHtmlDocument page
+def setup (html : String) (pg : String := page) : Dom × NodeId × Option Rng := Id.run do
+  let d0 := parseHtmlDocument pg
   let div := ((d0.treeOrder 0 true).find? fun n => (attr d0 n "contenteditable").isSome).getD 0
   let (d1, frag) := parseInto d0 0 htmlNS "div" html
   let mut d : Dom := d1
@@ -54,8 +54,8 @@ def setup (html : String) : Dom × NodeId × Option Rng := Id.run do
   | _, _ => return (d, div, none)
 
 /-- The innerHTML of the editable `div` after the commands, with `styleWithCSS` as given. -/
-def run (html : String) (commands : List (String × String)) (css : Bool := false) : String :=
-  let (d, div, sel) := setup html
+def run (html : String) (commands : List (String × String)) (css : Bool := false) (pg : String := page) : String :=
+  let (d, div, sel) := setup html pg
   let ed := Ed.start d sel { css } {}
   let (_, ed) := (commands.forM (m := M) fun (c, v) => do let _ ← execCommand c v).run ed
   serialize ed.dom div false
@@ -137,6 +137,25 @@ def query (html : String) (commands : List (String × String)) (q : String) : Bo
 -- an inline box is content of the line, not a paragraph (editing/other/insertparagraph-with-white-space-style)
 #guard run "<div style=\"display:inline; white-space:pre\">a[]bc</div>" [("insertparagraph", "")] ==
   "<div><div style=\"display:inline; white-space:pre\">a</div></div><div><div style=\"display:inline; white-space:pre\">bc</div></div>"
+-- with the separator `p`, a line that holds an inline `div` or `p` is wrapped in a `div`
+#guard run "<p style=\"display:inline\">a[]bc</p>" [("defaultparagraphseparator", "p"), ("insertparagraph", "")] ==
+  "<div><p style=\"display:inline\">a</p></div><div><p style=\"display:inline\">bc</p></div>"
+-- nothing inside a `select` is edited (editing/other/editing-around-select-element.tentative.html)
+#guard run "<p>abc</p><select><option>d[]ef</option></select>" [("delete", "")] ==
+  "<p>abc</p><select><option>def</option></select>"
+#guard run "<p>abc</p><select>{<option>def</option><option>ghi</option>}</select><p>jkl</p>" [("delete", "")] ==
+  "<p>abc</p><select><option>def</option><option>ghi</option></select><p>jkl</p>"
+#guard run "<p>ab[c</p><select><option>d]ef</option></select>" [("delete", "")] ==
+  "<p>abc</p><select><option>def</option></select>"
+-- an emptied inline editing host alone on its line keeps a `br`; after text it does not
+-- (editing/other/trailing-linebreak-of-inline-editing-host.tentative.html)
+def inlineHostPage (before after : String) : String :=
+  "<!doctype html><html><head></head><body><div id=test-container>" ++ before ++
+    "<span contenteditable></span>" ++ after ++ "</div></body></html>"
+#guard run "{abc<br>}" [("delete", "")] (pg := inlineHostPage "<br>" "") == "<br>"
+#guard run "{abc<br>}" [("delete", "")] (pg := inlineHostPage "" "<div>x</div>") == "<br>"
+#guard run "{abc<br>}" [("delete", "")] (pg := inlineHostPage "XYZ" "") == ""
+#guard run "abc[]" [("delete", ""), ("delete", ""), ("delete", "")] (pg := inlineHostPage "" "<br>") == ""
 -- a flex item splits like a paragraph (editing/data/insertparagraph.js)
 #guard run "<div style=display:flex><span>a[]bc</span></div>" [("insertparagraph", "")] ==
   "<div style=\"display:flex\"><span>a</span><span>bc</span></div>"
