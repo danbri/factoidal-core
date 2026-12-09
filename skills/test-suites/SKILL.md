@@ -910,7 +910,11 @@ record. Conventions, by test kind:
   `python3 tests/browser-wpt/xfail-check.py --list LIST --run DIR`: "N xfail, M XPASS, K missing
   (out of T)", exit 1 on an XPASS or a missing result. First list: `xfail-1531.json`
   (dialog, top layer, modal inertness, focus fixup, autofocus;
-  https://github.com/danbri/factoidal-core/issues/1531).
+  https://github.com/danbri/factoidal-core/issues/1531). `xfail-1557.json` holds the html/canvas
+  gaps, each record with its own issue: display-p3 backing store (issue 1585), proposal APIs
+  (issue 1586), CMYK JPEG (issue 1587), video sources (issue 588). Its list was made from a run
+  of the canvas files (`canvas.txt` of the session that wrote it: the 3,513 html/canvas names of
+  the WPT sample), so check it against a run of those files.
 - **`#guard`**: cannot express an expected failure; use the probe bucket or
   a Node case instead, and say so beside the header prose.
 - **F\* runners**: the `tests/local-overrides/` reason string carries the
