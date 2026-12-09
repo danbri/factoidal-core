@@ -111,15 +111,21 @@ mutual
 def Ov.reprAux : Ov → Std.Format
   | .ref a => "FromRdf.Ov.ref " ++ repr a
   | .val j => "FromRdf.Ov.val " ++ repr j
-  | .lst xs => "FromRdf.Ov.lst [" ++ Ov.reprListAux xs ++ "]"
+  | .lst xs => "FromRdf.Ov.lst [" ++ Ov.reprListAux "" xs ++ "]"
 
-def Ov.reprListAux : List Ov → Std.Format
-  | [] => ""
-  | [x] => Ov.reprAux x
-  | x :: xs => Ov.reprAux x ++ ", " ++ Ov.reprListAux xs
+/-- The members of one list, joined by `", "`, after `acc`. The members are a self tail call (a
+loop in the emitted C); only the nesting of lists takes a frame
+(https://github.com/danbri/factoidal-core/issues/1529). -/
+def Ov.reprListAux (acc : Std.Format) : List Ov → Std.Format
+  | [] => acc
+  | [x] => acc ++ Ov.reprAux x
+  | x :: xs => Ov.reprListAux (acc ++ Ov.reprAux x ++ ", ") xs
 end
 
 instance : Repr Ov := ⟨fun o _ => Ov.reprAux o⟩
+
+#guard toString (repr (Ov.lst [.ref "a", .lst [], .lst [.ref "b", .ref "c"]])) ==
+  "FromRdf.Ov.lst [FromRdf.Ov.ref \"a\", FromRdf.Ov.lst [], FromRdf.Ov.lst [FromRdf.Ov.ref \"b\", FromRdf.Ov.ref \"c\"]]"
 
 mutual
 

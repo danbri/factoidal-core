@@ -44,8 +44,13 @@ def Length.same : Length → Length → Bool
   | .maxContent, .maxContent => true
   | .fitContent, .fitContent => true
   | .stretch, .stretch => true
-  | .calcSize b s p x, .calcSize b' s' p' x' => Length.same b b' && s == s' && p == p' && x == x'
+  -- the basis last: a tail call (a loop in the emitted C)
+  | .calcSize b s p x, .calcSize b' s' p' x' => s == s' && p == p' && x == x' && Length.same b b'
   | _, _ => false
+
+#guard Length.same (.calcSize .auto 1 0 2) (.calcSize .auto 1 0 2)
+#guard !Length.same (.calcSize .auto 1 0 2) (.calcSize .stretch 1 0 2)
+#guard !Length.same (.calcSize .auto 1 0 2) (.calcSize .auto 1 0 3)
 
 /-- A sizing keyword: a size that the layout takes from the contents or the containing block. -/
 def Length.isKeyword : Length → Bool
