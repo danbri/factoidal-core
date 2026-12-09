@@ -71,7 +71,7 @@ jobs:
             | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="active-sources-consistent" and x["selectedTheorems"]==324 and x["files"]==186,x'
           python3 scripts/test-active-ledger.py
           python3 scripts/check-witness-axioms.py --selftest | tee .lake/witness-evidence/axiom-controls.json \
-            | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="negative-controls-pass" and x["rejected"]==19 and x["retainedClaims"]==292,x'
+            | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="negative-controls-pass" and x["rejected"]==21 and x["retainedClaims"]==292,x'
           python3 scripts/check-witness-runtime.py --selftest | tee .lake/witness-evidence/runtime-controls.json \
             | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="negative-controls-pass" and x["rejected"]==17 and x["positiveProjectSymbolsRequired"] and x["StdSupportAllowed"],x'
       - name: Re-elaborate every new theorem and record current native/source identity
