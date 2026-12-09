@@ -268,6 +268,19 @@ def arityIO0 (op : String) (f : IO String) : List String → IO String
   | [] => f
   | args => pure (errJson s!"{op} expects 0 arguments, got {args.length}")
 
+/-- One required argument, then an optional one (an empty string or no
+argument both mean "the default"). -/
+def arity1Opt (op : String) (f : String → String → String) : List String → String
+  | [a] => f a ""
+  | [a, b] => f a b
+  | args => errJson s!"{op} expects 1 or 2 arguments, got {args.length}"
+
+/-- `arity1Opt` for an `IO` op. -/
+def arityIO1Opt (op : String) (f : String → String → IO String) : List String → IO String
+  | [a] => f a ""
+  | [a, b] => f a b
+  | args => pure (errJson s!"{op} expects 1 or 2 arguments, got {args.length}")
+
 def arityIO1 (op : String) (f : String → IO String) : List String → IO String
   | [a] => f a
   | args => pure (errJson s!"{op} expects 1 argument, got {args.length}")
@@ -303,7 +316,7 @@ def callArgsBy (extra : ExtraReader) (op : String) (args : List String) :
   | "updateDataset"        => some (arity2BaseNow op (fun a b c n => updateDataset a b c n) args)
   | "serializeNQuads"      => some (arity1 op serializeNQuads args)
   | "serializeTurtle"      => some (arity1 op serializeTurtle args)
-  | "canonicalizeToNQuads" => some (arity1 op canonicalizeToNQuads args)
+  | "canonicalizeToNQuads" => some (arity1Opt op canonicalizeToNQuadsArg args)
   | "owlClosure"           => some (arity2 op owlClosure args)
   | "rhoDfClosure"         => some (arity1 op rhoDfClosure args)
   | "rhoDfFragmentCheck"   => some (arity1 op rhoDfFragmentCheck args)
@@ -369,8 +382,8 @@ def callIOArgsBy (extra : ExtraReader) (op : String) (args : List String) :
   | "datasetSerializeWith" => some (arityIO3 op Ops.datasetSerializeWith args)
   | "datasetClose"     => some (arityIO1 op Ops.datasetClose args)
   | "datasetClone"     => some (arityIO1 op Ops.datasetClone args)
-  | "datasetCanonicalize" => some (arityIO1 op Ops.datasetCanonicalize args)
-  | "datasetCanonicalHash" => some (arityIO1 op Ops.datasetCanonicalHash args)
+  | "datasetCanonicalize" => some (arityIO1Opt op Ops.datasetCanonicalizeArg args)
+  | "datasetCanonicalHash" => some (arityIO1Opt op Ops.datasetCanonicalHashArg args)
   | "datasetClosure"   => some (arityIO2 op Ops.datasetClosure args)
   | "datasetShaclValidate" => some (arityIO2 op Ops.datasetShaclValidate args)
   | "datasetSparqlRlInfer" => some (arityIO2 op Ops.datasetSparqlRlInfer args)

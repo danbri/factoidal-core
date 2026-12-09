@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- RDFC-1.0 has a low default limit: `canonicalize`, `canonicalHash`, `canonicalizeNQuads`, `Dataset.canonicalize`, `toString('rdfc')` and the native `l4factoidal canonicalize` stop after 1,000 calls of Hash N-Degree Quads (RDFC-1.0 section 4.4, poison graphs) and throw an error that names the limit. The option `maxHndqCalls` (`l4factoidal canonicalize --max-hndq-calls N`) raises it for a large graph with many blank nodes that hash the same. Before, the limit was 1,000,000 and the W3C poison clique ran 25 s and was answered (https://github.com/danbri/factoidal-core/issues/1565).
 - `authz-serve --workload-issuer FILE`, also with `lws-serve --authz` (option `workloadIssuers` of `@factoidal/core/authz`): agents of another platform get access tokens as themselves with a Workload Authorization Grant (IETF draft, revision 02). Off by default. The storage controller's grants decide what an agent may do. Tutorial: https://danbri.github.io/factoidal/web/hub/agent-grants-tutorial/. Open work: https://github.com/danbri/factoidal-core/issues/1535.
 
 ## 0.42.0 (2026-12-08)

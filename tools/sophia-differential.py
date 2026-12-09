@@ -72,6 +72,14 @@ def platform_dir():
 
 
 def lean_bin(name):
+    # SOPHIA_DIFF_LEAN_BIN: a directory with l4w3c and l4factoidal, for a local
+    # build (formal/lean4/.lake/build/bin) instead of the fetched release.
+    env_dir = os.environ.get("SOPHIA_DIFF_LEAN_BIN")
+    if env_dir:
+        p = os.path.join(env_dir, name)
+        if not os.access(p, os.X_OK):
+            sys.exit(f"sophia-differential: SOPHIA_DIFF_LEAN_BIN has no {name}")
+        return p
     for p in (os.path.join(ROOT, "bin", platform_dir(), name),
               os.path.join(ROOT, "formal", "lean4", ".lake", "build", "bin", name)):
         if os.access(p, os.X_OK):

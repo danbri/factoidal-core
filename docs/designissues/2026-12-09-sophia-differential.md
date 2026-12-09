@@ -111,6 +111,20 @@ stop on the poison graph). Expected failure: `tools/differential/sophia/expected
 This is also the one `lean-paths-disagree` case: the W3C score measured a harness setting, not the
 product. Only the join of the CLI outcome with the expected outcome made it visible.
 
+Fixed the same day. Owner, 2026-12-09, on issue 1565: "Low default limit". The shipped surfaces
+now stop after `Canonical.shippedHndqLimit` = 1,000 calls (CLI, wasm ops `canonicalizeToNQuads`,
+`datasetCanonicalize`, `datasetCanonicalHash`, npm `canonicalize`, `canonicalHash`,
+`canonicalizeNQuads`), with an error that names the limit; the npm option `maxHndqCalls`, the CLI
+option `--max-hndq-calls N` and an optional last op argument raise it. The W3C harness reads the
+same constant. Why 1,000: the largest count among the 708 N-Quads and N-Triples files with a
+blank node under `third_party/testing` is 468 (rdf-canon `test044` to `test046`); a 6-node clique
+needs more than 1,000. Measured with a build of the fix: the CLI refuses `test074` in 0.28 s
+(before: 25 s and an answer); rdf-canon in `l4w3c` 86 pass, 0 fail (out of 86) before and after;
+the differential 1,399 agree, 0 only Factoidal wrong, 8 only Sophia wrong (out of 1,407 joined).
+The expected-failure entry is removed. Until danbri/factoidal-builds publishes a release built
+from the fix, a run against the fetched release reports this test as a NEW case; run with
+`SOPHIA_DIFF_LEAN_BIN=formal/lean4/.lake/build/bin` after a local build.
+
 ### Only Sophia wrong (8): third-party defects, recorded here, not reported upstream
 
 CLAUDE.md, "Never report upstream" (owner, 2026-11-25). The owner decides whether any goes further.

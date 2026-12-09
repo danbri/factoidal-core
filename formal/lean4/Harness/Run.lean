@@ -115,11 +115,12 @@ def pairUp : List String → List (String × String)
   | a :: b :: rest => (a, b) :: pairUp rest
   | _              => []
 
-/-- Budget for the negative (excessive-calls) rdf-canon test. Far below
-`defaultHndqBudget` so the pathological input aborts promptly instead
-of burning a million bounded-but-expensive Hash-N-Degree-Quads calls
-first. Same value `CanonProbe` uses. -/
-def negativeBudget : Nat := 1000
+/-- Budget for the negative (excessive-calls) rdf-canon test: the limit
+of the shipped canonicalize surfaces, `Canonical.shippedHndqLimit`, so the
+W3C score measures the product's setting
+(https://github.com/danbri/factoidal-core/issues/1565). Same value
+`CanonProbe` uses. -/
+def negativeBudget : Nat := L4Factoidal.RDF.Canonical.shippedHndqLimit
 
 /-- `rdfc:hashAlgorithm "SHA384"` selects SHA-384; anything else (and
 its absence) is the RDFC-1.0 §4.4 default, SHA-256. -/

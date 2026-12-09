@@ -310,8 +310,10 @@ both wrong the same way, both wrong differently). It is a gate: exit 1 on a new 
 wrong" case or a stale entry of `tools/differential/sophia/expected-lean-failures.json`. It also
 reports `lean-paths-disagree`, a test where the `l4w3c` verdict and the Lean CLI outcome differ.
 Cost of not having it: the RDFC-1.0 poison-graph test passed in `l4w3c` only because the harness
-sets its own budget; the shipped canonicaliser does not stop
-(https://github.com/danbri/factoidal-core/issues/1565). Results and method:
+set its own budget; the shipped canonicaliser did not stop
+(https://github.com/danbri/factoidal-core/issues/1565, fixed 2026-12-09: the harness and the
+product now read one constant, `Canonical.shippedHndqLimit`). Rule: a harness that needs a setting
+to pass a test reads the product's constant, never its own copy. Results and method:
 `docs/designissues/2026-12-09-sophia-differential.md`.
 
 ## Random differential campaigns (https://github.com/danbri/factoidal-core/issues/1184)

@@ -882,8 +882,23 @@ def walkGroups (alg : HashAlgorithm) (fuel : Nat) (qs : List QQuad)
 
 /-- Practically unbounded budget for ordinary use. The whole W3C
 `rdf-canon` corpus is orders of magnitude below it; only deliberately
-pathological inputs reach it. -/
+pathological inputs reach it. The shipped canonicalize surfaces (CLI, wasm
+ops, npm) do not use it: they use `shippedHndqLimit`. -/
 def defaultHndqBudget : Nat := 1000000
+
+/-- The default limit of the shipped canonicalize surfaces (`l4factoidal
+canonicalize`, the wasm ops `canonicalizeToNQuads`, `datasetCanonicalize`,
+`datasetCanonicalHash`, npm `canonicalize` and `canonicalHash`), in calls of
+Hash N-Degree Quads; a caller raises it with an option. Owner, 2026-12-09, on
+https://github.com/danbri/factoidal-core/issues/1565: "Low default limit".
+
+Measured 2026-12-09 on the 708 N-Quads and N-Triples files with a blank node
+under `third_party/testing` (W3C rdf-canon, RDF, JSON-LD, CSVW, N3 suites):
+the largest count is 468 (rdf-canon `test044` to `test046`, 12 blank nodes);
+the W3C poison clique `test074` needs more than 1,000. The W3C harness uses
+the same value (`Harness/Run.lean`, `negativeBudget`), so the W3C score and
+the product measure one setting. -/
+def shippedHndqLimit : Nat := 1000
 
 /-- The first-degree hash of every blank node, in ascending label
 order (§4.4 step 3). -/
@@ -1820,6 +1835,21 @@ def canonicalize (ds : Dataset) (alg : HashAlgorithm := .sha256) : CanonResult :
       { nquads  := joinStrings (canonicalLinesOf (relabelDataset m ds)),
         issued  := sortByFast (fun a b => strLe a.1 b.1) m,
         aborted := false }
+
+/-- `canonicalize` under an explicit Hash N-Degree Quads budget: the same
+result fields, with `aborted` when the budget is spent. The shipped surfaces
+call it with `shippedHndqLimit` or the caller's limit. -/
+def canonicalizeBudget (ds : Dataset) (alg : HashAlgorithm) (budget : Nat) : CanonResult :=
+  match buildCanonicalMappingBudgeted alg budget ds with
+  | none => { nquads := joinStrings (canonicalLinesOf ds), issued := [], aborted := true }
+  | some m =>
+      { nquads  := joinStrings (canonicalLinesOf (relabelDataset m ds)),
+        issued  := sortByFast (fun a b => strLe a.1 b.1) m,
+        aborted := false }
+
+/-- `canonicalize` is `canonicalizeBudget` at `defaultHndqBudget`. -/
+theorem canonicalize_eq_budget (ds : Dataset) (alg : HashAlgorithm) :
+    canonicalize ds alg = canonicalizeBudget ds alg defaultHndqBudget := rfl
 
 /-- The canonical N-Quads document of a dataset. -/
 def _root_.L4Factoidal.RDF.Dataset.canonicalNQuads

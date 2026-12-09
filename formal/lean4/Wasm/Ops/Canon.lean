@@ -29,13 +29,54 @@ open L4Factoidal.RDF
 open L4Factoidal.Syntax
 open L4Factoidal.JSON
 
-/-- The `canonicalizeToNQuads` envelope over an ALREADY-PARSED dataset. -/
-def canonicalizeParsed (ds : Dataset) : String :=
-  let r := L4Factoidal.RDF.Canonical.canonicalize ds
+/-! ### The limit (https://github.com/danbri/factoidal-core/issues/1565)
+
+Every shipped canonicalize surface stops after
+`Canonical.shippedHndqLimit` (1,000) calls of Hash N-Degree Quads unless the
+caller gives a limit: the optional last argument of the ops
+(`canonicalizeToNQuads`, `datasetCanonicalize`, `datasetCanonicalHash`), the
+npm option `maxHndqCalls`, the CLI option `--max-hndq-calls`. Owner,
+2026-12-09: "Low default limit". Before this change the surfaces used
+`defaultHndqBudget` (1,000,000) and the W3C poison clique (`test074`) ran
+25 s and was answered. -/
+
+/-- The refusal when the limit is spent: names the limit, the reason and how
+to raise it. -/
+def canonLimitRefusal (op : String) (limit : Nat) : String :=
+  s!"{op}: RDFC-1.0 section 4.4: stopped after {limit} calls of Hash N-Degree Quads "
+  ++ "(the limit); the input may be a poison graph. To canonicalise a graph that "
+  ++ "needs more, raise the limit: npm option maxHndqCalls, CLI option "
+  ++ "--max-hndq-calls N, or the last argument of the op"
+
+/-- The optional limit argument: no argument or an empty string is the default
+limit; otherwise decimal digits for a number of at least 1. Any other text is
+an error, never a silent default. -/
+def canonLimitArg (s : String) : Except String Nat :=
+  if s.isEmpty then .ok L4Factoidal.RDF.Canonical.shippedHndqLimit
+  else if s.all Char.isDigit then
+    match s.toNat? with
+    | some n => if n ≥ 1 then .ok n else .error "the limit of Hash N-Degree Quads calls must be at least 1"
+    | none => .error s!"limit '{s}' is not a whole number"
+  else .error s!"limit '{s}' is not a whole number"
+
+#guard canonLimitArg "" == .ok 1000
+#guard canonLimitArg "5000" == .ok 5000
+#guard (canonLimitArg "0").toOption == none
+#guard (canonLimitArg "-3").toOption == none
+#guard (canonLimitArg "1e6").toOption == none
+
+/-- The `canonicalizeToNQuads` envelope over an ALREADY-PARSED dataset, under
+`limit` calls of Hash N-Degree Quads. -/
+def canonicalizeParsedWith (limit : Nat) (ds : Dataset) : String :=
+  let r := L4Factoidal.RDF.Canonical.canonicalizeBudget ds .sha256 limit
   if r.aborted then
-    errJson "canonicalizeToNQuads: RDFC-1.0 §4.4 excessive-calls budget exceeded"
+    errJson (canonLimitRefusal "canonicalizeToNQuads" limit)
   else
     okWith [("nquads", .string r.nquads)]
+
+/-- `canonicalizeParsedWith` at the default limit. -/
+def canonicalizeParsed (ds : Dataset) : String :=
+  canonicalizeParsedWith L4Factoidal.RDF.Canonical.shippedHndqLimit ds
 
 /-- The refusal for a dataset with an RDF 1.2 term
 (https://github.com/danbri/factoidal/issues/957). RDFC-1.0 (W3C
@@ -53,28 +94,53 @@ def canonRdf12Refusal : String :=
 
 /-- Canonicalise an RDF 1.1 dataset; refuse a dataset with an RDF 1.2 term
 with the message that names the missing rule. -/
-def canonicalizeChecked (ds : Dataset) : String :=
-  if ds.isRdf11 then canonicalizeParsed ds else errJson canonRdf12Refusal
+def canonicalizeCheckedWith (limit : Nat) (ds : Dataset) : String :=
+  if ds.isRdf11 then canonicalizeParsedWith limit ds else errJson canonRdf12Refusal
 
-/-- `canonicalizeToNQuads(nquads)`. The text is read in RDF 1.2 mode so that
-an RDF 1.2 term gives the refusal above, not a parse error. -/
-def canonicalizeToNQuads (nq : String) : String :=
+/-- `canonicalizeCheckedWith` at the default limit. -/
+def canonicalizeChecked (ds : Dataset) : String :=
+  canonicalizeCheckedWith L4Factoidal.RDF.Canonical.shippedHndqLimit ds
+
+/-- `canonicalizeToNQuads(nquads[, limit])` under `limit`. The text is read in
+RDF 1.2 mode so that an RDF 1.2 term gives the refusal above, not a parse
+error. -/
+def canonicalizeToNQuadsWith (limit : Nat) (nq : String) : String :=
   match L4Factoidal.Dataflow.readNQuadsText .rdf12 nq with
   | .error e => errJson (fmtParseError e)
-  | .ok ds => canonicalizeChecked ds
+  | .ok ds => canonicalizeCheckedWith limit ds
 
-/-- `canonicalizeToNQuads` over a dataset the caller parsed (`FromDataset.lean`,
-issue 724): the envelope the text op answers on the dataset's canonical
-N-Quads, for every dataset. -/
+/-- `canonicalizeToNQuads(nquads)`: the default limit. -/
+def canonicalizeToNQuads (nq : String) : String :=
+  canonicalizeToNQuadsWith L4Factoidal.RDF.Canonical.shippedHndqLimit nq
+
+/-- The op `canonicalizeToNQuads(nquads, limit)`: the limit text is
+`canonLimitArg`'s. -/
+def canonicalizeToNQuadsArg (nq limitText : String) : String :=
+  match canonLimitArg limitText with
+  | .ok n => canonicalizeToNQuadsWith n nq
+  | .error e => errJson s!"canonicalizeToNQuads: {e}"
+
+/-- `canonicalizeToNQuadsWith` over a dataset the caller parsed
+(`FromDataset.lean`, issue 724): the envelope the text op answers on the
+dataset's canonical N-Quads, for every dataset. -/
+def canonicalizeOfWith (limit : Nat) (ds : Dataset) : String :=
+  withOpsDataset .rdf12 ds (canonicalizeCheckedWith limit)
+
+/-- `canonicalizeOfWith` at the default limit. -/
 def canonicalizeOf (ds : Dataset) : String :=
-  withOpsDataset .rdf12 ds canonicalizeChecked
+  canonicalizeOfWith L4Factoidal.RDF.Canonical.shippedHndqLimit ds
 
-theorem canonicalizeOf_eq (ds : Dataset) :
-    canonicalizeOf ds = canonicalizeToNQuads (Dataset.toCanonicalNQuads ds) := by
-  unfold canonicalizeOf canonicalizeToNQuads
+theorem canonicalizeOfWith_eq (limit : Nat) (ds : Dataset) :
+    canonicalizeOfWith limit ds =
+      canonicalizeToNQuadsWith limit (Dataset.toCanonicalNQuads ds) := by
+  unfold canonicalizeOfWith canonicalizeToNQuadsWith
   rw [withOpsDataset_eq]
   rw [L4Factoidal.Dataflow.readNQuadsText_eq]
   cases parseNQuadsFast (Dataset.toCanonicalNQuads ds) .rdf12 <;> rfl
+
+theorem canonicalizeOf_eq (ds : Dataset) :
+    canonicalizeOf ds = canonicalizeToNQuads (Dataset.toCanonicalNQuads ds) :=
+  canonicalizeOfWith_eq _ ds
 
 /-! ### RDF 1.2 input (https://github.com/danbri/factoidal/issues/873)
 
@@ -96,31 +162,59 @@ rdf-canonize implementations. The digest is computed in Lean
 term. -/
 
 /-- The `{"ok":true,"hash":…,"algorithm":"sha256"}` envelope over an
-ALREADY-PARSED dataset. -/
-def canonicalHashParsed (ds : Dataset) : String :=
-  let r := L4Factoidal.RDF.Canonical.canonicalize ds
+ALREADY-PARSED dataset, under `limit` calls of Hash N-Degree Quads. -/
+def canonicalHashParsedWith (limit : Nat) (ds : Dataset) : String :=
+  let r := L4Factoidal.RDF.Canonical.canonicalizeBudget ds .sha256 limit
   if r.aborted then
-    errJson "datasetCanonicalHash: RDFC-1.0 §4.4 excessive-calls budget exceeded"
+    errJson (canonLimitRefusal "datasetCanonicalHash" limit)
   else
     okWith [("hash", .string (L4Factoidal.Crypto.hashHex .sha256 r.nquads)),
             ("algorithm", .string "sha256")]
 
-/-- When the run does not abort, the hash is `Dataset.canonicalHash`. -/
-theorem canonicalHashParsed_eq (ds : Dataset)
+/-- `canonicalHashParsedWith` at the default limit. -/
+def canonicalHashParsed (ds : Dataset) : String :=
+  canonicalHashParsedWith L4Factoidal.RDF.Canonical.shippedHndqLimit ds
+
+/-- When the run under `limit` does not abort, the hash is the SHA-256 of the
+canonical N-Quads that the same run wrote. -/
+theorem canonicalHashParsedWith_eq (limit : Nat) (ds : Dataset)
+    (h : (L4Factoidal.RDF.Canonical.canonicalizeBudget ds .sha256 limit).aborted = false) :
+    canonicalHashParsedWith limit ds =
+      okWith [("hash", .string (L4Factoidal.Crypto.hashHex .sha256
+                (L4Factoidal.RDF.Canonical.canonicalizeBudget ds .sha256 limit).nquads)),
+              ("algorithm", .string "sha256")] := by
+  simp [canonicalHashParsedWith, h]
+
+/-- At `defaultHndqBudget`, when the run does not abort, the hash is
+`Dataset.canonicalHash`. Says: the op and `Dataset.canonicalHash` agree at
+that budget. Does not say: they agree at `shippedHndqLimit`; that needs the
+theorem that a run which does not abort gives the same result under any
+larger budget, which is not proved. -/
+theorem canonicalHashParsedWith_default_eq (ds : Dataset)
     (h : (L4Factoidal.RDF.Canonical.canonicalize ds).aborted = false) :
-    canonicalHashParsed ds =
+    canonicalHashParsedWith L4Factoidal.RDF.Canonical.defaultHndqBudget ds =
       okWith [("hash", .string (ds.canonicalHash .sha256)), ("algorithm", .string "sha256")] := by
-  simp [canonicalHashParsed, h, Dataset.canonicalHash, Dataset.canonicalNQuads]
+  rw [L4Factoidal.RDF.Canonical.canonicalize_eq_budget] at h
+  simp [canonicalHashParsedWith, h, Dataset.canonicalHash, Dataset.canonicalNQuads,
+        L4Factoidal.RDF.Canonical.canonicalize_eq_budget]
 
 /-- The canonical hash of an RDF 1.1 dataset; the RDF 1.2 refusal otherwise. -/
+def canonicalHashCheckedWith (limit : Nat) (ds : Dataset) : String :=
+  if ds.isRdf11 then canonicalHashParsedWith limit ds else errJson canonRdf12Refusal
+
+/-- `canonicalHashCheckedWith` at the default limit. -/
 def canonicalHashChecked (ds : Dataset) : String :=
-  if ds.isRdf11 then canonicalHashParsed ds else errJson canonRdf12Refusal
+  canonicalHashCheckedWith L4Factoidal.RDF.Canonical.shippedHndqLimit ds
 
 /-- The canonical hash over a dataset the caller holds, read through its
 canonical N-Quads as `canonicalizeOf` reads it, so the hash is the SHA-256
 of the text `canonicalizeOf` answers. -/
+def canonicalHashOfWith (limit : Nat) (ds : Dataset) : String :=
+  withOpsDataset .rdf12 ds (canonicalHashCheckedWith limit)
+
+/-- `canonicalHashOfWith` at the default limit. -/
 def canonicalHashOf (ds : Dataset) : String :=
-  withOpsDataset .rdf12 ds canonicalHashChecked
+  canonicalHashOfWith L4Factoidal.RDF.Canonical.shippedHndqLimit ds
 
 -- Two blank nodes, one edge. RDFC-1.0 labels the object `_:c14n0`, so the
 -- canonical document is
@@ -132,5 +226,25 @@ def canonicalHashOf (ds : Dataset) : String :=
       okWith [("hash", .string "cb9ef7ede80f8b417cbd81fd6e6c63f88db6973087b4f638e69e94d8891b6e25"),
               ("algorithm", .string "sha256")]
   | .error _ => false
+
+/-! ### The limit, tested
+
+A 6-node clique of blank nodes (every node linked to every other) needs more
+than 1,000 calls; a limit of 1,000,000 canonicalises it. The refusal names the
+limit and the way to raise it. -/
+
+/-- A clique of `n` blank nodes: `_:bi <p> _:bj` for every `i ≠ j`. -/
+private def cliqueText (n : Nat) : String :=
+  String.join ((List.range n).flatMap fun i => (List.range n).filterMap fun j =>
+    if i == j then none else some s!"_:b{i} <http://example.org/p> _:b{j} .\n")
+
+#guard canonicalizeToNQuads (cliqueText 6) ==
+  errJson (canonLimitRefusal "canonicalizeToNQuads" 1000)
+#guard (canonicalizeToNQuadsArg (cliqueText 6) "1000000").startsWith "{\"ok\":true"
+#guard canonicalizeToNQuadsArg (cliqueText 6) "x" ==
+  errJson "canonicalizeToNQuads: limit 'x' is not a whole number"
+-- A small input is answered under the default limit, as before.
+#guard (canonicalizeToNQuads (cliqueText 2)).startsWith "{\"ok\":true"
+#guard (canonLimitRefusal "canonicalizeToNQuads" 1000).contains "--max-hndq-calls"
 
 end L4Wasm.Ops

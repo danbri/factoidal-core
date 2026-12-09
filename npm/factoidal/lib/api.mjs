@@ -1025,13 +1025,25 @@ function buildApi(driver) {
 
   /**
    * RDFC-1.0 canonical N-Quads.
+   *
+   * The engine stops after maxHndqCalls calls of Hash N-Degree Quads
+   * (default 1000; RDFC-1.0 section 4.4, poison graphs) and throws an error
+   * that names the limit. Raise it for a large graph with many blank nodes
+   * that hash the same (https://github.com/danbri/factoidal-core/issues/1565).
    * @param {Dataset|string|Array} data
-   * @param {{format?: string, baseIRI?: string}} [options]
+   * @param {{format?: string, baseIRI?: string, maxHndqCalls?: number}} [options]
    * @returns {Promise<string>}
    */
   async function canonicalize(data, options) {
     const opts = await checkedOptions('canonicalize', optionsOf('canonicalize', options));
-    return withDataset(data, opts, 'canonicalize', (_c, ds) => ds.toString('rdfc'));
+    const { maxHndqCalls, ...readOpts } = opts;
+    if (maxHndqCalls === undefined) {
+      return withDataset(data, readOpts, 'canonicalize', (_c, ds) => ds.toString('rdfc'));
+    }
+    return withDataset(data, readOpts, 'canonicalize', (c, ds) => {
+      requireEntryFn(c.e, 'datasetCanonicalize', 'canonicalize');
+      return entryResult(c.e.datasetCanonicalize(ds.handle, String(maxHndqCalls)), 'canonicalize').nquads;
+    });
   }
 
   /**
@@ -1067,14 +1079,18 @@ function buildApi(driver) {
    * a JavaScript string: characters, not bytes. Decode bytes first (the RDF
    * text syntaxes are UTF-8: `new TextDecoder('utf-8', { fatal: true })`);
    * a Uint8Array is refused.
+   * The limit maxHndqCalls is canonicalize()'s.
    * @param {Dataset|string|{text: string, format?: string, baseIRI?: string}} data
-   * @param {{format?: string, baseIRI?: string}} [options]
+   * @param {{format?: string, baseIRI?: string, maxHndqCalls?: number}} [options]
    * @returns {Promise<string>}
    */
   async function canonicalHash(data, options) {
-    const hashOf = (e, ds) => {
+    const hashOf = (e, ds, limit) => {
       requireEntryFn(e, 'datasetCanonicalHash', 'canonicalHash');
-      return entryResult(e.datasetCanonicalHash(ds.handle), 'canonicalHash').hash;
+      const r = limit === undefined
+        ? e.datasetCanonicalHash(ds.handle)
+        : e.datasetCanonicalHash(ds.handle, String(limit));
+      return entryResult(r, 'canonicalHash').hash;
     };
     if (data instanceof Dataset && options === undefined) {
       data.size; // throws the disposed error
@@ -1082,7 +1098,8 @@ function buildApi(driver) {
     }
     // The options are canonicalize()'s, checked by the engine's table for it.
     const opts = await checkedOptions('canonicalize', optionsOf('canonicalize', options));
-    return withDataset(data, opts, 'canonicalHash', (c, ds) => hashOf(c.e, ds));
+    const { maxHndqCalls, ...readOpts } = opts;
+    return withDataset(data, readOpts, 'canonicalHash', (c, ds) => hashOf(c.e, ds, maxHndqCalls));
   }
 
   /**

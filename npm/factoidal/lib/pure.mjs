@@ -81,9 +81,20 @@ export function buildPure(loadEngine) {
     return rest;
   }
 
-  /** RDFC-1.0 over N-Quads text, N-Quads text out. */
-  async function canonicalizeNQuads(nquads) {
-    return (await call('canonicalizeToNQuads', [str('canonicalizeNQuads', nquads)])).nquads;
+  /**
+   * RDFC-1.0 over N-Quads text, N-Quads text out. options.maxHndqCalls: the
+   * limit of Hash N-Degree Quads calls (default 1000; issue 1565).
+   */
+  async function canonicalizeNQuads(nquads, options = {}) {
+    const args = [str('canonicalizeNQuads', nquads)];
+    if (options.maxHndqCalls !== undefined) {
+      const n = options.maxHndqCalls;
+      if (!Number.isSafeInteger(n) || n < 1) {
+        throw new TypeError('canonicalizeNQuads: maxHndqCalls must be a whole number of at least 1');
+      }
+      args.push(String(n));
+    }
+    return (await call('canonicalizeToNQuads', args)).nquads;
   }
 
   /** Parse N-Quads (or N-Triples) text and write it back as N-Quads. */

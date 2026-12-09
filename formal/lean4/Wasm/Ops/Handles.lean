@@ -34,7 +34,7 @@ host never moves N-Quads text between two steps.
     -> {"ok":true,"text":"…"} (and the `nquads`/`turtle` member as before)
   datasetClone(handle)
     -> the `datasetOpen` envelope of a new handle with the same dataset
-  datasetCanonicalize(handle)
+  datasetCanonicalize(handle[, limit])
     -> the `canonicalizeToNQuads` envelope of the stored dataset
   datasetClosure(handle, regime)        — rdfs | owl-rl | rho-df | rdfs-plus
     -> the `datasetOpen` envelope of a new handle: the closure of the default
@@ -523,6 +523,21 @@ canonical N-Quads `datasetCanonicalize` answers
 (https://github.com/danbri/factoidal/issues/1040). -/
 def datasetCanonicalHash (h : String) : IO String :=
   withHandleDataset h fun ds _ => pure (canonicalHashOf ds)
+
+/-- `datasetCanonicalize(handle, limit)`: `datasetCanonicalize` under the limit
+of Hash N-Degree Quads calls that `canonLimitArg` reads
+(https://github.com/danbri/factoidal-core/issues/1565). -/
+def datasetCanonicalizeArg (h limitText : String) : IO String :=
+  match canonLimitArg limitText with
+  | .ok n => withHandleDataset h fun ds _ => pure (canonicalizeOfWith n ds)
+  | .error e => pure (errJson s!"datasetCanonicalize: {e}")
+
+/-- `datasetCanonicalHash(handle, limit)`: `datasetCanonicalHash` under the
+limit that `canonLimitArg` reads. -/
+def datasetCanonicalHashArg (h limitText : String) : IO String :=
+  match canonLimitArg limitText with
+  | .ok n => withHandleDataset h fun ds _ => pure (canonicalHashOfWith n ds)
+  | .error e => pure (errJson s!"datasetCanonicalHash: {e}")
 
 /-- The regime names `datasetClosure` reads. -/
 def closureRegimes : List String := ["rdfs", "owl-rl", "rho-df", "rdfs-plus"]
@@ -1272,7 +1287,11 @@ positional mode argument is checked as the option of its name (`mode`,
 def apiOptionTable : List (String × List (String × OptionDomain)) :=
   [ ("parse", parseOpts ++ [("lenient", .any), ("maxErrors", .any), ("rdfstar", .any)])
   , ("openDataset", parseOpts), ("registerServiceEndpoint", parseOpts)
-  , ("update", parseOpts), ("canonicalize", parseOpts), ("isomorphic", parseOpts)
+  , ("update", parseOpts)
+  -- maxHndqCalls: the limit of Hash N-Degree Quads calls
+  -- (https://github.com/danbri/factoidal-core/issues/1565).
+  , ("canonicalize", parseOpts ++ [("maxHndqCalls", .boundedNat 1000000000)])
+  , ("isomorphic", parseOpts)
   , ("datasetMerge", parseOpts)
   , ("shaclValidate", parseOpts), ("shexValidate", parseOpts), ("closure", parseOpts)
   , ("sparqlRlInfer", parseOpts)

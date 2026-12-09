@@ -1102,15 +1102,20 @@ def updateCmd (args : List String) : IO UInt32 := do
         | some j => IO.println ((j.getString? "nquads").getD ""); pure 0
 
 def canonicalizeCmd (args : List String) : IO UInt32 := do
-  match scanArgs ["--format", "--base"] [] args with
+  match scanArgs ["--format", "--base", "--max-hndq-calls"] [] args with
   | .error e => IO.eprintln s!"l4factoidal canonicalize: {e}"; pure 2
   | .ok s =>
     let format := (s.value? "--format").getD "nquads"
     let base := (s.value? "--base").getD ""
+    -- The limit of Hash N-Degree Quads calls (issue 1565); default
+    -- `Canonical.shippedHndqLimit`.
+    match Ops.canonLimitArg ((s.value? "--max-hndq-calls").getD "") with
+    | .error e => IO.eprintln s!"l4factoidal canonicalize: --max-hndq-calls: {e}"; pure 2
+    | .ok limit =>
     match ← readDataset s.positional[0]? format base with
     | .error e => IO.eprintln e; pure 1
     | .ok ds =>
-      match ← parseEnvelope (Ops.canonicalizeOf ds) with
+      match ← parseEnvelope (Ops.canonicalizeOfWith limit ds) with
       | none => pure 1
       | some j => IO.println ((j.getString? "nquads").getD ""); pure 0
 
@@ -1411,8 +1416,11 @@ def usageLines : List String :=
   , "      of the update text is chosen as for query. --sparql12 reads the"
   , "      update with the SPARQL 1.2 grammar (triple terms, directional"
   , "      literals)."
-  , "  canonicalize [FILE] [--format FMT]"
+  , "  canonicalize [FILE] [--format FMT] [--max-hndq-calls N]"
   , "      RDFC-1.0 canonical N-Quads (default input format: nquads)."
+  , "      Stops with an error after N calls of Hash N-Degree Quads"
+  , "      (default 1000; RDFC-1.0 section 4.4, poison graphs). Raise N"
+  , "      for a large graph with many blank nodes that hash the same."
   , "  closure [FILE] --regime rdfs|rho-df|rdfs-plus|owl-rl [--format FMT]"
   , "      Print the entailment closure (N-Quads, or N-Triples for"
   , "      rho-df / rdfs-plus)."

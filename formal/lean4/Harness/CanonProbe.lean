@@ -51,11 +51,10 @@ def sha384Ids (manifest : String) : List String :=
       else (cur, acc)
   ((manifest.splitOn "\n").foldl step ("", [])).2
 
-/-- Budget for the negative (excessive-calls) test. Far below
-`defaultHndqBudget` so a pathological input aborts promptly instead of
-burning a million bounded-but-expensive Hash-N-Degree-Quads calls
-first. -/
-def negativeBudget : Nat := 1000
+/-- Budget for the negative (excessive-calls) test: the limit of the shipped
+canonicalize surfaces, `Canonical.shippedHndqLimit`
+(https://github.com/danbri/factoidal-core/issues/1565). -/
+def negativeBudget : Nat := L4Factoidal.RDF.Canonical.shippedHndqLimit
 
 /-- Collect the double-quoted tokens of a string, in order. The
 suite's `*-rdfc10map.json` files are flat `{"orig": "c14nN", …}`
