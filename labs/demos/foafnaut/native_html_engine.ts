@@ -606,6 +606,8 @@ export type RemoteEngine={
   /** The page foafnaut://wasm, as HTML that Lean then lays out. */
   wasmPage(request?:Partial<WasmRequest>&{url?:string}):{source:string;title:string};
   sparqlPage(argument:string):{source:string;title:string;next:string};
+  /** A page of the showcase, foafnaut://showcase/NAME (WebShowcase): held by the engine. */
+  showcasePage(url:string):{url:string;source?:string;error?:string};
   scriptInfo():{ops:string[];module:boolean;bytes:number;engine:string;engines?:string[]};
   scriptSetting(setting:string):{setting:string;name:string};
   scriptPlan(request:{setting:string;scripts:number;host?:string;unavailable?:string;failure?:string}):ScriptPlan;
@@ -677,6 +679,7 @@ function remoteMethods(k:Kernel):RemoteEngine {
     sourcePage:(kind,url,source)=>then(doc("",{op:"sourcePage",kind,url,source}),field("source")),
     wasmPage:(request={})=>doc("",{...request,op:"wasmPage"}),
     sparqlPage:argument=>doc("",{op:"sparqlPage",argument}),
+    showcasePage:url=>doc("",{op:"showcasePage",url}),
     scriptInfo:()=>doc("",{op:"scriptSession",action:"info"}),
     scriptSetting:setting=>doc("",{op:"scriptSetting",setting}),
     scriptPlan:request=>doc("",{...request,op:"scriptPlan"}),

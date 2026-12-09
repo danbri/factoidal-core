@@ -26,10 +26,21 @@ h2{margin:0;font-size:17px;line-height:24px;color:#184078}
 .dino a{text-decoration:none;color:#1e5b31;font-weight:bold}
 .rex{font-size:44px;line-height:52px}
 .foot{padding-top:14px;font-size:13px;color:#5a6270}
+.show{margin:4px 0 0;padding:14px;background:#14213d;border:1px solid #14213d;color:#e6e9ee}
+.show h2{color:#ffffff}
+.show a{color:#9cc4ff}
+.intro{display:block;margin:8px 0 10px;padding:14px 16px;background:#1f3a6b;border:1px solid #9cc4ff;text-decoration:none}
+.intro b{display:block;font-size:20px;line-height:28px;color:#ffffff}
+.intro span{font-size:13px;line-height:19px;color:#c8d6ec}
+.demos{margin:0;padding-left:18px}
+.demos li{padding:2px 0}
+.demos span{font-size:13px;color:#a7b0bc}
+.show .note{color:#a7b0bc}
 h3{margin:10px 0 2px;font-size:15px;line-height:22px}
 .feed{margin:0;padding-left:18px}
 .src,.state{font-size:13px;color:#5a6270}
 @media (prefers-color-scheme: dark){
+.show{background:#1a2029;border:1px solid #2e3746}
 body{color:#e6e9ee;background:#12161d}
 a{color:#9cc4ff}
 h1{color:#ffffff}
@@ -48,6 +59,23 @@ h2{color:#9cc4ff}
 <p class="sub">Type an address or words in the bar above, or start here.</p>
 </div>
 <p class="tiles"><a class="main" href="foafnaut://settings">Settings</a> <a class="main" href="foafnaut://console">Console</a> <a href="start.html">Start page</a> <a href="index.html">Demos</a> <a href="foafnaut://graph">FOAF graph</a> <a href="foafnaut://sparql">SPARQL planner</a> <a href="foafnaut://bookmarks">Bookmarks</a> <a href="foafnaut://history">History</a> <a href="foafnaut://about">About</a></p>
+<div class="show" id="showcase">
+<h2>Showcase</h2>
+<a class="intro" href="foafnaut://app/first"><b>Foafnaut intro: animation with sound</b><span>The animated FOAF ident, 30 s, drawn and played by this browser's own engine. Tap the chip on the page to start the sound.</span></a>
+<ul class="demos">
+<li><a href="foafnaut://showcase/showcase-dashboard">Test results dashboard</a> <span>WPT and Test262 scores, charts drawn by page script</span></li>
+<li><a href="foafnaut://showcase/showcase-dataviz">Data visualisation</a> <span>bar, line, tree and force charts in SVG</span></li>
+<li><a href="foafnaut://showcase/books-xslt4">XSLT 4</a> <span>an XML page transformed by an XSLT 4.0 stylesheet in the engine</span></li>
+<li><a href="foafnaut://showcase/showcase-lettering">Lettering on curves</a> <span>SVG text on paths</span></li>
+<li><a href="foafnaut://showcase/showcase-scripts">Writing systems</a> <span>Latin, Greek, Cyrillic, Arabic, Hebrew, Indic and more</span></li>
+<li><a href="foafnaut://showcase/showcase-emoji">Emoji</a> <span>colour emoji in text and canvas</span></li>
+<li><a href="foafnaut://showcase/canvas-chart">Canvas chart</a> <span>Canvas 2D, animated</span></li>
+<li><a href="foafnaut://showcase/wordmarks">Wordmarks</a> <span>gradients, layered strokes, text on an arc</span></li>
+<li><a href="foafnaut://showcase/spinal-tap-sparql">Spinal Tap and SPARQL</a> <span>a page of cards from a Wikidata query snapshot</span></li>
+<li><a href="foafnaut://showcase">All showcase pages</a> <span>SVG gallery, tables, the FOAF graph and more</span></li>
+</ul>
+<p class="note">These pages are in the browser itself: they open with no network.</p>
+</div>
 <div class="card">
 <h2>Search</h2>
 <p class="note">As words typed in the address bar: they open this browser's search page (your open tabs, bookmarks and history) and go to no one until you press a button there.</p>
@@ -70,7 +98,6 @@ ORDER BY ?age</textarea><button class="go" type="submit">Run query</button></for
 </div>
 <!-- foafnaut:feeds -->
 <p class="dino"><a class="rex" href="particle-rex.html" title="Particle Rex">&#x1F996;</a> <a href="particle-rex.html">Particle Rex</a>, a one-button game.</p>
-<p class="sound"><a href="foafnaut://app/first">Foafnaut ident</a>: animation with sound, 30 s, a demo of the engine. Click the chip to start the sound.</p>
 <p class="sound"><a href="tone.html">Tone</a>: a 440 Hz sine through Web Audio, to check the sound output.</p>
 <p class="foot">This page is <a href="newtab.html">newtab.html</a> in the pages folder. Settings: the gear at the right of the toolbar or :settings. Console: Option-Command-J or :console.</p>
 </main></body></html>
