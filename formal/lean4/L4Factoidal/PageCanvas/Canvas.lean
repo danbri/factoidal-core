@@ -21,6 +21,7 @@ pixel outside the clip region keeps its value (`Raster.blendPixel_outside_clip`)
 host gets pixels of exactly the canvas's size; `save`/`restore` is a stack
 (`State.Stack.restore_setters_save`).
 -/
+import L4Factoidal.PageCanvas.TextClusters
 import L4Factoidal.PageCanvas.Resize
 import L4Factoidal.PageCanvas.Text
 import L4Factoidal.PageCanvas.Record
@@ -1231,6 +1232,10 @@ inductive Query where
   | attr (canvas : Nat) (name : String)
   | imageData (canvas : Nat) (x y : Int) (w h : Nat)
   | measure (canvas : Nat) (text : String)
+  /-- The enhanced TextMetrics methods (`TextClusters`) on text measured with the given font,
+  textAlign, textBaseline and direction (those of the `measureText` call): `what` 1
+  getIndexFromOffset(a), 2 getSelectionRects(a, b), 3 getActualBoundingBox(a, b). -/
+  | textAt (canvas : Nat) (text font align baseline direction : String) (what : Nat) (a b : Float)
   | inPath (canvas path : Nat) (x y : Float) (rule : FillRule)
   | inStroke (canvas path : Nat) (x y : Float)
   | transform (canvas : Nat)
@@ -1283,6 +1288,50 @@ def Store.answer (s : Store) (env : Env) (q : Query) : Store × String :=
           a - base, d + base, if empty then 0 else -minY, if empty then 0 else maxY,
           a - base, d + base, a * 0.8 - base, -base, -d - base]
         (r.store, " ".intercalate (nums.map bits))
+  | .textAt id text font align baseline direction what a b =>
+    match canvas id with
+    | none => (s, "")
+    | some c =>
+      let st0 := c.stack.cur
+      let fnt := (Text.parseFont? font).getD st0.font
+      let al := (alignOf? align).getD st0.align
+      let bl := (baselineOf? baseline).getD st0.baseline
+      let dr := (directionOf? direction).getD st0.direction
+      let st := { st0 with font := fnt, align := al, baseline := bl, direction := dr }
+      let r : Run := { store := s, env }
+      let (r, sh) := r.shape st.font text
+      match sh with
+      | none => (r.store, "")
+      | some sh =>
+        let k := sh.scale
+        let width := sh.word.advance * k
+        let asc := sh.word.ascent * k
+        let desc := sh.word.descent * k
+        let base := Text.baselineShift st.baseline sh
+        let x0 := Text.alignShift st.align st.direction width
+        -- a glyph's ink box: the control points of its outline, as `measure` takes them
+        let ink := fun (g : Rendering.FontProvider.Glyph) (_ : Float) =>
+          let one : Text.Shaped := { sh with word := { sh.word with glyphs := #[g] } }
+          let pts := (Text.outlinePath one x0 (base - asc) 1).flatten 0.05
+          let (mnX, mnY, mxX, mxY) := pts.foldl (init := (1e30, 1e30, -1e30, -1e30)) fun acc poly =>
+            (List.range poly.count).foldl (fun (p, q, u, v) i =>
+              (min p poly.pts[2*i]!, min q poly.pts[2*i+1]!, max u poly.pts[2*i]!, max v poly.pts[2*i+1]!)) acc
+          if mnX > mxX then none else some (mnX, mnY, mxX, mxY)
+        let offsets := TextClusters.utf16Offsets text
+        let cs := TextClusters.ofGlyphs sh.word.glyphs k x0 offsets ink
+        let len := offsets.back?.getD 0
+        let ai := if a.isNaN || a < 0 then 0 else a.toUInt64.toNat
+        let bi := if b.isNaN || b < 0 then 0 else b.toUInt64.toNat
+        match what with
+        | 1 => (r.store, toString (TextClusters.indexFromOffset cs len a))
+        | 2 =>
+          -- each rectangle: x, y (the top of the em box: the font's ascent above the
+          -- baseline), width and height (ascent and descent)
+          let spans := TextClusters.selectionSpans cs ai bi
+          (r.store, " ".intercalate (spans.toList.flatMap fun (x, w) => [bits x, bits (-(asc - base) ), bits w, bits (asc + desc)]))
+        | _ =>
+          let (mnX, mnY, mxX, mxY) := TextClusters.inkBox cs ai bi
+          (r.store, " ".intercalate ([mnX, mnY, mxX - mnX, mxY - mnY].map bits))
   | .inPath id path x y rule =>
     match canvas id with
     | none => (s, "0")
