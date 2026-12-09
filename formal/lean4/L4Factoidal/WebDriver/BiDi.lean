@@ -181,6 +181,9 @@ structure Env where
   browser : Protocol.Browser := {}
   contexts : List Context := []
   entropy : ByteArray := ByteArray.empty
+  /-- The id that the next context `browsingContext.create` makes gets (the host's window
+  numbering, `Window.State.next`). -/
+  nextContext : String := ""
 
 /-- What the host does after it sends the reply. -/
 inductive Effect where
@@ -189,6 +192,14 @@ inductive Effect where
   | navigate (context url : String)
   /-- close every connection of the ended session after the reply is sent -/
   | close
+  /-- a new top-level context `context`; unless `background`, it becomes the one the engine shows -/
+  | create (context : String) (background : Bool)
+  /-- close context `context` -/
+  | closeContext (context : String)
+  /-- the engine shows context `context` -/
+  | activate (context : String)
+  /-- release the input state of context `context` (`input.releaseActions`) -/
+  | release (context : String)
   deriving DecidableEq, Repr, Inhabited
 
 /-- The connection's session, when it is the active session. -/
@@ -313,6 +324,45 @@ def navigate (env : Env) (p : Json) : Except Error (String × String × Json) :=
   if env.entropy.size < Gate.secretBytes then throw { code := .unknownError, message := "no entropy for an id" }
   pure (ctx, parsed.href, .object [("navigation", .string (uuid4 env.entropy)), ("url", .string parsed.href)])
 
+/-- A `context` parameter that names a context of `env` (else `no such frame`). Each context of
+this stage is top-level. -/
+def contextParam (env : Env) (p : Json) (name : String := "context") : Except Error String :=
+  match p.field? name with
+  | some (.string c) =>
+    if env.contexts.any (·.id == c) then .ok c else .error { code := .noSuchFrame, message := c ++ " is not a browsing context" }
+  | _ => .error (bad (name ++ " is not a string"))
+
+/-- An optional boolean parameter. -/
+def boolParam (p : Json) (name : String) : Except Error Bool :=
+  match p.field? name with
+  | none => .ok false
+  | some (.bool b) => .ok b
+  | some _ => .error (bad (name ++ " is not a boolean"))
+
+/-- `browsingContext.create`: `type` is `tab` or `window`; `referenceContext` a context;
+`userContext` the default one (no other exists: `no such user context`). The new context's id
+is `env.nextContext`. -/
+def create (env : Env) (p : Json) : Except Error (String × Bool × Json) := do
+  match p.field? "type" with
+  | some (.string t) => unless t == "tab" || t == "window" do throw (bad "type is not tab or window")
+  | _ => throw (bad "type is not a string")
+  match p.field? "referenceContext" with
+  | none | some .null => pure ()
+  | some _ => discard (contextParam env p "referenceContext")
+  let background ← boolParam p "background"
+  match p.field? "userContext" with
+  | none | some .null => pure ()
+  | some (.string u) => unless u == "default" do throw { code := .noSuchUserContext, message := u ++ " is not a user context" }
+  | some _ => throw (bad "userContext is not a string")
+  if env.nextContext.isEmpty then throw { code := .unknownError, message := "no id for a new context" }
+  pure (env.nextContext, background, .object [("context", .string env.nextContext), ("userContext", .string "default")])
+
+/-- `browsingContext.close` (`promptUnload` a boolean). -/
+def closeContext (env : Env) (p : Json) : Except Error String := do
+  let c ← contextParam env p
+  discard (boolParam p "promptUnload")
+  pure c
+
 /-- The new state after a command that succeeded. -/
 structure Result where
   srv : Protocol.Server
@@ -352,6 +402,14 @@ def exec (env : Env) (srv : Protocol.Server) (st : State) (conn : Conn) (c : Com
         (unsubscribe s c.params).map fun s => { srv := srv, st := { session := some s }, conn := conn, value := .object [] }
       else if c.method == "browsingContext.getTree" then
         (getTree env c.params).map fun v => { srv := srv, st := st, conn := conn, value := v }
+      else if c.method == "browsingContext.create" then
+        (create env c.params).map fun (ctx, bg, v) => { srv := srv, st := st, conn := conn, value := v, effect := .create ctx bg }
+      else if c.method == "browsingContext.close" then
+        (closeContext env c.params).map fun ctx => { srv := srv, st := st, conn := conn, value := .object [], effect := .closeContext ctx }
+      else if c.method == "browsingContext.activate" then
+        (contextParam env c.params).map fun ctx => { srv := srv, st := st, conn := conn, value := .object [], effect := .activate ctx }
+      else if c.method == "input.releaseActions" then
+        (contextParam env c.params).map fun ctx => { srv := srv, st := st, conn := conn, value := .object [], effect := .release ctx }
       else if c.method == "browsingContext.navigate" then
         (navigate env c.params).map fun (ctx, url, v) => { srv := srv, st := st, conn := conn, value := v, effect := .navigate ctx url }
       else .error { code := .unknownCommand, message := c.method ++ " is not implemented in Foafnaut yet (https://github.com/danbri/factoidal-core/issues/1203)" }
@@ -640,13 +698,32 @@ private def nav : Protocol.Server × State × Conn × Outcome :=
 #guard ((resultOf nav.2.2.2).field? "navigation") == some (.string "00010203-0405-4607-8809-0a0b0c0d0e0f")
 #guard (match nav.2.2.2 with | .reply _ e => e == .navigate "foafnaut-window-1" "http://a.test/x?y=1" | _ => false)
 
+-- browsingContext.create, close, activate and input.releaseActions (stage 2; 1203 item 2)
+private def envNew : Env := { env with nextContext := "foafnaut-window-2" }
+private def askNew (method params : String) : Outcome := (handle envNew classic live conn (.text (cmd 1 method params))).2.2.2
+#guard resultOf (askNew "browsingContext.create" "{\"type\":\"tab\"}") ==
+  .object [("context", .string "foafnaut-window-2"), ("userContext", .string "default")]
+#guard (match askNew "browsingContext.create" "{\"type\":\"window\",\"background\":true}" with
+  | .reply _ e => e == .create "foafnaut-window-2" true | _ => false)
+#guard errorOf (askNew "browsingContext.create" "{\"type\":\"foo\"}") == "invalid argument"
+#guard errorOf (askNew "browsingContext.create" "{\"type\":\"tab\",\"referenceContext\":\"nope\"}") == "no such frame"
+#guard errorOf (askNew "browsingContext.create" "{\"type\":\"tab\",\"userContext\":\"nope\"}") == "no such user context"
+#guard errorOf (askNew "browsingContext.create" "{\"type\":\"tab\",\"background\":1}") == "invalid argument"
+#guard (match askNew "browsingContext.close" "{\"context\":\"foafnaut-window-1\"}" with
+  | .reply _ e => e == .closeContext "foafnaut-window-1" | _ => false)
+#guard errorOf (askNew "browsingContext.close" "{\"context\":\"nope\"}") == "no such frame"
+#guard errorOf (askNew "browsingContext.close" "{\"context\":\"foafnaut-window-1\",\"promptUnload\":\"x\"}") == "invalid argument"
+#guard (match askNew "browsingContext.activate" "{\"context\":\"foafnaut-window-1\"}" with
+  | .reply _ e => e == .activate "foafnaut-window-1" | _ => false)
+#guard (match askNew "input.releaseActions" "{\"context\":\"foafnaut-window-1\"}" with
+  | .reply _ e => e == .release "foafnaut-window-1" | _ => false)
+#guard errorOf (askNew "input.releaseActions" "{\"context\":1}") == "invalid argument"
+
 /-! ## Expected failures (https://github.com/danbri/factoidal-core/issues/1203)
 
 Each `#guard` below holds today's result, which the specification does not want. It fails when
 the behaviour changes: then replace it with the right assertion and tick the issue's item. -/
 
--- 1203 item 2: browsingContext.create is not implemented (the WPT fixture new_tab needs it)
-#guard errorOf (ask "browsingContext.create" "{\"type\":\"tab\"}").2.2.2 == "unknown command"
 -- 1203 item 3: a subscription is kept, but no command gives an event to send
 #guard (match nav.2.2.2 with | .reply _ (.navigate _ _) => true | _ => false)
 -- 1203 item 5: wait "none" gives the same effect as "complete" (the host waits for the load)

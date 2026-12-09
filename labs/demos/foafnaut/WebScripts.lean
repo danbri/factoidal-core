@@ -2916,8 +2916,12 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
       | none => return (held, .error "scriptSession: no such BiDi connection")
       | some conn =>
         let entropy ← turnBytes
-        let ctx : WebDriver.BiDi.Context := { id := window.handle, url := doc.url, clientWindow := window.handle }
-        let env : WebDriver.BiDi.Env := { browser, entropy, contexts := [ctx] }
+        -- the open top-level contexts are the windows (`Window.State.handles`); the engine shows
+        -- the page of the current one, and another window's page is a new document
+        let ctxs : List WebDriver.BiDi.Context := window.handles.map fun h =>
+          { id := h, url := (if h == window.handle then doc.url else "about:blank"), clientWindow := h }
+        let nextContext := "foafnaut-window-" ++ toString window.next
+        let env : WebDriver.BiDi.Env := { browser, entropy, contexts := ctxs, nextContext }
         let frame : WebDriver.BiDi.Frame := match request.field? "text" with
           | some (.string t) => .text t
           | _ => .binary
@@ -2927,10 +2931,39 @@ def act {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (action 
         | .silent =>
           return ({ held with webdriver := some (cfg, srv, browser, window, doc), wdBidi := st, wdConns := conns }, .ok "{}")
         | .reply msg effect =>
-          let (doc, extra) := match effect with
-            | .navigate _ url => (doc.visit url, [("navigate", JSON.Json.string url)])
-            | .close => (doc, [("close", JSON.Json.bool true)])
-            | .none => (doc, [])
+          -- the window the engine shows changed: its page is a new document, `about:blank`
+          let shown := fun (w' : WebDriver.Window.State) =>
+            if WebDriver.Window.switched window w' && !w'.closed then
+              ({ doc.navigate "about:blank" with win := WebDriver.Window.handleNumber w'.handle }, [("navigate", JSON.Json.string "about:blank")])
+            else (doc, [])
+          let (window', doc, extra) : WebDriver.Window.State × WebDriver.Page.Doc × List (String × JSON.Json) := match effect with
+            | .navigate _ url => (window, doc.visit url, [("navigate", JSON.Json.string url)])
+            | .close => (window, doc, [("close", JSON.Json.bool true)])
+            | .create h background =>
+              let w1 := { window with others := window.others ++ [h], next := window.next + 1 }
+              let w2 := if background then w1 else (WebDriver.Window.switchTo w1 h).toOption.getD w1
+              let (d, e) := shown w2
+              (w2, d, e)
+            | .closeContext c =>
+              let w2 := if c == window.handle then
+                  match window.others with
+                  | h :: _ => (WebDriver.Window.switchTo { window with closed := true } h).toOption.getD { window with closed := true }
+                  | [] => { window with closed := true }
+                else { window with others := window.others.erase c }
+              let (d, e) := shown w2
+              (w2, d, e)
+            | .activate c =>
+              let w2 := (WebDriver.Window.switchTo window c).toOption.getD window
+              let (d, e) := shown w2
+              (w2, d, e)
+            | .release _ | .none => (window, doc, [])
+          let window := window'
+          -- `input.releaseActions`: the input state is released, as classic Release Actions does
+          let held ← match effect with
+            | .release _ => do
+              let (held', _) ← webdriverInput { held with webdriver := none } doc.refPrefix [] true
+              pure held'
+            | _ => pure held
           -- the session ended: its connections go
           let conns := if effect == .close then conns.filter (fun (k, _) => k != n) else conns
           return ({ held with webdriver := some (cfg, srv, browser, window, doc), wdBidi := st, wdConns := conns },
