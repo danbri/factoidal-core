@@ -107,6 +107,7 @@ jobs:
             --bin .lake/build/bin/evm-state-test \
             --fixture /tmp/eels/fixtures/state_tests/for_cancun/shanghai/eip3855_push0/push0/push0_contracts.json
       - name: Run every case through Lean and apply the ratchet
+        id: full_scoreboard
         working-directory: formal/lean4/evm-cleanroom
         run: |
           set -euo pipefail
@@ -132,4 +133,47 @@ jobs:
             /tmp/eels/scoreboard/scoreboard.json
             /tmp/eels/scoreboard/scoreboard.md
             /tmp/eels/scoreboard/cases.jsonl.gz
+          if-no-files-found: warn
+      - name: Isolated Prague block504980 diagnostics (not ratchet evidence)
+        if: ${{ !cancelled() && (steps.full_scoreboard.outcome == 'success' || steps.full_scoreboard.outcome == 'failure') }}
+        working-directory: formal/lean4/evm-cleanroom
+        run: |
+          set -euo pipefail
+          rel=for_prague/ported_static/stSpecialTest/block504980/block504980.json
+          fixture=/tmp/eels/fixtures/state_tests/$rel
+          if [ ! -f "$fixture" ]; then
+            echo "Diagnostic fixture not extracted; no isolated trials."
+            exit 0
+          fi
+          probe=/tmp/eels/isolated-block504980
+          mkdir -p "$probe/input/$(dirname "$rel")"
+          ln -s "$fixture" "$probe/input/$rel"
+          {
+            git rev-parse HEAD
+            sha256sum "$fixture" .lake/build/bin/evm-state-test
+            nproc
+            lscpu
+            free -m
+          } > "$probe/environment.txt"
+          failed=0
+          for trial in 1 2 3; do
+            status=0
+            python3 -I scripts/eels/scoreboard.py \
+              --fixtures "$probe/input" --bin .lake/build/bin/evm-state-test \
+              --forks Prague --jobs 1 --timeout 90 --out "$probe/trial-$trial" \
+              --source "$FIXTURE_RELEASE fixtures.tar.gz sha256 $FIXTURE_SHA256" || status=$?
+            printf '%s %s\n' "$trial" "$status" >> "$probe/exit-status.txt"
+            if [ "$status" -ne 0 ]; then failed=1; fi
+          done
+          exit "$failed"
+      - name: Upload isolated diagnostic reports
+        if: ${{ !cancelled() && (steps.full_scoreboard.outcome == 'success' || steps.full_scoreboard.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: eels-isolated-block504980
+          path: |
+            /tmp/eels/isolated-block504980/environment.txt
+            /tmp/eels/isolated-block504980/exit-status.txt
+            /tmp/eels/isolated-block504980/trial-*/scoreboard.json
+            /tmp/eels/isolated-block504980/trial-*/cases.jsonl
           if-no-files-found: warn
