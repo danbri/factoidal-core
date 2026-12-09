@@ -115,13 +115,30 @@ def canonical_claims(claims):
                       sort_keys=True, separators=(",", ":")).encode()
 
 
+# Only the explicitly reviewed Osaka warmth statement is superseded. The
+# original 292-record hash remains unchanged; reconstruct that inventory
+# from the archived record and require the exact new claim independently.
+WARMTH_NAME = "EVMCleanroom.TransactionList.witnessWorld_fresh_warmth"
+WARMTH_SCOPE = "Kind: executable transaction boundary. Says: initial warmth is determined only by the new transaction's sender, recipient, beneficiary, fork precompile set (including Osaka P256VERIFY) and access list; slot warmth is precisely the new access list, with no earlier world involved. Does not say: that the externally supplied access list is valid."
+WARMTH_PROVENANCE = "Actual Lean 4.33.1 #print axioms (no axioms) in https://github.com/danbri/factoidal-core/actions/runs/48357386582/job/148494242229, tested merge 9e7d42db00dded2fbc16d251b23aaa70fbab122a, identical tree 947cad7592a8110213467dbdd63ced8fe6fa1209 to head 35b4a366983d6edee5b1de3b13953fdaf7dbeca4; defining source Git blob 025a6ef500f4ce5319402d59366b7be076a9b3d5. Fresh dedicated and complete active compiler-output gates remain mandatory."
+
+
+def original_retained_claims(manifest, retained):
+    historical = manifest["scoreboard_osaka_warmth_revision"]["supersededClaim"]
+    require(historical["name"] == WARMTH_NAME, "wrong superseded warmth claim")
+    active = [claim for claim in retained if claim["name"] == WARMTH_NAME]
+    expected = dict(historical, scope=WARMTH_SCOPE, provenance=WARMTH_PROVENANCE)
+    require(active == [expected], "reviewed Osaka warmth claim changed")
+    return [historical if claim["name"] == WARMTH_NAME else claim for claim in retained]
+
+
 def selected_claims(manifest):
     claims = manifest["theorem_inventory"]
     added = {name for names in INVENTORY.values() for name in names}
     require(len(claims) == RETAINED_COUNT + len(added), "active claim count changed")
     require(len({claim["name"] for claim in claims}) == len(claims), "duplicate active claim")
     retained = [claim for claim in claims if claim["name"] not in added]
-    require(len(retained) == RETAINED_COUNT and sha256(canonical_claims(retained)) == RETAINED_SHA256,
+    require(len(retained) == RETAINED_COUNT and sha256(canonical_claims(original_retained_claims(manifest, retained))) == RETAINED_SHA256,
             "original active claim inventory was changed or reduced")
     selected = {}
     for source, names in INVENTORY.items():
@@ -302,6 +319,12 @@ def selftest():
     changed = copy.deepcopy(manifest)
     changed["theorem_inventory"][0]["scope"] += " changed"
     reject("changed-retained-claim", lambda: selected_claims(changed))
+    changed_warmth = copy.deepcopy(manifest)
+    next(c for c in changed_warmth["theorem_inventory"] if c["name"] == WARMTH_NAME)["scope"] += " changed"
+    reject("changed-revised-warmth-claim", lambda: selected_claims(changed_warmth))
+    changed_history = copy.deepcopy(manifest)
+    changed_history["scoreboard_osaka_warmth_revision"]["supersededClaim"]["scope"] += " changed"
+    reject("changed-superseded-warmth-claim", lambda: selected_claims(changed_history))
     missing = copy.deepcopy(manifest)
     missing["theorem_inventory"].pop()
     reject("dropped-active-claim", lambda: selected_claims(missing))
