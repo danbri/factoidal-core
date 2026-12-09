@@ -1,5 +1,4 @@
 import WebShell
-import WebShowcase
 import L4Factoidal.XML.Encoding
 import L4Factoidal.XML.NamespaceView
 import L4Factoidal.Net.Navigation
@@ -449,16 +448,10 @@ def sampleNewTab : String := newTabSource [("https://www.w3.org/news/feed/", "W3
   (sampleNewTab.splitOn "W3C News: not reachable (HTTP 404)").length == 2 &&
   (sampleNewTab.splitOn "href=\"foafnaut://app/first\"><b>Foafnaut intro: animation with sound</b>").length == 2
 
-/-- The showcase addresses that the new tab page links (`foafnaut://showcase/NAME`). -/
-def showcaseLinks (source : String) : List String :=
-  ((source.splitOn "href=\"foafnaut://showcase/").drop 1).map fun part => (part.splitOn "\"").head!
-
--- The Showcase card comes before the other cards, the intro is its first link, and every showcase
--- link of the new tab page names a page that the engine holds (issue 1562).
+-- The Showcase card comes before the other cards, and the intro is its first link (issue 1562).
 #guard (sampleNewTab.splitOn "<h2>Showcase</h2>").length == 2 &&
   ((sampleNewTab.splitOn "<h2>Showcase</h2>").head!.splitOn "<h2>").length == 1 &&
   (((sampleNewTab.splitOn "<h2>Showcase</h2>")[1]!.splitOn "href=\"")[1]!).startsWith "foafnaut://app/first\""
-#guard (showcaseLinks sampleNewTab).length ≥ 8 && (showcaseLinks sampleNewTab).all WebShowcase.names.contains
 
 /-! ## Settings -/
 

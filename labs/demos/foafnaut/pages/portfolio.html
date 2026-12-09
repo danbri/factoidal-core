@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Foafnaut portfolio</title>
+<link rel="icon" type="image/svg+xml" href="foafnaut-icon.svg">
+<!-- What Foafnaut can do (issue https://github.com/danbri/factoidal-core/issues/1562). Plain HTML
+     with no script, so any browser can open it, and each demo can be compared with Foafnaut. The
+     pages are files of labs/demos/foafnaut/pages, published by GitHub Pages at
+     https://danbri.github.io/factoidal/web/hub/foafnaut/pages/ ; the new tab page of the app links
+     the same addresses. -->
+<style>
+body{margin:0;font-family:sans-serif;font-size:15px;line-height:22px;color:#1f2328;background:#eef1f5}
+main{max-width:760px;margin:0 auto;padding:18px 16px 28px}
+h1{margin:0;font-size:26px;line-height:34px;color:#14213d}
+h2{margin:18px 0 4px;font-size:18px;line-height:26px;color:#184078}
+p{margin:4px 0}
+a{color:#1a4fa0}
+.note{font-size:13px;line-height:19px;color:#5a6270}
+ul{margin:4px 0;padding-left:20px}
+li{padding:3px 0}
+li span{color:#5a6270;font-size:14px}
+.intro{margin:12px 0;padding:14px 16px;background:#14213d;color:#e6e9ee}
+.intro a{color:#ffffff;font-size:20px;line-height:28px;font-weight:bold}
+@media (prefers-color-scheme: dark){
+body{color:#e6e9ee;background:#12161d}
+h1{color:#ffffff}
+h2,a{color:#9cc4ff}
+.note,li span{color:#a7b0bc}
+.intro{background:#1a2029}
+}
+</style></head><body><main>
+<p class="note"><a href="index.html">Demo index</a> · <a href="../">Foafnaut on the Hub</a></p>
+<h1>Foafnaut portfolio</h1>
+<p>Foafnaut is a web browser with its own engine, written in Lean: layout, SVG, text, page scripts (BubblePopJS), XSLT and sound. These pages show what it draws today. They are ordinary web pages: open them in any browser to compare.</p>
+<p class="intro"><a href="foafnaut-ident.html">Foafnaut intro</a><br><span>The animated FOAF faces ident. In the phone apps it is built in, with sound (address <code>foafnaut://app/first</code>).</span></p>
+
+<h2>Data and charts</h2>
+<ul>
+<li><a href="showcase-dashboard.html">Test results dashboard</a> <span>WPT and Test262 results, drawn by page script as SVG charts</span></li>
+<li><a href="showcase-dataviz.html">Data visualisation</a> <span>bar, line, tree, circle packing and force charts in SVG</span></li>
+<li><a href="showcase-dataviz-script.html">Data visualisation with a script</a> <span>a chart that a script joins to data and animates</span></li>
+<li><a href="canvas-chart.html">Canvas chart</a> <span>Canvas 2D, animated</span></li>
+<li><a href="foaf-graph.html">FOAF graph</a> <span>a FOAF graph drawn as SVG</span></li>
+</ul>
+
+<h2>XML and XSLT</h2>
+<ul>
+<li><a href="books-xslt4.xml">XSLT 4</a> <span>an XML page with an XSLT 4.0 stylesheet; Foafnaut runs it. Other browsers run XSLT 1.0 only, so they show an error or the plain text here</span></li>
+<li><a href="books-xslt1.xml">XSLT 1.0</a> <span>the same shelf with an XSLT 1.0 stylesheet, for a comparison with other browsers</span></li>
+</ul>
+
+<h2>Text and lettering</h2>
+<ul>
+<li><a href="showcase-scripts.html">Writing systems</a> <span>Latin, Greek, Cyrillic, Arabic, Hebrew, Indic scripts and more</span></li>
+<li><a href="showcase-emoji.html">Emoji</a> <span>colour emoji in text</span></li>
+<li><a href="showcase-lettering.html">Lettering on curves</a> <span>SVG text on paths</span></li>
+<li><a href="showcase-textpath.html">SVG text and textPath</a></li>
+<li><a href="wordmarks.html">Wordmarks</a> <span>gradients, layered strokes, text on an arc</span></li>
+</ul>
+
+<h2>SVG and tables</h2>
+<ul>
+<li><a href="svg-gallery.html">SVG gallery</a></li>
+<li><a href="svg-affine.html">SVG transforms</a></li>
+<li><a href="svg-text-labels.html">SVG text labels</a></li>
+<li><a href="showcase-tables-svg.html">Tables drawn as SVG</a></li>
+</ul>
+
+<h2>Heavier pages</h2>
+<ul>
+<li><a href="spinal-tap-sparql.html">Spinal Tap and SPARQL</a> <span>cards from a snapshot of Wikidata query results, animated</span></li>
+<li><a href="raymarch.html">Ray marching</a> <span>needs WebGPU or WebGL</span></li>
+<li><a href="shader-gallery.html">Shader gallery</a> <span>needs WebGPU or WebGL</span></li>
+</ul>
+
+<h2>Not shown yet</h2>
+<ul>
+<li>MathML: Foafnaut draws MathML as plain inline text, with no fractions or roots (<a href="https://github.com/danbri/factoidal-core/issues/439">issue 439</a>).</li>
+<li>XForms: the engine has an XForms 1.1 model, but no page path runs it yet (<a href="https://github.com/danbri/factoidal-core/issues/1562">issue 1562</a>).</li>
+</ul>
+<p class="note">All pages: <a href="index.html">demo index</a>. Showcase notes: <a href="showcase.html">showcase</a>.</p>
+</main></body></html>

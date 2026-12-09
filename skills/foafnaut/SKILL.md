@@ -219,13 +219,12 @@ Native hosts in Rust (BubbleWrap desktop, iOS and Android view host):
   `python3 tools/ios/test_start_page_feeds.py --lib .build/web-render/engines/libweb-render.so`.
   Record: `docs/designissues/2026-12-08-foafnaut-start-page-feeds.md`; issue
   https://github.com/danbri/factoidal-core/issues/1524.
-- Showcase (owner, 2026-12-09: "I need to prepare a portfolio of what it *can* do."): the new tab
-  page starts with a Showcase card (the intro `foafnaut://app/first`, then
-  `foafnaut://showcase/NAME`). The engine holds the pages (`LAB/WebShowcase.lean`, op
-  `showcasePage`); each host has one branch for the page `showcase`, so the pages open with no
-  network on every platform. Add a page to `WebShowcase.htmlPages` only after
-  `python3 tools/test_showcase_pages.py --lib .build/web-render/engines/libweb-render.so` passes
-  for it. Record: `docs/designissues/2026-12-09-showcase-pages.md`; issue
+- Portfolio (owner, 2026-12-09: "I need to prepare a portfolio of what it *can* do."): the new tab
+  page starts with a Showcase card (the bundled intro `foafnaut://app/first`, then pages of the
+  published pages folder, `WebShell.newTabDemoFiles`); the index for any browser is
+  `pages/portfolio.html`. Do not copy site pages into the app or the engine; only an easter egg or a
+  polished piece such as the FOAF faces animation is bundled (owner, 2026-12-09). Record:
+  `docs/designissues/2026-12-09-showcase-pages.md`; issue
   https://github.com/danbri/factoidal-core/issues/1562.
 
 Engine in the lab, Lean modules at the top of `LAB`:

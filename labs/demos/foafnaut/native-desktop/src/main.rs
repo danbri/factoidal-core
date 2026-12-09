@@ -1495,17 +1495,6 @@ fn app_page(url: &str) -> Result<Document, Box<dyn Error>> {
     Err(format!("the desktop browser bundles no page at {url}").into())
 }
 
-/// A page of the showcase, `foafnaut://showcase/NAME` (issue
-/// https://github.com/danbri/factoidal-core/issues/1562): the engine holds it (`WebShowcase`).
-fn showcase_page(session: &mut Session<'_>, url: &str) -> Result<Document, Box<dyn Error>> {
-    let reply = session.call("", &json!({"op":"showcasePage","url":url}), [1, 1])?;
-    if let Some(why) = reply["error"].as_str() {
-        return Err(why.to_owned().into());
-    }
-    let source = reply["source"].as_str().ok_or("missing showcase page source")?;
-    Ok(Document::internal(source.to_owned(), url.to_owned()))
-}
-
 fn start_page(session: &mut Session<'_>) -> Result<Document, Box<dyn Error>> {
     bundled_page(session, "nativeStartPage")
 }
@@ -1548,7 +1537,6 @@ async fn load_page<'a>(
         Some("start") => start_page(&mut session)?,
         Some("newtab") => new_tab_document(&mut session, profile.as_ref())?,
         Some("app") => app_page(&destination.url)?,
-        Some("showcase") => showcase_page(&mut session, &destination.url)?,
         Some("wasm") => wasm_page(&mut session, &destination.url)?,
         Some("sparql") => {
             let reply = session.call(

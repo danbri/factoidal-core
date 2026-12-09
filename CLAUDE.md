@@ -1957,6 +1957,13 @@ default limit (Recommended)" for the shipped RDFC-1.0 canonicaliser, which did n
 (https://github.com/danbri/factoidal-core/issues/1565): a low default step limit, a refusal that names the limit,
 and an option to raise it.
 
+Owner, 2026-12-09, verbatim, on the portfolio: "these pages need to be a normal site on github Pages, so we can
+review from other browsers easily too. Linked from our hub or part of it?"; "in general we shouldn't be
+snapshotting docs from the foafnaut dev site and bundling in the app"; "except easter egg and polished design like
+the foaflet faces animation". So the portfolio pages are files of `labs/demos/foafnaut/pages` on GitHub Pages
+(`portfolio.html`, linked from the Hub index); the apps link them and do not hold copies. The engine copies of
+commit cc79def5 are removed, so the XForms size budget raise above is not used.
+
 ### Cross-platform behaviour is written in Lean (owner, 2026-12-08)
 
 Owner, 2026-12-08, verbatim: "Implement cross-platform in Lean except in very special cases eg where we

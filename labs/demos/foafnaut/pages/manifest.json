@@ -515,6 +515,20 @@
    "appRefused": "does not execute scripts",
    "shows": "a ray-marched scene of signed distance fields (a turning torus and two spheres over a chequered floor, soft shadow in high quality) in one fragment shader, written in WGSL and in GLSL ES 3.00; at most 64 steps a pixel, 160 x 100 by default, 30 frames a second by default, ?fps=display for every animation frame (the display's rate) and ?fps=max for bursts timed draw to done (onSubmittedWorkDone, or a one-pixel readPixels), with frame-time p50 and p95 from a histogram, scene time by elapsed time, no frames while hidden or paused",
    "doesNotShow": "user functions, break or while in the shaders: the GPU subset has none, so the distance function is written out in place"
+  },
+  {
+   "page": "portfolio.html",
+   "title": "Foafnaut portfolio",
+   "handwritten": true,
+   "shows": "what Foafnaut can do, one link for each demo with a line on what it shows; plain HTML, so any browser can open it and compare",
+   "doesNotShow": "scripts or SVG: on purpose"
+  },
+  {
+   "page": "showcase-dashboard.html",
+   "title": "Test results dashboard",
+   "handwritten": true,
+   "shows": "this browser's WPT and Test262 results drawn by page script as SVG bar and line charts, from a snapshot of runs.csv and one WPT run's directory table in the page",
+   "doesNotShow": "newer runs than the snapshot (tools/showcase-dashboard-snapshot.py makes it again)"
   }
  ]
 }

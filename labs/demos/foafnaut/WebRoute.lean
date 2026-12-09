@@ -65,7 +65,7 @@ The graph page is `graphURL`: the graph app draws it. -/
 def builtinPages : List (String × Bool) :=
   [("bookmarks",false),("history",false),("settings",false),("wasm",true),("sparql",true),("console",true),("about",false),
    ("search",true),("accessibility",false),("start",false),("newtab",false),("app",true),
-   ("offline",false),("showcase",true)]
+   ("offline",false)]
 
 /-- A page name that an app may declare for a page it bundles: 1 to 64 characters, each a
 lower-case ASCII letter, a digit or `-`. -/
@@ -1119,7 +1119,7 @@ theorem builtin_resolves (site : Site) (base : String) :
     ∀ p ∈ builtinPages, route site base (pageAddress p.1) = .page p.1 (pageURL site p.1) := by
   intro p hp
   simp only [builtinPages, List.mem_cons, List.not_mem_nil, or_false] at hp
-  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+  rcases hp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
     simp only [route, analyze_canonical, decide, foafnautRoute]
   · rw [show builtin ((trimEnd "bookmarks".toList).filter (!isTabOrNewline ·)) = .page "bookmarks" none by decide]; rfl
   · rw [show builtin ((trimEnd "history".toList).filter (!isTabOrNewline ·)) = .page "history" none by decide]; rfl
@@ -1134,18 +1134,11 @@ theorem builtin_resolves (site : Site) (base : String) :
   · rw [show builtin ((trimEnd "newtab".toList).filter (!isTabOrNewline ·)) = .page "newtab" none by decide]; rfl
   · rw [show builtin ((trimEnd "app".toList).filter (!isTabOrNewline ·)) = .page "app" none by decide]; rfl
   · rw [show builtin ((trimEnd "offline".toList).filter (!isTabOrNewline ·)) = .page "offline" none by decide]; rfl
-  · rw [show builtin ((trimEnd "showcase".toList).filter (!isTabOrNewline ·)) = .page "showcase" none by decide]; rfl
 
 -- A bundled app page routes to the page `app` at its canonical address (reload, history), from
 -- any page; the host loads it only when it declared that name (`appPageURL`).
 #guard route {} "" "foafnaut://app/first" == .page "app" "foafnaut://app/first"
 #guard route {} "https://example.org/" "foafnaut://app/first" == .page "app" "foafnaut://app/first"
--- A showcase page that the engine holds (`WebShowcase`, issue 1562) routes to the page `showcase`
--- at its canonical address, from any page.
-#guard route {} "" "foafnaut://showcase/xforms" == .page "showcase" "foafnaut://showcase/xforms"
-#guard route {} "https://example.org/" "foafnaut://showcase/showcase-dashboard" ==
-  .page "showcase" "foafnaut://showcase/showcase-dashboard"
-#guard route {} "foafnaut://newtab" "foafnaut://showcase" == .page "showcase" "foafnaut://showcase"
 
 /-- `foafnaut://graph` runs the graph app. -/
 theorem graph_resolves (site : Site) (base : String) : route site base graphURL = .graph := by

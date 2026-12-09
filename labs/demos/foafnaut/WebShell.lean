@@ -2378,18 +2378,30 @@ private def demoPages : String := "https://danbri.github.io/factoidal/web/hub/fo
 private def publishedDemoLink (source file : String) : String :=
   source.replace ("href=\"" ++ file ++ "\"") ("href=\"" ++ demoPages ++ file ++ "\"")
 
+/-- The pages folder files that the new tab page links: the demo index, the showcase demos
+(issue https://github.com/danbri/factoidal-core/issues/1562) and the sound and game pages. -/
+def newTabDemoFiles : List String :=
+  ["index.html", "particle-rex.html", "tone.html", "portfolio.html", "showcase-dashboard.html",
+   "showcase-dataviz.html", "books-xslt4.xml", "showcase-lettering.html", "showcase-scripts.html",
+   "showcase-emoji.html", "canvas-chart.html", "wordmarks.html", "spinal-tap-sparql.html"]
+
 /-- The original desktop new-tab page, with explicit routes from its built-in address.
 Relative file addresses grant no access from a built-in page. -/
 def desktopNewTabSource : String :=
   let source := include_str "pages/newtab.html"
   let source := (source.replace "href=\"start.html\"" "href=\"foafnaut://start\"").replace
     "href=\"newtab.html\"" "href=\"foafnaut://newtab\""
-  ["index.html", "particle-rex.html", "tone.html"].foldl publishedDemoLink source
+  newTabDemoFiles.foldl publishedDemoLink source
 
--- Each demo link of the new tab page goes to its published address; no relative demo link is left.
-#guard ["index.html", "particle-rex.html", "tone.html"].all fun file =>
+-- Each demo link of the new tab page goes to its published address, and no relative link is left:
+-- every href is a page of the browser or an address on the web. The showcase demos are pages of the
+-- project site, not copies in the app (owner, 2026-12-09: "in general we shouldn't be snapshotting
+-- docs from the foafnaut dev site and bundling in the app"; issue 1562).
+#guard newTabDemoFiles.all fun file =>
   (desktopNewTabSource.splitOn ("href=\"" ++ demoPages ++ file ++ "\"")).length > 1 &&
   (desktopNewTabSource.splitOn ("href=\"" ++ file ++ "\"")).length == 1
+#guard ((desktopNewTabSource.splitOn "href=\"").drop 1).all fun part =>
+  part.startsWith "foafnaut:" || part.startsWith "https://"
 
 /-- A new tab or the existing blank staging document takes initial address focus.
 Other commits preserve focus only when the user has already typed into the field. -/

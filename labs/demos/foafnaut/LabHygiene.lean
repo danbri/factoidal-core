@@ -60,7 +60,6 @@ import FoafGraph
 import FoafNaut
 import WebGraph
 import WebXslt
-import WebShowcase
 import WebWasmSample
 import WebWasm
 import WebEventLoop

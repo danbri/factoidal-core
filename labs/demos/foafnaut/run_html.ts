@@ -308,7 +308,7 @@ async function main() {
   // Each takes its calls in order. `lean` is that
   // engine (promises), or the main-thread engine when the worker can not start (said once, loudly) or in --check-engine.
   let worker:TabWorkers|undefined,mainFont=false;
-  type Lean=Pick<typeof engine,"xmlStylesheet"|"xslt"|"inspect"|"compile"|"selectedText"|"findInPage"|"aboutPage"|"graphStart"|"graphEvent"|"graphPage"|"sourcePage"|"wasmPage"|"sparqlPage"|"showcasePage"|"printLayout"|"encodingSetting"|"encodingChoices">;
+  type Lean=Pick<typeof engine,"xmlStylesheet"|"xslt"|"inspect"|"compile"|"selectedText"|"findInPage"|"aboutPage"|"graphStart"|"graphEvent"|"graphPage"|"sourcePage"|"wasmPage"|"sparqlPage"|"printLayout"|"encodingSetting"|"encodingChoices">;
   let lean:Lean=engine;
   const prepareHTML:typeof prepareDocument=(reader,url,signal,inline,accept)=>
     prepareDocument(reader,url,signal,inline,{...accept,epubReader:engine.epubReader});
@@ -1176,14 +1176,6 @@ async function main() {
     sparqlNext=answer.next??sparqlURL;
     return await prepareHTML(lean,target,undefined,answer.source);
   };
-  // foafnaut://showcase/NAME (WebShowcase.lean, issue 1562): a page the engine holds, shown with no network.
-  const showcaseURL="foafnaut://showcase";
-  const isShowcase=(target:string)=>target===showcaseURL||target.startsWith(showcaseURL+"/");
-  const showcasePage=async(target:string)=>{
-    const answer=await lean.showcasePage(target);
-    if(answer.error!==undefined||answer.source===undefined)throw new Error(answer.error??"no showcase page source");
-    return await prepareHTML(lean,target,undefined,answer.source);
-  };
   // foafnaut://console (WebConsole.lean): the console of a tab as a page, written and drawn by Lean
   // from the entries this host kept (native_console.ts). `foafnaut://console/N` is the console of tab
   // N; with no number, of the page shown when it was asked for (or that a console tab showed).
@@ -1783,7 +1775,7 @@ async function main() {
     console.log(JSON.stringify({type:"native-html-loading",url:target}));
     // Every engine call of this navigation goes to the worker of this tab, also after another tab is shown.
     const tabId=tabs[active].id;
-    const load=()=>(target===aboutURL?aboutPage().then(source=>prepareHTML(lean,target,undefined,source)):STATE_PAGES.includes(target)?(browserState?browserState.page(target):Promise.reject(new Error("Browser state is off"))).then(source=>prepareHTML(lean,target,undefined,source)):target===settingsURL?settingsSource().then(source=>prepareHTML(lean,target,current.signal,source)):target.startsWith(searchURL+"/")?searchPage(target):isOtherProgram(target)?outsidePage(target):target===graphURL?graphPage():target===wasmURL||target.startsWith(wasmURL+"/")?wasmPage(target):isSparql(target)?sparqlPage(target):isShowcase(target)?showcasePage(target):isConsole(target)?consolePage(target):target===accessibilityURL?accessibilityPage(target):prepareHTML(lean,target,current.signal,undefined,{liberal,downloads,cookies:cookiesFor(initiator),...(request?{request}:{})}));
+    const load=()=>(target===aboutURL?aboutPage().then(source=>prepareHTML(lean,target,undefined,source)):STATE_PAGES.includes(target)?(browserState?browserState.page(target):Promise.reject(new Error("Browser state is off"))).then(source=>prepareHTML(lean,target,undefined,source)):target===settingsURL?settingsSource().then(source=>prepareHTML(lean,target,current.signal,source)):target.startsWith(searchURL+"/")?searchPage(target):isOtherProgram(target)?outsidePage(target):target===graphURL?graphPage():target===wasmURL||target.startsWith(wasmURL+"/")?wasmPage(target):isSparql(target)?sparqlPage(target):isConsole(target)?consolePage(target):target===accessibilityURL?accessibilityPage(target):prepareHTML(lean,target,current.signal,undefined,{liberal,downloads,cookies:cookiesFor(initiator),...(request?{request}:{})}));
     (worker?worker.withTab(tabId,load):load()).then(next=>{
       if(current===controller&&!current.signal.aborted&&running){
         candidate=next;dirty=true;loading=false;

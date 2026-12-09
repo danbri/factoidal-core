@@ -1265,15 +1265,6 @@ impl BrowserView {
                 let reply = session.call("", &request, [1, 1])?;
                 Ok((url, source(reply)?))
             }
-            // A showcase page (`foafnaut://showcase/NAME`, issue 1562): the engine holds it, so it
-            // loads with no network; the engine names an address that it does not hold.
-            Some("showcase") => {
-                let reply = session.call("", &json!({"op":"showcasePage","url":url}), [1, 1])?;
-                if let Some(why) = reply["error"].as_str() {
-                    return Err(why.to_owned().into());
-                }
-                Ok((url, source(reply)?))
-            }
             // A page that the app bundles (`appPageURL`): only the one that the app declared.
             Some("app") if url == self.bundled_url => Ok((url, self.bundled_source.clone())),
             Some("settings") => Ok((url, self.settings_source(session)?)),
@@ -1528,12 +1519,6 @@ mod tests {
                     "reset", "timeout", "unreachable", "offline"].contains(&request["transport"].as_str().unwrap_or(""))}),
                 "nativeStartPage" => json!({"url":"foafnaut://start","source":"<p>Start</p>"}),
                 "nativeNewTabPage" => json!({"url":"foafnaut://newtab","source":"<p>New tab</p>"}),
-                // `WebShowcase.pageSource` in small: one held page.
-                "showcasePage" => if request["url"] == "foafnaut://showcase/xforms" {
-                    json!({"url":request["url"],"page":"showcase","source":"<p>XForms</p>"})
-                } else {
-                    json!({"url":request["url"],"error":"the showcase has no page"})
-                },
                 "nativeLinkHit" => if request["y"].as_i64().is_some_and(|y| y >= 1000) {
                     json!({"href":"https://example.org/linked","sourceNode":4})
                 } else {
@@ -2217,23 +2202,6 @@ mod tests {
         let other = view.navigate(&mut page, || Ok(Fake::new(2, &log)), app("foafnaut://app/other"), never)?;
         assert!(matches!(other, Navigated::Failed(_)));
         assert_eq!(view.committed(), "foafnaut://app/first");
-        Ok(())
-    }
-
-    #[test]
-    fn a_showcase_page_loads_from_the_engine_with_no_network() -> Result<()> {
-        let log = Rc::new(RefCell::new(Vec::new()));
-        let mut page = Fake::new(0, &log);
-        let mut view = BrowserView::open(&mut page, "foafnaut://app/first", "<p>Bundled</p>", 3)?;
-        let showcase = |url: &str| Destination { page: Some("showcase".to_owned()), ..web_destination(url) };
-        let never = |_: &mut Fake, _: &Destination| -> Result<(String, String)> { Err("no network".into()) };
-        let done = view.navigate(&mut page, || Ok(Fake::new(1, &log)), showcase("foafnaut://showcase/xforms"), never)?;
-        assert!(matches!(done, Navigated::Loaded { ref url, ref source, .. }
-            if url == "foafnaut://showcase/xforms" && source == "<p>XForms</p>"));
-        assert_eq!(view.page_kind(), Some("showcase"));
-        let other = view.navigate(&mut page, || Ok(Fake::new(2, &log)), showcase("foafnaut://showcase/none"), never)?;
-        assert!(matches!(other, Navigated::Failed(_)));
-        assert_eq!(view.committed(), "foafnaut://showcase/xforms");
         Ok(())
     }
 
