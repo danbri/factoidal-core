@@ -16412,7 +16412,7 @@
   const opaqueWindow = el => {
     let w = opaqueWindows.get(el);
     if (w) return w;
-    w = Object.freeze({
+    const target = Object.freeze({
       postMessage(message, targetOrigin, transfer) { postAcross(el, message, targetOrigin); },
       get window() { return w; }, get self() { return w; }, get frames() { return w; },
       get parent() { return window; }, get top() { return window; }, get opener() { return null; },
@@ -16420,6 +16420,18 @@
       get location() { return { set href(v) { wrap(el).setAttribute('src', String(v)); }, replace(v) { wrap(el).setAttribute('src', String(v)); } }; },
       set location(v) { wrap(el).setAttribute('src', String(v)); },
       close() {}, focus() {}, blur() {},
+    });
+    // HTML §7.2.3.1 CrossOriginProperties and §7.2.3.4 CrossOriginGet/CrossOriginSet: the
+    // members above are the window's cross-origin properties; `then`, @@toStringTag,
+    // @@hasInstance and @@isConcatSpreadable are undefined (CrossOriginPropertyFallback);
+    // any other read or write is a "SecurityError" DOMException.
+    const blocked = p => new DOMException(`Blocked a frame from accessing property '${String(p)}' of a cross-origin frame.`, 'SecurityError');
+    const fallback = p => p === 'then' || p === Symbol.toStringTag || p === Symbol.hasInstance || p === Symbol.isConcatSpreadable;
+    w = new Proxy(target, {
+      get(t, p) { if (Object.prototype.hasOwnProperty.call(t, p)) return Reflect.get(t, p, t); if (fallback(p)) return undefined; throw blocked(p); },
+      set(t, p, v) { if (p === 'location') return Reflect.set(t, p, v, t); throw blocked(p); },
+      defineProperty(t, p) { throw blocked(p); },
+      deleteProperty(t, p) { throw blocked(p); },
     });
     opaqueWindows.set(el, w);
     return w;
