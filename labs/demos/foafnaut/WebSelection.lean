@@ -737,4 +737,65 @@ private def rtlRun : GlyphRun := ⟨1,"test",10,"abc",#[
 -- marks over the text only, one rectangle for each line; no glyph is drawn again in
 -- `selectionText`. When the glyphs get the selection text colour, this fails: change it.
 #guard (highlight sample .all).length == (lineRects sample .all).size
+/-- `caretPositionFromPoint` (CSSOM View §5.1, "caret position"): the glyph run text under a
+point and the caret's place in it. A glyph is on the point's line when its top is at or above
+the point and its bottom (the run's font size) below it; of those, the one nearest the point
+across. Its caret is the start of its cluster when the point is before the glyph's middle (in
+the run's direction: a right-to-left run reads from the right), else the end. Answer: the run's
+source node, the caret's character offset from the node's text start (the run's clusters
+count from there), the caret's x, and the line's top and height. `none` when no glyph is on the
+point's line. -/
+def caretAt (runs : Array GlyphRun) (x y : Float) : Option (Nat × Nat × Float × Float × Float) := Id.run do
+  let mut best : Option (Float × Nat × Nat × Float × Float × Float) := none
+  for gr in runs do
+    let rtl : Bool := match gr.glyphs[0]?, gr.glyphs.back? with
+      | some a, some b => decide (a.clusterStart > b.clusterStart)
+      | _, _ => false
+    for g in gr.glyphs do
+      if g.y ≤ y && y < g.y + gr.fontSize then
+        let left : Float := g.x
+        let right : Float := g.x + g.advance
+        let dist : Float := if x < left then left - x else if x ≥ right then x - right else 0
+        let mid : Float := left + g.advance / 2
+        let atStart : Bool := cond rtl (decide (x > mid)) (decide (x < mid))
+        let offset : Nat := cond atStart g.clusterStart g.clusterEnd
+        let cx : Float := cond atStart (cond rtl right left) (cond rtl left right)
+        let better : Bool := match best with
+          | some (d, _, _, _, _, _) => decide (dist < d)
+          | none => true
+        if better then best := some (dist, gr.source, offset, cx, g.y, gr.fontSize)
+  return best.map fun (_, src, off, cx, top, h) => (src, off, cx, top, h)
+
+/-- The boxes of the characters `[low, high)` of text node `node` (character offsets from the
+node's text start, as the runs' clusters count): for each line, one box from the left of the
+first selected glyph to the right of the last, the run's font size high (CSSOM View §6.1
+`getClientRects` of a range, its text part). A glyph is selected when its cluster overlaps the
+range; glyphs on one line (one top) join. -/
+def textRects (runs : Array GlyphRun) (node low high : Nat) : Array (Float × Float × Float × Float) := Id.run do
+  let mut out : Array (Float × Float × Float × Float) := #[]
+  for gr in runs do
+    if gr.source == node then
+      for g in gr.glyphs do
+        if g.clusterStart < high && g.clusterEnd > low then
+          let l : Float := g.x
+          let r : Float := g.x + g.advance
+          match out.findIdx? (fun (_, y, _, _) => y == g.y) with
+          | some i =>
+            let (x0, y, w, h) := out[i]!
+            let nx := min x0 l
+            out := out.set! i (nx, y, max (x0 + w) r - nx, h)
+          | none => out := out.push (l, g.y, r - l, gr.fontSize)
+  return out
+
+#guard textRects #[⟨7,"f",10,"abc",#[⟨1,0,0,10,0,1⟩,⟨2,10,0,10,1,2⟩,⟨3,20,0,10,2,3⟩]⟩] 7 1 3 == #[(10, 0, 20, 10)]
+#guard textRects #[⟨7,"f",10,"abc",#[⟨1,0,0,10,0,1⟩,⟨2,10,0,10,1,2⟩,⟨3,20,0,10,2,3⟩]⟩] 8 0 3 == #[]
+
+private def caretRun : GlyphRun := ⟨7,"f",10,"abc",#[⟨1,0,0,10,0,1⟩,⟨2,10,0,10,1,2⟩,⟨3,20,0,10,2,3⟩]⟩
+#guard (caretAt #[caretRun] 4 5).map (·.2.1) == some 0
+#guard (caretAt #[caretRun] 6 5).map (·.2.1) == some 1
+#guard (caretAt #[caretRun] 29 5).map (·.2.1) == some 3
+#guard (caretAt #[caretRun] 99 5).map (·.2.1) == some 3
+#guard (caretAt #[caretRun] 4 15).isNone
+#guard (caretAt #[caretRun] 4 5).map (·.1) == some 7
+
 end WebSelection

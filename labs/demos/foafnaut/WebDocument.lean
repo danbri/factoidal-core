@@ -4832,7 +4832,7 @@ in the page, then the client box: inside the borders, then the offset parent's n
 (-1: none) and the box's corner from that parent's padding edge; eight zeros for an SVG
 element inside an `svg`, which has no CSS box, CSSOM View §6); op 18 an SVG element's bounding box in its
 user space, "x y w h" (`WebHit.boundsOf`). -/
-def readAnswer (l : Laid) (node op : Nat) : Option String :=
+def readAnswer (l : Laid) (node op : Nat) (q : String := "") : Option String :=
   let line := fun (xs : List Float) => " ".intercalate (xs.map Rendering.FloatFormat.format)
   let own := l.boxes.foldl (init := (none : Option WebHit.Bounds)) fun acc b =>
     if b.source != node then acc else
@@ -4915,6 +4915,40 @@ def readAnswer (l : Laid) (node op : Nat) : Option String :=
         return acc
       some (" ".intercalate (chain.toList.map toString))
     | none => some ""
+  -- 37: `caretPositionFromPoint` (CSSOM View §5.1). `node` carries the point as for 35. The
+  -- answer is the text node, the caret's offset in it in UTF-16 code units (the offsets of a
+  -- script's string), the caret's x and the top and height of its line, from the page's glyph
+  -- runs (`WebSelection.caretAt`); "" when no glyph is on the point's line.
+  | 37 =>
+    let px := (node / 65536).toFloat
+    let py := (node % 65536).toFloat
+    match WebSelection.caretAt l.scene.glyphRuns px py with
+    | some (src, off, cx, top, h) =>
+      let units := ((l.dom.get src).data.toList.take off).foldl (fun n c => n + (if c.val ≥ 0x10000 then 2 else 1)) 0
+      some (line [src.toFloat, units.toFloat, cx, top, h])
+    | none => some ""
+  -- 39: the boxes of a range of text node `node` (CSSOM View §6.1 `getClientRects` of a
+  -- range in one text node): `q` is "start end" in UTF-16 code units; the answer is
+  -- "x y w h" for each line (`WebSelection.textRects`), "" when none of its glyphs is laid out
+  | 39 =>
+    let text := (l.dom.get node).data.toList
+    let nums := (q.splitOn " ").filterMap (·.toNat?)
+    -- a UTF-16 offset as a character offset (an offset inside a surrogate pair goes to its
+    -- character's start)
+    let chars := fun (u : Nat) => Id.run do
+      let mut at_ := 0
+      let mut k := 0
+      for c in text do
+        let w := if c.val ≥ 0x10000 then 2 else 1
+        if at_ + w > u then break
+        at_ := at_ + w
+        k := k + 1
+      return k
+    match nums with
+    | [a, b] =>
+      let rects := WebSelection.textRects l.scene.glyphRuns node (chars a) (chars b)
+      some (" ".intercalate (rects.toList.map fun (x, y, w, h) => line [x, y, w, h]))
+    | _ => some ""
   -- 38: `scrollWidth` and `scrollHeight` (CSSOM View §6.1), "w h" in whole CSS pixels
   -- (`Rendering.Layout.scrollSize`): the padding box extended to the boxes inside it; for
   -- the root element, the viewport extended to the whole page. "0 0" with no box.
@@ -5578,7 +5612,7 @@ def measure (h : Holds) (request : JSON.Json) (kept : Kept := {}) : WasmVM.Hosts
         else some ""
       | .error _ => none
     else match laid.get with
-    | .ok l => readAnswer l node op
+    | .ok l => readAnswer l node op q
     | .error _ => none
   (answers,left)
 
