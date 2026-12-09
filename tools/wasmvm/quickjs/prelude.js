@@ -2711,6 +2711,20 @@
     return head.concat(['b' + px.bytes.byteLength + ' 1', glBytesField(px.bytes), 'i1']);
   };
   // The page's context object: Lean's state machine in front of the drawing path (`glImplFor`).
+  // WebGLContextAttributes (WebGL 1.0 §5.2): each member read once, in lexicographic order
+  // (WebIDL §3.2.17), as plain values
+  const glAttributesOf = o => {
+    if (o === undefined || o === null) o = {};
+    else if (typeof o !== 'object' && typeof o !== 'function') throw new TypeError("Failed to execute 'getContext': The provided value is not of type 'WebGLContextAttributes'.");
+    const out = {};
+    for (const [k, d] of [['alpha', true], ['antialias', true], ['depth', true], ['desynchronized', false], ['failIfMajorPerformanceCaveat', false],
+      ['powerPreference', 'default'], ['premultipliedAlpha', true], ['preserveDrawingBuffer', false], ['stencil', false], ['xrCompatible', false]]) {
+      const v = o[k];
+      out[k] = v === undefined ? d : typeof d === 'boolean' ? !!v : String(v);
+    }
+    return out;
+  };
+  const placeholders = new Set();
   const glContextFor = (canvas, version, attributes) => {
     const C = glInterface(version);
     if (!C) return null;
@@ -2719,6 +2733,8 @@
     const id = apiCall(101, [String(version), flag('alpha', true), flag('depth', true), flag('stencil', false)]);
     if (typeof id !== 'string') return null;
     const impl = glImplFor(canvas, version), page = glNew(C), objects = new Map();
+    // getContextAttributes() answers the attributes the creating call gave (WebGL 1.0 §5.14.2)
+    if (attributes && typeof attributes === 'object' && 'xrCompatible' in attributes) { const given = Object.assign({}, attributes); impl.getContextAttributes = () => Object.assign({}, given); }
     let drawingSpace = 'srgb', unpackSpace = 'srgb';
     // An error the drawing path found is recorded in Lean's flag (the first error wins there).
     const drawError = keep => { const e = impl.getError(); if (e && keep) apiCall(102, [id, '$raise', 'i' + e]); };
@@ -3098,6 +3114,37 @@
       close() { if (!this[K].closed) { this[K].closed = true; q.push(94, 4, this[K].id); later(); } }
     }
     class TextMetrics { constructor() { throw new TypeError('Illegal constructor'); } }
+    // HTML §4.12.5.2 ImageBitmapRenderingContext: the canvas shows the ImageBitmap transferred to
+    // it (drawn over the canvas's size on the canvas's bitmap in Lean), and the ImageBitmap is
+    // detached; null shows transparent black.
+    class ImageBitmapRenderingContext {
+      constructor() { throw new TypeError('Illegal constructor'); }
+      get canvas() { const s = this[K]; if (!s) throw new TypeError('Illegal invocation'); return s.canvas; }
+      transferFromImageBitmap(bitmap) {
+        const s = this[K];
+        if (!s) throw new TypeError('Illegal invocation');
+        need(arguments.length, 1, 'transferFromImageBitmap');
+        if (bitmap !== null && !(bitmap instanceof ImageBitmap))
+          throw new TypeError("Failed to execute 'transferFromImageBitmap' on 'ImageBitmapRenderingContext': parameter 1 is not of type 'ImageBitmap'.");
+        if (bitmap !== null && bitmap[K].closed) throw new DOMException('The ImageBitmap is detached.', 'InvalidStateError');
+        const g = s.ctx, w = s.size()[0], h = s.size()[1];
+        g.clearRect(0, 0, w, h);
+        if (bitmap !== null) { g.drawImage(bitmap, 0, 0, w, h); bitmap.close(); }
+      }
+    }
+    // ImageBitmapRenderingContextSettings (HTML §4.12.5.2): its one member, alpha
+    const rendererSettingsOf = options => {
+      if (options === undefined || options === null) return { alpha: true };
+      if (typeof options !== 'object' && typeof options !== 'function') throw new TypeError("Failed to execute 'getContext': The provided value is not of type 'ImageBitmapRenderingContextSettings'.");
+      const a = options.alpha;
+      return { alpha: a === undefined ? true : !!a };
+    };
+    const rendererFor = (canvas, id, size, element, settings) => {
+      const r = Object.create(ImageBitmapRenderingContext.prototype);
+      const ctx = contextFor(CanvasRenderingContext2D, canvas, id, size()[0], size()[1], element, settingsOf({ alpha: settings.alpha }));
+      define(r, K, { canvas, ctx, size, settings });
+      return r;
+    };
     const metricNames = ['width', 'actualBoundingBoxLeft', 'actualBoundingBoxRight', 'fontBoundingBoxAscent',
       'fontBoundingBoxDescent', 'actualBoundingBoxAscent', 'actualBoundingBoxDescent', 'emHeightAscent',
       'emHeightDescent', 'hangingBaseline', 'alphabeticBaseline', 'ideographicBaseline'];
@@ -3424,9 +3471,16 @@
         if (!['2d', 'webgl', 'webgl2', 'webgpu', 'bitmaprenderer'].includes(kind)) throw new TypeError("The provided value '" + (kind) + "' is not a valid enum value of type OffscreenRenderingContextType.");
         // the options are converted before the context mode is read (their getters may call getContext)
         const settings = kind === '2d' ? settingsOf(options) : options;
+        const settings2 = kind === 'bitmaprenderer' ? rendererSettingsOf(options) : settings;
         if (s.kind) return s.kind === kind ? s.ctx : null;
+        if (kind === 'bitmaprenderer') {
+          s.kind = kind; s.ctx = rendererFor(this, s.id, () => [s.w, s.h], s.placeholder === true, settings2);
+          return s.ctx;
+        }
         if (kind !== '2d') return null;
-        s.kind = kind; s.ctx = contextFor(OffscreenCanvasRenderingContext2D, this, s.id, s.w, s.h, false, settings);
+        // an OffscreenCanvas of a placeholder canvas (transferControlToOffscreen) draws on the
+        // placeholder's bitmap in Lean, which the page shows
+        s.kind = kind; s.ctx = contextFor(OffscreenCanvasRenderingContext2D, this, s.id, s.w, s.h, s.placeholder === true, settings);
         return s.ctx;
       }
       // HTML §4.12.5.3.1: the bitmap encoded (Lean's encoder: PNG, the type it falls back to) as a Blob.
@@ -3598,6 +3652,11 @@
     return { CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D, OffscreenCanvas, Path2D, ImageData, pixelsOf, decodeImage, cloneImage, addFace, settings: settingsOf,
       ImageBitmap, CanvasGradient, CanvasPattern, TextMetrics, DOMMatrix, DOMMatrixReadOnly, DOMPoint, DOMPointReadOnly, createImageBitmap,
       context: (canvas, options) => contextFor(CanvasRenderingContext2D, canvas, nodeId(canvas), canvasSize(canvas, 'width', 300), canvasSize(canvas, 'height', 150), true, options),
+      ImageBitmapRenderingContext, rendererSettings: rendererSettingsOf,
+      renderer: (canvas, settings) => rendererFor(canvas, nodeId(canvas), () => [canvasSize(canvas, 'width', 300), canvasSize(canvas, 'height', 150)], true, settings),
+      // HTML §4.12.5 transferControlToOffscreen: an OffscreenCanvas of the canvas's size that
+      // draws on the canvas's own bitmap (its id is the element's)
+      placeholder: canvas => { const o = new OffscreenCanvas(canvasSize(canvas, 'width', 300), canvasSize(canvas, 'height', 150)); o[K].id = nodeId(canvas); o[K].placeholder = true; return o; },
       resized: canvas => { const id = nodeId(canvas); q.push(2, id, canvasSize(canvas, 'width', 300), canvasSize(canvas, 'height', 150), 1); selected = id; later(); },
       dataURL: (canvas, type) => { const id = nodeId(canvas); ensure(canvas, id); return ask([7, id, 0], [type === undefined ? 'image/png' : String(type)]); },
       blob: (canvas, type) => {
@@ -3637,20 +3696,36 @@
       const blob = c2d().blob(this, type);
       setTimeout(() => callback.call(undefined, blob), 0);
     }, writable: true, configurable: true },
-    getContext: { value(kind) {
-      // HTML §4.12.5 getContext: the options are converted first (their getters may run script,
-      // even a getContext of their own), then the canvas's context mode decides; one context
-      // kind per canvas. The 2D settings are read once and passed on as plain values.
-      const options = kind === '2d' ? c2d().settings(arguments[1]) : arguments[1];
-      const id = nodeId(this), held = gpuContexts.get(id);
-      if (held && held.kind !== 'blank') return held.kind === kind ? held.context : null;
+    getContext: { value(contextId) {
+      if (arguments.length < 1) throw new TypeError("Failed to execute 'getContext' on 'HTMLCanvasElement': 1 argument required, but only 0 present.");
+      // HTML §4.12.5 getContext: the context id and then the options are converted first (each
+      // may run script, even a getContext or a transferControlToOffscreen of its own), the
+      // options to the dictionary of the asked kind, read once; then the canvas's context mode
+      // (as it is after that script) decides. One context kind per canvas.
+      const kind = String(contextId), raw = arguments[1];
+      const gl = kind === 'webgl' || kind === 'webgl2' || kind === 'experimental-webgl';
+      const options = kind === '2d' ? c2d().settings(raw) : kind === 'bitmaprenderer' ? c2d().rendererSettings(raw) : gl ? glAttributesOf(raw) : raw;
+      const id = nodeId(this);
+      if (placeholders.has(id)) throw new DOMException("Failed to execute 'getContext' on 'HTMLCanvasElement': Cannot get context from a canvas that has transferred its control to offscreen.", 'InvalidStateError');
+      const held = gpuContexts.get(id);
+      if (held && held.kind !== 'blank') return held.kind === kind || (held.kind === 'webgl' && kind === 'experimental-webgl') ? held.context : null;
       let context = null;
       if (kind === '2d') { context = c2d().context(this, options); canvasWatch(); }
+      else if (kind === 'bitmaprenderer') { context = c2d().renderer(this, options); canvasWatch(); }
       else if (kind === 'webgpu') context = new GPUCanvasContext(this);
-      else if (kind === 'webgl2') context = glContextFor(this, 2, arguments[1]);
-      else if (kind === 'webgl' || kind === 'experimental-webgl') context = glContextFor(this, 1, arguments[1]);
-      if (context) gpuContexts.set(id, { kind, context });
+      else if (kind === 'webgl2') context = glContextFor(this, 2, options);
+      else if (kind === 'webgl' || kind === 'experimental-webgl') context = glContextFor(this, 1, options);
+      if (context) gpuContexts.set(id, { kind: kind === 'experimental-webgl' ? 'webgl' : kind, context });
       return context;
+    }, writable: true, configurable: true },
+    // HTML §4.12.5 transferControlToOffscreen: a canvas with a context, or one already
+    // transferred, throws InvalidStateError; the canvas becomes a placeholder
+    transferControlToOffscreen: { value() {
+      const id = nodeId(this), held = gpuContexts.get(id);
+      if (placeholders.has(id) || (held && held.kind !== 'blank'))
+        throw new DOMException("Failed to execute 'transferControlToOffscreen' on 'HTMLCanvasElement': Cannot transfer control from a canvas that has a rendering context.", 'InvalidStateError');
+      placeholders.add(id);
+      return c2d().placeholder(this);
     }, writable: true, configurable: true },
   });
   for (const t of ['address', 'article', 'aside', 'footer', 'header', 'hgroup', 'main', 'nav', 'section', 'b', 'i', 'em', 'strong',
@@ -4864,7 +4939,7 @@
   // Canvas 2D globals, made on first use (the canvas2d section above).
   for (const name of ['CanvasRenderingContext2D', 'OffscreenCanvasRenderingContext2D', 'OffscreenCanvas', 'Path2D', 'ImageData',
     'ImageBitmap', 'CanvasGradient', 'CanvasPattern', 'TextMetrics', 'DOMMatrix', 'DOMMatrixReadOnly', 'DOMPoint', 'DOMPointReadOnly',
-    'createImageBitmap'])
+    'createImageBitmap', 'ImageBitmapRenderingContext'])
     if (!(name in globalThis)) Object.defineProperty(globalThis, name, { get: () => { const o = c2d(); const v = o[name]; idlShape(name, v); return v; }, configurable: true,
       set(v) { Object.defineProperty(globalThis, name, { value: v, writable: true, configurable: true }); } });
   for (const C of [...glClasses, WebGLActiveInfo, WebGLShaderPrecisionFormat, WebGLContextEvent]) def(C.name, C);
@@ -19108,7 +19183,7 @@
     'WebGLVertexArrayObject', 'WebGLUniformLocation', 'WebGLActiveInfo', 'WebGLShaderPrecisionFormat', 'WebGLContextEvent',
     // Canvas 2D's worker side (HTML §4.12.5: [Exposed=(Window,Worker)]); the worker's host
     // keeps its own canvas bitmaps in Lean (PageCanvas), as a page's does.
-    'OffscreenCanvas', 'OffscreenCanvasRenderingContext2D', 'ImageData', 'ImageBitmap', 'createImageBitmap', 'Path2D',
+    'OffscreenCanvas', 'OffscreenCanvasRenderingContext2D', 'ImageData', 'ImageBitmap', 'createImageBitmap', 'Path2D', 'ImageBitmapRenderingContext',
     // CSS Font Loading 3 §2.5: WorkerGlobalScope includes FontFaceSource (self.fonts).
     'FontFace', 'FontFaceSet',
     'CanvasGradient', 'CanvasPattern', 'TextMetrics', 'DOMMatrix', 'DOMMatrixReadOnly', 'DOMPoint', 'DOMPointReadOnly',
