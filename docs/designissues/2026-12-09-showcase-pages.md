@@ -75,7 +75,7 @@ content in foafnaut:// pages at top level (not included in frames or added via s
   (`WebScripts.Before.glyphWarp`), so the host draws a new frame; a turn that does not change it
   is not.
 - Frames: a warped frame is a plain frame. The composite layers path draws from the layout's
-  scene, so `compositeAsked` is false while a warp is set and the fallback reason is `glyph-warp`.
+  scene, so a render request with a warp loses its `compositeLayers` field (`withPageWarp`).
   When the page stops its motion it asks for no animation frame and its warp stays: the host draws
   nothing until the person acts.
 - Page: `foafnaut://warp` (`WebRoute.builtinPages`), source

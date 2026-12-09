@@ -5948,7 +5948,7 @@ where fresh (key : String) :=
 
 /-- A glyph warp from its JSON object (`WebGlyphWarp.Warp`): `x`, `y` and `radius` are
 required, the terms default to 0 (`noiseScale` to 40). -/
-def warpOfJson (w : JSON.Json) : Option WebGlyphWarp.Warp := do
+@[noinline] def warpOfJson (w : JSON.Json) : Option WebGlyphWarp.Warp := do
   let num := fun (k : String) => match w.field? k with
     | some (.number lexical) => (Rendering.CSS.number lexical).toOption
     | _ => none
@@ -5960,7 +5960,7 @@ def warpOfJson (w : JSON.Json) : Option WebGlyphWarp.Warp := do
          spread := opt "spread" 0, spin := opt "spin" 0, hue := opt "hue" 0, weight := opt "weight" 0 }
 
 /-- The request field `glyphWarp` (a host's or a tool's request, `tools/glyph-warp-demo.py`). -/
-def glyphWarpOf (request : JSON.Json) : Option WebGlyphWarp.Warp :=
+@[noinline] def glyphWarpOf (request : JSON.Json) : Option WebGlyphWarp.Warp :=
   request.field? "glyphWarp" >>= warpOfJson
 
 /-- The glyph warp that the page's own script asked for (`foafnaut.glyphWarp`, `WebApi` op 230).
@@ -5975,21 +5975,29 @@ def sessionWarpJson (held : WebScripts.Held) : Option JSON.Json :=
 
 /-- A render request with the page's own warp (`foafnaut.glyphWarp`, a privileged session's
 `WebApi.State.glyphWarp`) as its `glyphWarp` field, when the request has none. `answerWith` then
-reads one field for both (and keeps such a frame off the composite layers path). -/
+reads one field for both. Such a request loses `compositeLayers`: the composite layers path
+draws the layout's scene, so a warped frame is a plain frame. -/
 def withPageWarp (request : JSON.Json) (held : WebScripts.Held) : JSON.Json :=
   match request with
   | .object fields =>
-    if str request "op" != "render" || (request.field? "glyphWarp").isSome then request else
-    match sessionWarpJson held with
-    | some w => .object (fields ++ [("glyphWarp", w)])
-    | none => request
+    if str request "op" != "render" then request else
+    let fields := match request.field? "glyphWarp", sessionWarpJson held with
+      | none, some w => fields ++ [("glyphWarp", w)]
+      | _, _ => fields
+    -- a warped frame is a plain frame: the composite layers path draws the layout's scene
+    if fields.any (·.1 == "glyphWarp") then .object (fields.filter (·.1 != "compositeLayers")) else request
   | _ => request
 
 /-- The scene of a frame with its warp, if any. -/
-def warpedScene (warp : Option WebGlyphWarp.Warp) (scene : Rendering.Scene) : Rendering.Scene :=
+@[noinline] def warpedScene (warp : Option WebGlyphWarp.Warp) (scene : Rendering.Scene) : Rendering.Scene :=
   match warp with
   | some w => WebGlyphWarp.scene w scene
   | none => scene
+
+/-- The scene with the request's warp (`glyphWarpOf`). Not inlined: `answerWith` is near the
+compiler's heartbeat budget. -/
+@[noinline] def requestWarpedScene (request : JSON.Json) (scene : Rendering.Scene) : Rendering.Scene :=
+  warpedScene (glyphWarpOf request) scene
 
 /-- Op `builtinPage`: a built-in page that needs no host data (`WebRoute.builtinPages`), its
 address and source. -/
@@ -7122,15 +7130,12 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- `WebLayerCount`): a count only. It draws nothing and changes no paint state.
   if op == "layerCount" then
     return (layerCountAnswer laid request slotRequest slotValues now clicks composited.isSome width height,#[])
-  let (scene,animating,paintValues) ← if laid.paint.empty then pure (laid.scene,false,{}) else do
+  -- `glyphWarp` (`requestWarpedScene`): every glyph of the page's HTML text moved by a field,
+  -- after layout (`WebGlyphWarp`, issue 1562). Only the picture moves. A warped request has no
+  -- `compositeLayers` (`withPageWarp`): the composite path draws from `laid.scene`.
+  let (scene,animating,paintValues) ← if laid.paint.empty then pure (requestWarpedScene request laid.scene,false,{}) else do
     let (values,running) := WebPaint.state laid.paint laid.dom slotValues now clicks
-    pure (← modifyGet (·.paint laid values),running,values)
-  -- `glyphWarp` {x, y, strength, radius, ...}: every glyph of the page's HTML text moved by a
-  -- field, after layout (`WebGlyphWarp`, issue 1562). Only the picture moves. The composite
-  -- layers path draws from `laid.scene`, so a warped frame is a plain frame (`compositeAsked`,
-  -- fallback reason "glyph-warp").
-  -- The page's own warp (`foafnaut.glyphWarp`) comes in the request too (`withPageWarp`).
-  let scene := warpedScene (glyphWarpOf request) scene
+    pure (requestWarpedScene request (← modifyGet (·.paint laid values)),running,values)
   -- A composited frame (`timelineMs`) depends on the time while one of its CSS animations runs
   -- or will start (`Compositor.motion`): the reply says so as for a running SMIL animation, so
   -- that a host keeps drawing frames with no presentation turn (`nativeAnimation`, `animating`).
@@ -7375,7 +7380,7 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
   -- the rectangle drawn since its last frame (`canvasSegments`, `canvasFixedItem`), in place of
   -- the canvas bitmap in the scene of every frame.
   let canvasComposite := canvasDeferred && marks.isEmpty
-  let compositeAsked := natField request "compositeLayers" == 1 && op == "render" && (request.field? "glyphWarp").isNone &&
+  let compositeAsked := natField request "compositeLayers" == 1 && op == "render" &&
     (canvasSources.isEmpty || canvasComposite) &&
     (match form with | .sections _ => true | _ => false) && !shell.any WebShell.drawsOverPage
   let canvasStore := if canvasComposite then canvasHeld else none
@@ -7461,7 +7466,6 @@ def answerWith {M : Type → Type} [Monad M] [WebWasm.Machine M] (laidOut : Layo
       -- and the layers gate stopped on Particle Rex ("sample with no composite frame", 2026-12-08).
       let notAsked : List String :=
         if natField request "compositeLayers" != 1 || op != "render" then []
-        else if (request.field? "glyphWarp").isSome then ["glyph-warp"]
         else if !canvasSources.isEmpty && !canvasComposite then
           [if request.field? "compositeCanvas" != some (.bool true) then "canvas-not-taken"
            else if !marks.isEmpty then "canvas-marks" else "canvas-paint"]
