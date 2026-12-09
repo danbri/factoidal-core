@@ -1865,6 +1865,25 @@ fn update_script_title(title: &mut String, turn: &Value) -> bool {
     true
 }
 
+/// The page's script session started again for the document's current source: Settings
+/// rebuilt after a change (`settings::apply`), or a frame that Lean refused. The old session's
+/// `commands` name nodes of the old source; replaying them on the new one is refused (issue 1578,
+/// "script command: target must be an input or a textarea").
+fn settings_changed(before: &str, after: &str) -> bool {
+    before != after
+}
+
+fn restart_scripts<'a>(
+    page: &mut Session<'_>,
+    document: &Document,
+    browser: Option<&navigation::Browser>,
+    viewport: Viewport,
+) -> Result<(ScriptWake<'a>, Value), Box<dyn Error>> {
+    let size = browser.map_or(Ok(viewport.size), |browser| browser.page_size(page, viewport.size))?;
+    let turn = start_document_runtime_session(page, document, Viewport { size, ..viewport })?;
+    page_scripting(turn, &document.url, document.remote)
+}
+
 fn page_scripting<'a>(
     initial: Option<Value>,
     url: &str,
@@ -2478,6 +2497,8 @@ fn show_document<'a>(
     let mut ready_input = VecDeque::new();
     let mut early_input = bubblepop_native_core::input::FirstFrameInput::default();
     let mut presented_once = false;
+    // The last frame was refused by Lean and the page's scripts were started again (issue 1578).
+    let mut frame_refused = false;
     let mut find = WindowFind::default();
     // The text caret's blink (issue 1578): Lean decides the phases (`caretBlink`).
     let mut caret = bubblepop_native_core::caret::Caret::default();
@@ -2698,7 +2719,7 @@ fn show_document<'a>(
                     0,
                 )?
             } else {
-                present_browser_frame(
+                let presented = present_browser_frame(
                     engine,
                     &mut gpu,
                     page,
@@ -2723,7 +2744,31 @@ fn show_document<'a>(
                         caret: caret.shown,
                     },
                     *generation,
-                )?
+                );
+                match presented {
+                    Ok(answer) => {
+                        frame_refused = false;
+                        answer
+                    }
+                    // A frame that Lean refuses (a script command for a node that the page no
+                    // longer has) is a page diagnostic, not an exit of the browser (issue
+                    // 1578): the page's scripts start again once; a second refusal in a row is
+                    // an error.
+                    Err(error)
+                        if !frame_refused && error.to_string().starts_with("Lean refused GPU frame") =>
+                    {
+                        frame_refused = true;
+                        eprintln!(
+                            "{}",
+                            json!({"type":"foafnaut-native-page-errors","url":document.url,
+                                "errors":[error.to_string()],"action":"scripts restarted"})
+                        );
+                        (*scripting, *commands) =
+                            restart_scripts(page, document, browser.as_ref(), viewport)?;
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                }
             };
             let scroll = frame_answer["scrollPosition"].as_u64();
             if (motion.is_some() || scroll_command.is_some()) && scroll.is_none() {
@@ -2891,6 +2936,9 @@ fn show_document<'a>(
                 match store.new_tab_page(page) {
                     Ok((_, source)) => {
                         document.html = source.into();
+                        // The old session's commands name nodes of the old page (issue 1578).
+                        (*scripting, *commands) =
+                            restart_scripts(page, document, browser.as_ref(), viewport)?;
                         dirty = true;
                     }
                     Err(error) => eprintln!("{}", json!({"foafnautFeeds":{"error":error.to_string()}})),
@@ -3301,6 +3349,7 @@ fn show_document<'a>(
                         continue;
                     }
                     if let Some(effect) = outcome.preference {
+                        let before_settings = document.html.clone();
                         let diagnostics = settings::apply(
                             page,
                             profile.as_ref(),
@@ -3308,6 +3357,10 @@ fn show_document<'a>(
                             &mut document.html,
                             effect,
                         );
+                        if settings_changed(&before_settings, &document.html) {
+                            (*scripting, *commands) =
+                                restart_scripts(page, document, Some(&*browser), viewport)?;
+                        }
                         console.record(
                             engine,
                             page,
@@ -3423,6 +3476,7 @@ fn show_document<'a>(
                             }
                         }
                         Some(navigation::LinkAction::Preference(effect)) if chrome => {
+                            let before_settings = document.html.clone();
                             let diagnostics = settings::apply(
                                 page,
                                 profile.as_ref(),
@@ -3430,6 +3484,10 @@ fn show_document<'a>(
                                 &mut document.html,
                                 effect,
                             );
+                            if settings_changed(&before_settings, &document.html) {
+                                (*scripting, *commands) =
+                                    restart_scripts(page, document, Some(&*browser), viewport)?;
+                            }
                             console.record(
                                 engine,
                                 page,
@@ -3724,6 +3782,7 @@ fn show_document<'a>(
                 }
                 Some(navigation::LinkAction::Tab(intent)) => tab_intent = Some(intent),
                 Some(navigation::LinkAction::Preference(effect)) if chrome => {
+                    let before_settings = document.html.clone();
                     let diagnostics = settings::apply(
                         page,
                         profile.as_ref(),
@@ -3731,6 +3790,10 @@ fn show_document<'a>(
                         &mut document.html,
                         effect,
                     );
+                    if settings_changed(&before_settings, &document.html) {
+                        (*scripting, *commands) =
+                            restart_scripts(page, document, Some(&*browser), viewport)?;
+                    }
                     console.record(
                         engine,
                         page,
