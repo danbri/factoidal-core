@@ -4682,7 +4682,9 @@ def mathDefaults (dom : Dom) (id : Nat) (n : DOM.Node) (s : Computed) : Computed
     else "block"
   let mut s := applyOrKeep s ⟨"display", display, false⟩
   if name == "math" then
-    s := {s with direction := .ltr, oblique := false, fontWeight := 400, textIndent := .px 0}
+    -- `direction: ltr` of the user agent sheet; a valid `dir` attribute is a hint above it
+    let dir := (attrValue n "dir").toLower
+    s := {s with direction := if dir == "rtl" then .rtl else .ltr, oblique := false, fontWeight := 400, textIndent := .px 0}
   if name == "mphantom" then s := applyOrKeep s ⟨"visibility", "hidden", false⟩
   if name == "merror" then
     s := applyOrKeep s ⟨"border", "1px solid red", false⟩
