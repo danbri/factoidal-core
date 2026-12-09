@@ -178,13 +178,14 @@ def Doc.refPrefix (d : Doc) : String :=
 browsing context is the top-level one. -/
 def Doc.navigate (d : Doc) (url : String) : Doc := { d with url, count := d.count + 1, frames := [] }
 
-/-- The browsing context in which the glue runs a command's function: the innermost frame
-element, or `-1` for the top-level one. Get Title reads the top-level document (§10.6). -/
+/-- The browsing context in which the glue runs a command's function: the frame elements from
+the innermost (the glue checks that each is still in its document), or `-1` for the top-level
+one. Get Title reads the top-level document (§10.6). -/
 def Doc.frameArg (d : Doc) (c : Command) : String :=
   if c == .getTitle then "-1" else
   match d.frames with
-  | k :: _ => toString k
   | [] => "-1"
+  | ks => ",".intercalate (ks.map toString)
 
 /-- Navigate To (§10.1): a new entry of the session history; the entries after this one go. -/
 def Doc.visit (d : Doc) (url : String) : Doc := { d.navigate url with back := d.url :: d.back, ahead := [] }
@@ -535,8 +536,9 @@ def step (url : String) (c : Command) (params : List String) (body : Json) (inFr
     .call "const e = arguments[0]; return !(e.matches(':disabled'))" (.array [el]) .value
   | .isElementSelected =>
     .call "const e = arguments[0]; return e.localName === 'option' ? e.selected : (e.localName === 'input' && (e.type === 'checkbox' || e.type === 'radio')) ? e.checked : false" (.array [el]) .value
+  -- §12.3.5: the element's shadow root, open or closed (the glue's `shadowRoot`, its last argument)
   | .getElementShadowRoot =>
-    .call "const s = arguments[0].shadowRoot; if (s === null) throw new Error('no such shadow root'); return s" (.array [el]) .value
+    .call "const s = arguments[1].shadowRoot(arguments[0]); if (s === null) throw new Error('no such shadow root'); return s" (.array [el]) .value
   | .executeScript | .executeAsyncScript =>
     let async := c == .executeAsyncScript
     match str body "script", body.field? "args" with

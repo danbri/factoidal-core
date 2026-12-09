@@ -29,6 +29,10 @@ is too uncertain to plan from.
   (it is never rewritten). The group is 3,904 subtests of about 2.27 million, so 889 passes move the
   headline by about 0.04 points. The same new-group rule as `encoding/`: headline first, the share
   without the group beside it (`skills/scope-and-sequencing`).
+  The commands, their mechanisms (scripts, input, frames, user prompts, references), how to run
+  the 253 classic files locally and what is still open:
+  [docs/designissues/2026-12-09-webdriver-classic-commands.md](../../docs/designissues/2026-12-09-webdriver-classic-commands.md)
+  (issue https://github.com/danbri/factoidal-core/issues/1547).
 - **Engine**: page scripts on BubblePopJS. A number with no engine named means BubblePopJS. QuickJS runs
   are a differential check only: run them on request, mark them `differential`, never show them as the
   browser's score.

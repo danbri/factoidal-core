@@ -2367,11 +2367,26 @@ def actLean {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (act
 trusted input path, as the host's `actions` request (`performInput`). The answer is `null`, or
 the error that WebDriver's actions gave (`inputError`). -/
 def webdriverInput {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held) (refPrefix : String)
-    (seqs : List JSON.Json) (release : Bool) (text : Option String := none) : M (Held × Except WebDriver.Error JSON.Json) := do
-  match held.leanSession, WebDriver.Page.actionRefs refPrefix 64 (.array seqs) with
-  | none, _ => return (held, .error { code := .noSuchWindow, message := "no page is loaded" })
-  | _, .error e => return (held, .error e)
-  | some (id, s, marks), .ok acts =>
+    (seqs : List JSON.Json) (release : Bool) (text : Option String := none) (window frame : String := "") :
+    M (Held × Except WebDriver.Error JSON.Json) := do
+  -- the element origins are known elements of this document, connected (§15.4.2 "get a known
+  -- element": `no such element`, `stale element reference`), before any input
+  -- the actions are read first: a malformed one is `invalid argument` before any reference is looked up
+  let known : Except WebDriver.Error Unit := match WebDriver.Actions.parse (.object [("actions", .array seqs)]), WebDriver.Page.toWire refPrefix window 64 (.array seqs), held.leanSession with
+    | .error e, _, _ => .error e
+    | .ok _, .error e, _ => .error e
+    | .ok _, .ok wire, some (_, s, _) =>
+      match (s.api? "webdriverCall" #[.str "return null", .str wire.toString, .str "", .str frame]).2 with
+      | .str t => match JSON.parseJson t with
+        | .ok j => (WebDriver.Page.finish refPrefix window .value j).map fun _ => ()
+        | .error _ => .ok ()
+      | _ => .ok ()
+    | .ok _, .ok _, none => .ok ()
+  match held.leanSession, known, WebDriver.Page.actionRefs refPrefix 64 (.array seqs) with
+  | none, _, _ => return (held, .error { code := .noSuchWindow, message := "no page is loaded" })
+  | _, .error e, _ => return (held, .error e)
+  | _, _, .error e => return (held, .error e)
+  | some (id, s, marks), .ok (), .ok acts =>
     -- `text`: typed at the keyboard as Element Send Keys types it (`inputSources`)
     let req := JSON.Json.object ([("action", .string "actions"), ("session", .number (toString id)),
       ("actions", acts), ("release", .bool release)] ++ (match text with | some t => [("text", .string t)] | none => []))
@@ -2478,7 +2493,7 @@ def webdriverPage {M : Type → Type} [Monad M] [WebWasm.Machine M] (held : Held
               | .error _ => .error { code := .unknownError, message := "the page's answer is not JSON" }
           return answer { held with leanSession := some (id, a.page, marks), leanWorkers := a.w } result
       | .actions seqs =>
-        let (held', r) ← webdriverInput { held with webdriver := none } doc.refPrefix seqs false
+        let (held', r) ← webdriverInput { held with webdriver := none } doc.refPrefix seqs false none window.handle (doc.frameArg command)
         return answer { held' with webdriver := some (cfg, srv, browser, window, doc) } r
       | .release =>
         let (held', r) ← webdriverInput { held with webdriver := none } doc.refPrefix [] true

@@ -21322,6 +21322,9 @@
       if (e && e.missing) return fail(e.missing, e.missing);
       return fail('invalid argument', e);
     }
+    // a body that Lean chose (mode '') gets the reads that page scripts do not have, last:
+    // the shadow root of an element whatever its mode (node_info 26; WebDriver §12.3.5)
+    if (!mode) args.push({ shadowRoot: e => { const id = info(nodeId(e), 26); return id >= 0 ? wrap(id) : null; } });
     const thrown = e => {
       // a body that Lean chose (mode '') names a WebDriver error as {webdriver, message}
       if (!mode && e && typeof e.webdriver === 'string') return fail(e.webdriver, e.message);
@@ -21336,9 +21339,12 @@
       webdriverPending = slot;
       let p;
       try {
-        p = mode === 'async'
-          ? new Promise((resolve, reject) => { args.push(resolve); try { Function(body).apply(fe ? (fe.contentWindow ?? window) : window, args); } catch (e) { reject(e); } })
-          : Promise.resolve(Function(body).apply(fe ? (fe.contentWindow ?? window) : window, args));
+        // §13.2.1 "execute a function body": the body of an async function, so it may `await`
+      const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+      const self = fe ? (fe.contentWindow ?? window) : window;
+      p = mode === 'async'
+          ? new Promise((resolve, reject) => { args.push(resolve); try { AsyncFunction(body).apply(self, args).catch(reject); } catch (e) { reject(e); } })
+          : AsyncFunction(body).apply(self, args);
       } catch (e) { webdriverPending = null; return thrown(e); }
       p.then(v => { slot.state = 'done'; slot.value = v; }, e => { slot.state = 'error'; slot.value = e; });
       return '{"pending":true}';
@@ -21365,7 +21371,11 @@
       if (depth >= 64) throw new TypeError('the result is nested more than 64 levels deep');
       seen.add(v); depth++;
       try {
-        if (Array.isArray(v) || v instanceof NodeList || v instanceof HTMLCollection || (typeof DOMTokenList === 'function' && v instanceof DOMTokenList)) return Array.from(v, clone);
+        // the collections of §13.2 "JSON clone": arrays, an arguments object, NodeList, HTMLCollection
+        // (HTMLAllCollection), DOMTokenList, FileList
+        const tag = Object.prototype.toString.call(v);
+        if (Array.isArray(v) || v instanceof NodeList || v instanceof HTMLCollection || tag === '[object Arguments]' || tag === '[object HTMLAllCollection]' ||
+          (typeof DOMTokenList === 'function' && v instanceof DOMTokenList) || (typeof FileList === 'function' && v instanceof FileList)) return Array.from(v, clone);
         if (typeof v.toJSON === 'function') return v.toJSON();
         // own enumerable properties only (§13.2 "internal JSON clone")
         const o = {}; for (const k of Object.keys(v)) o[k] = clone(v[k]); return o;
@@ -21399,11 +21409,13 @@
       const fail = (error, message) => JSON.stringify({ error, message: String(message) });
       // the current browsing context (Lean's, WebDriver.Page.Doc.frames): a same-origin frame of
       // this realm, named by its element, whose document is `document` for the call
-      const fe = frame === undefined || frame === '' || Number(frame) < 0 ? null : wrap(Number(frame));
+      // the frame path, innermost first: every frame element of it must still be in its document
+      const path = frame === undefined || frame === '' ? [] : String(frame).split(',').map(Number).filter(k => k >= 0);
+      const fe = path.length === 0 ? null : wrap(path[0]);
       let fdoc = null;
       if (fe !== null) {
-        fdoc = fe && fe.isConnected ? fe.contentDocument : null;
-        if (!fdoc) return fail('no such window', 'the frame is closed');
+        for (const k of path) { const f = wrap(k); if (!f || !f.isConnected || !f.contentDocument) return fail('no such window', 'the frame is closed'); }
+        fdoc = fe.contentDocument;
       }
       const before = scriptDocument;
       if (fdoc) scriptDocument = fdoc;
