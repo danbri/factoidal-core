@@ -4659,6 +4659,31 @@ theorem uaUnicodeBidi_dir (tag dir type : String) (hd : dir = "ltr" ∨ dir = "r
 #guard uaUnicodeBidi "textarea" "auto" "" == some .plaintext
 #guard uaUnicodeBidi "pre" "" "" == some .isolate
 
+/-- `math-style` (§4.3) of `id`: `true` for `normal` (display style), `false` for `compact`.
+The user agent rules of Appendix A: `math` is `compact`, or `normal` with `display="block"`;
+the children of `mfrac`, of the scripted elements after their base, and the index of
+`mroot` are `compact`; the `displaystyle` attribute (§2.1.6) sets it. A loop up the
+ancestors, at most 256 steps. -/
+def mathDisplayStyle (dom : Dom) (id : Nat) : Bool := Id.run do
+  let mut cur := id
+  for _ in [0:256] do
+    let n := dom.get cur
+    if !(n.type == .element && n.ns == some DOM.mathmlNS) then return false
+    let attr := (attrValue n "displaystyle").toLower
+    if attr == "true" then return true
+    if attr == "false" then return false
+    if n.lname == "math" then return (attrValue n "display").toLower == "block"
+    match n.parent with
+    | none => return false
+    | some p =>
+      let q := dom.get p
+      let elems := q.kids.filter fun k => (dom.get k).type == .element
+      let first := elems[0]? == some cur
+      if q.ns == some DOM.mathmlNS && (q.lname == "mfrac" || ((["msub", "msup", "msubsup", "munder", "mover", "munderover", "mmultiscripts", "mroot"].contains q.lname) && !first)) then
+        return false
+      cur := p
+  return false
+
 /-- The user agent styles of MathML elements (MathML Core Appendix A) that this profile
 reads, and the presentational hints of `mspace` (§3.2.5), applied to the style `s` of the
 MathML element `id` before the author's rules. `display` (§3.1.1): `math` is `inline math`,
@@ -4685,6 +4710,21 @@ def mathDefaults (dom : Dom) (id : Nat) (n : DOM.Node) (s : Computed) : Computed
     -- `direction: ltr` of the user agent sheet; a valid `dir` attribute is a hint above it
     let dir := (attrValue n "dir").toLower
     s := {s with direction := if dir == "rtl" then .rtl else .ltr, oblique := false, fontWeight := 400, textIndent := .px 0}
+  -- `math-depth` (§4.5): `font-size: math` scales by 0.71 for each level that a script, the
+  -- index of `mroot` or a compact fraction's part adds (`add(1)`, `add(2)`, `auto-add`)
+  if let some p := n.parent then
+    let q := dom.get p
+    if q.ns == some DOM.mathmlNS then
+      let elems := q.kids.filter fun k => (dom.get k).type == .element
+      let first := elems[0]? == some id
+      let levels : Nat :=
+        if ["msub", "msup", "msubsup", "munder", "mover", "munderover", "mmultiscripts"].contains q.lname && !first then 1
+        else if q.lname == "mroot" && !first then 2
+        else if q.lname == "mfrac" && !mathDisplayStyle dom p then 1
+        else 0
+      if levels > 0 then
+        let size := s.fontSize * (if levels == 1 then 0.71 else 0.5041)
+        s := {s with fontSize := size, lineHeight := s.lineHeightFactor.map (size*·) |>.getD s.lineHeight}
   if name == "mphantom" then s := applyOrKeep s ⟨"visibility", "hidden", false⟩
   if name == "merror" then
     s := applyOrKeep s ⟨"border", "1px solid red", false⟩

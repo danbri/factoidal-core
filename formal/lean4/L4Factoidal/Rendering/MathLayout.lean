@@ -9,11 +9,13 @@ that is not a token element with `mathLayout` below, and measures them with `mat
 the children are laid out through the `Children` callbacks (`Rendering/Fragment.lean`), each
 at its max-content width, and placed on a common baseline.
 
-What this layer does (issue https://github.com/danbri/factoidal-core/issues/1592, step 1):
-the layout of `mrow` and of every element that falls back to it (§3.3.1.2), the spacing of
-embellished operators from the operator dictionary (§3.2.4, Appendix B.1), `mspace`
-(§3.2.5), and `display: block math` centred in its box. Not yet: `mfrac`, radicals, scripts,
-`mpadded`, stretchy operators, the OpenType MATH table, `mtable` (later steps of the issue). -/
+What this layer does (issue https://github.com/danbri/factoidal-core/issues/1592): the layout
+of `mrow` and of every element that falls back to it (§3.3.1.2), the spacing of embellished
+operators from the operator dictionary (§3.2.4, Appendix B.1), `mspace` (§3.2.5), `display:
+block math` centred in its box, `mfrac` (§3.3.2), `msqrt` and `mroot` (§3.3.3, the sign drawn
+as a polygon), `msub`, `msup`, `msubsup` (§3.4.1) and `munder`, `mover`, `munderover`
+(§3.4.2) with the fallback parameters of §5.1 (no font's MATH table is read). Not yet:
+`mmultiscripts`, `mpadded`, `movablelimits`, stretchy operators, the OpenType MATH table. -/
 namespace L4Factoidal.Rendering.Layout
 open DOM CSS
 
@@ -244,6 +246,161 @@ def spaceMetrics (n : DOM.Node) (fontSize : Float) : Float × Float :=
     | _ => 0
   (get "height", get "depth")
 
+/-- The fallback layout constants of §5.1 for a font of `fontSize` px, when no MATH table is
+read: the default rule thickness (this profile's 1/20 em, at least 1 px), and the axis
+height (half an x-height of half an em). -/
+def ruleThickness (fontSize : Float) : Float := max 1 (fontSize/20)
+def axisHeight (fontSize : Float) : Float := fontSize/4
+
+/-- A coloured rectangle of the element `id` (a fraction bar, a radical's overbar). -/
+def bar (id : Nat) (s : Computed) (x y w h : Float) : Array Node :=
+  if !s.paintVisible || w <= 0 || h <= 0 then #[] else
+  #[.paint ⟨some id, {geometry := .rect x y w h, style := {fill := .solid s.color}}⟩]
+
+/-- §3.3.2: the fraction of `num` over `den` in the content box at `(x,y)`. -/
+def fracLayout (dom : Dom) (id : Nat) (s : Computed) (num den : Placed) (x y : Float) : Result := Id.run do
+  let n := dom.get id
+  let rule := ruleThickness s.fontSize
+  let thickness := match CSS.mathLength (CSS.attrValue n "linethickness") s.fontSize with
+    | some (CSS.MathLen.px v) => max 0 v
+    | some (CSS.MathLen.share p) => max 0 (p*rule)
+    | none => rule
+  let normal := CSS.mathDisplayStyle dom id
+  let axis := axisHeight s.fontSize
+  let width := max num.width den.width
+  let (up, down) :=
+    if thickness > 0 then
+      let gapNum := if normal then 3*rule else rule
+      let gapDen := if normal then 3*rule else rule
+      (axis + thickness/2 + gapNum + num.descent, thickness/2 + gapDen + den.ascent - axis)
+    else
+      -- §3.3.2.2: a stack, its gap at least StackGapMin
+      let gapMin := if normal then 7*rule else 3*rule
+      let gap := (0 - num.descent) - (den.ascent - 0)
+      let extra := if gap < gapMin then (gapMin - gap)/2 else 0
+      (extra, extra)
+  let up := max 0 up
+  let down := max 0 down
+  let ascent := max (up + num.ascent) (den.ascent - down)
+  let descent := max (num.descent - up) (down + den.descent)
+  let baseline := y + ascent
+  let numX := x + (width - num.width)/2
+  let denX := x + (width - den.width)/2
+  let mut out := join (num.result.shift numX (baseline - up - num.ascent)) (den.result.shift denX (baseline + down - den.ascent))
+  if thickness > 0 then
+    out := {out with nodes := out.nodes ++ bar id s x (baseline - axis - thickness/2) width thickness}
+  return {out with height := ascent + descent, baseline := some baseline, lastBaseline := some baseline}
+
+/-- Placed fragments in one row on their baselines, laid at `(0,0)`: the row as a `Placed`.
+`spaces` are the spaces before and after each one. -/
+def rowOf (placed : Array Placed) (spaces : Array (Float × Float)) (rtl : Bool) : Placed := Id.run do
+  let mut width : Float := 0
+  let mut ascent : Float := 0
+  let mut descent : Float := 0
+  for i in [0:placed.size] do
+    let p := placed[i]!
+    let (l, r) := spaces[i]?.getD (0, 0)
+    width := width + l + p.width + r
+    ascent := max ascent p.ascent
+    descent := max descent p.descent
+  let mut out : Result := {}
+  let mut x := 0
+  for i in [0:placed.size] do
+    let p := placed[i]!
+    let (l, r) := spaces[i]?.getD (0, 0)
+    x := x + l
+    let px := if rtl then width - x - p.width else x
+    out := join out (p.result.shift px (ascent - p.ascent))
+    x := x + p.width + r
+  return {result := {out with height := ascent + descent, baseline := some ascent}, width, ascent, descent}
+
+/-- The radical sign of §3.3.3.1 drawn as a polygon (this profile reads no glyph for it):
+`w` wide, from `top` to `bottom`, its stem `t` thick. -/
+def radicalSign (id : Nat) (s : Computed) (x top bottom w t : Float) : Array Node :=
+  if !s.paintVisible || w <= 0 then #[] else
+  let h := bottom - top
+  let pts : List Point := [⟨x, top + h*0.55⟩, ⟨x + w*0.3, top + h*0.45⟩, ⟨x + w*0.55, bottom - h*0.25⟩,
+    ⟨x + w - t, top⟩, ⟨x + w, top⟩, ⟨x + w*0.6, bottom⟩, ⟨x + w*0.5, bottom⟩, ⟨x + w*0.25, top + h*0.55⟩]
+  #[.paint ⟨some id, {geometry := .polygon pts, style := {fill := .solid s.color}}⟩]
+
+/-- §3.3.3: a radical over `base`, with the index `index` for `mroot`. -/
+def radicalLayout (dom : Dom) (id : Nat) (s : Computed) (base : Placed) (index : Option Placed) (x y : Float) : Result := Id.run do
+  let rule := ruleThickness s.fontSize
+  let normal := CSS.mathDisplayStyle dom id
+  let gap := if normal then rule + s.fontSize/8 else 1.25*rule
+  let thickness := rule
+  let extra := rule
+  let signW := 0.556*s.fontSize
+  -- the sign covers the base with the gap and the bar
+  let signAscent := base.ascent + gap + thickness
+  let signDescent := base.descent
+  let (lead, indexBox) := match index with
+    | none => (0, none)
+    | some i =>
+      let before := 5/18*s.fontSize
+      let after := -10/18*s.fontSize
+      let raise := 0.6*(signAscent + signDescent)
+      (max 0 (before + i.width + after), some (i, before, raise))
+  let ascent0 := signAscent + extra
+  let ascent := match indexBox with
+    | some (i, _, raise) => max ascent0 (raise - signDescent + i.ascent)
+    | none => ascent0
+  let descent := match indexBox with
+    | some (i, _, raise) => max signDescent (i.descent - (raise - signDescent))
+    | none => signDescent
+  let baseline := y + ascent
+  let signX := x + lead
+  let baseX := signX + signW
+  let mut out := base.result.shift baseX (baseline - base.ascent)
+  if let some (i, before, raise) := indexBox then
+    out := join out (i.result.shift (x + before) (baseline + signDescent - raise - i.ascent))
+  let top := baseline - signAscent
+  let paint := radicalSign id s signX top (baseline + signDescent) signW thickness ++
+    bar id s (baseX - thickness) top (base.width + thickness) thickness
+  out := {out with nodes := out.nodes ++ paint}
+  return {out with height := ascent + descent, baseline := some baseline, lastBaseline := some baseline}
+
+/-- §3.4.1: `base` with a subscript and/or a superscript. Fallback parameters of §5.1 with
+an x-height of half an em. -/
+def scriptsLayout (s : Computed) (base : Placed) (sub sup : Option Placed) (x y : Float) : Result := Id.run do
+  let em := s.fontSize
+  let xh := em/2
+  let rule := ruleThickness em
+  let mut subShift : Float := 0
+  let mut supShift : Float := 0
+  if let some b := sub then
+    subShift := max (0.15*em) (max (base.descent) (b.ascent - 4/5*xh))
+  if let some p := sup then
+    supShift := max (0.35*em) (max (base.ascent - 0.25*em) (p.descent + 1/4*xh))
+  if let (some b, some p) := (sub, sup) then
+    let gap := (supShift - p.descent) - (b.ascent - subShift)
+    if gap < 4*rule then
+      subShift := subShift + (4*rule - gap)
+  let ascent := max base.ascent (((sup.map fun p => supShift + p.ascent)).getD 0)
+  let descent := max base.descent (((sub.map fun b => subShift + b.descent)).getD 0)
+  let baseline := y + ascent
+  let mut out := base.result.shift x (baseline - base.ascent)
+  let sx := x + base.width
+  if let some b := sub then out := join out (b.result.shift sx (baseline + subShift - b.ascent))
+  if let some p := sup then out := join out (p.result.shift sx (baseline - supShift - p.ascent))
+  return {out with height := ascent + descent, baseline := some baseline, lastBaseline := some baseline}
+
+/-- §3.4.2: `base` with an underscript and/or an overscript, centred. -/
+def underOverLayout (s : Computed) (base : Placed) (under over : Option Placed) (x y : Float) : Result := Id.run do
+  let rule := ruleThickness s.fontSize
+  let gap := 3*rule
+  let width := max base.width (max ((under.map (·.width)).getD 0) ((over.map (·.width)).getD 0))
+  let overH := (over.map fun o => o.ascent + o.descent + gap).getD 0
+  let ascent := base.ascent + overH
+  let descent := base.descent + (under.map fun u => gap + u.ascent + u.descent).getD 0
+  let baseline := y + ascent
+  let mut out := base.result.shift (x + (width - base.width)/2) (baseline - base.ascent)
+  if let some o := over then
+    out := join out (o.result.shift (x + (width - o.width)/2) (baseline - base.ascent - gap - o.descent - o.ascent))
+  if let some u := under then
+    out := join out (u.result.shift (x + (width - u.width)/2) (baseline + base.descent + gap))
+  return {out with height := ascent + descent, baseline := some baseline, lastBaseline := some baseline}
+
 /-- The contents of the MathML box `id` (`isMathBox`) in its content box `box`: the result's
 `height` is the content height and its baseline the box's alphabetic baseline. -/
 def mathLayout (dom : Dom) (styles : Array Computed) (kids : Children) (id : Nat)
@@ -253,47 +410,75 @@ def mathLayout (dom : Dom) (styles : Array Computed) (kids : Children) (id : Nat
   if n.lname == "mspace" then
     let (ascent, descent) := spaceMetrics n s.fontSize
     return {height := ascent + descent, baseline := some (box.y + ascent), lastBaseline := some (box.y + ascent)}
-  -- §3.3.1.2: the row of the in-flow children on one baseline
-  let spaces := rowSpaces dom styles id items
   let mut placed : Array Placed := #[]
   for item in items do
     placed := placed.push (← place kids item box.width box.measure)
-  let mut width : Float := 0
-  let mut ascent : Float := 0
-  let mut descent : Float := 0
-  for i in [0:placed.size] do
-    let p := placed[i]!
-    let (l, r) := spaces[i]!
-    width := width + l + p.width + r
-    ascent := max ascent p.ascent
-    descent := max descent p.descent
-  -- `display: block math` (§4.1): the math content centred in the content box
-  let center := n.lname == "math" && s.display == .block
-  let x0 := box.x + (if center then max 0 ((box.width - width)/2) else 0)
   let rtl := s.direction == .rtl
-  let mut out : Result := {}
-  let mut x := 0
-  for i in [0:placed.size] do
-    let p := placed[i]!
-    let (l, r) := spaces[i]!
-    x := x + l
-    -- right to left: the row mirrored in its own width
-    let px := if rtl then width - x - p.width else x
-    out := join out (p.result.shift (x0 + px) (box.y + ascent - p.ascent))
-    x := x + p.width + r
-  let baseline := box.y + ascent
-  return {out with height := ascent + descent, baseline := some baseline, lastBaseline := some baseline}
+  let name := n.lname
+  let count := placed.size
+  -- §3.1.2: the math content starts at the inline-start edge of the content box, its right
+  -- edge when the direction is right to left
+  let finish := fun (r : Result) (w : Float) => if rtl then r.shift (box.width - w) 0 else r
+  let wOf := fun (i : Nat) => placed[i]!.width
+  -- the schemata with a fixed number of children (§3.3.2 to §3.4.2); with another number of
+  -- in-flow children each is laid out as `mrow`
+  if name == "mfrac" && count == 2 then
+    return finish (fracLayout dom id s placed[0]! placed[1]! box.x box.y) (max (wOf 0) (wOf 1))
+  let signW := 0.556*s.fontSize
+  if name == "msqrt" then
+    let base := rowOf placed (rowSpaces dom styles id items) rtl
+    return finish (radicalLayout dom id s base none box.x box.y) (signW + base.width)
+  if name == "mroot" && count == 2 then
+    let lead := max 0 (5/18*s.fontSize + wOf 1 - 10/18*s.fontSize)
+    return finish (radicalLayout dom id s placed[0]! (some placed[1]!) box.x box.y) (lead + signW + wOf 0)
+  if name == "msub" && count == 2 then
+    return finish (scriptsLayout s placed[0]! (some placed[1]!) none box.x box.y) (wOf 0 + wOf 1)
+  if name == "msup" && count == 2 then
+    return finish (scriptsLayout s placed[0]! none (some placed[1]!) box.x box.y) (wOf 0 + wOf 1)
+  if name == "msubsup" && count == 3 then
+    return finish (scriptsLayout s placed[0]! (some placed[1]!) (some placed[2]!) box.x box.y) (wOf 0 + max (wOf 1) (wOf 2))
+  if name == "munder" && count == 2 then
+    return finish (underOverLayout s placed[0]! (some placed[1]!) none box.x box.y) (max (wOf 0) (wOf 1))
+  if name == "mover" && count == 2 then
+    return finish (underOverLayout s placed[0]! none (some placed[1]!) box.x box.y) (max (wOf 0) (wOf 1))
+  if name == "munderover" && count == 3 then
+    return finish (underOverLayout s placed[0]! (some placed[1]!) (some placed[2]!) box.x box.y) (max (wOf 0) (max (wOf 1) (wOf 2)))
+  -- §3.3.1.2: the row of the in-flow children on one baseline
+  let row := rowOf placed (rowSpaces dom styles id items) rtl
+  -- `display: block math` (§4.1): the math content centred in the content box
+  let center := name == "math" && s.display == .block
+  let x0 := box.x + (if center then max 0 ((box.width - row.width)/2) else if rtl then box.width - row.width else 0)
+  let baseline := box.y + row.ascent
+  let r := row.result.shift x0 box.y
+  return {r with baseline := some baseline, lastBaseline := some baseline}
 
 /-- The min-content and max-content widths of the contents of the MathML box `id`. -/
 def mathIntrinsic (dom : Dom) (styles : Array Computed) (kids : Children) (id : Nat)
     (items : Array Item) : Except String (Float × Float) := do
   let n := dom.get id
-  if n.lname == "mspace" then return (0, 0)
+  let s := styles[id]!
+  let name := n.lname
+  if name == "mspace" then return (0, 0)
+  let mut sizes : Array (Float × Float) := #[]
+  for item in items do
+    sizes := sizes.push (← kids.intrinsic item)
+  let count := sizes.size
+  let widest := sizes.foldl (fun (a, b) (c, d) => (max a c, max b d)) (0, 0)
+  if (name == "mfrac" && count == 2) || ((name == "munder" || name == "mover") && count == 2) ||
+      (name == "munderover" && count == 3) then return widest
+  let signW := 0.556*s.fontSize
+  if name == "mroot" && count == 2 then
+    let lead := fun (w : Float) => max 0 (5/18*s.fontSize + w - 10/18*s.fontSize)
+    return (sizes[0]!.1 + signW + lead sizes[1]!.1, sizes[0]!.2 + signW + lead sizes[1]!.2)
+  if (name == "msub" || name == "msup") && count == 2 then
+    return (sizes[0]!.1 + sizes[1]!.1, sizes[0]!.2 + sizes[1]!.2)
+  if name == "msubsup" && count == 3 then
+    return (sizes[0]!.1 + max sizes[1]!.1 sizes[2]!.1, sizes[0]!.2 + max sizes[1]!.2 sizes[2]!.2)
   let spaces := rowSpaces dom styles id items
-  let mut lo : Float := 0
-  let mut hi : Float := 0
-  for i in [0:items.size] do
-    let (a, b) ← kids.intrinsic items[i]!
+  let mut lo : Float := if name == "msqrt" then signW else 0
+  let mut hi : Float := lo
+  for i in [0:count] do
+    let (a, b) := sizes[i]!
     let (l, r) := spaces[i]!
     lo := lo + l + a + r
     hi := hi + l + b + r
