@@ -8794,12 +8794,13 @@
     n.removeAttr = (id, name) => { const r = removeAttr0(id, name); if (r === 0 && imgAttrs.has(String(name).toLowerCase()) && isImg(id)) updateImage(id); return r; };
   };
   noteImg = id => imgWatch();
-  // HTML §4.8.4.3.5 "relevant mutations": an img element of the page's document that gets its
-  // source other than by a script setting an attribute (a clone of an element with src or
-  // srcset, importNode, the fragment parser of innerHTML and insertAdjacentHTML, a template's
-  // content) runs "update the image data" when it is made in that document or when its
-  // adopting steps bring it there. Without this hook such an img never loads: naturalWidth 0,
-  // no load event, and the window's load does not wait for it.
+  // HTML §4.8.4.3.5 "relevant mutations": an img element of the page's document that got its
+  // source other than by a script setting an attribute (a clone, importNode, the fragment
+  // parser of innerHTML and insertAdjacentHTML, a template's content) runs "update the image
+  // data" when it is inserted and has no request yet, or when its adopting steps bring it to
+  // the page's document. Not earlier: a sanitizer (setHTML, streamHTML) removes elements and
+  // attributes of a fragment before the fragment is inserted, and a removed source must not
+  // be fetched. Without this hook such an img never loads: naturalWidth 0, no load event.
   {
     const pageDoc = () => (inWorker || !globalThis.document ? -1 : nodeId(document));
     const imgsIn = id => {
@@ -8809,31 +8810,29 @@
       const all = t === 1 ? [id, ...elementsOf(id)] : elementsOf(id);
       return all.filter(k => str(k, 0) === 'img' && htmlEl(k) && (typeof n0.attr(k, 'src') === 'string' || typeof n0.attr(k, 'srcset') === 'string'));
     };
-    const startIn = id => {
+    const startIn = (id, adopted) => {
       const doc = pageDoc();
       if (doc < 0 || id < 0 || info(id, 7) !== doc) return;
-      const found = imgsIn(id);
+      const found = imgsIn(id).filter(k => adopted || !imgStates.has(k));
       if (found.length === 0) return;
       imgWatch();
       for (const k of found) { imgLazy.delete(k); updateImage(k); }
     };
-    const create0 = n.create, clone0 = n.clone, treeOp0 = n.treeOp, insert0 = n.insert, replace0 = n.replace;
-    n.create = (kind, arg) => { const r = create0(kind, arg); if (typeof r === 'number' && r >= 0 && (kind % 16 === 13 || kind % 16 === 14)) startIn(r); return r; };
-    n.clone = (id, deep) => { const r = clone0(id, deep); if (typeof r === 'number' && r >= 0) startIn(r); return r; };
+    const treeOp0 = n.treeOp, insert0 = n.insert, replace0 = n.replace;
     n.treeOp = (id, arg, op) => {
       const doc0 = op === 3 ? info(id, 7) : -1, r = treeOp0(id, arg, op);
-      if (typeof r === 'number' && r >= 0) { if (op === 4 || op === 5) startIn(r); else if (op === 3 && info(id, 7) !== doc0) startIn(id); }
+      if (op === 3 && typeof r === 'number' && r >= 0 && info(id, 7) !== doc0) startIn(id, true);
       return r;
     };
-    // the adopting steps of an insertion: each inserted root whose node document changed
-    const adopted = (node, native) => {
+    // the insertion steps: each inserted root, adopted when its node document changed
+    const inserted = (node, native) => {
       const roots = info(node, 0) === 11 ? kids(node) : [node], docs = roots.map(k => info(k, 7));
       const r = native();
-      if (r === 0) roots.forEach((k, i) => { if (info(k, 7) !== docs[i]) startIn(k); });
+      if (r === 0) roots.forEach((k, i) => startIn(k, info(k, 7) !== docs[i]));
       return r;
     };
-    n.insert = (p, node, child) => adopted(node, () => insert0(p, node, child));
-    n.replace = (p, node, child) => adopted(node, () => replace0(p, node, child));
+    n.insert = (p, node, child) => inserted(node, () => insert0(p, node, child));
+    n.replace = (p, node, child) => inserted(node, () => replace0(p, node, child));
   }
   // The page's own images: the first `imgStartMax` request at once (a host that draws the page
   // fetches them too, so a page with many does not fetch each twice up front); the rest when

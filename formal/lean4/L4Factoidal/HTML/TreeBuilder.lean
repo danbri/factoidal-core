@@ -365,42 +365,54 @@ that closes it (`start` and `end` nest; their names do not matter), or to the en
 parent. With no marker, the template stays a template. -/
 
 /-- One step of reading the pseudo-attributes of a processing instruction's data
-(`name="p"`, `name='p'`, `name=p`): mode 0 between attributes, 1 in a name, 2 after a
-name, 3 before a value, 4 and 5 in a quoted value, 6 in an unquoted value. -/
+(`name="p" other='q'`): mode 0 between attributes (`sep`: whitespace or the start was
+seen since the last one), 1 in a name, 2 after a name, 3 before a value, 4 and 5 in a
+double- or single-quoted value, 6 malformed (a name with no `=` and quoted value,
+an unquoted value, or two attributes with no whitespace between them). -/
 structure PiAttrSt where
   mode : Nat := 0
+  sep : Bool := true
   key : String := ""
   val : String := ""
   out : Array (String × String) := #[]
 
 def piAttrStep (s : PiAttrSt) (c : Char) : PiAttrSt :=
   let ws := isTreeWs c
-  let done (s : PiAttrSt) : PiAttrSt := { mode := 0, out := s.out.push (s.key, s.val) }
+  let done (s : PiAttrSt) : PiAttrSt := { mode := 0, sep := false, out := s.out.push (s.key, s.val) }
   match s.mode with
-  | 0 => if ws || c == '=' then s else { s with mode := 1, key := c.toString, val := "" }
+  | 0 => if ws then { s with sep := true } else if c == '=' || !s.sep then { s with mode := 6 }
+         else { s with mode := 1, key := c.toString, val := "" }
   | 1 => if ws then { s with mode := 2 } else if c == '=' then { s with mode := 3 } else { s with key := s.key.push c }
-  | 2 => if ws then s else if c == '=' then { s with mode := 3 }
-         else { mode := 1, key := c.toString, val := "", out := s.out.push (s.key, "") }
+  | 2 => if ws then s else if c == '=' then { s with mode := 3 } else { s with mode := 6 }
   | 3 => if ws then s else if c == '"' then { s with mode := 4 } else if c == '\'' then { s with mode := 5 }
-         else { s with mode := 6, val := c.toString }
+         else { s with mode := 6 }
   | 4 => if c == '"' then done s else { s with val := s.val.push c }
   | 5 => if c == '\'' then done s else { s with val := s.val.push c }
-  | _ => if ws then done s else { s with val := s.val.push c }
+  | _ => s
 
-/-- The pseudo-attributes of a processing instruction's data, in order. -/
-def piAttrs (data : String) : Array (String × String) :=
+/-- The pseudo-attributes of a processing instruction's data, in order; none when the data
+is not a whitespace-separated list of `name="value"` with distinct names. -/
+def piAttrs (data : String) : Option (Array (String × String)) :=
   let s := data.foldl piAttrStep {}
-  if s.mode == 0 then s.out else s.out.push (s.key, s.val)
+  if s.mode != 0 then none
+  else if (s.out.toList.map (·.1)).eraseDups.length != s.out.size then none
+  else some s.out
 
-/-- The `name` pseudo-attribute of a processing instruction's data. -/
+/-- The `name` pseudo-attribute of a processing instruction's data (none when the data is
+malformed). -/
 def piName (data : String) : Option String :=
-  ((piAttrs data).find? (·.1 == "name")).map (·.2)
+  (piAttrs data).bind fun xs => (xs.find? (·.1 == "name")).map (·.2)
 
 #guard piName "name=\"p\"" == some "p"
 #guard piName "name='a b'" == some "a b"
-#guard piName "x=1 name=q" == some "q"
+#guard piName "x=\"1\" name=\"q\"" == some "q"
 #guard piName "name=\"\"" == some ""
 #guard piName "" == none
+#guard piName "name=\"p\" name=\"q\"" == none
+#guard piName "name=\"j\" junk" == none
+#guard piName "junk name=\"k\"" == none
+#guard piName "name=\"n\"other=\"1\"" == none
+#guard piName "name=p" == none
 
 /-- The first marker named `nm` under `scope`, in tree order: a `marker` or `start`
 processing instruction. `template` elements are not entered (their children are template
