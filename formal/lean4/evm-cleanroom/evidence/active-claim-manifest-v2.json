@@ -5294,7 +5294,7 @@
     "prior_claims_retained": "advance_exact now includes preservation of the cursor journal; all historical selected theorem records retained"
   },
   "raw_creation_on_ordered_revision": {
-    "status": "candidate-pending-hosted-compiler-and-native-evidence",
+    "status": "hosted-native-and-kernel-verified",
     "base_commit": "c3bc2ea334984ffab604baad33bf0f2cb88b6689",
     "historical_port": "0a78a8268ce0a70e9511a44098b72a5e12103ff2",
     "scope": "Raw creation type 0/1/2 from recovered sender via existing creation constructor and ordered authenticated runner; protected unusable empty-account profile remains refused; no full lifecycle or conformance claim.",
@@ -5317,6 +5317,113 @@
     "expected_creation_comparisons": 5,
     "expected_creation_controls": 3,
     "expected_serialized_cases": 57,
-    "actual_evidence": "not yet observed on this candidate"
+    "actual_evidence": {
+      "verified_head": "fd143a3971f805894fc69c4cd1b6b9cb6c617714",
+      "checked_out_merge_commit": "1ea4cd025de07df1d651ce99ecee80efa730222b",
+      "identical_git_tree": "de094d9dbf58c8c3a684dab57951985223f4c34f",
+      "observed_on": "2026-12-10",
+      "signed_job": "https://github.com/danbri/factoidal-core/actions/runs/48624882673/job/149432784864",
+      "ordered_job": "https://github.com/danbri/factoidal-core/actions/runs/48624882596/job/149432783879",
+      "actual_axioms": {
+        "EVMCleanroom.SignedTransaction.admit_creation": [
+          "propext",
+          "Quot.sound"
+        ],
+        "EVMCleanroom.SignedTransaction.creation_entry_fields": [
+          "propext",
+          "Quot.sound"
+        ],
+        "EVMCleanroom.SignedTransaction.admit_call": [
+          "propext",
+          "Quot.sound"
+        ],
+        "EVMCleanroom.SignedTransaction.admit_creation_refused": [
+          "propext",
+          "Quot.sound"
+        ]
+      },
+      "selected_signed_axiom_reports": 10,
+      "retained_signed_comparisons": {
+        "status": "pass",
+        "lists": 36,
+        "signedOccurrences": 344,
+        "inspections": 344,
+        "negativeControls": 9,
+        "publishedVectors": 1,
+        "creationComparisons": 5,
+        "creationControls": 3
+      },
+      "serialized_native_checked": 57,
+      "serialized_native_expected": 57,
+      "serialized_native_cases": [
+        "positive",
+        "stateRootMismatch",
+        "stateRootMismatch-stale-digest",
+        "transactionRootMismatch",
+        "transactionRootMismatch-stale-digest",
+        "receiptRootMismatch",
+        "receiptRootMismatch-stale-digest",
+        "logsBloomMismatch",
+        "logsBloomMismatch-stale-digest",
+        "withdrawalRootMismatch",
+        "withdrawalRootMismatch-stale-digest",
+        "fuel-count-0",
+        "fuel-count-2",
+        "sender-proof-root-omitted",
+        "sender-proof-leaf-omitted",
+        "sender-proof-root-mutated",
+        "sender-code-not-committed",
+        "absent-target-with-code",
+        "duplicate-account",
+        "missing-beacon-witness",
+        "duplicate-before-proof",
+        "anchor-before-proof",
+        "wire-trailing",
+        "wire-truncated",
+        "wire-nonminimal-length",
+        "wire-not-list",
+        "wire-three-members",
+        "wire-six-members",
+        "wire-nonempty-ommers",
+        "wire-header-as-bytes",
+        "wire-inner-noncanonical",
+        "wire-depth-resource",
+        "wire-empty-transaction",
+        "wire-transaction-tag-4",
+        "wire-transaction-tag-high",
+        "wire-fuel-budget",
+        "wire-fuel-inventory",
+        "envelope-parity-2",
+        "envelope-r-zero",
+        "envelope-r-order",
+        "envelope-s-zero",
+        "envelope-s-high",
+        "envelope-nonce-leading-zero",
+        "envelope-r-leading-zero",
+        "envelope-r-33-byte",
+        "envelope-destination-width",
+        "envelope-destination-list",
+        "envelope-access-list-bytes",
+        "envelope-access-tuple-width",
+        "envelope-field-count",
+        "envelope-inner-truncated",
+        "envelope-inner-trailing",
+        "envelope-blob-creation",
+        "envelope-legacy-v-invalid",
+        "envelope-first-signature",
+        "envelope-first-destination",
+        "envelope-valid-creation-then-signature"
+      ],
+      "binary_sha256": {
+        "ordered": "0e4b12272c3aa8a7eb51ad30ce1951cdea0ce953d76d2174118d4756ebecfd7b",
+        "signed": "a9777f1c3ece6d739fcc9f154e188f380346282c635979252941e2f597ee08f4",
+        "decoded_list": "6e437b7383682a54f75925ac7348caba5d092233fe1d3041819bcffbc7f22b64"
+      },
+      "hosted_pr_workflows": {
+        "success": 19,
+        "total": 19
+      },
+      "limits": "Conditional admission linkage; independent synthetic/retained native comparisons, not normative full refinement. Existing Keccak and secp acceptance, compiler/runtime, witness and test oracle boundaries unchanged. No new fork conformance or performance claim; exact-head Linux build and premerge not established."
+    }
   }
 }
