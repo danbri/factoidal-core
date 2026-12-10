@@ -165,7 +165,8 @@ jobs:
           failed=0
           for trial in 1 2 3; do
             status=0
-            python3 -I scripts/eels/scoreboard.py \
+            /usr/bin/time -f 'elapsed_seconds=%e\nuser_seconds=%U\nsystem_seconds=%S\nmax_rss_kib=%M\ninvoluntary_context_switches=%c\nvoluntary_context_switches=%w\nmajor_page_faults=%F\nminor_page_faults=%R\nexit_status=%x' -o "$probe/trial-$trial.time.txt" \
+              python3 -I scripts/eels/scoreboard.py \
               --fixtures "$probe/input" --bin .lake/build/bin/evm-state-test \
               --forks Prague --jobs 1 --timeout 90 --out "$probe/trial-$trial" \
               --source "$FIXTURE_RELEASE fixtures.tar.gz sha256 $FIXTURE_SHA256" || status=$?
@@ -183,6 +184,7 @@ jobs:
           path: |
             /tmp/eels/isolated-block504980/environment.txt
             /tmp/eels/isolated-block504980/exit-status.txt
+            /tmp/eels/isolated-block504980/trial-*.time.txt
             /tmp/eels/isolated-block504980/trial-*/scoreboard.json
             /tmp/eels/isolated-block504980/trial-*/cases.jsonl
           if-no-files-found: warn
