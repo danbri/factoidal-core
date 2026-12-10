@@ -5292,5 +5292,31 @@
       "stale": "9b3da4d6d5f24af7932dbc9668e785812239689b73e74b4c660e4474b800e3ca"
     },
     "prior_claims_retained": "advance_exact now includes preservation of the cursor journal; all historical selected theorem records retained"
+  },
+  "raw_creation_on_ordered_revision": {
+    "status": "candidate-pending-hosted-compiler-and-native-evidence",
+    "base_commit": "c3bc2ea334984ffab604baad33bf0f2cb88b6689",
+    "historical_port": "0a78a8268ce0a70e9511a44098b72a5e12103ff2",
+    "scope": "Raw creation type 0/1/2 from recovered sender via existing creation constructor and ordered authenticated runner; protected unusable empty-account profile remains refused; no full lifecycle or conformance claim.",
+    "source_blobs": {
+      "EVMCleanroom/SignedTransaction.lean": "e296b4bf15e0b6009e2f62bd38d8895de4264f8f",
+      "EVMCleanroom/SignedTransactionCLI.lean": "5d809d212f0fb35b42066ccbb041c6265c8648b7",
+      "scripts/witness/raw-signed-lists.mjs": "816bb7d81beb34f2390f1f0dbfe8fdd728519f0b",
+      ".github/workflows/evm-raw-signed.yml": "1aa700346e70ce6b9a52039fc527c49f9abda401",
+      ".github/workflows/evm-ordered-commitments.yml": "338c00ad4ac0fe5a9622742d99a7b19df1a610e1",
+      "scripts/witness/check-native-serialized-creation.mjs": "a026f0fea87d086428e384ad3470b5080f8d5d95"
+    },
+    "candidate_theorems": [
+      "EVMCleanroom.SignedTransaction.admit_creation",
+      "EVMCleanroom.SignedTransaction.creation_entry_fields",
+      "EVMCleanroom.SignedTransaction.admit_call",
+      "EVMCleanroom.SignedTransaction.admit_creation_refused"
+    ],
+    "expected_retained_lists": 36,
+    "expected_retained_signed_occurrences": 344,
+    "expected_creation_comparisons": 5,
+    "expected_creation_controls": 3,
+    "expected_serialized_cases": 57,
+    "actual_evidence": "not yet observed on this candidate"
   }
 }
