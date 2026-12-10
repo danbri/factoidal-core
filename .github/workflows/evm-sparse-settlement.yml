@@ -6,6 +6,8 @@ on:
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/World.lean'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/CallOpcode.lean'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/TransactionList.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SignedTransaction.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SignedTransactionCLI.lean'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseInsert.lean'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseDelete.lean'
       - 'formal/lean4/evm-cleanroom/lakefile-sparse-settlement.toml'
