@@ -80,8 +80,24 @@ try {
   // senders. No signing key, wallet, or network is used.
   const template=cases.find(c=>c.id==='single-blobhash').request;
   const retained=cases.flatMap(c=>c.expected.txBytes);
+  function checkCreationSettlement(out, sender, target, spec, gas) {
+  const value=BigInt(spec.value??0), used=BigInt(gas), price=3n, base=2n;
+  const transferred=spec.revert?0n:value;
+  const receipt=out.receipts[0];
+  const account=address=>out.accounts.find(a=>a.address===String(address));
+  assert.equal(account(sender).balance,String(1000000000000000n-used*price-transferred),'sender settlement');
+  assert.equal(account(196n).balance,String(11n+used*(price-base)),'beneficiary settlement');
+  assert.equal(account(target).balance,String(transferred),'target settlement');
+  assert.equal(receipt.effectiveGasPrice,String(price),'effective gas price');
+  assert.equal(receipt.baseFeeBurn,String(used*base),'base fee burn');
+  assert.equal(receipt.beneficiaryTip,String(used*(price-base)),'tip');
+  assert.equal(receipt.gasWeiReturned,String((100000n-used)*price),'gas escrow refund');
+  assert.equal(receipt.refundGas,'0','refund counter');
+}
   let creationComparisons=0, creationControls=0;
-  for(const spec of [{kind:0},{kind:1},{kind:2},{kind:2,revert:true},{kind:2,zero:true}]){
+  for(const spec of [{kind:0},{kind:1},{kind:2},{kind:2,revert:true},{kind:2,zero:true},
+    {kind:0,value:7},{kind:0,value:7,revert:true},{kind:1,value:7},{kind:1,value:7,revert:true},
+    {kind:2,value:7},{kind:2,value:7,revert:true}]){
     const kind=spec.kind;
     const original=bytes(retained.find(h=>kind===0?bytes(h)[0]>=192:bytes(h)[0]===kind));
     const fs=RLP.decode(kind===0?original:original.slice(1));
@@ -91,7 +107,7 @@ try {
     if(kind===2)fs[2]=nat(1);
     fs[gi]=nat(100000);
     fs[gi+1]=spec.zero?fixed(0,20):bytes('');
-    fs[gi+2]=nat(0);
+    fs[gi+2]=nat(spec.value??0);
     fs[gi+3]=bytes(spec.revert?'5f5ffd':'');
     if(kind>0)fs[gi+4]=[];
     const v=bytesToBigInt(fs.at(-3));
@@ -118,7 +134,7 @@ try {
     request.childHeader[10]=hex(nat(gas));
     request.childHeader[17]=hex(nat(0));
     request.transactions=[{fuel:'1000',transaction:{type:kind,chainId:chain===null?null:String(chain),
-      sender:String(sender),to:spec.zero?'0':null,nonce:'0',value:'0',gasLimit:'100000',gasPriceCap:'3',
+      sender:String(sender),to:spec.zero?'0':null,nonce:'0',value:String(spec.value??0),gasLimit:'100000',gasPriceCap:'3',
       priorityFeeCap:kind===2?'1':'0',dataHex:hex(fs[gi+3]),accessList:[]}}];
     const rawReq={...request,schemaVersion:3,transactions:[{rawHex,fuel:'1000'}]};
     const old=run(oldBin,[flags[0],'--authenticated-transaction-list'],request);
@@ -135,11 +151,14 @@ try {
     assert.equal(after.exists,!spec.revert&&!spec.zero);
     assert.equal(after.nonce,spec.revert||spec.zero?'0':'1');
     assert.equal(out.accounts.find(a=>a.address===String(sender)).nonce,'1');
+    assert.equal(request.childHeader[15],'02');
+    checkCreationSettlement(out,sender,target,spec,gas);
     const inspection=run(rawBin,[...flags,'--inspect-raw-signed'],[rawHex]).rows[0];
     assert.equal(inspection.sender,String(sender));
     assert.equal(inspection.to,spec.zero?'0':null);
+    assert.equal(inspection.value,String(spec.value??0));
     creationComparisons++;
-    if(kind===2&&!spec.revert&&!spec.zero){
+    if(kind===2&&!spec.revert&&!spec.zero&&!spec.value){
       const missing=run(rawBin,[...flags,'--raw-signed-list'],{...rawReq,accounts:rawReq.accounts.filter(a=>a.address!==String(target))});
       assert.equal(missing.status,'indeterminate');
       assert.equal(missing.index,0);
@@ -157,7 +176,7 @@ try {
   const blobResult=run(rawBin,[...flags,'--inspect-raw-signed'],[blobCreation]).rows[0];
   assert.deepEqual(blobResult,{status:'malformed',reason:'blob-creation'});
   creationControls++;
-  assert.equal(creationComparisons,5);
+  assert.equal(creationComparisons,11);
   assert.equal(creationControls,3);
   assert.equal(inspections,344);
   console.log(JSON.stringify({status:'pass',lists:cases.length,signedOccurrences:txs,inspections,negativeControls:bad.length+2,publishedVectors:1,creationComparisons,creationControls}));
