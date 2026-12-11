@@ -188,6 +188,82 @@ try {
       creationControls++;
     }
   }
+
+  // Cross-transaction visibility: no post-creation state or code is supplied.
+  function compareCreationOrder(assert, out, sender, caller, target, reverse) {
+  const createGas=54875n, callGas=reverse?21000n:21016n, total=createGas+callGas;
+  assert.equal(out.status,'executed');
+  assert.equal(out.gasUsed,String(total));
+  assert.equal(out.blobGasUsed,'0');
+  assert.equal(out.receipts.length,2);
+  const creation=out.receipts[reverse?1:0], call=out.receipts[reverse?0:1];
+  assert.equal(creation.receiptStatus,1);
+  assert.equal(creation.frameStatus,'returned');
+  assert.equal(creation.createdAddress,String(target));
+  assert.equal(creation.gasUsed,String(createGas));
+  assert.equal(creation.cumulativeGasUsed,String(reverse?total:createGas));
+  assert.equal(call.receiptStatus,1);
+  assert.equal(call.frameStatus,reverse?'stopped':'returned');
+  assert.equal(call.createdAddress,undefined);
+  assert.equal(call.gasUsed,String(callGas));
+  assert.equal(call.cumulativeGasUsed,String(reverse?callGas:total));
+  assert.equal(call.returnBytesHex,reverse?'':'2a'.padStart(64,'0'));
+  const account=address=>out.accounts.find(a=>a.address===String(address));
+  assert.equal(account(sender).nonce,'1');
+  assert.equal(account(sender).balance,String(1000000000000000n-3n*createGas-7n));
+  assert.equal(account(caller).nonce,'1');
+  assert.equal(account(caller).balance,String(1000000000000000n-3n*callGas));
+  assert.equal(account(196n).balance,String(11n+total));
+  assert.equal(account(target).exists,true);
+  assert.equal(account(target).nonce,'1');
+  assert.equal(account(target).balance,'7');
+  assert.equal(account(target).codeHex,'602a5f5260205ff3');
+}
+  const runtime='602a5f5260205ff3';
+  const initcode='67'+runtime+'5f5260086018f3';
+  function orderedEnvelope(to, value, data) {
+    const fs=RLP.decode(bytes(retained.find(h=>bytes(h)[0]===2)).slice(1));
+    fs[1]=nat(0); fs[2]=nat(1); fs[3]=nat(3); fs[4]=nat(100000);
+    fs[5]=to===null?bytes(''):fixed(to,20);
+    fs[6]=nat(value); fs[7]=bytes(data); fs[8]=[];
+    const rawHex=hex(Uint8Array.from([2,...RLP.encode(fs)]));
+    const sender=bytesToBigInt(publicToAddress(ecrecover(keccak(bytes(signing(rawHex))),bytesToBigInt(fs[9])+27n,
+      fixed(bytesToBigInt(fs[10]),32),fixed(bytesToBigInt(fs[11]),32))));
+    const transaction={type:2,chainId:String(bytesToBigInt(fs[0])),sender:String(sender),
+      to:to===null?null:String(to),nonce:'0',value:String(value),gasLimit:'100000',
+      gasPriceCap:'3',priorityFeeCap:'1',dataHex:data,accessList:[]};
+    return {sender,raw:{rawHex,fuel:'1000'},decoded:{fuel:'1000',transaction}};
+  }
+  const creation=orderedEnvelope(null,7,initcode);
+  const target=bytesToBigInt(keccak(RLP.encode([fixed(creation.sender,20),nat(0)])).slice(12));
+  const call=orderedEnvelope(target,0,'');
+  assert.equal(new Set([creation.sender,call.sender,target,196n]).size,4);
+  const initialRecords=[
+    {address:String(creation.sender),exists:true,balance:'1000000000000000',nonce:'0',codeHex:'',storage:[]},
+    {address:String(call.sender),exists:true,balance:'1000000000000000',nonce:'0',codeHex:'',storage:[]},
+    {address:'196',exists:true,balance:'11',nonce:'1',codeHex:'',storage:[]},
+    {address:String(target),exists:false,balance:'0',nonce:'0',codeHex:'',storage:[]}
+  ];
+  const initialWitness=await buildStateWitness(initialRecords);
+  await checkStateWitness(initialWitness,initialRecords);
+  let creationOrderComparisons=0;
+  for(const reverse of [false,true]){
+    const ordered=reverse?[call,creation]:[creation,call];
+    const req=clone(template);
+    req.accounts=initialWitness.accounts;
+    req.parentHeader[3]=initialWitness.stateRoot;
+    req.childHeader[0]=hex(keccak(RLP.encode(req.parentHeader.map(bytes))));
+    req.childHeader[10]=hex(nat(reverse?75875:75891));
+    req.childHeader[17]=hex(nat(0));
+    req.transactions=ordered.map(t=>t.decoded);
+    const old=run(oldBin,[flags[0],'--authenticated-transaction-list'],req);
+    const out=run(rawBin,[...flags,'--raw-signed-list'],{...req,schemaVersion:3,transactions:ordered.map(t=>t.raw)});
+    const {secpOptIn,...rest}=out;
+    assert.deepEqual({...rest,schemaVersion:2},old);
+    compareCreationOrder(assert,out,creation.sender,call.sender,target,reverse);
+    creationOrderComparisons++;
+  }
+  assert.equal(creationOrderComparisons,2);
   const blob=bytes(retained.find(h=>bytes(h)[0]===3));
   const blobFields=RLP.decode(blob.slice(1));
   blobFields[5]=bytes('');
@@ -198,5 +274,5 @@ try {
   assert.equal(creationComparisons,16);
   assert.equal(creationControls,3);
   assert.equal(inspections,344);
-  console.log(JSON.stringify({status:'pass',lists:cases.length,signedOccurrences:txs,inspections,negativeControls:bad.length+2,publishedVectors:1,creationComparisons,creationControls}));
+  console.log(JSON.stringify({status:'pass',lists:cases.length,signedOccurrences:txs,inspections,negativeControls:bad.length+2,publishedVectors:1,creationComparisons,creationControls,creationOrderComparisons}));
 } finally {rmSync(dir,{recursive:true,force:true});}
