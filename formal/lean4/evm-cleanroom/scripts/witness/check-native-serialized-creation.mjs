@@ -1,0 +1,458 @@
+import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {createHash} from 'node:crypto';
+// Synthetic test fixtures only; no private key, wallet or network calls.
+const f3={"schemaVersion":3,"parentHeader":["0000000000000000000000000000000000000000000000000000000000000000","1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347","00000000000000000000000000000000000000c4","2f27d9a90feb130313d7fb16c342e27026e451eb316cbaf60089962459cf34ce","0000000000000000000000000000000000000000000000000000000000000000","0000000000000000000000000000000000000000000000000000000000000000","00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","","01298be0","01c9c380","e4e1c0","65f1b0bb","","0000000000000000000000000000000000000000000000000000000000000009","0000000000000000","02","56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421","060000","","0000000000000000000000000000000000000000000000000000000000000000"],"childHeader":["d40c7d8470efea18ce5d4fbd8c76b68558ea49416059823a3d5f926e2a7190a0","1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347","00000000000000000000000000000000000000c4","e523bc92c9fc04ec27587b19c5f00342fc0918864a61ed0e3cac78d37641ba54","a158ccd2512b526b295c0645278e9fec1d398230906b0898c56a8358d30793e0","c7cc07f190556cecc010fc21fbd7093038aefd729c0b56056357f6e3adb9e308","00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000","","01298be1","01c9c380","01270c","65f1b0bc","","0000000000000000000000000000000000000000000000000000000000000009","0000000000000000","02","56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421","","","0000000000000000000000000000000000000000000000000000000000000000"],"accounts":[{"address":"940783745857833968902037287552246622276777279104","codeHex":"","accountProof":["f8718080a08b4e993ed753aedfa7950205ffaa48541500df0ce2b77fc69f37db4da212730f8080808080808080a0e267cb346f1e13e254c81ca152040c67272840f73283d59a3e33e7677f43decba08af0dc355631bc76bd0242daf0c1390e492fd53ddb91a6417d30c4a729268a9280808080","f870a03cf0eea6ddb94240ff5e6e9d7147b1aae513fdca5f4c12f58fe97d92ac1ca959b84df84b8087038d7ea4c68000a056e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421a0c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"],"storage":[]},{"address":"196","codeHex":"","accountProof":["f8718080a08b4e993ed753aedfa7950205ffaa48541500df0ce2b77fc69f37db4da212730f8080808080808080a0e267cb346f1e13e254c81ca152040c67272840f73283d59a3e33e7677f43decba08af0dc355631bc76bd0242daf0c1390e492fd53ddb91a6417d30c4a729268a9280808080","f869a037dd5ab81d775d5c8b283ddf787bc88c61e766b7b418c0d6375683f59fe6e5a9b846f844010ba056e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421a0c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"],"storage":[]},{"address":"895781367344139740303678110969552504638699019845","codeHex":"","accountProof":["f8718080a08b4e993ed753aedfa7950205ffaa48541500df0ce2b77fc69f37db4da212730f8080808080808080a0e267cb346f1e13e254c81ca152040c67272840f73283d59a3e33e7677f43decba08af0dc355631bc76bd0242daf0c1390e492fd53ddb91a6417d30c4a729268a9280808080"],"storage":[]},{"address":"339909022928299415537769066420252604268194818","codeHex":"","accountProof":["f8718080a08b4e993ed753aedfa7950205ffaa48541500df0ce2b77fc69f37db4da212730f8080808080808080a0e267cb346f1e13e254c81ca152040c67272840f73283d59a3e33e7677f43decba08af0dc355631bc76bd0242daf0c1390e492fd53ddb91a6417d30c4a729268a9280808080"],"storage":[]}],"transactions":[{"rawHex":"02f85c01800103830186a080808d602a60025560015f5360015ff3c001a06c0cc511fcc3fa0873ef4a7a65c9bc223745df8c6d455a78470ec67dc5056452a0775759589449efe90ba49854a93c0dd0146a8fe002010d96e7f647f877b2a95d","fuel":"1000"}],"expectedParentHash":"d40c7d8470efea18ce5d4fbd8c76b68558ea49416059823a3d5f926e2a7190a0","blockHash":"09504385ac4662050406c45cfb2309987982846c583032cd337e18043de8d498","withdrawals":[]};
+const f7={"schemaVersion":7,"parentHeaderRlp":"f90244a00000000000000000000000000000000000000000000000000000000000000000a01dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d493479400000000000000000000000000000000000000c4a02f27d9a90feb130313d7fb16c342e27026e451eb316cbaf60089962459cf34cea00000000000000000000000000000000000000000000000000000000000000000a00000000000000000000000000000000000000000000000000000000000000000b9010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000808401298be08401c9c38083e4e1c08465f1b0bb80a0000000000000000000000000000000000000000000000000000000000000000988000000000000000002a056e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b4218306000080a00000000000000000000000000000000000000000000000000000000000000000","blockRlp":"f902a9f90241a0d40c7d8470efea18ce5d4fbd8c76b68558ea49416059823a3d5f926e2a7190a0a01dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d493479400000000000000000000000000000000000000c4a0e523bc92c9fc04ec27587b19c5f00342fc0918864a61ed0e3cac78d37641ba54a0a158ccd2512b526b295c0645278e9fec1d398230906b0898c56a8358d30793e0a0c7cc07f190556cecc010fc21fbd7093038aefd729c0b56056357f6e3adb9e308b9010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000808401298be18401c9c3808301270c8465f1b0bc80a0000000000000000000000000000000000000000000000000000000000000000988000000000000000002a056e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b4218080a00000000000000000000000000000000000000000000000000000000000000000f861b85f02f85c01800103830186a080808d602a60025560015f5360015ff3c001a06c0cc511fcc3fa0873ef4a7a65c9bc223745df8c6d455a78470ec67dc5056452a0775759589449efe90ba49854a93c0dd0146a8fe002010d96e7f647f877b2a95dc0c0","expectedParentHash":"d40c7d8470efea18ce5d4fbd8c76b68558ea49416059823a3d5f926e2a7190a0","blockHash":"09504385ac4662050406c45cfb2309987982846c583032cd337e18043de8d498","transactionFuels":["1000"]};
+function makeCases(f3,f7) {
+  const clone=x=>JSON.parse(JSON.stringify(x));
+  const req={...clone(f7),accounts:clone(f3.accounts)};
+  const check=(v,m)=>{if(!v)throw Error(m)};
+  check(req.schemaVersion===7 && f3.schemaVersion===3,"schema");
+  check(req.expectedParentHash===f3.expectedParentHash && req.blockHash===f3.blockHash,"hash cross-check");
+  check(req.blockRlp.length===1368 && req.accounts.length===4 && req.transactionFuels.length===1,"fixture inventory");
+  const positive={status:"beacon-prelude-withdrawals-bound-checked",stateRoot:f3.childHeader[3],transactionRoot:f3.childHeader[4],receiptsRoot:f3.childHeader[5],logsBloom:f3.childHeader[6],withdrawalsRoot:f3.childHeader[16],receipts:1};
+  const cases=[{id:"positive",request:req,expected:positive}];
+  const rows=[
+    [125,"54","55","d73d9be1fc933e9d7a6d16c86219cc874ba2ff51cc71ebaf72f92b7ea22a7425","stateRootMismatch"],
+    [158,"e0","e1","5319d04559fe3e95c4b82dd99e0f65db9a339d678890d71e71fc881d5c081a5e","transactionRootMismatch"],
+    [191,"08","09","c814770ea8bffb7d18c63482c0852dfad64083d30a6560b18813d70e9cf80427","receiptRootMismatch"],
+    [450,"00","01","964e36ad235353d82cbbe3c74f84a2c2f28e46ffb05027f243e3e96ff4d07116","logsBloomMismatch"],
+    [547,"21","20","8c90f8de1b19ac235a00e5a418cbecb2c3dd6815daafb4af3d5e147a1502c258","withdrawalRootMismatch"]
+  ];
+  for(const [offset,old,next,hash,reason] of rows){
+    const p=2*offset;
+    check(req.blockRlp.slice(p,p+2)===old,"unexpected source byte "+offset);
+    const mutated=req.blockRlp.slice(0,p)+next+req.blockRlp.slice(p+2);
+    const withdrawal=reason==="withdrawalRootMismatch";
+    const expected={status:withdrawal?"withdrawal-refused":"commitment-refused",reason};
+    cases.push({id:reason,request:{...clone(req),blockRlp:mutated,blockHash:hash},expected});
+    cases.push({id:reason+"-stale-digest",request:{...clone(req),blockRlp:mutated},expected:withdrawal?expected:{status:"block-hash-refused",reason:"hashMismatch"}});
+  }
+  for(const fuels of [[],["1000","1000"]]){
+    cases.push({id:"fuel-count-"+fuels.length,request:{...clone(req),transactionFuels:fuels},expected:{status:"indeterminate",reason:"transaction-list-fuel-count"}});
+  }
+  appendWitnessCases(cases,req);
+  appendWireCases(cases,req);
+  appendEnvelopeCases(cases,req,f3);
+  return cases;
+}
+function checkResponse(c,actual){
+  const e=c.expected;
+  if(!actual || typeof actual!=="object" || Array.isArray(actual)) throw Error(c.id+": non-object");
+  if(Object.keys(actual).sort().join(",")!==Object.keys(e).sort().join(","))throw Error(c.id+": wrong response fields");
+  for(const k of Object.keys(e)){
+    const allowQualified=k==="reason" && ["transactionRootMismatch","receiptRootMismatch","logsBloomMismatch"].includes(e[k]);
+    if(actual[k]!==e[k] && !(allowQualified && actual[k]==="EVMCleanroom.OrderedCommitments.Error."+e[k]))throw Error(c.id+": wrong "+k+" "+JSON.stringify(actual[k]));
+  }
+}
+function selftest(cases){
+  let positives=0,negative=0;
+  for(const c of cases){
+    checkResponse(c,c.expected);positives++;
+    for(const k of Object.keys(c.expected)){
+      const wrong={...c.expected,[k]:c.expected[k]===null?0:null};
+      let rejected=false;try{checkResponse(c,wrong)}catch{rejected=true}
+      if(!rejected)throw Error("accepted wrong field "+c.id+" "+k);
+      negative++;
+    }
+    const extra={...c.expected,unexpected:"00"};
+    let rejected=false;try{checkResponse(c,extra)}catch{rejected=true}
+    if(!rejected)throw Error("accepted extra field");negative++;
+  }
+  for(const c of cases.filter(c=>["transactionRootMismatch","receiptRootMismatch","logsBloomMismatch"].includes(c.id))){
+    checkResponse(c,{...c.expected,reason:"EVMCleanroom.OrderedCommitments.Error."+c.expected.reason});positives++;
+    for(const bad of ["not-"+c.expected.reason,c.expected.reason+"-extra","Other.Error."+c.expected.reason]){
+      let rejected=false;try{checkResponse(c,{...c.expected,reason:bad})}catch{rejected=true}
+      if(!rejected)throw Error("accepted unrelated label");negative++;
+    }
+  }
+  for(const c of cases.slice(1)){
+    let rejected=false;try{checkResponse(c,cases[0].expected)}catch{rejected=true}
+    if(!rejected)throw Error("accepted success on negative");negative++;
+  }
+  let rejected=false;try{checkResponse(cases[0],cases[1].expected)}catch{rejected=true}
+  if(!rejected)throw Error("accepted blanket refusal");negative++;
+  return {cases:cases.length,acceptedMockResponses:positives,rejectedMockResponses:negative};
+}
+function appendWitnessCases(cases, req) {
+  const clone=x=>JSON.parse(JSON.stringify(x));
+  const assert=(v,m)=>{if(!v)throw Error(m)};
+  const [sender,beneficiary,target,beacon]=req.accounts;
+  assert(req.accounts.length===4 && sender.accountProof.length===2 && beneficiary.accountProof.length===2 && target.accountProof.length===1 && beacon.accountProof.length===1,"fixture account inventory");
+  assert(BigInt(beacon.address)===BigInt("0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02"),"beacon address");
+  assert(BigInt(target.address)===BigInt("0x9ce839ca36561d33bbc25a7e720c7d12e6ad1e45"),"creation address");
+  const ind=reason=>({status:"indeterminate",index:null,reason});
+  const witness=reason=>ind("state-witness: "+reason);
+  const missing=witness("trie-proof: missing-referenced-node");
+  const add=(id,edit,expected)=>{
+    const request=clone(req);edit(request);
+    assert(request.blockRlp===req.blockRlp && request.parentHeaderRlp===req.parentHeaderRlp && request.blockHash===req.blockHash,"wire changed");
+    cases.push({id,request,expected});
+  };
+  add("sender-proof-root-omitted",q=>{q.accounts[0].accountProof.shift()},missing);
+  add("sender-proof-leaf-omitted",q=>{q.accounts[0].accountProof.pop()},missing);
+  add("sender-proof-root-mutated",q=>{const p=q.accounts[0].accountProof[0];q.accounts[0].accountProof[0]=p.slice(0,-2)+(p.endsWith("00")?"01":"00")},missing);
+  add("sender-code-not-committed",q=>{q.accounts[0].codeHex="01"},witness("code-hash-mismatch"));
+  add("absent-target-with-code",q=>{q.accounts[2].codeHex="01"},witness("absent-account-has-code"));
+  add("duplicate-account",q=>{q.accounts.push(clone(q.accounts[0]))},witness("duplicate-account"));
+  add("missing-beacon-witness",q=>{q.accounts.pop()},ind("beacon-roots-account-unavailable"));
+  add("duplicate-before-proof",q=>{q.accounts[0].accountProof=[];q.accounts.push(clone(q.accounts[0]))},witness("duplicate-account"));
+  add("anchor-before-proof",q=>{q.accounts[0].accountProof=[];q.expectedParentHash="00".repeat(32)}, {status:"parent-anchor-refused",reason:"parentHashMismatch"});
+}
+
+function appendWireCases(cases,req) {
+  const clone=x=>JSON.parse(JSON.stringify(x));
+  const assert=(v,m)=>{if(!v)throw Error(m)};
+  const hex=n=>n.toString(16).padStart(n.toString(16).length+(n.toString(16).length%2),"0");
+  const rlp=(payload,list)=>{
+    const len=payload.length/2;
+    assert(Number.isInteger(len),"hex width");
+    if(!list&&len===1&&parseInt(payload,16)<128)return payload;
+    if(len<56)return hex((list?192:128)+len)+payload;
+    const l=hex(len);
+    return hex((list?247:183)+l.length/2)+l+payload;
+  };
+  const list=(...items)=>rlp(items.join(""),true);
+  const bytes=x=>rlp(x,false);
+  const raw=req.blockRlp;
+  assert(raw.length===1368 && raw.startsWith("f902a9"),"outer fixture");
+  const h=raw.slice(6,6+580*2), tx=raw.slice(6+580*2,6+(580+99)*2);
+  const suffix=raw.slice(6+(580+99)*2);
+  assert(h.startsWith("f90241") && tx.startsWith("f861b85f02") && suffix==="c0c0","wire inventory");
+  assert(list(h,tx,"c0","c0")===raw,"wire reconstruction");
+  const block=(t)=>list(h,t,"c0","c0");
+  const add=(id,edit,status,reason)=>{
+    const q=clone(req);edit(q);
+    assert(q.blockHash===req.blockHash&&q.expectedParentHash===req.expectedParentHash,"anchor changed");
+    assert(q.blockRlp!==raw || JSON.stringify(q.transactionFuels)!==JSON.stringify(req.transactionFuels),"no mutation");
+    cases.push({id,request:q,expected:{status,reason}});
+  };
+  const wire=(id,encoded,reason,status="block-wire-refused")=>add(id,q=>{q.blockRlp=encoded},status,"block-wire-"+reason);
+  const tw=(id,member,reason,status="transaction-wire-refused")=>add(id,q=>{q.blockRlp=block(list(member))},status,"transaction-list-"+reason);
+  wire("wire-trailing",raw+"00","rlp:trailing bytes");
+  wire("wire-truncated",raw.slice(0,-2),"rlp:truncated item");
+  wire("wire-nonminimal-length","fa00"+raw.slice(2),"rlp:nonminimal length");
+  wire("wire-not-list",bytes(raw.slice(6)),"rlp:expected list");
+  wire("wire-three-members",list(h,tx,"c0"),"rlp:arity");
+  wire("wire-six-members",list(h,tx,"c0","c0","c0","c0"),"rlp:arity");
+  wire("wire-nonempty-ommers",list(h,tx,"c1c0","c0"),"rlp:nonempty ommers");
+  wire("wire-header-as-bytes",list(bytes(h),tx,"c0","c0"),"rlp:expected list members");
+  wire("wire-inner-noncanonical",list("c28101",tx,"c0","c0"),"rlp:nonminimal single byte");
+  let deep="c0";for(let i=0;i<64;i++)deep=list(deep);
+  wire("wire-depth-resource",list(deep,tx,"c0","c0"),"resource-limit","indeterminate");
+  tw("wire-empty-transaction","80","rlp:expected legacy list or typed bytes");
+  tw("wire-transaction-tag-4","04","type-unavailable","indeterminate");
+  tw("wire-transaction-tag-high",bytes("80"),"rlp:expected legacy list or typed bytes");
+  add("wire-fuel-budget",q=>{q.transactionFuels=["1000001"]},"indeterminate","transaction-list-resource-limit");
+  add("wire-fuel-inventory",q=>{q.transactionFuels=Array(257).fill("0")},"indeterminate","transaction-list-resource-limit");
+}
+
+function appendEnvelopeCases(cases,req,f3) {
+  const assert=(b,msg)=>{if(!b)throw Error(msg)};
+  const clone=x=>JSON.parse(JSON.stringify(x));
+  const hex=n=>{const s=n.toString(16);return s.length%2?"0"+s:s};
+  const rlp=(p,l)=>{
+    const n=p.length/2;
+    assert(Number.isInteger(n)&&/^[0-9a-f]*$/.test(p),"invalid hex");
+    if(!l&&n===1&&parseInt(p,16)<128)return p;
+    if(n<56)return hex((l?192:128)+n)+p;
+    const b=hex(n);return hex((l?247:183)+b.length/2)+b+p;
+  };
+  const list=xs=>rlp(xs.join(""),true), bytes=x=>rlp(x,false);
+  const scalar=x=>bytes(x===0n?"":hex(x));
+  // Decode only the known fixture's top-level items; never use this for a validity verdict.
+  const split=(p)=>{
+    const b=Uint8Array.from(p.match(/../g)||[],x=>parseInt(x,16));
+    const out=[];
+    let i=0;
+    while(i<b.length){
+      const start=i,tag=b[i++];
+      let n=0;
+      if(tag<128){out.push(p.slice(start*2,i*2));continue;}
+      if(tag<=183)n=tag-128;
+      else if(tag>=192&&tag<=247)n=tag-192;
+      else {
+        const k=tag-(tag<192?183:247);
+        assert(k>0&&k<=4&&i+k<=b.length&&b[i]!==0,"length prefix");
+        for(let j=0;j<k;j++)n=n*256+b[i++];
+        assert(n>=56,"nonminimal length");
+      }
+      assert(i+n<=b.length,"extent");
+      i+=n;out.push(p.slice(start*2,i*2));
+    }
+    return out;
+  };
+  const raw=f3.transactions[0].rawHex;
+  assert(raw.startsWith("02f85c")&&raw.length===190,"fixture typed transaction");
+  const fs=split(raw.slice(6));
+  assert(fs.length===12&&fs[1]==="80"&&fs[5]==="80"&&fs[8]==="c0"&&fs[9]==="01","fixture fields");
+  assert("02"+list(fs)===raw,"envelope exact reconstruction");
+  const full=split(req.blockRlp.slice(6));
+  assert(full.length===4&&full[2]==="c0"&&full[3]==="c0"&&full[1]===list([bytes(raw)]),"block exact members");
+  assert(list(full)===req.blockRlp,"block exact reconstruction");
+  const change=(i,v)=>{const xs=fs.slice();assert(xs[i]!==v,"no field mutation");xs[i]=v;return "02"+list(xs)};
+  const n=BigInt("0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141");
+  const signature="invalid-signature", malformed=s=>"signed-envelope: "+s;
+  const badR=change(10,"80"),badParity=change(9,"02"),badDest=change(5,"01");
+  const add=(id,txs,reason,index=0)=>{
+    const q=clone(req);
+    q.blockRlp=list([full[0],list(txs.map(tx=>parseInt(tx.slice(0,2),16)>=192?tx:bytes(tx))),full[2],full[3]]);
+    q.transactionFuels=txs.map(()=>req.transactionFuels[0]);
+    assert(q.blockRlp!==req.blockRlp&&q.blockHash===req.blockHash&&q.expectedParentHash===req.expectedParentHash,"header anchor");
+    const actualMembers=split(q.blockRlp.slice(6));
+    assert(actualMembers[0]===full[0]&&actualMembers[2]===full[2]&&actualMembers[3]===full[3],"non-transaction bytes changed");
+    cases.push({id,request:q,expected:{status:"rejected",index,reason}});
+  };
+  add("envelope-parity-2",[badParity],signature);
+  add("envelope-r-zero",[badR],signature);
+  add("envelope-r-order",[change(10,scalar(n))],signature);
+  add("envelope-s-zero",[change(11,"80")],signature);
+  add("envelope-s-high",[change(11,scalar(n/2n+1n))],signature);
+  add("envelope-nonce-leading-zero",[change(1,"00")],malformed("nonminimal integer"));
+  add("envelope-r-leading-zero",[change(10,bytes("00"+"01".repeat(31)))],malformed("nonminimal integer"));
+  add("envelope-r-33-byte",[change(10,bytes("01".repeat(33)))],malformed("integer width"));
+  add("envelope-destination-width",[badDest],malformed("destination width"));
+  add("envelope-destination-list",[change(5,"c0")],malformed("expected byte string"));
+  add("envelope-access-list-bytes",[change(8,"80")],malformed("expected list"));
+  add("envelope-access-tuple-width",[change(8,list(["c0"]))],malformed("access tuple width"));
+  add("envelope-field-count",["02"+list(fs.slice(0,11))],malformed("signed-field-count"));
+  add("envelope-inner-truncated",[raw.slice(0,-2)],malformed("truncated item"));
+  add("envelope-inner-trailing",[raw+"00"],malformed("trailing bytes"));
+  add("envelope-blob-creation",["03"+list([...fs.slice(0,9),"01","c0",...fs.slice(9)])],malformed("blob-creation"));
+  add("envelope-legacy-v-invalid",[list([fs[1],fs[3],fs[4],fs[5],fs[6],fs[7],"01",fs[10],fs[11]])],signature);
+  add("envelope-first-signature",[badR,badDest],signature);
+  add("envelope-first-destination",[badDest,badR],malformed("destination width"));
+  add("envelope-valid-creation-then-signature",[raw,badR],signature,1);
+}
+
+function checkedProcess(c,p) {
+  if(p.error || p.signal || p.status !== 0) throw Error(c.id+": process failure: "+String(p.error||p.signal||p.status));
+  if(typeof p.stdout!=="string") throw Error(c.id+": missing stdout");
+  let actual;
+  try { actual=JSON.parse(p.stdout); } catch { throw Error(c.id+": invalid JSON"); }
+  checkResponse(c,actual);
+}
+function runCases(cases,invoke,record) {
+  let checked=0;
+  for(const c of cases) {
+    checkedProcess(c,invoke(c));
+    checked++;
+    record({id:c.id,checked});
+  }
+  return {checked,expected:cases.length};
+}
+function runnerSelftest(cases) {
+  const good=c=>({status:0,signal:null,stdout:JSON.stringify(c.expected)});
+  let records=[];
+  const ok=runCases(cases,good,x=>records.push(x));
+  if(ok.checked!==cases.length||records.length!==cases.length||records.some((x,i)=>x.id!==cases[i].id||x.checked!==i+1))throw Error("runner lost or reordered records");
+  const controls=[
+    c=>({...good(c),status:1}),
+    c=>({...good(c),signal:"SIGKILL",status:null}),
+    c=>({...good(c),error:new Error("ETIMEDOUT")}),
+    c=>({...good(c),error:new Error("ENOENT")}),
+    c=>({...good(c),stdout:""}),
+    c=>({...good(c),stdout:"{}"}),
+    c=>({...good(c),stdout:JSON.stringify({...c.expected,unexpected:1})}),
+    c=>({...good(c),stdout:JSON.stringify({...c.expected,status:"unexpected-success"})}),
+    c=>({...good(c),stdout:good(c).stdout+"\nextra"}),
+    c=>({...good(c),stdout:null})
+  ];
+  for(const mutation of controls) {
+    records=[];let invoked=0,refused=false;
+    try { runCases(cases,c=>{invoked++;return invoked===2?mutation(c):good(c);},x=>records.push(x)); }
+    catch(e) { refused=String(e).includes(cases[1].id); }
+    if(!refused||invoked!==2||records.length!==1||records[0].id!==cases[0].id)throw Error("runner failed to stop or report exact failing case");
+  }
+  return {acceptedMockProcesses:ok.checked,rejectedMockProcesses:controls.length,allControlsStoppedAtSecondCase:true};
+}
+
+const args=process.argv.slice(2);
+
+// Independent full-block commitment oracle for two orders of the same
+// synthetic signed envelopes. Only parent proofs enter the native runner.
+async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false,withStorage=false,clearStorage=false) {
+  const {default:assert}=await import('node:assert/strict');
+  const {RLP,bytes,hex,nat,fixed,keccak,bytesToBigInt,ecrecover,publicToAddress,
+    buildStateWitness,checkStateWitness,MerklePatriciaTrie,checkSources}=await import('./oracle.mjs');
+  checkSources();
+  assert(!reverts||withLog||withStorage);
+  assert(!(withLog&&withStorage));
+  assert(!clearStorage||withStorage);
+  const runtime=clearStorage?(reverts?'5f6002555f5ffd':'5f6002555f5ff3'):withStorage?(reverts?'602b6002555f5ffd':'602b6002555f5ff3'):withLog?(reverts?'602a5f52600160205fa160205ffd':'602a5f52600160205fa160205ff3'):'602a5f5260205ff3';
+  const initcode=(withStorage?'602a600255':'')+(clearStorage?'66'+runtime+'5f5260076019f3':withLog?'6d'+runtime+'5f52600e6012f3':'67'+runtime+'5f5260086018f3');
+  assert.equal(bytes(runtime).length,clearStorage?7:withLog?14:8);
+  assert.equal(bytes(initcode).length,clearStorage?20:withStorage?21:withLog?22:16);
+  assert(bytes(initcode).every(x=>x!==0));
+  // Independent gas equations: one initcode word, one memory word,
+  // unchanged init execution (17 gas), and 200 gas per deployed byte.
+  const createGas=53000n+16n*BigInt(bytes(initcode).length)+2n+17n+200n*BigInt(bytes(runtime).length)+(withStorage?22106n:0n);
+  // Cold nonzero-to-different-nonzero SSTORE: 2100 + 2900; two PUSH1 and two PUSH0.
+  // EIP-3529: successful clean nonzero-to-zero SSTORE earns 4800 refund,
+  // capped at one fifth of pre-refund transaction gas. REVERT discards it.
+  const clearGrossGas=21000n+2100n+2900n+2n+3n+2n+2n;
+  const clearRefund=4800n<clearGrossGas/5n?4800n:clearGrossGas/5n;
+  const executedCallGas=clearStorage?clearGrossGas-(reverts?0n:clearRefund):withStorage?21000n+2100n+2900n+3n+3n+2n+2n:21016n+(withLog?3n+3n+2n+375n+375n+8n*32n:0n);
+  assert.equal(createGas,clearStorage?76845n:withStorage?77061n:withLog?56171n:54875n);
+  assert.equal(executedCallGas,clearStorage?(reverts?26009n:21209n):withStorage?26010n:withLog?22030n:21016n);
+  function envelope(to,value,data) {
+    const fields=RLP.decode(bytes(seed.transactions[0].rawHex).slice(1));
+    fields[1]=nat(0); fields[2]=nat(1); fields[3]=nat(3); fields[4]=nat(100000);
+    fields[5]=to===null?bytes(''):fixed(to,20);
+    fields[6]=nat(value); fields[7]=bytes(data); fields[8]=[];
+    const signing=Uint8Array.from([2,...RLP.encode(fields.slice(0,9))]);
+    const sender=bytesToBigInt(publicToAddress(ecrecover(keccak(signing),bytesToBigInt(fields[9])+27n,
+      fixed(bytesToBigInt(fields[10]),32),fixed(bytesToBigInt(fields[11]),32))));
+    return {sender,raw:Uint8Array.from([2,...RLP.encode(fields)])};
+  }
+  const creation=envelope(null,7,initcode);
+  const target=bytesToBigInt(keccak(RLP.encode([fixed(creation.sender,20),nat(0)])).slice(12));
+  const call=envelope(target,0,'');
+  const beacon=BigInt('0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02');
+  assert.equal(new Set([creation.sender,call.sender,target,196n,beacon]).size,5);
+  const record=(address,exists,balance,nonce,codeHex='',storage=[])=>({address:String(address),exists,
+    balance:String(balance),nonce:String(nonce),codeHex,storage});
+  const balance=1000000000000000n;
+  const initial=[record(creation.sender,true,balance,0),record(call.sender,true,balance,0),
+    record(196n,true,11,1),record(target,false,0,0),record(beacon,false,0,0)];
+  const witness=await buildStateWitness(initial);
+  await checkStateWitness(witness,initial);
+  const parent=seed.parentHeader.map(bytes);
+  parent[3]=bytes(witness.stateRoot);
+  const parentRlp=RLP.encode(parent), parentHash=hex(keccak(parentRlp));
+  async function orderedRoot(values) {
+    const trie=new MerklePatriciaTrie({useKeyHashing:false});
+    for(const [i,v] of values.entries()) await trie.put(RLP.encode(nat(i)),v);
+    return hex(trie.root());
+  }
+  const roots=[];
+  for(const reverse of [false,true]) {
+    const id=(reverse?'wire-call-before-creation':'wire-creation-before-call')+(clearStorage?(reverts?'-storage-clear-revert':'-storage-clear'):withStorage?(reverts?'-storage-revert':'-storage'):reverts?'-log1-revert':withLog?'-log1':'');
+    const ordered=reverse?[call,creation]:[creation,call];
+    const callGas=reverse?21000n:executedCallGas, total=createGas+callGas;
+    const final=[record(creation.sender,true,balance-3n*createGas-7n,1),
+      record(call.sender,true,balance-3n*callGas,1),record(196n,true,11n+total,1),
+      record(target,true,7,1,runtime,withStorage&&!(clearStorage&&!reverse&&!reverts)?[{key:'2',value:reverse||reverts?'42':'43'}]:[]),record(beacon,false,0,0)];
+    const post=await buildStateWitness(final);
+    await checkStateWitness(post,final);
+    const transactionRoot=await orderedRoot(ordered.map(x=>x.raw));
+    // Ethereum receipt log: [emitting address, topics, data]; only
+    // the call after creation can execute this LOG1.
+    const logAddress=fixed(target,20), topic=fixed(1,32), data=fixed(42,32);
+    const emitted=withLog&&!reverse?[[logAddress,[topic],data]]:[];
+    const reverted=reverts&&!reverse;
+    const emittedBloom=new Uint8Array(256);
+    for(const [address,topics] of emitted) for(const item of [address,...topics]) {
+      const h=keccak(item);
+      for(let i=0;i<6;i+=2) {
+        const bit=((h[i]<<8)|h[i+1])&2047;
+        emittedBloom[255-(bit>>3)]|=1<<(bit&7);
+      }
+    }
+    const logs=reverted?[]:emitted;
+    const bloom=reverted?new Uint8Array(256):emittedBloom;
+    assert.equal(bloom.some(x=>x!==0),withLog&&!reverse&&!reverts);
+    const receipt=(gas,receiptBloom=new Uint8Array(256),receiptLogs=[],status=1)=>
+      Uint8Array.from([2,...RLP.encode([nat(status),nat(gas),receiptBloom,receiptLogs])]);
+    const firstReceipt=receipt(reverse?callGas:createGas);
+    const receiptsRoot=await orderedRoot([firstReceipt,receipt(total,bloom,logs,reverted?0:1)]);
+    const child=seed.childHeader.map(bytes);
+    child[0]=bytes(parentHash);child[3]=bytes(post.stateRoot);
+    child[4]=bytes(transactionRoot);child[5]=bytes(receiptsRoot);
+    child[6]=bloom;child[10]=nat(total);
+    const encode=header=>hex(RLP.encode([header,ordered.map(x=>x.raw),[],[]]));
+    const expected={status:'beacon-prelude-withdrawals-bound-checked',stateRoot:post.stateRoot,
+      transactionRoot,receiptsRoot,logsBloom:hex(child[6]),withdrawalsRoot:hex(child[16]),receipts:2};
+    const request={schemaVersion:7,parentHeaderRlp:hex(parentRlp),blockRlp:encode(child),
+      expectedParentHash:parentHash,blockHash:hex(keccak(RLP.encode(child))),
+      transactionFuels:['1000','1000'],accounts:witness.accounts};
+    cases.push({id,request,expected});
+    roots.push(expected);
+    if(withStorage) {
+      // Commit the opposite slot value in an otherwise identical authenticated poststate.
+      const wrong=structuredClone(final);
+      if(clearStorage) wrong[3].storage=final[3].storage.length?[]:[{key:'2',value:'42'}];
+      else wrong[3].storage[0].value=final[3].storage[0].value==='42'?'43':'42';
+      const incorrect=await buildStateWitness(wrong);
+      await checkStateWitness(incorrect,wrong);
+      assert.notEqual(incorrect.stateRoot,post.stateRoot);
+      const changed=child.map(x=>x.slice());changed[3]=bytes(incorrect.stateRoot);
+      const mutated={...request,blockRlp:encode(changed),blockHash:hex(keccak(RLP.encode(changed)))};
+      assert.notEqual(mutated.blockHash,request.blockHash);
+      cases.push({id:id+'-wrong-slot-value',request:mutated,expected:{status:'commitment-refused',reason:'stateRootMismatch'}});
+    }
+    if(clearStorage&&!reverse&&!reverts) {
+      // Validly hashed receipt trie which incorrectly omits the earned refund.
+      const badRoot=await orderedRoot([firstReceipt,receipt(createGas+clearGrossGas)]);
+      assert.notEqual(badRoot,receiptsRoot);
+      const changed=child.map(x=>x.slice());changed[5]=bytes(badRoot);
+      const mutated={...request,blockRlp:encode(changed),blockHash:hex(keccak(RLP.encode(changed)))};
+      assert.notEqual(mutated.blockHash,request.blockHash);
+      cases.push({id:id+'-missing-refund-receipt',request:mutated,expected:{status:'commitment-refused',reason:'receiptRootMismatch'}});
+    }
+    if(reverted&&withLog) {
+      // Two plausible but invalid receipt commitments: success despite REVERT,
+      // and a failed receipt that still commits the discarded log and bloom.
+      assert.equal(emitted.length,1);
+      assert(emittedBloom.some(x=>x!==0));
+      for(const [suffix,badReceipt] of [['false-success',receipt(total)],
+        ['leaked-log',receipt(total,emittedBloom,emitted,0)]]) {
+        const changed=child.map(x=>x.slice());
+        const badRoot=await orderedRoot([firstReceipt,badReceipt]);
+        assert.notEqual(badRoot,receiptsRoot);
+        changed[5]=bytes(badRoot);
+        const mutated={...request,blockRlp:encode(changed),blockHash:hex(keccak(RLP.encode(changed)))};
+        assert.notEqual(mutated.blockHash,request.blockHash);
+        cases.push({id:id+'-'+suffix,request:mutated,expected:{status:'commitment-refused',reason:'receiptRootMismatch'}});
+      }
+    }
+    for(const [index,reason] of [[3,'stateRootMismatch'],[4,'transactionRootMismatch'],
+      [5,'receiptRootMismatch'],[6,'logsBloomMismatch']]) {
+      const changed=child.map(x=>x.slice());changed[index][0]^=1;
+      const mutated={...request,blockRlp:encode(changed),blockHash:hex(keccak(RLP.encode(changed)))};
+      assert.notEqual(mutated.blockHash,request.blockHash);
+      cases.push({id:id+'-'+reason,request:mutated,expected:{status:'commitment-refused',reason}});
+    }
+  }
+  for(const field of ['stateRoot','transactionRoot','receiptsRoot'])
+    assert.notEqual(roots[0][field],roots[1][field],field+' must bind order');
+  if(withLog&&!reverts) {
+    assert.notEqual(roots[0].logsBloom,roots[1].logsBloom);
+    assert.equal(roots[1].logsBloom,'00'.repeat(256));
+  } else for(const root of roots) assert.equal(root.logsBloom,'00'.repeat(256));
+  console.log(JSON.stringify({orderedCreationWireRoots:roots,withLog,reverts,withStorage,clearStorage}));
+}
+
+const cases=makeCases(f3,f7);
+// Keep dependency-free static selftest; full CI runs dynamic cases as well.
+if(!(args.length===1&&args[0]==='--selftest')) {
+  await appendOrderedCreationCases(cases,f3);
+  await appendOrderedCreationCases(cases,f3,true);
+  await appendOrderedCreationCases(cases,f3,true,true);
+  await appendOrderedCreationCases(cases,f3,false,false,true);
+  await appendOrderedCreationCases(cases,f3,false,true,true);
+  await appendOrderedCreationCases(cases,f3,false,false,true,true);
+  await appendOrderedCreationCases(cases,f3,false,true,true,true);
+}
+if(new Set(cases.map(c=>c.id)).size!==cases.length)throw Error("duplicate case ID");
+const verification={comparator:selftest(cases),runner:runnerSelftest(cases)};
+console.log(JSON.stringify(verification));
+if(!(args.length===1&&args[0]==="--selftest")){
+  if(args.length!==3||!(/^[a-f0-9]{64}$/.test(args[1]))||!(/^[a-f0-9]{40}$/.test(args[2])))throw Error("usage: node creation-regression.mjs --selftest OR node creation-regression.mjs /path/to/binary independently-recorded-binary-sha256 claimed-source-head");
+  const binary=resolve(args[0]);
+  const digest=createHash("sha256").update(readFileSync(binary)).digest("hex");
+  if(digest!==args[1])throw Error("binary digest mismatch");
+  console.log(JSON.stringify({binarySha256:digest,claimedSourceHead:args[2],sourceAssociation:"caller-supplied; independently validate build record"}));
+  const dir=mkdtempSync(join(tmpdir(),"creation-regression-"));
+  const path=join(dir,"request.json");
+  try{
+    const result=runCases(cases,c=>{
+      writeFileSync(path,JSON.stringify(c.request));
+      return spawnSync(binary,["--dangerously-enable-unverified-keccak","--dangerously-enable-unverified-secp256k1","--full-cancun-block",path],{encoding:"utf8",timeout:240000,killSignal:"SIGKILL",maxBuffer:33554432});
+    },x=>console.log(JSON.stringify({nativeCasePassed:x.id,nativeCheckedSoFar:x.checked})));
+    console.log(JSON.stringify({nativeChecked:result.checked,nativeExpected:result.expected,binarySha256:digest,claimedSourceHead:args[2]}));
+  }finally{rmSync(dir,{recursive:true,force:true});}
+}
