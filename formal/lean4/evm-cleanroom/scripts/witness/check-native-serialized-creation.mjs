@@ -274,12 +274,13 @@ const args=process.argv.slice(2);
 
 // Independent full-block commitment oracle for two orders of the same
 // synthetic signed envelopes. Only parent proofs enter the native runner.
-async function appendOrderedCreationCases(cases,seed,withLog=false) {
+async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false) {
   const {default:assert}=await import('node:assert/strict');
   const {RLP,bytes,hex,nat,fixed,keccak,bytesToBigInt,ecrecover,publicToAddress,
     buildStateWitness,checkStateWitness,MerklePatriciaTrie,checkSources}=await import('./oracle.mjs');
   checkSources();
-  const runtime=withLog?'602a5f52600160205fa160205ff3':'602a5f5260205ff3';
+  assert(!reverts||withLog);
+  const runtime=withLog?(reverts?'602a5f52600160205fa160205ffd':'602a5f52600160205fa160205ff3'):'602a5f5260205ff3';
   const initcode=withLog?'6d'+runtime+'5f52600e6012f3':'67'+runtime+'5f5260086018f3';
   assert.equal(bytes(runtime).length,withLog?14:8);
   assert.equal(bytes(initcode).length,withLog?22:16);
@@ -322,7 +323,7 @@ async function appendOrderedCreationCases(cases,seed,withLog=false) {
   }
   const roots=[];
   for(const reverse of [false,true]) {
-    const id=(reverse?'wire-call-before-creation':'wire-creation-before-call')+(withLog?'-log1':'');
+    const id=(reverse?'wire-call-before-creation':'wire-creation-before-call')+(reverts?'-log1-revert':withLog?'-log1':'');
     const ordered=reverse?[call,creation]:[creation,call];
     const callGas=reverse?21000n:executedCallGas, total=createGas+callGas;
     const final=[record(creation.sender,true,balance-3n*createGas-7n,1),
@@ -334,19 +335,23 @@ async function appendOrderedCreationCases(cases,seed,withLog=false) {
     // Ethereum receipt log: [emitting address, topics, data]; only
     // the call after creation can execute this LOG1.
     const logAddress=fixed(target,20), topic=fixed(1,32), data=fixed(42,32);
-    const logs=withLog&&!reverse?[[logAddress,[topic],data]]:[];
-    const bloom=new Uint8Array(256);
-    for(const [address,topics] of logs) for(const item of [address,...topics]) {
+    const emitted=withLog&&!reverse?[[logAddress,[topic],data]]:[];
+    const reverted=reverts&&!reverse;
+    const emittedBloom=new Uint8Array(256);
+    for(const [address,topics] of emitted) for(const item of [address,...topics]) {
       const h=keccak(item);
       for(let i=0;i<6;i+=2) {
         const bit=((h[i]<<8)|h[i+1])&2047;
-        bloom[255-(bit>>3)]|=1<<(bit&7);
+        emittedBloom[255-(bit>>3)]|=1<<(bit&7);
       }
     }
-    assert.equal(bloom.some(x=>x!==0),withLog&&!reverse);
-    const receipt=(gas,receiptBloom=new Uint8Array(256),receiptLogs=[])=>
-      Uint8Array.from([2,...RLP.encode([nat(1),nat(gas),receiptBloom,receiptLogs])]);
-    const receiptsRoot=await orderedRoot([receipt(reverse?callGas:createGas),receipt(total,bloom,logs)]);
+    const logs=reverted?[]:emitted;
+    const bloom=reverted?new Uint8Array(256):emittedBloom;
+    assert.equal(bloom.some(x=>x!==0),withLog&&!reverse&&!reverts);
+    const receipt=(gas,receiptBloom=new Uint8Array(256),receiptLogs=[],status=1)=>
+      Uint8Array.from([2,...RLP.encode([nat(status),nat(gas),receiptBloom,receiptLogs])]);
+    const firstReceipt=receipt(reverse?callGas:createGas);
+    const receiptsRoot=await orderedRoot([firstReceipt,receipt(total,bloom,logs,reverted?0:1)]);
     const child=seed.childHeader.map(bytes);
     child[0]=bytes(parentHash);child[3]=bytes(post.stateRoot);
     child[4]=bytes(transactionRoot);child[5]=bytes(receiptsRoot);
@@ -359,6 +364,22 @@ async function appendOrderedCreationCases(cases,seed,withLog=false) {
       transactionFuels:['1000','1000'],accounts:witness.accounts};
     cases.push({id,request,expected});
     roots.push(expected);
+    if(reverted) {
+      // Two plausible but invalid receipt commitments: success despite REVERT,
+      // and a failed receipt that still commits the discarded log and bloom.
+      assert.equal(emitted.length,1);
+      assert(emittedBloom.some(x=>x!==0));
+      for(const [suffix,badReceipt] of [['false-success',receipt(total)],
+        ['leaked-log',receipt(total,emittedBloom,emitted,0)]]) {
+        const changed=child.map(x=>x.slice());
+        const badRoot=await orderedRoot([firstReceipt,badReceipt]);
+        assert.notEqual(badRoot,receiptsRoot);
+        changed[5]=bytes(badRoot);
+        const mutated={...request,blockRlp:encode(changed),blockHash:hex(keccak(RLP.encode(changed)))};
+        assert.notEqual(mutated.blockHash,request.blockHash);
+        cases.push({id:id+'-'+suffix,request:mutated,expected:{status:'commitment-refused',reason:'receiptRootMismatch'}});
+      }
+    }
     for(const [index,reason] of [[3,'stateRootMismatch'],[4,'transactionRootMismatch'],
       [5,'receiptRootMismatch'],[6,'logsBloomMismatch']]) {
       const changed=child.map(x=>x.slice());changed[index][0]^=1;
@@ -369,11 +390,11 @@ async function appendOrderedCreationCases(cases,seed,withLog=false) {
   }
   for(const field of ['stateRoot','transactionRoot','receiptsRoot'])
     assert.notEqual(roots[0][field],roots[1][field],field+' must bind order');
-  if(withLog) {
+  if(withLog&&!reverts) {
     assert.notEqual(roots[0].logsBloom,roots[1].logsBloom);
     assert.equal(roots[1].logsBloom,'00'.repeat(256));
-  } else assert.equal(roots[0].logsBloom,roots[1].logsBloom);
-  console.log(JSON.stringify({orderedCreationWireRoots:roots,withLog}));
+  } else for(const root of roots) assert.equal(root.logsBloom,'00'.repeat(256));
+  console.log(JSON.stringify({orderedCreationWireRoots:roots,withLog,reverts}));
 }
 
 const cases=makeCases(f3,f7);
@@ -381,6 +402,7 @@ const cases=makeCases(f3,f7);
 if(!(args.length===1&&args[0]==='--selftest')) {
   await appendOrderedCreationCases(cases,f3);
   await appendOrderedCreationCases(cases,f3,true);
+  await appendOrderedCreationCases(cases,f3,true,true);
 }
 if(new Set(cases.map(c=>c.id)).size!==cases.length)throw Error("duplicate case ID");
 const verification={comparator:selftest(cases),runner:runnerSelftest(cases)};
