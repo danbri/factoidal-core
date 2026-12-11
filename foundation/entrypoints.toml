@@ -1826,3 +1826,11 @@ reason = "Delegates WDQS query rewriting to wasm:wikidataRewrite."
 [[nonstage]]
 id = "npm:./browser#wikidataRewrite"
 reason = "Delegates WDQS query rewriting to wasm:wikidataRewrite."
+
+[[nonstage]]
+id = "cli:wag-idp"
+reason = "npm/factoidal/bin/factoidal.mjs commandWagIdp calls authz/wag-idp.mjs openWorkloadIdp, which carries the key file, clock and entropy to wasm:wagIdp; runs no registered dataflow stage."
+
+[[nonstage]]
+id = "wasm:wagIdp"
+reason = "Wasm/Ops/Wag.lean wagIdpOf handles keygen, registration and assertion signing (Authz/WorkloadIdp.lean signAssertion with selfCheck); runs no registered dataflow stage."
