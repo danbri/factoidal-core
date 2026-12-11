@@ -71,6 +71,9 @@ structure TxWorld where
   /-- Accounts registered by SELFDESTRUCT for deletion at transaction end,
       most recent first (EIP-6780: only accounts created in this transaction). -/
   toDelete : List Nat := []
+  /-- Distinct persistent storage keys written after creation in witness mode.
+      The selected world carries this finite journal through CALL checkpoints. -/
+  createdSlotWrites : List (Nat × Nat) := []
 
 /-- The active precompile addresses of a fork: 1 through `limit`, plus
     P256VERIFY at 0x100 when `p256` (EIP-7951, Osaka). Berlin through Shanghai
@@ -137,6 +140,42 @@ def TxWorld.hasAccount (w : TxWorld) (address : Nat) : Bool :=
   match w.witnessed with
   | none => true
   | some coverage => coverage.account address
+
+/-- A transaction-local inventory cap, not an Ethereum validity rule. -/
+def maxCreatedSlotWrites : Nat := 16384
+
+def rememberCreatedSlot (w : TxWorld) (address key : Nat) : Except Error TxWorld :=
+  if (address, key) ∈ w.createdSlotWrites then .ok w
+  else if w.createdSlotWrites.length ≥ maxCreatedSlotWrites then .error .resourceLimit
+  else .ok { w with createdSlotWrites := (address, key) :: w.createdSlotWrites }
+
+/-- Kind: executable journal boundary.
+    Says: any successful recording contains the requested address and key.
+    Does not say: the caller actually executed an SSTORE or the trie is canonical. -/
+theorem rememberCreatedSlot_recorded (w next : TxWorld) (address key : Nat)
+    (h : rememberCreatedSlot w address key = .ok next) :
+    (address, key) ∈ next.createdSlotWrites := by
+  unfold rememberCreatedSlot at h
+  split at h
+  · rename_i present
+    cases h
+    exact present
+  · split at h
+    · cases h
+    · cases h
+      simp
+
+/-- Kind: resource boundary.
+    Says: a new key beyond the transaction-local journal cap is refused.
+    Does not say: this cap is an Ethereum consensus limit. -/
+theorem rememberCreatedSlot_full (w : TxWorld) (address key : Nat)
+    (hFresh : (address, key) ∉ w.createdSlotWrites)
+    (hFull : maxCreatedSlotWrites ≤ w.createdSlotWrites.length) :
+    rememberCreatedSlot w address key = .error .resourceLimit := by
+  simp [rememberCreatedSlot, hFresh, hFull]
+
+#print axioms rememberCreatedSlot_recorded
+#print axioms rememberCreatedSlot_full
 
 /-- Replace one account while keeping transaction-original storage and context. -/
 def putAccount (w : TxWorld) (address : Nat) (account : Account) : TxWorld :=
