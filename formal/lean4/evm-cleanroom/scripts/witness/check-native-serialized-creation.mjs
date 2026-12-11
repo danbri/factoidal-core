@@ -274,12 +274,22 @@ const args=process.argv.slice(2);
 
 // Independent full-block commitment oracle for two orders of the same
 // synthetic signed envelopes. Only parent proofs enter the native runner.
-async function appendOrderedCreationCases(cases,seed) {
+async function appendOrderedCreationCases(cases,seed,withLog=false) {
   const {default:assert}=await import('node:assert/strict');
   const {RLP,bytes,hex,nat,fixed,keccak,bytesToBigInt,ecrecover,publicToAddress,
     buildStateWitness,checkStateWitness,MerklePatriciaTrie,checkSources}=await import('./oracle.mjs');
   checkSources();
-  const runtime='602a5f5260205ff3', initcode='67'+runtime+'5f5260086018f3';
+  const runtime=withLog?'602a5f52600160205fa160205ff3':'602a5f5260205ff3';
+  const initcode=withLog?'6d'+runtime+'5f52600e6012f3':'67'+runtime+'5f5260086018f3';
+  assert.equal(bytes(runtime).length,withLog?14:8);
+  assert.equal(bytes(initcode).length,withLog?22:16);
+  assert(bytes(initcode).every(x=>x!==0));
+  // Independent gas equations: one initcode word, one memory word,
+  // unchanged init execution (17 gas), and 200 gas per deployed byte.
+  const createGas=53000n+16n*BigInt(bytes(initcode).length)+2n+17n+200n*BigInt(bytes(runtime).length);
+  const executedCallGas=21016n+(withLog?3n+3n+2n+375n+375n+8n*32n:0n);
+  assert.equal(createGas,withLog?56171n:54875n);
+  assert.equal(executedCallGas,withLog?22030n:21016n);
   function envelope(to,value,data) {
     const fields=RLP.decode(bytes(seed.transactions[0].rawHex).slice(1));
     fields[1]=nat(0); fields[2]=nat(1); fields[3]=nat(3); fields[4]=nat(100000);
@@ -312,21 +322,35 @@ async function appendOrderedCreationCases(cases,seed) {
   }
   const roots=[];
   for(const reverse of [false,true]) {
-    const id=reverse?'wire-call-before-creation':'wire-creation-before-call';
+    const id=(reverse?'wire-call-before-creation':'wire-creation-before-call')+(withLog?'-log1':'');
     const ordered=reverse?[call,creation]:[creation,call];
-    const createGas=54875n, callGas=reverse?21000n:21016n, total=createGas+callGas;
+    const callGas=reverse?21000n:executedCallGas, total=createGas+callGas;
     const final=[record(creation.sender,true,balance-3n*createGas-7n,1),
       record(call.sender,true,balance-3n*callGas,1),record(196n,true,11n+total,1),
       record(target,true,7,1,runtime),record(beacon,false,0,0)];
     const post=await buildStateWitness(final);
     await checkStateWitness(post,final);
     const transactionRoot=await orderedRoot(ordered.map(x=>x.raw));
-    const receipt=gas=>Uint8Array.from([2,...RLP.encode([nat(1),nat(gas),new Uint8Array(256),[]])]);
-    const receiptsRoot=await orderedRoot([receipt(reverse?callGas:createGas),receipt(total)]);
+    // Ethereum receipt log: [emitting address, topics, data]; only
+    // the call after creation can execute this LOG1.
+    const logAddress=fixed(target,20), topic=fixed(1,32), data=fixed(42,32);
+    const logs=withLog&&!reverse?[[logAddress,[topic],data]]:[];
+    const bloom=new Uint8Array(256);
+    for(const [address,topics] of logs) for(const item of [address,...topics]) {
+      const h=keccak(item);
+      for(let i=0;i<6;i+=2) {
+        const bit=((h[i]<<8)|h[i+1])&2047;
+        bloom[255-(bit>>3)]|=1<<(bit&7);
+      }
+    }
+    assert.equal(bloom.some(x=>x!==0),withLog&&!reverse);
+    const receipt=(gas,receiptBloom=new Uint8Array(256),receiptLogs=[])=>
+      Uint8Array.from([2,...RLP.encode([nat(1),nat(gas),receiptBloom,receiptLogs])]);
+    const receiptsRoot=await orderedRoot([receipt(reverse?callGas:createGas),receipt(total,bloom,logs)]);
     const child=seed.childHeader.map(bytes);
     child[0]=bytes(parentHash);child[3]=bytes(post.stateRoot);
     child[4]=bytes(transactionRoot);child[5]=bytes(receiptsRoot);
-    child[6]=new Uint8Array(256);child[10]=nat(total);
+    child[6]=bloom;child[10]=nat(total);
     const encode=header=>hex(RLP.encode([header,ordered.map(x=>x.raw),[],[]]));
     const expected={status:'beacon-prelude-withdrawals-bound-checked',stateRoot:post.stateRoot,
       transactionRoot,receiptsRoot,logsBloom:hex(child[6]),withdrawalsRoot:hex(child[16]),receipts:2};
@@ -345,13 +369,19 @@ async function appendOrderedCreationCases(cases,seed) {
   }
   for(const field of ['stateRoot','transactionRoot','receiptsRoot'])
     assert.notEqual(roots[0][field],roots[1][field],field+' must bind order');
-  assert.equal(roots[0].logsBloom,roots[1].logsBloom);
-  console.log(JSON.stringify({orderedCreationWireRoots:roots}));
+  if(withLog) {
+    assert.notEqual(roots[0].logsBloom,roots[1].logsBloom);
+    assert.equal(roots[1].logsBloom,'00'.repeat(256));
+  } else assert.equal(roots[0].logsBloom,roots[1].logsBloom);
+  console.log(JSON.stringify({orderedCreationWireRoots:roots,withLog}));
 }
 
 const cases=makeCases(f3,f7);
 // Keep dependency-free static selftest; full CI runs dynamic cases as well.
-if(!(args.length===1&&args[0]==='--selftest')) await appendOrderedCreationCases(cases,f3);
+if(!(args.length===1&&args[0]==='--selftest')) {
+  await appendOrderedCreationCases(cases,f3);
+  await appendOrderedCreationCases(cases,f3,true);
+}
 if(new Set(cases.map(c=>c.id)).size!==cases.length)throw Error("duplicate case ID");
 const verification={comparator:selftest(cases),runner:runnerSelftest(cases)};
 console.log(JSON.stringify(verification));
