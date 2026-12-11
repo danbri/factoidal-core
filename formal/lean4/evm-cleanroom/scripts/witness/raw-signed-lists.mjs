@@ -80,14 +80,22 @@ try {
   // senders. No signing key, wallet, or network is used.
   const template=cases.find(c=>c.id==='single-blobhash').request;
   const retained=cases.flatMap(c=>c.expected.txBytes);
+  function checkCreationTarget(after, receipt, expected) {
+    assert.equal(after.exists,expected.exists,'target presence');
+    assert.equal(after.nonce,expected.nonce,'target nonce');
+    assert.equal(after.balance,expected.balance,'target balance');
+    assert.equal(after.codeHex,expected.codeHex,'target code');
+    assert.equal(receipt.receiptStatus,expected.status,'creation receipt status');
+    if(expected.frameStatus)assert.equal(receipt.frameStatus,expected.frameStatus,'creation frame status');
+  }
   function checkCreationSettlement(out, sender, target, spec, gas) {
   const value=BigInt(spec.value??0), used=BigInt(gas), price=3n, base=2n;
-  const transferred=spec.revert?0n:value;
+  const transferred=(spec.revert||spec.collision||spec.depositRejected)?0n:value;
   const receipt=out.receipts[0];
   const account=address=>out.accounts.find(a=>a.address===String(address));
   assert.equal(account(sender).balance,String(1000000000000000n-used*price-transferred),'sender settlement');
   assert.equal(account(196n).balance,String(11n+used*(price-base)),'beneficiary settlement');
-  assert.equal(account(target).balance,String(transferred),'target settlement');
+  assert.equal(account(target).balance,String(BigInt(spec.initialBalance??0)+transferred),'target settlement');
   assert.equal(receipt.effectiveGasPrice,String(price),'effective gas price');
   assert.equal(receipt.baseFeeBurn,String(used*base),'base fee burn');
   assert.equal(receipt.beneficiaryTip,String(used*(price-base)),'tip');
@@ -97,7 +105,12 @@ try {
   let creationComparisons=0, creationControls=0;
   for(const spec of [{kind:0},{kind:1},{kind:2},{kind:2,revert:true},{kind:2,zero:true},
     {kind:0,value:7},{kind:0,value:7,revert:true},{kind:1,value:7},{kind:1,value:7,revert:true},
-    {kind:2,value:7},{kind:2,value:7,revert:true}]){
+    {kind:2,value:7},{kind:2,value:7,revert:true},
+    {"kind":2,"value":7,"initialBalance":13,"expectGas":53000,"expected":{"exists":true,"nonce":"1","balance":"20","codeHex":"","status":1,"frameStatus":"stopped"}},
+    {"kind":2,"value":7,"initialBalance":13,"initialNonce":2,"collision":true,"expectGas":100000,"expected":{"exists":true,"nonce":"2","balance":"13","codeHex":"","status":0,"frameStatus":"exceptional"}},
+    {"kind":2,"value":7,"initialBalance":13,"initialCode":"00","collision":true,"expectGas":100000,"expected":{"exists":true,"nonce":"0","balance":"13","codeHex":"00","status":0,"frameStatus":"exceptional"}},
+    {"kind":2,"value":7,"initcode":"60005f5360015ff3","expectGas":53334,"expected":{"exists":true,"nonce":"1","balance":"7","codeHex":"00","status":1,"frameStatus":"returned"}},
+    {"kind":2,"value":7,"initcode":"60ef5f5360015ff3","depositRejected":true,"expectGas":100000,"expected":{"exists":false,"nonce":"0","balance":"0","codeHex":"","status":0,"frameStatus":"exceptional"}}]){
     const kind=spec.kind;
     const original=bytes(retained.find(h=>kind===0?bytes(h)[0]>=192:bytes(h)[0]===kind));
     const fs=RLP.decode(kind===0?original:original.slice(1));
@@ -108,7 +121,7 @@ try {
     fs[gi]=nat(100000);
     fs[gi+1]=spec.zero?fixed(0,20):bytes('');
     fs[gi+2]=nat(spec.value??0);
-    fs[gi+3]=bytes(spec.revert?'5f5ffd':'');
+    fs[gi+3]=bytes(spec.initcode??(spec.revert?'5f5ffd':''));
     if(kind>0)fs[gi+4]=[];
     const v=bytesToBigInt(fs.at(-3));
     const chain=kind===0?(v>=35n?(v-35n)/2n:null):bytesToBigInt(fs[0]);
@@ -123,14 +136,16 @@ try {
     assert.notEqual(sender,196n);
     assert.notEqual(target,196n);
     const record=(address,exists,balance,nonce)=>({address:String(address),exists,balance:String(balance),nonce:String(nonce),codeHex:'',storage:[]});
-    const initial=[record(sender,true,1000000000000000n,0),record(196,true,11,1),record(target,false,0,0)];
+    const existing=record(target,Boolean(spec.initialBalance||spec.initialNonce||spec.initialCode),spec.initialBalance??0,spec.initialNonce??0);
+    existing.codeHex=spec.initialCode??'';
+    const initial=[record(sender,true,1000000000000000n,0),record(196,true,11,1),existing];
     const witnesses=await buildStateWitness(initial);
     await checkStateWitness(witnesses,initial);
     const request=clone(template);
     request.accounts=witnesses.accounts;
     request.parentHeader[3]=witnesses.stateRoot;
     request.childHeader[0]=hex(keccak(RLP.encode(request.parentHeader.map(bytes))));
-    const gas=spec.zero?21000:spec.revert?53054:53000;
+    const gas=spec.expectGas??(spec.zero?21000:spec.revert?53054:53000);
     request.childHeader[10]=hex(nat(gas));
     request.childHeader[17]=hex(nat(0));
     request.transactions=[{fuel:'1000',transaction:{type:kind,chainId:chain===null?null:String(chain),
@@ -144,12 +159,16 @@ try {
     assert.equal(out.status,'executed');
     assert.equal(out.gasUsed,String(gas));
     const receipt=out.receipts[0];
-    assert.equal(receipt.receiptStatus,spec.revert?0:1);
-    const createdExpected=spec.revert||spec.zero?undefined:String(created);
+    const failed=Boolean(spec.revert||spec.collision||spec.depositRejected);
+    assert.equal(receipt.receiptStatus,failed?0:1);
+    const createdExpected=failed||spec.zero?undefined:String(created);
     assert.equal(receipt.createdAddress,createdExpected);
     const after=out.accounts.find(a=>a.address===String(target));
-    assert.equal(after.exists,!spec.revert&&!spec.zero);
-    assert.equal(after.nonce,spec.revert||spec.zero?'0':'1');
+    if(spec.expected)checkCreationTarget(after,receipt,spec.expected);
+    else {
+      assert.equal(after.exists,!spec.revert&&!spec.zero);
+      assert.equal(after.nonce,spec.revert||spec.zero?'0':'1');
+    }
     assert.equal(out.accounts.find(a=>a.address===String(sender)).nonce,'1');
     assert.equal(request.childHeader[15],'02');
     checkCreationSettlement(out,sender,target,spec,gas);
@@ -176,7 +195,7 @@ try {
   const blobResult=run(rawBin,[...flags,'--inspect-raw-signed'],[blobCreation]).rows[0];
   assert.deepEqual(blobResult,{status:'malformed',reason:'blob-creation'});
   creationControls++;
-  assert.equal(creationComparisons,11);
+  assert.equal(creationComparisons,16);
   assert.equal(creationControls,3);
   assert.equal(inspections,344);
   console.log(JSON.stringify({status:'pass',lists:cases.length,signedOccurrences:txs,inspections,negativeControls:bad.length+2,publishedVectors:1,creationComparisons,creationControls}));
