@@ -271,7 +271,87 @@ function runnerSelftest(cases) {
 }
 
 const args=process.argv.slice(2);
+
+// Independent full-block commitment oracle for two orders of the same
+// synthetic signed envelopes. Only parent proofs enter the native runner.
+async function appendOrderedCreationCases(cases,seed) {
+  const {default:assert}=await import('node:assert/strict');
+  const {RLP,bytes,hex,nat,fixed,keccak,bytesToBigInt,ecrecover,publicToAddress,
+    buildStateWitness,checkStateWitness,MerklePatriciaTrie,checkSources}=await import('./oracle.mjs');
+  checkSources();
+  const runtime='602a5f5260205ff3', initcode='67'+runtime+'5f5260086018f3';
+  function envelope(to,value,data) {
+    const fields=RLP.decode(bytes(seed.transactions[0].rawHex).slice(1));
+    fields[1]=nat(0); fields[2]=nat(1); fields[3]=nat(3); fields[4]=nat(100000);
+    fields[5]=to===null?bytes(''):fixed(to,20);
+    fields[6]=nat(value); fields[7]=bytes(data); fields[8]=[];
+    const signing=Uint8Array.from([2,...RLP.encode(fields.slice(0,9))]);
+    const sender=bytesToBigInt(publicToAddress(ecrecover(keccak(signing),bytesToBigInt(fields[9])+27n,
+      fixed(bytesToBigInt(fields[10]),32),fixed(bytesToBigInt(fields[11]),32))));
+    return {sender,raw:Uint8Array.from([2,...RLP.encode(fields)])};
+  }
+  const creation=envelope(null,7,initcode);
+  const target=bytesToBigInt(keccak(RLP.encode([fixed(creation.sender,20),nat(0)])).slice(12));
+  const call=envelope(target,0,'');
+  const beacon=BigInt('0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02');
+  assert.equal(new Set([creation.sender,call.sender,target,196n,beacon]).size,5);
+  const record=(address,exists,balance,nonce,codeHex='')=>({address:String(address),exists,
+    balance:String(balance),nonce:String(nonce),codeHex,storage:[]});
+  const balance=1000000000000000n;
+  const initial=[record(creation.sender,true,balance,0),record(call.sender,true,balance,0),
+    record(196n,true,11,1),record(target,false,0,0),record(beacon,false,0,0)];
+  const witness=await buildStateWitness(initial);
+  await checkStateWitness(witness,initial);
+  const parent=seed.parentHeader.map(bytes);
+  parent[3]=bytes(witness.stateRoot);
+  const parentRlp=RLP.encode(parent), parentHash=hex(keccak(parentRlp));
+  async function orderedRoot(values) {
+    const trie=new MerklePatriciaTrie({useKeyHashing:false});
+    for(const [i,v] of values.entries()) await trie.put(RLP.encode(nat(i)),v);
+    return hex(trie.root());
+  }
+  const roots=[];
+  for(const reverse of [false,true]) {
+    const id=reverse?'wire-call-before-creation':'wire-creation-before-call';
+    const ordered=reverse?[call,creation]:[creation,call];
+    const createGas=54875n, callGas=reverse?21000n:21016n, total=createGas+callGas;
+    const final=[record(creation.sender,true,balance-3n*createGas-7n,1),
+      record(call.sender,true,balance-3n*callGas,1),record(196n,true,11n+total,1),
+      record(target,true,7,1,runtime),record(beacon,false,0,0)];
+    const post=await buildStateWitness(final);
+    await checkStateWitness(post,final);
+    const transactionRoot=await orderedRoot(ordered.map(x=>x.raw));
+    const receipt=gas=>Uint8Array.from([2,...RLP.encode([nat(1),nat(gas),new Uint8Array(256),[]])]);
+    const receiptsRoot=await orderedRoot([receipt(reverse?callGas:createGas),receipt(total)]);
+    const child=seed.childHeader.map(bytes);
+    child[0]=bytes(parentHash);child[3]=bytes(post.stateRoot);
+    child[4]=bytes(transactionRoot);child[5]=bytes(receiptsRoot);
+    child[6]=new Uint8Array(256);child[10]=nat(total);
+    const encode=header=>hex(RLP.encode([header,ordered.map(x=>x.raw),[],[]]));
+    const expected={status:'beacon-prelude-withdrawals-bound-checked',stateRoot:post.stateRoot,
+      transactionRoot,receiptsRoot,logsBloom:hex(child[6]),withdrawalsRoot:hex(child[16]),receipts:2};
+    const request={schemaVersion:7,parentHeaderRlp:hex(parentRlp),blockRlp:encode(child),
+      expectedParentHash:parentHash,blockHash:hex(keccak(RLP.encode(child))),
+      transactionFuels:['1000','1000'],accounts:witness.accounts};
+    cases.push({id,request,expected});
+    roots.push(expected);
+    for(const [index,reason] of [[3,'stateRootMismatch'],[4,'transactionRootMismatch'],
+      [5,'receiptRootMismatch'],[6,'logsBloomMismatch']]) {
+      const changed=child.map(x=>x.slice());changed[index][0]^=1;
+      const mutated={...request,blockRlp:encode(changed),blockHash:hex(keccak(RLP.encode(changed)))};
+      assert.notEqual(mutated.blockHash,request.blockHash);
+      cases.push({id:id+'-'+reason,request:mutated,expected:{status:'commitment-refused',reason}});
+    }
+  }
+  for(const field of ['stateRoot','transactionRoot','receiptsRoot'])
+    assert.notEqual(roots[0][field],roots[1][field],field+' must bind order');
+  assert.equal(roots[0].logsBloom,roots[1].logsBloom);
+  console.log(JSON.stringify({orderedCreationWireRoots:roots}));
+}
+
 const cases=makeCases(f3,f7);
+// Keep dependency-free static selftest; full CI runs dynamic cases as well.
+if(!(args.length===1&&args[0]==='--selftest')) await appendOrderedCreationCases(cases,f3);
 if(new Set(cases.map(c=>c.id)).size!==cases.length)throw Error("duplicate case ID");
 const verification={comparator:selftest(cases),runner:runnerSelftest(cases)};
 console.log(JSON.stringify(verification));
