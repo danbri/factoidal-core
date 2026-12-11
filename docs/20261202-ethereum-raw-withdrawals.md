@@ -1,0 +1,5 @@
+# Raw canonical Cancun withdrawal list (2 December 2026)
+
+Issue #1357; exact base 3b16e655f65eb218dd58c804e735dc36c9a8495d (#1356). Schema 5 admits a bounded RLP list of withdrawal records with canonical integer and address checks, validates ordered re-encoding, and invokes the actual raw-header block path with the same records for root comparison and balance settlement. Schema 4 remains unchanged. Legacy decoded withdrawals have no authority in schema 5. The existing 4096-byte RLP resource limit is not a protocol invalidity. No new implementation dependency or acceptance token.
+
+Two source-linked theorem statements and three positive nonempty fixture comparisons, ten negative controls, and one conflicting-field control are added to the retained native suite. Native compiler, axiom, symbol and differential results are pending; local Lean is unavailable. This does not implement a complete serialized block body (signed transaction entries still have separate execution fuel), consensus authentication, or normative refinement. No main, queue, release or shared build changes.

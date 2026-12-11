@@ -6,7 +6,7 @@ import EVMCleanroom.WitnessAdmission
 EIP-155, EIP-2718, EIP-2930, EIP-1559, EIP-4844 and EIP-2.
 Raw bytes are the sole authority for transaction fields and sender. The
 parent header is still a supplied anchor, not authenticated chain membership.
-Blob sidecars, transaction trie, system prelude and creation remain open.
+Blob sidecars, full fork coverage and general state lifecycle remain open.
 -/
 namespace EVMCleanroom.SignedTransaction
 
@@ -213,6 +213,24 @@ def callEntry (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     | none => .error (.unsupported "contract-creation")
     | some dest => .ok (entryFor d sender dest fuel)
 
+/-- Reuse the actual creation constructor; no supplied target or sender. -/
+def creationEntryFor (a : Keccak.Acceptance) (d : Decoded)
+    (sender fuel : Nat) : TransactionList.Entry :=
+  let entry := entryFor d sender 0 fuel
+  { entry with tx := CallTransaction.Envelope.creation (some a) entry.tx }
+
+/-- An empty destination is creation; a present zero address is a call. -/
+def executionEntry (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (d : Decoded) (fuel : Nat) : Except Failure TransactionList.Entry :=
+  match d.to with
+  | some _ => callEntry a c d fuel
+  | none =>
+    match recover a c d with
+    | .error e => .error e
+    | .ok sender =>
+      if d.kind ≤ 2 then .ok (creationEntryFor a d sender fuel)
+      else .error (.malformed "blob-creation")
+
 structure RawEntry where
   raw : Array UInt8
   fuel : Nat
@@ -221,7 +239,7 @@ def admitEntry (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (entry : RawEntry) : Except Failure TransactionList.Entry :=
   match decode entry.raw with
   | .error e => .error e
-  | .ok d => callEntry a c d entry.fuel
+  | .ok d => executionEntry a c d entry.fuel
 
 def failure : Failure → TransactionList.Failure
   | .resourceLimit => .indeterminate (.frame .resourceLimit)
@@ -230,15 +248,188 @@ def failure : Failure → TransactionList.Failure
   | .invalidSignature => .rejected "invalid-signature"
   | .malformed why => .rejected ("signed-envelope: " ++ why)
 
+/-- Preserve authenticated presence only for a direct, non-precompile call
+whose code cannot execute any instruction other than STOP. This is a narrow
+non-touching profile, not a general EIP-161 journal. -/
+def protectedWitness (w : CallTransaction.WitnessAccount) : Bool :=
+  w.present && !CallValue.accountAlive w.account
+
+def protectedRestore (pair : CallTransaction.WitnessAccount × CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  if protectedWitness pair.1 then pair.1 else pair.2
+
+theorem protected_restore (old settled : CallTransaction.WitnessAccount)
+    (h : protectedWitness old = true) : protectedRestore (old, settled) = old := by
+  simp [protectedRestore, h]
+
+theorem ordinary_restore (old settled : CallTransaction.WitnessAccount)
+    (h : protectedWitness old = false) : protectedRestore (old, settled) = settled := by
+  simp [protectedRestore, h]
+
+/-- A direct empty-code recipient with proven empty storage has the same
+ordinary execution view as an absent account; the authenticated original
+record remains in the cursor for final projection. -/
+def recipientView (w : CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  { w with present := false }
+
+/-- Kind: executable inventory projection.
+Says: the recipient view changes neither address nor covered storage.
+Does not say: arbitrary present accounts can be represented as absent. -/
+theorem recipient_view_inventory (w : CallTransaction.WitnessAccount) :
+    (recipientView w).address = w.address ∧
+    (recipientView w).storage = w.storage := ⟨rfl, rfl⟩
+
+def restoreAfterTouch (dest : Nat)
+    (pair : CallTransaction.WitnessAccount × CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  if pair.1.address == dest then pair.2 else protectedRestore pair
+
+/-- Kind: executable settlement selection.
+Says: the direct destination selects the actual settled witness, not the
+protected original.
+Does not say: the general rollback-aware EIP-161 deletion rule is proved. -/
+theorem touched_restore (dest : Nat) (old settled : CallTransaction.WitnessAccount)
+    (h : (old.address == dest) = true) :
+    restoreAfterTouch dest (old, settled) = settled := by
+  simp [restoreAfterTouch, h]
+
+#print axioms recipient_view_inventory
+#print axioms touched_restore
+
+/-- Positive direct funding of an empty-code storage-only account can use
+the absent view because no storage operation executes. Preserve the keys for
+the existing bounded runner; restore the original values after settlement. -/
+def storageRecipientView (w : CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  { w with
+    present := false
+    residualStorage := false
+    storage := w.storage.map (fun slot => { slot with value := 0 }) }
+
+/-- Kind: executable inventory projection.
+Says: the temporary view retains address and key inventory.
+Does not say: arbitrary executable accounts can use this view. -/
+theorem storage_recipient_inventory (w : CallTransaction.WitnessAccount) :
+    (storageRecipientView w).address = w.address ∧
+    (storageRecipientView w).storage.map (·.key) = w.storage.map (·.key) := by
+  constructor
+  · rfl
+  · simp [storageRecipientView, List.map_map, Function.comp_def]
+
+def restoreFundedStorage (old settled : CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  { settled with storage := old.storage, residualStorage := old.residualStorage }
+
+/-- Kind: executable settlement projection.
+Says: the funded record retains the actual settled account fields and
+the original covered storage values and residual storage marker.
+Does not say: arbitrary storage effects or deletion/recreation are correct. -/
+theorem funded_storage_restore (old settled : CallTransaction.WitnessAccount) :
+    (restoreFundedStorage old settled).address = settled.address ∧
+    (restoreFundedStorage old settled).present = settled.present ∧
+    (restoreFundedStorage old settled).balance = settled.balance ∧
+    (restoreFundedStorage old settled).nonce = settled.nonce ∧
+    (restoreFundedStorage old settled).code = settled.code ∧
+    (restoreFundedStorage old settled).storage = old.storage ∧
+    (restoreFundedStorage old settled).residualStorage = old.residualStorage :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+def storageFundingTarget (dest : Nat) (w : CallTransaction.WitnessAccount) : Bool :=
+  protectedWitness w && w.address == dest && w.account.hasStorage
+
+def restoreStorageRecipient (old settled : CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  if settled.present then restoreFundedStorage old settled else settled
+
+/-- Kind: executable settlement selection.
+Says: a settled absent storage-only recipient is not restored from its old witness.
+Does not say: arbitrary rollback-aware deletion or later recreation is supported. -/
+theorem deleted_storage_restore (old settled : CallTransaction.WitnessAccount)
+    (h : settled.present = false) :
+    restoreStorageRecipient old settled = settled := by
+  simp [restoreStorageRecipient, h]
+
+#print axioms deleted_storage_restore
+
+def restoreAfterFunding (dest : Nat)
+    (pair : CallTransaction.WitnessAccount × CallTransaction.WitnessAccount) :
+    CallTransaction.WitnessAccount :=
+  if storageFundingTarget dest pair.1 then restoreStorageRecipient pair.1 pair.2
+  else restoreAfterTouch dest pair
+
+#print axioms storage_recipient_inventory
+#print axioms funded_storage_restore
+
+/-- Access-list warmth alone is not an EIP-161 touch. Exclude all accounts
+which can be changed by the admitted direct transaction and any executable
+destination code or precompile. Only ordinary type 0/1/2 calls are admitted
+through this restricted path. -/
+def protectedProfile (input : TransactionList.Input)
+    (cursor : TransactionList.Cursor) (entry : TransactionList.Entry) : Bool :=
+  let tx := entry.tx
+  let coinbase := HeaderRLP.readNat input.child 2
+  !tx.create && decide (tx.kind ≤ 2) &&
+    !World.PrecompileSet.cancun.active tx.to &&
+    !(cursor.witnesses.any (fun w => protectedWitness w &&
+      (w.address == tx.sender || w.address == coinbase))) &&
+    (cursor.witnesses.find? (fun w => w.address == tx.to)).any
+      (fun w => w.code.isEmpty || w.code == #[0])
+
+def recordStorageReset (cursor : TransactionList.Cursor) (address : Nat) : TransactionList.Cursor :=
+  { cursor with storageResets := address :: cursor.storageResets }
+
+theorem record_storage_reset (cursor : TransactionList.Cursor) (address : Nat) :
+    (recordStorageReset cursor address).storageResets = address :: cursor.storageResets := rfl
+
+#print axioms record_storage_reset
+
+/-- Run the existing settled transaction, without exposing protected
+witnesses to the restricted world representation. Recombine the exact
+authenticated records in their original order only after address matching. -/
+def runProtectedEntry (a : Keccak.Acceptance) (input : TransactionList.Input)
+    (fees : Nat × Nat) (cursor : TransactionList.Cursor) (entry : TransactionList.Entry) : Except TransactionList.Failure TransactionList.Cursor := do
+  if !protectedProfile input cursor entry then
+    throw (.indeterminate (.unsupported "authenticated-empty-account-profile"))
+  let visible := cursor.witnesses.filterMap fun w =>
+    if !protectedWitness w then some w
+    else if w.address == entry.tx.to then
+      some (if w.account.hasStorage then storageRecipientView w else recipientView w)
+    else none
+  let step ← TransactionList.runEntry a input fees visible cursor.gasUsed cursor.blobGasUsed entry
+  if cursor.witnesses.any (fun w => protectedWitness w && w.address == entry.tx.to) &&
+      !step.result.receiptStatus then
+    throw (.indeterminate (.unsupported "authenticated-empty-account-rollback"))
+  let next ← TransactionList.advance cursor entry step
+  if cursor.witnesses.map (·.address) != next.witnesses.map (·.address) then
+    throw (.indeterminate .invalidWitness)
+  if cursor.witnesses.any (storageFundingTarget entry.tx.to) then
+    if entry.tx.value == 0 then
+      -- Journal the reset only after successful settlement of absence.
+      if !(next.witnesses.find? (fun w => w.address == entry.tx.to)).any
+          (fun w => !w.present && w.valid) then
+        throw (.indeterminate (.unsupported "authenticated-storage-deletion-settlement"))
+    else if !(next.witnesses.find? (fun w => w.address == entry.tx.to)).any
+        (fun w => w.present && w.balance != 0) then
+      throw (.indeterminate (.unsupported "authenticated-storage-funding-settlement"))
+  let next := if cursor.witnesses.any (storageFundingTarget entry.tx.to) && entry.tx.value == 0 then recordStorageReset next entry.tx.to else next
+  return { next with witnesses := (cursor.witnesses.zip next.witnesses).map (restoreAfterFunding entry.tx.to) }
+
+#print axioms protected_restore
+#print axioms ordinary_restore
+
 def runOne (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (input : TransactionList.Input) (fees : Nat × Nat) (cursor : TransactionList.Cursor)
     (raw : RawEntry) : Except TransactionList.Failure TransactionList.Cursor :=
   match admitEntry a c raw with
   | .error why => .error (failure why)
   | .ok entry =>
-    match TransactionList.runEntry a input fees cursor.witnesses cursor.gasUsed cursor.blobGasUsed entry with
-    | .error e => .error e
-    | .ok transition => TransactionList.advance cursor entry transition
+    if WitnessAdmission.hasUnusableEmptyAccount cursor.witnesses then
+      runProtectedEntry a input fees cursor entry
+    else
+      match TransactionList.runEntry a input fees cursor.witnesses cursor.gasUsed cursor.blobGasUsed entry with
+      | .error e => .error e
+      | .ok transition => TransactionList.advance cursor entry transition
 
 /-- Recover signatures in execution order, not by eagerly rejecting a later
 signature ahead of an earlier failing transition. -/
@@ -264,26 +455,23 @@ def run (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     match WitnessAdmission.admit a (HeaderRLP.field parent 3) accounts with
     | .error error => .indeterminate none error.unavailable
     | .ok witnesses =>
-      if WitnessAdmission.hasUnusableEmptyAccount witnesses then
-        .indeterminate none (.unsupported "authenticated-empty-account-profile")
+      let input : TransactionList.Input := { parent, child, initialWitnesses := witnesses, transactions := [] }
+      if entries.foldl (fun acc e => acc+e.raw.size) (TransactionList.inputBytes input) >
+          TransactionList.maxInputBytes then .indeterminate none (.frame .resourceLimit)
       else
-        let input : TransactionList.Input := { parent, child, initialWitnesses := witnesses, transactions := [] }
-        if entries.foldl (fun acc e => acc+e.raw.size) (TransactionList.inputBytes input) >
-            TransactionList.maxInputBytes then .indeterminate none (.frame .resourceLimit)
-        else
-          match TransactionList.preflight input with
-          | .error reason => TransactionList.refusal none reason
-          | .ok () =>
-            let time := HeaderRLP.readNat child 11
-            if time < HeaderRLP.cancunTime || time ≥ HeaderRLP.pragueTime then
-              .indeterminate none (.unsupported "outside-cancun-transaction-rules")
-            else
-              match HeaderRLP.checkedFeePair a parent child with
-              | .error _ => .indeterminate none (.unsupported "header-pair-refused")
-              | .ok fees =>
-                match loop a c input fees (TransactionList.initial input) entries with
-                | .error fail => TransactionList.refusal (some fail.index) fail.reason
-                | .ok cursor => TransactionList.finish input cursor
+        match TransactionList.preflight input true with
+        | .error reason => TransactionList.refusal none reason
+        | .ok () =>
+          let time := HeaderRLP.readNat child 11
+          if time < HeaderRLP.cancunTime || time ≥ HeaderRLP.pragueTime then
+            .indeterminate none (.unsupported "outside-cancun-transaction-rules")
+          else
+            match HeaderRLP.checkedFeePair a parent child with
+            | .error _ => .indeterminate none (.unsupported "header-pair-refused")
+            | .ok fees =>
+              match loop a c input fees (TransactionList.initial input) entries with
+              | .error fail => TransactionList.refusal (some fail.index) fail.reason
+              | .ok cursor => TransactionList.finish input cursor
 
 /-- Kind: executable linkage.
 Says: successful call admission uses the actual recovery result and nonempty destination.
@@ -321,6 +509,74 @@ theorem over_limit (raw : Array UInt8) (h : raw.size > maxRawBytes) :
     decode raw = .error .resourceLimit := by
   simp only [decode, if_pos h]
 
+/-- Kind: executable empty-list linkage.
+Says: the actual signed loop on zero entries does not change any cursor field.
+Does not say: a full block has no system operations. -/
+theorem empty_loop_preserves (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (input : TransactionList.Input) (fees : Nat × Nat) (cursor : TransactionList.Cursor) :
+    loop a c input fees cursor [] = .ok cursor := rfl
+
+/-- Kind: executable empty-list settlement.
+Says: acceptance of the initial cursor preserves the exact admitted inventory.
+Does not say: the initial inventory or block has been authenticated by this lemma. -/
+theorem empty_finish_preserves (input : TransactionList.Input) (result : TransactionList.Result)
+    (h : TransactionList.finish input (TransactionList.initial input) = .accepted result) :
+    result.finalWitnesses = input.initialWitnesses := by
+  unfold TransactionList.finish at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  cases h
+  rfl
+
+#print axioms empty_loop_preserves
+#print axioms empty_finish_preserves
+
+/-- Kind: executable linkage. Successful raw creation admission uses the
+existing creation constructor on the recovered sender, not a supplied target.
+This is conditional on decoder and recovery results, not cryptographic refinement. -/
+theorem admit_creation (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (raw : RawEntry) (d : Decoded) (sender : Nat)
+    (hd : decode raw.raw = .ok d) (ht : d.to = none) (hk : d.kind ≤ 2)
+    (hr : recover a c d = .ok sender) :
+    admitEntry a c raw = .ok (creationEntryFor a d sender raw.fuel) := by
+  simp only [admitEntry, hd, executionEntry, ht, hr, if_pos hk]
+
+/-- Kind: executable linkage. Creation sets the flag, preserves the recovered
+sender, and derives the destination from the same sender and nonce. -/
+theorem creation_entry_fields (a : Keccak.Acceptance) (d : Decoded) (sender fuel : Nat) :
+    (creationEntryFor a d sender fuel).tx.create = true ∧
+    (creationEntryFor a d sender fuel).tx.sender = sender ∧
+    (creationEntryFor a d sender fuel).tx.to = Create.createAddress a sender d.nonce := by
+  exact ⟨rfl, rfl, rfl⟩
+
+/-- Kind: executable linkage. A present destination, including zero, retains
+the ordinary call path. -/
+theorem admit_call (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (raw : RawEntry) (d : Decoded) (sender dest : Nat)
+    (hd : decode raw.raw = .ok d) (ht : d.to = some dest)
+    (hr : recover a c d = .ok sender) :
+    admitEntry a c raw = .ok (entryFor d sender dest raw.fuel) := by
+  calc
+    admitEntry a c raw = callEntry a c d raw.fuel := by
+      simp only [admitEntry, hd, executionEntry, ht]
+    _ = .ok (entryFor d sender dest raw.fuel) := by
+      delta callEntry
+      simp only [hr, ht]
+
+/-- Kind: executable refusal. Failed creation recovery cannot yield an entry. -/
+theorem admit_creation_refused (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (raw : RawEntry) (d : Decoded) (e : Failure)
+    (hd : decode raw.raw = .ok d) (ht : d.to = none)
+    (hr : recover a c d = .error e) :
+    admitEntry a c raw = .error e := by
+  simp only [admitEntry, hd, executionEntry, ht, hr]
+
+#print axioms admit_creation
+#print axioms creation_entry_fields
+#print axioms admit_call
+#print axioms admit_creation_refused
 #print axioms call_entry_source
 #print axioms refused_entry
 #print axioms over_limit

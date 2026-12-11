@@ -1,0 +1,155 @@
+name: Ethereum signed settlement sparse commitment projection
+on:
+  pull_request:
+    paths:
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseSettlement*.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/World.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/CallOpcode.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/TransactionList.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SignedTransaction.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SignedTransactionCLI.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseInsert.lean'
+      - 'formal/lean4/evm-cleanroom/EVMCleanroom/SparseDelete.lean'
+      - 'formal/lean4/evm-cleanroom/lakefile-sparse-settlement.toml'
+      - 'formal/lean4/evm-cleanroom/scripts/witness/sparse-settlement.mjs'
+      - 'formal/lean4/evm-cleanroom/scripts/witness/reset-create.mjs'
+      - '.github/workflows/evm-sparse-settlement.yml'
+permissions:
+  contents: read
+jobs:
+  sparse-settlement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      LEAN_NUM_THREADS: '1'
+      LEAN_STACK_SIZE_KB: '32768'
+      MIMALLOC_ARENA_RESERVE: '64M'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean4/evm-cleanroom
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-mathlib-cache: false
+          use-github-cache: false
+      - name: Build native probe and record exact source identity
+        working-directory: formal/lean4
+        run: |
+          set -euo pipefail
+          ulimit -v 4194304
+          test "$(cat evm-cleanroom/lean-toolchain)" = leanprover/lean4:v4.33.1
+          git rev-parse HEAD HEAD^{tree}
+          git ls-tree -r HEAD -- evm-cleanroom/EVMCleanroom/World.lean evm-cleanroom/EVMCleanroom/CallOpcode.lean evm-cleanroom/EVMCleanroom/TransactionList.lean evm-cleanroom/EVMCleanroom/SparseDelete.lean evm-cleanroom/EVMCleanroom/SparseInsert.lean evm-cleanroom/EVMCleanroom/SparseSettlement.lean evm-cleanroom/EVMCleanroom/SparseSettlementProbe.lean evm-cleanroom/EVMCleanroom/SparseSequence.lean evm-cleanroom/EVMCleanroom/SignedTransaction.lean evm-cleanroom/EVMCleanroom/WitnessAdmission.lean evm-cleanroom/EVMCleanroom/SparseReplace.lean evm-cleanroom/EVMCleanroom/MPTPathStore.lean evm-cleanroom/EVMCleanroom/MPT.lean evm-cleanroom/EVMCleanroom/CanonicalRLP.lean evm-cleanroom/EVMCleanroom/Keccak.lean evm-cleanroom/lakefile-sparse-settlement.toml
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml build evm-sparse-settlement-probe evm-raw-signed
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SparseSettlement.lean" 2>&1 | tee "$RUNNER_TEMP/sparse-axioms.txt"
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SparseInsert.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SparseDelete.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/World.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/SignedTransaction.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
+          flock /tmp/ethereum-mpt-lean.lock lake -d evm-cleanroom -f lakefile-sparse-settlement.toml env lean -j1 -M2048 -s32768 "$PWD/evm-cleanroom/EVMCleanroom/TransactionList.lean" 2>&1 | tee -a "$RUNNER_TEMP/sparse-axioms.txt"
+          python3 - <<'PY'
+          import os,re
+          from pathlib import Path
+          log=Path(os.environ["RUNNER_TEMP"],"sparse-axioms.txt").read_text()
+          for module,name in (("TransactionList","advance_preserves_storage_resets"),("SignedTransaction","record_storage_reset"),("SparseSettlement","reset_storage_starts_empty"),("SignedTransaction","deleted_storage_restore"),("SignedTransaction","storage_recipient_inventory"),("SignedTransaction","funded_storage_restore"),("SignedTransaction","recipient_view_inventory"),("SignedTransaction","touched_restore"),("SignedTransaction","protected_restore"),("SignedTransaction","ordinary_restore"),("SignedTransaction","empty_loop_preserves"),("SignedTransaction","empty_finish_preserves"),("World","rememberCreatedSlot_recorded"),("World","rememberCreatedSlot_full"),("SparseSettlement","inserted_storage_account_checked"),("SparseSettlement","inserted_account_checked"),("SparseSettlement","deleted_account_checked"),("SparseSettlement","projected_source"),("SparseSettlement","slot_unchanged"),("SparseInsert","insert_checked"),("SparseInsert","walk_zero"),("SparseDelete","delete_checked"),("SparseDelete","finish_nil")):
+              lines=[line for line in log.splitlines() if f"EVMCleanroom.{module}.{name}'" in line]
+              assert len(lines)==1, (name,lines)
+              line=lines[0]
+              if "does not depend on any axioms" not in line:
+                  match=re.search(r"depends on axioms: \[(.*?)\]",line)
+                  assert match and set(x.strip() for x in match[1].split(",")).issubset({"propext","Classical.choice","Quot.sound"}),line
+          PY
+      - name: Check compiled recursion and native proof-engine boundary
+        run: |
+          set -euo pipefail
+          python3 tools/lean-tail-recursion-audit.py --ir-dir formal/lean4/evm-cleanroom/.lake/build/ir --lean-dir formal/lean4/evm-cleanroom --json "$RUNNER_TEMP/sparse-recursion.json"
+          python3 - <<'PY'
+          import json,os,importlib.util,hashlib
+          from pathlib import Path
+          report=json.loads(Path(os.environ["RUNNER_TEMP"],"sparse-recursion.json").read_text())
+          assert report["cfiles"]>0 and not report["rows"] and not report["cycles"], report
+          root=Path("formal/lean4/evm-cleanroom")
+          spec=importlib.util.spec_from_file_location("runtime_audit",root/"scripts/check-witness-runtime.py")
+          audit=importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(audit)
+          print(json.dumps(audit.selftest()))
+          p=root/".lake/build/bin/evm-sparse-settlement-probe"
+          sha=hashlib.sha256(p.read_bytes()).hexdigest()
+          signed_spec=importlib.util.spec_from_file_location("signed_runtime",root/"scripts/check-signed-runtime.py")
+          signed=importlib.util.module_from_spec(signed_spec)
+          signed_spec.loader.exec_module(signed)
+          # Reuse the exact Lean 4.33.1 ReduceArity symbol selector and its
+          # positive/negative controls; boxed wrappers are not entry evidence.
+          signed.ENTRIES=("lp_evm__cleanroom_EVMCleanroom_SparseSettlement_run",
+                          "lp_evm__cleanroom_EVMCleanroom_SignedTransaction_run")
+          print(json.dumps({"entryControls":signed.selftest()}))
+          symbols,_=audit.command(["nm","--demangle","--no-sort",str(p)])
+          symbols=audit.symbols_from_nm(symbols)
+          observed={entry:[{"name":name,"kind":kind} for name,kind in symbols
+                           if name.startswith(entry)] for entry in signed.ENTRIES}
+          Path(os.environ["RUNNER_TEMP"],"sparse-entry-symbols.json").write_text(json.dumps(observed,indent=2,sort_keys=True)+"\n")
+          print(json.dumps({"observedEntrySymbols":observed}))
+          selected=signed.select_entries(symbols)
+          audit.REQUIRED_SYMBOLS["evm-sparse-settlement-probe"]=audit.COMMON_SYMBOLS | {"initialize_evm__cleanroom_EVMCleanroom_SparseSettlementProbe",*selected.values()}
+          result=audit.inspect_binary("evm-sparse-settlement-probe",p,sha)
+          result["entrySymbols"]=selected
+          Path(os.environ["RUNNER_TEMP"],"sparse-runtime.json").write_text(json.dumps(result,indent=2,sort_keys=True)+"\n")
+          print(json.dumps(result))
+          assert result["passed"],result
+          PY
+      - name: Independent full-trie differential and refusal controls
+        working-directory: formal/lean4/evm-cleanroom
+        run: |
+          set -euo pipefail
+          npm ci --prefix scripts/differential --ignore-scripts --no-audit --no-fund
+          node scripts/witness/sparse-settlement.mjs | tee "$RUNNER_TEMP/sparse-native.json"
+          python3 - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"])
+          native=json.loads((root/"sparse-native.json").read_text())
+          runtime=json.loads((root/"sparse-runtime.json").read_text())
+          assert runtime["passed"] and runtime["sha256"] == native["executableSha256"] == hashlib.sha256(Path(".lake/build/bin/evm-sparse-settlement-probe").read_bytes()).hexdigest()
+          assert native["signedOccurrences"] == 344 and native["rootComparisons"] == 30 and len(native["structuralRefusals"]) == 0 and len(native["executionRefusals"]) == 6 and native["controls"] == 5,native
+          assert len(native["accountLifecycle"]) == 2 and sum(c["occurrences"] for c in native["accountLifecycle"]) == 1 and native["lifecycleControls"] == 2,native
+          assert len(native["deletionLifecycle"]) == 1 and native["deletionLifecycle"][0]["occurrences"] == 1 and native["deletionControls"] == 2,native
+          assert len(native["storageLifecycle"]) == 2 and sum(c["occurrences"] for c in native["storageLifecycle"]) == 2 and native["storageLifecycleControls"] == 6,native
+          assert len(native["emptyPresenceCases"]) == 4 and native["emptyPresenceControls"] == 16,native
+          assert len(native["nonemptyPresenceCases"]) == 4 and sum(x["occurrences"] for x in native["nonemptyPresenceCases"]) == 12 and native["nonemptyPresenceControls"] == 16,native
+          assert len(native["recreatedStorageCases"]) == 4 and sum(x["occurrences"] for x in native["recreatedStorageCases"]) == 8 and native["recreatedStorageControls"] == 4,native
+          assert all(x["root"] != x["staleRoot"] for x in native["recreatedStorageCases"]),native
+          assert len(native["deletedStorageCases"]) == 4 and sum(x["occurrences"] for x in native["deletedStorageCases"]) == 4 and native["deletedStorageControls"] == 11,native
+          assert len(native["fundedStorageCases"]) == 4 and sum(x["occurrences"] for x in native["fundedStorageCases"]) == 4 and native["fundedStorageControls"] == 11,native
+          assert len(native["touchedPresenceCases"]) == 4 and sum(x["occurrences"] for x in native["touchedPresenceCases"]) == 4 and native["touchedPresenceControls"] == 8,native
+          assert native["baselineSha256"] == hashlib.sha256(Path(".lake/build/bin/evm-raw-signed").read_bytes()).hexdigest()
+          PY
+      - name: Authenticated deletion followed by nested CREATE
+        working-directory: formal/lean4/evm-cleanroom
+        run: |
+          set -euo pipefail
+          node scripts/witness/reset-create.mjs | tee "$RUNNER_TEMP/reset-create-native.json"
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          native=json.loads(Path(os.environ["RUNNER_TEMP"],"reset-create-native.json").read_text())
+          assert len(native["cases"])==4 and sum(x["occurrences"] for x in native["cases"])==8 and sum(x["prefixOccurrences"] for x in native["cases"])==4,native
+          assert native["missingProofControls"]==4 and native["rootMutationControls"]==2,native
+          assert len(set(native["roots"].values()))==5,native
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sparse-settlement-evidence
+          path: |
+            ${{ runner.temp }}/sparse-axioms.txt
+            ${{ runner.temp }}/sparse-recursion.json
+            ${{ runner.temp }}/sparse-native.json
+            ${{ runner.temp }}/sparse-runtime.json
+            ${{ runner.temp }}/sparse-entry-symbols.json
+            ${{ runner.temp }}/reset-create-native.json

@@ -1,0 +1,7 @@
+# Restricted child block hash binding — 30 November 2026
+
+Item #1219; exact parent 551a928b57cc3fd28e734bef6042c76e54ca665b (#1272). Paris Engine API newPayload requires the declared blockHash to equal Keccak256 of the RLP execution header. The restricted new entry uses HeaderRLP.hash on the actual child fields, requires 32 declared bytes, compares the big-endian digest, then runs the existing post-Merge joint signed execution with those same fields. Shape, mismatch and prior execution refusals remain distinct. The old restricted modes and fixtures remain unchanged.
+
+Three proposed checked-source/refusal statements are in JointCommitments and selected by the existing axiom audit; the actual native symbol is required. Independent test-only RLP/Keccak oracle extends the corrected two retained fixtures with four positive and ten negative cases. ExtraData mutation with unchanged declared hash refuses; rehashing the same mutation is a positive control. No protocol answers come from the host or reference implementation at runtime.
+
+No local Lean build or proof results yet. Exact hosted native/proof and retained regression results required before counting any new case or theorem. No new imports or dependencies. Keccak/secp experimental acceptance, Lean compiler/runtime and canonical-header assumptions unchanged. This is not SSZ payload reconstruction, canonical-chain authentication, withdrawals/request/system processing or a complete Engine API verdict. This dependent preview does not change landing selection or dispatch any shared build.
