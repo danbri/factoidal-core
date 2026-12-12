@@ -234,7 +234,7 @@ for this landing.
 | [mode] | n/a | `named_equivClass_to_sameAs_mode` | N/A | UNATTEMPTED | — | Converse, catalog-gated (`owl_semantics_direct`). |
 | [mode] | n/a | `named_equivClass_to_sameAs` | N/A | UNATTEMPTED | — | Wrapper of the above. |
 | cls-int2 | `cls_int2_derives` | `cls_int1` | ✅ PROVED (today's precursor, commit `2e482d3`) | ✅ PROVED (Rule 31) | list-walk bridge (`decode_iri_list_sound`) | **MISNAMED function**: reads x typed into intersection C, emits x typed into every member Cᵢ — cls-int2's shape, not cls-int1's (which synthesises C-membership from a batched premise). No engine function realises the literal cls-int1 row. Corrected 2026-08-05 (ledger drift #5/#6, commit `72a965c`). |
-| cls-oo | `cls_oo_derives` | `cls_oneof` | ✅ PROVED | ✅ PROVED | list-walk bridge | — |
+| cls-oo | `cls_oo_derives` | `cls_oneof` | ✅ PROVED | ✅ PROVED | Lean RL requires a complete `ListDenotes` witness. The separate Unified Horn and SPARQL-RL encodings still allow reachable prefixes. | — |
 | scm-uni (Table 8) | `scm_uni_derives` | `cls_uni` | ✅ PROVED (today's precursor, commit `2e482d3`) | ✅ PROVED (Rule 32) | list-walk bridge | **MISNAMED function**: emits `Cᵢ rdfs:subClassOf C` per member — Table 8's schema row, not Table 5's cls-uni type-propagation row. The `owl:disjointUnionOf` branch additionally emits an EXTENSION (plain-unionOf restatement + pairwise disjointWith), no W3C row of its own. Corrected 2026-08-05 (commit `72a965c`). |
 | [ext] | n/a | `cls_uni_elim` | N/A | UNATTEMPTED | — | Union-membership elimination under disjointness side conditions. |
 | [ext] | n/a | `oneof_set_equivalence` | N/A | UNATTEMPTED | — | oneOf lists with equal member sets name equivalent classes. |
@@ -2729,27 +2729,16 @@ Design-doc correction notes 27-32 record the deviations. Axiom audit
 on every row below: `propext`, `Classical.choice`, `Quot.sound` only
 (21 in-source `#print axioms`).
 
-**Three delimitations carried by every row.** (1) SPARQL 1.1 §18.3.1:
-the engine matches a PATTERN BLANK NODE as a constant with that label,
-where the specification's pattern instance mapping makes it a
-non-distinguished variable that may match any RDF term
-([#607](https://github.com/danbri/factoidal/issues/607)). The
-narrowing agrees with the Skolem reading, so the gate is a full iff —
-but on a pattern containing a blank node it is adequate TO THE ENGINE
-AT `evalBgp`, not to the specification. It is no longer a fragment
-restriction on what can be CLAIMED: the query path rewrites pattern
-blank nodes into non-distinguished variables before evaluation, so
-`unified_adequate_bgp_spec` states the gate over the rewritten pattern
-with the blank-node guard PROVED (`bgpBnodeFree_rewriteBnodes`) rather
-than assumed. It replaces `unified_adequate_bgp_bnodeFree`, whose
-guard did no work in the proof.
-(2) NO MULTIPLICITY CLAIM (design doc §5.4): `Answers` is a `Prop`,
-the evaluator side is MEMBERSHIP, and nothing downstream supplies the
-bag either — `SPARQL/AlgebraSpec.lean` keeps the §18.5 set and
-cardinality layers apart and the F\* bag-refinement proof is not
-ported. (3) `RDF.Term.eqb` is COARSER than syntactic identity
-(language-tag case, `rdf:XMLLiteral` canonical XML) and `Graph.mem` is
-stated over it, so answers are evaluated under `termEqSchema`.
+**What the BGP results establish.** The raw evaluator treats pattern
+blank nodes as constants. The query path first rewrites them into a
+namespace disjoint from legal variable names. Both sides of
+`unified_adequate_bgp_spec` refer to that rewritten pattern.
+`BgpSpec.witness_iff_returned` relates it to assignments on the original
+pattern. It is an existence theorem. General multiplicity for basic graph
+patterns is open. Projection has a separate sequence and count proof.
+The older `termEqSchema` statements still carry that schema as a premise.
+On the current canonical term representation `RDF.Term.eqb_iff_eq` and
+`RDF.Graph.mem_iff` let the new proof use structural equality.
 
 | Theorem | Module | Native anchor | Status | Fragment / hypotheses |
 |---|---|---|---|---|
@@ -2768,7 +2757,10 @@ stated over it, so answers are evaluated under `termEqSchema`.
 | `unified_adequate_bgp` — **the stage 6 gate**: `BgpMatches μ b g ↔ Answers condTrue termEqSchema [rdfToTheorySk g] (sparqlBgpToQuery b) μ` | `Unified/SparqlAdequacy.lean` | `SPARQL/Algebra.lean` `evalBgp` (through `bgp_eval_sound`), `RDF.herbrand`'s quarantine discipline | ✅ PROVED (2026-08-26) — FULL iff | → UNCONDITIONAL; ← `RDF.GraphTtFree g` + `BgpTtFree b`. NO domain hypothesis on μ (an unbound variable is refuted, not excluded). Delimitations 1-3 |
 | `patternTermBnodeFree_rewrite` / `patternSubjectBnodeFree_rewrite` / `bgpBnodeFree_rewriteBnodes` — the pattern `Query.evalSelect` hands the algebra, `b.map rewriteBnodeTriple`, carries NO blank node | `Unified/SparqlAdequacy.lean` | `SPARQL.rewriteBnodeTriple` (`SPARQL/Query.lean`) | ✅ PROVED (2026-08-26) — equation | `BgpTtFree b` (the one position the rewrite does not descend into is a triple-term SUBJECT, which matches no data subject) |
 | `patternTermTtFree_rewrite` / `patternSubjectTtFree_rewrite` / `bgpTtFree_rewriteBnodes` — the rewrite preserves triple-term freeness | `Unified/SparqlAdequacy.lean` | — | ✅ PROVED (2026-08-26) | `BgpTtFree b` |
-| `unified_adequate_bgp_spec` — **the §18.3.1 gate with NO blank-node hypothesis**: `BgpMatches μ (b.map rewriteBnodeTriple) g ↔ Answers … (sparqlBgpToQuery (b.map rewriteBnodeTriple)) μ` for EVERY `b`, blank nodes and all. REPLACES `unified_adequate_bgp_bnodeFree`, whose `bgpBnodeFree b = true` hypothesis did no work in the proof and merely marked which instances were specification claims; the guard is now DISCHARGED by `bgpBnodeFree_rewriteBnodes` instead of assumed | `Unified/SparqlAdequacy.lean` | [#607](https://github.com/danbri/factoidal/issues/607) | ✅ PROVED (2026-08-26) — FULL iff | `RDF.GraphTtFree g` + `BgpTtFree b` and nothing else. Delimitations 2-3 still apply |
+| `unified_adequate_bgp_spec` relates `BgpMatches` to unified answers, both after rewriting | `Unified/SparqlAdequacy.lean` | `rewriteBnodeTriple` | ✅ PROVED | `RDF.GraphTtFree g` and `BgpTtFree b` |
+| `BgpSpec.witness_iff_returned` relates original-pattern assignments to returned bindings | `SPARQL/BgpLowering.lean` | `evalBgp` after `rewriteBnodeTriple` | ✅ PROVED | `SamePattern`, including the variable namespace restriction. Both domains are exact. Agreement is on pattern variables and tagged blank nodes. |
+| `BgpSpec.Tests.two_witnesses` and `rejects_lost_duplicate` | `SPARQL/BgpSpecTests.lean` | `stripSyntheticBnodeVars` after `evalBgp` | ✅ PROVED | A concrete query with two distinct witnesses and one visible mapping |
+| `projectSolutions_seq`, `projectSolutions_card`, `finishSelectRows_project` | `SPARQL/ProjectionTheorems.lean` | `projectSolutions` | ✅ PROVED | Pointwise projection and counts for every input sequence. The preceding ordering stage supplies the sequence. |
 | `wBbn_rewrite_bnodeFree` / `wBbn_not_bnodeFree` / `unified_bgp_bnode_answer_witness` / `unified_bgp_bnode_no_answer` + two `#guard`s — non-vacuity for the dropped guard: `?s <p> _:z` FAILS `bgpBnodeFree`, its rewrite passes, `bgpMatchesCheck` is FALSE for the raw pattern and TRUE for the rewritten one on the same mapping, and the gate yields both a real answer and a refuted one | `Unified/SparqlAdequacy.lean` | — | ✅ PROVED (2026-08-26) | non-vacuity guards |
 | `BindingCompat` + `tryBindSubject_complete` / `tryBindTerm_complete` / `tpMatch_complete` / `evalBgpFrom_complete` / `bgp_eval_complete` — **evaluator completeness**, the direction `SPARQL/BgpRefinement.lean` does not have: a mapping that instantiates the pattern into the graph has a counterpart the evaluator RETURNS, agreeing on every variable of the pattern up to `Term.eqb` | `Unified/SparqlAdequacy.lean` | `SPARQL.evalBgpFrom`, `Extends` (`SPARQL/BgpRefinement.lean`) | ✅ PROVED (2026-08-26) | `BgpTtFree b`. Conclusion is AGREEMENT, not `μ ∈ evalBgp b g` — correction note 27 |
 | `unified_adequate_bgp_engine` / `unified_bgp_answers_returned` — the two chains: engine answer ⇒ unified answer (unconditional); unified answer ⇒ a returned mapping agreeing with it | `Unified/SparqlAdequacy.lean` | — | ✅ PROVED (2026-08-26) | `_returned`: `GraphTtFree g`, `BgpTtFree b` |
@@ -2806,7 +2798,7 @@ stated over it, so answers are evaluated under `termEqSchema`.
 | JOIN COMPLETENESS BACK TO THE ENGINE'S `join` LIST NOT PROVED — `bgp_eval_complete` gives, per side, a returned mapping agreeing with μ up to `Term.eqb`; assembling the two into one row of `join` needs the engine's `Binding.compatible` to hold of them, which needs a domain lemma for `evalBgp` the tree does not have, and the conclusion would still be agreement up to `Term.eqb`, not membership (correction note 27) | `Unified/SparqlAlgebra.lean` module footer | [#614](https://github.com/danbri/factoidal/issues/614) | ⬜ OPEN (recorded gap) | — |
 | `bgpMatchesCheck` + `bgpMatchesCheck_iff`, `unified_bgp_answer_witness`, `unified_bgp_no_answer` — non-vacuity: the pivot decided with BOTH polarities pinned by `#guard`; a real answer; a REFUTED answer (so the gate is not compatible with `Answers` holding of everything). `termEqSchema_nontrivial` (a schema row that is not an instance of reflexivity) was removed 2026-10-24: every term is canonical, so no such row exists (https://github.com/danbri/factoidal/issues/1001) | `Unified/SparqlAdequacy.lean` | — | ✅ PROVED (2026-08-26) | non-vacuity guards |
 | ENGINE MATCHES PATTERN BLANK NODES AS CONSTANTS **at `evalBgp`** — `tryBindSubject` / `tryBindTerm` require label equality, so every stage 6 row stated over `evalBgp` or over a raw `b` is adequate to that entry point, not to §18.3.1. The QUERY path does not go through a raw `b`: `Query.evalSelect` / `evalAsk` / `evalConstruct` run `QueryPattern.rewriteBnodes` first, and `unified_adequate_bgp_spec` is the gate stated over the rewritten pattern with no blank-node hypothesis. The 2026-08-26 repair extended the rewrite to EXISTS bodies, which it did not reach before | `SPARQL/Algebra.lean` (raw entry point) | [#607](https://github.com/danbri/factoidal/issues/607) | 🟡 NARROWED (2026-08-26, correction note 32 updated) — closed for the query path, open for the raw `evalBgp` entry point and for the F\* tree, whose `substitute_existentials` still leaves EXISTS-body blank nodes as constants | — |
-| NO MULTIPLICITY CLAIM, AND NONE AVAILABLE DOWNSTREAM — `Answers` is a `Prop` and the evaluator side is membership. `SPARQL/AlgebraSpec.lean` keeps the §18.5 set layer and the cardinality layer apart, and the F\* bag-refinement proof is not ported, so no downstream theorem ties `evalBgp`'s bag to the specification's | — | design doc §5.4 | ⬜ OPEN (recorded boundary, unchanged from §5.4) | — |
+| General BGP multiplicity | `SPARQL/BgpSpec.lean` | `BgpSpec.Answers` | ⬜ OPEN | Prove the evaluator enumerates each distinct witness once on duplicate-free input, including projection of hidden names. |
 | MEMBERSHIP ON THE NOSE NOT CHARACTERISED — `μ ∈ evalBgp b g` fixes a binding-list ORDER (the evaluator conses subject → predicate → object, left to right) and `tryBindTerm`'s already-bound arm keeps the FIRST term bound to a variable, comparing only by `Term.eqb`. Both are invisible to any semantic condition, so `bgp_eval_complete` concludes AGREEMENT up to `Term.eqb`, not membership | `Unified/SparqlAdequacy.lean` module header | design doc §4.6 | ⬜ OPEN (recorded boundary, correction note 27) | — |
 | EVALUATOR COMPLETENESS ONLY ON TRIPLE-TERM-FREE PATTERNS — `tryBindTerm`'s `.tripleTerm` arm recurses through sub-positions with intermediate mappings, which needs the whole `*_complete` family one level down. `BgpTtFree` excludes it. (The MODEL side needs the same guard for the independent reason that the term model gives every triple term one quarantine constant) | `Unified/SparqlAdequacy.lean` | — | ⬜ OPEN (recorded boundary) | — |
 | REGIME COMPLETENESS AGAINST THE RUNNING EVALUATOR NOT PROVED — `regime_rhoDf_answers_closure_iff` is answer-preservation of the MATERIALISATION, not "the engine returns every ρdf answer". The latter needs the closure to be SATURATED, which is the `rhoDfClosedCheck` hypothesis the stage 2 decided corollary carries; `x-rdfsplus` has no closure-soundness theorem at all (stage 3 landed the RDFS-Plus Datalog tier at demo-instance strength only) | — | design doc §4.6 | ⬜ OPEN (recorded gap, correction note 30) | — |

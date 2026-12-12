@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Run with formal/lean4 as the working directory. Counts refer to the
+# pinned fixture revisions. Update counts only after reviewing a change.
+set -euo pipefail
+
+if [[ ! -f L4Factoidal.lean || ! -f Harness/Main.lean ]]; then
+  echo 'Run bash ../../tools/check-w3c-semantics.sh from formal/lean4.' >&2
+  exit 2
+fi
+fixtures=../../third_party/testing
+sparql=$fixtures/w3c/sparql/sparql11/manifest-sparql11-query.ttl
+update=$fixtures/w3c/sparql/sparql11/manifest-sparql11-update.ttl
+rdf11=$fixtures/w3c/rdf/rdf11/rdf-mt/manifest.ttl
+rdf12=$fixtures/w3c/rdf/rdf12/rdf-semantics/manifest.ttl
+shacl=$fixtures/shacl/data-shapes-test-suite/tests
+shacl12=$fixtures/shacl/shacl12-test-suite/tests
+for path in "$rdf11" "$rdf12" "$sparql" "$update" "$shacl"/{core,sparql}/manifest.ttl \
+    "$shacl12"/{core,sparql}/manifest.ttl "$fixtures/owl/profile-RL.rdf"; do
+  if [[ ! -s "$path" ]]; then
+    echo "Missing $path. Initialise the w3c and shacl test submodules." >&2
+    exit 2
+  fi
+done
+
+targets=(
+  L4Factoidal.SemanticsImports
+  L4Factoidal.RDF.Spec11Refinement
+  L4Factoidal.RDF.Spec11RangeExamples
+  L4Factoidal.Unified.RdfsNumericWitness
+  L4Factoidal.RDF.SemanticsHypothesisWitness
+  L4Factoidal.RDF.EntailmentTests
+  L4Factoidal.RDF.VocabularyTable
+  L4Factoidal.Dataflow.Reasoner
+  L4Factoidal.Unified.SparqlAdequacy
+  L4Factoidal.SPARQL.ParserTests
+  L4Factoidal.SPARQL.ParserTheorems
+  L4Factoidal.SPARQL.BgpSpecTests
+  L4Factoidal.SPARQL.ProjectionTheorems
+  L4Factoidal.SPARQL.ExprTheorems
+  L4Factoidal.SPARQL.ExprRefinement
+  L4Factoidal.SPARQL.OptionalFilterScope
+  L4Factoidal.Attestation.Tests
+  L4Factoidal.Storage.Sbm11.IdQueryTests
+  L4Factoidal.OWL.QueryRewriteNested
+  L4Factoidal.SHACL.ShaclTests
+  L4Factoidal.SHACL.ShaclTheorems
+  Wasm.Ops.ReasonDl
+  L4Factoidal.OWL.RdfBased.Tests
+  L4Factoidal.OWL.RdfBased.BalancedTests
+  Harness.Main
+  Harness.ShaclProbeMain
+  L4Factoidal.OWL.RLTests
+  L4Factoidal.OWL.RLSemiNaiveTheorems
+  L4Factoidal.Unified.OwlRlAdequacy
+  L4Factoidal.SPARQLRL.OwlRlTests
+  L4Factoidal.SPARQL.ExprTests
+  L4Factoidal.SPARQL.NumericDerivedTests
+  L4Factoidal.SPARQL.NumericBooleanTests
+  L4Factoidal.SPARQL.NumericBooleanTheorems
+  Harness.OwlProbe
+)
+lake build "${targets[@]}"
+
+# The runners can exit successfully for a missing manifest or a skipped
+# case. Require a full score and check the diagnostics separately.
+run_suite() {
+  local label=$1 count=$2 output
+  shift 2
+  echo "Checking $label"
+  if ! output=$(lake env lean --run "$@"); then
+    printf '%s\n' "$output" >&2
+    return 1
+  fi
+  printf '%s\n' "$output"
+  if ! grep -Eq "^(shacl-(core|sparql) )?TOTAL: $count pass, 0 fail, 0 skip, 0 unsupported \\(out of $count\\)$" <<<"$output" ||
+      ! grep -q '^HARNESS-DIAG' <<<"$output" ||
+      grep -Eq '^HARNESS-DIAG.*(no_manifest|zero_tests|budget_exceeded|cap_hits|parse_failures)=[1-9]' <<<"$output"; then
+    echo "Missing or unexpected score or diagnostics for $label" >&2
+    return 1
+  fi
+  if [[ $label == shipped* ]] && ! grep -Eq '^engine: shipped; .* [1-9][0-9]* answered by the backend runner' <<<"$output"; then
+    echo "No SPARQL query reached the backend" >&2
+    return 1
+  fi
+}
+
+run_suite 'RDF 1.1 semantics' 48 Harness/Main.lean --quiet "$rdf11"
+run_suite 'RDF 1.2 semantics' 29 Harness/Main.lean --quiet "$rdf12"
+run_suite 'SPARQL 1.1 Query' 353 Harness/Main.lean --quiet "$sparql"
+run_suite 'shipped SPARQL 1.1 Query' 353 Harness/Main.lean --quiet --engine=shipped "$sparql"
+run_suite 'SPARQL 1.1 Update' 157 Harness/Main.lean --quiet "$update"
+run_suite 'OWL 2 RL' 126 Harness/OwlProbe.lean profile-RL.rdf
+run_suite 'SHACL core' 98 Harness/ShaclProbeMain.lean "$shacl/core/manifest.ttl"
+run_suite 'SHACL SPARQL' 22 Harness/ShaclProbeMain.lean "$shacl/sparql/manifest.ttl"
+run_suite 'SHACL 1.2 core' 138 Harness/ShaclProbeMain.lean "$shacl12/core/manifest.ttl"
+run_suite 'SHACL 1.2 SPARQL' 25 Harness/ShaclProbeMain.lean "$shacl12/sparql/manifest.ttl"
