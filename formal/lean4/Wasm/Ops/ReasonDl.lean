@@ -2,7 +2,8 @@
 Wasm.Ops.ReasonDl — checked OWL consistency and OWL entailment.
 Consistency reads the original default graph and answers only with a checked
 model or a checked refutation. Entailment answers `false` only with a checked
-countermodel; its `true` answers still use the RL closure and the refuter.
+countermodel. Each `true` answer requires a structural derivation or a checked
+refutation of the premise.
 
 Envelopes match `bin/npm-entry/entry_jsoo.ml`:
 
@@ -25,12 +26,7 @@ import Wasm.Ops.Support
 import L4Factoidal.Dataflow.Reader
 import Wasm.Ops.ReasonDlCertified
 import L4Factoidal.Syntax.NQuadsFast
-import L4Factoidal.OWL.RLClosure
--- The `@[csimp]` theorem that makes `OWL.RL.closureFix` compile to the
--- indexed closure (see the note in `Wasm/Ops/Reason.lean`).
-import L4Factoidal.OWL.RLClosureIndexed
-import L4Factoidal.OWL.Refute
-import L4Factoidal.OWL.NegationGoals
+import L4Factoidal.OWL.AtomicEntailment
 import L4Factoidal.OWL.DirectProfile
 import Wasm.Ops.FromDataset
 import L4Factoidal.RDF.Rdf11Terms
@@ -40,6 +36,7 @@ namespace L4Wasm.Ops
 open L4Factoidal.RDF
 open L4Factoidal.Syntax
 open L4Factoidal.JSON
+open L4Factoidal.OWL
 
 /-! ## Separate consistency and entailment assurance
 
@@ -48,11 +45,8 @@ Consistency uses the restricted AtomicDirect reader, the model checker
 (`DirectCert.checkCertFuel_sound`) through ReasonDlCertified. Unsupported
 syntax returns unknown with no unchecked fallback.
 
-Entailment answers `false` only through `AtomicModel.entailsFuel`: a checked
-model of the premise in which the conclusion fails
-(`AtomicModel.checkCountermodel_sound`, `owlEntailsJson_false_sound`). Its
-`true` answers use the legacy RL/refuter route; their punning refusal is
-limited and is not a Direct Semantics soundness proof.
+Entailment uses AtomicEntailment.assess for both answers. The JSON
+theorem relates the actual field to AtomicModel.EntailmentMeaning.
 Records: `docs/20261021-owl-public-boundary.md`,
 https://github.com/danbri/factoidal/issues/960. -/
 
@@ -87,7 +81,7 @@ def owlDlRdf12Refusal (op : String) : String :=
 
 def owlDlPunningReason : String :=
   "unsupported-punning: a class or property IRI is also used as an individual; "
-  ++ "the RDF-based closure does not preserve OWL Direct Semantics punning "
+  ++ "this combination is outside the public Direct Semantics profile "
   ++ "(indeterminate)"
 
 /-- Checked consistency over the original default graph. Unsupported syntax,
@@ -126,96 +120,84 @@ theorem owlIsConsistent_certified (nq optsJson : String) (ds : Dataset)
 #print axioms owlIsConsistentParsed_certified
 #print axioms owlIsConsistent_certified
 
-/-- The legacy entailment route: `via:"closure"` when every conclusion
-triple is exactly (engine triple equality) in the OWL-RL closure of the
-premise; `via:"refutation"` when the negated conclusion (`negationGoals`) is
-refuted on every goal. It answers `true` or null, never `false`. -/
-def owlEntailsLegacyJson (dsP dsC : Dataset) (fuel : Nat) : Json :=
-  let gc := dsC.default
-  let closure := L4Factoidal.OWL.RL.closureFix dsP.default
-  if gc.all (fun t => Graph.mem t closure) then
-    .object [("ok", .bool true), ("entailed", .bool true), ("via", .string "closure")]
-  else
-    match L4Factoidal.OWL.Refute.negationGoals gc with
-    | none =>
-        .object [("ok", .bool true), ("entailed", .null), ("via", .string "closure"),
-                ("reason", .string
-                  ("unsupported-conclusion: not in the OWL-RL closure, "
-                   ++ "and the conclusion form cannot be soundly negated "
-                   ++ "for refutation (indeterminate)"))]
-    | some goals =>
-      let results := goals.map (fun neg =>
-        L4Factoidal.OWL.Refute.tableauConsistent (closure ++ neg) fuel)
-      if results.all (· == some false) then
-        .object [("ok", .bool true), ("entailed", .bool true), ("via", .string "refutation")]
-      else if results.any (· == some true) then
-        .object [("ok", .bool true), ("entailed", .null), ("via", .string "refutation"),
-                ("reason", .string
-                  ("incomplete-search: a negated conclusion was not "
-                   ++ "refuted, but the search does not certify a "
-                   ++ "countermodel (indeterminate)"))]
-      else
-        .object [("ok", .bool true), ("entailed", .null), ("via", .string "refutation"),
-                ("reason", .string
-                  (s!"budget-out: a refutation goal exhausted fuel {fuel} "
-                   ++ "before closing (indeterminate); raise it via "
-                   ++ "opts.fuel"))]
+private def unknownEntailment (fuel : Nat) : CertifiedDecision.UnknownReason → String
+  | .unsupported =>
+      "incomplete-search: unsupported syntax in the premise or conclusion (indeterminate)"
+  | .budgetExhausted =>
+      s!"budget-out: entailment search exhausted fuel {fuel} (indeterminate)"
+  | .certificateRejected =>
+      "incomplete-search: no checked derivation or countermodel (indeterminate)"
 
-theorem owlEntailsLegacyJson_ne_false (dsP dsC : Dataset) (fuel : Nat) :
-    (owlEntailsLegacyJson dsP dsC fuel).getBool? "entailed" ≠ some false := by
-  unfold owlEntailsLegacyJson
-  dsimp only
-  split
-  · simp [Json.getBool?, Json.field?, Json.asBool?]
-  · split
-    · simp [Json.getBool?, Json.field?, Json.asBool?]
-    · split
-      · simp [Json.getBool?, Json.field?, Json.asBool?]
-      · split <;> simp [Json.getBool?, Json.field?, Json.asBool?]
-
-/-- `owlEntails(premiseNquads, conclusionNquads, optsJson)` as a JSON value.
-`false` comes only from a checked countermodel (`AtomicModel.entailsFuel`),
-tried first; `true` comes from the legacy route. -/
+/-- The public Direct Semantics path uses one regime for both answers.
+Only the two original default graphs contribute logical premises. -/
 def owlEntailsJson (dsP dsC : Dataset) (optsJson : String) : Json :=
   if !(dsP.isRdf11 && dsC.isRdf11) then
     .object [("ok", .bool false), ("error", .string (owlDlRdf12Refusal "owlEntails"))]
-  else if L4Factoidal.OWL.DirectProfile.hasUnsupportedPunning (dsP.default ++ dsC.default) then
+  else if DirectProfile.hasUnsupportedPunning (dsP.default ++ dsC.default) then
     .object [("ok", .bool true), ("entailed", .null), ("via", .string "closure"),
             ("reason", .string owlDlPunningReason)]
   else
     let fuel := owlRefuteFuelOfOpts optsJson
-    match L4Factoidal.OWL.AtomicModel.entailsFuel dsP.default dsC.default fuel with
-    | some answer =>
-        .object [("ok", .bool true), ("entailed", .bool answer), ("via", .string "refutation"),
+    match AtomicEntailment.assess dsP.default dsC.default fuel with
+    | .closure _ _ _ =>
+        .object [("ok", .bool true), ("entailed", .bool true), ("via", .string "closure")]
+    | .contradiction _ _ _ =>
+        .object [("ok", .bool true), ("entailed", .bool true), ("via", .string "refutation")]
+    | .counterexample _ _ _ =>
+        .object [("ok", .bool true), ("entailed", .bool false), ("via", .string "refutation"),
                 ("reason", .string
                   ("countermodel: a checked finite model of the premise is not a model "
                    ++ "of the conclusion (OWL 2 Direct Semantics, admitted fragment)"))]
-    | none => owlEntailsLegacyJson dsP dsC fuel
+    | .unknown reason =>
+        .object [("ok", .bool true), ("entailed", .null), ("via", .string "refutation"),
+                ("reason", .string (unknownEntailment fuel reason))]
 
-/-- An `entailed: false` answer means: both default graphs are admitted and
-the premise does not entail the conclusion. -/
+/-- Conformance to the admitted Direct fragment.
+Says: a definite JSON field entails admission of both inputs and the
+semantic judgement for that polarity.
+Does not say: the fragment covers all OWL ontologies. -/
+theorem owlEntailsJson_sound (dsP dsC : Dataset) (optsJson : String) :
+    AtomicModel.EntailmentMeaning dsP.default dsC.default
+      ((owlEntailsJson dsP dsC optsJson).getBool? "entailed") := by
+  unfold owlEntailsJson
+  split
+  · exact True.intro
+  split
+  · exact True.intro
+  dsimp only
+  split
+  · rename_i p c yes _
+    exact ⟨p, c, yes⟩
+  · rename_i p c contradiction _
+    exact ⟨p, c, fun δ i σ model => False.elim (contradiction ⟨δ, i, σ, model⟩)⟩
+  · rename_i p c no _
+    exact ⟨p, c, no⟩
+  · exact True.intro
+
+/-- Conformance.
+Says: a positive field requires admission and Direct entailment.
+Does not say: every valid entailment receives a positive field. -/
+theorem owlEntailsJson_true_sound (dsP dsC : Dataset) (optsJson : String)
+    (reported : (owlEntailsJson dsP dsC optsJson).getBool? "entailed" = some true) :
+    AtomicDirect.Accepted dsP.default ∧ AtomicDirect.Accepted dsC.default ∧
+      AtomicModel.Entails dsP.default dsC.default := by
+  have h := owlEntailsJson_sound dsP dsC optsJson
+  rw [reported] at h
+  exact h
+
+/-- Conformance.
+Says: a negative field requires admission and a failure of Direct entailment.
+Does not say: the checker finds every countermodel. -/
 theorem owlEntailsJson_false_sound (dsP dsC : Dataset) (optsJson : String)
     (reported : (owlEntailsJson dsP dsC optsJson).getBool? "entailed" = some false) :
-    L4Factoidal.OWL.AtomicDirect.Accepted dsP.default ∧
-      L4Factoidal.OWL.AtomicDirect.Accepted dsC.default ∧
-      ¬ L4Factoidal.OWL.AtomicModel.Entails dsP.default dsC.default := by
-  unfold owlEntailsJson at reported
-  split at reported
-  · simp [Json.getBool?, Json.field?] at reported
-  · split at reported
-    · simp [Json.getBool?, Json.field?, Json.asBool?] at reported
-    · dsimp only at reported
-      split at reported
-      · rename_i answer result
-        have sound := L4Factoidal.OWL.AtomicModel.entailsFuel_sound dsP.default dsC.default
-          (owlRefuteFuelOfOpts optsJson)
-        rw [result] at sound
-        simp [Json.getBool?, Json.field?, Json.asBool?] at reported
-        subst reported
-        exact sound
-      · exact absurd reported (owlEntailsLegacyJson_ne_false dsP dsC _)
+    AtomicDirect.Accepted dsP.default ∧ AtomicDirect.Accepted dsC.default ∧
+      ¬ AtomicModel.Entails dsP.default dsC.default := by
+  have h := owlEntailsJson_sound dsP dsC optsJson
+  rw [reported] at h
+  exact h
 
-#print axioms owlEntailsLegacyJson_ne_false
+#print axioms owlEntailsJson_sound
+#print axioms owlEntailsJson_true_sound
 #print axioms owlEntailsJson_false_sound
 
 def owlEntailsParsed (dsP dsC : Dataset) (optsJson : String) : String :=
@@ -229,6 +211,21 @@ def owlEntails (premiseNq conclusionNq optsJson : String) : String :=
     match L4Factoidal.Dataflow.readNQuadsText .rdf12 conclusionNq with
     | .error e => errJson (fmtParseError e)
     | .ok dsC => owlEntailsParsed dsP dsC optsJson
+
+/-- Refinement.
+Says: the text operation serialises a checked verdict for the default
+graphs of exactly the two datasets supplied by the parser.
+Does not say: the N-Quads parser or external JSON decoder is correct. -/
+theorem owlEntails_certified (premiseNq conclusionNq optsJson : String) (dsP dsC : Dataset)
+    (p : parseNQuadsFast premiseNq .rdf12 = .ok dsP)
+    (c : parseNQuadsFast conclusionNq .rdf12 = .ok dsC) :
+    ∃ response : Json,
+      owlEntails premiseNq conclusionNq optsJson = response.toString ∧
+      AtomicModel.EntailmentMeaning dsP.default dsC.default (response.getBool? "entailed") := by
+  refine ⟨owlEntailsJson dsP dsC optsJson, ?_, owlEntailsJson_sound dsP dsC optsJson⟩
+  simp only [owlEntails, L4Factoidal.Dataflow.readNQuadsText_eq, p, c, owlEntailsParsed]
+
+#print axioms owlEntails_certified
 
 /-! ### The same ops over datasets the caller parsed (`FromDataset.lean`)
 
@@ -299,6 +296,40 @@ private def punningNq : String :=
 #guard (owlEntails punningNq "<urn:x> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <urn:D> .\n" "").startsWith
   "{\"ok\":true,\"entailed\":null"
 #guard (owlEntails "" "<urn:a> <urn:p> \"value\" .\n" "").startsWith
+  "{\"ok\":true,\"entailed\":null"
+
+/-! Annotation domains carry no Direct Semantics class assertion. An
+additional assertion outside the reader's fragment must never cause the
+producer to switch to RDF-Based reasoning. -/
+
+private def typeNq (a c : String) : String :=
+  s!"<urn:{a}> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <{c}> .\n"
+
+private def subNq (c d : String) : String :=
+  s!"<urn:{c}> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <urn:{d}> .\n"
+
+private def annotationNq : String :=
+  "_:o <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Ontology> .\n" ++
+  typeNq "a" "http://www.w3.org/2002/07/owl#NamedIndividual" ++
+  typeNq "C" "http://www.w3.org/2002/07/owl#Class" ++
+  typeNq "ann" "http://www.w3.org/2002/07/owl#AnnotationProperty" ++
+  typeNq "p" "http://www.w3.org/2002/07/owl#ObjectProperty" ++
+  "<urn:ann> <http://www.w3.org/2000/01/rdf-schema#domain> <urn:C> .\n" ++
+  "<urn:a> <urn:ann> \"note\" .\n"
+
+#guard (owlEntails annotationNq (typeNq "a" "urn:C") "").startsWith
+  "{\"ok\":true,\"entailed\":false,\"via\":\"refutation\",\"reason\":\"countermodel:"
+#guard (owlEntails (annotationNq ++ "<urn:a> <urn:p> <urn:a> .\n") (typeNq "a" "urn:C") "").startsWith
+  "{\"ok\":true,\"entailed\":null"
+#guard owlEntails (subNq "B" "C" ++ subNq "A" "B" ++ typeNq "a" "urn:A")
+    (typeNq "a" "urn:C" ++ subNq "A" "C") "" ==
+  "{\"ok\":true,\"entailed\":true,\"via\":\"closure\"}"
+#guard (owlEntails (typeNq "a" "urn:A" ++ subNq "A" "B")
+    (typeNq "a" "urn:B" ++ typeNq "a" "urn:C") "").startsWith
+  "{\"ok\":true,\"entailed\":false"
+#guard owlEntails (sameNq "a" "b" ++ differentNq "a" "b") (typeNq "x" "urn:C") "" ==
+  "{\"ok\":true,\"entailed\":true,\"via\":\"refutation\"}"
+#guard (owlEntails (sameNq "a" "b" ++ differentNq "a" "b") "<urn:x> <urn:p> <urn:y> .\n" "").startsWith
   "{\"ok\":true,\"entailed\":null"
 
 end L4Wasm.Ops

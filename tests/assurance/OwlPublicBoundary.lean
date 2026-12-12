@@ -151,7 +151,11 @@ def report (test : Case) : Lean.Json := Lean.Json.mkObj [
 #print axioms L4Wasm.Ops.owlConsistencyJson_success_schema
 #print axioms L4Wasm.Ops.owlConsistencyJson_refusal_schema
 #print axioms L4Wasm.Ops.owlConsistencyJson_unique_fields
+#print axioms L4Factoidal.OWL.AtomicEntailment.check_sound
+#print axioms L4Wasm.Ops.owlEntailsJson_sound
+#print axioms L4Wasm.Ops.owlEntailsJson_true_sound
 #print axioms L4Wasm.Ops.owlEntailsJson_false_sound
+#print axioms L4Wasm.Ops.owlEntails_certified
 #print axioms L4Factoidal.OWL.AtomicModel.checkModel_sound
 #print axioms L4Factoidal.OWL.AtomicModel.checkCountermodel_sound
 #print axioms L4Factoidal.OWL.AtomicModel.decideFuel_sound

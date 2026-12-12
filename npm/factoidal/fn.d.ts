@@ -278,10 +278,10 @@ export function owlIsConsistent(
 ): Promise<{ consistent: boolean | null; reason?: string }>;
 
 /**
- * OWL entailment check: does `premise` entail `conclusion`? Verified
- * two-path dispatch (`via: "closure"` / `via: "refutation"`). Default graph only. Each argument is an
- * FnDataset or raw RDF text. `entailed` is `true`, `false`, or `null`
- * (refutation budget-out, `reason` names the cap).
+ * OWL Direct Semantics entailment over the two default graphs. A checked
+ * structural consequence or contradiction yields true, a checked countermodel
+ * yields false. Unsupported input, exhausted fuel or an inconclusive search
+ * yields null with a reason.
  */
 export function owlEntails(
   premise: FnDataset | string,

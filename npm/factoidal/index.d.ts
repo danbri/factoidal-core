@@ -1311,17 +1311,14 @@ export function owlIsConsistent(
 ): Promise<{ consistent: boolean | null; reason?: string }>;
 
 /**
- * OWL entailment check: does `premise` entail `conclusion`? Two paths: `via: "closure"` (the conclusion is in the OWL-RL
- * closure of the premise) or `via: "refutation"` (the negated
- * conclusion is refuted on every goal). Default graph only. The current
- * implementation returns `true` for those positive results and `null`
- * when it cannot establish entailment. `reason` distinguishes budget-out,
- * incomplete-search, unsupported-conclusion and unsupported-punning.
- * `false` (via `refutation`, reason `countermodel: ...`) requires a checked
- * finite model of the premise in which the conclusion fails; both graphs
- * must be in the fragment that `owlIsConsistent` reads.
- * The punning refusal is limited; full OWL DL recognition and universal
- * Direct Semantics soundness are not established by this API.
+ * OWL Direct Semantics entailment over the two default graphs, for the
+ * restricted fragment admitted by the Lean consistency reader. A positive
+ * answer requires a checked structural consequence (`via: "closure"`) or
+ * a checked contradiction in the premise (`via: "refutation"`). A negative
+ * answer requires a checked countermodel (`via: "refutation"`). Both graphs
+ * must be admitted even if the premise is inconsistent. Unsupported input,
+ * detected punning, exhausted fuel and incomplete search give `null` with
+ * a reason. This procedure is incomplete even for some admitted inputs.
  */
 export function owlEntails(
   premise: DataInput,

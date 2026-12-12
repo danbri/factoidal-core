@@ -580,12 +580,10 @@ async function owlIsConsistent(ontology, options) {
 }
 
 /**
- * OWL entailment check: does `premise` entail `conclusion`? Verified
- * two-path dispatch (`via: "closure"` for the OWL-RL closure path,
- * `via: "refutation"` for negate-and-refute), mirroring bin/owl-runner.
- * Default graph only. `entailed` is
- * three-valued (`true` / `false` / `null` budget-out, `reason` names the
- * cap).
+ * OWL Direct Semantics entailment over the two default graphs. A checked
+ * structural consequence or contradiction yields true, a checked countermodel
+ * yields false. Unsupported input, exhausted fuel or an inconclusive search
+ * yields null with a reason.
  *
  * @param {FnDataset|string} premise an FnDataset or raw RDF text
  * @param {FnDataset|string} conclusion an FnDataset or raw RDF text

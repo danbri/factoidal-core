@@ -57,6 +57,24 @@ test('OWL entailment still returns a closure consequence', async () => {
   assert.equal(answer.via, 'closure');
 });
 
+test('OWL Direct entailment never infers a class from an annotation domain', async () => {
+  const premise = `<urn:a> <${RDF}type> <${OWL}NamedIndividual> .\n` +
+    `<urn:C> <${RDF}type> <${OWL}Class> .\n` +
+    `<urn:ann> <${RDF}type> <${OWL}AnnotationProperty> .\n` +
+    `<urn:p> <${RDF}type> <${OWL}ObjectProperty> .\n` +
+    `<urn:ann> <${RDFS}domain> <urn:C> .\n` +
+    '<urn:a> <urn:ann> "note" .\n';
+  const goal = `<urn:a> <${RDF}type> <urn:C> .`;
+  const original = await owlEntails(premise, goal, options);
+  assert.equal(original.entailed, false);
+  assert.match(original.reason, /^countermodel:/);
+  // In Direct Semantics the class may still be empty. This assertion is
+  // outside the checked reader. Previously the fallback used RDF domain.
+  const extended = await owlEntails(premise + '<urn:a> <urn:p> <urn:a> .\n', goal, options);
+  assert.equal(extended.entailed, null);
+  assert.match(extended.reason, /unsupported syntax/);
+});
+
 test('OWL entailment answers false only with a checked countermodel', async () => {
   const answer = await owlEntails(
     `<urn:a> <${RDF}type> <urn:C> .`,

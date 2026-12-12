@@ -1501,7 +1501,7 @@ function buildApi(driver) {
 
   /**
    * Does `premise` entail `conclusion`? `entailed` is true, false, or null
-   * (a refutation goal ran out of budget; `reason` names the cap).
+   * (unsupported input, exhausted fuel or incomplete search, with a reason).
    * @param {Dataset|string|Array} premise
    * @param {Dataset|string|Array} conclusion
    * @param {{format?: string, baseIRI?: string, fuel?: number|string}} [options]

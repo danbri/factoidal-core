@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Check the actual OWL consistency producer, adapters and proof bypass controls.
+"""Check OWL consistency responses and proof bypasses for both Direct operations.
 
-This gate checks a restricted source implementation. It does not certify
-owlEntails, complete OWL coverage, or an npm artifact. Unknown is not a
-successful semantic decision. `true` needs a checked model and `false` a
-checked refutation (https://github.com/danbri/factoidal/issues/960). Every
-report path must be new.
+The replay cases concern consistency. Named axiom and mutation checks also
+cover the entailment checker and the public JSON verdict for both polarities.
+These checks concern a restricted source fragment. Full OWL coverage and npm
+artifacts remain separate (https://github.com/danbri/factoidal/issues/960).
+Every report path must be new.
 """
 import argparse
 from datetime import datetime, timezone
@@ -23,6 +23,7 @@ LEAN = ROOT / "formal/lean4"
 PUBLIC = LEAN / "Wasm/Ops/ReasonDl.lean"
 JSON_SOURCE = LEAN / "Wasm/Ops/ReasonDlCertified.lean"
 MODEL_SOURCE = LEAN / "L4Factoidal/OWL/AtomicModel.lean"
+ENTAILMENT_SOURCE = LEAN / "L4Factoidal/OWL/AtomicEntailment.lean"
 FIXTURE = ROOT / "tests/assurance/OwlPublicBoundary.lean"
 IDS = {
     "empty", "annotation-domain", "annotation-plus-real-clash", "same-different",
@@ -47,7 +48,9 @@ OWL_RDF12_SPEC = ("https://www.w3.org/TR/owl2-mapping-to-rdf/"
 AUDITS = ["L4Wasm.Ops." + name for name in [
     "owlConsistencyJson_sound", "owlIsConsistentParsed_certified", "owlIsConsistent_certified",
     "owlConsistencyJson_success_schema", "owlConsistencyJson_refusal_schema",
-    "owlConsistencyJson_unique_fields", "owlEntailsJson_false_sound"]] + [
+    "owlConsistencyJson_unique_fields", "owlEntailsJson_sound", "owlEntailsJson_true_sound",
+    "owlEntailsJson_false_sound", "owlEntails_certified"]] + [
+    "L4Factoidal.OWL.AtomicEntailment.check_sound"] + [
     "L4Factoidal.OWL.AtomicModel." + name for name in [
         "checkModel_sound", "checkCountermodel_sound", "decideFuel_sound", "entailsFuel_sound"]]
 MUTATIONS = [
@@ -67,9 +70,16 @@ MUTATIONS = [
      "  graph.all (tripleOk M)",
      "theorem checkModel_sound", "theorem checkModel_satisfiable"),
     ("entailment-false-without-countermodel", PUBLIC,
-     "    | none => owlEntailsLegacyJson dsP dsC fuel",
-     '    | none => .object [("ok", .bool true), ("entailed", .bool false)]',
-     "theorem owlEntailsJson_false_sound", "#print axioms owlEntailsLegacyJson_ne_false"),
+     '("entailed", .null), ("via", .string "refutation")',
+     '("entailed", .bool false), ("via", .string "refutation")',
+     "theorem owlEntailsJson_sound", "theorem owlEntailsJson_true_sound"),
+    ("entailment-true-without-derivation", PUBLIC,
+     '("entailed", .null), ("via", .string "refutation")',
+     '("entailed", .bool true), ("via", .string "refutation")',
+     "theorem owlEntailsJson_sound", "theorem owlEntailsJson_true_sound"),
+    ("entailment-skips-logical-conclusion", ENTAILMENT_SOURCE,
+     "(candidates index t).all prove", "true",
+     "theorem check_sound", "#print axioms check_sound"),
 ]
 
 
@@ -170,7 +180,7 @@ def main():
         parser.error("report exists; choose a new path")
     report = {"format": "owl-public-boundary-v1", "time_utc": datetime.now(timezone.utc).isoformat(),
               "status": "error", "phases": [], "cases": [], "mutations": [],
-              "scope": "restricted consistency producer; no entailment or npm artifact certification"}
+              "scope": "consistency cases and restricted Direct proof controls, excluding npm artifacts"}
     result = 2
     try:
         lake = shutil.which(args.lake) if args.lake else None
@@ -181,7 +191,7 @@ def main():
         sources = [PUBLIC, JSON_SOURCE, FIXTURE, Path(__file__), LEAN / "Wasm/Dispatch.lean",
                    LEAN / "Wasm/Ops/ErrorModel.lean",
                    LEAN / "L4Factoidal/OWL/DirectCert.lean",
-                   LEAN / "L4Factoidal/OWL/AtomicDirect.lean", MODEL_SOURCE]
+                   LEAN / "L4Factoidal/OWL/AtomicDirect.lean", MODEL_SOURCE, ENTAILMENT_SOURCE]
         report["source_hashes"] = {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                                    for p in sources}
         report["hash_scope"] = "selected sources; not full transitive build closure"
