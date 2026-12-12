@@ -570,6 +570,29 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
       transactionFuels:['1000','1000'],accounts:witness.accounts};
     cases.push({id,request,expected});
     roots.push(expected);
+    // Replaying identical signed bytes cannot reset the sender nonce.
+    // Include a later malformed inner envelope: outer typed transport is
+    // valid, but it must not mask the earlier semantic refusal.
+    const malformedLater={raw:bytes('02c0'),member:bytes('02c0')};
+    const duplicateRows=[
+      ['duplicate-first-nonce',[ordered[0],ordered[0]],1],
+      ['duplicate-before-malformed',[ordered[0],ordered[0],malformedLater],1],
+      ['duplicate-second-nonce',[...ordered,ordered[1]],2]
+    ];
+    for(const [suffix,entries,index] of duplicateRows) {
+      const changed=child.map(x=>x.slice());
+      changed[4]=bytes(await orderedRoot(entries.map(x=>x.raw)));
+      assert.notEqual(hex(changed[4]),transactionRoot);
+      const mutated={...request,
+        blockRlp:hex(RLP.encode([changed,entries.map(x=>x.member),[],[]])),
+        blockHash:hex(keccak(RLP.encode(changed))),
+        transactionFuels:entries.map(()=> '1000')};
+      assert.notEqual(mutated.blockHash,request.blockHash);
+      assert.equal(mutated.parentHeaderRlp,request.parentHeaderRlp);
+      assert.equal(mutated.accounts,request.accounts);
+      cases.push({id:id+'-'+suffix,request:mutated,
+        expected:{status:'rejected',index,reason:'invalid-sender-nonce'}});
+    }
     // Bind each receipt field to the actual ordered execution, not just
     // to a syntactically valid independently hashed trie.
     const secondGas=reverse?createGas:callGas;
@@ -700,13 +723,13 @@ if(!(args.length===1&&args[0]==='--selftest')) {
   await appendOrderedCreationCases(cases,f3,false,true,true,true);
   await appendOrderedCreationCases(cases,f3,false,false,false,false,[0,1]);
   await appendOrderedCreationCases(cases,f3,false,false,false,false,[1,0]);
-  if(cases.length!==305)throw Error('retained native inventory');
+  if(cases.length!==359)throw Error('retained native inventory');
   await appendOrderedCreationCases(cases,f3,false,false,true,false,[2,1],1);
   await appendOrderedCreationCases(cases,f3,false,false,true,false,[2,1],2);
-  if(cases.length!==353)throw Error('warm access-list native inventory');
+  if(cases.length!==419)throw Error('warm access-list native inventory');
   await appendOrderedCreationCases(cases,f3,false,false,true,true,[2,1],1);
   await appendOrderedCreationCases(cases,f3,false,true,true,true,[2,1],1);
-  if(cases.length!==401)throw Error('warm deletion refund native inventory');
+  if(cases.length!==479)throw Error('warm deletion refund native inventory');
 }
 if(new Set(cases.map(c=>c.id)).size!==cases.length)throw Error("duplicate case ID");
 const verification={comparator:selftest(cases),runner:runnerSelftest(cases)};
