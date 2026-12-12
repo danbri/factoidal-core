@@ -1182,8 +1182,7 @@ theorem existsFree_of_backendLocal : (e : Expr) → e.backendLocal = true → e.
     simp only [Expr.backendLocal] at h; simp only [Expr.existsFree, existsFree_of_backendLocal a h]
   | .unaryPlus a, h => by
     simp only [Expr.backendLocal] at h; simp only [Expr.existsFree, existsFree_of_backendLocal a h]
-  | .not a, h => by
-    simp only [Expr.backendLocal] at h; simp only [Expr.existsFree, existsFree_of_backendLocal a h]
+  | .not a, h => by simp [Expr.backendLocal] at h
   | .isIri a, h => by
     simp only [Expr.backendLocal] at h; simp only [Expr.existsFree, existsFree_of_backendLocal a h]
   | .isBlank a, h => by
@@ -1242,12 +1241,8 @@ theorem existsFree_of_backendLocal : (e : Expr) → e.backendLocal = true → e.
   | .compare _ a b, h => by
     simp only [Expr.backendLocal, Bool.and_eq_true] at h
     simp only [Expr.existsFree, existsFree_of_backendLocal a h.1, existsFree_of_backendLocal b h.2, Bool.and_self]
-  | .and a b, h => by
-    simp only [Expr.backendLocal, Bool.and_eq_true] at h
-    simp only [Expr.existsFree, existsFree_of_backendLocal a h.1, existsFree_of_backendLocal b h.2, Bool.and_self]
-  | .or a b, h => by
-    simp only [Expr.backendLocal, Bool.and_eq_true] at h
-    simp only [Expr.existsFree, existsFree_of_backendLocal a h.1, existsFree_of_backendLocal b h.2, Bool.and_self]
+  | .and a b, h => by simp [Expr.backendLocal] at h
+  | .or a b, h => by simp [Expr.backendLocal] at h
   | .sameTerm a b, h => by
     simp only [Expr.backendLocal, Bool.and_eq_true] at h
     simp only [Expr.existsFree, existsFree_of_backendLocal a h.1, existsFree_of_backendLocal b h.2, Bool.and_self]
@@ -1276,10 +1271,7 @@ theorem existsFree_of_backendLocal : (e : Expr) → e.backendLocal = true → e.
     simp only [Expr.backendLocal, Bool.and_eq_true] at h
     simp only [Expr.existsFree, existsFree_of_backendLocal a h.1.1, existsFree_of_backendLocal b h.1.2,
       existsFree_of_backendLocal c h.2, Bool.and_self]
-  | .cond a b c, h => by
-    simp only [Expr.backendLocal, Bool.and_eq_true] at h
-    simp only [Expr.existsFree, existsFree_of_backendLocal a h.1.1, existsFree_of_backendLocal b h.1.2,
-      existsFree_of_backendLocal c h.2, Bool.and_self]
+  | .cond a b c, h => by simp [Expr.backendLocal] at h
   | .substr a b none, h => by
     simp only [Expr.backendLocal, Bool.and_eq_true] at h
     simp only [Expr.existsFree, existsFree_of_backendLocal a h.1, existsFree_of_backendLocal b h.2, Bool.and_self]

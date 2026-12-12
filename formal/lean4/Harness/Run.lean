@@ -586,7 +586,9 @@ def runQueryEvaluation (tc : TestCase) (mode : Mode := .rdf11) : IO RunResult :=
   | .ok expected =>
   -- EXISTS needs no hook: `evalSelect` / `evalAsk` / `evalConstruct`
   -- install the query's dataset in the environment themselves.
-  let env : EvalEnv := { now := some fixedNow, services := services, base := q.base }
+  let env : EvalEnv := {
+    now := some fixedNow, services := services, base := q.base,
+    ebvVersion := if mode == .rdf12 then .v12 else .v11 }
   let ordered := q.modifier.orderBy.isSome
   let shipped ← shippedEngine.get
   if shipped && !owlRegime then
@@ -745,7 +747,9 @@ def runUpdateEvaluation (tc : TestCase) (mode : Mode := .rdf11) : IO RunResult :
   match ← loadUpdateStore tc.updateResultData tc.updateResultGraphData mode with
   | .error o => return .ofOutcome o
   | .ok expected =>
-  let env : EvalEnv := { now := some fixedNow, base := u.base }
+  let env : EvalEnv := {
+    now := some fixedNow, base := u.base,
+    ebvVersion := if mode == .rdf12 then .v12 else .v11 }
   match applyUpdateIn env input u with
   | .error e => return .ofOutcome (.fail s!"update raised an error: {e}")
   | .ok got =>

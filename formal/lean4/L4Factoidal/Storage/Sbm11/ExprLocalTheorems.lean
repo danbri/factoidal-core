@@ -22,7 +22,7 @@ the mapping. This file proves that.
   conjuncts are evaluated in the empty environment (`IdQuery.refFilter`),
   and `compileFilter` only builds them for a `backendLocal` conjunct.
 * `EnvAgree`, `evalIn_agree`: two environments that agree on `ext`, `now`
-  and `base` give every expression the same value; `Expr.evalIn` does not
+  and `base` and the EBV edition give every expression the same value; `Expr.evalIn` does not
   read `EvalEnv.dataset` (only `substituteExistentials` does, for EXISTS).
 * `evalIn_bindEq`: the same lookup for every name gives the same value, so
   the order of the pairs of a mapping does not change it.
@@ -86,15 +86,16 @@ open L4Factoidal.Storage.Sbm11.IdQueryTests (ebvOrFalse_evalIn_and)
 
 /-- Two environments that agree on what `Expr.evalIn` reads of an
     environment: the extension functions (`ext`), NOW (`now`) and BASE
-    (`base`). The dataset (`EvalEnv.dataset`, which `substituteExistentials`
+    (`base`), and the EBV edition. The dataset (`EvalEnv.dataset`, which `substituteExistentials`
     reads for EXISTS) and the SERVICE endpoints are not among them. -/
-def EnvAgree (env1 env2 : EvalEnv) : Prop := env1.ext = env2.ext ∧ env1.now = env2.now ∧ env1.base = env2.base
+def EnvAgree (env1 env2 : EvalEnv) : Prop := env1.ext = env2.ext ∧ env1.now = env2.now ∧ env1.base = env2.base ∧
+  env1.ebvVersion = env2.ebvVersion
 
-theorem EnvAgree.refl (env : EvalEnv) : EnvAgree env env := ⟨rfl, rfl, rfl⟩
+theorem EnvAgree.refl (env : EvalEnv) : EnvAgree env env := ⟨rfl, rfl, rfl, rfl⟩
 
 /-- An environment and the same environment with another dataset agree. -/
 theorem EnvAgree.withDataset (env : EvalEnv) (d : Option Dataset) : EnvAgree env { env with dataset := d } :=
-  ⟨rfl, rfl, rfl⟩
+  ⟨rfl, rfl, rfl, rfl⟩
 
 theorem nonlocal {env1 env2 : EvalEnv} {e : Expr} (he : e.backendLocal = true ∨ EnvAgree env1 env2)
     (hb : e.backendLocal = false) : EnvAgree env1 env2 := by
@@ -150,8 +151,9 @@ theorem evalIn_congr (env1 env2 : EvalEnv) (mu1 mu2 : Binding) :
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (by simpa only [Expr.backendLocal] using he)]
   | .not a, h, he => by
-    simp only [Expr.evalIn]
-    rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (by simpa only [Expr.backendLocal] using he)]
+    have e := nonlocal he (by rfl)
+    simp only [Expr.evalIn, e.2.2.2]
+    rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
   | .isIri a, h, he => by
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (by simpa only [Expr.backendLocal] using he)]
@@ -234,52 +236,52 @@ theorem evalIn_congr (env1 env2 : EvalEnv) (mu1 mu2 : Binding) :
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.2.2])
+    all_goals (simp only [e.2.2.1])
   | .md5 a, h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .sha1 a, h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .sha256 a, h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .sha384 a, h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .sha512 a, h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .ttSubject a, h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .ttPredicate a, h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .ttObject a, h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .isTriple a, h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .arith op a b, h, he => by
     have ⟨ha, hb⟩ := local2 (a := Expr.backendLocal a) (b := Expr.backendLocal b) he (by simp only [Expr.backendLocal])
     simp only [Expr.evalIn]
@@ -289,13 +291,15 @@ theorem evalIn_congr (env1 env2 : EvalEnv) (mu1 mu2 : Binding) :
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) ha, evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) hb]
   | .and a b, h, he => by
-    have ⟨ha, hb⟩ := local2 (a := Expr.backendLocal a) (b := Expr.backendLocal b) he (by simp only [Expr.backendLocal])
-    simp only [Expr.evalIn]
-    rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) ha, evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) hb]
+    have e := nonlocal he (by rfl)
+    simp only [Expr.evalIn, e.2.2.2]
+    rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e),
+        evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
   | .or a b, h, he => by
-    have ⟨ha, hb⟩ := local2 (a := Expr.backendLocal a) (b := Expr.backendLocal b) he (by simp only [Expr.backendLocal])
-    simp only [Expr.evalIn]
-    rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) ha, evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) hb]
+    have e := nonlocal he (by rfl)
+    simp only [Expr.evalIn, e.2.2.2]
+    rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e),
+        evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
   | .sameTerm a b, h, he => by
     have ⟨ha, hb⟩ := local2 (a := Expr.backendLocal a) (b := Expr.backendLocal b) he (by simp only [Expr.backendLocal])
     simp only [Expr.evalIn]
@@ -333,14 +337,16 @@ theorem evalIn_congr (env1 env2 : EvalEnv) (mu1 mu2 : Binding) :
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) ha, evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) hb, evalIn_congr env1 env2 mu1 mu2 c (fun v hv => h v (by simp [Expr.refVars, hv])) hc]
   | .cond a b c, h, he => by
-    have ⟨ha, hb, hc⟩ := local3 (a := Expr.backendLocal a) (b := Expr.backendLocal b) (c := Expr.backendLocal c) he (by simp only [Expr.backendLocal])
-    simp only [Expr.evalIn]
-    rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) ha, evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) hb, evalIn_congr env1 env2 mu1 mu2 c (fun v hv => h v (by simp [Expr.refVars, hv])) hc]
+    have e := nonlocal he (by rfl)
+    simp only [Expr.evalIn, e.2.2.2]
+    rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e),
+        evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e),
+        evalIn_congr env1 env2 mu1 mu2 c (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
   | .tripleTerm a b c, h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e), evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e), evalIn_congr env1 env2 mu1 mu2 c (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .coalesce es, h, he => by
     simp only [Expr.evalIn]
     rw [evalArgs_congr env1 env2 mu1 mu2 es (fun v hv => h v (by simp [Expr.refVars, hv])) (by simpa only [Expr.backendLocal] using he)]
@@ -367,22 +373,22 @@ theorem evalIn_congr (env1 env2 : EvalEnv) (mu1 mu2 : Binding) :
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e), evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .regex a b (some c), h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e), evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e), evalIn_congr env1 env2 mu1 mu2 c (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .replace a b c none, h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e), evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e), evalIn_congr env1 env2 mu1 mu2 c (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .replace a b c (some d), h, he => by
     have e := nonlocal he (by rfl)
     simp only [Expr.evalIn]
     rw [evalIn_congr env1 env2 mu1 mu2 a (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e), evalIn_congr env1 env2 mu1 mu2 b (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e), evalIn_congr env1 env2 mu1 mu2 c (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e), evalIn_congr env1 env2 mu1 mu2 d (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)]
-    all_goals (simp only [e.1, e.2.1, e.2.2])
+    all_goals (simp only [e.1, e.2.1, e.2.2.1])
   | .functionCall i es, h, he => by
     have e := nonlocal he (by rfl)
     have hv := evalArgs_congr env1 env2 mu1 mu2 es (fun v hv => h v (by simp [Expr.refVars, hv])) (Or.inr e)

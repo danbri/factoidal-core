@@ -404,9 +404,12 @@ mutual
 def Expr.backendLocal : Expr → Bool
   | .var _ | .iri _ | .lit _ | .boolLit _ | .numericLit _ | .decimalLit _
   | .doubleLit _ | .bound _ => true
-  | .arith _ left right | .compare _ left right | .and left right | .or left right
+  -- The id-based local evaluator can use an empty environment. Keep
+  -- operations that consult the EBV edition on the environment-aware path.
+  | .and .. | .or .. | .not .. | .cond .. => false
+  | .arith _ left right | .compare _ left right
   | .sameTerm left right => Expr.backendLocal left && Expr.backendLocal right
-  | .unaryMinus e | .unaryPlus e | .not e => Expr.backendLocal e
+  | .unaryMinus e | .unaryPlus e => Expr.backendLocal e
   -- §17.4.2 node tests and term accessors. Each arm of `Expr.evalIn`
   -- evaluates ONE sub-expression and applies a total function of the
   -- resulting `EvalResult` alone: `fnIsIri`, `fnIsBlank`, `fnIsLiteral`,
@@ -429,12 +432,7 @@ def Expr.backendLocal : Expr → Bool
   | .strDt lex dt | .strLang lex dt => Expr.backendLocal lex && Expr.backendLocal dt
   | .strLangDir lex tag dir =>
       Expr.backendLocal lex && Expr.backendLocal tag && Expr.backendLocal dir
-  -- §17.4.1 functional forms. IF chooses one of two already-admitted
-  -- sub-expressions on the EBV of a third; COALESCE, IN and NOT IN read an
-  -- argument LIST. None of the four reaches past `Expr.evalIn` on its own
-  -- operands.
-  | .cond c t e =>
-      Expr.backendLocal c && Expr.backendLocal t && Expr.backendLocal e
+  -- §17.4.1. COALESCE, IN and NOT IN read an argument list.
   | .coalesce es => Expr.backendLocalList es
   | .inList e es | .notInList e es => Expr.backendLocal e && Expr.backendLocalList es
   -- §17.4.3 string functions, minus REGEX and REPLACE. Every arm below is

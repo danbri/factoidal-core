@@ -140,37 +140,37 @@ theorem boolOr_false_error : boolOr (some false) none = none := rfl
 determinate `false` makes `&&` false whatever the other side does —
 including when the other side is a type error. -/
 theorem eval_and_false_left (env : EvalEnv) (mu : Binding) (e1 e2 : Expr)
-    (h : ebv (Expr.evalIn env mu e1) = some false) :
+    (h : ebvFor env.ebvVersion (Expr.evalIn env mu e1) = some false) :
     Expr.evalIn env mu (.and e1 e2) = .bool false := by
   simp [Expr.evalIn, h]
 
 theorem eval_and_false_right (env : EvalEnv) (mu : Binding) (e1 e2 : Expr)
-    (h : ebv (Expr.evalIn env mu e2) = some false) :
+    (h : ebvFor env.ebvVersion (Expr.evalIn env mu e2) = some false) :
     Expr.evalIn env mu (.and e1 e2) = .bool false := by
   simp [Expr.evalIn, h]
 
 /-- ...and a `true` beside a type error does NOT collapse: the error
 propagates. -/
 theorem eval_and_true_error (env : EvalEnv) (mu : Binding) (e1 e2 : Expr)
-    (h1 : ebv (Expr.evalIn env mu e1) = some true)
-    (h2 : ebv (Expr.evalIn env mu e2) = none) :
+    (h1 : ebvFor env.ebvVersion (Expr.evalIn env mu e1) = some true)
+    (h2 : ebvFor env.ebvVersion (Expr.evalIn env mu e2) = none) :
     Expr.evalIn env mu (.and e1 e2) = .error := by
   simp [Expr.evalIn, h1, h2, boolAnd]
 
 theorem eval_or_true_left (env : EvalEnv) (mu : Binding) (e1 e2 : Expr)
-    (h : ebv (Expr.evalIn env mu e1) = some true) :
+    (h : ebvFor env.ebvVersion (Expr.evalIn env mu e1) = some true) :
     Expr.evalIn env mu (.or e1 e2) = .bool true := by
   simp [Expr.evalIn, h]
 
 theorem eval_or_false_error (env : EvalEnv) (mu : Binding) (e1 e2 : Expr)
-    (h1 : ebv (Expr.evalIn env mu e1) = some false)
-    (h2 : ebv (Expr.evalIn env mu e2) = none) :
+    (h1 : ebvFor env.ebvVersion (Expr.evalIn env mu e1) = some false)
+    (h2 : ebvFor env.ebvVersion (Expr.evalIn env mu e2) = none) :
     Expr.evalIn env mu (.or e1 e2) = .error := by
   simp [Expr.evalIn, h1, h2, boolOr]
 
 /-- NOT of a type error is a type error. -/
 theorem eval_not_error (env : EvalEnv) (mu : Binding) (e : Expr)
-    (h : ebv (Expr.evalIn env mu e) = none) :
+    (h : ebvFor env.ebvVersion (Expr.evalIn env mu e) = none) :
     Expr.evalIn env mu (.not e) = .error := by
   simp [Expr.evalIn, h]
 

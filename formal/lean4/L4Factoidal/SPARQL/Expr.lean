@@ -16,7 +16,7 @@ scaled-decimal numeric model (`parse_to_scaled`,
 
 WHAT THIS FILE IMPLEMENTS (SPARQL 1.1 Query, W3C Rec. 21 March 2013):
   * §17.2.2 effective boolean value — `ebv`, the operand-mapping table
-    with the SPARQL 1.2 malformed-lexical error policy (see `ebv`);
+    with the edition-dependent malformed-lexical policy in `ebvFor`;
   * §17.3 the error-tolerant / error-preserving `&&`, `||`, `!` tables;
   * §17.4.1 functional forms: BOUND, IF, COALESCE, IN, NOT IN, `=`,
     `!=`, `<`, `>`, `<=`, `>=`, sameTerm;
@@ -495,8 +495,8 @@ def numericLexicalEbv (dt : WfIri) (s : String) : Option Bool :=
 
 /-- Effective Boolean Value: the common SPARQL operand table, using the
     SPARQL 1.2 §17.2.3 error policy for malformed lexical forms. SPARQL 1.1
-    §17.2.2 instead returns false for malformed booleans/numerics; selecting
-    that edition's policy throughout evaluation remains unimplemented.
+    §17.2.2 instead returns false for malformed booleans and numerics.
+    See `ebvFor` for that policy.
 
 | argument | EBV |
 |---|---|
@@ -530,6 +530,44 @@ dropped either way), so call sites that only need "does this row
 survive" collapse the error here. Call sites that must tell a type
 error from a definite `false` — the §17.3 connectives — use `ebv`. -/
 def ebvOrFalse (v : EvalResult) : Bool := (ebv v).getD false
+
+/-- Only the EBV policy is selected here. Parser versions are independent. -/
+inductive EbvVersion where
+  | v11
+  | v12
+  deriving DecidableEq, Repr
+
+/-- SPARQL 1.1 §17.2.2 maps an invalid lexical form to false only for
+Boolean and numeric literals. An unbound variable, a failed cast and
+other type errors remain errors. The default follows SPARQL 1.2 §17.2.3. -/
+def ebvFor : EbvVersion → EvalResult → Option Bool
+  | .v12, v => ebv v
+  | .v11, v =>
+    match ebv v with
+    | some b => some b
+    | none =>
+      match v with
+      | .dec _ | .dbl _ => some false
+      | .term (.literal l) =>
+        if l.val.datatype == xsdBoolean || isNumericDatatype l.val.datatype then
+          some false
+        else none
+      | _ => none
+
+/-- At the FILTER boundary both editions discard errors and false.
+The difference is observable before this boundary, under !, &&, || or IF. -/
+theorem ebvFor_filter (version : EbvVersion) (v : EvalResult) :
+    (ebvFor version v).getD false = ebvOrFalse v := by
+  cases version with
+  | v12 => rfl
+  | v11 =>
+    simp only [ebvFor, ebvOrFalse]
+    cases ebv v with
+    | some b => rfl
+    | none =>
+      cases v with
+      | term t => cases t <;> first | rfl | (simp only; split <;> rfl)
+      | _ => rfl
 
 /-! ### §17.3 — the error-tolerant, error-preserving truth tables
 
@@ -1660,6 +1698,8 @@ structure EvalEnv where
   `base` parameter of `eval_expr_with_base`; here it is an environment
   field. Absent means a non-absolute lexical form is a type error. -/
   base : Option String := none
+  /-- Effective boolean value of malformed Boolean and numeric literals. -/
+  ebvVersion : EbvVersion := .v12
 
 /-- Resolve a SERVICE endpoint IRI to the graph it serves. -/
 def EvalEnv.resolveService (env : EvalEnv) (i : Iri) : Option Graph :=
@@ -2204,15 +2244,15 @@ def Expr.evalIn (env : EvalEnv) (mu : Binding) : Expr → EvalResult
 
   -- §17.3 connectives: error-tolerant and error-preserving.
   | .and e1 e2 =>
-      match boolAnd (ebv (Expr.evalIn env mu e1)) (ebv (Expr.evalIn env mu e2)) with
+      match boolAnd (ebvFor env.ebvVersion (Expr.evalIn env mu e1)) (ebvFor env.ebvVersion (Expr.evalIn env mu e2)) with
       | some b => .bool b
       | none => .error
   | .or e1 e2 =>
-      match boolOr (ebv (Expr.evalIn env mu e1)) (ebv (Expr.evalIn env mu e2)) with
+      match boolOr (ebvFor env.ebvVersion (Expr.evalIn env mu e1)) (ebvFor env.ebvVersion (Expr.evalIn env mu e2)) with
       | some b => .bool b
       | none => .error
   | .not e1 =>
-      match boolNot (ebv (Expr.evalIn env mu e1)) with
+      match boolNot (ebvFor env.ebvVersion (Expr.evalIn env mu e1)) with
       | some b => .bool b
       | none => .error
 
@@ -2284,7 +2324,7 @@ def Expr.evalIn (env : EvalEnv) (mu : Binding) : Expr → EvalResult
   -- `if02`: `IF(1/0, false, true)` is unbound), it is not folded to
   -- the else branch.
   | .cond c t e =>
-      match ebv (Expr.evalIn env mu c) with
+      match ebvFor env.ebvVersion (Expr.evalIn env mu c) with
       | some true  => Expr.evalIn env mu t
       | some false => Expr.evalIn env mu e
       | none       => .error
@@ -2508,6 +2548,20 @@ def Expr.evalOpt (env : EvalEnv) (mu : Binding) : Option Expr → Option EvalRes
   | some e => some (Expr.evalIn env mu e)
 
 end
+
+/-- FILTER on a conjunction keeps a row exactly when both operands
+keep it. This corollary survives the different handling of errors. -/
+theorem evalIn_and_filter (env : EvalEnv) (mu : Binding) (a b : Expr) :
+    ebvOrFalse (Expr.evalIn env mu (.and a b)) =
+      (ebvOrFalse (Expr.evalIn env mu a) && ebvOrFalse (Expr.evalIn env mu b)) := by
+  rw [Expr.evalIn, ← ebvFor_filter env.ebvVersion (Expr.evalIn env mu a),
+    ← ebvFor_filter env.ebvVersion (Expr.evalIn env mu b)]
+  generalize ebvFor env.ebvVersion (Expr.evalIn env mu a) = x
+  generalize ebvFor env.ebvVersion (Expr.evalIn env mu b) = y
+  rcases x with _ | ⟨_ | _⟩ <;> rcases y with _ | ⟨_ | _⟩ <;> rfl
+
+#print axioms ebvFor_filter
+#print axioms evalIn_and_filter
 
 /-- Evaluate with no host services — the §17 semantics on its own. -/
 def Expr.eval (mu : Binding) (e : Expr) : EvalResult := Expr.evalIn emptyEnv mu e

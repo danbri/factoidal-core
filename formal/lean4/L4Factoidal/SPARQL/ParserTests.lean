@@ -645,4 +645,25 @@ private def captureRow : Binding := [("_bnode_x", .iri ⟨"urn:c",rfl⟩)]
 #guard (parseSparql "ASK { _:x <urn:p> <urn:b> . _:x <urn:q> <urn:d> }").toOption.map
   (evalAsk emptyEnv captureData) == some false
 end Capture
+
+/-! §17.2.2. FILTER itself discards both false and errors. Negation and
+IF distinguish the two policies on ill-typed literals. The tests enter
+through parsing, so a syntax rejection cannot count as a negative result. -/
+private def askEbv (ver : EbvVersion) (expr : String) : Option Bool :=
+  let q := "PREFIX xsd: <http://www.w3.org/2001/XMLSchema#> ASK { FILTER(" ++ expr ++ ") }"
+  (parseSparql q).toOption.map (evalAsk { ebvVersion := ver } L4Factoidal.RDF.Dataset.empty)
+
+#guard askEbv .v11 "!\"bad\"^^xsd:boolean" == some true
+#guard askEbv .v12 "!\"bad\"^^xsd:boolean" == some false
+#guard askEbv .v11 "IF(\"bad\"^^xsd:integer, false, true)" == some true
+#guard askEbv .v12 "IF(\"bad\"^^xsd:integer, false, true)" == some false
+#guard askEbv .v11 "!(true && \"bad\"^^xsd:decimal)" == some true
+#guard askEbv .v12 "!(true && \"bad\"^^xsd:decimal)" == some false
+#guard askEbv .v11 "!(false || \"bad\"^^xsd:double)" == some true
+#guard askEbv .v12 "!(false || \"bad\"^^xsd:double)" == some false
+#guard askEbv .v11 "!?missing" == some false
+#guard askEbv .v11 "!<urn:a>" == some false
+#guard askEbv .v11 "!\"false\"^^xsd:boolean" == some true
+#guard askEbv .v12 "!\"false\"^^xsd:boolean" == some true
+
 end L4Factoidal.SPARQL

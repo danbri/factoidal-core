@@ -76,6 +76,51 @@ theorem ebvSpec_agrees (v : EvalResult) : ebvSpec v = ebv v := by
   | term t => cases t <;> rfl
   | _ => rfl
 
+/-- SPARQL 1.1 §17.2.2 takes false for an invalid Boolean or numeric
+literal. The two editions agree on every other argument class. This
+specification shares lexical parsing with the default table above. -/
+def ebvSpecFor : EbvVersion → EvalResult → Option Bool
+  | .v12, v => ebvSpec v
+  | .v11, .dec s => some ((numericLexicalEbv xsdDecimal s).getD false)
+  | .v11, .dbl s => some ((numericLexicalEbv xsdDouble s).getD false)
+  | .v11, .term (.literal l) =>
+    if l.val.datatype == xsdBoolean then
+      some ((XSD.parseBooleanLex l.val.lexicalForm).getD false)
+    else if l.val.datatype == xsdString then
+      some (l.val.lexicalForm.length > 0)
+    else if isNumericDatatype l.val.datatype then
+      some ((numericLexicalEbv l.val.datatype l.val.lexicalForm).getD false)
+    else none
+  | .v11, v => ebvSpec v
+
+theorem ebvSpecFor_agrees (version : EbvVersion) (v : EvalResult) :
+    ebvSpecFor version v = ebvFor version v := by
+  cases version with
+  | v12 => exact ebvSpec_agrees v
+  | v11 =>
+    cases v with
+    | dec s => simp only [ebvSpecFor, ebvFor, ebv]; cases numericLexicalEbv xsdDecimal s <;> rfl
+    | dbl s => simp only [ebvSpecFor, ebvFor, ebv]; cases numericLexicalEbv xsdDouble s <;> rfl
+    | term t =>
+      cases t with
+      | literal l =>
+        simp only [ebvSpecFor, ebvFor, ebv]
+        split
+        · rename_i h
+          cases XSD.parseBooleanLex l.val.lexicalForm <;> simp [h]
+        · rename_i h
+          split
+          · rfl
+          · split
+            · rename_i hn
+              cases numericLexicalEbv l.val.datatype l.val.lexicalForm <;> simp [hn]
+            · rename_i hn
+              simp [h, hn]
+      | _ => rfl
+    | _ => rfl
+
+#print axioms ebvSpecFor_agrees
+
 /-- AGREEMENT, determinate rows: where the table gives a Boolean, the
 FILTER fold gives that Boolean. -/
 theorem ebvOrFalse_of_spec_some {v : EvalResult} {b : Bool}
@@ -142,28 +187,28 @@ the table can be lost by a hypothesis that never holds. -/
 
 theorem eval_and_matches_spec (env : EvalEnv) (mu : Binding) (e1 e2 : Expr) :
     Expr.evalIn env mu (.and e1 e2) =
-      (match specAnd (ebvSpec (Expr.evalIn env mu e1))
-                     (ebvSpec (Expr.evalIn env mu e2)) with
+      (match specAnd (ebvSpecFor env.ebvVersion (Expr.evalIn env mu e1))
+                     (ebvSpecFor env.ebvVersion (Expr.evalIn env mu e2)) with
        | some b => .bool b
        | none => .error) := by
-  simp only [Expr.evalIn, ebvSpec_agrees, specAnd_agrees]
+  simp only [Expr.evalIn, ebvSpecFor_agrees, specAnd_agrees]
   rfl
 
 theorem eval_or_matches_spec (env : EvalEnv) (mu : Binding) (e1 e2 : Expr) :
     Expr.evalIn env mu (.or e1 e2) =
-      (match specOr (ebvSpec (Expr.evalIn env mu e1))
-                    (ebvSpec (Expr.evalIn env mu e2)) with
+      (match specOr (ebvSpecFor env.ebvVersion (Expr.evalIn env mu e1))
+                    (ebvSpecFor env.ebvVersion (Expr.evalIn env mu e2)) with
        | some b => .bool b
        | none => .error) := by
-  simp only [Expr.evalIn, ebvSpec_agrees, specOr_agrees]
+  simp only [Expr.evalIn, ebvSpecFor_agrees, specOr_agrees]
   rfl
 
 theorem eval_not_matches_spec (env : EvalEnv) (mu : Binding) (e1 : Expr) :
     Expr.evalIn env mu (.not e1) =
-      (match specNot (ebvSpec (Expr.evalIn env mu e1)) with
+      (match specNot (ebvSpecFor env.ebvVersion (Expr.evalIn env mu e1)) with
        | some b => .bool b
        | none => .error) := by
-  simp only [Expr.evalIn, ebvSpec_agrees, specNot_agrees]
+  simp only [Expr.evalIn, ebvSpecFor_agrees, specNot_agrees]
   rfl
 
 /-- The second F* issue #365 divergence witness, pinned: `true AND
@@ -171,24 +216,27 @@ error` is an error, and the engine signals it rather than folding it to
 a definite Boolean. The second operand is a bare IRI, a type-error EBV
 class. -/
 theorem eval_and_true_error_agrees (env : EvalEnv) (mu : Binding) (i : WfIri) :
-    ebvSpec (Expr.evalIn env mu (.iri i)) = none ∧
-    specAnd (some true) (ebvSpec (Expr.evalIn env mu (.iri i))) = none ∧
-    Expr.evalIn env mu (.and (.boolLit true) (.iri i)) = .error :=
-  ⟨rfl, rfl, rfl⟩
+    ebvSpecFor env.ebvVersion (Expr.evalIn env mu (.iri i)) = none ∧
+    specAnd (some true) (ebvSpecFor env.ebvVersion (Expr.evalIn env mu (.iri i))) = none ∧
+    Expr.evalIn env mu (.and (.boolLit true) (.iri i)) = .error := by
+  simp only [Expr.evalIn]
+  cases env.ebvVersion <;> exact ⟨rfl, rfl, rfl⟩
 
 /-- `false OR error` is an error, by the same reading of the table. -/
 theorem eval_or_false_error_agrees (env : EvalEnv) (mu : Binding) (i : WfIri) :
-    ebvSpec (Expr.evalIn env mu (.iri i)) = none ∧
-    specOr (some false) (ebvSpec (Expr.evalIn env mu (.iri i))) = none ∧
-    Expr.evalIn env mu (.or (.boolLit false) (.iri i)) = .error :=
-  ⟨rfl, rfl, rfl⟩
+    ebvSpecFor env.ebvVersion (Expr.evalIn env mu (.iri i)) = none ∧
+    specOr (some false) (ebvSpecFor env.ebvVersion (Expr.evalIn env mu (.iri i))) = none ∧
+    Expr.evalIn env mu (.or (.boolLit false) (.iri i)) = .error := by
+  simp only [Expr.evalIn]
+  cases env.ebvVersion <;> exact ⟨rfl, rfl, rfl⟩
 
 /-- `fn:not` of an error is an error, not `true`. -/
 theorem eval_not_error_agrees (env : EvalEnv) (mu : Binding) (i : WfIri) :
-    ebvSpec (Expr.evalIn env mu (.iri i)) = none ∧
-    specNot (ebvSpec (Expr.evalIn env mu (.iri i))) = none ∧
-    Expr.evalIn env mu (.not (.iri i)) = .error :=
-  ⟨rfl, rfl, rfl⟩
+    ebvSpecFor env.ebvVersion (Expr.evalIn env mu (.iri i)) = none ∧
+    specNot (ebvSpecFor env.ebvVersion (Expr.evalIn env mu (.iri i))) = none ∧
+    Expr.evalIn env mu (.not (.iri i)) = .error := by
+  simp only [Expr.evalIn]
+  cases env.ebvVersion <;> exact ⟨rfl, rfl, rfl⟩
 
 /-! ## §17.4.1.7 — the value-comparison path
 

@@ -114,15 +114,8 @@ every FILTER of the group is true on that row. -/
 when both operands' are (an error is not true). -/
 theorem ebvOrFalse_and (env : EvalEnv) (row : Binding) (a b : Expr) :
     ebvOrFalse (Expr.evalIn env row (.and a b)) =
-      (ebvOrFalse (Expr.evalIn env row a) && ebvOrFalse (Expr.evalIn env row b)) := by
-  simp only [ebvOrFalse, Expr.evalIn]
-  cases ebv (Expr.evalIn env row a) with
-  | none => cases ebv (Expr.evalIn env row b) with
-    | none => rfl
-    | some y => cases y <;> rfl
-  | some x => cases x <;> cases ebv (Expr.evalIn env row b) with
-    | none => rfl
-    | some y => cases y <;> rfl
+      (ebvOrFalse (Expr.evalIn env row a) && ebvOrFalse (Expr.evalIn env row b)) :=
+  L4Factoidal.SPARQL.evalIn_and_filter env row a b
 
 /-- One FILTER as `lowerWith` evaluates it on a row. -/
 def filterTrue (env : EvalEnv) (active : Graph) (row : Binding) (e : Expr) : Bool :=

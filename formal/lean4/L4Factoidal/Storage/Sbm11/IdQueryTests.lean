@@ -39,12 +39,8 @@ open L4Factoidal.Storage.Sbm11.IdQuery
 /-- A FILTER over `a && b` keeps a row exactly when both conjuncts do. -/
 theorem ebvOrFalse_evalIn_and (env : EvalEnv) (mu : Binding) (a b : Expr) :
     ebvOrFalse (Expr.evalIn env mu (.and a b)) =
-      (ebvOrFalse (Expr.evalIn env mu a) && ebvOrFalse (Expr.evalIn env mu b)) := by
-  rw [Expr.evalIn]
-  unfold ebvOrFalse
-  generalize ebv (Expr.evalIn env mu a) = x
-  generalize ebv (Expr.evalIn env mu b) = y
-  rcases x with _ | ⟨_ | _⟩ <;> rcases y with _ | ⟨_ | _⟩ <;> rfl
+      (ebvOrFalse (Expr.evalIn env mu a) && ebvOrFalse (Expr.evalIn env mu b)) :=
+  L4Factoidal.SPARQL.evalIn_and_filter env mu a b
 
 /-! ## Sample terms -/
 
@@ -52,6 +48,19 @@ def xsdT (s : String) : String := "http://www.w3.org/2001/XMLSchema#" ++ s
 
 def lit? (lex dt : String) (lang : Option String) : Option Term :=
   L4Factoidal.Storage.Sbm11.mkLit lex dt lang none
+
+-- A conjunct that distinguishes the two EBV editions must keep the
+-- caller's environment, even when all variables are present in the index.
+#guard match splitFilter (.not (.var "v")) #["v"] #["v"] with
+  | .ok (ids, rest) => ids.isEmpty && rest.size == 1
+  | .error _ => false
+
+#guard match lit? "bad" (xsdT "boolean") none with
+  | some t =>
+    let cond := Expr.not (.var "v")
+    residualHolds {ebvVersion := .v11} cond [("v", t)] &&
+      !residualHolds {ebvVersion := .v12} cond [("v", t)]
+  | none => false
 
 def iri? (s : String) : Option Term :=
   if h : isIri s = true then some (.iri ⟨s, h⟩) else none
