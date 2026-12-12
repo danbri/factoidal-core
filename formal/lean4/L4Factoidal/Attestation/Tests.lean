@@ -37,7 +37,7 @@ def limited : Except Error α → Bool
   (fun result => result.graph.length == 2)
 #guard answer? (policy "ASK { _:x <urn:p> <urn:b> }") "_:a <urn:p> <urn:b> ." == some true
 
--- User variables cannot capture the engine's rewritten blank-node variables.
+-- v1 policy refuses the former collision pair even though general ASK now accepts it.
 #guard invalid (admitPolicy (policy "ASK { _:x <urn:p> <urn:b> . ?_bnode_x <urn:q> <urn:d> }"))
 #guard invalid (admitPolicy (policy "ASK { <urn:a> <urn:p> _:x . <urn:c> ?_bnode_x <urn:d> }"))
 #guard answer? (policy "ASK { _:x <urn:p> <urn:b> . ?independent <urn:q> <urn:d> }")

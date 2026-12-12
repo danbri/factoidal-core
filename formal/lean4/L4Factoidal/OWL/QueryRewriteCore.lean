@@ -22,7 +22,7 @@ the not-covered list and no alias was added.
 
 A marker bnode can reach the rewriter in two spellings: as a real
 `PatternTerm.bnode`, or as a variable the runner already renamed to
-`_bnode_<id>`. `markerKey` maps both to the same string, which is what
+`syntheticBnodeVar id`. `markerKey` maps both to the same string, which is what
 lets `sameAnonNode` decide whether a subject and an object denote one
 anonymous node.
 
@@ -35,6 +35,7 @@ here changes that; this layer only decides what the operands ARE.
 No `sorry`, no user `axiom`, no `native_decide`.
 -/
 import L4Factoidal.SPARQL.Algebra
+import L4Factoidal.SPARQL.PatternNames
 import L4Factoidal.SPARQL.Expr
 import L4Factoidal.OWL.Vocabulary
 import L4Factoidal.RDFS.Vocabulary
@@ -50,11 +51,11 @@ open L4Factoidal.OWL.RL (owlIntersectionOf owlUnionOf)
 
 /-- The prefix the runner uses when it turns a query bnode into a
 variable. Port of `bnode_var_prefix`. -/
-def bnodeVarPrefix : String := "_bnode_"
+def bnodeVarPrefix : String := syntheticBnodeTag
 
 /-- Recover the bnode id from such a variable, if that is what it is. -/
 def stripBnodePrefix (v : String) : Option String :=
-  if strStartsWith v bnodeVarPrefix then
+  if isSyntheticBnodeVar v then
     some (String.ofList (v.toList.drop bnodeVarPrefix.length))
   else none
 
@@ -221,11 +222,12 @@ private def interBgp : Bgp :=
 #guard extractFlatUnion interBgp "c" == none
 #guard extractFlatIntersection interBgp "nosuch" == none
 
-/-! The `_bnode_` spelling reaches the same key. -/
-#guard stripBnodePrefix "_bnode_c" == some "c"
+/-! The tagged spelling reaches the same key. -/
+#guard stripBnodePrefix (syntheticBnodeVar "c") == some "c"
 #guard stripBnodePrefix "x" == none
-#guard markerKey (PatternTerm.var "_bnode_c") == some "c"
-#guard sameAnonNode (PatternSubject.bnode "c") (PatternTerm.var "_bnode_c") == true
+#guard stripBnodePrefix "_bnode_c" == none
+#guard markerKey (PatternTerm.var (syntheticBnodeVar "c")) == some "c"
+#guard sameAnonNode (PatternSubject.bnode "c") (PatternTerm.var (syntheticBnodeVar "c")) == true
 #guard sameAnonNode (PatternSubject.iri cA) (PatternTerm.iri cA) == false
 
 /-! A truncated collection yields what was collected, not a failure. -/

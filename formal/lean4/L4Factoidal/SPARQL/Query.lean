@@ -79,6 +79,7 @@ Readability contract: every definition cites the SPARQL 1.1 spec
 section it implements.
 -/
 import L4Factoidal.SPARQL.Expr
+import L4Factoidal.SPARQL.PatternNames
 import L4Factoidal.SPARQL.ExprRefinement
 import L4Factoidal.SPARQL.FullText
 import L4Factoidal.RDF.ConciseBoundedDescription
@@ -1565,10 +1566,6 @@ theorem numberRowsTR_go_eq (f : String → Binding → Binding) :
   funext f rows i
   simp [numberRowsTR, numberRowsTR_go_eq]
 
-/-- `is_synthetic_bnode_var`: the variables `QueryPattern.rewriteBnodes`
-(below) invents for WHERE-clause blank nodes. -/
-def isSyntheticBnodeVar (v : VarName) : Bool := "_bnode_".isPrefixOf v
-
 /-- `strip_synthetic_bnode_vars`: drop the rewrite-invented variables
 from every row — what `SELECT *` must do, since §18.2.4 keeps
 WHERE-clause blank nodes out of the user's variable scope. Applied
@@ -1688,15 +1685,14 @@ SPARQL 1.1 §4.1.4: "Blank node labels are scoped to the query … a
 blank node in a query pattern acts as a non-distinguished variable".
 The F* evaluator (`eval_select_query`, via
 `rewrite_query_bnodes_pattern`) makes that literal: every `_:label`
-in the WHERE clause becomes the variable `_bnode_label` before
+in the WHERE clause becomes a tagged binding key `syntheticBnodeVar label` before
 matching, so it matches ANY term rather than only a data blank node
 that happens to carry the same label — and `SELECT *` strips those
 variables again (`strip_synthetic_bnode_vars`) because §18.2.4 puts
 them outside the user's variable scope.
 
 Port of `rewrite_query_bnode_term` / `rewrite_query_bnode_subject` /
-`rewrite_query_bnodes_pattern`. The rewrite itself does not enter
-embedded expressions, SERVICE bodies or VALUES rows.
+`rewrite_query_bnodes_pattern`. The rewrite leaves SERVICE bodies and VALUES rows alone.
 
 An EXISTS body IS an embedded expression, and until 2026-08-26 that
 left a blank node there matching as a constant — the residue of
@@ -1728,16 +1724,16 @@ aggregate's argument (`SUM(IF(EXISTS { … }, 1, 0))`), whose per-row
 solution mapping `evalExprInGroup` does not have.
 https://github.com/danbri/factoidal/issues/639 -/
 
-/-- `rewrite_query_bnode_term`: a blank node becomes `?_bnode_<label>`;
+/-- `rewrite_query_bnode_term`: a blank node gets its own tagged key;
 RDF 1.2 triple-term patterns are rewritten position by position. -/
 def rewriteBnodeTerm : PatternTerm → PatternTerm
-  | .bnode b          => .var ("_bnode_" ++ b)
+  | .bnode b          => .var (syntheticBnodeVar b)
   | .tripleTerm s p o => .tripleTerm (rewriteBnodeTerm s) (rewriteBnodeTerm p) (rewriteBnodeTerm o)
   | pt                => pt
 
 /-- `rewrite_query_bnode_subject`. -/
 def rewriteBnodeSubject : PatternSubject → PatternSubject
-  | .bnode b => .var ("_bnode_" ++ b)
+  | .bnode b => .var (syntheticBnodeVar b)
   | ps       => ps
 
 /-- `rewrite_query_bnode_tp`. -/

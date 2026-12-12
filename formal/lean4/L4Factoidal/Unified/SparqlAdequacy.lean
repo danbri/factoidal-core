@@ -1016,7 +1016,7 @@ the engine no longer needs it.
 `Query.evalSelect` (and `evalAsk`, and `evalConstruct`) runs
 `QueryPattern.rewriteBnodes` before evaluation, so the basic graph
 pattern the algebra ever sees is `b.map rewriteBnodeTriple`: every
-pattern blank node has become the variable `_bnode_<label>`, which is
+pattern blank node has become the tagged key `syntheticBnodeVar label`, which is
 §18.3.1's non-distinguished variable, and §18.2.4's OutScope strip
 (`stripSyntheticBnodeVars`) removes it again from the answer. The
 2026-08-26 repair extended that rewrite to EXISTS bodies
@@ -1091,13 +1091,10 @@ theorem with NO blank-node hypothesis.
 `b.map SPARQL.rewriteBnodeTriple` is what `Query.evalSelect` hands the
 algebra. The two hypotheses are the stage's triple-term guards and
 nothing else: `bgpBnodeFree` has been discharged by
-`bgpBnodeFree_rewriteBnodes`, not assumed. On this statement the
-delimitation of https://github.com/danbri/factoidal/issues/607 is
-closed for the query path, and the iff is a claim about SPARQL 1.1
-§18.3.1 for EVERY pattern, not only blank-node-free ones.
-
-Still NOT claimed here (registry §9): any multiplicity, and
-membership in `evalBgp` on the nose. -/
+`bgpBnodeFree_rewriteBnodes`, not assumed. Both sides refer to the
+rewritten pattern. This establishes neither the correspondence with
+§18.3.1 instance mappings on the original input, nor multiplicities,
+nor exact membership in `evalBgp`. -/
 theorem unified_adequate_bgp_spec (b : SPARQL.Bgp) (g : RDF.Graph)
     (mu : SPARQL.Binding) (hg : RDF.GraphTtFree g) (hb : BgpTtFree b) :
     BgpMatches mu (b.map SPARQL.rewriteBnodeTriple) g ↔
@@ -1356,7 +1353,7 @@ Without these three the `bgpBnodeFree` guard could have been dropped
 by a theorem that says nothing new. `wBbn` is the user's pattern
 `?s <p> _:z`. Against `wG` the RAW pattern matches nothing at all —
 `wG` has no blank node, let alone one labelled `z` — while the
-rewritten pattern `?s <p> ?_bnode_z` matches, with `_bnode_z` bound to
+rewritten pattern matches, with `syntheticBnodeVar "z"` bound to
 the object. That difference is exactly what
 https://github.com/danbri/factoidal/issues/607 was about, and it is
 what `unified_adequate_bgp_spec` now states an iff over. -/
@@ -1365,7 +1362,7 @@ private def wBbn : SPARQL.Bgp :=
   [{ s := .var "s", p := .iri (eIri "p"), o := .bnode "z" }]
 
 private def muBn : SPARQL.Binding :=
-  [("s", .iri (eIri "a")), ("_bnode_z", .iri (eIri "b"))]
+  [("s", .iri (eIri "a")), (SPARQL.syntheticBnodeVar "z", .iri (eIri "b"))]
 
 -- The raw pattern matches NO mapping that the rewritten one matches:
 -- the engine reads `_:z` as a constant, and `wG` carries no blank node.
@@ -1403,7 +1400,7 @@ theorem unified_bgp_bnode_answer_witness :
 theorem unified_bgp_bnode_no_answer :
     ¬ Answers condTrue termEqSchema [rdfToTheorySk wG]
         (sparqlBgpToQuery (wBbn.map SPARQL.rewriteBnodeTriple))
-        [("s", .iri (eIri "b")), ("_bnode_z", .iri (eIri "a"))] := by
+        [("s", .iri (eIri "b")), (SPARQL.syntheticBnodeVar "z", .iri (eIri "a"))] := by
   intro h
   have hm := (unified_adequate_bgp_spec wBbn wG _ wG_ttFree wBbn_ttFree).mpr h
   exact absurd (bgpMatchesCheck_iff.mpr hm) (by decide)

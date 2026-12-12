@@ -173,6 +173,60 @@ theorem expectTok_ok_iff (t : Token) (ts : TStream) :
 /-- `tokensOnlyEof` holds of the empty stream. -/
 theorem tokensOnlyEof_nil : tokensOnlyEof [] = true := rfl
 
+/-! ## SPARQL 1.1 §18.3.1 and §19.8. The actual scanner cannot issue a
+variable that aliases a rewritten blank node. The projection lemma
+concerns any solution row, including the one fed to SELECT * before
+duplicate elimination. -/
+
+private theorem scanWhile_avoids_colon (p : Char → Bool) (hp : p ':' = false)
+    (pos : Nat) (cs acc : List Char) (ha : ':' ∉ acc) :
+    ':' ∉ (scanWhile p pos cs acc).1 := by
+  induction cs generalizing pos acc with
+  | nil => simpa [scanWhile] using ha
+  | cons c cs ih =>
+    rw [scanWhile]
+    split
+    · rename_i hc
+      apply ih
+      have h : ':' ≠ c := by rintro rfl; simp [hp] at hc
+      simp [h, ha]
+    · simpa using ha
+
+theorem scanVarName_visible (pos : Nat) (cs : List Char) :
+    isSyntheticBnodeVar (scanVarName pos cs).1 = false := by
+  apply isSyntheticBnodeVar_false
+  simp only [scanVarName, String.toList_ofList]
+  exact scanWhile_avoids_colon _ (by decide) _ _ _ (by simp)
+
+theorem scanVarName_ne_bnode (pos : Nat) (cs : List Char) (b : String) :
+    (scanVarName pos cs).1 ≠ syntheticBnodeVar b := by
+  intro h
+  have hp := (isSyntheticBnodeVar_iff _).mpr ⟨b, h⟩
+  rw [scanVarName_visible] at hp
+  contradiction
+
+theorem strip_lookup (v : String) (mu : Binding) :
+    (mu.filter fun pair => !isSyntheticBnodeVar pair.1).lookup v =
+      if isSyntheticBnodeVar v then none else List.lookup v mu := by
+  induction mu with
+  | nil => simp
+  | cons x rest ih =>
+    obtain ⟨k, t⟩ := x
+    by_cases hk : v = k
+    · subst k
+      cases hv : isSyntheticBnodeVar v <;> simp [hv, ih]
+    · have hne : (v == k) = false := beq_eq_false_iff_ne.mpr hk
+      cases hv : isSyntheticBnodeVar k <;> simp [List.lookup, hv, ih, hne]
+
+theorem strip_preserves_scanned (pos : Nat) (cs : List Char) (mu : Binding) :
+    let v := (scanVarName pos cs).1
+    (mu.filter fun pair => !isSyntheticBnodeVar pair.1).lookup v = List.lookup v mu := by
+  simp [strip_lookup, scanVarName_visible]
+
+#print axioms scanVarName_ne_bnode
+#print axioms strip_lookup
+#print axioms strip_preserves_scanned
+
 /-! ## The top-level contract
 
 Two properties `parseSparql` establishes for every query it ACCEPTS.

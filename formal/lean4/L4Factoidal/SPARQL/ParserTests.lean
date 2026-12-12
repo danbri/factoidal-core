@@ -617,4 +617,32 @@ sparql12 `codepoint-escapes`). -/
 #guard (parseSparql "ASK { <http://a/abc#def> ?p <#o> }" (some "http://e/doc")).toOption.isSome
 #guard (parseSparql "ASK { <a/b:c> ?p <> }" (some "http://e/doc")).toOption.isSome
 
+/-! §18.3.1. Both pattern instance mappings below bind ?_bnode_x to <urn:c>.
+SELECT * must keep the user variable, hide the existential and retain
+the two distinct witnesses as two occurrences before DISTINCT. -/
+section Capture
+open L4Factoidal.RDF
+
+private def captureData : Dataset :=
+  ⟨[⟨.iri ⟨"urn:a",rfl⟩, ⟨"urn:p",rfl⟩, .iri ⟨"urn:b",rfl⟩⟩,
+    ⟨.iri ⟨"urn:e",rfl⟩, ⟨"urn:p",rfl⟩, .iri ⟨"urn:b",rfl⟩⟩,
+    ⟨.iri ⟨"urn:c",rfl⟩, ⟨"urn:q",rfl⟩, .iri ⟨"urn:d",rfl⟩⟩], []⟩
+
+private def capturePattern := "{ _:x <urn:p> <urn:b> . ?_bnode_x <urn:q> <urn:d> }"
+private def captureSelect (s : String) :=
+  (parseSparql s).toOption.map (evalSelect emptyEnv captureData)
+
+private def captureRow : Binding := [("_bnode_x", .iri ⟨"urn:c",rfl⟩)]
+#guard (parseSparql ("ASK " ++ capturePattern)).toOption.map
+  (evalAsk emptyEnv captureData) == some true
+#guard captureSelect ("SELECT * " ++ capturePattern) ==
+  some (["_bnode_x"], [captureRow, captureRow])
+#guard captureSelect ("SELECT DISTINCT * " ++ capturePattern) ==
+  some (["_bnode_x"], [captureRow])
+#guard captureSelect "SELECT * WHERE { VALUES ?_bnode_x { <urn:c> } }" ==
+  some (["_bnode_x"], [captureRow])
+-- Repeated use of the same pattern label is still a join.
+#guard (parseSparql "ASK { _:x <urn:p> <urn:b> . _:x <urn:q> <urn:d> }").toOption.map
+  (evalAsk emptyEnv captureData) == some false
+end Capture
 end L4Factoidal.SPARQL

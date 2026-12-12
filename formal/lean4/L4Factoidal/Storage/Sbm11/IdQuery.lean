@@ -418,15 +418,25 @@ structure Plan where
 def argOfSubject : PatternSubject → Except String Arg
   | .var v => .ok (.var v)
   | .iri i => .ok (.term (.iri i))
-  | .bnode b => .ok (.var ("_bnode_" ++ b))
+  | .bnode b => .ok (.var (L4Factoidal.SPARQL.syntheticBnodeVar b))
   | .tripleTerm _ _ _ => .error "a triple term pattern (RDF 1.2)"
 
 def argOfTerm : PatternTerm → Except String Arg
   | .var v => .ok (.var v)
   | .iri i => .ok (.term (.iri i))
-  | .bnode b => .ok (.var ("_bnode_" ++ b))
+  | .bnode b => .ok (.var (L4Factoidal.SPARQL.syntheticBnodeVar b))
   | .literal l => .ok (.term (.literal l))
   | .tripleTerm _ _ _ => .error "a triple term pattern (RDF 1.2)"
+
+/-- The id evaluator uses the same blank-node keys as the reference
+SPARQL rewrite, in both subject and term position. -/
+theorem blankNodeKeys (b : BNodeId) :
+    argOfSubject (.bnode b) =
+      argOfSubject (L4Factoidal.SPARQL.rewriteBnodeSubject (.bnode b)) ∧
+    argOfTerm (.bnode b) =
+      argOfTerm (L4Factoidal.SPARQL.rewriteBnodeTerm (.bnode b)) := ⟨rfl, rfl⟩
+
+#print axioms blankNodeKeys
 
 /-- The term a triple-term pattern denotes when it has no variable and no
     blank node in it (a blank node of a query pattern is a variable, SPARQL

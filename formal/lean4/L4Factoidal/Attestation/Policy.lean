@@ -103,13 +103,25 @@ def patternSubjectBnodeVariables (t : PatternSubject) : List String :=
 def triplePatternBnodeVariables (t : TriplePattern) : List String :=
   patternSubjectBnodeVariables t.s ++ patternTermBnodeVariables t.p ++ patternTermBnodeVariables t.o
 
-/-- The existing rewrite uses variable names that a user can also write.
-Refuse collisions until the general query engine uses fresh names. Normal
-blank-node patterns and normal user variables remain admitted. The parser
-separately checks user blank-node label scope across nested groups. -/
+/-- Check actual keys on the admitted AST, independent of the scanner's
+exclusion of the synthetic tag. The parser separately checks blank-node
+label scope across nested groups. -/
 def bnodeRewriteSafe (patterns : Bgp) : Bool :=
   let userVariables := patterns.flatMap triplePatternVariables
   !(patterns.flatMap triplePatternBnodeVariables).any userVariables.contains
+
+/-- The v1 policy historically refuses an explicit `?_bnode_x` when
+`_:x` is in the same admitted pattern list. Keep that *admission*
+constraint stable for the versioned policy. General SPARQL evaluation
+uses disjoint names and has no such restriction. -/
+private def v1BlankNamesAllowed (patterns : Bgp) : Bool :=
+  let vars := patterns.flatMap triplePatternVariables
+  let collides := fun b => vars.contains ("_bnode_" ++ b)
+  let term := fun (t : PatternTerm) => match t with
+    | .bnode b => collides b
+    | _ => false
+  !patterns.any fun t =>
+    (match t.s with | .bnode b => collides b | _ => false) || term t.p || term t.o
 
 /-- At most 64 nested pattern constructors, already below the parser's
 fuel bound. Expressions, paths, subqueries, graph clauses and services
@@ -136,7 +148,7 @@ def admittedAsk (l : Limits) (q : Query) : Bool :=
   modifiersEmpty q.modifier && q.postValues.isNone &&
   match basicPatterns 64 q.pattern with
   | none => false
-  | some ts => ts.length ≤ l.maxPatterns && bnodeRewriteSafe ts
+  | some ts => ts.length ≤ l.maxPatterns && v1BlankNamesAllowed ts && bnodeRewriteSafe ts
 
 def plainRuleTerm : STerm → Bool
   | .var _ | .iri _ | .lit _ => true
