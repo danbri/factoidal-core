@@ -265,4 +265,112 @@ theorem run_checked_continuation (a : Keccak.Acceptance) (c : SecpRecovery.Accep
 #print axioms run_witness_refusal
 #print axioms run_checked_continuation
 
+/-- Kind: executable public guard linkage.
+Says: the combined authenticated witness and raw-byte limit refuses before preflight.
+Does not say: the local byte cap is a consensus rule. -/
+theorem run_combined_bytes_refusal (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List RawEntry) (witnesses : List CallTransaction.WitnessAccount)
+    (input : TransactionList.Input)
+    (hi : input = { parent, child, initialWitnesses := witnesses, transactions := [] })
+    (hc : TransactionList.countFits TransactionList.maxTransactions entries = true)
+    (hf : ¬ entries.foldl (fun acc e => acc + e.fuel) 0 > TransactionList.maxReservedFuel)
+    (hb : ¬ entries.foldl (fun acc e => acc + e.raw.size) 0 > TransactionList.maxInputBytes)
+    (ha : WitnessAdmission.admit a (HeaderRLP.field parent 3) accounts = .ok witnesses)
+    (hCombined : entries.foldl (fun acc e => acc + e.raw.size)
+        (TransactionList.inputBytes input) > TransactionList.maxInputBytes) :
+    run a c parent child accounts entries = .indeterminate none (.frame .resourceLimit) := by
+  subst input
+  simp [run, hc, hf, hb, ha, hCombined] <;> rfl
+
+/-- Kind: executable public guard linkage.
+Says: the actual preflight failure is the non-indexed public refusal.
+Does not say: preflight implements all normative block checks. -/
+theorem run_preflight_refusal (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List RawEntry) (witnesses : List CallTransaction.WitnessAccount)
+    (input : TransactionList.Input)
+    (hi : input = { parent, child, initialWitnesses := witnesses, transactions := [] })
+    (hc : TransactionList.countFits TransactionList.maxTransactions entries = true)
+    (hf : ¬ entries.foldl (fun acc e => acc + e.fuel) 0 > TransactionList.maxReservedFuel)
+    (hb : ¬ entries.foldl (fun acc e => acc + e.raw.size) 0 > TransactionList.maxInputBytes)
+    (ha : WitnessAdmission.admit a (HeaderRLP.field parent 3) accounts = .ok witnesses)
+    (hCombined : ¬ entries.foldl (fun acc e => acc + e.raw.size)
+        (TransactionList.inputBytes input) > TransactionList.maxInputBytes)
+    (reason : TransactionList.Failure)
+    (hp : TransactionList.preflight input true = .error reason) :
+    run a c parent child accounts entries = TransactionList.refusal none reason := by
+  subst input
+  simp [run, hc, hf, hb, ha, hCombined, hp] <;> rfl
+
+/-- Kind: executable public guard linkage.
+Says: a timestamp before Cancun refuses after preflight, regardless of the fee pair.
+Does not say: timestamp alone authenticates a fork. -/
+theorem run_before_cancun_refusal (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List RawEntry) (witnesses : List CallTransaction.WitnessAccount)
+    (input : TransactionList.Input)
+    (hi : input = { parent, child, initialWitnesses := witnesses, transactions := [] })
+    (hc : TransactionList.countFits TransactionList.maxTransactions entries = true)
+    (hf : ¬ entries.foldl (fun acc e => acc + e.fuel) 0 > TransactionList.maxReservedFuel)
+    (hb : ¬ entries.foldl (fun acc e => acc + e.raw.size) 0 > TransactionList.maxInputBytes)
+    (ha : WitnessAdmission.admit a (HeaderRLP.field parent 3) accounts = .ok witnesses)
+    (hCombined : ¬ entries.foldl (fun acc e => acc + e.raw.size)
+        (TransactionList.inputBytes input) > TransactionList.maxInputBytes)
+    (hp : TransactionList.preflight input true = .ok ())
+    (hBefore : HeaderRLP.readNat child 11 < HeaderRLP.cancunTime) :
+    run a c parent child accounts entries = .indeterminate none (.unsupported "outside-cancun-transaction-rules") := by
+  subst input
+  simp [run, hc, hf, hb, ha, hCombined, hp, hBefore] <;> rfl
+
+/-- Kind: executable public guard linkage.
+Says: a timestamp at or after Prague refuses in the admitted Cancun-only path.
+Does not say: a Prague block is consensus-invalid. -/
+theorem run_from_prague_refusal (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List RawEntry) (witnesses : List CallTransaction.WitnessAccount)
+    (input : TransactionList.Input)
+    (hi : input = { parent, child, initialWitnesses := witnesses, transactions := [] })
+    (hc : TransactionList.countFits TransactionList.maxTransactions entries = true)
+    (hf : ¬ entries.foldl (fun acc e => acc + e.fuel) 0 > TransactionList.maxReservedFuel)
+    (hb : ¬ entries.foldl (fun acc e => acc + e.raw.size) 0 > TransactionList.maxInputBytes)
+    (ha : WitnessAdmission.admit a (HeaderRLP.field parent 3) accounts = .ok witnesses)
+    (hCombined : ¬ entries.foldl (fun acc e => acc + e.raw.size)
+        (TransactionList.inputBytes input) > TransactionList.maxInputBytes)
+    (hp : TransactionList.preflight input true = .ok ())
+    (hBefore : ¬ HeaderRLP.readNat child 11 < HeaderRLP.cancunTime)
+    (hAfter : HeaderRLP.readNat child 11 ≥ HeaderRLP.pragueTime) :
+    run a c parent child accounts entries = .indeterminate none (.unsupported "outside-cancun-transaction-rules") := by
+  subst input
+  simp [run, hc, hf, hb, ha, hCombined, hp, hBefore, hAfter] <;> rfl
+
+/-- Kind: executable public guard linkage.
+Says: after the preceding checks, a failed checked fee pair refuses without running entries.
+Does not say: the header pair check is a complete normative validator. -/
+theorem run_fee_pair_refusal (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List RawEntry) (witnesses : List CallTransaction.WitnessAccount)
+    (input : TransactionList.Input)
+    (hi : input = { parent, child, initialWitnesses := witnesses, transactions := [] })
+    (hc : TransactionList.countFits TransactionList.maxTransactions entries = true)
+    (hf : ¬ entries.foldl (fun acc e => acc + e.fuel) 0 > TransactionList.maxReservedFuel)
+    (hb : ¬ entries.foldl (fun acc e => acc + e.raw.size) 0 > TransactionList.maxInputBytes)
+    (ha : WitnessAdmission.admit a (HeaderRLP.field parent 3) accounts = .ok witnesses)
+    (hCombined : ¬ entries.foldl (fun acc e => acc + e.raw.size)
+        (TransactionList.inputBytes input) > TransactionList.maxInputBytes)
+    (hp : TransactionList.preflight input true = .ok ())
+    (hBefore : ¬ HeaderRLP.readNat child 11 < HeaderRLP.cancunTime)
+    (hAfter : ¬ HeaderRLP.readNat child 11 ≥ HeaderRLP.pragueTime)
+    (err : HeaderRLP.Error)
+    (hFees : HeaderRLP.checkedFeePair a parent child = .error err) :
+    run a c parent child accounts entries = .indeterminate none (.unsupported "header-pair-refused") := by
+  subst input
+  simp [run, hc, hf, hb, ha, hCombined, hp, hBefore, hAfter, hFees] <;> rfl
+
+#print axioms run_combined_bytes_refusal
+#print axioms run_preflight_refusal
+#print axioms run_before_cancun_refusal
+#print axioms run_from_prague_refusal
+#print axioms run_fee_pair_refusal
+
 end EVMCleanroom.SignedTransaction

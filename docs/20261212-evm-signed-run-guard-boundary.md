@@ -1,0 +1,5 @@
+# Signed public runner guard equations — 12 December 2026
+
+Scope: proof-only continuation of [PR 1639](https://github.com/danbri/factoidal-core/pull/1639) at fdbb4e496fac4de2b54785aed8f02723e27daeec; [issue 1223](https://github.com/danbri/factoidal-core/issues/1223). The prior hosted job 150570882695 passed 15 actual axiom reports and 210 native serialized cases. Five new conditional equations cover the remaining guard branches of the actual SignedTransaction.run, not normative header validation. Existing executable code and runtime boundary are unchanged.
+
+Static reversal checks passed on both modified source files. Independent abstract guard-order diagnostic: 256 truth-table comparisons, omission mutations detected 16/8/4/2/1; not a Lean kernel or native test. The hosted workflow must compile all 20 statements, check actual axiom reports and retain every existing native comparison. No local Lean compiler or shared build access. No new protocol implementation or dependency. Main integration remains separate and blocked.
