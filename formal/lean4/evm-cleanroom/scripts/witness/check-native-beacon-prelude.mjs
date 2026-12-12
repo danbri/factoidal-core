@@ -547,11 +547,40 @@ try {
     assert.equal(actual.receipts,bounded[i].transactions.length);
     boundedStandalone++;
   }
-  for(const n of [15,16]) {
-    assert.deepEqual(run(replayMode,statefulRequest(boundedRequests.slice(0,n))),{
-      status:'replay-checked',blocks:n,lastBlockHash:bounded[n-1].blockHash,stateRoot:bounded[n-1].childHeader[3]});
-    boundedReplay++;
+  function checkReplayContinuity(assert, runReplay, rows, expected) {
+    assert.equal(rows.length,16);
+    assert.equal(expected.length,16);
+    const copy=()=>JSON.parse(JSON.stringify(rows));
+    const verdict=n=>({status:'replay-checked',blocks:n,
+      lastBlockHash:expected[n-1].blockHash,stateRoot:expected[n-1].childHeader[3]});
+    let prefixes=0,staleWitnesses=0,conflictingParents=0;
+    for(let n=1;n<=rows.length;n++) {
+      assert.deepEqual(runReplay(rows.slice(0,n)),verdict(n));
+      prefixes++;
+    }
+    for(let i=1;i<rows.length;i++) {
+      assert.notEqual(expected[i].parentHeader[3],expected[i-1].parentHeader[3]);
+      const stale=copy();
+      stale[i].accounts=stale[i-1].accounts;
+      const result=runReplay(stale);
+      assert.deepEqual(Object.keys(result).sort(),['failure','index','status']);
+      assert.equal(result.status,'replay-refused',JSON.stringify(result));
+      assert.equal(result.index,i,JSON.stringify(result));
+      assert.equal(result.failure.status,'indeterminate',JSON.stringify(result));
+      staleWitnesses++;
+    }
+    const conflicting=copy();
+    for(const row of conflicting.slice(1)) {
+      row.parentHeaderRlp='80';
+      row.expectedParentHash='00'.repeat(32);
+    }
+    assert.deepEqual(runReplay(conflicting),verdict(rows.length));
+    conflictingParents++;
+    return {prefixes,staleWitnesses,conflictingParents};
   }
+  const replayContinuity=checkReplayContinuity(assert,xs=>run(replayMode,statefulRequest(xs)),boundedRequests,bounded);
+  boundedReplay=replayContinuity.prefixes;
+  assert.deepEqual(replayContinuity,{prefixes:16,staleWitnesses:15,conflictingParents:1});
   const boundedBad=structuredClone(boundedRequests);
   boundedBad[15].blockHash='00'.repeat(32);
   const boundedFailure=run(replayMode,statefulRequest(boundedBad));
@@ -564,7 +593,7 @@ try {
   assert.deepEqual(run(replayMode,statefulRequest([...boundedRequests,{}])),
     {status:'indeterminate',reason:'replay-resource-limit'});
   boundedControls++;
-  assert.equal(boundedStandalone,16); assert.equal(boundedReplay,2); assert.equal(boundedControls,2);
+  assert.equal(boundedStandalone,16); assert.equal(boundedReplay,16); assert.equal(boundedControls,2);
   // Test the first-refusal contract at every supported row index.
   function checkReplayRefusalMatrix(assert, runReplay, rows) {
     assert.equal(rows.length,16);
@@ -715,5 +744,5 @@ try {
   assert.equal(signedSuccessorReplay,2);
   assert.equal(signedSuccessorControls,2);
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,boundedStandalone,boundedReplay,boundedControls,replayRefusalMatrix,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,boundedStandalone,boundedReplay,boundedControls,replayContinuity,replayRefusalMatrix,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
