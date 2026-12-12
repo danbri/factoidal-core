@@ -406,7 +406,7 @@ const args=process.argv.slice(2);
 
 // Independent full-block commitment oracle for two orders of the same
 // synthetic signed envelopes. Only parent proofs enter the native runner.
-async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false,withStorage=false,clearStorage=false) {
+async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false,withStorage=false,clearStorage=false,kinds=[2,2]) {
   const {default:assert}=await import('node:assert/strict');
   const {RLP,bytes,hex,nat,fixed,keccak,bytesToBigInt,ecrecover,publicToAddress,
     buildStateWitness,checkStateWitness,MerklePatriciaTrie,checkSources}=await import('./oracle.mjs');
@@ -414,6 +414,9 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
   assert(!reverts||withLog||withStorage);
   assert(!(withLog&&withStorage));
   assert(!clearStorage||withStorage);
+  const mixed=kinds.join(',')!=='2,2';
+  assert(!mixed||(!withLog&&!reverts&&!withStorage&&!clearStorage&&
+    (kinds.join(',')==='0,1'||kinds.join(',')==='1,0')));
   const runtime=clearStorage?(reverts?'5f6002555f5ffd':'5f6002555f5ff3'):withStorage?(reverts?'602b6002555f5ffd':'602b6002555f5ff3'):withLog?(reverts?'602a5f52600160205fa160205ffd':'602a5f52600160205fa160205ff3'):'602a5f5260205ff3';
   const initcode=(withStorage?'602a600255':'')+(clearStorage?'66'+runtime+'5f5260076019f3':withLog?'6d'+runtime+'5f52600e6012f3':'67'+runtime+'5f5260086018f3');
   assert.equal(bytes(runtime).length,clearStorage?7:withLog?14:8);
@@ -430,19 +433,50 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
   const executedCallGas=clearStorage?clearGrossGas-(reverts?0n:clearRefund):withStorage?21000n+2100n+2900n+3n+3n+2n+2n:21016n+(withLog?3n+3n+2n+375n+375n+8n*32n:0n);
   assert.equal(createGas,clearStorage?76845n:withStorage?77061n:withLog?56171n:54875n);
   assert.equal(executedCallGas,clearStorage?(reverts?26009n:21209n):withStorage?26010n:withLog?22030n:21016n);
-  function envelope(to,value,data) {
+  function envelope(to,value,data,kind) {
     const fields=RLP.decode(bytes(seed.transactions[0].rawHex).slice(1));
     fields[1]=nat(0); fields[2]=nat(1); fields[3]=nat(3); fields[4]=nat(100000);
     fields[5]=to===null?bytes(''):fixed(to,20);
     fields[6]=nat(value); fields[7]=bytes(data); fields[8]=[];
-    const signing=Uint8Array.from([2,...RLP.encode(fields.slice(0,9))]);
-    const sender=bytesToBigInt(publicToAddress(ecrecover(keccak(signing),bytesToBigInt(fields[9])+27n,
-      fixed(bytesToBigInt(fields[10]),32),fixed(bytesToBigInt(fields[11]),32))));
-    return {sender,raw:Uint8Array.from([2,...RLP.encode(fields)])};
+    const parity=bytesToBigInt(fields[9]), r=fields[10], s=fields[11];
+    let signing,raw,member;
+    if(kind===0) {
+      // EIP-155 chain 1: legacy list body, v = 35 + 2*chain + parity.
+      const body=[fields[1],fields[3],fields[4],fields[5],fields[6],fields[7]];
+      signing=RLP.encode([...body,nat(1),nat(0),nat(0)]);
+      member=[...body,nat(37n+parity),r,s];
+      raw=RLP.encode(member);
+    } else if(kind===1) {
+      // EIP-2930: prefix 01, no dynamic priority fee field.
+      const body=[fields[0],fields[1],fields[3],fields[4],fields[5],fields[6],fields[7],fields[8]];
+      signing=Uint8Array.from([1,...RLP.encode(body)]);
+      raw=Uint8Array.from([1,...RLP.encode([...body,fields[9],r,s])]);
+      member=raw;
+    } else {
+      assert.equal(kind,2);
+      signing=Uint8Array.from([2,...RLP.encode(fields.slice(0,9))]);
+      raw=Uint8Array.from([2,...RLP.encode(fields)]);
+      member=raw;
+    }
+    // Recover from fixed synthetic r/s; no signing key or network.
+    const sender=bytesToBigInt(publicToAddress(ecrecover(keccak(signing),parity+27n,
+      fixed(bytesToBigInt(r),32),fixed(bytesToBigInt(s),32))));
+    assert.equal(hex(RLP.encode(member))===hex(raw),kind===0);
+    return {sender,raw,member,kind};
   }
-  const creation=envelope(null,7,initcode);
+  const creation=envelope(null,7,initcode,kinds[0]);
   const target=bytesToBigInt(keccak(RLP.encode([fixed(creation.sender,20),nat(0)])).slice(12));
-  const call=envelope(target,0,'');
+  const call=envelope(target,0,'',kinds[1]);
+  // Separately generated known answers for the four recovery domains.
+  // Python RLP, libnettle Keccak permutation and OpenSSL ECDSA verification.
+  if(mixed) {
+    const pins={
+      '0,1':['68890c86853bb4162b8c5f090018400e8a27bde3','95f23bc020834d7192c37973e7b10fcf487643d3','ddc0ceee7f194a808183def91b0bbc000f4b01cd',94,101],
+      '1,0':['3077592b7569af194d51121fa9657d98594b3ae1','3eb86c9e468b3da895ad1c3dfaa8996cdf21c737','9f71b2a10d48e890a8086a980690cd97b06210f3',97,98]
+    };
+    assert.deepEqual([hex(fixed(creation.sender,20)),hex(fixed(call.sender,20)),
+      hex(fixed(target,20)),creation.raw.length,call.raw.length],pins[kinds.join(',')]);
+  }
   const beacon=BigInt('0x000F3df6D732807Ef1319fB7B8bB8522d0Beac02');
   assert.equal(new Set([creation.sender,call.sender,target,196n,beacon]).size,5);
   const record=(address,exists,balance,nonce,codeHex='',storage=[])=>({address:String(address),exists,
@@ -462,7 +496,7 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
   }
   const roots=[];
   for(const reverse of [false,true]) {
-    const id=(reverse?'wire-call-before-creation':'wire-creation-before-call')+(clearStorage?(reverts?'-storage-clear-revert':'-storage-clear'):withStorage?(reverts?'-storage-revert':'-storage'):reverts?'-log1-revert':withLog?'-log1':'');
+    const id=(reverse?'wire-call-before-creation':'wire-creation-before-call')+(clearStorage?(reverts?'-storage-clear-revert':'-storage-clear'):withStorage?(reverts?'-storage-revert':'-storage'):reverts?'-log1-revert':withLog?'-log1':'')+(mixed?'-kinds-'+kinds.join('-'):'');
     const ordered=reverse?[call,creation]:[creation,call];
     const callGas=reverse?21000n:executedCallGas, total=createGas+callGas;
     const final=[record(creation.sender,true,balance-3n*createGas-7n,1),
@@ -487,15 +521,21 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
     const logs=reverted?[]:emitted;
     const bloom=reverted?new Uint8Array(256):emittedBloom;
     assert.equal(bloom.some(x=>x!==0),withLog&&!reverse&&!reverts);
-    const receipt=(gas,receiptBloom=new Uint8Array(256),receiptLogs=[],status=1)=>
-      Uint8Array.from([2,...RLP.encode([nat(status),nat(gas),receiptBloom,receiptLogs])]);
-    const firstReceipt=receipt(reverse?callGas:createGas);
-    const receiptsRoot=await orderedRoot([firstReceipt,receipt(total,bloom,logs,reverted?0:1)]);
+    const receipt=(gas,receiptBloom=new Uint8Array(256),receiptLogs=[],status=1,kind=2)=>{
+      const body=RLP.encode([nat(status),nat(gas),receiptBloom,receiptLogs]);
+      return kind===0?body:Uint8Array.from([kind,...body]);
+    };
+    const firstGas=reverse?callGas:createGas;
+    const firstReceipt=receipt(firstGas,undefined,[],1,ordered[0].kind);
+    const secondReceipt=receipt(total,bloom,logs,reverted?0:1,ordered[1].kind);
+    const receiptsRoot=await orderedRoot([firstReceipt,secondReceipt]);
     const child=seed.childHeader.map(bytes);
     child[0]=bytes(parentHash);child[3]=bytes(post.stateRoot);
     child[4]=bytes(transactionRoot);child[5]=bytes(receiptsRoot);
     child[6]=bloom;child[10]=nat(total);
-    const encode=header=>hex(RLP.encode([header,ordered.map(x=>x.raw),[],[]]));
+    // The trie values are raw envelopes, but the block list contains an
+    // actual nested RLP list for legacy and a byte string for typed txs.
+    const encode=header=>hex(RLP.encode([header,ordered.map(x=>x.member),[],[]]));
     const expected={status:'beacon-prelude-withdrawals-bound-checked',stateRoot:post.stateRoot,
       transactionRoot,receiptsRoot,logsBloom:hex(child[6]),withdrawalsRoot:hex(child[16]),receipts:2};
     const request={schemaVersion:7,parentHeaderRlp:hex(parentRlp),blockRlp:encode(child),
@@ -503,6 +543,19 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
       transactionFuels:['1000','1000'],accounts:witness.accounts};
     cases.push({id,request,expected});
     roots.push(expected);
+    if(mixed) {
+      // Commit a structurally plausible receipt trie with the first receipt
+      // encoded using the other envelope kind. The block hash is updated.
+      const wrongKind=ordered[0].kind===0?1:0;
+      const wrongReceipt=receipt(firstGas,undefined,[],1,wrongKind);
+      const wrongRoot=await orderedRoot([wrongReceipt,secondReceipt]);
+      assert.notEqual(wrongRoot,receiptsRoot);
+      const changed=child.map(x=>x.slice());changed[5]=bytes(wrongRoot);
+      const mutated={...request,blockRlp:encode(changed),blockHash:hex(keccak(RLP.encode(changed)))};
+      assert.notEqual(mutated.blockHash,request.blockHash);
+      cases.push({id:id+'-wrong-receipt-kind',request:mutated,
+        expected:{status:'commitment-refused',reason:'receiptRootMismatch'}});
+    }
     if(withStorage) {
       // Commit the opposite slot value in an otherwise identical authenticated poststate.
       const wrong=structuredClone(final);
@@ -568,6 +621,8 @@ if(!(args.length===1&&args[0]==='--selftest')) {
   await appendOrderedCreationCases(cases,f3,false,true,true);
   await appendOrderedCreationCases(cases,f3,false,false,true,true);
   await appendOrderedCreationCases(cases,f3,false,true,true,true);
+  await appendOrderedCreationCases(cases,f3,false,false,false,false,[0,1]);
+  await appendOrderedCreationCases(cases,f3,false,false,false,false,[1,0]);
 }
 if(new Set(cases.map(c=>c.id)).size!==cases.length)throw Error("duplicate case ID");
 const verification={comparator:selftest(cases),runner:runnerSelftest(cases)};
