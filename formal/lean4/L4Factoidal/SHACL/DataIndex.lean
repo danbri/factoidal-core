@@ -140,46 +140,34 @@ theorem objectsOfTermIx_eq {ix : DataIndex} {g : Graph} (h : ix.Coherent g)
 
 /-! ## §1.4 SHACL instance through the index -/
 
-def directSupersIx (ix : DataIndex) (g : Graph) (c : WfIri) : List WfIri :=
-  (ix.objectsOf g (.iri c) rdfsSubClassOf).filterMap fun t =>
-    match t with
-    | .iri d => some d
-    | _ => none
+def directSupersIx (ix : DataIndex) (g : Graph) (c : Term) : List Term :=
+  objectsOfTermIx ix g c rdfsSubClassOf
 
-def superClassesStepIx (ix : DataIndex) (g : Graph) (cs : List WfIri) : List WfIri :=
+def superClassesStepIx (ix : DataIndex) (g : Graph) (cs : List Term) : List Term :=
   addNew cs (cs.flatMap (directSupersIx ix g))
 
-def superClassesFuelIx (ix : DataIndex) (g : Graph) : List WfIri → Nat → List WfIri
+def superClassesFuelIx (ix : DataIndex) (g : Graph) : List Term → Nat → List Term
   | cs, 0 => cs
   | cs, fuel + 1 =>
     let cs' := superClassesStepIx ix g cs
     if cs'.length ≤ cs.length then cs else superClassesFuelIx ix g cs' fuel
 
-def superClassesIx (ix : DataIndex) (g : Graph) (c : WfIri) : List WfIri :=
+def superClassesIx (ix : DataIndex) (g : Graph) (c : Term) : List Term :=
   superClassesFuelIx ix g [c] (ix.length g + 1)
 
 def isShaclInstanceIx (ix : DataIndex) (g : Graph) (n : Term) (c : WfIri) : Bool :=
-  match n.toSubject? with
-  | none => false
-  | some s =>
-    (ix.objectsOf g s rdfType).any fun t =>
-      match t with
-      | .iri ti => (superClassesIx ix g ti).contains c
-      | _ => false
+  (objectsOfTermIx ix g n rdfType).any fun t => (superClassesIx ix g t).contains (.iri c)
 
-theorem directSupersIx_eq {ix : DataIndex} {g : Graph} (h : ix.Coherent g) (c : WfIri) :
-    directSupersIx ix g c = directSupers g c := by
-  unfold directSupersIx directSupers
-  rw [DataIndex.objectsOf_eq h]
-  rfl
+theorem directSupersIx_eq {ix : DataIndex} {g : Graph} (h : ix.Coherent g) (c : Term) :
+    directSupersIx ix g c = directSupers g c := objectsOfTermIx_eq h c rdfsSubClassOf
 
 theorem superClassesStepIx_eq {ix : DataIndex} {g : Graph} (h : ix.Coherent g)
-    (cs : List WfIri) : superClassesStepIx ix g cs = superClassesStep g cs := by
+    (cs : List Term) : superClassesStepIx ix g cs = superClassesStep g cs := by
   have : directSupersIx ix g = directSupers g := funext (directSupersIx_eq h)
   simp [superClassesStepIx, superClassesStep, this]
 
 theorem superClassesFuelIx_eq {ix : DataIndex} {g : Graph} (h : ix.Coherent g) :
-    ∀ (cs : List WfIri) (fuel : Nat),
+    ∀ (cs : List Term) (fuel : Nat),
       superClassesFuelIx ix g cs fuel = superClassesFuel g cs fuel
   | _, 0 => by simp [superClassesFuelIx, superClassesFuel]
   | cs, fuel + 1 => by
@@ -188,7 +176,7 @@ theorem superClassesFuelIx_eq {ix : DataIndex} {g : Graph} (h : ix.Coherent g) :
       · rfl
       · exact superClassesFuelIx_eq h _ fuel
 
-theorem superClassesIx_eq {ix : DataIndex} {g : Graph} (h : ix.Coherent g) (c : WfIri) :
+theorem superClassesIx_eq {ix : DataIndex} {g : Graph} (h : ix.Coherent g) (c : Term) :
     superClassesIx ix g c = superClasses g c := by
   simp [superClassesIx, superClasses, superClassesFuelIx_eq h, DataIndex.length_eq h]
 
@@ -196,11 +184,6 @@ theorem isShaclInstanceIx_eq {ix : DataIndex} {g : Graph} (h : ix.Coherent g)
     (n : Term) (c : WfIri) : isShaclInstanceIx ix g n c = isShaclInstance g n c := by
   have hs : superClassesIx ix g = superClasses g := funext (superClassesIx_eq h)
   unfold isShaclInstanceIx isShaclInstance
-  cases n.toSubject? with
-  | none => rfl
-  | some s =>
-      dsimp only
-      rw [DataIndex.objectsOf_eq h, hs]
-      rfl
+  rw [objectsOfTermIx_eq h, hs]
 
 end L4Factoidal.SHACL

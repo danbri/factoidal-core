@@ -533,21 +533,18 @@ of rdfs:Class in SG") and sh:closed sh:ByTypes (§ClosedConstraintComponent,
 "S is a SHACL instance of rdfs:Class in the shapes graph") read the
 SHACL-instance relation of the SHAPES graph. -/
 
-/-- The direct rdfs:subClassOf superclasses of `c` (IRI objects only). -/
-def directSupers (g : Graph) (c : WfIri) : List WfIri :=
-  (objectsOf g (.iri c) rdfsSubClassOf).filterMap fun t =>
-    match t with
-    | .iri d => some d
-    | _ => none
+/-- All direct superclasses of an RDF node, including blank nodes. -/
+def directSupers (g : Graph) (c : Term) : List Term :=
+  objectsOfTerm g c rdfsSubClassOf
 
 /-- Append the elements of `xs` not already in `acc`, in order. -/
-def addNew (acc : List WfIri) : List WfIri → List WfIri
+def addNew (acc : List Term) : List Term → List Term
   | [] => acc
-  | d :: rest => addNew (if acc.contains d then acc else acc ++ [d]) rest
+  | d :: rest => addNew (if acc.any (·.eqb d) then acc else acc ++ [d]) rest
 
 /-- One step of the rdfs:subClassOf closure: add every direct
 superclass of every class in `cs`. -/
-def superClassesStep (g : Graph) (cs : List WfIri) : List WfIri :=
+def superClassesStep (g : Graph) (cs : List Term) : List Term :=
   addNew cs (cs.flatMap (directSupers g))
 
 /-- The SHACL superclasses of `c` (reflexive, transitive), computed
@@ -555,26 +552,19 @@ as a fixpoint: stop when a step adds nothing. The fuel bounds the
 number of steps; each productive step adds a class that is the object
 of some rdfs:subClassOf triple, so `g.length + 1` steps always reach
 the fixpoint (`ShaclTheorems.lean`, `superClasses_complete`). -/
-def superClassesFuel (g : Graph) : List WfIri → Nat → List WfIri
+def superClassesFuel (g : Graph) : List Term → Nat → List Term
   | cs, 0 => cs
   | cs, fuel + 1 =>
     let cs' := superClassesStep g cs
     if cs'.length ≤ cs.length then cs else superClassesFuel g cs' fuel
 
-def superClasses (g : Graph) (c : WfIri) : List WfIri :=
+def superClasses (g : Graph) (c : Term) : List Term :=
   superClassesFuel g [c] (g.length + 1)
 
-/-- §1.4: `n` is a SHACL instance of `c` iff some rdf:type of `n` is a
-SHACL subclass of `c` (rdfs:subClassOf*, reflexive), in the data graph
-only. -/
+/-- SHACL §1.4 includes directly asserted types and every superclass of
+each type. The IRI constraint applies only to the parameter. -/
 def isShaclInstance (g : Graph) (n : Term) (c : WfIri) : Bool :=
-  match n.toSubject? with
-  | none => false
-  | some s =>
-    (objectsOf g s rdfType).any fun t =>
-      match t with
-      | .iri ti => (superClasses g ti).contains c
-      | _ => false
+  (objectsOfTerm g n rdfType).any fun t => (superClasses g t).contains (.iri c)
 
 /-- "SHACL instance of rdfs:Class in the shapes graph". `sh:ShapeClass`
 counts (§implicit-targetClass: "The class sh:ShapeClass is an

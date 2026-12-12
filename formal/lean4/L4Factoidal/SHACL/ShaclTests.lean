@@ -101,6 +101,25 @@ def classDoc : String :=
 #guard isShaclInstance (ttl classDoc) (.iri (exIri "x")) (exIri "Sub") == true
 #guard isShaclInstance (ttl classDoc) (.iri (exIri "y")) (exIri "Super") == false
 
+/-! ### §§1.4, 2.1.3, 4.1.1 — blank nodes in SHACL type paths -/
+
+def blankClassData : String :=
+  "ex:x a _:k . _:k rdfs:subClassOf ex:Super . " ++
+  "ex:y a ex:Sub . ex:Sub rdfs:subClassOf _:m . _:m rdfs:subClassOf _:k, ex:Sub . " ++
+  "ex:z a _:other . _:other rdfs:subClassOf _:other ."
+
+-- A directly asserted blank-node type and a later blank-node superclass.
+-- The disconnected cycle is a negative control in both directions.
+#guard isShaclInstance (ttl blankClassData) (.iri (exIri "x")) (exIri "Super")
+#guard isShaclInstance (ttl blankClassData) (.iri (exIri "y")) (exIri "Super")
+#guard !isShaclInstance (ttl blankClassData) (.iri (exIri "z")) (exIri "Super")
+#guard (run (blankClassData ++
+  "ex:S a sh:NodeShape ; sh:targetNode ex:x, ex:y, ex:z ; sh:class ex:Super .")).results.map
+    (·.focus) == [.iri (exIri "z")]
+#guard (run (blankClassData ++
+  "ex:S a sh:NodeShape ; sh:targetClass ex:Super ; sh:nodeKind sh:BlankNode .")).results.map
+    (·.focus) == [.iri (exIri "x"), .iri (exIri "y")]
+
 /-! ### §2.1.3.1 implicit class target -/
 
 def implicitDoc : String :=
@@ -252,6 +271,18 @@ def qualifiedDoc : String :=
   "ex:h ex:digit ex:f1, ex:f2, ex:f3, ex:ft . ex:f1 a ex:Finger . ex:f2 a ex:Finger . ex:f3 a ex:Finger . ex:ft a ex:Finger, ex:Thumb ."
 
 #guard components (run qualifiedDoc) == [shQualifiedMinCountCC, shQualifiedMinCountCC]
+
+-- §4.7.2 subtracts the current qualified shape from the sibling set.
+-- Reusing it through another property must not exclude a conforming value.
+def reusedQualifiedDoc : String :=
+  "ex:S a sh:NodeShape ; sh:targetNode ex:x, ex:y ; sh:property ex:P, ex:Q . " ++
+  "ex:P sh:path ex:p ; sh:qualifiedValueShape ex:C ; sh:qualifiedMinCount 1 ; " ++
+  "sh:qualifiedValueShapesDisjoint true . " ++
+  "ex:Q sh:path ex:q ; sh:qualifiedValueShape ex:C ; sh:qualifiedMinCount 0 . " ++
+  "ex:C a sh:NodeShape ; sh:nodeKind sh:IRI . ex:x ex:p ex:i . ex:y ex:p \"literal\" ."
+
+#guard (run reusedQualifiedDoc).results.map (·.focus) == [.iri (exIri "y")]
+#guard components (run reusedQualifiedDoc) == [shQualifiedMinCountCC]
 
 /-! ### §4.6.4 sh:xone, §4.8.2 sh:hasValue, §4.8.3 sh:in, §4.4.4 sh:languageIn -/
 

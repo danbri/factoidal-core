@@ -35,10 +35,8 @@ validator, with SHACL 1.2 conformance checking.
     `Spec.AggConforms` stated through `Spec.Conforms`.
 
 Places where the specification names the engine rather than restating
-it, so that the equivalence there is by definition: the count of
-conforming value nodes for `sh:qualifiedValueShape` (`qualifyingCount`),
-the number of matching shapes for `sh:xone` (the filter over
-`collectShapeViolations`), the SHACL list reading (`shaclListMembers`),
+it, so that the equivalence there is by definition: the SHACL list
+reading (`shaclListMembers`),
 the sh:uniqueValuesFor key (`uvfKey`, `keyEq`) and target table
 (`ValidationEnv.targetsOf`), the sh:closed sh:ByTypes property table
 (computed at decode time from the shapes graph), the node-expression
@@ -110,16 +108,6 @@ theorem notOf_flips (env : ValidationEnv) (g : Graph) (sg : List Shape) (v : Ter
 
 /-! ## §1.4 SHACL instance: the closure walk is sound and complete -/
 
-namespace Spec
-
-theorem SubClassOf.trans {g : Graph} {a b c : WfIri}
-    (h1 : SubClassOf g a b) (h2 : SubClassOf g b c) : SubClassOf g a c := by
-  induction h1 with
-  | refl => exact h2
-  | step h _ ih => exact SubClassOf.step h (ih h2)
-
-end Spec
-
 /-- Membership in `objectsOf` is membership of the triple. -/
 theorem mem_objectsOf_iff (g : Graph) (s : Subject) (p : WfIri) (o : Term) :
     o ∈ objectsOf g s p ↔ ({ s := s, p := p, o := o } : Triple) ∈ g := by
@@ -131,20 +119,27 @@ theorem mem_objectsOf_iff (g : Graph) (s : Subject) (p : WfIri) (o : Term) :
   · intro h
     exact ⟨_, ⟨h, rfl, rfl⟩, rfl⟩
 
-theorem mem_directSupers_iff (g : Graph) (c d : WfIri) :
-    d ∈ directSupers g c ↔
-      ({ s := .iri c, p := rdfsSubClassOf, o := .iri d } : Triple) ∈ g := by
-  unfold directSupers
-  simp only [List.mem_filterMap]
+/-- Graph scan agrees with an edge of the original graph. -/
+theorem mem_objectsOfTerm_iff (g : Graph) (x : Term) (p : WfIri) (y : Term) :
+    y ∈ objectsOfTerm g x p ↔ Spec.Edge g x p y := by
   constructor
-  · rintro ⟨t, ht, hd⟩
-    cases t <;> simp at hd
-    subst hd
-    exact (mem_objectsOf_iff ..).mp ht
   · intro h
-    exact ⟨.iri d, (mem_objectsOf_iff ..).mpr h, rfl⟩
+    cases x with
+    | iri i => exact ⟨.iri i, rfl, (mem_objectsOf_iff ..).mp h⟩
+    | bnode n => exact ⟨.bnode n, rfl, (mem_objectsOf_iff ..).mp h⟩
+    | _ => simp [objectsOfTerm, Term.toSubject?] at h
+  · rintro ⟨s, rfl, h⟩
+    cases s <;> exact (mem_objectsOf_iff ..).mpr h
 
-theorem mem_addNew_iff (acc xs : List WfIri) (x : WfIri) :
+theorem mem_directSupers_iff (g : Graph) (c d : Term) :
+    d ∈ directSupers g c ↔ Spec.Edge g c rdfsSubClassOf d :=
+  mem_objectsOfTerm_iff g c rdfsSubClassOf d
+
+private theorem seen_iff_mem {xs : List Term} {t : Term} :
+    xs.any (·.eqb t) = true ↔ t ∈ xs := by
+  simp [List.any_eq_true, Term.eqb_iff_eq]
+
+theorem mem_addNew_iff (acc xs : List Term) (x : Term) :
     x ∈ addNew acc xs ↔ x ∈ acc ∨ x ∈ xs := by
   induction xs generalizing acc with
   | nil => simp [addNew]
@@ -163,11 +158,11 @@ theorem mem_addNew_iff (acc xs : List WfIri) (x : WfIri) :
         · exact h
         · exact List.mem_append_left _ h
       · left; split
-        · rename_i hc; exact List.contains_iff_mem.mp hc
+        · rename_i hc; exact seen_iff_mem.mp hc
         · exact List.mem_append_right _ (List.mem_singleton.mpr rfl)
       · exact Or.inr h
 
-theorem addNew_length_ge (acc xs : List WfIri) : acc.length ≤ (addNew acc xs).length := by
+theorem addNew_length_ge (acc xs : List Term) : acc.length ≤ (addNew acc xs).length := by
   induction xs generalizing acc with
   | nil => simp [addNew]
   | cons d rest ih =>
@@ -175,7 +170,7 @@ theorem addNew_length_ge (acc xs : List WfIri) : acc.length ≤ (addNew acc xs).
     refine Nat.le_trans ?_ (ih _)
     split <;> simp
 
-theorem addNew_length_eq (acc xs : List WfIri)
+theorem addNew_length_eq (acc xs : List Term)
     (h : (addNew acc xs).length ≤ acc.length) : ∀ x ∈ xs, x ∈ acc := by
   induction xs generalizing acc with
   | nil => simp
@@ -185,13 +180,13 @@ theorem addNew_length_eq (acc xs : List WfIri)
     split at h
     · rename_i hc
       rcases List.mem_cons.mp hx with rfl | hx'
-      · exact List.contains_iff_mem.mp hc
+      · exact seen_iff_mem.mp hc
       · exact ih acc h x hx'
     · have := addNew_length_ge (acc ++ [d]) rest
       simp at this
       omega
 
-theorem addNew_nodup (acc xs : List WfIri) (h : acc.Nodup) : (addNew acc xs).Nodup := by
+theorem addNew_nodup (acc xs : List Term) (h : acc.Nodup) : (addNew acc xs).Nodup := by
   induction xs generalizing acc with
   | nil => simpa [addNew]
   | cons d rest ih =>
@@ -200,7 +195,7 @@ theorem addNew_nodup (acc xs : List WfIri) (h : acc.Nodup) : (addNew acc xs).Nod
     split
     · exact h
     · rename_i hc
-      have hd : d ∉ acc := fun hm => hc (List.contains_iff_mem.mpr hm)
+      have hd : d ∉ acc := fun hm => hc (seen_iff_mem.mpr hm)
       refine List.nodup_append.mpr ⟨h, List.nodup_cons.mpr ⟨by simp, List.Pairwise.nil⟩, ?_⟩
       intro a ha b hb
       rw [List.mem_singleton] at hb
@@ -208,18 +203,18 @@ theorem addNew_nodup (acc xs : List WfIri) (h : acc.Nodup) : (addNew acc xs).Nod
       intro hab
       exact hd (hab ▸ ha)
 
-theorem mem_superClassesStep_iff (g : Graph) (cs : List WfIri) (x : WfIri) :
+theorem mem_superClassesStep_iff (g : Graph) (cs : List Term) (x : Term) :
     x ∈ superClassesStep g cs ↔ x ∈ cs ∨ ∃ c ∈ cs, x ∈ directSupers g c := by
   simp [superClassesStep, mem_addNew_iff, List.mem_flatMap]
 
 /-- A step that adds nothing means the set is closed under direct supers. -/
-theorem superClassesStep_closed (g : Graph) (cs : List WfIri)
+theorem superClassesStep_closed (g : Graph) (cs : List Term)
     (h : (superClassesStep g cs).length ≤ cs.length) :
     ∀ c ∈ cs, ∀ d ∈ directSupers g c, d ∈ cs := by
   intro c hc d hd
   exact addNew_length_eq cs _ h d (List.mem_flatMap.mpr ⟨c, hc, hd⟩)
 
-theorem mem_superClassesFuel_of_mem (g : Graph) (cs : List WfIri) (k : Nat) (x : WfIri)
+theorem mem_superClassesFuel_of_mem (g : Graph) (cs : List Term) (k : Nat) (x : Term)
     (h : x ∈ cs) : x ∈ superClassesFuel g cs k := by
   induction k generalizing cs with
   | zero => simpa [superClassesFuel]
@@ -231,22 +226,26 @@ theorem mem_superClassesFuel_of_mem (g : Graph) (cs : List WfIri) (k : Nat) (x :
 
 /-- Soundness of the walk: everything reached is a SHACL superclass
 of something started from. -/
-theorem superClassesFuel_sound (g : Graph) (cs : List WfIri) (k : Nat) (x : WfIri)
-    (h : x ∈ superClassesFuel g cs k) : ∃ c ∈ cs, Spec.SubClassOf g c x := by
+theorem superClassesFuel_sound (g : Graph) (cs : List Term) (k : Nat) (x : Term)
+    (h : x ∈ superClassesFuel g cs k) : ∃ c ∈ cs, Spec.SubClassOrSelf g c x := by
   induction k generalizing cs with
-  | zero => exact ⟨x, by simpa [superClassesFuel] using h, Spec.SubClassOf.refl x⟩
+  | zero => exact ⟨x, by simpa [superClassesFuel] using h, Or.inl rfl⟩
   | succ k ih =>
     simp only [superClassesFuel] at h
     split at h
-    · exact ⟨x, h, Spec.SubClassOf.refl x⟩
+    · exact ⟨x, h, Or.inl rfl⟩
     · obtain ⟨c', hc', hsub⟩ := ih _ h
       rcases (mem_superClassesStep_iff ..).mp hc' with hc | ⟨c, hc, hd⟩
       · exact ⟨c', hc, hsub⟩
-      · exact ⟨c, hc, Spec.SubClassOf.step ((mem_directSupers_iff ..).mp hd) hsub⟩
+      · have edge := (mem_directSupers_iff ..).mp hd
+        refine ⟨c, hc, Or.inr ?_⟩
+        rcases hsub with rfl | hsub
+        · exact .direct edge
+        · exact .step edge hsub
 
 /-- The walk either reaches a closed set or runs out of fuel having
 grown by at least one class per step. -/
-theorem superClassesFuel_closed_or_long (g : Graph) (k : Nat) (cs : List WfIri) :
+theorem superClassesFuel_closed_or_long (g : Graph) (k : Nat) (cs : List Term) :
     (∀ c ∈ superClassesFuel g cs k, ∀ d ∈ directSupers g c, d ∈ superClassesFuel g cs k) ∨
     (cs.Nodup → (superClassesFuel g cs k).Nodup ∧
       cs.length + k ≤ (superClassesFuel g cs k).length) := by
@@ -270,26 +269,21 @@ theorem superClassesFuel_closed_or_long (g : Graph) (k : Nat) (cs : List WfIri) 
         have : cs.length < (superClassesStep g cs).length := by omega
         omega
 
-/-- The IRIs that are objects of rdfs:subClassOf triples — the only
+/-- The nodes that are objects of rdfs:subClassOf triples — the only
 classes a walk can add. -/
-def subClassObjects (g : Graph) : List WfIri :=
-  g.filterMap fun t =>
-    if t.p == rdfsSubClassOf then
-      match t.o with
-      | .iri d => some d
-      | _ => none
-    else none
+def subClassObjects (g : Graph) : List Term :=
+  g.filterMap fun t => if t.p == rdfsSubClassOf then some t.o else none
 
-theorem mem_subClassObjects_of_directSupers (g : Graph) (c d : WfIri)
+theorem mem_subClassObjects_of_directSupers (g : Graph) (c d : Term)
     (h : d ∈ directSupers g c) : d ∈ subClassObjects g := by
-  have ht := (mem_directSupers_iff ..).mp h
+  obtain ⟨s, _, ht⟩ := (mem_directSupers_iff ..).mp h
   unfold subClassObjects
   exact List.mem_filterMap.mpr ⟨_, ht, by simp⟩
 
 theorem subClassObjects_length_le (g : Graph) : (subClassObjects g).length ≤ g.length :=
   List.length_filterMap_le _ _
 
-theorem superClassesFuel_subset (g : Graph) (k : Nat) (cs : List WfIri)
+theorem superClassesFuel_subset (g : Graph) (k : Nat) (cs : List Term)
     (hcs : ∀ x ∈ cs, x ∈ subClassObjects g ∨ x ∈ cs) :
     ∀ x ∈ superClassesFuel g cs k, x ∈ subClassObjects g ∨ x ∈ cs := by
   induction k generalizing cs with
@@ -313,18 +307,20 @@ theorem superClassesFuel_subset (g : Graph) (k : Nat) (cs : List WfIri)
 /-- Completeness of the walk from `[t]` with fuel `g.length + 1`: a
 closed set contains every SHACL superclass; a non-closed run would
 hold more distinct classes than rdfs:subClassOf triples plus one. -/
-theorem superClasses_complete (g : Graph) (t d : WfIri) (h : Spec.SubClassOf g t d) :
+theorem superClasses_complete (g : Graph) (t d : Term) (h : Spec.SubClassOrSelf g t d) :
     d ∈ superClasses g t := by
   unfold superClasses
   rcases superClassesFuel_closed_or_long g (g.length + 1) [t] with hclosed | hlong
   · have ht : t ∈ superClassesFuel g [t] (g.length + 1) :=
       mem_superClassesFuel_of_mem g [t] _ t (List.mem_singleton.mpr rfl)
+    rcases h with rfl | h
+    · exact ht
     -- closed sets contain every superclass of every member
     suffices ∀ a c, Spec.SubClassOf g a c → a ∈ superClassesFuel g [t] (g.length + 1) →
         c ∈ superClassesFuel g [t] (g.length + 1) from this t d h ht
     intro a c hac
     induction hac with
-    | refl => exact id
+    | direct hab => exact fun ha => hclosed _ ha _ ((mem_directSupers_iff ..).mpr hab)
     | step hab _ ih =>
       intro ha
       exact ih (hclosed _ ha _ ((mem_directSupers_iff ..).mpr hab))
@@ -341,8 +337,8 @@ theorem superClasses_complete (g : Graph) (t d : WfIri) (h : Spec.SubClassOf g t
     simp at hlen
     omega
 
-theorem superClasses_sound (g : Graph) (t d : WfIri) (h : d ∈ superClasses g t) :
-    Spec.SubClassOf g t d := by
+theorem superClasses_sound (g : Graph) (t d : Term) (h : d ∈ superClasses g t) :
+    Spec.SubClassOrSelf g t d := by
   obtain ⟨c, hc, hsub⟩ := superClassesFuel_sound g [t] _ d h
   rw [List.mem_singleton.mp hc] at hsub
   exact hsub
@@ -350,19 +346,24 @@ theorem superClasses_sound (g : Graph) (t d : WfIri) (h : d ∈ superClasses g t
 /-- The engine decides §1.4 SHACL instance. -/
 theorem isShaclInstance_iff (g : Graph) (n : Term) (c : WfIri) :
     isShaclInstance g n c = true ↔ Spec.IsInstance g n c := by
-  unfold isShaclInstance Spec.IsInstance
-  cases hs : n.toSubject? with
-  | none => simp
-  | some s =>
-    simp only [List.any_eq_true, Option.some.injEq, exists_and_left, exists_eq_left']
-    constructor
-    · rintro ⟨t, ht, hmatch⟩
-      cases t <;> simp at hmatch
-      rename_i ti
-      exact ⟨ti, (mem_objectsOf_iff ..).mp ht, superClasses_sound g ti c hmatch⟩
-    · rintro ⟨t, ht, hsub⟩
-      exact ⟨.iri t, (mem_objectsOf_iff ..).mpr ht,
-        List.contains_iff_mem.mpr (superClasses_complete g t c hsub)⟩
+  simp only [isShaclInstance, Spec.IsInstance, Spec.HasType, List.any_eq_true,
+    List.contains_iff_mem, mem_objectsOfTerm_iff]
+  exact ⟨fun ⟨t, ht, h⟩ => ⟨t, ht, superClasses_sound _ _ _ h⟩,
+         fun ⟨t, ht, h⟩ => ⟨t, ht, superClasses_complete _ _ _ h⟩⟩
+
+/-- The index used by validation decides the same graph relation. -/
+theorem isShaclInstanceIx_iff (g : Graph) (n : Term) (c : WfIri) :
+    isShaclInstanceIx (DataIndex.ofGraph g) g n c = true ↔ Spec.IsInstance g n c := by
+  rw [isShaclInstanceIx_eq (DataIndex.ofGraph_coherent g), isShaclInstance_iff]
+
+/-- A blank node can connect a type assertion to a named target class.
+This witness refers directly to the two original triples. -/
+theorem isShaclInstanceIx_via_bnode {g : Graph} {s : Subject} {b : BNodeId} {c : WfIri}
+    (ht : (⟨s, rdfType, .bnode b⟩ : Triple) ∈ g)
+    (hsub : (⟨.bnode b, rdfsSubClassOf, .iri c⟩ : Triple) ∈ g) :
+    isShaclInstanceIx (DataIndex.ofGraph g) g s.toTerm c = true :=
+  (isShaclInstanceIx_iff g s.toTerm c).mpr
+    ⟨.bnode b, ⟨s, rfl, ht⟩, Or.inr (.direct ⟨.bnode b, rfl, hsub⟩)⟩
 
 /-! ## The per-value components decide their specification -/
 
@@ -408,9 +409,9 @@ theorem simpleValueCheck_iff (g : Graph) (cc : Constraint) (v : Term) (hs : isSi
       simp only [simpleValueCheck, Spec.ValueSatisfies, Option.some.injEq, List.any_eq_true,
         Term.iri.injEq, exists_eq_left']
       exact ⟨fun ⟨c, hc, h⟩ =>
-               ⟨c, hc, superClasses_sound g i c (List.contains_iff_mem.mp h)⟩,
+               ⟨c, hc, superClasses_sound g (.iri i) (.iri c) (List.contains_iff_mem.mp h)⟩,
              fun ⟨c, hc, h⟩ =>
-               ⟨c, hc, List.contains_iff_mem.mpr (superClasses_complete g i c h)⟩⟩
+               ⟨c, hc, List.contains_iff_mem.mpr (superClasses_complete g (.iri i) (.iri c) h)⟩⟩
     | _ => simp [simpleValueCheck, Spec.ValueSatisfies]
   | inSet items =>
     simp [simpleValueCheck, Spec.ValueSatisfies, termMem, List.any_eq_true]
@@ -792,23 +793,52 @@ theorem evalAggregate_severity (env : ValidationEnv) (g : Graph) (sg : List Shap
     simp only [evalAggregate] at hx
     split at hx <;> (repeat' split at hx) <;> simp_all [focusViolation]
 
-theorem evalAggregate_eq_nil_iff (env : ValidationEnv) (g : Graph) (sg : List Shape)
-    (focus : Term) (s : Shape) (values : List Term) (cc : Constraint) (fuel : Nat) :
-    evalAggregate env g sg focus s values cc fuel = [] ↔
-      Spec.AggConforms env g sg s values cc fuel := by
-  cases fuel with
-  | zero => simp [evalAggregate, Spec.AggConforms]
-  | succ n =>
-    cases cc with
-    | someValue r =>
-      simp only [evalAggregate, Spec.AggConforms]
-      cases hl : lookupShape r sg with
-      | none => simp
-      | some rs =>
-        simp only [Option.some.injEq, forall_eq']
-        split <;> simp_all
-    | _ =>
-      simp only [evalAggregate, Spec.AggConforms] <;> first | simp | (split <;> simp_all)
+/-- The filter used by the engine counts exactly the occurrences satisfying
+a proposition when its Boolean predicate decides the proposition. -/
+theorem count_iff_filter_length {α : Type} {P : α → Prop} (f : α → Bool)
+    (decides : ∀ x, f x = true ↔ P x) (xs : List α) (n : Nat) :
+    Spec.Count P xs n ↔ n = (xs.filter f).length := by
+  induction xs generalizing n with
+  | nil => simp [Spec.Count]
+  | cons x xs ih =>
+    rw [Spec.Count, ← decides x]
+    cases hx : f x <;> simp [hx, ih]
+
+private theorem qualifiedRef_iff (cc : Constraint) (r : ShapeRef) :
+    qualifiedShapeRefOf cc = some r ↔ Spec.HasQualifiedShape cc r := by
+  cases cc <;> simp [qualifiedShapeRefOf, Spec.HasQualifiedShape]
+
+/-- §4.7.2 sibling enumeration agrees with the two-step shapes-graph path. -/
+theorem mem_siblingQrefs_iff (sg : List Shape) (id qref r : ShapeRef) :
+    r ∈ siblingQrefs sg id qref ↔ Spec.Sibling sg id qref r := by
+  simp only [siblingQrefs, List.mem_filter, bne_iff_ne, List.mem_flatMap, Spec.Sibling]
+  rw [and_comm]
+  apply and_congr_right
+  intro _
+  constructor
+  · rintro ⟨ref, ⟨p, hp, href⟩, hr⟩
+    split at href
+    · rename_i h
+      refine ⟨p, hp, List.contains_iff_mem.mp h, ref, href, ?_⟩
+      cases hps : lookupShape ref sg with
+      | none => simp [hps] at hr
+      | some ps =>
+        refine ⟨ps, rfl, ?_⟩
+        simpa only [hps, List.mem_filterMap, qualifiedRef_iff] using hr
+    · simp at href
+  · rintro ⟨p, hp, h, ref, href, ps, hps, cc, hcc, hq⟩
+    refine ⟨ref, ⟨p, hp, by simpa [h] using href⟩, ?_⟩
+    simp only [hps, List.mem_filterMap, qualifiedRef_iff]
+    exact ⟨cc, hcc, hq⟩
+
+private theorem matches_ref_iff (env : ValidationEnv) (g : Graph) (sg : List Shape)
+    (n : Nat) (ih : ∀ v s, env.conforms (collectShapeViolations env g sg v s n) = true ↔
+      Spec.Conforms env g sg v s n) (v : Term) (r : ShapeRef) :
+    (match lookupShape r sg with
+      | none => false
+      | some s => env.conforms (collectShapeViolations env g sg v s n)) = true ↔
+      ∃ s, lookupShape r sg = some s ∧ Spec.Conforms env g sg v s n := by
+  cases lookupShape r sg <;> simp [ih]
 
 theorem ite_eq_left_iff_nil {β : Type} (c : Prop) [Decidable c] (v : β) :
     (if c then ([] : List β) else [v]) = [] ↔ c := by
@@ -840,28 +870,35 @@ theorem conforms_agg (env : ValidationEnv) (g : Graph) (sg : List Shape) (focus 
       (env.blocks (s.severityOf cc) = true → evalAggregate env g sg focus s values cc n = []) :=
   conforms_uniform env _ _ (evalAggregate_severity env g sg focus s values cc n)
 
-/-- The two judgments of the mutual group, by induction on the fuel:
-the engine's results for a focus node and a shape pass SHACL 1.2
-conformance checking iff `Spec.Conforms` holds, and one per-value
-component produces no result iff `Spec.ValueConforms` holds. -/
-theorem conformance_iff (env : ValidationEnv) (g : Graph) (sg : List Shape)
+/-- Simultaneous refinement for shapes, per-value components, aggregate
+components and the qualified-value count. The induction hypotheses apply
+only at smaller budgets. -/
+private theorem all_conformance_iff (env : ValidationEnv) (g : Graph) (sg : List Shape)
     (hcoh : env.dataIx.Coherent g) : ∀ fuel : Nat,
     (∀ node s, env.conforms (collectShapeViolations env g sg node s fuel) = true ↔
       Spec.Conforms env g sg node s fuel) ∧
     (∀ focus s v cc, evalOneConstraint env g sg focus s v cc fuel = [] ↔
-      Spec.ValueConforms env g sg focus s v cc fuel) := by
+      Spec.ValueConforms env g sg focus s v cc fuel) ∧
+    (∀ focus s values cc, evalAggregate env g sg focus s values cc fuel = [] ↔
+      Spec.AggConforms env g sg s values cc fuel) ∧
+    (∀ s values qref d k, Spec.QualifiedCount env g sg s values qref d k fuel ↔
+      k = qualifyingCount env g sg s values qref d fuel) := by
   intro fuel
   induction fuel with
   | zero =>
-    refine ⟨fun node s => ?_, fun focus s v cc => ?_⟩
+    refine ⟨fun node s => ?_, fun focus s v cc => ?_, fun focus s values cc => ?_,
+      fun s values qref d k => ?_⟩
     · simp [collectShapeViolations, Spec.Conforms, ValidationEnv.conforms]
     · simp [evalOneConstraint, Spec.ValueConforms]
+    · simp [evalAggregate, Spec.AggConforms]
+    · simp [Spec.QualifiedCount, qualifyingCount]
   | succ n ih =>
-    obtain ⟨ihc, ihv⟩ := ih
-    refine ⟨fun node s => ?_, fun focus s v cc => ?_⟩
+    obtain ⟨ihc, ihv, iha, ihq⟩ := ih
+    refine ⟨fun node s => ?_, fun focus s v cc => ?_, fun focus s values cc => ?_,
+      fun s values qref d k => ?_⟩
     · simp only [collectShapeViolations, Spec.Conforms, conforms_append, Bool.and_eq_true,
         conforms_flatMap, conforms_evalOne, conforms_aggNonRec, conforms_agg, ihv,
-        evalAggregateNonRec_eq_nil_iff, evalAggregate_eq_nil_iff]
+        evalAggregateNonRec_eq_nil_iff, iha]
       constructor
       · rintro ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
         refine ⟨fun cc hcc hb => ⟨fun v hv => h1 v hv cc hcc hb, h2 cc hcc hb, h3 cc hcc hb⟩,
@@ -912,8 +949,9 @@ theorem conformance_iff (env : ValidationEnv) (g : Graph) (sg : List Shape)
           simp only [hs2]
           exact (ihc v s2).mpr hc
       | xoneOf rs =>
-        simp only [evalOneConstraint, Spec.ValueConforms]
-        split <;> simp_all
+        simp only [evalOneConstraint, Spec.ValueConforms, ite_eq_left_iff_nil, beq_iff_eq]
+        rw [eq_comm]
+        exact (count_iff_filter_length _ (matches_ref_iff env g sg n ihc v) rs 1).symm
       | nodeOf r =>
         simp only [evalOneConstraint, Spec.ValueConforms]
         cases hl : lookupShape r sg with
@@ -973,6 +1011,57 @@ theorem conformance_iff (env : ValidationEnv) (g : Graph) (sg : List Shape)
         rw [← simpleValueCheck_iff' g _ v, simpleValueCheckIx_eq hcoh]
         split <;> simp_all
 
+    · cases cc with
+      | qualifiedMinCount r k d | qualifiedMaxCount r k d =>
+        simp only [evalAggregate, Spec.AggConforms, ihq]
+        rw [ite_eq_left_iff_nil]
+        simp
+      | someValue r =>
+        simp only [evalAggregate, Spec.AggConforms]
+        cases hl : lookupShape r sg with
+        | none => simp
+        | some rs =>
+          rw [ite_eq_left_iff_nil]
+          simp [List.any_eq_true, ihc]
+      | _ => simp [evalAggregate, Spec.AggConforms]
+    · simp only [Spec.QualifiedCount, qualifyingCount]
+      cases hq : lookupShape qref sg with
+      | none => simp
+      | some qs =>
+        apply count_iff_filter_length
+        intro v
+        simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.eq_false_iff, Ne, List.any_eq_true,
+          ihc, mem_siblingQrefs_iff]
+        apply and_congr_right; intro _
+        apply not_congr; apply and_congr_right; intro _
+        apply exists_congr; intro r
+        apply and_congr_right; intro _
+        cases lookupShape r sg <;> simp [ihc]
+
+/-- Conformance and per-value satisfaction for any nesting budget. -/
+theorem conformance_iff (env : ValidationEnv) (g : Graph) (sg : List Shape)
+    (hcoh : env.dataIx.Coherent g) (fuel : Nat) :
+    (∀ node s, env.conforms (collectShapeViolations env g sg node s fuel) = true ↔
+      Spec.Conforms env g sg node s fuel) ∧
+    (∀ focus s v cc, evalOneConstraint env g sg focus s v cc fuel = [] ↔
+      Spec.ValueConforms env g sg focus s v cc fuel) := by
+  have h := all_conformance_iff env g sg hcoh fuel
+  exact ⟨h.1, h.2.1⟩
+
+theorem evalAggregate_eq_nil_iff (env : ValidationEnv) (g : Graph) (sg : List Shape)
+    (hcoh : env.dataIx.Coherent g) (focus : Term) (s : Shape) (values : List Term)
+    (cc : Constraint) (fuel : Nat) :
+    evalAggregate env g sg focus s values cc fuel = [] ↔
+      Spec.AggConforms env g sg s values cc fuel :=
+  (all_conformance_iff env g sg hcoh fuel).2.2.1 focus s values cc
+
+theorem qualifiedCount_iff (env : ValidationEnv) (g : Graph) (sg : List Shape)
+    (hcoh : env.dataIx.Coherent g) (s : Shape) (values : List Term)
+    (qref : ShapeRef) (d : Bool) (k fuel : Nat) :
+    Spec.QualifiedCount env g sg s values qref d k fuel ↔
+      k = qualifyingCount env g sg s values qref d fuel :=
+  (all_conformance_iff env g sg hcoh fuel).2.2.2 s values qref d k
+
 /-- SHACL 1.2 conformance checking for one focus node and one shape:
 the engine's results pass iff `Spec.Conforms` holds, at every fuel. -/
 theorem collectShapeViolations_conforms_iff (env : ValidationEnv) (g : Graph) (sg : List Shape)
@@ -989,15 +1078,12 @@ theorem collectShapeViolations_eq_nil_conforms (env : ValidationEnv) (g : Graph)
     Spec.Conforms env g sg node s fuel :=
   (collectShapeViolations_conforms_iff env g sg hcoh node s fuel).mp (by rw [h]; rfl)
 
-/-- SHACL 1.2 §SomeValueConstraintComponent, declaratively: the
-engine-named clause of `Spec.AggConforms` for sh:someValue is "some
-value node conforms to the shape" in the sense of `Spec.Conforms`. -/
+/-- SHACL 1.2 §SomeValueConstraintComponent: some value node conforms to the shape. -/
 theorem someValue_aggConforms_iff (env : ValidationEnv) (g : Graph) (sg : List Shape)
-    (hcoh : env.dataIx.Coherent g)
     (s : Shape) (values : List Term) (r : ShapeRef) (fuel : Nat) :
     Spec.AggConforms env g sg s values (.someValue r) (fuel + 1) ↔
       ∀ rs, lookupShape r sg = some rs → ∃ v ∈ values, Spec.Conforms env g sg v rs fuel := by
-  simp only [Spec.AggConforms, collectShapeViolations_conforms_iff env g sg hcoh]
+  simp only [Spec.AggConforms]
 
 /-- The environment of a validation run carries an index coherent with the
 data graph, so the theorems above that assume coherence hold for `validate`
@@ -1031,6 +1117,8 @@ theorem validate_sound (g : Graph) (sg : ShapesGraph) (cfg : ValidationConfig)
 #print axioms minCount_zero_no_result
 #print axioms notOf_flips
 #print axioms isShaclInstance_iff
+#print axioms isShaclInstanceIx_iff
+#print axioms isShaclInstanceIx_via_bnode
 #print axioms simpleValueCheck_iff
 #print axioms evalAggregateNonRec_eq_nil_iff
 #print axioms collectShapeViolations_conforms_iff
@@ -1042,6 +1130,10 @@ theorem validate_sound (g : Graph) (sg : ShapesGraph) (cfg : ValidationConfig)
 #print axioms closedViolations_eq_nil_iff
 #print axioms uvfClash_eq_false_iff
 #print axioms evalOneConstraint_severity
+#print axioms count_iff_filter_length
+#print axioms mem_siblingQrefs_iff
+#print axioms qualifiedCount_iff
+#print axioms evalAggregate_eq_nil_iff
 #print axioms conformance_iff
 
 end L4Factoidal.SHACL

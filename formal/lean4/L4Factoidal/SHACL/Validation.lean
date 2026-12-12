@@ -52,6 +52,7 @@ component declaratively over the same data, and `Spec.Conforms` is
 
 No `sorry`, no `axiom`, no `native_decide`, no `partial`.
 -/
+import L4Factoidal.SHACL.InstanceSpec
 import L4Factoidal.SHACL.Shapes
 import L4Factoidal.SHACL.DataIndex
 import L4Factoidal.SPARQL.Expr
@@ -632,7 +633,7 @@ def simpleValueCheck (data : Graph) (cc : Constraint) (v : Term) : Option Bool :
       | _ => true)
   | .rootClass cs =>
     some (match v with
-      | .iri i => cs.any fun c => (superClasses data i).contains c
+      | .iri i => cs.any fun c => (superClasses data (.iri i)).contains (.iri c)
       | _ => false)
   -- SHACL 1.2 §MinListLengthConstraintComponent /
   -- §MaxListLengthConstraintComponent / §UniqueMembersConstraintComponent:
@@ -863,17 +864,21 @@ question of other shapes, so the three judgments are mutually
 recursive; shapes may reference each other cyclically, so recursion is
 on a fuel, as in the F* source. Every mutual call decrements it. -/
 
-/-- §4.7.2: the siblings of a property shape — the OTHER sh:property
-values of every shape that has it as a sh:property value. -/
-def siblingShapeRefs (sg : List Shape) (selfId : ShapeRef) : List ShapeRef :=
-  sg.flatMap fun parent =>
-    if parent.propertyRefs.contains selfId
-    then parent.propertyRefs.filter (· != selfId) else []
-
 def qualifiedShapeRefOf : Constraint → Option ShapeRef
   | .qualifiedMinCount r _ _ => some r
   | .qualifiedMaxCount r _ _ => some r
   | _ => none
+
+/-- §4.7.2: follow sh:property/sh:qualifiedValueShape from every parent.
+Subtract the qualified value shape itself, even if a second property
+shape references it. Repeated references do not affect the existential check. -/
+def siblingQrefs (sg : List Shape) (selfId qref : ShapeRef) : List ShapeRef :=
+  let properties := sg.flatMap fun parent =>
+    if parent.propertyRefs.contains selfId then parent.propertyRefs else []
+  (properties.flatMap fun r =>
+    match lookupShape r sg with
+    | some sib => sib.constraints.filterMap qualifiedShapeRefOf
+    | none => []).filter (· != qref)
 
 mutual
   /-- §3.4: every validation result of validating `node` against `s`.
@@ -1030,14 +1035,10 @@ mutual
       match lookupShape qref sg with
       | none => 0
       | some qs =>
-        let siblingQrefs := (siblingShapeRefs sg s.id).flatMap fun r =>
-          match lookupShape r sg with
-          | some sib => sib.constraints.filterMap qualifiedShapeRefOf
-          | none => []
         let conformsQ (v : Term) : Bool :=
           env.conforms (collectShapeViolations env data sg v qs fuel)
         let excluded (v : Term) : Bool :=
-          qdisjoint && siblingQrefs.any fun sr =>
+          qdisjoint && (siblingQrefs sg s.id qref).any fun sr =>
             match lookupShape sr sg with
             | some sqs => env.conforms (collectShapeViolations env data sg v sqs fuel)
             | none => false
@@ -1146,20 +1147,6 @@ relates the two. -/
 
 namespace Spec
 
-/-- §1.4 "SHACL subclass": the reflexive-transitive closure of
-rdfs:subClassOf in the data graph. -/
-inductive SubClassOf (g : Graph) : WfIri → WfIri → Prop
-  | refl (c : WfIri) : SubClassOf g c c
-  | step {a b c : WfIri}
-      (h : ({ s := .iri a, p := rdfsSubClassOf, o := .iri b } : Triple) ∈ g)
-      (hbc : SubClassOf g b c) : SubClassOf g a c
-
-/-- §1.4 "SHACL instance": a node with an rdf:type that is a SHACL
-subclass of the class. -/
-def IsInstance (g : Graph) (n : Term) (c : WfIri) : Prop :=
-  ∃ s t, n.toSubject? = some s ∧
-    ({ s := s, p := rdfType, o := .iri t } : Triple) ∈ g ∧ SubClassOf g t c
-
 /-- §4.1.3 node kinds (SHACL 1.2 adds sh:TripleTerm). -/
 def NodeKindOk (nk : NodeKind) (v : Term) : Prop :=
   match nk with
@@ -1181,7 +1168,7 @@ def ValueSatisfies (g : Graph) (cc : Constraint) (v : Term) : Prop :=
   | .nodeKind nks => ∃ nk ∈ nks, NodeKindOk nk v
   | .singleLine b => b = true → ∀ l, v = .literal l →
       ∀ c ∈ l.val.lexicalForm.toList, isLineBreakChar c = false
-  | .rootClass cs => ∃ i, v = .iri i ∧ ∃ c ∈ cs, SubClassOf g i c
+  | .rootClass cs => ∃ i, v = .iri i ∧ ∃ c ∈ cs, SubClassOrSelf g (.iri i) (.iri c)
   | .minListLength n => ∃ ms, shaclListMembers g v = some ms ∧ n ≤ ms.length
   | .maxListLength n => ∃ ms, shaclListMembers g v = some ms ∧ ms.length ≤ n
   | .uniqueMembers b => ∃ ms, shaclListMembers g v = some ms ∧
@@ -1230,6 +1217,24 @@ def FocusSatisfies (env : ValidationEnv) (g : Graph) (sg : List Shape) (focus : 
   | .closedByTypes table ignored => ClosedOk g values (byTypesAllowed g table ignored)
   | _ => True
 
+/-- Exactly `n` occurrences satisfy `P`. The value-node list has set semantics;
+the list supplied to sh:xone is read positionally. -/
+def Count {α : Type} (P : α → Prop) : List α → Nat → Prop
+  | [], n => n = 0
+  | x :: xs, n => (P x ∧ ∃ k, Count P xs k ∧ n = k + 1) ∨ (¬ P x ∧ Count P xs n)
+
+/-- Qualified value shapes represented by the decoded constraint. -/
+def HasQualifiedShape (cc : Constraint) (r : ShapeRef) : Prop :=
+  match cc with
+  | .qualifiedMinCount q _ _ | .qualifiedMaxCount q _ _ => q = r
+  | _ => False
+
+/-- §4.7.2 sibling shapes, stated over the decoded shapes graph. -/
+def Sibling (sg : List Shape) (selfId qref r : ShapeRef) : Prop :=
+  r ≠ qref ∧ ∃ parent ∈ sg, selfId ∈ parent.propertyRefs ∧
+    ∃ ref ∈ parent.propertyRefs, ∃ ps, lookupShape ref sg = some ps ∧
+      ∃ cc ∈ ps.constraints, HasQualifiedShape cc r
+
 mutual
   /-- §3.4 conformance of a focus node to a shape at a nesting budget,
   with SHACL 1.2 conformance checking: for every constraint whose
@@ -1264,9 +1269,7 @@ mutual
       | .andOf rs => ∀ r ∈ rs, ∀ s2, lookupShape r sg = some s2 → Conforms env g sg v s2 fuel
       | .orOf rs => ∃ r ∈ rs, ∃ s2, lookupShape r sg = some s2 ∧ Conforms env g sg v s2 fuel
       | .xoneOf rs =>
-        (rs.filter fun r => match lookupShape r sg with
-          | none => false
-          | some s2 => env.conforms (collectShapeViolations env g sg v s2 fuel)).length = 1
+        Count (fun r => ∃ s2, lookupShape r sg = some s2 ∧ Conforms env g sg v s2 fuel) rs 1
       | .nodeOf r => ∀ s2, lookupShape r sg = some s2 → Conforms env g sg v s2 fuel
       | .nodeByExpression expr => ∀ st ∈ env.evalExpr expr (some v), ∀ r,
           termToShapeRef st = some r → ∀ s2, lookupShape r sg = some s2 →
@@ -1282,17 +1285,31 @@ mutual
           ∀ s2, lookupShape r sg = some s2 → ∀ m ∈ members, Conforms env g sg m s2 fuel
       | _ => ValueSatisfies g cc v
 
-  /-- §4.7.2 / §4.7.3 qualified cardinality, by the engine's count. -/
+  /-- §4.7.2 / §4.7.3 and SHACL 1.2 sh:someValue. -/
   def AggConforms (env : ValidationEnv) (g : Graph) (sg : List Shape) (s : Shape)
       (values : List Term) (cc : Constraint) : Nat → Prop
     | 0 => True
     | fuel + 1 =>
       match cc with
-      | .qualifiedMinCount qref n d => n ≤ qualifyingCount env g sg s values qref d fuel
-      | .qualifiedMaxCount qref n d => qualifyingCount env g sg s values qref d fuel ≤ n
+      | .qualifiedMinCount r n d => ∃ k, QualifiedCount env g sg s values r d k fuel ∧ n ≤ k
+      | .qualifiedMaxCount r n d => ∃ k, QualifiedCount env g sg s values r d k fuel ∧ k ≤ n
       | .someValue r => ∀ rs, lookupShape r sg = some rs →
-          ∃ v ∈ values, env.conforms (collectShapeViolations env g sg v rs fuel) = true
+          ∃ v ∈ values, Conforms env g sg v rs fuel
       | _ => True
+
+  /-- Count values conforming to the qualified shape, excluding those
+  conforming to any sibling if disjointness is requested. At zero budget
+  this bounded relation counts none, as in the validation contract. -/
+  def QualifiedCount (env : ValidationEnv) (g : Graph) (sg : List Shape) (s : Shape)
+      (values : List Term) (qref : ShapeRef) (d : Bool) (k : Nat) : Nat → Prop
+    | 0 => k = 0
+    | fuel + 1 =>
+      match lookupShape qref sg with
+      | none => k = 0
+      | some qs =>
+        Count (fun v => Conforms env g sg v qs fuel ∧
+          ¬ (d = true ∧ ∃ r, Sibling sg s.id qref r ∧
+            ∃ sib, lookupShape r sg = some sib ∧ Conforms env g sg v sib fuel)) values k
 end
 
 /-- §3.1 / SHACL 1.2 §conformance-definition: a data graph conforms to
