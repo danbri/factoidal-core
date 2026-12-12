@@ -618,8 +618,9 @@ def clsMaxc2For (g : Graph) (d : Triple) : List Triple :=
 /-- **cls-oo**. -/
 def clsOoFor (g : Graph) (d : Triple) : List Triple :=
   if d.p == owlOneOf then
-    (listElems g d.o (listFuel g)).flatMap (fun yi =>
-      (asSubject yi).map (fun yis => ⟨yis, rdfType, d.s.toTerm⟩))
+    (listSeqs g d.o (listFuel g)).flatMap (fun ys =>
+      ys.flatMap (fun yi =>
+        (asSubject yi).map (fun yis => ⟨yis, rdfType, d.s.toTerm⟩)))
   else []
 
 -- ---------------------------------------------------------------

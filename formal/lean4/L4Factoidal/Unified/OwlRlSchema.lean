@@ -28,7 +28,10 @@ The table is built ROW-FAMILY-WISE, not as one monolith:
   cls-oo, scm-int, scm-uni, cax-adc-dw) go through the reserved
   `urn:cl:def:listMember` and `urn:cl:def:typedAllMembers` helper
   predicates that `RLSemantics.lean` introduces, whose two Horn axioms
-  each replace the per-length family.
+  each replace the per-length family. For cls-oo this schema therefore
+  imposes a stronger condition than the Profiles rule: it also fires on
+  a list prefix without a terminating `rdf:nil`. The bridge below uses
+  only the complete-sequence instances.
 * **Clash rows** — falsity-headed, so NOT `DRule`s (a `DatalogProgram`
   is definite by construction). Each is a universally closed negated
   conjunction, in the `dExclusionSchema` / `rangeClashSchema` pattern
@@ -780,7 +783,16 @@ theorem cond_clsMaxc2 : RlCondClsMaxc2 (restrictInterp i) := by
   · exact h5
 
 theorem cond_clsOo : RlCondClsOo (restrictInterp i) := by
-  intro cc l yi h1 h2
+  intro cc l yi ys h1 hs hm
+  have h2 : (restrictInterp i).iext ((restrictInterp i).iIri uListMem) l yi := by
+    clear h1
+    induction ys generalizing l with
+    | nil => cases hm
+    | cons e es ih =>
+      obtain ⟨tail, hf, hr, ht⟩ := hs
+      rcases List.mem_cons.mp hm with rfl | hm
+      · exact cond_listMemBase hS _ _ hf
+      · exact cond_listMemStep hS _ _ _ hr (ih tail ht hm)
   refine rlRowAt hS .clsOo (vals i [("c", cc), ("l", l), ("y", yi)]) ?_
   intro a ha
   simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha

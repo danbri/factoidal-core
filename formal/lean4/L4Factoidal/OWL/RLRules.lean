@@ -133,9 +133,9 @@ the table; a consequence of the term algebra underneath it.
 3. **The LIST[...] premise becomes two relations.** `ListMember g head
    t` — "t is a member of the rdf:first/rdf:rest collection headed by
    `head`" — is what the rows needing SOME member use (cls-int2,
-   cls-uni, cls-oo, scm-int, scm-uni, cax-adc). `ListDenotes g head
+   cls-uni, scm-int, scm-uni, cax-adc). `ListDenotes g head
    elems` — "the collection headed by `head` is exactly `elems`" — is
-   what the rows needing the WHOLE sequence use (cls-int1, prp-spo2,
+   what the rows needing the WHOLE sequence use (cls-int1, cls-oo, prp-spo2,
    prp-key). Both read premises from `g` directly, as the F*
    `owl_list_denotes` does; only triple premises are lifted to
    `Derives`.
@@ -219,6 +219,18 @@ inductive ListDenotes (g : Graph) : Term → List Term → Prop where
       (hr : (⟨node, rdfRest, tail⟩ : Triple) ∈ g)
       (ht : ListDenotes g tail rest) :
       ListDenotes g node.toTerm (e :: rest)
+
+/-- Conformance. Says: every member of a complete sequence can be reached
+by following `rdf:rest` and `rdf:first`. Does not say: every reachable
+value is part of a complete sequence. -/
+theorem ListDenotes.member {g : Graph} {l y : Term} {ys : List Term}
+    (h : ListDenotes g l ys) (hm : y ∈ ys) : ListMember g l y := by
+  induction h with
+  | nil => cases hm
+  | cons _ hf hr _ ih =>
+    rcases List.mem_cons.mp hm with rfl | hm
+    · exact .here hf
+    · exact .there hr (ih hm)
 
 /-- cls-int1's batched premise: `T(?y, rdf:type, ?ci)` for every member
 of the list. Port of the F* `types_all`. -/
@@ -972,7 +984,7 @@ inductive Derives (g : Graph) : Triple → Prop where
   | clsOo {c yis : Subject} {lst : Term} {gc : Graph}
       (hgc : ∀ u, u ∈ gc → Derives g u)
       (hdecl : Derives g ⟨c, owlOneOf, lst⟩)
-      (hmem : ListMember gc lst yis.toTerm) :
+      (hmem : ∃ ys, ListDenotes gc lst ys ∧ yis.toTerm ∈ ys) :
       Derives g ⟨yis, rdfType, c.toTerm⟩
 
   -- ===================================================================

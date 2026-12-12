@@ -521,8 +521,9 @@ def clsMaxc2ForS (s : Store) (d : Triple) : List Triple :=
 
 def clsOoForS (s : Store) (d : Triple) : List Triple :=
   if d.p == owlOneOf then
-    (listElemsS s d.o (listFuel s.graph)).flatMap (fun yi =>
-      (asSubject yi).map (fun yis => ⟨yis, rdfType, d.s.toTerm⟩))
+    (listSeqsS s d.o (listFuel s.graph)).flatMap (fun ys =>
+      ys.flatMap (fun yi =>
+        (asSubject yi).map (fun yis => ⟨yis, rdfType, d.s.toTerm⟩)))
   else []
 
 def caxScoForS (s : Store) (d : Triple) : List Triple :=
@@ -1221,7 +1222,7 @@ theorem clsMaxc2ForS_ofGraph (g : Graph) : clsMaxc2ForS (Store.ofGraph g) = clsM
 theorem clsOoForS_ofGraph (g : Graph) : clsOoForS (Store.ofGraph g) = clsOoFor g := by
   funext d
   unfold clsOoForS clsOoFor
-  rw [listElemsS_ofGraph]
+  rw [listSeqsS_ofGraph]
   rfl
 theorem caxScoForS_ofGraph (g : Graph) : caxScoForS (Store.ofGraph g) = caxScoFor g := rfl
 theorem caxEqc1ForS_ofGraph (g : Graph) : caxEqc1ForS (Store.ofGraph g) = caxEqc1For g := rfl

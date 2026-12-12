@@ -203,6 +203,22 @@ private def gUni : Graph :=
 #guard !derives gUni 2 ⟨S cD, rdfsSubClassOf, O cA⟩
 #guard !derives gUni 2 ⟨S iX, rdfType, O cC⟩
 
+-- OWL 2 Profiles §4.3, cls-oo: both positions require a LIST that
+-- ends at rdf:nil. Keep the same rdf:first edges in every fixture.
+private def gOoPrefix : Graph :=
+  [⟨S cD, owlOneOf, O lc1⟩, ⟨S lc1, rdfFirst, O iX⟩,
+   ⟨S lc1, rdfRest, O lc2⟩, ⟨S lc2, rdfFirst, O iY⟩]
+private def gOo : Graph := ⟨S lc2, rdfRest, O rdfNil⟩ :: gOoPrefix
+private def gOoCycle : Graph := ⟨S lc2, rdfRest, O lc1⟩ :: gOoPrefix
+
+#guard derives gOo 2 ⟨S iX, rdfType, O cD⟩
+#guard derives gOo 2 ⟨S iY, rdfType, O cD⟩
+#guard !derives gOo 2 ⟨S iZ, rdfType, O cD⟩
+#guard !derives gOoPrefix 2 ⟨S iX, rdfType, O cD⟩
+#guard !derives gOoPrefix 2 ⟨S iY, rdfType, O cD⟩
+#guard !derives gOoCycle 2 ⟨S iX, rdfType, O cD⟩
+#guard !derives gOoCycle 2 ⟨S iY, rdfType, O cD⟩
+
 -- cls-svf1: an x with a p-edge to a member of the qualifying class is
 -- a member of the someValuesFrom restriction.
 private def gSvf : Graph :=
@@ -496,6 +512,9 @@ private theorem closureScan_eq (fuel : Nat) : ∀ g : Graph, closureScan g fuel 
 #guard indexedClosure gEqp 3 == closureScan gEqp 3
 #guard indexedClosure gInt 3 == closureScan gInt 3
 #guard indexedClosure gUni 3 == closureScan gUni 3
+#guard indexedClosure gOo 2 == closureScan gOo 2
+#guard indexedClosure gOoPrefix 2 == closureScan gOoPrefix 2
+#guard indexedClosure gOoCycle 2 == closureScan gOoCycle 2
 #guard indexedClosure gSvf 3 == closureScan gSvf 3
 #guard indexedClosure gAvf 3 == closureScan gAvf 3
 #guard indexedClosure gHv 3 == closureScan gHv 3
@@ -581,6 +600,9 @@ private def noOld (g : Graph) (fuel : Nat) : Graph := (closureNoOld (Index.ofGra
 #guard indexedClosureSN gEqp 3 == closureScan gEqp 3
 #guard indexedClosureSN gInt 3 == closureScan gInt 3
 #guard indexedClosureSN gUni 3 == closureScan gUni 3
+#guard indexedClosureSN gOo 2 == closureScan gOo 2
+#guard indexedClosureSN gOoPrefix 2 == closureScan gOoPrefix 2
+#guard indexedClosureSN gOoCycle 2 == closureScan gOoCycle 2
 #guard indexedClosureSN gSvf 3 == closureScan gSvf 3
 #guard indexedClosureSN gAvf 3 == closureScan gAvf 3
 #guard indexedClosureSN gHv 3 == closureScan gHv 3

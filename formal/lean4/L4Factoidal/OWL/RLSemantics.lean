@@ -473,7 +473,8 @@ theorem derives_irisNonReserved {g : Graph} (hg : RlReservedFree g)
   | clsMaxc2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
       exact tin_mk (sin_of_toTerm (tin_o ih4)) (by decide) (tin_o ih5)
   | clsOo _ _ hm ihgc ih =>
-      exact tin_mk (sin_of_toTerm (listMember_termIris ihgc hm)) (by decide)
+      obtain ⟨_, hseq, hm⟩ := hm
+      exact tin_mk (sin_of_toTerm (listMember_termIris ihgc (hseq.member hm))) (by decide)
         (sin_toTerm (tin_s ih))
   | caxSco _ _ ih1 ih2 => exact tin_mk (tin_s ih2) (by decide) (tin_o ih1)
   | caxEqc1 _ _ ih1 ih2 => exact tin_mk (tin_s ih2) (by decide) (tin_o ih1)
@@ -869,10 +870,18 @@ def RlCondClsMaxc2 : Prop :=
     i.iext (i.iIri p) u y1 → i.iext (i.iIri p) u y2 →
     i.iext (i.iIri owlSameAs) y1 y2
 
-/-- **cls-oo**, through `uListMem`. -/
+/-- **cls-oo** (OWL 2 Profiles §4.3). Each conclusion requires
+a member of a complete LIST, including its terminating `rdf:nil`. -/
 def RlCondClsOo : Prop :=
-  ∀ c l yi : i.idom, i.iext (i.iIri owlOneOf) c l →
-    i.iext (i.iIri uListMem) l yi → icext i yi c
+  ∀ (c l yi : i.idom) (ys : List i.idom), i.iext (i.iIri owlOneOf) c l →
+    SeqIs i l ys → yi ∈ ys → icext i yi c
+
+/-- Conformance. Says: cls-oo states the member-to-class implication
+of `CondOneOf` using the same collection witness. Does not say: every
+individual in the class belongs to the enumeration. -/
+theorem rlCondClsOo_iff_condOneOf : RlCondClsOo i ↔ CondOneOf i :=
+  ⟨fun h c l ys hd hs y hm => h c l y ys hd hs hm,
+   fun h c l y ys hd hs hm => h c l ys hd hs y hm⟩
 
 /-- **cax-sco** — the domain-quantified form is
 `RDF.CondSubClassOf`; this is the same shape (no `WfIri`
@@ -1999,10 +2008,10 @@ theorem rl_derives_holds {i : Interp} (hc : RlConditions i) {g : Graph}
       simp only [TripleHolds, denot_toTerm] at ih1 ih2 ih3 ih4 ih5 ⊢
       exact hc.clsMaxc2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5
   | clsOo _ _ hm ihgc ih =>
-      have hlm := holds_listMember hc.listMemBase hc.listMemStep ihgc hm
-      rw [denot_toTerm] at hlm
+      obtain ⟨ys, hseq, hmem⟩ := hm
       simp only [TripleHolds, denot_toTerm] at ih ⊢
-      exact hc.clsOo _ _ _ ih hlm
+      refine hc.clsOo _ _ _ _ ih (holds_seqIs ihgc hseq) ?_
+      exact List.mem_map.mpr ⟨_, hmem, denot_toTerm ..⟩
   | caxSco _ _ ih1 ih2 =>
       simp only [TripleHolds, denot_toTerm] at ih1 ih2 ⊢
       exact hc.caxSco _ _ _ ih1 ih2

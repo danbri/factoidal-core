@@ -1084,12 +1084,12 @@ theorem clsOoFor_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
   split at h
   · rename_i hp; rw [beq_iff_eq] at hp
     simp only [List.mem_flatMap, List.mem_map] at h
-    obtain ⟨yi, hyi, yis, hyis, rfl⟩ := h
+    obtain ⟨ys, hys, yi, hyi, yis, hyis, rfl⟩ := h
     have hy : yi = yis.toTerm := mem_asSubject hyis
     subst hy
     exact Derives.clsOo (fun _ hu => Derives.base hu)
       (derives_of_parts hd rfl hp rfl)
-      (listElems_sound g (listFuel g) d.o hyi)
+      ⟨ys, listSeqs_sound g (listFuel g) d.o hys, hyi⟩
   · simp at h
 
 -- --- Table 6, class axioms -------------------------------------------
@@ -2922,11 +2922,12 @@ theorem complete_of_saturated {sat : Graph} (hsat : step sat = sat)
         ⟨u, p, y2⟩, mem_withSubjPred_of ih5 rfl rfl, rfl⟩
     exact R ih1 hc (by simp [conclusionsList])
   | @clsOo cls yis lst gc _ _ hmem ihgc ih =>
+    obtain ⟨ys, hseq, hmem⟩ := hmem
     have hc : (⟨yis, rdfType, cls.toTerm⟩ : Triple) ∈
         clsOoFor sat ⟨cls, owlOneOf, lst⟩ := by
       simp only [clsOoFor, beq_self_eq_true, if_true, List.mem_flatMap,
         List.mem_map]
-      exact ⟨yis.toTerm, hlf.1 lst yis.toTerm (hmem.mono ihgc),
+      exact ⟨ys, hlf.2 lst ys (hseq.mono ihgc), yis.toTerm, hmem,
         yis, mem_asSubject_toTerm yis, rfl⟩
     exact R ih hc (by simp [conclusionsList])
   | @caxSco c1 x c2 _ _ ih1 ih2 =>

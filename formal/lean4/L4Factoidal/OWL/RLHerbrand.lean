@@ -1100,15 +1100,16 @@ theorem rlHerb_conditions (hcons : ¬ Clash c) :
     intro p x u y1 y2 h1 _ _ _ _
     exact absurd h1 (no_literal_object hfrag (by decide))
   clsOo := by
-    intro cel l yi h1 hlm
+    intro cel l yi ys h1 hseq hmem
     obtain ⟨s0, o0, hm0, rfl, rfl⟩ := herb_decode (by decide) h1
-    have hm := listMem_decode hfrag hlm
+    have hld := seqIs_decode hfrag hseq
+    have hm := hld.member hmem
     obtain ⟨n, hmf⟩ := listMember_object_backed hm
     obtain ⟨oys, hoys⟩ := frag_obj_subject hfrag hmf
     rw [show (⟨n, rdfFirst, yi⟩ : Triple).o = yi from rfl] at hoys
     subst hoys
     have he := herb_encode (hcut (Derives.clsOo
-      (fun u hu => Derives.base hu) (Derives.base hm0) hm))
+      (fun u hu => Derives.base hu) (Derives.base hm0) ⟨ys, hld, hmem⟩))
     rw [toTerm_subjTerm] at he ⊢
     exact he
   caxSco := by

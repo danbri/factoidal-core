@@ -112,9 +112,9 @@ cls-svf-bot) that `OWL.Closure.fsti`'s `is_inconsistent` checks (10),
   a fixpoint, candidates restricted to the case's own links.
 
 Functional-syntax-only cases (`test:fsPremiseOntology` with
-`test:normativeSyntax FUNCTIONAL`, no RDF/XML premise) are
-`unsupported functional-syntax`: named, in the denominator. The F*
-runner has a narrow Functional Syntax parser; this tree has none.
+`test:normativeSyntax FUNCTIONAL`, no RDF/XML premise) go through the
+Functional Syntax reader. Only unread inputs are unsupported. The census
+describes the input syntax separately from the scored outcomes.
 
 An RDF/XML premise or conclusion that does not parse is a FAIL with the
 parser's message — that is a finding about the parser, not a skip.
@@ -2902,7 +2902,7 @@ def printCensus (name : String) (cs : List Case) : IO Unit := do
   IO.println s!"    RDF/XML conclusion: {countTrue (·.conclusion.isSome) cs} of {n}"
   IO.println s!"    RDF/XML non-conclusion: {countTrue (·.nonConclusion.isSome) cs} of {n}"
   IO.println s!"    OWL functional-syntax premise: {countTrue (·.fsPremise) cs} of {n}"
-  IO.println s!"    functional-syntax only (unsupported): {countTrue isFunctionalOnly cs} of {n}"
+  IO.println s!"    functional-syntax only: {countTrue isFunctionalOnly cs} of {n}"
   for ty in testTypes ++ ["ProfileIdentificationTest"] do
     IO.println s!"    {ty}: {countTrue (·.types.contains ty) cs} of {n}"
 
