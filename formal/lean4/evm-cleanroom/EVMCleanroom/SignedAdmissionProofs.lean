@@ -181,4 +181,88 @@ theorem loop_prefix_invalid_signature (a : Keccak.Acceptance) (c : SecpRecovery.
 #print axioms loop_prefix_arithmetic_refusal
 #print axioms loop_prefix_invalid_signature
 
+/-- Kind: executable public resource contract.
+Says: the actual signed runner refuses an excessive entry count without
+returning an accepted partial state or assigning a transaction index.
+Does not say: this local count cap is a consensus rule. -/
+theorem run_count_refusal (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List RawEntry)
+    (hc : TransactionList.countFits TransactionList.maxTransactions entries = false) :
+    run a c parent child accounts entries = .indeterminate none (.frame .resourceLimit) := by
+  simp [run, hc]
+
+/-- Kind: executable public resource contract.
+Says: with the count admitted, an excessive total reserved fuel is a
+non-indexed resource refusal, before witness admission.
+Does not say: reserved fuel measures actual Ethereum gas. -/
+theorem run_fuel_refusal (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List RawEntry)
+    (hc : TransactionList.countFits TransactionList.maxTransactions entries = true)
+    (hf : entries.foldl (fun acc e => acc + e.fuel) 0 > TransactionList.maxReservedFuel) :
+    run a c parent child accounts entries = .indeterminate none (.frame .resourceLimit) := by
+  simp [run, hc, hf]
+
+/-- Kind: executable public resource contract.
+Says: aggregate raw bytes above the local bound refuse before witness admission.
+Does not say: the bytes are an Ethereum-invalid list. -/
+theorem run_raw_bytes_refusal (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List RawEntry)
+    (hc : TransactionList.countFits TransactionList.maxTransactions entries = true)
+    (hf : ¬ entries.foldl (fun acc e => acc + e.fuel) 0 > TransactionList.maxReservedFuel)
+    (hb : entries.foldl (fun acc e => acc + e.raw.size) 0 > TransactionList.maxInputBytes) :
+    run a c parent child accounts entries = .indeterminate none (.frame .resourceLimit) := by
+  simp [run, hc, hf, hb]
+
+/-- Kind: executable public authentication linkage.
+Says: after raw resource admission, the actual failure of authentication
+against the supplied parent's field 3 is the public indeterminate outcome.
+Does not say: the supplied parent is a canonical-chain header. -/
+theorem run_witness_refusal (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List RawEntry) (err : WitnessAdmission.Error)
+    (hc : TransactionList.countFits TransactionList.maxTransactions entries = true)
+    (hf : ¬ entries.foldl (fun acc e => acc + e.fuel) 0 > TransactionList.maxReservedFuel)
+    (hb : ¬ entries.foldl (fun acc e => acc + e.raw.size) 0 > TransactionList.maxInputBytes)
+    (ha : WitnessAdmission.admit a (HeaderRLP.field parent 3) accounts = .error err) :
+    run a c parent child accounts entries = .indeterminate none err.unavailable := by
+  simp [run, hc, hf, hb, ha]
+
+/-- Kind: executable public continuation linkage.
+Says: after the actual resource, authentication, preflight, fork and fee
+checks pass, the public result is precisely the ordered loop's indexed
+refusal or settlement of the returned cursor. The input inventory is the
+result of witness admission, not an independent caller-provided state.
+Does not say: the checks or the loop refine all normative Cancun rules;
+in particular this is not a proof of system operations or block roots. -/
+theorem run_checked_continuation (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List RawEntry) (witnesses : List CallTransaction.WitnessAccount)
+    (input : TransactionList.Input) (fees : Nat × Nat)
+    (hi : input = { parent, child, initialWitnesses := witnesses, transactions := [] })
+    (hc : TransactionList.countFits TransactionList.maxTransactions entries = true)
+    (hf : ¬ entries.foldl (fun acc e => acc + e.fuel) 0 > TransactionList.maxReservedFuel)
+    (hb : ¬ entries.foldl (fun acc e => acc + e.raw.size) 0 > TransactionList.maxInputBytes)
+    (ha : WitnessAdmission.admit a (HeaderRLP.field parent 3) accounts = .ok witnesses)
+    (hCombined : ¬ entries.foldl (fun acc e => acc + e.raw.size)
+        (TransactionList.inputBytes input) > TransactionList.maxInputBytes)
+    (hp : TransactionList.preflight input true = .ok ())
+    (hBefore : ¬ HeaderRLP.readNat child 11 < HeaderRLP.cancunTime)
+    (hAfter : ¬ HeaderRLP.readNat child 11 ≥ HeaderRLP.pragueTime)
+    (hFees : HeaderRLP.checkedFeePair a parent child = .ok fees) :
+    run a c parent child accounts entries =
+      (match loop a c input fees (TransactionList.initial input) entries with
+       | .error fail => TransactionList.refusal (some fail.index) fail.reason
+       | .ok cursor => TransactionList.finish input cursor) := by
+  subst input
+  simp [run, hc, hf, hb, ha, hCombined, hp, hBefore, hAfter, hFees]
+
+#print axioms run_count_refusal
+#print axioms run_fuel_refusal
+#print axioms run_raw_bytes_refusal
+#print axioms run_witness_refusal
+#print axioms run_checked_continuation
+
 end EVMCleanroom.SignedTransaction
