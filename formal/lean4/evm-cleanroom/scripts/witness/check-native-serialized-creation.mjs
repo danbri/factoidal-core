@@ -593,6 +593,36 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
       cases.push({id:id+'-'+suffix,request:mutated,
         expected:{status:'rejected',index,reason:'invalid-sender-nonce'}});
     }
+    // A validly hashed child header must bind actual settlement, not merely
+    // an arbitrary state trie. Keep all other commitments and raw inputs.
+    const baseFee=bytesToBigInt(child[15]);
+    assert.equal(baseFee,2n);
+    const wrongSettlements=[
+      ['creator-nonce-not-advanced',0,'nonce','0'],
+      ['caller-nonce-not-advanced',1,'nonce','0'],
+      ['creator-gas-not-debited',0,'balance',String(balance-7n)],
+      ['caller-gas-not-debited',1,'balance',String(balance)],
+      ['beneficiary-credited-base-fee',2,'balance',String(11n+total*(1n+baseFee))],
+      ['creation-endowment-not-credited',3,'balance','0']
+    ];
+    for(const [suffix,account,field,value] of wrongSettlements) {
+      const wrong=structuredClone(final);
+      assert.notEqual(wrong[account][field],value);
+      wrong[account][field]=value;
+      assert.equal(new Set(wrong.map(x=>x.address)).size,wrong.length);
+      const alternative=await buildStateWitness(wrong);
+      await checkStateWitness(alternative,wrong);
+      assert.notEqual(alternative.stateRoot,post.stateRoot);
+      const changed=child.map(x=>x.slice());
+      changed[3]=bytes(alternative.stateRoot);
+      assert.deepEqual(changed.filter((_,i)=>i!==3),child.filter((_,i)=>i!==3));
+      const mutated={...request,blockRlp:encode(changed),blockHash:hex(keccak(RLP.encode(changed)))};
+      assert.notEqual(mutated.blockHash,request.blockHash);
+      assert.equal(mutated.accounts,request.accounts);
+      assert.equal(mutated.parentHeaderRlp,request.parentHeaderRlp);
+      cases.push({id:id+'-'+suffix,request:mutated,
+        expected:{status:'commitment-refused',reason:'stateRootMismatch'}});
+    }
     // Bind each receipt field to the actual ordered execution, not just
     // to a syntactically valid independently hashed trie.
     const secondGas=reverse?createGas:callGas;
@@ -723,13 +753,13 @@ if(!(args.length===1&&args[0]==='--selftest')) {
   await appendOrderedCreationCases(cases,f3,false,true,true,true);
   await appendOrderedCreationCases(cases,f3,false,false,false,false,[0,1]);
   await appendOrderedCreationCases(cases,f3,false,false,false,false,[1,0]);
-  if(cases.length!==359)throw Error('retained native inventory');
+  if(cases.length!==467)throw Error('retained native inventory');
   await appendOrderedCreationCases(cases,f3,false,false,true,false,[2,1],1);
   await appendOrderedCreationCases(cases,f3,false,false,true,false,[2,1],2);
-  if(cases.length!==419)throw Error('warm access-list native inventory');
+  if(cases.length!==551)throw Error('warm access-list native inventory');
   await appendOrderedCreationCases(cases,f3,false,false,true,true,[2,1],1);
   await appendOrderedCreationCases(cases,f3,false,true,true,true,[2,1],1);
-  if(cases.length!==479)throw Error('warm deletion refund native inventory');
+  if(cases.length!==635)throw Error('warm deletion refund native inventory');
 }
 if(new Set(cases.map(c=>c.id)).size!==cases.length)throw Error("duplicate case ID");
 const verification={comparator:selftest(cases),runner:runnerSelftest(cases)};
