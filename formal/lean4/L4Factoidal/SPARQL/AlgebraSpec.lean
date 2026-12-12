@@ -17,15 +17,14 @@ is `L4Factoidal.RDF.Core`, for the RDF term model. That single import
 line is the mechanical check, the same one the F\* source states about
 its `open` list.
 
-It is the independent statement the shipping evaluator is to be proved
-against. The proof itself is `SPARQL11.Algebra.Refinement.fst`, not yet
-ported.
+The links to the evaluator live separately, including in `AlgebraRefinement`,
+`JoinRefinement` and `ProjectionTheorems`.
 
 ## Two layers, kept apart
 
-§18.5 defines each operator twice: once as a SET of solution mappings,
-once by a cardinality clause. Part 3 states the set layer, part 4 the
-bag layer. Distinct is the reason to keep them apart — its set layer is
+Part 3 states membership and part 4 gives cardinalities. Project also
+needs the sequence relation in part 4. Distinct illustrates why the two
+layers matter. Its set layer is
 "the same elements", so all of its content is in the cardinality
 clause, and letting the set layer stand in for the definition would
 lose the operator entirely.
@@ -35,9 +34,8 @@ lose the operator entirely.
 A solution mapping is a partial function; it is carried here as an
 association list because that is what the evaluator produces and no
 translation layer should sit at the refinement boundary. Two lists
-denote one mapping exactly when `SMapEq` holds, and every statement
-below is invariant under `SMapEq`. The `congr` lemmas are what check
-that.
+denote one mapping exactly when `SMapEq` holds. When an expression is a
+parameter, congruence must be required separately (see `FExprCongr`).
 
 No `sorry`, no user `axiom`, no `native_decide`.
 -/
@@ -562,11 +560,58 @@ otherwise — the whole content of Distinct. -/
 def distinctCardSpec (omega res : SMultiset) : Prop :=
   ∀ mu, mult mu res = (if 0 < mult mu omega then 1 else 0)
 
-/-- "Card[Project(Ω,PV)][μ] = the sum over μ' ∈ Ω with Proj(μ',PV) = μ
-of Card[Ω][μ']" — projection MERGES duplicates without removing them,
-so the result multiset has the same total size as the input. -/
+/-- The Project sequence comprehension in the SPARQL 1.1 Recommendation,
+[§18.5](https://www.w3.org/TR/2013/REC-sparql11-query-20130321/#defn_algProjection).
+Each occurrence restricts the mapping at the same position. This preserves
+the order chosen by OrderBy, including its choice among ties. -/
+inductive ProjectSeq (pv : List VarName) : List SMap → List SMap → Prop
+  | nil : ProjectSeq pv [] []
+  | cons {m r : SMap} {ms rs : List SMap} :
+      IsProj pv m r → ProjectSeq pv ms rs → ProjectSeq pv (m :: ms) (r :: rs)
+
+open scoped Classical in
+/-- Bag consequence of Project. Count every input occurrence whose
+restriction denotes μ. Several distinct mappings can restrict to the
+same μ. Counting only the total size and the support misses that case. -/
 def projectCardSpec (pv : List VarName) (omega res : SMultiset) : Prop :=
-  res.length = omega.length ∧ ∀ mu, Occurs mu res ↔ InProject pv omega mu
+  ∀ mu, mult mu res = (omega.filter fun m => decide (IsProj pv m mu)).length
+
+theorem IsProj.iff_eq {pv : List VarName} {m r : SMap}
+    (h : IsProj pv m r) (mu : SMap) : IsProj pv m mu ↔ SMapEq mu r := by
+  constructor
+  · intro hu v
+    by_cases hv : v ∈ pv
+    · exact (hu.1 v hv).trans (h.1 v hv).symm
+    · exact (hu.2 v hv).trans (h.2 v hv).symm
+  · intro he
+    exact ⟨fun v hv => (he v).trans (h.1 v hv), fun v hv => (he v).trans (h.2 v hv)⟩
+
+theorem ProjectSeq.card {pv : List VarName} {omega res : List SMap}
+    (h : ProjectSeq pv omega res) : projectCardSpec pv omega res := by
+  classical
+  intro mu
+  unfold mult
+  induction h with
+  | nil => rfl
+  | @cons m r ms rs hp _ ih =>
+    have he : smapEqb mu r = true ↔ IsProj pv m mu :=
+      (Iff.intro smapEqb_sound smapEqb_complete).trans (hp.iff_eq mu).symm
+    simp only [List.filter_cons]
+    by_cases h : IsProj pv m mu
+    · rw [if_pos (he.mpr h), if_pos (decide_eq_true h)]
+      exact congrArg (· + 1) ih
+    · rw [if_neg (fun e => h (he.mp e)),
+          if_neg (fun e => h (of_decide_eq_true e))]
+      exact ih
+
+theorem ProjectSeq.occurs {pv : List VarName} {omega res : List SMap}
+    (h : ProjectSeq pv omega res) (mu : SMap) :
+    Occurs mu res ↔ InProject pv omega mu := by
+  induction h with
+  | nil => simp [Occurs, InProject]
+  | @cons m r ms rs hp _ ih =>
+    unfold Occurs InProject at *
+    simp only [List.mem_cons, or_and_right, exists_or, exists_eq_left, ih, hp.iff_eq]
 
 /-- "Card[Minus(Ω1,Ω2)][μ] = Card[Ω1][μ]" for a retained μ, 0
 otherwise — Minus never duplicates and never merges. -/
@@ -576,11 +621,9 @@ def minusCardSpec (o1 o2 res : SMultiset) : Prop :=
 
 /-! ## Part 5 — BGP matching (§18.3.1 / §18.5)
 
-Stated over an ABSTRACT pattern type and an abstract instantiation
-function, so this module stays independent of the shipping abstract
-syntax. The refinement proof instantiates `tp` with the evaluator's
-triple pattern, `gtriple` with `RDF.Triple`, and `inst` with the
-shipping instantiation.
+This specialisation is for patterns without pattern blank nodes.
+`SPARQL/BgpSpec.lean` gives the original-pattern relation including
+blank-node witnesses and counts their distinct assignments.
 
 `inst mu p` is μ(p): the triple obtained by replacing every variable of
 p by its μ-image. It is PARTIAL — a pattern whose subject variable is
@@ -589,8 +632,8 @@ literal — and that partiality is why the statement below is relational
 rather than functional. -/
 
 /-- Simple-entailment BGP matching, §18.3.1 specialised: μ is a
-solution of BGP against G exactly when μ(BGP) is a subgraph of G and
-dom(μ) = var(BGP), with Card[μ] = 1 for each such μ. -/
+solution of a blank-node-free BGP against G exactly when μ(BGP) is
+a subgraph of G and dom(μ) = var(BGP). -/
 def BgpSol {tp gtriple : Type}
     (inst : SMap → tp → Option gtriple) (patvars : tp → List VarName)
     (b : List tp) (g : List gtriple) (mu : SMap) : Prop :=
@@ -646,6 +689,8 @@ one mapping, so it is counted twice. -/
 #print axioms join_comm
 #print axioms mult_congr
 #print axioms mult_pos_iff_occurs
+#print axioms ProjectSeq.card
+#print axioms ProjectSeq.occurs
 #print axioms bgp_empty
 
 end L4Factoidal.SPARQL.AlgebraSpec

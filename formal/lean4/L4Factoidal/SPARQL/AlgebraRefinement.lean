@@ -4,8 +4,7 @@ the declarative algebra.
 
 Layer 1 of the port of `SPARQL11.Algebra.Refinement` (2497 lines).
 `SPARQL/AlgebraSpec.lean` carries the independent §18.5 transcription
-and says in its own header that the proof tying the evaluator to it was
-"not yet ported". This module starts that proof.
+and this module starts the proof connecting it to the evaluator.
 
 Every theorem names a SHIPPING function of `SPARQL.Algebra` — the one
 the engine calls — on one side, and only `SPARQL.AlgebraSpec` on the
@@ -24,7 +23,8 @@ what makes the agreement worth stating.
 ## What this layer does NOT cover
 
 JOIN and LEFTJOIN beyond the bridge, EXTEND, PROJECT, DISTINCT, and the
-BGP vertical. This module therefore does NOT make
+BGP vertical. See `ProjectionTheorems` for the PROJECT sequence and bag
+proofs. This module therefore does NOT make
 `SPARQL11.Algebra.Refinement` a covered module — see the ninth
 correction in `docs/designissues/2026-08-23-lean-port-gap.md` on
 partial ports and the coverage count.
