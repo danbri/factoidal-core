@@ -257,7 +257,7 @@ theorem run_checked_continuation (a : Keccak.Acceptance) (c : SecpRecovery.Accep
        | .error fail => TransactionList.refusal (some fail.index) fail.reason
        | .ok cursor => TransactionList.finish input cursor) := by
   subst input
-  simp [run, hc, hf, hb, ha, hCombined, hp, hBefore, hAfter, hFees]
+  simp [run, hc, hf, hb, ha, hCombined, hp, hBefore, hAfter, hFees] <;> rfl
 
 #print axioms run_count_refusal
 #print axioms run_fuel_refusal
