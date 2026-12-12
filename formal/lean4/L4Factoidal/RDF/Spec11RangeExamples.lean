@@ -58,4 +58,60 @@ theorem string_outside_boolean (i : DModel stringsBool) (hi : Rdfs i) :
 #print axioms stringsBool_rangeClash
 #print axioms string_outside_boolean
 
+/-- For this concrete recognition list, the only recognised ill-typed
+literals admitted by the RDF 1.1 syntax are malformed boolean lexicals. -/
+private theorem illTyped_undefined {l : WfLiteral}
+    (bad : literalIllFormed [xsdString, rdfLangString, xsdBoolean] l.val = true) :
+    ¬ Defined stringsBool (.literal l) := by
+  have known := List.contains_iff_mem.mp (Bool.and_eq_true_iff.mp bad).1
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at known
+  rcases known with h | h | h
+  · revert bad
+    simp only [literalIllFormed, h]
+    intro bad
+    contradiction
+  · revert bad
+    simp only [literalIllFormed, h]
+    intro bad
+    contradiction
+  · intro hd
+    obtain ⟨v, hv⟩ := hd (.inr (.inr h))
+    have invalid : boolean l.val.lexicalForm = none := by
+      unfold boolean
+      split <;> first | rfl | (rename_i eq; rw [literalIllFormed, h, eq] at bad; contradiction)
+    simp only [stringsBool, h, show (xsdBoolean == xsdString) = false from rfl,
+      show (xsdBoolean == rdfLangString) = false from rfl, beq_self_eq_true, invalid] at hv
+    contradiction
+
+/-- The entire sufficient detector implies unsatisfiability in the
+dated theory on this map, including ill-typed literals. -/
+theorem stringsBool_inconsistent {g : Graph11}
+    (detected : rdfsDInconsistent g.val [xsdString, rdfLangString, xsdBoolean] = true)
+    (i : DModel stringsBool) (hi : Rdfs i) : ¬ TrueIn i g := by
+  rcases Bool.or_eq_true_iff.mp detected with bad | excluded
+  · obtain ⟨t, ht, hill⟩ := List.any_eq_true.mp bad
+    rintro ⟨σ, sat⟩
+    have hd := (sat t ht).1
+    cases h : t.o <;> rw [h] at hill hd
+    case iri | bnode => contradiction
+    case tripleTerm => exact hd
+    case literal l =>
+      change (_ || false) = true at hill
+      exact illTyped_undefined (Bool.or_eq_true_iff.mp hill |>.resolve_right (by decide)) hd
+  · exact stringsBool_rangeClash excluded i hi
+
+#print axioms stringsBool_inconsistent
+
+private def malformed : Graph11 :=
+  ⟨[⟨.iri subject, property, .literal ⟨⟨"yes", xsdBoolean, none, none⟩, rfl⟩⟩], rfl⟩
+
+theorem malformed_boolean_unsat (i : DModel stringsBool) (hi : Rdfs i) :
+    ¬ TrueIn i malformed :=
+  stringsBool_inconsistent (by decide) i hi
+
+#guard !rdfsDInconsistent
+  [⟨.iri subject, property, .literal ⟨⟨"1", xsdBoolean, none, none⟩, rfl⟩⟩]
+  [xsdString, rdfLangString, xsdBoolean]
+#print axioms malformed_boolean_unsat
+
 end L4Factoidal.RDF.Spec11

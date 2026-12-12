@@ -16,7 +16,7 @@ numbers below are that document's unless another document is named.
   12 PositiveEntailmentTests of issue 721 (DIRECT, species FULL only)
   are among them.
 * Scores and the per-unit comparison with the other OWL lines: § 6.
-* Lean: `L4Factoidal/OWL/RdfBased/Spec.lean` (36 interpretation
+* Lean: `L4Factoidal/OWL/RdfBased/Spec.lean` (37 interpretation
   conditions, entailment, a satisfiability witness), `Rules.lean` (17
   rule constructors, each proved sound), `Witness.lean` (existential
   successors for `owl:someValuesFrom`, proved sound over an extended
@@ -397,16 +397,25 @@ rules still read the raw closure; gap A
 
 ## 5. The Lean files
 
-* `L4Factoidal/OWL/RdfBased/Spec.lean`. `RdfBasedConditions`, 36
-  fields, each a transcription of a table row or of § 4.2 (or, where a
-  rule reads one half of an "iff", that half; § 4.5 lists the nine added
-  for the clash rows). The bundle admits every
+* `L4Factoidal/OWL/RdfBased/Spec.lean`. `RdfBasedConditions` has 37
+  fields drawn from the tables and § 4.2. Some fields state just one
+  implication of an equivalence. § 4.5 lists the nine fields added
+  for the clash rows. The bundle admits every
   OWL 2 RDF-Based interpretation, so `RbEntails` (entailment over the
-  bundle) implies Definition 4.5 entailment. `witness_conditions`: an
-  interpretation that meets all 36; `rbEntails_not_everything`:
-  `RbEntails [] [owl:Thing rdfs:subClassOf owl:Nothing]` is false. The
-  witness exists because a bundle no interpretation meets would make
-  every entailment statement true (`measuring-inference` § 4).
+  bundle) implies Definition 4.5 entailment. `witness_conditions` proves
+  that an interpretation meets all 37 fields. `rbEntails_not_everything`
+  uses this interpretation to refute
+  `RbEntails [] [owl:Thing rdfs:subClassOf owl:Nothing]`.
+  An unsatisfiable bundle would make every entailment statement true
+  (`measuring-inference` § 4).
+
+  `RdfBasedConditions.equivalentClass_iff` combines both implications
+  of Table 5.9 for `owl:equivalentClass`. The witness now relates
+  exactly those class pairs with identical extensions.
+  `equivalentClass_entails_subClassOf` derives a subclass assertion
+  from a class equivalence between two IRIs. In particular, the
+  one-triple graph `owl:Thing owl:equivalentClass owl:Nothing`
+  has no model of the bundle (`thingEquivalentNothing_unsat`).
 * `Rules.lean`. `RbDerives`, `rbDerives_sound`, `rbDerives_entailed`.
   Anti-pattern 29 check: no rule hypothesis contains its conclusion;
   each conclusion is reached through a condition of the bundle (the

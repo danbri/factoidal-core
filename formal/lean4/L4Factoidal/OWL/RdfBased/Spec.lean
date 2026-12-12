@@ -25,8 +25,9 @@ is `ICEXT(I(rdf:Property))`.
 
 `RdfBasedConditions` collects the §5 conditions the rules of
 `RdfBased/Rules.lean` read, each transcribed from its table row and
-cited. Where a table states an "iff" and a rule reads one half only, only
-that half is stated. Every OWL 2 RDF-Based interpretation meets every
+cited. Some table equivalences are represented by one implication.
+Both implications for `owl:equivalentClass` are stated and combined in
+`RdfBasedConditions.equivalentClass_iff`. Every RDF-Based interpretation meets every
 condition here, so the class of interpretations this bundle admits
 CONTAINS the class §4.2 defines. `RbEntails g1 g2` (every interpretation
 of the bundle that satisfies `g1` satisfies `g2`) therefore implies
@@ -421,6 +422,12 @@ def CondEquivalentClassIf : Prop :=
   ∀ c1 c2 : i.idom, IC i c1 → IC i c2 → (∀ x, icext i x c1 ↔ icext i x c2) →
     i.iext (i.iIri owlEquivalentClass) c1 c2
 
+/-- Table 5.9, `owl:equivalentClass`, left to right. The assertion
+requires two classes with exactly the same members. -/
+def CondEquivalentClassOnlyIf : Prop :=
+  ∀ c1 c2 : i.idom, i.iext (i.iIri owlEquivalentClass) c1 c2 →
+    IC i c1 ∧ IC i c2 ∧ ∀ x, icext i x c1 ↔ icext i x c2
+
 /-- Table 5.9, `owl:differentFrom`: the right-to-left half. -/
 def CondDifferentFromIf : Prop :=
   ∀ a1 a2 : i.idom, a1 ≠ a2 → i.iext (i.iIri owlDifferentFrom) a1 a2
@@ -637,6 +644,7 @@ structure RdfBasedConditions (i : Interp) : Prop where
   domain : CondDomain i
   range : CondRange i
   equivalentClassIf : CondEquivalentClassIf i
+  equivalentClassOnlyIf : CondEquivalentClassOnlyIf i
   differentFromIf : CondDifferentFromIf i
   complementOf : CondComplementOf i
   oneOf : CondOneOf i
@@ -668,6 +676,23 @@ structure RdfBasedConditions (i : Interp) : Prop where
 of "OWL 2 RDF-Based interpretation"; see the header for why this
 implies OWL 2 RDF-Based entailment). -/
 def RbEntails (g1 g2 : Graph) : Prop := EntailsUnder RdfBasedConditions g1 g2
+
+/-- The full equivalence of OWL 2 RDF-Based Semantics, Table 5.9. -/
+theorem RdfBasedConditions.equivalentClass_iff {i : Interp} (hc : RdfBasedConditions i)
+    (c1 c2 : i.idom) :
+    i.iext (i.iIri owlEquivalentClass) c1 c2 ↔
+      IC i c1 ∧ IC i c2 ∧ ∀ x, icext i x c1 ↔ icext i x c2 :=
+  ⟨hc.equivalentClassOnlyIf c1 c2, fun h => hc.equivalentClassIf c1 c2 h.1 h.2.1 h.2.2⟩
+
+/-- From a class equivalence assertion, derive the subclass assertion
+directly by Tables 5.9 and 5.8, including for satisfiable premises. -/
+theorem equivalentClass_entails_subClassOf (c1 c2 : WfIri) :
+    RbEntails [⟨.iri c1, owlEquivalentClass, .iri c2⟩] [⟨.iri c1, rdfsSubClassOf, .iri c2⟩] := by
+  rintro i hc ⟨a, ha⟩
+  obtain ⟨h1, h2, hext⟩ := hc.equivalentClassOnlyIf _ _ (ha _ (List.mem_singleton.mpr rfl))
+  refine ⟨a, fun t ht => ?_⟩
+  obtain rfl := List.mem_singleton.mp ht
+  exact (hc.subClassOf _ _).mpr ⟨h1, h2, fun x => (hext x).mp⟩
 
 /-! ## Witness: the bundle is satisfiable and does not entail everything
 
@@ -729,6 +754,7 @@ def wBase (p x y : WDom) : Prop :=
   else if p = wI owlMinCardinality then y ≠ .inl none
   else if p = wI owlTargetValue then y ≠ .inl none
   else if p = wI owlPropertyDisjointWith then x = wI rdfFirst ∨ y = wI rdfFirst
+  else if p = wI owlEquivalentClass then ∀ z, wExt z x ↔ wExt z y
   else True
 
 abbrev wIsDomRng (p : WDom) : Prop := p = wI rdfsDomain ∨ p = wI rdfsRange
@@ -806,13 +832,15 @@ theorem wBase_default {p : WfIri}
           p != owlOneOf && p != owlUnionOf && p != owlIntersectionOf && p != rdfFirst &&
           p != rdfRest && p != owlAllValuesFrom && p != owlSomeValuesFrom &&
           p != owlHasValue && p != owlSameAs && p != owlDatatypeComplementOf &&
-          p != owlMinCardinality && p != owlTargetValue && p != owlPropertyDisjointWith) = true)
+          p != owlMinCardinality && p != owlTargetValue && p != owlPropertyDisjointWith &&
+          p != owlEquivalentClass) = true)
     (x y : WDom) : wBase (wI p) x y := by
   simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+  obtain ⟨h, h18⟩ := h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩,
     h15⟩, h16⟩, h17⟩ := h
   simp only [wBase, wI_inj, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16,
-    h17, if_false]
+    h17, h18, if_false]
 
 theorem wBase_sub (x y : WDom) :
     wBase (wI rdfsSubClassOf) x y ↔ ∀ z, wExt z x → wExt z y := by
@@ -874,12 +902,16 @@ theorem wBase_pdw (x y : WDom) :
     wBase (wI owlPropertyDisjointWith) x y ↔ x = wI rdfFirst ∨ y = wI rdfFirst := by
   simp (config := { decide := true }) only [wBase, if_true, if_false]
 
+theorem wBase_equivalentClass (x y : WDom) :
+    wBase (wI owlEquivalentClass) x y ↔ ∀ z, wExt z x ↔ wExt z y := by
+  simp (config := { decide := true }) only [wBase, if_true, if_false]
+
 /-- The IRIs `wBase` gives an extension of its own. -/
 def wSpecial : List WfIri :=
   [ rdfType, rdfsSubClassOf, owlComplementOf, owlDifferentFrom, owlOneOf, owlUnionOf,
     owlIntersectionOf, rdfFirst, rdfRest, owlAllValuesFrom, owlSomeValuesFrom, owlHasValue,
     owlSameAs, owlDatatypeComplementOf, owlMinCardinality, owlTargetValue,
-    owlPropertyDisjointWith ]
+    owlPropertyDisjointWith, owlEquivalentClass ]
 
 theorem wBase_other {p : WDom} (h : ∀ w ∈ wSpecial, p ≠ wI w) (x y : WDom) : wBase p x y := by
   unfold wBase
@@ -891,15 +923,15 @@ theorem wBase_other {p : WDom} (h : ∀ w ∈ wSpecial, p ≠ wI w) (x y : WDom)
     if_neg (h owlSomeValuesFrom (by decide)), if_neg (h owlHasValue (by decide)),
     if_neg (h owlSameAs (by decide)), if_neg (h owlDatatypeComplementOf (by decide)),
     if_neg (h owlMinCardinality (by decide)), if_neg (h owlTargetValue (by decide)),
-    if_neg (h owlPropertyDisjointWith (by decide))]
+    if_neg (h owlPropertyDisjointWith (by decide)), if_neg (h owlEquivalentClass (by decide))]
   trivial
 
-/-- `owl:Nothing` is related to every full-extension element other than
-`rdf:nil` by every property except `rdf:first`, `rdf:rest`,
-`owl:sameAs` and `owl:someValuesFrom`. -/
+/-- The remaining unrestricted properties relate `owl:Nothing` to
+the two distinct universal classes used by `w_nonfunctional`. -/
 theorem w_rel_nothing (p : WDom) (h1 : p ≠ wI rdfFirst) (h2 : p ≠ wI rdfRest)
     (h4 : p ≠ wI owlSameAs)
-    (h3 : p ≠ wI owlSomeValuesFrom) (h5 : p ≠ wI owlPropertyDisjointWith) (y : WDom)
+    (h3 : p ≠ wI owlSomeValuesFrom) (h5 : p ≠ wI owlPropertyDisjointWith)
+    (h6 : p ≠ wI owlEquivalentClass) (y : WDom)
     (hy : ∀ u, wExt u y) (hyn : y ≠ wI rdfNil) (hy0 : y ≠ .inl none) :
     wIext p (wI owlNothing) y := by
   have hN : ∀ u, ¬ wExt u (wI owlNothing) := fun u h => h.1 rfl
@@ -944,7 +976,7 @@ theorem w_rel_nothing (p : WDom) (h1 : p ≠ wI rdfFirst) (h2 : p ≠ wI rdfRest
   intro w hw
   simp only [wSpecial, List.mem_cons, List.not_mem_nil, or_false] at hw
   rcases hw with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl <;> assumption
+    rfl | rfl | rfl | rfl <;> assumption
 
 /-- Every property of the witness other than `rdf:first`, `rdf:rest`,
 `owl:sameAs` and `owl:someValuesFrom` relates one element to two
@@ -958,9 +990,19 @@ theorem w_nonfunctional (p : WDom) (h1 : p ≠ wI rdfFirst) (h2 : p ≠ wI rdfRe
   have hTR : wI owlThing ≠ wI rdfsResource := wI_ne (by decide)
   have n0 : ∀ w : WfIri, wI w ≠ (.inl none : WDom) := fun w h => by
     simp only [wI, Sum.inl.injEq, reduceCtorEq] at h
+  by_cases eqc : p = wI owlEquivalentClass
+  · subst p
+    -- Both universal classes have the same members. Use owl:Thing
+    -- as subject since owl:Nothing has no members.
+    refine ⟨wI owlThing, wI owlThing, wI rdfsResource, ?_, ?_, hTR⟩
+    · exact (w_iext (p := owlEquivalentClass) (by decide) (by decide) _ _).mpr
+        ((wBase_equivalentClass (wI owlThing) (wI owlThing)).mpr (fun _ => Iff.rfl))
+    · exact (w_iext (p := owlEquivalentClass) (by decide) (by decide) _ _).mpr
+        ((wBase_equivalentClass (wI owlThing) (wI rdfsResource)).mpr
+          (fun z => ⟨fun _ => hR z, fun _ => hT z⟩))
   exact ⟨wI owlNothing, wI owlThing, wI rdfsResource,
-    w_rel_nothing p h1 h2 h4 h5 h6 _ hT (wI_ne (by decide)) (n0 _),
-    w_rel_nothing p h1 h2 h4 h5 h6 _ hR (wI_ne (by decide)) (n0 _), hTR⟩
+    w_rel_nothing p h1 h2 h4 h5 h6 eqc _ hT (wI_ne (by decide)) (n0 _),
+    w_rel_nothing p h1 h2 h4 h5 h6 eqc _ hR (wI_ne (by decide)) (n0 _), hTR⟩
 
 /-- `owl:propertyDisjointWith` relates `rdf:first` to every element. -/
 theorem w_pdw_nonfunctional :
@@ -1142,8 +1184,18 @@ theorem witness_conditions : RdfBasedConditions witnessInterp where
         refine (w_ic _ _).mp (h.2.2 u v ?_)
         show wIext p u v; rw [wIext_base hp1 hp2]; exact huv
   equivalentClassIf := by
-    intro c1 c2 _ _ _
-    exact (w_iext (by decide) (by decide) _ _).mpr (wBase_default (by decide) _ _)
+    intro c1 c2 _ _ h
+    rw [w_iext (by decide) (by decide), wBase_equivalentClass]
+    intro x
+    have hx := h x
+    rw [w_ic, w_ic] at hx
+    exact hx
+  equivalentClassOnlyIf := by
+    intro c1 c2 h
+    rw [w_iext (by decide) (by decide), wBase_equivalentClass] at h
+    refine ⟨w_IC c1, w_IC c2, fun x => ?_⟩
+    rw [w_ic, w_ic]
+    exact h x
   differentFromIf := by
     intro a1 a2 hne
     exact (w_iext (by decide) (by decide) _ _).mpr ((wBase_diff _ _).mpr hne)
@@ -1325,5 +1377,27 @@ theorem rbEntails_not_everything : ¬ RbEntails [] [thingSubNothing] := by
   intro h
   exact witness_rejects
     (h witnessInterp witness_conditions ⟨fun _ => .inl none, fun _ hm => absurd hm (by simp)⟩)
+
+/-- The one-triple premise in the equivalent-class regression. -/
+def thingEquivalentNothing : Triple := ⟨.iri owlThing, owlEquivalentClass, .iri owlNothing⟩
+
+/-- Table 5.2 makes Thing universal and Nothing empty. Their extensions
+cannot agree because the interpretation has a nonempty domain. -/
+theorem thingEquivalentNothing_unsat {i : Interp} (hc : RdfBasedConditions i) :
+    ¬ Satisfies i [thingEquivalentNothing] := by
+  rintro ⟨a, ha⟩
+  have h := ha thingEquivalentNothing (List.mem_singleton.mpr rfl)
+  have same := (hc.equivalentClassOnlyIf _ _ h).2.2 i.idomWit
+  exact hc.nothing _ (same.mp (hc.universal owlThing (by decide) i.idomWit))
+
+theorem thingEquivalentNothing_entails : RbEntails [thingEquivalentNothing] [thingSubNothing] :=
+  equivalentClass_entails_subClassOf owlThing owlNothing
+
+#print axioms RdfBasedConditions.equivalentClass_iff
+#print axioms equivalentClass_entails_subClassOf
+#print axioms witness_conditions
+#print axioms rbEntails_not_everything
+#print axioms thingEquivalentNothing_unsat
+#print axioms thingEquivalentNothing_entails
 
 end L4Factoidal.OWL.RdfBased
