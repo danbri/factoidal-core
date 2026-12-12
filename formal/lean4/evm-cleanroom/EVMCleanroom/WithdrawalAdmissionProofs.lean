@@ -67,4 +67,80 @@ theorem credit_one_admitted (state : WithdrawalState) (w : Withdrawal)
 #print axioms credit_one_invalid_next_refused
 #print axioms credit_one_admitted
 
+
+/-- Kind: executable resource refusal.
+Says: the settlement entry refuses an oversized withdrawal inventory.
+Does not say: this local bound by itself establishes block validity. -/
+theorem settle_withdrawal_count_refused (execution : TransactionList.Result)
+    (ws : List Withdrawal) (h : TransactionList.countFits 16 ws = false) :
+    settleWithdrawals execution ws = .error .withdrawalStateUnavailable := by
+  simp [settleWithdrawals, h] <;> rfl
+
+/-- Kind: executable resource refusal.
+Says: the settlement entry refuses an oversized final witness inventory.
+Does not say: witness availability is a consensus rule. -/
+theorem settle_witness_count_refused (execution : TransactionList.Result)
+    (ws : List Withdrawal)
+    (h : TransactionList.countFits CallTransaction.maxAccounts execution.finalWitnesses = false) :
+    settleWithdrawals execution ws = .error .withdrawalStateUnavailable := by
+  simp [settleWithdrawals, h] <;> rfl
+
+/-- Kind: executable resource refusal.
+Says: the settlement entry refuses an oversized storage reset inventory.
+Does not say: the reset inventory is a complete state transition. -/
+theorem settle_reset_count_refused (execution : TransactionList.Result)
+    (ws : List Withdrawal)
+    (h : TransactionList.countFits TransactionList.maxTransactions execution.storageResets = false) :
+    settleWithdrawals execution ws = .error .withdrawalStateUnavailable := by
+  simp [settleWithdrawals, h] <;> rfl
+
+/-- Kind: executable admission refusal.
+Says: duplicate final witness addresses cannot reach the credit fold.
+Does not say: uniqueness is sufficient for authentication. -/
+theorem settle_duplicate_refused (execution : TransactionList.Result)
+    (ws : List Withdrawal)
+    (hw : TransactionList.countFits 16 ws = true)
+    (ha : TransactionList.countFits CallTransaction.maxAccounts execution.finalWitnesses = true)
+    (hr : TransactionList.countFits TransactionList.maxTransactions execution.storageResets = true)
+    (hd : ¬ (execution.finalWitnesses.map (·.address)).Nodup) :
+    settleWithdrawals execution ws = .error .withdrawalStateUnavailable := by
+  simp [settleWithdrawals, hw, ha, hr, hd] <;> rfl
+
+/-- Kind: executable composition equation.
+Says: bounded unique input uses the actual ordered credit fold with the
+signed execution's final witnesses and resets as its initial accumulator.
+Does not say: the signed result was authenticated or the credits conform
+to every normative Ethereum rule. -/
+theorem settle_admitted_fold (execution : TransactionList.Result)
+    (ws : List Withdrawal)
+    (hw : TransactionList.countFits 16 ws = true)
+    (ha : TransactionList.countFits CallTransaction.maxAccounts execution.finalWitnesses = true)
+    (hr : TransactionList.countFits TransactionList.maxTransactions execution.storageResets = true)
+    (hd : (execution.finalWitnesses.map (·.address)).Nodup) :
+    settleWithdrawals execution ws =
+      ws.foldlM creditOne { witnesses := execution.finalWitnesses, resets := execution.storageResets } := by
+  simp [settleWithdrawals, hw, ha, hr, hd] <;> rfl
+
+/-- Kind: executable composition refusal.
+Says: for admitted input, a failure of the first credit is the settlement
+result, independent of the remaining withdrawal values.
+Does not say: a refused witness is a protocol-invalid block. -/
+theorem settle_head_credit_refused (execution : TransactionList.Result)
+    (w : Withdrawal) (ws : List Withdrawal) (e : BlockHashRefusal)
+    (hw : TransactionList.countFits 16 (w :: ws) = true)
+    (ha : TransactionList.countFits CallTransaction.maxAccounts execution.finalWitnesses = true)
+    (hr : TransactionList.countFits TransactionList.maxTransactions execution.storageResets = true)
+    (hd : (execution.finalWitnesses.map (·.address)).Nodup)
+    (hf : creditOne { witnesses := execution.finalWitnesses, resets := execution.storageResets } w = .error e) :
+    settleWithdrawals execution (w :: ws) = .error e := by
+  rw [settle_admitted_fold execution (w :: ws) hw ha hr hd]
+  simp [List.foldlM, hf] <;> rfl
+
+#print axioms settle_withdrawal_count_refused
+#print axioms settle_witness_count_refused
+#print axioms settle_reset_count_refused
+#print axioms settle_duplicate_refused
+#print axioms settle_admitted_fold
+#print axioms settle_head_credit_refused
+
 end EVMCleanroom.JointCommitments
