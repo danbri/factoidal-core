@@ -13,7 +13,7 @@ theorem credit_one_missing_refused (state : WithdrawalState) (w : Withdrawal)
     (hf : state.witnesses.find? (fun account =>
       account.address == HeaderRLP.readNat #[w.address] 0) = none) :
     creditOne state w = .error .withdrawalStateUnavailable := by
-  simp [creditOne, hb, hf]
+  simp [creditOne, hb, hf] <;> rfl
 
 /-- Kind: executable refusal.
 Says: a found but invalid admitted record cannot be credited.
@@ -25,7 +25,8 @@ theorem credit_one_invalid_old_refused (state : WithdrawalState) (w : Withdrawal
       account.address == HeaderRLP.readNat #[w.address] 0) = some old)
     (hv : old.validAuthenticated = false) :
     creditOne state w = .error .withdrawalStateUnavailable := by
-  simp [creditOne, hb, hf, hv]
+  cases hn : (creditRecord old w.amount).validAuthenticated <;>
+    simp [creditOne, hb, hf, hv, hn] <;> rfl
 
 /-- Kind: executable refusal.
 Says: crediting an admitted record refuses if the resulting record is invalid.
@@ -38,7 +39,7 @@ theorem credit_one_invalid_next_refused (state : WithdrawalState) (w : Withdrawa
     (hv : old.validAuthenticated = true)
     (hn : (creditRecord old w.amount).validAuthenticated = false) :
     creditOne state w = .error .withdrawalStateUnavailable := by
-  simp [creditOne, hb, hf, hv, hn]
+  simp [creditOne, hb, hf, hv, hn] <;> rfl
 
 /-- Kind: executable update equation.
 Says: under successful wire and record admission, the recipient records
@@ -59,7 +60,7 @@ theorem credit_one_admitted (state : WithdrawalState) (w : Withdrawal)
           creditRecord account w.amount else account)
       resets := if !old.present && !state.resets.contains (HeaderRLP.readNat #[w.address] 0) then
         HeaderRLP.readNat #[w.address] 0 :: state.resets else state.resets } := by
-  simp [creditOne, hb, hf, hv, hn]
+  simp [creditOne, hb, hf, hv, hn] <;> rfl
 
 #print axioms credit_one_missing_refused
 #print axioms credit_one_invalid_old_refused
