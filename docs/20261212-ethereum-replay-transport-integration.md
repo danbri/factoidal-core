@@ -1,0 +1,5 @@
+# Replay transport integration — 12 December 2026
+
+Integrates #1413 (f21d2f607d7763ad7a3b120f3a8315ca69ab54b6) with #1651 (a9df77bfb9c3cf6105ad938b75804c242521c138), retaining both histories. Three modified CLI/test sources match the common ancestor byte for byte in #1651; seven added paths do not collide. The sole historical workflow edit adds source hashes for the CLI and signed replay fixture; reverse replacement preserves the current workflow exactly. No change to protocol logic, theorem statements, dependencies or resource limits.
+
+Parent evidence: #1413 job 145000266699: 16 bounded standalone, two bounded replay, two bounded controls, 39 indexed refusal matrix checks, five transport controls, two signed successor replay checks. #1651 job 150796982783: 747 serialized native cases, 3502 rejected comparator controls, ten process and seventeen ELF controls, retained withdrawal and replay axiom reports. Fresh combined verification required; parent passes do not suffice. #1629 remains the selected main landing and blocked; no merge or release. Local Lean and shared build coordination unavailable.
