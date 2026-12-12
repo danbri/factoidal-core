@@ -340,6 +340,23 @@ function appendEnvelopeCases(cases,req,f3) {
   add("size-keys-4096",[keyCount(4096)],signature);
   add("size-keys-4097",[keyCount(4097)],"resourceLimit",0,"indeterminate");
   add("size-keys-cap-after-creation",[raw,keyCount(4097)],"resourceLimit",1,"indeterminate");
+  // Aggregate occurrences, not distinct keys or individual tuple counts.
+  // Repeated zero keys are canonical; zero r isolates the admission boundary.
+  const aggregate=(counts,tail=[],parity="01")=>both([
+    [8,list([...counts.map(n=>list([addr,list(Array(n).fill(slot))])),...tail])],
+    [9,parity],[10,"80"]]);
+  const four=[4096,4096,4096,4096];
+  const excess=aggregate([...four,1]);
+  add("aggregate-16383",[aggregate([4096,4096,4096,4095])],signature);
+  add("aggregate-16384",[aggregate(four)],signature);
+  add("aggregate-16385",[excess],"resourceLimit",0,"indeterminate");
+  add("aggregate-16384-many-entries",[aggregate(Array(4096).fill(4))],signature);
+  add("aggregate-after-creation",[raw,excess],"resourceLimit",1,"indeterminate");
+  add("aggregate-parity-first",[aggregate([...four,1],[],"02")],signature);
+  // The existing decoder validates every individual entry before summing.
+  const badLate=list([addr,list([bytes("00".repeat(31))])]);
+  add("aggregate-late-malformed",[aggregate([...four,1],[badLate])],malformed("fixed byte width"));
+
 
 }
 
