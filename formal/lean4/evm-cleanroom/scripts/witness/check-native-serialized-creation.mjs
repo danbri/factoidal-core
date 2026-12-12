@@ -574,9 +574,7 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
     // Two withdrawals target the newly created contract; the third funds
     // the caller. All accounts are covered by the original parent proof.
     {
-      const credits=[[0,1n],[3,2n],[3,3n]];
-      // Use the caller rather than the creator for the upfront-funds control.
-      credits[0][0]=1;
+      const credits=[[1,1n],[3,2n],[3,3n]];
       const ws=credits.map(([i,amount],j)=>[nat(100+j),nat(200+j),
         fixed(BigInt(final[i].address),20),nat(amount)]);
       const wr=await orderedRoot(ws.map(w=>RLP.encode(w)));
