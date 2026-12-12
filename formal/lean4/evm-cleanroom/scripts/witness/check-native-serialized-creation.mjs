@@ -570,6 +570,39 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
       transactionFuels:['1000','1000'],accounts:witness.accounts};
     cases.push({id,request,expected});
     roots.push(expected);
+    // Bind each receipt field to the actual ordered execution, not just
+    // to a syntactically valid independently hashed trie.
+    const secondGas=reverse?createGas:callGas;
+    assert(firstGas>0n && secondGas>0n && firstGas+secondGas===total);
+    const secondKind=ordered[1].kind, secondStatus=reverted?0:1;
+    const badSecond=[
+      ['noncumulative-second-gas',receipt(secondGas,bloom,logs,secondStatus,secondKind)],
+      ['wrong-second-receipt-kind',receipt(total,bloom,logs,secondStatus,(secondKind+1)%3)]
+    ];
+    // The existing reverted LOG1 case already has a false-success control.
+    if(!(reverted&&withLog))
+      badSecond.push(['inverted-second-status',receipt(total,bloom,logs,1-secondStatus,secondKind)]);
+    assert.equal(new Set(badSecond.map(([,r])=>hex(r))).size,badSecond.length);
+    for(const [suffix,badReceipt] of badSecond) {
+      assert.notEqual(hex(badReceipt),hex(secondReceipt));
+      const badRoot=await orderedRoot([firstReceipt,badReceipt]);
+      assert.notEqual(badRoot,receiptsRoot);
+      const changed=child.map(x=>x.slice());changed[5]=bytes(badRoot);
+      const mutated={...request,blockRlp:encode(changed),blockHash:hex(keccak(RLP.encode(changed)))};
+      assert.notEqual(mutated.blockHash,request.blockHash);
+      cases.push({id:id+'-'+suffix,request:mutated,
+        expected:{status:'commitment-refused',reason:'receiptRootMismatch'}});
+    }
+    // A different canonical header gas total is not a hash error.
+    // Keep the transaction, receipt and state roots unchanged.
+    {
+      const changed=child.map(x=>x.slice());changed[10]=nat(total+1n);
+      assert(total+1n<bytesToBigInt(child[9]));
+      const mutated={...request,blockRlp:encode(changed),blockHash:hex(keccak(RLP.encode(changed)))};
+      assert.notEqual(mutated.blockHash,request.blockHash);
+      cases.push({id:id+'-wrong-header-gas-total',request:mutated,
+        expected:{status:'rejected',index:null,reason:'execution-gas-total-mismatch'}});
+    }
     if(mixed) {
       // Commit a structurally plausible receipt trie with the first receipt
       // encoded using the other envelope kind. The block hash is updated.
@@ -667,13 +700,13 @@ if(!(args.length===1&&args[0]==='--selftest')) {
   await appendOrderedCreationCases(cases,f3,false,true,true,true);
   await appendOrderedCreationCases(cases,f3,false,false,false,false,[0,1]);
   await appendOrderedCreationCases(cases,f3,false,false,false,false,[1,0]);
-  if(cases.length!==234)throw Error('retained native inventory');
+  if(cases.length!==305)throw Error('retained native inventory');
   await appendOrderedCreationCases(cases,f3,false,false,true,false,[2,1],1);
   await appendOrderedCreationCases(cases,f3,false,false,true,false,[2,1],2);
-  if(cases.length!==266)throw Error('warm access-list native inventory');
+  if(cases.length!==353)throw Error('warm access-list native inventory');
   await appendOrderedCreationCases(cases,f3,false,false,true,true,[2,1],1);
   await appendOrderedCreationCases(cases,f3,false,true,true,true,[2,1],1);
-  if(cases.length!==298)throw Error('warm deletion refund native inventory');
+  if(cases.length!==401)throw Error('warm deletion refund native inventory');
 }
 if(new Set(cases.map(c=>c.id)).size!==cases.length)throw Error("duplicate case ID");
 const verification={comparator:selftest(cases),runner:runnerSelftest(cases)};
