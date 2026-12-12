@@ -168,7 +168,7 @@
     "evidence/mpt-upstream-rlp-invalid.json": "21d0b2d14332292c9a9bd5becb73ad6a5bacba62",
     "evidence/mpt-upstream-rlp-valid.json": "cb0d9fd399f140d6bab9d411033f8be131df8df0",
     "evidence/mpt-upstream-secure-trie.json": "473f96419a49ca6493a1460f93f46b254fb095a7",
-    "evidence/witness-source-manifest.json": "7eff26a381a3d1739e0d19ffee9c4998b0d2c7b8",
+    "evidence/witness-source-manifest.json": "05bab838850ae8a79009bbc77480779788918e08",
     "lakefile-witness.toml": "cec738d6474febe6858e0171df2bd29ef50c6288",
     "scripts/check-witness-axioms.py": "a4996c20ff796838679afe53926c3be8b82c7f79",
     "scripts/witness/README.md": "3139a47f208b7e13152b7e011151b1037f1fff38",

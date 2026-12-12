@@ -1,6 +1,15 @@
 name: Lean beacon SSZ proofs and LMD foundations
 
 on:
+  push:
+    branches: ["main"]
+    paths:
+      - "formal/lean4/ethereum-consensus/**"
+      - "formal/lean4/L4Factoidal/Crypto/SHA2.lean"
+      - "formal/lean4/L4Factoidal/Crypto/SHA2Theorems.lean"
+      - "formal/lean4/L4Factoidal/Crypto/SHA2Tests.lean"
+      - "formal/lean4/lean-toolchain"
+      - ".github/workflows/ethereum-consensus.yml"
   pull_request:
     paths:
       - "formal/lean4/ethereum-consensus/**"

@@ -1,0 +1,9 @@
+# Ethereum main push checks — 3 December 2026
+
+Tracks #1085 and #725. Pinned base `c76d8577da022a8abbc34c5fd34c4457e01ac886` contains the execution and consensus integration merges. The execution seed workflow excludes `main` from its historical push branch list; the consensus foundation workflow has no push trigger. This leaves a post-merge evidence gap even though their PR and manual triggers exist.
+
+Add `main` to the existing execution push branches. Add a consensus main-only push trigger with exactly the existing PR paths (including SHA2 sources and the parent Lean pin). Preserve all other events, permissions, concurrency, jobs, test thresholds and runtime checks. This is infrastructure only; no protocol logic or proof changes.
+
+Static verification on source text: eight main-positive path cases (all eight missed by the original event configuration), eight unrelated path/branch controls and nine retained execution historical branch controls, all passed. PR path lists match new main push path lists; both edits reverse exactly to the original source. Exact readback at `71fe4a136eb902e85fececae876b2f3ceb0db61b`: execution workflow blob `c3661b1e5d3cbb7d9659c997c5f9f61514eb0c70`, consensus workflow blob `b548b2512e6c415aeee147e400f095af54a38f68`; permissions and all following job text byte-identical. The comparison reports two modified files only. This is a restricted static matcher for the exact literal and subtree patterns used here, not a hosted GitHub event simulation.
+
+Fresh PR jobs, required premerge and shared exact-head Linux checks remain mandatory. Actual main push selection cannot be observed until an authorised landing. Other dedicated workflows are not changed; this does not establish complete post-merge coverage. No new implementation dependencies, shared dispatch, release or landing queue change. Coordination log unavailable.

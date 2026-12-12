@@ -2,7 +2,7 @@ name: EVM cleanroom Lean seed
 
 on:
   push:
-    branches: ["feat/lean-evm-cleanroom-seed", "feat/lean-prague-six-state-roots-20261121", "feat/lean-evm-real-call-opcode-20261121", "feat/lean-frontier-historical-mainnet-46147-20261122", "feat/lean-frontier-state-witness-20261122", "feat/lean-evm-value-call-20261122", "feat/lean-evm-call-context-20261122", "wip/ethereum-contract-rpc-20261122", "wip/ethereum-solidity-integration-20261122"]
+    branches: ["main", "feat/lean-evm-cleanroom-seed", "feat/lean-prague-six-state-roots-20261121", "feat/lean-evm-real-call-opcode-20261121", "feat/lean-frontier-historical-mainnet-46147-20261122", "feat/lean-frontier-state-witness-20261122", "feat/lean-evm-value-call-20261122", "feat/lean-evm-call-context-20261122", "wip/ethereum-contract-rpc-20261122", "wip/ethereum-solidity-integration-20261122"]
     paths:
       - "formal/lean4/evm-cleanroom/**"
       - ".github/workflows/evm-cleanroom.yml"
