@@ -292,6 +292,30 @@ function appendEnvelopeCases(cases,req,f3) {
   add("blob-hash-cap",[blobCap],"resourceLimit",0,"indeterminate");
   add("blob-after-creation",[raw,blobShort],malformed("fixed byte width"),1);
   add("blob-cap-after-creation",[raw,blobCap],"resourceLimit",1,"indeterminate");
+  // Canonical RLP inside opaque EIP-2718 bytes, not the outer block list.
+  const nested=(depth)=>{let item="80";for(let i=0;i<depth;i++)item=list([item]);return item;};
+  const nonminimal=change(1,"8101");
+  const rootPayload=fs.join("");
+  const rlpRows=[
+    ["root-nonminimal-length","02f9005c"+rootPayload,"nonminimal length"],
+    ["root-nonminimal-long-form","02f80180","nonminimal long form"],
+    ["root-truncated-length","02f901","truncated length"],
+    ["root-not-list","0280","expected list"],
+    ["nested-single-byte",nonminimal,"nonminimal single byte"],
+    ["nested-long-form",change(7,"b80180"),"nonminimal long form"],
+    ["nested-length-zero",change(7,"b9000180"),"nonminimal length"],
+    ["nested-access-single-byte",change(8,list([list([addr,list(["8101"])])])),"nonminimal single byte"],
+    ["field-count-15","02"+list([...fs,"80","80","80"]),"signed-field-count"],
+    ["depth-64",change(7,nested(63)),"expected byte string"],
+    ["canonical-before-parity",both([[7,"8101"],[9,"02"]]),"nonminimal single byte"]
+  ];
+  for(const [id,tx,reason] of rlpRows)add("rlp-"+id,[tx],malformed(reason));
+  const depthCap=change(7,nested(64));
+  add("rlp-field-count-cap",["02"+list([...fs,"80","80","80","80"])],"resourceLimit",0,"indeterminate");
+  add("rlp-depth-cap",[depthCap],"resourceLimit",0,"indeterminate");
+  add("rlp-depth-cap-after-creation",[raw,depthCap],"resourceLimit",1,"indeterminate");
+  add("rlp-nonminimal-after-creation",[raw,nonminimal],malformed("nonminimal single byte"),1);
+
 }
 
 function checkedProcess(c,p) {
