@@ -261,6 +261,37 @@ function appendEnvelopeCases(cases,req,f3) {
   // Correct widths and list structure do reach signature recovery.
   add("access-canonical-reaches-recovery",[both([[8,tuple(addr,list([slot]))],[10,"80"]])],signature);
   add("access-empty-keys-reaches-recovery",[both([[8,tuple(addr,"c0")],[10,"80"]])],signature);
+  // EIP-4844 envelope grammar; deliberately zero r prevents any claim
+  // about valid signatures, versioned-hash semantics or blob sidecars.
+  const versioned=bytes("01"+"00".repeat(31));
+  const blob=(edits=[])=>{
+    const xs=[...fs.slice(0,9),"01",list([versioned]),...fs.slice(9)];
+    xs[5]=addr;xs[12]="80";
+    for(const [i,v] of edits)xs[i]=v;
+    return "03"+list(xs);
+  };
+  const blobShort=blob([[10,list([bytes("01"+"00".repeat(30))])]]);
+  const blobCap=blob([[10,list(Array(129).fill(versioned))]]);
+  const blobRows=[
+    ["cap-list",blob([[9,"c0"]]),malformed("expected integer bytes")],
+    ["cap-leading-zero",blob([[9,"00"]]),malformed("nonminimal integer")],
+    ["cap-width",blob([[9,bytes("01".repeat(33))]]),malformed("integer width")],
+    ["hashes-bytes",blob([[10,"80"]]),malformed("expected list")],
+    ["hash-short",blobShort,malformed("fixed byte width")],
+    ["hash-long",blob([[10,list([bytes("01"+"00".repeat(32))])]]),malformed("fixed byte width")],
+    ["hash-list",blob([[10,list(["c0"])]]),malformed("expected byte string")],
+    ["canonical-shape",blob(),signature],
+    ["empty-list-shape",blob([[10,"c0"]]),signature],
+    ["128-hash-shape",blob([[10,list(Array(128).fill(versioned))]]),signature],
+    ["destination-before-blob",blob([[5,"80"],[10,"80"]]),malformed("blob-creation")],
+    ["access-before-blob",blob([[8,"80"],[10,"80"]]),malformed("expected list")],
+    ["parity-before-blob",blob([[11,"02"],[10,"80"]]),signature],
+    ["fee-before-hashes",blob([[9,"00"],[10,"80"]]),malformed("nonminimal integer")]
+  ];
+  for(const [id,tx,reason] of blobRows)add("blob-"+id,[tx],reason);
+  add("blob-hash-cap",[blobCap],"resourceLimit",0,"indeterminate");
+  add("blob-after-creation",[raw,blobShort],malformed("fixed byte width"),1);
+  add("blob-cap-after-creation",[raw,blobCap],"resourceLimit",1,"indeterminate");
 }
 
 function checkedProcess(c,p) {
