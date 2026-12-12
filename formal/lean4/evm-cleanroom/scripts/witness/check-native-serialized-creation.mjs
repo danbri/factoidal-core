@@ -570,6 +570,52 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
       transactionFuels:['1000','1000'],accounts:witness.accounts};
     cases.push({id,request,expected});
     roots.push(expected);
+    // EIP-4895: credits are applied after all transactions, in Gwei.
+    // Two withdrawals target the newly created contract; the third funds
+    // the caller. All accounts are covered by the original parent proof.
+    {
+      const credits=[[1,1n],[3,2n],[3,3n]];
+      const ws=credits.map(([i,amount],j)=>[nat(100+j),nat(200+j),
+        fixed(BigInt(final[i].address),20),nat(amount)]);
+      const wr=await orderedRoot(ws.map(w=>RLP.encode(w)));
+      assert.notEqual(wr,hex(child[16]));
+      const credited=structuredClone(final);
+      for(const [i,amount] of credits)
+        credited[i].balance=String(BigInt(credited[i].balance)+amount*1000000000n);
+      assert.equal(BigInt(credited[1].balance)-BigInt(final[1].balance),1000000000n);
+      assert.equal(BigInt(credited[3].balance),5000000007n);
+      const creditedState=await buildStateWitness(credited);
+      await checkStateWitness(creditedState,credited);
+      assert.notEqual(creditedState.stateRoot,post.stateRoot);
+      const h=child.map(x=>x.slice());
+      h[3]=bytes(creditedState.stateRoot);h[16]=bytes(wr);
+      const wire=(header,withdrawals)=>hex(RLP.encode([header,ordered.map(x=>x.member),[],withdrawals]));
+      const funded={...request,blockRlp:wire(h,ws),blockHash:hex(keccak(RLP.encode(h)))};
+      cases.push({id:id+'-withdrawals-after-execution',request:funded,
+        expected:{...expected,stateRoot:creditedState.stateRoot,withdrawalsRoot:wr}});
+      const noCredit=h.map(x=>x.slice());noCredit[3]=child[3];
+      cases.push({id:id+'-withdrawals-not-credited',request:{...funded,
+        blockRlp:wire(noCredit,ws),blockHash:hex(keccak(RLP.encode(noCredit)))},
+        expected:{status:'commitment-refused',reason:'stateRootMismatch'}});
+      const reordered=[ws[1],ws[0],ws[2]];
+      assert.notEqual(await orderedRoot(reordered.map(w=>RLP.encode(w))),wr);
+      cases.push({id:id+'-withdrawals-reordered',request:{...funded,blockRlp:wire(h,reordered)},
+        expected:{status:'withdrawal-refused',reason:'withdrawalRootMismatch'}});
+      // Even a withdrawal sufficient to fund the transaction may not
+      // make an underfunded sender admissible at the transaction step.
+      const low=structuredClone(initial);low[1].balance='1';
+      assert(1n<300000n && 1n+1000000000n>=300000n);
+      const lowWitness=await buildStateWitness(low);
+      await checkStateWitness(lowWitness,low);
+      assert.notEqual(lowWitness.stateRoot,witness.stateRoot);
+      const lowParent=parent.map(x=>x.slice());lowParent[3]=bytes(lowWitness.stateRoot);
+      const lowParentRlp=RLP.encode(lowParent),lowParentHash=hex(keccak(lowParentRlp));
+      const lowChild=h.map(x=>x.slice());lowChild[0]=bytes(lowParentHash);
+      cases.push({id:id+'-withdrawal-cannot-fund-upfront',request:{...funded,
+        parentHeaderRlp:hex(lowParentRlp),expectedParentHash:lowParentHash,accounts:lowWitness.accounts,
+        blockRlp:wire(lowChild,ws),blockHash:hex(keccak(RLP.encode(lowChild)))},
+        expected:{status:'rejected',index:reverse?0:1,reason:'insufficient-upfront-balance'}});
+    }
     // Replaying identical signed bytes cannot reset the sender nonce.
     // Include a later malformed inner envelope: outer typed transport is
     // valid, but it must not mask the earlier semantic refusal.
@@ -753,13 +799,13 @@ if(!(args.length===1&&args[0]==='--selftest')) {
   await appendOrderedCreationCases(cases,f3,false,true,true,true);
   await appendOrderedCreationCases(cases,f3,false,false,false,false,[0,1]);
   await appendOrderedCreationCases(cases,f3,false,false,false,false,[1,0]);
-  if(cases.length!==467)throw Error('retained native inventory');
+  if(cases.length!==539)throw Error('retained native inventory');
   await appendOrderedCreationCases(cases,f3,false,false,true,false,[2,1],1);
   await appendOrderedCreationCases(cases,f3,false,false,true,false,[2,1],2);
-  if(cases.length!==551)throw Error('warm access-list native inventory');
+  if(cases.length!==639)throw Error('warm access-list native inventory');
   await appendOrderedCreationCases(cases,f3,false,false,true,true,[2,1],1);
   await appendOrderedCreationCases(cases,f3,false,true,true,true,[2,1],1);
-  if(cases.length!==635)throw Error('warm deletion refund native inventory');
+  if(cases.length!==739)throw Error('warm deletion refund native inventory');
 }
 if(new Set(cases.map(c=>c.id)).size!==cases.length)throw Error("duplicate case ID");
 const verification={comparator:selftest(cases),runner:runnerSelftest(cases)};
