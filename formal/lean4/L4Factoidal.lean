@@ -91,6 +91,7 @@ import L4Factoidal.RDF.IsomorphismTests
 import L4Factoidal.SPARQL.PropertyPath
 import L4Factoidal.SPARQL.Algebra
 import L4Factoidal.SPARQL.AlgebraSpec
+import L4Factoidal.SPARQL.BgpSpecTests
 import L4Factoidal.SPARQL.AlgebraRefinement
 import L4Factoidal.SPARQL.JoinRefinement
 import L4Factoidal.SPARQL.IndexedEvalRefinement
@@ -138,6 +139,9 @@ import L4Factoidal.RDF.EntailmentRdfSpec
 import L4Factoidal.RDF.EntailmentRdfsSpec
 import L4Factoidal.RDF.EntailmentGeneralize
 import L4Factoidal.RDF.Semantics
+import L4Factoidal.RDF.Spec11Refinement
+import L4Factoidal.RDF.Spec11RangeExamples
+import L4Factoidal.SemanticsImports
 import L4Factoidal.SPARQL.Expr
 import L4Factoidal.SPARQL.SameValue
 import L4Factoidal.SPARQL.ExprTheorems
@@ -258,6 +262,7 @@ import L4Factoidal.OWL.DirectCert
 import L4Factoidal.OWL.CertifiedDecision
 import L4Factoidal.OWL.AtomicDirect
 import L4Factoidal.OWL.AtomicModel
+import L4Factoidal.OWL.AtomicEntailment
 import L4Factoidal.OWL.DirectCertTests
 import L4Factoidal.SPARQL.Results
 import L4Factoidal.SPARQL.ResultsXml
@@ -1009,6 +1014,7 @@ import L4Factoidal.Unified.DatasetEmbed
 import L4Factoidal.Unified.DSchema
 import L4Factoidal.Unified.RhoDfSchema
 import L4Factoidal.Unified.RdfsSchema
+import L4Factoidal.Unified.RdfsNumericWitness
 import L4Factoidal.RDF.EntailmentRegimeSoundness
 import L4Factoidal.Unified.Datalog
 import L4Factoidal.Unified.DatalogClosures

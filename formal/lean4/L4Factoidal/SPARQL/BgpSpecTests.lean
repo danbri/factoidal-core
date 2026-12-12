@@ -4,6 +4,7 @@ engine, for one query. The witness count is independent of the variable
 name used to represent a blank node during evaluation.
 -/
 import L4Factoidal.SPARQL.BgpSpec
+import L4Factoidal.SPARQL.BgpLowering
 import L4Factoidal.SPARQL.Query
 
 namespace L4Factoidal.SPARQL.BgpSpec.Tests
@@ -60,6 +61,22 @@ private theorem witnesses (mu : SMap) (σ : Assignment) :
   · rintro ⟨he, rfl | rfl⟩ <;> unfold SMapEq at he <;>
       simp only [he, answer_value, assign] <;> simp <;>
       exact ⟨fun _ => eq_comm, fun _ => eq_comm⟩
+
+private theorem same : SamePattern query pattern := by
+  have read : Reads ⟨.bnode "x", .iri p, .var "_bnode_x"⟩
+      ⟨.blank "x", .inl p, .var "_bnode_x"⟩ :=
+    ⟨.blank _, .iri _, .var _ (isSyntheticBnodeVar_false (by decide))⟩
+  simpa [SamePattern, query, pattern] using read
+
+-- Apply the general lowering result to the colliding spellings. This
+-- checks that the admission conditions include the regression input.
+example (i : WfIri) (hi : i = a ∨ i = c) :
+    ∃ m ∈ evalBgp (query.map rewriteBnodeTriple) dataGraph,
+      ∀ v ∈ L4Factoidal.Unified.bgpVars (query.map rewriteBnodeTriple),
+        m.lookup v = value answer (assign i) v := by
+  have hw := (witnesses answer (assign i)).mpr
+    ⟨SMapEq.refl _, hi.imp (congrArg assign) (congrArg assign)⟩
+  exact ((witness_iff_returned same dataGraph answer (assign i)).mp hw).2.2
 
 private theorem distinct_assignments : assign a ≠ assign c :=
   fun he => absurd (congrFun he "x") (by decide)
