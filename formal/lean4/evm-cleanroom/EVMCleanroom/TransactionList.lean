@@ -62,7 +62,7 @@ inductive Failure where
 
 /-- Validate aggregate resource and initial witness bounds before list execution.
     Individual envelopes retain the ordinary/blob runner's admission checks. -/
-def preflight (p : Input) : Except Failure Unit :=
+def preflight (p : Input) (allowPresentEmpty : Bool := false) : Except Failure Unit :=
   if !countFits maxTransactions p.transactions then .error (.indeterminate (.frame .resourceLimit))
   else if witnessResources p.initialWitnesses then .error (.indeterminate (.frame .resourceLimit))
   else if p.transactions.any (fun e => e.blob.any (fun b => b.hashes.size > 128)) then
@@ -70,7 +70,8 @@ def preflight (p : Input) : Except Failure Unit :=
   else if reservedFuel p.transactions > maxReservedFuel || inputBytes p > maxInputBytes then
     .error (.indeterminate (.frame .resourceLimit))
   else if !(decide ((p.initialWitnesses.map (·.address)).Nodup) &&
-      p.initialWitnesses.all WitnessAccount.valid) then .error (.indeterminate .invalidWitness)
+      p.initialWitnesses.all (if allowPresentEmpty then WitnessAccount.validAuthenticated
+        else WitnessAccount.valid)) then .error (.indeterminate .invalidWitness)
   else .ok ()
 
 /-- Refresh covered values from the actual settled world. The address and slot
@@ -82,10 +83,39 @@ def refreshWitness (world : World.TxWorld) (w : WitnessAccount) : WitnessAccount
     balance := account.balance
     nonce := account.nonce
     code := account.code
-    storage := w.storage.map (fun slot => { key := slot.key, value := account.storage slot.key }) }
+    storage := w.storage.map (fun slot => { key := slot.key, value := account.storage slot.key })
+    residualStorage := if CallValue.accountAlive account then w.residualStorage else false }
+
+/-- Kind: executable metadata projection.
+Says: the ordered refresh preserves residual metadata for the surviving account.
+Does not say: normative lifecycle correctness or complete authenticated storage. -/
+theorem refreshWitness_residual (world : World.TxWorld) (w : WitnessAccount) :
+    (refreshWitness world w).residualStorage =
+      (if CallValue.accountAlive (world.accounts w.address) then w.residualStorage else false) := rfl
+
+#print axioms refreshWitness_residual
 
 def refreshWitnesses (world : World.TxWorld) (ws : List WitnessAccount) : List WitnessAccount :=
   ws.map (refreshWitness world)
+
+/-- Extend only the storage inventory using the selected world's creation
+    journal; the ordinary refresh then reads all values from that world. -/
+def extendWitness (world : World.TxWorld) (w : WitnessAccount) : WitnessAccount :=
+  let extra := world.createdSlotWrites.filterMap (fun (address, key) =>
+    if address == w.address && !w.storage.any (fun slot => slot.key == key) then
+      some ({ key := key, value := 0 } : Slot)
+    else none)
+  { w with storage := w.storage ++ extra }
+
+def extendWitnesses (world : World.TxWorld) (ws : List WitnessAccount) : List WitnessAccount :=
+  ws.map (extendWitness world)
+
+theorem extendWitnesses_addresses (world : World.TxWorld) (ws : List WitnessAccount) :
+    (extendWitnesses world ws).map (·.address) = ws.map (·.address) := by
+  simp [extendWitnesses, extendWitness, List.map_map, Function.comp_def]
+
+def refreshSettledWitnesses (world : World.TxWorld) (ws : List WitnessAccount) : List WitnessAccount :=
+  refreshWitnesses world (extendWitnesses world ws)
 
 /-- Only derived prefix counters and the checked common header environment
     enter each request. The next witnessWorld creates fresh transaction state. -/
@@ -176,6 +206,7 @@ structure Cursor where
   receiptsRev : List Receipt := []
   observationBytes : Nat := 0
   index : Nat := 0
+  storageResets : List Nat := []
 
 def initial (p : Input) : Cursor := { witnesses := p.initialWitnesses }
 
@@ -184,13 +215,32 @@ def initial (p : Input) : Cursor := { witnesses := p.initialWitnesses }
 def advance (cursor : Cursor) (entry : Entry) (step : Transition) : Except Failure Cursor :=
   let bytes := cursor.observationBytes + observationBytes step
   if bytes > maxObservationBytes then .error (.indeterminate (.frame .resourceLimit))
-  else .ok {
-    witnesses := refreshWitnesses step.result.world cursor.witnesses
-    gasUsed := cursor.gasUsed + step.result.charge.used
-    blobGasUsed := cursor.blobGasUsed + step.blobGasUsed
-    receiptsRev := receiptOf entry step :: cursor.receiptsRev
-    observationBytes := bytes
-    index := cursor.index + 1 }
+  else
+    let witnesses := refreshSettledWitnesses step.result.world cursor.witnesses
+    if witnessResources witnesses then .error (.indeterminate (.frame .resourceLimit))
+    else .ok {
+      witnesses
+      gasUsed := cursor.gasUsed + step.result.charge.used
+      blobGasUsed := cursor.blobGasUsed + step.blobGasUsed
+      receiptsRev := receiptOf entry step :: cursor.receiptsRev
+      observationBytes := bytes
+      index := cursor.index + 1
+      storageResets := cursor.storageResets }
+
+/-- A successful ordinary advance preserves the storage reset journal. -/
+theorem advance_preserves_storage_resets (cursor : Cursor) (entry : Entry) (transition : Transition)
+    (next : Cursor) (h : advance cursor entry transition = .ok next) :
+    next.storageResets = cursor.storageResets := by
+  unfold advance at h
+  dsimp only at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · cases h
+      rfl
+
+#print axioms advance_preserves_storage_resets
 
 structure IndexedFailure where
   index : Nat
@@ -215,6 +265,7 @@ structure Result where
   gasUsed : Nat
   blobGasUsed : Nat
   observationBytes : Nat
+  storageResets : List Nat := []
 
 inductive Outcome where
   | accepted (result : Result)
@@ -233,7 +284,8 @@ def finish (p : Input) (cursor : Cursor) : Outcome :=
   else .accepted {
     receipts := cursor.receiptsRev.reverse, finalWitnesses := cursor.witnesses
     gasUsed := cursor.gasUsed, blobGasUsed := cursor.blobGasUsed
-    observationBytes := cursor.observationBytes }
+    observationBytes := cursor.observationBytes
+    storageResets := cursor.storageResets }
 
 /-- One pure transition over the entire supplied list. Failure exposes no
     accepted partial state or receipt list. The fork guard also covers ordinary

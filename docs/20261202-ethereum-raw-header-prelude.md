@@ -1,0 +1,5 @@
+# Raw canonical headers for restricted Cancun execution (2 December 2026)
+
+Issue #1355. Exact base 79222db9cc9fa5eb3e06e5bfa1d24dfce1902cad (#1354). Separate test CLI schema 4 takes raw parent/child RLP only; any extra legacy fields have no authority. Repository-owned CanonicalRLP checks one whole bounded item and its children. Flat fields must pass HeaderRLP.wire and exactly reproduce the input before actual BeaconRootsPrelude.runBlock is called. No new dependency; existing cryptographic acceptance and runtime assumptions remain. The 4096-byte decoder cap is resource policy, not a consensus maximum.
+
+Two new theorem statements bind the successful output to the original wire and actual signed execution; no normative refinement or canonical consensus anchor is claimed. Three positive independent RLP-encoded prelude cases, five refusal controls and one conflicting decoded-field control extend the retained suite. No new native results or axiom reports yet. Local Lean unavailable; hosted checks required. No change to the landing queue or shared build.

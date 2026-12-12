@@ -650,7 +650,18 @@ private def ordinaryStep (active : ActiveFrame) (opcode : Nat) : Transition :=
     match step s with
     | .error e => .terminal (stepError e)
     | .ok next =>
-      if next.halted then .terminal (.stopped (commitFrame active.world active.address next) next)
+      -- Only successful persistent writes in the expanded creation domain need
+      -- a new finite inventory entry. Child rollback selects its old world.
+      if opcode == 0x55 && active.world.witnessed.isSome && active.world.created active.address then
+        match s.stack.items with
+        | key :: _ =>
+          match rememberCreatedSlot active.world active.address key.val with
+          | .error e => .terminal (.indeterminate e)
+          | .ok world =>
+            if next.halted then .terminal (.stopped (commitFrame world active.address next) next)
+            else .next { active with world, state := next }
+        | [] => .terminal (.indeterminate .unsupportedFork)
+      else if next.halted then .terminal (.stopped (commitFrame active.world active.address next) next)
       else .next { active with state := next }
 
 /-- The 0xf0-0xff system instructions handled with the world journal. -/
