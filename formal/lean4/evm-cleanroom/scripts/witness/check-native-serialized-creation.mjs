@@ -202,7 +202,10 @@ function appendEnvelopeCases(cases,req,f3) {
     q.blockRlp=list([full[0],list(txs.map(tx=>parseInt(tx.slice(0,2),16)>=192?tx:bytes(tx))),full[2],full[3]]);
     q.transactionFuels=txs.map(()=>req.transactionFuels[0]);
     assert(q.blockRlp!==req.blockRlp&&q.blockHash===req.blockHash&&q.expectedParentHash===req.expectedParentHash,"header anchor");
-    const actualMembers=split(q.blockRlp.slice(6));
+    const tag=parseInt(q.blockRlp.slice(0,2),16);
+    assert(tag>=192,"block list prefix");
+    const prefixBytes=tag<=247?1:1+tag-247;
+    const actualMembers=split(q.blockRlp.slice(2*prefixBytes));
     assert(actualMembers[0]===full[0]&&actualMembers[2]===full[2]&&actualMembers[3]===full[3],"non-transaction bytes changed");
     cases.push({id,request:q,expected:{status,index,reason}});
   };
@@ -315,6 +318,28 @@ function appendEnvelopeCases(cases,req,f3) {
   add("rlp-depth-cap",[depthCap],"resourceLimit",0,"indeterminate");
   add("rlp-depth-cap-after-creation",[raw,depthCap],"resourceLimit",1,"indeterminate");
   add("rlp-nonminimal-after-creation",[raw,nonminimal],malformed("nonminimal single byte"),1);
+  // Distinguish the 4096-byte trie/scalar cap from signed transaction size.
+  // Zero r isolates decoding: no claim of valid execution or gas sufficiency.
+  const largeData=size=>both([[7,bytes("a5".repeat(size))],[10,"80"]]);
+  const offset=largeData(4000).length/2-4000;
+  for(const size of [4095,4096,4097]){
+    const tx=largeData(size-offset);
+    assert(tx.length/2===size,"exact envelope size");
+    add("size-envelope-"+size,[tx],signature);
+  }
+  for(const size of [4096,4097,65536])
+    add("size-data-"+size,[largeData(size)],signature);
+  const scalarCap=both([[1,bytes("01".repeat(4097))],[10,"80"]]);
+  add("size-scalar-4096",[both([[1,bytes("01".repeat(4096))],[10,"80"]])],malformed("integer width"));
+  add("size-scalar-4097",[scalarCap],"resourceLimit",0,"indeterminate");
+  add("size-scalar-cap-after-creation",[raw,scalarCap],"resourceLimit",1,"indeterminate");
+  const accessCount=n=>both([[8,list(Array(n).fill(list([addr,"c0"])))],[10,"80"]]);
+  const keyCount=n=>both([[8,tuple(addr,list(Array(n).fill(slot)))],[10,"80"]]);
+  add("size-access-4096",[accessCount(4096)],signature);
+  add("size-access-4097",[accessCount(4097)],"resourceLimit",0,"indeterminate");
+  add("size-keys-4096",[keyCount(4096)],signature);
+  add("size-keys-4097",[keyCount(4097)],"resourceLimit",0,"indeterminate");
+  add("size-keys-cap-after-creation",[raw,keyCount(4097)],"resourceLimit",1,"indeterminate");
 
 }
 
