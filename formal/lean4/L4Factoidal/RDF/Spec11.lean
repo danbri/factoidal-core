@@ -26,12 +26,15 @@ The map is external to an interpretation, fixed across all models. -/
 structure DatatypeMap where
   Value : Type
   recognises : WfIri → Prop
+  /-- Identity of the datatype identified by each recognised IRI.
+  Aliases may designate the same datatype. -/
+  designation : WfIri → Value
   lexical : WfLiteral → Option Value
+  space : WfIri → Value → Prop
+  mapsTo : ∀ (l : WfLiteral) v, l.val.direction = none → lexical l = some v → space l.val.datatype v
 
-/-- Value space as the image of the partial map on literals of type d.
-The syntax invariant excludes base directions in this edition. -/
-def InSpace (D : DatatypeMap) (d : WfIri) (v : D.Value) : Prop :=
-  ∃ l : WfLiteral, l.val.datatype = d ∧ l.val.direction = none ∧ D.lexical l = some v
+/-- Concepts §5 does not require lexical-to-value mappings to be onto. -/
+abbrev InSpace (D : DatatypeMap) := D.space
 
 /-- §7.1. Embed values into IR without identifying distinct values. An
 unrecognised literal keeps its unconstrained denotation. The filler for
@@ -39,6 +42,7 @@ an ill-typed literal is unobservable by the truth clause below. -/
 structure DModel (D : DatatypeMap) extends Interp where
   embed : D.Value → idom
   injective : ∀ ⦃x y⦄, embed x = embed y → x = y
+  identifies : ∀ d, D.recognises d → d ≠ rdfLangString → iIri d = embed (D.designation d)
   denotes : ∀ (l : WfLiteral) v, D.recognises l.val.datatype →
     D.lexical l = some v → iLit l = embed v
 

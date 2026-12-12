@@ -6,18 +6,19 @@ import L4Factoidal.RDF.Spec11Examples
 namespace L4Factoidal.RDF.Spec11
 open L4Factoidal.RDFS
 
-private def familyOf : Value → ValueFamily
-  | .text _ => .string
-  | .lang .. => .languageString
-  | .bool _ => .boolean
+private def familyOf : Value → Option ValueFamily
+  | .datatype _ => none
+  | .text _ => some .string
+  | .lang .. => some .languageString
+  | .bool _ => some .boolean
 
 private theorem familyOf_space {s : WfIri} {v : stringsBool.Value}
-    (h : InSpace stringsBool s v) : valueFamily s = some (familyOf v) := by
+    (h : InSpace stringsBool s v) : valueFamily s = familyOf v := by
   obtain ⟨l, rfl, _, hl⟩ := h
-  simp only [stringsBool] at hl
+  simp only [sampleLexical] at hl
   split at hl
   · rename_i hd
-    cases hl
+    split at hl <;> cases hl
     rw [eq_of_beq hd]
     rfl
   · split at hl
@@ -58,8 +59,8 @@ theorem string_outside_boolean (i : DModel stringsBool) (hi : Rdfs i) :
 #print axioms stringsBool_rangeClash
 #print axioms string_outside_boolean
 
-/-- For this concrete recognition list, the only recognised ill-typed
-literals admitted by the RDF 1.1 syntax are malformed boolean lexicals. -/
+/-- For this list the executable detector recognises malformed booleans.
+A negative result does not rule out a non-XML character in xsd:string. -/
 private theorem illTyped_undefined {l : WfLiteral}
     (bad : literalIllFormed [xsdString, rdfLangString, xsdBoolean] l.val = true) :
     ¬ Defined stringsBool (.literal l) := by
@@ -79,7 +80,7 @@ private theorem illTyped_undefined {l : WfLiteral}
     have invalid : boolean l.val.lexicalForm = none := by
       unfold boolean
       split <;> first | rfl | (rename_i eq; rw [literalIllFormed, h, eq] at bad; contradiction)
-    simp only [stringsBool, h, show (xsdBoolean == xsdString) = false from rfl,
+    simp only [stringsBool, sampleLexical, h, show (xsdBoolean == xsdString) = false from rfl,
       show (xsdBoolean == rdfLangString) = false from rfl, beq_self_eq_true, invalid] at hv
     contradiction
 

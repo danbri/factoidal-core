@@ -24,7 +24,7 @@ theorem rdfD1 {D : DatatypeMap} {g : Graph11} {s : Subject} {p : WfIri}
     have ok := List.all_eq_true.mp g.property _ premise
     exact Option.isNone_iff_eq_none.mp ok
   have ty : TypeOf i (i.iLit l) l.val.datatype :=
-    (hi.typing _ known _).mpr ⟨v, ⟨l, rfl, dir, hv⟩, (i.denotes l v known hv).symm⟩
+    (hi.typing _ known _).mpr ⟨v, D.mapsTo l v dir hv, (i.denotes l v known hv).symm⟩
   let a' : BnodeAssignment i.idom := fun x => if x = b then i.iLit l else a x
   have he : denotSubject i.toInterp a' s = denotSubject i.toInterp a s := by
     cases s with
@@ -72,7 +72,7 @@ theorem boolean_comparison_sound (i : DModel stringsBool) (u v : WfLiteral)
   have lex (l : WfLiteral) (ht : l.val.datatype = xsdBoolean)
       (he : boolean l.val.lexicalForm = some x) :
       stringsBool.lexical l = some (Value.bool x) := by
-    simp only [stringsBool, ht, show (xsdBoolean == xsdString) = false from rfl,
+    simp only [stringsBool, sampleLexical, ht, show (xsdBoolean == xsdString) = false from rfl,
       show (xsdBoolean == rdfLangString) = false from rfl, beq_self_eq_true, he]
     rfl
   have a := lex u hu eu

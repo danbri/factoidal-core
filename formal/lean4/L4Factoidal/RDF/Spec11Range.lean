@@ -43,7 +43,7 @@ theorem rangeClash_unsat {D : DatatypeMap} {K : List WfIri} {g : Graph11}
   obtain ⟨u, hu, he⟩ := (hi.typing c (known c hc) (i.iLit l)).mp typ
   have eq := i.injective (he.trans (i.denotes l v src hv))
   subst u
-  exact hne (families _ _ v hsrc htgt ⟨l, rfl, dir, hv⟩ hu)
+  exact hne (families _ _ v hsrc htgt (D.mapsTo l v dir hv) hu)
 
 #print axioms rangeClash_unsat
 

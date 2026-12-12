@@ -18,15 +18,42 @@ inductive Value where
   | text (s : String)
   | lang (s tag : String)
   | bool (b : Bool)
+  | datatype (d : WfIri)
+
+/-- XML 1.0 §2.2, production [2] Char. RDF 1.1 Semantics §7.1 applies
+this restriction to xsd:string, including in non-XML serialisations. -/
+def xmlChar (c : Char) : Bool :=
+  let n := c.toNat
+  n == 9 || n == 10 || n == 13 || (0x20 ≤ n && n ≤ 0xD7FF) ||
+    (0xE000 ≤ n && n ≤ 0xFFFD) || (0x10000 ≤ n && n ≤ 0x10FFFF)
+
+def sampleLexical (l : WfLiteral) : Option Value :=
+  if l.val.datatype == xsdString then
+    if l.val.lexicalForm.toList.all xmlChar then some (.text l.val.lexicalForm) else none
+  else if l.val.datatype == rdfLangString then l.val.langTag.map (.lang l.val.lexicalForm)
+  else if l.val.datatype == xsdBoolean then (boolean l.val.lexicalForm).map .bool
+  else none
 
 def stringsBool : DatatypeMap where
   Value := Value
   recognises d := d = xsdString ∨ d = rdfLangString ∨ d = xsdBoolean
-  lexical l :=
-    if l.val.datatype == xsdString then some (.text l.val.lexicalForm)
-    else if l.val.datatype == rdfLangString then l.val.langTag.map (.lang l.val.lexicalForm)
-    else if l.val.datatype == xsdBoolean then (boolean l.val.lexicalForm).map .bool
-    else none
+  designation := Value.datatype
+  lexical := sampleLexical
+  space d v := ∃ l : WfLiteral, l.val.datatype = d ∧ l.val.direction = none ∧ sampleLexical l = some v
+  mapsTo l _ dir h := ⟨l, rfl, dir, h⟩
+
+#guard (sampleLexical (Literal.string "\x00")).isNone
+#guard (sampleLexical (Literal.string "\n")).isSome
+
+/-- RDF 1.1 Semantics §7.1. This test uses the abstract graph, so it
+is independent of which concrete syntaxes admit the control character. -/
+theorem nul_string_unsat (s p : WfIri) (i : DModel stringsBool) :
+    ¬ TrueIn i ⟨[⟨.iri s, p, .literal (Literal.string "\x00")⟩], rfl⟩ := by
+  rintro ⟨a, h⟩
+  obtain ⟨_, hv⟩ := (h _ List.mem_cons_self).1 (.inl rfl)
+  contradiction
+
+#print axioms nul_string_unsat
 
 namespace Witness
 /-- A deliberately generous model. Every resource is a property and a
@@ -35,11 +62,10 @@ Domain and range point only at universal classes. The subproperty order
 has a greatest element with the universal binary extension. -/
 inductive Resource where
   | top | type | sub | subProp | constraint
-  | dt (iri : WfIri)
   | val (v : Value)
 
 def name (d : WfIri) : Resource :=
-  if d == xsdString || d == rdfLangString || d == xsdBoolean then .dt d
+  if d == xsdString || d == rdfLangString || d == xsdBoolean then .val (.datatype d)
   else if d == rdfType then .type
   else if d == rdfsSubClassOf then .sub
   else if d == rdfsSubPropertyOf then .subProp
@@ -47,11 +73,11 @@ def name (d : WfIri) : Resource :=
   else .top
 
 def broad : Resource → Bool
-  | .dt _ => false
+  | .val (.datatype _) => false
   | _ => true
 
 def ext (x : Resource) : Resource → Prop
-  | .dt d => ∃ v, InSpace stringsBool d v ∧ Resource.val v = x
+  | .val (.datatype d) => ∃ v, InSpace stringsBool d v ∧ Resource.val v = x
   | _ => True
 
 def rel : Resource → Resource → Resource → Prop
@@ -70,6 +96,9 @@ def model : DModel stringsBool where
   iext := rel
   embed := Resource.val
   injective := fun _ _ h => Resource.val.inj h
+  identifies := by
+    intro d hd h
+    rcases hd with rfl | rfl | rfl <;> rfl
   denotes := by intro l v _ h; rw [h]; rfl
 
 theorem rdf : Rdf model where
@@ -84,7 +113,9 @@ theorem rdf : Rdf model where
   container := fun _ _ => True.intro
 
 private theorem universal {c : Resource} (h : broad c = true) (x : Resource) : ext x c := by
-  cases c <;> first | exact True.intro | contradiction
+  cases c with
+  | val v => cases v <;> first | exact True.intro | contradiction
+  | _ => exact True.intro
 
 -- Check the finite table by its three possible predicate shapes. This
 -- auxiliary Boolean is used only to construct this particular witness.
