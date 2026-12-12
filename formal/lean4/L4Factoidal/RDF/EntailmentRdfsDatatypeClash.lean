@@ -22,32 +22,16 @@ list of recognized datatypes".
 
 ## (b) Range / type clash
 
-rdfs3 forces every object of a range-restricted property into the range
-class's extension. When that class IS a recognised datatype `C` and the
-object is itself a literal typed with a DIFFERENT datatype, rdfs3
-demands membership in `C`'s value space while the literal's own typing
-fixes it elsewhere. §7 keeps a recognised datatype's value space
-disjoint from any literal not of that datatype — a plain literal `"25"`
-is not in `xsd:integer`'s value space merely because a range assertion
-says it must be — so the two demands contradict.
+RDF 1.1 Semantics §§7–9 require the object of a property with a
+recognised datatype range to denote a value in that datatype. Different
+datatype IRIs need not have disjoint value spaces. §7 explicitly gives
+integer 25 and decimal 25.0 as the same value. We use only disjoint
+families of known value spaces here. Both sides must be recognised,
+counting the two mandatory RDF datatypes on the literal side.
 
-The gate is on `C` alone. The literal's own datatype need not be
-recognised: the fact being decided is membership in `C`'s value space,
-and `C` IS recognised. That is what makes the rdf-mt fixture whose only
-recognised datatype is `xsd:integer`, with a plain-literal object typed
-`xsd:string`, still a clash.
-
-## Conservative by construction, and INCOMPLETE by design
-
-This can only add clashes the semantics requires, never invent ones it
-does not: rule (a) checks nothing outside the recognised list, and rule
-(b) fires only where rdfs3's premise triple is actually present.
-
-It is NOT a complete D-inconsistency decision procedure. A graph whose
-only inconsistency is a malformed `rdf:XMLLiteral` under a datatype the
-literal checker does not model is reported as "not proven
-inconsistent" — correctly, not silently — and a caller must not paper
-that over as a pass.
+This is a sufficient test for inconsistency. For example, this range
+test deliberately leaves the decimal 25.5 versus integer case undecided.
+The full executable regime has a separate numeric membership test.
 -/
 import L4Factoidal.RDF.EntailmentRdfsSpec
 import L4Factoidal.RDF.Datatypes
@@ -79,12 +63,41 @@ def hasIllFormedRecognizedLiteral (g : Graph) (recognized : List WfIri) : Bool :
 
 /-! ## (b) Range / datatype clash -/
 
-/-- Does `g` hold a triple `_ pDescribed o` whose object is a literal
-typed with a datatype other than `c`? -/
-def existsRangeLiteralMismatch (g : Graph) (pDescribed c : WfIri) : Bool :=
+/-- Coarse disjoint parts of the value universe for a fragment of the
+RDF 1.1 datatype map. XSD 1.1 Datatypes §§3.3.1–3, 3.4.13, 3.4.17
+and RDF 1.1 Semantics §7. Sharing a family does not imply sharing all
+values. In particular the family of decimal values includes integers. -/
+inductive ValueFamily where
+  | string | languageString | boolean | decimal
+  deriving DecidableEq
+
+def valueFamily (d : WfIri) : Option ValueFamily :=
+  if d = xsdString then some .string
+  else if d = rdfLangString then some .languageString
+  else if d = xsdBoolean then some .boolean
+  else if d = xsdInteger ∨ d = xsdInt ∨ d = xsdDecimal then some .decimal
+  else none
+
+/-- Evidence for disjointness, independent of the graph search.
+The caller separately checks recognition of the target datatype. -/
+def RangeExclusion (D : List WfIri) (source target : WfIri) : Prop :=
+  (source ∈ D ∨ dMinimal source) ∧
+    valueFamily source ≠ none ∧ valueFamily target ≠ none ∧
+    valueFamily source ≠ valueFamily target
+
+instance (D : List WfIri) (s t : WfIri) : Decidable (RangeExclusion D s t) := by
+  unfold RangeExclusion dMinimal
+  infer_instance
+
+theorem integer_decimal_overlap (D : List WfIri) :
+    ¬ RangeExclusion D xsdInteger xsdDecimal :=
+  fun h => h.2.2.2 (by decide)
+
+def existsRangeLiteralMismatch (g : Graph) (recognized : List WfIri)
+    (pDescribed c : WfIri) : Bool :=
   g.any (fun t => t.p == pDescribed &&
     (match t.o with
-     | .literal l => l.val.datatype != c
+     | .literal l => decide (RangeExclusion recognized l.val.datatype c)
      | _ => false))
 
 /-- The whole graph is threaded through, NOT the shrinking recursion
@@ -102,9 +115,33 @@ def hasRangeDatatypeClash (g : Graph) (recognized : List WfIri) : Bool :=
     (match decl.o with
      | .iri c => recognized.contains c &&
          (match decl.s with
-          | .iri pDescribed => existsRangeLiteralMismatch g pDescribed c
+          | .iri pDescribed => existsRangeLiteralMismatch g recognized pDescribed c
           | _ => false)
      | _ => false))
+
+/-- A positive range verdict carries two graph members and a licence
+for their incompatible typings, in either enumeration order. -/
+theorem hasRangeDatatypeClash_witness {g : Graph} {D : List WfIri}
+    (h : hasRangeDatatypeClash g D = true) :
+    ∃ (decl data : Triple) (p c : WfIri) (l : WfLiteral),
+      decl ∈ g ∧ decl.p = rdfsRange ∧ decl.s = .iri p ∧ decl.o = .iri c ∧ c ∈ D ∧
+      data ∈ g ∧ data.p = p ∧ data.o = .literal l ∧ RangeExclusion D l.val.datatype c := by
+  obtain ⟨decl, hd, h⟩ := List.any_eq_true.mp h
+  obtain ⟨hp, h⟩ := Bool.and_eq_true_iff.mp h
+  cases ho : decl.o <;> simp only [ho] at h
+  case bnode | literal | tripleTerm => contradiction
+  case iri c =>
+    obtain ⟨hc, h⟩ := Bool.and_eq_true_iff.mp h
+    cases hs : decl.s <;> simp only [hs] at h
+    case bnode => contradiction
+    case iri p =>
+      obtain ⟨data, ht, h⟩ := List.any_eq_true.mp h
+      obtain ⟨hpred, h⟩ := Bool.and_eq_true_iff.mp h
+      cases hl : data.o <;> simp only [hl] at h
+      case bnode | iri | tripleTerm => contradiction
+      case literal l =>
+        exact ⟨decl, data, p, c, l, hd, eq_of_beq hp, hs, ho, List.contains_iff_mem.mp hc,
+          ht, eq_of_beq hpred, hl, of_decide_eq_true h⟩
 
 /-! ## The detector -/
 
@@ -198,6 +235,19 @@ declaration for `exFoo`. -/
 #guard !rdfsDInconsistent
   [ ⟨.iri exFoo, rdfsRange, .iri xsdInteger⟩,
     ⟨exS, exBar, litOf "25" xsdString⟩ ] [xsdInteger]
+
+/-! Recognised numeric types can overlap. Unknown source and target
+types supply no disjointness evidence, even with different IRIs. -/
+
+private def rangeTest (src target : WfIri) : Graph :=
+  [⟨.iri exFoo, rdfsRange, .iri target⟩, ⟨exS, exFoo, litOf "25" src⟩]
+
+#guard !rdfsDInconsistent (rangeTest xsdInteger xsdDecimal) (withMinimalD [xsdInteger, xsdDecimal])
+#guard !rdfsDInconsistent (rangeTest xsdDecimal xsdInteger) (withMinimalD [xsdInteger, xsdDecimal])
+#guard !rdfsDInconsistent (rangeTest xsdInteger xsdString) (withMinimalD [])
+#guard !rdfsDInconsistent (rangeTest exBar xsdInteger) (withMinimalD [xsdInteger])
+#guard !rdfsDInconsistent (rangeTest xsdString exBar) (withMinimalD [exBar])
+#guard hasRangeDatatypeClash (rangeTest xsdInteger xsdString) (withMinimalD [xsdInteger])
 
 /-! ### The empty graph is consistent
 

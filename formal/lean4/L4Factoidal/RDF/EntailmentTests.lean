@@ -187,6 +187,18 @@ def rdf7t : WfIri := iri! "http://www.w3.org/1999/02/22-rdf-syntax-ns#_7"
 #guard isContainerMembershipIri "http://www.w3.org/1999/02/22-rdf-syntax-ns#_x" == false
 #guard containerMembershipIn [⟨.iri exFoo, rdf7t, .iri exBar⟩] == [rdf7t]
 
+-- A goal can supply a candidate to the finite slice but cannot turn an
+-- arbitrary IRI into a container membership property. The last check
+-- distinguishes the lexical axiom from rdfD2 on a predicate in use.
+private def rdfZero := iri! "http://www.w3.org/1999/02/22-rdf-syntax-ns#_0"
+private def rdfLeadingZero := iri! "http://www.w3.org/1999/02/22-rdf-syntax-ns#_01"
+private def propertyGoal (i : WfIri) : Graph := [⟨.iri i, rdfType, .iri rdfProperty⟩]
+#guard !regimeEntails .rdf D0 [] (propertyGoal rdfZero)
+#guard !regimeEntails .rdfs D0 [] (propertyGoal rdfLeadingZero)
+#guard !regimeEntails .rdf D0 [] (propertyGoal (iri! "http://www.w3.org/1999/02/22-rdf-syntax-ns#_1_2"))
+#guard regimeEntails .rdf D0 [] (propertyGoal rdf7t)
+#guard regimeEntails .rdf D0 [⟨.iri exFoo, rdfZero, .iri exBar⟩] (propertyGoal rdfZero)
+
 -- rdfms-seq-representation-test002: rdf:_1 is a ContainerMembershipProperty (axiom)
 #guard regimeEntails .rdfs D0 [⟨.iri exFoo, rdf1t, .iri exBar⟩]
          [⟨.iri rdf1t, rdfType, .iri rdfsContainerMembershipProperty⟩] == true
@@ -426,25 +438,41 @@ def opaqueIriResult : Graph :=
   [ ⟨.iri exClark, exReports, .tripleTerm (.iri exClark) exCanFly (.iri exY)⟩ ]
 #guard regimeEntails .rdfsPlus D0 opaqueIriAction opaqueIriResult == true
 
+-- Recognition belongs to the caller. These guards exercise the public
+-- regime dispatcher as well as its literal comparison.
+def boolFact (s : String) : Graph := [⟨.iri exA, exP, typed s xsdBoolean⟩]
+#guard regimeEntails .d (withMinimalD [xsdBoolean]) (boolFact "1") (boolFact "true")
+#guard regimeEntails .rdf (withMinimalD [xsdBoolean]) (boolFact "0") (boolFact "false")
+#guard !regimeEntails .rdf D0 (boolFact "1") (boolFact "true")
+#guard !regimeEntails .d (withMinimalD [xsdBoolean]) (boolFact "1") (boolFact "false")
+#guard !simpleEntails (boolFact "1") (boolFact "true")
+#guard !booleanValueEq [xsdBoolean] (plainLit "bad" xsdBoolean) (plainLit "bad2" xsdBoolean)
+#guard !regimeEntails .rdf D0 [⟨.iri exA, exP, typed "1E0" xsdDouble⟩]
+  [⟨.iri exA, exP, typed "1.0E0" xsdDouble⟩]
+#guard !dtValueLeq D0 (plainLit "1E400" xsdFloat) (plainLit "1E401" xsdFloat)
+#guard !dtValueLeq D0 (plainLit "1E400" xsdDouble) (plainLit "1E401" xsdDouble)
+#guard !dtValueLeq D0 (plainLit "1" rdfJSON) (plainLit "1.0" rdfJSON)
+#guard dtValueLeq (withMinimalD [rdfJSON]) (plainLit "1" rdfJSON) (plainLit "1.0" rdfJSON)
+
 -- `float-zero` / `double-zero`: `dtValueLeq` distinguishes ±0 (no
 -- fallback to structural equality masks this — both lexicals ARE
 -- structurally different strings too, so this pin is about VALUE
 -- equality reaching the right answer, not accidentally matching it).
-#guard dtValueLeq D0 (plainLit "0" xsdFloat) (plainLit "-0" xsdFloat) == false
-#guard dtValueLeq D0 (plainLit "0" xsdDouble) (plainLit "-0" xsdDouble) == false
+#guard dtValueLeq (withMinimalD [xsdFloat, xsdDouble]) (plainLit "0" xsdFloat) (plainLit "-0" xsdFloat) == false
+#guard dtValueLeq (withMinimalD [xsdFloat, xsdDouble]) (plainLit "0" xsdDouble) (plainLit "-0" xsdDouble) == false
 -- `float-round-same` / `float-round-different`: double-rounding
 -- through binary64 then binary32 (`XSD.IEEE754`'s documented choice).
-#guard dtValueLeq D0 (plainLit "16777206.5" xsdFloat) (plainLit "16777205.5" xsdFloat) == true
-#guard dtValueLeq D0 (plainLit "16777206.5" xsdFloat) (plainLit "16777207.5" xsdFloat) == false
+#guard dtValueLeq (withMinimalD [xsdFloat, xsdDouble]) (plainLit "16777206.5" xsdFloat) (plainLit "16777205.5" xsdFloat) == true
+#guard dtValueLeq (withMinimalD [xsdFloat, xsdDouble]) (plainLit "16777206.5" xsdFloat) (plainLit "16777207.5" xsdFloat) == false
 -- `double-round-same` / `double-round-different`.
-#guard dtValueLeq D0 (plainLit "9007199254740992.5" xsdDouble)
+#guard dtValueLeq (withMinimalD [xsdFloat, xsdDouble]) (plainLit "9007199254740992.5" xsdDouble)
                      (plainLit "9007199254740991.5" xsdDouble) == true
-#guard dtValueLeq D0 (plainLit "9007199254740990.5" xsdDouble)
+#guard dtValueLeq (withMinimalD [xsdFloat, xsdDouble]) (plainLit "9007199254740990.5" xsdDouble)
                      (plainLit "9007199254740991.5" xsdDouble) == false
 -- `float-infinity` / `double-infinity`: overflow rounds to the same
 -- signed infinity regardless of exact magnitude beyond the format's range.
-#guard dtValueLeq D0 (plainLit "1E400" xsdFloat) (plainLit "1E401" xsdFloat) == true
-#guard dtValueLeq D0 (plainLit "1E400" xsdDouble) (plainLit "1E401" xsdDouble) == true
+#guard dtValueLeq (withMinimalD [xsdFloat, xsdDouble]) (plainLit "1E400" xsdFloat) (plainLit "1E401" xsdFloat) == true
+#guard dtValueLeq (withMinimalD [xsdFloat, xsdDouble]) (plainLit "1E400" xsdDouble) (plainLit "1E401" xsdDouble) == true
 
 -- ## The triple-term interior: `opaque-language-string` vs
 -- `opaque-dir-language-string`

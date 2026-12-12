@@ -30,6 +30,7 @@ properties `rdf:_1`, `rdf:_2`, ... are an infinite family (RDF 1.2 Schema,
 section 5.1.6) and are not rows of the table: `memberIri n` and
 `memberOrdinal? iri` map between `n ≥ 1` and the IRI.
 -/
+import L4Factoidal.RDF.ContainerMembership
 import L4Factoidal.Syntax.TurtleSerialize
 
 namespace L4Factoidal.RDF
@@ -40,8 +41,6 @@ structure VocabularyRow where
   namespaceIri : String
   terms : List String
   deriving Repr
-
-def rdfNamespace : String := "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
 
 def rdfTerms : List String :=
   [ "type", "Property", "Statement", "subject", "predicate", "object"
@@ -99,21 +98,7 @@ def vocabularyTable : List VocabularyRow :=
     let pfx := String.ofList (label.toList.filter (· != ':'))
     { prefixLabel := pfx, namespaceIri := ns, terms := termsOfPrefix pfx }
 
-/-! ### Container membership properties -/
-
-/-- `rdf:_n`. -/
-def memberIri (n : Nat) : String := rdfNamespace ++ "_" ++ toString n
-
-/-- The `n` of `rdf:_n`: a decimal numeral with no leading zero, `n ≥ 1`
-(RDF 1.2 Schema, section 5.1.6). `none` for any other IRI. -/
-def memberOrdinal? (iri : String) : Option Nat :=
-  if iri.startsWith (rdfNamespace ++ "_") then
-    let digits := (iri.drop (rdfNamespace.length + 1)).toString
-    match digits.toList with
-    | [] => none
-    | c :: _ =>
-        if c == '0' || !digits.all Char.isDigit then none else digits.toNat?
-  else none
+/-! ### Vocabulary and container ordinal checks -/
 
 #guard vocabularyTable.map (·.prefixLabel) == ["rdf", "rdfs", "xsd", "owl", "foaf", "dcterms", "dc", "schema"]
 #guard (vocabularyTable.find? (·.prefixLabel == "rdf")).map (·.namespaceIri) == some rdfNamespace

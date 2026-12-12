@@ -542,11 +542,11 @@ question this function answers, and not attempted here — reported
 apart, not hidden, in `docs/20260903-internal-test-inventory.md`'s
 `lean-pin-l4rdf-semantics` row and the landing commit message. -/
 def dtValueLeq (D : List WfIri) (l1 l2 : Literal) : Bool :=
-  if l1.datatype == xsdDouble && l2.datatype == xsdDouble then
+  if l1.datatype == xsdDouble && l2.datatype == xsdDouble && D.contains xsdDouble then
     L4Factoidal.XSD.doubleValueEq l1.lexicalForm l2.lexicalForm
-  else if l1.datatype == xsdFloat && l2.datatype == xsdFloat then
+  else if l1.datatype == xsdFloat && l2.datatype == xsdFloat && D.contains xsdFloat then
     L4Factoidal.XSD.floatValueEq l1.lexicalForm l2.lexicalForm
-  else if l1.datatype == rdfJSON && l2.datatype == rdfJSON then
+  else if l1.datatype == rdfJSON && l2.datatype == rdfJSON && D.contains rdfJSON then
     rdfJsonValueEq l1.lexicalForm l2.lexicalForm
   else literalValueEq D l1 l2
 
@@ -818,15 +818,13 @@ inconsistent or has an instance of `h` as a subgraph (up to the
 regime's literal equality). `D` is taken as given (callers apply
 `withMinimalD`); the `rdf:_n` slice is harvested from both graphs. -/
 def regimeEntails (r : Regime) (D : List WfIri) (g h : Graph) : Bool :=
-  let cmps := (containerMembershipIn (g ++ h)).foldl
-                (fun acc i => if acc.contains i then acc else acc ++ [i]) [rdf1]
+  let cmps := RDFS.cmpSlice (g ++ h)
   let c := r.closure D cmps (r.generalize D g)
   r.inconsistent D c || entailsWith (r.literalEq D) (r.bindable D) c h
 
 /-- **Regime consistency check** on a graph by itself. -/
 def regimeInconsistent (r : Regime) (D : List WfIri) (g : Graph) : Bool :=
-  let cmps := (containerMembershipIn g).foldl
-                (fun acc i => if acc.contains i then acc else acc ++ [i]) [rdf1]
+  let cmps := RDFS.cmpSlice g
   r.inconsistent D (r.closure D cmps (r.generalize D g))
 
 end L4Factoidal.RDF

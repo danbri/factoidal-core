@@ -32,9 +32,8 @@ visible; the F\* source records the same, with the same reason.
 
 The bnode-minting rows (rdfD1, the 2004 reading of rdfs1, and RDF
 1.2's rdfs14 and rdfs14a) are excluded from `RdfsClosed` for the reason
-rung two excludes rdfD1: a graph closed under a name-minting rule is
-not finite, and the specification handles it by taking the closure
-"towards E".
+rung two excludes rdfD1. The engine handles these existential rules
+separately by taking the closure "towards E".
 
 ## Two consequences that are not rows
 
@@ -267,19 +266,21 @@ def RdfsLicensed (D : DatatypeSet) (g : Graph) (t : Triple) : Prop :=
 def RdfsStepLicensed (D : DatatypeSet) (g out : Graph) : Prop :=
   ∀ t : Triple, t ∈ out → RdfsLicensed D g t
 
-/-- A graph is RDFS-closed when it holds the axiomatic triples and is
-shut under every row. The bnode-minting rows are excluded, as in the
-specification's own "towards E" formulation. -/
-def RdfsClosed (D : DatatypeSet) (g : Graph) : Prop :=
-  (∀ t, RdfAxiomatic t → t ∈ g) ∧ (∀ t, RdfsAxiomatic t → t ∈ g) ∧
-  (∀ t, RdfD2Derives g t → t ∈ g) ∧
-  (∀ t, Rdfs1Derives D t → t ∈ g) ∧ (∀ t, Rdfs2Derives g t → t ∈ g) ∧
-  (∀ t, Rdfs3Derives g t → t ∈ g) ∧ (∀ t, Rdfs4aDerives g t → t ∈ g) ∧
-  (∀ t, Rdfs4bDerives g t → t ∈ g) ∧ (∀ t, Rdfs5Derives g t → t ∈ g) ∧
-  (∀ t, Rdfs6Derives g t → t ∈ g) ∧ (∀ t, Rdfs7Derives g t → t ∈ g) ∧
-  (∀ t, Rdfs8Derives g t → t ∈ g) ∧ (∀ t, Rdfs9Derives g t → t ∈ g) ∧
-  (∀ t, Rdfs10Derives g t → t ∈ g) ∧ (∀ t, Rdfs11Derives g t → t ∈ g) ∧
-  (∀ t, Rdfs12Derives g t → t ∈ g) ∧ (∀ t, Rdfs13Derives g t → t ∈ g)
+/-- A set of triples contains every RDFS consequence of one licensed
+step from finite premises in the set. Since each rule has finite premises,
+this covers all instances, including axioms (take the empty graph). -/
+def RdfsClosed (D : DatatypeSet) (H : Triple → Prop) : Prop :=
+  ∀ g : Graph, (∀ u ∈ g, H u) → ∀ t, RdfsLicensed D g t → H t
+
+/-- Invariant. Says: closure under the RDFS rows includes RDF axioms and rdfD2.
+Does not say: this handles existential rules such as rdfD1. -/
+theorem RdfsClosed.rdfClosed {D : DatatypeSet} {H : Triple → Prop}
+    (h : RdfsClosed D H) : RdfClosed H := by
+  constructor
+  · exact fun t ht => h [] (by simp) t (.inr (.inl ht))
+  · intro u hu
+    apply h [u] (by simpa using hu)
+    exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨u, by simp, rfl⟩))))))
 
 /-! ## The ρdf fragment -/
 

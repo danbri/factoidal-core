@@ -199,17 +199,23 @@ def literalIllFormed (D : List WfIri) (l : Literal) : Bool :=
 
 /-! ## Value equality and value-space membership -/
 
-/-- D-value equality (§7): the engine literal equality (`Literal.eqb`:
-exact datatype, lexical forms exact except XMLLiteral canonical form,
-language tags case-insensitive) OR — when BOTH datatypes are
-recognised numeric datatypes — equal numeric values. -/
+/-- XSD 1.1 §3.3.2. An unrecognised boolean is an opaque RDF term.
+Two failed lexical mappings supply no evidence of equal values. -/
+def booleanValueEq (D : List WfIri) (l1 l2 : Literal) : Bool :=
+  l1.datatype == xsdBoolean && l2.datatype == xsdBoolean && D.contains xsdBoolean &&
+    (match XSD.parseBooleanLex l1.lexicalForm, XSD.parseBooleanLex l2.lexicalForm with
+     | some a, some b => a == b
+     | _, _ => false)
+
+/-- RDF 1.1 Semantics §7. Term equality always suffices. Value comparisons
+for recognised decimal-derived datatypes and booleans are additional. -/
 def literalValueEq (D : List WfIri) (l1 l2 : Literal) : Bool :=
   l1.eqb l2 ||
-  (isNumericDatatype l1.datatype && isNumericDatatype l2.datatype &&
+  ((isNumericDatatype l1.datatype && isNumericDatatype l2.datatype &&
    D.contains l1.datatype && D.contains l2.datatype &&
    (match numericValue? l1, numericValue? l2 with
     | some a, some b => a == b
-    | _, _ => false))
+    | _, _ => false)) || booleanValueEq D l1 l2)
 
 /-- Membership for the modelled datatype map. Numeric values use the shared
 XSD service, including decimal values that are integral and fit `int`.

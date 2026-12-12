@@ -36,6 +36,7 @@ conclusion of `RdfD1Derives` (or of the RDFS rows rdfs14 / rdfs14a in
 `RDF.EntailmentRdfsSpec`) for a fresh label. The F\* engine does not
 implement rdfD1.
 -/
+import L4Factoidal.RDF.ContainerMembership
 import L4Factoidal.RDF.Graph
 import L4Factoidal.RDF.VocabularyAxioms
 import L4Factoidal.RDFS.Vocabulary
@@ -142,14 +143,6 @@ The infinite family `rdf:_1 rdf:type rdf:Property .`, `rdf:_2 …` is not
 tabulable, so it is captured by the schema below — the declarative form
 of what the engine's finite slice approximates. -/
 
-def rdfMemberIriStr (n : String) : String :=
-  "http://www.w3.org/1999/02/22-rdf-syntax-ns#_" ++ n
-
-/-- Stated as membership in the syntactic family rather than by
-arithmetic on the IRI string: what matters downstream is only that the
-engine's finite slice is CONTAINED in it. -/
-def IsRdfMemberIri (i : WfIri) : Prop := ∃ n : String, i.val = rdfMemberIriStr n
-
 def RdfAxiomatic (t : Triple) : Prop :=
   t ∈ rdfAxiomaticTriples ∨
   ∃ i : WfIri, IsRdfMemberIri i ∧
@@ -157,18 +150,13 @@ def RdfAxiomatic (t : Triple) : Prop :=
 
 /-! ## The specification, syntactic side
 
-§8's completeness statement is about closures: "If S is RDF consistent,
-then S RDF entails E just when the generalized RDF closure of S towards
-E simply entails E." A graph is a closure when it holds the axiomatic
-triples and is shut under the rule table.
+The axioms include an infinite family. Closure is therefore a property
+of a set of triples, represented by its characteristic predicate. A
+finite graph can supply premises without having to contain every axiom.
+The existential rule rdfD1 remains separate, applied towards a goal. -/
 
-rdfD1 is EXCLUDED from `RdfClosed` on purpose: it mints fresh blank
-nodes, so a graph closed under it is not finite. The specification text
-handles this the same way, by taking the closure "towards E" — which is
-what `RDF.Regime.generalize` does before the closure runs. -/
-
-def RdfClosed (g : Graph) : Prop :=
-  (∀ t, RdfAxiomatic t → t ∈ g) ∧ (∀ t, RdfD2Derives g t → t ∈ g)
+def RdfClosed (H : Triple → Prop) : Prop :=
+  (∀ t, RdfAxiomatic t → H t) ∧ (∀ u, H u → H (rdfD2Conclusion u))
 
 /-- The weaker, monotone notion an engine actually targets: every
 triple it adds is licensed by the rule table applied to the ORIGINAL
@@ -199,10 +187,12 @@ theorem rdfD2_stepLicensed (g : Graph) (out : Graph)
     (h : ∀ t : Triple, t ∈ out → RdfD2Derives g t) : RdfStepLicensed g out :=
   fun t ht => Or.inr (Or.inr (h t ht))
 
-/-- An RDF-closed graph is closed under rdfD2 by definition, so
-extending it by rdfD2 conclusions adds nothing outside it. -/
-theorem rdfClosed_absorbs_rdfD2 {g : Graph} (h : RdfClosed g) {t : Triple}
-    (hd : RdfD2Derives g t) : t ∈ g := h.2 t hd
+/-- Invariant. Says: rdfD2 from finite premises in a closed set stays in the set.
+Does not say: a finite graph contains the infinite axiom family. -/
+theorem rdfClosed_absorbs_rdfD2 {H : Triple → Prop} (h : RdfClosed H)
+    {g : Graph} (hg : ∀ u ∈ g, H u) {t : Triple} (hd : RdfD2Derives g t) : H t := by
+  obtain ⟨u, hu, rfl⟩ := hd
+  exact h.2 u (hg u hu)
 
 /-! ## Build-time checks
 

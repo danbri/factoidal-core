@@ -52,7 +52,7 @@ No `sorry`, no `axiom`, no `native_decide`, no `partial`.
 import L4Factoidal.RDF.EntailmentRegimeSoundness
 import L4Factoidal.RDF.Datatypes
 import L4Factoidal.RDFS.Closure
-import L4Factoidal.RDFS.FullClosure
+import L4Factoidal.RDFS.ContainerSlice
 import L4Factoidal.OWL.RLClosure
 import L4Factoidal.OWL.RLClosureIndexed
 import L4Factoidal.OWL.RLSemantics
@@ -66,88 +66,28 @@ open L4Factoidal.RDF
 
 /-- The `rdf:_n` slice of a graph: `rdf:_1` plus the container-membership IRIs
 the graph mentions, without repeats. -/
-def cmpSlice (g : Graph) : List WfIri :=
-  (RDFS.containerMembershipIn g).foldl
-    (fun acc i => if acc.contains i then acc else acc ++ [i])
-    [RDFS.rdf1]
+def cmpSlice (g : Graph) := RDFS.cmpSlice g
+
+-- Keep the original interface names for consumers of the reasoner.
+export L4Factoidal.RDFS (cmpOfIri_member cmpOfSubject_member cmpOfTerm_member)
 
 theorem memberStr_prefix : RDFS.rdfNs ++ "_" = "http://www.w3.org/1999/02/22-rdf-syntax-ns#_" := by
   decide
 
 theorem isContainerMembershipIri_member (s : String)
     (h : RDFS.isContainerMembershipIri s = true) : ∃ n, s = rdfMemberIriStr n := by
-  unfold RDFS.isContainerMembershipIri at h
-  simp only [Bool.and_eq_true] at h
-  obtain ⟨h1, _⟩ := h
-  obtain ⟨t, ht⟩ := String.startsWith_string_iff.mp h1
-  refine ⟨String.ofList t, ?_⟩
-  unfold rdfMemberIriStr
-  rw [← memberStr_prefix]
-  apply String.toList_injective
-  rw [← ht]
-  simp only [String.toList_append, String.toList_ofList]
-
-theorem cmpOfIri_member {i c : WfIri} (h : c ∈ RDFS.cmpOfIri i) : IsRdfMemberIri c := by
-  unfold RDFS.cmpOfIri at h
-  split at h
-  · rename_i hc
-    have : c = i := by simpa using h
-    subst this
-    exact isContainerMembershipIri_member _ hc
-  · cases h
-
-theorem cmpOfSubject_member {s : Subject} {c : WfIri} (h : c ∈ RDFS.cmpOfSubject s) :
-    IsRdfMemberIri c := by
-  cases s with
-  | iri i => exact cmpOfIri_member h
-  | bnode _ => cases h
-
-theorem cmpOfTerm_member : ∀ {o : Term} {c : WfIri}, c ∈ RDFS.cmpOfTerm o → IsRdfMemberIri c
-  | .iri i, c, h => cmpOfIri_member h
-  | .bnode _, c, h => by cases h
-  | .literal _, c, h => by cases h
-  | .tripleTerm s p o, c, h => by
-    simp only [RDFS.cmpOfTerm, List.mem_append] at h
-    rcases h with (h | h) | h
-    · exact cmpOfSubject_member h
-    · exact cmpOfIri_member h
-    · exact cmpOfTerm_member h
+  obtain ⟨ds, hd⟩ := Option.isSome_iff_exists.mp h
+  exact ⟨_, ((memberDigits_iff _ _).mp hd).1⟩
 
 theorem foldl_dedupe_mem (l : List WfIri) (init : List WfIri) {c : WfIri} :
     c ∈ l.foldl (fun acc i => if acc.contains i then acc else acc ++ [i]) init →
-      c ∈ init ∨ c ∈ l := by
-  induction l generalizing init with
-  | nil => intro h; exact Or.inl h
-  | cons x xs ih =>
-    intro h
-    simp only [List.foldl_cons] at h
-    split at h
-    · rcases ih _ h with h | h
-      · exact Or.inl h
-      · exact Or.inr (List.mem_cons_of_mem _ h)
-    · rcases ih _ h with h | h
-      · rcases List.mem_append.mp h with h | h
-        · exact Or.inl h
-        · exact Or.inr (by simp at h; subst h; exact List.mem_cons_self ..)
-      · exact Or.inr (List.mem_cons_of_mem _ h)
+      c ∈ init ∨ c ∈ l :=
+  (RDFS.foldl_dedupe_mem l init).mp
 
-/-- **The `rdf:_n` slice is made of `rdf:_n` IRIs.** -/
-theorem cmpSlice_member (g : Graph) : ∀ c ∈ cmpSlice g, IsRdfMemberIri c := by
-  intro c hc
-  unfold cmpSlice at hc
-  rcases foldl_dedupe_mem _ _ hc with h | h
-  · have : c = RDFS.rdf1 := by simpa using h
-    subst this
-    exact ⟨"1", by decide⟩
-  · unfold RDFS.containerMembershipIn at h
-    rcases foldl_dedupe_mem _ _ h with h | h
-    · cases h
-    · obtain ⟨t, _, ht⟩ := List.mem_flatMap.mp h
-      simp only [List.mem_append] at ht
-      rcases ht with (ht | ht) | ht
-      · exact cmpOfSubject_member ht
-      · exact cmpOfIri_member ht
-      · exact cmpOfTerm_member ht
+/-- Conformance. Says: the reasoner's slice contains only container membership IRIs.
+Does not say: the closure answers all RDFS queries. -/
+theorem cmpSlice_member (g : Graph) : ∀ c ∈ cmpSlice g, IsRdfMemberIri c :=
+  RDFS.cmpSlice_member g
 
 /-! ## Regimes -/
 

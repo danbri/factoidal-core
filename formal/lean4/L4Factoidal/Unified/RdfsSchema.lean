@@ -57,12 +57,9 @@ separation on the LBase class-application sentence `(C a)`.
 Satisfiability and non-totality of the RDFS schema and bundle compose
 with the native witnesses of `RDF/SemanticsHypothesisWitness.lean`
 (`trivialInterp`, `separatingInterp`) through the transport pair. For
-the COMBINED RDFS+D bundle the witnesses are stated for `D = []`
-(where the datatype conditions are vacuous); a satisfiability witness
-for nonempty `D` needs a term-model construction (the interaction of
-`CondResource`/reflexivity with literal-excluding conditions defeats
-every finite ad-hoc model tried) and is recorded as an open item in
-the registry, next to the finite-slice lemma.
+the combined RDFS+D bundle the generic witnesses here use `D = []`.
+`Unified/RdfsNumericWitness.lean` supplies a nonempty-D model and a
+counterexample to explosion for an integer in a decimal range.
 
 No `sorry`, no `axiom`, no `native_decide`, no `partial`.
 -/
@@ -846,19 +843,48 @@ end L4Factoidal.Unified
 
 namespace L4Factoidal.RDF
 
-/-- The range/type clash condition (RDF 1.1 Semantics §7 + §9, the
-model-theoretic counterpart of `hasRangeDatatypeClash` in
-`RDF/EntailmentRdfsDatatypeClash.lean`): when a property's range is a
-RECOGNISED datatype `c`, no pair of its extension ends in a literal
-typed with a DIFFERENT datatype — §7 keeps a recognised datatype's
-value space disjoint from any literal not of that datatype (modulo the
-numeric chain, which `valueInSpace` handles on the executable side and
-which the executable clash rule also excludes by requiring a bare
-datatype mismatch). -/
+/-- A sufficient range exclusion from RDF 1.1 Semantics §§7–9.
+This is the part of value-space membership needed by the clash
+schema. Numeric datatypes can share values. -/
 def DRangeCond (D : List WfIri) (i : Interp) : Prop :=
-  ∀ c : WfIri, c ∈ D → ∀ l : WfLiteral, l.val.datatype ≠ c →
+  ∀ c : WfIri, c ∈ D → ∀ l : WfLiteral, RangeExclusion D l.val.datatype c →
     ∀ p x : i.idom, i.iext (i.iIri RDFS.rdfsRange) p (i.iIri c) →
       ¬ i.iext p x (i.iLit l)
+
+/-- The source obligations for the range fragment, independently of
+literal parsing and graph search. A recognised literal occurring as an
+object must denote a value of its own datatype (§7). The extension of
+each recognised datatype is its value space (§8). Distinct known
+families are disjoint. This leaves membership within a family open. -/
+structure ValueSpaceConditions (D : List WfIri) (i : Interp)
+    (inSpace : WfIri → i.idom → Prop) : Prop where
+  literal : ∀ (l : WfLiteral), (l.val.datatype ∈ D ∨ dMinimal l.val.datatype) →
+    ∀ p x, i.iext p x (i.iLit l) → inSpace l.val.datatype (i.iLit l)
+  typing : ∀ c ∈ D, ∀ v, icext i v (i.iIri c) ↔ inSpace c v
+  disjoint : ∀ s c, valueFamily s ≠ none → valueFamily c ≠ none →
+    valueFamily s ≠ valueFamily c → ∀ v, inSpace s v → ¬ inSpace c v
+
+theorem dRangeCond_of_values {D : List WfIri} {i : Interp}
+    {inSpace : WfIri → i.idom → Prop}
+    (hv : ValueSpaceConditions D i inSpace) (hr : OWL.CondRange i) :
+    DRangeCond D i := by
+  rintro c hc l ⟨hl, hs, ht, hne⟩ p x hdecl hdata
+  exact hv.disjoint _ _ hs ht hne _ (hv.literal l hl p x hdata)
+    ((hv.typing c hc _).mp (hr _ _ _ _ hdecl hdata))
+
+/-- The range detector alone is sound directly against value spaces
+and the range clause, independently of any lexical comparison in DSchema. -/
+theorem hasRangeDatatypeClash_unsat {g : Graph} {D : List WfIri} {i : Interp}
+    {inSpace : WfIri → i.idom → Prop}
+    (hv : ValueSpaceConditions D i inSpace) (hr : OWL.CondRange i)
+    (h : hasRangeDatatypeClash g D = true) : ¬ Satisfies i g := by
+  obtain ⟨decl, data, p, c, l, hd, hp, hs, ho, hc, ht, hdp, hdo, he⟩ :=
+    hasRangeDatatypeClash_witness h
+  rintro ⟨σ, sat⟩
+  have declSat := sat decl hd
+  have dataSat := sat data ht
+  simp only [TripleHolds, hp, hs, ho, hdp, hdo, denotSubject, denotTerm] at declSat dataSat
+  exact dRangeCond_of_values hv hr c hc l he _ _ declSat dataSat
 
 /-- The combined RDFS+D condition bundle: the §9 conditions, the
 D-interpretation conditions of `Unified/DSchema.lean`, and the range
@@ -884,8 +910,8 @@ namespace L4Factoidal.Unified
 
 /-! ## The range-clash schema (the `dExclusionSchema` pattern) -/
 
-/-- The clash axiom for a recognised datatype `c` and a literal of a
-different datatype: no individual is related, by a property whose
+/-- The clash axiom for a recognised datatype `c` and a literal in
+a disjoint value family: no individual is related, by a property whose
 range is `c`, to that literal's individual. Bound names `"x"`, `"p"`
 are colon-free (the `FreshVal` discipline). -/
 def rangeClashAx (c : RDF.WfIri) (l : RDF.WfLiteral) : CL.Sentence :=
@@ -895,10 +921,9 @@ def rangeClashAx (c : RDF.WfIri) (l : RDF.WfLiteral) : CL.Sentence :=
             .atom (.name RDFS.rdfsRange.val)
               [.term (.name "p"), .term (.name c.val)]]))
 
-/-- The clash family: one row per recognised `c` and differently-typed
-literal. -/
+/-- The clash family: one row per recognised `c` and excluded literal. -/
 def rangeClashSchema (D : List RDF.WfIri) : Schema := fun s =>
-  ∃ c ∈ D, ∃ l : RDF.WfLiteral, l.val.datatype ≠ c ∧ s = rangeClashAx c l
+  ∃ c ∈ D, ∃ l : RDF.WfLiteral, RDF.RangeExclusion D l.val.datatype c ∧ s = rangeClashAx c l
 
 theorem satisfies_rangeClashAx_iff (i : CL.Interp) (c : RDF.WfIri)
     (l : RDF.WfLiteral) :
@@ -945,7 +970,7 @@ satisfies the clash schema. -/
 theorem liftInterp_satisfiesSchema_rangeClash (D : List RDF.WfIri)
     (r : RDF.Interp) (hr : RDF.DRangeCond D r) :
     SatisfiesSchema (liftInterp r) (rangeClashSchema D) := by
-  rintro s ⟨c, hcD, l, hne, rfl⟩
+  rintro s ⟨c, hcD, l, hApart, rfl⟩
   rw [satisfies_rangeClashAx_iff]
   rintro xv pv ⟨h1, h2⟩
   rw [litDenot_lift] at h1
@@ -954,16 +979,16 @@ theorem liftInterp_satisfiesSchema_rangeClash (D : List RDF.WfIri)
         liftInterp_iName_iri r RDFS.rdfsRange,
       show (liftInterp r).iName c.val = (some c.val, r.iIri c) from
         liftInterp_iName_iri r c] at h2
-  exact hr c hcD l hne pv.2 xv.2 h2 h1
+  exact hr c hcD l hApart pv.2 xv.2 h2 h1
 
 /-- The restriction of a clash-schema-satisfying interpretation meets
 the native clash condition. -/
 theorem restrictInterp_dRangeCond (D : List RDF.WfIri) (i : CL.Interp)
     (hi : SatisfiesSchema i (rangeClashSchema D)) :
     RDF.DRangeCond D (restrictInterp i) := by
-  intro c hcD l hne p x h1 h2
+  intro c hcD l hApart p x h1 h2
   have h := (satisfies_rangeClashAx_iff i c l).mp
-    (hi _ ⟨c, hcD, l, hne, rfl⟩)
+    (hi _ ⟨c, hcD, l, hApart, rfl⟩)
   exact h x p ⟨h2, h1⟩
 
 /-! ## The combined RDFS+D schema and its gate theorem -/
@@ -1023,7 +1048,7 @@ theorem rdfsDSchema_clash_unsat (Dset : RDF.DatatypeSet)
     (hdecl : decl ∈ g) (hdp : decl.p = RDFS.rdfsRange)
     (hds : decl.s = .iri p) (hdo : decl.o = .iri c) (hcD : c ∈ D)
     (hdata : data ∈ g) (hdatap : data.p = p) (hdatao : data.o = .literal l)
-    (hne : l.val.datatype ≠ c) (i : CL.Interp)
+    (hApart : RDF.RangeExclusion D l.val.datatype c) (i : CL.Interp)
     (hsch : SatisfiesSchema i (rdfsDSchema Dset D)) :
     ¬ CL.Satisfies i (rdfToTheory g) := by
   intro hsat
@@ -1032,7 +1057,7 @@ theorem rdfsDSchema_clash_unsat (Dset : RDF.DatatypeSet)
   have hν : FreshVal i (overrideOn i.iName (graphBnodeNames g) f) :=
     freshVal_overrideOn i (graphBnodeNames_no_colon g) f
   have hexcl := (satisfies_rangeClashAx_iff i c l).mp
-    (hsch _ (Or.inr (Or.inr ⟨c, hcD, l, hne, rfl⟩)))
+    (hsch _ (Or.inr (Or.inr ⟨c, hcD, l, hApart, rfl⟩)))
   have hdeclSat := hf decl hdecl
   have hdataSat := hf data hdata
   simp only [tripleAtom] at hdeclSat hdataSat
@@ -1056,12 +1081,12 @@ theorem unified_rdfsD_clash_entails_all (Dset : RDF.DatatypeSet)
     (hdecl : decl ∈ g) (hdp : decl.p = RDFS.rdfsRange)
     (hds : decl.s = .iri p) (hdo : decl.o = .iri c) (hcD : c ∈ D)
     (hdata : data ∈ g) (hdatap : data.p = p) (hdatao : data.o = .literal l)
-    (hne : l.val.datatype ≠ c) (s : CL.Sentence) :
+    (hApart : RDF.RangeExclusion D l.val.datatype c) (s : CL.Sentence) :
     EntailsSchema condTrue (rdfsDSchema Dset D) [rdfToTheory g] s := by
   intro i _ hsch hsat
   exact absurd (hsat _ (List.mem_singleton.mpr rfl))
     (rdfsDSchema_clash_unsat Dset D hdecl hdp hds hdo hcD hdata hdatap
-      hdatao hne i hsch)
+      hdatao hApart i hsch)
 
 /-- The same verdict natively, through the adequacy theorem. -/
 theorem rdfsDEntailsMt_clash (Dset : RDF.DatatypeSet)
@@ -1070,11 +1095,26 @@ theorem rdfsDEntailsMt_clash (Dset : RDF.DatatypeSet)
     (hdecl : decl ∈ g) (hdp : decl.p = RDFS.rdfsRange)
     (hds : decl.s = .iri p) (hdo : decl.o = .iri c) (hcD : c ∈ D)
     (hdata : data ∈ g) (hdatap : data.p = p) (hdatao : data.o = .literal l)
-    (hne : l.val.datatype ≠ c) (h : RDF.Graph) :
+    (hApart : RDF.RangeExclusion D l.val.datatype c) (h : RDF.Graph) :
     RDF.RdfsDEntailsMt Dset D g h :=
   (unified_adequate_rdfs_d Dset D g h).mp
     (unified_rdfsD_clash_entails_all Dset D hdecl hdp hds hdo hcD hdata
-      hdatap hdatao hne _)
+      hdatap hdatao hApart _)
+
+
+/-- Soundness of both branches of the actual detector for the combined
+bundle. In particular this discharges the hypotheses on both graph
+members and on disjointness in the clash theorem. -/
+theorem rdfsDInconsistent_sound (Dset : RDF.DatatypeSet) {D : List RDF.WfIri}
+    {g : RDF.Graph} (detected : RDF.rdfsDInconsistent g D = true) (h : RDF.Graph) :
+    RDF.RdfsDEntailsMt Dset D g h := by
+  rcases Bool.or_eq_true_iff.mp detected with hill | hrange
+  · obtain ⟨t, ht, hbad⟩ := List.any_eq_true.mp hill
+    intro i hi hg
+    exact RDF.dEntailsMt_illtyped_native D ht hbad h i hi.2.1 hg
+  · obtain ⟨decl, data, p, c, l, hd, hp, hs, ho, hc, hdata, hdp, hdo, he⟩ :=
+      RDF.hasRangeDatatypeClash_witness hrange
+    exact rdfsDEntailsMt_clash Dset D hd hp hs ho hc hdata hdp hdo he h
 
 /-! ## The type-application bridge (LBase §2; module header)
 
@@ -1311,9 +1351,8 @@ theorem rangeClash_demo (Dset : RDF.DatatypeSet) (h : RDF.Graph) :
 
 Over the empty recognised list the datatype and range-clash clauses
 are vacuous (`literalIllFormed []` is constantly `false`), so the
-native witnesses compose. A witness for nonempty `D` needs a
-term-model construction (module header) and is the registry's open
-item next to the finite-slice lemma. -/
+native witnesses compose. The nonempty case is in
+`Unified/RdfsNumericWitness.lean`. -/
 
 theorem trivial_rdfsD_cond_nil (Dset : RDF.DatatypeSet) :
     RDF.RdfsDInterpCond Dset [] RDF.trivialInterp :=
@@ -1405,6 +1444,9 @@ user-declared. -/
 #print axioms unified_rdfsD_clash_entails_all
 #print axioms rdfsDEntailsMt_clash
 #print axioms rangeClash_demo
+#print axioms RDF.dRangeCond_of_values
+#print axioms RDF.hasRangeDatatypeClash_unsat
+#print axioms rdfsDInconsistent_sound
 #print axioms rdfsDSchema_satisfiable_nil
 #print axioms rdfsDEntailsMt_not_everything_nil
 #print axioms rdfsDSchema_entails_not_everything_nil

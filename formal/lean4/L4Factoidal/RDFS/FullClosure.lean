@@ -85,6 +85,7 @@ conclusion triple.
 
 No `sorry`, no `axiom`, no `native_decide`, no `partial`.
 -/
+import L4Factoidal.RDF.ContainerMembership
 import L4Factoidal.RDFS.Closure
 
 namespace L4Factoidal.RDFS
@@ -97,13 +98,14 @@ four rows RDF 1.2 Semantics §8 and §9 add -/
 /-- Shorthand: an all-IRI triple. -/
 def iriTriple (s p o : WfIri) : Triple := ⟨.iri s, p, .iri o⟩
 
-/-- Is this IRI a container-membership property `rdf:_n` (n ≥ 1, digits
-only)? RDF Schema §5.1.3: "rdf:_1, rdf:_2, rdf:_3, …". -/
-def isContainerMembershipIri (s : String) : Bool :=
-  let pre := rdfNs ++ "_"
-  s.startsWith pre &&
-  (let digits := s.toList.drop pre.length
-   !digits.isEmpty && digits.all Char.isDigit)
+/-- RDF Schema 1.1 §5.1.5, positive decimal suffix without leading zeros. -/
+def isContainerMembershipIri (s : String) : Bool := (memberDigits? s).isSome
+
+/-- Conformance. Says: the closure recognises exactly the RDF §5.1.5 family.
+Does not say: a particular slice covers every possible axiom. -/
+theorem isContainerMembershipIri_iff (i : WfIri) :
+    isContainerMembershipIri i.val = true ↔ IsRdfMemberIri i :=
+  memberDigits_isSome_iff i
 
 /-- Every `rdf:_n` IRI a graph mentions in subject, predicate or object
 position (without duplicates). Triple-term interiors are searched too. -/
@@ -122,6 +124,12 @@ def cmpOfTerm : Term → List WfIri
 def containerMembershipIn (g : Graph) : List WfIri :=
   let all := g.flatMap (fun t => cmpOfSubject t.s ++ cmpOfIri t.p ++ cmpOfTerm t.o)
   all.foldl (fun acc i => if acc.contains i then acc else acc ++ [i]) []
+
+/-- Finite slice for one entailment check. Include rdf:_1 as a witness
+even for a query with no named container membership property. -/
+def cmpSlice (g : Graph) : List WfIri :=
+  (containerMembershipIn g).foldl
+    (fun acc i => if acc.contains i then acc else acc ++ [i]) [rdf1]
 
 /-- §8.2, the RDF axiomatic triples, for the given `rdf:_n` slice.
 Quoted: "rdf:type rdf:type rdf:Property . rdf:subject rdf:type

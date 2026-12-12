@@ -191,6 +191,20 @@ theorem separating_rejects : ¬ Satisfies separatingInterp [unsatTriple] := by
   rcases h.2 with h1 | h1 <;> simp [denotTerm, denotSubject, separatingInterp,
     unsatTriple] at h1
 
+/-- Invariant. Says: for every D there is a set closed at both tiers which omits a triple.
+Does not say: the separating interpretation models a full W3C datatype map. -/
+theorem proper_closed_set (D : DatatypeSet) :
+    ∃ H : Triple → Prop, RdfClosed H ∧ RdfsClosed D H ∧ ¬ H unsatTriple := by
+  let a : BnodeAssignment separatingInterp.idom := fun _ => true
+  have closed : RdfsClosed D (TripleHolds separatingInterp a) :=
+    fun _ hg _ ht => rdfsLicensed_true (separating_rdfs_conditions D) hg ht
+  refine ⟨_, closed.rdfClosed, closed, fun h => separating_rejects ⟨a, ?_⟩⟩
+  intro t ht
+  obtain rfl := List.mem_singleton.mp ht
+  exact h
+
+#print axioms proper_closed_set
+
 /-- **Both rungs' entailment relations are therefore NOT the
 everything-relation.** Without this, every theorem of the form
 `RdfsEntails D g1 g2` would be uninformative. -/
