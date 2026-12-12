@@ -197,14 +197,14 @@ function appendEnvelopeCases(cases,req,f3) {
   const n=BigInt("0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141");
   const signature="invalid-signature", malformed=s=>"signed-envelope: "+s;
   const badR=change(10,"80"),badParity=change(9,"02"),badDest=change(5,"01");
-  const add=(id,txs,reason,index=0)=>{
+  const add=(id,txs,reason,index=0,status="rejected")=>{
     const q=clone(req);
     q.blockRlp=list([full[0],list(txs.map(tx=>parseInt(tx.slice(0,2),16)>=192?tx:bytes(tx))),full[2],full[3]]);
     q.transactionFuels=txs.map(()=>req.transactionFuels[0]);
     assert(q.blockRlp!==req.blockRlp&&q.blockHash===req.blockHash&&q.expectedParentHash===req.expectedParentHash,"header anchor");
     const actualMembers=split(q.blockRlp.slice(6));
     assert(actualMembers[0]===full[0]&&actualMembers[2]===full[2]&&actualMembers[3]===full[3],"non-transaction bytes changed");
-    cases.push({id,request:q,expected:{status:"rejected",index,reason}});
+    cases.push({id,request:q,expected:{status,index,reason}});
   };
   add("envelope-parity-2",[badParity],signature);
   add("envelope-r-zero",[badR],signature);
@@ -226,6 +226,41 @@ function appendEnvelopeCases(cases,req,f3) {
   add("envelope-first-signature",[badR,badDest],signature);
   add("envelope-first-destination",[badDest,badR],malformed("destination width"));
   add("envelope-valid-creation-then-signature",[raw,badR],signature,1);
+  // EIP-2930 grammar within the actual signed type-2 envelope. All
+  // malformed cases retain the original header and parent commitment.
+  const addr=bytes("00".repeat(20)), slot=bytes("00".repeat(32));
+  const tuple=(...items)=>list([list(items)]);
+  const access=(encoded)=>change(8,encoded);
+  const shortKey=access(tuple(addr,list([bytes("00".repeat(31))])));
+  const wrongAccess=[
+    ["entry-bytes",list(["80"]),"expected list"],
+    ["tuple-empty",tuple(),"access tuple width"],
+    ["tuple-one",tuple(addr),"access tuple width"],
+    ["tuple-three",tuple(addr,"c0","80"),"access tuple width"],
+    ["address-short",tuple(bytes("00".repeat(19)),"c0"),"fixed byte width"],
+    ["address-long",tuple(bytes("00".repeat(21)),"c0"),"fixed byte width"],
+    ["address-list",tuple("c0","c0"),"expected byte string"],
+    ["keys-bytes",tuple(addr,"80"),"expected list"],
+    ["key-short",tuple(addr,list([bytes("00".repeat(31))])),"fixed byte width"],
+    ["key-long",tuple(addr,list([bytes("00".repeat(33))])),"fixed byte width"],
+    ["key-list",tuple(addr,list(["c0"])),"expected byte string"]
+  ];
+  for(const [id,encoded,reason] of wrongAccess)
+    add("access-"+id,[access(encoded)],malformed(reason));
+  // A fourth tuple field exceeds the local members cap before arity
+  // checking. Do not misreport a resource refusal as protocol rejection.
+  const capped=access(tuple(addr,"c0","80","80"));
+  add("access-tuple-cap",[capped],"resourceLimit",0,"indeterminate");
+  add("access-after-creation",[raw,shortKey],malformed("fixed byte width"),1);
+  add("access-cap-after-creation",[raw,capped],"resourceLimit",1,"indeterminate");
+  const both=(edits)=>{const xs=fs.slice();for(const [i,v] of edits)xs[i]=v;return "02"+list(xs)};
+  const badKeyList=tuple(addr,list(["c0"]));
+  add("access-parity-first",[both([[8,badKeyList],[9,"02"]])],signature);
+  add("access-destination-first",[both([[5,"01"],[8,badKeyList]])],malformed("destination width"));
+  add("access-before-recovery",[both([[8,badKeyList],[10,"80"]])],malformed("expected byte string"));
+  // Correct widths and list structure do reach signature recovery.
+  add("access-canonical-reaches-recovery",[both([[8,tuple(addr,list([slot]))],[10,"80"]])],signature);
+  add("access-empty-keys-reaches-recovery",[both([[8,tuple(addr,"c0")],[10,"80"]])],signature);
 }
 
 function checkedProcess(c,p) {
