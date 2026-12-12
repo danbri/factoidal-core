@@ -406,7 +406,7 @@ const args=process.argv.slice(2);
 
 // Independent full-block commitment oracle for two orders of the same
 // synthetic signed envelopes. Only parent proofs enter the native runner.
-async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false,withStorage=false,clearStorage=false,kinds=[2,2]) {
+async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false,withStorage=false,clearStorage=false,kinds=[2,2],accessCopies=0) {
   const {default:assert}=await import('node:assert/strict');
   const {RLP,bytes,hex,nat,fixed,keccak,bytesToBigInt,ecrecover,publicToAddress,
     buildStateWitness,checkStateWitness,MerklePatriciaTrie,checkSources}=await import('./oracle.mjs');
@@ -415,8 +415,11 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
   assert(!(withLog&&withStorage));
   assert(!clearStorage||withStorage);
   const mixed=kinds.join(',')!=='2,2';
-  assert(!mixed||(!withLog&&!reverts&&!withStorage&&!clearStorage&&
-    (kinds.join(',')==='0,1'||kinds.join(',')==='1,0')));
+  assert([0,1,2].includes(accessCopies));
+  assert(!mixed||(accessCopies?(!withLog&&!reverts&&withStorage&&!clearStorage&&kinds.join(',')==='2,1'):
+    (!withLog&&!reverts&&!withStorage&&!clearStorage&&
+      (kinds.join(',')==='0,1'||kinds.join(',')==='1,0'))));
+  assert(!accessCopies||mixed);
   const runtime=clearStorage?(reverts?'5f6002555f5ffd':'5f6002555f5ff3'):withStorage?(reverts?'602b6002555f5ffd':'602b6002555f5ff3'):withLog?(reverts?'602a5f52600160205fa160205ffd':'602a5f52600160205fa160205ff3'):'602a5f5260205ff3';
   const initcode=(withStorage?'602a600255':'')+(clearStorage?'66'+runtime+'5f5260076019f3':withLog?'6d'+runtime+'5f52600e6012f3':'67'+runtime+'5f5260086018f3');
   assert.equal(bytes(runtime).length,clearStorage?7:withLog?14:8);
@@ -438,6 +441,10 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
     fields[1]=nat(0); fields[2]=nat(1); fields[3]=nat(3); fields[4]=nat(100000);
     fields[5]=to===null?bytes(''):fixed(to,20);
     fields[6]=nat(value); fields[7]=bytes(data); fields[8]=[];
+    if(accessCopies&&kind===1) {
+      assert(to!==null);
+      fields[8]=Array.from({length:accessCopies},()=>[fixed(to,20),[fixed(2n,32)]]);
+    }
     const parity=bytesToBigInt(fields[9]), r=fields[10], s=fields[11];
     let signing,raw,member;
     if(kind===0) {
@@ -469,7 +476,14 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
   const call=envelope(target,0,'',kinds[1]);
   // Separately generated known answers for the four recovery domains.
   // Python RLP, libnettle Keccak permutation and OpenSSL ECDSA verification.
-  if(mixed) {
+  if(accessCopies) {
+    // Independent Python RLP, libnettle Keccak and OpenSSL ECDSA verification.
+    const pins={1:['0f012316aa2b9eb1161b0fd65311d632e3909083',158],
+      2:['a16e3a63f446aadbf7cd2a802667f3fcea161dd4',214]};
+    assert.deepEqual([hex(fixed(creation.sender,20)),hex(fixed(target,20)),creation.raw.length],
+      ['e1f5e496855f52a598c83e54ba8e2b7d7c0c1fd4','d8a4c55248b66e2aab8d7e967c2997b86f1fea12',103]);
+    assert.deepEqual([hex(fixed(call.sender,20)),call.raw.length],pins[accessCopies]);
+  } else if(mixed) {
     const pins={
       '0,1':['68890c86853bb4162b8c5f090018400e8a27bde3','95f23bc020834d7192c37973e7b10fcf487643d3','ddc0ceee7f194a808183def91b0bbc000f4b01cd',94,101],
       '1,0':['3077592b7569af194d51121fa9657d98594b3ae1','3eb86c9e468b3da895ad1c3dfaa8996cdf21c737','9f71b2a10d48e890a8086a980690cd97b06210f3',97,98]
@@ -496,9 +510,12 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
   }
   const roots=[];
   for(const reverse of [false,true]) {
-    const id=(reverse?'wire-call-before-creation':'wire-creation-before-call')+(clearStorage?(reverts?'-storage-clear-revert':'-storage-clear'):withStorage?(reverts?'-storage-revert':'-storage'):reverts?'-log1-revert':withLog?'-log1':'')+(mixed?'-kinds-'+kinds.join('-'):'');
+    const id=(reverse?'wire-call-before-creation':'wire-creation-before-call')+(clearStorage?(reverts?'-storage-clear-revert':'-storage-clear'):withStorage?(reverts?'-storage-revert':'-storage'):reverts?'-log1-revert':withLog?'-log1':'')+(mixed?'-kinds-'+kinds.join('-'):'')+(accessCopies?'-access-'+accessCopies:'');
     const ordered=reverse?[call,creation]:[creation,call];
-    const callGas=reverse?21000n:executedCallGas, total=createGas+callGas;
+    // EIP-2930 charges every list occurrence; EIP-2929 warms the same slot once.
+    const accessCost=4300n*BigInt(accessCopies);
+    const callGas=(reverse?21000n:executedCallGas-(accessCopies?2100n:0n))+accessCost, total=createGas+callGas;
+    if(accessCopies) assert.equal(total,reverse?(accessCopies===1?102361n:106661n):(accessCopies===1?105271n:109571n));
     const final=[record(creation.sender,true,balance-3n*createGas-7n,1),
       record(call.sender,true,balance-3n*callGas,1),record(196n,true,11n+total,1),
       record(target,true,7,1,runtime,withStorage&&!(clearStorage&&!reverse&&!reverts)?[{key:'2',value:reverse||reverts?'42':'43'}]:[]),record(beacon,false,0,0)];
@@ -555,6 +572,21 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
       assert.notEqual(mutated.blockHash,request.blockHash);
       cases.push({id:id+'-wrong-receipt-kind',request:mutated,
         expected:{status:'commitment-refused',reason:'receiptRootMismatch'}});
+    }
+    if(accessCopies) {
+      const wrongTotals=[];
+      if(!reverse) wrongTotals.push(['charged-cold-slot',total+2100n]);
+      if(accessCopies===2) wrongTotals.push(['deduplicated-intrinsic',total-4300n]);
+      for(const [suffix,wrongTotal] of wrongTotals) {
+        const wrongFirst=reverse?receipt(firstGas+wrongTotal-total,undefined,[],1,ordered[0].kind):firstReceipt;
+        const wrongSecond=receipt(wrongTotal,bloom,logs,1,ordered[1].kind);
+        const wrongRoot=await orderedRoot([wrongFirst,wrongSecond]);
+        assert.notEqual(wrongRoot,receiptsRoot);
+        const changed=child.map(x=>x.slice());changed[5]=bytes(wrongRoot);
+        const mutated={...request,blockRlp:encode(changed),blockHash:hex(keccak(RLP.encode(changed)))};
+        assert.notEqual(mutated.blockHash,request.blockHash);
+        cases.push({id:id+'-'+suffix,request:mutated,expected:{status:'commitment-refused',reason:'receiptRootMismatch'}});
+      }
     }
     if(withStorage) {
       // Commit the opposite slot value in an otherwise identical authenticated poststate.
@@ -623,6 +655,10 @@ if(!(args.length===1&&args[0]==='--selftest')) {
   await appendOrderedCreationCases(cases,f3,false,true,true,true);
   await appendOrderedCreationCases(cases,f3,false,false,false,false,[0,1]);
   await appendOrderedCreationCases(cases,f3,false,false,false,false,[1,0]);
+  if(cases.length!==234)throw Error('retained native inventory');
+  await appendOrderedCreationCases(cases,f3,false,false,true,false,[2,1],1);
+  await appendOrderedCreationCases(cases,f3,false,false,true,false,[2,1],2);
+  if(cases.length!==266)throw Error('warm access-list native inventory');
 }
 if(new Set(cases.map(c=>c.id)).size!==cases.length)throw Error("duplicate case ID");
 const verification={comparator:selftest(cases),runner:runnerSelftest(cases)};
