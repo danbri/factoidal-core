@@ -416,7 +416,7 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
   assert(!clearStorage||withStorage);
   const mixed=kinds.join(',')!=='2,2';
   assert([0,1,2].includes(accessCopies));
-  assert(!mixed||(accessCopies?(!withLog&&!reverts&&withStorage&&!clearStorage&&kinds.join(',')==='2,1'):
+  assert(!mixed||(accessCopies?(!withLog&&(!reverts||clearStorage)&&withStorage&&(!clearStorage||accessCopies===1)&&kinds.join(',')==='2,1'):
     (!withLog&&!reverts&&!withStorage&&!clearStorage&&
       (kinds.join(',')==='0,1'||kinds.join(',')==='1,0'))));
   assert(!accessCopies||mixed);
@@ -476,7 +476,13 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
   const call=envelope(target,0,'',kinds[1]);
   // Separately generated known answers for the four recovery domains.
   // Python RLP, libnettle Keccak permutation and OpenSSL ECDSA verification.
-  if(accessCopies) {
+  if(accessCopies&&clearStorage) {
+    const pin=reverts?
+      ['bd64f8b59bf947920c9e4a79c99326f4167f1760','c3fbab4a4d6ccb863d145dee9d6dd12f304b2210','5909b1a415d01b9d3dc602389506ada7406b09a4',102,158]:
+      ['6e37a10e88786cd84981dde47df4484defdb07fc','64fc76b347e0f65ead0ca0d658b8e0399ab847f2','7e7fc2482506c19ee5fb363d516328febf891993',102,158];
+    assert.deepEqual([hex(fixed(creation.sender,20)),hex(fixed(target,20)),hex(fixed(call.sender,20)),
+      creation.raw.length,call.raw.length],pin);
+  } else if(accessCopies) {
     // Independent Python RLP, libnettle Keccak and OpenSSL ECDSA verification.
     const pins={1:['0f012316aa2b9eb1161b0fd65311d632e3909083',158],
       2:['a16e3a63f446aadbf7cd2a802667f3fcea161dd4',214]};
@@ -515,7 +521,11 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
     // EIP-2930 charges every list occurrence; EIP-2929 warms the same slot once.
     const accessCost=4300n*BigInt(accessCopies);
     const callGas=(reverse?21000n:executedCallGas-(accessCopies?2100n:0n))+accessCost, total=createGas+callGas;
-    if(accessCopies) assert.equal(total,reverse?(accessCopies===1?102361n:106661n):(accessCopies===1?105271n:109571n));
+    if(accessCopies&&clearStorage) {
+      const warmGross=clearGrossGas-2100n+accessCost;
+      assert(warmGross/5n>=4800n);
+      assert.equal(total,reverse?102145n:reverts?105054n:100254n);
+    } else if(accessCopies) assert.equal(total,reverse?(accessCopies===1?102361n:106661n):(accessCopies===1?105271n:109571n));
     const final=[record(creation.sender,true,balance-3n*createGas-7n,1),
       record(call.sender,true,balance-3n*callGas,1),record(196n,true,11n+total,1),
       record(target,true,7,1,runtime,withStorage&&!(clearStorage&&!reverse&&!reverts)?[{key:'2',value:reverse||reverts?'42':'43'}]:[]),record(beacon,false,0,0)];
@@ -579,7 +589,7 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
       if(accessCopies===2) wrongTotals.push(['deduplicated-intrinsic',total-4300n]);
       for(const [suffix,wrongTotal] of wrongTotals) {
         const wrongFirst=reverse?receipt(firstGas+wrongTotal-total,undefined,[],1,ordered[0].kind):firstReceipt;
-        const wrongSecond=receipt(wrongTotal,bloom,logs,1,ordered[1].kind);
+        const wrongSecond=receipt(wrongTotal,bloom,logs,reverted?0:1,ordered[1].kind);
         const wrongRoot=await orderedRoot([wrongFirst,wrongSecond]);
         assert.notEqual(wrongRoot,receiptsRoot);
         const changed=child.map(x=>x.slice());changed[5]=bytes(wrongRoot);
@@ -601,14 +611,16 @@ async function appendOrderedCreationCases(cases,seed,withLog=false,reverts=false
       assert.notEqual(mutated.blockHash,request.blockHash);
       cases.push({id:id+'-wrong-slot-value',request:mutated,expected:{status:'commitment-refused',reason:'stateRootMismatch'}});
     }
-    if(clearStorage&&!reverse&&!reverts) {
-      // Validly hashed receipt trie which incorrectly omits the earned refund.
-      const badRoot=await orderedRoot([firstReceipt,receipt(createGas+clearGrossGas)]);
+    if(clearStorage&&!reverse&&(!reverts||accessCopies)) {
+      // Validly hashed receipt trie that omits a successful refund, or
+      // incorrectly retains the refund from a reverted warm deletion.
+      const incorrectTotal=reverts?total-clearRefund:total+clearRefund;
+      const badRoot=await orderedRoot([firstReceipt,receipt(incorrectTotal,undefined,[],reverted?0:1,ordered[1].kind)]);
       assert.notEqual(badRoot,receiptsRoot);
       const changed=child.map(x=>x.slice());changed[5]=bytes(badRoot);
       const mutated={...request,blockRlp:encode(changed),blockHash:hex(keccak(RLP.encode(changed)))};
       assert.notEqual(mutated.blockHash,request.blockHash);
-      cases.push({id:id+'-missing-refund-receipt',request:mutated,expected:{status:'commitment-refused',reason:'receiptRootMismatch'}});
+      cases.push({id:id+(reverts?'-retained-revert-refund':'-missing-refund-receipt'),request:mutated,expected:{status:'commitment-refused',reason:'receiptRootMismatch'}});
     }
     if(reverted&&withLog) {
       // Two plausible but invalid receipt commitments: success despite REVERT,
@@ -659,6 +671,9 @@ if(!(args.length===1&&args[0]==='--selftest')) {
   await appendOrderedCreationCases(cases,f3,false,false,true,false,[2,1],1);
   await appendOrderedCreationCases(cases,f3,false,false,true,false,[2,1],2);
   if(cases.length!==266)throw Error('warm access-list native inventory');
+  await appendOrderedCreationCases(cases,f3,false,false,true,true,[2,1],1);
+  await appendOrderedCreationCases(cases,f3,false,true,true,true,[2,1],1);
+  if(cases.length!==298)throw Error('warm deletion refund native inventory');
 }
 if(new Set(cases.map(c=>c.id)).size!==cases.length)throw Error("duplicate case ID");
 const verification={comparator:selftest(cases),runner:runnerSelftest(cases)};
