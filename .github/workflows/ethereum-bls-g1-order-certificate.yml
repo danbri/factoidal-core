@@ -1,0 +1,114 @@
+name: G1 subgroup order certificate arithmetic
+on:
+  pull_request:
+    paths:
+      - 'formal/lean4/ethereum-consensus/G1PublicKey.lean'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-order-certificate.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-order-certificate.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-order-cert-pow-refinement.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-order-cert-pow-refinement.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-order-cert-leaf-refinement.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-order-cert-leaf-refinement.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-order-cert-divisor-refinement.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-order-cert-divisor-refinement.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-order-cert-period-refinement.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-order-cert-period-refinement.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-order-cert-existence-refinement.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-order-cert-existence-refinement.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-order-cert-prime-power-refinement.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-order-cert-prime-power-refinement.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-order-cert-factor-refinement.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-order-cert-factor-refinement.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-order-cert-assembly-refinement.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-order-cert-assembly-refinement.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-order-cert-residue-refinement.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-order-cert-residue-refinement.mjs'
+      - 'formal/lean4/ethereum-consensus/scripts/g1-order-cert-product-refinement.lean.txt'
+      - 'formal/lean4/ethereum-consensus/scripts/check-g1-order-cert-product-refinement.mjs'
+      - '.github/workflows/ethereum-bls-g1-order-certificate.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: formal/lean4/ethereum-consensus
+    env:
+      LEAN_NUM_THREADS: '2'
+      LEAN_STACK_SIZE_KB: '65536'
+      LAKE_ARTIFACT_CACHE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean4/ethereum-consensus
+          build: false
+          axiom-audit: false
+          test: false
+          use-github-cache: false
+          use-mathlib-cache: false
+      - name: Check certificate against actual order and kernel arithmetic
+        run: |
+          set -euo pipefail
+          ulimit -v 8388608
+          ulimit -c 0
+          git rev-parse HEAD HEAD^{tree}
+          lean --version
+          test "$(git hash-object G1PublicKey.lean)" = c046f6d470909b6b65f90d3eebd16eb9fb435806
+          node scripts/check-g1-order-certificate.mjs
+          node scripts/check-g1-order-cert-pow-refinement.mjs
+          node scripts/check-g1-order-cert-leaf-refinement.mjs
+          node scripts/check-g1-order-cert-divisor-refinement.mjs
+          node scripts/check-g1-order-cert-period-refinement.mjs
+          node scripts/check-g1-order-cert-existence-refinement.mjs
+          node scripts/check-g1-order-cert-prime-power-refinement.mjs
+          node scripts/check-g1-order-cert-factor-refinement.mjs
+          node scripts/check-g1-order-cert-assembly-refinement.mjs
+          node scripts/check-g1-order-cert-residue-refinement.mjs
+          node scripts/check-g1-order-cert-product-refinement.mjs
+          d="$RUNNER_TEMP/g1-order-certificate"
+          mkdir -p "$d"
+          cat G1PublicKey.lean > "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-order-certificate.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-order-cert-pow-refinement.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-order-cert-leaf-refinement.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-order-cert-divisor-refinement.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-order-cert-period-refinement.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-order-cert-existence-refinement.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-order-cert-prime-power-refinement.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-order-cert-factor-refinement.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-order-cert-assembly-refinement.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-order-cert-residue-refinement.lean.txt >> "$d/G1PublicKey.lean"
+          printf '\n' >> "$d/G1PublicKey.lean"
+          cat scripts/g1-order-cert-product-refinement.lean.txt >> "$d/G1PublicKey.lean"
+          sha256sum G1PublicKey.lean "$d/G1PublicKey.lean"
+          lean --root="$d" -o "$d/G1PublicKey.olean" "$d/G1PublicKey.lean" 2>&1 | tee "$d/axioms.log"
+          python3 - "$d/axioms.log" <<'PY'
+          import re,sys,pathlib
+          s=pathlib.Path(sys.argv[1]).read_text()
+          rows=re.findall(r"'EthereumConsensus\.BLS\.(g1_order_cert_\w+)' (?:depends on axioms:\s*\[([^]]*)\]|does not depend on any axioms)",s)
+          expected=set(["g1_order_cert_root","g1_order_cert_node_906349","g1_order_cert_node_1607","g1_order_cert_node_52437899","g1_order_cert_node_609743","g1_order_cert_node_449","g1_order_cert_node_254760293","g1_order_cert_node_63690073","g1_order_cert_node_2653753","g1_order_cert_node_110573","g1_order_cert_node_359","g1_order_cert_node_179","g1_order_cert_leaves","g1_order_cert_pow_refines","g1_order_cert_witness_iff","g1_order_cert_leaf_iff","g1_order_cert_leaf_divisors","g1_order_cert_leaf_factors","g1_order_cert_witness_divisor","g1_order_cert_factor_bound","g1_order_cert_pow_multiple","g1_order_cert_period_dvd","g1_order_cert_witness_period","g1_order_cert_period_exists","g1_order_cert_witness_period_exists","g1_order_cert_prime_power","g1_order_cert_witness_prime_power","g1_order_cert_witness_divisor_prime_power","g1_order_cert_combine","g1_order_cert_least_divisor","g1_order_cert_prime_factor_bound","g1_order_cert_coverage","g1_order_cert_coverage_product","g1_order_cert_conditional_root","g1_order_cert_inverse_witness","g1_order_cert_inverse_action","g1_order_cert_residue_permutation","g1_order_cert_product_perm","g1_order_cert_mapped_product","g1_order_cert_permutation_product"])
+          assert len(rows)==len(expected) and {n for n,_ in rows}==expected
+          for n,a in rows:
+              assert set(filter(None,(x.strip() for x in a.split(",")))) <= {"propext","Quot.sound","Classical.choice"},n
+          print(f"{len(rows)} actual certificate arithmetic reports")
+          PY
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: g1-order-certificate-axioms
+          path: ${{ runner.temp }}/g1-order-certificate/axioms.log
+          if-no-files-found: error
