@@ -116,10 +116,14 @@ def diff (x : String) : Expr → Expr
 termination_by e => sizeOf e
 decreasing_by
   all_goals
-    simp_wf
-    first
-    | omega
-    | (rename_i h; have := List.sizeOf_lt_of_mem h; omega)
+    simp_wf <;>
+      first
+      | omega
+      | (match goal with
+         | h : _ ∈ _ |- _ =>
+           have hlt := List.sizeOf_lt_of_mem h
+           omega)
+      | (simp_all <;> omega)
 
 def diffList (x : String) : List Expr → List Expr
   | []     => []
