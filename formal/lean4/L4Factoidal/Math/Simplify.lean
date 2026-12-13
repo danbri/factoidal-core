@@ -284,11 +284,38 @@ def simplifyList : List Expr → List Expr
   | []     => []
   | h :: t => simplify h :: simplifyList t
 
-/-- `simplifyList` on each row of a matrix literal. -/
-def simplifyRows : List (List Expr) → List (List Expr)
-  | []      => []
-  | r :: rs => simplifyList r :: simplifyRows rs
-
 end
+
+/-- `simplifyList` on each row of a matrix literal, in row order.
+Use the same standard list traversal as the matrix arm of `simplify`.
+This removes the pending call for each row, not recursion within a row. -/
+def simplifyRows (rows : List (List Expr)) : List (List Expr) :=
+  rows.map simplifyList
+
+/-- The original empty-row-list equation is preserved. -/
+theorem simplifyRows_nil : simplifyRows [] = [] := rfl
+
+/-- The original nonempty-row-list equation is preserved. -/
+theorem simplifyRows_cons (row : List Expr) (rest : List (List Expr)) :
+    simplifyRows (row :: rest) = simplifyList row :: simplifyRows rest := rfl
+
+/-- Exact row traversal refinement for arbitrary row contents.
+Does not claim that simplification itself is stack bounded. -/
+theorem simplifyRows_eq_foldr (rows : List (List Expr)) :
+    simplifyRows rows = rows.foldr (fun row acc => simplifyList row :: acc) [] := by
+  induction rows with
+  | nil => rfl
+  | cons row rest ih =>
+    simp only [simplifyRows_cons, List.foldr_cons, ih]
+
+#print axioms simplifyRows_nil
+#print axioms simplifyRows_cons
+#print axioms simplifyRows_eq_foldr
+
+#guard (simplifyRows []).isEmpty
+#guard (simplifyRows [[], [.int 7], [.sym "x", .int 9], [], [.int 7]]).map
+    (fun row => row.map exprKey) == [[], ["0i:7"], ["3s:x", "0i:9"], [], ["0i:7"]]
+#guard (simplifyRows [[.app "plus" [.int 2, .int 3]]]).map
+    (fun row => row.map exprKey) == [["0i:5"]]
 
 end L4Factoidal.Math
