@@ -157,7 +157,28 @@ theorem solveRat_sound (x : String) (lhs rhs : Expr) (r : Int × Int)
 
 /-! ## Numeric approximation -/
 
-mutual
+/-- Apply the existing Float operation to an ordered list of evaluated arguments.
+A refused argument refuses the whole application. -/
+def approxApply (fn : String) (values : Option (List Float)) : Option Float :=
+  match values with
+  | none => none
+  | some vs =>
+    if fn == "plus" then some (vs.foldl (· + ·) 0)
+    else if fn == "times" then some (vs.foldl (· * ·) 1)
+    else match fn, vs with
+      | "minus", [a]       => some (-a)
+      | "minus", a :: t    => some (t.foldl (· - ·) a)
+      | "divide", [a, b]   => if b == 0 then none else some (a / b)
+      | "power", [a, b]    => some (Float.pow a b)
+      | "root", [a]        => if a < 0 then none else some (Float.sqrt a)
+      | "root", [n, a]     => if a < 0 || n == 0 then none else some (Float.pow a (1 / n))
+      | "sin", [a]         => some (Float.sin a)
+      | "cos", [a]         => some (Float.cos a)
+      | "tan", [a]         => some (Float.tan a)
+      | "exp", [a]         => some (Float.exp a)
+      | "ln", [a]          => if a ≤ 0 then none else some (Float.log a)
+      | "abs", [a]         => some (Float.abs a)
+      | _, _               => none
 
 /-- The value of `e` as a double, under the values `env` of its symbols. -/
 def approx (env : String → Option Float) : Expr → Option Float
@@ -168,34 +189,52 @@ def approx (env : String → Option Float) : Expr → Option Float
   | .vec _   => none
   | .mat _   => none
   | .app fn as =>
-      match approxL env as with
-      | none => none
-      | some vs =>
-        if fn == "plus" then some (vs.foldl (· + ·) 0)
-        else if fn == "times" then some (vs.foldl (· * ·) 1)
-        else match fn, vs with
-          | "minus", [a]       => some (-a)
-          | "minus", a :: t    => some (t.foldl (· - ·) a)
-          | "divide", [a, b]   => if b == 0 then none else some (a / b)
-          | "power", [a, b]    => some (Float.pow a b)
-          | "root", [a]        => if a < 0 then none else some (Float.sqrt a)
-          | "root", [n, a]     => if a < 0 || n == 0 then none else some (Float.pow a (1 / n))
-          | "sin", [a]         => some (Float.sin a)
-          | "cos", [a]         => some (Float.cos a)
-          | "tan", [a]         => some (Float.tan a)
-          | "exp", [a]         => some (Float.exp a)
-          | "ln", [a]          => if a ≤ 0 then none else some (Float.log a)
-          | "abs", [a]         => some (Float.abs a)
-          | _, _               => none
+      approxApply fn (as.mapM (approx env))
+decreasing_by
+  all_goals
+    simp_wf
+    first
+    | omega
+    | (rename_i h; have := List.sizeOf_lt_of_mem h; omega)
 
-def approxL (env : String → Option Float) : List Expr → Option (List Float)
-  | []     => some []
-  | h :: t =>
-      match approx env h, approxL env t with
-      | some v, some vs => some (v :: vs)
-      | _, _            => none
+/-- Evaluate arguments in order; the first refusal ends the traversal. -/
+def approxL (env : String → Option Float) (as : List Expr) : Option (List Float) :=
+  as.mapM (approx env)
 
-end
+/-- Equivalence (empty list).
+Says: the actual argument traversal accepts the empty list.
+Does not say: that an application of every operator accepts zero arguments. -/
+theorem approxL_nil (env : String → Option Float) : approxL env [] = some [] := rfl
+
+/-- Equivalence (one list step).
+Says: the actual argument traversal has the original cons equation.
+Does not say: that evaluation of one argument is constant-space or exact arithmetic. -/
+theorem approxL_cons (env : String → Option Float) (e : Expr) (es : List Expr) :
+    approxL env (e :: es) =
+      (match approx env e, approxL env es with
+       | some v, some vs => some (v :: vs)
+       | _, _ => none) := by
+  unfold approxL
+  simp only [List.mapM_cons]
+  cases approx env e <;> cases es.mapM (approx env) <;> rfl
+
+/-- Linkage.
+Says: applications use the actual ordered argument traversal and dispatcher.
+Does not say: anything about numerical error or stack bounds in child evaluation. -/
+theorem approx_app_ordered (env : String → Option Float) (fn : String) (as : List Expr) :
+    approx env (.app fn as) = approxApply fn (approxL env as) := by
+  simp only [approx, approxL]
+
+#print axioms approxL_nil
+#print axioms approxL_cons
+#print axioms approx_app_ordered
+
+#guard approxL (fun _ => none) [] == some []
+#guard approxL (fun _ => none) [.int 3, .int 1, .int 3] == some [3, 1, 3]
+#guard (approxL (fun _ => none) [.int 3, .sym "missing", .int 1]).isNone
+#guard approx (fun _ => none) (.app "minus" [.int 10, .int 3, .int 2]) == some 5
+#guard (approx (fun _ => none) (.app "plus" (List.replicate 4096 (.int 1)))) == some 4096
+#guard (approx (fun _ => none) (.app "plus" [.int 1, .rat 1 0])).isNone
 
 -- 2x - 6 = 0: x = 3, checked
 #guard solveRat "x" (.app "minus" [.app "times" [.int 2, .sym "x"], .int 6]) (.int 0) == [(3, 1)]
