@@ -27,7 +27,7 @@ import L4Factoidal.Dataflow.Reader
 import Wasm.Ops.ReasonDlCertified
 import L4Factoidal.Syntax.NQuadsFast
 import L4Factoidal.OWL.AtomicEntailment
-import L4Factoidal.OWL.AtomicGraphSemantics
+import L4Factoidal.OWL.AtomicGraphRefinement
 import L4Factoidal.OWL.DirectProfile
 import Wasm.Ops.FromDataset
 import L4Factoidal.RDF.Rdf11Terms
@@ -217,6 +217,26 @@ theorem owlEntailsJson_graph (dsP dsC : Dataset) (optsJson : String) {b : Bool}
   rw [reported] at h
   exact AtomicGraph.entailment_answer h
 
+/-- Refinement of a definite result to the ontology-level specification.
+The restricted RDF mapping and the admission condition are explicit.
+The specification itself has no notion of inputs, fuel or JSON. -/
+theorem owlConsistencyJson_direct (ds : Dataset) (fuel : Nat) {b : Bool}
+    (reported : (owlConsistencyJson ds fuel).getBool? "consistent" = some b) :
+    AtomicDirect.Accepted ds.default ∧
+      (b = true ↔ Direct.Satisfiable (AtomicGraph.ontology (.ofList ds.default))) := by
+  rw [← AtomicGraph.satisfiable_iff_direct]
+  exact owlConsistencyJson_graph ds fuel reported
+
+theorem owlEntailsJson_direct (dsP dsC : Dataset) (optsJson : String) {b : Bool}
+    (reported : (owlEntailsJson dsP dsC optsJson).getBool? "entailed" = some b) :
+    AtomicDirect.Accepted dsP.default ∧ AtomicDirect.Accepted dsC.default ∧
+      (b = true ↔ Direct.Entails (AtomicGraph.ontology (.ofList dsP.default))
+        (AtomicGraph.ontology (.ofList dsC.default))) := by
+  rw [← AtomicGraph.entails_iff_direct]
+  exact owlEntailsJson_graph dsP dsC optsJson reported
+
+#print axioms owlConsistencyJson_direct
+#print axioms owlEntailsJson_direct
 #print axioms owlConsistencyJson_graph
 #print axioms owlEntailsJson_graph
 #print axioms owlEntailsJson_sound

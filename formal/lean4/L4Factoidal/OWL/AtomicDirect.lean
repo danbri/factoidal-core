@@ -30,41 +30,11 @@ rejected for the whole supplied Graph; there is no dataset projection.
 -/
 import L4Factoidal.OWL.CertifiedDecision
 import L4Factoidal.RDF.GraphSet
+import L4Factoidal.OWL.AtomicGraphSemantics
 
 namespace L4Factoidal.OWL.AtomicDirect
 
 open L4Factoidal.RDF
-
-def rdfType : WfIri := ⟨"http://www.w3.org/1999/02/22-rdf-syntax-ns#type", rfl⟩
-def equivalentClass : WfIri := ⟨"http://www.w3.org/2002/07/owl#equivalentClass", rfl⟩
-def subClassOf : WfIri := ⟨"http://www.w3.org/2000/01/rdf-schema#subClassOf", rfl⟩
-def domain : WfIri := ⟨"http://www.w3.org/2000/01/rdf-schema#domain", rfl⟩
-def range : WfIri := ⟨"http://www.w3.org/2000/01/rdf-schema#range", rfl⟩
-def owlClass : WfIri := ⟨"http://www.w3.org/2002/07/owl#Class", rfl⟩
-def owlThing : WfIri := ⟨"http://www.w3.org/2002/07/owl#Thing", rfl⟩
-def owlNothing : WfIri := ⟨"http://www.w3.org/2002/07/owl#Nothing", rfl⟩
-def owlOntology : WfIri := ⟨"http://www.w3.org/2002/07/owl#Ontology", rfl⟩
-def owlNamedIndividual : WfIri := ⟨"http://www.w3.org/2002/07/owl#NamedIndividual", rfl⟩
-def owlAnnotationProperty : WfIri := ⟨"http://www.w3.org/2002/07/owl#AnnotationProperty", rfl⟩
-def sameAs : WfIri := ⟨"http://www.w3.org/2002/07/owl#sameAs", rfl⟩
-def differentFrom : WfIri := ⟨"http://www.w3.org/2002/07/owl#differentFrom", rfl⟩
-def owlRestriction : WfIri := ⟨"http://www.w3.org/2002/07/owl#Restriction", rfl⟩
-def owlObjectProperty : WfIri := ⟨"http://www.w3.org/2002/07/owl#ObjectProperty", rfl⟩
-def onProperty : WfIri := ⟨"http://www.w3.org/2002/07/owl#onProperty", rfl⟩
-def someValuesFrom : WfIri := ⟨"http://www.w3.org/2002/07/owl#someValuesFrom", rfl⟩
-def owlTransitiveProperty : WfIri := ⟨"http://www.w3.org/2002/07/owl#TransitiveProperty", rfl⟩
-def owlAxiom : WfIri := ⟨"http://www.w3.org/2002/07/owl#Axiom", rfl⟩
-def annotatedSource : WfIri := ⟨"http://www.w3.org/2002/07/owl#annotatedSource", rfl⟩
-def annotatedProperty : WfIri := ⟨"http://www.w3.org/2002/07/owl#annotatedProperty", rfl⟩
-def annotatedTarget : WfIri := ⟨"http://www.w3.org/2002/07/owl#annotatedTarget", rfl⟩
-def owlVersionIRI : WfIri := ⟨"http://www.w3.org/2002/07/owl#versionIRI", rfl⟩
-def subPropertyOf : WfIri := ⟨"http://www.w3.org/2000/01/rdf-schema#subPropertyOf", rfl⟩
-
-def reserved (name : WfIri) : Bool :=
-  name.val.startsWith "http://www.w3.org/2002/07/owl#" ||
-  name.val.startsWith "http://www.w3.org/1999/02/22-rdf-syntax-ns#" ||
-  name.val.startsWith "http://www.w3.org/2000/01/rdf-schema#" ||
-  name.val.startsWith "http://www.w3.org/2001/XMLSchema#"
 
 /-- The built-in annotation properties of the OWL 2 Structural Specification
 section 5.5 (all nine). -/
@@ -121,65 +91,6 @@ def annotationValue (value : Term) : Bool :=
   | .iri _ | .bnode _ => true
   | .literal literal => literal.val.direction.isNone
   | .tripleTerm _ _ _ => false
-
-inductive AtomicClass where
-  | named (name : String)
-  | thing
-  | nothing
-  deriving Repr, DecidableEq
-
-/-- An independent name-to-class mapping relation; user prefixes have no special meaning. -/
-inductive MapsClass : WfIri → AtomicClass → Prop where
-  | thing : MapsClass owlThing .thing
-  | nothing : MapsClass owlNothing .nothing
-  | named (name : WfIri) (ordinary : reserved name = false) : MapsClass name (.named name.val)
-
-inductive Axiom where
-  | noEffect
-  | subClass (left right : AtomicClass)
-  | classAssertion (individual : String) (className : AtomicClass)
-  | same (left right : String)
-  | different (left right : String)
-  /-- `SubClassOf(left ObjectSomeValuesFrom(role filler))`. -/
-  | subClassSome (left : AtomicClass) (role : String) (filler : AtomicClass)
-  /-- `ClassAssertion(ObjectSomeValuesFrom(role filler) individual)`. -/
-  | assertSome (individual : String) (role : String) (filler : AtomicClass)
-  /-- `TransitiveObjectProperty(role)`. -/
-  | transitive (role : String)
-  | equivalent (left right : AtomicClass)
-  deriving Repr, DecidableEq
-
-/-- Logical interpretation of structural axioms, independently of their compilation. -/
-def classHolds {δ : Type} (interpretation : Interp δ) : AtomicClass → δ → Prop
-  | .named name, element => interpretation.concept name element
-  | .thing, _ => True
-  | .nothing, _ => False
-
-def axiomHolds {δ : Type} (interpretation : Interp δ) (assignment : Ind → δ) : Axiom → Prop
-  | .noEffect => True
-  | .equivalent left right => ∀ element,
-      classHolds interpretation left element ↔ classHolds interpretation right element
-  | .subClass left right => ∀ element,
-      classHolds interpretation left element → classHolds interpretation right element
-  | .classAssertion individual className => classHolds interpretation className (assignment individual)
-  | .same left right => assignment left = assignment right
-  | .different left right => assignment left ≠ assignment right
-  | .subClassSome left role filler => ∀ element,
-      classHolds interpretation left element →
-        ∃ successor, interpretation.role role element successor ∧
-          classHolds interpretation filler successor
-  | .assertSome individual role filler =>
-      ∃ successor, interpretation.role role (assignment individual) successor ∧
-        classHolds interpretation filler successor
-  | .transitive role => ∀ x y z,
-      interpretation.role role x y → interpretation.role role y z → interpretation.role role x z
-
-/-- OWL 2 Direct Semantics, Table 5. Equality of two class extensions is
-equivalent to mutual inclusion, independent of any reasoning algorithm. -/
-theorem equivalent_iff {δ : Type} {I : Interp δ} {σ : Ind → δ} {l r : AtomicClass} :
-    axiomHolds I σ (.equivalent l r) ↔
-      axiomHolds I σ (.subClass l r) ∧ axiomHolds I σ (.subClass r l) :=
-  ⟨fun h => ⟨fun x => (h x).mp, fun x => (h x).mpr⟩, fun h x => ⟨h.1 x, h.2 x⟩⟩
 
 /-- Scoped RDF mapping rules. None of these rules mentions the reader or compiler. -/
 inductive MapsTo (graph : Graph) : Triple → Axiom → Prop where
@@ -486,10 +397,7 @@ def readAxioms (graph : Graph) : Option (List (MappedAxiom graph)) :=
     let ⟨clause, mapped⟩ ← readTriple graph index annotations triple
     pure ⟨clause, triple, member, mapped⟩)
 
-def compileClass : AtomicClass → Concept
-  | .named name => .atom name
-  | .thing => .top
-  | .nothing => .bot
+abbrev compileClass := AtomicClass.asConcept
 
 theorem compileClass_correct {δ : Type} (interpretation : Interp δ)
     (className : AtomicClass) (element : δ) :

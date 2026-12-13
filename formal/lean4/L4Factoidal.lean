@@ -151,6 +151,8 @@ import L4Factoidal.RDF.EditionStrings
 import L4Factoidal.RDF.Spec12Entailment
 import L4Factoidal.RDF.GraphRefinement
 import L4Factoidal.RDF.GraphLaws
+import L4Factoidal.Spec
+import L4Factoidal.OWL.SpecTests
 import L4Factoidal.SemanticsImports
 import L4Factoidal.SPARQL.Expr
 import L4Factoidal.SPARQL.SameValue
@@ -276,6 +278,9 @@ import L4Factoidal.OWL.AtomicEquality
 import L4Factoidal.Standards.CoreTests
 import L4Factoidal.OWL.AtomicModel
 import L4Factoidal.OWL.AtomicGraphSemantics
+import L4Factoidal.OWL.AtomicGraphRefinement
+import L4Factoidal.OWL.TableauRefinement
+import L4Factoidal.OWL.CertificateRefinement
 import L4Factoidal.OWL.AtomicEntailment
 import L4Factoidal.OWL.DirectCertTests
 import L4Factoidal.SPARQL.Results

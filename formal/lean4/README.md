@@ -15,6 +15,14 @@ See the [runtime record](../../docs/20261010-shardborough-native-runtime.md)
 for validation, source provenance and remaining work.
 Suite counts below record earlier runs, not a fresh run of this checkout.
 
+## Reading the specifications
+
+Use [L4Factoidal.Spec](L4Factoidal/Spec.lean) for the independent
+definitions, or [L4Factoidal.OWL.Spec](L4Factoidal/OWL/Spec.lean) for
+OWL alone. The [review guide](../../docs/20261213-specification-boundary.md)
+lists the covered clauses, implementation boundaries and refinement
+theorems. The whole library also includes parsers, evaluators and tests.
+
 ## Reading order (for RDF/SPARQL reviewers)
 
 1. [`L4Factoidal/RDF/Core.lean`](L4Factoidal/RDF/Core.lean) — what a

@@ -6,6 +6,10 @@ matched the experimental DL probe, including 178 consistency or negative
 matches for which the probe did not require a model. Use the checked
 result to assess how much reasoning the Lean proofs cover.
 
+The [specification review guide](20261213-specification-boundary.md)
+identifies the mathematical definitions and the separate implementation
+and scoring claims.
+
 ## Reproduce the measurement
 
 Run these commands with `formal/lean4` as the working directory.

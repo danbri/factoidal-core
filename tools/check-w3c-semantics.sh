@@ -61,7 +61,12 @@ targets=(
   L4Factoidal.Attestation.Tests
   L4Factoidal.Storage.Sbm11.IdQueryTests
   L4Factoidal.OWL.QueryRewriteNested
+  L4Factoidal.OWL.Spec
+  L4Factoidal.OWL.SpecTests
   L4Factoidal.OWL.AtomicGraphSemantics
+  L4Factoidal.OWL.AtomicGraphRefinement
+  L4Factoidal.OWL.TableauRefinement
+  L4Factoidal.OWL.CertificateRefinement
   L4Factoidal.OWL.ProfilesTests
   L4Factoidal.OWL.Conformance
   L4Factoidal.Standards.CoreTests

@@ -11,7 +11,134 @@ answer. A satisfiable set of logical clauses alone cannot certify that an
 arbitrary input is a supported OWL ontology.
 -/
 import L4Factoidal.RDF.GraphDenotation
-import L4Factoidal.OWL.AtomicModel
+import L4Factoidal.OWL.DirectSpec
+
+/- This module describes the project's restricted RDF mapping.
+The ontology semantics lives in DirectSpec and does not import the
+mapping. In particular, this reading allows a restriction without a type
+triple or object property declaration. It does not define OWL 2 DL
+document membership. See https://github.com/danbri/factoidal/issues/761. -/
+namespace L4Factoidal.OWL.AtomicDirect
+
+open L4Factoidal.RDF
+
+def rdfType : WfIri := ⟨"http://www.w3.org/1999/02/22-rdf-syntax-ns#type", rfl⟩
+def equivalentClass : WfIri := ⟨"http://www.w3.org/2002/07/owl#equivalentClass", rfl⟩
+def subClassOf : WfIri := ⟨"http://www.w3.org/2000/01/rdf-schema#subClassOf", rfl⟩
+def domain : WfIri := ⟨"http://www.w3.org/2000/01/rdf-schema#domain", rfl⟩
+def range : WfIri := ⟨"http://www.w3.org/2000/01/rdf-schema#range", rfl⟩
+def owlClass : WfIri := ⟨"http://www.w3.org/2002/07/owl#Class", rfl⟩
+def owlThing : WfIri := ⟨"http://www.w3.org/2002/07/owl#Thing", rfl⟩
+def owlNothing : WfIri := ⟨"http://www.w3.org/2002/07/owl#Nothing", rfl⟩
+def owlOntology : WfIri := ⟨"http://www.w3.org/2002/07/owl#Ontology", rfl⟩
+def owlNamedIndividual : WfIri := ⟨"http://www.w3.org/2002/07/owl#NamedIndividual", rfl⟩
+def owlAnnotationProperty : WfIri := ⟨"http://www.w3.org/2002/07/owl#AnnotationProperty", rfl⟩
+def sameAs : WfIri := ⟨"http://www.w3.org/2002/07/owl#sameAs", rfl⟩
+def differentFrom : WfIri := ⟨"http://www.w3.org/2002/07/owl#differentFrom", rfl⟩
+def owlRestriction : WfIri := ⟨"http://www.w3.org/2002/07/owl#Restriction", rfl⟩
+def owlObjectProperty : WfIri := ⟨"http://www.w3.org/2002/07/owl#ObjectProperty", rfl⟩
+def onProperty : WfIri := ⟨"http://www.w3.org/2002/07/owl#onProperty", rfl⟩
+def someValuesFrom : WfIri := ⟨"http://www.w3.org/2002/07/owl#someValuesFrom", rfl⟩
+def owlTransitiveProperty : WfIri := ⟨"http://www.w3.org/2002/07/owl#TransitiveProperty", rfl⟩
+def owlAxiom : WfIri := ⟨"http://www.w3.org/2002/07/owl#Axiom", rfl⟩
+def annotatedSource : WfIri := ⟨"http://www.w3.org/2002/07/owl#annotatedSource", rfl⟩
+def annotatedProperty : WfIri := ⟨"http://www.w3.org/2002/07/owl#annotatedProperty", rfl⟩
+def annotatedTarget : WfIri := ⟨"http://www.w3.org/2002/07/owl#annotatedTarget", rfl⟩
+def owlVersionIRI : WfIri := ⟨"http://www.w3.org/2002/07/owl#versionIRI", rfl⟩
+def subPropertyOf : WfIri := ⟨"http://www.w3.org/2000/01/rdf-schema#subPropertyOf", rfl⟩
+
+def reserved (name : WfIri) : Bool :=
+  name.val.startsWith "http://www.w3.org/2002/07/owl#" ||
+  name.val.startsWith "http://www.w3.org/1999/02/22-rdf-syntax-ns#" ||
+  name.val.startsWith "http://www.w3.org/2000/01/rdf-schema#" ||
+  name.val.startsWith "http://www.w3.org/2001/XMLSchema#"
+
+inductive AtomicClass where
+  | named (name : String)
+  | thing
+  | nothing
+  deriving Repr, DecidableEq
+
+/-- An independent name-to-class mapping relation; user prefixes have no special meaning. -/
+inductive MapsClass : WfIri → AtomicClass → Prop where
+  | thing : MapsClass owlThing .thing
+  | nothing : MapsClass owlNothing .nothing
+  | named (name : WfIri) (ordinary : reserved name = false) : MapsClass name (.named name.val)
+
+inductive Axiom where
+  | noEffect
+  | subClass (left right : AtomicClass)
+  | classAssertion (individual : String) (className : AtomicClass)
+  | same (left right : String)
+  | different (left right : String)
+  /-- `SubClassOf(left ObjectSomeValuesFrom(role filler))`. -/
+  | subClassSome (left : AtomicClass) (role : String) (filler : AtomicClass)
+  /-- `ClassAssertion(ObjectSomeValuesFrom(role filler) individual)`. -/
+  | assertSome (individual : String) (role : String) (filler : AtomicClass)
+  /-- `TransitiveObjectProperty(role)`. -/
+  | transitive (role : String)
+  | equivalent (left right : AtomicClass)
+  deriving Repr, DecidableEq
+
+/-- Logical interpretation of structural axioms, independently of their compilation. -/
+def classHolds {δ : Type} (interpretation : Interp δ) : AtomicClass → δ → Prop
+  | .named name, element => interpretation.concept name element
+  | .thing, _ => True
+  | .nothing, _ => False
+
+def axiomHolds {δ : Type} (interpretation : Interp δ) (assignment : Ind → δ) : Axiom → Prop
+  | .noEffect => True
+  | .equivalent left right => ∀ element,
+      classHolds interpretation left element ↔ classHolds interpretation right element
+  | .subClass left right => ∀ element,
+      classHolds interpretation left element → classHolds interpretation right element
+  | .classAssertion individual className => classHolds interpretation className (assignment individual)
+  | .same left right => assignment left = assignment right
+  | .different left right => assignment left ≠ assignment right
+  | .subClassSome left role filler => ∀ element,
+      classHolds interpretation left element →
+        ∃ successor, interpretation.role role element successor ∧
+          classHolds interpretation filler successor
+  | .assertSome individual role filler =>
+      ∃ successor, interpretation.role role (assignment individual) successor ∧
+        classHolds interpretation filler successor
+  | .transitive role => ∀ x y z,
+      interpretation.role role x y → interpretation.role role y z → interpretation.role role x z
+
+/-- OWL 2 Direct Semantics, Table 5. Equality of two class extensions is
+equivalent to mutual inclusion, independent of any reasoning algorithm. -/
+theorem equivalent_iff {δ : Type} {I : Interp δ} {σ : Ind → δ} {l r : AtomicClass} :
+    axiomHolds I σ (.equivalent l r) ↔
+      axiomHolds I σ (.subClass l r) ∧ axiomHolds I σ (.subClass r l) :=
+  ⟨fun h => ⟨fun x => (h x).mp, fun x => (h x).mpr⟩, fun h x => ⟨h.1 x, h.2 x⟩⟩
+
+def AtomicClass.asConcept : AtomicClass → Concept
+  | .named name => .atom name
+  | .thing => .top
+  | .nothing => .bot
+
+/-- Forget declarations and annotations when forming the set of logical axioms. -/
+def Axiom.logical : Axiom → Option Direct.Axiom
+  | .noEffect => none
+  | .subClass l r => some (.subClass l.asConcept r.asConcept)
+  | .equivalent l r => some (.equivalent l.asConcept r.asConcept)
+  | .classAssertion i c => some (.classAssertion i c.asConcept)
+  | .same i j => some (.same i j)
+  | .different i j => some (.different i j)
+  | .subClassSome l r c => some (.subClass l.asConcept (.ex r c.asConcept))
+  | .assertSome i r c => some (.classAssertion i (.ex r c.asConcept))
+  | .transitive r => some (.transitive r)
+
+theorem classHolds_iff_extension {δ : Type} (I : Interp δ) (c : AtomicClass) (x : δ) :
+    classHolds I c x ↔ Direct.extension I c.asConcept x := by
+  cases c <;> rfl
+
+theorem axiomHolds_iff_direct {δ : Type} (I : Interp δ) (σ : Ind → δ) (a : Axiom) :
+    axiomHolds I σ a ↔ ∀ b, a.logical = some b → Direct.holds I σ b := by
+  cases a <;> simp [axiomHolds, Axiom.logical, Direct.holds, Direct.extension,
+    classHolds_iff_extension]
+
+end L4Factoidal.OWL.AtomicDirect
 
 namespace L4Factoidal.OWL.AtomicGraph
 
@@ -60,103 +187,29 @@ def Satisfiable (g : GraphDen) : Prop :=
 def Entails (g h : GraphDen) : Prop :=
   ∀ (δ : Type) (I : Interp δ) (σ : Ind → δ), Model I σ g → Model I σ h
 
-/-- The list-based source contract factors through graph membership.
-This is independent of the reader, search, fuel and any uniqueness premise. -/
-theorem model_iff {δ : Type} (I : Interp δ) (σ : Ind → δ) (xs : Graph) :
-    SourceModel I σ xs ↔ Model I σ (GraphDen.ofList xs) := by
+/-- The project-specific reading of a set of RDF triples as an ontology.
+This construction has no list enumeration, parser or admission check. -/
+def ontology (g : GraphDen) : Direct.Ontology :=
+  fun b => ∃ a, Logical g a ∧ a.logical = some b
+
+theorem model_iff_direct {δ : Type} (I : Interp δ) (σ : Ind → δ) (g : GraphDen) :
+    Model I σ g ↔ Direct.Model I σ (ontology g) := by
   constructor
-  · intro source ax logical
-    cases logical with
-    | equivalent h l r => exact source _ h _ (.equivalent _ _ _ _ l r)
-    | subClass h l r => exact source _ h _ (.subClass _ _ _ _ l r)
-    | classAssertion h i c => exact source _ h _ (.classAssertion _ _ _ i c)
-    | same h l r => exact source _ h _ (.same _ _ l r)
-    | different h l r => exact source _ h _ (.different _ _ l r)
-    | subClassSome h l p hp hf f => exact source _ h _ (.subClassSome _ _ _ _ _ _ l p hp hf f)
-    | assertSome h i p hp hf f => exact source _ h _ (.assertSome _ _ _ _ _ i p hp hf f)
-    | transitive h p => exact source _ h _ (.transitive _ p)
-  · intro model t h ax mapped
-    cases mapped with
-    | equivalent _ _ _ _ l r => exact model _ (.equivalent h l r)
-    | subClass _ _ _ _ l r => exact model _ (.subClass h l r)
-    | classAssertion _ _ _ i c => exact model _ (.classAssertion h i c)
-    | same _ _ l r => exact model _ (.same h l r)
-    | different _ _ l r => exact model _ (.different h l r)
-    | subClassSome _ _ _ _ _ _ l p hp hf f => exact model _ (.subClassSome h l p hp hf f)
-    | assertSome _ _ _ _ _ i p hp hf f => exact model _ (.assertSome h i p hp hf f)
-    | transitive _ p => exact model _ (.transitive h p)
-    | _ => exact True.intro
+  · rintro h b ⟨a, ha, hb⟩
+    exact (axiomHolds_iff_direct I σ a).mp (h a ha) b hb
+  · intro h a ha
+    exact (axiomHolds_iff_direct I σ a).mpr fun b hb => h b ⟨a, ha, hb⟩
 
-theorem satisfiable_iff (xs : Graph) :
-    AtomicDirect.Satisfiable xs ↔ Satisfiable (GraphDen.ofList xs) := by
-  simp only [AtomicDirect.Satisfiable, Satisfiable, model_iff]
+theorem satisfiable_iff_direct (g : GraphDen) :
+    Satisfiable g ↔ Direct.Satisfiable (ontology g) := by
+  simp only [Satisfiable, Direct.Satisfiable, model_iff_direct]
 
-theorem entails_iff (xs ys : Graph) :
-    AtomicModel.Entails xs ys ↔ Entails (GraphDen.ofList xs) (GraphDen.ofList ys) := by
-  simp only [AtomicModel.Entails, Entails, model_iff]
+theorem entails_iff_direct (g h : GraphDen) :
+    Entails g h ↔ Direct.Entails (ontology g) (ontology h) := by
+  simp only [Entails, Direct.Entails, model_iff_direct]
 
-/-- Both polarities of the consistency contract used by the JSON producer. -/
-theorem consistency_answer {xs : Graph} {b : Bool} (h : Meaning xs (some b)) :
-    Accepted xs ∧ (b = true ↔ Satisfiable (GraphDen.ofList xs)) := by
-  cases b <;> simpa [Meaning, satisfiable_iff] using h
-
-/-- Both polarities of the entailment contract used by the JSON producer. -/
-theorem entailment_answer {xs ys : Graph} {b : Bool}
-    (h : AtomicModel.EntailmentMeaning xs ys (some b)) :
-    Accepted xs ∧ Accepted ys ∧
-      (b = true ↔ Entails (GraphDen.ofList xs) (GraphDen.ofList ys)) := by
-  cases b <;> simpa [AtomicModel.EntailmentMeaning, entails_iff] using h
-
-theorem consistency_agrees {xs ys : Graph} {a b : Bool}
-    (same : GraphDen.ofList xs = GraphDen.ofList ys)
-    (ha : Meaning xs (some a)) (hb : Meaning ys (some b)) : a = b := by
-  have h := (consistency_answer ha).2
-  rw [same, ← (consistency_answer hb).2] at h
-  cases a <;> cases b <;> simp_all
-
-/-- Any two definite answers agree, including when one enumeration
-repeats a triple or the two searches have different budgets. -/
-theorem entailment_agrees {xs ys us vs : Graph} {a b : Bool}
-    (premise : GraphDen.ofList xs = GraphDen.ofList us)
-    (goal : GraphDen.ofList ys = GraphDen.ofList vs)
-    (ha : AtomicModel.EntailmentMeaning xs ys (some a))
-    (hb : AtomicModel.EntailmentMeaning us vs (some b)) : a = b := by
-  have h := (entailment_answer ha).2.2
-  rw [premise, goal, ← (entailment_answer hb).2.2] at h
-  cases a <;> cases b <;> simp_all
-
-section Regression
-
-private def a : WfIri := ⟨"urn:a", rfl⟩
-private def c : WfIri := ⟨"urn:C", rfl⟩
-private def p : WfIri := ⟨"urn:p", rfl⟩
-private def q : WfIri := ⟨"urn:q", rfl⟩
-
-private def restriction : Graph :=
-  [⟨.iri a, rdfType, .bnode "x"⟩, ⟨.bnode "x", rdfType, .iri owlRestriction⟩,
-   ⟨.bnode "x", onProperty, .iri p⟩, ⟨.bnode "x", someValuesFrom, .iri c⟩]
-
-private def annotated : Graph :=
-  [⟨.iri a, rdfType, .iri c⟩, ⟨.bnode "x", rdfType, .iri owlAxiom⟩,
-   ⟨.bnode "x", annotatedSource, .iri a⟩, ⟨.bnode "x", annotatedProperty, .iri rdfType⟩,
-   ⟨.bnode "x", annotatedTarget, .iri c⟩]
-
--- Table 13 and Table 17 count distinct edges at one node. Repetition
--- and reversal preserve both examples. A second value violates uniqueness.
-#guard (readOntology restriction).isSome
-#guard (readOntology (⟨.bnode "x", onProperty, .iri p⟩ :: restriction.reverse)).isSome
-#guard (readOntology (⟨.bnode "x", onProperty, .iri q⟩ :: restriction)).isNone
-#guard (readOntology annotated).isSome
-#guard (readOntology (⟨.bnode "x", annotatedSource, .iri a⟩ :: annotated.reverse)).isSome
-#guard (readOntology (⟨.bnode "x", annotatedSource, .iri q⟩ ::
-  ⟨.iri q, rdfType, .iri c⟩ :: annotated)).isNone
-
-end Regression
-
-#print axioms model_iff
-#print axioms consistency_answer
-#print axioms entailment_answer
-#print axioms consistency_agrees
-#print axioms entailment_agrees
+#print axioms model_iff_direct
+#print axioms satisfiable_iff_direct
+#print axioms entails_iff_direct
 
 end L4Factoidal.OWL.AtomicGraph

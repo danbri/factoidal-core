@@ -1,5 +1,5 @@
 /-
-L4Factoidal.OWL.Tableau — model theory and declarative clash calculus
+L4Factoidal.OWL.Tableau — declarative clash calculus
 for the fragment covered by the first clash rules of the F* refutation
 tableau (`formal/fstar/Tableau.Refute.fst`).
 
@@ -9,8 +9,9 @@ https://github.com/danbri/factoidal/issues/468 — see that issue for
 why the proof home for tableau soundness is Lean: the global inductive
 invariants involved are a poor fit for SMT-driven F* automation).
 
-`Interp.sem` is the OWL 2 Direct Semantics class-expression
-interpretation function
+`Interp.sem` uses the tableau representation of cardinality witnesses.
+`TableauRefinement` proves agreement with `Direct.extension` in
+`DirectSpec`. The class expressions are drawn from OWL 2 Direct Semantics
 (https://www.w3.org/TR/owl2-direct-semantics/ Table 4, "Interpreting
 Class Expressions"; until 2026-10-10 this header cited Table 5, which
 is the satisfaction of class expression AXIOMS), restricted to:
@@ -51,39 +52,9 @@ Proofs live in `TableauTheorems.lean`; example derivations and the
 axiom audit in `TableauTests.lean`.
 -/
 
+import L4Factoidal.OWL.DirectSpec
+
 namespace L4Factoidal.OWL
-
-/-- Role (object property) names. IRIs in the engine; opaque strings
-    here, same choice as the prototype and revisitable when this file
-    is connected to `L4Factoidal.RDF.Core`'s well-formed IRI subtype. -/
-abbrev Role := String
-
-/-- Individual names (ABox constants). No unique-name assumption: two
-    names may denote one domain element unless a `diff` assertion
-    separates them. -/
-abbrev Ind := String
-
-/-- Class expressions. One constructor per OWL construct in scope. -/
-inductive Concept where
-  | atom    (name : String)          -- class name (IRI)
-  | top                              -- owl:Thing
-  | bot                              -- owl:Nothing
-  | neg     (c : Concept)            -- ObjectComplementOf
-  | conj    (c d : Concept)          -- ObjectIntersectionOf (binary)
-  | disj    (c d : Concept)          -- ObjectUnionOf (binary)
-  | all     (r : Role) (c : Concept) -- ObjectAllValuesFrom
-  | ex      (r : Role) (c : Concept) -- ObjectSomeValuesFrom
-  | atLeast (n : Nat) (r : Role)     -- ObjectMinCardinality n r
-  | atMost  (n : Nat) (r : Role)     -- ObjectMaxCardinality n r
-  | atLeastQ (n : Nat) (r : Role) (c : Concept)  -- ObjectMinCardinality n r C
-  | atMostQ  (n : Nat) (r : Role) (c : Concept)  -- ObjectMaxCardinality n r C
-deriving Repr, DecidableEq
-
-/-- An interpretation over a domain `δ`: class extensions and role
-    extensions (the OWL 2 Direct Semantics `·^C` and `·^OP` maps). -/
-structure Interp (δ : Type) where
-  concept : String → δ → Prop
-  role    : Role → δ → δ → Prop
 
 /-- `n` pairwise-distinct `r`-successors of `x`, as a list witness. -/
 def Interp.succWitness {δ : Type} (I : Interp δ) (r : Role) (x : δ)

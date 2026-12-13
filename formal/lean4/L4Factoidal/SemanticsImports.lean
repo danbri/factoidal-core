@@ -1,24 +1,17 @@
 /-
-Keep the independent definitions readable without importing an evaluator,
-parser, closure algorithm, validation procedure or refinement proof.
-Inspect Lean's resolved module graph so an indirect dependency also fails
-the check. This is a review gate for dependencies, not a proof of fidelity.
+Dependency check for independent specifications. Inspect the actual
+import edges in Lean's environment, including transitive dependencies.
+The scoped RDF-to-OWL mapping is checked separately. It can depend on
+the specifications but cannot become a dependency of a specification.
 -/
 import Lean.Elab.Command
-import L4Factoidal.RDF.Interpolation
-import L4Factoidal.RDF.Spec11
-import L4Factoidal.RDF.Spec12Regimes
-import L4Factoidal.RDF.Spec12Interpolation
-import L4Factoidal.OWL.RLCollection
-import L4Factoidal.OWL.Conformance
-import L4Factoidal.SHACL.PathSpec
-import L4Factoidal.SPARQL.BagSpec
-import L4Factoidal.SPARQL.BgpSpec
-import L4Factoidal.SHACL.InstanceSpec
+import L4Factoidal.Spec
+import L4Factoidal.OWL.AtomicGraphSemantics
 
 open Lean in
 run_cmd do
   let allowed : List Name := [
+    `L4Factoidal.Spec,
     `L4Factoidal.RDF.XmlCanon, `L4Factoidal.RDF.Core, `L4Factoidal.RDF.GraphDenotation,
     `L4Factoidal.RDF.Instance, `L4Factoidal.RDF.Interpolation, `L4Factoidal.RDF.Interpretation,
     `L4Factoidal.RDF.ContainerMembership, `L4Factoidal.RDF.VocabularyAxioms,
@@ -26,14 +19,25 @@ run_cmd do
     `L4Factoidal.RDF.Spec12, `L4Factoidal.RDF.Spec12Facts,
     `L4Factoidal.RDF.Spec12Typing, `L4Factoidal.RDF.Spec12Regimes,
     `L4Factoidal.RDF.Spec12Interpolation,
+    `L4Factoidal.OWL.Spec, `L4Factoidal.OWL.DirectSpec,
     `L4Factoidal.OWL.Vocabulary, `L4Factoidal.OWL.RLCollection,
-    `L4Factoidal.OWL.Conformance,
+    `L4Factoidal.OWL.StructuralSpec, `L4Factoidal.OWL.ProfileSpec,
+    `L4Factoidal.OWL.ConformanceSpec, `L4Factoidal.OWL.RdfBased.Conditions,
     `L4Factoidal.SHACL.PathSyntax, `L4Factoidal.SHACL.PathSpec,
     `L4Factoidal.SPARQL.BagSpec,
     `L4Factoidal.RDF.Spec11, `L4Factoidal.SPARQL.AlgebraSpec,
     `L4Factoidal.SPARQL.BgpSpec, `L4Factoidal.SHACL.Vocabulary,
     `L4Factoidal.SHACL.InstanceSpec]
-  for mod in (← getEnv).header.moduleNames do
-    if `L4Factoidal |>.isPrefixOf mod then
-      unless allowed.contains mod do
-        throwError "Unexpected import in independent semantics: {mod}"
+  let env ← getEnv
+  for src in `L4Factoidal.OWL.AtomicGraphSemantics :: allowed do
+    let some idx := env.getModuleIdx? src
+      | throwError "Missing module in specification entry points: {src}"
+    let some data := env.header.moduleData[idx]?
+      | throwError "No module data for {src}"
+    for dep in data.imports do
+      let dst := dep.module
+      if [`Init, `Std, `Lean].any (·.isPrefixOf dst) then continue
+      unless allowed.contains dst do
+        throwError "Unexpected import in independent semantics: {src} imports {dst}"
+      if [`L4Factoidal.OWL.DirectSpec, `L4Factoidal.OWL.ConformanceSpec].contains src then
+        throwError "Abstract OWL definitions must stand alone: {src} imports {dst}"

@@ -13,7 +13,7 @@ the unified LBase/IKL theory (design document
 
 ## The condition style
 
-`OWL/Semantics.lean` carries ~33 weakest-reading table conditions
+`OWL/RdfBased/Conditions.lean` carries 33 selected table conditions
 (`Cond*`); they are NOT one per rule row, and several are stated over
 every domain element where the corresponding `Derives` constructor
 fixes an IRI. The conditions here (`RlCond*`) are authored per ROW, in
@@ -599,7 +599,7 @@ theorem derives_irisNonReserved {g : Graph} (hg : RlReservedFree g)
 
 /-! ## Semantic chain relations for the `ListDenotes`-shaped rows
 
-`SeqIs` (OWL 2 RDF-Based Semantics §3, `OWL/Semantics.lean`) reads a
+`SeqIs` (OWL 2 RDF-Based Semantics §5, `OWL/RdfBased/Conditions.lean`) reads a
 collection; these two read the DATA premises prp-spo2 and prp-key
 batch over a property sequence. -/
 
@@ -1772,11 +1772,7 @@ theorem holds_typedAll (hbase : RlCondTypedAllBase i)
 theorem holds_seqIs (hgc : ∀ u ∈ gc, TripleHolds i a u) {lst : Term}
     {es : List Term} (h : ListDenotes gc lst es) :
     SeqIs i (denotTerm i a lst) (es.map (denotTerm i a)) := by
-  induction h with
-  | nil => simp [SeqIs, denotTerm]
-  | @cons node e tail rest hnil hf hr htail ih =>
-      rw [denot_toTerm]
-      exact ⟨denotTerm i a tail, hgc _ hf, hgc _ hr, ih⟩
+  exact RdfBased.collection_seqIs (g := .ofList gc) hgc h.collection
 
 theorem holds_semChain (hgc : ∀ u ∈ gc, TripleHolds i a u) {s : Subject}
     {ps : List WfIri} {fin : Term} (h : ChainHolds gc s ps fin) :

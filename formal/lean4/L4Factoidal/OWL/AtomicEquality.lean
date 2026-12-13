@@ -13,7 +13,7 @@ fragment. Disjoint classes, functionality or number restrictions would
 invalidate that construction. Extending AtomicGraph.Logical requires a new
 case in the model proof below.
 -/
-import L4Factoidal.OWL.AtomicGraphSemantics
+import L4Factoidal.OWL.AtomicGraphRefinement
 
 namespace L4Factoidal.OWL.AtomicEquality
 open L4Factoidal.RDF AtomicDirect AtomicGraph
