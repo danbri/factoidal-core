@@ -52,8 +52,10 @@ component declaratively over the same data, and `Spec.Conforms` is
 
 No `sorry`, no `axiom`, no `native_decide`, no `partial`.
 -/
+import L4Factoidal.RDF.GraphSet
 import L4Factoidal.SHACL.InstanceSpec
 import L4Factoidal.SHACL.Shapes
+import L4Factoidal.SHACL.PathBound
 import L4Factoidal.SHACL.DataIndex
 import L4Factoidal.SPARQL.Expr
 import L4Factoidal.XSD.Lexical
@@ -307,8 +309,8 @@ def duplicatedLangTags (values : List Term) : List (String × Option TextDirecti
 
 Value nodes form a set (core/path/path-sequence-duplicate-001: two
 routes to the same literal give one value). Individual predicate
-lookups can retain copies from storage. `valueNodes` deduplicates
-the result before validation. `Path.invert` pushes inverse paths down to
+lookups can retain copies from storage. The public path evaluators
+deduplicate their results before any comparison or validation. `Path.invert` pushes inverse paths down to
 predicate leaves (inverse distributes over sequence with the order
 reversed, elementwise over alternative, commutes with the star
 operators, and cancels with itself) so evaluation only walks forwards
@@ -369,7 +371,7 @@ end
 
 /-- §2.3.1: the value nodes reachable from `start` over `p`. -/
 def evalPath (g : Graph) (start : Term) (p : Path) : List Term :=
-  evalPathFuel g start p (g.length + 50)
+  dedupTerms (evalPathFuel g start p (p.fuel g.length))
 
 /-! ### Path evaluation through the data index
 
@@ -415,7 +417,7 @@ mutual
 end
 
 def evalPathIx (ix : DataIndex) (g : Graph) (start : Term) (p : Path) : List Term :=
-  evalPathFuelIx ix g start p (ix.length g + 50)
+  dedupTerms (evalPathFuelIx ix g start p (p.fuel (ix.length g)))
 
 theorem evalPathFuelIx_eq {ix : DataIndex} {g : Graph} (h : ix.Coherent g) : ∀ fuel : Nat,
     (∀ start p, evalPathFuelIx ix g start p fuel = evalPathFuel g start p fuel) ∧
@@ -733,6 +735,12 @@ def pathPredicatesOfShape (sg : List Shape) (s : Shape) : List WfIri :=
     | some ps => match ps.path with | some (.pred p) => some p | _ => none
     | none => none
 
+/-- The distinct offending triples for a single subject. Filter first so
+only matching rows enter the set. Distinct triples remain separate even
+when the report fields of their corresponding results coincide. -/
+def closedTriples (data : Graph) (subj : Subject) (allowed : List WfIri) : Graph :=
+  Graph.toSet (data.filter fun t => t.s == subj && !allowed.contains t.p)
+
 /-- §4.8.1 sh:closed: "there is a validation result for each triple
 that has a value node as its subject and a predicate that is not in P
 ... The validation result MUST have the predicate of the triple as its
@@ -744,12 +752,10 @@ def closedViolations (data : Graph) (focus : Term) (s : Shape) (cc : Constraint)
     match v.toSubject? with
     | none => []
     | some subj =>
-      data.filterMap fun t =>
-        if t.s == subj && !(allowed subj).contains t.p
-        then some { focus := focus, path := some (.pred t.p), value := some t.o,
-                    sourceShape := s.id, constraint := cc,
-                    severity := s.severityOf cc, message := s.messageOf cc }
-        else none
+      (closedTriples data subj (allowed subj)).map fun t =>
+        { focus := focus, path := some (.pred t.p), value := some t.o,
+          sourceShape := s.id, constraint := cc,
+          severity := s.severityOf cc, message := s.messageOf cc }
 
 /-- SHACL 1.2 sh:closed sh:ByTypes: "P is the set of IRI properties that
 can be reached from the value node via the following algorithm, plus

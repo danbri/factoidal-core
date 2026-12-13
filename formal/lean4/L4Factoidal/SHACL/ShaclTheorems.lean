@@ -478,7 +478,7 @@ theorem oneOrMore_two_edges {g : Graph} {start via target : Term} {p : WfIri}
     (h2 : Spec.Edge (GraphDen.ofList g) via p target) :
     target ∈ evalPath g start (.oneOrMore (.pred p)) := by
   unfold evalPath
-  rw [evalPathFuel, mem_dedupTerms_iff]
+  rw [mem_dedupTerms_iff, Path.fuel, evalPathFuel, mem_dedupTerms_iff]
   apply evalPlusFuel_step (x := via) (dedupTerms_nodup _)
   · rw [mem_dedupTerms_iff, evalPathFuel]
     exact (mem_objectsOfTerm_iff ..).mpr h1
@@ -636,6 +636,16 @@ theorem simpleValueCheck_iff' (g : Graph) (cc : Constraint) (v : Term) :
 
 /-! ## The per-focus-node components decide their specification -/
 
+/-- One occurrence per forbidden triple, including on repeated input. -/
+theorem closedTriples_nodup (g : Graph) (subj : Subject) (allowed : List WfIri) :
+    (closedTriples g subj allowed).Nodup := (Graph.toSet_keyNodup _).nodup
+
+theorem mem_closedTriples_iff (g : Graph) (subj : Subject) (allowed : List WfIri) (t : Triple) :
+    t ∈ closedTriples g subj allowed ↔
+      t ∈ GraphDen.ofList g ∧ t.s = subj ∧ t.p ∉ allowed := by
+  rw [closedTriples, ← Graph.mem_iff, Graph.mem_toSet, Graph.mem_iff]
+  simp [List.mem_filter]
+
 /-- §4.8.1 sh:closed (either form): no result iff `Spec.ClosedOk`. -/
 theorem closedViolations_eq_nil_iff (g : Graph) (focus : Term) (s : Shape) (cc : Constraint)
     (values : List Term) (allowed : Subject → List WfIri) :
@@ -646,25 +656,9 @@ theorem closedViolations_eq_nil_iff (g : Graph) (focus : Term) (s : Shape) (cc :
   cases h : v.toSubject? with
   | none => simp
   | some subj =>
-    simp only [List.filterMap_eq_nil_iff, Option.some.injEq, forall_eq']
-    constructor
-    · intro hall t ht hts
-      have := hall t ht
-      split at this
-      · exact absurd this (by simp)
-      · rename_i hcond
-        simp only [hts, beq_self_eq_true, Bool.true_and, Bool.not_eq_true',
-          Bool.not_eq_false] at hcond
-        first
-          | exact List.contains_iff_mem.mp hcond
-          | exact hcond
-    · intro hall t ht
-      by_cases hts : t.s = subj
-      · have hc : (allowed subj).contains t.p = true :=
-          List.contains_iff_mem.mpr (hall t ht hts)
-        simp only [hts, hc, beq_self_eq_true, Bool.true_and, Bool.not_true, Bool.false_eq_true,
-          ↓reduceIte]
-      · simp [hts]
+    simp only [List.map_eq_nil_iff, Option.some.injEq, forall_eq']
+    rw [List.eq_nil_iff_forall_not_mem]
+    simp [mem_closedTriples_iff]
 
 theorem closedViolations_severity (g : Graph) (focus : Term) (s : Shape) (cc : Constraint)
     (values : List Term) (allowed : Subject → List WfIri) :
@@ -673,10 +667,8 @@ theorem closedViolations_severity (g : Graph) (focus : Term) (s : Shape) (cc : C
   obtain ⟨v, _, hv⟩ := List.mem_flatMap.mp hx
   split at hv
   · simp at hv
-  · obtain ⟨t, _, ht⟩ := List.mem_filterMap.mp hv
-    split at ht
-    · cases ht; rfl
-    · cases ht
+  · obtain ⟨t, _, rfl⟩ := List.mem_map.mp hv
+    rfl
 
 /-- SHACL 1.2 sh:uniqueValuesFor: no clash iff no other target node
 shares the value node's key. -/
@@ -1252,6 +1244,8 @@ theorem validate_sound (g : Graph) (sg : ShapesGraph) (cfg : ValidationConfig)
 #print axioms someValue_aggConforms_iff
 #print axioms validate_conforms_iff
 #print axioms validate_sound
+#print axioms closedTriples_nodup
+#print axioms mem_closedTriples_iff
 #print axioms closedViolations_eq_nil_iff
 #print axioms uvfClash_eq_false_iff
 #print axioms evalOneConstraint_severity

@@ -40,6 +40,7 @@ list), never a fabricated reading.
 No `sorry`, no `axiom`, no `native_decide`, no `partial`.
 -/
 import L4Factoidal.SHACL.Vocabulary
+import L4Factoidal.SHACL.PathSyntax
 import L4Factoidal.RDF.Graph
 import Std.Data.HashMap
 import Std.Data.HashSet
@@ -82,19 +83,6 @@ inductive NodeKind where
   deriving DecidableEq, Repr, Inhabited
 
 /-! ## §2.3.1 property paths -/
-
-/-- A SHACL property path: the seven syntactic forms of §2.3.1
-(predicate, inverse, sequence, alternative, zero-or-more, one-or-more,
-zero-or-one). -/
-inductive Path where
-  | pred (p : WfIri)
-  | inverse (p : Path)
-  | seq (ps : List Path)
-  | alt (ps : List Path)
-  | zeroOrMore (p : Path)
-  | oneOrMore (p : Path)
-  | zeroOrOne (p : Path)
-  deriving Repr, Inhabited
 
 mutual
   /-- Structural equality on paths (written out because `Path` nests a
