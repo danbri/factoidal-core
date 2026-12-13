@@ -92,6 +92,7 @@ import L4Factoidal.SPARQL.PropertyPath
 import L4Factoidal.SPARQL.Algebra
 import L4Factoidal.SPARQL.AlgebraSpec
 import L4Factoidal.SPARQL.BgpSpecTests
+import L4Factoidal.SPARQL.BagTests
 import L4Factoidal.SPARQL.AlgebraRefinement
 import L4Factoidal.SPARQL.JoinRefinement
 import L4Factoidal.SPARQL.IndexedEvalRefinement
@@ -141,6 +142,13 @@ import L4Factoidal.RDF.EntailmentGeneralize
 import L4Factoidal.RDF.Semantics
 import L4Factoidal.RDF.Spec11Refinement
 import L4Factoidal.RDF.Spec11RangeExamples
+import L4Factoidal.RDF.EditionTheorems
+import L4Factoidal.RDF.EditionTests
+import L4Factoidal.RDF.Spec12Refinement
+import L4Factoidal.RDF.Spec12Generalize
+import L4Factoidal.RDF.Spec12Examples
+import L4Factoidal.RDF.EditionStrings
+import L4Factoidal.RDF.Spec12Entailment
 import L4Factoidal.RDF.GraphRefinement
 import L4Factoidal.RDF.GraphLaws
 import L4Factoidal.SemanticsImports
@@ -363,6 +371,7 @@ import L4Factoidal.SHACL.Report
 import L4Factoidal.SHACL.Sparql
 import L4Factoidal.SHACL.ShaclTests
 import L4Factoidal.SHACL.ShaclTheorems
+import L4Factoidal.SHACL.PathTheorems
 import L4Factoidal.SHACL.SparqlTheorems
 import L4Factoidal.SHACL.Rules
 import L4Factoidal.N3.Syntax

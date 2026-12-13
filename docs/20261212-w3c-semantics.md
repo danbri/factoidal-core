@@ -1,5 +1,8 @@
 # W3C semantics in Lean 4, 12 December 2026
 
+> Historical review through 12 December. See [the 13 December update](20261213-semantics.md)
+> for the current RDF editions, SPARQL joins, OWL lists and SHACL paths.
+
 The starting point was [7e814731](https://github.com/danbri/factoidal-core/commit/7e814731cd8b4588322f1d1a0fb59ee5a2d82a11).
 The changes through `a85a064d` repair the audit examples and establish several
 links between independent definitions and public answers. The main compatibility

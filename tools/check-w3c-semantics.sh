@@ -26,6 +26,13 @@ targets=(
   L4Factoidal.SemanticsImports
   L4Factoidal.RDF.Spec11Refinement
   L4Factoidal.RDF.Spec11RangeExamples
+  L4Factoidal.RDF.EditionTheorems
+  L4Factoidal.RDF.EditionTests
+  L4Factoidal.RDF.Spec12Refinement
+  L4Factoidal.RDF.Spec12Generalize
+  L4Factoidal.RDF.Spec12Examples
+  L4Factoidal.RDF.EditionStrings
+  L4Factoidal.RDF.Spec12Entailment
   L4Factoidal.RDF.GraphRefinement
   L4Factoidal.RDF.GraphLaws
   L4Factoidal.RDF.EntailmentSimpleBoundary
@@ -46,6 +53,7 @@ targets=(
   L4Factoidal.SPARQL.ParserTests
   L4Factoidal.SPARQL.ParserTheorems
   L4Factoidal.SPARQL.BgpSpecTests
+  L4Factoidal.SPARQL.BagTests
   L4Factoidal.SPARQL.ProjectionTheorems
   L4Factoidal.SPARQL.ExprTheorems
   L4Factoidal.SPARQL.ExprRefinement
@@ -56,12 +64,17 @@ targets=(
   L4Factoidal.OWL.AtomicGraphSemantics
   L4Factoidal.SHACL.ShaclTests
   L4Factoidal.SHACL.ShaclTheorems
+  L4Factoidal.SHACL.PathTheorems
   Wasm.Ops.ReasonDl
+  Wasm.Ops.ReasonSemantics
+  Wasm.CoreDispatchTests
   L4Factoidal.OWL.RdfBased.Tests
   L4Factoidal.OWL.RdfBased.BalancedTests
   Harness.Main
+  Harness.RdfSemanticsRun
   Harness.ShaclProbeMain
   L4Factoidal.OWL.RLTests
+  L4Factoidal.OWL.RLTheorems
   L4Factoidal.OWL.RLSemiNaiveTheorems
   L4Factoidal.Unified.OwlRlAdequacy
   L4Factoidal.SPARQLRL.OwlRlTests

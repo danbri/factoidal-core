@@ -1,5 +1,8 @@
 # RDF graphs as sets in Lean 4
 
+> Historical review through 12 December. See [the 13 December update](20261213-semantics.md)
+> for the current RDF editions, SPARQL joins, OWL lists and SHACL paths.
+
 Follow-up to the [W3C semantics review](20261212-w3c-semantics.md) at
 `b1538690`. See [RDF 1.1 Concepts §3](https://www.w3.org/TR/2014/REC-rdf11-concepts-20140225/#section-rdf-graph)
 and [RDF 1.1 Semantics §§4–5](https://www.w3.org/TR/2014/REC-rdf11-mt-20140225/#simpleentailment).
