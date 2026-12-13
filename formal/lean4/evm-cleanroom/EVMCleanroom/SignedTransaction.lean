@@ -264,14 +264,14 @@ def run (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     match WitnessAdmission.admit a (HeaderRLP.field parent 3) accounts with
     | .error error => .indeterminate none error.unavailable
     | .ok witnesses =>
-      if WitnessAdmission.hasUnusableEmptyAccount witnesses then
+      if !entries.isEmpty && WitnessAdmission.hasUnusableEmptyAccount witnesses then
         .indeterminate none (.unsupported "authenticated-empty-account-profile")
       else
         let input : TransactionList.Input := { parent, child, initialWitnesses := witnesses, transactions := [] }
         if entries.foldl (fun acc e => acc+e.raw.size) (TransactionList.inputBytes input) >
             TransactionList.maxInputBytes then .indeterminate none (.frame .resourceLimit)
         else
-          match TransactionList.preflight input with
+          match TransactionList.preflight input entries.isEmpty with
           | .error reason => TransactionList.refusal none reason
           | .ok () =>
             let time := HeaderRLP.readNat child 11
@@ -320,6 +320,30 @@ Does not say: the envelope is Ethereum-invalid. -/
 theorem over_limit (raw : Array UInt8) (h : raw.size > maxRawBytes) :
     decode raw = .error .resourceLimit := by
   simp only [decode, if_pos h]
+
+/-- Kind: executable empty-list linkage.
+Says: the actual signed loop on zero entries does not change any cursor field.
+Does not say: a full block has no system operations. -/
+theorem empty_loop_preserves (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (input : TransactionList.Input) (fees : Nat × Nat) (cursor : TransactionList.Cursor) :
+    loop a c input fees cursor [] = .ok cursor := rfl
+
+/-- Kind: executable empty-list settlement.
+Says: acceptance of the initial cursor preserves the exact admitted inventory.
+Does not say: the initial inventory or block has been authenticated by this lemma. -/
+theorem empty_finish_preserves (input : TransactionList.Input) (result : TransactionList.Result)
+    (h : TransactionList.finish input (TransactionList.initial input) = .accepted result) :
+    result.finalWitnesses = input.initialWitnesses := by
+  unfold TransactionList.finish at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  cases h
+  rfl
+
+#print axioms empty_loop_preserves
+#print axioms empty_finish_preserves
 
 #print axioms call_entry_source
 #print axioms refused_entry
