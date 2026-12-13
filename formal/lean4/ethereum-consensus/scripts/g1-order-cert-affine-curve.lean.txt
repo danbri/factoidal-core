@@ -1,0 +1,123 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: arithmetic helper. Says: reducing the left operand preserves
+the modular product. Does not say: the modulus is prime. -/
+private theorem certCurveMulLeft (a b d : Nat) :
+    ((a%d)*b)%d = (a*b)%d := by
+  calc
+    ((a%d)*b)%d = (((a%d)%d)*(b%d))%d := Nat.mul_mod _ _ _
+    _ = ((a%d)*(b%d))%d := by rw [Nat.mod_mod]
+    _ = (a*b)%d := (Nat.mul_mod _ _ _).symm
+
+/-- Kind: arithmetic helper. Says: reducing the right operand preserves
+the modular product. Does not say: the modulus is prime. -/
+private theorem certCurveMulRight (a b d : Nat) :
+    (a*(b%d))%d = (a*b)%d := by
+  calc
+    (a*(b%d))%d = ((b%d)*a)%d := by rw [Nat.mul_comm a (b%d)]
+    _ = (b*a)%d := certCurveMulLeft b a d
+    _ = (a*b)%d := by rw [Nat.mul_comm b a]
+
+/-- Kind: arithmetic helper. Says: reducing the left operand preserves
+the modular sum. Does not say: the modulus is prime. -/
+private theorem certCurveAddLeft (a b d : Nat) :
+    ((a%d)+b)%d = (a+b)%d := by
+  calc
+    ((a%d)+b)%d = (((a%d)%d)+(b%d))%d := Nat.add_mod _ _ _
+    _ = ((a%d)+(b%d))%d := by rw [Nat.mod_mod]
+    _ = (a+b)%d := (Nat.add_mod _ _ _).symm
+
+/-- Kind: arithmetic helper. Says: reducing the right operand preserves
+the modular sum. Does not say: the modulus is prime. -/
+private theorem certCurveAddRight (a b d : Nat) :
+    (a+(b%d))%d = (a+b)%d := by
+  calc
+    (a+(b%d))%d = ((b%d)+a)%d := by rw [Nat.add_comm a (b%d)]
+    _ = (b+a)%d := certCurveAddLeft b a d
+    _ = (a+b)%d := by rw [Nat.add_comm b a]
+
+/-- Kind: mathematical consequence.
+Says: a homogeneous curve point with a unit Z normalises to an affine
+curve point over the same residue ring, even for composite moduli.
+Does not say: addition or doubling implements the curve group law. -/
+theorem g1_order_cert_affine_curve (a : Projective) (d i : Nat)
+    (hd : 1 < d) (hi : (i*a.z)%d = 1)
+    (hc : (a.y*a.y)%d =
+      (a.x*a.x*a.x + 4*(a.z*a.z*a.z*a.z*a.z*a.z))%d) :
+    let p := certAffineCoordinates d i a
+    (p.y*p.y)%d = (p.x*p.x*p.x+4)%d := by
+  let p := certAffineCoordinates d i a
+  let k := i*i*i*i*i*i
+  change (p.y*p.y)%d = (p.x*p.x*p.x+4)%d
+  have hy : (p.y*p.y)%d = (k*(a.y*a.y))%d := by
+    dsimp only [p, certAffineCoordinates, k]
+    simp only [certCurveMulLeft, certCurveMulRight, Nat.mod_mod]
+    apply congrArg (fun t : Nat => t%d)
+    ac_rfl
+  have hx : (p.x*p.x*p.x)%d = (k*(a.x*a.x*a.x))%d := by
+    dsimp only [p, certAffineCoordinates, k]
+    have hmul (b c e : Nat) : ((b%d)*(c%d)*(e%d))%d = (b*c*e)%d := by
+      calc
+        ((b%d)*(c%d)*(e%d))%d = ((((b%d)*(c%d))%d)*(e%d))%d :=
+          (certCurveMulLeft _ _ _).symm
+        _ = (b*c*e)%d := by
+          have hbc : ((b%d)*(c%d))%d = (b*c)%d := by
+            simp only [certCurveMulLeft, certCurveMulRight]
+          rw [hbc]
+          simp only [certCurveMulLeft, certCurveMulRight]
+    have hcoord : (i*(i*(a.x%d)%d))%d = (i*i*a.x)%d := by
+      simp only [certCurveMulRight, Nat.mul_assoc]
+    rw [hcoord, hmul]
+    apply congrArg (fun t : Nat => t%d)
+    ac_rfl
+  let u := i*a.z
+  have hp (n : Nat) : u^n%d = 1 := by
+    induction n with
+    | zero => simpa only [Nat.pow_zero] using Nat.mod_eq_of_lt hd
+    | succ n ih =>
+      rw [Nat.pow_succ, Nat.mul_mod (u^n) u d, ih]
+      change (1*((i*a.z)%d))%d = 1
+      rw [hi, Nat.one_mul, Nat.mod_eq_of_lt hd]
+  have h4 : (k*(4*(a.z*a.z*a.z*a.z*a.z*a.z)))%d = 4%d := by
+    have he : k*(4*(a.z*a.z*a.z*a.z*a.z*a.z)) = 4*u^6 := by
+      dsimp only [k,u]
+      simp only [Nat.pow_succ, Nat.pow_zero, Nat.one_mul]
+      ac_rfl
+    rw [he, Nat.mul_mod 4 (u^6) d, hp 6, Nat.mul_one, Nat.mod_mod]
+  have hs := congrArg (fun t : Nat => (k*t)%d) hc
+  change (k*((a.y*a.y)%d))%d =
+    (k*((a.x*a.x*a.x + 4*(a.z*a.z*a.z*a.z*a.z*a.z))%d))%d at hs
+  simp only [certCurveMulRight, Nat.mul_add] at hs
+  calc
+    (p.y*p.y)%d = (k*(a.y*a.y))%d := hy
+    _ = (k*(a.x*a.x*a.x)+k*(4*(a.z*a.z*a.z*a.z*a.z*a.z)))%d := hs
+    _ = ((k*(a.x*a.x*a.x))%d+(k*(4*(a.z*a.z*a.z*a.z*a.z*a.z)))%d)%d :=
+      Nat.add_mod _ _ _
+    _ = ((p.x*p.x*p.x)%d+4%d)%d := by rw [← hx,h4]
+    _ = (p.x*p.x*p.x+4)%d := (Nat.add_mod _ _ _).symm
+
+/-- Kind: executable linkage.
+Says: each actual finite trace point admits a canonical affine point
+on the curve modulo each divisor greater than one.
+Does not say: the affine group law or unconditional modulus primality. -/
+theorem g1_order_cert_trace_affine_curve (a : Projective) (d : Nat)
+    (hd : d ∣ modulus) (hd1 : 1 < d) (hz : a.z ≠ 0)
+    (h : tracePointOK a = true) :
+    ∃ i : Nat, i < d ∧ (i*a.z)%d = 1 ∧
+      (let p := certAffineCoordinates d i a
+       p.x < d ∧ p.y < d ∧ (p.y*p.y)%d = (p.x*p.x*p.x+4)%d) := by
+  obtain ⟨i, hib, hi⟩ := g1_order_cert_trace_z_inverse a d hd hd1 hz h
+  have hc := g1_order_cert_reduce_curve a d hd hz h
+  dsimp only at hc
+  -- Expose both outer operations before removing intermediate reductions.
+  simp only [certCurveMulLeft, certCurveMulRight, certCurveAddLeft,
+    certCurveAddRight, Nat.mod_mod] at hc
+  have he : (a.y*a.y)%d =
+      (a.x*a.x*a.x + 4*(a.z*a.z*a.z*a.z*a.z*a.z))%d := by
+    simpa only [Nat.mul_assoc] using hc
+  have hn := g1_order_cert_affine_coordinates d i a hd1 hi
+  exact ⟨i,hib,hi,hn.1,hn.2.1,g1_order_cert_affine_curve a d i hd1 hi he⟩
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_affine_curve
+#print axioms EthereumConsensus.BLS.g1_order_cert_trace_affine_curve
+end EthereumConsensus.BLS

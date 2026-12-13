@@ -1,0 +1,73 @@
+namespace EthereumConsensus.BLS
+
+private def residueStep (d : Nat) (q : AffinePoint) (n : Nat) (a : Projective) : Projective :=
+  let b := residueDouble d a
+  if (order / 2^n) % 2 = 1 then residueMixed d b q else b
+
+private def residueOrderLoop (d : Nat) (q : AffinePoint) : Nat → Projective → Projective
+  | 0, a => a
+  | n+1, a => residueOrderLoop d q n (residueStep d q n a)
+
+/-- Kind: executable refinement. Says: coordinate reduction before the
+reduced doubling formula has no effect. Does not say: group-law refinement. -/
+theorem g1_order_cert_reduce_double_idem (d : Nat) (a : Projective) :
+    residueDouble d (residuePoint d a) = residueDouble d a := by
+  simp only [residueDouble, residuePoint, Nat.mod_mod]
+
+/-- Kind: executable refinement. Says: coordinate reduction before the
+reduced mixed formula has no effect. Does not say: group-law refinement. -/
+theorem g1_order_cert_reduce_mixed_idem (d : Nat) (a : Projective) (q : AffinePoint) :
+    residueMixed d (residuePoint d a) q = residueMixed d a q := by
+  simp only [residueMixed, residuePoint, Nat.mod_mod, residueDouble]
+
+/-- Kind: executable refinement. Says: each guarded actual scalar step
+commutes with reduction to the divisor formulas. Does not say: a scalar
+step is group addition. -/
+theorem g1_order_cert_reduce_step (d : Nat) (q : AffinePoint) (n : Nat) (a : Projective)
+    (hd : d ∣ modulus) (hd1 : 1 < d) (hg : traceGuard q n a = true) :
+    residuePoint d (traceStep q n a) = residueStep d q n (residuePoint d a) := by
+  by_cases hb : (order / 2^n) % 2 = 1
+  · simp only [traceGuard, if_pos hb, Bool.and_eq_true] at hg
+    have hdouble := g1_order_cert_reduce_double_output a d hd hd1 hg.1.1.1 hg.1.1.2
+    have hmixed := g1_order_cert_reduce_mixed_output (double a) q d hd hd1 hg.1.2 hg.2.1
+    simp only [traceStep, residueStep, if_pos hb, g1_order_cert_reduce_double_idem]
+    calc
+      residuePoint d (addMixed (double a) q) = residueMixed d (double a) q := hmixed
+      _ = residueMixed d (residuePoint d (double a)) q :=
+        (g1_order_cert_reduce_mixed_idem d (double a) q).symm
+      _ = residueMixed d (residueDouble d a) q := by rw [hdouble]
+  · simp only [traceGuard, if_neg hb, Bool.and_eq_true] at hg
+    have hdouble := g1_order_cert_reduce_double_output a d hd hd1 hg.1.1.1 hg.1.1.2
+    simpa only [traceStep, residueStep, if_neg hb, g1_order_cert_reduce_double_idem] using hdouble
+
+/-- Kind: executable refinement. Says: a complete accepted trace of the
+actual fixed-order runtime loop commutes with divisor reduction, not merely
+each isolated formula. Does not say: the reduced loop implements a group. -/
+theorem g1_order_cert_reduce_loop (d : Nat) (q : AffinePoint) (fuel : Nat) (a : Projective)
+    (hd : d ∣ modulus) (hd1 : 1 < d) (ha : traceAudit q fuel a = true) :
+    residuePoint d (orderLoop q fuel a) =
+      residueOrderLoop d q fuel (residuePoint d a) := by
+  induction fuel generalizing a with
+  | zero => rfl
+  | succ n ih =>
+    simp only [traceAudit, Bool.and_eq_true] at ha
+    have hs := g1_order_cert_reduce_step d q n a hd hd1 ha.1
+    have h := ih (traceStep q n a) ha.2
+    rw [hs] at h
+    simpa only [orderLoop, traceStep, residueOrderLoop] using h
+
+/-- Kind: executable linkage. Says: the accepted trace ends at reduced
+projective Z zero over every divisor greater than one. Does not say:
+the divisor is prime or the curve has a particular cardinality. -/
+theorem g1_order_cert_reduce_loop_zero (d : Nat) (q : AffinePoint) (fuel : Nat) (a : Projective)
+    (hd : d ∣ modulus) (hd1 : 1 < d) (ha : traceAudit q fuel a = true) :
+    (residueOrderLoop d q fuel (residuePoint d a)).z = 0 := by
+  rw [← g1_order_cert_reduce_loop d q fuel a hd hd1 ha]
+  simp only [residuePoint, g1_order_cert_trace_refines q fuel a ha, Nat.zero_mod]
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_double_idem
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_mixed_idem
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_step
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_loop
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_loop_zero
+end EthereumConsensus.BLS
