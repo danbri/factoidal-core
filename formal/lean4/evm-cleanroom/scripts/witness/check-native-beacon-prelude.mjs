@@ -808,6 +808,69 @@ try {
   assert.equal(signedSuccessorStandalone,2);
   assert.equal(signedSuccessorReplay,2);
   assert.equal(signedSuccessorControls,2);
+  // Both rows execute a real signed transaction; the mutated header must not
+  // obscure the admitted bytes or the earlier row's refusal.
+  function checkSignedReplayCommitments(assert, runReplay, rows, mutate) {
+    assert.equal(rows.length,2);
+    const cases=[
+      [16,'withdrawal-refused','withdrawalRootMismatch'],
+      [3,'commitment-refused','stateRootMismatch'],
+      [4,'commitment-refused','transactionRootMismatch'],
+      [5,'commitment-refused','receiptRootMismatch'],
+      [6,'commitment-refused','logsBloomMismatch']
+    ];
+    let single=0,sameRow=0,acrossRows=0;
+    function check(changed,index,field) {
+      const [,status,reason]=cases.find(x=>x[0]===field);
+      const actual=runReplay(changed);
+      assert.deepEqual(Object.keys(actual).sort(),['failure','index','status']);
+      assert.equal(actual.status,'replay-refused');
+      assert.equal(actual.index,index);
+      assert.deepEqual(Object.keys(actual.failure).sort(),['reason','status']);
+      assert.equal(actual.failure.status,status);
+      const qualified=[4,5,6].includes(field) &&
+        actual.failure.reason==='EVMCleanroom.OrderedCommitments.Error.'+reason;
+      assert(qualified || actual.failure.reason===reason);
+    }
+    for(let i=0;i<rows.length;i++) {
+      for(const [field] of cases) {
+        const changed=rows.slice();
+        changed[i]=mutate(i,[field]);
+        check(changed,i,field);
+        single++;
+      }
+      for(const [first,second] of [[4,5],[5,6]]) {
+        const changed=rows.slice();
+        changed[i]=mutate(i,[first,second]);
+        check(changed,i,first);
+        sameRow++;
+      }
+    }
+    for(const [first,second] of [[5,4],[6,16]]) {
+      check([mutate(0,[first]),mutate(1,[second])],0,first);
+      acrossRows++;
+    }
+    return {single,sameRow,acrossRows};
+  }
+  const signedReplayCommitments=checkSignedReplayCommitments(assert,
+    xs=>run(replayMode,signedRequest(xs)),signedRequests,(i,indices)=>{
+      const original=i===0?signedChain.first:signedSecond;
+      const changed=structuredClone(original);
+      for(const field of indices) {
+        const value=changed.childHeader[field];
+        assert.equal(value.length,field===6?512:64);
+        changed.childHeader[field]=(parseInt(value.slice(0,2),16)^1).toString(16).padStart(2,'0')+value.slice(2);
+        assert.notEqual(changed.childHeader[field],value);
+      }
+      changed.blockHash=hex(keccak(RLP.encode(changed.childHeader.map(bytes))));
+      assert.notEqual(changed.blockHash,original.blockHash);
+      const request=fullRequest(changed);
+      assert.deepEqual(fullRows(changed).slice(1),fullRows(original).slice(1));
+      assert.deepEqual(request.accounts,signedRequests[i].accounts);
+      assert.deepEqual(request.transactionFuels,signedRequests[i].transactionFuels);
+      return request;
+    });
+  assert.deepEqual(signedReplayCommitments,{single:10,sameRow:4,acrossRows:2});
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,boundedStandalone,boundedReplay,boundedControls,replayContinuity,replayParentLinks,replayCommitments,replayRefusalMatrix,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,boundedStandalone,boundedReplay,boundedControls,replayContinuity,replayParentLinks,replayCommitments,replayRefusalMatrix,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,signedReplayCommitments,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
