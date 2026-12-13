@@ -1,0 +1,7 @@
+# 2026-12-13: differentiation matrix row traversal (candidate)
+
+Base d754f4a25a638ec4e7094f6659083476c8c6ab6d; prior combined PR #1674: 22/23 workflows passed. Full corpus compiled; ten recursion findings remain (job 151217589468). Scope: remove the recursive row-list lane using the existing compiled Subst/Expand map pattern; no derivative-rule change. Model and obligation recorded before coding in issue #1085 comment 7680355143.
+
+Independent abstract row-traversal model: 15001 comparisons, zero mismatches. Four mutations (reverse rows, drop empty rows, drop first row, reverse entries) detected in 13670, 10093, 14362, 13999 cases respectively. Seed 20261213, 32-bit LCG (1664525, 1013904223); 15000 ragged row lists with length 0–14, entries 0–8, pool x/y/7/unsupported/x/0; every third case appends an empty row and two repeated x/unsupported rows. One separate 4096-row alternating empty/nonempty control. Row operation is an abstract callback, not the Lean differentiation implementation. No native execution or actual axiom reports from this session.
+
+Candidate statements: diffRows_nil, diffRows_cons, diffRows_eq_foldr, diff_mat_rows. Three closed guards include unsupported marker, ragged/duplicate rows, and 4096 rows. Require hosted compilation, actual axiom output, compiled recursion and replacement reach, retained regressions, native before/after resource measurements, premerge and exact-head Linux gate. No shared Mac log or local Lean/Codex available; no shared build dispatch, release or merge. Compiler/runtime trust unchanged.
