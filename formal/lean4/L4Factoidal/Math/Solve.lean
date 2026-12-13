@@ -40,18 +40,50 @@ def occurs (x : String) : Expr → Bool
   | .sym s     => s == x
   | .app _ as  => occursL x as
   | .vec xs    => occursL x xs
-  | .mat rws   => occursRows x rws
+  | .mat rws   => rws.any (fun row => occursL x row || false)
   | _          => false
 
 def occursL (x : String) : List Expr → Bool
   | []     => false
   | h :: t => occurs x h || occursL x t
 
-def occursRows (x : String) : List (List Expr) → Bool
-  | []      => false
-  | r :: rs => occursL x r || occursRows x rs
-
 end
+
+/-- Ordered matrix row occurrence check. The explicit saturated application
+in the matrix branch is intentional: the termination checker must see the
+recursive row argument, not a partially applied recursive definition. -/
+def occursRows (x : String) (rows : List (List Expr)) : Bool :=
+  rows.any (fun row => occursL x row || false)
+
+/-- Equivalence.
+Says: no symbol occurs in an empty list of rows.
+Does not say: that arbitrary expression traversal is stack bounded. -/
+theorem occursRows_nil (x : String) : occursRows x [] = false := rfl
+
+/-- Equivalence.
+Says: the original ordered Boolean row equation is preserved.
+Does not say: that the compiler implements the traversal with bounded resources. -/
+theorem occursRows_cons (x : String) (r : List Expr) (rs : List (List Expr)) :
+    occursRows x (r :: rs) = (occursL x r || occursRows x rs) := by
+  simp [occursRows, List.any_cons]
+
+/-- Linkage.
+Says: occurrence testing on the actual matrix constructor uses the row predicate.
+Does not say: that polynomial solving is complete. -/
+theorem occurs_mat_rows (x : String) (rows : List (List Expr)) :
+    occurs x (.mat rows) = occursRows x rows := by
+  simp only [occurs, occursRows]
+
+#print axioms occursRows_nil
+#print axioms occursRows_cons
+#print axioms occurs_mat_rows
+
+#guard !occursRows "x" []
+#guard !occursRows "x" [[], [.sym "y"], []]
+#guard occurs "x" (.mat [[], [.sym "y"], [.app "f" [.sym "x"]]])
+#guard occurs "x" (.mat [[.mat [[.sym "x"]]], []])
+#guard occurs "x" (.mat (List.replicate 1024 [.sym "y"] ++ [[.sym "x"]]))
+#guard !occurs "x" (.mat (List.replicate 1024 [.sym "y"]))
 
 /-- The degree in `x` of one factor of a product, or `none` when it is not a power of `x` with a
     non-negative integer exponent and still mentions `x`. Degree 0: the factor is free of `x`. -/
