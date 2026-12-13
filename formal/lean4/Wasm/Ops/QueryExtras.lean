@@ -68,6 +68,7 @@ import L4Factoidal.OWL.RLClosureIndexed
 import L4Factoidal.RDFS.Closure
 import L4Factoidal.RDFS.RDFSPlus
 import L4Factoidal.RDF.GraphSet
+import L4Factoidal.RDF.Edition
 
 namespace L4Wasm.Ops
 
@@ -88,7 +89,7 @@ def closeDefaultGraph (entail : String) (ds : Dataset) : Except String Dataset :
   | "RDFS" | "rdfs" =>
       let g := ds.default
       .ok { ds with default :=
-        (L4Factoidal.Dataflow.rdfsReasoner (withMinimalD [])).run g }
+        (L4Factoidal.Dataflow.rdfsReasoner (Edition.datatypes .v12 .rdfs [])).run g }
   | "OWL-RL" | "owl-rl" | "owl_rl" =>
       -- `Graph.toSet`: the OWL 2 RL closure adds by structural equality, so a
       -- triple can be in it under two language-tag spellings; the queried

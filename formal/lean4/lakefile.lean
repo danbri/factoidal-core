@@ -631,7 +631,7 @@ lean_lib ClosureChecks where
              `Wasm.Ops.GpuSparql,
              `Wasm.Ops.ErrorModel, `Wasm.ErrorModelTests,
              `Wasm.Ops.Support, `Wasm.Ops.Jwe, `Wasm.Ops.FromDataset, `Wasm.Ops.Parse, `Wasm.Ops.Query,
-             `Wasm.Ops.Reason, `Wasm.Ops.Canon, `Wasm.Ops.CL,
+             `Wasm.Ops.Reason, `Wasm.Ops.ReasonSemantics, `Wasm.Ops.Canon, `Wasm.Ops.CL,
              `Wasm.Ops.Block,
              `Wasm.Ops.Store,
              `Wasm.Ops.StoreHandles, `Wasm.StorePlanGateTests,

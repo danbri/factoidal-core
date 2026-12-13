@@ -19,10 +19,9 @@ entry); output is N-Triples lines. `rounds` is telemetry counted by
 re-driving the step function with the length test
 (`Support.roundsToFixpoint`), mirroring `entry_jsoo.ml:1137`.
 
-The "RDFS" mode runs the same closure the Lean harness's RDFS regime
-path runs (`Harness/Run.lean` `closeDataset` → `Regime.rdfs.closure` →
-`RDFS.fullClosure` with the minimal datatype map and the graph's own
-`rdf:_n` slice).
+The "RDFS" mode uses the RDF 1.2 input syntax, the three mandatory
+datatypes for that edition and the graph's own `rdf:_n` slice. See
+`Wasm/Ops/ReasonSemantics.lean` for the model-theoretic guarantee.
 
 Targeted imports only — never the L4Factoidal umbrella (see
 `Wasm/Abi.lean`'s import note).
@@ -34,6 +33,7 @@ import L4Factoidal.Dataflow.GraphProjection
 import L4Factoidal.RDF.DatasetNormalizePreservation
 import L4Factoidal.Syntax.NQuads
 import L4Factoidal.RDF.Datatypes
+import L4Factoidal.RDF.Edition
 import L4Factoidal.RDFS.Closure
 import L4Factoidal.RDFS.FullClosure
 import L4Factoidal.RDFS.RDFSPlus
@@ -92,7 +92,7 @@ def owlClosureParsed (ds : Dataset) (mode : String) : String :=
     match mode with
     | "RDFS" | "rdfs" =>
         ntriplesEnvelope "nquads"
-          ((L4Factoidal.Dataflow.rdfsReasoner (withMinimalD [])).run g)
+          ((L4Factoidal.Dataflow.rdfsReasoner (Edition.datatypes .v12 .rdfs [])).run g)
     | "OWL-RL" | "owl-rl" | "owl_rl" =>
         ntriplesEnvelope "nquads" (owlRlClosureSet g)
     | _ =>
@@ -221,7 +221,7 @@ def closureEnvelopeOf (ds : Dataset) (regime : String) : String :=
 graph of `d`: the graph the envelope's `ntriplesEnvelope` call receives. -/
 def closureGraphOfRegime (regime : String) (d : Dataset) : Graph :=
   match regime with
-  | "rdfs" => (L4Factoidal.Dataflow.rdfsReasoner (withMinimalD [])).run d.default
+  | "rdfs" => (L4Factoidal.Dataflow.rdfsReasoner (Edition.datatypes .v12 .rdfs [])).run d.default
   | "owl-rl" => owlRlClosureSet d.default
   | "rho-df" => L4Factoidal.Dataflow.rhoDfReasoner.run d.default
   | _ => L4Factoidal.RDFS.rdfsPlusClosureFix d.default
@@ -254,13 +254,13 @@ not a new completeness theorem for RDFS. -/
 theorem closureStreamOf_rdfs_safe_output (ds : Dataset) (hs : ds.IsSet)
     (safe : roundTripSafe .rdf12 ds = true) (g : Graph)
     (result : closureStreamOf ds "rdfs" = .ok g) :
-    g = (L4Factoidal.Dataflow.rdfsReasoner (withMinimalD [])).run ds.default := by
+    g = (L4Factoidal.Dataflow.rdfsReasoner (Edition.datatypes .v12 .rdfs [])).run ds.default := by
   unfold closureStreamOf at result
   rw [datasetForOps_safe_eq .rdf12 ds hs safe] at result
   simp only at result
   have defaultEq : ds.normalizeSet.default = ds.default := Graph.map_lowerTags_eq_self _
   simp only [closureGraphOfRegime, defaultEq] at result
-  generalize L4Factoidal.Dataflow.rdfsReasoner (withMinimalD []) = reasoner at result ⊢
+  generalize L4Factoidal.Dataflow.rdfsReasoner (Edition.datatypes .v12 .rdfs []) = reasoner at result ⊢
   split at result
   · cases result
   · exact (Except.ok.inj result).symm
@@ -270,9 +270,9 @@ checked set inputs. Success still requires the existing serialization check. -/
 theorem closureStreamOf_rdfs_safe_sound (ds : Dataset) (hs : ds.IsSet)
     (safe : roundTripSafe .rdf12 ds = true) (g : Graph)
     (result : closureStreamOf ds "rdfs" = .ok g) :
-    (L4Factoidal.Dataflow.rdfsReasoner (withMinimalD [])).regime.Entails ds.default g := by
+    (L4Factoidal.Dataflow.rdfsReasoner (Edition.datatypes .v12 .rdfs [])).regime.Entails ds.default g := by
   rw [closureStreamOf_rdfs_safe_output ds hs safe g result]
-  exact (L4Factoidal.Dataflow.rdfsReasoner (withMinimalD [])).sound ds.default
+  exact (L4Factoidal.Dataflow.rdfsReasoner (Edition.datatypes .v12 .rdfs [])).sound ds.default
 
 /-- The actual union-to-RDFS producer preserves the exact source union and
 entails its returned closure on this checked subset. No surrounding JS graph
@@ -280,9 +280,9 @@ assignment, query, serialization transport or browser rendering is certified. -/
 theorem closureStreamOf_union_rdfs_handoff (source : Dataset) (g : Graph)
     (safe : roundTripSafe .rdf12 (L4Factoidal.Dataflow.unionDefault source).certify.val = true)
     (result : closureStreamOf (L4Factoidal.Dataflow.unionDefault source).certify.val "rdfs" = .ok g) :
-    g = (L4Factoidal.Dataflow.rdfsReasoner (withMinimalD [])).run
+    g = (L4Factoidal.Dataflow.rdfsReasoner (Edition.datatypes .v12 .rdfs [])).run
       (L4Factoidal.Dataflow.unionDefault source).certify.val.default ∧
-    (L4Factoidal.Dataflow.rdfsReasoner (withMinimalD [])).regime.Entails
+    (L4Factoidal.Dataflow.rdfsReasoner (Edition.datatypes .v12 .rdfs [])).regime.Entails
       (L4Factoidal.Dataflow.unionDefault source).certify.val.default g ∧
     ∀ t, (L4Factoidal.Dataflow.unionDefault source).certify.val.default.mem t = true ↔
       ∃ gn, source.den.graph gn t := by

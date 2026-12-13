@@ -21,7 +21,7 @@ The op reads both texts with the N-Quads reader of the reader table
 number (`Dataset.scopeDocument`: sources 0, description 1; RDF 1.1 Concepts
 section 3.4), selects the default graph and every named graph of the sources,
 takes the default graph of the description (a description with a named graph
-is refused), and returns `explainGraphOf (withMinimalD []) …` — the run of
+is refused), and returns `explainGraphOf (Edition.datatypes .v12 .rdfs []) …` — the run of
 `Dataflow.rdfsExplainGraphStage` — encoded. Blank-node labels in the output
 carry the scope prefix (`d0_`, `d1_`).
 
@@ -39,6 +39,7 @@ import Wasm.Ops.Support
 import L4Factoidal.Dataflow.Reader
 import L4Factoidal.Dataflow.ExplainGraph
 import L4Factoidal.RDF.Datatypes
+import L4Factoidal.RDF.Edition
 import L4Factoidal.Syntax.NTriples
 
 namespace L4Wasm.Ops
@@ -91,7 +92,7 @@ def explainGraphParsed (src desc : Dataset) : String :=
     let s := src.scopeDocument 0
     let d := desc.scopeDocument 1
     let sel : GraphSelection := { default := true, named := s.named.map (·.name) }
-    explainGraphEnvelope ((rdfsExplainGraphStage (withMinimalD []) sel).run (s, d.default)
+    explainGraphEnvelope ((rdfsExplainGraphStage (Edition.datatypes .v12 .rdfs []) sel).run (s, d.default)
       |>.toOption |>.getD { entailed := false, bundle := none, assumptions := [], rejection := none })
 
 /-- `explainGraph(sourcesNQuads, descriptionNQuads)`. -/
