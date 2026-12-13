@@ -581,6 +581,42 @@ try {
   const replayContinuity=checkReplayContinuity(assert,xs=>run(replayMode,statefulRequest(xs)),boundedRequests,bounded);
   boundedReplay=replayContinuity.prefixes;
   assert.deepEqual(replayContinuity,{prefixes:16,staleWitnesses:15,conflictingParents:1});
+  // A valid witness and rehashed serialized header must not hide a broken link.
+  function checkReplayParentLinks(assert, runReplay, rows, mutateParent) {
+    let wrongLinks=0, earlierLinkWins=0;
+    for(let i=0;i<rows.length;i++) {
+      const changed=rows.slice();
+      changed[i]=mutateParent(i);
+      function check(xs) {
+        const result=runReplay(xs);
+        assert.deepEqual(Object.keys(result).sort(),['failure','index','status']);
+        assert.equal(result.status,'replay-refused');
+        assert.equal(result.index,i);
+        assert.equal(result.failure.status,'indeterminate');
+        assert.equal(result.failure.reason,'header-pair-refused');
+      }
+      check(changed);
+      wrongLinks++;
+      if(i+1<rows.length) {
+        const later=changed.slice();
+        later[i+1]={...later[i+1]};
+        delete later[i+1].blockRlp;
+        check(later);
+        earlierLinkWins++;
+      }
+    }
+    return {wrongLinks,earlierLinkWins};
+  }
+  const replayParentLinks=checkReplayParentLinks(assert,xs=>run(replayMode,statefulRequest(xs)),boundedRequests,i=>{
+    const changed=structuredClone(bounded[i]);
+    const wrongParent='00'.repeat(32);
+    assert.notEqual(changed.childHeader[0],wrongParent);
+    changed.childHeader[0]=wrongParent;
+    changed.blockHash=hex(keccak(RLP.encode(changed.childHeader.map(bytes))));
+    assert.notEqual(changed.blockHash,bounded[i].blockHash);
+    return fullRequest(changed);
+  });
+  assert.deepEqual(replayParentLinks,{wrongLinks:16,earlierLinkWins:15});
   const boundedBad=structuredClone(boundedRequests);
   boundedBad[15].blockHash='00'.repeat(32);
   const boundedFailure=run(replayMode,statefulRequest(boundedBad));
@@ -744,5 +780,5 @@ try {
   assert.equal(signedSuccessorReplay,2);
   assert.equal(signedSuccessorControls,2);
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,boundedStandalone,boundedReplay,boundedControls,replayContinuity,replayRefusalMatrix,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,boundedStandalone,boundedReplay,boundedControls,replayContinuity,replayParentLinks,replayRefusalMatrix,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
