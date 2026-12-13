@@ -1,0 +1,5 @@
+# 2026-12-08: guarded G1 affine curve equation
+
+Parent #1508, `4ea9dbde5f56a99d4d59c16e64f29ef914b2dcd8`, passed 19 workflows and 95 actual certificate arithmetic reports (Lean 4.33.1). Statement-first #1436 comment 7502668408. Candidate development-only proof transports the homogeneous equation by multiplying by the sixth power of a modular inverse; the finite trace guard supplies a canonical inverse. No production source, runtime, dependency or toolchain change. Group-law and unconditional field primality remain open.
+
+Local Python direct powers/inversion and Node nested residue products/brute inverse search agree on [53144,2976,50168,1768,2333,2319]: unit inputs, valid points, off-curve inputs, wrong-Y-exponent witnesses, homogeneous nonunit cases, and invalid affine results under the nonunit zero-inverse mutation. Moduli 2..24, all canonical X/Y/Z. Model evidence only, not native Lean execution. Hosted kernel gate must report all 97 named certificate theorems. Shared premerge/Linux gate and local Lean unavailable; no merge approval.
