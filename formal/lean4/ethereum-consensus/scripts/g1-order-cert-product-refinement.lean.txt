@@ -1,0 +1,61 @@
+namespace EthereumConsensus.BLS
+
+-- Development-only exact product; never called from the client.
+private def orderCertProduct : List Nat → Nat
+  | [] => 1
+  | x :: xs => x * orderCertProduct xs
+
+private theorem orderCertMulCongr (x y u v d : Nat)
+    (hx : x%d = u%d) (hy : y%d = v%d) :
+    (x*y)%d = (u*v)%d := by
+  calc
+    (x*y)%d = ((x%d)*(y%d))%d := Nat.mul_mod _ _ _
+    _ = ((u%d)*(v%d))%d := by rw [hx, hy]
+    _ = (u*v)%d := (Nat.mul_mod _ _ _).symm
+
+/-- Kind: mathematical consequence. Says: natural-number product is
+invariant under finite list permutation. Does not say: the canonical
+nonzero residue map has already been proved a list permutation. -/
+theorem g1_order_cert_product_perm (xs ys : List Nat)
+    (h : List.Perm xs ys) : orderCertProduct xs = orderCertProduct ys := by
+  induction h with
+  | nil => rfl
+  | cons x h ih => simp only [orderCertProduct, ih]
+  | swap x y l =>
+    simp only [orderCertProduct]
+    ac_rfl
+  | trans h₁ h₂ ih₁ ih₂ => exact ih₁.trans ih₂
+
+/-- Kind: mathematical consequence. Says: extracting a common factor
+from every modularly mapped element gives the length-indexed power in
+the product residue, even for duplicates and zero. Does not say:
+cancellation or primality. -/
+theorem g1_order_cert_mapped_product (a d : Nat) (xs : List Nat) :
+    orderCertProduct (xs.map (fun x => (a*x)%d)) % d =
+      (a^xs.length * orderCertProduct xs)%d := by
+  induction xs with
+  | nil => simp [orderCertProduct]
+  | cons x xs ih =>
+    simp only [List.map_cons, orderCertProduct, List.length_cons]
+    calc
+      (((a*x)%d)*orderCertProduct (xs.map (fun x => (a*x)%d)))%d =
+          ((a*x)*(a^xs.length*orderCertProduct xs))%d :=
+        orderCertMulCongr _ _ _ _ _ (Nat.mod_mod _ _) ih
+      _ = (a^xs.length.succ*(x*orderCertProduct xs))%d := by
+        rw [Nat.pow_succ]
+        exact congrArg (fun n : Nat => n%d) (by ac_rfl)
+
+/-- Kind: mathematical consequence. Says: if the residue map is a list
+permutation, its common power times the original product has the same
+residue as that product. Does not say: the product is cancellable. -/
+theorem g1_order_cert_permutation_product (a d : Nat) (xs : List Nat)
+    (h : List.Perm (xs.map (fun x => (a*x)%d)) xs) :
+    (a^xs.length*orderCertProduct xs)%d = orderCertProduct xs%d := by
+  have hm := g1_order_cert_mapped_product a d xs
+  rw [g1_order_cert_product_perm _ _ h] at hm
+  exact hm.symm
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_product_perm
+#print axioms EthereumConsensus.BLS.g1_order_cert_mapped_product
+#print axioms EthereumConsensus.BLS.g1_order_cert_permutation_product
+end EthereumConsensus.BLS
