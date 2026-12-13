@@ -53,7 +53,7 @@ def diff (x : String) : Expr → Expr
   -- reading, and it is the only one this module can state without
   -- deciding what the term denotes. The shape is preserved.
   | .vec xs  => .vec (diffList x xs)
-  | .mat rws => .mat (rws.map (diffList x))
+  | .mat rws => .mat (rws.map (fun row => diffList x row))
   | .app "plus" args => .app "plus" (diffList x args)
   | .app "minus" args =>
       (match args with
@@ -113,10 +113,19 @@ def diff (x : String) : Expr → Expr
        | [a] => .app "divide" [diff x a, ePow (.app "cos" [a]) (.int 2)]
        | _   => diffUnknown (.app "tan" args))
   | .app fn args => diffUnknown (.app fn args)
+termination_by e => sizeOf e
+decreasing_by
+  all_goals
+    simp_wf
+    first
+    | omega
+    | (rename_i h; have := List.sizeOf_lt_of_mem h; omega)
 
 def diffList (x : String) : List Expr → List Expr
   | []     => []
   | h :: t => diff x h :: diffList x t
+termination_by es => sizeOf es
+decreasing_by all_goals simp_wf <;> omega
 
 /-- The product rule for an n-ary product: the sum over `i` of the
     product with the `i`-th factor differentiated. `pre` accumulates
@@ -125,6 +134,8 @@ def diffProd (x : String) (pre : List Expr) : List Expr → List Expr
   | []       => []
   | a :: rest =>
       .app "times" (pre ++ (diff x a :: rest)) :: diffProd x (pre ++ [a]) rest
+termination_by es => sizeOf es
+decreasing_by all_goals simp_wf <;> omega
 
 end
 
