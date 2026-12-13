@@ -53,7 +53,7 @@ def diff (x : String) : Expr → Expr
   -- reading, and it is the only one this module can state without
   -- deciding what the term denotes. The shape is preserved.
   | .vec xs  => .vec (diffList x xs)
-  | .mat rws => .mat (diffRows x rws)
+  | .mat rws => .mat (rws.map (diffList x))
   | .app "plus" args => .app "plus" (diffList x args)
   | .app "minus" args =>
       (match args with
@@ -118,11 +118,6 @@ def diffList (x : String) : List Expr → List Expr
   | []     => []
   | h :: t => diff x h :: diffList x t
 
-/-- `diffList` on each row of a matrix literal. -/
-def diffRows (x : String) : List (List Expr) → List (List Expr)
-  | []      => []
-  | r :: rs => diffList x r :: diffRows x rs
-
 /-- The product rule for an n-ary product: the sum over `i` of the
     product with the `i`-th factor differentiated. `pre` accumulates
     the factors already passed, undifferentiated. -/
@@ -132,6 +127,34 @@ def diffProd (x : String) (pre : List Expr) : List Expr → List Expr
       .app "times" (pre ++ (diff x a :: rest)) :: diffProd x (pre ++ [a]) rest
 
 end
+
+/-- Map the existing row operation in order, without a pending call for each row. -/
+def diffRows (x : String) (rows : List (List Expr)) : List (List Expr) :=
+  rows.map (diffList x)
+
+/-- The original empty-row-list equation. -/
+theorem diffRows_nil (x : String) : diffRows x [] = [] := rfl
+
+/-- The original nonempty-row-list equation, including empty and duplicate rows. -/
+theorem diffRows_cons (x : String) (row : List Expr) (rest : List (List Expr)) :
+    diffRows x (row :: rest) = diffList x row :: diffRows x rest := rfl
+
+/-- Exact ordered traversal refinement; not a bound on the row operation itself. -/
+theorem diffRows_eq_foldr (x : String) (rows : List (List Expr)) :
+    diffRows x rows = rows.foldr (fun row acc => diffList x row :: acc) [] := by
+  induction rows with
+  | nil => rfl
+  | cons row rest ih =>
+    simp only [diffRows_cons, List.foldr_cons, ih]
+
+#print axioms diffRows_nil
+#print axioms diffRows_cons
+#print axioms diffRows_eq_foldr
+
+#guard (match diff "x" (.mat [[.sym "x"], [], [.int 7, .sym "x"]]) with
+  | .mat [[.int 1], [], [.int 0, .int 1]] => true
+  | _ => false)
+
 
 /-- The derivative, normalised. -/
 def diffSimplified (x : String) (e : Expr) : Expr := simplify (diff x e)
