@@ -50,8 +50,8 @@ def clashes (rs : RuleSet) (body id : String) : Bool :=
 
 #guard (parseRuleSet owlRlCommonText).toOption.isSome
 #guard (parseRuleSet owlRlText).toOption.isSome
-#guard owlRlCommon.rules.length == 93
-#guard owlRl.rules.length == 95
+#guard owlRlCommon.rules.length == 94
+#guard owlRl.rules.length == 96
 #guard owlRl.wellFormed
 -- `inferOneLayer` is sound to use: the draft's stratification is one layer of
 -- general rules (each guard costs about 21 s in the interpreter)
@@ -169,6 +169,33 @@ def failing : List String := cases.filterMap fun c => if caseOk c then none else
 #guard failing == []
 -- no clash on the consistent case
 #guard !clashes owlRlCommon ":y a owl:AllDisjointClasses ; owl:members ( :A :A ) . :x a :A ." "cax-adc"
+
+/-! ## Class rules need a complete collection witness
+
+The same graph tests cls-oo, cls-int2, cls-uni, scm-int and scm-uni.
+The legs of a fork must be evaluated independently. -/
+
+private def collectionPrefix : String :=
+  ":D owl:intersectionOf :l . :C owl:unionOf :l . :L owl:oneOf :l . " ++
+  ":x a :D . :y a :B . :l rdf:first :A ; rdf:rest :m . :m rdf:first :B . "
+
+private def collectionResults (body : String) (head tail : Bool) : Bool :=
+  let g := ttl body
+  let start := ttl ":A a :L . :x a :A . :D rdfs:subClassOf :A . :A rdfs:subClassOf :C ."
+  let finish := ttl ":B a :L . :x a :B . :D rdfs:subClassOf :B . :B rdfs:subClassOf :C . :y a :C ."
+  !g.isEmpty && start.length == 4 && finish.length == 5 && agreesTable g &&
+    match run owlRlCommon g with
+    | .ok (ent, _) =>
+      start.all (fun t => ent.contains t == head) && finish.all (fun t => ent.contains t == tail)
+    | .error _ => false
+
+#guard collectionResults (collectionPrefix ++ ":m rdf:rest rdf:nil .") true true
+#guard collectionResults collectionPrefix false false
+#guard collectionResults (collectionPrefix ++ ":m rdf:rest :l .") false false
+#guard collectionResults (collectionPrefix ++ ":l rdf:rest rdf:nil .") true false
+#guard collectionResults
+  ":D owl:intersectionOf :l . :C owl:unionOf :l . :L owl:oneOf :l .
+   :x a :D . :y a :B . :l rdf:rest :m . :m rdf:first :B ; rdf:rest rdf:nil ." false false
 
 /-! ## cls-maxqc3 and cls-maxqc4: in `owlRl`, not in the Lean closure -/
 

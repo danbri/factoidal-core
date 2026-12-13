@@ -528,14 +528,14 @@ def clsInt1For (g : Graph) (d : Triple) : List Triple :=
 /-- **cls-int2**. -/
 def clsInt2For (g : Graph) (d : Triple) : List Triple :=
   if d.p == owlIntersectionOf then
-    (listElems g d.o (listFuel g)).flatMap (fun ci =>
+    (listSeqs g d.o (listFuel g)).flatten.flatMap (fun ci =>
       (withPredObj g rdfType d.s.toTerm).map (fun u => ⟨u.s, rdfType, ci⟩))
   else []
 
 /-- **cls-uni**. -/
 def clsUniFor (g : Graph) (d : Triple) : List Triple :=
   if d.p == owlUnionOf then
-    (listElems g d.o (listFuel g)).flatMap (fun ci =>
+    (listSeqs g d.o (listFuel g)).flatten.flatMap (fun ci =>
       (withPredObj g rdfType ci).map (fun u =>
         ⟨u.s, rdfType, d.s.toTerm⟩))
   else []
@@ -824,14 +824,14 @@ def scmHvFor (g : Graph) (d : Triple) : List Triple :=
 /-- **scm-int**. -/
 def scmIntFor (g : Graph) (d : Triple) : List Triple :=
   if d.p == owlIntersectionOf then
-    (listElems g d.o (listFuel g)).map (fun ci =>
+    (listSeqs g d.o (listFuel g)).flatten.map (fun ci =>
       ⟨d.s, rdfsSubClassOf, ci⟩)
   else []
 
 /-- **scm-uni**. -/
 def scmUniFor (g : Graph) (d : Triple) : List Triple :=
   if d.p == owlUnionOf then
-    (listElems g d.o (listFuel g)).flatMap (fun ci =>
+    (listSeqs g d.o (listFuel g)).flatten.flatMap (fun ci =>
       (asSubject ci).map (fun cis => ⟨cis, rdfsSubClassOf, d.s.toTerm⟩))
   else []
 

@@ -974,26 +974,26 @@ theorem rlHerb_conditions (hcons : ¬ Clash c) :
     rw [← toTerm_subjTerm]
     exact ListMember.there hm1 hm
   clsInt2 := by
-    intro cel y l ci h1 hlm hy
+    intro cel y l ci cs h1 hseq hmem hy
     obtain ⟨s0, o0, hm0, rfl, rfl⟩ := herb_decode (by decide) h1
-    have hm := listMem_decode hfrag hlm
+    have hld := seqIs_decode hfrag hseq
     obtain ⟨ys, oy, hmy, rfl, hoy⟩ := herb_decode (by decide) hy
     have hmy' : (⟨ys, rdfType, s0.toTerm⟩ : Triple) ∈ c := by
       rw [toTerm_subjTerm, hoy]
       exact hmy
     exact herb_encode (hcut (Derives.clsInt2
-      (fun u hu => Derives.base hu) (Derives.base hm0) hm
+      (fun u hu => Derives.base hu) (Derives.base hm0) ⟨cs, hld, hmem⟩
       (Derives.base hmy')))
   clsUni := by
-    intro cel y l ci h1 hlm hy
+    intro cel y l ci cs h1 hseq hmem hy
     obtain ⟨s0, o0, hm0, rfl, rfl⟩ := herb_decode (by decide) h1
-    have hm := listMem_decode hfrag hlm
+    have hld := seqIs_decode hfrag hseq
     obtain ⟨ys, oy, hmy, rfl, hoy⟩ := herb_decode (by decide) hy
     have hmy' : (⟨ys, rdfType, ci⟩ : Triple) ∈ c := by
       rw [hoy]
       exact hmy
     have he := herb_encode (hcut (Derives.clsUni
-      (fun u hu => Derives.base hu) (Derives.base hm0) hm
+      (fun u hu => Derives.base hu) (Derives.base hm0) ⟨cs, hld, hmem⟩
       (Derives.base hmy')))
     rw [toTerm_subjTerm] at he
     exact he
@@ -1426,21 +1426,21 @@ theorem rlHerb_conditions (hcons : ¬ Clash c) :
     rw [hx1, hx3]
     exact he
   scmInt := by
-    intro cel l ci h1 hlm
+    intro cel l ci cs h1 hseq hmem
     obtain ⟨s0, o0, hm0, rfl, rfl⟩ := herb_decode (by decide) h1
-    have hm := listMem_decode hfrag hlm
+    have hld := seqIs_decode hfrag hseq
     exact herb_encode (hcut (Derives.scmInt
-      (fun u hu => Derives.base hu) (Derives.base hm0) hm))
+      (fun u hu => Derives.base hu) (Derives.base hm0) ⟨cs, hld, hmem⟩))
   scmUni := by
-    intro cel l ci h1 hlm
+    intro cel l ci cs h1 hseq hmem
     obtain ⟨s0, o0, hm0, rfl, rfl⟩ := herb_decode (by decide) h1
-    have hm := listMem_decode hfrag hlm
-    obtain ⟨n, hmf⟩ := listMember_object_backed hm
+    have hld := seqIs_decode hfrag hseq
+    obtain ⟨n, hmf⟩ := listMember_object_backed (hld.member hmem)
     obtain ⟨ocs, hocs⟩ := frag_obj_subject hfrag hmf
     rw [show (⟨n, rdfFirst, ci⟩ : Triple).o = ci from rfl] at hocs
     subst hocs
     have he := herb_encode (hcut (Derives.scmUni
-      (fun u hu => Derives.base hu) (Derives.base hm0) hm))
+      (fun u hu => Derives.base hu) (Derives.base hm0) ⟨cs, hld, hmem⟩))
     rw [toTerm_subjTerm] at he ⊢
     exact he
   eqDiffSym := by

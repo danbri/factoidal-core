@@ -130,15 +130,11 @@ the table; a consequence of the term algebra underneath it.
    s.toTerm`) and the second needs no hypothesis, which keeps the
    constructors readable and the proofs one step shorter.
 
-3. **The LIST[...] premise becomes two relations.** `ListMember g head
-   t` — "t is a member of the rdf:first/rdf:rest collection headed by
-   `head`" — is what the rows needing SOME member use (cls-int2,
-   cls-uni, scm-int, scm-uni, cax-adc). `ListDenotes g head
-   elems` — "the collection headed by `head` is exactly `elems`" — is
-   what the rows needing the WHOLE sequence use (cls-int1, cls-oo, prp-spo2,
-   prp-key). Both read premises from `g` directly, as the F*
-   `owl_list_denotes` does; only triple premises are lifted to
-   `Derives`.
+3. **The LIST[...] premise.** cls-int1, cls-int2, cls-uni, cls-oo,
+   scm-int, scm-uni, prp-spo2 and prp-key use complete sequences.
+   `ListDenotes` is the finite, nil-guarded presentation related below
+   to `Collection`. cax-adc and several clash rows still use the weaker
+   reachability relation `ListMember`.
 
 4. **cax-adc: distinct TERMS, not distinct POSITIONS.** The F*
    `two_distinct_members` says ci and cj occur at different INDICES of
@@ -154,7 +150,7 @@ shape and what is and is not claimed.
 import L4Factoidal.RDF.Graph
 import L4Factoidal.RDF.Datatypes
 import L4Factoidal.XSD.ValueSpaceTheorems
-import L4Factoidal.OWL.Vocabulary
+import L4Factoidal.OWL.RLCollection
 import L4Factoidal.XSD.Facets
 
 namespace L4Factoidal.OWL.RL
@@ -185,9 +181,8 @@ theorem toSubject?_eq_some_iff {t : Term} {s : Subject} :
 RDF 1.1 Schema §5.1: a collection is an rdf:first/rdf:rest chain
 terminated by rdf:nil. -/
 
-/-- `ListMember g head e` — `e` is a member of the collection headed by
-`head`. The relation the rows needing SOME list member read. A cyclic
-chain still has members; only `ListDenotes` insists on termination. -/
+/-- Reachability of an rdf:first value by zero or more rdf:rest edges.
+This holds even for dangling and purely cyclic prefixes. -/
 inductive ListMember (g : Graph) : Term → Term → Prop where
   /-- The head cell's own `rdf:first` value is a member. -/
   | here {node : Subject} {e : Term}
@@ -199,18 +194,10 @@ inductive ListMember (g : Graph) : Term → Term → Prop where
       (h : ListMember g tail e) :
       ListMember g node.toTerm e
 
-/-- `ListDenotes g head elems` — the collection headed by `head` is
-EXACTLY the sequence `elems`. Port of the F* `owl_list_denotes`: a
-cyclic or rdf:nil-less chain denotes nothing.
-
-The `hnil` side condition on `cons` says a non-empty collection is not
-headed by `rdf:nil`. RDF Schema §5.1 gives `rdf:nil` one meaning — the
-empty list — so a graph that also hangs an `rdf:first` off it is
-malformed, and reading it as a non-empty collection is not a reading
-worth having. The F* `owl_list_denotes` omits the guard and so admits
-both readings of such a graph; this port takes the one the executable
-walk takes, which is what makes spec and engine agree in BOTH
-directions (`listSeqs_sound` and `exists_fuel_listSeqs`). -/
+/-- A finite enumeration presents a complete reading. The engine
+stops at rdf:nil even if the graph gives rdf:nil additional outgoing
+edges. The reverse implication to this guarded relation requires a
+side condition, made explicit in `listDenotes_iff_collection`. -/
 inductive ListDenotes (g : Graph) : Term → List Term → Prop where
   | nil : ListDenotes g (Term.iri rdfNil) []
   | cons {node : Subject} {e tail : Term} {rest : List Term}
@@ -219,6 +206,25 @@ inductive ListDenotes (g : Graph) : Term → List Term → Prop where
       (hr : (⟨node, rdfRest, tail⟩ : Triple) ∈ g)
       (ht : ListDenotes g tail rest) :
       ListDenotes g node.toTerm (e :: rest)
+
+theorem ListDenotes.collection {g : Graph} {l : Term} {ys : List Term}
+    (h : ListDenotes g l ys) : Collection (.ofList g) l ys := by
+  induction h with
+  | nil => exact .nil
+  | cons _ hf hr _ ih => exact .cons hf hr ih
+
+/-- The guarded presentation is exact when rdf:nil has no rdf:first.
+This theorem concerns the relation, independently of traversal fuel. -/
+theorem listDenotes_iff_collection {g : Graph} (ok : ∀ t ∈ g, t.p = rdfFirst → t.s.toTerm ≠ .iri rdfNil)
+    (l : Term) (ys : List Term) : ListDenotes g l ys ↔ Collection (.ofList g) l ys := by
+  refine ⟨ListDenotes.collection, ?_⟩
+  intro h
+  induction h with
+  | nil => exact .nil
+  | cons hf hr _ ih => exact .cons (ok _ hf rfl) hf hr ih
+
+#print axioms ListDenotes.collection
+#print axioms listDenotes_iff_collection
 
 /-- Conformance. Says: every member of a complete sequence can be reached
 by following `rdf:rest` and `rdf:first`. Does not say: every reachable
@@ -700,8 +706,8 @@ inductive TtRep (x y : WfIri) : Term → Term → Prop where
 /-! ## The derivation relation
 
 `Derives g t` — "graph `g` OWL 2 RL/RDF-derives triple `t`". Base case
-is LIST membership (`t ∈ g`), which is exact; the engine's coarser
-`Triple.eqb` never enters a specification relation. -/
+is membership in the finite presentation (`t ∈ g`). Term equality
+agrees with the executable comparison by `Triple.eqb_iff_eq`. -/
 
 inductive Derives (g : Graph) : Triple → Prop where
   /-- Every asserted triple is derivable. -/
@@ -898,11 +904,11 @@ inductive Derives (g : Graph) : Triple → Prop where
   /-- **cls-int2** — `T(?c, owl:intersectionOf, ?x)
   LIST[?x, ?c1, ..., ?cn] T(?y, rdf:type, ?c) |
   T(?y, rdf:type, ?c1) ... T(?y, rdf:type, ?cn)`. `t` is any one of
-  the n conclusions, so its class is SOME list member. -/
+  the n conclusions, so its class must occur in a complete reading. -/
   | clsInt2 {c y : Subject} {lst ci : Term} {gc : Graph}
       (hgc : ∀ u, u ∈ gc → Derives g u)
       (hdecl : Derives g ⟨c, owlIntersectionOf, lst⟩)
-      (hmem : ListMember gc lst ci)
+      (hmem : ∃ cs, ListDenotes gc lst cs ∧ ci ∈ cs)
       (hy : Derives g ⟨y, rdfType, c.toTerm⟩) :
       Derives g ⟨y, rdfType, ci⟩
   /-- **cls-uni** — `T(?c, owl:unionOf, ?x) LIST[?x, ?c1, ..., ?cn]
@@ -910,7 +916,7 @@ inductive Derives (g : Graph) : Triple → Prop where
   | clsUni {c y : Subject} {lst ci : Term} {gc : Graph}
       (hgc : ∀ u, u ∈ gc → Derives g u)
       (hdecl : Derives g ⟨c, owlUnionOf, lst⟩)
-      (hmem : ListMember gc lst ci)
+      (hmem : ∃ cs, ListDenotes gc lst cs ∧ ci ∈ cs)
       (hy : Derives g ⟨y, rdfType, ci⟩) :
       Derives g ⟨y, rdfType, c.toTerm⟩
   /-- **cls-svf1** — `T(?x, owl:someValuesFrom, ?y)
@@ -1180,14 +1186,14 @@ inductive Derives (g : Graph) : Triple → Prop where
   | scmInt {c : Subject} {lst ci : Term} {gc : Graph}
       (hgc : ∀ u, u ∈ gc → Derives g u)
       (hdecl : Derives g ⟨c, owlIntersectionOf, lst⟩)
-      (hmem : ListMember gc lst ci) :
+      (hmem : ∃ cs, ListDenotes gc lst cs ∧ ci ∈ cs) :
       Derives g ⟨c, rdfsSubClassOf, ci⟩
   /-- **scm-uni** — `T(?c, owl:unionOf, ?x) LIST[?x, ?c1, ..., ?cn] |
   T(?c1, rdfs:subClassOf, ?c) ...`. -/
   | scmUni {c cis : Subject} {lst : Term} {gc : Graph}
       (hgc : ∀ u, u ∈ gc → Derives g u)
       (hdecl : Derives g ⟨c, owlUnionOf, lst⟩)
-      (hmem : ListMember gc lst cis.toTerm) :
+      (hmem : ∃ cs, ListDenotes gc lst cs ∧ cis.toTerm ∈ cs) :
       Derives g ⟨cis, rdfsSubClassOf, c.toTerm⟩
 
   -- ===================================================================

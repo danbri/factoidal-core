@@ -28,11 +28,12 @@ Each rule carries its table id in a `#` comment. `OwlRlDiff.lean` compares
    filters the evaluation graph holds RDF triples only, and the rule set
    derives what `OWL.RL.Derives` derives for these rows.
 2. **RDF collections** (`LIST[...]` in the table). SPARQL-RL has the path
-   operators `/` and `^`, and no `*`. Two helper relations walk a list with
+   operators `/` and `^`, and no `*`. Three helper relations walk a list with
    recursive rules, in the helper namespace `h:` (`urn:x-factoidal:owlrl#`):
-   * `?l h:member ?e`: `?e` is the `rdf:first` of a cell reachable from the
-     cell `?l` through `rdf:rest` (cls-int2, cls-uni, cls-oo, scm-int,
-     scm-uni);
+   * `?l h:member ?e` requires a reading from `?l` to `rdf:nil` that
+     contains `?e` (cls-int2, cls-uni, cls-oo, scm-int, scm-uni). The
+     three clauses mirror `Unified.seqMember_iff_least`. A complete
+     nonempty tail licenses the head and its own members.
    * `?l h:allTypes ?y`: `?y` has `rdf:type` every member of the
      well-formed list from cell `?l` to `rdf:nil` (cls-int1);
    * `?l h:cell ?c`: `?c` is a cell of the list headed by `?l`, for the
@@ -328,8 +329,9 @@ RULE { ?ci rdfs:subClassOf ?c } WHERE {
 
 def listRules : String := "
 # h:member, for cls-int2, cls-uni, cls-oo, scm-int, scm-uni
-RULE { ?l h:member ?e } WHERE { ?l rdf:first ?e }
-RULE { ?l h:member ?e } WHERE { ?l rdf:rest ?r . ?r h:member ?e }
+RULE { ?l h:member ?e } WHERE { ?l rdf:first ?e ; rdf:rest rdf:nil }
+RULE { ?l h:member ?e } WHERE { ?l rdf:first ?e ; rdf:rest ?r . ?r h:member ?x }
+RULE { ?l h:member ?x } WHERE { ?l rdf:first ?e ; rdf:rest ?r . ?r h:member ?x }
 # h:allTypes, for cls-int1: a reading of the list from ?l to rdf:nil
 RULE { ?l h:allTypes ?y } WHERE { ?l rdf:first ?c ; rdf:rest rdf:nil . ?y rdf:type ?c }
 RULE { ?l h:allTypes ?y } WHERE { ?l rdf:first ?c ; rdf:rest ?r . ?r h:allTypes ?y . ?y rdf:type ?c }
@@ -411,7 +413,7 @@ def clashes (inferred : Graph) : List String :=
 /-! ## Evaluation with the stratification computed once
 
 `RuleSet.infer` computes the dependency graph and the strata on every call.
-For the 93 rules of `owlRlCommon` (95 of `owlRl`) that costs about 21 s in the Lean interpreter (the
+For the 94 rules of `owlRlCommon` (96 of `owlRl`) that costs about 21 s in the Lean interpreter (the
 `#guard`s) for a few milliseconds of evaluation. Every rule here is a
 general rule with no `NOT` and no group element (decision 1 to 3), so the
 draft's stratification gives one layer that holds every rule; the

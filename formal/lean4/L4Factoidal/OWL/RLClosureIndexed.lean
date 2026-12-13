@@ -441,13 +441,13 @@ def clsInt1ForS (s : Store) (d : Triple) : List Triple :=
 
 def clsInt2ForS (s : Store) (d : Triple) : List Triple :=
   if d.p == owlIntersectionOf then
-    (listElemsS s d.o (listFuel s.graph)).flatMap (fun ci =>
+    (listSeqsS s d.o (listFuel s.graph)).flatten.flatMap (fun ci =>
       (s.withPredObj rdfType d.s.toTerm).map (fun u => ⟨u.s, rdfType, ci⟩))
   else []
 
 def clsUniForS (s : Store) (d : Triple) : List Triple :=
   if d.p == owlUnionOf then
-    (listElemsS s d.o (listFuel s.graph)).flatMap (fun ci =>
+    (listSeqsS s d.o (listFuel s.graph)).flatten.flatMap (fun ci =>
       (s.withPredObj rdfType ci).map (fun u =>
         ⟨u.s, rdfType, d.s.toTerm⟩))
   else []
@@ -686,13 +686,13 @@ def scmHvForS (s : Store) (d : Triple) : List Triple :=
 
 def scmIntForS (s : Store) (d : Triple) : List Triple :=
   if d.p == owlIntersectionOf then
-    (listElemsS s d.o (listFuel s.graph)).map (fun ci =>
+    (listSeqsS s d.o (listFuel s.graph)).flatten.map (fun ci =>
       ⟨d.s, rdfsSubClassOf, ci⟩)
   else []
 
 def scmUniForS (s : Store) (d : Triple) : List Triple :=
   if d.p == owlUnionOf then
-    (listElemsS s d.o (listFuel s.graph)).flatMap (fun ci =>
+    (listSeqsS s d.o (listFuel s.graph)).flatten.flatMap (fun ci =>
       (asSubject ci).map (fun cis => ⟨cis, rdfsSubClassOf, d.s.toTerm⟩))
   else []
 
@@ -1204,12 +1204,12 @@ theorem clsInt1ForS_ofGraph (g : Graph) : clsInt1ForS (Store.ofGraph g) = clsInt
 theorem clsInt2ForS_ofGraph (g : Graph) : clsInt2ForS (Store.ofGraph g) = clsInt2For g := by
   funext d
   unfold clsInt2ForS clsInt2For
-  rw [listElemsS_ofGraph]
+  rw [listSeqsS_ofGraph]
   rfl
 theorem clsUniForS_ofGraph (g : Graph) : clsUniForS (Store.ofGraph g) = clsUniFor g := by
   funext d
   unfold clsUniForS clsUniFor
-  rw [listElemsS_ofGraph]
+  rw [listSeqsS_ofGraph]
   rfl
 theorem clsSvf1ForS_ofGraph (g : Graph) : clsSvf1ForS (Store.ofGraph g) = clsSvf1For g := rfl
 theorem clsSvf2ForS_ofGraph (g : Graph) : clsSvf2ForS (Store.ofGraph g) = clsSvf2For g := rfl
@@ -1263,12 +1263,12 @@ theorem scmHvForS_ofGraph (g : Graph) :
 theorem scmIntForS_ofGraph (g : Graph) : scmIntForS (Store.ofGraph g) = scmIntFor g := by
   funext d
   unfold scmIntForS scmIntFor
-  rw [listElemsS_ofGraph]
+  rw [listSeqsS_ofGraph]
   rfl
 theorem scmUniForS_ofGraph (g : Graph) : scmUniForS (Store.ofGraph g) = scmUniFor g := by
   funext d
   unfold scmUniForS scmUniFor
-  rw [listElemsS_ofGraph]
+  rw [listSeqsS_ofGraph]
   rfl
 
 -- The `[ext]` rows. Only the two that call a recursive walker

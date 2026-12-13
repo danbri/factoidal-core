@@ -24,14 +24,11 @@ The table is built ROW-FAMILY-WISE, not as one monolith:
   length (`spo2Rule m`, `keyRule m` at length `m + 1`), with the
   `rdf:first`/`rdf:rest` walk and the chain or shared-value premises
   flattened into `m + 1`-many body atoms and the last cell resting at
-  `rdf:nil`. The seven other collection rows (cls-int1/2, cls-uni,
-  cls-oo, scm-int, scm-uni, cax-adc-dw) go through the reserved
-  `urn:cl:def:listMember` and `urn:cl:def:typedAllMembers` helper
-  predicates that `RLSemantics.lean` introduces, whose two Horn axioms
-  each replace the per-length family. For cls-oo this schema therefore
-  imposes a stronger condition than the Profiles rule: it also fires on
-  a list prefix without a terminating `rdf:nil`. The bridge below uses
-  only the complete-sequence instances.
+  `rdf:nil`. For cls-int2, cls-uni, cls-oo, scm-int and scm-uni,
+  the three `uSeqMem` clauses below propagate members from a terminating
+  reading only. No partial branch can borrow a witness from another
+  branch. cls-int1 uses `uTypedAll`. The cax-adc-dw extension and clash
+  rows still use `uListMem` reachability.
 * **Clash rows** — falsity-headed, so NOT `DRule`s (a `DatalogProgram`
   is definite by construction). Each is a universally closed negated
   conjunction, in the `dExclusionSchema` / `rangeClashSchema` pattern
@@ -117,16 +114,59 @@ theorem rlRowFires {i : CL.Interp} {S : Schema} (hS : SatisfiesSchema i S)
 
 /-! ## The plain Horn rows -/
 
+/-- The helper for the five class and schema rows lives in the reserved
+namespace. The existing reachability helper remains separate. -/
+def uSeqMem : WfIri := ⟨"urn:cl:def:sequenceMember", by decide⟩
+
+/-- The final cell, the head of a longer reading, and its inherited
+members. Both head and tail rules require a complete nonempty tail. -/
+structure SeqMemberClosed (i : RDF.Interp) (mem : i.idom → i.idom → Prop) : Prop where
+  last : ∀ l e, i.iext (i.iIri rdfFirst) l e → i.iext (i.iIri rdfRest) l (i.iIri rdfNil) → mem l e
+  head : ∀ l e m x, i.iext (i.iIri rdfFirst) l e → i.iext (i.iIri rdfRest) l m → mem m x → mem l e
+  tail : ∀ l e m x, i.iext (i.iIri rdfFirst) l e → i.iext (i.iIri rdfRest) l m → mem m x → mem l x
+
+/-- The least relation closed under these three implications is exactly
+membership in some complete sequence. An arbitrary Horn model can give
+the private predicate a larger extension. -/
+theorem seqMember_iff_least (i : RDF.Interp) (l x : i.idom) :
+    (∃ ys, SeqIs i l ys ∧ x ∈ ys) ↔
+      ∀ mem, SeqMemberClosed i mem → mem l x := by
+  constructor
+  · rintro ⟨ys, seq, hx⟩ mem h
+    induction ys generalizing l x with
+    | nil => cases hx
+    | cons e es ih =>
+      obtain ⟨m, hf, hr, rest⟩ := seq
+      rcases List.mem_cons.mp hx with rfl | hx
+      · cases es with
+        | nil =>
+          change m = i.iIri rdfNil at rest
+          exact h.last _ _ hf (rest ▸ hr)
+        | cons y ys => exact h.head _ _ _ y hf hr (ih _ _ rest List.mem_cons_self)
+      · exact h.tail _ _ _ x hf hr (ih _ _ rest hx)
+  · intro h
+    apply h (fun m e => ∃ ys, SeqIs i m ys ∧ e ∈ ys)
+    constructor
+    · intro m e hf hr
+      exact ⟨[e], ⟨_, hf, hr, rfl⟩, List.mem_cons_self⟩
+    · rintro m e n y hf hr ⟨ys, rest, _⟩
+      exact ⟨e :: ys, ⟨n, hf, hr, rest⟩, List.mem_cons_self⟩
+    · rintro m e n y hf hr ⟨ys, rest, hy⟩
+      exact ⟨e :: ys, ⟨n, hf, hr, rest⟩, List.mem_cons_of_mem _ hy⟩
+
+#print axioms seqMember_iff_least
+
 /-- One identifier per plain Horn row of the OWL 2 RL/RDF tables
 (https://www.w3.org/TR/owl2-profiles/#Reasoning_in_OWL_2_RL_and_RDF_Graphs_using_Rules,
-Tables 4-9), plus the `[ext]` rows `RLRules.lean` adds and the two
-reserved helper-predicate axioms of `RLSemantics.lean`. -/
+Tables 4-9), plus the `[ext]` rows `RLRules.lean` adds and the
+reserved helper predicates for collection premises. -/
 inductive RlRowId where
   | eqRefS | eqRefO | eqSym | eqTrans | eqRepS | eqRepP | eqRepO
   | prpDom | prpRng | prpFp | prpIfp | prpSymp | prpTrp
   | prpSpo1 | prpEqp1 | prpEqp2 | prpInv1 | prpInv2
   | clsThing | clsNothing1 | clsInt1
   | typedAllBase | typedAllStep | listMemBase | listMemStep
+  | seqMemLast | seqMemHead | seqMemTail
   | clsInt2 | clsUni | clsSvf1 | clsSvf2 | clsAvf | clsHv1 | clsHv2
   | clsHs1 | clsHs2
   | clsMaxc2
@@ -221,13 +261,24 @@ def rlRowRule : RlRowId → DRule
   | .listMemStep => ⟨dbin (dk uListMem) (.v "l") (.v "e"),
       [dbin (dk rdfRest) (.v "l") (.v "m"),
        dbin (dk uListMem) (.v "m") (.v "e")]⟩
+  | .seqMemLast => ⟨dbin (dk uSeqMem) (.v "l") (.v "e"),
+      [dbin (dk rdfFirst) (.v "l") (.v "e"),
+       dbin (dk rdfRest) (.v "l") (dk rdfNil)]⟩
+  | .seqMemHead => ⟨dbin (dk uSeqMem) (.v "l") (.v "e"),
+      [dbin (dk rdfFirst) (.v "l") (.v "e"),
+       dbin (dk rdfRest) (.v "l") (.v "m"),
+       dbin (dk uSeqMem) (.v "m") (.v "x")]⟩
+  | .seqMemTail => ⟨dbin (dk uSeqMem) (.v "l") (.v "x"),
+      [dbin (dk rdfFirst) (.v "l") (.v "e"),
+       dbin (dk rdfRest) (.v "l") (.v "m"),
+       dbin (dk uSeqMem) (.v "m") (.v "x")]⟩
   | .clsInt2 => ⟨dtyp (.v "y") (.v "d"),
       [dbin (dk owlIntersectionOf) (.v "c") (.v "l"),
-       dbin (dk uListMem) (.v "l") (.v "d"),
+       dbin (dk uSeqMem) (.v "l") (.v "d"),
        dtyp (.v "y") (.v "c")]⟩
   | .clsUni => ⟨dtyp (.v "y") (.v "c"),
       [dbin (dk owlUnionOf) (.v "c") (.v "l"),
-       dbin (dk uListMem) (.v "l") (.v "d"),
+       dbin (dk uSeqMem) (.v "l") (.v "d"),
        dtyp (.v "y") (.v "d")]⟩
   | .clsSvf1 => ⟨dtyp (.v "u") (.v "x"),
       [dbin (dk owlSomeValuesFrom) (.v "x") (.v "z"),
@@ -253,7 +304,7 @@ def rlRowRule : RlRowId → DRule
        dbin (.v "p") (.v "u") (.v "y")]⟩
   | .clsOo => ⟨dtyp (.v "y") (.v "c"),
       [dbin (dk owlOneOf) (.v "c") (.v "l"),
-       dbin (dk uListMem) (.v "l") (.v "y")]⟩
+       dbin (dk uSeqMem) (.v "l") (.v "y")]⟩
   | .caxSco => ⟨dtyp (.v "x") (.v "d"),
       [dbin (dk rdfsSubClassOf) (.v "c") (.v "d"),
        dtyp (.v "x") (.v "c")]⟩
@@ -343,10 +394,10 @@ def rlRowRule : RlRowId → DRule
        dbin (dk rdfsSubPropertyOf) (.v "p1") (.v "p2")]⟩
   | .scmInt => ⟨dbin (dk rdfsSubClassOf) (.v "c") (.v "d"),
       [dbin (dk owlIntersectionOf) (.v "c") (.v "l"),
-       dbin (dk uListMem) (.v "l") (.v "d")]⟩
+       dbin (dk uSeqMem) (.v "l") (.v "d")]⟩
   | .scmUni => ⟨dbin (dk rdfsSubClassOf) (.v "d") (.v "c"),
       [dbin (dk owlUnionOf) (.v "c") (.v "l"),
-       dbin (dk uListMem) (.v "l") (.v "d")]⟩
+       dbin (dk uSeqMem) (.v "l") (.v "d")]⟩
   | .eqDiffSym => ⟨dbin (dk owlDifferentFrom) (.v "y") (.v "x"),
       [dbin (dk owlDifferentFrom) (.v "x") (.v "y")]⟩
   | .pdwToDiff => ⟨dbin (dk owlDifferentFrom) (.v "a") (.v "b"),
@@ -668,8 +719,42 @@ theorem cond_listMemStep : RlCondListMemStep (restrictInterp i) := by
   · exact h1
   · exact h2
 
+theorem cond_seqMem : SeqMemberClosed (restrictInterp i)
+    ((restrictInterp i).iext ((restrictInterp i).iIri uSeqMem)) where
+  last l e hf hr := by
+    refine rlRowAt hS .seqMemLast (vals i [("l", l), ("e", e)]) ?_
+    intro a ha
+    simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl
+    · exact hf
+    · exact hr
+  head l e m x hf hr hx := by
+    refine rlRowAt hS .seqMemHead (vals i [("l", l), ("e", e), ("m", m), ("x", x)]) ?_
+    intro a ha
+    simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl | rfl
+    · exact hf
+    · exact hr
+    · exact hx
+  tail l e m x hf hr hx := by
+    refine rlRowAt hS .seqMemTail (vals i [("l", l), ("e", e), ("m", m), ("x", x)]) ?_
+    intro a ha
+    simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl | rfl
+    · exact hf
+    · exact hr
+    · exact hx
+
+theorem seqMem_of_seqIs {l x : i.dom} {ys : List i.dom}
+    (hs : SeqIs (restrictInterp i) l ys) (hm : x ∈ ys) :
+    (restrictInterp i).iext ((restrictInterp i).iIri uSeqMem) l x :=
+  (seqMember_iff_least _ _ _).mp ⟨ys, hs, hm⟩ _ (cond_seqMem hS)
+
+#print axioms seqMem_of_seqIs
+
 theorem cond_clsInt2 : RlCondClsInt2 (restrictInterp i) := by
-  intro cc y l ci h1 h2 h3
+  intro cc y l ci cs h1 hs hm h3
+  have h2 := seqMem_of_seqIs hS hs hm
   refine rlRowAt hS .clsInt2 (vals i [("c", cc), ("l", l), ("d", ci), ("y", y)]) ?_
   intro a ha
   simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha
@@ -679,7 +764,8 @@ theorem cond_clsInt2 : RlCondClsInt2 (restrictInterp i) := by
   · exact h3
 
 theorem cond_clsUni : RlCondClsUni (restrictInterp i) := by
-  intro cc y l ci h1 h2 h3
+  intro cc y l ci cs h1 hs hm h3
+  have h2 := seqMem_of_seqIs hS hs hm
   refine rlRowAt hS .clsUni (vals i [("c", cc), ("l", l), ("d", ci), ("y", y)]) ?_
   intro a ha
   simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha
@@ -784,15 +870,7 @@ theorem cond_clsMaxc2 : RlCondClsMaxc2 (restrictInterp i) := by
 
 theorem cond_clsOo : RlCondClsOo (restrictInterp i) := by
   intro cc l yi ys h1 hs hm
-  have h2 : (restrictInterp i).iext ((restrictInterp i).iIri uListMem) l yi := by
-    clear h1
-    induction ys generalizing l with
-    | nil => cases hm
-    | cons e es ih =>
-      obtain ⟨tail, hf, hr, ht⟩ := hs
-      rcases List.mem_cons.mp hm with rfl | hm
-      · exact cond_listMemBase hS _ _ hf
-      · exact cond_listMemStep hS _ _ _ hr (ih tail ht hm)
+  have h2 := seqMem_of_seqIs hS hs hm
   refine rlRowAt hS .clsOo (vals i [("c", cc), ("l", l), ("y", yi)]) ?_
   intro a ha
   simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha
@@ -1062,7 +1140,8 @@ theorem cond_scmHv : RlCondScmHv (restrictInterp i) := by
   · exact h5
 
 theorem cond_scmInt : RlCondScmInt (restrictInterp i) := by
-  intro cc l ci h1 h2
+  intro cc l ci cs h1 hs hm
+  have h2 := seqMem_of_seqIs hS hs hm
   refine rlRowAt hS .scmInt (vals i [("c", cc), ("l", l), ("d", ci)]) ?_
   intro a ha
   simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha
@@ -1071,7 +1150,8 @@ theorem cond_scmInt : RlCondScmInt (restrictInterp i) := by
   · exact h2
 
 theorem cond_scmUni : RlCondScmUni (restrictInterp i) := by
-  intro cc l ci h1 h2
+  intro cc l ci cs h1 hs hm
+  have h2 := seqMem_of_seqIs hS hs hm
   refine rlRowAt hS .scmUni (vals i [("c", cc), ("l", l), ("d", ci)]) ?_
   intro a ha
   simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha

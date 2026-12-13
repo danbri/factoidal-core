@@ -501,6 +501,46 @@ private theorem closureScan_eq (fuel : Nat) : ∀ g : Graph, closureScan g fuel 
       · rfl
       · exact ih _
 
+-- OWL 2 Profiles §4.3. A partial list cannot justify an intersection
+-- or union conclusion. Include the two declarations and both candidate
+-- type premises in the same graph, with different declaration subjects.
+private def classListPrefix : Graph :=
+  [⟨S cD, owlIntersectionOf, O lc1⟩, ⟨S cC, owlUnionOf, O lc1⟩,
+   ⟨S iX, rdfType, O cD⟩, ⟨S iY, rdfType, O cB⟩,
+   ⟨S lc1, rdfFirst, O cA⟩, ⟨S lc1, rdfRest, O lc2⟩, ⟨S lc2, rdfFirst, O cB⟩]
+
+private def classListCycle : Graph := ⟨S lc2, rdfRest, O lc1⟩ :: classListPrefix
+private def classListEnd : Graph := ⟨S lc2, rdfRest, O rdfNil⟩ :: classListPrefix
+
+private def classResults : Graph :=
+  [⟨S iX, rdfType, O cA⟩, ⟨S iY, rdfType, O cC⟩,
+   ⟨S cD, rdfsSubClassOf, O cB⟩, ⟨S cA, rdfsSubClassOf, O cC⟩]
+
+private def classResultsHold (g : Graph) (expected : Bool) : Bool :=
+  let sat := closureScan g 1
+  classResults.all fun t => memB sat t == expected
+
+#guard classResultsHold classListEnd true
+#guard classResultsHold classListPrefix false
+#guard classResultsHold classListCycle false
+
+-- One complete branch [A] and one incomplete branch [A,B,...]. The
+-- incomplete branch must not gain a witness from the other branch.
+private def classListFork : Graph := ⟨S lc1, rdfRest, O rdfNil⟩ :: classListPrefix
+
+#guard derives classListFork 1 ⟨S iX, rdfType, O cA⟩
+#guard derives classListFork 1 ⟨S cA, rdfsSubClassOf, O cC⟩
+#guard !derives classListFork 1 ⟨S iX, rdfType, O cB⟩
+#guard !derives classListFork 1 ⟨S iY, rdfType, O cC⟩
+#guard !derives classListFork 1 ⟨S cD, rdfsSubClassOf, O cB⟩
+#guard !derives classListFork 1 ⟨S cB, rdfsSubClassOf, O cC⟩
+
+-- The same set presented in a different order, with a repeated arc.
+#guard classResultsHold (⟨S lc2, rdfRest, O rdfNil⟩ :: classListEnd.reverse) true
+
+#guard [classListEnd, classListPrefix, classListCycle, classListFork].all fun g =>
+  indexedClosure g 1 == closureScan g 1 && indexedClosureSN g 1 == closureScan g 1
+
 #guard indexedClosure gEq 4 == closureScan gEq 4
 #guard indexedClosure gTrp 4 == closureScan gTrp 4
 #guard indexedClosure gSymp 3 == closureScan gSymp 3

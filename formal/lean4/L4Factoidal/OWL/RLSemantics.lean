@@ -452,7 +452,8 @@ theorem derives_irisNonReserved {g : Graph} (hg : RlReservedFree g)
       exact tin_mk (typesAll_subjIris ihgc ht hne) (by decide)
         (sin_toTerm (tin_s ih))
   | clsInt2 _ _ hm _ ihgc ih1 ih2 =>
-      exact tin_mk (tin_s ih2) (by decide) (listMember_termIris ihgc hm)
+      obtain ⟨_, hseq, hm⟩ := hm
+      exact tin_mk (tin_s ih2) (by decide) (listMember_termIris ihgc (hseq.member hm))
   | clsUni _ _ hm _ ihgc ih1 ih2 =>
       exact tin_mk (tin_s ih2) (by decide) (sin_toTerm (tin_s ih1))
   | clsSvf1 _ _ _ _ ih1 ih2 ih3 ih4 =>
@@ -513,9 +514,11 @@ theorem derives_irisNonReserved {g : Graph} (hg : RlReservedFree g)
   | scmHv _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
       exact tin_mk (tin_s ih1) (by decide) (sin_toTerm (tin_s ih3))
   | scmInt _ _ hm ihgc ih =>
-      exact tin_mk (tin_s ih) (by decide) (listMember_termIris ihgc hm)
+      obtain ⟨_, hseq, hm⟩ := hm
+      exact tin_mk (tin_s ih) (by decide) (listMember_termIris ihgc (hseq.member hm))
   | scmUni _ _ hm ihgc ih =>
-      exact tin_mk (sin_of_toTerm (listMember_termIris ihgc hm)) (by decide)
+      obtain ⟨_, hseq, hm⟩ := hm
+      exact tin_mk (sin_of_toTerm (listMember_termIris ihgc (hseq.member hm))) (by decide)
         (sin_toTerm (tin_s ih))
   | eqDiffSym _ ih =>
       exact tin_mk (sin_of_toTerm (tin_o ih)) (by decide) (sin_toTerm (tin_s ih))
@@ -803,15 +806,15 @@ def RlCondListMemStep : Prop :=
   ∀ l l' e : i.idom, i.iext (i.iIri rdfRest) l l' →
     i.iext (i.iIri uListMem) l' e → i.iext (i.iIri uListMem) l e
 
-/-- **cls-int2**, through `uListMem`. -/
+/-- **cls-int2**, for one complete sequence. -/
 def RlCondClsInt2 : Prop :=
-  ∀ c y l ci : i.idom, i.iext (i.iIri owlIntersectionOf) c l →
-    i.iext (i.iIri uListMem) l ci → icext i y c → icext i y ci
+  ∀ (c y l ci : i.idom) (cs : List i.idom), i.iext (i.iIri owlIntersectionOf) c l →
+    SeqIs i l cs → ci ∈ cs → icext i y c → icext i y ci
 
-/-- **cls-uni**, through `uListMem`. -/
+/-- **cls-uni**, for one complete sequence. -/
 def RlCondClsUni : Prop :=
-  ∀ c y l ci : i.idom, i.iext (i.iIri owlUnionOf) c l →
-    i.iext (i.iIri uListMem) l ci → icext i y ci → icext i y c
+  ∀ (c y l ci : i.idom) (cs : List i.idom), i.iext (i.iIri owlUnionOf) c l →
+    SeqIs i l cs → ci ∈ cs → icext i y ci → icext i y c
 
 /-- **cls-svf1**. -/
 def RlCondClsSvf1 : Prop :=
@@ -1053,15 +1056,37 @@ def RlCondScmDpEqp : Prop :=
   ∀ p : i.idom, icext i p (i.iIri owlDatatypeProperty) →
     i.iext (i.iIri owlEquivalentProperty) p p
 
-/-- **scm-int**, through `uListMem`. -/
+/-- **scm-int**, for one complete sequence. -/
 def RlCondScmInt : Prop :=
-  ∀ c l ci : i.idom, i.iext (i.iIri owlIntersectionOf) c l →
-    i.iext (i.iIri uListMem) l ci → i.iext (i.iIri rdfsSubClassOf) c ci
+  ∀ (c l ci : i.idom) (cs : List i.idom), i.iext (i.iIri owlIntersectionOf) c l →
+    SeqIs i l cs → ci ∈ cs → i.iext (i.iIri rdfsSubClassOf) c ci
 
-/-- **scm-uni**, through `uListMem`. -/
+/-- **scm-uni**, for one complete sequence. -/
 def RlCondScmUni : Prop :=
-  ∀ c l ci : i.idom, i.iext (i.iIri owlUnionOf) c l →
-    i.iext (i.iIri uListMem) l ci → i.iext (i.iIri rdfsSubClassOf) ci c
+  ∀ (c l ci : i.idom) (cs : List i.idom), i.iext (i.iIri owlUnionOf) c l →
+    SeqIs i l cs → ci ∈ cs → i.iext (i.iIri rdfsSubClassOf) ci c
+
+/-- cls-int2 gives the projection from the intersection to each
+listed class, with the same sequence witness as OWL.Semantics. -/
+theorem rlCondClsInt2_iff_condIntersectionOf : RlCondClsInt2 i ↔ CondIntersectionOf i :=
+  ⟨fun h c l cs y hd hs hy ci hm => h c y l ci cs hd hs hm hy,
+   fun h c y l ci cs hd hs hm hy => h c l cs y hd hs hy ci hm⟩
+
+/-- scm-uni gives the inclusion of each listed class in the union. -/
+theorem rlCondScmUni_iff_condUnionOf : RlCondScmUni i ↔ CondUnionOf i :=
+  ⟨fun h c l cs ci hd hs hm => h c l ci cs hd hs hm,
+   fun h c l ci cs hd hs hm => h c l cs ci hd hs hm⟩
+
+/-- The two class rules follow from their schema counterparts and the
+subclass membership condition. No converse about subclass edges follows. -/
+theorem class_rules_of_schema (sco : RlCondCaxSco i) :
+    (RlCondScmInt i → RlCondClsInt2 i) ∧ (RlCondScmUni i → RlCondClsUni i) :=
+  ⟨fun h c y l ci cs hd hs hm => sco c ci y (h c l ci cs hd hs hm),
+   fun h c y l ci cs hd hs hm => sco ci c y (h c l ci cs hd hs hm)⟩
+
+#print axioms rlCondClsInt2_iff_condIntersectionOf
+#print axioms rlCondScmUni_iff_condUnionOf
+#print axioms class_rules_of_schema
 
 /-- **eq-diff-sym** `[ext]` — same shape as
 `CondDifferentFromSymmetric`. -/
@@ -1976,13 +2001,15 @@ theorem rl_derives_holds {i : Interp} (hc : RlConditions i) {g : Graph}
       simp only [TripleHolds, denot_toTerm] at ih ⊢
       exact hc.clsInt1 _ _ _ ih hta
   | clsInt2 _ _ hm _ ihgc ih1 ih2 =>
-      have hlm := holds_listMember hc.listMemBase hc.listMemStep ihgc hm
+      obtain ⟨cs, hseq, hmem⟩ := hm
       simp only [TripleHolds, denot_toTerm] at ih1 ih2 ⊢
-      exact hc.clsInt2 _ _ _ _ ih1 hlm ih2
+      refine hc.clsInt2 _ _ _ _ _ ih1 (holds_seqIs ihgc hseq) ?_ ih2
+      exact List.mem_map.mpr ⟨_, hmem, rfl⟩
   | clsUni _ _ hm _ ihgc ih1 ih2 =>
-      have hlm := holds_listMember hc.listMemBase hc.listMemStep ihgc hm
+      obtain ⟨cs, hseq, hmem⟩ := hm
       simp only [TripleHolds, denot_toTerm] at ih1 ih2 ⊢
-      exact hc.clsUni _ _ _ _ ih1 hlm ih2
+      refine hc.clsUni _ _ _ _ _ ih1 (holds_seqIs ihgc hseq) ?_ ih2
+      exact List.mem_map.mpr ⟨_, hmem, rfl⟩
   | clsSvf1 _ _ _ _ ih1 ih2 ih3 ih4 =>
       simp only [TripleHolds, denot_toTerm] at ih1 ih2 ih3 ih4 ⊢
       exact hc.clsSvf1 _ _ _ _ _ ih1 ih2 ih3 ih4
@@ -2097,14 +2124,15 @@ theorem rl_derives_holds {i : Interp} (hc : RlConditions i) {g : Graph}
       simp only [TripleHolds, denot_toTerm] at ih1 ih2 ih3 ih4 ih5 ⊢
       exact hc.scmHv _ _ _ _ _ ih1 ih2 ih3 ih4 ih5
   | scmInt _ _ hm ihgc ih =>
-      have hlm := holds_listMember hc.listMemBase hc.listMemStep ihgc hm
+      obtain ⟨cs, hseq, hmem⟩ := hm
       simp only [TripleHolds] at ih ⊢
-      exact hc.scmInt _ _ _ ih hlm
+      refine hc.scmInt _ _ _ _ ih (holds_seqIs ihgc hseq) ?_
+      exact List.mem_map.mpr ⟨_, hmem, rfl⟩
   | scmUni _ _ hm ihgc ih =>
-      have hlm := holds_listMember hc.listMemBase hc.listMemStep ihgc hm
-      rw [denot_toTerm] at hlm
+      obtain ⟨cs, hseq, hmem⟩ := hm
       simp only [TripleHolds, denot_toTerm] at ih ⊢
-      exact hc.scmUni _ _ _ ih hlm
+      refine hc.scmUni _ _ _ _ ih (holds_seqIs ihgc hseq) ?_
+      exact List.mem_map.mpr ⟨_, hmem, denot_toTerm ..⟩
   | eqDiffSym _ ih =>
       simp only [TripleHolds, denot_toTerm] at ih ⊢
       exact hc.eqDiffSym _ _ ih

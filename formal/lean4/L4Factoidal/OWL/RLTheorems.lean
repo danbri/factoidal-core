@@ -62,27 +62,18 @@ No `sorry`, no `axiom`, no `native_decide`, no `partial`, no solver.
    `RLClosure.closureFuelBound`'s doc comment. Same named obligation
    the rdfs-core port carries.
 
-3. **`ListFuelAdequate` is a hypothesis of T4, satisfiable but not
-   discharged at `listFuel`.** The list-valued rows (cls-int1,
-   cls-int2, cls-uni, cls-oo, scm-int, scm-uni, prp-spo2, prp-key,
-   cax-adc) read their collection premises through a fuel-bounded walk.
-   Soundness needs nothing: whatever the walk finds really is a list
-   member (`listElems_sound`, `listSeqs_sound`, proved below, no
-   hypothesis). Completeness needs the converse — that the walk finds
-   everything — which is false for fuel 0 and true for fuel exceeding
-   the longest chain. `exists_fuel_listElems` / `exists_fuel_listSeqs`
-   prove such a fuel always exists; that `listFuel g = g.length + 1` is
-   always one is the same counting obligation as (2), and is why T4
-   carries the hypothesis instead of pretending.
+3. **`ListFuelAdequate` is a genuine restriction of T4.** The collection
+   walks are sound for every fuel. A particular finite sequence needs
+   exactly one more step than its length (`listSeqs_iff`). A finite graph
+   with a cycle and an exit can denote arbitrarily long sequences, so
+   no single fuel suffices for every reading (`no_uniform_listFuel`).
 
 ## One membership relation throughout
 
-Because `RLClosure.addOne` deduplicates with EXACT triple equality
-rather than the engine's coarser `Triple.eqb`, every theorem here is
-stated in ordinary list membership `t ∈ g` — in both directions. The
-rdfs-core port has to state T1/T2 in list membership and T4 in
-`Graph.mem`, because `Graph.add` can drop a triple in favour of an
-eqb-equal variant. That asymmetry is absent here by construction.
+The proofs use exact membership in a finite enumeration. The engine's
+`Triple.eqb` agrees with this equality on canonical RDF terms
+(`Triple.eqb_iff_eq`). Theorems `listSeqs_iff_collection` and
+`listSeqs_congr` relate the scan to the underlying set of triples.
 -/
 import L4Factoidal.OWL.RLClosure
 
@@ -911,10 +902,11 @@ theorem clsInt2For_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
   · rename_i hp; rw [beq_iff_eq] at hp
     simp only [List.mem_flatMap, List.mem_map] at h
     obtain ⟨ci, hci, u, hu, rfl⟩ := h
+    obtain ⟨cs, hseq, hci⟩ := List.mem_flatten.mp hci
     obtain ⟨hug, hup, huo⟩ := mem_withPredObj hu
     exact Derives.clsInt2 (fun _ hu => Derives.base hu)
       (derives_of_parts hd rfl hp rfl)
-      (listElems_sound g (listFuel g) d.o hci)
+      ⟨cs, listSeqs_sound g (listFuel g) d.o hseq, hci⟩
       (derives_of_parts hug rfl hup huo)
   · simp at h
 
@@ -926,10 +918,11 @@ theorem clsUniFor_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
   · rename_i hp; rw [beq_iff_eq] at hp
     simp only [List.mem_flatMap, List.mem_map] at h
     obtain ⟨ci, hci, u, hu, rfl⟩ := h
+    obtain ⟨cs, hseq, hci⟩ := List.mem_flatten.mp hci
     obtain ⟨hug, hup, huo⟩ := mem_withPredObj hu
     exact Derives.clsUni (fun _ hu => Derives.base hu)
       (derives_of_parts hd rfl hp rfl)
-      (listElems_sound g (listFuel g) d.o hci)
+      ⟨cs, listSeqs_sound g (listFuel g) d.o hseq, hci⟩
       (derives_of_parts hug rfl hup huo)
   · simp at h
 
@@ -1448,9 +1441,10 @@ theorem scmIntFor_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
   · rename_i hp; rw [beq_iff_eq] at hp
     simp only [List.mem_map] at h
     obtain ⟨ci, hci, rfl⟩ := h
+    obtain ⟨cs, hseq, hci⟩ := List.mem_flatten.mp hci
     exact Derives.scmInt (fun _ hu => Derives.base hu)
       (derives_of_parts hd rfl hp rfl)
-      (listElems_sound g (listFuel g) d.o hci)
+      ⟨cs, listSeqs_sound g (listFuel g) d.o hseq, hci⟩
   · simp at h
 
 /-- **scm-uni**. -/
@@ -1463,9 +1457,10 @@ theorem scmUniFor_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
     obtain ⟨ci, hci, cis, hcis, rfl⟩ := h
     have hc : ci = cis.toTerm := mem_asSubject hcis
     subst hc
+    obtain ⟨cs, hseq, hci⟩ := List.mem_flatten.mp hci
     exact Derives.scmUni (fun _ hu => Derives.base hu)
       (derives_of_parts hd rfl hp rfl)
-      (listElems_sound g (listFuel g) d.o hci)
+      ⟨cs, listSeqs_sound g (listFuel g) d.o hseq, hci⟩
   · simp at h
 
 
@@ -2452,12 +2447,9 @@ theorem detectClashPlus_sound {g : Graph} (h : detectClashPlus g = true) :
 
 /-! ## Section 10 — collection-walk fuel
 
-The direction the T4 proof needs and the soundness proofs do not: that
-a walk with enough fuel finds every list member and every denotation.
-Both existence lemmas are proved; what is NOT proved is that
-`listFuel g = g.length + 1` is always enough (the same term-universe
-counting obligation `closureFuelBound` carries), which is why T4 takes
-`ListFuelAdequate` as a hypothesis instead of asserting it. -/
+For every reading there is a sufficient fuel. T4 needs one fixed
+fuel for every reading of the saturated graph. The cycle with an
+exit below distinguishes these quantifier orders. -/
 
 /-- `iriIndividuals` is monotone: prp-rfl's individual set only grows
 with the graph. The T4 case for that row needs it to carry the
@@ -2495,23 +2487,99 @@ theorem exists_fuel_listElems {g : Graph} {head e : Term}
     simp only [List.mem_flatMap]
     exact ⟨⟨node, rdfRest, tail⟩, mem_withSubjPred_of hr rfl rfl, hn⟩
 
+/-- The terminating rdf:nil test consumes one unit of fuel. Every
+member before it consumes one further unit. -/
+theorem listSeqs_length_lt (g : Graph) (n : Nat) (head : Term) {es : List Term}
+    (h : es ∈ listSeqs g head n) : es.length < n := by
+  induction n generalizing head es with
+  | zero => simp [listSeqs] at h
+  | succ n ih =>
+    rw [listSeqs] at h
+    split at h
+    · obtain rfl := List.mem_singleton.mp h
+      exact Nat.zero_lt_succ _
+    · simp only [List.mem_flatMap, List.mem_map] at h
+      obtain ⟨_, _, _, _, r, _, rest, hr, rfl⟩ := h
+      exact Nat.succ_lt_succ (ih r.o hr)
+
+/-- Exact condition for the walk to include a particular reading.
+A larger graph or a different order cannot change the required fuel. -/
+theorem listSeqs_iff (g : Graph) (head : Term) (es : List Term) (fuel : Nat) :
+    es ∈ listSeqs g head fuel ↔ ListDenotes g head es ∧ es.length < fuel := by
+  refine ⟨fun h => ⟨listSeqs_sound _ _ _ h, listSeqs_length_lt _ _ _ h⟩, ?_⟩
+  rintro ⟨h, hlen⟩
+  induction h generalizing fuel with
+  | nil =>
+    cases fuel with
+    | zero => exact absurd hlen (Nat.not_lt_zero _)
+    | succ n => simp [listSeqs]
+  | @cons node e tail rest hnil hf hr _ ih =>
+    cases fuel with
+    | zero => exact absurd hlen (Nat.not_lt_zero _)
+    | succ n =>
+      rw [listSeqs, if_neg (by simpa using hnil)]
+      simp only [List.mem_flatMap, List.mem_map]
+      exact ⟨node, mem_asSubject_toTerm node,
+        ⟨node, rdfFirst, e⟩, mem_withSubjPred_of hf rfl rfl,
+        ⟨node, rdfRest, tail⟩, mem_withSubjPred_of hr rfl rfl,
+        rest, ih n (Nat.lt_of_succ_lt_succ hlen), rfl⟩
+
+/-- Removing the guard on the finite collection relation needs the
+rdf:nil side condition. The LIST predicate itself has no fuel. -/
+theorem listSeqs_iff_collection {g : Graph} (ok : ∀ t ∈ g, t.p = rdfFirst → t.s.toTerm ≠ .iri rdfNil)
+    (head : Term) (es : List Term) (fuel : Nat) :
+    es ∈ listSeqs g head fuel ↔ Collection (.ofList g) head es ∧ es.length < fuel := by
+  rw [listSeqs_iff, listDenotes_iff_collection ok]
+
+/-- Equal graph membership and equal fuel preserve the set of sequences
+even if their executable presentations contain different duplicates. -/
+theorem listSeqs_congr {g h : Graph} (same : GraphDen.ofList g = .ofList h)
+    (head : Term) (es : List Term) (fuel : Nat) :
+    es ∈ listSeqs g head fuel ↔ es ∈ listSeqs h head fuel := by
+  rw [listSeqs_iff, listSeqs_iff]
+  have m := GraphDen.ofList_eq_iff.mp same
+  exact and_congr
+    ⟨fun seq => seq.mono (fun u => (m u).mp), fun seq => seq.mono (fun u => (m u).mpr)⟩ Iff.rfl
+
+/-- A cycle with an exit has arbitrarily long *finite* readings. Fuel
+adequacy for each reading separately cannot give a uniform bound. This
+counterexample concerns the hypothesis of T4, not the soundness of T2. -/
+theorem no_uniform_listFuel : ∃ g : Graph, ∀ n, ¬ ListFuelAdequate g n := by
+  let g : Graph := [⟨.bnode "n", rdfFirst, .iri owlThing⟩,
+    ⟨.bnode "n", rdfRest, .bnode "n"⟩, ⟨.bnode "n", rdfRest, .iri rdfNil⟩]
+  have readings (n : Nat) :
+      ListDenotes g (.bnode "n") (List.replicate (n + 1) (.iri owlThing)) := by
+    induction n with
+    | zero =>
+      exact ListDenotes.cons (node := .bnode "n") (by decide) List.mem_cons_self
+        (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self)) .nil
+    | succ n ih =>
+      rw [List.replicate_succ]
+      exact ListDenotes.cons (node := .bnode "n") (by decide) List.mem_cons_self
+        (List.mem_cons_of_mem _ List.mem_cons_self) ih
+  refine ⟨g, fun n h => ?_⟩
+  have bound := listSeqs_length_lt _ _ _ (h.2 _ _ (readings n))
+  rw [List.length_replicate] at bound
+  exact Nat.not_lt_of_le (Nat.le_succ n) bound
+
+#print axioms listSeqs_iff_collection
+#print axioms listSeqs_congr
+#print axioms no_uniform_listFuel
+
+/-- A ground membership result witnesses the complete LIST premise
+of the five class and schema rules. No fuel adequacy assumption. -/
+theorem listSeqs_member_sound {g : Graph} {head item : Term} {n : Nat}
+    (h : item ∈ (listSeqs g head n).flatten) :
+    Collection.Contains (.ofList g) head item := by
+  obtain ⟨es, he, hm⟩ := List.mem_flatten.mp h
+  exact ⟨es, (listSeqs_sound g n head he).collection, hm⟩
+
+#print axioms listSeqs_member_sound
+
 /-- Some fuel finds any given denotation. -/
 theorem exists_fuel_listSeqs {g : Graph} {head : Term} {es : List Term}
-    (h : ListDenotes g head es) : ∃ n, es ∈ listSeqs g head n := by
-  induction h with
-  | nil =>
-    refine ⟨1, ?_⟩
-    simp [listSeqs]
-  | @cons node e tail rest hnil hf hr _ ih =>
-    obtain ⟨n, hn⟩ := ih
-    refine ⟨n + 1, ?_⟩
-    rw [listSeqs, if_neg (by simpa using hnil)]
-    simp only [List.mem_flatMap, List.mem_map]
-    exact ⟨node, mem_asSubject_toTerm node,
-      ⟨node, rdfFirst, e⟩, mem_withSubjPred_of hf rfl rfl,
-      ⟨node, rdfRest, tail⟩, mem_withSubjPred_of hr rfl rfl,
-      rest, hn, rfl⟩
-
+    (h : ListDenotes g head es) : ∃ n, es ∈ listSeqs g head n :=
+  ⟨es.length + 1, (listSeqs_iff _ _ _ _).mpr ⟨h, Nat.lt_succ_self _⟩⟩
 
 /-! ## Section 11 — the collection helpers, the other way round
 
@@ -2828,19 +2896,21 @@ theorem complete_of_saturated {sat : Graph} (hsat : step sat = sat)
       simp
     exact R ih hc (by simp [conclusionsList])
   | @clsInt2 cls y lst ci gc _ _ hmem _ ihgc ih1 ih2 =>
+    obtain ⟨cs, hseq, hmem⟩ := hmem
     have hc : (⟨y, rdfType, ci⟩ : Triple) ∈
         clsInt2For sat ⟨cls, owlIntersectionOf, lst⟩ := by
       simp only [clsInt2For, beq_self_eq_true, if_true, List.mem_flatMap,
         List.mem_map]
-      exact ⟨ci, hlf.1 lst ci (hmem.mono ihgc), ⟨y, rdfType, cls.toTerm⟩,
+      exact ⟨ci, List.mem_flatten.mpr ⟨cs, hlf.2 lst cs (hseq.mono ihgc), hmem⟩, ⟨y, rdfType, cls.toTerm⟩,
         mem_withPredObj_of ih2 rfl rfl, rfl⟩
     exact R ih1 hc (by simp [conclusionsList])
   | @clsUni cls y lst ci gc _ _ hmem _ ihgc ih1 ih2 =>
+    obtain ⟨cs, hseq, hmem⟩ := hmem
     have hc : (⟨y, rdfType, cls.toTerm⟩ : Triple) ∈
         clsUniFor sat ⟨cls, owlUnionOf, lst⟩ := by
       simp only [clsUniFor, beq_self_eq_true, if_true, List.mem_flatMap,
         List.mem_map]
-      exact ⟨ci, hlf.1 lst ci (hmem.mono ihgc), ⟨y, rdfType, ci⟩,
+      exact ⟨ci, List.mem_flatten.mpr ⟨cs, hlf.2 lst cs (hseq.mono ihgc), hmem⟩, ⟨y, rdfType, ci⟩,
         mem_withPredObj_of ih2 rfl rfl, rfl⟩
     exact R ih1 hc (by simp [conclusionsList])
   | @clsSvf1 x u vs yc p _ _ _ _ ih1 ih2 ih3 ih4 =>
@@ -3130,17 +3200,19 @@ theorem complete_of_saturated {sat : Graph} (hsat : step sat = sat)
       simp
     exact R ih1 hc (by simp [conclusionsList])
   | @scmInt cls lst ci gc _ _ hmem ihgc ih =>
+    obtain ⟨cs, hseq, hmem⟩ := hmem
     have hc : (⟨cls, rdfsSubClassOf, ci⟩ : Triple) ∈
         scmIntFor sat ⟨cls, owlIntersectionOf, lst⟩ := by
       simp only [scmIntFor, beq_self_eq_true, if_true, List.mem_map]
-      exact ⟨ci, hlf.1 lst ci (hmem.mono ihgc), rfl⟩
+      exact ⟨ci, List.mem_flatten.mpr ⟨cs, hlf.2 lst cs (hseq.mono ihgc), hmem⟩, rfl⟩
     exact R ih hc (by simp [conclusionsList])
   | @scmUni cls cis lst gc _ _ hmem ihgc ih =>
+    obtain ⟨cs, hseq, hmem⟩ := hmem
     have hc : (⟨cis, rdfsSubClassOf, cls.toTerm⟩ : Triple) ∈
         scmUniFor sat ⟨cls, owlUnionOf, lst⟩ := by
       simp only [scmUniFor, beq_self_eq_true, if_true, List.mem_flatMap,
         List.mem_map]
-      exact ⟨cis.toTerm, hlf.1 lst cis.toTerm (hmem.mono ihgc),
+      exact ⟨cis.toTerm, List.mem_flatten.mpr ⟨cs, hlf.2 lst cs (hseq.mono ihgc), hmem⟩,
         cis, mem_asSubject_toTerm cis, rfl⟩
     exact R ih hc (by simp [conclusionsList])
   -- `[ext]` rows
