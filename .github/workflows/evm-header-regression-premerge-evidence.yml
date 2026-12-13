@@ -1,0 +1,41 @@
+name: Header regression candidate exact premerge evidence
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/evm-header-regression-premerge-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  exact-premerge:
+    if: github.head_ref == 'wip/evm-header-regression-premerge-20261205'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CANDIDATE: da6db6c223b83fa836a99136e2aa05ea5a6f24e7
+      BASE: 73ff37dea4a803b937bdfbfb84ea6f49ad49c8d3
+      TREE: d6715cbce4589db00c5229ae41e8a9b6d43af699
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: da6db6c223b83fa836a99136e2aa05ea5a6f24e7
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin candidate and run unchanged premerge script
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^{tree})" = "$TREE"
+          test "$(git merge-base "$BASE" "$CANDIDATE")" = "$BASE"
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse "$BASE:tools/premerge.sh")" = "$(git rev-parse "$CANDIDATE:tools/premerge.sh")"
+          git rev-parse HEAD HEAD^{tree}
+          git diff --name-status "$BASE" "$CANDIDATE"
+          test "$(git diff --name-only "$BASE" "$CANDIDATE" | wc -l)" -eq 4
+          expected=$(printf "%s\n" .github/workflows/evm-header-rlp.yml .github/workflows/evm-london-chain.yml docs/20261205-ethereum-header-runtime-regression.md formal/lean4/evm-cleanroom/scripts/check-header-runtime.py)
+          test "$(git diff --name-only "$BASE" "$CANDIDATE")" = "$expected"
+          printf 'premerge script blob: %s\n' "$(git rev-parse "$CANDIDATE:tools/premerge.sh")"
+          bash tools/premerge.sh --changed --base "$BASE" --rev "$CANDIDATE"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test -z "$(git status --porcelain)"
+          echo "EXACT_CANDIDATE_CHANGED_PREMERGE_PASSED $CANDIDATE $TREE"
