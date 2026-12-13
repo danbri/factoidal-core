@@ -22,3 +22,7 @@ roots = ["L4Factoidal.Crypto.SHA2"]
 [[lean_exe]]
 name = "beacon-spec-tests"
 root = "BeaconSpecTestsMain"
+
+[[lean_exe]]
+name = "beacon-large-aggregate-tests"
+root = "BeaconLargeAggregateTestsMain"

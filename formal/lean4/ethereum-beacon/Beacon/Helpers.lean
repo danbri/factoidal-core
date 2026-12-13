@@ -49,21 +49,15 @@ def chunksOf {α : Type} (n : Nat) (xs : List α) : Nat → List (List α)
   | 0 => []
   | fuel + 1 => if xs.isEmpty then [] else xs.take n :: chunksOf n (xs.drop n) fuel
 
-/-- Sum of public keys as a compressed key; `none` when a key is invalid,
-    the list is empty or a partial sum is the point at infinity. Lists
-    above the BLS module's limit are summed in groups of that size. -/
+/-- Sum every admitted public key in one bounded projective fold. Only the
+    final sum is subject to infinity rejection. The fuel-zero refusal is
+    retained for compatibility with existing callers. -/
 def aggregateKeys : Nat → List ByteArray → Option ByteArray
   | 0, _ => none
-  | fuel + 1, keys =>
-    if keys.length ≤ EthereumConsensus.BLS.maxAggregateKeys then
-      match EthereumConsensus.BLS.aggregatePublicKeys keys with
-      | .ok q => some (compressG1 q)
-      | .error _ => none
-    else
-      let groups := chunksOf EthereumConsensus.BLS.maxAggregateKeys keys keys.length
-      match groups.mapM (aggregateKeys fuel) with
-      | some sums => aggregateKeys fuel sums
-      | none => none
+  | _ + 1, keys =>
+    match EthereumConsensus.BLS.aggregateBeaconPublicKeys keys with
+    | .ok q => some (compressG1 q)
+    | .error _ => none
 
 def blsVerify (c : Ctx) (pubkey root signature : ByteArray) : Bool :=
   if !c.verifyBls || c.blsOff then true

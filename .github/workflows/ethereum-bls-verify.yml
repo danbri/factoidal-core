@@ -58,7 +58,7 @@ jobs:
               assert blob==git("rev-parse","HEAD:"+rel)
               pins[rel]=blob
           for name,sha in {
-              "G1PublicKey.lean":"c046f6d470909b6b65f90d3eebd16eb9fb435806",
+              "G1PublicKey.lean":"a6322101021b55d13930e0b5771ebe226c3b735e",
               "G2Signature.lean":"4e3762c7b67542bde20403c9952a65a901001242",
               "PairingTarget.lean":"c5dd9d71cc73b63212643087bbe3277847ecdbd6",
               "HashToField.lean":"f504bf8ca4229ea13395326df484a1fd6d92164a"}.items():

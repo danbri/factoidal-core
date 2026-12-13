@@ -1,0 +1,68 @@
+name: Beacon large G1 aggregate regression
+on:
+  pull_request:
+    paths:
+      - 'formal/lean4/ethereum-beacon/**'
+      - 'formal/lean4/ethereum-consensus/G1PublicKey.lean'
+      - '.github/workflows/ethereum-beacon-large-aggregate.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: formal/lean4/ethereum-beacon
+    env:
+      LEAN_NUM_THREADS: '2'
+      LEAN_STACK_SIZE_KB: '65536'
+      LAKE_ARTIFACT_CACHE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean4/ethereum-beacon
+          build: false
+          axiom-audit: false
+          test: false
+          use-github-cache: false
+          use-mathlib-cache: false
+      - name: Build candidate and audit exact theorem output
+        run: |
+          set -euo pipefail
+          ulimit -v 8388608
+          ulimit -c 0
+          git rev-parse HEAD HEAD^{tree}
+          lean --version
+          python3 scripts/check-large-g1-aggregate.py --self-test
+          lake build beacon-large-aggregate-tests 2>&1 | tee "$RUNNER_TEMP/large-g1-build.log"
+          python3 - <<'PY'
+          import os, pathlib, re
+          log = (pathlib.Path(os.environ["RUNNER_TEMP"]) / "large-g1-build.log").read_text()
+          expected = {"aggregateBeaconPublicKeys_eq_small", "aggregateBeaconPublicKeys_over_limit", "aggregateBeaconPublicKeys_bad_first_large"}
+          reports = re.findall(r"'EthereumConsensus\.BLS\.(aggregateBeaconPublicKeys_\w+)' (?:depends on axioms:\s*\[([^]]*)\]|does not depend on any axioms)", log)
+          assert len(reports) == len(expected) and {n for n, _ in reports} == expected, reports
+          for name, axioms in reports:
+              assert set(filter(None, (a.strip() for a in axioms.split(",")))) <= {"propext", "Classical.choice", "Quot.sound"}, name
+          print("Three actual axiom reports passed")
+          PY
+      - name: Run native independent aggregate cases
+        run: |
+          set -euo pipefail
+          ulimit -v 8388608
+          ulimit -c 0
+          sha256sum .lake/build/bin/beacon-large-aggregate-tests | tee "$RUNNER_TEMP/large-g1-binary.sha256"
+          ldd .lake/build/bin/beacon-large-aggregate-tests | tee "$RUNNER_TEMP/large-g1-link.log"
+          nm -u .lake/build/bin/beacon-large-aggregate-tests > "$RUNNER_TEMP/large-g1-symbols.log"
+          if grep -E ' (EVP_|EC_|BN_|blst_|BLS_|mcl_|Hacl_)' "$RUNNER_TEMP/large-g1-symbols.log"; then exit 1; fi
+          python3 scripts/check-large-g1-aggregate.py .lake/build/bin/beacon-large-aggregate-tests "$RUNNER_TEMP/large-g1-fixtures" | tee "$RUNNER_TEMP/large-g1-results.log"
+          sha256sum -c "$RUNNER_TEMP/large-g1-binary.sha256"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: beacon-large-g1-evidence
+          path: |
+            ${{ runner.temp }}/large-g1-*.log
+            ${{ runner.temp }}/large-g1-binary.sha256
