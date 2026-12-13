@@ -11,16 +11,11 @@ document `docs/designissues/2026-08-25-unified-semantics-lean.md` §4.4.
   RL rule relation derives from a reserved-vocabulary-free graph is
   entailed by the graph's translation, relative to `owlRlSchema` and
   the interpretation-class condition `OwlRlInterpCond` that carries the
-  THREE rows `Unified/OwlRlSchema.lean` does not state as
-  object-language sentences (nine before 2026-08-26). Four
-  cardinality-literal rows moved into the schema when
-  `Unified/Datalog.lean` gained `DTerm.lit`
-  (`owlRlSchema_cardinality_rows`), and prp-spo2 and prp-key moved in
-  as per-length sentence families (`owlRlSchema_seq_rows`). What
-  remains is the existential-head group, which is a recorded decision
-  and not a missing proof. The claim is exactly as strong as that
-  pair, no stronger: `OwlRlInterpCond` is a hypothesis on the
-  interpretation, visible in the statement.
+  three existential-head rows, distinct literal values on functional
+  properties and replacement in triple terms. All six maximum
+  cardinality rows follow from the schema (`owlRlSchema_cardinality_rows`).
+  The chain and key rows use sentence families indexed by length
+  (`owlRlSchema_seq_rows`).
 * **`unified_owlRl_clash_unsat` / `unified_owlRl_clash_entails_all`** —
   a graph carrying a `Clash` configuration has no model in the schema
   class, so its translation entails everything.
@@ -43,9 +38,8 @@ exists for eq-ref, object form: `RlCondEqRefO` demands
 "the triple is in the graph", so `y` must be expressible as an
 `RDF.Subject`. RDF 1.1 Concepts §3.1 gives a triple an IRI or a blank
 node as subject, never a literal. The obstruction is the RDF term
-algebra reproduced in the syntactic model — `frag_obj_subject` is
-consumed at fifteen sites of `rlHerb_conditions` — not the Datalog
-term type. Widening past clause (a) needs a different `rlHerbIext` for
+algebra reproduced in the syntactic model. Widening past clause (a)
+needs a different `rlHerbIext` for
 the `owl:sameAs` row, and then `rlHerb_triple_decode` would decode an
 atom that the RL `Derives` relation cannot produce. Recorded, not
 attempted.
@@ -64,9 +58,8 @@ included — over the whole of `r.idom`. The `RlCond*` rows quantify
 their property and class parameters over `WfIri`. For `rlHerb c` the
 full-domain reading is still true (a true atom of `rlHerbIext` has an
 IRI predicate, and fragment clause (c) forces IRI endpoints on
-`owl:disjointWith`), but establishing it is a second pass over all 79
-rows, not a corollary of `rlHerb_conditions`. Recorded as a boundary
-row rather than asserted.
+`owl:disjointWith`). Establishing that reading requires an additional
+proof for each row. The completeness theorem uses `rlHerb_conditions`.
 
 No `sorry`, no `axiom`, no `native_decide`, no `partial`.
 -/
@@ -279,6 +272,50 @@ theorem seqSchema_not_everything :
       exact Or.inr (Or.inr (Or.inr ⟨rfl, rfl⟩))
     · exact absurd hk (Nat.not_lt_zero k)
 
+/-- Two interpretations separating cls-maxqc3 and cls-maxqc4.
+With the Thing qualifier, only A has a type. With the other qualifier,
+both A and B have the type, and no restriction names owl:Thing. -/
+def maxqcInterp (thing : Bool) : CL.Interp where
+  dom := String
+  domWit := ""
+  iName := id
+  iStr := id
+  rel := fun p args =>
+    if p = owlSameAs.val then args = ["A", "A"]
+    else if p = rdfType.val ∧ thing then args.head? = some "A"
+    else if p = owlOnClass.val ∧ !thing then args[1]? ≠ some owlThing.val
+    else True
+  fn := fun _ _ => ""
+  iProp := fun _ _ _ => ""
+
+/-- No explicit type is needed for the second value under owl:Thing. -/
+theorem maxqc4_independent :
+    RlCondClsMaxqc3 (restrictInterp (maxqcInterp true)) ∧
+    ¬ RlCondClsMaxqc4 (restrictInterp (maxqcInterp true)) := by
+  constructor
+  · intro _ _ _ y z _ _ _ _ _ _ _ hy hz
+    change some y = some "A" at hy
+    change some z = some "A" at hz
+    change [y, z] = ["A", "A"]
+    rw [Option.some.inj hy, Option.some.inj hz]
+    rfl
+  · intro h
+    have bad := h ⟨"urn:p", by decide⟩ "X" "A" "A" "B" trivial trivial trivial rfl trivial trivial
+    exact (by decide : (["A", "B"] : List String) ≠ ["A", "A"]) bad
+
+/-- A qualified restriction can require equality even without
+any restriction on owl:Thing. -/
+theorem maxqc3_independent :
+    RlCondClsMaxqc4 (restrictInterp (maxqcInterp false)) ∧
+    ¬ RlCondClsMaxqc3 (restrictInterp (maxqcInterp false)) := by
+  constructor
+  · intro _ _ _ _ _ _ _ honc
+    exact False.elim (honc rfl)
+  · intro h
+    have bad := h ⟨"urn:p", by decide⟩ "X" "A" "A" "B" "C" trivial trivial
+      (by decide : some "C" ≠ some owlThing.val) trivial trivial trivial trivial trivial
+    exact (by decide : (["A", "B"] : List String) ≠ ["A", "A"]) bad
+
 /-- **Separating model, clash side**: the all-true interpretation does
 NOT satisfy the clash schema. The clash family therefore excludes
 something — it is not vacuously satisfied. -/
@@ -355,6 +392,10 @@ theorem owlRlClashSchema_satisfiable :
 #print axioms owlRl_complete_ground
 #print axioms owlRlSchema_conditions
 #print axioms owlRlSchema_cardinality_rows
+#print axioms cond_clsMaxqc3
+#print axioms cond_clsMaxqc4
+#print axioms maxqc3_independent
+#print axioms maxqc4_independent
 #print axioms owlRlSchema_seq_rows
 #print axioms cond_prpSpo2
 #print axioms cond_prpKey

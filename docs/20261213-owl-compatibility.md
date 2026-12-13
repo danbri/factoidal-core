@@ -14,6 +14,7 @@ Run these commands with `formal/lean4` as the working directory.
 lake build l4owl-probe
 .lake/build/bin/l4owl-probe --capabilities
 python3 ../../tools/owl-catalogue-audit.py
+python3 ../../tools/test-owl-catalogue-audit.py -v
 python3 ../../tools/check-owl-compatibility.py --output-dir /tmp/owl-evidence
 ```
 
@@ -92,7 +93,10 @@ summaries. Missing, duplicate and contradictory records fail the audit.
 | Approved subset | 36 | 0 | 314 | 0 | 350 |
 
 The previous source at `ccf77f1b` answered 29 and 24 correctly in those
-last two rows. The public Lean operations now handle atomic class
+last two rows. The 16 changed answers all moved from unknown to correct.
+Among the Direct DL units with an EL annotation the API answered 38 of
+114. For QL it answered 33 of 81, and for RL 30 of 120. These are
+overlapping slices of the same Direct operation. The public Lean operations now handle atomic class
 equivalence, equality and disequality between named individuals,
 subsumption through aliases and more existential goals. The equality
 proofs quantify over arbitrary carriers and give finite counterexamples
@@ -123,6 +127,7 @@ not additive. The refuter used its default depth budget of 64 and a
 | Mode | Matches / checks | Remainder |
 |---|---:|---|
 | Experimental closure and refutation, all cases | 697 / 711 | 13 failures, 1 skip |
+| Experimental Direct DL, all statuses | 410 / 411 | 1 extra-credit inconsistency missed |
 | Experimental approved Direct DL | 350 / 350 | 178 matches without a required model |
 | DL versus Full document classification | 488 / 489 | 1 local override |
 | EL membership | 403 / 418 | 15 mismatches |
@@ -131,13 +136,16 @@ not additive. The refuter used its default depth budget of 64 and a
 | RL closure on the RL-labelled file | 126 / 126 | 60 approved consistency or negative matches without a required model |
 | RL closure on the QL-labelled file | 87 / 87 | No independent QL engine tested |
 | RL closure on the EL-labelled file | 118 / 121 | 2 failures, 1 skip |
-| RL closure on the whole catalogue | 559 / 711 | 151 failures, 1 skip |
-| RDF-Based rules | 202 / 699 | 125 failures, 370 not refuted, 2 local overrides |
-| RDF-Based with balanced refutation | 265 / 699 | 62 failures, 370 not refuted, 2 local overrides |
+| RL closure on the whole catalogue | 560 / 711 | 150 failures, 1 skip |
+| RDF-Based rules | 203 / 699 | 124 failures, 370 not refuted, 2 local overrides |
+| RDF-Based with balanced refutation | 266 / 699 | 61 failures, 370 not refuted, 2 local overrides |
 | Functional input and corresponding RDF/XML input | 84 / 103 each | 19 failures each |
 
-Across all 711 checks the experimental refuter supplied 132 matches.
-Its certificate checker accepted 79 and left 53 unchecked. The
+The one missed DL unit is `WebOnt-description-logic-909`, which encodes
+integer multiplication with cardinality constraints. Replaying it with
+the default 20,000 ms cap still misses the inconsistency. Across all
+711 checks the experimental refuter supplied 131 matches.
+Its certificate checker accepted 79 and left 52 unchecked. The
 RDF-Based rows retain consistency and negative units as not refuted.
 A missing derivation does not establish a countermodel. See
 https://github.com/danbri/factoidal/issues/731 and
@@ -165,6 +173,34 @@ https://github.com/danbri/factoidal/issues/773.
 Local overrides remain outside the pass counts. The document dispute is
 [WebOnt-I5.5-005](https://github.com/danbri/factoidal/issues/711).
 The RDF-Based disputes are [WebOnt-I5.5-001 and WebOnt-I5.5-002](https://github.com/danbri/factoidal/issues/734).
+
+## Qualified maximum cardinality
+
+[OWL 2 Profiles §4.3 Table 6](https://www.w3.org/TR/2012/REC-owl2-profiles-20121211/#cls-maxqc3)
+requires `cls-maxqc3` and `cls-maxqc4`. On
+`rdfbased-sem-restrict-maxqcr-inst-obj-one` the previous closure
+missed the equality of x1 and x2. With the two rules the closure matches
+both units. The RDF-Based run derives the equality and still records
+consistency as not refuted. The full RL and RDF-Based scores each
+increased by one. See https://github.com/danbri/factoidal/issues/1113.
+
+Under the identity condition on `owl:sameAs`, the first rule is equivalent
+to the set of qualifying successors being a subsingleton. The second
+follows when `owl:Thing` is universal. Without the latter conditions,
+two separating models show why neither raw rule subsumes the other.
+The rules use the table's typed cardinality literal and IRI predicates.
+They do not establish the converse classification of every subject
+satisfying a cardinality bound. Herbrand completeness here still assumes
+graphs without literal objects. The theorem registry now locates Lean
+theorems for 52 of 52 tracked IDs. This checks names only.
+
+The scanning and indexed engines include both rows. Tests cover missing
+qualification, a shared blank-node class, zero cardinality, different
+subjects and qualification after the first round. The comparison
+`.lake/build/bin/l4owl-probe --srl-diff profile-RL.rdf` agrees on all
+90 available premises for the shared table. `WebOnt-imports-013` has
+no premise graph. The extended library derives additional facts on all
+90 premises. It is compared separately.
 
 ## Next evidence to require
 

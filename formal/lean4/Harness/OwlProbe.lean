@@ -1007,6 +1007,7 @@ def namedRows : List (String × (Graph → Triple → List Triple)) :=
     ("cls-int1", clsInt1For), ("cls-int2", clsInt2For), ("cls-uni", clsUniFor),
     ("cls-svf1", clsSvf1For), ("cls-svf2", clsSvf2For), ("cls-avf", clsAvfFor),
     ("cls-hv1", clsHv1For), ("cls-hv2", clsHv2For), ("cls-maxc2", clsMaxc2For),
+    ("cls-maxqc3", clsMaxqc3For), ("cls-maxqc4", clsMaxqc4For),
     ("cls-oo", clsOoFor),
     ("cax-sco", caxScoFor), ("cax-eqc1", caxEqc1For), ("cax-eqc2", caxEqc2For),
     ("scm-cls", scmClsFor), ("scm-sco", scmScoFor), ("scm-eqc1", scmEqc1For),
@@ -3166,6 +3167,7 @@ def namedRowsS : List (String × (Store → Triple → List Triple)) :=
     ("cls-int1", clsInt1ForS), ("cls-int2", clsInt2ForS), ("cls-uni", clsUniForS),
     ("cls-svf1", clsSvf1ForS), ("cls-svf2", clsSvf2ForS), ("cls-avf", clsAvfForS),
     ("cls-hv1", clsHv1ForS), ("cls-hv2", clsHv2ForS), ("cls-maxc2", clsMaxc2ForS),
+    ("cls-maxqc3", clsMaxqc3ForS), ("cls-maxqc4", clsMaxqc4ForS),
     ("cls-oo", clsOoForS),
     ("cax-sco", caxScoForS), ("cax-eqc1", caxEqc1ForS), ("cax-eqc2", caxEqc2ForS),
     ("scm-cls", scmClsForS), ("scm-sco", scmScoForS), ("scm-eqc1", scmEqc1ForS),
@@ -3782,8 +3784,8 @@ imports, else the functional-syntax or OWL/XML premise), two comparisons
   rows of the Lean closure). Every case must agree; the exit code is 1 when
   one differs.
 * `[library]`: `OwlRl.owlRl` (all rows) against `indexedClosureSN` (the
-  closure with the `[ext]` rows). Reported only: the `[ext]` rows and
-  cls-maxqc3/cls-maxqc4 make the two differ by design.
+  closure with the `[ext]` rows). This diagnostic includes extra rules
+  beyond the shared W3C tables.
 
 The unit is a test case (not a case and test type), once per catalog. A
 premise of more than `--srl-max` triples is skipped and counted. -/
@@ -3950,6 +3952,10 @@ refuter could not state the question), {totalM.peBudget} exhausted the tableau b
   for l in scopeLines totalTag totalScope do IO.println l
   for f in notRead do
     IO.println s!"  catalog not read: {f}"
+  if totalScope == .directDl then
+    let dlUnits := allUnits.filter fun (f, _) => f.species == "DL" && f.direct
+    let dlScore := dlUnits.foldl (fun score u => score.bump u.2) ({} : Harness.Score)
+    IO.println (Harness.Score.line "EXPERIMENTAL DIRECT DL all statuses" dlScore)
   let selectedUnits := allUnits.filter fun (f, _) => totalScope.inScope f
   let absence := selectedUnits.filter fun (f, result) =>
     (f.ty == "ConsistencyTest" || f.ty == "NegativeEntailmentTest") &&

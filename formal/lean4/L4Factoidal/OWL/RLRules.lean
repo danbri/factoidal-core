@@ -31,7 +31,7 @@ Positive rows, in the table order of the Recommendation:
   prp-trp, prp-spo1, prp-spo2, prp-eqp1, prp-eqp2, prp-inv1, prp-inv2,
   prp-key.
 * Table 6, classes — cls-thing, cls-nothing1, cls-int1, cls-int2,
-  cls-uni, cls-svf1, cls-svf2, cls-avf, cls-hv1, cls-hv2, cls-maxc2,
+  cls-uni, cls-svf1, cls-svf2, cls-avf, cls-hv1, cls-hv2, cls-maxc2, cls-maxqc3, cls-maxqc4,
   cls-oo.
 * Table 7, class axioms — cax-sco, cax-eqc1, cax-eqc2.
 * Table 9, schema vocabulary — scm-cls (four conclusions), scm-sco,
@@ -50,9 +50,6 @@ value disjointness.
 * Table 8 is only partially represented. The extension rows below
   cover selected datatype axioms. The general value-space rules and
   generalized RDF triples remain out of scope for this relation.
-* cls-maxqc3 and cls-maxqc4 are missing from `Derives`. The
-  qualified-cardinality clash rows cls-maxqc1 and cls-maxqc2 are in
-  `Clash`.
 
 The extensions are specific to this engine. These include
 comprehension witnesses for complement and minimum cardinality,
@@ -954,6 +951,29 @@ inductive Derives (g : Graph) : Triple → Prop where
       (h1 : Derives g ⟨u, p, y1s.toTerm⟩)
       (h2 : Derives g ⟨u, p, y2⟩) :
       Derives g ⟨y1s, owlSameAs, y2⟩
+  /-- **cls-maxqc3**, OWL 2 Profiles §4.3 Table 6. The two property
+  values must both belong to the class named by `owl:onClass`. -/
+  | clsMaxqc3 {x u y1s y2s : Subject} {p : WfIri} {c : Term}
+      (hmqc : Derives g ⟨x, owlMaxQualifiedCardinality, Term.literal litNni1⟩)
+      (honp : Derives g ⟨x, owlOnProperty, Term.iri p⟩)
+      (honc : Derives g ⟨x, owlOnClass, c⟩)
+      (hty : Derives g ⟨u, rdfType, x.toTerm⟩)
+      (h1 : Derives g ⟨u, p, y1s.toTerm⟩)
+      (h2 : Derives g ⟨u, p, y2s.toTerm⟩)
+      (hy1c : Derives g ⟨y1s, rdfType, c⟩)
+      (hy2c : Derives g ⟨y2s, rdfType, c⟩) :
+      Derives g ⟨y1s, owlSameAs, y2s.toTerm⟩
+  /-- **cls-maxqc4**, OWL 2 Profiles §4.3 Table 6. The qualifier
+  `owl:Thing` discharges both type tests. The second property value
+  occurs only in object position, so it may also be a literal. -/
+  | clsMaxqc4 {x u y1s : Subject} {y2 : Term} {p : WfIri}
+      (hmqc : Derives g ⟨x, owlMaxQualifiedCardinality, Term.literal litNni1⟩)
+      (honp : Derives g ⟨x, owlOnProperty, Term.iri p⟩)
+      (honc : Derives g ⟨x, owlOnClass, Term.iri owlThing⟩)
+      (hty : Derives g ⟨u, rdfType, x.toTerm⟩)
+      (h1 : Derives g ⟨u, p, y1s.toTerm⟩)
+      (h2 : Derives g ⟨u, p, y2⟩) :
+      Derives g ⟨y1s, owlSameAs, y2⟩
   /-- **cls-oo** — `T(?c, owl:oneOf, ?x) LIST[?x, ?y1, ..., ?yn] |
   T(?y1, rdf:type, ?c) ... T(?yn, rdf:type, ?c)`. -/
   | clsOo {c yis : Subject} {lst : Term} {gc : Graph}
@@ -1772,6 +1792,10 @@ theorem Derives.mono {g g' : Graph} (hsub : ∀ u, u ∈ g → u ∈ g')
   | clsHs2 _ _ _ ih1 ih2 ih3 => exact Derives.clsHs2 ih1 ih2 ih3
   | clsMaxc2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
       exact Derives.clsMaxc2 ih1 ih2 ih3 ih4 ih5
+  | clsMaxqc3 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+      exact Derives.clsMaxqc3 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8
+  | clsMaxqc4 _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+      exact Derives.clsMaxqc4 ih1 ih2 ih3 ih4 ih5 ih6
   | clsOo _ _ hm ihgc ih => exact Derives.clsOo ihgc ih hm
   | caxSco _ _ ih1 ih2 => exact Derives.caxSco ih1 ih2
   | caxEqc1 _ _ ih1 ih2 => exact Derives.caxEqc1 ih1 ih2
@@ -1894,6 +1918,10 @@ theorem Derives.cut {g g' : Graph} (hall : ∀ u, u ∈ g' → Derives g u)
   | clsHs2 _ _ _ ih1 ih2 ih3 => exact Derives.clsHs2 ih1 ih2 ih3
   | clsMaxc2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
       exact Derives.clsMaxc2 ih1 ih2 ih3 ih4 ih5
+  | clsMaxqc3 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+      exact Derives.clsMaxqc3 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8
+  | clsMaxqc4 _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+      exact Derives.clsMaxqc4 ih1 ih2 ih3 ih4 ih5 ih6
   | clsOo _ _ hm ihgc ih => exact Derives.clsOo ihgc ih hm
   | caxSco _ _ ih1 ih2 => exact Derives.caxSco ih1 ih2
   | caxEqc1 _ _ ih1 ih2 => exact Derives.caxEqc1 ih1 ih2

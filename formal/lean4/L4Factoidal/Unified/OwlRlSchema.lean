@@ -34,14 +34,12 @@ The table is built ROW-FAMILY-WISE, not as one monolith:
   is definite by construction). Each is a universally closed negated
   conjunction, in the `dExclusionSchema` / `rangeClashSchema` pattern
   of `Unified/DSchema.lean` and `Unified/RdfsSchema.lean`.
-* **Cardinality-literal rows** — cls-maxc2 (Horn) and cls-maxc1,
+* **Cardinality-literal rows** — cls-maxc2, cls-maxqc3, cls-maxqc4 (Horn) and cls-maxc1,
   cls-maxqc1, cls-maxqc2 (clash) relate a term to a cardinality
   LITERAL. `Unified/Datalog.lean` carries `DTerm.lit`, whose CL form is
   `embedTerm (.literal l)` and whose value is the denotation
   `restrictInterp` gives `iLit`, so these are ordinary rows of the two
-  families above. (Before 2026-08-26 they were in `OwlRlInterpCond`,
-  because a literal embedded as a `funapp` and `DTerm` had no literal
-  constructor.)
+  families above.
 * **Comprehension rows** — cax-dw-comp, cls-maxqc1-comp and minc1-comp
   have EXISTENTIAL heads, excluded by `DRule.definiteB`. They stay in
   `OwlRlInterpCond`; the section header below costs the alternative.
@@ -72,7 +70,7 @@ open L4Factoidal.OWL.RL
 /-- A constant `DTerm` naming an IRI. -/
 def dk (w : RDF.WfIri) : DTerm := .c w.val
 
-/-- A constant `DTerm` denoting a LITERAL — the term the four
+/-- A constant `DTerm` denoting a LITERAL — the term the six
 cardinality rows need in object position. Its CL form is
 `embedTerm (.literal l)` and its value is the same denotation
 `restrictInterp` gives `iLit`, so a body obligation whose premise is
@@ -175,7 +173,7 @@ inductive RlRowId where
   | seqMemLast | seqMemHead | seqMemTail
   | clsInt2 | clsUni | clsSvf1 | clsSvf2 | clsAvf | clsHv1 | clsHv2
   | clsHs1 | clsHs2
-  | clsMaxc2
+  | clsMaxc2 | clsMaxqc3 | clsMaxqc4
   | clsOo | caxSco | caxEqc1 | caxEqc2
   | scmClsSelf | scmClsEqc | scmClsThing | scmClsNothing
   | scmSco | scmEqc1a | scmEqc1b | scmEqc2
@@ -478,6 +476,24 @@ def rlRowRule : RlRowId → DRule
   | .clsMaxc2 => ⟨dbin (dk owlSameAs) (.v "y") (.v "z"),
       [dbin (dk owlMaxCardinality) (.v "x") (dlit litNni1),
        dbin (dk owlOnProperty) (.v "x") (.v "p"),
+       dtyp (.v "u") (.v "x"),
+       dbin (.v "p") (.v "u") (.v "y"),
+       dbin (.v "p") (.v "u") (.v "z")]⟩
+  -- OWL 2 Profiles §4.3, Table 6. Only the owl:Thing row can
+  -- dispense with the two class membership premises.
+  | .clsMaxqc3 => ⟨dbin (dk owlSameAs) (.v "y") (.v "z"),
+      [dbin (dk owlMaxQualifiedCardinality) (.v "x") (dlit litNni1),
+       dbin (dk owlOnProperty) (.v "x") (.v "p"),
+       dbin (dk owlOnClass) (.v "x") (.v "c"),
+       dtyp (.v "u") (.v "x"),
+       dbin (.v "p") (.v "u") (.v "y"),
+       dbin (.v "p") (.v "u") (.v "z"),
+       dtyp (.v "y") (.v "c"),
+       dtyp (.v "z") (.v "c")]⟩
+  | .clsMaxqc4 => ⟨dbin (dk owlSameAs) (.v "y") (.v "z"),
+      [dbin (dk owlMaxQualifiedCardinality) (.v "x") (dlit litNni1),
+       dbin (dk owlOnProperty) (.v "x") (.v "p"),
+       dbin (dk owlOnClass) (.v "x") (dk owlThing),
        dtyp (.v "u") (.v "x"),
        dbin (.v "p") (.v "u") (.v "y"),
        dbin (.v "p") (.v "u") (.v "z")]⟩
@@ -923,6 +939,38 @@ theorem cond_clsMaxc2 : RlCondClsMaxc2 (restrictInterp i) := by
   · exact h3
   · exact h4
   · exact h5
+
+theorem cond_clsMaxqc3 : RlCondClsMaxqc3 (restrictInterp i) := by
+  intro p x u y1 y2 c hmqc honp honc hty h1 h2 hy1c hy2c
+  refine rlRowAt hS .clsMaxqc3
+    (vals i [("x", x), ("p", (restrictInterp i).iIri p), ("u", u),
+             ("y", y1), ("z", y2), ("c", c)]) ?_
+  intro a ha
+  simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha
+  rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact hmqc
+  · exact honp
+  · exact honc
+  · exact hty
+  · exact h1
+  · exact h2
+  · exact hy1c
+  · exact hy2c
+
+theorem cond_clsMaxqc4 : RlCondClsMaxqc4 (restrictInterp i) := by
+  intro p x u y1 y2 hmqc honp honc hty h1 h2
+  refine rlRowAt hS .clsMaxqc4
+    (vals i [("x", x), ("p", (restrictInterp i).iIri p), ("u", u),
+             ("y", y1), ("z", y2)]) ?_
+  intro a ha
+  simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha
+  rcases ha with rfl | rfl | rfl | rfl | rfl | rfl
+  · exact hmqc
+  · exact honp
+  · exact honc
+  · exact hty
+  · exact h1
+  · exact h2
 
 theorem cond_clsOo : RlCondClsOo (restrictInterp i) := by
   intro cc l yi ys h1 hs hm
@@ -2409,12 +2457,9 @@ end ClashConditions
 
 ### What the schema does NOT carry, and why
 
-THREE of the 91 rows are not object-language sentences here (nine
-before 2026-08-26). They are carried by the interpretation-class
-condition bundle `OwlRlInterpCond` instead — the `EntailsSchema`
-parameter the design document §2.2 calls the extension mechanism, and
-the same device `RdfsDInterpCond` uses in
-`Unified/RdfsSchema.lean`. All three have the same structural reason:
+Five conditions remain in the interpretation-class bundle
+`OwlRlInterpCond`. These cover three comprehension rows, the syntactic
+test for distinct literal values and replacement in triple terms.
 
 **cax-dw-comp, cls-maxqc1-comp, minc1-comp** have EXISTENTIAL heads
   (they mint a comprehension witness), which `DRule.definiteB`
@@ -2449,16 +2494,15 @@ schema-relative completeness needs
 keep every row binary and cost no model.
 
 **eq-rep-tt** `[ext]` (2026-10-19,
-https://github.com/danbri/factoidal/issues/873) is the fourth row in
-the bundle. Its premise and conclusion relate the denotation `iTt` of a
+https://github.com/danbri/factoidal/issues/873) relates the denotation `iTt` of a
 triple term at any nesting depth (`RlCondEqRepTt` over `SemTtRep`), and
 a `DTerm` is a variable, a constant or a literal, with no function
 symbol for `iTt`; the row is therefore no `DRule`.
 
 The statement of `unified_owlRl_sound` names `OwlRlInterpCond`
 explicitly, so the boundary is visible in the theorem, not only in
-prose; `owlRlSchema_cardinality_rows` and `owlRlSchema_seq_rows` below
-pin the six rows that left the bundle. -/
+prose. `owlRlSchema_cardinality_rows` and `owlRlSchema_seq_rows` below
+state which rows are consequences of the schema alone. -/
 
 /-- **The OWL 2 RL schema**: the plain Horn rows, the guarded and
 table-indexed families, and the clash rows.
@@ -2479,8 +2523,7 @@ condition (see the section header for why each one is here).
 condition is SYNTACTIC — the decision `RLRules.valuesProvablyDistinct`
 on two literals — and `rlNegRowRule` builds first-order sentences from
 term variables only. Carrying it as a hypothesis keeps the boundary
-visible in `unified_owlRl_sound`'s statement, which is where the other
-three sit for their own reasons. -/
+visible in `unified_owlRl_sound`'s statement. -/
 def OwlRlInterpCond (i : CL.Interp) : Prop :=
   RlCondCompDw (restrictInterp i) ∧
   RlCondCompMqc (restrictInterp i) ∧
@@ -2496,20 +2539,19 @@ theorem satisfiesSchema_owlRl_parts {i : CL.Interp}
       satisfiesSchema_union_iff] at hS
   exact ⟨hS.1, hS.2.1, hS.2.2.1, hS.2.2.2⟩
 
-/-- **The four cardinality rows are carried by the SCHEMA**, with no
-appeal to `OwlRlInterpCond`. This is the shrinkage of the condition
-bundle stated as a theorem rather than left in the definition of
-`OwlRlInterpCond`: before 2026-08-26 each of these four was a
-hypothesis on the interpretation. -/
+/-- All six maximum cardinality rows in OWL 2 Profiles §4.3, Table 6
+follow from the schema alone. -/
 theorem owlRlSchema_cardinality_rows {i : CL.Interp}
     (hS : SatisfiesSchema i owlRlSchema) :
     RlCondClsMaxc2 (restrictInterp i) ∧
+    RlCondClsMaxqc3 (restrictInterp i) ∧
+    RlCondClsMaxqc4 (restrictInterp i) ∧
     RlNCondClsMaxc1 (restrictInterp i) ∧
     RlNCondClsMaxqc1 (restrictInterp i) ∧
     RlNCondClsMaxqc2 (restrictInterp i) := by
   obtain ⟨hH, -, -, hN⟩ := satisfiesSchema_owlRl_parts hS
-  exact ⟨cond_clsMaxc2 hH, ncond_clsMaxc1 hN, ncond_clsMaxqc1 hN,
-         ncond_clsMaxqc2 hN⟩
+  exact ⟨cond_clsMaxc2 hH, cond_clsMaxqc3 hH, cond_clsMaxqc4 hH,
+         ncond_clsMaxc1 hN, ncond_clsMaxqc1 hN, ncond_clsMaxqc2 hN⟩
 
 /-- **The two list-valued rows are carried by the SCHEMA**, through
 the per-length sentence families, with no appeal to `OwlRlInterpCond`.
@@ -2520,7 +2562,7 @@ theorem owlRlSchema_seq_rows {i : CL.Interp}
   obtain ⟨-, -, hQ, -⟩ := satisfiesSchema_owlRl_parts hS
   exact ⟨cond_prpSpo2 hQ, cond_prpKey hQ⟩
 
-/-- **The bridge**: schema satisfaction plus the three bundled rows give
+/-- **The bridge**: schema satisfaction plus the five bundled conditions give
 the full `RlConditions` / `RlClashConditions` pair over the restricted
 interpretation. -/
 theorem owlRlSchema_conditions {i : CL.Interp}
@@ -2569,6 +2611,8 @@ theorem owlRlSchema_conditions {i : CL.Interp}
       clsHs1 := cond_clsHs1 hH
       clsHs2 := cond_clsHs2 hH
       clsMaxc2 := cond_clsMaxc2 hH
+      clsMaxqc3 := cond_clsMaxqc3 hH
+      clsMaxqc4 := cond_clsMaxqc4 hH
       clsOo := cond_clsOo hH
       caxSco := cond_caxSco hH
       caxEqc1 := cond_caxEqc1 hH

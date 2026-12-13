@@ -31,7 +31,7 @@ No `sorry`, no `axiom`, no `native_decide`, no `partial`, no solver.
 * **T4 completeness at the fixpoint** — `closure_complete_of_saturated`:
   `Derives g t → t ∈ closure g fuel`, given that the closure is
   saturated and that the collection-walk fuel was adequate
-  (`ListFuelAdequate`, discussed below). All 69 constructor cases.
+  (`ListFuelAdequate`, discussed below). All constructor cases.
 
 * **Clash soundness** — `detectClash_sound`: every `true` verdict of
   the decision procedure is a real `Clash`, again one lemma per clash
@@ -1106,6 +1106,60 @@ theorem clsMaxc2For_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
       (derives_of_parts hu2g hu2s hu2p rfl)
   · simp at h
 
+/-- **cls-maxqc3**. -/
+theorem clsMaxqc3For_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
+    (h : t ∈ clsMaxqc3For g d) : Derives g t := by
+  unfold clsMaxqc3For at h
+  split at h
+  · rename_i hp
+    rw [Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at hp
+    simp only [List.mem_flatMap] at h
+    obtain ⟨onp, honp, p, hpi, onc, honc, tu, htu, u1, hu1, y1s, hy1, h⟩ := h
+    split at h
+    · rename_i hy1c
+      simp only [List.mem_flatMap] at h
+      obtain ⟨u2, hu2, y2s, hy2, h⟩ := h
+      split at h
+      · rename_i hy2c
+        obtain rfl := List.mem_singleton.mp h
+        obtain ⟨honpg, honps, honpp⟩ := mem_withSubjPred honp
+        obtain ⟨honcg, honcs, honcp⟩ := mem_withSubjPred honc
+        obtain ⟨htug, htup, htuo⟩ := mem_withPredObj htu
+        obtain ⟨hu1g, hu1s, hu1p⟩ := mem_withSubjPred hu1
+        obtain ⟨hu2g, hu2s, hu2p⟩ := mem_withSubjPred hu2
+        exact Derives.clsMaxqc3 (derives_of_parts hd rfl hp.1 hp.2)
+          (derives_of_parts honpg honps honpp (mem_asIri hpi))
+          (derives_of_parts honcg honcs honcp rfl)
+          (derives_of_parts htug rfl htup htuo)
+          (derives_of_parts hu1g hu1s hu1p (mem_asSubject hy1))
+          (derives_of_parts hu2g hu2s hu2p (mem_asSubject hy2))
+          (Derives.base (mem_of_memB hy1c)) (Derives.base (mem_of_memB hy2c))
+      · simp at h
+    · simp at h
+  · simp at h
+
+/-- **cls-maxqc4**. -/
+theorem clsMaxqc4For_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
+    (h : t ∈ clsMaxqc4For g d) : Derives g t := by
+  unfold clsMaxqc4For at h
+  split at h
+  · rename_i hp
+    rw [Bool.and_eq_true, Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at hp
+    obtain ⟨⟨hp1, hp2⟩, honc⟩ := hp
+    simp only [List.mem_flatMap, List.mem_map] at h
+    obtain ⟨onp, honp, p, hpi, tu, htu, u1, hu1, y1s, hy1, u2, hu2, rfl⟩ := h
+    obtain ⟨honpg, honps, honpp⟩ := mem_withSubjPred honp
+    obtain ⟨htug, htup, htuo⟩ := mem_withPredObj htu
+    obtain ⟨hu1g, hu1s, hu1p⟩ := mem_withSubjPred hu1
+    obtain ⟨hu2g, hu2s, hu2p⟩ := mem_withSubjPred hu2
+    exact Derives.clsMaxqc4 (derives_of_parts hd rfl hp1 hp2)
+      (derives_of_parts honpg honps honpp (mem_asIri hpi))
+      (Derives.base (mem_of_memB honc))
+      (derives_of_parts htug rfl htup htuo)
+      (derives_of_parts hu1g hu1s hu1p (mem_asSubject hy1))
+      (derives_of_parts hu2g hu2s hu2p rfl)
+  · simp at h
+
 /-- **cls-oo**. -/
 theorem clsOoFor_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
     (h : t ∈ clsOoFor g d) : Derives g t := by
@@ -1809,7 +1863,7 @@ theorem inverseOfDomRngFlipFor_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
 /-! ## Section 6 — T2, soundness of a round and of the whole closure -/
 
 /-- Every conclusion the ported rows emit from one driving triple is
-derivable. The 47-way case split is over `conclusionsList`, in the
+derivable. The case split is over `conclusionsList`, in the
 order that list is written. -/
 theorem conclusionsFrom_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
     (h : t ∈ conclusionsFrom g d) : Derives g t := by
@@ -1821,7 +1875,7 @@ theorem conclusionsFrom_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact eqRefSFor_sound hd ht
   · exact eqRefPFor_sound hd ht
   · exact eqRefOFor_sound hd ht
@@ -1858,6 +1912,8 @@ theorem conclusionsFrom_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
   · exact clsHs1For_sound hd ht
   · exact clsHs2For_sound hd ht
   · exact clsMaxc2For_sound hd ht
+  · exact clsMaxqc3For_sound hd ht
+  · exact clsMaxqc4For_sound hd ht
   · exact clsOoFor_sound hd ht
   · exact caxScoFor_sound hd ht
   · exact caxEqc1For_sound hd ht
@@ -2997,6 +3053,35 @@ theorem complete_of_saturated {sat : Graph} (hsat : step sat = sat)
         ⟨u, p, y1s.toTerm⟩, mem_withSubjPred_of ih4 rfl rfl,
         y1s, mem_asSubject_toTerm y1s,
         ⟨u, p, y2⟩, mem_withSubjPred_of ih5 rfl rfl, rfl⟩
+    exact R ih1 hc (by simp [conclusionsList])
+  | @clsMaxqc3 x u y1s y2s p c _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    have hc : (⟨y1s, owlSameAs, y2s.toTerm⟩ : Triple) ∈
+        clsMaxqc3For sat ⟨x, owlMaxQualifiedCardinality, Term.literal litNni1⟩ := by
+      simp only [clsMaxqc3For, beq_self_eq_true, Bool.and_self, if_true, List.mem_flatMap]
+      refine ⟨⟨x, owlOnProperty, Term.iri p⟩,
+        mem_withSubjPred_of ih2 rfl rfl, p, mem_asIri_self p,
+        ⟨x, owlOnClass, c⟩, mem_withSubjPred_of ih3 rfl rfl,
+        ⟨u, rdfType, x.toTerm⟩, mem_withPredObj_of ih4 rfl rfl,
+        ⟨u, p, y1s.toTerm⟩, mem_withSubjPred_of ih5 rfl rfl,
+        y1s, mem_asSubject_toTerm y1s, ?_⟩
+      rw [if_pos (memB_of_mem ih7)]
+      simp only [List.mem_flatMap]
+      refine ⟨⟨u, p, y2s.toTerm⟩, mem_withSubjPred_of ih6 rfl rfl,
+        y2s, mem_asSubject_toTerm y2s, ?_⟩
+      rw [if_pos (memB_of_mem ih8)]
+      exact List.mem_singleton.mpr rfl
+    exact R ih1 hc (by simp [conclusionsList])
+  | @clsMaxqc4 x u y1s y2 p _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    have hc : (⟨y1s, owlSameAs, y2⟩ : Triple) ∈
+        clsMaxqc4For sat ⟨x, owlMaxQualifiedCardinality, Term.literal litNni1⟩ := by
+      simp only [clsMaxqc4For, beq_self_eq_true, Bool.and_self, memB_of_mem ih3,
+        if_true, List.mem_flatMap, List.mem_map]
+      exact ⟨⟨x, owlOnProperty, Term.iri p⟩,
+        mem_withSubjPred_of ih2 rfl rfl, p, mem_asIri_self p,
+        ⟨u, rdfType, x.toTerm⟩, mem_withPredObj_of ih4 rfl rfl,
+        ⟨u, p, y1s.toTerm⟩, mem_withSubjPred_of ih5 rfl rfl,
+        y1s, mem_asSubject_toTerm y1s,
+        ⟨u, p, y2⟩, mem_withSubjPred_of ih6 rfl rfl, rfl⟩
     exact R ih1 hc (by simp [conclusionsList])
   | @clsOo cls yis lst gc _ _ hmem ihgc ih =>
     obtain ⟨ys, hseq, hmem⟩ := hmem

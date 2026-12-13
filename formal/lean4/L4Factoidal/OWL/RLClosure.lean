@@ -44,15 +44,15 @@ Port of the extractable part of `formal/fstar/OWL.Closure.fsti`: the
   (`named_equivClass_to_sameAs_mode`, the RDF-Based full meta axioms).
   **NOT ported**: there are no semantics modes on the Lean side.
 
-Two further gaps worth naming rather than leaving to inference:
+Two correspondences with the F* ledger:
 
 * `cls-svf1` is ported here but the F* engine ledger names no
   `owl_rule_cls_svf1`. The engine reaches that row's effect through
   `cls_svf2_qualified` and the comprehension-witness rules instead.
   This file implements the row as the Recommendation writes it.
-* `cls-maxqc3`/`cls-maxqc4` (the qualified-cardinality DERIVING rows,
-  F* `owl_rule_cls_maxqc34`) are not ported; their two CLASH siblings
-  cls-maxqc1 and cls-maxqc2 are.
+* `cls-maxqc3` and `cls-maxqc4` implement F* `owl_rule_cls_maxqc34`
+  as separate deriving rows. Their cardinality-zero siblings
+  cls-maxqc1 and cls-maxqc2 detect clashes.
 
 ## Three port decisions
 
@@ -620,6 +620,39 @@ def clsMaxc2For (g : Graph) (d : Triple) : List Triple :=
                 ⟨y1s, owlSameAs, u2.o⟩))))))
   else []
 
+/-- **cls-maxqc3** (OWL 2 Profiles §4.3 Table 6). Both values must
+have the same qualifier as their type. A blank node can name the class. -/
+def clsMaxqc3For (g : Graph) (d : Triple) : List Triple :=
+  if d.p == owlMaxQualifiedCardinality && d.o == Term.literal litNni1 then
+    (withSubjPred g d.s owlOnProperty).flatMap (fun onp =>
+      (asIri onp.o).flatMap (fun p =>
+        (withSubjPred g d.s owlOnClass).flatMap (fun onc =>
+          (withPredObj g rdfType d.s.toTerm).flatMap (fun tu =>
+            (withSubjPred g tu.s p).flatMap (fun u1 =>
+              (asSubject u1.o).flatMap (fun y1s =>
+                if memB g ⟨y1s, rdfType, onc.o⟩ then
+                  (withSubjPred g tu.s p).flatMap (fun u2 =>
+                    (asSubject u2.o).flatMap (fun y2s =>
+                      if memB g ⟨y2s, rdfType, onc.o⟩ then
+                        [⟨y1s, owlSameAs, y2s.toTerm⟩]
+                      else []))
+                else []))))))
+  else []
+
+/-- **cls-maxqc4** (OWL 2 Profiles §4.3 Table 6). With owl:Thing
+as qualifier the rule requires no explicit type on either value. -/
+def clsMaxqc4For (g : Graph) (d : Triple) : List Triple :=
+  if d.p == owlMaxQualifiedCardinality && d.o == Term.literal litNni1 &&
+      memB g ⟨d.s, owlOnClass, Term.iri owlThing⟩ then
+    (withSubjPred g d.s owlOnProperty).flatMap (fun onp =>
+      (asIri onp.o).flatMap (fun p =>
+        (withPredObj g rdfType d.s.toTerm).flatMap (fun tu =>
+          (withSubjPred g tu.s p).flatMap (fun u1 =>
+            (asSubject u1.o).flatMap (fun y1s =>
+              (withSubjPred g tu.s p).map (fun u2 =>
+                ⟨y1s, owlSameAs, u2.o⟩))))))
+  else []
+
 /-- **cls-oo**. -/
 def clsOoFor (g : Graph) (d : Triple) : List Triple :=
   if d.p == owlOneOf then
@@ -1043,7 +1076,7 @@ def conclusionsList (g : Graph) (d : Triple) : List (List Triple) :=
       clsInt1For g d, clsInt2For g d, clsUniFor g d,
       clsSvf1For g d, clsSvf2For g d, clsAvfFor g d,
       clsHv1For g d, clsHv2For g d, clsHs1For g d, clsHs2For g d,
-      clsMaxc2For g d, clsOoFor g d,
+      clsMaxc2For g d, clsMaxqc3For g d, clsMaxqc4For g d, clsOoFor g d,
       caxScoFor g d, caxEqc1For g d, caxEqc2For g d,
       scmClsFor g d, scmScoFor g d, scmEqc1For g d, scmEqc2For g d,
       scmSpoFor g d, scmEqp1For g d, scmEqp2For g d,

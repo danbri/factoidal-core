@@ -519,6 +519,39 @@ def clsMaxc2ForS (s : Store) (d : Triple) : List Triple :=
                 ⟨y1s, owlSameAs, u2.o⟩))))))
   else []
 
+/-- **cls-maxqc3** (OWL 2 Profiles §4.3 Table 6). Both values must
+have the same qualifier as their type. A blank node can name the class. -/
+def clsMaxqc3ForS (s : Store) (d : Triple) : List Triple :=
+  if d.p == owlMaxQualifiedCardinality && d.o == Term.literal litNni1 then
+    (s.withSubjPred d.s owlOnProperty).flatMap (fun onp =>
+      (asIri onp.o).flatMap (fun p =>
+        (s.withSubjPred d.s owlOnClass).flatMap (fun onc =>
+          (s.withPredObj rdfType d.s.toTerm).flatMap (fun tu =>
+            (s.withSubjPred tu.s p).flatMap (fun u1 =>
+              (asSubject u1.o).flatMap (fun y1s =>
+                if s.memB ⟨y1s, rdfType, onc.o⟩ then
+                  (s.withSubjPred tu.s p).flatMap (fun u2 =>
+                    (asSubject u2.o).flatMap (fun y2s =>
+                      if s.memB ⟨y2s, rdfType, onc.o⟩ then
+                        [⟨y1s, owlSameAs, y2s.toTerm⟩]
+                      else []))
+                else []))))))
+  else []
+
+/-- **cls-maxqc4** (OWL 2 Profiles §4.3 Table 6). With owl:Thing
+as qualifier the rule requires no explicit type on either value. -/
+def clsMaxqc4ForS (s : Store) (d : Triple) : List Triple :=
+  if d.p == owlMaxQualifiedCardinality && d.o == Term.literal litNni1 &&
+      s.memB ⟨d.s, owlOnClass, Term.iri owlThing⟩ then
+    (s.withSubjPred d.s owlOnProperty).flatMap (fun onp =>
+      (asIri onp.o).flatMap (fun p =>
+        (s.withPredObj rdfType d.s.toTerm).flatMap (fun tu =>
+          (s.withSubjPred tu.s p).flatMap (fun u1 =>
+            (asSubject u1.o).flatMap (fun y1s =>
+              (s.withSubjPred tu.s p).map (fun u2 =>
+                ⟨y1s, owlSameAs, u2.o⟩))))))
+  else []
+
 def clsOoForS (s : Store) (d : Triple) : List Triple :=
   if d.p == owlOneOf then
     (listSeqsS s d.o (listFuel s.graph)).flatMap (fun ys =>
@@ -855,7 +888,7 @@ def conclusionsListS (s : Store) (d : Triple) : List (List Triple) :=
       clsInt1ForS s d, clsInt2ForS s d, clsUniForS s d,
       clsSvf1ForS s d, clsSvf2ForS s d, clsAvfForS s d,
       clsHv1ForS s d, clsHv2ForS s d, clsHs1ForS s d, clsHs2ForS s d,
-      clsMaxc2ForS s d, clsOoForS s d,
+      clsMaxc2ForS s d, clsMaxqc3ForS s d, clsMaxqc4ForS s d, clsOoForS s d,
       caxScoForS s d, caxEqc1ForS s d, caxEqc2ForS s d,
       scmClsForS s d, scmScoForS s d, scmEqc1ForS s d, scmEqc2ForS s d,
       scmSpoForS s d, scmEqp1ForS s d, scmEqp2ForS s d,
@@ -1199,6 +1232,10 @@ theorem clsHv2ForS_ofGraph (g : Graph) : clsHv2ForS (Store.ofGraph g) = clsHv2Fo
 theorem clsHs1ForS_ofGraph (g : Graph) : clsHs1ForS (Store.ofGraph g) = clsHs1For g := rfl
 theorem clsHs2ForS_ofGraph (g : Graph) : clsHs2ForS (Store.ofGraph g) = clsHs2For g := rfl
 theorem clsMaxc2ForS_ofGraph (g : Graph) : clsMaxc2ForS (Store.ofGraph g) = clsMaxc2For g := rfl
+theorem clsMaxqc3ForS_ofGraph (g : Graph) :
+    clsMaxqc3ForS (Store.ofGraph g) = clsMaxqc3For g := rfl
+theorem clsMaxqc4ForS_ofGraph (g : Graph) :
+    clsMaxqc4ForS (Store.ofGraph g) = clsMaxqc4For g := rfl
 theorem clsOoForS_ofGraph (g : Graph) : clsOoForS (Store.ofGraph g) = clsOoFor g := by
   funext d
   unfold clsOoForS clsOoFor
@@ -1311,7 +1348,7 @@ theorem conclusionsFromS_ofGraph (g : Graph) :
     clsInt1ForS_ofGraph, clsInt2ForS_ofGraph, clsUniForS_ofGraph,
     clsSvf1ForS_ofGraph, clsSvf2ForS_ofGraph, clsAvfForS_ofGraph,
     clsHv1ForS_ofGraph, clsHv2ForS_ofGraph, clsHs1ForS_ofGraph, clsHs2ForS_ofGraph,
-    clsMaxc2ForS_ofGraph, clsOoForS_ofGraph,
+    clsMaxc2ForS_ofGraph, clsMaxqc3ForS_ofGraph, clsMaxqc4ForS_ofGraph, clsOoForS_ofGraph,
     caxScoForS_ofGraph, caxEqc1ForS_ofGraph, caxEqc2ForS_ofGraph,
     scmClsForS_ofGraph, scmScoForS_ofGraph, scmEqc1ForS_ofGraph, scmEqc2ForS_ofGraph,
     scmSpoForS_ofGraph, scmEqp1ForS_ofGraph, scmEqp2ForS_ofGraph,
@@ -2159,7 +2196,7 @@ theorem scmHvForS_skip : ∀ P D d,
     scmHvForS (Store.ofGraph (P ++ D)) d = scmHvForS (Store.ofGraph P) d := by
   unfold scmHvForS; skip_row
 
-/-- The 74 rows of `conclusionsListS`, in its order, each with the term the
+/-- The rows of `conclusionsListS`, in its order, each with the term the
 semi-naive round evaluates at a driving triple of the previous round's
 input. -/
 def rowTable : List RowSpec := [
@@ -2199,6 +2236,8 @@ def rowTable : List RowSpec := [
     RowSpec.full owlHasSelf clsHs1ForS,
     RowSpec.full owlHasSelf clsHs2ForS,
     RowSpec.full owlMaxCardinality clsMaxc2ForS,
+    RowSpec.full owlMaxQualifiedCardinality clsMaxqc3ForS,
+    RowSpec.full owlMaxQualifiedCardinality clsMaxqc4ForS,
     RowSpec.full owlOneOf clsOoForS,
     RowSpec.additive rdfsSubClassOf caxScoForS,
     RowSpec.additive owlEquivalentClass caxEqc1ForS,
@@ -2250,7 +2289,7 @@ theorem rowTable_f (s : Store) (d : Triple) :
 theorem rowTable_ok : ∀ r ∈ rowTable, r.Ok := by
   intro r hr
   simp only [rowTable, List.mem_cons, List.not_mem_nil, or_false] at hr
-  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact RowSpec.indep_ok (fun _ _ _ => rfl)
   · exact RowSpec.indep_ok (fun _ _ _ => rfl)
   · exact RowSpec.indep_ok (fun _ _ _ => rfl)
@@ -2277,6 +2316,8 @@ theorem rowTable_ok : ∀ r ∈ rowTable, r.Ok := by
   · exact RowSpec.full_ok _ _
   · exact RowSpec.full_ok _ _
   · exact clsInt1_ok
+  · exact RowSpec.full_ok _ _
+  · exact RowSpec.full_ok _ _
   · exact RowSpec.full_ok _ _
   · exact RowSpec.full_ok _ _
   · exact RowSpec.full_ok _ _
@@ -2357,7 +2398,7 @@ theorem beq_false_of_guard {g : WfIri} {d : Triple} (h : some g ≠ some d.p) :
 theorem rowTable_guard : ∀ r ∈ rowTable, r.GuardOk := by
   intro r hr
   simp only [rowTable, List.mem_cons, List.not_mem_nil, or_false] at hr
-  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  rcases hr with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · intro _ _ _ _ _; rfl
   · intro _ _ _ _ _; rfl
   · intro _ _ _ _ _; rfl
@@ -2458,6 +2499,12 @@ theorem rowTable_guard : ∀ r ∈ rowTable, r.GuardOk := by
   · intro sS sD lo d h
     have hb := beq_false_of_guard (g := owlMaxCardinality) h
     simp only [RowSpec.full, clsMaxc2ForS, hb, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+  · intro sS sD lo d h
+    have hb := beq_false_of_guard (g := owlMaxQualifiedCardinality) h
+    simp only [RowSpec.full, clsMaxqc3ForS, hb, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+  · intro sS sD lo d h
+    have hb := beq_false_of_guard (g := owlMaxQualifiedCardinality) h
+    simp only [RowSpec.full, clsMaxqc4ForS, hb, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
   · intro sS sD lo d h
     have hb := beq_false_of_guard (g := owlOneOf) h
     simp only [RowSpec.full, clsOoForS, hb, Bool.false_eq_true, ↓reduceIte]

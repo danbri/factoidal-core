@@ -1099,6 +1099,14 @@ theorem rlHerb_conditions (hcons : ¬ Clash c) :
   clsMaxc2 := by
     intro p x u y1 y2 h1 _ _ _ _
     exact absurd h1 (no_literal_object hfrag (by decide))
+  -- Fragment (a) excludes the literal cardinality premise of both
+  -- rules. These proofs establish no completeness for literal inputs.
+  clsMaxqc3 := by
+    intro p x u y1 y2 qual hmqc _ _ _ _ _ _ _
+    exact absurd hmqc (no_literal_object hfrag (by decide))
+  clsMaxqc4 := by
+    intro p x u y1 y2 hmqc _ _ _ _ _
+    exact absurd hmqc (no_literal_object hfrag (by decide))
   clsOo := by
     intro cel l yi ys h1 hseq hmem
     obtain ⟨s0, o0, hm0, rfl, rfl⟩ := herb_decode (by decide) h1

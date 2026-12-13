@@ -161,8 +161,8 @@ measure the pinned fixtures. They do not establish W3C conformance.
 A separate build selected all 405 reachable Lean modules under RDF, RDFS,
 OWL, SHACL, SPARQL, SPARQLRL and Unified. It passed 691 jobs. The hygiene
 audit read 2,002 axiom reports in the semantics build and found no new
-exceptions. The registry audit located 50 of 52 OWL rule names. The two
-recorded gaps are `cls-maxqc3` and `cls-maxqc4`. The repository-wide
+exceptions. The registry audit located 50 of 52 OWL rule names. The [subsequent OWL check](20261213-owl-compatibility.md)
+added `cls-maxqc3` and `cls-maxqc4`, bringing that count to 52 of 52. The repository-wide
 `tools/lean-unbuilt-modules.py --gate` still fails on the same 30 modules
 as `7e814731`. All new modules are reachable. No full repository build or
 compiled distribution was tested here.

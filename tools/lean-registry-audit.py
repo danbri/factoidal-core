@@ -90,8 +90,6 @@ scm-avf2 scm-int scm-uni
 # not a gap. Listed individually: a blanket exclusion would hide a
 # regression.
 DEFERRED = {
-    "cls-maxqc3": "registry: UNATTEMPTED (F* too)",
-    "cls-maxqc4": "registry: UNATTEMPTED (F* too)",
     "eq-diff2":   "clash-predicate row, truth column N/A pending domain review",
     "eq-diff3":   "clash-predicate row, truth column N/A pending domain review",
     "prp-adp":    "clash-predicate row, truth column N/A pending domain review",

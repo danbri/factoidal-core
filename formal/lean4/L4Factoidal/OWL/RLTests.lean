@@ -266,6 +266,49 @@ private def gHs : Graph :=
 #guard derives gHs 2 ⟨S iZ, rdfType, .bnode "R"⟩
 #guard !derives gHs 2 ⟨S iY, rdfType, .bnode "R"⟩
 
+-- OWL 2 Profiles §4.3, cls-maxqc3 and cls-maxqc4. The typed fixture gives
+-- two successors matching types. A third has no asserted type.
+private def gMaxqc (c : Term) (n : WfLiteral := litNni1) : Graph :=
+  [⟨.bnode "R", owlMaxQualifiedCardinality, .literal n⟩,
+   ⟨.bnode "R", owlOnProperty, O pP⟩,
+   ⟨.bnode "R", owlOnClass, c⟩,
+   ⟨S iX, rdfType, .bnode "R"⟩,
+   ⟨S iX, pP, O iY⟩,
+   ⟨S iX, pP, O iZ⟩,
+   ⟨S iX, pP, O iW⟩]
+
+private def gMaxqcTyped (c : Term) : Graph :=
+  gMaxqc c ++ [⟨S iY, rdfType, c⟩, ⟨S iZ, rdfType, c⟩]
+
+#guard derives (gMaxqcTyped (O cA)) 1 ⟨S iY, owlSameAs, O iZ⟩
+#guard derives (gMaxqcTyped (.bnode "C")) 1 ⟨S iZ, owlSameAs, O iY⟩
+#guard !derives (gMaxqcTyped (O cA)) 1 ⟨S iY, owlSameAs, O iW⟩
+#guard !derives (gMaxqc (O cA) ++ [⟨S iY, rdfType, O cA⟩, ⟨S iZ, rdfType, O cB⟩])
+  1 ⟨S iY, owlSameAs, O iZ⟩
+#guard !derives (gMaxqc (O cA) litNni0 ++ [⟨S iY, rdfType, O cA⟩, ⟨S iZ, rdfType, O cA⟩])
+  1 ⟨S iY, owlSameAs, O iZ⟩
+-- owl:Thing qualifies both objects without an explicit rdf:type triple.
+#guard derives (gMaxqc (O owlThing)) 1 ⟨S iY, owlSameAs, O iW⟩
+#guard !derives (gMaxqc (O owlThing) litNni0) 1 ⟨S iY, owlSameAs, O iW⟩
+
+-- In cls-maxqc4, the right object may be a literal, but cls-maxqc3
+-- requires both values to occur as subjects of matching type triples.
+#guard derives (gMaxqc (O owlThing) ++ [⟨S iX, pP, .literal litNni0⟩])
+  1 ⟨S iY, owlSameAs, .literal litNni0⟩
+#guard !derives (gMaxqcTyped (O cA) ++ [⟨S iX, pP, .literal litNni0⟩])
+  1 ⟨S iY, owlSameAs, .literal litNni0⟩
+
+-- A type inferred after the first round must wake up the old restriction.
+private def gMaxqcLate : Graph :=
+  gMaxqc (O cA) ++ [⟨S iY, rdfType, O cA⟩, ⟨S iZ, rdfType, O cB⟩,
+                   ⟨S cB, rdfsSubClassOf, O cA⟩]
+
+#guard !derives gMaxqcLate 1 ⟨S iY, owlSameAs, O iZ⟩
+#guard derives gMaxqcLate 2 ⟨S iY, owlSameAs, O iZ⟩
+#guard indexedClosure gMaxqcLate 2 == closure gMaxqcLate 2
+#guard indexedClosureSN gMaxqcLate 2 == closure gMaxqcLate 2
+#guard indexedClosureSN (gMaxqc (O owlThing)) 1 == closure (gMaxqc (O owlThing)) 1
+
 /-! ## Table 6 and Table 8 — class axioms and schema vocabulary -/
 
 -- cax-sco, plus scm-sco (transitivity of the class hierarchy).

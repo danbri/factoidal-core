@@ -472,6 +472,10 @@ theorem derives_irisNonReserved {g : Graph} (hg : RlReservedFree g)
       exact tin_mk (tin_s ih3) (by decide) (sin_toTerm (tin_s ih1))
   | clsMaxc2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
       exact tin_mk (sin_of_toTerm (tin_o ih4)) (by decide) (tin_o ih5)
+  | clsMaxqc3 _ _ _ _ _ _ _ _ _ _ _ _ ih5 ih6 _ _ =>
+      exact tin_mk (sin_of_toTerm (tin_o ih5)) (by decide) (tin_o ih6)
+  | clsMaxqc4 _ _ _ _ _ _ _ _ _ _ ih5 ih6 =>
+      exact tin_mk (sin_of_toTerm (tin_o ih5)) (by decide) (tin_o ih6)
   | clsOo _ _ hm ihgc ih =>
       obtain ⟨_, hseq, hm⟩ := hm
       exact tin_mk (sin_of_toTerm (listMember_termIris ihgc (hseq.member hm))) (by decide)
@@ -873,6 +877,64 @@ def RlCondClsMaxc2 : Prop :=
     i.iext (i.iIri owlOnProperty) x (i.iIri p) → icext i u x →
     i.iext (i.iIri p) u y1 → i.iext (i.iIri p) u y2 →
     i.iext (i.iIri owlSameAs) y1 y2
+
+/-- **cls-maxqc3**, OWL 2 Profiles §4.3 Table 6. Both values of
+the property must be in the extension of the qualifying class. -/
+def RlCondClsMaxqc3 : Prop :=
+  ∀ (p : WfIri) (x u y1 y2 c : i.idom),
+    i.iext (i.iIri owlMaxQualifiedCardinality) x (i.iLit litNni1) →
+    i.iext (i.iIri owlOnProperty) x (i.iIri p) →
+    i.iext (i.iIri owlOnClass) x c → icext i u x →
+    i.iext (i.iIri p) u y1 → i.iext (i.iIri p) u y2 →
+    icext i y1 c → icext i y2 c →
+    i.iext (i.iIri owlSameAs) y1 y2
+
+/-- **cls-maxqc4**, OWL 2 Profiles §4.3 Table 6. With `owl:Thing`
+as qualifier the rule has no type premises on the property values. -/
+def RlCondClsMaxqc4 : Prop :=
+  ∀ (p : WfIri) (x u y1 y2 : i.idom),
+    i.iext (i.iIri owlMaxQualifiedCardinality) x (i.iLit litNni1) →
+    i.iext (i.iIri owlOnProperty) x (i.iIri p) →
+    i.iext (i.iIri owlOnClass) x (i.iIri owlThing) → icext i u x →
+    i.iext (i.iIri p) u y1 → i.iext (i.iIri p) u y2 →
+    i.iext (i.iIri owlSameAs) y1 y2
+
+/-- The upper bound for members of the restriction class, restricted
+to IRI-denoted properties and the cardinality literal used by the
+table. Counting distinct values makes sense even on infinite domains.
+No converse classification of subjects is assumed. -/
+def MaxQualifiedOne : Prop :=
+  ∀ (p : WfIri) (x u c : i.idom),
+    i.iext (i.iIri owlMaxQualifiedCardinality) x (i.iLit litNni1) →
+    i.iext (i.iIri owlOnProperty) x (i.iIri p) →
+    i.iext (i.iIri owlOnClass) x c → icext i u x →
+    Subsingleton { y : i.idom // i.iext (i.iIri p) u y ∧ icext i y c }
+
+/-- Under RDF-Based Semantics identity, cls-maxqc3 says exactly that
+the qualifying successors form a set of cardinality at most one. -/
+theorem rlCondClsMaxqc3_iff_maxQualifiedOne (same : CondSameAsIdentity i) :
+    RlCondClsMaxqc3 i ↔ MaxQualifiedOne i := by
+  constructor
+  · intro rule p x u c hmqc honp honc hty
+    constructor
+    intro v w
+    exact Subtype.ext ((same _ _).mp (rule p x u v.val w.val c hmqc honp honc hty
+      v.property.1 w.property.1 v.property.2 w.property.2))
+  · intro bound p x u y1 y2 c hmqc honp honc hty h1 h2 hy1c hy2c
+    have sub := bound p x u c hmqc honp honc hty
+    exact (same _ _).mpr (congrArg Subtype.val
+      (sub.allEq ⟨y1, h1, hy1c⟩ ⟨y2, h2, hy2c⟩))
+
+/-- When every resource is in owl:Thing, cls-maxqc4 follows by
+instantiating cls-maxqc3 with this universal qualifier. -/
+theorem rlCondClsMaxqc4_of_clsMaxqc3
+    (top : ∀ y, icext i y (i.iIri owlThing)) (rule : RlCondClsMaxqc3 i) :
+    RlCondClsMaxqc4 i := by
+  intro p x u y1 y2 hmqc honp honc hty h1 h2
+  exact rule p x u y1 y2 _ hmqc honp honc hty h1 h2 (top y1) (top y2)
+
+#print axioms rlCondClsMaxqc3_iff_maxQualifiedOne
+#print axioms rlCondClsMaxqc4_of_clsMaxqc3
 
 /-- **cls-oo** (OWL 2 Profiles §4.3). Each conclusion requires
 a member of a complete LIST, including its terminating `rdf:nil`. -/
@@ -1406,6 +1468,8 @@ structure RlConditions (i : Interp) : Prop where
   clsHs1 : RlCondClsHs1 i
   clsHs2 : RlCondClsHs2 i
   clsMaxc2 : RlCondClsMaxc2 i
+  clsMaxqc3 : RlCondClsMaxqc3 i
+  clsMaxqc4 : RlCondClsMaxqc4 i
   clsOo : RlCondClsOo i
   caxSco : RlCondCaxSco i
   caxEqc1 : RlCondCaxEqc1 i
@@ -2021,6 +2085,12 @@ theorem rl_derives_holds {i : Interp} (hc : RlConditions i) {g : Graph}
   | clsMaxc2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
       simp only [TripleHolds, denot_toTerm] at ih1 ih2 ih3 ih4 ih5 ⊢
       exact hc.clsMaxc2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5
+  | clsMaxqc3 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+      simp only [TripleHolds, denot_toTerm] at ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ⊢
+      exact hc.clsMaxqc3 _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8
+  | clsMaxqc4 _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+      simp only [TripleHolds, denot_toTerm] at ih1 ih2 ih3 ih4 ih5 ih6 ⊢
+      exact hc.clsMaxqc4 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6
   | clsOo _ _ hm ihgc ih =>
       obtain ⟨ys, hseq, hmem⟩ := hm
       simp only [TripleHolds, denot_toTerm] at ih ⊢

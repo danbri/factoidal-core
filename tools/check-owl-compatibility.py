@@ -28,6 +28,8 @@ JOBS = {
     'closure': ['profile-EL.rdf', 'profile-QL.rdf', 'profile-RL.rdf'],
     'functional': ['--fs-input', 'all.rdf'],
     'rl-all': ['all.rdf'],
+    'maxqc': ['--case', 'rdfbased-sem-restrict-maxqcr-inst-obj-one', 'all.rdf'],
+    'maxqc-diff': ['--srl-diff', '--case', 'rdfbased-sem-restrict-maxqcr-inst-obj-one', 'all.rdf'],
 }
 
 
@@ -115,6 +117,11 @@ def summarise(out, census):
     one(logs['profiles'], r'^UNLABELLED RoleChainViolationLumen \[profile RL\]$')
     scores['closure-all'] = counts(logs['rl-all'], 'TOTAL', ordinary, cat['units'])
     scores['experimental-all'] = counts(logs['dl'], 'TOTAL [closure or refutation]', ordinary, cat['units'])
+    scores['maxqc'] = counts(logs['maxqc'], 'TOTAL', ordinary, 2)
+    require(codes['maxqc'] == codes['maxqc-diff'] == 0, 'Qualified cardinality regression')
+    one(logs['maxqc-diff'], r'^SRL-DIFF \[table\] rdfbased-sem-restrict-maxqcr-inst-obj-one: agree .+$')
+    scores['experimental-direct'] = counts(logs['dl'], 'EXPERIMENTAL DIRECT DL all statuses',
+                                           ordinary, checked['all']['total'])
     scores['experimental-approved'] = counts(logs['dl'],
         'IN-SCOPE TOTAL [dl] status Approved, species DL, semantics DIRECT', ordinary, checked['approved']['total'])
     for tag, key in [('rdf-based', 'rdf'), ('rdf-based or balanced refutation', 'balanced')]:
@@ -161,9 +168,9 @@ def main():
 FLOORS = {
     'checked': 45, 'checked-approved': 36, 'species': 488,
     'profile-EL': 403, 'profile-QL': 408, 'profile-RL': 411,
-    'closure-EL': 118, 'closure-QL': 87, 'closure-RL': 126, 'closure-all': 559,
-    'experimental-all': 697, 'experimental-approved': 350,
-    'rdf': 202, 'rdf-approved': 155, 'balanced': 265, 'balanced-approved': 217,
+    'closure-EL': 118, 'closure-QL': 87, 'closure-RL': 126, 'closure-all': 560,
+    'maxqc': 2, 'experimental-direct': 410, 'experimental-all': 697, 'experimental-approved': 350,
+    'rdf': 203, 'rdf-approved': 156, 'balanced': 266, 'balanced-approved': 218,
     'fs-input': 84, 'rdfxml-input': 84, 'fs-agreement-premise': 55, 'fs-agreement-goal': 15,
 }
 

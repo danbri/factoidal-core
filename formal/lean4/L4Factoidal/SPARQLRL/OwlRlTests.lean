@@ -48,14 +48,13 @@ def clashes (rs : RuleSet) (body id : String) : Bool :=
 
 /-! ## The documents parse, are well-formed, and are one stratum -/
 
-#guard (parseRuleSet owlRlCommonText).toOption.isSome
+example : owlRlCommonText = owlRlText := rfl
+example : owlRlCommon = owlRl := rfl
 #guard (parseRuleSet owlRlText).toOption.isSome
-#guard owlRlCommon.rules.length == 94
 #guard owlRl.rules.length == 96
 #guard owlRl.wellFormed
 -- `inferOneLayer` is sound to use: the draft's stratification is one layer of
--- general rules (each guard costs about 21 s in the interpreter)
-#guard stratify owlRlCommon.rules == some (oneLayer owlRlCommon)
+-- general rules (the guard costs about 21 s in the interpreter)
 #guard stratify owlRl.rules == some (oneLayer owlRl)
 -- and `RuleSet.infer` gives the same graph as `inferOneLayer` (one case)
 #guard (match owlRlCommon.infer (ttl ":p a owl:TransitiveProperty . :a :p :b . :b :p :c ."),
@@ -64,6 +63,9 @@ def clashes (rs : RuleSet) (body id : String) : Bool :=
         | _, _ => false)
 
 /-! ## One case per row group: (name, graph, entailed triple or `clash:<id>`) -/
+
+def maxqc3 : String := ":R owl:maxQualifiedCardinality \"1\"^^xsd:nonNegativeInteger ; owl:onProperty :p ; owl:onClass :C . :a a :R ; :p :b , :c . :b a :C . :c a :C ."
+def maxqc4 : String := ":R owl:maxQualifiedCardinality \"1\"^^xsd:nonNegativeInteger ; owl:onProperty :p ; owl:onClass owl:Thing . :a a :R ; :p :b , :c ."
 
 def cases : List (String × String × String) := [
   ("eq-ref", ":a :p \"x\" .", ":a owl:sameAs :a ."),
@@ -102,6 +104,8 @@ def cases : List (String × String × String) := [
   ("cls-hv2", ":R owl:hasValue :v ; owl:onProperty :p . :b :p :v .", ":b a :R ."),
   ("cls-maxc2", ":R owl:maxCardinality \"1\"^^xsd:nonNegativeInteger ; owl:onProperty :p . :a a :R ; :p :b , :c .",
     ":b owl:sameAs :c ."),
+  ("cls-maxqc3", maxqc3, ":b owl:sameAs :c ."),
+  ("cls-maxqc4", maxqc4, ":c owl:sameAs :b ."),
   ("cls-oo", ":C owl:oneOf ( :a :b \"lit\" ) .", ":b a :C ."),
   ("cax-sco", ":A rdfs:subClassOf :B . :x a :A .", ":x a :B ."),
   ("cax-eqc1 cax-eqc2", ":A owl:equivalentClass :B . :x a :A . :y a :B .", ":y a :A ."),
@@ -164,7 +168,7 @@ def caseOk (c : String × String × String) : Bool :=
 /-- The names of the failing cases (empty when all pass). -/
 def failing : List String := cases.filterMap fun c => if caseOk c then none else some c.1
 
-#guard cases.length == 66
+#guard cases.length == 68
 #guard failing == []
 -- One position, two alternative readings, or an incomplete prefix cannot
 -- witness a pair. Exercise both the rule text and the Lean table checker.
@@ -214,14 +218,7 @@ private def collectionResults (body : String) (head tail : Bool) : Bool :=
   ":D owl:intersectionOf :l . :C owl:unionOf :l . :L owl:oneOf :l .
    :x a :D . :y a :B . :l rdf:rest :m . :m rdf:first :B ; rdf:rest rdf:nil ." false false
 
-/-! ## cls-maxqc3 and cls-maxqc4: in `owlRl`, not in the Lean closure -/
-
-def maxqc3 : String := ":R owl:maxQualifiedCardinality \"1\"^^xsd:nonNegativeInteger ; owl:onProperty :p ; owl:onClass :C . :a a :R ; :p :b , :c . :b a :C . :c a :C ."
-def maxqc4 : String := ":R owl:maxQualifiedCardinality \"1\"^^xsd:nonNegativeInteger ; owl:onProperty :p ; owl:onClass owl:Thing . :a a :R ; :p :b , :c ."
-
-#guard entails owlRl maxqc3 ":b owl:sameAs :c ."
-#guard entails owlRl maxqc4 ":c owl:sameAs :b ."
-#guard !entails owlRlCommon maxqc3 ":b owl:sameAs :c ."
+/-! ## Table 6, maximum qualified cardinality one -/
 
 /-- The library closure (`indexedClosureSN`) entails the one triple of `t`. -/
 def libraryEntails (body t : String) : Bool :=
@@ -230,12 +227,33 @@ def libraryEntails (body t : String) : Bool :=
   | [x] => (indexedClosureSN g (closureFuelBound g)).contains x
   | _ => false
 
--- xfail https://github.com/danbri/factoidal/issues/1113: the Lean OWL 2 RL
--- closure has no cls-maxqc3 or cls-maxqc4, so it does not entail these. When
--- a guard fails, the rows are in: change both to the positive form and close
--- the issue.
-#guard !libraryEntails maxqc3 ":b owl:sameAs :c ."
-#guard !libraryEntails maxqc4 ":c owl:sameAs :b ."
+-- The main cases above compare complete sets of derived triples and clashes.
+-- Also require the public indexed closure to derive the indicated equalities.
+#guard libraryEntails maxqc3 ":b owl:sameAs :c ."
+#guard libraryEntails maxqc4 ":c owl:sameAs :b ."
+
+-- The second filler obtains its type on a later round.
+private def inferredQualification : String :=
+  ":R owl:maxQualifiedCardinality \"1\"^^xsd:nonNegativeInteger ;
+    owl:onProperty :p ; owl:onClass :C . :a a :R ; :p :b , :c .
+    :b a :C . :c a :D . :D rdfs:subClassOf :C ."
+#guard caseOk ("cls-maxqc3 inferred type", inferredQualification, ":b owl:sameAs :c .")
+#guard libraryEntails inferredQualification ":b owl:sameAs :c ."
+
+-- Without both type premises or with different subjects there is no such
+-- equality. Check the input parses before testing absence in each closure.
+private def noMaxEquality (body : String) : Bool :=
+  let g := ttl body
+  !g.isEmpty && agreesTable g &&
+    !entails owlRlCommon body ":b owl:sameAs :c ." &&
+    !libraryEntails body ":b owl:sameAs :c ."
+
+#guard noMaxEquality
+  ":R owl:maxQualifiedCardinality \"1\"^^xsd:nonNegativeInteger ;
+    owl:onProperty :p ; owl:onClass :C . :a a :R ; :p :b , :c . :b a :C ."
+#guard noMaxEquality
+  ":R owl:maxQualifiedCardinality \"1\"^^xsd:nonNegativeInteger ;
+    owl:onProperty :p ; owl:onClass owl:Thing . :a a :R ; :p :b . :d a :R ; :p :c ."
 
 /-! ## Expected failures: chains and keys longer than `unrollMax`
 

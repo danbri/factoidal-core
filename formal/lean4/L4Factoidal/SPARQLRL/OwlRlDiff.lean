@@ -14,7 +14,7 @@ check has two references:
 
 * `tableClosure`: the indexed naive loop of `RLClosureIndexed`
   (`stepI`/`closureI`) with only the table rows — the same row functions
-  (`eqRefSForS` .. `scmUniForS`, 54 of them), and as premise-free triples
+  (`eqRefSForS` .. `scmUniForS`, 56 of them), and as premise-free triples
   cls-thing, cls-nothing1 and prp-ap (`vocabAnnotationPropertyAxioms`). The
   SPARQL-RL rules of `owlRlCommon` must give the same set of triples.
 * `OWL.RL.indexedClosureSN`: the closure that the OWL probe and the library
@@ -37,7 +37,7 @@ namespace L4Factoidal.SPARQLRL.OwlRl
 open L4Factoidal.RDF
 open L4Factoidal.OWL.RL
 
-/-- The table rows of `conclusionsListS`, in its order (54 functions). -/
+/-- The table rows of `conclusionsListS`, in its order (56 functions). -/
 def tableRowsS (s : Store) (d : Triple) : List (List Triple) :=
   [ eqRefSForS s d, eqRefPForS s d, eqRefOForS s d,
     eqSymForS s d, eqTransForS s d,
@@ -49,7 +49,7 @@ def tableRowsS (s : Store) (d : Triple) : List (List Triple) :=
     clsInt1ForS s d, clsInt2ForS s d, clsUniForS s d,
     clsSvf1ForS s d, clsSvf2ForS s d, clsAvfForS s d,
     clsHv1ForS s d, clsHv2ForS s d,
-    clsMaxc2ForS s d, clsOoForS s d,
+    clsMaxc2ForS s d, clsMaxqc3ForS s d, clsMaxqc4ForS s d, clsOoForS s d,
     caxScoForS s d, caxEqc1ForS s d, caxEqc2ForS s d,
     scmClsForS s d, scmScoForS s d, scmEqc1ForS s d, scmEqc2ForS s d,
     scmSpoForS s d, scmEqp1ForS s d, scmEqp2ForS s d,

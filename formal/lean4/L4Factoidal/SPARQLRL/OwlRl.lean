@@ -63,10 +63,6 @@ Each rule carries its table id in a `#` comment. `OwlRlDiff.lean` compares
    table leaves to the implementation; the SPARQL-RL function library has no
    lexical-space test. `OWL/RLRules.lean` omits these rows for the same
    reasons.
-6. **cls-maxqc3 and cls-maxqc4** are rules here (section `owlRlMaxqc`). The
-   Lean closure does not have them (`OWL/RLClosure.lean` header), so the
-   differential compares `owlRlCommonText` (every row except these two) with
-   the Lean table rows.
 -/
 import L4Factoidal.SPARQLRL.Text
 
@@ -235,8 +231,9 @@ RULE { h:result h:clash \"cls-maxqc2\" } WHERE {
 RULE { ?y rdf:type ?c } WHERE { ?c owl:oneOf ?l . ?l h:member ?y FILTER(isIRI(?y) || isBlank(?y)) }
 "
 
-/-- cls-maxqc3 and cls-maxqc4: rules of the table that the Lean closure
-does not have (decision 6). -/
+/-- Table 6, maximum qualified cardinality one. Both fillers must
+satisfy the specified class in cls-maxqc3. The owl:Thing specialisation
+in cls-maxqc4 requires no explicit type triples for the fillers. -/
 def owlRlMaxqc : String := "
 # cls-maxqc3
 RULE { ?y1 owl:sameAs ?y2 } WHERE {
@@ -374,18 +371,18 @@ def unrolledRules : String :=
 
 /-! ## The documents -/
 
-/-- Every row the Lean closure also has (decision 6). -/
-def owlRlCommonText : String :=
+/-- The SPARQL-RL encoding of the table rows shared with the Lean closure. -/
+def owlRlText : String :=
   prefixes ++ eqRules ++ prpRules ++ clsRules ++ caxRules ++ scmRules ++ listRules ++
-    unrolledRules
+    unrolledRules ++ owlRlMaxqc
 
-/-- The whole rule set: `owlRlCommonText` plus cls-maxqc3 and cls-maxqc4. -/
-def owlRlText : String := owlRlCommonText ++ owlRlMaxqc
-
-/-- The parsed rule sets (empty when the text does not parse; the tests
-check that it does). -/
-def owlRlCommon : RuleSet := ((parseRuleSet owlRlCommonText).toOption).getD {}
+/-- The tests check parsing before evaluating the rules. -/
 def owlRl : RuleSet := ((parseRuleSet owlRlText).toOption).getD {}
+
+/-- The differential now includes every rule of `owlRlText`. -/
+def owlRlCommonText : String := owlRlText
+
+def owlRlCommon : RuleSet := owlRl
 
 /-! ## Reading the inference graph -/
 
@@ -414,12 +411,12 @@ def clashes (inferred : Graph) : List String :=
 /-! ## Evaluation with the stratification computed once
 
 `RuleSet.infer` computes the dependency graph and the strata on every call.
-For the 94 rules of `owlRlCommon` (96 of `owlRl`) that costs about 21 s in the Lean interpreter (the
+For the 96 rules of `owlRl` that costs about 21 s in the Lean interpreter (the
 `#guard`s) for a few milliseconds of evaluation. Every rule here is a
 general rule with no `NOT` and no group element (decision 1 to 3), so the
 draft's stratification gives one layer that holds every rule; the
 `#guard`s of `OwlRlTests.lean` check `stratify` gives exactly that layer
-for both rule sets. `inferOneLayer` is `RuleSet.evalGraph` and
+for the shared rule set. `inferOneLayer` is `RuleSet.evalGraph` and
 `RuleSet.infer` with that layer passed in. -/
 
 /-- One layer with every rule as a general rule. -/
