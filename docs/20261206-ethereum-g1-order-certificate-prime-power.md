@@ -1,0 +1,5 @@
+# 6 December 2026: G1 order certificate prime-power accumulation
+
+Statement first: #1436 comment 7459536198. Parent b51f0ad2f8388ea0479213319a248246fdfe5bcb (#1461; 19/19 core workflows successful). Development-only three proposed statements. For a prime q, nondivisibility of the shortened exponent implies gcd(q,N/m)=1; the pinned Init Nat gcd power and product-divisibility lemmas then put every q-power dividing N into the least period. Accepted witness supplies this period; the d−1 conclusion explicitly requires the still-unproved Fermat residue law. No primality claim.
+
+Independent Python built-in pow and divisor enumeration; V8 BigInt direct powers and successive residues agree: {"factors":2127,"accepted":455,"composite":267,"omittedReduced":612,"omittedDivisor":2922,"witness":592,"conditional":592}. The counts are model comparisons, not native Lean execution. OmittedReduced, omittedDivisor and composite are counterexamples to dropping the respective assumptions. Hosted kernel check and 28 actual axiom reports required. Local Lean, shared Mac coordination and exact Linux/premerge gate unavailable. No production, dependency, merge or release changes.

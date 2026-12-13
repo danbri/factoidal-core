@@ -1,0 +1,47 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: executable refinement. A zero exponent leaves the actual fixed-fuel
+field exponentiation accumulator unchanged, even if it is noncanonical. -/
+theorem g1_order_cert_runtime_zero (fuel base acc : Nat) :
+    powLoop fuel base 0 acc = acc := by
+  induction fuel generalizing base acc with
+  | zero => rfl
+  | succ n ih => simp [powLoop, ih]
+
+/-- Kind: executable refinement. The actual field loop and the development
+certificate loop agree for all fuel, including insufficient fuel.
+Does not say: an insufficient-fuel result is the full exponentiation. -/
+theorem g1_order_cert_runtime_equiv (fuel base exponent acc : Nat) :
+    powLoop fuel base exponent acc =
+      orderCertPow modulus fuel base exponent acc := by
+  induction fuel generalizing base exponent acc with
+  | zero => rfl
+  | succ n ih =>
+    by_cases hz : exponent = 0
+    · simp [hz, g1_order_cert_runtime_zero, orderCertPow]
+    · simp only [powLoop, orderCertPow, if_neg hz, sq, mulF]
+      exact ih _ _ _
+
+/-- Kind: executable refinement. The actual field loop returns the canonical
+mathematical residue when the initial accumulator is canonical and fuel
+covers the exponent. No primality or compiler assumption is discharged. -/
+theorem g1_order_cert_runtime_pow (fuel base exponent acc : Nat)
+    (ha : acc < modulus) (he : exponent < 2^fuel) :
+    powLoop fuel base exponent acc = (acc * base^exponent) % modulus := by
+  rw [g1_order_cert_runtime_equiv]
+  exact g1_order_cert_pow_refines modulus fuel base exponent acc (by decide) ha he
+
+/-- Kind: executable refinement. The exact exponent and fuel in recover
+compute the mathematical residue. Does not establish square-root existence,
+base-field primality, or complete key admission. -/
+theorem g1_order_cert_runtime_recovery_pow (rhs : Nat) :
+    powLoop 381 rhs ((modulus+1)/4) 1 =
+      rhs^((modulus+1)/4) % modulus := by
+  simpa only [Nat.one_mul] using
+    (g1_order_cert_runtime_pow 381 rhs ((modulus+1)/4) 1 (by decide) (by decide))
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_runtime_zero
+#print axioms EthereumConsensus.BLS.g1_order_cert_runtime_equiv
+#print axioms EthereumConsensus.BLS.g1_order_cert_runtime_pow
+#print axioms EthereumConsensus.BLS.g1_order_cert_runtime_recovery_pow
+end EthereumConsensus.BLS
