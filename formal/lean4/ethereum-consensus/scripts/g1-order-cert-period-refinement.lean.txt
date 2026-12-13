@@ -1,0 +1,55 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: mathematical consequence. Says: powers at multiples of a period
+have residue one. Does not say: the period is minimal or exists. -/
+theorem g1_order_cert_pow_multiple (a d m k : Nat)
+    (hd : 1 < d) (hm : a^m % d = 1) :
+    a^(m*k) % d = 1 := by
+  induction k with
+  | zero => simpa using (Nat.mod_eq_of_lt hd)
+  | succ k ih =>
+    rw [Nat.mul_succ, Nat.pow_add, Nat.mul_mod, ih, hm]
+    simpa using (Nat.mod_eq_of_lt hd)
+
+/-- Kind: mathematical consequence. Says: a least positive period divides
+every exponent with residue one. Does not say: Fermat's theorem. -/
+theorem g1_order_cert_period_dvd (a d m e : Nat)
+    (hd : 1 < d) (hm : 0 < m) (hperiod : a^m % d = 1)
+    (hmin : ∀ j : Nat, 0 < j → j < m → a^j % d ≠ 1)
+    (he : a^e % d = 1) : m ∣ e := by
+  have hdecomp := Nat.mod_add_div e m
+  have hcalc : a^e % d = a^(e % m) % d := by
+    calc
+      a^e % d = a^(e % m + m * (e / m)) % d :=
+        congrArg (fun j : Nat => a^j % d) hdecomp.symm
+      _ = a^(e % m) % d := by
+        rw [Nat.pow_add, Nat.mul_mod,
+          g1_order_cert_pow_multiple a d m (e/m) hd hperiod]
+        simp
+  have hr : a^(e % m) % d = 1 := hcalc.symm.trans he
+  by_cases hz : e % m = 0
+  · exact ⟨e/m, by simpa [hz] using hdecomp.symm⟩
+  · exact False.elim (hmin (e % m) (by omega) (Nat.mod_lt _ hm) hr)
+
+/-- Kind: executable refinement. Says: the actual accepted witness forces
+a least positive period modulo each divisor to divide the full exponent
+but not the reduced exponent. Does not say: the order divides d-1. -/
+theorem g1_order_cert_witness_period (n q a d m : Nat)
+    (hn : 1 < n) (hb : n < 2^255) (hd : d ∣ n) (hd2 : 1 < d)
+    (hw : orderCertWitness n q a = true)
+    (hm : 0 < m) (hperiod : a^m % d = 1)
+    (hmin : ∀ j : Nat, 0 < j → j < m → a^j % d ≠ 1) :
+    m ∣ n-1 ∧ ¬ m ∣ (n-1)/q := by
+  obtain ⟨hfull, hshort⟩ := g1_order_cert_witness_divisor n q a d hn hb hd hd2 hw
+  constructor
+  · exact g1_order_cert_period_dvd a d m (n-1) hd2 hm hperiod hmin hfull
+  · intro h
+    obtain ⟨k, hk⟩ := h
+    apply hshort
+    rw [hk]
+    exact g1_order_cert_pow_multiple a d m k hd2 hperiod
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_pow_multiple
+#print axioms EthereumConsensus.BLS.g1_order_cert_period_dvd
+#print axioms EthereumConsensus.BLS.g1_order_cert_witness_period
+end EthereumConsensus.BLS
