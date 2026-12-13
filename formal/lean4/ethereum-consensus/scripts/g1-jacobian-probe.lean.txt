@@ -1,0 +1,48 @@
+-- Test-only code appended to the pinned module, not a shipped definition.
+namespace EthereumConsensus.BLS
+private def probeBeta : Nat := 0x5f19672fdf76ce51ba69c6076a0f77eaddb3a93be6f89688de17d813620a00022e01fffffffefffe
+private def probePhi (p : Projective) : Projective := ⟨mulF probeBeta p.x, p.y, p.z⟩
+private def probePhiA (p : AffinePoint) : AffinePoint := ⟨mulF probeBeta p.x,p.y⟩
+private def probeScale (p : Projective) : Projective :=
+  ⟨mulF p.x (sq probeBeta),p.y,mulF p.z probeBeta⟩
+private def probeTriple (a b : Projective) : Bool :=
+  (a.x == b.x) && (a.y == b.y) && (a.z == b.z)
+private def probeRep (p : Projective) (a : Option AffinePoint) : Bool :=
+  match a with
+  | none => p.z == 0
+  | some q =>
+    let zz := sq p.z
+    (p.z != 0) && (p.x == mulF q.x zz) && (p.y == mulF q.y (mulF zz p.z))
+private structure ProbeRow where
+  p : Projective
+  q : AffinePoint
+  d : Option AffinePoint
+  s : Option AffinePoint
+  generic : Bool
+private def probeRows : List ProbeRow := [
+FIXTURE_ROWS
+]
+def runJacobianProbe : IO Unit := do
+  let mut n := 0
+  let mut mutations := 0
+  for row in probeRows do
+    let d := double row.p
+    let s := addMixed row.p row.q
+    let dp := double (probePhi row.p)
+    let sp := addMixed (probePhi row.p) (probePhiA row.q)
+    unless probeRep d row.d && probeRep s row.s &&
+      probeRep dp (row.d.map probePhiA) && probeRep sp (row.s.map probePhiA) &&
+      probeTriple dp (probePhi d) &&
+      probeTriple sp (if row.generic then probeScale (probePhi s) else probePhi s) do
+      throw (IO.userError ("Jacobian comparison failed row " ++ toString n))
+    match row.s with
+    | none =>
+      unless !probeRep s (some row.q) do throw (IO.userError "identity mutation survived")
+    | some a =>
+      unless !probeRep s (some ⟨addF a.x 1,a.y⟩) do throw (IO.userError "coordinate mutation survived")
+    mutations := mutations + 1
+    n := n + 1
+  unless n == 260 && mutations == 260 do throw (IO.userError "inventory")
+  IO.println ("Jacobian rows=" ++ toString n ++ " mutation controls=" ++ toString mutations)
+end EthereumConsensus.BLS
+def main : IO Unit := EthereumConsensus.BLS.runJacobianProbe
