@@ -494,7 +494,7 @@ def langLit (lex tag : String) : Literal :=
 
 -- `opaque-language-string-control` / `opaque-dir-language-string-control`:
 -- OUTSIDE a triple term, tag case does not matter for either datatype.
--- These are the two fixtures that force `.simple` off `literalStrictEq`.
+-- Both constructors store the tag in canonical case.
 #guard Regime.literalEq .simple D0 (langLit "hello" "en-us")
                                    (langLit "hello" "en-US") == true
 #guard Regime.literalEq .simple D0 (dirLangLit "hello" "en-us" .ltr)
@@ -540,16 +540,14 @@ def langLit (lex tag : String) : Literal :=
       (.literal (Literal.langString "hallo" "en-us"))⟩]
   == false
 
--- `opaque-literal` (POSITIVE, regime "simple",
--- `mf:recognizedDatatypes (xsd:integer)`): a non-empty D makes the
--- simple regime's comparator recognise the datatype, so "042" and "42"
--- are the same value inside a triple term.
-#guard Regime.literalEq .simple (withMinimalD [xsdInteger])
-  (plainLit "042" xsdInteger) (plainLit "42" xsdInteger) == true
--- and with the EMPTY D it does not — the fixture's own control on
--- whether the recognized-datatype list is being read at all.
-#guard Regime.literalEq .simple D0
-  (plainLit "042" xsdInteger) (plainLit "42" xsdInteger) == false
+-- The manifest spells D-entailment as "simple" with a nonempty
+-- recognition list. The simple API itself always uses term identity.
+#guard !Regime.literalEq .simple (withMinimalD [xsdInteger])
+  (plainLit "042" xsdInteger) (plainLit "42" xsdInteger)
+#guard Regime.literalEq .d [xsdInteger]
+  (plainLit "042" xsdInteger) (plainLit "42" xsdInteger)
+#guard !Regime.literalEq .d D0
+  (plainLit "042" xsdInteger) (plainLit "42" xsdInteger)
 
 -- `json-object-unordered` / `json-array-unordered` (arrays stay
 -- ORDERED — the second pair is a NEGATIVE fixture).

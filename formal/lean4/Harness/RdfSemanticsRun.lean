@@ -1,62 +1,17 @@
 /-
-Harness.RdfSemanticsRun — the W3C RDF 1.2 Semantics entailment
-manifest (`lake exe l4rdf-semantics`).
+W3C RDF 1.2 Semantics, dedicated runner.
 
-`third_party/testing/w3c/rdf/rdf12/rdf-semantics/manifest.ttl` — 47
-entries, 32 `mf:PositiveEntailmentTest` + 15 `mf:NegativeEntailmentTest`.
+The pinned rdf12/rdf-semantics/manifest.ttl lists 29 active entries.
+It also describes opaque-iri but comments it out of mf:entries. Run
+the included RDF 1.1 suite separately under its own edition, as in
+tools/check-w3c-semantics.sh.
 
-This file reuses the general W3C manifest walk
-(`Harness.Manifest.loadManifest`) and the general per-test dispatcher
-(`Harness.runTest`, `Harness/Run.lean`), which already routes
-`PositiveEntailmentTest` / `NegativeEntailmentTest` to
-`Harness.runEntailmentTest` — see that file's "RDF 1.1 Semantics"
-section, whose `parseEntailmentGraph` docstring names this very
-manifest ("the rdf12 `rdf-semantics` fixtures carry triple terms and
-reifier shorthand, which `.rdf11` rejects"). No new manifest reader,
-no new entailment logic lives here: this module is I/O and score
-bookkeeping only — the harness reads files, calls the library, counts
-and prints.
+Harness.Run selects the edition and the effective recognition set from
+the syntax mode, mf:entailmentRegime and mf:recognizedDatatypes.
+All mf:unrecognizedDatatypes lists in this fixture are empty. A future
+manifest with a populated list would need explicit handling.
 
-## `mf:recognizedDatatypes` / `mf:unrecognizedDatatypes`
-
-Every entry carries `mf:entailmentRegime` ("simple" / "RDF" / "RDFS" /
-"RDFS-Plus"), `mf:recognizedDatatypes` and `mf:unrecognizedDatatypes`.
-`mf:recognizedDatatypes` IS load-bearing and IS read, via
-`TestCase.recognizedDatatypes` → `Harness.recognizedDatatypesOf` → the
-`D` argument of every `RDF.Entailment.Regime` call inside
-`runEntailmentTest`. `mf:unrecognizedDatatypes` is `()` (empty) on
-ALL 47 entries in this manifest — checked by inspection
-(`grep -c 'mf:unrecognizedDatatypes' manifest.ttl` = 47, every one
-`();`) — so for this particular manifest it never discriminates a
-verdict; `bin/w3c-runner/w3c_runner.ml` does not read it either (its
-one mention of the predicate is a comment about the empty-list
-encoding, not a dispatch). A future manifest revision that populates
-it would need a real reader, not assumed to stay empty.
-
-## RDF version
-
-The manifest declares `mf:assumedTestBase
-<https://w3c.github.io/rdf-tests/rdf/rdf12/rdf-semantics/>`, which
-`Harness.Main.modeOfManifest` (not imported here — see below) would
-resolve to `Mode.rdf12` by its own `/rdf12/`-in-the-base rule. This
-runner is dedicated to that one manifest and passes `Mode.rdf12`
-directly, matching `bin/w3c-runner/w3c_runner.ml`'s own dedicated
-`--rdf12entail` CLI mode for the same suite.
-
-## Why this file does not `import Harness.Main`
-
-`Harness.Main` ends with an UNNAMESPACED `def main`, which would
-collide with this file's own `def main` (both resolve to `_root_.main`
-— the `lean_exe` entry point). So the small amount of manifest-walk
-glue `Harness.Main.runManifest` provides (mode selection, the
-score/diag accumulation loop, the per-test print) is reproduced here
-directly against `Harness.loadManifest` / `Harness.runTest` /
-`Harness.Score` / `Harness.Diag` — a dozen lines, all bookkeeping, no
-semantic logic.
-
-No `sorry`, no `axiom`, no `native_decide`, no `partial`.
-
-Usage: `lake exe l4rdf-semantics [manifest.ttl]`
+From formal/lean4 run `lake exe l4rdf-semantics [manifest.ttl]`.
 -/
 import Harness.Run
 import Harness.Fixtures

@@ -54,7 +54,7 @@ import L4Factoidal.Syntax.NQuads
 import L4Factoidal.RDF.Isomorphism
 import L4Factoidal.RDF.DocumentScope
 import L4Factoidal.RDF.Canonical
-import L4Factoidal.RDF.Entailment
+import L4Factoidal.RDF.Edition
 import L4Factoidal.SPARQL.Parser
 import L4Factoidal.SPARQL.UpdateParser
 import L4Factoidal.SPARQL.ResultsXml
@@ -318,12 +318,9 @@ def selectMismatch (csv : Bool) (expected actual : List Binding) : String :=
 /-! ## Entailment regimes — shared by the sparql11 `entailment` suite
 and the rdf-mt suite
 
-The F* runner's `apply_entailment_regime` / `run_query_eval_test`
-regime branch, reproduced with the regimes `RDF/Entailment.lean`
-decides. Picking one regime from a manifest's list: the F* runner
-prefers OWL-RDF-Based, then OWL-Direct, RDFS, RDF, D; this tree has no
-OWL regime, so a list is read as RDFS > RDF > D and a list naming none
-of those (OWL-only, RIF) is unsupported, with the names. -/
+The SPARQL runner handles the OWL and RIF entries separately. For the
+remaining RDF regimes, pick the strongest requested by the manifest.
+The parser mode selects the semantic edition for RDF and RDFS. -/
 
 /-- The regime a `sd:entailmentRegime` list selects. -/
 def pickRegime (names : List String) : Option Regime :=
@@ -332,31 +329,42 @@ def pickRegime (names : List String) : Option Regime :=
   else if names.contains "D" then some .d
   else none
 
-/-- The `rdf:_n` slice for a graph: `rdf:_1` plus those it mentions. -/
-def cmpSlice (g : Graph) : List WfIri :=
-  (L4Factoidal.RDFS.containerMembershipIn g).foldl
-    (fun acc i => if acc.contains i then acc else acc ++ [i]) [L4Factoidal.RDFS.rdf1]
+/-- Select the semantic edition together with the fixture syntax. -/
+def semanticsEdition : Mode → Edition
+  | .rdf11 => .v11
+  | .rdf12 => .v12
 
-/-- Close every graph of a dataset under the regime (the F* runner
-closes the default graph and each `qt:graphData` graph alike). -/
-def closeDataset (r : Regime) (D : List WfIri) (ds : Dataset) : Dataset :=
-  { default := r.closure D (cmpSlice ds.default) ds.default,
-    named := ds.named.map (fun ng => { ng with graph := r.closure D (cmpSlice ng.graph) ng.graph }) }
+/-- Query results range over the closure without existential surrogates.
+The default graph and all named graphs use the same edition. -/
+def closeDataset (ed : Edition) (r : Regime) (D : List WfIri) (ds : Dataset) : Dataset :=
+  let dt := ed.datatypes r D
+  let close := fun g => ed.closure r dt (L4Factoidal.RDFS.cmpSlice g) g
+  { default := close ds.default,
+    named := ds.named.map (fun ng => { ng with graph := close ng.graph }) }
 
-/-- The datatype map a test asks for, as well-formed IRIs, refused
-(with the name) when it lists a datatype `RDF/Datatypes.lean` does not
-model — a recognised-but-unmodelled datatype would make "well-formed"
-a guess. The minimal `D` (`xsd:string`, `rdf:langString`) is added. -/
-def recognizedDatatypesOf (names : List String) : Except String (List WfIri) := do
+open L4Factoidal in
+private def reifiesProperties (mode : Mode) : List Bool :=
+  let ds := closeDataset (semanticsEdition mode) .rdf [] ⟨[], [⟨.iri RDFS.rdfNil, []⟩]⟩
+  let prop := RDFS.iriTriple RDFS.rdfReifies RDFS.rdfType RDFS.rdfProperty
+  ds.default.mem prop :: ds.named.map (fun ng => ng.graph.mem prop)
+
+#guard reifiesProperties .rdf11 == [false, false]
+#guard reifiesProperties .rdf12 == [true, true]
+
+/-- Reject unmodelled datatype IRIs before scoring a test.
+`Edition.datatypes` adds the regime's mandatory names afterwards.
+Directional values are represented directly by RDF 1.2 literals,
+whose well-formedness already requires a language and direction. -/
+def recognizedDatatypesOf (names : List String) (mode : Mode) : Except String (List WfIri) := do
   let mut ds : List WfIri := []
   for n in names do
     if h : isIri n = true then
       let d : WfIri := ⟨n, h⟩
-      if !modelledDatatypes.contains d then
+      if !modelledDatatypes.contains d && !(mode == .rdf12 && d == rdfDirLangString) then
         throw s!"recognized datatype {n} is not modelled by RDF/Datatypes.lean"
       ds := ds ++ [d]
     else throw s!"recognized datatype is not an IRI: {n}"
-  return withMinimalD ds
+  return ds
 
 /-! ## The RIF entailment regime (sparql11 entailment rif01/03/04/06)
 
@@ -532,7 +540,7 @@ def runQueryEvaluation (tc : TestCase) (mode : Mode := .rdf11) : IO RunResult :=
           named := ds0.named.map (fun ng =>
             { ng with graph := L4Factoidal.OWL.RL.closureFix ng.graph }) }
       else match regime? with
-      | some r => closeDataset r (withMinimalD []) ds0
+      | some r => closeDataset (semanticsEdition mode) r [] ds0
       | none   => ds0))
   let ds ← match dsE with
     | .error o => return .ofOutcome o
@@ -781,26 +789,13 @@ def runUpdateSyntaxTest (positive : Bool) (tc : TestCase) (mode : Mode := .rdf11
       | .error _ => .pass
       | .ok _    => .fail "should reject but parsed OK")
 
-/-! ## RDF 1.1 Semantics — the rdf-mt suite
+/-! ## RDF 1.1 and 1.2 semantics suites
 
-Port of the F* runner's `PositiveEntailmentTest` /
-`NegativeEntailmentTest` arms (`run_rdf_test`, ~lines 2853–2936):
-
-  1. `mf:entailmentRegime` is `"simple"`, `"RDF"` or `"RDFS"` (the
-     suite uses no other); `mf:recognizedDatatypes` is the datatype
-     map, refused by name when it lists a datatype this tree does not
-     model (the F* runner reports `rdf:XMLLiteral` as unsupported
-     there; here it is modelled, via the XML parser);
-  2. the action graph is parsed by extension (`.nt` N-Triples, else
-     Turtle with the file's own `file:` IRI as base) and closed under
-     the regime;
-  3. `mf:result false`: a Positive test passes iff the closure is
-     D-INCONSISTENT, a Negative test iff it is CONSISTENT (rdf-mt
-     README: "for tests that have false as output …");
-  4. otherwise the result graph is parsed the same way and
-     `regimeEntails` decides: Positive passes iff it entails, Negative
-     iff it does not. An inconsistent action graph entails everything
-     (RDF 1.1 Semantics §5.1). -/
+Read the requested datatype names and regime from the manifest, and
+parse both graphs in the suite's edition. An `mf:result false` requests
+an inconsistency check. Otherwise compare the engine's entailment answer
+with the positive or negative expectation. A refusal by the edition
+guard is reported separately from a negative entailment verdict. -/
 
 /-- Parse an rdf-mt fixture by extension. `mode` is the suite's RDF
 version (see `runTest`): the rdf12 `rdf-semantics` fixtures carry
@@ -810,15 +805,32 @@ def parseEntailmentGraph (mode : Mode) (path text : String) : Except String Grap
            else parseTurtle text (some ("file://" ++ path)) mode
   r.mapError fmtParseError
 
+/-- The rdf12 `opaque-literal` manifest entry asks for a simple
+interpretation recognising xsd:integer. Under §7 this is a D-interpretation.
+Use the supplied datatype set for either edition. Empty recognition leaves
+ordinary simple entailment unchanged. -/
+def manifestRegime : Regime → List WfIri → Regime
+  | .simple, _ :: _ => .d
+  | r, _ => r
+
+#guard manifestRegime .simple [] == .simple
+#guard manifestRegime .simple [xsdInteger] == .d
+#guard manifestRegime .rdf [xsdInteger] == .rdf
+#guard recognizedDatatypesOf [] .rdf11 == .ok []
+#guard recognizedDatatypesOf [xsdInteger.val] .rdf12 == .ok [xsdInteger]
+#guard recognizedDatatypesOf [rdfDirLangString.val] .rdf12 == .ok [rdfDirLangString]
+
 /-- One `PositiveEntailmentTest` (`positive = true`) or
 `NegativeEntailmentTest`. -/
 def runEntailmentTest (mode : Mode) (positive : Bool) (tc : TestCase) : IO RunResult := do
   let regimeName := tc.entailmentRegime.getD "simple"
-  let some regime := Regime.ofName? regimeName
+  let some requested := Regime.ofName? regimeName
     | return .ofOutcome (.unsupported s!"entailment regime {regimeName}")
-  let D ← match recognizedDatatypesOf tc.recognizedDatatypes with
+  let ed := semanticsEdition mode
+  let D ← match recognizedDatatypesOf tc.recognizedDatatypes mode with
     | .ok d => pure d
     | .error e => return .ofOutcome (.unsupported e)
+  let regime := manifestRegime requested D
   let some af := tc.action
     | return .ofOutcome (.skip "mf:action is not a file IRI")
   let some atext ← readOpt af
@@ -830,7 +842,8 @@ def runEntailmentTest (mode : Mode) (positive : Bool) (tc : TestCase) : IO RunRe
   if tc.resultFalse then
     -- Consistency: Positive expects an inconsistent action graph,
     -- Negative a consistent one.
-    let inconsistent := regimeInconsistent regime D action
+    let some inconsistent := ed.inconsistent? regime D action
+      | return .ofOutcome (.fail "action outside the selected RDF edition")
     let outcome :=
       if positive then
         (if inconsistent then Outcome.pass
@@ -847,7 +860,8 @@ def runEntailmentTest (mode : Mode) (positive : Bool) (tc : TestCase) : IO RunRe
   match parseEntailmentGraph mode rf rtext with
   | .error e => return .ofOutcome (.fail s!"result parse error in {basename rf}: {e}")
   | .ok expected =>
-  let entails := regimeEntails regime D action expected
+  let some entails := ed.entails? regime D action expected
+    | return .ofOutcome (.fail "action or result outside the selected RDF edition")
   let n := action.length + expected.length
   let outcome :=
     if positive then

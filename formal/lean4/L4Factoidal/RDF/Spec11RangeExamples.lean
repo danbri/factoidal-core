@@ -59,17 +59,33 @@ theorem string_outside_boolean (i : DModel stringsBool) (hi : Rdfs i) :
 #print axioms stringsBool_rangeClash
 #print axioms string_outside_boolean
 
-/-- For this list the executable detector recognises malformed booleans.
-A negative result does not rule out a non-XML character in xsd:string. -/
+/-- Every XML 1.0 Char is an XML 1.1 Char. The converse fails for
+U+0001, for instance. Compare the two versions of production [2]. -/
+theorem char11_of_char10 {c : Char} (h : xmlChar c = true) :
+    XML.XmlVersion.isChar .v11 c = true := by
+  simp only [xmlChar, XML.XmlVersion.isChar, XML.XmlVersion.isCharCode, XML.isXml11CharCode,
+    Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h ⊢
+  omega
+
+theorem string_undefined {l : WfLiteral} (h : l.val.datatype = xsdString)
+    (invalid : ¬ l.val.lexicalForm.toList.all xmlChar = true) :
+    ¬ Defined stringsBool (.literal l) := by
+  intro hd
+  obtain ⟨v, hv⟩ := hd (.inl h)
+  simp [stringsBool, sampleLexical, h, invalid] at hv
+
+/-- The shared detector uses XML 1.1. Rejection there implies rejection
+by XML 1.0, as required for the dated RDF 1.1 model. -/
 private theorem illTyped_undefined {l : WfLiteral}
     (bad : literalIllFormed [xsdString, rdfLangString, xsdBoolean] l.val = true) :
     ¬ Defined stringsBool (.literal l) := by
   have known := List.contains_iff_mem.mp (Bool.and_eq_true_iff.mp bad).1
   simp only [List.mem_cons, List.not_mem_nil, or_false] at known
   rcases known with h | h | h
-  · revert bad
-    simp only [literalIllFormed, h]
-    intro bad
+  · apply string_undefined h
+    intro ok
+    have valid := List.all_eq_true.mpr (fun c hc => char11_of_char10 (List.all_eq_true.mp ok c hc))
+    rw [literalIllFormed, h, valid] at bad
     contradiction
   · revert bad
     simp only [literalIllFormed, h]

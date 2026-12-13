@@ -39,7 +39,9 @@ to any caller-supplied map.
   including individual decimal values in the integer/int spaces;
   every other pair of modelled datatypes has disjoint value spaces
   (§7: "datatypes ... with disjoint value spaces").
-* **Strings**: `xsd:string` values are the lexical forms;
+* **Strings**: `xsd:string` values are lexical forms in the XML
+  Char production. RDF 1.2 Semantics §7.1 specifies XML 1.1. The
+  RDF 1.1 path additionally applies XML 1.0 in RDF.Edition.
   `rdf:langString` values are (string, lowercased tag) pairs (RDF 1.1
   Concepts §3.3: "the value space of language tags is always in lower
   case"), which is why `"a"@en-us` and `"a"@en-US` are the same value
@@ -192,6 +194,8 @@ def literalIllFormed (D : List WfIri) (l : Literal) : Bool :=
      !doubleFloatLexicalOk l.lexicalForm
    else if l.datatype == rdfJSON then !rdfJsonLexicalOk l.lexicalForm
    else if l.datatype == rdfXMLLiteral then !xmlLiteralWellFormed l.lexicalForm
+   else if l.datatype == xsdString then
+     !(l.lexicalForm.toList.all (XML.XmlVersion.isChar .v11))
    else if l.datatype == xsdBoolean then
      !(l.lexicalForm == "true" || l.lexicalForm == "false" ||
        l.lexicalForm == "1" || l.lexicalForm == "0")

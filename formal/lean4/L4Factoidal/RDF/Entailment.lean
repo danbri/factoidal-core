@@ -56,9 +56,9 @@ denotes nothing, so no blank node can be it — §7).
 
 The axiom tables are RDF 1.2 Semantics' (RDF 1.1's plus `rdf:reifies`
 and `rdfs:Proposition` rows), and rdfD1 has its RDF 1.2 "appears in"
-reading, which reaches into triple terms; on an RDF 1.1 graph both
-agree with RDF 1.1 Semantics except for triples that name `rdf:reifies`
-or `rdfs:Proposition`.
+reading, which reaches into triple terms. For an explicit edition, use
+`Edition.entails?` in RDF.Edition. Later axioms can have consequences
+even for graphs that do not mention the new vocabulary.
 
 `regimeEntails r D g h` is `inconsistent ∨ instance-found`: an
 inconsistent graph entails everything (§5.1, "an inconsistent graph
@@ -722,65 +722,18 @@ def Regime.generalize (r : Regime) (D : List WfIri) (g : Graph) : Graph :=
   | .rdfs     => g ++ surrogateTriples D true g
   | .rdfsPlus => g ++ surrogateTriples D true g
 
-/-- The literal comparison a regime matches with.
+/-- RDF 1.1 and 1.2 Semantics §§5, 7. Simple entailment uses term
+identity for every datatype list. Well-formed language tags already
+have their canonical case in `WfLiteral`. A manifest requesting
+recognised datatypes with the label "simple" asks for D-entailment,
+which the harness selects explicitly.
 
-`.simple` matches literals by `literalValueEq D`. It does NOT use
-`literalStrictEq`, and the two rdf12 `rdf-semantics` fixtures that force
-this are worth naming, because "simple" reads as if it should:
-
-* `opaque-language-string-control` (positive, regime "simple",
-  `mf:recognizedDatatypes ()`): `:a :b "hello"@en-us.` entails
-  `:a :b "hello"@en-US.`. These are THE SAME RDF TERM — RDF 1.2
-  Concepts §3.3 compares the language-tag component of a
-  language-tagged string without regard to ASCII case — so this holds
-  at the level of term identity, before any interpretation, and
-  therefore under simple entailment. `literalStrictEq` is `==` on
-  `Literal`, which compares the tag case-SENSITIVELY, so it misses it.
-  `literalValueEq` bottoms out in `Literal.eqb`, which does not.
-* `opaque-literal` (positive, regime "simple",
-  `mf:recognizedDatatypes (xsd:integer)`): `"042"^^xsd:integer` inside
-  a triple term entails `"42"^^xsd:integer` inside one. A non-empty
-  `mf:recognizedDatatypes` is a `D`, and a simple interpretation that
-  recognises `D` is a D-interpretation (RDF 1.2 Semantics §7), so the
-  numeric arm of `literalValueEq D` is the intended comparison. With
-  the empty `D` that arm never fires and the two comparisons coincide
-  on everything except language-tag case.
-
-`simpleEntails` (the standalone decision procedure, not this table)
-still uses `literalStrictEq` and keeps its soundness theorem
-`EntailmentTheorems.simpleEntails_sound`; nothing here touches it.
-
-`.d` uses `literalValueEq D` — D-value equality over the datatypes
-`RDF.Datatypes` models with a `NumVal` value space. `.rdf`, `.rdfs`
-and `.rdfsPlus` use `dtValueLeq D`, which extends that with
-`xsd:double` / `xsd:float` / `rdf:JSON` value equality.
-
-**Why `.rdf` IS given `dtValueLeq` (2026-09-07).** All fifteen
-`xsd:double` / `xsd:float` / `rdf:JSON` fixtures of the rdf12
-`rdf-semantics` manifest carry `mf:entailmentRegime "RDF"`, and RDF
-1.2 Semantics §6 defines RDF entailment over D-interpretations that
-recognise the datatypes in `D`. Under such an interpretation
-`"1E400"^^xsd:double` and `"1E401"^^xsd:double` denote the same value
-(both overflow to `+INF`), so matching them is D-semantics, not a
-liberty. `.rdf` carries no soundness theorem — the theorems are
-`Unified/DSchema.regimeEntails_d_sound_mt` (`.d`, through
-`entailsWith_valueEq_sound`, stated for `literalValueEq`) and
-`Unified/SparqlAdequacy.regime_sound_rdfs` (`.rdfs`, about the
-CLOSURE, not the comparator) — so this widening re-opens no proof.
-
-**Why `.d` is still not given `dtValueLeq`.** `dtValueLeq` is a
-strictly LARGER literal equality, and a larger literal equality makes
-entailment MORE permissive — so a soundness result does not transfer
-from the smaller one to the larger just because the larger extends it.
-`regimeEntails_d_sound_mt` proves the D-regime sound against the model
-theory through `entailsWith_valueEq_sound`, which is stated for
-`literalValueEq`. Widening `.d` broke that proof on 2026-09-07, and
-the tree did not build for it. The regimes that carry no soundness
-theorem may be widened; `.d` may not, until `entailsWith` is proved
-sound under `dtValueLeq` itself. -/
+The D matcher covers the numeric and boolean value maps of
+`literalValueEq`. The RDF and RDFS implementations also compare
+recognised doubles, floats and JSON values via `dtValueLeq`. -/
 def Regime.literalEq (r : Regime) (D : List WfIri) : Literal → Literal → Bool :=
   match r with
-  | .simple                    => literalValueEq D
+  | .simple                    => literalStrictEq
   | .d                         => literalValueEq D
   | .rdf | .rdfs | .rdfsPlus   => dtValueLeq D
 
