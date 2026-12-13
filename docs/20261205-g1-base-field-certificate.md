@@ -1,0 +1,11 @@
+# G1 base-field primality certificate arithmetic — 5 December 2026
+
+Issue #1436; follow-up to #1438. Test-only, no change to the production admission path. Source baseline main 73ff37dea4a803b937bdfbfb84ea6f49ad49c8d3, G1PublicKey.lean blob c046f6d470909b6b65f90d3eebd16eb9fb435806.
+
+Run `node formal/lean4/ethereum-consensus/scripts/check-g1-base-field-certificate.mjs` from the repository root. The complete certificate function was executed in a V8 JavaScript environment; the published source blob 8fb53fb0b47b0e6993bc0e6b99916bc3fbdf1317 was re-fetched and matched the tested function plus its CLI wrapper exactly. No package imports. This is test code only.
+
+Actual checks: complete r−1 factorisation with 12 distinct prime factors and Lucas witness 7; gcd(p,6)=1; (r−1)^2 > 4p; r² > 2p+1. The independently checked affine scalar trace for [r]G contains 389 rows (386 unit-denominator operations, three identity exceptions). Every finite input and output was checked on curve, every slope equation and output equation checked modulo p, and the final result was infinity. Eight deliberately modified certificates were refused: wrong slope, coordinate, branch, missing row, extra row, wrong final point, infinite generator, incorrect factor.
+
+Why this helps: if p were composite, take a prime divisor q ≤ sqrt(p). The unit denominators and branch equalities ensure that the trace reduces to an actual group computation over F_q (q>3, nonsingular y²=x³+4). The finite reduced G has prime order r. But there are at most two y values for each x, plus the identity: #E(F_q) ≤ 2q+1 < r. This contradicts Lagrange's theorem. Once p is prime, #E(F_p) ≤ 2p+1 < r² likewise suffices to rule out dimension two of the r-torsion subgroup. No Hasse-bound theorem is required in either argument. The previously tested generator eigenvalue can then extend by homomorphism.
+
+Remaining Lean obligations: finite-field and elliptic-curve group model, trace reduction, elementary point count, Lagrange and Lucas primality criterion, homomorphism and scalar identities, actual projective double/addMixed and subgroup-check refinement. The checked arithmetic is not a kernel-checked primality theorem or production optimisation. Native tests, exact shared build and coordination remain separate. No new runtime implementation dependency, no change to any landing candidate, no release.
