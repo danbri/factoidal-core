@@ -1,0 +1,64 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: executable linkage.
+Says: the accepted audit retains the actual final point guard, including its
+canonical identity coordinates.
+Does not say: the scalar loop implements the group law. -/
+theorem g1_order_cert_trace_terminal_ok (q : AffinePoint) (fuel : Nat) (a : Projective)
+    (h : traceAudit q fuel a = true) : tracePointOK (orderLoop q fuel a) = true := by
+  induction fuel generalizing a with
+  | zero =>
+    simp only [traceAudit, Bool.and_eq_true] at h
+    exact h.1
+  | succ n ih =>
+    simp only [traceAudit, Bool.and_eq_true] at h
+    simpa only [orderLoop, traceStep] using ih (traceStep q n a) h.2
+
+/-- Kind: executable linkage.
+Says: the actual accepted trace returns the exact identity representation,
+not merely a tuple with zero Z.
+Does not say: every projective zero-Z representation is canonical. -/
+theorem g1_order_cert_trace_terminal_identity (q : AffinePoint) (fuel : Nat) (a : Projective)
+    (h : traceAudit q fuel a = true) : orderLoop q fuel a = infinity := by
+  have hz := g1_order_cert_trace_refines q fuel a h
+  have ht := g1_order_cert_trace_terminal_ok q fuel a h
+  generalize hb : orderLoop q fuel a = b at hz ht ⊢
+  simp only [tracePointOK, if_pos hz, Bool.and_eq_true, beq_iff_eq] at ht
+  cases b with
+  | mk x y z =>
+    change z = 0 at hz
+    have hx : x = 0 := ht.2.1
+    have hy : y = 1 := ht.2.2
+    subst x
+    subst y
+    subst z
+    rfl
+
+/-- Kind: executable refinement.
+Says: the accepted actual loop returns the exact reduced identity over any
+divisor greater than one.
+Does not say: the reduced operation is group addition. -/
+theorem g1_order_cert_reduce_loop_identity (d : Nat) (q : AffinePoint) (fuel : Nat) (a : Projective)
+    (hd : d ∣ modulus) (hd1 : 1 < d) (h : traceAudit q fuel a = true) :
+    residueOrderLoop d q fuel (residuePoint d a) = residuePoint d infinity := by
+  rw [← g1_order_cert_reduce_loop d q fuel a hd hd1 h,
+    g1_order_cert_trace_terminal_identity q fuel a h]
+
+/-- Kind: executable linkage.
+Says: for the actual fixed generator and order, the divisor-ring loop
+starting at canonical identity returns canonical identity.
+Does not say: the group laws, prime field, or order of arbitrary points. -/
+theorem g1_order_cert_generator_divisor_identity (d : Nat)
+    (hd : d ∣ modulus) (hd1 : 1 < d) :
+    residueOrderLoop d traceGenerator 255 infinity = infinity := by
+  have hi : residuePoint d infinity = infinity := by
+    simp [residuePoint, infinity, Nat.mod_eq_of_lt hd1]
+  have h := g1_order_cert_reduce_loop_identity d traceGenerator 255 infinity hd hd1
+    g1_order_cert_trace_generator.2.2
+  simpa only [hi] using h
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_trace_terminal_ok
+#print axioms EthereumConsensus.BLS.g1_order_cert_trace_terminal_identity
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_loop_identity
+#print axioms EthereumConsensus.BLS.g1_order_cert_generator_divisor_identity
+end EthereumConsensus.BLS

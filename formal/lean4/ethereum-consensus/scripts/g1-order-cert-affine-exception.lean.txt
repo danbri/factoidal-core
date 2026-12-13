@@ -1,0 +1,47 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: executable refinement.
+Says: for a guarded finite projective point and an affine addend on the
+reduced curve, over a prime divisor, equal affine x selects the tangent
+branch when y is equal, or the exact identity when y is unequal and opposite.
+Does not say: the tangent or chord formulas refine the group law, or that
+the base modulus is prime. -/
+theorem g1_order_cert_affine_exception (a : Projective) (q : AffinePoint)
+    (d : Nat) (hd : d ∣ modulus) (hd1 : 1 < d)
+    (hp : ∀ t : Nat, t ∣ d → t = 1 ∨ t = d)
+    (hz : a.z ≠ 0) (ha : tracePointOK a = true)
+    (hg : traceMixedGuard a q = true)
+    (hq : ((q.y%d)*(q.y%d))%d = ((q.x%d)*(q.x%d)*(q.x%d)+4)%d) :
+    ∃ i : Nat, i < d ∧ (i*a.z)%d = 1 ∧
+      (let p := certAffineCoordinates d i a
+       p.x = q.x%d →
+         (p.y = q.y%d → addMixed a q = double a) ∧
+         (p.y ≠ q.y%d → p.y + q.y%d = d ∧ addMixed a q = infinity)) := by
+  obtain ⟨i, hib, hi, hc⟩ := g1_order_cert_trace_affine_curve a d hd hd1 hz ha
+  let p := certAffineCoordinates d i a
+  change p.x < d ∧ p.y < d ∧ (p.y*p.y)%d = (p.x*p.x*p.x+4)%d at hc
+  have hb := g1_order_cert_affine_mixed_branches a q d i hd hd1 hz hi hg
+  dsimp only at hb
+  refine ⟨i, hib, hi, ?_⟩
+  change p.x = q.x%d →
+    (p.y = q.y%d → addMixed a q = double a) ∧
+    (p.y ≠ q.y%d → p.y + q.y%d = d ∧ addMixed a q = infinity)
+  intro hx
+  have hh : subF (mulF q.x (sq a.z)) a.x = 0 := hb.1.mpr hx
+  constructor
+  · intro hy
+    have ht : subF (mulF q.y (mulF (sq a.z) a.z)) a.y = 0 := (hb.2 hh).mpr hy
+    simp only [addMixed, if_neg hz, if_pos hh, if_pos ht]
+  · intro hy
+    have ht : subF (mulF q.y (mulF (sq a.z) a.z)) a.y ≠ 0 :=
+      fun h => hy ((hb.2 hh).mp h)
+    have he : (p.y*p.y)%d = ((q.y%d)*(q.y%d))%d := by
+      rw [hc.2.2, hx, ← hq]
+    have hd0 : 0 < d := by omega
+    rcases g1_order_cert_square_roots d p.y (q.y%d) hd1 hp hc.2.1
+      (Nat.mod_lt _ hd0) he with h | h
+    · exact False.elim (hy h)
+    · exact ⟨h, by simp only [addMixed, if_neg hz, if_pos hh, if_neg ht]⟩
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_affine_exception
+end EthereumConsensus.BLS

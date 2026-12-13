@@ -1,0 +1,5 @@
+# G1 exceptional mixed addition — 2026-12-08 04:58 UTC
+
+Tracking #1436, #725. Base #1512 at 28426dab4ae49243112ae07ebeb15e6c44788073 passed 19 workflows. Actual certificate job 147196058905 reported 99 named statements on Lean 4.33.1. New candidate uses the actual addMixed and existing guarded reduction and affine curve theorems to classify equal-x branches over a prime divisor. Prime divisor and reduced affine addend curve equation remain explicit premises. No general group-law or field primality conclusion. No production changes.
+
+Local independent Python and Node scripts returned 3382 equal-y, 3212 opposite-y, 77120 off-curve controls, 48 composite square-root controls. Last two counts falsify unguarded square-root inference, not the full guarded theorem. Small-modulus model tests, not native Lean tests. Kernel verification pending; workflow requires exactly 100 reports. No local Lean, subagent CLI or shared coordination access. No runtime or dependency changes. No landing gate waived.
