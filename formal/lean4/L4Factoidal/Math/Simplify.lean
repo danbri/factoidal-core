@@ -46,6 +46,11 @@ open L4Factoidal.MathML
 
 /-! ## The canonical ordering key -/
 
+/-- Join already computed row keys, preserving the original right-associated
+string construction without a pending recursive call per matrix row. -/
+private def joinRowKeys (keys : List String) : String :=
+  keys.reverse.foldl (fun acc k => "5v:[" ++ k ++ "]" ++ "," ++ acc) ""
+
 mutual
 
 def exprKey : Expr → String
@@ -57,19 +62,56 @@ def exprKey : Expr → String
   -- A matrix and a vector with the same entries are DIFFERENT terms,
   -- so their keys differ in the tag, not only in the entries.
   | .vec xs    => "5v:[" ++ exprKeyList xs ++ "]"
-  | .mat rws   => "6m:[" ++ exprKeyRows rws ++ "]"
+  | .mat rws   => "6m:[" ++ joinRowKeys (rws.map exprKeyList) ++ "]"
 
 def exprKeyList : List Expr → String
   | []     => ""
   | h :: t => exprKey h ++ "," ++ exprKeyList t
 
-/-- The keys of the rows of a matrix, each as the key of a vector of that row:
-    `exprKeyList (rws.map Expr.vec)`, written as a recursion on the rows. -/
-def exprKeyRows : List (List Expr) → String
-  | []      => ""
-  | r :: rs => "5v:[" ++ exprKeyList r ++ "]" ++ "," ++ exprKeyRows rs
-
 end
+
+/-- The keys of the rows of a matrix, each as the key of a vector of that row.
+The row key traversal is the same one used by the matrix arm of `exprKey`. -/
+def exprKeyRows (rows : List (List Expr)) : String :=
+  joinRowKeys (rows.map exprKeyList)
+
+/-- Equivalence (empty case).
+Says: the original empty-row equation is preserved.
+Does not say: that key strings are injective. -/
+theorem exprKeyRows_nil : exprKeyRows [] = "" := rfl
+
+/-- Equivalence (one step).
+Says: the original row key, delimiters and row order are preserved.
+Does not say: that generating an individual row key has bounded stack use. -/
+theorem exprKeyRows_cons (row : List Expr) (rest : List (List Expr)) :
+    exprKeyRows (row :: rest) = "5v:[" ++ exprKeyList row ++ "]" ++ "," ++ exprKeyRows rest := by
+  simp [exprKeyRows, joinRowKeys, List.reverse_cons, List.foldl_append]
+
+/-- Refinement.
+Says: the row traversal gives exactly the original ordered right fold.
+Does not say: that all expression recursion or string allocation is bounded. -/
+theorem exprKeyRows_eq_foldr (rows : List (List Expr)) :
+    exprKeyRows rows = rows.foldr (fun row acc => "5v:[" ++ exprKeyList row ++ "]" ++ "," ++ acc) "" := by
+  induction rows with
+  | nil => rfl
+  | cons row rest ih =>
+    simp only [exprKeyRows_cons, List.foldr_cons, ih]
+
+/-- Linkage.
+Says: the actual matrix key branch uses the ordered row-key operation.
+Does not say: that the whole expression key is a collision-free encoding. -/
+theorem exprKey_mat_rows (rows : List (List Expr)) :
+    exprKey (.mat rows) = "6m:[" ++ exprKeyRows rows ++ "]" := by
+  simp only [exprKey, exprKeyRows]
+
+#print axioms exprKeyRows_nil
+#print axioms exprKeyRows_cons
+#print axioms exprKeyRows_eq_foldr
+#print axioms exprKey_mat_rows
+
+#guard exprKeyRows [] == ""
+#guard exprKeyRows [[], [.sym "x", .int 7], []] == "5v:[],5v:[3s:x,0i:7,],5v:[],"
+#guard exprKey (.mat [[.mat [[]]]]) == "6m:[5v:[6m:[5v:[],],],]"
 
 def exprLe (a b : Expr) : Bool := exprKey a ≤ exprKey b
 
