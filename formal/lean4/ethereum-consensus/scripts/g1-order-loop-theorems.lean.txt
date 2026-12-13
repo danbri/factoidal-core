@@ -1,0 +1,52 @@
+-- Development-only theorem text appended to the exact G1PublicKey source.
+namespace EthereumConsensus.BLS
+
+private def scalarSuffix : Nat → Nat → Nat
+  | 0, k => k
+  | n+1, k =>
+    scalarSuffix n (if (order / 2^n) % 2 = 1 then 2*k+1 else 2*k)
+
+/-- Kind: conditional control-flow refinement. Says: the actual private
+orderLoop computes the scalar suffix recurrence in any representation
+preserved by its concrete doubling and mixed-addition operations.
+Does not say: those operations satisfy the curve group law. -/
+theorem orderLoop_refines_suffix (q : AffinePoint) (R : Projective → Nat → Prop)
+    (hd : ∀ p k, R p k → R (double p) (2*k))
+    (ha : ∀ p k, R p k → R (addMixed p q) (k+1))
+    (n : Nat) (acc : Projective) (k : Nat) (h : R acc k) :
+    R (orderLoop q n acc) (scalarSuffix n k) := by
+  induction n generalizing acc k with
+  | zero => simpa only [orderLoop, scalarSuffix] using h
+  | succ n ih =>
+    by_cases hb : (order / 2^n) % 2 = 1
+    · simp only [orderLoop, scalarSuffix, if_pos hb]
+      exact ih _ _ (ha _ _ (hd _ _ h))
+    · simp only [orderLoop, scalarSuffix, if_neg hb]
+      exact ih _ _ (hd _ _ h)
+
+set_option maxRecDepth 4096 in
+set_option maxHeartbeats 2000000 in
+/-- Kind: closed scalar arithmetic. Says: the actual 255-bit loop schedule
+starting at zero encodes the published subgroup order.
+Does not say: point arithmetic or subgroup admission is correct. -/
+theorem scalarSuffix_order : scalarSuffix 255 0 = order := by
+  decide
+
+/-- Kind: conditional executable refinement. Says: given the actual
+operation representation laws and the identity representation, the
+existing fixed-order loop represents multiplication by the actual order.
+Does not say: the concrete representation laws have been established. -/
+theorem orderLoop_refines_order (q : AffinePoint) (R : Projective → Nat → Prop)
+    (hd : ∀ p k, R p k → R (double p) (2*k))
+    (ha : ∀ p k, R p k → R (addMixed p q) (k+1))
+    (hz : R infinity 0) :
+    R (orderLoop q 255 infinity) order := by
+  have h := orderLoop_refines_suffix q R hd ha 255 infinity 0 hz
+  rw [scalarSuffix_order] at h
+  exact h
+
+#print axioms EthereumConsensus.BLS.orderLoop_refines_suffix
+#print axioms EthereumConsensus.BLS.scalarSuffix_order
+#print axioms EthereumConsensus.BLS.orderLoop_refines_order
+
+end EthereumConsensus.BLS
