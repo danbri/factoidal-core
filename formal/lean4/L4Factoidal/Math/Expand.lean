@@ -32,10 +32,35 @@ def summandsOf : Expr → List Expr
 def mulSums (xs ys : List Expr) : List Expr :=
   xs.flatMap (fun x => ys.map (fun y => simplify (.app "times" [x, y])))
 
-/-- The summands of the product of the sums in the list. -/
-def prodSums : List (List Expr) → List Expr
-  | []        => [.int 1]
-  | s :: rest => mulSums s (prodSums rest)
+/-- The summands of the product of the sums in the list. Traverse factors
+right to left, preserving the original nesting of simplification without
+retaining a pending call for each factor. -/
+def prodSums (xs : List (List Expr)) : List Expr :=
+  xs.reverse.foldl (fun acc s => mulSums s acc) [.int 1]
+
+/-- Equivalence (one step).
+Says: the actual factor traversal retains the original right-fold equation.
+Does not say: that distribution is associative or has bounded output size. -/
+theorem prodSums_cons (s : List Expr) (rest : List (List Expr)) :
+    prodSums (s :: rest) = mulSums s (prodSums rest) := by
+  simp [prodSums, List.reverse_cons, List.foldl_append]
+
+/-- Refinement.
+Says: the actual traversal equals the ordered right fold for every factor list.
+Does not say: polynomial normalisation is complete, or output fits in memory. -/
+theorem prodSums_eq_foldr (xs : List (List Expr)) :
+    prodSums xs = xs.foldr mulSums [.int 1] := by
+  induction xs with
+  | nil => rfl
+  | cons s rest ih =>
+    simp only [prodSums_cons, List.foldr_cons, ih]
+
+#print axioms prodSums_cons
+#print axioms prodSums_eq_foldr
+
+#guard (prodSums []).length == 1
+#guard (prodSums [[], [.sym "x"]]).isEmpty
+#guard (prodSums [[.sym "x"], []]).isEmpty
 
 /-- `e` times -1, normalised. -/
 def negTerm (e : Expr) : Expr := simplify (.app "times" [.int (-1), e])
@@ -64,18 +89,42 @@ def expandE : Expr → Expr
       else .app "power" [expandE a, .int n]
   | .app fn as => .app fn (expandL as)
   | .vec xs    => .vec (expandL xs)
-  | .mat rws   => .mat (expandRows rws)
+  | .mat rws   => .mat (rws.map expandL)
   | e          => e
 
 def expandL : List Expr → List Expr
   | []     => []
   | h :: t => expandE h :: expandL t
 
-def expandRows : List (List Expr) → List (List Expr)
-  | []      => []
-  | r :: rs => expandL r :: expandRows rs
-
 end
+
+/-- Map the existing row operation in order, without a pending call for each row. -/
+def expandRows (rows : List (List Expr)) : List (List Expr) :=
+  rows.map (expandL)
+
+/-- The original empty-row-list equation. -/
+theorem expandRows_nil : expandRows [] = [] := rfl
+
+/-- The original nonempty-row-list equation, including empty and duplicate rows. -/
+theorem expandRows_cons (row : List Expr) (rest : List (List Expr)) :
+    expandRows (row :: rest) = expandL row :: expandRows rest := rfl
+
+/-- Exact ordered traversal refinement; not a bound on the row operation itself. -/
+theorem expandRows_eq_foldr (rows : List (List Expr)) :
+    expandRows rows = rows.foldr (fun row acc => expandL row :: acc) [] := by
+  induction rows with
+  | nil => rfl
+  | cons row rest ih =>
+    simp only [expandRows_cons, List.foldr_cons, ih]
+
+#print axioms expandRows_nil
+#print axioms expandRows_cons
+#print axioms expandRows_eq_foldr
+
+#guard (match expandE (.mat [[.int 7], [], [.sym "x", .int 7]]) with
+  | .mat [[.int 7], [], [.sym "x", .int 7]] => true
+  | _ => false)
+
 
 /-- Distribute, then normalise. -/
 def expand (e : Expr) : Expr := simplify (expandE e)
