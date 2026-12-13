@@ -321,7 +321,7 @@ mod tests {
         let error = TlsStream::connect(socket, HOST, Instant::now() + TEST_TIMEOUT)
             .err()
             .expect("the ephemeral certificate was accepted by system trust");
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error:?}");
         assert!(matches!(
             error
                 .get_ref()
@@ -437,7 +437,7 @@ mod tests {
         let error = TlsStream::connect(socket, HOST, deadline)
             .err()
             .expect("stalled handshake completed");
-        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error:?}");
         drop(hold);
         peer.join().unwrap();
     }
