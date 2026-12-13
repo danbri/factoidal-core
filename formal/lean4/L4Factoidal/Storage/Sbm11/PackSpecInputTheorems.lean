@@ -195,7 +195,8 @@ theorem harness_where_allowed_input (B : Nat) (qs : List Quad) (decl : List Subj
   · exact Or.inl hr
   · refine Or.inr ⟨t, s, lines, stats, he, hw, ?_⟩
     exact allowed_perm (env := { queryEnvOf clock base with dataset := some G.denote })
-      (env' := { queryEnvOf clock base with dataset := some D }) ⟨rfl, rfl, rfl⟩
+      (env' := { queryEnvOf clock base with dataset := some D })
+      (L4Factoidal.Storage.Sbm11.ExprLocalTheorems.EnvAgree.withDataset _ (some D))
       (namedPerm B qs decl G F h D hD hnorm hfix) hw.2.1
       (default_perm B qs decl G F h D hD hnorm) (default_fixed B qs decl G F h hnorm hfix) hp
 

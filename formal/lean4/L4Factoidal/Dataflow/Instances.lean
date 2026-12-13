@@ -354,7 +354,8 @@ theorem packContract_of (B : Nat) (ds : Dataset) (G : MemGen) (F : FileGen)
     have hD : DatasetOf (qsOf ds) ds.names ds :=
       datasetOf_of_den (qsOf ds) ds.names ds hset (Sbm11Folded.keyD hfold) (Sbm11Folded.fix hfold) (inputDen_qsOf ds).symm
     exact allowed_perm (env := { queryEnvOf clock base with dataset := some G.denote })
-      (env' := { queryEnvOf clock base with dataset := some ds }) ⟨rfl, rfl, rfl⟩
+      (env' := { queryEnvOf clock base with dataset := some ds })
+      (L4Factoidal.Storage.Sbm11.ExprLocalTheorems.EnvAgree.withDataset _ (some ds))
       (namedPerm B (qsOf ds) ds.names G F h ds hD (Sbm11Folded.norm hfold) (Sbm11Folded.fix hfold)) hA
       (default_perm B (qsOf ds) ds.names G F h ds hD (Sbm11Folded.norm hfold))
       (default_fixed B (qsOf ds) ds.names G F h (Sbm11Folded.norm hfold) (Sbm11Folded.fix hfold)) hp
