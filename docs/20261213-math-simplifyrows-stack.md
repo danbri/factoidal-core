@@ -1,0 +1,11 @@
+# 13 December 2026 — shared compiled recursion gate: row traversal
+
+Landing issue #1085, Ethereum acceptance #725/#652; Math work #1593/#1594.
+
+The previous isolated repair #1658 at 2a3ff80f8c8c3a9b85df9093963f979e3690ff9b compiled in hosted job 150924032936 (run 49064658143). Both prodSums theorems reported propext, Classical.choice, Quot.sound. The compiled gate now reports 17 findings, down from 18; prodSums is absent. The full job failed on the remaining findings and downstream tests were skipped. This does not pass the merge gate.
+
+This successor preserves that history and changes only Math/Simplify.lean (original blob 527a6943afa4a1c309a43a56578359a9fa9ac1cb, replacement 774e357328461236f8d7fc2de8086c7734151bcc, source commit e09150318d25598c4b6eb114681f0f68d3f17a09) and this note. The existing simplify matrix arm already uses List.map simplifyList; simplifyRows was a separate recursive definition. Move it outside the mutual block and use that same list map. Preserve the exact original nil/cons equations and row order, empty rows and duplicates. Three theorem candidates, three guards and actual axiom reports requested from hosted compilation. No changes to allowlists, compiler, Ethereum code or imports.
+
+Independent Python abstract traversal diagnostic: all 65,641 row lists of length 0–3, each row length 0–3 over a three-element alphabet; mapper adds one mod three, reference is original explicit recursion; new model uses map. 65,641 exact nested-list matches. Mutants reversing rows, dropping empty rows, and deduplicating rows disagree in 63,960, 4,761 and 4,760 cases respectively. This tests the abstract traversal only; it does not execute Lean simplification or demonstrate native stack size.
+
+Local environment has no lean/lake/codex/gh or shared coordination log. No local Lean kernel check or native timing. Require hosted compilation of the new source and actual compiled gate disappearance, with no new findings. Row-internal recursion and other Math traversals remain outstanding; no global bounded-stack claim. No merge or release; exact-head Linux build, premerge and shared build-owner coordination remain required. The existing Ethereum landing candidate #1657 remains unchanged.

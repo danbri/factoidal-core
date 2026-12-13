@@ -49,8 +49,6 @@ def sameDim : Option (List Dim) → Option Dim
   | some (d :: ds) => if ds.all (· == d) then some d else none
   | _              => none
 
-mutual
-
 /-- The dimension of an expression, under the declared dimensions `u` of its symbols. -/
 def dimOf (u : String → Option Dim) : Expr → Option Dim
   | .int _   => some one
@@ -60,42 +58,62 @@ def dimOf (u : String → Option Dim) : Expr → Option Dim
   | .vec _   => none
   | .mat _   => none
   | .app fn as =>
-      if fn == "plus" || fn == "minus" then sameDim (dimsOf u as)
-      else if fn == "times" then (dimsOf u as).map (fun ds => ds.foldl dimAdd one)
+      if fn == "plus" || fn == "minus" then sameDim (as.mapM (dimOf u))
+      else if fn == "times" then (as.mapM (dimOf u)).map (fun ds => ds.foldl dimAdd one)
       else if fn == "divide" then
-        match dimsOf u as with
+        match as.mapM (dimOf u) with
         | some [a, b] => some (dimSub a b)
         | _           => none
       else if fn == "power" then
-        match as, dimsOf u as with
+        match as, as.mapM (dimOf u) with
         | [_, .int n], some [a, _] => some (dimScale n a)
         | _, some [a, b]           => if a == one && b == one then some one else none
         | _, _                     => none
       else if fn == "root" then
-        match dimsOf u as with
+        match as.mapM (dimOf u) with
         | some [a] => dimHalf a
         | _        => none
       else
-        match dimsOf u as with
+        match as.mapM (dimOf u) with
         | some ds => if ds.all (· == one) then some one else none
         | none    => none
+decreasing_by
+  all_goals
+    simp_wf
+    first
+    | omega
+    | (rename_i h; have := List.sizeOf_lt_of_mem h; omega)
 
 /-- The dimensions of a list of expressions, or `none` when one is refused. -/
-def dimsOf (u : String → Option Dim) : List Expr → Option (List Dim)
-  | []     => some []
-  | h :: t =>
-      match dimOf u h, dimsOf u t with
-      | some d, some ds => some (d :: ds)
-      | _, _            => none
+def dimsOf (u : String → Option Dim) (as : List Expr) : Option (List Dim) :=
+  as.mapM (dimOf u)
 
-end
+/-- Equivalence (empty list).
+Says: the actual traversal accepts an empty argument list.
+Does not say: that each operator accepts zero arguments. -/
+theorem dimsOf_nil (u : String → Option Dim) : dimsOf u [] = some [] := rfl
+
+/-- Equivalence (one list step).
+Says: dimensions are retained in order and any refused argument refuses the list.
+Does not say: that declared dimensions are correct. -/
+theorem dimsOf_cons (u : String → Option Dim) (e : Expr) (es : List Expr) :
+    dimsOf u (e :: es) =
+      (match dimOf u e, dimsOf u es with
+       | some d, some ds => some (d :: ds)
+       | _, _ => none) := by
+  unfold dimsOf
+  simp only [List.mapM_cons]
+  cases dimOf u e <;> cases es.mapM (dimOf u) <;> rfl
+
+#print axioms dimsOf_nil
+#print axioms dimsOf_cons
 
 theorem dimsOf_mem (u : String → Option Dim) :
     ∀ (as : List Expr) (ds : List Dim), dimsOf u as = some ds →
       ∀ a ∈ as, ∃ d, dimOf u a = some d ∧ d ∈ ds
   | [], _, _, a, ha => by simp at ha
   | x :: xs, ds, h, a, ha => by
-      unfold dimsOf at h
+      rw [dimsOf_cons] at h
       cases hx : dimOf u x with
       | none => simp [hx] at h
       | some d =>
@@ -115,7 +133,7 @@ theorem dimOf_plus_one_dimension (u : String → Option Dim) (as : List Expr) (d
     (h : dimOf u (.app "plus" as) = some d) : ∀ a ∈ as, dimOf u a = some d := by
   intro a ha
   have h' : sameDim (dimsOf u as) = some d := by
-    unfold dimOf at h; simpa using h
+    unfold dimOf at h; simpa [dimsOf] using h
   cases hds : dimsOf u as with
   | none => simp [hds, sameDim] at h'
   | some ds =>
@@ -136,6 +154,7 @@ theorem dimOf_plus_one_dimension (u : String → Option Dim) (as : List Expr) (d
       · simp at h'
 
 #print axioms dimOf_plus_one_dimension
+#print axioms dimsOf_mem
 
 /-! ## Reading and writing units -/
 
@@ -179,5 +198,11 @@ private def u0 : String → Option Dim := fun s =>
   .app "times" [.sym "m", .sym "g", .sym "h"]])).map showUnits == some "m^2 kg s^-2"
 -- energy plus a speed is refused
 #guard dimOf u0 (.app "plus" [.app "times" [.sym "m", .sym "g", .sym "h"], .sym "v"]) == none
+
+#guard dimsOf (fun _ => none) [] == some []
+#guard dimsOf u0 [.sym "m", .sym "h", .sym "m"] == some [[0,1,0,0,0,0,0], [1,0,0,0,0,0,0], [0,1,0,0,0,0,0]]
+#guard (dimsOf u0 [.sym "m", .sym "missing", .sym "h"]).isNone
+#guard dimOf u0 (.app "times" (List.replicate 4096 (.int 1))) == some one
+#guard dimsOf (fun _ => some [2,3]) [.sym "x", .int 1] == some [[2,3], one]
 
 end L4Factoidal.Math.Units
