@@ -1,0 +1,81 @@
+namespace EthereumConsensus.BLS
+
+private def OrderCertFermat : Prop :=
+  ∀ d a k : Nat, 1 < d →
+    (∀ t : Nat, t ∣ d → t = 1 ∨ t = d) →
+    0 < k → a^k % d = 1 → a^(d-1) % d = 1
+
+private def OrderCertCoverage (n F : Nat) : Prop :=
+  ∀ d : Nat, d ∣ n → 1 < d →
+    (∀ t : Nat, t ∣ d → t = 1 ∨ t = d) → F ∣ d-1
+
+/-- Kind: executable refinement. Says: an accepted actual witness covers
+the certified prime power modulo every prime divisor, given the residue law.
+Does not say: Fermat's residue law is established. -/
+theorem g1_order_cert_coverage (n q e a : Nat)
+    (hf : OrderCertFermat) (hn : 1 < n) (hb : n < 2^255)
+    (hq : 1 < q) (hp : ∀ t : Nat, t ∣ q → t = 1 ∨ t = q)
+    (hd : q^e ∣ n-1) (hw : orderCertWitness n q a = true) :
+    OrderCertCoverage n (q^e) := by
+  intro d hdvd hd2 hprime
+  obtain ⟨hfull, _⟩ := g1_order_cert_witness_divisor n q a d hn hb hdvd hd2 hw
+  exact g1_order_cert_witness_divisor_prime_power n q a d e hn hb hdvd hd2 hw hq hp hd
+    (hf d a (n-1) hd2 hprime (by omega) hfull)
+
+/-- Kind: mathematical consequence. Says: coprime covered factors combine.
+Does not say: overlapping factors can be multiplied. -/
+theorem g1_order_cert_coverage_product (n u v : Nat)
+    (hu : OrderCertCoverage n u) (hv : OrderCertCoverage n v)
+    (hg : Nat.gcd u v = 1) : OrderCertCoverage n (u*v) := by
+  intro d hd hd2 hp
+  exact g1_order_cert_combine u v (d-1) (hu d hd hd2 hp) (hv d hd hd2 hp) hg
+
+set_option maxRecDepth 4096 in
+set_option maxHeartbeats 4000000 in
+/-- Kind: mathematical consequence. Says: the actual checked certificate
+implies trivial divisors for the concrete BLS subgroup order, conditional
+only on the explicitly stated prime-modulus residue law.
+Does not say: unconditional primality, curve refinement or runtime assurance. -/
+theorem g1_order_cert_conditional_root (hf : OrderCertFermat) :
+    1 < order ∧ ∀ t : Nat, t ∣ order → t = 1 ∨ t = order := by
+  have h2 := g1_order_cert_leaf_factors.1
+  have h73 := g1_order_cert_leaf_factors.2.1
+  have h97 := g1_order_cert_leaf_factors.2.2.1
+  have h89 := g1_order_cert_leaf_factors.2.2.2
+  have c449_0 := g1_order_cert_coverage 449 2 6 3 hf (by decide) (by decide) (by decide) h2 (by decide) g1_order_cert_node_449.2.2.2.2.2.2.2
+  have h449 := g1_order_cert_prime_factor_bound 449 (2^6) (by decide) (by decide) c449_0
+  have c1607_0 := g1_order_cert_coverage 1607 73 1 2 hf (by decide) (by decide) (by decide) h73 (by decide) g1_order_cert_node_1607.2.2.2.2.2.2.2
+  have h1607 := g1_order_cert_prime_factor_bound 1607 (73^1) (by decide) (by decide) c1607_0
+  have c906349_0 := g1_order_cert_coverage 906349 1607 1 2 hf (by decide) (by decide) (by decide) h1607 (by decide) g1_order_cert_node_906349.2.2.2.2.2.2.2
+  have h906349 := g1_order_cert_prime_factor_bound 906349 (1607^1) (by decide) (by decide) c906349_0
+  have c609743_0 := g1_order_cert_coverage 609743 449 1 2 hf (by decide) (by decide) (by decide) h449 (by decide) g1_order_cert_node_609743.2.2.2.2.2.2.2.2.2.2.1
+  have c609743_1 := g1_order_cert_coverage 609743 97 1 2 hf (by decide) (by decide) (by decide) h97 (by decide) g1_order_cert_node_609743.2.2.2.2.2.2.2.2.2.2.2
+  have p609743_1 := g1_order_cert_coverage_product 609743 (449^1) (97^1) c609743_0 c609743_1 (by decide)
+  have h609743 := g1_order_cert_prime_factor_bound 609743 ((449^1)*(97^1)) (by decide) (by decide) p609743_1
+  have c52437899_0 := g1_order_cert_coverage 52437899 609743 1 2 hf (by decide) (by decide) (by decide) h609743 (by decide) g1_order_cert_node_52437899.2.2.2.2.2.2.2
+  have h52437899 := g1_order_cert_prime_factor_bound 52437899 (609743^1) (by decide) (by decide) c52437899_0
+  have c179_0 := g1_order_cert_coverage 179 89 1 2 hf (by decide) (by decide) (by decide) h89 (by decide) g1_order_cert_node_179.2.2.2.2.2.2.2
+  have h179 := g1_order_cert_prime_factor_bound 179 (89^1) (by decide) (by decide) c179_0
+  have c359_0 := g1_order_cert_coverage 359 179 1 2 hf (by decide) (by decide) (by decide) h179 (by decide) g1_order_cert_node_359.2.2.2.2.2.2.2
+  have h359 := g1_order_cert_prime_factor_bound 359 (179^1) (by decide) (by decide) c359_0
+  have c110573_0 := g1_order_cert_coverage 110573 359 1 2 hf (by decide) (by decide) (by decide) h359 (by decide) g1_order_cert_node_110573.2.2.2.2.2.2.2
+  have h110573 := g1_order_cert_prime_factor_bound 110573 (359^1) (by decide) (by decide) c110573_0
+  have c2653753_0 := g1_order_cert_coverage 2653753 110573 1 2 hf (by decide) (by decide) (by decide) h110573 (by decide) g1_order_cert_node_2653753.2.2.2.2.2.2.2
+  have h2653753 := g1_order_cert_prime_factor_bound 2653753 (110573^1) (by decide) (by decide) c2653753_0
+  have c63690073_0 := g1_order_cert_coverage 63690073 2653753 1 2 hf (by decide) (by decide) (by decide) h2653753 (by decide) g1_order_cert_node_63690073.2.2.2.2.2.2.2
+  have h63690073 := g1_order_cert_prime_factor_bound 63690073 (2653753^1) (by decide) (by decide) c63690073_0
+  have c254760293_0 := g1_order_cert_coverage 254760293 63690073 1 2 hf (by decide) (by decide) (by decide) h63690073 (by decide) g1_order_cert_node_254760293.2.2.2.2.2.2.2
+  have h254760293 := g1_order_cert_prime_factor_bound 254760293 (63690073^1) (by decide) (by decide) c254760293_0
+  have corder_0 := g1_order_cert_coverage order 2 32 5 hf (by decide) (by decide) (by decide) h2 (by decide) g1_order_cert_root.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have corder_1 := g1_order_cert_coverage order 906349 2 2 hf (by decide) (by decide) (by decide) h906349 (by decide) g1_order_cert_root.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have porder_1 := g1_order_cert_coverage_product order (2^32) (906349^2) corder_0 corder_1 (by decide)
+  have corder_2 := g1_order_cert_coverage order 52437899 1 2 hf (by decide) (by decide) (by decide) h52437899 (by decide) g1_order_cert_root.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have porder_2 := g1_order_cert_coverage_product order ((2^32)*(906349^2)) (52437899^1) porder_1 corder_2 (by decide)
+  have corder_3 := g1_order_cert_coverage order 254760293 2 2 hf (by decide) (by decide) (by decide) h254760293 (by decide) g1_order_cert_root.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  have porder_3 := g1_order_cert_coverage_product order (((2^32)*(906349^2))*(52437899^1)) (254760293^2) porder_2 corder_3 (by decide)
+  exact ⟨by decide, g1_order_cert_prime_factor_bound order ((((2^32)*(906349^2))*(52437899^1))*(254760293^2)) (by decide) (by decide) porder_3⟩
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_coverage
+#print axioms EthereumConsensus.BLS.g1_order_cert_coverage_product
+#print axioms EthereumConsensus.BLS.g1_order_cert_conditional_root
+end EthereumConsensus.BLS

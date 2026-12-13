@@ -1,0 +1,7 @@
+# G1 prime return and point distinctness (2026-12-07)
+
+Parent #1493, exact source 91c3001fc220e3e802a3aa4910cdcdc341448c23; 19/19 workflows passed, 66 reports in job 146730418059. Model before code: #1436 comment 7488015393. This step is development-only. The sequence shift law is weaker than a full group implementation but must still be derived from actual reduced curve operations. It is not an assumption about accepted network inputs.
+
+Four candidate statements: bounded least return, divisibility of every return, prime-return injectivity, and the actual base modulus conclusion conditional on the displayed family over each prime divisor. Uses the checked prime order and point bound. No new runtime imports, no production changes. Group law, reduction, canonical membership and generator return/nonidentity over every prime divisor still open. Lean kernel execution and actual axiom reports pending; gate expects 70 instead of 66 and retains every prior report.
+
+Independent Python enumeration: 21,791 periodic words, 80 satisfy shift/nonidentity, 21,711 reject, 8 prime successes, 48 composite-order counterexamples, 13,068 prime noninjective nontrivial examples exposed by removing shift. JS development model agrees on these counts (V8 with equivalent assertions, no Node I/O); adds nine larger prime examples. Hosted workflow runs the exact Node script. Tests only, not theorem evidence. Local Lean, shared build dispatch, coordination log and Git transport absent. No releases or merge.

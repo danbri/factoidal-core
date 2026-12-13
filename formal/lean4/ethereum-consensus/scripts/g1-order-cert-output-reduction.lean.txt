@@ -1,0 +1,157 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: executable refinement. Says: actual field subtraction reduces to
+canonical residue subtraction over every divisor greater than one.
+Does not say: the residue ring is a field. -/
+theorem g1_order_cert_reduce_sub_exact (a b d : Nat) (hd : d ∣ modulus)
+    (hd1 : 1 < d) : subF a b % d = (a%d + d - b%d)%d := by
+  let x := subF a b % d
+  let u := a%d
+  let v := b%d
+  have hd0 : 0 < d := by omega
+  have hx : x < d := Nat.mod_lt _ hd0
+  have hu : u < d := Nat.mod_lt _ hd0
+  have hv : v < d := Nat.mod_lt _ hd0
+  have hs : (x+v)%d = u := g1_order_cert_reduce_sub a b d hd
+  have hadd (n : Nat) : (n+d)%d = n%d := by
+    rw [Nat.add_mod n d d, Nat.mod_self, Nat.add_zero, Nat.mod_mod]
+  change x = (u+d-v)%d
+  by_cases hlt : x+v < d
+  · have he : x+v = u := by
+      simpa only [Nat.mod_eq_of_lt hlt] using hs
+    rw [show u+d-v = x+d by omega, hadd, Nat.mod_eq_of_lt hx]
+  · have he : (x+v)%d = x+v-d := by
+      calc
+        (x+v)%d = ((x+v-d)+d)%d := congrArg (fun n : Nat => n%d) (by omega)
+        _ = (x+v-d)%d := hadd _
+        _ = x+v-d := Nat.mod_eq_of_lt (by omega)
+    have hu' : x+v-d = u := he.symm.trans hs
+    rw [show u+d-v = x by omega, Nat.mod_eq_of_lt hx]
+
+private def residuePoint (d : Nat) (a : Projective) : Projective :=
+  ⟨a.x%d, a.y%d, a.z%d⟩
+private def residueMul (d a b : Nat) : Nat := (a*b)%d
+private def residueSub (d a b : Nat) : Nat := (a+d-b)%d
+
+-- Formulas using only reduced input coordinates and the divisor.
+private def residueDouble (d : Nat) (a : Projective) : Projective :=
+  if (a.z%d) = 0 ∨ (a.y%d) = 0 then residuePoint d infinity
+  else
+    let aa := residueMul d (a.x%d) (a.x%d)
+    let b := residueMul d (a.y%d) (a.y%d)
+    let c := residueMul d b b
+    let v := residueMul d (4%d) (residueMul d (a.x%d) b)
+    let e := residueMul d (3%d) aa
+    let x := residueSub d (residueMul d e e) (residueMul d (2%d) v)
+    let y := residueSub d (residueMul d e (residueSub d v x)) (residueMul d (8%d) c)
+    ⟨x, y, residueMul d (2%d) (residueMul d (a.y%d) (a.z%d))⟩
+
+private def residueMixed (d : Nat) (a : Projective) (q : AffinePoint) : Projective :=
+  if (a.z%d) = 0 then residuePoint d (lift q)
+  else
+    let zz := residueMul d (a.z%d) (a.z%d)
+    let u := residueMul d (q.x%d) zz
+    let s := residueMul d (q.y%d) (residueMul d zz (a.z%d))
+    let h := residueSub d u (a.x%d)
+    let t := residueSub d s (a.y%d)
+    if h = 0 then
+      if t = 0 then residueDouble d a else residuePoint d infinity
+    else
+      let hh := residueMul d h h
+      let hhh := residueMul d h hh
+      let v := residueMul d (a.x%d) hh
+      let x := residueSub d (residueSub d (residueMul d t t) hhh) (residueMul d (2%d) v)
+      let y := residueSub d (residueMul d t (residueSub d v x)) (residueMul d (a.y%d) hhh)
+      ⟨x, y, residueMul d (a.z%d) h⟩
+
+/-- Kind: executable refinement. Says: actual guarded projective doubling
+commutes with coordinate reduction and divisor-ring formula evaluation.
+Does not say: the reduced formula is the affine group law. -/
+theorem g1_order_cert_reduce_double_output (a : Projective) (d : Nat)
+    (hd : d ∣ modulus) (hd1 : 1 < d) (hp : tracePointOK a = true)
+    (hg : traceDoubleGuard a = true) :
+    residuePoint d (double a) = residueDouble d a := by
+  have hzEq := g1_order_cert_reduce_z a d hd hd1 hp
+  by_cases hz : a.z = 0
+  · have hz' := hzEq.mp hz
+    have h : a.z = 0 ∨ a.y = 0 := Or.inl hz
+    have h' : a.z%d = 0 ∨ a.y%d = 0 := Or.inl hz'
+    simp only [double, residueDouble, residuePoint]
+    simp only [if_pos h, if_pos h']
+  · have hz' : a.z%d ≠ 0 := fun h => hz (hzEq.mpr h)
+    have hyEq := g1_order_cert_reduce_y a d hd hd1 hz hg
+    by_cases hy : a.y = 0
+    · have hy' := hyEq.mp hy
+      have h : a.z = 0 ∨ a.y = 0 := Or.inr hy
+      have h' : a.z%d = 0 ∨ a.y%d = 0 := Or.inr hy'
+      simp only [double, residueDouble, residuePoint]
+      simp only [if_pos h, if_pos h']
+    · have hy' : a.y%d ≠ 0 := fun h => hy (hyEq.mpr h)
+      have h : ¬ (a.z = 0 ∨ a.y = 0) := fun h => h.elim hz hy
+      have h' : ¬ (a.z%d = 0 ∨ a.y%d = 0) := fun h => h.elim hz' hy'
+      simp only [double, residueDouble, residuePoint]
+      simp only [if_neg h, if_neg h']
+      simp only [sq, residueMul, residueSub,
+        g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
+
+/-- Kind: executable refinement. Says: actual guarded mixed addition
+commutes with coordinate reduction, including lift, equal, opposite and
+chord branches. Does not say: the reduced operations form a group. -/
+theorem g1_order_cert_reduce_mixed_output (a : Projective) (q : AffinePoint)
+    (d : Nat) (hd : d ∣ modulus) (hd1 : 1 < d)
+    (hp : tracePointOK a = true) (hg : traceMixedGuard a q = true) :
+    residuePoint d (addMixed a q) = residueMixed d a q := by
+  have hzEq := g1_order_cert_reduce_z a d hd hd1 hp
+  by_cases hz : a.z = 0
+  · have hz' := hzEq.mp hz
+    simp only [addMixed, residueMixed, residuePoint]
+    simp only [if_pos hz, if_pos hz']
+  · have hz' : a.z%d ≠ 0 := fun h => hz (hzEq.mpr h)
+    let h := subF (mulF q.x (sq a.z)) a.x
+    let t := subF (mulF q.y (mulF (sq a.z) a.z)) a.y
+    let hhR := residueSub d (residueMul d (q.x%d) (residueMul d (a.z%d) (a.z%d))) (a.x%d)
+    let ttR := residueSub d (residueMul d (q.y%d)
+      (residueMul d (residueMul d (a.z%d) (a.z%d)) (a.z%d))) (a.y%d)
+    have hEq : h%d = hhR := by
+      simp only [h, hhR, sq, residueSub, residueMul,
+        g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
+    have tEq : t%d = ttR := by
+      simp only [t, ttR, sq, residueSub, residueMul,
+        g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
+    have hb := g1_order_cert_reduce_mixed a q d hd hd1 hz hg
+    change (h = 0 ↔ h%d = 0) ∧
+      (h = 0 → (t = 0 ↔ t%d = 0)) ∧
+      (h = 0 → t ≠ 0 → ((mulF q.y (mulF (sq a.z) a.z))%d+a.y%d)%d = 0) at hb
+    by_cases hh : h = 0
+    · have hh' : hhR = 0 := hEq ▸ (hb.1.mp hh)
+      by_cases ht : t = 0
+      · have ht' : ttR = 0 := tEq ▸ ((hb.2.1 hh).mp ht)
+        dsimp only [h] at hh
+        dsimp only [t] at ht
+        dsimp only [hhR] at hh'
+        dsimp only [ttR] at ht'
+        have hg' : traceDoubleGuard a = true := by
+          simp only [traceMixedGuard, if_neg hz] at hg
+          simpa only [if_pos hh, if_pos ht] using hg
+        simp only [addMixed, residueMixed, residuePoint]
+        simp only [if_neg hz, if_neg hz', if_pos hh, if_pos ht, if_pos hh', if_pos ht']
+        exact g1_order_cert_reduce_double_output a d hd hd1 hp hg'
+      · have ht' : ttR ≠ 0 := fun ht' => ht ((hb.2.1 hh).mpr (tEq.trans ht'))
+        dsimp only [h] at hh
+        dsimp only [t] at ht
+        dsimp only [hhR] at hh'
+        dsimp only [ttR] at ht'
+        simp only [addMixed, residueMixed, residuePoint]
+        simp only [if_neg hz, if_neg hz', if_pos hh, if_neg ht, if_pos hh', if_neg ht']
+    · have hh' : hhR ≠ 0 := fun hh' => hh (hb.1.mpr (hEq.trans hh'))
+      dsimp only [h] at hh
+      dsimp only [hhR] at hh'
+      simp only [addMixed, residueMixed, residuePoint]
+      simp only [if_neg hz, if_neg hz', if_neg hh, if_neg hh']
+      simp only [sq, residueMul, residueSub,
+        g1_order_cert_reduce_mul _ _ d hd, g1_order_cert_reduce_sub_exact _ _ d hd hd1]
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_sub_exact
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_double_output
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_mixed_output
+end EthereumConsensus.BLS
