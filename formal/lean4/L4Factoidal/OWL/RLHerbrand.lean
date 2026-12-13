@@ -1658,18 +1658,16 @@ theorem rlHerb_conditions (hcons : ¬ Clash c) :
     intro a pr b hax
     exact herb_encode (hcut (Derives.premiseFreeAxiom hax))
   caxAdcToDw := by
-    intro ci cj hne y l hty hmem hlm1 hlm2
+    intro ci cj y l cs hty hmem seq hp
     obtain ⟨sy, oadc, hm1, rfl, hoadc⟩ := herb_decode (by decide) hty
     have ho1 : oadc = Term.iri owlAllDisjointClasses := hoadc.symm
     subst ho1
     obtain ⟨sy2, ol, hm2, hx2, rfl⟩ := herb_decode (by decide) hmem
     have hsy : sy2 = sy := subjTerm_injective hx2.symm
     subst hsy
-    have hml1 := listMem_decode hfrag hlm1
-    have hml2 := listMem_decode hfrag hlm2
     exact herb_encode (hcut (Derives.caxAdcToDw
       (fun u hu => Derives.base hu) (Derives.base hm1) (Derives.base hm2)
-      hml1 hml2 hne))
+      ⟨cs, seqIs_decode hfrag seq, hp⟩))
   invFlipDomRng := by
     intro p q cw h1 h2
     obtain ⟨s1, o1, hm1, hx1, hy1⟩ := herb_decode (by decide) h1
@@ -1981,81 +1979,52 @@ theorem rlHerb_clash_conditions : RlClashConditions (rlHerb c) where
       exact hm2
     exact hcons (Clash.caxDw hm0 hm1' hm2')
   caxAdc := by
-    rintro cc1 cc2 hne y l z ⟨hty, hmem, hl1, hl2, ht1, ht2⟩
+    rintro y l z cc1 cc2 cs ⟨hty, hmem, seq, hp, ht1, ht2⟩
     obtain ⟨sy, o1, hm1, rfl, hy1⟩ := herb_decode (by decide) hty
     have ho1 : o1 = Term.iri owlAllDisjointClasses := hy1.symm
     subst ho1
     obtain ⟨sy2, o2, hm2, hx2, rfl⟩ := herb_decode (by decide) hmem
     have hsy : sy = sy2 := subjTerm_injective hx2
     subst hsy
-    have hlm1 := listMem_decode hfrag hl1
-    have hlm2 := listMem_decode hfrag hl2
-    obtain ⟨sz, o3, hm3, rfl, hy3⟩ := herb_decode (by decide) ht1
-    have ho3 : o3 = Term.iri cc1 := hy3.symm
-    subst ho3
-    obtain ⟨sz2, o4, hm4, hx4, hy4⟩ := herb_decode (by decide) ht2
+    have hseq := seqIs_decode hfrag seq
+    obtain ⟨sz, o3, hm3, rfl, rfl⟩ := herb_decode (by decide) ht1
+    obtain ⟨sz2, o4, hm4, hx4, rfl⟩ := herb_decode (by decide) ht2
     have hsz : sz = sz2 := subjTerm_injective hx4
     subst hsz
-    have ho4 : o4 = Term.iri cc2 := hy4.symm
-    subst ho4
-    have hne' : (Term.iri cc1) ≠ (Term.iri cc2) := by
-      intro h
-      exact hne (by injection h)
-    exact hcons (Clash.caxAdc hm1 hm2 hlm1 hlm2 hne' hm3 hm4)
+    exact hcons (Clash.caxAdc hm1 hm2 ⟨cs, hseq, hp⟩ hm3 hm4)
   eqDiff2 := by
-    rintro z1 z2 hne y l ⟨hty, hmem, hl1, hl2, hsame⟩
+    rintro y l z1 z2 cs ⟨hty, hmem, seq, hp, hsame⟩
     obtain ⟨sy, o1, hm1, rfl, hy1⟩ := herb_decode (by decide) hty
     have ho1 : o1 = Term.iri owlAllDifferent := hy1.symm
     subst ho1
     obtain ⟨sy2, o2, hm2, hx2, rfl⟩ := herb_decode (by decide) hmem
     have hsy : sy = sy2 := subjTerm_injective hx2
     subst hsy
-    have hlm1 := listMem_decode hfrag hl1
-    have hlm2 := listMem_decode hfrag hl2
-    obtain ⟨sz, o3, hm3, hx3, hy3⟩ := herb_decode (by decide) hsame
-    have hsz : sz = Subject.iri z1 := subjTerm_iri hx3.symm
-    subst hsz
-    have ho3 : o3 = Term.iri z2 := hy3.symm
-    subst ho3
-    have hne' : (Subject.iri z1).toTerm ≠ (Term.iri z2) := by
-      intro he
-      apply hne
-      have hee : Term.iri z1 = Term.iri z2 := he
-      injection hee
-    exact hcons (Clash.eqDiff2 (zi := Subject.iri z1) (zj := Term.iri z2)
-      hm1 hm2 hlm1 hlm2 hne' hm3)
+    have hseq := seqIs_decode hfrag seq
+    obtain ⟨sz, o3, hm3, rfl, rfl⟩ := herb_decode (by decide) hsame
+    exact hcons (Clash.eqDiff2 hm1 hm2 ⟨cs, hseq, hp⟩ hm3)
   eqDiff3 := by
-    rintro z1 z2 hne y l ⟨hty, hmem, hl1, hl2, hsame⟩
+    rintro y l z1 z2 cs ⟨hty, hmem, seq, hp, hsame⟩
     obtain ⟨sy, o1, hm1, rfl, hy1⟩ := herb_decode (by decide) hty
     have ho1 : o1 = Term.iri owlAllDifferent := hy1.symm
     subst ho1
     obtain ⟨sy2, o2, hm2, hx2, rfl⟩ := herb_decode (by decide) hmem
     have hsy : sy = sy2 := subjTerm_injective hx2
     subst hsy
-    have hlm1 := listMem_decode hfrag hl1
-    have hlm2 := listMem_decode hfrag hl2
-    obtain ⟨sz, o3, hm3, hx3, hy3⟩ := herb_decode (by decide) hsame
-    have hsz : sz = Subject.iri z1 := subjTerm_iri hx3.symm
-    subst hsz
-    have ho3 : o3 = Term.iri z2 := hy3.symm
-    subst ho3
-    have hne' : (Subject.iri z1).toTerm ≠ (Term.iri z2) := by
-      intro he
-      apply hne
-      have hee : Term.iri z1 = Term.iri z2 := he
-      injection hee
-    exact hcons (Clash.eqDiff3 (zi := Subject.iri z1) (zj := Term.iri z2)
-      hm1 hm2 hlm1 hlm2 hne' hm3)
+    have hseq := seqIs_decode hfrag seq
+    obtain ⟨sz, o3, hm3, rfl, rfl⟩ := herb_decode (by decide) hsame
+    exact hcons (Clash.eqDiff3 hm1 hm2 ⟨cs, hseq, hp⟩ hm3)
   prpAdp := by
-    rintro p1 p2 hne y l u v ⟨hty, hmem, hl1, hl2, he1, he2⟩
+    rintro p1 p2 y l u v cs ⟨hty, hmem, seq, hp, he1, he2⟩
     obtain ⟨sy, o1, hm1, rfl, hy1⟩ := herb_decode (by decide) hty
     have ho1 : o1 = Term.iri owlAllDisjointProperties := hy1.symm
     subst ho1
     obtain ⟨sy2, o2, hm2, hx2, rfl⟩ := herb_decode (by decide) hmem
     have hsy : sy = sy2 := subjTerm_injective hx2
     subst hsy
-    have hlm1 := listMem_decode hfrag hl1
-    have hlm2 := listMem_decode hfrag hl2
+    have hseq := seqIs_decode hfrag seq
+    have hlm1 := hseq.member hp.members.1
+    have hlm2 := hseq.member hp.members.2
     have hnr1 : rlReservedIri p1 = false :=
       irw_of_termIri (listMember_termIris (fun t ht => frag_iris hfrag ht) hlm1)
     have hnr2 : rlReservedIri p2 = false :=
@@ -2067,7 +2036,7 @@ theorem rlHerb_clash_conditions : RlClashConditions (rlHerb c) where
     have hoo : ou = ou2 := hy3.symm.trans hy4
     subst hoo
     exact hcons (Clash.prpAdp (p1 := p1) (p2 := p2)
-      hm1 hm2 hlm1 hlm2 hne hm3 hm4)
+      hm1 hm2 ⟨cs, hseq, hp⟩ hm3 hm4)
   prpFpLit := by
     -- A boundary row, like the three cardinality rows above: its
     -- filler premises relate a term to a LITERAL, which fragment

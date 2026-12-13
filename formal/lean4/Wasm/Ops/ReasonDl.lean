@@ -355,4 +355,61 @@ private def annotationNq : String :=
 #guard (owlEntails (sameNq "a" "b" ++ differentNq "a" "b") "<urn:x> <urn:p> <urn:y> .\n" "").startsWith
   "{\"ok\":true,\"entailed\":null"
 
+/-! OWL 2 Direct Semantics §§2.2, 2.3.1, 2.3.6. Check both directions of
+identity across assertions. Distinct names alone give no inequality. -/
+namespace IdentityTests
+
+private def aliases := sameNq "b" "a" ++ sameNq "c" "b"
+
+private def yes (premise goal : String) : Bool :=
+  (owlEntails premise goal "").startsWith "{\"ok\":true,\"entailed\":true"
+private def no (premise goal : String) : Bool :=
+  (owlEntails premise goal "").startsWith "{\"ok\":true,\"entailed\":false"
+
+#guard yes aliases (sameNq "a" "c")
+#guard yes (aliases ++ aliases) (sameNq "c" "a")
+#guard yes (aliases ++ differentNq "a" "d") (differentNq "d" "c")
+#guard yes (aliases ++ typeNq "a" "urn:A" ++ subNq "A" "B") (typeNq "c" "urn:B")
+#guard no "" (sameNq "x" "y")
+#guard no "" (differentNq "x" "y")
+#guard no aliases (differentNq "a" "c")
+#guard no (typeNq "a" "urn:A" ++ typeNq "b" "urn:B") (differentNq "a" "b")
+#guard no (differentNq "a" "b" ++ differentNq "b" "c") (differentNq "a" "c")
+#guard no aliases (sameNq "a" "c" ++ sameNq "c" "d")
+#guard yes "" "<http://www.w3.org/2002/07/owl#Nothing> <http://www.w3.org/2000/01/rdf-schema#subClassOf> <urn:C> .\n"
+
+private def restrictedNq (a p c : String) (inst : Bool) : String :=
+  let rel := if inst then "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+             else "http://www.w3.org/2000/01/rdf-schema#subClassOf"
+  s!"<urn:{a}> <{rel}> _:r .\n" ++
+  "_:r <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://www.w3.org/2002/07/owl#Restriction> .\n" ++
+  s!"_:r <http://www.w3.org/2002/07/owl#onProperty> <urn:{p}> .\n" ++
+  s!"_:r <http://www.w3.org/2002/07/owl#someValuesFrom> <urn:{c}> .\n"
+
+private def incl := subNq "B" "A" ++ restrictedNq "A" "p" "C" false ++ subNq "C" "D"
+#guard yes incl (restrictedNq "B" "p" "D" false)
+#guard yes (incl ++ aliases ++ typeNq "a" "urn:B") (restrictedNq "c" "p" "D" true)
+#guard yes (aliases ++ restrictedNq "a" "p" "C" true ++ subNq "C" "D")
+  (restrictedNq "c" "p" "D" true)
+#guard no (incl ++ typeNq "a" "urn:B") (restrictedNq "a" "q" "D" true)
+
+private def eqvNq (a b : String) : String :=
+  s!"<urn:{a}> <http://www.w3.org/2002/07/owl#equivalentClass> <urn:{b}> .\n"
+
+private def equiv := eqvNq "A" "B" ++ eqvNq "B" "C"
+
+#guard yes equiv (eqvNq "C" "A")
+#guard yes (subNq "A" "B" ++ subNq "B" "A") (eqvNq "A" "B")
+#guard yes equiv (subNq "A" "C" ++ subNq "C" "A")
+#guard yes (typeNq "x" "urn:C" ++ equiv) (typeNq "x" "urn:A")
+#guard no (subNq "A" "B" ++ typeNq "x" "urn:B") (eqvNq "A" "B")
+#guard owlIsConsistent equiv "" == "{\"ok\":true,\"consistent\":true}"
+#guard (owlIsConsistent (equiv ++ typeNq "x" "urn:C" ++
+    "<urn:A> <http://www.w3.org/2002/07/owl#equivalentClass> <http://www.w3.org/2002/07/owl#Nothing> .\n")
+    "").startsWith "{\"ok\":true,\"consistent\":false"
+#guard (owlIsConsistent "<urn:A> <http://www.w3.org/2002/07/owl#equivalentClass> _:x .\n"
+    "").startsWith "{\"ok\":true,\"consistent\":null"
+
+end IdentityTests
+
 end L4Wasm.Ops

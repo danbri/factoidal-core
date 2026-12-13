@@ -347,6 +347,42 @@ theorem listSeqs_sound (g : Graph) : ∀ (n : Nat) (head : Term) {es : List Term
         (mem_of_parts hfg hfs hfp rfl)
         (mem_of_parts hrg hrs hrp rfl) (ih r.o hrest)
 
+/-- Enumerating pairs within a sequence implements the positional
+condition in Tables 4, 5 and 7, including repeated values. -/
+theorem mem_positionPairs (x y : Term) (xs : List Term) :
+    (x, y) ∈ positionPairs xs ↔ Earlier x y xs := by
+  induction xs with
+  | nil =>
+    constructor
+    · intro h; contradiction
+    · intro h; cases h
+  | cons z zs ih =>
+    rw [positionPairs, List.mem_append, ih]
+    constructor
+    · rintro (h | h)
+      · obtain ⟨y', hy', eq⟩ := List.mem_map.mp h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+        exact .first hy'
+      · exact .skip h
+    · intro h
+      cases h with
+      | first hy => exact .inl (List.mem_map.mpr ⟨y, hy, rfl⟩)
+      | skip h => exact .inr h
+
+theorem mem_disjointPairs (x y : Term) (xs : List Term) :
+    (x, y) ∈ disjointPairs xs ↔ Earlier x y xs ∨ Earlier y x xs := by
+  rw [disjointPairs, List.mem_append, mem_positionPairs, ← mem_positionPairs y x]
+  apply or_congr Iff.rfl
+  constructor
+  · intro h
+    obtain ⟨⟨a, b⟩, hp, eq⟩ := List.mem_map.mp h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj eq
+    exact hp
+  · exact fun h => List.mem_map.mpr ⟨(y, x), h, rfl⟩
+
+#print axioms mem_positionPairs
+#print axioms mem_disjointPairs
+
 theorem typesAllB_sound {g : Graph} {y : Subject} : ∀ {cs : List Term},
     typesAllB g y cs = true → TypesAll g y cs := by
   intro cs
@@ -1713,22 +1749,16 @@ theorem caxAdcToDwFor_sound {g : Graph} {d t : Triple} (hd : d ∈ g)
   · rename_i hpo
     rw [Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at hpo
     simp only [List.mem_flatMap] at h
-    obtain ⟨mem, hmem, ci, hci, ci', hci', cj, hcj, cj', hcj', h⟩ := h
+    obtain ⟨mem, hmem, cs, hcs, ⟨x,y⟩, hxy, ci, hci, h⟩ := h
+    obtain ⟨cj, hcj, rfl⟩ := List.mem_map.mp h
     obtain ⟨hmemg, hmems, hmemp⟩ := mem_withSubjPred hmem
-    split at h
-    · simp at h
-    · rename_i hne
-      simp only [List.mem_singleton] at h
-      subst h
-      have hci2 : ci = Term.iri ci' := mem_asIri hci'
-      have hcj2 : cj = Term.iri cj' := mem_asIri hcj'
-      subst hci2; subst hcj2
-      refine Derives.caxAdcToDw (fun _ hu => Derives.base hu)
-        (derives_of_parts hd rfl hpo.1 hpo.2)
-        (derives_of_parts hmemg hmems hmemp rfl)
-        (listElems_sound g (listFuel g) mem.o hci)
-        (listElems_sound g (listFuel g) mem.o hcj) ?_
-      simpa [Subtype.ext_iff] using hne
+    have hci2 : x = Term.iri ci := mem_asIri hci
+    have hcj2 : y = Term.iri cj := mem_asIri hcj
+    subst x y
+    exact Derives.caxAdcToDw (fun _ hu => Derives.base hu)
+      (derives_of_parts hd rfl hpo.1 hpo.2)
+      (derives_of_parts hmemg hmems hmemp rfl)
+      ⟨cs, listSeqs_sound g (listFuel g) mem.o hcs, (mem_disjointPairs _ _ _).mp hxy⟩
   · simp at h
 
 /-- **inv-flip** `[ext]`. -/
@@ -2165,127 +2195,77 @@ theorem listCells_sound (g : Graph) :
       obtain ⟨hrg, hrs, hrp⟩ := mem_withSubjPred hr
       exact ListMember.there (mem_of_parts hrg hrs hrp rfl) (ih r.o h hf)
 
-/-- **cax-adc**, in the cell form. The `Clash.caxAdc` constructor asks
-only for two DISTINCT TERMS that are `ListMember`s; this row asks in
-addition that they sit in two distinct CELLS, so it is strictly weaker
-than the constructor. See the note above `eqDiff2At` in `RLClosure` for
-the `eq-rep-o` unsoundness the term-only reading carried. -/
+/-- **cax-adc**, on one complete reading. -/
 theorem caxAdcAt_sound {g : Graph} {d : Triple} (hd : d ∈ g)
     (h : caxAdcAt g d = true) : Clash g := by
   unfold caxAdcAt at h
   split at h
   · rename_i hp
     rw [Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at hp
-    obtain ⟨hp1, hp2⟩ := hp
-    simp only [List.any_eq_true, Bool.and_eq_true, Bool.not_eq_eq_eq_not,
-      Bool.not_true, beq_eq_false_iff_ne, ne_eq] at h
-    obtain ⟨mem, hmem, ci, hci, cj, hcj, -, fi, hfi, fj, hfj, hne, u, hu, hm⟩ := h
+    simp only [List.any_eq_true] at h
+    obtain ⟨mem, hmem, cs, hcs, ⟨x, y⟩, hxy, u, hu, hm⟩ := h
     obtain ⟨hmg, hms, hmp⟩ := mem_withSubjPred hmem
-    obtain ⟨hfig, hfis, hfip⟩ := mem_withSubjPred hfi
-    obtain ⟨hfjg, hfjs, hfjp⟩ := mem_withSubjPred hfj
+    have seq := listSeqs_sound g (listFuel g) mem.o hcs
+    have earlier := (mem_positionPairs x y cs).mp hxy
     obtain ⟨hug, hup, huo⟩ := mem_withPredObj hu
-    exact Clash.caxAdc (mem_of_parts hd rfl hp1 hp2)
-      (mem_of_parts hmg hms hmp rfl)
-      (listCells_sound g (listFuel g) mem.o hci
-        (mem_of_parts hfig hfis hfip rfl))
-      (listCells_sound g (listFuel g) mem.o hcj
-        (mem_of_parts hfjg hfjs hfjp rfl))
-      hne
-      (mem_of_parts hug rfl hup huo)
-      (mem_of_memB hm)
+    exact Clash.caxAdc (mem_of_parts hd rfl hp.1 hp.2) (mem_of_parts hmg hms hmp rfl)
+      ⟨cs, seq, earlier⟩ (mem_of_parts hug rfl hup huo) (mem_of_memB hm)
   · simp at h
 
-/-- **eq-diff2**. -/
+/-- **eq-diff2**, on one complete reading. -/
 theorem eqDiff2At_sound {g : Graph} {d : Triple} (hd : d ∈ g)
     (h : eqDiff2At g d = true) : Clash g := by
   unfold eqDiff2At at h
   split at h
   · rename_i hp
     rw [Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at hp
-    obtain ⟨hp1, hp2⟩ := hp
-    simp only [List.any_eq_true, Bool.and_eq_true, Bool.not_eq_eq_eq_not,
-      Bool.not_true, beq_eq_false_iff_ne, ne_eq] at h
-    obtain ⟨mem, hmem, ci, hci, cj, hcj, -, fi, hfi, fj, hfj, hne, zs, hzs, hm⟩ := h
+    simp only [List.any_eq_true] at h
+    obtain ⟨mem, hmem, cs, hcs, ⟨x, y⟩, hxy, zs, hzs, hm⟩ := h
     obtain ⟨hmg, hms, hmp⟩ := mem_withSubjPred hmem
-    obtain ⟨hfig, hfis, hfip⟩ := mem_withSubjPred hfi
-    obtain ⟨hfjg, hfjs, hfjp⟩ := mem_withSubjPred hfj
-    have hzt : fi.o = zs.toTerm := mem_asSubject hzs
-    have hlm1 : ListMember g mem.o fi.o :=
-      listCells_sound g (listFuel g) mem.o hci
-        (mem_of_parts hfig hfis hfip rfl)
-    rw [hzt] at hne hlm1
-    exact Clash.eqDiff2 (mem_of_parts hd rfl hp1 hp2)
-      (mem_of_parts hmg hms hmp rfl)
-      hlm1
-      (listCells_sound g (listFuel g) mem.o hcj
-        (mem_of_parts hfjg hfjs hfjp rfl))
-      hne
-      (mem_of_memB hm)
+    have seq := listSeqs_sound g (listFuel g) mem.o hcs
+    have earlier := (mem_positionPairs x y cs).mp hxy
+    have hzt : x = zs.toTerm := mem_asSubject hzs
+    subst x
+    exact Clash.eqDiff2 (mem_of_parts hd rfl hp.1 hp.2) (mem_of_parts hmg hms hmp rfl)
+      ⟨cs, seq, earlier⟩ (mem_of_memB hm)
   · simp at h
 
-/-- **eq-diff3**. -/
+/-- **eq-diff3**, on one complete reading. -/
 theorem eqDiff3At_sound {g : Graph} {d : Triple} (hd : d ∈ g)
     (h : eqDiff3At g d = true) : Clash g := by
   unfold eqDiff3At at h
   split at h
   · rename_i hp
     rw [Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at hp
-    obtain ⟨hp1, hp2⟩ := hp
-    simp only [List.any_eq_true, Bool.and_eq_true, Bool.not_eq_eq_eq_not,
-      Bool.not_true, beq_eq_false_iff_ne, ne_eq] at h
-    obtain ⟨mem, hmem, ci, hci, cj, hcj, -, fi, hfi, fj, hfj, hne, zs, hzs, hm⟩ := h
+    simp only [List.any_eq_true] at h
+    obtain ⟨mem, hmem, cs, hcs, ⟨x, y⟩, hxy, zs, hzs, hm⟩ := h
     obtain ⟨hmg, hms, hmp⟩ := mem_withSubjPred hmem
-    obtain ⟨hfig, hfis, hfip⟩ := mem_withSubjPred hfi
-    obtain ⟨hfjg, hfjs, hfjp⟩ := mem_withSubjPred hfj
-    have hzt : fi.o = zs.toTerm := mem_asSubject hzs
-    have hlm1 : ListMember g mem.o fi.o :=
-      listCells_sound g (listFuel g) mem.o hci
-        (mem_of_parts hfig hfis hfip rfl)
-    rw [hzt] at hne hlm1
-    exact Clash.eqDiff3 (mem_of_parts hd rfl hp1 hp2)
-      (mem_of_parts hmg hms hmp rfl)
-      hlm1
-      (listCells_sound g (listFuel g) mem.o hcj
-        (mem_of_parts hfjg hfjs hfjp rfl))
-      hne
-      (mem_of_memB hm)
+    have seq := listSeqs_sound g (listFuel g) mem.o hcs
+    have earlier := (mem_positionPairs x y cs).mp hxy
+    have hzt : x = zs.toTerm := mem_asSubject hzs
+    subst x
+    exact Clash.eqDiff3 (mem_of_parts hd rfl hp.1 hp.2) (mem_of_parts hmg hms hmp rfl)
+      ⟨cs, seq, earlier⟩ (mem_of_memB hm)
   · simp at h
 
-/-- **prp-adp**. -/
+/-- **prp-adp**, on one complete reading. -/
 theorem prpAdpAt_sound {g : Graph} {d : Triple} (hd : d ∈ g)
     (h : prpAdpAt g d = true) : Clash g := by
   unfold prpAdpAt at h
   split at h
   · rename_i hp
     rw [Bool.and_eq_true, beq_iff_eq, beq_iff_eq] at hp
-    obtain ⟨hp1, hp2⟩ := hp
-    simp only [List.any_eq_true, Bool.and_eq_true, Bool.not_eq_eq_eq_not,
-      Bool.not_true, beq_eq_false_iff_ne, ne_eq] at h
-    obtain ⟨mem, hmem, ci, hci, cj, hcj, -, fi, hfi, fj, hfj, hne,
-      q1, hq1i, q2, hq2i, u, hu, hm⟩ := h
+    simp only [List.any_eq_true] at h
+    obtain ⟨mem, hmem, cs, hcs, ⟨x, y⟩, hxy, q1, hq1i, q2, hq2i, u, hu, hm⟩ := h
     obtain ⟨hmg, hms, hmp⟩ := mem_withSubjPred hmem
-    obtain ⟨hfig, hfis, hfip⟩ := mem_withSubjPred hfi
-    obtain ⟨hfjg, hfjs, hfjp⟩ := mem_withSubjPred hfj
+    have seq := listSeqs_sound g (listFuel g) mem.o hcs
+    have earlier := (mem_positionPairs x y cs).mp hxy
     obtain ⟨hug, hup⟩ := mem_withPred hu
-    have hqi : fi.o = Term.iri q1 := mem_asIri hq1i
-    have hqj : fj.o = Term.iri q2 := mem_asIri hq2i
-    have hlm1 : ListMember g mem.o fi.o :=
-      listCells_sound g (listFuel g) mem.o hci
-        (mem_of_parts hfig hfis hfip rfl)
-    have hlm2 : ListMember g mem.o fj.o :=
-      listCells_sound g (listFuel g) mem.o hcj
-        (mem_of_parts hfjg hfjs hfjp rfl)
-    rw [hqi] at hne hlm1
-    rw [hqj] at hne hlm2
-    have hne' : q1 ≠ q2 := by
-      intro he
-      exact hne (by rw [he])
-    exact Clash.prpAdp (mem_of_parts hd rfl hp1 hp2)
-      (mem_of_parts hmg hms hmp rfl)
-      hlm1 hlm2
-      hne'
-      (mem_of_parts hug rfl hup rfl)
-      (mem_of_memB hm)
+    have hqi : x = Term.iri q1 := mem_asIri hq1i
+    have hqj : y = Term.iri q2 := mem_asIri hq2i
+    subst x y
+    exact Clash.prpAdp (mem_of_parts hd rfl hp.1 hp.2) (mem_of_parts hmg hms hmp rfl)
+      ⟨cs, seq, earlier⟩ (mem_of_parts hug rfl hup rfl) (mem_of_memB hm)
   · simp at h
 
 /-- **prp-fp** over fillers of provably different data values. The
@@ -2530,6 +2510,33 @@ theorem listSeqs_iff_collection {g : Graph} (ok : ∀ t ∈ g, t.p = rdfFirst �
     (head : Term) (es : List Term) (fuel : Nat) :
     es ∈ listSeqs g head fuel ↔ Collection (.ofList g) head es ∧ es.length < fuel := by
   rw [listSeqs_iff, listDenotes_iff_collection ok]
+
+/-- Exact lookup of two positions for the current traversal budget. -/
+theorem positionPairs_iff_collection {g : Graph}
+    (ok : ∀ t ∈ g, t.p = rdfFirst → t.s.toTerm ≠ .iri rdfNil)
+    (head x y : Term) (fuel : Nat) :
+    (x, y) ∈ (listSeqs g head fuel).flatMap positionPairs ↔
+      ∃ cs, Collection (.ofList g) head cs ∧ cs.length < fuel ∧ Earlier x y cs := by
+  simp only [List.mem_flatMap, listSeqs_iff_collection ok, mem_positionPairs, and_assoc]
+
+/-- A positional LIST witness over the graph set is equivalent to
+success at some finite budget. No uniform budget for all witnesses is
+assumed, including when a cycle also has a terminating branch. -/
+theorem positions_iff_some_fuel {g : Graph}
+    (ok : ∀ t ∈ g, t.p = rdfFirst → t.s.toTerm ≠ .iri rdfNil)
+    (head x y : Term) :
+    Collection.Positions (.ofList g) head x y ↔
+      ∃ fuel, (x, y) ∈ (listSeqs g head fuel).flatMap positionPairs := by
+  constructor
+  · rintro ⟨cs, seq, hp⟩
+    exact ⟨cs.length + 1, (positionPairs_iff_collection ok _ _ _ _).mpr
+      ⟨cs, seq, Nat.lt_succ_self _, hp⟩⟩
+  · rintro ⟨fuel, hm⟩
+    obtain ⟨cs, seq, _, hp⟩ := (positionPairs_iff_collection ok _ _ _ _).mp hm
+    exact ⟨cs, seq, hp⟩
+
+#print axioms positionPairs_iff_collection
+#print axioms positions_iff_some_fuel
 
 /-- Equal graph membership and equal fuel preserve the set of sequences
 even if their executable presentations contain different duplicates. -/
@@ -3339,19 +3346,15 @@ theorem complete_of_saturated {sat : Graph} (hsat : step sat = sat)
         if_true, List.mem_flatMap]
       exact ⟨p, mem_subjIri_self p, hax⟩
     exact R ih hc (by simp [conclusionsList])
-  | @caxAdcToDw y lst ci cj gc _ _ _ h1 h2 hne ihgc ih1 ih2 =>
+  | @caxAdcToDw y lst ci cj gc _ _ _ pair ihgc ih1 ih2 =>
+    obtain ⟨cs, hcs, hp⟩ := pair
     have hc : (⟨Subject.iri ci, owlDisjointWith, Term.iri cj⟩ : Triple) ∈
         caxAdcToDwFor sat ⟨y, rdfType, Term.iri owlAllDisjointClasses⟩ := by
       simp only [caxAdcToDwFor, beq_self_eq_true, Bool.and_self, if_true,
-        List.mem_flatMap]
-      refine ⟨⟨y, owlMembers, lst⟩, mem_withSubjPred_of ih2 rfl rfl,
-        Term.iri ci, hlf.1 lst (Term.iri ci) (h1.mono ihgc),
-        ci, mem_asIri_self ci,
-        Term.iri cj, hlf.1 lst (Term.iri cj) (h2.mono ihgc),
-        cj, mem_asIri_self cj, ?_⟩
-      have hb : (ci == cj) = false := by
-        simp only [beq_eq_false_iff_ne, ne_eq]; exact hne
-      simp [hb]
+        List.mem_flatMap, List.mem_map]
+      exact ⟨⟨y, owlMembers, lst⟩, mem_withSubjPred_of ih2 rfl rfl,
+        cs, hlf.2 lst cs (hcs.mono ihgc), (Term.iri ci, Term.iri cj),
+        (mem_disjointPairs _ _ _).mpr hp, ci, mem_asIri_self ci, cj, mem_asIri_self cj, rfl⟩
     exact R ih1 hc (by simp [conclusionsList])
   | @invFlipDomRng p q c _ _ ih1 ih2 =>
     have hc : (⟨Subject.iri q, rdfsRange, Term.iri c⟩ : Triple) ∈

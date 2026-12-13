@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+"""Audit the pinned W3C OWL 2 test denominators without running a reasoner.
+
+Reads the flat RDF/XML export in third_party/testing/owl, including explicit
+negative property assertions. See OWL 2 Conformance §§3.2 and 4
+https://www.w3.org/TR/2012/REC-owl2-conformance-20121211/
+
+Run python3 tools/owl-catalogue-audit.py [--json] [--dir PATH].
+The JSON includes every case IRI, its original identifier, labels in both
+directions and contributing catalogues. Exit 1 on drift from the pinned
+inventory. The separate reconcile_checked(census, log_text) function verifies
+each checked Direct DL row against the inventory and recomputes the counts.
+"""
+import argparse
+import json
+import sys
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+from pathlib import Path
+
+DEFAULT = Path(__file__).resolve().parents[1] / 'third_party/testing/owl'
+R = '{http://www.w3.org/1999/02/22-rdf-syntax-ns#}'
+O = '{http://www.w3.org/2002/07/owl#}'
+BASE = 'http://www.w3.org/2007/OWL/testOntology#'
+T = '{' + BASE + '}'
+TYPES = {
+    'consistency': 'ConsistencyTest', 'inconsistency': 'InconsistencyTest',
+    'positive-entailment': 'PositiveEntailmentTest',
+    'negative-entailment': 'NegativeEntailmentTest',
+}
+PROFILES = ('EL', 'QL', 'RL')
+IDENTIFICATION = 'ProfileIdentificationTest'
+FACETS = ('species', 'semantics', 'status', 'profile', 'normativeSyntax')
+NEGATABLE = {'profile': PROFILES, 'semantics': ('DIRECT', 'RDF-BASED'), 'species': ('DL',)}
+VIEWS = {
+    **{'type-' + k + '.rdf': ('type', v) for k, v in TYPES.items()},
+    **{'profile-' + p + '.rdf': ('profile', p) for p in PROFILES},
+    'syntax-dl.rdf': ('species', 'DL'),
+    'semantics-direct.rdf': ('semantics', 'DIRECT'),
+}
+# Seven entries in this export have an explicit negative DIRECT assertion.
+DIRECT_EXTRAS = sorted('WebOnt-' + name for name in (
+    'Class-005', 'I4.6-003', 'I4.6-005', 'Restriction-005', 'Thing-005',
+    'equivalentClass-008', 'miscellaneous-302'))
+EMPTY = 'RL-RDF-rules-tests.rdf'
+
+
+def label(iri):
+    if not iri.startswith(BASE):
+        raise ValueError(f'Unexpected OWL test vocabulary IRI {iri}')
+    return iri[len(BASE):]
+
+
+def fields(node):
+    # Child order is immaterial. Keep the document text and import links in
+    # the comparison so a slice cannot silently change the tested ontology.
+    if any(len(child) for child in node):
+        raise ValueError(f'Expected flat RDF/XML fields in {node.attrib}')
+    return sorted((n.tag, sorted(n.attrib.items()), n.text or '') for n in node)
+
+
+def read(path):
+    root = ET.parse(path)
+    errors = []
+    cases, contents, imports = {}, {}, {}
+    identifiers, references = set(), set()
+    for node in root.findall(T + 'TestCase'):
+        iri = node.attrib[R + 'about']
+        ident = node.findtext(T + 'identifier')
+        if len(node.findall(T + 'identifier')) != 1 or not ident:
+            raise ValueError(f'{path.name} expected one identifier for {iri}')
+        if not iri or iri in cases or ident in identifiers:
+            raise ValueError(f'{path.name} missing or duplicate case key {iri!r}, {ident!r}')
+        identifiers.add(ident)
+        contents[iri] = fields(node)
+        row = cases[iri] = {'id': ident, 'negative': defaultdict(list)}
+        references.update(n.attrib[R + 'resource'] for n in node.findall(T + 'importedOntology'))
+        for key in ('type', *FACETS):
+            tag = (R if key == 'type' else T) + key
+            values = [label(n.attrib[R + 'resource']) for n in node.findall(tag)]
+            row[key] = sorted(set(values))
+            if len(values) != len(row[key]):
+                if key == 'normativeSyntax' and sorted(values) == ['FUNCTIONAL', 'RDFXML', 'RDFXML']:
+                    row['repeatedSyntax'] = 'RDFXML'
+                else:
+                    errors.append(f'{ident} repeated {key} in {values}')
+        row['units'] = sorted(set(row['type']).intersection(TYPES.values()))
+        if set(row['type']).difference(TYPES.values(), [IDENTIFICATION]):
+            errors.append(f"{ident} unknown type in {row['type']}")
+    for node in root.findall(O + 'NegativePropertyAssertion'):
+        def resource(key):
+            children = node.findall(O + key)
+            if len(children) != 1:
+                raise ValueError(f'{path.name} expected exactly one {key} on a negative assertion')
+            return children[0].attrib[R + 'resource']
+        iri = resource('sourceIndividual')
+        key, value = label(resource('assertionProperty')), label(resource('targetIndividual'))
+        row = cases[iri]
+        if value not in NEGATABLE.get(key, ()) or value in row[key]:
+            errors.append(f'{iri} contradictory or unknown negative {key} {value}')
+        negatives = row['negative'][key]
+        if value in negatives:
+            errors.append(f'{iri} repeated negative {key} {value}')
+        negatives.append(value)
+        negatives.sort()
+    repeated = []
+    for node in root.findall(O + 'Thing'):
+        iri = node.attrib[R + 'about']
+        info = fields(node)
+        if iri in imports:
+            repeated.append(iri)
+            if imports[iri] != info:
+                errors.append(f'Conflicting import documents for {iri}')
+        imports[iri] = info
+    if set(imports) != references:
+        errors.append(f'Import document mismatch {sorted(set(imports) ^ references)}')
+    return cases, contents, imports, sorted(repeated), errors
+
+
+def count(rows):
+    types = Counter(t for c in rows for t in c['units'])
+    return dict(cases=len(rows), units=sum(types.values()), types=dict(types))
+
+
+def read_slices(directory):
+    expected = set(VIEWS) | {'all.rdf', EMPTY}
+    actual = {p.name for p in directory.glob('*.rdf')}
+    errors = []
+    if actual != expected:
+        errors.append(f'Missing files {sorted(expected - actual)}, extra files {sorted(actual - expected)}')
+    cases, payload, imports, repeated, issues = read(directory / 'all.rdf')
+    errors.extend(issues)
+    catalogues = {'all.rdf': count(cases.values())}
+    members = defaultdict(list)
+    for name in sorted(actual - {'all.rdf'}):
+        part, body, docs, _, issues = read(directory / name)
+        errors.extend(f'{name} {issue}' for issue in issues)
+        for iri, row in part.items():
+            members[iri].append(name)
+            if row != cases.get(iri) or body[iri] != payload.get(iri):
+                errors.append(f'{name} case absent or different from all.rdf {iri}')
+        for iri, doc in docs.items():
+            if doc != imports.get(iri):
+                errors.append(f'{name} import differs from all.rdf {iri}')
+        wanted = set()
+        if name in VIEWS:
+            key, value = VIEWS[name]
+            wanted = {iri for iri, row in cases.items() if value in row[key]}
+        extra = sorted(part[iri]['id'] for iri in set(part) - wanted)
+        missing = sorted(cases[iri]['id'] for iri in wanted - set(part))
+        catalogues[name] = dict(count(part.values()), extra=extra, missing=missing)
+        known = DIRECT_EXTRAS if name == 'semantics-direct.rdf' else []
+        if missing or extra != known:
+            errors.append(f'{name} missing {missing}, extra {extra}')
+    for iri, row in cases.items():
+        row['slices'] = members[iri]
+        if not row['slices']:
+            errors.append(f'No slice contains {iri}')
+    return cases, catalogues, imports, repeated, errors
+
+
+def audit(directory):
+    cases, catalogues, imports, repeated, errors = read_slices(directory)
+    facets = {}
+    for key in FACETS:
+        groups = defaultdict(list)
+        for row in cases.values():
+            groups[' + '.join(row[key]) or 'none'].append(row)
+        facets[key] = {k: count(v) for k, v in sorted(groups.items())}
+    scopes = {}
+    for name, required in {
+        'DIRECT': [('semantics', 'DIRECT')],
+        'DIRECT + DL': [('semantics', 'DIRECT'), ('species', 'DL')],
+        'RDF-BASED': [('semantics', 'RDF-BASED')],
+        **{p: [('profile', p)] for p in PROFILES},
+    }.items():
+        rows = [c for c in cases.values() if all(v in c[k] for k, v in required)]
+        scopes[name] = dict(all=count(rows), approved=count([c for c in rows if 'Approved' in c['status']]))
+    checks = [c for c in cases.values() if IDENTIFICATION in c['type']]
+    profiles = {}
+    ids = {row['id'] for row in checks}
+    for p in PROFILES:
+        positive = {c['id'] for c in checks if p in c['profile']}
+        negative = {c['id'] for c in checks if p in c['negative'].get('profile', [])}
+        profiles[p] = dict(positive=len(positive), negative=len(negative),
+                           unlabelled=sorted(ids - positive - negative))
+    for iri, row in cases.items():
+        for key in ('species', 'semantics'):
+            for value in NEGATABLE[key]:
+                if value not in row[key] and value not in row['negative'].get(key, []):
+                    errors.append(f'Missing {key} assertion for {value} in {iri}')
+    occurrences = {k: sum(c[k] for c in catalogues.values()) for k in ['cases', 'units']}
+    no_units = sorted(c['id'] for c in cases.values() if not c['units'])
+    duplicate_syntax = sorted(c['id'] for c in cases.values() if 'repeatedSyntax' in c)
+    # Keep the pinned arithmetic independent of the Lean reader and runners.
+    def check(name, measured, pinned):
+        if measured != pinned:
+            errors.append(f'{name} measured {measured}, expected {pinned}')
+    check('all.rdf', catalogues['all.rdf'], dict(cases=489, units=711, types={
+        'ConsistencyTest': 354, 'InconsistencyTest': 128,
+        'PositiveEntailmentTest': 206, 'NegativeEntailmentTest': 23}))
+    check('occurrences', occurrences, dict(cases=2254, units=3348))
+    check('negative assertions', sum(len(v) for c in cases.values() for v in c['negative'].values()), 1191)
+    check('imports', (len(imports), len(repeated)), (14, 2))
+    check('repeated syntax labels', len(duplicate_syntax), 17)
+    check('cases without reasoning units', len(no_units), 7)
+    check('status', {k: v['cases'] for k, v in facets['status'].items()},
+          {'Approved': 355, 'Proposed': 86, 'Extracredit': 19, 'none': 29})
+    check('profile identification', len(checks), 418)
+    for p, yes, no in [('EL', 87, 331), ('QL', 65, 353), ('RL', 91, 326)]:
+        check(p, profiles[p], dict(positive=yes, negative=no,
+              unlabelled=['RoleChainViolationLumen'] if p == 'RL' else []))
+    for name, counts in {'DIRECT': (481, 697, 355, 507),
+                         'DIRECT + DL': (316, 411, 266, 350), 'RDF-BASED': (482, 699, 351, 500),
+                         'EL': (87, 121, 67, 98), 'QL': (65, 87, 45, 65), 'RL': (91, 126, 70, 102)}.items():
+        check(name, tuple(scopes[name][s][k] for s in ('all', 'approved') for k in ('cases', 'units')), counts)
+    return dict(catalogues=catalogues, occurrences=occurrences, facets=facets, scopes=scopes,
+                profileIdentification=profiles, noReasoningUnits=no_units,
+                repeatedImportDocuments=repeated, repeatedNormativeSyntax=duplicate_syntax,
+                cases=cases, errors=errors)
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError('duplicate JSON field')
+    return fields
+
+
+def reconcile_checked(census, log_text):
+    """Recompute checked Direct DL outcomes on all.rdf by (case IRI, type).
+
+    The expected polarity follows from the catalogue's test type. Compare
+    the emitted expectation, metadata and both score lines independently.
+    Profile groups can overlap. A wrong answer or an integrity fault adds
+    an error. Unknown and error responses stay visible in the denominator.
+    """
+    cases = census['cases']
+    statuses = {iri: next(iter(c['status']), 'other') for iri, c in cases.items()}
+    expected = {(iri, task) for iri, c in cases.items()
+                if 'DIRECT' in c['semantics'] and 'DL' in c['species']
+                for task in c['units']}
+    errors = list(census['errors'])
+    if not expected:
+        errors.append('Empty Direct DL selection')
+    seen = set()
+    units = []
+    summaries = []
+    for n, line in enumerate(log_text.splitlines(), 1):
+        line = line.strip()
+        if line.startswith('CHECKED DIRECT DL'):
+            summaries.append(line)
+        if not line.startswith('CHECKED-UNIT'):
+            continue
+        try:
+            row = json.loads(line[len('CHECKED-UNIT'):], object_pairs_hook=_unique_fields)
+            if not isinstance(row, dict):
+                raise ValueError('expected a JSON object')
+            iri, task = row.get('iri'), row.get('type')
+            if not isinstance(iri, str) or not isinstance(task, str):
+                raise ValueError('missing or invalid IRI or test type')
+        except ValueError as exc:
+            errors.append(f'CHECKED-UNIT line {n} invalid JSON row ({exc})')
+            continue
+        key = iri, task
+        if key not in expected:
+            errors.append(f'Unexpected checked unit {key}')
+            continue
+        if key in seen:
+            errors.append(f'Duplicate checked unit {key}')
+            continue
+        seen.add(key)
+        case = cases[iri]
+        polarity = task in ('ConsistencyTest', 'PositiveEntailmentTest')
+        profiles = row.get('profiles')
+        if (row.get('catalogue') != 'all.rdf' or row.get('id') != case['id']
+                or row.get('status') != statuses[iri] or not isinstance(row.get('reason'), str)
+                or not isinstance(profiles, list) or not all(isinstance(p, str) for p in profiles)
+                or sorted(profiles) != case['profile']):
+            errors.append(f'Checked metadata differs from catalogue for {key}')
+        if row.get('expected') is not polarity:
+            errors.append(f'Expected polarity differs from catalogue for {key}')
+        answer = row.get('answer')
+        if answer in ('unknown', 'error'):
+            outcome = answer
+        elif answer in ('true', 'false'):
+            outcome = 'correct' if (answer == 'true') == polarity else 'wrong'
+            if outcome == 'wrong':
+                errors.append(f'Wrong checked answer for {key} ({answer})')
+        else:
+            errors.append(f'Invalid checked answer for {key} ({answer!r})')
+            continue
+        units.append(dict(row, outcome=outcome))
+
+    for key in sorted(expected - seen):
+        errors.append(f'Missing checked unit {key}')
+
+    def score(group):
+        counts = Counter(u['outcome'] for u in group)
+        return dict(correct=counts['correct'], wrong=counts['wrong'], unknown=counts['unknown'],
+                    error=counts['error'], total=sum(counts.values()))
+
+    by_type = {t: score(u for u in units if u['type'] == t) for t in TYPES.values()}
+    by_status = {s: score(u for u in units if statuses[u['iri']] == s)
+                 for s in ('Approved', 'Proposed', 'Extracredit', 'other')}
+    by_profile = {p: score(u for u in units if p in cases[u['iri']]['profile']) for p in PROFILES}
+    total = score(units)
+    approved = by_status['Approved']
+    for suffix, s in [('', total), (' Approved', approved)]:
+        line = (f"CHECKED DIRECT DL{suffix}: {s['correct']} correct, {s['wrong']} wrong, "
+                f"{s['unknown']} unknown, {s['error']} error (out of {s['total']})")
+        if summaries.count(line) != 1:
+            errors.append(f'Expected exactly one summary matching {line}')
+    if len(summaries) != 2:
+        errors.append(f'Expected two checked summaries, got {len(summaries)}')
+    return dict(all=total, approved=approved, byType=by_type, byStatus=by_status,
+                byProfile=by_profile, errors=errors, units=units)
+
+
+def summary(report):
+    print('OWL 2 fixture inventory. Counts are cases / reasoning units, before evaluation.')
+    for name, stats in report['catalogues'].items():
+        print(f"{name:32} {stats['cases']:4} / {stats['units']:4}")
+        for key in ('extra', 'missing'):
+            if stats.get(key):
+                print('  ' + key + ' relative to the label filter  ' + ', '.join(stats[key]))
+    raw = report['occurrences']
+    print(f"Overlapping file occurrences      {raw['cases']} / {raw['units']}")
+    print('Reasoning units  ' + ', '.join(
+        f'{k} {v}' for k, v in report['catalogues']['all.rdf']['types'].items()))
+    print('No reasoning units  ' + ', '.join(report['noReasoningUnits']))
+    print('Positive labels in all.rdf, grouped by exact combination')
+    for key, groups in report['facets'].items():
+        print(key + '  ' + ', '.join(f"{k} {v['cases']}/{v['units']}" for k, v in groups.items()))
+    for name, view in report['scopes'].items():
+        all_rows, approved = view['all'], view['approved']
+        print(f"{name:14} all {all_rows['cases']:3}/{all_rows['units']:3}   "
+              f"Approved {approved['cases']:3}/{approved['units']:3}")
+    for name, p in report['profileIdentification'].items():
+        missing = ' ' + ', '.join(p['unlabelled']) if p['unlabelled'] else ''
+        print(f"Profile identification {name}   {p['positive']} positive, {p['negative']} negative, "
+              f"{len(p['unlabelled'])} unlabelled{missing}")
+    print(f"Repeated import documents {len(report['repeatedImportDocuments'])}, "
+          f"repeated normative syntax labels {len(report['repeatedNormativeSyntax'])}")
+    for error in report['errors']:
+        print('ERROR  ' + error, file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--dir', type=Path, default=DEFAULT)
+    parser.add_argument('--json', action='store_true')
+    args = parser.parse_args()
+    try:
+        report = audit(args.dir)
+    except (ET.ParseError, OSError, ValueError, KeyError) as exc:
+        report = {'errors': [str(exc)]}
+    if args.json:
+        print(json.dumps(report, sort_keys=True, indent=2))
+    elif 'cases' in report:
+        summary(report)
+    else:
+        print('ERROR  ' + report['errors'][0], file=sys.stderr)
+    return int(bool(report['errors']))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -105,28 +105,24 @@ theorem unified_owlRl_sound {g : RDF.Graph} {t : RDF.Triple}
   subst hu
   exact rl_derives_holds hcond hres hA h
 
-/-- A `Clash` configuration has no model in the schema class. The
-`AdcMembersIri` hypothesis is the cax-adc row's IRI-member narrowing
-(`RLSemantics.lean`'s `RlNCondCaxAdc`). -/
-theorem unified_owlRl_clash_unsat {g : RDF.Graph} (hadc : AdcMembersIri g)
-    (hdiff : DiffMembersIri g) (h : OWL.RL.Clash g) {i : CL.Interp} (hc : OwlRlInterpCond i)
+/-- A `Clash` configuration has no model in the schema class.
+Class and individual collection members can be anonymous. -/
+theorem unified_owlRl_clash_unsat {g : RDF.Graph} (h : OWL.RL.Clash g) {i : CL.Interp} (hc : OwlRlInterpCond i)
     (hS : SatisfiesSchema i owlRlSchema) :
     ¬ CL.Satisfies i (rdfToTheory g) := by
   intro hsat
-  obtain ⟨hcond, hclash⟩ := owlRlSchema_conditions hS hc
+  obtain ⟨_, hclash⟩ := owlRlSchema_conditions hS hc
   obtain ⟨A, hA⟩ := (satisfies_rdfToTheory_restrict i g).mp hsat
-  exact rl_clash_holds_false hclash hcond.listMemBase hcond.listMemStep
-    hadc hdiff hA h
+  exact rl_clash_holds_false hclash hA h
 
 /-- Consequence: a clashing graph's translation entails every
 sentence. -/
 theorem unified_owlRl_clash_entails_all {g : RDF.Graph}
-    (hadc : AdcMembersIri g) (hdiff : DiffMembersIri g)
     (h : OWL.RL.Clash g) (s : CL.Sentence) :
     EntailsSchema OwlRlInterpCond owlRlSchema [rdfToTheory g] s := by
   intro i hc hS hsat
   exact absurd (hsat _ (by simp))
-    (unified_owlRl_clash_unsat hadc hdiff h hc hS)
+    (unified_owlRl_clash_unsat h hc hS)
 
 /-! ## Ground completeness against the condition bundle
 
@@ -208,10 +204,10 @@ theorem allTrue_satisfies_horn : SatisfiesSchema allTrueInterp owlRlHornSchema :
 
 theorem allTrue_satisfies_family :
     SatisfiesSchema allTrueInterp owlRlFamilySchema := by
-  rintro s (⟨p, -, rfl⟩ | ⟨ci, cj, -, rfl⟩ | ⟨a, pr, b, -, rfl⟩ |
+  rintro s (⟨p, -, rfl⟩ | ⟨ci, cj, rev, rfl⟩ | ⟨a, pr, b, -, rfl⟩ |
     ⟨d1, d2, d3, -, rfl⟩ | ⟨p, w, a, pr, b, -, -, -, rfl⟩)
   · rw [satisfies_ruleSentence_iff _ (ruleEqRefP_wf p)]; intro f _; exact trivial
-  · rw [satisfies_ruleSentence_iff _ (ruleCaxAdcToDw_wf ci cj)]
+  · rw [satisfies_ruleSentence_iff _ (ruleCaxAdcToDw_wf ci cj rev)]
     intro f _; exact trivial
   · rw [satisfies_ruleSentence_iff _ (ruleDtType1_wf a pr b)]
     intro f _; exact trivial
@@ -302,27 +298,26 @@ theorem exists_mem_of_ne_nil {α : Type} : ∀ {l : List α}, l ≠ [] → ∃ a
 
 theorem allFalse_satisfies_clash :
     SatisfiesSchema allFalseInterp owlRlClashSchema := by
-  rintro s (⟨row, rfl⟩ | ⟨c1, c2, -, rfl⟩ | ⟨c1, c2, -, rfl⟩ |
-    ⟨c1, c2, -, rfl⟩ | ⟨c1, c2, -, rfl⟩)
+  rintro s (⟨row, rfl⟩ | rfl | rfl | rfl | ⟨c1, c2, rfl⟩)
   · rw [satisfies_negSentence_iff _ (rlNegRowRule_wf row)]
     intro f hb
     have hne : (rlNegRowRule row).atoms ≠ [] := by
       cases row <;> simp [rlNegRowRule]
     obtain ⟨a, ha⟩ := exists_mem_of_ne_nil hne
     exact allFalse_no_atom f a (hb a ha)
-  · rw [satisfies_negSentence_iff _ (negCaxAdc_wf c1 c2)]
+  · rw [satisfies_negSentence_iff _ negCaxAdc_wf]
     intro f hb
-    have hne : (negCaxAdc c1 c2).atoms ≠ [] := by simp [negCaxAdc]
+    have hne : negCaxAdc.atoms ≠ [] := by simp [negCaxAdc]
     obtain ⟨a, ha⟩ := exists_mem_of_ne_nil hne
     exact allFalse_no_atom f a (hb a ha)
-  · rw [satisfies_negSentence_iff _ (negEqDiff2_wf c1 c2)]
+  · rw [satisfies_negSentence_iff _ negEqDiff2_wf]
     intro f hb
-    have hne : (negEqDiff2 c1 c2).atoms ≠ [] := by simp [negEqDiff2]
+    have hne : negEqDiff2.atoms ≠ [] := by simp [negEqDiff2]
     obtain ⟨a, ha⟩ := exists_mem_of_ne_nil hne
     exact allFalse_no_atom f a (hb a ha)
-  · rw [satisfies_negSentence_iff _ (negEqDiff3_wf c1 c2)]
+  · rw [satisfies_negSentence_iff _ negEqDiff3_wf]
     intro f hb
-    have hne : (negEqDiff3 c1 c2).atoms ≠ [] := by simp [negEqDiff3]
+    have hne : negEqDiff3.atoms ≠ [] := by simp [negEqDiff3]
     obtain ⟨a, ha⟩ := exists_mem_of_ne_nil hne
     exact allFalse_no_atom f a (hb a ha)
   · rw [satisfies_negSentence_iff _ (negPrpAdp_wf c1 c2)]

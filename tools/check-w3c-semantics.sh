@@ -62,6 +62,9 @@ targets=(
   L4Factoidal.Storage.Sbm11.IdQueryTests
   L4Factoidal.OWL.QueryRewriteNested
   L4Factoidal.OWL.AtomicGraphSemantics
+  L4Factoidal.OWL.ProfilesTests
+  L4Factoidal.OWL.Conformance
+  L4Factoidal.Standards.CoreTests
   L4Factoidal.SHACL.ShaclTests
   L4Factoidal.SHACL.ShaclTheorems
   L4Factoidal.SHACL.PathTheorems

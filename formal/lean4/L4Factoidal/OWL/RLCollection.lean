@@ -33,4 +33,44 @@ theorem Collection.mono {g h : GraphDen} (sub : g ⊆ h) {head : Term} {items : 
   | nil => exact .nil
   | cons first next _ ih => exact .cons (sub first) (sub next) ih
 
+/-- OWL 2 Profiles, §4.3, Tables 4, 5 and 7. Two positions i < j.
+Skipping a prefix chooses i, membership in the remaining suffix chooses
+j. The values at i and j may coincide. -/
+inductive Earlier {α : Type} (x y : α) : List α → Prop where
+  | first {rest : List α} (later : y ∈ rest) : Earlier x y (x :: rest)
+  | skip {z : α} {rest : List α} (tail : Earlier x y rest) : Earlier x y (z :: rest)
+
+theorem Earlier.members {α : Type} {x y : α} {xs : List α} (h : Earlier x y xs) :
+    x ∈ xs ∧ y ∈ xs := by
+  induction h with
+  | first hy => exact ⟨List.mem_cons_self, List.mem_cons_of_mem _ hy⟩
+  | skip _ ih => exact ⟨List.mem_cons_of_mem _ ih.1, List.mem_cons_of_mem _ ih.2⟩
+
+theorem Earlier.map {α β : Type} {x y : α} {xs : List α} (f : α → β)
+    (h : Earlier x y xs) : Earlier (f x) (f y) (xs.map f) := by
+  induction h with
+  | first hy => exact .first (List.mem_map_of_mem hy)
+  | skip _ ih => exact .skip ih
+
+theorem earlier_iff {α : Type} (x y : α) (xs : List α) :
+    Earlier x y xs ↔ ∃ pre mid post : List α, xs = pre ++ x :: (mid ++ y :: post) := by
+  constructor
+  · intro h
+    induction h with
+    | first hy =>
+      obtain ⟨mid, post, eq⟩ := List.append_of_mem hy
+      exact ⟨[], mid, post, by rw [eq]; rfl⟩
+    | @skip z _ _ ih =>
+      obtain ⟨pre, mid, post, rfl⟩ := ih
+      exact ⟨z :: pre, mid, post, rfl⟩
+  · rintro ⟨pre, mid, post, rfl⟩
+    induction pre with
+    | nil => exact .first (by simp)
+    | cons _ _ ih => exact .skip ih
+
+def Collection.Positions (g : GraphDen) (head x y : Term) : Prop :=
+  ∃ items, Collection g head items ∧ Earlier x y items
+
+#print axioms earlier_iff
+
 end L4Factoidal.OWL.RL

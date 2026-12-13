@@ -10,6 +10,7 @@ import L4Factoidal.RDF.Spec11
 import L4Factoidal.RDF.Spec12Regimes
 import L4Factoidal.RDF.Spec12Interpolation
 import L4Factoidal.OWL.RLCollection
+import L4Factoidal.OWL.Conformance
 import L4Factoidal.SHACL.PathSpec
 import L4Factoidal.SPARQL.BagSpec
 import L4Factoidal.SPARQL.BgpSpec
@@ -26,6 +27,7 @@ run_cmd do
     `L4Factoidal.RDF.Spec12Typing, `L4Factoidal.RDF.Spec12Regimes,
     `L4Factoidal.RDF.Spec12Interpolation,
     `L4Factoidal.OWL.Vocabulary, `L4Factoidal.OWL.RLCollection,
+    `L4Factoidal.OWL.Conformance,
     `L4Factoidal.SHACL.PathSyntax, `L4Factoidal.SHACL.PathSpec,
     `L4Factoidal.SPARQL.BagSpec,
     `L4Factoidal.RDF.Spec11, `L4Factoidal.SPARQL.AlgebraSpec,

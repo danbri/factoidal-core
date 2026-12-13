@@ -1,5 +1,7 @@
 # From graph sets to observable answers, 13 December 2026
 
+See also the [OWL catalogue and implementation report](20261213-owl-compatibility.md).
+
 This continues the [graph review](20261212-graph-semantics.md) from
 `ca6998ab`. A graph is a set of triples within a blank-node scope.
 Lists are still useful for enumerating finite graphs. They also occur

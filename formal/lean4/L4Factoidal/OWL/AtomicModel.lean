@@ -205,6 +205,7 @@ theorem covered_sound {M : FinModel} (ok : elementsOk M = true) {left : AtomicCl
 /-- One source axiom, checked on the finite interpretation. -/
 def clauseOk (M : FinModel) : Axiom → Bool
   | .noEffect => true
+  | .equivalent left right => covered M left (.cls right) && covered M right (.cls left)
   | .subClass left right => covered M left (.cls right)
   | .subClassSome left role filler => covered M left (.ex role filler)
   | .classAssertion individual className => classHoldsB M (M.assign individual) className
@@ -217,6 +218,10 @@ theorem clauseOk_sound {M : FinModel} (ok : elementsOk M = true) (clause : Axiom
     (h : clauseOk M clause = true) : axiomHolds M.interp M.assign clause := by
   cases clause with
   | noEffect => trivial
+  | equivalent left right =>
+      obtain ⟨forward, backward⟩ := Bool.and_eq_true_iff.mp h
+      exact equivalent_iff.mpr ⟨fun x hl => covered_sound ok forward x hl,
+        fun x hr => covered_sound ok backward x hr⟩
   | subClass left right => exact fun x holds => covered_sound ok h x holds
   | subClassSome left role filler => exact fun x holds => covered_sound ok h x holds
   | classAssertion individual className =>
@@ -254,7 +259,9 @@ def candidates (M : FinModel) : Triple → List Axiom
       (if predicate.val == rdfType.val then
         (classesOf value).map (.classAssertion subject.val) else []) ++
       (if predicate.val == subClassOf.val then
-        (classesOf subject).flatMap (fun left => (classesOf value).map (.subClass left)) else []) ++
+        (classesOf subject).flatMap (fun left => (classesOf value).map (.subClass left))
+      else if predicate.val == equivalentClass.val then
+        (classesOf subject).flatMap (fun left => (classesOf value).map (.equivalent left)) else []) ++
       (if predicate.val == sameAs.val then [.same subject.val value.val] else []) ++
       (if predicate.val == differentFrom.val then [.different subject.val value.val] else [])
   | ⟨.iri subject, predicate, .bnode node⟩ =>
@@ -280,9 +287,17 @@ theorem candidates_complete {graph : Graph} {M : FinModel}
     {triple : Triple} {clause : Axiom} (mapped : MapsTo graph triple clause) :
     clause = .noEffect ∨ clause ∈ candidates M triple ∨ clause ∈ roleCandidates triple := by
   cases mapped with
+  | equivalent left right leftClass rightClass mappedLeft mappedRight =>
+      refine Or.inr (Or.inl ?_)
+      simp only [candidates, List.mem_append]
+      refine Or.inl (Or.inl (Or.inr ?_))
+      simp only [show (equivalentClass.val == subClassOf.val) = false from rfl,
+        show (equivalentClass.val == equivalentClass.val) = true from by simp,
+        Bool.false_eq_true, if_false, if_true, List.mem_flatMap, List.mem_map]
+      exact ⟨leftClass, mem_classesOf mappedLeft, rightClass, mem_classesOf mappedRight, rfl⟩
   | subClass left right leftClass rightClass mappedLeft mappedRight =>
       refine Or.inr (Or.inl ?_)
-      simp only [candidates, List.mem_append, List.mem_flatMap, List.mem_map]
+      simp only [candidates, List.mem_append]
       refine Or.inl (Or.inl (Or.inr ?_))
       simp only [show (subClassOf.val == subClassOf.val) = true from by simp, if_true,
         List.mem_flatMap, List.mem_map]
@@ -389,6 +404,8 @@ def Entails (premise conclusion : Graph) : Prop :=
 /-- The axiom is false in the finite interpretation. -/
 def clauseFails (M : FinModel) : Axiom → Bool
   | .noEffect => false
+  | .equivalent left right => (List.range M.labels.size).any (fun i =>
+      classHoldsB M i left != classHoldsB M i right)
   | .subClass left right => (List.range M.labels.size).any (fun i =>
       classHoldsB M i left && !classHoldsB M i right)
   | .subClassSome left role filler => (List.range M.labels.size).any (fun i =>
@@ -405,6 +422,12 @@ theorem clauseFails_sound {M : FinModel} {clause : Axiom} (h : clauseFails M cla
     ¬ axiomHolds M.interp M.assign clause := by
   cases clause with
   | noEffect => cases h
+  | equivalent left right =>
+      intro holds
+      obtain ⟨i, _, witness⟩ := List.any_eq_true.mp h
+      have eq := Bool.eq_iff_iff.mpr (((classHoldsB_iff M i left).trans (holds i)).trans
+        (classHoldsB_iff M i right).symm)
+      simp [eq] at witness
   | subClass left right =>
       intro holds
       obtain ⟨i, _, witness⟩ := List.any_eq_true.mp h

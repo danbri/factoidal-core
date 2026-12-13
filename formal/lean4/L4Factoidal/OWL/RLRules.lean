@@ -23,74 +23,51 @@ tracks; T4: everything derivable here is in a saturated closure).
 
 ## Which rows are here
 
-FIFTY rows, in the table order of the Recommendation:
+Positive rows, in the table order of the Recommendation:
 
 * Table 4, equality — eq-ref (three conclusions, three constructors),
   eq-sym, eq-trans, eq-rep-s, eq-rep-p, eq-rep-o.
-* Table 4, properties — prp-dom, prp-rng, prp-fp, prp-ifp, prp-symp,
+* Table 5, properties — prp-dom, prp-rng, prp-fp, prp-ifp, prp-symp,
   prp-trp, prp-spo1, prp-spo2, prp-eqp1, prp-eqp2, prp-inv1, prp-inv2,
   prp-key.
-* Table 5, classes — cls-thing, cls-nothing1, cls-int1, cls-int2,
+* Table 6, classes — cls-thing, cls-nothing1, cls-int1, cls-int2,
   cls-uni, cls-svf1, cls-svf2, cls-avf, cls-hv1, cls-hv2, cls-maxc2,
   cls-oo.
-* Table 6, class axioms — cax-sco, cax-eqc1, cax-eqc2.
-* Table 8, schema vocabulary — scm-cls (four conclusions), scm-sco,
+* Table 7, class axioms — cax-sco, cax-eqc1, cax-eqc2.
+* Table 9, schema vocabulary — scm-cls (four conclusions), scm-sco,
   scm-eqc1 (two), scm-eqc2, scm-spo, scm-eqp1 (two), scm-eqp2,
-  scm-dom1, scm-dom2, scm-rng1, scm-rng2, scm-int, scm-uni.
+  scm-dom1, scm-dom2, scm-rng1, scm-rng2, scm-op, scm-dp, scm-svf1,
+  scm-svf2, scm-avf1, scm-avf2, scm-hv, scm-int, scm-uni.
 
 The clash rows are `Clash`: eq-diff1, prp-irp, prp-asyp, prp-pdw,
 prp-npa1, prp-npa2, cls-nothing2, cls-com, cls-maxc1, cls-maxqc1,
-cls-maxqc2, cax-dw, cax-adc.
+cls-maxqc2, cax-dw, cax-adc, eq-diff2, eq-diff3, prp-adp.
+The `prpFpLit` constructor combines functional properties with literal
+value disjointness.
 
-## Which rows are NOT here, and why
+## Limits and extensions
 
-* **Table 7 (dt-type1, dt-type2, dt-eq, dt-diff, dt-not-type).** These
-  rows quantify over DATA VALUES ("for each literal lt in the value
-  space of datatype dt"), and a value space is a property of the
-  DATATYPE MAP, not of the graph. `OWL.RL.Spec.fst` states them
-  PARAMETRICALLY for exactly that reason — each F* row takes the
-  value-level relation as an argument and the module fixes no datatype
-  map. This port fixes no datatype map either, so the rows have
-  nothing to instantiate; they are left out rather than baked to one
-  interpretation. (`dt-not-type` was on this port's wish list; this is
-  why it is absent.)
-* **eq-diff2, eq-diff3, prp-adp, cax-adp** — the owl:AllDifferent /
-  owl:AllDisjointProperties clash rows over LIST[...]. Same shape as
-  cax-adc, which IS ported; omitted only for size.
-* **cls-maxc1 is a clash, cls-maxqc3/cls-maxqc4 are not ported** —
-  the qualified-cardinality DERIVING rows need the onClass premise
-  threaded through two typed witnesses; the two qualified CLASH rows
-  (cls-maxqc1, cls-maxqc2) are ported.
-* **scm-op, scm-dp, scm-hv, scm-svf1, scm-svf2, scm-avf1, scm-avf2.**
-  Five-premise Table 8 restriction-comparison rows. The F* engine
-  ledger in `OWL.RL.Spec.fst` (landing 4) lists no `owl_rule_*`
-  function for any of them either, so nothing is lost against the F*
-  engine's own row coverage.
-* **The comprehension-witness `[ext]` layer** —
-  `svf2_existential_witness`, `minc1_bridge`, `cls_hasself1/2`,
-  `cls_svf_thing_*`, and the `#236` `cls_maxqc_comp` anchor machinery.
-  Every one of them MINTS A BLANK NODE, so porting them means picking a
-  skolem-naming scheme and proving the fixpoint still terminates under
-  it. Not attempted here; named, not hidden.
-* **`[mode]` rules** — `named_equivClass_to_sameAs_mode` and the
-  RDF-Based full meta axioms fire only under a catalog semantics mode.
-  There are no semantics modes on the Lean side.
+* Table 8 is only partially represented. The extension rows below
+  cover selected datatype axioms. The general value-space rules and
+  generalized RDF triples remain out of scope for this relation.
+* cls-maxqc3 and cls-maxqc4 are missing from `Derives`. The
+  qualified-cardinality clash rows cls-maxqc1 and cls-maxqc2 are in
+  `Clash`.
 
-## The `[ext]` rows that ARE here
-
-TEN rows in a section of their own at the end of `Derives`, each
-carrying the OWL 2 RDF-Based Semantics condition that makes it
-truth-preserving instead of a W3C table id, and each naming the F*
-rule it ports:
+The extensions are specific to this engine. These include
+comprehension witnesses for complement and minimum cardinality,
+self restrictions, inverse-property rules, and pairwise disjointness
+from AllDisjointClasses. The following rows also cite their
+RDF-Based Semantics conditions and F* counterparts.
 
 * differentFrom synthesis — `eqDiffSym`, `pdwToDiff`, `caxDwToDiff`,
   `fpDiffToDiff`, `ifpDiffToDiff`.
 * `chainToTrans` — a self-chain axiom is transitivity.
 * `prpRfl` — `owl:ReflexiveProperty` over the graph's IRIs.
-* `xsdAxioms`, `dtRangeIntersect` — Table 7's datatype rows over the
+* `xsdAxioms`, `dtRangeIntersect` — Table 8's datatype rows over the
   XSD datatype map.
 * `premiseFreeAxiom` — the triples that hold with no premise at all:
-  Table 7's dt-type1 over the two builtin datatypes, and the
+  Table 8's dt-type1 over the two builtin datatypes, and the
   annotation-property axiomatic triples of OWL 2 RDF-Based Semantics
   Section 6 (Tables 6.2 and 6.5).
 
@@ -103,14 +80,13 @@ which containments are relied on; `xsdIntegerDecimal_subset` and
 `RDF/Datatypes.lean` actually models. The rest is assumed, and marked
 as assumed, rather than asserted silently.
 
-Table 7's dt-eq, dt-diff and dt-type2 rows are STRUCTURALLY
+Table 8's dt-eq, dt-diff and dt-type2 rows are STRUCTURALLY
 UNREACHABLE in this tree and it is worth saying why: their conclusions
 put a LITERAL in subject position (`T(lt1, owl:sameAs, lt2)`), and
 `RDF/Core.lean`'s `Subject` is an IRI or a blank node with no literal
 case — RDF 1.1 Concepts §3.1, which the OWL 2 RL rule table steps
 outside of by writing generalised triples. Porting them means widening
-`Subject` across the whole tree. Not a gap in this module's coverage of
-the table; a consequence of the term algebra underneath it.
+`Subject` across the whole tree. This limits the coverage of Table 8.
 
 ## Faithful-port notes
 
@@ -133,19 +109,12 @@ the table; a consequence of the term algebra underneath it.
 3. **The LIST[...] premise.** cls-int1, cls-int2, cls-uni, cls-oo,
    scm-int, scm-uni, prp-spo2 and prp-key use complete sequences.
    `ListDenotes` is the finite, nil-guarded presentation related below
-   to `Collection`. cax-adc and several clash rows still use the weaker
-   reachability relation `ListMember`.
+   to `Collection`. Every pair in cax-adc, eq-diff2/3 and prp-adp
+   comes from two positions in a single complete reading. Repeated
+   values at different positions count.
 
-4. **cax-adc: distinct TERMS, not distinct POSITIONS.** The F*
-   `two_distinct_members` says ci and cj occur at different INDICES of
-   the list, which fires the clash on a single `x rdf:type C` when C is
-   listed twice. This port requires `ci ≠ cj`. That is strictly weaker
-   (it detects fewer clashes) and it is the reading that matches the
-   row's intent, so the deviation is recorded rather than inherited.
-
-Model theory (`OWL.Semantics.fst`, `OWL.Semantics.Soundness.fst`) is
-NOT ported — see the header of `RLTheorems.lean` for the statement
-shape and what is and is not claimed.
+`RLSemantics.lean` states interpretation conditions for this rule
+fragment and relates them to `Derives` and `Clash`.
 -/
 import L4Factoidal.RDF.Graph
 import L4Factoidal.RDF.Datatypes
@@ -382,7 +351,7 @@ def rangeIntersectLicenses (d1 d2 d3 : WfIri) : Bool :=
 /-- The two `rdfs:Datatype` typings every D-interpretation supports with
 no premise. RDF 1.1 Semantics §7 makes `xsd:string` recognised by every
 D-interpretation; OWL 2 Syntax §4.1 puts `xsd:integer` in the datatype
-map every OWL 2 ontology has. Table 7's dt-type1 then types each of
+map every OWL 2 ontology has. Table 8's dt-type1 then types each of
 them `rdfs:Datatype`. -/
 def builtinDatatypeAxioms : List Triple :=
   [ ⟨Subject.iri xsdInteger, rdfType, Term.iri rdfsDatatype⟩,
@@ -536,7 +505,7 @@ def rdfsVocabAxioms : List Triple :=
 
 /-- **The premise-free axiom triples.** Everything the `premiseFreeAxiom`
 row asserts with no premise at all: the two builtin `rdfs:Datatype`
-typings of Table 7's dt-type1, and the axiomatic triples of OWL 2
+typings of Table 8's dt-type1, and the axiomatic triples of OWL 2
 RDF-Based Semantics Section 6 that this tree carries: the
 annotation-property rows of Tables 6.2 and 6.5, and the rest of
 Table 6.5. -/
@@ -714,7 +683,7 @@ inductive Derives (g : Graph) : Triple → Prop where
   | base {t : Triple} (h : t ∈ g) : Derives g t
 
   -- ===================================================================
-  -- Table 4, family 1: the semantics of equality
+  -- Table 4, the semantics of equality
   -- ===================================================================
 
   /-- **eq-ref** (subject conclusion) — `T(?s,?p,?o) |
@@ -775,7 +744,7 @@ inductive Derives (g : Graph) : Triple → Prop where
       Derives g ⟨s, p, o'⟩
 
   -- ===================================================================
-  -- Table 4, family 2: the semantics of axioms about properties
+  -- Table 5, the semantics of axioms about properties
   -- ===================================================================
 
   /-- **prp-dom** — `T(?p, rdfs:domain, ?c) T(?x,?p,?y) |
@@ -881,7 +850,7 @@ inductive Derives (g : Graph) : Triple → Prop where
       Derives g ⟨x, owlSameAs, ys.toTerm⟩
 
   -- ===================================================================
-  -- Table 5: the semantics of classes
+  -- Table 6, the semantics of classes
   -- ===================================================================
 
   /-- **cls-thing** — a premise-free row: `T(owl:Thing, rdf:type,
@@ -994,7 +963,7 @@ inductive Derives (g : Graph) : Triple → Prop where
       Derives g ⟨yis, rdfType, c.toTerm⟩
 
   -- ===================================================================
-  -- Table 6: the semantics of class axioms
+  -- Table 7, the semantics of class axioms
   -- ===================================================================
 
   /-- **cax-sco** — `T(?c1, rdfs:subClassOf, ?c2) T(?x, rdf:type, ?c1) |
@@ -1016,7 +985,7 @@ inductive Derives (g : Graph) : Triple → Prop where
       Derives g ⟨x, rdfType, c1.toTerm⟩
 
   -- ===================================================================
-  -- Table 8: the semantics of schema vocabulary
+  -- Table 9, the semantics of schema vocabulary
   -- ===================================================================
 
   /-- **scm-cls** (conclusion 1 of 4) — `T(?c, rdf:type, owl:Class) |
@@ -1363,7 +1332,7 @@ inductive Derives (g : Graph) : Triple → Prop where
   rdfs:Datatype)` and `T(xsd:string, rdf:type, rdfs:Datatype)`.
 
   RDF 1.1 Semantics §7: EVERY D-interpretation recognises `xsd:string`,
-  and Table 7's dt-type1 asserts `rdf:type rdfs:Datatype` for each
+  and Table 8's dt-type1 asserts `rdf:type rdfs:Datatype` for each
   recognised datatype. `xsd:integer` is added on the same ground —
   it is in the RDF-compatible XSD types of RDF 1.1 Concepts §5.1 that
   every OWL 2 datatype map must recognise (OWL 2 Syntax §4.1). The
@@ -1450,7 +1419,7 @@ inductive Derives (g : Graph) : Triple → Prop where
   /-- **cax-adc-dw** `[ext]` — an `owl:AllDisjointClasses` axiom is
   pairwise `owl:disjointWith`:
   `T(?y, rdf:type, owl:AllDisjointClasses) T(?y, owl:members, ?l)
-  LIST[?l, …, ?ci, …, ?cj, …] ci ≠ cj |
+  LIST[?l, …, ?ci, …, ?cj, …] i ≠ j |
   T(?ci, owl:disjointWith, ?cj)`.
 
   RDF-Based Semantics §5.7 reads `y ∈
@@ -1461,17 +1430,14 @@ inductive Derives (g : Graph) : Triple → Prop where
   an `owl:AllDisjointClasses` axiom without each of them growing a
   second list-walking body.
 
-  Carries the SAME deviation `caxAdc` carries and for the same reason:
-  the members are required to be distinct TERMS, not to sit at
-  distinct POSITIONS, so a class listed twice does not make itself
-  disjoint from itself. That is strictly weaker than the F* reading. -/
+  The extension yields both directions of a disjointness pair. The
+  two positions can contain the same class. -/
   | caxAdcToDw {y : Subject} {lst : Term} {ci cj : WfIri} {gc : Graph}
       (hgc : ∀ u, u ∈ gc → Derives g u)
       (hty : Derives g ⟨y, rdfType, Term.iri owlAllDisjointClasses⟩)
       (hmembers : Derives g ⟨y, owlMembers, lst⟩)
-      (h1 : ListMember gc lst (Term.iri ci))
-      (h2 : ListMember gc lst (Term.iri cj))
-      (hne : ci ≠ cj) :
+      (pair : ∃ cs, ListDenotes gc lst cs ∧
+        (Earlier (.iri ci) (.iri cj) cs ∨ Earlier (.iri cj) (.iri ci) cs)) :
       Derives g ⟨Subject.iri ci, owlDisjointWith, Term.iri cj⟩
 
   /-- **inv-flip** `[ext]` — schema-level inverseOf domain/range
@@ -1677,46 +1643,33 @@ inductive Clash (g : Graph) : Prop where
       (hdecl : (⟨c1, owlDisjointWith, c2⟩ : Triple) ∈ g)
       (h1 : (⟨x, rdfType, c1.toTerm⟩ : Triple) ∈ g)
       (h2 : (⟨x, rdfType, c2⟩ : Triple) ∈ g) : Clash g
-  /-- **cax-adc** — an owl:AllDisjointClasses list with an individual
-  typed into two DISTINCT members. (The F* row says two distinct
-  POSITIONS; see the module header for why this port says distinct
-  terms.) -/
+  /-- **cax-adc** — the same individual is typed at two positions. -/
   | caxAdc {y z : Subject} {lst ci cj : Term}
       (hty : (⟨y, rdfType,
         Term.iri owlAllDisjointClasses⟩ : Triple) ∈ g)
       (hmem : (⟨y, owlMembers, lst⟩ : Triple) ∈ g)
-      (h1 : ListMember g lst ci)
-      (h2 : ListMember g lst cj)
-      (hne : ci ≠ cj)
+      (pair : ∃ cs, ListDenotes g lst cs ∧ Earlier ci cj cs)
       (t1 : (⟨z, rdfType, ci⟩ : Triple) ∈ g)
       (t2 : (⟨z, rdfType, cj⟩ : Triple) ∈ g) : Clash g
-  /-- **eq-diff2** — an `owl:AllDifferent` / `owl:members` list with two
-  DISTINCT members related by `owl:sameAs`. (Distinct TERMS, the same
-  deviation from the table's distinct POSITIONS that cax-adc carries.) -/
+  /-- **eq-diff2** — two positions are related by owl:sameAs. -/
   | eqDiff2 {y zi : Subject} {lst zj : Term}
       (hty : (⟨y, rdfType, Term.iri owlAllDifferent⟩ : Triple) ∈ g)
       (hmem : (⟨y, owlMembers, lst⟩ : Triple) ∈ g)
-      (h1 : ListMember g lst zi.toTerm)
-      (h2 : ListMember g lst zj)
-      (hne : zi.toTerm ≠ zj)
+      (pair : ∃ cs, ListDenotes g lst cs ∧ Earlier zi.toTerm zj cs)
       (hsame : (⟨zi, owlSameAs, zj⟩ : Triple) ∈ g) : Clash g
   /-- **eq-diff3** — the same through `owl:distinctMembers`. -/
   | eqDiff3 {y zi : Subject} {lst zj : Term}
       (hty : (⟨y, rdfType, Term.iri owlAllDifferent⟩ : Triple) ∈ g)
       (hmem : (⟨y, owlDistinctMembers, lst⟩ : Triple) ∈ g)
-      (h1 : ListMember g lst zi.toTerm)
-      (h2 : ListMember g lst zj)
-      (hne : zi.toTerm ≠ zj)
+      (pair : ∃ cs, ListDenotes g lst cs ∧ Earlier zi.toTerm zj cs)
       (hsame : (⟨zi, owlSameAs, zj⟩ : Triple) ∈ g) : Clash g
   /-- **prp-adp** — an `owl:AllDisjointProperties` list with two
-  DISTINCT member properties sharing a subject-object pair. -/
+  member positions sharing a subject-object pair. -/
   | prpAdp {y u : Subject} {lst v : Term} {p1 p2 : WfIri}
       (hty : (⟨y, rdfType,
         Term.iri owlAllDisjointProperties⟩ : Triple) ∈ g)
       (hmem : (⟨y, owlMembers, lst⟩ : Triple) ∈ g)
-      (h1 : ListMember g lst (Term.iri p1))
-      (h2 : ListMember g lst (Term.iri p2))
-      (hne : p1 ≠ p2)
+      (pair : ∃ cs, ListDenotes g lst cs ∧ Earlier (Term.iri p1) (Term.iri p2) cs)
       (t1 : (⟨u, p1, v⟩ : Triple) ∈ g)
       (t2 : (⟨u, p2, v⟩ : Triple) ∈ g) : Clash g
   /-- **prp-fp** with two fillers of provably different data values,
@@ -1874,8 +1827,8 @@ theorem Derives.mono {g g' : Graph} (hsub : ∀ u, u ∈ g → u ∈ g')
   | clsMaxqc1ToComplement _ _ _ _ _ _ _ _ hax ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
       exact Derives.clsMaxqc1ToComplement ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 hax
   | minCard1Comprehension _ hax ih => exact Derives.minCard1Comprehension ih hax
-  | caxAdcToDw _ _ _ h1 h2 hne ihgc ih1 ih2 =>
-      exact Derives.caxAdcToDw ihgc ih1 ih2 h1 h2 hne
+  | caxAdcToDw _ _ _ pair ihgc ih1 ih2 =>
+      exact Derives.caxAdcToDw ihgc ih1 ih2 pair
   | invFlipDomRng _ _ ih1 ih2 => exact Derives.invFlipDomRng ih1 ih2
   | invFlipRngDom _ _ ih1 ih2 => exact Derives.invFlipRngDom ih1 ih2
   | invFlipDomRngRev _ _ ih1 ih2 => exact Derives.invFlipDomRngRev ih1 ih2
@@ -1996,8 +1949,8 @@ theorem Derives.cut {g g' : Graph} (hall : ∀ u, u ∈ g' → Derives g u)
   | clsMaxqc1ToComplement _ _ _ _ _ _ _ _ hax ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
       exact Derives.clsMaxqc1ToComplement ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 hax
   | minCard1Comprehension _ hax ih => exact Derives.minCard1Comprehension ih hax
-  | caxAdcToDw _ _ _ h1 h2 hne ihgc ih1 ih2 =>
-      exact Derives.caxAdcToDw ihgc ih1 ih2 h1 h2 hne
+  | caxAdcToDw _ _ _ pair ihgc ih1 ih2 =>
+      exact Derives.caxAdcToDw ihgc ih1 ih2 pair
   | invFlipDomRng _ _ ih1 ih2 => exact Derives.invFlipDomRng ih1 ih2
   | invFlipRngDom _ _ ih1 ih2 => exact Derives.invFlipRngDom ih1 ih2
   | invFlipDomRngRev _ _ ih1 ih2 => exact Derives.invFlipDomRngRev ih1 ih2
@@ -2031,18 +1984,18 @@ theorem Clash.mono {g g' : Graph} (hsub : ∀ u, u ∈ g → u ∈ g')
       exact Clash.clsMaxqc2 (hsub _ a) (hsub _ b) (hsub _ c) (hsub _ d)
         (hsub _ e)
   | caxDw hd h1 h2 => exact Clash.caxDw (hsub _ hd) (hsub _ h1) (hsub _ h2)
-  | caxAdc a b h1 h2 hne t1 t2 =>
-      exact Clash.caxAdc (hsub _ a) (hsub _ b) (h1.mono hsub) (h2.mono hsub)
-        hne (hsub _ t1) (hsub _ t2)
-  | eqDiff2 a b h1 h2 hne t =>
-      exact Clash.eqDiff2 (hsub _ a) (hsub _ b) (h1.mono hsub) (h2.mono hsub)
-        hne (hsub _ t)
-  | eqDiff3 a b h1 h2 hne t =>
-      exact Clash.eqDiff3 (hsub _ a) (hsub _ b) (h1.mono hsub) (h2.mono hsub)
-        hne (hsub _ t)
-  | prpAdp a b h1 h2 hne t1 t2 =>
-      exact Clash.prpAdp (hsub _ a) (hsub _ b) (h1.mono hsub) (h2.mono hsub)
-        hne (hsub _ t1) (hsub _ t2)
+  | caxAdc a b pair t1 t2 =>
+      obtain ⟨cs, hcs, hp⟩ := pair
+      exact Clash.caxAdc (hsub _ a) (hsub _ b) ⟨cs, hcs.mono hsub, hp⟩ (hsub _ t1) (hsub _ t2)
+  | eqDiff2 a b pair t =>
+      obtain ⟨cs, hcs, hp⟩ := pair
+      exact Clash.eqDiff2 (hsub _ a) (hsub _ b) ⟨cs, hcs.mono hsub, hp⟩ (hsub _ t)
+  | eqDiff3 a b pair t =>
+      obtain ⟨cs, hcs, hp⟩ := pair
+      exact Clash.eqDiff3 (hsub _ a) (hsub _ b) ⟨cs, hcs.mono hsub, hp⟩ (hsub _ t)
+  | prpAdp a b pair t1 t2 =>
+      obtain ⟨cs, hcs, hp⟩ := pair
+      exact Clash.prpAdp (hsub _ a) (hsub _ b) ⟨cs, hcs.mono hsub, hp⟩ (hsub _ t1) (hsub _ t2)
   | prpFpLit hd h1 h2 hne =>
       exact Clash.prpFpLit (hsub _ hd) (hsub _ h1) (hsub _ h2) hne
 

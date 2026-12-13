@@ -20,6 +20,9 @@ open L4Factoidal.RDF AtomicDirect
 /-- Each restriction uses the same node for the two supporting triples.
 In an admitted input each of the two properties has a unique value. -/
 inductive Logical (g : GraphDen) : Axiom → Prop where
+  | equivalent {l r : WfIri} {a b : AtomicClass}
+      (edge : ⟨.iri l, equivalentClass, .iri r⟩ ∈ g)
+      (left : MapsClass l a) (right : MapsClass r b) : Logical g (.equivalent a b)
   | subClass {l r : WfIri} {a b : AtomicClass}
       (edge : ⟨.iri l, subClassOf, .iri r⟩ ∈ g)
       (left : MapsClass l a) (right : MapsClass r b) : Logical g (.subClass a b)
@@ -64,6 +67,7 @@ theorem model_iff {δ : Type} (I : Interp δ) (σ : Ind → δ) (xs : Graph) :
   constructor
   · intro source ax logical
     cases logical with
+    | equivalent h l r => exact source _ h _ (.equivalent _ _ _ _ l r)
     | subClass h l r => exact source _ h _ (.subClass _ _ _ _ l r)
     | classAssertion h i c => exact source _ h _ (.classAssertion _ _ _ i c)
     | same h l r => exact source _ h _ (.same _ _ l r)
@@ -73,6 +77,7 @@ theorem model_iff {δ : Type} (I : Interp δ) (σ : Ind → δ) (xs : Graph) :
     | transitive h p => exact source _ h _ (.transitive _ p)
   · intro model t h ax mapped
     cases mapped with
+    | equivalent _ _ _ _ l r => exact model _ (.equivalent h l r)
     | subClass _ _ _ _ l r => exact model _ (.subClass h l r)
     | classAssertion _ _ _ i c => exact model _ (.classAssertion h i c)
     | same _ _ l r => exact model _ (.same h l r)

@@ -13,9 +13,11 @@ What is decided here, and what is not:
 
 * The grammar of each profile: which class expressions, data ranges,
   property expressions, individuals and axioms may occur, and where
-  (`elAxiom`, `qlAxiom`, `rlAxiom`).
+  (`elAxiom`, `qlAxiom`, `rlAxiom`). Section 6 fixes the arities of
+  repeated operands. These are grammar checks on parsed operands before
+  any simplification, so repetition of the same operand is allowed.
 * The supported datatypes of each profile (sections 2.2.1, 3.2.1, 4.2.1),
-  for datatypes in data ranges and for the datatypes of literals in
+  for declarations, datatypes in data ranges and the datatypes of literals in
   axioms. `rdf:langString` (the RDF 1.1 datatype of a language-tagged
   string) is read as `rdf:PlainLiteral` with a language tag.
 * OWL 2 EL's extra global restriction on range axioms and property
@@ -41,6 +43,8 @@ Two readings of the specification text, stated so they can be changed:
 
 ## Theorems
 
+The data-range checker for the three profiles is characterised by
+`drOk_iff` against the inductive grammar `RangeOk`.
 For OWL 2 RL the grammar of section 4.2 is also written as inductive
 relations (`RL.Sub`, `RL.Super`, `RL.Equiv`, `RL.AxiomOk`), one
 constructor per production alternative, and the checker is proved to
@@ -106,6 +110,15 @@ def rlUnsupportedProperties : List String :=
 
 def dtOk (dts : List String) (dt : WfIri) : Bool := dts.contains dt.val
 
+/-- OWL 2 Profiles §§2.2.1, 3.2.1 and 4.2.1 exclude particular
+predefined datatype IRIs even in declarations. User-defined names
+can still be introduced by DatatypeDefinition. -/
+def declarationOk (dts forbidden : List String) (kind : EntityKind) (i : WfIri) : Bool :=
+  match kind with
+  | .datatype => dtOk dts i || !(elDatatypes.contains i.val || rlDatatypes.contains i.val)
+  | .objectProperty | .dataProperty => !forbidden.contains i.val
+  | _ => true
+
 def litOk (dts : List String) (l : WfLiteral) : Bool := dts.contains l.val.datatype.val
 
 def isNamed : Individual → Bool
@@ -134,7 +147,7 @@ data ranges and, when `oneLit` (OWL 2 EL), an enumeration of exactly one
 literal. -/
 def drOk (dts : List String) (oneLit : Bool) : DataRange → Bool
   | .datatype dt      => dtOk dts dt
-  | .intersection drs => drsOk dts oneLit drs
+  | .intersection drs => 2 ≤ drs.length && drsOk dts oneLit drs
   | .oneOf [l]        => oneLit && litOk dts l
   | _                 => false
 def drsOk (dts : List String) (oneLit : Bool) : List DataRange → Bool
@@ -147,6 +160,47 @@ theorem drsOk_iff (dts : List String) (oneLit : Bool) (drs : List DataRange) :
   induction drs with
   | nil => simp [drsOk]
   | cons d rest ih => simp [drsOk, ih]
+
+/-- OWL 2 Profiles §§2.2.2, 3.2.2 and 4.2.2. The set of supported
+datatypes is a parameter. Only EL adds the singleton enumeration. -/
+inductive RangeOk (allowed : String → Prop) (oneLit : Bool) : DataRange → Prop where
+  | datatype {dt} : allowed dt.val → RangeOk allowed oneLit (.datatype dt)
+  | intersection {drs} : 2 ≤ drs.length → (∀ d ∈ drs, RangeOk allowed oneLit d) →
+      RangeOk allowed oneLit (.intersection drs)
+  | oneOf {l} : oneLit = true → allowed l.val.datatype.val →
+      RangeOk allowed oneLit (.oneOf [l])
+
+mutual
+theorem drOk_sound (dts : List String) (oneLit : Bool) :
+    ∀ dr, drOk dts oneLit dr = true → RangeOk (· ∈ dts) oneLit dr
+  | .datatype dt, h => .datatype (by simpa [drOk, dtOk] using h)
+  | .intersection drs, h => by
+    simp only [drOk, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact .intersection h.1 (drsOk_sound dts oneLit drs h.2)
+  | .oneOf [l], h => by
+    simp [drOk, litOk] at h
+    exact .oneOf h.1 h.2
+  | .oneOf [], h | .oneOf (_ :: _ :: _), h | .union _, h | .complement _, h
+  | .restriction .., h => by simp [drOk] at h
+
+theorem drsOk_sound (dts : List String) (oneLit : Bool) :
+    ∀ drs, drsOk dts oneLit drs = true → ∀ d ∈ drs, RangeOk (· ∈ dts) oneLit d
+  | [], _ => by simp
+  | d :: ds, h => by
+    simp only [drsOk, Bool.and_eq_true] at h
+    intro x hx
+    rcases List.mem_cons.mp hx with hxd | hx
+    · exact hxd ▸ drOk_sound dts oneLit d h.1
+    · exact drsOk_sound dts oneLit ds h.2 x hx
+end
+
+theorem drOk_iff (dts : List String) (oneLit : Bool) (dr : DataRange) :
+    drOk dts oneLit dr = true ↔ RangeOk (· ∈ dts) oneLit dr := by
+  refine ⟨drOk_sound dts oneLit dr, fun h => ?_⟩
+  induction h with
+  | datatype h => simpa [drOk, dtOk] using h
+  | intersection n _ ih => simpa [drOk, n, drsOk_iff] using ih
+  | oneOf he h => simpa [drOk, he, litOk] using h
 
 /-- An optional data range (the qualification of a data cardinality). -/
 def odrOk (dts : List String) (oneLit : Bool) : Option DataRange → Bool
@@ -162,12 +216,12 @@ DataSomeValuesFrom | DataHasValue`, `ObjectOneOf` of one individual, no
 inverse properties (2.2.2), no anonymous individuals (2.2.1). -/
 def elCE : ClassExpr → Bool
   | .cls _                    => true
-  | .intersection ces         => elCEs ces
+  | .intersection ces         => 2 ≤ ces.length && elCEs ces
   | .oneOf [i]                => isNamed i
   | .someValuesFrom ope ce    => isNamedProp ope && elCE ce
   | .hasValue ope i           => isNamedProp ope && isNamed i
   | .hasSelf ope              => isNamedProp ope
-  | .dataSomeValuesFrom _ dr  => drOk elDatatypes true dr
+  | .dataSomeValuesFrom dps dr => 1 ≤ dps.length && drOk elDatatypes true dr
   | .dataHasValue _ l         => litOk elDatatypes l
   | _                         => false
 def elCEs : List ClassExpr → Bool
@@ -182,14 +236,14 @@ theorem elCEs_iff (ces : List ClassExpr) : elCEs ces = true ↔ ∀ c ∈ ces, e
 
 /-- Section 2.2.5 and the complete grammar of section 6.1. -/
 def elAxiom : Axiom → Bool
-  | .declaration _ _ _ => true
+  | .declaration _ k i => declarationOk elDatatypes [] k i
   | .subClassOf _ sub sup => elCE sub && elCE sup
-  | .equivalentClasses _ ces => elCEs ces
-  | .disjointClasses _ ces => elCEs ces
+  | .equivalentClasses _ ces => 2 ≤ ces.length && elCEs ces
+  | .disjointClasses _ ces => 2 ≤ ces.length && elCEs ces
   | .disjointUnion _ _ _ => false
   | .subObjectPropertyOf _ (.single ope) sup => isNamedProp ope && isNamedProp sup
-  | .subObjectPropertyOf _ (.chain opes) sup => opes.all isNamedProp && isNamedProp sup
-  | .equivalentObjectProperties _ opes => opes.all isNamedProp
+  | .subObjectPropertyOf _ (.chain opes) sup => 2 ≤ opes.length && opes.all isNamedProp && isNamedProp sup
+  | .equivalentObjectProperties _ opes => 2 ≤ opes.length && opes.all isNamedProp
   | .disjointObjectProperties _ _ => false
   | .inverseObjectProperties _ _ _ => false
   | .objectPropertyDomain _ ope ce => isNamedProp ope && elCE ce
@@ -197,15 +251,15 @@ def elAxiom : Axiom → Bool
   | .objectPropertyCharacteristic _ ch ope =>
       (ch == .reflexive || ch == .transitive) && isNamedProp ope
   | .subDataPropertyOf _ _ _ => true
-  | .equivalentDataProperties _ _ => true
+  | .equivalentDataProperties _ dps => decide (2 ≤ dps.length)
   | .disjointDataProperties _ _ => false
   | .dataPropertyDomain _ _ ce => elCE ce
   | .dataPropertyRange _ _ dr => drOk elDatatypes true dr
   | .functionalDataProperty _ _ => true
   | .datatypeDefinition _ _ dr => drOk elDatatypes true dr
   | .hasKey _ ce opes _ => elCE ce && opes.all isNamedProp
-  | .sameIndividual _ inds => inds.all isNamed
-  | .differentIndividuals _ inds => inds.all isNamed
+  | .sameIndividual _ inds => 2 ≤ inds.length && inds.all isNamed
+  | .differentIndividuals _ inds => 2 ≤ inds.length && inds.all isNamed
   | .classAssertion _ ce i => elCE ce && isNamed i
   | .objectPropertyAssertion _ ope s t => isNamedProp ope && isNamed s && isNamed t
   | .negativeObjectPropertyAssertion _ ope s t => isNamedProp ope && isNamed s && isNamed t
@@ -226,68 +280,56 @@ ObjectPropertyChain( OP1 ... OPn ) OP )` and Ax imposes a range
 restriction to some class expression CE on OP then Ax MUST impose a
 range restriction to CE on OPn."
 
-Class expressions are compared by a printed form (`ceKey`); two
-structurally equal expressions have equal keys, so a restriction that is
-met is never reported as missed. -/
+Structural equivalence of a class expression is independent of the
+enumeration of the operands of an intersection (OWL 2 Structural
+Specification, Structural Equivalence). Keep the order of data property arguments. Literal
+text is a field, so it cannot change the structure of the expression. -/
 
-def indKey : Individual → String
-  | .named i => "<" ++ i.val ++ ">"
-  | .anon l  => "_:" ++ l
+/-- Structural keys for the EL fragment. The datatype whitelist in
+`elCE` already excludes directional literals. -/
+inductive ELRangeKey where
+  | cls (iri : String)
+  | intersection (operands : List ELRangeKey)
+  | oneOf (individual : String)
+  | someValuesFrom (property : String) (filler : ELRangeKey)
+  | hasValue (property individual : String)
+  | hasSelf (property : String)
+  | dataSomeValuesFrom (properties : List String) (filler : ELRangeKey)
+  | dataHasValue (property text datatype : String) (lang : Option String)
+  | datatype (iri : String)
+  | dataIntersection (operands : List ELRangeKey)
+  | dataOneOf (text datatype : String) (lang : Option String)
+  deriving BEq, Ord
 
-def opeKey : ObjPropExpr → String
-  | .prop p    => "<" ++ p.val ++ ">"
-  | .inverse p => "inv<" ++ p.val ++ ">"
-
-def litKey (l : WfLiteral) : String :=
-  "\"" ++ l.val.lexicalForm ++ "\"^^<" ++ l.val.datatype.val ++ ">@" ++ l.val.langTag.getD ""
+private def operandSet (keys : List ELRangeKey) : List ELRangeKey :=
+  keys.eraseDups.mergeSort (fun a b => (compare a b).isLE)
 
 mutual
-def drKey : DataRange → String
-  | .datatype dt      => "<" ++ dt.val ++ ">"
-  | .intersection drs => "DAnd(" ++ drsKey "" drs ++ ")"
-  | .union drs        => "DOr(" ++ drsKey "" drs ++ ")"
-  | .complement dr    => "DNot(" ++ drKey dr ++ ")"
-  | .oneOf lits       => "DOne(" ++ String.intercalate " " (lits.map litKey) ++ ")"
-  | .restriction dt fs =>
-      "DRes(<" ++ dt.val ++ "> " ++
-        String.intercalate " " (fs.map (fun f => "<" ++ f.1.val ++ "> " ++ litKey f.2)) ++ ")"
-def drsKey (acc : String) : List DataRange → String
-  | []        => acc
-  | d :: rest => drsKey (acc ++ drKey d ++ " ") rest
+def drKey : DataRange → Option ELRangeKey
+  | .datatype dt => some (.datatype dt.val)
+  | .intersection ds => (drsKey ds).map fun ks => .dataIntersection (operandSet ks)
+  | .oneOf [l] => some (.dataOneOf l.val.lexicalForm l.val.datatype.val l.val.langTag)
+  | _ => none
+def drsKey : List DataRange → Option (List ELRangeKey)
+  | [] => some []
+  | d :: rest => do return (← drKey d) :: (← drsKey rest)
 end
 
-def odrKey : Option DataRange → String
-  | none    => ""
-  | some dr => drKey dr
-
-def irisKey (is : List WfIri) : String := String.intercalate " " (is.map (fun i => "<" ++ i.val ++ ">"))
-
 mutual
-def ceKey : ClassExpr → String
-  | .cls c => "<" ++ c.val ++ ">"
-  | .intersection ces => "And(" ++ cesKey "" ces ++ ")"
-  | .union ces => "Or(" ++ cesKey "" ces ++ ")"
-  | .complement ce => "Not(" ++ ceKey ce ++ ")"
-  | .oneOf inds => "One(" ++ String.intercalate " " (inds.map indKey) ++ ")"
-  | .someValuesFrom ope ce => "Some(" ++ opeKey ope ++ " " ++ ceKey ce ++ ")"
-  | .allValuesFrom ope ce => "All(" ++ opeKey ope ++ " " ++ ceKey ce ++ ")"
-  | .hasValue ope i => "Has(" ++ opeKey ope ++ " " ++ indKey i ++ ")"
-  | .hasSelf ope => "Self(" ++ opeKey ope ++ ")"
-  | .minCard n ope oce => "Min(" ++ toString n ++ " " ++ opeKey ope ++ " " ++ oceKey oce ++ ")"
-  | .maxCard n ope oce => "Max(" ++ toString n ++ " " ++ opeKey ope ++ " " ++ oceKey oce ++ ")"
-  | .exactCard n ope oce => "Exact(" ++ toString n ++ " " ++ opeKey ope ++ " " ++ oceKey oce ++ ")"
-  | .dataSomeValuesFrom dps dr => "DSome(" ++ irisKey dps ++ " " ++ drKey dr ++ ")"
-  | .dataAllValuesFrom dps dr => "DAll(" ++ irisKey dps ++ " " ++ drKey dr ++ ")"
-  | .dataHasValue dp l => "DHas(<" ++ dp.val ++ "> " ++ litKey l ++ ")"
-  | .dataMinCard n dp odr => "DMin(" ++ toString n ++ " <" ++ dp.val ++ "> " ++ odrKey odr ++ ")"
-  | .dataMaxCard n dp odr => "DMax(" ++ toString n ++ " <" ++ dp.val ++ "> " ++ odrKey odr ++ ")"
-  | .dataExactCard n dp odr => "DExact(" ++ toString n ++ " <" ++ dp.val ++ "> " ++ odrKey odr ++ ")"
-def cesKey (acc : String) : List ClassExpr → String
-  | []        => acc
-  | c :: rest => cesKey (acc ++ ceKey c ++ " ") rest
-def oceKey : Option ClassExpr → String
-  | none    => ""
-  | some ce => ceKey ce
+def ceKey : ClassExpr → Option ELRangeKey
+  | .cls c => some (.cls c.val)
+  | .intersection cs => (cesKey cs).map fun ks => .intersection (operandSet ks)
+  | .oneOf [.named i] => some (.oneOf i.val)
+  | .someValuesFrom (.prop p) ce => (ceKey ce).map (.someValuesFrom p.val)
+  | .hasValue (.prop p) (.named i) => some (.hasValue p.val i.val)
+  | .hasSelf (.prop p) => some (.hasSelf p.val)
+  | .dataSomeValuesFrom ps dr => (drKey dr).map (.dataSomeValuesFrom (ps.map (·.val)))
+  | .dataHasValue p l =>
+      some (.dataHasValue p.val l.val.lexicalForm l.val.datatype.val l.val.langTag)
+  | _ => none
+def cesKey : List ClassExpr → Option (List ELRangeKey)
+  | [] => some []
+  | c :: rest => do return (← ceKey c) :: (← cesKey rest)
 end
 
 /-- The pairs `(sub, sup)` of `SubObjectPropertyOf( sub sup )` between
@@ -312,12 +354,12 @@ def supersLoop (subs : List (String × String)) : Nat → List String → List S
 def supersOf (subs : List (String × String)) (p : String) (fuel : Nat) : List String :=
   supersLoop subs fuel [p]
 
-/-- The printed forms of the class expressions `Ax` imposes as a range
+/-- The EL structural keys of the class expressions `Ax` imposes as a range
 restriction on `p`. -/
-def rangesImposed (axs : List Axiom) (p : String) : List String :=
+def rangesImposed (axs : List Axiom) (p : String) : List ELRangeKey :=
   let sups := supersOf (simpleSubProps axs) p axs.length
   axs.filterMap fun
-    | .objectPropertyRange _ (.prop q) ce => if sups.contains q.val then some (ceKey ce) else none
+    | .objectPropertyRange _ (.prop q) ce => if sups.contains q.val then ceKey ce else none
     | _ => none
 
 /-- Section 2.2.6, over the axioms given (the caller passes the axiom
@@ -342,7 +384,7 @@ DataSomeValuesFrom`, the object filler limited to `owl:Thing`. -/
 def qlSub : ClassExpr → Bool
   | .cls _                   => true
   | .someValuesFrom _ ce     => isThing ce
-  | .dataSomeValuesFrom _ dr => drOk qlDatatypes false dr
+  | .dataSomeValuesFrom dps dr => dps.length == 1 && drOk qlDatatypes false dr
   | _                        => false
 
 mutual
@@ -351,10 +393,10 @@ superObjectComplementOf | superObjectSomeValuesFrom |
 DataSomeValuesFrom`. -/
 def qlSuper : ClassExpr → Bool
   | .cls _                   => true
-  | .intersection ces        => qlSupers ces
+  | .intersection ces        => 2 ≤ ces.length && qlSupers ces
   | .complement ce           => qlSub ce
   | .someValuesFrom _ ce     => isClass ce
-  | .dataSomeValuesFrom _ dr => drOk qlDatatypes false dr
+  | .dataSomeValuesFrom dps dr => dps.length == 1 && drOk qlDatatypes false dr
   | _                        => false
 def qlSupers : List ClassExpr → Bool
   | []        => true
@@ -368,30 +410,30 @@ theorem qlSupers_iff (ces : List ClassExpr) : qlSupers ces = true ↔ ∀ c ∈ 
 
 /-- Section 3.2.5 and the complete grammar of section 6.2. -/
 def qlAxiom : Axiom → Bool
-  | .declaration _ _ _ => true
+  | .declaration _ k i => declarationOk qlDatatypes [] k i
   | .subClassOf _ sub sup => qlSub sub && qlSuper sup
-  | .equivalentClasses _ ces => ces.all qlSub
-  | .disjointClasses _ ces => ces.all qlSub
+  | .equivalentClasses _ ces => 2 ≤ ces.length && ces.all qlSub
+  | .disjointClasses _ ces => 2 ≤ ces.length && ces.all qlSub
   | .disjointUnion _ _ _ => false
   | .subObjectPropertyOf _ (.single _) _ => true
   | .subObjectPropertyOf _ (.chain _) _ => false
-  | .equivalentObjectProperties _ _ => true
-  | .disjointObjectProperties _ _ => true
+  | .equivalentObjectProperties _ opes => decide (2 ≤ opes.length)
+  | .disjointObjectProperties _ opes => decide (2 ≤ opes.length)
   | .inverseObjectProperties _ _ _ => true
   | .objectPropertyDomain _ _ ce => qlSuper ce
   | .objectPropertyRange _ _ ce => qlSuper ce
   | .objectPropertyCharacteristic _ ch _ =>
       ch == .reflexive || ch == .symmetric || ch == .asymmetric
   | .subDataPropertyOf _ _ _ => true
-  | .equivalentDataProperties _ _ => true
-  | .disjointDataProperties _ _ => true
+  | .equivalentDataProperties _ dps => decide (2 ≤ dps.length)
+  | .disjointDataProperties _ dps => decide (2 ≤ dps.length)
   | .dataPropertyDomain _ _ ce => qlSuper ce
   | .dataPropertyRange _ _ dr => drOk qlDatatypes false dr
   | .functionalDataProperty _ _ => false
   | .datatypeDefinition _ _ dr => drOk qlDatatypes false dr
   | .hasKey _ _ _ _ => false
   | .sameIndividual _ _ => false
-  | .differentIndividuals _ inds => inds.all isNamed
+  | .differentIndividuals _ inds => 2 ≤ inds.length && inds.all isNamed
   | .classAssertion _ ce i => isClass ce && isNamed i
   | .objectPropertyAssertion _ _ s t => isNamed s && isNamed t
   | .negativeObjectPropertyAssertion _ _ _ _ => false
@@ -424,12 +466,12 @@ mutual
 /-- `subClassExpression` of section 4.2.3. -/
 def rlSub : ClassExpr → Bool
   | .cls c                     => rlClass c
-  | .intersection ces          => rlSubs ces
-  | .union ces                 => rlSubs ces
-  | .oneOf _                   => true
+  | .intersection ces          => 2 ≤ ces.length && rlSubs ces
+  | .union ces                 => 2 ≤ ces.length && rlSubs ces
+  | .oneOf inds                => decide (1 ≤ inds.length)
   | .someValuesFrom ope ce     => rlOPE ope && (isThing ce || rlSub ce)
   | .hasValue ope _            => rlOPE ope
-  | .dataSomeValuesFrom dps dr => dps.all rlDP && rlDR dr
+  | .dataSomeValuesFrom dps dr => 1 ≤ dps.length && dps.all rlDP && rlDR dr
   | .dataHasValue dp l         => rlDP dp && rlLit l
   | _                          => false
 def rlSubs : List ClassExpr → Bool
@@ -452,12 +494,12 @@ mutual
 /-- `superClassExpression` of section 4.2.3. -/
 def rlSuper : ClassExpr → Bool
   | .cls c                    => rlClass c
-  | .intersection ces         => rlSupers ces
+  | .intersection ces         => 2 ≤ ces.length && rlSupers ces
   | .complement ce            => rlSub ce
   | .allValuesFrom ope ce     => rlOPE ope && rlSuper ce
   | .hasValue ope _           => rlOPE ope
   | .maxCard n ope oce        => n ≤ 1 && rlOPE ope && rlMaxFiller oce
-  | .dataAllValuesFrom dps dr => dps.all rlDP && rlDR dr
+  | .dataAllValuesFrom dps dr => 1 ≤ dps.length && dps.all rlDP && rlDR dr
   | .dataHasValue dp l        => rlDP dp && rlLit l
   | .dataMaxCard n dp odr     => n ≤ 1 && rlDP dp && odrOk rlDatatypes false odr
   | _                         => false
@@ -475,7 +517,7 @@ mutual
 /-- `equivClassExpression` of section 4.2.3. -/
 def rlEquiv : ClassExpr → Bool
   | .cls c             => rlClass c
-  | .intersection ces  => rlEquivs ces
+  | .intersection ces  => 2 ≤ ces.length && rlEquivs ces
   | .hasValue ope _    => rlOPE ope
   | .dataHasValue dp l => rlDP dp && rlLit l
   | _                  => false
@@ -491,32 +533,32 @@ theorem rlEquivs_iff (ces : List ClassExpr) : rlEquivs ces = true ↔ ∀ c ∈ 
 
 def rlSubProp : SubObjProp → Bool
   | .single ope => rlOPE ope
-  | .chain opes => opes.all rlOPE
+  | .chain opes => 2 ≤ opes.length && opes.all rlOPE
 
 /-- Section 4.2.5 and the complete grammar of section 6.3. -/
 def rlAxiom : Axiom → Bool
-  | .declaration _ _ _ => true
+  | .declaration _ k i => declarationOk rlDatatypes rlUnsupportedProperties k i
   | .subClassOf _ sub sup => rlSub sub && rlSuper sup
-  | .equivalentClasses _ ces => rlEquivs ces
-  | .disjointClasses _ ces => rlSubs ces
+  | .equivalentClasses _ ces => 2 ≤ ces.length && rlEquivs ces
+  | .disjointClasses _ ces => 2 ≤ ces.length && rlSubs ces
   | .disjointUnion _ _ _ => false
   | .subObjectPropertyOf _ sub sup => rlSubProp sub && rlOPE sup
-  | .equivalentObjectProperties _ opes => opes.all rlOPE
-  | .disjointObjectProperties _ opes => opes.all rlOPE
+  | .equivalentObjectProperties _ opes => 2 ≤ opes.length && opes.all rlOPE
+  | .disjointObjectProperties _ opes => 2 ≤ opes.length && opes.all rlOPE
   | .inverseObjectProperties _ a b => rlOPE a && rlOPE b
   | .objectPropertyDomain _ ope ce => rlOPE ope && rlSuper ce
   | .objectPropertyRange _ ope ce => rlOPE ope && rlSuper ce
   | .objectPropertyCharacteristic _ ch ope => ch != .reflexive && rlOPE ope
   | .subDataPropertyOf _ a b => rlDP a && rlDP b
-  | .equivalentDataProperties _ dps => dps.all rlDP
-  | .disjointDataProperties _ dps => dps.all rlDP
+  | .equivalentDataProperties _ dps => 2 ≤ dps.length && dps.all rlDP
+  | .disjointDataProperties _ dps => 2 ≤ dps.length && dps.all rlDP
   | .dataPropertyDomain _ dp ce => rlDP dp && rlSuper ce
   | .dataPropertyRange _ dp dr => rlDP dp && rlDR dr
   | .functionalDataProperty _ dp => rlDP dp
   | .datatypeDefinition _ _ dr => rlDR dr
   | .hasKey _ ce opes dps => rlSub ce && opes.all rlOPE && dps.all rlDP
-  | .sameIndividual _ _ => true
-  | .differentIndividuals _ _ => true
+  | .sameIndividual _ inds => decide (2 ≤ inds.length)
+  | .differentIndividuals _ inds => decide (2 ≤ inds.length)
   | .classAssertion _ ce _ => rlSuper ce
   | .objectPropertyAssertion _ ope _ _ => rlOPE ope
   | .negativeObjectPropertyAssertion _ ope _ _ => rlOPE ope
@@ -537,13 +579,13 @@ namespace RL
 production in section 4.2.3. -/
 inductive Sub : ClassExpr → Prop where
   | cls {c} : rlClass c = true → Sub (.cls c)
-  | intersection {ces} : (∀ c ∈ ces, Sub c) → Sub (.intersection ces)
-  | union {ces} : (∀ c ∈ ces, Sub c) → Sub (.union ces)
-  | oneOf {inds} : Sub (.oneOf inds)
+  | intersection {ces} : 2 ≤ ces.length → (∀ c ∈ ces, Sub c) → Sub (.intersection ces)
+  | union {ces} : 2 ≤ ces.length → (∀ c ∈ ces, Sub c) → Sub (.union ces)
+  | oneOf {inds} : 1 ≤ inds.length → Sub (.oneOf inds)
   | someThing {ope ce} : rlOPE ope = true → isThing ce = true → Sub (.someValuesFrom ope ce)
   | some {ope ce} : rlOPE ope = true → Sub ce → Sub (.someValuesFrom ope ce)
   | hasValue {ope i} : rlOPE ope = true → Sub (.hasValue ope i)
-  | dataSome {dps dr} : dps.all rlDP = true → rlDR dr = true → Sub (.dataSomeValuesFrom dps dr)
+  | dataSome {dps dr} : 1 ≤ dps.length → dps.all rlDP = true → rlDR dr = true → Sub (.dataSomeValuesFrom dps dr)
   | dataHasValue {dp l} : rlDP dp = true → rlLit l = true → Sub (.dataHasValue dp l)
 
 /-- The class of `ObjectMaxCardinality( zeroOrOne OPE [ ... ] )`. -/
@@ -555,12 +597,12 @@ inductive MaxFiller : Option ClassExpr → Prop where
 /-- `superClassExpression`. -/
 inductive Super : ClassExpr → Prop where
   | cls {c} : rlClass c = true → Super (.cls c)
-  | intersection {ces} : (∀ c ∈ ces, Super c) → Super (.intersection ces)
+  | intersection {ces} : 2 ≤ ces.length → (∀ c ∈ ces, Super c) → Super (.intersection ces)
   | complement {ce} : Sub ce → Super (.complement ce)
   | all {ope ce} : rlOPE ope = true → Super ce → Super (.allValuesFrom ope ce)
   | hasValue {ope i} : rlOPE ope = true → Super (.hasValue ope i)
   | maxCard {n ope oce} : n ≤ 1 → rlOPE ope = true → MaxFiller oce → Super (.maxCard n ope oce)
-  | dataAll {dps dr} : dps.all rlDP = true → rlDR dr = true → Super (.dataAllValuesFrom dps dr)
+  | dataAll {dps dr} : 1 ≤ dps.length → dps.all rlDP = true → rlDR dr = true → Super (.dataAllValuesFrom dps dr)
   | dataHasValue {dp l} : rlDP dp = true → rlLit l = true → Super (.dataHasValue dp l)
   | dataMaxCard {n dp odr} : n ≤ 1 → rlDP dp = true → odrOk rlDatatypes false odr = true →
       Super (.dataMaxCard n dp odr)
@@ -568,7 +610,7 @@ inductive Super : ClassExpr → Prop where
 /-- `equivClassExpression`. -/
 inductive Equiv : ClassExpr → Prop where
   | cls {c} : rlClass c = true → Equiv (.cls c)
-  | intersection {ces} : (∀ c ∈ ces, Equiv c) → Equiv (.intersection ces)
+  | intersection {ces} : 2 ≤ ces.length → (∀ c ∈ ces, Equiv c) → Equiv (.intersection ces)
   | hasValue {ope i} : rlOPE ope = true → Equiv (.hasValue ope i)
   | dataHasValue {dp l} : rlDP dp = true → rlLit l = true → Equiv (.dataHasValue dp l)
 
@@ -577,15 +619,16 @@ structural specification other than `DisjointUnion` and
 `ReflexiveObjectProperty`, with class expressions in the stated
 positions, supported properties, data ranges and literals. -/
 inductive AxiomOk : Axiom → Prop where
-  | declaration {anns k i} : AxiomOk (.declaration anns k i)
+  | declaration {anns k i} : declarationOk rlDatatypes rlUnsupportedProperties k i = true →
+      AxiomOk (.declaration anns k i)
   | subClassOf {anns sub sup} : Sub sub → Super sup → AxiomOk (.subClassOf anns sub sup)
-  | equivalentClasses {anns ces} : (∀ c ∈ ces, Equiv c) → AxiomOk (.equivalentClasses anns ces)
-  | disjointClasses {anns ces} : (∀ c ∈ ces, Sub c) → AxiomOk (.disjointClasses anns ces)
+  | equivalentClasses {anns ces} : 2 ≤ ces.length → (∀ c ∈ ces, Equiv c) → AxiomOk (.equivalentClasses anns ces)
+  | disjointClasses {anns ces} : 2 ≤ ces.length → (∀ c ∈ ces, Sub c) → AxiomOk (.disjointClasses anns ces)
   | subObjectPropertyOf {anns sub sup} : rlSubProp sub = true → rlOPE sup = true →
       AxiomOk (.subObjectPropertyOf anns sub sup)
-  | equivalentObjectProperties {anns opes} : opes.all rlOPE = true →
+  | equivalentObjectProperties {anns opes} : 2 ≤ opes.length → opes.all rlOPE = true →
       AxiomOk (.equivalentObjectProperties anns opes)
-  | disjointObjectProperties {anns opes} : opes.all rlOPE = true →
+  | disjointObjectProperties {anns opes} : 2 ≤ opes.length → opes.all rlOPE = true →
       AxiomOk (.disjointObjectProperties anns opes)
   | inverseObjectProperties {anns a b} : rlOPE a = true → rlOPE b = true →
       AxiomOk (.inverseObjectProperties anns a b)
@@ -597,9 +640,9 @@ inductive AxiomOk : Axiom → Prop where
       AxiomOk (.objectPropertyCharacteristic anns ch ope)
   | subDataPropertyOf {anns a b} : rlDP a = true → rlDP b = true →
       AxiomOk (.subDataPropertyOf anns a b)
-  | equivalentDataProperties {anns dps} : dps.all rlDP = true →
+  | equivalentDataProperties {anns dps} : 2 ≤ dps.length → dps.all rlDP = true →
       AxiomOk (.equivalentDataProperties anns dps)
-  | disjointDataProperties {anns dps} : dps.all rlDP = true →
+  | disjointDataProperties {anns dps} : 2 ≤ dps.length → dps.all rlDP = true →
       AxiomOk (.disjointDataProperties anns dps)
   | dataPropertyDomain {anns dp ce} : rlDP dp = true → Super ce →
       AxiomOk (.dataPropertyDomain anns dp ce)
@@ -609,8 +652,8 @@ inductive AxiomOk : Axiom → Prop where
   | datatypeDefinition {anns dt dr} : rlDR dr = true → AxiomOk (.datatypeDefinition anns dt dr)
   | hasKey {anns ce opes dps} : Sub ce → opes.all rlOPE = true → dps.all rlDP = true →
       AxiomOk (.hasKey anns ce opes dps)
-  | sameIndividual {anns inds} : AxiomOk (.sameIndividual anns inds)
-  | differentIndividuals {anns inds} : AxiomOk (.differentIndividuals anns inds)
+  | sameIndividual {anns inds} : 2 ≤ inds.length → AxiomOk (.sameIndividual anns inds)
+  | differentIndividuals {anns inds} : 2 ≤ inds.length → AxiomOk (.differentIndividuals anns inds)
   | classAssertion {anns ce i} : Super ce → AxiomOk (.classAssertion anns ce i)
   | objectPropertyAssertion {anns ope s t} : rlOPE ope = true →
       AxiomOk (.objectPropertyAssertion anns ope s t)
@@ -632,9 +675,13 @@ end RL
 mutual
 theorem rlSub_sound : ∀ ce : ClassExpr, rlSub ce = true → RL.Sub ce
   | .cls c, h => .cls (by simpa [rlSub] using h)
-  | .intersection ces, h => .intersection (rlSubs_sound ces (by simpa [rlSub] using h))
-  | .union ces, h => .union (rlSubs_sound ces (by simpa [rlSub] using h))
-  | .oneOf _, _ => .oneOf
+  | .intersection ces, h => by
+      simp only [rlSub, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact .intersection h.1 (rlSubs_sound ces h.2)
+  | .union ces, h => by
+      simp only [rlSub, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact .union h.1 (rlSubs_sound ces h.2)
+  | .oneOf _, h => .oneOf (by simpa [rlSub] using h)
   | .someValuesFrom ope ce, h => by
       simp only [rlSub, Bool.and_eq_true, Bool.or_eq_true] at h
       rcases h.2 with ht | hs
@@ -643,7 +690,7 @@ theorem rlSub_sound : ∀ ce : ClassExpr, rlSub ce = true → RL.Sub ce
   | .hasValue ope _, h => .hasValue (by simpa [rlSub] using h)
   | .dataSomeValuesFrom dps dr, h => by
       simp only [rlSub, Bool.and_eq_true] at h
-      exact .dataSome h.1 h.2
+      exact .dataSome (of_decide_eq_true h.1.1) h.1.2 h.2
   | .dataHasValue dp l, h => by
       simp only [rlSub, Bool.and_eq_true] at h
       exact .dataHasValue h.1 h.2
@@ -670,13 +717,13 @@ end
 theorem rlSub_complete {ce : ClassExpr} (h : RL.Sub ce) : rlSub ce = true := by
   induction h with
   | cls h => simpa [rlSub] using h
-  | intersection _ ih => simpa [rlSub, rlSubs_iff] using ih
-  | union _ ih => simpa [rlSub, rlSubs_iff] using ih
-  | oneOf => simp [rlSub]
+  | intersection n _ ih => simpa [rlSub, n, rlSubs_iff] using ih
+  | union n _ ih => simpa [rlSub, n, rlSubs_iff] using ih
+  | oneOf hn => simp [rlSub, hn]
   | someThing ho ht => simp [rlSub, ho, ht]
   | some ho _ ih => simp [rlSub, ho, ih]
   | hasValue ho => simpa [rlSub] using ho
-  | dataSome hd hr => simp [rlSub, hd, hr]
+  | dataSome hn hd hr => simp [rlSub, hn, hd, hr]
   | dataHasValue hd hl => simp [rlSub, hd, hl]
 
 /-- **The RL subclass-expression checker is the grammar.** -/
@@ -702,7 +749,9 @@ theorem rlMaxFiller_iff (oce : Option ClassExpr) : rlMaxFiller oce = true ↔ RL
 mutual
 theorem rlSuper_sound : ∀ ce : ClassExpr, rlSuper ce = true → RL.Super ce
   | .cls c, h => .cls (by simpa [rlSuper] using h)
-  | .intersection ces, h => .intersection (rlSupers_sound ces (by simpa [rlSuper] using h))
+  | .intersection ces, h => by
+      simp only [rlSuper, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact .intersection h.1 (rlSupers_sound ces h.2)
   | .complement ce, h => .complement ((rlSub_iff ce).mp (by simpa [rlSuper] using h))
   | .allValuesFrom ope ce, h => by
       simp only [rlSuper, Bool.and_eq_true] at h
@@ -713,7 +762,7 @@ theorem rlSuper_sound : ∀ ce : ClassExpr, rlSuper ce = true → RL.Super ce
       exact .maxCard h.1.1 h.1.2 ((rlMaxFiller_iff oce).mp h.2)
   | .dataAllValuesFrom dps dr, h => by
       simp only [rlSuper, Bool.and_eq_true] at h
-      exact .dataAll h.1 h.2
+      exact .dataAll (of_decide_eq_true h.1.1) h.1.2 h.2
   | .dataHasValue dp l, h => by
       simp only [rlSuper, Bool.and_eq_true] at h
       exact .dataHasValue h.1 h.2
@@ -742,12 +791,12 @@ end
 theorem rlSuper_complete {ce : ClassExpr} (h : RL.Super ce) : rlSuper ce = true := by
   induction h with
   | cls h => simpa [rlSuper] using h
-  | intersection _ ih => simpa [rlSuper, rlSupers_iff] using ih
+  | intersection n _ ih => simpa [rlSuper, n, rlSupers_iff] using ih
   | complement hs => simpa [rlSuper] using (rlSub_iff _).mpr hs
   | all ho _ ih => simp [rlSuper, ho, ih]
   | hasValue ho => simpa [rlSuper] using ho
   | maxCard hn ho hf => simp [rlSuper, hn, ho, (rlMaxFiller_iff _).mpr hf]
-  | dataAll hd hr => simp [rlSuper, hd, hr]
+  | dataAll hn hd hr => simp [rlSuper, hn, hd, hr]
   | dataHasValue hd hl => simp [rlSuper, hd, hl]
   | dataMaxCard hn hd hr => simp [rlSuper, hn, hd, hr]
 
@@ -758,7 +807,9 @@ theorem rlSuper_iff (ce : ClassExpr) : rlSuper ce = true ↔ RL.Super ce :=
 mutual
 theorem rlEquiv_sound : ∀ ce : ClassExpr, rlEquiv ce = true → RL.Equiv ce
   | .cls c, h => .cls (by simpa [rlEquiv] using h)
-  | .intersection ces, h => .intersection (rlEquivs_sound ces (by simpa [rlEquiv] using h))
+  | .intersection ces, h => by
+      simp only [rlEquiv, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact .intersection h.1 (rlEquivs_sound ces h.2)
   | .hasValue ope _, h => .hasValue (by simpa [rlEquiv] using h)
   | .dataHasValue dp l, h => by
       simp only [rlEquiv, Bool.and_eq_true] at h
@@ -790,7 +841,7 @@ end
 theorem rlEquiv_complete {ce : ClassExpr} (h : RL.Equiv ce) : rlEquiv ce = true := by
   induction h with
   | cls h => simpa [rlEquiv] using h
-  | intersection _ ih => simpa [rlEquiv, rlEquivs_iff] using ih
+  | intersection n _ ih => simpa [rlEquiv, n, rlEquivs_iff] using ih
   | hasValue ho => simpa [rlEquiv] using ho
   | dataHasValue hd hl => simp [rlEquiv, hd, hl]
 
@@ -811,18 +862,26 @@ theorem rlAxiom_iff (a : Axiom) : rlAxiom a = true ↔ RL.AxiomOk a := by
   constructor
   · intro h
     cases a with
-    | declaration => exact .declaration
+    | declaration => exact .declaration h
     | subClassOf anns sub sup =>
         simp only [rlAxiom, Bool.and_eq_true] at h
         exact .subClassOf ((rlSub_iff _).mp h.1) ((rlSuper_iff _).mp h.2)
-    | equivalentClasses anns ces => exact .equivalentClasses ((rlEquivs_iff_grammar ces).mp h)
-    | disjointClasses anns ces => exact .disjointClasses ((rlSubs_iff_grammar ces).mp h)
+    | equivalentClasses anns ces =>
+        simp only [rlAxiom, Bool.and_eq_true, decide_eq_true_eq] at h
+        exact .equivalentClasses h.1 ((rlEquivs_iff_grammar ces).mp h.2)
+    | disjointClasses anns ces =>
+        simp only [rlAxiom, Bool.and_eq_true, decide_eq_true_eq] at h
+        exact .disjointClasses h.1 ((rlSubs_iff_grammar ces).mp h.2)
     | disjointUnion => simp [rlAxiom] at h
     | subObjectPropertyOf anns sub sup =>
         simp only [rlAxiom, Bool.and_eq_true] at h
         exact .subObjectPropertyOf h.1 h.2
-    | equivalentObjectProperties => exact .equivalentObjectProperties h
-    | disjointObjectProperties => exact .disjointObjectProperties h
+    | equivalentObjectProperties =>
+        simp only [rlAxiom, Bool.and_eq_true, decide_eq_true_eq] at h
+        exact .equivalentObjectProperties h.1 h.2
+    | disjointObjectProperties =>
+        simp only [rlAxiom, Bool.and_eq_true, decide_eq_true_eq] at h
+        exact .disjointObjectProperties h.1 h.2
     | inverseObjectProperties =>
         simp only [rlAxiom, Bool.and_eq_true] at h
         exact .inverseObjectProperties h.1 h.2
@@ -838,8 +897,12 @@ theorem rlAxiom_iff (a : Axiom) : rlAxiom a = true ↔ RL.AxiomOk a := by
     | subDataPropertyOf =>
         simp only [rlAxiom, Bool.and_eq_true] at h
         exact .subDataPropertyOf h.1 h.2
-    | equivalentDataProperties => exact .equivalentDataProperties h
-    | disjointDataProperties => exact .disjointDataProperties h
+    | equivalentDataProperties =>
+        simp only [rlAxiom, Bool.and_eq_true, decide_eq_true_eq] at h
+        exact .equivalentDataProperties h.1 h.2
+    | disjointDataProperties =>
+        simp only [rlAxiom, Bool.and_eq_true, decide_eq_true_eq] at h
+        exact .disjointDataProperties h.1 h.2
     | dataPropertyDomain =>
         simp only [rlAxiom, Bool.and_eq_true] at h
         exact .dataPropertyDomain h.1 ((rlSuper_iff _).mp h.2)
@@ -851,8 +914,8 @@ theorem rlAxiom_iff (a : Axiom) : rlAxiom a = true ↔ RL.AxiomOk a := by
     | hasKey =>
         simp only [rlAxiom, Bool.and_eq_true] at h
         exact .hasKey ((rlSub_iff _).mp h.1.1) h.1.2 h.2
-    | sameIndividual => exact .sameIndividual
-    | differentIndividuals => exact .differentIndividuals
+    | sameIndividual => exact .sameIndividual (of_decide_eq_true h)
+    | differentIndividuals => exact .differentIndividuals (of_decide_eq_true h)
     | classAssertion => exact .classAssertion ((rlSuper_iff _).mp h)
     | objectPropertyAssertion => exact .objectPropertyAssertion h
     | negativeObjectPropertyAssertion => exact .negativeObjectPropertyAssertion h
@@ -868,27 +931,27 @@ theorem rlAxiom_iff (a : Axiom) : rlAxiom a = true ↔ RL.AxiomOk a := by
     | annotationPropertyRange => exact .annotationPropertyRange
   · intro h
     cases h with
-    | declaration => rfl
+    | declaration h => exact h
     | subClassOf hs hp => simp [rlAxiom, (rlSub_iff _).mpr hs, (rlSuper_iff _).mpr hp]
-    | equivalentClasses hc => exact (rlEquivs_iff_grammar _).mpr hc
-    | disjointClasses hc => exact (rlSubs_iff_grammar _).mpr hc
+    | equivalentClasses hn hc => simpa [rlAxiom, hn, rlEquivs_iff_grammar] using hc
+    | disjointClasses hn hc => simpa [rlAxiom, hn, rlSubs_iff_grammar] using hc
     | subObjectPropertyOf h1 h2 => simp [rlAxiom, h1, h2]
-    | equivalentObjectProperties h => exact h
-    | disjointObjectProperties h => exact h
+    | equivalentObjectProperties hn h => simp [rlAxiom, hn, h]
+    | disjointObjectProperties hn h => simp [rlAxiom, hn, h]
     | inverseObjectProperties h1 h2 => simp [rlAxiom, h1, h2]
     | objectPropertyDomain h1 h2 => simp [rlAxiom, h1, (rlSuper_iff _).mpr h2]
     | objectPropertyRange h1 h2 => simp [rlAxiom, h1, (rlSuper_iff _).mpr h2]
     | objectPropertyCharacteristic h1 h2 => simp [rlAxiom, h1, h2]
     | subDataPropertyOf h1 h2 => simp [rlAxiom, h1, h2]
-    | equivalentDataProperties h => exact h
-    | disjointDataProperties h => exact h
+    | equivalentDataProperties hn h => simp [rlAxiom, hn, h]
+    | disjointDataProperties hn h => simp [rlAxiom, hn, h]
     | dataPropertyDomain h1 h2 => simp [rlAxiom, h1, (rlSuper_iff _).mpr h2]
     | dataPropertyRange h1 h2 => simp [rlAxiom, h1, h2]
     | functionalDataProperty h => exact h
     | datatypeDefinition h => exact h
     | hasKey h1 h2 h3 => simp [rlAxiom, (rlSub_iff _).mpr h1, h2, h3]
-    | sameIndividual => rfl
-    | differentIndividuals => rfl
+    | sameIndividual hn => exact decide_eq_true hn
+    | differentIndividuals hn => exact decide_eq_true hn
     | classAssertion h => exact (rlSuper_iff _).mpr h
     | objectPropertyAssertion h => exact h
     | negativeObjectPropertyAssertion h => exact h
@@ -932,15 +995,15 @@ namespace QL
 inductive Sub : ClassExpr → Prop where
   | cls {c} : Sub (.cls c)
   | someThing {ope ce} : isThing ce = true → Sub (.someValuesFrom ope ce)
-  | dataSome {dps dr} : drOk qlDatatypes false dr = true → Sub (.dataSomeValuesFrom dps dr)
+  | dataSome {dps dr} : dps.length = 1 → drOk qlDatatypes false dr = true → Sub (.dataSomeValuesFrom dps dr)
 
 /-- `superClassExpression` of section 3.2.3. -/
 inductive Super : ClassExpr → Prop where
   | cls {c} : Super (.cls c)
-  | intersection {ces} : (∀ c ∈ ces, Super c) → Super (.intersection ces)
+  | intersection {ces} : 2 ≤ ces.length → (∀ c ∈ ces, Super c) → Super (.intersection ces)
   | complement {ce} : Sub ce → Super (.complement ce)
   | someClass {ope ce} : isClass ce = true → Super (.someValuesFrom ope ce)
-  | dataSome {dps dr} : drOk qlDatatypes false dr = true → Super (.dataSomeValuesFrom dps dr)
+  | dataSome {dps dr} : dps.length = 1 → drOk qlDatatypes false dr = true → Super (.dataSomeValuesFrom dps dr)
 
 end QL
 
@@ -951,21 +1014,27 @@ theorem qlSub_iff (ce : ClassExpr) : qlSub ce = true ↔ QL.Sub ce := by
     cases ce with
     | cls => exact .cls
     | someValuesFrom ope ce => exact .someThing (by simpa [qlSub] using h)
-    | dataSomeValuesFrom dps dr => exact .dataSome (by simpa [qlSub] using h)
+    | dataSomeValuesFrom dps dr =>
+        simp only [qlSub, Bool.and_eq_true, beq_iff_eq] at h
+        exact .dataSome h.1 h.2
     | _ => simp [qlSub] at h
   · intro h
     cases h with
     | cls => rfl
     | someThing h => simpa [qlSub] using h
-    | dataSome h => simpa [qlSub] using h
+    | dataSome hn h => simp [qlSub, hn, h]
 
 mutual
 theorem qlSuper_sound : ∀ ce : ClassExpr, qlSuper ce = true → QL.Super ce
   | .cls _, _ => .cls
-  | .intersection ces, h => .intersection (qlSupers_sound ces (by simpa [qlSuper] using h))
+  | .intersection ces, h => by
+      simp only [qlSuper, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact .intersection h.1 (qlSupers_sound ces h.2)
   | .complement ce, h => .complement ((qlSub_iff ce).mp (by simpa [qlSuper] using h))
   | .someValuesFrom _ ce, h => .someClass (by simpa [qlSuper] using h)
-  | .dataSomeValuesFrom _ dr, h => .dataSome (by simpa [qlSuper] using h)
+  | .dataSomeValuesFrom _ dr, h => by
+      simp only [qlSuper, Bool.and_eq_true, beq_iff_eq] at h
+      exact .dataSome h.1 h.2
   | .union _, h => by simp [qlSuper] at h
   | .oneOf _, h => by simp [qlSuper] at h
   | .allValuesFrom _ _, h => by simp [qlSuper] at h
@@ -994,22 +1063,22 @@ theorem qlSuper_iff (ce : ClassExpr) : qlSuper ce = true ↔ QL.Super ce := by
   refine ⟨qlSuper_sound ce, fun h => ?_⟩
   induction h with
   | cls => rfl
-  | intersection _ ih => simpa [qlSuper, qlSupers_iff] using ih
+  | intersection n _ ih => simpa [qlSuper, n, qlSupers_iff] using ih
   | complement hs => simpa [qlSuper] using (qlSub_iff _).mpr hs
   | someClass h => simpa [qlSuper] using h
-  | dataSome h => simpa [qlSuper] using h
+  | dataSome hn h => simp [qlSuper, hn, h]
 
 namespace EL
 
 /-- `ClassExpression` of section 2.2.3. -/
 inductive CE : ClassExpr → Prop where
   | cls {c} : CE (.cls c)
-  | intersection {ces} : (∀ c ∈ ces, CE c) → CE (.intersection ces)
+  | intersection {ces} : 2 ≤ ces.length → (∀ c ∈ ces, CE c) → CE (.intersection ces)
   | oneOf {i} : isNamed i = true → CE (.oneOf [i])
   | some {ope ce} : isNamedProp ope = true → CE ce → CE (.someValuesFrom ope ce)
   | hasValue {ope i} : isNamedProp ope = true → isNamed i = true → CE (.hasValue ope i)
   | hasSelf {ope} : isNamedProp ope = true → CE (.hasSelf ope)
-  | dataSome {dps dr} : drOk elDatatypes true dr = true → CE (.dataSomeValuesFrom dps dr)
+  | dataSome {dps dr} : 1 ≤ dps.length → drOk elDatatypes true dr = true → CE (.dataSomeValuesFrom dps dr)
   | dataHasValue {dp l} : litOk elDatatypes l = true → CE (.dataHasValue dp l)
 
 end EL
@@ -1017,7 +1086,9 @@ end EL
 mutual
 theorem elCE_sound : ∀ ce : ClassExpr, elCE ce = true → EL.CE ce
   | .cls _, _ => .cls
-  | .intersection ces, h => .intersection (elCEs_sound ces (by simpa [elCE] using h))
+  | .intersection ces, h => by
+      simp only [elCE, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact .intersection h.1 (elCEs_sound ces h.2)
   | .oneOf [i], h => .oneOf (by simpa [elCE] using h)
   | .oneOf [], h => by simp [elCE] at h
   | .oneOf (_ :: _ :: _), h => by simp [elCE] at h
@@ -1028,7 +1099,9 @@ theorem elCE_sound : ∀ ce : ClassExpr, elCE ce = true → EL.CE ce
       simp only [elCE, Bool.and_eq_true] at h
       exact .hasValue h.1 h.2
   | .hasSelf ope, h => .hasSelf (by simpa [elCE] using h)
-  | .dataSomeValuesFrom _ dr, h => .dataSome (by simpa [elCE] using h)
+  | .dataSomeValuesFrom _ dr, h => by
+      simp only [elCE, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact .dataSome h.1 h.2
   | .dataHasValue _ l, h => .dataHasValue (by simpa [elCE] using h)
   | .union _, h => by simp [elCE] at h
   | .complement _, h => by simp [elCE] at h
@@ -1055,13 +1128,53 @@ theorem elCE_iff (ce : ClassExpr) : elCE ce = true ↔ EL.CE ce := by
   refine ⟨elCE_sound ce, fun h => ?_⟩
   induction h with
   | cls => rfl
-  | intersection _ ih => simpa [elCE, elCEs_iff] using ih
+  | intersection n _ ih => simpa [elCE, n, elCEs_iff] using ih
   | oneOf h => simpa [elCE] using h
   | some ho _ ih => simp [elCE, ho, ih]
   | hasValue ho hi => simp [elCE, ho, hi]
   | hasSelf ho => simpa [elCE] using ho
-  | dataSome h => simpa [elCE] using h
+  | dataSome hn h => simp [elCE, hn, h]
   | dataHasValue h => simpa [elCE] using h
+
+private theorem drsKey_defined {ds : List DataRange}
+    (h : ∀ d ∈ ds, (drKey d).isSome = true) : (drsKey ds).isSome = true := by
+  induction ds with
+  | nil => rfl
+  | cons d ds ih =>
+    obtain ⟨k,hk⟩ := Option.isSome_iff_exists.mp (h d (by simp))
+    obtain ⟨ks,hks⟩ := Option.isSome_iff_exists.mp (ih (fun x hx => h x (by simp [hx])))
+    simp [drsKey, hk, hks]
+
+private theorem drKey_defined {d : DataRange} (h : drOk elDatatypes true d = true) :
+    (drKey d).isSome = true := by
+  have ok := (drOk_iff _ _ d).mp h
+  clear h
+  induction ok with
+  | datatype => rfl
+  | oneOf => rfl
+  | intersection _ _ ih => simp [drKey, drsKey_defined ih]
+
+private theorem cesKey_defined {cs : List ClassExpr}
+    (h : ∀ c ∈ cs, (ceKey c).isSome = true) : (cesKey cs).isSome = true := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih =>
+    obtain ⟨k,hk⟩ := Option.isSome_iff_exists.mp (h c (by simp))
+    obtain ⟨ks,hks⟩ := Option.isSome_iff_exists.mp (ih (fun x hx => h x (by simp [hx])))
+    simp [cesKey, hk, hks]
+
+/-- The EL range check never drops a class expression of the EL grammar
+when collecting the range keys. -/
+theorem EL.CE.key_defined {c : ClassExpr} (h : EL.CE c) : (ceKey c).isSome = true := by
+  induction h with
+  | cls => rfl
+  | intersection _ _ ih => simp [ceKey, cesKey_defined ih]
+  | @oneOf i hi => cases i <;> first | rfl | contradiction
+  | @some p _ hp _ ih => cases p <;> first | contradiction | simp [ceKey, ih]
+  | @hasValue p i hp hi => cases p <;> cases i <;> first | rfl | contradiction
+  | @hasSelf p hp => cases p <;> first | rfl | contradiction
+  | dataSome _ hd => simp [ceKey, drKey_defined hd]
+  | dataHasValue => rfl
 
 /-- An ontology accepted as OWL 2 EL has only EL class expressions in its
 `SubClassOf` axioms, and one accepted as OWL 2 QL has a QL subclass
@@ -1123,5 +1236,13 @@ def axiomName : Axiom → String
 order, without repeats. -/
 def rejectedAxioms (check : Axiom → Bool) (o : Ontology) : List String :=
   ((o.axioms.filter (fun a => !check a)).map axiomName).eraseDups
+
+#print axioms EL.CE.key_defined
+#print axioms drOk_iff
+#print axioms elCE_iff
+#print axioms qlSub_iff
+#print axioms qlSuper_iff
+#print axioms rlAxiom_iff
+#print axioms inRL_iff
 
 end L4Factoidal.OWL.Profiles

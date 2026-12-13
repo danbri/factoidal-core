@@ -1,7 +1,8 @@
 /-
 Restricted RDF-to-Direct mapping with a proved source-model bridge.
 
-Scope: named atomic classes, Thing/Nothing, SubClassOf, class assertions,
+Scope: named atomic classes, Thing/Nothing, SubClassOf, atomic EquivalentClasses,
+class assertions,
 SameIndividual/DifferentIndividuals, ObjectSomeValuesFrom(p C) with p an object
 property IRI and C an atomic class, used as the super-class of SubClassOf or as
 the class of a ClassAssertion, TransitiveObjectProperty(p), and the
@@ -35,6 +36,7 @@ namespace L4Factoidal.OWL.AtomicDirect
 open L4Factoidal.RDF
 
 def rdfType : WfIri := ⟨"http://www.w3.org/1999/02/22-rdf-syntax-ns#type", rfl⟩
+def equivalentClass : WfIri := ⟨"http://www.w3.org/2002/07/owl#equivalentClass", rfl⟩
 def subClassOf : WfIri := ⟨"http://www.w3.org/2000/01/rdf-schema#subClassOf", rfl⟩
 def domain : WfIri := ⟨"http://www.w3.org/2000/01/rdf-schema#domain", rfl⟩
 def range : WfIri := ⟨"http://www.w3.org/2000/01/rdf-schema#range", rfl⟩
@@ -144,6 +146,7 @@ inductive Axiom where
   | assertSome (individual : String) (role : String) (filler : AtomicClass)
   /-- `TransitiveObjectProperty(role)`. -/
   | transitive (role : String)
+  | equivalent (left right : AtomicClass)
   deriving Repr, DecidableEq
 
 /-- Logical interpretation of structural axioms, independently of their compilation. -/
@@ -154,6 +157,8 @@ def classHolds {δ : Type} (interpretation : Interp δ) : AtomicClass → δ →
 
 def axiomHolds {δ : Type} (interpretation : Interp δ) (assignment : Ind → δ) : Axiom → Prop
   | .noEffect => True
+  | .equivalent left right => ∀ element,
+      classHolds interpretation left element ↔ classHolds interpretation right element
   | .subClass left right => ∀ element,
       classHolds interpretation left element → classHolds interpretation right element
   | .classAssertion individual className => classHolds interpretation className (assignment individual)
@@ -169,6 +174,13 @@ def axiomHolds {δ : Type} (interpretation : Interp δ) (assignment : Ind → δ
   | .transitive role => ∀ x y z,
       interpretation.role role x y → interpretation.role role y z → interpretation.role role x z
 
+/-- OWL 2 Direct Semantics, Table 5. Equality of two class extensions is
+equivalent to mutual inclusion, independent of any reasoning algorithm. -/
+theorem equivalent_iff {δ : Type} {I : Interp δ} {σ : Ind → δ} {l r : AtomicClass} :
+    axiomHolds I σ (.equivalent l r) ↔
+      axiomHolds I σ (.subClass l r) ∧ axiomHolds I σ (.subClass r l) :=
+  ⟨fun h => ⟨fun x => (h x).mp, fun x => (h x).mpr⟩, fun h x => ⟨h.1 x, h.2 x⟩⟩
+
 /-- Scoped RDF mapping rules. None of these rules mentions the reader or compiler. -/
 inductive MapsTo (graph : Graph) : Triple → Axiom → Prop where
   | classDeclaration (name : WfIri) (className : AtomicClass) (mapped : MapsClass name className) :
@@ -179,6 +191,9 @@ inductive MapsTo (graph : Graph) : Triple → Axiom → Prop where
       MapsTo graph ⟨subject, rdfType, .iri owlOntology⟩ .noEffect
   | annotationDeclaration (name : WfIri) (valid : validAnnotationName name = true) :
       MapsTo graph ⟨.iri name, rdfType, .iri owlAnnotationProperty⟩ .noEffect
+  | equivalent (left right : WfIri) (leftClass rightClass : AtomicClass)
+      (mappedLeft : MapsClass left leftClass) (mappedRight : MapsClass right rightClass) :
+      MapsTo graph ⟨.iri left, equivalentClass, .iri right⟩ (.equivalent leftClass rightClass)
   | subClass (left right : WfIri) (leftClass rightClass : AtomicClass)
       (mappedLeft : MapsClass left leftClass) (mappedRight : MapsClass right rightClass) :
       MapsTo graph ⟨.iri left, subClassOf, .iri right⟩ (.subClass leftClass rightClass)
@@ -388,6 +403,15 @@ def readTriple (graph : Graph) (index : NodeIndex graph) (annotations : Annotati
                 propertyTriple fillerTriple mapped⟩
           else none
         | _ => none
+      else if eqv : predicate = equivalentClass then
+        match value with
+        | .iri target => do
+          let ⟨leftClass, leftMapped⟩ ← readClass name
+          let ⟨rightClass, rightMapped⟩ ← readClass target
+          pure ⟨.equivalent leftClass rightClass, by
+            subst predicate
+            exact .equivalent name target leftClass rightClass leftMapped rightMapped⟩
+        | _ => none
       else if subclass : predicate = subClassOf then
         match value with
         | .iri target => do
@@ -474,6 +498,9 @@ theorem compileClass_correct {δ : Type} (interpretation : Interp δ)
 
 def addAxiom (ontology : DlOntology) : Axiom → DlOntology
   | .noEffect => ontology
+  | .equivalent left right =>
+      { ontology with tbox := (compileClass left, compileClass right) ::
+          (compileClass right, compileClass left) :: ontology.tbox }
   | .subClass left right =>
       { ontology with tbox := (compileClass left, compileClass right) :: ontology.tbox }
   | .classAssertion individual className =>
@@ -494,6 +521,18 @@ theorem addAxiom_preserves_model {δ : Type} {interpretation : Interp δ} {assig
   rcases model with ⟨roleBox, classBox, inverse, same, assertions⟩
   cases clause with
   | noEffect => exact ⟨roleBox, classBox, inverse, same, assertions⟩
+  | equivalent left right =>
+      refine ⟨roleBox, ?_, inverse, same, assertions⟩
+      intro pair member element hypothesis
+      rcases List.mem_cons.mp member with head | rest
+      · subst pair
+        exact (compileClass_correct interpretation right element).mpr
+          ((holds element).mp ((compileClass_correct interpretation left element).mp hypothesis))
+      rcases List.mem_cons.mp rest with head | tail
+      · subst pair
+        exact (compileClass_correct interpretation left element).mpr
+          ((holds element).mpr ((compileClass_correct interpretation right element).mp hypothesis))
+      · exact classBox pair tail element hypothesis
   | subClass left right =>
       refine ⟨roleBox, ?_, inverse, same, assertions⟩
       intro pair member element hypothesis
@@ -739,6 +778,7 @@ theorem accepted_covers_triples {graph : Graph} (admitted : Accepted graph) :
       | none => simp [visit, decoded] at returned
       | some mapped => exact ⟨mapped.val, mapped.property⟩
 
+#print axioms equivalent_iff
 #print axioms accepted_covers_triples
 
 /-- All accepted RDF inputs preserve each source model in the actual DirectModel predicate. -/

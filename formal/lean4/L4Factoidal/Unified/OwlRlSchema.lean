@@ -18,7 +18,7 @@ The table is built ROW-FAMILY-WISE, not as one monolith:
   O(1), no list search.
 * **Guarded and table-indexed families** — one `DRule` per instance of
   a decidable side condition (eq-ref at a non-reserved predicate,
-  cax-adc-dw at a distinct IRI pair, the three Table 7 datatype rows).
+  cax-adc-dw in each direction, the three Table 8 datatype rows).
 * **List-valued rows** — prp-spo2 and prp-key quantify over a
   collection; each is a sentence FAMILY, one Horn rule per collection
   length (`spo2Rule m`, `keyRule m` at length `m + 1`), with the
@@ -28,7 +28,8 @@ The table is built ROW-FAMILY-WISE, not as one monolith:
   the three `uSeqMem` clauses below propagate members from a terminating
   reading only. No partial branch can borrow a witness from another
   branch. cls-int1 uses `uTypedAll`. The cax-adc-dw extension and clash
-  rows still use `uListMem` reachability.
+  rows join a prefix (`uSeqCell`) to a complete suffix (`uSeqMem`),
+  with a first and rest edge at the earlier of the two positions.
 * **Clash rows** — falsity-headed, so NOT `DRule`s (a `DatalogProgram`
   is definite by construction). Each is a universally closed negated
   conjunction, in the `dExclusionSchema` / `rangeClashSchema` pattern
@@ -114,9 +115,13 @@ theorem rlRowFires {i : CL.Interp} {S : Schema} (hS : SatisfiesSchema i S)
 
 /-! ## The plain Horn rows -/
 
-/-- The helper for the five class and schema rows lives in the reserved
+/-- The helper for complete membership lives in the reserved
 namespace. The existing reachability helper remains separate. -/
 def uSeqMem : WfIri := ⟨"urn:cl:def:sequenceMember", by decide⟩
+
+/-- A prefix ending at a cell. We join this with a complete suffix to
+witness two different positions of one LIST, including repeated terms. -/
+def uSeqCell : WfIri := ⟨"urn:cl:def:sequenceCell", by decide⟩
 
 /-- The final cell, the head of a longer reading, and its inherited
 members. Both head and tail rules require a complete nonempty tail. -/
@@ -166,6 +171,7 @@ inductive RlRowId where
   | prpSpo1 | prpEqp1 | prpEqp2 | prpInv1 | prpInv2
   | clsThing | clsNothing1 | clsInt1
   | typedAllBase | typedAllStep | listMemBase | listMemStep
+  | seqCellBase | seqCellStep
   | seqMemLast | seqMemHead | seqMemTail
   | clsInt2 | clsUni | clsSvf1 | clsSvf2 | clsAvf | clsHv1 | clsHv2
   | clsHs1 | clsHs2
@@ -261,6 +267,12 @@ def rlRowRule : RlRowId → DRule
   | .listMemStep => ⟨dbin (dk uListMem) (.v "l") (.v "e"),
       [dbin (dk rdfRest) (.v "l") (.v "m"),
        dbin (dk uListMem) (.v "m") (.v "e")]⟩
+  | .seqCellBase => ⟨dbin (dk uSeqCell) (.v "l") (.v "l"),
+      [dbin (dk rdfFirst) (.v "l") (.v "e")]⟩
+  | .seqCellStep => ⟨dbin (dk uSeqCell) (.v "l") (.v "m"),
+      [dbin (dk uSeqCell) (.v "l") (.v "c"),
+       dbin (dk rdfFirst) (.v "c") (.v "e"),
+       dbin (dk rdfRest) (.v "c") (.v "m")]⟩
   | .seqMemLast => ⟨dbin (dk uSeqMem) (.v "l") (.v "e"),
       [dbin (dk rdfFirst) (.v "l") (.v "e"),
        dbin (dk rdfRest) (.v "l") (dk rdfNil)]⟩
@@ -751,6 +763,50 @@ theorem seqMem_of_seqIs {l x : i.dom} {ys : List i.dom}
   (seqMember_iff_least _ _ _).mp ⟨ys, hs, hm⟩ _ (cond_seqMem hS)
 
 #print axioms seqMem_of_seqIs
+
+/-- Split a single complete reading at the earlier position. The second
+member occurs on a complete suffix of that very cell. -/
+theorem pair_of_seqIs {l x y : i.dom} {cs : List i.dom}
+    (seq : SeqIs (restrictInterp i) l cs) (hp : Earlier x y cs) :
+    ∃ c m : i.dom,
+      (restrictInterp i).iext ((restrictInterp i).iIri uSeqCell) l c ∧
+      (restrictInterp i).iext ((restrictInterp i).iIri rdfFirst) c x ∧
+      (restrictInterp i).iext ((restrictInterp i).iIri rdfRest) c m ∧
+      (restrictInterp i).iext ((restrictInterp i).iIri uSeqMem) m y := by
+  let rel := fun p => (restrictInterp i).iext ((restrictInterp i).iIri p)
+  have base (e : i.dom) (hf : rel rdfFirst l e) : rel uSeqCell l l := by
+    refine rlRowAt hS .seqCellBase (vals i [("l", l), ("e", e)]) ?_
+    intro a ha
+    simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl
+    exact hf
+  have step (c e m : i.dom) (hc : rel uSeqCell l c)
+      (hf : rel rdfFirst c e) (hr : rel rdfRest c m) : rel uSeqCell l m := by
+    refine rlRowAt hS .seqCellStep (vals i [("l", l), ("c", c), ("e", e), ("m", m)]) ?_
+    intro a ha
+    simp only [rlRowRule, List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl | rfl
+    · exact hc
+    · exact hf
+    · exact hr
+  have search {ys : List i.dom} {k : i.dom} (hs : SeqIs (restrictInterp i) k ys)
+      (hxy : Earlier x y ys) (cell : rel uSeqCell l k) :
+      ∃ c m, rel uSeqCell l c ∧ rel rdfFirst c x ∧ rel rdfRest c m ∧ rel uSeqMem m y := by
+    induction hxy generalizing k with
+    | first hy =>
+      obtain ⟨m, hf, hr, tail⟩ := hs
+      exact ⟨k, m, cell, hf, hr, seqMem_of_seqIs hS tail hy⟩
+    | skip _ ih =>
+      obtain ⟨m, hf, hr, tail⟩ := hs
+      exact ih tail (step _ _ _ cell hf hr)
+  apply search seq hp
+  cases cs with
+  | nil => cases hp
+  | cons e es =>
+    obtain ⟨_, hf, _⟩ := seq
+    exact base e hf
+
+#print axioms pair_of_seqIs
 
 theorem cond_clsInt2 : RlCondClsInt2 (restrictInterp i) := by
   intro cc y l ci cs h1 hs hm h3
@@ -1328,13 +1384,15 @@ guard `RLSemantics.lean` states on the row). -/
 def ruleEqRefP (p : RDF.WfIri) : DRule :=
   ⟨dbin (dk owlSameAs) (dk p) (dk p), [dbin (dk p) (.v "x") (.v "y")]⟩
 
-/-- **cax-adc-dw**, at a distinct pair of member IRIs. -/
-def ruleCaxAdcToDw (ci cj : RDF.WfIri) : DRule :=
+/-- **cax-adc-dw**, both directions at two member positions. -/
+def ruleCaxAdcToDw (ci cj : RDF.WfIri) (rev : Bool) : DRule :=
   ⟨dbin (dk owlDisjointWith) (dk ci) (dk cj),
    [dtyp (.v "y") (dk owlAllDisjointClasses),
     dbin (dk owlMembers) (.v "y") (.v "l"),
-    dbin (dk uListMem) (.v "l") (dk ci),
-    dbin (dk uListMem) (.v "l") (dk cj)]⟩
+    dbin (dk uSeqCell) (.v "l") (.v "c"),
+    dbin (dk rdfFirst) (.v "c") (dk (if rev then cj else ci)),
+    dbin (dk rdfRest) (.v "c") (.v "m"),
+    dbin (dk uSeqMem) (.v "m") (dk (if rev then ci else cj))]⟩
 
 /-- **dt-type1**, one premise-free rule per builtin datatype axiom. -/
 def ruleDtType1 (a pr b : RDF.WfIri) : DRule := ⟨dbin (dk pr) (dk a) (dk b), []⟩
@@ -1374,14 +1432,16 @@ theorem ruleEqRefP_wf (p : RDF.WfIri) : (ruleEqRefP p).wfB = true :=
           dbin_wf (dk_wf p) (dv_wf "x" (by decide)) (dv_wf "y" (by decide)), Bool.and_true])
     rfl
 
-theorem ruleCaxAdcToDw_wf (ci cj : RDF.WfIri) :
-    (ruleCaxAdcToDw ci cj).wfB = true :=
+theorem ruleCaxAdcToDw_wf (ci cj : RDF.WfIri) (rev : Bool) :
+    (ruleCaxAdcToDw ci cj rev).wfB = true :=
   drule_wf_of (dbin_wf (dk_wf owlDisjointWith) (dk_wf ci) (dk_wf cj))
     (by simp only [ruleCaxAdcToDw, List.all_cons, List.all_nil,
           dtyp_wf (dv_wf "y" (by decide)) (dk_wf owlAllDisjointClasses),
           dbin_wf (dk_wf owlMembers) (dv_wf "y" (by decide)) (dv_wf "l" (by decide)),
-          dbin_wf (dk_wf uListMem) (dv_wf "l" (by decide)) (dk_wf ci),
-          dbin_wf (dk_wf uListMem) (dv_wf "l" (by decide)) (dk_wf cj),
+          dbin_wf (dk_wf uSeqCell) (dv_wf "l" (by decide)) (dv_wf "c" (by decide)),
+          dbin_wf (dk_wf rdfFirst) (dv_wf "c" (by decide)) (dk_wf (if rev then cj else ci)),
+          dbin_wf (dk_wf rdfRest) (dv_wf "c" (by decide)) (dv_wf "m" (by decide)),
+          dbin_wf (dk_wf uSeqMem) (dv_wf "m" (by decide)) (dk_wf (if rev then ci else cj)),
           Bool.and_true])
     rfl
 
@@ -1407,7 +1467,7 @@ theorem ruleXsdAxiom_wf (p w a pr b : RDF.WfIri) :
 /-- The five guarded / table-indexed families. -/
 def owlRlFamilySchema : Schema := fun s =>
   (∃ p : RDF.WfIri, rlReservedIri p = false ∧ s = (ruleEqRefP p).sentence) ∨
-  (∃ ci cj : RDF.WfIri, ci ≠ cj ∧ s = (ruleCaxAdcToDw ci cj).sentence) ∨
+  (∃ (ci cj : RDF.WfIri) (rev : Bool), s = (ruleCaxAdcToDw ci cj rev).sentence) ∨
   (∃ a pr b : RDF.WfIri,
       (⟨Subject.iri a, pr, Term.iri b⟩ : Triple) ∈ premiseFreeAxioms ∧
       s = (ruleDtType1 a pr b).sentence) ∨
@@ -1432,17 +1492,34 @@ theorem cond_eqRefP : RlCondEqRefP (restrictInterp i) := by
   rcases ha with rfl
   exact h1
 
-theorem cond_caxAdcToDw : RlCondCaxAdcToDw (restrictInterp i) := by
-  intro ci cj hne y l h1 h2 h3 h4
-  refine rlRowFires hF (Or.inr (Or.inl ⟨ci, cj, hne, rfl⟩))
-    (ruleCaxAdcToDw_wf ci cj) (vals i [("y", y), ("l", l)]) ?_
-  intro a ha
-  simp only [ruleCaxAdcToDw, List.mem_cons, List.not_mem_nil, or_false] at ha
-  rcases ha with rfl | rfl | rfl | rfl
-  · exact h1
-  · exact h2
-  · exact h3
-  · exact h4
+theorem cond_caxAdcToDw (hH : SatisfiesSchema i owlRlHornSchema) :
+    RlCondCaxAdcToDw (restrictInterp i) := by
+  intro ci cj y l cs h1 h2 seq either
+  rcases either with hp | hp
+  · obtain ⟨c, m, h3, h4, h5, h6⟩ := pair_of_seqIs hH seq hp
+    refine rlRowFires hF (Or.inr (Or.inl ⟨ci, cj, false, rfl⟩))
+      (ruleCaxAdcToDw_wf ci cj false) (vals i [("y", y), ("l", l), ("c", c), ("m", m)]) ?_
+    intro a ha
+    simp only [ruleCaxAdcToDw, List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl | rfl | rfl | rfl | rfl
+    · exact h1
+    · exact h2
+    · exact h3
+    · exact h4
+    · exact h5
+    · exact h6
+  · obtain ⟨c, m, h3, h4, h5, h6⟩ := pair_of_seqIs hH seq hp
+    refine rlRowFires hF (Or.inr (Or.inl ⟨ci, cj, true, rfl⟩))
+      (ruleCaxAdcToDw_wf ci cj true) (vals i [("y", y), ("l", l), ("c", c), ("m", m)]) ?_
+    intro a ha
+    simp only [ruleCaxAdcToDw, List.mem_cons, List.not_mem_nil, or_false] at ha
+    rcases ha with rfl | rfl | rfl | rfl | rfl | rfl
+    · exact h1
+    · exact h2
+    · exact h3
+    · exact h4
+    · exact h5
+    · exact h6
 
 theorem cond_premiseFreeAxiom : RlCondPremiseFreeAxiom (restrictInterp i) := by
   intro a pr b hm
@@ -2035,67 +2112,49 @@ def rlNegRowRule : RlNegRowId → DNeg
 theorem rlNegRowRule_wf (row : RlNegRowId) : (rlNegRowRule row).wfB = true := by
   cases row <;> rfl
 
-/-- **cax-adc**, at a distinct pair of member IRIs (the `RlNCondCaxAdc`
-narrowing `RLSemantics.lean` records). -/
-def negCaxAdc (c1 c2 : RDF.WfIri) : DNeg :=
+/-- The first member is at a reachable position, the second in its
+complete suffix. They need not be distinct IRIs. -/
+def negCaxAdc : DNeg :=
   ⟨[dtyp (.v "y") (dk owlAllDisjointClasses),
     dbin (dk owlMembers) (.v "y") (.v "l"),
-    dbin (dk uListMem) (.v "l") (dk c1),
-    dbin (dk uListMem) (.v "l") (dk c2),
-    dtyp (.v "z") (dk c1),
-    dtyp (.v "z") (dk c2)]⟩
+    dbin (dk uSeqCell) (.v "l") (.v "c"),
+    dbin (dk rdfFirst) (.v "c") (.v "x1"),
+    dbin (dk rdfRest) (.v "c") (.v "m"),
+    dbin (dk uSeqMem) (.v "m") (.v "x2"),
+    dtyp (.v "z") (.v "x1"),
+    dtyp (.v "z") (.v "x2")]⟩
 
-theorem negCaxAdc_wf (c1 c2 : RDF.WfIri) : (negCaxAdc c1 c2).wfB = true :=
-  dneg_wf_of (by
-    simp only [negCaxAdc, List.all_cons, List.all_nil,
-      dtyp_wf (dv_wf "y" (by decide)) (dk_wf owlAllDisjointClasses),
-      dbin_wf (dk_wf owlMembers) (dv_wf "y" (by decide)) (dv_wf "l" (by decide)),
-      dbin_wf (dk_wf uListMem) (dv_wf "l" (by decide)) (dk_wf c1),
-      dbin_wf (dk_wf uListMem) (dv_wf "l" (by decide)) (dk_wf c2),
-      dtyp_wf (dv_wf "z" (by decide)) (dk_wf c1),
-      dtyp_wf (dv_wf "z" (by decide)) (dk_wf c2), Bool.and_true])
+theorem negCaxAdc_wf : negCaxAdc.wfB = true := by rfl
 
-/-- **eq-diff2**, at a distinct pair of member IRIs. -/
-def negEqDiff2 (z1 z2 : RDF.WfIri) : DNeg :=
+def negEqDiff2 : DNeg :=
   ⟨[dtyp (.v "y") (dk owlAllDifferent),
     dbin (dk owlMembers) (.v "y") (.v "l"),
-    dbin (dk uListMem) (.v "l") (dk z1),
-    dbin (dk uListMem) (.v "l") (dk z2),
-    dbin (dk owlSameAs) (dk z1) (dk z2)]⟩
+    dbin (dk uSeqCell) (.v "l") (.v "c"),
+    dbin (dk rdfFirst) (.v "c") (.v "x1"),
+    dbin (dk rdfRest) (.v "c") (.v "m"),
+    dbin (dk uSeqMem) (.v "m") (.v "x2"),
+    dbin (dk owlSameAs) (.v "x1") (.v "x2")]⟩
 
-theorem negEqDiff2_wf (z1 z2 : RDF.WfIri) : (negEqDiff2 z1 z2).wfB = true :=
-  dneg_wf_of (by
-    simp only [negEqDiff2, List.all_cons, List.all_nil,
-      dtyp_wf (dv_wf "y" (by decide)) (dk_wf owlAllDifferent),
-      dbin_wf (dk_wf owlMembers) (dv_wf "y" (by decide)) (dv_wf "l" (by decide)),
-      dbin_wf (dk_wf uListMem) (dv_wf "l" (by decide)) (dk_wf z1),
-      dbin_wf (dk_wf uListMem) (dv_wf "l" (by decide)) (dk_wf z2),
-      dbin_wf (dk_wf owlSameAs) (dk_wf z1) (dk_wf z2), Bool.and_true])
+theorem negEqDiff2_wf : negEqDiff2.wfB = true := by rfl
 
-/-- **eq-diff3**, at a distinct pair of member IRIs. -/
-def negEqDiff3 (z1 z2 : RDF.WfIri) : DNeg :=
+def negEqDiff3 : DNeg :=
   ⟨[dtyp (.v "y") (dk owlAllDifferent),
     dbin (dk owlDistinctMembers) (.v "y") (.v "l"),
-    dbin (dk uListMem) (.v "l") (dk z1),
-    dbin (dk uListMem) (.v "l") (dk z2),
-    dbin (dk owlSameAs) (dk z1) (dk z2)]⟩
+    dbin (dk uSeqCell) (.v "l") (.v "c"),
+    dbin (dk rdfFirst) (.v "c") (.v "x1"),
+    dbin (dk rdfRest) (.v "c") (.v "m"),
+    dbin (dk uSeqMem) (.v "m") (.v "x2"),
+    dbin (dk owlSameAs) (.v "x1") (.v "x2")]⟩
 
-theorem negEqDiff3_wf (z1 z2 : RDF.WfIri) : (negEqDiff3 z1 z2).wfB = true :=
-  dneg_wf_of (by
-    simp only [negEqDiff3, List.all_cons, List.all_nil,
-      dtyp_wf (dv_wf "y" (by decide)) (dk_wf owlAllDifferent),
-      dbin_wf (dk_wf owlDistinctMembers) (dv_wf "y" (by decide))
-        (dv_wf "l" (by decide)),
-      dbin_wf (dk_wf uListMem) (dv_wf "l" (by decide)) (dk_wf z1),
-      dbin_wf (dk_wf uListMem) (dv_wf "l" (by decide)) (dk_wf z2),
-      dbin_wf (dk_wf owlSameAs) (dk_wf z1) (dk_wf z2), Bool.and_true])
+theorem negEqDiff3_wf : negEqDiff3.wfB = true := by rfl
 
-/-- **prp-adp**, at a distinct pair of member property IRIs. -/
 def negPrpAdp (p1 p2 : RDF.WfIri) : DNeg :=
   ⟨[dtyp (.v "y") (dk owlAllDisjointProperties),
     dbin (dk owlMembers) (.v "y") (.v "l"),
-    dbin (dk uListMem) (.v "l") (dk p1),
-    dbin (dk uListMem) (.v "l") (dk p2),
+    dbin (dk uSeqCell) (.v "l") (.v "c"),
+    dbin (dk rdfFirst) (.v "c") (dk p1),
+    dbin (dk rdfRest) (.v "c") (.v "m"),
+    dbin (dk uSeqMem) (.v "m") (dk p2),
     dbin (dk p1) (.v "u") (.v "v"),
     dbin (dk p2) (.v "u") (.v "v")]⟩
 
@@ -2104,8 +2163,10 @@ theorem negPrpAdp_wf (p1 p2 : RDF.WfIri) : (negPrpAdp p1 p2).wfB = true :=
     simp only [negPrpAdp, List.all_cons, List.all_nil,
       dtyp_wf (dv_wf "y" (by decide)) (dk_wf owlAllDisjointProperties),
       dbin_wf (dk_wf owlMembers) (dv_wf "y" (by decide)) (dv_wf "l" (by decide)),
-      dbin_wf (dk_wf uListMem) (dv_wf "l" (by decide)) (dk_wf p1),
-      dbin_wf (dk_wf uListMem) (dv_wf "l" (by decide)) (dk_wf p2),
+      dbin_wf (dk_wf uSeqCell) (dv_wf "l" (by decide)) (dv_wf "c" (by decide)),
+      dbin_wf (dk_wf rdfFirst) (dv_wf "c" (by decide)) (dk_wf p1),
+      dbin_wf (dk_wf rdfRest) (dv_wf "c" (by decide)) (dv_wf "m" (by decide)),
+      dbin_wf (dk_wf uSeqMem) (dv_wf "m" (by decide)) (dk_wf p2),
       dbin_wf (dk_wf p1) (dv_wf "u" (by decide)) (dv_wf "v" (by decide)),
       dbin_wf (dk_wf p2) (dv_wf "u" (by decide)) (dv_wf "v" (by decide)),
       Bool.and_true])
@@ -2113,10 +2174,10 @@ theorem negPrpAdp_wf (p1 p2 : RDF.WfIri) : (negPrpAdp p1 p2).wfB = true :=
 /-- The clash part of the schema. -/
 def owlRlClashSchema : Schema := fun s =>
   (∃ row : RlNegRowId, s = (rlNegRowRule row).sentence) ∨
-  (∃ c1 c2 : RDF.WfIri, c1 ≠ c2 ∧ s = (negCaxAdc c1 c2).sentence) ∨
-  (∃ z1 z2 : RDF.WfIri, z1 ≠ z2 ∧ s = (negEqDiff2 z1 z2).sentence) ∨
-  (∃ z1 z2 : RDF.WfIri, z1 ≠ z2 ∧ s = (negEqDiff3 z1 z2).sentence) ∨
-  (∃ p1 p2 : RDF.WfIri, p1 ≠ p2 ∧ s = (negPrpAdp p1 p2).sentence)
+  s = negCaxAdc.sentence ∨
+  s = negEqDiff2.sentence ∨
+  s = negEqDiff3.sentence ∨
+  (∃ p1 p2 : RDF.WfIri, s = (negPrpAdp p1 p2).sentence)
 
 section ClashConditions
 
@@ -2271,59 +2332,75 @@ theorem ncond_caxDw : RlNCondCaxDw (restrictInterp i) := by
   · exact h2
   · exact h3
 
-theorem ncond_caxAdc : RlNCondCaxAdc (restrictInterp i) := by
-  rintro c1 c2 hne y l z ⟨h1, h2, h3, h4, h5, h6⟩
-  refine negRowFires hN (Or.inr (Or.inl ⟨c1, c2, hne, rfl⟩)) (negCaxAdc_wf c1 c2)
-    (vals i [("y", y), ("l", l), ("z", z)]) ?_
+theorem ncond_caxAdc (hH : SatisfiesSchema i owlRlHornSchema) :
+    RlNCondCaxAdc (restrictInterp i) := by
+  rintro y l z x1 x2 cs ⟨h1, h2, seq, hp, h7, h8⟩
+  obtain ⟨c, m, h3, h4, h5, h6⟩ := pair_of_seqIs hH seq hp
+  refine negRowFires hN (Or.inr (Or.inl rfl)) negCaxAdc_wf
+    (vals i [("y", y), ("l", l), ("c", c), ("m", m), ("x1", x1), ("x2", x2), ("z", z)]) ?_
   intro a ha
   simp only [negCaxAdc, List.mem_cons, List.not_mem_nil, or_false] at ha
-  rcases ha with rfl | rfl | rfl | rfl | rfl | rfl
+  rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact h1
   · exact h2
   · exact h3
   · exact h4
   · exact h5
   · exact h6
+  · exact h7
+  · exact h8
 
-theorem ncond_eqDiff2 : RlNCondEqDiff2 (restrictInterp i) := by
-  rintro z1 z2 hne y l ⟨h1, h2, h3, h4, h5⟩
-  refine negRowFires hN (Or.inr (Or.inr (Or.inl ⟨z1, z2, hne, rfl⟩)))
-    (negEqDiff2_wf z1 z2) (vals i [("y", y), ("l", l)]) ?_
+theorem ncond_eqDiff2 (hH : SatisfiesSchema i owlRlHornSchema) :
+    RlNCondEqDiff2 (restrictInterp i) := by
+  rintro y l x1 x2 cs ⟨h1, h2, seq, hp, h7⟩
+  obtain ⟨c, m, h3, h4, h5, h6⟩ := pair_of_seqIs hH seq hp
+  refine negRowFires hN (Or.inr (Or.inr (Or.inl rfl))) negEqDiff2_wf
+    (vals i [("y", y), ("l", l), ("c", c), ("m", m), ("x1", x1), ("x2", x2)]) ?_
   intro a ha
   simp only [negEqDiff2, List.mem_cons, List.not_mem_nil, or_false] at ha
-  rcases ha with rfl | rfl | rfl | rfl | rfl
-  · exact h1
-  · exact h2
-  · exact h3
-  · exact h4
-  · exact h5
-
-theorem ncond_eqDiff3 : RlNCondEqDiff3 (restrictInterp i) := by
-  rintro z1 z2 hne y l ⟨h1, h2, h3, h4, h5⟩
-  refine negRowFires hN (Or.inr (Or.inr (Or.inr (Or.inl ⟨z1, z2, hne, rfl⟩))))
-    (negEqDiff3_wf z1 z2) (vals i [("y", y), ("l", l)]) ?_
-  intro a ha
-  simp only [negEqDiff3, List.mem_cons, List.not_mem_nil, or_false] at ha
-  rcases ha with rfl | rfl | rfl | rfl | rfl
-  · exact h1
-  · exact h2
-  · exact h3
-  · exact h4
-  · exact h5
-
-theorem ncond_prpAdp : RlNCondPrpAdp (restrictInterp i) := by
-  rintro p1 p2 hne y l u v ⟨h1, h2, h3, h4, h5, h6⟩
-  refine negRowFires hN (Or.inr (Or.inr (Or.inr (Or.inr ⟨p1, p2, hne, rfl⟩))))
-    (negPrpAdp_wf p1 p2) (vals i [("y", y), ("l", l), ("u", u), ("v", v)]) ?_
-  intro a ha
-  simp only [negPrpAdp, List.mem_cons, List.not_mem_nil, or_false] at ha
-  rcases ha with rfl | rfl | rfl | rfl | rfl | rfl
+  rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl
   · exact h1
   · exact h2
   · exact h3
   · exact h4
   · exact h5
   · exact h6
+  · exact h7
+
+theorem ncond_eqDiff3 (hH : SatisfiesSchema i owlRlHornSchema) :
+    RlNCondEqDiff3 (restrictInterp i) := by
+  rintro y l x1 x2 cs ⟨h1, h2, seq, hp, h7⟩
+  obtain ⟨c, m, h3, h4, h5, h6⟩ := pair_of_seqIs hH seq hp
+  refine negRowFires hN (Or.inr (Or.inr (Or.inr (Or.inl rfl)))) negEqDiff3_wf
+    (vals i [("y", y), ("l", l), ("c", c), ("m", m), ("x1", x1), ("x2", x2)]) ?_
+  intro a ha
+  simp only [negEqDiff3, List.mem_cons, List.not_mem_nil, or_false] at ha
+  rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact h1
+  · exact h2
+  · exact h3
+  · exact h4
+  · exact h5
+  · exact h6
+  · exact h7
+
+theorem ncond_prpAdp (hH : SatisfiesSchema i owlRlHornSchema) :
+    RlNCondPrpAdp (restrictInterp i) := by
+  rintro p1 p2 y l u v cs ⟨h1, h2, seq, hp, h7, h8⟩
+  obtain ⟨c, m, h3, h4, h5, h6⟩ := pair_of_seqIs hH seq hp
+  refine negRowFires hN (Or.inr (Or.inr (Or.inr (Or.inr ⟨p1, p2, rfl⟩)))) (negPrpAdp_wf p1 p2)
+    (vals i [("y", y), ("l", l), ("c", c), ("m", m), ("u", u), ("v", v)]) ?_
+  intro a ha
+  simp only [negPrpAdp, List.mem_cons, List.not_mem_nil, or_false] at ha
+  rcases ha with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact h1
+  · exact h2
+  · exact h3
+  · exact h4
+  · exact h5
+  · exact h6
+  · exact h7
+  · exact h8
 
 end ClashConditions
 
@@ -2534,7 +2611,7 @@ theorem owlRlSchema_conditions {i : CL.Interp}
       xsdAxioms := cond_xsdAxioms hF
       dtRangeIntersect := cond_dtRangeIntersect hF
       premiseFreeAxiom := cond_premiseFreeAxiom hF
-      caxAdcToDw := cond_caxAdcToDw hF
+      caxAdcToDw := cond_caxAdcToDw hF hH
       invFlipDomRng := cond_invFlipDomRng hH
       invFlipRngDom := cond_invFlipRngDom hH
       invFlipDomRngRev := cond_invFlipDomRngRev hH
@@ -2559,10 +2636,10 @@ theorem owlRlSchema_conditions {i : CL.Interp}
       clsMaxqc1 := ncond_clsMaxqc1 hN
       clsMaxqc2 := ncond_clsMaxqc2 hN
       caxDw := ncond_caxDw hN
-      caxAdc := ncond_caxAdc hN
-      eqDiff2 := ncond_eqDiff2 hN
-      eqDiff3 := ncond_eqDiff3 hN
-      prpAdp := ncond_prpAdp hN
+      caxAdc := ncond_caxAdc hN hH
+      eqDiff2 := ncond_eqDiff2 hN hH
+      eqDiff3 := ncond_eqDiff3 hN hH
+      prpAdp := ncond_prpAdp hN hH
       prpFpLit := kPrpFpLit }
 
 end L4Factoidal.Unified

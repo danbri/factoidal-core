@@ -4,7 +4,12 @@ L4Factoidal.OWL.SyntaxDL — the OWL 2 DL species checker.
 Port of `formal/fstar/OWL2.SyntaxDL.fst` (648 lines). Given the RDF
 graphs of a W3C OWL 2 test case's documents, decide whether the case is
 within OWL 2 DL (`test:DL`) or only OWL 2 Full (`test:FULL`). Purely
-syntax-directed over parsed triples: no reasoning, no closure.
+syntax-directed over parsed triples. The graph boundary below checks
+RDF 1.1 terms and supplies a duplicate-free enumeration determined by
+the triple set. This is proved for the body checks, species verdicts and
+ordered diagnostics. Shared blank-node scope within each input is assumed.
+The remaining checks cover a subset of the reverse mapping and the
+global restrictions.
 
 ## The scope note is the F\* module's, and it is measured
 
@@ -47,13 +52,134 @@ list covers both node kinds. Carried over unchanged: the punning check
 reads the `"I"` prefix to skip blank-node keys, because a blank node
 typed both `owl:Class` and `owl:Restriction` is legitimate.
 -/
-import L4Factoidal.RDF.Graph
+import L4Factoidal.RDF.GraphSet
+import L4Factoidal.RDF.GraphDenotation
+import L4Factoidal.RDF.Rdf11Terms
 import Std.Data.HashMap
 import Std.Data.HashSet
 
 namespace L4Factoidal.OWL.SyntaxDL
 
 open L4Factoidal.RDF
+
+/-! ## The graph boundary
+
+RDF Concepts §3. A document or union of documents contributes a set
+of triples. Count each triple once. Use a fixed enumeration for the
+checks below that inspect the first value or the order of diagnostics.
+The ordering has no role in the meaning of a collection: its sequence
+is given by rdf:first and rdf:rest. The OWL 2 mapping to RDF graphs
+predates triple terms and directional literals.
+-/
+
+/-- Separate fields avoid ambiguities from delimiters inside lexical forms.
+The entry for a triple term is unreachable after the RDF 1.1 check. -/
+private def fields : Term → List String
+  | .iri i => ["I", i.val]
+  | .bnode l => ["B", l]
+  | .literal l =>
+      "L" :: l.val.lexicalForm :: l.val.datatype.val :: l.val.langTag.toList
+  | .tripleTerm .. => []
+
+private def rowKey (t : Triple) : List String :=
+  (match t.s with | .iri i => ["I", i.val] | .bnode b => ["B", b]) ++ t.p.val :: fields t.o
+
+private theorem fields_inj (x y : Term) (hx : x.isRdf11 = true) (hy : y.isRdf11 = true)
+    (same : fields x = fields y) : x = y := by
+  cases x <;> cases y <;>
+    simp only [fields, Term.isRdf11, Option.isNone_iff_eq_none, List.cons.injEq] at hx hy same <;>
+    try contradiction
+  case iri.iri => exact congrArg Term.iri (Subtype.ext same.2.1)
+  case bnode.bnode => exact congrArg Term.bnode same.2.1
+  case literal.literal l k =>
+    have dt := Subtype.ext (a1 := l.val.datatype) (a2 := k.val.datatype) same.2.2.1
+    have tag : l.val.langTag = k.val.langTag := by
+      have h := same.2.2.2
+      cases hl : l.val.langTag <;> cases hk : k.val.langTag <;>
+        simp_all only [Option.toList, List.cons.injEq, reduceCtorEq,
+          and_true]
+    apply congrArg Term.literal
+    apply Subtype.ext
+    exact (Literal.mk.injEq ..).mpr ⟨same.2.1, dt, tag, hx.trans hy.symm⟩
+  all_goals simp at same
+
+private theorem rowKey_inj (x y : Triple) (hx : x.o.isRdf11 = true) (hy : y.o.isRdf11 = true)
+    (same : rowKey x = rowKey y) : x = y := by
+  obtain ⟨s,p,o⟩ := x
+  obtain ⟨s',p',o'⟩ := y
+  cases s <;> cases s' <;> simp only [rowKey, List.cons_append, List.nil_append,
+    List.cons.injEq] at same
+  · exact Triple.mk.injEq .. |>.mpr ⟨congrArg Subject.iri (Subtype.ext same.2.1),
+      Subtype.ext same.2.2.1, fields_inj _ _ hx hy same.2.2.2⟩
+  · simp at same
+  · simp at same
+  · exact Triple.mk.injEq .. |>.mpr ⟨congrArg Subject.bnode same.2.1,
+      Subtype.ext same.2.2.1, fields_inj _ _ hx hy same.2.2.2⟩
+
+private abbrev Row := List String × Triple
+private def withKey (t : Triple) : Row := (rowKey t, t)
+private def precedes (x y : Row) : Bool := (compare x.1 y.1).isLE
+private def rows (g : Graph) : List Row := (g.toSet.map withKey).mergeSort precedes
+
+private theorem rows_sorted (g : Graph) :
+    (rows g).Pairwise fun x y => precedes x y = true := by
+  refine List.pairwise_mergeSort (le := precedes) ?_ ?_ (g.toSet.map withKey)
+  · exact fun _ _ _ => Std.TransOrd.isLE_trans
+  intro x y
+  unfold precedes
+  rw [Std.OrientedOrd.eq_swap (a := x.1) (b := y.1)]
+  cases compare y.1 x.1 <;> rfl
+
+private theorem rows_eq {g h : Graph} (same : GraphDen.ofList g = .ofList h)
+    (ok : g.isRdf11 = true) (ok' : h.isRdf11 = true) : rows g = rows h := by
+  refine List.Perm.eq_of_pairwise ?_ (rows_sorted g) (rows_sorted h) ?_
+  · intro x y hx hy xy yx
+    obtain ⟨t, ht, rfl⟩ := List.mem_map.mp (List.mem_mergeSort.mp hx)
+    obtain ⟨u, hu, rfl⟩ := List.mem_map.mp (List.mem_mergeSort.mp hy)
+    apply congrArg withKey
+    apply rowKey_inj t u (List.all_eq_true.mp ok _ (Graph.toSet_sublist _ _ ht))
+      (List.all_eq_true.mp ok' _ (Graph.toSet_sublist _ _ hu))
+    apply Std.LawfulEqOrd.eq_of_compare
+    change (compare (rowKey t) (rowKey u)).isLE = true at xy
+    change (compare (rowKey u) (rowKey t)).isLE = true at yx
+    rw [Std.OrientedOrd.eq_swap] at yx
+    cases he : compare (rowKey t) (rowKey u) <;> rw [he] at xy yx <;> first | contradiction | rfl
+  · have perm : g.toSet.Perm h.toSet := by
+      apply (List.perm_ext_iff_of_nodup g.toSet_keyNodup.nodup h.toSet_keyNodup.nodup).mpr
+      intro t
+      rw [← Graph.mem_iff, ← Graph.mem_iff, Graph.mem_toSet, Graph.mem_toSet,
+        Graph.mem_iff, Graph.mem_iff]
+      exact GraphDen.ofList_eq_iff.mp same t
+    exact (List.mergeSort_perm _ _).trans
+      ((perm.map withKey).trans (List.mergeSort_perm _ _).symm)
+
+/-- The enumeration for the OWL 2 species check. -/
+def documentRows (g : Graph) : Option Graph :=
+  if g.isRdf11 then some ((rows g).map Prod.snd) else none
+
+theorem documentRows_congr {g h : Graph} (same : GraphDen.ofList g = .ofList h) :
+    documentRows g = documentRows h := by
+  have agree : g.isRdf11 = true ↔ h.isRdf11 = true := by
+    simp only [Graph.isRdf11, List.all_eq_true, GraphDen.ofList_eq_iff.mp same]
+  unfold documentRows
+  by_cases ok : g.isRdf11 = true
+  · rw [if_pos ok, if_pos (agree.mp ok), rows_eq same ok (agree.mp ok)]
+  · rw [if_neg ok, if_neg (mt agree.mpr ok)]
+
+theorem documentRows_spec {g out : Graph} (h : documentRows g = some out) :
+    GraphDen.ofList g = .ofList out ∧ out.Nodup ∧ g.isRdf11 = true := by
+  unfold documentRows at h
+  split at h
+  · rename_i ok
+    have perm : ((rows g).map Prod.snd).Perm g.toSet := by
+      have hp := (List.mergeSort_perm (g.toSet.map withKey) precedes).map Prod.snd
+      simpa [rows, List.map_map, Function.comp_def, withKey] using hp
+    cases h
+    refine ⟨?_, perm.nodup_iff.mpr g.toSet_keyNodup.nodup, ok⟩
+    apply GraphDen.ofList_eq_iff.mpr
+    intro t
+    rw [perm.mem_iff, ← Graph.mem_iff t g.toSet, Graph.mem_toSet, Graph.mem_iff]
+  · contradiction
 
 /-! ## Vocabulary -/
 
@@ -735,7 +861,7 @@ def topDataViolations (g : Graph) : List String :=
 /-- The datatypes occurring in a data range term. -/
 def drDatatypes (g : Graph) : Nat → Term → List String
   | 0, _ => []
-  | f + 1, .iri i => [i.val]
+  | _ + 1, .iri i => [i.val]
   | f + 1, .bnode b =>
       let k := "B" ++ b
       (match findObjectSp g k owlOnDatatypeP' with
@@ -1215,13 +1341,42 @@ def globalRestrictionViolations (g : Graph) (d : DeclIndex) : List String :=
   simpleRoleViolations g ns ++ regularityViolations g ++
   anonymousIndividualViolations g d
 
-def graphBodyViolations (g0 : Graph) : List String :=
+private def body (g0 : Graph) : List String :=
   let g := dropTable5Redundant g0
   let d := buildDeclIndex g
   let perTriple := g.flatMap (tripleViolations g d)
   perTriple ++ punningViolations d ++ globalRestrictionViolations g d
 
+private def checkBody (check : Graph → List String) (g : Option Graph) : List String :=
+  match g with
+  | none => ["rdf12-term-in-owl2-document"]
+  | some ts => check ts
+
+def graphBodyViolations (g : Graph) : List String := checkBody body (documentRows g)
+
+theorem graphBodyViolations_congr {g h : Graph} (same : GraphDen.ofList g = .ofList h) :
+    graphBodyViolations g = graphBodyViolations h :=
+  congrArg (checkBody body) (documentRows_congr same)
+
 /-! ## The species verdict -/
+
+private def docIssues (check : Graph → List String) (doc merged : Option Graph)
+    (premiseRoots : List String) (available : Option (List String)) : List String :=
+  match doc, merged with
+  | some d, some m =>
+    docHeaderViolations d ++ check m ++
+    unresolvedImportViolations available (premiseRoots ++ rootOntologyKeys d) m
+  | _, _ => ["rdf12-term-in-owl2-document"]
+
+private def speciesIssues (check : Graph → List String) (pDoc pMerged : Graph)
+    (hasConclusion : Bool) (cDoc uMerged : Graph) (available : Option (List String)) :
+    List String :=
+  let p := documentRows pDoc
+  (docIssues check p (documentRows pMerged) [] available).map (fun v => "premise: " ++ v) ++
+  (if hasConclusion then
+     (docIssues check (documentRows cDoc) (documentRows uMerged)
+        (rootOntologyKeys (p.getD [])) available).map (fun v => "conclusion: " ++ v)
+   else [])
 
 /-- `pDoc` is the premise document alone, `pMerged` the premise with its
     `owl:imports` closure, `cDoc` the conclusion document alone, and
@@ -1232,21 +1387,29 @@ def graphBodyViolations (g0 : Graph) : List String :=
     its header discipline is its own document's. -/
 def speciesViolations (pDoc pMerged : Graph) (hasConclusion : Bool)
     (cDoc uMerged : Graph) (available : Option (List String) := none) : List String :=
-  (docHeaderViolations pDoc).map (fun v => "premise: " ++ v) ++
-  (graphBodyViolations pMerged).map (fun v => "premise: " ++ v) ++
-  (unresolvedImportViolations available (rootOntologyKeys pDoc) pMerged).map
-    (fun v => "premise: " ++ v) ++
-  (if hasConclusion then
-     (docHeaderViolations cDoc).map (fun v => "conclusion: " ++ v) ++
-     (graphBodyViolations uMerged).map (fun v => "conclusion: " ++ v) ++
-     (unresolvedImportViolations available
-        (rootOntologyKeys pDoc ++ rootOntologyKeys cDoc) uMerged).map
-       (fun v => "conclusion: " ++ v)
-   else [])
+  speciesIssues body pDoc pMerged hasConclusion cDoc uMerged available
 
 def speciesIsDl (pDoc pMerged : Graph) (hasConclusion : Bool)
     (cDoc uMerged : Graph) (available : Option (List String) := none) : Bool :=
   (speciesViolations pDoc pMerged hasConclusion cDoc uMerged available).isEmpty
+
+theorem speciesViolations_congr {p p' pm pm' c c' u u' : Graph}
+    (hp : GraphDen.ofList p = .ofList p') (hpm : GraphDen.ofList pm = .ofList pm')
+    (hc : GraphDen.ofList c = .ofList c') (hu : GraphDen.ofList u = .ofList u')
+    (hasConclusion : Bool) (available : Option (List String)) :
+    speciesViolations p pm hasConclusion c u available =
+    speciesViolations p' pm' hasConclusion c' u' available := by
+  unfold speciesViolations speciesIssues
+  rw [documentRows_congr hp, documentRows_congr hpm, documentRows_congr hc,
+    documentRows_congr hu]
+
+theorem speciesIsDl_congr {p p' pm pm' c c' u u' : Graph}
+    (hp : GraphDen.ofList p = .ofList p') (hpm : GraphDen.ofList pm = .ofList pm')
+    (hc : GraphDen.ofList c = .ofList c') (hu : GraphDen.ofList u = .ofList u')
+    (hasConclusion : Bool) (available : Option (List String)) :
+    speciesIsDl p pm hasConclusion c u available =
+    speciesIsDl p' pm' hasConclusion c' u' available :=
+  congrArg List.isEmpty (speciesViolations_congr hp hpm hc hu hasConclusion available)
 
 /-- For graphs obtained from OWL 2 Functional Syntax
     (`test:normativeSyntax FUNCTIONAL`): a successful parse proves the
@@ -1260,6 +1423,20 @@ def speciesViolationsFunctional (p : Graph) (hasConclusion : Bool) (u : Graph) :
 def speciesIsDlFunctional (p : Graph) (hasConclusion : Bool) (u : Graph) : Bool :=
   (speciesViolationsFunctional p hasConclusion u).isEmpty
 
+
+theorem speciesViolationsFunctional_congr {p p' u u' : Graph}
+    (hp : GraphDen.ofList p = .ofList p') (hu : GraphDen.ofList u = .ofList u')
+    (hasConclusion : Bool) :
+    speciesViolationsFunctional p hasConclusion u =
+    speciesViolationsFunctional p' hasConclusion u' := by
+  unfold speciesViolationsFunctional
+  rw [graphBodyViolations_congr hp, graphBodyViolations_congr hu]
+
+theorem speciesIsDlFunctional_congr {p p' u u' : Graph}
+    (hp : GraphDen.ofList p = .ofList p') (hu : GraphDen.ofList u = .ofList u')
+    (hasConclusion : Bool) :
+    speciesIsDlFunctional p hasConclusion u = speciesIsDlFunctional p' hasConclusion u' :=
+  congrArg List.isEmpty (speciesViolationsFunctional_congr hp hu hasConclusion)
 
 /-! ## Build-time checks
 
@@ -2292,7 +2469,7 @@ theorem globalRestrictionViolationsI_eq (g : Graph) (d : DeclIndex) :
   simp only [simpleRoleViolationsI_eq, anonymousIndividualViolationsI_eq]
 
 /-- `graphBodyViolations` with the indexes. -/
-def graphBodyViolationsI (g0 : Graph) : List String :=
+private def bodyI (g0 : Graph) : List String :=
   let g := dropTable5RedundantI g0
   let d := buildDeclIndex g
   let s := d.sets
@@ -2300,14 +2477,20 @@ def graphBodyViolationsI (g0 : Graph) : List String :=
   let perTriple := g.flatMap (tripleViolationsI g ix s)
   perTriple ++ punningViolationsS d s ++ globalRestrictionViolationsI g ix d s
 
-theorem graphBodyViolationsI_eq (g0 : Graph) : graphBodyViolationsI g0 = graphBodyViolations g0 := by
-  unfold graphBodyViolationsI graphBodyViolations
+private theorem bodyI_eq (g0 : Graph) : bodyI g0 = body g0 := by
+  unfold bodyI body
   rw [dropTable5RedundantI_eq]
   have ht : tripleViolationsI (dropTable5Redundant g0) (spIndexOf (dropTable5Redundant g0))
       (buildDeclIndex (dropTable5Redundant g0)).sets
       = tripleViolations (dropTable5Redundant g0) (buildDeclIndex (dropTable5Redundant g0)) :=
     funext (tripleViolationsI_eq _ _)
   simp only [ht, punningViolationsS_eq, globalRestrictionViolationsI_eq]
+
+def graphBodyViolationsI (g : Graph) : List String := checkBody bodyI (documentRows g)
+
+theorem graphBodyViolationsI_eq (g : Graph) : graphBodyViolationsI g = graphBodyViolations g := by
+  unfold graphBodyViolationsI graphBodyViolations
+  rw [funext bodyI_eq]
 
 /-! ### The twins agree with the specification on the fixtures above
 
@@ -2332,6 +2515,22 @@ private def anonNoLeaf : Graph :=
 private def anonCycle : Graph :=
   anonBase ++ [⟨bn "x", i (ex "p"), .bnode "y"⟩, ⟨bn "y", i (ex "q"), .bnode "x"⟩]
 
+-- RDF Concepts §3. Repetition adds no new first value or named link.
+-- Distinct values and distinct links remain violations.
+#guard graphBodyViolations (listOk.reverse ++ listOk) == graphBodyViolations listOk
+#guard (graphBodyViolations (listBad ++ listOk)).contains "malformed-rdf-list-node"
+#guard graphBodyViolations (anonLeaf ++ anonLeaf) == graphBodyViolations anonLeaf
+#guard (graphBodyViolationsI (anonNoLeaf.reverse ++ anonLeaf)).contains
+  "anonymous-individual-tree-without-leaf"
+#guard speciesViolations (okGraph ++ okGraph) okGraph.reverse true anonLeaf
+  (anonLeaf ++ okGraph) == speciesViolations okGraph okGraph true anonLeaf anonLeaf
+#guard speciesIsDlFunctional (anonLeaf.reverse ++ anonLeaf) false []
+private def tripleTermGraph : Graph :=
+  okGraph ++ [⟨si (ex "a"), i (ex "p"), .tripleTerm (si (ex "a")) (i (ex "p")) (ti (ex "b"))⟩]
+#guard graphBodyViolations tripleTermGraph == ["rdf12-term-in-owl2-document"]
+#guard !speciesIsDlFunctional tripleTermGraph false []
+#guard !speciesIsDl tripleTermGraph tripleTermGraph false [] []
+
 #guard graphBodyViolationsI okGraph == graphBodyViolations okGraph
 #guard graphBodyViolationsI okGraph == []
 #guard graphBodyViolationsI anonLeaf == graphBodyViolations anonLeaf
@@ -2354,21 +2553,11 @@ end Checks
 
 def speciesViolationsFast (pDoc pMerged : Graph) (hasConclusion : Bool)
     (cDoc uMerged : Graph) (available : Option (List String) := none) : List String :=
-  (docHeaderViolations pDoc).map (fun v => "premise: " ++ v) ++
-  (graphBodyViolationsI pMerged).map (fun v => "premise: " ++ v) ++
-  (unresolvedImportViolations available (rootOntologyKeys pDoc) pMerged).map
-    (fun v => "premise: " ++ v) ++
-  (if hasConclusion then
-     (docHeaderViolations cDoc).map (fun v => "conclusion: " ++ v) ++
-     (graphBodyViolationsI uMerged).map (fun v => "conclusion: " ++ v) ++
-     (unresolvedImportViolations available
-        (rootOntologyKeys pDoc ++ rootOntologyKeys cDoc) uMerged).map
-       (fun v => "conclusion: " ++ v)
-   else [])
+  speciesIssues bodyI pDoc pMerged hasConclusion cDoc uMerged available
 
 theorem speciesViolations_eq_fast : @speciesViolations = @speciesViolationsFast := by
   funext pDoc pMerged hc cDoc uMerged av
-  simp only [speciesViolations, speciesViolationsFast, graphBodyViolationsI_eq]
+  simp only [speciesViolations, speciesViolationsFast, funext bodyI_eq]
 
 def speciesIsDlFast (pDoc pMerged : Graph) (hasConclusion : Bool)
     (cDoc uMerged : Graph) (available : Option (List String) := none) : Bool :=
@@ -2404,6 +2593,9 @@ def speciesIsDlFunctionalFast (p : Graph) (hasConclusion : Bool) (u : Graph) : B
   simp only [speciesIsDlFunctional, speciesIsDlFunctionalFast,
     speciesViolationsFunctional_eq_fast]
 
+#print axioms documentRows_spec
+#print axioms speciesIsDl_congr
+#print axioms speciesIsDlFunctional_congr
 #print axioms speciesViolations_eq_fast
 #print axioms graphBodyViolationsI_eq
 #print axioms anonymousIndividualViolationsI_eq

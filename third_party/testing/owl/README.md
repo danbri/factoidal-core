@@ -23,7 +23,7 @@ repo. We therefore vendor the files directly.
 | File | Size | Purpose |
 |---|---:|---|
 | `all.rdf` | 3.0 MB | Full catalog of all test cases |
-| `semantics-direct.rdf` | 3.0 MB | Direct-semantics (DL) conformance tests |
+| `semantics-direct.rdf` | 3.0 MB | Historical slice. Select Direct and DL by case annotations. |
 | `syntax-dl.rdf` | 2.5 MB | OWL 2 DL syntax tests |
 | `type-consistency.rdf` | 2.4 MB | Tests where the ontology must be consistent |
 | `type-positive-entailment.rdf` | 1.5 MB | Tests where a premise ontology entails a conclusion |
@@ -32,7 +32,7 @@ repo. We therefore vendor the files directly.
 | `profile-EL.rdf` | 244 KB | OWL 2 EL profile-identification tests |
 | `profile-QL.rdf` | 181 KB | OWL 2 QL profile-identification tests |
 | `type-negative-entailment.rdf` | 166 KB | Tests where a premise does NOT entail the conclusion |
-| `RL-RDF-rules-tests.rdf` | 725 B | RL-specific rule tests |
+| `RL-RDF-rules-tests.rdf` | 725 B | Metadata only, zero test cases |
 | `Makefile` | 201 B | Upstream's own fetch script (`make sync`) |
 
 ## Relationship to the SPARQL entailment suite
@@ -43,14 +43,11 @@ The SPARQL 1.1 `entailment` suite under
 hints (RDFS, OWL-RL, OWL-Direct). It's the right thing to run for
 regressions in `SPARQL11.Algebra.fst`.
 
-These OWL 2 Test Cases test *raw* OWL 2 reasoning — consistency,
-entailment, profile membership — independent of SPARQL. They're the
-right thing to run against `Tableau.fst` (for DL) and whatever we
-wire up for OWL 2 RL entailment (per
-`docs/designissues/2026-04-23-entailment-plan.md`).
-
-Neither runs yet against these files. Wiring a runner that reads
-`test:TestCase` entries is a follow-up.
+The Lean runner in `formal/lean4/Harness/OwlProbe.lean` checks
+consistency, entailment and profile membership separately from SPARQL.
+Start from `all.rdf` for unique cases. A single case can have several
+test types and several profiles. The narrower files overlap.
+See the [commands, counts and proof boundaries](../../../docs/20261213-owl-compatibility.md).
 
 ## Licence
 

@@ -23,10 +23,9 @@ the same citation discipline, mirroring each constructor EXACTLY:
   over IRIs (the row family the unified schema indexes by `p`);
 * a `Subject`/`Term` parameter becomes a `∀ (x : i.idom)` over the
   whole domain;
-* a `LIST[...]` premise becomes either the reserved vocabulary below
-  (`ListMember`-shaped rows) or a `SeqIs` premise
-  (`ListDenotes`-shaped rows — `SeqIs` is OWL 2 RDF-Based Semantics
-  §3's sequence condition, from `OWL/Semantics.lean`).
+* a `LIST[...]` premise becomes `SeqIs`, OWL 2 RDF-Based Semantics
+  §3's sequence condition, or the typed-members helper for cls-int1.
+  Each pair of positions belongs to one sequence.
 
 Each condition cites its OWL 2 RL/RDF table row id
 (https://www.w3.org/TR/owl2-profiles/#Reasoning_in_OWL_2_RL_and_RDF_Graphs_using_Rules,
@@ -36,11 +35,11 @@ condition justifying it).
 
 ## Reserved vocabulary
 
-Two auxiliary predicates in the unified layer's `urn:cl:def:`
-operator namespace (`urn:cl:def:listMember`,
-`urn:cl:def:typedAllMembers`) give the `ListMember`-shaped rows a
-first-order Horn form: the RDF collection walk becomes two Horn
-axioms per predicate instead of one sentence per list length. The
+The unified layer reserves the `urn:cl:def:` operator namespace.
+The sequence helpers in `Unified/OwlRlSchema.lean` use
+`sequenceMember` and `sequenceCell` for complete list membership and
+positional pairs. They are separate from `listMember` reachability
+and the `typedAllMembers` predicate. The
 engine's comprehension rows reserve blank-node labels
 (`__rl_comp__…`, `__rl_minc1__…` — `RLClosure`'s skolem functions).
 Truth preservation therefore carries the hypothesis `RlReservedFree g`
@@ -570,10 +569,12 @@ theorem derives_irisNonReserved {g : Graph} (hg : RlReservedFree g)
         | exact tin_mk rfl (by decide) (sin_toTerm (tin_s ih))
         | exact tin_mk rfl (by decide) rfl
         | simp at h'
-  | caxAdcToDw _ _ _ h1 h2 hne ihgc ih1 ih2 =>
+  | caxAdcToDw _ _ _ pair ihgc ih1 ih2 =>
+      obtain ⟨cs, hseq, hp⟩ := pair
+      have both := hp.elim Earlier.members (fun h => h.members.symm)
       exact tin_mk
-        (sin_iri (irw_of_termIri (listMember_termIris ihgc h1))) (by decide)
-        (listMember_termIris ihgc h2)
+        (sin_iri (irw_of_termIri (listMember_termIris ihgc (hseq.member both.1)))) (by decide)
+        (listMember_termIris ihgc (hseq.member both.2))
   | invFlipDomRng _ _ ih1 ih2 =>
       exact tin_mk (sin_iri (irw_of_termIri (tin_o ih1))) (by decide)
         (tin_o ih2)
@@ -1178,16 +1179,16 @@ def RlCondPremiseFreeAxiom : Prop :=
     (⟨Subject.iri a, pr, Term.iri b⟩ : Triple) ∈ premiseFreeAxioms →
     i.iext (i.iIri pr) (i.iIri a) (i.iIri b)
 
-/-- **cax-adc-dw** `[ext]` (`caxAdcToDw`), through `uListMem`; the
-member pair is a distinct pair of IRIs, exactly as in the
-constructor. -/
+/-- **cax-adc-dw** [ext]. Both orientations of one positional pair. -/
 def RlCondCaxAdcToDw : Prop :=
-  ∀ (ci cj : WfIri), ci ≠ cj → ∀ y l : i.idom,
+  ∀ (ci cj : WfIri) (y l : i.idom) (cs : List i.idom),
     icext i y (i.iIri owlAllDisjointClasses) →
     i.iext (i.iIri owlMembers) y l →
-    i.iext (i.iIri uListMem) l (i.iIri ci) →
-    i.iext (i.iIri uListMem) l (i.iIri cj) →
+    SeqIs i l cs →
+    (Earlier (i.iIri ci) (i.iIri cj) cs ∨ Earlier (i.iIri cj) (i.iIri ci) cs) →
     i.iext (i.iIri owlDisjointWith) (i.iIri ci) (i.iIri cj)
+
+/-! ### Inverse properties -/
 
 /-- **inv-flip** `[ext]`, the four directions. -/
 def RlCondInvFlipDomRng : Prop :=
@@ -1540,47 +1541,33 @@ def RlNCondCaxDw : Prop :=
   ∀ c1 c2 x : i.idom, ¬ (i.iext (i.iIri owlDisjointWith) c1 c2 ∧
     icext i x c1 ∧ icext i x c2)
 
-/-- **cax-adc**, through `uListMem`, member pair restricted to
-distinct IRIs (the constructor's distinct-TERM deviation, further
-narrowed to the IRI pairs the schema family can name — the non-IRI
-member gap is recorded in the stage notes). -/
+/-- **cax-adc**. Either class may be denoted by a blank node. -/
 def RlNCondCaxAdc : Prop :=
-  ∀ (c1 c2 : WfIri), c1 ≠ c2 → ∀ y l z : i.idom,
+  ∀ (y l z c1 c2 : i.idom) (cs : List i.idom),
     ¬ (icext i y (i.iIri owlAllDisjointClasses) ∧
-       i.iext (i.iIri owlMembers) y l ∧
-       i.iext (i.iIri uListMem) l (i.iIri c1) ∧
-       i.iext (i.iIri uListMem) l (i.iIri c2) ∧
-       icext i z (i.iIri c1) ∧ icext i z (i.iIri c2))
+       i.iext (i.iIri owlMembers) y l ∧ SeqIs i l cs ∧ Earlier c1 c2 cs ∧
+       icext i z c1 ∧ icext i z c2)
 
-/-- **eq-diff2**, through `uListMem`, member pair restricted to
-distinct IRIs — the same narrowing `RlNCondCaxAdc` records, for the
-same reason (the schema family is indexed by IRI pairs). -/
+/-- **eq-diff2**. The two positions may have the same denotation. -/
 def RlNCondEqDiff2 : Prop :=
-  ∀ (z1 z2 : WfIri), z1 ≠ z2 → ∀ y l : i.idom,
+  ∀ (y l z1 z2 : i.idom) (cs : List i.idom),
     ¬ (icext i y (i.iIri owlAllDifferent) ∧
-       i.iext (i.iIri owlMembers) y l ∧
-       i.iext (i.iIri uListMem) l (i.iIri z1) ∧
-       i.iext (i.iIri uListMem) l (i.iIri z2) ∧
-       i.iext (i.iIri owlSameAs) (i.iIri z1) (i.iIri z2))
+       i.iext (i.iIri owlMembers) y l ∧ SeqIs i l cs ∧ Earlier z1 z2 cs ∧
+       i.iext (i.iIri owlSameAs) z1 z2)
 
-/-- **eq-diff3** — eq-diff2 through `owl:distinctMembers`. -/
+/-- **eq-diff3** via owl:distinctMembers. -/
 def RlNCondEqDiff3 : Prop :=
-  ∀ (z1 z2 : WfIri), z1 ≠ z2 → ∀ y l : i.idom,
+  ∀ (y l z1 z2 : i.idom) (cs : List i.idom),
     ¬ (icext i y (i.iIri owlAllDifferent) ∧
-       i.iext (i.iIri owlDistinctMembers) y l ∧
-       i.iext (i.iIri uListMem) l (i.iIri z1) ∧
-       i.iext (i.iIri uListMem) l (i.iIri z2) ∧
-       i.iext (i.iIri owlSameAs) (i.iIri z1) (i.iIri z2))
+       i.iext (i.iIri owlDistinctMembers) y l ∧ SeqIs i l cs ∧ Earlier z1 z2 cs ∧
+       i.iext (i.iIri owlSameAs) z1 z2)
 
-/-- **prp-adp**, through `uListMem`. The member pair is a pair of
-IRIs with no extra narrowing: the members occupy PREDICATE position,
-where only an IRI can stand. -/
+/-- **prp-adp**. The members occupy predicate positions. -/
 def RlNCondPrpAdp : Prop :=
-  ∀ (p1 p2 : WfIri), p1 ≠ p2 → ∀ y l u v : i.idom,
+  ∀ (p1 p2 : WfIri) (y l u v : i.idom) (cs : List i.idom),
     ¬ (icext i y (i.iIri owlAllDisjointProperties) ∧
-       i.iext (i.iIri owlMembers) y l ∧
-       i.iext (i.iIri uListMem) l (i.iIri p1) ∧
-       i.iext (i.iIri uListMem) l (i.iIri p2) ∧
+       i.iext (i.iIri owlMembers) y l ∧ SeqIs i l cs ∧
+       Earlier (i.iIri p1) (i.iIri p2) cs ∧
        i.iext (i.iIri p1) u v ∧ i.iext (i.iIri p2) u v)
 
 /-- **prp-fp** with two LITERAL fillers of provably different data
@@ -2270,11 +2257,11 @@ theorem rl_derives_holds {i : Interp} (hc : RlConditions i) {g : Graph}
       · simp only [TripleHolds]
         rw [denot_minc1Witness]
         exact hi1
-  | caxAdcToDw _ _ _ h1 h2 hne ihgc ih1 ih2 =>
-      have hlm1 := holds_listMember hc.listMemBase hc.listMemStep ihgc h1
-      have hlm2 := holds_listMember hc.listMemBase hc.listMemStep ihgc h2
+  | caxAdcToDw _ _ _ pair ihgc ih1 ih2 =>
+      obtain ⟨cs, hseq, hp⟩ := pair
       simp only [TripleHolds] at ih1 ih2 ⊢
-      exact hc.caxAdcToDw _ _ hne _ _ ih1 ih2 hlm1 hlm2
+      exact hc.caxAdcToDw _ _ _ _ _ ih1 ih2 (holds_seqIs ihgc hseq)
+        (hp.imp (Earlier.map (denotTerm i (rlExtend i A))) (Earlier.map (denotTerm i (rlExtend i A))))
   | invFlipDomRng _ _ ih1 ih2 =>
       simp only [TripleHolds] at ih1 ih2 ⊢
       exact hc.invFlipDomRng _ _ _ ih1 ih2
@@ -2302,39 +2289,10 @@ theorem rl_derives_holds {i : Interp} (hc : RlConditions i) {g : Graph}
 
 /-! ## The clash rows are unsatisfiable configurations -/
 
-/-- The one restriction the clash schema carries beyond the engine:
-`owl:AllDisjointClasses` member lists whose members are all IRIs (the
-schema's cax-adc family is indexed by IRI pairs — the non-IRI-member
-gap is recorded in the stage notes). -/
-def AdcMembersIri (g : Graph) : Prop :=
-  ∀ (y : Subject) (lst ci : Term),
-    (⟨y, rdfType, Term.iri owlAllDisjointClasses⟩ : Triple) ∈ g →
-    (⟨y, owlMembers, lst⟩ : Triple) ∈ g → ListMember g lst ci →
-    ∃ w : WfIri, ci = .iri w
-
-/-- The same narrowing for the eq-diff2 / eq-diff3 rows: the members of
-an `owl:AllDifferent` collection are IRIs. Both rows read their member
-pair through the IRI-indexed schema family, exactly as cax-adc does. -/
-def DiffMembersIri (g : Graph) : Prop :=
-  ∀ (y : Subject) (lst ci : Term),
-    (⟨y, rdfType, Term.iri owlAllDifferent⟩ : Triple) ∈ g →
-    ((⟨y, owlMembers, lst⟩ : Triple) ∈ g ∨
-     (⟨y, owlDistinctMembers, lst⟩ : Triple) ∈ g) →
-    ListMember g lst ci → ∃ w : WfIri, ci = .iri w
-
-theorem subj_toTerm_iri {s : Subject} {w : WfIri}
-    (h : s.toTerm = Term.iri w) : s = Subject.iri w := by
-  cases s with
-  | iri v => simp only [Subject.toTerm, Term.iri.injEq] at h; rw [h]
-  | bnode b => simp [Subject.toTerm] at h
-
-/-- **Clash truth-refutation**: a graph carrying a `Clash`
-configuration is false under every assignment in every interpretation
-meeting the clash conditions (plus the two list axioms, which the
-cax-adc row reads its member premises through). -/
-theorem rl_clash_holds_false {i : Interp} (hcc : RlClashConditions i)
-    (hlmB : RlCondListMemBase i) (hlmS : RlCondListMemStep i) {g : Graph}
-    (hadc : AdcMembersIri g) (hdiff : DiffMembersIri g)
+/-- A graph carrying a clash is false under every assignment in a
+model of the clash conditions. No restriction on the kind of terms
+in a class or individual list is needed. -/
+theorem rl_clash_holds_false {i : Interp} (hcc : RlClashConditions i) {g : Graph}
     {A : BnodeAssignment i.idom}
     (hA : HoldsAll i A g) (h : Clash g) : False := by
   cases h with
@@ -2410,61 +2368,32 @@ theorem rl_clash_holds_false {i : Interp} (hcc : RlClashConditions i)
       have t3 := hA _ h2
       simp only [TripleHolds, denot_toTerm] at t1 t2 t3
       exact hcc.caxDw _ _ _ ⟨t1, t2, t3⟩
-  | @caxAdc y z lst ci cj hty hmem h1 h2 hne t1m t2m =>
-      obtain ⟨w1, rfl⟩ := hadc _ _ _ hty hmem h1
-      obtain ⟨w2, rfl⟩ := hadc _ _ _ hty hmem h2
-      have hwne : w1 ≠ w2 := fun he => hne (by rw [he])
-      have u1 := hA _ hty
-      have u2 := hA _ hmem
-      have u3 := hA _ t1m
-      have u4 := hA _ t2m
-      have hlm1 := holds_listMember hlmB hlmS hA h1
-      have hlm2 := holds_listMember hlmB hlmS hA h2
-      simp only [TripleHolds] at u1 u2 u3 u4
-      exact hcc.caxAdc w1 w2 hwne _ _ _ ⟨u1, u2, hlm1, hlm2, u3, u4⟩
-  | @eqDiff2 y zi lst zj hty hmem h1 h2 hne hsame =>
-      obtain ⟨w1, hw1⟩ := hdiff _ _ _ hty (Or.inl hmem) h1
-      obtain ⟨w2, rfl⟩ := hdiff _ _ _ hty (Or.inl hmem) h2
-      obtain rfl : zi = Subject.iri w1 := subj_toTerm_iri hw1
-      have hwne : w1 ≠ w2 := by
-        intro he
-        exact hne (by rw [he]; rfl)
-      have u1 := hA _ hty
-      have u2 := hA _ hmem
-      have u3 := hA _ hsame
-      have hlm1 := holds_listMember hlmB hlmS hA h1
-      have hlm2 := holds_listMember hlmB hlmS hA h2
-      simp only [TripleHolds] at u1 u2 u3
-      exact hcc.eqDiff2 w1 w2 hwne _ _ ⟨u1, u2, hlm1, hlm2, u3⟩
-  | @eqDiff3 y zi lst zj hty hmem h1 h2 hne hsame =>
-      obtain ⟨w1, hw1⟩ := hdiff _ _ _ hty (Or.inr hmem) h1
-      obtain ⟨w2, rfl⟩ := hdiff _ _ _ hty (Or.inr hmem) h2
-      obtain rfl : zi = Subject.iri w1 := subj_toTerm_iri hw1
-      have hwne : w1 ≠ w2 := by
-        intro he
-        exact hne (by rw [he]; rfl)
-      have u1 := hA _ hty
-      have u2 := hA _ hmem
-      have u3 := hA _ hsame
-      have hlm1 := holds_listMember hlmB hlmS hA h1
-      have hlm2 := holds_listMember hlmB hlmS hA h2
-      simp only [TripleHolds] at u1 u2 u3
-      exact hcc.eqDiff3 w1 w2 hwne _ _ ⟨u1, u2, hlm1, hlm2, u3⟩
-  | @prpAdp y u lst v p1 p2 hty hmem h1 h2 hne t1 t2 =>
-      have u1 := hA _ hty
-      have u2 := hA _ hmem
-      have u3 := hA _ t1
-      have u4 := hA _ t2
-      have hlm1 := holds_listMember hlmB hlmS hA h1
-      have hlm2 := holds_listMember hlmB hlmS hA h2
-      simp only [TripleHolds] at u1 u2 u3 u4
-      exact hcc.prpAdp p1 p2 hne _ _ _ _ ⟨u1, u2, hlm1, hlm2, u3, u4⟩
+  | @caxAdc y z lst ci cj hty hmem pair t1m t2m =>
+      obtain ⟨cs, seq, hp⟩ := pair
+      exact hcc.caxAdc _ _ _ _ _ _ ⟨hA _ hty, hA _ hmem, holds_seqIs hA seq,
+        hp.map (denotTerm i A), hA _ t1m, hA _ t2m⟩
+  | @eqDiff2 y zi lst zj hty hmem pair hsame =>
+      obtain ⟨cs, seq, hp⟩ := pair
+      have mapped := hp.map (denotTerm i A)
+      rw [denot_toTerm] at mapped
+      exact hcc.eqDiff2 _ _ _ _ _ ⟨hA _ hty, hA _ hmem, holds_seqIs hA seq, mapped, hA _ hsame⟩
+  | @eqDiff3 y zi lst zj hty hmem pair hsame =>
+      obtain ⟨cs, seq, hp⟩ := pair
+      have mapped := hp.map (denotTerm i A)
+      rw [denot_toTerm] at mapped
+      exact hcc.eqDiff3 _ _ _ _ _ ⟨hA _ hty, hA _ hmem, holds_seqIs hA seq, mapped, hA _ hsame⟩
+  | @prpAdp y u lst v p1 p2 hty hmem pair t1 t2 =>
+      obtain ⟨cs, seq, hp⟩ := pair
+      exact hcc.prpAdp p1 p2 _ _ _ _ _ ⟨hA _ hty, hA _ hmem, holds_seqIs hA seq,
+        hp.map (denotTerm i A), hA _ t1, hA _ t2⟩
   | @prpFpLit p x l1 l2 hdecl h1 h2 hne =>
       have u1 := hA _ hdecl
       have u2 := hA _ h1
       have u3 := hA _ h2
       simp only [TripleHolds, denotTerm] at u1 u2 u3
       exact hcc.prpFpLit p _ l1 l2 hne ⟨u1, u2, u3⟩
+
+#print axioms rl_clash_holds_false
 
 /-- **Extension-clash truth-refutation**: a graph carrying an
 `ExtClash` configuration is false under every assignment in every

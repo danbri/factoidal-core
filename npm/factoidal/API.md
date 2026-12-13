@@ -2076,7 +2076,7 @@ certificate checks (`incomplete-search`). Named graphs do not supply axioms
 or declarations to the default graph. The existing whole-dataset RDF 1.2
 term refusal still applies.
 
-Supported logical forms are named atomic subclass/class assertions,
+The Lean source on this branch supports atomic subclass, equivalent-class and class assertions,
 Thing/Nothing, named-individual sameAs/differentFrom, and
 `owl:someValuesFrom` restrictions on an object property with a named class
 (or Thing/Nothing) filler, used as the superclass of `rdfs:subClassOf` or as
@@ -2087,21 +2087,24 @@ declared annotation properties (on IRIs and blank nodes),
 (`owl:Axiom` nodes whose annotated triple is in the graph), and ontology
 headers with `owl:versionIRI`
 (`docs/designissues/2026-10-24-owl-model-certificates.md`). Other
-restrictions, other object/data property axioms, imports and equivalentClass
-are unsupported.
+restrictions, other object/data property axioms, imports and complex
+equivalent-class expressions are unsupported.
 `fuel` (default 20000) bounds the model search (rounds of existential
 expansion) and the certificate checker (saturation rounds). Record:
 `docs/designissues/2026-10-24-owl-model-certificates.md`.
 
 `owlEntails` answers `false` (via `refutation`, reason `countermodel: ...`)
 only when a checked finite model of the premise is not a model of the
-conclusion. Its positive results remain on the separate legacy
-closure/refutation path and do not gain this proof guarantee.
-It reports `true` for closure/refutation results and `null` for unsupported
-conclusions, incomplete search, budget exhaustion or detected punning.
-Its limited punning check is not a general Direct Semantics proof; reader,
-preprocessing and negated-goal soundness remain unfinished for this operation.
-Treat `null` as unresolved, not as the opposite Boolean.
+conclusion. On this branch a positive result needs a structural derivation
+or a checked proof of inconsistency of the premise. The Lean theorem
+`owlEntailsJson_graph` relates either definite JSON field to the
+set-based semantics of the admitted fragment. Unsupported inputs,
+inconclusive searches and detected punning can give `null`. Treat
+that result as unresolved.
+
+The [OWL evidence report](../../docs/20261213-owl-compatibility.md)
+checks the Lean source on loaded graphs. It does not test the published
+npm binary, the JavaScript wrapper or every RDF-to-OWL mapping.
 
 This changes the 0.11.0 verdict contract: earlier versions reported a
 quiescent search as a model or countermodel. Consumers must handle `null`

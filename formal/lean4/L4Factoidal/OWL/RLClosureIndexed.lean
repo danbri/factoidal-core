@@ -805,12 +805,11 @@ def minCard1ComprehensionForS (_s : Store) (d : Triple) : List Triple :=
 def caxAdcToDwForS (s : Store) (d : Triple) : List Triple :=
   if d.p == rdfType && d.o == Term.iri owlAllDisjointClasses then
     (s.withSubjPred d.s owlMembers).flatMap (fun mem =>
-      (listElemsS s mem.o (listFuel s.graph)).flatMap (fun ci =>
-        (asIri ci).flatMap (fun ci' =>
-          (listElemsS s mem.o (listFuel s.graph)).flatMap (fun cj =>
-            (asIri cj).flatMap (fun cj' =>
-              if ci' == cj' then []
-              else [⟨Subject.iri ci', owlDisjointWith, Term.iri cj'⟩])))))
+      (listSeqsS s mem.o (listFuel s.graph)).flatMap (fun cs =>
+        (disjointPairs cs).flatMap (fun pair =>
+          (asIri pair.1).flatMap (fun ci =>
+            (asIri pair.2).map (fun cj =>
+              ⟨Subject.iri ci, owlDisjointWith, Term.iri cj⟩)))))
   else []
 
 /-! ## Section 5 — one round and the loop, over the index -/
@@ -986,55 +985,36 @@ def caxDwAtS (s : Store) (d : Triple) : Bool :=
 def caxAdcAtS (s : Store) (d : Triple) : Bool :=
   if d.p == rdfType && d.o == Term.iri owlAllDisjointClasses then
     (s.withSubjPred d.s owlMembers).any (fun mem =>
-      (listCellsS s mem.o (listFuel s.graph)).any (fun ci =>
-        (listCellsS s mem.o (listFuel s.graph)).any (fun cj =>
-          !(ci == cj) &&
-          (s.withSubjPred ci rdfFirst).any (fun fi =>
-            (s.withSubjPred cj rdfFirst).any (fun fj =>
-              !(fi.o == fj.o) &&
-              (s.withPredObj rdfType fi.o).any (fun u =>
-                s.memB ⟨u.s, rdfType, fj.o⟩))))))
+      (listSeqsS s mem.o (listFuel s.graph)).any (fun cs =>
+        (positionPairs cs).any (fun pair =>
+          (s.withPredObj rdfType pair.1).any (fun u =>
+            s.memB ⟨u.s, rdfType, pair.2⟩))))
   else false
 
 def eqDiff2AtS (s : Store) (d : Triple) : Bool :=
   if d.p == rdfType && d.o == Term.iri owlAllDifferent then
     (s.withSubjPred d.s owlMembers).any (fun mem =>
-      (listCellsS s mem.o (listFuel s.graph)).any (fun ci =>
-        (listCellsS s mem.o (listFuel s.graph)).any (fun cj =>
-          !(ci == cj) &&
-          (s.withSubjPred ci rdfFirst).any (fun fi =>
-            (s.withSubjPred cj rdfFirst).any (fun fj =>
-              !(fi.o == fj.o) &&
-              (asSubject fi.o).any (fun zs =>
-                s.memB ⟨zs, owlSameAs, fj.o⟩))))))
+      (listSeqsS s mem.o (listFuel s.graph)).any (fun cs =>
+        (positionPairs cs).any (fun pair =>
+          (asSubject pair.1).any (fun zs => s.memB ⟨zs, owlSameAs, pair.2⟩))))
   else false
 
 def eqDiff3AtS (s : Store) (d : Triple) : Bool :=
   if d.p == rdfType && d.o == Term.iri owlAllDifferent then
     (s.withSubjPred d.s owlDistinctMembers).any (fun mem =>
-      (listCellsS s mem.o (listFuel s.graph)).any (fun ci =>
-        (listCellsS s mem.o (listFuel s.graph)).any (fun cj =>
-          !(ci == cj) &&
-          (s.withSubjPred ci rdfFirst).any (fun fi =>
-            (s.withSubjPred cj rdfFirst).any (fun fj =>
-              !(fi.o == fj.o) &&
-              (asSubject fi.o).any (fun zs =>
-                s.memB ⟨zs, owlSameAs, fj.o⟩))))))
+      (listSeqsS s mem.o (listFuel s.graph)).any (fun cs =>
+        (positionPairs cs).any (fun pair =>
+          (asSubject pair.1).any (fun zs => s.memB ⟨zs, owlSameAs, pair.2⟩))))
   else false
 
 def prpAdpAtS (s : Store) (d : Triple) : Bool :=
   if d.p == rdfType && d.o == Term.iri owlAllDisjointProperties then
     (s.withSubjPred d.s owlMembers).any (fun mem =>
-      (listCellsS s mem.o (listFuel s.graph)).any (fun ci =>
-        (listCellsS s mem.o (listFuel s.graph)).any (fun cj =>
-          !(ci == cj) &&
-          (s.withSubjPred ci rdfFirst).any (fun fi =>
-            (s.withSubjPred cj rdfFirst).any (fun fj =>
-              !(fi.o == fj.o) &&
-              (asIri fi.o).any (fun p1 =>
-                (asIri fj.o).any (fun p2 =>
-                  (s.withPred p1).any (fun u =>
-                    s.memB ⟨u.s, p2, u.o⟩))))))))
+      (listSeqsS s mem.o (listFuel s.graph)).any (fun cs =>
+        (positionPairs cs).any (fun pair =>
+          (asIri pair.1).any (fun p1 =>
+            (asIri pair.2).any (fun p2 =>
+              (s.withPred p1).any (fun u => s.memB ⟨u.s, p2, u.o⟩))))))
   else false
 
 /-- **prp-fp** over fillers of provably different data values. -/
@@ -1310,7 +1290,7 @@ theorem caxAdcToDwForS_ofGraph (g : Graph) :
     caxAdcToDwForS (Store.ofGraph g) = caxAdcToDwFor g := by
   funext d
   unfold caxAdcToDwForS caxAdcToDwFor
-  rw [listElemsS_ofGraph]
+  rw [listSeqsS_ofGraph]
   rfl
 
 /-- A round's conclusion list over the list-scan store is
@@ -1357,28 +1337,28 @@ theorem stepConclusionsS_ofGraph (g : Graph) :
 theorem caxAdcAtS_ofGraph (g : Graph) : caxAdcAtS (Store.ofGraph g) = caxAdcAt g := by
   funext d
   unfold caxAdcAtS caxAdcAt
-  rw [listCellsS_ofGraph]
+  rw [listSeqsS_ofGraph]
   rfl
 
 theorem eqDiff2AtS_ofGraph (g : Graph) :
     eqDiff2AtS (Store.ofGraph g) = eqDiff2At g := by
   funext d
   unfold eqDiff2AtS eqDiff2At
-  rw [listCellsS_ofGraph]
+  rw [listSeqsS_ofGraph]
   rfl
 
 theorem eqDiff3AtS_ofGraph (g : Graph) :
     eqDiff3AtS (Store.ofGraph g) = eqDiff3At g := by
   funext d
   unfold eqDiff3AtS eqDiff3At
-  rw [listCellsS_ofGraph]
+  rw [listSeqsS_ofGraph]
   rfl
 
 theorem prpAdpAtS_ofGraph (g : Graph) :
     prpAdpAtS (Store.ofGraph g) = prpAdpAt g := by
   funext d
   unfold prpAdpAtS prpAdpAt
-  rw [listCellsS_ofGraph]
+  rw [listSeqsS_ofGraph]
   rfl
 
 theorem clashFromS_ofGraph (g : Graph) : clashFromS (Store.ofGraph g) = clashFrom g := by

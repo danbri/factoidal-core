@@ -149,10 +149,9 @@ def cases : List (String × String × String) := [
     "clash:cls-maxqc2"),
   ("cax-dw", ":A owl:disjointWith :B . :x a :A , :B .", "clash:cax-dw"),
   ("cax-adc", ":y a owl:AllDisjointClasses ; owl:members ( :A :B :C ) . :x a :A , :C .", "clash:cax-adc"),
-  -- the Lean reading of the table's 1 <= i < j <= n: two distinct members,
-  -- so a class listed twice is no clash; the rule set reads it the same way
+  -- The table requires i < j. Both positions can hold the same class.
   ("cax-adc repeated member", ":y a owl:AllDisjointClasses ; owl:members ( :A :A ) . :x a :A .",
-    ":x owl:sameAs :x .")
+    "clash:cax-adc")
 ]
 
 /-- Both checks of one case. -/
@@ -167,8 +166,26 @@ def failing : List String := cases.filterMap fun c => if caseOk c then none else
 
 #guard cases.length == 66
 #guard failing == []
--- no clash on the consistent case
-#guard !clashes owlRlCommon ":y a owl:AllDisjointClasses ; owl:members ( :A :A ) . :x a :A ." "cax-adc"
+-- One position, two alternative readings, or an incomplete prefix cannot
+-- witness a pair. Exercise both the rule text and the Lean table checker.
+private def noPair (body rule : String) : Bool :=
+  agreesTable (ttl body) && !clashes owlRlCommon body rule
+
+#guard noPair ":y a owl:AllDisjointClasses ; owl:members ( :A ) . :x a :A ." "cax-adc"
+#guard noPair ":y a owl:AllDisjointClasses ; owl:members :l . :x a :A , :B .
+  :l rdf:first :C ; rdf:rest ( :A ) , ( :B ) ." "cax-adc"
+#guard noPair ":y a owl:AllDisjointProperties ; owl:members :l . :x :p :z ; :q :z .
+  :l rdf:first :p ; rdf:rest :m . :m rdf:first :q ." "prp-adp"
+#guard noPair ":y a owl:AllDifferent ; owl:members :l . :a owl:sameAs :b .
+  :l rdf:rest ( :a :b ) ." "eq-diff2"
+#guard noPair ":y a owl:AllDifferent ; owl:distinctMembers :l . :a owl:sameAs :b .
+  :l rdf:first :a ; rdf:rest :m . :m rdf:first :b ." "eq-diff3"
+#guard caseOk ("prp-adp repeat",
+  ":y a owl:AllDisjointProperties ; owl:members ( :p :p ) . :x :p :z .", "clash:prp-adp")
+#guard caseOk ("eq-diff2 repeat",
+  ":y a owl:AllDifferent ; owl:members ( :a :a ) .", "clash:eq-diff2")
+#guard caseOk ("eq-diff3 repeat",
+  ":y a owl:AllDifferent ; owl:distinctMembers ( :a :a ) .", "clash:eq-diff3")
 
 /-! ## Class rules need a complete collection witness
 

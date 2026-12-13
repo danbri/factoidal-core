@@ -36,9 +36,10 @@ Each rule carries its table id in a `#` comment. `OwlRlDiff.lean` compares
      nonempty tail licenses the head and its own members.
    * `?l h:allTypes ?y`: `?y` has `rdf:type` every member of the
      well-formed list from cell `?l` to `rdf:nil` (cls-int1);
-   * `?l h:cell ?c`: `?c` is a cell of the list headed by `?l`, for the
-     heads of `owl:members` and `owl:distinctMembers` (the clash rows
-     eq-diff2, eq-diff3, prp-adp, cax-adc).
+   * `?l h:cell ?c` walks a prefix from an `owl:members` or
+     `owl:distinctMembers` head. For eq-diff2, eq-diff3, prp-adp and
+     cax-adc, read one element here and a second on a complete suffix
+     starting at this cell's rest. Positions differ even if terms agree.
    prp-spo2 and prp-key need the whole sequence and a relation of three
    places (the cell, and two individuals) that a SPARQL-RL head cannot
    build without a blank node or a triple term with a variable, and both of
@@ -107,14 +108,14 @@ RULE { h:result h:clash \"eq-diff1\" } WHERE { ?x owl:sameAs ?y . ?x owl:differe
 # eq-diff2 (clash)
 RULE { h:result h:clash \"eq-diff2\" } WHERE {
   ?x rdf:type owl:AllDifferent ; owl:members ?l .
-  ?l h:cell ?ci . ?l h:cell ?cj FILTER(!sameTerm(?ci, ?cj))
-  ?ci rdf:first ?zi . ?cj rdf:first ?zj FILTER(!sameTerm(?zi, ?zj))
+  ?l h:cell ?ci .
+  ?ci rdf:first ?zi ; rdf:rest ?r . ?r h:member ?zj .
   ?zi owl:sameAs ?zj }
 # eq-diff3 (clash)
 RULE { h:result h:clash \"eq-diff3\" } WHERE {
   ?x rdf:type owl:AllDifferent ; owl:distinctMembers ?l .
-  ?l h:cell ?ci . ?l h:cell ?cj FILTER(!sameTerm(?ci, ?cj))
-  ?ci rdf:first ?zi . ?cj rdf:first ?zj FILTER(!sameTerm(?zi, ?zj))
+  ?l h:cell ?ci .
+  ?ci rdf:first ?zi ; rdf:rest ?r . ?r h:member ?zj .
   ?zi owl:sameAs ?zj }
 "
 
@@ -166,8 +167,8 @@ RULE { h:result h:clash \"prp-pdw\" } WHERE {
 # prp-adp (clash)
 RULE { h:result h:clash \"prp-adp\" } WHERE {
   ?x rdf:type owl:AllDisjointProperties ; owl:members ?l .
-  ?l h:cell ?ci . ?l h:cell ?cj FILTER(!sameTerm(?ci, ?cj))
-  ?ci rdf:first ?p1 . ?cj rdf:first ?p2 FILTER(!sameTerm(?p1, ?p2) && isIRI(?p1) && isIRI(?p2))
+  ?l h:cell ?ci .
+  ?ci rdf:first ?p1 ; rdf:rest ?r . ?r h:member ?p2 FILTER(isIRI(?p1) && isIRI(?p2))
   ?u ?p1 ?w . ?u ?p2 ?w }
 # prp-inv1
 RULE { ?y ?p2 ?x } WHERE {
@@ -261,8 +262,8 @@ RULE { h:result h:clash \"cax-dw\" } WHERE { ?c1 owl:disjointWith ?c2 . ?x rdf:t
 # cax-adc (clash)
 RULE { h:result h:clash \"cax-adc\" } WHERE {
   ?y rdf:type owl:AllDisjointClasses ; owl:members ?l .
-  ?l h:cell ?ci . ?l h:cell ?cj FILTER(!sameTerm(?ci, ?cj))
-  ?ci rdf:first ?c1 . ?cj rdf:first ?c2 FILTER(!sameTerm(?c1, ?c2))
+  ?l h:cell ?ci .
+  ?ci rdf:first ?c1 ; rdf:rest ?r . ?r h:member ?c2 .
   ?x rdf:type ?c1 . ?x rdf:type ?c2 }
 "
 
@@ -338,7 +339,7 @@ RULE { ?l h:allTypes ?y } WHERE { ?l rdf:first ?c ; rdf:rest ?r . ?r h:allTypes 
 # h:cell, for eq-diff2, eq-diff3, prp-adp, cax-adc
 RULE { ?l h:cell ?l } WHERE { ?x owl:members ?l FILTER(isIRI(?l) || isBlank(?l)) }
 RULE { ?l h:cell ?l } WHERE { ?x owl:distinctMembers ?l FILTER(isIRI(?l) || isBlank(?l)) }
-RULE { ?l h:cell ?r } WHERE { ?l h:cell ?c . ?c rdf:rest ?r FILTER(isIRI(?r) || isBlank(?r)) }
+RULE { ?l h:cell ?r } WHERE { ?l h:cell ?c . ?c rdf:first ?e ; rdf:rest ?r FILTER(isIRI(?r) || isBlank(?r)) }
 "
 
 /-! ## prp-spo2 and prp-key, unrolled (decision 2) -/

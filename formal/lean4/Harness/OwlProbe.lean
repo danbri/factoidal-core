@@ -193,6 +193,9 @@ import L4Factoidal.RDF.Isomorphism
 import L4Factoidal.Syntax.RdfXml
 import L4Factoidal.JSON.Parser
 import Harness.Common
+import Harness.OwlChecked
+import Harness.OwlOptions
+import L4Factoidal.RDF.GraphSet
 import Harness.Fixtures
 import L4Factoidal.SPARQLRL.OwlRlDiff
 
@@ -264,6 +267,7 @@ structure Case where
   /-- Fragments of `test:profile` (`EL`, `QL`, `RL`; OWL 2 Conformance
       3.2.6). Read for REPORTING only: no verdict depends on it. -/
   profiles      : List String := []
+  exclusions    : List (String × String) := []
   /-- `test:rdfXmlInputOntology` on the case itself: the document of a
       case that has no premise (`WebOnt-imports-004` and its siblings),
       the way an import wrapper node carries the imported document. -/
@@ -333,7 +337,35 @@ def readImportDoc (attrs : List Attribute) (kids : List Node) : Option ImportDoc
   | some o => return some { wrapper := w, ontIri := o, text := text }
   | none   => return none
 
-/-- One catalog: its cases and its import wrapper nodes. -/
+/-- The vendored RDF/XML catalogues encode explicit exclusions as
+sibling owl:NegativePropertyAssertion elements. Their order relative to
+the test individual is immaterial. Only the test vocabulary is read. -/
+private def exclusion (tag : String) (kids : List Node) : Option (String × String × String) := do
+  guard (localName tag == "NegativePropertyAssertion")
+  let resource := fun (name : String) => kids.findSome? fun
+    | .element t a _ => if localName t == name then attrValue a "rdf:resource" else none
+    | _ => none
+  let src ← resource "sourceIndividual"
+  let key ← resource "assertionProperty"
+  let obj ← resource "targetIndividual"
+  let ns := "http://www.w3.org/2007/OWL/testOntology#"
+  guard (key.startsWith ns && obj.startsWith ns)
+  return (src, fragmentOf key, fragmentOf obj)
+
+def Case.facet (c : Case) (key value : String) : L4Factoidal.OWL.Conformance.Annotation :=
+  let stated := match key with
+    | "profile" => c.profiles
+    | "species" => c.species
+    | "semantics" => c.semantics
+    | _ => []
+  L4Factoidal.OWL.Conformance.annotation (stated.contains value) (c.exclusions.contains (key, value))
+
+#guard (Case.facet {} "profile" "RL") == .missing
+#guard (Case.facet {exclusions := [("profile", "RL")]} "profile" "RL") == .negative
+#guard (Case.facet {profiles := ["EL", "QL"]} "profile" "QL") == .positive
+#guard (Case.facet {profiles := ["EL"], exclusions := [("profile", "EL")]}
+  "profile" "EL") == .conflict
+
 structure Catalog where
   cases   : List Case
   imports : List ImportDoc
@@ -349,8 +381,25 @@ def readCatalog (path : System.FilePath) : IO (Option Catalog) := do
       return none
   | .ok doc =>
       let els := elementsOfAux doc.root
-      let cases := els.filterMap (fun (tag, attrs, kids) =>
-        if localName tag == "TestCase" then some (readCase attrs kids) else none)
+      let negatives := els.filterMap (fun (tag, _, kids) => exclusion tag kids)
+      let cases := els.filterMap fun (tag, attrs, kids) => do
+        guard (localName tag == "TestCase")
+        let c := readCase attrs kids
+        let exclusions := negatives.filterMap fun (src, fact) =>
+          if src == c.iri then some fact else none
+        return { c with
+          exclusions := exclusions.eraseDups, types := c.types.eraseDups,
+          species := c.species.eraseDups, semantics := c.semantics.eraseDups,
+          status := c.status.eraseDups, profiles := c.profiles.eraseDups,
+          normSyntax := c.normSyntax.eraseDups, imports := c.imports.eraseDups}
+      if cases.isEmpty then
+        IO.eprintln s!"Empty catalogue {path}"
+        return none
+      if cases.any (fun c => c.iri.isEmpty || c.id.isEmpty) ||
+          (cases.map (·.iri)).eraseDups.length != cases.length ||
+          (cases.map (·.id)).eraseDups.length != cases.length then
+        IO.eprintln s!"Missing or duplicate test identity in {path}"
+        return none
       let imports := els.filterMap (fun (tag, attrs, kids) =>
         if localName tag == "TestCase" then none else readImportDoc attrs kids)
       return some { cases := cases, imports := imports }
@@ -1643,14 +1692,9 @@ species {f.species}, in scope {if scope.inScope f then "yes" else "no"}{note}"
 Printed once per run, after the totals. -/
 def scopeLines (tag : String) : Scope → List String
   | .rlProfile =>
-      [s!"SCOPE [{tag}]: an IN-SCOPE line counts the units of cases with status Approved that \
-are annotated test:profile RL. Only those units are inside the claim of this regime.",
-       s!"SCOPE [{tag}]: the OWL 2 RL closure is complete for OWL 2 RL ontologies only \
-(OWL 2 Conformance 2.2.1, 3.2.6). A unit outside the claim can fail by design, and its failure \
-is not a defect of the closure. Every unit stays counted in the other lines.",
-       s!"SCOPE [{tag}]: a TOTAL line adds catalogs that overlap, and it includes units outside the \
-claim. For the RL conformance number, read the profile-RL.rdf lines: the IN-SCOPE line for the \
-Approved units, and the line without a split for all units."]
+      [s!"SCOPE [{tag}]: IN-SCOPE selects Approved units labelled RL. This is a fixture subset.",
+       s!"SCOPE [{tag}]: an OWL 2 RL checker takes Full inputs (§2.2.1). No completeness claim follows.",
+       s!"SCOPE [{tag}]: TOTAL adds overlapping catalogues. Use all.rdf for unique units."]
   | .directDl =>
       [s!"SCOPE [{tag}]: an IN-SCOPE line counts the units of cases with status Approved, species DL \
 and semantics DIRECT. The OWL 2 DL entailment checker takes OWL 2 DL documents \
@@ -2584,8 +2628,9 @@ closures_with_comprehension_witness={r.measure.witnessClosures} wall_ms={r.wallM
   return r
 
 /-- The species verdict of a case against its annotation. -/
-def judgeSpecies (cat : Catalog) (c : Case) : Harness.Outcome × List String :=
-  let expectDl := c.species.contains "DL"
+def judgeSpecies (cat : Catalog) (c : Case) : Harness.Outcome × List String := Id.run do
+  let some expectDl := (c.facet "species" "DL").expected?
+    | return (.unsupported "missing or contradictory DL annotation", [])
   match speciesDocs cat c with
   | .error e =>
       if e.startsWith "unsupported:" then (.unsupported (e.drop 13).toString, [])
@@ -2608,6 +2653,7 @@ premise (and of the conclusion, when there is one). `none` when the case
 has no functional-syntax premise. This is a second, independent input to
 `SyntaxDL` for every case that has two syntaxes. -/
 def judgeSpeciesFs (c : Case) : Option (Harness.Outcome × List String) :=
+  if (c.facet "species" "DL").expected?.isNone then none else
   match c.fsPremiseText with
   | none => none
   | some ftxt =>
@@ -2741,10 +2787,9 @@ tests/local-overrides/ and close {issue}"
 
 /-! ## Profile identification (`--profile-id`)
 
-OWL 2 Conformance section 3.2.5 (Profile Identification Tests) and the
-`test:profile` annotation: a case typed `ProfileIdentificationTest` is in
-OWL 2 EL, QL or RL exactly when it carries `test:profile` for that
-profile. The verdict of the built-in engine for one profile:
+OWL 2 Conformance §3.2.6. Only explicit positive or negative profile
+assertions supply an expected result. Record missing metadata separately.
+The built-in engine checks both conditions for a profile.
 
 1. the case's documents are an OWL 2 DL ontology (`SyntaxDL`, the
    verdict `--species` scores), because every profile is a subset of
@@ -2833,6 +2878,9 @@ def runProfileId (name : String) (cat : Catalog) (verbose : Bool) : IO Nat := do
   let mut scores : List ProfScore := profileNames.map fun _ => {}
   let mut scoresIn : List ProfScore := profileNames.map fun _ => {}
   let mut scoresOut : List ProfScore := profileNames.map fun _ => {}
+  let mut conflicts := 0
+  let mut unlabelled := 0
+  let mut labelled := 0
   let mut fsSame := 0
   let mut fsDiff := 0
   let mut bad := 0
@@ -2841,7 +2889,18 @@ def runProfileId (name : String) (cat : Catalog) (verbose : Bool) : IO Nat := do
       let r := judgeProfiles cat c
       let mut k := 0
       for pn in profileNames do
-        let expect := c.profiles.contains pn
+        let facet := c.facet "profile" pn
+        let some expect := facet.expected? | do
+          if facet == .conflict then
+            conflicts := conflicts + 1
+            IO.println s!"CONFLICT {c.id} [profile {pn}]"
+            bad := bad + 1
+          else
+            IO.println s!"UNLABELLED {c.id} [profile {pn}]"
+            unlabelled := unlabelled + 1
+          k := k + 1
+          continue
+        labelled := labelled + 1
         let label := s!"{c.id} [profile {pn}]"
         let bump (l : List ProfScore) (f : ProfScore → ProfScore) (i : Nat) : List ProfScore :=
           l.mapIdx fun j s => if j == i then f s else s
@@ -2889,7 +2948,8 @@ functional-style documents {fs} (EL, QL, RL)"
     k := k + 1
   IO.println s!"{name} profile verdicts, RDF graph against functional-style documents: \
 {fsSame} same, {fsDiff} different"
-  return bad + fsDiff
+  IO.println s!"PROFILE EXPECTATIONS {name}: {labelled} labelled, {unlabelled} unlabelled, {conflicts} conflicting"
+  return bad + fsDiff + (if labelled == 0 then 1 else 0)
 
 /-! ## Census (kept from the first version) -/
 
@@ -2920,6 +2980,77 @@ def engineSelfCheck : (Bool × Bool) :=
   let cl := closure g 3
   (memB cl ⟨.iri x, rdfType, .iri b⟩, memB cl ⟨.iri x, rdfType, .iri c⟩)
 
+/-! ## Checked Direct Semantics
+
+Use the API's definite Boolean, Unknown and Error outcomes directly.
+The catalogue's expected polarity is read only after the response.
+Keep one machine-readable row per case and test type.
+-/
+
+namespace Checked
+open L4Factoidal.OWL.Conformance L4Factoidal.JSON
+
+private def reason (j : Json) : String :=
+  (j.getString? "error" <|> j.getString? "reason").getD ""
+
+private def ask (cat : Catalog) (c : Case) (t : L4Factoidal.OWL.Conformance.Task)
+    (fuel : Nat) : Answer × String :=
+  match premiseGraph cat c with
+  | .error e => (.error, e.line "premise")
+  | .ok g =>
+    match if t.isEntailment then rbGoalDoc c (t == .negative) else .ok [] with
+    | .error e => (.error, e)
+    | .ok goal =>
+      let j := Harness.OwlChecked.response t (Graph.toSet g) (Graph.toSet goal) fuel
+      (Harness.OwlChecked.answer t j, reason j)
+
+private def label : Answer → String
+  | .definite true => "true"
+  | .definite false => "false"
+  | .unknown => "unknown"
+  | .error => "error"
+
+def summary (name : String) (s : Score) : String :=
+  s!"{name}: {s.correct} correct, {s.wrong} wrong, {s.unknown} unknown, {s.error} error (out of {s.total})"
+
+def run (dir : System.FilePath) (file : String) (ids : List String) (fuel : Nat) : IO UInt32 := do
+  let path := dir / file
+  unless ← path.pathExists do
+    IO.eprintln s!"Missing catalogue {path}"
+    return 2
+  let some cat ← readCatalog path | return 2
+  let mut total : Score := {}
+  let mut approved : Score := {}
+  let mut seen := []
+  for c in cat.cases do
+    if !ids.isEmpty && !ids.contains c.id then continue
+    if !(c.semantics.contains "DIRECT" && c.species.contains "DL") then continue
+    if let some e := rdfXmlPremiseDefect? c then IO.println (fixtureDefectLine c e)
+    for t in tasks do
+      if !(c.types.contains t.tag) then continue
+      if (seen : List (String × String)).contains (c.id, t.tag) then
+        IO.eprintln s!"Duplicate checked unit {c.id} {t.tag}"
+        return 2
+      seen := (c.id, t.tag) :: seen
+      let (a, detail) := ask cat c t fuel
+      let outcome := assess t a
+      total := total.bump outcome
+      if statusOf c == "Approved" then approved := approved.bump outcome
+      let row := Json.object [
+        ("catalogue", .string file), ("iri", .string c.iri), ("id", .string c.id),
+        ("type", .string t.tag), ("status", .string (statusOf c)),
+        ("profiles", .array (c.profiles.map Json.string)), ("expected", .bool t.expected),
+        ("answer", .string (label a)), ("reason", .string detail)]
+      IO.println s!"CHECKED-UNIT {row.toString}"
+  IO.println (summary "CHECKED DIRECT DL" total)
+  IO.println (summary "CHECKED DIRECT DL Approved" approved)
+  if total.total == 0 || ids.any (fun id => !seen.any (fun p => p.1 == id)) then
+    IO.eprintln "Selection contains no applicable reasoning unit for a requested case"
+    return 2
+  return if total.perfect then 0 else 1
+
+end Checked
+
 def catalogs : List String :=
   ["profile-RL.rdf", "profile-EL.rdf", "profile-QL.rdf",
    "type-positive-entailment.rdf", "type-inconsistency.rdf",
@@ -2928,6 +3059,8 @@ def catalogs : List String :=
 /-! ## Main -/
 
 structure Opts where
+  checked : Bool := false
+  checkedFuel : Nat := 20000
   dir     : String := "../../third_party/testing/owl"
   only    : List String := []
   capMs   : Nat := 30000
@@ -2992,36 +3125,32 @@ structure Opts where
   /-- `--srl-max N`: skip premises of more than N triples in `--srl-diff`. -/
   srlMax : Nat := 5000
 
-def parseArgs : List String → Opts → Opts
-  | [], o => o
-  | "--cap-ms" :: n :: rest, o => parseArgs rest { o with capMs := n.toNat!.max 1 }
-  | "-v" :: rest, o => parseArgs rest { o with verbose := true }
-  | "--dir" :: d :: rest, o => parseArgs rest { o with dir := d }
-  | "--profile" :: rest, o => parseArgs rest { o with profile := true }
-  | "--trace" :: rest, o => parseArgs rest { o with trace := true }
-  | "--species" :: rest, o => parseArgs rest { o with species := true }
-  | "--profile-id" :: rest, o => parseArgs rest { o with profileId := true }
-  | "--syntax" :: rest, o => parseArgs rest { o with species := true }
-  | "--fs-input" :: rest, o => parseArgs rest { o with fsInput := true }
-  | "--rdf-based" :: rest, o => parseArgs rest { o with rdfBased := true }
-  | "--srl-diff" :: rest, o => parseArgs rest { o with srlDiff := true }
-  | "--srl-max" :: n :: rest, o => parseArgs rest { o with srlMax := n.toNat! }
-  | "--slow-ms" :: n :: rest, o => parseArgs rest { o with slowMs := n.toNat! }
-  | "--case" :: c :: rest, o => parseArgs rest { o with cases := o.cases ++ [c] }
-  | "--rounds" :: n :: rest, o => parseArgs rest { o with rounds := n.toNat!.max 1 }
-  | "--indexed-only" :: rest, o => parseArgs rest { o with indexedOnly := true }
-  | "--dl" :: rest, o => parseArgs rest { o with regime := Regime.dl }
-  | "--rl-refute" :: rest, o => parseArgs rest { o with regime := Regime.rlRefute }
-  | "--tbox-census" :: rest, o =>
-      parseArgs rest { o with tboxCensus := true, regime := Regime.dl }
-  | "--strict-match" :: rest, o => parseArgs rest { o with strictMatch := true }
-  | "--wildcard-match" :: rest, o => parseArgs rest { o with strictMatch := false }
-  | "--refute-ms" :: n :: rest, o => parseArgs rest { o with refuteMs := n.toNat!.max 1 }
-  | "--refute-budget" :: n :: rest, o =>
-      parseArgs rest { o with refuteBudget := n.toNat!.max 1 }
-  | a :: rest, o =>
-      if a.endsWith ".rdf" then parseArgs rest { o with only := o.only ++ [a] }
-      else parseArgs rest { o with dir := a }
+/-- Only validated arguments reach the dispatcher. The option catalogue
+provides the values and the selected operation, including aliases. -/
+def options (s : Harness.OwlOptions.Selection) : Opts :=
+  let op := s.operation
+  let n := fun key fallback => ((s.arg? key).bind String.toNat?).getD fallback
+  let defaults : Opts := {}
+  { checked := op == .checked, checkedFuel := n "--checked-fuel" defaults.checkedFuel,
+    dir := (s.arg? "--dir").getD defaults.dir, only := s.files.reverse,
+    cases := s.values.reverse.filterMap fun (k,v) => if k == "--case" then some v else none
+    capMs := n "--cap-ms" defaults.capMs, verbose := s.has "-v",
+    profile := op == .timing, trace := op == .trace, species := op == .species,
+    profileId := op == .profiles, fsInput := op == .functional, rdfBased := op == .rdfBased,
+    srlDiff := op == .srl, srlMax := n "--srl-max" defaults.srlMax,
+    slowMs := n "--slow-ms" defaults.slowMs, rounds := n "--rounds" defaults.rounds,
+    indexedOnly := s.has "--indexed-only", tboxCensus := op == .census,
+    regime := if s.has "--dl" || op == .census then .dl
+              else if s.has "--rl-refute" then .rlRefute else .rl,
+    strictMatch := !s.has "--wildcard-match",
+    refuteMs := n "--refute-ms" defaults.refuteMs,
+    refuteBudget := n "--refute-budget" defaults.refuteBudget }
+
+#guard (options {}).refuteBudget == 64 && (options {}).refuteMs == 20000
+#guard (options {}).checkedFuel == 20000 && (options {}).capMs == 30000
+#guard (options {}).rounds == 3 && (options {}).srlMax == 5000 && (options {}).slowMs == 0
+#guard ((Harness.OwlOptions.parse ["--case","A","--case","B","--syntax","all.rdf"]).toOption.map
+  fun s => ((options s).cases, (options s).species, (options s).only)) == some (["A","B"],true,["all.rdf"])
 
 /-- The store-parameterised rows of `RLClosureIndexed.conclusionsListS`,
 named, in that list's order. -/
@@ -3720,34 +3849,27 @@ def srlDiffMain (o : Opts) : IO UInt32 := do
   return (if bad then 1 else 0)
 
 def main (args : List String) : IO UInt32 := do
-  let o := parseArgs args {}
+  if args == ["--capabilities"] then
+    IO.println (Harness.OwlOptions.capabilities closureFuel rbRounds defaultCertMs).toString
+    return 0
+  let selection ← match Harness.OwlOptions.parse args with
+    | .error msg => IO.eprintln msg *> pure none
+    | .ok s => pure (some s)
+  let some s := selection | return 2
+  let o := options s
   let dir : System.FilePath := o.dir
-  IO.println "Lean OWL 2 RL/RDF probe — corpus census + closure run"
-  IO.println s!"corpus dir: {dir}  closure fuel: {closureFuel}  per-closure cap: {o.capMs} ms"
-  IO.println (if o.regime.refuter then
-    s!"regime: {o.regime.describe}, refuter budget {o.refuteBudget}"
-  else s!"regime: {o.regime.describe}")
-  if o.regime.refuter then
-    IO.println "TWO SCORE LINES ARE REPORTED, and they support different claims."
-    IO.println "  [closure alone]          — what the OWL 2 RL closure derives on its"
-    IO.println "                             own. This is the number the RL profile's"
-    IO.println "                             sound-and-complete consequence-operator"
-    IO.println "                             claim is about. Publish this one as"
-    IO.println "                             OWL 2 RL conformance."
-    IO.println "  [closure or refutation]  — the same units, with a tableau refutation"
-    IO.println "                             of premise plus negated conclusion allowed"
-    IO.println "                             to decide a unit the closure did not. A"
-    IO.println "                             different decision procedure with a"
-    IO.println "                             different completeness claim; conforming"
-    IO.println "                             under the model-theoretic definition of"
-    IO.println "                             the OWL 2 conformance tests, but NOT an"
-    IO.println "                             RL-profile number."
-    IO.println "  Every unit the two disagree on is printed as DECIDED-BY-REFUTER or"
-    IO.println "  REFUTER-FLIPPED-TO-FAIL, so the split is readable per unit."
-
-  IO.println (if o.strictMatch then
-    "conclusion matching: single blank-node mapping (interpolation lemma)"
-  else "conclusion matching: per-triple blank-node wildcard (SUPERSEDED — this over-reports; see 2026-09-04-owl-conclusion-matching.md)")
+  if o.checked then return ← Checked.run dir (o.only.headD "all.rdf") o.cases o.checkedFuel
+  IO.println s!"OWL 2 (2012) operation {s.operation.label}, corpus {dir}"
+  if s.operation == .reasoning || o.fsInput then
+    IO.println s!"regime: {o.regime.describe}, closure fuel {closureFuel}, cap {o.capMs} ms"
+    if o.regime.refuter then
+      IO.println s!"refuter budget {o.refuteBudget}, per-call cap {o.refuteMs} ms"
+      IO.println "Closure alone excludes refutation but includes any selected materialisation."
+    IO.println "Experimental scores include consistency and non-entailment by absence of a refutation."
+    IO.println "Use --checked-direct to require a proof or model for a definite Direct answer."
+  if s.operation == .reasoning || o.fsInput || o.rdfBased then
+    IO.println (if o.strictMatch then "conclusion matching: single blank-node mapping"
+      else "DIAGNOSTIC ONLY: per-triple wildcard matching over-reports entailments.")
   let (scoOk, unrelatedAbsent) := engineSelfCheck
   IO.println s!"engine self-check: cax-sco fires = {scoOk}, \
 unrelated triple absent = {!unrelatedAbsent}"
@@ -3828,7 +3950,15 @@ refuter could not state the question), {totalM.peBudget} exhausted the tableau b
   for l in scopeLines totalTag totalScope do IO.println l
   for f in notRead do
     IO.println s!"  catalog not read: {f}"
-  return (if notRead.isEmpty && scoOk && total.fail == 0 then 0 else 1)
+  let selectedUnits := allUnits.filter fun (f, _) => totalScope.inScope f
+  let absence := selectedUnits.filter fun (f, result) =>
+    (f.ty == "ConsistencyTest" || f.ty == "NegativeEntailmentTest") &&
+      (match result with | .pass => true | _ => false)
+  IO.println s!"IN-SCOPE EVIDENCE [{totalTag}]: {absence.length} consistency or negative matches without a required model"
+  let missing := o.cases.filter fun id => !allUnits.any (fun (f, _) => f.caseId == id)
+  for id in missing do IO.eprintln s!"No reasoning unit for {id}"
+  return (if notRead.isEmpty && missing.isEmpty && scoOk && !unrelatedAbsent &&
+             total.total > 0 && total.pass == total.total then 0 else 1)
 
 end OwlProbe
 

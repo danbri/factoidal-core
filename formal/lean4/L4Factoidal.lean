@@ -271,6 +271,9 @@ import L4Factoidal.OWL.TableauTests
 import L4Factoidal.OWL.DirectCert
 import L4Factoidal.OWL.CertifiedDecision
 import L4Factoidal.OWL.AtomicDirect
+import L4Factoidal.OWL.Conformance
+import L4Factoidal.OWL.AtomicEquality
+import L4Factoidal.Standards.CoreTests
 import L4Factoidal.OWL.AtomicModel
 import L4Factoidal.OWL.AtomicGraphSemantics
 import L4Factoidal.OWL.AtomicEntailment

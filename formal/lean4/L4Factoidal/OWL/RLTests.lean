@@ -399,7 +399,7 @@ private def gDiff2 : Graph :=
 #guard detectClash gDiff2
 -- The same list without the owl:sameAs edge is not a clash, and stays
 -- consistent through the closure (eq-ref's reflexive owl:sameAs
--- triples do not fire the row: its member pair must be DISTINCT).
+-- triples do not relate the two values at these positions).
 private def gDiff2Ok : Graph :=
   [⟨S iW, rdfType, O owlAllDifferent⟩, ⟨S iW, owlMembers, O lc1⟩,
    ⟨S lc1, rdfFirst, O iX⟩, ⟨S lc1, rdfRest, O lc2⟩,
@@ -449,6 +449,48 @@ private def gAdp : Graph :=
    ⟨S lc1, rdfFirst, O pP⟩, ⟨S lc1, rdfRest, O lc2⟩,
    ⟨S lc2, rdfFirst, O pQ⟩, ⟨S lc2, rdfRest, O rdfNil⟩,
    ⟨S iX, pP, O iY⟩, ⟨S iX, pQ, O iZ⟩]
+
+/-! Tables 4, 5 and 7 require i < j in one complete LIST reading.
+A repeated member in two positions counts. A dangling list and two
+alternative branches cannot supply such a witness. -/
+private def adcD : Triple := ⟨S iW, rdfType, O owlAllDisjointClasses⟩
+private def pairList (clause link x y : WfIri) : Graph :=
+  [⟨S iW, rdfType, O clause⟩, ⟨S iW, link, O lc1⟩,
+   ⟨S lc1, rdfFirst, O x⟩, ⟨S lc1, rdfRest, O lc2⟩, ⟨S lc2, rdfFirst, O y⟩]
+private def nilEnd : Graph := [⟨S lc2, rdfRest, O rdfNil⟩]
+private def typedAB : Graph := [⟨S iX, rdfType, O cA⟩, ⟨S iX, rdfType, O cB⟩]
+private def dangling := pairList owlAllDisjointClasses owlMembers cA cB ++ typedAB
+private def fork : Graph :=
+  [adcD, ⟨S iW, owlMembers, O lc1⟩, ⟨S lc1, rdfFirst, O cC⟩,
+   ⟨S lc1, rdfRest, O lc2⟩, ⟨S lc1, rdfRest, O iZ⟩,
+   ⟨S lc2, rdfFirst, O cA⟩, ⟨S lc2, rdfRest, O rdfNil⟩,
+   ⟨S iZ, rdfFirst, O cB⟩, ⟨S iZ, rdfRest, O rdfNil⟩] ++ typedAB
+private def repeats := pairList owlAllDisjointClasses owlMembers cA cA ++ nilEnd ++ typedAB
+#guard !detectClash dangling
+#guard !detectClash fork
+#guard !memB (caxAdcToDwFor fork adcD) ⟨S cA, owlDisjointWith, O cB⟩
+#guard !memB (caxAdcToDwFor dangling adcD) ⟨S cA, owlDisjointWith, O cB⟩
+#guard detectClash repeats
+#guard detectClash (pairList owlAllDifferent owlMembers iX iX ++ nilEnd ++ [⟨S iX, owlSameAs, O iX⟩])
+#guard detectClash (pairList owlAllDifferent owlDistinctMembers iX iX ++ nilEnd ++ [⟨S iX, owlSameAs, O iX⟩])
+#guard detectClash (pairList owlAllDisjointProperties owlMembers pP pP ++ nilEnd ++ [⟨S iX, pP, O iY⟩])
+#guard detectClash (dangling ++ nilEnd)
+#guard memB (caxAdcToDwFor (dangling ++ nilEnd) adcD) ⟨S cA, owlDisjointWith, O cB⟩
+#guard memB (caxAdcToDwFor (dangling ++ nilEnd) adcD) ⟨S cB, owlDisjointWith, O cA⟩
+#guard memB (caxAdcToDwFor repeats adcD) ⟨S cA, owlDisjointWith, O cA⟩
+#guard !detectClash (fork.reverse ++ fork)
+#guard !detectClashI (Index.ofGraph fork)
+#guard !detectClashI (Index.ofGraph dangling)
+#guard detectClashI (Index.ofGraph repeats)
+
+-- The class and individual positions do not require named resources.
+private def anonymousPair : Graph :=
+  [⟨S iW, owlMembers, O lc1⟩, ⟨S lc1, rdfFirst, .bnode "a"⟩,
+   ⟨S lc1, rdfRest, O lc2⟩, ⟨S lc2, rdfFirst, .bnode "b"⟩] ++ nilEnd
+#guard detectClash ([adcD, ⟨S iX, rdfType, .bnode "a"⟩,
+  ⟨S iX, rdfType, .bnode "b"⟩] ++ anonymousPair)
+#guard detectClash ([⟨S iW, rdfType, O owlAllDifferent⟩,
+  ⟨.bnode "a", owlSameAs, .bnode "b"⟩] ++ anonymousPair)
 
 -- A graph with no clash row satisfied is consistent, closure and all.
 #guard !inconsistent gSco 3

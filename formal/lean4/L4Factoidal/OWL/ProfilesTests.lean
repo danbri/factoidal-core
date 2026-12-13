@@ -2,11 +2,13 @@
 L4Factoidal.OWL.ProfilesTests — the profile checkers and the reverse
 mapping on small ontologies.
 
-Each ontology is written in the functional-style syntax and read twice:
+The round-trip examples are written in the functional-style syntax and read twice:
 as parsed (`FS.parseOntology`), and through its RDF graph
 (`FS.parseFunctionalSyntax`, then `Struct.FromRdf.ontologyOfGraph`). The
 guards state the three verdicts (EL, QL, RL) and that the two readings
-give the same verdicts and the same axiom kinds.
+give the same verdicts and the same axiom kinds. The final section
+exercises the structural grammar directly, including malformed trees
+that a parser could refuse to construct.
 -/
 import L4Factoidal.OWL.Profiles
 import L4Factoidal.OWL.StructureFromRdf
@@ -130,5 +132,89 @@ def both (body : String) : Option (List Bool) :=
 -- ... also through a super-property of the last property.
 #guard direct "SubObjectPropertyOf(ObjectPropertyChain(:p :q) :r) ObjectPropertyRange(:r :A) \
                SubObjectPropertyOf(:q :p) ObjectPropertyRange(:p :A)" == some [true, false, true]
+
+-- Reordering an intersection at the chain tail leaves the range unchanged.
+#guard direct "SubObjectPropertyOf(ObjectPropertyChain(:p :q) :r) \
+               ObjectPropertyRange(:r ObjectIntersectionOf(:A :B)) \
+               ObjectPropertyRange(:q ObjectIntersectionOf(:B :A))" == some [true, false, true]
+#guard direct "SubObjectPropertyOf(ObjectPropertyChain(:p :q) :r) \
+               ObjectPropertyRange(:r ObjectIntersectionOf(:A :B)) \
+               ObjectPropertyRange(:q ObjectIntersectionOf(:B :C))" == some [false, false, true]
+
+/-! ### Complete grammars, OWL 2 Profiles §6
+
+The structural data types carry lists, so the checker must enforce
+the operand count even when called independently of the parser. -/
+
+namespace Grammar
+
+open L4Factoidal.RDF
+
+
+private def a : WfIri := ⟨"urn:a", rfl⟩
+private def b : WfIri := ⟨"urn:b", rfl⟩
+private def x : ClassExpr := .cls a
+private def d : DataRange := .datatype xsdString
+
+#guard !elCE (.intersection [])
+#guard !elCE (.intersection [x])
+#guard !qlSuper (.intersection [x])
+#guard !rlSub (.intersection [x])
+#guard !rlSub (.union [x])
+#guard !rlSuper (.intersection [])
+#guard !rlEquiv (.intersection [x])
+#guard !rlSub (.oneOf [])
+#guard !elCE (.dataSomeValuesFrom [] d)
+#guard !qlSub (.dataSomeValuesFrom [a,b] d)
+#guard !qlSuper (.dataSomeValuesFrom [] d)
+#guard !rlSub (.dataSomeValuesFrom [] d)
+#guard !rlSuper (.dataAllValuesFrom [] d)
+#guard !rlDR (.intersection [d])
+#guard !elAxiom (.subObjectPropertyOf [] (.chain []) (.prop a))
+#guard !rlAxiom (.subObjectPropertyOf [] (.chain [.prop b]) (.prop a))
+#guard !rlAxiom (.equivalentClasses [] [x])
+#guard !qlAxiom (.differentIndividuals [] [.named a])
+#guard !elAxiom (.disjointClasses [] [x])
+#guard !rlAxiom (.sameIndividual [] [])
+#guard !qlAxiom (.equivalentObjectProperties [] [.prop a])
+#guard !elAxiom (.equivalentDataProperties [] [a])
+#guard !rlAxiom (.disjointDataProperties [] [a])
+#guard !elAxiom (.declaration [] .datatype xsdBoolean)
+#guard !qlAxiom (.declaration [] .datatype ⟨"http://www.w3.org/2001/XMLSchema#int",rfl⟩)
+#guard !rlAxiom (.declaration [] .objectProperty
+  ⟨"http://www.w3.org/2002/07/owl#topObjectProperty", rfl⟩)
+
+-- The minimum valid lengths. Repeated operands count at the syntax level.
+#guard elCE (.intersection [x,x])
+#guard qlSuper (.intersection [x,x])
+#guard rlSub (.union [x,x])
+#guard rlSub (.oneOf [.named a])
+#guard drOk elDatatypes true (.intersection [d,d])
+#guard !drOk qlDatatypes false (.intersection [d,.intersection [d]])
+#guard qlSuper (.dataSomeValuesFrom [a] d)
+#guard qlSub (.dataSomeValuesFrom [a] d)
+#guard elCE (.dataSomeValuesFrom [a,b] d)
+#guard rlSuper (.dataAllValuesFrom [a,b] d)
+#guard rlSub (.dataSomeValuesFrom [a,b] d)
+#guard elAxiom (.subObjectPropertyOf [] (.chain [.prop a,.prop b]) (.prop a))
+#guard qlAxiom (.differentIndividuals [] [.named a,.named b])
+#guard rlAxiom (.sameIndividual [] [.named a,.named b])
+#guard rlAxiom (.equivalentClasses [] [x,.cls b])
+#guard elAxiom (.equivalentDataProperties [] [a,b])
+#guard qlAxiom (.equivalentObjectProperties [] [.prop a,.prop b])
+#guard rlAxiom (.disjointDataProperties [] [a,b])
+#guard elAxiom (.declaration [] .datatype xsdString)
+#guard qlAxiom (.declaration [] .datatype a)
+#guard rlAxiom (.declaration [] .datatype xsdBoolean)
+#guard rlAxiom (.declaration [] .objectProperty b)
+
+-- Data intersections are unordered. The arguments to DataSomeValuesFrom
+-- form a tuple, so swapping the properties changes the expression.
+private def e : DataRange := .datatype ⟨"http://www.w3.org/2001/XMLSchema#integer",rfl⟩
+#guard (drKey (.intersection [d,e])).isSome
+#guard drKey (.intersection [d,e]) == drKey (.intersection [e,d])
+#guard ceKey (.dataSomeValuesFrom [a,b] d) != ceKey (.dataSomeValuesFrom [b,a] d)
+
+end Grammar
 
 end L4Factoidal.OWL.ProfilesTests
