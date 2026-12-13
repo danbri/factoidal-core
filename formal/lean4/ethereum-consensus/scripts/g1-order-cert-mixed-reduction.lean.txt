@@ -1,0 +1,48 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: executable refinement. Says: the actual finite mixed-add guard
+preserves the zero H and (when H is zero) zero T branches under divisor
+reduction; the opposite branch also reduces to S+Y=0.
+Does not say: the output coordinates refine the curve group law. -/
+theorem g1_order_cert_reduce_mixed (a : Projective) (q : AffinePoint) (d : Nat)
+    (hd : d ∣ modulus) (hd1 : 1 < d) (hz : a.z ≠ 0)
+    (hg : traceMixedGuard a q = true) :
+    let s := mulF q.y (mulF (sq a.z) a.z)
+    let h := subF (mulF q.x (sq a.z)) a.x
+    let t := subF s a.y
+    (h = 0 ↔ h%d = 0) ∧
+    (h = 0 → (t = 0 ↔ t%d = 0)) ∧
+    (h = 0 → t ≠ 0 → (s%d + a.y%d)%d = 0) := by
+  let s := mulF q.y (mulF (sq a.z) a.z)
+  let h := subF (mulF q.x (sq a.z)) a.x
+  let t := subF s a.y
+  change (h = 0 ↔ h%d = 0) ∧
+    (h = 0 → (t = 0 ↔ t%d = 0)) ∧
+    (h = 0 → t ≠ 0 → (s%d + a.y%d)%d = 0)
+  simp only [traceMixedGuard, if_neg hz] at hg
+  change (if h = 0 then
+    if t = 0 then traceDoubleGuard a
+    else Nat.gcd t modulus == 1 && addF s a.y == 0
+    else Nat.gcd h modulus == 1) = true at hg
+  by_cases hh : h = 0
+  · refine ⟨by simp [hh], ?_, ?_⟩
+    · intro _
+      by_cases ht : t = 0
+      · simp [ht]
+      · simp only [if_pos hh, if_neg ht, Bool.and_eq_true, beq_iff_eq] at hg
+        have hn := g1_order_cert_reduce_unit t d hd hd1 hg.1
+        simp [ht, hn]
+    · intro _ ht
+      simp only [if_pos hh, if_neg ht, Bool.and_eq_true, beq_iff_eq] at hg
+      have he := congrArg (fun v : Nat => v%d) hg.2
+      simpa only [g1_order_cert_reduce_add _ _ d hd, Nat.zero_mod] using he
+  · simp only [if_neg hh, beq_iff_eq] at hg
+    have hn := g1_order_cert_reduce_unit h d hd hd1 hg
+    refine ⟨by simp [hh, hn], ?_, ?_⟩
+    · intro h0
+      exact False.elim (hh h0)
+    · intro h0 _
+      exact False.elim (hh h0)
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_reduce_mixed
+end EthereumConsensus.BLS
