@@ -1,0 +1,434 @@
+/** Test-only; reuse the already pinned test oracle. */
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {writeFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {bytes,hex,nat,keccak,RLP,digest,checkSources} from './oracle.mjs';
+const binary=process.argv[2]; assert(binary); checkSources();
+const dir=mkdtempSync(join(tmpdir(),'beacon-prelude-'));
+const path=join(dir,'request.json');
+const generator=fileURLToPath(new URL('./beacon-prelude-request.py',import.meta.url));
+const statefulGenerator=fileURLToPath(new URL('./stateful-replay-request.py',import.meta.url));
+const oracle=fileURLToPath(new URL('./keccak-stdin.mjs',import.meta.url));
+const mode='--beacon-prelude-joint';
+const addr=BigInt('0x000f3df6d732807ef1319fb7b8bb8522d0beac02').toString();
+const fixtures={};
+function fixture(kind) {
+  const generated=spawnSync('python3',[kind==='stateful'?statefulGenerator:generator,kind],{env:{...process.env,ETHEREUM_TEST_KECCAK_NODE:oracle},encoding:'utf8',timeout:180000,maxBuffer:1048576});
+  assert.equal(generated.status,0,generated.stderr||String(generated.error));
+  fixtures[kind]=digest(generated.stdout);
+  return JSON.parse(generated.stdout);
+}
+function run(m,r) {
+  writeFileSync(path,JSON.stringify(r));
+  const p=spawnSync(binary,['--dangerously-enable-unverified-keccak','--dangerously-enable-unverified-secp256k1',m,path],{encoding:'utf8',timeout:240000,maxBuffer:33554432});
+  assert.equal(p.status,0,p.stderr||p.stdout||String(p.error));
+  return JSON.parse(p.stdout);
+}
+const fields=[['stateRoot',3],['transactionRoot',4],['receiptsRoot',5],['logsBloom',6],['withdrawalsRoot',16]];
+function check(r) {
+  const result=run(mode,r);
+  assert.equal(result.status,'beacon-prelude-withdrawals-bound-checked',JSON.stringify(result));
+  for(const [f,i] of fields) assert.equal(hex(bytes(result[f])),r.childHeader[i],f);
+  assert.equal(result.receipts,r.transactions.length);
+}
+const rawMode='--raw-beacon-prelude-joint';
+function rawRequest(r) {
+  const out=structuredClone(r);
+  out.schemaVersion=4;
+  out.parentHeaderRlp=hex(RLP.encode(r.parentHeader.map(bytes)));
+  out.childHeaderRlp=hex(RLP.encode(r.childHeader.map(bytes)));
+  delete out.parentHeader; delete out.childHeader;
+  return out;
+}
+let rawChecked=0, rawControls=0;
+function checkRaw(r) {
+  const expected=run(mode,r);
+  assert.equal(expected.status,'beacon-prelude-withdrawals-bound-checked');
+  assert.deepEqual(run(rawMode,rawRequest(r)),expected);
+  rawChecked++;
+}
+function rawRefuse(r,status,which) {
+  const result=run(rawMode,r);
+  assert.equal(result.status,status,JSON.stringify(result));
+  if(which) assert.equal(result.header,which,JSON.stringify(result));
+  for(const [f] of fields) assert(!Object.hasOwn(result,f),f);
+  rawControls++;
+  return result;
+}
+const bodyMode='--raw-body-beacon-prelude-joint';
+const withdrawalFields=r=>r.withdrawals.map(w=>[
+  nat(w.index),nat(w.validatorIndex),bytes(w.addressHex),nat(w.amount)]);
+function bodyRequest(r,rows=withdrawalFields(r)) {
+  const out=rawRequest(r);
+  out.schemaVersion=5;
+  out.withdrawalsRlp=hex(RLP.encode(rows));
+  delete out.withdrawals;
+  return out;
+}
+let bodyChecked=0,bodyControls=0;
+function checkBody(r) {
+  const expected=run(rawMode,rawRequest(r));
+  assert(r.withdrawals.length>0);
+  assert.equal(expected.status,'beacon-prelude-withdrawals-bound-checked');
+  assert.deepEqual(run(bodyMode,bodyRequest(r)),expected);
+  bodyChecked++;
+}
+function refuseBody(r,status,reason) {
+  const result=run(bodyMode,r);
+  assert.equal(result.status,status,JSON.stringify(result));
+  if(reason) assert.equal(result.reason,reason,JSON.stringify(result));
+  for(const [f] of fields) assert(!Object.hasOwn(result,f),f);
+  bodyControls++;
+}
+const txMode='--raw-transactions-beacon-prelude-joint';
+const extractionMode='--raw-transaction-list';
+function txRequest(r) {
+  const out=bodyRequest(r);
+  out.schemaVersion=6;
+  out.transactionsRlp=hex(RLP.encode(r.transactions.map(t=>{
+    const b=bytes(t.rawHex); return b[0]>=192?RLP.decode(b):b;
+  })));
+  out.transactionFuels=r.transactions.map(t=>String(t.fuel));
+  delete out.transactions;
+  return out;
+}
+let txChecked=0,txControls=0,txExtracted=0;
+function checkTx(r) {
+  const expected=run(bodyMode,bodyRequest(r));
+  assert.equal(expected.status,'beacon-prelude-withdrawals-bound-checked');
+  assert.deepEqual(run(txMode,txRequest(r)),expected);
+  txChecked++;
+}
+function refuseTx(r,status,reason) {
+  const result=run(txMode,r);
+  assert.equal(result.status,status,JSON.stringify(result));
+  if(reason) assert.equal(result.reason,reason,JSON.stringify(result));
+  for(const [f] of fields) assert(!Object.hasOwn(result,f),f);
+  txControls++;
+}
+function checkExtraction(rows,expected) {
+  const fuels=rows.map((_,i)=>String(i+1));
+  const result=run(extractionMode,{transactionsRlp:hex(RLP.encode(rows)),transactionFuels:fuels});
+  assert.equal(result.status,'transaction-list-extracted',JSON.stringify(result));
+  assert.deepEqual(result.rawEntries.map(x=>hex(bytes(x))),expected);
+  assert.deepEqual(result.fuels,fuels);
+  txExtracted++;
+}
+const fullMode='--full-cancun-block';
+function fullRows(r) {
+  const t=txRequest(r);
+  return [RLP.decode(bytes(t.childHeaderRlp)), RLP.decode(bytes(t.transactionsRlp)),
+    [], RLP.decode(bytes(t.withdrawalsRlp))];
+}
+function fullRequest(r,rows=fullRows(r)) {
+  const out=txRequest(r);
+  out.schemaVersion=7;
+  out.blockRlp=hex(RLP.encode(rows));
+  delete out.childHeaderRlp; delete out.transactionsRlp; delete out.withdrawalsRlp;
+  return out;
+}
+let fullChecked=0,fullControls=0;
+function checkFull(r) {
+  const expected=run(txMode,txRequest(r));
+  assert.equal(expected.status,'beacon-prelude-withdrawals-bound-checked');
+  const actual=run(fullMode,fullRequest(r));
+  assert.deepEqual(actual,expected);
+  for(const [f,i] of fields) assert.equal(hex(bytes(actual[f])),r.childHeader[i],f);
+  fullChecked++;
+}
+function refuseFull(r,status,reason) {
+  const result=run(fullMode,r);
+  assert.equal(result.status,status,JSON.stringify(result));
+  if(reason) assert.equal(result.reason,reason,JSON.stringify(result));
+  for(const [f] of fields) assert(!Object.hasOwn(result,f),f);
+  fullControls++;
+}
+let controls=0;
+function refuse(m,r,status,reason) {
+  const result=run(m,r);
+  assert.equal(result.status,status,JSON.stringify(result));
+  assert.equal(result.reason,reason,JSON.stringify(result));
+  for(const [f] of fields) assert(!Object.hasOwn(result,f),f);
+  controls++;
+}
+try {
+  const replacement=fixture('replace'); check(replacement);
+  const insertion=fixture('insert'), noCode=fixture('no-code');
+  check(insertion);
+  check(noCode);
+  for(const positive of [replacement,insertion,noCode]) checkRaw(positive);
+  const trailing=rawRequest(replacement);
+  trailing.parentHeaderRlp+='80';
+  rawRefuse(trailing,'header-wire-refused','parent');
+  const nested=rawRequest(replacement);
+  const nestedFields=replacement.childHeader.map(bytes);
+  nestedFields[12]=[];
+  nested.childHeaderRlp=hex(RLP.encode(nestedFields));
+  rawRefuse(nested,'header-wire-refused','child');
+  const leading=rawRequest(replacement);
+  const leadingFields=replacement.childHeader.map(bytes);
+  leadingFields[8]=bytes('00'+replacement.childHeader[8]);
+  leading.childHeaderRlp=hex(RLP.encode(leadingFields));
+  rawRefuse(leading,'header-wire-refused','child');
+  const wrongAnchor=rawRequest(replacement);
+  wrongAnchor.expectedParentHash='00'.repeat(32);
+  assert.equal(rawRefuse(wrongAnchor,'parent-anchor-refused').reason,'parentHashMismatch');
+  const oversized=rawRequest(replacement);
+  oversized.childHeaderRlp='00'.repeat(4097);
+  assert.equal(rawRefuse(oversized,'indeterminate','child').reason,'header-rlp-resource-limit');
+  const conflicting=rawRequest(replacement);
+  conflicting.parentHeader=[]; conflicting.childHeader=[];
+  assert.deepEqual(run(rawMode,conflicting),run(mode,replacement));
+  assert.equal(rawChecked,3); assert.equal(rawControls,5);
+  for(const positive of [replacement,insertion,noCode]) checkBody(positive);
+  const malformed=bodyRequest(replacement);
+  malformed.withdrawalsRlp+='80';
+  refuseBody(malformed,'withdrawal-wire-refused');
+  const rows=withdrawalFields(replacement);
+  const changed=(field,value)=>{
+    const copy=structuredClone(rows); copy[0][field]=value;
+    return bodyRequest(replacement,copy);
+  };
+  refuseBody(changed(0,bytes('00')),'withdrawal-wire-refused');
+  refuseBody(changed(1,[]),'withdrawal-wire-refused');
+  refuseBody(changed(2,bytes('00'.repeat(19))),'withdrawal-wire-refused');
+  refuseBody(changed(3,bytes('01'.repeat(9))),'withdrawal-wire-refused');
+  refuseBody(changed(3,nat(0)),'withdrawal-wire-refused');
+  refuseBody(bodyRequest(replacement,Array.from({length:17},()=>rows[0])),'withdrawal-wire-refused');
+  refuseBody(bodyRequest(replacement,[rows[0].slice(0,3)]),'withdrawal-wire-refused');
+  refuseBody(changed(3,nat(BigInt(replacement.withdrawals[0].amount)+1n)),'withdrawal-refused','withdrawalRootMismatch');
+  const bodyOversized=bodyRequest(replacement);
+  bodyOversized.withdrawalsRlp='00'.repeat(4097);
+  refuseBody(bodyOversized,'indeterminate','withdrawal-rlp-resource-limit');
+  const bodyConflicting=bodyRequest(replacement);
+  bodyConflicting.withdrawals=[];
+  assert.deepEqual(run(bodyMode,bodyConflicting),run(rawMode,rawRequest(replacement)));
+  assert.equal(bodyChecked,3); assert.equal(bodyControls,10);
+  for(const positive of [replacement,insertion,noCode]) checkTx(positive);
+  const txConflicting=txRequest(replacement);
+  txConflicting.transactions=[];
+  assert.deepEqual(run(txMode,txConflicting),run(bodyMode,bodyRequest(replacement)));
+  const txTrailing=txRequest(replacement);
+  txTrailing.transactionsRlp+='80';
+  refuseTx(txTrailing,'transaction-wire-refused','transaction-list-rlp:trailing bytes');
+  const txOuter=txRequest(replacement);
+  txOuter.transactionsRlp='80';
+  refuseTx(txOuter,'transaction-wire-refused','transaction-list-rlp:expected list');
+  const txWrapped=txRequest(replacement);
+  txWrapped.transactionsRlp=hex(RLP.encode([bytes('c180')]));
+  refuseTx(txWrapped,'transaction-wire-refused');
+  const txUnknown=txRequest(replacement);
+  txUnknown.transactionsRlp=hex(RLP.encode([bytes('04c0')]));
+  refuseTx(txUnknown,'indeterminate','transaction-list-type-unavailable');
+  const txFuel=txRequest(replacement);
+  txFuel.transactionFuels=[];
+  refuseTx(txFuel,'indeterminate','transaction-list-fuel-count');
+  const txCount=txRequest(replacement);
+  txCount.transactionsRlp=hex(RLP.encode(Array.from({length:257},()=>bytes('03c0'))));
+  refuseTx(txCount,'indeterminate','transaction-list-resource-limit');
+  const txFuelLimit=txRequest(replacement);
+  txFuelLimit.transactionFuels=['1000001'];
+  refuseTx(txFuelLimit,'indeterminate','transaction-list-resource-limit');
+  // These are extraction cases only: no signed-envelope validity is asserted.
+  checkExtraction([],[]);
+  const mixed=[[bytes('01')],bytes('01c0'),bytes('02c0'),bytes('03c0')];
+  checkExtraction(mixed,['c101','01c0','02c0','03c0']);
+  const large='03'+'00'.repeat(5000);
+  checkExtraction([bytes(large)],[large]);
+  assert.equal(txChecked,3); assert.equal(txControls,7); assert.equal(txExtracted,3);
+  for(const positive of [replacement,insertion,noCode]) checkFull(positive);
+  const fullConflicting=fullRequest(replacement);
+  fullConflicting.childHeaderRlp='80'; fullConflicting.transactionsRlp='80';
+  fullConflicting.withdrawalsRlp='80'; fullConflicting.childHeader=[];
+  fullConflicting.transactions=[]; fullConflicting.withdrawals=[];
+  assert.deepEqual(run(fullMode,fullConflicting),run(txMode,txRequest(replacement)));
+  const fullTrailing=fullRequest(replacement); fullTrailing.blockRlp+='80';
+  refuseFull(fullTrailing,'block-wire-refused','block-wire-rlp:trailing bytes');
+  const fullOuter=fullRequest(replacement); fullOuter.blockRlp='80';
+  refuseFull(fullOuter,'block-wire-refused','block-wire-rlp:expected list');
+  const fullNonminimal=fullRequest(replacement); fullNonminimal.blockRlp='f800';
+  refuseFull(fullNonminimal,'block-wire-refused','block-wire-rlp:nonminimal length');
+  const blockRows=fullRows(replacement);
+  refuseFull(fullRequest(replacement,blockRows.slice(0,3)),'block-wire-refused','block-wire-rlp:arity');
+  refuseFull(fullRequest(replacement,[...blockRows,[]]),'block-wire-refused','block-wire-rlp:arity');
+  refuseFull(fullRequest(replacement,[blockRows[0],blockRows[1],bytes(''),blockRows[3]]),
+    'block-wire-refused','block-wire-rlp:expected list members');
+  refuseFull(fullRequest(replacement,[blockRows[0],blockRows[1],[blockRows[0]],blockRows[3]]),
+    'block-wire-refused','block-wire-rlp:nonempty ommers');
+  refuseFull(fullRequest(replacement,[bytes(txRequest(replacement).childHeaderRlp),blockRows[1],[],blockRows[3]]),
+    'block-wire-refused','block-wire-rlp:expected list members');
+  const fullHash=fullRequest(replacement); fullHash.blockHash='00'.repeat(32);
+  refuseFull(fullHash,'block-hash-refused','hashMismatch');
+  assert.equal(fullChecked,3); assert.equal(fullControls,9);
+  refuse(mode,fixture('other-code'),'indeterminate','beacon-roots-code-unavailable');
+  refuse('--settled-withdrawals-joint',replacement,'commitment-refused','stateRootMismatch');
+  const missing=structuredClone(replacement);
+  missing.accounts=missing.accounts.filter(a=>a.address!==addr);
+  refuse(mode,missing,'indeterminate','beacon-roots-account-unavailable');
+  const missingSlot=structuredClone(replacement);
+  missingSlot.accounts.find(a=>a.address===addr).storage.shift();
+  refuse(mode,missingSlot,'indeterminate','beacon-roots-storage-unavailable');
+  const altered=structuredClone(replacement);
+  altered.childHeader[19]='20'.repeat(32);
+  altered.blockHash=hex(keccak(RLP.encode(altered.childHeader.map(bytes))));
+  refuse(mode,altered,'commitment-refused','stateRootMismatch');
+
+  const chain=fixture('chain');
+  const twoMode='--two-cancun-blocks';
+  const pair={schemaVersion:8,first:fullRequest(chain.first),second:fullRequest(chain.second)};
+  const firstStandalone=run(fullMode,pair.first);
+  const secondStandalone=run(fullMode,pair.second);
+  for(const [result,fixture] of [[firstStandalone,chain.first],[secondStandalone,chain.second]]) {
+    assert.equal(result.status,'beacon-prelude-withdrawals-bound-checked');
+    for(const [name,index] of fields) assert.equal(hex(bytes(result[name])),fixture.childHeader[index],name);
+  }
+  const expectedPair={status:'two-block-checked',firstStateRoot:firstStandalone.stateRoot,
+    secondStateRoot:secondStandalone.stateRoot,firstReceipts:1,secondReceipts:0};
+  assert.deepEqual(run(twoMode,pair),expectedPair);
+  const conflictingPair=structuredClone(pair);
+  conflictingPair.second.parentHeaderRlp='80';
+  conflictingPair.second.expectedParentHash='00'.repeat(32);
+  assert.deepEqual(run(twoMode,conflictingPair),expectedPair);
+  let pairControls=0;
+  function refusePair(r,status,reason) {
+    const result=run(twoMode,r);
+    assert.equal(result.status,status,JSON.stringify(result));
+    assert.equal(result.failure.reason,reason,JSON.stringify(result));
+    for(const k of ['firstStateRoot','secondStateRoot','firstReceipts','secondReceipts'])
+      assert(!Object.hasOwn(result,k),k);
+    pairControls++;
+  }
+  const missingPair=structuredClone(pair); missingPair.second.accounts=[];
+  refusePair(missingPair,'second-refused','beacon-roots-account-unavailable');
+  const stalePair=structuredClone(pair);
+  stalePair.second.accounts=chain.first.accounts.filter(a=>a.address===addr);
+  const staleResult=run(twoMode,stalePair);
+  assert.equal(staleResult.status,'second-refused',JSON.stringify(staleResult));
+  assert.equal(staleResult.failure.status,'indeterminate',JSON.stringify(staleResult));
+  for(const k of ['firstStateRoot','secondStateRoot','firstReceipts','secondReceipts'])
+    assert(!Object.hasOwn(staleResult,k),k);
+  pairControls++;
+  const badFirst=structuredClone(pair); badFirst.first.blockHash='00'.repeat(32);
+  badFirst.second.accounts=[];
+  refusePair(badFirst,'first-refused','hashMismatch');
+  function mutatedSecond(i,v) {
+    const changed=structuredClone(chain.second);
+    changed.childHeader[i]=v;
+    changed.blockHash=hex(keccak(RLP.encode(changed.childHeader.map(bytes))));
+    return {...pair,second:fullRequest(changed)};
+  }
+  refusePair(mutatedSecond(0,'00'.repeat(32)),'second-refused','header-pair-refused');
+  refusePair(mutatedSecond(3,'00'.repeat(32)),'second-refused','stateRootMismatch');
+  assert.equal(pairControls,5);
+  const replayFixture=fixture('replay');
+  assert.deepEqual(replayFixture.first,chain.first);
+  assert.deepEqual(replayFixture.second,chain.second);
+  const third=fullRequest(replayFixture.third);
+  const thirdStandalone=run(fullMode,third);
+  assert.equal(thirdStandalone.status,'beacon-prelude-withdrawals-bound-checked');
+  for(const [name,index] of fields)
+    assert.equal(hex(bytes(thirdStandalone[name])),replayFixture.third.childHeader[index],name);
+  assert.equal(thirdStandalone.receipts,0);
+  const replayMode='--replay-cancun-blocks';
+  const requests=[pair.first,pair.second,third];
+  const replayRequest=blocks=>({schemaVersion:9,parentHeaderRlp:pair.first.parentHeaderRlp,
+    expectedParentHash:pair.first.expectedParentHash,blocks});
+  const standalones=[firstStandalone,secondStandalone,thirdStandalone];
+  let replayChecked=0,replayControls=0;
+  for(let n=1;n<=3;n++) {
+    assert.deepEqual(run(replayMode,replayRequest(requests.slice(0,n))),{
+      status:'replay-checked',blocks:n,lastBlockHash:requests[n-1].blockHash,
+      stateRoot:standalones[n-1].stateRoot});
+    replayChecked++;
+  }
+  const conflictingReplay=structuredClone(requests);
+  for(const q of conflictingReplay.slice(1)) {
+    q.parentHeaderRlp='80'; q.expectedParentHash='00'.repeat(32);
+  }
+  assert.deepEqual(run(replayMode,replayRequest(conflictingReplay)),
+    run(replayMode,replayRequest(requests)));
+  function refuseReplay(blocks,index,reason,status) {
+    const result=run(replayMode,replayRequest(blocks));
+    assert.equal(result.status,'replay-refused',JSON.stringify(result));
+    assert.equal(result.index,index,JSON.stringify(result));
+    if(reason) assert.equal(result.failure.reason,reason,JSON.stringify(result));
+    if(status) assert.equal(result.failure.status,status,JSON.stringify(result));
+    assert(!Object.hasOwn(result,'stateRoot'));
+    assert(!Object.hasOwn(result,'lastBlockHash'));
+    replayControls++;
+  }
+  const badThird=structuredClone(requests); badThird[2].accounts=[];
+  refuseReplay(badThird,2,'beacon-roots-account-unavailable');
+  const staleThird=structuredClone(requests);
+  staleThird[2].accounts=chain.first.accounts.filter(a=>a.address===addr);
+  refuseReplay(staleThird,2,null,'indeterminate');
+  const wrongFirst=structuredClone(badThird); wrongFirst[0].blockHash='00'.repeat(32);
+  refuseReplay(wrongFirst,0,'hashMismatch');
+  for(const [field,reason] of [[0,'header-pair-refused'],[3,'stateRootMismatch']]) {
+    const mutated=structuredClone(replayFixture.third);
+    mutated.childHeader[field]='00'.repeat(32);
+    mutated.blockHash=hex(keccak(RLP.encode(mutated.childHeader.map(bytes))));
+    refuseReplay([pair.first,pair.second,fullRequest(mutated)],2,reason);
+  }
+  assert.deepEqual(run(replayMode,replayRequest([])),
+    {status:'replay-input-refused',reason:'empty-replay'});
+  replayControls++;
+  assert.deepEqual(run(replayMode,replayRequest(Array.from({length:17},()=>({})))),
+    {status:'indeterminate',reason:'replay-resource-limit'});
+  replayControls++;
+  assert.equal(replayChecked,3); assert.equal(replayControls,7);
+  // All three blocks change the state, including the transaction-free successors.
+  const stateful=fixture('stateful');
+  assert.equal(stateful.length,3);
+  assert.deepEqual(stateful.map(b=>b.transactions.length),[1,0,0]);
+  assert.deepEqual(stateful.map(b=>b.withdrawals.length),[4,1,0]);
+  assert.equal(new Set(stateful.map(b=>b.childHeader[3])).size,3);
+  const statefulRequests=stateful.map(b=>fullRequest(b));
+  const statefulRequest=blocks=>({schemaVersion:9,parentHeaderRlp:statefulRequests[0].parentHeaderRlp,
+    expectedParentHash:statefulRequests[0].expectedParentHash,blocks});
+  let statefulStandalone=0,statefulReplay=0,statefulControls=0;
+  for(let i=0;i<stateful.length;i++) {
+    const expected=stateful[i];
+    const actual=run(fullMode,statefulRequests[i]);
+    assert.equal(actual.status,'beacon-prelude-withdrawals-bound-checked',JSON.stringify(actual));
+    for(const [name,index] of fields) assert.equal(hex(bytes(actual[name])),expected.childHeader[index],name);
+    assert.equal(actual.receipts,expected.transactions.length);
+    statefulStandalone++;
+    assert.deepEqual(run(replayMode,statefulRequest(statefulRequests.slice(0,i+1))),{
+      status:'replay-checked',blocks:i+1,lastBlockHash:expected.blockHash,stateRoot:expected.childHeader[3]});
+    statefulReplay++;
+  }
+  function refuseStateful(blocks,index,status,reason) {
+    const result=run(replayMode,statefulRequest(blocks));
+    assert.equal(result.status,'replay-refused',JSON.stringify(result));
+    assert.equal(result.index,index,JSON.stringify(result));
+    assert.equal(result.failure.status,status,JSON.stringify(result));
+    if(reason) assert.equal(result.failure.reason,reason,JSON.stringify(result));
+    assert(!Object.hasOwn(result,'stateRoot'));
+    assert(!Object.hasOwn(result,'lastBlockHash'));
+    statefulControls++;
+  }
+  const statefulStale=structuredClone(statefulRequests);
+  statefulStale[1].accounts=statefulRequests[0].accounts;
+  refuseStateful(statefulStale,1,'indeterminate');
+  const missingStatefulSlot=structuredClone(statefulRequests);
+  const slotIndex=(BigInt('0x'+stateful[1].childHeader[11])%8191n).toString();
+  const systemAccount=missingStatefulSlot[1].accounts.find(a=>a.address===addr);
+  assert(systemAccount.storage.some(s=>s.key===slotIndex));
+  systemAccount.storage=systemAccount.storage.filter(s=>s.key!==slotIndex);
+  refuseStateful(missingStatefulSlot,1,'indeterminate','beacon-roots-storage-unavailable');
+  const wrongWithdrawal=structuredClone(stateful[1]);
+  wrongWithdrawal.withdrawals[0].amount='5';
+  refuseStateful([statefulRequests[0],fullRequest(wrongWithdrawal)],1,'withdrawal-refused','withdrawalRootMismatch');
+  const skippedPrelude=structuredClone(stateful[2]);
+  skippedPrelude.childHeader[3]=skippedPrelude.parentHeader[3];
+  skippedPrelude.blockHash=hex(keccak(RLP.encode(skippedPrelude.childHeader.map(bytes))));
+  refuseStateful([statefulRequests[0],statefulRequests[1],fullRequest(skippedPrelude)],2,
+    'commitment-refused','stateRootMismatch');
+  assert.equal(statefulStandalone,3); assert.equal(statefulReplay,3); assert.equal(statefulControls,4);
+  assert.equal(controls,5);
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,fixtures}));
+} finally {rmSync(dir,{recursive:true,force:true});}
