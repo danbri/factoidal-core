@@ -197,6 +197,9 @@ making a broad assurance claim.
 
 - [Project rules and boundaries](CLAUDE.md) — source-of-truth, extraction,
   assurance, and build rules.
+- [Lean 4 specification review guide](docs/20261213-specification-boundary.md)
+  covers the independent W3C definitions, their scope and the theorems
+  connecting them to implementations.
 - [Lean 4 port notes](formal/lean4/PORT_NOTES.md) — what has been ported,
   what remains lineage, and how the Lean project builds.
 - [Lean block-engine skill](skills/blockengine/SKILL.md) — current design

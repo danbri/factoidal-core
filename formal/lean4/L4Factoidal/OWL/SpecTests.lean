@@ -61,6 +61,31 @@ theorem anonymous_scopes :
   intro apart
   exact (by decide : (0 : Nat) ≠ 1) (apart 0 1 "shared" "shared" "shared" rfl rfl rfl rfl)
 
+private def source : Nat → Ontology
+  | 0 => fun a => a = .same "x" "y"
+  | _ + 1 => fun a => a = .different "x" "y"
+
+/-- Each source admits a model on its own. No single interpretation of
+the two names can satisfy the axioms in the cyclic import closure. -/
+theorem incompatible_imports :
+    (∀ o, Satisfiable (source o)) ∧ ¬ Satisfiable (withImports imports 0 source) := by
+  constructor
+  · intro o
+    cases o with
+    | zero =>
+      refine ⟨Unit, universal Unit, fun _ => (), ?_⟩
+      rintro _ rfl
+      rfl
+    | succ n =>
+      refine ⟨String, universal String, id, ?_⟩
+      rintro _ rfl
+      exact (by decide : "x" ≠ "y")
+  · rintro ⟨δ, I, σ, h⟩
+    have allSources := (model_withImports_iff imports 0 source I σ).mp h
+    have agree : σ "x" = σ "y" := allSources 0 .self (.same "x" "y") rfl
+    exact allSources 1 ((import_cycle 1).mpr (.inr rfl)) (.different "x" "y") rfl agree
+
+#print axioms incompatible_imports
 #print axioms two_names_one_object
 #print axioms open_identity
 #print axioms infinitely_many

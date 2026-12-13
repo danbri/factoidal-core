@@ -13,7 +13,7 @@ Baseline: SPARQL 1.1 Query Language, W3C Recommendation 21 March 2013,
 
 This module computes almost nothing and mentions NO function and NO
 type of `L4Factoidal.SPARQL.Algebra`. Its only project-internal import
-is `L4Factoidal.RDF.Core`, for the RDF term model. That single import
+is `L4Factoidal.RDF.Terms`, for the RDF term model. That single import
 line is the mechanical check, the same one the F\* source states about
 its `open` list.
 
@@ -39,7 +39,7 @@ parameter, congruence must be required separately (see `FExprCongr`).
 
 No `sorry`, no user `axiom`, no `native_decide`.
 -/
-import L4Factoidal.RDF.Core
+import L4Factoidal.RDF.Terms
 
 namespace L4Factoidal.SPARQL.AlgebraSpec
 

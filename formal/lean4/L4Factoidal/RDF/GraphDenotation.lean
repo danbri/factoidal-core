@@ -6,7 +6,7 @@ A graph is a set of triples. Equality here is equality of sets on a shared
 blank-node scope. Isomorphism and merging separately scoped documents
 require a blank-node map. No enumeration or finiteness is assumed.
 -/
-import L4Factoidal.RDF.Core
+import L4Factoidal.RDF.Terms
 
 namespace L4Factoidal.RDF
 

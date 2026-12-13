@@ -26,7 +26,7 @@ it is the only entry of `sparqlFeaturePredicates` — the predicates
 whose presence in a shapes graph the harness reports as `unsupported`,
 never silently skipped.
 -/
-import L4Factoidal.RDF.Core
+import L4Factoidal.RDF.Terms
 import L4Factoidal.RDFS.Vocabulary
 
 namespace L4Factoidal.SHACL
@@ -268,7 +268,7 @@ def owlClass       : WfIri := ⟨"http://www.w3.org/2002/07/owl#Class", rfl⟩
 /-! ## XSD datatypes the ill-formed-literal check knows (§4.1.2)
 
 `xsd:string`, `xsd:integer`, `xsd:decimal`, `xsd:double`, `xsd:boolean`
-are in `RDF.Core`; the rest of the family is here. -/
+are in `RDF.Terms`; the rest of the family is here. -/
 
 def xsdFloat              : WfIri := ⟨"http://www.w3.org/2001/XMLSchema#float", rfl⟩
 def xsdDateTime           : WfIri := ⟨"http://www.w3.org/2001/XMLSchema#dateTime", rfl⟩

@@ -3,10 +3,12 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 
 * StructuralSpec describes syntax trees, ontology sets and imports.
 * DirectSpec interprets an object-language fragment over arbitrary domains.
+* DirectImports gives a single model condition over an imports closure.
 * RdfBased.Conditions interprets selected vocabulary conditions over RDF.
 * RLCollection defines the LIST premise of the RL/RDF rules.
 * ProfileSpec describes selected profile grammar productions.
 * ConformanceSpec separates checker obligations and test validity.
+* ConsistencyReduction proves the reduction to an entailment question.
 
 Each file states its scope. These are partial formal readings of the
 Recommendations. Import this module to use them without importing a
@@ -14,7 +16,9 @@ parser, document representation, proof search, API or test scorer.
 -/
 import L4Factoidal.OWL.StructuralSpec
 import L4Factoidal.OWL.DirectSpec
+import L4Factoidal.OWL.DirectImports
 import L4Factoidal.OWL.RdfBased.Conditions
 import L4Factoidal.OWL.RLCollection
 import L4Factoidal.OWL.ProfileSpec
 import L4Factoidal.OWL.ConformanceSpec
+import L4Factoidal.OWL.ConsistencyReduction

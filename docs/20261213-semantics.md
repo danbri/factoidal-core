@@ -1,5 +1,6 @@
 # From graph sets to observable answers, 13 December 2026
 
+For the independent Lean imports see the [specification review guide](20261213-specification-boundary.md).
 See also the [OWL catalogue and implementation report](20261213-owl-compatibility.md).
 
 This continues the [graph review](20261212-graph-semantics.md) from

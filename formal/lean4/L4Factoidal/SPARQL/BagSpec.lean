@@ -7,7 +7,7 @@ The variables are names. The terms are supplied by the shared RDF syntax.
 The 1.1 reading presupposes that the input terms are in the 1.1 alphabet.
 Neither the algebra evaluator nor its representation of bindings is imported.
 -/
-import L4Factoidal.RDF.Core
+import L4Factoidal.RDF.Terms
 
 namespace L4Factoidal.SPARQL.BagSpec
 

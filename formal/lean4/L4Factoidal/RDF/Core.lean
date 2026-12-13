@@ -1,51 +1,12 @@
 /-
-L4Factoidal.RDF.Core — the RDF 1.1/1.2 term data model.
-
-Port of `formal/fstar/RDF.Term.fsti` + `RDF.Triple.fsti` (F*) to
-Lean 4. Faithful to the F* module's semantics; the F*-specific SMT
-scaffolding (`assert_norm` witnesses, `Lemma` + Z3 discharge,
-`decreases` annotations) is replaced by Lean-native mechanisms
-(`rfl`/`decide` proofs, `theorem`s with explicit proofs, structural
-recursion).
-
-Design correspondences (F* → Lean 4):
-  - `type wf_iri = s:iri{is_iri s}`        → `WfIri := {s : String // isIri s}`
-  - `noeq type literal = {...}`            → `structure Literal`
-  - `type wf_literal = l:literal{...}`     → `WfLiteral := {l : Literal // literalWf l}`
-  - `noeq type subject` / `rdf_term`       → `inductive Subject` / `Term`
-  - reflexivity `Lemma`s                   → `@[simp] theorem`s, proved
-  - `assert_norm (is_iri "...")`           → `rfl` on the decidable check
-
-Deliberately NOT ported (F*-side pragmatics, not data model):
-  - `RDF.Indexed`'s bucket trees (storage pragmatics).
-The `join_canon_term` hash-join key canonicaliser IS ported (2026-08-25,
-as `Literal.joinKey` / `Term.joinKey` at the end of this file): the Lean
-tree now has a hash join (`SPARQL/Algebra.lean`), and its key function
-must identify exactly what `Term.eqb` identifies —
-`Term.joinKey_eq_of_eqb` below is that guarantee.
-The rdf:XMLLiteral exclusive-c14n machinery IS ported — it is part of
-`literalEq`'s semantics, not scaffolding — in `RDF.XmlCanon`.
+Operational extensions and refinement proofs for the shared RDF.Terms
+carrier. Hashing, compiler substitutions, literal value comparison and
+join keys belong here. The independent specifications import RDF.Terms.
 -/
+import L4Factoidal.RDF.Terms
 import L4Factoidal.RDF.XmlCanon
 
 namespace L4Factoidal.RDF
-
-/-! ## Blank nodes — RDF 1.1 Concepts §3.4 -/
-
-/-- A blank node label: a locally-scoped identifier. -/
-abbrev BNodeId := String
-
-/-! ## IRIs — RDF 1.1 Concepts §3.2 -/
-
-/-- An IRI, represented as a plain string. -/
-abbrev Iri := String
-
-/-- The minimal syntactic well-formedness gate the F* tree applies to
-every IRI before RFC 3987 logic sees it: non-empty and contains a
-colon. (Port of `RDF.Term.is_iri`; the F* fuel-bounded character walk
-`string_has_colon_from` becomes a list membership test.) -/
-def isIri (s : String) : Bool :=
-  !s.isEmpty && s.toList.contains ':'
 
 /-- `isIri` without the character list. `String.contains` walks the UTF-8
 bytes and stops at the first `:`, so a call reads about five characters of
@@ -72,125 +33,15 @@ that calls `isIri` gets this replacement by importing `L4Factoidal.RDF.Core`. -/
 @[csimp] theorem isIri_eq_isIriFast : @isIri = @isIriFast :=
   funext isIri_eq_isIriFast_apply
 
-/-- A well-formed IRI — the type every term constructor and predicate
-position requires. F*: `s:iri{is_iri s}`. -/
-abbrev WfIri := { s : Iri // isIri s }
-
 instance : Hashable WfIri := ⟨fun s => hash s.val⟩
-instance : Repr WfIri := ⟨fun s n => reprPrec s.val n⟩
-instance : ToString WfIri := ⟨fun s => s.val⟩
-
-/-- `rdf:langString` — the datatype of every (non-directional)
-language-tagged literal. -/
-def rdfLangString : WfIri :=
-  ⟨"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString", rfl⟩
-
-/-- `rdf:dirLangString` — RDF 1.2's datatype for a directional
-language-tagged string (RDF 1.2 Concepts §3.3). -/
-def rdfDirLangString : WfIri :=
-  ⟨"http://www.w3.org/1999/02/22-rdf-syntax-ns#dirLangString", rfl⟩
-
-/-- `rdf:XMLLiteral` — value space is exclusive canonical XML
-(RDF 1.1 §5.1); `literalEq` compares its lexical forms via
-canonicalisation. -/
-def rdfXMLLiteral : WfIri :=
-  ⟨"http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral", rfl⟩
-
-/-! ## Base direction — RDF 1.2 Concepts §3.3 -/
-
-/-- Base text direction of a directional language-tagged string. -/
-inductive TextDirection where
-  | ltr
-  | rtl
-  deriving Hashable, Repr, DecidableEq
-
-/-! ## Literals — RDF 1.1 Concepts §3.3 / RDF 1.2 Concepts §3.3 -/
-
-/-- A literal: lexical form + datatype IRI + (for language-tagged
-strings) a language tag + (RDF 1.2, for `rdf:dirLangString` only) a
-base direction. All four fields are carried unconditionally;
-`literalWf` is the well-formedness rule on the combination — the same
-"optional field, not a new term kind" design as the F* source. -/
-structure Literal where
-  lexicalForm : String
-  datatype    : WfIri
-  langTag     : Option String
-  direction   : Option TextDirection
-  deriving DecidableEq
-
+deriving instance Hashable for TextDirection
 instance : Hashable Literal :=
   ⟨fun l => hash (l.lexicalForm, l.datatype.val, l.langTag,
                   l.direction.map (fun | .ltr => 0 | .rtl => 1))⟩
 
-instance : Repr Literal :=
-  ⟨fun l n => reprPrec (l.lexicalForm, l.datatype.val, l.langTag) n⟩
-
-/-- The canonical spelling of a language tag: no upper-case letter.
-
-RDF 1.2 Concepts §3.4: language tags are compared case-insensitively,
-so `"x"@en` and `"x"@EN` are ONE RDF term, and "lexical representations
-of language tags MAY be converted to lower case. The value space of
-language tags is always in lower case." This port takes that option for
-every term it holds: `literalWf` below accepts a tag only in its
-canonical form, so one RDF term has one representation and term
-equality is structural (`Term.eqb_iff_eq`).
-
-Why this is a rule of the term model and not of each reader
-(https://github.com/danbri/factoidal/issues/1001): with two spellings
-of one term in a graph, the SPARQL matcher kept the spelling of the
-pattern it matched first, so `FILTER(LANG(?o) = "en")` kept a row for
-one pattern order and no row for the other.
-
-BCP 47 tags are ASCII (RFC 5646 §2.1), so the case mapping is the ASCII
-one, `Char.toLower` (`langTagCanonical_iff`). The definition reads the
-characters, so the kernel decides it on a string literal by `rfl`. -/
-def langTagCanonical (t : String) : Bool :=
-  t.toList.all (fun c => !c.isUpper)
-
-/-- The three-way well-formedness rule (RDF 1.2 extension of RDF 1.1's
-"language tag iff `rdf:langString`"):
-  * no tag, no direction  ↔ datatype is neither langString nor dirLangString
-  * tag, no direction     ↔ datatype is `rdf:langString`
-  * tag and direction     ↔ datatype is `rdf:dirLangString`
-  * direction without tag — always ill-formed.
-A tag must also be in its canonical (lower-case) spelling,
-`langTagCanonical`. -/
-def literalWf (l : Literal) : Bool :=
-  match l.langTag, l.direction with
-  | none,   none   => l.datatype != rdfLangString && l.datatype != rdfDirLangString
-  | some t, none   => l.datatype == rdfLangString && langTagCanonical t
-  | some t, some _ => l.datatype == rdfDirLangString && langTagCanonical t
-  | none,   some _ => false
-
-/-- A well-formed literal — what `Term.literal` actually carries. -/
-abbrev WfLiteral := { l : Literal // literalWf l }
-
 instance : Hashable WfLiteral := ⟨fun l => hash l.val⟩
-instance : Repr WfLiteral := ⟨fun l n => reprPrec l.val n⟩
-
-/-! ## RDF terms — RDF 1.1 Concepts §3 / RDF 1.2 Concepts §3 -/
-
-/-- A triple's subject: an IRI or a blank node, never a literal
-(RDF 1.1 Concepts §3.1). Non-recursive; declared before `Term`
-because RDF 1.2's triple-term constructor uses it. -/
-inductive Subject where
-  | iri   (i : WfIri)
-  | bnode (b : BNodeId)
-  deriving DecidableEq, Hashable, Repr
-
-/-- An RDF term: IRI, blank node, literal, or — RDF 1.2 — a triple
-term `<<( s p o )>>`. The triple term bakes in two RDF 1.2
-constraints structurally: its subject is a `Subject` (never a
-literal) and its predicate is an IRI. Only the object slot recurses,
-so structural recursion over `Term` decreases on it — the same
-termination skeleton as the F* `decreases t` annotations, supplied
-here by Lean automatically. -/
-inductive Term where
-  | iri        (i : WfIri)
-  | bnode      (b : BNodeId)
-  | literal    (l : WfLiteral)
-  | tripleTerm (s : Subject) (p : WfIri) (o : Term)
-  deriving DecidableEq, Hashable, Repr
+deriving instance Hashable for Subject
+deriving instance Hashable for Term
 
 /-! ### The hash of a term nested deep
 
@@ -263,19 +114,7 @@ instance (priority := high) instHashableTermLoop : Hashable Term := ⟨Term.hash
 #print axioms Term.hashDown_eq
 #print axioms Term.hashFast_eq
 
-/-! ## XSD term-algebra constants -/
-
-def xsdString  : WfIri := ⟨"http://www.w3.org/2001/XMLSchema#string", rfl⟩
-def xsdInteger : WfIri := ⟨"http://www.w3.org/2001/XMLSchema#integer", rfl⟩
-def xsdDecimal : WfIri := ⟨"http://www.w3.org/2001/XMLSchema#decimal", rfl⟩
-def xsdDouble  : WfIri := ⟨"http://www.w3.org/2001/XMLSchema#double", rfl⟩
-def xsdBoolean : WfIri := ⟨"http://www.w3.org/2001/XMLSchema#boolean", rfl⟩
-
-/-- Convenience constructor: a plain string literal (RDF 1.1 assigns
-`xsd:string` to un-tagged, un-typed literals). -/
-def Literal.string (lex : String) : WfLiteral :=
-  ⟨{ lexicalForm := lex, datatype := xsdString,
-     langTag := none, direction := none }, rfl⟩
+deriving instance Hashable for Triple
 
 /-! ### Lower case and the canonical tag -/
 
@@ -452,30 +291,9 @@ def Term.eqb : Term → Term → Bool
       s1.eqb s2 && p1 == p2 && o1.eqb o2
   | _, _ => false
 
-/-! ## Triples — RDF 1.1 Concepts §3.1 (port of `RDF.Triple`) -/
-
-/-- A triple: subject, predicate (always an IRI), object. -/
-structure Triple where
-  s : Subject
-  p : WfIri
-  o : Term
-  deriving DecidableEq, Hashable, Repr
-
 /-- Structural (engine) equality on triples (port of `triple_eq`). -/
 def Triple.eqb (a b : Triple) : Bool :=
   a.s.eqb b.s && a.p == b.p && a.o.eqb b.o
-
-/-- Coerce a term into a subject; literals and triple terms have no
-subject form (port of `term_to_subject_opt`). -/
-def Term.toSubject? : Term → Option Subject
-  | .iri i   => some (.iri i)
-  | .bnode b => some (.bnode b)
-  | _        => none
-
-/-- View a subject as a term (port of `subject_to_term`). -/
-def Subject.toTerm : Subject → Term
-  | .iri i   => .iri i
-  | .bnode b => .bnode b
 
 /-! ## Reflexivity and identity theorems
 

@@ -7,7 +7,7 @@ syntax, with its arity and positions. Equality of trees does not implement
 §2.1 structural equivalence. For instance, argument order in a property
 chain matters, whereas order within an intersection does not.
 -/
-import L4Factoidal.RDF.Core
+import L4Factoidal.RDF.Terms
 
 namespace L4Factoidal.OWL.Struct
 

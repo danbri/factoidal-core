@@ -3,7 +3,7 @@ A regression at the boundary between the original BGP semantics and the
 engine, for one query. The witness count is independent of the variable
 name used to represent a blank node during evaluation.
 -/
-import L4Factoidal.SPARQL.BgpAnswers
+import L4Factoidal.SPARQL.BagComposition
 import L4Factoidal.SPARQL.Query
 
 namespace L4Factoidal.SPARQL.BgpSpec.Tests
@@ -176,6 +176,18 @@ theorem rejects_counting_repeated_triples :
   simp [raw, stripSyntheticBnodeVars, erase_row] at counts
   exact absurd counts (by decide)
 
+open BagRefinement in
+/-- The same check at the independent interface. Repeating the data
+does not change the graph. Two distinct blank-node assignments still
+contribute twice to the same partial function. -/
+theorem two_in_bag {a : BagSpec.Bag}
+    (h : Semantics.Answers pattern (.ofList redundant) a) :
+    a.card (mapping answer) = 2 := by
+  rw [redundant_graph] at h
+  rw [h.unique (answers_iff.mp two_witnesses), card_mapping, two_rows]
+  decide
+
+#print axioms two_in_bag
 #print axioms rejects_counting_repeated_triples
 #print axioms rejects_lost_duplicate
 #print axioms two_witnesses

@@ -1,86 +1,16 @@
 /-
-SPARQL 1.1 Query Language, Recommendation 21 March 2013,
-[§18.3.1](https://www.w3.org/TR/2013/REC-sparql11-query-20130321/#BGPsparql).
-A basic graph pattern before blank-node rewriting. The graph argument
-is the scoping graph of §18.3.2. A new instance mapping is quantified for
-each BGP. No query parser, variable-name encoding or evaluator is imported.
-
-The pattern positions use the 1.1 syntax. As elsewhere in the algebra,
-the application to the Recommendation assumes RDF 1.1 data terms.
+Finite presentations of the SPARQL 1.1 BGP semantics. This interface uses
+association lists and sequences. See BgpSemantics for the independent
+definition on partial functions and bags, and BagRefinement.answers_iff
+for the proof that the two presentations agree.
 -/
-import L4Factoidal.RDF.GraphDenotation
+import L4Factoidal.SPARQL.BgpSemantics
 import L4Factoidal.SPARQL.AlgebraSpec
 
 namespace L4Factoidal.SPARQL.BgpSpec
 
 open L4Factoidal.RDF
 open AlgebraSpec
-
-/-- Subject and object positions of a triple pattern. The alphabet keeps
-query variables and blank-node labels apart even for identical spellings. -/
-inductive Slot where
-  | var (v : VarName)
-  | blank (b : BNodeId)
-  | iri (i : WfIri)
-  | literal (l : WfLiteral)
-
-/-- §18.1.5. A predicate position can only be an IRI or variable. -/
-structure Pattern where
-  s : Slot
-  p : WfIri ⊕ VarName
-  o : Slot
-
-/-- §18.1.6. A basic graph pattern is a set of triple patterns. A finite
-query AST supplies an enumeration at the boundary with the evaluator. -/
-structure PatternSet where
-  holds : Pattern → Prop
-
-namespace PatternSet
-
-instance : Membership Pattern PatternSet := ⟨PatternSet.holds⟩
-instance : EmptyCollection PatternSet := ⟨⟨fun _ => False⟩⟩
-
-/-- Extensionality.
-Says: identical membership gives the same BGP.
-Does not say: renaming a blank-node label gives literal set equality. -/
-@[ext] theorem ext {ps qs : PatternSet} (same : ∀ p, p ∈ ps ↔ p ∈ qs) : ps = qs := by
-  cases ps
-  cases qs
-  exact congrArg PatternSet.mk (funext fun p => propext (same p))
-
-/-- Empty set.
-Says: the empty BGP contains no triple patterns.
-Does not say: the empty BGP has no solutions. -/
-@[simp] theorem notMem_empty (p : Pattern) : p ∉ (∅ : PatternSet) := id
-
-def ofList (ps : List Pattern) : PatternSet := ⟨fun p => p ∈ ps⟩
-
-/-- Correspondence.
-Says: the set contains exactly the enumerated patterns.
-Does not say: the enumeration is unique. -/
-@[simp] theorem mem_ofList (p : Pattern) (ps : List Pattern) :
-    p ∈ ofList ps ↔ p ∈ ps := Iff.rfl
-
-/-- Idempotence.
-Says: repeating a pattern leaves the set unchanged.
-Does not say: two distinct patterns can always be merged. -/
-@[simp] theorem ofList_duplicate (p : Pattern) (ps : List Pattern) :
-    ofList (p :: p :: ps) = ofList (p :: ps) := by
-  apply ext
-  intro q
-  simp
-
-end PatternSet
-
-def Pattern.usesVar (p : Pattern) (v : VarName) : Prop :=
-  p.s = .var v ∨ p.p = .inr v ∨ p.o = .var v
-
-def Pattern.usesBlank (p : Pattern) (b : BNodeId) : Prop :=
-  p.s = .blank b ∨ p.o = .blank b
-
-/-- RDF instance mappings are functions. Thus equality of witnesses is
-pointwise, independent of any association-list order or shadowing. -/
-abbrev Assignment := BNodeId → Option Term
 
 def denote (mu : SMap) (σ : Assignment) : Slot → Option Term
   | .var v => sval v mu
@@ -166,8 +96,6 @@ theorem empty_answers (g : GraphDen) : Answers ∅ g [[]] := by
         · exact absurd (smapEqb_sound h) hm
       simp [mult, he]
 
-#print axioms PatternSet.ext
-#print axioms PatternSet.ofList_duplicate
 #print axioms Answers.occurs
 #print axioms Answers.mult_eq
 #print axioms same_graph

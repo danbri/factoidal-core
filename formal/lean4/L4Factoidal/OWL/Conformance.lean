@@ -7,10 +7,6 @@ import L4Factoidal.OWL.ConformanceSpec
 
 namespace L4Factoidal.OWL.Conformance
 
-inductive Edition where
-  | owl2004 | owl2009 | owl2012
-  deriving Repr, DecidableEq
-
 def Edition.year : Edition → String
   | .owl2004 => "2004" | .owl2009 => "2009" | .owl2012 => "2012"
 
@@ -21,6 +17,12 @@ def Language.name : Language → String
 def Edition.languages : Edition → List Language
   | .owl2004 => [.lite, .dl, .full]
   | .owl2009 | .owl2012 => [.dl, .full, .el, .ql, .rl]
+
+/-- The report enumerates precisely the names recognised in each edition.
+Engine coverage is an independent field of the report. -/
+theorem Edition.mem_languages_iff (e : Edition) (l : Language) :
+    l ∈ e.languages ↔ e.hasLanguage l := by
+  cases e <;> simp [Edition.languages, Edition.hasLanguage]
 
 def Semantics.tag : Semantics → String
   | .direct => "DIRECT" | .rdfBased => "RDF-BASED"
@@ -140,6 +142,7 @@ theorem perfect_iff (s : Score) : s.perfect = true ↔
 #guard assess .inconsistency (.definite false) == .correct
 #guard assess .negative .unknown == .unknown
 
+#print axioms Edition.mem_languages_iff
 #print axioms assess_obligations
 #print axioms complete_sound
 #print axioms error_required

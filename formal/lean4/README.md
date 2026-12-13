@@ -25,21 +25,24 @@ theorems. The whole library also includes parsers, evaluators and tests.
 
 ## Reading order (for RDF/SPARQL reviewers)
 
-1. [`L4Factoidal/RDF/Core.lean`](L4Factoidal/RDF/Core.lean) — what a
-   term is: IRIs (with the well-formedness gate as a subtype), blank
-   nodes, literals (RDF 1.1 §3.3 + RDF 1.2 base direction), RDF 1.2
-   triple terms; and the three literal-equality relations RDF
-   actually has (strict term equality, engine equality with
-   language-tag folding + XMLLiteral c14n, value equality) — kept
-   distinct, with the theorem that strict equality is identity.
-2. [`L4Factoidal/RDF/Graph.lean`](L4Factoidal/RDF/Graph.lean) — a
-   graph is a set of triples (§3); datasets (§4); blank-node renaming
-   (§3.4's document scoping, the thing that makes MERGE ≠ union).
-3. [`L4Factoidal/SPARQL/Algebra.lean`](L4Factoidal/SPARQL/Algebra.lean)
-   — solution mappings (§18.1.8), compatibility and merge (§18.3),
-   triple patterns and BGP matching, and the §18.5 operators (Join,
-   LeftJoin, Union, Minus, Filter) in their specification form:
-   nested loops over lists, nothing clever.
+1. [RDF terms](L4Factoidal/RDF/Terms.lean) give the shared carrier
+   for IRIs, blank nodes, literals and RDF 1.2 triple terms. Each
+   edition imposes further restrictions. [Core](L4Factoidal/RDF/Core.lean)
+   adds hashing, join keys, comparisons and proofs relating executable
+   term equality to identity.
+2. [Graph denotation](L4Factoidal/RDF/GraphDenotation.lean) defines
+   a set of triples by membership in a shared blank-node scope.
+   [Graph](L4Factoidal/RDF/Graph.lean) contains finite enumerations,
+   datasets and blank-node renaming operations. [Graph refinement](L4Factoidal/RDF/GraphRefinement.lean)
+   connects finite operations to the set semantics.
+3. [BagSpec](L4Factoidal/SPARQL/BagSpec.lean) and
+   [BgpSemantics](L4Factoidal/SPARQL/BgpSemantics.lean) state the
+   partial-function, multiset and basic graph pattern clauses. The
+   list presentations in [AlgebraSpec](L4Factoidal/SPARQL/AlgebraSpec.lean)
+   and [BgpSpec](L4Factoidal/SPARQL/BgpSpec.lean) support proofs about
+   [the evaluator](L4Factoidal/SPARQL/Algebra.lean).
+   [BagComposition](L4Factoidal/SPARQL/BagComposition.lean) proves
+   agreement on witness multiplicities and joins.
 4. [`L4Factoidal/SPARQL/Invariants.lean`](L4Factoidal/SPARQL/Invariants.lean)
    — what is PROVED: the empty-pattern laws, the observational
    meaning of merge, filter/minus safety, and BGP monotonicity

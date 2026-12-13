@@ -7,7 +7,7 @@ with no leading zeros. State the language [1-9][0-9]* directly, so testing
 whether to instantiate an axiom never requires building a large integer.
 Only callers asking for the ordinal need the conversion.
 -/
-import L4Factoidal.RDF.Core
+import L4Factoidal.RDF.Terms
 import Std.Data.String.ToNat
 
 namespace L4Factoidal.RDF

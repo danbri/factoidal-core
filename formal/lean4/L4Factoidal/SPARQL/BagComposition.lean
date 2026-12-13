@@ -43,6 +43,55 @@ theorem evalGraph_ok (b : Bgp) (g : Graph) : RowsOK (BgpSpec.evalGraph b g) := b
   apply (smapWf_iff _).mpr
   exact (List.filter_sublist.map Prod.fst).nodup ((smapWf_iff x).mp (evalBgp_ok _ _ x hx))
 
+private theorem witness_iff (ps : BgpSpec.PatternSet) (g : GraphDen) (x : Binding)
+    (σ : BgpSpec.Assignment) :
+    BgpSpec.Semantics.Witness ps g (mapping x) σ ↔ BgpSpec.Witness ps g x σ :=
+  Iff.rfl
+
+private theorem unit_sum (ws : List BgpSpec.Assignment) :
+    (ws.map (fun _ => 1 : BgpSpec.Assignment → Nat)).sum = ws.length := by
+  induction ws with
+  | nil => rfl
+  | cons _ _ ih => simp [List.map_cons, List.sum_cons, ih, Nat.add_comm]
+
+/-- Every finite-domain partial function has a row presentation. Thus
+agreement on presentations is agreement on every mapping in §18.3.1.
+This includes multiplicities of zero and rows in any variable order. -/
+theorem answers_iff {ps : BgpSpec.PatternSet} {g : GraphDen} {xs : SolutionSeq} :
+    BgpSpec.Answers ps g xs ↔ BgpSpec.Semantics.Answers ps g (bag xs) := by
+  constructor
+  · intro h μ
+    obtain ⟨x, _, rfl⟩ := present_mapping μ
+    obtain ⟨ws, nd, mem, count⟩ := h x
+    refine ⟨ws, nd, fun σ => (mem σ).trans (witness_iff _ _ _ _).symm, ?_⟩
+    rw [card_mapping, unit_sum, count]
+  · intro h x
+    obtain ⟨ws, nd, mem, count⟩ := h (mapping x)
+    rw [card_mapping, unit_sum] at count
+    exact ⟨ws, nd, fun σ => (mem σ).trans (witness_iff _ _ _ _), count⟩
+
+/-- The result for a lowered BGP, including scoping and projection of
+its internal blank-node variables, realises the independent answer bag. -/
+theorem evalGraph_spec {b : Bgp} {ps : BgpSpec.PatternSet}
+    (same : BgpSpec.SamePattern b ps) (g : Graph) :
+    BgpSpec.Semantics.Answers ps (.ofList g) (bag (BgpSpec.evalGraph b g)) :=
+  answers_iff.mp (BgpSpec.evalGraph_answers same g)
+
+/-- The two input bags are determined solely by the pattern and graph
+sets. The implementation chooses how to enumerate and join them. -/
+theorem bgp_join_spec {l r : Bgp} {ps qs : BgpSpec.PatternSet}
+    (left : BgpSpec.SamePattern l ps) (right : BgpSpec.SamePattern r qs)
+    {g h : Graph} {a b : Bag}
+    (ha : BgpSpec.Semantics.Answers ps (.ofList g) a)
+    (hb : BgpSpec.Semantics.Answers qs (.ofList h) b) :
+    Join a b (bag (hashJoin (BgpSpec.evalGraph l g) (BgpSpec.evalGraph r h))) := by
+  rw [ha.unique (evalGraph_spec left g), hb.unique (evalGraph_spec right h)]
+  exact hashJoin_spec (evalGraph_ok _ _) _
+
+#print axioms answers_iff
+#print axioms evalGraph_spec
+#print axioms bgp_join_spec
+
 /-- Join of two BGP answer bags with independently scoped blank nodes.
 Any presentations satisfying the witness counts are admissible, even
 if neither uses the evaluator's row order or variable order. The graphs
@@ -52,9 +101,7 @@ theorem bgp_join {l r : Bgp} {ps qs : BgpSpec.PatternSet}
     {g h : Graph} {xs ys : SolutionSeq}
     (a : BgpSpec.Answers ps (.ofList g) xs) (b : BgpSpec.Answers qs (.ofList h) ys) :
     Join (bag xs) (bag ys) (bag (hashJoin (BgpSpec.evalGraph l g) (BgpSpec.evalGraph r h))) := by
-  rw [bag_eq_iff.mpr (a.mult_eq (BgpSpec.evalGraph_answers left g)),
-      bag_eq_iff.mpr (b.mult_eq (BgpSpec.evalGraph_answers right h))]
-  exact hashJoin_spec (evalGraph_ok _ _) _
+  exact bgp_join_spec left right (answers_iff.mp a) (answers_iff.mp b)
 
 /-- The actual algebra evaluation of Join(BGP, BGP) uses the hash join
 over indexed scans. The BGP arguments here are the lowered patterns,

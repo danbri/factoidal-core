@@ -7,9 +7,23 @@ no algorithm for deciding entailment or profile membership is assumed.
 -/
 namespace L4Factoidal.OWL.Conformance
 
+/-- Recommendation dates. Only the 2012 checker clauses are formalised below. -/
+inductive Edition where
+  | owl2004 | owl2009 | owl2012
+  deriving Repr, DecidableEq
+
 inductive Language where
   | lite | dl | full | el | ql | rl
   deriving Repr, DecidableEq
+
+/-- Language and profile names recognised by the respective Recommendations.
+See OWL Overview §1.3 (2004) and OWL 2 Conformance §2.1 (both editions).
+https://www.w3.org/TR/2004/REC-owl-features-20040210/
+https://www.w3.org/TR/2009/REC-owl2-conformance-20091027/
+This relation says nothing about availability in a tool. -/
+def Edition.hasLanguage : Edition → Language → Prop
+  | .owl2004, l => l = .lite ∨ l = .dl ∨ l = .full
+  | .owl2009, l | .owl2012, l => l = .dl ∨ l = .full ∨ l = .el ∨ l = .ql ∨ l = .rl
 
 inductive Semantics where
   | direct | rdfBased
@@ -33,6 +47,10 @@ def OWL2Document.inLanguage (d : OWL2Document) : Language → Prop
   | .el => d.full ∧ d.dlRestrictions ∧ d.elRestrictions
   | .ql => d.full ∧ d.dlRestrictions ∧ d.qlRestrictions
   | .rl => d.full ∧ d.dlRestrictions ∧ d.rlRestrictions
+
+theorem OWL2Document.language_2012 {d : OWL2Document} {l : Language}
+    (h : d.inLanguage l) : Edition.owl2012.hasLanguage l := by
+  cases l <;> simp_all [OWL2Document.inLanguage, Edition.hasLanguage]
 
 theorem profile_implies_dl {d : OWL2Document} {l : Language}
     (profile : l ∈ [Language.el, .ql, .rl]) (h : d.inLanguage l) :
@@ -79,9 +97,9 @@ def Task.expected : Task → Bool
   | .positive | .consistency => true
   | .negative | .inconsistency => false
 
-/-- §3.1.2.1–4. For the selected semantics, both documents in either
-kind of entailment test are consistent. A consistency test uses only
-the premise document. -/
+/-- §3.1.2.1–4. Conditions on the original test case. Both documents
+in a catalogued entailment or non-entailment test are consistent.
+A consistency or inconsistency test uses only the premise document. -/
 def Task.valid (premiseConsistent conclusionConsistent entails : Prop) : Task → Prop
   | .positive => premiseConsistent ∧ conclusionConsistent ∧ entails
   | .negative => premiseConsistent ∧ conclusionConsistent ∧ ¬ entails
@@ -89,7 +107,9 @@ def Task.valid (premiseConsistent conclusionConsistent entails : Prop) : Task �
   | .inconsistency => ¬ premiseConsistent
 
 /-- §3.1.2.3–4 allows a consistency check to use entailment of an
-inconsistent ontology. This reverses the expected Boolean answer. -/
+inconsistent ontology. This selects the response polarity only.
+Apply `Task.valid` to the original test. The inconsistent target
+precludes treating the reduction as a new catalogued test case. -/
 def Task.asEntailment : Task → Task
   | .consistency => .negative
   | .inconsistency => .positive
@@ -146,7 +166,7 @@ theorem unknown_meetsShould_iff (c : Checker) (s : Semantics) (rlDerivable : Pro
 
 /-- §3.1.2 on an applicable test with access to imports. The MUST NOT
 forbids the opposite result. The SHOULD recommends the expected one.
-For the optional reduction use `t.asEntailment` instead of `t`. -/
+For responses to the optional reduction use `t.asEntailment`. -/
 def Task.meetsMust (t : Task) (a : Answer) : Prop := a ≠ .definite (!t.expected)
 
 def Task.meetsShould (t : Task) (a : Answer) : Prop := a = .definite t.expected

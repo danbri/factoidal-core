@@ -18,7 +18,7 @@ evaluates `isIri` on the literal string at elaboration time, so a
 mistyped IRI that failed the gate would be a build error, not a runtime
 surprise.
 -/
-import L4Factoidal.RDF.Core
+import L4Factoidal.RDF.Terms
 
 namespace L4Factoidal.RDFS
 

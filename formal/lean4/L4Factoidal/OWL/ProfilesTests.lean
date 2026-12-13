@@ -104,6 +104,12 @@ def both (body : String) : Option (List Bool) :=
 #guard both "DataPropertyRange(:d owl:real)" == some [true, true, false]
 #guard both "DataPropertyAssertion(:d :a \"1\"^^xsd:integer)" == some [true, true, true]
 #guard both "DataPropertyAssertion(:d :a \"1\"^^xsd:boolean)" == some [false, false, true]
+-- A tagged literal survives the functional syntax ↔ RDF round trip.
+#guard both "DataPropertyAssertion(:d :a \"hello\"@en)" == some [true, true, true]
+#guard both "DataPropertyRange(:d <http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral>)"
+  == some [true, true, true]
+#guard both "DataPropertyRange(:d <http://www.w3.org/1999/02/22-rdf-syntax-ns#langString>)"
+  == some [false, false, false]
 -- owl:Thing as a superclass is outside RL.
 #guard both "SubClassOf(:A owl:Thing)" == some [true, true, false]
 -- Equivalent classes: RL wants equivClassExpression, QL subClassExpression.
@@ -214,6 +220,28 @@ private def e : DataRange := .datatype ⟨"http://www.w3.org/2001/XMLSchema#inte
 #guard (drKey (.intersection [d,e])).isSome
 #guard drKey (.intersection [d,e]) == drKey (.intersection [e,d])
 #guard ceKey (.dataSomeValuesFrom [a,b] d) != ceKey (.dataSomeValuesFrom [b,a] d)
+
+-- OWL 2 Profiles §§2.2.1, 3.2.1, 4.2.1. The literal bridge does
+-- not introduce later RDF names into the datatype vocabulary.
+private def tagged : WfLiteral := ⟨⟨"hello", rdfLangString, some "en", none⟩, rfl⟩
+private def directed : WfLiteral := ⟨⟨"hello", rdfDirLangString, some "en", some .ltr⟩, rfl⟩
+private def allAccept (ax : Axiom) : Bool := elAxiom ax && qlAxiom ax && rlAxiom ax
+private def allReject (ax : Axiom) : Bool := !elAxiom ax && !qlAxiom ax && !rlAxiom ax
+#guard allReject (.declaration [] .datatype rdfLangString)
+#guard allReject (.declaration [] .datatype rdfDirLangString)
+#guard allReject (.datatypeDefinition [] rdfLangString d)
+#guard allReject (.datatypeDefinition [] rdfDirLangString d)
+#guard allReject (.dataPropertyRange [] a (.datatype rdfLangString))
+#guard allReject (.dataPropertyRange [] a (.datatype rdfDirLangString))
+#guard allAccept (.dataPropertyAssertion [] a (.named a) tagged)
+#guard allReject (.dataPropertyAssertion [] a (.named a) directed)
+#guard litOk [nsRdf ++ "PlainLiteral"] tagged
+#guard !litOk [rdfLangString.val] tagged
+#guard !litOk [rdfDirLangString.val] directed
+#guard drOk elDatatypes true (.oneOf [tagged])
+#guard !drOk elDatatypes true (.oneOf [directed])
+#guard elCE (.dataHasValue a tagged)
+#guard !rlSuper (.dataHasValue a directed)
 
 end Grammar
 

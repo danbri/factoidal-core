@@ -24,7 +24,7 @@ are re-exported from `L4Factoidal.RDFS.Vocabulary` rather than
 redefined, so the two closures agree on them by construction and not
 by inspection.
 -/
-import L4Factoidal.RDF.Core
+import L4Factoidal.RDF.Terms
 import L4Factoidal.RDFS.Vocabulary
 
 namespace L4Factoidal.OWL.RL
@@ -304,7 +304,7 @@ def litInt1 : WfLiteral :=
 
 The XSD IRIs the `xsdAxioms` row asserts a subtype tower over. `xsd:string`,
 `xsd:integer`, `xsd:decimal`, `xsd:double` and `xsd:boolean` come from
-`RDF/Core.lean`; the derived numeric types below have no other use in
+`RDF/Terms.lean`; the derived numeric types below have no other use in
 this tree. -/
 
 def xsdLong : WfIri := ⟨"http://www.w3.org/2001/XMLSchema#long", rfl⟩

@@ -9,8 +9,8 @@ to a production is a structural term. Arity counts written operands.
 
 The OWL 2 DL typing and global restrictions, import closure, annotations,
 EL range restrictions and EL/QL axiom productions are outside this fragment.
-The vocabulary uses the RDF 1.1 structural representation of language-tagged
-strings (rdf:langString) alongside OWL 2's rdf:PlainLiteral.
+The datatype lists use the 2012 vocabulary. LiteralAllowed relates the
+shared RDF representation of a language-tagged literal to rdf:PlainLiteral.
 -/
 import L4Factoidal.OWL.StructuralSpec
 
@@ -31,7 +31,7 @@ def owlThing : String := nsOwl ++ "Thing"
 /-- The datatypes OWL 2 EL supports (section 2.2.1). OWL 2 QL supports
 the same list (section 3.2.1). -/
 def elDatatypes : List String :=
-  [nsRdf ++ "PlainLiteral", nsRdf ++ "langString", nsRdf ++ "XMLLiteral", nsRdfs ++ "Literal",
+  [nsRdf ++ "PlainLiteral", nsRdf ++ "XMLLiteral", nsRdfs ++ "Literal",
    nsOwl ++ "real", nsOwl ++ "rational",
    nsXsd ++ "decimal", nsXsd ++ "integer", nsXsd ++ "nonNegativeInteger",
    nsXsd ++ "string", nsXsd ++ "normalizedString", nsXsd ++ "token", nsXsd ++ "Name",
@@ -42,7 +42,7 @@ def qlDatatypes : List String := elDatatypes
 
 /-- The datatypes OWL 2 RL supports (section 4.2.1). -/
 def rlDatatypes : List String :=
-  [nsRdf ++ "PlainLiteral", nsRdf ++ "langString", nsRdf ++ "XMLLiteral", nsRdfs ++ "Literal",
+  [nsRdf ++ "PlainLiteral", nsRdf ++ "XMLLiteral", nsRdfs ++ "Literal",
    nsXsd ++ "decimal", nsXsd ++ "integer", nsXsd ++ "nonNegativeInteger",
    nsXsd ++ "nonPositiveInteger", nsXsd ++ "positiveInteger", nsXsd ++ "negativeInteger",
    nsXsd ++ "long", nsXsd ++ "int", nsXsd ++ "short", nsXsd ++ "byte",
@@ -59,13 +59,36 @@ def rlUnsupportedProperties : List String :=
   [nsOwl ++ "topObjectProperty", nsOwl ++ "bottomObjectProperty",
    nsOwl ++ "topDataProperty", nsOwl ++ "bottomDataProperty"]
 
+/-- The later RDF language-string datatype IRIs cannot be introduced as
+fresh datatype names in the OWL 2 vocabulary. -/
+def NotLaterRdfDatatype (dt : WfIri) : Prop :=
+  dt ≠ rdfLangString ∧ dt ≠ rdfDirLangString
+
+/-- OWL 2 Structural Specification §5.7. A string literal with a language
+tag uses rdf:PlainLiteral. The shared RDF carrier stores its tag separately.
+Only literal positions have this interpretation. The OWL 2 grammar has no
+production for an RDF 1.2 base direction. -/
+def LiteralAllowed (allowed : String → Prop) (l : WfLiteral) : Prop :=
+  l.val.direction = none ∧
+    match l.val.langTag with
+    | none => allowed l.val.datatype.val
+    | some _ => allowed (nsRdf ++ "PlainLiteral")
+
+theorem LiteralAllowed.tagged_iff {l : WfLiteral} {tag : String}
+    (ht : l.val.langTag = some tag) (hd : l.val.direction = none) (allowed : String → Prop) :
+    LiteralAllowed allowed l ↔ allowed (nsRdf ++ "PlainLiteral") := by
+  simp [LiteralAllowed, ht, hd]
+
+theorem LiteralAllowed.no_direction {allowed : String → Prop} {l : WfLiteral}
+    (h : LiteralAllowed allowed l) : l.val.direction = none := h.1
+
 /-- OWL 2 Profiles §§2.2.4, 3.2.4 and 4.2.4. The set of supported
 datatypes is a parameter. Only EL adds the singleton enumeration. -/
 inductive RangeOk (allowed : String → Prop) (oneLit : Prop) : DataRange → Prop where
   | datatype {dt} : allowed dt.val → RangeOk allowed oneLit (.datatype dt)
   | intersection {drs} : 2 ≤ drs.length → (∀ d ∈ drs, RangeOk allowed oneLit d) →
       RangeOk allowed oneLit (.intersection drs)
-  | oneOf {l} : oneLit → allowed l.val.datatype.val →
+  | oneOf {l} : oneLit → LiteralAllowed allowed l →
       RangeOk allowed oneLit (.oneOf [l])
 
 /-- Named individual, named property and named class productions. -/
@@ -85,7 +108,7 @@ inductive CE : ClassExpr → Prop where
   | hasValue {ope i} : NamedProp ope → Named i → CE (.hasValue ope i)
   | hasSelf {ope} : NamedProp ope → CE (.hasSelf ope)
   | dataSome {dps dr} : 1 ≤ dps.length → RangeOk (· ∈ elDatatypes) True dr → CE (.dataSomeValuesFrom dps dr)
-  | dataHasValue {dp l} : l.val.datatype.val ∈ elDatatypes → CE (.dataHasValue dp l)
+  | dataHasValue {dp l} : LiteralAllowed (· ∈ elDatatypes) l → CE (.dataHasValue dp l)
 
 end EL
 
@@ -129,7 +152,7 @@ def OptionalRange : Option DataRange → Prop
 predefined datatypes remain excluded in declarations. -/
 def Declaration (k : EntityKind) (i : WfIri) : Prop :=
   match k with
-  | .datatype => i.val ∈ rlDatatypes ∨ i.val ∉ elDatatypes
+  | .datatype => NotLaterRdfDatatype i ∧ (i.val ∈ rlDatatypes ∨ i.val ∉ elDatatypes)
   | .objectProperty | .dataProperty => i.val ∉ rlUnsupportedProperties
   | _ => True
 
@@ -145,7 +168,7 @@ inductive Sub : ClassExpr → Prop where
   | hasValue {ope i} : OPE ope → Sub (.hasValue ope i)
   | dataSome {dps dr} : 1 ≤ dps.length → (∀ p ∈ dps, DP p) → RangeOk (· ∈ rlDatatypes) False dr →
       Sub (.dataSomeValuesFrom dps dr)
-  | dataHasValue {dp l} : DP dp → l.val.datatype.val ∈ rlDatatypes → Sub (.dataHasValue dp l)
+  | dataHasValue {dp l} : DP dp → LiteralAllowed (· ∈ rlDatatypes) l → Sub (.dataHasValue dp l)
 
 /-- The class of `ObjectMaxCardinality( zeroOrOne OPE [ ... ] )`. -/
 inductive MaxFiller : Option ClassExpr → Prop where
@@ -163,7 +186,7 @@ inductive Super : ClassExpr → Prop where
   | maxCard {n ope oce} : n ≤ 1 → OPE ope → MaxFiller oce → Super (.maxCard n ope oce)
   | dataAll {dps dr} : 1 ≤ dps.length → (∀ p ∈ dps, DP p) → RangeOk (· ∈ rlDatatypes) False dr →
       Super (.dataAllValuesFrom dps dr)
-  | dataHasValue {dp l} : DP dp → l.val.datatype.val ∈ rlDatatypes → Super (.dataHasValue dp l)
+  | dataHasValue {dp l} : DP dp → LiteralAllowed (· ∈ rlDatatypes) l → Super (.dataHasValue dp l)
   | dataMaxCard {n dp odr} : n ≤ 1 → DP dp → OptionalRange odr →
       Super (.dataMaxCard n dp odr)
 
@@ -172,7 +195,7 @@ inductive Equiv : ClassExpr → Prop where
   | cls {c} : c.val ≠ owlThing → Equiv (.cls c)
   | intersection {ces} : 2 ≤ ces.length → (∀ c ∈ ces, Equiv c) → Equiv (.intersection ces)
   | hasValue {ope i} : OPE ope → Equiv (.hasValue ope i)
-  | dataHasValue {dp l} : DP dp → l.val.datatype.val ∈ rlDatatypes → Equiv (.dataHasValue dp l)
+  | dataHasValue {dp l} : DP dp → LiteralAllowed (· ∈ rlDatatypes) l → Equiv (.dataHasValue dp l)
 
 /-- Section 4.2.3. An expression in an equivalence can occur on either
 side of a subclass axiom. Conversely the common productions suffice,
@@ -233,7 +256,8 @@ inductive AxiomOk : Axiom → Prop where
   | dataPropertyRange {anns dp dr} : DP dp → RangeOk (· ∈ rlDatatypes) False dr →
       AxiomOk (.dataPropertyRange anns dp dr)
   | functionalDataProperty {anns dp} : DP dp → AxiomOk (.functionalDataProperty anns dp)
-  | datatypeDefinition {anns dt dr} : RangeOk (· ∈ rlDatatypes) False dr →
+  | datatypeDefinition {anns dt dr} : NotLaterRdfDatatype dt →
+      RangeOk (· ∈ rlDatatypes) False dr →
       AxiomOk (.datatypeDefinition anns dt dr)
   | hasKey {anns ce opes dps} : Sub ce → (∀ p ∈ opes, OPE p) → (∀ p ∈ dps, DP p) →
       AxiomOk (.hasKey anns ce opes dps)
@@ -244,9 +268,9 @@ inductive AxiomOk : Axiom → Prop where
       AxiomOk (.objectPropertyAssertion anns ope s t)
   | negativeObjectPropertyAssertion {anns ope s t} : OPE ope →
       AxiomOk (.negativeObjectPropertyAssertion anns ope s t)
-  | dataPropertyAssertion {anns dp s l} : DP dp → l.val.datatype.val ∈ rlDatatypes →
+  | dataPropertyAssertion {anns dp s l} : DP dp → LiteralAllowed (· ∈ rlDatatypes) l →
       AxiomOk (.dataPropertyAssertion anns dp s l)
-  | negativeDataPropertyAssertion {anns dp s l} : DP dp → l.val.datatype.val ∈ rlDatatypes →
+  | negativeDataPropertyAssertion {anns dp s l} : DP dp → LiteralAllowed (· ∈ rlDatatypes) l →
       AxiomOk (.negativeDataPropertyAssertion anns dp s l)
   | annotationAssertion {anns p s v} : AxiomOk (.annotationAssertion anns p s v)
   | subAnnotationPropertyOf {anns a b} : AxiomOk (.subAnnotationPropertyOf anns a b)

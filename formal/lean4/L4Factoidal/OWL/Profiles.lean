@@ -19,7 +19,8 @@ What is decided here, and what is not:
 * The supported datatypes of each profile (sections 2.2.1, 3.2.1, 4.2.1),
   for declarations, datatypes in data ranges and the datatypes of literals in
   axioms. `rdf:langString` (the RDF 1.1 datatype of a language-tagged
-  string) is read as `rdf:PlainLiteral` with a language tag.
+  string) is read as `rdf:PlainLiteral` only for such literals. Neither
+  `rdf:langString` nor `rdf:dirLangString` names a 2012 profile datatype.
 * OWL 2 EL's extra global restriction on range axioms and property
   chains, section 2.2.6 (`elRangeRestrictionOk`).
 * NOT decided here: that the ontology is an OWL 2 DL ontology at all
@@ -75,16 +76,30 @@ open L4Factoidal.OWL.Struct
 
 def dtOk (dts : List String) (dt : WfIri) : Bool := dts.contains dt.val
 
+def notLaterRdfDatatype (i : WfIri) : Bool := i != rdfLangString && i != rdfDirLangString
+
+theorem notLaterRdfDatatype_iff (i : WfIri) :
+    notLaterRdfDatatype i = true ↔ NotLaterRdfDatatype i := by
+  simp [notLaterRdfDatatype, NotLaterRdfDatatype]
+
 /-- OWL 2 Profiles §§2.2.1, 3.2.1 and 4.2.1 exclude particular
 predefined datatype IRIs even in declarations. User-defined names
 can still be introduced by DatatypeDefinition. -/
 def declarationOk (dts forbidden : List String) (kind : EntityKind) (i : WfIri) : Bool :=
   match kind with
-  | .datatype => dtOk dts i || !(elDatatypes.contains i.val || rlDatatypes.contains i.val)
+  | .datatype => notLaterRdfDatatype i &&
+      (dtOk dts i || !(elDatatypes.contains i.val || rlDatatypes.contains i.val))
   | .objectProperty | .dataProperty => !forbidden.contains i.val
   | _ => true
 
-def litOk (dts : List String) (l : WfLiteral) : Bool := dts.contains l.val.datatype.val
+/-- A language tag selects rdf:PlainLiteral only for a nondirectional literal. -/
+def litOk (dts : List String) (l : WfLiteral) : Bool :=
+  l.val.direction.isNone &&
+    dts.contains (if l.val.langTag.isSome then nsRdf ++ "PlainLiteral" else l.val.datatype.val)
+
+theorem litOk_iff (dts : List String) (l : WfLiteral) :
+    litOk dts l = true ↔ LiteralAllowed (· ∈ dts) l := by
+  cases ht : l.val.langTag <;> simp [litOk, LiteralAllowed, ht]
 
 def isNamed : Individual → Bool
   | .named _ => true
@@ -134,7 +149,7 @@ theorem drOk_sound (dts : List String) (oneLit : Bool) :
     simp only [drOk, Bool.and_eq_true, decide_eq_true_eq] at h
     exact .intersection h.1 (drsOk_sound dts oneLit drs h.2)
   | .oneOf [l], h => by
-    simp [drOk, litOk] at h
+    simp [drOk, litOk_iff] at h
     exact .oneOf h.1 h.2
   | .oneOf [], h | .oneOf (_ :: _ :: _), h | .union _, h | .complement _, h
   | .restriction .., h => by simp [drOk] at h
@@ -156,7 +171,7 @@ theorem drOk_iff (dts : List String) (oneLit : Bool) (dr : DataRange) :
   induction h with
   | datatype h => simpa [drOk, dtOk] using h
   | intersection n _ ih => simpa [drOk, n, drsOk_iff] using ih
-  | oneOf he h => simpa [drOk, he, litOk] using h
+  | oneOf he h => simpa [drOk, he, litOk_iff] using h
 
 /-- An optional data range (the qualification of a data cardinality). -/
 def odrOk (dts : List String) (oneLit : Bool) : Option DataRange → Bool
@@ -212,7 +227,7 @@ def elAxiom : Axiom → Bool
   | .dataPropertyDomain _ _ ce => elCE ce
   | .dataPropertyRange _ _ dr => drOk elDatatypes true dr
   | .functionalDataProperty _ _ => true
-  | .datatypeDefinition _ _ dr => drOk elDatatypes true dr
+  | .datatypeDefinition _ dt dr => notLaterRdfDatatype dt && drOk elDatatypes true dr
   | .hasKey _ ce opes _ => elCE ce && opes.all isNamedProp
   | .sameIndividual _ inds => 2 ≤ inds.length && inds.all isNamed
   | .differentIndividuals _ inds => 2 ≤ inds.length && inds.all isNamed
@@ -386,7 +401,7 @@ def qlAxiom : Axiom → Bool
   | .dataPropertyDomain _ _ ce => qlSuper ce
   | .dataPropertyRange _ _ dr => drOk qlDatatypes false dr
   | .functionalDataProperty _ _ => false
-  | .datatypeDefinition _ _ dr => drOk qlDatatypes false dr
+  | .datatypeDefinition _ dt dr => notLaterRdfDatatype dt && drOk qlDatatypes false dr
   | .hasKey _ _ _ _ => false
   | .sameIndividual _ _ => false
   | .differentIndividuals _ inds => 2 ≤ inds.length && inds.all isNamed
@@ -511,7 +526,7 @@ def rlAxiom : Axiom → Bool
   | .dataPropertyDomain _ dp ce => rlDP dp && rlSuper ce
   | .dataPropertyRange _ dp dr => rlDP dp && rlDR dr
   | .functionalDataProperty _ dp => rlDP dp
-  | .datatypeDefinition _ _ dr => rlDR dr
+  | .datatypeDefinition _ dt dr => notLaterRdfDatatype dt && rlDR dr
   | .hasKey _ ce opes dps => rlSub ce && opes.all rlOPE && dps.all rlDP
   | .sameIndividual _ inds => decide (2 ≤ inds.length)
   | .differentIndividuals _ inds => decide (2 ≤ inds.length)
@@ -541,9 +556,6 @@ theorem isNamed_iff (i : Individual) : isNamed i = true ↔ Named i := by
 theorem isNamedProp_iff (p : ObjPropExpr) : isNamedProp p = true ↔ NamedProp p := by
   cases p <;> simp [isNamedProp, NamedProp]
 
-theorem litOk_iff (dts : List String) (l : WfLiteral) :
-    litOk dts l = true ↔ l.val.datatype.val ∈ dts := by simp [litOk]
-
 theorem rlOPE_iff (p : ObjPropExpr) : rlOPE p = true ↔ RL.OPE p := by
   cases p <;> simp [rlOPE, opeIri, RL.OPE]
 
@@ -554,7 +566,7 @@ theorem rlClass_iff (c : WfIri) : rlClass c = true ↔ c.val ≠ owlThing := by 
 theorem rlDR_iff (d : DataRange) :
     rlDR d = true ↔ RangeOk (· ∈ rlDatatypes) False d := by simp [rlDR, drOk_iff]
 
-theorem rlLit_iff (l : WfLiteral) : rlLit l = true ↔ l.val.datatype.val ∈ rlDatatypes :=
+theorem rlLit_iff (l : WfLiteral) : rlLit l = true ↔ LiteralAllowed (· ∈ rlDatatypes) l :=
   litOk_iff _ _
 
 theorem rlOptional_iff (d : Option DataRange) :
@@ -566,12 +578,12 @@ theorem rlSubProp_iff (s : SubObjProp) : rlSubProp s = true ↔ RL.SubProperty s
 
 theorem rlDeclaration_iff (k : EntityKind) (i : WfIri) :
     declarationOk rlDatatypes rlUnsupportedProperties k i = true ↔ RL.Declaration k i := by
-  cases k <;> simp [declarationOk, dtOk, RL.Declaration]
+  cases k <;> simp [declarationOk, dtOk, RL.Declaration, notLaterRdfDatatype_iff]
   grind
 
 section GrammarLinks
 attribute [local simp] rlOPE_iff rlDP_iff rlClass_iff rlDR_iff rlLit_iff rlOptional_iff
-  rlSubProp_iff rlDeclaration_iff isThing_iff List.all_eq_true
+  rlSubProp_iff rlDeclaration_iff notLaterRdfDatatype_iff isThing_iff List.all_eq_true
 
 
 /-! ### OWL 2 RL: the checker accepts exactly the grammar -/
@@ -818,7 +830,9 @@ theorem rlAxiom_iff (a : Axiom) : rlAxiom a = true ↔ RL.AxiomOk a := by
         simp [rlAxiom] at h
         exact .dataPropertyRange h.1 h.2
     | functionalDataProperty => exact .functionalDataProperty (by simpa [rlAxiom] using h)
-    | datatypeDefinition => exact .datatypeDefinition (by simpa [rlAxiom] using h)
+    | datatypeDefinition =>
+        simp [rlAxiom] at h
+        exact .datatypeDefinition h.1 h.2
     | hasKey =>
         simp [rlAxiom, -Subtype.forall] at h
         exact .hasKey ((rlSub_iff _).mp h.1.1) h.1.2 h.2
@@ -856,7 +870,7 @@ theorem rlAxiom_iff (a : Axiom) : rlAxiom a = true ↔ RL.AxiomOk a := by
     | dataPropertyDomain h1 h2 => simp [rlAxiom, h1, (rlSuper_iff _).mpr h2]
     | dataPropertyRange h1 h2 => simp [rlAxiom, h1, h2]
     | functionalDataProperty h => simpa [rlAxiom] using h
-    | datatypeDefinition h => simpa [rlAxiom] using h
+    | datatypeDefinition hn h => simp [rlAxiom, hn, h]
     | hasKey h1 h2 h3 => simpa [rlAxiom, (rlSub_iff _).mpr h1] using And.intro h2 h3
     | sameIndividual hn => exact decide_eq_true hn
     | differentIndividuals hn => exact decide_eq_true hn
@@ -1132,6 +1146,7 @@ def rejectedAxioms (check : Axiom → Bool) (o : Ontology) : List String :=
   ((o.axioms.filter (fun a => !check a)).map axiomName).eraseDups
 
 #print axioms EL.CE.key_defined
+#print axioms litOk_iff
 #print axioms drOk_iff
 #print axioms elCE_iff
 #print axioms qlSub_iff

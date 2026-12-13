@@ -53,7 +53,12 @@ historical version.
 | 2009 OWL 2 | DL, Full, EL, QL, RL | No independent engine |
 | 2012 OWL 2 | DL, Full, EL, QL, RL | Partial, default |
 
-`OWL.Conformance` represents the required input languages for Full, DL,
+`OWL.ConformanceSpec` defines `Edition.hasLanguage`. In the reporting
+module `OWL.Conformance`, `Edition.mem_languages_iff` proves that the
+enumeration in the report matches the edition relation. Availability
+in the probe is recorded separately.
+
+`OWL.ConformanceSpec` represents the required input languages for Full, DL,
 EL, QL and RL checkers as Full, DL, EL, QL and Full respectively.
 Direct Semantics requires a structural ontology. The RL checker's
 recommendation about Unknown under RDF-Based Semantics depends on

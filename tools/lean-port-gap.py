@@ -35,7 +35,7 @@ alias={
  "Parser.IRI":"Syntax.IriResolve","Parser.JSON":"JSON.Parser","Parser.XPath":"XPath.Expr",
  "Parser.ShExC":"ShEx.Compact","Parser.OWLFunctional":"OWL.FunctionalSyntax",
  "Parser.Combinators":"Syntax.Lexing","Parser.TurtleScanner":"Syntax.Lexing",
- "RDF.Term":"RDF.Core","RDF.Triple":"RDF.Core","RDF.Graph.Executable":"RDF.Graph",
+ "RDF.Term":"RDF.Terms","RDF.Triple":"RDF.Terms","RDF.Graph.Executable":"RDF.Graph",
  "RDF.GraphIsomorphism":"RDF.Isomorphism","RDF.Indexed":"OWL.RLClosureIndexed",
  "RDF.NQuads.Serialize":"Syntax.NQuads",
  # RDF.NQuads.Streaming is ported across Syntax/NQuadsStreaming.lean
