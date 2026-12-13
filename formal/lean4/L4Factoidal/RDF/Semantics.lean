@@ -3,66 +3,28 @@ Interpolation and assignment lemmas for RDF.Interpretation.
 RDF 1.1 Semantics §5.3. The forward proof composes assignments.
 The converse constructs a Herbrand model on triple-term-free graphs.
 -/
-import L4Factoidal.RDF.Interpretation
+import L4Factoidal.RDF.Interpolation
 import L4Factoidal.RDF.EntailmentSimpleSpec
 
 namespace L4Factoidal.RDF
 
-/-! ## The interpolation lemma, sound direction
+/-! Finite presentations for the existing closure and matcher proofs.
+All four judgements factor through the set of triples. -/
+def HoldsAll (i : Interp) (a : BnodeAssignment i.idom) (g : Graph) : Prop :=
+  GraphDen.HoldsAll i a (.ofList g)
 
-RDF 1.1 Semantics §5.3: "G simply entails a graph E if and only if a
-subgraph of G is an instance of E."
+def Satisfies (i : Interp) (g : Graph) : Prop :=
+  GraphDen.Satisfies i (.ofList g)
 
-`interpolationSound` is that read as an implication from the SYNTACTIC
-side: if some instance of `b` sits inside `a`, then every
-interpretation satisfying `a` satisfies `b`. That is the direction a
-decision procedure needs — it turns a found instance mapping into an
-entailment claim.
+def EntailsUnder (conds : Interp → Prop) (g h : Graph) : Prop :=
+  GraphDen.EntailsUnder conds (.ofList g) (.ofList h)
 
-The witness is the COMPOSED assignment: send a blank-node label through
-the substitution, then take the denotation of the result. -/
+def SimpleEntailsMt (g h : Graph) : Prop :=
+  GraphDen.SimpleEntailsMt (.ofList g) (.ofList h)
 
-def composedAssignment (i : Interp) (aa : BnodeAssignment i.idom) (m : BnodeSubst) :
-    BnodeAssignment i.idom := fun l => denotTerm i aa (m l)
-
-theorem subst_denot_subj (i : Interp) (aa : BnodeAssignment i.idom) (m : BnodeSubst)
-    {ps gs : Subject} (h : SubjInst m ps gs) :
-    denotSubject i (composedAssignment i aa m) ps = denotSubject i aa gs := by
-  cases ps with
-  | iri x => simp only [SubjInst] at h; subst h; rfl
-  | bnode b =>
-      simp only [SubjInst] at h
-      simp only [denotSubject, composedAssignment, h, denot_subjTerm]
-
-theorem subst_denot_term (i : Interp) (aa : BnodeAssignment i.idom) (m : BnodeSubst) :
-    ∀ {pat g : Term}, TermInst m pat g →
-      denotTerm i (composedAssignment i aa m) pat = denotTerm i aa g
-  | .bnode b, g, h => by
-      simp only [TermInst] at h
-      simp only [denotTerm, composedAssignment, h]
-  | .iri x, g, h => by simp only [TermInst] at h; subst h; rfl
-  | .literal l, g, h => by simp only [TermInst] at h; subst h; rfl
-  | .tripleTerm ps pp po, g, h => by
-      obtain ⟨gs, go, rfl, hs, ho⟩ := h
-      simp only [denotTerm, subst_denot_subj i aa m hs, subst_denot_term i aa m ho]
-
-theorem subst_triple_holds (i : Interp) (aa : BnodeAssignment i.idom) (m : BnodeSubst)
-    {tb ta : Triple} (hrel : TripleInst m tb ta) (h : TripleHolds i aa ta) :
-    TripleHolds i (composedAssignment i aa m) tb := by
-  obtain ⟨hp, hs, ho⟩ := hrel
-  simp only [TripleHolds, hp, subst_denot_subj i aa m hs, subst_denot_term i aa m ho]
-  exact h
-
-/-- **The sound direction.** A subgraph of `a` being an instance of `b`
-implies that every interpretation satisfying `a` satisfies `b`. -/
 theorem interpolationSound {a b : Graph} (h : SimpleEntailmentSpec a b) :
-    SimpleEntailsMt a b := by
-  obtain ⟨m, hm⟩ := h
-  intro i hsat
-  obtain ⟨aa, haa⟩ := hsat
-  refine ⟨composedAssignment i aa m, fun tb htb => ?_⟩
-  obtain ⟨ta, hta, hrel⟩ := hm tb htb
-  exact subst_triple_holds i aa m hrel (haa ta hta)
+    SimpleEntailsMt a b :=
+  GraphDen.interpolationSound h
 
 /-- The same from the tree's own COMPUTED definition, so the decision
 procedure's answer reaches the model theory in one step. -/
@@ -70,102 +32,24 @@ theorem simpleEntails_sound_mt {a b : Graph} (h : SimpleEntails a b) :
     SimpleEntailsMt a b :=
   interpolationSound ((spec_iff_simpleEntails a b).mpr h)
 
-/-! ## The interpolation lemma, complete direction
+/-- The same Herbrand model on the sets presented to the closure proofs. -/
+def herbIext (a : Graph) := GraphDen.herbIext (.ofList a)
+def herbrand (a : Graph) := GraphDen.herbrand (.ofList a)
 
-The converse needs the HERBRAND interpretation: domain the RDF terms,
-each IRI and literal denoting itself, and a triple `⟨s, p, o⟩` of `a`
-putting `⟨s-as-term, o⟩` into IEXT of `p-as-term`.
+theorem herbrand_satisfies {a : Graph} (h : GraphTtFree a) : Satisfies (herbrand a) a :=
+  GraphDen.herbrand_satisfies h
 
-Under it "true" means "literally a triple of `a`", so an assignment
-satisfying `b` IS a witnessing substitution — the existential
-blank-node semantics and the instance condition become one statement.
-
-The enlargements the header lists are exactly what has to be checked
-here, and they pass: the Herbrand record is buildable in the enlarged
-type, with `iTt` as the quarantine point. It is given a CONSTANT value,
-which is why both graphs must be triple-term-free — RDF 1.2 triple
-terms have no denotation in either baseline's model theory, and the
-constant would make two distinct triple terms denote the same
-resource. -/
-
-theorem subjTerm_injective {s1 s2 : Subject} (h : subjTerm s1 = subjTerm s2) : s1 = s2 := by
-  cases s1 <;> cases s2 <;> simp_all [subjTerm]
-
-def herbIext (a : Graph) (p x y : Term) : Prop :=
-  ∃ t : Triple, t ∈ a ∧ p = Term.iri t.p ∧ x = subjTerm t.s ∧ y = t.o
-
-def herbrand (a : Graph) : Interp :=
-  { idom := Term
-  , idomWit := .bnode ""
-  , iIri := fun x => .iri x
-  , iLit := fun l => .literal l
-    -- the quarantine point: a constant, hence the triple-term-free
-    -- hypothesis on both graphs
-  , iTt := fun _ _ _ => .bnode ""
-  , iext := herbIext a }
-
-/-- The identity assignment: every blank node denotes itself. -/
-def herbId (a : Graph) : BnodeAssignment (herbrand a).idom := fun l => Term.bnode l
-
-theorem herb_denot_subj_id (a : Graph) (s : Subject) :
-    denotSubject (herbrand a) (herbId a) s = subjTerm s := by
-  cases s <;> rfl
-
-theorem herb_denot_term_id (a : Graph) : ∀ {t : Term}, TermTtFree t →
-    denotTerm (herbrand a) (herbId a) t = t
-  | .iri _, _ => rfl
-  | .bnode _, _ => rfl
-  | .literal _, _ => rfl
-  | .tripleTerm _ _ _, h => absurd h (by simp [TermTtFree])
-
-/-- A graph satisfies ITSELF under its own Herbrand interpretation. -/
-theorem herbrand_satisfies {a : Graph} (h : GraphTtFree a) : Satisfies (herbrand a) a := by
-  refine ⟨herbId a, fun t ht => ?_⟩
-  simp only [TripleHolds, herb_denot_subj_id, herb_denot_term_id a (h t ht)]
-  exact ⟨t, ht, rfl, rfl, rfl⟩
-
-/-- Under the Herbrand interpretation, DENOTATION IS SUBSTITUTION: an
-assignment read as a substitution relates a pattern to its own
-denotation exactly as the instance relation demands. -/
-theorem herb_denot_is_subj_inst {a : Graph} (ab : BnodeAssignment (herbrand a).idom)
-    {ps gs : Subject} (h : denotSubject (herbrand a) ab ps = subjTerm gs) :
-    SubjInst ab ps gs := by
-  cases ps with
-  | iri i =>
-      have : subjTerm (Subject.iri i) = subjTerm gs := h
-      exact (subjTerm_injective this).symm
-  | bnode b => exact h
-
-theorem herb_denot_is_term_inst {a : Graph} (ab : BnodeAssignment (herbrand a).idom) :
-    ∀ {pat g : Term}, TermTtFree pat → denotTerm (herbrand a) ab pat = g →
-      TermInst ab pat g
-  | .bnode _, _, _, h => h
-  | .iri _, _, _, h => h.symm
-  | .literal _, _, _, h => h.symm
-  | .tripleTerm _ _ _, _, htt, _ => absurd htt (by simp [TermTtFree])
-
-/-- If the Herbrand interpretation of `a` satisfies `b`, the witnessing
-assignment IS an instance-subgraph witness. -/
 theorem herbrand_reflects {a b : Graph} (hsat : Satisfies (herbrand a) b)
-    (htt : GraphTtFree b) : SimpleEntailmentSpec a b := by
-  obtain ⟨ab, hab⟩ := hsat
-  refine ⟨ab, fun tb htb => ?_⟩
-  obtain ⟨t, hta, hp, hs, ho⟩ := hab tb htb
-  refine ⟨t, hta, ?_, herb_denot_is_subj_inst ab hs,
-          herb_denot_is_term_inst ab (htt tb htb) ho⟩
-  simpa [herbrand] using hp
+    (htt : GraphTtFree b) : SimpleEntailmentSpec a b :=
+  GraphDen.herbrand_reflects hsat htt
 
-/-- **The hard direction**, for triple-term-free graphs. -/
 theorem interpolationComplete {a b : Graph} (h : SimpleEntailsMt a b)
     (hta : GraphTtFree a) (htb : GraphTtFree b) : SimpleEntailmentSpec a b :=
-  herbrand_reflects (h (herbrand a) (herbrand_satisfies hta)) htb
+  GraphDen.interpolationComplete h hta htb
 
-/-- **The interpolation lemma of RDF 1.1 Semantics §5.3**, proved
-rather than assumed: the syntactic characterisation and the
-model-theoretic definition pick out the same pairs of graphs. -/
 theorem interpolationLemma {a b : Graph} (hta : GraphTtFree a) (htb : GraphTtFree b) :
     SimpleEntailmentSpec a b ↔ SimpleEntailsMt a b :=
-  ⟨interpolationSound, fun h => interpolationComplete h hta htb⟩
+  GraphDen.interpolationLemma hta htb
 
 /-- And therefore the tree's own decision procedure, when it says yes,
 is saying something about every interpretation. -/

@@ -64,13 +64,13 @@ def wPattern : RDF.Triple := ⟨.bnode "y", wP, .iri wA⟩
 
 theorem wTriple_ttFree : RDF.GraphTtFree [wTriple] := by
   intro t ht
-  simp only [List.mem_singleton] at ht
+  simp only [RDF.GraphDen.mem_ofList, List.mem_singleton] at ht
   subst ht
   trivial
 
 theorem wPattern_ttFree : RDF.GraphTtFree [wPattern] := by
   intro t ht
-  simp only [List.mem_singleton] at ht
+  simp only [RDF.GraphDen.mem_ofList, List.mem_singleton] at ht
   subst ht
   trivial
 

@@ -13,6 +13,11 @@ validator, with SHACL 1.2 conformance checking.
   * `isShaclInstance_iff` — the engine's SHACL-instance test decides
     the §1.4 relation (rdf:type + rdfs:subClassOf*), both directions:
     the closure walk is sound and, with fuel `g.length + 1`, complete.
+  * `isShaclInstance_congr` and `isShaclInstanceIx_congr` — changing the
+    enumeration of the data graph preserves both Boolean decisions.
+  * `valueNodes_nodup` — a node is counted at most once (§2.3.1).
+  * `oneOrMore_two_edges` — a repeated first edge cannot obscure a
+    second step in a one-or-more predicate path (§2.3.1).
   * `simpleValueCheck_iff` — every per-value component (§4.1, §4.3,
     §4.4.1–4, §4.8.3, and SHACL 1.2 sh:singleLine, sh:rootClass,
     sh:minListLength, sh:maxListLength, sh:uniqueMembers) decides its
@@ -121,7 +126,7 @@ theorem mem_objectsOf_iff (g : Graph) (s : Subject) (p : WfIri) (o : Term) :
 
 /-- Graph scan agrees with an edge of the original graph. -/
 theorem mem_objectsOfTerm_iff (g : Graph) (x : Term) (p : WfIri) (y : Term) :
-    y ∈ objectsOfTerm g x p ↔ Spec.Edge g x p y := by
+    y ∈ objectsOfTerm g x p ↔ Spec.Edge (GraphDen.ofList g) x p y := by
   constructor
   · intro h
     cases x with
@@ -132,7 +137,7 @@ theorem mem_objectsOfTerm_iff (g : Graph) (x : Term) (p : WfIri) (y : Term) :
     cases s <;> exact (mem_objectsOf_iff ..).mpr h
 
 theorem mem_directSupers_iff (g : Graph) (c d : Term) :
-    d ∈ directSupers g c ↔ Spec.Edge g c rdfsSubClassOf d :=
+    d ∈ directSupers g c ↔ Spec.Edge (GraphDen.ofList g) c rdfsSubClassOf d :=
   mem_objectsOfTerm_iff g c rdfsSubClassOf d
 
 private theorem seen_iff_mem {xs : List Term} {t : Term} :
@@ -227,7 +232,7 @@ theorem mem_superClassesFuel_of_mem (g : Graph) (cs : List Term) (k : Nat) (x : 
 /-- Soundness of the walk: everything reached is a SHACL superclass
 of something started from. -/
 theorem superClassesFuel_sound (g : Graph) (cs : List Term) (k : Nat) (x : Term)
-    (h : x ∈ superClassesFuel g cs k) : ∃ c ∈ cs, Spec.SubClassOrSelf g c x := by
+    (h : x ∈ superClassesFuel g cs k) : ∃ c ∈ cs, Spec.SubClassOrSelf (GraphDen.ofList g) c x := by
   induction k generalizing cs with
   | zero => exact ⟨x, by simpa [superClassesFuel] using h, Or.inl rfl⟩
   | succ k ih =>
@@ -307,7 +312,7 @@ theorem superClassesFuel_subset (g : Graph) (k : Nat) (cs : List Term)
 /-- Completeness of the walk from `[t]` with fuel `g.length + 1`: a
 closed set contains every SHACL superclass; a non-closed run would
 hold more distinct classes than rdfs:subClassOf triples plus one. -/
-theorem superClasses_complete (g : Graph) (t d : Term) (h : Spec.SubClassOrSelf g t d) :
+theorem superClasses_complete (g : Graph) (t d : Term) (h : Spec.SubClassOrSelf (GraphDen.ofList g) t d) :
     d ∈ superClasses g t := by
   unfold superClasses
   rcases superClassesFuel_closed_or_long g (g.length + 1) [t] with hclosed | hlong
@@ -316,7 +321,7 @@ theorem superClasses_complete (g : Graph) (t d : Term) (h : Spec.SubClassOrSelf 
     rcases h with rfl | h
     · exact ht
     -- closed sets contain every superclass of every member
-    suffices ∀ a c, Spec.SubClassOf g a c → a ∈ superClassesFuel g [t] (g.length + 1) →
+    suffices ∀ a c, Spec.SubClassOf (GraphDen.ofList g) a c → a ∈ superClassesFuel g [t] (g.length + 1) →
         c ∈ superClassesFuel g [t] (g.length + 1) from this t d h ht
     intro a c hac
     induction hac with
@@ -338,14 +343,14 @@ theorem superClasses_complete (g : Graph) (t d : Term) (h : Spec.SubClassOrSelf 
     omega
 
 theorem superClasses_sound (g : Graph) (t d : Term) (h : d ∈ superClasses g t) :
-    Spec.SubClassOrSelf g t d := by
+    Spec.SubClassOrSelf (GraphDen.ofList g) t d := by
   obtain ⟨c, hc, hsub⟩ := superClassesFuel_sound g [t] _ d h
   rw [List.mem_singleton.mp hc] at hsub
   exact hsub
 
 /-- The engine decides §1.4 SHACL instance. -/
 theorem isShaclInstance_iff (g : Graph) (n : Term) (c : WfIri) :
-    isShaclInstance g n c = true ↔ Spec.IsInstance g n c := by
+    isShaclInstance g n c = true ↔ Spec.IsInstance (GraphDen.ofList g) n c := by
   simp only [isShaclInstance, Spec.IsInstance, Spec.HasType, List.any_eq_true,
     List.contains_iff_mem, mem_objectsOfTerm_iff]
   exact ⟨fun ⟨t, ht, h⟩ => ⟨t, ht, superClasses_sound _ _ _ h⟩,
@@ -353,8 +358,27 @@ theorem isShaclInstance_iff (g : Graph) (n : Term) (c : WfIri) :
 
 /-- The index used by validation decides the same graph relation. -/
 theorem isShaclInstanceIx_iff (g : Graph) (n : Term) (c : WfIri) :
-    isShaclInstanceIx (DataIndex.ofGraph g) g n c = true ↔ Spec.IsInstance g n c := by
+    isShaclInstanceIx (DataIndex.ofGraph g) g n c = true ↔ Spec.IsInstance (GraphDen.ofList g) n c := by
   rw [isShaclInstanceIx_eq (DataIndex.ofGraph_coherent g), isShaclInstance_iff]
+
+/-- The set of reachable nodes is independent of the enumeration,
+even when the closure walks use different amounts of fuel. -/
+theorem mem_superClasses_congr {g h : Graph} (same : GraphDen.ofList g = GraphDen.ofList h)
+    (start target : Term) : target ∈ superClasses g start ↔ target ∈ superClasses h start := by
+  exact (Iff.intro (superClasses_sound g start target) (superClasses_complete g start target)).trans
+    (by rw [same]; exact ⟨superClasses_complete h start target, superClasses_sound h start target⟩)
+
+/-- Reordering or repeating triples preserves the SHACL instance decision. -/
+theorem isShaclInstance_congr {g h : Graph} (same : GraphDen.ofList g = GraphDen.ofList h)
+    (n : Term) (c : WfIri) : isShaclInstance g n c = isShaclInstance h n c := by
+  rw [Bool.eq_iff_iff, isShaclInstance_iff, isShaclInstance_iff, same]
+
+/-- Each index must be coherent with its own enumeration. The two indices
+may store different object lists, including different numbers of copies. -/
+theorem isShaclInstanceIx_congr {g h : Graph} (same : GraphDen.ofList g = GraphDen.ofList h)
+    {ix iy : DataIndex} (hg : ix.Coherent g) (hh : iy.Coherent h) (n : Term) (c : WfIri) :
+    isShaclInstanceIx ix g n c = isShaclInstanceIx iy h n c := by
+  rw [isShaclInstanceIx_eq hg, isShaclInstanceIx_eq hh, isShaclInstance_congr same]
 
 /-- A blank node can connect a type assertion to a named target class.
 This witness refers directly to the two original triples. -/
@@ -364,6 +388,102 @@ theorem isShaclInstanceIx_via_bnode {g : Graph} {s : Subject} {b : BNodeId} {c :
     isShaclInstanceIx (DataIndex.ofGraph g) g s.toTerm c = true :=
   (isShaclInstanceIx_iff g s.toTerm c).mpr
     ⟨.bnode b, ⟨s, rfl, ht⟩, Or.inr (.direct ⟨.bnode b, rfl, hsub⟩)⟩
+
+/-! ## §2.3.1 Value nodes and repeated edges -/
+
+private theorem dedupTerms_eq_addNew (xs : List Term) : dedupTerms xs = addNew [] xs := by
+  have same (a b : Term) : a.sameTerm b = a.eqb b := by
+    induction a generalizing b with
+    | tripleTerm _ _ _ ih => cases b <;> simp [Term.sameTerm, Term.eqb, ih]
+    | _ => cases b <;> rfl
+  suffices ∀ acc : List Term, xs.foldl
+      (fun ts t => if ts.any (·.sameTerm t) then ts else ts ++ [t]) acc = addNew acc xs from
+    this []
+  intro acc
+  induction xs generalizing acc with
+  | nil => rfl
+  | cons x xs ih =>
+    rw [List.foldl_cons, addNew, ih]
+    simp only [same]
+
+theorem mem_dedupTerms_iff (xs : List Term) (x : Term) : x ∈ dedupTerms xs ↔ x ∈ xs := by
+  simp [dedupTerms_eq_addNew, mem_addNew_iff]
+
+theorem dedupTerms_nodup (xs : List Term) : (dedupTerms xs).Nodup := by
+  rw [dedupTerms_eq_addNew]
+  exact addNew_nodup _ _ (by simp)
+
+/-- Counts apply to distinct RDF terms, even with multiple routes to one node. -/
+theorem valueNodes_nodup (env : ValidationEnv) (g : Graph) (node : Term) (s : Shape) :
+    (valueNodes env g node s).Nodup := by
+  unfold valueNodes
+  split
+  · have h (xs : List Term) : (if (dedupTerms xs).isEmpty then
+        match s.defaultValue with
+        | some d => dedupTerms (env.evalExpr d (some node))
+        | none => []
+      else dedupTerms xs).Nodup := by
+      split
+      · cases s.defaultValue <;> simp [dedupTerms_nodup]
+      · exact dedupTerms_nodup _
+    exact h _
+  · simp
+
+/-- Size comparison detects saturation only with a duplicate-free frontier. -/
+private theorem dedup_stop {frontier nexts : List Term} (hn : frontier.Nodup)
+    (stopped : (dedupTerms (frontier ++ nexts)).length ≤ frontier.length) :
+    ∀ x ∈ nexts, x ∈ frontier := by
+  intro x hx
+  apply Classical.byContradiction
+  intro outside
+  have hnodup : (x :: frontier).Nodup := List.nodup_cons.mpr ⟨outside, hn⟩
+  have sub : x :: frontier ⊆ dedupTerms (frontier ++ nexts) := by
+    intro v hv
+    rw [mem_dedupTerms_iff, List.mem_append]
+    rcases List.mem_cons.mp hv with rfl | h
+    · exact .inr hx
+    · exact .inl h
+  have bound := hnodup.length_le_of_subset sub
+  rw [List.length_cons] at bound
+  omega
+
+private theorem evalPlusFuel_keeps {g : Graph} {frontier : List Term} {p : Path}
+    {fuel : Nat} {x : Term} (hx : x ∈ frontier) : x ∈ evalPlusFuel g frontier p fuel := by
+  induction fuel generalizing frontier with
+  | zero => simpa only [evalPlusFuel, mem_dedupTerms_iff]
+  | succ fuel ih =>
+    rw [evalPlusFuel]
+    split
+    · exact hx
+    · apply ih
+      rw [mem_dedupTerms_iff]
+      exact List.mem_append_left _ hx
+
+theorem evalPlusFuel_step {g : Graph} {frontier : List Term} {p : Path} {fuel : Nat}
+    {x y : Term} (hn : frontier.Nodup) (hx : x ∈ frontier) (hy : y ∈ evalPathFuel g x p fuel) :
+    y ∈ evalPlusFuel g frontier p (fuel + 1) := by
+  have reached : y ∈ dedupTerms (frontier.flatMap fun s => evalPathFuel g s p fuel) :=
+    (mem_dedupTerms_iff ..).mpr (List.mem_flatMap.mpr ⟨x, hx, hy⟩)
+  rw [evalPlusFuel]
+  split
+  · rename_i h
+    exact dedup_stop hn h _ reached
+  · apply evalPlusFuel_keeps
+    rw [mem_dedupTerms_iff]
+    exact List.mem_append_right _ reached
+
+/-- A two-edge witness in the graph suffices, regardless of order or duplicates. -/
+theorem oneOrMore_two_edges {g : Graph} {start via target : Term} {p : WfIri}
+    (h1 : Spec.Edge (GraphDen.ofList g) start p via)
+    (h2 : Spec.Edge (GraphDen.ofList g) via p target) :
+    target ∈ evalPath g start (.oneOrMore (.pred p)) := by
+  unfold evalPath
+  rw [evalPathFuel, mem_dedupTerms_iff]
+  apply evalPlusFuel_step (x := via) (dedupTerms_nodup _)
+  · rw [mem_dedupTerms_iff, evalPathFuel]
+    exact (mem_objectsOfTerm_iff ..).mpr h1
+  · rw [evalPathFuel]
+    exact (mem_objectsOfTerm_iff ..).mpr h2
 
 /-! ## The per-value components decide their specification -/
 
@@ -1118,7 +1238,12 @@ theorem validate_sound (g : Graph) (sg : ShapesGraph) (cfg : ValidationConfig)
 #print axioms notOf_flips
 #print axioms isShaclInstance_iff
 #print axioms isShaclInstanceIx_iff
+#print axioms mem_superClasses_congr
+#print axioms isShaclInstance_congr
+#print axioms isShaclInstanceIx_congr
 #print axioms isShaclInstanceIx_via_bnode
+#print axioms valueNodes_nodup
+#print axioms oneOrMore_two_edges
 #print axioms simpleValueCheck_iff
 #print axioms evalAggregateNonRec_eq_nil_iff
 #print axioms collectShapeViolations_conforms_iff

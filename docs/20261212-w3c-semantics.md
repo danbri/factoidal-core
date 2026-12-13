@@ -7,6 +7,11 @@ change is that **OWL Direct entailment can now return unknown for inputs that
 previously received a positive answer**. An application must handle all three
 outcomes.
 
+The [graph semantics follow-up](20261212-graph-semantics.md) separates
+sets of triples from finite enumerations in the RDF, RDFS, OWL Direct,
+SPARQL BGP and SHACL instance work. It documents the changes since
+`b1538690`, including the admission and path regressions.
+
 ## Reproduce the checks
 
 Use Lean 4.33.1 as pinned in the project. From the repository root initialise
@@ -48,7 +53,7 @@ reference fallback. The OWL count includes 102 / 102 approved RL units,
 eight proposed units and 16 others. No closure hit the cap. This catalogue
 measures the RL engine. The Direct operation has separate source checks.
 
-The targeted Lake build completed 462 jobs. From the repository root,
+The expanded Lake build completed 540 jobs. From the repository root,
 these additional checks inspect the source, the captured axiom reports and
 the registry.
 
@@ -58,12 +63,12 @@ python3 tools/lean-registry-audit.py
 python3 tools/lean-unbuilt-modules.py --gate
 ```
 
-The hygiene audit passed on 2,510 Lean sources and 1,152 axiom reports
+The hygiene audit passed on 2,519 Lean sources and 1,402 axiom reports
 including replays. The partial definition count stayed at the baseline of
 146. The registry found theorem names for 50 of 52 RL rule IDs. The two
 recorded gaps remain `cls-maxqc3` and `cls-maxqc4`. The final command
 exits 1 for 30 unrelated modules unreachable from Lake roots. Comparing
-the list with the starting commit gave the same 30 names. All 17 added
+the list with the starting commit gave the same 30 names. All 26 added
 modules are reachable. This was a targeted build. The whole project,
 Wasm dispatch and a rebuilt npm package have yet to be tested together.
 
@@ -71,9 +76,9 @@ Wasm dispatch and a rebuilt npm package have yet to be tested together.
 
 [SemanticsImports](../formal/lean4/L4Factoidal/SemanticsImports.lean)
 checks Lean's resolved transitive imports of the new RDF, BGP and SHACL
-instance specifications against a short list. An experimental import of
-the RDF entailment engine failed that check. This guard helps reviewers
-spot new dependencies. It cannot compare a definition to the W3C text.
+instance specifications against a short list. Experimental imports of
+the RDF entailment engine and the list-backed graph module failed that
+check. This guard helps reviewers spot new dependencies. It cannot compare a definition to the W3C text.
 
 ### RDF and RDFS
 
@@ -139,8 +144,10 @@ spot new dependencies. It cannot compare a definition to the W3C text.
   its earlier refusal for potential collisions.
 * [The two-witness example](../formal/lean4/L4Factoidal/SPARQL/BgpSpecTests.lean)
   checks both answers for `_:x <urn:p> ?_bnode_x` and rules out dropping
-  one copy. General multiplicity through BGP evaluation and JOIN remains
-  open. [Projection](../formal/lean4/L4Factoidal/SPARQL/ProjectionTheorems.lean)
+  one copy. [BgpAnswers](../formal/lean4/L4Factoidal/SPARQL/BgpAnswers.lean)
+  proves exact multiplicities for the reference BGP scan under the
+  stated correspondence and input conditions. General JOIN remains open.
+  [Projection](../formal/lean4/L4Factoidal/SPARQL/ProjectionTheorems.lean)
   preserves each input position and the resulting multiplicities. It rejects
   changing `[a,a,b]` to `[a,b,b]` and rejects reversing two distinct rows.
   This result takes the sequence from the preceding ordering stage.
@@ -149,6 +156,9 @@ spot new dependencies. It cannot compare a definition to the W3C text.
   The default remains `.v12`, where the operand raises an error. Conjuncts
   reading the edition use an environment-aware evaluator. This can reduce
   use of the storage fast path. The edition option concerns EBV alone.
+  The expanded build also checks that the two storage permutation proofs
+  in `PackSpecInputTheorems` and `Dataflow.Instances` preserve the edition
+  when replacing the dataset in an evaluation environment.
 
 ### SHACL
 
@@ -156,7 +166,8 @@ spot new dependencies. It cannot compare a definition to the W3C text.
 [SHACL subclass paths](https://www.w3.org/TR/2017/REC-shacl-20170720/#dfn-shacl-subclass)
 through RDF nodes. The regression `:a a _:k . _:k rdfs:subClassOf :C .`
 now succeeds. [Theorems](../formal/lean4/L4Factoidal/SHACL/ShaclTheorems.lean)
-cover both scan and index lookup and the class path bound. Exclusive choice
+cover both scan and index lookup and the class path bound. Repeated
+first edges no longer hide a second hop in `p+` and `p*`. Exclusive choice
 and qualified counts are expressed independently of report collection.
 General shape conformance still has a nesting budget and shares some
 decoding, lexical and path helpers. A sufficient bound for every acyclic

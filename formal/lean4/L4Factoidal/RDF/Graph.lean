@@ -8,8 +8,8 @@ blank-node scoping needs.
 An RDF graph is a SET of triples (RDF 1.1 Semantics §4, which uses the
 definition of RDF 1.1 Concepts §3). Like the F* source, the representation
 is a `List Triple`, so evaluation executes directly. The type does NOT
-exclude a triple that occurs two times: `[t, t]` is a `Graph`. Set
-semantics is the invariant `Dataset.IsSet` (`RDF/DatasetSet.lean`): no two
+exclude a triple that occurs two times: `[t, t]` is a `Graph`. The
+semantic graph is `GraphDen` in RDF.GraphDenotation. The storage invariant is `Dataset.IsSet` (`RDF/DatasetSet.lean`): no two
 triples of one graph are `Triple.eqb`-equal (the same RDF term: lexical
 form, datatype and base direction exact, language tag without case), and
 no two named graphs have the same name.
@@ -54,8 +54,10 @@ namespace L4Factoidal.RDF
 
 /-! ## Graphs — RDF 1.1 Concepts §3 ("a set of RDF triples") -/
 
-/-- An RDF graph: a list of triples. The type allows a repeated triple;
-the set invariant is `Dataset.IsSet` (module header). -/
+/-- A finite enumeration for parsers and algorithms. This representation
+allows repeated triples and its equality observes order. Use `GraphDen`
+for the RDF graph itself and `GraphDen.ofList` at the semantic boundary.
+`Dataset.IsSet` is a storage invariant on enumerations. -/
 abbrev Graph := List Triple
 
 def Graph.empty : Graph := []

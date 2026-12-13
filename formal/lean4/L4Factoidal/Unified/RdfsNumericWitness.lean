@@ -199,7 +199,7 @@ private theorem drange : DRangeCond datatypes model := by
 private theorem sat : Satisfies model graph := by
   refine ⟨fun _ => ordinary, ?_⟩
   intro t h
-  simp only [graph, List.mem_cons, List.not_mem_nil, or_false] at h
+  simp only [graph, GraphDen.mem_ofList, List.mem_cons, List.not_mem_nil, or_false] at h
   rcases h with rfl | rfl
   · change ext range ordinary ordinary
     decide

@@ -4,7 +4,7 @@ This concrete map recognises the mandatory pair and xsd:boolean.
 The boolean map here is the four-row table of XSD 1.1 §3.3.2.
 https://www.w3.org/TR/2012/REC-xmlschema11-2-20120405/#boolean
 -/
-import L4Factoidal.RDF.Spec11
+import L4Factoidal.RDF.Spec11Finite
 
 namespace L4Factoidal.RDF.Spec11
 open L4Factoidal.RDFS
@@ -48,7 +48,7 @@ def stringsBool : DatatypeMap where
 /-- RDF 1.1 Semantics §7.1. This test uses the abstract graph, so it
 is independent of which concrete syntaxes admit the control character. -/
 theorem nul_string_unsat (s p : WfIri) (i : DModel stringsBool) :
-    ¬ TrueIn i ⟨[⟨.iri s, p, .literal (Literal.string "\x00")⟩], rfl⟩ := by
+    ¬ TrueIn i (Graph11.ofList [⟨.iri s, p, .literal (Literal.string "\x00")⟩] rfl) := by
   rintro ⟨a, h⟩
   obtain ⟨_, hv⟩ := (h _ List.mem_cons_self).1 (.inl rfl)
   contradiction
@@ -129,10 +129,10 @@ private def row (t : Triple) : Bool :=
   | _ => false
 
 set_option maxHeartbeats 1000000 in
-private theorem rows : schemaAxioms.all row = true := by decide
+private theorem rows : schemaRows.all row = true := by decide
 
 private theorem finite (a : BnodeAssignment model.idom) :
-    HoldsAll model.toInterp a schemaAxioms := by
+    GraphDen.HoldsAll model.toInterp a schemaAxioms := by
   intro t ht
   have h := List.all_eq_true.mp rows t ht
   rcases t with ⟨s,p,o⟩
@@ -193,9 +193,9 @@ theorem rdfs : Rdfs model where
   members := fun _ _ => ⟨True.intro, rfl, rfl⟩
 
 /-- Not every resource has boolean type. -/
-def badType : Graph11 := ⟨[⟨.iri rdfType, rdfType, .iri xsdBoolean⟩], rfl⟩
+def badType : Graph11 := Graph11.ofList [⟨.iri rdfType, rdfType, .iri xsdBoolean⟩] rfl
 
-theorem separates : ¬ Entails stringsBool Rdfs ⟨[], rfl⟩ badType := by
+theorem separates : ¬ Entails stringsBool Rdfs (Graph11.ofList [] rfl) badType := by
   intro h
   obtain ⟨a, ha⟩ := h model rdfs ⟨fun _ => .top, fun _ ht => nomatch ht⟩
   have hh := (ha _ (List.mem_singleton.mpr rfl)).2

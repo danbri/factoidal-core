@@ -255,7 +255,7 @@ theorem rdfsEntails_of_closure (D cmps : List WfIri) (hcmps : ∀ c ∈ cmps, Is
     RdfsEntails (fun x => x ∈ D) g [t] := by
   intro i hc hs
   obtain ⟨a, ha⟩ := fullClosure_entails D cmps hcmps g i hc hs
-  exact ⟨a, fun u hu => by rw [List.mem_singleton] at hu; subst hu; exact ha _ ht⟩
+  exact ⟨a, fun u hu => by rw [GraphDen.mem_ofList, List.mem_singleton] at hu; subst hu; exact ha _ ht⟩
 
 /-- The contract of explain, then check. -/
 def ExplainCheckContract (D cmps : List WfIri) (sel : GraphSelection) (inp : Dataset × Triple)

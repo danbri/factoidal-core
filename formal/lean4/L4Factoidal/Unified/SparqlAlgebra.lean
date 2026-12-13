@@ -273,7 +273,7 @@ theorem jInJoin : InJoin (evalBgp jB1 jG) (evalBgp jB2 jG) jMu :=
 
 private theorem jG_ttFree : RDF.GraphTtFree jG := by
   intro t ht
-  simp only [jG, List.mem_cons, List.not_mem_nil, or_false] at ht
+  simp only [jG, RDF.GraphDen.mem_ofList, List.mem_cons, List.not_mem_nil, or_false] at ht
   rcases ht with rfl | rfl <;> simp [RDF.TermTtFree]
 
 private theorem jB1_ttFree : BgpTtFree jB1 := by
@@ -442,17 +442,17 @@ private def uB2 : Bgp := [{ s := .iri (jI "c"), p := .iri (jI "q"), o := .iri (j
 
 private theorem uG1_ttFree : RDF.GraphTtFree uG1 := by
   intro t ht
-  simp only [uG1, List.mem_singleton] at ht
+  simp only [uG1, RDF.GraphDen.mem_ofList, List.mem_singleton] at ht
   subst ht; simp [RDF.TermTtFree]
 
 private theorem uG2_ttFree : RDF.GraphTtFree uG2 := by
   intro t ht
-  simp only [uG2, List.mem_singleton] at ht
+  simp only [uG2, RDF.GraphDen.mem_ofList, List.mem_singleton] at ht
   subst ht; simp [RDF.TermTtFree]
 
 private theorem uG3_ttFree : RDF.GraphTtFree uG3 := by
   intro t ht
-  simp only [uG3, List.mem_singleton] at ht
+  simp only [uG3, RDF.GraphDen.mem_ofList, List.mem_singleton] at ht
   subst ht; simp [RDF.TermTtFree]
 
 private theorem uB1_ttFree : BgpTtFree uB1 := by

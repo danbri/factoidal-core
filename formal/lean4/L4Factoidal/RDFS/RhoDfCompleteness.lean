@@ -312,9 +312,9 @@ theorem rhoDf_not_entails_subclassSelfLoop : ¬ RhoDfEntails gSub eSelf := by
       (herbrand_satisfies (modelFrag_ttFree hfrag))
   obtain ⟨ab, hab⟩ := hsat
   obtain ⟨t, ht, _, _, ho⟩ := hab _ (List.mem_singleton.mpr rfl)
-  simp only [gSub, List.mem_singleton] at ht
+  simp only [gSub, GraphDen.mem_ofList, List.mem_singleton] at ht
   subst ht
-  simp only [denotTerm, herbrand] at ho
+  simp only [denotTerm, herbrand, GraphDen.herbrand] at ho
   exact absurd ho (by decide)
 
 /-! ## Axiom audit -/

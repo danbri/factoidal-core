@@ -37,9 +37,9 @@ theorem stringsBool_overlap : FamiliesRespectOverlap stringsBool :=
   fun _ _ _ _ _ hs ht => (familyOf_space hs).trans (familyOf_space ht).symm
 
 /-- Concrete map, no free family or recognition hypotheses. -/
-theorem stringsBool_rangeClash {g : Graph11}
-    (detected : hasRangeDatatypeClash g.val [xsdString, rdfLangString, xsdBoolean] = true)
-    (i : DModel stringsBool) (hi : Rdfs i) : ¬ TrueIn i g := by
+theorem stringsBool_rangeClash {xs : Graph} {ok : xs.isRdf11 = true}
+    (detected : hasRangeDatatypeClash xs [xsdString, rdfLangString, xsdBoolean] = true)
+    (i : DModel stringsBool) (hi : Rdfs i) : ¬ TrueIn i (Graph11.ofList xs ok) := by
   refine rangeClash_unsat stringsBool_overlap ?_ detected i hi
   intro c hc
   simpa [stringsBool] using hc
@@ -47,13 +47,13 @@ theorem stringsBool_rangeClash {g : Graph11}
 private def subject : WfIri := ⟨"https://example.org/s", rfl⟩
 private def property : WfIri := ⟨"https://example.org/p", rfl⟩
 
-private def rangeExample : Graph11 :=
-  ⟨[⟨.iri property, rdfsRange, .iri xsdBoolean⟩,
-    ⟨.iri subject, property, .literal (Literal.string "true")⟩], rfl⟩
+private def rangeExample : Graph :=
+  [⟨.iri property, rdfsRange, .iri xsdBoolean⟩,
+    ⟨.iri subject, property, .literal (Literal.string "true")⟩]
 
 /-- The string "true" is distinct from the boolean value true. -/
 theorem string_outside_boolean (i : DModel stringsBool) (hi : Rdfs i) :
-    ¬ TrueIn i rangeExample :=
+    ¬ TrueIn i (Graph11.ofList rangeExample rfl) :=
   stringsBool_rangeClash (by decide) i hi
 
 #print axioms stringsBool_rangeClash
@@ -86,9 +86,9 @@ private theorem illTyped_undefined {l : WfLiteral}
 
 /-- The entire sufficient detector implies unsatisfiability in the
 dated theory on this map, including ill-typed literals. -/
-theorem stringsBool_inconsistent {g : Graph11}
-    (detected : rdfsDInconsistent g.val [xsdString, rdfLangString, xsdBoolean] = true)
-    (i : DModel stringsBool) (hi : Rdfs i) : ¬ TrueIn i g := by
+theorem stringsBool_inconsistent {xs : Graph} {ok : xs.isRdf11 = true}
+    (detected : rdfsDInconsistent xs [xsdString, rdfLangString, xsdBoolean] = true)
+    (i : DModel stringsBool) (hi : Rdfs i) : ¬ TrueIn i (Graph11.ofList xs ok) := by
   rcases Bool.or_eq_true_iff.mp detected with bad | excluded
   · obtain ⟨t, ht, hill⟩ := List.any_eq_true.mp bad
     rintro ⟨σ, sat⟩
@@ -103,11 +103,11 @@ theorem stringsBool_inconsistent {g : Graph11}
 
 #print axioms stringsBool_inconsistent
 
-private def malformed : Graph11 :=
-  ⟨[⟨.iri subject, property, .literal ⟨⟨"yes", xsdBoolean, none, none⟩, rfl⟩⟩], rfl⟩
+private def malformed : Graph :=
+  [⟨.iri subject, property, .literal ⟨⟨"yes", xsdBoolean, none, none⟩, rfl⟩⟩]
 
 theorem malformed_boolean_unsat (i : DModel stringsBool) (hi : Rdfs i) :
-    ¬ TrueIn i malformed :=
+    ¬ TrueIn i (Graph11.ofList malformed rfl) :=
   stringsBool_inconsistent (by decide) i hi
 
 #guard !rdfsDInconsistent

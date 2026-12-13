@@ -60,6 +60,20 @@ def maxCountDoc : String :=
 #guard (run maxCountDoc).results.map (·.focus) == [.iri (exIri "bob")]
 #guard (run maxCountDoc).results.map (·.value) == [none]
 
+-- Two copies of the same triple still yield one value node. Different
+-- RDF terms that denote the same integer remain two value nodes.
+private def oneValueShape := decodeShapesGraph (ttl
+  "ex:S a sh:PropertyShape ; sh:targetNode ex:a ; sh:path ex:p ; sh:minCount 1 ; sh:maxCount 1 .")
+
+private def repeatedValue : Graph :=
+  let g := ttl "ex:a ex:p \"1\"^^xsd:integer ."
+  g ++ g
+
+#guard repeatedValue.length == 2
+#guard (validate repeatedValue oneValueShape).conforms
+#guard components (validate (repeatedValue ++ ttl "ex:a ex:p \"01\"^^xsd:integer .")
+  oneValueShape) == [shMaxCountCC]
+
 /-! ### §4.2.1 sh:minCount 0 never produces a result -/
 
 def minCountZeroDoc : String :=
@@ -120,6 +134,20 @@ def blankClassData : String :=
   "ex:S a sh:NodeShape ; sh:targetClass ex:Super ; sh:nodeKind sh:BlankNode .")).results.map
     (·.focus) == [.iri (exIri "x"), .iri (exIri "y")]
 
+-- Duplicate the raw triples after parsing to exercise both storage paths.
+-- Repeating them in Turtle alone could be masked by parser deduplication.
+private def repeatedClassData : Graph :=
+  let g := ttl blankClassData
+  g.reverse ++ g.reverse
+
+#guard repeatedClassData.length > (ttl blankClassData).length
+#guard ["x", "y", "z"].all fun name =>
+  let n := Term.iri (exIri name)
+  let c := exIri "Super"
+  let expected := name != "z"
+  isShaclInstance repeatedClassData n c == expected &&
+    isShaclInstanceIx (DataIndex.ofGraph repeatedClassData) repeatedClassData n c == expected
+
 /-! ### §2.1.3.1 implicit class target -/
 
 def implicitDoc : String :=
@@ -157,6 +185,20 @@ def starDoc : String :=
 #guard (evalPath (ttl starDoc) (.iri (exIri "a")) (.zeroOrOne (.pred (exIri "next")))).length == 2
 #guard (evalPath (ttl starDoc) (.iri (exIri "a"))
   (.alt [.pred (exIri "next"), .inverse (.pred (exIri "next"))])).length == 2
+
+-- A first hop stored twice must not hide the second hop. The original
+-- length check stopped at [b,b] when the next distinct set was [b,c].
+private def repeatedPath : Graph :=
+  ttl "ex:a ex:next ex:b ." ++ ttl "ex:a ex:next ex:b . ex:b ex:next ex:c ."
+
+#guard repeatedPath.length == 3
+#guard (evalPath repeatedPath (.iri (exIri "a")) (.oneOrMore (.pred (exIri "next")))).isPerm
+  [.iri (exIri "b"), .iri (exIri "c")]
+#guard (evalPathIx (DataIndex.ofGraph repeatedPath) repeatedPath (.iri (exIri "a"))
+    (.zeroOrMore (.pred (exIri "next")))).isPerm
+  [.iri (exIri "a"), .iri (exIri "b"), .iri (exIri "c")]
+#guard (validate repeatedPath (decodeShapesGraph (ttl
+  "ex:S a sh:PropertyShape ; sh:targetNode ex:a ; sh:path [ sh:oneOrMorePath ex:next ] ; sh:minCount 2 ."))).conforms
 
 /-- Path → RDF → Path round trip (`Report.pathToRdf` is the inverse of `decodePath`). -/
 def roundTrip (p : Path) : Bool :=

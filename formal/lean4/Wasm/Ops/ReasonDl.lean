@@ -27,6 +27,7 @@ import L4Factoidal.Dataflow.Reader
 import Wasm.Ops.ReasonDlCertified
 import L4Factoidal.Syntax.NQuadsFast
 import L4Factoidal.OWL.AtomicEntailment
+import L4Factoidal.OWL.AtomicGraphSemantics
 import L4Factoidal.OWL.DirectProfile
 import Wasm.Ops.FromDataset
 import L4Factoidal.RDF.Rdf11Terms
@@ -196,6 +197,28 @@ theorem owlEntailsJson_false_sound (dsP dsC : Dataset) (optsJson : String)
   rw [reported] at h
   exact h
 
+/-- A definite field refers to the set of triples in the original
+default graph. Admission remains a condition on the supplied document. -/
+theorem owlConsistencyJson_graph (ds : Dataset) (fuel : Nat) {b : Bool}
+    (reported : (owlConsistencyJson ds fuel).getBool? "consistent" = some b) :
+    AtomicDirect.Accepted ds.default ∧
+      (b = true ↔ AtomicGraph.Satisfiable (.ofList ds.default)) := by
+  have h := owlConsistencyJson_sound ds fuel
+  rw [reported] at h
+  exact AtomicGraph.consistency_answer h
+
+/-- Both polarities of a definite entailment field have a set-level
+meaning, for the admitted fragment. A null field makes no claim. -/
+theorem owlEntailsJson_graph (dsP dsC : Dataset) (optsJson : String) {b : Bool}
+    (reported : (owlEntailsJson dsP dsC optsJson).getBool? "entailed" = some b) :
+    AtomicDirect.Accepted dsP.default ∧ AtomicDirect.Accepted dsC.default ∧
+      (b = true ↔ AtomicGraph.Entails (.ofList dsP.default) (.ofList dsC.default)) := by
+  have h := owlEntailsJson_sound dsP dsC optsJson
+  rw [reported] at h
+  exact AtomicGraph.entailment_answer h
+
+#print axioms owlConsistencyJson_graph
+#print axioms owlEntailsJson_graph
 #print axioms owlEntailsJson_sound
 #print axioms owlEntailsJson_true_sound
 #print axioms owlEntailsJson_false_sound

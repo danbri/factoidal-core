@@ -101,7 +101,7 @@ theorem checkBundle_rdfsEntails (D cmps : List WfIri) (hcmps : ∀ c ∈ cmps, I
   obtain ⟨a, ha⟩ := hsat
   refine ⟨a, ?_⟩
   intro u hu
-  rw [List.mem_singleton] at hu
+  rw [GraphDen.mem_ofList, List.mem_singleton] at hu
   subst hu
   have hc' := hcond
   obtain ⟨⟨_, hrdfax⟩, _, _, hdt, _, _, _, _, _, _, _, _, _, _, _, _, _, hrdfsax⟩ := hc'

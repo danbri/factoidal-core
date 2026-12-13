@@ -3,7 +3,7 @@ Refinement of the sufficient RDFS datatype range test to RDF 1.1
 Semantics (25 February 2014), §§7–9. The target is the original graph
 under the dated interpretation, without a closure or a search budget.
 -/
-import L4Factoidal.RDF.Spec11
+import L4Factoidal.RDF.Spec11Finite
 import L4Factoidal.RDF.EntailmentRdfsDatatypeClash
 
 namespace L4Factoidal.RDF.Spec11
@@ -19,10 +19,10 @@ def FamiliesRespectOverlap (D : DatatypeMap) : Prop :=
 /-- The datatype list passed to the detector can be any subset of the
 datatypes recognised by D. Mandatory recognition of strings comes
 from the RDF interpretation. No lexical test is assumed correct. -/
-theorem rangeClash_unsat {D : DatatypeMap} {K : List WfIri} {g : Graph11}
+theorem rangeClash_unsat {D : DatatypeMap} {K : List WfIri} {xs : Graph} {ok : xs.isRdf11 = true}
     (families : FamiliesRespectOverlap D) (known : ∀ c ∈ K, D.recognises c)
-    (detected : hasRangeDatatypeClash g.val K = true)
-    (i : DModel D) (hi : Rdfs i) : ¬ TrueIn i g := by
+    (detected : hasRangeDatatypeClash xs K = true)
+    (i : DModel D) (hi : Rdfs i) : ¬ TrueIn i (Graph11.ofList xs ok) := by
   obtain ⟨decl, data, p, c, l, hd, hp, hs, ho, hc, ht, hdp, hdo, hl, hsrc, htgt, hne⟩ :=
     hasRangeDatatypeClash_witness detected
   have src : D.recognises l.val.datatype := by
@@ -37,7 +37,7 @@ theorem rangeClash_unsat {D : DatatypeMap} {K : List WfIri} {g : Graph11}
   simp only [TripleHolds, hp, hs, ho, hdp, hdo, denotSubject, denotTerm] at declSat dataSat
   rw [hdo] at defined
   obtain ⟨v, hv⟩ := defined src
-  have dir := List.all_eq_true.mp g.property data ht
+  have dir := List.all_eq_true.mp ok data ht
   simp only [hdo, Term.isRdf11, Option.isNone_iff_eq_none] at dir
   have typ := hi.range _ _ _ _ declSat dataSat
   obtain ⟨u, hu, he⟩ := (hi.typing c (known c hc) (i.iLit l)).mp typ

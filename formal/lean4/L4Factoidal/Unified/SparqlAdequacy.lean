@@ -1322,7 +1322,7 @@ private def muBad : SPARQL.Binding :=
 
 private theorem wG_ttFree : RDF.GraphTtFree wG := by
   intro t ht
-  simp only [wG, List.mem_singleton] at ht
+  simp only [wG, RDF.GraphDen.mem_ofList, List.mem_singleton] at ht
   subst ht
   simp [RDF.TermTtFree]
 

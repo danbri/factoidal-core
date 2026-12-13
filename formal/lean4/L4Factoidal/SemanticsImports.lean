@@ -5,6 +5,7 @@ Inspect Lean's resolved module graph so an indirect dependency also fails
 the check. This is a review gate for dependencies, not a proof of fidelity.
 -/
 import Lean.Elab.Command
+import L4Factoidal.RDF.Interpolation
 import L4Factoidal.RDF.Spec11
 import L4Factoidal.SPARQL.BgpSpec
 import L4Factoidal.SHACL.InstanceSpec
@@ -12,10 +13,10 @@ import L4Factoidal.SHACL.InstanceSpec
 open Lean in
 run_cmd do
   let allowed : List Name := [
-    `L4Factoidal.RDF.XmlCanon, `L4Factoidal.RDF.Core, `L4Factoidal.RDF.Graph,
-    `L4Factoidal.RDF.Instance, `L4Factoidal.RDF.Interpretation,
+    `L4Factoidal.RDF.XmlCanon, `L4Factoidal.RDF.Core, `L4Factoidal.RDF.GraphDenotation,
+    `L4Factoidal.RDF.Instance, `L4Factoidal.RDF.Interpolation, `L4Factoidal.RDF.Interpretation,
     `L4Factoidal.RDF.ContainerMembership, `L4Factoidal.RDF.VocabularyAxioms,
-    `L4Factoidal.RDF.Rdf11Terms, `L4Factoidal.RDFS.Vocabulary,
+    `L4Factoidal.RDFS.Vocabulary,
     `L4Factoidal.RDF.Spec11, `L4Factoidal.SPARQL.AlgebraSpec,
     `L4Factoidal.SPARQL.BgpSpec, `L4Factoidal.SHACL.Vocabulary,
     `L4Factoidal.SHACL.InstanceSpec]

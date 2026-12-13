@@ -424,6 +424,6 @@ theorem rbDerives_entailed {g : Graph} {t : Triple} (h : RbDerives g t) :
     RbEntails g [t] := by
   intro i hc ⟨A, hA⟩
   exact ⟨A, fun u hu => by
-    rw [List.mem_singleton] at hu; subst hu; exact rbDerives_sound hc hA h⟩
+    rw [GraphDen.mem_ofList, List.mem_singleton] at hu; subst hu; exact rbDerives_sound hc hA h⟩
 
 end L4Factoidal.OWL.RdfBased

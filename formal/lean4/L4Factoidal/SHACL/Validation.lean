@@ -305,14 +305,17 @@ def duplicatedLangTags (values : List Term) : List (String × Option TextDirecti
 
 /-! ## §2.3.1 property-path evaluation
 
-Value-node SET semantics: order-insensitive, deduplicated after every
-hop (core/path/path-sequence-duplicate-001: two routes to the same
-literal give ONE value). `Path.invert` pushes inverse paths down to
+Value nodes form a set (core/path/path-sequence-duplicate-001: two
+routes to the same literal give one value). Individual predicate
+lookups can retain copies from storage. `valueNodes` deduplicates
+the result before validation. `Path.invert` pushes inverse paths down to
 predicate leaves (inverse distributes over sequence with the order
 reversed, elementwise over alternative, commutes with the star
 operators, and cancels with itself) so evaluation only walks forwards
 or backwards over single predicates. The star operators iterate to a
-fixpoint under fuel. -/
+fixpoint under fuel. Both walks remove repeated terms before comparing
+the size of the first frontier with its extension. Otherwise repeated
+first edges could hide a newly reached node. -/
 
 mutual
   def Path.invert : Path → Path
@@ -339,9 +342,9 @@ mutual
       | .seq ps => evalSeqFuel g [start] ps fuel
       | .alt ps => evalAltFuel g start ps fuel
       | .zeroOrMore p' =>
-        dedupTerms (start :: evalPlusFuel g (evalPathFuel g start p' fuel) p' fuel)
+        dedupTerms (start :: evalPlusFuel g (dedupTerms (evalPathFuel g start p' fuel)) p' fuel)
       | .oneOrMore p' =>
-        dedupTerms (evalPlusFuel g (evalPathFuel g start p' fuel) p' fuel)
+        dedupTerms (evalPlusFuel g (dedupTerms (evalPathFuel g start p' fuel)) p' fuel)
       | .zeroOrOne p' => dedupTerms (start :: evalPathFuel g start p' fuel)
 
   def evalSeqFuel (g : Graph) (starts : List Term) : List Path → Nat → List Term
@@ -386,9 +389,9 @@ mutual
       | .seq ps => evalSeqFuelIx ix g [start] ps fuel
       | .alt ps => evalAltFuelIx ix g start ps fuel
       | .zeroOrMore p' =>
-        dedupTerms (start :: evalPlusFuelIx ix g (evalPathFuelIx ix g start p' fuel) p' fuel)
+        dedupTerms (start :: evalPlusFuelIx ix g (dedupTerms (evalPathFuelIx ix g start p' fuel)) p' fuel)
       | .oneOrMore p' =>
-        dedupTerms (evalPlusFuelIx ix g (evalPathFuelIx ix g start p' fuel) p' fuel)
+        dedupTerms (evalPlusFuelIx ix g (dedupTerms (evalPathFuelIx ix g start p' fuel)) p' fuel)
       | .zeroOrOne p' => dedupTerms (start :: evalPathFuelIx ix g start p' fuel)
 
   def evalSeqFuelIx (ix : DataIndex) (g : Graph) (starts : List Term) : List Path → Nat → List Term
@@ -1162,13 +1165,13 @@ def NodeKindOk (nk : NodeKind) (v : Term) : Prop :=
 that is not per-value (those are in `FocusSatisfies` and `Conforms`). -/
 def ValueSatisfies (g : Graph) (cc : Constraint) (v : Term) : Prop :=
   match cc with
-  | .cls cs => ∃ c ∈ cs, IsInstance g v c
+  | .cls cs => ∃ c ∈ cs, IsInstance (GraphDen.ofList g) v c
   | .datatype dts => ∃ l, v = .literal l ∧ ∃ dt ∈ dts, l.val.datatype = dt ∧
       literalIllFormed dt l.val.lexicalForm = false
   | .nodeKind nks => ∃ nk ∈ nks, NodeKindOk nk v
   | .singleLine b => b = true → ∀ l, v = .literal l →
       ∀ c ∈ l.val.lexicalForm.toList, isLineBreakChar c = false
-  | .rootClass cs => ∃ i, v = .iri i ∧ ∃ c ∈ cs, SubClassOrSelf g (.iri i) (.iri c)
+  | .rootClass cs => ∃ i, v = .iri i ∧ ∃ c ∈ cs, SubClassOrSelf (GraphDen.ofList g) (.iri i) (.iri c)
   | .minListLength n => ∃ ms, shaclListMembers g v = some ms ∧ n ≤ ms.length
   | .maxListLength n => ∃ ms, shaclListMembers g v = some ms ∧ ms.length ≤ n
   | .uniqueMembers b => ∃ ms, shaclListMembers g v = some ms ∧

@@ -28,7 +28,7 @@ Semantics, or a proof about the existing public API. Unsupported syntax is
 rejected for the whole supplied Graph; there is no dataset projection.
 -/
 import L4Factoidal.OWL.CertifiedDecision
-import L4Factoidal.RDF.Graph
+import L4Factoidal.RDF.GraphSet
 
 namespace L4Factoidal.OWL.AtomicDirect
 
@@ -681,9 +681,20 @@ def annotationsWellFormed (graph : Graph) : Bool :=
     restrictionOk && reifiedOk
   nodes.toList.all axiomOk && versioned.all ontologies.contains
 
+/-- Restrictions and reified axioms count distinct triples. Keep the original
+enumeration for proof-bearing clause extraction, including provenance for
+each occurrence, and share one duplicate-free enumeration for both counts. -/
+def structureChecks (graph : Graph) : Bool :=
+  let rows := graph.toSet
+  restrictionsWellFormed rows && annotationsWellFormed rows
+
+theorem structureChecks_toSet (graph : Graph) :
+    structureChecks graph.toSet = structureChecks graph := by
+  simp only [structureChecks, Graph.toSet_of_keyNodup (Graph.toSet_keyNodup graph)]
+
 def readOntology (graph : Graph) : Option DlOntology := do
   let clauses ← readAxioms graph
-  if restrictionsWellFormed graph && annotationsWellFormed graph then
+  if structureChecks graph then
     pure (compileAxioms (clauses.map Subtype.val))
   else none
 

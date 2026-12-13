@@ -26,12 +26,23 @@ targets=(
   L4Factoidal.SemanticsImports
   L4Factoidal.RDF.Spec11Refinement
   L4Factoidal.RDF.Spec11RangeExamples
+  L4Factoidal.RDF.GraphRefinement
+  L4Factoidal.RDF.GraphLaws
+  L4Factoidal.RDF.EntailmentSimpleBoundary
+  L4Factoidal.RDF.EntailmentRegimeSoundness
+  L4Factoidal.Dataflow.GraphClaim
+  L4Factoidal.Dataflow.ExplainGraph
+  L4Factoidal.Dataflow.PhaseD
+  L4Factoidal.SPARQL.EntailmentRegimeRdfs
+  L4Factoidal.RDFS.RhoDfCompleteness
   L4Factoidal.Unified.RdfsNumericWitness
   L4Factoidal.RDF.SemanticsHypothesisWitness
   L4Factoidal.RDF.EntailmentTests
   L4Factoidal.RDF.VocabularyTable
   L4Factoidal.Dataflow.Reasoner
   L4Factoidal.Unified.SparqlAdequacy
+  L4Factoidal.Unified.SparqlAlgebra
+  L4Factoidal.Unified.Witnesses
   L4Factoidal.SPARQL.ParserTests
   L4Factoidal.SPARQL.ParserTheorems
   L4Factoidal.SPARQL.BgpSpecTests
@@ -42,6 +53,7 @@ targets=(
   L4Factoidal.Attestation.Tests
   L4Factoidal.Storage.Sbm11.IdQueryTests
   L4Factoidal.OWL.QueryRewriteNested
+  L4Factoidal.OWL.AtomicGraphSemantics
   L4Factoidal.SHACL.ShaclTests
   L4Factoidal.SHACL.ShaclTheorems
   Wasm.Ops.ReasonDl

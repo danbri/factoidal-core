@@ -246,7 +246,7 @@ theorem witnessExact_exact : GraphExact witnessExact := by
 
 theorem witnessExact_ttFree : GraphTtFree witnessExact := by
   intro t ht
-  simp only [witnessExact, List.mem_cons, List.not_mem_nil, or_false] at ht
+  simp only [witnessExact, GraphDen.mem_ofList, List.mem_cons, List.not_mem_nil, or_false] at ht
   rcases ht with rfl | rfl | rfl <;> simp [TermTtFree]
 
 /-- And it is not the empty graph, which would satisfy every data-side

@@ -15,7 +15,6 @@ suffice to define entailment recognising D.
 import L4Factoidal.RDF.Interpretation
 import L4Factoidal.RDF.ContainerMembership
 import L4Factoidal.RDF.VocabularyAxioms
-import L4Factoidal.RDF.Rdf11Terms
 
 namespace L4Factoidal.RDF.Spec11
 open L4Factoidal.RDFS
@@ -51,10 +50,17 @@ def Defined (D : DatatypeMap) : Term → Prop
   | .tripleTerm .. => False
   | _ => True
 
+/-- RDF 1.1 Concepts §3. Subjects and predicates already have their
+own sorts. Exclude the two RDF 1.2 additions in object position. -/
+def Term11 : Term → Prop
+  | .tripleTerm .. => False
+  | .literal l => l.val.direction = none
+  | _ => True
+
+abbrev Graph11 := {g : GraphDen // ∀ t ∈ g, Term11 t.o}
+
 /-- §§5,7. Undefined terms make their triple false. Quantify the
 assignment once per graph. The API domain is the RDF 1.1 syntax. -/
-abbrev Graph11 := {g : Graph // g.isRdf11 = true}
-
 def TrueIn {D : DatatypeMap} (i : DModel D) (g : Graph11) : Prop :=
   ∃ a : BnodeAssignment i.idom, ∀ t ∈ g.val,
     Defined D t.o ∧ TripleHolds i.toInterp a t
@@ -78,9 +84,11 @@ structure Rdf {D : DatatypeMap} (i : DModel D) : Prop where
 
 /-- The finite §9 table shared with 1.2, omitting exactly the 1.2
 additions about rdf:reifies and rdfs:Proposition. -/
-def schemaAxioms : List Triple :=
+def schemaRows : List Triple :=
   rdfsAxiomaticTriples.filter fun t =>
     t.s != .iri rdfReifies && t.s != .iri rdfsProposition
+
+def schemaAxioms : GraphDen := .ofList schemaRows
 
 /-- §9. IC and IP are class extensions. Only the recognised value
 spaces impose biconditionals. Subclass and subproperty impose inclusion. -/
@@ -106,7 +114,7 @@ structure Rdfs {D : DatatypeMap} (i : DModel D) : Prop extends Rdf i where
     i.iext (i.iIri rdfsSubPropertyOf) p (i.iIri rdfsMember)
   literal : ∀ c, TypeOf i c rdfsDatatype →
     i.iext (i.iIri rdfsSubClassOf) c (i.iIri rdfsLiteral)
-  finite : ∀ a, HoldsAll i.toInterp a schemaAxioms
+  finite : ∀ a, GraphDen.HoldsAll i.toInterp a schemaAxioms
   members : ∀ p, IsRdfMemberIri p →
     TypeOf i (i.iIri p) rdfsContainerMembershipProperty ∧
     i.iext (i.iIri rdfsDomain) (i.iIri p) (i.iIri rdfsResource) ∧

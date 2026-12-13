@@ -253,7 +253,7 @@ theorem unmatchedIn_no_instance {cl : Graph} {d : Triple} (h : unmatchedIn cl d 
     ∀ u ∈ cl, ∀ M : BnodeSubst, ¬ TripleInst M d u := by
   intro u hu M hinst
   have hs : SimpleEntailmentSpec cl [d] := ⟨M, fun tb htb => by
-    rw [List.mem_singleton] at htb
+    rw [GraphDen.mem_ofList, List.mem_singleton] at htb
     subst htb
     exact ⟨u, hu, hinst⟩⟩
   have hc := SimpleRefinement.simpleEntails_complete ((spec_iff_simpleEntails cl [d]).mp hs)

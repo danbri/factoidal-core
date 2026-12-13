@@ -49,6 +49,10 @@ import L4Factoidal.RDF.Entailment
 
 namespace L4Factoidal.RDF
 
+/-- Apply the instance relation to the sets presented by two enumerations. -/
+def SimpleEntailmentSpec (a b : Graph) : Prop :=
+  GraphDen.SimpleEntailmentSpec (.ofList a) (.ofList b)
+
 /-! ## The relational form agrees with the computed one
 
 `Triple.instance?` computes; `TripleInst` relates. Proving them
@@ -174,13 +178,7 @@ The RDF 1.2 quarantine predicate: a triple term has no denotation in
 either baseline's model theory, so the model-theoretic side needs it.
 The syntactic specification above does not. -/
 
-def TermTtFree : Term → Prop
-  | .iri _ => True
-  | .bnode _ => True
-  | .literal _ => True
-  | .tripleTerm _ _ _ => False
-
-def GraphTtFree (g : Graph) : Prop := ∀ t ∈ g, TermTtFree t.o
+def GraphTtFree (g : Graph) : Prop := GraphDen.TtFree (.ofList g)
 
 /-! ## Appendix: the specification's own shape, stated literally
 

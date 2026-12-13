@@ -101,7 +101,7 @@ theorem unified_owlRl_sound {g : RDF.Graph} {t : RDF.Triple}
   refine (satisfies_rdfToTheory_restrict i [t]).mpr
     ⟨rlExtend (restrictInterp i) A, ?_⟩
   intro u hu
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at hu
+  simp only [RDF.GraphDen.mem_ofList, List.mem_singleton] at hu
   subst hu
   exact rl_derives_holds hcond hres hA h
 

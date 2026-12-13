@@ -67,27 +67,31 @@ subject's and object's denotations is in IEXT of the predicate's. -/
 def TripleHolds (i : Interp) (a : BnodeAssignment i.idom) (t : Triple) : Prop :=
   i.iext (i.iIri t.p) (denotSubject i a t.s) (denotTerm i a t.o)
 
+namespace GraphDen
+
 /-- A whole graph under a FIXED assignment. Soundness proofs work at
 this level: the rule rows mint no fresh blank nodes, so one assignment
 serves input and output alike. -/
-def HoldsAll (i : Interp) (a : BnodeAssignment i.idom) (g : Graph) : Prop :=
+def HoldsAll (i : Interp) (a : BnodeAssignment i.idom) (g : GraphDen) : Prop :=
   ∀ t : Triple, t ∈ g → TripleHolds i a t
 
 /-- Hayes §5.2: "I(G) = true if [I+A](G) = true for SOME mapping A." -/
-def Satisfies (i : Interp) (g : Graph) : Prop :=
+def Satisfies (i : Interp) (g : GraphDen) : Prop :=
   ∃ a : BnodeAssignment i.idom, HoldsAll i a g
 
 /-- Entailment relative to a class of interpretations, kept as a
 parameter so a later rung can grow the condition bundle without
 restating theorems. -/
-def EntailsUnder (conds : Interp → Prop) (g1 g2 : Graph) : Prop :=
+def EntailsUnder (conds : Interp → Prop) (g1 g2 : GraphDen) : Prop :=
   ∀ i : Interp, conds i → Satisfies i g1 → Satisfies i g2
 
 /-- Simple entailment, model-theoretically — RDF 1.1 Semantics §5.2
 verbatim: "A graph G simply entails a graph E when every interpretation
 which satisfies G also satisfies E." No condition on the
 interpretation, which is what makes it the BOTTOM rung. -/
-def SimpleEntailsMt (a b : Graph) : Prop := ∀ i : Interp, Satisfies i a → Satisfies i b
+def SimpleEntailsMt (a b : GraphDen) : Prop := ∀ i : Interp, Satisfies i a → Satisfies i b
+
+end GraphDen
 
 /-! ## Class extension — ICEXT, OWL 2 RDF-Based Semantics §4.2 -/
 

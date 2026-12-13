@@ -7,7 +7,7 @@ and the entailment regimes. Triple terms add one recursive case on the
 shared syntax. Graph membership here is insensitive to list order and
 duplicates. The executable equivalence lives in EntailmentSimpleSpec.
 -/
-import L4Factoidal.RDF.Graph
+import L4Factoidal.RDF.GraphDenotation
 
 namespace L4Factoidal.RDF
 
@@ -68,7 +68,35 @@ subgraph of A" says exactly: every triple of B, after substitution, is
 a triple of A. One existential over the mapping, then a universal over
 B's triples — no ordering, no multiplicity, no search. -/
 
-def SimpleEntailmentSpec (a b : Graph) : Prop :=
+def GraphDen.SimpleEntailmentSpec (a b : GraphDen) : Prop :=
   ∃ m : BnodeSubst, ∀ tb ∈ b, ∃ ta ∈ a, TripleInst m tb ta
+
+def TermTtFree : Term → Prop
+  | .iri _ => True
+  | .bnode _ => True
+  | .literal _ => True
+  | .tripleTerm _ _ _ => False
+
+def GraphDen.TtFree (g : GraphDen) : Prop := ∀ t ∈ g, TermTtFree t.o
+
+/-- The literal subgraph formulation of §5.3. No choice of enumeration
+for the intermediate instance is required. -/
+def GraphDen.IsInstanceOf (m : BnodeSubst) (inst pat : GraphDen) : Prop :=
+  (∀ tp ∈ pat, ∃ ti ∈ inst, TripleInst m tp ti) ∧
+  (∀ ti ∈ inst, ∃ tp ∈ pat, TripleInst m tp ti)
+
+theorem GraphDen.instance_subgraph {g h : GraphDen} :
+    g.SimpleEntailmentSpec h ↔ ∃ m inst, inst ⊆ g ∧ GraphDen.IsInstanceOf m inst h := by
+  constructor
+  · rintro ⟨m, hm⟩
+    let inst : GraphDen := ⟨fun t => t ∈ g ∧ ∃ u ∈ h, TripleInst m u t⟩
+    refine ⟨m, inst, fun _ ht => ht.1, ?_, fun _ ht => ht.2⟩
+    intro u hu
+    obtain ⟨t, ht, hi⟩ := hm u hu
+    exact ⟨t, ⟨ht, u, hu, hi⟩, hi⟩
+  · rintro ⟨m, inst, sub, images, _⟩
+    refine ⟨m, fun u hu => ?_⟩
+    obtain ⟨t, ht, hi⟩ := images u hu
+    exact ⟨t, sub ht, hi⟩
 
 end L4Factoidal.RDF

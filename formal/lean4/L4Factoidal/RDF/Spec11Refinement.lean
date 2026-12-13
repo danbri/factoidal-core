@@ -15,14 +15,12 @@ theorem rdfD1 {D : DatatypeMap} {g : Graph11} {s : Subject} {p : WfIri}
     {l : WfLiteral} (b : BNodeId) (fresh : s ≠ .bnode b)
     (premise : (⟨s, p, .literal l⟩ : Triple) ∈ g.val)
     (known : D.recognises l.val.datatype) :
-    Entails D Rdf g ⟨[⟨s, p, .bnode b⟩, ⟨.bnode b, rdfType, .iri l.val.datatype⟩], rfl⟩ := by
+    Entails D Rdf g (Graph11.ofList [⟨s, p, .bnode b⟩, ⟨.bnode b, rdfType, .iri l.val.datatype⟩] rfl) := by
   intro i hi h
   obtain ⟨a, ha⟩ := h
   obtain ⟨hd, ht⟩ := ha _ premise
   obtain ⟨v, hv⟩ := hd known
-  have dir : l.val.direction = none := by
-    have ok := List.all_eq_true.mp g.property _ premise
-    exact Option.isNone_iff_eq_none.mp ok
+  have dir : l.val.direction = none := g.property _ premise
   have ty : TypeOf i (i.iLit l) l.val.datatype :=
     (hi.typing _ known _).mpr ⟨v, D.mapsTo l v dir hv, (i.denotes l v known hv).symm⟩
   let a' : BnodeAssignment i.idom := fun x => if x = b then i.iLit l else a x
@@ -34,7 +32,7 @@ theorem rdfD1 {D : DatatypeMap} {g : Graph11} {s : Subject} {p : WfIri}
       exact if_neg ne
   refine ⟨a', ?_⟩
   intro t hm
-  simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+  simp only [Graph11.ofList, GraphDen.mem_ofList, List.mem_cons, List.not_mem_nil, or_false] at hm
   rcases hm with rfl | rfl
   · refine ⟨True.intro, ?_⟩
     change i.iext (i.iIri p) (denotSubject i.toInterp a' s) (a' b)
@@ -81,7 +79,7 @@ theorem boolean_comparison_sound (i : DModel stringsBool) (u v : WfLiteral)
     (i.denotes u _ (.inr (.inr hu)) a).trans (i.denotes v _ (.inr (.inr hv)) b).symm⟩
 
 def fact (s p : WfIri) (l : WfLiteral) (h : l.val.direction = none) : Graph11 :=
-  ⟨[⟨.iri s, p, .literal l⟩], by simp [Graph.isRdf11, Term.isRdf11, h]⟩
+  Graph11.ofList [⟨.iri s, p, .literal l⟩] (by simp [Graph.isRdf11, Term.isRdf11, h])
 
 theorem boolean_entails (s p : WfIri) (u v : WfLiteral)
     (hu : u.val.direction = none) (hv : v.val.direction = none)
@@ -100,7 +98,7 @@ theorem boolean_entails (s p : WfIri) (u v : WfLiteral)
 
 -- The earlier two-point countermodel is impossible in the dated theory.
 example (s p : WfIri) : Entails stringsBool Rdf (fact s p (Literal.string "s") rfl)
-    ⟨[⟨.iri s, p, .bnode "x"⟩, ⟨.bnode "x", rdfType, .iri xsdString⟩], rfl⟩ :=
+    (Graph11.ofList [⟨.iri s, p, .bnode "x"⟩, ⟨.bnode "x", rdfType, .iri xsdString⟩] rfl) :=
   rdfD1 (s := .iri s) (p := p) (l := Literal.string "s") "x" (by simp)
     (List.mem_singleton.mpr rfl) (.inl rfl)
 

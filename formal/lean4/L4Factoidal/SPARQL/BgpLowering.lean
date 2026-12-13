@@ -2,7 +2,7 @@
 SPARQL 1.1 §18.3.1. Connect the two independent assignments of the
 original BGP to a binding returned by the evaluator after name rewriting.
 A result here concerns existence of a row with the specified values.
-Counting the rows over a duplicate-free graph is a separate obligation.
+BgpAnswers connects multiplicities to the same witness relation.
 -/
 import L4Factoidal.SPARQL.BgpSpec
 import L4Factoidal.Unified.SparqlAdequacy
@@ -32,7 +32,7 @@ def Reads (tp : TriplePattern) (p : Pattern) : Prop :=
   ReadsS tp.s p.s ∧ ReadsP tp.p p.p ∧ ReadsO tp.o p.o
 
 /-- §18.1.6. Repetition and order of triple patterns are immaterial. -/
-def SamePattern (b : Bgp) (ps : List Pattern) : Prop :=
+def SamePattern (b : Bgp) (ps : PatternSet) : Prop :=
   (∀ tp ∈ b, ∃ p ∈ ps, Reads tp p) ∧ (∀ p ∈ ps, ∃ tp ∈ b, Reads tp p)
 
 /-- Read the variable and existential parts of a mapping separately. -/
@@ -40,7 +40,10 @@ noncomputable def value (mu : AlgebraSpec.SMap) (σ : Assignment) (v : String) :
   if h : isSyntheticBnodeVar v = true then σ ((isSyntheticBnodeVar_iff v).mp h).choose
   else AlgebraSpec.sval v mu
 
-private theorem blank_value (mu : AlgebraSpec.SMap) (σ : Assignment) (b : BNodeId) :
+/-- Lookup.
+Says: a generated key reads the assignment to its original label.
+Does not say: the label is assigned a value. -/
+theorem blank_value (mu : AlgebraSpec.SMap) (σ : Assignment) (b : BNodeId) :
     value mu σ (syntheticBnodeVar b) = σ b := by
   have h := (isSyntheticBnodeVar_iff (syntheticBnodeVar b)).mpr ⟨b,rfl⟩
   rw [value, dif_pos h]
@@ -152,7 +155,10 @@ private theorem finite_binding (f : String → Option Term) (vs : List String) :
       · simp [Binding.lookup, e, h]
       · simp [Binding.lookup, e, Ne.symm e, hm]
 
-private theorem ttFree {b ps} (same : SamePattern b ps) :
+/-- Syntax invariant.
+Says: the rewritten pattern admits no triple-term patterns.
+Does not say: the data graph is constrained to RDF 1.1 terms. -/
+theorem ttFree {b ps} (same : SamePattern b ps) :
     BgpTtFree (b.map rewriteBnodeTriple) := by
   apply bgpTtFree_rewriteBnodes
   rintro ⟨s,p,o⟩ ht
@@ -168,7 +174,7 @@ with those values on the variables and the tagged blank nodes. The
 comparison is pointwise and ignores association-list ordering. -/
 theorem witness_iff_returned {b ps} (same : SamePattern b ps) (g : Graph)
     (mu : AlgebraSpec.SMap) (σ : Assignment) :
-    Witness ps g mu σ ↔
+    Witness ps (GraphDen.ofList g) mu σ ↔
       (∀ v, (AlgebraSpec.sval v mu).isSome = true ↔ ∃ p ∈ ps, p.usesVar v) ∧
       (∀ k, (σ k).isSome = true ↔ ∃ p ∈ ps, p.usesBlank k) ∧
       ∃ m ∈ evalBgp (b.map rewriteBnodeTriple) g,
