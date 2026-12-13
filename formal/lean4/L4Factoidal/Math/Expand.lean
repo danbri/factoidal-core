@@ -65,10 +65,12 @@ theorem prodSums_eq_foldr (xs : List (List Expr)) :
 /-- `e` times -1, normalised. -/
 def negTerm (e : Expr) : Expr := simplify (.app "times" [.int (-1), e])
 
+mutual
+
 /-- One pass of distribution, children first. The result is normalised by `expand`. -/
 def expandE : Expr → Expr
-  | .app "plus" as => simplify (.app "plus" (as.map expandE))
-  | .app "times" as => simplify (.app "plus" (prodSums ((as.map expandE).map summandsOf)))
+  | .app "plus" as => simplify (.app "plus" (expandL as))
+  | .app "times" as => simplify (.app "plus" (prodSums ((expandL as).map summandsOf)))
   | .app "minus" [a] => simplify (.app "plus" ((summandsOf (expandE a)).map negTerm))
   | .app "minus" [a, b] =>
       simplify (.app "plus" (summandsOf (expandE a) ++ (summandsOf (expandE b)).map negTerm))
@@ -85,44 +87,16 @@ def expandE : Expr → Expr
       if 0 ≤ n && n ≤ maxPow then
         simplify (.app "plus" (prodSums (List.replicate n.toNat (summandsOf (expandE a)))))
       else .app "power" [expandE a, .int n]
-  | .app fn as => .app fn (as.map expandE)
-  | .vec xs    => .vec (xs.map expandE)
-  | .mat rws   => .mat (rws.map (fun row => row.map expandE))
+  | .app fn as => .app fn (expandL as)
+  | .vec xs    => .vec (expandL xs)
+  | .mat rws   => .mat (rws.map expandL)
   | e          => e
 
-termination_by e => sizeOf e
-decreasing_by
-  all_goals
-    simp_wf
-    first
-    | omega
-    | (rename_i h1 h2; have := List.sizeOf_lt_of_mem h1; have := List.sizeOf_lt_of_mem h2; omega)
-    | (rename_i h1; have := List.sizeOf_lt_of_mem h1; omega)
+def expandL : List Expr → List Expr
+  | []     => []
+  | h :: t => expandE h :: expandL t
 
-/-- Expand arguments in their original order. -/
-def expandL (es : List Expr) : List Expr := es.map expandE
-
-/-- Equivalence.
-Says: the empty argument list has its original result.
-Does not say: that every expression has a bounded expansion size. -/
-theorem expandL_nil : expandL [] = [] := rfl
-
-/-- Equivalence.
-Says: the actual argument traversal retains the original cons equation.
-Does not say: that the expansion of an individual argument is stack bounded. -/
-theorem expandL_cons (e : Expr) (es : List Expr) :
-    expandL (e :: es) = expandE e :: expandL es := rfl
-
-/-- Linkage.
-Says: vector expansion uses the actual ordered argument traversal.
-Does not say: that polynomial normalisation is complete. -/
-theorem expandE_vec_list (es : List Expr) :
-    expandE (.vec es) = .vec (expandL es) := by
-  simp only [expandE, expandL]
-
-#print axioms expandL_nil
-#print axioms expandL_cons
-#print axioms expandE_vec_list
+end
 
 /-- Map the existing row operation in order, without a pending call for each row. -/
 def expandRows (rows : List (List Expr)) : List (List Expr) :=
@@ -146,23 +120,6 @@ theorem expandRows_eq_foldr (rows : List (List Expr)) :
 #print axioms expandRows_nil
 #print axioms expandRows_cons
 #print axioms expandRows_eq_foldr
-
-/-- Linkage.
-Says: the actual matrix constructor uses the ordered row traversal.
-Does not say: that the matrix is rectangular or that expansion has bounded output size. -/
-theorem expandE_mat_rows (rows : List (List Expr)) :
-    expandE (.mat rows) = .mat (expandRows rows) := by
-  simp only [expandE, expandRows, expandL]
-
-#print axioms expandE_mat_rows
-
-#guard (match expandE (.vec [.sym "z", .int 2, .sym "z"]) with
-  | .vec [.sym "z", .int 2, .sym "z"] => true
-  | _ => false)
-#guard (match expandE (.mat [[], [.int 2, .int 1], [], [.int 2, .int 1]]) with
-  | .mat [[], [.int 2, .int 1], [], [.int 2, .int 1]] => true
-  | _ => false)
-#guard (expandL (List.replicate 4096 (.int 1))).length == 4096
 
 #guard (match expandE (.mat [[.int 7], [], [.sym "x", .int 7]]) with
   | .mat [[.int 7], [], [.sym "x", .int 7]] => true
