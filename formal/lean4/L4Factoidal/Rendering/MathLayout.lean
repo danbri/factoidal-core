@@ -161,9 +161,9 @@ private theorem spaceLike_step (dom : Dom) (styles : Array Computed) (fuel id : 
   by_cases hm : isMath (dom.get id) = true
   · by_cases ht : ((dom.get id).lname == "mtext" || (dom.get id).lname == "mspace") = true
     · simp [spaceLike, spaceLikeChildren, hm, ht]
-    · by_cases hg : (groupingNames.contains (dom.get id).lname ||
-          (dom.get id).lname == "mpadded") = true <;>
-        simp [spaceLike, spaceLikeChildren, hm, ht, hg, Array.all_toList]
+    · by_cases hmem : (dom.get id).lname ∈ groupingNames <;>
+        by_cases hpad : (dom.get id).lname = "mpadded" <;>
+        simp [spaceLike, spaceLikeChildren, hm, ht, hmem, hpad, Array.all_toList]
   · simp [spaceLike, spaceLikeChildren, hm]
 
 /-- Kind: list model. Says: collecting all one-level child lists with Option.mapM
