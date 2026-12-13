@@ -1,0 +1,81 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: mathematical consequence. Every product of positive residues
+strictly below a prime modulus is coprime to that modulus. -/
+theorem g1_order_cert_product_coprime (d : Nat) (xs : List Nat)
+    (hd : 1 < d) (hp : ∀ t : Nat, t ∣ d → t = 1 ∨ t = d)
+    (hxs : ∀ x ∈ xs, 0 < x ∧ x < d) :
+    Nat.gcd d (orderCertProduct xs) = 1 := by
+  induction xs with
+  | nil => simp [orderCertProduct]
+  | cons x xs ih =>
+    obtain ⟨hx0, hxd⟩ := hxs x (List.mem_cons_self)
+    have hg : Nat.gcd d x = 1 := by
+      rcases hp (Nat.gcd d x) (Nat.gcd_dvd_left d x) with h | h
+      · exact h
+      · have hv := Nat.gcd_dvd_right d x
+        rw [h] at hv
+        have hh := Nat.le_of_dvd hx0 hv
+        omega
+    rw [orderCertProduct, Nat.gcd_mul_right_right_of_gcd_eq_one hg]
+    exact ih (fun y hy => hxs y (List.mem_cons_of_mem _ hy))
+
+/-- Kind: mathematical consequence. Multiplication by a coprime factor
+is injective on canonical residues, including zero. No primality assumed. -/
+theorem g1_order_cert_cancel_coprime (d c x y : Nat)
+    (hd : 1 < d) (hg : Nat.gcd d c = 1)
+    (hx : x < d) (hy : y < d) (he : (x*c)%d = (y*c)%d) : x = y := by
+  have cancelLe : ∀ u v : Nat, u < d → v ≤ u →
+      (u*c)%d = (v*c)%d → u = v := by
+    intro u v hu hv hm
+    obtain ⟨i, j, hj⟩ := Nat.mod_eq_mod_iff.mp hm
+    have hmul : u*c = (u-v)*c + v*c := by
+      rw [← Nat.add_mul, Nat.sub_add_cancel hv]
+    rw [hmul] at hj
+    have hh : j*d-i*d = (u-v)*c := by omega
+    have hi : d ∣ i*d := Nat.dvd_mul_left _ _
+    have hjd : d ∣ j*d := Nat.dvd_mul_left _ _
+    have hdiv : d ∣ (u-v)*c := by
+      simpa only [hh] using Nat.dvd_sub hjd hi
+    have hdiv' := (Nat.dvd_mul_gcd_iff_dvd_mul (k := d) (n := u-v) (m := c)).mpr hdiv
+    have hdiff : d ∣ u-v := by simpa [hg] using hdiv'
+    by_cases hzero : u-v = 0
+    · omega
+    · have hle := Nat.le_of_dvd (by omega : 0 < u-v) hdiff
+      omega
+  rcases Nat.le_total y x with h | h
+  · exact cancelLe x y hx h he
+  · exact (cancelLe y x hy h he.symm).symm
+
+/-- Kind: mathematical consequence. The residue law used by the actual
+Pocklington witnesses follows from the canonical permutation product. -/
+theorem g1_order_cert_fermat : OrderCertFermat := by
+  intro d a k hd hp hk hr
+  let c := orderCertProduct (List.range' 1 (d-1))
+  have hg : Nat.gcd d c = 1 :=
+    g1_order_cert_product_coprime d _ hd hp
+      (fun x hx => (g1_order_cert_canonical_mem d x hd).mp hx)
+  have hprod : (a^(d-1)*c)%d = c%d :=
+    g1_order_cert_canonical_product a d k hd hk hr
+  have hleft : ((a^(d-1)%d)*c)%d = (1*c)%d := by
+    calc
+      ((a^(d-1)%d)*c)%d = (a^(d-1)*c)%d :=
+        orderCertMulCongr _ _ _ _ _ (Nat.mod_mod _ _) rfl
+      _ = c%d := hprod
+      _ = (1*c)%d := by simp
+  exact g1_order_cert_cancel_coprime d c _ 1 hd hg
+    (Nat.mod_lt _ (by omega)) hd hleft
+
+/-- Kind: mathematical consequence. The concrete subgroup-order certificate
+implies unconditional primality (trivial divisors and order > 1).
+Does not say: base field primality, curve group laws, or subgroup admission
+refinement. The proof is development-only, not a runtime dependency. -/
+theorem g1_order_cert_prime_root :
+    1 < order ∧ ∀ t : Nat, t ∣ order → t = 1 ∨ t = order :=
+  g1_order_cert_conditional_root g1_order_cert_fermat
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_product_coprime
+#print axioms EthereumConsensus.BLS.g1_order_cert_cancel_coprime
+#print axioms EthereumConsensus.BLS.g1_order_cert_fermat
+#print axioms EthereumConsensus.BLS.g1_order_cert_prime_root
+end EthereumConsensus.BLS

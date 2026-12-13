@@ -1,0 +1,67 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: executable refinement. Says: an accepted witness gives a full
+exponent residue of one and a reduced exponent residue distinct from one
+modulo every nontrivial divisor of the candidate.
+Does not say: multiplicative order divides the divisor minus one. -/
+theorem g1_order_cert_witness_divisor (n q a d : Nat)
+    (hn : 1 < n) (hb : n < 2^255) (hd : d ∣ n) (hd2 : 1 < d)
+    (hw : orderCertWitness n q a = true) :
+    a^(n-1) % d = 1 ∧ a^((n-1)/q) % d ≠ 1 := by
+  obtain ⟨hfull, hcoprime⟩ := (g1_order_cert_witness_iff n q a hn hb).mp hw
+  constructor
+  · calc
+      _ = (a^(n-1) % n) % d := (Nat.mod_mod_of_dvd _ hd).symm
+      _ = 1 := by rw [hfull, Nat.mod_eq_of_lt hd2]
+  · intro hbad
+    let t := a^((n-1)/q) % n
+    have ht : t % d = 1 := (Nat.mod_mod_of_dvd _ hd).trans hbad
+    have htpos : 1 ≤ t := by
+      have h := Nat.mod_le t d
+      omega
+    have hsub : d ∣ t - 1 := by
+      have h := Nat.dvd_sub_mod (n := d) t
+      rw [ht] at h
+      exact h
+    have hadd : d ∣ t + n - 1 := by
+      have he : t + n - 1 = t - 1 + n := by omega
+      rw [he]
+      exact Nat.dvd_add hsub hd
+    have hg := Nat.dvd_gcd hadd hd
+    change Nat.gcd (t + n - 1) n = 1 at hcoprime
+    rw [hcoprime] at hg
+    have he := Nat.eq_one_of_dvd_one hg
+    omega
+
+/-- Kind: mathematical consequence. Says: a lower bound F on every divisor
+greater than one, with n strictly below F squared, excludes proper divisors.
+Does not say: Pocklington witnesses establish that lower bound. -/
+theorem g1_order_cert_factor_bound (n F : Nat)
+    (hn : 2 ≤ n) (hs : n < F * F)
+    (h : ∀ d : Nat, d ∣ n → 2 ≤ d → F ≤ d) :
+    ∀ d : Nat, d ∣ n → d = 1 ∨ d = n := by
+  intro d hd
+  by_cases h1 : d = 1
+  · exact Or.inl h1
+  by_cases he : d = n
+  · exact Or.inr he
+  have hd2 : 2 ≤ d := by
+    have hp := Nat.pos_of_dvd_of_pos hd (by omega)
+    omega
+  obtain ⟨k, hk⟩ := hd
+  have hk2 : 2 ≤ k := by
+    by_cases hz : k = 0
+    · simp [hz] at hk
+      omega
+    · by_cases ho : k = 1
+      · simp [ho] at hk
+        omega
+      · omega
+  have hkd : k ∣ n := ⟨d, by rw [hk, Nat.mul_comm d k]⟩
+  have hm : F * F ≤ d * k := Nat.mul_le_mul (h d ⟨k, hk⟩ hd2) (h k hkd hk2)
+  rw [← hk] at hm
+  omega
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_witness_divisor
+#print axioms EthereumConsensus.BLS.g1_order_cert_factor_bound
+end EthereumConsensus.BLS
