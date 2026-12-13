@@ -1,0 +1,5 @@
+# Serialized Cancun transaction list (2 December 2026)
+
+Issue #1359, base #1358 `cfb0ce27b0f1ba4102b2275b9cb14496d67e39e5`. Schema 6 makes the exact outer RLP list the transaction authority: legacy list items keep encoded bytes, typed string items keep payload bytes. Fuel remains positional local resource policy. Uses the existing canonical header/segment parser, signed member walker, ordered encoding and actual authenticated execution pipeline. No new dependency, import or acceptance token. Count/byte/fuel/type refusals are not protocol-invalid verdicts. Schema 5 unchanged.
+
+Two source-linked theorem statements; three positive full-path comparisons, seven refusal controls, three transport-only extraction cases (empty, mixed, >4096 bytes), one legacy-field authority control. These are pending hosted native and axiom gates; local Lean unavailable. No grammar completeness, signed-envelope validity claim for extraction tests, full block-body serialization, consensus anchor or normative refinement. No landing queue change.

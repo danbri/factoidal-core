@@ -1,0 +1,7 @@
+# 2026-11-30: restricted joint execution commitments (integration preview)
+
+Parents: sparse projection #1268 607ca804f676e94b7a158d963257e0f8693e722b; ordered commitments #1243 296f4645095a4d6e3225be43a07007e31d351159. The two candidates remain unchanged, as does the landing queue. The seven ordered paths are disjoint from the sparse candidate. This preview runs the signed execution once, projects state using the actual settled witness inventory and reset journal, computes transaction/receipt roots and bloom from that same result, and compares all four child header fields. Refusals do not expose partial commitments.
+
+The new checked-source theorem is an executable linkage statement, not a normative refinement. Both experimental crypto acceptance parameters remain explicit. Compiler/runtime, parent authenticity, system prelude, withdrawals, full fork rules, KZG, production CL admission and complete state effects remain separate obligations. No third-party protocol code or runtime proof search is added.
+
+Fresh CI must run both predecessor suites plus 30 joint accepted fixtures (327 signed occurrences), six retained first-refusals (17 occurrences), four independent header-field mutations and one missing witness control. Actual theorem report and native binary checks required. Local Lean unavailable; no compiler/native results claimed for this preview before CI. Linux build/premerge and queue selection remain separate.
