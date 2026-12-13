@@ -1,0 +1,97 @@
+namespace EthereumConsensus.BLS
+
+/-- A nonempty bounded set of positive returns has a least member. -/
+theorem g1_order_cert_return_exists {α : Type} (f : Nat → α) (b : Nat) :
+    (∃ e : Nat, 0 < e ∧ e ≤ b ∧ f e = f 0) →
+    ∃ m : Nat, 0 < m ∧ m ≤ b ∧ f m = f 0 ∧
+      (∀ j : Nat, 0 < j → j < m → f j ≠ f 0) := by
+  classical
+  induction b with
+  | zero =>
+    intro h
+    obtain ⟨e, hp, hb, _⟩ := h
+    omega
+  | succ b ih =>
+    intro h
+    by_cases hs : ∃ e : Nat, 0 < e ∧ e ≤ b ∧ f e = f 0
+    · obtain ⟨m, hp, hb, hr, hm⟩ := ih hs
+      exact ⟨m, hp, by omega, hr, hm⟩
+    · obtain ⟨e, hp, hb, hr⟩ := h
+      refine ⟨e, hp, hb, hr, ?_⟩
+      intro j hj hje hjr
+      exact hs ⟨j, hj, by omega, hjr⟩
+
+/-- Under the shift law, the least positive return divides every return.
+The shift law itself is not established for the concrete G1 operations. -/
+theorem g1_order_cert_return_dvd {α : Type} (f : Nat → α) (m e : Nat)
+    (shift : ∀ i j : Nat, f (i+j) = f j ↔ f i = f 0)
+    (hm : 0 < m) (hr : f m = f 0)
+    (hmin : ∀ j : Nat, 0 < j → j < m → f j ≠ f 0)
+    (he : f e = f 0) : m ∣ e := by
+  have mult : ∀ k : Nat, f (m*k) = f 0 := by
+    intro k
+    induction k with
+    | zero => simp
+    | succ k ih =>
+      rw [Nat.mul_succ, Nat.add_comm (m*k) m]
+      exact ((shift m (m*k)).mpr hr).trans ih
+  have hcalc : f e = f (e % m) := by
+    calc
+      f e = f (e % m + m * (e/m)) :=
+        congrArg f (Nat.mod_add_div e m).symm
+      _ = f (m * (e/m) + e % m) := congrArg f (Nat.add_comm _ _)
+      _ = f (e % m) := (shift _ _).mpr (mult (e/m))
+  by_cases hz : e % m = 0
+  · exact ⟨e/m, by simpa [hz] using (Nat.mod_add_div e m).symm⟩
+  · exact False.elim (hmin (e % m) (by omega) (Nat.mod_lt _ hm) (hcalc.symm.trans he))
+
+/-- Prime return and a nonidentity first step force distinct indexed points
+under the shift law. No assumption of distinctness is used. -/
+theorem g1_order_cert_prime_return_injective {α : Type} (f : Nat → α) (r : Nat)
+    (hp : 1 < r ∧ ∀ t : Nat, t ∣ r → t = 1 ∨ t = r)
+    (shift : ∀ i j : Nat, f (i+j) = f j ↔ f i = f 0)
+    (hr : f r = f 0) (h1 : f 1 ≠ f 0) :
+    ∀ i j, i < r → j < r → f i = f j → i = j := by
+  obtain ⟨m, hm, _, hret, hmin⟩ :=
+    g1_order_cert_return_exists f r ⟨r, by omega, Nat.le_refl _, hr⟩
+  have hd := g1_order_cert_return_dvd f m r shift hm hret hmin hr
+  have hmr : m = r := by
+    rcases hp.2 m hd with h | h
+    · exact False.elim (h1 (by simpa only [h] using hret))
+    · exact h
+  have ordered : ∀ i j : Nat, i ≤ j → j < r → f i = f j → i = j := by
+    intro i j hij hj he
+    by_cases h : i = j
+    · exact h
+    · have hs : f (j-i+i) = f i := by
+        rw [Nat.sub_add_cancel hij]
+        exact he.symm
+      have hz := (shift (j-i) i).mp hs
+      exact False.elim (hmin (j-i) (by omega) (by omega) hz)
+  intro i j hi hj he
+  rcases Nat.le_total i j with h | h
+  · exact ordered i j h hj he
+  · exact (ordered j i h hi he.symm).symm
+
+/-- The actual order certificate and point ceiling now require only a
+canonical family with a shift law, a return and a nonidentity first step
+over every prime divisor. These are still conditional group obligations. -/
+theorem g1_order_cert_modulus_from_return
+    (h : ∀ d : Nat, d ∣ modulus → 1 < d →
+      (∀ t : Nat, t ∣ d → t = 1 ∨ t = d) →
+      ∃ f : Nat → Option AffinePoint,
+        (∀ i, i < order → certPointValid d (f i)) ∧
+        (∀ i j : Nat, f (i+j) = f j ↔ f i = f 0) ∧
+        f order = f 0 ∧ f 1 ≠ f 0) :
+    1 < modulus ∧ ∀ t : Nat, t ∣ modulus → t = 1 ∨ t = modulus := by
+  apply g1_order_cert_modulus_from_points
+  intro d hd hd2 hp
+  obtain ⟨f, hv, hs, hr, h1⟩ := h d hd hd2 hp
+  exact ⟨f, hv, g1_order_cert_prime_return_injective f order
+    g1_order_cert_prime_root hs hr h1⟩
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_return_exists
+#print axioms EthereumConsensus.BLS.g1_order_cert_return_dvd
+#print axioms EthereumConsensus.BLS.g1_order_cert_prime_return_injective
+#print axioms EthereumConsensus.BLS.g1_order_cert_modulus_from_return
+end EthereumConsensus.BLS

@@ -1,0 +1,83 @@
+namespace EthereumConsensus.BLS
+
+/-- Kind: mathematical consequence. Says: an injective map on a bounded
+natural index interval cannot have a smaller codomain interval. Does not
+say: that a curve generator produces such an injection. -/
+theorem g1_order_cert_bounded_injection (n : Nat) :
+    ∀ (m : Nat) (f : Nat → Nat),
+      (∀ i, i < m → f i < n) →
+      (∀ i j, i < m → j < m → f i = f j → i = j) → m ≤ n := by
+  induction n with
+  | zero =>
+    intro m f hb hi
+    cases m with
+    | zero => exact Nat.le_refl _
+    | succ m =>
+      have h := hb 0 (by omega)
+      omega
+  | succ n ih =>
+    intro m f hb hi
+    cases m with
+    | zero => omega
+    | succ m =>
+      let a := f m
+      let g := fun i => if f i < a then f i else f i - 1
+      have ha : a < n+1 := hb m (by omega)
+      have hne : ∀ i, i < m → f i ≠ a := by
+        intro i h he
+        have hh := hi i m (by omega) (by omega) he
+        omega
+      have hgb : ∀ i, i < m → g i < n := by
+        intro i h
+        have hf := hb i (by omega)
+        have hn := hne i h
+        by_cases hx : f i < a
+        · simp only [g, hx, if_true]
+          omega
+        · simp only [g, hx, if_false]
+          omega
+      have hgi : ∀ i j, i < m → j < m → g i = g j → i = j := by
+        intro i j h₁ h₂ he
+        have hn₁ := hne i h₁
+        have hn₂ := hne j h₂
+        apply hi i j (by omega) (by omega)
+        by_cases hx : f i < a <;> by_cases hy : f j < a <;>
+          simp only [g, hx, hy, if_true, if_false] at he <;> omega
+      have h := ih m g hgb hgi
+      omega
+
+/-- Kind: mathematical consequence. Says: an indexed family of distinct
+canonical points over a prime divisor has at most 2*d+1 members.
+Does not say: that the concrete scalar trace supplies this family. -/
+theorem g1_order_cert_point_count (d m : Nat)
+    (hd : 1 < d) (prime : ∀ t : Nat, t ∣ d → t = 1 ∨ t = d)
+    (f : Nat → Option AffinePoint)
+    (hv : ∀ i, i < m → certPointValid d (f i))
+    (hi : ∀ i j, i < m → j < m → f i = f j → i = j) :
+    m ≤ 2*d+1 := by
+  apply g1_order_cert_bounded_injection (2*d+1) m (fun i => certPointCode d (f i))
+  · intro i h
+    exact g1_order_cert_point_code_bound d (f i) (hv i h)
+  · intro i j h₁ h₂ he
+    exact hi i j h₁ h₂ (g1_order_cert_point_code_injective d hd prime
+      (f i) (f j) (hv i h₁) (hv j h₂) he)
+
+/-- Kind: mathematical consequence. Says: an order-sized family of distinct
+canonical points over every prime divisor implies the actual modulus has
+only trivial divisors. Does not say: the required families exist. -/
+theorem g1_order_cert_modulus_from_points
+    (h : ∀ d : Nat, d ∣ modulus → 1 < d →
+      (∀ t : Nat, t ∣ d → t = 1 ∨ t = d) →
+      ∃ f : Nat → Option AffinePoint,
+        (∀ i, i < order → certPointValid d (f i)) ∧
+        (∀ i j, i < order → j < order → f i = f j → i = j)) :
+    1 < modulus ∧ ∀ t : Nat, t ∣ modulus → t = 1 ∨ t = modulus := by
+  apply g1_order_cert_modulus_conditional
+  intro d hd hd2 hp
+  obtain ⟨f, hv, hi⟩ := h d hd hd2 hp
+  exact g1_order_cert_point_count d order hd2 hp f hv hi
+
+#print axioms EthereumConsensus.BLS.g1_order_cert_bounded_injection
+#print axioms EthereumConsensus.BLS.g1_order_cert_point_count
+#print axioms EthereumConsensus.BLS.g1_order_cert_modulus_from_points
+end EthereumConsensus.BLS
