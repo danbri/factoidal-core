@@ -1,0 +1,9 @@
+# 5 December 2026 — native header runtime regression (#1426)
+
+The measurement on #1424 (54bd7d162a1a5630a06a3da1e623529da1505428) established static runtime isolation for both unmodified header binaries. See https://github.com/danbri/factoidal-core/issues/1426#issuecomment-7432360401.
+
+This branch wires a permanent gate into the existing London header-pair and RLP header differential jobs, using their own native binaries (no second build or copied executable). The checker reuses check-witness-runtime.py without altering its forbidden families or exceptions. It additionally requires the native protocol entry symbols, rejects direct foreign crypto dependencies and records the source tree, binary digest, axiom report digest and checker digests. The post-oracle step verifies that these identities have not changed. The 17 retained controls plus wrong hash, missing and undefined protocol entries, and foreign crypto controls run per target (21 for chain, 23 for RLP).
+
+This is a CI change only. No Lean protocol or theorem definition, compiler flag, import, toolchain or implementation dependency changes. Existing source/axiom reports and independent differential oracles remain in place. The exact source tree and actual job results must be inspected before landing; old measurement results do not establish this wiring. Static inspection does not prove dynamic loading, runtime behaviour, compiler correctness or normative protocol refinement. No new theorem claim. No runtime performance change intended; timing not yet measured.
+
+Base: current main 73ff37dea4a803b937bdfbfb84ea6f49ad49c8d3. This is an isolated draft for regression preparation, not a replacement integration candidate. Preserve #1420/#1424 and release coordination #1406. No shared Linux dispatch, release or merge authorised by this record.
