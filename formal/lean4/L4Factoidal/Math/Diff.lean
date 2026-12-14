@@ -69,7 +69,7 @@ def diff (x : String) : Expr → Expr
   -- reading, and it is the only one this module can state without
   -- deciding what the term denotes. The shape is preserved.
   | .vec xs  => .vec (diffList x xs)
-  | .mat rws => .mat (rws.attach.map (fun row =>
+  | .mat rws => .mat (rws.attach.map (fun (row : {r : List Expr // r ∈ rws}) =>
       have hrow : sizeOf row.val < 1 + sizeOf rws := by
         simpa using rowSize_lt row.val rws row.property
       diffList x row.val))
@@ -133,6 +133,10 @@ def diff (x : String) : Expr → Expr
        | _   => diffUnknown (.app "tan" args))
   | .app fn args => diffUnknown (.app fn args)
 termination_by e => sizeOf e
+decreasing_by
+  all_goals first
+  | (simp_wf; assumption)
+  | decreasing_tactic
 
 def diffList (x : String) : List Expr → List Expr
   | []     => []
