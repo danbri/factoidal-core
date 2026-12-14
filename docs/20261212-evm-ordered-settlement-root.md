@@ -1,0 +1,14 @@
+# Ordered settlement state commitments — 12 December 2026
+
+Tracking: https://github.com/danbri/factoidal-core/issues/1223#issuecomment-7655083114.
+Base 06fabe5f4cdaec0b81d1fa4326820440e43ee282 (#1645). Hosted job https://github.com/danbri/factoidal-core/actions/runs/48988619109/job/150677788578 passed all steps: 479/479 native cases, 2264 comparator mutation controls, 10 process controls, and 20 actual signed-admission axiom reports (propext, Quot.sound). Checkout 314322bbd6fd73d3cfda0e1ab29d69f43dafeec4 compares one ahead, zero behind, no changed paths against base. Native binary SHA256 0e4b12272c3aa8a7eb51ad30ce1951cdea0ce953d76d2174118d4756ebecfd7b.
+
+## Observable model
+
+Each of the existing 26 positive serialized ordered creation/call configurations has two distinct senders, a distinct beneficiary, and a distinct created account. Both admitted senders consume one nonce, including the status-zero REVERT case. Base fee is 2, effective price 3, beneficiary tip 1 per used gas; creation transfers 7 wei. Initial authenticated witness, exact signed bytes, receipts, gas and all other commitments remain unchanged. Construct six alternate canonical post-state tries: creator nonce unchanged, caller nonce unchanged, creator gas debit omitted, caller gas debit omitted, beneficiary incorrectly credited the base fee, and creation endowment not credited. Recompute only the state root and header digest. Require commitment-refused/stateRootMismatch rather than generic hash rejection or partial success.
+
+Source obligations: CallTransaction.debitSender and finish/settleFrame (blob df674a63839c2d2f39aa92a167f6e29610917fb5), TransactionList.advance (d86170254efd8bf7edf95f7b491f462fdcae4237), BeaconRootsPrelude.runBlock (2ea1952eae735b6f6aec63be31a53d4a7914e5a1). Existing kernel statements concern conditional executable linkage, not full normative fee and nonce refinement. No new theorem claim.
+
+## Evidence
+
+Test source edit 629ee0672b6e356bed4a0835c6fe363caeef142d, script blob cea0cbea66d23df643dbf242b1c3fa45c1751548. Byte-identical readback, four reversible replacements, JavaScript function syntax parse and seed base fee check passed. Independent abstract accounting diagnostic: 26 configurations, balances conserved except 2 times total gas burned, 156 one-field alternative comparisons, each of six mutations detected 26 times. This did not execute the dynamic trie oracle, native binary or Lean. Expected inventory 635 (479 retained plus 156), intermediate inventories 467 and 551. Hosted native/kernel verification required; no local Lean compiler, subagent, or shared build-owner coordination access. No protocol logic, dependency, proof or gate changes. Main candidate #1629 remains blocked by the unrelated compiled recursion gate, exact-head Linux build and premerge. No merge or release.
