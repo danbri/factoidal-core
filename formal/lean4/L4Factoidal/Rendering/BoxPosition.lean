@@ -334,6 +334,83 @@ def ratioOf (a b : Rat) : Option (Nat × Nat) :=
     some (n / g, d / g)
   else none
 
+/-! ### Shared positioning-style enum updates
+
+Each helper preserves every other field of the wide positioning record. The
+compiled boundary shares the update across the parser's alternatives.
+-/
+
+@[noinline] private def PositionStyle.withPosition (p : PositionStyle) (value : Position) : PositionStyle :=
+  {p with position := value}
+
+@[noinline] private def PositionStyle.withFloat (p : PositionStyle) (value : FloatSide) : PositionStyle :=
+  {p with float := value}
+
+@[noinline] private def PositionStyle.withClear (p : PositionStyle) (value : Clear) : PositionStyle :=
+  {p with clear := value}
+
+@[noinline] private def PositionStyle.withListStyle (p : PositionStyle) (value : ListStyle) : PositionStyle :=
+  {p with listStyle := value}
+
+@[noinline] private def PositionStyle.withLineBreak (p : PositionStyle) (value : LineBreakStyle) : PositionStyle :=
+  {p with lineBreak := value}
+
+@[noinline] private def PositionStyle.withTextTransform (p : PositionStyle) (value : TextTransform) : PositionStyle :=
+  {p with textTransform := value}
+
+@[noinline] private def PositionStyle.withWritingMode (p : PositionStyle) (value : WritingMode) : PositionStyle :=
+  {p with writingMode := value}
+
+/-- Kind: Refinement.
+Says: withPosition is exactly the position record update.
+Does not say: which parsed declaration should select this value or how much compiled code is saved. -/
+private theorem PositionStyle.withPosition_eq (p : PositionStyle) (value : Position) :
+    p.withPosition value = {p with position := value} := rfl
+
+/-- Kind: Refinement.
+Says: withFloat is exactly the float record update.
+Does not say: which parsed declaration should select this value or how much compiled code is saved. -/
+private theorem PositionStyle.withFloat_eq (p : PositionStyle) (value : FloatSide) :
+    p.withFloat value = {p with float := value} := rfl
+
+/-- Kind: Refinement.
+Says: withClear is exactly the clear record update.
+Does not say: which parsed declaration should select this value or how much compiled code is saved. -/
+private theorem PositionStyle.withClear_eq (p : PositionStyle) (value : Clear) :
+    p.withClear value = {p with clear := value} := rfl
+
+/-- Kind: Refinement.
+Says: withListStyle is exactly the listStyle record update.
+Does not say: which parsed declaration should select this value or how much compiled code is saved. -/
+private theorem PositionStyle.withListStyle_eq (p : PositionStyle) (value : ListStyle) :
+    p.withListStyle value = {p with listStyle := value} := rfl
+
+/-- Kind: Refinement.
+Says: withLineBreak is exactly the lineBreak record update.
+Does not say: which parsed declaration should select this value or how much compiled code is saved. -/
+private theorem PositionStyle.withLineBreak_eq (p : PositionStyle) (value : LineBreakStyle) :
+    p.withLineBreak value = {p with lineBreak := value} := rfl
+
+/-- Kind: Refinement.
+Says: withTextTransform is exactly the textTransform record update.
+Does not say: which parsed declaration should select this value or how much compiled code is saved. -/
+private theorem PositionStyle.withTextTransform_eq (p : PositionStyle) (value : TextTransform) :
+    p.withTextTransform value = {p with textTransform := value} := rfl
+
+/-- Kind: Refinement.
+Says: withWritingMode is exactly the writingMode record update.
+Does not say: which parsed declaration should select this value or how much compiled code is saved. -/
+private theorem PositionStyle.withWritingMode_eq (p : PositionStyle) (value : WritingMode) :
+    p.withWritingMode value = {p with writingMode := value} := rfl
+
+#print axioms PositionStyle.withPosition_eq
+#print axioms PositionStyle.withFloat_eq
+#print axioms PositionStyle.withClear_eq
+#print axioms PositionStyle.withListStyle_eq
+#print axioms PositionStyle.withLineBreak_eq
+#print axioms PositionStyle.withTextTransform_eq
+#print axioms PositionStyle.withWritingMode_eq
+
 /-- `p` with the declaration `property: value` applied, when `property` is one of
 `positionProperties` and `value` is a value of it; else `none`. -/
 def PositionStyle.set (fontSize : Float) (p : PositionStyle) (property value : String) : Option PositionStyle :=
@@ -370,13 +447,13 @@ def PositionStyle.set (fontSize : Float) (p : PositionStyle) (property value : S
       | none => (tableLength fontSize name value).map (put · none)
     match name with
     | "position" =>
-      if reset then some {p with position := .static} else
+      if reset then some (p.withPosition .static) else
       match v with
-      | "static" => some {p with position := .static}
-      | "relative" => some {p with position := .relative}
-      | "absolute" => some {p with position := .absolute}
-      | "fixed" => some {p with position := .fixed}
-      | "sticky" => some {p with position := .sticky}
+      | "static" => some (p.withPosition .static)
+      | "relative" => some (p.withPosition .relative)
+      | "absolute" => some (p.withPosition .absolute)
+      | "fixed" => some (p.withPosition .fixed)
+      | "sticky" => some (p.withPosition .sticky)
       | _ => none
     | "top" => inset fun l a => {p with top := l, anchorTop := a}
     | "right" => inset fun l a => {p with right := l, anchorRight := a}
@@ -397,23 +474,23 @@ def PositionStyle.set (fontSize : Float) (p : PositionStyle) (property value : S
       | some [.tok (.num n _)] => some {p with zIndex := some n.floor}
       | _ => none
     | "float" =>
-      if reset then some {p with float := .none} else
+      if reset then some (p.withFloat .none) else
       match v with
-      | "none" => some {p with float := .none}
-      | "left" => some {p with float := .left}
-      | "right" => some {p with float := .right}
-      | "inline-start" => some {p with float := .inlineStart}
-      | "inline-end" => some {p with float := .inlineEnd}
+      | "none" => some (p.withFloat .none)
+      | "left" => some (p.withFloat .left)
+      | "right" => some (p.withFloat .right)
+      | "inline-start" => some (p.withFloat .inlineStart)
+      | "inline-end" => some (p.withFloat .inlineEnd)
       | _ => none
     | "clear" =>
-      if reset then some {p with clear := .none} else
+      if reset then some (p.withClear .none) else
       match v with
-      | "none" => some {p with clear := .none}
-      | "left" => some {p with clear := .left}
-      | "right" => some {p with clear := .right}
-      | "both" => some {p with clear := .both}
-      | "inline-start" => some {p with clear := .inlineStart}
-      | "inline-end" => some {p with clear := .inlineEnd}
+      | "none" => some (p.withClear .none)
+      | "left" => some (p.withClear .left)
+      | "right" => some (p.withClear .right)
+      | "both" => some (p.withClear .both)
+      | "inline-start" => some (p.withClear .inlineStart)
+      | "inline-end" => some (p.withClear .inlineEnd)
       | _ => none
     | "box-sizing" =>
       if reset then some {p with borderBox := false} else
@@ -423,18 +500,18 @@ def PositionStyle.set (fontSize : Float) (p : PositionStyle) (property value : S
       | _ => none
     | "list-style-type" =>
       if v == "inherit" || v == "unset" then some p
-      else if reset then some {p with listStyle := .auto} else
+      else if reset then some (p.withListStyle .auto) else
       match v with
-      | "none" => some {p with listStyle := .none}
-      | "disc" => some {p with listStyle := .disc}
-      | "disclosure-open" => some {p with listStyle := .disclosureOpen}
-      | "disclosure-closed" => some {p with listStyle := .disclosureClosed}
-      | "circle" => some {p with listStyle := .circle}
-      | "square" => some {p with listStyle := .square}
+      | "none" => some (p.withListStyle .none)
+      | "disc" => some (p.withListStyle .disc)
+      | "disclosure-open" => some (p.withListStyle .disclosureOpen)
+      | "disclosure-closed" => some (p.withListStyle .disclosureClosed)
+      | "circle" => some (p.withListStyle .circle)
+      | "square" => some (p.withListStyle .square)
       | "decimal" | "decimal-leading-zero" | "lower-alpha" | "upper-alpha" | "lower-latin" | "upper-latin"
-      | "lower-roman" | "upper-roman" | "lower-greek" => some {p with listStyle := .number}
+      | "lower-roman" | "upper-roman" | "lower-greek" => some (p.withListStyle .number)
       -- another counter style or a string: the marker of the kind of list stands
-      | _ => some {p with listStyle := .auto}
+      | _ => some (p.withListStyle .auto)
     | "overflow-x" | "overflow-y" =>
       -- one axis that scrolls makes the box a scroll container; the other values of the
       -- longhands are not read
@@ -457,21 +534,21 @@ def PositionStyle.set (fontSize : Float) (p : PositionStyle) (property value : S
       | _ => none
     | "line-break" =>
       if v == "inherit" || v == "unset" then some p
-      else if reset then some {p with lineBreak := .auto} else
+      else if reset then some (p.withLineBreak .auto) else
       match v with
-      | "auto" => some {p with lineBreak := .auto}
-      | "strict" => some {p with lineBreak := .strict}
-      | "normal" => some {p with lineBreak := .normal}
-      | "loose" | "anywhere" => some {p with lineBreak := .loose}
+      | "auto" => some (p.withLineBreak .auto)
+      | "strict" => some (p.withLineBreak .strict)
+      | "normal" => some (p.withLineBreak .normal)
+      | "loose" | "anywhere" => some (p.withLineBreak .loose)
       | _ => none
     | "text-transform" =>
       if v == "inherit" || v == "unset" then some p
-      else if reset then some {p with textTransform := .none} else
+      else if reset then some (p.withTextTransform .none) else
       match v with
-      | "none" => some {p with textTransform := .none}
-      | "uppercase" => some {p with textTransform := .uppercase}
-      | "lowercase" => some {p with textTransform := .lowercase}
-      | "capitalize" => some {p with textTransform := .capitalize}
+      | "none" => some (p.withTextTransform .none)
+      | "uppercase" => some (p.withTextTransform .uppercase)
+      | "lowercase" => some (p.withTextTransform .lowercase)
+      | "capitalize" => some (p.withTextTransform .capitalize)
       | _ => none
     | "list-style-position" =>
       if v == "inherit" || v == "unset" then some p
@@ -483,11 +560,11 @@ def PositionStyle.set (fontSize : Float) (p : PositionStyle) (property value : S
     | "writing-mode" =>
       -- inherited: `inherit` and `unset` keep the parent's, which the style already holds
       if v == "inherit" || v == "unset" then some p
-      else if reset then some {p with writingMode := .horizontalTb} else
+      else if reset then some (p.withWritingMode .horizontalTb) else
       match v with
-      | "horizontal-tb" => some {p with writingMode := .horizontalTb}
-      | "vertical-rl" | "sideways-rl" => some {p with writingMode := .verticalRl}
-      | "vertical-lr" | "sideways-lr" => some {p with writingMode := .verticalLr}
+      | "horizontal-tb" => some (p.withWritingMode .horizontalTb)
+      | "vertical-rl" | "sideways-rl" => some (p.withWritingMode .verticalRl)
+      | "vertical-lr" | "sideways-lr" => some (p.withWritingMode .verticalLr)
       | _ => none
     | "aspect-ratio" =>
       -- `auto`, `<ratio>` or both (CSS Sizing 4 §5.1); a ratio is `a / b` or `a` (`a / 1`).
