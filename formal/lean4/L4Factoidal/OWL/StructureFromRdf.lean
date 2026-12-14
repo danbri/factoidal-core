@@ -24,26 +24,29 @@ profiles, `OWL.Profiles`) can be asked of an RDF/XML document.
   read as the element (`oneOrMany`).
 * Class expressions and data ranges nested more than 512 deep are not
   read (`maxNesting`): the recursion has a fixed bound on any input.
-* Annotations are not read. The ontology header, annotation assertions,
-  annotation property axioms and the `owl:Axiom` / `owl:Annotation`
-  reification nodes give no axiom. A caller that needs annotations must
-  not use this reader.
+* For `rdfs:domain` and `rdfs:range`, Tables 9 and 16 require a unique
+  property kind. Object and data properties require a class expression
+  except that a data property range requires a data range. An annotation
+  property takes an IRI. Supply the declarations from imports with the graph.
+* Annotation property domains and ranges are retained. The ontology
+  header, annotation assertions, annotation subproperties and the
+  `owl:Axiom` / `owl:Annotation` reification nodes give no axiom.
+  A caller that needs annotations must not use this reader.
 
-The answer is `Except`: a triple that is none of the above (a predicate
-that is no declared property, a restriction whose shape is not in the
-tables) is an error naming the triple, never a guess. The reader does
-NOT decide that `g` is an OWL 2 DL ontology in RDF graph form; it does
-not check the typing constraints or the global restrictions
-(`OWL.SyntaxDL` does). For a graph that is one, every triple is read.
+The answer is `Except`. A failed match names the triple. This partial
+reader does not decide whether the input graph is an OWL 2 DL ontology.
+Outside domain and range operands it can still use constructors without
+checking all declarations. It also assumes well-formed expression shapes
+and does not check the global restrictions.
 
-Tests: `ProfilesTests.lean` (functional-style documents read as parsed
-and through their RDF graph), and the OWL probe compares, for every
-W3C case with both an RDF/XML and a functional-style premise, the
-profile verdicts of the two readings.
+Tests: `StructureRangeTests.lean` (direct structural results) and
+`ProfilesTests.lean` (functional-style documents read as parsed and
+through their RDF graph).
 
 No `sorry`, no `axiom`, no `native_decide`, no `partial`.
 -/
 import L4Factoidal.OWL.Structure
+import L4Factoidal.OWL.DatatypeVocabulary
 import L4Factoidal.RDF.Graph
 import Std.Data.HashMap
 import Std.Data.HashSet
@@ -68,6 +71,9 @@ structure Ctx where
   objProps  : Std.HashSet String := {}
   dataProps : Std.HashSet String := {}
   annProps  : Std.HashSet String := {}
+  /-- Require Table 9 evidence at every named operand of domain/range
+  expressions. Other callers retain the reader's partial shape analysis. -/
+  requireDeclarations : Bool := false
 
 /-- The types that make their subject an object property (Table 7 and
 the property characteristics that only object properties have). -/
@@ -108,12 +114,86 @@ def Ctx.ofGraph (g : Graph) : Ctx :=
 def Ctx.objs (c : Ctx) (s : Subject) (p : String) : List Term :=
   ((c.bySubj.getD s #[]).toList.filter (fun e => e.1.val == p)).map (·.2)
 
-def Ctx.first (c : Ctx) (s : Subject) (p : String) : Option Term := (c.objs s p).head?
+/-- When collecting domain/range expressions, a functional slot in a
+pattern cannot be chosen by presentation order. A repeated triple gives
+the same value. Multiple domains or ranges are separate axioms. -/
+def Ctx.first (c : Ctx) (s : Subject) (p : String) : Option Term := do
+  let x :: xs := c.objs s p | none
+  guard (!c.requireDeclarations || xs.all (· == x))
+  return x
 
 def Ctx.hasType (c : Ctx) (s : Subject) (ty : String) : Bool :=
   (c.objs s rdfTypeS).any fun
     | .iri i => i.val == ty
     | _ => false
+
+/-! Mapping §3.2.1. Missing and conflicting declarations are separate
+failure modes. No expression is assigned by looking at the expected result
+of the axiom. Built-ins come from Structural Specification §5.8 Table 5. -/
+
+private inductive PropertyRole where
+  | object | data | annotation | missing | ambiguous
+  deriving BEq
+
+private def Ctx.propertyRole (c : Ctx) (p : WfIri) : PropertyRole :=
+  -- Only Table 6's three characteristics introduce an implicit declaration.
+  let obj := p == DS.topObject || p == DS.bottomObject ||
+    ["ObjectProperty", "InverseFunctionalProperty", "TransitiveProperty",
+     "SymmetricProperty"].any fun k => c.hasType (.iri p) (nsOwl ++ k)
+  -- Neither ontology-header predicate is a built-in annotation property.
+  let ann := c.annProps.contains p.val && p.val != nsOwl ++ "imports" &&
+    p.val != nsOwl ++ "versionIRI"
+  match obj, c.dataProps.contains p.val, ann with
+  | true, false, false => .object
+  | false, true, false => .data
+  | false, false, true => .annotation
+  | false, false, false => .missing
+  | _, _, _ => .ambiguous
+
+private def Ctx.expressionTypes (c : Ctx) : Term → Bool × Bool
+  | .iri i =>
+      (c.classes.contains i.val || i == DS.thing || i == DS.nothing,
+       c.datatypes.contains i.val || i == DS.rdfsLiteral || decide (DL.StandardDatatype i))
+  | .bnode b =>
+      let s := Subject.bnode b
+      (c.hasType s (nsOwl ++ "Class") || c.hasType s (nsOwl ++ "Restriction"),
+       c.hasType s (nsRdfs ++ "Datatype") || c.hasType s (nsOwl ++ "DataRange"))
+  | _ => (false, false)
+
+/-- Positive evidence against all applicable domain/range alternatives
+in Mapping Tables 9, 11 and 16. A missing declaration may still arrive
+with imports. An annotation property's target IRI has no required sort. -/
+private def Ctx.conflictAt (c : Ctx) (t : Triple) : Bool :=
+  let isRange := t.p.val == nsRdfs ++ "range"
+  if !isRange && t.p.val != nsRdfs ++ "domain" then false else
+  let (cls, dt) := c.expressionTypes t.o
+  match t.s with
+  | .iri p =>
+      match c.propertyRole p with
+      | .ambiguous => true
+      | .missing | .annotation => false
+      | .object => dt
+      | .data => if isRange then cls else dt
+  | .bnode _ =>
+      -- An inverse is an object property expression only when its
+      -- named operand is an object property. A bare blank cannot tell us.
+      (c.objs t.s (nsOwl ++ "inverseOf")).any fun
+        | .iri p =>
+            match c.propertyRole p with
+            | .data | .annotation | .ambiguous => true
+            | .object => dt
+            | .missing => false
+        | _ => false
+
+/-- A sufficient test for conflicting declarations at an explicit domain
+or range. Independent of expression parsing, unsupported features and
+resource limits. False supplies no evidence of successful mapping. -/
+def domainRangeConflict (g : Graph) : Bool :=
+  let c := Ctx.ofGraph g
+  g.any c.conflictAt
+
+private def Ctx.permits (c : Ctx) (t : Term) (data : Bool) : Bool :=
+  !c.requireDeclarations || c.expressionTypes t == (!data, data)
 
 /-- The elements of an RDF collection (Table 3); `none` when it is not
 closed by `rdf:nil` within the fuel. -/
@@ -138,6 +218,11 @@ def iriOf : Term → Option WfIri
   | .iri i => some i
   | _ => none
 
+private def Ctx.dataName (c : Ctx) (t : Term) : Option WfIri := do
+  let p ← iriOf t
+  guard (!c.requireDeclarations || c.propertyRole p == .data)
+  return p
+
 /-- A non-negative integer literal (the cardinality of a restriction). -/
 def natOf : Term → Option Nat
   | .literal l => l.val.lexicalForm.toNat?
@@ -155,10 +240,14 @@ def indOfSubject : Subject → Individual
 /-- Table 11: an object property, or the blank node `_:x owl:inverseOf
 *:y`. -/
 def Ctx.ope (c : Ctx) : Term → Option ObjPropExpr
-  | .iri i => some (.prop i)
+  | .iri i => do
+      guard (!c.requireDeclarations || c.propertyRole i == .object)
+      return .prop i
   | .bnode b =>
       match c.first (.bnode b) (nsOwl ++ "inverseOf") with
-      | some (.iri p) => some (.inverse p)
+      | some (.iri p) => do
+          guard (!c.requireDeclarations || c.propertyRole p == .object)
+          return .inverse p
       | _ => none
   | _ => none
 
@@ -192,10 +281,17 @@ def maxNesting : Nat := 512
 def Ctx.dr (c : Ctx) : Nat → Term → Option DataRange
   | 0, _ => none
   | n + 1, t =>
+      if !c.permits t true then none else
       match t with
       | .iri i => some (.datatype i)
       | .bnode b =>
           let s : Subject := .bnode b
+          -- Table 14 recognises owl:DataRange only for an enumeration.
+          if c.requireDeclarations && c.hasType s (nsOwl ++ "DataRange") then do
+            let l ← c.first s (nsOwl ++ "oneOf")
+            let ls ← (← c.listOf l).mapM litOf
+            return if ls.isEmpty then .complement (.datatype DS.rdfsLiteral) else .oneOf ls
+          else
           match c.first s (nsOwl ++ "intersectionOf") with
           | some l => do return oneOrMany DataRange.intersection (← (← c.listOf l).mapM (c.dr n))
           | none =>
@@ -209,7 +305,9 @@ def Ctx.dr (c : Ctx) : Nat → Term → Option DataRange
           | some l => do return .oneOf (← (← c.listOf l).mapM litOf)
           | none =>
           match c.first s (nsOwl ++ "onDatatype"), c.first s (nsOwl ++ "withRestrictions") with
-          | some (.iri dt), some l => do return .restriction dt (← (← c.listOf l).mapM c.facet)
+          | some (.iri dt), some l => do
+              guard (c.permits (.iri dt) true)
+              return .restriction dt (← (← c.listOf l).mapM c.facet)
           | _, _ => none
       | _ => none
 
@@ -224,8 +322,9 @@ carries a Boolean marker (Table 16: an equivalence with a named class). -/
 def Ctx.ceMarkers (c : Ctx) : Nat → Subject → Option ClassExpr
   | 0, _ => none
   | n + 1, s =>
+      if !c.permits s.toTerm false then none else
       let ce : Term → Option ClassExpr := fun
-        | .iri i => some (.cls i)
+        | .iri i => if c.permits (.iri i) false then some (.cls i) else none
         | .bnode b => c.ceMarkers n (.bnode b)
         | _ => none
       let fuel := maxNesting
@@ -244,7 +343,7 @@ def Ctx.ceMarkers (c : Ctx) : Nat → Subject → Option ClassExpr
       match c.first s (nsOwl ++ "onProperties") with
       | some l => do
           -- The n-ary data restrictions of Table 13.
-          let dps ← (← c.listOf l).mapM iriOf
+          let dps ← (← c.listOf l).mapM c.dataName
           match c.first s (nsOwl ++ "someValuesFrom"), c.first s (nsOwl ++ "allValuesFrom") with
           | some f, _ => return .dataSomeValuesFrom dps (← c.dr fuel f)
           | none, some f => return .dataAllValuesFrom dps (← c.dr fuel f)
@@ -255,7 +354,8 @@ def Ctx.ceMarkers (c : Ctx) : Nat → Subject → Option ClassExpr
       | some pT =>
         let dataProp : Option WfIri :=
           match pT with
-          | .iri p => if c.dataProps.contains p.val && !c.objProps.contains p.val then some p else none
+          | .iri p => if c.requireDeclarations then c.dataName pT
+                      else if c.dataProps.contains p.val && !c.objProps.contains p.val then some p else none
           | _ => none
         let card (unq : Nat → ClassExpr) (qual : Nat → Term → Option ClassExpr) (pu pq : String) :
             Option (Option ClassExpr) :=
@@ -327,11 +427,49 @@ def Ctx.fuel (_c : Ctx) : Nat := maxNesting
 /-- The class expression at a term: a class IRI, or the markers of a
 blank node. -/
 def Ctx.ce (c : Ctx) : Term → Option ClassExpr
-  | .iri i => some (.cls i)
+  | .iri i => if c.permits (.iri i) false then some (.cls i) else none
   | .bnode b => c.ceMarkers c.fuel (.bnode b)
   | _ => none
 
 def Ctx.drOf (c : Ctx) (t : Term) : Option DataRange := c.dr c.fuel t
+
+/-- The CE/DR exclusion from Mapping §3.2.1 holds in the declaration-
+checking mode used for domains and ranges, including blank operands. -/
+theorem Ctx.domainRange_exclusive (c : Ctx) (strict : c.requireDeclarations = true)
+    {t : Term} {ce : ClassExpr} {dr : DataRange}
+    (hc : c.ce t = some ce) (hd : c.drOf t = some dr) : False := by
+  have dc : c.permits t true = true := by
+    unfold drOf at hd
+    generalize c.fuel = n at hd
+    cases n with
+    | zero => contradiction
+    | succ n =>
+      cases h : c.permits t true with
+      | true => rfl
+      | false =>
+        rw [Ctx.dr.eq_def] at hd
+        simp [h] at hd
+  have cc : c.permits t false = true := by
+    cases t <;> simp only [Ctx.ce] at hc <;> try contradiction
+    case iri =>
+      split at hc
+      · assumption
+      · contradiction
+    case bnode b =>
+      generalize c.fuel = n at hc
+      cases n with
+      | zero => contradiction
+      | succ n =>
+        cases h : c.permits (.bnode b) false with
+        | true => rfl
+        | false =>
+          rw [Ctx.ceMarkers.eq_def] at hc
+          simp [Subject.toTerm, h] at hc
+  simp [permits, strict] at cc dc
+  rw [cc] at dc
+  contradiction
+
+#print axioms Ctx.domainRange_exclusive
 
 /-! ## Axioms -/
 
@@ -405,6 +543,38 @@ def Ctx.isDatatype (c : Ctx) (s : Subject) : Bool :=
   match s with
   | .iri i => c.datatypes.contains i.val || i.val.startsWith nsXsd
   | .bnode b => c.hasType (.bnode b) (nsRdfs ++ "Datatype")
+
+/-- Table 16, all six domain/range patterns. The declarations decide
+the sort of the property first. In particular, a declared class cannot
+turn a data property into an object property or become a datatype by use. -/
+private def Ctx.domainRangeAxioms (ctx : Ctx) (t : Triple) (range : Bool) :
+    Except String (List Axiom) := do
+  let c := { ctx with requireDeclarations := true }
+  let role := match t.s with
+    | .iri p => c.propertyRole p
+    | .bnode _ => .object -- only a Table 11 inverse can match below
+  match role with
+  | .missing => throw s!"undeclared domain/range property: {showTripleShort t}"
+  | .ambiguous => throw s!"ambiguous domain/range property: {showTripleShort t}"
+  | .annotation =>
+      let p ← need t "annotation property must be an IRI" (iriOf t.s.toTerm)
+      let y ← need t "annotation domain/range must be an IRI" (iriOf t.o)
+      return [if range then .annotationPropertyRange [] p y else .annotationPropertyDomain [] p y]
+  | .object | .data =>
+      match c.expressionTypes t.o with
+      | (false, false) => throw s!"undefined domain/range expression: {showTripleShort t}"
+      | (true, true) => throw s!"ambiguous class and datatype: {showTripleShort t}"
+      | _ => pure ()
+      if role == .data then
+        let p ← need t "data property must be an IRI" (iriOf t.s.toTerm)
+        if range then
+          return [.dataPropertyRange [] p (← need t "expected a data range" (c.drOf t.o))]
+        else
+          return [.dataPropertyDomain [] p (← need t "expected a class expression" (c.ce t.o))]
+      else
+        let p ← need t "expected a declared object property or its inverse" (c.ope t.s.toTerm)
+        let y ← need t "expected a class expression" (c.ce t.o)
+        return [if range then .objectPropertyRange [] p y else .objectPropertyDomain [] p y]
 
 /-- The axioms of one `rdf:type` triple. -/
 def Ctx.typeAxioms (c : Ctx) (t : Triple) : Except String (List Axiom) :=
@@ -535,15 +705,7 @@ def Ctx.tripleAxioms (c : Ctx) (units : Std.HashSet Subject) (t : Triple) :
     match t.s with
     | .bnode _ => pure []
     | .iri _ => do pure [.inverseObjectProperties [] (← opeS) (← opeO)]
-  else if rdfs "domain" then
-    if c.isDataProp t.s then do pure [.dataPropertyDomain [] (← iriS) (← ceO)]
-    else if c.isAnnProp t.s then pure []
-    else do pure [.objectPropertyDomain [] (← opeS) (← ceO)]
-  else if rdfs "range" then
-    if c.isDataProp t.s then do
-      pure [.dataPropertyRange [] (← iriS) (← need t "unread data range" (c.drOf t.o))]
-    else if c.isAnnProp t.s then pure []
-    else do pure [.objectPropertyRange [] (← opeS) (← ceO)]
+  else if rdfs "domain" || rdfs "range" then c.domainRangeAxioms t (rdfs "range")
   else if owl "hasKey" then do
     let ps ← need t "unread owl:hasKey" (c.listOf t.o)
     let isData (x : Term) : Bool := match x with | .iri i => c.isDataProp (.iri i) | _ => false

@@ -115,6 +115,17 @@ targets=(
   L4Factoidal.OWL.TableauRefinement
   L4Factoidal.OWL.CertificateRefinement
   L4Factoidal.OWL.ProfilesTests
+  L4Factoidal.OWL.PrefixTests
+  L4Factoidal.OWL.ProfileAnnotationCheckTests
+  L4Factoidal.OWL.ProfileAnnotationsTests
+  L4Factoidal.OWL.ProfileConditionsTests
+  L4Factoidal.OWL.ProfileELRangeTests
+  L4Factoidal.OWL.ProfileELTests
+  L4Factoidal.OWL.ProfileIdentificationTests
+  L4Factoidal.OWL.ProfileQLTests
+  L4Factoidal.OWL.ProfileVocabularyTests
+  L4Factoidal.OWL.StructuralComparisonTests
+  L4Factoidal.OWL.StructureRangeTests
   L4Factoidal.OWL.Conformance
   L4Factoidal.Standards.CoreTests
   L4Factoidal.SHACL.ShaclTests

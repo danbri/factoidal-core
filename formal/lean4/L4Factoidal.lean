@@ -800,6 +800,17 @@ import L4Factoidal.OWL.FunctionalSyntaxTests
 import L4Factoidal.OWL.Profiles
 import L4Factoidal.OWL.StructureFromRdf
 import L4Factoidal.OWL.ProfilesTests
+import L4Factoidal.OWL.PrefixTests
+import L4Factoidal.OWL.ProfileAnnotationCheckTests
+import L4Factoidal.OWL.ProfileAnnotationsTests
+import L4Factoidal.OWL.ProfileConditionsTests
+import L4Factoidal.OWL.ProfileELRangeTests
+import L4Factoidal.OWL.ProfileELTests
+import L4Factoidal.OWL.ProfileIdentificationTests
+import L4Factoidal.OWL.ProfileQLTests
+import L4Factoidal.OWL.ProfileVocabularyTests
+import L4Factoidal.OWL.StructuralComparisonTests
+import L4Factoidal.OWL.StructureRangeTests
 import L4Factoidal.OWL.OwlXml
 import L4Factoidal.OWL.OwlXmlTests
 import L4Factoidal.OWL.ClassExprTests
