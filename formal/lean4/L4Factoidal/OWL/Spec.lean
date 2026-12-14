@@ -7,6 +7,11 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * DLImports combines source, typing and global restrictions for each
   resolved imports closure. See Struct.DL.Family.Conditions.
 * DirectSemantics interprets structural objects over arbitrary domains.
+* NumericLexical gives the integer, decimal and rational grammars.
+* NumericSemantics interprets them inside the real numbers.
+* NumericSupport states separate minimum and full support obligations.
+* NumericCardinality proves consequences of bounded integer ranges.
+* PrimitiveMap combines real numbers, Booleans and strings.
 * DirectSpec is the smaller named object fragment.
 * DirectImports gives a single model condition over an imports closure.
 * RdfBased.Conditions interprets selected vocabulary conditions over RDF.
@@ -24,6 +29,9 @@ import L4Factoidal.OWL.StructuralArity
 import L4Factoidal.OWL.DLImports
 import L4Factoidal.OWL.DirectSemantics
 import L4Factoidal.OWL.DirectImports
+import L4Factoidal.OWL.NumericSupport
+import L4Factoidal.OWL.NumericCardinality
+import L4Factoidal.OWL.PrimitiveMap
 import L4Factoidal.OWL.RdfBased.Conditions
 import L4Factoidal.OWL.RLCollection
 import L4Factoidal.OWL.ProfileSpec
