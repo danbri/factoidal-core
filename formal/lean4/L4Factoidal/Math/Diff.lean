@@ -70,7 +70,8 @@ def diff (x : String) : Expr → Expr
   -- deciding what the term denotes. The shape is preserved.
   | .vec xs  => .vec (diffList x xs)
   | .mat rws => .mat (rws.attach.map (fun row =>
-      have hrow := rowSize_lt row.val rws row.property
+      have hrow : sizeOf row.val < 1 + sizeOf rws := by
+        simpa using rowSize_lt row.val rws row.property
       diffList x row.val))
   | .app "plus" args => .app "plus" (diffList x args)
   | .app "minus" args =>
