@@ -15,7 +15,7 @@ rdf12=$fixtures/w3c/rdf/rdf12/rdf-semantics/manifest.ttl
 shacl=$fixtures/shacl/data-shapes-test-suite/tests
 shacl12=$fixtures/shacl/shacl12-test-suite/tests
 for path in "$rdf11" "$rdf12" "$sparql" "$update" "$shacl"/{core,sparql}/manifest.ttl \
-    "$shacl12"/{core,sparql}/manifest.ttl "$fixtures/owl/profile-RL.rdf"; do
+    "$shacl12"/{core,sparql}/manifest.ttl "$fixtures/owl"/{all,profile-RL}.rdf; do
   if [[ ! -s "$path" ]]; then
     echo "Missing $path. Initialise the w3c and shacl test submodules." >&2
     exit 2
@@ -63,6 +63,15 @@ targets=(
   L4Factoidal.OWL.QueryRewriteNested
   L4Factoidal.OWL.Spec
   L4Factoidal.OWL.SpecTests
+  L4Factoidal.OWL.StructuralEquivalenceTests
+  L4Factoidal.OWL.StructuralArityTests
+  L4Factoidal.OWL.StructureModelRefinement
+  L4Factoidal.OWL.StructuralCheck
+  L4Factoidal.OWL.DirectModelTests
+  L4Factoidal.OWL.DirectDataTests
+  L4Factoidal.OWL.DirectKeyTests
+  L4Factoidal.OWL.FunctionalSyntaxTests
+  L4Factoidal.OWL.OwlXmlTests
   L4Factoidal.OWL.AtomicGraphSemantics
   L4Factoidal.OWL.AtomicGraphRefinement
   L4Factoidal.OWL.TableauRefinement
@@ -74,6 +83,7 @@ targets=(
   L4Factoidal.SHACL.ShaclTheorems
   L4Factoidal.SHACL.PathTheorems
   Wasm.Ops.ReasonDl
+  Wasm.Ops.ReasonDlStructural
   Wasm.Ops.ReasonSemantics
   Wasm.CoreDispatchTests
   L4Factoidal.OWL.RdfBased.Tests
@@ -93,6 +103,16 @@ targets=(
   Harness.OwlProbe
 )
 lake build "${targets[@]}"
+
+# Separate partial decision procedure. Require its per-task floors,
+# complete enumeration and no incorrect definite answers.
+echo 'Checking OWL 2 Direct Semantics on Functional-Style Syntax'
+if ! structural=$(lake env lean Harness/OwlDirectExamples.lean); then
+  printf '%s\n' "$structural" >&2
+  exit 1
+fi
+printf '%s\n' "$structural"
+python3 ../../tools/owl-catalogue-audit.py --structural-log - <<<"$structural"
 
 # The runners can exit successfully for a missing manifest or a skipped
 # case. Require a full score and check the diagnostics separately.

@@ -10,6 +10,42 @@ gate = runpy.run_path(str(Path(__file__).with_name('check-owl-compatibility.py')
 audit = gate['INVENTORY']
 
 
+class StructuralCatalogue(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.census = audit['audit'](audit['DEFAULT'])
+        cls.lines = []
+        for iri, case in cls.census['cases'].items():
+            if ('FUNCTIONAL' in case['normativeSyntax'] and 'DIRECT' in case['semantics']
+                    and 'DL' in case['species']):
+                for task in case['units']:
+                    label = str(task in ('ConsistencyTest', 'PositiveEntailmentTest')).lower()
+                    cls.lines.append(f'STRUCTURAL {iri} {task} '
+                                     'L4Factoidal.OWL.StructuralCheck.Evidence.unknown '
+                                     f'expected={label}')
+        cls.summary = 'OWL structural examples 0/103, 103 unknown, 0 wrong'
+
+    def errors(self, lines):
+        report = audit['reconcile_structural'](self.census, '\n'.join(lines))
+        return '\n'.join(report['errors'])
+
+    def test_enumeration(self):
+        self.assertEqual(self.errors([*reversed(self.lines), self.summary]), '')
+        repeated = self.errors([self.lines[1], *self.lines[1:], self.summary])
+        self.assertIn('duplicate structural unit', repeated)
+        self.assertIn('Missing structural unit', repeated)
+        self.assertIn('summary', self.errors(self.lines))
+        self.assertIn('Malformed', self.errors([*self.lines, 'STRUCTURAL', self.summary]))
+
+    def test_wrong_evidence(self):
+        lines = self.lines.copy()
+        i = next(i for i, line in enumerate(lines) if ' NegativeEntailmentTest ' in line)
+        lines[i] = lines[i].replace('unknown', 'consequence').replace('false', 'true')
+        errors = self.errors([*lines, self.summary])
+        self.assertIn('polarity', errors)
+        self.assertIn('Wrong structural evidence', errors)
+
+
 class CheckedCatalogue(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

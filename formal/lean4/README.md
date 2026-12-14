@@ -23,6 +23,12 @@ OWL alone. The [review guide](../../docs/20261213-specification-boundary.md)
 lists the covered clauses, implementation boundaries and refinement
 theorems. The whole library also includes parsers, evaluators and tests.
 
+For [OWL 2 Direct Semantics](../../docs/20261214-owl-direct-semantics.md),
+start with [OWL.DirectSemantics](L4Factoidal/OWL/DirectSemantics.lean)
+and the namespace `L4Factoidal.OWL.DS`. The smaller `Direct` namespace
+is the named object fragment used by the certificate checker.
+`OWL.StructuralCheck` is a separate implementation with soundness proofs.
+
 ## Reading order (for RDF/SPARQL reviewers)
 
 1. [RDF terms](L4Factoidal/RDF/Terms.lean) give the shared carrier

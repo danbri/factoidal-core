@@ -200,6 +200,9 @@ making a broad assurance claim.
 - [Lean 4 specification review guide](docs/20261213-specification-boundary.md)
   covers the independent W3C definitions, their scope and the theorems
   connecting them to implementations.
+- [OWL 2 Direct Semantics](docs/20261214-owl-direct-semantics.md) covers
+  structural identity, models, inference problems and the change to keys
+  between editions. It lists the evidence for each input path separately.
 - [Lean 4 port notes](formal/lean4/PORT_NOTES.md) — what has been ported,
   what remains lineage, and how the Lean project builds.
 - [Lean block-engine skill](skills/blockengine/SKILL.md) — current design

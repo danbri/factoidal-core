@@ -10,6 +10,8 @@ The JSON includes every case IRI, its original identifier, labels in both
 directions and contributing catalogues. Exit 1 on drift from the pinned
 inventory. The separate reconcile_checked(census, log_text) function verifies
 each checked Direct DL row against the inventory and recomputes the counts.
+Use --structural-log PATH to check the independent Functional-Style Syntax
+run by case IRI and task. Use - for standard input.
 """
 import argparse
 import json
@@ -227,6 +229,58 @@ def _unique_fields(pairs):
     return fields
 
 
+def reconcile_structural(census, log_text):
+    """Audit the separate structural client without counting it as API coverage."""
+    expected = {(iri, task) for iri, c in census['cases'].items()
+                if 'FUNCTIONAL' in c['normativeSyntax'] and 'DIRECT' in c['semantics']
+                and 'DL' in c['species'] for task in c['units']}
+    reasons = {'ConsistencyTest': {'singletonModel', 'emptyExtensions'},
+               'InconsistencyTest': {'clash'}, 'PositiveEntailmentTest': {'consequence'},
+               'NegativeEntailmentTest': {'countermodel'}}
+    errors, units, seen = list(census['errors']), [], set()
+    if len(expected) != 103:
+        errors.append(f'Expected 103 structural units, got {len(expected)}')
+    prefix = 'L4Factoidal.OWL.StructuralCheck.Evidence.'
+    lines = log_text.splitlines()
+    for n, line in enumerate(lines, 1):
+        if not line.startswith('STRUCTURAL'):
+            continue
+        fields = line.split()
+        if len(fields) != 5 or fields[0] != 'STRUCTURAL' or not fields[3].startswith(prefix):
+            errors.append(f'Malformed structural unit at line {n}')
+            continue
+        _, iri, task, term, polarity = fields
+        key = iri, task
+        if key not in expected or key in seen:
+            errors.append(f'Unexpected or duplicate structural unit {key}')
+            continue
+        seen.add(key)
+        positive = task in ('ConsistencyTest', 'PositiveEntailmentTest')
+        if polarity != f'expected={str(positive).lower()}':
+            errors.append(f'Unexpected polarity for {key}')
+        evidence = term.removeprefix(prefix)
+        if evidence == 'unknown':
+            outcome = 'unknown'
+        elif evidence in reasons[task]:
+            outcome = 'correct'
+        else:
+            errors.append(f'Wrong structural evidence {evidence} for {key}')
+            outcome = 'wrong'
+        case = census['cases'][iri]
+        units.append(dict(iri=iri, id=case['id'], type=task, expected=positive,
+                          status=next(iter(case['status']), 'other'), profiles=case['profile'],
+                          evidence=evidence, outcome=outcome))
+    for key in sorted(expected - seen):
+        errors.append(f'Missing structural unit {key}')
+    counts = Counter(u['outcome'] for u in units)
+    total = dict(total=len(units), **{k: counts[k] for k in ('correct', 'unknown', 'wrong')})
+    summary = ('OWL structural examples {correct}/{total}, {unknown} unknown, {wrong} wrong'
+               .format(**total))
+    if [s for s in lines if s.startswith('OWL structural examples')] != [summary]:
+        errors.append(f'Expected a single summary matching {summary}')
+    return dict(all=total, errors=errors, units=units)
+
+
 def reconcile_checked(census, log_text):
     """Recompute checked Direct DL outcomes on all.rdf by (case IRI, type).
 
@@ -350,15 +404,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dir', type=Path, default=DEFAULT)
     parser.add_argument('--json', action='store_true')
+    parser.add_argument('--structural-log', type=argparse.FileType('r', encoding='utf-8'))
     args = parser.parse_args()
     try:
         report = audit(args.dir)
+        if args.structural_log:
+            report = reconcile_structural(report, args.structural_log.read())
     except (ET.ParseError, OSError, ValueError, KeyError) as exc:
         report = {'errors': [str(exc)]}
     if args.json:
         print(json.dumps(report, sort_keys=True, indent=2))
     elif 'cases' in report:
         summary(report)
+    elif 'units' in report:
+        print(f"Checked {len(report['units'])} structural results against all.rdf")
+        for error in report['errors']:
+            print('ERROR  ' + error, file=sys.stderr)
     else:
         print('ERROR  ' + report['errors'][0], file=sys.stderr)
     return int(bool(report['errors']))

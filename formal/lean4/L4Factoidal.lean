@@ -153,6 +153,13 @@ import L4Factoidal.RDF.GraphRefinement
 import L4Factoidal.RDF.GraphLaws
 import L4Factoidal.Spec
 import L4Factoidal.OWL.SpecTests
+import L4Factoidal.OWL.StructuralEquivalenceTests
+import L4Factoidal.OWL.StructuralArityTests
+import L4Factoidal.OWL.StructureModelRefinement
+import L4Factoidal.OWL.StructuralCheck
+import L4Factoidal.OWL.DirectModelTests
+import L4Factoidal.OWL.DirectDataTests
+import L4Factoidal.OWL.DirectKeyTests
 import L4Factoidal.SemanticsImports
 import L4Factoidal.SPARQL.Expr
 import L4Factoidal.SPARQL.SameValue

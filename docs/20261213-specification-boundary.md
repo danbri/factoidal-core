@@ -1,5 +1,9 @@
 # Reviewing the OWL definitions independently, 13 December 2026
 
+The [14 December update](20261214-owl-direct-semantics.md) adds structural
+identity, arity and the broader `DS` model theory. The `Direct` examples
+below still describe the smaller named object fragment.
+
 A reader should be able to ask what an ontology means without choosing a
 parser, reasoner, editor, platform, test file or resource budget. An
 implementation can then make a separate claim about how it represents
@@ -103,8 +107,8 @@ the certificate supplies no model.
 The Direct fragment has named individuals, ordinary object properties,
 Boolean class constructors, quantifiers and qualified and unqualified
 cardinality bounds. The vocabulary is already resolved. The total
-interpretation of names ensures a nonempty object domain. This account
-does not yet include data properties, anonymous individuals or keys.
+interpretation of names ensures a nonempty object domain. For data
+properties, anonymous individuals and keys use `OWL.DirectSemantics`.
 See https://github.com/danbri/factoidal/issues/651.
 
 ## Scope limits that matter for review
@@ -115,7 +119,8 @@ See https://github.com/danbri/factoidal/issues/651.
   sets. `Ontology.denote` takes maps from axioms and annotations
   to chosen identities. The raw-tree instance `written` uses the
   identity functions and only identifies identical trees. It does not decide all structural
-  equivalences of nested operands. Property-chain order still matters.
+  equivalences of nested operands. The new `Ontology.structural` maps
+  those trees to recursive identities. Property-chain order still matters.
   Import closure is reachability including the root. Axiom closure
   requires already separated anonymous individuals. The proof about
   Direct models takes resolved import edges and sets of logical axioms
