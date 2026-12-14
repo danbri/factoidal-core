@@ -163,7 +163,14 @@ jobs:
 
       - name: Build QT4 runner and native dispatch for regressions
         working-directory: formal/lean4
-        run: lake build l4qt4 l4wasm-cli
+        run: lake build l4qt4 l4wasm-cli l4toan l4math-recursion
+
+      - name: Shared mathematics regressions and calibrated small-stack traversal
+        run: |
+          formal/lean4/.lake/build/bin/l4toan
+          tests/stack/run.sh --control-only --canary 512 --timeout 60
+          env -u LEAN_MAIN_USE_THREAD LEAN_NUM_THREADS=2 LEAN_STACK_SIZE_KB=512 \
+            timeout 120 formal/lean4/.lake/build/bin/l4math-recursion 200000 20000
 
       - name: Checked XML routing on the actual native dispatch
         run: node --test tests/hub/xml-routing-native.test.mjs

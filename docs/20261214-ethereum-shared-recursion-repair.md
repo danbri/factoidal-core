@@ -92,3 +92,52 @@ reported four findings: `MathML_exprOfFuel`, `Math_diffRowsRev`,
 `Math_expandE`, and `Math_expandL`. Focused compilation does not establish a
 new global count. No allowlist, proof statement, trust restriction or merge
 gate is relaxed. Merge and release have not occurred.
+
+## Integrated worklist and native checkpoint
+
+The MathML implementation now retains `exprOfFuel` as its specification and
+proves `exprOfFuel_eq_worklist` for every fuel and input node. Its one-step
+scheduler and direct-tail loop carry pending reads, matrix rows, degree-aware
+arguments and reconstruction on explicit lists. All nine new theorem reports
+contain only `propext`, `Classical.choice` and `Quot.sound`. The original
+reader, `maxDepth = 10000`, and public wrappers remain byte-identical.
+The normal Lake module build passes with the new reports present.
+
+The expanded native harness compiles and passes **40 of 40 named checks**:
+
+- Three derivative cases, including 200,000 mixed matrix rows.
+- Eighteen public expansion cases, plus wide expression/list/matrix traversals
+  of 200,000 entries and a 20,000-layer mixed expression.
+- Twelve MathML golden groups and three scale families. These include 200,000
+  arguments/rows, success at 9,999 wrapper or reconstruction layers above a
+  leaf, and refusal at 10,000 layers under the unchanged public fuel limit.
+
+The complete run used a **512 KiB Lean main-thread stack**, with
+`LEAN_MAIN_USE_THREAD` unset, and finished in 1.236 seconds in this cloud
+workspace. The existing untouched stack control first confirmed that 100
+non-tail elements run at that budget, 204,800 overflow with the specific
+`Stack overflow` diagnostic, and the same large input runs at the default
+budget. These observations qualify these exact inputs; they are not universal
+stack or memory bounds and do not measure Wasm.
+
+Native tests here link the 15 actual module objects named in the harness's
+Lake `setup.json` import closure, using the pinned `lake env leanc`. The
+package-wide executable target additionally compiles an unrelated portable
+ML-KEM object into its aggregate FFI archive and was stopped while that work
+was pending. The focused link uses the same generated module objects and
+proves nothing about that aggregate build. The hosted corpus workflow now
+builds the normal `l4math-recursion` and `l4toan` targets alongside its existing
+native dispatch targets and runs the regression and calibrated canary tests.
+
+Default cheap premerge passed commit
+`e0c2271827c93099b658e54404d018dbaa7e5726`: six groups run, zero failed,
+182 changed paths against the original main, 50.6 seconds. Its existing
+optional Wasm assembler check reported `NOT RUN` because pinned `wat2wasm`
+was absent. This premerge result predates the MathML/CI changes and must be
+repeated on the complete committed candidate.
+
+The focused recursion/replacement audit on the first 14 compiled modules
+passed both gates, with the Diff row helper absent from the findings and the
+Expand specification classified as replaced. The complete module set,
+independent baseline comparisons, TOAN run, fresh hosted corpus and exact-head
+Linux merge build remain to be recorded on the final candidate.
