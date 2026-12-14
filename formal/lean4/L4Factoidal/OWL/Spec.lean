@@ -18,6 +18,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * TimeLexical and TimeOrder give time values, identity and partial order.
 * TimeMap combines both time datatypes with the earlier families.
 * TimeSupport states separate minimum and full support obligations.
+* PatternLanguage gives XSD regular language operations. PatternForm
+  describes a finite fragment of the grammar. PatternMap establishes
+  that the facet laws hold with the earlier datatype assumptions.
 * DirectSpec is the smaller named object fragment.
 * DirectImports gives a single model condition over an imports closure.
 * RdfBased.Conditions interprets selected vocabulary conditions over RDF.
@@ -45,6 +48,7 @@ import L4Factoidal.OWL.TimeMap
 import L4Factoidal.OWL.TimeLaws
 import L4Factoidal.OWL.TimeIdentity
 import L4Factoidal.OWL.TimeSupport
+import L4Factoidal.OWL.PatternMap
 import L4Factoidal.OWL.RdfBased.Conditions
 import L4Factoidal.OWL.RLCollection
 import L4Factoidal.OWL.ProfileSpec

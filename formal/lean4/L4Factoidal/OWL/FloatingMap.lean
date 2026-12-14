@@ -1,7 +1,7 @@
 /-
 A common OWL 2 §4 interpretation of the real, floating, Boolean and
-text families. Only the lexical and value spaces of the two text
-datatypes are covered. The choice of language-tag grammar remains a
+text families. The text component includes the pattern fragment
+of PrimitiveMap. The choice of language-tag grammar remains a
 parameter. No implementation or finiteness restriction is used.
 -/
 import L4Factoidal.OWL.FloatingSemantics

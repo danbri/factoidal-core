@@ -2,9 +2,11 @@
 A joint witness to the three datatype contracts, OWL 2 §§4.1, 4.3
 and 4.4. The disjoint sum enforces identity across these families.
 Within the text family xsd:string values are also plain literals.
-As with Strings.witness, text facets are outside this construction.
+For xsd:string, the pattern facet covers exactly the forms in the
+PatternForm fragment. Other string facets remain outside this map.
 -/
 import L4Factoidal.OWL.PrimitiveSpaces
+import L4Factoidal.OWL.PatternSemantics
 
 namespace L4Factoidal.OWL.DS.Primitive
 open L4Factoidal.RDF Struct.DL.DatatypeVocabulary
@@ -49,8 +51,8 @@ noncomputable def witness : DatatypeMap Value where
   names dt := ∃ k, kind dt = some k
   space := space T
   lexical := lexical T
-  facetSpace := numbers.facetSpace
-  facet := numbers.facet
+  facetSpace dt g b := numbers.facetSpace dt g b ∨ Pattern.arguments text dt g b
+  facet g b x := numbers.facet g b x ∨ Pattern.test text g b x
   excludesLiteral := by
     rintro ⟨k, h⟩
     rw [show kind rdfsLiteral = none by decide] at h
@@ -70,7 +72,10 @@ noncomputable def witness : DatatypeMap Value where
       exact ⟨x, (Strings.witness T).lexical_mem val, rfl⟩
     · exact booleans.lexical_mem h
     · contradiction
-  facet_name h := ⟨_, kind_number (numbers.facet_name h)⟩
+  facet_name := by
+    rintro dt g v (h | h)
+    · exact ⟨_, kind_number (numbers.facet_name h)⟩
+    · exact ⟨_, kind_text (.inl h.1)⟩
 
 theorem numeric_agreement : Numeric.Agrees (witness T) number where
   injective h := Sum.inl.inj h
@@ -81,13 +86,24 @@ theorem numeric_agreement : Numeric.Agrees (witness T) number where
     have sp : (witness T).space dt = numbers.space dt := by
       funext v
       simp only [witness, space, k]
-    refine ⟨sp, ?_, rfl, fun _ _ _ => ?_⟩
+    refine ⟨sp, ?_, ?_, fun g b _ => ?_⟩
     · funext s
       simp only [witness, lexical, k, numbers]
+    · funext g b
+      apply propext
+      refine or_iff_left ?_
+      intro pattern
+      rw [kind_text (.inl pattern.1)] at k
+      contradiction
     · funext x
       unfold DatatypeMap.facetExtension
       rw [sp]
-      rfl
+      apply propext
+      refine ⟨fun h => ⟨h.1, ?_⟩, fun h => ⟨h.1, .inl h.2⟩⟩
+      obtain ⟨a, _, rfl⟩ := h.1
+      rcases h.2 with yes | ⟨_, _, _, _, _, _, impossible, _⟩
+      · exact yes
+      · exact nomatch impossible
 
 theorem boolean_agreement : BooleanSemantics.Agrees (witness T) boolean where
   injective h := Sum.inr.inj (Sum.inr.inj h)
@@ -97,8 +113,10 @@ theorem boolean_agreement : BooleanSemantics.Agrees (witness T) boolean where
     change dt = xsdBoolean at t
     subst dt
     have k : kind xsdBoolean = some .boolean := by decide
-    have noFacet (f : WfIri) (v : Value) : ¬ numbers.facetSpace xsdBoolean f v :=
-      fun h => (by decide : ¬ RealFamily xsdBoolean.val) (numbers.facet_name h)
+    have noFacet (f : WfIri) (v : Value) : ¬ (witness T).facetSpace xsdBoolean f v := by
+      rintro (h | h)
+      · exact (by decide : ¬ RealFamily xsdBoolean.val) (numbers.facet_name h)
+      · exact (by decide : xsdBoolean ≠ xsdString) h.1
     refine ⟨?_, ?_, ?_, fun f v h => False.elim (noFacet f v h)⟩
     · funext y
       simp only [witness, space, k, booleans]
@@ -125,6 +143,19 @@ noncomputable def string_laws : Strings.Laws (witness T) where
     · rintro ⟨x, hx, rfl⟩
       exact ⟨x, (l.lexical dtok).mpr ⟨x, hx, rfl⟩, rfl⟩
 
+/-- Pattern arguments are ordinary text values, even when the pattern
+consists entirely of decimal digits. -/
+noncomputable def pattern_laws : Pattern.Laws (witness T) where
+  strings := string_laws T
+  allowed hp := .inr ⟨rfl, rfl, _, hp, rfl⟩
+  facet := by
+    intro p s hp hs
+    have no : ¬ numbers.facet Pattern.iri (Pattern.bound text p) (text (.text s)) := by
+      rintro ⟨_, _, _, _, impossible⟩
+      exact nomatch impossible
+    exact (or_iff_right no).trans
+      (Pattern.test_iff text (fun e => Sum.inl.inj (Sum.inr.inj e)) hp hs)
+
 private theorem member {dt : WfIri} {k : Kind} {x : Value} (h : kind dt = some k)
     (hx : (witness T).space dt x) : family x = k := by
   change space T dt x at hx
@@ -145,6 +176,7 @@ theorem disjoint : Disjoint (witness T) where
 #print axioms numeric_agreement
 #print axioms boolean_agreement
 #print axioms string_laws
+#print axioms pattern_laws
 #print axioms disjoint
 
 end L4Factoidal.OWL.DS.Primitive

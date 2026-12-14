@@ -45,6 +45,8 @@ run_cmd do
     `L4Factoidal.OWL.TimeOrder, `L4Factoidal.OWL.TimeIdentity, `L4Factoidal.OWL.TimeSeconds,
     `L4Factoidal.OWL.TimeImage, `L4Factoidal.OWL.TimeSupport, `L4Factoidal.OWL.TimeEmbedding,
     `L4Factoidal.OWL.TimeSemantics, `L4Factoidal.OWL.TimeMap, `L4Factoidal.OWL.TimeLaws,
+    `L4Factoidal.OWL.PatternLanguage, `L4Factoidal.OWL.PatternForm,
+    `L4Factoidal.OWL.PatternSemantics, `L4Factoidal.OWL.PatternMap,
     `L4Factoidal.OWL.DirectData,
     `L4Factoidal.OWL.DirectScope, `L4Factoidal.OWL.DirectExpressions,
     `L4Factoidal.OWL.DirectAxioms, `L4Factoidal.OWL.DirectModels,
