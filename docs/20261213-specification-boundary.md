@@ -40,6 +40,7 @@ and have no W3C endorsement.
 |---|---|---|---|
 | What belongs to a structural ontology? | `OWL.StructuralSpec` | `OWL.Structure` | `Ontology.denote_congr` makes enumeration order and duplicate occurrences irrelevant to the sets |
 | What is a model of a set of logical axioms? | `OWL.DirectSpec` | `OWL.Tableau`, `OWL.DirectCert` | `Interp.sem_iff_extension`, `directModel_iff` and `checkCertFuel_direct` |
+| Which structural ontology can a graph yield under the 2012 reverse mapping? | `OWL.MappingSpec` | `OWL.MappingNamedCheck`, `OWL.MappingDocument` | [`NamedCheck.read_sound`](20261214-owl-rdf-mapping.md) for a fragment. The broader reader returns candidates |
 | What does this project's restricted RDF mapping mean? | The target is `Direct.Model` | `OWL.AtomicGraphSemantics`, `OWL.AtomicDirect`, `OWL.AtomicModel` | `AtomicGraph.model_iff_direct` and the finite bridge in `OWL.AtomicGraphRefinement` |
 | Does a definite API answer have that meaning? | `Direct.Satisfiable` and `Direct.Entails` | `Wasm.Ops.ReasonDl` | `owlConsistencyJson_direct` and `owlEntailsJson_direct` cover true and false and require admission |
 | Which class expressions fit a profile position? | `OWL.ProfileSpec` | `OWL.Profiles` | Checker equivalences for EL, QL and RL positions, RL axioms and `inRL_congr` |
@@ -127,7 +128,9 @@ See https://github.com/danbri/factoidal/issues/651.
   as inputs. Neither definition
   downloads documents or proves the loader correct.
 * [OWL 2 Mapping to RDF Graphs](https://www.w3.org/TR/2012/REC-owl2-mapping-to-rdf-20121211/)
-  is a separate specification. The project mapping admits restrictions
+  is a separate specification. [Mapping §3](20261214-owl-rdf-mapping.md)
+  now has its own set-based relation in `OWL.Spec`. The older mapping used
+  by the public atomic API admits restrictions
   without a restriction type triple or an object-property declaration.
   It is quarantined from `OWL.Spec`. The API theorems start with loaded
   graphs and end at JSON fields. They do not certify the parser or all

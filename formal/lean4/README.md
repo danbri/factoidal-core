@@ -45,6 +45,12 @@ For [OWL 2 DL structural conditions](../../docs/20261214-owl-dl-conditions.md),
 start with `Struct.DL.Family.Conditions` in
 [OWL.DLImports](L4Factoidal/OWL/DLImports.lean). The RDF classifier
 in `OWL.SyntaxDL` has separate implementation and mapping obligations.
+For the [OWL 2 RDF mapping](../../docs/20261214-owl-rdf-mapping.md),
+start with `Mapping.Maps` in
+[OWL.MappingSpec](L4Factoidal/OWL/MappingSpec.lean).
+`Mapping.NamedCheck.read_sound` proves the graph-to-ontology link for
+a fragment. `Mapping.Document.read` returns broader diagnostic candidates.
+`Harness/OwlMappingReview.lean` measures the two readers separately.
 For [OWL 2 profile membership](../../docs/20261214-owl-profile-semantics.md),
 start with `Profiles.Profile.Conditions` for an ontology and
 `Profiles.Identification.Accurate` for a test with several normative
