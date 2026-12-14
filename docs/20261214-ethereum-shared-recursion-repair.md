@@ -156,7 +156,7 @@ theorems resolved, 86 observed replacement uses and no new reach findings.
 Those checks did not constitute a fresh full-corpus audit.
 
 The subsequent
-[full Linux run 49356957084](https://github.com/danbri/factoidal-core/actions/runs/49356957084)
+[full Linux run 49356957084](https://github.com/danbri/factoidal-builds/actions/runs/49356957084)
 at that head reached the compiled-recursion gate and reported nine further
 unlisted declarations at 18:29 UTC on 14 December:
 
@@ -343,3 +343,174 @@ driver repair now propagates the checkout's `lean-toolchain` through
 interception verifies the pin, existing `LEAN_PATH` handling and unchanged
 parent environment; the real scanner self-test remains pending. No
 classification, fixture, exit-code policy or required gate is relaxed.
+
+### Narrower text import and completed local shared regression
+
+The next local checkpoint completes the shared native checks that were
+pending above. TextClusters now imports `Rendering.FontProvider` directly
+in place of `PageCanvas.Text`. Its declarations, proofs and guards are
+byte-identical after that first import line. The module uses
+`FontProvider.Glyph`; its former import also brought in
+`PageCanvas.Text → Rendering.SfntProfile → Rendering.Layout`, although
+none of those additional APIs is used by TextClusters.
+
+The recorded project import set falls from **155 to 10 modules** for
+TextClusters. The actual shared harness closure falls from **162 to 17
+modules**, including the harness itself. The two direct importers are
+`Harness.SharedRecursionRun` and `PageCanvas.Canvas`; Canvas already imports
+`PageCanvas.Text` explicitly, and the harness uses no Text or SfntProfile
+declarations. The narrowed module, harness and all 17 native objects now
+compile and link through the same pinned toolchain. No renderer source or
+optimisation flag was changed to obtain this focused build.
+
+These results identify a **local source snapshot**, including the
+uncommitted import narrowing over `4e0912111e09ddb9097e406bc9dc77edc1f12f44`.
+That Git head appears in the comparison metadata but is not the exact
+source state tested. The relevant source SHA-256 values are:
+
+| Source | SHA-256 |
+| --- | --- |
+| `Harness/SharedRecursionRun.lean` | `30b16025a6bca984ac789f15d8c7fe6808ebd02e9300e8350d7a7065ae255b71` |
+| `L4Factoidal/Util/ArrayQSort.lean` | `2cb846ad99e76bca8e67426b5345012faea7e2c7f105563e5fb40b42702d2255` |
+| `L4Factoidal/Intl/Tag.lean` | `c10986dbe54c39b94245b3b0940e3e7a304537f678d138a4e287d2781ac2ac7d` |
+| `L4Factoidal/PageCanvas/TextClusters.lean` | `f4f16f6e9daa0aed147b0948c77782f20db0837d74ef57784d229fac74623d9b` |
+| `L4Factoidal/Rendering/Animation/Value.lean` | `5cf2a8c1c613e5039e63c0d911fd7a85de863430470c435e576a7851d7b79682` |
+
+The canonical native harness passed **16 of 16 cases** at width 8,192 and
+depth 10,000 under a **512 KiB actual Lean main-thread stack**, with
+`LEAN_MAIN_USE_THREAD` unset and the unchanged 4 GiB address-space cap.
+The untouched stack control was rerun first: 100 non-tail elements passed
+at 512 KiB, 204,800 produced the specific stack-overflow diagnostic there,
+and 204,800 passed at the default budget. Local evidence is
+`eth-evidence/shared-stack-control.log` and
+`eth-evidence/shared-native-512.json`; the latter's SHA-256 is
+`add4403656e20f4d926ade14f0e516a5c720a038276f0554a12b7a350ff4d8ff`.
+The native binary SHA-256 is
+`7c3d5eade351e16f0cce60b21c0d17687711892e93e6d4772b79d89887c6efca`.
+This is a focused link of the actual module closure, with the package-wide
+archive and hosted merge gates retaining their separate requirements.
+
+### Independent comparison with the original shared algorithms
+
+The independent baseline uses revision
+`8ada3e1afc5d673274007fe6c862dbc218fab3d8`. Tag and Animation.Value are copied
+byte-for-byte. Two explicit build adaptations make the component comparison
+use the same import scope and the same final harness:
+
+- Historical TextClusters changes only its first import from
+  `PageCanvas.Text` to `Rendering.FontProvider`. Every subsequent byte is
+  historical, including all definitions, proofs and guards. Its original
+  SHA-256 is `eb7e05f48fa9e39ae8810ad5df966788ce0482a2c80825ea6ac398a09b7551ed`;
+  the adapted SHA-256 is
+  `2810061e2a5efcfa14520414b1b8b887cf31f3aeaaccbf69907f0bdb429c5474`.
+- The generic sorting harness names the new ArrayQSort module, which did
+  not exist at the baseline revision. An isolated same-name adapter has
+  the same public signature, calls the original `Array.qsort` directly,
+  and installs no compiler replacement. Historical Tag and TextClusters
+  retain their original built-in sorting calls.
+
+This compares the original algorithms, not a byte-exact historical whole
+module/build or historical application startup. Untouched historical files
+are preserved under `eth-evidence/shared-recursion-comparison/historical`;
+the earlier preparation is preserved under `pre-import-narrowing` in that
+directory. The driver records both adaptations and verifies the unchanged
+TextClusters body. All other common dependencies are identical candidate
+artifacts in the two variants.
+
+The final harness source is copied identically into both variants. Explicit
+Lake setup files preserve the package/module identity and redirect every
+baseline import-artifact facet to the isolated modules. This includes all
+five facets of the new module-system ArrayQSort wrapper, so the baseline
+cannot silently reuse its candidate compiler replacement. Lean 4.33.1
+compiles with `-j2 -s65536`; C compilation reuses the recorded canonical
+command and `-O3` flags. Each process retains the 4 GiB address-space cap,
+with a 180-second build limit and 120-second native-test limit. Input hashes
+are checked before and after execution.
+
+All **14 build/link commands** passed. Both binaries link 17 objects.
+`nm` verifies that the baseline harness reaches the five old parser names
+and the candidate reaches the five corresponding `Worklist` names.
+Baseline sorting objects retain the original `Array_qsort_sort` entries.
+Candidate harness, Tag and TextClusters objects call `qsortWorklist` and
+contain no old sort entries. The ArrayQSort specification module itself
+still contains old specification symbols; this is a caller-routing result,
+not a claim that every old symbol disappeared from the binary.
+
+Both variants produce identical **16-pass, zero-failure** output at the
+full 8,192/10,000 scale with the default stack. The 512 KiB ladders are
+bounded to widths 128, 512, 2,048, 4,096 and 8,192, and depths 100, 500,
+1,000, 2,000, 5,000 and 10,000:
+
+| Case | Historical algorithms at 512 KiB | Candidate at 512 KiB |
+| --- | --- | --- |
+| Generic sorting | All tested widths pass through 8,192 | All pass through 8,192 |
+| Locale sorting | All tested widths pass through 8,192 | All pass through 8,192 |
+| Selection spans | All tested widths pass through 8,192 | All pass through 8,192 |
+| Unary signs | Pass through 5,000; overflow at 10,000 | All pass through 10,000 |
+| Parentheses | Pass through 5,000; overflow at 10,000 | All pass through 10,000 |
+| Products | All tested depths pass through 10,000 | All pass through 10,000 |
+| Sums | All tested depths pass through 10,000 | All pass through 10,000 |
+| Nested bases | Pass through 5,000; overflow at 10,000 | All pass through 10,000 |
+
+The three historical overflows are actual signal-6 aborts with
+`Stack overflow detected. Aborting.` in stderr. No larger case was run.
+The sorting measurements establish no overflow threshold. The complete
+experiment contains **110 native runs**: 107 successes and these three
+expected historical failures, including the two full golden runs, 90
+ladder runs and 18 timing runs.
+
+Timing uses three alternating baseline/candidate pairs for each planned
+case. A small native `wait4` helper records the child process's monotonic
+elapsed time, CPU time and peak RSS without a Python memory floor. These
+measurements include startup, input construction, operation, validation
+and teardown. The medians are:
+
+| Case | Historical elapsed | Candidate elapsed | Historical peak RSS | Candidate peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Generic sorting, width 2,048 | 11.395 ms | 11.124 ms | 7,868 KiB | 7,944 KiB |
+| Locale sorting, width 2,048 | 10.059 ms | 15.041 ms | 7,880 KiB | 8,040 KiB |
+| Nested bases, depth 2,000 | 5.305 ms | 6.290 ms | 8,000 KiB | 7,936 KiB |
+
+The locale cost recurs in all three pairs: historical elapsed times are
+9.800–10.411 ms and candidate times are 15.001–15.137 ms. The other samples
+are short and do not support broad speed claims. Larger single-run
+observations also show a cost: selection spans at width 8,192 take
+24.490 ms historically and 111.105 ms in the candidate; the default-stack
+full golden run takes 272.718 ms and 476.948 ms respectively. These last
+two comparisons are individual runs, not repeated benchmarks. The stack
+repair preserves quicksort's partition semantics and worst-case time; it
+does not establish faster execution, constant heap use or Wasm behaviour.
+
+The complete commands, limits, source/object/binary hashes, symbol routing,
+stdout, stderr and measurements are recorded in
+`eth-evidence/shared-recursion-comparison/report.json`, SHA-256
+`4c0812fc064c5092cbdbe54cb945490a7b96ecebd415b592546335354cd09531`.
+The baseline binary SHA-256 is
+`89ff1340acfe78495eeccba9f397701752bc42b7185b9b06e41e9df893a5a093`;
+the independently linked candidate matches the canonical binary hash above.
+
+The refreshed local compiled-code audit also passes both existing gates.
+Its scope is **180 C files, 32,071 functions and 52,854 indexed Lean
+declarations**; 251 compiler-replacement theorems belong to modules not
+compiled here and remain untested in this local reach check. Evidence is
+`eth-evidence/narrow-checkpoint-compiled-audit.{json,log}`. These are local
+scope counts, not a new full-corpus result or a waiver of the hosted gates.
+
+### Real safety-scan self-test
+
+The scanner's real seven-fixture self-test now passes **7 of 7** under the
+unchanged 4 GiB address-space cap, with `-j1 -s16384`. The broad
+`import Lean` failed to map/read existing private oleans at that same cap.
+`SafetyScan.lean` now imports
+the six modules it uses directly: `Lean.Compiler.ExternAttr`,
+`Lean.Compiler.ImplementedByAttr`, `Lean.Compiler.InitAttr`,
+`Lean.Compiler.Old`, `Lean.Data.Json.Printer` and `Lean.Environment`.
+
+Every byte from `open Lean` onwards remains unchanged. The SHA-256 of the
+body after the `open Lean` line and its newline is
+`d1526061b361f35e5ae7b5ba561839dcb8e28d29cb3fd3a7c033777b9b3a0cd3`.
+The Python driver's checkout-specific Elan pin remains in place. Evidence
+is `eth-evidence/safety-scan-narrow-import.json` and
+`eth-evidence/safety-scan-narrow-import-self-test.log`. This validates the
+existing fixture classifications; it does not change classification,
+fixture expectations or the report-only workflow policy.

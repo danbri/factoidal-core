@@ -1,4 +1,4 @@
-import L4Factoidal.PageCanvas.Text
+import L4Factoidal.Rendering.FontProvider
 import L4Factoidal.Util.ArrayQSort
 
 /-!

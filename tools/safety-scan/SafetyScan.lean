@@ -40,7 +40,12 @@ about what a host does with the values the engine returns. Build-time execution
 (`#eval`, `run_cmd`, custom elaborators) is counted by the driver from the source,
 not here.
 -/
-import Lean
+import Lean.Compiler.ExternAttr
+import Lean.Compiler.ImplementedByAttr
+import Lean.Compiler.InitAttr
+import Lean.Compiler.Old
+import Lean.Data.Json.Printer
+import Lean.Environment
 open Lean
 
 namespace SafetyScan
