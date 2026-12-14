@@ -157,6 +157,13 @@ import L4Factoidal.OWL.StructuralEquivalenceTests
 import L4Factoidal.OWL.StructuralArityTests
 import L4Factoidal.OWL.DLImportTests
 import L4Factoidal.OWL.DatatypeVocabularyTests
+import L4Factoidal.OWL.IntegerTypesTests
+import L4Factoidal.OWL.NumericLexicalTests
+import L4Factoidal.OWL.NumericSupportTests
+import L4Factoidal.OWL.BooleanSemanticsTests
+import L4Factoidal.OWL.StringSemanticsTests
+import L4Factoidal.OWL.PrimitiveMapTests
+import L4Factoidal.OWL.DatatypeCheck
 import L4Factoidal.OWL.EntityTypingTests
 import L4Factoidal.OWL.GlobalAnonymousTests
 import L4Factoidal.OWL.GlobalDatatypeTests

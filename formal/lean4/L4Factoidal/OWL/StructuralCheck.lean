@@ -11,9 +11,12 @@ about the logical content of those trees, not parser correctness.
 import L4Factoidal.OWL.StructureModelRefinement
 import L4Factoidal.OWL.SingletonWitness
 import L4Factoidal.OWL.EmptyWitness
+import L4Factoidal.OWL.AssertionWitness
+import L4Factoidal.OWL.ObjectCardinalityConsequences
 import L4Factoidal.OWL.ObjectClashes
 import L4Factoidal.OWL.ObjectConsequences
 import L4Factoidal.OWL.ClassDisjointness
+import L4Factoidal.OWL.SubclassClash
 import L4Factoidal.OWL.DataClashes
 import L4Factoidal.OWL.DisjointConsequences
 import L4Factoidal.OWL.SeparationWitness
@@ -23,27 +26,29 @@ namespace L4Factoidal.OWL.StructuralCheck
 open Struct
 
 inductive Evidence where
-  | singletonModel | emptyExtensions | clash | consequence | countermodel | unknown
+  | singletonModel | emptyExtensions | assertionModel | clash | consequence | countermodel | unknown
   deriving DecidableEq, Repr
 
 def Evidence.answer : Evidence → Option Bool
-  | .singletonModel | .emptyExtensions | .consequence => some true
+  | .singletonModel | .emptyExtensions | .assertionModel | .consequence => some true
   | .clash | .countermodel => some false
   | .unknown => none
 
 private def clashes (xs : List Axiom) : Bool :=
   ObjectClashes.check xs || DataClashes.check xs || ClassDisjointness.clash xs ||
-    KeyConsequences.clash xs
+    KeyConsequences.clash xs || SubclassClash.check xs
 
 private def follows (xs ys : List Axiom) : Bool :=
   ObjectConsequences.check xs ys || DisjointConsequences.check xs ys ||
-    ClassDisjointness.check xs ys || KeyConsequences.check xs ys
+    ClassDisjointness.check xs ys || KeyConsequences.check xs ys ||
+    ObjectCardinalityConsequences.check xs ys
 
 def consistency (o : Ontology) : Evidence :=
   if !o.imports.isEmpty then .unknown
   else if clashes o.axioms then .clash
   else if SingletonWitness.check o.axioms then .singletonModel
   else if EmptyWitness.check o.axioms then .emptyExtensions
+  else if AssertionWitness.check o.axioms then .assertionModel
   else .unknown
 
 def entailment (p q : Ontology) : Evidence :=
@@ -74,11 +79,12 @@ theorem consistency_sound {o : Ontology} {b : Bool}
       cases h
       refine iff_of_false (by decide) ?_
       simp only [clashes, Bool.or_eq_true] at clash
-      rcases clash with ((obj | dt) | cls) | key
+      rcases clash with (((obj | dt) | cls) | key) | sub
       · exact ObjectClashes.sound v obj
       · exact DataClashes.sound v dt
       · exact ClassDisjointness.clash_sound v cls
       · exact KeyConsequences.clash_sound v scope key
+      · exact SubclassClash.sound v sub
     · split at h
       · rename_i singleton
         cases h
@@ -87,7 +93,11 @@ theorem consistency_sound {o : Ontology} {b : Bool}
         · rename_i vacant
           cases h
           exact iff_of_true rfl (EmptyWitness.sound v vacant)
-        · contradiction
+        · split at h
+          · rename_i assertions
+            cases h
+            exact iff_of_true rfl (AssertionWitness.sound v assertions)
+          · contradiction
 
 theorem entailment_sound {p q : Ontology} {b : Bool}
     (scope : InScope v p)
@@ -105,11 +115,12 @@ theorem entailment_sound {p q : Ontology} {b : Bool}
       cases h
       refine iff_of_true rfl ?_
       simp only [follows, Bool.or_eq_true] at ans
-      rcases ans with ((obj | disjoint) | cls) | key
+      rcases ans with (((obj | disjoint) | cls) | key) | more
       · exact ObjectConsequences.sound v obj
       · exact DisjointConsequences.sound v disjoint
       · exact ClassDisjointness.sound v cls
       · exact KeyConsequences.sound v scope key
+      · exact ObjectCardinalityConsequences.sound v more
     · split at h
       · rename_i separated
         cases h

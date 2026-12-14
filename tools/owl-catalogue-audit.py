@@ -234,19 +234,33 @@ def reconcile_structural(census, log_text):
     expected = {(iri, task) for iri, c in census['cases'].items()
                 if 'FUNCTIONAL' in c['normativeSyntax'] and 'DIRECT' in c['semantics']
                 and 'DL' in c['species'] for task in c['units']}
-    reasons = {'ConsistencyTest': {'singletonModel', 'emptyExtensions'},
+    reasons = {'ConsistencyTest': {'singletonModel', 'emptyExtensions', 'assertionModel'},
                'InconsistencyTest': {'clash'}, 'PositiveEntailmentTest': {'consequence'},
                'NegativeEntailmentTest': {'countermodel'}}
     errors, units, seen = list(census['errors']), [], set()
     if len(expected) != 103:
         errors.append(f'Expected 103 structural units, got {len(expected)}')
-    prefix = 'L4Factoidal.OWL.StructuralCheck.Evidence.'
+    general = 'L4Factoidal.OWL.StructuralCheck.Evidence.'
+    conditional = 'L4Factoidal.OWL.DatatypeCheck.Evidence.'
+    # Each constructor belongs to exactly one client and one task polarity.
+    # Reject a log that relabels conditional evidence as an arbitrary-map result.
+    certificates = {general + reason: (task, 'arbitrary')
+                    for task, names in reasons.items() for reason in names}
+    for required, name, tasks in (
+            ('disjoint-families', 'primitive', ('Model', 'Clash')),
+            ('real-family', 'numeric', ('Model', 'Clash', 'Consequence')),
+            ('boolean', 'boolean', ('Model', 'Consequence')),
+            ('string-plain', 'string', ('Clash', 'Consequence'))):
+        for kind in tasks:
+            task = {'Model': 'ConsistencyTest', 'Clash': 'InconsistencyTest',
+                    'Consequence': 'PositiveEntailmentTest'}[kind]
+            certificates[conditional + name + kind] = task, required
     lines = log_text.splitlines()
     for n, line in enumerate(lines, 1):
         if not line.startswith('STRUCTURAL'):
             continue
         fields = line.split()
-        if len(fields) != 5 or fields[0] != 'STRUCTURAL' or not fields[3].startswith(prefix):
+        if len(fields) != 5 or fields[0] != 'STRUCTURAL' or not fields[3].startswith((general, conditional)):
             errors.append(f'Malformed structural unit at line {n}')
             continue
         _, iri, task, term, polarity = fields
@@ -258,10 +272,11 @@ def reconcile_structural(census, log_text):
         positive = task in ('ConsistencyTest', 'PositiveEntailmentTest')
         if polarity != f'expected={str(positive).lower()}':
             errors.append(f'Unexpected polarity for {key}')
-        evidence = term.removeprefix(prefix)
-        if evidence == 'unknown':
+        evidence = term.rsplit('.', 1)[-1]
+        certified_task, required = certificates.get(term, (None, None))
+        if term == general + 'unknown':
             outcome = 'unknown'
-        elif evidence in reasons[task]:
+        elif certified_task == task:
             outcome = 'correct'
         else:
             errors.append(f'Wrong structural evidence {evidence} for {key}')
@@ -269,7 +284,7 @@ def reconcile_structural(census, log_text):
         case = census['cases'][iri]
         units.append(dict(iri=iri, id=case['id'], type=task, expected=positive,
                           status=next(iter(case['status']), 'other'), profiles=case['profile'],
-                          evidence=evidence, outcome=outcome))
+                          evidence=evidence, requiredMap=required, outcome=outcome))
     for key in sorted(expected - seen):
         errors.append(f'Missing structural unit {key}')
     counts = Counter(u['outcome'] for u in units)
@@ -278,7 +293,8 @@ def reconcile_structural(census, log_text):
                .format(**total))
     if [s for s in lines if s.startswith('OWL structural examples')] != [summary]:
         errors.append(f'Expected a single summary matching {summary}')
-    return dict(all=total, errors=errors, units=units)
+    by_map = Counter(u['requiredMap'] for u in units if u['outcome'] == 'correct')
+    return dict(all=total, correctByRequiredMap=dict(by_map), errors=errors, units=units)
 
 
 def reconcile_checked(census, log_text):

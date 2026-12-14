@@ -37,6 +37,23 @@ class StructuralCatalogue(unittest.TestCase):
         self.assertIn('summary', self.errors(self.lines))
         self.assertIn('Malformed', self.errors([*self.lines, 'STRUCTURAL', self.summary]))
 
+    def test_datatype_evidence_requires_the_correct_client(self):
+        lines = self.lines.copy()
+        i = next(i for i, line in enumerate(lines) if ' InconsistencyTest ' in line)
+        lines[i] = lines[i].replace('StructuralCheck.Evidence.unknown',
+                                    'DatatypeCheck.Evidence.numericClash')
+        summary = 'OWL structural examples 1/103, 102 unknown, 0 wrong'
+        report = audit['reconcile_structural'](self.census, '\n'.join([*lines, summary]))
+        self.assertEqual(report['errors'], [])
+        self.assertEqual(report['correctByRequiredMap'], {'real-family': 1})
+        self.assertEqual(report['units'][i]['requiredMap'], 'real-family')
+        for forged in ('StructuralCheck.Evidence.numericClash', 'DatatypeCheck.Evidence.clash',
+                       'DatatypeCheck.Evidence.numericModel', 'DatatypeCheck.Evidence.booleanClash'):
+            with self.subTest(forged=forged):
+                altered = lines.copy()
+                altered[i] = altered[i].replace('DatatypeCheck.Evidence.numericClash', forged)
+                self.assertIn('Wrong structural evidence', self.errors([*altered, summary]))
+
     def test_wrong_evidence(self):
         lines = self.lines.copy()
         i = next(i for i, line in enumerate(lines) if ' NegativeEntailmentTest ' in line)

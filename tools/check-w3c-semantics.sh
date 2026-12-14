@@ -67,6 +67,13 @@ targets=(
   L4Factoidal.OWL.StructuralArityTests
   L4Factoidal.OWL.DLImportTests
   L4Factoidal.OWL.DatatypeVocabularyTests
+  L4Factoidal.OWL.IntegerTypesTests
+  L4Factoidal.OWL.NumericLexicalTests
+  L4Factoidal.OWL.NumericSupportTests
+  L4Factoidal.OWL.BooleanSemanticsTests
+  L4Factoidal.OWL.StringSemanticsTests
+  L4Factoidal.OWL.PrimitiveMapTests
+  L4Factoidal.OWL.DatatypeCheck
   L4Factoidal.OWL.EntityTypingTests
   L4Factoidal.OWL.GlobalAnonymousTests
   L4Factoidal.OWL.GlobalDatatypeTests
