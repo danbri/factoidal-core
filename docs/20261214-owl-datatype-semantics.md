@@ -1,5 +1,8 @@
 # OWL 2 datatype semantics and evidence, 14 December 2026
 
+The [float and double extension](20261214-owl-floating-semantics.md)
+adds two names and brings the structural result to 99 of 103.
+
 **The checked RDF/XML API still resolves 45 of 411 Direct DL reasoning
 tasks.** The separate structural checks on normative Functional-Style
 Syntax now match 96 of 103 labels, up from 59. Seven are unknown.

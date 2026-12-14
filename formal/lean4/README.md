@@ -31,6 +31,9 @@ is the named object fragment used by the certificate checker.
 For [OWL 2 datatype semantics](../../docs/20261214-owl-datatype-semantics.md),
 start with `DS.Numeric`, `DS.Strings` and `DS.Primitive`.
 `OWL.NumericReader` and `OWL.DatatypeCheck` are separate clients.
+For [float and double](../../docs/20261214-owl-floating-semantics.md),
+start with `DS.Floating` for XSD value spaces, identity, facets and
+rounding options. `OWL.FloatingReader` supplies a separate budgeted reader.
 For [OWL 2 DL structural conditions](../../docs/20261214-owl-dl-conditions.md),
 start with `Struct.DL.Family.Conditions` in
 [OWL.DLImports](L4Factoidal/OWL/DLImports.lean). The RDF classifier
