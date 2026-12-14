@@ -53,6 +53,144 @@ def occursRows (x : String) : List (List Expr) → Bool
 
 end
 
+/-- Kind: termination bound.
+Says: appending two pending lists costs at most their combined size measures.
+Does not say: that native list allocation has a particular cost. -/
+private theorem occursSizeAppend (as bs : List Expr) :
+    sizeOf (as ++ bs) ≤ sizeOf as + sizeOf bs := by
+  induction as with
+  | nil => simp
+  | cons a as ih =>
+    simp [List.cons_append] <;> omega
+
+/-- Kind: termination bound.
+Says: flattening matrix rows does not increase the size measure.
+Does not say: that flattening takes constant space. -/
+private theorem occursSizeFlatten (rows : List (List Expr)) :
+    sizeOf rows.flatten ≤ sizeOf rows := by
+  induction rows with
+  | nil => simp
+  | cons row rows ih =>
+    have h := occursSizeAppend row rows.flatten
+    simp [List.flatten_cons] <;> omega
+
+/-- A single pending-expression loop; a successful symbol match ends it.
+The well-founded measure is a proof obligation, not a runtime fuel cap. -/
+def occursWork (x : String) : List Expr → Bool
+  | [] => false
+  | .sym s :: rest => s == x || occursWork x rest
+  | .app _ args :: rest => occursWork x (args ++ rest)
+  | .vec args :: rest => occursWork x (args ++ rest)
+  | .mat rows :: rest => occursWork x (rows.flatten ++ rest)
+  | .int _ :: rest => occursWork x rest
+  | .rat _ _ :: rest => occursWork x rest
+  | .bool _ :: rest => occursWork x rest
+termination_by todo => sizeOf todo
+decreasing_by
+  all_goals
+    simp_wf
+    first
+    | omega
+    | (apply Nat.lt_of_le_of_lt (occursSizeAppend _ _); omega)
+    | (apply Nat.lt_of_le_of_lt (occursSizeAppend _ _)
+       apply Nat.lt_of_le_of_lt (Nat.add_le_add_right (occursSizeFlatten _) _)
+       omega)
+
+/-- Kind: equivalence.
+Says: the original list traversal distributes over concatenation.
+Does not say: anything about the compiled stack. -/
+private theorem occursL_append (x : String) (as bs : List Expr) :
+    occursL x (as ++ bs) = (occursL x as || occursL x bs) := by
+  induction as with
+  | nil => simp [occursL]
+  | cons a as ih =>
+    simp only [List.cons_append, occursL, ih] <;>
+      cases occurs x a <;> cases occursL x as <;> cases occursL x bs <;> rfl
+
+/-- Kind: equivalence.
+Says: flattening rows preserves the original occurrence verdict.
+Does not say: anything about the matrix's shape. -/
+private theorem occursL_flatten (x : String) (rows : List (List Expr)) :
+    occursL x rows.flatten = occursRows x rows := by
+  induction rows with
+  | nil => rfl
+  | cons row rows ih =>
+    simp only [List.flatten_cons, occursL_append, occursRows, ih]
+
+/-- Kind: refinement.
+Says: the pending-list loop gives the original occurrence result on every list.
+Does not say: the compiled loop has a particular resource profile. -/
+theorem occursWork_eq (x : String) : ∀ todo : List Expr,
+    occursWork x todo = occursL x todo
+  | [] => by simp only [occursWork, occursL]
+  | .sym s :: rest => by
+      simp only [occursWork, occursL, occurs, occursWork_eq x rest]
+  | .app fn args :: rest => by
+      simp only [occursWork, occursL, occurs, occursWork_eq x (args ++ rest), occursL_append]
+  | .vec args :: rest => by
+      simp only [occursWork, occursL, occurs, occursWork_eq x (args ++ rest), occursL_append]
+  | .mat rows :: rest => by
+      simp only [occursWork, occursL, occurs, occursWork_eq x (rows.flatten ++ rest),
+        occursL_append, occursL_flatten]
+  | .int n :: rest => by
+      simp only [occursWork, occursL, occurs, occursWork_eq x rest, Bool.false_or]
+  | .rat n d :: rest => by
+      simp only [occursWork, occursL, occurs, occursWork_eq x rest, Bool.false_or]
+  | .bool b :: rest => by
+      simp only [occursWork, occursL, occurs, occursWork_eq x rest, Bool.false_or]
+termination_by todo => sizeOf todo
+decreasing_by
+  all_goals
+    simp_wf
+    first
+    | omega
+    | (apply Nat.lt_of_le_of_lt (occursSizeAppend _ _); omega)
+    | (apply Nat.lt_of_le_of_lt (occursSizeAppend _ _)
+       apply Nat.lt_of_le_of_lt (Nat.add_le_add_right (occursSizeFlatten _) _)
+       omega)
+
+def occursFast (x : String) (e : Expr) : Bool := occursWork x [e]
+
+def occursRowsFast (x : String) (rows : List (List Expr)) : Bool :=
+  occursWork x rows.flatten
+
+/-- Kind: compiler refinement.
+Says: the public expression search can use the single loop.
+Does not say: that the compiler applied the replacement in every caller. -/
+@[csimp] theorem occurs_eq_work : @occurs = @occursFast := by
+  funext x e
+  simpa only [occursFast, occursL, Bool.or_false] using (occursWork_eq x [e]).symm
+
+/-- Kind: compiler refinement.
+Says: the public list search can use the single loop.
+Does not say: that native stack use has been measured. -/
+@[csimp] theorem occursL_eq_work : @occursL = @occursWork := by
+  funext x todo
+  exact (occursWork_eq x todo).symm
+
+/-- Kind: compiler refinement.
+Says: the public row search can use the single loop.
+Does not say: that native allocation has been measured. -/
+@[csimp] theorem occursRows_eq_work : @occursRows = @occursRowsFast := by
+  funext x rows
+  simpa only [occursRowsFast, occursL_flatten] using (occursWork_eq x rows.flatten).symm
+
+#print axioms occursSizeAppend
+#print axioms occursSizeFlatten
+#print axioms occursL_append
+#print axioms occursL_flatten
+#print axioms occursWork_eq
+#print axioms occurs_eq_work
+#print axioms occursL_eq_work
+#print axioms occursRows_eq_work
+
+#guard occurs "x" (.mat [[], [.vec [.int 0, .sym "x"]], [.sym "y"]])
+#guard !(occurs "x" (.app "x" [.int 0, .rat 1 0, .bool true, .mat [[], [.sym "y"]]]))
+#guard occursL "x" [.int 0, .mat [[], [.sym "x", .sym "x"]]]
+#guard !(occursRows "x" [[], [.sym "y"], []])
+#guard occursRows "x" (List.replicate 4096 [] ++ [[.sym "x"]])
+#guard !(occursL "x" (List.replicate 4096 (.int 0)))
+
 /-- The degree in `x` of one factor of a product, or `none` when it is not a power of `x` with a
     non-negative integer exponent and still mentions `x`. Degree 0: the factor is free of `x`. -/
 def factorDeg (x : String) : Expr → Option Nat
