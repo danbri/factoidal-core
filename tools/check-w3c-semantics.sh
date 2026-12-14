@@ -117,6 +117,7 @@ targets=(
   L4Factoidal.OWL.ProfilesTests
   L4Factoidal.OWL.PrefixTests
   L4Factoidal.OWL.ProfileAnnotationCheckTests
+  L4Factoidal.OWL.ProfileAssessmentTests
   L4Factoidal.OWL.ProfileAnnotationsTests
   L4Factoidal.OWL.ProfileConditionsTests
   L4Factoidal.OWL.ProfileELRangeTests
