@@ -514,3 +514,92 @@ is `eth-evidence/safety-scan-narrow-import.json` and
 `eth-evidence/safety-scan-narrow-import-self-test.log`. This validates the
 existing fixture classifications; it does not change classification,
 fixture expectations or the report-only workflow policy.
+
+### Restored comparator specialisation
+
+The pre-attribute worklist candidate above calls a generic `qsortWorklist`
+from Tag and TextClusters. Its generic partition loop invokes the
+comparator through `lean_apply_2`, while the original specialised callers
+use direct comparisons. The follow-up changes exactly two attributes in
+`Util/ArrayQSort.lean`: `@[specialize]` on private `work`, and `@[inline]`
+on `qsortWorklist`. Removing those attributes reproduces every previous
+source byte; all bodies, proofs and guards are preserved. The new source
+SHA-256 is
+`7f650b2f22b05a3a78ea26fd74b9e6c6e00d0922e561ca5f56c00cdfba7ba356`.
+
+Before rebuilding, the experiment saved all 17 module source/C/object
+hashes, copied the four affected modules' source, C, object, setup and
+trace files, and preserved the pre-attribute native binary. All object
+hashes match the objects used by the preceding comparison. Its historical
+and candidate binaries, report and preparation remain untouched. This
+stage compares the worklist candidate before and after the two attributes.
+
+Normal Lake builds of ArrayQSort, Tag, TextClusters and the shared harness,
+followed by the 17-object native link, all pass with the external
+one-worker, 128 MiB compiler-stack profile and the same 4 GiB address-space
+cap. All five ArrayQSort axiom reports still contain exactly `propext`
+and `Quot.sound`. Source/C/object hashes of the other 13 modules are
+unchanged.
+
+The emitted callers now contain specialised `work` and `qpartition`
+functions: Tag uses `lean_string_dec_lt`, and selection spans use
+`lean_float_decLt`. The reviewed sorting loops contain no `lean_apply_2`
+comparator calls, and the caller objects have no undefined references to
+generic `qsortWorklist` or `work`. An independent review of the 112-function
+local graph reachable from `sortStrs`, `canonicalize`, `localeInfo` and
+`selectionSpans` finds no cycle or reachable old `Array_qsort_sort` entry.
+Each specialised work body has three `goto _start` paths; its partition
+loop has two. This inspection covers those callers, not the full engine.
+
+Both preserved pre-attribute and new binaries pass the same **16 of 16
+cases** at width 8,192/depth 10,000 under the calibrated **512 KiB** main
+stack, with identical stdout. The unchanged positive/negative stack
+control remains the one recorded above. All 20 native invocations in this
+stage pass: those two golden runs and three alternating process pairs for
+each of the following cases. No ladder was extended.
+
+| Case | Before: median ms (range) | After: median ms (range) | Before median peak RSS | After median peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Generic sorting, width 2,048 | 12.932 (12.723–13.651) | 5.886 (5.405–6.423) | 8,080 KiB | 7,916 KiB |
+| Locale sorting, width 2,048 | 16.210 (16.090–16.898) | 11.056 (10.976–11.647) | 8,088 KiB | 7,896 KiB |
+| Selection spans, width 8,192 | 122.043 (118.606–126.300) | 20.737 (19.602–21.334) | 9,972 KiB | 9,892 KiB |
+
+The selection pair repeats the previously observed large cost at the same
+width; it adds no larger input. All three cases have disjoint observed
+before/after elapsed ranges. These process measurements retain startup,
+input construction, validation and teardown, and use the same native
+`wait4` method. Three pairs establish these observed costs, not a general
+speedup or a changed quicksort complexity bound.
+
+Specialisation increases generated code:
+
+| Module | C bytes before | C bytes after | Increase |
+| --- | ---: | ---: | ---: |
+| ArrayQSort | 92,637 | 94,391 | 1,754 |
+| Tag | 776,467 | 840,482 | 64,015 |
+| TextClusters | 121,839 | 137,372 | 15,533 |
+| Shared harness | 592,266 | 608,466 | 16,200 |
+
+The three production modules' native `.text` sections total 153,089 bytes
+before and 171,941 after (**+18,852 bytes**); their object files total
+676,848 and 717,384 bytes. The complete native harness binary grows from
+5,527,176 to 5,528,832 bytes (**+1,656 bytes**). Its new SHA-256 is
+`c1a515bade871458af0b4efb2089cf2614daa0b077d0f5253910c82a8df33a84`.
+The browser Wasm effect is **unmeasured** by this experiment; neither the
+native binary delta nor C source growth predicts the linked/compressed
+Wasm delta. The existing browser size gate remains required.
+
+The refreshed compiled audit after these attributes passes both existing
+gates across **180 C files, 32,070 functions and 52,854 indexed Lean
+declarations**. The same 251 replacement theorems in uncompiled modules
+remain unchecked locally. Evidence is
+`eth-evidence/specialized-checkpoint-compiled-audit.{json,log}`.
+
+Evidence is under `eth-evidence/shared-specialization-comparison`:
+`before.json`, `attribute-edit.json`, preserved `pre`/`post` artifacts,
+`inspection.json`, section-size listings, command logs and `report.json`.
+The final report SHA-256 is
+`08b5f6fdc27fa1807a4c050cdc39a8da42d60ecf89fa8ba8d3b4ebd84f6c6e09`.
+The prior historical comparison report retains its recorded
+`4c0812fc…` hash. These are source-hash-qualified local results; the new
+committed revision still needs its own premerge and hosted gates.

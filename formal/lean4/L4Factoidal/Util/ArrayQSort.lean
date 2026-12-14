@@ -43,7 +43,7 @@ private theorem weight_split {n : Nat} (r : Range n) (rest : List (Range n))
   have := r.ordered
   omega
 
-private def work {α : Type u} (lt : α → α → Bool) {n : Nat}
+@[specialize] private def work {α : Type u} (lt : α → α → Bool) {n : Nat}
     (as : Vector α n) (todo : List (Range n)) : Vector α n :=
   match todo with
   | [] => as
@@ -115,7 +115,7 @@ theorem qsort_eq_builtin {α : Type u} (as : Array α) (lt : α → α → Bool)
     (lo hi : Nat) : qsort as lt lo hi = Array.qsort as lt lo hi := rfl
 
 /-- Execute the exact quicksort partitions using a heap list of pending ranges. -/
-def qsortWorklist {α : Type u} (as : Array α)
+@[inline] def qsortWorklist {α : Type u} (as : Array α)
     (lt : α → α → Bool := by exact (· < ·))
     (lo := 0) (hi := as.size - 1) : Array α :=
   if h : as.size = 0 then
