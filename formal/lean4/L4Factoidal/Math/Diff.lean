@@ -53,7 +53,7 @@ def diff (x : String) : Expr → Expr
   -- reading, and it is the only one this module can state without
   -- deciding what the term denotes. The shape is preserved.
   | .vec xs  => .vec (diffList x xs)
-  | .mat rws => .mat (diffRows x rws)
+  | .mat rws => .mat (rws.map (fun row => diffList x row))
   | .app "plus" args => .app "plus" (diffList x args)
   | .app "minus" args =>
       (match args with
@@ -113,15 +113,23 @@ def diff (x : String) : Expr → Expr
        | [a] => .app "divide" [diff x a, ePow (.app "cos" [a]) (.int 2)]
        | _   => diffUnknown (.app "tan" args))
   | .app fn args => diffUnknown (.app fn args)
+termination_by e => sizeOf e
+decreasing_by
+  all_goals
+    simp_wf <;>
+      first
+      | omega
+      | (apply Nat.lt_trans
+         · apply List.sizeOf_lt_of_mem
+           assumption
+         · omega)
+      | (simp_all <;> omega)
 
 def diffList (x : String) : List Expr → List Expr
   | []     => []
   | h :: t => diff x h :: diffList x t
-
-/-- `diffList` on each row of a matrix literal. -/
-def diffRows (x : String) : List (List Expr) → List (List Expr)
-  | []      => []
-  | r :: rs => diffList x r :: diffRows x rs
+termination_by es => sizeOf es
+decreasing_by all_goals simp_wf <;> omega
 
 /-- The product rule for an n-ary product: the sum over `i` of the
     product with the `i`-th factor differentiated. `pre` accumulates
@@ -130,8 +138,56 @@ def diffProd (x : String) (pre : List Expr) : List Expr → List Expr
   | []       => []
   | a :: rest =>
       .app "times" (pre ++ (diff x a :: rest)) :: diffProd x (pre ++ [a]) rest
+termination_by es => sizeOf es
+decreasing_by all_goals simp_wf <;> omega
 
 end
+
+/-- Map the existing row operation in order, without a pending call for
+each row of the matrix. -/
+def diffRows (x : String) (rows : List (List Expr)) : List (List Expr) :=
+  rows.map (diffList x)
+
+/-- Kind: equivalence (empty list).
+Says: the row traversal has the original empty-row-list equation.
+Does not say: differentiation is complete. -/
+theorem diffRows_nil (x : String) : diffRows x [] = [] := rfl
+
+/-- Kind: equivalence (one step).
+Says: the traversal preserves the original ordered cons equation.
+Does not say: that the row operation has bounded stack use. -/
+theorem diffRows_cons (x : String) (row : List Expr) (rest : List (List Expr)) :
+    diffRows x (row :: rest) = diffList x row :: diffRows x rest := rfl
+
+/-- Kind: refinement.
+Says: the traversal equals the original right-fold equations for every row list.
+Does not say: the derivative rules are mathematically complete. -/
+theorem diffRows_eq_foldr (x : String) (rows : List (List Expr)) :
+    diffRows x rows = rows.foldr (fun row acc => diffList x row :: acc) [] := by
+  induction rows with
+  | nil => rfl
+  | cons row rest ih =>
+    simp only [diffRows_cons, List.foldr_cons, ih]
+
+/-- Kind: linkage.
+Says: the matrix case of the actual derivative uses the same ordered map.
+Does not say: the compiler emits a particular stack or memory profile. -/
+theorem diff_mat_rows (x : String) (rows : List (List Expr)) :
+    diff x (.mat rows) = .mat (diffRows x rows) := by
+  simp only [diff, diffRows]
+
+#print axioms diffRows_nil
+#print axioms diffRows_cons
+#print axioms diffRows_eq_foldr
+#print axioms diff_mat_rows
+
+#guard (match diff "x" (.mat [[.sym "x", .int 7], [], [.sym "y"], [.sym "x", .int 7]]) with
+  | .mat [[.int 1, .int 0], [], [.int 0], [.int 1, .int 0]] => true
+  | _ => false)
+#guard (match diff "x" (.mat [[.app "unrecognised" [.sym "x"]]]) with
+  | .mat [[.app "diff_unsupported" [.app "unrecognised" [.sym "x"]]]] => true
+  | _ => false)
+#guard (diffRows "x" (List.replicate 4096 [.sym "x"])).length == 4096
 
 /-- The derivative, normalised. -/
 def diffSimplified (x : String) (e : Expr) : Expr := simplify (diff x e)
