@@ -139,6 +139,116 @@ def spaceLike (dom : Dom) (styles : Array Computed) : Nat → Nat → Bool
       (inFlowKids dom styles id).all (spaceLike dom styles fuel)
     else false
 
+/-- One depth step: invalid nodes refuse; space-like tokens have no pending
+children; groups supply their existing in-flow children. -/
+private def spaceLikeChildren (dom : Dom) (styles : Array Computed) (id : Nat) :
+    Option (List Nat) :=
+  let n := dom.get id
+  if !isMath n then none
+  else if n.lname == "mtext" || n.lname == "mspace" then some []
+  else if groupingNames.contains n.lname || n.lname == "mpadded" then
+    some (inFlowKids dom styles id).toList
+  else none
+
+/-- Kind: model linkage. Says: the original verdict at positive fuel is
+one classification followed by the original verdict on all pending children.
+Does not say: that the DOM is well-formed or that traversal is cheap. -/
+private theorem spaceLike_step (dom : Dom) (styles : Array Computed) (fuel id : Nat) :
+    spaceLike dom styles (fuel + 1) id =
+      (match spaceLikeChildren dom styles id with
+       | none => false
+       | some kids => kids.all (spaceLike dom styles fuel)) := by
+  by_cases hm : isMath (dom.get id) = true
+  · by_cases ht : ((dom.get id).lname == "mtext" || (dom.get id).lname == "mspace") = true
+    · simp [spaceLike, spaceLikeChildren, hm, ht]
+    · by_cases hmem : (dom.get id).lname ∈ groupingNames <;>
+        by_cases hpad : (dom.get id).lname = "mpadded" <;>
+        simp [spaceLike, spaceLikeChildren, hm, ht, hmem, hpad, Array.all_toList]
+  · simp [spaceLike, spaceLikeChildren, hm]
+
+/-- Kind: list model. Says: collecting all one-level child lists with Option.mapM
+preserves the conjunction of positive-fuel verdicts, including refusal.
+Does not say: that breadth-first and depth-first evaluation have the same cost. -/
+private theorem spaceLike_layer (dom : Dom) (styles : Array Computed) (fuel : Nat)
+    (ids : List Nat) :
+    ids.all (spaceLike dom styles (fuel + 1)) =
+      (match ids.mapM (spaceLikeChildren dom styles) with
+       | none => false
+       | some rows => rows.flatten.all (spaceLike dom styles fuel)) := by
+  induction ids with
+  | nil => rfl
+  | cons id rest ih =>
+      simp only [List.all_cons]
+      rw [spaceLike_step, ih]
+      cases h : spaceLikeChildren dom styles id <;>
+        cases hr : rest.mapM (spaceLikeChildren dom styles) <;>
+        simp [List.mapM_cons, h, hr, List.flatten_cons, List.all_append]
+
+/-- Kind: list model. Says: duplicate node identifiers do not change a Boolean
+universal verdict. Does not say: that deduplication preserves visitation traces. -/
+private theorem spaceLike_all_eraseDups (ids : List Nat) (p : Nat → Bool) :
+    ids.eraseDups.all p = ids.all p := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.all_eq_true, List.mem_eraseDups]
+
+/-- Evaluate one whole depth at a time. The recursive call is a tail call
+on the remaining depth; no recursive call is passed into a list combinator.
+Deduplication avoids expanding the same node twice at the same depth,
+even when the graph has shared children. It is not a claim of linear cost. -/
+private def spaceLikeFrontier (children : Nat → Option (List Nat)) : Nat → List Nat → Bool
+  | 0, ids => ids.isEmpty
+  | _ + 1, [] => true
+  | fuel + 1, id :: rest =>
+      match (id :: rest).mapM children with
+      | none => false
+      | some rows => spaceLikeFrontier children fuel rows.flatten.eraseDups
+
+/-- Kind: model refinement. Says: the frontier loop returns the conjunction
+of the original verdicts on the pending nodes at the same depth fuel.
+Does not say: equality of diagnostic traces, allocations or native timings. -/
+private theorem spaceLike_frontier_eq (dom : Dom) (styles : Array Computed)
+    (fuel : Nat) (ids : List Nat) :
+    spaceLikeFrontier (spaceLikeChildren dom styles) fuel ids =
+      ids.all (spaceLike dom styles fuel) := by
+  induction fuel generalizing ids with
+  | zero => cases ids <;> rfl
+  | succ fuel ih =>
+      cases ids with
+      | nil => rfl
+      | cons id rest =>
+          rw [spaceLikeFrontier, spaceLike_layer]
+          cases h : (id :: rest).mapM (spaceLikeChildren dom styles) <;>
+            simp [h, ih, spaceLike_all_eraseDups]
+
+/-- The compiled entry point uses the frontier loop; the original function
+remains the specification for proofs. -/
+def spaceLikeFast (dom : Dom) (styles : Array Computed) (fuel id : Nat) : Bool :=
+  spaceLikeFrontier (spaceLikeChildren dom styles) fuel [id]
+
+/-- Kind: compiler refinement. Says: the two public functions have equal
+Boolean results for all inputs. Does not say: that the compiler applied the
+replacement, that a malformed DOM has no diagnostics, or that the layout is
+fully conformant. The compiled replacement-reach audit is separately required. -/
+@[csimp] theorem spaceLike_eq_fast : @spaceLike = @spaceLikeFast := by
+  funext dom styles fuel id
+  simpa [spaceLikeFast] using (spaceLike_frontier_eq dom styles fuel [id]).symm
+
+#print axioms spaceLike_step
+#print axioms spaceLike_layer
+#print axioms spaceLike_all_eraseDups
+#print axioms spaceLike_frontier_eq
+#print axioms spaceLike_eq_fast
+
+-- Closed guards on the same frontier used by the compiled entry point.
+#guard spaceLikeFrontier (fun _ => some []) 0 []
+#guard !(spaceLikeFrontier (fun _ => some []) 0 [0])
+#guard spaceLikeFrontier (fun _ => some []) 1 [0]
+#guard !(spaceLikeFrontier (fun _ => none) 1 [0])
+#guard !(spaceLikeFrontier (fun id => some [id]) 32 [0])
+#guard spaceLikeFrontier (fun id => if id == 0 then some [1, 1] else some []) 2 [0]
+#guard !(spaceLikeFrontier (fun id => if id == 0 then some [1, 2] else
+    if id == 1 then some [] else none) 2 [0])
+
 /-- The core operator of an embellished operator (§3.2.4.1), or `none` when `id` is not one. -/
 def coreOperator (dom : Dom) (styles : Array Computed) : Nat → Nat → Option Nat
   | 0, _ => none
@@ -154,6 +264,216 @@ def coreOperator (dom : Dom) (styles : Array Computed) : Nat → Nat → Option 
       if ops.size == 1 && kids.all (fun k => (coreOperator dom styles fuel k).isSome || spaceLike dom styles fuel k)
       then ops[0]? else none
     else none
+
+/-! ## Single-path embellished-operator search
+
+Space-like elements cannot themselves have a core operator. Consequently a
+group can succeed only when exactly one child occurrence is not space-like.
+The original definition remains the proof specification. -/
+
+private def coreGroup (p : Nat → Bool) (f : Nat → Option Nat) (xs : List Nat) : Option Nat :=
+  let ops := xs.filterMap f
+  if ops.length == 1 && xs.all (fun k => (f k).isSome || p k)
+  then ops[0]? else none
+
+/-- Kind: list refinement.
+Says: filtering out space-like occurrences does not discard a core operator
+when the two classifications are disjoint.
+Does not say: that the predicates are cheap. -/
+private theorem coreGroup_filterMap (p : Nat → Bool) (f : Nat → Option Nat)
+    (hd : ∀ k, p k = true → f k = none) (xs : List Nat) :
+    xs.filterMap f = (xs.filter fun k => !p k).filterMap f := by
+  induction xs with
+  | nil => rfl
+  | cons k ks ih =>
+    cases hp : p k with
+    | false => simp [List.filter_cons, List.filterMap_cons, hp, ih]
+    | true => simp [List.filter_cons, List.filterMap_cons, hp, hd k hp, ih]
+
+/-- Kind: list refinement.
+Says: when all children qualify, the number of operator occurrences equals
+the number of non-space-like occurrences.
+Does not say: distinct node IDs imply distinct occurrences. -/
+private theorem coreGroup_counts (p : Nat → Bool) (f : Nat → Option Nat)
+    (hd : ∀ k, p k = true → f k = none) (xs : List Nat) :
+    xs.all (fun k => (f k).isSome || p k) = true →
+      (xs.filterMap f).length = (xs.filter fun k => !p k).length := by
+  induction xs with
+  | nil => simp
+  | cons k ks ih =>
+    intro h
+    have hk := List.all_eq_true.mp h k (by simp)
+    have hks : ks.all (fun k => (f k).isSome || p k) = true :=
+      List.all_eq_true.mpr (fun j hj => List.all_eq_true.mp h j (by simp [hj]))
+    cases hp : p k with
+    | true => simp [List.filter_cons, List.filterMap_cons, hp, hd k hp, ih hks]
+    | false =>
+      cases hf : f k with
+      | none => simp [hf, hp] at hk
+      | some v => simp [List.filter_cons, List.filterMap_cons, hp, hf, ih hks]
+
+/-- Kind: model equivalence.
+Says: the original group verdict equals following its unique non-space-like
+child, under the disjointness hypothesis, preserving duplicate occurrences.
+Does not say: that the child has an operator, or that DOM inputs are trees. -/
+private theorem coreGroup_eq (p : Nat → Bool) (f : Nat → Option Nat)
+    (hd : ∀ k, p k = true → f k = none) (xs : List Nat) :
+    coreGroup p f xs =
+      (match xs.filter (fun k => !p k) with
+       | [k] => f k
+       | _ => none) := by
+  have hm := coreGroup_filterMap p f hd xs
+  cases h : xs.filter (fun k => !p k) with
+  | nil => simp [coreGroup, hm, h]
+  | cons k rest =>
+    cases rest with
+    | nil =>
+      cases hf : f k with
+      | none => simp [coreGroup, hm, h, hf]
+      | some v =>
+        have ha : xs.all (fun k => (f k).isSome || p k) = true := by
+          apply List.all_eq_true.mpr
+          intro j hj
+          cases hp : p j with
+          | true => simp [hp]
+          | false =>
+            have hj' : j ∈ xs.filter (fun k => !p k) :=
+              List.mem_filter.mpr ⟨hj, by simp [hp]⟩
+            rw [h] at hj'
+            have he : j = k := by simpa using hj'
+            subst j
+            simp [hf]
+        simp [coreGroup, hm, h, hf, ha]
+    | cons j rest =>
+      cases ha : xs.all (fun k => (f k).isSome || p k) with
+      | false => simp [coreGroup, ha]
+      | true =>
+        have hl := coreGroup_counts p f hd xs ha
+        rw [h] at hl
+        have hne : (xs.filterMap f).length ≠ 1 := by simp at hl; omega
+        simp [coreGroup, ha, hne]
+
+/-- Kind: vocabulary separation.
+Says: the grouping vocabulary overlaps neither the operator token nor the
+scripted and fraction vocabulary.
+Does not say: that the MathML vocabulary is complete. -/
+private theorem coreGroup_not_scripted (s : String)
+    (h : (groupingNames.contains s || s == "mpadded") = true) :
+    s ≠ "mo" ∧ (scriptedNames.contains s || s == "mfrac") = false := by
+  have hs : s ∈ groupingNames ∨ s = "mpadded" := by
+    simpa [List.contains_iff_mem] using h
+  rcases hs with hs | hs
+  · simp only [groupingNames, List.mem_cons, List.not_mem_nil, or_false] at hs
+    rcases hs with h | h | h | h | h | h | h | h | h | h <;> subst s <;> decide
+  · subst s
+    decide
+
+/-- Kind: source-connected invariant.
+Says: a space-like node has no core operator at the same fuel, including
+shared child references and cycles.
+Does not say: that every node without an operator is space-like. -/
+private theorem coreOperator_spaceLike_none (dom : Dom) (styles : Array Computed)
+    (fuel id : Nat) (h : spaceLike dom styles fuel id = true) :
+    coreOperator dom styles fuel id = none := by
+  induction fuel generalizing id with
+  | zero => simp [spaceLike] at h
+  | succ fuel ih =>
+    rw [spaceLike_step] at h
+    unfold spaceLikeChildren at h
+    by_cases hm : isMath (dom.get id) = true
+    · by_cases ht : ((dom.get id).lname == "mtext" || (dom.get id).lname == "mspace") = true
+      · have ht' : (dom.get id).lname = "mtext" ∨ (dom.get id).lname = "mspace" := by
+          simpa using ht
+        rcases ht' with hn | hn <;>
+          simp [coreOperator, hm, hn, scriptedNames, groupingNames]
+      · by_cases hg : (groupingNames.contains (dom.get id).lname || (dom.get id).lname == "mpadded") = true
+        · have hall : (inFlowKids dom styles id).toList.all (spaceLike dom styles fuel) = true := by
+            simpa [hm, ht, hg] using h
+          have hn := coreGroup_not_scripted _ hg
+          have hz : (inFlowKids dom styles id).toList.filterMap (coreOperator dom styles fuel) = [] :=
+            List.filterMap_eq_nil_iff.mpr (fun k hk => ih k (List.all_eq_true.mp hall k hk))
+          have hs : ((inFlowKids dom styles id).filterMap (coreOperator dom styles fuel)).size = 0 := by
+            simpa only [← Array.toList_filterMap, Array.length_toList] using congrArg List.length hz
+          simp [coreOperator, hm, hn.1, hn.2, hg, hs]
+        · simp [hm, ht, hg] at h
+    · simp [hm] at h
+
+/-- Kind: array/list adapter refinement.
+Says: the actual group expression agrees with its list model and unique
+non-space-like child selection.
+Does not say: that either traversal has been measured. -/
+private theorem coreOperator_group_eq (dom : Dom) (styles : Array Computed)
+    (fuel id : Nat) :
+    (let kids := inFlowKids dom styles id
+     let ops := kids.filterMap (coreOperator dom styles fuel)
+     if ops.size == 1 && kids.all (fun k => (coreOperator dom styles fuel k).isSome || spaceLike dom styles fuel k)
+     then ops[0]? else none) =
+      (match (inFlowKids dom styles id).toList.filter (fun k => !spaceLike dom styles fuel k) with
+       | [k] => coreOperator dom styles fuel k
+       | _ => none) := by
+  simpa only [coreGroup, ← Array.toList_filterMap, Array.length_toList, Array.all_toList,
+    Array.getElem?_toList] using
+    coreGroup_eq (spaceLike dom styles fuel) (coreOperator dom styles fuel)
+      (fun k hk => coreOperator_spaceLike_none dom styles fuel k hk) (inFlowKids dom styles id).toList
+
+/-- At each positive fuel, either return the operator, refuse, or take a
+single tail call. Group selection retains child occurrences rather than
+deduplicating node IDs. The existing space-like traversal remains in use. -/
+def coreOperatorFast (dom : Dom) (styles : Array Computed) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | fuel + 1, id =>
+    let n := dom.get id
+    if !isMath n then none
+    else if n.lname == "mo" then some id
+    else if scriptedNames.contains n.lname || n.lname == "mfrac" then
+      match (inFlowKids dom styles id)[0]? with
+      | some k => coreOperatorFast dom styles fuel k
+      | none => none
+    else if groupingNames.contains n.lname || n.lname == "mpadded" then
+      match (inFlowKids dom styles id).toList.filter (fun k => !spaceLike dom styles fuel k) with
+      | [k] => coreOperatorFast dom styles fuel k
+      | _ => none
+    else none
+
+/-- Kind: compiler refinement.
+Says: the public operator lookup returns the same optional core ID for
+every DOM, style array, fuel and node ID.
+Does not say: that the compiler replacement reaches all native callers,
+or that space-like checks have bounded allocation or measured cost. -/
+@[csimp] theorem coreOperator_eq_fast : @coreOperator = @coreOperatorFast := by
+  funext dom styles fuel id
+  induction fuel generalizing id with
+  | zero => rfl
+  | succ fuel ih =>
+    by_cases hm : isMath (dom.get id) = true
+    · by_cases hop : (dom.get id).lname = "mo"
+      · simp [coreOperator, coreOperatorFast, hm, hop]
+      · by_cases hscript : (scriptedNames.contains (dom.get id).lname || (dom.get id).lname == "mfrac") = true
+        · cases hc : (inFlowKids dom styles id)[0]? <;>
+            simp [coreOperator, coreOperatorFast, hm, hop, hscript, hc, ih]
+        · by_cases hg : (groupingNames.contains (dom.get id).lname || (dom.get id).lname == "mpadded") = true
+          · have he : coreOperator dom styles (fuel + 1) id =
+                (match (inFlowKids dom styles id).toList.filter (fun k => !spaceLike dom styles fuel k) with
+                 | [k] => coreOperator dom styles fuel k
+                 | _ => none) := by
+                simpa [coreOperator, hm, hop, hscript, hg] using coreOperator_group_eq dom styles fuel id
+            rw [he]
+            simp [coreOperatorFast, hm, hop, hscript, hg, ih]
+          · simp [coreOperator, coreOperatorFast, hm, hop, hscript, hg]
+    · simp [coreOperator, coreOperatorFast, hm]
+
+#print axioms coreGroup_filterMap
+#print axioms coreGroup_counts
+#print axioms coreGroup_eq
+#print axioms coreGroup_not_scripted
+#print axioms coreOperator_spaceLike_none
+#print axioms coreOperator_group_eq
+#print axioms coreOperator_eq_fast
+
+#guard coreGroup (fun k => k == 2) (fun k => if k == 1 then some 9 else none) [2, 1, 2] == some 9
+#guard (coreGroup (fun k => k == 2) (fun k => if k == 1 then some 9 else none) [1, 1]).isNone
+#guard (coreGroup (fun k => k == 2) (fun k => if k == 1 then some 9 else none) [1, 3]).isNone
+#guard (coreGroup (fun _ => true) (fun _ => none) [2, 2]).isNone
 
 /-- The form of the embellished operator `id`, a child of `parent` (§3.2.4.2), when no
 `form` attribute says otherwise. -/
