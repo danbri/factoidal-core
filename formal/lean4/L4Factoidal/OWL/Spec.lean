@@ -7,6 +7,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * DLImports combines source, typing and global restrictions for each
   resolved imports closure. See Struct.DL.Family.Conditions.
 * DirectSemantics interprets structural objects over arbitrary domains.
+* InverseBound proves consequences of a range defined by an inverse
+  maximum cardinality, including singleton nominal ranges.
 * NumericLexical gives the integer, decimal and rational grammars.
 * NumericSemantics interprets them inside the real numbers.
 * NumericSupport states separate minimum and full support obligations.
@@ -40,6 +42,7 @@ import L4Factoidal.OWL.StructuralSpec
 import L4Factoidal.OWL.StructuralArity
 import L4Factoidal.OWL.DLImports
 import L4Factoidal.OWL.DirectSemantics
+import L4Factoidal.OWL.InverseBound
 import L4Factoidal.OWL.DirectImports
 import L4Factoidal.OWL.NumericSupport
 import L4Factoidal.OWL.NumericCardinality

@@ -33,7 +33,7 @@ run_cmd do
     `L4Factoidal.OWL.NumericLexical, `L4Factoidal.OWL.NumericSpaces,
     `L4Factoidal.OWL.NumericSemantics, `L4Factoidal.OWL.NumericSupport,
     `L4Factoidal.OWL.NumericRestrictions, `L4Factoidal.OWL.NumericCardinality,
-    `L4Factoidal.OWL.FiniteCardinality,
+    `L4Factoidal.OWL.FiniteCardinality, `L4Factoidal.OWL.InverseBound,
     `L4Factoidal.OWL.PrimitiveSpaces, `L4Factoidal.OWL.PrimitiveMap,
     `L4Factoidal.OWL.DatatypeSum, `L4Factoidal.OWL.NumericEmbedding,
     `L4Factoidal.OWL.PrimitiveEmbedding, `L4Factoidal.OWL.BinaryScale,
