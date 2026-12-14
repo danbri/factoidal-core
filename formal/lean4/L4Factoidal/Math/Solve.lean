@@ -529,9 +529,8 @@ private theorem approxWork_eq (u : String → Option Float) :
       simp only [approxWork, approxLeaf, approxSpec, approx, approxWork_eq u todo (Float.ofInt n :: vals)]
   | .visit (.rat n d) :: todo, vals => by
       simp only [approxWork, approxLeaf, approxSpec, approx]
-      split
-      · rfl
-      · exact approxWork_eq u todo ((Float.ofInt n / Float.ofInt d) :: vals)
+      cases h : (d == 0) <;>
+        simp [h, approxWork_eq u todo ((Float.ofInt n / Float.ofInt d) :: vals)]
   | .visit (.sym s) :: todo, vals => by
       simp only [approxWork, approxLeaf, approxSpec, approx]
       cases h : u s with
