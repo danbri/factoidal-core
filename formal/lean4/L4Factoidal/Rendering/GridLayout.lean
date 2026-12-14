@@ -710,7 +710,7 @@ def gridVerticalView (kids : Children) (s : Computed) : Children × Computed :=
   let t := fun (c : Computed) => {c with grid := gridTranspose c.grid, align := alignTranspose c.align}
   -- the physical columns are the block axis: laid out from the right when it is flipped
   ({kids with style := fun i => t (kids.style i)},
-   {t s with direction := if (gridFrame s).blockFlip then .rtl else .ltr})
+   Computed.withDirection (t s) (if (gridFrame s).blockFlip then .rtl else .ltr))
 
 /-- The contents of a grid container in its content box `box`: the grid formatting
 context, in any writing mode. -/

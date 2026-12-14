@@ -26,6 +26,21 @@ in it, at the end of the node array, and the cascade and the layout run on that 
 namespace L4Factoidal.Rendering.Generated
 open DOM CSS
 
+/-- Kind: Refinement.
+Says: the shared default computed style is the same value as the record literal.
+Does not say: that a particular compiler shares the default at runtime. -/
+private theorem computedDefault_eq (value : Option Computed) :
+    value.getD default = value.getD ({} : Computed) := rfl
+
+/-- Kind: Refinement.
+Says: passing the original position style to the shared display setter changes only display.
+Does not say: which display value a generated box should use. -/
+private theorem computedDisplay_only (s : Computed) (value : Display) :
+    Computed.withDisplay s value s.pos = {s with display := value} := rfl
+
+#print axioms computedDefault_eq
+#print axioms computedDisplay_only
+
 /-- One pseudo-element to make: its originating element, and which of the two. -/
 structure Spot where
   owner : Nat
@@ -249,7 +264,7 @@ def setsOf (d : Dom) (styles : Array Computed) (k : Nat) : List (String × Int) 
 0, or the reversed start). -/
 def resetsOf (d : Dom) (styles : Array Computed) (k : Nat) : List (String × Int × Bool) :=
   let n := d.get k
-  let s := (styles[k]?).getD {}
+  let s := (styles[k]?).getD default
   let own := s.pos.counterReset.map fun (m, v) => (m, v, s.pos.counterReversed.contains m)
   if n.type == .element && (n.lname == "ol" || n.lname == "ul" || n.lname == "menu") &&
       !own.any (·.1 == "list-item") then
@@ -278,7 +293,7 @@ def reversedStart (d : Dom) (styles : Array Computed) (makesBox : Nat → Bool) 
     | j :: rest =>
       pending := rest
       let n := d.get j
-      let s := (styles[j]?).getD {}
+      let s := (styles[j]?).getD default
       if n.type == .element && s.display != .none && makesBox j then
         if j != k && (resetsOf d styles j).any (·.1 == name) then pure ()
         else
@@ -310,7 +325,7 @@ def counterScopes (d : Dom) (styles : Array Computed) (makesBox record : Nat →
         inst := inst.filter (·.2.2 != k)
       else
         let n := d.get k
-        let s := (styles[k]?).getD {}
+        let s := (styles[k]?).getD default
         let skip := n.type == .element && (s.display == .none || !makesBox k)
         if !skip && (n.type == .element || n.type == .document || n.type == .fragment) then
           if n.type == .element then
@@ -369,7 +384,7 @@ def fill (base : Nat) (owners : Array Spot) (dom : Dom) (styles : Array Computed
           | .text t :: rest => (t,rest)
           | segs => ("",segs)
         dom := {nodes := dom.nodes.modify (pe+1) fun n => {n with data := first}}
-        let inner := (styles[pe+1]?).getD {}
+        let inner := (styles[pe+1]?).getD default
         let doc := (dom.get pe).doc
         let mut kids := #[pe+1]
         for seg in more do
@@ -383,7 +398,7 @@ def fill (base : Nat) (owners : Array Spot) (dom : Dom) (styles : Array Computed
           styles := styles.push inner
           kids := kids.push id
         dom := {nodes := dom.nodes.modify pe fun n => {n with kids := kids}}
-    | none => styles := styles.modify pe fun s => {s with display := .none}
+    | none => styles := styles.modify pe fun s => Computed.withDisplay s .none s.pos
   return (dom,styles)
 
 /-- The buckets of author rules alone (`RuleIndex.build` has the user agent's too): the
@@ -619,7 +634,7 @@ def addFirstLetters (base : Nat) (matchesOf : Nat → List Match) (d : Dom) (sty
       let letterNode : DOM.Node := {type := .text, parent := some pe, data := letter, doc := text.doc}
       let nodes := ((d.nodes.push element).push letterNode).modify t fun n => {n with data := rest}
       d := {nodes := nodes.modify p fun n => {n with kids := n.kids.flatMap fun k => if k == t then #[pe, t] else #[k]}}
-      let parentStyle := (styles[p]?).getD {}
+      let parentStyle := (styles[p]?).getD default
       let own ← styleOfNode (fun x => if x == pe then ms else []) d pe parentStyle
       let inner ← styleOfNode (fun _ => []) d (pe+1) own
       styles := (styles.push own).push inner

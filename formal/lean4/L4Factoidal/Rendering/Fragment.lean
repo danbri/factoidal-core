@@ -383,7 +383,8 @@ def calcSizeHeight (dom : Dom) (styles : Array Computed) (id : Nat) : CSS.Length
 /-- The styles with each `calc-size()` height as far as the styles decide it. -/
 def calcSizeHeights (dom : Dom) (styles : Array Computed) : Array Computed :=
   if !styles.any (fun s => match s.height with | .calcSize .. => true | _ => false) then styles
-  else (Array.range styles.size).map fun id => {styles[id]! with height := calcSizeHeight dom styles id}
+  else (Array.range styles.size).map fun id =>
+    Computed.withHeight (styles[id]!) (calcSizeHeight dom styles id)
 
 /-- The styles with each percentage `height` that `definiteHeight` resolves as that
 length (CSS 2.1 §10.5); a percentage of a height that depends on content stays, and is

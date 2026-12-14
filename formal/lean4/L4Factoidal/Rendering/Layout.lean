@@ -1401,8 +1401,8 @@ private def controlItems (dom : Dom) (id : Nat) (s : Computed) : Array Inline :=
 /-- An inline element's background goes behind its text (CSS 2.1 §14.2). Text has no
 background of its own, so its words and spaces take the element's. -/
 private def withBackground (s : Computed) : Inline → Inline
-  | .word id t text start => if t.background.isNone then .word id {t with background := s.background} text start else .word id t text start
-  | .space id t => if t.background.isNone then .space id {t with background := s.background} else .space id t
+  | .word id t text start => if t.background.isNone then .word id (Computed.withBackground t s.background) text start else .word id t text start
+  | .space id t => if t.background.isNone then .space id (Computed.withBackground t s.background) else .space id t
   | other => other
 
 /-- CSS Writing Modes 3 §2.4.2: the bidi control characters at the start of an
@@ -1461,7 +1461,7 @@ def inlineItems (dom : Dom) (styles : Array Computed) (embedding : Embedding) (p
       if width <= 0 || height <= 0 then return #[]
       let inner ← embedding id s width height
       -- The SVG producer paints the root's background itself.
-      let (ow,oh,nodes) := replacedBox id {s with background := none} width height
+      let (ow,oh,nodes) := replacedBox id (Computed.withBackground s none) width height
         (fun x y => [.group none ⟨1,0,0,1,x,y⟩ inner])
       return #[.replaced id s ow oh nodes]
     -- A block inside an inline (old pages often have one) breaks the line around it.
@@ -1721,16 +1721,17 @@ private def lineLayout (font : FontProfile) (items : Array (Float × Inline))
     let width := if left+span > f.hi then span-(left+span-f.hi) else span
     -- most inline boxes have nothing to paint
     let nodes := if (s.background.isNone || reordered) && !s.hasBorder then #[] else
-      decorations f.id {s with background := if reordered then none else s.background,
-                               borderWidth := {s.borderWidth with left := if f.start then s.borderWidth.left else 0,
-                                                                  right := if ended then s.borderWidth.right else 0},
-                               -- a box broken over lines rounds only the corners of its own start
-                               -- and end sides (CSS Backgrounds 3 §5.3, box-decoration-break: slice;
-                               -- WPT border-radius-012)
-                               cornerLengths := s.cornerLengths.map fun c =>
-                                 let zero : CSS.Length × CSS.Length := (.px 0,.px 0)
-                                 let c := if f.start then c else {c with topLeft := zero, bottomLeft := zero}
-                                 if ended then c else {c with topRight := zero, bottomRight := zero}}
+      decorations f.id (Computed.withInlineFragment s
+        (if reordered then none else s.background)
+        {s.borderWidth with left := if f.start then s.borderWidth.left else 0,
+                            right := if ended then s.borderWidth.right else 0}
+        -- a box broken over lines rounds only the corners of its own start
+        -- and end sides (CSS Backgrounds 3 §5.3, box-decoration-break: slice;
+        -- WPT border-radius-012)
+        (s.cornerLengths.map fun c =>
+          let zero : CSS.Length × CSS.Length := (.px 0,.px 0)
+          let c := if f.start then c else {c with topLeft := zero, bottomLeft := zero}
+          if ended then c else {c with topRight := zero, bottomRight := zero}))
         left top width height
     ((⟨f.id,left,top,width,height⟩ : Box),nodes)
   for k in [0:items.size] do
@@ -2442,6 +2443,14 @@ private def AtomicFrame.opened (id : Nat) (s : Computed) (before : Array Inline)
   let fixed := (CSS.resolve available s.width).orElse fun _ => if s.display.isBlockLevel then some room else none
   ⟨id,s,before,fixed,fixed.getD room⟩
 
+/-- Kind: Refinement.
+Says: passing the original centre-block flag to the shared text-align setter changes only text alignment.
+Does not say: how wide or tall an inline box is. -/
+private theorem computedTextAlign_only (s : Computed) (value : TextAlign) :
+    Computed.withTextAlign s value s.centerBlocks = {s with textAlign := value} := rfl
+
+#print axioms computedTextAlign_only
+
 /-- CSS 2.2 §10.3.9 and §10.6.6: an inline-block with `width:auto` is as wide as its
 widest line (at most the room); its content is laid out at the origin inside its
 border and padding. Its bottom margin edge sits on the line's baseline, as a
@@ -2451,7 +2460,8 @@ private def atomicBox (font : FontProfile) (frame : AtomicFrame) (items : Array 
   let b := s.borderEdges
   let p := s.padding
   let m := s.margin
-  let content ← inlineLayout font items 0 0 frame.lineWidth (some {s with textAlign := .left})
+  let content ← inlineLayout font items 0 0 frame.lineWidth
+    (some (Computed.withTextAlign s .left s.centerBlocks))
   let used := match frame.fixed with
     | some width => width
     | none => max 0 (inlineRight content)
@@ -3231,8 +3241,8 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
               let c := styles[child]!
               if c.pos.isAbsolute then styles else
               match c.height with
-              | .percent p => styles.set! child {c with height := .px (max 0 (h*p))}
-              | .calc p v => styles.set! child {c with height := .px (max 0 (h*p+v))}
+              | .percent p => styles.set! child (Computed.withHeight c (.px (max 0 (h*p))))
+              | .calc p v => styles.set! child (Computed.withHeight c (.px (max 0 (h*p+v))))
               | _ => styles
           let cs := styles[child]!
           if cs.pos.isAbsolute then
@@ -3679,7 +3689,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
       if s.display == .none then return {}
       -- HTML §15.5.13: the rendered legend of a fieldset shrinks to fit its contents.
       let s := match s.width with
-        | .auto => if renderedLegend dom styles id then {s with width := .fitContent} else s
+        | .auto => if renderedLegend dom styles id then Computed.withWidth s .fitContent else s
         | _ => s
       if s.display.isTable then
         -- Collapsed tables still size their grid without resolving shared border edges.
@@ -3783,7 +3793,7 @@ def layoutTask (dom : Dom) (styles : Array Computed) (font : FontProfile) (embed
       if n.ns == some DOM.svgNS then
         let (sw,sh) ← svgSize n sized available
         let nodes ← embedding id s sw sh
-        return replaced sw sh (fun cx cy => [.group none (translate cx cy) nodes]) {s with background := none}
+        return replaced sw sh (fun cx cy => [.group none (translate cx cy) nodes]) (Computed.withBackground s none)
       -- A list item's marker (CSS Lists 3 §3): the first thing in the first line with
       -- `list-style-position: inside`, else outside the box beside that line (below).
       let markerItems := listMarkerItems dom styles font id s
@@ -4131,7 +4141,7 @@ def renderStyled (dom : Dom) (computed : Array Computed) (font : FontProfile) (e
   let styles := styles.map contentBoxed
   let canvas := canvasBackground dom styles
   let styles := match canvas with
-    | some (id,_) => styles.modify id fun s => {s with background := none}
+    | some (id,_) => styles.modify id fun s => Computed.withBackground s none
     | none => styles
   let result ← layoutRoot dom styles font embedding pictures vw vh
   let result : Result := match canvas with

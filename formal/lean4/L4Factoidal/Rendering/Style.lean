@@ -2099,7 +2099,7 @@ private def cornerPair (fontSize : Float) (source : String) : Except String (Len
   | _ => throw "a border corner radius takes one or two values"
 
 /-- Share the computed style update across border-image declarations and CSS-wide values. -/
-@[noinline] private def Computed.withBorderImage (s : Computed) (borderImage : BorderImage) : Computed :=
+@[noinline] def Computed.withBorderImage (s : Computed) (borderImage : BorderImage) : Computed :=
   {s with borderImage}
 
 /-! ### Shared computed-style updates
@@ -2108,7 +2108,7 @@ Keep the large `Computed` record update at one compiled boundary for declaration
 parsing and CSS-wide copying. Each helper is the record update it names; the
 private equalities below are definitional and add no parsing or layout rule.
 -/
-@[noinline] private def Computed.withBackground (s : Computed) (value : Option Color) : Computed :=
+@[noinline] def Computed.withBackground (s : Computed) (value : Option Color) : Computed :=
   {s with background := value}
 
 @[noinline] private def Computed.withBackgroundClip (s : Computed) (value : List Nat) : Computed :=
@@ -2159,7 +2159,7 @@ private equalities below are definitional and add no parsing or layout rule.
 @[noinline] private def Computed.withCornerLengths (s : Computed) (value : Option CornerLengths) : Computed :=
   {s with cornerLengths := value}
 
-@[noinline] private def Computed.withDirection (s : Computed) (value : Direction) : Computed :=
+@[noinline] def Computed.withDirection (s : Computed) (value : Direction) : Computed :=
   {s with direction := value}
 
 @[noinline] private def Computed.withFontFamily (s : Computed) (value : String) : Computed :=
@@ -2168,7 +2168,7 @@ private equalities below are definitional and add no parsing or layout rule.
 @[noinline] private def Computed.withFontWeight (s : Computed) (value : Nat) : Computed :=
   {s with fontWeight := value}
 
-@[noinline] private def Computed.withHeight (s : Computed) (value : Length) : Computed :=
+@[noinline] def Computed.withHeight (s : Computed) (value : Length) : Computed :=
   {s with height := value}
 
 @[noinline] private def Computed.withLetterSpacing (s : Computed) (value : Length) : Computed :=
@@ -2213,19 +2213,32 @@ private equalities below are definitional and add no parsing or layout rule.
 @[noinline] private def Computed.withVisible (s : Computed) (value : Bool) : Computed :=
   {s with visible := value}
 
-@[noinline] private def Computed.withWidth (s : Computed) (value : Length) : Computed :=
+@[noinline] def Computed.withWidth (s : Computed) (value : Length) : Computed :=
   {s with width := value}
 
 @[noinline] private def Computed.withWordSpacing (s : Computed) (value : Length) : Computed :=
   {s with wordSpacing := value}
 
-@[noinline] private def Computed.withDisplay (s : Computed) (display : Display)
+@[noinline] def Computed.withDisplay (s : Computed) (display : Display)
     (pos : PositionStyle) : Computed :=
   {s with display, pos}
 
-@[noinline] private def Computed.withTextAlign (s : Computed) (textAlign : TextAlign)
+@[noinline] def Computed.withTextAlign (s : Computed) (textAlign : TextAlign)
     (centerBlocks : Bool) : Computed :=
   {s with textAlign, centerBlocks}
+
+/-- Share the inline-fragment paint update while retaining every other computed field. -/
+@[noinline] def Computed.withInlineFragment (s : Computed) (background : Option Color)
+    (borderWidth : Edges) (cornerLengths : Option CornerLengths) : Computed :=
+  {s with background, borderWidth, cornerLengths}
+
+/-- Definitional equality.
+Says: `withInlineFragment` is precisely the three-field inline-fragment paint update.
+Does not say: that an inline box is a fragment or that layout can omit any paint. -/
+theorem Computed.withInlineFragment_eq (s : Computed) (background : Option Color)
+    (borderWidth : Edges) (cornerLengths : Option CornerLengths) :
+    s.withInlineFragment background borderWidth cornerLengths =
+      {s with background, borderWidth, cornerLengths} := rfl
 
 /-- Definitional equality.
 Says: `withBackground` is precisely the `background` record update.

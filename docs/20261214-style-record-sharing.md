@@ -110,3 +110,69 @@ exact equalities for preserved fields. Full linked-renderer raw/Brotli
 measurement, affected rendering regressions, premerge checks and the
 required final-head hosted gates remain before landing. Size ceilings,
 assertions, compiler optimisation settings and release policy are unchanged.
+
+## Stage 2: use the shared updates in layout callers
+
+The next step starts at stage-1 checkpoint
+`616f32219cf5c0a66edf69f760a8f44ab27089fe`. Seven existing helpers become
+public, with unchanged bodies. A new `Computed.withInlineFragment` helper
+groups the existing background, border-width and corner-length update.
+Its exact three-field equality is proved by `rfl`.
+
+`Generated`, `Fragment`, `GridLayout` and `Layout` reuse these constructors
+at 12 source locations that previously produced 13 C construction sites.
+The grouped inline-fragment update replaces one source expression emitted
+in four loop bodies. All border and corner slicing calculations remain
+unchanged. The display caller passes its original position style; the
+text-alignment caller passes its original centre-block flag.
+
+Five `Generated` default fallbacks use `default` instead of `{}`. An
+unconditional equality proves that these are the same value. The other
+two new caller equalities prove that the display and text-alignment
+substitutions preserve their companion fields. There is no separately
+established size benefit from the default spelling changes.
+
+The normal Style native-object build passes in 130 seconds. Nine affected
+Lean/C module builds pass in 42 seconds, including all 84 existing guards
+in the four edited callers and the three new caller equalities. The 135
+Style checks also pass. Independent source review found no changed field,
+condition, default or corner calculation.
+
+For comparison, the four original caller sources were compiled in an
+isolated output tree, with the same common imports and original caller
+import overrides. This took 28 seconds. Each regenerated C file is
+byte-identical to its saved original; cached C alone was not accepted as
+the baseline. Both variants use the same pinned Wasm compiler and flags
+listed above.
+
+| Module | Before Wasm CODE, bytes | Stage 2 Wasm CODE, bytes | Change, bytes |
+|---|---:|---:|---:|
+| Style, starting from stage 1 | 2,346,508 | 2,350,492 | +3,984 |
+| Generated | 173,260 | 165,369 | -7,891 |
+| Fragment | 143,841 | 139,847 | -3,994 |
+| GridLayout | 159,095 | 154,986 | -4,109 |
+| Layout | 1,236,874 | 1,167,325 | -69,549 |
+| **Five-module total** | **4,059,578** | **3,978,019** | **-81,559** |
+
+Data totals remain 94,975 bytes. Generated C totals fall from 16,959,870
+to 16,576,261 bytes, a reduction of 383,609 bytes. Together, stages 1 and
+2 reduce measured Wasm object CODE by 538,635 bytes. This still precedes
+the final browser link and `wasm-opt`; neither the final raw nor Brotli
+budget has been demonstrated to pass.
+
+The corrected `stage2-axioms-v2` diagnostic now passes. It checks all 41
+stage-1 helper equalities, the public
+`L4Factoidal.Rendering.CSS.Computed.withInlineFragment_eq`, and a complete
+equality of `copyProperty` to its original body. Its reports contain only
+`propext`, `Classical.choice` and `Quot.sound`. Earlier scratch
+private-name printing errors remain in the evidence and are superseded
+by this successful check; no product proof was weakened to obtain it.
+
+The consolidated `stage2-report.json` SHA-256 is
+`3a16961c4a115505d71f8023138c035c7c861c7fe0309e01cde20002dcd485cd`.
+It includes each source hash, regenerated-C provenance and command receipts.
+The earlier stalled Layout native-O3 compile was not repeated for size
+bookkeeping. Stage 2 has no new whole-layout native timing result; the
+stage-1 native comparisons are not relabelled as tests of these callers.
+Full current-head browser size, rendering regressions and hosted landing
+gates remain required.
