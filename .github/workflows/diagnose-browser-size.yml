@@ -39,7 +39,6 @@ jobs:
       EMCC_CORES: '2'
       BINARYEN_CORES: '2'
       EM_COMPILER_WRAPPER: ccache
-      CCACHE_DIR: ${{ runner.temp }}/browser-size-diagnostic/ccache-emcc
       CCACHE_COMPILERCHECK: content
       CCACHE_MAXSIZE: 600M
       LAB_TESTS: '1'
@@ -51,6 +50,7 @@ jobs:
           DIAG_ROOT="$RUNNER_TEMP/browser-size-diagnostic"
           mkdir -p "$DIAG_ROOT/evidence" "$DIAG_ROOT/configs" "$DIAG_ROOT/bin"
           printf 'DIAG_ROOT=%s\n' "$DIAG_ROOT" >> "$GITHUB_ENV"
+          printf 'CCACHE_DIR=%s/ccache-emcc\n' "$DIAG_ROOT" >> "$GITHUB_ENV"
           python3 - <<'PY'
           import os, shutil
           for name in ('GITHUB_WORKSPACE', 'RUNNER_TEMP', 'HOME'):
