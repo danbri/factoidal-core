@@ -441,7 +441,6 @@ private theorem approx_app_eq (u : String → Option Float) (fn : String) (args 
   conv =>
     lhs
     unfold approx
-  rfl
 
 /-- Kind: refusal.
 Says: a refused argument list cannot give a value through any operator.
