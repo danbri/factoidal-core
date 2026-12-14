@@ -1,5 +1,5 @@
 name: Browser renderer size diagnostic
-run-name: Browser size 7e814731 vs 11b14350 (diagnostic only)
+run-name: Browser size 7e814731 vs 863d1436 (diagnostic only)
 
 # Branch-local experiment. These are source/size measurements, not release gates.
 # No dispatch, publish, deployment, release, branch write or downstream trigger.
@@ -12,12 +12,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: browser-size-pair-7e814731-11b14350
+  group: browser-size-pair-7e814731-863d1436
   cancel-in-progress: false
 
 env:
   BASELINE_SHA: 7e814731cd8b4588322f1d1a0fb59ee5a2d82a11
-  CANDIDATE_SHA: 11b14350807df4c52249cf35181cca8f9cb4ff13
+  CANDIDATE_SHA: 863d1436e00bb48eda39bb70ed6d80f28f026a91
   LEAN_PIN: leanprover/lean4:v4.33.1
   RUNTIME_CACHE_COMMIT: 94e6907c760a19008a3fe9cc1e042369bd8e1c1b
   RUNTIME_CACHE_FILE: l4wasm-work-cache-v4.33.1.tar.gz
@@ -90,6 +90,43 @@ jobs:
               pending.replace(receipt_path)
           def limits():
               resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+              resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+          process_peaks = {}
+          def sample_processes(group, elapsed):
+              """Sample only the launched process group; keep per-process resource peaks."""
+              observed = []
+              for directory in Path('/proc').iterdir():
+                  if not directory.name.isdigit():
+                      continue
+                  try:
+                      stat = (directory / 'stat').read_text()
+                      fields = stat[stat.rindex(')') + 2:].split()
+                      if int(fields[2]) != group:
+                          continue
+                      status = {}
+                      for line in (directory / 'status').read_text().splitlines():
+                          key, _, value = line.partition(':')
+                          if key in ('VmPeak', 'VmSize', 'VmHWM', 'VmRSS', 'Threads'):
+                              status[key] = int(value.strip().split()[0])
+                      argv = (directory / 'cmdline').read_bytes().split(b'\0')
+                      name = Path(os.fsdecode(argv[0])).name if argv and argv[0] else 'exited'
+                      sources = []
+                      for arg in argv[1:]:
+                          value = os.fsdecode(arg)
+                          if value.endswith('.lean') and value.startswith(args.cwd + '/'):
+                              sources.append(value[len(args.cwd) + 1:])
+                      identity = directory.name + ':' + fields[19]
+                      peak = process_peaks.setdefault(identity, {
+                          'pid': int(directory.name), 'executable': name, 'sources': sources,
+                          'first_sample_seconds': elapsed, 'last_sample_seconds': elapsed})
+                      peak['last_sample_seconds'] = elapsed
+                      for key, value in status.items():
+                          peak[key] = max(peak.get(key, 0), value)
+                      observed.append({'pid': int(directory.name), 'state': fields[0], 'executable': name, **status})
+                  except (OSError, ValueError, IndexError):
+                      # A process may exit between /proc reads.
+                      continue
+              return sorted(observed, key=lambda item: item.get('VmSize', 0), reverse=True)
           stopping = []
           def stop_signal(signum, _frame):
               stopping.append(f'signal-{signum}')
@@ -98,6 +135,25 @@ jobs:
           save()
           code = 125
           process = None
+          def exited_without_reaping():
+              # Keeping the group leader unreaped reserves its PID/PGID during cleanup.
+              return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+          def cleanup_owned_group():
+              # Called only before Popen.wait reaps our own session/group leader.
+              try:
+                  os.killpg(process.pid, signal.SIGTERM)
+              except ProcessLookupError:
+                  return
+              deadline = time.monotonic() + 5
+              while time.monotonic() < deadline:
+                  live = sample_processes(process.pid, time.monotonic() - began)
+                  if not any(p['state'] != 'Z' for p in live):
+                      return
+                  time.sleep(0.1)
+              try:
+                  os.killpg(process.pid, signal.SIGKILL)
+              except ProcessLookupError:
+                  pass
           with (root / f'{args.phase}.log').open('w') as log:
               def report(message):
                   print(message, flush=True)
@@ -119,26 +175,32 @@ jobs:
                   reader = threading.Thread(target=copy_output, daemon=True)
                   reader.start()
                   heartbeat = began
-                  while process.poll() is None:
+                  while True:
                       now = time.monotonic()
                       current_disk = disk()
+                      ended = exited_without_reaping()
+                      live = sample_processes(process.pid, now - began)
+                      if ended:
+                          descendants = [p for p in live if p['pid'] != process.pid and p['state'] != 'Z']
+                          if descendants:
+                              receipt['stop_reason'] = 'leader-exit-with-live-descendants'
+                              report(f'::error::{args.phase}: leader exited with live descendants; cleaning owned group')
+                          cleanup_owned_group()
+                          break
                       reason = (stopping[0] if stopping else
                                 'disk-floor' if min(current_disk.values()) < floor else
                                 'timeout' if now - began > args.seconds else None)
                       if reason:
                           receipt['stop_reason'] = reason
                           report(f'::error::{args.phase}: stopped for {reason}; this is not a size-gate verdict')
-                          os.killpg(process.pid, signal.SIGTERM)
-                          try:
-                              process.wait(timeout=5)
-                          except subprocess.TimeoutExpired:
-                              os.killpg(process.pid, signal.SIGKILL)
+                          cleanup_owned_group()
                           break
                       if now - heartbeat >= 40:
                           report(f'{args.phase}: elapsed={int(now - began)}s; minimum_free_bytes={min(current_disk.values())}')
+                          report(f'{args.phase}: process_samples=' + json.dumps(live[:5], sort_keys=True))
                           heartbeat = now
                       time.sleep(2)
-                  raw_code = process.wait()
+                  raw_code = process.wait(timeout=5)
                   reader.join(timeout=10)
                   receipt['process_exit_code'] = raw_code
                   reason = receipt.get('stop_reason')
@@ -146,9 +208,12 @@ jobs:
               except Exception as error:
                   receipt['guard_error'] = f'{type(error).__name__}: {error}'
                   report(f'::error::{args.phase}: {receipt["guard_error"]}')
-                  if process is not None and process.poll() is None:
-                      os.killpg(process.pid, signal.SIGKILL)
-                      process.wait()
+                  if process is not None and process.returncode is None:
+                      cleanup_owned_group()
+                      try:
+                          process.wait(timeout=5)
+                      except subprocess.TimeoutExpired:
+                          receipt['cleanup_error'] = 'owned leader did not exit after SIGKILL'
               after = disk()
               if min(after.values()) < floor:
                   receipt.setdefault('stop_reason', 'disk-floor-after')
@@ -159,7 +224,8 @@ jobs:
               usage = resource.getrusage(resource.RUSAGE_CHILDREN)
               receipt.update(status='finished', exit_code=code, elapsed_seconds=time.monotonic() - began,
                              disk_after=after, children_ru_maxrss_kib=usage.ru_maxrss,
-                             children_user_seconds=usage.ru_utime, children_system_seconds=usage.ru_stime)
+                             children_user_seconds=usage.ru_utime, children_system_seconds=usage.ru_stime,
+                             process_sampling_interval_seconds=2, process_peaks=list(process_peaks.values()))
               report(f'{args.phase}: exit_code={code}; elapsed_seconds={receipt["elapsed_seconds"]:.1f}')
           save()
           raise SystemExit(code)
@@ -177,7 +243,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: danbri/factoidal-core
-          ref: 11b14350807df4c52249cf35181cca8f9cb4ff13
+          ref: 863d1436e00bb48eda39bb70ed6d80f28f026a91
           path: candidate
           persist-credentials: false
 
@@ -207,14 +273,25 @@ jobs:
               config = diag / 'configs' / f'{label}.lean'
               config.write_text(original.replace(old, new, 1))
               assert config.read_text().replace(new, old, 1) == original
+              # Gamut passes unchanged with a smaller compiler stack reservation.
+              # Weak resource arguments are excluded from Lake semantic traces.
+              gamut = diag / "configs" / f"{label}-gamut.lean"
+              gamut_stanza = new.replace("-s131072", "-s16384")
+              gamut.write_text(original.replace(old, gamut_stanza, 1))
+              assert gamut.read_text().replace(gamut_stanza, old, 1) == original
               files = ('formal/lean4/lean-toolchain', 'formal/lean4/lakefile.lean',
                        'formal/lean4/Wasm/build-wasm.sh', 'labs/demos/foafnaut/build-web-render.sh',
                        'tools/binary-budget.py', 'tools/binary-budget.json')
               facts[label] = {'expected_sha': os.environ[var], 'actual_sha': actual, 'source_clean': True,
                               'lean_pin': pin, 'external_resource_config': str(config),
                               'external_resource_config_sha256': hashlib.sha256(config.read_bytes()).hexdigest(),
+                              'gamut_resource_config': str(gamut),
+                              'gamut_resource_config_sha256': hashlib.sha256(gamut.read_bytes()).hexdigest(),
+                              'resource_profile': {'lake_stack_kib': 16384, 'compiler_stack_kib': 131072,
+                                                   'gamut_compiler_stack_kib': 16384, 'serial_module_prebuilds': True},
                               'source_sha256': {file: hashlib.sha256((core / file).read_bytes()).hexdigest() for file in files}}
               (diag / 'evidence' / f'{label}.lakefile.resources.lean').write_text(config.read_text())
+              (diag / 'evidence' / f'{label}.lakefile.gamut-resources.lean').write_text(gamut.read_text())
           for path in ('formal/lean4/Wasm/build-wasm.sh', 'tools/binary-budget.py', 'tools/binary-budget.json'):
               assert facts['baseline']['source_sha256'][path] == facts['candidate']['source_sha256'][path], path
           (diag / 'evidence' / 'sources-before.json').write_text(json.dumps(facts, indent=2) + '\n')
@@ -290,11 +367,381 @@ jobs:
           set -euo pipefail
           exec env LEAN_NUM_THREADS=1 LEAN_STACK_SIZE_KB=131072 "$DIAG_REAL_LEAN" -j1 -s131072 "$@"
           SH
+          cat > "$DIAG_ROOT/lake-scheduler.py" <<'PY'
+          #!/usr/bin/env python3
+          """External, serial preparation for the unchanged browser build's Lake calls.
+
+          Run under the diagnostic's existing process-group resource guard. Required env:
+          DIAG_CORE, DIAG_ROOT, DIAG_REAL_LEAN, DIAG_REAL_LAKE, DIAG_LAKEFILE, and, when
+          the closure contains WebCodecs.Gamut, DIAG_GAMUT_LAKEFILE. No repository file is
+          edited. --plan-only parses headers and writes a receipt without running Lake.
+          """
+          from __future__ import annotations
+
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import resource
+          import subprocess
+          import sys
+          import time
+
+
+          CAP = 4 * 1024**3
+          LAKE_STACK_KIB = 16384
+          COMPILER_STACK_KIB = 131072
+          GAMUT = "L4Factoidal.WebCodecs.Gamut"
+          REALM = "L4Factoidal.WasmVM.Hosts.LeanJSRealmGen"
+          # These exact source configurations differ only in the two added regression
+          # executable declarations. Pinning both validates the reviewed native leaves,
+          # Linux/C native facets, and lack of other realm link overrides.
+          REVIEWED_LAKEFILES = {
+              "8c778539e0f2f5be0055d43fadea9aecac298e83c6c6bb1e4e9ab08aec25d1a8",
+              "9c73df4a325eaaa2532e6a1633f3e876232753b6d36a33e753d6974bba87de5c",
+          }
+          REALM_NATIVE_OBJECTS = """
+          hacl_ed25519_shim.o Hacl_Ed25519.o Hacl_Curve25519_51.o Hacl_Hash_SHA2.o
+          hacl_p256_shim.o hacl_rsa_shim.o Hacl_P256.o Hacl_Bignum64.o Hacl_Bignum.o
+          hacl_chachapoly_shim.o hacl_kdf_shim.o hacl_webcrypto_shim.o Hacl_RSAPSS.o
+          Hacl_Hash_SHA3.o hacl_hpke_shim.o Hacl_AEAD_Chacha20Poly1305.o Hacl_Chacha20.o
+          Hacl_MAC_Poly1305.o Hacl_HKDF.o Hacl_HMAC.o Hacl_Hash_SHA1.o Hacl_Hash_Blake2s.o
+          Hacl_Hash_Blake2b.o Hacl_Hash_MD5.o Lib_Memzero0.o Hacl_HPKE_Curve51_CP32_SHA256.o
+          hacl_aesgcm_shim.o hacl_k256_shim.o Hacl_K256_ECDSA.o Hacl_EC_K256.o Hacl_HMAC_DRBG.o
+          libcrux_pqc_shim.o libcrux_core.o libcrux_ct_ops.o libcrux_mlkem768_portable.o
+          libcrux_mlkem1024_portable.o libcrux_mlkem_portable.o libcrux_sha3_portable.o
+          EverCrypt_AEAD.o EverCrypt_AutoConfig2.o EverCrypt_Chacha20Poly1305.o
+          vale_aesgcm.o vale_cpuid.o block_pread.o audio_sink.o qlvr_zstd.o l4_ext.o l4_hostread.o
+          """.split()
+          REALM_NATIVE_ARCHIVES = [
+              "libl4hacl", "libl4blockhost", "libl4audio", "libl4qlvrzstd",
+              "libl4exthost", "libl4hostread",
+          ]
+          MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\Z")
+          HEADER_BATCH = 16
+          HEADER_TIMEOUT = 60
+
+
+          class Refused(RuntimeError):
+              pass
+
+
+          def digest(path: Path) -> str:
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+          def required_path(name: str) -> Path:
+              value = os.environ.get(name)
+              if not value:
+                  raise Refused(f"missing environment variable {name}")
+              return Path(value).resolve(strict=True)
+
+
+          def exit_code(returncode: int) -> int:
+              return returncode if returncode >= 0 else 128 - returncode
+
+
+          class Scheduler:
+              def __init__(self, args: list[str], plan_only: bool):
+                  self.core = required_path("DIAG_CORE")
+                  self.project = self.core / "formal/lean4"
+                  if Path.cwd().resolve() != self.project:
+                      raise Refused(f"expected cwd {self.project}")
+                  self.diag = required_path("DIAG_ROOT")
+                  if self.diag == self.core or self.core in self.diag.parents:
+                      raise Refused("diagnostic receipts must be outside the source checkout")
+                  self.lean = required_path("DIAG_REAL_LEAN")
+                  self.lake = required_path("DIAG_REAL_LAKE")
+                  if self.lean.parent != self.lake.parent:
+                      raise Refused("Lean and Lake must belong to the same pinned toolchain")
+                  self.toolchain_lib = self.lean.parent.parent / "lib/lean"
+                  if (self.project / "lean-toolchain").read_text().strip() != "leanprover/lean4:v4.33.1":
+                      raise Refused("unexpected Lean toolchain pin")
+                  limits = resource.getrlimit(resource.RLIMIT_AS)
+                  if any(n == resource.RLIM_INFINITY or n > CAP for n in limits):
+                      raise Refused("scheduler requires the existing <=4 GiB soft and hard AS limits")
+                  self.config = required_path("DIAG_LAKEFILE")
+                  self.source_config = (self.project / "lakefile.lean").read_text()
+                  self.source_config_sha = digest(self.project / "lakefile.lean")
+                  self.validate_config(self.config, COMPILER_STACK_KIB)
+                  self.gamut_config: Path | None = None
+                  if os.environ.get("DIAG_GAMUT_LAKEFILE"):
+                      self.gamut_config = required_path("DIAG_GAMUT_LAKEFILE")
+                      self.validate_config(self.gamut_config, LAKE_STACK_KIB)
+                  self.args = args
+                  self.plan_only = plan_only
+                  self.lake_env = dict(os.environ, LEAN_NUM_THREADS="1",
+                                       LEAN_STACK_SIZE_KB=str(LAKE_STACK_KIB))
+                  self.header_env = dict(os.environ, LEAN_NUM_THREADS="1",
+                                         LEAN_STACK_SIZE_KB=str(COMPILER_STACK_KIB))
+                  self.sources: dict[str, dict] = {}
+                  self.external: dict[str, str] = {}
+                  self.order: list[str] = []
+                  self.realm_requested = False
+                  self.prebuilds: list[dict] = []
+                  evidence = self.diag / "evidence"
+                  evidence.mkdir(parents=True, exist_ok=True)
+                  self.receipt = evidence / f"lake-scheduler-{self.core.name}-{time.time_ns()}-{os.getpid()}.json"
+                  self.record = {
+                      "format": "diagnostic-lake-scheduler-v1", "status": "planning",
+                      "plan_only": plan_only, "cwd": str(self.project), "original_args": args,
+                      "address_space_limits_bytes": list(limits), "lake_stack_kib": LAKE_STACK_KIB,
+                      "compiler_stack_kib": COMPILER_STACK_KIB, "ordinary_workers": 1,
+                      "note": "Worker count does not cap dedicated or Task.get compensation threads.",
+                      "sources": self.sources, "toolchain_imports": self.external,
+                      "source_lakefile_sha256": self.source_config_sha,
+                      "configs": {str(self.config): digest(self.config)}, "commands": [],
+                      "retries": 0,
+                  }
+                  if self.gamut_config:
+                      self.record["configs"][str(self.gamut_config)] = digest(self.gamut_config)
+                  self.save()
+
+              def validate_config(self, path: Path, stack: int) -> None:
+                  if path == self.core or self.core in path.parents:
+                      raise Refused("resource configuration must be outside the source checkout")
+                  old = "\npackage l4factoidal\n"
+                  new = f'\npackage l4factoidal where\n  weakLeanArgs := #["-j1", "-s{stack}"]\n'
+                  if self.source_config.count(old) != 1 or path.read_text() != self.source_config.replace(old, new, 1):
+                      raise Refused(f"{path}: expected only the approved weak resource stanza")
+
+              def save(self) -> None:
+                  temporary = self.receipt.with_suffix(".json.tmp")
+                  temporary.write_text(json.dumps(self.record, indent=2, sort_keys=True) + "\n")
+                  temporary.replace(self.receipt)
+
+              def local_path(self, name: str) -> Path:
+                  if not MODULE.fullmatch(name):
+                      raise Refused(f"unsupported module name: {name!r}")
+                  return self.project / (name.replace(".", "/") + ".lean")
+
+              def classify(self, name: str, *, root: bool = False) -> bool:
+                  path = self.local_path(name)
+                  if path.is_file():
+                      return True
+                  toolchain = self.toolchain_lib / (name.replace(".", "/") + ".olean")
+                  if not root and name.split(".")[0] in {"Init", "Std", "Lean", "Lake"} and toolchain.is_file():
+                      self.external[name] = str(toolchain)
+                      return False
+                  raise Refused(f"unresolved {'root' if root else 'local import'} {name}: {path}")
+
+              def roots(self) -> list[str]:
+                  if len(self.args) < 2:
+                      raise Refused("implicit/default-target builds are outside this diagnostic wrapper")
+                  roots = []
+                  for target in self.args[1:]:
+                      if target == "bubblepop-realm":
+                          declaration = f"lean_exe «bubblepop-realm» where root := `{REALM}"
+                          if self.source_config.splitlines().count(declaration) != 1:
+                              raise Refused("bubblepop-realm root declaration differs from the reviewed source")
+                          if sys.platform != "linux" or os.uname().machine != "x86_64":
+                              raise Refused("the reviewed realm native targets are for x86_64 Linux")
+                          if self.source_config_sha not in REVIEWED_LAKEFILES:
+                              raise Refused("unreviewed Lake configuration for the realm's native targets")
+                          self.realm_requested = True
+                          name = REALM
+                      else:
+                          name, _, facet = target.removeprefix("+").partition(":")
+                          if facet and not re.fullmatch(r"[A-Za-z0-9_.]+", facet):
+                              raise Refused(f"unsupported facet syntax: {target}")
+                      self.classify(name, root=True)
+                      if name not in roots:
+                          roots.append(name)
+                  return roots
+
+              def command(self, argv: list[str], *, header: bool = False) -> subprocess.CompletedProcess:
+                  entry = {"argv": argv, "phase": "parse-headers" if header else "lake",
+                           "started_unix": time.time(), "status": "running"}
+                  self.record["commands"].append(entry)
+                  self.save()
+                  began = time.monotonic()
+                  try:
+                      result = subprocess.run(argv, cwd=self.project,
+                                              env=self.header_env if header else self.lake_env,
+                                              capture_output=header, text=header,
+                                              timeout=HEADER_TIMEOUT if header else None)
+                  except subprocess.TimeoutExpired:
+                      entry.update(status="timeout", elapsed_seconds=time.monotonic() - began)
+                      self.save()
+                      raise Refused("source-header parser exceeded its 60-second bound")
+                  entry.update(status="completed", returncode=result.returncode,
+                               elapsed_seconds=time.monotonic() - began)
+                  if header:
+                      entry["stdout_sha256"] = hashlib.sha256(result.stdout.encode()).hexdigest()
+                      entry["stderr"] = result.stderr
+                  self.save()
+                  return result
+
+              def plan(self, roots: list[str]) -> None:
+                  pending = list(roots)
+                  queued = set(pending)
+                  while pending:
+                      batch, pending = pending[:HEADER_BATCH], pending[HEADER_BATCH:]
+                      paths = [self.local_path(name) for name in batch]
+                      hashes = [digest(path) for path in paths]
+                      result = self.command([str(self.lean), "-j1", "-s131072", "--deps-json",
+                                             *map(str, paths)], header=True)
+                      if result.returncode:
+                          raise Refused(f"source-header parser failed with exit {exit_code(result.returncode)}")
+                      try:
+                          rows = json.loads(result.stdout)["imports"]
+                      except (ValueError, KeyError, TypeError) as error:
+                          raise Refused(f"invalid dependency JSON: {error}") from error
+                      if not isinstance(rows, list) or len(rows) != len(batch):
+                          raise Refused("dependency JSON does not match the input file count")
+                      for name, path, sha, row in zip(batch, paths, hashes, rows):
+                          if not isinstance(row, dict) or row.get("errors") != [] or not isinstance(row.get("result"), dict):
+                              raise Refused(f"header parse failed for {name}: {row}")
+                          if digest(path) != sha:
+                              raise Refused(f"source changed during header parsing: {path}")
+                          imports = row["result"].get("imports")
+                          if not isinstance(imports, list):
+                              raise Refused(f"invalid import list for {name}")
+                          local = []
+                          names = []
+                          for imp in imports:
+                              dependency = imp.get("module") if isinstance(imp, dict) else None
+                              if not isinstance(dependency, str):
+                                  raise Refused(f"invalid import record for {name}: {imp}")
+                              names.append(dependency)
+                              if self.classify(dependency):
+                                  if dependency not in local:
+                                      local.append(dependency)
+                                  if dependency not in queued:
+                                      queued.add(dependency)
+                                      pending.append(dependency)
+                          self.sources[name] = {"path": str(path), "sha256": sha,
+                                                "imports": names, "local_imports": local}
+                      self.save()
+                  state: dict[str, int] = {}
+                  for root in roots:
+                      todo = [(root, False)]
+                      while todo:
+                          name, exiting = todo.pop()
+                          if exiting:
+                              state[name] = 2
+                              self.order.append(name)
+                              continue
+                          if state.get(name) == 2:
+                              continue
+                          if state.get(name) == 1:
+                              raise Refused(f"cyclic local imports at {name}")
+                          state[name] = 1
+                          todo.append((name, True))
+                          todo.extend((dep, False) for dep in reversed(self.sources[name]["local_imports"]))
+                  if GAMUT in self.sources and self.gamut_config is None:
+                      raise Refused("Gamut prebuild requires DIAG_GAMUT_LAKEFILE (16 MiB weak compiler stack)")
+                  native = set()
+                  if self.realm_requested:
+                      pending_native = [REALM]
+                      while pending_native:
+                          name = pending_native.pop()
+                          if name not in native:
+                              native.add(name)
+                              pending_native.extend(self.sources[name]["local_imports"])
+                      # Lean 4.33.1: LeanExe's default nativeFacets selects oFacet;
+                      # default/C backend selects coFacet; Linux selects coExportFacet.
+                      # Build that exact object facet serially, including the root.
+                      self.record["realm_native_facet"] = "c.o.export"
+                      self.record["realm_link_pending"] = (
+                          "After serial preparation of Lean objects, all 48 declared extern "
+                          "object leaves and six archives, the unchanged final Lake command "
+                          "remains authoritative for all link inputs and the executable link."
+                      )
+                  for name in self.order:
+                      config = self.gamut_config if name == GAMUT else self.config
+                      target = "+" + name + (":c.o.export" if name in native else "")
+                      self.prebuilds.append({
+                          "module": name, "target": target, "kind": "module",
+                          "compiler_stack_kib": LAKE_STACK_KIB if name == GAMUT else COMPILER_STACK_KIB,
+                          "argv": [str(self.lake), "--file", str(config), "build", target],
+                      })
+                  if self.realm_requested:
+                      for kind, targets in (
+                          ("native-object", REALM_NATIVE_OBJECTS),
+                          ("native-archive", [name + ":static" for name in REALM_NATIVE_ARCHIVES]),
+                      ):
+                          for target in targets:
+                              self.prebuilds.append({
+                                  "module": None, "target": target, "kind": kind,
+                                  "argv": [str(self.lake), "--file", str(self.config), "build", target],
+                              })
+                  self.record.update(roots=roots, module_order=self.order,
+                                     prebuild_targets=[item["target"] for item in self.prebuilds],
+                                     prebuild_commands=self.prebuilds, status="planned")
+                  self.save()
+
+              def verify_sources(self) -> None:
+                  if digest(self.project / "lakefile.lean") != self.source_config_sha:
+                      raise Refused("source Lake configuration changed after planning")
+                  for name, source in self.sources.items():
+                      if digest(Path(source["path"])) != source["sha256"]:
+                          raise Refused(f"source changed after planning: {name}")
+                  for name, sha in self.record["configs"].items():
+                      if digest(Path(name)) != sha:
+                          raise Refused(f"resource configuration changed after planning: {name}")
+
+              def run(self) -> int:
+                  if not self.args:
+                      raise Refused("missing Lake command")
+                  original = [str(self.lake), "--file", str(self.config), *self.args]
+                  self.record["authoritative_command"] = original
+                  if self.args[0] == "build":
+                      self.plan(self.roots())
+                  elif self.args[0] in {"--version", "--help", "help", "env", "query", "query-kind", "setup-file"}:
+                      self.record.update(status="planned", pass_through=True,
+                                         reason="non-build Lake command; arguments passed unchanged")
+                      self.save()
+                  else:
+                      raise Refused(f"unreviewed Lake command: {self.args[0]}")
+                  print(f"[scheduler] receipt {self.receipt}; {len(self.prebuilds)} serial prebuilds "
+                        f"({len(self.order)} modules)", flush=True)
+                  if self.plan_only:
+                      return 0
+                  for item in self.prebuilds:
+                      result = self.command(item["argv"])
+                      if result.returncode:
+                          self.record.update(status="prebuild_failed", failed_module=item["module"],
+                                             failed_target=item["target"])
+                          self.save()
+                          return exit_code(result.returncode)
+                  self.verify_sources()
+                  result = self.command(original)
+                  if result.returncode:
+                      self.record["status"] = "authoritative_command_failed"
+                  else:
+                      self.verify_sources()
+                      self.record["status"] = "completed"
+                  self.save()
+                  return exit_code(result.returncode)
+
+
+          def main() -> int:
+              args = sys.argv[1:]
+              plan_only = bool(args and args[0] == "--plan-only")
+              if plan_only:
+                  args = args[1:]
+              scheduler = None
+              try:
+                  scheduler = Scheduler(args, plan_only)
+                  return scheduler.run()
+              except (OSError, Refused) as error:
+                  if scheduler is not None:
+                      scheduler.record.update(status="refused", error=str(error))
+                      scheduler.save()
+                  print(f"diagnostic-lake-scheduler: {error}", file=sys.stderr)
+                  return 2
+
+
+          if __name__ == "__main__":
+              raise SystemExit(main())
+          PY
           cat > "$DIAG_ROOT/bin/lake" <<'SH'
           #!/usr/bin/env bash
           set -euo pipefail
           test "$PWD" = "$DIAG_CORE/formal/lean4"
-          exec env LEAN_NUM_THREADS=1 LEAN_STACK_SIZE_KB=131072 "$DIAG_REAL_LAKE" --file "$DIAG_LAKEFILE" "$@"
+          exec python3 "$DIAG_ROOT/lake-scheduler.py" "$@"
           SH
           chmod +x "$DIAG_ROOT/bin/lean" "$DIAG_ROOT/bin/lake"
           echo "$DIAG_ROOT/bin" >> "$GITHUB_PATH"
@@ -336,6 +783,7 @@ jobs:
           source "$HOME/emsdk/emsdk_env.sh"
           export DIAG_CORE="$GITHUB_WORKSPACE/baseline"
           export DIAG_LAKEFILE="$DIAG_ROOT/configs/baseline.lean"
+          export DIAG_GAMUT_LAKEFILE="$DIAG_ROOT/configs/baseline-gamut.lean"
           # The unchanged bootstrap contains its own bounded xargs -P8 loops
           # and absolute Lean calls. They inherit the stack environment and
           # address-space cap; the PATH Lean shim does not wrap those calls.
@@ -349,7 +797,12 @@ jobs:
           source "$HOME/emsdk/emsdk_env.sh"
           export DIAG_CORE="$GITHUB_WORKSPACE/baseline"
           export DIAG_LAKEFILE="$DIAG_ROOT/configs/baseline.lean"
+          export DIAG_GAMUT_LAKEFILE="$DIAG_ROOT/configs/baseline-gamut.lean"
           export CCACHE_BASEDIR="$DIAG_CORE"
+          # The external wrapper serially prepares dependencies, with 16 MiB
+          # Lake stacks and a separately measured 16 MiB compiler profile for
+          # unchanged Gamut. Other compiler stacks remain 128 MiB. The original
+          # Lake calls and complete browser builder still run as final checks.
           # Direct browser build: main's separate SVG build fails before the
           # browser is reached. No baseline source or gate is altered here.
           python3 "$DIAG_ROOT/guard.py" --phase baseline --cwd "$DIAG_CORE/formal/lean4" --seconds 7200 -- \
@@ -363,6 +816,7 @@ jobs:
           source "$HOME/emsdk/emsdk_env.sh"
           export DIAG_CORE="$GITHUB_WORKSPACE/candidate"
           export DIAG_LAKEFILE="$DIAG_ROOT/configs/candidate.lean"
+          export DIAG_GAMUT_LAKEFILE="$DIAG_ROOT/configs/candidate-gamut.lean"
           export CCACHE_BASEDIR="$DIAG_CORE"
           # No continue-on-error: a size/build failure stays a red step and job.
           python3 "$DIAG_ROOT/guard.py" --phase candidate --cwd "$DIAG_CORE/formal/lean4" --seconds 7200 -- \
