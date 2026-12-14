@@ -333,6 +333,259 @@ decreasing_by
     | omega
     | (rename_i h; have := List.sizeOf_lt_of_mem h; omega)
 
+/-! ## Compiled numeric approximation traversal
+
+The original evaluator remains the specification. The compiled path uses
+pending jobs and ordered results; proof-only weights are not runtime fuel.
+-/
+
+private inductive ApproxJob where
+  | visit (e : Expr)
+  | finish (fn : String) (args : List Expr)
+
+private noncomputable def approxJobWeight : ApproxJob → Nat
+  | .visit e => 2 * sizeOf e + 1
+  | .finish _ _ => 1
+
+private noncomputable def approxWeight : List ApproxJob → Nat
+  | [] => 0
+  | j :: js => approxJobWeight j + approxWeight js
+
+/-- Kind: termination measure.
+Says: pending job weight is additive under append.
+Does not say: how much memory append allocates. -/
+private theorem approxWeight_append (a b : List ApproxJob) :
+    approxWeight (a ++ b) = approxWeight a + approxWeight b := by
+  induction a with
+  | nil => simp [approxWeight]
+  | cons j js ih => simp [approxWeight, ih, Nat.add_assoc]
+
+/-- Kind: termination measure.
+Says: visits of the children weigh no more than twice the list size.
+Does not say: how much native memory is used. -/
+private theorem approxWeight_map_le (args : List Expr) :
+    approxWeight (args.map ApproxJob.visit) ≤ 2 * sizeOf args := by
+  induction args with
+  | nil => simp [approxWeight]
+  | cons a args ih =>
+    simp [approxWeight, approxJobWeight] <;> omega
+
+/-- Kind: termination measure.
+Says: replacing a visit by its arguments and a finish reduces the weight.
+Does not say: that the native stack bound has been measured. -/
+private theorem approxWeight_expand (fn : String) (args : List Expr) (todo : List ApproxJob) :
+    approxWeight (args.map ApproxJob.visit ++ .finish fn args :: todo) <
+      approxWeight (.visit (.app fn args) :: todo) := by
+  rw [approxWeight_append]
+  have h := approxWeight_map_le args
+  simp [approxWeight, approxJobWeight] <;> omega
+
+/-- Kind: termination measure.
+Says: removing any pending job strictly reduces the weight.
+Does not say: anything about the cost of its operation. -/
+private theorem approxWeight_drop (j : ApproxJob) (todo : List ApproxJob) :
+    approxWeight todo < approxWeight (j :: todo) := by
+  cases j <;> simp [approxWeight, approxJobWeight] <;> omega
+
+private def approxLeaf (u : String → Option Float) : Expr → Option Float
+  | .int n => some (Float.ofInt n)
+  | .rat n d => if d == 0 then none else some (Float.ofInt n / Float.ofInt d)
+  | .sym s => u s
+  | _ => none
+
+private def approxFinish (fn : String) (args : List Expr) (vals : List Float) :
+    Option (List Float) :=
+  (approxApply fn (some (vals.take args.length).reverse)).map
+    (fun d => d :: vals.drop args.length)
+
+private def approxWork (u : String → Option Float) :
+    List ApproxJob → List Float → Option (List Float)
+  | [], vals => some vals
+  | .visit (.app fn args) :: todo, vals =>
+      approxWork u (args.map ApproxJob.visit ++ .finish fn args :: todo) vals
+  | .visit e :: todo, vals =>
+      match approxLeaf u e with
+      | none => none
+      | some d => approxWork u todo (d :: vals)
+  | .finish fn args :: todo, vals =>
+      match approxFinish fn args vals with
+      | none => none
+      | some ds => approxWork u todo ds
+termination_by todo _ => approxWeight todo
+decreasing_by
+  all_goals
+    first
+    | exact approxWeight_expand _ _ _
+    | exact approxWeight_drop _ _
+    | (simp_wf <;> first | exact approxWeight_expand _ _ _ | exact approxWeight_drop _ _)
+
+/-- A specification for arbitrary pending jobs, using the original expression
+evaluator for each visit. It is not used in the compiled entry point. -/
+private noncomputable def approxSpec (u : String → Option Float) :
+    List ApproxJob → List Float → Option (List Float)
+  | [], vals => some vals
+  | .visit e :: todo, vals =>
+      match approx u e with
+      | none => none
+      | some d => approxSpec u todo (d :: vals)
+  | .finish fn args :: todo, vals =>
+      match approxFinish fn args vals with
+      | none => none
+      | some ds => approxSpec u todo ds
+
+/-- Kind: dispatcher equivalence.
+Says: the original application uses the same ordered argument values.
+Does not say: that the floating-point operations are exact real arithmetic. -/
+private theorem approx_app_eq (u : String → Option Float) (fn : String) (args : List Expr) :
+    approx u (.app fn args) = approxApply fn (args.mapM (approx u)) := by
+  conv =>
+    lhs
+    unfold approx
+  rfl
+
+/-- Kind: refusal.
+Says: a refused argument list cannot give a value through any operator.
+Does not say: that a successful argument list always gives a value. -/
+private theorem approxApply_none (fn : String) :
+    approxApply fn none = none := rfl
+
+/-- Kind: result shape.
+Says: a successful argument traversal yields one value per argument.
+Does not say: that floating-point results are finite or exact. -/
+private theorem approxMapLength (u : String → Option Float) (args : List Expr) (ds : List Float)
+    (h : args.mapM (approx u) = some ds) : ds.length = args.length := by
+  induction args generalizing ds with
+  | nil => simp at h; subst ds; rfl
+  | cons e es ih =>
+    simp only [List.mapM_cons] at h
+    cases he : approx u e with
+    | none => simp [he] at h
+    | some d =>
+      cases hs : es.mapM (approx u) with
+      | none => simp [he, hs] at h
+      | some tail =>
+        simp [he, hs] at h
+        subst ds
+        simp [ih _ hs]
+
+/-- Kind: list boundary.
+Says: taking and dropping the prefix length recover the two original lists.
+Does not say: anything about allocation. -/
+private theorem approxTakeDrop (pre suf : List Float) :
+    (pre ++ suf).take pre.length = pre ∧
+      (pre ++ suf).drop pre.length = suf := by
+  induction pre with
+  | nil => simp
+  | cons d ds ih => simp [ih.1, ih.2]
+
+/-- Kind: ordered result equivalence.
+Says: finishing an application consumes exactly its own reversed results.
+Does not say: that the arbitrary stack is reachable from a public call. -/
+private theorem approxFinish_exact (fn : String) (args : List Expr) (ds vals : List Float)
+    (h : ds.length = args.length) :
+    approxFinish fn args (ds.reverse ++ vals) =
+      (approxApply fn (some ds)).map (fun d => d :: vals) := by
+  have hl : args.length = ds.reverse.length := by simpa using h.symm
+  unfold approxFinish
+  rw [hl, (approxTakeDrop ds.reverse vals).1, (approxTakeDrop ds.reverse vals).2] <;> simp
+
+/-- Kind: ordered traversal equivalence.
+Says: visiting an argument list in order pushes its reversed results, or refuses.
+Does not say: that visiting an arbitrary list uses bounded heap memory. -/
+private theorem approxSpec_visits (u : String → Option Float) (args : List Expr)
+    (todo : List ApproxJob) (vals : List Float) :
+    approxSpec u (args.map ApproxJob.visit ++ todo) vals =
+      match args.mapM (approx u) with
+      | none => none
+      | some ds => approxSpec u todo (ds.reverse ++ vals) := by
+  induction args generalizing vals with
+  | nil => simp
+  | cons e es ih =>
+    simp only [List.map_cons, List.cons_append, approxSpec, List.mapM_cons]
+    cases he : approx u e with
+    | none => simp [he]
+    | some d =>
+      simp only [he]
+      rw [ih]
+      cases hs : es.mapM (approx u) <;>
+        simp [hs, List.reverse_cons, List.append_assoc]
+
+/-- Kind: executable refinement.
+Says: the pending-job loop equals the specification for every job and result stack.
+Does not say: that the compiler applied the replacement or that runtime bounds
+have been measured. -/
+private theorem approxWork_eq (u : String → Option Float) :
+    ∀ (todo : List ApproxJob) (vals : List Float), approxWork u todo vals = approxSpec u todo vals
+  | [], vals => by simp [approxWork, approxSpec]
+  | .visit (.app fn args) :: todo, vals => by
+      simp only [approxWork, approxWork_eq u (args.map ApproxJob.visit ++ .finish fn args :: todo) vals,
+        approxSpec_visits, approxSpec, approx_app_eq]
+      cases h : args.mapM (approx u) with
+      | none => simp [h, approxApply_none]
+      | some ds =>
+        simp only [h, approxFinish_exact fn args ds vals (approxMapLength u args ds h)]
+        cases ha : approxApply fn (some ds) <;> simp [ha]
+  | .visit (.int n) :: todo, vals => by
+      simp only [approxWork, approxLeaf, approxSpec, approx, approxWork_eq u todo (Float.ofInt n :: vals)]
+  | .visit (.rat n d) :: todo, vals => by
+      simp only [approxWork, approxLeaf, approxSpec, approx]
+      split
+      · rfl
+      · exact approxWork_eq u todo ((Float.ofInt n / Float.ofInt d) :: vals)
+  | .visit (.sym s) :: todo, vals => by
+      simp only [approxWork, approxLeaf, approxSpec, approx]
+      cases h : u s with
+      | none => simp [h]
+      | some d => simpa [h] using approxWork_eq u todo (d :: vals)
+  | .visit (.bool b) :: todo, vals => by simp [approxWork, approxLeaf, approxSpec, approx]
+  | .visit (.vec xs) :: todo, vals => by simp [approxWork, approxLeaf, approxSpec, approx]
+  | .visit (.mat rows) :: todo, vals => by simp [approxWork, approxLeaf, approxSpec, approx]
+  | .finish fn args :: todo, vals => by
+      simp only [approxWork, approxSpec]
+      cases h : approxFinish fn args vals with
+      | none => simp [h]
+      | some ds => simpa [h] using approxWork_eq u todo ds
+termination_by todo _ => approxWeight todo
+decreasing_by
+  all_goals
+    first
+    | exact approxWeight_expand _ _ _
+    | exact approxWeight_drop _ _
+    | (simp_wf <;> first | exact approxWeight_expand _ _ _ | exact approxWeight_drop _ _)
+
+/-- The compiled numeric evaluator with an explicit result stack. -/
+def approxFast (u : String → Option Float) (e : Expr) : Option Float :=
+  (approxWork u [.visit e] []).bind List.head?
+
+/-- Kind: compiler refinement.
+Says: the compiled entry point has exactly the original Float result or refusal.
+Does not say: that the emitted binary uses the replacement, or that it is faster. -/
+@[csimp] theorem approx_eq_fast : @approx = @approxFast := by
+  funext u e
+  unfold approxFast
+  rw [approxWork_eq]
+  cases h : approx u e <;> simp [approxSpec, h]
+
+#print axioms approxWeight_append
+#print axioms approxWeight_map_le
+#print axioms approxWeight_expand
+#print axioms approxWeight_drop
+#print axioms approx_app_eq
+#print axioms approxApply_none
+#print axioms approxMapLength
+#print axioms approxTakeDrop
+#print axioms approxFinish_exact
+#print axioms approxSpec_visits
+#print axioms approxWork_eq
+#print axioms approx_eq_fast
+
+#guard approxFast (fun _ => none) (.app "minus" [.int 10, .int 3, .int 2]) == some 5
+#guard approxFast (fun _ => none) (.app "plus" []) == some 0
+#guard approxFast (fun _ => none) (.app "times" []) == some 1
+#guard (approxFast (fun _ => none) (.app "plus" [.int 1, .rat 1 0])).isNone
+#guard (approxFast (fun _ => none) (.app "divide" [.int 1, .int 0])).isNone
+#guard approxFast (fun _ => none) (.app "plus" (List.replicate 4096 (.int 1))) == some 4096
+
 /-- Evaluate arguments in order; the first refusal ends the traversal. -/
 def approxL (env : String → Option Float) (as : List Expr) : Option (List Float) :=
   as.mapM (approx env)
