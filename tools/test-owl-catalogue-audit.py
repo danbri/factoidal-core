@@ -54,6 +54,19 @@ class StructuralCatalogue(unittest.TestCase):
                 altered[i] = altered[i].replace('DatatypeCheck.Evidence.numericClash', forged)
                 self.assertIn('Wrong structural evidence', self.errors([*altered, summary]))
 
+    def test_time_evidence_is_polarity_specific(self):
+        lines = self.lines.copy()
+        for task, kind in [('ConsistencyTest', 'Model'), ('InconsistencyTest', 'Clash')]:
+            i = next(i for i, line in enumerate(lines) if f' {task} ' in line)
+            lines[i] = lines[i].replace('StructuralCheck.Evidence.unknown',
+                                        'DatatypeCheck.Evidence.time' + kind)
+        summary = 'OWL structural examples 2/103, 101 unknown, 0 wrong'
+        report = audit['reconcile_structural'](self.census, '\n'.join([*lines, summary]))
+        self.assertEqual(report['errors'], [])
+        self.assertEqual(report['correctByRequiredMap'], {'time-instants': 2})
+        lines[i] = lines[i].replace('timeClash', 'timeModel')
+        self.assertIn('evidence', self.errors([*lines, summary]))
+
     def test_floating_rule_is_visible(self):
         lines = self.lines.copy()
         i = next(i for i, line in enumerate(lines) if ' InconsistencyTest ' in line)

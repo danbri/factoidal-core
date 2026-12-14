@@ -171,6 +171,14 @@ import L4Factoidal.OWL.FloatingGridTests
 import L4Factoidal.OWL.FloatingReaderTests
 import L4Factoidal.OWL.FloatingCodeTests
 import L4Factoidal.OWL.FloatingScopeTests
+import L4Factoidal.OWL.TimeCalendarTests
+import L4Factoidal.OWL.TimeSpellingTests
+import L4Factoidal.OWL.TimeOrderTests
+import L4Factoidal.OWL.TimeSupportTests
+import L4Factoidal.OWL.TimeReaderTests
+import L4Factoidal.OWL.TimeCodeTests
+import L4Factoidal.OWL.TimeCheckTests
+import L4Factoidal.OWL.TimeScopeTests
 import L4Factoidal.OWL.DatatypeCheck
 import L4Factoidal.OWL.EntityTypingTests
 import L4Factoidal.OWL.GlobalAnonymousTests

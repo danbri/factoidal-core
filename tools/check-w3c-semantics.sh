@@ -81,6 +81,14 @@ targets=(
   L4Factoidal.OWL.FloatingReaderTests
   L4Factoidal.OWL.FloatingCodeTests
   L4Factoidal.OWL.FloatingScopeTests
+  L4Factoidal.OWL.TimeCalendarTests
+  L4Factoidal.OWL.TimeSpellingTests
+  L4Factoidal.OWL.TimeOrderTests
+  L4Factoidal.OWL.TimeSupportTests
+  L4Factoidal.OWL.TimeReaderTests
+  L4Factoidal.OWL.TimeCodeTests
+  L4Factoidal.OWL.TimeCheckTests
+  L4Factoidal.OWL.TimeScopeTests
   L4Factoidal.OWL.DatatypeCheck
   L4Factoidal.OWL.EntityTypingTests
   L4Factoidal.OWL.GlobalAnonymousTests

@@ -247,6 +247,7 @@ def reconcile_structural(census, log_text):
     certificates = {general + reason: (task, 'arbitrary')
                     for task, names in reasons.items() for reason in names}
     for required, name, tasks in (
+            ('time-instants', 'time', ('Model', 'Clash')),
             ('reference-floating', 'floating', ('Clash',)),
             ('disjoint-families', 'primitive', ('Model', 'Clash')),
             ('real-family', 'numeric', ('Model', 'Clash', 'Consequence')),
