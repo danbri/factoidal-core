@@ -89,6 +89,11 @@ targets=(
   L4Factoidal.OWL.TimeCodeTests
   L4Factoidal.OWL.TimeCheckTests
   L4Factoidal.OWL.TimeScopeTests
+  L4Factoidal.OWL.PatternLanguageTests
+  L4Factoidal.OWL.PatternFormTests
+  L4Factoidal.OWL.PatternReaderTests
+  L4Factoidal.OWL.PatternCheckTests
+  L4Factoidal.OWL.PatternScopeTests
   L4Factoidal.OWL.DatatypeCheck
   L4Factoidal.OWL.EntityTypingTests
   L4Factoidal.OWL.GlobalAnonymousTests

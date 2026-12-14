@@ -14,7 +14,8 @@ import L4Factoidal.OWL.NumericWitness
 import L4Factoidal.OWL.StringCheck
 import L4Factoidal.OWL.PrimitiveClashes
 import L4Factoidal.OWL.PrimitiveWitness
-import L4Factoidal.OWL.TimeMap
+import L4Factoidal.OWL.PatternMap
+import L4Factoidal.OWL.PatternCheck
 import L4Factoidal.OWL.TimeCheck
 import L4Factoidal.OWL.FloatingClashes
 import L4Factoidal.OWL.FloatingFacetCheck
@@ -26,7 +27,7 @@ inductive Evidence where
   | booleanModel | booleanConsequence
   | numericModel | numericClash | numericConsequence
   | primitiveClash | primitiveModel | floatingClash
-  | timeModel | timeClash
+  | timeModel | timeClash | patternClash
   | stringClash | stringConsequence
   | unknown
   deriving DecidableEq, Repr
@@ -34,7 +35,7 @@ inductive Evidence where
 def Evidence.answer : Evidence → Option Bool
   | .booleanModel | .booleanConsequence | .numericModel | .numericConsequence
   | .stringConsequence | .primitiveModel | .timeModel => some true
-  | .numericClash | .stringClash | .primitiveClash | .floatingClash | .timeClash => some false
+  | .numericClash | .stringClash | .primitiveClash | .floatingClash | .timeClash | .patternClash => some false
   | .unknown => none
 
 variable {V : Type} {D : DS.DatatypeMap V}
@@ -46,6 +47,7 @@ def Evidence.requires (D : DS.DatatypeMap V) : Evidence → Prop
   | .primitiveClash | .primitiveModel => DS.Primitive.Disjoint D
   | .floatingClash => ∃ e r, DS.Floating.Agrees D e r
   | .timeModel | .timeClash => ∃ e, DS.Time.Agrees D e
+  | .patternClash => Nonempty (DS.Pattern.Laws D)
   | .unknown => True
 
 /-- All current map requirements can hold simultaneously. Scope and
@@ -60,6 +62,7 @@ theorem Evidence.joint (ev : Evidence) (T : DS.Strings.Tags) :
     | exact p
     | exact ⟨_, _, DS.Time.floating_agreement T⟩
     | exact ⟨_, DS.Time.agrees T⟩
+    | exact ⟨DS.Time.pattern_laws T⟩
     | trivial
 
 def consistency (o : Ontology) : Evidence :=
@@ -73,6 +76,7 @@ def consistency (o : Ontology) : Evidence :=
   else if FloatingClashes.check o.axioms || FloatingFacetCheck.check o.axioms then .floatingClash
   else if TimeCheck.clash o.axioms then .timeClash
   else if TimeCheck.model o.axioms then .timeModel
+  else if PatternCheck.check o.axioms then .patternClash
   else .unknown
 
 def entailment (p q : Ontology) : Evidence :=
@@ -121,6 +125,8 @@ theorem consistency_sound (v : DS.Vocabulary D) {o : Ontology} {b : Bool}
       exact iff_of_false (by decide) (TimeCheck.clash_sound v a (by assumption))
     · obtain ⟨_, a⟩ := laws
       exact iff_of_true rfl (TimeCheck.model_sound v a (by assumption))
+    · obtain ⟨a⟩ := laws
+      exact iff_of_false (by decide) (PatternCheck.sound v a (by assumption))
 
 theorem entailment_sound (v : DS.Vocabulary D) {p q : Ontology} {b : Bool}
     (laws : (entailment p q).requires D) (h : (entailment p q).answer = some b) :

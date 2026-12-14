@@ -67,6 +67,20 @@ class StructuralCatalogue(unittest.TestCase):
         lines[i] = lines[i].replace('timeClash', 'timeModel')
         self.assertIn('evidence', self.errors([*lines, summary]))
 
+    def test_pattern_requires_its_own_facet_laws(self):
+        lines = self.lines.copy()
+        i = next(i for i, line in enumerate(lines) if ' InconsistencyTest ' in line)
+        lines[i] = lines[i].replace('StructuralCheck.Evidence.unknown',
+                                    'DatatypeCheck.Evidence.patternClash')
+        summary = 'OWL structural examples 1/103, 102 unknown, 0 wrong'
+        report = audit['reconcile_structural'](self.census, '\n'.join([*lines, summary]))
+        self.assertEqual(report['errors'], [])
+        self.assertEqual(report['correctByRequiredMap'], {'finite-pattern': 1})
+        for forged in ('StructuralCheck.Evidence.patternClash', 'DatatypeCheck.Evidence.patternModel'):
+            altered = lines.copy()
+            altered[i] = altered[i].replace('DatatypeCheck.Evidence.patternClash', forged)
+            self.assertIn('evidence', self.errors([*altered, summary]))
+
     def test_floating_rule_is_visible(self):
         lines = self.lines.copy()
         i = next(i for i, line in enumerate(lines) if ' InconsistencyTest ' in line)

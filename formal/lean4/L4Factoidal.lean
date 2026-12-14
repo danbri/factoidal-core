@@ -179,6 +179,11 @@ import L4Factoidal.OWL.TimeReaderTests
 import L4Factoidal.OWL.TimeCodeTests
 import L4Factoidal.OWL.TimeCheckTests
 import L4Factoidal.OWL.TimeScopeTests
+import L4Factoidal.OWL.PatternLanguageTests
+import L4Factoidal.OWL.PatternFormTests
+import L4Factoidal.OWL.PatternReaderTests
+import L4Factoidal.OWL.PatternCheckTests
+import L4Factoidal.OWL.PatternScopeTests
 import L4Factoidal.OWL.DatatypeCheck
 import L4Factoidal.OWL.EntityTypingTests
 import L4Factoidal.OWL.GlobalAnonymousTests
