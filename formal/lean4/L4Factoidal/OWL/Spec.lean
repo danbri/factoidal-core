@@ -29,6 +29,7 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * RLCollection defines the LIST premise of the RL/RDF rules.
 * MappingSpec relates an RDF graph to an ontology via includes,
   declarations, annotations, expression assignments and axiom matches.
+  MappingFamily determines declaration scope across resolved RDF documents.
   MappingNamed proves when a residual graph needs no expression steps.
 * ProfileConditions combines EL, QL and RL restrictions with the DL
   conditions on each input. PrefixSpec describes written declarations
@@ -61,6 +62,7 @@ import L4Factoidal.OWL.PatternMap
 import L4Factoidal.OWL.RdfBased.Conditions
 import L4Factoidal.OWL.RLCollection
 import L4Factoidal.OWL.MappingSpec
+import L4Factoidal.OWL.MappingFamily
 import L4Factoidal.OWL.MappingNamed
 import L4Factoidal.OWL.ProfileIdentification
 import L4Factoidal.OWL.ConformanceSpec
