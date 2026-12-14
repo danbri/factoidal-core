@@ -7,6 +7,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * DLImports combines source, typing and global restrictions for each
   resolved imports closure. See Struct.DL.Family.Conditions.
 * DirectSemantics interprets structural objects over arbitrary domains.
+* DirectConsequences relates subsumption and instance checking to
+  entailment, including the role of anonymous assignments.
 * InverseBound proves consequences of a range defined by an inverse
   maximum cardinality, including singleton nominal ranges.
 * NumericLexical gives the integer, decimal and rational grammars.
@@ -32,6 +34,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   MappingFamily determines declaration scope across resolved RDF documents.
   MappingFamilySemantics relates their structural identities to DL,
   the three OWL 2 profiles and a shared Direct interpretation.
+  MappingConformance specifies RDF/XML document and checker input
+  classes by quantifying over mapped families.
   MappingNamed proves when a residual graph needs no expression steps.
 * ProfileConditions combines EL, QL and RL restrictions with the DL
   conditions on each input. PrefixSpec describes written declarations
@@ -48,6 +52,7 @@ import L4Factoidal.OWL.StructuralSpec
 import L4Factoidal.OWL.StructuralArity
 import L4Factoidal.OWL.DLImports
 import L4Factoidal.OWL.DirectSemantics
+import L4Factoidal.OWL.DirectConsequences
 import L4Factoidal.OWL.InverseBound
 import L4Factoidal.OWL.DirectImports
 import L4Factoidal.OWL.NumericSupport
@@ -66,6 +71,7 @@ import L4Factoidal.OWL.RLCollection
 import L4Factoidal.OWL.MappingSpec
 import L4Factoidal.OWL.MappingFamily
 import L4Factoidal.OWL.MappingFamilySemantics
+import L4Factoidal.OWL.MappingConformance
 import L4Factoidal.OWL.MappingNamed
 import L4Factoidal.OWL.ProfileIdentification
 import L4Factoidal.OWL.ConformanceSpec
