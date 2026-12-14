@@ -103,6 +103,128 @@ class StructuralCatalogue(unittest.TestCase):
         self.assertIn('Wrong structural evidence', errors)
 
 
+class ProfileCatalogue(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.census = audit['audit'](audit['DEFAULT'])
+        r = subprocess.run([gate['PROBE'], *gate['JOBS']['profiles']], cwd=gate['LEAN'],
+                           capture_output=True, text=True)
+        if r.returncode not in (0, 1):
+            raise RuntimeError(r.stderr)
+        cls.lines = r.stdout.splitlines()
+        cls.rows = [(i, json.loads(line.removeprefix('PROFILE-UNIT ')))
+                    for i, line in enumerate(cls.lines) if line.startswith('PROFILE-UNIT ')]
+
+    def score(self, lines):
+        return audit['reconcile_profiles'](self.census, '\n'.join(lines))
+
+    def alter(self, i, row):
+        lines = self.lines.copy()
+        lines[i] = 'PROFILE-UNIT ' + json.dumps(row)
+        return self.score(lines)
+
+    def test_scores_and_provenance(self):
+        r = self.score(reversed(self.lines))
+        self.assertEqual(r['errors'], [])
+        self.assertEqual(r['unlabelled'], {'EL': [], 'QL': [], 'RL': ['RoleChainViolationLumen']})
+        self.assertEqual(r['comparisons'], {'same': 55, 'different': 0})
+        self.assertEqual(r['skipped'], {'fallback': 3, 'conflict': 2})
+        self.assertEqual(r['routes'], {'dl': 100, 'rdf': 290, 'functional': 23, **r['skipped']})
+        self.assertEqual(r['independentRoutes'], {**r['routes'], 'dl': 103, 'rdf': 287})
+        self.assertEqual(len(r['contexts']), 3)
+        self.assertEqual(r['headers'], {'strict': 51, 'tolerant': 51, 'invalid': 1})
+        for p in audit['PROFILES']:
+            group = self.census['profileIdentification'][p]
+            for key in ('corpus', 'independent'):
+                self.assertEqual(r[key][p]['total'], group['positive'] + group['negative'])
+                self.assertEqual(r['approved'][key][p]['total'], 355)
+
+    def test_replacement_and_bad_json(self):
+        (i, row), (_, other) = self.rows[:2]
+        errors = '\n'.join(self.alter(i, other)['errors'])
+        self.assertIn('Duplicate profile unit', errors)
+        self.assertIn('Missing profile unit', errors)
+        for invalid in ('', '[]', '{invalid', '{"id":"a","id":"b"}',
+                        json.dumps(row).replace('"iri":', '"iri":"x","iri":')):
+            with self.subTest(invalid=invalid):
+                bad = self.score([*self.lines, 'PROFILE-UNIT ' + invalid])
+                self.assertIn('Invalid PROFILE-UNIT', '\n'.join(bad['errors']))
+        for key in row:
+            with self.subTest(missing=key):
+                self.assertTrue(self.alter(i, {k: v for k, v in row.items() if k != key})['errors'])
+
+    def test_schema_and_identity(self):
+        i, row = self.rows[0]
+        for key, value in dict(id=self.rows[1][1]['id'], iri='urn:missing', headers='strict',
+                               route='bad', corpus=[0, False, False], functional=False,
+                               independent=[False, False], independentRoute='other', unexpected=True).items():
+            with self.subTest(key=key):
+                self.assertTrue(self.alter(i, {**row, key: value})['errors'])
+
+    def test_routes_and_headers(self):
+        for route, changes in [
+            ('dl', dict(corpus=[True] * 3)),
+            ('conflict', dict(corpus=[True] * 3)),
+            ('functional', dict(route='rdf')),
+            ('fallback', dict(route='functional')),
+            ('fallback', dict(functional=None)),
+            ('rdf', dict(route='undecided')),
+            ('rdf', dict(functional=[False] * 3)),
+        ]:
+            i, row = next(pair for pair in self.rows if pair[1]['route'] == route)
+            with self.subTest(route=route, changes=changes):
+                self.assertTrue(self.alter(i, {**row, **changes})['errors'])
+        i, row = next(pair for pair in self.rows if len(set(pair[1]['headers'])) == 2)
+        for headers in ([], ['invalid'], ['strict', 1], row['headers'][::-1]):
+            self.assertTrue(self.alter(i, dict(row, headers=headers))['errors'])
+
+    def test_comparisons_require_both_sources(self):
+        # A fallback cannot serve as both sides of a comparison.
+        i, row = next(pair for pair in self.rows if pair[1]['route'] == 'fallback')
+        bad = self.alter(i, dict(row, route='rdf', independentRoute='rdf'))
+        self.assertEqual(bad['comparisons']['same'], 56)
+        self.assertTrue(bad['errors'])
+        i, row = next(pair for pair in self.rows
+                      if pair[1]['route'] == 'rdf' and pair[1]['functional'] is not None)
+        bad = self.alter(i, dict(row, functional=[not b for b in row['functional']]))
+        self.assertEqual(bad['comparisons']['different'], 1)
+        self.assertTrue(bad['errors'])
+
+    def test_route_diagnostics(self):
+        for tag in ('PROFILE-CONTEXT ', 'PROFILE-FALLBACK '):
+            line = next(s for s in self.lines if s.startswith(tag))
+            self.assertTrue(self.score([*self.lines, line])['errors'])
+            self.assertTrue(self.score([s for s in self.lines if not s.startswith(tag)])['errors'])
+        self.assertTrue(self.score([s.replace('rdf to dl', 'rdf to unknown') for s in self.lines])['errors'])
+        i, row = next(pair for pair in self.rows if pair[1]['independent'] != pair[1]['corpus'])
+        self.assertTrue(self.alter(i, dict(row, independent=row['corpus']))['errors'])
+        i, row = next(pair for pair in self.rows if pair[1]['route'] == 'rdf')
+        bad = self.alter(i, dict(row, corpus=None, independent=None,
+                                 route='undecided', independentRoute='undecided'))
+        self.assertEqual(bad['corpus']['EL']['undecided'], 1)
+        self.assertEqual(bad['independent']['EL']['total'], 418)
+        self.assertTrue(bad['errors'])
+
+    def test_polarity_and_independent_reading(self):
+        i, row = next(pair for pair in self.rows if pair[1]['route'] == 'rdf'
+                      and pair[1]['functional'] is None
+                      and self.census['cases'][pair[1]['iri']]['units'] == ['ConsistencyTest'])
+        opposite = [not b for b in row['corpus']]
+        bad = self.alter(i, dict(row, independent=opposite))
+        self.assertIn('without a conclusion', '\n'.join(bad['errors']))
+        bad = self.alter(i, dict(row, corpus=opposite, independent=opposite))
+        self.assertIn('summary', '\n'.join(bad['errors']))
+        self.assertNotEqual(bad['corpus'], self.score(self.lines)['corpus'])
+
+    def test_summaries(self):
+        for line in self.lines:
+            if line.startswith(('all.rdf ProfileIdentificationTest', 'all.rdf profile verdicts',
+                                'PROFILE EXPECTATIONS', 'UNLABELLED ')):
+                with self.subTest(line=line):
+                    self.assertTrue(self.score([*self.lines, line])['errors'])
+                    self.assertTrue(self.score([s for s in self.lines if s != line])['errors'])
+
+
 class CheckedCatalogue(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

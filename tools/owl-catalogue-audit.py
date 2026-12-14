@@ -10,11 +10,14 @@ The JSON includes every case IRI, its original identifier, labels in both
 directions and contributing catalogues. Exit 1 on drift from the pinned
 inventory. The separate reconcile_checked(census, log_text) function verifies
 each checked Direct DL row against the inventory and recomputes the counts.
+reconcile_profiles(census, log_text) checks profile units, syntax provenance
+and labelled scores from --profile-id all.rdf.
 Use --structural-log PATH to check the independent Functional-Style Syntax
 run by case IRI and task. Use - for standard input.
 """
 import argparse
 import json
+import re
 import sys
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -61,6 +64,29 @@ def fields(node):
     return sorted((n.tag, sorted(n.attrib.items()), n.text or '') for n in node)
 
 
+def _fixture_header(text):
+    """Inventory the simple prefix blocks in this export (Structural §3.7).
+
+    Only the pinned ASCII names and HTTP IRIs are in scope. Stop on a new
+    header shape so the audit cannot silently misclassify further syntax.
+    """
+    bindings = {'owl': O[1:-1], 'rdf': R[1:-1],
+                'rdfs': 'http://www.w3.org/2000/01/rdf-schema#',
+                'xsd': 'http://www.w3.org/2001/XMLSchema#'}
+    result = 'strict'
+    prefix = re.compile(r'\s*Prefix\s*\(\s*([A-Za-z]*)\s*:\s*=\s*<(https?://[^<>\s]+)>\s*\)')
+    pos = 0
+    while match := prefix.match(text, pos):
+        name, iri = match.groups()
+        if name in bindings and result != 'invalid':
+            result = 'tolerant' if bindings[name] == iri else 'invalid'
+        bindings[name] = iri
+        pos = match.end()
+    if not re.match(r'\s*Ontology\s*\(', text[pos:]):
+        raise ValueError(f'Unrecognised functional header near {text[pos:pos + 40]!r}')
+    return result
+
+
 def read(path):
     root = ET.parse(path)
     errors = []
@@ -87,6 +113,22 @@ def read(path):
                 else:
                     errors.append(f'{ident} repeated {key} in {values}')
         row['units'] = sorted(set(row['type']).intersection(TYPES.values()))
+        if IDENTIFICATION in row['type']:
+            roles = ['Premise']
+            if 'PositiveEntailmentTest' in row['type']:
+                roles.append('Conclusion')
+            if 'NegativeEntailmentTest' in row['type']:
+                roles.append('NonConclusion')
+            for syntax, stem in [('FUNCTIONAL', 'fs'), ('RDFXML', 'rdfXml')]:
+                if syntax not in row['normativeSyntax']:
+                    continue
+                docs = [(role, n.text or '') for role in ('Premise', 'Conclusion', 'NonConclusion', 'Input')
+                        for n in node.findall(T + stem + role + 'Ontology')]
+                found = [role for role, _ in docs]
+                if found != roles and not (found == ['Input'] and roles == ['Premise'] and stem == 'rdfXml'):
+                    errors.append(f'{ident} expected {syntax} documents {roles}, got {found}')
+                if stem == 'fs':
+                    row['fsHeaders'] = [_fixture_header(text) for _, text in docs]
         if set(row['type']).difference(TYPES.values(), [IDENTIFICATION]):
             errors.append(f"{ident} unknown type in {row['type']}")
     for node in root.findall(O + 'NegativePropertyAssertion'):
@@ -227,6 +269,185 @@ def _unique_fields(pairs):
     if len(fields) != len(pairs):
         raise ValueError('duplicate JSON field')
     return fields
+
+
+def _check_route(case, route, vector, fs):
+    rdf = 'RDFXML' in case['normativeSyntax']
+    if route == 'rdf':
+        valid = rdf and vector is not None
+    elif route in ('fallback', 'functional'):
+        valid = fs is not None and rdf == (route == 'fallback') and vector == fs
+    elif route in ('dl', 'conflict'):
+        valid = vector == [False] * len(PROFILES) and (route == 'dl' or rdf)
+    else:
+        valid = route == 'undecided' and vector is None
+    if not valid:
+        raise ValueError(f"Invalid profile route {route!r} or verdicts for {case['id']}")
+
+
+def _profile_unit(line, expected):
+    if not line.startswith('PROFILE-UNIT '):
+        raise ValueError('missing space after PROFILE-UNIT')
+    row = json.loads(line[len('PROFILE-UNIT '):], object_pairs_hook=_unique_fields)
+    keys = {'iri', 'id', 'corpus', 'independent', 'functional', 'route', 'independentRoute', 'headers'}
+    if not isinstance(row, dict) or set(row) != keys:
+        raise ValueError('expected exactly the profile unit fields')
+    iri = row['iri']
+    if not isinstance(iri, str) or iri not in expected:
+        raise ValueError(f'Unexpected profile unit {iri!r}')
+    case = expected[iri]
+    if row['id'] != case['id']:
+        raise ValueError(f'Profile identifier differs from catalogue for {iri}')
+    for key in ('corpus', 'independent', 'functional'):
+        v = row[key]
+        if v is not None and (not isinstance(v, list) or len(v) != len(PROFILES)
+                              or not all(type(b) is bool for b in v)):
+            raise ValueError(f'Invalid {key} verdicts for {iri}')
+    headers = row['headers']
+    if (not isinstance(headers, list)
+            or any(h not in ('strict', 'tolerant', 'invalid', 'unread') for h in headers)
+            or headers != case.get('fsHeaders', [])):
+        raise ValueError(f'Functional headers differ from catalogue for {iri}')
+
+    has_fs = 'FUNCTIONAL' in case['normativeSyntax']
+    fs, corpus, route = row['functional'], row['corpus'], row['route']
+    # All normative FS documents in the pinned export have a complete FS
+    # reading, even when a preceding DL or RDF check rejects the input.
+    if has_fs != (fs is not None) or has_fs != bool(headers):
+        raise ValueError(f'Functional reading differs from catalogue coverage for {iri}')
+    _check_route(case, route, corpus, fs)
+    _check_route(case, row['independentRoute'], row['independent'], fs)
+    has_goal = any(t in case['type'] for t in ('PositiveEntailmentTest', 'NegativeEntailmentTest'))
+    if not has_goal and (row['independent'] != corpus or row['independentRoute'] != route):
+        raise ValueError(f'Independent reading differs without a conclusion for {iri}')
+    return row
+
+
+def reconcile_profiles(census, log_text):
+    """Recompute profile scores and paired syntax comparisons by catalogue IRI.
+
+    A disagreement with a label counts as a failure in the score. Only a
+    discrepancy in the inventory or reporting is an audit error.
+    """
+    expected = {iri: c for iri, c in census['cases'].items() if IDENTIFICATION in c['type']}
+    errors = list(census['errors'])
+    ids = {c['id'] for c in expected.values()}
+    if not expected or len(ids) != len(expected):
+        errors.append('Empty profile selection or duplicate catalogue identifier')
+    lines = [line.strip() for line in log_text.splitlines()]
+    rows = {}
+    for n, line in enumerate(lines, 1):
+        if not line.startswith('PROFILE-UNIT'):
+            continue
+        try:
+            row = _profile_unit(line, expected)
+        except ValueError as exc:
+            errors.append(f'Invalid PROFILE-UNIT line {n} ({exc})')
+            continue
+        iri = row['iri']
+        if iri in rows:
+            errors.append(f'Duplicate profile unit {iri}')
+        else:
+            rows[iri] = row
+    for iri in sorted(expected.keys() - rows.keys()):
+        errors.append(f'Missing profile unit {iri}')
+
+    routes, independent_routes, headers, skipped = Counter(), Counter(), Counter(), Counter()
+    contexts = {}
+    same, different = 0, 0
+    wanted = []
+    for iri, row in rows.items():
+        routes[row['route']] += 1
+        independent_routes[row['independentRoute']] += 1
+        headers.update(row['headers'])
+        if row['route'] != row['independentRoute']:
+            contexts[row['id']] = [row['route'], row['independentRoute']]
+            wanted.append(f"PROFILE-CONTEXT {row['id']}: {row['route']} to {row['independentRoute']}")
+        if row['route'] == 'fallback':
+            wanted.append(f"PROFILE-FALLBACK {row['id']}")
+        if not {'RDFXML', 'FUNCTIONAL'}.issubset(expected[iri]['normativeSyntax']):
+            continue
+        if row['route'] != 'rdf':
+            skipped[row['route']] += 1
+        elif row['corpus'] == row['functional']:
+            same += 1
+        else:
+            different += 1
+            wanted.append(f"PROFILE-SYNTAX-DISAGREE {row['id']}: RDF graph {json.dumps(row['corpus'])}, "
+                          f"functional-style documents {json.dumps(row['functional'])} (EL, QL, RL)")
+    wanted.append('all.rdf profile verdicts, RDF graph against functional-style documents: '
+                  f'{same} same, {different} different')
+
+    def score(outcomes):
+        counts = Counter(outcomes)
+        return dict(total=sum(counts.values()), **{k: counts[k] for k in ('pass', 'fail', 'undecided')})
+
+    def summary(label, counts):
+        wanted.append(('{label}: {pass} pass, {fail} fail, {undecided} undecided '
+                       '(out of {total})').format(label=label, **counts))
+
+    views = ('corpus', 'independent')
+    scores = {key: {} for key in views}
+    approved = {key: {} for key in views}
+    unlabelled, conflicts = {}, {}
+    for i, profile in enumerate(PROFILES):
+        unlabelled[profile], conflicts[profile] = [], []
+        labelled = []
+        for iri, case in expected.items():
+            positive = profile in case['profile']
+            negative = profile in case['negative'].get('profile', [])
+            label = f"{case['id']} [profile {profile}]"
+            if positive == negative:
+                (conflicts if positive else unlabelled)[profile].append(case['id'])
+                wanted.append(('CONFLICT ' if positive else 'UNLABELLED ') + label)
+                if positive:
+                    errors.append(f'Contradictory profile labels for {label}')
+                continue
+            outcomes = {}
+            for key in views:
+                vector = rows.get(iri, {}).get(key)
+                outcomes[key] = ('undecided' if vector is None else
+                                 'pass' if vector[i] == positive else 'fail')
+            if outcomes['corpus'] == 'fail':
+                detail = 'out, annotation in' if positive else 'in, annotation out'
+                wanted.append(f'FAIL {label}: verdict {detail}')
+            elif outcomes['corpus'] == 'undecided':
+                wanted.append(f'UNDECIDED {label}')
+            labelled.append((positive, 'Approved' in case['status'], outcomes))
+        for key in views:
+            scores[key][profile] = score(u[key] for _, _, u in labelled)
+            approved[key][profile] = score(u[key] for _, ok, u in labelled if ok)
+        title = f'all.rdf ProfileIdentificationTest {profile}'
+        for positive, name in ((True, 'in'), (False, 'out')):
+            summary(f'{title} [annotated {name}]',
+                    score(u['corpus'] for p, _, u in labelled if p == positive))
+        summary(title, scores['corpus'][profile])
+
+    total = sum(s['total'] for s in scores['corpus'].values())
+    missing = sum(map(len, unlabelled.values()))
+    conflicting = sum(map(len, conflicts.values()))
+    wanted.append(f'PROFILE EXPECTATIONS all.rdf: {total} labelled, {missing} unlabelled, '
+                  f'{conflicting} conflicting')
+    markers = ('all.rdf ProfileIdentificationTest', 'all.rdf profile verdicts',
+               'PROFILE EXPECTATIONS', 'PROFILE-SYNTAX-DISAGREE', 'UNLABELLED ', 'CONFLICT ')
+    actual = Counter(line for line in lines if line.startswith(markers))
+    for line in lines:
+        if line.startswith(('PROFILE-FALLBACK', 'UNDECIDED ')):
+            key, _, reason = line.partition(': ')
+            actual[key if reason else line + ' (missing reason)'] += 1
+        elif line.startswith('PROFILE-CONTEXT'):
+            m = re.fullmatch(r'(PROFILE-CONTEXT .+?: \w+ to \w+)(?: .*)?', line)
+            actual[m[1] if m else line] += 1
+        elif line.startswith('FAIL '):
+            actual[line.partition('; rejected: ')[0]] += 1
+    required = Counter(wanted)
+    for line in sorted(required.keys() | actual.keys()):
+        if required[line] != actual[line]:
+            errors.append(f'Profile summary or diagnostic mismatch ({actual[line]} reported): {line}')
+    return dict(**scores, approved=approved, unlabelled=unlabelled, conflicts=conflicts,
+                comparisons=dict(same=same, different=different), skipped=dict(skipped),
+                routes=dict(routes), independentRoutes=dict(independent_routes),
+                contexts=contexts, headers=dict(headers), errors=errors)
 
 
 def reconcile_structural(census, log_text):

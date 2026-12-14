@@ -108,9 +108,20 @@ def summarise(out, census):
     scores['species'] = counts(logs['species'], 'all.rdf species', ordinary + ['local-override'], cat['cases'])
     for suffix, key, n in [('', 'premise', 60), (' [conclusion]', 'goal', 17)]:
         scores[f'fs-agreement-{key}'] = counts(logs['species'], 'all.rdf fs-rdfxml agreement' + suffix, ordinary, n)
-    for p, f in census['profileIdentification'].items():
-        scores[f'profile-{p}'] = counts(logs['profiles'], f'all.rdf ProfileIdentificationTest {p}',
-                                        ['pass', 'fail', 'undecided'], f['positive'] + f['negative'])
+    profiles = INVENTORY['reconcile_profiles'](census, logs['profiles'])
+    write_json(out / 'profiles.json', profiles)
+    require(not profiles['errors'], str(profiles['errors'][:5]))
+    comparisons = profiles['comparisons']
+    skipped = sum(profiles['skipped'].values())
+    total = sum(comparisons.values()) + skipped
+    require(total == 60, 'Unexpected number of paired normative syntaxes')
+    scores['profile-pairs'] = {'pass': comparisons['same'], 'fail': comparisons['different'],
+                               'skip': skipped, 'total': total}
+    bad = comparisons['different'] + sum(s['fail'] + s['undecided'] for s in profiles['corpus'].values())
+    require(codes['profiles'] == int(bad > 0), 'Profile exit code disagrees with catalogue')
+    for p in census['profileIdentification']:
+        scores[f'profile-{p}'] = profiles['corpus'][p]
+        scores[f'independent-{p}'] = profiles['independent'][p]
         scores[f'closure-{p}'] = counts(logs['closure'], f'profile-{p}.rdf', ordinary,
                                         census['scopes'][p]['all']['units'])
     one(logs['profiles'], r'^PROFILE EXPECTATIONS all.rdf: 1253 labelled, 1 unlabelled, 0 conflicting$')
@@ -168,6 +179,9 @@ def main():
 FLOORS = {
     'checked': 45, 'checked-approved': 36, 'species': 488,
     'profile-EL': 403, 'profile-QL': 408, 'profile-RL': 411,
+    # Without premise vocabulary in the conclusion. Keep both sets of scores.
+    'independent-EL': 401, 'independent-QL': 408, 'independent-RL': 409,
+    'profile-pairs': 55,
     'closure-EL': 118, 'closure-QL': 87, 'closure-RL': 126, 'closure-all': 560,
     'maxqc': 2, 'experimental-direct': 410, 'experimental-all': 697, 'experimental-approved': 350,
     'rdf': 203, 'rdf-approved': 156, 'balanced': 266, 'balanced-approved': 218,
@@ -187,6 +201,8 @@ def evaluate(out, report, regression):
             incomplete.append(label)
         if ok < FLOORS[label] or any(score.get(f, 0) for f in ('wrong', 'error', 'unsupported', 'undecided')):
             regressions.append(label)
+    if scores['profile-pairs']['fail']:
+        regressions.append('cross-syntax profile disagreement')
     if report['experimentalRefutationAll']['unchecked']:
         incomplete.append('unchecked refutations')
     if report['experimentalApprovedWithoutRequiredModel']:

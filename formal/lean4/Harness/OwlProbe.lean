@@ -186,7 +186,8 @@ import L4Factoidal.OWL.FunctionalSyntax
 import L4Factoidal.OWL.SyntaxDL
 import L4Factoidal.OWL.OwlXml
 import L4Factoidal.OWL.RdfBased.Clash
-import L4Factoidal.OWL.Profiles
+import L4Factoidal.OWL.ProfileRefinement
+import L4Factoidal.OWL.PrefixRefinement
 import L4Factoidal.OWL.StructureFromRdf
 import L4Factoidal.OWL.RdfBased.Balanced
 import L4Factoidal.RDF.Isomorphism
@@ -2788,83 +2789,156 @@ tests/local-overrides/ and close {issue}"
 
 /-! ## Profile identification (`--profile-id`)
 
-OWL 2 Conformance §3.2.6. Only explicit positive or negative profile
-assertions supply an expected result. Record missing metadata separately.
-The built-in engine checks both conditions for a profile.
+Conformance §3.2.6 concerns every input. Check the profile restrictions
+separately on each axiom closure. In particular, a conclusion must not
+supply an omitted EL range to a premise, or conversely.
 
-1. the case's documents are an OWL 2 DL ontology (`SyntaxDL`, the
-   verdict `--species` scores), because every profile is a subset of
-   OWL 2 DL; and
-2. the axioms of the premise with its imports and of the conclusion
-   (`Struct.FromRdf.ontologyOfGraph`, the reverse mapping of OWL 2
-   Mapping to RDF Graphs section 3) are in the profile's grammar
-   (`OWL.Profiles.inEL`, `inQL`, `inRL`; `Profiles.inRL_iff` proves the RL
-   checker accepts exactly the RL grammar).
+The catalogue score keeps the species probe's convention of allowing
+premise vocabulary in the conclusion. Each PROFILE-UNIT also reports the
+result with independent typing contexts. Both are diagnostics. SyntaxDL
+is an incomplete DL filter and the reverse mapping drops annotations.
+A real FS reading checks its annotations. Report prefix declarations
+separately from profile restrictions on the resulting structural objects.
+Only compare readings when both syntaxes were supplied and actually read. -/
 
-A graph the reverse mapping cannot read is judged from the case's
-functional-style documents when it has them (`New-Feature-Rational-002`
-and `-003`: the RDF/XML premise ends a list with the RDF namespace IRI
-where `rdf:nil` is meant) and is otherwise `undecided`, never a verdict.
-For a case with a functional-style premise the same three checkers are
-also run on the functional-style documents as parsed (no RDF graph in
-between), and a difference between the two readings is printed as
-`PROFILE-SYNTAX-DISAGREE`: that is the test of the reverse mapping. -/
+section ProfileInputs
+open L4Factoidal.OWL L4Factoidal.OWL.Profiles L4Factoidal.JSON
 
 def profileNames : List String := ["EL", "QL", "RL"]
 
-/-- The three verdicts over an ontology, in the order of
-`profileNames`, each with the axiom kinds its checker rejects. -/
-def profileVerdictsOf (o : L4Factoidal.OWL.Struct.Ontology) : List (Bool × List String) :=
-  open L4Factoidal.OWL.Profiles in
-  [(inEL o, rejectedAxioms elAxiom o ++
+abbrev ProfileVerdicts := List (Bool × List String)
+
+def profileVerdictsOf (o : Struct.Ontology) : ProfileVerdicts :=
+  let verdict (p : Profile) (why : List String) :=
+    (p.check o [o], why ++ if p.checkAnnotations o then [] else ["annotation"])
+  [verdict .el (rejectedAxioms elAxiom o ++
       (if elRangeRestrictionOk o.axioms then [] else ["range restriction with a property chain (2.2.6)"])),
-   (inQL o, rejectedAxioms qlAxiom o),
-   (inRL o, rejectedAxioms rlAxiom o)]
+   verdict .ql (rejectedAxioms qlAxiom o),
+   verdict .rl (rejectedAxioms rlAxiom o)]
 
-/-- `.ok` = the three verdicts with reasons; `.error` = undecided. -/
-def judgeProfiles (cat : Catalog) (c : Case) : Except String (List (Bool × List String)) :=
-  match speciesDocs cat c with
-  | .error e => .error e
-  | .ok d =>
-      let viols :=
-        if d.functional then
-          L4Factoidal.OWL.SyntaxDL.speciesViolationsFunctional d.pDoc d.hasConclusion d.uMerged
-        else
-          L4Factoidal.OWL.SyntaxDL.speciesViolations d.pDoc d.pMerged d.hasConclusion d.cDoc
-            d.uMerged (some d.available)
-      if !viols.isEmpty then
-        .ok (profileNames.map fun _ => (false, ["not an OWL 2 DL ontology: " ++ viols.headD ""]))
-      else
-        match L4Factoidal.OWL.Struct.FromRdf.ontologyOfGraph d.uMerged with
-        | .ok o => .ok (profileVerdictsOf o)
-        | .error e =>
-            -- The RDF graph cannot be read as axioms. A case that also has
-            -- functional-style documents is judged from those (they are a
-            -- normative syntax of the same ontology); otherwise undecided.
-            match c.fsPremiseText.bind L4Factoidal.OWL.FS.parseOntology with
-            | none => .error s!"reverse mapping: {e}"
-            | some p =>
-                match (c.fsConclusionText <|> c.fsNonConclusionText) with
-                | none => .ok (profileVerdictsOf p)
-                | some t =>
-                    match L4Factoidal.OWL.FS.parseOntology t with
-                    | none => .error s!"reverse mapping: {e}"
-                    | some q => .ok (profileVerdictsOf { p with axioms := p.axioms ++ q.axioms })
+/-- Combine decisions, never axiom lists. -/
+def profilePair (p : Struct.Ontology) (q : Option Struct.Ontology) : ProfileVerdicts :=
+  let a := profileVerdictsOf p
+  match q with
+  | none => a
+  | some o => List.zipWith (fun x y =>
+      (x.1 && y.1, x.2 ++ y.2.map ("conclusion: " ++ ·))) a (profileVerdictsOf o)
 
-/-- The verdicts from the functional-style documents as parsed. `none`
-when the case has no functional-style premise or it is outside the
-reader's grammar. -/
-def judgeProfilesFs (c : Case) : Option (List Bool) :=
-  match c.fsPremiseText.bind L4Factoidal.OWL.FS.parseOntology with
-  | none => none
-  | some p =>
-      let cTxt := c.fsConclusionText <|> c.fsNonConclusionText
-      match cTxt with
-      | none => some ((profileVerdictsOf p).map (·.1))
-      | some t =>
-          match L4Factoidal.OWL.FS.parseOntology t with
-          | none => none
-          | some q => some ((profileVerdictsOf { p with axioms := p.axioms ++ q.axioms }).map (·.1))
+private def needsConclusion (c : Case) : Bool :=
+  c.conclusion.isSome || c.nonConclusion.isSome || c.fsConclusionText.isSome ||
+  c.fsNonConclusionText.isSome || c.owlXmlConclusion.isSome || c.owlXmlNonConclusion.isSome ||
+  c.types.contains "PositiveEntailmentTest" || c.types.contains "NegativeEntailmentTest"
+
+/-- Only complete normative FS inputs. This reader does not resolve FS imports. -/
+def judgeProfilesFs (c : Case) : Option ProfileVerdicts := do
+  guard (c.normSyntax.contains "FUNCTIONAL")
+  let p ← c.fsPremiseText.bind FS.parseOntology
+  guard p.imports.isEmpty
+  if !needsConclusion c then return profilePair p none
+  let q ← (c.fsConclusionText <|> c.fsNonConclusionText).bind FS.parseOntology
+  guard q.imports.isEmpty
+  return profilePair p (some q)
+
+private def profileHeaders (c : Case) : List String :=
+  if !c.normSyntax.contains "FUNCTIONAL" then [] else
+  [c.fsPremiseText, c.fsConclusionText, c.fsNonConclusionText].filterMap id |>.map fun t =>
+    match FS.Prefix.extract t with
+    | none => "unread"
+    | some ds => if FS.Prefix.check .strict ds then "strict"
+                 else if FS.Prefix.check .tolerant ds then "tolerant" else "invalid"
+
+/-- In catalogue mode only, supply named entity types to the reader.
+Do not even index blank nodes from the premise in a conclusion. -/
+private def profileConclusion (premise goal : Graph) : Except String Struct.Ontology := do
+  let types := premise.filter fun t =>
+    match t.s, t.o with
+    | .iri _, .iri _ => t.p.val == Struct.FromRdf.rdfTypeS
+    | _, _ => false
+  let ctx := Struct.FromRdf.Ctx.ofGraph (types ++ goal)
+  let axs ← Struct.FromRdf.axiomsLoop ctx (ctx.units goal) goal #[]
+  return { axioms := axs.toList }
+
+private def rdfProfileInputs (d : SpeciesDocs) (goal : Graph)
+    (independent : Bool) : Except String ProfileVerdicts := do
+  let p ← Struct.FromRdf.ontologyOfGraph d.pMerged
+  if !d.hasConclusion then return profilePair p none
+  let q ← if independent then Struct.FromRdf.ontologyOfGraph goal
+          else profileConclusion d.pMerged goal
+  return profilePair p (some q)
+
+inductive ProfileRoute where
+  | rdf | functional | fallback | dl | conflict | undecided
+  deriving BEq
+
+def ProfileRoute.label : ProfileRoute → String
+  | .rdf => "rdf"
+  | .functional => "functional"
+  | .fallback => "fallback"
+  | .dl => "dl"
+  | .conflict => "conflict"
+  | .undecided => "undecided"
+
+structure ProfileReading where
+  route : ProfileRoute
+  result : Except String ProfileVerdicts
+  detail : String
+
+private def readProfile (d : SpeciesDocs) (goal : Graph) (fs : Option ProfileVerdicts)
+    (independent : Bool) : ProfileReading :=
+  let reject (r : ProfileRoute) (why : String) : ProfileReading :=
+    ⟨r, .ok (profileNames.map fun _ => (false, [why])), why⟩
+  let issues :=
+    if d.functional then
+      SyntaxDL.speciesViolationsFunctional d.pDoc d.hasConclusion
+        (if independent then goal else d.uMerged)
+    else if independent && d.hasConclusion then
+      SyntaxDL.speciesViolations d.pDoc d.pMerged false [] [] (some d.available) ++
+      (SyntaxDL.speciesViolations d.cDoc goal false [] [] (some d.available)).map
+        (fun msg => "conclusion: " ++ (msg.drop "premise: ".length).toString)
+    else
+      SyntaxDL.speciesViolations d.pDoc d.pMerged d.hasConclusion d.cDoc d.uMerged (some d.available)
+  if let h :: _ := issues then reject .dl ("DL filter: " ++ h)
+  else if d.functional then
+    match fs with
+    | some vs => ⟨.functional, .ok vs, ""⟩
+    | none => ⟨.undecided, .error "no complete functional-style reading", ""⟩
+  else if Struct.FromRdf.domainRangeConflict d.pMerged || Struct.FromRdf.domainRangeConflict goal then
+    reject .conflict "conflicting declarations for an RDF domain or range"
+  else
+    match rdfProfileInputs d goal independent with
+    | .ok vs => ⟨.rdf, .ok vs, ""⟩
+    | .error e =>
+      match fs with
+      | some vs => ⟨.fallback, .ok vs, s!"reverse mapping: {e}"⟩
+      | none => ⟨.undecided, .error s!"reverse mapping: {e}", e⟩
+
+private def profileReadings (cat : Catalog) (c : Case) (fs : Option ProfileVerdicts) :
+    Except String (ProfileReading × ProfileReading) := do
+  let d ← speciesDocs cat c
+  if !d.hasConclusion && needsConclusion c then throw "missing conclusion"
+  if !d.functional && d.hasConclusion && (c.conclusion <|> c.nonConclusion).isNone then
+    throw "incomplete RDF/XML inputs"
+  let goal ← loadImports cat.imports d.available d.cDoc [] (d.available.length + 1)
+  let read (independent : Bool) :=
+    let r := readProfile d goal fs independent
+    if r.route == .functional && (c.premise <|> c.inputOntology).isSome then
+      { r with route := .fallback, detail := (rdfXmlPremiseDefect? c).getD "RDF/XML parse failure" }
+    else r
+  let corpus := read false
+  return (corpus, if d.hasConclusion then read true else corpus)
+
+private def profileRecord (c : Case) (corpus independent : ProfileReading)
+    (fs : Option ProfileVerdicts) : Json :=
+  let encode (r : Option ProfileVerdicts) := match r with
+    | none => Json.null
+    | some vs => Json.array (vs.map (Json.bool ·.1))
+  .object [("iri", .string c.iri), ("id", .string c.id), ("route", .string corpus.route.label),
+    ("independentRoute", .string independent.route.label),
+    ("corpus", encode corpus.result.toOption), ("independent", encode independent.result.toOption),
+    ("functional", encode fs), ("headers", .array ((profileHeaders c).map Json.string))]
+
+end ProfileInputs
+
 
 structure ProfScore where
   pass : Nat := 0
@@ -2887,7 +2961,16 @@ def runProfileId (name : String) (cat : Catalog) (verbose : Bool) : IO Nat := do
   let mut bad := 0
   for c in cat.cases do
     if c.types.contains "ProfileIdentificationTest" then
-      let r := judgeProfiles cat c
+      let fsReading := judgeProfilesFs c
+      let (corpus, independent) := match profileReadings cat c fsReading with
+        | .ok pair => pair
+        | .error e => let u : ProfileReading := ⟨.undecided, .error e, e⟩; (u, u)
+      let r := corpus.result
+      if corpus.route == .fallback then
+        IO.println s!"PROFILE-FALLBACK {c.id}: {corpus.detail}"
+      if independent.route != corpus.route then
+        IO.println s!"PROFILE-CONTEXT {c.id}: {corpus.route.label} to {independent.route.label} {independent.detail}"
+      IO.println s!"PROFILE-UNIT {(profileRecord c corpus independent fsReading).toString}"
       let mut k := 0
       for pn in profileNames do
         let facet := c.facet "profile" pn
@@ -2930,17 +3013,14 @@ def runProfileId (name : String) (cat : Catalog) (verbose : Bool) : IO Nat := do
               (scoresIn, scoresOut) := split f k scoresIn scoresOut
               bad := bad + 1
         k := k + 1
-      match r, judgeProfilesFs c with
-      | .ok vs, some fs =>
-          if vs.map (·.1) == fs then fsSame := fsSame + 1
+      match corpus.route, r, fsReading with
+      | .rdf, .ok vs, some fs =>
+        if c.normSyntax.contains "RDFXML" then
+          if vs.map (·.1) == fs.map (·.1) then fsSame := fsSame + 1
           else
-            -- A case that is not OWL 2 DL has no profile whatever its axioms.
-            if vs.all (fun v => v.2.any (·.startsWith "not an OWL 2 DL")) then fsSame := fsSame + 1
-            else
-              fsDiff := fsDiff + 1
-              IO.println s!"PROFILE-SYNTAX-DISAGREE {c.id}: RDF graph {vs.map (·.1)}, \
-functional-style documents {fs} (EL, QL, RL)"
-      | _, _ => pure ()
+            fsDiff := fsDiff + 1
+            IO.println s!"PROFILE-SYNTAX-DISAGREE {c.id}: RDF graph {vs.map (·.1)}, functional-style documents {fs.map (·.1)} (EL, QL, RL)"
+      | _, _, _ => pure ()
   let mut k := 0
   for pn in profileNames do
     IO.println (ProfScore.line s!"{name} ProfileIdentificationTest {pn} [annotated in]" (scoresIn.getD k {}))
