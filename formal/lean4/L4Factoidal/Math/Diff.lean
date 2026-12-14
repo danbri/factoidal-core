@@ -119,10 +119,10 @@ decreasing_by
     simp_wf <;>
       first
       | omega
-      | (match goal with
-         | h : _ ∈ _ |- _ =>
-           have hlt := List.sizeOf_lt_of_mem h
-           omega)
+      | (apply Nat.lt_trans
+         · apply List.sizeOf_lt_of_mem
+           assumption
+         · omega)
       | (simp_all <;> omega)
 
 def diffList (x : String) : List Expr → List Expr
