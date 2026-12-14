@@ -48,23 +48,16 @@ Two readings of the specification text, stated so they can be changed:
 connect the executable tests to its propositions, including the conditions
 on vocabulary, declarations, property expressions, ranges and literals.
 
-The data-range checker for the three profiles is characterised by
-`drOk_iff` against the inductive grammar `RangeOk`.
-For OWL 2 RL the grammar of section 4.2 is also written as inductive
-relations (`RL.Sub`, `RL.Super`, `RL.Equiv`, `RL.AxiomOk`), one
-constructor per production alternative, and the checker is proved to
-accept exactly that grammar: `rlSub_iff`, `rlSuper_iff`, `rlEquiv_iff`,
-`rlAxiom_iff`, and for a whole ontology `inRL_iff`. So an ontology the
-RL checker accepts has only axioms of the RL grammar, and every ontology
-of the RL grammar is accepted. EL and QL have the same statement for
-their class expressions (`elCE_iff`, `qlSub_iff`, `qlSuper_iff`), and
-for the `SubClassOf` axioms of an accepted ontology (`inEL_subClassOf`,
-`inQL_subClassOf`); their axiom checkers as a whole are tested, not
-proved against a second statement of the grammar.
-
-No `sorry`, no `axiom`, no `native_decide`, no `partial`.
+The data-range checker is characterised by `drOk_iff`. EL, QL and
+RL have position-specific class expression equivalences. The RL
+axiom and document checks have proofs below. See ProfileELRefinement,
+ProfileQLRefinement and ProfileELRangeRefinement for the other axiom
+and range checks. The input axioms must cover the relevant closure.
+Document identity, annotations and the OWL 2 DL conditions are
+separate obligations in ProfileConditions.
 -/
 import L4Factoidal.OWL.ProfileSpec
+import L4Factoidal.OWL.StructuralComparison
 import L4Factoidal.OWL.Structure
 
 namespace L4Factoidal.OWL.Profiles
@@ -251,57 +244,9 @@ ObjectPropertyChain( OP1 ... OPn ) OP )` and Ax imposes a range
 restriction to some class expression CE on OP then Ax MUST impose a
 range restriction to CE on OPn."
 
-Structural equivalence of a class expression is independent of the
-enumeration of the operands of an intersection (OWL 2 Structural
-Specification, Structural Equivalence). Keep the order of data property arguments. Literal
-text is a field, so it cannot change the structure of the expression. -/
-
-/-- Structural keys for the EL fragment. The datatype whitelist in
-`elCE` already excludes directional literals. -/
-inductive ELRangeKey where
-  | cls (iri : String)
-  | intersection (operands : List ELRangeKey)
-  | oneOf (individual : String)
-  | someValuesFrom (property : String) (filler : ELRangeKey)
-  | hasValue (property individual : String)
-  | hasSelf (property : String)
-  | dataSomeValuesFrom (properties : List String) (filler : ELRangeKey)
-  | dataHasValue (property text datatype : String) (lang : Option String)
-  | datatype (iri : String)
-  | dataIntersection (operands : List ELRangeKey)
-  | dataOneOf (text datatype : String) (lang : Option String)
-  deriving BEq, Ord
-
-private def operandSet (keys : List ELRangeKey) : List ELRangeKey :=
-  keys.eraseDups.mergeSort (fun a b => (compare a b).isLE)
-
-mutual
-def drKey : DataRange → Option ELRangeKey
-  | .datatype dt => some (.datatype dt.val)
-  | .intersection ds => (drsKey ds).map fun ks => .dataIntersection (operandSet ks)
-  | .oneOf [l] => some (.dataOneOf l.val.lexicalForm l.val.datatype.val l.val.langTag)
-  | _ => none
-def drsKey : List DataRange → Option (List ELRangeKey)
-  | [] => some []
-  | d :: rest => do return (← drKey d) :: (← drsKey rest)
-end
-
-mutual
-def ceKey : ClassExpr → Option ELRangeKey
-  | .cls c => some (.cls c.val)
-  | .intersection cs => (cesKey cs).map fun ks => .intersection (operandSet ks)
-  | .oneOf [.named i] => some (.oneOf i.val)
-  | .someValuesFrom (.prop p) ce => (ceKey ce).map (.someValuesFrom p.val)
-  | .hasValue (.prop p) (.named i) => some (.hasValue p.val i.val)
-  | .hasSelf (.prop p) => some (.hasSelf p.val)
-  | .dataSomeValuesFrom ps dr => (drKey dr).map (.dataSomeValuesFrom (ps.map (·.val)))
-  | .dataHasValue p l =>
-      some (.dataHasValue p.val l.val.lexicalForm l.val.datatype.val l.val.langTag)
-  | _ => none
-def cesKey : List ClassExpr → Option (List ELRangeKey)
-  | [] => some []
-  | c :: rest => do return (← ceKey c) :: (← cesKey rest)
-end
+The range comparison decides equality of structural identities.
+This accounts for unordered operand sets, ordered property tuples
+and literal abbreviations in the same way as the specification. -/
 
 /-- The pairs `(sub, sup)` of `SubObjectPropertyOf( sub sup )` between
 named properties. -/
@@ -325,12 +270,12 @@ def supersLoop (subs : List (String × String)) : Nat → List String → List S
 def supersOf (subs : List (String × String)) (p : String) (fuel : Nat) : List String :=
   supersLoop subs fuel [p]
 
-/-- The EL structural keys of the class expressions `Ax` imposes as a range
+/-- The class expressions `Ax` imposes as a range
 restriction on `p`. -/
-def rangesImposed (axs : List Axiom) (p : String) : List ELRangeKey :=
+def rangesImposed (axs : List Axiom) (p : String) : List ClassExpr :=
   let sups := supersOf (simpleSubProps axs) p axs.length
   axs.filterMap fun
-    | .objectPropertyRange _ (.prop q) ce => if sups.contains q.val then ceKey ce else none
+    | .objectPropertyRange _ (.prop q) ce => if sups.contains q.val then some ce else none
     | _ => none
 
 /-- Section 2.2.6, over the axioms given (the caller passes the axiom
@@ -342,7 +287,7 @@ def elRangeRestrictionOk (axs : List Axiom) : Bool :=
         | some (.prop last) =>
             let need := rangesImposed axs op.val
             let have_ := rangesImposed axs last.val
-            need.all have_.contains
+            need.all fun c => have_.any (Structural.sameClass c)
         | _ => true
     | _ => true
 
@@ -1044,46 +989,6 @@ theorem elCE_iff (ce : ClassExpr) : elCE ce = true ↔ EL.CE ce := by
 
 end GrammarLinks
 
-private theorem drsKey_defined {ds : List DataRange}
-    (h : ∀ d ∈ ds, (drKey d).isSome = true) : (drsKey ds).isSome = true := by
-  induction ds with
-  | nil => rfl
-  | cons d ds ih =>
-    obtain ⟨k,hk⟩ := Option.isSome_iff_exists.mp (h d (by simp))
-    obtain ⟨ks,hks⟩ := Option.isSome_iff_exists.mp (ih (fun x hx => h x (by simp [hx])))
-    simp [drsKey, hk, hks]
-
-private theorem drKey_defined {d : DataRange} (h : drOk elDatatypes true d = true) :
-    (drKey d).isSome = true := by
-  have ok := (drOk_iff _ _ d).mp h
-  clear h
-  induction ok with
-  | datatype => rfl
-  | oneOf => rfl
-  | intersection _ _ ih => simp [drKey, drsKey_defined ih]
-
-private theorem cesKey_defined {cs : List ClassExpr}
-    (h : ∀ c ∈ cs, (ceKey c).isSome = true) : (cesKey cs).isSome = true := by
-  induction cs with
-  | nil => rfl
-  | cons c cs ih =>
-    obtain ⟨k,hk⟩ := Option.isSome_iff_exists.mp (h c (by simp))
-    obtain ⟨ks,hks⟩ := Option.isSome_iff_exists.mp (ih (fun x hx => h x (by simp [hx])))
-    simp [cesKey, hk, hks]
-
-/-- The EL range check never drops a class expression of the EL grammar
-when collecting the range keys. -/
-theorem EL.CE.key_defined {c : ClassExpr} (h : EL.CE c) : (ceKey c).isSome = true := by
-  induction h with
-  | cls => rfl
-  | intersection _ _ ih => simp [ceKey, cesKey_defined ih]
-  | oneOf hi => obtain ⟨_, rfl⟩ := hi; rfl
-  | some hp _ ih => obtain ⟨_, rfl⟩ := hp; simp [ceKey, ih]
-  | hasValue hp hi => obtain ⟨_, rfl⟩ := hp; obtain ⟨_, rfl⟩ := hi; rfl
-  | hasSelf hp => obtain ⟨_, rfl⟩ := hp; rfl
-  | dataSome _ hd => simp [ceKey, drKey_defined ((drOk_iff _ _ _).mpr (by simpa using hd))]
-  | dataHasValue => rfl
-
 /-- An ontology accepted as OWL 2 EL has only EL class expressions in its
 `SubClassOf` axioms, and one accepted as OWL 2 QL has a QL subclass
 expression under a QL superclass expression. -/
@@ -1145,7 +1050,6 @@ order, without repeats. -/
 def rejectedAxioms (check : Axiom → Bool) (o : Ontology) : List String :=
   ((o.axioms.filter (fun a => !check a)).map axiomName).eraseDups
 
-#print axioms EL.CE.key_defined
 #print axioms litOk_iff
 #print axioms drOk_iff
 #print axioms elCE_iff

@@ -108,8 +108,13 @@ def both (body : String) : Option (List Bool) :=
 #guard both "DataPropertyAssertion(:d :a \"hello\"@en)" == some [true, true, true]
 #guard both "DataPropertyRange(:d <http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral>)"
   == some [true, true, true]
-#guard both "DataPropertyRange(:d <http://www.w3.org/1999/02/22-rdf-syntax-ns#langString>)"
+-- rdf:langString is absent from OWL 2 Structural Specification §4 and
+-- therefore has no implicit declaration (Table 5). The FS grammar can
+-- represent this IRI. The graph has no DR assignment (Mapping Table 9).
+#guard direct "DataPropertyRange(:d <http://www.w3.org/1999/02/22-rdf-syntax-ns#langString>)"
   == some [false, false, false]
+#guard viaRdf "DataPropertyRange(:d <http://www.w3.org/1999/02/22-rdf-syntax-ns#langString>)"
+  == none
 -- owl:Thing as a superclass is outside RL.
 #guard both "SubClassOf(:A owl:Thing)" == some [true, true, false]
 -- Equivalent classes: RL wants equivClassExpression, QL subClassExpression.
@@ -217,9 +222,8 @@ private def d : DataRange := .datatype xsdString
 -- Data intersections are unordered. The arguments to DataSomeValuesFrom
 -- form a tuple, so swapping the properties changes the expression.
 private def e : DataRange := .datatype ⟨"http://www.w3.org/2001/XMLSchema#integer",rfl⟩
-#guard (drKey (.intersection [d,e])).isSome
-#guard drKey (.intersection [d,e]) == drKey (.intersection [e,d])
-#guard ceKey (.dataSomeValuesFrom [a,b] d) != ceKey (.dataSomeValuesFrom [b,a] d)
+#guard Structural.sameRange (.intersection [d,e]) (.intersection [e,d])
+#guard !Structural.sameClass (.dataSomeValuesFrom [a,b] d) (.dataSomeValuesFrom [b,a] d)
 
 -- OWL 2 Profiles §§2.2.1, 3.2.1, 4.2.1. The literal bridge does
 -- not introduce later RDF names into the datatype vocabulary.
