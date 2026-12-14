@@ -46,11 +46,12 @@ private theorem total_sound {p : ObjPropExpr} (h : total p = true) (x y : Unit) 
     (witness v).op p x y := by
   cases p <;> simp [total] at h <;> exact h
 
-/-- Keep the syntactic data patterns in this witness to strings
-with no language tag. Grammar and vocabulary are premises as above. -/
-private def stringTerm (l : WfLiteral) : Bool :=
-  l.val.datatype == xsdString ||
-  (l.val.datatype == DS.rdfPlainLiteral && l.val.lexicalForm.endsWith "@")
+/-- The witness relates each object to the entire data domain
+for every data property except bottom. Positive assertions therefore
+work for every in-scope literal, independently of its datatype.
+This check does not determine lexical validity or vocabulary scope. -/
+theorem all_data {p : WfIri} (h : p ≠ DS.bottomData) (x : Unit) (y : Option V) :
+    (witness v).dp p x y := h
 
 private def full : ClassExpr → Bool
   | .cls c => c != DS.nothing
@@ -59,7 +60,7 @@ private def full : ClassExpr → Bool
   | .allValuesFrom _ c => full c
   | .intersection cs => cs.attach.all (fun c => full c.val)
   | .oneOf xs => !xs.isEmpty
-  | .dataHasValue p l => p != DS.bottomData && stringTerm l
+  | .dataHasValue p _ => p != DS.bottomData
   | _ => false
 
 decreasing_by
@@ -83,7 +84,7 @@ private theorem full_sound {c : ClassExpr} (h : full c = true) (x : Unit) :
     cases xs with
     | nil => contradiction
     | cons i is => exact ⟨i, by simp, Subsingleton.elim _ _⟩
-  case dataHasValue => exact bne_iff_ne.mp ((Bool.and_eq_true _ _).mp h).1
+  case dataHasValue => exact all_data v (bne_iff_ne.mp h) _ _
 
 private def accepts : Axiom → Bool
   | .declaration .. | .annotationAssertion .. | .subAnnotationPropertyOf ..
@@ -92,7 +93,7 @@ private def accepts : Axiom → Bool
   | .classAssertion _ c _ | .objectPropertyRange _ _ c | .objectPropertyDomain _ _ c
   | .subClassOf _ _ c => full c
   | .equivalentClasses _ cs => cs.all full
-  | .dataPropertyAssertion _ d _ l => d != DS.bottomData && stringTerm l
+  | .dataPropertyAssertion _ d _ _ => d != DS.bottomData
   | .objectPropertyAssertion _ p _ _ | .subObjectPropertyOf _ _ p => total p
   | .objectPropertyCharacteristic _ k p =>
     match k with
@@ -123,7 +124,7 @@ private theorem accepts_sound {a : Axiom} (h : accepts a = true) :
     · exact fun _ _ _ h _ => h
   case hasKey => exact fun x y _ _ _ _ _ _ => Subsingleton.elim x y
   case sameIndividual => exact fun _ _ _ _ => trivial
-  case dataPropertyAssertion => exact bne_iff_ne.mp ((Bool.and_eq_true _ _).mp h).1
+  case dataPropertyAssertion => exact all_data v (bne_iff_ne.mp h) _ _
   case classAssertion => exact full_sound v h _
   case objectPropertyAssertion => exact total_sound v h _ _
 
@@ -138,6 +139,17 @@ theorem check_congr {xs ys : List Axiom} (same : ∀ a, a ∈ xs ↔ a ∈ ys) :
     check xs = check ys := by
   apply Bool.eq_iff_iff.mpr
   simp only [check, List.all_eq_true, same]
+
+private def number : WfLiteral :=
+  ⟨⟨"42", ⟨"http://www.w3.org/2001/XMLSchema#integer", rfl⟩, none, none⟩, rfl⟩
+private def dp : WfIri := ⟨"urn:dp", rfl⟩
+
+#guard check [.dataPropertyAssertion [] dp (.anon "a") number,
+  .dataPropertyAssertion [] dp (.anon "a") (Literal.string "42")]
+#guard check [.classAssertion [] (.dataHasValue dp number) (.anon "a")]
+#guard !check [.dataPropertyAssertion [] DS.bottomData (.anon "a") number]
+#guard !check [.classAssertion [] (.dataHasValue DS.bottomData number) (.anon "a")]
+#guard !check [.negativeDataPropertyAssertion [] dp (.anon "a") number]
 
 #guard check [.sameIndividual [] [.anon "a", .anon "b"]]
 #guard !check [.differentIndividuals [] [.anon "a", .anon "b"]]

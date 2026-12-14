@@ -63,7 +63,7 @@ private def verify : IO Unit := do
   let mut correct := 0
   let mut unknown := 0
   let mut wrong := 0
-  for (task, count, generalFloor, floor) in [(Conformance.Task.consistency, 56, 44, 55),
+  for (task, count, generalFloor, floor) in [(Conformance.Task.consistency, 56, 45, 56),
       (.inconsistency, 27, 11, 26), (.positive, 18, 15, 18), (.negative, 2, 2, 2)] do
     let units := cases.filter fun c => c.types.contains task.tag
     if units.length != count || (units.map (·.iri)).eraseDups.length != count then
