@@ -195,7 +195,7 @@ decreasing_by
 
 /-- A specification for arbitrary pending jobs, using the original expression
 evaluator for each visit. It is not used in the compiled entry point. -/
-private def dimSpec (u : String → Option Dim) :
+private noncomputable def dimSpec (u : String → Option Dim) :
     List DimJob → List Dim → Option (List Dim)
   | [], vals => some vals
   | .visit e :: todo, vals =>
@@ -212,15 +212,19 @@ Says: the original application uses the same ordered argument dimensions.
 Does not say: that the mathematical rules cover every unit convention. -/
 private theorem dimOf_app_eq (u : String → Option Dim) (fn : String) (args : List Expr) :
     dimOf u (.app fn args) = dimApply fn args (args.mapM (dimOf u)) := by
-  rw [dimOf]
-  rfl
+  rw [dimOf] <;> rfl
 
 /-- Kind: refusal.
 Says: a refused argument list cannot give a dimension through any operator.
 Does not say: that a successful argument list always gives a dimension. -/
 private theorem dimApply_none (fn : String) (args : List Expr) :
     dimApply fn args none = none := by
-  simp [dimApply, sameDim]
+  cases args with
+  | nil => simp [dimApply, sameDim]
+  | cons a as =>
+    cases as with
+    | nil => simp [dimApply, sameDim]
+    | cons b bs => cases bs <;> cases b <;> simp [dimApply, sameDim]
 
 /-- Kind: result shape.
 Says: a successful argument traversal yields one dimension per argument.
@@ -244,10 +248,10 @@ private theorem dimMapLength (u : String → Option Dim) (args : List Expr) (ds 
 /-- Kind: list boundary.
 Says: taking and dropping the prefix length recover the two original lists.
 Does not say: anything about allocation. -/
-private theorem dimTakeDrop (prefix suffix : List Dim) :
-    (prefix ++ suffix).take prefix.length = prefix ∧
-      (prefix ++ suffix).drop prefix.length = suffix := by
-  induction prefix with
+private theorem dimTakeDrop (pre suf : List Dim) :
+    (pre ++ suf).take pre.length = pre ∧
+      (pre ++ suf).drop pre.length = suf := by
+  induction pre with
   | nil => simp
   | cons d ds ih => simp [ih.1, ih.2]
 
@@ -260,8 +264,7 @@ private theorem dimFinish_exact (fn : String) (args : List Expr) (ds vals : List
       (dimApply fn args (some ds)).map (fun d => d :: vals) := by
   have hl : args.length = ds.reverse.length := by simpa using h.symm
   unfold dimFinish
-  rw [hl, (dimTakeDrop ds.reverse vals).1, (dimTakeDrop ds.reverse vals).2]
-  simp
+  rw [hl, (dimTakeDrop ds.reverse vals).1, (dimTakeDrop ds.reverse vals).2] <;> simp
 
 /-- Kind: ordered traversal equivalence.
 Says: visiting an argument list in order pushes its reversed results, or refuses.
