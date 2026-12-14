@@ -40,7 +40,7 @@ arguments rather than one graph.
 | 6 | literal datatype usable in DL |
 | 7 | data-property `rdfs:range` and `owl:onDatatype` fillers |
 | 8 | `rdf:List` node discipline — one `rdf:first`, one `rdf:rest` |
-| 9 | a property strictly inside its own `owl:propertyChainAxiom` |
+| 9 | a property other than `owl:topObjectProperty` strictly inside its own `owl:propertyChainAxiom` |
 
 and, over the whole graph: illegal punning, non-simple properties under
 a cardinality restriction, and the document header discipline.
@@ -53,6 +53,7 @@ reads the `"I"` prefix to skip blank-node keys, because a blank node
 typed both `owl:Class` and `owl:Restriction` is legitimate.
 -/
 import L4Factoidal.RDF.GraphSet
+import L4Factoidal.OWL.EntityVocabulary
 import L4Factoidal.RDF.GraphDenotation
 import L4Factoidal.RDF.Rdf11Terms
 import Std.Data.HashMap
@@ -218,6 +219,7 @@ def owlOneOfP          : String := nsOwl ++ "oneOf"
 def owlEquivClassP     : String := nsOwl ++ "equivalentClass"
 def owlOnDatatypeP     : String := nsOwl ++ "onDatatype"
 def owlChainP          : String := nsOwl ++ "propertyChainAxiom"
+def owlTopObjectP      : String := nsOwl ++ "topObjectProperty"
 def rdfsDomainP        : String := nsRdfs ++ "domain"
 def rdfsRangeP         : String := nsRdfs ++ "range"
 
@@ -461,6 +463,26 @@ def dropLastTerm : List Term → List Term
   | [_] => []
   | x :: rest => x :: dropLastTerm rest
 
+/-- OWL 2 Structural Specification §11.2, Restriction on the Property
+Hierarchy. The first alternative exempts a chain targeting the named
+top object property, even if it occurs inside the chain. This diagnostic
+compares RDF node keys. The hierarchy check also examines inverses. -/
+def interiorSelfViolations (self : String) (members : List Term) : List String :=
+  if self != "I" ++ owlTopObjectP &&
+      (dropLastTerm members.tail).any (fun m => termKeyDl m == some self)
+  then ["property-inside-own-chain: " ++ self] else []
+
+theorem interiorSelfViolations_iff (self : String) (members : List Term) :
+    interiorSelfViolations self members ≠ [] ↔
+      self ≠ "I" ++ owlTopObjectP ∧ ∃ m ∈ members.tail.dropLast, termKeyDl m = some self := by
+  have drop (xs : List Term) : dropLastTerm xs = xs.dropLast := by
+    induction xs with
+    | nil => rfl
+    | cons x xs ih => cases xs with
+      | nil => rfl
+      | cons _ _ => exact congrArg (x :: ·) ih
+  simp [interiorSelfViolations, drop]
+
 /-- Does `sk` carry the typing `sk rdf:type ty`? -/
 def hasTypeSp (g : Graph) (sk ty : String) : Bool :=
   g.any (fun t => t.p.val == rdfTypeP && subjKey t.s == sk && termIsIri t.o ty)
@@ -622,13 +644,7 @@ def tripleViolations (g : Graph) (d : DeclIndex) (t : Triple) : List String :=
     else []
   let v9 :=                                   -- property inside its own chain
     if t.p.val == owlChainP then
-      let members := collectionMembers g t.o g.length
-      let interior := match members with
-                      | [] => []
-                      | _ :: tl => dropLastTerm tl
-      let self := subjKey t.s
-      if interior.any (fun m => termKeyDl m == some self)
-      then ["property-inside-own-chain: " ++ self] else []
+      interiorSelfViolations (subjKey t.s) (collectionMembers g t.o g.length)
     else []
   v1 ++ v2 ++ v3 ++ v4 ++ v5 ++ v6 ++ v7 ++ v8 ++ v9
 
@@ -691,7 +707,6 @@ def owlTargetIndP       : String := nsOwl ++ "targetIndividual"
 def owlOnDatatypeP'     : String := nsOwl ++ "onDatatype"
 def owlDtComplementP    : String := nsOwl ++ "datatypeComplementOf"
 def rdfsSubPropertyOfP  : String := nsRdfs ++ "subPropertyOf"
-def owlTopObjectP       : String := nsOwl ++ "topObjectProperty"
 def owlBottomObjectP    : String := nsOwl ++ "bottomObjectProperty"
 def owlTopDataP         : String := nsOwl ++ "topDataProperty"
 def owlAssertionPropP   : String := nsOwl ++ "assertionProperty"
@@ -711,6 +726,24 @@ def subjTermDl : Subject → Term
   | .bnode b => .bnode b
 
 def opeOfSubject (g : Graph) (s : Subject) : Option Ope := opeOfTerm g (subjTermDl s)
+
+/-- A characteristic can be asserted on an ObjectInverseOf expression.
+Resolve its RDF subject before checking the underlying property key. -/
+def typedOpes (g : Graph) (resolve : Subject → Option Ope) (ty : String) : List Ope :=
+  g.filterMap fun t =>
+    if t.p.val == rdfTypeP && termIsIri t.o ty then resolve t.s else none
+
+theorem mem_typedOpes (g : Graph) (resolve : Subject → Option Ope) (ty : String) (o : Ope) :
+    o ∈ typedOpes g resolve ty ↔
+      ∃ t ∈ g, t.p.val = rdfTypeP ∧ termIsIri t.o ty = true ∧ resolve t.s = some o := by
+  simp [typedOpes, List.mem_filterMap, and_assoc]
+
+theorem inverse_mem_typedOpes {g : Graph} {t : Triple} {b ty : String} {p : WfIri}
+    (ht : t ∈ g) (hs : t.s = .bnode b) (hp : t.p.val = rdfTypeP)
+    (ho : termIsIri t.o ty = true) (hi : findObjectSp g ("B" ++ b) owlInverseOfP = some (.iri p)) :
+    ⟨"I" ++ p.val, true⟩ ∈ typedOpes g (opeOfSubject g) ty := by
+  apply (mem_typedOpes ..).mpr
+  exact ⟨t, ht, hp, ho, by simp [hs, opeOfSubject, subjTermDl, opeOfTerm, hi]⟩
 
 /-- The relation → of §11.1: sub-property, equivalence, inverse and
 symmetry axioms, closed under taking inverses ("if OPE1 → OPE2 holds,
@@ -732,9 +765,8 @@ def hierarchyEdges (g : Graph) : List (Ope × Ope) :=
            (⟨"I" ++ q.val, true⟩, ⟨"I" ++ p.val, false⟩)]
       | _, _ => []
     else [])
-  let symmetric : List (Ope × Ope) :=
-    (subjectsTyped g (nsOwl ++ "SymmetricProperty")).filterMap (fun k =>
-      if k.startsWith "I" then some (⟨k, false⟩, ⟨k, true⟩) else none)
+  let symmetric := (typedOpes g (opeOfSubject g) (nsOwl ++ "SymmetricProperty")).map
+    (fun o => (o, o.flip))
   let base := direct ++ symmetric
   base ++ base.map (fun (a, b) => (a.flip, b.flip))
 
@@ -752,8 +784,7 @@ object properties, the targets of a chain axiom with n > 1, and the
 transitive ones; each together with its inverse. -/
 def compositeOpes (g : Graph) : List Ope :=
   let top : List Ope := [⟨"I" ++ owlTopObjectP, false⟩, ⟨"I" ++ owlBottomObjectP, false⟩]
-  let trans : List Ope := (subjectsTyped g (nsOwl ++ "TransitiveProperty")).filterMap (fun k =>
-    if k.startsWith "I" then some ⟨k, false⟩ else none)
+  let trans := typedOpes g (opeOfSubject g) (nsOwl ++ "TransitiveProperty")
   let chains : List Ope := g.filterMap (fun t =>
     if t.p.val == owlChainP && (collectionMembers g t.o g.length).length ≥ 2
     then opeOfSubject g t.s else none)
@@ -767,6 +798,16 @@ def nonsimpleKeys (g : Graph) : List String :=
   let ns := forwardClosure edges (compositeOpes g) (edges.length + 1)
   (ns.map (·.key)).eraseDups
 
+def simpleRoleCharacteristics : List String :=
+  [owlFunctionalPropC, nsOwl ++ "InverseFunctionalProperty",
+   nsOwl ++ "IrreflexiveProperty", nsOwl ++ "AsymmetricProperty"]
+
+private def characteristicViolations (g : Graph) (resolve : Subject → Option Ope)
+    (ns : List String) : List String :=
+  simpleRoleCharacteristics.flatMap (fun ty =>
+    (typedOpes g resolve ty).flatMap (fun o =>
+      if ns.contains o.key then ["non-simple-property-in-characteristic: " ++ o.key] else []))
+
 /-- Restriction on simple roles (§11.2): cardinality restrictions,
 `ObjectHasSelf`, and the functional, inverse-functional, irreflexive,
 asymmetric and disjointness axioms contain only simple object
@@ -779,11 +820,7 @@ def simpleRoleViolations (g : Graph) (ns : List String) : List String :=
       | some k => if ns.contains k then ["non-simple-property-in-restriction: " ++ k] else []
       | none => []
     else [])
-  let characteristics :=
-    [nsOwl ++ "FunctionalProperty", nsOwl ++ "InverseFunctionalProperty",
-     nsOwl ++ "IrreflexiveProperty", nsOwl ++ "AsymmetricProperty"].flatMap (fun ty =>
-      (subjectsTyped g ty).flatMap (fun k =>
-        if ns.contains k then ["non-simple-property-in-characteristic: " ++ k] else []))
+  let characteristics := characteristicViolations g (opeOfSubject g) ns
   let disjoint := g.flatMap (fun t =>
     if t.p.val == owlPropDisjointP then
       [opeOfSubject g t.s, opeOfTerm g t.o].flatMap (fun o? =>
@@ -801,6 +838,35 @@ def simpleRoleViolations (g : Graph) (ns : List String) : List String :=
     | none => [])
   restrictions ++ characteristics ++ disjoint ++ allDisjoint
 
+private theorem mem_forwardClosure (edges : List (Ope × Ope)) (start : List Ope) (fuel : Nat)
+    (o : Ope) (h : o ∈ start) : o ∈ forwardClosure edges start fuel := by
+  induction fuel generalizing start with
+  | zero => exact h
+  | succ n ih =>
+    rw [forwardClosure]
+    dsimp
+    split
+    · exact h
+    · apply ih
+      exact List.mem_append_left _ h
+
+/-- Both a named property and its inverse inherit the non-simplicity of a
+transitive expression, regardless of which expression bears each typing. -/
+theorem transitive_characteristic_rejected {g : Graph} {key ty : String} {invT invC : Bool}
+    (trans : ⟨key, invT⟩ ∈ typedOpes g (opeOfSubject g) (nsOwl ++ "TransitiveProperty"))
+    (kind : ty ∈ simpleRoleCharacteristics)
+    (char : ⟨key, invC⟩ ∈ typedOpes g (opeOfSubject g) ty) :
+    "non-simple-property-in-characteristic: " ++ key ∈ simpleRoleViolations g (nonsimpleKeys g) := by
+  have seed : (⟨key, invT⟩ : Ope) ∈ compositeOpes g := by simp [compositeOpes, trans]
+  have ns : key ∈ nonsimpleKeys g :=
+    List.mem_eraseDups.mpr (List.mem_map.mpr ⟨_, mem_forwardClosure _ _ _ _ seed, rfl⟩)
+  have hit : "non-simple-property-in-characteristic: " ++ key ∈
+      characteristicViolations g (opeOfSubject g) (nonsimpleKeys g) := by
+    apply List.mem_flatMap.mpr
+    exact ⟨ty, kind, List.mem_flatMap.mpr ⟨_, char, by simp [ns]⟩⟩
+  simp only [simpleRoleViolations, List.mem_append]
+  exact .inl (.inl (.inr hit))
+
 /-- The strict-order constraints `A < B` a chain axiom imposes (§11.2,
 Restriction on the Property Hierarchy). The five forms: the target is the
 top object property; `R o R ⊑ R`; every operand below the target; the
@@ -813,6 +879,13 @@ def chainConstraints (sup : Ope) (opes : List Ope) : List (String × String) :=
   else if opes.head? == some sup then (opes.drop 1).map (fun o => (o.key, sup.key))
   else if opes.getLast? == some sup then (opes.dropLast).map (fun o => (o.key, sup.key))
   else opes.map (fun o => (o.key, sup.key))
+
+/-- Neither the RDF diagnostic nor the order constraint generator rejects
+a chain on the basis of its operands when the target is owl:topObjectProperty. -/
+theorem topObject_chain (members : List Term) (opes : List Ope) :
+    interiorSelfViolations ("I" ++ owlTopObjectP) members = [] ∧
+      chainConstraints ⟨"I" ++ owlTopObjectP, false⟩ opes = [] := by
+  simp [interiorSelfViolations, chainConstraints]
 
 def chainAxioms (g : Graph) : List (Ope × List Ope) :=
   g.filterMap (fun t =>
@@ -848,15 +921,77 @@ def regularityViolations (g : Graph) : List String :=
     else if (forwardClosure edges [⟨b, false⟩] (edges.length + 1)).any (fun o => o.key == a)
     then ["irregular-property-hierarchy: " ++ a ++ " < " ++ b] else [])
 
-/-- Restriction on owl:topDataProperty: it occurs only as the super
-property of a `SubDataPropertyOf` axiom. -/
-def topDataViolations (g : Graph) : List String :=
+/-- Evidence for annotation syntax in the RDF approximation of §11.2.
+An annotation subject alone is insufficient evidence for its predicate.
+Exclude conflicting property typings and reserved syntax predicates. -/
+def annotationIriProperty (d : DeclIndex) (p : String) : Bool :=
+  let k := "I" ++ p
+  (builtinAnnProps.contains p || (!iriReserved p && d.annProp.contains k)) &&
+    !d.objProp.contains k && !d.dataProp.contains k &&
+    !d.charProp.contains k && !d.inv.contains k
+
+/-- Mapping to RDF Graphs §3.2. A reified axiom or nested annotation
+repeats the source, predicate and target of an asserted triple. Require
+all three fields and the original triple, which is checked separately.
+The caller supplies a duplicate-free enumeration of the graph. -/
+private def annotationMetadata (g : Graph) (t : Triple) : Bool :=
+  let src := nsOwl ++ "annotatedSource"
+  let prop := nsOwl ++ "annotatedProperty"
+  let tgt := nsOwl ++ "annotatedTarget"
+  let fields := [src, prop, tgt]
+  let k := subjKey t.s
+  match t.s with
+  | .iri _ => false
+  | .bnode _ =>
+    fields.contains t.p.val &&
+    (hasTypeSp g k (nsOwl ++ "Axiom") || hasTypeSp g k (nsOwl ++ "Annotation")) &&
+    fields.all (fun p => countSp g k p == 1) &&
+    match (findObjectSp g k src).bind Term.toSubject?, findObjectSp g k prop, findObjectSp g k tgt with
+    | some s, some (.iri p), some o => !fields.contains p.val && g.contains ⟨s, p, o⟩
+    | _, _, _ => false
+
+/-- Structural Specification §11.2 permits the data property only as a
+superproperty. Annotation assertions and annotation property domain/range
+axioms can mention the same IRI without using the data property (§10).
+This RDF diagnostic approximates the axiom positions. It does not perform
+the full reverse mapping or establish that a subproperty has data type. -/
+def topDataMisused (g : Graph) (d : DeclIndex) (t : Triple) : Bool :=
+  let isTopS := termIsIri t.s.toTerm owlTopDataP
+  let isTopO := termIsIri t.o owlTopDataP
+  t.p.val == owlTopDataP ||
+    ((isTopS || isTopO) && !annotationIriProperty d t.p.val &&
+      !(isTopO && !isTopS &&
+        (t.p.val == rdfsSubPropertyOfP ||
+          ((t.p.val == rdfsDomainP || t.p.val == rdfsRangeP) &&
+            match t.s with
+            | .iri p => annotationIriProperty d p.val
+            | .bnode _ => false) ||
+          annotationMetadata g t)))
+
+private def topDataIssues (g : Graph) (d : DeclIndex) : List String :=
   g.filterMap (fun t =>
-    let isTopS := match t.s with | .iri i => i.val == owlTopDataP | _ => false
-    let isTopO := match t.o with | .iri i => i.val == owlTopDataP | _ => false
-    let mentions := isTopS || t.p.val == owlTopDataP || isTopO
-    let allowed := t.p.val == rdfsSubPropertyOfP && isTopO && !isTopS
-    if mentions && !allowed then some "top-data-property-misused" else none)
+    if topDataMisused g d t then some "top-data-property-misused" else none)
+
+def topDataViolations (g : Graph) : List String :=
+  topDataIssues g (buildDeclIndex g)
+
+/-- Metadata cannot hide an assertion using the top data property. -/
+theorem topDataPredicate_rejected {g : Graph} {t : Triple} (ht : t ∈ g)
+    (hp : t.p.val = owlTopDataP) :
+    "top-data-property-misused" ∈ topDataViolations g := by
+  apply List.mem_filterMap.mpr
+  exact ⟨t, ht, by simp [topDataMisused, hp]⟩
+
+theorem topData_annotation (g : Graph) (d : DeclIndex) (t : Triple)
+    (hp : t.p.val ≠ owlTopDataP) (ha : annotationIriProperty d t.p.val = true) :
+    topDataMisused g d t = false := by
+  simp [topDataMisused, hp, ha]
+
+theorem annotationIriProperty_no_punning (d : DeclIndex) (p : String)
+    (ha : annotationIriProperty d p = true) :
+    "I" ++ p ∉ d.objProp ∧ "I" ++ p ∉ d.dataProp := by
+  simp [annotationIriProperty] at ha
+  exact ⟨ha.1.1.1.2, ha.1.1.2⟩
 
 /-- The datatypes occurring in a data range term. -/
 def drDatatypes (g : Graph) : Nat → Term → List String
@@ -873,6 +1008,26 @@ def drDatatypes (g : Graph) : Nat → Term → List String
         | some l => (collectionMembers g l g.length).flatMap (drDatatypes g f)
         | none => [])
   | _, _ => []
+
+/-- An explicit declaration is a datatype occurrence. A custom
+datatype requires a definition in the whole axiom closure (§11.2).
+Use Table 5 for the exception, independently of the larger set of
+RDF literal datatypes recognised by this reader. -/
+def missingDefinition (defined : List String) (name : WfIri) : Bool :=
+  !decide (Struct.DL.Builtin .datatype name) && !defined.contains name.val
+
+theorem missingDefinition_iff (defined : List String) (name : WfIri) :
+    missingDefinition defined name = true ↔
+      ¬ Struct.DL.Builtin .datatype name ∧ name.val ∉ defined := by
+  simp [missingDefinition]
+
+private def missingDefinitions (g : Graph) (defined : List String) : List String :=
+  g.filterMap fun t =>
+    match t.s with
+    | .iri i =>
+      if t.p.val == rdfTypeP && termIsIri t.o rdfsDatatypeC && missingDefinition defined i
+      then some ("datatype-without-definition: " ++ i.val) else none
+    | .bnode _ => none
 
 /-- Restrictions on datatypes (§11.2): no built-in datatype is redefined,
 a datatype has at most one `DatatypeDefinition`, and the definitions are
@@ -908,6 +1063,7 @@ def datatypeDefinitionViolations (g : Graph) (d : DeclIndex) : List String :=
             |>.filter (fun x => !(seen.contains x))
           if more.isEmpty then seen else go (seen ++ more) f
     go step.eraseDups (uses.length + 2)
+  missingDefinitions g names ++
   (names.eraseDups.flatMap (fun n =>
     (if builtinDatatypes.contains n then ["builtin-datatype-redefined: " ++ n] else []) ++
     (if (names.filter (· == n)).length > 1 then ["datatype-defined-twice: " ++ n] else []) ++
@@ -1337,7 +1493,7 @@ def anonymousIndividualViolations (g : Graph) (d : DeclIndex) : List String :=
 /-- All of §11.2 over one graph. -/
 def globalRestrictionViolations (g : Graph) (d : DeclIndex) : List String :=
   let ns := nonsimpleKeys g
-  topDataViolations g ++ datatypeDefinitionViolations g d ++
+  topDataIssues g d ++ datatypeDefinitionViolations g d ++
   simpleRoleViolations g ns ++ regularityViolations g ++
   anonymousIndividualViolations g d
 
@@ -1711,6 +1867,35 @@ private def nsSimple : Graph := okGraph ++ objProps ["q", "s"]
   "non-simple-property-in-characteristic"
 #guard hasV (nsSimple ++ [trans "q", tr (ex "q") rdfTypeP (nsOwl ++ "AsymmetricProperty")])
   "non-simple-property-in-characteristic"
+-- ObjectInverseOf(q) can occur on either side of the simplicity check.
+private def inverseQ : Triple := ⟨.bnode "iq", i owlInverseOfP, exI "q"⟩
+private def inverseQType (ty : String) : Triple := ⟨.bnode "iq", i rdfTypeP, ti ty⟩
+private def qFunctional := tr (ex "q") rdfTypeP owlFunctionalPropC
+private def inverseFunctionalQ := nsSimple ++ [inverseQ, inverseQType owlFunctionalPropC]
+private def badInverseFunctional := inverseFunctionalQ ++ [trans "q"]
+private def badInverseTransitive := nsSimple ++
+  [inverseQ, inverseQType (nsOwl ++ "TransitiveProperty"), qFunctional]
+private def qError := ["non-simple-property-in-characteristic: I" ++ ex "q"]
+
+#guard graphBodyViolations badInverseFunctional == qError
+#guard graphBodyViolations badInverseTransitive == qError
+#guard !speciesIsDl badInverseFunctional badInverseFunctional false [] []
+#guard !speciesIsDl badInverseTransitive badInverseTransitive false [] []
+#guard graphBodyViolations inverseFunctionalQ == []
+#guard graphBodyViolations (inverseFunctionalQ ++ [trans "s"]) == []
+#guard simpleRoleCharacteristics.all fun ty =>
+  graphBodyViolations (nsSimple ++ [inverseQ, inverseQType ty, trans "q"]) == qError
+#guard (hierarchyEdges [inverseQ, inverseQType (nsOwl ++ "SymmetricProperty")]).contains
+  (⟨"I" ++ ex "q", true⟩, ⟨"I" ++ ex "q", false⟩)
+
+-- An inverse target of a property chain is composite, as is its named inverse.
+private def inverseChain :=
+  let (head, rows) := listTriples "inverseChain" [exI "p", exI "s"]
+  nsSimple ++ [inverseQ, ⟨.bnode "iq", i owlChainP, head⟩] ++ rows
+#guard graphBodyViolations inverseChain == []
+#guard graphBodyViolations (inverseChain ++ [qFunctional]) == qError
+#guard graphBodyViolations (inverseChain ++ [inverseQType owlFunctionalPropC]) == qError
+
 -- reflexive and symmetric are not in the list
 #guard !(hasV (nsSimple ++ [trans "q", tr (ex "q") rdfTypeP (nsOwl ++ "ReflexiveProperty")])
   "non-simple-property")
@@ -1749,8 +1934,18 @@ private def hier : Graph := okGraph ++ objProps ["hasFather", "hasBrother", "has
 -- a chain whose first operand is the INVERSE of the target is not the form R o S
 #guard regV (hier ++ [⟨.bnode "ic", i owlInverseOfP, exI "c"⟩] ++
   chainAx "c" [.bnode "ic", exI "s"])
--- a chain may target owl:topObjectProperty whatever its operands
-#guard !(regV (hier ++ chainAx (nsOwl ++ "topObjectProperty") [exI "c", exI "c", exI "s"]))
+-- Use an absolute IRI for both occurrences of the target. chainAx takes a local name.
+private def interiorGraph (sup : String) : Graph :=
+  let (h, g) := listTriples "inside" [exI "s", ti sup, exI "t"]
+  hier ++ (⟨si sup, i owlChainP, h⟩ :: g)
+private def topInterior := interiorGraph owlTopObjectP
+private def ordinaryInterior := interiorGraph (ex "c")
+
+#guard graphBodyViolations topInterior == []
+#guard speciesIsDl topInterior topInterior false [] []
+#guard hasV ordinaryInterior "property-inside-own-chain"
+#guard regV ordinaryInterior
+#guard !speciesIsDl ordinaryInterior ordinaryInterior false [] []
 -- a sub-property axiom that closes the cycle: c o s ⊑ t, t ⊑ c needs c < t but t →* c
 #guard regV (hier ++ chainAx "t" [exI "c", exI "s"] ++ [tr (ex "t") (nsRdfs ++ "subPropertyOf") (ex "c")])
 -- the other direction is regular
@@ -1769,11 +1964,67 @@ private def dataG : Graph := okGraph ++
 #guard hasV (dataG ++ [tr (ex "a") (nsOwl ++ "topDataProperty") (ex "b")])
   "top-data-property-misused"
 
+-- The metadata repeats an existing triple. Keep it separate so a
+-- dangling reference can be tested by omitting that triple.
+private def reification (b kind : String) (t : Triple) : Graph :=
+  [⟨.bnode b, i rdfTypeP, ti (nsOwl ++ kind)⟩,
+   ⟨.bnode b, i (nsOwl ++ "annotatedSource"), t.s.toTerm⟩,
+   ⟨.bnode b, i (nsOwl ++ "annotatedProperty"), .iri t.p⟩,
+   ⟨.bnode b, i (nsOwl ++ "annotatedTarget"), t.o⟩]
+
+private def annGraph : Graph := okGraph ++
+  [tr (ex "d") rdfTypeP owlDataPropC, tr (ex "note") rdfTypeP owlAnnPropC]
+private def topDataAnnotations : Graph :=
+  let sub := tr (ex "d") rdfsSubPropertyOfP owlTopDataP
+  let note : Triple := ⟨.bnode "ax", i (ex "note"), ti owlTopDataP⟩
+  let about := tr owlTopDataP (nsRdfs ++ "seeAlso") (ex "C")
+  annGraph ++ [sub, note, about, tr (ex "note") rdfsDomainP owlTopDataP,
+      tr (ex "note") rdfsRangeP owlTopDataP,
+      ⟨.bnode "nested", i (ex "note"), ti owlTopDataP⟩,
+      ⟨.bnode "about", i (nsRdfs ++ "seeAlso"), ti owlTopDataP⟩] ++
+    reification "ax" "Axiom" sub ++ reification "nested" "Annotation" note ++
+    reification "about" "Axiom" about
+
+#guard graphBodyViolations topDataAnnotations == []
+#guard speciesIsDl topDataAnnotations topDataAnnotations false [] []
+-- Reifying the bad assertion cannot make it legal. Only the actual
+-- predicate incurs the diagnostic, not the annotatedProperty metadata.
+private def badDataAssertion := trlit (ex "a") owlTopDataP "bad" (nsXsd ++ "string")
+private def badDataMetadata := reification "bad" "Axiom" badDataAssertion
+#guard topDataViolations (badDataAssertion :: badDataMetadata) == ["top-data-property-misused"]
+#guard topDataViolations badDataMetadata == ["top-data-property-misused"]
+#guard hasV (annGraph ++ [⟨.bnode "r", i owlOnPropertyP, ti owlTopDataP⟩])
+  "top-data-property-misused"
+#guard hasV (annGraph ++ [tr (ex "o") (ex "undeclared") owlTopDataP])
+  "top-data-property-misused"
+#guard hasV (annGraph ++ [tr (ex "d") rdfsDomainP owlTopDataP])
+  "top-data-property-misused"
+#guard hasV (annGraph ++ [tr (ex "note") rdfTypeP owlDataPropC,
+  tr (ex "a") (ex "note") owlTopDataP]) "top-data-property-misused"
+#guard hasV (annGraph ++ [tr (ex "note") rdfTypeP owlObjPropC,
+  tr (ex "a") (ex "note") owlTopDataP]) "top-data-property-misused"
+
 /-- `dt owl:equivalentClass _:r` with `_:r` the complement of `used`. -/
 private def defines (dt r used : String) : Graph :=
   [⟨si dt, i (nsOwl ++ "equivalentClass"), .bnode r⟩,
    ⟨.bnode r, i rdfTypeP, ti (nsRdfs ++ "Datatype")⟩,
    ⟨.bnode r, i (nsOwl ++ "datatypeComplementOf"), ti used⟩]
+
+-- Blank range nodes are not datatype declarations. A repeated
+-- declaration in the same graph also contributes only one triple.
+private def bareDeclaration (dt : String) : Graph := [tr dt rdfTypeP rdfsDatatypeC]
+private def orphan := okGraph ++ bareDeclaration (ex "D1")
+private def aliasGraph := orphan ++ defines (ex "D1") "r1" (nsXsd ++ "string")
+
+#guard hasV orphan "datatype-without-definition"
+#guard !speciesIsDl orphan orphan false [] []
+#guard graphBodyViolations (orphan ++ orphan.reverse) == graphBodyViolations orphan
+#guard !hasV aliasGraph "datatype-without-definition"
+#guard graphBodyViolations aliasGraph == []
+#guard !hasV (okGraph ++ bareDeclaration (nsXsd ++ "integer")) "datatype-without-definition"
+#guard !hasV (okGraph ++ bareDeclaration (nsRdfs ++ "Literal")) "datatype-without-definition"
+#guard hasV (okGraph ++ bareDeclaration (nsXsd ++ "date")) "datatype-without-definition"
+#print axioms missingDefinition_iff
 
 #guard !(hasV (dataG ++ defines (ex "D1") "r1" (ex "D2") ++ defines (ex "D2") "r2" (nsXsd ++ "string"))
   "cyclic-datatype-definition")
@@ -2275,13 +2526,7 @@ def tripleViolationsI (g : Graph) (ix : SpIndex) (s : DeclSets) (t : Triple) : L
     else []
   let v9 :=
     if t.p.val == owlChainP then
-      let members := collectionMembersI ix t.o g.length
-      let interior := match members with
-                      | [] => []
-                      | _ :: tl => dropLastTerm tl
-      let self := subjKey t.s
-      if interior.any (fun m => termKeyDl m == some self)
-      then ["property-inside-own-chain: " ++ self] else []
+      interiorSelfViolations (subjKey t.s) (collectionMembersI ix t.o g.length)
     else []
   v1 ++ v2 ++ v3 ++ v4 ++ v5 ++ v6 ++ v7 ++ v8 ++ v9
 
@@ -2345,6 +2590,12 @@ theorem opeOfTermI_eq (g : Graph) (t : Term) : opeOfTermI (spIndexOf g) t = opeO
   unfold opeOfTermI opeOfTerm
   simp only [findObjectSpI_eq] <;> rfl
 
+def opeOfSubjectI (ix : SpIndex) (s : Subject) : Option Ope :=
+  opeOfTermI ix (subjTermDl s)
+
+theorem opeOfSubjectI_eq (g : Graph) : opeOfSubjectI (spIndexOf g) = opeOfSubject g :=
+  funext fun s => opeOfTermI_eq g (subjTermDl s)
+
 def simpleRoleViolationsI (g : Graph) (ix : SpIndex) (ns : List String) : List String :=
   let keyOfTerm := fun (t : Term) => (opeOfTermI ix t).map (·.key)
   let restrictions := (dedupStrsFast (subjectsOfP g owlOnPropertyP)).flatMap (fun r =>
@@ -2353,14 +2604,10 @@ def simpleRoleViolationsI (g : Graph) (ix : SpIndex) (ns : List String) : List S
       | some k => if ns.contains k then ["non-simple-property-in-restriction: " ++ k] else []
       | none => []
     else [])
-  let characteristics :=
-    [nsOwl ++ "FunctionalProperty", nsOwl ++ "InverseFunctionalProperty",
-     nsOwl ++ "IrreflexiveProperty", nsOwl ++ "AsymmetricProperty"].flatMap (fun ty =>
-      (subjectsTyped g ty).flatMap (fun k =>
-        if ns.contains k then ["non-simple-property-in-characteristic: " ++ k] else []))
+  let characteristics := characteristicViolations g (opeOfSubjectI ix) ns
   let disjoint := g.flatMap (fun t =>
     if t.p.val == owlPropDisjointP then
-      [opeOfTermI ix (subjTermDl t.s), opeOfTermI ix t.o].flatMap (fun o? =>
+      [opeOfSubjectI ix t.s, opeOfTermI ix t.o].flatMap (fun o? =>
         match o? with
         | some o => if ns.contains o.key then ["non-simple-property-in-disjointness: " ++ o.key] else []
         | none => [])
@@ -2385,7 +2632,7 @@ theorem simpleRoleViolationsI_eq (g : Graph) (ns : List String) :
   have hm : collectionMembersI (spIndexOf g) = collectionMembers g := by
     funext n f; exact collectionMembersI_eq g n f
   unfold simpleRoleViolationsI simpleRoleViolations
-  simp only [ho, hh, hf, hm, dedupStrsFast_eq, opeOfSubject] <;> rfl
+  simp only [ho, hh, hf, hm, dedupStrsFast_eq, opeOfSubjectI_eq] <;> rfl
 
 /-! ### Anonymous individuals -/
 
@@ -2459,7 +2706,7 @@ theorem anonymousIndividualViolationsI_eq (g : Graph) (d : DeclIndex) :
 def globalRestrictionViolationsI (g : Graph) (ix : SpIndex) (d : DeclIndex) (s : DeclSets) :
     List String :=
   let ns := nonsimpleKeys g
-  topDataViolations g ++ datatypeDefinitionViolations g d ++
+  topDataIssues g d ++ datatypeDefinitionViolations g d ++
   simpleRoleViolationsI g ix ns ++ regularityViolations g ++
   anonymousIndividualViolationsI g ix s
 
@@ -2531,8 +2778,20 @@ private def tripleTermGraph : Graph :=
 #guard !speciesIsDlFunctional tripleTermGraph false []
 #guard !speciesIsDl tripleTermGraph tripleTermGraph false [] []
 
+#guard graphBodyViolationsI orphan == graphBodyViolations orphan
+#guard graphBodyViolationsI aliasGraph == []
 #guard graphBodyViolationsI okGraph == graphBodyViolations okGraph
 #guard graphBodyViolationsI okGraph == []
+#guard graphBodyViolationsI topInterior == []
+#guard graphBodyViolationsI (topInterior.reverse ++ topInterior) == []
+#guard graphBodyViolationsI ordinaryInterior == graphBodyViolations ordinaryInterior
+#guard graphBodyViolationsI (badInverseFunctional.reverse ++ badInverseFunctional) == qError
+#guard graphBodyViolationsI badInverseTransitive == qError
+#guard graphBodyViolationsI inverseFunctionalQ == []
+#guard graphBodyViolationsI (inverseChain ++ [qFunctional]) == qError
+#guard graphBodyViolationsI (topDataAnnotations.reverse ++ topDataAnnotations) == []
+#guard graphBodyViolationsI (annGraph ++ badDataAssertion :: badDataMetadata) ==
+  ["top-data-property-misused"]
 #guard graphBodyViolationsI anonLeaf == graphBodyViolations anonLeaf
 #guard !(graphBodyViolationsI anonLeaf).contains "anonymous-individual-tree-without-leaf"
 #guard graphBodyViolationsI anonNoLeaf == graphBodyViolations anonNoLeaf
@@ -2594,6 +2853,16 @@ def speciesIsDlFunctionalFast (p : Graph) (hasConclusion : Bool) (u : Graph) : B
     speciesViolationsFunctional_eq_fast]
 
 #print axioms documentRows_spec
+#print axioms interiorSelfViolations_iff
+#print axioms topObject_chain
+#print axioms topDataPredicate_rejected
+#print axioms topData_annotation
+#print axioms annotationIriProperty_no_punning
+#print axioms mem_typedOpes
+#print axioms inverse_mem_typedOpes
+#print axioms transitive_characteristic_rejected
+#print axioms opeOfSubjectI_eq
+#print axioms simpleRoleViolationsI_eq
 #print axioms speciesIsDl_congr
 #print axioms speciesIsDlFunctional_congr
 #print axioms speciesViolations_eq_fast

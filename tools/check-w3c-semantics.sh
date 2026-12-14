@@ -65,6 +65,16 @@ targets=(
   L4Factoidal.OWL.SpecTests
   L4Factoidal.OWL.StructuralEquivalenceTests
   L4Factoidal.OWL.StructuralArityTests
+  L4Factoidal.OWL.DLImportTests
+  L4Factoidal.OWL.DatatypeVocabularyTests
+  L4Factoidal.OWL.EntityTypingTests
+  L4Factoidal.OWL.GlobalAnonymousTests
+  L4Factoidal.OWL.GlobalDatatypeTests
+  L4Factoidal.OWL.GlobalHierarchyTests
+  L4Factoidal.OWL.GlobalPositionTests
+  L4Factoidal.OWL.GlobalRoleTests
+  L4Factoidal.OWL.DatatypeDefinitionRefinement
+  L4Factoidal.OWL.HierarchyRefinement
   L4Factoidal.OWL.StructureModelRefinement
   L4Factoidal.OWL.StructuralCheck
   L4Factoidal.OWL.DirectModelTests

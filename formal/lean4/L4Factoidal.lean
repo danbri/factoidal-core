@@ -155,6 +155,16 @@ import L4Factoidal.Spec
 import L4Factoidal.OWL.SpecTests
 import L4Factoidal.OWL.StructuralEquivalenceTests
 import L4Factoidal.OWL.StructuralArityTests
+import L4Factoidal.OWL.DLImportTests
+import L4Factoidal.OWL.DatatypeVocabularyTests
+import L4Factoidal.OWL.EntityTypingTests
+import L4Factoidal.OWL.GlobalAnonymousTests
+import L4Factoidal.OWL.GlobalDatatypeTests
+import L4Factoidal.OWL.GlobalHierarchyTests
+import L4Factoidal.OWL.GlobalPositionTests
+import L4Factoidal.OWL.GlobalRoleTests
+import L4Factoidal.OWL.DatatypeDefinitionRefinement
+import L4Factoidal.OWL.HierarchyRefinement
 import L4Factoidal.OWL.StructureModelRefinement
 import L4Factoidal.OWL.StructuralCheck
 import L4Factoidal.OWL.DirectModelTests
