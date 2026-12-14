@@ -317,7 +317,7 @@ private noncomputable def exprReadActionSpec (fuel : Nat) : ExprReadAction → O
       | some fn, some es => some (.app fn es)
       | _, _ => none
 
-/-- Kind: refinement. Says: one-layer scheduling has the exact reader result.
+/-- Kind: Refinement. Says: one-layer scheduling has the exact reader result.
 Does not say: every XML node is accepted or every symbol is defined. -/
 private theorem exprReadAction_spec (fuel : Nat) (n : Node) :
     exprReadActionSpec fuel (exprReadAction n) = exprOfFuel (fuel + 1) n := by
@@ -354,7 +354,7 @@ private theorem exprReadAction_spec (fuel : Nat) (n : Node) :
                       cases elementChildren (.element tag attrs children) <;> rfl
                     · simp only [h8] <;> rfl
 
-/-- Kind: refinement. Says: selecting an optional degree child and sequencing
+/-- Kind: Refinement. Says: selecting an optional degree child and sequencing
 the results is the original argument reader. Does not say: degree is a node
 constructor accepted outside an application. -/
 private theorem exprReadNodesSpec_eq (fuel : Nat) (degree : Bool) (nodes : List Node) :
@@ -373,7 +373,7 @@ private theorem exprReadNodesSpec_eq (fuel : Nat) (degree : Bool) (nodes : List 
     · split <;> simp_all
     · rfl
 
-/-- Kind: refinement. Says: validating a row before reading its cells gives the
+/-- Kind: Refinement. Says: validating a row before reading its cells gives the
 original matrix reader. Does not say: accepted rows have equal lengths. -/
 private theorem exprReadRowsSpec_eq (fuel : Nat) (rows : List Node) :
     exprReadRowsSpec fuel rows =
@@ -384,7 +384,7 @@ private theorem exprReadRowsSpec_eq (fuel : Nat) (rows : List Node) :
   cases row <;> simp only [exprReadRow]
   all_goals first | rfl | (split <;> rfl)
 
-/-- Kind: equation. Says: a list read exposes its head then its tail in order.
+/-- Kind: Invariant. Says: a list read exposes its head then its tail in order.
 Does not say: siblings spend one another's fuel. -/
 private theorem exprReadNodesSpec_cons (fuel : Nat) (degree : Bool)
     (node : Node) (nodes : List Node) :
@@ -395,7 +395,7 @@ private theorem exprReadNodesSpec_cons (fuel : Nat) (degree : Bool)
   simp [exprReadNodesSpec_eq, List.mapM_cons, Option.bind_assoc,
     Option.map_eq_bind, Function.comp_def]
 
-/-- Kind: equation. Says: a matrix read exposes one validated row then the rest.
+/-- Kind: Invariant. Says: a matrix read exposes one validated row then the rest.
 Does not say: the row wrapper spends additional expression fuel. -/
 private theorem exprReadRowsSpec_cons (fuel : Nat) (row : Node) (rows : List Node) :
     exprReadRowsSpec fuel (row :: rows) =
@@ -510,7 +510,7 @@ private noncomputable def exprReadTasksCost : List ExprReadTask → Nat
   | [] => 0
   | task :: tasks => exprReadTaskCost task + exprReadTasksCost tasks
 
-/-- Kind: termination. Says: each scheduled transition strictly reduces its
+/-- Kind: Invariant. Says: each scheduled transition strictly reduces its
 proof-only work bound. Does not say: the bound is calculated during execution. -/
 private theorem exprReadStep_decreases (tasks : List ExprReadTask)
     (values : List ExprReadValue) (nextTasks : List ExprReadTask)
@@ -597,7 +597,7 @@ private noncomputable def exprReadTasksSpec :
   | task :: tasks, values =>
       (exprReadTaskSpec task values).bind (exprReadTasksSpec tasks)
 
-/-- Kind: refinement. Says: scheduling one command preserves the exact pending
+/-- Kind: Refinement. Says: scheduling one command preserves the exact pending
 reader result, including failure. Does not say: malformed internal stacks occur. -/
 private theorem exprReadStep_spec (tasks : List ExprReadTask)
     (values : List ExprReadValue) :
@@ -656,7 +656,7 @@ private theorem exprReadStep_spec (tasks : List ExprReadTask)
       simp only [exprReadTasksSpec, exprReadTaskSpec, exprReadStep]
       split <;> rfl
 
-/-- Kind: refinement. Says: the tail loop equals the pending specification for
+/-- Kind: Refinement. Says: the tail loop equals the pending specification for
 every command and value stack. Does not say: native stack usage follows from
 kernel equality alone; the compiled call graph is checked separately. -/
 private theorem exprReadLoop_spec (tasks : List ExprReadTask)
@@ -681,7 +681,7 @@ def exprOfFuelWorklist (fuel : Nat) (node : Node) : Option Expr :=
   | some [.expr e] => some e
   | _ => none
 
-/-- Kind: refinement. Says: the compiled worklist preserves every reader result
+/-- Kind: Refinement. Says: the compiled worklist preserves every reader result
 at every fuel, including degree and matrix-row fuel sharing, argument order and
 rejection. Does not say: a rejected expression denotes a value or that this is
 the XML parser's depth bound. -/

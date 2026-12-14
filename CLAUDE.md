@@ -2436,6 +2436,24 @@ config. The package directory, compiler prefix and sources stay unchanged;
 the cap and environment settings above. Do not alter compiler options affecting
 proofs, optimisations, trust or gate outcomes to make a failing check pass.
 
+For deeper kernel checks, the verified bounded profile is one worker with a
+128 MiB thread stack: set the external config's
+`weakLeanArgs := #["-j1", "-s131072"]` and the parent environment to
+`LEAN_NUM_THREADS=1 LEAN_STACK_SIZE_KB=131072`, retaining the same 4 GiB
+virtual-memory cap. The unchanged `JS.Str.decodeUnits_charUnits` failed with
+`(kernel) deep recursion detected` under both two-worker and one-worker
+64 MiB profiles despite its scoped `maxRecDepth 20000`; changing only the
+one-worker stack to 128 MiB passed. The pinned kernel maps physical stack
+exhaustion and recursion-counter exhaustion to that same diagnostic. This is
+a compiler resource adjustment, not a reason to change a proof or recursion
+limit. The TextClusters dependency build uses this profile in topological
+batches of eight modules, with a 180-second timeout per batch and a recorded
+command, source/log evidence and exit status. Keep focused builds serial and
+the free-disk floor unchanged. Native stack-regression runs still use their
+separate 512 KiB process stack; the compiler stack does not establish runtime
+stack safety. Probe evidence and the unchanged source hash are recorded in
+[the dated repair note](docs/20261214-ethereum-shared-recursion-repair.md#deeper-kernel-checks-under-the-same-memory-cap).
+
 **Owner, 2026-12-07, verbatim: "Lean caching should allow lower weight worktrees but minor edits
 could also share a worktree if it has a single dedicated coordinator subagent."** So: a new
 worktree starts from the Lean build cache of a built tree of the same toolchain (copy

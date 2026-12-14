@@ -138,7 +138,7 @@ private noncomputable def expandWeight : List ExpandJob → Nat
   | [] => 0
   | j :: js => expandJobWeight j + expandWeight js
 
-/-- Kind: termination measure.
+/-- Kind: Invariant.
 Says: removing one job strictly reduces pending weight.
 Does not say: that the job's algebraic operation has bounded output. -/
 private theorem expandWeight_drop (j : ExpandJob) (todo : List ExpandJob) :
@@ -227,7 +227,7 @@ private noncomputable def expandSpec :
       | none => none
       | some next => expandSpec todo next
 
-/-- Kind: executable refinement.
+/-- Kind: Refinement.
 Says: the single pending-job loop equals the recursive specification for all
 pending jobs and values, including the same refusal on an invalid value stack.
 Does not say: that distribution has bounded output size or that native compiler
@@ -252,7 +252,7 @@ def expandLFast (es : List Expr) : List Expr :=
   | some [.exprs result] => result
   | _ => es
 
-/-- Kind: compiler refinement.
+/-- Kind: Refinement.
 Says: the compiled expression traversal returns exactly the original expression.
 Does not say: that the current algebraic rules are complete or that expansion
 has bounded output size. -/
@@ -262,7 +262,7 @@ has bounded output size. -/
   rw [expandWork_eq]
   simp [expandSpec]
 
-/-- Kind: compiler refinement.
+/-- Kind: Refinement.
 Says: the compiled list traversal preserves every entry and its order.
 Does not say: that expression expansion has bounded output size. -/
 @[csimp] theorem expandL_eq_work : @expandL = @expandLFast := by

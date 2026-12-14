@@ -1,4 +1,5 @@
 import L4Factoidal.Intl.TagData
+import L4Factoidal.Util.ArrayQSort
 
 /-!
 # Intl: Unicode BCP 47 locale identifiers
@@ -195,7 +196,8 @@ def parse (s : String) : Option Locale := do
 
 /-! ## Alias replacement (UTS 35 Annex C) -/
 
-def sortStrs (xs : List String) : List String := (xs.toArray.qsort (· < ·)).toList
+def sortStrs (xs : List String) : List String :=
+  (Util.ArrayQSort.qsort xs.toArray (· < ·)).toList
 
 /-- The sub-lists of `xs` with at most two elements (the variants a language alias rule may name). -/
 def smallSubsets (xs : List String) : List (List String) :=
@@ -311,16 +313,16 @@ def canonicalize (loc : Locale) : String := Id.run do
     let mut ks : Array (String × String) := #[]
     for (k, t) in loc.uKeys do
       if !ks.any (·.1 == k) then ks := ks.push (k, canonType k t)
-    let sorted := ks.qsort (fun a b => a.1 < b.1)
+    let sorted := Util.ArrayQSort.qsort ks (fun a b => a.1 < b.1)
     let attrs := sortStrs loc.uAttrs.eraseDups
     let body := attrs ++ (sorted.toList.flatMap fun (k, t) => if t.isEmpty then [k] else [k, t])
     parts := parts.push ('u', "-".intercalate body)
   if loc.hasT then
     let tl := loc.tLang.map fun l => (replaceAliases l).toString.toLower
-    let fs := (loc.tFields.toArray.qsort (fun a b => a.1 < b.1)).toList.flatMap fun (k, v) => [k, canonTType k v]
+    let fs := (Util.ArrayQSort.qsort loc.tFields.toArray (fun a b => a.1 < b.1)).toList.flatMap fun (k, v) => [k, canonTType k v]
     parts := parts.push ('t', "-".intercalate (tl.toList ++ fs))
   for (c, xs) in loc.others do parts := parts.push (c, "-".intercalate (xs.map String.toLower))
-  let ordered := parts.qsort (fun a b => a.1 < b.1)
+  let ordered := Util.ArrayQSort.qsort parts (fun a b => a.1 < b.1)
   let mut out := id.toString
   for (c, body) in ordered do out := out ++ "-" ++ c.toString ++ "-" ++ body
   if !loc.priv.isEmpty then out := out ++ "-x-" ++ "-".intercalate (loc.priv.map String.toLower)
@@ -448,7 +450,7 @@ def localeInfo (tag what : String) : Option (List String) := do
     let weekend := (List.range 7).filterMap fun i =>
       let d := (ws - 1 + i) % 7 + 1
       if (ws ≤ we && d ≥ ws && d ≤ we) || (ws > we && (d ≥ ws || d ≤ we)) then some (toString d) else none
-    let weekend := (weekend.toArray.qsort (fun a b => a.toNat! < b.toNat!)).toList
+    let weekend := (Util.ArrayQSort.qsort weekend.toArray (fun a b => a.toNat! < b.toNat!)).toList
     return [toString fd, (regionField region "md")] ++ weekend
   | _ => none
 

@@ -68,8 +68,14 @@ def load_strip():
     return mod.strip_comments_and_strings
 
 
+def lean_env(lean_path: str):
+    """Select this checkout's pinned Lean for scans and temporary fixtures."""
+    return dict(os.environ, LEAN_PATH=lean_path,
+                ELAN_TOOLCHAIN=(LEAN_ROOT / "lean-toolchain").read_text().strip())
+
+
 def run_scan(lean_path: str, roots, out_json: pathlib.Path):
-    env = dict(os.environ, LEAN_PATH=lean_path)
+    env = lean_env(lean_path)
     cmd = ["lean", "--run", str(SCANNER), str(out_json), *roots]
     p = subprocess.run(cmd, env=env, capture_output=True, text=True)
     msg = [l for l in (p.stdout + p.stderr).splitlines() if "warning" not in l.lower()]
@@ -89,7 +95,7 @@ def self_test() -> int:
             (tmp / "SafetyFixture").mkdir(exist_ok=True)
             p = subprocess.run(["lean", "-R", str(src), "-o", str(tmp / f"{mod}.olean"),
                                 str(src / f"{mod}.lean")],
-                               env=dict(os.environ, LEAN_PATH=str(tmp)),
+                               env=lean_env(str(tmp)),
                                capture_output=True, text=True)
             if p.returncode != 0:
                 sys.stderr.write(f"fixture {mod} did not compile:\n{p.stdout}{p.stderr}")

@@ -141,3 +141,205 @@ passed both gates, with the Diff row helper absent from the findings and the
 Expand specification classified as replaced. The complete module set,
 independent baseline comparisons, TOAN run, fresh hosted corpus and exact-head
 Linux merge build remain to be recorded on the final candidate.
+
+## Second blocker set from the full Linux audit
+
+The complete first candidate was published as
+`8ada3e1afc5d673274007fe6c862dbc218fab3d8` in
+[PR #1694](https://github.com/danbri/factoidal-core/pull/1694).
+Default cheap premerge on that exact revision passed all six groups, with
+zero failures across 184 changed paths against the original main, in 48.9
+seconds under Deno 2.9.4. The optional `wasm/build.sh --check` remained
+`NOT RUN` because pinned `wat2wasm` was absent. The existing 19-module native
+C closure also passed the recursion and replacement gates: 25 replacement
+theorems resolved, 86 observed replacement uses and no new reach findings.
+Those checks did not constitute a fresh full-corpus audit.
+
+The subsequent
+[full Linux run 49356957084](https://github.com/danbri/factoidal-core/actions/runs/49356957084)
+at that head reached the compiled-recursion gate and reported nine further
+unlisted declarations at 18:29 UTC on 14 December:
+
+| Family | Declarations | Observed compiled recursion |
+| --- | --- | --- |
+| Locale identifiers | `Intl.Tag.canonicalize`, `Intl.Tag.localeInfo`, `Intl.Tag.sortStrs` | Core `Array.qsort.sort` specialised at each owner |
+| Canvas text selection | `PageCanvas.TextClusters.selectionSpans` | Core `Array.qsort.sort` specialised at the owner |
+| Animation size parsing | `Rendering.Animation.Value.sizeOperand`, `sizeProduct`, `sizeSumRest`, `sizeSumOf`, `calcSizeOf` | Input-length self-recursion and the operand/product/sum cycle |
+
+This is the next observed blocker set, not a prediction that the later full
+build will have no others. No allowlist or gate was relaxed.
+
+### Exact quicksort worklist
+
+`Util/ArrayQSort.lean` keeps a local `qsort` specification definitionally
+equal to the pinned core `Array.qsort`. `qsort_eq_builtin` records that
+identity for every array, comparator and bounds; `qsort_eq_worklist` installs
+the proved compiler replacement. The worklist calls the unchanged core
+`qpartition`, then schedules `[lo, mid]` before `[mid + 1, hi]`, exactly as
+the original recursive implementation does. The equality needs no ordering
+laws. Duplicate-key tie order, unordered Float comparisons, signed zeros,
+empty arrays and range clamping therefore retain the original semantics.
+Replacing the unstable quicksort with a stable sort would not establish
+this result.
+
+The private `work_eq_resume` theorem covers every pending range list and
+input vector. Its termination invariant sums `2 * (hi - lo) + 1` over
+pending ranges: dropping a range or replacing it with the two original
+subranges strictly decreases the sum. This measure is proof-only. The
+implementation changes where pending work is stored; it does not improve
+the algorithm's worst-case time or prove constant heap use.
+
+All five new theorem reports contain only `propext` and `Quot.sound`.
+Normal Lake builds of `L4Factoidal.Util.ArrayQSort`, `L4Factoidal.Intl.Tag`
+and their two `:c.o` facets passed under the resource controls above, six
+jobs in total. The utility has no warnings; the six existing `String.get`
+deprecation warnings in Tag remain. All five sorting call sites in Tag now
+use the local specification wrapper. The matching TextClusters call-site
+substitution is prepared for the integrated build.
+
+The separate read-only audit of those **two fresh C modules** passed both
+existing gates. It found no live length, depth, counter or unknown
+recursion. One original core quicksort self-call remains in the local
+specification classified as replaced. The reach check resolved the new
+theorem and found replacement uses from all three Intl owners, with zero
+findings. Tag C contains five direct calls of `qsortWorklist` and no
+`Array_qsort_sort` references. This is a two-module result; it does not
+cover TextClusters, Animation or unbuilt consumers.
+
+### Animation proof and pending integrated checks
+
+The Animation implementation retains the original five parser definitions
+and introduces explicit read and continuation tasks. The five compiler
+replacement equalities now pass the kernel for every original fuel and
+accumulator, including the exact remaining token suffix, arithmetic
+rounding, dimensional refusals and nested `calc-size` bases. Each task
+records the fuel of the original next call; sibling stages do not consume
+a new shared budget. The termination weight is proof-only and is erased.
+The five public compiler theorems and five helpers are registered in
+[the theorem registry](theorem-registry.md#shared-lean-recursion-refinements-2026-12-14).
+All ten explicit axiom reports contain only `propext`, `Classical.choice`
+and `Quot.sound`.
+
+The normal resource-configured Lake build of
+`L4Factoidal.Rendering.Animation.Value:c.o` passed all five jobs without
+warnings: 28 seconds for the Lean module and 17 seconds for its native
+object. These are compilation times. Removing only the inserted worklist
+block reproduces the original source byte-for-byte; all original parser
+bodies, statements and 245 guard directives remain unchanged. The final
+source SHA-256 is
+`5cf2a8c1c613e5039e63c0d911fd7a85de863430470c435e576a7851d7b79682`.
+
+Inspection of that emitted C found no reachable local self-call or mutual
+cycle from any of the five worklist wrappers or the actual `lerpCalcSize`
+and `addCalcSize` callers. Both callers route to `calcSizeOfWorklist`.
+Neither the original parser specifications nor the proof-cost/specification
+helpers are reachable from those seven entries. The sole worklist loop
+has zero self-calls, zero self-closures and one tail `goto _start`. This
+is a focused module result; the combined native harness and fresh full
+compiled-recursion gate remain pending below.
+
+`Harness/SharedRecursionRun.lean` is prepared with 16 named actual-entry
+checks for the sorter, locale canonicalisation, selection spans and size
+parsers. Its goldens include concrete unstable tie order, NaN payloads and
+signed zero, subrange clamping, reversed/empty selections, token suffixes,
+refusals and arithmetic. The proposed default scale is 8,192 sorting
+entries and 10,000 parser layers. Source review confirms those expected
+values and fuel boundaries against the original definitions; it is not
+an executed native result.
+
+| Check after the second blocker repairs | Status at this checkpoint |
+| --- | --- |
+| Generic quicksort proof, five axiom reports, utility/Intl module and C builds | Pass before the comment-only theorem-kind cleanup |
+| Two-module quicksort/Intl compiled recursion and replacement scope | Pass, as bounded above |
+| Animation proof, ten axiom reports, module and native C object build | Pass; all 245 original guards preserved |
+| Animation seven-entry emitted-C reach inspection | Pass within the focused module scope above |
+| Recompile comment-modified Expand, FromXml and ArrayQSort sources | Pending |
+| Shared native harness compile/link, calibrated 512 KiB run and timing/RSS ladder | Pending |
+| Repeated Math native regression and TOAN/native integration | Pending on the new candidate |
+| Default premerge and full fresh corpus/replacement gates | Pending on the new committed head |
+| Exact-head hosted Linux merge build, merge and release | Pending |
+
+The earlier 40-case Math native checkpoint and previous-head premerge
+results above remain historical evidence. They are not relabelled as
+results for these new source changes.
+
+### Deeper kernel checks under the same memory cap
+
+The local TextClusters dependency build stopped at the unchanged
+`JS.Str.decodeUnits_charUnits` with `(kernel) deep recursion detected`,
+despite the theorem's existing `set_option maxRecDepth 20000 in`. The
+one-worker control retained the 64 MiB compiler stack and failed in the same
+place (`eth-evidence/shared-js-str-single.log`). Changing only that stack
+to 128 MiB passed all three Lake jobs; `L4Factoidal.JS.Str` compiled in
+4.0 seconds (`eth-evidence/shared-js-str-stack128.log`). Both probes kept
+the 4 GiB virtual-memory cap and the pinned Lean 4.33.1 compiler.
+
+The JS.Str source SHA-256 remained
+`9b4cfdc7d41cfc8266595a1de112373193487bd63ba790716afd7aa10e14eb52`,
+identical to revision `8ada3e1afc5d673274007fe6c862dbc218fab3d8`.
+The same source had compiled in
+[fresh corpus run 49355387001](https://github.com/danbri/factoidal-core/actions/runs/49355387001)
+at 18:10:42 UTC using the same compiler commit
+`819816b2e0a3bf405af45ae5c7af2491d8f5bee6`.
+The pinned runtime's physical-stack and recursion-counter checks both
+raise `stack_space_exception`, which the
+[kernel exception conversion](https://github.com/leanprover/lean4/blob/819816b2e0a3bf405af45ae5c7af2491d8f5bee6/src/kernel/kernel_exception.h)
+reports as `deepRecursion`. The controlled result supports a local stack
+resource diagnosis; no JS.Str source, proof, trust option or gate changed.
+
+Remaining TextClusters dependencies resumed with external
+`weakLeanArgs := #["-j1", "-s131072"]`, matching
+`LEAN_NUM_THREADS=1 LEAN_STACK_SIZE_KB=131072`, explicit `formal/lean4`
+working directory and the unchanged 4 GiB cap. The evidence-only
+`eth-evidence/build-text-batches.py` follows
+`eth-evidence/shared-text-batches.json` in topological batches of eight,
+with a 180-second timeout per batch; each JSON report records the command,
+limits, exit status, elapsed time and log hash. This compiler profile leaves
+the native regression budget at **512 KiB**. It does not complete the
+pending shared native harness or the fresh full-corpus and exact-head
+merge gates listed above.
+
+### Integrated source checkpoint and additional size gate
+
+All fifteen TextClusters dependency batches now pass. The current
+`Harness.SharedRecursionRun` and its native object also compile, together
+with `PageCanvas.TextClusters:c.o` (165 Lake jobs, including replayed
+dependencies). The comment-adjusted ArrayQSort source was rebuilt on this
+path. Linking the complete 162-module native import closure, executing the
+16 cases and comparing the historical implementations remain in progress.
+These compilation results do not count as executed regression cases.
+
+The earlier exact-head external build
+[49356957084](https://github.com/danbri/factoidal-builds/actions/runs/49356957084)
+finished with two failures: the nine compiled-recursion findings being
+repaired here, and the browser renderer's binary-size gate:
+
+| Output | Measured bytes | Permitted ceiling | Excess |
+| --- | ---: | ---: | ---: |
+| `web-render.wasm` | 61,851,305 | 60,336,538 | 1,514,767 |
+| Brotli, quality 11 | 7,443,737 | 7,108,066 | 335,671 |
+
+The raw reference is core `77862f8dd8a8` from 8 December; its measured
+Brotli size was 7,090,073 bytes. The separate compressed reference remains
+core `d20ad73dad8a` from 4 December. Recent exact-main `7e814731` engine
+jobs failed before linking on the missing ICC prerequisite, so no measured
+current-main renderer size is available from those runs. All three measured
+reference/candidate jobs report Lean 4.33.1 and Emscripten 6.0.8. The
+candidate's total overage cannot yet be attributed to this PR. The budgets
+and optimisation flags remain unchanged while source retention and a
+controlled comparison are investigated.
+
+All 17 jobs of the old build are terminal. Both completed publication jobs
+reported the exact branch revision as ahead of main and printed
+`gates only, nothing published`; the Linux-browser publisher was skipped.
+No pending publisher remains in that run. The branch is still unmerged.
+
+The old core corpus workflow passed its required checks, including the
+40-case Math native suite and 114-case TOAN suite. Its explicitly
+report-only safety-scan step failed while compiling a temporary fixture:
+the bare `lean` command had no selected Elan toolchain there. The small
+driver repair now propagates the checkout's `lean-toolchain` through
+`ELAN_TOOLCHAIN` for both fixture compilation and scanning. Environment
+interception verifies the pin, existing `LEAN_PATH` handling and unchanged
+parent environment; the real scanner self-test remains pending. No
+classification, fixture, exit-code policy or required gate is relaxed.

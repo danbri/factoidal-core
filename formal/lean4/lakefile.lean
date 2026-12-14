@@ -951,6 +951,9 @@ lean_exe «l4dict-fold-bench» where
 -- See tests/stack/run.sh --control-only before scoring a small-stack run.
 lean_exe «l4math-recursion» where root := `Harness.MathRecursionRun
 
+-- Actual entries affected by the locale/text/animation recursion findings (#1085).
+lean_exe «l4shared-recursion» where root := `Harness.SharedRecursionRun
+
 @[default_target] lean_exe «l4xmlconf» where root := `Harness.XmlConfRun
 
 -- Canonical XML 1.0 and 1.1 and Exclusive XML Canonicalization over the
