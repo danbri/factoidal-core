@@ -73,6 +73,14 @@ targets=(
   L4Factoidal.OWL.BooleanSemanticsTests
   L4Factoidal.OWL.StringSemanticsTests
   L4Factoidal.OWL.PrimitiveMapTests
+  L4Factoidal.OWL.BinaryScaleTests
+  L4Factoidal.OWL.FloatingLexicalTests
+  L4Factoidal.OWL.FloatingValuesTests
+  L4Factoidal.OWL.FloatingScaleTests
+  L4Factoidal.OWL.FloatingGridTests
+  L4Factoidal.OWL.FloatingReaderTests
+  L4Factoidal.OWL.FloatingCodeTests
+  L4Factoidal.OWL.FloatingScopeTests
   L4Factoidal.OWL.DatatypeCheck
   L4Factoidal.OWL.EntityTypingTests
   L4Factoidal.OWL.GlobalAnonymousTests

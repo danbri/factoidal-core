@@ -64,7 +64,7 @@ private def verify : IO Unit := do
   let mut unknown := 0
   let mut wrong := 0
   for (task, count, generalFloor, floor) in [(Conformance.Task.consistency, 56, 44, 54),
-      (.inconsistency, 27, 11, 22), (.positive, 18, 15, 18), (.negative, 2, 2, 2)] do
+      (.inconsistency, 27, 11, 25), (.positive, 18, 15, 18), (.negative, 2, 2, 2)] do
     let units := cases.filter fun c => c.types.contains task.tag
     if units.length != count || (units.map (·.iri)).eraseDups.length != count then
       throw (IO.userError s!"Check catalogue membership for {task.tag}, expected {count}")

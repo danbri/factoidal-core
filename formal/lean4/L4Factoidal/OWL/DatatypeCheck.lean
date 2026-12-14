@@ -14,6 +14,9 @@ import L4Factoidal.OWL.NumericWitness
 import L4Factoidal.OWL.StringCheck
 import L4Factoidal.OWL.PrimitiveClashes
 import L4Factoidal.OWL.PrimitiveWitness
+import L4Factoidal.OWL.FloatingMap
+import L4Factoidal.OWL.FloatingClashes
+import L4Factoidal.OWL.FloatingFacetCheck
 
 namespace L4Factoidal.OWL.DatatypeCheck
 open Struct
@@ -21,7 +24,7 @@ open Struct
 inductive Evidence where
   | booleanModel | booleanConsequence
   | numericModel | numericClash | numericConsequence
-  | primitiveClash | primitiveModel
+  | primitiveClash | primitiveModel | floatingClash
   | stringClash | stringConsequence
   | unknown
   deriving DecidableEq, Repr
@@ -29,7 +32,7 @@ inductive Evidence where
 def Evidence.answer : Evidence → Option Bool
   | .booleanModel | .booleanConsequence | .numericModel | .numericConsequence
   | .stringConsequence | .primitiveModel => some true
-  | .numericClash | .stringClash | .primitiveClash => some false
+  | .numericClash | .stringClash | .primitiveClash | .floatingClash => some false
   | .unknown => none
 
 variable {V : Type} {D : DS.DatatypeMap V}
@@ -39,7 +42,21 @@ def Evidence.requires (D : DS.DatatypeMap V) : Evidence → Prop
   | .numericModel | .numericClash | .numericConsequence => ∃ e, DS.Numeric.Agrees D e
   | .stringClash | .stringConsequence => Nonempty (DS.Strings.Laws D)
   | .primitiveClash | .primitiveModel => DS.Primitive.Disjoint D
+  | .floatingClash => ∃ e r, DS.Floating.Agrees D e r
   | .unknown => True
+
+/-- All current map requirements can hold simultaneously. Scope and
+DL eligibility of any particular document are separate questions. -/
+theorem Evidence.joint (ev : Evidence) (T : DS.Strings.Tags) :
+    ev.requires (DS.Floating.witness T) := by
+  have p := DS.Floating.primitive_agreement T DS.Floating.reference
+  cases ev <;> first
+    | exact p.booleans
+    | exact p.numbers
+    | exact p.strings
+    | exact p
+    | exact ⟨_, _, DS.Floating.agrees T⟩
+    | trivial
 
 def consistency (o : Ontology) : Evidence :=
   if !o.imports.isEmpty then .unknown
@@ -49,6 +66,7 @@ def consistency (o : Ontology) : Evidence :=
   else if IntegerIntervalCheck.consistent o.axioms || NumericWitness.check o.axioms then .numericModel
   else if PrimitiveClashes.check o.axioms then .primitiveClash
   else if PrimitiveWitness.check o.axioms then .primitiveModel
+  else if FloatingClashes.check o.axioms || FloatingFacetCheck.check o.axioms then .floatingClash
   else .unknown
 
 def entailment (p q : Ontology) : Evidence :=
@@ -61,101 +79,64 @@ def entailment (p q : Ontology) : Evidence :=
 theorem consistency_sound (v : DS.Vocabulary D) {o : Ontology} {b : Bool}
     (laws : (consistency o).requires D) (h : (consistency o).answer = some b) :
     o.imports = [] ∧ (b = true ↔ DS.Satisfiable v o.written.axioms) := by
-  unfold consistency at *
-  split at h
-  · contradiction
-  · rename_i localOnly
+  generalize observed : consistency o = result at laws h
+  unfold consistency at observed
+  split at observed
+  · cases observed; contradiction
+  · next localOnly =>
     refine ⟨by simpa using localOnly, ?_⟩
-    rw [if_neg localOnly] at laws
-    split at h
-    · next found =>
-      cases h
-      rw [if_pos found] at laws
+    repeat' split at observed
+    all_goals cases observed <;> cases h
+    · rename_i found
       obtain ⟨_, a⟩ := laws
       refine iff_of_false (by decide) ?_
       rcases Bool.or_eq_true_iff.mp found with small | bounds
       · exact NumericClashes.sound v a small
       · exact IntegerFacetClashes.sound v a bounds
-    · next num =>
-      rw [if_neg num] at laws
-      split at h
-      · next found =>
-        cases h
-        rw [if_pos found] at laws
-        exact iff_of_false (by decide) (StringCheck.clash_sound v (Classical.choice laws) found)
-      · next str =>
-        rw [if_neg str] at laws
-        split at h
-        · next found =>
-          cases h
-          rw [if_pos found] at laws
-          obtain ⟨_, a⟩ := laws
-          exact iff_of_true rfl (BooleanCheck.consistent_sound v a found)
-        · next noBool =>
-          rw [if_neg noBool] at laws
-          split at h
-          · next found =>
-            cases h
-            rw [if_pos found] at laws
-            obtain ⟨_, a⟩ := laws
-            refine iff_of_true rfl ?_
-            rcases Bool.or_eq_true_iff.mp found with interval | witness
-            · exact IntegerIntervalCheck.consistent_sound v a interval
-            · exact NumericWitness.sound v a witness
-          · next noNumbers =>
-            rw [if_neg noNumbers] at laws
-            split at h
-            · next found =>
-              cases h
-              rw [if_pos found] at laws
-              exact iff_of_false (by decide) (PrimitiveClashes.sound v laws found)
-            · next noClash =>
-              rw [if_neg noClash] at laws
-              split at h
-              · next found =>
-                cases h
-                rw [if_pos found] at laws
-                exact iff_of_true rfl (PrimitiveWitness.sound v laws found)
-              · contradiction
+    · obtain ⟨a⟩ := laws
+      exact iff_of_false (by decide) (StringCheck.clash_sound v a (by assumption))
+    · obtain ⟨_, a⟩ := laws
+      exact iff_of_true rfl (BooleanCheck.consistent_sound v a (by assumption))
+    · rename_i found
+      obtain ⟨_, a⟩ := laws
+      refine iff_of_true rfl ?_
+      rcases Bool.or_eq_true_iff.mp found with interval | witness
+      · exact IntegerIntervalCheck.consistent_sound v a interval
+      · exact NumericWitness.sound v a witness
+    · exact iff_of_false (by decide) (PrimitiveClashes.sound v laws (by assumption))
+    · exact iff_of_true rfl (PrimitiveWitness.sound v laws (by assumption))
+    · rename_i found
+      obtain ⟨_, _, a⟩ := laws
+      refine iff_of_false (by decide) ?_
+      rcases Bool.or_eq_true_iff.mp found with clash | empty
+      · exact FloatingClashes.sound v a clash
+      · exact FloatingFacetCheck.sound v a empty
 
 theorem entailment_sound (v : DS.Vocabulary D) {p q : Ontology} {b : Bool}
     (laws : (entailment p q).requires D) (h : (entailment p q).answer = some b) :
     p.imports = [] ∧ q.imports = [] ∧ (b = true ↔ DS.Entails v p.written.axioms q.written.axioms) := by
-  unfold entailment at *
-  split at h
-  · contradiction
+  generalize observed : entailment p q = result at laws h
+  unfold entailment at observed
+  split at observed
+  · cases observed; contradiction
   · next localOnly =>
-    rw [if_neg localOnly] at laws
     simp at localOnly
     refine ⟨localOnly.1, localOnly.2, ?_⟩
-    split at h
-    · next found =>
-      cases h
-      rw [if_pos found] at laws
-      obtain ⟨_, a⟩ := laws
-      exact iff_of_true rfl (BooleanCheck.follows_sound v a found)
-    · next noBool =>
-      rw [if_neg noBool] at laws
-      split at h
-      · next found =>
-        cases h
-        rw [if_pos found] at laws
-        exact iff_of_true rfl (StringCheck.follows_sound v (Classical.choice laws) found)
-      · next noStr =>
-        rw [if_neg noStr] at laws
-        split at h
-        · next found =>
-          cases h
-          rw [if_pos found] at laws
-          obtain ⟨_, a⟩ := laws
-          exact iff_of_true rfl (IntegerIntervalCheck.follows_sound v a found)
-        · contradiction
+    repeat' split at observed
+    all_goals cases observed <;> cases h
+    · obtain ⟨_, a⟩ := laws
+      exact iff_of_true rfl (BooleanCheck.follows_sound v a (by assumption))
+    · obtain ⟨a⟩ := laws
+      exact iff_of_true rfl (StringCheck.follows_sound v a (by assumption))
+    · obtain ⟨_, a⟩ := laws
+      exact iff_of_true rfl (IntegerIntervalCheck.follows_sound v a (by assumption))
 
 private def external : Ontology := { imports := [⟨"urn:import", rfl⟩] }
 #guard consistency external == .unknown
 #guard entailment external {} == .unknown
 #guard entailment {} external == .unknown
 
+#print axioms Evidence.joint
 #print axioms consistency_sound
 #print axioms entailment_sound
 

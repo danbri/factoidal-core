@@ -163,6 +163,14 @@ import L4Factoidal.OWL.NumericSupportTests
 import L4Factoidal.OWL.BooleanSemanticsTests
 import L4Factoidal.OWL.StringSemanticsTests
 import L4Factoidal.OWL.PrimitiveMapTests
+import L4Factoidal.OWL.BinaryScaleTests
+import L4Factoidal.OWL.FloatingLexicalTests
+import L4Factoidal.OWL.FloatingValuesTests
+import L4Factoidal.OWL.FloatingScaleTests
+import L4Factoidal.OWL.FloatingGridTests
+import L4Factoidal.OWL.FloatingReaderTests
+import L4Factoidal.OWL.FloatingCodeTests
+import L4Factoidal.OWL.FloatingScopeTests
 import L4Factoidal.OWL.DatatypeCheck
 import L4Factoidal.OWL.EntityTypingTests
 import L4Factoidal.OWL.GlobalAnonymousTests

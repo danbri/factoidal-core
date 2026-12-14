@@ -44,12 +44,15 @@ private def asserted (xs : List Axiom) (a c : WfIri) : Bool :=
     | _ => false
 
 /-- Use explicit assertions, one step of named subclass inclusion and
-data property ranges. Everything extracted holds at the same subject. -/
+data property ranges. A negative assertion excludes one value from
+the fillers at its own subject without requiring that a filler exists. -/
 private def forced (xs : List Axiom) (a : WfIri) : Axiom → Option ClassExpr
   | .classAssertion _ c (.named b) => if a == b then some c else none
   | .subClassOf _ (.cls c) d => if asserted xs a c then some d else none
   | .dataPropertyAssertion _ p (.named b) l =>
     if a == b then some (.dataHasValue p l) else none
+  | .negativeDataPropertyAssertion _ p (.named b) l =>
+    if a == b then some (.dataAllValuesFrom [p] (.complement (.oneOf [l]))) else none
   | .dataPropertyRange _ p r => some (.dataAllValuesFrom [p] r)
   | _ => none
 
@@ -177,6 +180,16 @@ private theorem forced_sound (sat : ∀ f ∈ xs, I.holds f) {a : WfIri} {c : Cl
     cases eq_of_beq eq
     rw [DS.Interpretation.expr]
     exact hit
+  · split at ok <;> cases ok
+    rename_i eq
+    cases eq_of_beq eq
+    rw [DS.Interpretation.expr]
+    refine ⟨_, rfl, ?_⟩
+    intro y edge
+    rw [DS.Interpretation.range, DS.Interpretation.range]
+    rintro ⟨l, hl, rfl⟩
+    cases List.mem_singleton.mp hl
+    exact hit edge
   · cases ok
     rw [DS.Interpretation.expr]
     exact ⟨_, rfl, hit _⟩
@@ -323,6 +336,17 @@ private def value (l : WfLiteral) := fact (.dataHasValue p l) a
 #guard !check [func, value (int "18"), value (dec "18.0")]
 #guard !check [func, value (int "18"), .dataPropertyAssertion [] p b (int "19")]
 #guard check [func, value (int "18"), .dataPropertyAssertion [] p a (int "19")]
+
+-- Exclusions concern the same property and subject, by value.
+private def negative := Axiom.negativeDataPropertyAssertion []
+#guard check [negative p a (int "-0"), value (dec "0.0")]
+#guard !check [negative p b (int "-0"), value (dec "0.0")]
+#guard !check [negative q a (int "-0"), value (dec "0.0")]
+#guard !check [negative p a (int "1"), value (dec "0.0")]
+#guard !check [negative p a (int "0"), minimum 0]
+#guard !check [negative p a (int "1"), required (.oneOf [int "1", int "2"])]
+#guard check [negative p a (int "1"), negative p a (dec "2.0"),
+  required (.oneOf [int "1", int "2"])]
 
 -- Integer range checks apply to the value, independently of its spelling.
 private def inByte (l : WfLiteral) :=

@@ -54,6 +54,19 @@ class StructuralCatalogue(unittest.TestCase):
                 altered[i] = altered[i].replace('DatatypeCheck.Evidence.numericClash', forged)
                 self.assertIn('Wrong structural evidence', self.errors([*altered, summary]))
 
+    def test_floating_rule_is_visible(self):
+        lines = self.lines.copy()
+        i = next(i for i, line in enumerate(lines) if ' InconsistencyTest ' in line)
+        lines[i] = lines[i].replace('StructuralCheck.Evidence.unknown',
+                                    'DatatypeCheck.Evidence.floatingClash')
+        summary = 'OWL structural examples 1/103, 102 unknown, 0 wrong'
+        report = audit['reconcile_structural'](self.census, '\n'.join([*lines, summary]))
+        self.assertEqual(report['errors'], [])
+        self.assertEqual(report['correctByRequiredMap'], {'reference-floating': 1})
+        self.assertEqual(report['units'][i]['requiredMap'], 'reference-floating')
+        lines[i] = lines[i].replace('DatatypeCheck', 'StructuralCheck')
+        self.assertIn('Wrong structural evidence', self.errors([*lines, summary]))
+
     def test_wrong_evidence(self):
         lines = self.lines.copy()
         i = next(i for i, line in enumerate(lines) if ' NegativeEntailmentTest ' in line)
