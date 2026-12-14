@@ -803,6 +803,7 @@ import L4Factoidal.OWL.ProfilesTests
 import L4Factoidal.OWL.PrefixTests
 import L4Factoidal.OWL.ProfileAnnotationCheckTests
 import L4Factoidal.OWL.ProfileAssessmentTests
+import L4Factoidal.OWL.NominalWitnessTests
 import L4Factoidal.OWL.ProfileAnnotationsTests
 import L4Factoidal.OWL.ProfileConditionsTests
 import L4Factoidal.OWL.ProfileELRangeTests

@@ -118,6 +118,7 @@ targets=(
   L4Factoidal.OWL.PrefixTests
   L4Factoidal.OWL.ProfileAnnotationCheckTests
   L4Factoidal.OWL.ProfileAssessmentTests
+  L4Factoidal.OWL.NominalWitnessTests
   L4Factoidal.OWL.ProfileAnnotationsTests
   L4Factoidal.OWL.ProfileConditionsTests
   L4Factoidal.OWL.ProfileELRangeTests
@@ -163,6 +164,8 @@ if ! structural=$(lake env lean Harness/OwlDirectExamples.lean); then
 fi
 printf '%s\n' "$structural"
 python3 ../../tools/owl-catalogue-audit.py --structural-log - <<<"$structural"
+
+lake env lean Harness/OwlDirectModelReview.lean
 
 # The runners can exit successfully for a missing manifest or a skipped
 # case. Require a full score and check the diagnostics separately.
