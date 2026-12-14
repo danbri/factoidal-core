@@ -170,7 +170,13 @@ theorem refreshWitnesses_inventory (world : TxWorld)
     (ws : List CallTransaction.WitnessAccount) :
     (refreshWitnesses world ws).length = ws.length ∧
     (refreshWitnesses world ws).map (·.address) = ws.map (·.address) := by
-  simp [refreshWitnesses, refreshWitness, List.map_map, Function.comp_def]
+  have hLength : (refreshWitnesses world ws).length = ws.length :=
+    List.length_map (refreshWitness world)
+  have hMap : (refreshWitnesses world ws).map (·.address) = ws.map (·.address) := by
+    change ((ws.map (refreshWitness world)).map (·.address)) = ws.map (·.address)
+    rw [List.map_map]
+    rfl
+  simp only [hLength, hMap, and_self]
 
 /-- Kind: executable lookup correspondence.
     Says: account lookup in refreshed witnesses selects the same original
@@ -180,7 +186,10 @@ theorem refreshWitnesses_find (world : TxWorld)
     (ws : List CallTransaction.WitnessAccount) (address : Nat) :
     (refreshWitnesses world ws).find? (fun w => w.address == address) =
       (ws.find? (fun w => w.address == address)).map (refreshWitness world) := by
-  simp [refreshWitnesses, List.find?_map, Function.comp_def, refreshWitness]
+  change ((ws.map (refreshWitness world)).find? (fun w => w.address == address)) =
+    (ws.find? (fun w => w.address == address)).map (refreshWitness world)
+  rw [List.find?_map]
+  rfl
 
 /-- Kind: executable witness coverage preservation.
     Says: the next real request's account and slot coverage is exactly the
@@ -293,20 +302,22 @@ theorem advance_observation_limit (cursor : Cursor) (entry : Entry) (step : Tran
   simp [advance, h]
 
 /-- Kind: executable prefix update.
-    Says: within the retained-observation budget, advance refreshes exactly
+    Says: within the retained-observation and expanded witness budgets, advance refreshes exactly
     the settled state, adds actual gas/blob charges, prepends this receipt
     and increments the index once.
     Does not say: that the supplied transition was produced by runEntry. -/
 theorem advance_exact (cursor : Cursor) (entry : Entry) (step : Transition)
-    (h : cursor.observationBytes + observationBytes step ≤ maxObservationBytes) :
+    (h : cursor.observationBytes + observationBytes step ≤ maxObservationBytes)
+    (hWitness : witnessResources (refreshSettledWitnesses step.result.world cursor.witnesses) = false) :
     advance cursor entry step = .ok {
-      witnesses := refreshWitnesses step.result.world cursor.witnesses
+      witnesses := refreshSettledWitnesses step.result.world cursor.witnesses
       gasUsed := cursor.gasUsed + step.result.charge.used
       blobGasUsed := cursor.blobGasUsed + step.blobGasUsed
       receiptsRev := receiptOf entry step :: cursor.receiptsRev
       observationBytes := cursor.observationBytes + observationBytes step
-      index := cursor.index + 1 } := by
-  simp [advance, Nat.not_lt.mpr h]
+      index := cursor.index + 1
+      storageResets := cursor.storageResets } := by
+  simp [advance, Nat.not_lt.mpr h, hWitness]
 
 /-- Kind: executable prefix projection.
     Says: successful advance has the exact refreshed state, counters, receipt
@@ -314,7 +325,7 @@ theorem advance_exact (cursor : Cursor) (entry : Entry) (step : Transition)
     Does not say: that arbitrary caller-created transitions are valid. -/
 theorem advance_checked (cursor next : Cursor) (entry : Entry) (step : Transition)
     (h : advance cursor entry step = .ok next) :
-    next.witnesses = refreshWitnesses step.result.world cursor.witnesses ∧
+    next.witnesses = refreshSettledWitnesses step.result.world cursor.witnesses ∧
     next.gasUsed = cursor.gasUsed + step.result.charge.used ∧
     next.blobGasUsed = cursor.blobGasUsed + step.blobGasUsed ∧
     next.receiptsRev = receiptOf entry step :: cursor.receiptsRev ∧
@@ -325,8 +336,10 @@ theorem advance_checked (cursor next : Cursor) (entry : Entry) (step : Transitio
   split at h
   · cases h
   · rename_i hBound
-    cases h
-    exact ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_of_not_gt hBound, rfl⟩
+    split at h
+    · cases h
+    · cases h
+      exact ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_of_not_gt hBound, rfl⟩
 
 /-- Kind: actual entry-to-prefix accounting.
     Says: either ordinary execution or the admitted blob path returns exactly
@@ -462,7 +475,8 @@ theorem loop_order (a : Keccak.Acceptance) (p : Input) (fees : Nat × Nat)
         · simpa [hR, receiptOf, List.reverse_cons, List.map_append, List.append_assoc] using hKinds
         · simpa [hR, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hLength
         · simpa [hI, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hIndex
-        · rw [hInventory, hW, (refreshWitnesses_inventory _ _).2]
+        · rw [hInventory, hW, refreshSettledWitnesses, (refreshWitnesses_inventory _ _).2,
+            extendWitnesses_addresses]
 
 /-- Kind: actual loop accounting invariant.
     Says: starting from balanced prefix counters and correct cumulative
