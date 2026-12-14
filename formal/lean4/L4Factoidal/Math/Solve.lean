@@ -88,13 +88,12 @@ def occursWork (x : String) : List Expr → Bool
 termination_by todo => sizeOf todo
 decreasing_by
   all_goals
-    simp_wf
-    first
-    | omega
-    | (apply Nat.lt_of_le_of_lt (occursSizeAppend _ _); omega)
-    | (apply Nat.lt_of_le_of_lt (occursSizeAppend _ _)
-       apply Nat.lt_of_le_of_lt (Nat.add_le_add_right (occursSizeFlatten _) _)
-       omega)
+    (simp_wf <;> first
+      | omega
+      | (apply Nat.lt_of_le_of_lt (occursSizeAppend _ _) <;> omega)
+      | (apply Nat.lt_of_le_of_lt (occursSizeAppend _ _) <;>
+         apply Nat.lt_of_le_of_lt (Nat.add_le_add_right (occursSizeFlatten _) _) <;>
+         omega))
 
 /-- Kind: equivalence.
 Says: the original list traversal distributes over concatenation.
@@ -141,13 +140,12 @@ theorem occursWork_eq (x : String) : ∀ todo : List Expr,
 termination_by todo => sizeOf todo
 decreasing_by
   all_goals
-    simp_wf
-    first
-    | omega
-    | (apply Nat.lt_of_le_of_lt (occursSizeAppend _ _); omega)
-    | (apply Nat.lt_of_le_of_lt (occursSizeAppend _ _)
-       apply Nat.lt_of_le_of_lt (Nat.add_le_add_right (occursSizeFlatten _) _)
-       omega)
+    (simp_wf <;> first
+      | omega
+      | (apply Nat.lt_of_le_of_lt (occursSizeAppend _ _) <;> omega)
+      | (apply Nat.lt_of_le_of_lt (occursSizeAppend _ _) <;>
+         apply Nat.lt_of_le_of_lt (Nat.add_le_add_right (occursSizeFlatten _) _) <;>
+         omega))
 
 def occursFast (x : String) (e : Expr) : Bool := occursWork x [e]
 
