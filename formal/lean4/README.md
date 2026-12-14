@@ -45,6 +45,12 @@ For [OWL 2 DL structural conditions](../../docs/20261214-owl-dl-conditions.md),
 start with `Struct.DL.Family.Conditions` in
 [OWL.DLImports](L4Factoidal/OWL/DLImports.lean). The RDF classifier
 in `OWL.SyntaxDL` has separate implementation and mapping obligations.
+For [OWL 2 profile membership](../../docs/20261214-owl-profile-semantics.md),
+start with `Profiles.Profile.Conditions` for an ontology and
+`Profiles.Identification.Accurate` for a test with several normative
+documents. `OWL.ProfileRefinement` connects the finite checks to those
+structural restrictions. `Harness.OwlProbe` measures the readers and
+their treatment of the catalogue.
 
 ## Reading order (for RDF/SPARQL reviewers)
 
