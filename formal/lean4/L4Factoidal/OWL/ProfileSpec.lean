@@ -7,8 +7,9 @@ data ranges, EL class expressions, the two QL class-expression positions,
 the three RL class-expression positions and RL axiom forms. The argument
 to a production is a structural term. Arity counts written operands.
 
-The OWL 2 DL typing and global restrictions, import closure, annotations,
-EL range restrictions and EL/QL axiom productions are outside this fragment.
+ProfileEL and ProfileQL add axiom productions. ProfileConditions
+combines the productions with annotation restrictions, the EL range
+condition and the OWL 2 DL obligations over imports.
 The datatype lists use the 2012 vocabulary. LiteralAllowed relates the
 shared RDF representation of a language-tagged literal to rdf:PlainLiteral.
 -/
