@@ -2102,6 +2102,378 @@ private def cornerPair (fontSize : Float) (source : String) : Except String (Len
 @[noinline] private def Computed.withBorderImage (s : Computed) (borderImage : BorderImage) : Computed :=
   {s with borderImage}
 
+/-! ### Shared computed-style updates
+
+Keep the large `Computed` record update at one compiled boundary for declaration
+parsing and CSS-wide copying. Each helper is the record update it names; the
+private equalities below are definitional and add no parsing or layout rule.
+-/
+@[noinline] private def Computed.withBackground (s : Computed) (value : Option Color) : Computed :=
+  {s with background := value}
+
+@[noinline] private def Computed.withBackgroundClip (s : Computed) (value : List Nat) : Computed :=
+  {s with backgroundClip := value}
+
+@[noinline] private def Computed.withBackgroundPositionX (s : Computed) (value : BackgroundOffset) : Computed :=
+  {s with backgroundPositionX := value}
+
+@[noinline] private def Computed.withBackgroundPositionY (s : Computed) (value : BackgroundOffset) : Computed :=
+  {s with backgroundPositionY := value}
+
+@[noinline] private def Computed.withBackgroundRepeat (s : Computed) (value : Bool × Bool) : Computed :=
+  {s with backgroundRepeat := value}
+
+@[noinline] private def Computed.withBackgroundSize (s : Computed) (value : BackgroundSize) : Computed :=
+  {s with backgroundSize := value}
+
+@[noinline] private def Computed.withBalanceText (s : Computed) (value : Bool) : Computed :=
+  {s with balanceText := value}
+
+@[noinline] private def Computed.withBalanceWrap (s : Computed) (value : Bool) : Computed :=
+  {s with balanceWrap := value}
+
+@[noinline] private def Computed.withBorderCollapse (s : Computed) (value : Bool) : Computed :=
+  {s with borderCollapse := value}
+
+@[noinline] private def Computed.withBorderColors (s : Computed) (value : Sides BorderColor) : Computed :=
+  {s with borderColors := value}
+
+@[noinline] private def Computed.withBorderStyles (s : Computed) (value : Sides BorderStyle) : Computed :=
+  {s with borderStyles := value}
+
+@[noinline] private def Computed.withBorderWidth (s : Computed) (value : Edges) : Computed :=
+  {s with borderWidth := value}
+
+@[noinline] private def Computed.withCaptionBottom (s : Computed) (value : Bool) : Computed :=
+  {s with captionBottom := value}
+
+@[noinline] private def Computed.withColor (s : Computed) (value : Color) : Computed :=
+  {s with color := value}
+
+@[noinline] private def Computed.withColumnCount (s : Computed) (value : Option Nat) : Computed :=
+  {s with columnCount := value}
+
+@[noinline] private def Computed.withColumnWidth (s : Computed) (value : Option Float) : Computed :=
+  {s with columnWidth := value}
+
+@[noinline] private def Computed.withCornerLengths (s : Computed) (value : Option CornerLengths) : Computed :=
+  {s with cornerLengths := value}
+
+@[noinline] private def Computed.withDirection (s : Computed) (value : Direction) : Computed :=
+  {s with direction := value}
+
+@[noinline] private def Computed.withFontFamily (s : Computed) (value : String) : Computed :=
+  {s with fontFamily := value}
+
+@[noinline] private def Computed.withFontWeight (s : Computed) (value : Nat) : Computed :=
+  {s with fontWeight := value}
+
+@[noinline] private def Computed.withHeight (s : Computed) (value : Length) : Computed :=
+  {s with height := value}
+
+@[noinline] private def Computed.withLetterSpacing (s : Computed) (value : Length) : Computed :=
+  {s with letterSpacing := value}
+
+@[noinline] private def Computed.withMaxHeight (s : Computed) (value : Length) : Computed :=
+  {s with maxHeight := value}
+
+@[noinline] private def Computed.withMaxWidth (s : Computed) (value : Length) : Computed :=
+  {s with maxWidth := value}
+
+@[noinline] private def Computed.withMinHeight (s : Computed) (value : Length) : Computed :=
+  {s with minHeight := value}
+
+@[noinline] private def Computed.withMinWidth (s : Computed) (value : Length) : Computed :=
+  {s with minWidth := value}
+
+@[noinline] private def Computed.withObjectFit (s : Computed) (value : ObjectFit) : Computed :=
+  {s with objectFit := value}
+
+@[noinline] private def Computed.withObjectPosition (s : Computed) (value : Option (Length × Length)) : Computed :=
+  {s with objectPosition := value}
+
+@[noinline] private def Computed.withOpacityZero (s : Computed) (value : Bool) : Computed :=
+  {s with opacityZero := value}
+
+@[noinline] private def Computed.withTableFixed (s : Computed) (value : Bool) : Computed :=
+  {s with tableFixed := value}
+
+@[noinline] private def Computed.withTextIndent (s : Computed) (value : Length) : Computed :=
+  {s with textIndent := value}
+
+@[noinline] private def Computed.withTextSizeAdjust (s : Computed) (value : Option Float) : Computed :=
+  {s with textSizeAdjust := value}
+
+@[noinline] private def Computed.withUnderline (s : Computed) (value : Bool) : Computed :=
+  {s with underline := value}
+
+@[noinline] private def Computed.withUnicodeBidi (s : Computed) (value : UnicodeBidi) : Computed :=
+  {s with unicodeBidi := value}
+
+@[noinline] private def Computed.withVisible (s : Computed) (value : Bool) : Computed :=
+  {s with visible := value}
+
+@[noinline] private def Computed.withWidth (s : Computed) (value : Length) : Computed :=
+  {s with width := value}
+
+@[noinline] private def Computed.withWordSpacing (s : Computed) (value : Length) : Computed :=
+  {s with wordSpacing := value}
+
+@[noinline] private def Computed.withDisplay (s : Computed) (display : Display)
+    (pos : PositionStyle) : Computed :=
+  {s with display, pos}
+
+@[noinline] private def Computed.withTextAlign (s : Computed) (textAlign : TextAlign)
+    (centerBlocks : Bool) : Computed :=
+  {s with textAlign, centerBlocks}
+
+/-- Definitional equality.
+Says: `withBackground` is precisely the `background` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withBackground_eq (s : Computed) (value : Option Color) :
+    s.withBackground value = {s with background := value} := rfl
+
+/-- Definitional equality.
+Says: `withBackgroundClip` is precisely the `backgroundClip` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withBackgroundClip_eq (s : Computed) (value : List Nat) :
+    s.withBackgroundClip value = {s with backgroundClip := value} := rfl
+
+/-- Definitional equality.
+Says: `withBackgroundPositionX` is precisely the `backgroundPositionX` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withBackgroundPositionX_eq (s : Computed) (value : BackgroundOffset) :
+    s.withBackgroundPositionX value = {s with backgroundPositionX := value} := rfl
+
+/-- Definitional equality.
+Says: `withBackgroundPositionY` is precisely the `backgroundPositionY` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withBackgroundPositionY_eq (s : Computed) (value : BackgroundOffset) :
+    s.withBackgroundPositionY value = {s with backgroundPositionY := value} := rfl
+
+/-- Definitional equality.
+Says: `withBackgroundRepeat` is precisely the `backgroundRepeat` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withBackgroundRepeat_eq (s : Computed) (value : Bool × Bool) :
+    s.withBackgroundRepeat value = {s with backgroundRepeat := value} := rfl
+
+/-- Definitional equality.
+Says: `withBackgroundSize` is precisely the `backgroundSize` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withBackgroundSize_eq (s : Computed) (value : BackgroundSize) :
+    s.withBackgroundSize value = {s with backgroundSize := value} := rfl
+
+/-- Definitional equality.
+Says: `withBalanceText` is precisely the `balanceText` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withBalanceText_eq (s : Computed) (value : Bool) :
+    s.withBalanceText value = {s with balanceText := value} := rfl
+
+/-- Definitional equality.
+Says: `withBalanceWrap` is precisely the `balanceWrap` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withBalanceWrap_eq (s : Computed) (value : Bool) :
+    s.withBalanceWrap value = {s with balanceWrap := value} := rfl
+
+/-- Definitional equality.
+Says: `withBorderCollapse` is precisely the `borderCollapse` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withBorderCollapse_eq (s : Computed) (value : Bool) :
+    s.withBorderCollapse value = {s with borderCollapse := value} := rfl
+
+/-- Definitional equality.
+Says: `withBorderColors` is precisely the `borderColors` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withBorderColors_eq (s : Computed) (value : Sides BorderColor) :
+    s.withBorderColors value = {s with borderColors := value} := rfl
+
+/-- Definitional equality.
+Says: `withBorderStyles` is precisely the `borderStyles` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withBorderStyles_eq (s : Computed) (value : Sides BorderStyle) :
+    s.withBorderStyles value = {s with borderStyles := value} := rfl
+
+/-- Definitional equality.
+Says: `withBorderWidth` is precisely the `borderWidth` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withBorderWidth_eq (s : Computed) (value : Edges) :
+    s.withBorderWidth value = {s with borderWidth := value} := rfl
+
+/-- Definitional equality.
+Says: `withCaptionBottom` is precisely the `captionBottom` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withCaptionBottom_eq (s : Computed) (value : Bool) :
+    s.withCaptionBottom value = {s with captionBottom := value} := rfl
+
+/-- Definitional equality.
+Says: `withColor` is precisely the `color` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withColor_eq (s : Computed) (value : Color) :
+    s.withColor value = {s with color := value} := rfl
+
+/-- Definitional equality.
+Says: `withColumnCount` is precisely the `columnCount` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withColumnCount_eq (s : Computed) (value : Option Nat) :
+    s.withColumnCount value = {s with columnCount := value} := rfl
+
+/-- Definitional equality.
+Says: `withColumnWidth` is precisely the `columnWidth` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withColumnWidth_eq (s : Computed) (value : Option Float) :
+    s.withColumnWidth value = {s with columnWidth := value} := rfl
+
+/-- Definitional equality.
+Says: `withCornerLengths` is precisely the `cornerLengths` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withCornerLengths_eq (s : Computed) (value : Option CornerLengths) :
+    s.withCornerLengths value = {s with cornerLengths := value} := rfl
+
+/-- Definitional equality.
+Says: `withDirection` is precisely the `direction` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withDirection_eq (s : Computed) (value : Direction) :
+    s.withDirection value = {s with direction := value} := rfl
+
+/-- Definitional equality.
+Says: `withFontFamily` is precisely the `fontFamily` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withFontFamily_eq (s : Computed) (value : String) :
+    s.withFontFamily value = {s with fontFamily := value} := rfl
+
+/-- Definitional equality.
+Says: `withFontWeight` is precisely the `fontWeight` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withFontWeight_eq (s : Computed) (value : Nat) :
+    s.withFontWeight value = {s with fontWeight := value} := rfl
+
+/-- Definitional equality.
+Says: `withHeight` is precisely the `height` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withHeight_eq (s : Computed) (value : Length) :
+    s.withHeight value = {s with height := value} := rfl
+
+/-- Definitional equality.
+Says: `withLetterSpacing` is precisely the `letterSpacing` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withLetterSpacing_eq (s : Computed) (value : Length) :
+    s.withLetterSpacing value = {s with letterSpacing := value} := rfl
+
+/-- Definitional equality.
+Says: `withMaxHeight` is precisely the `maxHeight` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withMaxHeight_eq (s : Computed) (value : Length) :
+    s.withMaxHeight value = {s with maxHeight := value} := rfl
+
+/-- Definitional equality.
+Says: `withMaxWidth` is precisely the `maxWidth` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withMaxWidth_eq (s : Computed) (value : Length) :
+    s.withMaxWidth value = {s with maxWidth := value} := rfl
+
+/-- Definitional equality.
+Says: `withMinHeight` is precisely the `minHeight` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withMinHeight_eq (s : Computed) (value : Length) :
+    s.withMinHeight value = {s with minHeight := value} := rfl
+
+/-- Definitional equality.
+Says: `withMinWidth` is precisely the `minWidth` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withMinWidth_eq (s : Computed) (value : Length) :
+    s.withMinWidth value = {s with minWidth := value} := rfl
+
+/-- Definitional equality.
+Says: `withObjectFit` is precisely the `objectFit` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withObjectFit_eq (s : Computed) (value : ObjectFit) :
+    s.withObjectFit value = {s with objectFit := value} := rfl
+
+/-- Definitional equality.
+Says: `withObjectPosition` is precisely the `objectPosition` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withObjectPosition_eq (s : Computed) (value : Option (Length × Length)) :
+    s.withObjectPosition value = {s with objectPosition := value} := rfl
+
+/-- Definitional equality.
+Says: `withOpacityZero` is precisely the `opacityZero` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withOpacityZero_eq (s : Computed) (value : Bool) :
+    s.withOpacityZero value = {s with opacityZero := value} := rfl
+
+/-- Definitional equality.
+Says: `withTableFixed` is precisely the `tableFixed` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withTableFixed_eq (s : Computed) (value : Bool) :
+    s.withTableFixed value = {s with tableFixed := value} := rfl
+
+/-- Definitional equality.
+Says: `withTextIndent` is precisely the `textIndent` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withTextIndent_eq (s : Computed) (value : Length) :
+    s.withTextIndent value = {s with textIndent := value} := rfl
+
+/-- Definitional equality.
+Says: `withTextSizeAdjust` is precisely the `textSizeAdjust` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withTextSizeAdjust_eq (s : Computed) (value : Option Float) :
+    s.withTextSizeAdjust value = {s with textSizeAdjust := value} := rfl
+
+/-- Definitional equality.
+Says: `withUnderline` is precisely the `underline` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withUnderline_eq (s : Computed) (value : Bool) :
+    s.withUnderline value = {s with underline := value} := rfl
+
+/-- Definitional equality.
+Says: `withUnicodeBidi` is precisely the `unicodeBidi` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withUnicodeBidi_eq (s : Computed) (value : UnicodeBidi) :
+    s.withUnicodeBidi value = {s with unicodeBidi := value} := rfl
+
+/-- Definitional equality.
+Says: `withVisible` is precisely the `visible` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withVisible_eq (s : Computed) (value : Bool) :
+    s.withVisible value = {s with visible := value} := rfl
+
+/-- Definitional equality.
+Says: `withWidth` is precisely the `width` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withWidth_eq (s : Computed) (value : Length) :
+    s.withWidth value = {s with width := value} := rfl
+
+/-- Definitional equality.
+Says: `withWordSpacing` is precisely the `wordSpacing` record update.
+Does not say: anything about parsing, layout or compiled size. -/
+private theorem Computed.withWordSpacing_eq (s : Computed) (value : Length) :
+    s.withWordSpacing value = {s with wordSpacing := value} := rfl
+
+/-- Definitional equality.
+Says: `withDisplay` is precisely the display and position record update.
+Does not say: that a CSS display value is supported. -/
+private theorem Computed.withDisplay_eq (s : Computed) (display : Display)
+    (pos : PositionStyle) : s.withDisplay display pos = {s with display, pos} := rfl
+
+/-- Definitional equality.
+Says: `withDisplay` agrees with the former position update followed by display.
+Does not say: that a CSS display value is supported. -/
+private theorem Computed.withDisplay_eq_sequential (s : Computed) (display : Display)
+    (pos : PositionStyle) : s.withDisplay display pos = {{s with pos} with display} := rfl
+
+/-- Definitional equality.
+Says: `withTextAlign` is precisely the alignment and centre-block record update.
+Does not say: that a CSS alignment value is supported. -/
+private theorem Computed.withTextAlign_eq (s : Computed) (textAlign : TextAlign)
+    (centerBlocks : Bool) : s.withTextAlign textAlign centerBlocks =
+      {s with textAlign, centerBlocks} := rfl
+
+/-- Definitional equality.
+Says: passing the existing centre-block flag changes only the text alignment.
+Does not say: that declaration parsing and CSS-wide copying have the same rule. -/
+private theorem Computed.withTextAlign_eq_copy (s : Computed) (textAlign : TextAlign) :
+    s.withTextAlign textAlign s.centerBlocks = {s with textAlign} := rfl
+
 private def apply (s : Computed) (d : Declaration) : Except String Computed := do
   match d.property with
   | "display" =>
@@ -2112,29 +2484,28 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
       flowRoot := d.value == "flow-root"
       contents := d.value == "contents"
       listItem := d.value == "list-item" }
-    let s := {s with pos := pos}
     match (if d.value == "flow-root" then "block" else if d.value == "contents" then "inline" else d.value) with
-    | "none" => return {s with display := .none}
-    | "block" | "list-item" => return {s with display := .block}
-    | "inline" => return {s with display := .inline}
-    | "inline-block" => return {s with display := .inlineBlock}
-    | "table" => return {s with display := .table}
-    | "inline-table" => return {s with display := .inlineTable}
-    | "table-row-group" => return {s with display := .tableRowGroup}
-    | "table-header-group" => return {s with display := .tableHeaderGroup}
-    | "table-footer-group" => return {s with display := .tableFooterGroup}
-    | "table-row" => return {s with display := .tableRow}
-    | "table-cell" => return {s with display := .tableCell}
-    | "table-caption" => return {s with display := .tableCaption}
-    | "table-column" => return {s with display := .tableColumn}
-    | "table-column-group" => return {s with display := .tableColumnGroup}
-    | "flex" => return {s with display := .flex}
-    | "inline-flex" => return {s with display := .inlineFlex}
-    | "grid" => return {s with display := .grid}
-    | "inline-grid" => return {s with display := .inlineGrid}
+    | "none" => return (s.withDisplay .none pos)
+    | "block" | "list-item" => return (s.withDisplay .block pos)
+    | "inline" => return (s.withDisplay .inline pos)
+    | "inline-block" => return (s.withDisplay .inlineBlock pos)
+    | "table" => return (s.withDisplay .table pos)
+    | "inline-table" => return (s.withDisplay .inlineTable pos)
+    | "table-row-group" => return (s.withDisplay .tableRowGroup pos)
+    | "table-header-group" => return (s.withDisplay .tableHeaderGroup pos)
+    | "table-footer-group" => return (s.withDisplay .tableFooterGroup pos)
+    | "table-row" => return (s.withDisplay .tableRow pos)
+    | "table-cell" => return (s.withDisplay .tableCell pos)
+    | "table-caption" => return (s.withDisplay .tableCaption pos)
+    | "table-column" => return (s.withDisplay .tableColumn pos)
+    | "table-column-group" => return (s.withDisplay .tableColumnGroup pos)
+    | "flex" => return (s.withDisplay .flex pos)
+    | "inline-flex" => return (s.withDisplay .inlineFlex pos)
+    | "grid" => return (s.withDisplay .grid pos)
+    | "inline-grid" => return (s.withDisplay .inlineGrid pos)
     | _ => throw "unsupported CSS display"
-  | "width" => return {s with width := ← sizeLength s.fontSize d.value}
-  | "height" => return {s with height := ← sizeLength s.fontSize d.value}
+  | "width" => return (s.withWidth (← sizeLength s.fontSize d.value))
+  | "height" => return (s.withHeight (← sizeLength s.fontSize d.value))
   | "margin" => return {s with margin := ← marginValues d.value}
   | "padding" => return {s with padding := ← edgeValues d.value}
   | "margin-top" =>
@@ -2177,31 +2548,31 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
       | some (.percent f) => pure (Length.percent f)
       | some (.calc p n) => pure (Length.calc p n)
       | _ => throw "letter-spacing and word-spacing require a length"
-    return if d.property == "letter-spacing" then {s with letterSpacing := n} else {s with wordSpacing := n}
+    return if d.property == "letter-spacing" then (s.withLetterSpacing (n)) else (s.withWordSpacing (n))
   | "text-size-adjust" | "-webkit-text-size-adjust" =>
     let v := (trim d.value).toLower
-    if v == "auto" then return {s with textSizeAdjust := none}
-    else if v == "none" then return {s with textSizeAdjust := some 1}
+    if v == "auto" then return (s.withTextSizeAdjust (none))
+    else if v == "none" then return (s.withTextSizeAdjust (some 1))
     else if v.endsWith "%" then
       let p ← number ((v.dropEnd 1).toString)
-      if p.isFinite && p >= 0 then return {s with textSizeAdjust := some (p / 100)}
+      if p.isFinite && p >= 0 then return (s.withTextSizeAdjust (some (p / 100)))
       else throw "text-size-adjust requires a percentage of 0 or more"
     else throw "text-size-adjust requires auto, none or a percentage"
   | "text-indent" =>
     match ← length d.value with
-    | .px n => return {s with textIndent := .px n}
-    | .percent n => return {s with textIndent := .percent n}
-    | .calc p n => return {s with textIndent := .calc p n}
+    | .px n => return (s.withTextIndent (.px n))
+    | .percent n => return (s.withTextIndent (.percent n))
+    | .calc p n => return (s.withTextIndent (.calc p n))
     | _ => throw "text-indent requires a length or a percentage"
   | "text-align" => match (trim d.value).toLower with
-    | "start" => return {s with textAlign := .start, centerBlocks := false}
-    | "left" => return {s with textAlign := .left, centerBlocks := false}
-    | "right" => return {s with textAlign := .right, centerBlocks := false}
-    | "end" => return {s with textAlign := .end_, centerBlocks := false}
-    | "center" => return {s with textAlign := .center, centerBlocks := false}
+    | "start" => return (s.withTextAlign .start false)
+    | "left" => return (s.withTextAlign .left false)
+    | "right" => return (s.withTextAlign .right false)
+    | "end" => return (s.withTextAlign .end_ false)
+    | "center" => return (s.withTextAlign .center false)
     -- the value of other engines for HTML's `align=center` (HTML §15.3.3): text centred,
     -- and block-level descendants too
-    | "-webkit-center" => return {s with textAlign := .center, centerBlocks := true}
+    | "-webkit-center" => return (s.withTextAlign .center true)
     | _ => throw "unsupported CSS text-align"
   -- CSS Masking 1 §7.1: a mask layer whose image is not drawn here (a `url()` that is not a
   -- reference into the document) is a transparent black image: the element is not painted.
@@ -2212,16 +2583,16 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
   | "clip" => return {s with clipRectEmpty := clipRectEmpty d.value}
   | "clip-path" | "-webkit-clip-path" => return {s with clipPathEmpty := clipPathEmpty d.value}
   | "direction" => match (trim d.value).toLower with
-    | "ltr" => return {s with direction := .ltr}
-    | "rtl" => return {s with direction := .rtl}
+    | "ltr" => return (s.withDirection (.ltr))
+    | "rtl" => return (s.withDirection (.rtl))
     | _ => throw "unsupported CSS direction"
   | "unicode-bidi" => match (trim d.value).toLower with
-    | "normal" => return {s with unicodeBidi := .normal}
-    | "embed" => return {s with unicodeBidi := .embed}
-    | "isolate" => return {s with unicodeBidi := .isolate}
-    | "bidi-override" => return {s with unicodeBidi := .bidiOverride}
-    | "isolate-override" => return {s with unicodeBidi := .isolateOverride}
-    | "plaintext" => return {s with unicodeBidi := .plaintext}
+    | "normal" => return (s.withUnicodeBidi (.normal))
+    | "embed" => return (s.withUnicodeBidi (.embed))
+    | "isolate" => return (s.withUnicodeBidi (.isolate))
+    | "bidi-override" => return (s.withUnicodeBidi (.bidiOverride))
+    | "isolate-override" => return (s.withUnicodeBidi (.isolateOverride))
+    | "plaintext" => return (s.withUnicodeBidi (.plaintext))
     | _ => throw "unsupported CSS unicode-bidi"
   | "padding-top" =>
     let (px, of, viewport) ← paddingParts d.value
@@ -2239,21 +2610,21 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
     let (px, of, viewport) ← paddingParts d.value
     let pos := (s.pos.withPaddingOf 3 of).withViewportPadding 3 viewport
     return {s with padding := {s.padding with left := px}, pos}
-  | "color" => return {s with color := ← color d.value}
+  | "color" => return (s.withColor (← color d.value))
   | "background" | "background-color" =>
     let bg ← if d.value == "transparent" then pure none else some <$> color d.value
-    return {s with background := bg}
+    return (s.withBackground (bg))
   | "column-count" =>
     let v := (trim d.value).toLower
-    if v == "auto" then return {s with columnCount := none}
+    if v == "auto" then return (s.withColumnCount (none))
     let some n := v.toNat? | throw "column-count must be auto or a whole number"
     if n == 0 then throw "column-count must be at least 1"
-    return {s with columnCount := some (min n 1000)}
+    return (s.withColumnCount (some (min n 1000)))
   | "column-width" =>
     let v := (trim d.value).toLower
-    if v == "auto" then return {s with columnWidth := none}
+    if v == "auto" then return (s.withColumnWidth (none))
     match tableLength s.fontSize "column-width" v with
-    | some (.px w) => if w < 0 then throw "column-width must not be negative" else return {s with columnWidth := some w}
+    | some (.px w) => if w < 0 then throw "column-width must not be negative" else return (s.withColumnWidth (some w))
     | _ => throw "column-width must be auto or a length"
   | "columns" =>
     -- CSS Multi-column Layout 1 §3.3: a width and a count, in either order, `auto` for either
@@ -2272,8 +2643,8 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
   | "background-size" =>
     let parts := (CssValues.commaItems d.value).headD []
     let word := CssValues.serialize parts
-    if word == "cover" then return {s with backgroundSize := .cover}
-    if word == "contain" then return {s with backgroundSize := .contain}
+    if word == "cover" then return (s.withBackgroundSize (.cover))
+    if word == "contain" then return (s.withBackgroundSize (.contain))
     let read := fun cv =>
       let value := CssValues.serialize [cv]
       (length value).toOption.orElse fun _ => tableLength s.fontSize "width" value
@@ -2282,7 +2653,7 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
       | [a,b] => (read a).bind fun x => (read b).map fun y => BackgroundSize.dimensions x y
       | _ => none
     match size with
-    | some v => return {s with backgroundSize := v}
+    | some v => return (s.withBackgroundSize (v))
     | none => throw "unsupported background size"
   | "background-clip" =>
     let clip : String → Except String Nat := fun v => match (trim v).toLower with
@@ -2290,7 +2661,7 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
       | "padding-box" => pure 1
       | "content-box" => pure 2
       | _ => throw "unsupported background clip"
-    return {s with backgroundClip := ← ((trim d.value).splitOn ",").mapM clip}
+    return (s.withBackgroundClip (← ((trim d.value).splitOn ",").mapM clip))
   | "background-repeat" =>
     let parts := (CssValues.commaItems d.value).headD []
     let value := String.intercalate " " (parts.map fun cv => CssValues.serialize [cv])
@@ -2300,7 +2671,7 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
       | "repeat-y" | "no-repeat repeat" => pure (false,true)
       | "no-repeat" | "no-repeat no-repeat" => pure (false,false)
       | _ => throw "unsupported background repeat mode"
-    return {s with backgroundRepeat := axes}
+    return (s.withBackgroundRepeat (axes))
   | "background-position-x" | "background-position-y" =>
     let parts := (CssValues.commaItems d.value).headD []
     let value := String.intercalate " " (parts.map fun cv => CssValues.serialize [cv])
@@ -2313,8 +2684,8 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
       | _ =>
         let some length := tableLength s.fontSize d.property value | throw "unsupported background position"
         pure (.length length)
-    if d.property == "background-position-x" then return {s with backgroundPositionX := offset}
-    return {s with backgroundPositionY := offset}
+    if d.property == "background-position-x" then return (s.withBackgroundPositionX (offset))
+    return (s.withBackgroundPositionY (offset))
   | "background-image" =>
     let s := {s with backgroundLayers := max 1 (CssValues.commaItems d.value).length}
     if ((trim d.value).toLower.splitOn ",").all (fun v => trim v == "none") then
@@ -2343,11 +2714,11 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
     return {s with lineHeight := v, lineHeightFactor := factor, lineHeightNormal := d.value == "normal"}
   | "text-wrap-style" =>
     match CssValues.specified d.property d.value with
-    | some value => return {s with balanceText := value == "balance"}
+    | some value => return (s.withBalanceText (value == "balance"))
     | none => throw "invalid text-wrap-style"
   | "text-wrap-mode" =>
     match CssValues.specified d.property d.value with
-    | some value => return {s with balanceWrap := value != "nowrap"}
+    | some value => return (s.withBalanceWrap (value != "nowrap"))
     | none => throw "invalid text-wrap-mode"
   | "white-space" | "white-space-collapse" =>
     let nowrap := d.property != "white-space" && s.pos.nowrap
@@ -2367,10 +2738,10 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
     let opacity ← number (if percent then (value.dropEnd 1).toString else value)
     if opacity > 0 && opacity < (if percent then 100 else 1) then
       throw "partial CSS opacity needs group compositing"
-    return {s with opacityZero := decide (opacity ≤ 0)}
+    return (s.withOpacityZero (decide (opacity ≤ 0)))
   | "visibility" => match d.value with
-    | "visible" => return {s with visible := true}
-    | "hidden" | "collapse" => return {s with visible := false}
+    | "visible" => return (s.withVisible (true))
+    | "hidden" | "collapse" => return (s.withVisible (false))
     | _ => throw "unsupported CSS visibility"
   | "overflow" =>
     if d.value == "visible" then
@@ -2383,35 +2754,35 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
       return {s with clipOverflow := false, overflowClipOnly := false, pos := {s.pos with scrolls := true}}
     throw "unsupported CSS overflow mode"
   | "text-decoration" | "text-decoration-line" =>
-    if d.value == "underline" then return {s with underline := true}
-    if d.value == "none" then return {s with underline := false}
+    if d.value == "underline" then return (s.withUnderline (true))
+    if d.value == "none" then return (s.withUnderline (false))
     throw "unsupported CSS text decoration"
   | "border-style" =>
     match Sides.ofList (← (topWords d.value).mapM borderStyle) with
-    | some st => return {s with borderStyles := st}
+    | some st => return (s.withBorderStyles (st))
     | none => throw "border-style requires one to four styles"
   | "border-top-left-radius" =>
-    return {s with cornerLengths := some {(s.cornerLengths.getD {}) with topLeft := ← cornerPair s.fontSize d.value}}
+    return (s.withCornerLengths (some {(s.cornerLengths.getD {}) with topLeft := ← cornerPair s.fontSize d.value}))
   | "border-top-right-radius" =>
-    return {s with cornerLengths := some {(s.cornerLengths.getD {}) with topRight := ← cornerPair s.fontSize d.value}}
+    return (s.withCornerLengths (some {(s.cornerLengths.getD {}) with topRight := ← cornerPair s.fontSize d.value}))
   | "border-bottom-right-radius" =>
-    return {s with cornerLengths := some {(s.cornerLengths.getD {}) with bottomRight := ← cornerPair s.fontSize d.value}}
+    return (s.withCornerLengths (some {(s.cornerLengths.getD {}) with bottomRight := ← cornerPair s.fontSize d.value}))
   | "border-bottom-left-radius" =>
-    return {s with cornerLengths := some {(s.cornerLengths.getD {}) with bottomLeft := ← cornerPair s.fontSize d.value}}
-  | "border-top-width" => return {s with borderWidth := {s.borderWidth with top := ← borderWidthPx s.fontSize d.value}}
-  | "border-right-width" => return {s with borderWidth := {s.borderWidth with right := ← borderWidthPx s.fontSize d.value}}
-  | "border-bottom-width" => return {s with borderWidth := {s.borderWidth with bottom := ← borderWidthPx s.fontSize d.value}}
-  | "border-left-width" => return {s with borderWidth := {s.borderWidth with left := ← borderWidthPx s.fontSize d.value}}
+    return (s.withCornerLengths (some {(s.cornerLengths.getD {}) with bottomLeft := ← cornerPair s.fontSize d.value}))
+  | "border-top-width" => return (s.withBorderWidth ({s.borderWidth with top := ← borderWidthPx s.fontSize d.value}))
+  | "border-right-width" => return (s.withBorderWidth ({s.borderWidth with right := ← borderWidthPx s.fontSize d.value}))
+  | "border-bottom-width" => return (s.withBorderWidth ({s.borderWidth with bottom := ← borderWidthPx s.fontSize d.value}))
+  | "border-left-width" => return (s.withBorderWidth ({s.borderWidth with left := ← borderWidthPx s.fontSize d.value}))
   | "border-top-style" | "border-right-style" | "border-bottom-style" | "border-left-style" =>
     let side := ((d.property.drop 7).takeWhile (· != '-')).toString
-    return {s with borderStyles := s.borderStyles.set side (← borderStyle d.value)}
+    return (s.withBorderStyles (s.borderStyles.set side (← borderStyle d.value)))
   | "border-top-color" | "border-right-color" | "border-bottom-color" | "border-left-color" =>
     let side := ((d.property.drop 7).takeWhile (· != '-')).toString
-    return {s with borderColors := s.borderColors.set side (← borderPaint d.value)}
-  | "border-width" => return {s with borderWidth := ← borderEdges s.fontSize d.value}
+    return (s.withBorderColors (s.borderColors.set side (← borderPaint d.value)))
+  | "border-width" => return (s.withBorderWidth (← borderEdges s.fontSize d.value))
   | "border-color" =>
     match Sides.ofList (← (topWords d.value).mapM borderPaint) with
-    | some c => return {s with borderColors := c}
+    | some c => return (s.withBorderColors (c))
     | none => throw "border-color requires one to four colours"
   | "border" =>
     -- CSS Backgrounds 3 §4.4: width, style and colour in any order; each omitted one is reset.
@@ -2444,16 +2815,16 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
     | [a,b] => if a < 0 || b < 0 then throw "negative border-spacing" else return {s with borderSpacingX := a, borderSpacingY := b}
     | _ => throw "border-spacing requires one or two lengths"
   | "border-collapse" => match d.value with
-    | "collapse" => return {s with borderCollapse := true}
-    | "separate" => return {s with borderCollapse := false}
+    | "collapse" => return (s.withBorderCollapse (true))
+    | "separate" => return (s.withBorderCollapse (false))
     | _ => throw "unsupported CSS border-collapse"
   | "caption-side" => match d.value with
-    | "top" => return {s with captionBottom := false}
-    | "bottom" => return {s with captionBottom := true}
+    | "top" => return (s.withCaptionBottom (false))
+    | "bottom" => return (s.withCaptionBottom (true))
     | _ => throw "unsupported CSS caption-side"
   | "table-layout" => match d.value with
-    | "fixed" => return {s with tableFixed := true}
-    | "auto" => return {s with tableFixed := false}
+    | "fixed" => return (s.withTableFixed (true))
+    | "auto" => return (s.withTableFixed (false))
     | _ => throw "unsupported CSS table-layout"
   | "vertical-align" => match d.value with
     | "top" | "text-top" => return {s with verticalAlign := .top, shift := 0}
@@ -2463,27 +2834,27 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
     | "super" => return {s with verticalAlign := .baseline, shift := 1}
     | "sub" => return {s with verticalAlign := .baseline, shift := -1}
     | _ => throw "unsupported CSS vertical-align"
-  | "min-width" => return {s with minWidth := ← limit s.fontSize d.value}
-  | "max-width" => return {s with maxWidth := ← limit s.fontSize d.value}
-  | "min-height" => return {s with minHeight := ← limit s.fontSize d.value}
-  | "max-height" => return {s with maxHeight := ← limit s.fontSize d.value}
+  | "min-width" => return (s.withMinWidth (← limit s.fontSize d.value))
+  | "max-width" => return (s.withMaxWidth (← limit s.fontSize d.value))
+  | "min-height" => return (s.withMinHeight (← limit s.fontSize d.value))
+  | "max-height" => return (s.withMaxHeight (← limit s.fontSize d.value))
   | "object-position" =>
     let some value := tableComputed s.fontSize d.property d.value | throw "invalid CSS object-position"
     let some (x,y) := CssValues.positionXY value | throw "unsupported CSS object-position"
     let some x := objectPositionAxis x | throw "unsupported horizontal object-position"
     let some y := objectPositionAxis y | throw "unsupported vertical object-position"
-    return {s with objectPosition := some (x,y)}
+    return (s.withObjectPosition (some (x,y)))
   | "object-fit" => match (trim d.value).toLower with
-    | "fill" => return {s with objectFit := .fill}
-    | "contain" => return {s with objectFit := .contain}
-    | "cover" => return {s with objectFit := .cover}
-    | "none" => return {s with objectFit := .none}
-    | "scale-down" => return {s with objectFit := .scaleDown}
+    | "fill" => return (s.withObjectFit (.fill))
+    | "contain" => return (s.withObjectFit (.contain))
+    | "cover" => return (s.withObjectFit (.cover))
+    | "none" => return (s.withObjectFit (.none))
+    | "scale-down" => return (s.withObjectFit (.scaleDown))
     | _ => throw "unsupported CSS object-fit"
   | "font-weight" =>
     -- CSS Fonts 4 §2.2: a keyword or a number; `bolder` and `lighter` under the parent's weight.
     match FontSynthesis.weight? s.inheritedWeight d.value with
-    | some weight => return {s with fontWeight := weight}
+    | some weight => return (s.withFontWeight (weight))
     | none => throw "unsupported CSS font-weight"
   | "font-style" =>
     match FontSynthesis.oblique? d.value with
@@ -2493,7 +2864,7 @@ private def apply (s : Computed) (d : Declaration) : Except String Computed := d
     -- CSS Fonts 4 §2.1: a list of families, tried in order (`familyNames`).
     let some names := familyNames d.value | throw s!"unsupported font family syntax: {d.value}"
     if names.any (·.contains ',') then throw s!"unsupported font family syntax: {d.value}"
-    return {s with fontFamily := familyValue names}
+    return (s.withFontFamily (familyValue names))
   | property =>
     -- The values of flex and grid layout: each reader checks the property name first.
     if let some flex := s.flex.set s.fontSize property d.value then return {s with flex}
@@ -2848,9 +3219,9 @@ def copyProperty (property : String) (source s : Computed) : Option Computed :=
   match property with
   | "display" =>
     let pos := {s.pos with contents := source.pos.contents, listItem := source.pos.listItem}
-    some {s with display := source.display, pos := pos}
-  | "width" => some {s with width := source.width}
-  | "height" => some {s with height := source.height}
+    some (s.withDisplay source.display pos)
+  | "width" => some (s.withWidth (source.width))
+  | "height" => some (s.withHeight (source.height))
   | "margin-top" =>
     let pos := s.pos.withViewportMargin 0 ((source.pos.viewportMargins.find? (fun (edge, _) => edge == 0)).map Prod.snd)
     some {s with margin := {s.margin with top := source.margin.top}, pos}
@@ -2875,28 +3246,28 @@ def copyProperty (property : String) (source s : Computed) : Option Computed :=
   | "padding-left" =>
     let pos := s.pos.withViewportPadding 3 ((source.pos.viewportPadding.find? (fun (edge, _) => edge == 3)).map Prod.snd)
     some {s with padding := {s.padding with left := source.padding.left}, pos}
-  | "color" => some {s with color := source.color}
-  | "background" | "background-color" => some {s with background := source.background}
+  | "color" => some (s.withColor (source.color))
+  | "background" | "background-color" => some (s.withBackground (source.background))
   | "background-image" => some {s with backgroundGradient := source.backgroundGradient, backgroundImage := source.backgroundImage}
-  | "background-size" => some {s with backgroundSize := source.backgroundSize}
-  | "background-repeat" => some {s with backgroundRepeat := source.backgroundRepeat}
-  | "border-top-left-radius" => some {s with cornerLengths := some {(s.cornerLengths.getD {}) with
-      topLeft := (source.cornerLengths.getD {}).topLeft}}
-  | "border-top-right-radius" => some {s with cornerLengths := some {(s.cornerLengths.getD {}) with
-      topRight := (source.cornerLengths.getD {}).topRight}}
-  | "border-bottom-right-radius" => some {s with cornerLengths := some {(s.cornerLengths.getD {}) with
-      bottomRight := (source.cornerLengths.getD {}).bottomRight}}
-  | "border-bottom-left-radius" => some {s with cornerLengths := some {(s.cornerLengths.getD {}) with
-      bottomLeft := (source.cornerLengths.getD {}).bottomLeft}}
-  | "background-clip" => some {s with backgroundClip := source.backgroundClip}
-  | "background-position-x" => some {s with backgroundPositionX := source.backgroundPositionX}
-  | "background-position-y" => some {s with backgroundPositionY := source.backgroundPositionY}
-  | "column-count" => some {s with columnCount := source.columnCount}
-  | "column-width" => some {s with columnWidth := source.columnWidth}
+  | "background-size" => some (s.withBackgroundSize (source.backgroundSize))
+  | "background-repeat" => some (s.withBackgroundRepeat (source.backgroundRepeat))
+  | "border-top-left-radius" => some (s.withCornerLengths (some {(s.cornerLengths.getD {}) with
+      topLeft := (source.cornerLengths.getD {}).topLeft}))
+  | "border-top-right-radius" => some (s.withCornerLengths (some {(s.cornerLengths.getD {}) with
+      topRight := (source.cornerLengths.getD {}).topRight}))
+  | "border-bottom-right-radius" => some (s.withCornerLengths (some {(s.cornerLengths.getD {}) with
+      bottomRight := (source.cornerLengths.getD {}).bottomRight}))
+  | "border-bottom-left-radius" => some (s.withCornerLengths (some {(s.cornerLengths.getD {}) with
+      bottomLeft := (source.cornerLengths.getD {}).bottomLeft}))
+  | "background-clip" => some (s.withBackgroundClip (source.backgroundClip))
+  | "background-position-x" => some (s.withBackgroundPositionX (source.backgroundPositionX))
+  | "background-position-y" => some (s.withBackgroundPositionY (source.backgroundPositionY))
+  | "column-count" => some (s.withColumnCount (source.columnCount))
+  | "column-width" => some (s.withColumnWidth (source.columnWidth))
   | "font-size" =>
     some {s with fontSize := source.fontSize, lineHeight := lineHeightOf source.fontSize s.lineHeightFactor s.lineHeight}
-  | "font-family" => some {s with fontFamily := source.fontFamily}
-  | "font-weight" => some {s with fontWeight := source.fontWeight}
+  | "font-family" => some (s.withFontFamily (source.fontFamily))
+  | "font-weight" => some (s.withFontWeight (source.fontWeight))
   | "font-style" => some {s with oblique := source.oblique}
   | "line-height" =>
     some {s with lineHeightFactor := source.lineHeightFactor, lineHeightNormal := source.lineHeightNormal,
@@ -2906,20 +3277,20 @@ def copyProperty (property : String) (source s : Computed) : Option Computed :=
                  lineHeightNormal := source.lineHeightNormal,
                  lineHeight := lineHeightOf source.fontSize source.lineHeightFactor source.lineHeight,
                  fontWeight := source.fontWeight, oblique := source.oblique}
-  | "visibility" => some {s with visible := source.visible}
-  | "opacity" => some {s with opacityZero := source.opacityZero}
-  | "text-wrap-style" => some {s with balanceText := source.balanceText}
-  | "text-wrap-mode" => some {s with balanceWrap := source.balanceWrap}
+  | "visibility" => some (s.withVisible (source.visible))
+  | "opacity" => some (s.withOpacityZero (source.opacityZero))
+  | "text-wrap-style" => some (s.withBalanceText (source.balanceText))
+  | "text-wrap-mode" => some (s.withBalanceWrap (source.balanceWrap))
   | "white-space" | "white-space-collapse" =>
     let nowrap := if property == "white-space" then source.pos.nowrap else s.pos.nowrap
     some {s with preformatted := source.preformatted, preserveSegmentBreaks := source.preserveSegmentBreaks,
                  pos := {s.pos with nowrap}}
   | "overflow" => some {s with clipOverflow := source.clipOverflow, overflowClipOnly := source.overflowClipOnly,
                                pos := {s.pos with scrolls := source.pos.scrolls}}
-  | "text-decoration" | "text-decoration-line" => some {s with underline := source.underline}
-  | "border-width" => some {s with borderWidth := source.borderWidth}
-  | "border-style" => some {s with borderStyles := source.borderStyles}
-  | "border-color" => some {s with borderColors := source.borderColors}
+  | "text-decoration" | "text-decoration-line" => some (s.withUnderline (source.underline))
+  | "border-width" => some (s.withBorderWidth (source.borderWidth))
+  | "border-style" => some (s.withBorderStyles (source.borderStyles))
+  | "border-color" => some (s.withBorderColors (source.borderColors))
   | "border" => some {s with borderWidth := source.borderWidth, borderStyles := source.borderStyles, borderColors := source.borderColors,
                               borderImage := source.borderImage}
   | "border-image" => some (s.withBorderImage source.borderImage)
@@ -2935,23 +3306,23 @@ def copyProperty (property : String) (source s : Computed) : Option Computed :=
   | "border-image-repeat" =>
     some (s.withBorderImage {s.borderImage with repeatX := source.borderImage.repeatX, repeatY := source.borderImage.repeatY})
   | "border-spacing" => some {s with borderSpacingX := source.borderSpacingX, borderSpacingY := source.borderSpacingY}
-  | "border-collapse" => some {s with borderCollapse := source.borderCollapse}
-  | "caption-side" => some {s with captionBottom := source.captionBottom}
-  | "table-layout" => some {s with tableFixed := source.tableFixed}
+  | "border-collapse" => some (s.withBorderCollapse (source.borderCollapse))
+  | "caption-side" => some (s.withCaptionBottom (source.captionBottom))
+  | "table-layout" => some (s.withTableFixed (source.tableFixed))
   | "vertical-align" => some {s with verticalAlign := source.verticalAlign}
-  | "min-width" => some {s with minWidth := source.minWidth}
-  | "max-width" => some {s with maxWidth := source.maxWidth}
-  | "min-height" => some {s with minHeight := source.minHeight}
-  | "max-height" => some {s with maxHeight := source.maxHeight}
-  | "object-fit" => some {s with objectFit := source.objectFit}
-  | "object-position" => some {s with objectPosition := source.objectPosition}
-  | "text-align" => some {s with textAlign := source.textAlign}
-  | "letter-spacing" => some {s with letterSpacing := source.letterSpacing}
-  | "word-spacing" => some {s with wordSpacing := source.wordSpacing}
-  | "text-indent" => some {s with textIndent := source.textIndent}
-  | "text-size-adjust" | "-webkit-text-size-adjust" => some {s with textSizeAdjust := source.textSizeAdjust}
-  | "direction" => some {s with direction := source.direction}
-  | "unicode-bidi" => some {s with unicodeBidi := source.unicodeBidi}
+  | "min-width" => some (s.withMinWidth (source.minWidth))
+  | "max-width" => some (s.withMaxWidth (source.maxWidth))
+  | "min-height" => some (s.withMinHeight (source.minHeight))
+  | "max-height" => some (s.withMaxHeight (source.maxHeight))
+  | "object-fit" => some (s.withObjectFit (source.objectFit))
+  | "object-position" => some (s.withObjectPosition (source.objectPosition))
+  | "text-align" => some (s.withTextAlign source.textAlign s.centerBlocks)
+  | "letter-spacing" => some (s.withLetterSpacing (source.letterSpacing))
+  | "word-spacing" => some (s.withWordSpacing (source.wordSpacing))
+  | "text-indent" => some (s.withTextIndent (source.textIndent))
+  | "text-size-adjust" | "-webkit-text-size-adjust" => some (s.withTextSizeAdjust (source.textSizeAdjust))
+  | "direction" => some (s.withDirection (source.direction))
+  | "unicode-bidi" => some (s.withUnicodeBidi (source.unicodeBidi))
   | _ => none
 
 /-- The properties of this profile that are inherited (CSS 2 and the modules that define
