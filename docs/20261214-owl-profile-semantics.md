@@ -172,6 +172,11 @@ structural clients match 103/103 selected Functional Syntax reasoning
 tasks under their stated assumptions. These 103 tasks and the 103 FS
 input strings above are different populations.
 
+The experimental runner matches 410 of 411 Direct labels. See the
+[one-object model for case 909](20261214-owl-direct-909.md) for a
+kernel-checked challenge to the remaining inconsistency expectation.
+The discrepancy stays in the original counts.
+
 [profiles]: https://www.w3.org/TR/2012/REC-owl2-profiles-20121211/
 [conformance]: https://www.w3.org/TR/2012/REC-owl2-conformance-20121211/
 [structural]: https://www.w3.org/TR/2012/REC-owl2-syntax-20121211/

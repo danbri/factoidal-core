@@ -51,6 +51,8 @@ start with `Profiles.Profile.Conditions` for an ontology and
 documents. `OWL.ProfileRefinement` connects the finite checks to those
 structural restrictions. `Harness.OwlProbe` measures the readers and
 their treatment of the catalogue.
+The [Direct model for case 909](../../docs/20261214-owl-direct-909.md)
+separates ontology consistency from satisfiability of a class.
 
 ## Reading order (for RDF/SPARQL reviewers)
 
