@@ -1,0 +1,185 @@
+/-
+OWL 2 Direct Semantics, second edition, Tables 5, 6 and 9.
+https://www.w3.org/TR/2012/REC-owl2-direct-semantics-20121211/
+
+Two interpretations differing only in NAMED. The vocabulary has
+individual names for a and b. The third object u need not be in NAMED.
+-/
+import L4Factoidal.OWL.DirectAxiomLaws
+import L4Factoidal.OWL.DirectScope
+import L4Factoidal.OWL.DirectEditions
+
+namespace L4Factoidal.OWL.DS.DirectKeyTests
+open L4Factoidal.RDF Struct
+
+private inductive Node where
+  | a | b | u
+  deriving DecidableEq
+
+private def p : WfIri := ⟨"urn:p", rfl⟩
+private def q : WfIri := ⟨"urn:q", rfl⟩
+private def r : WfIri := ⟨"urn:r", rfl⟩
+private def d : WfIri := ⟨"urn:d", rfl⟩
+private def nameA : WfIri := ⟨"urn:a", rfl⟩
+private def nameB : WfIri := ⟨"urn:b", rfl⟩
+
+private def voc : Vocabulary (DatatypeMap.empty Empty) := {
+  Vocabulary.minimal _ with
+  objects f := f = topObject ∨ f = bottomObject ∨ f = p ∨ f = q ∨ f = r
+  data f := f = topData ∨ f = bottomData ∨ f = d
+  individuals i := i = .named nameA ∨ i = .named nameB
+  hasTopObject := .inl rfl
+  hasBottomObject := .inr (.inl rfl)
+  hasTopData := .inl rfl
+  hasBottomData := .inr (.inl rfl)
+}
+
+/-- All three objects have p-value u. Only u has a q-value, b.
+The data values of a and b are true and false respectively. Both
+values occur for u. -/
+private def sample (includeU : Bool) : Interpretation voc Node Bool where
+  objNonempty := ⟨.a⟩
+  defaultData := false
+  embed := Empty.elim
+  injective := by intro _ _ x; cases x
+  cls c _ := c = DS.thing
+  obj f x y :=
+    if f = p then y = .u
+    else if f = q then x = .u ∧ y = .b
+    else if f = r then y = .b
+    else f = DS.topObject
+  dp f x w :=
+    if f = d then
+      match x with
+      | .a => w = true
+      | .b => w = false
+      | .u => True
+    else f = DS.topData
+  named i := if i = nameB then .b else .a
+  anonymous _ := .u
+  isNamed x := x ≠ .u ∨ includeU = true
+  datatype t _ := t = rdfsLiteral
+  thing _ := rfl
+  nothing _ := by decide
+  topObject _ _ := rfl
+  bottomObject _ _ := by change DS.bottomObject ≠ DS.topObject; decide
+  topData _ _ := rfl
+  bottomData _ _ := by change DS.bottomData ≠ DS.topData; decide
+  literalTop _ := rfl
+  agrees _ h := False.elim h
+  named_mem i _ := by split <;> exact .inl (by decide)
+
+private def objectKey : Axiom := .hasKey [] (.cls thing) [.prop p] []
+private def dataKey : Axiom := .hasKey [] (.cls thing) [] [d]
+private def inclusion (s t : WfIri) : Axiom :=
+  .subObjectPropertyOf [] (.chain [.prop s, .prop t]) (.prop r)
+
+theorem scope :
+    Scope.axiom voc objectKey ∧ Scope.axiom voc dataKey ∧
+    Scope.axiom voc (inclusion p q) ∧ Scope.axiom voc (inclusion q p) := by
+  simp [Scope.axiom, objectKey, dataKey, inclusion, Scope.prop, Scope.expr,
+    voc, Vocabulary.minimal]
+
+/-- The shared object value has to be in NAMED. -/
+theorem object_key : (sample false).holds objectKey ∧ ¬ (sample true).holds objectKey := by
+  constructor
+  · intro x y _ _ _ _ values _
+    obtain ⟨z, hz, _, named⟩ := values (.prop p) (by simp)
+    change z = .u at hz
+    subst z
+    exact absurd named (by simp [sample])
+  · intro h
+    have eq := h Node.a Node.b (by simp [Interpretation.expr, sample])
+      (.inl (by decide)) (by simp [Interpretation.expr, sample]) (.inl (by decide))
+      (by intro f hf; simp only [List.mem_singleton] at hf; subst f
+          exact ⟨.u, rfl, rfl, .inr rfl⟩) (by simp)
+    contradiction
+
+/-- The subjects must also be in NAMED. A single shared data value
+suffices, even though u has another value as well. -/
+theorem data_key : (sample false).holds dataKey ∧ ¬ (sample true).holds dataKey := by
+  constructor
+  · intro x y _ nx _ ny _ values
+    obtain ⟨w, hx, hy⟩ := values d (by simp)
+    cases x <;> cases y <;> simp_all [sample]
+  · intro h
+    have eq := h Node.a Node.u (by simp [Interpretation.expr, sample])
+      (.inl (by decide)) (by simp [Interpretation.expr, sample]) (.inr rfl)
+      (by simp) (by intro f hf; simp only [List.mem_singleton] at hf; subst f
+                    exact ⟨true, rfl, trivial⟩)
+    contradiction
+
+/-- p followed by q entails an r-edge. The reversed chain has a
+witness u → b → u but there is no r-edge from u to u. -/
+theorem ordered_chain :
+    (sample false).holds (inclusion p q) ∧ ¬ (sample false).holds (inclusion q p) := by
+  constructor
+  · rintro x y ⟨z, _, hz⟩
+    have qzy := ((sample false).chain_one (.prop q) z y).mp hz
+    exact qzy.2
+  · intro h
+    have bad := h Node.u Node.u ⟨Node.b, ⟨rfl, rfl⟩,
+      ((sample false).chain_one (.prop p) _ _).mpr rfl⟩
+    contradiction
+
+/-- Structurally distinct operands still need disjoint extensions even
+if their denotations coincide. Applying Table 5 to the example in
+Structural Specification §2.1 makes the disjointness axiom impossible. -/
+theorem equivalent_disjoint_clash {V Obj Data : Type} {D : DatatypeMap V}
+    {v : Vocabulary D} (I : Interpretation v Obj Data) (c : ClassExpr) :
+    ¬ I.holds (.disjointClasses [] [.union [c, .complement c], .cls DS.thing]) := by
+  intro h
+  obtain ⟨different, same⟩ := I.union_complement c
+  obtain ⟨x⟩ := I.objNonempty
+  have hx : I.expr (.cls DS.thing) x := by rw [Interpretation.expr]; exact I.thing x
+  exact h _ (by simp) _ (by simp) different x ⟨by rw [same]; exact hx, hx⟩
+
+private def universal : Ontology :=
+  fun a => a = .hasKey [] (.cls thing) [.prop topObject] []
+
+private def identify : Ontology :=
+  fun a => a = .sameIndividual [] [.named nameA, .named nameB]
+
+/-- In the 2012 reading both vocabulary names denote members of NAMED.
+The universal object property supplies a common named value. -/
+theorem universal_key_2012 : DS.Entails voc universal identify := by
+  rintro o d I ⟨σ, hp⟩
+  have k := hp _ rfl
+  have na := I.named_mem nameA (.inl rfl)
+  have nb := I.named_mem nameB (.inr rfl)
+  have eq : I.named nameA = I.named nameB := by
+    have all (x : o) : (I.reassign σ).expr (.cls thing) x := by
+      rw [Interpretation.expr]
+      exact I.thing x
+    refine k _ _ (all _) na (all _) nb ?_ (by simp)
+    intro f hf
+    rw [List.mem_singleton] at hf
+    subst f
+    exact ⟨_, I.topObject _ _, I.topObject _ _, na⟩
+  refine ⟨σ, ?_⟩
+  rintro _ (rfl : identify _)
+  simp [Interpretation.holds, Interpretation.individual, Interpretation.reassign, eq]
+
+/-- The 2009 reading can see no names in the premise. The conclusion
+mentions two names, but those occurrences have no effect on the key. -/
+theorem universal_key_2009 : ¬ FirstEdition.Entails voc universal identify := by
+  intro ent
+  have pm : FirstEdition.Model (sample false) universal := by
+    refine ⟨fun _ => .u, ?_⟩
+    rintro _ (rfl : universal _) x y _ ⟨i, _, a, ha, hi⟩
+    change a = _ at ha
+    subst a
+    simp [FirstEdition.mentions, FirstEdition.inClass] at hi
+  obtain ⟨σ, goal⟩ := ent _ _ _ pm
+  have eq := goal _ rfl (.named nameA) (by simp) (.named nameB) (by simp)
+  exact absurd (show Node.a = Node.b from eq) (by decide)
+
+#print axioms universal_key_2012
+#print axioms universal_key_2009
+#print axioms scope
+#print axioms object_key
+#print axioms data_key
+#print axioms ordered_chain
+#print axioms equivalent_disjoint_clash
+
+end L4Factoidal.OWL.DS.DirectKeyTests
