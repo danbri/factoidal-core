@@ -84,6 +84,281 @@ decreasing_by
     | omega
     | (rename_i h; have := List.sizeOf_lt_of_mem h; omega)
 
+/-! ## Compiled dimension traversal
+
+The recursive specification above remains unchanged. The compiled path uses
+pending visits and finish operations, not the native call stack. Each finish
+consumes exactly the results of its own arguments, in their original order.
+The job weight is used only in proofs; it is not an executable fuel limit.
+-/
+
+private inductive DimJob where
+  | visit (e : Expr)
+  | finish (fn : String) (args : List Expr)
+
+private def dimJobWeight : DimJob → Nat
+  | .visit e => 2 * sizeOf e + 1
+  | .finish _ _ => 1
+
+private def dimWeight : List DimJob → Nat
+  | [] => 0
+  | j :: js => dimJobWeight j + dimWeight js
+
+/-- Kind: termination measure.
+Says: pending job weight is additive under append.
+Does not say: how much memory append allocates. -/
+private theorem dimWeight_append (a b : List DimJob) :
+    dimWeight (a ++ b) = dimWeight a + dimWeight b := by
+  induction a with
+  | nil => simp [dimWeight]
+  | cons j js ih => simp [dimWeight, ih, Nat.add_assoc]
+
+/-- Kind: termination measure.
+Says: visits of the children weigh no more than twice the list size.
+Does not say: how much native memory is used. -/
+private theorem dimWeight_map_le (args : List Expr) :
+    dimWeight (args.map DimJob.visit) ≤ 2 * sizeOf args := by
+  induction args with
+  | nil => simp [dimWeight]
+  | cons a args ih =>
+    simp [dimWeight, dimJobWeight] <;> omega
+
+/-- Kind: termination measure.
+Says: replacing a visit by its arguments and a finish reduces the weight.
+Does not say: that the native stack bound has been measured. -/
+private theorem dimWeight_expand (fn : String) (args : List Expr) (todo : List DimJob) :
+    dimWeight (args.map DimJob.visit ++ .finish fn args :: todo) <
+      dimWeight (.visit (.app fn args) :: todo) := by
+  rw [dimWeight_append]
+  have h := dimWeight_map_le args
+  simp [dimWeight, dimJobWeight] <;> omega
+
+/-- Kind: termination measure.
+Says: removing any pending job strictly reduces the weight.
+Does not say: anything about the cost of its operation. -/
+private theorem dimWeight_drop (j : DimJob) (todo : List DimJob) :
+    dimWeight todo < dimWeight (j :: todo) := by
+  cases j <;> simp [dimWeight, dimJobWeight] <;> omega
+
+private def dimApply (fn : String) (args : List Expr) (ds : Option (List Dim)) : Option Dim :=
+  if fn == "plus" || fn == "minus" then sameDim ds
+  else if fn == "times" then ds.map (fun dims => dims.foldl dimAdd one)
+  else if fn == "divide" then
+    match ds with
+    | some [a, b] => some (dimSub a b)
+    | _ => none
+  else if fn == "power" then
+    match args, ds with
+    | [_, .int n], some [a, _] => some (dimScale n a)
+    | _, some [a, b] => if a == one && b == one then some one else none
+    | _, _ => none
+  else if fn == "root" then
+    match ds with
+    | some [a] => dimHalf a
+    | _ => none
+  else
+    match ds with
+    | some dims => if dims.all (· == one) then some one else none
+    | none => none
+
+private def dimLeaf (u : String → Option Dim) : Expr → Option Dim
+  | .int _ => some one
+  | .rat _ _ => some one
+  | .sym s => u s
+  | _ => none
+
+private def dimFinish (fn : String) (args : List Expr) (vals : List Dim) :
+    Option (List Dim) :=
+  (dimApply fn args (some (vals.take args.length).reverse)).map
+    (fun d => d :: vals.drop args.length)
+
+private def dimWork (u : String → Option Dim) :
+    List DimJob → List Dim → Option (List Dim)
+  | [], vals => some vals
+  | .visit (.app fn args) :: todo, vals =>
+      dimWork u (args.map DimJob.visit ++ .finish fn args :: todo) vals
+  | .visit e :: todo, vals =>
+      match dimLeaf u e with
+      | none => none
+      | some d => dimWork u todo (d :: vals)
+  | .finish fn args :: todo, vals =>
+      match dimFinish fn args vals with
+      | none => none
+      | some ds => dimWork u todo ds
+termination_by todo _ => dimWeight todo
+decreasing_by
+  all_goals
+    first
+    | exact dimWeight_expand _ _ _
+    | exact dimWeight_drop _ _
+    | (simp_wf <;> first | exact dimWeight_expand _ _ _ | exact dimWeight_drop _ _)
+
+/-- A specification for arbitrary pending jobs, using the original expression
+evaluator for each visit. It is not used in the compiled entry point. -/
+private def dimSpec (u : String → Option Dim) :
+    List DimJob → List Dim → Option (List Dim)
+  | [], vals => some vals
+  | .visit e :: todo, vals =>
+      match dimOf u e with
+      | none => none
+      | some d => dimSpec u todo (d :: vals)
+  | .finish fn args :: todo, vals =>
+      match dimFinish fn args vals with
+      | none => none
+      | some ds => dimSpec u todo ds
+
+/-- Kind: dispatcher equivalence.
+Says: the original application uses the same ordered argument dimensions.
+Does not say: that the mathematical rules cover every unit convention. -/
+private theorem dimOf_app_eq (u : String → Option Dim) (fn : String) (args : List Expr) :
+    dimOf u (.app fn args) = dimApply fn args (args.mapM (dimOf u)) := by
+  rw [dimOf]
+  rfl
+
+/-- Kind: refusal.
+Says: a refused argument list cannot give a dimension through any operator.
+Does not say: that a successful argument list always gives a dimension. -/
+private theorem dimApply_none (fn : String) (args : List Expr) :
+    dimApply fn args none = none := by
+  simp [dimApply, sameDim]
+
+/-- Kind: result shape.
+Says: a successful argument traversal yields one dimension per argument.
+Does not say: that a dimension is always a seven-component vector. -/
+private theorem dimMapLength (u : String → Option Dim) (args : List Expr) (ds : List Dim)
+    (h : args.mapM (dimOf u) = some ds) : ds.length = args.length := by
+  induction args generalizing ds with
+  | nil => simp at h; subst ds; rfl
+  | cons e es ih =>
+    simp only [List.mapM_cons] at h
+    cases he : dimOf u e with
+    | none => simp [he] at h
+    | some d =>
+      cases hs : es.mapM (dimOf u) with
+      | none => simp [he, hs] at h
+      | some tail =>
+        simp [he, hs] at h
+        subst ds
+        simp [ih _ hs]
+
+/-- Kind: list boundary.
+Says: taking and dropping the prefix length recover the two original lists.
+Does not say: anything about allocation. -/
+private theorem dimTakeDrop (prefix suffix : List Dim) :
+    (prefix ++ suffix).take prefix.length = prefix ∧
+      (prefix ++ suffix).drop prefix.length = suffix := by
+  induction prefix with
+  | nil => simp
+  | cons d ds ih => simp [ih.1, ih.2]
+
+/-- Kind: ordered result equivalence.
+Says: finishing an application consumes exactly its own reversed results.
+Does not say: that the arbitrary stack is reachable from a public call. -/
+private theorem dimFinish_exact (fn : String) (args : List Expr) (ds vals : List Dim)
+    (h : ds.length = args.length) :
+    dimFinish fn args (ds.reverse ++ vals) =
+      (dimApply fn args (some ds)).map (fun d => d :: vals) := by
+  have hl : args.length = ds.reverse.length := by simpa using h.symm
+  unfold dimFinish
+  rw [hl, (dimTakeDrop ds.reverse vals).1, (dimTakeDrop ds.reverse vals).2]
+  simp
+
+/-- Kind: ordered traversal equivalence.
+Says: visiting an argument list in order pushes its reversed results, or refuses.
+Does not say: that visiting an arbitrary list uses bounded heap memory. -/
+private theorem dimSpec_visits (u : String → Option Dim) (args : List Expr)
+    (todo : List DimJob) (vals : List Dim) :
+    dimSpec u (args.map DimJob.visit ++ todo) vals =
+      match args.mapM (dimOf u) with
+      | none => none
+      | some ds => dimSpec u todo (ds.reverse ++ vals) := by
+  induction args generalizing vals with
+  | nil => simp
+  | cons e es ih =>
+    simp only [List.map_cons, List.cons_append, dimSpec, List.mapM_cons]
+    cases he : dimOf u e with
+    | none => simp [he]
+    | some d =>
+      simp only [he]
+      rw [ih]
+      cases hs : es.mapM (dimOf u) <;>
+        simp [hs, List.reverse_cons, List.append_assoc]
+
+/-- Kind: executable refinement.
+Says: the pending-job loop equals the specification for every job and result stack.
+Does not say: that the compiler applied the replacement or that runtime bounds
+have been measured. -/
+private theorem dimWork_eq (u : String → Option Dim) :
+    ∀ (todo : List DimJob) (vals : List Dim), dimWork u todo vals = dimSpec u todo vals
+  | [], vals => by simp [dimWork, dimSpec]
+  | .visit (.app fn args) :: todo, vals => by
+      simp only [dimWork, dimWork_eq u (args.map DimJob.visit ++ .finish fn args :: todo) vals,
+        dimSpec_visits, dimSpec, dimOf_app_eq]
+      cases h : args.mapM (dimOf u) with
+      | none => simp [h, dimApply_none]
+      | some ds =>
+        simp only [h, dimFinish_exact fn args ds vals (dimMapLength u args ds h)]
+        cases ha : dimApply fn args (some ds) <;> simp [ha]
+  | .visit (.int n) :: todo, vals => by
+      simp only [dimWork, dimLeaf, dimSpec, dimOf, dimWork_eq u todo (one :: vals)]
+  | .visit (.rat n d) :: todo, vals => by
+      simp only [dimWork, dimLeaf, dimSpec, dimOf, dimWork_eq u todo (one :: vals)]
+  | .visit (.sym s) :: todo, vals => by
+      simp only [dimWork, dimLeaf, dimSpec, dimOf]
+      cases h : u s with
+      | none => simp [h]
+      | some d => simpa [h] using dimWork_eq u todo (d :: vals)
+  | .visit (.bool b) :: todo, vals => by simp [dimWork, dimLeaf, dimSpec, dimOf]
+  | .visit (.vec xs) :: todo, vals => by simp [dimWork, dimLeaf, dimSpec, dimOf]
+  | .visit (.mat rows) :: todo, vals => by simp [dimWork, dimLeaf, dimSpec, dimOf]
+  | .finish fn args :: todo, vals => by
+      simp only [dimWork, dimSpec]
+      cases h : dimFinish fn args vals with
+      | none => simp [h]
+      | some ds => simpa [h] using dimWork_eq u todo ds
+termination_by todo _ => dimWeight todo
+decreasing_by
+  all_goals
+    first
+    | exact dimWeight_expand _ _ _
+    | exact dimWeight_drop _ _
+    | (simp_wf <;> first | exact dimWeight_expand _ _ _ | exact dimWeight_drop _ _)
+
+/-- The compiled dimension evaluator with an explicit result stack. -/
+def dimOfFast (u : String → Option Dim) (e : Expr) : Option Dim :=
+  (dimWork u [.visit e] []).bind List.head?
+
+/-- Kind: compiler refinement.
+Says: the compiled entry point has exactly the original dimension or refusal.
+Does not say: that the emitted binary uses the replacement, or that it is faster. -/
+@[csimp] theorem dimOf_eq_fast : @dimOf = @dimOfFast := by
+  funext u e
+  unfold dimOfFast
+  rw [dimWork_eq]
+  cases h : dimOf u e <;> simp [dimSpec, h]
+
+#print axioms dimWeight_append
+#print axioms dimWeight_map_le
+#print axioms dimWeight_expand
+#print axioms dimWeight_drop
+#print axioms dimOf_app_eq
+#print axioms dimApply_none
+#print axioms dimMapLength
+#print axioms dimTakeDrop
+#print axioms dimFinish_exact
+#print axioms dimSpec_visits
+#print axioms dimWork_eq
+#print axioms dimOf_eq_fast
+
+#guard dimOfFast (fun _ => none) (.app "times" []) == some one
+#guard dimOfFast (fun _ => none) (.app "plus" []) == none
+#guard dimOfFast (fun s => if s == "x" then some [2, 4] else some [1, 0])
+    (.app "divide" [.sym "x", .sym "y"]) == some [1, 4]
+#guard dimOfFast (fun _ => some [2, -4])
+    (.app "power" [.sym "x", .int (-2)]) == some [-4, 8]
+#guard dimOfFast (fun _ => none) (.app "times" [.int 0, .sym "missing"]) == none
+#guard dimOfFast (fun _ => none) (.app "times" (List.replicate 4096 (.int 1))) == some one
+
 /-- The dimensions of a list of expressions, or `none` when one is refused. -/
 def dimsOf (u : String → Option Dim) (as : List Expr) : Option (List Dim) :=
   as.mapM (dimOf u)
