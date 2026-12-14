@@ -3,6 +3,8 @@
 The [14 December follow-up](20261214-owl-direct-semantics.md) reproduces
 the checked API result and separately tests the structural semantics on
 the 103 Direct DL units with normative Functional-Style Syntax.
+The [DL conditions guide](20261214-owl-dl-conditions.md) describes
+the structural requirements and additional classifier controls.
 
 **The checked API leaves 366 of 411 Direct DL checks unresolved.**
 No definite answer disagreed with its label. All 350 approved checks

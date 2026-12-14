@@ -1,5 +1,9 @@
 # OWL 2 Direct Semantics in Lean, 14 December 2026
 
+The [structural conditions guide](20261214-owl-dl-conditions.md)
+covers the subsequent work on datatype names, entity typing, import
+resolution and all five groups of OWL 2 DL global restrictions.
+
 **The checked RDF/XML API answers 45 of 411 Direct DL reasoning units.
 A separate structural client answers 59 of the 103 units with normative
 Functional-Style Syntax.** Both runs had zero wrong answers. The remaining

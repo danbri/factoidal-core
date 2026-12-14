@@ -28,6 +28,10 @@ start with [OWL.DirectSemantics](L4Factoidal/OWL/DirectSemantics.lean)
 and the namespace `L4Factoidal.OWL.DS`. The smaller `Direct` namespace
 is the named object fragment used by the certificate checker.
 `OWL.StructuralCheck` is a separate implementation with soundness proofs.
+For [OWL 2 DL structural conditions](../../docs/20261214-owl-dl-conditions.md),
+start with `Struct.DL.Family.Conditions` in
+[OWL.DLImports](L4Factoidal/OWL/DLImports.lean). The RDF classifier
+in `OWL.SyntaxDL` has separate implementation and mapping obligations.
 
 ## Reading order (for RDF/SPARQL reviewers)
 

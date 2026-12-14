@@ -203,6 +203,9 @@ making a broad assurance claim.
 - [OWL 2 Direct Semantics](docs/20261214-owl-direct-semantics.md) covers
   structural identity, models, inference problems and the change to keys
   between editions. It lists the evidence for each input path separately.
+- [OWL 2 DL structural conditions](docs/20261214-owl-dl-conditions.md)
+  covers declarations, datatype names, property hierarchies, anonymous
+  individuals and the axiom closure of each imported ontology.
 - [Lean 4 port notes](formal/lean4/PORT_NOTES.md) — what has been ported,
   what remains lineage, and how the Lean project builds.
 - [Lean block-engine skill](skills/blockengine/SKILL.md) — current design
