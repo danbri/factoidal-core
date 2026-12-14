@@ -1,5 +1,8 @@
 # OWL 2 float and double, 14 December 2026
 
+The [time extension](20261214-owl-time-semantics.md) adds two more
+datatypes and proves both outstanding approved structural examples.
+
 **The checked RDF/XML path resolves 45 of 411 Direct DL tasks.** A separate
 client using normative Functional-Style Syntax now matches **99 of 103**
 labels. Of these, 72 hold for arbitrary datatype maps and 27 require

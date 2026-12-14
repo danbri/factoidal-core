@@ -34,6 +34,9 @@ start with `DS.Numeric`, `DS.Strings` and `DS.Primitive`.
 For [float and double](../../docs/20261214-owl-floating-semantics.md),
 start with `DS.Floating` for XSD value spaces, identity, facets and
 rounding options. `OWL.FloatingReader` supplies a separate budgeted reader.
+For [time instants](../../docs/20261214-owl-time-semantics.md),
+`DS.Time` separates identity from timeline comparisons and defines
+minimum and full support. `OWL.TimeCheck` is a client.
 For [OWL 2 DL structural conditions](../../docs/20261214-owl-dl-conditions.md),
 start with `Struct.DL.Family.Conditions` in
 [OWL.DLImports](L4Factoidal/OWL/DLImports.lean). The RDF classifier
