@@ -3,7 +3,8 @@ import L4Factoidal.OWL.MappingPropertyCheck
 
 /-!
 A sound selection of single-triple bodies from OWL 2 Mapping Table 16.
-Only named subjects are considered. The caller handles the remaining
+Both IRIs and blank nodes can be subjects when the row admits them.
+The caller supplies the expression assignments and handles the remaining
 graph, including the precedence of Table 17 over Table 16. Where the
 same triple admits several readings, this client selects one witness.
 -/
@@ -35,25 +36,31 @@ private def findType {α : Type} (target : Subject) (iri : α → WfIri) :
   | k :: ks =>
     if h : target = .iri (iri k) then some ⟨k, h⟩ else findType target iri ks
 
-private def typed (a : Assignments) (x : WfIri) (y : Subject) :
-    Option (Candidate a ⟨.iri x, rdfType, y.toTerm⟩) :=
-  match findType y declarationType [.cls, .datatype, .objectProperty,
-      .dataProperty, .annotationProperty, .namedIndividual] with
-  | some ⟨k, h⟩ => some ⟨.declaration [] k x, by subst y; exact .declaration k x⟩
-  | none =>
-    let objectChar := match findType y characteristicType [.functional, .inverseFunctional,
-        .reflexive, .irreflexive, .symmetric, .asymmetric, .transitive] with
-      | some ⟨ch, h⟩ =>
-        unary (a.OPE (.iri x)) (.objectPropertyCharacteristic [] ch ·)
-          (fun hp => by subst y; exact .characteristic ch hp)
-      | none => none
-    let dataChar :=
-      if h : y = .iri owlFunctionalProperty then
-        unary (a.DPE (.iri x)) (.functionalDataProperty [] ·)
-          (fun hp => by subst y; exact .functionalDataProperty hp)
-      else none
-    objectChar <|> dataChar <|>
-      unary (a.CE y) (.classAssertion [] · (.named x)) (fun hy => .classAssertion (.iri x) hy)
+private def declaration (a : Assignments) (x y : Subject) :
+    Option (Candidate a ⟨x, rdfType, y.toTerm⟩) :=
+  match x with
+  | .bnode _ => none
+  | .iri i =>
+    match findType y declarationType [.cls, .datatype, .objectProperty,
+        .dataProperty, .annotationProperty, .namedIndividual] with
+    | some ⟨k, h⟩ => some ⟨.declaration [] k i, by subst y; exact .declaration k i⟩
+    | none => none
+
+private def typed (a : Assignments) (x y : Subject) :
+    Option (Candidate a ⟨x, rdfType, y.toTerm⟩) :=
+  let objectChar := match findType y characteristicType [.functional, .inverseFunctional,
+      .reflexive, .irreflexive, .symmetric, .asymmetric, .transitive] with
+    | some ⟨ch, h⟩ =>
+      unary (a.OPE x) (.objectPropertyCharacteristic [] ch ·)
+        (fun hp => by subst y; exact .characteristic ch hp)
+    | none => none
+  let dataChar :=
+    if h : y = .iri owlFunctionalProperty then
+      unary (a.DPE x) (.functionalDataProperty [] ·)
+        (fun hp => by subst y; exact .functionalDataProperty hp)
+    else none
+  declaration a x y <|> objectChar <|> dataChar <|>
+    unary (a.CE y) (.classAssertion [] · (ANN.individual x)) (fun hy => .classAssertion x hy)
 
 private def annotation (a : Assignments) (t : Triple) : Option (Candidate a t) :=
   match h : annotationPropertyAxiom (fun i => decide (a.AP (.iri i) = some i)) t with
@@ -62,82 +69,88 @@ private def annotation (a : Assignments) (t : Triple) : Option (Candidate a t) :
       apply Binary.annotationProperty
       simpa only [decide_eq_true_eq] using (annotationPropertyAxiom_iff ..).mp h⟩
 
-private def datatypeDef (a : Assignments) (x : WfIri) (y : Subject) :
-    Option (Candidate a ⟨.iri x, owlEquivalentClass, y.toTerm⟩) :=
-  match h : a.DR (.iri x) with
-  | some (.datatype dt) =>
-    unary (a.DR y) (.datatypeDefinition [] dt ·) (fun hy => .datatypeDefinition h hy)
-  | _ => none
+private def datatypeDef (a : Assignments) (x y : Subject) :
+    Option (Candidate a ⟨x, owlEquivalentClass, y.toTerm⟩) :=
+  match x with
+  | .bnode _ => none
+  | .iri i =>
+    match h : a.DR (.iri i) with
+    | some (.datatype dt) =>
+      unary (a.DR y) (.datatypeDefinition [] dt ·) (fun hy => .datatypeDefinition h hy)
+    | _ => none
 
-private def structured (a : Assignments) (x p : WfIri) (y : Subject) :
-    Option (Candidate a ⟨.iri x, p, y.toTerm⟩) :=
+private def structured (a : Assignments) (x : Subject) (p : WfIri) (y : Subject) :
+    Option (Candidate a ⟨x, p, y.toTerm⟩) :=
   if hp : p = rdfType then hp.symm ▸ typed a x y
   else if hp : p = owlSameAs then
-    some ⟨.sameIndividual [] [.named x, ANN.individual y],
-      by subst p; exact .sameIndividual (.iri x) y⟩
+    some ⟨.sameIndividual [] [ANN.individual x, ANN.individual y],
+      by subst p; exact .sameIndividual x y⟩
   else if hp : p = owlDifferentFrom then
-    some ⟨.differentIndividuals [] [.named x, ANN.individual y],
-      by subst p; exact .differentIndividuals (.iri x) y⟩
+    some ⟨.differentIndividuals [] [ANN.individual x, ANN.individual y],
+      by subst p; exact .differentIndividuals x y⟩
   else if hp : p = rdfsSubClassOf then
-    pair (a.CE (.iri x)) (a.CE y) (.subClassOf [] · ·)
+    pair (a.CE x) (a.CE y) (.subClassOf [] · ·)
       (fun hx hy => by subst p; exact .subClassOf hx hy)
   else if hp : p = owlEquivalentClass then
-    pair (a.CE (.iri x)) (a.CE y) (fun c d => .equivalentClasses [] [c, d])
+    pair (a.CE x) (a.CE y) (fun c d => .equivalentClasses [] [c, d])
       (fun hx hy => by subst p; exact .equivalentClasses hx hy) <|>
       (hp.symm ▸ datatypeDef a x y)
   else if hp : p = owlDisjointWith then
-    pair (a.CE (.iri x)) (a.CE y) (fun c d => .disjointClasses [] [c, d])
+    pair (a.CE x) (a.CE y) (fun c d => .disjointClasses [] [c, d])
       (fun hx hy => by subst p; exact .disjointClasses hx hy)
   else if hp : p = owlInverseOf then
-    pair (a.OPE (.iri x)) (a.OPE y) (.inverseObjectProperties [] · ·)
+    pair (a.OPE x) (a.OPE y) (.inverseObjectProperties [] · ·)
       (fun hx hy => by subst p; exact .inverseObjectProperties hx hy)
   else if hp : p = rdfsSubPropertyOf then
-    pair (a.OPE (.iri x)) (a.OPE y) (fun s q => .subObjectPropertyOf [] (.single s) q)
+    pair (a.OPE x) (a.OPE y) (fun s q => .subObjectPropertyOf [] (.single s) q)
       (fun hx hy => by subst p; exact .subObjectPropertyOf hx hy) <|>
-    pair (a.DPE (.iri x)) (a.DPE y) (.subDataPropertyOf [] · ·)
+    pair (a.DPE x) (a.DPE y) (.subDataPropertyOf [] · ·)
       (fun hx hy => by subst p; exact .subDataPropertyOf hx hy)
   else if hp : p = owlEquivalentProperty then
-    pair (a.OPE (.iri x)) (a.OPE y) (fun s q => .equivalentObjectProperties [] [s, q])
+    pair (a.OPE x) (a.OPE y) (fun s q => .equivalentObjectProperties [] [s, q])
       (fun hx hy => by subst p; exact .equivalentObjectProperties hx hy) <|>
-    pair (a.DPE (.iri x)) (a.DPE y) (fun s q => .equivalentDataProperties [] [s, q])
+    pair (a.DPE x) (a.DPE y) (fun s q => .equivalentDataProperties [] [s, q])
       (fun hx hy => by subst p; exact .equivalentDataProperties hx hy)
   else if hp : p = owlPropertyDisjointWith then
-    pair (a.OPE (.iri x)) (a.OPE y) (fun s q => .disjointObjectProperties [] [s, q])
+    pair (a.OPE x) (a.OPE y) (fun s q => .disjointObjectProperties [] [s, q])
       (fun hx hy => by subst p; exact .disjointObjectProperties hx hy) <|>
-    pair (a.DPE (.iri x)) (a.DPE y) (fun s q => .disjointDataProperties [] [s, q])
+    pair (a.DPE x) (a.DPE y) (fun s q => .disjointDataProperties [] [s, q])
       (fun hx hy => by subst p; exact .disjointDataProperties hx hy)
   else if hp : p = rdfsDomain then
-    pair (a.OPE (.iri x)) (a.CE y) (.objectPropertyDomain [] · ·)
+    pair (a.OPE x) (a.CE y) (.objectPropertyDomain [] · ·)
       (fun hx hy => by subst p; exact .objectPropertyDomain hx hy) <|>
-    pair (a.DPE (.iri x)) (a.CE y) (.dataPropertyDomain [] · ·)
+    pair (a.DPE x) (a.CE y) (.dataPropertyDomain [] · ·)
       (fun hx hy => by subst p; exact .dataPropertyDomain hx hy)
   else if hp : p = rdfsRange then
-    pair (a.OPE (.iri x)) (a.CE y) (.objectPropertyRange [] · ·)
+    pair (a.OPE x) (a.CE y) (.objectPropertyRange [] · ·)
       (fun hx hy => by subst p; exact .objectPropertyRange hx hy) <|>
-    pair (a.DPE (.iri x)) (a.DR y) (.dataPropertyRange [] · ·)
+    pair (a.DPE x) (a.DR y) (.dataPropertyRange [] · ·)
       (fun hx hy => by subst p; exact .dataPropertyRange hx hy)
   else none
 
 /-- Prefer annotation-property rows, then structural predicates, then
 object assertions. The final alternative also requires its own OPE lookup. -/
-private def node (a : Assignments) (x p : WfIri) (y : Subject) :
-    Option (Candidate a ⟨.iri x, p, y.toTerm⟩) :=
+private def node (a : Assignments) (x : Subject) (p : WfIri) (y : Subject) :
+    Option (Candidate a ⟨x, p, y.toTerm⟩) :=
   annotation a _ <|> structured a x p y <|>
-    unary (a.OPE (.iri p)) (.objectPropertyAssertion [] · (.named x) (ANN.individual y))
-      (fun h => .objectPropertyAssertion (.iri x) y h)
+    unary (a.OPE (.iri p)) (.objectPropertyAssertion [] · (ANN.individual x) (ANN.individual y))
+      (fun h => .objectPropertyAssertion x y h)
 
-private def candidate (a : Assignments) (t : Triple) : Option (Candidate a t) :=
+/-- A successful selection contains its Table 16 derivation, even
+when the subject denotes a complex expression or anonymous individual. -/
+def checkedBinary (a : Assignments) (t : Triple) :
+    Option {b : Axiom // Binary a ⟨t, b⟩} :=
   match t with
-  | ⟨.iri x, p, .iri y⟩ => node a x p (.iri y)
-  | ⟨.iri x, p, .bnode y⟩ => node a x p (.bnode y)
-  | ⟨.iri x, p, .literal l⟩ =>
+  | ⟨x, p, .iri y⟩ => node a x p (.iri y)
+  | ⟨x, p, .bnode y⟩ => node a x p (.bnode y)
+  | ⟨x, p, .literal l⟩ =>
     if hl : l.val.direction = none then
-      unary (a.DPE (.iri p)) (.dataPropertyAssertion [] · (.named x) l)
-        (fun h => .dataPropertyAssertion (.iri x) l h hl)
+      unary (a.DPE (.iri p)) (.dataPropertyAssertion [] · (ANN.individual x) l)
+        (fun h => .dataPropertyAssertion x l h hl)
     else none
   | _ => none
 
-def binary (a : Assignments) (t : Triple) : Option Axiom := (candidate a t).map Subtype.val
+def binary (a : Assignments) (t : Triple) : Option Axiom := (checkedBinary a t).map Subtype.val
 
 theorem binary_sound {a : Assignments} {t : Triple} {b : Axiom} (ok : binary a t = some b) :
     Binary a ⟨t, b⟩ := by

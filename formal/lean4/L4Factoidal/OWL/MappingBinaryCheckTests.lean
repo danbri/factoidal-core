@@ -1,7 +1,7 @@
 import L4Factoidal.OWL.MappingBinaryCheck
 import L4Factoidal.OWL.MappingDeclarationCheck
 
-/-! Positive witnesses and side-condition failures for the named-subject matcher. -/
+/-! Positive witnesses and side-condition failures for the Table 16 matcher. -/
 namespace L4Factoidal.OWL.Mapping.Axioms.BinaryCheckTests
 open L4Factoidal.RDF Struct
 
@@ -54,6 +54,69 @@ private def directional : WfLiteral := ⟨⟨"v", rdfDirLangString, some "en", s
 #guard (row c x d).isNone && (binary a ⟨.iri c, p, .literal lit⟩).isNone
 #guard (binary a ⟨.iri c, x, .literal directional⟩).isNone
 #guard (binary a ⟨.iri c, p, .tripleTerm (.iri x) p (.iri y)⟩).isNone
-#guard (binary a ⟨.bnode "s", owlSameAs, .iri y⟩).isNone
+
+-- Table 16 accepts anonymous individuals without a declaration.
+#guard match binary a ⟨.bnode "s", owlSameAs, .iri y⟩ with
+  | some (.sameIndividual [] [.anon "s", .named i]) => i == y
+  | _ => false
+#guard match binary a ⟨.bnode "s", owlDifferentFrom, .bnode "t"⟩ with
+  | some (.differentIndividuals [] [.anon "s", .anon "t"]) => true
+  | _ => false
+#guard match binary a ⟨.bnode "s", p, .bnode "t"⟩ with
+  | some (.objectPropertyAssertion [] (.prop i) (.anon "s") (.anon "t")) => i == p
+  | _ => false
+#guard match binary a ⟨.bnode "s", x, .literal lit⟩ with
+  | some (.dataPropertyAssertion [] i (.anon "s") v) => i == x && v == lit
+  | _ => false
+#guard (binary a ⟨.bnode "s", x, .literal directional⟩).isNone
+
+-- Anonymous expressions have been assigned by Tables 11–15. They must
+-- be looked up at each operand, including the subject.
+private def extended : Assignments :=
+  { a with
+    CE := fun u => match u with
+      | .bnode "C" => some (.complement (.cls c))
+      | .bnode "D" => some (.someValuesFrom (.prop q) (.cls d))
+      | _ => a.CE u
+    OPE := fun u => if u == .bnode "P" then some (.inverse p) else a.OPE u
+    DR := fun u => if u == .bnode "R" then some (.oneOf [lit]) else a.DR u }
+
+#guard match binary extended ⟨.bnode "s", rdfType, .bnode "C"⟩ with
+  | some (.classAssertion [] (.complement (.cls i)) (.anon "s")) => i == c
+  | _ => false
+#guard match binary extended ⟨.bnode "C", rdfsSubClassOf, .bnode "D"⟩ with
+  | some (.subClassOf [] (.complement (.cls i)) (.someValuesFrom (.prop j) (.cls k))) =>
+    i == c && j == q && k == d
+  | _ => false
+#guard [owlEquivalentClass, owlDisjointWith].all fun pred =>
+  (binary extended ⟨.bnode "C", pred, .iri d⟩).isSome
+#guard [rdfsSubPropertyOf, owlEquivalentProperty, owlPropertyDisjointWith, owlInverseOf].all
+    fun pred => (binary extended ⟨.bnode "P", pred, .iri q⟩).isSome
+#guard [rdfsDomain, rdfsRange].all fun pred =>
+  (binary extended ⟨.bnode "P", pred, .bnode "C"⟩).isSome
+#guard [ObjPropChar.functional, .inverseFunctional, .reflexive, .irreflexive,
+    .symmetric, .asymmetric, .transitive].all fun k =>
+  match binary extended (typeTriple (.bnode "P") (characteristicType k)) with
+  | some (.objectPropertyCharacteristic [] k' (.inverse i)) => k == k' && i == p
+  | _ => false
+#guard (binary extended ⟨.iri x, rdfsRange, .bnode "R"⟩).isSome
+#guard (binary extended ⟨.iri xsdInteger, owlEquivalentClass, .bnode "R"⟩).isSome
+
+-- A blank-node label cannot introduce a declaration, datatype definition
+-- or deprecated entity. A missing assignment cannot be guessed.
+#guard [EntityKind.cls, .datatype, .namedIndividual, .objectProperty, .dataProperty,
+    .annotationProperty].all fun k =>
+  (binary extended (typeTriple (.bnode "s") (declarationType k))).isNone
+#guard (binary extended ⟨.bnode "s", rdfType, .iri owlDeprecatedClass⟩).isNone
+#guard (binary {extended with DR := fun _ => some (.datatype xsdInteger)}
+  ⟨.bnode "R", owlEquivalentClass, .iri xsdInteger⟩).isNone
+#guard (binary a ⟨.bnode "C", rdfsSubClassOf, .iri d⟩).isNone
+#guard (binary a ⟨.bnode "P", rdfsSubPropertyOf, .iri q⟩).isNone
+
+theorem anonymous_derivation : Binary extended
+    ⟨⟨.bnode "s", rdfType, .bnode "C"⟩, .classAssertion [] (.complement (.cls c)) (.anon "s")⟩ :=
+  binary_sound rfl
+
+#print axioms anonymous_derivation
 
 end L4Factoidal.OWL.Mapping.Axioms.BinaryCheckTests

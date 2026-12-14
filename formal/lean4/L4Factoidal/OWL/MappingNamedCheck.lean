@@ -116,6 +116,22 @@ theorem finish_sound {g : List Triple} {p : Preparation} {imp : List (EntityKind
 def standalone (g : List Triple) : Bool :=
   g.all fun t => t.p != owlImports && (ANN.value t.o).isSome
 
+theorem standalone_input {g : List Triple} (ok : standalone g = true) :
+    Input (.ofList g) := by
+  intro t mem
+  have v := (Bool.and_eq_true_iff.mp (List.all_eq_true.mp ok t mem)).2
+  cases e : t.o <;> simp [e, ANN.value, Spec11.Term11] at v ⊢
+  exact v
+
+theorem standalone_maps {g : List Triple} {o : StructuralOntology} (ok : standalone g = true)
+    (fetch : WfIri → Option GraphDen) (parsed : Parses (.ofList g) (ofDeclarations []) o) :
+    Maps fetch (.ofList g) (ofDeclarations []) o := by
+  have no : ∀ x i, (⟨x, owlImports, .iri i⟩ : Triple) ∉ GraphDen.ofList g := by
+    intro x i mem
+    exact (bne_iff_ne.mp (Bool.and_eq_true_iff.mp (List.all_eq_true.mp ok _ mem)).1) rfl
+  rw [Maps.no_imports no]
+  exact parsed
+
 def read (g : List Triple) : Option Ontology :=
   if standalone g then (prepare g []).bind (finish · []) else none
 
@@ -126,16 +142,8 @@ theorem read_sound {g : List Triple} {o : Ontology} (h : read g = some o)
   split at h
   · rename_i ok
     obtain ⟨p,prepared,done⟩ := Option.bind_eq_some_iff.mp h
-    have each := List.all_eq_true.mp ok
-    have no : ∀ x i, (⟨x, owlImports, .iri i⟩ : Triple) ∉ GraphDen.ofList g := by
-      intro x i mem
-      exact (bne_iff_ne.mp (Bool.and_eq_true_iff.mp (each _ mem)).1) rfl
-    rw [Maps.no_imports no]
-    apply finish_sound _ prepared done
-    intro t mem
-    have v := (Bool.and_eq_true_iff.mp (each t mem)).2
-    cases e : t.o <;> simp [e, ANN.value, Spec11.Term11] at v ⊢
-    exact v
+    apply standalone_maps ok fetch
+    exact finish_sound (standalone_input ok) prepared done
   · contradiction
 
 #print axioms finish_sound

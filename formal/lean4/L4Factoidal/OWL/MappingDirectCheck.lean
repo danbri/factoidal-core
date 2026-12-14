@@ -1,5 +1,5 @@
 /-
-Compose the standalone named-graph mapping client with two sound,
+Compose the standalone RDF mapping clients with two sound,
 incomplete OWL 2 Direct Semantics clients. General evidence takes
 precedence. Only a datatype-dependent answer adds map requirements.
 
@@ -8,7 +8,7 @@ claim concerns the written axioms of that witness, at a fixed vocabulary.
 These theorems neither decide DL eligibility nor assert uniqueness of
 all parses. Absence of evidence has no semantic polarity.
 -/
-import L4Factoidal.OWL.MappingNamedCheck
+import L4Factoidal.OWL.MappingChecked
 import L4Factoidal.OWL.StructuralCheck
 import L4Factoidal.OWL.DatatypeCheck
 
@@ -106,6 +106,27 @@ theorem entailment_sound {g k : List Triple} {p q : Ontology}
   ⟨NamedCheck.read_sound premise fetch, NamedCheck.read_sound goal fetch,
     (entailment_structure_sound v scope laws h).2.2⟩
 
+theorem checked_consistency_sound {g : List Triple} {o : Ontology}
+    (read : Checked.read g = some o) (scope : StructuralCheck.InScope v o)
+    (laws : (consistency o).requires D) (h : (consistency o).answer = some b) :
+    Maps fetch (.ofList g) (ofDeclarations []) (o.denote axiomId annotationId) ∧
+      (b = true ↔ DS.Satisfiable v o.written.axioms) :=
+  ⟨Checked.read_sound read fetch, (consistency_structure_sound v scope laws h).2⟩
+
+/-- Premise scope is the hypothesis used by StructuralCheck for keys.
+Eligibility of both documents under a chosen conformance regime is separate. -/
+theorem checked_entailment_sound {g k : List Triple} {p q : Ontology}
+    (premise : Checked.read g = some p) (goal : Checked.read k = some q)
+    (scope : StructuralCheck.InScope v p) (laws : (entailment p q).requires D)
+    (h : (entailment p q).answer = some b) :
+    Maps fetch (.ofList g) (ofDeclarations []) (p.denote axiomId annotationId) ∧
+    Maps fetch (.ofList k) (ofDeclarations []) (q.denote axiomId annotationId) ∧
+      (b = true ↔ DS.Entails v p.written.axioms q.written.axioms) :=
+  ⟨Checked.read_sound premise fetch, Checked.read_sound goal fetch,
+    (entailment_structure_sound v scope laws h).2.2⟩
+
+#print axioms checked_consistency_sound
+#print axioms checked_entailment_sound
 #print axioms Evidence.joint
 #print axioms consistency_structure_sound
 #print axioms entailment_structure_sound

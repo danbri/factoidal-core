@@ -124,22 +124,31 @@ targets=(
   L4Factoidal.OWL.MappingAxiomTests
   L4Factoidal.OWL.MappingBinaryCheckTests
   L4Factoidal.OWL.MappingBinaryTests
+  L4Factoidal.OWL.MappingCheckedTests
+  L4Factoidal.OWL.MappingClassCheckTests
   L4Factoidal.OWL.MappingClassTests
+  L4Factoidal.OWL.MappingCompoundCheckTests
   L4Factoidal.OWL.MappingCompoundTests
+  L4Factoidal.OWL.MappingDataCheckTests
   L4Factoidal.OWL.MappingDataTests
   L4Factoidal.OWL.MappingDeclarationTests
   L4Factoidal.OWL.MappingDecorationTests
   L4Factoidal.OWL.MappingDirectTests
   L4Factoidal.OWL.MappingDocumentTests
+  L4Factoidal.OWL.MappingFamilyTests
   L4Factoidal.OWL.MappingHeaderTests
   L4Factoidal.OWL.MappingIncludeTests
+  L4Factoidal.OWL.MappingLegacyTests
   L4Factoidal.OWL.MappingListRootTests
   L4Factoidal.OWL.MappingListTests
   L4Factoidal.OWL.MappingNamedTests
   L4Factoidal.OWL.MappingPreparationTests
+  L4Factoidal.OWL.MappingPriorityTests
   L4Factoidal.OWL.MappingPropertyTests
   L4Factoidal.OWL.MappingReificationTests
+  L4Factoidal.OWL.MappingRestrictionTests
   L4Factoidal.OWL.MappingRunTests
+  L4Factoidal.OWL.MappingSequenceTests
   L4Factoidal.OWL.ProfileAnnotationsTests
   L4Factoidal.OWL.ProfileConditionsTests
   L4Factoidal.OWL.ProfileELRangeTests
