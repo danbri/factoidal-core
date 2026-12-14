@@ -386,15 +386,19 @@ private theorem coreOperator_spaceLike_none (dom : Dom) (styles : Array Computed
           simpa using ht
         rcases ht' with hn | hn <;>
           simp [coreOperator, hm, hn, scriptedNames, groupingNames]
-      · by_cases hg : (groupingNames.contains (dom.get id).lname || (dom.get id).lname == "mpadded") = true
+      · by_cases hg : (dom.get id).lname ∈ groupingNames ∨ (dom.get id).lname = "mpadded"
         · have hall : (inFlowKids dom styles id).toList.all (spaceLike dom styles fuel) = true := by
             simpa [hm, ht, hg] using h
-          have hn := coreGroup_not_scripted _ hg
+          have hgb : (groupingNames.contains (dom.get id).lname || (dom.get id).lname == "mpadded") = true := by
+            simpa [List.contains_iff_mem] using hg
+          have hn := coreGroup_not_scripted _ hgb
+          have hns : ¬ ((dom.get id).lname ∈ scriptedNames ∨ (dom.get id).lname = "mfrac") := by
+            simpa [List.contains_iff_mem] using hn.2
           have hz : (inFlowKids dom styles id).toList.filterMap (coreOperator dom styles fuel) = [] :=
             List.filterMap_eq_nil_iff.mpr (fun k hk => ih k (List.all_eq_true.mp hall k hk))
           have hs : ((inFlowKids dom styles id).filterMap (coreOperator dom styles fuel)).size = 0 := by
-            simpa only [← Array.toList_filterMap, Array.length_toList] using congrArg List.length hz
-          simp [coreOperator, hm, hn.1, hn.2, hg, hs]
+            simpa only [← Array.toList_filterMap, Array.length_toList, List.length_nil] using congrArg List.length hz
+          simp [coreOperator, hm, hn.1, hns, hg, hs]
         · simp [hm, ht, hg] at h
     · simp [hm] at h
 
@@ -448,17 +452,20 @@ or that space-like checks have bounded allocation or measured cost. -/
     by_cases hm : isMath (dom.get id) = true
     · by_cases hop : (dom.get id).lname = "mo"
       · simp [coreOperator, coreOperatorFast, hm, hop]
-      · by_cases hscript : (scriptedNames.contains (dom.get id).lname || (dom.get id).lname == "mfrac") = true
+      · by_cases hscript : (dom.get id).lname ∈ scriptedNames ∨ (dom.get id).lname = "mfrac"
         · cases hc : (inFlowKids dom styles id)[0]? <;>
             simp [coreOperator, coreOperatorFast, hm, hop, hscript, hc, ih]
-        · by_cases hg : (groupingNames.contains (dom.get id).lname || (dom.get id).lname == "mpadded") = true
+        · by_cases hg : (dom.get id).lname ∈ groupingNames ∨ (dom.get id).lname = "mpadded"
           · have he : coreOperator dom styles (fuel + 1) id =
                 (match (inFlowKids dom styles id).toList.filter (fun k => !spaceLike dom styles fuel k) with
                  | [k] => coreOperator dom styles fuel k
                  | _ => none) := by
                 simpa [coreOperator, hm, hop, hscript, hg] using coreOperator_group_eq dom styles fuel id
             rw [he]
-            simp [coreOperatorFast, hm, hop, hscript, hg, ih]
+            cases hk : (inFlowKids dom styles id).toList.filter (fun k => !spaceLike dom styles fuel k) with
+            | nil => simp [coreOperatorFast, hm, hop, hscript, hg, hk]
+            | cons k rest =>
+              cases rest <;> simp [coreOperatorFast, hm, hop, hscript, hg, hk, ih]
           · simp [coreOperator, coreOperatorFast, hm, hop, hscript, hg]
     · simp [coreOperator, coreOperatorFast, hm]
 
