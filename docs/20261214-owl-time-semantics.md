@@ -1,5 +1,8 @@
 # OWL 2 time instants, 14 December 2026
 
+The [structural results](20261214-owl-structural-results.md) cover the
+two remaining tasks and their limits.
+
 At commit `57a586c3` the structural client matched all 78 approved
 Direct DL tasks with normative Functional-Style Syntax. Over all
 statuses it matched 101 of 103. Two tasks remained unknown and no

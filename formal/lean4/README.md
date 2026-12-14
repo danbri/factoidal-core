@@ -37,6 +37,10 @@ rounding options. `OWL.FloatingReader` supplies a separate budgeted reader.
 For [time instants](../../docs/20261214-owl-time-semantics.md),
 `DS.Time` separates identity from timeline comparisons and defines
 minimum and full support. `OWL.TimeCheck` is a client.
+See the [OWL 2 structural results](../../docs/20261214-owl-structural-results.md)
+for pattern semantics, evidence assumptions and the two separate OWL
+test populations. `DS.Pattern` specifies languages. `OWL.PatternReader`
+and `OWL.PatternCheck` implement a finite fragment.
 For [OWL 2 DL structural conditions](../../docs/20261214-owl-dl-conditions.md),
 start with `Struct.DL.Family.Conditions` in
 [OWL.DLImports](L4Factoidal/OWL/DLImports.lean). The RDF classifier
