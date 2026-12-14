@@ -15,6 +15,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * FloatingValues and FloatingLexical give XSD 1.1 float and double.
 * FloatingMapping separates the reference rule and alternative rules.
 * FloatingMap combines the families with the DatatypeSum embeddings.
+* TimeLexical and TimeOrder give time values, identity and partial order.
+* TimeMap combines both time datatypes with the earlier families.
+* TimeSupport states separate minimum and full support obligations.
 * DirectSpec is the smaller named object fragment.
 * DirectImports gives a single model condition over an imports closure.
 * RdfBased.Conditions interprets selected vocabulary conditions over RDF.
@@ -38,6 +41,10 @@ import L4Factoidal.OWL.PrimitiveMap
 import L4Factoidal.OWL.FloatingMap
 import L4Factoidal.OWL.FloatingLaws
 import L4Factoidal.OWL.FloatingGrid
+import L4Factoidal.OWL.TimeMap
+import L4Factoidal.OWL.TimeLaws
+import L4Factoidal.OWL.TimeIdentity
+import L4Factoidal.OWL.TimeSupport
 import L4Factoidal.OWL.RdfBased.Conditions
 import L4Factoidal.OWL.RLCollection
 import L4Factoidal.OWL.ProfileSpec
