@@ -55,6 +55,7 @@ cannot run out on a well-formed document. Exhausted fuel is a parse
 failure, never a wrong parse.
 -/
 import L4Factoidal.OWL.Structure
+import L4Factoidal.OWL.DirectData
 import L4Factoidal.OWL.StructureRdf
 
 namespace L4Factoidal.OWL.FS
@@ -233,6 +234,12 @@ def mkLiteral (lex : String) (dt : WfIri) (tag : Option String) : Option WfLiter
   let l : Literal := { lexicalForm := lex, datatype := dt, langTag := tag, direction := none }
   Literal.toWf? l
 
+/-- Structural Specification §5.7, string abbreviations. Preserve the
+spelling of the tag in the lexical form. The mapping to RDF splits at
+the final @ and applies the RDF representation conventions there. -/
+def plainLiteral (lex tag : String) : WfLiteral :=
+  ⟨⟨lex ++ "@" ++ tag, DS.rdfPlainLiteral, none, none⟩, rfl⟩
+
 /-- `Literal := typedLiteral | stringLiteralNoLanguage |
 stringLiteralWithLanguage`. -/
 def parseLiteral (ps : PS) (i : Nat) : Option (WfLiteral × Nat) :=
@@ -243,9 +250,38 @@ def parseLiteral (ps : PS) (i : Nat) : Option (WfLiteral × Nat) :=
           match parseIri ps (i + 2) with
           | none => none
           | some (dt, j) => (mkLiteral lex dt none).map (fun l => (l, j))
-      | some (.lang tag) => some (Literal.langString lex tag, i + 2)
-      | _ => some (Literal.string lex, i + 1)
+      | some (.lang tag) => some (plainLiteral lex tag, i + 2)
+      | _ => some (plainLiteral lex "", i + 1)
   | _ => none
+
+/-- Once the lexer has provided a quoted string, the unsuffixed
+production adds the final @, including when the text already ends in @.
+An explicit datatype or language tag selects a different production. -/
+theorem parseLiteral_bare {ps : PS} {i : Nat} {lex : String}
+    (start : ps.toks[i]? = some (.str lex))
+    (untyped : ps.toks[i + 1]? ≠ some .caret)
+    (untagged : ∀ tag, ps.toks[i + 1]? ≠ some (.lang tag)) :
+    (parseLiteral ps i).map (fun p => (DS.literalTerm p.1, p.2)) =
+      some ((DS.rdfPlainLiteral, lex ++ "@"), i + 1) := by
+  rw [parseLiteral, start]
+  cases e : ps.toks[i + 1]? with
+  | none => simp [plainLiteral, DS.literalTerm]
+  | some tok =>
+    cases tok with
+    | caret => exact False.elim (untyped e)
+    | lang tag => exact False.elim (untagged tag e)
+    | _ => simp [plainLiteral, DS.literalTerm]
+
+theorem parseLiteral_tagged {ps : PS} {i : Nat} {lex tag : String}
+    (start : ps.toks[i]? = some (.str lex))
+    (suffix : ps.toks[i + 1]? = some (.lang tag)) :
+    (parseLiteral ps i).map (fun p => (DS.literalTerm p.1, p.2)) =
+      some ((DS.rdfPlainLiteral, lex ++ "@" ++ tag), i + 2) := by
+  rw [parseLiteral, start, suffix]
+  rfl
+
+#print axioms parseLiteral_bare
+#print axioms parseLiteral_tagged
 
 /-- `AnnotationValue := AnonymousIndividual | IRI | Literal`. -/
 def parseAnnValue (ps : PS) (i : Nat) : Option (AnnValue × Nat) :=

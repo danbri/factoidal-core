@@ -354,7 +354,70 @@ private def litOf (doc : String) : Option Literal :=
   ((gOf doc).find? (fun t => t.p.val == "http://e/p")).bind (fun t =>
     match t.o with | .literal l => some l.val | _ => none)
 
--- a literal with no datatype is an xsd:string (RDF 1.1)
+/-- Observe the syntax before translation to an RDF graph. -/
+private def literalSyntax (s : String) : Option (WfIri × String) := do
+  let o ← parseOntology (litDoc s)
+  let [.dataPropertyAssertion _ _ _ l] := o.axioms | none
+  return DS.literalTerm l
+
+-- OWL 2 Structural Specification §5.7, both examples and controls.
+#guard literalSyntax "\"Family Guy\"" == some (DS.rdfPlainLiteral, "Family Guy@")
+#guard literalSyntax "\"Family Guy\"" == literalSyntax "\"Family Guy@\"^^rdf:PlainLiteral"
+#guard literalSyntax "\"Family Guy\"^^xsd:string" == some (xsdString, "Family Guy")
+#guard literalSyntax "\"Family Guy\"" != literalSyntax "\"Family Guy\"^^xsd:string"
+#guard literalSyntax "\"Padre de familia\"@es" == some (DS.rdfPlainLiteral, "Padre de familia@es")
+#guard literalSyntax "\"a@b\"@EN" == literalSyntax "\"a@b@EN\"^^rdf:PlainLiteral"
+#guard literalSyntax "\"a@b\"@EN" != literalSyntax "\"a@b\"@en"
+#guard literalSyntax "\"\"" == some (DS.rdfPlainLiteral, "@")
+#guard literalSyntax "\"a@b@\"" == some (DS.rdfPlainLiteral, "a@b@@")
+
+/-- §4.3 and §5.7. Whenever the two datatype mappings give the same
+string value, the abbreviated plain literal and the explicitly typed
+string still have distinct structural identities. -/
+theorem same_string_distinct_terms {V : Type} (D : DS.DatatypeMap V)
+    (s : String) (v : V) (plain : D.lexical DS.rdfPlainLiteral (s ++ "@") = some v)
+    (typed : D.lexical xsdString s = some v) :
+    D.value (plainLiteral s "") = some v ∧ D.value (Literal.string s) = some v ∧
+    DS.literalTerm (plainLiteral s "") ≠ DS.literalTerm (Literal.string s) := by
+  refine ⟨?_, typed, ?_⟩
+  · simpa [DS.DatatypeMap.value, DS.literalTerm, plainLiteral] using plain
+  · intro eq
+    exact (by decide : DS.rdfPlainLiteral ≠ xsdString) (congrArg Prod.fst eq)
+
+/-- Concrete counterexample. The RDF graph alone cannot recover the
+distinction between these two OWL terms. -/
+theorem same_rdf_distinct_terms :
+    Struct.mapLiteral (plainLiteral "@" "") = Struct.mapLiteral (Literal.string "@") ∧
+    DS.literalTerm (plainLiteral "@" "") ≠ DS.literalTerm (Literal.string "@") := by
+  have parts : "@@".splitOn "@" = ["", "", ""] := by
+    change String.splitOnAux "@@" "@" 0 0 0 [] = _
+    rw [String.splitOnAux]
+    change String.splitOnAux "@@" "@" ⟨1⟩ ⟨1⟩ 0 [""] = _
+    rw [String.splitOnAux]
+    change String.splitOnAux "@@" "@" ⟨2⟩ ⟨2⟩ 0 ["", ""] = _
+    rw [String.splitOnAux]
+    rfl
+  refine ⟨?_, by decide⟩
+  have split : Struct.splitPlainLiteral (plainLiteral "@" "").val.lexicalForm = some ("@", "") := by
+    change Struct.splitPlainLiteral "@@" = _
+    rw [Struct.splitPlainLiteral, parts]
+    rfl
+  rw [Struct.mapLiteral, split]
+  rfl
+
+#print axioms same_string_distinct_terms
+#print axioms same_rdf_distinct_terms
+
+-- Mapping to RDF, Table 1. Only the last @ separates text from tag.
+#guard Struct.splitPlainLiteral "a@b@@" == some ("a@b@", "")
+#guard Struct.splitPlainLiteral "a@b@@es" == some ("a@b@", "es")
+#guard litOf (litDoc "\"a@b@\"") == some (Literal.string "a@b@").val
+#guard litOf (litDoc "\"a@b@\"@ES") == some (Literal.langString "a@b@" "es").val
+#guard litOf (litDoc "\"a@b@\"") == litOf (litDoc "\"a@b@@\"^^rdf:PlainLiteral")
+#guard litOf (litDoc "\"a@b@\"") == litOf (litDoc "\"a@b@\"^^xsd:string")
+#guard litOf (litDoc "\"\"") == some (Literal.string "").val
+
+-- The RDF 1.1 image of a bare literal uses xsd:string.
 #guard (litOf (litDoc "\"v\"")).map (·.datatype.val) == some (nsXsdT ++ "string")
 -- a tagged literal is rdf:langString
 #guard (litOf (litDoc "\"v\"@en")).map (fun l => (l.datatype.val, l.langTag)) ==

@@ -2,32 +2,36 @@
 L4Factoidal.OWL.OwlXml — the OWL 2 XML Serialization reader.
 
 Spec: OWL 2 Web Ontology Language XML Serialization (Second Edition),
-https://www.w3.org/TR/owl2-xml-serialization/ — the XML Schema of section
-3.4 fixes every element and attribute below. The serialization mirrors the
-structural specification, so the reader produces the SAME
-`L4Factoidal.OWL.Struct.Ontology` as the functional-style reader, and the
-RDF graph of an OWL/XML document is the mapping of that structure
-(`Ontology.toGraph`).
+https://www.w3.org/TR/2012/REC-owl2-xml-serialization-20121211/
+The XML Schema of section 3.4 defines the elements and attributes.
+This reader and the functional-style reader both produce
+`L4Factoidal.OWL.Struct.Ontology`. The mapping to an RDF graph uses
+`Ontology.toGraph`.
 
 ## Reading rules (section 3.1)
 
 * On any entity element exactly one of an `IRI` attribute or an
   `abbreviatedIRI` attribute appears; both or neither is a failure.
-* A value of type `xsd:anyURI` (`IRI`, `ontologyIRI`, `versionIRI`,
-  `datatypeIRI`, `facet`, the text of `Import`, `IRI` and `AbbreviatedIRI`
-  elements) is resolved against `xml:base` of the `Ontology` element.
-  Literal CONTENT is never resolved.
+* A datatypeIRI uses the base in scope on the Literal element.
+  Literal content is never resolved. The other IRI readers currently
+  use the xml:base of the Ontology element.
 * An abbreviated IRI expands through the `Prefix` elements of the same
   document; the four prefixes `owl`, `rdf`, `rdfs`, `xsd` are implicitly
   declared, as in the functional-style syntax.
-* A `Literal` with `xml:lang` is a language-tagged literal; with
-  `datatypeIRI` a typed literal; with neither a plain string.
+* A Literal with datatypeIRI keeps that datatype. Otherwise the text
+  and language, if any, expand to rdf:PlainLiteral before RDF mapping.
+  See XML Serialization §§1 and 3.4, OWL 2 Primer §8.1 and xml:specialAttrs.
+  https://www.w3.org/TR/2012/REC-owl2-primer-20121211/
+  https://www.w3.org/2009/09/owl2-xml.xsd
+  https://www.w3.org/2001/xml.xsd
 
-Anything outside the schema is a clean `none`.
+The reader checks the supported grammar. Full XML Schema validation
+and datatype lexical-space checks are separate.
 -/
 import L4Factoidal.OWL.FunctionalSyntax
 import L4Factoidal.XML.Parser
 import L4Factoidal.XML.Document
+import L4Factoidal.XML.XmlAttributes
 import L4Factoidal.Syntax.IriResolve
 import L4Factoidal.ListTR
 
@@ -39,8 +43,9 @@ open L4Factoidal.XML
 
 /-! ## A smaller tree: elements only -/
 
-/-- An element with its local name, attributes (names as written), element
-children, and the concatenation of its character data. -/
+/-- An element with its local name, attributes, element children and
+the concatenation of its character data. Literal elements also carry
+the effective language and base. -/
 inductive El where
   | mk (tag : String) (attrs : List (String × String)) (kids : List El) (text : String)
 
@@ -55,43 +60,75 @@ def textOfNodes (ns : List Node) : String :=
     | .cdata t => some t
     | _ => none))
 
-/- The children of an element are read by an accumulator walk
-(`elsOfAcc`): the self-call is in tail position, so it compiles to a loop
-and the number of children (the axioms of an `Ontology` element) costs no
-stack. Only the nesting of elements (`elOf` → `elsOfAcc` → `elOf`) takes a
-frame per level. `elsOf_eq` states the result as `List.filterMap elOf`
-(https://github.com/danbri/factoidal/issues/746). -/
+/-- Language and base in scope for a literal. The empty language value
+cancels a parent's language. Relative bases compose at each element. -/
+private structure LiteralScope where
+  lang : Option String := none
+  base : Option String := none
+
+private def LiteralScope.enter (parent : LiteralScope) (attrs : List Attribute) :
+    LiteralScope where
+  lang := match attrs.find? (·.name == "xml:lang") with
+    | some a => some a.value
+    | none => parent.lang
+  base := match attrs.find? (·.name == "xml:base") with
+    | some a => some (L4Factoidal.Syntax.resolveAgainst? parent.base a.value)
+    | none => parent.base
+
+/-- Only the Literal reader uses this inherited context. Keep its
+attributes unique when resolving xml:base or inheriting xml:lang. -/
+private def LiteralScope.literalAttrs (s : LiteralScope)
+    (attrs : List (String × String)) : List (String × String) :=
+  let other := attrs.filter (fun a => a.1 != "xml:lang" && a.1 != "xml:base")
+  let withLang := match s.lang with
+    | some lang => ("xml:lang", lang) :: other
+    | none => other
+  match s.base with
+  | some base => ("xml:base", base) :: withLang
+  | none => withLang
+
+/- The accumulator walk over siblings is tail recursive. Nested elements
+receive the scope of their parent. A sibling starts with the original
+parent scope (https://github.com/danbri/factoidal/issues/746). -/
 mutual
 
-def elOf : Node → Option El
+private def elIn (parent : LiteralScope) : Node → Option El
   | .element tag attrs children =>
-      some (El.mk (localTag tag) (attrs.map (fun a => (a.name, a.value)))
-              (elsOfAcc children []) (textOfNodes children))
+      let tag := localTag tag
+      let scope := parent.enter attrs
+      let pairs := attrs.map (fun a => (a.name, a.value))
+      let pairs := if tag == "Literal" then scope.literalAttrs pairs else pairs
+      some (El.mk tag pairs (elsInAcc scope children []) (textOfNodes children))
   | _ => none
 
-/-- The elements among `ns`, after `acc` (which holds earlier ones, newest
-first). -/
-def elsOfAcc : List Node → List El → List El
+private def elsInAcc (parent : LiteralScope) : List Node → List El → List El
   | [], acc => acc.reverse
   | n :: rest, acc =>
-      match elOf n with
-      | some e => elsOfAcc rest (e :: acc)
-      | none   => elsOfAcc rest acc
+      match elIn parent n with
+      | none => elsInAcc parent rest acc
+      | some e => elsInAcc parent rest (e :: acc)
 
 end
 
-/-- The element children of a node list, in document order. -/
+def elOf : Node → Option El := elIn {}
+
+def elsOfAcc : List Node → List El → List El := elsInAcc {}
+
 def elsOf (ns : List Node) : List El := elsOfAcc ns []
 
-theorem elsOfAcc_eq (ns : List Node) :
-    ∀ acc : List El, elsOfAcc ns acc = acc.reverse ++ ns.filterMap elOf := by
+private theorem elsInAcc_eq (parent : LiteralScope) (ns : List Node) :
+    ∀ acc : List El, elsInAcc parent ns acc = acc.reverse ++ ns.filterMap (elIn parent) := by
   induction ns with
-  | nil => intro acc; simp [elsOfAcc]
+  | nil => intro acc; simp [elsInAcc]
   | cons n rest ih =>
       intro acc
-      cases h : elOf n with
-      | none => simp [elsOfAcc, h, ih]
-      | some e => simp [elsOfAcc, h, ih]
+      cases h : elIn parent n with
+      | none => simp [elsInAcc, h, ih]
+      | some e => simp [elsInAcc, h, ih]
+
+theorem elsOfAcc_eq (ns : List Node) :
+    ∀ acc : List El, elsOfAcc ns acc = acc.reverse ++ ns.filterMap elOf :=
+  elsInAcc_eq {} ns
 
 theorem elsOf_eq (ns : List Node) : elsOf ns = ns.filterMap elOf := by
   simp [elsOf, elsOfAcc_eq]
@@ -144,17 +181,57 @@ def iriOfText (env : Env) (e : El) : Option WfIri :=
 def entityIri (env : Env) (tag : String) (e : El) : Option WfIri :=
   if e.tag == tag then iriOfEl env e else none
 
-def readLiteral (env : Env) (e : El) : Option WfLiteral :=
-  if e.tag != "Literal" then none
-  else match e.attr "xml:lang" with
-    | some lang => some (Literal.langString e.text lang)
-    | none =>
-      match e.attr "datatypeIRI" with
-      | none => some (Literal.string e.text)
-      | some dt =>
-          match env.resolve dt with
-          | none => none
-          | some d => L4Factoidal.OWL.FS.mkLiteral e.text d none
+/-- XML Serialization §3.4 extends xsd:string as simple content, so an
+element child is invalid. The schema gives datatypeIRI no default.
+Following §1 and the bare string example of OWL 2 Primer §8.1, an
+untyped literal uses the abbreviations of Structural Specification §5.7.
+
+The schema permits both datatypeIRI and xml:lang. In the absence of an
+explicit precedence rule this reader gives the datatype priority. A
+language tag therefore affects only untyped strings. Section 3.1
+resolves the datatype IRI against the base, never the lexical form. -/
+def readLiteral (env : Env) : El → Option WfLiteral
+  | e@(.mk "Literal" _ [] text) =>
+    let lang := (e.attr "xml:lang").getD ""
+    if !isXmlLangValue lang then none else
+    match e.attr "datatypeIRI" with
+    | none => some (FS.plainLiteral text lang)
+    | some dt => do
+      let base := e.attr "xml:base" <|> env.base
+      let d ← ({ env with base := base }).resolve dt
+      FS.mkLiteral text d none
+  | _ => none
+
+/-- The reader expands the untyped OWL/XML forms just as the
+functional-style parser does. An absent or cancelled tag contributes
+the empty suffix after the final @. -/
+theorem readLiteral_plain (env : Env) (attrs : List (String × String)) (text : String)
+    (untyped : (El.mk "Literal" attrs [] text).attr "datatypeIRI" = none)
+    (valid : isXmlLangValue (((El.mk "Literal" attrs [] text).attr "xml:lang").getD "") = true) :
+    (readLiteral env (.mk "Literal" attrs [] text)).map DS.literalTerm =
+      some (DS.rdfPlainLiteral,
+        text ++ "@" ++ (((El.mk "Literal" attrs [] text).attr "xml:lang").getD "")) := by
+  simp only [readLiteral, valid, untyped]
+  rfl
+
+/-- A recognised explicit datatype fixes the structural datatype and
+keeps the complete text, even if it looks like a relative IRI or an
+abbreviation. The premises name the resolved IRI and the constraints
+on the common literal carrier. -/
+theorem readLiteral_typed (env : Env) (attrs : List (String × String)) (text ref : String)
+    (dt : WfIri) (typed : (El.mk "Literal" attrs [] text).attr "datatypeIRI" = some ref)
+    (valid : isXmlLangValue (((El.mk "Literal" attrs [] text).attr "xml:lang").getD "") = true)
+    (resolved : ({ env with base :=
+      (El.mk "Literal" attrs [] text).attr "xml:base" <|> env.base }).resolve ref = some dt)
+    (wf : literalWf ⟨text, dt, none, none⟩ = true) :
+    (readLiteral env (.mk "Literal" attrs [] text)).map DS.literalTerm = some (dt, text) := by
+  simp only [readLiteral, valid, typed, resolved]
+  change (Literal.toWf? ⟨text, dt, none, none⟩).map DS.literalTerm = _
+  rw [Literal.toWf?_of_wf wf]
+  rfl
+
+#print axioms readLiteral_plain
+#print axioms readLiteral_typed
 
 def readIndividual (env : Env) (e : El) : Option Individual :=
   if e.tag == "NamedIndividual" then (iriOfEl env e).map Individual.named
@@ -731,8 +808,7 @@ def readOntologyEl (e : El) : Option Ontology :=
       | _, _, _, _, _ => none
   | _ => none
 
-/-- Read an OWL/XML document. `none` for anything the schema does not
-accept, including a document the XML parser rejects. -/
+/-- Read an OWL/XML document. Propagate XML parsing failures. -/
 def parseOwlXml (input : String) : Option Ontology :=
   match parseXML input with
   | .error _ => none

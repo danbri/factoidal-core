@@ -3,11 +3,10 @@ L4Factoidal.OWL.OwlXmlTests — build-time checks for the OWL 2 XML
 Serialization reader.
 
 The XML serialization is "a notational variant of the functional syntax"
-(OWL 2 XML Serialization, section 1), so every check pairs an OWL/XML
-document with its functional-style twin and requires the two RDF graphs
-(OWL 2 Mapping to RDF Graphs section 2) to be isomorphic. Each pair has
-negative twins: a perturbed XML document whose graph must differ, and
-documents the schema rejects.
+(OWL 2 XML Serialization, section 1). Paired documents must have
+isomorphic RDF graphs (OWL 2 Mapping to RDF Graphs section 2).
+The literal checks also inspect structural identity before mapping,
+since distinct OWL terms can give the same RDF term.
 -/
 import L4Factoidal.OWL.OwlXml
 import L4Factoidal.RDF.Isomorphism
@@ -190,7 +189,56 @@ xsd:minInclusive \"1\"^^xsd:integer))")
   (xmlOnt "<DataPropertyRange><DataProperty IRI=\"p\"/><DataUnionOf>\
 <Datatype abbreviatedIRI=\"xsd:integer\"/><Datatype abbreviatedIRI=\"xsd:string\"/>\
 </DataUnionOf></DataPropertyRange>")
--- a literal with neither datatype nor language is an xsd:string
+/-! ## Structural identity before and after the mapping to RDF -/
+
+private def literalDoc (lit : String) (attrs : String := "") : String :=
+  xmlOnt ("<DataPropertyAssertion" ++ attrs ++ "><DataProperty IRI=\"p\"/>" ++
+    "<NamedIndividual IRI=\"a\"/>" ++ lit ++ "</DataPropertyAssertion>")
+
+private def literalSyntax (lit : String) (attrs : String := "") : Option (WfIri × String) := do
+  let o ← parseOwlXml (literalDoc lit attrs)
+  let [.dataPropertyAssertion _ _ _ l] := o.axioms | none
+  return DS.literalTerm l
+
+private def plainTyped : String :=
+  "<Literal datatypeIRI=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral\">a@@</Literal>"
+
+private def explicitString : String :=
+  "<Literal datatypeIRI=\"http://www.w3.org/2001/XMLSchema#string\">a@</Literal>"
+
+#guard literalSyntax "<Literal>a@</Literal>" == some (DS.rdfPlainLiteral, "a@@")
+#guard literalSyntax "<Literal>a@</Literal>" == literalSyntax plainTyped
+#guard literalSyntax explicitString == some (xsdString, "a@")
+#guard literalSyntax "<Literal>a@</Literal>" != literalSyntax explicitString
+#guard literalSyntax "<Literal/>" == some (DS.rdfPlainLiteral, "@")
+#guard twin (fsOnt "DataPropertyAssertion(:p :a \"a@\")") (literalDoc explicitString)
+#guard twin (fsOnt "DataPropertyAssertion(:p :a \"a@\")") (literalDoc plainTyped)
+
+-- Language case survives in OWL syntax. The RDF mapping uses canonical tags.
+#guard literalSyntax "<Literal xml:lang=\"EN\">a@</Literal>" == some (DS.rdfPlainLiteral, "a@@EN")
+#guard literalSyntax "<Literal>a@</Literal>" " xml:lang=\"fr\"" == some (DS.rdfPlainLiteral, "a@@fr")
+#guard literalSyntax "<Literal xml:lang=\"\">a@</Literal>" " xml:lang=\"fr\"" == literalSyntax plainTyped
+#guard literalSyntax "<Literal xml:lang=\"es\">a@</Literal>" " xml:lang=\"fr\"" ==
+  some (DS.rdfPlainLiteral, "a@@es")
+#guard twin (fsOnt "DataPropertyAssertion(:p :a \"a@\"@en)")
+  (literalDoc "<Literal>a@</Literal>" " xml:lang=\"EN\"")
+
+-- A reader choice where both optional attributes occur.
+#guard literalSyntax explicitString " xml:lang=\"fr\"" == some (xsdString, "a@")
+#guard literalSyntax "<Literal xml:lang=\"EN\" datatypeIRI=\"http://www.w3.org/2001/XMLSchema#string\">a@</Literal>" ==
+  some (xsdString, "a@")
+
+-- XML Base applies to the datatype name, including inherited relative bases.
+-- It cannot change the text of an xsd:anyURI literal.
+#guard literalSyntax "<Literal xml:base=\"more/\" datatypeIRI=\"t\">v</Literal>" " xml:base=\"types/\"" ==
+  some (⟨"http://e/types/more/t", rfl⟩, "v")
+#guard literalSyntax "<Literal datatypeIRI=\"http://www.w3.org/2001/XMLSchema#anyURI\">../a</Literal>" ==
+  some (⟨"http://www.w3.org/2001/XMLSchema#anyURI", rfl⟩, "../a")
+#guard literalSyntax "<Literal> a&amp;<![CDATA[b]]> </Literal>" == some (DS.rdfPlainLiteral, " a&b @")
+#guard !(readable (literalDoc "<Literal>before<IRI>x</IRI>after</Literal>"))
+#guard !(readable (literalDoc "<Literal xml:lang=\"bad@tag\">x</Literal>"))
+
+-- The two RDF images agree on an untagged plain string.
 #guard twin (fsOnt "DataPropertyAssertion(:p :a \"plain\")")
   (xmlOnt "<DataPropertyAssertion><DataProperty IRI=\"p\"/><NamedIndividual IRI=\"a\"/>\
 <Literal>plain</Literal></DataPropertyAssertion>")

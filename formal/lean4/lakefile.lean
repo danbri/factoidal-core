@@ -670,6 +670,7 @@ lean_lib ClosureChecks where
              -- build-time agreement checks of the two tables.
              `Wasm.CoreDispatch, `Wasm.CoreExports, `Wasm.CoreDispatchTests,
              `Wasm.Ops.ParseJsonLd, `Wasm.Ops.ReasonDl, `Wasm.Ops.ReasonDlCertified, `Wasm.Ops.ShExValidate,
+             `Wasm.Ops.ReasonDlStructural,
              `Wasm.Ops.QueryHdt]
 
 -- Runs the XML parser over real W3C XML Conformance Test Suite files:
