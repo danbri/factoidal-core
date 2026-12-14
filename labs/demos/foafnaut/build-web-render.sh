@@ -740,7 +740,8 @@ else
     -o "$BUILD/engines/web-render.mjs" -sMODULARIZE=1 -sEXPORT_ES6=1 -sINVOKE_RUN=0 \
     -sEXPORTED_FUNCTIONS="$(IFS=,; printf '%s' "${SHIM_EXPORTS[*]},_malloc,_free")" \
     -sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,HEAPU8,stackSave,stackRestore \
-    -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=4MB -sENVIRONMENT=node,web,worker -sASSERTIONS=1
+    -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=4MB -sENVIRONMENT=node,web,worker -sASSERTIONS=1 \
+    -Wl,--Map="$BUILD/engines/web-render.map"
   emcc "${FLAGS[@]}" -c "$LAB/render_plan_shim.c" -o "$BUILD/obj-wasm/render_plan_shim.o"
   em++ -O2 -DNDEBUG -fwasm-exceptions --no-entry "$BUILD/obj-wasm/RenderPlan.o" "$BUILD/obj-wasm/render_plan_shim.o" "${CORE_OBJECTS[@]}" "$RUNTIME/rt-obj/"*.o \
     -o "$BUILD/engines/render-plan.mjs" -sMODULARIZE=1 -sEXPORT_ES6=1 -sINVOKE_RUN=0 \
@@ -756,6 +757,12 @@ if [ "$MODE" = --native ] && [ -n "${LIBRARY:-}" ]; then
   [ "${NATIVE_LTO:-0}" = 1 ] && BUDGET_NAME="libweb-render-lto.dylib"
   python3 "$ROOT/tools/binary-budget.py" check "$BUDGET_NAME=$LIBRARY"
 elif [ "$MODE" = --wasm ]; then
+  # Retain module attribution in the log even when the size budget fails below.
+  # The map describes the link before wasm-opt; --wasm also reports final sections.
+  if ! python3 "$ROOT/tools/wasm-size-profile.py" "$BUILD/engines/web-render.map" \
+      --wasm "$BUILD/engines/web-render.wasm" --by module --top 25; then
+    echo 'WARNING: browser Wasm size profile failed; the binary budget check still follows.' >&2
+  fi
   python3 "$ROOT/tools/binary-budget.py" check "web-render.wasm=$BUILD/engines/web-render.wasm"
 fi
 python3 "$LAB/web-render/write-witness.py" "$MODE"

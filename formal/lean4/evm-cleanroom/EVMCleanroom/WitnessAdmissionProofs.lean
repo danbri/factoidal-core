@@ -101,17 +101,22 @@ theorem checked_account_fields (a : Keccak.Acceptance) (input : AccountInput)
     (leaf : AccountLeaf) (witness : WitnessAccount)
     (h : checkedAccount a input leaf = .ok witness) :
     MPT.hashBytes a input.code = leaf.codeHash ∧
-      ∃ storage, admitStorageList a leaf.storageRoot input.storage = .ok storage ∧
-        witness = accountFromLeaf input leaf storage := by
+      ∃ storage residual, admitStorageList a leaf.storageRoot input.storage = .ok storage ∧
+        residualStorage a leaf.storageRoot input.storage storage = .ok residual ∧
+        witness = accountFromLeaf input leaf storage residual := by
   by_cases hc : MPT.hashBytes a input.code = leaf.codeHash
   · refine ⟨hc, ?_⟩
     cases hs : admitStorageList a leaf.storageRoot input.storage with
     | error error => simp only [checkedAccount, if_pos hc, hs] at h; cases h
     | ok storage =>
-      refine ⟨storage, rfl, ?_⟩
-      have hw : accountFromLeaf input leaf storage = witness := by
-        simpa only [checkedAccount, if_pos hc, hs, Except.ok.injEq] using h
-      exact hw.symm
+      cases hr : residualStorage a leaf.storageRoot input.storage storage with
+      | error error => simp only [checkedAccount, if_pos hc, hs, hr] at h; cases h
+      | ok residual =>
+        refine ⟨storage, residual, rfl, ?_, ?_⟩
+        · exact hr
+        have hw : accountFromLeaf input leaf storage residual = witness := by
+          simpa only [checkedAccount, if_pos hc, hs, hr, Except.ok.injEq] using h
+        exact hw.symm
   · simp only [checkedAccount, if_neg hc] at h
     cases h
 

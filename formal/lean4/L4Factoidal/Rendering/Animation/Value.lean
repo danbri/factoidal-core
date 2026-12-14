@@ -409,6 +409,480 @@ def calcSizeOf : Nat → List Tok → Option (String × SizeSum × List Tok)
       let (v, r) ← sizeSumOf fuel ts
       if v.num || v.s != 0 then none else some ("any", v, r)
 
+/-! ### Stack-bounded size parsing
+
+The five parsers above retain their equations. The compiled reader keeps pending
+parses and their continuations on a list. A frame records the original next-call
+fuel; siblings do not consume a shared execution budget. The work bound below is
+used only in the termination proof and is not calculated by the executable.
+-/
+
+private inductive SizeReadValue where
+  | sum (value : SizeSum) (rest : List Tok)
+  | calc (basis : String) (value : SizeSum) (rest : List Tok)
+
+private inductive SizeReadTask where
+  | operand (fuel : Nat) (tokens : List Tok)
+  | product (fuel : Nat) (acc : SizeSum) (tokens : List Tok)
+  | sumRest (fuel : Nat) (acc : SizeSum) (tokens : List Tok)
+  | sumOf (fuel : Nat) (tokens : List Tok)
+  | calc (fuel : Nat) (tokens : List Tok)
+  | negate
+  | close
+  | multiply (fuel : Nat) (acc : SizeSum)
+  | divide (fuel : Nat) (acc : SizeSum)
+  | sumProduct (fuel : Nat) (acc : SizeSum) (sign : String)
+  | sumFinish (fuel : Nat) (acc : SizeSum) (sign : String)
+  | startProduct (fuel : Nat)
+  | startRest (fuel : Nat)
+  | nestedBasis (fuel : Nat)
+  | lengthBasis (fuel : Nat)
+  | calcFinish (basis : String) (inner : SizeSum)
+  | plainFinish
+
+private inductive SizeReadStep where
+  | done (result : Option SizeReadValue)
+  | next (tasks : List SizeReadTask) (value : Option SizeReadValue)
+
+private def sizeReadFinish (basis : String) (inner e : SizeSum)
+    (rest : List Tok) : Option SizeReadValue :=
+  if e.num then none else
+  match rest with
+  | .close :: r => some (.calc basis
+      {s := Fix.mul e.s inner.s, p := Fix.mul e.s inner.p + e.p,
+       x := Fix.mul e.s inner.x + e.x} r)
+  | _ => none
+
+private def sizeReadStep (tasks : List SizeReadTask)
+    (value : Option SizeReadValue) : SizeReadStep :=
+  match tasks with
+  | [] => .done value
+  | task :: tasks =>
+    match task with
+    | .operand 0 _ | .product 0 _ _ | .sumRest 0 _ _ | .sumOf 0 _ | .calc 0 _ =>
+        .done none
+    | .operand (fuel + 1) ts =>
+      match ts with
+      | .num n :: r => .next tasks (some (.sum {n, num := true} r))
+      | .dim n "px" :: r => .next tasks (some (.sum {x := n} r))
+      | .dim n "%" :: r => .next tasks (some (.sum {p := n} r))
+      | .lp px pct :: r => .next tasks (some (.sum {x := px, p := pct} r))
+      | .ident "size" :: r => .next tasks (some (.sum {s := one} r))
+      | .ident "-" :: r => .next (.operand fuel r :: .negate :: tasks) none
+      | .op name :: r =>
+          if name == "" || name == "calc" then
+            .next (.sumOf fuel r :: .close :: tasks) none
+          else .done none
+      | _ => .done none
+    | .product (fuel + 1) acc ts =>
+      match ts with
+      | .ident "*" :: r => .next (.operand fuel r :: .multiply fuel acc :: tasks) none
+      | .slash :: r => .next (.operand fuel r :: .divide fuel acc :: tasks) none
+      | _ => .next tasks (some (.sum acc ts))
+    | .sumRest (fuel + 1) acc ts =>
+      match ts with
+      | .ident sign :: r =>
+          if sign == "+" || sign == "-" then
+            .next (.operand fuel r :: .sumProduct fuel acc sign :: tasks) none
+          else .next tasks (some (.sum acc ts))
+      | _ => .next tasks (some (.sum acc ts))
+    | .sumOf (fuel + 1) ts =>
+        .next (.operand fuel ts :: .startProduct fuel :: tasks) none
+    | .calc (fuel + 1) ts =>
+      match ts with
+      | .op "calc-size" :: r =>
+        match r with
+        | .ident k :: .comma :: r' =>
+            if k == "any" then
+              .next (.sumOf fuel r' :: .calcFinish "any" {} :: tasks) none
+            else .next (.sumOf fuel r' :: .calcFinish k {s := one} :: tasks) none
+        | .op "calc-size" :: _ =>
+            .next (.calc fuel r :: .nestedBasis fuel :: tasks) none
+        | _ => .next (.sumOf fuel r :: .lengthBasis fuel :: tasks) none
+      | [.ident k] =>
+          if ["auto", "min-content", "max-content", "fit-content", "stretch"].contains k then
+            .next tasks (some (.calc k {s := one} []))
+          else .done none
+      | _ => .next (.sumOf fuel ts :: .plainFinish :: tasks) none
+    | .negate =>
+      match value with
+      | some (.sum v r) => .next tasks (some (.sum (v.times (-one)) r))
+      | _ => .done none
+    | .close =>
+      match value with
+      | some (.sum v (.close :: r)) => .next tasks (some (.sum v r))
+      | _ => .done none
+    | .multiply fuel acc =>
+      match value with
+      | some (.sum v r) =>
+        match acc.mul v with
+        | some next => .next (.product fuel next r :: tasks) none
+        | none => .done none
+      | _ => .done none
+    | .divide fuel acc =>
+      match value with
+      | some (.sum v r) =>
+        if !v.num then .done none else
+        match Fix.div one v.n with
+        | some inv => .next (.product fuel (acc.times inv) r :: tasks) none
+        | none => .done none
+      | _ => .done none
+    | .sumProduct fuel acc sign =>
+      match value with
+      | some (.sum v r) =>
+          .next (.product fuel v r :: .sumFinish fuel acc sign :: tasks) none
+      | _ => .done none
+    | .sumFinish fuel acc sign =>
+      match value with
+      | some (.sum v r) =>
+        match acc.plus (if sign == "-" then v.times (-one) else v) with
+        | some next => .next (.sumRest fuel next r :: tasks) none
+        | none => .done none
+      | _ => .done none
+    | .startProduct fuel =>
+      match value with
+      | some (.sum v r) => .next (.product fuel v r :: .startRest fuel :: tasks) none
+      | _ => .done none
+    | .startRest fuel =>
+      match value with
+      | some (.sum v r) => .next (.sumRest fuel v r :: tasks) none
+      | _ => .done none
+    | .nestedBasis fuel =>
+      match value with
+      | some (.calc basis inner (.comma :: r)) =>
+          .next (.sumOf fuel r :: .calcFinish basis inner :: tasks) none
+      | _ => .done none
+    | .lengthBasis fuel =>
+      match value with
+      | some (.sum v r) =>
+        if v.num || v.s != 0 then .done none else
+        match r with
+        | .comma :: rest =>
+          if v.p == 0 then
+            .next (.sumOf fuel rest :: .calcFinish "any" v :: tasks) none
+          else
+            .next (.sumOf fuel rest :: .calcFinish "100%" {s := v.p / 100, x := v.x} :: tasks) none
+        | _ => .done none
+      | _ => .done none
+    | .calcFinish basis inner =>
+      match value with
+      | some (.sum e r) =>
+        match sizeReadFinish basis inner e r with
+        | some result => .next tasks (some result)
+        | none => .done none
+      | _ => .done none
+    | .plainFinish =>
+      match value with
+      | some (.sum v r) =>
+          if v.num || v.s != 0 then .done none
+          else .next tasks (some (.calc "any" v r))
+      | _ => .done none
+
+private noncomputable def sizeReadFuelWeight (fuel : Nat) : Nat := 4 ^ (fuel + 1)
+
+/-- Kind: Invariant. Says: a parse command has enough proof weight for its assembly
+steps. Does not say: execution calculates this exponential bound. -/
+private theorem sizeReadFuelWeight_ge (fuel : Nat) : 4 ≤ sizeReadFuelWeight fuel := by
+  have h : 0 < (4 : Nat) ^ fuel := Nat.pow_pos (by decide)
+  simp only [sizeReadFuelWeight, Nat.pow_succ]
+  omega
+
+/-- Kind: Invariant. Says: decrementing parse fuel divides its proof weight by four.
+Does not say: fuel is a shared runtime work counter. -/
+private theorem sizeReadFuelWeight_succ (fuel : Nat) :
+    sizeReadFuelWeight (fuel + 1) = 4 * sizeReadFuelWeight fuel := by
+  simp [sizeReadFuelWeight, Nat.pow_succ, Nat.mul_comm]
+
+private noncomputable def sizeReadTaskWeight : SizeReadTask → Nat
+  | .operand fuel _ | .product fuel _ _ | .sumRest fuel _ _ | .sumOf fuel _ | .calc fuel _ =>
+      sizeReadFuelWeight fuel
+  | .multiply fuel _ | .divide fuel _ | .sumFinish fuel _ _ | .startRest fuel =>
+      sizeReadFuelWeight fuel + 1
+  | .sumProduct fuel _ _ | .startProduct fuel => 2 * sizeReadFuelWeight fuel + 2
+  | .nestedBasis fuel | .lengthBasis fuel => sizeReadFuelWeight fuel + 2
+  | _ => 1
+
+private noncomputable def sizeReadWeight : List SizeReadTask → Nat
+  | [] => 0
+  | task :: tasks => sizeReadTaskWeight task + sizeReadWeight tasks
+
+/-- Kind: Invariant. Says: every scheduled step reduces the pending proof
+weight. Does not say: input tokens are scanned to calculate a runtime measure. -/
+private theorem sizeReadStep_decreases (tasks : List SizeReadTask)
+    (value : Option SizeReadValue) (nextTasks : List SizeReadTask)
+    (nextValue : Option SizeReadValue)
+    (h : sizeReadStep tasks value = .next nextTasks nextValue) :
+    sizeReadWeight nextTasks < sizeReadWeight tasks := by
+  cases tasks with
+  | nil => simp [sizeReadStep] at h
+  | cons task tasks =>
+    cases task with
+    | operand fuel ts | product fuel acc ts | sumRest fuel acc ts
+      | sumOf fuel ts | «calc» fuel ts =>
+      cases fuel with
+      | zero => simp [sizeReadStep] at h
+      | succ fuel =>
+        have hw := sizeReadFuelWeight_ge fuel
+        simp only [sizeReadStep] at h
+        repeat' first | (split at h) | (cases h)
+        all_goals simp_all [sizeReadWeight, sizeReadTaskWeight, sizeReadFuelWeight_succ]
+        all_goals omega
+    | negate | close | multiply fuel acc | divide fuel acc
+      | sumProduct fuel acc sign | sumFinish fuel acc sign
+      | startProduct fuel | startRest fuel | nestedBasis fuel | lengthBasis fuel
+      | calcFinish basis inner | plainFinish =>
+      simp only [sizeReadStep] at h
+      repeat' first | (split at h) | (cases h)
+      all_goals simp_all [sizeReadWeight, sizeReadTaskWeight]
+      all_goals omega
+
+private def sizeReadLoop (tasks : List SizeReadTask)
+    (value : Option SizeReadValue) : Option SizeReadValue :=
+  match _h : sizeReadStep tasks value with
+  | .done result => result
+  | .next nextTasks nextValue => sizeReadLoop nextTasks nextValue
+termination_by sizeReadWeight tasks
+decreasing_by exact sizeReadStep_decreases tasks value nextTasks nextValue _h
+
+private noncomputable def sizeReadTaskSpec (task : SizeReadTask)
+    (value : Option SizeReadValue) : Option SizeReadValue :=
+  match task with
+  | .operand fuel ts => (sizeOperand fuel ts).map (fun (v, r) => .sum v r)
+  | .product fuel acc ts => (sizeProduct fuel acc ts).map (fun (v, r) => .sum v r)
+  | .sumRest fuel acc ts => (sizeSumRest fuel acc ts).map (fun (v, r) => .sum v r)
+  | .sumOf fuel ts => (sizeSumOf fuel ts).map (fun (v, r) => .sum v r)
+  | .calc fuel ts => (calcSizeOf fuel ts).map (fun (basis, v, r) => .calc basis v r)
+  | .negate =>
+    match value with
+    | some (.sum v r) => some (.sum (v.times (-one)) r)
+    | _ => none
+  | .close =>
+    match value with
+    | some (.sum v (.close :: r)) => some (.sum v r)
+    | _ => none
+  | .multiply fuel acc =>
+    match value with
+    | some (.sum v r) => do
+        let next ← acc.mul v
+        (sizeProduct fuel next r).map (fun (v', r') => .sum v' r')
+    | _ => none
+  | .divide fuel acc =>
+    match value with
+    | some (.sum v r) => do
+        if !v.num then none else
+        let inv ← Fix.div one v.n
+        (sizeProduct fuel (acc.times inv) r).map (fun (v', r') => .sum v' r')
+    | _ => none
+  | .sumProduct fuel acc sign =>
+    match value with
+    | some (.sum v r) => do
+        let (v', r') ← sizeProduct fuel v r
+        let next ← acc.plus (if sign == "-" then v'.times (-one) else v')
+        (sizeSumRest fuel next r').map (fun (v'', r'') => .sum v'' r'')
+    | _ => none
+  | .sumFinish fuel acc sign =>
+    match value with
+    | some (.sum v r) => do
+        let next ← acc.plus (if sign == "-" then v.times (-one) else v)
+        (sizeSumRest fuel next r).map (fun (v', r') => .sum v' r')
+    | _ => none
+  | .startProduct fuel =>
+    match value with
+    | some (.sum v r) => do
+        let (v', r') ← sizeProduct fuel v r
+        (sizeSumRest fuel v' r').map (fun (v'', r'') => .sum v'' r'')
+    | _ => none
+  | .startRest fuel =>
+    match value with
+    | some (.sum v r) => (sizeSumRest fuel v r).map (fun (v', r') => .sum v' r')
+    | _ => none
+  | .nestedBasis fuel =>
+    match value with
+    | some (.calc basis inner (.comma :: r)) => do
+        let (e, r') ← sizeSumOf fuel r
+        sizeReadFinish basis inner e r'
+    | _ => none
+  | .lengthBasis fuel =>
+    match value with
+    | some (.sum v r) => do
+        if v.num || v.s != 0 then none else
+        match r with
+        | .comma :: rest =>
+          let (e, r') ← sizeSumOf fuel rest
+          if v.p == 0 then sizeReadFinish "any" v e r'
+          else sizeReadFinish "100%" {s := v.p / 100, x := v.x} e r'
+        | _ => none
+    | _ => none
+  | .calcFinish basis inner =>
+    match value with
+    | some (.sum e r) => sizeReadFinish basis inner e r
+    | _ => none
+  | .plainFinish =>
+    match value with
+    | some (.sum v r) =>
+        if v.num || v.s != 0 then none else some (.calc "any" v r)
+    | _ => none
+
+private noncomputable def sizeReadTasksSpec :
+    List SizeReadTask → Option SizeReadValue → Option SizeReadValue
+  | [], value => value
+  | task :: tasks, value =>
+      (sizeReadTaskSpec task value).bind (fun next => sizeReadTasksSpec tasks (some next))
+
+set_option maxHeartbeats 1000000 in
+/-- Kind: Refinement. Says: a scheduler step preserves the exact parser result
+and unconsumed suffix, including refusal. Does not say: arbitrary tokens form a
+valid CSS value or that invalid internal continuation states are reachable. -/
+private theorem sizeReadStep_spec (tasks : List SizeReadTask)
+    (value : Option SizeReadValue) :
+    sizeReadTasksSpec tasks value =
+      match sizeReadStep tasks value with
+      | .done result => result
+      | .next nextTasks nextValue => sizeReadTasksSpec nextTasks nextValue := by
+  cases tasks with
+  | nil => rfl
+  | cons task tasks =>
+    cases task with
+    | operand fuel ts | product fuel acc ts | sumRest fuel acc ts
+      | sumOf fuel ts | «calc» fuel ts =>
+      cases fuel with
+      | zero => rfl
+      | succ fuel =>
+        simp only [sizeReadTasksSpec, sizeReadTaskSpec, sizeReadStep,
+          sizeOperand, sizeProduct, sizeSumRest, sizeSumOf, calcSizeOf]
+        repeat' first
+        | (solve | injections)
+        | (
+            injections
+            subst_vars
+            simp_all (config := { failIfUnchanged := false })
+              [sizeReadTasksSpec, sizeReadTaskSpec, sizeReadFinish,
+               Option.bind_assoc, Option.map_eq_bind, Function.comp_def]
+            first
+            | done
+            | (apply Option.bind_congr; intro x hx)
+            | (intro x hx)
+            | (symm; apply Option.bind_eq_none_iff.mpr; intro x hx)
+            | split
+            | (split at *))
+        all_goals grind [Prod.eta]
+    | negate | close | multiply fuel acc | divide fuel acc
+      | sumProduct fuel acc sign | sumFinish fuel acc sign
+      | startProduct fuel | startRest fuel | nestedBasis fuel | lengthBasis fuel
+      | calcFinish basis inner | plainFinish =>
+      simp only [sizeReadTasksSpec, sizeReadTaskSpec, sizeReadStep]
+      repeat' first
+      | (solve | injections)
+      | (
+          injections
+          subst_vars
+          simp_all (config := { failIfUnchanged := false })
+            [sizeReadTasksSpec, sizeReadTaskSpec,
+             Option.bind_assoc, Option.map_eq_bind, Function.comp_def]
+          first
+          | done
+          | (apply Option.bind_congr; intro x hx)
+          | (intro x hx)
+          | (symm; apply Option.bind_eq_none_iff.mpr; intro x hx)
+          | split
+          | (split at *))
+      all_goals grind [Prod.eta]
+
+/-- Kind: Refinement. Says: the direct-tail loop equals the pending specification
+for every command/value state. Does not say: kernel equality establishes the
+native or Wasm stack bound without checking the emitted program. -/
+private theorem sizeReadLoop_spec (tasks : List SizeReadTask)
+    (value : Option SizeReadValue) :
+    sizeReadLoop tasks value = sizeReadTasksSpec tasks value := by
+  induction tasks, value using sizeReadLoop.induct with
+  | case1 tasks value result h =>
+      have hs := sizeReadStep_spec tasks value
+      simp only [h] at hs
+      rw [sizeReadLoop, h]
+      exact hs.symm
+  | case2 tasks value nextTasks nextValue h ih =>
+      have hs := sizeReadStep_spec tasks value
+      simp only [h] at hs
+      rw [sizeReadLoop, h]
+      exact ih.trans hs.symm
+
+private def sizeReadSum (task : SizeReadTask) : Option (SizeSum × List Tok) :=
+  match sizeReadLoop [task] none with
+  | some (.sum v r) => some (v, r)
+  | _ => none
+
+def sizeOperandWorklist (fuel : Nat) (ts : List Tok) : Option (SizeSum × List Tok) :=
+  sizeReadSum (.operand fuel ts)
+
+def sizeProductWorklist (fuel : Nat) (acc : SizeSum) (ts : List Tok) :
+    Option (SizeSum × List Tok) :=
+  sizeReadSum (.product fuel acc ts)
+
+def sizeSumRestWorklist (fuel : Nat) (acc : SizeSum) (ts : List Tok) :
+    Option (SizeSum × List Tok) :=
+  sizeReadSum (.sumRest fuel acc ts)
+
+def sizeSumOfWorklist (fuel : Nat) (ts : List Tok) : Option (SizeSum × List Tok) :=
+  sizeReadSum (.sumOf fuel ts)
+
+def calcSizeOfWorklist (fuel : Nat) (ts : List Tok) :
+    Option (String × SizeSum × List Tok) :=
+  match sizeReadLoop [.calc fuel ts] none with
+  | some (.calc basis v r) => some (basis, v, r)
+  | _ => none
+
+/-- Kind: Refinement. Says: operand results and suffixes agree at every fuel.
+Does not say: malformed operands are accepted. -/
+@[csimp] theorem sizeOperand_eq_worklist : @sizeOperand = @sizeOperandWorklist := by
+  funext fuel ts
+  simp only [sizeOperandWorklist, sizeReadSum, sizeReadLoop_spec,
+    sizeReadTasksSpec, sizeReadTaskSpec]
+  cases sizeOperand fuel ts <;> rfl
+
+/-- Kind: Refinement. Says: products preserve every accumulator, fuel, result
+and suffix. Does not say: invalid dimensional products or division are accepted. -/
+@[csimp] theorem sizeProduct_eq_worklist : @sizeProduct = @sizeProductWorklist := by
+  funext fuel acc ts
+  simp only [sizeProductWorklist, sizeReadSum, sizeReadLoop_spec,
+    sizeReadTasksSpec, sizeReadTaskSpec]
+  cases sizeProduct fuel acc ts <;> rfl
+
+/-- Kind: Refinement. Says: sum continuations preserve every accumulator, fuel,
+result and suffix. Does not say: numeric and dimensional values can be added. -/
+@[csimp] theorem sizeSumRest_eq_worklist : @sizeSumRest = @sizeSumRestWorklist := by
+  funext fuel acc ts
+  simp only [sizeSumRestWorklist, sizeReadSum, sizeReadLoop_spec,
+    sizeReadTasksSpec, sizeReadTaskSpec]
+  cases sizeSumRest fuel acc ts <;> rfl
+
+/-- Kind: Refinement. Says: sum results and suffixes agree at every fuel, with
+the original precedence and order. Does not say: fuel measures total work. -/
+@[csimp] theorem sizeSumOf_eq_worklist : @sizeSumOf = @sizeSumOfWorklist := by
+  funext fuel ts
+  simp only [sizeSumOfWorklist, sizeReadSum, sizeReadLoop_spec,
+    sizeReadTasksSpec, sizeReadTaskSpec]
+  cases sizeSumOf fuel ts <;> rfl
+
+/-- Kind: Refinement. Says: calc-size basis folding, arithmetic, suffix and
+refusal agree at every fuel. Does not say: native-stack behaviour follows from
+the equality alone or that this parser accepts every CSS Values 5 expression. -/
+@[csimp] theorem calcSizeOf_eq_worklist : @calcSizeOf = @calcSizeOfWorklist := by
+  funext fuel ts
+  simp only [calcSizeOfWorklist, sizeReadLoop_spec, sizeReadTasksSpec, sizeReadTaskSpec]
+  cases calcSizeOf fuel ts <;> rfl
+
+#print axioms sizeReadFuelWeight_ge
+#print axioms sizeReadFuelWeight_succ
+#print axioms sizeReadStep_decreases
+#print axioms sizeReadStep_spec
+#print axioms sizeReadLoop_spec
+#print axioms sizeOperand_eq_worklist
+#print axioms sizeProduct_eq_worklist
+#print axioms sizeSumRest_eq_worklist
+#print axioms sizeSumOf_eq_worklist
+#print axioms calcSizeOf_eq_worklist
+
+
 /-- The tokens of `calc-size(basis, s * size + p% + x px)`. -/
 def calcSizeTokens (basis : String) (v : SizeSum) : List Tok :=
   [.op "calc-size", .ident basis, .comma] ++

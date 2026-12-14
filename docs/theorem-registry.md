@@ -3791,3 +3791,27 @@ declaration uses no axioms, six use only `propext`, and six use only `propext`,
 they do not prove native file I/O, host obedience, installed interaction, audio
 output or frame cadence. The linked-engine and platform gates remain separately
 recorded in [the reconciliation PR](https://github.com/danbri/factoidal-core/pull/1437).
+
+## Shared Lean recursion refinements (2026-12-14)
+
+These groups support the shared-build repairs for
+[Ethereum landing, issue 1085](https://github.com/danbri/factoidal-core/issues/1085).
+They preserve existing executable specifications; they make no new Ethereum,
+MathML or CSS conformance claim. Names are relative to the namespace of the
+linked module. Private helpers are listed with the public refinements they
+support, rather than counted as separate public contracts.
+
+| Family and module | Refinements and supporting helpers | Statement and verification status |
+| --- | --- | --- |
+| Expression expansion: [`Math/Expand.lean`](../formal/lean4/L4Factoidal/Math/Expand.lean) | `expandE_eq_work`, `expandL_eq_work`; private `expandWork_eq`, `expandWeight_drop` | The expression/list compiler replacements equal the original mutual definitions for all inputs. The pending-stack equality covers every job/value stack, including malformed internal states. Division policy, power cutoff and ordered matrix rows are retained. Kernel checked; axiom reports use only `propext`, `Classical.choice`, `Quot.sound`. |
+| XML-to-MathML reading: [`MathML/FromXml.lean`](../formal/lean4/L4Factoidal/MathML/FromXml.lean) | `exprOfFuel_eq_worklist`; private `exprReadAction_spec`, `exprReadNodesSpec_eq`, `exprReadRowsSpec_eq`, `exprReadNodesSpec_cons`, `exprReadRowsSpec_cons`, `exprReadStep_decreases`, `exprReadStep_spec`, `exprReadLoop_spec` | The compiler replacement preserves the complete optional result at every fuel and node, including degree-child selection, row validation, sibling fuel, argument order and refusal. Kernel checked; all nine axiom reports use only the three permitted axioms above. |
+| Exact quicksort traversal: [`Util/ArrayQSort.lean`](../formal/lean4/L4Factoidal/Util/ArrayQSort.lean) | `qsort_eq_builtin`, `qsort_eq_worklist`; private `work_eq_resume`, `weight_drop`, `weight_split` | The local specification is definitionally core `Array.qsort`; its compiler replacement is equal for every element type, array, comparator and pair of bounds. It retains the original partitions and unstable tie behaviour without order-law assumptions. Kernel checked; all five axiom reports use only `propext`, `Quot.sound`. |
+| Animation size parsing: [`Rendering/Animation/Value.lean`](../formal/lean4/L4Factoidal/Rendering/Animation/Value.lean) | `sizeOperand_eq_worklist`, `sizeProduct_eq_worklist`, `sizeSumRest_eq_worklist`, `sizeSumOf_eq_worklist`, `calcSizeOf_eq_worklist`; private `sizeReadFuelWeight_ge`, `sizeReadFuelWeight_succ`, `sizeReadStep_decreases`, `sizeReadStep_spec`, `sizeReadLoop_spec` | Intended refinement: preserve each parser's full result, unconsumed token suffix and refusal at every fuel and accumulator, with the original arithmetic and nested-basis evaluation order. Source and theorem names are present; kernel checking and axiom reports are still pending at this documentation checkpoint. |
+
+The measure lemmas and one-step specification equations are implementation
+invariants. Their measures are erased and impose no new execution fuel. These
+proofs do not establish native stack bounds, bounded output or heap use,
+sorting stability, improved worst-case time, or external-standard correctness.
+The source-connected C and native checks, their exact scope, and outstanding
+fresh-head gates are recorded in the
+[shared-recursion repair record](20261214-ethereum-shared-recursion-repair.md).
