@@ -103,6 +103,96 @@ class StructuralCatalogue(unittest.TestCase):
         self.assertIn('Wrong structural evidence', errors)
 
 
+class MappingCatalogue(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Synthetic reader responses on the real keys. Map one premise
+        # and conclusion, certifying consistency only. No Lean run needed.
+        cls.census = audit['audit'](audit['DEFAULT'])
+        cases = cls.census['cases']
+        inputs, imports = audit['_mapping_inputs'](audit['DEFAULT'])
+        zero = dict.fromkeys(audit['_ANNOTATIONS'], 0)
+        cls.lines = ['Unrelated output from another suite']
+        cls.indices = {}
+        selected = 'bnode2somevaluesfrom'
+        for iri, role in sorted(inputs):
+            ident = cases[iri]['id']
+            m = dict(axioms=1, annotations=zero, profiles=[True] * 3) if ident == selected else None
+            row = dict(iri=iri, id=ident, role=role, mapped=m, status='candidate', reason=None,
+                       old=zero, oldError=None, annotations=zero, profiles=[True] * 3)
+            if m:
+                cls.indices[role] = len(cls.lines)
+            cls.lines.append('MAPPING-UNIT ' + json.dumps(row))
+        summary = dict(inputs=692, mapped=2, syntax=0, error=0, candidate=692, oldCandidates=692,
+                       mappedAnnotations=zero, annotations=zero, old=zero)
+        cls.lines.append('MAPPING-SUMMARY ' + json.dumps(summary))
+        for iri, c in cases.items():
+            if 'DIRECT' not in c['semantics'] or 'DL' not in c['species']:
+                continue
+            for task in c['units']:
+                positive = task in ('ConsistencyTest', 'PositiveEntailmentTest')
+                mapped = c['id'] == selected
+                answer = None
+                if mapped:
+                    cls.indices[task] = len(cls.lines)
+                    if task == 'ConsistencyTest':
+                        evidence = 'L4Factoidal.OWL.DatatypeCheck.Evidence.numericModel'
+                        answer = True
+                    else:
+                        evidence = 'L4Factoidal.OWL.StructuralCheck.Evidence.unknown'
+                elif 'RDFXML' not in c['normativeSyntax']:
+                    evidence = 'no normative RDF/XML'
+                else:
+                    evidence = 'requires imports' if iri in imports else 'premise outside mapping fragment'
+                row = dict(id=c['id'], iri=iri, type=task, status=next(iter(c['status']), 'other'),
+                           mapped=mapped, evidence=evidence, expected=positive, answer=answer)
+                cls.lines.append('MAPPING-DIRECT ' + json.dumps(row))
+        cls.lines += ['Mapping available for 2/411 Direct DL tasks',
+                      'MAPPED DIRECT DL: 1 correct, 0 wrong, 410 unknown, 0 error (out of 411)',
+                      'MAPPED DIRECT DL Approved: 1 correct, 0 wrong, 349 unknown, 0 error (out of 350)']
+
+    def review(self, lines):
+        return audit['reconcile_mapping'](self.census, '\n'.join(lines))
+
+    def alter(self, key, **changes):
+        lines = self.lines.copy()
+        i = self.indices[key]
+        marker, raw = lines[i].split(' ', 1)
+        lines[i] = marker + ' ' + json.dumps(dict(json.loads(raw), **changes))
+        return '\n'.join(self.review(lines)['errors'])
+
+    def test_mixed_log_and_coverage(self):
+        result = self.review(reversed(self.lines))
+        self.assertEqual(result['errors'], [])
+        self.assertEqual((len(result['documents']), result['mapped']), (692, 2))
+        self.assertEqual(result['correctByRequiredMap'], {'real-family': 1})
+        self.assertEqual(result['approved']['unknown'], 349)
+        for key in ('premise', 'ConsistencyTest'):
+            i = self.indices[key]
+            self.assertTrue(self.review(self.lines[:i] + self.lines[i+1:])['errors'])
+            self.assertTrue(self.review([*self.lines, self.lines[i]])['errors'])
+        self.assertTrue(self.review(self.lines[:-1])['errors'])
+        self.assertTrue(self.review([*self.lines, 'MAPPING-UNIT {"id":1,"id":1}'])['errors'])
+
+    def test_inputs_and_counts(self):
+        for role in ('premise', 'conclusion'):
+            self.assertIn('availability mismatch', self.alter(role, mapped=None))
+        zero = dict.fromkeys(audit['_ANNOTATIONS'], 0)
+        for bad in [dict(id='other'), dict(role='input'), dict(status='error'), dict(oldError='x'),
+                    dict(profiles=[1, True, True]), dict(annotations=dict(zero, total=1)),
+                    dict(old=dict(zero, attached=False)), dict(annotations=dict(zero, axiomNested=1))]:
+            self.assertTrue(self.alter('premise', **bad))
+        self.assertIn('MAPPING-SUMMARY', self.alter('premise', old=dict(zero, assertions=1)))
+
+    def test_answer_and_certificate(self):
+        for changes in [dict(status='other'), dict(expected=False), dict(answer=1), dict(answer=None),
+                        dict(mapped=False), dict(answer=False),
+                        dict(evidence='L4Factoidal.OWL.StructuralCheck.Evidence.numericModel'),
+                        dict(evidence='L4Factoidal.OWL.DatatypeCheck.Evidence.numericClash')]:
+            self.assertTrue(self.alter('ConsistencyTest', **changes))
+        self.assertIn('evidence', self.alter('PositiveEntailmentTest', answer=True))
+
+
 class ProfileCatalogue(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

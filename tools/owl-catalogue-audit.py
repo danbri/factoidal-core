@@ -13,7 +13,8 @@ each checked Direct DL row against the inventory and recomputes the counts.
 reconcile_profiles(census, log_text) checks profile units, syntax provenance
 and labelled scores from --profile-id all.rdf.
 Use --structural-log PATH to check the independent Functional-Style Syntax
-run by case IRI and task. Use - for standard input.
+run by case IRI and task. Use --mapping-log PATH to check the standalone
+RDF/XML readers and mapped Direct DL results. Use - for standard input.
 """
 import argparse
 import json
@@ -450,17 +451,10 @@ def reconcile_profiles(census, log_text):
                 contexts=contexts, headers=dict(headers), errors=errors)
 
 
-def reconcile_structural(census, log_text):
-    """Audit the separate structural client without counting it as API coverage."""
-    expected = {(iri, task) for iri, c in census['cases'].items()
-                if 'FUNCTIONAL' in c['normativeSyntax'] and 'DIRECT' in c['semantics']
-                and 'DL' in c['species'] for task in c['units']}
+def _certificates():
     reasons = {'ConsistencyTest': {'singletonModel', 'emptyExtensions', 'assertionModel'},
                'InconsistencyTest': {'clash'}, 'PositiveEntailmentTest': {'consequence'},
                'NegativeEntailmentTest': {'countermodel'}}
-    errors, units, seen = list(census['errors']), [], set()
-    if len(expected) != 103:
-        errors.append(f'Expected 103 structural units, got {len(expected)}')
     general = 'L4Factoidal.OWL.StructuralCheck.Evidence.'
     conditional = 'L4Factoidal.OWL.DatatypeCheck.Evidence.'
     # Each constructor belongs to exactly one client and one task polarity.
@@ -479,6 +473,18 @@ def reconcile_structural(census, log_text):
             task = {'Model': 'ConsistencyTest', 'Clash': 'InconsistencyTest',
                     'Consequence': 'PositiveEntailmentTest'}[kind]
             certificates[conditional + name + kind] = task, required
+    return general, conditional, certificates
+
+
+def reconcile_structural(census, log_text):
+    """Audit the separate structural client without counting it as API coverage."""
+    expected = {(iri, task) for iri, c in census['cases'].items()
+                if 'FUNCTIONAL' in c['normativeSyntax'] and 'DIRECT' in c['semantics']
+                and 'DL' in c['species'] for task in c['units']}
+    errors, units, seen = list(census['errors']), [], set()
+    if len(expected) != 103:
+        errors.append(f'Expected 103 structural units, got {len(expected)}')
+    general, conditional, certificates = _certificates()
     lines = log_text.splitlines()
     for n, line in enumerate(lines, 1):
         if not line.startswith('STRUCTURAL'):
@@ -519,6 +525,196 @@ def reconcile_structural(census, log_text):
         errors.append(f'Expected a single summary matching {summary}')
     by_map = Counter(u['requiredMap'] for u in units if u['outcome'] == 'correct')
     return dict(all=total, correctByRequiredMap=dict(by_map), errors=errors, units=units)
+
+
+def _direct_score(group):
+    counts = Counter(u['outcome'] for u in group)
+    return dict(correct=counts['correct'], wrong=counts['wrong'], unknown=counts['unknown'],
+                error=counts['error'], total=sum(counts.values()))
+
+
+def _mapping_inputs(directory):
+    """Read the actual normative case properties, excluding import wrappers."""
+    docs, imports = set(), set()
+    roles = {'premise': 459, 'conclusion': 203, 'nonConclusion': 23, 'input': 7}
+    for n in ET.parse(directory / 'all.rdf').findall(T + 'TestCase'):
+        iri = n.attrib[R + 'about']
+        if n.find(T + 'importedOntology') is not None:
+            imports.add(iri)
+        if not any(x.get(R + 'resource') == BASE + 'RDFXML' for x in n.findall(T + 'normativeSyntax')):
+            continue
+        for role in roles:
+            tag = T + 'rdfXml' + role[0].upper() + role[1:] + 'Ontology'
+            for doc in n.findall(tag):
+                if not doc.text or (iri, role) in docs:
+                    raise ValueError(f'Empty or repeated normative RDF/XML {iri} {role}')
+                docs.add((iri, role))
+    if Counter(role for _, role in docs) != roles:
+        raise ValueError('Expected the pinned 692 normative RDF/XML case-role inputs')
+    return docs, imports
+
+
+_ANNOTATIONS = {'ontology', 'assertions', 'attached', 'nested', 'annotatedAxioms',
+                'attachedAssertions', 'ontologyNested', 'axiomNested', 'total'}
+
+
+def _annotation_counts(c):
+    return (isinstance(c, dict) and c.keys() == _ANNOTATIONS
+            and all(type(v) is int and v >= 0 for v in c.values())
+            and c['total'] == c['ontology'] + c['attached'] + c['nested']
+            and c['nested'] == c['ontologyNested'] + c['axiomNested']
+            and (not c['ontologyNested'] or c['ontology'])
+            and (not c['axiomNested'] or c['attached'])
+            and (not c['attachedAssertions'] or c['assertions'])
+            and c['attachedAssertions'] <= c['attached']
+            and c['annotatedAxioms'] <= c['attached']
+            and bool(c['annotatedAxioms']) == bool(c['attached']))
+
+
+def _mapping_document(d):
+    def profiles(p):
+        return isinstance(p, list) and len(p) == 3 and all(type(x) is bool for x in p)
+
+    def reason(s):
+        return isinstance(s, str) and bool(s.strip())
+
+    if d.keys() != {'id', 'iri', 'role', 'status', 'reason', 'mapped',
+                    'annotations', 'profiles', 'old', 'oldError'}:
+        return False
+    status, m = d['status'], d['mapped']
+    if status == 'syntax':
+        return (reason(d['reason']) and m is None and d['old'] is d['oldError'] is None
+                and d['annotations'] is d['profiles'] is None)
+    if m is not None:
+        if not (isinstance(m, dict) and m.keys() == {'annotations', 'profiles', 'axioms'}
+                and profiles(m['profiles']) and _annotation_counts(m['annotations'])
+                and type(m['axioms']) is int
+                and m['axioms'] >= max(m['annotations'][k] for k in ('assertions', 'annotatedAxioms'))):
+            return False
+    if not ((d['old'] is None and reason(d['oldError']))
+            or (d['oldError'] is None and _annotation_counts(d['old']))):
+        return False
+    if status == 'candidate':
+        return d['reason'] is None and profiles(d['profiles']) and _annotation_counts(d['annotations'])
+    return status == 'error' and reason(d['reason']) and d['annotations'] is d['profiles'] is None
+
+
+def _mapping_summary(documents):
+    def totals(rows):
+        counts = Counter()
+        for c in rows:
+            counts.update(c)
+        return {k: counts[k] for k in _ANNOTATIONS}
+
+    statuses = Counter(d['status'] for d in documents)
+    mapped = [d['mapped'] for d in documents if d['mapped'] is not None]
+    old = [d['old'] for d in documents if d['old'] is not None]
+    return dict(inputs=len(documents), mapped=len(mapped), syntax=statuses['syntax'],
+                error=statuses['error'], candidate=statuses['candidate'],
+                mappedAnnotations=totals(m['annotations'] for m in mapped),
+                annotations=totals(d['annotations'] for d in documents if d['annotations']),
+                oldCandidates=len(old), old=totals(old))
+
+
+def reconcile_mapping(census, log_text, directory=DEFAULT):
+    """Check named mappings separately from both readers and public API results.
+
+    Verify the protocol, available inputs and evidence polarity. This does
+    not rerun Lean's proof checker or infer an answer from a failed mapping.
+    """
+    cases = census['cases']
+    inputs, imports = _mapping_inputs(directory)
+    tasks = {(iri, t) for iri, c in cases.items() if 'DIRECT' in c['semantics']
+             and 'DL' in c['species'] for t in c['units']}
+    errors = list(census['errors'])
+    if len(tasks) != 411:
+        errors.append(f'Expected 411 mapped Direct DL rows, got {len(tasks)} catalogue units')
+    docs, direct, summaries, scores = {}, {}, [], []
+    streams = {'MAPPING-UNIT': ('role', inputs, docs), 'MAPPING-DIRECT': ('type', tasks, direct)}
+    for n, line in enumerate(log_text.splitlines(), 1):
+        line = line.strip()
+        if line.startswith(('Mapping available', 'MAPPED DIRECT')):
+            scores.append(line)
+        if not line.startswith('MAPPING-'):
+            continue
+        marker, _, payload = line.partition(' ')
+        try:
+            row = json.loads(payload, object_pairs_hook=_unique_fields)
+            if not isinstance(row, dict):
+                raise ValueError('expected JSON object')
+            if marker == 'MAPPING-SUMMARY':
+                summaries.append(row)
+                continue
+            if marker not in streams:
+                raise ValueError('unknown mapping row')
+            field, expected, seen = streams[marker]
+            key = row.get('iri'), row.get(field)
+            if not all(isinstance(k, str) for k in key) or key not in expected or key in seen:
+                raise ValueError(f'Unexpected or duplicate key {key}')
+            if row.get('id') != cases[key[0]]['id']:
+                raise ValueError(f'Identifier differs from catalogue for {key}')
+            if field == 'role' and not _mapping_document(row):
+                raise ValueError(f'Inconsistent mapping document for {key}')
+            seen[key] = row
+        except ValueError as exc:
+            errors.append(f'{marker} line {n}: {exc}')
+    for marker, (_, expected, seen) in streams.items():
+        for key in sorted(expected - seen.keys()):
+            errors.append(f'Missing {marker} {key}')
+    documents = list(docs.values())
+    summary = _mapping_summary(documents)
+    # Include JSON types, in particular reject True in place of 1.
+    if json.dumps(summaries, sort_keys=True) != json.dumps([summary], sort_keys=True):
+        errors.append('Expected one MAPPING-SUMMARY matching document counts')
+
+    available = {k for k, d in docs.items() if d['mapped'] is not None}
+    general, _, certificates = _certificates()
+    goals = {'PositiveEntailmentTest': 'conclusion', 'NegativeEntailmentTest': 'nonConclusion'}
+    units = []
+    for (iri, task), row in direct.items():
+        case = cases[iri]
+        expected = task in ('ConsistencyTest', 'PositiveEntailmentTest')
+        status = next((s for s in ('Approved', 'Proposed', 'Extracredit') if s in case['status']), 'other')
+        if (row.keys() != {'id', 'iri', 'type', 'status', 'expected', 'answer', 'mapped', 'evidence'}
+                or row['status'] != status or row['expected'] is not expected
+                or not isinstance(row['evidence'], str)):
+            errors.append(f'Invalid MAPPING-DIRECT metadata for {iri} {task}')
+            continue
+        reason = None
+        if 'RDFXML' not in case['normativeSyntax']:
+            reason = 'no normative RDF/XML'
+        elif iri in imports:
+            reason = 'requires imports'
+        elif (iri, 'premise') not in available:
+            reason = 'premise outside mapping fragment'
+        elif task in goals and (iri, goals[task]) not in available:
+            reason = 'goal outside mapping fragment'
+        term, answer = row['evidence'], row['answer']
+        certified, required = certificates.get(term, (None, None))
+        if row['mapped'] is not (reason is None):
+            errors.append(f'Mapping availability mismatch for {iri} {task}')
+        if answer is None and term == (reason or general + 'unknown'):
+            outcome = 'unknown'
+        elif reason is None and certified == task and answer is expected:
+            outcome = 'correct'
+        else:
+            errors.append(f'Wrong mapped answer or evidence for {iri} {task}')
+            outcome = 'wrong'
+        units.append(dict(row, outcome=outcome, evidence=term.rsplit('.', 1)[-1], requiredMap=required))
+
+    mapped = sum(u['mapped'] is True for u in units)
+    total = _direct_score(units)
+    approved = _direct_score(u for u in units if u['status'] == 'Approved')
+    required = [f"Mapping available for {mapped}/{total['total']} Direct DL tasks"]
+    for suffix, s in [('', total), (' Approved', approved)]:
+        required.append((f'MAPPED DIRECT DL{suffix}: ' +
+                         '{correct} correct, {wrong} wrong, {unknown} unknown, {error} error '
+                         '(out of {total})').format(**s))
+    if sorted(scores) != sorted(required):
+        errors.append('Mapped Direct scores differ from per-task rows')
+    by_map = Counter(u['requiredMap'] for u in units if u['outcome'] == 'correct')
+    return dict(all=total, approved=approved, mapped=mapped, correctByRequiredMap=dict(by_map),
+                documentSummary=summary, documents=documents, units=units, errors=errors)
 
 
 def reconcile_checked(census, log_text):
@@ -589,16 +785,11 @@ def reconcile_checked(census, log_text):
     for key in sorted(expected - seen):
         errors.append(f'Missing checked unit {key}')
 
-    def score(group):
-        counts = Counter(u['outcome'] for u in group)
-        return dict(correct=counts['correct'], wrong=counts['wrong'], unknown=counts['unknown'],
-                    error=counts['error'], total=sum(counts.values()))
-
-    by_type = {t: score(u for u in units if u['type'] == t) for t in TYPES.values()}
-    by_status = {s: score(u for u in units if statuses[u['iri']] == s)
+    by_type = {t: _direct_score(u for u in units if u['type'] == t) for t in TYPES.values()}
+    by_status = {s: _direct_score(u for u in units if statuses[u['iri']] == s)
                  for s in ('Approved', 'Proposed', 'Extracredit', 'other')}
-    by_profile = {p: score(u for u in units if p in cases[u['iri']]['profile']) for p in PROFILES}
-    total = score(units)
+    by_profile = {p: _direct_score(u for u in units if p in cases[u['iri']]['profile']) for p in PROFILES}
+    total = _direct_score(units)
     approved = by_status['Approved']
     for suffix, s in [('', total), (' Approved', approved)]:
         line = (f"CHECKED DIRECT DL{suffix}: {s['correct']} correct, {s['wrong']} wrong, "
@@ -644,12 +835,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dir', type=Path, default=DEFAULT)
     parser.add_argument('--json', action='store_true')
-    parser.add_argument('--structural-log', type=argparse.FileType('r', encoding='utf-8'))
+    logs = parser.add_mutually_exclusive_group()
+    logs.add_argument('--structural-log', type=argparse.FileType('r', encoding='utf-8'))
+    logs.add_argument('--mapping-log', type=argparse.FileType('r', encoding='utf-8'))
     args = parser.parse_args()
     try:
         report = audit(args.dir)
         if args.structural_log:
             report = reconcile_structural(report, args.structural_log.read())
+        elif args.mapping_log:
+            report = reconcile_mapping(report, args.mapping_log.read(), args.dir)
     except (ET.ParseError, OSError, ValueError, KeyError) as exc:
         report = {'errors': [str(exc)]}
     if args.json:
@@ -657,7 +852,11 @@ def main():
     elif 'cases' in report:
         summary(report)
     elif 'units' in report:
-        print(f"Checked {len(report['units'])} structural results against all.rdf")
+        if 'documents' in report:
+            print(f"Checked {len(report['documents'])} RDF/XML documents and "
+                  f"{len(report['units'])} Direct DL results against all.rdf")
+        else:
+            print(f"Checked {len(report['units'])} structural results against all.rdf")
         for error in report['errors']:
             print('ERROR  ' + error, file=sys.stderr)
     else:

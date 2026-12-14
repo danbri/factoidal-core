@@ -119,6 +119,27 @@ targets=(
   L4Factoidal.OWL.ProfileAnnotationCheckTests
   L4Factoidal.OWL.ProfileAssessmentTests
   L4Factoidal.OWL.NominalWitnessTests
+  L4Factoidal.OWL.MappingAnnotationAssertionTests
+  L4Factoidal.OWL.MappingAnnotationTests
+  L4Factoidal.OWL.MappingAxiomTests
+  L4Factoidal.OWL.MappingBinaryCheckTests
+  L4Factoidal.OWL.MappingBinaryTests
+  L4Factoidal.OWL.MappingClassTests
+  L4Factoidal.OWL.MappingCompoundTests
+  L4Factoidal.OWL.MappingDataTests
+  L4Factoidal.OWL.MappingDeclarationTests
+  L4Factoidal.OWL.MappingDecorationTests
+  L4Factoidal.OWL.MappingDirectTests
+  L4Factoidal.OWL.MappingDocumentTests
+  L4Factoidal.OWL.MappingHeaderTests
+  L4Factoidal.OWL.MappingIncludeTests
+  L4Factoidal.OWL.MappingListRootTests
+  L4Factoidal.OWL.MappingListTests
+  L4Factoidal.OWL.MappingNamedTests
+  L4Factoidal.OWL.MappingPreparationTests
+  L4Factoidal.OWL.MappingPropertyTests
+  L4Factoidal.OWL.MappingReificationTests
+  L4Factoidal.OWL.MappingRunTests
   L4Factoidal.OWL.ProfileAnnotationsTests
   L4Factoidal.OWL.ProfileConditionsTests
   L4Factoidal.OWL.ProfileELRangeTests
@@ -166,6 +187,15 @@ printf '%s\n' "$structural"
 python3 ../../tools/owl-catalogue-audit.py --structural-log - <<<"$structural"
 
 lake env lean Harness/OwlDirectModelReview.lean
+
+# Per-document diagnostics are separate from DL reasoning scores.
+echo 'Checking OWL 2 RDF mapping on standalone catalogue inputs'
+if ! mapping=$(lake env lean Harness/OwlMappingReview.lean); then
+  printf '%s\n' "$mapping" >&2
+  exit 1
+fi
+printf '%s\n' "$mapping"
+python3 ../../tools/owl-catalogue-audit.py --mapping-log - <<<"$mapping"
 
 # The runners can exit successfully for a missing manifest or a skipped
 # case. Require a full score and check the diagnostics separately.
