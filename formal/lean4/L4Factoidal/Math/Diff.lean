@@ -53,7 +53,7 @@ def diff (x : String) : Expr → Expr
   -- reading, and it is the only one this module can state without
   -- deciding what the term denotes. The shape is preserved.
   | .vec xs  => .vec (diffList x xs)
-  | .mat rws => .mat (rws.map (diffList x))
+  | .mat rws => .mat (rws.map (fun row => diffList x row))
   | .app "plus" args => .app "plus" (diffList x args)
   | .app "minus" args =>
       (match args with
