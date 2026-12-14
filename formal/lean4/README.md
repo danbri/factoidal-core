@@ -52,11 +52,20 @@ start with `Mapping.Maps` in
 declaration scope over resolved RDF documents, including cycles.
 [OWL.MappingFamilySemantics](L4Factoidal/OWL/MappingFamilySemantics.lean)
 relates a mapped family to DL and profile conditions and a shared model.
+[OWL.MappingConformance](L4Factoidal/OWL/MappingConformance.lean) relates
+those conditions to the input class of each OWL 2 entailment checker.
 The executable client takes an [RDF.FiniteGraph](L4Factoidal/RDF/FiniteGraph.lean).
 `Mapping.Checked.read_congr` proves invariance under changes of enumeration
 and `Mapping.Checked.readGraph_sound` establishes the graph-to-ontology
 link on success. `Mapping.Document.read` returns diagnostic candidates.
-`Harness/OwlMappingReview.lean` measures these readers separately.
+For [imported RDF documents](../../docs/20261214-owl-imports.md),
+`Mapping.Resolve.read` takes an explicit resolver and parsed finite graphs.
+It checks reachable documents, includes, declaration sets and separation.
+`OWL.DirectConsequences` gives the model theory for subsumption,
+property inclusion and instances. `OWL.MappingInheritanceCheck`
+implements a sufficient test for named links.
+`Harness/OwlMappingReview.lean` reports standalone and family results
+separately from the atomic API.
 For [OWL 2 profile membership](../../docs/20261214-owl-profile-semantics.md),
 start with `Profiles.Profile.Conditions` for an ontology and
 `Profiles.Identification.Accurate` for a test with several normative

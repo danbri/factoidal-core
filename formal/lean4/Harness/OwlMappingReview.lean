@@ -1,6 +1,6 @@
 import Harness.OwlProbe
 import L4Factoidal.OWL.MappingDocument
-import L4Factoidal.OWL.MappingDirectCheck
+import L4Factoidal.OWL.MappingResolveDirect
 
 /-!
 Review the OWL 2 RDF mapping on the normative RDF/XML case inputs in
@@ -9,7 +9,9 @@ goes to the three readers on its own, without imported declarations, a supplied
 header, another syntax or a premise used to type a conclusion. A candidate
 is a reader result. Neither DL validity nor semantic conformance follows.
 
-The separate mapped field reports Checked.read. Its successful
+FAMILY lines additionally measure complete families where an import
+predicate is present, plus named class and object property links for all tasks.
+The separate mapped field in MAPPING lines reports Checked.read. Its successful
 results satisfy Mapping.Maps for the parsed graph. A null means the
 fragment did not return a result. Neither reader checks DL conditions.
 The profile vector tests annotation positions alone in EL, QL, RL order.
@@ -17,6 +19,125 @@ Counts refer to occurrences in each returned structural document. An
 ontology annotation and an assertion from that same row of ANN have
 separate positions under Mapping §§3.2.3 and 3.2.5.
 -/
+
+/-
+Additional RDF/XML family observations for the pinned OWL 2 export.
+Only wrappers explicitly linked to the case may supply an auxiliary
+document. The independent XML audit validates the normative syntax,
+wrapper records and case selection. This is a fixture adapter, separate
+from the certified graph operations.
+-/
+
+namespace OwlFamilyReview
+open L4Factoidal.RDF L4Factoidal.OWL Struct Mapping.Resolve L4Factoidal.JSON
+
+structure Observation where
+  route : String
+  result : Except String (Nat × Ontology)
+
+def Observation.logical (o : Observation) := o.result.toOption.map Prod.snd
+
+def Observation.json (o : Observation) (c : OwlProbe.Case) (role : String) : Json :=
+  .object [("id",.string c.id), ("iri",.string c.iri), ("role",.string role),
+    ("route",.string o.route), ("wrappers",.array (c.imports.map Json.string)),
+    ("keys", (o.result.toOption.map fun p => Json.number (toString p.1)).getD .null),
+    ("axioms", (o.logical.map fun d => Json.number (toString d.axioms.length)).getD .null),
+    ("reason", match o.result with | .ok _ => .null | .error why => .string why)]
+
+private def iri (s : String) : Except String WfIri :=
+  if h : isIri s then .ok ⟨s,h⟩ else .error ("invalid fixture IRI " ++ s)
+
+/-- Reject conflicting records for one wrapper. Repeated identical
+triples in the RDF/XML catalogue have no effect. -/
+private def auxiliary (imports : List OwlProbe.ImportDoc) (w : String) :
+    Except String (WfIri × String) := do
+  let records : List (String × Option String) := (imports.filter (·.wrapper == w)).map (fun d => (d.ontIri,d.text))
+  let [(i,some text)] := records.eraseDups | throw ("absent or ambiguous wrapper " ++ w)
+  return (← iri i,text)
+
+/-- The test IRI is the retrieval key for the supplied root. We do not
+infer aliases from xml:base, ontology names or file extensions. -/
+private def fromWrappers (imports : List OwlProbe.ImportDoc) (c : OwlProbe.Case) (g : Graph) :
+    Except String (Nat × Ontology) := do
+  let start ← iri c.iri
+  let available := (← c.imports.mapM (auxiliary imports)).eraseDups
+  let names := available.map Prod.fst
+  if names.contains start || names.eraseDups.length != names.length then
+    throw "ambiguous document key"
+  let r : Retrieval := {
+    resolve := fun i => if i == start || names.contains i then some i else none
+    load := fun i =>
+      if i == start then some (.ofList (g.prefixBnodes "root_"))
+      else do
+        let text ← available.lookup i
+        let xs ← (OwlProbe.parseDoc "import" i.val text).toOption
+        let n ← names.idxOf? i
+        return .ofList (xs.prefixBnodes s!"source{n}_") }
+  -- Include fuel counts (subject, IRI) pairs. The catalogue is small.
+  match read r ⟨names.length + 1, 256⟩ start with
+  | .error why => throw (reprStr why)
+  | .ok out => return (out.keys.length,out.logical)
+
+/-- Reuse the checked standalone observation when there is no import
+predicate. A listed wrapper alone cannot trigger a retrieval. -/
+def observe (imports : List OwlProbe.ImportDoc) (c : OwlProbe.Case) (g : Graph)
+    (standalone : Option Ontology) : Observation :=
+  if g.any (·.p == Mapping.owlImports) then ⟨"imports",fromWrappers imports c g⟩
+  else ⟨"standalone",match standalone with
+    | some doc => .ok (1,doc)
+    | none => .error "standalone mapping unavailable"⟩
+
+structure Row where
+  iri : String
+  role : String
+  observation : Observation
+
+private def reason (rows : List Row) (c : OwlProbe.Case) (task : Conformance.Task) :
+    Except String Direct.Evidence := do
+  if !c.normSyntax.contains "RDFXML" then throw "no normative RDF/XML"
+  let getDoc (role : String) :=
+    (rows.find? (fun r => r.iri == c.iri && r.role == role)).bind (·.observation.logical)
+  let some p := getDoc "premise" | throw "premise outside mapping fragment"
+  if task.isEntailment then
+    let some q := getDoc (if task == .negative then "nonConclusion" else "conclusion")
+      | throw "goal outside mapping fragment"
+    return Direct.entailment p q
+  return Direct.consistency p
+
+def report (rows : List Row) (cases : List OwlProbe.Case) : IO Unit := do
+  let imported := rows.filter (fun r => r.observation.route == "imports")
+  let accepted := imported.countP (fun r => r.observation.result.isOk)
+  IO.println s!"Checked mapping for {accepted}/{imported.length} import-bearing documents"
+  if imported.length != 14 || accepted < 5 then
+    throw (IO.userError "Unexpected import coverage")
+  let mut score : Conformance.Score := {}
+  let mut approved : Conformance.Score := {}
+  let mut mapped := 0
+  for c in cases do
+    if !(c.semantics.contains "DIRECT" && c.species.contains "DL") then continue
+    for t in Conformance.tasks do
+      if !c.types.contains t.tag then continue
+      let result := reason rows c t
+      if result.isOk then mapped := mapped + 1
+      let answer := result.toOption.bind (·.answer)
+      let outcome := Conformance.assess t ((answer.map Conformance.Answer.definite).getD .unknown)
+      score := score.bump outcome
+      if OwlProbe.statusOf c == "Approved" then approved := approved.bump outcome
+      let row := Json.object [
+        ("iri", .string c.iri), ("id", .string c.id), ("type", .string t.tag),
+        ("status", .string (OwlProbe.statusOf c)), ("expected", .bool t.expected),
+        ("answer", (answer.map Json.bool).getD .null), ("mapped", .bool result.isOk),
+        ("evidence", .string (match result with | .ok e => e.description | .error msg => msg))]
+      IO.println s!"FAMILY-DIRECT {row.toString}"
+  IO.println s!"Family mapping available for {mapped}/{score.total} Direct DL tasks"
+  IO.println (OwlProbe.Checked.summary "FAMILY DIRECT DL" score)
+  IO.println (OwlProbe.Checked.summary "FAMILY DIRECT DL Approved" approved)
+  if score.total != 411 || approved.total != 350 || score.wrong + score.error != 0 then
+    throw (IO.userError "Unexpected family Direct results")
+  if mapped < 365 || score.correct < 169 || approved.correct < 149 then
+    throw (IO.userError "Lost coverage in Direct checks over mapped families")
+
+end OwlFamilyReview
 
 namespace OwlMappingReview
 open L4Factoidal.OWL L4Factoidal.OWL.Struct L4Factoidal.JSON
@@ -84,21 +205,23 @@ private structure Sample where
   iri : String
   role : String
   status : String
+  family : OwlFamilyReview.Observation
   reason : Option String := none
   candidate : Option Ontology := none
   mapped : Option Ontology := none
   old : Option Counts := none
   oldError : Option String := none
 
-private def inspect (c : OwlProbe.Case) (role text : String) : Sample :=
+private def inspect (imports : List OwlProbe.ImportDoc) (c : OwlProbe.Case) (role text : String) : Sample :=
   match OwlProbe.parseDoc role c.iri text with
-  | .error e => { id := c.id, iri := c.iri, role, status := "syntax", reason := some e }
+  | .error e => { id := c.id, iri := c.iri, role, status := "syntax", family := ⟨"syntax",.error e⟩, reason := some e }
   | .ok g =>
     let old := FromRdf.ontologyOfGraph g
     let candidate := Mapping.Document.read g
     let mapped := Mapping.Checked.read g
     let sample : Sample :=
       { id := c.id, iri := c.iri, role, mapped, status := "candidate"
+        family := OwlFamilyReview.observe imports c g mapped
         old := old.toOption.map counts
         oldError := match old with | .error e => some e | .ok _ => none }
     match candidate with
@@ -271,11 +394,13 @@ def review : IO Unit := do
       for (role, text) in [("premise", c.premise), ("conclusion", c.conclusion),
           ("nonConclusion", c.nonConclusion), ("input", c.inputOntology)] do
         if let some source := text then
-          let row := inspect c role source
+          let row := inspect catalogue.imports c role source
+          IO.println s!"FAMILY-UNIT {(row.family.json c role).toString}"
           IO.println s!"MAPPING-UNIT {row.json.toString}"
           rows := rows.push row
   finish rows.toList
   direct rows.toList catalogue.cases
+  OwlFamilyReview.report (rows.toList.map fun s => ⟨s.iri,s.role,s.family⟩) catalogue.cases
 
 end OwlMappingReview
 

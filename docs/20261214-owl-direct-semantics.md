@@ -1,5 +1,10 @@
 # OWL 2 Direct Semantics in Lean, 14 December 2026
 
+For current scores see the [structural results](20261214-owl-structural-results.md)
+and [mapped RDF families](20261214-owl-imports.md). The latter includes
+the conditions for expressing subsumption and instance checking as
+entailment. The earlier counts below record the initial scope.
+
 The [datatype update](20261214-owl-datatype-semantics.md) supersedes
 the earlier structural results. Of 103 Functional-Style DL tasks,
 72 now match for arbitrary maps, 24 more match under stated datatype
@@ -35,6 +40,10 @@ open L4Factoidal.OWL
 #check DS.Context.Consistent
 #check DS.Context.Consequence
 #check DS.Context.Answer
+#check DS.subsumed_iff_entails
+#check DS.instance_iff_entails
+#check DS.SubProperty.iff_entails
+#check DS.anonymous_nominal
 #check DS.FirstEdition.Entails
 #check DS.FirstEdition.keyFree_entails
 ```

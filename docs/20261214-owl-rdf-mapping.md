@@ -6,6 +6,10 @@ ontology without importing a reader, reasoner, editor, byte parser or
 fixture. This is a formal reading of the [2012 Recommendation, §3][rec].
 No W3C endorsement or complete conformance is implied.
 
+The [family measurement](20261214-owl-imports.md) adds import and
+include processing and additional entailment checks. This page records
+the standalone measurements for comparison.
+
 ## Reviewing the definition
 
 ```lean
@@ -134,7 +138,9 @@ for a fixed graph after includes.
    enumerations of the same graph, even on failure. The [chosen
    order][order] is an implementation detail. It preserves blank
    labels within one scope. It does not canonicalise modulo blank-node
-   renaming. Duplicate removal here can take quadratic time.
+   renaming. The client now sorts cached keys before removing adjacent
+   duplicates. `canonical_eq` proves equality to the previous result
+   on every enumeration.
 2. [NamedCheck][named] supplies a proved shortcut for a residual
    containing only IRI subjects and [single-triple matches][bincheck].
    Otherwise the [expression client][echeck] and [axiom client][acheck]
@@ -148,7 +154,8 @@ for a fixed graph after includes.
    of imported declarations. `Checked.populated` connects successful
    reads across a family to the relation above. Its hypotheses require
    an analyzed family, the right graph and exact declaration set for
-   each reachable document. There is no network resolution in this client.
+   each reachable document. [Resolve.read](20261214-owl-imports.md)
+   now constructs these witnesses from a supplied lookup and graph loader.
 4. [Document][candidate] retains the older bounded [expression reader][old]
    and returns candidates without a complete mapping derivation.
    The candidate and checked selections overlap. Neither contains the
@@ -236,8 +243,9 @@ test annotation positions alone. They do not replace the
 
 The comparison retains all 411 tasks selected by Direct semantics and
 DL species, including missing or unsupported inputs. It joins on the
-original case IRI and task kind. No label or test identifier is passed
-to the mapping or reasoning clients.
+original case IRI and task kind. In these standalone runs the readers
+and reasoners receive no test identifier or expected label. The separate
+family fixture adapter uses the case IRI as the root document key.
 
 | Path | Correct | Unknown | Wrong | Correct on 350 Approved tasks |
 |---|---:|---:|---:|---:|
@@ -321,10 +329,10 @@ same 30 previously unbuilt modules. All new mapping modules are reached.
 
 ## Remaining obligations
 
-The family-level theorem still needs a verified resolver, an executable
-include step with fresh blank-node renaming and the correct enumeration
-of imported declarations. The standalone run cannot discharge these
-obligations. The graph-to-ontology theorem is separate from DL eligibility,
+The [family client](20261214-owl-imports.md) now verifies include
+processing, fresh copies, traversal and imported declarations against
+the supplied retrieval results. Agreement with external document
+locations and augmented retrieval is still a caller obligation. The graph-to-ontology theorem is separate from DL eligibility,
 profile conditions and reasoning. A parser refinement is also needed
 between RDF/XML bytes and the input graph. The inverse direction in [§2][rec] also
 needs an independent relation and a precise treatment of permitted
