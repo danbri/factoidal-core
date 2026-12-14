@@ -1,0 +1,600 @@
+name: Browser renderer size diagnostic
+run-name: Browser size 7e814731 vs 11b14350 (diagnostic only)
+
+# Branch-local experiment. These are source/size measurements, not release gates.
+# No dispatch, publish, deployment, release, branch write or downstream trigger.
+on:
+  push:
+    branches: [wip/browser-size-diagnostic-20261214]
+    paths: [.github/workflows/diagnose-browser-size.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-size-pair-7e814731-11b14350
+  cancel-in-progress: false
+
+env:
+  BASELINE_SHA: 7e814731cd8b4588322f1d1a0fb59ee5a2d82a11
+  CANDIDATE_SHA: 11b14350807df4c52249cf35181cca8f9cb4ff13
+  LEAN_PIN: leanprover/lean4:v4.33.1
+  RUNTIME_CACHE_COMMIT: 94e6907c760a19008a3fe9cc1e042369bd8e1c1b
+  RUNTIME_CACHE_FILE: l4wasm-work-cache-v4.33.1.tar.gz
+  RUNTIME_CACHE_SHA256: 485feb38a59a4ffa676ec3e8581dd02b2425c4091320a42f909aac6e0c1ccec3
+
+jobs:
+  paired-renderer:
+    if: github.repository == 'danbri/factoidal-core' && github.ref == 'refs/heads/wip/browser-size-diagnostic-20261214'
+    runs-on: ubuntu-latest
+    # Leave room for setup, two bounded builds and always-run evidence upload.
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    env:
+      LEAN_NUM_THREADS: '1'
+      LEAN_STACK_SIZE_KB: '131072'
+      COMPILE_JOBS: '1'
+      EMCC_CORES: '2'
+      BINARYEN_CORES: '2'
+      EM_COMPILER_WRAPPER: ccache
+      CCACHE_DIR: ${{ runner.temp }}/browser-size-diagnostic/ccache-emcc
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 600M
+      LAB_TESTS: '1'
+
+    steps:
+      - name: Prepare bounded runner and evidence directory
+        run: |
+          set -euo pipefail
+          DIAG_ROOT="$RUNNER_TEMP/browser-size-diagnostic"
+          mkdir -p "$DIAG_ROOT/evidence" "$DIAG_ROOT/configs" "$DIAG_ROOT/bin"
+          printf 'DIAG_ROOT=%s\n' "$DIAG_ROOT" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os, shutil
+          for name in ('GITHUB_WORKSPACE', 'RUNNER_TEMP', 'HOME'):
+              path = os.environ[name]
+              free = shutil.disk_usage(path).free
+              print(f'{name}: {free} free bytes; floor={4 * 1024**3}')
+              if free < 4 * 1024**3:
+                  raise SystemExit(f'Insufficient disk before setup: {path}')
+          PY
+          cat > "$DIAG_ROOT/guard.py" <<'PY'
+          """Own-process guard: 4 GiB address space, 4 GiB disk floor, bounded time."""
+          import argparse, json, os, resource, shutil, signal, subprocess, sys, threading, time
+          from pathlib import Path
+
+          parser = argparse.ArgumentParser()
+          parser.add_argument('--phase', required=True)
+          parser.add_argument('--cwd', required=True)
+          parser.add_argument('--seconds', type=int, required=True)
+          parser.add_argument('command', nargs=argparse.REMAINDER)
+          args = parser.parse_args()
+          command = args.command[1:] if args.command[:1] == ['--'] else args.command
+          if not command:
+              parser.error('missing command')
+          root = Path(os.environ['DIAG_ROOT']) / 'evidence'
+          root.mkdir(parents=True, exist_ok=True)
+          cap = floor = 4 * 1024**3
+          paths = {name: os.environ[name] for name in ('GITHUB_WORKSPACE', 'RUNNER_TEMP', 'HOME')}
+          disk = lambda: {name: shutil.disk_usage(path).free for name, path in paths.items()}
+          began = time.monotonic()
+          receipt = {'phase': args.phase, 'command': command, 'cwd': args.cwd,
+                     'address_space_limit_bytes': cap, 'disk_floor_bytes': floor,
+                     'timeout_seconds': args.seconds, 'disk_before': disk(), 'status': 'running'}
+          receipt_path = root / f'{args.phase}.json'
+          def save():
+              pending = receipt_path.with_suffix('.json.tmp')
+              pending.write_text(json.dumps(receipt, indent=2) + '\n')
+              pending.replace(receipt_path)
+          def limits():
+              resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+          stopping = []
+          def stop_signal(signum, _frame):
+              stopping.append(f'signal-{signum}')
+          signal.signal(signal.SIGTERM, stop_signal)
+          signal.signal(signal.SIGINT, stop_signal)
+          save()
+          code = 125
+          process = None
+          with (root / f'{args.phase}.log').open('w') as log:
+              def report(message):
+                  print(message, flush=True)
+                  log.write(message + '\n')
+                  log.flush()
+              try:
+                  if min(receipt['disk_before'].values()) < floor:
+                      raise RuntimeError('disk floor violated before launch')
+                  process = subprocess.Popen(
+                      command,
+                      cwd=args.cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                      text=True, errors='replace', bufsize=1, start_new_session=True, preexec_fn=limits)
+                  def copy_output():
+                      for line in process.stdout:
+                          log.write(line)
+                          log.flush()
+                          sys.stdout.write(line)
+                          sys.stdout.flush()
+                  reader = threading.Thread(target=copy_output, daemon=True)
+                  reader.start()
+                  heartbeat = began
+                  while process.poll() is None:
+                      now = time.monotonic()
+                      current_disk = disk()
+                      reason = (stopping[0] if stopping else
+                                'disk-floor' if min(current_disk.values()) < floor else
+                                'timeout' if now - began > args.seconds else None)
+                      if reason:
+                          receipt['stop_reason'] = reason
+                          report(f'::error::{args.phase}: stopped for {reason}; this is not a size-gate verdict')
+                          os.killpg(process.pid, signal.SIGTERM)
+                          try:
+                              process.wait(timeout=5)
+                          except subprocess.TimeoutExpired:
+                              os.killpg(process.pid, signal.SIGKILL)
+                          break
+                      if now - heartbeat >= 40:
+                          report(f'{args.phase}: elapsed={int(now - began)}s; minimum_free_bytes={min(current_disk.values())}')
+                          heartbeat = now
+                      time.sleep(2)
+                  raw_code = process.wait()
+                  reader.join(timeout=10)
+                  receipt['process_exit_code'] = raw_code
+                  reason = receipt.get('stop_reason')
+                  code = 124 if reason == 'timeout' else 125 if reason else raw_code if raw_code >= 0 else 128 - raw_code
+              except Exception as error:
+                  receipt['guard_error'] = f'{type(error).__name__}: {error}'
+                  report(f'::error::{args.phase}: {receipt["guard_error"]}')
+                  if process is not None and process.poll() is None:
+                      os.killpg(process.pid, signal.SIGKILL)
+                      process.wait()
+              after = disk()
+              if min(after.values()) < floor:
+                  receipt.setdefault('stop_reason', 'disk-floor-after')
+                  report(f'::error::{args.phase}: free disk is below the 4 GiB floor after the command')
+                  # Preserve an existing command failure; reject a success below the floor.
+                  if code == 0:
+                      code = 125
+              usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+              receipt.update(status='finished', exit_code=code, elapsed_seconds=time.monotonic() - began,
+                             disk_after=after, children_ru_maxrss_kib=usage.ru_maxrss,
+                             children_user_seconds=usage.ru_utime, children_system_seconds=usage.ru_stime)
+              report(f'{args.phase}: exit_code={code}; elapsed_seconds={receipt["elapsed_seconds"]:.1f}')
+          save()
+          raise SystemExit(code)
+          PY
+
+      - name: Check out the exact baseline
+        uses: actions/checkout@v4
+        with:
+          repository: danbri/factoidal-core
+          ref: 7e814731cd8b4588322f1d1a0fb59ee5a2d82a11
+          path: baseline
+          persist-credentials: false
+
+      - name: Check out the exact candidate
+        uses: actions/checkout@v4
+        with:
+          repository: danbri/factoidal-core
+          ref: 11b14350807df4c52249cf35181cca8f9cb4ff13
+          path: candidate
+          persist-credentials: false
+
+      - name: Verify independent source pins and prepare external resource configurations
+        id: sources
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          from pathlib import Path
+          workspace, diag = Path(os.environ['GITHUB_WORKSPACE']), Path(os.environ['DIAG_ROOT'])
+          facts = {}
+          for label, var in (('baseline', 'BASELINE_SHA'), ('candidate', 'CANDIDATE_SHA')):
+              core = workspace / label
+              git = lambda *args: subprocess.check_output(['git', '-C', str(core), *args], text=True).strip()
+              actual, status = git('rev-parse', 'HEAD'), git('status', '--porcelain', '--untracked-files=all')
+              assert actual == os.environ[var], (label, 'wrong HEAD', actual)
+              assert not status, (label, 'source not clean before build', status)
+              subprocess.run(['git', '-C', str(core), 'diff', '--exit-code', 'HEAD', '--'], check=True)
+              pin = (core / 'formal/lean4/lean-toolchain').read_text().strip()
+              assert pin == os.environ['LEAN_PIN'], (label, 'wrong Lean pin', pin)
+              lake = core / 'formal/lean4/lakefile.lean'
+              original = lake.read_text()
+              old = '\npackage l4factoidal\n'
+              new = '\npackage l4factoidal where\n  weakLeanArgs := #["-j1", "-s131072"]\n'
+              assert original.count(old) == 1, (label, 'unexpected Lake package declaration')
+              config = diag / 'configs' / f'{label}.lean'
+              config.write_text(original.replace(old, new, 1))
+              assert config.read_text().replace(new, old, 1) == original
+              files = ('formal/lean4/lean-toolchain', 'formal/lean4/lakefile.lean',
+                       'formal/lean4/Wasm/build-wasm.sh', 'labs/demos/foafnaut/build-web-render.sh',
+                       'tools/binary-budget.py', 'tools/binary-budget.json')
+              facts[label] = {'expected_sha': os.environ[var], 'actual_sha': actual, 'source_clean': True,
+                              'lean_pin': pin, 'external_resource_config': str(config),
+                              'external_resource_config_sha256': hashlib.sha256(config.read_bytes()).hexdigest(),
+                              'source_sha256': {file: hashlib.sha256((core / file).read_bytes()).hexdigest() for file in files}}
+              (diag / 'evidence' / f'{label}.lakefile.resources.lean').write_text(config.read_text())
+          for path in ('formal/lean4/Wasm/build-wasm.sh', 'tools/binary-budget.py', 'tools/binary-budget.json'):
+              assert facts['baseline']['source_sha256'][path] == facts['candidate']['source_sha256'][path], path
+          (diag / 'evidence' / 'sources-before.json').write_text(json.dumps(facts, indent=2) + '\n')
+          print(json.dumps(facts, indent=2))
+          PY
+
+      - name: Install elan with no default toolchain
+        run: |
+          set -euo pipefail
+          python3 "$DIAG_ROOT/guard.py" --phase setup-elan --cwd "$GITHUB_WORKSPACE" --seconds 600 -- \
+            bash -euo pipefail -c 'curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none'
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Caches are repository-scoped. The first core run may miss even when the
+      # external builds repository is warm. There is deliberately no .lake reuse.
+      - name: Restore any core-repository Emscripten SDK cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/emsdk
+          key: emsdk-6.0.8-${{ runner.os }}
+
+      - name: Install the existing host build tools
+        run: |
+          set -euo pipefail
+          python3 "$DIAG_ROOT/guard.py" --phase setup-host-tools --cwd "$GITHUB_WORKSPACE" --seconds 900 -- \
+            bash -euo pipefail -c 'sudo apt-get update && sudo apt-get install -y libuv1-dev ccache brotli'
+
+      - name: Install the pinned Lean and Emscripten toolchains
+        id: tools
+        run: |
+          set -euo pipefail
+          python3 "$DIAG_ROOT/guard.py" --phase setup-lean --cwd "$GITHUB_WORKSPACE/baseline/formal/lean4" --seconds 1200 -- \
+            elan toolchain install "$LEAN_PIN"
+          python3 "$DIAG_ROOT/guard.py" --phase setup-emsdk --cwd "$GITHUB_WORKSPACE" --seconds 1200 -- \
+            bash -euo pipefail -c '
+              if [ ! -x "$HOME/emsdk/emsdk" ]; then
+                git clone --depth 1 https://github.com/emscripten-core/emsdk "$HOME/emsdk"
+              fi
+              "$HOME/emsdk/emsdk" install 6.0.8
+              "$HOME/emsdk/emsdk" activate 6.0.8
+            '
+          source "$HOME/emsdk/emsdk_env.sh"
+          DIAG_REAL_LEAN=$(cd "$GITHUB_WORKSPACE/baseline/formal/lean4" && elan which lean)
+          DIAG_REAL_LAKE=$(cd "$GITHUB_WORKSPACE/baseline/formal/lean4" && elan which lake)
+          test -x "$DIAG_REAL_LEAN" && test -x "$DIAG_REAL_LAKE"
+          {
+            printf 'DIAG_REAL_LEAN=%s\nDIAG_REAL_LAKE=%s\n' "$DIAG_REAL_LEAN" "$DIAG_REAL_LAKE"
+            printf 'ELAN_TOOLCHAIN=%s\n' "$LEAN_PIN"
+          } >> "$GITHUB_ENV"
+          {
+            "$DIAG_REAL_LEAN" --version
+            "$DIAG_REAL_LEAN" --githash
+            "$DIAG_REAL_LAKE" --version
+            emcc --version
+            node --version
+            deno --version
+            brotli --version
+            git -C "$HOME/emsdk" rev-parse HEAD
+            sha256sum "$DIAG_REAL_LEAN" "$DIAG_REAL_LAKE"
+          } | tee "$DIAG_ROOT/evidence/tool-versions.txt"
+          emcc --version | sed -n '1p' | grep -F '6.0.8'
+          "$DIAG_REAL_LEAN" --version | grep -F 'version 4.33.1'
+          cat > "$DIAG_ROOT/bin/lean" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec env LEAN_NUM_THREADS=1 LEAN_STACK_SIZE_KB=131072 "$DIAG_REAL_LEAN" -j1 -s131072 "$@"
+          SH
+          cat > "$DIAG_ROOT/bin/lake" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          test "$PWD" = "$DIAG_CORE/formal/lean4"
+          exec env LEAN_NUM_THREADS=1 LEAN_STACK_SIZE_KB=131072 "$DIAG_REAL_LAKE" --file "$DIAG_LAKEFILE" "$@"
+          SH
+          chmod +x "$DIAG_ROOT/bin/lean" "$DIAG_ROOT/bin/lake"
+          echo "$DIAG_ROOT/bin" >> "$GITHUB_PATH"
+
+      - name: Restore any core-repository Emscripten object cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/browser-size-diagnostic/ccache-emcc
+          key: ccache-emcc-6.0.8-${{ runner.os }}-${{ hashFiles('baseline/formal/lean4/lean-toolchain') }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-emcc-6.0.8-${{ runner.os }}-${{ hashFiles('baseline/formal/lean4/lean-toolchain') }}-
+
+      - name: Restore the checksum-pinned public runtime cache
+        id: cache
+        run: |
+          set -euo pipefail
+          python3 "$DIAG_ROOT/guard.py" --phase restore-runtime --cwd "$RUNNER_TEMP" --seconds 600 -- \
+            bash -euo pipefail -c '
+              archive="$DIAG_ROOT/$RUNTIME_CACHE_FILE"
+              curl --fail --location --retry 3 \
+                "https://raw.githubusercontent.com/danbri/factoidal-builds/$RUNTIME_CACHE_COMMIT/$RUNTIME_CACHE_FILE" \
+                --output "$archive"
+              printf "%s  %s\n" "$RUNTIME_CACHE_SHA256" "$archive" | sha256sum --check
+              test ! -e "$RUNNER_TEMP/l4wasm-work"
+              tar -xzf "$archive" -C "$RUNNER_TEMP"
+              test -s "$RUNNER_TEMP/l4wasm-work/core-obj/Init.o"
+              printf "commit=%s\narchive=%s\nsha256=%s\nbytes=%s\n" \
+                "$RUNTIME_CACHE_COMMIT" "$RUNTIME_CACHE_FILE" "$RUNTIME_CACHE_SHA256" "$(stat -c %s "$archive")" \
+                > "$DIAG_ROOT/evidence/runtime-cache.txt"
+            '
+          printf 'FACTOIDAL_WASM_RUNTIME_CACHE=%s\n' "$RUNNER_TEMP/l4wasm-work" >> "$GITHUB_ENV"
+
+      - name: Verify and bootstrap only the existing Lean runtime
+        id: runtime
+        env:
+          L4_WASM_RUNTIME_ONLY: '1'
+        run: |
+          set -euo pipefail
+          source "$HOME/emsdk/emsdk_env.sh"
+          export DIAG_CORE="$GITHUB_WORKSPACE/baseline"
+          export DIAG_LAKEFILE="$DIAG_ROOT/configs/baseline.lean"
+          # The unchanged bootstrap contains its own bounded xargs -P8 loops
+          # and absolute Lean calls. They inherit the stack environment and
+          # address-space cap; the PATH Lean shim does not wrap those calls.
+          python3 "$DIAG_ROOT/guard.py" --phase runtime --cwd "$DIAG_CORE/formal/lean4" --seconds 1800 -- \
+            bash Wasm/build-wasm.sh "$FACTOIDAL_WASM_RUNTIME_CACHE"
+
+      - name: Build exact baseline and retain the original exit code
+        id: baseline
+        run: |
+          set -euo pipefail
+          source "$HOME/emsdk/emsdk_env.sh"
+          export DIAG_CORE="$GITHUB_WORKSPACE/baseline"
+          export DIAG_LAKEFILE="$DIAG_ROOT/configs/baseline.lean"
+          export CCACHE_BASEDIR="$DIAG_CORE"
+          # Direct browser build: main's separate SVG build fails before the
+          # browser is reached. No baseline source or gate is altered here.
+          python3 "$DIAG_ROOT/guard.py" --phase baseline --cwd "$DIAG_CORE/formal/lean4" --seconds 7200 -- \
+            bash "$DIAG_CORE/labs/demos/foafnaut/build-web-render.sh" --wasm
+
+      - name: Build exact candidate even if the baseline failed
+        id: candidate
+        if: ${{ !cancelled() && steps.sources.outcome == 'success' && steps.tools.outcome == 'success' && steps.cache.outcome == 'success' && steps.runtime.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          source "$HOME/emsdk/emsdk_env.sh"
+          export DIAG_CORE="$GITHUB_WORKSPACE/candidate"
+          export DIAG_LAKEFILE="$DIAG_ROOT/configs/candidate.lean"
+          export CCACHE_BASEDIR="$DIAG_CORE"
+          # No continue-on-error: a size/build failure stays a red step and job.
+          python3 "$DIAG_ROOT/guard.py" --phase candidate --cwd "$DIAG_CORE/formal/lean4" --seconds 7200 -- \
+            bash "$DIAG_CORE/labs/demos/foafnaut/build-web-render.sh" --wasm
+
+      - name: Collect immutable Wasm sections, size facts, maps and source status
+        if: always()
+        env:
+          BASELINE_STEP_OUTCOME: ${{ steps.baseline.outcome }}
+          CANDIDATE_STEP_OUTCOME: ${{ steps.candidate.outcome }}
+          RUNTIME_STEP_OUTCOME: ${{ steps.runtime.outcome }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, re, shutil, subprocess
+          from pathlib import Path
+
+          workspace = Path(os.environ['GITHUB_WORKSPACE'])
+          diag = Path(os.environ.get('DIAG_ROOT', str(Path(os.environ['RUNNER_TEMP']) / 'browser-size-diagnostic')))
+          out = diag / 'evidence'
+          out.mkdir(parents=True, exist_ok=True)
+          errors = []
+          labels = (('baseline', 'BASELINE_SHA'), ('candidate', 'CANDIDATE_SHA'))
+          def digest(path):
+              h = hashlib.sha256()
+              with path.open('rb') as stream:
+                  for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+                      h.update(chunk)
+              return h.hexdigest()
+          def read_json(path):
+              if not path.is_file():
+                  return None
+              try:
+                  return json.loads(path.read_text())
+              except (OSError, ValueError) as error:
+                  errors.append(f'Cannot read {path.name}: {error}')
+                  return None
+          def leb_u32(data, offset, end):
+              value = 0
+              for count in range(5):
+                  if offset >= end:
+                      raise ValueError('truncated unsigned LEB128')
+                  byte = data[offset]
+                  offset += 1
+                  value |= (byte & 0x7f) << (7 * count)
+                  if not byte & 0x80:
+                      if value > 0xffffffff:
+                          raise ValueError('unsigned LEB128 exceeds u32')
+                      return value, offset
+              raise ValueError('unsigned LEB128 exceeds five bytes')
+          def wasm_sections(path):
+              # Immutable read only: no strip, rewrite, optimiser or runtime.
+              data = path.read_bytes()
+              if data[:8] != b'\0asm\x01\0\0\0':
+                  raise ValueError('not a version-1 Wasm binary')
+              names = {0: 'custom', 1: 'type', 2: 'import', 3: 'function', 4: 'table',
+                       5: 'memory', 6: 'global', 7: 'export', 8: 'start', 9: 'element',
+                       10: 'code', 11: 'data', 12: 'data_count', 13: 'tag'}
+              sections, offset = [], 8
+              while offset < len(data):
+                  start = offset
+                  section_id = data[offset]
+                  payload_bytes, payload_start = leb_u32(data, offset + 1, len(data))
+                  end = payload_start + payload_bytes
+                  if end > len(data):
+                      raise ValueError(f'section at {start} extends beyond EOF')
+                  entry = {'section_id': section_id, 'section_name': names.get(section_id, 'unknown'),
+                           'file_offset': start, 'payload_offset': payload_start,
+                           'payload_bytes': payload_bytes, 'header_bytes': payload_start - start,
+                           'total_bytes': end - start}
+                  if section_id == 0:
+                      name_bytes, name_start = leb_u32(data, payload_start, end)
+                      if name_start + name_bytes > end:
+                          raise ValueError('custom-section name extends beyond section')
+                      entry['custom_name'] = data[name_start:name_start + name_bytes].decode('utf-8', errors='strict')
+                  sections.append(entry)
+                  offset = end
+              assert 8 + sum(item['total_bytes'] for item in sections) == len(data)
+              return {'format': 'wasm-section-inventory-v1', 'file_bytes': len(data),
+                      'file_header_bytes': 8, 'sections': sections,
+                      'scope': 'Section framing and names only; no semantic validation or mutation.'}
+
+          facts = {'scope': 'Paired exact-source browser build/size diagnostic; not full release or merge gates.',
+                   'runtime_step_outcome': os.environ['RUNTIME_STEP_OUTCOME'],
+                   'baseline_map_policy': 'Exact baseline source; no map flag injected. Missing baseline map is expected.',
+                   'map_scope': 'Candidate linker map precedes wasm-opt; final section inventory is from final on-disk Wasm.',
+                   'limits': {'process_address_space_bytes': 4 * 1024**3, 'free_disk_floor_bytes': 4 * 1024**3},
+                   'revisions': {}}
+          before = read_json(out / 'sources-before.json') or {}
+          for label, var in labels:
+              core = workspace / label
+              build = core / 'labs/demos/foafnaut/.build/web-render'
+              dest = out / label
+              dest.mkdir(exist_ok=True)
+              result = {'expected_sha': os.environ[var], 'step_outcome': os.environ[label.upper() + '_STEP_OUTCOME'],
+                        'phase': read_json(out / f'{label}.json'), 'source_before': before.get(label),
+                        'budget_receipts': [], 'map_present': False,
+                        'binary_artifact': f'browser-size-{label}-binaries-{os.environ["GITHUB_RUN_ID"]}'}
+              try:
+                  actual = subprocess.check_output(['git', '-C', str(core), 'rev-parse', 'HEAD'], text=True).strip()
+                  status = subprocess.check_output(['git', '-C', str(core), 'status', '--porcelain', '--untracked-files=all'], text=True).strip()
+                  result.update(actual_sha_after=actual, source_status_after=status,
+                                source_clean_after=not status and actual == os.environ[var])
+                  if not result['source_clean_after']:
+                      errors.append(f'{label}: pinned source changed during build')
+              except Exception as error:
+                  result['source_check_error'] = str(error)
+                  errors.append(f'{label}: source check unavailable: {error}')
+              log = out / f'{label}.log'
+              for line in log.read_text(errors='replace').splitlines() if log.is_file() else []:
+                  match = re.match(r'^(ok|FAIL|note) (web-render\.wasm(?:\.br)?): (.*)$', line)
+                  if match:
+                      fields = dict(re.findall(r'(\w+)=([^\s]+)', match.group(3)))
+                      result['budget_receipts'].append({'status': match.group(1), 'artifact': match.group(2),
+                                                       'fields': fields, 'original_line': line})
+              wasm = build / 'engines/web-render.wasm'
+              if wasm.is_file():
+                  result['wasm'] = {'bytes': wasm.stat().st_size, 'sha256': digest(wasm)}
+                  try:
+                      inventory = wasm_sections(wasm)
+                      (dest / 'wasm-sections.json').write_text(json.dumps(inventory, indent=2) + '\n')
+                      result['wasm']['section_inventory'] = f'{label}/wasm-sections.json'
+                      result['wasm']['section_inventory_ok'] = True
+                  except Exception as error:
+                      result['wasm']['section_inventory_error'] = str(error)
+                      errors.append(f'{label}: Wasm section inventory failed: {error}')
+                  assert digest(wasm) == result['wasm']['sha256'], 'Wasm changed while inventory was read'
+              else:
+                  result['wasm'] = None
+              glue = build / 'engines/web-render.mjs'
+              result['mjs'] = {'bytes': glue.stat().st_size, 'sha256': digest(glue)} if glue.is_file() else None
+              for relative in ('engines/web-render.map', 'engine-build.txt', 'hygiene.json',
+                               'source-witness.json', 'runtime-path.txt', 'runtime-object-witness.txt',
+                               'compile-commands.txt'):
+                  source = build / relative
+                  if source.is_file():
+                      shutil.copy2(source, dest / source.name)
+                      if relative.endswith('.map'):
+                          result.update(map_present=True, map_bytes=source.stat().st_size, map_sha256=digest(source))
+              facts['revisions'][label] = result
+          facts['evidence_errors'] = errors
+          for name in ('GITHUB_WORKSPACE', 'RUNNER_TEMP', 'HOME'):
+              facts.setdefault('disk_free_after', {})[name] = shutil.disk_usage(os.environ[name]).free
+          measurements = {}
+          for label, _ in labels:
+              revision = facts['revisions'][label]
+              measurements[label] = {r['artifact']: int(r['fields']['measured_bytes'])
+                                     for r in revision['budget_receipts'] if 'measured_bytes' in r['fields']}
+          facts['candidate_minus_baseline'] = {}
+          for artifact in ('web-render.wasm', 'web-render.wasm.br'):
+              if artifact in measurements['baseline'] and artifact in measurements['candidate']:
+                  base, candidate = measurements['baseline'][artifact], measurements['candidate'][artifact]
+                  facts['candidate_minus_baseline'][artifact] = {'bytes': candidate - base,
+                                                                'percent': 100 * (candidate / base - 1)}
+          (out / 'paired-size-facts.json').write_text(json.dumps(facts, indent=2) + '\n')
+          summary = ['## Paired browser size diagnostic', '',
+                     'Exact source builds only. Original script failures remain red. Missing measurements are not passes.', '',
+                     '| Revision | Browser step | Script exit | Raw bytes | Brotli q11 bytes | Source clean after |',
+                     '| --- | --- | ---: | ---: | ---: | --- |']
+          for label, _ in labels:
+              result = facts['revisions'][label]
+              phase = result['phase'] or {}
+              values = measurements[label]
+              raw = values.get('web-render.wasm', (result.get('wasm') or {}).get('bytes', 'not measured'))
+              compressed = values.get('web-render.wasm.br', 'not measured')
+              summary.append(f'| {label} `{result["expected_sha"][:12]}` | {result["step_outcome"]} | '
+                             f'{phase.get("exit_code", "not run")} | {raw} | {compressed} | {result.get("source_clean_after", False)} |')
+          summary += ['', 'Budget verdicts (verbatim original receipts):', '']
+          for label, _ in labels:
+              receipts = facts['revisions'][label]['budget_receipts']
+              if receipts:
+                  summary += [f'- **{label}:** ' + r['original_line'] for r in receipts]
+              else:
+                  summary += [f'- **{label}:** budget check not reached']
+          summary += ['', 'Paired deltas: ' + json.dumps(facts['candidate_minus_baseline']), '',
+                      'The baseline has no injected map. Candidate maps describe the link before wasm-opt; '
+                      'section JSON inventories the immutable final binary, including custom-section names. '
+                      'Generated build metadata includes a revision/time stamp, so tiny deltas need that qualification.', '',
+                      'Each original web-render.wasm/web-render.mjs pair is retained in a separately named '
+                      'diagnostic artifact. JSON records both hashes; no release/pointer/publication step runs.', '',
+                      'The SDK/runtime and up to 600 MB of ccache are shared; each source tree has a fresh Lean build. '
+                      'Cold caches, timeout, disk-floor or 4 GiB address-space failures can prevent a measurement.']
+          if errors:
+              summary += ['', 'Evidence errors:'] + [f'- {error}' for error in errors]
+          rendered = '\n'.join(summary) + '\n'
+          (out / 'summary.md').write_text(rendered)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
+              stream.write(rendered)
+          print(rendered)
+          raise SystemExit(1 if errors else 0)
+          PY
+
+      - name: Retain cache statistics separately from build verdicts
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/browser-size-diagnostic/evidence"
+          if command -v ccache >/dev/null; then
+            ccache -s > "$RUNNER_TEMP/browser-size-diagnostic/evidence/ccache-stats.txt" 2>&1
+          else
+            printf 'ccache was not installed; build setup did not complete.\n' \
+              > "$RUNNER_TEMP/browser-size-diagnostic/evidence/ccache-stats.txt"
+          fi
+
+      - name: Always upload diagnostic evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-size-pair-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/browser-size-diagnostic/evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Retain baseline binaries as diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-size-baseline-binaries-${{ github.run_id }}
+          path: |
+            ${{ github.workspace }}/baseline/labs/demos/foafnaut/.build/web-render/engines/web-render.wasm
+            ${{ github.workspace }}/baseline/labs/demos/foafnaut/.build/web-render/engines/web-render.mjs
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Retain candidate binaries as diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-size-candidate-binaries-${{ github.run_id }}
+          path: |
+            ${{ github.workspace }}/candidate/labs/demos/foafnaut/.build/web-render/engines/web-render.wasm
+            ${{ github.workspace }}/candidate/labs/demos/foafnaut/.build/web-render/engines/web-render.mjs
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
