@@ -139,6 +139,116 @@ def spaceLike (dom : Dom) (styles : Array Computed) : Nat → Nat → Bool
       (inFlowKids dom styles id).all (spaceLike dom styles fuel)
     else false
 
+/-- One depth step: invalid nodes refuse; space-like tokens have no pending
+children; groups supply their existing in-flow children. -/
+private def spaceLikeChildren (dom : Dom) (styles : Array Computed) (id : Nat) :
+    Option (List Nat) :=
+  let n := dom.get id
+  if !isMath n then none
+  else if n.lname == "mtext" || n.lname == "mspace" then some []
+  else if groupingNames.contains n.lname || n.lname == "mpadded" then
+    some (inFlowKids dom styles id).toList
+  else none
+
+/-- Kind: model linkage. Says: the original verdict at positive fuel is
+one classification followed by the original verdict on all pending children.
+Does not say: that the DOM is well-formed or that traversal is cheap. -/
+private theorem spaceLike_step (dom : Dom) (styles : Array Computed) (fuel id : Nat) :
+    spaceLike dom styles (fuel + 1) id =
+      (match spaceLikeChildren dom styles id with
+       | none => false
+       | some kids => kids.all (spaceLike dom styles fuel)) := by
+  by_cases hm : isMath (dom.get id) = true
+  · by_cases ht : ((dom.get id).lname == "mtext" || (dom.get id).lname == "mspace") = true
+    · simp [spaceLike, spaceLikeChildren, hm, ht]
+    · by_cases hmem : (dom.get id).lname ∈ groupingNames <;>
+        by_cases hpad : (dom.get id).lname = "mpadded" <;>
+        simp [spaceLike, spaceLikeChildren, hm, ht, hmem, hpad, Array.all_toList]
+  · simp [spaceLike, spaceLikeChildren, hm]
+
+/-- Kind: list model. Says: collecting all one-level child lists with Option.mapM
+preserves the conjunction of positive-fuel verdicts, including refusal.
+Does not say: that breadth-first and depth-first evaluation have the same cost. -/
+private theorem spaceLike_layer (dom : Dom) (styles : Array Computed) (fuel : Nat)
+    (ids : List Nat) :
+    ids.all (spaceLike dom styles (fuel + 1)) =
+      (match ids.mapM (spaceLikeChildren dom styles) with
+       | none => false
+       | some rows => rows.flatten.all (spaceLike dom styles fuel)) := by
+  induction ids with
+  | nil => rfl
+  | cons id rest ih =>
+      simp only [List.all_cons]
+      rw [spaceLike_step, ih]
+      cases h : spaceLikeChildren dom styles id <;>
+        cases hr : rest.mapM (spaceLikeChildren dom styles) <;>
+        simp [List.mapM_cons, h, hr, List.flatten_cons, List.all_append]
+
+/-- Kind: list model. Says: duplicate node identifiers do not change a Boolean
+universal verdict. Does not say: that deduplication preserves visitation traces. -/
+private theorem spaceLike_all_eraseDups (ids : List Nat) (p : Nat → Bool) :
+    ids.eraseDups.all p = ids.all p := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.all_eq_true, List.mem_eraseDups]
+
+/-- Evaluate one whole depth at a time. The recursive call is a tail call
+on the remaining depth; no recursive call is passed into a list combinator.
+Deduplication avoids expanding the same node twice at the same depth,
+even when the graph has shared children. It is not a claim of linear cost. -/
+private def spaceLikeFrontier (children : Nat → Option (List Nat)) : Nat → List Nat → Bool
+  | 0, ids => ids.isEmpty
+  | _ + 1, [] => true
+  | fuel + 1, id :: rest =>
+      match (id :: rest).mapM children with
+      | none => false
+      | some rows => spaceLikeFrontier children fuel rows.flatten.eraseDups
+
+/-- Kind: model refinement. Says: the frontier loop returns the conjunction
+of the original verdicts on the pending nodes at the same depth fuel.
+Does not say: equality of diagnostic traces, allocations or native timings. -/
+private theorem spaceLike_frontier_eq (dom : Dom) (styles : Array Computed)
+    (fuel : Nat) (ids : List Nat) :
+    spaceLikeFrontier (spaceLikeChildren dom styles) fuel ids =
+      ids.all (spaceLike dom styles fuel) := by
+  induction fuel generalizing ids with
+  | zero => cases ids <;> rfl
+  | succ fuel ih =>
+      cases ids with
+      | nil => rfl
+      | cons id rest =>
+          rw [spaceLikeFrontier, spaceLike_layer]
+          cases h : (id :: rest).mapM (spaceLikeChildren dom styles) <;>
+            simp [h, ih, spaceLike_all_eraseDups]
+
+/-- The compiled entry point uses the frontier loop; the original function
+remains the specification for proofs. -/
+def spaceLikeFast (dom : Dom) (styles : Array Computed) (fuel id : Nat) : Bool :=
+  spaceLikeFrontier (spaceLikeChildren dom styles) fuel [id]
+
+/-- Kind: compiler refinement. Says: the two public functions have equal
+Boolean results for all inputs. Does not say: that the compiler applied the
+replacement, that a malformed DOM has no diagnostics, or that the layout is
+fully conformant. The compiled replacement-reach audit is separately required. -/
+@[csimp] theorem spaceLike_eq_fast : @spaceLike = @spaceLikeFast := by
+  funext dom styles fuel id
+  simpa [spaceLikeFast] using (spaceLike_frontier_eq dom styles fuel [id]).symm
+
+#print axioms spaceLike_step
+#print axioms spaceLike_layer
+#print axioms spaceLike_all_eraseDups
+#print axioms spaceLike_frontier_eq
+#print axioms spaceLike_eq_fast
+
+-- Closed guards on the same frontier used by the compiled entry point.
+#guard spaceLikeFrontier (fun _ => some []) 0 []
+#guard !(spaceLikeFrontier (fun _ => some []) 0 [0])
+#guard spaceLikeFrontier (fun _ => some []) 1 [0]
+#guard !(spaceLikeFrontier (fun _ => none) 1 [0])
+#guard !(spaceLikeFrontier (fun id => some [id]) 32 [0])
+#guard spaceLikeFrontier (fun id => if id == 0 then some [1, 1] else some []) 2 [0]
+#guard !(spaceLikeFrontier (fun id => if id == 0 then some [1, 2] else
+    if id == 1 then some [] else none) 2 [0])
+
 /-- The core operator of an embellished operator (§3.2.4.1), or `none` when `id` is not one. -/
 def coreOperator (dom : Dom) (styles : Array Computed) : Nat → Nat → Option Nat
   | 0, _ => none

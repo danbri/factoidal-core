@@ -97,7 +97,8 @@ jobs:
           set -euo pipefail
           printf 'cc95a62e125486d2de9a28cb5fc61c098b955aa22c2dd0b3dc0b19f2df770425  scripts/differential/package-lock.json\n' | sha256sum --check
           npm ci --prefix scripts/differential --ignore-scripts --no-audit --no-fund
-          npm install --prefix scripts/eels --ignore-scripts --no-audit --no-fund
+          printf '2f5caf7dd31ee1d2b36290788e509110955005c28302ed0f038dadbc2bf6c6c7  scripts/eels/package-lock.json\n' | sha256sum --check
+          npm ci --prefix scripts/eels --ignore-scripts --no-audit --no-fund
           printf '2f5caf7dd31ee1d2b36290788e509110955005c28302ed0f038dadbc2bf6c6c7  scripts/eels/package-lock.json\n' | sha256sum --check
       - name: Retain the independent fee and balance oracle and EthereumJS frame comparisons
         working-directory: formal/lean4/evm-cleanroom

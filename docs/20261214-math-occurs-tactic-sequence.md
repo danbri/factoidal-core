@@ -1,0 +1,9 @@
+# Occurrence traversal termination tactic repair — 14 December 2026
+
+Landing tracker [#1085](https://github.com/danbri/factoidal-core/issues/1085#issuecomment-7687060730), parent [#1681](https://github.com/danbri/factoidal-core/pull/1681) at `a2a55ce515858f884ad1719a8e0e4104f32da1c0`.
+
+[Actual full corpus job](https://github.com/danbri/factoidal-core/actions/runs/49203006547/job/151364697165) failed at Solve.lean:95 and :148 ("No goals to be solved"). Four dependent axiom reports contain sorryAx; reject them. The last compiling accumulator candidate #1680 still has ten compiled recursion findings.
+
+Source change `651d15160e06cf477b5c68bb5924606f5565a4cd`, Solve.lean blob `389e8c3292d031b7e5890d16444a29770eb3d4cc`. Only the two identical decreasing_by blocks changed: sequence simplification and intermediate applications using goal-distributing tactic combinators. The executable equations, sizeOf termination measures, eight candidate theorem statements, six guards and original specifications are identical. Exact source readback verified, with the reverse substitution reproducing the parent byte-for-byte. This is source comparison, not kernel verification. The previous [abstract model](20261214-math-occurs-worklist.md) remains applicable because executable equations did not change; its historical 83,888 comparisons and four detected mutations are not fresh results or Lean proof evidence.
+
+Required next evidence: clean compilation, all eight actual axiom reports, compiled recursion/replacement reach, native stack and peak memory, retained regression suites. Native performance has not been measured. The local environment has no Lean, Lake or Codex and cannot resolve github.com for a checkout; shared Mac coordination log and premerge unavailable. No shared build dispatch or main merge is authorised by this source result. No protocol or dependency change, gate relaxation or release.
