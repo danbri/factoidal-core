@@ -4,6 +4,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * StructuralSpec describes syntax trees, ontology sets and imports.
 * StructuralEquivalence gives recursive UML identities.
 * StructuralArity checks multiplicities at every structural node.
+* DLImports combines source, typing and global restrictions for each
+  resolved imports closure. See Struct.DL.Family.Conditions.
 * DirectSemantics interprets structural objects over arbitrary domains.
 * DirectSpec is the smaller named object fragment.
 * DirectImports gives a single model condition over an imports closure.
@@ -19,6 +21,7 @@ parser, document representation, proof search, API or test scorer.
 -/
 import L4Factoidal.OWL.StructuralSpec
 import L4Factoidal.OWL.StructuralArity
+import L4Factoidal.OWL.DLImports
 import L4Factoidal.OWL.DirectSemantics
 import L4Factoidal.OWL.DirectImports
 import L4Factoidal.OWL.RdfBased.Conditions
