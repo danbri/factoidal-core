@@ -96,11 +96,11 @@ private inductive DimJob where
   | visit (e : Expr)
   | finish (fn : String) (args : List Expr)
 
-private def dimJobWeight : DimJob → Nat
+private noncomputable def dimJobWeight : DimJob → Nat
   | .visit e => 2 * sizeOf e + 1
   | .finish _ _ => 1
 
-private def dimWeight : List DimJob → Nat
+private noncomputable def dimWeight : List DimJob → Nat
   | [] => 0
   | j :: js => dimJobWeight j + dimWeight js
 
@@ -212,19 +212,23 @@ Says: the original application uses the same ordered argument dimensions.
 Does not say: that the mathematical rules cover every unit convention. -/
 private theorem dimOf_app_eq (u : String → Option Dim) (fn : String) (args : List Expr) :
     dimOf u (.app fn args) = dimApply fn args (args.mapM (dimOf u)) := by
-  rw [dimOf] <;> rfl
+  conv =>
+    lhs
+    unfold dimOf
+  rfl
 
 /-- Kind: refusal.
 Says: a refused argument list cannot give a dimension through any operator.
 Does not say: that a successful argument list always gives a dimension. -/
 private theorem dimApply_none (fn : String) (args : List Expr) :
     dimApply fn args none = none := by
+  delta dimApply
   cases args with
-  | nil => simp [dimApply, sameDim]
+  | nil => simp [sameDim]
   | cons a as =>
     cases as with
-    | nil => simp [dimApply, sameDim]
-    | cons b bs => cases bs <;> cases b <;> simp [dimApply, sameDim]
+    | nil => simp [sameDim]
+    | cons b bs => cases bs <;> cases b <;> simp [sameDim]
 
 /-- Kind: result shape.
 Says: a successful argument traversal yields one dimension per argument.
