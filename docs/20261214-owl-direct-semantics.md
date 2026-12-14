@@ -1,5 +1,10 @@
 # OWL 2 Direct Semantics in Lean, 14 December 2026
 
+The [datatype update](20261214-owl-datatype-semantics.md) supersedes
+the earlier structural results. Of 103 Functional-Style DL tasks,
+72 now match for arbitrary maps, 24 more match under stated datatype
+laws and seven remain unknown. The checked RDF/XML API is unchanged.
+
 The [structural conditions guide](20261214-owl-dl-conditions.md)
 covers the subsequent work on datatype names, entity typing, import
 resolution and all five groups of OWL 2 DL global restrictions.

@@ -1,5 +1,10 @@
 # OWL 2 DL structural conditions, 14 December 2026
 
+The [datatype update](20261214-owl-datatype-semantics.md) supersedes
+the earlier structural results. Of 103 Functional-Style DL tasks,
+72 now match for arbitrary maps, 24 more match under stated datatype
+laws and seven remain unknown. The checked RDF/XML API is unchanged.
+
 An ontology can be a well-formed OWL 2 DL input and have no model.
 A classifier can also accept an invalid input. Treat the structural
 requirements, the truth conditions and a particular tool's answers as

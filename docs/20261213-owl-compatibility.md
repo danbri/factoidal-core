@@ -1,5 +1,10 @@
 # OWL compatibility evidence, 13 December 2026
 
+The [datatype update](20261214-owl-datatype-semantics.md) supersedes
+the earlier structural results. Of 103 Functional-Style DL tasks,
+72 now match for arbitrary maps, 24 more match under stated datatype
+laws and seven remain unknown. The checked RDF/XML API is unchanged.
+
 The [14 December follow-up](20261214-owl-direct-semantics.md) reproduces
 the checked API result and separately tests the structural semantics on
 the 103 Direct DL units with normative Functional-Style Syntax.
