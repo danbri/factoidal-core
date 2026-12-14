@@ -42,6 +42,22 @@ def eNeg (a : Expr) : Expr := .app "minus" [a]
     number. -/
 def diffUnknown (e : Expr) : Expr := .app "diff_unsupported" [e]
 
+/-- Kind: termination.
+Says: a row selected from a matrix is strictly smaller than that matrix.
+Does not say: that symbolic differentiation has a fixed resource bound. -/
+private theorem rowSize_lt (row : List Expr) (rows : List (List Expr))
+    (h : row ∈ rows) : sizeOf row < sizeOf (.mat rows : Expr) := by
+  have hs : sizeOf row < sizeOf rows := by
+    induction rows with
+    | nil => simp at h
+    | cons r rs ih =>
+      simp only [List.mem_cons] at h
+      rcases h with rfl | h
+      · simp <;> omega
+      · have ht := ih h
+        simp <;> omega
+  simp <;> omega
+
 mutual
 
 def diff (x : String) : Expr → Expr
@@ -53,7 +69,9 @@ def diff (x : String) : Expr → Expr
   -- reading, and it is the only one this module can state without
   -- deciding what the term denotes. The shape is preserved.
   | .vec xs  => .vec (diffList x xs)
-  | .mat rws => .mat (rws.map (fun row => diffList x row))
+  | .mat rws => .mat (rws.attach.map (fun row =>
+      have hrow := rowSize_lt row.val rws row.property
+      diffList x row.val))
   | .app "plus" args => .app "plus" (diffList x args)
   | .app "minus" args =>
       (match args with
@@ -113,10 +131,12 @@ def diff (x : String) : Expr → Expr
        | [a] => .app "divide" [diff x a, ePow (.app "cos" [a]) (.int 2)]
        | _   => diffUnknown (.app "tan" args))
   | .app fn args => diffUnknown (.app fn args)
+termination_by e => sizeOf e
 
 def diffList (x : String) : List Expr → List Expr
   | []     => []
   | h :: t => diff x h :: diffList x t
+termination_by xs => sizeOf xs
 
 /-- The product rule for an n-ary product: the sum over `i` of the
     product with the `i`-th factor differentiated. `pre` accumulates
@@ -125,12 +145,13 @@ def diffProd (x : String) (pre : List Expr) : List Expr → List Expr
   | []       => []
   | a :: rest =>
       .app "times" (pre ++ (diff x a :: rest)) :: diffProd x (pre ++ [a]) rest
+termination_by rest => sizeOf rest
 
 end
 
 /-- Tail-call over the remaining rows. The accumulator is in reverse order.
     This helper is outside the derivative's mutual recursion group: the
-    matrix arm uses the ordered library map directly. -/
+    matrix arm uses the ordered library map with row membership witnesses. -/
 def diffRowsRev (x : String) (acc : List (List Expr)) : List (List Expr) → List (List Expr)
   | []      => acc.reverse
   | r :: rs => diffRowsRev x (diffList x r :: acc) rs
@@ -177,8 +198,9 @@ Says: the matrix case of the actual derivative uses the same ordered traversal.
 Does not say: the compiler emits a particular stack or memory profile. -/
 theorem diff_mat_rows (x : String) (rows : List (List Expr)) :
     diff x (.mat rows) = .mat (diffRows x rows) := by
-  simp only [diff, diffRows, diffRowsRev_eq, List.reverse_nil, List.nil_append]
+  simp only [diff, List.attach_map_val, diffRows, diffRowsRev_eq, List.reverse_nil, List.nil_append]
 
+#print axioms rowSize_lt
 #print axioms diffRowsRev_eq
 #print axioms diffRows_nil
 #print axioms diffRows_cons
