@@ -40,7 +40,9 @@ and have no W3C endorsement.
 |---|---|---|---|
 | What belongs to a structural ontology? | `OWL.StructuralSpec` | `OWL.Structure` | `Ontology.denote_congr` makes enumeration order and duplicate occurrences irrelevant to the sets |
 | What is a model of a set of logical axioms? | `OWL.DirectSpec` | `OWL.Tableau`, `OWL.DirectCert` | `Interp.sem_iff_extension`, `directModel_iff` and `checkCertFuel_direct` |
-| Which structural ontology can a graph yield under the 2012 reverse mapping? | `OWL.MappingSpec` | `OWL.MappingNamedCheck`, `OWL.MappingDocument` | [`NamedCheck.read_sound`](20261214-owl-rdf-mapping.md) for a fragment. The broader reader returns candidates |
+| Which structural ontology can a graph yield under the 2012 reverse mapping? | `OWL.MappingSpec` | `RDF.FiniteGraph`, `OWL.MappingChecked` | [`Checked.readGraph_sound`](20261214-owl-rdf-mapping.md) for a fragment. `read_congr` rules out sensitivity to order and duplicates |
+| Which declarations are in scope in each imported RDF document? | `OWL.MappingFamily` | `OWL.MappingChecked` | `Index.allDecl_iff` characterises the closure. `Checked.populated` requires verified retrieval, include results and declarations |
+| Do the mapped family and the DL family describe the same imported axioms? | `OWL.MappingFamilySemantics` | `OWL.MappingDirectCheck` | `Index.Linked.identities`, `dl_iff`, `profile_iff` and `model_iff` state the connection and its premises |
 | What does this project's restricted RDF mapping mean? | The target is `Direct.Model` | `OWL.AtomicGraphSemantics`, `OWL.AtomicDirect`, `OWL.AtomicModel` | `AtomicGraph.model_iff_direct` and the finite bridge in `OWL.AtomicGraphRefinement` |
 | Does a definite API answer have that meaning? | `Direct.Satisfiable` and `Direct.Entails` | `Wasm.Ops.ReasonDl` | `owlConsistencyJson_direct` and `owlEntailsJson_direct` cover true and false and require admission |
 | Which class expressions fit a profile position? | `OWL.ProfileSpec` | `OWL.Profiles` | Checker equivalences for EL, QL and RL positions, RL axioms and `inRL_congr` |

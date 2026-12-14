@@ -30,6 +30,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * MappingSpec relates an RDF graph to an ontology via includes,
   declarations, annotations, expression assignments and axiom matches.
   MappingFamily determines declaration scope across resolved RDF documents.
+  MappingFamilySemantics relates their structural identities to DL,
+  the three OWL 2 profiles and a shared Direct interpretation.
   MappingNamed proves when a residual graph needs no expression steps.
 * ProfileConditions combines EL, QL and RL restrictions with the DL
   conditions on each input. PrefixSpec describes written declarations
@@ -63,6 +65,7 @@ import L4Factoidal.OWL.RdfBased.Conditions
 import L4Factoidal.OWL.RLCollection
 import L4Factoidal.OWL.MappingSpec
 import L4Factoidal.OWL.MappingFamily
+import L4Factoidal.OWL.MappingFamilySemantics
 import L4Factoidal.OWL.MappingNamed
 import L4Factoidal.OWL.ProfileIdentification
 import L4Factoidal.OWL.ConformanceSpec

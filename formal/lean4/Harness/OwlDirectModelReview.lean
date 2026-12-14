@@ -7,9 +7,23 @@ reader on the supplied bytes without assuming a verified parser.
 import Harness.OwlProbe
 import L4Factoidal.OWL.NominalWitnessTests
 import L4Factoidal.OWL.StructuralComparison
+import L4Factoidal.OWL.MappingChecked
 
 namespace OwlDirectModelReview
 open L4Factoidal.RDF L4Factoidal.OWL Struct Struct.Structural NominalWitness.Tests
+
+/-- Independent of a particular fixture or label. A successful graph
+read and a successful model check concern the same written axioms. -/
+theorem mapped_model {V : Type} {D : DS.DatatypeMap V} (v : DS.Vocabulary D)
+    (names : List WfIri) (fetch : WfIri → Option GraphDen)
+    {g : FiniteGraph} {o : Ontology}
+    (mapped : Mapping.Checked.readGraph g = some o)
+    (verified : NominalWitness.check names o.axioms = true) :
+    Mapping.Maps fetch g.denote (Mapping.ofDeclarations []) (o.denote axiomId annotationId) ∧
+      DS.Satisfiable v o.written.axioms :=
+  ⟨Mapping.Checked.readGraph_sound mapped fetch, NominalWitness.sound v names verified⟩
+
+#print axioms mapped_model
 
 /-- Compare the unannotated forms used here. Unsupported constructors
 must fail the comparison. Equivalences may be written in either order. -/
@@ -31,12 +45,18 @@ private def same : Axiom → Axiom → Bool
 private def sameAxioms (xs ys : List Axiom) : Bool :=
   xs.all (fun x => ys.any (same x)) && ys.all (fun y => xs.any (same y))
 
-private def checkMapping (g : Graph) : IO Unit := do
-  let .ok o := FromRdf.ontologyOfGraph g | throw (IO.userError "909 reverse mapping failed")
+private def checkResult (o : Ontology) : IO Unit := do
   unless sameAxioms o.axioms premise do
     throw (IO.userError "909 mapped axioms differ from the structural proof")
   unless NominalWitness.check [onlyD] o.axioms do
     throw (IO.userError "909 model check failed on mapped axioms")
+
+private def checkMapping (g : Graph) : IO Unit := do
+  let .ok previous := FromRdf.ontologyOfGraph g | throw (IO.userError "909 legacy mapping failed")
+  checkResult previous
+  let some o := Mapping.Checked.readGraph (.ofList g) |
+    throw (IO.userError "909 checked mapping failed")
+  checkResult o
 
 def replay : IO Unit := do
   let some cat ← OwlProbe.readCatalog "../../third_party/testing/owl/all.rdf" |

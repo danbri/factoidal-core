@@ -9,7 +9,7 @@ goes to the three readers on its own, without imported declarations, a supplied
 header, another syntax or a premise used to type a conclusion. A candidate
 is a reader result. Neither DL validity nor semantic conformance follows.
 
-The separate mapped field reports NamedCheck.read. Its successful
+The separate mapped field reports Checked.read. Its successful
 results satisfy Mapping.Maps for the parsed graph. A null means the
 fragment did not return a result. Neither reader checks DL conditions.
 The profile vector tests annotation positions alone in EL, QL, RL order.
@@ -90,33 +90,13 @@ private structure Sample where
   old : Option Counts := none
   oldError : Option String := none
 
-/-- Share the expensive part of the two reads. -/
-private def readers (g : List L4Factoidal.RDF.Triple) :
-    Except String Ontology × Option Ontology :=
-  if Mapping.NamedCheck.standalone g then
-    let p := Mapping.prepare g []
-    (Mapping.Document.afterHeader g p, p.bind (Mapping.NamedCheck.finish · []))
-  else (Mapping.Document.read g, none)
-
-private theorem readers_eq (g : List L4Factoidal.RDF.Triple) :
-    readers g = (Mapping.Document.read g, Mapping.NamedCheck.read g) := by
-  by_cases h : Mapping.NamedCheck.standalone g = true
-  · have absent : g.any (fun t => t.p == Mapping.owlImports) = false := by
-      apply Bool.eq_false_iff.mpr
-      intro e
-      obtain ⟨t,ht,hp⟩ := List.any_eq_true.mp e
-      exact bne_iff_ne.mp (Bool.and_eq_true_iff.mp (List.all_eq_true.mp h t ht)).1 (beq_iff_eq.mp hp)
-    unfold readers Mapping.Document.read Mapping.NamedCheck.read
-    rw [absent, h]
-    rfl
-  · simp [readers, Mapping.NamedCheck.read, h]
-
 private def inspect (c : OwlProbe.Case) (role text : String) : Sample :=
   match OwlProbe.parseDoc role c.iri text with
   | .error e => { id := c.id, iri := c.iri, role, status := "syntax", reason := some e }
   | .ok g =>
     let old := FromRdf.ontologyOfGraph g
-    let (candidate, mapped) := readers g
+    let candidate := Mapping.Document.read g
+    let mapped := Mapping.Checked.read g
     let sample : Sample :=
       { id := c.id, iri := c.iri, role, mapped, status := "candidate"
         old := old.toOption.map counts
@@ -220,9 +200,8 @@ private def finish (rows : List Sample) : IO Unit := do
     throw (IO.userError "RDF/XML mapping inventory changed")
   if syntaxErrors.any (fun r => r.id != "FS2RDF-literals-ar" || r.role != "premise") then
     throw (IO.userError "Unexpected RDF/XML parse failure")
-  if mapped.length < 132 then throw (IO.userError "Lost coverage in the named-subject mapping fragment")
-  for (id, test) in [("New-Feature-AnnotationAnnotations-001", nestedLabel),
-      ("WebOnt-backwardCompatibleWith-002", anonymous)] do
+  if mapped.length < 387 then throw (IO.userError "Lost coverage in checked OWL RDF mappings")
+  for (id, test) in controls do
     let row := rows.find? (fun r => r.id == id && r.role == "premise")
     if !(row.bind (·.mapped)).any test then
       throw (IO.userError s!"Lost mapped annotation result for {id}")
@@ -278,7 +257,7 @@ private def direct (rows : List Sample) (cases : List OwlProbe.Case) : IO Unit :
   IO.println (OwlProbe.Checked.summary "MAPPED DIRECT DL Approved" approved)
   if score.total != 411 || approved.total != 350 || score.wrong + score.error != 0 then
     throw (IO.userError "Unexpected mapped Direct results")
-  if mapped < 78 || score.correct < 60 || approved.correct < 53 then
+  if mapped < 363 || score.correct < 160 || approved.correct < 140 then
     throw (IO.userError "Lost coverage in Direct checks over mapped ontologies")
 
 /-- Run from formal/lean4. The catalogue reader checks case identifiers

@@ -9,11 +9,27 @@ These theorems neither decide DL eligibility nor assert uniqueness of
 all parses. Absence of evidence has no semantic polarity.
 -/
 import L4Factoidal.OWL.MappingChecked
+import L4Factoidal.OWL.MappingFamilySemantics
 import L4Factoidal.OWL.StructuralCheck
 import L4Factoidal.OWL.DatatypeCheck
 
 namespace L4Factoidal.OWL.Mapping.DirectCheck
 open L4Factoidal.RDF Struct Struct.Structural
+
+/-- Apply this to `Checked.populated` when the written documents have
+already been standardised apart. The resulting link gives access to
+the model, DL and profile theorems without a new parsing assumption.
+It does not turn the standalone decision procedures below into
+reasoners over import closures. -/
+theorem linked {Id : Type} {F : Index Id} {fetch : WfIri → Option GraphDen}
+    {start : WfIri} {root : Id} {docs : Id → Ontology}
+    (mapped : F.Populated fetch start root (fun o => (docs o).denote axiomId annotationId))
+    (apart : Imports.Apart DL.uses (fun o => (docs o).written.axioms)) :
+    F.Linked fetch start root (fun o => (docs o).denote axiomId annotationId)
+      ⟨fun o => (docs o).written, F.resolve, apart⟩ :=
+  ⟨mapped, fun _ _ => rfl, fun _ _ _ _ => rfl⟩
+
+#print axioms linked
 
 inductive Evidence where
   | general (e : StructuralCheck.Evidence)

@@ -13,7 +13,13 @@ import L4Factoidal.OWL.Spec
 open L4Factoidal.OWL.Mapping
 #check Maps
 #check Parses.fixedHeader
+#check Index.allDecl_iff
+#check Index.Populated.requires
+#check Index.Linked.dl_iff
+#check Index.Linked.profile_iff
+#check Index.Linked.model_iff
 #check Expressions.Run.extendsMap
+#check Expressions.Run.accounted
 #check Axioms.Next.priority
 #check Derivation.accounted
 ```
@@ -26,11 +32,48 @@ and annotations. An ordered property chain still has positions, and
 the same property can occur twice. Source blank-node identity is
 relative to the graph's scope.
 
-The arguments include the result of augmented retrieval and the union
-of declarations from the imported documents. They are independent
-obligations of [canonical parsing][cp]. An implementation must justify
-those arguments. A failed retrieval retains the import. It does not
-supply a model of an empty ontology.
+### Imports and declaration scope
+
+For a single graph, `Maps` takes augmented retrieval and the imported
+declarations as arguments. [MappingFamily][family] specifies the
+relationships among those arguments for a finite family of RDF
+documents under [canonical parsing][cp], CP 1–5. Multiple IRIs may
+resolve to one document. All requested IRIs must resolve consistently
+with retrieval. Headerless includes are processed before extracting
+imports. A failed retrieval leaves the import in the graph and prevents
+successful population of a family that requires it.
+
+`Index.allDecl_iff` proves that the declarations available to a document
+are exactly those extracted from its own imports closure, plus the
+built-ins. The document itself always contributes. A cycle can lead
+back to its starting document. Sibling documents and unrelated documents
+contribute nothing merely by being retrieved. `Index.Populated.closure`
+proves that the resulting structural documents have the same imports
+closure. [Controls][familytests] exercise a cycle, one unreachable
+document and a missing resolution. The family relation leaves CP 6,
+structural validity, DL restrictions and profile membership to separate
+judgements. It does not cover mixed-syntax import closures.
+
+### From structural identities to semantics
+
+[MappingFamilySemantics][link] relates the mapped results to a
+`Struct.DL.Family` of written axioms. `Index.Linked` requires the same
+structural identities, the same resolutions on reachable imports and
+a family with anonymous individuals standardised apart. The client
+theorem `DirectCheck.linked` constructs that relation from successful
+family population and the proof of separation.
+
+* `Linked.identities` equates the axiom identities in the two closures.
+* `Linked.dl_iff` discharges import resolution. The reference datatype
+  names, source restrictions and closure restrictions still have to hold.
+* `Linked.profile_iff` adds the local grammar and annotation restrictions
+  for each reachable source. EL also constrains property-chain ranges
+  over the whole closure.
+* `Linked.model_iff` requires one shared Direct interpretation of all
+  imported axioms, given the scope of the vocabulary. Separate models
+  may disagree on the same name.
+
+### Mapping clauses
 
 | Clause | Definition | What to review |
 |---|---|---|
@@ -41,7 +84,9 @@ supply a model of an empty ontology.
 | Tables 11–15 | [Expressions.Run][expr], [data][data], [classes][classes] | Extend only the specified map at a blank node. Every step preserves existing bindings and checks exclusions. Stop at exhaustion. Cardinalities use numeric values. `hasSelf` has a specified literal. |
 | Tables 16–18 | [Axioms.Run][axioms], [Binary][binary], [Compound and Legacy][compound] | Annotated productions have global priority. Four productions use the carrier itself. Other annotated axioms consume an `owl:Axiom` frame. Table 18 comes last and must leave an empty graph. |
 
-In particular, `Derivation.accounted` relates every triple left after
+`Expressions.Run.accounted` gives a production and a surviving binding
+for every triple consumed by an expression. `Derivation.accounted`
+relates every triple left after
 expression parsing, including side triples, to a matched axiom present
 in the result. A derivation witnesses one permitted sequence of
 choices. There is no proof here of confluence, completeness of any
@@ -56,6 +101,12 @@ for a fixed graph after includes.
   A syntactically matched restriction need not satisfy the structural
   arity or facet requirements. In particular Table 12 does not state
   the lower bound on facets that Structural §7.5 requires.
+* A facet node may be repeated in an `owl:withRestrictions` list.
+  With two positions for the same node and two available literal
+  edges, selecting just the minimum twice would leave a larger
+  match possible. `MaximalFacets` compares whole sets of triples
+  on the remaining graph. [The counterexample][dataTests] proves
+  that the smaller selection is forbidden.
 * The input to Table 8 is retained. Recomputing the set of reification
   nodes after consumption would incorrectly promote annotations on the
   deleted nodes to assertions. §3.2.3 also asks for the header node's
@@ -75,34 +126,43 @@ for a fixed graph after includes.
   one use. Those stronger checks are sufficient conditions. The pure
   mapping still requires the actual consumption of all triples.
 
-## Three separate clients
+## Executable clients and proof obligations
 
-1. [NamedCheck][checked] verifies a standalone fragment. It admits no
-   imports. After header and annotation processing, the residual graph
-   must have IRI subjects and each remaining triple must have a
-   [single-triple Table 16 witness][bincheck]. Blank-node headers,
-   annotation values, subjects of collected annotations and nested
-   annotations can occur before this restriction applies. Blank-node
-   objects can occur in the residual. `read_sound` proves that every
-   returned document denotes a result of `Maps`. See the kernel proof
-   [class_membership][tests] on two enumerations of the same graph.
-2. [Document][candidate] retains a larger set of candidate ontologies.
-   It reuses the older, bounded [expression reader][old]. There are
-   proofs for preparation, list checks, coverage of selected frames,
-   annotation attachment and assertion extraction. Repeated or
-   conflicting frame bindings and unresolved annotation triples can
-   make the read fail. A successful candidate lacks a proof of all
-   expression and axiom matches and final consumption. In particular,
-   refusing a candidate does not establish a negative DL judgement.
-3. [DirectCheck][direct] applies existing sound, partial structural
-   checkers to documents. `consistency_sound` and `entailment_sound`
-   combine the first client's graph derivations with the answer for
-   their written axioms. They require the stated vocabulary scope and
-   any datatype laws named by the evidence. The imported document set
-   is empty. A separate [preservation result][decorate] shows that
-   adding annotations and annotation assertions to fixed logical
-   bodies preserves Direct satisfaction and entailment. It gives no
-   licence to drop annotations before checking DL syntax or profiles.
+1. [Checked.readGraph][checked] maps a standalone [finite set of
+   triples][finite]. `Checked.read` adapts a parser's enumeration.
+   `read_congr` proves exactly the same return value for **any** two
+   enumerations of the same graph, even on failure. The [chosen
+   order][order] is an implementation detail. It preserves blank
+   labels within one scope. It does not canonicalise modulo blank-node
+   renaming. Duplicate removal here can take quadratic time.
+2. [NamedCheck][named] supplies a proved shortcut for a residual
+   containing only IRI subjects and [single-triple matches][bincheck].
+   Otherwise the [expression client][echeck] and [axiom client][acheck]
+   run after checking the list conditions. Steps consume their entire
+   patterns, including list cells and annotation frames, and decrease
+   the number of remaining triples. No arbitrary depth bound is needed.
+   `Checked.readGraph_sound` proves `Maps` for each success. [Controls][tests]
+   include nested restrictions, repeated presentations, overlapping
+   lists, annotations, legacy forms and unresolved triples.
+3. `Checked.populate` accepts a graph after includes and an enumeration
+   of imported declarations. `Checked.populated` connects successful
+   reads across a family to the relation above. Its hypotheses require
+   an analyzed family, the right graph and exact declaration set for
+   each reachable document. There is no network resolution in this client.
+4. [Document][candidate] retains the older bounded [expression reader][old]
+   and returns candidates without a complete mapping derivation.
+   The candidate and checked selections overlap. Neither contains the
+   other. The verified reader also makes local choices. For example,
+   it can decline competing annotations or a facet node with more
+   literal edges than available positions. A refusal has no DL polarity.
+5. [DirectCheck][direct] applies partial structural checkers to documents.
+   `checked_consistency_sound` and `checked_entailment_sound` combine
+   the standalone graph derivations with the answer for the written
+   axioms. They require the stated vocabulary scope and any datatype
+   laws named by the evidence. A separate [preservation result][decorate]
+   shows that adding annotations and annotation assertions to fixed
+   logical bodies preserves Direct satisfaction and entailment. It gives
+   no licence to drop annotations before checking DL syntax or profiles.
 
 The specification import graph contains none of these clients.
 `L4Factoidal.SemanticsImports` checks every direct dependency on its
@@ -131,9 +191,26 @@ goal, adds a header or switches syntax to rescue a failed mapping.
 |---|---:|---:|---|
 | Existing `FromRdf.ontologyOfGraph` | 595 | 97 | Candidate logical bodies, omitting header and annotations |
 | `Document.read` | 388 | 304 | Candidate with header, annotation and list checks |
-| `NamedCheck.read` | 132 | 560 | Complete derivation of `Maps` for the parsed graph |
+| `Checked.read` | 387 | 305 | Complete derivation of `Maps` for the parsed graph |
 
-The 304 include one RDF/XML parse failure, 277 absent or ambiguous
+The earlier named-subject reader at `cd3e212f` mapped 132 documents.
+All 132 still map. The extended client maps 284 premises, 86 conclusions and 17
+non-conclusions. It has 385 documents in common with the diagnostic
+reader. It also maps the two premises `WebOnt-description-logic-501`
+and `502` using the compatibility rules for named enumerations.
+Three cases have only a candidate among these two readers.
+
+| Premise | Why the checked reader declines |
+|---|---|
+| `owl2-rl-anonymous-individual` | A blank node is typed as `owl:NamedIndividual`. Table 16 requires an IRI for this declaration. |
+| `RoleChainViolationLumen` | There is a separate `owl:ObjectProperty` type triple on an anonymous inverse property. Table 11 consumes the inverse edge. It does not consume that type triple. |
+| `WebOnt-oneOf-004` | Seven list cells with literal first members have explicit `rdf:List` types. Our reading of the last row of Table 5 follows §1, where `y` denotes an IRI or blank node. The literal cells keep their type triples. |
+
+The last case deserves standards review given the stated OWL 1
+compatibility goal. The definition and the executable check keep
+the distinction between a node variable and a literal variable.
+
+The diagnostic reader’s 304 refusals include one RDF/XML parse failure, 277 absent or ambiguous
 headers, 14 documents needing import or include resolution and
 12 other mapping refusals. For example, the [three-way equivalence][trio]
 has two reified main triples but no class declarations for its three
@@ -141,13 +218,14 @@ names. The candidate reader fails on the missing class assignments.
 A refusal says what the client could establish, without assigning a
 DL species to that input.
 
-The 388 candidates contain three ontology annotations, 67 assertion
-axioms, 17 annotations directly attached to axioms and four nested
-children. These count structural positions. Some header annotations
+The 387 checked results contain two ontology annotations, 53 annotation
+assertion axioms, 17 annotations directly attached to axioms and four
+nested children. The 388 candidates have corresponding counts of
+three, 67, 17 and four. These count structural positions. Some header annotations
 also yield assertion axioms. The [separate inventory][inventory] counts
 source triples instead. The old reader returned zero in these positions.
 All three annotation-only EL and QL disagreements identified in that
-inventory reproduce on the broader candidates. The proved fragment
+inventory reproduce on the diagnostic candidates. The proved fragment
 also maps [WebOnt-backwardCompatibleWith-002][compat] and preserves
 its anonymous subject. That subject conflicts with two Approved
 profile labels. No label was edited. The reported profile vectors
@@ -164,23 +242,41 @@ to the mapping or reasoning clients.
 | Path | Correct | Unknown | Wrong | Correct on 350 Approved tasks |
 |---|---:|---:|---:|---:|
 | Existing checked atomic API | 45 | 366 | 0 | 36 |
-| Mapped structural documents | 60 | 351 | 0 | 53 |
+| Mapped structural documents | 160 | 251 | 0 | 140 |
 
-The second row has all required mappings for 78 tasks. Of those, 18
-are undecided by the reasoner. Among the other 333 tasks, 26 lack
-normative RDF/XML, six need imports, 286 have a premise outside the
-mapping fragment and 15 lack a mapped goal. The 60 answers comprise 49 consistency
-results, four inconsistency results and seven positive entailments.
-All use general structural evidence. No negative entailment in this
-selection has been established. There are 27 tasks answered by both
-paths, 33 answered only through the mapping and 18 answered only by
-the atomic API. Their starting assumptions differ. The counts do not
-constitute one decision procedure.
+The second row has all required mappings for 363 tasks, including
+315 Approved. The earlier named-subject reader mapped the inputs for
+78 tasks and supported 60 answers. All 60 remain correct. The new results break down as follows.
+
+| Outcome | Tasks |
+|---|---:|
+| Consistency established | 125 |
+| Inconsistency established | 12 |
+| Positive entailment established | 21 |
+| Negative entailment established | 2 |
+| Mapped but undecided | 203 |
+| No normative RDF/XML | 26 |
+| Requires imports | 6 |
+| Unmapped premise | 13 |
+| Unmapped goal | 3 |
+| Total | 411 |
+
+Of the 160 answers, 152 have general structural evidence. Eight require
+additional datatype assumptions, covering the real family (3),
+string and plain literal values (2), disjoint families (1), reference
+floating-point semantics (1) and time instants (1). The scope premises
+on the structural results still apply. There are 34 tasks answered by
+both paths, 126 only through the mapping and 11 only by the atomic API.
+Their starting assumptions differ. The counts do not constitute one
+decision procedure.
 
 The [103 Functional-Style results][fs] have a different input selection.
 The experimental DL runner matches 410/411 labels, including 350/350
 Approved. Among those Approved matches, 178 lack a required model.
 The [909 analysis][dispute] concerns the single remaining disagreement.
+The dedicated model replay now checks both readers, including all 38
+structural axioms returned by the checked mapping. That separate model
+does not change the original label or enter the score.
 The experimental scores, profile agreement and regression floors do
 not certify 100% compatibility.
 
@@ -191,7 +287,9 @@ directory. A complete regression run includes the mapping measurement.
 
 ```sh
 lake build L4Factoidal.SemanticsImports L4Factoidal.OWL.MappingDirectTests \
-  L4Factoidal.OWL.MappingDocumentTests Harness.OwlProbe
+  L4Factoidal.OWL.MappingCheckedTests L4Factoidal.OWL.MappingFamilyTests \
+  L4Factoidal.OWL.MappingDocumentTests L4Factoidal.OWL.NominalWitnessTests Harness.OwlProbe
+lake env lean Harness/OwlDirectModelReview.lean
 lake env lean Harness/OwlMappingReview.lean > /tmp/owl-mapping.log
 python3 ../../tools/owl-catalogue-audit.py --mapping-log /tmp/owl-mapping.log --json
 python3 ../../tools/test-owl-catalogue-audit.py -v
@@ -203,7 +301,10 @@ python3 ../../tools/check-owl-compatibility.py --output-dir /tmp/owl-compatibili
 The [independent audit][audit] enumerates the XML roles and task keys,
 checks for omissions, duplications and altered polarities, checks the
 kind of evidence and recomputes the scores. The native compatibility
-check is strict by default and still exits 1. Two RDF-based tasks
+check is strict by default and still exits 1. We re-scored the previous
+native logs after verifying an identical probe SHA-256, unchanged
+fixtures and identical audit code. The standalone mapping and structural
+measurements were run afresh. In the original native run, two RDF-based tasks
 reached the closure time limit in a parallel run. Repeating that job
 with the same probe and options produced zero limit hits. Its complete
 results meet the regression floors and still leave gaps.
@@ -214,17 +315,18 @@ accounts for 126 of those matches. Its diagnostics still identify 60
 consistency or negative matches without a required model. The additional
 mapping audit checked 692 document records and 411 task records. The 22
 Python catalogue tests include deliberately malformed records. The import boundary
-rejected 110 attempts to import clients or tests. Lean hygiene and the
+rejected 135 attempts to import clients or tests. Lean hygiene and the
 registry audit passed. The separate reachability check still reports the
 same 30 previously unbuilt modules. All new mapping modules are reached.
 
 ## Remaining obligations
 
-The next mapping proofs need blank-node expression and axiom
-productions, consumption of reification and list structures, and
-closure-wide typing from a justified import resolution. They must keep
-the graph-to-ontology theorem separate from DL eligibility, profile
-conditions and reasoning. The inverse direction in [§2][rec] also
+The family-level theorem still needs a verified resolver, an executable
+include step with fresh blank-node renaming and the correct enumeration
+of imported declarations. The standalone run cannot discharge these
+obligations. The graph-to-ontology theorem is separate from DL eligibility,
+profile conditions and reasoning. A parser refinement is also needed
+between RDF/XML bytes and the input graph. The inverse direction in [§2][rec] also
 needs an independent relation and a precise treatment of permitted
 round trips. The finite forward builder is an implementation.
 
@@ -243,9 +345,18 @@ round trips. The finite forward builder is an implementation.
 [axioms]: ../formal/lean4/L4Factoidal/OWL/MappingAxioms.lean
 [binary]: ../formal/lean4/L4Factoidal/OWL/MappingBinaryAxioms.lean
 [compound]: ../formal/lean4/L4Factoidal/OWL/MappingCompoundAxioms.lean
-[checked]: ../formal/lean4/L4Factoidal/OWL/MappingNamedCheck.lean
+[link]: ../formal/lean4/L4Factoidal/OWL/MappingFamilySemantics.lean
+[family]: ../formal/lean4/L4Factoidal/OWL/MappingFamily.lean
+[familytests]: ../formal/lean4/L4Factoidal/OWL/MappingFamilyTests.lean
+[dataTests]: ../formal/lean4/L4Factoidal/OWL/MappingDataTests.lean
+[finite]: ../formal/lean4/L4Factoidal/RDF/FiniteGraph.lean
+[order]: ../formal/lean4/L4Factoidal/OWL/MappingPresentation.lean
+[checked]: ../formal/lean4/L4Factoidal/OWL/MappingChecked.lean
+[named]: ../formal/lean4/L4Factoidal/OWL/MappingNamedCheck.lean
+[echeck]: ../formal/lean4/L4Factoidal/OWL/MappingExpressionCheck.lean
+[acheck]: ../formal/lean4/L4Factoidal/OWL/MappingAxiomRunCheck.lean
 [bincheck]: ../formal/lean4/L4Factoidal/OWL/MappingBinaryCheck.lean
-[tests]: ../formal/lean4/L4Factoidal/OWL/MappingNamedTests.lean
+[tests]: ../formal/lean4/L4Factoidal/OWL/MappingCheckedTests.lean
 [candidate]: ../formal/lean4/L4Factoidal/OWL/MappingDocument.lean
 [old]: ../formal/lean4/L4Factoidal/OWL/StructureFromRdf.lean
 [direct]: ../formal/lean4/L4Factoidal/OWL/MappingDirectCheck.lean
