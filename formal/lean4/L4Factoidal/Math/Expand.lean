@@ -98,6 +98,184 @@ def expandL : List Expr → List Expr
 
 end
 
+/-! The specification above recurses through both expression nesting and list
+length. The compiled traversal keeps those pending operations in explicit lists.
+It preserves the special division rule: simplify the denominator, without
+recursively distributing it. Matrix row boundaries are kept, including empty
+and duplicate rows. The measure is proof-only, not an execution fuel limit. -/
+
+private inductive ExpandValue where
+  | expr (e : Expr)
+  | exprs (es : List Expr)
+  | rows (rs : List (List Expr))
+
+private inductive ExpandFinish where
+  | plus
+  | times
+  | neg
+  | sub
+  | divide (denominator : Expr)
+  | power (exponent : Int)
+  | app (fn : String)
+  | vec
+  | mat
+  | cons
+  | rowCons
+
+private inductive ExpandJob where
+  | visit (e : Expr)
+  | list (es : List Expr)
+  | rows (rs : List (List Expr))
+  | finish (op : ExpandFinish)
+
+private noncomputable def expandJobWeight : ExpandJob → Nat
+  | .visit e => 4 * sizeOf e + 2
+  | .list es => 4 * sizeOf es + 2
+  | .rows rs => 4 * sizeOf rs + 2
+  | .finish _ => 1
+
+private noncomputable def expandWeight : List ExpandJob → Nat
+  | [] => 0
+  | j :: js => expandJobWeight j + expandWeight js
+
+/-- Kind: termination measure.
+Says: removing one job strictly reduces pending weight.
+Does not say: that the job's algebraic operation has bounded output. -/
+private theorem expandWeight_drop (j : ExpandJob) (todo : List ExpandJob) :
+    expandWeight todo < expandWeight (j :: todo) := by
+  cases j <;> simp [expandWeight, expandJobWeight] <;> omega
+
+private def expandFinish : ExpandFinish → List ExpandValue → Option (List ExpandValue)
+  | .plus, .exprs es :: vals =>
+      some (.expr (simplify (.app "plus" es)) :: vals)
+  | .times, .exprs es :: vals =>
+      some (.expr (simplify (.app "plus" (prodSums (es.map summandsOf)))) :: vals)
+  | .neg, .expr a :: vals =>
+      some (.expr (simplify (.app "plus" ((summandsOf a).map negTerm))) :: vals)
+  | .sub, .expr b :: .expr a :: vals =>
+      some (.expr (simplify (.app "plus" (summandsOf a ++ (summandsOf b).map negTerm))) :: vals)
+  | .divide b, .expr a :: vals =>
+      let result := match b with
+        | .int d => if d == 0 then .app "divide" [a, .int d]
+                    else simplify (.app "plus" ((summandsOf a).map
+                      (fun t => simplify (.app "times" [.rat 1 d, t]))))
+        | .rat p q => if p == 0 then .app "divide" [a, .rat p q]
+                      else simplify (.app "plus" ((summandsOf a).map
+                        (fun t => simplify (.app "times" [.rat q p, t]))))
+        | b' => .app "divide" [a, b']
+      some (.expr result :: vals)
+  | .power n, .expr a :: vals =>
+      let result := if 0 ≤ n && n ≤ maxPow then
+          simplify (.app "plus" (prodSums (List.replicate n.toNat (summandsOf a))))
+        else .app "power" [a, .int n]
+      some (.expr result :: vals)
+  | .app fn, .exprs es :: vals => some (.expr (.app fn es) :: vals)
+  | .vec, .exprs es :: vals => some (.expr (.vec es) :: vals)
+  | .mat, .rows rs :: vals => some (.expr (.mat rs) :: vals)
+  | .cons, .exprs es :: .expr e :: vals => some (.exprs (e :: es) :: vals)
+  | .rowCons, .rows rs :: .exprs es :: vals => some (.rows (es :: rs) :: vals)
+  | _, _ => none
+
+private def expandWork : List ExpandJob → List ExpandValue → Option (List ExpandValue)
+  | [], vals => some vals
+  | .visit (.app "plus" es) :: todo, vals =>
+      expandWork (.list es :: .finish .plus :: todo) vals
+  | .visit (.app "times" es) :: todo, vals =>
+      expandWork (.list es :: .finish .times :: todo) vals
+  | .visit (.app "minus" [a]) :: todo, vals =>
+      expandWork (.visit a :: .finish .neg :: todo) vals
+  | .visit (.app "minus" [a, b]) :: todo, vals =>
+      expandWork (.visit a :: .visit b :: .finish .sub :: todo) vals
+  | .visit (.app "divide" [a, b]) :: todo, vals =>
+      let denominator := simplify b
+      expandWork (.visit a :: .finish (.divide denominator) :: todo) vals
+  | .visit (.app "power" [a, .int n]) :: todo, vals =>
+      expandWork (.visit a :: .finish (.power n) :: todo) vals
+  | .visit (.app fn es) :: todo, vals =>
+      expandWork (.list es :: .finish (.app fn) :: todo) vals
+  | .visit (.vec es) :: todo, vals =>
+      expandWork (.list es :: .finish .vec :: todo) vals
+  | .visit (.mat rs) :: todo, vals =>
+      expandWork (.rows rs :: .finish .mat :: todo) vals
+  | .visit e :: todo, vals => expandWork todo (.expr e :: vals)
+  | .list [] :: todo, vals => expandWork todo (.exprs [] :: vals)
+  | .list (e :: es) :: todo, vals =>
+      expandWork (.visit e :: .list es :: .finish .cons :: todo) vals
+  | .rows [] :: todo, vals => expandWork todo (.rows [] :: vals)
+  | .rows (row :: rs) :: todo, vals =>
+      expandWork (.list row :: .rows rs :: .finish .rowCons :: todo) vals
+  | .finish op :: todo, vals =>
+      match expandFinish op vals with
+      | none => none
+      | some next => expandWork todo next
+termination_by todo _ => expandWeight todo
+decreasing_by
+  all_goals
+    simp_wf
+    simp [expandWeight, expandJobWeight] <;> omega
+
+/-- A specification for arbitrary job and value stacks. Only the original
+recursive specification interprets visits here; this definition is proof-only. -/
+private noncomputable def expandSpec :
+    List ExpandJob → List ExpandValue → Option (List ExpandValue)
+  | [], vals => some vals
+  | .visit e :: todo, vals => expandSpec todo (.expr (expandE e) :: vals)
+  | .list es :: todo, vals => expandSpec todo (.exprs (expandL es) :: vals)
+  | .rows rs :: todo, vals => expandSpec todo (.rows (rs.map expandL) :: vals)
+  | .finish op :: todo, vals =>
+      match expandFinish op vals with
+      | none => none
+      | some next => expandSpec todo next
+
+/-- Kind: executable refinement.
+Says: the single pending-job loop equals the recursive specification for all
+pending jobs and values, including the same refusal on an invalid value stack.
+Does not say: that distribution has bounded output size or that native compiler
+replacement and stack use have been measured. -/
+private theorem expandWork_eq (todo : List ExpandJob) (vals : List ExpandValue) :
+    expandWork todo vals = expandSpec todo vals := by
+  induction todo, vals using expandWork.induct <;>
+    simp_all only [expandWork, expandSpec, expandFinish, expandE, expandL,
+      List.map_nil, List.map_cons]
+  assumption
+
+/-- The compiled expression traversal. The fallback is unreachable by
+`expandWork_eq`; it supplies the public function's total return type. -/
+def expandEFast (e : Expr) : Expr :=
+  match expandWork [.visit e] [] with
+  | some [.expr result] => result
+  | _ => e
+
+/-- The compiled ordered list traversal; it has no native recursion per entry. -/
+def expandLFast (es : List Expr) : List Expr :=
+  match expandWork [.list es] [] with
+  | some [.exprs result] => result
+  | _ => es
+
+/-- Kind: compiler refinement.
+Says: the compiled expression traversal returns exactly the original expression.
+Does not say: that the current algebraic rules are complete or that expansion
+has bounded output size. -/
+@[csimp] theorem expandE_eq_work : @expandE = @expandEFast := by
+  funext e
+  unfold expandEFast
+  rw [expandWork_eq]
+  simp [expandSpec]
+
+/-- Kind: compiler refinement.
+Says: the compiled list traversal preserves every entry and its order.
+Does not say: that expression expansion has bounded output size. -/
+@[csimp] theorem expandL_eq_work : @expandL = @expandLFast := by
+  funext es
+  unfold expandLFast
+  rw [expandWork_eq]
+  simp [expandSpec]
+
+#print axioms expandWeight_drop
+#print axioms expandWork_eq
+#print axioms expandE_eq_work
+#print axioms expandL_eq_work
+
 /-- Map the existing row operation in order, without a pending call for each row. -/
 def expandRows (rows : List (List Expr)) : List (List Expr) :=
   rows.map (expandL)

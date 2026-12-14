@@ -947,6 +947,10 @@ lean_exe «l4dict-fold-bench» where
 -- Math/* and MathML/Core functions. Zero arguments.
 @[default_target] lean_exe «l4toan» where root := `Harness.ToanRun
 
+-- Actual dispatcher checks for the shared math recursion repairs (#1085).
+-- See tests/stack/run.sh --control-only before scoring a small-stack run.
+lean_exe «l4math-recursion» where root := `Harness.MathRecursionRun
+
 @[default_target] lean_exe «l4xmlconf» where root := `Harness.XmlConfRun
 
 -- Canonical XML 1.0 and 1.1 and Exclusive XML Canonicalization over the

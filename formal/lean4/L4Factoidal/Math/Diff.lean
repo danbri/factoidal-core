@@ -96,10 +96,10 @@ def diff (x : String) : Expr → Expr
           | .rat p q => eMul (eMul (.rat p q) (ePow a (.rat (p - q) q))) (diff x a)
           -- The general f^g = f^g * (g' ln f + g f'/f), sound where
           -- f is positive.
-          | _ =>
-              let fg := ePow a b
-              eMul fg (eAdd (eMul (diff x b) (.app "ln" [a]))
-                            (eMul b (.app "divide" [diff x a, a]))))
+          | exponent =>
+              let fg := ePow a exponent
+              eMul fg (eAdd (eMul (diff x exponent) (.app "ln" [a]))
+                            (eMul exponent (.app "divide" [diff x a, a]))))
        | _ => diffUnknown (.app "power" args))
   | .app "root" args =>
       (match args with

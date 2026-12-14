@@ -2410,6 +2410,32 @@ cloud sessions or `danbri/factoidal-builds`, and remove a worktree's
 all work uncommitted and lost it; worktree build caches filled the laptop
 (more than 200 GB). Rule 3 of `skills/subagent-prompting/SKILL.md`.
 
+**Isolated Linux cloud proof checks (2026-12-14):** before sending a speculative
+proof repair through hosted CI, use the exact `formal/lean4/lean-toolchain`
+compiler in the isolated cloud checkout and compile the failing module. Verify
+the official release checksum and `lean --version`; keep the explicit
+`formal/lean4` working directory, timeout, memory cap and 4 GiB free-disk floor.
+With Lean 4.33.1, the default 1 GiB per-thread stack reservation can make a
+4 GiB virtual-memory cap fail at startup with `failed to create thread`.
+Set `LEAN_STACK_SIZE_KB=65536` while retaining that cap. `LEAN_NUM_THREADS=2`
+limits Lake's runtime workers; direct `lean` probes additionally use `-j2`
+because the compiler frontend otherwise chooses hardware concurrency. A
+focused command, with the pinned compiler on PATH and `formal/lean4` as cwd:
+`ulimit -v 4194304`, then
+`timeout 600 env LEAN_NUM_THREADS=2 LEAN_STACK_SIZE_KB=65536 lake build L4Factoidal.Math.Diff`.
+The cap is per process, so serialize focused builds and reuse the same-toolchain
+Lake cache. Record the tested source and actual axiom/compiler output. These
+checks do not replace the exact-head hosted merge gates.
+
+For several targets, also constrain each compiler subprocess. Lake 5 accepts
+`--file <external-config.lean>`: copy the current lakefile outside the checkout,
+change only `package l4factoidal` to a `where` block with
+`weakLeanArgs := #["-j2", "-s65536"]`, and run Lake from `formal/lean4` with that
+config. The package directory, compiler prefix and sources stay unchanged;
+`weakLeanArgs` resource flags do not change the semantic build trace. Preserve
+the cap and environment settings above. Do not alter compiler options affecting
+proofs, optimisations, trust or gate outcomes to make a failing check pass.
+
 **Owner, 2026-12-07, verbatim: "Lean caching should allow lower weight worktrees but minor edits
 could also share a worktree if it has a single dedicated coordinator subagent."** So: a new
 worktree starts from the Lean build cache of a built tree of the same toolchain (copy
