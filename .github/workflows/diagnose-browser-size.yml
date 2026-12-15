@@ -1,7 +1,13 @@
-name: Browser renderer size diagnostic
-run-name: Browser size 7e814731 vs 863d1436 (diagnostic only)
+name: Candidate browser renderer size diagnostic
+run-name: Candidate browser size (diagnostic only)
 
-# Branch-local experiment. These are source/size measurements, not release gates.
+# Component resource profiles validated at the exact candidate source below.
+# JS.Interp: one worker, 16 MiB stack, Elab.async=false; canonical build passed.
+# Gamut and Page: one worker, 16 MiB stack, default async; canonical checks passed.
+# Other modules retain the reviewed one-worker, 128 MiB compiler stack profile.
+# The 4 GiB address-space cap, disk floor, build flags and budgets are unchanged.
+# Repin BOTH exact source pins if more source changes precede publication.
+# Absolute candidate source/size measurement; no paired delta or landing/A-B verdict.
 # No dispatch, publish, deployment, release, branch write or downstream trigger.
 on:
   push:
@@ -12,22 +18,21 @@ permissions:
   contents: read
 
 concurrency:
-  group: browser-size-pair-7e814731-863d1436
+  group: browser-size-diagnostic-20261214
   cancel-in-progress: false
 
 env:
-  BASELINE_SHA: 7e814731cd8b4588322f1d1a0fb59ee5a2d82a11
-  CANDIDATE_SHA: 863d1436e00bb48eda39bb70ed6d80f28f026a91
+  CANDIDATE_SHA: 7594d443d08a1625ae464a268af9c05b0e820d92
   LEAN_PIN: leanprover/lean4:v4.33.1
   RUNTIME_CACHE_COMMIT: 94e6907c760a19008a3fe9cc1e042369bd8e1c1b
   RUNTIME_CACHE_FILE: l4wasm-work-cache-v4.33.1.tar.gz
   RUNTIME_CACHE_SHA256: 485feb38a59a4ffa676ec3e8581dd02b2425c4091320a42f909aac6e0c1ccec3
 
 jobs:
-  paired-renderer:
+  candidate-renderer:
     if: github.repository == 'danbri/factoidal-core' && github.ref == 'refs/heads/wip/browser-size-diagnostic-20261214'
     runs-on: ubuntu-latest
-    # Leave room for setup, two bounded builds and always-run evidence upload.
+    # Leave room for setup, one bounded build and always-run evidence upload.
     timeout-minutes: 360
     defaults:
       run:
@@ -231,23 +236,15 @@ jobs:
           raise SystemExit(code)
           PY
 
-      - name: Check out the exact baseline
-        uses: actions/checkout@v4
-        with:
-          repository: danbri/factoidal-core
-          ref: 7e814731cd8b4588322f1d1a0fb59ee5a2d82a11
-          path: baseline
-          persist-credentials: false
-
       - name: Check out the exact candidate
         uses: actions/checkout@v4
         with:
           repository: danbri/factoidal-core
-          ref: 863d1436e00bb48eda39bb70ed6d80f28f026a91
+          ref: 7594d443d08a1625ae464a268af9c05b0e820d92
           path: candidate
           persist-credentials: false
 
-      - name: Verify independent source pins and prepare external resource configurations
+      - name: Verify the candidate pin and prepare external resource configurations
         id: sources
         run: |
           set -euo pipefail
@@ -256,7 +253,7 @@ jobs:
           from pathlib import Path
           workspace, diag = Path(os.environ['GITHUB_WORKSPACE']), Path(os.environ['DIAG_ROOT'])
           facts = {}
-          for label, var in (('baseline', 'BASELINE_SHA'), ('candidate', 'CANDIDATE_SHA')):
+          for label, var in (('candidate', 'CANDIDATE_SHA'),):
               core = workspace / label
               git = lambda *args: subprocess.check_output(['git', '-C', str(core), *args], text=True).strip()
               actual, status = git('rev-parse', 'HEAD'), git('status', '--porcelain', '--untracked-files=all')
@@ -273,12 +270,17 @@ jobs:
               config = diag / 'configs' / f'{label}.lean'
               config.write_text(original.replace(old, new, 1))
               assert config.read_text().replace(new, old, 1) == original
-              # Gamut passes unchanged with a smaller compiler stack reservation.
+              # Exact-name profiles: Gamut and Page use 16 MiB/default async;
+              # Interp uses 16 MiB/Elab.async=false; all others keep 128 MiB.
               # Weak resource arguments are excluded from Lake semantic traces.
               gamut = diag / "configs" / f"{label}-gamut.lean"
               gamut_stanza = new.replace("-s131072", "-s16384")
               gamut.write_text(original.replace(old, gamut_stanza, 1))
               assert gamut.read_text().replace(gamut_stanza, old, 1) == original
+              interp = diag / "configs" / f"{label}-interp.lean"
+              interp_stanza = gamut_stanza.replace(']\n', ', "-DElab.async=false"]\n')
+              interp.write_text(original.replace(old, interp_stanza, 1))
+              assert interp.read_text().replace(interp_stanza, old, 1) == original
               files = ('formal/lean4/lean-toolchain', 'formal/lean4/lakefile.lean',
                        'formal/lean4/Wasm/build-wasm.sh', 'labs/demos/foafnaut/build-web-render.sh',
                        'tools/binary-budget.py', 'tools/binary-budget.json')
@@ -287,13 +289,28 @@ jobs:
                               'external_resource_config_sha256': hashlib.sha256(config.read_bytes()).hexdigest(),
                               'gamut_resource_config': str(gamut),
                               'gamut_resource_config_sha256': hashlib.sha256(gamut.read_bytes()).hexdigest(),
+                              'interp_resource_config': str(interp),
+                              'interp_resource_config_sha256': hashlib.sha256(interp.read_bytes()).hexdigest(),
                               'resource_profile': {'lake_stack_kib': 16384, 'compiler_stack_kib': 131072,
-                                                   'gamut_compiler_stack_kib': 16384, 'serial_module_prebuilds': True},
+                                                   'small_compiler_stack_kib': 16384,
+                                                   'small_stack_modules': ['L4Factoidal.WebCodecs.Gamut',
+                                                                           'L4Factoidal.JS.Interp',
+                                                                           'L4Factoidal.WasmVM.Hosts.Page'],
+                                                   'synchronous_modules': ['L4Factoidal.JS.Interp'],
+                                                   'serial_module_prebuilds': True},
                               'source_sha256': {file: hashlib.sha256((core / file).read_bytes()).hexdigest() for file in files}}
               (diag / 'evidence' / f'{label}.lakefile.resources.lean').write_text(config.read_text())
               (diag / 'evidence' / f'{label}.lakefile.gamut-resources.lean').write_text(gamut.read_text())
-          for path in ('formal/lean4/Wasm/build-wasm.sh', 'tools/binary-budget.py', 'tools/binary-budget.json'):
-              assert facts['baseline']['source_sha256'][path] == facts['candidate']['source_sha256'][path], path
+              (diag / 'evidence' / f'{label}.lakefile.interp-resources.lean').write_text(interp.read_text())
+          # These control files must remain byte-identical to the reviewed source.
+          expected_control_sha256 = {
+              'formal/lean4/Wasm/build-wasm.sh': '9ff698e77d66854dbc15fc8696f793ce801175e97fc71444dcedb6e3058c15bf',
+              'labs/demos/foafnaut/build-web-render.sh': 'c0baea231581fef8ca1ec1be9186cc7ce3615e21babd7b4f65ad0ea137dae890',
+              'tools/binary-budget.py': '49e799e4327d14e147a582baebb8e7a21f9d9b860da72ce7f7a404046b18dc04',
+              'tools/binary-budget.json': '243d5943f7162d1c0051947b7e342ab1bf8114218895faa7c50044d72aefcac7',
+          }
+          for path, expected in expected_control_sha256.items():
+              assert facts['candidate']['source_sha256'][path] == expected, (path, 'control source changed')
           (diag / 'evidence' / 'sources-before.json').write_text(json.dumps(facts, indent=2) + '\n')
           print(json.dumps(facts, indent=2))
           PY
@@ -331,7 +348,7 @@ jobs:
         id: tools
         run: |
           set -euo pipefail
-          python3 "$DIAG_ROOT/guard.py" --phase setup-lean --cwd "$GITHUB_WORKSPACE/baseline/formal/lean4" --seconds 1200 -- \
+          python3 "$DIAG_ROOT/guard.py" --phase setup-lean --cwd "$GITHUB_WORKSPACE/candidate/formal/lean4" --seconds 1200 -- \
             elan toolchain install "$LEAN_PIN"
           python3 "$DIAG_ROOT/guard.py" --phase setup-emsdk --cwd "$GITHUB_WORKSPACE" --seconds 1200 -- \
             bash -euo pipefail -c '
@@ -342,8 +359,8 @@ jobs:
               "$HOME/emsdk/emsdk" activate 6.0.8
             '
           source "$HOME/emsdk/emsdk_env.sh"
-          DIAG_REAL_LEAN=$(cd "$GITHUB_WORKSPACE/baseline/formal/lean4" && elan which lean)
-          DIAG_REAL_LAKE=$(cd "$GITHUB_WORKSPACE/baseline/formal/lean4" && elan which lake)
+          DIAG_REAL_LEAN=$(cd "$GITHUB_WORKSPACE/candidate/formal/lean4" && elan which lean)
+          DIAG_REAL_LAKE=$(cd "$GITHUB_WORKSPACE/candidate/formal/lean4" && elan which lake)
           test -x "$DIAG_REAL_LEAN" && test -x "$DIAG_REAL_LAKE"
           {
             printf 'DIAG_REAL_LEAN=%s\nDIAG_REAL_LAKE=%s\n' "$DIAG_REAL_LEAN" "$DIAG_REAL_LAKE"
@@ -370,14 +387,17 @@ jobs:
           cat > "$DIAG_ROOT/lake-scheduler.py" <<'PY'
           #!/usr/bin/env python3
           """External, serial preparation for the unchanged browser build's Lake calls.
-
+          
           Run under the diagnostic's existing process-group resource guard. Required env:
           DIAG_CORE, DIAG_ROOT, DIAG_REAL_LEAN, DIAG_REAL_LAKE, DIAG_LAKEFILE, and, when
-          the closure contains WebCodecs.Gamut, DIAG_GAMUT_LAKEFILE. No repository file is
-          edited. --plan-only parses headers and writes a receipt without running Lake.
+          the closure contains Gamut or Page, DIAG_GAMUT_LAKEFILE. Exact JS.Interp also
+          requires DIAG_INTERP_LAKEFILE: 16 MiB plus Elab.async=false. Gamut and Page
+          keep 16 MiB with no async override. No repository file is edited.
+          --plan-only parses headers and writes a
+          receipt without running Lake.
           """
           from __future__ import annotations
-
+          
           import hashlib
           import json
           import os
@@ -387,12 +407,17 @@ jobs:
           import subprocess
           import sys
           import time
-
-
+          
+          
           CAP = 4 * 1024**3
           LAKE_STACK_KIB = 16384
           COMPILER_STACK_KIB = 131072
-          GAMUT = "L4Factoidal.WebCodecs.Gamut"
+          INTERP = "L4Factoidal.JS.Interp"
+          SMALL_COMPILER_STACK_MODULES = frozenset({
+              "L4Factoidal.WebCodecs.Gamut",
+              "L4Factoidal.JS.Interp",
+              "L4Factoidal.WasmVM.Hosts.Page",
+          })
           REALM = "L4Factoidal.WasmVM.Hosts.LeanJSRealmGen"
           # These exact source configurations differ only in the two added regression
           # executable declarations. Pinning both validates the reviewed native leaves,
@@ -421,27 +446,27 @@ jobs:
           MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\Z")
           HEADER_BATCH = 16
           HEADER_TIMEOUT = 60
-
-
+          
+          
           class Refused(RuntimeError):
               pass
-
-
+          
+          
           def digest(path: Path) -> str:
               return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
+          
+          
           def required_path(name: str) -> Path:
               value = os.environ.get(name)
               if not value:
                   raise Refused(f"missing environment variable {name}")
               return Path(value).resolve(strict=True)
-
-
+          
+          
           def exit_code(returncode: int) -> int:
               return returncode if returncode >= 0 else 128 - returncode
-
-
+          
+          
           class Scheduler:
               def __init__(self, args: list[str], plan_only: bool):
                   self.core = required_path("DIAG_CORE")
@@ -469,6 +494,10 @@ jobs:
                   if os.environ.get("DIAG_GAMUT_LAKEFILE"):
                       self.gamut_config = required_path("DIAG_GAMUT_LAKEFILE")
                       self.validate_config(self.gamut_config, LAKE_STACK_KIB)
+                  self.interp_config: Path | None = None
+                  if os.environ.get("DIAG_INTERP_LAKEFILE"):
+                      self.interp_config = required_path("DIAG_INTERP_LAKEFILE")
+                      self.validate_config(self.interp_config, LAKE_STACK_KIB, synchronous=True)
                   self.args = args
                   self.plan_only = plan_only
                   self.lake_env = dict(os.environ, LEAN_NUM_THREADS="1",
@@ -496,26 +525,29 @@ jobs:
                   }
                   if self.gamut_config:
                       self.record["configs"][str(self.gamut_config)] = digest(self.gamut_config)
+                  if self.interp_config:
+                      self.record["configs"][str(self.interp_config)] = digest(self.interp_config)
                   self.save()
-
-              def validate_config(self, path: Path, stack: int) -> None:
+          
+              def validate_config(self, path: Path, stack: int, *, synchronous: bool = False) -> None:
                   if path == self.core or self.core in path.parents:
                       raise Refused("resource configuration must be outside the source checkout")
                   old = "\npackage l4factoidal\n"
-                  new = f'\npackage l4factoidal where\n  weakLeanArgs := #["-j1", "-s{stack}"]\n'
+                  extra = ', "-DElab.async=false"' if synchronous else ''
+                  new = f'\npackage l4factoidal where\n  weakLeanArgs := #["-j1", "-s{stack}"{extra}]\n'
                   if self.source_config.count(old) != 1 or path.read_text() != self.source_config.replace(old, new, 1):
                       raise Refused(f"{path}: expected only the approved weak resource stanza")
-
+          
               def save(self) -> None:
                   temporary = self.receipt.with_suffix(".json.tmp")
                   temporary.write_text(json.dumps(self.record, indent=2, sort_keys=True) + "\n")
                   temporary.replace(self.receipt)
-
+          
               def local_path(self, name: str) -> Path:
                   if not MODULE.fullmatch(name):
                       raise Refused(f"unsupported module name: {name!r}")
                   return self.project / (name.replace(".", "/") + ".lean")
-
+          
               def classify(self, name: str, *, root: bool = False) -> bool:
                   path = self.local_path(name)
                   if path.is_file():
@@ -525,7 +557,7 @@ jobs:
                       self.external[name] = str(toolchain)
                       return False
                   raise Refused(f"unresolved {'root' if root else 'local import'} {name}: {path}")
-
+          
               def roots(self) -> list[str]:
                   if len(self.args) < 2:
                       raise Refused("implicit/default-target builds are outside this diagnostic wrapper")
@@ -549,7 +581,7 @@ jobs:
                       if name not in roots:
                           roots.append(name)
                   return roots
-
+          
               def command(self, argv: list[str], *, header: bool = False) -> subprocess.CompletedProcess:
                   entry = {"argv": argv, "phase": "parse-headers" if header else "lake",
                            "started_unix": time.time(), "status": "running"}
@@ -572,7 +604,7 @@ jobs:
                       entry["stderr"] = result.stderr
                   self.save()
                   return result
-
+          
               def plan(self, roots: list[str]) -> None:
                   pending = list(roots)
                   queued = set(pending)
@@ -630,8 +662,10 @@ jobs:
                           state[name] = 1
                           todo.append((name, True))
                           todo.extend((dep, False) for dep in reversed(self.sources[name]["local_imports"]))
-                  if GAMUT in self.sources and self.gamut_config is None:
-                      raise Refused("Gamut prebuild requires DIAG_GAMUT_LAKEFILE (16 MiB weak compiler stack)")
+                  if (SMALL_COMPILER_STACK_MODULES - {INTERP}).intersection(self.sources) and self.gamut_config is None:
+                      raise Refused("Gamut/Page prebuild requires DIAG_GAMUT_LAKEFILE (16 MiB weak compiler stack)")
+                  if INTERP in self.sources and self.interp_config is None:
+                      raise Refused("JS.Interp prebuild requires DIAG_INTERP_LAKEFILE (16 MiB, Elab.async=false)")
                   native = set()
                   if self.realm_requested:
                       pending_native = [REALM]
@@ -650,11 +684,13 @@ jobs:
                           "remains authoritative for all link inputs and the executable link."
                       )
                   for name in self.order:
-                      config = self.gamut_config if name == GAMUT else self.config
+                      config = (self.interp_config if name == INTERP else
+                                self.gamut_config if name in SMALL_COMPILER_STACK_MODULES else self.config)
                       target = "+" + name + (":c.o.export" if name in native else "")
                       self.prebuilds.append({
                           "module": name, "target": target, "kind": "module",
-                          "compiler_stack_kib": LAKE_STACK_KIB if name == GAMUT else COMPILER_STACK_KIB,
+                          "compiler_stack_kib": LAKE_STACK_KIB if name in SMALL_COMPILER_STACK_MODULES else COMPILER_STACK_KIB,
+                          "extra_compiler_args": ["-DElab.async=false"] if name == INTERP else [],
                           "argv": [str(self.lake), "--file", str(config), "build", target],
                       })
                   if self.realm_requested:
@@ -671,7 +707,7 @@ jobs:
                                      prebuild_targets=[item["target"] for item in self.prebuilds],
                                      prebuild_commands=self.prebuilds, status="planned")
                   self.save()
-
+          
               def verify_sources(self) -> None:
                   if digest(self.project / "lakefile.lean") != self.source_config_sha:
                       raise Refused("source Lake configuration changed after planning")
@@ -681,7 +717,7 @@ jobs:
                   for name, sha in self.record["configs"].items():
                       if digest(Path(name)) != sha:
                           raise Refused(f"resource configuration changed after planning: {name}")
-
+          
               def run(self) -> int:
                   if not self.args:
                       raise Refused("missing Lake command")
@@ -715,8 +751,8 @@ jobs:
                       self.record["status"] = "completed"
                   self.save()
                   return exit_code(result.returncode)
-
-
+          
+          
           def main() -> int:
               args = sys.argv[1:]
               plan_only = bool(args and args[0] == "--plan-only")
@@ -732,8 +768,8 @@ jobs:
                       scheduler.save()
                   print(f"diagnostic-lake-scheduler: {error}", file=sys.stderr)
                   return 2
-
-
+          
+          
           if __name__ == "__main__":
               raise SystemExit(main())
           PY
@@ -750,9 +786,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/browser-size-diagnostic/ccache-emcc
-          key: ccache-emcc-6.0.8-${{ runner.os }}-${{ hashFiles('baseline/formal/lean4/lean-toolchain') }}-${{ github.run_id }}
+          key: ccache-emcc-6.0.8-${{ runner.os }}-${{ hashFiles('candidate/formal/lean4/lean-toolchain') }}-${{ github.run_id }}
           restore-keys: |
-            ccache-emcc-6.0.8-${{ runner.os }}-${{ hashFiles('baseline/formal/lean4/lean-toolchain') }}-
+            ccache-emcc-6.0.8-${{ runner.os }}-${{ hashFiles('candidate/formal/lean4/lean-toolchain') }}-
 
       - name: Restore the checksum-pinned public runtime cache
         id: cache
@@ -781,34 +817,17 @@ jobs:
         run: |
           set -euo pipefail
           source "$HOME/emsdk/emsdk_env.sh"
-          export DIAG_CORE="$GITHUB_WORKSPACE/baseline"
-          export DIAG_LAKEFILE="$DIAG_ROOT/configs/baseline.lean"
-          export DIAG_GAMUT_LAKEFILE="$DIAG_ROOT/configs/baseline-gamut.lean"
+          export DIAG_CORE="$GITHUB_WORKSPACE/candidate"
+          export DIAG_LAKEFILE="$DIAG_ROOT/configs/candidate.lean"
+          export DIAG_GAMUT_LAKEFILE="$DIAG_ROOT/configs/candidate-gamut.lean"
+          export DIAG_INTERP_LAKEFILE="$DIAG_ROOT/configs/candidate-interp.lean"
           # The unchanged bootstrap contains its own bounded xargs -P8 loops
           # and absolute Lean calls. They inherit the stack environment and
           # address-space cap; the PATH Lean shim does not wrap those calls.
           python3 "$DIAG_ROOT/guard.py" --phase runtime --cwd "$DIAG_CORE/formal/lean4" --seconds 1800 -- \
             bash Wasm/build-wasm.sh "$FACTOIDAL_WASM_RUNTIME_CACHE"
 
-      - name: Build exact baseline and retain the original exit code
-        id: baseline
-        run: |
-          set -euo pipefail
-          source "$HOME/emsdk/emsdk_env.sh"
-          export DIAG_CORE="$GITHUB_WORKSPACE/baseline"
-          export DIAG_LAKEFILE="$DIAG_ROOT/configs/baseline.lean"
-          export DIAG_GAMUT_LAKEFILE="$DIAG_ROOT/configs/baseline-gamut.lean"
-          export CCACHE_BASEDIR="$DIAG_CORE"
-          # The external wrapper serially prepares dependencies, with 16 MiB
-          # Lake stacks and a separately measured 16 MiB compiler profile for
-          # unchanged Gamut. Other compiler stacks remain 128 MiB. The original
-          # Lake calls and complete browser builder still run as final checks.
-          # Direct browser build: main's separate SVG build fails before the
-          # browser is reached. No baseline source or gate is altered here.
-          python3 "$DIAG_ROOT/guard.py" --phase baseline --cwd "$DIAG_CORE/formal/lean4" --seconds 7200 -- \
-            bash "$DIAG_CORE/labs/demos/foafnaut/build-web-render.sh" --wasm
-
-      - name: Build exact candidate even if the baseline failed
+      - name: Build the exact candidate and retain the original exit code
         id: candidate
         if: ${{ !cancelled() && steps.sources.outcome == 'success' && steps.tools.outcome == 'success' && steps.cache.outcome == 'success' && steps.runtime.outcome == 'success' }}
         run: |
@@ -817,7 +836,9 @@ jobs:
           export DIAG_CORE="$GITHUB_WORKSPACE/candidate"
           export DIAG_LAKEFILE="$DIAG_ROOT/configs/candidate.lean"
           export DIAG_GAMUT_LAKEFILE="$DIAG_ROOT/configs/candidate-gamut.lean"
+          export DIAG_INTERP_LAKEFILE="$DIAG_ROOT/configs/candidate-interp.lean"
           export CCACHE_BASEDIR="$DIAG_CORE"
+          # The serial scheduler uses the reviewed exact-name stack profiles.
           # No continue-on-error: a size/build failure stays a red step and job.
           python3 "$DIAG_ROOT/guard.py" --phase candidate --cwd "$DIAG_CORE/formal/lean4" --seconds 7200 -- \
             bash "$DIAG_CORE/labs/demos/foafnaut/build-web-render.sh" --wasm
@@ -825,7 +846,6 @@ jobs:
       - name: Collect immutable Wasm sections, size facts, maps and source status
         if: always()
         env:
-          BASELINE_STEP_OUTCOME: ${{ steps.baseline.outcome }}
           CANDIDATE_STEP_OUTCOME: ${{ steps.candidate.outcome }}
           RUNTIME_STEP_OUTCOME: ${{ steps.runtime.outcome }}
         run: |
@@ -839,7 +859,7 @@ jobs:
           out = diag / 'evidence'
           out.mkdir(parents=True, exist_ok=True)
           errors = []
-          labels = (('baseline', 'BASELINE_SHA'), ('candidate', 'CANDIDATE_SHA'))
+          labels = (('candidate', 'CANDIDATE_SHA'),)
           def digest(path):
               h = hashlib.sha256()
               with path.open('rb') as stream:
@@ -899,10 +919,9 @@ jobs:
                       'file_header_bytes': 8, 'sections': sections,
                       'scope': 'Section framing and names only; no semantic validation or mutation.'}
 
-          facts = {'scope': 'Paired exact-source browser build/size diagnostic; not full release or merge gates.',
+          facts = {'scope': 'Single exact-source candidate browser size/map diagnostic; absolute measurements only, not paired A/B or landing gates.',
                    'runtime_step_outcome': os.environ['RUNTIME_STEP_OUTCOME'],
-                   'baseline_map_policy': 'Exact baseline source; no map flag injected. Missing baseline map is expected.',
-                   'map_scope': 'Candidate linker map precedes wasm-opt; final section inventory is from final on-disk Wasm.',
+                   'map_scope': 'Candidate linker map precedes wasm-opt; section inventory reads the immutable on-disk Wasm. Original budget receipts identify completed final-size measurements.',
                    'limits': {'process_address_space_bytes': 4 * 1024**3, 'free_disk_floor_bytes': 4 * 1024**3},
                    'revisions': {}}
           before = read_json(out / 'sources-before.json') or {}
@@ -965,22 +984,16 @@ jobs:
               revision = facts['revisions'][label]
               measurements[label] = {r['artifact']: int(r['fields']['measured_bytes'])
                                      for r in revision['budget_receipts'] if 'measured_bytes' in r['fields']}
-          facts['candidate_minus_baseline'] = {}
-          for artifact in ('web-render.wasm', 'web-render.wasm.br'):
-              if artifact in measurements['baseline'] and artifact in measurements['candidate']:
-                  base, candidate = measurements['baseline'][artifact], measurements['candidate'][artifact]
-                  facts['candidate_minus_baseline'][artifact] = {'bytes': candidate - base,
-                                                                'percent': 100 * (candidate / base - 1)}
-          (out / 'paired-size-facts.json').write_text(json.dumps(facts, indent=2) + '\n')
-          summary = ['## Paired browser size diagnostic', '',
-                     'Exact source builds only. Original script failures remain red. Missing measurements are not passes.', '',
+          (out / 'candidate-size-facts.json').write_text(json.dumps(facts, indent=2) + '\n')
+          summary = ['## Candidate browser size diagnostic', '',
+                     'Absolute exact-source candidate measurement only. Original script failures remain red. Missing measurements are not passes; this is not a landing or A/B gate.', '',
                      '| Revision | Browser step | Script exit | Raw bytes | Brotli q11 bytes | Source clean after |',
                      '| --- | --- | ---: | ---: | ---: | --- |']
           for label, _ in labels:
               result = facts['revisions'][label]
               phase = result['phase'] or {}
               values = measurements[label]
-              raw = values.get('web-render.wasm', (result.get('wasm') or {}).get('bytes', 'not measured'))
+              raw = values.get('web-render.wasm', 'budget check not reached')
               compressed = values.get('web-render.wasm.br', 'not measured')
               summary.append(f'| {label} `{result["expected_sha"][:12]}` | {result["step_outcome"]} | '
                              f'{phase.get("exit_code", "not run")} | {raw} | {compressed} | {result.get("source_clean_after", False)} |')
@@ -991,14 +1004,14 @@ jobs:
                   summary += [f'- **{label}:** ' + r['original_line'] for r in receipts]
               else:
                   summary += [f'- **{label}:** budget check not reached']
-          summary += ['', 'Paired deltas: ' + json.dumps(facts['candidate_minus_baseline']), '',
-                      'The baseline has no injected map. Candidate maps describe the link before wasm-opt; '
-                      'section JSON inventories the immutable final binary, including custom-section names. '
-                      'Generated build metadata includes a revision/time stamp, so tiny deltas need that qualification.', '',
-                      'Each original web-render.wasm/web-render.mjs pair is retained in a separately named '
-                      'diagnostic artifact. JSON records both hashes; no release/pointer/publication step runs.', '',
-                      'The SDK/runtime and up to 600 MB of ccache are shared; each source tree has a fresh Lean build. '
-                      'Cold caches, timeout, disk-floor or 4 GiB address-space failures can prevent a measurement.']
+          summary += ['',
+                      'The linker map describes the link before wasm-opt. Section JSON inventories the immutable '
+                      'on-disk binary, including custom-section names. Only original budget receipts above establish '
+                      'that final raw/Brotli measurements were reached; any incomplete binary remains labelled evidence.', '',
+                      'The original web-render.wasm/web-render.mjs files are retained in a separately named diagnostic '
+                      'artifact. JSON records both hashes; no release/pointer/publication step runs.', '',
+                      'One exact-source checkout uses the pinned SDK/runtime and up to 600 MB of ccache, with a fresh '
+                      'Lean build. Cold caches, timeout, disk-floor or 4 GiB address-space failures can prevent a measurement.']
           if errors:
               summary += ['', 'Evidence errors:'] + [f'- {error}' for error in errors]
           rendered = '\n'.join(summary) + '\n'
@@ -1024,21 +1037,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: browser-size-pair-evidence-${{ github.run_id }}
+          name: browser-size-candidate-evidence-${{ github.run_id }}
           path: ${{ runner.temp }}/browser-size-diagnostic/evidence/
           if-no-files-found: error
-          retention-days: 14
-
-      - name: Retain baseline binaries as diagnostic evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: browser-size-baseline-binaries-${{ github.run_id }}
-          path: |
-            ${{ github.workspace }}/baseline/labs/demos/foafnaut/.build/web-render/engines/web-render.wasm
-            ${{ github.workspace }}/baseline/labs/demos/foafnaut/.build/web-render/engines/web-render.mjs
-          include-hidden-files: true
-          if-no-files-found: warn
           retention-days: 14
 
       - name: Retain candidate binaries as diagnostic evidence
