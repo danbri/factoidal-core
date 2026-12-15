@@ -18,6 +18,18 @@ const run=(mode,value)=>{
   return JSON.parse(p.stdout);
 };
 const normalized=value=>hex(bytes(value));
+function expectedSuccess(status,request,joint=true){
+  const expected={status,transactionRoot:request.childHeader[4],receiptsRoot:request.childHeader[5],logsBloom:request.childHeader[6],receipts:request.transactions.length};
+  if(joint) expected.stateRoot=request.childHeader[3];
+  return expected;
+}
+function expectedPriorRefusal(expected){
+  const {status,index,reason}=expected;
+  const result={status,index,reason};
+  if(Object.hasOwn(expected,'address')) result.address=expected.address;
+  if(Object.hasOwn(expected,'slot')) result.slot=expected.slot;
+  return result;
+}
 // Independent integer bitset formulation, rather than the Lean byte-array fold.
 function referenceBloom(receipts) {
   let bloom=0n;
@@ -50,32 +62,21 @@ try {
       if (/^0+$/.test(request.childHeader[6])) { zeroBlooms++; zeroSelected ??= request; }
       else { nonzeroBlooms++; nonzeroSelected ??= request; }
       const result=run('--checked',request);
-      assert.equal(result.status,'commitment-checked',c.id);
-      assert.equal(normalized(result.transactionRoot),request.childHeader[4],c.id);
-      assert.equal(normalized(result.receiptsRoot),request.childHeader[5],c.id);
-      assert.equal(normalized(result.logsBloom),request.childHeader[6],c.id);
-      assert.equal(result.receipts,transactions.length,c.id);
+      assert.deepEqual(result,expectedSuccess('commitment-checked',request,false),c.id);
       checked++; occurrences+=transactions.length;
       request.childHeader[3]=normalized(c.expected.stateRoot);
       const joint=run('--joint',request);
-      assert.equal(joint.status,'joint-commitment-checked',c.id);
-      for(const [field,index] of [['stateRoot',3],['transactionRoot',4],['receiptsRoot',5],['logsBloom',6]])
-        assert.equal(normalized(joint[field]),request.childHeader[index],c.id+': '+field);
-      assert.equal(joint.receipts,transactions.length,c.id);
+      assert.deepEqual(joint,expectedSuccess('joint-commitment-checked',request),c.id);
       jointChecked++; jointOccurrences+=transactions.length;
       if(c.id==='single-blobhash') jointSelected=structuredClone(request);
       if(c.id==='empty-list') emptySelected=structuredClone(request);
       if(transactions.length && !selected) selected=request;
     } else {
       const result=run('--checked',request);
-      assert.equal(result.status,c.expected.status,c.id);
-      assert.equal(result.index,c.expected.index,c.id);
-      assert.equal(result.reason,c.expected.reason,c.id);
+      assert.deepEqual(result,expectedPriorRefusal(c.expected),c.id);
       refused++;
       const joint=run('--joint',request);
-      assert.equal(joint.status,c.expected.status,c.id);
-      assert.equal(joint.index,c.expected.index,c.id);
-      assert.equal(joint.reason,c.expected.reason,c.id);
+      assert.deepEqual(joint,expectedPriorRefusal(c.expected),c.id);
       noCommitments(joint);
       jointRefused++; jointOccurrences+=transactions.length;
     }
@@ -99,14 +100,11 @@ try {
     relink(request);
     assert(!/^0+$/.test(request.childHeader[13]),'retain nonzero PREVRANDAO');
     const result=run('--post-merge-joint',request);
-    assert.equal(result.status,'post-merge-constants-checked');
-    for(const [field,index] of [['stateRoot',3],['transactionRoot',4],['receiptsRoot',5],['logsBloom',6]])
-      assert.equal(normalized(result[field]),request.childHeader[index],field);
-    assert.equal(result.receipts,request.transactions.length);
+    assert.deepEqual(result,expectedSuccess('post-merge-constants-checked',request));
     postMergeAccepted++;
     request.blockHash=hashChild(request);
     const bound=run('--block-hash-joint',request);
-    assert.deepEqual(bound,{...result,status:'block-hash-checked'});
+    assert.deepEqual(bound,expectedSuccess('block-hash-checked',request));
     blockHashAccepted++;
     for(const [digest,reason] of [
       [(request.blockHash[0]==='0'?'1':'0')+request.blockHash.slice(1),'hashMismatch'],
@@ -122,7 +120,7 @@ try {
     noCommitments(refusal);blockHashRefused++;
     altered.blockHash=hashChild(altered);
     assert.notEqual(altered.blockHash,request.blockHash);
-    assert.deepEqual(run('--block-hash-joint',altered),bound);
+    assert.deepEqual(run('--block-hash-joint',altered),expectedSuccess('block-hash-checked',altered));
     blockHashAccepted++;
     const malformed=structuredClone(request);
     malformed.childHeader[12]='ab'.repeat(33);
@@ -151,7 +149,7 @@ try {
   composition.parentHeader[1]=composition.childHeader[1]=emptyOmmers;
   relink(composition);
   composition.blockHash=hashChild(composition);
-  assert.equal(run('--block-hash-joint',composition).status,'block-hash-checked');
+  assert.deepEqual(run('--block-hash-joint',composition),expectedSuccess('block-hash-checked',composition));
   let boundCommitmentRefusals=0, boundWitnessRefusals=0;
   for(const [index,reason] of [[3,'stateRootMismatch'],[4,'transactionRootMismatch'],[5,'receiptRootMismatch'],[6,'logsBloomMismatch']]){
     const changed=structuredClone(composition);
@@ -190,9 +188,7 @@ try {
   assert(found,'no leading-zero digest found in bounded fixture search');
   assert.equal(leading.blockHash.length,64);
   const leadingGood=run('--block-hash-joint',leading);
-  assert.equal(leadingGood.status,'block-hash-checked');
-  for(const [field,index] of [['stateRoot',3],['transactionRoot',4],['receiptsRoot',5],['logsBloom',6]])
-    assert.equal(normalized(leadingGood[field]),leading.childHeader[index],field);
+  assert.deepEqual(leadingGood,expectedSuccess('block-hash-checked',leading));
   assert.equal(leadingGood.receipts,0);
   let leadingWidthRefusals=0;
   for(const digest of [leading.blockHash.slice(2),'00'+leading.blockHash]){
@@ -216,8 +212,8 @@ try {
     request.expectedParentHash=request.childHeader[0];
     request.blockHash=hashChild(request);
     const baseline=run('--block-hash-joint',request);
-    assert.equal(baseline.status,'block-hash-checked');
-    assert.deepEqual(run('--parent-bound-joint',request),{...baseline,status:'parent-bound-block-hash-checked'});
+    assert.deepEqual(baseline,expectedSuccess('block-hash-checked',request));
+    assert.deepEqual(run('--parent-bound-joint',request),expectedSuccess('parent-bound-block-hash-checked',request));
     anchorPositive++;
     for(const [anchor,reason] of [
       [request.expectedParentHash.slice(2),'parentHashWidth'],
@@ -232,13 +228,13 @@ try {
     relink(substituted);
     substituted.blockHash=hashChild(substituted);
     assert.notEqual(substituted.childHeader[0],request.expectedParentHash);
-    assert.deepEqual(run('--block-hash-joint',substituted),baseline);
+    assert.deepEqual(run('--block-hash-joint',substituted),expectedSuccess('block-hash-checked',substituted));
     unanchoredControls++;
     const wrongParent=run('--parent-bound-joint',substituted);
     assert.deepEqual(wrongParent,{status:'parent-anchor-refused',reason:'parentHashMismatch'});
     noCommitments(wrongParent);anchorRefused++;
     substituted.expectedParentHash=substituted.childHeader[0];
-    assert.deepEqual(run('--parent-bound-joint',substituted),{...baseline,status:'parent-bound-block-hash-checked'});
+    assert.deepEqual(run('--parent-bound-joint',substituted),expectedSuccess('parent-bound-block-hash-checked',substituted));
     anchorPositive++;
     const malformed=structuredClone(request);
     malformed.parentHeader[12]='ab'.repeat(33);
@@ -280,8 +276,8 @@ try {
   wreq.childHeader[16]=emptyRoot;
   wreq.blockHash=hashChild(wreq);
   const prior=run('--parent-bound-joint',wreq);
-  assert.equal(prior.status,'parent-bound-block-hash-checked');
-  assert.deepEqual(run('--withdrawals-bound-joint',wreq),{...prior,status:'empty-withdrawals-bound-checked'});
+  assert.deepEqual(prior,expectedSuccess('parent-bound-block-hash-checked',wreq));
+  assert.deepEqual(run('--withdrawals-bound-joint',wreq),expectedSuccess('empty-withdrawals-bound-checked',wreq));
   withdrawalsPositive++;
   const wrows=[
     {index:'127',validatorIndex:'128',addressHex:'00'+'12'.repeat(19),amount:'1'},
@@ -358,8 +354,7 @@ try {
     const trie=new MerklePatriciaTrie({useKeyHashing:false});
     for(const [i,v] of values.entries()) await trie.put(RLP.encode(nat(i)),bytes(v));
     const result=run('--root',values);
-    assert.equal(result.status,'root');
-    assert.equal(normalized(result.root),hex(trie.root()));
+    assert.deepEqual(result,{status:'root',root:hex(trie.root())});
     rootCases++;
   }
   assert.equal(run('--root',['']).status,'commitment-refused');
