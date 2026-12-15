@@ -62,6 +62,13 @@ default frame definitions. The review identified and the revision covers
 workloads. This is validation of the gate itself, not a completed browser
 A/B measurement.
 
+Bounded local premerge ran both test files successfully again. Four of its
+six groups passed; the native-network and Deno-check groups failed at Deno
+startup with `Oilpan: CagedHeap reservation` under the retained 4 GiB
+address-space cap. The pinned `wat2wasm` check was also NOT RUN because its
+tool was unavailable. Logs and the real failure exit code were retained;
+this is not a full premerge pass. The hosted gates remain required.
+
 The full browser-size
 [diagnostic run](https://github.com/danbri/factoidal-core/actions/runs/49426693270)
 uses source `7594d443d08a1625ae464a268af9c05b0e820d92`; it was still running

@@ -2417,9 +2417,11 @@ the official release checksum and `lean --version`; keep the explicit
 `formal/lean4` working directory, timeout, memory cap and 4 GiB free-disk floor.
 With Lean 4.33.1, the default 1 GiB per-thread stack reservation can make a
 4 GiB virtual-memory cap fail at startup with `failed to create thread`.
-Set `LEAN_STACK_SIZE_KB=65536` while retaining that cap. `LEAN_NUM_THREADS=2`
-limits Lake's runtime workers; direct `lean` probes additionally use `-j2`
-because the compiler frontend otherwise chooses hardware concurrency. A
+Set `LEAN_STACK_SIZE_KB=65536` while retaining that cap. This controls later
+threads; it does not resize the libuv thread created before shell options
+are applied. `LEAN_NUM_THREADS=2` limits ordinary active Lake workers, not
+all runtime threads; direct `lean` probes additionally use `-j2` because the
+compiler frontend otherwise chooses hardware concurrency. A
 focused command, with the pinned compiler on PATH and `formal/lean4` as cwd:
 `ulimit -v 4194304`, then
 `timeout 600 env LEAN_NUM_THREADS=2 LEAN_STACK_SIZE_KB=65536 lake build L4Factoidal.Math.Diff`.
@@ -2453,6 +2455,32 @@ the free-disk floor unchanged. Native stack-regression runs still use their
 separate 512 KiB process stack; the compiler stack does not establish runtime
 stack safety. Probe evidence and the unchanged source hash are recorded in
 [the dated repair note](docs/20261214-ethereum-shared-recursion-repair.md#deeper-kernel-checks-under-the-same-memory-cap).
+
+**Large browser module builds (2026-12-15):** the 128 MiB compiler-stack
+profile is not universal. At source `7594d443`, the validated external
+`weakLeanArgs` configurations select these exact modules:
+
+| Compiler target | Arguments | Elaboration |
+| --- | --- | --- |
+| `L4Factoidal.JS.Interp` | `-j1 -s16384 -DElab.async=false` | Synchronous |
+| `L4Factoidal.WebCodecs.Gamut` | `-j1 -s16384` | Default |
+| `L4Factoidal.WasmVM.Hosts.Page` | `-j1 -s16384` | Default |
+| Other dependency modules | `-j1 -s131072` | Default |
+
+Keep Lake at `LEAN_NUM_THREADS=1 LEAN_STACK_SIZE_KB=16384`, with
+`LEAN_MAIN_USE_THREAD` unset. Keep the toolchain, kernel checking, proof
+limits, optimisations, allocator policy, budgets, **4 GiB per-process
+address-space cap** and **4 GiB free-disk floor** unchanged. Validate the
+source-header closure and source/configuration hashes; prebuild one module
+at a time in topological order from explicit `formal/lean4` cwd. Bound each
+target to 600 seconds and set an aggregate deadline before starting. Stop
+on the first failure with its real exit status; no automatic retries.
+Record compiler arguments, logs and output hashes, then replay the original
+build command. Do not set synchronous elaboration globally. Its same-kernel
+path, positive/negative controls, completed local results and still-running
+hosted diagnostic are recorded in
+[the browser build resource profile](docs/20261215-browser-build-resource-profile.md).
+These checks do not replace the required exact-head hosted gates.
 
 **Owner, 2026-12-07, verbatim: "Lean caching should allow lower weight worktrees but minor edits
 could also share a worktree if it has a single dedicated coordinator subagent."** So: a new
