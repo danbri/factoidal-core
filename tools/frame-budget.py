@@ -256,7 +256,9 @@ Exit status: 0 all checks hold; 1 a check is FAIL or STALE (or NOT RUN with `--r
 `compare` found a regression; 2 a usage or input error.
 """
 import argparse
+import hashlib
 import json
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -469,7 +471,10 @@ def measure(args):
     calls_watch = budgets.get("callsWatch", fb.DEFAULT_CALLS_WATCH)
     replay = fb.replay_module()
     lib = replay.load(args.lib)
-    result = {"schema": 1, "lib": str(args.lib), "loadAverage1m": fb.load_average(), "pages": {},
+    result = {"schema": 1, "lib": str(args.lib),
+              "libSha256": hashlib.sha256(Path(args.lib).read_bytes()).hexdigest(),
+              "pagesSha256": hashlib.sha256(Path(args.pages).read_bytes()).hexdigest(),
+              "loadAverage1m": fb.load_average(), "pages": {},
               "instructions": bool(args.instructions)}
     for page in pages:
         if page.get("keys"):
@@ -637,11 +642,68 @@ def gate(args):
 
 
 def compare(args):
-    lines, regressions = fb.compare_measures(read_json(args.a), read_json(args.b))
+    a, b = read_json(args.a), read_json(args.b)
+    errors = []
+    page_inputs = getattr(args, "pages", None)
+    required = {p["name"]: p for p in read_json(page_inputs)} if page_inputs else None
+    if page_inputs and not required:
+        errors.append("required page population is empty")
+    for side, result in (("A", a), ("B", b)):
+        pages = result.get("pages", {})
+        if not pages:
+            errors.append(f"{side}: no frame pages measured")
+        if required is not None and set(pages) != set(required):
+            errors.append(f"{side}: page population differs from required inputs "
+                          f"(missing {sorted(set(required) - set(pages))}; unexpected {sorted(set(pages) - set(required))})")
+        if page_inputs and result.get("pagesSha256") != hashlib.sha256(Path(page_inputs).read_bytes()).hexdigest():
+            errors.append(f"{side}: page-input SHA-256 differs or is absent")
+        for name, page in pages.items():
+            if page.get("notRunReason"):
+                errors.append(f"{side} {name}: not run: {page['notRunReason']}")
+            if required is None or name not in required:
+                continue
+            definition = required[name]
+            report_only = set()
+            if definition.get("compositeHost"):
+                # The producer also returns NOT RUN when callgrind is unavailable,
+                # even with --instructions. These remain optional measurements.
+                metrics = ()
+            elif definition.get("keys"):
+                metrics = fb.KEY_METRICS
+            elif definition.get("sound"):
+                # sampleBytes and kernel counters are optional on older native ABIs.
+                metrics = ("audioAnonMb",)
+            else:
+                # These six values are unconditional in run_page; instruction, sample-frame
+                # and IR metrics keep their existing optional NOT RUN behaviour.
+                metrics = ["dataBytesMax", "tileBytesMax", "packetBytesMax", "rowsMax",
+                           "presentationTurns", "turnsPerFrame"]
+                if definition.get("quietFrom") is not None:
+                    metrics += ["quietPresentationLayouts", "quietPresentationTurns"]
+                metrics += list((definition.get("layoutWindows") or {}).keys())
+                if (definition.get("scroll") or {}).get("keep"):
+                    metrics += ["keptEngineCalls", "keptWaitFrames", "keptRenderFrames", "keptBandBytesMax"]
+                last_ms = (definition.get("frames", 0) - 1) * definition.get("step", 0)
+                if any(a["atMs"] <= last_ms for a in definition.get("actions", [])):
+                    metrics += ["layoutsPerInputMax", "layoutsPerInputFrameMax", "inputInstructionsMax"]
+                report_only = set(definition.get("reportOnly", []))
+            for metric in metrics:
+                values = (page.get("reported", {}).get("notGated", {}) if metric in report_only
+                          else page.get("metrics", {}))
+                value = values.get(metric)
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                    errors.append(f"{side} {name}: required metric {metric} is absent or not finite")
+    if set(a.get("pages", {})) != set(b.get("pages", {})):
+        errors.append("A and B measured different page populations")
+    lines, regressions = fb.compare_measures(a, b)
+    for error in errors:
+        print("FAIL coverage: " + error)
     for line in lines:
         print(line)
     print("regressions: %d" % len(regressions))
-    return 1 if regressions else 0
+    if errors:
+        print("coverage failures: %d" % len(errors))
+    return 1 if regressions or errors else 0
 
 
 def ratchet(args):
@@ -686,6 +748,7 @@ def main(argv=None):
     sp = sub.add_parser("compare")
     sp.add_argument("a")
     sp.add_argument("b")
+    sp.add_argument("--pages", help="require exactly these page inputs (used by the A/B gate)")
     args = ap.parse_args(argv)
     if args.cmd in ("measure", "gate", "ratchet") and not args.lib and not getattr(args, "measured", None):
         ap.error("--lib is required")

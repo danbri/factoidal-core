@@ -32,7 +32,7 @@ Why this exists (2026-11-25): the gate was a set of scripts in a session's /tmp.
 four times in one day only because main moved, and a merged change (PR 994) lost four
 css-backgrounds tests that no gate had run. Record: skills/foafnaut/SKILL.md, "A/B gate".
 """
-import argparse, concurrent.futures as cf, glob, json, os, struct, subprocess, sys, zipfile
+import argparse, concurrent.futures as cf, glob, hashlib, json, os, runpy, struct, subprocess, sys, zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -156,19 +156,106 @@ def ensure_runtime():
         print(f"wrote stub {f}")
 
 
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def manifest_names(manifest):
+    # Reuse the runner's manifest reader without invoking its main or drawing code.
+    runner = runpy.run_path(str(REPO / "tests/browser-wpt/wpt-reftests.py"))
+    return set(runner["manifest_items"](manifest))
+
+
+def suite_run_context(commit, prefix, engine_sha, manifest_sha):
+    runners = ("tools/foafnaut-ab.py", "tests/browser-wpt/wpt-reftests.py",
+               "tests/browser-wpt/reftest-render.ts")
+    return {"format": "foafnaut-ab-suite-run-v1", "commit": commit, "prefix": prefix,
+            "engineSha256": engine_sha, "manifestSha256": manifest_sha,
+            "runnerSha256": {name: file_sha256(REPO / name) for name in runners}}
+
+
+def write_suite_run(directory, record):
+    """Only an atomic completed receipt makes results reusable; interrupted runs stay running."""
+    path = directory / "run.json"
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(record, sort_keys=True, indent=2) + "\n")
+    temporary.replace(path)
+
+
+def checked_suite(cache, commit, prefix, engine_sha, manifest_sha=None, expected_names=None,
+                  require_complete=True):
+    """Validate the producer's receipt before either a cache hit or comparison.
+    Commit-to-library and WPT-checkout provenance still come from the build/input receipts."""
+    path = suite_dir(cache, commit, prefix) / "results.json"
+    result = json.loads(path.read_text())
+    label = f"{commit[:12]} {prefix}"
+    def require(ok, why):
+        if not ok:
+            raise ValueError(f"{label}: {why}; results are not valid for this comparison")
+    require(result.get("format") == "factoidal-wpt-reftests-v1", "unknown result format")
+    require(result.get("valid") is True, f"invalid suite: {result.get('invalidReason')}")
+    require(result.get("prefix") == prefix and result.get("shard") == [0, 1], "wrong prefix or partial shard")
+    require(result.get("engine", {}).get("sha256") == engine_sha, "native library SHA-256 differs")
+    measured_manifest = result.get("manifestSha256", "")
+    require(isinstance(measured_manifest, str) and len(measured_manifest) == 64
+            and all(c in "0123456789abcdef" for c in measured_manifest), "missing manifest SHA-256")
+    require(manifest_sha is None or measured_manifest == manifest_sha, "manifest SHA-256 differs")
+    tests = result.get("tests")
+    require(isinstance(tests, list) and bool(tests), "empty test population")
+    names, counts = set(), {}
+    for test in tests:
+        require(isinstance(test, dict), "malformed test entry")
+        name, status = test.get("test"), test.get("status")
+        require(isinstance(name, str) and name.startswith(prefix) and name not in names,
+                "wrong or duplicate test name")
+        require(status in {"PASS", "FAIL", "TIMEOUT", "ERROR", "CRASH", "STALL", "EXCLUDED"},
+                "missing or unknown test status")
+        names.add(name)
+        counts[status] = counts.get(status, 0) + 1
+    excluded = counts.pop("EXCLUDED", 0)
+    total = len(tests) - excluded
+    require(expected_names is None or names == expected_names, "test population differs from the manifest")
+    require(counts.get("CRASH", 0) != total, "all non-excluded tests CRASH")
+    totals = result.get("totals", {})
+    require(total > 0 and totals.get("tests") == total and totals.get("excluded", 0) == excluded,
+            "test counts differ from the recorded population")
+    require(totals.get("passed") == counts.get("PASS", 0) and totals.get("statuses") == counts,
+            "status counts differ from the test records")
+    require(totals.get("harnessErrors") == counts.get("ERROR", 0)
+            and counts.get("ERROR", 0) < 0.005 * total, "invalid harness-error coverage")
+    if require_complete:
+        run = json.loads((path.parent / "run.json").read_text())
+        context = suite_run_context(commit, prefix, engine_sha, measured_manifest)
+        require(run.get("status") == "completed" and run.get("returncode") == 0,
+                "runner did not complete successfully")
+        require(all(run.get(k) == v for k, v in context.items()),
+                "completion receipt input or runner hashes differ")
+        require(run.get("resultsSha256") == file_sha256(path), "results differ from the completed run")
+    return result
+
+
 def suites(cache, ref, manifest, wpt, first=None, jobs=2, use_release=True):
     ensure_runtime()
     commit = sha(ref)
     lib = lib_path(cache, commit)
     if not lib.exists() and not (use_release and fetch_release(commit, lib)):
         sys.exit(f"no library for {commit[:12]}; run: build {ref}")
+    engine_sha, manifest_sha = file_sha256(lib), file_sha256(manifest)
+    population = manifest_names(manifest)
     order = ([first] if first in SUITES else []) + [p for p in SUITES if p != first]
     for p in order:
         d = suite_dir(cache, commit, p)
-        if (d / "results.json").exists():
+        if (d / "results.json").exists() or (d / "run.json").exists():
+            checked_suite(cache, commit, p, engine_sha, manifest_sha, {n for n in population if n.startswith(p)})
             print(f"suites {commit[:12]} {p}: kept")
             continue
         d.mkdir(parents=True, exist_ok=True)
+        run = suite_run_context(commit, p, engine_sha, manifest_sha)
+        write_suite_run(d, dict(run, status="running"))
         with open(d.with_suffix(".log"), "w") as f:
             rc = subprocess.run([sys.executable, "tests/browser-wpt/wpt-reftests.py", "run", "--manifest", str(manifest),
                                  "--wpt-root", str(wpt), "--native-engine", str(lib), "--prefix", p,
@@ -176,28 +263,47 @@ def suites(cache, ref, manifest, wpt, first=None, jobs=2, use_release=True):
                                 cwd=REPO, env=env_path(), stdout=f, stderr=subprocess.STDOUT).returncode
         print(f"suites {commit[:12]} {p}: rc {rc}", flush=True)
         res = d / "results.json"
-        tests = json.loads(res.read_text()).get("tests", []) if res.exists() else []
-        if tests and all(t.get("status") == "CRASH" for t in tests):
-            res.rename(d / "results.all-crash.json")
-            sys.exit(f"suites {commit[:12]} {p}: all {len(tests)} tests CRASH, so the run is not valid; "
-                     f"see {d / 'pictures'}/.stderr-*.log")
+        finished = dict(run, status="failed", returncode=rc)
+        if res.exists():
+            finished["resultsSha256"] = file_sha256(res)
+        if rc != 0:
+            write_suite_run(d, finished)
+            sys.exit(f"suites {commit[:12]} {p}: runner failed (rc {rc}); see {d.with_suffix('.log')}")
+        try:
+            checked_suite(cache, commit, p, engine_sha, manifest_sha,
+                          {n for n in population if n.startswith(p)}, require_complete=False)
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            write_suite_run(d, dict(finished, error=str(error)))
+            raise
+        write_suite_run(d, dict(finished, status="completed"))
+        checked_suite(cache, commit, p, engine_sha, manifest_sha, {n for n in population if n.startswith(p)})
 
 
-def statuses(cache, commit, prefix):
-    p = suite_dir(cache, commit, prefix) / "results.json"
-    if not p.exists():
-        return None
-    return {t["test"]: t["status"] for t in json.load(open(p))["tests"]}
-
-
-def compare(cache, base, branch, accepted):
+def compare(cache, base, branch, accepted, manifest=None):
     a_sha, b_sha = sha(base), sha(branch)
     lost_total, unaccepted = 0, []
+    try:
+        engines = {c: file_sha256(lib_path(cache, c)) for c in (a_sha, b_sha)}
+        if manifest is None:
+            first = suite_dir(cache, a_sha, SUITES[0]) / "results.json"
+            manifest = json.loads(first.read_text())["manifest"]
+        manifest_sha = file_sha256(manifest)
+        population = manifest_names(manifest)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        print(f"comparison invalid: {error}")
+        return 1
     for p in SUITES:
-        a, b = statuses(cache, a_sha, p), statuses(cache, b_sha, p)
-        if a is None or b is None:
-            print(f"{p}: missing results ({'base' if a is None else 'branch'})")
-            unaccepted.append(f"missing {p}")
+        try:
+            expected = {n for n in population if n.startswith(p)}
+            ra = checked_suite(cache, a_sha, p, engines[a_sha], manifest_sha, expected)
+            rb = checked_suite(cache, b_sha, p, engines[b_sha], manifest_sha, expected)
+            a = {t["test"]: t["status"] for t in ra["tests"]}
+            b = {t["test"]: t["status"] for t in rb["tests"]}
+            if set(a) != set(b):
+                raise ValueError("base and branch test populations differ")
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            print(f"{p}: comparison invalid: {error}")
+            unaccepted.append(f"invalid {p}")
             continue
         pa = sum(s == "PASS" for s in a.values())
         pb = sum(s == "PASS" for s in b.values())
@@ -268,6 +374,13 @@ def frame_measure(cache, key, lib, instructions, ir=None):
     the checksum of a library given by path) and by whether it has the callgrind metrics."""
     out = cache / "frames" / f"{key}{'-instr' if instructions else ''}.json"
     if out.exists():
+        kept = json.loads(out.read_text())
+        if kept.get("libSha256") != file_sha256(lib):
+            sys.exit(f"frames {key[:12]}: cached native library SHA-256 differs or is absent; use fresh evidence")
+        if kept.get("pagesSha256") != file_sha256(REPO / "tools/frame-budget/pages.json"):
+            sys.exit(f"frames {key[:12]}: cached page inputs differ or have no SHA-256; use fresh evidence")
+        if kept.get("instructions") is not instructions:
+            sys.exit(f"frames {key[:12]}: cached instruction mode differs")
         print(f"frames {key[:12]}: kept {out}")
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -298,7 +411,8 @@ def frames(cache, base, branch, instructions=False, lib_base=None, lib_branch=No
         return frame_measure(cache, commit, build(cache, ref, side, use_release), instructions, ir)
     a = one(base, lib_base, "a")
     b = one(branch, lib_branch, "b")
-    return subprocess.run([sys.executable, str(REPO / "tools/frame-budget.py"), "compare", str(a), str(b)],
+    return subprocess.run([sys.executable, str(REPO / "tools/frame-budget.py"), "compare", str(a), str(b),
+                           "--pages", str(REPO / "tools/frame-budget/pages.json")],
                           cwd=REPO).returncode
 
 
@@ -359,7 +473,7 @@ def main():
         need("manifest", "wpt")
         suites(a.cache, a.ref, a.manifest, a.wpt, a.first, a.jobs, not a.no_release)
     elif a.cmd == "compare":
-        sys.exit(compare(a.cache, a.base, a.branch, accepted))
+        sys.exit(compare(a.cache, a.base, a.branch, accepted, a.manifest))
     elif a.cmd == "pages":
         need("realpages")
         sys.exit(pages(a.cache, a.base, a.branch, a.realpages))
@@ -377,7 +491,7 @@ def main():
         with cf.ThreadPoolExecutor(2) as ex:
             for f in [ex.submit(suites, a.cache, r, a.manifest, a.wpt, a.first, a.jobs) for r in (a.base, a.branch)]:
                 f.result()
-        rc = compare(a.cache, a.base, a.branch, accepted)
+        rc = compare(a.cache, a.base, a.branch, accepted, a.manifest)
         if rc == 0 and not a.no_pages:
             need("realpages")
             rc = pages(a.cache, a.base, a.branch, a.realpages)

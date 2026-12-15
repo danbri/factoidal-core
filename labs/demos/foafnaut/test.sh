@@ -53,6 +53,9 @@ native_coordinates() {
     -lm -o "$LAB/.build/native-coordinates-test" && "$LAB/.build/native-coordinates-test"
 }
 check native_coordinates_test.c native_coordinates
+# Evidence validation controls need no engine, WPT checkout or compiler.
+check "test_frame_budget.py" python3 "$LAB/../../../tools/test_frame_budget.py"
+check "test_foafnaut_ab.py" python3 "$LAB/../../../tools/test_foafnaut_ab.py"
 # The status note is rendered by this engine; its HTML must match its Markdown.
 check "status-to-html.py" python3 "$LAB/../../../tools/status-to-html.py" "$LAB/../../../docs/web/hub/foafnaut2525-status.md" \
   "$LAB/web-render/fixtures/status.html" --check

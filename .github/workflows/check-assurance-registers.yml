@@ -35,6 +35,8 @@ jobs:
           python3 -I tests/foundation/test_lean_panic_sites.py
           python3 -I tests/foundation/test_diff_sparql.py
           python3 tools/test_engines_lab_check.py
+          python3 tools/test_frame_budget.py
+          python3 tools/test_foafnaut_ab.py
       # The job foafnaut-engines of danbri/factoidal-builds runs build-engines.sh, which a
       # cloud container cannot run. This reads the script and the import lines only.
       - name: Engines build, import check (no Lean build)

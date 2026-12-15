@@ -230,10 +230,19 @@ lean_in_binaries() {
   python3 -I "$tool" imports "$TREE/formal/lean4"
 }
 
+# --rev may name a commit from before these gate controls were introduced.
+# Once the A/B test exists in the target tree, both labels are mandatory;
+# testsh_checks still fails if a required label or its command is missing.
+gate_checks=()
+if [ -f "$TREE/tools/test_foafnaut_ab.py" ]; then
+  gate_checks=(test_frame_budget.py test_foafnaut_ab.py)
+fi
+
 T0=$(now)
-if touches '^(labs/|docs/web/|tools/|third_party/data/)'; then
+if touches '^(labs/|docs/web/|tools/|tests/browser-wpt/|third_party/data/)'; then
   check "test.sh: generators and native_net (no engine)" testsh_checks native_coordinates_test.c status-to-html.py \
-    build-demo-pages.py "wasm/build.sh --check" spinal-tap-snapshot.py "native_net tests (pool, DNS cache)"
+    build-demo-pages.py "wasm/build.sh --check" spinal-tap-snapshot.py "native_net tests (pool, DNS cache)" \
+    "${gate_checks[@]}"
   check "deno check (hosts and pure tests)" deno_check
 else skip "test.sh generators"; skip "deno check"; fi
 if touches '^(foundation/|tools/|tests/|docs/dataflow-inventory.md|formal/|npm/)'; then
