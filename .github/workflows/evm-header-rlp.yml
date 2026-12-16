@@ -46,7 +46,7 @@ jobs:
           assert set(actual)==expected,actual
           assert all(a<=allowed for a in actual.values()),actual
           assert json.loads(Path("lake-manifest.json").read_text())["packages"]==[]
-          paths=["EVMCleanroom/HeaderRLP.lean","EVMCleanroom/HeaderRLPCLI.lean","EVMCleanroom/Core.lean","EVMCleanroom/Storage.lean","EVMCleanroom/HeaderChain.lean","EVMCleanroom/HeaderFees.lean","EVMCleanroom/Keccak.lean","EVMCleanroom/Memory.lean","EVMCleanroom/MemoryGas.lean","EVMCleanroom/CLIEncoding.lean","lakefile-header-rlp.toml","lean-toolchain","lake-manifest.json","scripts/differential/header-rlp.mjs","scripts/differential/package-lock.json","evidence/frontier-mainnet-46147.json"]
+          paths=["EVMCleanroom/HeaderRLP.lean","EVMCleanroom/HeaderRLPCLI.lean","EVMCleanroom/Core.lean","EVMCleanroom/Storage.lean","EVMCleanroom/HeaderChain.lean","EVMCleanroom/HeaderFees.lean","EVMCleanroom/Keccak.lean","EVMCleanroom/Memory.lean","EVMCleanroom/MemoryGas.lean","EVMCleanroom/CLIEncoding.lean","lakefile-header-rlp.toml","lean-toolchain","lake-manifest.json","scripts/check-header-gas-ceiling.py","scripts/differential/header-rlp.mjs","scripts/differential/package-lock.json","evidence/frontier-mainnet-46147.json"]
           pins={p:subprocess.check_output(["git","hash-object",p],text=True).strip() for p in paths}
           for p in paths:
               assert pins[p]==subprocess.check_output(["git","rev-parse","HEAD:formal/lean4/evm-cleanroom/"+p],text=True).strip()
@@ -66,6 +66,12 @@ jobs:
           set -o pipefail
           npm ci
           node header-rlp.mjs "$PWD/../../.lake/build/bin/evm-header-rlp" | tee /tmp/header-rlp-results.json
+      - name: Independent Cancun and Prague gas ceiling regression
+        working-directory: formal/lean4/evm-cleanroom
+        run: |
+          set -o pipefail
+          openssl version
+          python3 scripts/check-header-gas-ceiling.py --native "$PWD/.lake/build/bin/evm-header-rlp" 2>&1 | tee /tmp/header-gas-ceiling-results.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -75,3 +81,4 @@ jobs:
             /tmp/header-rlp-axioms.txt
             /tmp/header-rlp-claims.json
             /tmp/header-rlp-results.json
+            /tmp/header-gas-ceiling-results.txt
