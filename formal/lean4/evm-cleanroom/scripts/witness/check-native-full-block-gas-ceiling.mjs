@@ -115,22 +115,58 @@ function makeCases(source){
   check(cases.length===10&&new Set(cases.map(c=>c.id)).size===10,'case count');
   return cases;
 }
+// JSON.parse alone discards earlier duplicate members. The native response
+// contract is a flat object of unique decoded names and scalar values.
+// JSON.parse has already validated the whole syntax; scan its wire members too.
+function checkUniqueScalarMembers(c,raw){
+  const member=/[ \t\r\n]*("(?:[^"\\]|\\.)*")[ \t\r\n]*:[ \t\r\n]*(?:"(?:[^"\\]|\\.)*"|null|true|false|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)[ \t\r\n]*([,}])/y;
+  member.lastIndex=raw.indexOf('{')+1;
+  const seen=new Set();
+  for(;;){
+    const m=member.exec(raw);
+    check(m!==null,c.id+' non-scalar wire member');
+    const name=JSON.parse(m[1]);
+    check(!seen.has(name),c.id+' duplicate wire member '+name);
+    seen.add(name);
+    if(m[2]==='}')break;
+  }
+  check(/^[ \t\r\n]*$/.test(raw.slice(member.lastIndex)),c.id+' trailing wire data');
+  check(seen.size===Object.keys(c.expected).length,c.id+' wire member count');
+}
 function checkProcess(c,p){
   check(!p.error&&!p.signal&&p.status===0,c.id+' process failure');
   check(typeof p.stdout==='string',c.id+' missing stdout');
   const actual=JSON.parse(p.stdout),expected=c.expected;
   check(actual!==null&&typeof actual==='object'&&!Array.isArray(actual),c.id+' response object');
+  checkUniqueScalarMembers(c,p.stdout);
   check(Object.keys(actual).length===Object.keys(expected).length,c.id+' response key count');
   for(const k of Object.keys(expected))
     check(Object.hasOwn(actual,k)&&actual[k]===expected[k],c.id+' response '+k);
 }
 function selftest(cases){
-  let good=0,bad=0;
+  let good=0,bad=0,wireGood=0,wireBad=0;
   const mock=c=>({status:0,signal:null,stdout:JSON.stringify(c.expected)});
   const rejects=(c,p)=>{let failed=false;try{checkProcess(c,p)}catch{failed=true}
     check(failed,c.id+' accepted falsification');bad++;};
   for(const c of cases){
     const p=mock(c);checkProcess(c,p);good++;
+    const keys=Object.keys(c.expected);
+    const reversed=Object.fromEntries([...keys].reverse().map(k=>[k,c.expected[k]]));
+    const escaped=k=>'"\\u'+k.charCodeAt(0).toString(16).padStart(4,'0')+k.slice(1)+'"';
+    for(const raw of [' \r\n'+JSON.stringify(reversed,null,2)+'\t',
+      '{'+keys.map(k=>escaped(k)+':'+JSON.stringify(c.expected[k])).join(',')+'}',
+      JSON.stringify(c.expected).replace(/:1(?=[,}])/g,':1.0')]){
+      checkProcess(c,{...p,stdout:raw});wireGood++;
+    }
+    for(const k of keys){
+      for(const raw of [
+        '{'+JSON.stringify(k)+':null,'+p.stdout.slice(1),
+        p.stdout.slice(0,-1)+','+JSON.stringify(k)+':'+JSON.stringify(c.expected[k])+'}',
+        '{'+escaped(k)+':null,'+p.stdout.slice(1),
+        '{'+JSON.stringify(k)+':{"hidden":true},'+p.stdout.slice(1)]){
+        rejects(c,{...p,stdout:raw});wireBad++;
+      }
+    }
     for(const k of Object.keys(c.expected)){
       const missing={...c.expected};delete missing[k];
       rejects(c,{...p,stdout:JSON.stringify(missing)});
@@ -144,7 +180,7 @@ function selftest(cases){
       if(JSON.stringify(other.expected)!==JSON.stringify(c.expected))rejects(c,mock(other));
     }
   }
-  return {cases:cases.length,acceptedMockResponses:good,rejectedMockResponses:bad};
+  return {cases:cases.length,acceptedMockResponses:good,rejectedMockResponses:bad,acceptedWireControls:wireGood,rejectedDuplicateWireControls:wireBad};
 }
 
 // Node driver. Fixture must be from the pinned source, not an unrecorded copy.
