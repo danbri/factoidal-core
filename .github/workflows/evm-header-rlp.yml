@@ -35,7 +35,7 @@ jobs:
           python3 - <<'PY'
           import json,re,subprocess
           from pathlib import Path
-          expected=set("fork_shape_refused parent_fee_present layout_refused shape_refused wire_exact hash_exact parent_refused child_refused pair_connected excess_below_target excess_above_target blob_before_cancun blob_check_sound blob_pair_refused blob_series_exhausted blob_series_zero blob_fee_cap fee_pair_refused fee_pair_exact fee_frame_exact fee_frame_step".split())
+          expected=set("fork_shape_refused parent_fee_present layout_refused shape_refused wire_exact hash_exact parent_refused child_refused pair_connected excess_below_target excess_above_target blob_before_cancun blob_check_sound blob_pair_refused blob_series_exhausted blob_series_zero blob_fee_cap fee_pair_refused fee_pair_exact fee_frame_exact fee_frame_step pair_result_modern_ceiling pair_result_ceiling_refused pair_result_below_ceiling pair_result_chain_refused".split())
           allowed={"propext","Classical.choice","Quot.sound"}
           actual={}
           for line in Path("/tmp/header-rlp-axioms.txt").read_text().splitlines():
