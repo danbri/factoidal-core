@@ -25,17 +25,40 @@ def subst (x : String) (v : Expr) : Expr → Expr
   -- A matrix or vector LITERAL substitutes entry by entry: its
   -- entries are expressions and may name the symbol.
   | .vec xs    => .vec (substList x v xs)
-  | .mat rws   => .mat (substRows x v rws)
+  | .mat rws   => .mat (rws.map (substList x v))
 
 def substList (x : String) (v : Expr) : List Expr → List Expr
   | []      => []
   | h :: t  => subst x v h :: substList x v t
 
-/-- `substList` on each row of a matrix literal. -/
-def substRows (x : String) (v : Expr) : List (List Expr) → List (List Expr)
-  | []      => []
-  | r :: rs => substList x v r :: substRows x v rs
-
 end
+
+/-- Map the existing row operation in order, without a pending call for each row. -/
+def substRows (x : String) (v : Expr) (rows : List (List Expr)) : List (List Expr) :=
+  rows.map (substList x v)
+
+/-- The original empty-row-list equation. -/
+theorem substRows_nil (x : String) (v : Expr) : substRows x v [] = [] := rfl
+
+/-- The original nonempty-row-list equation, including empty and duplicate rows. -/
+theorem substRows_cons (x : String) (v : Expr) (row : List Expr) (rest : List (List Expr)) :
+    substRows x v (row :: rest) = substList x v row :: substRows x v rest := rfl
+
+/-- Exact ordered traversal refinement; not a bound on the row operation itself. -/
+theorem substRows_eq_foldr (x : String) (v : Expr) (rows : List (List Expr)) :
+    substRows x v rows = rows.foldr (fun row acc => substList x v row :: acc) [] := by
+  induction rows with
+  | nil => rfl
+  | cons row rest ih =>
+    simp only [substRows_cons, List.foldr_cons, ih]
+
+#print axioms substRows_nil
+#print axioms substRows_cons
+#print axioms substRows_eq_foldr
+
+#guard (match subst "x" (.int 7) (.mat [[.sym "x"], [], [.sym "x", .int 2]]) with
+  | .mat [[.int 7], [], [.int 7, .int 2]] => true
+  | _ => false)
+
 
 end L4Factoidal.Math

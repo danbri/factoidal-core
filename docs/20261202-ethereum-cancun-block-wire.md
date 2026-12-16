@@ -1,0 +1,5 @@
+# Single serialized Cancun execution block (2 December 2026)
+
+Issue #1361, base #1360 `9b5df469f6984af19058102ffb4e136c6e19e3f1`. Schema 7 uses the exact RLP list [header, transactions, empty ommers list, withdrawals]. The separate raw parent, expected parent and child hashes, authenticated witness and local fuel remain inputs. Existing bounded component admission, prelude, signed execution and settlement compute all five checked commitments. No new import, external dependency or runtime proof assistant. The local outer input bound and existing JSON transport bound are resource policies, not consensus limits.
+
+Two new linkage statements, three positive full-path comparisons, nine refusal controls and one conflicting-field authority control. Hosted compiler, kernel axiom reports, native audit and independent comparisons required. Local compiler and shared Mac unavailable. No full fork conformance, consensus authentication, normative refinement or queue change. Native performance not yet measured.

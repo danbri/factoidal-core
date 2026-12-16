@@ -1,4 +1,5 @@
-import L4Factoidal.PageCanvas.Text
+import L4Factoidal.Rendering.FontProvider
+import L4Factoidal.Util.ArrayQSort
 
 /-!
 # Text clusters of measured canvas text (enhanced TextMetrics proposal)
@@ -97,7 +98,9 @@ width at the caret of `end` (the DOM collapses a range whose end is before its s
 end). -/
 def selectionSpans (cs : Array Cluster) (start stop : Nat) : Array (Float × Float) := Id.run do
   if stop ≤ start then return #[(caretX cs stop, 0)]
-  let picked := (cs.filter fun c => c.start < stop && c.stop > start).qsort (·.x0 < ·.x0)
+  -- The wrapper has exactly Array.qsort's partition/tie behaviour, including
+  -- unordered Float comparisons; its proved compiler replacement uses a worklist.
+  let picked := Util.ArrayQSort.qsort (cs.filter fun c => c.start < stop && c.stop > start) (·.x0 < ·.x0)
   let mut out : Array (Float × Float) := #[]
   for c in picked do
     match out.back? with

@@ -113,10 +113,62 @@ def pairInput (parent child : Fields) (digest : Nat) : HeaderChain.Pair :=
     childGasUsed := readNat child 10
     childBaseFee := readNat child 15 }
 
+/-- The modern header-pair profile enforces the absolute child gas
+ceiling evidenced by the Cancun and Prague blockchain fixtures. The
+historical arithmetic profile is unchanged. Preserve prior link, width
+and fee refusals; wire encoding alone is not header admission. -/
 def pairResult (p : HeaderChain.Pair) : Except Error Nat :=
   match HeaderChain.check p with
   | .error e => .error (.chain e)
-  | .ok fee => .ok fee
+  | .ok fee =>
+    if cancunTime ≤ p.childTimestamp ∧ p.childTimestamp < osakaTime ∧
+        2 ^ 63 ≤ p.childGasLimit then
+      .error (.chain (.fee .invalidGasLimit))
+    else .ok fee
+
+/-- Kind: executable admission. Says: successful Cancun/Prague pair
+admission enforces the absolute child gas ceiling.
+Does not say: all header or historical fork rules are complete. -/
+theorem pair_result_modern_ceiling (p : HeaderChain.Pair) (fee : Nat)
+    (hstart : cancunTime ≤ p.childTimestamp)
+    (hend : p.childTimestamp < osakaTime)
+    (h : pairResult p = .ok fee) : p.childGasLimit < 2 ^ 63 := by
+  by_cases hcap : 2 ^ 63 ≤ p.childGasLimit
+  · cases hcheck : HeaderChain.check p <;>
+      simp [pairResult, hcheck, hstart, hend, hcap] at h
+  · exact Nat.lt_of_not_ge hcap
+
+/-- Kind: executable refusal. Says: an otherwise admitted modern pair
+at or above the exclusive ceiling is refused with the existing gas-limit error.
+Does not say: the supplied parent is authenticated. -/
+theorem pair_result_ceiling_refused (p : HeaderChain.Pair) (fee : Nat)
+    (hstart : cancunTime ≤ p.childTimestamp)
+    (hend : p.childTimestamp < osakaTime)
+    (hcap : 2 ^ 63 ≤ p.childGasLimit)
+    (h : HeaderChain.check p = .ok fee) :
+    pairResult p = .error (.chain (.fee .invalidGasLimit)) := by
+  simp [pairResult, h, hstart, hend, hcap]
+
+/-- Kind: compatibility. Says: prior admissions below the ceiling
+retain their exact fee.
+Does not say: all sub-ceiling inputs are valid. -/
+theorem pair_result_below_ceiling (p : HeaderChain.Pair) (fee : Nat)
+    (hcap : p.childGasLimit < 2 ^ 63)
+    (h : HeaderChain.check p = .ok fee) : pairResult p = .ok fee := by
+  simp [pairResult, h, Nat.not_le.mpr hcap]
+
+/-- Kind: compatibility. Says: every prior chain refusal propagates
+unchanged, including link, width and resource errors.
+Does not say: the earlier checker detects every invalid header. -/
+theorem pair_result_chain_refused (p : HeaderChain.Pair) (e : HeaderChain.Error)
+    (h : HeaderChain.check p = .error e) :
+    pairResult p = .error (.chain e) := by
+  simp [pairResult, h]
+
+#print axioms pair_result_modern_ceiling
+#print axioms pair_result_ceiling_refused
+#print axioms pair_result_below_ceiling
+#print axioms pair_result_chain_refused
 
 /-- EIP-4844 and EIP-7691, before Osaka. The child timestamp selects
 the target, including on the first Prague block. -/
