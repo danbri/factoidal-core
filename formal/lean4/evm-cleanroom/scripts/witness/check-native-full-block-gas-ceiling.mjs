@@ -156,6 +156,59 @@ function makePosCases(source){
   return rows;
 }
 
+
+ // Pair admission and executed totals, separately from gas ceiling and PoS constants.
+ // The original signed creation has no blobs and does not observe the changed
+ // parent-only fields. Positive rows preserve the child fee and state environment.
+function makeFeeCases(source){
+  const [original]=makeCases(source);
+  const f3=literal(source,'f3'), f7=literal(source,'f7');
+  const p0=f3.parentHeader,c0=f3.childHeader;
+  const target=number(p0[9])/2n, childUsed=number(c0[10]), blob=131072n;
+  check(number(p0[10])===target&&number(c0[15])===2n&&number(p0[15])===2n,'fee fixture');
+  check(number(p0[17])===3n*blob&&number(c0[17])===0n&&number(c0[18])===0n,'blob fixture');
+  const pairRefused={status:'indeterminate',index:null,reason:'header-pair-refused'};
+  const totals=reason=>({status:'rejected',index:null,reason});
+  const body=rlp(rlp(f3.transactions[0].rawHex),true)+'c0c0';
+  const cases=[original];
+  const row=(id,pm,cm,expected)=>{
+    const parent=[...p0],child=[...c0];
+    for(const [i,v] of pm)parent[i]=nat(v);
+    for(const [i,v] of cm)child[i]=nat(v);
+    const parentHeaderRlp=header(parent),ph=keccak(parentHeaderRlp);
+    child[0]=ph;
+    const cw=header(child),ch=keccak(cw),blockRlp=rlp(cw+body,true);
+    check(parent.every((v,i)=>pm.some(([k])=>k===i)||v===p0[i]),id+' parent invariant');
+    check(child.every((v,i)=>i===0||cm.some(([k])=>k===i)||v===c0[i]),id+' child invariant');
+    check(ph!==f7.expectedParentHash||ch!==f7.blockHash,id+' changed digest');
+    check(blockRlp.endsWith(body),id+' body');
+    cases.push({id,request:{...original.request,parentHeaderRlp,expectedParentHash:ph,blockRlp,blockHash:ch},expected});
+  };
+  row('parent-number-gap',[[8,number(p0[8])-1n]],[],pairRefused);
+  row('parent-time-equal',[[11,number(c0[11])]],[],pairRefused);
+  row('parent-time-later',[[11,number(c0[11])+1n]],[],pairRefused);
+  row('parent-time-earlier',[[11,number(p0[11])-1n]],[],original.expected);
+  row('parent-gas-above-limit',[[10,number(p0[9])+1n]],[],pairRefused);
+  row('child-gas-above-limit',[],[[10,number(c0[9])+1n]],pairRefused);
+  row('fee-minimum-upward-increment',[[10,target+1n],[15,1n]],[],original.expected);
+  row('fee-missing-upward-increment',[[10,target+1n]],[],pairRefused);
+  row('fee-downward-rounding-zero',[[10,0n]],[],original.expected);
+  row('child-fee-too-low',[],[[15,1n]],pairRefused);
+  row('child-fee-too-high',[],[[15,3n]],pairRefused);
+  row('child-gas-total-low',[],[[10,childUsed-1n]],totals('execution-gas-total-mismatch'));
+  row('child-gas-total-high',[],[[10,childUsed+1n]],totals('execution-gas-total-mismatch'));
+  row('parent-blob-nonmultiple',[[17,1n]],[],pairRefused);
+  row('parent-blob-overmaximum',[[17,7n*blob]],[],pairRefused);
+  row('child-blob-nonmultiple',[],[[17,1n]],pairRefused);
+  row('child-blob-overmaximum',[],[[17,7n*blob]],pairRefused);
+  row('child-blob-total-mismatch',[],[[17,blob]],totals('blob-gas-total-mismatch'));
+  row('excess-recurrence-mismatch',[[17,4n*blob]],[],pairRefused);
+  row('excess-recurrence-correct',[[17,4n*blob]],[[18,blob]],original.expected);
+  row('excess-resource-refusal',[[18,64n*3338477n+1n]],[[18,64n*3338477n+1n]],pairRefused);
+  check(cases.length===22&&new Set(cases.map(c=>c.id)).size===22,'fee case count');
+  return cases;
+}
+
 // JSON.parse alone discards earlier duplicate members. The native response
 // contract is a flat object of unique decoded names and scalar values.
 // JSON.parse has already validated the whole syntax; scan its wire members too.
@@ -254,13 +307,14 @@ function selftest(cases){
 // Node driver. Fixture must be from the pinned source, not an unrecorded copy.
 const args=process.argv.slice(2);
 const pos=args[0]==='--pos-selftest'||args[0]==='--pos-native';
-const native=args[0]==='--native'||args[0]==='--pos-native';
-check(((args[0]==='--selftest'||args[0]==='--pos-selftest')&&args.length===2)||(native&&args.length===5),
-  'usage: --selftest/--pos-selftest FIXTURE or --native/--pos-native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
+const fee=args[0]==='--fee-selftest'||args[0]==='--fee-native';
+const native=args[0]==='--native'||args[0]==='--pos-native'||args[0]==='--fee-native';
+check(((args[0]==='--selftest'||args[0]==='--pos-selftest'||args[0]==='--fee-selftest')&&args.length===2)||(native&&args.length===5),
+  'usage: --selftest/--pos-selftest/--fee-selftest FIXTURE or --native/--pos-native/--fee-native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
 const input=readFileSync(args[1]);
 const blob=createHash('sha1').update('blob '+input.length+'\0').update(input).digest('hex');
 check(blob===fixtureBlob,'fixture source blob mismatch');
-const cases=(pos?makePosCases:makeCases)(input.toString('utf8'));
+const cases=(fee?makeFeeCases:pos?makePosCases:makeCases)(input.toString('utf8'));
 console.log(JSON.stringify({fixtureBlob:blob,...selftest(cases)}));
 if(native){
   const binary=resolve(args[2]);
