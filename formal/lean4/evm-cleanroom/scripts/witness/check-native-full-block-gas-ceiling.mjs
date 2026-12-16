@@ -115,6 +115,47 @@ function makeCases(source){
   check(cases.length===10&&new Set(cases.map(c=>c.id)).size===10,'case count');
   return cases;
 }
+
+ // Post-Merge constants are a separate suite: no expected-failure baseline.
+ // EIP-3675 and EIP-4399; this fixture never reads PREVRANDAO.
+function makePosCases(source){
+  const [original]=makeCases(source);
+  const f3=literal(source,'f3'), f7=literal(source,'f7');
+  const emptyOmmers=keccak('c0');
+  check(emptyOmmers==='1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347','empty ommers hash');
+  const body=rlp(rlp(f3.transactions[0].rawHex),true)+'c0c0';
+  const refusal=side=>({status:'header-constant-refused',reason:side+'Constants'});
+  const rows=[original];
+  function row(id,pm,cm,expected,stale){
+    const parent=[...f3.parentHeader],child=[...f3.childHeader];
+    for(const [i,value] of pm)parent[i]=value;
+    for(const [i,value] of cm)child[i]=value;
+    const parentHeaderRlp=header(parent),ph=keccak(parentHeaderRlp);
+    child[0]=ph;
+    const cw=header(child),ch=keccak(cw);
+    const blockRlp=rlp(cw+body,true);
+    check(parent.every((v,i)=>pm.some(([k])=>k===i)||v===f3.parentHeader[i]),id+' parent invariant');
+    check(child.every((v,i)=>i===0||cm.some(([k])=>k===i)||v===f3.childHeader[i]),id+' child invariant');
+    check(blockRlp.endsWith(body),id+' body invariant');
+    check(ph!==f7.expectedParentHash||ch!==f7.blockHash,id+' mutated digest');
+    rows.push({id,request:{...original.request,parentHeaderRlp,blockRlp,
+      expectedParentHash:stale==='parent'?f7.expectedParentHash:ph,
+      blockHash:stale==='child'?f7.blockHash:ch},expected});
+  }
+  for(const [name,i,value] of [['ommers',1,'00'.repeat(32)],['difficulty',7,'01'],['nonce',14,'00'.repeat(7)+'01']]){
+    row('parent-'+name,[[i,value]],[],refusal('parent'));
+    row('child-'+name,[],[[i,value]],refusal('child'));
+  }
+  row('both-constants',[[7,'01']],[[14,'00'.repeat(7)+'01']],refusal('parent'));
+  row('stale-parent-constant',[[7,'01']],[],{status:'parent-anchor-refused',reason:'parentHashMismatch'},'parent');
+  row('stale-child-constant',[[7,'01']],[[7,'01']],{status:'block-hash-refused',reason:'hashMismatch'},'child');
+  row('parent-extra-data-32',[[12,'a5'.repeat(32)]],[],original.expected);
+  row('child-extra-data-32',[],[[12,'5a'.repeat(32)]],original.expected);
+  row('nonzero-prev-randao',[[13,'23'.repeat(32)]],[[13,'ab'.repeat(32)]],original.expected);
+  check(rows.length===13&&new Set(rows.map(c=>c.id)).size===13,'post-Merge case count');
+  return rows;
+}
+
 // JSON.parse alone discards earlier duplicate members. The native response
 // contract is a flat object of unique decoded names and scalar values.
 // JSON.parse has already validated the whole syntax; scan its wire members too.
@@ -212,14 +253,16 @@ function selftest(cases){
 
 // Node driver. Fixture must be from the pinned source, not an unrecorded copy.
 const args=process.argv.slice(2);
-check((args[0]==='--selftest'&&args.length===2)||(args[0]==='--native'&&args.length===5),
-  'usage: --selftest FIXTURE or --native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
+const pos=args[0]==='--pos-selftest'||args[0]==='--pos-native';
+const native=args[0]==='--native'||args[0]==='--pos-native';
+check(((args[0]==='--selftest'||args[0]==='--pos-selftest')&&args.length===2)||(native&&args.length===5),
+  'usage: --selftest/--pos-selftest FIXTURE or --native/--pos-native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
 const input=readFileSync(args[1]);
 const blob=createHash('sha1').update('blob '+input.length+'\0').update(input).digest('hex');
 check(blob===fixtureBlob,'fixture source blob mismatch');
-const cases=makeCases(input.toString('utf8'));
+const cases=(pos?makePosCases:makeCases)(input.toString('utf8'));
 console.log(JSON.stringify({fixtureBlob:blob,...selftest(cases)}));
-if(args[0]==='--native'){
+if(native){
   const binary=resolve(args[2]);
   check(/^[a-f0-9]{64}$/.test(args[3])&&/^[a-f0-9]{40}$/.test(args[4]),'binary/source pins');
   const digest=createHash('sha256').update(readFileSync(binary)).digest('hex');

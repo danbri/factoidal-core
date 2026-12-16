@@ -262,6 +262,16 @@ jobs:
           PY
           sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
           git diff --exit-code HEAD -- evm-cleanroom/EVMCleanroom evm-cleanroom/lean-toolchain evm-cleanroom/lakefile-ordered-commitments.toml
+      - name: Check actual post-Merge constants through serialized Cancun blocks
+        run: |
+          set -euo pipefail
+          ulimit -v 8388608
+          sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
+          fixture="$PWD/evm-cleanroom/scripts/witness/check-native-serialized-creation.mjs"
+          harness="$GITHUB_WORKSPACE/harness/formal/lean4/evm-cleanroom/scripts/witness/check-native-full-block-gas-ceiling.mjs"
+          binary="$PWD/evm-cleanroom/.lake/build/bin/evm-ordered-commitment-test"
+          node "$harness" --pos-native "$fixture" "$binary" "$(cut -d ' ' -f1 "$RUNNER_TEMP/ordered/binary.sha256")" "$(git rev-parse HEAD)" | tee "$RUNNER_TEMP/ordered/post-merge-constants.jsonl"
+          sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
       - name: Install existing pinned test oracles
         run: |
           set -euo pipefail
