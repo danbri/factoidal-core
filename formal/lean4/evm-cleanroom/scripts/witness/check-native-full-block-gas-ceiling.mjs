@@ -1,0 +1,178 @@
+// 16 December 2026. Test-only serialized Cancun gas-ceiling regression.
+ // Pinned fixture: 863d1436e00bb48eda39bb70ed6d80f28f026a91:formal/lean4/evm-cleanroom/scripts/witness/check-native-serialized-creation.mjs
+ // No implementation or runtime oracle dependency. Keccak below is an independent test calculation.
+import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+
+const fixtureBlob='de9c38bab00f261f643d7ceaebb8af128a8953bd';
+const mask=(1n<<64n)-1n;
+const rc=[
+  0x1n,0x8082n,0x800000000000808an,0x8000000080008000n,
+  0x808bn,0x80000001n,0x8000000080008081n,0x8000000000008009n,
+  0x8an,0x88n,0x80008009n,0x8000000an,0x8000808bn,
+  0x800000000000008bn,0x8000000000008089n,0x8000000000008003n,
+  0x8000000000008002n,0x8000000000000080n,0x800an,
+  0x800000008000000an,0x8000000080008081n,0x8000000000008080n,
+  0x80000001n,0x8000000080008008n];
+const rot=[0,1,62,28,27,36,44,6,55,20,3,10,43,25,39,41,45,15,21,8,18,2,61,56,14];
+const rol=(v,n)=>((v<<BigInt(n))|(v>>BigInt(64-n)))&mask;
+function permutation(a) {
+  for(const round of rc){
+    const c=Array.from({length:5},(_,x)=>a[x]^a[x+5]^a[x+10]^a[x+15]^a[x+20]);
+    const d=c.map((_,x)=>c[(x+4)%5]^rol(c[(x+1)%5],1));
+    const b=Array(25).fill(0n);
+    for(let y=0;y<5;y++)for(let x=0;x<5;x++){
+      const i=x+5*y; a[i]^=d[x]; b[y+5*((2*x+3*y)%5)]=rol(a[i],rot[i]);
+    }
+    for(let y=0;y<5;y++)for(let x=0;x<5;x++)
+      a[x+5*y]=b[x+5*y]^((~b[(x+1)%5+5*y])&b[(x+2)%5+5*y]);
+    a[0]^=round;
+  }
+}
+const check=(v,m)=>{if(!v)throw Error(m);};
+const hex=n=>n.toString(16).padStart(n.toString(16).length+(n.toString(16).length%2),'0');
+const nat=n=>n===0n?'':hex(n);
+const number=s=>s?BigInt('0x'+s):0n;
+function keccak(h){
+  check(/^(?:[0-9a-f]{2})*$/.test(h),'hex input');
+  const data=Array.from(h.match(/../g)??[],s=>parseInt(s,16));
+  const count=136-data.length%136;
+  data.push(1,...Array(count-1).fill(0));data[data.length-1]|=128;
+  const a=Array(25).fill(0n);
+  for(let start=0;start<data.length;start+=136){
+    for(let i=0;i<136;i++)a[Math.floor(i/8)]^=BigInt(data[start+i])<<BigInt(8*(i%8));
+    permutation(a);
+  }
+  return Array.from({length:32},(_,i)=>hex(Number((a[Math.floor(i/8)]>>BigInt(8*(i%8)))&255n))).join('');
+}
+function rlp(payload,list=false){
+  check(/^(?:[0-9a-f]{2})*$/.test(payload),'RLP hex input');
+  const len=payload.length/2;
+  if(!list&&len===1&&parseInt(payload,16)<128)return payload;
+  if(len<56)return hex((list?192:128)+len)+payload;
+  const length=hex(len);
+  return hex((list?247:183)+length.length/2)+length+payload;
+}
+const header=fields=>rlp(fields.map(x=>rlp(x)).join(''),true);
+const limit=(1n<<63n)-1n;
+function literal(source,name){
+  const prefix='const '+name+'=';
+  const lines=source.split('\n').filter(l=>l.startsWith(prefix));
+  check(lines.length===1&&lines[0].endsWith(';'),'fixture literal '+name);
+  return JSON.parse(lines[0].slice(prefix.length,-1));
+}
+function makeCases(source){
+  const f3=literal(source,'f3'), f7=literal(source,'f7');
+  check(f3.schemaVersion===3&&f7.schemaVersion===7,'schemas');
+  check(f3.accounts.length===4&&f3.transactions.length===1&&f7.transactionFuels.length===1,'inventory');
+  check(keccak('')==='c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470','Keccak empty');
+  check(keccak('616263')==='4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45','Keccak abc');
+  const pw=header(f3.parentHeader), cw=header(f3.childHeader);
+  check(pw===f7.parentHeaderRlp&&keccak(pw)===f7.expectedParentHash,'original parent');
+  check(keccak(cw)===f7.blockHash&&f3.childHeader[0]===f7.expectedParentHash,'original child');
+  const body=rlp(rlp(f3.transactions[0].rawHex),true)+'c0c0';
+  check(rlp(cw+body,true)===f7.blockRlp,'original full block');
+  const ok={status:'beacon-prelude-withdrawals-bound-checked',stateRoot:f3.childHeader[3],
+    transactionRoot:f3.childHeader[4],receiptsRoot:f3.childHeader[5],logsBloom:f3.childHeader[6],
+    withdrawalsRoot:f3.childHeader[16],receipts:1};
+  const refusal={status:'indeterminate',index:null,reason:'header-pair-refused'};
+  const req={...f7,accounts:f3.accounts};
+  const rows=[
+    ['below',limit,limit-1n,true,'387ee9eb10564045855f9f1a6cc171dc4bb9a19e0cdf129b5882f8e411841359'],
+    ['at',limit,limit,true,'8257536024033aad8a685f5865733166fc47f0a8cf83475279fe7a6a1073feb9'],
+    ['above',limit,limit+1n,false,'24ebfd33f731fb7ab841cfc155773474f8326c876c9a23e5b0ae81d640d7f2f3'],
+    ['above-two',limit-1n,limit+1n,false,'92a592efa205418a90567678c25caadcf453c409fbe76e0c7ce0e4ba7956afdf'],
+    ['relative-inner',limit,limit-limit/1024n+1n,true,'5c7d1b2b8b5d39178eae1d1230487db058e8dea756372be2516cd91419b39c11'],
+    ['relative-exact',limit,limit-limit/1024n,false,'58935d96bc4b0a7f0d39a5cc738d389413378c0c8604611089029655cfe81dd9'],
+    ['relative-upper-exact',limit,limit+limit/1024n,false,'298460d30ab5202c7c6c362bb61dee6bd7c5a0397863a4ed5926b5da9a831d47']];
+  const cases=[{id:'original',request:req,expected:ok}];
+  for(const [id,p,c,accept,pin] of rows){
+    const parent=[...f3.parentHeader], child=[...f3.childHeader];
+    parent[9]=nat(p); parent[10]=nat(p/2n);
+    const wire=header(parent),ph=keccak(wire);
+    child[0]=ph;child[9]=nat(c);
+    const childWire=header(child),ch=keccak(childWire);
+    check(ch===pin,id+' independent expected digest');
+    check(ph===(p===limit?'a13b9acc90780ec2b3342b99c7cafa070c809b1e529bb03d46fc7cb23d9bf757':'de375f1687b0d1a86717b91654bdeb9ebbd101840824cd825e588b984e8005fb'),id+' parent pin');
+    check(parent.every((v,i)=>i===9||i===10||v===f3.parentHeader[i]),id+' parent unchanged fields');
+    check(child.every((v,i)=>i===0||i===9||v===f3.childHeader[i]),id+' child unchanged fields');
+    check(number(parent[10])===number(parent[9])/2n&&parent[15]===child[15],id+' base fee');
+    const diff=p>c?p-c:c-p;
+    check(accept===(diff<p/1024n&&c<=limit),id+' ceiling model');
+    check(number(child[10])<=c,id+' used gas');
+    const blockRlp=rlp(childWire+body,true);
+    check(blockRlp.length===1376&&blockRlp.endsWith(body),id+' body');
+    cases.push({id,request:{...req,parentHeaderRlp:wire,expectedParentHash:ph,blockRlp,blockHash:ch},expected:accept?ok:refusal});
+  }
+  const above=cases.find(c=>c.id==='above').request;
+  cases.push({id:'stale-parent-anchor',request:{...above,expectedParentHash:f7.expectedParentHash},
+    expected:{status:'parent-anchor-refused',reason:'parentHashMismatch'}});
+  cases.push({id:'stale-child-anchor',request:{...above,blockHash:f7.blockHash},
+    expected:{status:'block-hash-refused',reason:'hashMismatch'}});
+  check(cases.length===10&&new Set(cases.map(c=>c.id)).size===10,'case count');
+  return cases;
+}
+function checkProcess(c,p){
+  check(!p.error&&!p.signal&&p.status===0,c.id+' process failure');
+  check(typeof p.stdout==='string',c.id+' missing stdout');
+  const actual=JSON.parse(p.stdout),expected=c.expected;
+  check(actual!==null&&typeof actual==='object'&&!Array.isArray(actual),c.id+' response object');
+  check(Object.keys(actual).length===Object.keys(expected).length,c.id+' response key count');
+  for(const k of Object.keys(expected))
+    check(Object.hasOwn(actual,k)&&actual[k]===expected[k],c.id+' response '+k);
+}
+function selftest(cases){
+  let good=0,bad=0;
+  const mock=c=>({status:0,signal:null,stdout:JSON.stringify(c.expected)});
+  const rejects=(c,p)=>{let failed=false;try{checkProcess(c,p)}catch{failed=true}
+    check(failed,c.id+' accepted falsification');bad++;};
+  for(const c of cases){
+    const p=mock(c);checkProcess(c,p);good++;
+    for(const k of Object.keys(c.expected)){
+      const missing={...c.expected};delete missing[k];
+      rejects(c,{...p,stdout:JSON.stringify(missing)});
+      rejects(c,{...p,stdout:JSON.stringify({...c.expected,[k]:c.expected[k]===null?0:null})});
+    }
+    rejects(c,{...p,stdout:JSON.stringify({...c.expected,unexpected:true})});
+    for(const q of [{status:1},{signal:'SIGKILL',status:null},{error:Error('timeout')},
+      {stdout:''},{stdout:'{}'},{stdout:'null'},{stdout:'[]'},{stdout:p.stdout+' extra'},{stdout:null}])
+      rejects(c,{...p,...q});
+    for(const other of cases){
+      if(JSON.stringify(other.expected)!==JSON.stringify(c.expected))rejects(c,mock(other));
+    }
+  }
+  return {cases:cases.length,acceptedMockResponses:good,rejectedMockResponses:bad};
+}
+
+// Node driver. Fixture must be from the pinned source, not an unrecorded copy.
+const args=process.argv.slice(2);
+check((args[0]==='--selftest'&&args.length===2)||(args[0]==='--native'&&args.length===5),
+  'usage: --selftest FIXTURE or --native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
+const input=readFileSync(args[1]);
+const blob=createHash('sha1').update('blob '+input.length+'\0').update(input).digest('hex');
+check(blob===fixtureBlob,'fixture source blob mismatch');
+const cases=makeCases(input.toString('utf8'));
+console.log(JSON.stringify({fixtureBlob:blob,...selftest(cases)}));
+if(args[0]==='--native'){
+  const binary=resolve(args[2]);
+  check(/^[a-f0-9]{64}$/.test(args[3])&&/^[a-f0-9]{40}$/.test(args[4]),'binary/source pins');
+  const digest=createHash('sha256').update(readFileSync(binary)).digest('hex');
+  check(digest===args[3],'binary digest mismatch');
+  console.log(JSON.stringify({binarySha256:digest,claimedSourceHead:args[4],sourceAssociation:'caller supplied; validate independent build record'}));
+  const dir=mkdtempSync(join(tmpdir(),'cancun-gas-regression-')),path=join(dir,'request.json');
+  let count=0,failures=[];
+  try {
+    for(const c of cases){
+      writeFileSync(path,JSON.stringify(c.request));
+      const p=spawnSync(binary,['--dangerously-enable-unverified-keccak','--dangerously-enable-unverified-secp256k1','--full-cancun-block',path],
+        {encoding:'utf8',timeout:240000,killSignal:'SIGKILL',maxBuffer:33554432});
+      try{checkProcess(c,p);count++;console.log(JSON.stringify({nativePassed:c.id}));}
+      catch(e){failures.push(c.id);console.error(JSON.stringify({nativeFailed:c.id,error:String(e),status:p.status,stdout:p.stdout}));}
+    }
+  } finally {rmSync(dir,{recursive:true,force:true});}
+  console.log(JSON.stringify({nativePassed:count,nativeExpected:cases.length,failures,binarySha256:digest,claimedSourceHead:args[4]}));
+  check(failures.length===0,'native regression failed');
+}
