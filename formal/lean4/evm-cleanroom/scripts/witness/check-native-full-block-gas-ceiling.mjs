@@ -304,18 +304,173 @@ function selftest(cases){
   return {cases:cases.length,acceptedMockResponses:good,rejectedMockResponses:bad,acceptedWireControls:wireGood,rejectedDuplicateWireControls:wireBad};
 }
 
+
+ // The creation fixture has a hidden sibling. Update only the two known leaves
+ // and insert the created account; independently reproduce the committed root.
+function decodeRlp(h){
+  function item(i){
+    const t=parseInt(h.slice(i,i+2),16);check(Number.isInteger(t),'RLP tag');i+=2;
+    if(t<128)return [h.slice(i-2,i),i];
+    const list=t>=192;let n=t-(list?192:128);
+    if(n>55){const w=n-55;n=Number(number(h.slice(i,i+2*w)));i+=2*w;}
+    const end=i+2*n;check(end<=h.length,'RLP bound');
+    if(!list)return [h.slice(i,end),end];
+    const out=[];while(i<end){let [v,j]=item(i);out.push(v);i=j;}
+    check(i===end,'RLP list boundary');return [out,end];
+  }
+  const [v,i]=item(0);check(i===h.length,'RLP trailing');
+  check(encodeRlp(v)===h,'canonical fixture RLP');return v;
+}
+function encodeRlp(x){return Array.isArray(x)?rlp(x.map(encodeRlp).join(''),true):rlp(x);}
+function replayState(f){
+  const [sender,coinbase,target,beacon]=f.accounts;
+  const original=sender.accountProof[0], branch=decodeRlp(original);
+  check(branch.length===17&&keccak(original)===f.parentHeader[3],'parent branch');
+  const key=a=>keccak(BigInt(a.address).toString(16).padStart(40,'0'));
+  const index=a=>parseInt(key(a)[0],16);
+  const si=index(sender),ci=index(coinbase),ti=index(target),bi=index(beacon);
+  check(new Set([si,ci,ti,bi]).size===4,'distinct paths');
+  check(branch[ti]===''&&branch[bi]==='','authenticated absence');
+  const gas=number(f.childHeader[10]),empty=f.childHeader[16],ec=keccak('');
+  const before=branch.slice();
+  for(const [a,i,delta,nonce] of [[sender,si,-3n*gas,1n],[coinbase,ci,gas,1n]]){
+    const wire=a.accountProof[1], leaf=decodeRlp(wire);
+    check(keccak(wire)===branch[i]&&leaf[0]==='3'+key(a).slice(1),'known leaf path');
+    const fields=decodeRlp(leaf[1]);
+    check(fields.length===4&&fields[2]===empty&&fields[3]===ec,'known account fields');
+    fields[0]=nat(nonce);fields[1]=nat(number(fields[1])+delta);
+    branch[i]=keccak(encodeRlp([leaf[0],encodeRlp(fields)]));
+  }
+  const slotKey=keccak('02'.padStart(64,'0'));
+  const storage=keccak(encodeRlp(['20'+slotKey,encodeRlp('2a')]));
+  const account=encodeRlp(['01','',storage,keccak('01')]);
+  branch[ti]=keccak(encodeRlp(['3'+key(target).slice(1),account]));
+  check(branch.every((x,i)=>[si,ci,ti].includes(i)||x===before[i]),'unseen siblings preserved');
+  const root=encodeRlp(branch);
+  check(keccak(root)===f.childHeader[3]&&branch[bi]==='','post-state and absence root');
+  return {...beacon,accountProof:[root]};
+}
+function makeReplayCases(source){
+  const f=literal(source,'f3'),original=literal(source,'f7'),proof=replayState(f);
+  const empty=f.childHeader[16], zeroBloom='00'.repeat(256);
+  const body=rlp(rlp(f.transactions[0].rawHex),true)+'c0c0';
+  check(rlp(header(f.childHeader)+body,true)===original.blockRlp,'original body');
+  const cases=[];
+  // All successors are empty: no transaction or withdrawal; the authenticated
+  // EIP-4788 account is absent, so the prelude is a no-op.
+  function chain(overAt=-1){
+    let parent=f.parentHeader.slice();parent[9]=nat(limit);parent[10]=nat(limit/2n);
+    const parentHeaderRlp=header(parent),expectedParentHash=keccak(parentHeaderRlp);
+    const blocks=[],hashes=[];
+    for(let i=0;i<3;i++){
+      let child=i===0?f.childHeader.slice():parent.slice();
+      child[0]=keccak(header(parent));child[9]=nat(i===overAt?limit+1n:limit);
+      if(i>0){
+        child[4]=empty;child[5]=empty;child[6]=zeroBloom;child[8]=nat(number(parent[8])+1n);
+        child[10]='';child[11]=nat(number(parent[11])+12n);child[17]='';child[18]='';
+      }
+      const p=number(parent[9]),used=number(parent[10]),fee=number(parent[15]),target=p/2n;
+      const next=used===target?fee:used>target?fee+((fee*(used-target)/target/8n)||1n):fee-fee*(target-used)/target/8n;
+      check(number(child[15])===next,'fee recurrence');
+      check(number(child[9])>p-p/1024n&&number(child[9])<p+p/1024n,'relative bound');
+      check(child[3]===f.childHeader[3]&&child[16]===empty,'state and withdrawals commitment');
+      const cw=header(child),hash=keccak(cw);
+      blocks.push({blockHash:hash,blockRlp:rlp(cw+(i===0?body:'c0c0c0'),true),
+        accounts:i===0?f.accounts:[proof],transactionFuels:i===0?original.transactionFuels:[]});
+      hashes.push(hash);parent=child;
+    }
+    return {request:{schemaVersion:9,parentHeaderRlp,expectedParentHash,blocks},hashes};
+  }
+  const ok=chain();
+  for(let n=1;n<=3;n++)cases.push({id:'prefix-'+n,request:{...ok.request,blocks:ok.request.blocks.slice(0,n)},
+    expected:{status:'replay-checked',blocks:n,lastBlockHash:ok.hashes[n-1],stateRoot:f.childHeader[3]}});
+  for(let i=0;i<3;i++){
+    const c=chain(i),expected={status:'replay-refused',index:i,failure:{status:'indeterminate',index:null,reason:'header-pair-refused'}};
+    cases.push({id:'cap-at-'+i,request:c.request,expected});
+    if(i<2){
+      const malformed=JSON.parse(JSON.stringify(c.request));
+      malformed.blocks[i+1].transactionFuels=Array(257).fill('1');
+      cases.push({id:'cap-before-transport-'+i,request:malformed,expected});
+    }
+  }
+  const malformed=JSON.parse(JSON.stringify(ok.request));
+  malformed.blocks[2].transactionFuels=Array(257).fill('1');
+  cases.push({id:'valid-prefix-before-transport',request:malformed,
+    expected:{status:'replay-input-refused',index:2,failure:{status:'indeterminate',reason:'transaction-list-resource-limit'}}});
+  check(cases.length===9,'replay inventory');
+  return cases;
+}
+ // The CLI emits canonical integer tokens; require those exact tokens, not
+ // floating-point-rounded JSON numbers. Accept member order and string escapes.
+function checkReplayProcess(c,p){
+  check(!p.error&&!p.signal&&p.status===0&&typeof p.stdout==='string',c.id+' process');
+  JSON.parse(p.stdout);
+  const raw=p.stdout, token=/[ \t\r\n]*("(?:[^"\\]|\\.)*"|null|true|false|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|[{}:,])/y;
+  let i=0;
+  function next(){token.lastIndex=i;const m=token.exec(raw);check(m!==null,c.id+' token');i=token.lastIndex;return m[1];}
+  function value(expected,first){
+    const t=first??next();
+    if(expected!==null&&typeof expected==='object'){
+      check(t==='{',c.id+' object');
+      const seen=new Set();
+      let k=next();
+      while(k!=='}'){
+        check(k.startsWith('"'),c.id+' key');const name=JSON.parse(k);
+        check(Object.hasOwn(expected,name)&&!seen.has(name),c.id+' unknown/duplicate '+name);
+        seen.add(name);check(next()===':',c.id+' colon');value(expected[name]);
+        const delim=next();if(delim==='}')break;
+        check(delim===',',c.id+' delimiter');k=next();check(k!=='}',c.id+' trailing comma');
+      }
+      check(seen.size===Object.keys(expected).length,c.id+' missing field');
+    }else if(typeof expected==='number')check(t===String(expected),c.id+' integer token');
+    else check(JSON.parse(t)===expected,c.id+' scalar');
+  }
+  value(c.expected);check(/^[ \t\r\n]*$/.test(raw.slice(i)),c.id+' trailing');
+}
+function replaySelftest(cases){
+  let good=0,bad=0,wireGood=0;
+  for(const c of cases){
+    const mock=stdout=>({status:0,signal:null,stdout});
+    const s=JSON.stringify(c.expected);
+    const reject=(raw,extra={})=>{let failed=false;try{checkReplayProcess(c,{...mock(raw),...extra});}catch{failed=true;}check(failed,c.id+' false pass');bad++;};
+    checkReplayProcess(c,mock(s));good++;
+    const reversed=Object.fromEntries(Object.entries(c.expected).reverse());
+    for(const raw of [' \n'+JSON.stringify(reversed,null,2)+'\t',s.replace(/"status"/g,'"\\u0073tatus"')]){
+      checkReplayProcess(c,mock(raw));wireGood++;
+    }
+    for(const [k,v] of Object.entries(c.expected)){
+      const missing={...c.expected};delete missing[k];reject(JSON.stringify(missing));
+      reject(JSON.stringify({...c.expected,[k]:v===null?false:null}));
+      reject('{'+JSON.stringify(k)+':null,'+s.slice(1));
+      reject(s.slice(0,-1)+','+JSON.stringify(k)+':'+JSON.stringify(v)+'}');
+      if(typeof v==='number')for(const x of [String(v)+'.00000000000000000001',String(v)+'.0', '"'+v+'"'])
+        reject(s.replace(JSON.stringify(k)+':'+v,JSON.stringify(k)+':'+x));
+      if(v!==null&&typeof v==='object')for(const [j,w] of Object.entries(v)){
+        const nested={...v};delete nested[j];reject(JSON.stringify({...c.expected,[k]:nested}));
+        reject(JSON.stringify({...c.expected,[k]:{...v,[j]:w===null?false:null}}));
+        reject(s.replace(JSON.stringify(v),'{'+JSON.stringify(j)+':null,'+JSON.stringify(v).slice(1)));
+      }
+    }
+    for(const extra of [{status:1},{signal:'SIGKILL',status:null},{error:Error('timeout')}])reject(s,extra);
+    for(const raw of ['','{}','null','[]',s+' extra'])reject(raw);
+    for(const other of cases)if(JSON.stringify(other.expected)!==s)reject(JSON.stringify(other.expected));
+  }
+  return {cases:cases.length,acceptedMockResponses:good,rejectedMockResponses:bad,acceptedWireControls:wireGood};
+}
+
 // Node driver. Fixture must be from the pinned source, not an unrecorded copy.
 const args=process.argv.slice(2);
 const pos=args[0]==='--pos-selftest'||args[0]==='--pos-native';
 const fee=args[0]==='--fee-selftest'||args[0]==='--fee-native';
-const native=args[0]==='--native'||args[0]==='--pos-native'||args[0]==='--fee-native';
-check(((args[0]==='--selftest'||args[0]==='--pos-selftest'||args[0]==='--fee-selftest')&&args.length===2)||(native&&args.length===5),
-  'usage: --selftest/--pos-selftest/--fee-selftest FIXTURE or --native/--pos-native/--fee-native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
+const replay=args[0]==='--replay-selftest'||args[0]==='--replay-native';
+const native=args[0]==='--native'||args[0]==='--pos-native'||args[0]==='--fee-native'||args[0]==='--replay-native';
+check(((args[0]==='--selftest'||args[0]==='--pos-selftest'||args[0]==='--fee-selftest'||args[0]==='--replay-selftest')&&args.length===2)||(native&&args.length===5),
+  'usage: --selftest/--pos-selftest/--fee-selftest/--replay-selftest FIXTURE or --native/--pos-native/--fee-native/--replay-native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
 const input=readFileSync(args[1]);
 const blob=createHash('sha1').update('blob '+input.length+'\0').update(input).digest('hex');
 check(blob===fixtureBlob,'fixture source blob mismatch');
-const cases=(fee?makeFeeCases:pos?makePosCases:makeCases)(input.toString('utf8'));
-console.log(JSON.stringify({fixtureBlob:blob,...selftest(cases)}));
+const cases=(replay?makeReplayCases:fee?makeFeeCases:pos?makePosCases:makeCases)(input.toString('utf8'));
+console.log(JSON.stringify({fixtureBlob:blob,...(replay?replaySelftest(cases):selftest(cases))}));
 if(native){
   const binary=resolve(args[2]);
   check(/^[a-f0-9]{64}$/.test(args[3])&&/^[a-f0-9]{40}$/.test(args[4]),'binary/source pins');
@@ -327,9 +482,9 @@ if(native){
   try {
     for(const c of cases){
       writeFileSync(path,JSON.stringify(c.request));
-      const p=spawnSync(binary,['--dangerously-enable-unverified-keccak','--dangerously-enable-unverified-secp256k1','--full-cancun-block',path],
+      const p=spawnSync(binary,['--dangerously-enable-unverified-keccak','--dangerously-enable-unverified-secp256k1',replay?'--replay-cancun-blocks':'--full-cancun-block',path],
         {encoding:'utf8',timeout:240000,killSignal:'SIGKILL',maxBuffer:33554432});
-      try{checkProcess(c,p);count++;console.log(JSON.stringify({nativePassed:c.id}));}
+      try{(replay?checkReplayProcess:checkProcess)(c,p);count++;console.log(JSON.stringify({nativePassed:c.id}));}
       catch(e){failures.push(c.id);console.error(JSON.stringify({nativeFailed:c.id,error:String(e),status:p.status,stdout:p.stdout}));}
     }
   } finally {rmSync(dir,{recursive:true,force:true});}
