@@ -118,8 +118,23 @@ function makeCases(source){
 // JSON.parse alone discards earlier duplicate members. The native response
 // contract is a flat object of unique decoded names and scalar values.
 // JSON.parse has already validated the whole syntax; scan its wire members too.
+// The only numeric response member is the receipt count, exactly one.
+// Compare decimal significand and exponent without IEEE-754 rounding.
+function exactlyOne(token){
+  const m=/^([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/.exec(token);
+  if(!m)return false;
+  const fraction=m[2]??'';
+  const digits=(m[1]+fraction).replace(/^0+/,'');
+  const significant=digits.replace(/0+$/,'');
+  if(significant!=='1')return false;
+  const scale=fraction.length-(digits.length-significant.length);
+  const exponent=m[3]??'0';
+  const magnitude=exponent.replace(/^[+-]/,'').replace(/^0+/,'')||'0';
+  return magnitude===String(Math.abs(scale))&&
+    (scale===0||(exponent.startsWith('-')===(scale<0)));
+}
 function checkUniqueScalarMembers(c,raw){
-  const member=/[ \t\r\n]*("(?:[^"\\]|\\.)*")[ \t\r\n]*:[ \t\r\n]*(?:"(?:[^"\\]|\\.)*"|null|true|false|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)[ \t\r\n]*([,}])/y;
+  const member=/[ \t\r\n]*("(?:[^"\\]|\\.)*")[ \t\r\n]*:[ \t\r\n]*("(?:[^"\\]|\\.)*"|null|true|false|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)[ \t\r\n]*([,}])/y;
   member.lastIndex=raw.indexOf('{')+1;
   const seen=new Set();
   for(;;){
@@ -128,7 +143,9 @@ function checkUniqueScalarMembers(c,raw){
     const name=JSON.parse(m[1]);
     check(!seen.has(name),c.id+' duplicate wire member '+name);
     seen.add(name);
-    if(m[2]==='}')break;
+    if(Object.hasOwn(c.expected,name)&&typeof c.expected[name]==='number')
+      check(c.expected[name]===1&&exactlyOne(m[2]),c.id+' inexact numeric wire member '+name);
+    if(m[3]==='}')break;
   }
   check(/^[ \t\r\n]*$/.test(raw.slice(member.lastIndex)),c.id+' trailing wire data');
   check(seen.size===Object.keys(c.expected).length,c.id+' wire member count');
@@ -157,6 +174,16 @@ function selftest(cases){
       '{'+keys.map(k=>escaped(k)+':'+JSON.stringify(c.expected[k])).join(',')+'}',
       JSON.stringify(c.expected).replace(/:1(?=[,}])/g,':1.0')]){
       checkProcess(c,{...p,stdout:raw});wireGood++;
+    }
+    if(c.expected.receipts===1){
+      for(const token of ['0.1e1','10e-1','100e-0002','0.0001E+0004','1e-0','1.000e+0']){
+        checkProcess(c,{...p,stdout:p.stdout.replace('"receipts":1','"receipts":'+token)});
+        wireGood++;
+      }
+      for(const token of ['1.00000000000000000001','0.99999999999999999999',
+        '100000000000000000001e-20','99999999999999999999e-20',
+        '1e999999999999999999999','1e-999999999999999999999','-1','"1"'])
+        rejects(c,{...p,stdout:p.stdout.replace('"receipts":1','"receipts":'+token)});
     }
     for(const k of keys){
       for(const raw of [
