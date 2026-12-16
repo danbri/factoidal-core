@@ -180,6 +180,21 @@ jobs:
           node evm-cleanroom/scripts/witness/check-native-serialized-creation.mjs --selftest
           node evm-cleanroom/scripts/witness/check-native-serialized-creation.mjs "$PWD/evm-cleanroom/.lake/build/bin/evm-ordered-commitment-test" "$(cut -d ' ' -f1 "$RUNNER_TEMP/ordered/binary.sha256")" "$(git rev-parse HEAD)" | tee "$RUNNER_TEMP/ordered/serialized-creation.json"
           sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
+      - name: Check serialized Cancun headers and replay on the actual build
+        run: |
+          set -euo pipefail
+          ulimit -v 8388608
+          harness=evm-cleanroom/scripts/witness/check-native-full-block-gas-ceiling.mjs
+          fixture=evm-cleanroom/scripts/witness/check-native-serialized-creation.mjs
+          binary="$PWD/evm-cleanroom/.lake/build/bin/evm-ordered-commitment-test"
+          sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
+          git hash-object "$harness" "$fixture" | tee -a "$RUNNER_TEMP/ordered/source.txt"
+          node --check "$harness"
+          for mode in native pos-native fee-native replay-native; do
+            sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
+            node "$harness" "--$mode" "$fixture" "$binary" "$(cut -d ' ' -f1 "$RUNNER_TEMP/ordered/binary.sha256")" "$(git rev-parse HEAD)" | tee "$RUNNER_TEMP/ordered/full-block-$mode.jsonl"
+            sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

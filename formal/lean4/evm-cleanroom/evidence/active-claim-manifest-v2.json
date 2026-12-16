@@ -127,7 +127,7 @@
     "EVMCleanroom/BlobHashTests.lean": "b2ac2162373af3ec1fdeb4ad537685eca5f41a86",
     "EVMCleanroom/HeaderChain.lean": "9f3ce9a1b73a14b409a9858492d58fa79ea51e66",
     "EVMCleanroom/HeaderFees.lean": "f905369b16dfc9e457f2a1417ff7225df84430c5",
-    "EVMCleanroom/HeaderRLP.lean": "3144954f2fcff97da1ac1e54f7be6b63d6ccb667",
+    "EVMCleanroom/HeaderRLP.lean": "c91ac74ca9ae1ed51cff9ca1f79ca6fb591ca42b",
     "lakefile-blob-call.toml": "5ba03901414d2da9fa02c84224a1c562c5d62cb5",
     "scripts/check-blobhash-axioms.py": "0309e37bec30533c4af828a1976e6ba96ac4f57d",
     "scripts/differential/blob-call.mjs": "e62e6afd88706fabb976cbb3cb9d6a3dbc379647",
