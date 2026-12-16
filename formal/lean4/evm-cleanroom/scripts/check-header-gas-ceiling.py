@@ -126,9 +126,13 @@ def strict_object(pairs):
 def compare(samples, output):
     lines = output.splitlines()
     require(len(lines) == len(samples), 'response row count')
+    mismatches = []
     for (name, _, expected), line in zip(samples, lines):
         actual = json.loads(line, object_pairs_hook=strict_object)
-        require(type(actual) is dict and actual == expected, name + ': response mismatch')
+        if type(actual) is not dict or actual != expected:
+            mismatches.append(name + ': expected ' + json.dumps(expected, sort_keys=True) +
+                              '; actual ' + json.dumps(actual, sort_keys=True))
+    require(not mismatches, '\n'.join(mismatches))
 
 
 def execute(command, samples):
