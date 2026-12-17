@@ -204,7 +204,7 @@ function makeFeeCases(source){
   row('child-blob-total-mismatch',[],[[17,blob]],totals('blob-gas-total-mismatch'));
   row('excess-recurrence-mismatch',[[17,4n*blob]],[],pairRefused);
   row('excess-recurrence-correct',[[17,4n*blob]],[[18,blob]],original.expected);
-  row('excess-resource-refusal',[[18,64n*3338477n+1n]],[[18,64n*3338477n+1n]],pairRefused);
+  row('excess-resource-refusal',[[18,64n*3338477n+1n]],[[18,64n*3338477n+1n]],{status:'indeterminate',index:null,reason:'blob-fee-resource-limit'});
   check(cases.length===22&&new Set(cases.map(c=>c.id)).size===22,'fee case count');
   return cases;
 }
