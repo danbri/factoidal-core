@@ -190,7 +190,7 @@ jobs:
           sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
           git hash-object "$harness" "$fixture" | tee -a "$RUNNER_TEMP/ordered/source.txt"
           node --check "$harness"
-          for mode in native pos-native fee-native replay-native replay-blob-native empty-fee-native blob-cap-native gas-floor-native; do
+          for mode in native pos-native fee-native replay-native replay-blob-native replay-length-native empty-fee-native blob-cap-native gas-floor-native; do
             sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
             node "$harness" "--$mode" "$fixture" "$binary" "$(cut -d ' ' -f1 "$RUNNER_TEMP/ordered/binary.sha256")" "$(git rev-parse HEAD)" | tee "$RUNNER_TEMP/ordered/full-block-$mode.jsonl"
             sha256sum --check "$RUNNER_TEMP/ordered/binary.sha256"
