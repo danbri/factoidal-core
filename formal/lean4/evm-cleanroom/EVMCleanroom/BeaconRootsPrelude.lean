@@ -110,6 +110,7 @@ def runSigned (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
             .indeterminate none (.unsupported "outside-cancun-transaction-rules")
           else
             match HeaderRLP.checkedFeePair a parent child with
+            | .error .blobFeeResourceLimit => .indeterminate none (.unsupported "blob-fee-resource-limit")
             | .error _ => .indeterminate none (.unsupported "header-pair-refused")
             | .ok fees =>
               match applyPrelude time (HeaderRLP.readNat child 19) witnesses with
@@ -120,6 +121,32 @@ def runSigned (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
                 | .error fail => TransactionList.refusal (some fail.index) fail.reason
                 | .ok cursor => TransactionList.finish ready cursor
 
+
+/-- Kind: executable refusal.
+Says: after earlier admission succeeds, the blob fee resource refusal is
+returned by the actual signed prelude runner without executing the entries.
+Does not say: a resource-limited header is protocol-invalid. -/
+theorem run_signed_blob_fee_resource_refusal (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent child : HeaderRLP.Fields) (accounts : List WitnessAdmission.AccountInput)
+    (entries : List SignedTransaction.RawEntry) (witnesses : List CallTransaction.WitnessAccount)
+    (input : TransactionList.Input)
+    (hi : input = { parent, child, initialWitnesses := witnesses, transactions := [] })
+    (hc : TransactionList.countFits TransactionList.maxTransactions entries = true)
+    (hf : ¬ entries.foldl (fun acc e => acc + e.fuel) 0 > TransactionList.maxReservedFuel)
+    (hb : ¬ entries.foldl (fun acc e => acc + e.raw.size) 0 > TransactionList.maxInputBytes)
+    (ha : WitnessAdmission.admit a (HeaderRLP.field parent 3) accounts = .ok witnesses)
+    (hCombined : ¬ entries.foldl (fun acc e => acc + e.raw.size)
+        (TransactionList.inputBytes input) > TransactionList.maxInputBytes)
+    (hp : TransactionList.preflight input true = .ok ())
+    (hBefore : ¬ HeaderRLP.readNat child 11 < HeaderRLP.cancunTime)
+    (hAfter : ¬ HeaderRLP.readNat child 11 ≥ HeaderRLP.pragueTime)
+    (hFees : HeaderRLP.checkedFeePair a parent child = .error .blobFeeResourceLimit) :
+    runSigned a c parent child accounts entries =
+      .indeterminate none (.unsupported "blob-fee-resource-limit") := by
+  subst input
+  simp [runSigned, hc, hf, hb, ha, hCombined, hp, hBefore, hAfter, hFees] <;> rfl
+
+#print axioms run_signed_blob_fee_resource_refusal
 
 structure BlockChecked (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (parent child : HeaderRLP.Fields) (anchor declared : Array UInt8)
