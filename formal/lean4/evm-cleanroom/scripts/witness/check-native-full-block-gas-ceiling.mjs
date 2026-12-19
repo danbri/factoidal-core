@@ -723,21 +723,66 @@ function checkedReplayLengthCases(source){
   return cases;
 }
 
+function replayDigestCases(source){
+  const base=checkedReplayLengthCases(source).find(c=>c.id==='prefix-16').request;
+  const cases=[];let assertions=0;
+  const test=(v,m)=>{check(v,m);assertions++};
+  const flip=h=>(parseInt(h.slice(0,2),16)^1).toString(16).padStart(2,'0')+h.slice(2);
+  const wrap=(index,status,reason)=>({status:'replay-refused',index,failure:{status,reason}});
+  const transport=index=>({status:'replay-input-refused',index,failure:{status:'indeterminate',reason:'transaction-list-resource-limit'}});
+  const put=(id,blocks,expected,extra={})=>cases.push({id,request:{...base,...extra,blocks},expected});
+  const edit=(i,fields,n=i+1)=>base.blocks.slice(0,n).map((b,j)=>i===j?{...b,...fields}:b);
+  let previous=keccak(base.parentHeaderRlp);
+  test(previous===base.expectedParentHash,'parent anchor');
+  for(let i=0;i<16;i++){
+    const b=base.blocks[i],fields=decodeRlp(b.blockRlp)[0],digest=keccak(header(fields));
+    test(digest===b.blockHash&&digest.length===64,'checked child digest');
+    test(fields[0]===previous,'checked parent link');
+    const wrong=flip(digest);
+    test(wrong.length===64&&wrong!==digest,'wrong 32-byte digest');
+    for(const [kind,value,reason] of [['wrong',wrong,'hashMismatch'],['short',digest.slice(2),'hashWidth'],['long',digest+'00','hashWidth']]){
+      test(value!==digest&&((kind==='wrong')===(value.length===64)),'mutation width');
+      put(kind+'-'+i,edit(i,{blockHash:value}),wrap(i,'block-hash-refused',reason));
+    }
+    if(i<15){
+      const a=edit(i,{blockHash:wrong},i+2);a[i+1]={...a[i+1],transactionFuels:Array(257).fill('1')};
+      put('digest-before-transport-'+i,a,wrap(i,'block-hash-refused','hashMismatch'));
+      const z=edit(i,{transactionFuels:Array(257).fill('1')},i+2);z[i+1]={...z[i+1],blockHash:flip(z[i+1].blockHash)};
+      put('transport-before-digest-'+i,z,transport(i));
+    }
+    previous=digest;
+  }
+  for(const [kind,anchor,reason] of [['wrong',flip(base.expectedParentHash),'parentHashMismatch'],['short',base.expectedParentHash.slice(2),'parentHashWidth']]){
+    put('initial-anchor-'+kind,base.blocks.slice(0,1),wrap(0,'parent-anchor-refused',reason),{expectedParentHash:anchor});
+    put('anchor-before-child-'+kind,edit(0,{blockHash:flip(base.blocks[0].blockHash)}),wrap(0,'parent-anchor-refused',reason),{expectedParentHash:anchor});
+  }
+  test(new Set(cases.map(c=>c.id)).size===cases.length,'unique ids');
+  return {cases,assertions};
+}
+
+function checkedReplayDigestCases(source){
+  const {cases}=replayDigestCases(source);
+  check(cases.length===82,'replay digest inventory count');
+  check(keccak(Array.from(JSON.stringify(cases.map(c=>[c.id,c.request,c.expected])),c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join(''))==='c65b062b60285405864492abba8beba65a6656912ebb2a85ed6b6e4fb424a497','replay digest pinned request and outcome inventory');
+  return cases;
+}
+
 // Node driver. Fixture must be from the pinned source, not an unrecorded copy.
 const args=process.argv.slice(2);
 const pos=args[0]==='--pos-selftest'||args[0]==='--pos-native';
 const fee=args[0]==='--fee-selftest'||args[0]==='--fee-native';
 const replayBlob=args[0]==='--replay-blob-selftest'||args[0]==='--replay-blob-native';
 const replayLength=args[0]==='--replay-length-selftest'||args[0]==='--replay-length-native';
-const replay=replayLength||replayBlob||args[0]==='--replay-selftest'||args[0]==='--replay-native';
+const replayDigest=args[0]==='--replay-digest-selftest'||args[0]==='--replay-digest-native';
+const replay=replayDigest||replayLength||replayBlob||args[0]==='--replay-selftest'||args[0]==='--replay-native';
 const boundary=Object.keys(boundarySuites).find(mode=>args[0]==='--'+mode+'-selftest'||args[0]==='--'+mode+'-native');
-const native=args[0]==='--native'||args[0]==='--pos-native'||args[0]==='--fee-native'||args[0]==='--replay-native'||args[0]==='--replay-blob-native'||args[0]==='--replay-length-native'||(boundary!==undefined&&args[0]==='--'+boundary+'-native');
-check(((args[0]==='--selftest'||args[0]==='--pos-selftest'||args[0]==='--fee-selftest'||args[0]==='--replay-selftest'||args[0]==='--replay-blob-selftest'||args[0]==='--replay-length-selftest'||(boundary!==undefined&&args[0]==='--'+boundary+'-selftest'))&&args.length===2)||(native&&args.length===5),
-  'usage: --selftest/--pos-selftest/--fee-selftest/--replay-selftest/--replay-blob-selftest/--replay-length-selftest/--empty-fee-selftest/--blob-cap-selftest/--gas-floor-selftest FIXTURE or --native/--pos-native/--fee-native/--replay-native/--replay-blob-native/--replay-length-native/--empty-fee-native/--blob-cap-native/--gas-floor-native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
+const native=args[0]==='--native'||args[0]==='--pos-native'||args[0]==='--fee-native'||args[0]==='--replay-native'||args[0]==='--replay-blob-native'||args[0]==='--replay-length-native'||args[0]==='--replay-digest-native'||(boundary!==undefined&&args[0]==='--'+boundary+'-native');
+check(((args[0]==='--selftest'||args[0]==='--pos-selftest'||args[0]==='--fee-selftest'||args[0]==='--replay-selftest'||args[0]==='--replay-blob-selftest'||args[0]==='--replay-length-selftest'||args[0]==='--replay-digest-selftest'||(boundary!==undefined&&args[0]==='--'+boundary+'-selftest'))&&args.length===2)||(native&&args.length===5),
+  'usage: --selftest/--pos-selftest/--fee-selftest/--replay-selftest/--replay-blob-selftest/--replay-length-selftest/--replay-digest-selftest/--empty-fee-selftest/--blob-cap-selftest/--gas-floor-selftest FIXTURE or --native/--pos-native/--fee-native/--replay-native/--replay-blob-native/--replay-length-native/--replay-digest-native/--empty-fee-native/--blob-cap-native/--gas-floor-native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
 const input=readFileSync(args[1]);
 const blob=createHash('sha1').update('blob '+input.length+'\0').update(input).digest('hex');
 check(blob===fixtureBlob,'fixture source blob mismatch');
-const cases=replayLength?checkedReplayLengthCases(input.toString('utf8')):replayBlob?checkedReplayBlobCases(input.toString('utf8')):boundary?boundaryCases(boundary,input.toString('utf8')):(replay?makeReplayCases:fee?makeFeeCases:pos?makePosCases:makeCases)(input.toString('utf8'));
+const cases=replayDigest?checkedReplayDigestCases(input.toString('utf8')):replayLength?checkedReplayLengthCases(input.toString('utf8')):replayBlob?checkedReplayBlobCases(input.toString('utf8')):boundary?boundaryCases(boundary,input.toString('utf8')):(replay?makeReplayCases:fee?makeFeeCases:pos?makePosCases:makeCases)(input.toString('utf8'));
 console.log(JSON.stringify({fixtureBlob:blob,...(replay||boundary?replaySelftest(cases):selftest(cases))}));
 if(native){
   const binary=resolve(args[2]);
