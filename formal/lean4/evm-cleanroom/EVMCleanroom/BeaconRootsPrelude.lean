@@ -964,4 +964,44 @@ theorem replay_trace_complete
 
 #print axioms replay_trace_complete
 
+/-- Kind: checked trace composition.
+Says: two adjacent checked traces sharing the exact intermediate cursor
+compose over the concatenated serialized input list.
+Does not say: either trace establishes a canonical chain anchor. -/
+theorem replay_trace_append
+    (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    {start middle finish : ReplayCursor} {xs ys : List ReplayInput}
+    (left : ReplayTrace a c start xs middle)
+    (right : ReplayTrace a c middle ys finish) :
+    ReplayTrace a c start (xs ++ ys) finish := by
+  revert right
+  induction left with
+  | done start =>
+    intro right
+    simpa only [List.nil_append] using right
+  | step input out ran continuity tail ih =>
+    intro right
+    exact .step input out ran continuity (ih right)
+
+/-- Kind: executable replay composition.
+Says: adjacent checked traces imply the actual public replay returns the
+same final cursor on their concatenation, within its existing admission bound.
+Does not say: independent chunk anchors are safe, arbitrary-length replay
+is admitted, or Ethereum's normative transition is complete. -/
+theorem replay_append_complete
+    (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor : Array UInt8) (xs ys : List ReplayInput)
+    (middle finish : ReplayCursor)
+    (left : ReplayTrace a c ⟨parent, anchor, none⟩ xs middle)
+    (right : ReplayTrace a c middle ys finish)
+    (nonempty : (xs ++ ys).isEmpty = false)
+    (bounded : (xs ++ ys).length ≤ maxReplayBlocks) :
+    runReplay a c parent anchor (xs ++ ys) =
+      .ok ⟨finish, replay_trace_append a c left right⟩ :=
+  replay_trace_complete a c parent anchor (xs ++ ys) finish
+    (replay_trace_append a c left right) nonempty bounded
+
+#print axioms replay_trace_append
+#print axioms replay_append_complete
+
 end EVMCleanroom.BeaconRootsPrelude
