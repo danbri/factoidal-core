@@ -871,10 +871,33 @@ try {
       return request;
     });
   assert.deepEqual(signedReplayCommitments,{single:10,sameRow:4,acrossRows:2});
-  // Test the actual serialized runner across changing state commitments.
-  // A re-anchored suffix must preserve a refusal's nested details and rebase
-  // only its outer block index. The external anchor remains a test input.
-  function checkStateChangingSplit(assert, runReplay, hashHeader, rows, expected, n, mutations) {
+  // Independently specify the complete refusal, not just parity.
+  const missingRootFailure={status:'indeterminate',index:null,
+    reason:'state-witness: trie-proof: missing-referenced-node'};
+  const wrongNonceFailure={status:'rejected',index:0,reason:'invalid-sender-nonce'};
+  function requireMissingRoot(assert, hashNode, emptyRoot, root, good, bad) {
+    assert.notEqual(root,emptyRoot);
+    assert.equal(good.address,bad.address);
+    assert(good.accountProof.some(node=>hashNode(node)===root));
+    assert(!bad.accountProof.some(node=>hashNode(node)===root));
+  }
+  // A whole stale account list can have different addresses and order.
+  function requireStaleRoot(assert, hashNode, emptyRoot, root, good, stale) {
+    assert.notEqual(root,emptyRoot);
+    assert(good.length>0 && stale.length>0);
+    assert(good.every(a=>a.accountProof.some(node=>hashNode(node)===root)));
+    assert(stale.every(a=>!a.accountProof.some(node=>hashNode(node)===root)));
+  }
+  function withoutRoot(assert, hashNode, emptyRoot, root, row, address) {
+    const out=structuredClone(row);
+    const good=row.accounts.find(a=>a.address===address);
+    const bad=out.accounts.find(a=>a.address===address);
+    assert(good&&bad);
+    bad.accountProof=bad.accountProof.filter(node=>hashNode(node)!==root);
+    requireMissingRoot(assert,hashNode,emptyRoot,root,good,bad);
+    return out;
+  }
+  function checkStateChangingSplit(assert, runReplay, hashHeader, report, label, rows, expected, n, mutations) {
     assert.equal(rows.length,expected.length);
     assert(n>0 && n<rows.length);
     const prefix=expected[n-1], last=expected[expected.length-1];
@@ -887,43 +910,54 @@ try {
       expectedParentHash:rows[start].expectedParentHash,blocks});
     const verdict=(end,count)=>({status:'replay-checked',blocks:count,
       lastBlockHash:end.blockHash,stateRoot:end.childHeader[3]});
-    assert.deepEqual(runReplay(request(0,rows.slice(0,n))),verdict(prefix,n));
-    assert.deepEqual(runReplay(request(n,rows.slice(n))),verdict(last,rows.length-n));
+    function compare(id,req,wanted) {
+      const actual=runReplay(req);
+      assert.deepEqual(actual,wanted,id);
+      report({case:label+'-'+id,actual});
+    }
+    compare('prefix',request(0,rows.slice(0,n)),verdict(prefix,n));
+    compare('suffix',request(n,rows.slice(n)),verdict(last,rows.length-n));
     let refusals=0;
-    for(const {row,status,reason,transactionIndex} of mutations) {
+    for(const {id,row,failure} of mutations) {
       assert.notDeepEqual(row,rows[n]);
       const bad=rows.slice(); bad[n]=row;
-      const full=runReplay(request(0,bad));
-      assert.deepEqual(Object.keys(full).sort(),['failure','index','status']);
-      assert.equal(full.status,'replay-refused');
-      assert.equal(full.index,n);
-      assert.equal(full.failure.status,status);
-      assert.equal(typeof full.failure.reason,'string');
-      assert(full.failure.reason.length>0);
-      if(reason!==undefined) assert.equal(full.failure.reason,reason);
-      if(transactionIndex!==undefined) assert.equal(full.failure.index,transactionIndex);
-      assert.deepEqual(runReplay(request(n,bad.slice(n))),{...full,index:0});
+      const wanted=index=>({status:'replay-refused',index,failure});
+      compare(id+'-full',request(0,bad),wanted(n));
+      compare(id+'-suffix',request(n,bad.slice(n)),wanted(0));
       refusals+=2;
     }
     return {checked:2,refusals};
   }
   let stateChangingSplitChecked=0,stateChangingSplitRefusals=0;
   const hashReplayHeader=wire=>hex(keccak(bytes(wire)));
+  const emptyReplayRoot=hashReplayHeader('80');
   const runSplitReplay=request=>run(replayMode,request);
-  function addStateChangingSplit(rows,expected,n,mutations) {
-    const result=checkStateChangingSplit(assert,runSplitReplay,hashReplayHeader,rows,expected,n,mutations);
+  const reportSplit=record=>console.log(JSON.stringify({stateChangingSplitCase:record}));
+  function addStateChangingSplit(label,rows,expected,n,mutations) {
+    const result=checkStateChangingSplit(assert,runSplitReplay,hashReplayHeader,reportSplit,label,rows,expected,n,mutations);
     stateChangingSplitChecked+=result.checked;
     stateChangingSplitRefusals+=result.refusals;
   }
   for(let n=1;n<wrapRequests.length;n++) {
-    addStateChangingSplit(wrapRequests,wrap,n,[{
-      row:{...wrapRequests[n],accounts:wrapRequests[n-1].accounts},status:'indeterminate'}]);
+    const current=wrapRequests[n],root=wrap[n].parentHeader[3];
+    const stale={...current,accounts:wrapRequests[n-1].accounts};
+    requireStaleRoot(assert,hashReplayHeader,emptyReplayRoot,root,current.accounts,stale.accounts);
+    addStateChangingSplit('wrap-'+n,wrapRequests,wrap,n,[
+      {id:'stale',row:stale,failure:missingRootFailure},
+      {id:'missing-root',row:withoutRoot(assert,hashReplayHeader,emptyReplayRoot,root,current,current.accounts[0].address),failure:missingRootFailure}]);
   }
-  addStateChangingSplit(signedRequests,[signedChain.first,signedSecond],1,[
-    {row:staleSender,status:'indeterminate'},
-    {row:fullRequest(wrongNonce),status:'rejected',reason:'invalid-sender-nonce',transactionIndex:0}]);
+  const signedRoot=signedSecond.parentHeader[3];
+  requireMissingRoot(assert,hashReplayHeader,emptyReplayRoot,signedRoot,
+    signedRequests[1].accounts.find(a=>a.address===signerNumber),
+    staleSender.accounts.find(a=>a.address===signerNumber));
+  const wrongNonceRequest=fullRequest(wrongNonce);
+  addStateChangingSplit('signed-1',signedRequests,[signedChain.first,signedSecond],1,[
+    {id:'stale',row:staleSender,failure:missingRootFailure},
+    {id:'wrong-nonce',row:wrongNonceRequest,failure:wrongNonceFailure},
+    {id:'missing-root',row:withoutRoot(assert,hashReplayHeader,emptyReplayRoot,signedRoot,signedRequests[1],signerNumber),failure:missingRootFailure},
+    {id:'missing-root-wrong-nonce',row:withoutRoot(assert,hashReplayHeader,emptyReplayRoot,signedRoot,wrongNonceRequest,signerNumber),failure:missingRootFailure}]);
   assert.equal(stateChangingSplitChecked,6);
-  assert.equal(stateChangingSplitRefusals,8);
+  assert.equal(stateChangingSplitRefusals,16);
   assert.equal(controls,5);
   console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,boundedStandalone,boundedReplay,boundedControls,replayContinuity,replayParentLinks,replayCommitments,replayRefusalMatrix,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,signedReplayCommitments,stateChangingSplitChecked,stateChangingSplitRefusals,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
