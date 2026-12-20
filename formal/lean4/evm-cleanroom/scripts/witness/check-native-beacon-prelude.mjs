@@ -871,6 +871,59 @@ try {
       return request;
     });
   assert.deepEqual(signedReplayCommitments,{single:10,sameRow:4,acrossRows:2});
+  // Test the actual serialized runner across changing state commitments.
+  // A re-anchored suffix must preserve a refusal's nested details and rebase
+  // only its outer block index. The external anchor remains a test input.
+  function checkStateChangingSplit(assert, runReplay, hashHeader, rows, expected, n, mutations) {
+    assert.equal(rows.length,expected.length);
+    assert(n>0 && n<rows.length);
+    const prefix=expected[n-1], last=expected[expected.length-1];
+    assert.equal(expected[n].expectedParentHash,prefix.blockHash);
+    assert.deepEqual(expected[n].parentHeader,prefix.childHeader);
+    assert.notEqual(expected[n].parentHeader[3],expected[n-1].parentHeader[3]);
+    assert.equal(hashHeader(rows[n].parentHeaderRlp),prefix.blockHash);
+    const request=(start,blocks)=>({schemaVersion:9,
+      parentHeaderRlp:rows[start].parentHeaderRlp,
+      expectedParentHash:rows[start].expectedParentHash,blocks});
+    const verdict=(end,count)=>({status:'replay-checked',blocks:count,
+      lastBlockHash:end.blockHash,stateRoot:end.childHeader[3]});
+    assert.deepEqual(runReplay(request(0,rows.slice(0,n))),verdict(prefix,n));
+    assert.deepEqual(runReplay(request(n,rows.slice(n))),verdict(last,rows.length-n));
+    let refusals=0;
+    for(const {row,status,reason,transactionIndex} of mutations) {
+      assert.notDeepEqual(row,rows[n]);
+      const bad=rows.slice(); bad[n]=row;
+      const full=runReplay(request(0,bad));
+      assert.deepEqual(Object.keys(full).sort(),['failure','index','status']);
+      assert.equal(full.status,'replay-refused');
+      assert.equal(full.index,n);
+      assert.equal(full.failure.status,status);
+      assert.equal(typeof full.failure.reason,'string');
+      assert(full.failure.reason.length>0);
+      if(reason!==undefined) assert.equal(full.failure.reason,reason);
+      if(transactionIndex!==undefined) assert.equal(full.failure.index,transactionIndex);
+      assert.deepEqual(runReplay(request(n,bad.slice(n))),{...full,index:0});
+      refusals+=2;
+    }
+    return {checked:2,refusals};
+  }
+  let stateChangingSplitChecked=0,stateChangingSplitRefusals=0;
+  const hashReplayHeader=wire=>hex(keccak(bytes(wire)));
+  const runSplitReplay=request=>run(replayMode,request);
+  function addStateChangingSplit(rows,expected,n,mutations) {
+    const result=checkStateChangingSplit(assert,runSplitReplay,hashReplayHeader,rows,expected,n,mutations);
+    stateChangingSplitChecked+=result.checked;
+    stateChangingSplitRefusals+=result.refusals;
+  }
+  for(let n=1;n<wrapRequests.length;n++) {
+    addStateChangingSplit(wrapRequests,wrap,n,[{
+      row:{...wrapRequests[n],accounts:wrapRequests[n-1].accounts},status:'indeterminate'}]);
+  }
+  addStateChangingSplit(signedRequests,[signedChain.first,signedSecond],1,[
+    {row:staleSender,status:'indeterminate'},
+    {row:fullRequest(wrongNonce),status:'rejected',reason:'invalid-sender-nonce',transactionIndex:0}]);
+  assert.equal(stateChangingSplitChecked,6);
+  assert.equal(stateChangingSplitRefusals,8);
   assert.equal(controls,5);
-  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,boundedStandalone,boundedReplay,boundedControls,replayContinuity,replayParentLinks,replayCommitments,replayRefusalMatrix,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,signedReplayCommitments,fixtures}));
+  console.log(JSON.stringify({checked:3,controls,rawChecked,rawControls,rawConflictingFieldsIgnored:1,bodyChecked,bodyControls,bodyConflictingFieldsIgnored:1,txChecked,txControls,txExtracted,txConflictingFieldsIgnored:1,fullChecked,fullControls,fullConflictingFieldsIgnored:1,twoBlockChecked:1,twoBlockControls:pairControls,twoBlockTransportControls:pairTransportControls,twoBlockConflictingFieldsIgnored:1,replayChecked,replayControls,replayConflictingFieldsIgnored:1,statefulStandalone,statefulReplay,statefulControls,wrapStandalone,wrapReplay,wrapControls,boundedStandalone,boundedReplay,boundedControls,replayContinuity,replayParentLinks,replayCommitments,replayRefusalMatrix,transportControls,signedSuccessorSignatures,signedSuccessorStandalone,signedSuccessorReplay,signedSuccessorControls,signedReplayCommitments,stateChangingSplitChecked,stateChangingSplitRefusals,fixtures}));
 } finally {rmSync(dir,{recursive:true,force:true});}
