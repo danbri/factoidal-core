@@ -767,6 +767,56 @@ function checkedReplayDigestCases(source){
   return cases;
 }
 
+
+function replayWireCases(source){
+  const base=checkedReplayLengthCases(source).find(c=>c.id==='prefix-16').request;
+  const cases=[];let assertions=0;
+  const test=(ok,msg)=>{check(ok,msg);assertions++};
+  const put=(id,blocks,expected)=>cases.push({id,request:{...base,blocks},expected});
+  const edit=(i,fields,n=i+1)=>base.blocks.slice(0,n).map((b,j)=>i===j?{...b,...fields}:b);
+  const refused=(index,reason)=>({status:'replay-refused',index,failure:{status:'block-wire-refused',reason:'block-wire-rlp:'+reason}});
+  const transport=index=>({status:'replay-input-refused',index,failure:{status:'indeterminate',reason:'transaction-list-resource-limit'}});
+  const flip=h=>(parseInt(h.slice(0,2),16)^1).toString(16).padStart(2,'0')+h.slice(2);
+  let previous=keccak(base.parentHeaderRlp);
+  test(previous===base.expectedParentHash,'parent anchor');
+  for(let i=0;i<16;i++){
+    const b=base.blocks[i],row=decodeRlp(b.blockRlp),[fields,txs,ommers,ws]=row;
+    test(row.length===4&&[fields,txs,ommers,ws].every(Array.isArray),'four list members');
+    test(fields[0]===previous&&keccak(encodeRlp(fields))===b.blockHash,'header and link');
+    test(ommers.length===0&&txs.length===0&&ws.length===0,'empty valid body');
+    const arity=encodeRlp([fields,txs,ommers]),member=encodeRlp([fields,'',ommers,ws]);
+    const uncle=encodeRlp([fields,txs,[fields],ws]);
+    test(decodeRlp(arity).length===3,'arity mutation');
+    test(decodeRlp(member)[1]==='','non-list mutation');
+    test(decodeRlp(uncle)[2].length===1,'ommer mutation');
+    for(const [kind,raw,reason] of [
+      ['trailing',b.blockRlp+'00','trailing bytes'],
+      ['scalar','80','expected list'],
+      ['arity',arity,'arity'],
+      ['member',member,'expected list members'],
+      ['ommers',uncle,'nonempty ommers']]){
+      test(raw!==b.blockRlp&&/^(?:[0-9a-f]{2})+$/.test(raw),'changed wire bytes');
+      put(kind+'-'+i,edit(i,{blockRlp:raw}),refused(i,reason));
+    }
+    put('wire-before-digest-'+i,edit(i,{blockRlp:uncle,blockHash:flip(b.blockHash)}),refused(i,'nonempty ommers'));
+    if(i<15){
+      const a=edit(i,{blockRlp:uncle},i+2);a[i+1]={...a[i+1],transactionFuels:Array(257).fill('1')};
+      put('wire-before-transport-'+i,a,refused(i,'nonempty ommers'));
+      const z=edit(i,{transactionFuels:Array(257).fill('1')},i+2);z[i+1]={...z[i+1],blockRlp:'80'};
+      put('transport-before-wire-'+i,z,transport(i));
+    }
+    previous=b.blockHash;
+  }
+  test(new Set(cases.map(c=>c.id)).size===cases.length,'unique case IDs');
+  return {cases,assertions};
+}
+function checkedReplayWireCases(source){
+  const {cases}=replayWireCases(source);
+  check(cases.length===126,'replay wire inventory count');
+  check(keccak(Array.from(JSON.stringify(cases.map(c=>[c.id,c.request,c.expected])),c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join(''))==='26be8152589ebd87c2743f0b0467210890904966dec422451334aa7f49aac641','replay wire pinned request and outcome inventory');
+  return cases;
+}
+
 // Node driver. Fixture must be from the pinned source, not an unrecorded copy.
 const args=process.argv.slice(2);
 const pos=args[0]==='--pos-selftest'||args[0]==='--pos-native';
@@ -774,15 +824,16 @@ const fee=args[0]==='--fee-selftest'||args[0]==='--fee-native';
 const replayBlob=args[0]==='--replay-blob-selftest'||args[0]==='--replay-blob-native';
 const replayLength=args[0]==='--replay-length-selftest'||args[0]==='--replay-length-native';
 const replayDigest=args[0]==='--replay-digest-selftest'||args[0]==='--replay-digest-native';
-const replay=replayDigest||replayLength||replayBlob||args[0]==='--replay-selftest'||args[0]==='--replay-native';
+const replayWire=args[0]==='--replay-wire-selftest'||args[0]==='--replay-wire-native';
+const replay=replayWire||replayDigest||replayLength||replayBlob||args[0]==='--replay-selftest'||args[0]==='--replay-native';
 const boundary=Object.keys(boundarySuites).find(mode=>args[0]==='--'+mode+'-selftest'||args[0]==='--'+mode+'-native');
-const native=args[0]==='--native'||args[0]==='--pos-native'||args[0]==='--fee-native'||args[0]==='--replay-native'||args[0]==='--replay-blob-native'||args[0]==='--replay-length-native'||args[0]==='--replay-digest-native'||(boundary!==undefined&&args[0]==='--'+boundary+'-native');
-check(((args[0]==='--selftest'||args[0]==='--pos-selftest'||args[0]==='--fee-selftest'||args[0]==='--replay-selftest'||args[0]==='--replay-blob-selftest'||args[0]==='--replay-length-selftest'||args[0]==='--replay-digest-selftest'||(boundary!==undefined&&args[0]==='--'+boundary+'-selftest'))&&args.length===2)||(native&&args.length===5),
-  'usage: --selftest/--pos-selftest/--fee-selftest/--replay-selftest/--replay-blob-selftest/--replay-length-selftest/--replay-digest-selftest/--empty-fee-selftest/--blob-cap-selftest/--gas-floor-selftest FIXTURE or --native/--pos-native/--fee-native/--replay-native/--replay-blob-native/--replay-length-native/--replay-digest-native/--empty-fee-native/--blob-cap-native/--gas-floor-native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
+const native=args[0]==='--native'||args[0]==='--pos-native'||args[0]==='--fee-native'||args[0]==='--replay-native'||args[0]==='--replay-blob-native'||args[0]==='--replay-length-native'||args[0]==='--replay-digest-native'||args[0]==='--replay-wire-native'||(boundary!==undefined&&args[0]==='--'+boundary+'-native');
+check(((args[0]==='--selftest'||args[0]==='--pos-selftest'||args[0]==='--fee-selftest'||args[0]==='--replay-selftest'||args[0]==='--replay-blob-selftest'||args[0]==='--replay-length-selftest'||args[0]==='--replay-digest-selftest'||args[0]==='--replay-wire-selftest'||(boundary!==undefined&&args[0]==='--'+boundary+'-selftest'))&&args.length===2)||(native&&args.length===5),
+  'usage: --selftest/--pos-selftest/--fee-selftest/--replay-selftest/--replay-blob-selftest/--replay-length-selftest/--replay-digest-selftest/--replay-wire-selftest/--empty-fee-selftest/--blob-cap-selftest/--gas-floor-selftest FIXTURE or --native/--pos-native/--fee-native/--replay-native/--replay-blob-native/--replay-length-native/--replay-digest-native/--replay-wire-native/--empty-fee-native/--blob-cap-native/--gas-floor-native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
 const input=readFileSync(args[1]);
 const blob=createHash('sha1').update('blob '+input.length+'\0').update(input).digest('hex');
 check(blob===fixtureBlob,'fixture source blob mismatch');
-const cases=replayDigest?checkedReplayDigestCases(input.toString('utf8')):replayLength?checkedReplayLengthCases(input.toString('utf8')):replayBlob?checkedReplayBlobCases(input.toString('utf8')):boundary?boundaryCases(boundary,input.toString('utf8')):(replay?makeReplayCases:fee?makeFeeCases:pos?makePosCases:makeCases)(input.toString('utf8'));
+const cases=replayWire?checkedReplayWireCases(input.toString('utf8')):replayDigest?checkedReplayDigestCases(input.toString('utf8')):replayLength?checkedReplayLengthCases(input.toString('utf8')):replayBlob?checkedReplayBlobCases(input.toString('utf8')):boundary?boundaryCases(boundary,input.toString('utf8')):(replay?makeReplayCases:fee?makeFeeCases:pos?makePosCases:makeCases)(input.toString('utf8'));
 console.log(JSON.stringify({fixtureBlob:blob,...(replay||boundary?replaySelftest(cases):selftest(cases))}));
 if(native){
   const binary=resolve(args[2]);
