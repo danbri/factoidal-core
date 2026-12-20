@@ -817,6 +817,57 @@ function checkedReplayWireCases(source){
   return cases;
 }
 
+
+/* Independent split-admission tests on the existing serialized CLI, not a
+   new runtime resume interface. A suffix is re-anchored to the exact prefix
+   header and digest; the native prefix verdict must match both commitments. */
+function replaySplitCases(source){
+  const cases=[];let assertions=0;
+  const test=(ok,msg)=>{check(ok,msg);assertions++};
+  const flip=h=>(parseInt(h.slice(0,2),16)^1).toString(16).padStart(2,'0')+h.slice(2);
+  const wrap=(status,reason)=>({status:'replay-refused',index:0,failure:{status,reason}});
+  for(const [kind,whole] of [
+    ['empty16',checkedReplayLengthCases(source).find(c=>c.id==='prefix-16')],
+    ['signed3',makeReplayCases(source).find(c=>c.id==='prefix-3')]]){
+    const q=whole.request, rows=q.blocks;
+    test(rows.length===(kind==='empty16'?16:3),'split chain length');
+    test(whole.expected.status==='replay-checked'&&whole.expected.blocks===rows.length,'whole result');
+    const fields=rows.map(b=>decodeRlp(b.blockRlp)[0]), wires=fields.map(header);
+    let prev=q.expectedParentHash;
+    test(keccak(q.parentHeaderRlp)===prev,'initial anchor');
+    for(let i=0;i<rows.length;i++){
+      test(fields[i][0]===prev&&keccak(wires[i])===rows[i].blockHash,'split header chain');
+      prev=rows[i].blockHash;
+    }
+    test(prev===whole.expected.lastBlockHash&&fields.at(-1)[3]===whole.expected.stateRoot,'whole commitment');
+    if(kind==='signed3')test(fields[0][3]!==decodeRlp(q.parentHeaderRlp)[3],'signed transition changes root');
+    for(let n=1;n<rows.length;n++){
+      const id=kind+'-'+n, p=rows[n-1], parentHeaderRlp=wires[n-1];
+      const prefix={status:'replay-checked',blocks:n,lastBlockHash:p.blockHash,stateRoot:fields[n-1][3]};
+      const suffix={...q,parentHeaderRlp,expectedParentHash:prefix.lastBlockHash,blocks:rows.slice(n)};
+      const expected={...whole.expected,blocks:rows.length-n};
+      const put=(name,request,expected)=>cases.push({id:id+'-'+name,request,expected});
+      const edit=change=>({...suffix,blocks:[{...suffix.blocks[0],...change},...suffix.blocks.slice(1)]});
+      test(keccak(parentHeaderRlp)===prefix.lastBlockHash&&fields[n][0]===prefix.lastBlockHash,'split link');
+      test(decodeRlp(parentHeaderRlp)[3]===prefix.stateRoot,'split state commitment');
+      test(n+suffix.blocks.length===rows.length&&suffix.blocks.length>0,'complete coverage');
+      put('prefix',{...q,blocks:rows.slice(0,n)},prefix);
+      put('suffix',suffix,expected);
+      put('wrong-anchor',{...suffix,expectedParentHash:flip(prefix.lastBlockHash)},wrap('parent-anchor-refused','parentHashMismatch'));
+      put('wrong-child',edit({blockHash:flip(rows[n].blockHash)}),wrap('block-hash-refused','hashMismatch'));
+      put('wrong-wire',edit({blockRlp:'80'}),wrap('block-wire-refused','block-wire-rlp:expected list'));
+    }
+  }
+  test(new Set(cases.map(c=>c.id)).size===cases.length,'unique split IDs');
+  return {cases,assertions};
+}
+function checkedReplaySplitCases(source){
+  const {cases}=replaySplitCases(source);
+  check(cases.length===85,'replay split inventory count');
+  check(keccak(Array.from(JSON.stringify(cases.map(c=>[c.id,c.request,c.expected])),c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join(''))==='cff97966170fd5d1a74a44b8b50a0d9b421e97683fdbd13fe96762a004f78c82','replay split pinned request and outcome inventory');
+  return cases;
+}
+
 // Node driver. Fixture must be from the pinned source, not an unrecorded copy.
 const args=process.argv.slice(2);
 const pos=args[0]==='--pos-selftest'||args[0]==='--pos-native';
@@ -825,15 +876,16 @@ const replayBlob=args[0]==='--replay-blob-selftest'||args[0]==='--replay-blob-na
 const replayLength=args[0]==='--replay-length-selftest'||args[0]==='--replay-length-native';
 const replayDigest=args[0]==='--replay-digest-selftest'||args[0]==='--replay-digest-native';
 const replayWire=args[0]==='--replay-wire-selftest'||args[0]==='--replay-wire-native';
-const replay=replayWire||replayDigest||replayLength||replayBlob||args[0]==='--replay-selftest'||args[0]==='--replay-native';
+const replaySplit=args[0]==='--replay-split-selftest'||args[0]==='--replay-split-native';
+const replay=replaySplit||replayWire||replayDigest||replayLength||replayBlob||args[0]==='--replay-selftest'||args[0]==='--replay-native';
 const boundary=Object.keys(boundarySuites).find(mode=>args[0]==='--'+mode+'-selftest'||args[0]==='--'+mode+'-native');
-const native=args[0]==='--native'||args[0]==='--pos-native'||args[0]==='--fee-native'||args[0]==='--replay-native'||args[0]==='--replay-blob-native'||args[0]==='--replay-length-native'||args[0]==='--replay-digest-native'||args[0]==='--replay-wire-native'||(boundary!==undefined&&args[0]==='--'+boundary+'-native');
-check(((args[0]==='--selftest'||args[0]==='--pos-selftest'||args[0]==='--fee-selftest'||args[0]==='--replay-selftest'||args[0]==='--replay-blob-selftest'||args[0]==='--replay-length-selftest'||args[0]==='--replay-digest-selftest'||args[0]==='--replay-wire-selftest'||(boundary!==undefined&&args[0]==='--'+boundary+'-selftest'))&&args.length===2)||(native&&args.length===5),
-  'usage: --selftest/--pos-selftest/--fee-selftest/--replay-selftest/--replay-blob-selftest/--replay-length-selftest/--replay-digest-selftest/--replay-wire-selftest/--empty-fee-selftest/--blob-cap-selftest/--gas-floor-selftest FIXTURE or --native/--pos-native/--fee-native/--replay-native/--replay-blob-native/--replay-length-native/--replay-digest-native/--replay-wire-native/--empty-fee-native/--blob-cap-native/--gas-floor-native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
+const native=args[0]==='--native'||args[0]==='--pos-native'||args[0]==='--fee-native'||args[0]==='--replay-native'||args[0]==='--replay-blob-native'||args[0]==='--replay-length-native'||args[0]==='--replay-digest-native'||args[0]==='--replay-wire-native'||args[0]==='--replay-split-native'||(boundary!==undefined&&args[0]==='--'+boundary+'-native');
+check(((args[0]==='--selftest'||args[0]==='--pos-selftest'||args[0]==='--fee-selftest'||args[0]==='--replay-selftest'||args[0]==='--replay-blob-selftest'||args[0]==='--replay-length-selftest'||args[0]==='--replay-digest-selftest'||args[0]==='--replay-wire-selftest'||args[0]==='--replay-split-selftest'||(boundary!==undefined&&args[0]==='--'+boundary+'-selftest'))&&args.length===2)||(native&&args.length===5),
+  'usage: --selftest/--pos-selftest/--fee-selftest/--replay-selftest/--replay-blob-selftest/--replay-length-selftest/--replay-digest-selftest/--replay-wire-selftest/--replay-split-selftest/--empty-fee-selftest/--blob-cap-selftest/--gas-floor-selftest FIXTURE or --native/--pos-native/--fee-native/--replay-native/--replay-blob-native/--replay-length-native/--replay-digest-native/--replay-wire-native/--replay-split-native/--empty-fee-native/--blob-cap-native/--gas-floor-native FIXTURE BINARY BINARY_SHA256 SOURCE_HEAD');
 const input=readFileSync(args[1]);
 const blob=createHash('sha1').update('blob '+input.length+'\0').update(input).digest('hex');
 check(blob===fixtureBlob,'fixture source blob mismatch');
-const cases=replayWire?checkedReplayWireCases(input.toString('utf8')):replayDigest?checkedReplayDigestCases(input.toString('utf8')):replayLength?checkedReplayLengthCases(input.toString('utf8')):replayBlob?checkedReplayBlobCases(input.toString('utf8')):boundary?boundaryCases(boundary,input.toString('utf8')):(replay?makeReplayCases:fee?makeFeeCases:pos?makePosCases:makeCases)(input.toString('utf8'));
+const cases=replaySplit?checkedReplaySplitCases(input.toString('utf8')):replayWire?checkedReplayWireCases(input.toString('utf8')):replayDigest?checkedReplayDigestCases(input.toString('utf8')):replayLength?checkedReplayLengthCases(input.toString('utf8')):replayBlob?checkedReplayBlobCases(input.toString('utf8')):boundary?boundaryCases(boundary,input.toString('utf8')):(replay?makeReplayCases:fee?makeFeeCases:pos?makePosCases:makeCases)(input.toString('utf8'));
 console.log(JSON.stringify({fixtureBlob:blob,...(replay||boundary?replaySelftest(cases):selftest(cases))}));
 if(native){
   const binary=resolve(args[2]);
