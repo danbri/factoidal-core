@@ -841,7 +841,14 @@ private theorem replay_aux_prefix_execution_failure
     cases fuel with
     | zero => exact False.elim (Nat.not_lt_zero _ hf)
     | succ fuel =>
-      simp only [List.nil_append, List.length_nil, Nat.add_zero, runReplayAux, hb]
+      simp only [List.nil_append, List.length_nil, Nat.add_zero, runReplayAux]
+      split
+      · rename_i e he
+        have hEq : e = reason := Except.error.inj (he.symm.trans hb)
+        subst e
+        rfl
+      · rename_i out he
+        simp [hb] at he
   | step input out ran continuity tail ih =>
     intro fuel index bad rest reason hf hb
     cases fuel with
@@ -849,8 +856,15 @@ private theorem replay_aux_prefix_execution_failure
     | succ fuel =>
       simp only [List.length_cons, Nat.succ_lt_succ_iff] at hf
       have ht := ih fuel (index + 1) bad rest reason hf hb
-      simp only [List.cons_append, runReplayAux, ran, dif_pos continuity, ht,
-        List.length_cons, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm]
+      simp only [List.cons_append, runReplayAux, List.length_cons]
+      split
+      · rename_i e he
+        simp [ran] at he
+      · rename_i result hr
+        have hEq : result = out := Except.ok.inj (hr.symm.trans ran)
+        subst result
+        rw [dif_pos continuity, ht]
+        simp only [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm]
 
 /-- Kind: public executable failure linkage.
 Says: under the public replay size bound, a checked prefix followed by a
@@ -874,8 +888,8 @@ theorem replay_prefix_execution_refused
     omega
   have hnot : ¬ (prior ++ bad :: rest).length > maxReplayBlocks :=
     Nat.not_lt.mpr bounded
-  rw [replay_entry_equiv]
-  simpa [hnot, hn] using
+  rw [replay_entry_equiv, if_neg hnot]
+  simpa [hn] using
     (replay_aux_prefix_execution_failure a c tr maxReplayBlocks 0 bad rest reason hf hb)
 
 /-- Kind: raw wire refusal linkage.
