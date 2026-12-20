@@ -881,6 +881,13 @@ try {
     assert(good.accountProof.some(node=>hashNode(node)===root));
     assert(!bad.accountProof.some(node=>hashNode(node)===root));
   }
+  // A whole stale account list can have different addresses and order.
+  function requireStaleRoot(assert, hashNode, emptyRoot, root, good, stale) {
+    assert.notEqual(root,emptyRoot);
+    assert(good.length>0 && stale.length>0);
+    assert(good.every(a=>a.accountProof.some(node=>hashNode(node)===root)));
+    assert(stale.every(a=>!a.accountProof.some(node=>hashNode(node)===root)));
+  }
   function withoutRoot(assert, hashNode, emptyRoot, root, row, address) {
     const out=structuredClone(row);
     const good=row.accounts.find(a=>a.address===address);
@@ -934,11 +941,7 @@ try {
   for(let n=1;n<wrapRequests.length;n++) {
     const current=wrapRequests[n],root=wrap[n].parentHeader[3];
     const stale={...current,accounts:wrapRequests[n-1].accounts};
-    assert(stale.accounts.length>0);
-    const firstStale=stale.accounts[0];
-    const matching=current.accounts.find(a=>a.address===firstStale.address);
-    assert(matching);
-    requireMissingRoot(assert,hashReplayHeader,emptyReplayRoot,root,matching,firstStale);
+    requireStaleRoot(assert,hashReplayHeader,emptyReplayRoot,root,current.accounts,stale.accounts);
     addStateChangingSplit('wrap-'+n,wrapRequests,wrap,n,[
       {id:'stale',row:stale,failure:missingRootFailure},
       {id:'missing-root',row:withoutRoot(assert,hashReplayHeader,emptyReplayRoot,root,current,current.accounts[0].address),failure:missingRootFailure}]);
