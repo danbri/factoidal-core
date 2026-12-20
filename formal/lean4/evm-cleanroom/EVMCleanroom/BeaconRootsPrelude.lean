@@ -820,4 +820,83 @@ theorem replay_limit (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
 #print axioms replay_source
 #print axioms replay_limit
 
+/-- Kind: executable prefix failure composition.
+Says: every checked prefix fixes the cursor for the next actual block call;
+a failure there returns its original reason at the prefix-adjusted index.
+Does not say: the failing block is necessarily consensus-invalid. -/
+private theorem replay_aux_prefix_execution_failure
+    (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    {start finish : ReplayCursor} {prior : List ReplayInput}
+    (tr : ReplayTrace a c start prior finish) :
+    ∀ (fuel index : Nat) (bad : ReplayInput) (rest : List ReplayInput)
+      (reason : RawCancunBlockError),
+      prior.length < fuel →
+      runCancunBlock a c finish.header finish.digest bad.declared bad.raw
+        bad.accounts bad.fuels = .error reason →
+      runReplayAux a c fuel index start (prior ++ bad :: rest) =
+        .error (.execution (index + prior.length) reason) := by
+  induction tr with
+  | done start =>
+    intro fuel index bad rest reason hf hb
+    cases fuel with
+    | zero => exact False.elim (Nat.not_lt_zero _ hf)
+    | succ fuel =>
+      simp only [List.nil_append, List.length_nil, Nat.add_zero, runReplayAux, hb]
+  | step input out ran continuity tail ih =>
+    intro fuel index bad rest reason hf hb
+    cases fuel with
+    | zero => exact False.elim (Nat.not_lt_zero _ hf)
+    | succ fuel =>
+      simp only [List.length_cons, Nat.succ_lt_succ_iff] at hf
+      have ht := ih fuel (index + 1) bad rest reason hf hb
+      simp only [List.cons_append, runReplayAux, ran, dif_pos continuity, ht,
+        List.length_cons, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm]
+
+/-- Kind: public executable failure linkage.
+Says: under the public replay size bound, a checked prefix followed by a
+failing actual block call returns its exact zero-based index and reason,
+regardless of subsequent decoded rows; no successful prefix is returned.
+Does not say: transport parsing is complete or the failure is consensus-invalid. -/
+theorem replay_prefix_execution_refused
+    (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor : Array UInt8) (prior : List ReplayInput) (finish : ReplayCursor)
+    (bad : ReplayInput) (rest : List ReplayInput) (reason : RawCancunBlockError)
+    (tr : ReplayTrace a c ⟨parent, anchor, none⟩ prior finish)
+    (bounded : (prior ++ bad :: rest).length ≤ maxReplayBlocks)
+    (hb : runCancunBlock a c finish.header finish.digest bad.declared bad.raw
+      bad.accounts bad.fuels = .error reason) :
+    runReplay a c parent anchor (prior ++ bad :: rest) =
+      .error (.execution prior.length reason) := by
+  have hn : (prior ++ bad :: rest).isEmpty = false := by
+    cases prior <;> rfl
+  have hf : prior.length < maxReplayBlocks := by
+    simp only [List.length_append, List.length_cons] at bounded
+    omega
+  have hnot : ¬ (prior ++ bad :: rest).length > maxReplayBlocks :=
+    Nat.not_lt.mpr bounded
+  rw [replay_entry_equiv]
+  simpa [hnot, hn] using
+    (replay_aux_prefix_execution_failure a c tr maxReplayBlocks 0 bad rest reason hf hb)
+
+/-- Kind: raw wire refusal linkage.
+Says: a failing raw block admission after a checked prefix returns the
+wire reason and exact replay index, before any later decoded row.
+Does not say: every malformed Ethereum encoding is detected or transport errors
+are modelled by the decoded replay entry. -/
+theorem replay_prefix_wire_refused
+    (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor : Array UInt8) (prior : List ReplayInput) (finish : ReplayCursor)
+    (bad : ReplayInput) (rest : List ReplayInput) (why : String)
+    (tr : ReplayTrace a c ⟨parent, anchor, none⟩ prior finish)
+    (bounded : (prior ++ bad :: rest).length ≤ maxReplayBlocks)
+    (hw : admitCancunBlock bad.raw = .error why) :
+    runReplay a c parent anchor (prior ++ bad :: rest) =
+      .error (.execution prior.length (.wire why)) := by
+  apply replay_prefix_execution_refused a c parent anchor prior finish bad rest
+    (.wire why) tr bounded
+  simp [runCancunBlock, hw, Except.mapError] <;> rfl
+
+#print axioms replay_prefix_execution_refused
+#print axioms replay_prefix_wire_refused
+
 end EVMCleanroom.BeaconRootsPrelude
