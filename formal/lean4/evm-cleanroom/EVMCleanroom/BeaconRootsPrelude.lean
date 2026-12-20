@@ -913,4 +913,55 @@ theorem replay_prefix_wire_refused
 #print axioms replay_prefix_execution_refused
 #print axioms replay_prefix_wire_refused
 
+/-- Kind: executable trace sufficiency.
+Says: enough fuel for a checked trace returns its exact final cursor,
+including the empty internal suffix.
+Does not say: the trace covers all valid Ethereum blocks. -/
+private theorem replay_aux_trace_complete
+    (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    {start finish : ReplayCursor} {inputs : List ReplayInput}
+    (tr : ReplayTrace a c start inputs finish) :
+    ∀ (fuel index : Nat), inputs.length ≤ fuel →
+      runReplayAux a c fuel index start inputs = .ok ⟨finish, tr⟩ := by
+  induction tr with
+  | done start =>
+    intro fuel index hf
+    cases fuel <;> rfl
+  | step input out ran continuity tail ih =>
+    intro fuel index hf
+    cases fuel with
+    | zero =>
+      simp only [List.length_cons] at hf
+      omega
+    | succ fuel =>
+      simp only [List.length_cons, Nat.succ_le_succ_iff] at hf
+      have ht := ih fuel (index + 1) hf
+      simp only [runReplayAux]
+      split
+      · rename_i e he
+        simp [ran] at he
+      · rename_i result hr
+        have hEq : result = out := Except.ok.inj (hr.symm.trans ran)
+        subst result
+        rw [dif_pos continuity, ht] <;> rfl
+
+/-- Kind: public executable trace sufficiency.
+Says: a complete checked trace of a nonempty bounded list is sufficient
+for the actual replay entry to return exactly its final cursor.
+Together with replay_source this connects both directions of the trace relation.
+Does not say: normative Ethereum completeness, or that the initial anchor is canonical. -/
+theorem replay_trace_complete
+    (a : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (parent anchor : Array UInt8) (inputs : List ReplayInput) (finish : ReplayCursor)
+    (tr : ReplayTrace a c ⟨parent, anchor, none⟩ inputs finish)
+    (nonempty : inputs.isEmpty = false)
+    (bounded : inputs.length ≤ maxReplayBlocks) :
+    runReplay a c parent anchor inputs = .ok ⟨finish, tr⟩ := by
+  have hnot : ¬ inputs.length > maxReplayBlocks := Nat.not_lt.mpr bounded
+  rw [replay_entry_equiv, if_neg hnot]
+  simpa [nonempty] using
+    (replay_aux_trace_complete a c tr maxReplayBlocks 0 bounded)
+
+#print axioms replay_trace_complete
+
 end EVMCleanroom.BeaconRootsPrelude
