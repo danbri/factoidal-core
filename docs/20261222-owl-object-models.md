@@ -1,5 +1,9 @@
 # OWL 2 Direct DL results with larger object domains
 
+The [subsequent Direct DL review](20261222-owl-direct-coverage.md)
+updates the results and per-task table. The numbers below record the
+earlier model search.
+
 Six more tasks have verified answers since the
 [input conditions review](20261222-owl-input-conditions.md). The
 [per-task record](test-results/owl-direct-witness-baseline.tsv)

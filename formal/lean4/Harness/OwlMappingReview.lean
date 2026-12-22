@@ -135,11 +135,28 @@ private def config : Json :=
     ("language",.string Conformance.Language.dl.name),
     ("semantics",.string Conformance.Semantics.direct.tag),
     ("syntax",.string "RDFXML"), ("support",.string "partial"),
+    ("xmlLiteralMode",.string (match OwlProbe.literalMode with
+      | .rdf2004 => "RDFXML-2004"
+      | .legacy => "legacy")),
     ("booleanClass", .object [
       ("maxDepth",n BooleanClassCheck.maxDepth), ("maxAxioms",n BooleanClassCheck.maxAxioms),
       ("maxOccurrences",n BooleanClassCheck.maxOccurrences), ("maxAtoms",n BooleanClassCheck.maxAtoms)]),
     ("membership", .object [
       ("maxRounds",n MembershipCheck.maxRounds), ("maxIndividuals",n MembershipCheck.maxIndividuals)]),
+    ("witnessTransfer", .object [
+      ("rounds", n WitnessTransferCheck.rounds), ("maxLabels", n WitnessTransferCheck.maxLabels),
+      ("maxAxioms", n WitnessTransferCheck.maxAxioms)]),
+    ("inverseTransfer", .object [
+      ("maxDepth", n InverseTransferClash.maxDepth), ("maxLabels", n InverseTransferClash.maxLabels),
+      ("maxAxioms", n InverseTransferClash.maxAxioms), ("maxRoots", n InverseTransferClash.maxRoots),
+      ("maxExistentials", n InverseTransferClash.maxExistentials)]),
+    ("finiteInclusion", .object [
+      ("maxDepth", n FiniteInclusionClash.maxDepth), ("maxAxioms", n FiniteInclusionClash.maxAxioms),
+      ("maxOperands", n FiniteInclusionClash.maxOperands)]),
+    ("fillerProposal", .object [
+      ("maxObjects", n Finite.FillerProposal.maxObjects),
+      ("maxTerms", n (min limits.maxProposalTerms Finite.FillerProposal.maxTerms)),
+      ("maxAxioms", n (min limits.maxAxioms Finite.FillerProposal.maxAxioms))]),
     ("edgeProposal", .object [
       ("maxObjects",n Finite.EdgeProposal.maxObjects), ("maxFrames",n Finite.EdgeProposal.maxFrames),
       ("maxSteps",n (min limits.maxEdgeSteps Finite.EdgeProposal.maxSteps)),

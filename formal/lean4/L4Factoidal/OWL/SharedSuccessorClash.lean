@@ -22,7 +22,7 @@ local instance : DecidableEq Individual := by
   intro a b
   cases a <;> cases b <;> simp <;> infer_instance
 
-private def supers (xs : List Axiom) (p : ObjPropExpr) : List ObjPropExpr :=
+def supers (xs : List Axiom) (p : ObjPropExpr) : List ObjPropExpr :=
   p :: xs.filterMap fun
     | .subObjectPropertyOf _ (.single q) r => if p = q then some r else none
     | _ => none
@@ -41,7 +41,7 @@ private def shared (xs : List Axiom) (cs : List ClassExpr) (p q : ObjPropExpr) :
 
 -- A universal applies to every qualifying edge. An existential needs
 -- the additional proof of a common value.
-private def transfer (xs : List Axiom) (cs : List ClassExpr) (p : ObjPropExpr) :
+def transfer (xs : List Axiom) (cs : List ClassExpr) (p : ObjPropExpr) :
     ClassExpr → Option ClassExpr
   | .allValuesFrom q c => if q ∈ supers xs p then some c else none
   | .complement (.someValuesFrom q c) =>
@@ -49,7 +49,7 @@ private def transfer (xs : List Axiom) (cs : List ClassExpr) (p : ObjPropExpr) :
   | .someValuesFrom q c => if shared xs cs p q then some c else none
   | _ => none
 
-private def known (cs : List ClassExpr) (c : ClassExpr) : Bool := cs.any (sameClass c)
+def known (cs : List ClassExpr) (c : ClassExpr) : Bool := cs.any (sameClass c)
 
 private def denied (cs : List ClassExpr) : ClassExpr → Bool
   | .complement (.intersection ds) => ds.all (known cs)
@@ -78,11 +78,11 @@ private def inspect (xs : List Axiom) (start : List ClassExpr) : Bool :=
     let cs := ImpliedClash.consequencesAt xs start
     cs.any (witness xs cs (impossible xs))
 
-private def atSource (i : Individual) : Axiom → Option ClassExpr
+def atSource (i : Individual) : Axiom → Option ClassExpr
   | .classAssertion _ c j => if i = j then some c else none
   | _ => none
 
-private def subject : Axiom → Option Individual
+def subject : Axiom → Option Individual
   | .classAssertion _ _ i => some i
   | _ => none
 
@@ -97,7 +97,7 @@ variable {V Obj Data : Type} {D : DS.DatatypeMap V} {v : DS.Vocabulary D}
     (sat : I.Satisfies fun a => a ∈ xs) (all : ∀ c ∈ cs, I.expr c x)
 
 include sat in
-private theorem supers_sound (h : q ∈ supers xs p) : ∀ u w, I.op p u w → I.op q u w := by
+theorem supers_sound (h : q ∈ supers xs p) : ∀ u w, I.op p u w → I.op q u w := by
   rcases List.mem_cons.mp h with rfl | rest
   · exact fun _ _ edge => edge
   obtain ⟨a,mem,hit⟩ := List.mem_filterMap.mp rest
@@ -127,7 +127,7 @@ private theorem unique_sound (h : unique xs cs p = true) :
     exact sat _ ha x
 
 include sat all in
-private theorem transfer_sound (edge : I.op p x y)
+theorem transfer_sound (edge : I.op p x y)
     {d : ClassExpr} (h : d ∈ cs.filterMap (transfer xs cs p)) : I.expr d y := by
   obtain ⟨a,mem,hit⟩ := List.mem_filterMap.mp h
   have required := all a mem
@@ -145,7 +145,7 @@ private theorem transfer_sound (edge : I.op p x y)
       (unique_sound sat all one) edge required
 
 include all in
-private theorem known_sound {c : ClassExpr} (h : known cs c = true) : I.expr c x := by
+theorem known_sound {c : ClassExpr} (h : known cs c = true) : I.expr c x := by
   obtain ⟨a,mem,eq⟩ := List.any_eq_true.mp h
   rw [I.expr_congr ((sameClass_iff ..).mp eq)]
   exact all a mem

@@ -58,4 +58,20 @@ private def two := [fact (.someValuesFrom r b),fact (.someValuesFrom r c),sub b 
 #guard check [fact (.someValuesFrom (.inverse p) c),sub c b,
   fact (.allValuesFrom (.inverse p) (neg b))]
 
+-- Negating an upper bound preserves the property and the qualifier.
+-- Both branches of the union must fail at the same successor.
+private def fork := [fact (.someValuesFrom r (neg (.maxCard 1 (.prop q) none))),
+  fact (.allValuesFrom r (.union [a,neg (.minCard 2 (.prop q) none)])),
+  fact (.allValuesFrom r b)]
+#guard check (sub a (neg b) :: fork)
+#guard !check fork
+#guard check [fact (neg (.maxCard 4 r (some c))),fact (.maxCard 4 r none)]
+#guard !check [fact (neg (.maxCard 4 r (some c))),fact (.maxCard 4 r (some d))]
+#guard check [fact (neg (.minCard 5 r none)),fact (.minCard 5 r (some d))]
+#guard !check [fact (neg (.minCard 5 r (some d))),fact (.minCard 5 r none)]
+#guard check [fact (neg (.dataMaxCard 1 p none)),fact (.dataMaxCard 1 p none)]
+#guard !check [fact (neg (.dataMaxCard 1 p none)),fact (.dataMaxCard 1 q none)]
+#guard check [fact (neg (.dataMinCard 2 p none)),fact (.dataMinCard 2 p none)]
+#guard !check [fact (neg (.dataMinCard 2 p none)),fact (.dataMinCard 1 p none)]
+
 end L4Factoidal.OWL.ImpliedClash.Tests

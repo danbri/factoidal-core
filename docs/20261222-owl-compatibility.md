@@ -1,14 +1,19 @@
 # OWL compatibility review, 22 December 2026
 
-The [latest verified Direct DL replay](20261222-owl-object-models.md)
-matches 322 of 411 tasks on RDF/XML and 356 using at least one normative
-syntax. See also the [input conditions](20261222-owl-input-conditions.md),
+The [latest verified Direct DL replay](20261222-owl-direct-coverage.md)
+matches 364 of 411 tasks on RDF/XML, 398 using at least one normative
+syntax and 390 using every normative syntax. The strict checks still
+fail. All 317 mapped Approved RDF/XML tasks match. There are 20
+unavailable normative RDF/XML tasks and one Extracredit disagreement.
+See also the [input conditions](20261222-owl-input-conditions.md),
 [independent OWL 2 RDF-Based tables](20261222-owl-rdf-based-tables.md)
 and [2004 RDF-compatible DL findings](20261222-owl-2004-rdf-compatible.md).
 
-The [subsequent comparison of normative syntaxes](20261222-owl-syntax-alignment.md)
-updates the verified Direct results and the linked per-task table. The
-figures below record the earlier run, including its native probes.
+## Earlier results
+
+The [comparison of normative syntaxes](20261222-owl-syntax-alignment.md)
+explains how the task counts are combined. The figures below record
+an earlier run, including its native probes.
 
 **The strict OWL checks fail.** The main improvement is evidence for 52
 more Direct DL tasks on mapped RDF/XML. A separate consistency result

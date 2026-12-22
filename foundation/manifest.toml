@@ -682,6 +682,12 @@ level = 2
 spec = "Canonical XML Version 1.0 §2"
 
 [[module]]
+name = "L4Factoidal.XML.Exclusive"
+role = "client"
+level = 2
+spec = "Exclusive XML Canonicalization 1.0 §3 for RDF/XML (2004) §7.2.17"
+
+[[module]]
 name = "L4Factoidal.XPath.Number"
 level = 2
 spec = "XPath 1.0 §4.4 (number functions, IEEE 754 numbers)"
@@ -748,8 +754,9 @@ spec = "RDF 1.1 TriG §2-§5 (grammar and parsing); RDF 1.2 TriG"
 
 [[module]]
 name = "L4Factoidal.Syntax.RdfXml"
+role = "client"
 level = 2
-spec = "RDF 1.1 XML Syntax §2 and §7 (grammar)"
+spec = "RDF/XML §2 and §7 (grammar), including the 2004 XML literal option"
 
 [[module]]
 name = "L4Factoidal.Syntax.RdfJson"
@@ -1081,6 +1088,15 @@ names = [
   "L4Factoidal.OWL.DirectChainAssertion",
   "L4Factoidal.OWL.DirectMembership",
   "L4Factoidal.OWL.DirectEnumerationOverlap",
+  "L4Factoidal.OWL.DirectInverseTransfer",
+  "L4Factoidal.OWL.DirectWitnessTransfer",
+  "L4Factoidal.OWL.DirectComplementCover",
+  "L4Factoidal.OWL.DirectDisjointFillers",
+  "L4Factoidal.OWL.DirectDomainBound",
+  "L4Factoidal.OWL.DirectFiniteInclusion",
+  "L4Factoidal.OWL.DirectProductCardinality",
+  "L4Factoidal.OWL.DirectProductModel",
+  "L4Factoidal.OWL.DirectXmlLiteral",
   "L4Factoidal.OWL.DirectCardinalBounds",
   "L4Factoidal.OWL.DirectProjection",
   "L4Factoidal.OWL.DirectCountermodels",

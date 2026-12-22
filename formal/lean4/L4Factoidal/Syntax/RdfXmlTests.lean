@@ -1025,6 +1025,33 @@ def firstXmlLiteral (docText : String) : Option String :=
           if l.val.datatype == rdfXMLLiteral then some l.val.lexicalForm else none
       | _ => none)
 
+/-! OWL 2 uses the 2004 RDF/XML literal rule. Check lexical forms
+directly, independently of the RDF value comparator. -/
+private def rendered (fragment : String) : Option String := do
+  let doc := hdr ++ "<rdf:Description><eg:p rdf:parseType='Literal'>" ++ fragment ++
+    "</eg:p></rdf:Description>" ++ ftr
+  let g ← (RdfXml.parseRdfXmlWith .rdf2004 doc (some base)).toOption
+  let [t] := g | none
+  let .literal l := t.o | none
+  guard (l.val.datatype == rdfXMLLiteral)
+  return l.val.lexicalForm
+
+#guard rendered "<span xml:lang='en' xmlns='urn:h'>\n<b>Good!</b></span>" ==
+  some "<span xmlns=\"urn:h\" xml:lang=\"en\">\n<b>Good!</b></span>"
+#guard rendered "\n<br/><img title='a' xmlns='urn:h' alt='b'/>\n\n" ==
+  some "\n<br></br><img xmlns=\"urn:h\" alt=\"b\" title=\"a\"></img>\n\n"
+#guard rendered "<e xmlns:a='urn:z' xmlns:z='urn:a' a:b='B' z:c='C' t='T'/>" ==
+  some "<e xmlns:a=\"urn:z\" xmlns:z=\"urn:a\" t=\"T\" z:c=\"C\" a:b=\"B\"></e>"
+#guard rendered "<e><!--a < b--><![CDATA[<&>]]>&#13;<?ok yes?></e>" ==
+  some "<e><!--a < b-->&lt;&amp;&gt;&#xD;<?ok yes?></e>"
+#guard rendered "<e xmlns='urn:e'><eg:q xmlns=''><x/></eg:q><x/></e>" ==
+  some "<e xmlns=\"urn:e\"><eg:q xmlns:eg=\"http://example.org/\"><x xmlns=\"\"></x></eg:q><x></x></e>"
+#guard rendered "<eg:p xmlns:eg='urn:inner'/><eg:p/>" ==
+  some "<eg:p xmlns:eg=\"urn:inner\"></eg:p><eg:p xmlns:eg=\"http://example.org/\"></eg:p>"
+#guard rendered "<a x='1&gt;2'/>" == some "<a x=\"1>2\"></a>"
+#guard (RdfXml.literalContent .rdf2004 [] [.element "w" []
+    (List.replicate 10000 (.element "c" [] []) ++ [.comment "end"])]).endsWith "<!--end--></w>"
+
 -- An ambient declaration nothing in the content uses is DROPPED
 -- (`xml-canon/test001`'s lexical form and the empty one denote the same
 -- value).

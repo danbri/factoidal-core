@@ -26,6 +26,10 @@ private def expand : ClassExpr → List ClassExpr
   | .intersection cs => cs
   | .complement (.union cs) => cs.map .complement
   | .complement (.complement a) => [a]
+  | .complement (.maxCard n p q) => [.minCard (n+1) p q]
+  | .complement (.minCard (n+1) p q) => [.maxCard n p q]
+  | .complement (.dataMaxCard n p q) => [.dataMinCard (n+1) p q]
+  | .complement (.dataMinCard (n+1) p q) => [.dataMaxCard n p q]
   | _ => []
 
 private def consequences (c : ClassExpr) : Axiom → List ClassExpr
@@ -43,6 +47,14 @@ private theorem consequence {c d : ClassExpr} (h : d ∈ expand c ++ xs.flatMap 
       exact .notUnion ha
     · cases List.mem_singleton.mp h
       exact .doubleNeg _
+    · cases List.mem_singleton.mp h
+      exact .notUpper
+    · cases List.mem_singleton.mp h
+      exact .notLower
+    · cases List.mem_singleton.mp h
+      exact .notDataUpper
+    · cases List.mem_singleton.mp h
+      exact .notDataLower
     · contradiction
   · obtain ⟨ax,mem,h⟩ := List.mem_flatMap.mp h
     unfold consequences at h

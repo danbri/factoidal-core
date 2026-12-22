@@ -10,8 +10,8 @@ conclusion ontologies, which sit as escaped RDF/XML inside
 `test:rdfXmlPremiseOntology` / `test:rdfXmlConclusionOntology` string
 literals) and that the Lean tree had no RDF/XML-to-triples mapping. That
 statement is now FALSE: `L4Factoidal/Syntax/RdfXml.lean` implements
-RDF 1.1 XML Syntax §7 (`RdfXml.parseRdfXml : String → Option String →
-Except ParseError Graph`). This file therefore feeds every case whose
+the RDF/XML grammar walk. OwlCatalogue selects the RDF 2004 XML literal
+production referenced by OWL 2. This file therefore feeds every case whose
 ontologies are in RDF/XML to `OWL.RL.closure` / `OWL.RL.detectClash`
 and judges it. The census is kept (it is what the runnable count is
 measured against).

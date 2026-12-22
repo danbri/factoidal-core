@@ -22,21 +22,38 @@ DEFAULT = FAMILY['DEFAULT']
 PREFIX = 'L4Factoidal.OWL.'
 # Pin the reviewed client separately from any normative restrictions.
 CONFIG = dict(edition='2012', language='DL', semantics='DIRECT', syntax='RDFXML',
-              support='partial', maxAxioms=512, maxBits=6, maxAssignments=256,
+              support='partial', xmlLiteralMode='RDFXML-2004', maxAxioms=512, maxBits=6, maxAssignments=256,
               maxPairs=12, maxProposalSteps=128, maxProposalTerms=16384,
               maxDepth=6, maxChainLength=64, objectSizes=[1, 2, 3, 4],
+              witnessTransfer=dict(rounds=2, maxLabels=24, maxAxioms=96),
+              inverseTransfer=dict(maxDepth=3, maxLabels=24, maxAxioms=96, maxRoots=8, maxExistentials=4),
+              finiteInclusion=dict(maxDepth=4, maxAxioms=128, maxOperands=8),
+              fillerProposal=dict(maxObjects=24, maxTerms=256, maxAxioms=512),
               edgeProposal=dict(maxObjects=24, maxFrames=6, maxSteps=512,
                                 maxTerms=16384, maxAxioms=512),
               membership=dict(maxRounds=8, maxIndividuals=64),
               booleanClass=dict(maxDepth=8, maxAxioms=128, maxOccurrences=128, maxAtoms=11))
 MODEL = PREFIX + 'Finite.model'
 COUNTERMODEL = PREFIX + 'Finite.countermodel'
+XML_CLASH = PREFIX + 'XmlLiteralCheck.check'
+FILLER_MODEL = PREFIX + 'Finite.FillerProposal.model'
 EDGE_MODEL = PREFIX + 'Finite.EdgeProposal.model'
 EDGE_COUNTERMODEL = PREFIX + 'Finite.EdgeProposal.countermodel'
 CONSISTENCY = ('ConsistencyTest', 'InconsistencyTest')
 ENTAILMENT = ('PositiveEntailmentTest', 'NegativeEntailmentTest')
 # The answer is determined by the certificate, independently of the label.
 EVIDENCE = {
+    FILLER_MODEL: (CONSISTENCY, True),
+    XML_CLASH: (CONSISTENCY, False),
+    PREFIX + 'ProductCardinalityCheck.consistent': (CONSISTENCY, True),
+    PREFIX + 'FiniteInclusionClash.checkEntails': (ENTAILMENT, True),
+    PREFIX + 'InverseTransferClash.check': (CONSISTENCY, False),
+    PREFIX + 'WitnessTransferCheck.check': (CONSISTENCY, False),
+    PREFIX + 'DisjointFillersCheck.check': (CONSISTENCY, False),
+    PREFIX + 'ComplementCoverCheck.check': (CONSISTENCY, False),
+    PREFIX + 'DomainBoundCheck.check': (CONSISTENCY, False),
+    PREFIX + 'FiniteInclusionClash.check': (CONSISTENCY, False),
+    PREFIX + 'ProductCardinalityCheck.inconsistent': (CONSISTENCY, False),
     EDGE_MODEL: (CONSISTENCY, True),
     EDGE_COUNTERMODEL: (ENTAILMENT, False),
     MODEL: (CONSISTENCY, True),
@@ -73,7 +90,10 @@ def _unit(row, raw, prior):
         if type(row[k]) is not type(raw[k]) or row[k] != raw[k]:
             raise ValueError(f'Changed family {k}')
     evidence, size = row['evidence'], row['objects']
-    if evidence in (EDGE_MODEL, EDGE_COUNTERMODEL):
+    if evidence == FILLER_MODEL:
+        if type(size) is not int or not 1 <= size <= CONFIG['fillerProposal']['maxObjects']:
+            raise ValueError('Object count outside the reported filler proposal search')
+    elif evidence in (EDGE_MODEL, EDGE_COUNTERMODEL):
         if type(size) is not int or not 1 <= size <= CONFIG['edgeProposal']['maxObjects']:
             raise ValueError('Object count outside the reported edge proposal search')
     elif evidence in (MODEL, COUNTERMODEL):
@@ -91,7 +111,8 @@ def _unit(row, raw, prior):
     if row['type'] not in tasks or row['answer'] is not answer:
         raise ValueError('Evidence disagrees with task or answer')
     outcome = 'correct' if answer is row['expected'] else 'wrong'
-    return dict(row, outcome=outcome, evidence=evidence.removeprefix(PREFIX), requiredMap='arbitrary')
+    required = 'rdf-2004-xml-injective' if evidence == XML_CLASH else 'arbitrary'
+    return dict(row, outcome=outcome, evidence=evidence.removeprefix(PREFIX), requiredMap=required)
 
 
 def _summary(suffix, score):
@@ -178,6 +199,8 @@ def reconcile_witness(census, log_text, directory=DEFAULT, strict=False, input_l
     by_map = Counter(u['requiredMap'] for u in units if u['outcome'] == 'correct')
     report = dict(config=configs[0] if len(configs) == 1 else None,
                 units=units, mapped=sum(u['mapped'] for u in units), all=total, approved=approved,
+                mappedScore=score_where(lambda u: u['mapped']),
+                mappedApproved=score_where(lambda u: u['mapped'] and u['status'] == 'Approved'),
                 byTask=task_scores, byProfileLabel=labels, unknownByStage=dict(unresolved),
                 correctByRequiredMap=dict(by_map), gains=gains, disagreements=disagreements,
                 errors=errors)
@@ -300,6 +323,11 @@ def main():
         elif not args.tsv and 'units' in report:
             print(f"Checked {len(report['units'])} witness Direct DL results against all.rdf, "
                   f"{len(report['gains'])} new matches, disagreements {len(report['disagreements'])}")
+            for key, name in [('all', 'All'), ('mappedScore', 'Mapped'),
+                              ('mappedApproved', 'Mapped Approved')]:
+                score = report[key]
+                print(f"{name} Direct DL tasks: {score['correct']}/{score['total']} matches, "
+                      f"{score['wrong']} disagreements, {score['unknown']} unknown, {score['error']} errors")
             if 'inputFindings' in report:
                 rows = report['inputFindings']
                 tasks = {(r['iri'], r['type']) for r in rows}

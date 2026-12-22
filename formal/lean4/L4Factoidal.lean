@@ -837,6 +837,16 @@ import L4Factoidal.OWL.MappingListTypeFailureTests
 import L4Factoidal.OWL.Conformance2004Tests
 import L4Factoidal.OWL.FiniteEdgeProposalTests
 import L4Factoidal.OWL.RdfCompatible2004Tests
+import L4Factoidal.OWL.InverseTransferClashTests
+import L4Factoidal.OWL.WitnessTransferCheckTests
+import L4Factoidal.OWL.ComplementCoverCheckTests
+import L4Factoidal.OWL.DisjointFillersCheckTests
+import L4Factoidal.OWL.DomainBoundCheckTests
+import L4Factoidal.OWL.FiniteInclusionClashTests
+import L4Factoidal.OWL.ProductCardinalityCheckTests
+import L4Factoidal.OWL.FiniteFillerProposalTests
+import L4Factoidal.OWL.XmlLiteralCheckTests
+import L4Factoidal.OWL.XmlLiteralMappingTests
 import L4Factoidal.OWL.CardinalBoundsCheckTests
 import L4Factoidal.OWL.BooleanClassCheckTests
 import L4Factoidal.OWL.IntegerRangeCheckTests

@@ -67,6 +67,7 @@ F* could not see termination. This port needs no purity workaround.
 -/
 import L4Factoidal.XML.Parser
 import L4Factoidal.XML.Namespaces
+import L4Factoidal.XML.Exclusive
 import L4Factoidal.XML.Wellformedness
 import L4Factoidal.RDF.Core
 import L4Factoidal.RDF.Graph
@@ -174,6 +175,15 @@ Port of F* `rdfxml_state`. `scope` replaces the F*'s hand-rolled
 prefix→IRI list with the real "Namespaces in XML" scope; `err` replaces
 the `has_error : bool` flag with the violated rule. -/
 
+/-- Policy for the literal production alone. RDF/XML (2004)
+§7.2.17 specifies exclusive canonical XML with comments. RDF 1.1
+XML Syntax (2014) §7.2.17 invokes XPath fn:serialize. The existing
+default is retained for compatibility and has no conformance claim. -/
+inductive XmlLiteralMode where
+  | legacy
+  | rdf2004
+  deriving DecidableEq, Repr
+
 /-- The information §7.2 productions read from their context. -/
 structure St where
   /-- The in-scope base IRI (XML Base §3), already fragment-stripped. -/
@@ -207,6 +217,7 @@ structure St where
   seenIds : List String
   /-- The FIRST rule violation found, if any. -/
   err : Option ParseError
+  literalMode : XmlLiteralMode := .legacy
   deriving DecidableEq, Repr
 
 /-- The initial state for a document retrieved from `base`. -/
@@ -615,16 +626,15 @@ def reifyAll (r : Option WfIri) (a : Option Subject) (s : Subject) (p : WfIri) (
 
 /-! ## `[7.2.17] parseTypeLiteralPropertyElt` — serialising the content
 
-The object is a literal whose datatype is `rdf:XMLLiteral` and whose
-lexical form is the exclusive canonical XML of the property element's
-children (§7.2.17, referencing Exclusive XML Canonicalization). Two
+The following helpers implement the legacy mode. They approximate
+canonical XML and predate the separate 2004 renderer. Two
 canonical-form rules matter for the shape produced here:
   * an empty element is written open+close, never self-closing;
   * the top-level element(s) of the content carry the namespace
     declarations inherited from the enclosing document.
 Attribute ORDER and the namespace axis are also part of c14n:
 `parseTypeLiteral` passes this function's text through
-`RDF.XmlCanon.canonicalize`, which sorts attributes, keeps only the
+the legacy `RDF.XmlCanon.canonicalize`, which sorts by QName, keeps only the
 visibly used namespace declarations and expands a self-closing tag.
 (Until 2026-10-23 that was left to `Literal.eqb`, which compared
 `rdf:XMLLiteral` values by canonical XML; issue 963 made it RDF term
@@ -939,17 +949,22 @@ after `closePropertyScope`. -/
 def closePropertyElt (st : St) (r : Res) : Res :=
   ⟨r.triples, closePropertyScope st r.st⟩
 
-/-- `[7.2.17] parseTypeLiteralPropertyElt` (also the target of
-`[7.2.20]`). The lexical form is the exclusive canonical XML of the content
-(`XmlCanon.canonicalize`: a namespace declaration only where its prefix is
-visibly used, attributes in order, no self-closing tag). Since
-https://github.com/danbri/factoidal/issues/963 `Literal.eqb` compares
-`rdf:XMLLiteral` lexical forms as written, so the parser writes the canonical
-form itself (W3C `xml-canon-test001`, `xml-canon-test002`,
-`rdf12-xml-an-13`, `rdf12-xml-an-14`). -/
+/-- Resolve the innermost binding first, including an explicit
+undeclaration. Each child of the property inherits this same scope. -/
+def literalContent (mode : XmlLiteralMode) (scope : XML.NsScope) (children : List XML.Node) :
+    String :=
+  match mode with
+  | .legacy => String.ofList (XmlCanon.canonicalize (serializeLiteralContent scope children))
+  | .rdf2004 =>
+    let inherited := (dedupScope scope []).filterMap fun (p,u) => u.map (p,·)
+    XML.Exclusive.content inherited children
+
+/-- `[7.2.17] parseTypeLiteralPropertyElt`, also used by `[7.2.20]`.
+The production gives a lexical form. The resulting RDF term keeps
+that form, independently of how a datatype map compares values. -/
 def parseTypeLiteral (st : St) (subj : Subject) (pred : WfIri)
     (reif : Option WfIri) (annot : Option Subject) (children : List XML.Node) : Res :=
-  let lex := String.ofList (XmlCanon.canonicalize (serializeLiteralContent st.scope children))
+  let lex := literalContent st.literalMode st.scope children
   match mkTypedLiteral? lex rdfXMLLiteral with
   | none => ⟨[], st.fail "rdf:XMLLiteral cannot type this literal"⟩
   | some l =>
@@ -1324,7 +1339,7 @@ rejected — the same treatment `parseTurtle` gives a relative IRI with no
 Port of `parse_rdfxml_with_base_strict`: an XML document that is not
 well-formed, or an RDF/XML rule violation anywhere in it, is a
 rejection, not a partial graph. -/
-def parseRdfXml (text : String) (base : Option String := none) :
+def parseRdfXmlWith (mode : XmlLiteralMode) (text : String) (base : Option String := none) :
     Except ParseError Graph :=
   -- The walk's fuel is computed before the XML parse, so that `text` is not
   -- held while the element tree is built (https://github.com/danbri/factoidal/issues/771).
@@ -1332,10 +1347,13 @@ def parseRdfXml (text : String) (base : Option String := none) :
   match XML.parseXML text with
   | .error e => .error { msg := s!"XML: {e.message}", pos := e.position }
   | .ok doc =>
-    let res := processDocument fuel (St.init (base.getD "")) doc.root
+    let res := processDocument fuel { St.init (base.getD "") with literalMode := mode } doc.root
     match res.st.err with
     | some e => .error e
     | none   => .ok res.triples
+
+def parseRdfXml (text : String) (base : Option String := none) : Except ParseError Graph :=
+  parseRdfXmlWith .legacy text base
 
 /-! ## `parseRdfXml` without the element tree of the document element
 
@@ -1756,10 +1774,10 @@ def streamRes (fuel : Nat) (st0 : St) : (XML.Node ⊕ WalkSt) → Res
 
 /-- `parseRdfXml`, with the children of an `rdf:RDF` document element walked
 as they are read: no element tree of the document is built. -/
-def parseRdfXmlStream (text : String) (base : Option String := none) :
+def parseRdfXmlStreamWith (mode : XmlLiteralMode) (text : String) (base : Option String := none) :
     Except ParseError Graph :=
   let fuel := text.length + 2
-  let st0 := St.init (base.getD "")
+  let st0 := { St.init (base.getD "") with literalMode := mode }
   match XML.documentPrologue (fun _ => none) false text with
   | .error e => .error { msg := s!"XML: {e.message}", pos := e.position }
   | .ok pr =>
@@ -1796,11 +1814,10 @@ theorem processDocument_rootResult (fuel : Nat) (st0 : St) (node : XML.Node) :
   | cdata _ => rfl
   | pi _ _ => rfl
 
-/-- The compiler runs `parseRdfXmlStream` wherever the source says
-`parseRdfXml`: the same graph, and the same error, for every text and base. -/
-@[csimp] theorem parseRdfXml_eq_stream : @parseRdfXml = @parseRdfXmlStream := by
-  funext text base
-  unfold parseRdfXml parseRdfXmlStream XML.parseXML XML.parseXMLWith XML.parseXMLCore
+/-- Both walks give the same graph or error for each literal policy. -/
+@[csimp] theorem parseRdfXmlWith_eq_stream : @parseRdfXmlWith = @parseRdfXmlStreamWith := by
+  funext mode text base
+  unfold parseRdfXmlWith parseRdfXmlStreamWith XML.parseXML XML.parseXMLWith XML.parseXMLCore
     XML.parseXMLNotes
   cases hp : XML.documentPrologue (fun _ => none) false text with
   | error e => rfl
@@ -1818,6 +1835,13 @@ theorem processDocument_rootResult (fuel : Nat) (st0 : St) (node : XML.Node) :
         simp only []
         rw [processDocument_rootResult]
 
+def parseRdfXmlStream (text : String) (base : Option String := none) : Except ParseError Graph :=
+  parseRdfXmlStreamWith .legacy text base
+
+@[csimp] theorem parseRdfXml_eq_stream : @parseRdfXml = @parseRdfXmlStream :=
+  congrFun parseRdfXmlWith_eq_stream .legacy
+
+#print axioms parseRdfXmlWith_eq_stream
 end Stream
 
 end L4Factoidal.Syntax.RdfXml

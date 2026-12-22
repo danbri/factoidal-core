@@ -52,6 +52,14 @@ inductive Implies (O : Ontology) : ClassExpr → ClassExpr → Prop where
   | conjunct {cs a} : a ∈ cs → Implies O (.intersection cs) a
   | notUnion {cs a} : a ∈ cs → Implies O (.complement (.union cs)) (.complement a)
   | doubleNeg (a : ClassExpr) : Implies O (.complement (.complement a)) a
+  | notUpper {n p q} :
+      Implies O (.complement (.maxCard n p q)) (.minCard (n+1) p q)
+  | notLower {n p q} :
+      Implies O (.complement (.minCard (n+1) p q)) (.maxCard n p q)
+  | notDataUpper {n p q} :
+      Implies O (.complement (.dataMaxCard n p q)) (.dataMinCard (n+1) p q)
+  | notDataLower {n p q} :
+      Implies O (.complement (.dataMinCard (n+1) p q)) (.dataMaxCard n p q)
 
 variable {O : Ontology} {a b c : ClassExpr}
 
@@ -71,6 +79,14 @@ theorem Implies.preserves (h : Implies O a b) {I : Interpretation v Obj Data}
   | doubleNeg =>
     rw [Interpretation.expr,Interpretation.expr] at mem
     exact Classical.byContradiction mem
+  | notUpper | notDataUpper =>
+    rw [Interpretation.expr, Interpretation.expr] at mem
+    rw [Interpretation.expr]
+    exact Classical.byContradiction mem
+  | notLower | notDataLower =>
+    rw [Interpretation.expr, Interpretation.expr] at mem
+    rw [Interpretation.expr]
+    exact mem
 
 namespace Interpretation
 variable (I : Interpretation v Obj Data) {x y : Obj} {p : ObjPropExpr}

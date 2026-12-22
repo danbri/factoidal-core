@@ -215,8 +215,12 @@ def readCatalog (path : System.FilePath) : IO (Option Catalog) := do
         if localName tag == "TestCase" then none else readImportDoc attrs kids)
       return some { cases := cases, imports := imports }
 
+/-- OWL 2 Structural Specification §4.8 refers to RDF 2004 §5.1.
+Select the corresponding RDF/XML literal production explicitly. -/
+def literalMode : L4Factoidal.Syntax.RdfXml.XmlLiteralMode := .rdf2004
+
 def parseDoc (what : String) (base : String) (text : String) : Except String Graph :=
-  match L4Factoidal.Syntax.RdfXml.parseRdfXml text (some base) with
+  match L4Factoidal.Syntax.RdfXml.parseRdfXmlWith literalMode text (some base) with
   | .ok g    => .ok g
   | .error e => .error s!"parser: {what}: {e.msg} (at {e.pos})"
 

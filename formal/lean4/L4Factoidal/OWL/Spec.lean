@@ -30,6 +30,15 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   under one assignment of named and anonymous individuals.
 * DirectEnumerationOverlap relates a required data assertion to
   satisfiability after adding its negation.
+* DirectInverseTransfer and DirectWitnessTransfer give the consequences
+  of a chosen edge, including combined requirements at a single witness.
+* DirectComplementCover, DirectDisjointFillers and DirectDomainBound
+  relate class complements, distinct successors and bounds on the domain.
+* DirectFiniteInclusion proves inclusion by finite cardinality.
+* DirectProductCardinality and DirectProductModel count disjoint fibres
+  over a finite set and exhibit interpretations realising the product.
+* DirectXmlLiteral states the RDF 2004 XML value conditions relative to
+  the XML syntax predicates and proves the scoped equality criterion.
 * DirectCardinalBounds relates exact, lower and upper bounds on
   qualifying object successors.
 * DirectCountermodels states how to rule out all anonymous assignments
@@ -126,6 +135,15 @@ import L4Factoidal.OWL.DirectNominalClauses
 import L4Factoidal.OWL.DirectChainAssertion
 import L4Factoidal.OWL.DirectMembership
 import L4Factoidal.OWL.DirectEnumerationOverlap
+import L4Factoidal.OWL.DirectInverseTransfer
+import L4Factoidal.OWL.DirectWitnessTransfer
+import L4Factoidal.OWL.DirectComplementCover
+import L4Factoidal.OWL.DirectDisjointFillers
+import L4Factoidal.OWL.DirectDomainBound
+import L4Factoidal.OWL.DirectFiniteInclusion
+import L4Factoidal.OWL.DirectProductCardinality
+import L4Factoidal.OWL.DirectProductModel
+import L4Factoidal.OWL.DirectXmlLiteral
 import L4Factoidal.OWL.DirectCardinalBounds
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.OWL.DirectEquivalenceChains

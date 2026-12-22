@@ -33,4 +33,17 @@ private def empty := check {} {} none
 #guard witness.description == "L4Factoidal.OWL.Finite.countermodel"
 #guard (check {maxAxioms := 0} left (some right)).response none == .unknown
 
+-- A conditional certificate requires a map law and denoting literals.
+private def xml (s : String) : WfLiteral := ⟨⟨s,rdfXMLLiteral,none,none⟩,rfl⟩
+private def xmlPair : Ontology := { axioms := [.functionalDataProperty [] p,
+  .dataPropertyAssertion [] p (.named i) (xml "red"),
+  .dataPropertyAssertion [] p (.named i) (xml "blue")] }
+private def xmlResult := check {} xmlPair none
+#guard xmlResult.prior.answer.isNone
+#guard xmlResult.answer == some false
+#guard xmlResult.description == "L4Factoidal.OWL.XmlLiteralCheck.check"
+#guard xmlResult.response (some .unsupportedDatatype) == .error
+#guard xmlResult.response (some .parsing) == .error
+#guard (check {} { xmlPair with imports := [p] } none).response none == .unknown
+
 end L4Factoidal.OWL.Mapping.Resolve.Verified.Tests

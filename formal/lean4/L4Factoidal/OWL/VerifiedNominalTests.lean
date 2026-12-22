@@ -29,8 +29,14 @@ theorem certificate (same : ∀ a, a ∈ xs ↔ a ∈ premise)
   refine ⟨ans, ?_⟩
   cases e with
   | clash _ | selfClash _ | edgeClash _ | boundClash _ | sharedClash _
-  | unionClash _ | nominalClash _ => contradiction
-  | model hit | edgeModel hit =>
+  | unionClash _ | nominalClash _ | inverseClash _ | transferClash _ | fillersClash _
+  | coverClash _ | domainClash _ | finiteClash _ | productClash _ => contradiction
+  | productModel h =>
+    obtain ⟨Obj,Data,I,model,x,y,diff⟩ := ProductCardinalityCheck.consistent_nontrivial v h
+    rw [show (fun a => a ∈ xs) = (fun a => a ∈ premise) from
+      funext fun a => propext (same a)] at model
+    exact (diff ((singleton v I model).elim x y)).elim
+  | model hit | edgeModel hit | fillerModel hit =>
     have ok := hit.accepts
     rw [hit.model.accepts_congr same] at ok
     have one := singleton v (hit.model.interpret v)

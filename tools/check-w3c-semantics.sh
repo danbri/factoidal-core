@@ -145,6 +145,17 @@ targets=(
   L4Factoidal.OWL.Conformance2004Tests
   L4Factoidal.OWL.FiniteEdgeProposalTests
   L4Factoidal.OWL.RdfCompatible2004Tests
+  L4Factoidal.OWL.InverseTransferClashTests
+  L4Factoidal.OWL.WitnessTransferCheckTests
+  L4Factoidal.OWL.ComplementCoverCheckTests
+  L4Factoidal.OWL.DisjointFillersCheckTests
+  L4Factoidal.OWL.DomainBoundCheckTests
+  L4Factoidal.OWL.FiniteInclusionClashTests
+  L4Factoidal.OWL.ProductCardinalityCheckTests
+  L4Factoidal.OWL.FiniteFillerProposalTests
+  L4Factoidal.OWL.XmlLiteralCheckTests
+  L4Factoidal.Syntax.RdfXmlTests
+  L4Factoidal.OWL.XmlLiteralMappingTests
   L4Factoidal.OWL.CardinalBoundsCheckTests
   L4Factoidal.OWL.BooleanClassCheckTests
   L4Factoidal.OWL.IntegerRangeCheckTests
@@ -281,7 +292,7 @@ fi
 printf '%s\n' "$mapping"
 python3 ../../tools/owl-catalogue-audit.py --mapping-log - <<<"$mapping"
 python3 ../../tools/owl-family-audit.py --log - <<<"$mapping"
-python3 ../../tools/owl-witness-audit.py --log - --min-correct 322 --min-approved 278 \
+python3 ../../tools/owl-witness-audit.py --log - --min-correct 364 --min-approved 317 \
   --input-log <(printf '%s\n' "$inputs") \
   --preserve ../../docs/test-results/owl-direct-witness-baseline.tsv <<<"$mapping"
 

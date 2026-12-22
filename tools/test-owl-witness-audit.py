@@ -75,6 +75,8 @@ class Witness(unittest.TestCase):
         self.assertEqual(result['all'], dict(correct=6, wrong=1, unknown=404, error=0, total=411))
         self.assertEqual(result['approved']['wrong'], 0)
         self.assertEqual(result['mapped'], 410)
+        self.assertEqual(result['mappedScore'], dict(correct=6, wrong=1, unknown=403, error=0, total=410))
+        self.assertEqual(result['mappedApproved'], dict(correct=6, wrong=0, unknown=403, error=0, total=409))
         self.assertEqual(result['correctByRequiredMap'], {'arbitrary': 5, 'real-family': 1})
         self.assertEqual(len(result['gains']), 5)
         self.assertEqual([u['objects'] for u in result['gains']], [3, 2, None, None, None])
@@ -156,12 +158,35 @@ class Witness(unittest.TestCase):
 
     def test_inconsistency_evidence(self):
         for checker in ('ObjectBoundClash', 'SharedSuccessorClash', 'EdgeClash',
-                        'UnionClash', 'NominalClauseClash'):
+                        'UnionClash', 'NominalClauseClash', 'DomainBoundCheck', 'InverseTransferClash',
+                        'FiniteInclusionClash', 'DisjointFillersCheck', 'WitnessTransferCheck',
+                        'ComplementCoverCheck', 'XmlLiteralCheck'):
             evidence = PREFIX + checker + '.check'
             self.assertFalse(self.change(2, evidence=evidence)['errors'])
             self.assertTrue(self.change(2, evidence=evidence, objects=1)['errors'])
             self.assertTrue(self.change(2, evidence=evidence, answer=True)['errors'])
             self.assertTrue(self.change(1, evidence=evidence, objects=None)['errors'])
+
+    def test_cardinality_and_xml(self):
+        for i, term in [(0, 'ProductCardinalityCheck.consistent'),
+                        (2, 'ProductCardinalityCheck.inconsistent'),
+                        (3, 'FiniteInclusionClash.checkEntails')]:
+            proof = PREFIX + term
+            self.assertFalse(self.change(i, evidence=proof, objects=None)['errors'])
+            self.assertTrue(self.change(i, evidence=proof, objects=2)['errors'])
+            self.assertTrue(self.change(i, evidence=proof, objects=None, answer=(i == 2))['errors'])
+            self.assertTrue(self.change(1, evidence=proof, objects=None)['errors'])
+        result = self.change(2, evidence=PREFIX + 'XmlLiteralCheck.check')
+        self.assertEqual(result['correctByRequiredMap']['rdf-2004-xml-injective'], 1)
+
+    def test_filler_proposal(self):
+        proof = PREFIX + 'Finite.FillerProposal.model'
+        for n in (1, 5, 6, 24):
+            self.assertFalse(self.change(0, evidence=proof, objects=n)['errors'])
+        for bad in (None, 0, True, False, 25, '6', 6.0):
+            self.assertTrue(self.change(0, evidence=proof, objects=bad)['errors'])
+        self.assertTrue(self.change(1, evidence=proof, objects=6)['errors'])
+        self.assertTrue(self.change(0, evidence=proof, objects=6, answer=False)['errors'])
 
     def test_configuration(self):
         self.assertEqual(self.review()['config'], audit['CONFIG'])
@@ -169,6 +194,11 @@ class Witness(unittest.TestCase):
         self.config = ''
         self.assertTrue(self.review()['errors'])
         for changed in [dict(language='Full'), dict(support='complete'), dict(edition='2009'),
+                        dict(xmlLiteralMode='legacy'),
+                        dict(witnessTransfer=dict(audit['CONFIG']['witnessTransfer'], rounds=3)),
+                        dict(inverseTransfer=dict(audit['CONFIG']['inverseTransfer'], maxRoots=10)),
+                        dict(finiteInclusion=dict(audit['CONFIG']['finiteInclusion'], maxDepth=3)),
+                        dict(fillerProposal=dict(audit['CONFIG']['fillerProposal'], maxTerms=0)),
                         dict(edgeProposal=dict(audit['CONFIG']['edgeProposal'], maxObjects=25)),
                         dict(edgeProposal=dict(audit['CONFIG']['edgeProposal'], maxSteps=0)),
                         dict(membership=dict(audit['CONFIG']['membership'], maxRounds=9)),

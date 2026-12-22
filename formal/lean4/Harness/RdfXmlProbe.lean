@@ -96,9 +96,9 @@ def assumedTestBase (root : System.FilePath) (fallback : String) : IO String := 
         | none => return fallback
         | some iri => return iri
 
-/-- Run every `*.rdf` in one test directory. -/
+/-- Run every `*.rdf` in one test directory with the selected XML literal production. -/
 def runDir (root : System.FilePath) (baseRoot : String) (dirName : String)
-    (t0 : Tally) : IO Tally := do
+    (t0 : Tally) (mode : RdfXml.XmlLiteralMode := .legacy) : IO Tally := do
   let dir := root / dirName
   let mut t := t0
   for name in (← filesWithExt dir "rdf") do
@@ -107,7 +107,7 @@ def runDir (root : System.FilePath) (baseRoot : String) (dirName : String)
       t := t.note s!"{dirName}/{name}: unreadable"
       continue
     let base := baseRoot ++ dirName ++ "/" ++ name
-    let res := RdfXml.parseRdfXml text (some base)
+    let res := RdfXml.parseRdfXmlWith mode text (some base)
     if isErrorName name then
       t := { t with rejectNegTotal := t.rejectNegTotal + 1 }
       match res with
@@ -152,6 +152,10 @@ def report (label : String) (t : Tally) (verbose : Bool) : IO Unit := do
       IO.println s!"  FAIL {f}"
 
 def main (args : List String) : IO Unit := do
+  -- The catalogue and all other productions are the same in both runs.
+  let mode : RdfXml.XmlLiteralMode :=
+    if args.contains "--rdf2004-literals" then .rdf2004 else .legacy
+  let args := args.filter (· != "--rdf2004-literals")
   let rel := "third_party/testing/w3c/rdf/rdf11/rdf-xml"
   let root : System.FilePath ←
     (match args.head? with
@@ -167,5 +171,8 @@ def main (args : List String) : IO Unit := do
   IO.println s!"test directories walked: {dirs.length}"
   let mut t : Tally := {}
   for d in dirs do
-    t ← runDir root base d t
-  report "rdf-xml (RDF 1.1 XML Syntax)" t verbose
+    t ← runDir root base d t mode
+  let label := match mode with
+    | .legacy => "rdf-xml (RDF 1.1 XML Syntax)"
+    | .rdf2004 => "rdf-xml (RDF 1.1 fixtures with the 2004 XML literal production)"
+  report label t verbose
