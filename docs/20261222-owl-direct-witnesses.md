@@ -12,6 +12,14 @@ relative to `L4Factoidal.OWL`.
   fails to model that conclusion exactly when **every** representative
   fails some axiom. Which axiom fails may depend on the representative.
   The premise has its own choice of assignment.
+* `DirectExistential` proves `DS.Interpretation.fresh_successor_iff`.
+  An assertion that `a` has a `p` successor in `C` can be replaced by
+  `p(a, _:x)` together with `C(_:x)` when the label is fresh for the
+  rest of the ontology and for `C`. One assignment witnesses both
+  assertions. The proof permits anonymous individuals inside `C`.
+* `DirectSelf` proves that disjointness of a class with
+  `ObjectHasSelf(p)` excludes a self edge at every instance of that
+  class. Inverting the property preserves self edges.
 * `DirectDifference` derives inequalities from functional or inverse
   functional properties and disjointness, without assuming distinct
   names denote distinct individuals.
@@ -58,12 +66,23 @@ conclusion assignments. An additional singleton proposal starts with
 assertions and nonempty nominals, then propagates named class membership
 through three rounds of inclusions and equivalences. Even if this misses
 a longer chain, the verifier still checks every axiom.
-On larger candidates the defaults allow six nested object quantifiers or
+The fixed limits include 64 levels of class syntax and 128 links per
+property chain. On larger candidates the defaults allow six nested object quantifiers or
 cardinalities and property chains of length 64. These limits apply to the producer.
 There is no general finite model assumption or wall clock guarantee.
 
 `Verification.solve` can also return proofs from `ImpliedClash`,
-`DifferentCheck` and `RangeCheck`. Its only inputs are limits, premise
+`DifferentCheck`, `RangeCheck`, `SelfClash` and `SuccessorCheck`.
+For the last check a named subject and a property must supply one
+successor that can serve for the entire conclusion. In particular,
+two independent existential restrictions cannot justify a shared
+target for two properties. Both new checks prove `check_congr` for
+arbitrary enumerations of their input sets. The bounded producer can
+still vary its proposals with the order and number of input occurrences.
+The limits constrain the producer of finite candidates. They have no
+effect on the logical inference rules.
+
+The only inputs to `Verification.solve` are limits, premise
 axioms and an optional conclusion. Absence asks about consistency.
 An empty conclusion asks an entailment question with a true answer.
 An unsupported input or exhausted search can leave either question open.
@@ -93,7 +112,7 @@ the result. In its absence a normal search can be inconclusive.
 
 ## Checks
 
-The nine new Lean test modules contain 245 executable assertions,
+The twelve witness and inference test modules below contain 279 executable assertions,
 including budget exhaustion, inverse properties, keys, anonymous
 individuals, duplicate axioms and negative controls. From `formal/lean4` run
 
@@ -103,6 +122,8 @@ lake build L4Factoidal.OWL.FiniteExpressionsTests L4Factoidal.OWL.FiniteRelation
   L4Factoidal.OWL.FiniteClassesTests L4Factoidal.OWL.FiniteCheckTests \
   L4Factoidal.OWL.FiniteVerificationTests L4Factoidal.OWL.ImpliedClashTests \
   L4Factoidal.OWL.RangeCheckTests L4Factoidal.OWL.DifferentCheckTests
+lake build L4Factoidal.OWL.SelfClashTests L4Factoidal.OWL.SuccessorCheckTests \
+  L4Factoidal.OWL.VerifiedNominalTests
 ```
 
 These are development checks. The W3C case scores have separate denominators.

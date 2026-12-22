@@ -124,6 +124,8 @@ targets=(
   L4Factoidal.OWL.FiniteRelationsTests
   L4Factoidal.OWL.FiniteClassesTests
   L4Factoidal.OWL.FiniteCheckTests
+  L4Factoidal.OWL.SelfClashTests
+  L4Factoidal.OWL.SuccessorCheckTests
   L4Factoidal.OWL.FiniteVerificationTests
   L4Factoidal.OWL.ImpliedClashTests
   L4Factoidal.OWL.RangeCheckTests

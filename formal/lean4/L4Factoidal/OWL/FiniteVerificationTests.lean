@@ -38,7 +38,9 @@ private def unqualified := Axiom.classAssertion []
 #guard answer [atI] (some [atJ]) == some (false,some 2)
 #guard answer [atI] (some [atJ]) {maxAssignments := 0} == none
 #guard answer [atI] (some [atI]) == some (true,none)
-#guard answer [edge] (some [unqualified]) == none
+#guard answer [edge] (some [unqualified]) == some (true,none)
+#guard answer [unqualified] (some [
+  .objectPropertyAssertion [] (.prop p) (.named i) (.anon "fresh")]) == some (true,none)
 #guard answer [unqualified] == some (true,some 1)
 #guard answer [atI, .classAssertion [] (.complement (.cls a)) (.named i)] == some (false,none)
 #guard answer pair (some [.differentIndividuals [] [.named j,.named i]]) == some (true,none)

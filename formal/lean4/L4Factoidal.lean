@@ -809,6 +809,8 @@ import L4Factoidal.OWL.FiniteExpressionsTests
 import L4Factoidal.OWL.FiniteRelationsTests
 import L4Factoidal.OWL.FiniteClassesTests
 import L4Factoidal.OWL.FiniteCheckTests
+import L4Factoidal.OWL.SelfClashTests
+import L4Factoidal.OWL.SuccessorCheckTests
 import L4Factoidal.OWL.FiniteVerificationTests
 import L4Factoidal.OWL.ImpliedClashTests
 import L4Factoidal.OWL.RangeCheckTests

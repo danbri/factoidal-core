@@ -7,6 +7,8 @@ import L4Factoidal.OWL.FiniteSearch
 import L4Factoidal.OWL.ImpliedClash
 import L4Factoidal.OWL.DifferentCheck
 import L4Factoidal.OWL.RangeCheck
+import L4Factoidal.OWL.SuccessorCheck
+import L4Factoidal.OWL.SelfClash
 
 namespace L4Factoidal.OWL.Verification
 open Struct
@@ -14,6 +16,8 @@ open Struct
 inductive Evidence (xs : List Axiom) : Option (List Axiom) → Type where
   | model (hit : Finite.Witness xs none) : Evidence xs none
   | clash (h : ImpliedClash.check xs = true) : Evidence xs none
+  | selfClash (h : SelfClash.check xs = true) : Evidence xs none
+  | successor {ys} (h : SuccessorCheck.check xs ys = true) : Evidence xs (some ys)
   | different {ys} (h : DifferentCheck.check xs ys = true) : Evidence xs (some ys)
   | range {ys} (h : RangeCheck.check xs ys = true) : Evidence xs (some ys)
   | countermodel {ys} (hit : Finite.Witness xs (some ys)) : Evidence xs (some ys)
@@ -21,8 +25,8 @@ inductive Evidence (xs : List Axiom) : Option (List Axiom) → Type where
 variable {xs ys : List Axiom} {goal : Option (List Axiom)}
 
 def Evidence.answer : Evidence xs goal → Bool
-  | .model .. | .different .. | .range .. => true
-  | .clash .. | .countermodel .. => false
+  | .model .. | .successor .. | .different .. | .range .. => true
+  | .clash .. | .selfClash .. | .countermodel .. => false
 
 def Evidence.objects : Evidence xs goal → Option Nat
   | .model hit => some (hit.n + 1)
@@ -32,6 +36,8 @@ def Evidence.objects : Evidence xs goal → Option Nat
 def Evidence.description : Evidence xs goal → String
   | .model .. => "L4Factoidal.OWL.Finite.model"
   | .clash .. => "L4Factoidal.OWL.ImpliedClash.check"
+  | .selfClash .. => "L4Factoidal.OWL.SelfClash.check"
+  | .successor .. => "L4Factoidal.OWL.SuccessorCheck.check"
   | .different .. => "L4Factoidal.OWL.DifferentCheck.check"
   | .range .. => "L4Factoidal.OWL.RangeCheck.check"
   | .countermodel .. => "L4Factoidal.OWL.Finite.countermodel"
@@ -42,11 +48,13 @@ theorem consistency_sound (e : Evidence xs none) :
     e.answer = true ↔ DS.Satisfiable v (fun a => a ∈ xs) := by
   cases e with
   | model hit => exact iff_of_true rfl (hit.consistent v)
+  | selfClash h => exact iff_of_false Bool.false_ne_true (SelfClash.sound v h)
   | clash h => exact iff_of_false Bool.false_ne_true (ImpliedClash.sound v h)
 
 theorem entailment_sound (e : Evidence xs (some ys)) (scope : ∀ a ∈ ys, DS.Scope.axiom v a) :
     e.answer = true ↔ DS.Entails v (fun a => a ∈ xs) (fun a => a ∈ ys) := by
   cases e with
+  | successor h => exact iff_of_true rfl (SuccessorCheck.sound v h)
   | different h => exact iff_of_true rfl (DifferentCheck.sound v h)
   | range h => exact iff_of_true rfl (RangeCheck.sound v h)
   | countermodel hit => exact iff_of_false Bool.false_ne_true (hit.negative v scope)
@@ -57,10 +65,12 @@ def solve (limits : Finite.Limits) (xs : List Axiom) :
     (goal : Option (List Axiom)) → Option (Evidence xs goal)
   | none =>
     if h : ImpliedClash.check xs then some (.clash h)
+    else if h : SelfClash.check xs then some (.selfClash h)
     else (Finite.search limits xs none).map .model
   | some ys =>
     if h : DifferentCheck.check xs ys then some (.different h)
     else if h : RangeCheck.check xs ys then some (.range h)
+    else if h : SuccessorCheck.check xs ys then some (.successor h)
     else (Finite.search limits xs (some ys)).map .countermodel
 
 #print axioms consistency_sound
