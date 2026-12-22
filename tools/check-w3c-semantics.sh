@@ -134,6 +134,7 @@ targets=(
   L4Factoidal.OWL.MappingApartTests
   L4Factoidal.OWL.MappingAxiomTests
   L4Factoidal.OWL.MappingBinaryCheckTests
+  L4Factoidal.OWL.MappingBinaryRunTests
   L4Factoidal.OWL.MappingBinaryTests
   L4Factoidal.OWL.MappingCheckedTests
   L4Factoidal.OWL.MappingClassCheckTests

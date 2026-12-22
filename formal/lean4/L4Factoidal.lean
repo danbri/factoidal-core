@@ -819,6 +819,7 @@ import L4Factoidal.OWL.MappingAnnotationTests
 import L4Factoidal.OWL.MappingApartTests
 import L4Factoidal.OWL.MappingAxiomTests
 import L4Factoidal.OWL.MappingBinaryCheckTests
+import L4Factoidal.OWL.MappingBinaryRunTests
 import L4Factoidal.OWL.MappingBinaryTests
 import L4Factoidal.OWL.MappingCheckedTests
 import L4Factoidal.OWL.MappingClassCheckTests

@@ -12,7 +12,7 @@ import L4Factoidal.OWL.MappingPresentation
 import L4Factoidal.OWL.MappingNamedCheck
 import L4Factoidal.OWL.MappingListRoots
 import L4Factoidal.OWL.MappingExpressionCheck
-import L4Factoidal.OWL.MappingAxiomRunCheck
+import L4Factoidal.OWL.MappingBinaryRun
 
 namespace L4Factoidal.OWL.Mapping.Checked
 open L4Factoidal.RDF Struct Struct.Structural
@@ -25,7 +25,7 @@ def finish (p : Preparation) (imp : List (EntityKind × WfIri)) : Option Ontolog
   | none =>
     if ListCheck.checkGraph p.result.rest then
       let e ← Match.runExpressions (initialMaps p.original imp) p.result.rest
-      let r ← Match.extract e.maps p.result e.rest
+      let r ← Match.extractAll e.maps p.result e.rest
       return NamedCheck.assemble p (r.ordinary ++ r.legacy)
     else none
 
