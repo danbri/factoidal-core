@@ -1,4 +1,4 @@
-import L4Factoidal.OWL.FiniteCountermodels
+import L4Factoidal.OWL.FiniteWitnessSets
 
 /-! Regression cases for the difference between satisfaction under a
 fixed assignment and being a model of an OWL 2 ontology. -/
@@ -27,6 +27,15 @@ private def edge := Axiom.objectPropertyAssertion [] (.prop p) (.named i) (.name
 -- No assignment can meet both requirements, although each taken
 -- separately has a witness. Checking only the default would get this wrong.
 #guard m.counterexample 2 premise both
+#guard m.counterexample 2 (premise ++ premise) (both.reverse ++ both)
+#guard !m.counterexample 1 premise (both ++ both)
+#guard !m.counterexample 4 premise (independent.reverse ++ independent)
+
+/-- Rechecking the same proposal uses precisely the same budget. -/
+theorem duplicate_control (bound : Nat) :
+    m.counterexample bound (premise.reverse ++ premise) (both ++ both.reverse) =
+      m.counterexample bound premise both :=
+  m.counterexample_congr bound (by simp) (by simp)
 #guard !m.counterexample 1 premise both
 #guard !m.counterexample 2 premise [member (.anon "b")]
 #guard !m.counterexample 2 premise [outside (.anon "b")]

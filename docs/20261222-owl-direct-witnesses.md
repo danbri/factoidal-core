@@ -42,7 +42,12 @@ counts distinct objects. Chains preserve order. Lists enumerate the
 axiom sets and `Finite.Model.accepts_congr` proves that changing order or
 repetitions without changing membership preserves acceptance.
 `FiniteCountermodels` proves that its enumeration covers the assignments
-of all occurrences in the conclusion. A rejected candidate gives no
+of all occurrences in the conclusion. `FiniteWitnessSets` proves that
+the assignment cover comprises every function extended by zero outside
+that support. Both its membership and its budget test are invariant
+under any enumeration of the same axiom set. The resulting theorem
+`Finite.Model.counterexample_congr` applies to both inputs at once.
+A rejected candidate gives no
 answer. For a counterexample, the entire premise must hold and at
 least one supported axiom must fail under each conclusion assignment.
 
@@ -66,13 +71,21 @@ under §2.5 must use a common vocabulary and datatype map agreeing with
 the standard, and establish scope for **both** inputs. In particular,
 literal denotation cannot be inferred from successful XML parsing.
 
+`MappingVerification` transports both equivalences to the axiom sets of
+the actual resolved families via `Mapping.Resolve.Result.logical_eq`.
+The `consistency_context` and `entailment_context` corollaries use
+`DS.Context`, which carries map agreement. Each family needs evidence
+of scope for all its logical axioms. DL and profile classification still
+need the individual source documents.
+
 ## Checks
 
-The eight new Lean test modules contain 222 executable assertions,
+The eight new Lean test modules contain 225 executable assertions,
 including budget exhaustion, inverse properties, keys, anonymous
 individuals, duplicate axioms and negative controls. From `formal/lean4` run
 
 ```sh
+lake build L4Factoidal.OWL.MappingVerification
 lake build L4Factoidal.OWL.FiniteExpressionsTests L4Factoidal.OWL.FiniteRelationsTests \
   L4Factoidal.OWL.FiniteClassesTests L4Factoidal.OWL.FiniteCheckTests \
   L4Factoidal.OWL.FiniteVerificationTests L4Factoidal.OWL.ImpliedClashTests \
