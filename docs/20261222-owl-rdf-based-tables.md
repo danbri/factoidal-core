@@ -71,6 +71,14 @@ correction to that guard in this review. Restricting it to recognised
 facet names would change the formal statement. This finding merits
 independent standards review.
 
+[Further proofs](20261222-owl-rdf-datatype-models.md#consequences-that-distinguish-the-semantics)
+rule out nonempty restriction sequences for any of 16 standard real-family
+bases under numeric agreement and for each floating format under float
+and real agreement. The particular joint map reserves datatype entities
+outside all value spaces. Under that stronger assumption the result
+extends to all 33 names. The approved float example is inconsistent
+even after the two facet assertions are deleted.
+
 ## Proof boundary and example
 
 The generic background interface retains explicit vocabulary and
@@ -83,7 +91,9 @@ values must belong to some value space in the map, which can differ
 from the restricted datatype. A subsequent [joint witness](20261222-owl-rdf-infinite-model.md)
 satisfies all §5 conditions on one infinite universe. It also satisfies
 the RDF 2004 and RDFS requirements with substitute datatype meanings.
-The complete standard datatype map remains open.
+The [shared map](20261222-owl-rdf-datatype-models.md) supplies all 33
+names relative to explicit external standards. A joint interpretation
+with these meanings remains open.
 
 [SharedRestriction](../formal/lean4/L4Factoidal/OWL/RdfBased/SharedRestriction.lean)
 proves the consequence used by `WebOnt-equivalentProperty-005`. If

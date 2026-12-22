@@ -260,6 +260,15 @@ targets=(
   L4Factoidal.OWL.RdfBased.EnumerationCheckTests
   L4Factoidal.OWL.RdfBased.NegativeInfinityTests
   L4Factoidal.OWL.RdfBased.Model.Tests
+  L4Factoidal.OWL.RdfBased.FloatingFacetTests
+  L4Factoidal.OWL.RdfBased.Model.CompletionTests
+  L4Factoidal.OWL.RdfBased.Model.ReferenceTests
+  L4Factoidal.OWL.RdfBased.Model.Standard
+  L4Factoidal.OWL.Base64Tests
+  L4Factoidal.OWL.DerivedStringsTests
+  L4Factoidal.OWL.RdfBased.JointDatatypeTests
+  L4Factoidal.OWL.RdfBased.JointStringTests
+  L4Factoidal.OWL.RdfBased.JointProfileTests
   L4Factoidal.OWL.RdfBased.Rdf2004Tests
   L4Factoidal.OWL.RdfBased.DatatypeMapsTests
   L4Factoidal.OWL.RdfBased.SemanticTablesTests

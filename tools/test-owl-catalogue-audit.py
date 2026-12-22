@@ -133,6 +133,53 @@ class RdfRuleCatalogue(unittest.TestCase):
                 candidates.add(iri)
         self.assertEqual(candidates, iris)
 
+    def test_float_restriction_fixture(self):
+        # Check the XML behind the graph in FloatingFacetTests.lean.
+        # This guards the transcription, independently of graph parsing.
+        rdf, test = audit['R'], audit['T']
+        owl = '{http://www.w3.org/2002/07/owl#}'
+        rdfs = '{http://www.w3.org/2000/01/rdf-schema#}'
+        xsd = 'http://www.w3.org/2001/XMLSchema#'
+        dt = {rdf + 'datatype': xsd + 'float'}
+        documents = []
+        for element in ET.parse(audit['DEFAULT'] / 'all.rdf').getroot():
+            case = self.census['cases'].get(element.get(rdf + 'about'))
+            if not case or 'RDF-BASED' not in case['semantics'] or 'RDFXML' not in case['normativeSyntax']:
+                continue
+            for field in ('rdfXmlPremiseOntology', 'rdfXmlConclusionOntology'):
+                source = element.findtext(test + field)
+                if source and 'withRestrictions' in source:
+                    doc = ET.fromstring(source)
+                    if doc.find('.//' + owl + 'withRestrictions') is not None:
+                        documents.append((case, field, doc))
+        (case, field, root), = documents
+        self.assertEqual((case['id'], case['status'], case['units'], field),
+                         ('Datatype-Float-Discrete-001', ['Approved'], ['InconsistencyTest'],
+                          'rdfXmlPremiseOntology'))
+        self.assertEqual([(node.tag, node.attrib, len(node), (node.text or '').strip())
+                          for node in root.iter()], [
+            (rdf + 'RDF', {'{http://www.w3.org/XML/1998/namespace}base':
+                           'http://example.org/ontology/'}, 3, ''),
+            (owl + 'Ontology', {}, 0, ''),
+            (owl + 'DatatypeProperty', {rdf + 'about': 'dp'}, 0, ''),
+            (rdf + 'Description', {rdf + 'about': 'a'}, 1, ''),
+            (rdf + 'type', {}, 1, ''),
+            (owl + 'Restriction', {}, 2, ''),
+            (owl + 'onProperty', {rdf + 'resource': 'dp'}, 0, ''),
+            (owl + 'someValuesFrom', {}, 1, ''),
+            (rdfs + 'Datatype', {}, 2, ''),
+            (owl + 'onDatatype', {rdf + 'resource': xsd + 'float'}, 0, ''),
+            (owl + 'withRestrictions', {rdf + 'parseType': 'Collection'}, 2, ''),
+            (rdf + 'Description', {}, 1, ''),
+            ('{' + xsd + '}minExclusive', dt, 0, '0.0'),
+            (rdf + 'Description', {}, 1, ''),
+            ('{' + xsd + '}maxExclusive', dt, 0, '1.401298464324817e-45'),
+        ])
+        # Leading or trailing whitespace is significant for a literal.
+        for bound in root.iter():
+            if bound.attrib == dt:
+                self.assertEqual(bound.text, bound.text.strip())
+
     def test_example_map_is_separate(self):
         path = Path(__file__).resolve().parents[1] / 'docs/test-results/owl-rdf-example-models.tsv'
         table = path.read_text(encoding='utf-8')

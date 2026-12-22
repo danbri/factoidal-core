@@ -65,6 +65,12 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * FloatingMap combines the families with the DatatypeSum embeddings.
 * TimeLexical and TimeOrder give time values, identity and partial order.
 * TimeMap combines both time datatypes with the earlier families.
+* DatatypeFamily, FacetCoverage, BoundFacetSpaces and BoundTransfer
+  relate facet arguments to the other value spaces of a shared map.
+  HexSemantics, Base64Semantics and BinarySemantics give disjoint
+  copies of the octet sequences. DerivedStrings, PlainFacets and
+  TextFamilies share code points across overlapping text types.
+  UriSemantics and XmlLiteralSum keep URI and XML values separate.
 * TimeSupport states separate minimum and full support obligations.
 * PatternLanguage gives XSD regular language operations. PatternForm
   describes a finite fragment of the grammar. PatternMap establishes
@@ -83,6 +89,16 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * RdfBased.DatatypeMaps states Definition 4.1 relative to the standard
   lexical, value and facet spaces. RdfBased.FacetConsequences checks
   how the top object property interacts with datatype restrictions.
+* RdfBased.DirectMap and DirectReference relate the Direct and RDF
+  datatype conditions, including the names, lexical spaces and facets.
+  NumericFacetConsequences and FloatingFacetConsequences specialise
+  the printed Table 5.7 condition to supplied datatype meanings.
+* RdfBased.Assembly, AssembledReference and JointDatatypes construct
+  one map for all 33 standard names, relative to external grammars
+  and an explicit filtering option. JointPatterns checks agreement
+  with the existing pattern fragment. JointProfiles selects the
+  predefined names for EL, QL and RL in Direct maps. JointRestrictions
+  derives a consequence for this construction under Table 5.7.
 * RdfBased.Interpretations gives Definitions 4.2–4.5 for sets of graphs
   relative to a datatype map, vocabulary and underlying D-interpretations.
 * RdfBased.SemanticTables states the extra conditions in §5 of the
@@ -184,6 +200,28 @@ import L4Factoidal.OWL.RdfBased.NegativeInfinity
 import L4Factoidal.OWL.RdfBased.Rdf2004
 import L4Factoidal.OWL.RdfBased.DatatypeMaps
 import L4Factoidal.OWL.RdfBased.FacetConsequences
+import L4Factoidal.OWL.RdfBased.DirectMap
+import L4Factoidal.OWL.RdfBased.DirectReference
+import L4Factoidal.OWL.RdfBased.NumericFacetConsequences
+import L4Factoidal.OWL.RdfBased.FloatingFacetConsequences
+import L4Factoidal.OWL.DatatypeFamily
+import L4Factoidal.OWL.Base64Semantics
+import L4Factoidal.OWL.HexSemantics
+import L4Factoidal.OWL.BinarySemantics
+import L4Factoidal.OWL.UriSemantics
+import L4Factoidal.OWL.XmlLiteralSum
+import L4Factoidal.OWL.FacetCoverage
+import L4Factoidal.OWL.BoundFacetSpaces
+import L4Factoidal.OWL.BoundTransfer
+import L4Factoidal.OWL.DerivedStrings
+import L4Factoidal.OWL.PlainFacets
+import L4Factoidal.OWL.TextFamilies
+import L4Factoidal.OWL.RdfBased.Assembly
+import L4Factoidal.OWL.RdfBased.AssembledReference
+import L4Factoidal.OWL.RdfBased.JointDatatypes
+import L4Factoidal.OWL.RdfBased.JointPatterns
+import L4Factoidal.OWL.RdfBased.JointProfiles
+import L4Factoidal.OWL.RdfBased.JointRestrictions
 import L4Factoidal.OWL.RLCollection
 import L4Factoidal.OWL.MappingSpec
 import L4Factoidal.OWL.MappingFamily

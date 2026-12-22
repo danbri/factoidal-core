@@ -28,6 +28,13 @@ individual results remain unknown. An example run with substitute
 datatype meanings has its own 699-row report. None of its 76 matches
 or four disagreements changes the standard scores.
 
+The [shared datatype map](20261222-owl-rdf-datatype-models.md)
+includes all 33 OWL 2 names relative to external syntax and pattern
+parameters. A separate proof obtains the expected inconsistency of
+`Datatype-Float-Discrete-001` from the printed RDF-Based Table 5.7
+even after removing the bound assertions. This does not validate
+rounding or change the 699-task rule results.
+
 ## Earlier results
 
 The [comparison of normative syntaxes](20261222-owl-syntax-alignment.md)

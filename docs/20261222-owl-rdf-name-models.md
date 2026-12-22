@@ -196,7 +196,10 @@ are equivalent.
 This isolates one common obligation. We still need a model of the
 empty collection for the external W3C meanings, as well as the input
 syntax obligations. A proof for a substitute meaning cannot fill
-that gap.
+that gap. A [further reduction](20261222-owl-rdf-datatype-models.md#from-a-map-to-a-model)
+now constructs the literal assignment and the number, tuple and
+facet parameters. It leaves the resource interpretation, embedding
+and table laws to be exhibited for the shared datatype map.
 
 ## Catalogue replay
 

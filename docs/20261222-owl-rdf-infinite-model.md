@@ -108,17 +108,18 @@ all three IRIs are in the vocabulary and the property edge is absent.
   supplies all 33 names. Most denote the same datatype, with a numerical
   extension and no lexical forms. The example uses simplified lexical
   spaces for nonnegative integers, XML and strings, and empty facet
-  spaces. Real XML canonicalisation, XSD, OWL numerical semantics and
-  the actual facet spaces still need their own formalisation.
+  spaces. The later [shared datatype construction](20261222-owl-rdf-datatype-models.md)
+  proves that this resource interpretation cannot support standard
+  numeric bounds. It assigns both minimum facets the same property.
 * [Names](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/Names.lean)
   checks the restricted W3C IRI vocabulary used here. There are no
   language-tagged literals. The example covers ill-typed XML and
   unrecognised datatypes as well as valid literals.
 * There are no `owl:onProperty` or `owl:onDatatype` links.
   Enabling the tuple option checks its conditions, but no nonempty
-  property list occurs. The proof leaves the separate
-  [Table 5.7 question](20261222-owl-rdf-based-tables.md#review-finding-on-table-57)
-  about nonempty facet restrictions open.
+  property list occurs. The separate
+  [Table 5.7 analysis](20261222-owl-rdf-based-tables.md#review-finding-on-table-57)
+  now covers all 33 names under the shared construction.
 
 ## Reproduction
 

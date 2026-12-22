@@ -6,7 +6,7 @@ Check the RDF and RDFS background for the §5 candidate interpretation.
 The literal assignments and datatype-map conditions are separate.
 -/
 import L4Factoidal.OWL.RdfBased.Model.Interpretation
-import L4Factoidal.RDF.Spec2004
+import L4Factoidal.OWL.RdfBased.Model.SchemaLaws
 
 namespace L4Factoidal.OWL.RdfBased.Model
 open L4Factoidal.RDF Spec2004 L4Factoidal.RDFS
@@ -77,35 +77,12 @@ private theorem container {x : Node} (h : TypeOf model x rdfsContainerMembership
 theorem schema {p : Parameters model} {v : Vocabulary} {l : Assignment model}
     {xml : String → Option Node} (ht : SemanticTables model p)
     (rdf : Rdf v l (fun x => TypeOf model x rdfsLiteral) xml)
-    (schemaNames : ∀ u, rdfsVocabulary u → v.iri u) : Rdfs v l xml where
-  toRdf := rdf
-  schemaNames := schemaNames
-  schemaAxioms := rdfs_rows
-  resource := ht.vocabulary.classes.resource.2
-  domain p c x y h := ((ht.relations.domain p c).mp h).2.2 x y
-  range p c x y h := ((ht.relations.range p c).mp h).2.2 x y
-  subPropRefl p hp := (ht.relations.subPropertyOf p p).mpr ⟨hp,hp,fun _ _ h => h⟩
-  subPropTrans p q r pq qr := by
-    obtain ⟨hp,_,left⟩ := (ht.relations.subPropertyOf p q).mp pq
-    obtain ⟨_,hr,right⟩ := (ht.relations.subPropertyOf q r).mp qr
-    exact (ht.relations.subPropertyOf p r).mpr ⟨hp,hr,fun x y h => right x y (left x y h)⟩
-  subProp p q := (ht.relations.subPropertyOf p q).mp
-  classResource c hc := (ht.relations.subClassOf c _).mpr
-    ⟨hc,ht.vocabulary.classes.resource.1,fun x _ => ht.vocabulary.classes.resource.2 x⟩
-  subClassRefl c hc := (ht.relations.subClassOf c c).mpr ⟨hc,hc,fun _ h => h⟩
-  subClassTrans a b c ab bc := by
-    obtain ⟨ha,_,left⟩ := (ht.relations.subClassOf a b).mp ab
-    obtain ⟨_,hc,right⟩ := (ht.relations.subClassOf b c).mp bc
-    exact (ht.relations.subClassOf a c).mpr ⟨ha,hc,fun x h => right x (left x h)⟩
-  subClass c d := (ht.relations.subClassOf c d).mp
-  member x hx := by
-    rw [container hx]
-    change model.iext (name rdfsSubPropertyOf) _ (name rdfsMember)
-    exact of_row _ _ _ (by decide +kernel)
-  literal c hc := (ht.relations.subClassOf c _).mpr
-    ⟨(ht.vocabulary.parts.datatype _ hc).1,
-      (ht.vocabulary.parts.datatype _ ht.vocabulary.classes.literal).1,
-      (ht.vocabulary.parts.datatype _ hc).2⟩
+    (schemaNames : ∀ u, rdfsVocabulary u → v.iri u) : Rdfs v l xml := by
+  apply schema_of_tables ht rdf schemaNames rdfs_rows
+  intro x hx
+  rw [container hx]
+  change model.iext (name rdfsSubPropertyOf) _ (name rdfsMember)
+  exact of_row _ _ _ (by decide +kernel)
 
 #print axioms member_name
 #print axioms rdf_rows

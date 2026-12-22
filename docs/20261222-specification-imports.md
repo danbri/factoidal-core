@@ -1,8 +1,14 @@
 # Independent specifications and their clients, 22 December 2026
 
+The [joint datatype review](20261222-owl-rdf-datatype-models.md)
+brings the inventory to 226 independent modules. It adds declarative
+lexical relations, shared datatype meanings and their consequences.
+Model construction, catalogue checks and application code remain
+outside the import boundary. The 59 legacy exceptions are unchanged.
+
 The [list existence review](20261222-owl-rdf-name-models.md)
 adds the separate informative predicates of OWL 2 RDF-Based
-Semantics §§8.1–8.3. The inventory now contains 204 independent
+Semantics §§8.1–8.3. That step brought the inventory to 204 independent
 modules. None of the model construction, graph search, fixtures
 or catalogue replay enters the specification. The previous 59
 import exceptions are unchanged.
