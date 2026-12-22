@@ -813,6 +813,13 @@ import L4Factoidal.OWL.SelfClashTests
 import L4Factoidal.OWL.CardinalBoundsCheckTests
 import L4Factoidal.OWL.BooleanClassCheckTests
 import L4Factoidal.OWL.IntegerRangeCheckTests
+import L4Factoidal.OWL.IntegerRangeWitnessTests
+import L4Factoidal.OWL.ObjectBoundClashTests
+import L4Factoidal.OWL.EdgeClashTests
+import L4Factoidal.OWL.MappingHeaderFailureTests
+import L4Factoidal.OWL.SuccessorPathCheckTests
+import L4Factoidal.OWL.StringDisjointCheckTests
+import L4Factoidal.OWL.ToolConformanceTests
 import L4Factoidal.OWL.SuccessorCheckTests
 import L4Factoidal.OWL.FiniteVerificationTests
 import L4Factoidal.OWL.ImpliedClashTests

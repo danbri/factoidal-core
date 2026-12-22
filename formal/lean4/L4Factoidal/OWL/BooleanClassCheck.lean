@@ -1,15 +1,17 @@
 /-
-A sufficient entailment test for the Boolean class fragment of OWL 2
+A sufficient entailment test for the Boolean and object restriction fragment of OWL 2
 Direct Semantics (2012), Tables 4, 5 and 10. See DirectBooleanClasses
 for the interpretation laws, which have no computational bounds.
 
 Fix one arbitrary object. An atom asks whether that object is in a
-named class or equals the denotation of an individual. We allow every
+named class, equals an individual, has a lower bound on its successors,
+or satisfies a universal restriction. We allow every
 truth assignment, including assignments with several true individual
 atoms. No unique name assumption is needed. Success suffices for
 entailment. Failure, including a resource limit, leaves the goal open.
 -/
 import L4Factoidal.OWL.DirectBooleanClasses
+import L4Factoidal.OWL.CardinalBoundsCheck
 
 namespace L4Factoidal.OWL.BooleanClassCheck
 open L4Factoidal.RDF Struct
@@ -18,9 +20,15 @@ local instance : DecidableEq Individual := by
   intro a b
   cases a <;> cases b <;> simp <;> infer_instance
 
+local instance : DecidableEq ObjPropExpr := by
+  intro a b
+  cases a <;> cases b <;> simp <;> infer_instance
+
 private inductive Atom where
   | member (c : WfIri)
   | equal (i : Individual)
+  | lower (n : Nat) (p : ObjPropExpr)
+  | universal (p : ObjPropExpr) (c : WfIri)
   deriving DecidableEq
 
 private abbrev Val := Atom → Bool
@@ -57,13 +65,27 @@ private def namedClass (c : WfIri) : Formula :=
   else if c = DS.nothing then join []
   else atom (.member c)
 
-private def readExpr : Nat → ClassExpr → Formula
+private def minimum (n : Nat) (p : ObjPropExpr) : Formula :=
+  if n = 0 then meet [] else atom (.lower n p)
+
+-- Filler emptiness has to hold at every successor. Only replace the
+-- universal test by zero successors when the premises justify it.
+private def universal (xs : List Axiom) (p : ObjPropExpr) (c : WfIri) : Formula :=
+  if CardinalBoundsCheck.empty xs (.cls c) then neg (minimum 1 p)
+  else implies (minimum 1 p) (atom (.universal p c))
+
+private def readExpr (xs : List Axiom) : Nat → ClassExpr → Formula
   | 0, _ => unsupported
   | _ + 1, .cls c => namedClass c
   | _ + 1, .oneOf is => join (is.map fun i => atom (.equal i))
-  | d + 1, .intersection cs => meet (cs.map (readExpr d))
-  | d + 1, .union cs => join (cs.map (readExpr d))
-  | d + 1, .complement c => neg (readExpr d c)
+  | d + 1, .intersection cs => meet (cs.map (readExpr xs d))
+  | d + 1, .union cs => join (cs.map (readExpr xs d))
+  | d + 1, .complement c => neg (readExpr xs d c)
+  | _ + 1, .someValuesFrom p (.cls c) => if c = DS.thing then minimum 1 p else unsupported
+  | _ + 1, .allValuesFrom p (.cls c) => universal xs p c
+  | _ + 1, .minCard k p none => minimum k p
+  | _ + 1, .maxCard k p none => neg (minimum (k+1) p)
+  | _ + 1, .exactCard k p none => meet [minimum k p, neg (minimum (k+1) p)]
   | _, _ => unsupported
 
 -- Search limits belong to this procedure alone. Export them so that
@@ -71,12 +93,12 @@ private def readExpr : Nat → ClassExpr → Formula
 def maxDepth : Nat := 8
 def maxAxioms : Nat := 128
 def maxOccurrences : Nat := 128
-def maxAtoms : Nat := 7
+def maxAtoms : Nat := 11
 
-private def read : Axiom → Formula
-  | .subClassOf _ c d => implies (readExpr maxDepth c) (readExpr maxDepth d)
-  | .equivalentClasses _ cs => uniform (cs.map (readExpr maxDepth))
-  | .classAssertion _ c i => implies (atom (.equal i)) (readExpr maxDepth c)
+private def read (xs : List Axiom) : Axiom → Formula
+  | .subClassOf _ c d => implies (readExpr xs maxDepth c) (readExpr xs maxDepth d)
+  | .equivalentClasses _ cs => uniform (cs.map (readExpr xs maxDepth))
+  | .classAssertion _ c i => implies (atom (.equal i)) (readExpr xs maxDepth c)
   | .declaration .. | .annotationAssertion .. | .subAnnotationPropertyOf ..
   | .annotationPropertyDomain .. | .annotationPropertyRange .. => meet []
   | _ => unsupported
@@ -95,10 +117,10 @@ private def valid (p : Formula) : Bool :=
 /-- Inputs enumerate resolved axiom closures. Unsupported premises may
 be dropped. Every conclusion must be supported. The limits are eight
 expression levels, 128 axioms and 128 atom occurrences in the test,
-and at most 128 truth assignments. -/
+and at most 2048 truth assignments. -/
 def check (xs ys : List Axiom) : Bool :=
   decide (xs.length + ys.length ≤ maxAxioms) &&
-    valid (implies (meet ((xs.map read).filter Formula.ok)) (meet (ys.map read)))
+    valid (implies (meet ((xs.map (read xs)).filter Formula.ok)) (meet (ys.map (read xs))))
 
 private theorem branches_sound (p : Formula) (g : Val) (as : List Atom) (f : Val)
     (h : branches p as f = true)
@@ -171,6 +193,8 @@ private noncomputable def atPoint (x : Obj) : Val := by
   exact fun
     | .member c => decide (I.cls c x)
     | .equal i => decide (I.individual i = x)
+    | .lower n p => decide (I.expr (.minCard n p none) x)
+    | .universal p c => decide (I.expr (.allValuesFrom p (.cls c)) x)
 
 private theorem namedClass_run (x : Obj) (c : WfIri) :
     (namedClass c).run (atPoint I x) = true ↔ I.cls c x := by
@@ -183,13 +207,36 @@ private theorem namedClass_run (x : Obj) (c : WfIri) :
       simp [join_run, I.nothing]
     · simp [atom, atPoint]
 
+private theorem minimum_run (x : Obj) (n : Nat) (p : ObjPropExpr) :
+    (minimum n p).run (atPoint I x) = true ↔ I.expr (.minCard n p none) x := by
+  unfold minimum
+  split
+  · subst n
+    simp only [meet_run, List.not_mem_nil, false_implies, DS.Interpretation.expr]
+    exact ⟨fun _ => ⟨Fin.elim0, fun i => i.elim0, fun i => i.elim0⟩, fun _ _ => trivial⟩
+  · simp [atom, atPoint]
+
+variable {xs : List Axiom} (sat : I.Satisfies fun a => a ∈ xs)
+
+include sat in
+private theorem universal_run (x : Obj) (p : ObjPropExpr) (c : WfIri) :
+    (universal xs p c).run (atPoint I x) = true ↔ I.expr (.allValuesFrom p (.cls c)) x := by
+  unfold universal
+  split
+  · rename_i h
+    rw [I.all_empty_iff_no_successor p (CardinalBoundsCheck.empty_sound sat h) x, ← minimum_run]
+    simp [neg]
+  · rw [implies_run, minimum_run, I.all_iff_if_successor p (.cls c) x]
+    simp [atom, atPoint]
+
+include sat in
 private theorem readExpr_run (x : Obj) (d : Nat) (c : ClassExpr)
-    (h : (readExpr d c).ok = true) :
-    (readExpr d c).run (atPoint I x) = true ↔ I.expr c x := by
+    (h : (readExpr xs d c).ok = true) :
+    (readExpr xs d c).run (atPoint I x) = true ↔ I.expr c x := by
   induction d generalizing c with
   | zero => contradiction
   | succ d ih =>
-    cases c <;> simp only [readExpr] at h ⊢ <;> try contradiction
+    cases c <;> (try simp only [readExpr] at h ⊢) <;> try contradiction
     · exact (namedClass_run I x _).trans (by rw [DS.Interpretation.expr])
     · simp only [meet, combine, List.all_eq_true, List.forall_mem_map] at h
       simp only [meet_run, List.forall_mem_map, DS.Interpretation.expr]
@@ -201,23 +248,42 @@ private theorem readExpr_run (x : Obj) (d : Nat) (c : ClassExpr)
       simp [neg]
     · simp [join_map_run, atom, atPoint, DS.Interpretation.expr]
 
-private theorem read_iff (a : Axiom) (h : (read a).ok = true) :
-    I.holds a ↔ ∀ x, (read a).run (atPoint I x) = true := by
+    · rename_i p c
+      cases c <;> simp only [readExpr] at h ⊢ <;> try contradiction
+      split at h <;> try contradiction
+      subst_vars
+      simpa only [if_true] using (minimum_run I x 1 p).trans (I.some_thing_iff_min_one p x).symm
+    · rename_i p c
+      cases c <;> simp only [readExpr] at h ⊢ <;> try contradiction
+      exact universal_run I sat x p _
+    · rename_i k p q
+      cases q <;> simp only [readExpr] at h ⊢ <;> try contradiction
+      exact minimum_run I x k p
+    · rename_i k p q
+      cases q <;> simp only [readExpr] at h ⊢ <;> try contradiction
+      simp only [neg, Bool.not_eq_true', ← Bool.not_eq_true, minimum_run, DS.Interpretation.expr]
+    · rename_i k p q
+      cases q <;> simp only [readExpr] at h ⊢ <;> try contradiction
+      simp [meet_run, neg, ← Bool.not_eq_true, minimum_run, DS.Interpretation.expr]
+
+include sat in
+private theorem read_iff (a : Axiom) (h : (read xs a).ok = true) :
+    I.holds a ↔ ∀ x, (read xs a).run (atPoint I x) = true := by
   cases a <;> simp only [read] at h ⊢ <;> try contradiction
   case subClassOf =>
     obtain ⟨hc, hd⟩ := (implies_ok _ _).mp h
-    simp only [DS.Interpretation.holds, implies_run, readExpr_run I _ _ _ hc, readExpr_run I _ _ _ hd]
+    simp only [DS.Interpretation.holds, implies_run, readExpr_run I sat _ _ _ hc, readExpr_run I sat _ _ _ hd]
   case equivalentClasses =>
     rw [uniform_ok, List.forall_mem_map] at h
     rw [I.equivalentClasses_iff_uniform]
     simp only [uniform_run, List.forall_mem_map]
     exact forall_congr' fun x => or_congr
-      (forall_congr' fun c => forall_congr' fun hc => (readExpr_run I x _ c (h c hc)).symm)
-      (forall_congr' fun c => forall_congr' fun hc => not_congr (readExpr_run I x _ c (h c hc)).symm)
+      (forall_congr' fun c => forall_congr' fun hc => (readExpr_run I sat x _ c (h c hc)).symm)
+      (forall_congr' fun c => forall_congr' fun hc => not_congr (readExpr_run I sat x _ c (h c hc)).symm)
   case classAssertion =>
     have hc := ((implies_ok _ _).mp h).2
     rw [I.classAssertion_iff_pointwise]
-    simp only [implies_run, readExpr_run I _ _ _ hc]
+    simp only [implies_run, readExpr_run I sat _ _ _ hc]
     simp [atom, atPoint]
   all_goals simp [DS.Interpretation.holds, meet_run]
 
@@ -229,7 +295,7 @@ theorem sound (v : DS.Vocabulary D) {xs ys : List Axiom} (h : check xs ys = true
   obtain ⟨ok, pass⟩ := valid_sound _ ((Bool.and_eq_true _ _).mp h).2
   have goals := ((implies_ok _ _).mp ok).2
   intro a ha
-  apply (read_iff J a (List.all_eq_true.mp goals _ (List.mem_map_of_mem ha))).mpr
+  apply (read_iff J sat a (List.all_eq_true.mp goals _ (List.mem_map_of_mem ha))).mpr
   intro x
   have test := (implies_run _ _ _).mp (pass (atPoint J x))
   refine (meet_run _ _).mp (test ?_) _ (List.mem_map_of_mem ha)
@@ -237,7 +303,7 @@ theorem sound (v : DS.Vocabulary D) {xs ys : List Axiom} (h : check xs ys = true
   intro p hp
   obtain ⟨mem, supported⟩ := List.mem_filter.mp hp
   obtain ⟨b, hb, rfl⟩ := List.mem_map.mp mem
-  exact (read_iff J b supported).mp (sat b hb) x
+  exact (read_iff J sat b supported).mp (sat b hb) x
 
 #print axioms sound
 

@@ -3,7 +3,7 @@ Model and countermodel controls for OWL 2 Direct Semantics §§2.3.7–2.5
 and Structural Specification §5.6.2. No search procedure or mapping
 from concrete documents is used.
 -/
-import L4Factoidal.OWL.DirectQueries
+import L4Factoidal.OWL.DirectQueryAnswers
 import L4Factoidal.OWL.DirectImportsModel
 
 namespace L4Factoidal.OWL.DS.ModelTests
@@ -164,6 +164,47 @@ theorem one_valuation :
     · exact absurd ha (by unfold interp; decide)
     · exact absurd hb (by unfold interp; decide)
 
+private def member : BCQ.Query 1 0 :=
+  ⟨fun a => a = .cls A (.var 0), ⟨[.cls A (.var 0)], by simp⟩⟩
+
+/-- Every model of A(_:b) has an A. A need not contain the denotation
+of any individual name. This interpretation sends all names to false
+and gives the anonymous individual the value true. -/
+theorem existence_without_tuple :
+    BCQ.Answer vocabulary (single (pos "b")) member ∧
+    ∀ t, ¬ member.answers vocabulary (single (pos "b")) t := by
+  constructor
+  · rintro o d J ⟨σ, h⟩
+    have ha : (J.reassign σ).holds (pos "b") := h _ rfl
+    rw [pos, Interpretation.holds, Interpretation.expr] at ha
+    refine ⟨fun _ => σ "b", Fin.elim0, ?_⟩
+    rintro _ (rfl : _ = BCQ.Atom.cls A (.var 0))
+    exact ha
+  · intro t ans
+    obtain ⟨σ,h⟩ := (member.answers_iff t _).mp ans Bool Unit interp
+      model_not_satisfaction.1
+    have ha : interp.cls A false := h _ rfl
+    exact absurd ha (by unfold interp; decide)
+
+/-- Every occurrence of the same variable uses the same name. -/
+theorem repeat_variable (t : BCQ.Tuple 1 0) :
+    ¬ (both (0 : Fin 1) 0).answers vocabulary (single (pos "b")) t := by
+  intro ans
+  apply one_valuation.2
+  refine BCQ.answer_of_tuple t ?_ ans Bool Unit interp model_not_satisfaction.1
+  rintro _ (rfl | rfl) <;> trivial
+
+theorem named_tuple (i : WfIri) :
+    member.answers vocabulary
+      (single (.classAssertion [] (.cls A) (.named i))) ⟨fun _ => i,Fin.elim0⟩ := by
+  intro o d J model
+  apply J.model_subset model
+  rintro _ ⟨a, (rfl : a = BCQ.Atom.cls A (.var 0)), rfl⟩
+  rfl
+
+#print axioms existence_without_tuple
+#print axioms repeat_variable
+#print axioms named_tuple
 #print axioms model_not_satisfaction
 #print axioms anonymous_renaming
 #print axioms shared_impossible

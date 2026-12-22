@@ -11,8 +11,10 @@ import L4Factoidal.OWL.BooleanCheck
 import L4Factoidal.OWL.IntegerFacetClashes
 import L4Factoidal.OWL.IntegerIntervalCheck
 import L4Factoidal.OWL.IntegerRangeCheck
+import L4Factoidal.OWL.IntegerRangeWitness
 import L4Factoidal.OWL.NumericWitness
 import L4Factoidal.OWL.StringCheck
+import L4Factoidal.OWL.StringDisjointCheck
 import L4Factoidal.OWL.PrimitiveClashes
 import L4Factoidal.OWL.PrimitiveWitness
 import L4Factoidal.OWL.PatternMap
@@ -26,7 +28,7 @@ open Struct
 
 inductive Evidence where
   | booleanModel | booleanConsequence
-  | numericModel | numericClash | numericConsequence
+  | numericModel | numericClash | numericConsequence | numericCountermodel
   | primitiveClash | primitiveModel | floatingClash
   | timeModel | timeClash | patternClash
   | stringClash | stringConsequence
@@ -36,14 +38,14 @@ inductive Evidence where
 def Evidence.answer : Evidence → Option Bool
   | .booleanModel | .booleanConsequence | .numericModel | .numericConsequence
   | .stringConsequence | .primitiveModel | .timeModel => some true
-  | .numericClash | .stringClash | .primitiveClash | .floatingClash | .timeClash | .patternClash => some false
+  | .numericClash | .numericCountermodel | .stringClash | .primitiveClash | .floatingClash | .timeClash | .patternClash => some false
   | .unknown => none
 
 variable {V : Type} {D : DS.DatatypeMap V}
 
 def Evidence.requires (D : DS.DatatypeMap V) : Evidence → Prop
   | .booleanModel | .booleanConsequence => ∃ e, BooleanSemantics.Agrees D e
-  | .numericModel | .numericClash | .numericConsequence => ∃ e, DS.Numeric.Agrees D e
+  | .numericModel | .numericClash | .numericConsequence | .numericCountermodel => ∃ e, DS.Numeric.Agrees D e
   | .stringClash | .stringConsequence => Nonempty (DS.Strings.Laws D)
   | .primitiveClash | .primitiveModel => DS.Primitive.Disjoint D
   | .floatingClash => ∃ e r, DS.Floating.Agrees D e r
@@ -71,7 +73,8 @@ def consistency (o : Ontology) : Evidence :=
   else if NumericClashes.check o.axioms || IntegerFacetClashes.check o.axioms then .numericClash
   else if StringCheck.clash o.axioms then .stringClash
   else if BooleanCheck.consistent o.axioms then .booleanModel
-  else if IntegerIntervalCheck.consistent o.axioms || NumericWitness.check o.axioms then .numericModel
+  else if IntegerIntervalCheck.consistent o.axioms || NumericWitness.check o.axioms ||
+      IntegerRangeWitness.consistent o.axioms then .numericModel
   else if PrimitiveClashes.check o.axioms then .primitiveClash
   else if PrimitiveWitness.check o.axioms then .primitiveModel
   else if FloatingClashes.check o.axioms || FloatingFacetCheck.check o.axioms then .floatingClash
@@ -84,9 +87,11 @@ def consistency (o : Ontology) : Evidence :=
 def entailment (p q : Ontology) : Evidence :=
   if !p.imports.isEmpty || !q.imports.isEmpty then .unknown
   else if BooleanCheck.follows p.axioms q.axioms then .booleanConsequence
-  else if StringCheck.follows p.axioms q.axioms then .stringConsequence
+  else if StringCheck.follows p.axioms q.axioms ||
+      StringDisjointCheck.check p.axioms q.axioms then .stringConsequence
   else if IntegerIntervalCheck.follows p.axioms q.axioms ||
       IntegerRangeCheck.check p.axioms q.axioms then .numericConsequence
+  else if IntegerRangeWitness.negative p.axioms q.axioms then .numericCountermodel
   else .unknown
 
 set_option maxHeartbeats 450000 in
@@ -114,9 +119,11 @@ theorem consistency_sound (v : DS.Vocabulary D) {o : Ontology} {b : Bool}
     · rename_i found
       obtain ⟨_, a⟩ := laws
       refine iff_of_true rfl ?_
-      rcases Bool.or_eq_true_iff.mp found with interval | witness
-      · exact IntegerIntervalCheck.consistent_sound v a interval
-      · exact NumericWitness.sound v a witness
+      rcases Bool.or_eq_true_iff.mp found with prior | range
+      · rcases Bool.or_eq_true_iff.mp prior with interval | witness
+        · exact IntegerIntervalCheck.consistent_sound v a interval
+        · exact NumericWitness.sound v a witness
+      · exact IntegerRangeWitness.consistent_sound v a range
     · exact iff_of_false (by decide) (PrimitiveClashes.sound v laws (by assumption))
     · exact iff_of_true rfl (PrimitiveWitness.sound v laws (by assumption))
     · rename_i found
@@ -148,14 +155,20 @@ theorem entailment_sound (v : DS.Vocabulary D) {p q : Ontology} {b : Bool}
     all_goals cases observed <;> cases h
     · obtain ⟨_, a⟩ := laws
       exact iff_of_true rfl (BooleanCheck.follows_sound v a (by assumption))
-    · obtain ⟨a⟩ := laws
-      exact iff_of_true rfl (StringCheck.follows_sound v a (by assumption))
+    · rename_i found
+      obtain ⟨a⟩ := laws
+      refine iff_of_true rfl ?_
+      rcases Bool.or_eq_true_iff.mp found with follows | disjoint
+      · exact StringCheck.follows_sound v a follows
+      · exact StringDisjointCheck.sound v a disjoint
     · rename_i found
       obtain ⟨_, a⟩ := laws
       refine iff_of_true rfl ?_
       rcases Bool.or_eq_true_iff.mp found with interval | range
       · exact IntegerIntervalCheck.follows_sound v a interval
       · exact IntegerRangeCheck.sound v a range
+    · obtain ⟨_, a⟩ := laws
+      exact iff_of_false (by decide) (IntegerRangeWitness.negative_sound v a (by assumption))
 
 private def external : Ontology := { imports := [⟨"urn:import", rfl⟩] }
 #guard consistency external == .unknown

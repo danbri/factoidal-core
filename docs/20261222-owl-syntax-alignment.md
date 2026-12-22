@@ -1,5 +1,9 @@
 # Comparing OWL 2 Direct readings, 22 December 2026
 
+The [successors and queries review](20261222-owl-successors-and-queries.md)
+updates these figures and the shared per-task table. The paired document
+comparisons are unchanged.
+
 The [previous review](20261222-owl-compatibility.md) gave separate totals
 for two readers. This review asks two more questions. How many distinct
 tasks have a matching answer in each normative syntax? Do the resulting

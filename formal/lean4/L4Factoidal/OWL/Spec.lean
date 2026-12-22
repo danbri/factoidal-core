@@ -13,6 +13,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   preserves consistency and entailment.
 * DirectBooleanClasses gives pointwise laws for class membership.
 * NumericRangeBounds relates integer ranges to data cardinality.
+* NumericEnumeration counts the distinct values of an integer injection.
+* DirectDistinctSuccessors gives lower bounds from pairwise inequality.
 * DirectCardinalBounds relates exact, lower and upper bounds on
   qualifying object successors.
 * DirectCountermodels states how to rule out all anonymous assignments
@@ -50,6 +52,7 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * MappingSpec relates an RDF graph to an ontology via includes,
   declarations, annotations, expression assignments and axiom matches.
   MappingFamily determines declaration scope across resolved RDF documents.
+  MappingHeaderFailure rules out derivations with no admissible header.
   MappingFamilySemantics relates their structural identities to DL,
   the three OWL 2 profiles and a shared Direct interpretation.
   MappingConformance specifies RDF/XML document and checker input
@@ -60,6 +63,11 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   in the functional-style syntax separately from ontology membership.
   ProfileIdentification relates normative documents to profile claims.
 * ConformanceSpec separates checker obligations and test validity.
+* ToolConformance covers publication, XSD references and recommendations
+  for query answer sets. DirectQueryAnswers relates substitution to the
+  model theory with a fixed answer tuple across all interpretations.
+* DirectSuccessorPath supplies shared witnesses for paths of arbitrary
+  finite length. DirectDataUniqueness characterises data functionality.
 * ConsistencyReduction proves the reduction to an entailment question.
 
 Each file states its scope. These are partial formal readings of the
@@ -73,6 +81,8 @@ import L4Factoidal.OWL.DirectSemantics
 import L4Factoidal.OWL.DirectConsequences
 import L4Factoidal.OWL.DirectBooleanClasses
 import L4Factoidal.OWL.NumericRangeBounds
+import L4Factoidal.OWL.NumericEnumeration
+import L4Factoidal.OWL.DirectDistinctSuccessors
 import L4Factoidal.OWL.DirectCardinalBounds
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.OWL.DirectEquivalenceChains
@@ -101,9 +111,14 @@ import L4Factoidal.OWL.RdfBased.Conditions
 import L4Factoidal.OWL.RLCollection
 import L4Factoidal.OWL.MappingSpec
 import L4Factoidal.OWL.MappingFamily
+import L4Factoidal.OWL.MappingHeaderFailure
 import L4Factoidal.OWL.MappingFamilySemantics
 import L4Factoidal.OWL.MappingConformance
 import L4Factoidal.OWL.MappingNamed
 import L4Factoidal.OWL.ProfileIdentification
 import L4Factoidal.OWL.ConformanceSpec
+import L4Factoidal.OWL.ToolConformance
+import L4Factoidal.OWL.DirectQueryAnswers
+import L4Factoidal.OWL.DirectSuccessorPath
+import L4Factoidal.OWL.DirectDataUniqueness
 import L4Factoidal.OWL.ConsistencyReduction

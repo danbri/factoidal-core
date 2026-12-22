@@ -128,6 +128,13 @@ targets=(
   L4Factoidal.OWL.CardinalBoundsCheckTests
   L4Factoidal.OWL.BooleanClassCheckTests
   L4Factoidal.OWL.IntegerRangeCheckTests
+  L4Factoidal.OWL.IntegerRangeWitnessTests
+  L4Factoidal.OWL.ObjectBoundClashTests
+  L4Factoidal.OWL.EdgeClashTests
+  L4Factoidal.OWL.MappingHeaderFailureTests
+  L4Factoidal.OWL.SuccessorPathCheckTests
+  L4Factoidal.OWL.StringDisjointCheckTests
+  L4Factoidal.OWL.ToolConformanceTests
   L4Factoidal.OWL.SuccessorCheckTests
   L4Factoidal.OWL.FiniteVerificationTests
   L4Factoidal.OWL.ImpliedClashTests
@@ -228,6 +235,9 @@ python3 ../../tools/owl-catalogue-audit.py --structural-log - <<<"$structural"
 
 lake env lean Harness/OwlDirectModelReview.lean
 
+# Check necessary conditions for mapping separately from reasoning scores.
+lake env lean Harness/OwlHeaderReview.lean
+
 # Per-document diagnostics are separate from DL reasoning scores.
 echo 'Checking OWL 2 RDF mapping on standalone and importing catalogue inputs'
 if ! mapping=$(lake env lean Harness/OwlMappingReview.lean); then
@@ -237,7 +247,7 @@ fi
 printf '%s\n' "$mapping"
 python3 ../../tools/owl-catalogue-audit.py --mapping-log - <<<"$mapping"
 python3 ../../tools/owl-family-audit.py --log - <<<"$mapping"
-python3 ../../tools/owl-witness-audit.py --log - --min-correct 239 --min-approved 214 \
+python3 ../../tools/owl-witness-audit.py --log - --min-correct 257 --min-approved 228 \
   --preserve ../../docs/test-results/owl-direct-witness-baseline.tsv <<<"$mapping"
 
 # Compare both serialisations for each paired case and role. The reviewed

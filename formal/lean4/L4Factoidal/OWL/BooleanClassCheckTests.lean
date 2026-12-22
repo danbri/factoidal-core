@@ -64,7 +64,45 @@ private def other : Axiom := .subClassOf [] c (.hasSelf (.prop u))
 #guard !check [] [.subClassOf [] bot (.union [top,.hasSelf (.prop v)])]
 #guard !check [] [.subClassOf [] bot (.complement (.complement (.complement
   (.complement (.complement (.complement (.complement (.complement c))))))))]
-#guard !check [] [.subClassOf [] bot (.oneOf [a,b,x,.anon "1",.anon "2",.anon "3",.anon "4",.anon "5"])]
+#guard !check [] [.subClassOf [] bot (.oneOf [a,b,x,.anon "1",.anon "2",.anon "3",.anon "4",.anon "5",
+  .anon "6",.anon "7",.anon "8",.anon "9"])]
 #guard !check (List.replicate 128 decl) [decl]
+
+-- Vacuity, cardinality and direction. A qualified zero excludes only
+-- qualifying successors. A lower bound does not identify a successor.
+private def p := ObjPropExpr.prop u
+private def r := ObjPropExpr.inverse u
+private def existsP := ClassExpr.someValuesFrom p top
+private def zeroP := ClassExpr.maxCard 0 p none
+private def allP := ClassExpr.allValuesFrom p e
+
+#guard check [] [.equivalentClasses [] [existsP, .minCard 1 p none, .complement zeroP]]
+#guard check [] [.equivalentClasses [] [zeroP, .exactCard 0 p none, .allValuesFrom p bot]]
+#guard check [] [.equivalentClasses [] [.exactCard 8 r none,
+  .intersection [.minCard 8 r none,.maxCard 8 r none]]]
+#guard check [] [.subClassOf [] zeroP allP]
+#guard check [.classAssertion [] zeroP a] [.classAssertion [] allP a]
+#guard !check [.classAssertion [] zeroP a] [.classAssertion [] allP b]
+#guard !check [] [.subClassOf [] allP zeroP]
+#guard !check [] [.subClassOf [] zeroP (.allValuesFrom r e)]
+#guard !check [] [.subClassOf [] (.maxCard 0 p (some c)) allP]
+#guard !check [] [.subClassOf [] existsP (.someValuesFrom p c)]
+#guard !check [] [.subClassOf [] (.exactCard 1 p none) (.exactCard 1 r none)]
+
+-- I5.2 uses an ordinary class as a filler. It is empty in every
+-- satisfying interpretation only with both conflicting bounds.
+private def lo := Axiom.subClassOf [] e (.minCard 1 r none)
+private def hi := Axiom.subClassOf [] e (.maxCard 0 r none)
+private def names : List Axiom :=
+  [.equivalentClasses [] [c,existsP], .equivalentClasses [] [d,allP]]
+private def dual := Axiom.equivalentClasses [] [d,.complement c]
+
+#guard check (lo :: hi :: names) [dual]
+#guard check (hi :: lo :: names.reverse ++ names) [dual]
+#guard !check names [dual]
+#guard !check (hi :: names) [dual]
+#guard !check (lo :: names) [dual]
+#guard !check (.subClassOf [] e zeroP :: lo :: names) [dual]
+#guard !check (.classAssertion [] (.complement e) a :: names) [dual]
 
 end L4Factoidal.OWL.BooleanClassCheck.Tests

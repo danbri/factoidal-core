@@ -104,12 +104,20 @@ class Witness(unittest.TestCase):
         self.assertEqual(report['unknownByStage'], {'input': 1, 'reasoning': 403})
 
     def test_positive_evidence(self):
-        for checker in ('CardinalBoundsCheck', 'BooleanClassCheck'):
+        for checker in ('CardinalBoundsCheck', 'BooleanClassCheck', 'SuccessorPathCheck'):
             evidence = PREFIX + checker + '.check'
             self.assertFalse(self.change(3, evidence=evidence)['errors'])
             self.assertTrue(self.change(3, evidence=evidence, objects=2)['errors'])
             self.assertTrue(self.change(3, evidence=evidence, answer=False)['errors'])
             self.assertTrue(self.change(0, evidence=evidence, objects=None)['errors'])
+
+    def test_inconsistency_evidence(self):
+        for checker in ('ObjectBoundClash', 'EdgeClash'):
+            evidence = PREFIX + checker + '.check'
+            self.assertFalse(self.change(2, evidence=evidence)['errors'])
+            self.assertTrue(self.change(2, evidence=evidence, objects=1)['errors'])
+            self.assertTrue(self.change(2, evidence=evidence, answer=True)['errors'])
+            self.assertTrue(self.change(1, evidence=evidence, objects=None)['errors'])
 
     def test_configuration(self):
         self.assertEqual(self.review()['config'], audit['CONFIG'])

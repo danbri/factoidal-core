@@ -1,6 +1,12 @@
 # Independent specifications and their clients, 22 December 2026
 
-The subsequent OWL work brings the independent inventory from 142
+The [OWL successor and query proofs](20261222-owl-successors-and-queries.md)
+bring the independent inventory to 155. The seven additions cover
+distinct successors, paths, data uniqueness, integer enumerations,
+header failure, query substitution and tool conformance. The existing
+59 exceptions remain outside the independent specifications.
+
+The earlier OWL work brought the independent inventory from 142
 to 148 modules. Six additions cover the logical projection of structural
 axioms, the input roles of a reasoning task, n-ary equivalences,
 pointwise Boolean class laws, object cardinalities and integer covers.

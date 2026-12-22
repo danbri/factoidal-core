@@ -53,6 +53,45 @@ theorem complement_union_iff (cs : List ClassExpr) (x : Obj) :
       I.expr (.intersection (cs.map ClassExpr.complement)) x := by
   simp [expr]
 
+/-- The existential restriction with universal filler tests non-emptiness
+of the successor set. A single witness suffices even in an infinite domain. -/
+theorem some_thing_iff_min_one (p : ObjPropExpr) (x : Obj) :
+    I.expr (.someValuesFrom p (.cls DS.thing)) x ↔ I.expr (.minCard 1 p none) x := by
+  simp [expr, I.thing]
+  constructor
+  · rintro ⟨y, hy⟩
+    exact ⟨fun _ => y, fun _ _ _ => Subsingleton.elim _ _, fun _ => hy⟩
+  · rintro ⟨f, _, h⟩
+    exact ⟨f 0, h 0⟩
+
+/-- A universal restriction is vacuous at a point with no successors.
+This holds for arbitrary fillers, including ones with anonymous names. -/
+theorem all_iff_if_successor (p : ObjPropExpr) (c : ClassExpr) (x : Obj) :
+    I.expr (.allValuesFrom p c) x ↔
+      (I.expr (.minCard 1 p none) x → I.expr (.allValuesFrom p c) x) := by
+  rw [← I.some_thing_iff_min_one]
+  simp only [expr, I.thing, and_true]
+  constructor
+  · exact fun h _ => h
+  · intro h y edge
+    exact h ⟨y, edge⟩ y edge
+
+/-- For a filler known to be empty throughout this interpretation, the
+converse holds too. Emptiness only at the source would be insufficient. -/
+theorem all_empty_iff_no_successor (p : ObjPropExpr) {c : ClassExpr}
+    (empty : ∀ y, ¬ I.expr c y) (x : Obj) :
+    I.expr (.allValuesFrom p c) x ↔ ¬ I.expr (.minCard 1 p none) x := by
+  rw [← I.some_thing_iff_min_one]
+  simp only [expr, I.thing, and_true]
+  constructor
+  · rintro h ⟨y, edge⟩
+    exact empty y (h y edge)
+  · intro h y edge
+    exact (h ⟨y, edge⟩).elim
+
+#print axioms some_thing_iff_min_one
+#print axioms all_iff_if_successor
+#print axioms all_empty_iff_no_successor
 #print axioms equivalentClasses_iff_uniform
 #print axioms classAssertion_iff_pointwise
 #print axioms oneOf_iff_union

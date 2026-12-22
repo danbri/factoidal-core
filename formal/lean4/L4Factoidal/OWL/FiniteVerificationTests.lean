@@ -60,6 +60,21 @@ private def seeded : List Axiom :=
 #guard (Finite.search {maxBits := 0}
   (.classAssertion [] (.complement (.cls b)) (.named i) :: seeded) none).isNone
 
+-- Universal restrictions are true when the proposed property is empty.
+-- Propagate their truth through an intersection, then verify from scratch.
+private def throughUniversal : List Axiom :=
+  [.equivalentClasses [] [.cls a,.allValuesFrom (.prop p) (.cls DS.nothing)],
+   .equivalentClasses [] [.cls b,.intersection [.cls a,.cls DS.thing]],
+   .negativeObjectPropertyAssertion [] (.prop p) (.named i) (.named j)]
+#guard answer throughUniversal none {maxBits := 0} == some (true,some 1)
+#guard answer throughUniversal.reverse none {maxBits := 0} == some (true,some 1)
+-- Denying one edge leaves room for a self-loop when i and j differ.
+-- Excluding all successors instead forces membership of both classes.
+private def outside := Axiom.classAssertion [] (.complement (.cls b)) (.named i)
+private def noEdges := Axiom.classAssertion [] (.maxCard 0 (.prop p) none) (.named i)
+#guard answer (outside :: throughUniversal) none {maxBits := 0} == some (true,some 2)
+#guard (Finite.search {maxBits := 0} (noEdges :: outside :: throughUniversal) none).isNone
+
 -- Every supplied witness can be checked without the producer.
 private def one : Finite.Model 0 := {}
 private def two : Finite.Model 1 where

@@ -24,7 +24,7 @@ PREFIX = 'L4Factoidal.OWL.'
 CONFIG = dict(edition='2012', language='DL', semantics='DIRECT', syntax='RDFXML',
               support='partial', maxAxioms=128, maxBits=6, maxAssignments=256,
               maxDepth=6, maxChainLength=64, objectSizes=[1, 2, 3, 4],
-              booleanClass=dict(maxDepth=8, maxAxioms=128, maxOccurrences=128, maxAtoms=7))
+              booleanClass=dict(maxDepth=8, maxAxioms=128, maxOccurrences=128, maxAtoms=11))
 MODEL = PREFIX + 'Finite.model'
 COUNTERMODEL = PREFIX + 'Finite.countermodel'
 CONSISTENCY = ('ConsistencyTest', 'InconsistencyTest')
@@ -38,7 +38,10 @@ EVIDENCE = {
     PREFIX + 'RangeCheck.check': (ENTAILMENT, True),
     PREFIX + 'BooleanClassCheck.check': (ENTAILMENT, True),
     PREFIX + 'CardinalBoundsCheck.check': (ENTAILMENT, True),
+    PREFIX + 'SuccessorPathCheck.check': (ENTAILMENT, True),
     PREFIX + 'SuccessorCheck.check': (ENTAILMENT, True),
+    PREFIX + 'EdgeClash.check': (CONSISTENCY, False),
+    PREFIX + 'ObjectBoundClash.check': (CONSISTENCY, False),
     PREFIX + 'SelfClash.check': (CONSISTENCY, False),
 }
 # See docs/20261214-owl-direct-909.md. Never change the expected polarity.

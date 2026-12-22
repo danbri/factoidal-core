@@ -466,12 +466,12 @@ def _certificates():
             ('time-instants', 'time', ('Model', 'Clash')),
             ('reference-floating', 'floating', ('Clash',)),
             ('disjoint-families', 'primitive', ('Model', 'Clash')),
-            ('real-family', 'numeric', ('Model', 'Clash', 'Consequence')),
+            ('real-family', 'numeric', ('Model', 'Clash', 'Consequence', 'Countermodel')),
             ('boolean', 'boolean', ('Model', 'Consequence')),
             ('string-plain', 'string', ('Clash', 'Consequence'))):
         for kind in tasks:
             task = {'Model': 'ConsistencyTest', 'Clash': 'InconsistencyTest',
-                    'Consequence': 'PositiveEntailmentTest'}[kind]
+                    'Consequence': 'PositiveEntailmentTest', 'Countermodel': 'NegativeEntailmentTest'}[kind]
             certificates[conditional + name + kind] = task, required
     return general, conditional, certificates
 

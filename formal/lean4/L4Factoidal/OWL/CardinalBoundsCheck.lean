@@ -196,6 +196,19 @@ private theorem goal_sound (sat : I.Satisfies fun a => a ∈ xs)
     exact ⟨follows_sound sat (h a ha b hb), follows_sound sat (h b hb a ha)⟩
   all_goals first | exact True.intro | contradiction
 
+/-- Empty in the *same* interpretation and anonymous assignment as the
+premises. This can be used under another restriction, at every successor. -/
+def empty (xs : List Axiom) (c : ClassExpr) : Bool :=
+  follows xs c (.cls DS.nothing)
+
+theorem empty_sound (sat : I.Satisfies fun a => a ∈ xs) {c : ClassExpr}
+    (h : empty xs c = true) : ∀ y, ¬ I.expr c y := by
+  intro y mem
+  have no : I.expr (.cls DS.nothing) y := follows_sound sat h mem
+  rw [DS.Interpretation.expr] at no
+  exact I.nothing y no
+
+#print axioms empty_sound
 theorem sound (v : DS.Vocabulary D) {xs ys : List Axiom} (h : check xs ys = true) :
     DS.Entails v (fun a => a ∈ xs) (fun a => a ∈ ys) := by
   apply (DS.entails_iff_satisfaction v ..).mpr

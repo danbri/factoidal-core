@@ -88,6 +88,20 @@ class StructuralCatalogue(unittest.TestCase):
                 altered[i] = altered[i].replace('DatatypeCheck.Evidence.numericClash', forged)
                 self.assertIn('Wrong structural evidence', self.errors([*altered, summary]))
 
+    def test_numeric_countermodels_require_negative_entailment(self):
+        for task in ('NegativeEntailmentTest', 'PositiveEntailmentTest', 'InconsistencyTest'):
+            lines = self.lines.copy()
+            i = next(i for i, line in enumerate(lines) if f' {task} ' in line)
+            lines[i] = lines[i].replace('StructuralCheck.Evidence.unknown',
+                                        'DatatypeCheck.Evidence.numericCountermodel')
+            summary = 'OWL structural examples 1/103, 102 unknown, 0 wrong'
+            if task == 'NegativeEntailmentTest':
+                report = audit['reconcile_structural'](self.census, '\n'.join([*lines, summary]))
+                self.assertEqual(report['errors'], [])
+                self.assertEqual(report['correctByRequiredMap'], {'real-family': 1})
+            else:
+                self.assertIn('Wrong structural evidence', self.errors([*lines, summary]))
+
     def test_time_evidence_is_polarity_specific(self):
         lines = self.lines.copy()
         for task, kind in [('ConsistencyTest', 'Model'), ('InconsistencyTest', 'Clash')]:

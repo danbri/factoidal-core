@@ -43,11 +43,19 @@ def interpretation : Interpretation v Individual (Option V) where
 private def vacant : ObjPropExpr → Bool
   | .prop p | .inverse p => p != topObject
 
-private def emptyClass : ClassExpr → Bool
+private def emptyPart : ClassExpr → Bool
   | .cls c => c != thing
   | .someValuesFrom p _ | .hasSelf p | .hasValue p _ => vacant p
+  | .dataSomeValuesFrom ds _ => ds.any (· != topData)
   | .dataHasValue d _ => d != topData
   | _ => false
+
+-- One empty conjunct suffices independently of the other descriptions.
+-- For unions every operand must be empty in the proposed interpretation.
+private def emptyClass : ClassExpr → Bool
+  | .intersection cs => cs.any emptyPart
+  | .union cs => cs.all emptyPart
+  | c => emptyPart c
 
 private def fullClass : ClassExpr → Bool
   | .cls c => c == thing
@@ -106,9 +114,9 @@ private theorem no_path {ps : List ObjPropExpr} (h : ps.any vacant = true) (x y 
     · exact no_edge v hp _ _ edge
     · exact ih hs z path
 
-private theorem empty_class {c : ClassExpr} (h : emptyClass c = true) (x : Individual) :
+private theorem empty_part {c : ClassExpr} (h : emptyPart c = true) (x : Individual) :
     ¬ (interpretation v).expr c x := by
-  cases c <;> simp only [emptyClass] at h <;> try contradiction
+  cases c <;> simp only [emptyPart] at h <;> try contradiction
   · rw [Interpretation.expr]
     exact bne_iff_ne.mp h
   · rw [Interpretation.expr]
@@ -119,7 +127,23 @@ private theorem empty_class {c : ClassExpr} (h : emptyClass c = true) (x : Indiv
   · rw [Interpretation.expr]
     exact no_edge v h _ _
   · rw [Interpretation.expr]
+    rintro ⟨d, rfl, y, edge, _⟩
+    have ne : d ≠ topData := by simpa using h
+    exact ne edge
+  · rw [Interpretation.expr]
     exact bne_iff_ne.mp h
+
+private theorem empty_class {c : ClassExpr} (h : emptyClass c = true) (x : Individual) :
+    ¬ (interpretation v).expr c x := by
+  unfold emptyClass at h
+  split at h
+  · obtain ⟨d, hd, ok⟩ := List.any_eq_true.mp h
+    rw [Interpretation.expr]
+    exact fun all => empty_part v ok x (all d hd)
+  · rw [Interpretation.expr]
+    rintro ⟨d, hd, mem⟩
+    exact empty_part v (List.all_eq_true.mp h d hd) x mem
+  · exact empty_part v h x
 
 private theorem full_class {c : ClassExpr} (h : fullClass c = true) (x : Individual) :
     (interpretation v).expr c x := by
@@ -230,6 +254,14 @@ private def i := Individual.named ⟨"urn:person", rfl⟩
 #guard !check [.subClassOf [] (.cls thing) (.cls nothing)]
 -- An ordinary named class could have members in another model.
 #guard !check [.classAssertion [] (.cls c) i]
+private def someData := ClassExpr.dataSomeValuesFrom [p] (.datatype rdfsLiteral)
+#guard check [.equivalentClasses [] [.cls c, .intersection [.cls thing, someData]]]
+#guard check [.equivalentClasses [] [.cls c, .intersection [.cls c,
+  .dataSomeValuesFrom [topData] (.datatype rdfsLiteral)]]]
+#guard !check [.equivalentClasses [] [.cls c, .intersection [.cls thing,
+  .dataSomeValuesFrom [topData] (.datatype rdfsLiteral)]]]
+#guard check [.equivalentClasses [] [.cls c, .union [.cls nothing, someData]]]
+#guard !check [.equivalentClasses [] [.cls c, .union [.cls thing, someData]]]
 end Controls
 
 end L4Factoidal.OWL.EmptyWitness
