@@ -10,9 +10,9 @@ mapping, facet arguments and restriction extensions. The earlier
 `Time.witness` has just 23 of the names. It remains available for
 clients of that fragment.
 
-**A datatype map alone supplies no RDF-Based model.** Existence of an
-interpretation satisfying all the RDF, RDFS and OWL tables together
-with these meanings remains open. No standard conformance score changes.
+The [expanded interpretation](20261222-owl-rdf-expanded-model.md)
+now satisfies the RDF, RDFS and OWL tables simultaneously with these
+meanings, assuming two legal XML forms and the required vocabulary.
 The [example model](20261222-owl-rdf-infinite-model.md) has deliberately
 different meanings, and Lean now proves exactly why that interpretation
 cannot realise even a single standard real-family entry.
@@ -191,13 +191,13 @@ under both readings and tuple settings, but its
 [aliased minimum bounds](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/ReferenceTests.lean)
 preclude standard numeric meanings.
 
-The next model obligation is to construct a resource interpretation
-and active-value embedding satisfying `Basis.Laws` for the joint map.
-It must preserve the distinct facet properties and realise overlapping
-and disjoint value spaces at once. This remains necessary before
-counting any of the earlier example models as standard witnesses.
+[Expanded.Existence](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/Expanded/Existence.lean)
+discharges the remaining basis and table obligations. It preserves
+distinct facet properties and realises overlapping and disjoint value
+spaces together. See the [model and replay](20261222-owl-rdf-expanded-model.md)
+for the new evidence and its external assumptions.
 
-## Reproduction
+## Original map checks before the expanded model
 
 From `formal/lean4` the focused new targets are
 

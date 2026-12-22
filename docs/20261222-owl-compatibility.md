@@ -11,22 +11,24 @@ See also the [input conditions](20261222-owl-input-conditions.md),
 [rule transfer and its limits](20261222-owl-rdf-rule-transfer.md)
 and [2004 RDF-compatible DL findings](20261222-owl-2004-rdf-compatible.md).
 
-Separately, the [RDF-Based review](20261222-owl-rdf-rule-transfer.md)
-establishes 89 entailments and 30 inconsistencies in 699 tasks under
-the parameterised OWL 2 interpretation conditions. It leaves 580
-unresolved, including every consistency and negative entailment task.
-Its proofs apply with or without tuple support. The Direct and
-RDF-Based selections overlap and use different semantics.
+The [RDF-Based review with the joint datatype map](20261222-owl-rdf-expanded-model.md)
+matches **195 of 699 tasks**. Four positive entailment expectations
+have countermodels under the formalised conditions. The other 500
+tasks are unresolved. Of 500 Approved tasks, 143 match, one disagrees
+and 356 are unresolved. The [rule proofs](20261222-owl-rdf-rule-transfer.md)
+supply 89 entailments and 30 inconsistencies. The model construction
+adds 74 consistencies and two negative entailments. Its parameters
+include external standards for XML, strings and IRIs. The other model
+review with substitute datatype meanings contributes no credit.
+Direct and RDF-Based tasks overlap and use different semantics.
 
-A [separate check of eight paired expectations](20261222-owl-rdf-name-models.md)
-found three Approved cases, four Proposed cases and one Extracredit
-case with incompatible answers under the formalised normative
-RDF-Based semantics.
-This holds at any fixed map with just the standard datatype names.
-The conflict concerns the existence of nonempty RDF lists. All sixteen
-individual results remain unknown. An example run with substitute
-datatype meanings has its own 699-row report. None of its 76 matches
-or four disagreements changes the standard scores.
+The [eight paired expectations](20261222-owl-rdf-name-models.md)
+require both consistency and entailment of a nonempty list. Under
+the formalised normative RDF-Based clauses at a fixed standard-only
+map those answers cannot both hold. In four pairs the joint replay
+now demonstrates which answer differs. The Approved disagreement is
+`WebOnt-I5.5-005`. The additional comprehension conditions invoked
+in its test description are informative.
 
 The [shared datatype map](20261222-owl-rdf-datatype-models.md)
 includes all 33 OWL 2 names relative to external syntax and pattern

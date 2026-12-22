@@ -6,6 +6,7 @@ import json
 import tempfile
 import runpy
 import subprocess
+import sys
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -207,6 +208,111 @@ class RdfRuleCatalogue(unittest.TestCase):
             fields[3:5] = ['correct', 'implication']
             lines[n] = '\t'.join(fields)
             self.assertTrue(self.review(lines)['errors'])
+
+
+class RdfJointCatalogue(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.census = audit['audit'](audit['DEFAULT'])
+        cls.folder = Path(__file__).resolve().parents[1] / 'docs/test-results'
+        cls.rules = (cls.folder / 'owl-rdf-rule-transfer.tsv').read_text(encoding='utf-8')
+        cls.examples = (cls.folder / 'owl-rdf-example-models.tsv').read_text(encoding='utf-8')
+        cls.joint = (cls.folder / 'owl-rdf-joint-models.tsv').read_text(encoding='utf-8')
+        # Controlled responses on real task keys, without inheriting
+        # any proofs from the rule or substitute-map replay.
+        wanted = {
+            ('ConsistencyTest', 'Approved'): ('joint', 'joint model'),
+            ('NegativeEntailmentTest', 'Proposed'): ('joint', 'joint countermodel'),
+            ('InconsistencyTest', 'Proposed'): ('disagreement', 'joint model'),
+            ('PositiveEntailmentTest', 'Approved'): ('disagreement', 'joint countermodel'),
+        }
+        lines = cls.rules.splitlines()
+        cls.conflict = next(i for i, line in enumerate(lines)
+                            if '\tPositiveEntailmentTest\tApproved\tcorrect\t' in line)
+        for i in range(1, len(lines)):
+            fields = lines[i].split('\t')
+            if fields[3] == 'correct':
+                fields[3:5] = ['unknown', 'no evidence']
+            elif fields[4] == 'no evidence' and tuple(fields[1:3]) in wanted:
+                fields[3:5] = wanted.pop(tuple(fields[1:3]))
+            lines[i] = '\t'.join(fields)
+        cls.lines = lines
+        cls.table = '\n'.join(lines)
+
+    def test_joint_polarity_and_provenance(self):
+        check = audit['reconcile_rdf_rules']
+        result = check(self.census, self.table, joint=True)
+        self.assertEqual(result['errors'], [])
+        self.assertTrue(result['jointMap'])
+        self.assertFalse(result['exampleMap'])
+        self.assertEqual(result['rdfOutcomes'], dict(joint=2, disagreement=2, unknown=695))
+        self.assertEqual(result['rdfEvidence']['joint model'], 2)
+        self.assertEqual(result['rdfEvidence']['joint countermodel'], 2)
+        self.assertTrue(check(self.census, self.table)['errors'])
+        self.assertTrue(check(self.census, self.table, examples=True)['errors'])
+        with self.assertRaises(ValueError):
+            check(self.census, self.table, examples=True, joint=True)
+        for forged in [self.rules, self.examples, self.table.replace('\tjoint\t', '\texample\t', 1),
+                       self.table.replace('joint model', 'example model', 1),
+                       self.table.replace('joint countermodel', 'example countermodel', 1),
+                       self.table.replace('\tjoint\t', '\tdisagreement\t', 1),
+                       self.table.replace('\tdisagreement\t', '\tjoint\t', 1),
+                       self.table.replace('joint model', 'joint countermodel', 1),
+                       self.table.replace('disagreement\tjoint countermodel', 'disagreement\tjoint model', 1),
+                       self.table.replace('\tApproved\t', '\tProposed\t', 1),
+                       self.table.replace('no normative RDF/XML', 'no evidence', 1)]:
+            self.assertTrue(check(self.census, forged, joint=True)['errors'])
+
+    def test_combined_counts(self):
+        lines = self.joint.splitlines()
+        reversed_rows = '\n'.join([lines[0], *reversed(lines[1:])])
+        report = audit['reconcile_rdf_combined'](self.census, self.rules, reversed_rows)
+        self.assertEqual(report['errors'], [])
+        self.assertEqual(report['rdfCombined'], dict(
+            all=dict(total=699, rules=119, joint=76, intersection=0, matches=195,
+                     disagreements=4, unknown=500),
+            approved=dict(total=500, rules=96, joint=47, intersection=0, matches=143,
+                          disagreements=1, unknown=356)))
+        self.assertEqual(report['rules']['rdfOutcomes']['correct'], 119)
+        self.assertEqual(report['joint']['rdfEvidence']['joint model'], 74)
+        self.assertEqual(report['joint']['rdfEvidence']['joint countermodel'], 6)
+
+    def test_combined_requires_compatible_replays(self):
+        conflict = self.lines.copy()
+        conflict[self.conflict] = conflict[self.conflict].replace(
+            'unknown\tno evidence', 'disagreement\tjoint countermodel')
+        # Each replay in isolation has the right polarity, but the
+        # same task cannot have both a proof and a countermodel.
+        conflict = '\n'.join(conflict)
+        self.assertFalse(audit['reconcile_rdf_rules'](self.census, conflict, joint=True)['errors'])
+        for bad, message in [(conflict, 'Conflicting RDF-Based'),
+                             (self.table.replace('premise parse', 'no evidence', 1), 'input diagnostics'),
+                             (self.examples, 'joint replay'), (self.rules, 'joint replay'),
+                             (self.table + '\n' + self.lines[1], 'duplicate RDF-Based')]:
+            with self.subTest(message=message):
+                result = audit['reconcile_rdf_combined'](self.census, self.rules, bad)
+                self.assertIn(message, '\n'.join(result['errors']))
+                self.assertNotIn('rdfCombined', result)
+
+    def test_joint_command_line(self):
+        command = [sys.executable, '-B', str(Path(__file__).with_name('owl-catalogue-audit.py')),
+                   '--rdf-joint-table', '-']
+        for args, code in [
+                (['--json'], 0),
+                (['--rdf-rule-table', self.folder / 'owl-rdf-rule-transfer.tsv'], 0),
+                (['--rdf-example-table', self.folder / 'owl-rdf-example-models.tsv'], 2),
+                (['--rdf-rule-table', '-'], 2)]:
+            with self.subTest(args=args):
+                proc = subprocess.run(command + args, input=self.joint, capture_output=True, text=True)
+                self.assertEqual(proc.returncode, code, proc.stderr)
+                if '--json' in args:
+                    report = json.loads(proc.stdout)
+                    self.assertTrue(report['jointMap'])
+                    self.assertEqual(report['rdfOutcomes'], dict(joint=76, disagreement=4, unknown=619))
+                elif code == 0:
+                    self.assertIn('195 distinct matches, 4 disagreements, 500 unknown', proc.stdout)
+                    self.assertIn('143 distinct matches, 1 disagreement, 356 unknown', proc.stdout)
+                    self.assertIn('Approved WebOnt-I5.5-005 PositiveEntailmentTest', proc.stdout)
 
 
 class StructuralCatalogue(unittest.TestCase):

@@ -193,15 +193,14 @@ are equivalent.
 3. For a fixed goal requiring an `rdf:first` edge, the premise fails
    to entail that goal.
 
-This isolates one common obligation. We still need a model of the
-empty collection for the external W3C meanings, as well as the input
-syntax obligations. A proof for a substitute meaning cannot fill
-that gap. A [further reduction](20261222-owl-rdf-datatype-models.md#from-a-map-to-a-model)
-now constructs the literal assignment and the number, tuple and
-facet parameters. It leaves the resource interpretation, embedding
-and table laws to be exhibited for the shared datatype map.
+The [basis reduction](20261222-owl-rdf-datatype-models.md#from-a-map-to-a-model)
+constructs the literal assignment and the number, tuple and facet
+parameters. The [expanded interpretation](20261222-owl-rdf-expanded-model.md)
+now supplies the resource interpretation, embedding and table laws
+for the shared datatype map. Its graph checks retain the syntax
+obligations.
 
-## Catalogue replay
+## Earlier rule and substitute-map replays
 
 The normative [rule table](test-results/owl-rdf-rule-transfer.tsv)
 retains 89 proved positive entailments and 30 proved inconsistencies

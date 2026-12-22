@@ -15,8 +15,10 @@ and labelled scores from --profile-id all.rdf.
 Use --structural-log PATH to check the independent Functional-Style Syntax
 run by case IRI and task. Use --mapping-log PATH to check the standalone
 RDF/XML readers and mapped Direct DL results. Use --rdf-rule-table PATH
-for the RDF-Based resource evidence TSV, or --rdf-example-table PATH
-for model witnesses under substitute meanings. Use - for standard input.
+for RDF-Based rule evidence or --rdf-joint-table PATH for witnesses at
+the joint datatype map. Supply both for a count by distinct task. Use
+--rdf-example-table PATH separately for model witnesses under substitute
+meanings. Use - for standard input.
 """
 import argparse
 import json
@@ -478,22 +480,24 @@ def _certificates():
     return general, conditional, certificates
 
 
-def reconcile_rdf_rules(census, table, *, examples=False):
+def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
     """Check task identity, outcome polarity and syntax against the independent census."""
+    if examples and joint:
+        raise ValueError('Example and joint datatype maps require separate replays')
     expected = {(iri, task): c for iri, c in census['cases'].items()
                 if 'RDF-BASED' in c['semantics'] for task in c['units']}
-    label = 'example' if examples else 'correct'
+    label = 'joint' if joint else 'example' if examples else 'correct'
     allowed = {
-        'ConsistencyTest': {'example model'},
-        'NegativeEntailmentTest': {'example countermodel'},
-    } if examples else {
+        'ConsistencyTest': {label + ' model'},
+        'NegativeEntailmentTest': {label + ' countermodel'},
+    } if examples or joint else {
         'PositiveEntailmentTest': {'shared restriction', 'resource rules', 'implication'},
         'InconsistencyTest': {'universal enumeration', 'RL clash', 'impossible body'},
     }
     contrary = {
-        'InconsistencyTest': {'example model'},
-        'PositiveEntailmentTest': {'example countermodel'},
-    } if examples else {}
+        'InconsistencyTest': {label + ' model'},
+        'PositiveEntailmentTest': {label + ' countermodel'},
+    } if examples or joint else {}
     unknown = {'no evidence', 'no normative RDF/XML', 'import context', 'non-resource term',
                'missing premise', 'premise parse', 'missing target', 'target parse'}
     errors, units, seen = list(census['errors']), [], set()
@@ -525,9 +529,58 @@ def reconcile_rdf_rules(census, table, *, examples=False):
         units.append(dict(zip(header.split('\t'), fields)))
     for key in sorted(expected.keys() - seen):
         errors.append(f'Missing RDF-Based unit {key}')
-    return dict(errors=errors, units=units, exampleMap=examples,
-                rdfEvidence=Counter(u['evidence'] for u in units),
-                rdfOutcomes=Counter(u['outcome'] for u in units))
+    report = dict(errors=errors, units=units, exampleMap=examples,
+                  rdfEvidence=Counter(u['evidence'] for u in units),
+                  rdfOutcomes=Counter(u['outcome'] for u in units))
+    if joint:
+        report['jointMap'] = True
+    return report
+
+
+def reconcile_rdf_combined(census, rule_table, joint_table):
+    """Keep each replay intact. Only count a validated pair of compatible tables."""
+    rules = reconcile_rdf_rules(census, rule_table)
+    joint = reconcile_rdf_rules(census, joint_table, joint=True)
+    errors = [f'{source} replay: {error}' for source, replay in [('rule', rules), ('joint', joint)]
+              for error in replay['errors']]
+    report = dict(errors=errors, rules=rules, joint=joint)
+    if errors:
+        return report
+
+    def by_task(replay):
+        return {(u['iri'], u['type']): u for u in replay['units']}
+
+    def obstacle(unit):
+        # Both replays use the same reader and resource filter. Only
+        # 'no evidence' depends on the individual proof method.
+        if unit['outcome'] == 'unknown' and unit['evidence'] != 'no evidence':
+            return unit['evidence']
+        return None
+
+    left, right = by_task(rules), by_task(joint)
+    for key, one in left.items():
+        two = right[key]
+        if obstacle(one) != obstacle(two):
+            errors.append(f'Different RDF-Based input diagnostics for {key}')
+        # A successful rule proves inconsistency or entailment. A
+        # model on that exact task would prove the opposite.
+        if one['outcome'] == 'correct' and two['outcome'] == 'disagreement':
+            errors.append(f'Conflicting RDF-Based rule and joint evidence for {key}')
+    if errors:
+        return report
+
+    def counts(keys):
+        proved = {k for k in keys if left[k]['outcome'] == 'correct'}
+        models = {k for k in keys if right[k]['outcome'] == 'joint'}
+        disagreements = {k for k in keys if right[k]['outcome'] == 'disagreement'}
+        return dict(total=len(keys), rules=len(proved), joint=len(models),
+                    intersection=len(proved & models), matches=len(proved | models),
+                    disagreements=len(disagreements),
+                    unknown=len(keys - proved - models - disagreements))
+
+    approved = {k for k, u in left.items() if u['status'] == 'Approved'}
+    report['rdfCombined'] = dict(all=counts(set(left)), approved=counts(approved))
+    return report
 
 
 def reconcile_structural(census, log_text):
@@ -885,6 +938,36 @@ def summary(report):
         print('ERROR  ' + error, file=sys.stderr)
 
 
+def rdf_summary(report):
+    """Distinguish the joint map, substitute meanings, and rule-only results."""
+    if 'joint' in report:
+        if report['errors']:
+            return
+        for scope, counts in report['rdfCombined'].items():
+            label = 'Approved' if scope == 'approved' else scope
+            noun = 'disagreement' if counts['disagreements'] == 1 else 'disagreements'
+            print(f"RDF-Based rules and parameterised joint map, {label} ({counts['total']} units)"
+                  f"  {counts['rules']} rule matches, {counts['joint']} joint matches, "
+                  f"{counts['intersection']} in both, {counts['matches']} distinct matches, "
+                  f"{counts['disagreements']} {noun}, {counts['unknown']} unknown")
+        report = report['joint']
+    else:
+        if report.get('jointMap'):
+            scope, label, title = 'joint map', 'joint', 'Parameterised joint datatype map'
+        elif report['exampleMap']:
+            scope, label, title = 'example map', 'example', 'Substitute datatype map only'
+        else:
+            print(f"Checked {len(report['units'])} RDF-Based rule results against all.rdf")
+            return
+        print(f"Checked {len(report['units'])} RDF-Based {scope} results against all.rdf")
+        outcomes = report['rdfOutcomes']
+        print(f"{title}, {outcomes[label]} matches, {outcomes['disagreement']} disagreements, "
+              f"{outcomes['unknown']} unknown")
+    for u in report['units']:
+        if u['outcome'] == 'disagreement':
+            print(f"  {u['status']} {u['id']} {u['type']} ({u['evidence']})")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dir', type=Path, default=DEFAULT)
@@ -894,13 +977,23 @@ def main():
     logs.add_argument('--mapping-log', type=argparse.FileType('r', encoding='utf-8'))
     logs.add_argument('--rdf-rule-table', type=argparse.FileType('r', encoding='utf-8'))
     logs.add_argument('--rdf-example-table', type=argparse.FileType('r', encoding='utf-8'))
+    parser.add_argument('--rdf-joint-table', type=argparse.FileType('r', encoding='utf-8'))
     args = parser.parse_args()
+    if args.rdf_joint_table:
+        if args.structural_log or args.mapping_log or args.rdf_example_table:
+            parser.error('--rdf-joint-table can only be combined with --rdf-rule-table')
+        if args.rdf_joint_table is args.rdf_rule_table:
+            parser.error('Only one RDF-Based table can use standard input')
     try:
         report = audit(args.dir)
         if args.structural_log:
             report = reconcile_structural(report, args.structural_log.read())
         elif args.mapping_log:
             report = reconcile_mapping(report, args.mapping_log.read(), args.dir)
+        elif args.rdf_joint_table and args.rdf_rule_table:
+            report = reconcile_rdf_combined(report, args.rdf_rule_table.read(), args.rdf_joint_table.read())
+        elif args.rdf_joint_table:
+            report = reconcile_rdf_rules(report, args.rdf_joint_table.read(), joint=True)
         elif args.rdf_rule_table:
             report = reconcile_rdf_rules(report, args.rdf_rule_table.read())
         elif args.rdf_example_table:
@@ -911,17 +1004,9 @@ def main():
         print(json.dumps(report, sort_keys=True, indent=2))
     elif 'cases' in report:
         summary(report)
-    elif 'units' in report:
-        if 'rdfEvidence' in report:
-            scope = 'example map' if report['exampleMap'] else 'rule'
-            print(f"Checked {len(report['units'])} RDF-Based {scope} results against all.rdf")
-            if report['exampleMap']:
-                print(f"Substitute datatype map only, {report['rdfOutcomes']['example']} matches, "
-                      f"{report['rdfOutcomes']['disagreement']} disagreements, "
-                      f"{report['rdfOutcomes']['unknown']} unknown")
-                for u in report['units']:
-                    if u['outcome'] == 'disagreement':
-                        print(f"  {u['status']} {u['id']} {u['type']} ({u['evidence']})")
+    elif 'units' in report or 'joint' in report:
+        if 'rdfEvidence' in report or 'joint' in report:
+            rdf_summary(report)
         elif 'documents' in report:
             print(f"Checked {len(report['documents'])} RDF/XML documents and "
                   f"{len(report['units'])} Direct DL results against all.rdf")

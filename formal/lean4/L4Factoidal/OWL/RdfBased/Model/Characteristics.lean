@@ -13,41 +13,49 @@ import L4Factoidal.OWL.RdfBased.Model.Transpose
 
 namespace L4Factoidal.OWL.RdfBased.Model
 
-private def marked (c : Kind) (p : Pred) := (ext c).testBit p.val
+/-- Membership of property p in characteristic class c in the sample. -/
+def marked (c : Kind) (p : Pred) := (ext c).testBit p.val
 
 /-! ## Finite positive checks -/
 
-private theorem functional_ok (p : Pred) :
+/-- Each row of the upper bound contains at most one point. -/
+theorem functional_ok (p : Pred) :
     marked 9 p = true → functional (hi p) = true := by
   revert p
   decide +kernel
 
-private theorem inverseFunctional_ok (p : Pred) :
+/-- Each column of the upper bound contains at most one point. -/
+theorem inverseFunctional_ok (p : Pred) :
     marked 10 p = true → functional (reversedUpper p.val) = true := by
   revert p
   decide +kernel
 
-private theorem symmetric_ok (p : Pred) :
+/-- Every upper-bound edge has its reverse in the lower bound. -/
+theorem symmetric_ok (p : Pred) :
     marked 11 p = true → below (hi p) (reversed p.val) = true := by
   revert p
   decide +kernel
 
-private theorem asymmetric_ok (p : Pred) :
+/-- No upper-bound edge has its reverse in the upper bound. -/
+theorem asymmetric_ok (p : Pred) :
     marked 12 p = true → apart (hi p) (reversedUpper p.val) = true := by
   revert p
   decide +kernel
 
-private theorem reflexive_ok (p : Pred) :
+/-- The diagonal lies in the lower bound. -/
+theorem reflexive_ok (p : Pred) :
     marked 13 p = true → below (lower 11) (lo p) = true := by
   revert p
   decide +kernel
 
-private theorem irreflexive_ok (p : Pred) :
+/-- The upper bound misses the diagonal. -/
+theorem irreflexive_ok (p : Pred) :
     marked 14 p = true → apart (lower 11) (hi p) = true := by
   revert p
   decide +kernel
 
-private theorem transitive_ok (p : Pred) :
+/-- Every composite of two upper-bound edges is in the lower bound. -/
+theorem transitive_ok (p : Pred) :
     marked 15 p = true → transitiveInto (hi p) (lo p) = true := by
   revert p
   decide +kernel
@@ -178,6 +186,39 @@ private theorem transitive_bad (p : Pred) : marked 15 p ≠ true →
   unfold Rel
   revert p
   decide +kernel
+
+/-! ## Counterexamples on the sample
+
+These witnesses persist in any extension containing the sample as an
+induced substructure. The chosen coordinates remain private. -/
+
+theorem functional_counterexample {p : Pred} (h : ¬ Mem (ext 9) (pp p)) :
+    ∃ x y z, Rel (lo p) x y ∧ Rel (lo p) x z ∧ y ≠ z :=
+  ⟨_,_,_,functional_bad p h⟩
+
+theorem inverseFunctional_counterexample {p : Pred} (h : ¬ Mem (ext 10) (pp p)) :
+    ∃ x y z, Rel (lo p) x z ∧ Rel (lo p) y z ∧ x ≠ y :=
+  ⟨_,_,_,inverseFunctional_bad p h⟩
+
+theorem symmetric_counterexample {p : Pred} (h : ¬ Mem (ext 11) (pp p)) :
+    ∃ x y, Rel (lo p) x y ∧ ¬ Rel (lo p) y x :=
+  ⟨_,_,symmetric_bad p h⟩
+
+theorem asymmetric_counterexample {p : Pred} (h : ¬ Mem (ext 12) (pp p)) :
+    ∃ x y, Rel (lo p) x y ∧ Rel (lo p) y x :=
+  ⟨_,_,asymmetric_bad p h⟩
+
+theorem reflexive_counterexample {p : Pred} (h : ¬ Mem (ext 13) (pp p)) :
+    ∃ x, ¬ Rel (lo p) x x :=
+  ⟨_,reflexive_bad p h⟩
+
+theorem irreflexive_counterexample {p : Pred} (h : ¬ Mem (ext 14) (pp p)) :
+    ∃ x, Rel (lo p) x x :=
+  ⟨_,irreflexive_bad p h⟩
+
+theorem transitive_counterexample {p : Pred} (h : ¬ Mem (ext 15) (pp p)) :
+    ∃ x y z, Rel (lo p) x y ∧ Rel (lo p) y z ∧ ¬ Rel (lo p) x z :=
+  ⟨_,_,_,transitive_bad p h⟩
 
 /-! ## Exact classifications on arbitrary nodes -/
 

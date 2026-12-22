@@ -111,6 +111,8 @@ all three IRIs are in the vocabulary and the property edge is absent.
   spaces. The later [shared datatype construction](20261222-owl-rdf-datatype-models.md)
   proves that this resource interpretation cannot support standard
   numeric bounds. It assigns both minimum facets the same property.
+  The [expanded model](20261222-owl-rdf-expanded-model.md) keeps the
+  original sample, separates the facets and realises the shared map.
 * [Names](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/Names.lean)
   checks the restricted W3C IRI vocabulary used here. There are no
   language-tagged literals. The example covers ill-typed XML and

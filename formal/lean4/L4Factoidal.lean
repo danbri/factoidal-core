@@ -329,6 +329,7 @@ import L4Factoidal.OWL.RdfBased.FirstOmissionLiteralTests
 import L4Factoidal.OWL.RdfBased.EnumerationCheckTests
 import L4Factoidal.OWL.RdfBased.NegativeInfinityTests
 import L4Factoidal.OWL.RdfBased.Model.Tests
+import L4Factoidal.OWL.RdfBased.Model.Expanded.Tests
 import L4Factoidal.OWL.RdfBased.FloatingFacetTests
 import L4Factoidal.OWL.RdfBased.Model.CompletionTests
 import L4Factoidal.OWL.RdfBased.Model.ReferenceTests

@@ -260,6 +260,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.EnumerationCheckTests
   L4Factoidal.OWL.RdfBased.NegativeInfinityTests
   L4Factoidal.OWL.RdfBased.Model.Tests
+  L4Factoidal.OWL.RdfBased.Model.Expanded.Tests
   L4Factoidal.OWL.RdfBased.FloatingFacetTests
   L4Factoidal.OWL.RdfBased.Model.CompletionTests
   L4Factoidal.OWL.RdfBased.Model.ReferenceTests
@@ -318,6 +319,19 @@ grep $'^ROW\t' <<<"$rdf_rules" | cut -f2- |
   diff -u ../../docs/test-results/owl-rdf-first-omission.tsv -
 python3 ../../tools/owl-catalogue-audit.py --rdf-rule-table ../../docs/test-results/owl-rdf-rule-transfer.tsv
 
+# The joint map requires the external lexical parameters and two legal XML forms.
+# Its evidence and the universal rule evidence have separate provenance.
+if ! rdf_joint=$(lake env lean Harness/OwlRdfJointReview.lean); then
+  printf '%s\n' "$rdf_joint" >&2
+  exit 1
+fi
+grep -v $'^ROW\t' <<<"$rdf_joint"
+grep $'^ROW\t' <<<"$rdf_joint" | cut -f2- |
+  diff -u ../../docs/test-results/owl-rdf-joint-models.tsv -
+python3 ../../tools/owl-catalogue-audit.py \
+  --rdf-rule-table ../../docs/test-results/owl-rdf-rule-transfer.tsv \
+  --rdf-joint-table ../../docs/test-results/owl-rdf-joint-models.tsv
+
 # Deliberately separate results under substitute datatype meanings.
 if ! rdf_examples=$(lake env lean Harness/OwlRdfModelReview.lean); then
   printf '%s\n' "$rdf_examples" >&2
@@ -327,7 +341,7 @@ grep -v $'^ROW\t' <<<"$rdf_examples"
 grep $'^ROW\t' <<<"$rdf_examples" | cut -f2- |
   diff -u ../../docs/test-results/owl-rdf-example-models.tsv -
 python3 ../../tools/owl-catalogue-audit.py --rdf-example-table ../../docs/test-results/owl-rdf-example-models.tsv
-python3 ../../tools/test-owl-catalogue-audit.py RdfRuleCatalogue
+python3 ../../tools/test-owl-catalogue-audit.py RdfRuleCatalogue RdfJointCatalogue
 
 lake env lean Harness/OwlDirectModelReview.lean
 

@@ -1,0 +1,144 @@
+/-
+OWL 2 RDF-Based Semantics, Tables 5.4, 5.9, 5.11 and 5.14.
+The five list links in this model have a single possible target.
+The projection has a unique preimage for that target and each of
+the distinguished sources. Every new datatype has at least two
+members and therefore cannot have an empty key.
+-/
+import L4Factoidal.OWL.RdfBased.Model.Expanded.Bounds
+
+namespace L4Factoidal.OWL.RdfBased.Model.Expanded
+variable {M : Family}
+
+private theorem fixedAt (x : U M) (i : Point) (h : dup i = false) :
+    embed (tag x) = embed i ↔ x = .base i := by
+  constructor
+  · intro eq
+    have e := embed_injective eq
+    exact pin e (e.symm ▸ h)
+  · rintro rfl
+    rfl
+
+theorem nil_link (x y : U M) : edge 15 x y ↔ y = nil := by
+  rw [ordinary (by decide), ← Model.sample, Model.nil_link]
+  exact fixedAt y 45 (by decide)
+
+theorem empty_link (x y : U M) : edge 16 x y ↔ x = cls 5 ∧ y = nil := by
+  rw [ordinary (by decide), ← Model.sample, Model.empty_link]
+  exact and_congr (fixedAt x (cc 5) (by decide)) (fixedAt y 45 (by decide))
+
+theorem full_link (x y : U M) : edge 17 x y ↔ x = cls 4 ∧ y = nil := by
+  rw [ordinary (by decide), ← Model.sample, Model.full_link]
+  exact and_congr (fixedAt x (cc 4) (by decide)) (fixedAt y 45 (by decide))
+
+theorem chain_link (x y : U M) :
+    edge 18 x y ↔ (x = prop 11 ∨ x = prop 13) ∧ y = nil := by
+  rw [ordinary (by decide), ← Model.sample, Model.chain_link]
+  exact and_congr (or_congr (fixedAt x (pp 11) (by decide)) (fixedAt x (pp 13) (by decide)))
+    (fixedAt y 45 (by decide))
+
+theorem key_link (x y : U M) :
+    edge 19 x y ↔ (x = cls 5 ∨ x = cls 7 ∨ x = cls 8) ∧ y = nil := by
+  rw [ordinary (by decide), ← Model.sample, Model.key_link]
+  exact and_congr (or_congr (fixedAt x (cc 5) (by decide))
+    (or_congr (fixedAt x (cc 7) (by decide)) (fixedAt x (cc 8) (by decide))))
+    (fixedAt y 45 (by decide))
+
+theorem all_members (x : U M) : member 4 x :=
+  (Model.member_embed 4 (tag x)).mp (Model.all_members _)
+
+theorem no_members (x : U M) : ¬ member 5 x :=
+  fun h => Model.no_members _ ((Model.member_embed 5 (tag x)).mpr h)
+
+private theorem class_member (k : Kind) : member (M := M) 0 (cls k) :=
+  (member_ic _).mpr (.inl ⟨k,rfl⟩)
+
+theorem empty_class (z : U M) :
+    z = cls 5 ↔ member 0 z ∧ ∀ x, ¬ typ x z := by
+  constructor
+  · rintro rfl
+    exact ⟨class_member 5,fun x h => no_members x ((type_cls 5 x).mp h)⟩
+  · rintro ⟨hz,h⟩
+    rcases (member_ic z).mp hz with ⟨k,rfl⟩ | ⟨t,rfl⟩
+    · have cert : ∀ c : Kind, (∀ i : Point, ¬ Mem (ext c) i) → c = 5 := by
+        unfold Mem
+        decide +kernel
+      exact congrArg cls (cert k (fun i a => h (.base i) ((type_cls k _).mpr a)))
+    · obtain ⟨a,_,ha,_⟩ := M.two t
+      exact (h (.value a) ⟨a,rfl,ha⟩).elim
+
+theorem full_class (z : U M) :
+    z = cls 4 ↔ member 0 z ∧ ∀ x, typ x z := by
+  constructor
+  · rintro rfl
+    exact ⟨class_member 4,fun x => (type_cls 4 x).mpr (all_members x)⟩
+  · rintro ⟨hz,h⟩
+    rcases (member_ic z).mp hz with ⟨k,rfl⟩ | ⟨t,rfl⟩
+    · have cert : ∀ c : Kind, (∀ i : Point, Mem (ext c) i) → c = 4 := by
+        unfold Mem
+        decide +kernel
+      exact congrArg cls (cert k (fun i => (type_cls k _).mp (h (.base i))))
+    · obtain ⟨_,eq,_⟩ := h (.base 0)
+      contradiction
+
+/-- For the converse it suffices to check inclusion in a singleton
+mask. Only the empty extension and the two singleton extensions fit. -/
+private theorem unique_members (k : Kind) :
+    (k = 5 ∨ k = 7 ∨ k = 8) ↔ ∀ x y : U M, member k x → member k y → x = y := by
+  constructor
+  · intro small x y hx hy
+    let only (c : Kind) : Point := if c = 8 then 45 else 24
+    have single : ∀ c : Kind, c = 5 ∨ c = 7 ∨ c = 8 →
+        ∀ i : Point, Mem (ext c) i → i = only c := by
+      unfold Mem only
+      decide +kernel
+    have nd : dup (only k) = false := by unfold only; split <;> decide
+    have ex : tag x = only k := single k small _ hx
+    have ey : tag y = only k := single k small _ hy
+    exact pin (ex.trans ey.symm) (ex.symm ▸ nd)
+  · intro unique
+    have cover : ∃ i : Point, ∀ j : Point, Mem (ext k) j → j = i := by
+      by_cases some : ∃ i, Mem (ext k) i
+      · obtain ⟨i,hi⟩ := some
+        exact ⟨i,fun j hj => U.base.inj (unique (.base j) (.base i) hj hi)⟩
+      · exact ⟨0,fun j hj => (some ⟨j,hj⟩).elim⟩
+    obtain ⟨i,cover⟩ := cover
+    have cert : ∀ c : Kind, ∀ j : Point, below (ext c) (2 ^ j.val) = true →
+        c = 5 ∨ c = 7 ∨ c = 8 := by decide +kernel
+    apply cert k i
+    rw [below_mem (fits_ext k)]
+    intro j hj
+    rw [cover j hj]
+    simp [Mem]
+
+theorem key_class (z : U M) :
+    (z = cls 5 ∨ z = cls 7 ∨ z = cls 8) ↔
+      member 0 z ∧ ∀ x y, typ x z → typ y z → x = y := by
+  constructor
+  · intro small
+    have old : ∃ k, z = cls k ∧ (k = 5 ∨ k = 7 ∨ k = 8) := by
+      rcases small with rfl | rfl | rfl
+      · exact ⟨5,rfl,.inl rfl⟩
+      · exact ⟨7,rfl,.inr (.inl rfl)⟩
+      · exact ⟨8,rfl,.inr (.inr rfl)⟩
+    obtain ⟨k,rfl,hk⟩ := old
+    refine ⟨class_member k,?_⟩
+    simp only [type_cls]
+    exact (unique_members k).mp hk
+  · rintro ⟨hz,unique⟩
+    rcases (member_ic z).mp hz with ⟨k,rfl⟩ | ⟨t,rfl⟩
+    · simp only [type_cls] at unique
+      rcases (unique_members k).mpr unique with rfl | rfl | rfl <;> simp
+    · obtain ⟨a,b,ha,hb,ne⟩ := M.two t
+      exact (ne (U.value.inj (unique (.value a) (.value b) ⟨a,rfl,ha⟩ ⟨b,rfl,hb⟩))).elim
+
+#print axioms nil_link
+#print axioms empty_link
+#print axioms full_link
+#print axioms chain_link
+#print axioms key_link
+#print axioms empty_class
+#print axioms full_class
+#print axioms key_class
+
+end L4Factoidal.OWL.RdfBased.Model.Expanded

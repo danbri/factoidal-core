@@ -30,17 +30,18 @@ def reasoning := ["ConsistencyTest","InconsistencyTest",
                   "PositiveEntailmentTest","NegativeEntailmentTest"]
 
 inductive Scope
-  | rules | exampleMap
+  | rules | exampleMap | jointMap
   deriving DecidableEq
 
 def Scope.label : Scope → String
   | .rules => "correct"
   | .exampleMap => "example"
+  | .jointMap => "joint"
 
 def Scope.accepts (scope : Scope) (kind : String) : Bool :=
   match scope with
   | .rules => kind == "PositiveEntailmentTest" || kind == "InconsistencyTest"
-  | .exampleMap => kind == "NegativeEntailmentTest" || kind == "ConsistencyTest"
+  | .exampleMap | .jointMap => kind == "NegativeEntailmentTest" || kind == "ConsistencyTest"
 
 /-- The supplied method sees no identifiers, task types or status labels.
 Each review is run independently over all the same inputs. -/
@@ -53,7 +54,10 @@ def replay (scope : Scope)
   let mut bad := 0
   let mut seen : List (String × String) := []
   IO.println "ROW\tid\ttype\tstatus\toutcome\tevidence\tiri"
-  let result := if scope == .rules then "proved" else "exampleMatches"
+  let result := match scope with
+    | .rules => "proved"
+    | .exampleMap => "exampleMatches"
+    | .jointMap => "jointMatches"
   for kind in reasoning do
     let mut n := 0
     let mut parsed := 0
@@ -91,8 +95,8 @@ def replay (scope : Scope)
         continue
       -- Each example can also be used with the conditional
       -- AliasReduction lemmas when its absolute IRIs are admitted.
-      if scope == .exampleMap && !xs.all FirstOmission.absent then
-        throw (IO.userError s!"Example premise uses rdf:first for {c.id}")
+      if scope != .rules && !xs.all FirstOmission.absent then
+        throw (IO.userError s!"Model premise uses rdf:first for {c.id}")
       unless check xs.reverse (goal.map List.reverse) == some method &&
           check (xs ++ xs) (goal.map fun ys => ys ++ ys) == some method do
         throw (IO.userError s!"Presentation changed evidence for {c.id}")
@@ -106,7 +110,10 @@ def replay (scope : Scope)
     total := total + n
     count := count + proofs
     IO.println s!"{kind} tasks={n} parsed={parsed} resources={resources} {result}={proofs} approved={approved}"
-  let label := if scope == .rules then "RDF-Based" else "Diagnostic only, substitute datatype map"
+  let label := match scope with
+    | .rules => "RDF-Based"
+    | .exampleMap => "Diagnostic only, substitute datatype map"
+    | .jointMap => "RDF-Based, parameterised joint datatype map"
   IO.println s!"{label} tasks={total} {result}={count} disagreements={bad}"
   -- The rules allow no disagreements. The separate example report
   -- reproduces observations under substitute meanings, including
@@ -114,6 +121,7 @@ def replay (scope : Scope)
   let expected := match scope with
     | .rules => bad == 0 && count ≥ 119
     | .exampleMap => bad == 4 && count == 76
+    | .jointMap => bad == 4 && count == 76
   unless total == 699 && expected do
     throw (IO.userError "Review the RDF-Based catalogue and recorded evidence")
 

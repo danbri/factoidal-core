@@ -92,8 +92,9 @@ from the restricted datatype. A subsequent [joint witness](20261222-owl-rdf-infi
 satisfies all §5 conditions on one infinite universe. It also satisfies
 the RDF 2004 and RDFS requirements with substitute datatype meanings.
 The [shared map](20261222-owl-rdf-datatype-models.md) supplies all 33
-names relative to explicit external standards. A joint interpretation
-with these meanings remains open.
+names relative to explicit external standards. The [expanded
+interpretation](20261222-owl-rdf-expanded-model.md) verifies the
+same obligations with these meanings at the specified parameters.
 
 [SharedRestriction](../formal/lean4/L4Factoidal/OWL/RdfBased/SharedRestriction.lean)
 proves the consequence used by `WebOnt-equivalentProperty-005`. If

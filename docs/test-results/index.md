@@ -21,6 +21,7 @@ Machine-readable results of older benchmark and server test runs:
 - [OWL 2 Direct DL witness baseline](owl-direct-witness-baseline.tsv) records every reviewed answer, unknown and disagreement. See the [proof obligations and measurement procedure](../20261222-owl-direct-witnesses.md).
 - [OWL 2 Direct DL comparison by document](owl-direct-alignment.tsv) records axiom comparisons, missing readings and countermodels. See the [results by normative syntax](../20261222-owl-syntax-alignment.md).
 - [OWL 2 RDF-Based rule review](owl-rdf-rule-transfer.tsv) records each of the 699 tasks under the [parameterised interpretation conditions](../20261222-owl-rdf-rule-transfer.md).
+- [OWL 2 RDF-Based joint model review](owl-rdf-joint-models.tsv) records the 699 tasks using the [33-name map and its external parameters](../20261222-owl-rdf-expanded-model.md). Combining this with rule evidence gives 195 matches, four disagreements and 500 unknowns.
 - [Paired RDF-Based expectations](owl-rdf-first-omission.tsv) records eight conflicts about [list existence](../20261222-owl-rdf-name-models.md). The [example model review](owl-rdf-example-models.tsv) uses substitute datatype meanings and contributes no conformance credit.
 - [Native OWL probe, 22 December 2026](owl-probe-20261222.json) includes the [scores, time limits and incomplete checks](../20261222-owl-compatibility.md).
 - [closure-bench-baseline.json](closure-bench-baseline.json): RDFS and OWL 2 RL closure timings.

@@ -11,7 +11,7 @@ This is an example interpretation, not a general axiom about lists.
 -/
 import L4Factoidal.OWL.RdfBased.AliasModel
 import L4Factoidal.OWL.RdfBased.Model.Example
-import L4Factoidal.RDF.IriSyntax
+import L4Factoidal.OWL.RdfBased.AliasInput
 
 namespace L4Factoidal.OWL.RdfBased.AliasExample
 open L4Factoidal.RDF Spec2004 RL Model SharedRestrictionCheck
@@ -40,37 +40,12 @@ theorem fixes (r : Reading) (plan : Plan) : Rename.Fixes (spec r) plan.change :=
 theorem stable (multiple : Bool) (plan : Plan) : Rename.Stable (parameters multiple) plan.change :=
   fun _ _ _ _ h => False.elim h
 
-def input (u : WfIri) : Bool :=
-  isAbsoluteIri u.val && u.val.toList.all fun c =>
-    decide (0x20 ≤ c.toNat ∧ (c.toNat < 0x7f ∨ 0x9f < c.toNat))
-
-def names (t : Triple) : Bool :=
-  input t.p && (match t.s with | .iri u => input u | .bnode _ => true) &&
-    (match t.o with | .iri u => input u | .bnode _ => true | _ => false)
-
-private theorem reference (r : Reading) (u : WfIri) (ok : input u = true) :
-    (spec r).syntaxRules.Reference u := by
-  simp only [input,Bool.and_eq_true,List.all_eq_true,decide_eq_true_eq] at ok
-  exact ⟨ok.2,.inr ok.1⟩
+abbrev input := AliasInput.input
+abbrev names := AliasInput.names
 
 theorem valid (r : Reading) {xs : List Triple} (hx : resourceOnly xs = true)
-    (ok : xs.all names = true) : (graph2004 xs hx).Valid (spec r).syntaxRules := by
-  let v : Vocabulary := ⟨(spec r).syntaxRules.Reference,fun _ => False,fun _ => False⟩
-  have hv : v.Valid (spec r).syntaxRules := ⟨fun _ h => h,fun _ h => h.elim,fun _ h => h.elim⟩
-  apply hv.graph
-  rintro ⟨s,q,o⟩ ⟨proj,mem⟩
-  have hit := List.all_eq_true.mp ok _ mem
-  simp only [names,Statement.project,Bool.and_eq_true] at hit
-  obtain ⟨⟨pred,sub⟩,obj⟩ := hit
-  refine ⟨?_,reference r _ pred,?_⟩
-  · cases s with
-    | iri => exact reference r _ sub
-    | bnode => trivial
-  · cases o with
-    | iri => exact reference r _ obj
-    | bnode => trivial
-    | typed => contradiction
-    | plain l => obtain ⟨_,_ | _⟩ := l <;> contradiction
+    (ok : xs.all names = true) : (graph2004 xs hx).Valid (spec r).syntaxRules :=
+  AliasInput.valid (σ := (spec r).syntaxRules) (fun _ h => .inr h) hx ok
 
 def check (xs : List Triple) : Bool :=
   xs.all names && (AliasSearch.find xs).isSome
