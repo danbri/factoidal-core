@@ -17,6 +17,11 @@ matched the experimental DL probe, including 178 consistency or negative
 matches for which the probe did not require a model. Use the checked
 result to assess how much reasoning the Lean proofs cover.
 
+For the [separate RDF/XML witness review](20261222-owl-direct-witnesses.md),
+see the [per-task evidence](test-results/owl-direct-witness-baseline.tsv).
+That review covers the same Direct DL task keys with a different
+input path and verifier. Its results do not change the native probe.
+
 The [specification review guide](20261213-specification-boundary.md)
 identifies the mathematical definitions and the separate implementation
 and scoring claims.
@@ -38,7 +43,15 @@ the recorded shortfalls. Add `--regression` to check the reviewed floors
 while retaining every shortfall in the output. The report directory
 contains `summary.json`, `capabilities.json`, `catalogue.json`, the logs,
 exit codes and `checked.json` with every Direct answer, reason and expected
-polarity. Avoid concurrent timing-sensitive runs on a busy machine.
+polarity. The `diagnostics` field in `summary.json` records the task
+count, closure budget hits and parse failures for each measured regime.
+A nonzero count for either failure makes both strict and regression
+checks fail, even when every score reaches its floor. Well-formed
+diagnostics with a failure still produce a report. Missing, duplicate
+or malformed counters invalidate the measurement. The default
+`--cap-ms` and the per-command switches are recorded in
+`capabilities.json` and the job list.
+Avoid concurrent timing-sensitive runs on a busy machine.
 `bash ../../tools/check-w3c-semantics.sh` separately checks the Lean proofs
 and the pinned RDF, SPARQL, RL and SHACL regressions.
 

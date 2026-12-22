@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Negative controls for the OWL catalogue audit. Requires a built l4owl-probe."""
+import contextlib
+import io
 import json
+import tempfile
 import runpy
 import subprocess
 import unittest
@@ -8,6 +11,37 @@ from pathlib import Path
 
 gate = runpy.run_path(str(Path(__file__).with_name('check-owl-compatibility.py')))
 audit = gate['INVENTORY']
+
+
+class ProbeDiagnostics(unittest.TestCase):
+    def test_counts(self):
+        text = 'HARNESS-DIAG-OWL TOTAL: units=10 cap_hits=4 parse_failures=0 wall_ms=320'
+        self.assertEqual(gate['diagnostics'](text, 'OWL TOTAL', 10),
+                         dict(units=10, cap_hits=4, parse_failures=0))
+        for bad in [text + ' cap_hits=0', text + '\n' + text, text.replace('units=10', 'units=9'),
+                    text.replace('4', '-1'), text.replace('parse_failures=0', ''),
+                    text.replace('4', '4.5')]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                gate['diagnostics'](bad, 'OWL TOTAL', 10)
+
+    def test_diagnostics_fail_both_modes_and_leave_results(self):
+        # Isolate the diagnostics from the fixture scores.
+        scores = {name: dict(total=n, **{'pass': n, 'fail': 0}) for name, n in gate['FLOORS'].items()}
+        for regression in (False, True):
+            for field in ('cap_hits', 'parse_failures', None):
+                counts = dict(units=699, cap_hits=0, parse_failures=0)
+                if field:
+                    counts[field] = 1
+                report = dict(scores=scores, diagnostics={'rdf': counts},
+                              experimentalApprovedWithoutRequiredModel=0,
+                              experimentalRefutationAll={'unchecked': 0})
+                with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+                    code = gate['evaluate'](Path(folder), report, regression)
+                    saved = json.loads((Path(folder) / 'summary.json').read_text())
+                self.assertEqual(code, int(field is not None))
+                self.assertEqual(saved['scores'], scores)
+                self.assertEqual(saved['diagnostics']['rdf'], counts)
+                self.assertEqual(saved['regressions'], [f'rdf {field}=1'] if field else [])
 
 
 class StructuralCatalogue(unittest.TestCase):

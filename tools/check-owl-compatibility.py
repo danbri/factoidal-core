@@ -77,6 +77,19 @@ def counts(text, label, fields, expected):
     return dict(zip([*fields, 'total'], values))
 
 
+def diagnostics(text, marker, total):
+    """Reject malformed counters. Preserve measured failures for the report."""
+    diag = one(text, '^HARNESS-DIAG-' + re.escape(marker) + ': (.+)$')
+    result = {}
+    for field in ('units', 'cap_hits', 'parse_failures'):
+        values = [item.partition('=')[2] for item in diag.split() if item.partition('=')[0] == field]
+        require(len(values) == 1 and re.fullmatch('[0-9]+', values[0]),
+                f'Invalid {marker} {field}: {diag}')
+        result[field] = int(values[0])
+    require(result['units'] == total, f'Unexpected {marker} unit count: {diag}')
+    return result
+
+
 def summarise(out, census):
     logs, codes, scores = {}, {}, {}
     for name in JOBS:
@@ -141,16 +154,14 @@ def summarise(out, census):
             scores[key + key_suffix] = counts(logs['rdf'], label, rb, census['scopes']['RDF-BASED'][scope]['units'])
     for kind in ['fs-input', 'rdfxml-input']:
         scores[kind] = counts(logs['functional'], f'all.rdf [{kind}]', ordinary, 103)
+    observed = {}
     for name, marker, total in [('dl', 'OWL TOTAL', 711), ('rl-all', 'OWL TOTAL', 711),
                                 ('rdf', 'OWL-RDF-BASED all.rdf', 699), ('closure', 'OWL TOTAL', 334)]:
-        diag = one(logs[name], '^HARNESS-DIAG-' + re.escape(marker) + ': (.+)$')
-        info = dict(re.findall(r'(\w+)=(\d+)', diag))
-        require(info.get('units') == str(total) and info.get('cap_hits') == info.get('parse_failures') == '0',
-                f'Unexpected {name} diagnostics: {diag}')
+        observed[name] = diagnostics(logs[name], marker, total)
     absence = int(one(logs['dl'], r'^IN-SCOPE EVIDENCE \[dl\]: (\d+) consistency or negative matches without a required model$'))
     verified, unverified, decided = map(int, one(logs['dl'], r'^CERTIFICATE TOTAL: (\d+) certificate-checked, (\d+) unchecked \(out of (\d+) decided by refutation\)$'))
     require(verified + unverified == decided, 'Bad refutation counts')
-    return dict(scores=scores, experimentalApprovedWithoutRequiredModel=absence,
+    return dict(scores=scores, diagnostics=observed, experimentalApprovedWithoutRequiredModel=absence,
                 experimentalRefutationAll=dict(checked=verified, unchecked=unverified), exitCodes=codes,
                 jobs=JOBS, fixture='W3C OWL 2, 2009-11-18', edition='2012')
 
@@ -201,6 +212,14 @@ def evaluate(out, report, regression):
             incomplete.append(label)
         if ok < FLOORS[label] or any(score.get(f, 0) for f in ('wrong', 'error', 'unsupported', 'undecided')):
             regressions.append(label)
+    # A timed-out run is never accepted, including when an unrelated
+    # result compensates for the loss in an aggregate score.
+    for job, counters in report['diagnostics'].items():
+        for field in ('cap_hits', 'parse_failures'):
+            if counters[field]:
+                failure = f"{job} {field}={counters[field]}"
+                incomplete.append(failure)
+                regressions.append(failure)
     if scores['profile-pairs']['fail']:
         regressions.append('cross-syntax profile disagreement')
     if report['experimentalRefutationAll']['unchecked']:
