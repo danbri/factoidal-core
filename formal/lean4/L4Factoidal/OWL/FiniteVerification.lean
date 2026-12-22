@@ -8,6 +8,8 @@ import L4Factoidal.OWL.ImpliedClash
 import L4Factoidal.OWL.DifferentCheck
 import L4Factoidal.OWL.RangeCheck
 import L4Factoidal.OWL.SuccessorCheck
+import L4Factoidal.OWL.CardinalBoundsCheck
+import L4Factoidal.OWL.BooleanClassCheck
 import L4Factoidal.OWL.SelfClash
 
 namespace L4Factoidal.OWL.Verification
@@ -20,12 +22,14 @@ inductive Evidence (xs : List Axiom) : Option (List Axiom) → Type where
   | successor {ys} (h : SuccessorCheck.check xs ys = true) : Evidence xs (some ys)
   | different {ys} (h : DifferentCheck.check xs ys = true) : Evidence xs (some ys)
   | range {ys} (h : RangeCheck.check xs ys = true) : Evidence xs (some ys)
+  | bounds {ys} (h : CardinalBoundsCheck.check xs ys = true) : Evidence xs (some ys)
+  | propositional {ys} (h : BooleanClassCheck.check xs ys = true) : Evidence xs (some ys)
   | countermodel {ys} (hit : Finite.Witness xs (some ys)) : Evidence xs (some ys)
 
 variable {xs ys : List Axiom} {goal : Option (List Axiom)}
 
 def Evidence.answer : Evidence xs goal → Bool
-  | .model .. | .successor .. | .different .. | .range .. => true
+  | .model .. | .successor .. | .different .. | .range .. | .bounds .. | .propositional .. => true
   | .clash .. | .selfClash .. | .countermodel .. => false
 
 def Evidence.objects : Evidence xs goal → Option Nat
@@ -40,6 +44,8 @@ def Evidence.description : Evidence xs goal → String
   | .successor .. => "L4Factoidal.OWL.SuccessorCheck.check"
   | .different .. => "L4Factoidal.OWL.DifferentCheck.check"
   | .range .. => "L4Factoidal.OWL.RangeCheck.check"
+  | .bounds .. => "L4Factoidal.OWL.CardinalBoundsCheck.check"
+  | .propositional .. => "L4Factoidal.OWL.BooleanClassCheck.check"
   | .countermodel .. => "L4Factoidal.OWL.Finite.countermodel"
 
 variable {V : Type} {D : DS.DatatypeMap V} (v : DS.Vocabulary D)
@@ -57,6 +63,8 @@ theorem entailment_sound (e : Evidence xs (some ys)) (scope : ∀ a ∈ ys, DS.S
   | successor h => exact iff_of_true rfl (SuccessorCheck.sound v h)
   | different h => exact iff_of_true rfl (DifferentCheck.sound v h)
   | range h => exact iff_of_true rfl (RangeCheck.sound v h)
+  | bounds h => exact iff_of_true rfl (CardinalBoundsCheck.sound v h)
+  | propositional h => exact iff_of_true rfl (BooleanClassCheck.sound v h)
   | countermodel hit => exact iff_of_false Bool.false_ne_true (hit.negative v scope)
 
 /-- Search order does not change the proposition established by a
@@ -71,6 +79,8 @@ def solve (limits : Finite.Limits) (xs : List Axiom) :
     if h : DifferentCheck.check xs ys then some (.different h)
     else if h : RangeCheck.check xs ys then some (.range h)
     else if h : SuccessorCheck.check xs ys then some (.successor h)
+    else if h : CardinalBoundsCheck.check xs ys then some (.bounds h)
+    else if h : BooleanClassCheck.check xs ys then some (.propositional h)
     else (Finite.search limits xs (some ys)).map .countermodel
 
 #print axioms consistency_sound

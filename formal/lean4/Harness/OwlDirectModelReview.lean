@@ -6,7 +6,7 @@ reader on the supplied bytes without assuming a verified parser.
 -/
 import Harness.OwlProbe
 import L4Factoidal.OWL.NominalWitnessTests
-import L4Factoidal.OWL.StructuralComparison
+import L4Factoidal.OWL.AxiomAlignment
 import L4Factoidal.OWL.MappingChecked
 
 namespace OwlDirectModelReview
@@ -25,28 +25,26 @@ theorem mapped_model {V : Type} {D : DS.DatatypeMap V} (v : DS.Vocabulary D)
 
 #print axioms mapped_model
 
-/-- Compare the unannotated forms used here. Unsupported constructors
-must fail the comparison. Equivalences may be written in either order. -/
-private def same : Axiom → Axiom → Bool
-  | .declaration [] k i, .declaration [] l j => k == l && i == j
-  | .objectPropertyCharacteristic [] k (.prop p), .objectPropertyCharacteristic [] l (.prop q) =>
-      k == l && p == q
-  | .inverseObjectProperties [] (.prop p) (.prop q),
-    .inverseObjectProperties [] (.prop r) (.prop s) => p == r && q == s
-  | .objectPropertyDomain [] (.prop p) c, .objectPropertyDomain [] (.prop q) d
-  | .objectPropertyRange [] (.prop p) c, .objectPropertyRange [] (.prop q) d =>
-      p == q && sameClass c d
-  | .equivalentClasses [] [a,b], .equivalentClasses [] [c,d] =>
-      (sameClass a c && sameClass b d) || (sameClass a d && sameClass b c)
-  | .classAssertion [] c (.named i), .classAssertion [] d (.named j) =>
-      i == j && sameClass c d
-  | _, _ => false
+/-- A structural match transfers the reference results to the mapped
+reading. In particular, satisfiability does not imply a nonempty extension
+for every named class. No assumption about the parser enters this result. -/
+theorem reference_properties {V : Type} {D : DS.DatatypeMap V} (v : DS.Vocabulary D)
+    {o : Ontology} (same : AxiomAlignment.check o {axioms := premise} = .sameAxioms) :
+    DS.Satisfiable v o.written.axioms ∧
+    (∀ (Obj Data : Type) (I : DS.Interpretation v Obj Data), I.Model o.written.axioms →
+      Subsingleton Obj) ∧
+    ¬ DS.ClassSatisfiable v o.written.axioms (.cls finite) := by
+  have ok : (AxiomAlignment.check o {axioms := premise}).accepts = true := by rw [same]; rfl
+  have entails := (AxiomAlignment.equivalent v ok).1
+  refine ⟨(AxiomAlignment.consistency v ok).mpr (consistent v), ?_, ?_⟩
+  · exact fun U W I m => NominalWitness.Tests.singleton v I (entails U W I m)
+  · rintro ⟨U,W,I,m,x,hx⟩
+    exact finite_uninhabited v ⟨U,W,I,entails U W I m,x,hx⟩
 
-private def sameAxioms (xs ys : List Axiom) : Bool :=
-  xs.all (fun x => ys.any (same x)) && ys.all (fun y => xs.any (same y))
+#print axioms reference_properties
 
 private def checkResult (o : Ontology) : IO Unit := do
-  unless sameAxioms o.axioms premise do
+  unless AxiomAlignment.check o {axioms := premise} == .sameAxioms do
     throw (IO.userError "909 mapped axioms differ from the structural proof")
   unless NominalWitness.check [onlyD] o.axioms do
     throw (IO.userError "909 model check failed on mapped axioms")

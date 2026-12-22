@@ -13,7 +13,8 @@ open L4Factoidal.RDF
 
 variable {α β : Type}
 
-private def compareImages (f : α → β) (xs ys : List α)
+/-- Decide equality of two finite images from comparisons on their operands. -/
+def compareImages (f : α → β) (xs ys : List α)
     (eq : ∀ x ∈ xs, ∀ y : α, Decidable (f x = f y)) :
     Decidable (images f xs = images f ys) := by
   let test := fun (x : {a // a ∈ xs}) y => @decide _ (eq x.val x.property y)

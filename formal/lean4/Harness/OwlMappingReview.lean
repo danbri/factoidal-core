@@ -1,9 +1,12 @@
 import Harness.OwlCatalogue
+import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.JSON.Serialize
 import L4Factoidal.OWL.ProfileRefinement
 import L4Factoidal.OWL.StructureFromRdf
 import L4Factoidal.OWL.MappingDocument
 import L4Factoidal.OWL.VerifiedDirect
+import L4Factoidal.OWL.ReadingComparison
+import L4Factoidal.OWL.FunctionalSyntax
 
 /-!
 Review the OWL 2 RDF mapping on the normative RDF/XML case inputs in
@@ -35,6 +38,12 @@ from the certified graph operations.
 
 namespace OwlFamilyReview
 open L4Factoidal.RDF L4Factoidal.OWL Struct Mapping.Resolve L4Factoidal.JSON
+
+def roleName : Profiles.Identification.Purpose → String
+  | .input => "input"
+  | .premise => "premise"
+  | .conclusion => "conclusion"
+  | .nonConclusion => "nonConclusion"
 
 structure Observation where
   route : String
@@ -107,8 +116,8 @@ private def question (rows : List Row) (c : OwlProbe.Case) (task : Conformance.T
   let getDoc (role : String) :=
     (rows.find? (fun r => r.iri == c.iri && r.role == role)).bind (·.observation.logical)
   let some p := getDoc "premise" | throw "premise outside mapping fragment"
-  if task.isEntailment then
-    let some q := getDoc (if task == .negative then "nonConclusion" else "conclusion")
+  if let some purpose := task.goal then
+    let some q := getDoc (OwlFamilyReview.roleName purpose)
       | throw "goal outside mapping fragment"
     return ⟨p,some q⟩
   return ⟨p,none⟩
@@ -124,6 +133,9 @@ private def config : Json :=
     ("language",.string Conformance.Language.dl.name),
     ("semantics",.string Conformance.Semantics.direct.tag),
     ("syntax",.string "RDFXML"), ("support",.string "partial"),
+    ("booleanClass", .object [
+      ("maxDepth",n BooleanClassCheck.maxDepth), ("maxAxioms",n BooleanClassCheck.maxAxioms),
+      ("maxOccurrences",n BooleanClassCheck.maxOccurrences), ("maxAtoms",n BooleanClassCheck.maxAtoms)]),
     ("maxAxioms",n limits.maxAxioms), ("maxBits",n limits.bitBudget),
     ("maxAssignments",n limits.maxAssignments), ("maxDepth",n limits.maxDepth),
     ("maxChainLength",n limits.maxChainLength), ("objectSizes",.array [n 1,n 2,n 3,n 4])]
@@ -401,8 +413,8 @@ private def reason (rows : List Sample) (c : OwlProbe.Case) (task : Conformance.
   let getDoc (role : String) : Option Ontology :=
     (rows.find? (fun r => r.iri == c.iri && r.role == role)).bind (·.mapped)
   let some p := getDoc "premise" | throw "premise outside mapping fragment"
-  if task.isEntailment then
-    let some q := getDoc (if task == .negative then "nonConclusion" else "conclusion")
+  if let some purpose := task.goal then
+    let some q := getDoc (OwlFamilyReview.roleName purpose)
       | throw "goal outside mapping fragment"
     return Mapping.DirectCheck.entailment p q
   return Mapping.DirectCheck.consistency p
@@ -437,6 +449,34 @@ private def direct (rows : List Sample) (cases : List OwlProbe.Case) : IO Unit :
   if mapped < 363 || score.correct < 160 || approved.correct < 140 then
     throw (IO.userError "Lost coverage in Direct checks over mapped ontologies")
 
+/-- Compare the axiom sets of the standalone reader outputs on each
+paired normative input, independently of the answers. Keep even missing
+results visible. Only the required goal for each task participates. -/
+private def alignment (c : OwlProbe.Case) (role : String) (sample : Sample) : Option Json := do
+  guard (c.normSyntax.contains "FUNCTIONAL" && c.normSyntax.contains "RDFXML" &&
+    c.semantics.contains "DIRECT" && c.species.contains "DL")
+  let tasks := Conformance.tasks.filter fun t => c.types.contains t.tag
+  let source ← match role with
+    | "premise" => if tasks.isEmpty then none else some c.fsPremiseText
+    | "conclusion" => if tasks.any (·.goal == some .conclusion) then some c.fsConclusionText else none
+    | "nonConclusion" => if tasks.any (·.goal == some .nonConclusion) then some c.fsNonConclusionText else none
+    | _ => none
+  let result := match sample.mapped, source.bind FS.parseOntology with
+    | none, _ => "rdfUnavailable"
+    | _, none => "functionalUnavailable"
+    | some p, some q =>
+      if !c.imports.isEmpty then "unresolvedImports"
+      else match ReadingComparison.check p q with
+        | .sameAxioms => "sameAxioms"
+        | .sameLogical => "sameLogical"
+        | .sameChain => "sameChain"
+        | .sameStrings => "sameStrings"
+        | .countermodel => "countermodel"
+        | .unproved => "unproved"
+        | .unresolvedImports => "unresolvedImports"
+  return .object [("iri", .string c.iri), ("id", .string c.id), ("role", .string role),
+    ("comparison", .string result)]
+
 /-- Run from formal/lean4. The catalogue reader checks case identifiers
 and IRIs for uniqueness. Import wrappers are outside the case-role count. -/
 def review : IO Unit := do
@@ -457,6 +497,8 @@ def review : IO Unit := do
     let row := job.get
     IO.println s!"FAMILY-UNIT {(row.family.json c role).toString}"
     IO.println s!"MAPPING-UNIT {row.json.toString}"
+    if let some pair := alignment c role row then
+      IO.println s!"ALIGNMENT-UNIT {pair.toString}"
     rows := rows.push row
   finish rows.toList
   direct rows.toList catalogue.cases

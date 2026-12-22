@@ -1,5 +1,9 @@
 # OWL 2 Direct Semantics and checked witnesses, 22 December 2026
 
+The [subsequent comparison of normative syntaxes](20261222-owl-syntax-alignment.md)
+adds evidence for further Direct tasks and updates the regression table.
+This note describes the original measurements.
+
 ## Specification
 
 The reference is the [OWL 2 Direct Semantics, second edition](https://www.w3.org/TR/2012/REC-owl2-direct-semantics-20121211/),

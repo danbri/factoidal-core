@@ -96,4 +96,19 @@ private def shallow := Axiom.classAssertion []
 #guard (Finite.search {maxDepth := 1} pair (some [deep])).isNone
 #guard (Finite.verify pair (some [deep]) 1 two).isSome
 
+-- Two independent premises force an exact number of successors.
+private def lower := Axiom.subClassOf [] (.cls a) (.minCard 2 (.prop p) none)
+private def upper := Axiom.subClassOf [] (.cls a) (.maxCard 2 (.prop p) none)
+private def exactTwo := Axiom.subClassOf [] (.cls a) (.exactCard 2 (.prop p) none)
+#guard answer [upper,lower] (some [exactTwo]) == some (true,none)
+#guard ((solve {} [lower,upper,upper] (some [exactTwo])).map (·.description)) ==
+    some "L4Factoidal.OWL.CardinalBoundsCheck.check"
+#guard answer [upper] (some [exactTwo]) != some (true,none)
+#guard answer [lower] (some [exactTwo]) != some (true,none)
+
+private def tautology := Axiom.classAssertion [] (.union [.cls a,.complement (.cls a)]) (.named i)
+#guard ((solve {} [] (some [tautology])).map (·.description)) ==
+    some "L4Factoidal.OWL.BooleanClassCheck.check"
+#guard answer [] (some [atI]) != some (true,none)
+
 end L4Factoidal.OWL.Verification.Tests

@@ -810,6 +810,9 @@ import L4Factoidal.OWL.FiniteRelationsTests
 import L4Factoidal.OWL.FiniteClassesTests
 import L4Factoidal.OWL.FiniteCheckTests
 import L4Factoidal.OWL.SelfClashTests
+import L4Factoidal.OWL.CardinalBoundsCheckTests
+import L4Factoidal.OWL.BooleanClassCheckTests
+import L4Factoidal.OWL.IntegerRangeCheckTests
 import L4Factoidal.OWL.SuccessorCheckTests
 import L4Factoidal.OWL.FiniteVerificationTests
 import L4Factoidal.OWL.ImpliedClashTests
@@ -864,6 +867,12 @@ import L4Factoidal.OWL.ProfileIdentificationTests
 import L4Factoidal.OWL.ProfileQLTests
 import L4Factoidal.OWL.ProfileVocabularyTests
 import L4Factoidal.OWL.StructuralComparisonTests
+import L4Factoidal.OWL.StructuralAxiomComparisonTests
+import L4Factoidal.OWL.AxiomAlignmentTests
+import L4Factoidal.OWL.StringAxiomAlignmentTests
+import L4Factoidal.OWL.ChainAlignmentTests
+import L4Factoidal.OWL.ReadingComparisonTests
+import L4Factoidal.OWL.MappingAlignmentTests
 import L4Factoidal.OWL.StructureRangeTests
 import L4Factoidal.OWL.OwlXml
 import L4Factoidal.OWL.OwlXmlTests

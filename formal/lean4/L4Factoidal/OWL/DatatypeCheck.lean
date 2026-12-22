@@ -10,6 +10,7 @@ import L4Factoidal.OWL.StructureModelRefinement
 import L4Factoidal.OWL.BooleanCheck
 import L4Factoidal.OWL.IntegerFacetClashes
 import L4Factoidal.OWL.IntegerIntervalCheck
+import L4Factoidal.OWL.IntegerRangeCheck
 import L4Factoidal.OWL.NumericWitness
 import L4Factoidal.OWL.StringCheck
 import L4Factoidal.OWL.PrimitiveClashes
@@ -77,15 +78,18 @@ def consistency (o : Ontology) : Evidence :=
   else if TimeCheck.clash o.axioms then .timeClash
   else if TimeCheck.model o.axioms then .timeModel
   else if PatternCheck.check o.axioms then .patternClash
+  else if IntegerRangeCheck.clash o.axioms then .numericClash
   else .unknown
 
 def entailment (p q : Ontology) : Evidence :=
   if !p.imports.isEmpty || !q.imports.isEmpty then .unknown
   else if BooleanCheck.follows p.axioms q.axioms then .booleanConsequence
   else if StringCheck.follows p.axioms q.axioms then .stringConsequence
-  else if IntegerIntervalCheck.follows p.axioms q.axioms then .numericConsequence
+  else if IntegerIntervalCheck.follows p.axioms q.axioms ||
+      IntegerRangeCheck.check p.axioms q.axioms then .numericConsequence
   else .unknown
 
+set_option maxHeartbeats 450000 in
 theorem consistency_sound (v : DS.Vocabulary D) {o : Ontology} {b : Bool}
     (laws : (consistency o).requires D) (h : (consistency o).answer = some b) :
     o.imports = [] ∧ (b = true ↔ DS.Satisfiable v o.written.axioms) := by
@@ -127,6 +131,8 @@ theorem consistency_sound (v : DS.Vocabulary D) {o : Ontology} {b : Bool}
       exact iff_of_true rfl (TimeCheck.model_sound v a (by assumption))
     · obtain ⟨a⟩ := laws
       exact iff_of_false (by decide) (PatternCheck.sound v a (by assumption))
+    · obtain ⟨_, a⟩ := laws
+      exact iff_of_false (by decide) (IntegerRangeCheck.clash_sound v a (by assumption))
 
 theorem entailment_sound (v : DS.Vocabulary D) {p q : Ontology} {b : Bool}
     (laws : (entailment p q).requires D) (h : (entailment p q).answer = some b) :
@@ -144,8 +150,12 @@ theorem entailment_sound (v : DS.Vocabulary D) {p q : Ontology} {b : Bool}
       exact iff_of_true rfl (BooleanCheck.follows_sound v a (by assumption))
     · obtain ⟨a⟩ := laws
       exact iff_of_true rfl (StringCheck.follows_sound v a (by assumption))
-    · obtain ⟨_, a⟩ := laws
-      exact iff_of_true rfl (IntegerIntervalCheck.follows_sound v a (by assumption))
+    · rename_i found
+      obtain ⟨_, a⟩ := laws
+      refine iff_of_true rfl ?_
+      rcases Bool.or_eq_true_iff.mp found with interval | range
+      · exact IntegerIntervalCheck.follows_sound v a interval
+      · exact IntegerRangeCheck.sound v a range
 
 private def external : Ontology := { imports := [⟨"urn:import", rfl⟩] }
 #guard consistency external == .unknown

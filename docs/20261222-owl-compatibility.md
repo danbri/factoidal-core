@@ -1,5 +1,9 @@
 # OWL compatibility review, 22 December 2026
 
+The [subsequent comparison of normative syntaxes](20261222-owl-syntax-alignment.md)
+updates the verified Direct results and the linked per-task table. The
+figures below record the earlier run, including its native probes.
+
 **The strict OWL checks fail.** The main improvement is evidence for 52
 more Direct DL tasks on mapped RDF/XML. A separate consistency result
 disagrees with an Extracredit label. The public checked API still leaves

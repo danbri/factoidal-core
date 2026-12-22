@@ -18,19 +18,21 @@ unnamed object while assigning every name to the other object. -/
 private inductive Plan where
   | separate (i : WfIri)
   | anonClass (c : WfIri)
+  | missingAtWitness (c : WfIri)
 
 private def Plan.named : Plan → WfIri → Bool
   | .separate i, j => j == i
-  | .anonClass _, _ => false
+  | .anonClass _, _ | .missingAtWitness _, _ => false
 
 private def Plan.isNamed : Plan → Bool → Prop
   | .separate _, _ => True
-  | .anonClass _, x => x = false
+  | .anonClass _, x | .missingAtWitness _, x => x = false
 
 private def Plan.cls (m : Plan) (c : WfIri) (x : Bool) : Bool :=
   c == DS.thing || (c != DS.nothing && match m with
     | .separate _ => !x
-    | .anonClass target => x || c != target)
+    | .anonClass target => x || c != target
+    | .missingAtWitness target => !x || c != target)
 
 variable {V : Type} {D : DS.DatatypeMap V} (v : DS.Vocabulary D)
 
@@ -94,13 +96,13 @@ termination_by sizeOf c
 class. In the other model only false belongs to NAMED. -/
 private def keyOK : Plan → WfIri → Bool
   | .separate _, c => c != DS.thing
-  | .anonClass _, _ => true
+  | .anonClass _, _ | .missingAtWitness _, _ => true
 
 private theorem key_subject (m : Plan) {c : WfIri} (h : keyOK m c = true)
     {x : Bool} (inClass : (witness v m).expr (.cls c) x) (named : m.isNamed x) :
     x = false := by
   cases m with
-  | anonClass => exact named
+  | anonClass | missingAtWitness => exact named
   | separate i =>
     have ne : c.val ≠ DS.thing.val := fun e => bne_iff_ne.mp h (Subtype.ext e)
     rw [DS.Interpretation.expr] at inClass
@@ -152,6 +154,9 @@ private def refutes (xs : List Axiom) : Axiom → Bool
   | .sameIndividual _ is => is.any (splitName xs is)
   | .classAssertion _ (.cls c) (.named _) =>
     !(Plan.anonClass c).cls c false && xs.all (accepts (.anonClass c))
+  | .subClassOf _ (.cls sub) (.cls sup) =>
+    let m := Plan.missingAtWitness sup
+    m.cls sub true && !m.cls sup true && xs.all (accepts m)
   | _ => false
 
 def check (xs ys : List Axiom) : Bool :=
@@ -196,6 +201,14 @@ theorem sound {xs ys : List Axiom} (h : check xs ys = true) :
     rw [DS.Interpretation.holds, DS.Interpretation.expr] at sat
     change (Plan.anonClass c).cls c false = true at sat
     simp [sat] at outside
+  · rename_i sub sup
+    simp only [Bool.and_eq_true] at hit
+    apply counterexample v (.missingAtWitness sup) hit.2 goal
+    intro σ sat
+    have mem := sat true (by rw [DS.Interpretation.expr]; exact hit.1.1)
+    rw [DS.Interpretation.expr] at mem
+    change (Plan.missingAtWitness sup).cls sup true = true at mem
+    simp [mem] at hit
   · contradiction
 
 #print axioms sound
@@ -240,6 +253,21 @@ theorem unnamed_filler :
     ¬ DS.Entails v (fun e => e ∈ needs p :: theory) (fun e => e ∈ [fact d a]) :=
   sound v (by decide +kernel)
 
+-- A key need only identify subjects that belong to both NAMED and the
+-- key class. The unnamed witness need not belong to the key class.
+private def smaller := [key, fact c a, value a, needs p]
+private def inclusion := Axiom.subClassOf [] d c
+#guard check smaller [inclusion]
+#guard !check (inclusion :: smaller) [inclusion]
+#guard !check smaller [.subClassOf [] d d]
+#guard !check smaller [.subClassOf [] d (.cls DS.thing)]
+#guard !check smaller [.subClassOf [] (.cls DS.nothing) c]
+
+theorem missing_inclusion :
+    ¬ DS.Entails v (fun e => e ∈ smaller) (fun e => e ∈ [inclusion]) :=
+  sound v (by decide +kernel)
+
+#print axioms missing_inclusion
 #print axioms outside_key_class
 #print axioms unnamed_filler
 end Tests

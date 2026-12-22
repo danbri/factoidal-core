@@ -23,7 +23,8 @@ PREFIX = 'L4Factoidal.OWL.'
 # Pin the reviewed client separately from any normative restrictions.
 CONFIG = dict(edition='2012', language='DL', semantics='DIRECT', syntax='RDFXML',
               support='partial', maxAxioms=128, maxBits=6, maxAssignments=256,
-              maxDepth=6, maxChainLength=64, objectSizes=[1, 2, 3, 4])
+              maxDepth=6, maxChainLength=64, objectSizes=[1, 2, 3, 4],
+              booleanClass=dict(maxDepth=8, maxAxioms=128, maxOccurrences=128, maxAtoms=7))
 MODEL = PREFIX + 'Finite.model'
 COUNTERMODEL = PREFIX + 'Finite.countermodel'
 CONSISTENCY = ('ConsistencyTest', 'InconsistencyTest')
@@ -35,6 +36,8 @@ EVIDENCE = {
     PREFIX + 'ImpliedClash.check': (CONSISTENCY, False),
     PREFIX + 'DifferentCheck.check': (ENTAILMENT, True),
     PREFIX + 'RangeCheck.check': (ENTAILMENT, True),
+    PREFIX + 'BooleanClassCheck.check': (ENTAILMENT, True),
+    PREFIX + 'CardinalBoundsCheck.check': (ENTAILMENT, True),
     PREFIX + 'SuccessorCheck.check': (ENTAILMENT, True),
     PREFIX + 'SelfClash.check': (CONSISTENCY, False),
 }

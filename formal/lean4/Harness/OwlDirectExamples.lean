@@ -11,45 +11,29 @@ answers cannot earn credit. A second pass over unknowns uses separate
 proofs whose datatype requirements are named by the evidence. The
 arbitrary-map results retain independent regression floors.
 -/
-import Harness.OwlProbe
-import L4Factoidal.OWL.StructuralCheck
-import L4Factoidal.OWL.DatatypeCheck
+import Harness.OwlCatalogue
+import L4Factoidal.OWL.DirectTestInputs
+import L4Factoidal.OWL.FunctionalSyntax
+import L4Factoidal.OWL.MappingDirectCheck
 
 namespace OwlDirectExamples
 open L4Factoidal.OWL
-open StructuralCheck
+open Mapping.DirectCheck
 
 private def read (s : Option String) : Option Struct.Ontology :=
   s.bind FS.parseOntology
 
-private inductive Observation where
-  | general (e : Evidence)
-  | conditional (e : DatatypeCheck.Evidence)
-
-private def Observation.answer : Observation → Option Bool
-  | .general e => e.answer
-  | .conditional e => e.answer
-
-private def Observation.description : Observation → String
-  | .general e => reprStr e
-  | .conditional e => reprStr e
-
-private def observe (e : Evidence) (more : Unit → DatatypeCheck.Evidence) : Observation :=
-  if e != .unknown then .general e
-  else match more () with
-    | .unknown => .general .unknown
-    | result => .conditional result
-
-private def report (c : OwlProbe.Case) (task : Conformance.Task) : Observation := Id.run do
+private def report (c : OwlProbe.Case) (task : Conformance.Task) : Evidence := Id.run do
   if !c.imports.isEmpty then return .general .unknown
   let some p := read c.fsPremiseText | return .general .unknown
-  if task.isEntailment then
-    let goal := match c.fsConclusionText, c.fsNonConclusionText with
-      | some s, none | none, some s => some s
-      | _, _ => none
+  if let some role := task.goal then
+    let goal := match role with
+      | .conclusion => c.fsConclusionText
+      | .nonConclusion => c.fsNonConclusionText
+      | _ => none
     let some q := read goal | return .general .unknown
-    return observe (entailment p q) fun _ => DatatypeCheck.entailment p q
-  return observe (consistency p) fun _ => DatatypeCheck.consistency p
+    return entailment p q
+  return consistency p
 
 private def selected (c : OwlProbe.Case) : Bool :=
   c.normSyntax.contains "FUNCTIONAL" && c.semantics.contains "DIRECT" &&

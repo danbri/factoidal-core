@@ -125,6 +125,9 @@ targets=(
   L4Factoidal.OWL.FiniteClassesTests
   L4Factoidal.OWL.FiniteCheckTests
   L4Factoidal.OWL.SelfClashTests
+  L4Factoidal.OWL.CardinalBoundsCheckTests
+  L4Factoidal.OWL.BooleanClassCheckTests
+  L4Factoidal.OWL.IntegerRangeCheckTests
   L4Factoidal.OWL.SuccessorCheckTests
   L4Factoidal.OWL.FiniteVerificationTests
   L4Factoidal.OWL.ImpliedClashTests
@@ -179,6 +182,12 @@ targets=(
   L4Factoidal.OWL.ProfileQLTests
   L4Factoidal.OWL.ProfileVocabularyTests
   L4Factoidal.OWL.StructuralComparisonTests
+  L4Factoidal.OWL.StructuralAxiomComparisonTests
+  L4Factoidal.OWL.AxiomAlignmentTests
+  L4Factoidal.OWL.StringAxiomAlignmentTests
+  L4Factoidal.OWL.ChainAlignmentTests
+  L4Factoidal.OWL.ReadingComparisonTests
+  L4Factoidal.OWL.MappingAlignmentTests
   L4Factoidal.OWL.StructureRangeTests
   L4Factoidal.OWL.Conformance
   L4Factoidal.Standards.CoreTests
@@ -228,8 +237,14 @@ fi
 printf '%s\n' "$mapping"
 python3 ../../tools/owl-catalogue-audit.py --mapping-log - <<<"$mapping"
 python3 ../../tools/owl-family-audit.py --log - <<<"$mapping"
-python3 ../../tools/owl-witness-audit.py --log - --min-correct 221 --min-approved 200 \
+python3 ../../tools/owl-witness-audit.py --log - --min-correct 239 --min-approved 214 \
   --preserve ../../docs/test-results/owl-direct-witness-baseline.tsv <<<"$mapping"
+
+# Compare both serialisations for each paired case and role. The reviewed
+# table records unavailable and inequivalent inputs as well as agreements.
+printf '%s\n' "$structural" "$mapping" |
+  python3 ../../tools/owl-syntax-audit.py --log - --tsv |
+  diff -u ../../docs/test-results/owl-direct-alignment.tsv -
 
 # The runners can exit successfully for a missing manifest or a skipped
 # case. Require a full score and check the diagnostics separately.
