@@ -20,7 +20,7 @@ variable {A : Type} {D : Rdf2004.Specification A} {i : RDF.Interp} {p : Paramete
 
 /-- Standard datatype and facet names are protected, independently
 of the fresh names chosen by the search. -/
-private theorem protected_names (only : ∀ u d, D.map u = some d → u ∈ datatypeNames)
+theorem protected_names (only : ∀ u d, D.map u = some d → u ∈ datatypeNames)
     (f : Change) : Fixes D f ∧ FixesFacets D f := by
   constructor
   · intro u d entry
@@ -133,6 +133,7 @@ theorem nonentailment_iff (only : ∀ u d, D.map u = some d → u ∈ datatypeNa
     have sat := (consistent_iff only multiple hx valid absent found).mpr empty
     exact FirstOmission.conflict hx hy conflict (FirstOmission.standard only) multiple ⟨sat,entails⟩
 
+#print axioms protected_names
 #print axioms of_assignment
 #print axioms consistent_iff
 #print axioms nonentailment_iff

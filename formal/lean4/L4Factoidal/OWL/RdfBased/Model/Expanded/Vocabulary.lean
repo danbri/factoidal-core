@@ -61,7 +61,7 @@ private theorem parts : Parts (model M lit) where
         below (upperBound r) (rows 29) = true ∧
         below (upperBound r) (cols 29) = true := by decide +kernel
     exact ⟨typed,edge_types lit q 4 4 (ok _ (kind_at lit 7 q hp))⟩
-  annotationProperty := inclusion lit 7 1 (by decide +kernel)
+  annotationProperty := inclusion lit 1 1 (by decide +kernel)
 
 /-! ## Table 5.2 -/
 
@@ -85,10 +85,10 @@ private theorem class_rows : Classes (model M lit) where
   allDifferent := is_class lit 4
   allDisjointClasses := is_class lit 4
   allDisjointProperties := is_class lit 4
-  annotation := is_class lit 5
-  annotationProperty := is_class lit 7
+  annotation := is_class lit 4
+  annotationProperty := is_class lit 1
   asymmetricProperty := subset_class lit 12 1 (by decide +kernel)
-  axiomClass := is_class lit 5
+  axiomClass := is_class lit 4
   rdfsClassMember := is_class lit 0
   cls := ⟨is_class lit 0,fun _ => Iff.rfl⟩
   dataRange := ⟨is_class lit 3,fun _ => Iff.rfl⟩
@@ -128,9 +128,9 @@ private theorem typed_property (p : Pred) (k d r : Kind)
 
 private theorem version :
     (icext (model M lit) (prop 24) (cls 7) ∧ ∀ x y : U M, (model M lit).iext (prop 24) x y →
-      icext (model M lit) x (cls 4) ∧ icext (model M lit) y (cls 4)) ∧ icext (model M lit) (prop 24) (cls 7) :=
+      icext (model M lit) x (cls 4) ∧ icext (model M lit) y (cls 4)) ∧ icext (model M lit) (prop 24) (cls 1) :=
   let h := typed_property lit 24 7 4 4 (by decide +kernel)
-  ⟨h,h.1⟩
+  ⟨h,(ip lit _).mpr ⟨.inl 24,rfl⟩⟩
 
 private theorem bottom (x y : U M) : ¬ (model M lit).iext (prop 24) x y := by
   rw [prop_edge,ordinary (by decide)]
@@ -153,18 +153,18 @@ private theorem full_object (x y : U M) : (model M lit).iext (prop 13) x y :=
 
 private theorem property_rows : Properties (model M lit) where
   allValuesFrom := typed_property lit 24 1 5 0 (by decide +kernel)
-  annotatedProperty := typed_property lit 24 1 4 4 (by decide +kernel)
-  annotatedSource := typed_property lit 24 1 4 4 (by decide +kernel)
-  annotatedTarget := typed_property lit 24 1 4 4 (by decide +kernel)
+  annotatedProperty := typed_property lit 13 1 4 4 (by decide +kernel)
+  annotatedSource := typed_property lit 13 1 4 4 (by decide +kernel)
+  annotatedTarget := typed_property lit 13 1 4 4 (by decide +kernel)
   assertionProperty := typed_property lit 23 1 4 1 (by decide +kernel)
   backwardCompatibleWith := version lit
   bottomDataProperty := ⟨(typed_property lit 24 6 4 2 (by decide +kernel)).1,bottom lit⟩
   bottomObjectProperty := ⟨(ip lit _).mpr ⟨.inl 24,rfl⟩,bottom lit⟩
   cardinality := cardinalRange lit
-  comment := typed_property lit 24 7 4 2 (by decide +kernel)
+  comment := typed_property lit 14 1 4 2 (by decide +kernel)
   complementOf := typed_property lit 10 1 0 0 (by decide +kernel)
   datatypeComplementOf := typed_property lit 24 1 3 3 (by decide +kernel)
-  deprecated := typed_property lit 24 7 4 4 (by decide +kernel)
+  deprecated := typed_property lit 24 1 4 4 (by decide +kernel)
   differentFrom := typed_property lit 12 1 4 4 (by decide +kernel)
   disjointUnionOf := typed_property lit 16 1 0 8 (by decide +kernel)
   disjointWith := typed_property lit 8 1 0 0 (by decide +kernel)
@@ -178,8 +178,8 @@ private theorem property_rows : Properties (model M lit) where
   incompatibleWith := version lit
   intersectionOf := typed_property lit 17 1 0 8 (by decide +kernel)
   inverseOf := typed_property lit 9 1 1 1 (by decide +kernel)
-  isDefinedBy := typed_property lit 24 7 4 4 (by decide +kernel)
-  label := typed_property lit 24 7 4 2 (by decide +kernel)
+  isDefinedBy := typed_property lit 24 1 4 4 (by decide +kernel)
+  label := typed_property lit 14 1 4 2 (by decide +kernel)
   maxCardinality := cardinalRange lit
   maxQualifiedCardinality := cardinalRange lit
   members := typed_property lit 15 1 4 8 (by decide +kernel)
@@ -195,7 +195,7 @@ private theorem property_rows : Properties (model M lit) where
   propertyDisjointWith := typed_property lit 7 1 1 1 (by decide +kernel)
   qualifiedCardinality := cardinalRange lit
   sameAs := typed_property lit 11 1 4 4 (by decide +kernel)
-  seeAlso := typed_property lit 24 7 4 4 (by decide +kernel)
+  seeAlso := typed_property lit 24 1 4 4 (by decide +kernel)
   someValuesFrom := typed_property lit 24 1 5 0 (by decide +kernel)
   sourceIndividual := typed_property lit 20 1 4 4 (by decide +kernel)
   targetIndividual := typed_property lit 21 1 4 4 (by decide +kernel)
@@ -203,7 +203,7 @@ private theorem property_rows : Properties (model M lit) where
   topDataProperty := ⟨(typed_property lit 14 6 4 2 (by decide +kernel)).1,full_data lit⟩
   topObjectProperty := ⟨(ip lit _).mpr ⟨.inl 13,rfl⟩,full_object lit⟩
   unionOf := typed_property lit 16 1 0 8 (by decide +kernel)
-  versionInfo := typed_property lit 24 7 4 4 (by decide +kernel)
+  versionInfo := typed_property lit 24 1 4 4 (by decide +kernel)
   versionIRI := typed_property lit 24 7 4 4 (by decide +kernel)
   withRestrictions := typed_property lit 24 1 3 8 (by decide +kernel)
 

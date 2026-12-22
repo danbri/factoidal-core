@@ -135,13 +135,14 @@ checkers do not receive labels or identifiers.
 |---|---:|---:|---:|---:|---:|
 | Consistency | 347 | 330 | 231 | 0 | 0 |
 | Inconsistency | 128 | 114 | 53 | 30 | 29 |
-| Positive entailment | 201 | 194 | 147 | 89 | 67 |
+| Positive entailment | 201 | 194 | 147 | 91 | 68 |
 | Negative entailment | 23 | 22 | 11 | 0 | 0 |
-| **Total** | **699** | **660** | **442** | **119** | **96** |
+| **Total** | **699** | **660** | **442** | **121** | **97** |
 
 All 25 matches from the [initial transfer](https://github.com/danbri/factoidal-core/commit/9f9046495fac0c0b3c5586f661e205e28482473c)
 retain their evidence routes. The two new searches and the RL
-contradiction detector settle 94 more tasks. The counts below assign
+contradiction detector settle 94 more tasks. The vocabulary checker
+adds two further entailments. The counts below assign
 each task to its first successful route.
 
 | Evidence | Matches |
@@ -152,9 +153,17 @@ each task to its first successful route.
 | Universal enumeration, `WebOnt-Thing-005` | 1 |
 | RL clash | 19 |
 | Impossible body | 10 |
+| Vocabulary and empty expressions | 2 |
 
-No definite answer disagreed with a label. The 119 matches include
-96 Approved and 23 Proposed tasks. All 119 answers survived reversal
+[VocabularyCheck](../formal/lean4/L4Factoidal/OWL/RdfBased/VocabularyCheck.lean)
+checks mandatory vocabulary facts and supplies a shared anonymous
+witness for empty expressions. In `WebOnt-Nothing-002`, an empty
+enumeration has the existing head `rdf:nil` and can use `owl:Nothing`
+as its class. In `WebOnt-I5.8-011`, the ontology header has a witness
+in the premise. The two datatype declarations follow from Table 3.3.
+
+No definite answer disagreed with a label. The 121 matches include
+97 Approved and 24 Proposed tasks. All 121 answers survived reversal
 and duplication of the presentations. The proof routes start at parsed graphs.
 The XML reader, catalogue extraction, base IRI and blank-node handling
 and execution of the checks remain trusted.
@@ -165,7 +174,7 @@ are justified with the tuple option either enabled or disabled. Identifying
 an IRI named `owl:imports` as the subject of a domain or range statement
 does not itself require import resolution.
 
-**580 tasks remain open in this replay.** In particular, the procedure
+**578 tasks remain open in this replay.** In particular, the procedure
 constructs no models for consistency or negative entailment. It does not
 run the RL saturation engine or balanced refutation. The
 [legacy probe scores](20261222-owl-compatibility.md) and the
@@ -197,20 +206,21 @@ python3 ../../tools/test-owl-catalogue-audit.py RdfRuleCatalogue -v
 lake env lean --run Harness/OwlProbe.lean profile-RL.rdf
 ```
 
-The focused regression build passed 435 Lake jobs. The 33 warnings
+The earlier regression build passed 435 Lake jobs. The 33 warnings
 came from unchanged modules. The foundation gate and all 17 tests
 passed with 203 independent modules and the previous 59 exceptions.
 The reachability check still lists the same 30 unrelated modules.
 All new modules are reachable.
 
-The hygiene audit passed with 1,382 axiom reports. Two runs identified
-the same 119 tasks. Of the 580 unknowns, 323 lack a derivation, 218
+The earlier hygiene audit passed with 1,382 axiom reports. The
+[current review](20261222-owl-rdf-literals.md) retains all 119
+previous matches. Of the 578 unknowns, 321 lack a derivation, 218
 have a non-resource term, 26 lack normative RDF/XML, 12 involve imports
 and one failed premise parsing. The TSV has 699 distinct pairs of test
 IRI and task type. The independent catalogue audit checks those pairs,
 the identifiers and statuses, the availability of normative RDF/XML
 and whether each kind of evidence can establish the reported answer.
-The three audit tests exercise reordering, omissions, duplicate rows,
+The audit tests exercise reordering, omissions, duplicate rows,
 incorrect metadata and evidence for the wrong kind of task.
 
 Separately, the existing RL closure probe matched all 126 units in

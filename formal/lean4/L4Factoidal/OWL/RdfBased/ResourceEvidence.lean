@@ -10,12 +10,13 @@ import L4Factoidal.OWL.RdfBased.ResourceClash
 import L4Factoidal.OWL.RdfBased.ImpossibleBodies
 import L4Factoidal.OWL.RdfBased.RelationLaws
 import L4Factoidal.OWL.RdfBased.PropertyLaws
+import L4Factoidal.OWL.RdfBased.VocabularyCheck
 
 namespace L4Factoidal.OWL.RdfBased.ResourceEvidence
 open L4Factoidal.RDF
 
 inductive Evidence
-  | rules | shared | enumeration | clash | implication | conflict
+  | rules | shared | enumeration | clash | implication | conflict | vocabulary
   deriving Repr, DecidableEq
 
 def laws := ResourceLaw.relationLaws ++ ResourceLaw.propertyLaws
@@ -25,6 +26,7 @@ def consequence (xs ys : List Triple) : Option Evidence :=
   else if SharedRestrictionCheck.check xs ys then some .shared
   else if Legacy.check 2 xs ys then some .rules
   else if ResourceLaw.check laws xs ys then some .implication
+  else if VocabularyCheck.fromPremise xs ys then some .vocabulary
   else none
 
 def contradiction (xs : List Triple) : Option Evidence :=
@@ -52,6 +54,8 @@ theorem positive {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
   · exact Legacy.entails D multiple (fuel := 2) (by assumption) hx hy
   split at ok
   · exact ResourceLaw.entails D multiple (laws := laws) (by assumption) hx hy
+  split at ok
+  · exact VocabularyCheck.fromPremise_sound D multiple (by assumption) hx hy
   · contradiction
 
 theorem inconsistent {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
@@ -77,7 +81,7 @@ theorem consequence_congr {xs xs' ys ys' : List Triple}
   unfold consequence
   rw [Legacy.resource_congr source, Legacy.resource_congr target,
     SharedRestrictionCheck.check_congr source target, Legacy.check_congr 2 source target,
-    ResourceLaw.check_congr laws source target]
+    ResourceLaw.check_congr laws source target, VocabularyCheck.fromPremise_congr source target]
 
 theorem contradiction_congr {xs xs' : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ xs') :
     contradiction xs = contradiction xs' := by

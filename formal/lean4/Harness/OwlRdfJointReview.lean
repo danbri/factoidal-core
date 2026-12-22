@@ -1,23 +1,49 @@
 /-
-RDF-Based catalogue replay under the joint 33-name datatype map.
-AliasJoint.consistent, nonentailment and projected justify the three
-branches at all supported parameters satisfying XmlPair. Projection
-from the normative RDF/XML documents is an implementation step.
+OWL 2 RDF-Based catalogue replay at the joint 33-name datatype map.
+All methods receive parsed graphs only. Witnesses use XmlPair. The
+clash and consequence theorems do not require witness construction.
+The parser and the execution of the replays remain implementation steps.
 -/
 import Harness.OwlRdfReplay
-import L4Factoidal.OWL.RdfBased.AliasJoint
+import L4Factoidal.OWL.RdfBased.AliasJointData
+import L4Factoidal.OWL.RdfBased.JointRestrictionCheck
+import L4Factoidal.OWL.RdfBased.MaximumCheck
+import L4Factoidal.OWL.RdfBased.SharedValueCheck
+import L4Factoidal.OWL.RdfBased.DistinctMaximum
 
 namespace OwlRdfJointReview
-open L4Factoidal.OWL.RdfBased L4Factoidal.RDF
+open L4Factoidal.OWL.RdfBased L4Factoidal.RDF OwlRdfReplay
 
-def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option String :=
+/-- Each method has separate soundness and set invariance theorems.
+For mixed inputs, require existence of a preimage and a result for all
+RDF 2004 readings. The order selects one explanation per task. -/
+def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidence := do
+  let resource := SharedRestrictionCheck.resourceOnly xs
+  let absent := xs.all FirstOmission.absent
   match goal with
-  | none => if AliasJoint.check xs then some "joint model" else none
+  | none =>
+    if resource then
+      if AliasJoint.check xs then return .witness "joint model"
+      if absent && AliasJointData.check xs then return .witness "joint expanded model"
+    else
+      if JointRestrictionCheck.check xs then return .derivation "joint datatype clash" true
+      if MaximumCheck.clash xs then return .derivation "joint zero maximum" true
+      if SharedValueCheck.clash xs then return .derivation "joint shared value clash" true
+      if DistinctMaximum.clash xs then return .derivation "joint distinct fillers" true
+      if absent && AliasJointData.check xs then return .witness "joint literal model" true
   | some ys =>
-    if SharedRestrictionCheck.resourceOnly ys then
-      if AliasJoint.counter xs ys then some "joint countermodel" else none
-    else if AliasJoint.projectedCounter xs ys then some "joint projected countermodel"
-    else none
+    let resources := resource && SharedRestrictionCheck.resourceOnly ys
+    if !resources then
+      if MaximumCheck.consequence xs ys then return .derivation "joint maximum equality" true
+      if SharedValueCheck.consequence xs ys then return .derivation "joint shared value equality" true
+    if resource && FirstOmission.check xs ys then
+      if resources then
+        if AliasJoint.counter xs ys then return .witness "joint countermodel"
+      else if AliasJoint.projectedCounter xs ys then return .witness "joint projected countermodel" true
+    if absent && AliasJointData.counter xs ys then
+      if resources then return .witness "joint restriction countermodel"
+      else return .witness "joint projected restriction countermodel" true
+  none
 
 #eval OwlRdfReplay.replay .jointMap jointCheck
 end OwlRdfJointReview

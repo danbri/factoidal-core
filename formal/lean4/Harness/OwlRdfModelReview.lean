@@ -13,5 +13,6 @@ def exampleCheck (xs : List Triple) (goal : Option (List Triple)) : Option Strin
   | none => if AliasExample.check xs then some "example model" else none
   | some ys => if AliasExample.counter xs ys then some "example countermodel" else none
 
-#eval OwlRdfReplay.replay .exampleMap exampleCheck
+#eval OwlRdfReplay.replay .exampleMap fun xs goal =>
+  (exampleCheck xs goal).map (fun s => .witness s)
 end OwlRdfModelReview

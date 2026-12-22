@@ -80,8 +80,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * RdfBased.Names compares the OWL 2 vocabulary of the two editions.
 * RdfBased.Generalized covers the optional graph syntax of §2.1 and
   proves that entailment agrees on ordinary graphs.
-* RdfBased.Comprehension states the separate informative conditions
-  of §§8.1–8.3. They are not required by an interpretation.
+* RdfBased.Comprehension and ComprehensionRestrictions state the
+  separate informative conditions of §§8.1–8.6. Interpretations can
+  be studied with or without each extra hypothesis.
 * RdfBased.NegativeInfinity derives an infinite domain from the
   negative assertion and identity conditions alone.
 * RdfBased.Rdf2004 combines the 2012 semantic tables with explicit
@@ -196,6 +197,7 @@ import L4Factoidal.OWL.PatternMap
 import L4Factoidal.OWL.RdfBased.Names
 import L4Factoidal.OWL.RdfBased.Generalized
 import L4Factoidal.OWL.RdfBased.Comprehension
+import L4Factoidal.OWL.RdfBased.ComprehensionRestrictions
 import L4Factoidal.OWL.RdfBased.NegativeInfinity
 import L4Factoidal.OWL.RdfBased.Rdf2004
 import L4Factoidal.OWL.RdfBased.DatatypeMaps

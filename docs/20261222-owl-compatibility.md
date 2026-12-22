@@ -12,31 +12,35 @@ See also the [input conditions](20261222-owl-input-conditions.md),
 and [2004 RDF-compatible DL findings](20261222-owl-2004-rdf-compatible.md).
 
 The [RDF-Based review with the joint datatype map](20261222-owl-rdf-expanded-model.md)
-matches **233 of 699 tasks**. Eight positive entailment expectations
-have countermodels under the formalised conditions. The other 458
-tasks are unresolved. Of 500 Approved tasks, 170 match, three disagree
-and 327 are unresolved. The [rule proofs](20261222-owl-rdf-rule-transfer.md)
-supply 89 entailments and 30 inconsistencies. The model construction
-adds 109 consistencies and five negative entailments. Its parameters
-include external standards for XML, strings and IRIs. The separate
+matches **270 of 699 tasks**. Sixteen positive entailment expectations
+have countermodels under the formalised conditions. The other 413
+tasks are unresolved. Of 500 Approved tasks, 190 match, ten disagree
+and 300 are unresolved. The [rule proofs](20261222-owl-rdf-rule-transfer.md)
+supply 91 entailments and 30 inconsistencies. The joint map adds 132
+consistencies, five negative entailments, five inconsistencies and
+seven positive entailments. Its parameters include external standards
+for XML, strings and IRIs. The separate
 review with substitute datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
 
-The [eight paired expectations](20261222-owl-rdf-name-models.md)
+The [eight paired expectations about lists](20261222-owl-rdf-name-models.md)
 require both consistency and entailment of a nonempty list. Under
 the formalised normative RDF-Based clauses at a fixed standard-only
 map those answers cannot both hold. The joint replay now demonstrates
 a model of each premise and a countermodel to each expected positive
-entailment. The Approved disagreements are `WebOnt-I5.5-005`,
+entailment. The Approved list disagreements are `WebOnt-I5.5-005`,
 `WebOnt-equivalentClass-006` and `WebOnt-description-logic-901`.
-The additional comprehension conditions of §8 are informative.
+Eight further [paired cases about restrictions](20261222-owl-rdf-literals.md)
+have the same split, including seven Approved. Their goals require
+an `owl:onProperty` edge. The additional comprehension conditions
+of §8 are informative and have their own Lean predicates.
 
 The [shared datatype map](20261222-owl-rdf-datatype-models.md)
 includes all 33 OWL 2 names relative to external syntax and pattern
 parameters. A separate proof obtains the expected inconsistency of
 `Datatype-Float-Discrete-001` from the printed RDF-Based Table 5.7
-even after removing the bound assertions. This does not validate
-rounding or change the 699-task rule results.
+even after removing the bound assertions. The graph proof now counts
+once in the joint replay. It does not validate rounding.
 
 ## Earlier results
 

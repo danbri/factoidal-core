@@ -600,13 +600,13 @@ WebOnt-I5.8-006	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.s
 WebOnt-I5.8-008	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D008
 WebOnt-I5.8-009	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D009
 WebOnt-I5.8-010	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D010
-WebOnt-I5.8-011	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D011
+WebOnt-I5.8-011	PositiveEntailmentTest	Approved	correct	vocabulary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D011
 WebOnt-I5.8-017	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D017
 WebOnt-InverseFunctionalProperty-001	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DInverseFunctionalProperty-2D001
 WebOnt-InverseFunctionalProperty-002	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DInverseFunctionalProperty-2D002
 WebOnt-InverseFunctionalProperty-003	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DInverseFunctionalProperty-2D003
 WebOnt-InverseFunctionalProperty-004	PositiveEntailmentTest	Proposed	correct	resource rules	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DInverseFunctionalProperty-2D004
-WebOnt-Nothing-002	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DNothing-2D002
+WebOnt-Nothing-002	PositiveEntailmentTest	Proposed	correct	vocabulary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DNothing-2D002
 WebOnt-Ontology-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D001
 WebOnt-Ontology-004	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D004
 WebOnt-Restriction-006	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D006

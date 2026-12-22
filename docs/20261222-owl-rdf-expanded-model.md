@@ -110,7 +110,7 @@ The older search and its three candidates remain available for the
 substitute-map review. Both searches retain at most 32 partial
 assignments after each triple.
 
-For goals with literal objects, the
+For the original countermodels that omit list edges, the
 [projection proof](../formal/lean4/L4Factoidal/OWL/RdfBased/AliasProjection.lean)
 requires existence of a projectable RDF 2004 graph and proves
 uniqueness. It rejects ambiguous shared `xsd:string` objects,
@@ -121,6 +121,11 @@ selected syntax and non-entailment. `AliasJoint.projected` proves
 non-entailment for every reading with the checked projection, since
 a required first edge survives projection. It needs no argument
 about the numeric value of a literal in the conclusion.
+
+The [literal and restriction clients](20261222-owl-rdf-literals.md)
+allow multiple preimages. They verify the reported answer for all
+possible readings. This also extends the model with assignments for
+data properties, annotations and explicitly different individuals.
 
 The RDF graphs are sets. `check_congr` and `counter_congr` prove the
 decisions invariant under changes of presentation preserving membership.
@@ -142,31 +147,38 @@ contradictions between methods. The substitute-map example is excluded.
 
 | OWL 2 RDF-Based task | Tasks | Matches | Disagreements | Unknown |
 |---|---:|---:|---:|---:|
-| Consistency | 347 | 109 | 0 | 238 |
-| Inconsistency | 128 | 30 | 0 | 98 |
-| Positive entailment | 201 | 89 | 8 | 104 |
+| Consistency | 347 | 132 | 0 | 215 |
+| Inconsistency | 128 | 35 | 0 | 93 |
+| Positive entailment | 201 | 98 | 16 | 87 |
 | Negative entailment | 23 | 5 | 0 | 18 |
-| **Total** | **699** | **233** | **8** | **458** |
-| Approved subset | 500 | 170 | 3 | 327 |
+| **Total** | **699** | **270** | **16** | **413** |
+| Approved subset | 500 | 190 | 10 | 300 |
 
-The joint model contributes 114 distinct matches, including 74
-Approved. The rule results are independent of the witness construction.
+The joint map contributes 149 distinct matches, including 93 Approved.
+Of those 149, 132 have models, five have countermodels, five have
+proofs of inconsistency and seven have positive entailment proofs.
+The 121 universal rule matches are independent of the witness
+construction. No matches overlap in these replays.
 This combined count is conditional on the interpretation and input
 choices above. The audit partitions the remaining tasks by the first reason
 the two reviews could not settle them.
 
 | Reason | Unknown | What remains |
 |---|---:|---|
-| Unsupported terms | 213 | Handle literal premises and more goals without losing RDF 2004 term identity. |
-| No evidence | 206 | Extend proof rules and model search on readable inputs. Of these, 122 ask for consistency. |
+| Non-resource terms | 176 | Extend proofs for mixed graphs, including class expressions and literals outside the witness's lexical fragment. |
+| No evidence | 198 | Extend proof rules and model search on resource-only graphs. |
 | No normative RDF/XML | 26 | Establish the appropriate semantics and mappings for other normative inputs. |
 | Imports | 12 | Interpret the import closure with the correct document and blank-node scopes. |
 | Premise parse failure | 1 | Review [FS2RDF-literals-ar](20261222-owl-input-conditions.md). The supplied RDF/XML combines `rdf:datatype` with child element content. |
 
 Failure to find a model never establishes inconsistency.
 
-Compared with the first joint-map replay at `37b3912f5`, the expanded
-search adds 35 consistency and three negative entailment matches. No
+The [literal review](20261222-owl-rdf-literals.md) adds 37 matches
+since `84a2d5121` and preserves all previous matches. It also identifies
+eight additional disagreements requiring restriction resources.
+
+In the earlier changes from `37b3912f5` to `84a2d5121`, the expanded
+search added 35 consistency and three negative entailment matches. No
 previous evidence was lost. Five conclusions with literals have checked
 RDF 2004 projections. Two are expected non-entailments,
 `WebOnt-description-logic-902` and `WebOnt-description-logic-904`.
@@ -178,12 +190,17 @@ also has a countermodel. It does not contribute a second result.
 
 ### What the disagreements mean
 
-All eight [paired expectations](20261222-owl-rdf-name-models.md)
+All eight [paired expectations about lists](20261222-owl-rdf-name-models.md)
 now have individual results. The consistency answers agree with the
 catalogue. The positive entailment answers disagree. The three Approved
-cases are `WebOnt-I5.5-005`, `WebOnt-equivalentClass-006` and
+list cases are `WebOnt-I5.5-005`, `WebOnt-equivalentClass-006` and
 `WebOnt-description-logic-901`. Four others are Proposed and one is
 Extracredit. The audit checks both tasks for each catalogue IRI.
+
+The other eight [paired expectations about restrictions](20261222-owl-rdf-literals.md#what-changes-with-comprehension)
+have the same split. Seven are Approved. All 16 disagreements have
+a separate consistency result for the premise. The independent audit
+also checks the relevant syntax in the original XML.
 
 For example, `WebOnt-I5.5-005` asks for a singleton union. Its RDF
 encoding requires a list cell. The formalised normative clauses admit
@@ -202,7 +219,11 @@ not require the corresponding list resources to exist.
 Run from `formal/lean4`.
 
 ```sh
-lake build Harness.OwlRdfReplay L4Factoidal.OWL.RdfBased.Model.Expanded.Tests
+lake build Harness.OwlRdfReplay L4Factoidal.OWL.RdfBased.ResourceEvidence \
+  L4Factoidal.OWL.RdfBased.Model.Expanded.Tests L4Factoidal.OWL.RdfBased.AliasJointDataTests \
+  L4Factoidal.OWL.RdfBased.JointRestrictionCheckTests L4Factoidal.OWL.RdfBased.MaximumCheckTests \
+  L4Factoidal.OWL.RdfBased.SharedValueCheckTests L4Factoidal.OWL.RdfBased.DistinctMaximumTests \
+  L4Factoidal.OWL.RdfBased.ComprehensionRestrictionTests L4Factoidal.OWL.RdfBased.RestrictionWitnessTests
 lake env lean Harness/OwlRdfJointReview.lean
 lake env lean Harness/OwlRdfRulesReview.lean
 python3 ../../tools/owl-catalogue-audit.py \

@@ -329,6 +329,17 @@ import L4Factoidal.OWL.RdfBased.FirstOmissionLiteralTests
 import L4Factoidal.OWL.RdfBased.EnumerationCheckTests
 import L4Factoidal.OWL.RdfBased.NegativeInfinityTests
 import L4Factoidal.OWL.RdfBased.Model.Tests
+import L4Factoidal.OWL.RdfBased.ComprehensionRestrictionTests
+import L4Factoidal.OWL.RdfBased.RestrictionWitnessTests
+import L4Factoidal.OWL.RdfBased.VocabularyCheckTests
+import L4Factoidal.OWL.RdfBased.AliasProjectionTests
+import L4Factoidal.OWL.RdfBased.JointReadableTests
+import L4Factoidal.OWL.RdfBased.JointRestrictionCheckTests
+import L4Factoidal.OWL.RdfBased.AliasJointDataTests
+import L4Factoidal.OWL.RdfBased.MaximumCheckTests
+import L4Factoidal.OWL.RdfBased.DistinctMaximumTests
+import L4Factoidal.OWL.RdfBased.SharedLiteralTests
+import L4Factoidal.OWL.RdfBased.SharedValueCheckTests
 import L4Factoidal.OWL.RdfBased.Model.Expanded.Tests
 import L4Factoidal.OWL.RdfBased.FloatingFacetTests
 import L4Factoidal.OWL.RdfBased.Model.CompletionTests

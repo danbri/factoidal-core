@@ -1,8 +1,8 @@
 /-
 A resource and property interpretation for OWL 2 RDF-Based Semantics
 §§3.3–3.4 and 5. The additional datatype and facet names have distinct
-resources here. Ontologies and named individuals both have the
-universal extension. Literal assignments are parameters of the reduct.
+resources here. Ontologies, named individuals, annotations and axioms
+have universal extensions. Literal assignments remain parameters.
 -/
 import L4Factoidal.OWL.RdfBased.Model.Expanded.Edges
 import L4Factoidal.RDF.ContainerMembership
@@ -25,20 +25,45 @@ private def candidate (u : WfIri) : Bool :=
 private theorem covers : ∀ u ∈ datatypeNames ++ facetNames, candidate u = true := by
   decide +kernel
 
-/-- Tables 4.1 and 5.2 allow IX = IR and the named individual class
-to have extension IR. This is a choice of the witness. The initial
-O and N checks at the end of the OWL namespace just screen lookups. -/
-private def asUniversal (u : WfIri) : Bool :=
+/-- Tables 4.1 and 5.2 permit IX = IR and IOAP = IP. This witness
+also gives Axiom and Annotation the universal extension. The annotation
+links admit every pair, whereas labels and comments admit every pair
+with a literal value as object. These choices permit annotations on
+arbitrary resources without requiring them in other interpretations.
+
+As in Model.name, the underscore at offset 43 covers all rdf:_n.
+Initial bytes after the OWL and RDFS namespaces screen comparisons.
+The exact name equalities below also check each positive lookup. -/
+def basePoint (u : WfIri) : Point :=
   let bs := u.val.toByteArray.data.toList
-  (bs[30]? == some 79 && u == owlOntology) ||
-    (bs[30]? == some 78 && u == owlNamedIndividual)
+  if bs[43]? == some 95 then pp 24 else
+  if (bs[30]? == some 79 && u == owlOntology) ||
+      (bs[30]? == some 78 && u == owlNamedIndividual) ||
+      (bs[30]? == some 65 && (u == owlAnnotation || u == owlAxiom)) then cc 4 else
+  if bs[30]? == some 65 && u == RL.owlAnnotationProperty then cc 1 else
+  if bs[30]? == some 97 &&
+      (u == owlAnnotatedSource || u == owlAnnotatedTarget || u == owlAnnotatedProperty) then
+    pp 13 else
+  if (bs[37]? == some 99 && u == RDFS.rdfsComment) ||
+      (bs[37]? == some 108 && u == RDFS.rdfsLabel) then pp 14 else
+    point (Model.name u)
+
 def name (u : WfIri) : U M :=
   if candidate u && datatypeNames.contains u then .dt u else
   if candidate u && facetNames.contains u then .facet u else
-    .base (if asUniversal u then cc 4 else point (Model.name u))
+    .base (basePoint u)
 
 theorem name_ontology : name (M := M) owlOntology = cls 4 := rfl
 theorem name_namedIndividual : name (M := M) owlNamedIndividual = cls 4 := rfl
+
+theorem name_annotation : name (M := M) owlAnnotation = cls 4 := rfl
+theorem name_axiom : name (M := M) owlAxiom = cls 4 := rfl
+theorem name_annotationProperty : name (M := M) RL.owlAnnotationProperty = cls 1 := rfl
+theorem name_annotatedSource : name (M := M) owlAnnotatedSource = prop 13 := rfl
+theorem name_annotatedTarget : name (M := M) owlAnnotatedTarget = prop 13 := rfl
+theorem name_annotatedProperty : name (M := M) owlAnnotatedProperty = prop 13 := rfl
+theorem name_comment : name (M := M) RDFS.rdfsComment = prop 14 := rfl
+theorem name_label : name (M := M) RDFS.rdfsLabel = prop 14 := rfl
 
 theorem name_datatype {u : WfIri} (h : u ∈ datatypeNames) :
     name (M := M) u = .dt u := by
@@ -52,14 +77,9 @@ theorem name_facet {u : WfIri} (h : u ∈ facetNames) :
   rw [name,separate _ h]
   simp [covers u (List.mem_append_right _ h),h]
 
-theorem name_base {u : WfIri} (d : u ∉ datatypeNames) (f : u ∉ facetNames)
-    (o : u ≠ owlOntology) (n : u ≠ owlNamedIndividual) :
-    name (M := M) u = .base (point (Model.name u)) := by
-  have no : asUniversal u ≠ true := by
-    intro h
-    simp only [asUniversal,Bool.or_eq_true,Bool.and_eq_true,beq_iff_eq] at h
-    exact h.elim (fun a => o a.2) (fun a => n a.2)
-  simp [name,d,f,no]
+theorem name_base {u : WfIri} (d : u ∉ datatypeNames) (f : u ∉ facetNames) :
+    name (M := M) u = .base (basePoint u) := by
+  simp [name,d,f]
 
 private theorem unmarked :
     ∀ u ∈ datatypeNames ++ facetNames, u.val.toByteArray.data.toList[43]? ≠ some 95 := by
@@ -79,9 +99,7 @@ theorem member_name {u : WfIri} (h : IsRdfMemberIri u) :
     rfl
   have d : u ∉ datatypeNames := fun g => unmarked u (List.mem_append_left _ g) mark
   have f : u ∉ facetNames := fun g => unmarked u (List.mem_append_right _ g) mark
-  have o : u ≠ owlOntology := by rintro rfl; revert mark; decide +kernel
-  have n : u ≠ owlNamedIndividual := by rintro rfl; revert mark; decide +kernel
-  rw [name_base d f o n, Model.name]
+  rw [name_base d f, basePoint]
   simp only [mark,beq_self_eq_true,if_true]
   rfl
 
@@ -140,6 +158,14 @@ theorem ic (x : U M) : icext (model M lit) x ((model M lit).iIri RDFS.rdfsClass)
 
 #print axioms name_ontology
 #print axioms name_namedIndividual
+#print axioms name_annotation
+#print axioms name_axiom
+#print axioms name_annotationProperty
+#print axioms name_annotatedSource
+#print axioms name_annotatedTarget
+#print axioms name_annotatedProperty
+#print axioms name_label
+#print axioms name_comment
 #print axioms name_datatype
 #print axioms name_facet
 #print axioms member_name

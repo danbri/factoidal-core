@@ -17,8 +17,9 @@ def describe : ResourceEvidence.Evidence → String
   | .clash => "RL clash"
   | .implication => "implication"
   | .conflict => "impossible body"
+  | .vocabulary => "vocabulary"
 
 #eval OwlRdfReplay.replay .rules fun xs goal =>
-  (ResourceEvidence.check xs goal).map describe
+  (ResourceEvidence.check xs goal).map (fun e => .derivation (describe e))
 
 end OwlRdfRulesReview

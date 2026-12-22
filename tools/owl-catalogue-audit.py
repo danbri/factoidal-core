@@ -15,7 +15,7 @@ and labelled scores from --profile-id all.rdf.
 Use --structural-log PATH to check the independent Functional-Style Syntax
 run by case IRI and task. Use --mapping-log PATH to check the standalone
 RDF/XML readers and mapped Direct DL results. Use --rdf-rule-table PATH
-for RDF-Based rule evidence or --rdf-joint-table PATH for witnesses at
+for RDF-Based rule evidence or --rdf-joint-table PATH for proofs and models at
 the joint datatype map. Supply both for a count by distinct task. Use
 --rdf-example-table PATH separately for model witnesses under substitute
 meanings. Use - for standard input.
@@ -480,7 +480,16 @@ def _certificates():
     return general, conditional, certificates
 
 
-PROJECTED_COUNTERMODEL = 'joint projected countermodel'
+# Each category specifies a proved answer independent of the task's
+# expected answer. A projected method requires a matching diagnostic
+# in the resource-only replay. Other methods require resource inputs.
+JOINT_PROJECTED_MODELS = {'joint literal model'}
+JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel'}
+JOINT_PROJECTED_CLASHES = {'joint datatype clash', 'joint zero maximum', 'joint distinct fillers',
+                           'joint shared value clash'}
+JOINT_PROJECTED_ENTAILMENTS = {'joint maximum equality', 'joint shared value equality'}
+JOINT_PROJECTED = (JOINT_PROJECTED_MODELS | JOINT_PROJECTED_COUNTERS |
+                   JOINT_PROJECTED_CLASHES | JOINT_PROJECTED_ENTAILMENTS)
 
 
 def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
@@ -494,7 +503,7 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
         'ConsistencyTest': {label + ' model'},
         'NegativeEntailmentTest': {label + ' countermodel'},
     } if examples or joint else {
-        'PositiveEntailmentTest': {'shared restriction', 'resource rules', 'implication'},
+        'PositiveEntailmentTest': {'shared restriction', 'resource rules', 'implication', 'vocabulary'},
         'InconsistencyTest': {'universal enumeration', 'RL clash', 'impossible body'},
     }
     contrary = {
@@ -502,8 +511,16 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
         'PositiveEntailmentTest': {label + ' countermodel'},
     } if examples or joint else {}
     if joint:
-        allowed['NegativeEntailmentTest'].add(PROJECTED_COUNTERMODEL)
-        contrary['PositiveEntailmentTest'].add(PROJECTED_COUNTERMODEL)
+        allowed['ConsistencyTest'].update({'joint expanded model'} | JOINT_PROJECTED_MODELS)
+        allowed['NegativeEntailmentTest'].update({'joint restriction countermodel'} | JOINT_PROJECTED_COUNTERS)
+        allowed['InconsistencyTest'] = JOINT_PROJECTED_CLASHES
+        allowed['PositiveEntailmentTest'] = JOINT_PROJECTED_ENTAILMENTS
+        contrary = {
+            'InconsistencyTest': allowed['ConsistencyTest'],
+            'ConsistencyTest': allowed['InconsistencyTest'],
+            'NegativeEntailmentTest': allowed['PositiveEntailmentTest'],
+            'PositiveEntailmentTest': allowed['NegativeEntailmentTest'],
+        }
     unknown = {'no evidence', 'no normative RDF/XML', 'import context', 'non-resource term',
                'missing premise', 'premise parse', 'missing target', 'target parse'}
     errors, units, seen = list(census['errors']), [], set()
@@ -557,10 +574,9 @@ def reconcile_rdf_combined(census, rule_table, joint_table):
         return {(u['iri'], u['type']): u for u in replay['units']}
 
     def obstacle(unit):
-        # The projection checks a non-resource conclusion after the
-        # shared resource filter rejected it. Match that exact reason
-        # on the rules side, never a parse failure or 'no evidence'.
-        if unit['evidence'] == PROJECTED_COUNTERMODEL:
+        # A projection can now cover either side of a sequent.
+        # Require the resource-only filter to have rejected that input.
+        if unit['evidence'] in JOINT_PROJECTED:
             return 'non-resource term'
         if unit['outcome'] == 'unknown' and unit['evidence'] != 'no evidence':
             return unit['evidence']
@@ -580,12 +596,12 @@ def reconcile_rdf_combined(census, rule_table, joint_table):
 
     def counts(keys):
         proved = {k for k in keys if left[k]['outcome'] == 'correct'}
-        models = {k for k in keys if right[k]['outcome'] == 'joint'}
+        at_map = {k for k in keys if right[k]['outcome'] == 'joint'}
         disagreements = {k for k in keys if right[k]['outcome'] == 'disagreement'}
-        return dict(total=len(keys), rules=len(proved), joint=len(models),
-                    intersection=len(proved & models), matches=len(proved | models),
+        return dict(total=len(keys), rules=len(proved), joint=len(at_map),
+                    intersection=len(proved & at_map), matches=len(proved | at_map),
                     disagreements=len(disagreements),
-                    unknown=len(keys - proved - models - disagreements))
+                    unknown=len(keys - proved - at_map - disagreements))
 
     approved = {k for k, u in left.items() if u['status'] == 'Approved'}
     report['rdfCombined'] = dict(all=counts(set(left)), approved=counts(approved))

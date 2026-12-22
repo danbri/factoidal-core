@@ -38,15 +38,33 @@ def Scope.label : Scope → String
   | .exampleMap => "example"
   | .jointMap => "joint"
 
-def Scope.accepts (scope : Scope) (kind : String) : Bool :=
-  match scope with
-  | .rules => kind == "PositiveEntailmentTest" || kind == "InconsistencyTest"
-  | .exampleMap | .jointMap => kind == "NegativeEntailmentTest" || kind == "ConsistencyTest"
+/-- Keep the conclusion of a proof independent of its map and of
+the catalogue answer. With no goal, a derivation proves inconsistency
+and a witness proves consistency. With a goal they prove entailment
+and non-entailment respectively. -/
+inductive Evidence
+  | derivation (method : String) (projected : Bool := false)
+  | witness (method : String) (projected : Bool := false)
+  deriving DecidableEq
+
+def Evidence.method : Evidence → String
+  | .derivation s _ | .witness s _ => s
+
+def Evidence.projected : Evidence → Bool
+  | .derivation _ b | .witness _ b => b
+
+def Evidence.isWitness : Evidence → Bool
+  | .witness .. => true
+  | .derivation .. => false
+
+def Evidence.accepts (e : Evidence) (kind : String) : Bool :=
+  if e.isWitness then kind == "NegativeEntailmentTest" || kind == "ConsistencyTest"
+  else kind == "PositiveEntailmentTest" || kind == "InconsistencyTest"
 
 /-- The supplied method sees no identifiers, task types or status labels.
 Each review is run independently over all the same inputs. -/
 def replay (scope : Scope)
-    (check : List Triple → Option (List Triple) → Option String) : IO Unit := do
+    (check : List Triple → Option (List Triple) → Option Evidence) : IO Unit := do
   let some catalogue ← readCatalog "../../third_party/testing/owl/all.rdf" |
     throw (IO.userError "Missing OWL catalogue")
   let mut total := 0
@@ -85,30 +103,31 @@ def replay (scope : Scope)
         if let some ys := goal then
           if FirstOmission.check xs ys then
             IO.println s!"PAIR\t{c.id}\t{statusOf c}\t{c.iri}"
-      let resourceGoal := goal.all SharedRestrictionCheck.resourceOnly
-      unless SharedRestrictionCheck.resourceOnly xs && (resourceGoal || scope == .jointMap) do
+      let resource := SharedRestrictionCheck.resourceOnly xs && goal.all SharedRestrictionCheck.resourceOnly
+      unless resource || scope == .jointMap do
         row c kind "unknown" "non-resource term"
         continue
-      if resourceGoal then resources := resources + 1
-      let some method := check xs goal | do
-        row c kind "unknown" (if resourceGoal then "no evidence" else "non-resource term")
+      if resource then resources := resources + 1
+      let some evidence := check xs goal | do
+        row c kind "unknown" (if resource then "no evidence" else "non-resource term")
         continue
-      -- Only the joint client proves existence of a 2004 reading and
-      -- non-entailment for every reading of a goal containing literals.
-      unless resourceGoal || method == "joint projected countermodel" do
-        throw (IO.userError s!"Missing projection evidence for {c.id}")
+      unless evidence.projected == !resource do
+        throw (IO.userError s!"Wrong projection scope for {c.id}")
+      if (scope == .rules && evidence.isWitness) ||
+          (scope == .exampleMap && !evidence.isWitness) then
+        throw (IO.userError s!"Wrong proof method for {c.id}")
       -- Each example can also be used with the conditional
       -- AliasReduction lemmas when its absolute IRIs are admitted.
-      if scope != .rules && !xs.all FirstOmission.absent then
+      if evidence.isWitness && !xs.all FirstOmission.absent then
         throw (IO.userError s!"Model premise uses rdf:first for {c.id}")
-      unless check xs.reverse (goal.map List.reverse) == some method &&
-          check (xs ++ xs) (goal.map fun ys => ys ++ ys) == some method do
+      unless check xs.reverse (goal.map List.reverse) == some evidence &&
+          check (xs ++ xs) (goal.map fun ys => ys ++ ys) == some evidence do
         throw (IO.userError s!"Presentation changed evidence for {c.id}")
-      unless scope.accepts kind do
-        row c kind "disagreement" method
+      unless evidence.accepts kind do
+        row c kind "disagreement" evidence.method
         bad := bad + 1
         continue
-      row c kind scope.label method
+      row c kind scope.label evidence.method
       proofs := proofs + 1
       if statusOf c == "Approved" then approved := approved + 1
     total := total + n
@@ -122,9 +141,9 @@ def replay (scope : Scope)
   -- Regression thresholds preserve all observed disagreements.
   -- The gate checks every row of all three tables independently.
   let expected := match scope with
-    | .rules => bad == 0 && count ≥ 119
+    | .rules => bad == 0 && count ≥ 121
     | .exampleMap => bad == 4 && count == 76
-    | .jointMap => bad == 8 && count ≥ 114
+    | .jointMap => bad == 16 && count == 149
   unless total == 699 && expected do
     throw (IO.userError "Review the RDF-Based catalogue and recorded evidence")
 
