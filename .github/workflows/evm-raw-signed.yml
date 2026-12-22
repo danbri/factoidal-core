@@ -81,6 +81,9 @@ jobs:
           set -euo pipefail
           ulimit -v 4194304
           git hash-object scripts/witness/native_transport_subset.py scripts/witness/pinned_process.py
+          git hash-object scripts/witness/test_group_cleanup.py scripts/witness/test_pinned_process.py
+          python3 scripts/witness/test_group_cleanup.py pinned_process | tee .lake/signed-evidence/runner-cleanup-mock.json
+          python3 scripts/witness/test_pinned_process.py | tee .lake/signed-evidence/runner-retained-mock.json
           python3 scripts/witness/native_transport_subset.py .lake/build/bin/evm-raw-signed .lake/signed-evidence/SHA256SUMS | tee .lake/signed-evidence/raw-transport.json
       - uses: actions/upload-artifact@v4
         if: always()

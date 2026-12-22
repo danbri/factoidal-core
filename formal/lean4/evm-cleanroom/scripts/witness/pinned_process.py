@@ -38,6 +38,11 @@ def run_pinned(binary, pin, args, input_path, input_bytes, expected_rc=0,
         raise ProcessFailure('input mismatch before launch')
     if min(timeout, stdout_limit, stderr_limit) <= 0:
         raise ValueError('invalid runner limit')
+    # Keep the leader unreaped until group cleanup, so its PID cannot be
+    # recycled as an unrelated process-group ID. This test runner requires
+    # POSIX waitid with WNOWAIT; fail closed on unsupported hosts.
+    if not all(hasattr(os, name) for name in ('waitid', 'P_PID', 'WEXITED', 'WNOHANG', 'WNOWAIT')):
+        raise ProcessFailure('non-reaping wait unavailable')
     # Private process group: on failure only terminate processes in our group.
     p = subprocess.Popen([str(binary), *args, str(input_path)], stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
@@ -65,26 +70,29 @@ def run_pinned(binary, pin, args, input_path, input_bytes, expected_rc=0,
                         raise ProcessFailure('stdout limit' if s == p.stdout else 'stderr limit')
                     else:
                         streams[s].extend(chunk)
-            remain = deadline - time.monotonic()
-            if remain <= 0:
-                raise ProcessFailure('process timeout')
-            try:
-                rc = p.wait(timeout=remain)
-            except subprocess.TimeoutExpired as e:
-                raise ProcessFailure('process timeout') from e
-        if sha_file(binary) != pin or input_path.read_bytes() != input_bytes:
-            raise ProcessFailure('binary/input changed')
-        if rc != expected_rc:
-            raise ProcessFailure('unexpected exit status')
-        return rc, bytes(streams[p.stdout])
+            while True:
+                remain = deadline - time.monotonic()
+                if remain <= 0:
+                    raise ProcessFailure('process timeout')
+                # Do not call Popen.poll/wait here: they reap the leader.
+                if os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
+                    break
+                time.sleep(min(0.01, remain))
     finally:
-        # Also handles descendants retaining the pipes after the leader exits.
-        # We created the group; no unrelated build or process is signalled.
-        if p.returncode is None:
+        # The group may outlive a normally exited leader even if all pipes
+        # are closed. Signal before reaping, on both success and failure.
+        # Processes that deliberately create a separate group are not covered.
+        try:
             try:
                 os.killpg(p.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            p.wait(timeout=5)
-        for s in streams:
-            s.close()
+            rc = p.wait(timeout=5)
+        finally:
+            for s in streams:
+                s.close()
+    if sha_file(binary) != pin or input_path.read_bytes() != input_bytes:
+        raise ProcessFailure('binary/input changed')
+    if rc != expected_rc:
+        raise ProcessFailure('unexpected exit status')
+    return rc, bytes(streams[p.stdout])
