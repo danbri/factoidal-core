@@ -87,6 +87,7 @@ run_cmd do
     `L4Factoidal.OWL.RdfBased.Conditions,
     `L4Factoidal.SHACL.PathSyntax, `L4Factoidal.SHACL.PathSpec,
     `L4Factoidal.SPARQL.BagSpec,
+    `L4Factoidal.SPARQL.MinusSpec,
     `L4Factoidal.RDF.Spec11,
     `L4Factoidal.SPARQL.BgpSemantics, `L4Factoidal.SHACL.Vocabulary,
     `L4Factoidal.SHACL.InstanceSpec]

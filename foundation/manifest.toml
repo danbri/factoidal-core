@@ -929,6 +929,7 @@ level = 1
 spec = "SPARQL 1.1 Query §§18.1–18.3, multisets, solution mappings and BGP matching"
 names = [
   "L4Factoidal.SPARQL.BagSpec",
+  "L4Factoidal.SPARQL.MinusSpec",
   "L4Factoidal.SPARQL.BgpSemantics",
 ]
 

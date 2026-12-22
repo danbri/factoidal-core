@@ -1,5 +1,9 @@
 # Independent specifications and their clients, 22 December 2026
 
+[SPARQL MINUS](20261222-sparql-minus.md) brings the independent
+inventory to 156. Only the relation on solution multisets enters the
+specification. The proofs about the two implementations import it.
+
 The [OWL successor and query proofs](20261222-owl-successors-and-queries.md)
 bring the independent inventory to 155. The seven additions cover
 distinct successors, paths, data uniqueness, integer enumerations,

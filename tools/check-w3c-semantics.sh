@@ -54,6 +54,7 @@ targets=(
   L4Factoidal.SPARQL.ParserTheorems
   L4Factoidal.SPARQL.BgpSpecTests
   L4Factoidal.SPARQL.BagTests
+  L4Factoidal.SPARQL.MinusTests
   L4Factoidal.SPARQL.ProjectionTheorems
   L4Factoidal.SPARQL.ExprTheorems
   L4Factoidal.SPARQL.ExprRefinement
