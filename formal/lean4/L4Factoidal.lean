@@ -352,6 +352,7 @@ import L4Factoidal.OWL.RdfBased.DistinctClassesTests
 import L4Factoidal.OWL.RdfBased.AdditionalModelCheckTests
 import L4Factoidal.OWL.RdfBased.DisjointModelCheckTests
 import L4Factoidal.OWL.RdfBased.EmptyRangeCheckTests
+import L4Factoidal.OWL.RdfBased.RestrictionModelCheckTests
 import L4Factoidal.OWL.RdfBased.MaximumCheckTests
 import L4Factoidal.OWL.RdfBased.InverseMaximumTests
 import L4Factoidal.OWL.RdfBased.DistinctMaximumTests

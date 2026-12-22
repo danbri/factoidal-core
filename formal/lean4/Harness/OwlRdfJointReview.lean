@@ -24,6 +24,7 @@ private def label : ResourceModels.Method → String
   | .disjoint => "joint disjoint model"
   | .emptyRange => "joint empty property model"
   | .additional => "joint additional model"
+  | .restriction => "joint restriction model"
 
 /-- Each method has separate soundness and set invariance theorems.
 For mixed inputs, require existence of a preimage and a result for all

@@ -12,7 +12,7 @@ infinite interpretation against the independent semantic predicates.
 from itertools import product
 
 pred = ("type domain range subp subc eqp eqc disP disC inv comp same diff all data "
-        "nilLink disUnion inter chain key src target val ass empty").split()
+        "restrictionLink disUnion inter chain key src target val ass empty").split()
 kinds = "IC IP LV IDC Thing Empty DP Kind List F IF S A R I T N X U Real".split()
 labels = pred + kinds
 assert len(pred) == 25 and len(labels) == 45
@@ -102,7 +102,10 @@ def update(e, c):
         "inv": {(p, q) for p, q in P2 if e[p] == rev(e[q])},
         "comp": {(a, b) for a, b in C2 if c[a] == IR - c[b]},
         "same": diagonal, "diff": I2 - diagonal, "all": I2, "data": pairs(IR, LV),
-        "nilLink": pairs(IR, {nil}),
+        # Table 5.10 needs a witness for the empty sequence. The
+        # intersection link already relates Thing to nil. This leaves
+        # a separate class-to-property relation for a restriction.
+        "restrictionLink": pairs(atoms("Thing"), atoms("all")),
         "disUnion": pairs(atoms("Empty"), {nil}),
         "inter": pairs(atoms("Thing"), {nil}),
         "chain": {(p, nil) for p in IP if diagonal <= e[p]},
@@ -135,8 +138,8 @@ property_labels = [
     'owl:equivalentProperty', 'owl:equivalentClass', 'owl:propertyDisjointWith',
     'owl:disjointWith', 'owl:inverseOf', 'owl:complementOf', 'owl:sameAs',
     'owl:differentFrom', 'owl:topObjectProperty', 'owl:topDataProperty',
-    'owl:members and owl:distinctMembers',
-    'owl:disjointUnionOf, owl:unionOf and owl:oneOf', 'owl:intersectionOf',
+    'class-to-property witness',
+    'owl:disjointUnionOf, owl:unionOf and owl:oneOf', 'owl:intersectionOf, owl:members and owl:distinctMembers',
     'owl:propertyChainAxiom', 'owl:hasKey', 'owl:sourceIndividual',
     'owl:targetIndividual', 'owl:targetValue', 'owl:assertionProperty',
     'Empty property extension'

@@ -484,7 +484,7 @@ def _certificates():
 # expected answer. A projected method requires a matching diagnostic
 # in the resource-only replay. Other methods require resource inputs.
 JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint model',
-                         'joint empty property model', 'joint additional model'}
+                         'joint empty property model', 'joint additional model', 'joint restriction model'}
 JOINT_PROJECTED_MODELS = {'joint literal model'}
 JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel'}
 JOINT_PROJECTED_CLASHES = {'joint datatype clash', 'joint zero maximum', 'joint distinct fillers',

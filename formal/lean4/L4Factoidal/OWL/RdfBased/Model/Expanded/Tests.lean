@@ -15,6 +15,13 @@ theorem empty_document :
     Rdf2004.Consistent (rdf o AliasJoint.admitted tags r) multiple (fun _ => False) :=
   consistent o pair _ tags r AliasJoint.vocabulary multiple
 
+/-- The auxiliary property has one pair. The default interpretation
+still assigns owl:onProperty the empty extension. -/
+theorem restriction_control {M : Expanded.Family} (lit : WfLiteral → U M) (x y : U M) :
+    ((model M lit).iext (prop 15) x y ↔ x = cls 4 ∧ y = prop 13) ∧
+      ¬ (model M lit).iext ((model M lit).iIri owlOnProperty) x y :=
+  ⟨(prop_edge lit 15 x y).trans (restriction_link x y),no_link lit x y⟩
+
 /-- Both classes have colour 41. The actual values carry a binary
 format tag even when the sequences of bytes are identical. -/
 theorem binary_disjoint :
@@ -160,6 +167,7 @@ theorem restriction_countermodel :
 #print axioms header_witness
 #print axioms typed_witness
 #print axioms empty_document
+#print axioms restriction_control
 #print axioms binary_disjoint
 #print axioms distinct_facets
 #print axioms strict_subproperty

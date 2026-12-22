@@ -31,19 +31,20 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261222-owl-rdf-premise-models.md) matches
-**326 of 699 tasks**. Sixteen positive entailment expectations
-have countermodels under the formalised conditions. The other 357
-tasks are unresolved. Of 500 Approved tasks, 231 match, ten disagree
-and 259 are unresolved. The [rules](20261222-owl-rdf-consequences.md)
+The [RDF-Based review](20261222-owl-restriction-models.md) matches
+**345 of 699 tasks**. Sixteen positive entailment expectations
+have countermodels under the formalised conditions. The other 338
+tasks are unresolved. Of 500 Approved tasks, 248 match, ten disagree
+and 242 are unresolved. The [rules](20261222-owl-rdf-consequences.md)
 now supply 119 entailments and 30 inconsistencies. The
-[joint map](20261222-owl-rdf-expanded-model.md) adds 151 consistencies,
+[joint map](20261222-owl-rdf-expanded-model.md) adds 170 consistencies,
 six negative entailments, nine inconsistencies and eleven positive
 entailments. Its parameters include external standards for XML,
-strings and IRIs. Of 130 positive matches, 85 also have a premise
-model in this replay, including 66 of the 98 Approved matches.
-Of six negative matches, one has an independently checked model
-of the non-conclusion. The separate review with substitute datatype meanings contributes no credit.
+strings and IRIs. Of 130 positive matches, 99 also have a premise
+model in this replay, including 79 of the 98 Approved matches.
+Of six negative matches, [one has an independently checked model
+of the non-conclusion](20261222-owl-rdf-premise-models.md).
+The separate review with substitute datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
 
 The [eight paired expectations about lists](20261222-owl-rdf-name-models.md)

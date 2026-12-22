@@ -1,7 +1,27 @@
 # Independent specifications and their clients, 22 December 2026
 
+The current inventory has **263 independent modules**. The
+[DL source and closure proofs](20261222-owl-mapping-readings.md)
+add `MappingFirstDL` and `DataEnumerationDL`. The former relates
+a standalone mapping to the populated ontology. The latter proves
+sufficient structural conditions on a fragment. Neither invokes an
+XML reader or searches for a mapping. `MappingFirstDLCheck` and
+`OwlScopedReview` use these results outside the specification.
+
+The [class identity](20261222-owl-rdf-premise-models.md) and
+[restriction](20261222-owl-restriction-models.md) constructions are
+also outside the independent imports. They witness possibilities
+permitted by the semantic conditions. A particular assignment of
+names, a finite matrix of candidate relations, or a bound on proof
+search cannot restrict quantification over interpretations.
+
+The source check reports 427 registered modules, including 45 clients
+and 119 legacy entries. The existing 59 import exceptions are outside
+the independent group. The Lean import check reads the actual module
+dependencies as a separate control.
+
 The [joint datatype review](20261222-owl-rdf-datatype-models.md)
-brings the inventory to 226 independent modules. It adds declarative
+brought the inventory to 226 independent modules. It adds declarative
 lexical relations, shared datatype meanings and their consequences.
 Model construction, catalogue checks and application code remain
 outside the import boundary. The 59 legacy exceptions are unchanged.

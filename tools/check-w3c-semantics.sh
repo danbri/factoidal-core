@@ -306,6 +306,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.AdditionalModelCheckTests
   L4Factoidal.OWL.RdfBased.DisjointModelCheckTests
   L4Factoidal.OWL.RdfBased.EmptyRangeCheckTests
+  L4Factoidal.OWL.RdfBased.RestrictionModelCheckTests
   L4Factoidal.OWL.RdfBased.MaximumCheckTests
   L4Factoidal.OWL.RdfBased.InverseMaximumTests
   L4Factoidal.OWL.RdfBased.DistinctMaximumTests
@@ -361,6 +362,10 @@ if ! structural=$(lake env lean Harness/OwlDirectExamples.lean); then
 fi
 printf '%s\n' "$structural"
 python3 ../../tools/owl-catalogue-audit.py --structural-log - <<<"$structural"
+
+# The generator proposes the finite relations. The two model proofs
+# check them independently, including the optional restriction link.
+python3 ../../tools/gen-owl-model.py | diff -u L4Factoidal/OWL/RdfBased/Model/Matrix.lean -
 
 lake env lean Harness/OwlRdfRestrictionReview.lean
 

@@ -34,17 +34,21 @@ theorem boolean : BooleanTables model where
     (fun z c => ∀ x, icext model x z ↔ ¬ icext model x c)
     (by intro c d; simp only [classOf]; exact complement c d)
 
+/-- Table 5.10 permits the same witness for all four links. Here
+the universal class is a member of each marker class, and the
+intersection link relates it to rdf:nil. -/
 private theorem empty_sequence {kind link : WfIri} {P : List Node → Prop}
-    (classEq : name kind = cls 4) (propEq : name link = prop 15) (ok : P []) :
+    (classEq : name kind = cls 4) (propEq : name link = prop 17) (ok : P []) :
     RelationTables.SequenceCondition model kind link P := by
   intro s xs seq
   obtain ⟨rfl,rfl⟩ := only_nil seq
-  refine ⟨fun _ => ok,fun _ => ⟨nil,?_,?_⟩⟩
-  · change icext model nil (name kind)
+  refine ⟨fun _ => ok,fun _ => ⟨cls 4,?_,?_⟩⟩
+  · change icext model (cls 4) (name kind)
     rw [classEq,classOf]
     exact all_members _
-  · change model.iext (name link) nil nil
-    rw [propEq,prop_edge,nil_link]
+  · change model.iext (name link) (cls 4) nil
+    rw [propEq,prop_edge,full_link]
+    exact ⟨rfl,rfl⟩
 
 private theorem empty_classes : RelationTables.DisjointClasses model [] :=
   ⟨by simp,fun j => Fin.elim0 j⟩

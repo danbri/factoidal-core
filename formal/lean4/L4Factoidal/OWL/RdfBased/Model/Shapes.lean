@@ -52,7 +52,7 @@ theorem classes (p : Pred) (h : p.val = 4 ∨ p.val = 6 ∨ p.val = 8 ∨ p.val 
   obtain ⟨hx,hy⟩ := typed_edge p 0 0 (by omega) (by clear e; revert p; decide +kernel) e
   exact ⟨as_class hx,as_class hy⟩
 
-/-! ## Relations with sole possible target rdf:nil -/
+/-! ## Relations with a single possible target -/
 
 private def linkRow (p : Pred) (i : Point) : Nat :=
   (lo p >>> (i.val * 64)) % 2 ^ 64
@@ -62,14 +62,14 @@ private theorem link_bit (p : Pred) (i j : Point) :
   unfold Rel linkRow
   rw [Nat.testBit_mod_two_pow,Nat.testBit_shiftRight,decide_eq_true j.isLt,Bool.true_and]
 
-private theorem to_nil (p : Pred) (hp : 15 ≤ p.val ∧ p.val ≤ 19)
+private theorem to_fixed (p : Pred) (hp : 15 ≤ p.val ∧ p.val ≤ 19) (k : Fin 46)
     (select : Point → Prop) [DecidablePred select]
-    (shape : ∀ i : Point, linkRow p i = if select i then 2^45 else 0) (x y : Node) :
-    edge p x y ↔ select (point x) ∧ y = nil := by
+    (shape : ∀ i : Point, linkRow p i = if select i then 2^k.val else 0) (x y : Node) :
+    edge p x y ↔ select (point x) ∧ y = .fixed k := by
   rw [ordinary (by omega),link_bit,shape]
   by_cases active : select (point x)
   · rw [if_pos active,Nat.testBit_two_pow,decide_eq_true_eq,and_iff_right active,eq_comm]
-    have eq : point y = (45 : Point) ↔ y = nil := point_eq_fixed (i := 45)
+    have eq := point_eq_fixed (x := y) (i := k)
     rw [Fin.ext_iff] at eq
     exact eq
   · simp [active]
@@ -80,28 +80,32 @@ private theorem is_cls (x : Node) (c : Kind) : point x = cc c ↔ x = cls c :=
 private theorem is_prop (x : Node) (p : Pred) : point x = pp p ↔ x = prop p :=
   point_eq_fixed (i := ⟨p.val,by omega⟩)
 
-theorem nil_link (x y : Node) : edge 15 x y ↔ y = nil := by
-  rw [to_nil 15 (by decide) (fun _ => True) (by decide +kernel),true_and]
+/-- A property whose sole pair connects the universal class and the
+universal object property. The default name assignment still uses
+the empty relation for owl:onProperty. -/
+theorem restriction_link (x y : Node) : edge 15 x y ↔ x = cls 4 ∧ y = prop 13 := by
+  rw [to_fixed 15 (by decide) 13 (fun i => i = cc 4) (by decide +kernel),is_cls]
+  rfl
 
 theorem empty_link (x y : Node) : edge 16 x y ↔ x = cls 5 ∧ y = nil := by
-  rw [to_nil 16 (by decide) (fun i => i = cc 5) (by decide +kernel),is_cls]
+  rw [to_fixed 16 (by decide) 45 (fun i => i = cc 5) (by decide +kernel),is_cls,nil]
 
 theorem full_link (x y : Node) : edge 17 x y ↔ x = cls 4 ∧ y = nil := by
-  rw [to_nil 17 (by decide) (fun i => i = cc 4) (by decide +kernel),is_cls]
+  rw [to_fixed 17 (by decide) 45 (fun i => i = cc 4) (by decide +kernel),is_cls,nil]
 
 theorem chain_link (x y : Node) : edge 18 x y ↔ (x = prop 11 ∨ x = prop 13) ∧ y = nil := by
-  rw [to_nil 18 (by decide) (fun i => i = pp 11 ∨ i = pp 13) (by decide +kernel),
-    is_prop,is_prop]
+  rw [to_fixed 18 (by decide) 45 (fun i => i = pp 11 ∨ i = pp 13) (by decide +kernel),
+    is_prop,is_prop,nil]
 
 theorem key_link (x y : Node) :
     edge 19 x y ↔ (x = cls 5 ∨ x = cls 7 ∨ x = cls 8) ∧ y = nil := by
-  rw [to_nil 19 (by decide) (fun i => i = cc 5 ∨ i = cc 7 ∨ i = cc 8) (by decide +kernel),
-    is_cls,is_cls,is_cls]
+  rw [to_fixed 19 (by decide) 45 (fun i => i = cc 5 ∨ i = cc 7 ∨ i = cc 8) (by decide +kernel),
+    is_cls,is_cls,is_cls,nil]
 
 #print axioms pc
 #print axioms properties
 #print axioms classes
-#print axioms nil_link
+#print axioms restriction_link
 #print axioms empty_link
 #print axioms full_link
 #print axioms chain_link

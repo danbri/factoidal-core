@@ -1,6 +1,6 @@
 /-
-OWL 2 RDF-Based Semantics, Tables 5.4, 5.9, 5.11 and 5.14.
-The five list links in this model have a single possible target.
+OWL 2 RDF-Based Semantics, Tables 5.4, 5.6, 5.9, 5.11 and 5.14.
+The four list relations in this model share the target rdf:nil.
 The projection has a unique preimage for that target and each of
 the distinguished sources. Every new datatype has at least two
 members and therefore cannot have an empty key.
@@ -19,9 +19,9 @@ private theorem fixedAt (x : U M) (i : Point) (h : dup i = false) :
   · rintro rfl
     rfl
 
-theorem nil_link (x y : U M) : edge 15 x y ↔ y = nil := by
-  rw [ordinary (by decide), ← Model.sample, Model.nil_link]
-  exact fixedAt y 45 (by decide)
+theorem restriction_link (x y : U M) : edge 15 x y ↔ x = cls 4 ∧ y = prop 13 := by
+  rw [ordinary (by decide), ← Model.sample, Model.restriction_link]
+  exact and_congr (fixedAt x (cc 4) (by decide)) (fixedAt y (pp 13) (by decide))
 
 theorem empty_link (x y : U M) : edge 16 x y ↔ x = cls 5 ∧ y = nil := by
   rw [ordinary (by decide), ← Model.sample, Model.empty_link]
@@ -132,7 +132,7 @@ theorem key_class (z : U M) :
     · obtain ⟨a,b,ha,hb,ne⟩ := M.two t
       exact (ne (U.value.inj (unique (.value a) (.value b) ⟨a,rfl,ha⟩ ⟨b,rfl,hb⟩))).elim
 
-#print axioms nil_link
+#print axioms restriction_link
 #print axioms empty_link
 #print axioms full_link
 #print axioms chain_link

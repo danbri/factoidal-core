@@ -8,13 +8,14 @@ import L4Factoidal.OWL.RdfBased.AliasJointData
 import L4Factoidal.OWL.RdfBased.DisjointModelCheck
 import L4Factoidal.OWL.RdfBased.EmptyRangeCheck
 import L4Factoidal.OWL.RdfBased.AdditionalModelCheck
+import L4Factoidal.OWL.RdfBased.RestrictionModel
 
 namespace L4Factoidal.OWL.RdfBased.ResourceModels
 open L4Factoidal.RDF Spec2004 JointDatatypes SharedRestrictionCheck
 open Model.Expanded (XmlPair)
 
 inductive Method
-  | alias | expanded | disjoint | emptyRange | additional
+  | alias | expanded | disjoint | emptyRange | additional | restriction
   deriving DecidableEq
 
 def find (xs : List Triple) : Option Method :=
@@ -22,13 +23,14 @@ def find (xs : List Triple) : Option Method :=
   if AliasJointData.check xs then some .expanded else
   if DisjointModelCheck.check xs then some .disjoint else
   if EmptyRangeCheck.check xs then some .emptyRange else
-  if AdditionalModelCheck.check xs then some .additional else none
+  if AdditionalModelCheck.check xs then some .additional else
+  if RestrictionModelCheck.check xs then some .restriction else none
 
 theorem find_congr {xs ys : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ ys) :
     find xs = find ys := by
   rw [find,find,AliasJoint.check_congr same,AliasJointData.check_congr same,
     DisjointModelCheck.check_congr same,EmptyRangeCheck.check_congr same,
-    AdditionalModelCheck.check_congr same]
+    AdditionalModelCheck.check_congr same,RestrictionModelCheck.check_congr same]
 
 theorem consistent {o : Options} (pair : XmlPair o) (r : Reading) (multiple : Bool)
     {xs : List Triple} (hx : resourceOnly xs = true) (ok : (find xs).isSome = true) :
@@ -46,6 +48,8 @@ theorem consistent {o : Options} (pair : XmlPair o) (r : Reading) (multiple : Bo
   · exact EmptyRangeCheck.consistent pair _ r multiple hx (by assumption)
   split at ok
   · exact AdditionalModelCheck.consistent pair _ r multiple hx (by assumption)
+  split at ok
+  · exact RestrictionModelCheck.consistent pair _ r multiple hx (by assumption)
   contradiction
 
 #print axioms find_congr

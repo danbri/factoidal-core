@@ -43,17 +43,21 @@ theorem boolean : BooleanTables I where
     rw [prop_edge,ordinary (by decide),← complC_iff]
     simp only [complC,class_iff,icext_iff]
 
+/-- Table 5.10 permits the same witness for all four links. Here
+the universal class is a member of each marker class, and the
+intersection link relates it to rdf:nil. -/
 private theorem empty_sequence {kind link : WfIri} {P : List (U M) → Prop}
-    (classEq : name (M := M) kind = cls 4) (propEq : name (M := M) link = prop 15) (ok : P []) :
+    (classEq : name (M := M) kind = cls 4) (propEq : name (M := M) link = prop 17) (ok : P []) :
     RelationTables.SequenceCondition I kind link P := by
   intro s xs seq
   obtain ⟨rfl,rfl⟩ := only_nil lit seq
-  refine ⟨fun _ => ok,fun _ => ⟨nil,?_,?_⟩⟩
-  · change icext I nil (name kind)
+  refine ⟨fun _ => ok,fun _ => ⟨cls 4,?_,?_⟩⟩
+  · change icext I (cls 4) (name kind)
     rw [classEq,classOf]
     exact all_members _
-  · change (I).iext (name link) nil nil
-    rw [propEq,prop_edge,nil_link]
+  · change (I).iext (name link) (cls 4) nil
+    rw [propEq,prop_edge,full_link]
+    exact ⟨rfl,rfl⟩
 
 private theorem empty_classes : RelationTables.DisjointClasses I [] :=
   ⟨by simp,fun j => Fin.elim0 j⟩

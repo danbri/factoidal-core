@@ -46,6 +46,31 @@ theorem equivalent_not_identical {o : JointDatatypes.Options} (pair : Model.Expa
 
 #print axioms equivalent_not_identical
 
+-- A typed restriction can be satisfiable without being forced into
+-- existence. Both sides of this test use identical semantic parameters.
+private def linked : List Triple :=
+  [⟨.bnode "r",rdfType,.iri owlRestriction⟩,
+   ⟨.bnode "r",owlOnProperty,.iri VocabularyTables.owlTopObjectProperty⟩,
+   ⟨.bnode "r",owlSomeValuesFrom,.iri owlThing⟩]
+
+#guard negative [] linked
+#guard !negative linked linked
+#guard !negative [] (bottom :: linked)
+
+theorem optional_restriction {o : JointDatatypes.Options} (pair : Model.Expanded.XmlPair o)
+    (r : Reading) (multiple : Bool) :
+    Rdf2004.ValidReading (specification o r) multiple .negative
+      (· = graph2004 [] (by decide +kernel))
+      (· = graph2004 linked (by decide +kernel)) := by
+  apply Rdf2004.valid_negative_iff.mpr
+  have ok : AliasJointData.counter [] linked = true := by decide +kernel
+  have old := AliasJointData.counter_sound pair r multiple ok
+  exact ⟨(old.2.2 _ _ (project_resource (by decide +kernel : resourceOnly [] = true)) _ _
+      (project_resource (by decide +kernel : resourceOnly linked = true))).2,
+    RestrictionModelCheck.consistent pair _ r multiple _ (by decide +kernel)⟩
+
+#print axioms optional_restriction
+
 theorem presentation (xs ys : List Triple) :
     positive (xs ++ xs.reverse) ys.reverse = positive xs ys ∧
     negative (xs ++ xs.reverse) ys.reverse = negative xs ys :=
