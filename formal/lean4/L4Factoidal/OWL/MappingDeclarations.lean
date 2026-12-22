@@ -14,8 +14,8 @@ open L4Factoidal.RDF Struct
 
 def typeTriple (s : Subject) (kind : WfIri) : Triple := ⟨s, rdfType, .iri kind⟩
 
-/-- In §1, bare variables y and z stand for IRIs or blank nodes.
-The list row of Table 5 uses these variables, not xlt. -/
+/-- Read the bare variables y and z of Table 5 like x in §1, as IRIs
+or blank nodes. MappingListReadings compares the alternative for y. -/
 def NodeEdge (g : GraphDen) (s : Subject) (p : WfIri) : Prop :=
   ∃ t ∈ g, t.s = s ∧ t.p = p ∧ t.o.toSubject?.isSome
 

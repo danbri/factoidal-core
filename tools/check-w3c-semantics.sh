@@ -180,6 +180,11 @@ targets=(
   L4Factoidal.OWL.DifferentCheckTests
   L4Factoidal.OWL.MappingVerification
   L4Factoidal.OWL.VerifiedDirectTests
+  L4Factoidal.OWL.VerifiedReadingTests
+  L4Factoidal.OWL.VerifiedJointTests
+  L4Factoidal.OWL.VerifiedConditions
+  L4Factoidal.OWL.JointScopeTests
+  L4Factoidal.OWL.NominalDLTests
   L4Factoidal.OWL.MappingAnnotationAssertionTests
   L4Factoidal.OWL.MappingAnnotationTests
   L4Factoidal.OWL.MappingApartTests
@@ -268,6 +273,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.JointRestrictionCheckTests
   L4Factoidal.OWL.RdfBased.AliasJointDataTests
   L4Factoidal.OWL.RdfBased.MaximumCheckTests
+  L4Factoidal.OWL.RdfBased.InverseMaximumTests
   L4Factoidal.OWL.RdfBased.DistinctMaximumTests
   L4Factoidal.OWL.RdfBased.SharedLiteralTests
   L4Factoidal.OWL.RdfBased.SharedValueCheckTests
@@ -381,6 +387,13 @@ python3 ../../tools/owl-witness-audit.py --log - --min-correct 364 --min-approve
 printf '%s\n' "$structural" "$mapping" |
   python3 ../../tools/owl-syntax-audit.py --log - --tsv |
   diff -u ../../docs/test-results/owl-direct-alignment.tsv -
+
+# §3.1.2 also requires both ontologies of each entailment test to be
+# consistent. Require a separate trace on each non-conclusion.
+printf '%s\n' "$structural" "$mapping" |
+  python3 ../../tools/owl-syntax-audit.py --log - --validity-tsv |
+  diff -u ../../docs/test-results/owl-direct-validity.tsv -
+python3 ../../tools/test-owl-syntax-audit.py
 
 # The runners can exit successfully for a missing manifest or a skipped
 # case. Require a full score and check the diagnostics separately.

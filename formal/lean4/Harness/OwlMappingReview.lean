@@ -19,6 +19,8 @@ FAMILY lines additionally measure complete families where an import
 predicate is present, plus named class and object property links for all tasks.
 WITNESS lines retain all family answers and try additional certificates
 only for mapped inputs left undecided. Disagreements keep their labels.
+NONCONCLUSION records an independent consistency check on the same
+resolved non-conclusion used by the negative entailment checker (§3.1.2.2).
 The separate mapped field in MAPPING lines reports Checked.read. Its successful
 results satisfy Mapping.Maps for the parsed graph. A null means the
 fragment did not return a result. Neither reader checks DL conditions.
@@ -191,7 +193,15 @@ def report (rows : List Row) (cases : List OwlProbe.Case) : IO Unit := do
     if !(c.semantics.contains "DIRECT" && c.species.contains "DL") then continue
     for t in Conformance.tasks do
       if !c.types.contains t.tag then continue
-      let result := (question rows c t).map Question.observe
+      let input := question rows c t
+      if t == .negative && c.normSyntax.contains "RDFXML" then
+        match input.toOption.bind (·.goal) with
+        | none => IO.println s!"NONCONCLUSION RDFXML {c.iri} unavailable -"
+        | some q =>
+          let model := Verified.check limits q none
+          let n := (model.objects.map toString).getD "-"
+          IO.println s!"NONCONCLUSION RDFXML {c.iri} {model.description} {n}"
+      let result := input.map Question.observe
       if result.isOk then mapped := mapped + 1
       -- An unavailable input counts against coverage. It is not a
       -- checker response on a successfully resolved family.

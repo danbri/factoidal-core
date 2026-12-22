@@ -8,7 +8,7 @@ form gives 390 matches. The criteria below measure different things.
 
 | Selection | Matches | Unknown | Disagreements | Approved matches |
 |---|---:|---:|---:|---:|
-| Verified RDF/XML across all Direct DL tasks | 364/411 | 46 | 1 | 317/350 |
+| RDF/XML client across all Direct DL tasks | 364/411 | 46 | 1 | 317/350 |
 | RDF/XML where normative | 364/385 | 20 | 1 | 317/329 |
 | RDF/XML with a mapped premise and any required conclusion | 364/365 | 0 | 1 | 317/317 |
 | Functional-Style Syntax where normative | 103/103 | 0 | 0 | 78/78 |
@@ -24,6 +24,8 @@ changes exactly 42 rows from unknown to correct since the
 unchanged. Of the 364 matches, 342 hold for arbitrary datatype maps
 given the stated scope. The remaining 22 record further datatype laws.
 The harness checks the consequences of the supplied structural readings.
+The [§3.1.2 review](20261222-owl-reading-validity.md) separately
+checks support for both consistency conditions in entailment tests.
 Full validation of the inputs and a verified implementation of the byte
 parser remain separate work.
 

@@ -3,8 +3,8 @@ OWL 2 Mapping to RDF Graphs, 11 December 2012, §1 and §§3.1–3.2.
 https://www.w3.org/TR/2012/REC-owl2-mapping-to-rdf-20121211/
 
 Table 3 consumes rdf:first and rdf:rest, with rdf:nil the only IRI
-terminator. A list type is removed separately by Table 5. Its y and
-z are node variables (§1), so a literal rdf:first does not supply y.
+terminator. A list type is removed separately by Table 5. On the
+IRI-or-blank reading of y and z a literal rdf:first cannot supply y.
 The two tests below require a triple that no stage can consume, even
 if a different reading of the cell gives a valid sequence.
 -/

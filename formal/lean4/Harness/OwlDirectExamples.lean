@@ -55,6 +55,11 @@ private def verify : IO Unit := do
     let mut matched := 0
     let mut general := 0
     for c in units do
+      if task == .negative then
+        let label := if c.imports.isEmpty then
+            ((read c.fsNonConclusionText).map fun q => (consistency q).description).getD "unavailable"
+          else "unavailable"
+        IO.println s!"NONCONCLUSION FUNCTIONAL {c.iri} {label} -"
       let evidence := report c task
       total := total + 1
       match evidence.answer with

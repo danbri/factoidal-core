@@ -486,7 +486,7 @@ def _certificates():
 JOINT_PROJECTED_MODELS = {'joint literal model'}
 JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel'}
 JOINT_PROJECTED_CLASHES = {'joint datatype clash', 'joint zero maximum', 'joint distinct fillers',
-                           'joint shared value clash'}
+                           'joint shared value clash', 'joint inverse maximum'}
 JOINT_PROJECTED_ENTAILMENTS = {'joint maximum equality', 'joint shared value equality'}
 JOINT_PROJECTED = (JOINT_PROJECTED_MODELS | JOINT_PROJECTED_COUNTERS |
                    JOINT_PROJECTED_CLASHES | JOINT_PROJECTED_ENTAILMENTS)

@@ -64,9 +64,18 @@ derivations, independently of the order of destructive parsing steps.
   cannot be consumed at any stage. In `New-Feature-Rational-002` and
   `003` the last rdf:rest points at the RDF namespace IRI. An independent
   Functional-Style Syntax reading is available. In `WebOnt-oneOf-004`
-  the cell types remain because §1 makes the variable y in Table 5's
-  `x rdf:first y` a node, while these first values are literals.
-  This last result depends on that literal reading of the table.
+  the cell types remain when `y` in Table 5's `x rdf:first y` is read
+  like `x`, as an IRI or blank node. Their first values are literals.
+  [Mapping §1](https://www.w3.org/TR/2012/REC-owl2-mapping-to-rdf-20121211/#Introduction)
+  defines `x` and `xlt`, but does not explicitly type `y`. RDF graph
+  nodes include literals, so calling `y` a node would leave this open.
+  The [two readings](../formal/lean4/L4Factoidal/OWL/MappingListReadings.lean)
+  are explicit in Lean. Permitting any object for `rdf:first` while
+  keeping an IRI or blank node for `rdf:rest` gives the same Table 5
+  remainder as cleaning literal-cell types first. The proof concerns
+  the input after header removal. It makes no claim that other mapping
+  stages commute with this cleaning. The measured mapping still uses
+  the IRI-or-blank reading.
 
 For the body checks the graph contains no import edge and the external
 declaration set is empty. Each positive result of the corresponding

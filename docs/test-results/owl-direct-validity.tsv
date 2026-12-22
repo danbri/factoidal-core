@@ -1,0 +1,118 @@
+id	type	syntax	answerOutcome	requiredMap	sideRole	sideEvidence	sideMap	sideObjects	verdict	iri
+bnode2somevaluesfrom	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/Bnode2somevaluesfrom
+chain2trans1	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/Chain2trans
+Consistent-but-all-unsat	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/Consistent-2Dbut-2Dall-2Dunsat
+DisjointClasses-001	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/DisjointClasses-2D001
+DisjointClasses-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/DisjointClasses-2D001
+DisjointClasses-003	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/DisjointClasses-2D003
+DisjointClasses-003	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/DisjointClasses-2D003
+New-Feature-DataQCR-001	PositiveEntailmentTest	FUNCTIONAL	correct	string-plain	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DDataQCR-2D001
+New-Feature-DataQCR-001	PositiveEntailmentTest	RDFXML	correct	string-plain	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DDataQCR-2D001
+New-Feature-DisjointDataProperties-002	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002
+New-Feature-DisjointDataProperties-002	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002
+New-Feature-DisjointObjectProperties-001	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001
+New-Feature-DisjointObjectProperties-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001
+New-Feature-DisjointObjectProperties-002	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002
+New-Feature-DisjointObjectProperties-002	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002
+New-Feature-DisjointUnion-001	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointUnion-2D001
+New-Feature-DisjointUnion-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointUnion-2D001
+New-Feature-Keys-001	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D001
+New-Feature-Keys-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D001
+New-Feature-Keys-003	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D003
+New-Feature-Keys-003	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D003
+New-Feature-Keys-004	NegativeEntailmentTest	FUNCTIONAL	correct	arbitrary	nonConclusion	StructuralCheck.Evidence.singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D004
+New-Feature-Keys-004	NegativeEntailmentTest	RDFXML	correct	arbitrary	nonConclusion	StructuralCheck.Evidence.singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D004
+New-Feature-Keys-007	NegativeEntailmentTest	FUNCTIONAL	correct	arbitrary	nonConclusion	StructuralCheck.Evidence.singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D007
+New-Feature-Keys-007	NegativeEntailmentTest	RDFXML	correct	arbitrary	nonConclusion	StructuralCheck.Evidence.singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D007
+New-Feature-ObjectPropertyChain-001	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2D001
+New-Feature-ObjectPropertyChain-001	PositiveEntailmentTest	RDFXML	unknown		premise	singletonModel	arbitrary		open	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2D001
+New-Feature-ObjectPropertyChain-BJP-002	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D002
+New-Feature-ObjectPropertyChain-BJP-003	PositiveEntailmentTest	RDFXML	unknown		premise	singletonModel	arbitrary		open	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D003
+New-Feature-ObjectPropertyChain-BJP-004	NegativeEntailmentTest	RDFXML	correct	arbitrary	nonConclusion	StructuralCheck.Evidence.singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D004
+New-Feature-ObjectQCR-001	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D001
+New-Feature-ObjectQCR-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D001
+New-Feature-ObjectQCR-002	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D002
+New-Feature-ObjectQCR-002	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D002
+New-Feature-ReflexiveProperty-001	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DReflexiveProperty-2D001
+New-Feature-ReflexiveProperty-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DReflexiveProperty-2D001
+New-Feature-SelfRestriction-001	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D001
+New-Feature-SelfRestriction-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D001
+New-Feature-SelfRestriction-002	PositiveEntailmentTest	FUNCTIONAL	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D002
+New-Feature-SelfRestriction-002	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D002
+owl2-rl-rules-fp-differentFrom	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Dfp-2DdifferentFrom
+owl2-rl-rules-ifp-differentFrom	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Difp-2DdifferentFrom
+Qualified-cardinality-boolean	PositiveEntailmentTest	FUNCTIONAL	correct	boolean	premise	booleanModel	boolean		supported	http://owl.semanticweb.org/id/Qualified-2Dcardinality-2Dboolean
+Qualified-cardinality-restricted-int	PositiveEntailmentTest	FUNCTIONAL	correct	real-family	premise	numericModel	real-family		supported	http://owl.semanticweb.org/id/Qualified-2Dcardinality-2Drestricted-2Dint
+somevaluesfrom2bnode	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/Somevaluesfrom2bnode
+WebOnt-AnnotationProperty-002	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D002
+WebOnt-Class-005-direct	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D005-2Ddirect
+WebOnt-I4.5-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.5-2D001
+WebOnt-I4.6-004	NegativeEntailmentTest	RDFXML	correct	arbitrary	nonConclusion	StructuralCheck.Evidence.singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D004
+WebOnt-I4.6-005-Direct	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D005-2DDirect
+WebOnt-I5.2-002	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D002
+WebOnt-I5.2-004	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D004
+WebOnt-I5.2-006	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D006
+WebOnt-I5.21-002	PositiveEntailmentTest	RDFXML	correct	string-plain	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.21-2D002
+WebOnt-I5.24-003	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D003
+WebOnt-I5.24-004	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D004
+WebOnt-I5.26-009	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D009
+WebOnt-I5.26-010	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D010
+WebOnt-I5.5-005	PositiveEntailmentTest	RDFXML	unknown		premise	premise outside mapping fragment			open	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D005
+WebOnt-I5.8-004	PositiveEntailmentTest	RDFXML	correct	real-family	premise	numericModel	real-family		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D004
+WebOnt-I5.8-005	NegativeEntailmentTest	RDFXML	correct	real-family	nonConclusion	StructuralCheck.Evidence.singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D005
+WebOnt-I5.8-006	PositiveEntailmentTest	RDFXML	correct	real-family	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D006
+WebOnt-I5.8-007	NegativeEntailmentTest	RDFXML	correct	real-family	nonConclusion	StructuralCheck.Evidence.emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D007
+WebOnt-I5.8-008	PositiveEntailmentTest	RDFXML	correct	real-family	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D008
+WebOnt-I5.8-009	PositiveEntailmentTest	RDFXML	correct	real-family	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D009
+WebOnt-I5.8-010	PositiveEntailmentTest	RDFXML	correct	real-family	premise	numericModel	real-family		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D010
+WebOnt-I5.8-011	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D011
+WebOnt-Ontology-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D001
+WebOnt-Restriction-005-direct	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D005-2Ddirect
+WebOnt-SymmetricProperty-002	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D002
+WebOnt-TransitiveProperty-002	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D002
+WebOnt-allValuesFrom-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D001
+WebOnt-allValuesFrom-002	NegativeEntailmentTest	RDFXML	correct	arbitrary	nonConclusion	StructuralCheck.Evidence.singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D002
+WebOnt-cardinality-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D001
+WebOnt-cardinality-002	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D002
+WebOnt-cardinality-003	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D003
+WebOnt-cardinality-004	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D004
+WebOnt-description-logic-201	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D201
+WebOnt-description-logic-202	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.EdgeProposal.model	arbitrary	10	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D202
+WebOnt-description-logic-203	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.EdgeProposal.model	arbitrary	4	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D203
+WebOnt-description-logic-204	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D204
+WebOnt-description-logic-205	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	2	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D205
+WebOnt-description-logic-206	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.EdgeProposal.model	arbitrary	11	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206
+WebOnt-description-logic-207	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D207
+WebOnt-description-logic-208	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	2	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D208
+WebOnt-description-logic-209	NegativeEntailmentTest	RDFXML	correct	arbitrary	nonConclusion	StructuralCheck.Evidence.singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D209
+WebOnt-description-logic-661	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D661
+WebOnt-description-logic-662	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.EdgeProposal.model	arbitrary	10	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D662
+WebOnt-description-logic-663	PositiveEntailmentTest	RDFXML	unknown		premise	Finite.EdgeProposal.model	arbitrary	4	open	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D663
+WebOnt-description-logic-664	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D664
+WebOnt-description-logic-665	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	2	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D665
+WebOnt-description-logic-667	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D667
+WebOnt-description-logic-901	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D901
+WebOnt-description-logic-902	NegativeEntailmentTest	RDFXML	correct	arbitrary	nonConclusion	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D902
+WebOnt-description-logic-903	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D903
+WebOnt-description-logic-904	NegativeEntailmentTest	RDFXML	correct	arbitrary	nonConclusion	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D904
+WebOnt-differentFrom-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdifferentFrom-2D001
+WebOnt-disjointWith-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	assertionModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D001
+WebOnt-equivalentClass-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D001
+WebOnt-equivalentClass-002	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D002
+WebOnt-equivalentClass-003	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D003
+WebOnt-equivalentClass-004	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D004
+WebOnt-equivalentClass-005	NegativeEntailmentTest	RDFXML	correct	arbitrary	nonConclusion	StructuralCheck.Evidence.singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D005
+WebOnt-equivalentClass-006	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D006
+WebOnt-equivalentClass-008-Direct	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D008-2DDirect
+WebOnt-equivalentProperty-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D001
+WebOnt-equivalentProperty-002	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	emptyExtensions	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D002
+WebOnt-equivalentProperty-003	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D003
+WebOnt-equivalentProperty-004	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D004
+WebOnt-imports-011	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D011
+WebOnt-miscellaneous-011	PositiveEntailmentTest	RDFXML	unknown		premise	premise outside mapping fragment			open	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D011
+WebOnt-miscellaneous-302-Direct	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D302-2DDirect
+WebOnt-oneOf-004	PositiveEntailmentTest	RDFXML	unknown		premise	premise outside mapping fragment			open	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D004
+WebOnt-sameAs-001	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsameAs-2D001
+WebOnt-someValuesFrom-003	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsomeValuesFrom-2D003
+WebOnt-unionOf-003	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	singletonModel	arbitrary		supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D003
+WebOnt-unionOf-004	PositiveEntailmentTest	RDFXML	correct	arbitrary	premise	Finite.model	arbitrary	1	supported	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D004

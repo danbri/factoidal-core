@@ -115,16 +115,20 @@ private theorem direct_sound {u : WfIri} {s : String} (ok : readable u s = true)
     exact uri o (of_decide_eq_true ok)
   contradiction
 
+theorem direct_check {t : Typed} (ok : check t = true) :
+    ∃ x, (direct o).lexical t.datatype t.text = some x := direct_sound o ok
+
 /-- The same checked form has a datatype entity and a lexical value
 on the RDF side for every choice of the map's external parameters. -/
 theorem sound (iri : WfIri → Prop) (tag : String → Prop) (r : Reading)
     {t : Typed} (ok : check t = true) :
     ∃ d x, (rdf o iri tag r).data.entry t.datatype = some d ∧
       (rdf o iri tag r).data.lexical d t.text = some x := by
-  obtain ⟨x,hx⟩ := direct_sound o ok
+  obtain ⟨x,hx⟩ := direct_check o ok
   have name := (direct o).space_name ((direct o).lexical_mem hx)
   let S := source o iri tag
   exact ⟨S.code t.datatype,x,S.entry.mpr ⟨name,rfl⟩,(S.lexical name t.text).trans hx⟩
 
+#print axioms direct_check
 #print axioms sound
 end L4Factoidal.OWL.RdfBased.JointReadable

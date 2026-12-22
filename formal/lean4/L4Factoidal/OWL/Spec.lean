@@ -85,6 +85,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   be studied with or without each extra hypothesis.
 * RdfBased.NegativeInfinity derives an infinite domain from the
   negative assertion and identity conditions alone.
+* RdfBased.InverseMaximum rules out a finite enumeration of a range
+  equivalent to a maximum restriction on the inverse property.
 * RdfBased.Rdf2004 combines the 2012 semantic tables with explicit
   2004 RDF, RDFS and datatype conditions, including vocabulary scope.
 * RdfBased.DatatypeMaps states Definition 4.1 relative to the standard
@@ -117,7 +119,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   assignment and axiom conditions. MappingListFailure characterises
   absence of a Table 3 pattern, including on every residual subgraph.
   MappingListTypeFailure excludes whole derivations when no rule can
-  consume a list type or a rest edge.
+  consume a list type or a rest edge. MappingListReadings separates
+  two readings of the list type row in Table 5.
   MappingFamilySemantics relates their structural identities to DL,
   the three OWL 2 profiles and a shared Direct interpretation.
   MappingConformance specifies RDF/XML document and checker input
@@ -199,6 +202,7 @@ import L4Factoidal.OWL.RdfBased.Generalized
 import L4Factoidal.OWL.RdfBased.Comprehension
 import L4Factoidal.OWL.RdfBased.ComprehensionRestrictions
 import L4Factoidal.OWL.RdfBased.NegativeInfinity
+import L4Factoidal.OWL.RdfBased.InverseMaximum
 import L4Factoidal.OWL.RdfBased.Rdf2004
 import L4Factoidal.OWL.RdfBased.DatatypeMaps
 import L4Factoidal.OWL.RdfBased.FacetConsequences
@@ -232,6 +236,7 @@ import L4Factoidal.OWL.MappingHeaderFailure
 import L4Factoidal.OWL.MappingAssignmentFailure
 import L4Factoidal.OWL.MappingListFailure
 import L4Factoidal.OWL.MappingListTypeFailure
+import L4Factoidal.OWL.MappingListReadings
 import L4Factoidal.OWL.MappingSimpleBody
 import L4Factoidal.OWL.MappingFamilySemantics
 import L4Factoidal.OWL.MappingConformance

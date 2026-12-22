@@ -1,4 +1,5 @@
 import L4Factoidal.OWL.MappingListTypeFailureCheck
+import L4Factoidal.OWL.MappingListReadings
 
 /-! The test is sufficient for non-mappability. A refusal alone
 leaves the existence of a mapping open. -/
@@ -20,7 +21,34 @@ private def imp : Triple := ⟨.bnode "ontology",owlImports,.iri item⟩
 private def declared (p k : WfIri) := typeTriple (.iri p) k
 private def typed := [head,mark,literal,stop]
 
--- Table 5 needs at least one node-valued edge for each predicate
+-- Table 5 is evaluated after header extraction. A literal first
+-- value with a resource-valued rest separates the two readings.
+theorem literal_cell :
+    mark ∈ FirstReading.remainder .iriOrBlank (.ofList [mark,literal,stop]) ∧
+    mark ∉ FirstReading.remainder .anyObject (.ofList [mark,literal,stop]) := by
+  rw [FirstReading.extra_removal]
+  refine ⟨⟨by simp [GraphDen.mem_ofList],?_⟩,rfl,rfl,
+    ⟨Literal.string "item", by rw [GraphDen.mem_ofList]; exact .tail _ (.head _)⟩,
+    ⟨.iri rdfNil, by rw [GraphDen.mem_ofList]; exact .tail _ (.tail _ (.head _))⟩⟩
+  have no : ¬ NodeEdge (.ofList [mark,literal,stop]) cell rdfFirst := by
+    rintro ⟨t,mem,_,hp,ok⟩
+    rw [GraphDen.mem_ofList] at mem
+    rcases List.mem_cons.mp mem with rfl | mem
+    · exact (by decide : mark.p ≠ rdfFirst) hp
+    rcases List.mem_cons.mp mem with rfl | mem
+    · contradiction
+    · rw [List.mem_singleton] at mem
+      exact (by decide : stop.p ≠ rdfFirst) (mem ▸ hp)
+  rintro ⟨_,e | ⟨e,_⟩ | ⟨e,_⟩ | ⟨e,_⟩ | ⟨_,f,_⟩⟩
+  · exact (by decide : mark.o ≠ .iri owlOntology) e
+  · exact (by decide : mark.o ≠ .iri rdfsClass) e
+  · exact (by decide : mark.o ≠ .iri owlClass) e
+  · exact (by decide : mark.o ≠ .iri rdfProperty) e
+  · exact no f
+
+#print axioms literal_cell
+
+-- This reading requires an IRI or blank object for each predicate
 -- at this cell. The same predicate at a different cell cannot help.
 #guard check typed
 #guard check (typed.reverse ++ typed)

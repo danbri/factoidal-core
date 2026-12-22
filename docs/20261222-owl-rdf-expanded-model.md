@@ -148,14 +148,16 @@ contradictions between methods. The substitute-map example is excluded.
 | OWL 2 RDF-Based task | Tasks | Matches | Disagreements | Unknown |
 |---|---:|---:|---:|---:|
 | Consistency | 347 | 132 | 0 | 215 |
-| Inconsistency | 128 | 35 | 0 | 93 |
+| Inconsistency | 128 | 36 | 0 | 92 |
 | Positive entailment | 201 | 98 | 16 | 87 |
 | Negative entailment | 23 | 5 | 0 | 18 |
-| **Total** | **699** | **270** | **16** | **413** |
+| **Total** | **699** | **271** | **16** | **412** |
 | Approved subset | 500 | 190 | 10 | 300 |
 
-The joint map contributes 149 distinct matches, including 93 Approved.
-Of those 149, 132 have models, five have countermodels, five have
+The [inverse maximum proof](20261222-owl-reading-validity.md) adds
+the inconsistency of WebOnt-description-logic-909 to this replay.
+The joint map contributes 150 distinct matches, including 93 Approved.
+Of those 150, 132 have models, five have countermodels, six have
 proofs of inconsistency and seven have positive entailment proofs.
 The 121 universal rule matches are independent of the witness
 construction. No matches overlap in these replays.
@@ -165,7 +167,7 @@ the two reviews could not settle them.
 
 | Reason | Unknown | What remains |
 |---|---:|---|
-| Non-resource terms | 176 | Extend proofs for mixed graphs, including class expressions and literals outside the witness's lexical fragment. |
+| Non-resource terms | 175 | Extend proofs for mixed graphs, including class expressions and literals outside the witness's lexical fragment. |
 | No evidence | 198 | Extend proof rules and model search on resource-only graphs. |
 | No normative RDF/XML | 26 | Establish the appropriate semantics and mappings for other normative inputs. |
 | Imports | 12 | Interpret the import closure with the correct document and blank-node scopes. |

@@ -468,7 +468,7 @@ WebOnt-description-logic-643	InconsistencyTest	Approved	unknown	non-resource ter
 WebOnt-description-logic-644	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D644
 WebOnt-description-logic-646	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D646
 WebOnt-description-logic-650	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D650
-WebOnt-description-logic-909	InconsistencyTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D909
+WebOnt-description-logic-909	InconsistencyTest	Extracredit	joint	joint inverse maximum	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D909
 WebOnt-description-logic-910	InconsistencyTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D910
 WebOnt-disjointWith-010	InconsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D010
 WebOnt-maxCardinality-001	InconsistencyTest	Approved	joint	joint distinct fillers	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DmaxCardinality-2D001

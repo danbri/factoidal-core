@@ -54,6 +54,58 @@ class Syntax(unittest.TestCase):
     def review(self, extra=''):
         return audit['reconcile_syntax'](self.census, self.log() + '\n' + extra)
 
+    def test_validity(self):
+        general = 'L4Factoidal.OWL.StructuralCheck.Evidence.'
+        negative = f'NONCONCLUSION FUNCTIONAL b {general}singletonModel -'
+        missing = 'NONCONCLUSION RDFXML b unavailable -'
+        raw = [negative, missing]
+        units = self.review()['units']
+
+        def check(*lines):
+            return audit['validity'](units, '\n'.join(lines))
+
+        report = check(*raw)
+        self.assertEqual(report['errors'], [])
+        rows = {(r['iri'], r['type'], r['syntax']): r for r in report['readings']}
+        self.assertEqual(rows['b', NEG, FS]['sideRole'], 'nonConclusion')
+        self.assertEqual(rows['b', NEG, FS]['verdict'], 'supported')
+        self.assertEqual(rows['b', NEG, RDF]['verdict'], 'open')
+        self.assertEqual(rows['d', CONS, RDF]['verdict'], 'rejected')
+        self.assertEqual(rows['a', POS, FS]['sideRole'], 'premise')
+        self.assertEqual(rows['a', POS, FS]['requiredMap'], 'real-family')
+        self.assertEqual(rows['a', POS, FS]['side']['requiredMap'], 'arbitrary')
+        # Keep the positive answer and the other form's valid premise.
+        # Neither can take the place of evidence for this premise.
+        a = next(u for u in units if u['iri'] == 'a' and u['type'] == CONS)
+        for result, verdict in [('unknown', 'open'), ('wrong', 'rejected')]:
+            a['functional']['outcome'] = result
+            changed = check(*raw)['readings']
+            self.assertEqual(next(r['verdict'] for r in changed if r['syntax'] == FS
+                                  and r['type'] == POS), verdict)
+        for term, verdict in [('clash', 'rejected'), ('unknown', 'open')]:
+            changed = check(negative.replace('singletonModel', term), missing)['readings']
+            self.assertEqual(next(r['verdict'] for r in changed if r['syntax'] == FS
+                                  and r['type'] == NEG), verdict)
+
+    def test_nonconclusion_protocol(self):
+        general = 'L4Factoidal.OWL.StructuralCheck.Evidence.'
+        model = 'L4Factoidal.OWL.Finite.model'
+        fs = f'NONCONCLUSION FUNCTIONAL b {general}singletonModel -'
+        rdf = 'NONCONCLUSION RDFXML b unavailable -'
+        units = self.review()['units']
+        for lines in [(rdf,), (fs,), (fs, fs, rdf), (rdf, fs.replace(' b ', ' a ')),
+                      (rdf, fs.replace('FUNCTIONAL', 'RDFXML')),
+                      (rdf, fs.replace('singletonModel', 'countermodel')),
+                      (rdf, fs.replace('singletonModel', 'consequence')),
+                      (rdf, fs.replace(' -', ' 1')), (fs, rdf.replace('unavailable', general + 'singletonModel')),
+                      (rdf, f'NONCONCLUSION FUNCTIONAL b {model} 1')]:
+            self.assertTrue(audit['validity'](units, '\n'.join(lines))['errors'], lines)
+        check = audit['_nonconclusion']
+        self.assertEqual(check(model, '2', RDF)['objects'], 2)
+        for size in ['-', '0', '11', 'false']:
+            with self.assertRaises(ValueError):
+                check(model, size, RDF)
+
     def test_distinct_denominators(self):
         report = self.review()
         self.assertEqual(report['errors'], [])

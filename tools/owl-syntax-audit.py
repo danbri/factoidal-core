@@ -186,6 +186,98 @@ def reconcile_syntax(census, log_text, directory=DEFAULT, strict=False):
                 disagreements=disagreements, errors=errors)
 
 
+POSITIVE, NEGATIVE = WITNESS['ENTAILMENT']
+
+
+def _nonconclusion(term, size, form):
+    """The same consistency procedure, applied to the other ontology."""
+    general, _, certificates = CATALOGUE['_certificates']()
+    if term in ('unavailable', general + 'unknown'):
+        verdict, required = 'unknown', None
+    elif term in certificates and certificates[term][0] in WITNESS['CONSISTENCY']:
+        task, required = certificates[term]
+        verdict = 'correct' if task == 'ConsistencyTest' else 'wrong'
+    elif form == RDF and term in WITNESS['EVIDENCE']:
+        tasks, answer = WITNESS['EVIDENCE'][term]
+        if tasks != WITNESS['CONSISTENCY']:
+            raise ValueError('Expected consistency evidence')
+        verdict = 'correct' if answer else 'wrong'
+        required = 'rdf-2004-xml-injective' if term == WITNESS['XML_CLASH'] else 'arbitrary'
+    else:
+        raise ValueError('Invalid consistency certificate')
+    count = None if size == '-' else int(size)
+    WITNESS['_object_count'](term, count)
+    return dict(outcome=verdict, requiredMap=required,
+                evidence=term.removeprefix(WITNESS['PREFIX']), objects=count)
+
+
+def validity(units, text):
+    """Conformance §3.1.2, conditional on each reading's scope and map laws.
+
+    A positive test uses the consistency result on the *same* premise.
+    A negative test needs an additional result on its non-conclusion.
+    Missing results never count as evidence of satisfiability.
+    """
+    indexed = {(u['iri'], u['type'], form): u[field] for u in units
+               for form, field in ((RDF, 'rdfXml'), (FS, 'functional')) if u[field]}
+    needed = {(iri, form) for iri, task, form in indexed if task == NEGATIVE}
+    extra, errors = {}, []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.startswith('NONCONCLUSION'):
+            continue
+        try:
+            marker, form, iri, term, size = line.split()
+            key = iri, form
+            if marker != 'NONCONCLUSION' or key not in needed or key in extra:
+                raise ValueError(f'Unexpected or duplicate record {key}')
+            if form == RDF and (term == 'unavailable') == indexed[iri, NEGATIVE, form]['mapped']:
+                raise ValueError(f'Incompatible mapping status for {key}')
+            extra[key] = _nonconclusion(term, size, form)
+        except ValueError as exc:
+            errors.append(f'NONCONCLUSION line {n}: {exc}')
+    errors += [f'Missing non-conclusion record {k}' for k in sorted(needed - extra.keys())]
+    if errors:
+        return dict(errors=errors)
+    rows = []
+    for (iri, task, form), main in sorted(indexed.items()):
+        if task == POSITIVE:
+            side = indexed.get((iri, 'ConsistencyTest', form))
+            role = 'premise'
+        elif task == NEGATIVE:
+            side = extra[iri, form]
+            role = 'nonConclusion'
+        else:
+            side, role = None, None
+        results = {main['outcome']}
+        if role:
+            results.add(side['outcome'] if side else 'unknown')
+        verdict = 'rejected' if 'wrong' in results else 'open' if 'unknown' in results else 'supported'
+        rows.append(dict(iri=iri, id=main['id'], type=task, syntax=form, status=main['status'],
+                         answerOutcome=main['outcome'], requiredMap=main['requiredMap'],
+                         sideRole=role, side=side, verdict=verdict))
+
+    def summary(group):
+        return dict(total=len(group), **{v: sum(r['verdict'] == v for r in group)
+                                         for v in ('supported', 'rejected', 'open')})
+
+    return dict(errors=[], all=summary(rows), approved=summary([r for r in rows if r['status'] == 'Approved']),
+                byTask={t: summary([r for r in rows if r['type'] == t]) for t in sorted({r['type'] for r in rows})},
+                readings=rows)
+
+
+def write_validity(report, output):
+    """Only entailment tasks require a second certificate."""
+    cols = ('id', 'type', 'syntax', 'answerOutcome', 'requiredMap', 'sideRole', 'sideEvidence',
+            'sideMap', 'sideObjects', 'verdict', 'iri')
+    table = csv.DictWriter(output, fieldnames=cols, delimiter='\t', lineterminator='\n', extrasaction='ignore')
+    table.writeheader()
+    for row in report['readings']:
+        if row['sideRole']:
+            side = row['side'] or {}
+            table.writerow(dict(row, sideEvidence=side.get('evidence'), sideMap=side.get('requiredMap'),
+                                sideObjects=side.get('objects')))
+
+
 def write_documents(report, output):
     """One checked comparison per required case and role, regardless of task overlap."""
     columns = ('iri', 'id', 'role', 'comparison')
@@ -200,12 +292,21 @@ def main():
     output = parser.add_mutually_exclusive_group()
     output.add_argument('--json', action='store_true')
     output.add_argument('--tsv', action='store_true', help='write the reviewed document comparisons')
+    output.add_argument('--validity-tsv', action='store_true', help='write the §3.1.2 entailment side conditions')
+    parser.add_argument('--validity', action='store_true', help='audit both consistency obligations on entailment tests')
     parser.add_argument('--strict', action='store_true', help='require every normative answer to match')
     parser.add_argument('--min-equivalent', type=int, default=0,
                         help='minimum paired tasks with equivalent axiom sets for every required input')
     args = parser.parse_args()
     try:
-        report = reconcile_syntax(CATALOGUE['audit'](DEFAULT), args.log.read(), strict=args.strict)
+        text = '\n'.join(l.strip() for l in args.log.read().splitlines())
+        report = reconcile_syntax(CATALOGUE['audit'](DEFAULT), text, strict=args.strict)
+        if (args.validity or args.validity_tsv) and 'units' in report:
+            review = validity(report['units'], text)
+            report['validity'] = review
+            report['errors'].extend(review['errors'])
+            if args.strict and not review['errors'] and review['all']['supported'] != review['all']['total']:
+                report['errors'].append('Some normative readings lack support for the complete test label')
     except (ET.ParseError, OSError, KeyError, ValueError) as exc:
         report = dict(errors=[str(exc)])
     if 'all' in report:
@@ -217,6 +318,9 @@ def main():
     else:
         if args.tsv and not report['errors']:
             write_documents(report, sys.stdout)
+        elif args.validity_tsv:
+            if not report['errors']:
+                write_validity(report['validity'], sys.stdout)
         elif not args.tsv and 'all' in report:
             print('Direct DL experimental coverage only. No conformance claim.')
             views = [('rdfXml', 'normative RDF/XML'), ('functional', 'normative Functional Syntax'),
@@ -233,6 +337,11 @@ def main():
                       f"{p['equivalent']}/{p['total']} have equivalent readings "
                       f"({p['arbitraryMap']} arbitrary map, {p['stringLaws']} with string laws), "
                       f"{p['inequivalentInput']} with an inequivalent input")
+            if 'validity' in report and not report['validity']['errors']:
+                for group in ('all', 'approved'):
+                    s = report['validity'][group]
+                    print(f"{group.capitalize()} | §3.1.2 labels conditional on readings, scope and map | "
+                          f"{s['supported']}/{s['total']} supported, {s['open']} open, {s['rejected']} rejected")
             for row in report['counterexamples']:
                 print(f"INEQUIVALENT INPUT {row['id']} {row['role']}")
             for row in report['disagreements']:

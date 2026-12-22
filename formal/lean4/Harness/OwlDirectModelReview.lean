@@ -5,7 +5,9 @@ concern structural axioms. The comparison below exercises the actual
 reader on the supplied bytes without assuming a verified parser.
 -/
 import Harness.OwlProbe
+import L4Factoidal.OWL.NominalDL
 import L4Factoidal.OWL.NominalWitnessTests
+import L4Factoidal.OWL.RdfBased.InverseMaximumCheck
 import L4Factoidal.OWL.AxiomAlignment
 import L4Factoidal.OWL.MappingChecked
 
@@ -55,6 +57,11 @@ private def checkMapping (g : Graph) : IO Unit := do
   let some o := Mapping.Checked.readGraph (.ofList g) |
     throw (IO.userError "909 checked mapping failed")
   checkResult o
+  unless o.iri.isNone && o.versionIri.isNone && o.imports.isEmpty && o.annotations.isEmpty &&
+      NominalDL.check o.axioms do
+    throw (IO.userError "909 outside the checked DL fragment or unexpected document header")
+  unless RdfBased.InverseMaximumCheck.clash g do
+    throw (IO.userError "909 RDF-Based inverse maximum contradiction unavailable")
 
 def replay : IO Unit := do
   let some cat ← OwlProbe.readCatalog "../../third_party/testing/owl/all.rdf" |
@@ -62,7 +69,7 @@ def replay : IO Unit := do
   let [c] := cat.cases.filter (·.id == "WebOnt-description-logic-909") |
     throw (IO.userError "Missing or duplicate 909 case")
   unless c.types.contains "InconsistencyTest" && c.semantics.contains "DIRECT" &&
-      c.species.contains "DL" && c.normSyntax.contains "RDFXML" && c.imports.isEmpty do
+      c.semantics.contains "RDF-BASED" && c.species.contains "DL" && c.normSyntax.contains "RDFXML" && c.imports.isEmpty do
     throw (IO.userError "Revisit the 909 scope and original label")
   let some text := c.premise | throw (IO.userError "Missing 909 premise")
   let .ok g := OwlProbe.parseDoc "909 premise" c.iri text |
@@ -74,6 +81,7 @@ def replay : IO Unit := do
   checkMapping triples.reverse
   checkMapping (g ++ g)
   IO.println s!"DISPUTED {c.id} [DIRECT]: label inconsistent, singleton model on {premise.length} distinct structural axioms"
+  IO.println s!"MATCH {c.id} [RDF-BASED] inverse maximum contradiction at the joint map"
 
 #eval replay
 

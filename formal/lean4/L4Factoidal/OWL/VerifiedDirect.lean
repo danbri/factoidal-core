@@ -70,28 +70,35 @@ theorem Report.retains (r : Report xs goal) {b : Bool} (h : r.prior.answer = som
     r.answer = some b ∧ r.description = r.prior.description ∧ r.objects = none := by
   simp [answer,description,objects,h]
 
+private theorem Report.of_answer (r : Report xs goal) {P : Bool → Prop}
+    (base : ∀ {b}, r.prior.answer = some b → P b)
+    (more : ∀ e ∈ r.extra, P e.answer)
+    {b : Bool} (ans : r.answer = some b) : P b := by
+  cases h : r.prior.answer with
+  | some a =>
+    rw [(r.retains h).1] at ans
+    cases ans
+    exact base h
+  | none =>
+    cases he : r.extra with
+    | none => simp [answer,h,he] at ans
+    | some e =>
+      have eq : e.answer = b := by simpa [answer,h,he] using ans
+      exact eq ▸ more e he
+
 private theorem Report.permitted (r : Report xs goal) (failure : Option Conformance.Failure)
-    {P : Prop}
-    (base : ∀ {b}, r.prior.answer = some b → (b = true ↔ P))
-    (more : ∀ e ∈ r.extra, e.answer = true ↔ P) :
+    {P : Prop} (definite : ∀ {b}, r.answer = some b → (b = true ↔ P)) :
     (r.response failure).permitted P failure := by
   cases failure with
   | some f => exact (error_required _ _ _).mpr rfl
   | none =>
-    cases h : r.prior.answer with
+    cases h : r.answer with
     | some b =>
-      rw [response,(r.retains h).1]
-      exact (sound_definite P b).mpr (base h)
+      rw [response,h]
+      exact (sound_definite P b).mpr (definite h)
     | none =>
-      cases he : r.extra with
-      | some e =>
-        have a : r.answer = some e.answer := by simp [answer,h,he]
-        rw [response,a]
-        exact (sound_definite P e.answer).mpr (more e he)
-      | none =>
-        have a : r.answer = none := by simp [answer,h,he]
-        rw [response,a]
-        exact ⟨(unknown_iff _ _).mpr rfl, by simp⟩
+      rw [response,h]
+      exact ⟨(unknown_iff _ _).mpr rfl, by simp⟩
 
 /-- An unprocessed import list is never treated as a complete closure. -/
 def check (limits : Finite.Limits) (p : Ontology) (q : Option Ontology) :
@@ -105,7 +112,55 @@ def check (limits : Finite.Limits) (p : Ontology) (q : Option Ontology) :
     else none
   ⟨prior,extra⟩
 
-variable {V : Type} {standard : DS.DatatypeMap V}
+variable {V : Type} {D : DS.DatatypeMap V}
+
+private theorem imports_of_extra {limits : Finite.Limits} {p : Ontology} {q : Option Ontology}
+    {e} (mem : e ∈ (check limits p q).extra) :
+    p.imports = [] ∧ ∀ d ∈ q, d.imports = [] := by
+  cases q <;> simp only [check] at mem <;> split at mem
+  · rename_i h
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+    exact ⟨h.1.2, by simp⟩
+  · contradiction
+  · rename_i h
+    simp only [Bool.and_eq_true, Option.all, List.isEmpty_iff] at h
+    exact ⟨h.1.2, by simpa using h.2⟩
+  · contradiction
+
+/-- A definite answer about written axioms also certifies that no
+imports were ignored. This applies to standalone readings and to a
+logical projection produced by the family resolver. -/
+theorem consistency_written (v : DS.Vocabulary D) {limits : Finite.Limits}
+    {p : Ontology} (scope : StructuralCheck.InScope v p)
+    (laws : (Direct.consistency p).requires D)
+    (extra : ∀ e ∈ (check limits p none).extra, e.requires D)
+    {b : Bool} (ans : (check limits p none).answer = some b) :
+    p.imports = [] ∧ (b = true ↔ DS.Satisfiable v p.written.axioms) := by
+  refine Report.of_answer _ (P := fun b => p.imports = [] ∧
+    (b = true ↔ DS.Satisfiable v p.written.axioms)) ?_ ?_ ans
+  · exact fun h => DirectCheck.consistency_structure_sound v scope laws h
+  · intro e mem
+    refine ⟨(imports_of_extra mem).1, ?_⟩
+    cases e with
+    | general e => exact Verification.consistency_sound v e
+    | xml h => exact iff_of_false Bool.false_ne_true (XmlLiteralCheck.sound v scope (extra _ mem) h)
+
+theorem entailment_written (v : DS.Vocabulary D) {limits : Finite.Limits}
+    {p q : Ontology} (sp : StructuralCheck.InScope v p) (sq : StructuralCheck.InScope v q)
+    (laws : (Direct.entailment p q).requires D)
+    {b : Bool} (ans : (check limits p (some q)).answer = some b) :
+    p.imports = [] ∧ q.imports = [] ∧
+      (b = true ↔ DS.Entails v p.written.axioms q.written.axioms) := by
+  refine Report.of_answer _ (P := fun b => p.imports = [] ∧ q.imports = [] ∧
+    (b = true ↔ DS.Entails v p.written.axioms q.written.axioms)) ?_ ?_ ans
+  · exact fun h => Direct.entailment_sound v sp laws h
+  · intro e mem
+    obtain ⟨hp,hq⟩ := imports_of_extra mem
+    refine ⟨hp, hq q rfl, ?_⟩
+    cases e with
+    | general e => exact Verification.entailment_sound v e sq
+
+variable {standard : DS.DatatypeMap V}
   (C : DS.Context standard) (limits : Finite.Limits)
   {r s : Retrieval} {start other : WfIri}
 
@@ -116,14 +171,10 @@ theorem consistency (p : Resolve.Result r start) (scope : StructuralCheck.InScop
     ((check limits p.logical none).response failure).permitted
       (C.Consistent (p.theory C scope)) failure := by
   apply Report.permitted
-  · exact fun h => Direct.family_consistency C.vocab p scope laws h
-  · intro e mem
-    cases e with
-    | general e => exact p.consistency_context C scope e
-    | xml h =>
-      change false = true ↔ DS.Satisfiable C.vocab (p.family.axiomSet p.root)
-      rw [← p.logical_eq]
-      exact iff_of_false Bool.false_ne_true (XmlLiteralCheck.sound C.vocab scope (extra _ mem) h)
+  intro b h
+  change b = true ↔ DS.Satisfiable C.vocab (p.family.axiomSet p.root)
+  rw [← p.logical_eq]
+  exact (consistency_written C.vocab scope laws extra h).2
 
 theorem entailment (p : Resolve.Result r start) (q : Resolve.Result s other)
     (sp : StructuralCheck.InScope C.vocab p.logical) (sq : StructuralCheck.InScope C.vocab q.logical)
@@ -131,11 +182,13 @@ theorem entailment (p : Resolve.Result r start) (q : Resolve.Result s other)
     ((check limits p.logical (some q.logical)).response failure).permitted
       (C.Consequence (p.theory C sp) (q.theory C sq)) failure := by
   apply Report.permitted
-  · exact fun h => Direct.family_entailment C.vocab p q sp laws h
-  · intro e _
-    cases e with
-    | general e => exact p.entailment_context C q sp sq e
+  intro b h
+  change b = true ↔ DS.Entails C.vocab (p.family.axiomSet p.root) (q.family.axiomSet q.root)
+  rw [← p.logical_eq, ← q.logical_eq]
+  exact (entailment_written C.vocab sp sq laws h).2.2
 
+#print axioms consistency_written
+#print axioms entailment_written
 #print axioms Report.retains
 #print axioms consistency
 #print axioms entailment

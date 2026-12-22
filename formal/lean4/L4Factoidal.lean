@@ -337,6 +337,7 @@ import L4Factoidal.OWL.RdfBased.JointReadableTests
 import L4Factoidal.OWL.RdfBased.JointRestrictionCheckTests
 import L4Factoidal.OWL.RdfBased.AliasJointDataTests
 import L4Factoidal.OWL.RdfBased.MaximumCheckTests
+import L4Factoidal.OWL.RdfBased.InverseMaximumTests
 import L4Factoidal.OWL.RdfBased.DistinctMaximumTests
 import L4Factoidal.OWL.RdfBased.SharedLiteralTests
 import L4Factoidal.OWL.RdfBased.SharedValueCheckTests
@@ -905,6 +906,11 @@ import L4Factoidal.OWL.RangeCheckTests
 import L4Factoidal.OWL.DifferentCheckTests
 import L4Factoidal.OWL.MappingVerification
 import L4Factoidal.OWL.VerifiedDirectTests
+import L4Factoidal.OWL.VerifiedReadingTests
+import L4Factoidal.OWL.VerifiedJointTests
+import L4Factoidal.OWL.VerifiedConditions
+import L4Factoidal.OWL.JointScopeTests
+import L4Factoidal.OWL.NominalDLTests
 import L4Factoidal.OWL.MappingAnnotationAssertionTests
 import L4Factoidal.OWL.MappingAnnotationTests
 import L4Factoidal.OWL.MappingApartTests

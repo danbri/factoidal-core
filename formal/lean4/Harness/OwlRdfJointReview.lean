@@ -8,6 +8,7 @@ import Harness.OwlRdfReplay
 import L4Factoidal.OWL.RdfBased.AliasJointData
 import L4Factoidal.OWL.RdfBased.JointRestrictionCheck
 import L4Factoidal.OWL.RdfBased.MaximumCheck
+import L4Factoidal.OWL.RdfBased.InverseMaximumCheck
 import L4Factoidal.OWL.RdfBased.SharedValueCheck
 import L4Factoidal.OWL.RdfBased.DistinctMaximum
 
@@ -30,6 +31,7 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
       if MaximumCheck.clash xs then return .derivation "joint zero maximum" true
       if SharedValueCheck.clash xs then return .derivation "joint shared value clash" true
       if DistinctMaximum.clash xs then return .derivation "joint distinct fillers" true
+      if InverseMaximumCheck.clash xs then return .derivation "joint inverse maximum" true
       if absent && AliasJointData.check xs then return .witness "joint literal model" true
   | some ys =>
     let resources := resource && SharedRestrictionCheck.resourceOnly ys

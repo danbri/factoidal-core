@@ -83,13 +83,7 @@ DISPUTED = ('http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlog
             'InconsistencyTest')
 
 
-def _unit(row, raw, prior):
-    if row.keys() != raw.keys() | {'objects'}:
-        raise ValueError('Invalid witness fields')
-    for k in ('iri', 'type', 'id', 'status', 'expected', 'mapped'):
-        if type(row[k]) is not type(raw[k]) or row[k] != raw[k]:
-            raise ValueError(f'Changed family {k}')
-    evidence, size = row['evidence'], row['objects']
+def _object_count(evidence, size):
     if evidence == FILLER_MODEL:
         if type(size) is not int or not 1 <= size <= CONFIG['fillerProposal']['maxObjects']:
             raise ValueError('Object count outside the reported filler proposal search')
@@ -101,6 +95,16 @@ def _unit(row, raw, prior):
             raise ValueError('Object count outside the reported search')
     elif size is not None:
         raise ValueError('Unexpected object count')
+
+
+def _unit(row, raw, prior):
+    if row.keys() != raw.keys() | {'objects'}:
+        raise ValueError('Invalid witness fields')
+    for k in ('iri', 'type', 'id', 'status', 'expected', 'mapped'):
+        if type(row[k]) is not type(raw[k]) or row[k] != raw[k]:
+            raise ValueError(f'Changed family {k}')
+    evidence, size = row['evidence'], row['objects']
+    _object_count(evidence, size)
     if raw['answer'] is not None or not raw['mapped'] or row['answer'] is None:
         if row['answer'] is not raw['answer'] or evidence != raw['evidence']:
             raise ValueError('Changed family answer or evidence')

@@ -1,6 +1,6 @@
 # OWL compatibility review, 22 December 2026
 
-The [latest verified Direct DL replay](20261222-owl-direct-coverage.md)
+The [Direct DL replay](20261222-owl-direct-coverage.md)
 matches 364 of 411 tasks on RDF/XML, 398 using at least one normative
 syntax and 390 using every normative syntax. The strict checks still
 fail. All 317 mapped Approved RDF/XML tasks match. There are 20
@@ -12,12 +12,12 @@ See also the [input conditions](20261222-owl-input-conditions.md),
 and [2004 RDF-compatible DL findings](20261222-owl-2004-rdf-compatible.md).
 
 The [RDF-Based review with the joint datatype map](20261222-owl-rdf-expanded-model.md)
-matches **270 of 699 tasks**. Sixteen positive entailment expectations
-have countermodels under the formalised conditions. The other 413
+matches **271 of 699 tasks**. Sixteen positive entailment expectations
+have countermodels under the formalised conditions. The other 412
 tasks are unresolved. Of 500 Approved tasks, 190 match, ten disagree
 and 300 are unresolved. The [rule proofs](20261222-owl-rdf-rule-transfer.md)
 supply 91 entailments and 30 inconsistencies. The joint map adds 132
-consistencies, five negative entailments, five inconsistencies and
+consistencies, five negative entailments, six inconsistencies and
 seven positive entailments. Its parameters include external standards
 for XML, strings and IRIs. The separate
 review with substitute datatype meanings contributes no credit.
@@ -90,10 +90,14 @@ come from Lake's executable.
 
 [WebOnt-description-logic-909](20261214-owl-direct-909.md) is the one
 Direct DL disagreement in both the recorded experimental run and the
-verified evidence review. For the 38 structural axioms read here, Lean
+evidence review. For the 38 structural axioms read here, Lean
 proves consistency and forces a one-object domain. The statement concerns
 that structural reading. No proof of the byte parser or of all possible
 reverse mappings is claimed. The fixture remains unchanged.
+The [independent RDF-Based proof](20261222-owl-reading-validity.md)
+finds a contradiction on this same input. The Direct audit also checks
+the separate consistency conditions for both documents of each
+entailment test, under the recorded scope and datatype assumptions.
 
 ## Other native results
 
