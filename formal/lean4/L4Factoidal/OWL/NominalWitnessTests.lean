@@ -62,6 +62,15 @@ variable {V : Type} {D : DS.DatatypeMap V} (v : DS.Vocabulary D)
 theorem consistent : DS.Satisfiable v (fun a => a ∈ premise) :=
   sound v [onlyD] (by decide +kernel)
 
+/-- Every model of this axiom set has exactly one object. No assumption
+about the cardinality of the data domain or the available names is needed. -/
+theorem singleton {Obj Data : Type} (I : DS.Interpretation v Obj Data)
+    (h : I.Model (fun a => a ∈ premise)) : Subsingleton Obj := by
+  apply I.model_inverseBound_singleton h
+    (p := f) (q := fi) (c := .cls onlyD) (d := sole)
+    (α := []) (β := []) (γ := []) (δ := []) (k := 1000000000) (filler := none)
+  all_goals simp [premise, role, equiv, f, fi]
+
 /-- Stronger than observing an empty class in one proposed model.
 Any instance of finite would require two distinct objects, but the
 nominal and inverse maximum force every object to denote d. -/
@@ -84,6 +93,7 @@ theorem finite_uninhabited :
 #guard !check [DS.nothing] [.classAssertion [] (.cls DS.nothing) sole]
 #guard !check [onlyD] [.differentIndividuals [] [sole, .anon "other"]]
 
+#print axioms singleton
 #print axioms consistent
 #print axioms finite_uninhabited
 

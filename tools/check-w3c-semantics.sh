@@ -119,6 +119,7 @@ targets=(
   L4Factoidal.OWL.ProfileAnnotationCheckTests
   L4Factoidal.OWL.ProfileAssessmentTests
   L4Factoidal.OWL.NominalWitnessTests
+  L4Factoidal.OWL.VerifiedNominalTests
   L4Factoidal.OWL.FiniteExpressionsTests
   L4Factoidal.OWL.FiniteRelationsTests
   L4Factoidal.OWL.FiniteClassesTests
