@@ -43,18 +43,21 @@ below belong to clients.
 
 | Module | Result |
 |---|---|
-| [LegacyVocabulary](../formal/lean4/L4Factoidal/OWL/RdfBased/LegacyVocabulary.lean) | Derives the old tables of classes, inclusions and properties. The `rdf:List` class proof needs the RDFS domain axiom for `rdf:first`. The property table uses the tuple option. |
+| [LegacyVocabulary](../formal/lean4/L4Factoidal/OWL/RdfBased/LegacyVocabulary.lean) | Derives the old tables of classes, inclusions and properties. The `rdf:List` class proof needs the RDFS domain axiom for `rdf:first`. The original property table includes the optional row. The proof also supplies the mandatory subset independently. |
 | [LegacyConditions](../formal/lean4/L4Factoidal/OWL/RdfBased/LegacyConditions.lean) | Derives resource conditions from the tables. Lists the eight remaining datatype laws and proves sufficient conditions for three of them. |
 | [LegacyScope](../formal/lean4/L4Factoidal/OWL/RdfBased/LegacyScope.lean) | Checks names against the premise and required vocabulary, including every `rdf:_n` with a positive decimal suffix. |
 | [ResourceOrder](../formal/lean4/L4Factoidal/OWL/RdfBased/ResourceOrder.lean) | For resource triples, equal sets give equal ordered inputs to the rule procedure. The representation preserves blank-node identifiers. |
-| [LegacyTransfer](../formal/lean4/L4Factoidal/OWL/RdfBased/LegacyTransfer.lean) | General transfer under explicit assumptions, plus unconditional soundness of the restricted checker for every supplied map with the tuple option enabled. |
+| [LegacyTransfer](../formal/lean4/L4Factoidal/OWL/RdfBased/LegacyTransfer.lean) | General transfer under explicit assumptions, plus soundness of the restricted checker for every supplied map and either tuple setting. |
 | [EnumerationCheck](../formal/lean4/L4Factoidal/OWL/RdfBased/EnumerationCheck.lean) | Refutes finite enumerations of a universal class for every map and either tuple setting. |
 
 The restricted checker admits only IRIs and blank nodes in object
 position. It runs a bounded number of rounds of the RDF-Based rule
 generator. It keeps the premise and excludes new subproperty triples.
 The `emptySubProp` rule can otherwise rely on datatype disjointness
-even with no literal in sight. The soundness proof uses one blank-node
+even with no literal in sight. It also declines new assertions with
+`owl:onProperties` as subject. The optional typing cannot enter through
+an intermediate round. An explicit premise about this name remains
+available. The soundness proof uses one blank-node
 assignment throughout all rounds and all triples in a conclusion.
 The checker is invariant under duplication and reordering of both
 inputs. It does not assume that a failed search refutes entailment.
@@ -68,6 +71,57 @@ A cycle with no exit to `rdf:nil` supplies no such reading. A second
 rest link can supply one. The check accepts any finite length, repeated
 elements and also the empty list.
 
+## Evidence independent of the tuple setting
+
+The [combined client](../formal/lean4/L4Factoidal/OWL/RdfBased/ResourceEvidence.lean)
+exports two theorems. `positive` gives Definition 4.5 entailment and
+`inconsistent` refutes Definition 4.4 consistency. Both are quantified
+over the parameterised datatype specification and the tuple setting.
+The specification imports none of the rule generators, matchers or
+catalogue machinery. Importing the client does not import the harness.
+The client also proves that **the exact evidence route** is unchanged
+by any presentation of the same triple sets, for both kinds of answer.
+This property does not cover renaming blank nodes.
+
+[ResourceLaw](../formal/lean4/L4Factoidal/OWL/RdfBased/ResourceLaw.lean)
+describes implications between triples whose variables range over the
+resource domain. Each law carries a proof for every interpretation
+satisfying the tables and every valuation. Different names and different
+variables can denote the same resource. The law sets comprise
+
+* 83 [relation laws](../formal/lean4/L4Factoidal/OWL/RdfBased/RelationLaws.lean)
+  including identity, extensional equivalence, disjointness, inclusion,
+  domain and range. Equivalent properties have equal extensions.
+  Substitution in an arbitrary position requires identity.
+* 53 [property and class expression laws](../formal/lean4/L4Factoidal/OWL/RdfBased/PropertyLaws.lean)
+  including inverse, symmetric, functional and transitive properties,
+  complements and restriction comparisons. If P is a subproperty of Q,
+  an existential restriction on P implies the corresponding restriction
+  on Q. A universal restriction on Q implies the corresponding one on P.
+* 15 [impossible combinations](../formal/lean4/L4Factoidal/OWL/RdfBased/ImpossibleBodies.lean).
+  For example, `owl:someValuesFrom owl:Nothing` needs a corresponding
+  `owl:onProperty` assertion and a member of that restriction to give
+  this contradiction. A symmetric and asymmetric property can be empty.
+  An edge supplies a contradiction.
+
+[LawSearch](../formal/lean4/L4Factoidal/OWL/RdfBased/LawSearch.lean)
+matches a requested triple against a law's conclusion, then looks for
+every antecedent in the premise. It backtracks on a failed binding and
+permits reuse of the same premise triple. Its proof turns a successful
+match into a resource valuation extending the syntactic bindings.
+Each goal triple needs at most one law in this procedure. Failure gives
+no information about longer proofs. The shared blank-node assignment
+comes from the satisfaction of the entire premise graph.
+
+[ResourceClash](../formal/lean4/L4Factoidal/OWL/RdfBased/ResourceClash.lean)
+uses 13 cases of the existing RL contradiction detector. The proofs
+establish contradictions directly in RDF-Based interpretations. Four
+other cases require a literal and are unreachable on this input class.
+The checker does not assume RL closure. It distinguishes two positions
+of a sequence from two possible first elements at a single position.
+The controls are in [ResourceClashTests](../formal/lean4/L4Factoidal/OWL/RdfBased/ResourceClashTests.lean)
+and [ResourceLawTests](../formal/lean4/L4Factoidal/OWL/RdfBased/ResourceLawTests.lean).
+
 ## Catalogue replay
 
 [OwlRdfRulesReview](../formal/lean4/Harness/OwlRdfRulesReview.lean)
@@ -80,27 +134,38 @@ checkers do not receive labels or identifiers.
 | Task | All | Parsed in this review | Resource graphs | Matches | Approved matches |
 |---|---:|---:|---:|---:|---:|
 | Consistency | 347 | 330 | 231 | 0 | 0 |
-| Inconsistency | 128 | 114 | 53 | 1 | 0 |
-| Positive entailment | 201 | 194 | 147 | 24 | 12 |
+| Inconsistency | 128 | 114 | 53 | 30 | 29 |
+| Positive entailment | 201 | 194 | 147 | 89 | 67 |
 | Negative entailment | 23 | 22 | 11 | 0 | 0 |
-| **Total** | **699** | **660** | **442** | **25** | **12** |
+| **Total** | **699** | **660** | **442** | **119** | **96** |
 
-The 25 matches comprise 23 applications of the restricted rules,
-`WebOnt-equivalentProperty-005` by the [shared restriction proof](20261222-owl-rdf-based-tables.md)
-and `WebOnt-Thing-005` by the enumeration proof. No definite answer
-disagreed with a label. All 25 answers survived reversal and duplication
-of the presentations. The accepted proof routes start at parsed graphs.
+All 25 matches from the [initial transfer](https://github.com/danbri/factoidal-core/commit/9f9046495fac0c0b3c5586f661e205e28482473c)
+retain their evidence routes. The two new searches and the RL
+contradiction detector settle 94 more tasks. The counts below assign
+each task to its first successful route.
+
+| Evidence | Matches |
+|---|---:|
+| Restricted legacy rules | 23 |
+| [Shared restriction](20261222-owl-rdf-based-tables.md), `WebOnt-equivalentProperty-005` | 1 |
+| Implication | 65 |
+| Universal enumeration, `WebOnt-Thing-005` | 1 |
+| RL clash | 19 |
+| Impossible body | 10 |
+
+No definite answer disagreed with a label. The 119 matches include
+96 Approved and 23 Proposed tasks. All 119 answers survived reversal
+and duplication of the presentations. The proof routes start at parsed graphs.
 The XML reader, catalogue extraction, base IRI and blank-node handling
 and execution of the checks remain trusted.
 
 The replay selects normative RDF/XML with no imported document context.
-The checker tries two rounds, with all accepted positive answers
-justified under the tuple-enabled interpretation. The shared restriction
-and enumeration proofs hold also with that option disabled. Identifying
+The restricted legacy checker tries two rounds. All accepted answers
+are justified with the tuple option either enabled or disabled. Identifying
 an IRI named `owl:imports` as the subject of a domain or range statement
 does not itself require import resolution.
 
-**674 tasks remain open in this replay.** In particular, the procedure
+**580 tasks remain open in this replay.** In particular, the procedure
 constructs no models for consistency or negative entailment. It does not
 run the RL saturation engine or balanced refutation. The
 [legacy probe scores](20261222-owl-compatibility.md) and the
@@ -115,23 +180,33 @@ From `formal/lean4` run
 lake build L4Factoidal.SemanticsImports Harness.OwlCatalogue Harness.OwlProbe \
   L4Factoidal.OWL.RdfBased.Tests L4Factoidal.OWL.RdfBased.BalancedTests \
   L4Factoidal.OWL.RdfBased.LegacyTransferTests \
-  L4Factoidal.OWL.RdfBased.EnumerationCheckTests
+  L4Factoidal.OWL.RdfBased.EnumerationCheckTests \
+  L4Factoidal.OWL.RdfBased.ResourceClashTests \
+  L4Factoidal.OWL.RdfBased.ResourceLawTests
 lake env lean Harness/OwlRdfRulesReview.lean > /tmp/owl-rdf-rules.log
 grep $'^ROW\t' /tmp/owl-rdf-rules.log | cut -f2- | \
   diff -u ../../docs/test-results/owl-rdf-rule-transfer.tsv -
+python3 ../../tools/owl-catalogue-audit.py \
+  --rdf-rule-table ../../docs/test-results/owl-rdf-rule-transfer.tsv
+python3 ../../tools/test-owl-catalogue-audit.py RdfRuleCatalogue -v
+lake env lean --run Harness/OwlProbe.lean profile-RL.rdf
 ```
 
-The combined regression build passed 664 Lake jobs. The 33 warnings
+The focused regression build passed 435 Lake jobs. The 33 warnings
 came from unchanged modules. The foundation gate and all 17 tests
 passed with 203 independent modules and the previous 59 exceptions.
 The reachability check still lists the same 30 unrelated modules.
 All new modules are reachable.
 
-The hygiene audit passed with 1,925 axiom reports. Two runs identified
-the same 25 tasks. Of the 674 unknowns, 417 lack a derivation, 218
+The hygiene audit passed with 1,382 axiom reports. Two runs identified
+the same 119 tasks. Of the 580 unknowns, 323 lack a derivation, 218
 have a non-resource term, 26 lack normative RDF/XML, 12 involve imports
 and one failed premise parsing. The TSV has 699 distinct pairs of test
-IRI and task type.
+IRI and task type. The independent catalogue audit checks those pairs,
+the identifiers and statuses, the availability of normative RDF/XML
+and whether each kind of evidence can establish the reported answer.
+The three audit tests exercise reordering, omissions, duplicate rows,
+incorrect metadata and evidence for the wrong kind of task.
 
 Separately, the existing RL closure probe matched all 126 units in
 `profile-RL.rdf`, including 102 Approved. Of those 102, it credited

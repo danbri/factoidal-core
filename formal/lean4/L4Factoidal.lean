@@ -320,6 +320,8 @@ import L4Factoidal.OWL.RdfBased.PropertyTablesTests
 import L4Factoidal.OWL.RdfBased.NamesTests
 import L4Factoidal.OWL.RdfBased.GeneralizedTests
 import L4Factoidal.OWL.RdfBased.LegacyTransferTests
+import L4Factoidal.OWL.RdfBased.ResourceClashTests
+import L4Factoidal.OWL.RdfBased.ResourceLawTests
 import L4Factoidal.OWL.RdfBased.EnumerationCheckTests
 import L4Factoidal.OWL.RdfBased.NegativeInfinityTests
 import L4Factoidal.OWL.RdfBased.Model.Tests

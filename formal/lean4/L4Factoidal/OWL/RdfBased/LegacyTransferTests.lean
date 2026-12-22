@@ -18,10 +18,21 @@ example : check 1 [] target = false := by decide +kernel
 example : check 0 source target = false := by decide +kernel
 example : check 1 source target = true := by decide +kernel
 
-theorem with_name {A : Type} (D : Rdf2004.Specification A) :
-    Rdf2004.Entails D true (· = graph2004 source (by decide))
+theorem with_name {A : Type} (D : Rdf2004.Specification A) (multiple : Bool) :
+    Rdf2004.Entails D multiple (· = graph2004 source (by decide))
       (· = graph2004 target (by decide)) :=
-  entails D (fuel := 1) (xs := source) (ys := target) (by decide +kernel) (by decide) (by decide)
+  entails D multiple (fuel := 1) (xs := source) (ys := target) (by decide +kernel) (by decide) (by decide)
+
+-- The name is mandatory, its Table 5.3 typing is optional. The
+-- portable checker must discard both direct and intermediate uses.
+private def optionalType : Triple := ⟨.iri owlOnProperties, rdfType, .iri RDFS.rdfProperty⟩
+private def optionalRange : Triple := ⟨.iri owlOnProperties, rdfsRange, .iri RDFS.rdfList⟩
+#guard inScope [] optionalType
+#guard rbAxioms.contains optionalType && rbAxioms.contains optionalRange
+#guard !check 1 [] [optionalType]
+#guard !check 2 [] [optionalRange]
+#guard check 0 [optionalType] [optionalType]
+#guard check 1 [] [⟨.iri owlOnProperty, rdfType, .iri RDFS.rdfProperty⟩]
 
 -- Two disjoint datatype ranges cannot be inferred from IRI spelling
 -- alone under an arbitrary reference. The earlier rule has that guard.

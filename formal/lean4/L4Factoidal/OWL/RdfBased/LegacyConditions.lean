@@ -74,12 +74,12 @@ theorem allDifferent (h : RelationTables i) : CondAllDifferent i := by
   exact ne ((List.getElem?_inj bound distinct).mp (left.trans ((congrArg some eq).trans right.symm)))
 
 /-- Conditional projection to the legacy bundle. Its vocabulary lists
-include rdf:List as a class and unconditionally include owl:onProperties.
-The former uses RDF Schema and the latter is optional in the tables.
+include rdf:List as a class and optionally include owl:onProperties.
+The former uses RDF Schema and the latter depends on the tuple option.
 Table 5.15 applies to the denotation of the target literal without
 any extra assumption about its datatype. -/
-theorem resources_of_tables (h : SemanticTables i p) (cls : CondVocabClasses i) (sub : CondExtSub i)
-    (props : CondVocabProps i) : ResourceConditions i where
+theorem resources_of_tables {multiple : Bool} (h : SemanticTables i p) (cls : CondVocabClasses i) (sub : CondExtSub i)
+    (props : CondVocabProps i multiple) : ResourceConditions i multiple where
   vocabClasses := cls
   extSub := sub
   universal := by

@@ -11,6 +11,13 @@ See also the [input conditions](20261222-owl-input-conditions.md),
 [rule transfer and its limits](20261222-owl-rdf-rule-transfer.md)
 and [2004 RDF-compatible DL findings](20261222-owl-2004-rdf-compatible.md).
 
+Separately, the [RDF-Based review](20261222-owl-rdf-rule-transfer.md)
+establishes 89 entailments and 30 inconsistencies in 699 tasks under
+the parameterised OWL 2 interpretation conditions. It leaves 580
+unresolved, including every consistency and negative entailment task.
+Its proofs apply with or without tuple support. The Direct and
+RDF-Based selections overlap and use different semantics.
+
 ## Earlier results
 
 The [comparison of normative syntaxes](20261222-owl-syntax-alignment.md)
@@ -140,7 +147,14 @@ probe=.lake/build/bin/l4owl-probe
   --case WebOnt-miscellaneous-002 --case WebOnt-miscellaneous-011 all.rdf
 ```
 
-## Priorities for the next review
+## Priorities from the earlier review
+
+The [Direct DL replay](20261222-owl-direct-coverage.md) and
+[input review](20261222-owl-input-conditions.md) now account for the
+mapped questions, missing inputs and normative syntax alternatives.
+The [RDF-Based replay](20261222-owl-rdf-rule-transfer.md) measures a
+separate set of proofs under the 2012 table conditions. The task counts
+below describe the starting point for that work.
 
 1. Separate the 46 Direct DL tasks with missing inputs from the 143
    mapped questions left open. For the first group, 26 lack normative

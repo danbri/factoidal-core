@@ -199,19 +199,21 @@ theorem nothing_class : owlNothing ∈ vocabClasses := by decide +kernel
 
 section Soundness
 
-variable {i : Interp} (hc : ResourceConditions i)
+variable {i : Interp} {multiple : Bool} (hc : ResourceConditions i multiple)
 include hc
 
 theorem class_of_vocab {e : WfIri} (he : e ∈ vocabClasses) : IC i (i.iIri e) :=
   hc.vocabClasses e he
 
-theorem prop_of_row {r : PropRow} (hr : r ∈ vocabPropTable) : IP i (i.iIri r.e) := by
-  have hpart := (hc.vocabProps r hr).1
+theorem prop_of_row {r : PropRow} (hr : r ∈ vocabPropTable) (selected : r ∈ vocabPropRows multiple) :
+    IP i (i.iIri r.e) := by
+  have hpart := (hc.vocabProps r selected).1
   rcases (propRow_facts r hr).1 with h | h
   · unfold IP; rw [← h]; exact hpart
   · exact hc.extSub _ h _ hpart
 
-theorem ax_holds {t : Triple} (h : t ∈ rbAxioms) (A : BnodeAssignment i.idom) :
+theorem ax_holds {t : Triple} (h : t ∈ rbAxioms) (A : BnodeAssignment i.idom)
+    (allow : t.s = .iri owlOnProperties → multiple = true) :
     TripleHolds i A t := by
   simp only [rbAxioms, List.mem_append, List.mem_singleton] at h
   rcases h with ((((h | h) | h) | h) | h)
@@ -232,12 +234,18 @@ theorem ax_holds {t : Triple} (h : t ∈ rbAxioms) (A : BnodeAssignment i.idom) 
       or_false] at h
     obtain ⟨r, hr, h⟩ := h
     obtain ⟨_, hdom, hrng⟩ := propRow_facts r hr
+    have selected : r ∈ vocabPropRows multiple := by
+      by_cases eq : r.e = owlOnProperties
+      · have on : multiple = true := allow (by rcases h with rfl | rfl | rfl <;> exact congrArg Subject.iri eq)
+        rw [on]
+        exact hr
+      · exact mandatoryRow hr eq multiple
     rcases h with rfl | rfl | rfl
-    · exact (hc.vocabProps r hr).1
-    · exact (hc.domain _ _).mpr ⟨prop_of_row hc hr, class_of_vocab hc hdom,
-        fun x y hxy => ((hc.vocabProps r hr).2 x y hxy).1⟩
-    · exact (hc.range _ _).mpr ⟨prop_of_row hc hr, class_of_vocab hc hrng,
-        fun x y hxy => ((hc.vocabProps r hr).2 x y hxy).2⟩
+    · exact (hc.vocabProps r selected).1
+    · exact (hc.domain _ _).mpr ⟨prop_of_row hc hr selected, class_of_vocab hc hdom,
+        fun x y hxy => ((hc.vocabProps r selected).2 x y hxy).1⟩
+    · exact (hc.range _ _).mpr ⟨prop_of_row hc hr selected, class_of_vocab hc hrng,
+        fun x y hxy => ((hc.vocabProps r selected).2 x y hxy).2⟩
   · subst h
     show i.iext (i.iIri owlOneOf) (i.iIri owlNothing) (i.iIri rdfNil)
     exact (hc.oneOf (i.iIri owlNothing) (i.iIri rdfNil) [] rfl).mpr
@@ -246,14 +254,16 @@ theorem ax_holds {t : Triple} (h : t ∈ rbAxioms) (A : BnodeAssignment i.idom) 
 
 /-- Two rules require a literal in the premise. A third uses disjoint
 datatype ranges to derive a subproperty assertion even on a graph
-containing no literals. Record both guards explicitly. -/
+containing no literals. Only the premise-free vocabulary rule needs
+the optional row, and only for conclusions about owl:onProperties. -/
 theorem rbDerives_scoped {g : Graph} {A : BnodeAssignment i.idom} (hA : HoldsAll i A g)
     (lit : ∀ s p l, (⟨s,p,.literal l⟩ : Triple) ∈ g →
       CondTypedLiteralValue i ∧ CondMinCardLe1Sup i)
     {t : Triple} (ranges : t.p = rdfsSubPropertyOf → CondDisjointDatatypes i)
+    (allow : t.s = .iri owlOnProperties → multiple = true)
     (h : RbDerives g t) : TripleHolds i A t := by
   cases h with
-  | ax h => exact ax_holds hc h A
+  | ax h => exact ax_holds hc h A allow
   | vocabType hm he =>
       have := hA _ hm
       exact hc.extSub _ he _ this
@@ -315,9 +325,9 @@ theorem rbDerives_scoped {g : Graph} {A : BnodeAssignment i.idom} (hA : HoldsAll
       simp only [TripleHolds, denot_toTerm, denotSubject] at t1 t2 t3
       obtain ⟨_, _, hsub⟩ := (hc.subClassOf _ _).mp t1
       have hpP : IP i (denotSubject i A p) :=
-        ((hc.vocabProps onPropertyRow onPropertyRow_mem).2 _ _ t2).2
+        ((hc.vocabProps onPropertyRow (mandatoryRow onPropertyRow_mem (by decide) _)).2 _ _ t2).2
       have hcC : IC i (denotTerm i A c) :=
-        ((hc.vocabProps allValuesFromRow allValuesFromRow_mem).2 _ _ t3).2
+        ((hc.vocabProps allValuesFromRow (mandatoryRow allValuesFromRow_mem (by decide) _)).2 _ _ t3).2
       refine (hc.range _ _).mpr ⟨hpP, hcC, fun x y hxy => ?_⟩
       exact hc.allValuesFromSub _ _ _ x y t3 t2
         (hsub x (hc.universal owlThing thing_universal x)) hxy
@@ -329,7 +339,7 @@ theorem rbDerives_scoped {g : Graph} {A : BnodeAssignment i.idom} (hA : HoldsAll
       simp only [TripleHolds, denot_toTerm, denotTerm] at t1 t2 t3
       obtain ⟨_, hcC, hsub⟩ := (hc.subClassOf _ _).mp t3
       have hpP : IP i (denotSubject i A p) :=
-        ((hc.vocabProps onPropertyRow onPropertyRow_mem).2 _ _ t2).2
+        ((hc.vocabProps onPropertyRow (mandatoryRow onPropertyRow_mem (by decide) _)).2 _ _ t2).2
       refine (hc.domain _ _).mpr ⟨hpP, hcC, fun x y hxy => ?_⟩
       exact hsub x (hc.someValuesFromSup _ _ _ x y t1 t2 hxy
         (hc.universal owlThing thing_universal y))
@@ -427,7 +437,8 @@ theorem rbDerives_sound {i : Interp} (hc : RdfBasedConditions i)
     {g : Graph} {A : BnodeAssignment i.idom} (hA : HoldsAll i A g)
     {t : Triple} (h : RbDerives g t) : TripleHolds i A t :=
   rbDerives_scoped hc.toResourceConditions hA
-    (fun _ _ _ _ => ⟨hc.typedLiteralValue,hc.minCardLe1Sup⟩) (fun _ => hc.disjointDatatypes) h
+    (fun _ _ _ _ => ⟨hc.typedLiteralValue,hc.minCardLe1Sup⟩) (fun _ => hc.disjointDatatypes)
+    (fun _ => rfl) h
 
 /-- Each rule application preserves truth under the legacy conditions. -/
 theorem rbDerives_entailed {g : Graph} {t : Triple} (h : RbDerives g t) :

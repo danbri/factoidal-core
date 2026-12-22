@@ -2,8 +2,8 @@
 A client of OWL 2 RDF-Based Semantics, Definition 4.5. This checks
 applications of rbConclusions to a resource-only graph. It does not
 rely on the assumptions about literals made by the other legacy rules.
-It uses the tuple-enabled reading because the client's vocabulary
-axioms include the typing of owl:onProperties unconditionally.
+It keeps the mandatory vocabulary rows and works under either reading
+of the optional conditions for owl:onProperties.
 -/
 import L4Factoidal.OWL.RdfBased.LegacyVocabulary
 import L4Factoidal.OWL.RdfBased.LegacyConditions
@@ -43,10 +43,12 @@ theorem transfer (ent : RbEntails xs ys) (rdf : Spec2004.Rdfs v l xml)
 /-- Keep premises as well as newly derived triples. Only resource
 conclusions can become the premise of a subsequent rule application.
 Exclude newly generated subproperty assertions, since emptySubProp
-depends on datatype disjointness even when there are no literals. -/
+depends on datatype disjointness even when there are no literals.
+Also exclude new assertions about owl:onProperties so the optional
+typing of this name is never needed, even in an intermediate step. -/
 def step (xs ys : List Triple) : List Triple :=
   (xs ++ (rbConclusions xs ys).filter (fun t =>
-    resourceOnly [t] && decide (t.p ≠ RL.rdfsSubPropertyOf))).eraseDups
+    resourceOnly [t] && decide (t.p ≠ RL.rdfsSubPropertyOf ∧ t.s ≠ .iri owlOnProperties))).eraseDups
 
 def rounds (ys : List Triple) (xs : List Triple) : Nat → List Triple
   | 0 => xs
@@ -72,7 +74,7 @@ theorem check_congr (fuel : Nat) {xs' ys' : List Triple}
     · simp [hy]
   · simp [hx]
 
-private theorem keep {a : BnodeAssignment i.idom} (hc : ResourceConditions i)
+private theorem keep {a : BnodeAssignment i.idom} (hc : ResourceConditions i false)
     (hx : resourceOnly xs = true) (ha : HoldsAll i a xs) (ys : List Triple) :
     resourceOnly (step xs ys) = true ∧ HoldsAll i a (step xs ys) := by
   constructor
@@ -85,14 +87,14 @@ private theorem keep {a : BnodeAssignment i.idom} (hc : ResourceConditions i)
     rcases List.mem_append.mp (List.mem_eraseDups.mp ht) with mem | mem
     · exact ha _ mem
     · obtain ⟨derives,guarded⟩ := List.mem_filter.mp mem
-      have ne : t.p ≠ RL.rdfsSubPropertyOf :=
-        of_decide_eq_true (Bool.and_eq_true_iff.mp guarded).2
-      refine rbDerives_scoped hc ha ?_ (fun eq => (ne eq).elim) (rbConclusions_derives derives)
+      obtain ⟨ne,mandatory⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp guarded).2
+      refine rbDerives_scoped hc ha ?_ (fun eq => (ne eq).elim)
+        (fun eq => (mandatory eq).elim) (rbConclusions_derives derives)
       intro s p lit mem
       have hit : false = true := List.all_eq_true.mp hx _ mem
       exact (Bool.false_ne_true hit).elim
 
-private theorem preserve {a : BnodeAssignment i.idom} (hc : ResourceConditions i)
+private theorem preserve {a : BnodeAssignment i.idom} (hc : ResourceConditions i false)
     (hx : resourceOnly xs = true) (ha : HoldsAll i a xs) (ys : List Triple) (fuel : Nat) :
     resourceOnly (rounds ys xs fuel) = true ∧ HoldsAll i a (rounds ys xs fuel) := by
   induction fuel with
@@ -104,7 +106,7 @@ entailment proofs for individual triples would not suffice. -/
 theorem sound {fuel : Nat} (h : check fuel xs ys = true)
     (hx : resourceOnly xs = true) (hy : resourceOnly ys = true)
     (rdf : Spec2004.Rdfs v l xml) (names : Names.required v.iri)
-    (tables : SemanticTables i p) (enabled : p.tuples.isSome = true)
+    (tables : SemanticTables i p)
     (sat : Spec2004.Satisfies v l (graph2004 xs hx)) :
     Spec2004.Satisfies v l (graph2004 ys hy) := by
   simp only [check,Bool.and_eq_true,List.all_eq_true,decide_eq_true_eq] at h
@@ -116,7 +118,7 @@ theorem sound {fuel : Nat} (h : check fuel xs ys = true)
     (resource_congr (fun t => mem_ordered t xs)).trans hx
   have hold : HoldsAll i a (ordered xs) := fun t ht => ha t ((mem_ordered _ _).mp ht)
   have hc := resources_of_tables tables (vocabClasses_of_tables rdf tables)
-    (extSub_of_tables tables) (vocabProps_of_tables tables enabled)
+    (extSub_of_tables tables) (vocabProps_for tables false (by simp))
   have all := (preserve hc ho hold (ordered ys) fuel).2
   apply (rdf.toRdf.satisfies_project (compatible_resource hy l)).mpr
   refine ⟨covered cover rdf names scope,?_⟩
@@ -124,12 +126,12 @@ theorem sound {fuel : Nat} (h : check fuel xs ys = true)
   exact ⟨a,fun t ht => all t (proof t ht)⟩
 
 /-- The resource checker transfers for every choice of datatype
-meanings, without any of the eight legacy datatype assumptions. -/
-theorem entails {A : Type} (D : Rdf2004.Specification A) {fuel : Nat}
+meanings and both tuple options, without the eight legacy datatype laws. -/
+theorem entails {A : Type} (D : Rdf2004.Specification A) (multiple : Bool) {fuel : Nat}
     (h : check fuel xs ys = true) (hx : resourceOnly xs = true) (hy : resourceOnly ys = true) :
-    Rdf2004.Entails D true (· = graph2004 xs hx) (· = graph2004 ys hy) := by
+    Rdf2004.Entails D multiple (· = graph2004 xs hx) (· = graph2004 ys hy) := by
   rintro v i l p e sem sat _ rfl
-  exact sound h hx hy sem.rdf.toRdfs sem.names sem.tables sem.mode (sat _ rfl)
+  exact sound h hx hy sem.rdf.toRdfs sem.names sem.tables (sat _ rfl)
 
 #print axioms transfer
 #print axioms check_congr

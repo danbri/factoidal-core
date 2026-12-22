@@ -53,11 +53,13 @@ theorem extSub_of_tables (h : SemanticTables i p) : CondExtSub i := by
 
 /-- The three version links each occupy two rows in the client.
 Their domain and range constraints apply in both rows. -/
-theorem vocabProps_of_tables (h : SemanticTables i p) (enabled : p.tuples.isSome = true) :
-    CondVocabProps i := by
+theorem vocabProps_for (h : SemanticTables i p) (multiple : Bool)
+    (enabled : multiple = true → p.tuples.isSome = true) :
+    CondVocabProps i multiple := by
   have v := h.vocabulary.properties
-  simp only [CondVocabProps, vocabPropTable, List.forall_mem_cons]
-  exact ⟨v.allValuesFrom, v.annotatedProperty, v.annotatedSource, v.annotatedTarget,
+  simp only [CondVocabProps, vocabPropRows, List.forall_mem_append, List.forall_mem_cons]
+  refine ⟨⟨?_,?_⟩,?_⟩
+  · exact ⟨v.allValuesFrom, v.annotatedProperty, v.annotatedSource, v.annotatedTarget,
     v.assertionProperty, v.backwardCompatibleWith.1,
     ⟨v.backwardCompatibleWith.2, v.backwardCompatibleWith.1.2⟩,
     v.comment, v.complementOf, v.datatypeComplementOf, v.deprecated, v.differentFrom,
@@ -65,12 +67,21 @@ theorem vocabProps_of_tables (h : SemanticTables i p) (enabled : p.tuples.isSome
     v.equivalentProperty, v.hasKey, v.hasSelf, v.hasValue, v.imports, v.incompatibleWith.1,
     ⟨v.incompatibleWith.2, v.incompatibleWith.1.2⟩, v.intersectionOf, v.inverseOf,
     v.isDefinedBy, v.label, v.members, v.onClass, v.onDataRange, v.onDatatype, v.oneOf,
-    v.onProperty, h.vocabulary.onPropertiesTyping enabled, v.priorVersion.1,
+    v.onProperty, List.forall_mem_nil _⟩
+  · split
+    · exact List.forall_mem_cons.mpr
+        ⟨h.vocabulary.onPropertiesTyping (enabled (by assumption)), List.forall_mem_nil _⟩
+    · exact List.forall_mem_nil _
+  · exact ⟨v.priorVersion.1,
     ⟨v.priorVersion.2, v.priorVersion.1.2⟩, v.propertyChainAxiom, v.propertyDisjointWith,
     v.sameAs, v.seeAlso, v.someValuesFrom, v.sourceIndividual, v.targetIndividual,
     v.targetValue, v.unionOf, v.versionInfo, v.versionIRI, v.withRestrictions,
     List.forall_mem_nil _⟩
 
+theorem vocabProps_of_tables (h : SemanticTables i p) (enabled : p.tuples.isSome = true) :
+    CondVocabProps i := vocabProps_for h true (fun _ => enabled)
+
+#print axioms vocabProps_for
 #print axioms vocabClasses_of_tables
 #print axioms extSub_of_tables
 #print axioms vocabProps_of_tables

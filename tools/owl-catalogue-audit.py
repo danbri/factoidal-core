@@ -14,7 +14,8 @@ reconcile_profiles(census, log_text) checks profile units, syntax provenance
 and labelled scores from --profile-id all.rdf.
 Use --structural-log PATH to check the independent Functional-Style Syntax
 run by case IRI and task. Use --mapping-log PATH to check the standalone
-RDF/XML readers and mapped Direct DL results. Use - for standard input.
+RDF/XML readers and mapped Direct DL results. Use --rdf-rule-table PATH
+for the RDF-Based resource evidence TSV. Use - for standard input.
 """
 import argparse
 import json
@@ -476,6 +477,47 @@ def _certificates():
     return general, conditional, certificates
 
 
+def reconcile_rdf_rules(census, table):
+    """Check task identity, outcome polarity and syntax against the independent census."""
+    expected = {(iri, task): c for iri, c in census['cases'].items()
+                if 'RDF-BASED' in c['semantics'] for task in c['units']}
+    allowed = {
+        'PositiveEntailmentTest': {'shared restriction', 'resource rules', 'implication'},
+        'InconsistencyTest': {'universal enumeration', 'RL clash', 'impossible body'},
+    }
+    unknown = {'no evidence', 'no normative RDF/XML', 'import context', 'non-resource term',
+               'missing premise', 'premise parse', 'missing target', 'target parse'}
+    errors, units, seen = list(census['errors']), [], set()
+    lines = table.splitlines()
+    header = 'id\ttype\tstatus\toutcome\tevidence\tiri'
+    if not lines or lines[0] != header:
+        errors.append('Missing or malformed RDF-Based header')
+    for n, line in enumerate(lines[1:], 2):
+        fields = line.split('\t')
+        if len(fields) != 6:
+            errors.append(f'Malformed RDF-Based row {n}')
+            continue
+        ident, task, status, outcome, evidence, iri = fields
+        key = iri, task
+        if key not in expected or key in seen:
+            errors.append(f'Unexpected or duplicate RDF-Based unit {key}')
+            continue
+        seen.add(key)
+        case = expected[key]
+        if ident != case['id'] or [status] != (case['status'] or ['other']):
+            errors.append(f'Wrong RDF-Based metadata for {key}')
+        if ('RDFXML' not in case['normativeSyntax']) != (evidence == 'no normative RDF/XML'):
+            errors.append(f'Wrong RDF/XML availability for {key}')
+        valid = (outcome == 'unknown' and evidence in unknown or
+                 outcome == 'correct' and evidence in allowed.get(task, ()))
+        if not valid:
+            errors.append(f'Invalid RDF-Based outcome or evidence for {key}')
+        units.append(dict(zip(header.split('\t'), fields)))
+    for key in sorted(expected.keys() - seen):
+        errors.append(f'Missing RDF-Based unit {key}')
+    return dict(errors=errors, units=units, rdfEvidence=Counter(u['evidence'] for u in units))
+
+
 def reconcile_structural(census, log_text):
     """Audit the separate structural client without counting it as API coverage."""
     expected = {(iri, task) for iri, c in census['cases'].items()
@@ -838,6 +880,7 @@ def main():
     logs = parser.add_mutually_exclusive_group()
     logs.add_argument('--structural-log', type=argparse.FileType('r', encoding='utf-8'))
     logs.add_argument('--mapping-log', type=argparse.FileType('r', encoding='utf-8'))
+    logs.add_argument('--rdf-rule-table', type=argparse.FileType('r', encoding='utf-8'))
     args = parser.parse_args()
     try:
         report = audit(args.dir)
@@ -845,6 +888,8 @@ def main():
             report = reconcile_structural(report, args.structural_log.read())
         elif args.mapping_log:
             report = reconcile_mapping(report, args.mapping_log.read(), args.dir)
+        elif args.rdf_rule_table:
+            report = reconcile_rdf_rules(report, args.rdf_rule_table.read())
     except (ET.ParseError, OSError, ValueError, KeyError) as exc:
         report = {'errors': [str(exc)]}
     if args.json:
@@ -852,7 +897,9 @@ def main():
     elif 'cases' in report:
         summary(report)
     elif 'units' in report:
-        if 'documents' in report:
+        if 'rdfEvidence' in report:
+            print(f"Checked {len(report['units'])} RDF-Based results against all.rdf")
+        elif 'documents' in report:
             print(f"Checked {len(report['documents'])} RDF/XML documents and "
                   f"{len(report['units'])} Direct DL results against all.rdf")
         else:

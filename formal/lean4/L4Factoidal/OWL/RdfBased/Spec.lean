@@ -28,7 +28,8 @@ entry point is OWL/Spec.lean. See RdfBased/Rdf2004.lean for OWL 2
 RDF-Based interpretation, satisfaction, consistency and entailment.
 
 The rule relation reads consequences of selected tables. Its
-ResourceConditions include the optional typing of owl:onProperties.
+default ResourceConditions include the optional typing of owl:onProperties.
+The restricted client can discard that row.
 The remaining fields of RdfBasedConditions assume properties of the
 total literal assignment and specific datatype and facet meanings.
 These assumptions require separate justification.
@@ -139,7 +140,7 @@ structure PropRow where
 deriving DecidableEq, Repr
 
 /-- Table 5.3, transcribed row by row (subset named above). -/
-def vocabPropTable : List PropRow :=
+def vocabPropRows (multiple : Bool) : List PropRow :=
   [ ⟨owlAllValuesFrom, rdfProperty, owlRestriction, rdfsClass⟩,
     ⟨owlAnnotatedProperty, rdfProperty, rdfsResource, rdfsResource⟩,
     ⟨owlAnnotatedSource, rdfProperty, rdfsResource, rdfsResource⟩,
@@ -172,9 +173,9 @@ def vocabPropTable : List PropRow :=
     ⟨owlOnDataRange, rdfProperty, owlRestriction, rdfsDatatype⟩,
     ⟨owlOnDatatype, rdfProperty, rdfsDatatype, rdfsDatatype⟩,
     ⟨owlOneOf, rdfProperty, rdfsClass, rdfList⟩,
-    ⟨owlOnProperty, rdfProperty, owlRestriction, rdfProperty⟩,
-    ⟨owlOnProperties, rdfProperty, owlRestriction, rdfList⟩,
-    ⟨owlPriorVersion, owlOntologyProperty, owlOntology, owlOntology⟩,
+    ⟨owlOnProperty, rdfProperty, owlRestriction, rdfProperty⟩ ] ++
+  (if multiple then [⟨owlOnProperties, rdfProperty, owlRestriction, rdfList⟩] else []) ++
+  [ ⟨owlPriorVersion, owlOntologyProperty, owlOntology, owlOntology⟩,
     ⟨owlPriorVersion, owlAnnotationProperty, owlOntology, owlOntology⟩,
     ⟨owlPropertyChainAxiom, rdfProperty, rdfProperty, rdfList⟩,
     ⟨owlPropertyDisjointWith, rdfProperty, rdfProperty, rdfProperty⟩,
@@ -188,6 +189,20 @@ def vocabPropTable : List PropRow :=
     ⟨owlVersionInfo, owlAnnotationProperty, rdfsResource, rdfsResource⟩,
     ⟨owlVersionIRI, owlOntologyProperty, owlOntology, owlOntology⟩,
     ⟨owlWithRestrictions, rdfProperty, rdfsDatatype, rdfList⟩ ]
+
+/-- The original rule generator includes all rows in their original order. -/
+def vocabPropTable : List PropRow := vocabPropRows true
+
+theorem mandatoryRow {r : PropRow} (hr : r ∈ vocabPropTable)
+    (hm : r.e ≠ owlOnProperties) (multiple : Bool) : r ∈ vocabPropRows multiple := by
+  cases multiple
+  · simp only [vocabPropTable, vocabPropRows, List.mem_append, ↓reduceIte,
+      Bool.false_eq_true, List.not_mem_nil, List.mem_singleton, or_false] at hr ⊢
+    rcases hr with (ha | rfl) | hb
+    · exact .inl ha
+    · exact (hm rfl).elim
+    · exact .inr hb
+  · exact hr
 
 /-- The classes whose extension is the whole universe: Table 5.2,
 `ICEXT(I(owl:Thing)) = IR` and `ICEXT(I(rdfs:Resource)) = IR`. -/
@@ -392,8 +407,8 @@ def CondNothing : Prop := ∀ x : i.idom, ¬ icext i x (i.iIri owlNothing)
 
 /-- Table 5.3, the transcribed rows: `I(E) ∈ part` and
 `IEXT(I(E)) ⊆ dom × rng`. -/
-def CondVocabProps : Prop :=
-  ∀ r ∈ vocabPropTable, icext i (i.iIri r.e) (i.iIri r.part) ∧
+def CondVocabProps (multiple : Bool := true) : Prop :=
+  ∀ r ∈ vocabPropRows multiple, icext i (i.iIri r.e) (i.iIri r.part) ∧
     ∀ x y : i.idom, i.iext (i.iIri r.e) x y →
       icext i x (i.iIri r.dom) ∧ icext i y (i.iIri r.rng)
 
@@ -632,13 +647,13 @@ def CondNpaTargetValue : Prop :=
 end Conditions
 
 /-- Rule assumptions independent of the choice of lexical mappings.
-The property table includes the optional owl:onProperties row. -/
-structure ResourceConditions (i : Interp) : Prop where
+The legacy client defaults to the optional owl:onProperties row. -/
+structure ResourceConditions (i : Interp) (multiple : Bool := true) : Prop where
   vocabClasses : CondVocabClasses i
   extSub : CondExtSub i
   universal : CondUniversal i
   nothing : CondNothing i
-  vocabProps : CondVocabProps i
+  vocabProps : CondVocabProps i multiple
   subClassOf : CondSubClassOf i
   subPropertyOfIf : CondSubPropertyOfIf i
   domain : CondDomain i
@@ -665,7 +680,7 @@ structure ResourceConditions (i : Interp) : Prop where
   npaTargetValue : CondNpaTargetValue i
 
 /-- Legacy assumptions used by literal rules and clash detectors. -/
-structure RdfBasedConditions (i : Interp) : Prop extends ResourceConditions i where
+structure RdfBasedConditions (i : Interp) : Prop extends ResourceConditions i true where
   disjointDatatypes : CondDisjointDatatypes i
   typedLiteralValue : CondTypedLiteralValue i
   litOutsideDt : CondLitOutsideDt i

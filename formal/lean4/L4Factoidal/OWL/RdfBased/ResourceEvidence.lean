@@ -1,0 +1,98 @@
+/-
+One-sided clients for OWL 2 RDF-Based Semantics, Definitions 4.4 and 4.5.
+They receive only the premise and optional conclusion. A missing proof
+supplies no evidence of consistency or non-entailment. All accepted
+answers work for every supplied datatype map and both tuple options.
+-/
+import L4Factoidal.OWL.RdfBased.LegacyTransfer
+import L4Factoidal.OWL.RdfBased.EnumerationCheck
+import L4Factoidal.OWL.RdfBased.ResourceClash
+import L4Factoidal.OWL.RdfBased.ImpossibleBodies
+import L4Factoidal.OWL.RdfBased.RelationLaws
+import L4Factoidal.OWL.RdfBased.PropertyLaws
+
+namespace L4Factoidal.OWL.RdfBased.ResourceEvidence
+open L4Factoidal.RDF
+
+inductive Evidence
+  | rules | shared | enumeration | clash | implication | conflict
+  deriving Repr, DecidableEq
+
+def laws := ResourceLaw.relationLaws ++ ResourceLaw.propertyLaws
+
+def consequence (xs ys : List Triple) : Option Evidence :=
+  if !SharedRestrictionCheck.resourceOnly xs || !SharedRestrictionCheck.resourceOnly ys then none
+  else if SharedRestrictionCheck.check xs ys then some .shared
+  else if Legacy.check 2 xs ys then some .rules
+  else if ResourceLaw.check laws xs ys then some .implication
+  else none
+
+def contradiction (xs : List Triple) : Option Evidence :=
+  if !SharedRestrictionCheck.resourceOnly xs then none
+  else if EnumerationCheck.check xs then some .enumeration
+  else if ResourceClash.check xs then some .clash
+  else if ResourceLaw.refuted ResourceLaw.conflicts xs then some .conflict
+  else none
+
+open SharedRestrictionCheck (resourceOnly graph2004)
+
+/-- The proof routes use the same interpretation predicate for every
+supplied datatype map and either choice of tuple support. -/
+theorem positive {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
+    {xs ys : List Triple}
+    {proof : Evidence} (ok : consequence xs ys = some proof)
+    (hx : resourceOnly xs = true) (hy : resourceOnly ys = true) :
+    Rdf2004.Entails D multiple (· = graph2004 xs hx) (· = graph2004 ys hy) := by
+  unfold consequence at ok
+  split at ok
+  · contradiction
+  split at ok
+  · exact SharedRestrictionCheck.entails_resources D multiple (by assumption) hx hy
+  split at ok
+  · exact Legacy.entails D multiple (fuel := 2) (by assumption) hx hy
+  split at ok
+  · exact ResourceLaw.entails D multiple (laws := laws) (by assumption) hx hy
+  · contradiction
+
+theorem inconsistent {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
+    {xs : List Triple} {proof : Evidence} (ok : contradiction xs = some proof)
+    (hx : resourceOnly xs = true) :
+    ¬ Rdf2004.Consistent D multiple (· = graph2004 xs hx) := by
+  unfold contradiction at ok
+  split at ok
+  · contradiction
+  split at ok
+  · exact EnumerationCheck.inconsistent D multiple (by assumption) hx
+  split at ok
+  · exact ResourceClash.inconsistent D multiple (by assumption) hx
+  split at ok
+  · exact ResourceLaw.inconsistent D multiple (patterns := ResourceLaw.conflicts) (by assumption) hx
+  · contradiction
+
+/-- The route and the answer depend only on the set of premise
+and conclusion triples. No enumeration order is part of the input. -/
+theorem consequence_congr {xs xs' ys ys' : List Triple}
+    (source : ∀ t, t ∈ xs ↔ t ∈ xs') (target : ∀ t, t ∈ ys ↔ t ∈ ys') :
+    consequence xs ys = consequence xs' ys' := by
+  unfold consequence
+  rw [Legacy.resource_congr source, Legacy.resource_congr target,
+    SharedRestrictionCheck.check_congr source target, Legacy.check_congr 2 source target,
+    ResourceLaw.check_congr laws source target]
+
+theorem contradiction_congr {xs xs' : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ xs') :
+    contradiction xs = contradiction xs' := by
+  unfold contradiction
+  rw [Legacy.resource_congr same, EnumerationCheck.check_congr same,
+    ResourceClash.check_congr same, ResourceLaw.refuted_congr _ same]
+
+#print axioms consequence_congr
+#print axioms contradiction_congr
+#print axioms positive
+#print axioms inconsistent
+
+def check (xs : List Triple) (goal : Option (List Triple)) : Option Evidence :=
+  match goal with
+  | none => contradiction xs
+  | some ys => consequence xs ys
+
+end L4Factoidal.OWL.RdfBased.ResourceEvidence

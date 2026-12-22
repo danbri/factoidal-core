@@ -250,6 +250,8 @@ targets=(
   L4Factoidal.OWL.RdfBased.NamesTests
   L4Factoidal.OWL.RdfBased.GeneralizedTests
   L4Factoidal.OWL.RdfBased.LegacyTransferTests
+  L4Factoidal.OWL.RdfBased.ResourceClashTests
+  L4Factoidal.OWL.RdfBased.ResourceLawTests
   L4Factoidal.OWL.RdfBased.EnumerationCheckTests
   L4Factoidal.OWL.RdfBased.NegativeInfinityTests
   L4Factoidal.OWL.RdfBased.Model.Tests
@@ -297,6 +299,7 @@ fi
 grep -v $'^ROW\t' <<<"$rdf_rules"
 grep $'^ROW\t' <<<"$rdf_rules" | cut -f2- |
   diff -u ../../docs/test-results/owl-rdf-rule-transfer.tsv -
+python3 ../../tools/owl-catalogue-audit.py --rdf-rule-table ../../docs/test-results/owl-rdf-rule-transfer.tsv
 
 lake env lean Harness/OwlDirectModelReview.lean
 

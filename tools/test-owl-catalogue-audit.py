@@ -44,6 +44,55 @@ class ProbeDiagnostics(unittest.TestCase):
                 self.assertEqual(saved['regressions'], [f'rdf {field}=1'] if field else [])
 
 
+class RdfRuleCatalogue(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.census = audit['audit'](audit['DEFAULT'])
+        path = Path(__file__).resolve().parents[1] / 'docs/test-results/owl-rdf-rule-transfer.tsv'
+        cls.lines = path.read_text(encoding='utf-8').splitlines()
+
+    def review(self, lines):
+        return audit['reconcile_rdf_rules'](self.census, '\n'.join(lines))
+
+    def test_inventory(self):
+        result = self.review([self.lines[0], *reversed(self.lines[1:])])
+        self.assertEqual(result['errors'], [])
+        self.assertEqual(len(result['units']), 699)
+        errors = self.review([*self.lines[:1], self.lines[2], *self.lines[2:]])['errors']
+        self.assertTrue(any('duplicate RDF-Based' in e for e in errors))
+        self.assertTrue(any('Missing RDF-Based' in e for e in errors))
+
+    def test_polarity_and_provenance(self):
+        for task, index, value in [
+                ('ConsistencyTest', 0, 'incorrect identifier'),
+                ('InconsistencyTest', 2, 'incorrect status'),
+                ('PositiveEntailmentTest', 5, 'urn:unknown'),
+                ('PositiveEntailmentTest', 4, 'RL clash'),
+                ('InconsistencyTest', 4, 'implication'),
+                ('NegativeEntailmentTest', 3, 'correct'),
+                ('ConsistencyTest', 4, 'implication'),
+                ('ConsistencyTest', 4, 'no normative RDF/XML')]:
+            with self.subTest(task=task, index=index, value=value):
+                lines = self.lines.copy()
+                n = next(n for n, line in enumerate(lines)
+                         if line.split('\t')[1] == task and 'no normative RDF/XML' not in line
+                         and (task not in ('PositiveEntailmentTest', 'InconsistencyTest')
+                              or line.split('\t')[3] == 'correct'))
+                fields = lines[n].split('\t')
+                fields[index] = value
+                lines[n] = '\t'.join(fields)
+                self.assertTrue(self.review(lines)['errors'])
+
+    def test_unknown_cannot_become_proof(self):
+        for task in ('ConsistencyTest', 'NegativeEntailmentTest'):
+            lines = self.lines.copy()
+            n = next(n for n, line in enumerate(lines) if line.split('\t')[1] == task)
+            fields = lines[n].split('\t')
+            fields[3:5] = ['correct', 'implication']
+            lines[n] = '\t'.join(fields)
+            self.assertTrue(self.review(lines)['errors'])
+
+
 class StructuralCatalogue(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

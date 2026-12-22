@@ -351,7 +351,7 @@ Contradicting-dateTime-restrictions	InconsistencyTest	Approved	unknown	no normat
 Datatype-Float-Discrete-001	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Datatype-2DFloat-2DDiscrete-2D001
 datatype-restriction-min-max-inconsistency	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Datatype-2Drestriction-2Dmin-2Dmax-2Dinconsistency
 Different types in Datatype Restrictions and Complement	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Different-2Dtypes-2Dplus-2Dcomplement
-DisjointClasses-002	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/DisjointClasses-2D002
+DisjointClasses-002	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/DisjointClasses-2D002
 Footnote-not-about-self	InconsistencyTest	other	unknown	non-resource term	http://owl.semanticweb.org/id/Footnote-2Dnot-2Dabout-2Dself
 functionality-clash	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Functionality-2Dclash
 Inconsistent Byte Filler	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Inconsistent-2Dbyte-2Dfiller
@@ -361,38 +361,38 @@ Inconsistent String Pattern with Disjoint Dataproperties	InconsistencyTest	Propo
 inconsistent-integer-filler	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Inconsistent-2Dinteger-2Dfiller
 inconsistent_datatypes	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Inconsistent_datatypes
 Minus Infinity is not in owl:real	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Minus-2Dinf-2Dnot-2Dowlreal
-New-Feature-AsymmetricProperty-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DAsymmetricProperty-2D001
-New-Feature-BottomDataProperty-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DBottomDataProperty-2D001
-New-Feature-BottomObjectProperty-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DBottomObjectProperty-2D001
+New-Feature-AsymmetricProperty-001	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/New-2DFeature-2DAsymmetricProperty-2D001
+New-Feature-BottomDataProperty-001	InconsistencyTest	Approved	correct	impossible body	http://owl.semanticweb.org/id/New-2DFeature-2DBottomDataProperty-2D001
+New-Feature-BottomObjectProperty-001	InconsistencyTest	Approved	correct	impossible body	http://owl.semanticweb.org/id/New-2DFeature-2DBottomObjectProperty-2D001
 New-Feature-DisjointDataProperties-001	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D001
-New-Feature-IrreflexiveProperty-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DIrreflexiveProperty-2D001
+New-Feature-IrreflexiveProperty-001	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/New-2DFeature-2DIrreflexiveProperty-2D001
 New-Feature-Keys-002	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D002
 New-Feature-Keys-006	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D006
 New-Feature-NegativeDataPropertyAssertion-001	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DNegativeDataPropertyAssertion-2D001
-New-Feature-NegativeObjectPropertyAssertion-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DNegativeObjectPropertyAssertion-2D001
+New-Feature-NegativeObjectPropertyAssertion-001	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/New-2DFeature-2DNegativeObjectPropertyAssertion-2D001
 New-Feature-Rational-002	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D002
-New-Feature-TopObjectProperty-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DTopObjectProperty-2D001
+New-Feature-TopObjectProperty-001	InconsistencyTest	Approved	correct	impossible body	http://owl.semanticweb.org/id/New-2DFeature-2DTopObjectProperty-2D001
 one=two	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/One_equals_two
 Plus and Minus Zero are Distinct	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Plus-2Dminus-2D0-2Dplus-2Ddisjointness
-rdfbased-sem-bool-complement-inst	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dcomplement-2Dinst
-rdfbased-sem-char-asymmetric-inst	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dasymmetric-2Dinst
-rdfbased-sem-char-asymmetric-term	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dasymmetric-2Dterm
-rdfbased-sem-char-irreflexive-inst	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dirreflexive-2Dinst
-rdfbased-sem-class-nothing-ext	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dclass-2Dnothing-2Dext
-rdfbased-sem-eqdis-different-irrflxv	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddifferent-2Dirrflxv
-rdfbased-sem-eqdis-different-sameas	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddifferent-2Dsameas
-rdfbased-sem-eqdis-disclass-eqclass	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddisclass-2Deqclass
-rdfbased-sem-eqdis-disclass-inst	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddisclass-2Dinst
-rdfbased-sem-eqdis-disclass-irrflxv	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddisclass-2Dirrflxv
-rdfbased-sem-eqdis-disprop-eqprop	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddisprop-2Deqprop
-rdfbased-sem-eqdis-disprop-inst	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddisprop-2Dinst
-rdfbased-sem-eqdis-disprop-irrflxv	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddisprop-2Dirrflxv
-rdfbased-sem-ndis-alldifferent-fw	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dndis-2Dalldifferent-2Dfw
-rdfbased-sem-ndis-alldifferent-fw-distinctmembers	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dndis-2Dalldifferent-2Dfw-2Ddistinctmembers
-rdfbased-sem-ndis-alldisjointclasses-fw	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dndis-2Dalldisjointclasses-2Dfw
-rdfbased-sem-ndis-alldisjointproperties-fw	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dndis-2Dalldisjointproperties-2Dfw
+rdfbased-sem-bool-complement-inst	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dcomplement-2Dinst
+rdfbased-sem-char-asymmetric-inst	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dasymmetric-2Dinst
+rdfbased-sem-char-asymmetric-term	InconsistencyTest	Approved	correct	impossible body	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dasymmetric-2Dterm
+rdfbased-sem-char-irreflexive-inst	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dirreflexive-2Dinst
+rdfbased-sem-class-nothing-ext	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dclass-2Dnothing-2Dext
+rdfbased-sem-eqdis-different-irrflxv	InconsistencyTest	Approved	correct	impossible body	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddifferent-2Dirrflxv
+rdfbased-sem-eqdis-different-sameas	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddifferent-2Dsameas
+rdfbased-sem-eqdis-disclass-eqclass	InconsistencyTest	Approved	correct	impossible body	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddisclass-2Deqclass
+rdfbased-sem-eqdis-disclass-inst	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddisclass-2Dinst
+rdfbased-sem-eqdis-disclass-irrflxv	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddisclass-2Dirrflxv
+rdfbased-sem-eqdis-disprop-eqprop	InconsistencyTest	Approved	correct	impossible body	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddisprop-2Deqprop
+rdfbased-sem-eqdis-disprop-inst	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddisprop-2Dinst
+rdfbased-sem-eqdis-disprop-irrflxv	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Ddisprop-2Dirrflxv
+rdfbased-sem-ndis-alldifferent-fw	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dndis-2Dalldifferent-2Dfw
+rdfbased-sem-ndis-alldifferent-fw-distinctmembers	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dndis-2Dalldifferent-2Dfw-2Ddistinctmembers
+rdfbased-sem-ndis-alldisjointclasses-fw	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dndis-2Dalldisjointclasses-2Dfw
+rdfbased-sem-ndis-alldisjointproperties-fw	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dndis-2Dalldisjointproperties-2Dfw
 rdfbased-sem-npa-dat-fw	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dnpa-2Ddat-2Dfw
-rdfbased-sem-npa-ind-fw	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dnpa-2Dind-2Dfw
+rdfbased-sem-npa-ind-fw	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dnpa-2Dind-2Dfw
 rdfbased-sem-restrict-maxcard-inst-obj-zero	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dmaxcard-2Dinst-2Dobj-2Dzero
 rdfbased-sem-restrict-maxqcr-inst-obj-zero	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dmaxqcr-2Dinst-2Dobj-2Dzero
 string-integer-clash	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/String-2Dinteger-2Dclash
@@ -401,10 +401,10 @@ WebOnt-I5.5-003	InconsistencyTest	Proposed	unknown	no evidence	http://owl.semant
 WebOnt-I5.5-004	InconsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D004
 WebOnt-I5.8-001	InconsistencyTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D001
 WebOnt-I5.8-003	InconsistencyTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D003
-WebOnt-Nothing-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DNothing-2D001
-WebOnt-Restriction-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D001
-WebOnt-Restriction-002	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D002
-WebOnt-Thing-003	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DThing-2D003
+WebOnt-Nothing-001	InconsistencyTest	Approved	correct	RL clash	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DNothing-2D001
+WebOnt-Restriction-001	InconsistencyTest	Approved	correct	impossible body	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D001
+WebOnt-Restriction-002	InconsistencyTest	Approved	correct	impossible body	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D002
+WebOnt-Thing-003	InconsistencyTest	Approved	correct	impossible body	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DThing-2D003
 WebOnt-Thing-005	InconsistencyTest	Proposed	correct	universal enumeration	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DThing-2D005
 WebOnt-description-logic-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D001
 WebOnt-description-logic-002	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D002
@@ -481,7 +481,7 @@ DisjointClasses-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://o
 DisjointClasses-003	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/DisjointClasses-2D003
 New-Feature-DataQCR-001	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DDataQCR-2D001
 New-Feature-DisjointDataProperties-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002
-New-Feature-DisjointObjectProperties-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001
+New-Feature-DisjointObjectProperties-001	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001
 New-Feature-DisjointObjectProperties-002	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002
 New-Feature-DisjointUnion-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointUnion-2D001
 New-Feature-Keys-001	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D001
@@ -491,7 +491,7 @@ New-Feature-ObjectPropertyChain-BJP-002	PositiveEntailmentTest	Proposed	unknown	
 New-Feature-ObjectPropertyChain-BJP-003	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D003
 New-Feature-ObjectQCR-001	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D001
 New-Feature-ObjectQCR-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D002
-New-Feature-ReflexiveProperty-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DReflexiveProperty-2D001
+New-Feature-ReflexiveProperty-001	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/New-2DFeature-2DReflexiveProperty-2D001
 New-Feature-SelfRestriction-001	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D001
 New-Feature-SelfRestriction-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D002
 owl2-rl-rules-fp-differentFrom	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Dfp-2DdifferentFrom
@@ -505,35 +505,35 @@ rdfbased-sem-bool-intersection-term	PositiveEntailmentTest	Approved	unknown	no e
 rdfbased-sem-bool-union-inst-comp	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dunion-2Dinst-2Dcomp
 rdfbased-sem-bool-union-term	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dunion-2Dterm
 rdfbased-sem-chain-def	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchain-2Ddef
-rdfbased-sem-char-functional-inst	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dfunctional-2Dinst
+rdfbased-sem-char-functional-inst	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dfunctional-2Dinst
 rdfbased-sem-char-inversefunc-data	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dinversefunc-2Ddata
-rdfbased-sem-char-inversefunc-inst	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dinversefunc-2Dinst
-rdfbased-sem-char-symmetric-inst	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dsymmetric-2Dinst
-rdfbased-sem-char-transitive-inst	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dtransitive-2Dinst
-rdfbased-sem-class-nothing-term	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dclass-2Dnothing-2Dterm
+rdfbased-sem-char-inversefunc-inst	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dinversefunc-2Dinst
+rdfbased-sem-char-symmetric-inst	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dsymmetric-2Dinst
+rdfbased-sem-char-transitive-inst	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dtransitive-2Dinst
+rdfbased-sem-class-nothing-term	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dclass-2Dnothing-2Dterm
 rdfbased-sem-class-nothing-type	PositiveEntailmentTest	Approved	correct	resource rules	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dclass-2Dnothing-2Dtype
-rdfbased-sem-class-thing-term	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dclass-2Dthing-2Dterm
+rdfbased-sem-class-thing-term	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dclass-2Dthing-2Dterm
 rdfbased-sem-class-thing-type	PositiveEntailmentTest	Approved	correct	resource rules	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dclass-2Dthing-2Dtype
 rdfbased-sem-enum-inst-included	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Denum-2Dinst-2Dincluded
-rdfbased-sem-eqdis-eqclass-inst	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Dinst
-rdfbased-sem-eqdis-eqclass-rflxv	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Drflxv
-rdfbased-sem-eqdis-eqclass-subclass-1	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Dsubclass-2D1
-rdfbased-sem-eqdis-eqclass-subclass-2	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Dsubclass-2D2
-rdfbased-sem-eqdis-eqclass-subst	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Dsubst
-rdfbased-sem-eqdis-eqclass-sym	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Dsym
-rdfbased-sem-eqdis-eqclass-trans	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Dtrans
-rdfbased-sem-eqdis-eqprop-inst	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Dinst
-rdfbased-sem-eqdis-eqprop-rflxv	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Drflxv
-rdfbased-sem-eqdis-eqprop-subprop-1	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Dsubprop-2D1
-rdfbased-sem-eqdis-eqprop-subprop-2	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Dsubprop-2D2
-rdfbased-sem-eqdis-eqprop-subst	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Dsubst
-rdfbased-sem-eqdis-eqprop-sym	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Dsym
-rdfbased-sem-eqdis-eqprop-trans	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Dtrans
-rdfbased-sem-eqdis-sameas-rflxv	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Dsameas-2Drflxv
-rdfbased-sem-eqdis-sameas-subst	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Dsameas-2Dsubst
-rdfbased-sem-eqdis-sameas-sym	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Dsameas-2Dsym
-rdfbased-sem-eqdis-sameas-trans	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Dsameas-2Dtrans
-rdfbased-sem-inv-inst	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dinv-2Dinst
+rdfbased-sem-eqdis-eqclass-inst	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Dinst
+rdfbased-sem-eqdis-eqclass-rflxv	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Drflxv
+rdfbased-sem-eqdis-eqclass-subclass-1	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Dsubclass-2D1
+rdfbased-sem-eqdis-eqclass-subclass-2	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Dsubclass-2D2
+rdfbased-sem-eqdis-eqclass-subst	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Dsubst
+rdfbased-sem-eqdis-eqclass-sym	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Dsym
+rdfbased-sem-eqdis-eqclass-trans	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqclass-2Dtrans
+rdfbased-sem-eqdis-eqprop-inst	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Dinst
+rdfbased-sem-eqdis-eqprop-rflxv	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Drflxv
+rdfbased-sem-eqdis-eqprop-subprop-1	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Dsubprop-2D1
+rdfbased-sem-eqdis-eqprop-subprop-2	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Dsubprop-2D2
+rdfbased-sem-eqdis-eqprop-subst	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Dsubst
+rdfbased-sem-eqdis-eqprop-sym	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Dsym
+rdfbased-sem-eqdis-eqprop-trans	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Deqprop-2Dtrans
+rdfbased-sem-eqdis-sameas-rflxv	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Dsameas-2Drflxv
+rdfbased-sem-eqdis-sameas-subst	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Dsameas-2Dsubst
+rdfbased-sem-eqdis-sameas-sym	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Dsameas-2Dsym
+rdfbased-sem-eqdis-sameas-trans	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Deqdis-2Dsameas-2Dtrans
+rdfbased-sem-inv-inst	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dinv-2Dinst
 rdfbased-sem-key-def	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dkey-2Ddef
 rdfbased-sem-prop-backwardcompatiblewith-type-annot	PositiveEntailmentTest	Approved	correct	resource rules	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dprop-2Dbackwardcompatiblewith-2Dtype-2Dannot
 rdfbased-sem-prop-comment-type	PositiveEntailmentTest	Approved	correct	resource rules	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dprop-2Dcomment-2Dtype
@@ -544,27 +544,27 @@ rdfbased-sem-prop-label-type	PositiveEntailmentTest	Approved	correct	resource ru
 rdfbased-sem-prop-priorversion-type-annot	PositiveEntailmentTest	Approved	correct	resource rules	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dprop-2Dpriorversion-2Dtype-2Dannot
 rdfbased-sem-prop-seealso-type	PositiveEntailmentTest	Approved	correct	resource rules	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dprop-2Dseealso-2Dtype
 rdfbased-sem-prop-versioninfo-type	PositiveEntailmentTest	Approved	correct	resource rules	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dprop-2Dversioninfo-2Dtype
-rdfbased-sem-rdfs-domain-cond	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfs-2Ddomain-2Dcond
-rdfbased-sem-rdfs-range-cond	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfs-2Drange-2Dcond
-rdfbased-sem-rdfs-subclass-cond	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfs-2Dsubclass-2Dcond
-rdfbased-sem-rdfs-subclass-trans	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfs-2Dsubclass-2Dtrans
-rdfbased-sem-rdfs-subprop-cond	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfs-2Dsubprop-2Dcond
-rdfbased-sem-rdfs-subprop-trans	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfs-2Dsubprop-2Dtrans
-rdfbased-sem-rdfsext-domain-subprop	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfsext-2Ddomain-2Dsubprop
-rdfbased-sem-rdfsext-domain-superclass	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfsext-2Ddomain-2Dsuperclass
-rdfbased-sem-rdfsext-range-subprop	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfsext-2Drange-2Dsubprop
-rdfbased-sem-rdfsext-range-superclass	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfsext-2Drange-2Dsuperclass
-rdfbased-sem-restrict-allvalues-cmp-class	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dallvalues-2Dcmp-2Dclass
-rdfbased-sem-restrict-allvalues-cmp-prop	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dallvalues-2Dcmp-2Dprop
-rdfbased-sem-restrict-allvalues-inst-obj	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dallvalues-2Dinst-2Dobj
-rdfbased-sem-restrict-hasvalue-cmp-prop	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dhasvalue-2Dcmp-2Dprop
-rdfbased-sem-restrict-hasvalue-inst-obj	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dhasvalue-2Dinst-2Dobj
-rdfbased-sem-restrict-hasvalue-inst-subj	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dhasvalue-2Dinst-2Dsubj
+rdfbased-sem-rdfs-domain-cond	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfs-2Ddomain-2Dcond
+rdfbased-sem-rdfs-range-cond	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfs-2Drange-2Dcond
+rdfbased-sem-rdfs-subclass-cond	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfs-2Dsubclass-2Dcond
+rdfbased-sem-rdfs-subclass-trans	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfs-2Dsubclass-2Dtrans
+rdfbased-sem-rdfs-subprop-cond	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfs-2Dsubprop-2Dcond
+rdfbased-sem-rdfs-subprop-trans	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfs-2Dsubprop-2Dtrans
+rdfbased-sem-rdfsext-domain-subprop	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfsext-2Ddomain-2Dsubprop
+rdfbased-sem-rdfsext-domain-superclass	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfsext-2Ddomain-2Dsuperclass
+rdfbased-sem-rdfsext-range-subprop	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfsext-2Drange-2Dsubprop
+rdfbased-sem-rdfsext-range-superclass	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drdfsext-2Drange-2Dsuperclass
+rdfbased-sem-restrict-allvalues-cmp-class	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dallvalues-2Dcmp-2Dclass
+rdfbased-sem-restrict-allvalues-cmp-prop	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dallvalues-2Dcmp-2Dprop
+rdfbased-sem-restrict-allvalues-inst-obj	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dallvalues-2Dinst-2Dobj
+rdfbased-sem-restrict-hasvalue-cmp-prop	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dhasvalue-2Dcmp-2Dprop
+rdfbased-sem-restrict-hasvalue-inst-obj	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dhasvalue-2Dinst-2Dobj
+rdfbased-sem-restrict-hasvalue-inst-subj	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dhasvalue-2Dinst-2Dsubj
 rdfbased-sem-restrict-maxcard-inst-obj-one	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dmaxcard-2Dinst-2Dobj-2Done
 rdfbased-sem-restrict-maxqcr-inst-obj-one	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dmaxqcr-2Dinst-2Dobj-2Done
-rdfbased-sem-restrict-somevalues-cmp-class	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dcmp-2Dclass
-rdfbased-sem-restrict-somevalues-cmp-prop	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dcmp-2Dprop
-rdfbased-sem-restrict-somevalues-inst-subj	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dinst-2Dsubj
+rdfbased-sem-restrict-somevalues-cmp-class	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dcmp-2Dclass
+rdfbased-sem-restrict-somevalues-cmp-prop	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dcmp-2Dprop
+rdfbased-sem-restrict-somevalues-inst-subj	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dinst-2Dsubj
 somevaluesfrom2bnode	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Somevaluesfrom2bnode
 WebOnt-AllDifferent-001	PositiveEntailmentTest	Proposed	correct	resource rules	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAllDifferent-2D001
 WebOnt-AnnotationProperty-002	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D002
@@ -572,9 +572,9 @@ WebOnt-Class-001	PositiveEntailmentTest	Proposed	correct	resource rules	http://o
 WebOnt-Class-002	PositiveEntailmentTest	Proposed	correct	resource rules	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D002
 WebOnt-Class-003	PositiveEntailmentTest	Proposed	correct	resource rules	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D003
 WebOnt-Class-006	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D006
-WebOnt-FunctionalProperty-001	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DFunctionalProperty-2D001
+WebOnt-FunctionalProperty-001	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DFunctionalProperty-2D001
 WebOnt-FunctionalProperty-002	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DFunctionalProperty-2D002
-WebOnt-FunctionalProperty-003	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DFunctionalProperty-2D003
+WebOnt-FunctionalProperty-003	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DFunctionalProperty-2D003
 WebOnt-FunctionalProperty-004	PositiveEntailmentTest	Proposed	correct	resource rules	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DFunctionalProperty-2D004
 WebOnt-FunctionalProperty-005	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DFunctionalProperty-2D005
 WebOnt-I4.5-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.5-2D001
@@ -584,7 +584,7 @@ WebOnt-I5.2-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http:/
 WebOnt-I5.2-004	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D004
 WebOnt-I5.2-006	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D006
 WebOnt-I5.21-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.21-2D002
-WebOnt-I5.24-001	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D001
+WebOnt-I5.24-001	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D001
 WebOnt-I5.24-002	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D002
 WebOnt-I5.24-003	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D003
 WebOnt-I5.24-004	PositiveEntailmentTest	Approved	correct	resource rules	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D004
@@ -602,18 +602,18 @@ WebOnt-I5.8-009	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.s
 WebOnt-I5.8-010	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D010
 WebOnt-I5.8-011	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D011
 WebOnt-I5.8-017	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D017
-WebOnt-InverseFunctionalProperty-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DInverseFunctionalProperty-2D001
+WebOnt-InverseFunctionalProperty-001	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DInverseFunctionalProperty-2D001
 WebOnt-InverseFunctionalProperty-002	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DInverseFunctionalProperty-2D002
-WebOnt-InverseFunctionalProperty-003	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DInverseFunctionalProperty-2D003
+WebOnt-InverseFunctionalProperty-003	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DInverseFunctionalProperty-2D003
 WebOnt-InverseFunctionalProperty-004	PositiveEntailmentTest	Proposed	correct	resource rules	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DInverseFunctionalProperty-2D004
 WebOnt-Nothing-002	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DNothing-2D002
 WebOnt-Ontology-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D001
-WebOnt-Ontology-004	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D004
+WebOnt-Ontology-004	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D004
 WebOnt-Restriction-006	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D006
-WebOnt-SymmetricProperty-001	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D001
+WebOnt-SymmetricProperty-001	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D001
 WebOnt-SymmetricProperty-002	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D002
 WebOnt-SymmetricProperty-003	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D003
-WebOnt-TransitiveProperty-001	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D001
+WebOnt-TransitiveProperty-001	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D001
 WebOnt-TransitiveProperty-002	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D002
 WebOnt-allValuesFrom-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D001
 WebOnt-cardinality-001	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D001
@@ -638,23 +638,23 @@ WebOnt-description-logic-665	PositiveEntailmentTest	Approved	unknown	non-resourc
 WebOnt-description-logic-667	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D667
 WebOnt-description-logic-901	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D901
 WebOnt-description-logic-903	PositiveEntailmentTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D903
-WebOnt-differentFrom-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdifferentFrom-2D001
+WebOnt-differentFrom-001	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdifferentFrom-2D001
 WebOnt-differentFrom-002	PositiveEntailmentTest	Proposed	correct	resource rules	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdifferentFrom-2D002
-WebOnt-disjointWith-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D001
-WebOnt-disjointWith-002	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D002
+WebOnt-disjointWith-001	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D001
+WebOnt-disjointWith-002	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D002
 WebOnt-distinctMembers-001	PositiveEntailmentTest	Proposed	correct	resource rules	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdistinctMembers-2D001
-WebOnt-equivalentClass-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D001
-WebOnt-equivalentClass-002	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D002
-WebOnt-equivalentClass-003	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D003
+WebOnt-equivalentClass-001	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D001
+WebOnt-equivalentClass-002	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D002
+WebOnt-equivalentClass-003	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D003
 WebOnt-equivalentClass-004	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D004
 WebOnt-equivalentClass-006	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D006
 WebOnt-equivalentClass-007	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D007
-WebOnt-equivalentProperty-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D001
-WebOnt-equivalentProperty-002	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D002
-WebOnt-equivalentProperty-003	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D003
+WebOnt-equivalentProperty-001	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D001
+WebOnt-equivalentProperty-002	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D002
+WebOnt-equivalentProperty-003	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D003
 WebOnt-equivalentProperty-004	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D004
 WebOnt-equivalentProperty-005	PositiveEntailmentTest	Proposed	correct	shared restriction	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D005
-WebOnt-equivalentProperty-006	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D006
+WebOnt-equivalentProperty-006	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D006
 WebOnt-extra-credit-002	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dextra-2Dcredit-2D002
 WebOnt-extra-credit-003	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dextra-2Dcredit-2D003
 WebOnt-extra-credit-004	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dextra-2Dcredit-2D004
@@ -663,7 +663,7 @@ WebOnt-imports-003	PositiveEntailmentTest	Proposed	unknown	import context	http:/
 WebOnt-imports-010	PositiveEntailmentTest	Proposed	correct	resource rules	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D010
 WebOnt-imports-011	PositiveEntailmentTest	Approved	unknown	import context	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D011
 WebOnt-intersectionOf-001	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DintersectionOf-2D001
-WebOnt-inverseOf-001	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DinverseOf-2D001
+WebOnt-inverseOf-001	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DinverseOf-2D001
 WebOnt-miscellaneous-011	PositiveEntailmentTest	Extracredit	unknown	import context	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D011
 WebOnt-oneOf-002	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D002
 WebOnt-oneOf-003	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D003

@@ -5,58 +5,11 @@ selects tasks and compares the resulting evidence with the label.
 No negative answer is inferred from the absence of a derivation.
 -/
 import Harness.OwlCatalogue
-import L4Factoidal.OWL.RdfBased.LegacyTransfer
-import L4Factoidal.OWL.RdfBased.EnumerationCheck
+import L4Factoidal.OWL.RdfBased.ResourceEvidence
 
 namespace OwlRdfRulesReview
 open L4Factoidal.OWL.RdfBased L4Factoidal.RDF OwlProbe
-
-inductive Evidence
-  | rules | shared | enumeration
-  deriving Repr, DecidableEq
-
-def consequence (xs ys : List Triple) : Option Evidence :=
-  if !SharedRestrictionCheck.resourceOnly xs || !SharedRestrictionCheck.resourceOnly ys then none
-  else if SharedRestrictionCheck.check xs ys then some .shared
-  else if Legacy.check 2 xs ys then some .rules
-  else none
-
-def contradiction (xs : List Triple) : Option Evidence :=
-  if EnumerationCheck.check xs then some .enumeration else none
-
-open SharedRestrictionCheck (resourceOnly graph2004)
-
-/-- The two available proof routes use the same interpretation
-predicate for every supplied datatype map with tuple support. -/
-theorem positive {A : Type} (D : Rdf2004.Specification A) {xs ys : List Triple}
-    {proof : Evidence} (ok : consequence xs ys = some proof)
-    (hx : resourceOnly xs = true) (hy : resourceOnly ys = true) :
-    Rdf2004.Entails D true (· = graph2004 xs hx) (· = graph2004 ys hy) := by
-  unfold consequence at ok
-  split at ok
-  · contradiction
-  split at ok
-  · exact SharedRestrictionCheck.entails_resources D true (by assumption) hx hy
-  split at ok
-  · exact Legacy.entails D (fuel := 2) (by assumption) hx hy
-  · contradiction
-
-theorem inconsistent {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
-    {xs : List Triple} {proof : Evidence} (ok : contradiction xs = some proof)
-    (hx : resourceOnly xs = true) :
-    ¬ Rdf2004.Consistent D multiple (· = graph2004 xs hx) := by
-  unfold contradiction at ok
-  split at ok
-  · exact EnumerationCheck.inconsistent D multiple (by assumption) hx
-  · contradiction
-
-#print axioms positive
-#print axioms inconsistent
-
-def check (xs : List Triple) (goal : Option (List Triple)) : Option Evidence :=
-  match goal with
-  | none => contradiction xs
-  | some ys => consequence xs ys
+open ResourceEvidence
 
 /-- Use each normative RDF/XML document independently. Inputs with
 imports require separate treatment of the imported graphs. -/
@@ -119,6 +72,9 @@ def replay : IO Unit := do
         | .rules => "resource rules"
         | .shared => "shared restriction"
         | .enumeration => "universal enumeration"
+        | .clash => "RL clash"
+        | .implication => "implication"
+        | .conflict => "impossible body"
       if neg || kind == "ConsistencyTest" then
         row c kind "disagreement" method
         bad := bad + 1
@@ -130,7 +86,7 @@ def replay : IO Unit := do
     count := count + proofs
     IO.println s!"{kind} tasks={n} parsed={parsed} resources={resources} proved={proofs} approved={approved}"
   IO.println s!"RDF-Based tasks={total} proved={count} disagreements={bad}"
-  unless total == 699 && bad == 0 && count ≥ 25 do
+  unless total == 699 && bad == 0 && count ≥ 119 do
     throw (IO.userError "Review the RDF-Based catalogue and recorded evidence")
 
 #eval replay
