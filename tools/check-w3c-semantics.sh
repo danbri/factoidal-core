@@ -35,6 +35,7 @@ targets=(
   L4Factoidal.RDF.Spec2004EntailmentTests
   L4Factoidal.RDF.Spec11Refinement
   L4Factoidal.RDF.Spec11RangeExamples
+  L4Factoidal.RDF.XmlPropertyCheckTests
   L4Factoidal.RDF.EditionTheorems
   L4Factoidal.RDF.EditionTests
   L4Factoidal.RDF.Spec12Refinement
@@ -151,6 +152,8 @@ targets=(
   L4Factoidal.OWL.EnumerationOverlapCheckTests
   L4Factoidal.OWL.MembershipCheckTests
   L4Factoidal.OWL.MappingListTypeFailureTests
+  L4Factoidal.OWL.MappingListHeaderTests
+  L4Factoidal.OWL.MappingInputFailureTests
   L4Factoidal.OWL.Conformance2004Tests
   L4Factoidal.OWL.FiniteEdgeProposalTests
   L4Factoidal.OWL.RdfCompatible2004Tests
@@ -323,11 +326,16 @@ targets=(
   L4Factoidal.SPARQL.NumericBooleanTheorems
   Harness.OwlProbe
   Harness.OwlScopedReview
+  Harness.Manifest
+  L4Factoidal.RDF.Isomorphism
 )
 lake build "${targets[@]}"
 
 echo "Checking the RDF 1.2 N-Triples syntax manifest and language-tag diagnostics"
 lake env lean Harness/LangTagReview.lean
+
+echo "Checking RDF/XML property grammar projections and reader results"
+lake env lean Harness/RdfXmlPropertyReview.lean
 
 # Separate partial decision procedure. Require its per-task floors,
 # complete enumeration and no incorrect definite answers.

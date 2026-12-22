@@ -71,6 +71,7 @@ import L4Factoidal.XML.Exclusive
 import L4Factoidal.XML.Wellformedness
 import L4Factoidal.RDF.Core
 import L4Factoidal.RDF.Graph
+import L4Factoidal.RDF.XmlPropertyCheck
 import L4Factoidal.Syntax.IriResolve
 import L4Factoidal.Syntax.Lexing
 
@@ -513,17 +514,45 @@ def checkNodeAttrs (st : St) (attrs : List XML.Attribute) : Option String :=
         some "a node element may carry at most one of rdf:ID, rdf:about, rdf:nodeID (RDF/XML §7.2.11)"
       else none
 
+/-- §§6, 7.2.21. An explicit resource or blank node object requires
+the end-element event immediately after the start-element event.
+Check direct events only. The contents of XML literals stay opaque. -/
+def namedWithContent (keys : List XmlPropertySyntax.Selector) (children : List XML.Node) : Bool :=
+  decide (.resource ∈ keys ∨ .nodeID ∈ keys) &&
+    children.any (fun n => (XmlPropertyCheck.child n).isSome)
+
+/-- Every hit supplies an event forbidden by all seven projected
+property productions in either the 2004 or 2014 Recommendation. -/
+theorem namedWithContent_excludes {keys : List XmlPropertySyntax.Selector}
+    {children : List XML.Node} (hit : namedWithContent keys children = true)
+    (v : XmlPropertySyntax.Edition) :
+    ¬ XmlPropertySyntax.Production v
+      (XmlPropertyCheck.Entry.view ⟨keys, children.filterMap XmlPropertyCheck.child⟩) := by
+  intro ok
+  obtain ⟨named,content⟩ := Bool.and_eq_true_iff.mp hit
+  have key : .resource ∈ keys ∨ .nodeID ∈ keys := of_decide_eq_true named
+  have empty : children.filterMap XmlPropertyCheck.child = [] := ok.named key
+  obtain ⟨n,hn,seen⟩ := List.any_eq_true.mp content
+  rw [List.filterMap_eq_nil_iff.mp empty n hn] at seen
+  contradiction
+
+#print axioms namedWithContent_excludes
+
 /-- `[7.2.14] propertyElt` constraints. `rdf:ID` here identifies the
 STATEMENT (§7.3 reification), not the object, so it does not conflict
 with `rdf:resource`; `rdf:nodeID` and `rdf:resource` both name the
 object and do conflict. `rdf:parseType` excludes every other object
 attribute. -/
-def checkPropertyAttrs (st : St) (attrs : List XML.Attribute) : Option String :=
+def checkPropertyAttrs (st : St) (attrs : List XML.Attribute)
+    (children : List XML.Node := []) : Option String :=
   match checkCommonAttrs st attrs with
   | some m => some m
   | none =>
+    let keys := XmlPropertyCheck.selectors st.scope attrs
     if hasRdfAttr st "nodeID" attrs && hasRdfAttr st "resource" attrs then
       some "conflicting rdf:nodeID and rdf:resource on a property element (RDF/XML §7.2.21)"
+    else if .nodeID ∈ keys ∧ .datatype ∈ keys then
+      some "conflicting rdf:nodeID and rdf:datatype on a property element (RDF/XML §7.2.21)"
     else if hasRdfAttr st "parseType" attrs && hasRdfAttr st "resource" attrs then
       some "conflicting rdf:parseType and rdf:resource (RDF/XML §7.2.14)"
     else if hasRdfAttr st "parseType" attrs && hasRdfAttr st "nodeID" attrs then
@@ -534,6 +563,8 @@ def checkPropertyAttrs (st : St) (attrs : List XML.Attribute) : Option String :=
       some "conflicting rdf:datatype and rdf:resource (RDF/XML §7.2.14)"
     else if hasRdfAttr st "about" attrs then
       some "rdf:about on a property element (RDF/XML §7.2.14)"
+    else if namedWithContent keys children then
+      some "content on a property with rdf:resource or rdf:nodeID (RDF/XML §7.2.21)"
     else if hasRdfAttr st "parseType" attrs
             && !(propertyAttrTriples st (.bnode "probe") attrs).isEmpty then
       -- §7.2.17 / §7.2.18 / §7.2.19 each admit only `idAttr` and the
@@ -1102,7 +1133,7 @@ def propertyElt : Nat → St → Subject → XML.Node → Res
         if XML.isForbiddenPropertyElementName full then
           ⟨[], st1.fail s!"{full} may not be a property element name (RDF/XML §7.2.14)"⟩
         else
-          match checkPropertyAttrs st1 attrs with
+          match checkPropertyAttrs st1 attrs children with
           | some m => ⟨[], st1.fail m⟩
           | none =>
           match checkIdNCNames st1 attrs with

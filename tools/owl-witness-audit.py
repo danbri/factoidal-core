@@ -209,7 +209,9 @@ def reconcile_witness(census, log_text, directory=DEFAULT, strict=False, input_l
                 correctByRequiredMap=dict(by_map), gains=gains, disagreements=disagreements,
                 errors=errors)
     if input_log is not None and not errors:
-        report['inputFindings'] = reconcile_inputs(report, input_log, prior['documents'])
+        lines = list(input_log)
+        report['inputFindings'] = reconcile_inputs(report, lines, prior['documents'])
+        report['listReading'] = reconcile_list_reading(report, lines)
     return report
 
 
@@ -293,6 +295,36 @@ def reconcile_inputs(report, lines, documents):
     return findings
 
 
+def reconcile_list_reading(report, lines):
+    """Audit the alternative reading separately. Never mutate the witness scores."""
+    def records(tag):
+        return [json.loads(line.partition(' ')[2], object_pairs_hook=CATALOGUE['_unique_fields'])
+                for line in lines if line.startswith(tag + ' ')]
+
+    # Compare full task-role keys with the independently audited obstruction.
+    # Other list failures (including a broken tail) have a different reason.
+    blocked = [row for row in report['inputFindings'] if row['reason'] == 'list']
+    expected = [{k: v for k, v in row.items() if k != 'reason'} for row in blocked]
+    reviews = records('TABLE5-REVIEW')
+    if len(expected) != 2 or len(reviews) != 2 or any(row not in reviews for row in expected):
+        raise ValueError('Table 5 exceptions differ from the two list-type obstruction rows')
+    iri, name = expected[0]['iri'], expected[0]['id']
+    tasks = {'PositiveEntailmentTest', 'ConsistencyTest'}
+    if ({r['type'] for r in expected} != tasks or
+            any((r['iri'], r['id'], r['role']) != (iri, name, 'premise') for r in expected)):
+        raise ValueError('Expected a single shared premise for the Table 5 comparison')
+    units = [u for u in report['units'] if u['iri'] == iri and u['type'] in tasks]
+    if len(units) != 2 or any(u['expected'] is not True or u['status'] != 'Approved' or
+                              u['mapped'] or u['answer'] is not None for u in units):
+        raise ValueError('Alternative must concern two unavailable Approved positive answers')
+    result = dict(table5First='anyObject', excludedIriOrBlank=True, jointMapScope=True,
+                  consistency=True, positiveEntailment=True, standaloneScored=False)
+    pair = dict(iri=iri, id=name, reversedAndRepeatedInputsAgree=True, result=result)
+    if json.dumps(records('LIST-READING'), sort_keys=True) != json.dumps([pair], sort_keys=True):
+        raise ValueError('Missing, duplicate or mismatched original-graph list reading')
+    return pair
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--log', type=argparse.FileType('r', encoding='utf-8'), required=True)
@@ -337,6 +369,8 @@ def main():
                 tasks = {(r['iri'], r['type']) for r in rows}
                 counts = Counter(reason for _, _, reason in {(r['iri'], r['role'], r['reason']) for r in rows})
                 print(f"Unmapped RDF/XML inputs affecting {len(tasks)} tasks by document {dict(sorted(counts.items()))}")
+                print(f"Alternative Table 5 reading for {report['listReading']['id']} confirms "
+                      "consistency and positive entailment, separate from the scores")
             for u in report['disagreements']:
                 print(f"DISAGREEMENT {u['id']} {u['type']} expected {u['expected']}, "
                       f"got {u['answer']} with {u['evidence']}")

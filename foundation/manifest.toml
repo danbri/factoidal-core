@@ -778,6 +778,12 @@ level = 2
 spec = "RDF 1.1 TriG §2-§5 (grammar and parsing); RDF 1.2 TriG"
 
 [[module]]
+name = "L4Factoidal.RDF.XmlPropertyCheck"
+role = "client"
+level = 2
+spec = "RDF/XML Syntax (2004 and 2014) §§6–7, property projection and grammar check"
+
+[[module]]
 name = "L4Factoidal.Syntax.RdfXml"
 role = "client"
 level = 2
@@ -964,6 +970,11 @@ names = [
 ]
 
 [[specification]]
+level = 2
+spec = "RDF/XML Syntax (2004 and 2014) §§6–7, projected property element productions"
+names = ["L4Factoidal.RDF.XmlPropertySyntax"]
+
+[[specification]]
 level = 0
 spec = "RDF 1.1 and 1.2 Concepts §3 and Semantics, graph identity, interpretation, entailment and interpolation"
 names = [
@@ -1001,16 +1012,23 @@ names = [
 
 [[specification]]
 level = 1
-spec = "Entry points for the independent readings below and above"
-names = [
-  "L4Factoidal.OWL.Spec",
-  "L4Factoidal.Spec",
-]
+spec = "Entry point for the independent OWL readings"
+names = ["L4Factoidal.OWL.Spec"]
+
+[[specification]]
+level = 2
+spec = "Entry point for the independent readings, including RDF/XML syntax"
+names = ["L4Factoidal.Spec"]
 
 [[specification]]
 level = 1
 spec = "RDF 1.1 and 1.2 Semantics, RDFS domain conditions for list predicates"
 names = ["L4Factoidal.OWL.RedundantListTypes"]
+
+[[specification]]
+level = 1
+spec = "OWL Semantics and Abstract Syntax (2004) §4.1, literal SEQ and OWL 2 Mapping Tables 3 and 5"
+names = ["L4Factoidal.OWL.MappingSequence2004"]
 
 [[specification]]
 level = 1
@@ -1036,6 +1054,13 @@ names = [
   "L4Factoidal.OWL.MappingListFailure",
   "L4Factoidal.OWL.MappingListTypeFailure",
   "L4Factoidal.OWL.MappingListReadings",
+  "L4Factoidal.OWL.MappingListHeader",
+  "L4Factoidal.OWL.MappingFirstReading",
+  "L4Factoidal.OWL.MappingFirstEquivalence",
+  "L4Factoidal.OWL.MappingFirstFamily",
+  "L4Factoidal.OWL.MappingInputFailure",
+  "L4Factoidal.OWL.MappingFirstStandalone",
+  "L4Factoidal.OWL.MappingFirstConformance",
   "L4Factoidal.OWL.MappingSimpleBody",
   "L4Factoidal.OWL.MappingIncludes",
   "L4Factoidal.OWL.MappingList",

@@ -16,6 +16,8 @@ import L4Factoidal.OWL.MappingAssignmentFailureCheck
 import L4Factoidal.OWL.MappingSimpleBodyCheck
 import L4Factoidal.OWL.MappingListFailureCheck
 import L4Factoidal.OWL.MappingListTypeFailureCheck
+import L4Factoidal.OWL.MappingFirstFamilyCheck
+import L4Factoidal.RDF.XmlPropertyCheck
 
 namespace OwlHeaderReview
 open L4Factoidal.RDF L4Factoidal.OWL Mapping.HeaderFailureCheck
@@ -26,7 +28,7 @@ private def iri (s : String) : Except String WfIri :=
 /-- Same access keys as OwlMappingReview. Only explicitly linked wrapper
 records can supply a target. Never infer aliases from an ontology name. -/
 private def retrieval (records : List OwlProbe.ImportDoc) (c : OwlProbe.Case) (g : FiniteGraph) :
-    Except String Fetch := do
+    Except String Mapping.FirstCheck.Documents := do
   let mut docs := [(← iri c.iri, g)]
   for w in c.imports do
     let rows : List (String × Option String) :=
@@ -37,7 +39,7 @@ private def retrieval (records : List OwlProbe.ImportDoc) (c : OwlProbe.Case) (g
     let xs ← OwlProbe.parseDoc "import" s text
     let scope := "source" ++ toString (docs.length - 1) ++ "_"
     docs := (key, .ofList (xs.prefixBnodes scope)) :: docs
-  return fun i => docs.lookup i
+  return docs
 
 private inductive Result where
   | syntax (message : String)
@@ -56,19 +58,23 @@ private def bodyFinding (xs : List Triple) : Option String := Id.run do
   return none
 
 private def inspect (records : List OwlProbe.ImportDoc) (c : OwlProbe.Case)
-    (role text : String) : Except String Result := do
+    (role text : String) : Except String (Result × Bool) := do
   match OwlProbe.parseDoc role c.iri text with
-  | .error e => return .syntax e
+  | .error e =>
+    if !XmlPropertyCheck.rejects text then throw ("uncertified syntax failure " ++ e)
+    return (.syntax e,false)
   | .ok xs =>
     let g := FiniteGraph.ofList (xs.prefixBnodes "root_")
-    let fetch ← retrieval records c g
-    if blocked fetch g then return if headerless g then .missing else .noUnique
+    let docs ← retrieval records c g
+    let fetch := Mapping.FirstCheck.fetch docs
+    let agree := Mapping.FirstCheck.agreeAt docs (← iri c.iri)
+    if blocked fetch g then return ((if headerless g then .missing else .noUnique),agree)
     if !c.imports.isEmpty then
-      if let some i := blockedImport fetch g then return .directImport i
+      if let some i := blockedImport fetch g then return (.directImport i,agree)
     if let some reason := bodyFinding xs then
       if bodyFinding (xs.reverse ++ xs) != some reason then throw "Order or duplication affected result"
-      return .body reason
-    return .noFinding
+      return (.body reason,agree)
+    return (.noFinding,agree)
 
 /-- Compare the actual readings with independent structural examples.
 Identifiers select fixtures only in this regression test. Neither
@@ -104,6 +110,8 @@ private def review : IO Unit := do
     | throw (IO.userError "Cannot read OWL catalogue")
   let mut inputs := 0
   let mut parseErrors := 0
+  let mut agreement := 0
+  let mut exceptions := []
   let mut missing := 0
   let mut nonUnique := 0
   let mut imports := 0
@@ -120,9 +128,17 @@ private def review : IO Unit := do
       if used.isEmpty then continue
       let some text := source | throw (IO.userError s!"Missing {c.id} {role}")
       inputs := inputs + 1
-      let result ← match inspect catalogue.imports c role text with
+      let (result,agree) ← match inspect catalogue.imports c role text with
         | .ok r => pure r
         | .error e => throw (IO.userError s!"{c.id} {role} {e}")
+      if agree then agreement := agreement + 1
+      else if let .syntax _ := result then pure ()
+      else
+        exceptions := (c.id,role) :: exceptions
+        for task in used do
+          let row : L4Factoidal.JSON.Json := .object [
+            ("iri",.string c.iri), ("id",.string c.id), ("type",.string task.tag), ("role",.string role)]
+          IO.println s!"TABLE5-REVIEW {row.toString}"
       let some reason := (match result with
         | .syntax _ => some "syntax"
         | .missing => some "missingHeader"
@@ -142,8 +158,6 @@ private def review : IO Unit := do
         continue
       | .noFinding => continue
       | .syntax why =>
-        if !why.contains "rdf:datatype on a property element with element content" then
-          throw (IO.userError s!"Unexpected RDF/XML syntax failure {c.id} {role} {why}")
         parseErrors := parseErrors + 1
         IO.println s!"SYNTAX {c.id} {role} {why}"
         continue
@@ -166,6 +180,9 @@ private def review : IO Unit := do
     throw (IO.userError "Unexpected Direct DL header findings")
   if bodies != 11 || bodyTasks.eraseDups.length != 12 then
     throw (IO.userError "Unexpected Direct DL body findings")
+  IO.println s!"Table 5 readings agree on {agreement} parsed document families"
+  if agreement != 383 || exceptions != [("WebOnt-oneOf-004","premise")] then
+    throw (IO.userError "Unexpected Table 5 comparison")
   grammarExamples catalogue
   OwlScopedReview.review catalogue
 

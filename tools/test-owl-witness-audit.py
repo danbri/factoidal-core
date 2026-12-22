@@ -85,6 +85,36 @@ class Witness(unittest.TestCase):
         self.assertTrue(result['disagreements'][0]['answer'])
         self.assertTrue(self.review(strict=True)['errors'])
 
+    def test_table5_comparison(self):
+        check = audit['reconcile_list_reading']
+        keys = dict(iri='urn:case:example', id='typed list')
+        units = [dict(keys, type=t, mapped=False, answer=None, expected=True, status='Approved')
+                 for t in (CONSISTENT, POSITIVE)]
+        roles = [dict(keys, type=u['type'], role='premise') for u in units]
+        report = dict(units=units, inputFindings=[dict(r, reason='list') for r in roles])
+        result = dict(table5First='anyObject', excludedIriOrBlank=True, jointMapScope=True,
+                      consistency=True, positiveEntailment=True, standaloneScored=False)
+        pair = dict(keys, reversedAndRepeatedInputsAgree=True, result=result)
+        records = [line('TABLE5-REVIEW', r) for r in roles]
+        observation = line('LIST-READING', pair)
+        before = json.dumps(report)
+        self.assertEqual(check(report, [observation, *reversed(records)]), pair)
+        self.assertEqual(json.dumps(report), before)
+        for bad in [records, records[:1] + [observation], records + [observation] * 2,
+                    [observation, records[0], records[0]],
+                    records + [line('LIST-READING', dict(pair, iri='urn:wrong'))]]:
+            with self.assertRaises(ValueError):
+                check(report, bad)
+        for fields in [dict(table5First='iriOrBlank'), dict(standaloneScored=True),
+                       dict(consistency=1), dict(jointMapScope=False), dict(excludedIriOrBlank=False)]:
+            changed = dict(pair, result=dict(result, **fields))
+            with self.assertRaises(ValueError):
+                check(report, records + [line('LIST-READING', changed)])
+        for fields in [dict(mapped=True), dict(answer=False), dict(expected=False), dict(status='Proposed')]:
+            changed = dict(report, units=[units[0], dict(units[1], **fields)])
+            with self.assertRaises(ValueError):
+                check(changed, records + [observation])
+
     def test_input_diagnostics(self):
         report = self.review()
         unit = report['units'][1]

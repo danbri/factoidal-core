@@ -599,6 +599,43 @@ def soleLiteralLex (body : String) : Option String :=
   ("<rdf:Description rdf:about='http://example.org/s'>"
     ++ "<eg:p rdf:nodeID='n' rdf:resource='http://example.org/o'/></rdf:Description>")
 
+-- §7.2.21 admits at most one object selector. Apply local declarations
+-- before comparing the attribute event IRIs.
+#guard rejects "<rdf:Description><eg:p rdf:nodeID='n' rdf:datatype='urn:t'/></rdf:Description>"
+#guard rejects
+  ("<rdf:Description><eg:p xmlns:r='http://www.w3.org/1999/02/22-rdf-syntax-ns#'"
+    ++ " r:datatype='urn:t' rdf:nodeID='n'>text</eg:p></rdf:Description>")
+
+-- A resource or nodeID property must be empty. Even XML whitespace
+-- contributes a character event here. Cover the recursive property
+-- production and the optional document wrapper too.
+#guard rejects "<rdf:Description><eg:p rdf:resource='urn:o'>x</eg:p></rdf:Description>"
+#guard rejects "<rdf:Description><eg:p rdf:resource='urn:o'> </eg:p></rdf:Description>"
+#guard rejects "<rdf:Description><eg:p rdf:resource='urn:o'><eg:N/></eg:p></rdf:Description>"
+#guard rejects "<rdf:Description><eg:p rdf:nodeID='n'>x</eg:p></rdf:Description>"
+#guard rejects "<rdf:Description><eg:p rdf:nodeID='n'><![CDATA[ ]]></eg:p></rdf:Description>"
+#guard rejects "<rdf:Description><eg:p rdf:nodeID='n'><!-- c -->&#13;</eg:p></rdf:Description>"
+#guard rejects "<rdf:Description><eg:p rdf:nodeID='n'><rdf:Description/></eg:p></rdf:Description>"
+#guard rejects
+  ("<rdf:Description><eg:p rdf:parseType='Resource'>"
+    ++ "<eg:q rdf:resource='urn:o'>x</eg:q></eg:p></rdf:Description>")
+#guard rejectsDoc
+  ("<r:Description xmlns:r='http://www.w3.org/1999/02/22-rdf-syntax-ns#'"
+    ++ " xmlns='urn:e:'><p r:nodeID='n'>x</p></r:Description>")
+
+-- Comments, PIs and empty CDATA contribute no character events.
+#guard iso
+  ("<rdf:Description rdf:about='urn:s'>"
+    ++ "<eg:p rdf:resource='urn:o'><!-- c --><?t info?><![CDATA[]]></eg:p>"
+    ++ "<eg:q rdf:nodeID='n'></eg:q></rdf:Description>")
+  ("<urn:s> <http://example.org/p> <urn:o> .\n"
+    ++ "<urn:s> <http://example.org/q> _:b .")
+#guard accepts "<rdf:Description><eg:p rdf:resource='urn:o'><xml:unused/></eg:p></rdf:Description>"
+#guard accepts
+  ("<rdf:Description><eg:p rdf:parseType='Literal'>"
+    ++ "<eg:q rdf:resource='urn:o'>x</eg:q></eg:p></rdf:Description>")
+#guard accepts "<rdf:Description><eg:p> <rdf:Description rdf:nodeID='n'/> </eg:p></rdf:Description>"
+
 -- §7.2.14: `rdf:parseType` excludes `rdf:resource`.
 #guard rejects
   ("<rdf:Description rdf:about='http://example.org/s'>"

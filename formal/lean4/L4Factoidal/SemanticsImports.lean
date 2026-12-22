@@ -70,6 +70,14 @@ run_cmd do
     `L4Factoidal.OWL.MappingListFailure,
     `L4Factoidal.OWL.MappingListTypeFailure,
     `L4Factoidal.OWL.MappingListReadings,
+    `L4Factoidal.OWL.MappingSequence2004,
+    `L4Factoidal.OWL.MappingListHeader,
+    `L4Factoidal.OWL.MappingFirstReading,
+    `L4Factoidal.OWL.MappingFirstEquivalence,
+    `L4Factoidal.OWL.MappingFirstFamily,
+    `L4Factoidal.OWL.MappingInputFailure,
+    `L4Factoidal.OWL.MappingFirstStandalone,
+    `L4Factoidal.OWL.MappingFirstConformance,
     `L4Factoidal.OWL.MappingSimpleBody,
     `L4Factoidal.OWL.ToolConformance, `L4Factoidal.OWL.DirectQueryAnswers,
     `L4Factoidal.OWL.DirectSuccessorPath, `L4Factoidal.OWL.DirectDataUniqueness,
@@ -170,6 +178,7 @@ run_cmd do
     `L4Factoidal.RDF.Spec2004Simple,
     `L4Factoidal.RDF.Spec2004Entailment,
     `L4Factoidal.RDF.Spec11,
+    `L4Factoidal.RDF.XmlPropertySyntax,
     `L4Factoidal.SPARQL.BgpSemantics, `L4Factoidal.SHACL.Vocabulary,
     `L4Factoidal.SHACL.InstanceSpec]
   let env ← getEnv

@@ -151,6 +151,7 @@ import L4Factoidal.RDF.Spec2004SimpleTests
 import L4Factoidal.RDF.Spec2004EntailmentTests
 import L4Factoidal.RDF.Spec11Refinement
 import L4Factoidal.RDF.Spec11RangeExamples
+import L4Factoidal.RDF.XmlPropertyCheckTests
 import L4Factoidal.RDF.EditionTheorems
 import L4Factoidal.RDF.EditionTests
 import L4Factoidal.RDF.Spec12Refinement
@@ -877,6 +878,8 @@ import L4Factoidal.OWL.ChainAssertionCheckTests
 import L4Factoidal.OWL.EnumerationOverlapCheckTests
 import L4Factoidal.OWL.MembershipCheckTests
 import L4Factoidal.OWL.MappingListTypeFailureTests
+import L4Factoidal.OWL.MappingListHeaderTests
+import L4Factoidal.OWL.MappingInputFailureTests
 import L4Factoidal.OWL.Conformance2004Tests
 import L4Factoidal.OWL.FiniteEdgeProposalTests
 import L4Factoidal.OWL.RdfCompatible2004Tests

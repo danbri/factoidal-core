@@ -2,7 +2,8 @@
 Controls for the optional RDFS-preserving preprocessing step.
 -/
 import L4Factoidal.OWL.RedundantListTypesCheck
-import L4Factoidal.OWL.MappingChecked
+import L4Factoidal.OWL.MappingFirstEvidence
+import L4Factoidal.OWL.MappingFirstFamilyCheck
 
 namespace L4Factoidal.OWL.RedundantListTypesTests
 open L4Factoidal.RDF Mapping RedundantListTypesCheck
@@ -51,8 +52,7 @@ theorem not_simple : ¬ GraphDen.SimpleEntailsMt (.ofList (clean [t,f,r])) (.ofL
   simp at bad
 
 -- Two independent OWL 1 literal enumerations sharing the value 4.
--- The minimum is written using xsd:int. A strict result is requested
--- only after the explicit graph transformation.
+-- The minimum is written using xsd:int.
 private def p : WfIri := ⟨"urn:p",rfl⟩
 private def i : WfIri := ⟨"urn:i",rfl⟩
 private def one : WfLiteral :=
@@ -89,6 +89,33 @@ private def readsBoth (xs : List Triple) : Bool :=
 #guard readsBoth (clean data)
 #guard readsBoth (clean (data.reverse ++ data))
 #guard (Checked.read (clean (rest "d" (.bnode "e") :: data))).isNone
+
+-- These checks take the original graph as input. A positive result
+-- needs scope, a premise model and the claimed consequence together.
+private def goal (n : String) : List Triple :=
+  [typeTriple (.bnode "goal") owlOntology,typeTriple (.iri p) owlDatatypeProperty,
+   typeTriple (.iri i) owlThing,⟨.iri i,p,.literal (integer n)⟩]
+#guard ListTypeFailureCheck.check data
+#guard !FirstCheck.numericPair .iriOrBlank data (goal "4")
+#guard FirstCheck.numericPair .anyObject data (goal "4")
+#guard FirstCheck.numericPair .anyObject (data.reverse ++ data) (goal "4").reverse
+#guard !FirstCheck.numericPair .anyObject data (goal "5")
+#guard !FirstCheck.eligible (typeTriple (.iri rdfType) owlOntologyProperty :: data)
+#guard !FirstCheck.eligible (⟨.bnode "ont",owlImports,.iri i⟩ :: data)
+#guard !FirstCheck.fixed data
+#guard FirstCheck.fixed (clean data)
+
+-- A headerless include could join these two halves of an IRI cell.
+-- Neither family certificate is available even though both halves
+-- would be unchanged if processed in isolation.
+private def lhs : List Triple := [typeTriple (.bnode "o") owlOntology,
+  ⟨.bnode "o",owlImports,.iri p⟩, typeTriple (.iri i) rdfList]
+private def rhs : List Triple := [⟨.iri i,rdfFirst,.literal one⟩,⟨.iri i,rdfRest,.iri rdfNil⟩]
+#guard FirstCheck.fixed lhs && FirstCheck.fixed rhs
+#guard !FirstCheck.fixed (lhs ++ rhs)
+#guard !FirstCheck.agree [(i,.ofList lhs),(p,.ofList rhs)]
+#guard FirstCheck.agree [(i,.ofList lhs),(p,.ofList (typeTriple (.iri p) owlOntology :: rhs))]
+#guard FirstCheck.agree [(i,.ofList (goal "4")),(p,.ofList rhs)]
 
 #print axioms not_simple
 

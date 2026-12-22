@@ -138,11 +138,19 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   absence of a Table 3 pattern, including on every residual subgraph.
   MappingListTypeFailure excludes whole derivations when no rule can
   consume a list type or a rest edge. MappingListReadings separates
-  two readings of the list type row in Table 5.
+  two readings of the list type row in Table 5. MappingSequence2004
+  compares them on the literal SEQ subproduction of the OWL 1
+  transformation table with every optional marker choice. MappingFirstReading
+  carries them through canonical parsing. MappingFirstFamily gives
+  sufficient agreement conditions for a retrieval environment, and
+  MappingFirstEquivalence proves a guarded standalone reduction.
+  MappingFirstStandalone characterises CP 1–5 without imports.
+  MappingFirstConformance compares language and checker inputs.
   MappingFamilySemantics relates their structural identities to DL,
   the three OWL 2 profiles and a shared Direct interpretation.
   MappingConformance specifies RDF/XML document and checker input
-  classes by quantifying over mapped families.
+  classes by quantifying over mapped families. MappingInputFailure
+  relates failed population to input classes and mandatory errors.
   MappingNamed proves when a residual graph needs no expression steps.
 * ProfileConditions combines EL, QL and RL restrictions with the DL
   conditions on each input. PrefixSpec describes written declarations
@@ -265,6 +273,14 @@ import L4Factoidal.OWL.MappingAssignmentFailure
 import L4Factoidal.OWL.MappingListFailure
 import L4Factoidal.OWL.MappingListTypeFailure
 import L4Factoidal.OWL.MappingListReadings
+import L4Factoidal.OWL.MappingSequence2004
+import L4Factoidal.OWL.MappingListHeader
+import L4Factoidal.OWL.MappingFirstReading
+import L4Factoidal.OWL.MappingFirstEquivalence
+import L4Factoidal.OWL.MappingFirstFamily
+import L4Factoidal.OWL.MappingInputFailure
+import L4Factoidal.OWL.MappingFirstStandalone
+import L4Factoidal.OWL.MappingFirstConformance
 import L4Factoidal.OWL.MappingSimpleBody
 import L4Factoidal.OWL.MappingFamilySemantics
 import L4Factoidal.OWL.MappingConformance

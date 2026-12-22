@@ -2,8 +2,8 @@
 Conditional readings of three OWL 2 cases. Called from OwlHeaderReview.
 
 The chains use a supplied declaration environment. The OWL 1 list
-example uses a separate graph related by an RDFS equivalence, with
-Direct reasoning conditional on numeric datatype agreement.
+example compares separate-graph cleanup with an explicit reading of
+Table 5 on the original graph. Each result keeps its own assumptions.
 
 For chains first try each normative RDF/XML document independently, as in
 OwlMappingReview. Then try the same conclusion graph with just the
@@ -17,9 +17,7 @@ import L4Factoidal.OWL.MappingChecked
 import L4Factoidal.OWL.ChainAssertionCheck
 import L4Factoidal.OWL.MappingAssignmentFailureCheck
 import L4Factoidal.OWL.MappingListTypeFailureCheck
-import L4Factoidal.OWL.RedundantListTypesCheck
-import L4Factoidal.OWL.NumericWitness
-import L4Factoidal.OWL.EnumerationOverlapCheck
+import L4Factoidal.OWL.MappingFirstEvidence
 import L4Factoidal.JSON.Serialize
 
 namespace OwlScopedReview
@@ -94,6 +92,20 @@ private def listExample (premise goal : List Triple) : Except String Json := do
     ("cleanedEntails", .bool true),
     ("standaloneScored", .bool false)]
 
+/-- Read both original graphs under the same Table 5 interpretation.
+The numericPair proof uses the joint map for scope and both tasks. -/
+private def listReading (premise goal : List Triple) : Except String Json := do
+  if !Mapping.ListTypeFailureCheck.check premise then throw "missing narrow exclusion"
+  if !Mapping.FirstCheck.numericPair .anyObject premise goal then
+    throw "missing broad mapping, scope or reasoning witness"
+  return .object [
+    ("table5First", .string "anyObject"),
+    ("excludedIriOrBlank", .bool true),
+    ("jointMapScope", .bool true),
+    ("consistency", .bool true),
+    ("positiveEntailment", .bool true),
+    ("standaloneScored", .bool false)]
+
 private def observe (c : OwlProbe.Case)
     (test : List Triple → List Triple → Except String Json) : Except String Json := do
   if !(c.normSyntax.contains "RDFXML" && c.types.contains "PositiveEntailmentTest" &&
@@ -114,7 +126,8 @@ private def observe (c : OwlProbe.Case)
 def review (catalogue : OwlProbe.Catalog) : IO Unit := do
   for (id,test,tag) in [("New-Feature-ObjectPropertyChain-001",inspect,"CHAIN-SCOPE"),
       ("New-Feature-ObjectPropertyChain-BJP-003",inspect,"CHAIN-SCOPE"),
-      ("WebOnt-oneOf-004",listExample,"LIST-CLEANUP")] do
+      ("WebOnt-oneOf-004",listExample,"LIST-CLEANUP"),
+      ("WebOnt-oneOf-004",listReading,"LIST-READING")] do
     let some c := catalogue.cases.find? (·.id == id)
       | throw (IO.userError s!"Missing case {id}")
     match observe c test with

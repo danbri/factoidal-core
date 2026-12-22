@@ -72,10 +72,10 @@ derivations, independently of the order of destructive parsing steps.
   The [two readings](../formal/lean4/L4Factoidal/OWL/MappingListReadings.lean)
   are explicit in Lean. Permitting any object for `rdf:first` while
   keeping an IRI or blank node for `rdf:rest` gives the same Table 5
-  remainder as cleaning literal-cell types first. The proof concerns
-  the input after header removal. It makes no claim that other mapping
-  stages commute with this cleaning. The measured mapping still uses
-  the IRI-or-blank reading.
+  remainder as cleaning literal-cell types first. The subsequent
+  [comparison across the full mapping](20261222-owl-mapping-readings.md)
+  establishes when that transformation can safely precede header
+  extraction. The measured mapping still uses the IRI-or-blank reading.
 
 For the body checks the graph contains no import edge and the external
 declaration set is empty. Each positive result of the corresponding
@@ -87,8 +87,9 @@ the set of triples. A negative result of a failure check is inconclusive.
 The remaining input, `FS2RDF-literals-ar`, uses rdf:datatype on a
 property element containing an XML element. The parser rejects it
 under [RDF/XML §7.2.16](https://www.w3.org/TR/2004/REC-rdf-syntax-grammar-20040210/#literalPropertyElt).
-This is a parser observation. There is no parsed graph on which to
-apply a mapping theorem. The [corresponding Functional Syntax
+A [projected grammar check](20261222-owl-mapping-readings.md#rdfxml-syntax)
+now excludes the observed XML events in both the 2004 and 2014
+editions. There is no parsed graph on which to apply a mapping theorem. The [corresponding Functional Syntax
 reading](20261222-owl-direct-scope.md) has a distinct problem with
 the lexical space of a typed XML literal.
 

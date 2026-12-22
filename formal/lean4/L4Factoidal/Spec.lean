@@ -14,6 +14,7 @@ import L4Factoidal.RDF.Spec2004Merge
 import L4Factoidal.RDF.Spec2004Simple
 import L4Factoidal.RDF.Spec2004Entailment
 import L4Factoidal.RDF.Spec11
+import L4Factoidal.RDF.XmlPropertySyntax
 import L4Factoidal.RDF.Spec12Regimes
 import L4Factoidal.RDF.Spec12Interpolation
 import L4Factoidal.OWL.Spec
