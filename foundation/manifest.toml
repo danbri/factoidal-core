@@ -1062,6 +1062,7 @@ names = [
   "L4Factoidal.OWL.MappingInputFailure",
   "L4Factoidal.OWL.MappingFirstStandalone",
   "L4Factoidal.OWL.MappingFirstConformance",
+  "L4Factoidal.OWL.MappingFirstDL",
   "L4Factoidal.OWL.MappingSimpleBody",
   "L4Factoidal.OWL.MappingIncludes",
   "L4Factoidal.OWL.MappingList",
@@ -1092,6 +1093,7 @@ names = [
   "L4Factoidal.OWL.PrefixSpec",
   "L4Factoidal.OWL.StructuralArity",
   "L4Factoidal.OWL.StructuralConditions",
+  "L4Factoidal.OWL.DataEnumerationDL",
   "L4Factoidal.OWL.StructuralEquivalence",
   "L4Factoidal.OWL.StructuralSpec",
 ]

@@ -203,6 +203,7 @@ targets=(
   L4Factoidal.OWL.JointTagCheckTests
   L4Factoidal.OWL.PlainLiteralReader
   L4Factoidal.OWL.NominalDLTests
+  L4Factoidal.OWL.MappingFirstDLTests
   L4Factoidal.OWL.MappingAnnotationAssertionTests
   L4Factoidal.OWL.MappingAnnotationTests
   L4Factoidal.OWL.MappingApartTests

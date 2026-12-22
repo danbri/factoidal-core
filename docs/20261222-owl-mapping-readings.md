@@ -84,8 +84,34 @@ for CP 1–5, logical scope on the joint datatype map, consistency and
 positive entailment. The common integer value 4 is forced by the
 two enumerated ranges and the minimum cardinality. The premise
 model also witnesses consistency of the conclusion. External lexical
-parameters remain explicit. DL global restrictions and source
-grammar at CP 6 remain separate obligations.
+parameters remain explicit.
+
+### CP 6 on the two original readings
+
+[MappingFirstDL](../formal/lean4/L4Factoidal/OWL/MappingFirstDL.lean)
+connects a reading without imports to the OWL 2 DL conditions on a
+populated family. The source of its root and its full axiom closure
+must coincide with those used by the reasoning proof. Other documents
+that happen to be retrievable cannot contribute declarations.
+[DataEnumerationDL](../formal/lean4/L4Factoidal/OWL/DataEnumerationDL.lean)
+proves the source and closure obligations for a structural fragment
+with declarations, data enumerations, minimum cardinality and
+assertions. It covers both documents in this test.
+
+The [client](../formal/lean4/L4Factoidal/OWL/MappingFirstDLCheck.lean)
+now checks these obligations under the broad reading together with
+the two earlier reasoning witnesses. One [control](../formal/lean4/L4Factoidal/OWL/MappingFirstDLTests.lean)
+replaces the individual name with `rdf:first`. The earlier reasoning
+and scope checks still succeed. The new check declines a reserved
+individual name under [OWL 2 Structural Specification §5.6.1](https://www.w3.org/TR/2012/REC-owl2-syntax-20121211/#Named_Individuals).
+Neither this sufficient check nor membership in the fragment is a
+definition of OWL 2 DL.
+
+Both original graphs pass in their original order, in reverse order
+and with duplicated triples. The document language theorem assumes
+the RDF/XML syntax judgement, retrieval of those graphs and resolution
+of the start IRI. The graph proof does not verify the XML parser.
+The narrow reading and the standalone totals are unchanged.
 
 [OwlHeaderReview](../formal/lean4/Harness/OwlHeaderReview.lean)
 compares the actual catalogue retrievals. [OwlScopedReview](../formal/lean4/Harness/OwlScopedReview.lean)

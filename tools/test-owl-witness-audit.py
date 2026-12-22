@@ -92,7 +92,7 @@ class Witness(unittest.TestCase):
                  for t in (CONSISTENT, POSITIVE)]
         roles = [dict(keys, type=u['type'], role='premise') for u in units]
         report = dict(units=units, inputFindings=[dict(r, reason='list') for r in roles])
-        result = dict(table5First='anyObject', excludedIriOrBlank=True, jointMapScope=True,
+        result = dict(table5First='anyObject', excludedIriOrBlank=True, jointMapScope=True, dlSourceAndClosure=True,
                       consistency=True, positiveEntailment=True, standaloneScored=False)
         pair = dict(keys, reversedAndRepeatedInputsAgree=True, result=result)
         records = [line('TABLE5-REVIEW', r) for r in roles]
@@ -106,7 +106,8 @@ class Witness(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(report, bad)
         for fields in [dict(table5First='iriOrBlank'), dict(standaloneScored=True),
-                       dict(consistency=1), dict(jointMapScope=False), dict(excludedIriOrBlank=False)]:
+                       dict(consistency=1), dict(jointMapScope=False), dict(dlSourceAndClosure=False),
+                       dict(excludedIriOrBlank=False)]:
             changed = dict(pair, result=dict(result, **fields))
             with self.assertRaises(ValueError):
                 check(report, records + [line('LIST-READING', changed)])

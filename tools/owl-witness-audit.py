@@ -317,7 +317,7 @@ def reconcile_list_reading(report, lines):
     if len(units) != 2 or any(u['expected'] is not True or u['status'] != 'Approved' or
                               u['mapped'] or u['answer'] is not None for u in units):
         raise ValueError('Alternative must concern two unavailable Approved positive answers')
-    result = dict(table5First='anyObject', excludedIriOrBlank=True, jointMapScope=True,
+    result = dict(table5First='anyObject', excludedIriOrBlank=True, jointMapScope=True, dlSourceAndClosure=True,
                   consistency=True, positiveEntailment=True, standaloneScored=False)
     pair = dict(iri=iri, id=name, reversedAndRepeatedInputsAgree=True, result=result)
     if json.dumps(records('LIST-READING'), sort_keys=True) != json.dumps([pair], sort_keys=True):
@@ -370,7 +370,7 @@ def main():
                 counts = Counter(reason for _, _, reason in {(r['iri'], r['role'], r['reason']) for r in rows})
                 print(f"Unmapped RDF/XML inputs affecting {len(tasks)} tasks by document {dict(sorted(counts.items()))}")
                 print(f"Alternative Table 5 reading for {report['listReading']['id']} confirms "
-                      "consistency and positive entailment, separate from the scores")
+                      "DL source and closure conditions, consistency and positive entailment, separate from the scores")
             for u in report['disagreements']:
                 print(f"DISAGREEMENT {u['id']} {u['type']} expected {u['expected']}, "
                       f"got {u['answer']} with {u['evidence']}")

@@ -17,7 +17,7 @@ import L4Factoidal.OWL.MappingChecked
 import L4Factoidal.OWL.ChainAssertionCheck
 import L4Factoidal.OWL.MappingAssignmentFailureCheck
 import L4Factoidal.OWL.MappingListTypeFailureCheck
-import L4Factoidal.OWL.MappingFirstEvidence
+import L4Factoidal.OWL.MappingFirstDLCheck
 import L4Factoidal.JSON.Serialize
 
 namespace OwlScopedReview
@@ -93,15 +93,16 @@ private def listExample (premise goal : List Triple) : Except String Json := do
     ("standaloneScored", .bool false)]
 
 /-- Read both original graphs under the same Table 5 interpretation.
-The numericPair proof uses the joint map for scope and both tasks. -/
+CP 6, scope and both semantic tests use the same sources and map. -/
 private def listReading (premise goal : List Triple) : Except String Json := do
   if !Mapping.ListTypeFailureCheck.check premise then throw "missing narrow exclusion"
-  if !Mapping.FirstCheck.numericPair .anyObject premise goal then
-    throw "missing broad mapping, scope or reasoning witness"
+  if !Mapping.FirstCheck.numericPairDL .anyObject premise goal then
+    throw "missing broad mapping, DL conditions, scope or reasoning witness"
   return .object [
     ("table5First", .string "anyObject"),
     ("excludedIriOrBlank", .bool true),
     ("jointMapScope", .bool true),
+    ("dlSourceAndClosure", .bool true),
     ("consistency", .bool true),
     ("positiveEntailment", .bool true),
     ("standaloneScored", .bool false)]

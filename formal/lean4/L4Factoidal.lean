@@ -942,6 +942,7 @@ import L4Factoidal.OWL.DirectLanguageTagTests
 import L4Factoidal.OWL.JointTagCheckTests
 import L4Factoidal.OWL.PlainLiteralReader
 import L4Factoidal.OWL.NominalDLTests
+import L4Factoidal.OWL.MappingFirstDLTests
 import L4Factoidal.OWL.MappingAnnotationAssertionTests
 import L4Factoidal.OWL.MappingAnnotationTests
 import L4Factoidal.OWL.MappingApartTests

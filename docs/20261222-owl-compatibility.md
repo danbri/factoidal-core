@@ -8,7 +8,8 @@ unavailable normative RDF/XML tasks and one Extracredit disagreement.
 The [comparison of Table 5 readings](20261222-owl-mapping-readings.md)
 finds one premise where the sort of the first object matters. Under
 the broader reading the original graphs support both Approved
-`WebOnt-oneOf-004` answers. These results remain separate from the
+`WebOnt-oneOf-004` answers, including the CP 6 DL source and
+closure conditions for both documents. These results remain separate from the
 default score. A projected RDF/XML grammar now explains the syntax
 failure, and failed canonical parsing has explicit consequences for
 checker inputs.
