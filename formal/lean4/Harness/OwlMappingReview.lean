@@ -1,6 +1,9 @@
-import Harness.OwlProbe
+import Harness.OwlCatalogue
+import L4Factoidal.JSON.Serialize
+import L4Factoidal.OWL.ProfileRefinement
+import L4Factoidal.OWL.StructureFromRdf
 import L4Factoidal.OWL.MappingDocument
-import L4Factoidal.OWL.MappingResolveDirect
+import L4Factoidal.OWL.VerifiedDirect
 
 /-!
 Review the OWL 2 RDF mapping on the normative RDF/XML case inputs in
@@ -11,6 +14,8 @@ is a reader result. Neither DL validity nor semantic conformance follows.
 
 FAMILY lines additionally measure complete families where an import
 predicate is present, plus named class and object property links for all tasks.
+WITNESS lines retain all family answers and try additional certificates
+only for mapped inputs left undecided. Disagreements keep their labels.
 The separate mapped field in MAPPING lines reports Checked.read. Its successful
 results satisfy Mapping.Maps for the parsed graph. A null means the
 fragment did not return a result. Neither reader checks DL conditions.
@@ -92,8 +97,12 @@ structure Row where
   role : String
   observation : Observation
 
-private def reason (rows : List Row) (c : OwlProbe.Case) (task : Conformance.Task) :
-    Except String Direct.Evidence := do
+private structure Question where
+  premise : Ontology
+  goal : Option Ontology
+
+private def question (rows : List Row) (c : OwlProbe.Case) (task : Conformance.Task) :
+    Except String Question := do
   if !c.normSyntax.contains "RDFXML" then throw "no normative RDF/XML"
   let getDoc (role : String) :=
     (rows.find? (fun r => r.iri == c.iri && r.role == role)).bind (·.observation.logical)
@@ -101,8 +110,30 @@ private def reason (rows : List Row) (c : OwlProbe.Case) (task : Conformance.Tas
   if task.isEntailment then
     let some q := getDoc (if task == .negative then "nonConclusion" else "conclusion")
       | throw "goal outside mapping fragment"
-    return Direct.entailment p q
-  return Direct.consistency p
+    return ⟨p,some q⟩
+  return ⟨p,none⟩
+
+private def limits : Finite.Limits := {}
+
+/-- The selection comes from the catalogue. Search capabilities describe
+only this client. They are never used to decide DL membership. -/
+private def config : Json :=
+  let n := fun x : Nat => Json.number (toString x)
+  .object [
+    ("edition",.string Conformance.Edition.owl2012.year),
+    ("language",.string Conformance.Language.dl.name),
+    ("semantics",.string Conformance.Semantics.direct.tag),
+    ("syntax",.string "RDFXML"), ("support",.string "partial"),
+    ("maxAxioms",n limits.maxAxioms), ("maxBits",n limits.bitBudget),
+    ("maxAssignments",n limits.maxAssignments), ("maxDepth",n limits.maxDepth),
+    ("maxChainLength",n limits.maxChainLength), ("objectSizes",.array [n 1,n 2,n 3,n 4])]
+
+/-- The search receives the same logical projections as the family
+check. No expected answer or test identity enters either search. -/
+private def Question.observe (q : Question) :
+    Direct.Evidence × Option Bool × String × Option Nat :=
+  let result := Verified.check limits q.premise q.goal
+  (result.prior,result.answer,result.description,result.objects)
 
 def report (rows : List Row) (cases : List OwlProbe.Case) : IO Unit := do
   let imported := rows.filter (fun r => r.observation.route == "imports")
@@ -112,28 +143,51 @@ def report (rows : List Row) (cases : List OwlProbe.Case) : IO Unit := do
     throw (IO.userError "Unexpected import coverage")
   let mut score : Conformance.Score := {}
   let mut approved : Conformance.Score := {}
+  IO.println s!"WITNESS-CONFIG {config.toString}"
+  let mut withProof : Conformance.Score := {}
+  let mut withApproved : Conformance.Score := {}
   let mut mapped := 0
   for c in cases do
     if !(c.semantics.contains "DIRECT" && c.species.contains "DL") then continue
     for t in Conformance.tasks do
       if !c.types.contains t.tag then continue
-      let result := reason rows c t
+      let result := (question rows c t).map Question.observe
       if result.isOk then mapped := mapped + 1
-      let answer := result.toOption.bind (·.answer)
-      let outcome := Conformance.assess t ((answer.map Conformance.Answer.definite).getD .unknown)
+      -- An unavailable input counts against coverage. It is not a
+      -- checker response on a successfully resolved family.
+      let (answer,evidence,finalAnswer,why,size) := match result with
+        | .ok (prior,a,name,n) => (prior.answer,prior.description,a,name,n)
+        | .error msg => (none,msg,none,msg,none)
+      let assess := fun (a : Option Bool) =>
+        Conformance.assess t ((a.map Conformance.Answer.definite).getD .unknown)
+      let emit (a : Option Bool) (why : String) (extra : List (String × Json)) :=
+        Json.object ([
+          ("iri", .string c.iri), ("id", .string c.id), ("type", .string t.tag),
+          ("status", .string (OwlProbe.statusOf c)), ("expected", .bool t.expected),
+          ("answer", (a.map Json.bool).getD .null), ("mapped", .bool result.isOk),
+          ("evidence", .string why)] ++ extra)
+      let outcome := assess answer
       score := score.bump outcome
       if OwlProbe.statusOf c == "Approved" then approved := approved.bump outcome
-      let row := Json.object [
-        ("iri", .string c.iri), ("id", .string c.id), ("type", .string t.tag),
-        ("status", .string (OwlProbe.statusOf c)), ("expected", .bool t.expected),
-        ("answer", (answer.map Json.bool).getD .null), ("mapped", .bool result.isOk),
-        ("evidence", .string (match result with | .ok e => e.description | .error msg => msg))]
-      IO.println s!"FAMILY-DIRECT {row.toString}"
+      IO.println s!"FAMILY-DIRECT {(emit answer evidence []).toString}"
+      let observed := assess finalAnswer
+      withProof := withProof.bump observed
+      if OwlProbe.statusOf c == "Approved" then withApproved := withApproved.bump observed
+      let objects := (size.map fun n => Json.number (toString n)).getD .null
+      let row := emit finalAnswer why [("objects",objects)]
+      IO.println s!"WITNESS-DIRECT {row.toString}"
   IO.println s!"Family mapping available for {mapped}/{score.total} Direct DL tasks"
   IO.println (OwlProbe.Checked.summary "FAMILY DIRECT DL" score)
   IO.println (OwlProbe.Checked.summary "FAMILY DIRECT DL Approved" approved)
+  IO.println (OwlProbe.Checked.summary "WITNESS DIRECT DL" withProof)
+  IO.println (OwlProbe.Checked.summary "WITNESS DIRECT DL Approved" withApproved)
   if score.total != 411 || approved.total != 350 || score.wrong + score.error != 0 then
     throw (IO.userError "Unexpected family Direct results")
+  -- The XML audit checks the evidence, each newly definite answer
+  -- and every disagreement by IRI and task. The strict gate includes all.
+  if withProof.total != 411 || withApproved.total != 350 || withProof.error != 0 ||
+      withProof.correct < score.correct || withApproved.correct < approved.correct then
+    throw (IO.userError "Unexpected evidence results")
   if mapped < 365 || score.correct < 169 || approved.correct < 149 then
     throw (IO.userError "Lost coverage in Direct checks over mapped families")
 
@@ -388,16 +442,22 @@ and IRIs for uniqueness. Import wrappers are outside the case-role count. -/
 def review : IO Unit := do
   let some catalogue ← OwlProbe.readCatalog "../../third_party/testing/owl/all.rdf"
     | throw (IO.userError "Cannot read OWL catalogue")
-  let mut rows := #[]
+  -- Inputs are independent. Print in catalogue order, including every
+  -- parse or mapping failure. Imports are resolved only within a case.
+  let mut jobs : Array (OwlProbe.Case × String × Task Sample) := #[]
   for c in catalogue.cases do
     if c.normSyntax.contains "RDFXML" then
       for (role, text) in [("premise", c.premise), ("conclusion", c.conclusion),
           ("nonConclusion", c.nonConclusion), ("input", c.inputOntology)] do
         if let some source := text then
-          let row := inspect catalogue.imports c role source
-          IO.println s!"FAMILY-UNIT {(row.family.json c role).toString}"
-          IO.println s!"MAPPING-UNIT {row.json.toString}"
-          rows := rows.push row
+          let work := Task.spawn fun _ => inspect catalogue.imports c role source
+          jobs := jobs.push (c,role,work)
+  let mut rows := #[]
+  for (c,role,job) in jobs do
+    let row := job.get
+    IO.println s!"FAMILY-UNIT {(row.family.json c role).toString}"
+    IO.println s!"MAPPING-UNIT {row.json.toString}"
+    rows := rows.push row
   finish rows.toList
   direct rows.toList catalogue.cases
   OwlFamilyReview.report (rows.toList.map fun s => ⟨s.iri,s.role,s.family⟩) catalogue.cases

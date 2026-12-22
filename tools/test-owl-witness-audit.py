@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Synthetic controls for the witness stream, including a mock family audit."""
+import io
+import json
+import runpy
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+audit = runpy.run_path(str(Path(__file__).with_name('owl-witness-audit.py')))
+PREFIX = 'L4Factoidal.OWL.'
+UNKNOWN = PREFIX + 'StructuralCheck.Evidence.unknown'
+CONSISTENT, INCONSISTENT = 'ConsistencyTest', 'InconsistencyTest'
+POSITIVE, NEGATIVE = 'PositiveEntailmentTest', 'NegativeEntailmentTest'
+MODEL, COUNTER = PREFIX + 'Finite.model', PREFIX + 'Finite.countermodel'
+CLASH = PREFIX + 'ImpliedClash.check'
+RANGE, DIFFERENT = PREFIX + 'RangeCheck.check', PREFIX + 'DifferentCheck.check'
+
+
+def line(marker, row):
+    return marker + ' ' + json.dumps(row)
+
+
+class Witness(unittest.TestCase):
+    def setUp(self):
+        # Six possible additions, one conditional answer, one unavailable
+        # input and enough open tasks to exercise the full protocol.
+        additions = [(CONSISTENT, MODEL, True, 3), (NEGATIVE, COUNTER, False, 2),
+                     (INCONSISTENT, CLASH, False, None), (POSITIVE, RANGE, True, None),
+                     (POSITIVE, DIFFERENT, True, None), (INCONSISTENT, MODEL, True, 1)]
+        self.prior = {'units': [], 'errors': []}
+        self.config = line('WITNESS-CONFIG', audit['CONFIG'])
+        self.base, self.rows = [], []
+        for i in range(411):
+            task = additions[i][0] if i < len(additions) else CONSISTENT
+            row = dict(iri=f'urn:case:{i}', id=str(i), type=task, status='Approved',
+                       expected=task in (CONSISTENT, POSITIVE), mapped=True,
+                       answer=None, evidence=UNKNOWN)
+            if i == 5:
+                row.update(iri=audit['DISPUTED'][0], id='WebOnt-description-logic-909',
+                           status='Extracredit')
+            elif i == 6:
+                row.update(answer=True, evidence=PREFIX + 'DatatypeCheck.Evidence.numericModel')
+            elif i == 7:
+                row.update(mapped=False, evidence='no normative RDF/XML')
+            self.prior['units'].append(dict(row, evidence=row['evidence'].rsplit('.', 1)[-1],
+                outcome='correct' if i == 6 else 'unknown', requiredMap='real-family' if i == 6 else None))
+            self.base.append(line('FAMILY-DIRECT', row))
+            new = dict(row, objects=None)
+            if i < len(additions):
+                _, new['evidence'], new['answer'], new['objects'] = additions[i]
+            self.rows.append(line('WITNESS-DIRECT', new))
+        self.scores = [
+            'WITNESS DIRECT DL: 6 correct, 1 wrong, 404 unknown, 0 error (out of 411)',
+            'WITNESS DIRECT DL Approved: 6 correct, 0 wrong, 404 unknown, 0 error (out of 410)']
+        self.enterContext(patch.dict(audit['FAMILY'], reconcile_family=lambda *_: self.prior))
+
+    def census(self):
+        return {'cases': {u['iri']: {'profile': ['EL', 'QL'] if u['id'] == '0' else []}
+                          for u in self.prior['units']}}
+
+    def review(self, rows=None, scores=None, strict=False):
+        lines = [self.config, *(self.scores if scores is None else scores), *self.base, 'other build output',
+                 *(self.rows if rows is None else rows)]
+        return audit['reconcile_witness'](self.census(), '\n'.join(reversed(lines)), strict=strict)
+
+    def change(self, i, **changes):
+        rows = self.rows.copy()
+        rows[i] = line('WITNESS-DIRECT', dict(json.loads(rows[i].partition(' ')[2]), **changes))
+        return self.review(rows)
+
+    def test_scores(self):
+        result = self.review()
+        self.assertEqual(result['errors'], [])
+        self.assertEqual(result['all'], dict(correct=6, wrong=1, unknown=404, error=0, total=411))
+        self.assertEqual(result['approved']['wrong'], 0)
+        self.assertEqual(result['mapped'], 410)
+        self.assertEqual(result['correctByRequiredMap'], {'arbitrary': 5, 'real-family': 1})
+        self.assertEqual(len(result['gains']), 5)
+        self.assertEqual([u['objects'] for u in result['gains']], [3, 2, None, None, None])
+        self.assertEqual([u['id'] for u in result['disagreements']], ['WebOnt-description-logic-909'])
+        self.assertFalse(result['disagreements'][0]['expected'])
+        self.assertTrue(result['disagreements'][0]['answer'])
+        self.assertTrue(self.review(strict=True)['errors'])
+
+    def test_shape_and_coverage(self):
+        for extra in ['WITNESS-UNIT {}', 'WITNESS-DIRECT []', 'WITNESS-DIRECT {"id":1,"id":1}',
+                      self.rows[1], self.rows[1].replace('urn:case:1', 'urn:unknown')]:
+            self.assertTrue(self.review([*self.rows, extra])['errors'])
+        self.assertTrue(self.review(self.rows[1:])['errors'])
+        self.assertTrue(self.review(scores=self.scores[:1])['errors'])
+        self.assertTrue(self.review(scores=self.scores * 2)['errors'])
+        self.assertTrue(self.review(scores=[s.replace('6 correct', '7 correct') for s in self.scores])['errors'])
+        self.prior['errors'].append('prior audit failed')
+        self.assertIn('prior audit failed', self.review()['errors'])
+
+    def test_overlapping_labels(self):
+        report = self.review()
+        self.assertEqual(report['byProfileLabel']['EL']['correct'], 1)
+        self.assertEqual(report['byProfileLabel']['QL']['correct'], 1)
+        self.assertEqual(report['byProfileLabel']['RL']['total'], 0)
+        self.assertEqual(report['byTask'][INCONSISTENT]['wrong'], 1)
+        self.assertEqual(sum(g['total'] for g in report['byTask'].values()), 411)
+        self.assertEqual(report['unknownByStage'], {'input': 1, 'reasoning': 403})
+
+    def test_configuration(self):
+        self.assertEqual(self.review()['config'], audit['CONFIG'])
+        self.assertTrue(self.review([*self.rows, self.config])['errors'])
+        self.config = ''
+        self.assertTrue(self.review()['errors'])
+        for changed in [dict(language='Full'), dict(support='complete'), dict(edition='2009'),
+                        dict(maxBits=6.0), dict(objectSizes=[True, 2, 3, 4]), dict(maxDepth=7)]:
+            self.config = line('WITNESS-CONFIG', dict(audit['CONFIG'], **changed))
+            self.assertTrue(self.review()['errors'])
+
+    def test_metadata(self):
+        for changes in [dict(id='wrong'), dict(status='other'), dict(expected=1), dict(answer=1),
+                        dict(type=INCONSISTENT), dict(mapped=1), dict(mapped=False), dict(extra=1),
+                        dict(evidence='Finite.model'), dict(evidence=[MODEL]), dict(answer=False)]:
+            with self.subTest(changes=changes):
+                self.assertTrue(self.change(0, **changes)['errors'])
+
+    def test_sizes(self):
+        for i in [0, 1]:
+            for size in [None, True, False, 0, -1, 5, 1.0, '2']:
+                self.assertTrue(self.change(i, objects=size)['errors'])
+        for i in [2, 3, 4, 6, 7, 8]:
+            self.assertTrue(self.change(i, objects=1)['errors'])
+
+    def test_preserve_existing(self):
+        for i, changes in [(6, dict(evidence=MODEL, objects=1)), (6, dict(evidence=UNKNOWN, answer=None)),
+                           (6, dict(evidence='other.numericModel')), (7, dict(evidence=UNKNOWN)),
+                           (7, dict(answer=True, evidence=MODEL, objects=1)), (8, dict(evidence='unknown'))]:
+            self.assertTrue(self.change(i, **changes)['errors'])
+
+    def test_task_and_disagreement(self):
+        for i, evidence in [(0, RANGE), (0, DIFFERENT), (1, CLASH), (3, MODEL)]:
+            self.assertTrue(self.change(i, evidence=evidence, objects=1 if evidence == MODEL else None)['errors'])
+        # The 909 exception cannot hide a second conflict, even with a
+        # valid certificate of the opposite polarity for that task.
+        for i, changes in [(0, dict(answer=False, evidence=CLASH, objects=None)),
+                           (1, dict(answer=True, evidence=RANGE, objects=None)),
+                           (2, dict(answer=True, evidence=MODEL, objects=1)),
+                           (3, dict(answer=False, evidence=COUNTER, objects=2))]:
+            result = self.change(i, **changes)
+            self.assertEqual(result['all']['wrong'], 2)
+            self.assertEqual(len(result['disagreements']), 2)
+            self.assertIn('Unexpected witness disagreement', ' '.join(result['errors']))
+
+    def test_self_and_successor(self):
+        for i, name in ((2, 'SelfClash.check'), (3, 'SuccessorCheck.check')):
+            ok = self.change(i, evidence=PREFIX + name)
+            self.assertFalse(ok['errors'])
+            self.assertIn(name, [g['evidence'] for g in ok['gains']])
+            self.assertTrue(self.change(5 - i, evidence=PREFIX + name)['errors'])
+
+    def test_singleton_model(self):
+        for changes in [dict(objects=2), dict(answer=None, objects=None, evidence=UNKNOWN)]:
+            self.assertIn('singleton model', ' '.join(self.change(5, **changes)['errors']))
+
+    def test_strict_boundary(self):
+        # Use independent mock names here, with no disputed case.
+        self.base.clear()
+        self.rows.clear()
+        self.prior['units'].clear()
+        for i in range(411):
+            raw = dict(id=str(i), iri=f'urn:mock:{i}', type=CONSISTENT, status='Approved',
+                       expected=True, mapped=True, answer=None, evidence=UNKNOWN)
+            self.base.append(line('FAMILY-DIRECT', raw))
+            self.prior['units'].append(dict(raw, evidence='unknown', outcome='unknown', requiredMap=None))
+            self.rows.append(line('WITNESS-DIRECT', dict(raw, answer=True, evidence=MODEL, objects=1)))
+        self.scores = [f'WITNESS DIRECT DL{suffix}: 411 correct, 0 wrong, 0 unknown, 0 error (out of 411)'
+                       for suffix in ('', ' Approved')]
+        self.assertEqual(self.review(strict=True)['errors'], [])
+        self.rows[-1] = line('WITNESS-DIRECT', dict(raw, objects=None))
+        self.scores = [s.replace('411 correct', '410 correct').replace('0 unknown', '1 unknown')
+                       for s in self.scores]
+        self.assertEqual(self.review()['errors'], [])
+        self.assertIn('Strict witness audit', ' '.join(self.review(strict=True)['errors']))
+
+    def test_review_table(self):
+        result = self.review()
+        out = io.StringIO()
+        audit['write_table'](result, out)
+        table = out.getvalue()
+        self.assertEqual(len(table.splitlines()), 412)
+        audit['preserve'](result, io.StringIO(table))
+        self.assertFalse(result['errors'])
+        lines = table.splitlines(keepends=True)
+        for bad in [table + lines[1], ''.join(lines[:-1]), table.replace('Approved', 'other', 1),
+                    table.replace('correct', 'invalid', 1), table.replace('expected', 'answer', 1)]:
+            with self.assertRaises(ValueError):
+                audit['preserve'](self.review(), io.StringIO(bad))
+        # A different match can keep the score steady while hiding a loss.
+        for changes in [dict(outcome='unknown'), dict(requiredMap='real-family')]:
+            result = self.review()
+            next(u for u in result['units'] if u['id'] == '1').update(changes)
+            next(u for u in result['units'] if u['id'] == '9').update(outcome='correct')
+            audit['preserve'](result, io.StringIO(table))
+            self.assertTrue(result['errors'])
+
+    def test_cli_strict(self):
+        log = '\n'.join([self.config, *self.base, *self.rows, *self.scores])
+        for extra, code in [([], 0), (['--strict'], 1),
+                            (['--min-correct', '6', '--min-approved', '6'], 0),
+                            (['--min-correct', '7'], 1), (['--min-approved', '7'], 1)]:
+            with patch.dict(audit['CATALOGUE'], audit=lambda _: self.census()), \
+                 patch('sys.argv', ['audit', '--log', '-', '--json', *extra]), \
+                 patch('sys.stdin', io.StringIO(log)), patch('sys.stdout', io.StringIO()) as out:
+                self.assertEqual(audit['main'](), code)
+                self.assertEqual(json.loads(out.getvalue())['all']['wrong'], 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

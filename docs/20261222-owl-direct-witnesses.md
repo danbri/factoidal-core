@@ -127,3 +127,100 @@ lake build L4Factoidal.OWL.SelfClashTests L4Factoidal.OWL.SuccessorCheckTests \
 ```
 
 These are development checks. The W3C case scores have separate denominators.
+
+## Catalogue results
+
+This run uses the pinned [OWL 2 catalogue](../third_party/testing/owl/all.rdf).
+489 test cases give 711 distinct reasoning tasks. Of these, 316 cases
+carry both the DL and DIRECT labels and contribute 411 reasoning tasks.
+A case can have more than one task. The labels determine the sample.
+No expected result, status or test identifier enters the proof search.
+
+[All 411 rows](test-results/owl-direct-witness-baseline.tsv) are available
+for review. Each row gives the test IRI, case identifier, task, status,
+expected and observed Boolean, outcome, availability of the mapped
+inputs, evidence, object count where applicable and additional datatype
+requirements. A blank answer is an unknown. For consistency and
+inconsistency tests, the Boolean answers the consistency question.
+For both entailment tasks it answers the entailment question.
+
+| Direct DL review of normative RDF/XML | Mapped inputs | Matches | Disagreements | Unknown | Errors | Approved matches |
+|---|---:|---:|---:|---:|---:|---:|
+| Standalone | 363/411 | 160 | 0 | 251 | 0 | 140/350 |
+| Including resolved families | 365/411 | 169 | 0 | 242 | 0 | 149/350 |
+| With additional certificates | 365/411 | 221 | 1 | 189 | 0 | 200/350 |
+
+The [graph reader](20261222-owl-binary-mapping.md) returned a checked
+mapping on 387 of 692 normative RDF/XML documents by themselves and
+392 with import resolution. Five of 14 documents with imports succeeded.
+Of 189 unknown tasks, 26 have no normative RDF/XML, 17 lack a mapped
+premise, three lack a mapped goal and 143 reached the reasoner.
+An unavailable input is counted as unknown for coverage. The report
+makes no claim of an OWL checker response to that input.
+
+The 52 additional matches comprise 22 inconsistency proofs by implication,
+one by disjointness with a self restriction, 16 models, three
+countermodels, four inequality proofs, four range or domain results
+and two existential entailments. The last two are
+`bnode2somevaluesfrom` and `somevaluesfrom2bnode`. No incorrect
+Approved answer was observed. The one disagreement,
+[WebOnt-description-logic-909](20261214-owl-direct-909.md), is an
+Extracredit case with a checked singleton model and a label expecting
+inconsistency. It remains in the denominator and in the disagreement
+count.
+
+| Task | Matches | Disagreements | Unknown | Total |
+|---|---:|---:|---:|---:|
+| Consistency | 142 | 0 | 66 | 208 |
+| Inconsistency | 35 | 1 | 67 | 103 |
+| Positive entailment | 39 | 0 | 50 | 89 |
+| Negative entailment | 5 | 0 | 6 | 11 |
+
+Of the 221 matches, 213 hold for arbitrary datatype maps subject to the
+context and vocabulary requirements above. Eight retained certificates
+need additional laws for real numbers (3), strings and plain literals
+(2), disjoint value families (1), reference floating-point behaviour (1)
+or time instants (1). The table records the assumptions per row.
+
+Among Direct DL tasks carrying the respective positive profile labels,
+matches were 101/114 for EL, 76/81 for QL and 101/120 for RL. These
+groups overlap. [Profile recognition](20261214-owl-profile-semantics.md)
+is a different test. The review does not establish the global DL
+restrictions for each input. It leaves the [public API, RDF-Based
+Semantics and experimental engine](20261213-owl-compatibility.md)
+scores separate. The client selects the 2012 edition. See the
+[comparison with 2009](20261222-owl-key-editions.md) for key semantics.
+
+## Reproduce the review
+
+Run the Lean checks above first. In the same `formal/lean4` working
+directory run
+
+```sh
+lake build Harness.OwlCatalogue L4Factoidal.OWL.MappingDocument \
+  L4Factoidal.OWL.ProfileRefinement L4Factoidal.OWL.StructureFromRdf \
+  L4Factoidal.JSON.Serialize L4Factoidal.OWL.VerifiedDirect
+lake env lean Harness/OwlMappingReview.lean > /tmp/owl-mapping.log
+python3 ../../tools/owl-witness-audit.py --log /tmp/owl-mapping.log \
+  --min-correct 221 --min-approved 200 \
+  --preserve ../../docs/test-results/owl-direct-witness-baseline.tsv
+python3 ../../tools/owl-witness-audit.py --log /tmp/owl-mapping.log --json > /tmp/owl-witness.json
+python3 ../../tools/owl-witness-audit.py --log /tmp/owl-mapping.log --tsv > /tmp/owl-witness.tsv
+python3 ../../tools/test-owl-witness-audit.py -v
+python3 ../../tools/owl-witness-audit.py --log /tmp/owl-mapping.log --strict
+```
+
+The final command **fails** until every one of the 411 answers matches.
+The regression command passes at the reviewed scores. It rejects the
+loss of any previous match, a new datatype assumption on an arbitrary-map
+match, unexpected disagreements and a missing or changed singleton for
+909. It also checks task selection, evidence types and counts against the
+XML inventory and the earlier family and standalone checks. The Lean
+proofs justify the answers under their hypotheses. The log audit checks
+their reporting.
+
+`Harness.OwlCatalogue` supplies one terminating traversal of the XML
+fixture to the probe and the mapping review. The review schedules
+documents independently and prints them in catalogue order. The XML
+and RDF/XML readers, resolver supplied by the fixture and conversion
+from bytes to the logical question still require separate assurance.

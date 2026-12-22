@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Check a Direct DL witness log against the audited family results.
+
+Use --log PATH or --log - for standard input. The default checks the
+reporting protocol, including the published singleton model for 909.
+The regression gate also sets minimum total and Approved match counts.
+--strict requires every catalogue answer to match. Lean verifies the
+proofs. This audit checks labels, task selection and evidence metadata.
+"""
+import argparse
+import csv
+import json
+import runpy
+import sys
+import xml.etree.ElementTree as ET
+from collections import Counter
+from pathlib import Path
+
+FAMILY = runpy.run_path(str(Path(__file__).with_name('owl-family-audit.py')))
+CATALOGUE = FAMILY['CATALOGUE']
+DEFAULT = FAMILY['DEFAULT']
+PREFIX = 'L4Factoidal.OWL.'
+# Pin the reviewed client separately from any normative restrictions.
+CONFIG = dict(edition='2012', language='DL', semantics='DIRECT', syntax='RDFXML',
+              support='partial', maxAxioms=128, maxBits=6, maxAssignments=256,
+              maxDepth=6, maxChainLength=64, objectSizes=[1, 2, 3, 4])
+MODEL = PREFIX + 'Finite.model'
+COUNTERMODEL = PREFIX + 'Finite.countermodel'
+CONSISTENCY = ('ConsistencyTest', 'InconsistencyTest')
+ENTAILMENT = ('PositiveEntailmentTest', 'NegativeEntailmentTest')
+# The answer is determined by the certificate, independently of the label.
+EVIDENCE = {
+    MODEL: (CONSISTENCY, True),
+    COUNTERMODEL: (ENTAILMENT, False),
+    PREFIX + 'ImpliedClash.check': (CONSISTENCY, False),
+    PREFIX + 'DifferentCheck.check': (ENTAILMENT, True),
+    PREFIX + 'RangeCheck.check': (ENTAILMENT, True),
+    PREFIX + 'SuccessorCheck.check': (ENTAILMENT, True),
+    PREFIX + 'SelfClash.check': (CONSISTENCY, False),
+}
+# See docs/20261214-owl-direct-909.md. Never change the expected polarity.
+DISPUTED = ('http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D909',
+            'InconsistencyTest')
+
+
+def _unit(row, raw, prior):
+    if row.keys() != raw.keys() | {'objects'}:
+        raise ValueError('Invalid witness fields')
+    for k in ('iri', 'type', 'id', 'status', 'expected', 'mapped'):
+        if type(row[k]) is not type(raw[k]) or row[k] != raw[k]:
+            raise ValueError(f'Changed family {k}')
+    evidence, size = row['evidence'], row['objects']
+    if evidence in (MODEL, COUNTERMODEL):
+        if type(size) is not int or size not in CONFIG['objectSizes']:
+            raise ValueError('Object count outside the reported search')
+    elif size is not None:
+        raise ValueError('Unexpected object count')
+    if raw['answer'] is not None or not raw['mapped'] or row['answer'] is None:
+        if row['answer'] is not raw['answer'] or evidence != raw['evidence']:
+            raise ValueError('Changed family answer or evidence')
+        return dict(prior, objects=None)
+    if not isinstance(evidence, str) or evidence not in EVIDENCE:
+        raise ValueError('Unrecognised witness evidence')
+    tasks, answer = EVIDENCE[evidence]
+    if row['type'] not in tasks or row['answer'] is not answer:
+        raise ValueError('Evidence disagrees with task or answer')
+    outcome = 'correct' if answer is row['expected'] else 'wrong'
+    return dict(row, outcome=outcome, evidence=evidence.removeprefix(PREFIX), requiredMap='arbitrary')
+
+
+def _summary(suffix, score):
+    return (f'WITNESS DIRECT DL{suffix}: ' +
+            '{correct} correct, {wrong} wrong, {unknown} unknown, {error} error '
+            '(out of {total})').format(**score)
+
+
+def reconcile_witness(census, log_text, directory=DEFAULT, strict=False):
+    prior = FAMILY['reconcile_family'](census, log_text, directory)
+    errors = list(prior['errors'])
+    expected = {(u['iri'], u['type']): u for u in prior['units']}
+    if len(expected) != 411:
+        errors.append(f'Expected all 411 family Direct tasks, got {len(expected)}')
+
+    # Family JSON uses short labels. Read the full evidence names from
+    # the same validated stream before comparing old and new answers.
+    previous, direct, scores, configs = {}, {}, [], []
+    streams = {'FAMILY-DIRECT': previous, 'WITNESS-DIRECT': direct}
+    for n, raw in enumerate(log_text.splitlines(), 1):
+        line = raw.strip()
+        if line.startswith('WITNESS DIRECT'):
+            scores.append(line)
+        elif line.startswith(('FAMILY-DIRECT', 'WITNESS')):
+            marker, _, payload = line.partition(' ')
+            try:
+                row = json.loads(payload, object_pairs_hook=CATALOGUE['_unique_fields'])
+                if marker == 'WITNESS-CONFIG':
+                    configs.append(row)
+                    continue
+                if marker not in streams:
+                    raise ValueError('Unexpected stream')
+                if not isinstance(row, dict):
+                    raise ValueError('Expected a JSON object')
+                key = row.get('iri'), row.get('type')
+                seen = streams[marker]
+                if not all(isinstance(k, str) for k in key) or key not in expected or key in seen:
+                    raise ValueError(f'Unexpected or duplicate key {key}')
+                seen[key] = row
+            except ValueError as exc:
+                errors.append(f'{marker} line {n}: {exc}')
+    # Canonical JSON also distinguishes integers from Booleans and floats.
+    if json.dumps(configs, sort_keys=True) != json.dumps([CONFIG], sort_keys=True):
+        errors.append('Missing, duplicate or unexpected witness configuration')
+    for marker, rows in streams.items():
+        for key in sorted(expected.keys() - rows.keys()):
+            errors.append(f'Missing {marker} {key}')
+
+    units, gains, disagreements = [], [], []
+    for key, old in expected.items():
+        if key not in previous or key not in direct:
+            continue
+        try:
+            unit = _unit(direct[key], previous[key], old)
+        except ValueError as exc:
+            errors.append(f'WITNESS-DIRECT {key}: {exc}')
+            continue
+        units.append(unit)
+        if unit['outcome'] == 'correct' and old['outcome'] == 'unknown':
+            gains.append(unit)
+        if unit['outcome'] == 'wrong':
+            disagreements.append(unit)
+            if key != DISPUTED:
+                errors.append(f'Unexpected witness disagreement for {key}')
+        if key == DISPUTED and (direct[key]['evidence'] != MODEL or unit['objects'] != 1):
+            errors.append('Expected the singleton model for WebOnt-description-logic-909')
+
+    total = CATALOGUE['_direct_score'](units)
+    approved = CATALOGUE['_direct_score'](u for u in units if u['status'] == 'Approved')
+    if sorted(scores) != sorted([_summary('', total), _summary(' Approved', approved)]):
+        errors.append('Witness scores differ from per-task rows')
+    if strict and total['correct'] != 411:
+        errors.append('Strict witness audit requires all 411 correct answers')
+    # The same DL case may have several profile labels. These groups
+    # describe the selected tasks, independently of profile recognition.
+    def score_where(test):
+        return CATALOGUE['_direct_score'](u for u in units if test(u))
+    task_scores = {task: score_where(lambda u: u['type'] == task)
+                   for task in CONSISTENCY + ENTAILMENT}
+    labels = {name: score_where(lambda u: name in census['cases'][u['iri']]['profile'])
+              for name in CATALOGUE['PROFILES']}
+    unresolved = Counter('reasoning' if u['mapped'] else 'input' for u in units
+                         if u['outcome'] == 'unknown')
+    by_map = Counter(u['requiredMap'] for u in units if u['outcome'] == 'correct')
+    return dict(config=configs[0] if len(configs) == 1 else None,
+                units=units, mapped=sum(u['mapped'] for u in units), all=total, approved=approved,
+                byTask=task_scores, byProfileLabel=labels, unknownByStage=dict(unresolved),
+                correctByRequiredMap=dict(by_map), gains=gains, disagreements=disagreements,
+                errors=errors)
+
+
+# The dated table is a regression record. It never supplies answers
+# or expected polarities to the verifier or to catalogue reconciliation.
+COLUMNS = ('id', 'type', 'status', 'expected', 'answer', 'outcome', 'mapped',
+           'evidence', 'objects', 'requiredMap', 'iri')
+
+
+def write_table(report, out):
+    table = csv.DictWriter(out, fieldnames=COLUMNS, delimiter='\t', lineterminator='\n')
+    table.writeheader()
+    for row in sorted(report['units'], key=lambda u: (u['id'], u['iri'], u['type'])):
+        table.writerow({k: row[k] for k in COLUMNS})
+
+
+def preserve(report, stream):
+    table = csv.DictReader(stream, delimiter='\t')
+    if table.fieldnames != list(COLUMNS):
+        raise ValueError('Unexpected review table columns')
+    remaining = {(u['iri'], u['type']): u for u in report['units']}
+    for old in table:
+        key = old['iri'], old['type']
+        now = remaining.pop(key, None)
+        if now is None or None in old or None in old.values():
+            raise ValueError(f'Unexpected or duplicate review row {key}')
+        if any(str(now[k]) != old[k] for k in ('id', 'status', 'expected')):
+            raise ValueError(f'Different task metadata in review row {key}')
+        if old['outcome'] not in ('correct', 'wrong', 'unknown', 'error'):
+            raise ValueError(f'Invalid outcome in review row {key}')
+        if old['outcome'] == 'correct':
+            if now['outcome'] != 'correct':
+                report['errors'].append(f'Lost reviewed match for {key}')
+            elif old['requiredMap'] == 'arbitrary' and now['requiredMap'] != 'arbitrary':
+                report['errors'].append(f'New datatype assumption for {key}')
+    if remaining:
+        raise ValueError(f'Missing {len(remaining)} review rows')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--log', type=argparse.FileType('r', encoding='utf-8'), required=True)
+    parser.add_argument('--strict', action='store_true')
+    parser.add_argument('--min-correct', type=int, default=0, help='minimum matches over all tasks')
+    parser.add_argument('--min-approved', type=int, default=0, help='minimum matches on Approved tasks')
+    parser.add_argument('--preserve', type=argparse.FileType('r', encoding='utf-8'),
+                        help='keep each previous match from a reviewed TSV file')
+    fmt = parser.add_mutually_exclusive_group()
+    fmt.add_argument('--json', action='store_true')
+    fmt.add_argument('--tsv', action='store_true', help='write one row per task after validation')
+    args = parser.parse_args()
+    try:
+        report = reconcile_witness(CATALOGUE['audit'](DEFAULT), args.log.read(), strict=args.strict)
+        if args.preserve and not report['errors']:
+            preserve(report, args.preserve)
+    except (ET.ParseError, OSError, KeyError, ValueError, csv.Error) as exc:
+        report = {'errors': [str(exc)]}
+    if 'units' in report:
+        for group, floor in [('all', args.min_correct), ('approved', args.min_approved)]:
+            correct = report[group]['correct']
+            if correct < floor:
+                report['errors'].append(f'{group} matches below regression minimum ({correct} < {floor})')
+    if args.json:
+        print(json.dumps(report, sort_keys=True, indent=2))
+    else:
+        if args.tsv and not report['errors']:
+            write_table(report, sys.stdout)
+        elif not args.tsv and 'units' in report:
+            print(f"Checked {len(report['units'])} witness Direct DL results against all.rdf, "
+                  f"{len(report['gains'])} new matches, disagreements {len(report['disagreements'])}")
+            for u in report['disagreements']:
+                print(f"DISAGREEMENT {u['id']} {u['type']} expected {u['expected']}, "
+                      f"got {u['answer']} with {u['evidence']}")
+        for error in report['errors']:
+            print('ERROR  ' + error, file=sys.stderr)
+    return int(bool(report['errors']))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

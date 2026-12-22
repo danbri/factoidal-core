@@ -228,6 +228,8 @@ fi
 printf '%s\n' "$mapping"
 python3 ../../tools/owl-catalogue-audit.py --mapping-log - <<<"$mapping"
 python3 ../../tools/owl-family-audit.py --log - <<<"$mapping"
+python3 ../../tools/owl-witness-audit.py --log - --min-correct 221 --min-approved 200 \
+  --preserve ../../docs/test-results/owl-direct-witness-baseline.tsv <<<"$mapping"
 
 # The runners can exit successfully for a missing manifest or a skipped
 # case. Require a full score and check the diagnostics separately.

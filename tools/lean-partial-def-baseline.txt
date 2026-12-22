@@ -26,4 +26,6 @@
 # `parseClassExprFS`, `parseDataRangeFS`, `parseDataComplementOf`,
 # `parseDataValuesFrom` and `parseObjectComplementOf` total. Lowered at the
 # merge of issue 746, when lean-hygiene-audit reported the gain.
-146
+# 2026-12-22: 145. The shared OWL catalogue reader traverses XML by
+# structural descent through children in Harness/OwlCatalogue.lean.
+145
