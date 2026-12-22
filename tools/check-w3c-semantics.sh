@@ -134,6 +134,15 @@ targets=(
   L4Factoidal.OWL.SharedSuccessorClashTests
   L4Factoidal.OWL.UnionClashTests
   L4Factoidal.OWL.NominalClauseClashTests
+  L4Factoidal.OWL.MappingAssignmentFailureTests
+  L4Factoidal.OWL.MappingListFailureTests
+  L4Factoidal.OWL.MappingSimpleBodyTests
+  L4Factoidal.OWL.RedundantListTypesTests
+  L4Factoidal.OWL.ChainAssertionCheckTests
+  L4Factoidal.OWL.EnumerationOverlapCheckTests
+  L4Factoidal.OWL.MembershipCheckTests
+  L4Factoidal.OWL.MappingListTypeFailureTests
+  L4Factoidal.OWL.Conformance2004Tests
   L4Factoidal.OWL.CardinalBoundsCheckTests
   L4Factoidal.OWL.BooleanClassCheckTests
   L4Factoidal.OWL.IntegerRangeCheckTests
@@ -236,6 +245,7 @@ targets=(
   L4Factoidal.SPARQL.NumericBooleanTests
   L4Factoidal.SPARQL.NumericBooleanTheorems
   Harness.OwlProbe
+  Harness.OwlScopedReview
 )
 lake build "${targets[@]}"
 
@@ -254,7 +264,11 @@ lake env lean Harness/OwlRdfRestrictionReview.lean
 lake env lean Harness/OwlDirectModelReview.lean
 
 # Check necessary conditions for mapping separately from reasoning scores.
-lake env lean Harness/OwlHeaderReview.lean
+if ! inputs=$(lake env lean Harness/OwlHeaderReview.lean); then
+  printf '%s\n' "$inputs" >&2
+  exit 1
+fi
+printf '%s\n' "$inputs"
 
 # Per-document diagnostics are separate from DL reasoning scores.
 echo 'Checking OWL 2 RDF mapping on standalone and importing catalogue inputs'
@@ -265,7 +279,8 @@ fi
 printf '%s\n' "$mapping"
 python3 ../../tools/owl-catalogue-audit.py --mapping-log - <<<"$mapping"
 python3 ../../tools/owl-family-audit.py --log - <<<"$mapping"
-python3 ../../tools/owl-witness-audit.py --log - --min-correct 304 --min-approved 271 \
+python3 ../../tools/owl-witness-audit.py --log - --min-correct 316 --min-approved 277 \
+  --input-log <(printf '%s\n' "$inputs") \
   --preserve ../../docs/test-results/owl-direct-witness-baseline.tsv <<<"$mapping"
 
 # Compare both serialisations for each paired case and role. The reviewed

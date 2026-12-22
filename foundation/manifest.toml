@@ -952,6 +952,11 @@ names = [
 
 [[specification]]
 level = 1
+spec = "RDF 1.1 and 1.2 Semantics, RDFS domain conditions for list predicates"
+names = ["L4Factoidal.OWL.RedundantListTypes"]
+
+[[specification]]
+level = 1
 spec = "OWL 2 Mapping to RDF Graphs §3 and Conformance §2, documents, imports and reverse mapping"
 names = [
   "L4Factoidal.OWL.MappingAnnotationProperties",
@@ -969,6 +974,11 @@ names = [
   "L4Factoidal.OWL.MappingFamily",
   "L4Factoidal.OWL.MappingFamilySemantics",
   "L4Factoidal.OWL.MappingHeader",
+  "L4Factoidal.OWL.MappingHeaderFailure",
+  "L4Factoidal.OWL.MappingAssignmentFailure",
+  "L4Factoidal.OWL.MappingListFailure",
+  "L4Factoidal.OWL.MappingListTypeFailure",
+  "L4Factoidal.OWL.MappingSimpleBody",
   "L4Factoidal.OWL.MappingIncludes",
   "L4Factoidal.OWL.MappingList",
   "L4Factoidal.OWL.MappingNamed",
@@ -1037,6 +1047,11 @@ names = [
 
 [[specification]]
 level = 1
+spec = "OWL Test Cases (2004) §4 and OWL Semantics and Abstract Syntax (2004) §§4.2, 5.3"
+names = ["L4Factoidal.OWL.Conformance2004"]
+
+[[specification]]
+level = 1
 spec = "OWL 2 Direct Semantics §§2.2–2.5 (2009 and 2012) and OWL 2 Conformance §§2–3 (2012)"
 names = [
   "L4Factoidal.OWL.ConformanceSpec",
@@ -1052,7 +1067,6 @@ names = [
   "L4Factoidal.OWL.DirectSuccessorPath",
   "L4Factoidal.OWL.DirectDataUniqueness",
   "L4Factoidal.OWL.DirectDistinctSuccessors",
-  "L4Factoidal.OWL.MappingHeaderFailure",
   "L4Factoidal.OWL.DirectTestInputs",
   "L4Factoidal.OWL.DirectEquivalenceChains",
   "L4Factoidal.OWL.DirectDataExistence",
@@ -1061,6 +1075,9 @@ names = [
   "L4Factoidal.OWL.DirectNominalRelations",
   "L4Factoidal.OWL.DirectSharedSuccessor",
   "L4Factoidal.OWL.DirectNominalClauses",
+  "L4Factoidal.OWL.DirectChainAssertion",
+  "L4Factoidal.OWL.DirectMembership",
+  "L4Factoidal.OWL.DirectEnumerationOverlap",
   "L4Factoidal.OWL.DirectCardinalBounds",
   "L4Factoidal.OWL.DirectProjection",
   "L4Factoidal.OWL.DirectCountermodels",

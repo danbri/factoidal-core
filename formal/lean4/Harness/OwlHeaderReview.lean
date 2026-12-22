@@ -1,14 +1,20 @@
 /-
-Check necessary header conditions on the pinned Direct DL inputs.
-Run from formal/lean4 with the catalogue and header modules built.
+Check necessary header and body conditions on the pinned Direct DL inputs.
+Run from formal/lean4 with the catalogue and mapping modules built.
 
 The executable checks concern parsed graphs. A syntax error, a missing
 retrieval and a refusal by an incomplete reader do not themselves certify
-a header failure. This review supplies no answers to reasoning tasks.
+a mapping failure. The scoped examples are separate from strict scores.
 -/
 import Harness.OwlCatalogue
+import Harness.OwlScopedReview
 import L4Factoidal.OWL.DirectTestInputs
+import L4Factoidal.JSON.Serialize
 import L4Factoidal.OWL.MappingHeaderFailureCheck
+import L4Factoidal.OWL.MappingAssignmentFailureCheck
+import L4Factoidal.OWL.MappingSimpleBodyCheck
+import L4Factoidal.OWL.MappingListFailureCheck
+import L4Factoidal.OWL.MappingListTypeFailureCheck
 
 namespace OwlHeaderReview
 open L4Factoidal.RDF L4Factoidal.OWL Mapping.HeaderFailureCheck
@@ -37,7 +43,16 @@ private inductive Result where
   | missing
   | noUnique
   | directImport (target : WfIri)
+  | body (reason : String)
   | noFinding
+
+private def bodyFinding (xs : List Triple) : Option String := Id.run do
+  if Mapping.AssignmentFailureCheck.check xs then return some "assignment"
+  if Mapping.SimpleBodyCheck.check xs then return some "blankNode"
+  -- The list-head check alone cannot exclude every mapping.
+  if Mapping.ListTypeFailureCheck.check xs then
+    return some (if Mapping.ListFailure.checkAny xs then "listNoSequence" else "list")
+  return none
 
 private def inspect (records : List OwlProbe.ImportDoc) (c : OwlProbe.Case)
     (role text : String) : Except String Result := do
@@ -49,6 +64,9 @@ private def inspect (records : List OwlProbe.ImportDoc) (c : OwlProbe.Case)
     if blocked fetch g then return if headerless g then .missing else .noUnique
     if !c.imports.isEmpty then
       if let some i := blockedImport fetch g then return .directImport i
+    if let some reason := bodyFinding xs then
+      if bodyFinding (xs.reverse ++ xs) != some reason then throw "Order or duplication affected result"
+      return .body reason
     return .noFinding
 
 private def review : IO Unit := do
@@ -59,6 +77,8 @@ private def review : IO Unit := do
   let mut missing := 0
   let mut nonUnique := 0
   let mut imports := 0
+  let mut bodies := 0
+  let mut bodyTasks : List (String × String) := []
   let mut affected : List (String × String) := []
   for c in catalogue.cases do
     if !(c.normSyntax.contains "RDFXML" && c.species.contains "DL" &&
@@ -73,9 +93,27 @@ private def review : IO Unit := do
       let result ← match inspect catalogue.imports c role text with
         | .ok r => pure r
         | .error e => throw (IO.userError s!"{c.id} {role} {e}")
+      let some reason := (match result with
+        | .syntax _ => some "syntax"
+        | .missing => some "missingHeader"
+        | .noUnique => some "ambiguousHeader"
+        | .directImport _ => some "importHeader"
+        | .body kind => some kind
+        | .noFinding => none) | continue
+      for task in used do
+        let row : L4Factoidal.JSON.Json := .object [
+          ("iri",.string c.iri), ("id",.string c.id), ("type",.string task.tag),
+          ("role",.string role), ("reason",.string reason)]
+        IO.println s!"UNMAPPED-INPUT {row.toString}"
       match result with
+      | .body _ =>
+        bodies := bodies + 1
+        bodyTasks := (used.map fun t => (c.iri,t.tag)) ++ bodyTasks
+        continue
       | .noFinding => continue
       | .syntax why =>
+        if !why.contains "rdf:datatype on a property element with element content" then
+          throw (IO.userError s!"Unexpected RDF/XML syntax failure {c.id} {role} {why}")
         parseErrors := parseErrors + 1
         IO.println s!"SYNTAX {c.id} {role} {why}"
         continue
@@ -93,8 +131,12 @@ private def review : IO Unit := do
   let failures := missing + nonUnique + imports
   IO.println s!"Direct DL RDF/XML header review on {inputs} documents, syntax errors {parseErrors}"
   IO.println s!"Header failures on {failures} documents affecting {count} distinct tasks"
+  IO.println s!"Body findings on {bodies} documents affecting {bodyTasks.eraseDups.length} distinct tasks"
   if inputs != 385 || parseErrors != 1 || missing != 3 || nonUnique != 1 || imports != 2 || count != 7 then
     throw (IO.userError "Unexpected Direct DL header findings")
+  if bodies != 11 || bodyTasks.eraseDups.length != 12 then
+    throw (IO.userError "Unexpected Direct DL body findings")
+  OwlScopedReview.review catalogue
 
 #eval review
 end OwlHeaderReview

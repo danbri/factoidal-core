@@ -83,6 +83,40 @@ class Witness(unittest.TestCase):
         self.assertTrue(result['disagreements'][0]['answer'])
         self.assertTrue(self.review(strict=True)['errors'])
 
+    def test_input_diagnostics(self):
+        report = self.review()
+        unit = report['units'][1]
+        docs = [dict(iri=unit['iri'], role='premise', route='standalone', reason=None),
+                dict(iri=unit['iri'], role='nonConclusion', route='standalone', reason='unavailable')]
+
+        def check(result, rows):
+            return audit['reconcile_inputs'](result, rows, docs)
+
+        unit.update(mapped=False, answer=None, outcome='unknown', evidence='goal outside mapping fragment')
+        row = dict(iri=unit['iri'], id=unit['id'], type=NEGATIVE, role='nonConclusion', reason='assignment')
+        record = line('UNMAPPED-INPUT', row)
+        self.assertEqual(check(report, [record]), [row])
+        for fields in [dict(role='premise'), dict(type=POSITIVE), dict(id='other'),
+                       dict(reason='unknown'), dict(answer=False), dict(iri='urn:case:7')]:
+            with self.assertRaises(ValueError):
+                check(report, [line('UNMAPPED-INPUT', dict(row, **fields))])
+        for rows in [[], [record, record], [record, 'UNMAPPED-INPUT {}']]:
+            with self.assertRaises(ValueError):
+                check(report, rows)
+        unit.update(evidence='premise outside mapping fragment')
+        pre = dict(row, role='premise', reason='syntax')
+        docs[0].update(reason='parser', route='syntax')
+        self.assertEqual(check(report, [line('UNMAPPED-INPUT', pre), record]), [pre, row])
+        with self.assertRaises(ValueError):
+            check(report, [line('UNMAPPED-INPUT', pre)])
+        docs[1].update(reason=None)
+        self.assertEqual(check(report, [line('UNMAPPED-INPUT', pre)]), [pre])
+        with self.assertRaises(ValueError):
+            check(report, [line('UNMAPPED-INPUT', dict(pre, reason='list'))])
+        unit.update(answer=False)
+        with self.assertRaises(ValueError):
+            check(report, [line('UNMAPPED-INPUT', pre)])
+
     def test_shape_and_coverage(self):
         for extra in ['WITNESS-UNIT {}', 'WITNESS-DIRECT []', 'WITNESS-DIRECT {"id":1,"id":1}',
                       self.rows[1], self.rows[1].replace('urn:case:1', 'urn:unknown')]:
@@ -105,7 +139,8 @@ class Witness(unittest.TestCase):
 
     def test_positive_evidence(self):
         for checker in ('CardinalBoundsCheck', 'BooleanClassCheck', 'SuccessorPathCheck',
-                        'DisjointBoundsCheck', 'NominalRelationCheck', 'FunctionalEquivalenceCheck'):
+                        'DisjointBoundsCheck', 'NominalRelationCheck', 'FunctionalEquivalenceCheck',
+                        'MembershipCheck', 'ChainAssertionCheck'):
             evidence = PREFIX + checker + '.check'
             self.assertFalse(self.change(3, evidence=evidence)['errors'])
             self.assertTrue(self.change(3, evidence=evidence, objects=2)['errors'])
@@ -134,6 +169,8 @@ class Witness(unittest.TestCase):
         self.config = ''
         self.assertTrue(self.review()['errors'])
         for changed in [dict(language='Full'), dict(support='complete'), dict(edition='2009'),
+                        dict(membership=dict(audit['CONFIG']['membership'], maxRounds=9)),
+                        dict(membership=dict(audit['CONFIG']['membership'], maxIndividuals=12)),
                         dict(booleanClass=dict(audit['CONFIG']['booleanClass'], maxAtoms=8)),
                         dict(maxAxioms=128), dict(maxPairs=18), dict(maxProposalSteps=0), dict(maxProposalTerms=2048),
                         dict(maxBits=6.0), dict(objectSizes=[True, 2, 3, 4]), dict(maxDepth=7)]:

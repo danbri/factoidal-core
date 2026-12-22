@@ -21,6 +21,8 @@ import L4Factoidal.OWL.BooleanClassCheck
 import L4Factoidal.OWL.SelfClash
 import L4Factoidal.OWL.EdgeClash
 import L4Factoidal.OWL.ObjectBoundClash
+import L4Factoidal.OWL.MembershipCheck
+import L4Factoidal.OWL.ChainAssertionCheck
 
 namespace L4Factoidal.OWL.Verification
 open Struct
@@ -44,12 +46,15 @@ inductive Evidence (xs : List Axiom) : Option (List Axiom) → Type where
   | nominalRelation {ys} (h : NominalRelationCheck.check xs ys = true) : Evidence xs (some ys)
   | functionalEquivalence {ys} (h : FunctionalEquivalenceCheck.check xs ys = true) : Evidence xs (some ys)
   | propositional {ys} (h : BooleanClassCheck.check xs ys = true) : Evidence xs (some ys)
+  | membership {ys} (h : MembershipCheck.check xs ys = true) : Evidence xs (some ys)
+  | chain {ys} (h : ChainAssertionCheck.check xs ys = true) : Evidence xs (some ys)
   | countermodel {ys} (hit : Finite.Witness xs (some ys)) : Evidence xs (some ys)
 
 variable {xs ys : List Axiom} {goal : Option (List Axiom)}
 
 def Evidence.answer : Evidence xs goal → Bool
   | .model .. | .successor .. | .path .. | .different .. | .range .. | .bounds ..
+  | .membership .. | .chain ..
   | .propositional .. | .sumBounds .. | .nominalRelation .. | .functionalEquivalence .. => true
   | .clash .. | .selfClash .. | .edgeClash .. | .boundClash .. | .countermodel ..
   | .sharedClash .. | .unionClash .. | .nominalClash .. | .separate .. => false
@@ -78,6 +83,8 @@ def Evidence.description : Evidence xs goal → String
   | .nominalRelation .. => "L4Factoidal.OWL.NominalRelationCheck.check"
   | .functionalEquivalence .. => "L4Factoidal.OWL.FunctionalEquivalenceCheck.check"
   | .propositional .. => "L4Factoidal.OWL.BooleanClassCheck.check"
+  | .membership .. => "L4Factoidal.OWL.MembershipCheck.check"
+  | .chain .. => "L4Factoidal.OWL.ChainAssertionCheck.check"
   | .countermodel .. => "L4Factoidal.OWL.Finite.countermodel"
 
 variable {V : Type} {D : DS.DatatypeMap V} (v : DS.Vocabulary D)
@@ -107,6 +114,8 @@ theorem entailment_sound (e : Evidence xs (some ys)) (scope : ∀ a ∈ ys, DS.S
   | nominalRelation h => exact iff_of_true rfl (NominalRelationCheck.sound v h)
   | functionalEquivalence h => exact iff_of_true rfl (FunctionalEquivalenceCheck.sound v h)
   | propositional h => exact iff_of_true rfl (BooleanClassCheck.sound v h)
+  | membership h => exact iff_of_true rfl (MembershipCheck.sound v h)
+  | chain h => exact iff_of_true rfl (ChainAssertionCheck.sound v h)
   | countermodel hit => exact iff_of_false Bool.false_ne_true (hit.negative v scope)
 
 /-- Search order does not change the proposition established by a
@@ -133,6 +142,8 @@ def solve (limits : Finite.Limits) (xs : List Axiom) :
     else if h : DisjointBoundsWitness.check xs ys then some (.separate h)
     else if h : NominalRelationCheck.check xs ys then some (.nominalRelation h)
     else if h : FunctionalEquivalenceCheck.check xs ys then some (.functionalEquivalence h)
+    else if h : MembershipCheck.check xs ys then some (.membership h)
+    else if h : ChainAssertionCheck.check xs ys then some (.chain h)
     else (Finite.search limits xs (some ys) <|> Finite.propose limits xs (some ys)).map .countermodel
 
 #print axioms consistency_sound

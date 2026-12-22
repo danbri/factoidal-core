@@ -138,6 +138,8 @@ private def config : Json :=
     ("booleanClass", .object [
       ("maxDepth",n BooleanClassCheck.maxDepth), ("maxAxioms",n BooleanClassCheck.maxAxioms),
       ("maxOccurrences",n BooleanClassCheck.maxOccurrences), ("maxAtoms",n BooleanClassCheck.maxAtoms)]),
+    ("membership", .object [
+      ("maxRounds",n MembershipCheck.maxRounds), ("maxIndividuals",n MembershipCheck.maxIndividuals)]),
     ("maxAxioms",n limits.maxAxioms), ("maxBits",n limits.bitBudget),
     ("maxPairs",n DisjointClauses.maxPairs),
     ("maxProposalSteps",n limits.maxProposalSteps), ("maxProposalTerms",n limits.maxProposalTerms),

@@ -24,6 +24,12 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * DirectSharedSuccessor gives conditions for sharing a witness
   between existential restrictions at the same subject.
 * DirectNominalClauses relates binary enumerations and inequalities.
+* DirectChainAssertion derives property assertions over arbitrary
+  chains, including paths through anonymous individuals.
+* DirectMembership gives sufficient conditions for a class assertion
+  under one assignment of named and anonymous individuals.
+* DirectEnumerationOverlap relates a required data assertion to
+  satisfiability after adding its negation.
 * DirectCardinalBounds relates exact, lower and upper bounds on
   qualifying object successors.
 * DirectCountermodels states how to rule out all anonymous assignments
@@ -66,10 +72,17 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   D-interpretation with facets is a separate parameter. Earlier
   consequences in RdfBased.Conditions follow from these tables.
 * RLCollection defines the LIST premise of the RL/RDF rules.
+* RedundantListTypes proves an RDFS equivalence for literal lists.
+  The graph transformation is optional and separate from OWL parsing.
 * MappingSpec relates an RDF graph to an ontology via includes,
   declarations, annotations, expression assignments and axiom matches.
   MappingFamily determines declaration scope across resolved RDF documents.
   MappingHeaderFailure rules out derivations with no admissible header.
+  MappingAssignmentFailure and MappingSimpleBody give necessary
+  assignment and axiom conditions. MappingListFailure characterises
+  absence of a Table 3 pattern, including on every residual subgraph.
+  MappingListTypeFailure excludes whole derivations when no rule can
+  consume a list type or a rest edge.
   MappingFamilySemantics relates their structural identities to DL,
   the three OWL 2 profiles and a shared Direct interpretation.
   MappingConformance specifies RDF/XML document and checker input
@@ -80,6 +93,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   in the functional-style syntax separately from ontology membership.
   ProfileIdentification relates normative documents to profile claims.
 * ConformanceSpec separates checker obligations and test validity.
+* Conformance2004 gives the earlier syntax and consistency checker
+  classes relative to OWL 1 syntax, interpretation and retrieval data.
 * ToolConformance covers publication, XSD references and recommendations
   for query answer sets. DirectQueryAnswers relates substitution to the
   model theory with a fixed answer tuple across all interpretations.
@@ -106,6 +121,9 @@ import L4Factoidal.OWL.DirectFunctionalEquivalence
 import L4Factoidal.OWL.DirectNominalRelations
 import L4Factoidal.OWL.DirectSharedSuccessor
 import L4Factoidal.OWL.DirectNominalClauses
+import L4Factoidal.OWL.DirectChainAssertion
+import L4Factoidal.OWL.DirectMembership
+import L4Factoidal.OWL.DirectEnumerationOverlap
 import L4Factoidal.OWL.DirectCardinalBounds
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.OWL.DirectEquivalenceChains
@@ -135,12 +153,18 @@ import L4Factoidal.OWL.RdfBased.FacetConsequences
 import L4Factoidal.OWL.RLCollection
 import L4Factoidal.OWL.MappingSpec
 import L4Factoidal.OWL.MappingFamily
+import L4Factoidal.OWL.RedundantListTypes
 import L4Factoidal.OWL.MappingHeaderFailure
+import L4Factoidal.OWL.MappingAssignmentFailure
+import L4Factoidal.OWL.MappingListFailure
+import L4Factoidal.OWL.MappingListTypeFailure
+import L4Factoidal.OWL.MappingSimpleBody
 import L4Factoidal.OWL.MappingFamilySemantics
 import L4Factoidal.OWL.MappingConformance
 import L4Factoidal.OWL.MappingNamed
 import L4Factoidal.OWL.ProfileIdentification
 import L4Factoidal.OWL.ConformanceSpec
+import L4Factoidal.OWL.Conformance2004
 import L4Factoidal.OWL.ToolConformance
 import L4Factoidal.OWL.DirectQueryAnswers
 import L4Factoidal.OWL.DirectSuccessorPath

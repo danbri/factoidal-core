@@ -25,6 +25,7 @@ CONFIG = dict(edition='2012', language='DL', semantics='DIRECT', syntax='RDFXML'
               support='partial', maxAxioms=512, maxBits=6, maxAssignments=256,
               maxPairs=12, maxProposalSteps=128, maxProposalTerms=16384,
               maxDepth=6, maxChainLength=64, objectSizes=[1, 2, 3, 4],
+              membership=dict(maxRounds=8, maxIndividuals=64),
               booleanClass=dict(maxDepth=8, maxAxioms=128, maxOccurrences=128, maxAtoms=11))
 MODEL = PREFIX + 'Finite.model'
 COUNTERMODEL = PREFIX + 'Finite.countermodel'
@@ -38,6 +39,8 @@ EVIDENCE = {
     PREFIX + 'UnionClash.check': (CONSISTENCY, False),
     PREFIX + 'NominalClauseClash.check': (CONSISTENCY, False),
     PREFIX + 'ImpliedClash.check': (CONSISTENCY, False),
+    PREFIX + 'MembershipCheck.check': (ENTAILMENT, True),
+    PREFIX + 'ChainAssertionCheck.check': (ENTAILMENT, True),
     PREFIX + 'DifferentCheck.check': (ENTAILMENT, True),
     PREFIX + 'RangeCheck.check': (ENTAILMENT, True),
     PREFIX + 'DisjointBoundsCheck.check': (ENTAILMENT, True),
@@ -88,7 +91,7 @@ def _summary(suffix, score):
             '(out of {total})').format(**score)
 
 
-def reconcile_witness(census, log_text, directory=DEFAULT, strict=False):
+def reconcile_witness(census, log_text, directory=DEFAULT, strict=False, input_log=None):
     prior = FAMILY['reconcile_family'](census, log_text, directory)
     errors = list(prior['errors'])
     expected = {(u['iri'], u['type']): u for u in prior['units']}
@@ -164,11 +167,14 @@ def reconcile_witness(census, log_text, directory=DEFAULT, strict=False):
     unresolved = Counter('reasoning' if u['mapped'] else 'input' for u in units
                          if u['outcome'] == 'unknown')
     by_map = Counter(u['requiredMap'] for u in units if u['outcome'] == 'correct')
-    return dict(config=configs[0] if len(configs) == 1 else None,
+    report = dict(config=configs[0] if len(configs) == 1 else None,
                 units=units, mapped=sum(u['mapped'] for u in units), all=total, approved=approved,
                 byTask=task_scores, byProfileLabel=labels, unknownByStage=dict(unresolved),
                 correctByRequiredMap=dict(by_map), gains=gains, disagreements=disagreements,
                 errors=errors)
+    if input_log is not None and not errors:
+        report['inputFindings'] = reconcile_inputs(report, input_log, prior['documents'])
+    return report
 
 
 # The dated table is a regression record. It never supplies answers
@@ -207,9 +213,55 @@ def preserve(report, stream):
         raise ValueError(f'Missing {len(remaining)} review rows')
 
 
+# This stream is observational. It can explain unavailable input but
+# cannot supply an answer or change the score of a reasoning task.
+INPUT_REASONS = frozenset(('syntax', 'missingHeader', 'ambiguousHeader', 'importHeader',
+                           'assignment', 'blankNode', 'listNoSequence', 'list'))
+
+
+def reconcile_inputs(report, lines, documents):
+    # Both documents of an entailment test can fail. Check each role
+    # separately, even when the family score names only the first one.
+    docs = {(d['iri'], d['role']): d for d in documents}
+    missing = {}
+    goals = {'PositiveEntailmentTest': 'conclusion', 'NegativeEntailmentTest': 'nonConclusion'}
+    for u in report['units']:
+        if u['mapped'] or u['evidence'] == 'no normative RDF/XML':
+            continue
+        if u['answer'] is not None or u['outcome'] != 'unknown':
+            raise ValueError('Unavailable input received a reasoning result')
+        roles = ['premise']
+        if u['type'] in goals:
+            roles.append(goals[u['type']])
+        unavailable = [docs[u['iri'], role] for role in roles if docs[u['iri'], role]['reason'] is not None]
+        if not unavailable:
+            raise ValueError(f"No unavailable document for {u['id']}")
+        for d in unavailable:
+            missing[u['iri'], u['type'], d['role']] = (u['id'], d['route'] == 'syntax')
+
+    findings = []
+    for line in lines:
+        if not line.startswith('UNMAPPED-INPUT '):
+            continue
+        row = json.loads(line.partition(' ')[2], object_pairs_hook=CATALOGUE['_unique_fields'])
+        if (not isinstance(row, dict) or row.keys() != {'iri', 'id', 'type', 'role', 'reason'}
+                or not all(isinstance(s, str) for s in row.values())
+                or row['reason'] not in INPUT_REASONS):
+            raise ValueError('Malformed input diagnostic')
+        key = row['iri'], row['type'], row['role']
+        if missing.pop(key, None) != (row['id'], row['reason'] == 'syntax'):
+            raise ValueError(f'Unexpected, duplicate or mismatched input diagnostic for {key}')
+        findings.append(row)
+    if missing:
+        raise ValueError(f'Missing input diagnostics for {sorted(missing)}')
+    return findings
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--log', type=argparse.FileType('r', encoding='utf-8'), required=True)
+    parser.add_argument('--input-log', type=argparse.FileType('r', encoding='utf-8'),
+                        help='require a diagnostic for every unmapped normative RDF/XML task')
     parser.add_argument('--strict', action='store_true')
     parser.add_argument('--min-correct', type=int, default=0, help='minimum matches over all tasks')
     parser.add_argument('--min-approved', type=int, default=0, help='minimum matches on Approved tasks')
@@ -220,7 +272,8 @@ def main():
     fmt.add_argument('--tsv', action='store_true', help='write one row per task after validation')
     args = parser.parse_args()
     try:
-        report = reconcile_witness(CATALOGUE['audit'](DEFAULT), args.log.read(), strict=args.strict)
+        report = reconcile_witness(CATALOGUE['audit'](DEFAULT), args.log.read(), strict=args.strict,
+                                   input_log=args.input_log)
         if args.preserve and not report['errors']:
             preserve(report, args.preserve)
     except (ET.ParseError, OSError, KeyError, ValueError, csv.Error) as exc:
@@ -238,6 +291,11 @@ def main():
         elif not args.tsv and 'units' in report:
             print(f"Checked {len(report['units'])} witness Direct DL results against all.rdf, "
                   f"{len(report['gains'])} new matches, disagreements {len(report['disagreements'])}")
+            if 'inputFindings' in report:
+                rows = report['inputFindings']
+                tasks = {(r['iri'], r['type']) for r in rows}
+                counts = Counter(reason for _, _, reason in {(r['iri'], r['role'], r['reason']) for r in rows})
+                print(f"Unmapped RDF/XML inputs affecting {len(tasks)} tasks by document {dict(sorted(counts.items()))}")
             for u in report['disagreements']:
                 print(f"DISAGREEMENT {u['id']} {u['type']} expected {u['expected']}, "
                       f"got {u['answer']} with {u['evidence']}")

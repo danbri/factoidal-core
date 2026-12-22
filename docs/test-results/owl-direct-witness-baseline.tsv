@@ -240,21 +240,21 @@ WebOnt-description-logic-109	InconsistencyTest	Approved	False	False	correct	True
 WebOnt-description-logic-110	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D110
 WebOnt-description-logic-111	InconsistencyTest	Approved	False		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D111
 WebOnt-description-logic-201	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D201
-WebOnt-description-logic-201	PositiveEntailmentTest	Approved	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D201
+WebOnt-description-logic-201	PositiveEntailmentTest	Approved	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D201
 WebOnt-description-logic-202	ConsistencyTest	Extracredit	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D202
-WebOnt-description-logic-202	PositiveEntailmentTest	Extracredit	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D202
+WebOnt-description-logic-202	PositiveEntailmentTest	Extracredit	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D202
 WebOnt-description-logic-203	ConsistencyTest	Extracredit	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D203
-WebOnt-description-logic-203	PositiveEntailmentTest	Extracredit	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D203
+WebOnt-description-logic-203	PositiveEntailmentTest	Extracredit	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D203
 WebOnt-description-logic-204	ConsistencyTest	Extracredit	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D204
-WebOnt-description-logic-204	PositiveEntailmentTest	Extracredit	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D204
+WebOnt-description-logic-204	PositiveEntailmentTest	Extracredit	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D204
 WebOnt-description-logic-205	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D205
-WebOnt-description-logic-205	PositiveEntailmentTest	Approved	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D205
+WebOnt-description-logic-205	PositiveEntailmentTest	Approved	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D205
 WebOnt-description-logic-206	ConsistencyTest	Extracredit	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206
-WebOnt-description-logic-206	PositiveEntailmentTest	Extracredit	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206
+WebOnt-description-logic-206	PositiveEntailmentTest	Extracredit	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206
 WebOnt-description-logic-207	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D207
 WebOnt-description-logic-207	PositiveEntailmentTest	Approved	True	True	correct	True	BooleanClassCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D207
 WebOnt-description-logic-208	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D208
-WebOnt-description-logic-208	PositiveEntailmentTest	Approved	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D208
+WebOnt-description-logic-208	PositiveEntailmentTest	Approved	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D208
 WebOnt-description-logic-209	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D209
 WebOnt-description-logic-209	NegativeEntailmentTest	Approved	False		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D209
 WebOnt-description-logic-501	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D501
@@ -296,17 +296,17 @@ WebOnt-description-logic-644	InconsistencyTest	Approved	False	False	correct	True
 WebOnt-description-logic-646	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D646
 WebOnt-description-logic-650	InconsistencyTest	Approved	False		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D650
 WebOnt-description-logic-661	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D661
-WebOnt-description-logic-661	PositiveEntailmentTest	Approved	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D661
+WebOnt-description-logic-661	PositiveEntailmentTest	Approved	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D661
 WebOnt-description-logic-662	ConsistencyTest	Extracredit	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D662
-WebOnt-description-logic-662	PositiveEntailmentTest	Extracredit	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D662
+WebOnt-description-logic-662	PositiveEntailmentTest	Extracredit	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D662
 WebOnt-description-logic-663	ConsistencyTest	Extracredit	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D663
 WebOnt-description-logic-663	PositiveEntailmentTest	Extracredit	True		unknown	False	goal outside mapping fragment			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D663
 WebOnt-description-logic-664	ConsistencyTest	Extracredit	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D664
-WebOnt-description-logic-664	PositiveEntailmentTest	Extracredit	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D664
+WebOnt-description-logic-664	PositiveEntailmentTest	Extracredit	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D664
 WebOnt-description-logic-665	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D665
-WebOnt-description-logic-665	PositiveEntailmentTest	Approved	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D665
+WebOnt-description-logic-665	PositiveEntailmentTest	Approved	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D665
 WebOnt-description-logic-667	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D667
-WebOnt-description-logic-667	PositiveEntailmentTest	Approved	True		unknown	True	unknown			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D667
+WebOnt-description-logic-667	PositiveEntailmentTest	Approved	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D667
 WebOnt-description-logic-901	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D901
 WebOnt-description-logic-901	PositiveEntailmentTest	Approved	True	True	correct	True	DisjointBoundsCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D901
 WebOnt-description-logic-902	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D902

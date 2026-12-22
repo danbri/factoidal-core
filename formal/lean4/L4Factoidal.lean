@@ -826,6 +826,15 @@ import L4Factoidal.OWL.FiniteProposalTests
 import L4Factoidal.OWL.SharedSuccessorClashTests
 import L4Factoidal.OWL.UnionClashTests
 import L4Factoidal.OWL.NominalClauseClashTests
+import L4Factoidal.OWL.MappingAssignmentFailureTests
+import L4Factoidal.OWL.MappingListFailureTests
+import L4Factoidal.OWL.MappingSimpleBodyTests
+import L4Factoidal.OWL.RedundantListTypesTests
+import L4Factoidal.OWL.ChainAssertionCheckTests
+import L4Factoidal.OWL.EnumerationOverlapCheckTests
+import L4Factoidal.OWL.MembershipCheckTests
+import L4Factoidal.OWL.MappingListTypeFailureTests
+import L4Factoidal.OWL.Conformance2004Tests
 import L4Factoidal.OWL.CardinalBoundsCheckTests
 import L4Factoidal.OWL.BooleanClassCheckTests
 import L4Factoidal.OWL.IntegerRangeCheckTests
