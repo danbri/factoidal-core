@@ -118,6 +118,7 @@ run_cmd do
     `L4Factoidal.OWL.RdfBased.SharedRestriction,
     `L4Factoidal.OWL.RdfBased.Names,
     `L4Factoidal.OWL.RdfBased.Generalized,
+    `L4Factoidal.OWL.RdfBased.Comprehension,
     `L4Factoidal.OWL.RdfBased.NegativeInfinity,
     `L4Factoidal.OWL.RdfBased.Rdf2004,
     `L4Factoidal.OWL.RdfBased.DatatypeMaps, `L4Factoidal.OWL.RdfBased.FacetConsequences,

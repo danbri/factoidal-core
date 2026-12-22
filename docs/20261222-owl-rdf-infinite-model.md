@@ -1,5 +1,9 @@
 # An infinite model for OWL 2 RDF-Based Semantics
 
+The [extension to fresh names](20261222-owl-rdf-name-models.md)
+uses this interpretation to exhibit models and countermodels for
+resource graphs and to test claims about the existence of lists.
+
 Lean checks two independent results about the [2012 Recommendation](https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/).
 
 1. The identity and negative assertion conditions already force

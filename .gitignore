@@ -139,6 +139,8 @@ npm/factoidal/node_modules/
 !/docs/test-results/owl-direct-witness-baseline.tsv
 !/docs/test-results/owl-probe-20261222.json
 !/docs/test-results/owl-rdf-rule-transfer.tsv
+!/docs/test-results/owl-rdf-example-models.tsv
+!/docs/test-results/owl-rdf-first-omission.tsv
 !/docs/test-results/perf-quadstore-baseline.json
 !/docs/test-results/perf-quadstore-baseline.fragment.html
 !/docs/test-results/ukparliament-bench.json

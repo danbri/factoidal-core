@@ -15,7 +15,8 @@ and labelled scores from --profile-id all.rdf.
 Use --structural-log PATH to check the independent Functional-Style Syntax
 run by case IRI and task. Use --mapping-log PATH to check the standalone
 RDF/XML readers and mapped Direct DL results. Use --rdf-rule-table PATH
-for the RDF-Based resource evidence TSV. Use - for standard input.
+for the RDF-Based resource evidence TSV, or --rdf-example-table PATH
+for model witnesses under substitute meanings. Use - for standard input.
 """
 import argparse
 import json
@@ -477,14 +478,22 @@ def _certificates():
     return general, conditional, certificates
 
 
-def reconcile_rdf_rules(census, table):
+def reconcile_rdf_rules(census, table, *, examples=False):
     """Check task identity, outcome polarity and syntax against the independent census."""
     expected = {(iri, task): c for iri, c in census['cases'].items()
                 if 'RDF-BASED' in c['semantics'] for task in c['units']}
+    label = 'example' if examples else 'correct'
     allowed = {
+        'ConsistencyTest': {'example model'},
+        'NegativeEntailmentTest': {'example countermodel'},
+    } if examples else {
         'PositiveEntailmentTest': {'shared restriction', 'resource rules', 'implication'},
         'InconsistencyTest': {'universal enumeration', 'RL clash', 'impossible body'},
     }
+    contrary = {
+        'InconsistencyTest': {'example model'},
+        'PositiveEntailmentTest': {'example countermodel'},
+    } if examples else {}
     unknown = {'no evidence', 'no normative RDF/XML', 'import context', 'non-resource term',
                'missing premise', 'premise parse', 'missing target', 'target parse'}
     errors, units, seen = list(census['errors']), [], set()
@@ -509,13 +518,16 @@ def reconcile_rdf_rules(census, table):
         if ('RDFXML' not in case['normativeSyntax']) != (evidence == 'no normative RDF/XML'):
             errors.append(f'Wrong RDF/XML availability for {key}')
         valid = (outcome == 'unknown' and evidence in unknown or
-                 outcome == 'correct' and evidence in allowed.get(task, ()))
+                 outcome == label and evidence in allowed.get(task, ()) or
+                 outcome == 'disagreement' and evidence in contrary.get(task, ()))
         if not valid:
             errors.append(f'Invalid RDF-Based outcome or evidence for {key}')
         units.append(dict(zip(header.split('\t'), fields)))
     for key in sorted(expected.keys() - seen):
         errors.append(f'Missing RDF-Based unit {key}')
-    return dict(errors=errors, units=units, rdfEvidence=Counter(u['evidence'] for u in units))
+    return dict(errors=errors, units=units, exampleMap=examples,
+                rdfEvidence=Counter(u['evidence'] for u in units),
+                rdfOutcomes=Counter(u['outcome'] for u in units))
 
 
 def reconcile_structural(census, log_text):
@@ -881,6 +893,7 @@ def main():
     logs.add_argument('--structural-log', type=argparse.FileType('r', encoding='utf-8'))
     logs.add_argument('--mapping-log', type=argparse.FileType('r', encoding='utf-8'))
     logs.add_argument('--rdf-rule-table', type=argparse.FileType('r', encoding='utf-8'))
+    logs.add_argument('--rdf-example-table', type=argparse.FileType('r', encoding='utf-8'))
     args = parser.parse_args()
     try:
         report = audit(args.dir)
@@ -890,6 +903,8 @@ def main():
             report = reconcile_mapping(report, args.mapping_log.read(), args.dir)
         elif args.rdf_rule_table:
             report = reconcile_rdf_rules(report, args.rdf_rule_table.read())
+        elif args.rdf_example_table:
+            report = reconcile_rdf_rules(report, args.rdf_example_table.read(), examples=True)
     except (ET.ParseError, OSError, ValueError, KeyError) as exc:
         report = {'errors': [str(exc)]}
     if args.json:
@@ -898,7 +913,15 @@ def main():
         summary(report)
     elif 'units' in report:
         if 'rdfEvidence' in report:
-            print(f"Checked {len(report['units'])} RDF-Based results against all.rdf")
+            scope = 'example map' if report['exampleMap'] else 'rule'
+            print(f"Checked {len(report['units'])} RDF-Based {scope} results against all.rdf")
+            if report['exampleMap']:
+                print(f"Substitute datatype map only, {report['rdfOutcomes']['example']} matches, "
+                      f"{report['rdfOutcomes']['disagreement']} disagreements, "
+                      f"{report['rdfOutcomes']['unknown']} unknown")
+                for u in report['units']:
+                    if u['outcome'] == 'disagreement':
+                        print(f"  {u['status']} {u['id']} {u['type']} ({u['evidence']})")
         elif 'documents' in report:
             print(f"Checked {len(report['documents'])} RDF/XML documents and "
                   f"{len(report['units'])} Direct DL results against all.rdf")

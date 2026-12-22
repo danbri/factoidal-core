@@ -7,6 +7,7 @@ import tempfile
 import runpy
 import subprocess
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 gate = runpy.run_path(str(Path(__file__).with_name('check-owl-compatibility.py')))
@@ -82,6 +83,74 @@ class RdfRuleCatalogue(unittest.TestCase):
                 fields[index] = value
                 lines[n] = '\t'.join(fields)
                 self.assertTrue(self.review(lines)['errors'])
+
+    def test_paired_expectations(self):
+        folder = Path(__file__).resolve().parents[1] / 'docs/test-results'
+        lines = (folder / 'owl-rdf-first-omission.tsv').read_text(encoding='utf-8').splitlines()
+        self.assertEqual(lines[0], 'id\tstatus\tiri')
+        pairs = [line.split('\t') for line in lines[1:]]
+        iris = {iri for _, _, iri in pairs}
+        self.assertEqual(len(pairs), len(iris))
+        self.assertEqual(len(iris), 8)
+        self.assertEqual(sum(status == 'Approved' for _, status, _ in pairs), 3)
+        units = self.review(self.lines)['units']
+        for ident, status, iri in pairs:
+            case = self.census['cases'][iri]
+            self.assertEqual((ident, [status]), (case['id'], case['status']))
+            self.assertIn('RDF-BASED', case['semantics'])
+            self.assertIn('RDFXML', case['normativeSyntax'])
+            for task in ('ConsistencyTest', 'PositiveEntailmentTest'):
+                self.assertIn(task, case['units'])
+                self.assertEqual([u['outcome'] for u in units
+                                  if u['iri'] == iri and u['type'] == task], ['unknown'])
+        examples = (folder / 'owl-rdf-example-models.tsv').read_text(encoding='utf-8')
+        results = audit['reconcile_rdf_rules'](self.census, examples, examples=True)
+        disagreements = {u['iri'] for u in results['units'] if u['outcome'] == 'disagreement'}
+        self.assertLess(disagreements, iris)
+
+        # Cross-check these particular documents independently. This is
+        # an XML syntax check for the two list spellings in the fixtures.
+        # The separate Lean theorems handle the semantic argument.
+        rdf, test = audit['R'], audit['T']
+
+        def has_list(source):
+            doc = ET.fromstring(source)
+            return any(node.tag == rdf + 'first' or
+                       (node.get(rdf + 'parseType') == 'Collection' and len(node))
+                       for node in doc.iter())
+
+        candidates = set()
+        for element in ET.parse(audit['DEFAULT'] / 'all.rdf').getroot():
+            iri = element.get(rdf + 'about')
+            case = self.census['cases'].get(iri)
+            if not case or 'RDF-BASED' not in case['semantics'] or 'RDFXML' not in case['normativeSyntax']:
+                continue
+            if not {'ConsistencyTest', 'PositiveEntailmentTest'}.issubset(case['units']):
+                continue
+            premise = element.findtext(test + 'rdfXmlPremiseOntology')
+            conclusion = element.findtext(test + 'rdfXmlConclusionOntology')
+            if not has_list(premise) and has_list(conclusion):
+                candidates.add(iri)
+        self.assertEqual(candidates, iris)
+
+    def test_example_map_is_separate(self):
+        path = Path(__file__).resolve().parents[1] / 'docs/test-results/owl-rdf-example-models.tsv'
+        table = path.read_text(encoding='utf-8')
+        review = audit['reconcile_rdf_rules']
+        examples = review(self.census, table, examples=True)
+        self.assertEqual(examples['errors'], [])
+        self.assertEqual(examples['rdfOutcomes'], dict(example=76, disagreement=4, unknown=619))
+        self.assertEqual(examples['rdfEvidence']['example model'], 74)
+        self.assertEqual(examples['rdfEvidence']['example countermodel'], 6)
+        self.assertTrue(review(self.census, table)['errors'])
+        self.assertTrue(review(self.census, '\n'.join(self.lines), examples=True)['errors'])
+        for forged in [table.replace('\texample\t', '\tcorrect\t', 1),
+                       table.replace('\tdisagreement\t', '\texample\t', 1),
+                       table.replace('\tdisagreement\texample countermodel\t',
+                                     '\tdisagreement\texample model\t', 1),
+                       table.replace('\texample\t', '\tdisagreement\t', 1),
+                       table.replace('\texample model\t', '\texample countermodel\t', 1)]:
+            self.assertTrue(review(self.census, forged, examples=True)['errors'])
 
     def test_unknown_cannot_become_proof(self):
         for task in ('ConsistencyTest', 'NegativeEntailmentTest'):

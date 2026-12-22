@@ -1,5 +1,12 @@
 # Independent specifications and their clients, 22 December 2026
 
+The [list existence review](20261222-owl-rdf-name-models.md)
+adds the separate informative predicates of OWL 2 RDF-Based
+Semantics §§8.1–8.3. The inventory now contains 204 independent
+modules. None of the model construction, graph search, fixtures
+or catalogue replay enters the specification. The previous 59
+import exceptions are unchanged.
+
 [SPARQL MINUS](20261222-sparql-minus.md) brings the independent
 inventory to 156. Only the relation on solution multisets enters the
 specification. The proofs about the two implementations import it.

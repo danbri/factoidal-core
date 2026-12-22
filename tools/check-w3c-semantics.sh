@@ -252,6 +252,11 @@ targets=(
   L4Factoidal.OWL.RdfBased.LegacyTransferTests
   L4Factoidal.OWL.RdfBased.ResourceClashTests
   L4Factoidal.OWL.RdfBased.ResourceLawTests
+  L4Factoidal.OWL.RdfBased.AliasExampleTests
+  L4Factoidal.OWL.RdfBased.ComprehensionTests
+  L4Factoidal.OWL.RdfBased.FirstOmissionTests
+  L4Factoidal.OWL.RdfBased.FirstOmissionLiteralTests
+  Harness.OwlRdfReplay
   L4Factoidal.OWL.RdfBased.EnumerationCheckTests
   L4Factoidal.OWL.RdfBased.NegativeInfinityTests
   L4Factoidal.OWL.RdfBased.Model.Tests
@@ -299,7 +304,21 @@ fi
 grep -v $'^ROW\t' <<<"$rdf_rules"
 grep $'^ROW\t' <<<"$rdf_rules" | cut -f2- |
   diff -u ../../docs/test-results/owl-rdf-rule-transfer.tsv -
+# Preserve both tasks in the ordinary table. Pin paired conflicts separately.
+{ printf 'id\tstatus\tiri\n'; grep $'^PAIR\t' <<<"$rdf_rules" | cut -f2-; } |
+  diff -u ../../docs/test-results/owl-rdf-first-omission.tsv -
 python3 ../../tools/owl-catalogue-audit.py --rdf-rule-table ../../docs/test-results/owl-rdf-rule-transfer.tsv
+
+# Deliberately separate results under substitute datatype meanings.
+if ! rdf_examples=$(lake env lean Harness/OwlRdfModelReview.lean); then
+  printf '%s\n' "$rdf_examples" >&2
+  exit 1
+fi
+grep -v $'^ROW\t' <<<"$rdf_examples"
+grep $'^ROW\t' <<<"$rdf_examples" | cut -f2- |
+  diff -u ../../docs/test-results/owl-rdf-example-models.tsv -
+python3 ../../tools/owl-catalogue-audit.py --rdf-example-table ../../docs/test-results/owl-rdf-example-models.tsv
+python3 ../../tools/test-owl-catalogue-audit.py RdfRuleCatalogue
 
 lake env lean Harness/OwlDirectModelReview.lean
 

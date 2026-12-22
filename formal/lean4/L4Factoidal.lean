@@ -322,6 +322,10 @@ import L4Factoidal.OWL.RdfBased.GeneralizedTests
 import L4Factoidal.OWL.RdfBased.LegacyTransferTests
 import L4Factoidal.OWL.RdfBased.ResourceClashTests
 import L4Factoidal.OWL.RdfBased.ResourceLawTests
+import L4Factoidal.OWL.RdfBased.AliasExampleTests
+import L4Factoidal.OWL.RdfBased.ComprehensionTests
+import L4Factoidal.OWL.RdfBased.FirstOmissionTests
+import L4Factoidal.OWL.RdfBased.FirstOmissionLiteralTests
 import L4Factoidal.OWL.RdfBased.EnumerationCheckTests
 import L4Factoidal.OWL.RdfBased.NegativeInfinityTests
 import L4Factoidal.OWL.RdfBased.Model.Tests

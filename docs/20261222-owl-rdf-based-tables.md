@@ -7,6 +7,10 @@ The [RDF 2004 model and errata review](20261222-rdf-2004-owl-models.md)
 now supplies the RDF, RDFS and datatype interpretation conditions for
 these tables. Full conformance remains open.
 
+The [first three informative comprehension tables](20261222-owl-rdf-name-models.md)
+state additional hypotheses. Their consequences are tested separately.
+They do not enter Definition 4.2 or the normative semantic tables.
+
 The distinction matters for the [previous compatibility results](20261222-owl-compatibility.md).
 The older [RDF-Based rule assumptions](../formal/lean4/L4Factoidal/OWL/RdfBased/Spec.lean)
 are a separate set of hypotheses used by executable procedures.

@@ -18,6 +18,16 @@ unresolved, including every consistency and negative entailment task.
 Its proofs apply with or without tuple support. The Direct and
 RDF-Based selections overlap and use different semantics.
 
+A [separate check of eight paired expectations](20261222-owl-rdf-name-models.md)
+found three Approved cases, four Proposed cases and one Extracredit
+case with incompatible answers under the formalised normative
+RDF-Based semantics.
+This holds at any fixed map with just the standard datatype names.
+The conflict concerns the existence of nonempty RDF lists. All sixteen
+individual results remain unknown. An example run with substitute
+datatype meanings has its own 699-row report. None of its 76 matches
+or four disagreements changes the standard scores.
+
 ## Earlier results
 
 The [comparison of normative syntaxes](20261222-owl-syntax-alignment.md)

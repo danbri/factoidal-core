@@ -172,12 +172,17 @@ run the RL saturation engine or balanced refutation. The
 [Direct DL scores](20261222-owl-direct-coverage.md) have different
 hypotheses and may overlap these cases. They cannot be added together.
 
+A [separate review of list existence](20261222-owl-rdf-name-models.md)
+checks paired expectations on the same input graphs. A conflict between
+two expectations gives no answer to either individual task. The
+example model report has its own table and a substitute datatype map.
+
 ## Reproduction
 
 From `formal/lean4` run
 
 ```sh
-lake build L4Factoidal.SemanticsImports Harness.OwlCatalogue Harness.OwlProbe \
+lake build L4Factoidal.SemanticsImports Harness.OwlRdfReplay Harness.OwlProbe \
   L4Factoidal.OWL.RdfBased.Tests L4Factoidal.OWL.RdfBased.BalancedTests \
   L4Factoidal.OWL.RdfBased.LegacyTransferTests \
   L4Factoidal.OWL.RdfBased.EnumerationCheckTests \

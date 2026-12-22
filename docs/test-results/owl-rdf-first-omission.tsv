@@ -1,0 +1,9 @@
+id	status	iri
+WebOnt-Class-006	Proposed	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D006
+WebOnt-I5.24-002	Proposed	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D002
+WebOnt-I5.5-005	Approved	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D005
+WebOnt-Restriction-006	Proposed	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D006
+WebOnt-description-logic-901	Approved	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D901
+WebOnt-description-logic-903	Extracredit	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D903
+WebOnt-equivalentClass-006	Approved	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D006
+WebOnt-equivalentClass-007	Proposed	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D007
