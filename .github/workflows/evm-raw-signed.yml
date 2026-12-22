@@ -75,6 +75,13 @@ jobs:
           set -euo pipefail
           npm ci --prefix scripts/differential --ignore-scripts --no-audit --no-fund
           node scripts/witness/raw-signed-lists.mjs .lake/build/bin/evm-raw-signed .lake/build/bin/evm-transaction-list | tee .lake/signed-evidence/differential.json
+      - name: Check native raw transport and envelope-size boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          ulimit -v 4194304
+          git hash-object scripts/witness/native_transport_subset.py scripts/witness/pinned_process.py
+          python3 scripts/witness/native_transport_subset.py .lake/build/bin/evm-raw-signed .lake/signed-evidence/SHA256SUMS | tee .lake/signed-evidence/raw-transport.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
