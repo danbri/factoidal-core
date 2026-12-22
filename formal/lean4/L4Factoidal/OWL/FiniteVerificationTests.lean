@@ -48,6 +48,16 @@ private def unqualified := Axiom.classAssertion []
 #guard answer [.declaration [] .objectProperty a, atI,
   .negativeObjectPropertyAssertion [] (.prop a) (.named i) (.named i)] == some (true,some 1)
 
+-- Without bit enumeration, the seeded singleton can still account for
+-- a nominal, class inclusion and a property with the same IRI.
+private def seeded : List Axiom :=
+  [.equivalentClasses [] [.oneOf [.named i],.cls a],.subClassOf [] (.cls a) (.cls b),
+   .negativeObjectPropertyAssertion [] (.prop a) (.named i) (.named i)]
+#guard answer seeded none {maxBits := 0} == some (true,some 1)
+#guard answer seeded.reverse none {maxBits := 0} == some (true,some 1)
+#guard (Finite.search {maxBits := 0}
+  (.classAssertion [] (.complement (.cls b)) (.named i) :: seeded) none).isNone
+
 -- Every supplied witness can be checked without the producer.
 private def one : Finite.Model 0 := {}
 private def two : Finite.Model 1 where

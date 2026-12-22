@@ -119,6 +119,29 @@ private def single (f : EntityKind × WfIri → Bool) : Model 0 where
   edges p _ _ := f (.objectProperty,p)
   dataAt d _ := f (.dataProperty,d)
 
+/-- Seed a singleton from class assertions and nonempty nominals, then
+try a few rounds of named class inclusions. The verifier still checks
+the entire premise, including all complex expressions and properties.
+A property sharing an IRI with a class gets its own proposal. -/
+private def seeded (xs : List Axiom) : Model 0 :=
+  let facts := xs.flatMap fun
+    | .classAssertion _ c _ => className c
+    | .objectPropertyAssertion _ p _ _ => propName p
+    | .dataPropertyAssertion _ p _ _ => [(.dataProperty,p)]
+    | _ => []
+  let grow := fun (known : List (EntityKind × WfIri)) =>
+    let holds : ClassExpr → Bool
+      | .cls c => c == DS.thing || known.contains (.cls,c)
+      | .oneOf is => !is.isEmpty
+      | _ => false
+    let extra := xs.flatMap fun
+      | .subClassOf _ a b => if holds a then className b else []
+      | .equivalentClasses _ cs => if cs.any holds then cs.flatMap className else []
+      | _ => []
+    (known ++ extra).eraseDups
+  let known := grow (grow (grow facts))
+  single (known.contains ·)
+
 private def singleton (cfg : Limits) (xs : List Axiom) (goal : Option (List Axiom))
     (dims : List (EntityKind × WfIri)) : Option (Witness xs goal) :=
   let trial := fun m : Model 0 => verify xs goal cfg.maxAssignments m
@@ -188,6 +211,7 @@ def search (cfg : Limits) (xs : List Axiom) (goal : Option (List Axiom)) :
   else
     let dims := ((all.flatMap Search.symbols).filter Search.dimension).eraseDups
     Search.singleton cfg xs goal dims <|>
+      verify xs goal cfg.maxAssignments (Search.seeded xs) <|>
       if all.all (Search.within (min cfg.maxDepth 6) cfg.maxChainLength) then
         let is := Search.distinctNames (all.flatMap Search.individuals)
         ([1,2,3] : List Nat).findSome? (Search.several cfg xs goal is)

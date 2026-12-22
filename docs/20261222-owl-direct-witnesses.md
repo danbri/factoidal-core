@@ -54,8 +54,12 @@ least one supported axiom must fail under each conclusion assignment.
 `Finite.verify` checks a supplied candidate independently of
 `Finite.search`. The latter tries one to four objects, with default
 limits of 128 input axioms, six varying bits on a singleton and 256
-conclusion assignments. It bounds nested quantifiers, cardinalities and
-property chains on larger candidates. These limits apply to the producer.
+conclusion assignments. An additional singleton proposal starts with
+assertions and nonempty nominals, then propagates named class membership
+through three rounds of inclusions and equivalences. Even if this misses
+a longer chain, the verifier still checks every axiom.
+On larger candidates the defaults allow six nested object quantifiers or
+cardinalities and property chains of length 64. These limits apply to the producer.
 There is no general finite model assumption or wall clock guarantee.
 
 `Verification.solve` can also return proofs from `ImpliedClash`,
@@ -89,7 +93,7 @@ the result. In its absence a normal search can be inconclusive.
 
 ## Checks
 
-The nine new Lean test modules contain 242 executable assertions,
+The nine new Lean test modules contain 245 executable assertions,
 including budget exhaustion, inverse properties, keys, anonymous
 individuals, duplicate axioms and negative controls. From `formal/lean4` run
 
