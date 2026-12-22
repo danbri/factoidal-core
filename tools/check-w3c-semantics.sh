@@ -128,6 +128,7 @@ targets=(
   L4Factoidal.OWL.RangeCheckTests
   L4Factoidal.OWL.DifferentCheckTests
   L4Factoidal.OWL.MappingVerification
+  L4Factoidal.OWL.VerifiedDirectTests
   L4Factoidal.OWL.MappingAnnotationAssertionTests
   L4Factoidal.OWL.MappingAnnotationTests
   L4Factoidal.OWL.MappingApartTests

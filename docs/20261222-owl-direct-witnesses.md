@@ -78,14 +78,23 @@ The `consistency_context` and `entailment_context` corollaries use
 of scope for all its logical axioms. DL and profile classification still
 need the individual source documents.
 
+`Mapping.Resolve.Verified.check` combines the preceding family checker
+with this additional source of evidence. `Report.retains` proves that it
+keeps every prior definite answer and its provenance. `consistency` and
+`entailment` in the same namespace prove the response meets the OWL 2
+[Conformance §2.2.1](https://www.w3.org/TR/2012/REC-owl2-conformance-20121211/)
+obligations for a shared context and the recorded datatype assumptions.
+The caller records any failure. A recorded failure takes precedence over
+the result. In its absence a normal search can be inconclusive.
+
 ## Checks
 
-The eight new Lean test modules contain 225 executable assertions,
+The nine new Lean test modules contain 242 executable assertions,
 including budget exhaustion, inverse properties, keys, anonymous
 individuals, duplicate axioms and negative controls. From `formal/lean4` run
 
 ```sh
-lake build L4Factoidal.OWL.MappingVerification
+lake build L4Factoidal.OWL.MappingVerification L4Factoidal.OWL.VerifiedDirectTests
 lake build L4Factoidal.OWL.FiniteExpressionsTests L4Factoidal.OWL.FiniteRelationsTests \
   L4Factoidal.OWL.FiniteClassesTests L4Factoidal.OWL.FiniteCheckTests \
   L4Factoidal.OWL.FiniteVerificationTests L4Factoidal.OWL.ImpliedClashTests \

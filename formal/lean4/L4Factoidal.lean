@@ -813,6 +813,7 @@ import L4Factoidal.OWL.ImpliedClashTests
 import L4Factoidal.OWL.RangeCheckTests
 import L4Factoidal.OWL.DifferentCheckTests
 import L4Factoidal.OWL.MappingVerification
+import L4Factoidal.OWL.VerifiedDirectTests
 import L4Factoidal.OWL.MappingAnnotationAssertionTests
 import L4Factoidal.OWL.MappingAnnotationTests
 import L4Factoidal.OWL.MappingApartTests
