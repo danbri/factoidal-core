@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Reproduce the finite proposal in OWL/RdfBased/Model/Matrix.lean.
+
+Run from the repository root with Python 3.9 or newer.
+
+    python3 tools/gen-owl-model.py | diff - formal/lean4/L4Factoidal/OWL/RdfBased/Model/Matrix.lean
+
+This offline calculation takes no ontology input. It proposes constants for
+one example. No build or proof runs it. Model/Tables.lean checks the actual
+infinite interpretation against the independent semantic predicates.
+"""
+from itertools import product
+
+pred = ("type domain range subp subc eqp eqc disP disC inv comp same diff all data "
+        "nilLink disUnion inter chain key src target val ass empty").split()
+kinds = "IC IP LV IDC Thing Empty DP Kind List F IF S A R I T N X U Real".split()
+labels = pred + kinds
+assert len(pred) == 25 and len(labels) == 45
+ix = {label: k for k, label in enumerate(labels)}
+
+
+def atoms(*names):
+    return {ix[name] for name in names}
+
+
+def pairs(xs, ys):
+    return set(product(xs, ys))
+
+
+IR = set(range(64))
+IP = set(range(25))
+IC = set(range(25, 45))
+LV = set(range(46, 55))
+nil = 45
+I2, P2, C2 = pairs(IR, IR), pairs(IP, IP), pairs(IC, IC)
+diagonal = {(x, x) for x in IR}
+initial = {
+    "IC": IC, "IP": IP, "LV": LV, "IDC": atoms("LV", "N", "X", "U", "Real"),
+    "Thing": IR, "Empty": set(), "DP": atoms("data", "empty"),
+    "Kind": atoms("empty"), "List": {nil}, "N": {46, 47, 48},
+    "X": {49, 50, 51}, "U": {52, 53, 54}, "Real": {46, 47, 48},
+}
+
+
+def source(edges):
+    return {x for x, y in edges}
+
+
+def target(edges):
+    return {y for x, y in edges}
+
+
+def rev(edges):
+    return {(y, x) for x, y in edges}
+
+
+def transitive(edges):
+    rows = {}
+    for x, y in edges:
+        rows.setdefault(x, set()).add(y)
+    return all((x, z) in edges for x, y in edges for z in rows.get(y, ()))
+
+
+characteristics = {
+    "F": lambda r: len(r) == len(source(r)),
+    "IF": lambda r: len(r) == len(target(r)),
+    "S": lambda r: r == rev(r),
+    "A": lambda r: r.isdisjoint(rev(r)),
+    "R": lambda r: diagonal <= r,
+    "I": lambda r: diagonal.isdisjoint(r),
+    "T": transitive,
+}
+
+
+def links(extra):
+    # No fixed row has all three links of a negative assertion. Only the
+    # four properties below can gain edges in the infinite construction.
+    return {
+        "src": pairs({55, 56, 58} | extra, IR) | {(60, 55)},
+        "target": pairs({55, 57, 59} | extra, IR) | {(60, 55)},
+        "ass": pairs({56, 57} | extra, IP),
+        "val": pairs({58, 59} | extra, LV),
+    }
+
+
+def update(e, c):
+    """Simultaneously recompute the dependent rows and class extensions."""
+    members = initial.copy()
+    for name, test in characteristics.items():
+        members[name] = {p for p in IP if test(e[p])}
+    pc = pairs(IP, IC)
+    edges = {
+        "type": {(x, a) for a in IC for x in c[a]},
+        "domain": {(p, a) for p, a in pc if source(e[p]) <= c[a]},
+        "range": {(p, a) for p, a in pc if target(e[p]) <= c[a]},
+        "subp": {(p, q) for p, q in P2 if e[p] <= e[q]},
+        "subc": {(a, b) for a, b in C2 if c[a] <= c[b]},
+        "eqp": {(p, q) for p, q in P2 if e[p] == e[q]},
+        "eqc": {(a, b) for a, b in C2 if c[a] == c[b]},
+        "disP": {(p, q) for p, q in P2 if e[p].isdisjoint(e[q])},
+        "disC": {(a, b) for a, b in C2 if c[a].isdisjoint(c[b])},
+        "inv": {(p, q) for p, q in P2 if e[p] == rev(e[q])},
+        "comp": {(a, b) for a, b in C2 if c[a] == IR - c[b]},
+        "same": diagonal, "diff": I2 - diagonal, "all": I2, "data": pairs(IR, LV),
+        "nilLink": pairs(IR, {nil}),
+        "disUnion": pairs(atoms("Empty"), {nil}),
+        "inter": pairs(atoms("Thing"), {nil}),
+        "chain": {(p, nil) for p in IP if diagonal <= e[p]},
+        "key": {(a, nil) for a in IC if len(c[a]) <= 1},
+        "empty": set(),
+        **links(set()),
+    }
+    return ({ix[n]: v for n, v in edges.items()}, {ix[n]: v for n, v in members.items()})
+
+
+def find():
+    # No general convergence claim. These particular sets stabilise in five steps.
+    state = ({p: set() for p in IP}, {a: set() for a in IC})
+    for _ in range(5):
+        state = update(*state)
+    assert update(*state) == state
+    return state
+
+
+def mask(bits):
+    return sum(1 << k for k in bits)
+
+
+def matrix(edges):
+    return mask(64 * x + y for x, y in edges)
+
+
+property_labels = [
+    'rdf:type', 'rdfs:domain', 'rdfs:range', 'rdfs:subPropertyOf', 'rdfs:subClassOf',
+    'owl:equivalentProperty', 'owl:equivalentClass', 'owl:propertyDisjointWith',
+    'owl:disjointWith', 'owl:inverseOf', 'owl:complementOf', 'owl:sameAs',
+    'owl:differentFrom', 'owl:topObjectProperty', 'owl:topDataProperty',
+    'owl:members and owl:distinctMembers',
+    'owl:disjointUnionOf, owl:unionOf and owl:oneOf', 'owl:intersectionOf',
+    'owl:propertyChainAxiom', 'owl:hasKey', 'owl:sourceIndividual',
+    'owl:targetIndividual', 'owl:targetValue', 'owl:assertionProperty',
+    'Empty property extension'
+]
+class_labels = [
+    'rdfs:Class', 'rdf:Property', 'rdfs:Literal', 'rdfs:Datatype', 'owl:Thing',
+    'owl:Nothing', 'owl:DatatypeProperty', 'Singleton property kind',
+    'rdf:List', 'owl:FunctionalProperty', 'owl:InverseFunctionalProperty',
+    'owl:SymmetricProperty', 'owl:AsymmetricProperty', 'owl:ReflexiveProperty',
+    'owl:IrreflexiveProperty', 'owl:TransitiveProperty',
+    'Nonnegative integer representatives', 'XML value representatives',
+    'String representatives', 'A second name for the numerical extension'
+]
+
+
+def emit(name, comment, masks, default="0"):
+    print(f"/-- {comment} -/")
+    print(f"def {name} : Nat → Nat")
+    for k, v in sorted(masks.items()):
+        print(f"  -- {labels[k]} · {(property_labels + class_labels)[k]}")
+        print(f"  | {k} => 0x{v:X}")
+    arg = "_" if default == "0" else "p"
+    print(f"  | {arg} => {default}\n")
+
+
+if __name__ == "__main__":
+    lo, classes = find()
+    hi = lo | {ix[k]: v for k, v in links({61, 62, 63}).items()}
+    assert update(hi, classes) == (lo, classes)
+    print("""/-
+Finite data for a candidate model of OWL 2 RDF-Based Semantics, §5.
+https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/
+
+The 64 indices describe the following representatives.
+  0–24   properties
+ 25–44   classes
+    45   rdf:nil
+ 46–54   values in three groups of three
+ 55–60   resources with fixed assertion links
+ 61–63   resources with variable assertion links
+
+Rows 55 to 59 support respectively the pairs of links
+(source, target individual), (source, assertion property),
+(target individual, assertion property), (source, target value)
+and (target individual, target value). Each of these rows has
+the full permitted range for those two links. Row 60 has only
+source and target individual links to 55.
+
+For a property p, bit 64 * x + y indicates the pair (x,y).
+For a class c, bit x indicates membership of x. All masks are
+zero outside their index ranges. These constants alone give
+neither a proof of the table conditions nor an interpretation
+of the infinite value spaces.
+-/
+import Init
+
+namespace L4Factoidal.OWL.RdfBased.Model
+""")
+    emit('lower', 'Property extensions with no assertion links at 61–63.',
+         {p: matrix(lo[p]) for p in IP})
+    emit('upper', 'Allow every type-correct assertion link at 61–63.',
+         {p: matrix(hi[p]) for p in IP if lo[p] != hi[p]}, 'lower p')
+    emit('extension', 'Class extensions. N and Real have identical members.',
+         {c: mask(classes[c]) for c in IC})
+    emit('reversed', 'Transposes of the lower masks. Symmetric matrices are unchanged.',
+         {p: matrix(rev(lo[p])) for p in IP if lo[p] != rev(lo[p])}, 'lower p')
+    emit('reversedUpper', 'Transposes of the upper masks.',
+         {p: matrix(rev(hi[p])) for p in IP if lo[p] != hi[p]}, 'reversed p')
+    emit('rows', 'All pairs (x,y) with x in the class. Each selected row is full.',
+         {c: matrix(pairs(classes[c], IR)) for c in IC})
+    print("""/-- All pairs (x,y) with y in the class. Double the block of
+identical rows at each step, starting with one class mask. -/
+def cols (c : Nat) : Nat :=
+  let a := extension c
+  let b := a ||| (a <<< 64)
+  let d := b ||| (b <<< 128)
+  let e := d ||| (d <<< 256)
+  let f := e ||| (e <<< 512)
+  let g := f ||| (f <<< 1024)
+  g ||| (g <<< 2048)
+
+end L4Factoidal.OWL.RdfBased.Model""")

@@ -319,6 +319,8 @@ import L4Factoidal.OWL.RdfBased.RelationTablesTests
 import L4Factoidal.OWL.RdfBased.PropertyTablesTests
 import L4Factoidal.OWL.RdfBased.NamesTests
 import L4Factoidal.OWL.RdfBased.GeneralizedTests
+import L4Factoidal.OWL.RdfBased.NegativeInfinityTests
+import L4Factoidal.OWL.RdfBased.Model.Tests
 import L4Factoidal.OWL.RdfBased.Rdf2004Tests
 import L4Factoidal.OWL.RdfBased.DatatypeMapsTests
 import L4Factoidal.OWL.RdfBased.SemanticTablesTests

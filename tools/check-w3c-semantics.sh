@@ -249,6 +249,8 @@ targets=(
   L4Factoidal.OWL.RdfBased.PropertyTablesTests
   L4Factoidal.OWL.RdfBased.NamesTests
   L4Factoidal.OWL.RdfBased.GeneralizedTests
+  L4Factoidal.OWL.RdfBased.NegativeInfinityTests
+  L4Factoidal.OWL.RdfBased.Model.Tests
   L4Factoidal.OWL.RdfBased.Rdf2004Tests
   L4Factoidal.OWL.RdfBased.DatatypeMapsTests
   L4Factoidal.OWL.RdfBased.SemanticTablesTests

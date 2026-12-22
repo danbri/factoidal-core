@@ -75,9 +75,10 @@ discharges them for the shared restriction example through a separate
 The reference parameter does not construct all 33 standard datatype
 interpretations. Additional datatypes can be present. Their facet
 values must belong to some value space in the map, which can differ
-from the restricted datatype. The examples include separate witnesses
-for groups of tables. They do not establish joint satisfiability of
-all §5 conditions with a complete W3C datatype map.
+from the restricted datatype. A subsequent [joint witness](20261222-owl-rdf-infinite-model.md)
+satisfies all §5 conditions on one infinite universe. It also satisfies
+the RDF 2004 and RDFS requirements with substitute datatype meanings.
+The complete standard datatype map remains open.
 
 [SharedRestriction](../formal/lean4/L4Factoidal/OWL/RdfBased/SharedRestriction.lean)
 proves the consequence used by `WebOnt-equivalentProperty-005`. If
