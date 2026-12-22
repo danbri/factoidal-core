@@ -111,18 +111,53 @@ private theorem model_laws (ans : (check limits p none).answer = some true) :
   rw [((check limits p none).retains first).1] at ans
   contradiction
 
-/-- The joint reference map supports both certificates. No agreement
-on patterns is needed to validate either kind of entailment test. -/
+/-- The only certificate adding a map condition on this interpretation
+is a negative answer justified by the pattern clash rule. Even a
+consistency test which disagrees with the catalogue has a meaning. -/
+theorem joint_consistency_iff
+    (hp : JointScope.Met o (JointScope.requirements p))
+    (ep : p.written.axioms = input .premise)
+    (law : Direct.consistency p = .existing (.conditional .patternClash) → Supports o.patterns)
+    (answer : (check limits p none).answer = some b) :
+    (Task.ValidReading (JointScope.vocab o) .consistency input ↔ b = true) ∧
+    (Task.ValidReading (JointScope.vocab o) .inconsistency input ↔ b = false) := by
+  have read : Reading (JointScope.vocab o) p (input .premise) :=
+    ⟨JointScope.scope o hp,ep⟩
+  have result := read.consistency_iff (JointScope.vocab o)
+    (((Direct.consistency p).joint_iff o).mpr law) (fun e _ => e.joint o) answer
+  exact ⟨result.symm, (not_congr result.symm).trans (Iff.of_eq (Bool.not_eq_true b))⟩
+
+/-- The joint reference map supports both certificates. The
+certificates add no pattern assumption beyond those of the inputs. -/
+theorem joint_positive_of_met
+    (hp : JointScope.Met o (JointScope.requirements p)) (hq : JointScope.Met o (JointScope.requirements q))
+    (ep : p.written.axioms = input .premise) (eq : q.written.axioms = input .conclusion)
+    (answer : (check limits p (some q)).answer = some true)
+    (model : (check limits p none).answer = some true) :
+    Task.ValidReading (DL.allNames (direct o)) .positive input :=
+  (positive_iff (DL.allNames (direct o)) (input := input)
+    ⟨JointScope.scope o hp, ep⟩ ⟨JointScope.scope o hq, eq⟩
+    (((Direct.entailment p q).joint_iff o).mpr (fun h => (entailment_no_pattern p q h).elim))
+    (model_laws o model) (fun e _ => e.joint o) answer model).mpr ⟨rfl,rfl⟩
+
+theorem joint_negative_of_met
+    (hp : JointScope.Met o (JointScope.requirements p)) (hq : JointScope.Met o (JointScope.requirements q))
+    (ep : p.written.axioms = input .premise) (eq : q.written.axioms = input .nonConclusion)
+    (answer : (check limits p (some q)).answer = some false)
+    (model : (check limits q none).answer = some true) :
+    Task.ValidReading (DL.allNames (direct o)) .negative input :=
+  (negative_iff (DL.allNames (direct o)) (input := input)
+    ⟨JointScope.scope o hp, ep⟩ ⟨JointScope.scope o hq, eq⟩
+    (((Direct.entailment p q).joint_iff o).mpr (fun h => (entailment_no_pattern p q h).elim))
+    (model_laws o model) (fun e _ => e.joint o) answer model).mpr ⟨rfl,rfl⟩
+
 theorem joint_positive
     (hp : JointScope.check p = true) (hq : JointScope.check q = true)
     (ep : p.written.axioms = input .premise) (eq : q.written.axioms = input .conclusion)
     (answer : (check limits p (some q)).answer = some true)
     (model : (check limits p none).answer = some true) :
     Task.ValidReading (DL.allNames (direct o)) .positive input :=
-  (positive_iff (DL.allNames (direct o)) (input := input)
-    ⟨JointScope.sound o hp, ep⟩ ⟨JointScope.sound o hq, eq⟩
-    (((Direct.entailment p q).joint_iff o).mpr (fun h => (entailment_no_pattern p q h).elim))
-    (model_laws o model) (fun e _ => e.joint o) answer model).mpr ⟨rfl,rfl⟩
+  joint_positive_of_met o (JointScope.of_check o hp) (JointScope.of_check o hq) ep eq answer model
 
 theorem joint_negative
     (hp : JointScope.check p = true) (hq : JointScope.check q = true)
@@ -130,13 +165,13 @@ theorem joint_negative
     (answer : (check limits p (some q)).answer = some false)
     (model : (check limits q none).answer = some true) :
     Task.ValidReading (DL.allNames (direct o)) .negative input :=
-  (negative_iff (DL.allNames (direct o)) (input := input)
-    ⟨JointScope.sound o hp, ep⟩ ⟨JointScope.sound o hq, eq⟩
-    (((Direct.entailment p q).joint_iff o).mpr (fun h => (entailment_no_pattern p q h).elim))
-    (model_laws o model) (fun e _ => e.joint o) answer model).mpr ⟨rfl,rfl⟩
+  joint_negative_of_met o (JointScope.of_check o hp) (JointScope.of_check o hq) ep eq answer model
 
 end Joint
 
+#print axioms joint_consistency_iff
+#print axioms joint_positive_of_met
+#print axioms joint_negative_of_met
 #print axioms joint_positive
 #print axioms joint_negative
 #print axioms standalone

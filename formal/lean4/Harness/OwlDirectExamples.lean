@@ -11,7 +11,7 @@ answers cannot earn credit. A second pass over unknowns uses separate
 proofs whose datatype requirements are named by the evidence. The
 arbitrary-map results retain independent regression floors.
 -/
-import Harness.OwlCatalogue
+import Harness.OwlScopeReport
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.OWL.FunctionalSyntax
 import L4Factoidal.OWL.MappingDirectCheck
@@ -20,8 +20,12 @@ namespace OwlDirectExamples
 open L4Factoidal.OWL
 open Mapping.DirectCheck
 
-private def read (s : Option String) : Option Struct.Ontology :=
-  s.bind FS.parseOntology
+-- This client has no Functional Syntax import resolver. A parsed
+-- root with unlinked imports cannot stand for its imports closure.
+private def read (s : Option String) : Option Struct.Ontology := do
+  let doc ← s.bind FS.parseOntology
+  guard doc.imports.isEmpty
+  return doc
 
 private def report (c : OwlProbe.Case) (task : Conformance.Task) : Evidence := Id.run do
   if !c.imports.isEmpty then return .general .unknown
@@ -43,6 +47,10 @@ private def verify : IO Unit := do
   let some catalogue ← OwlProbe.readCatalog "../../third_party/testing/owl/all.rdf"
     | throw (IO.userError "No OWL catalogue")
   let cases := catalogue.cases.filter selected
+  for c in cases do
+    for (role, text) in [("premise", c.fsPremiseText), ("conclusion", c.fsConclusionText),
+        ("nonConclusion", c.fsNonConclusionText)] do
+      OwlScopeReport.emit c "FUNCTIONAL" role (if c.imports.isEmpty then read text else none)
   let mut total := 0
   let mut correct := 0
   let mut unknown := 0

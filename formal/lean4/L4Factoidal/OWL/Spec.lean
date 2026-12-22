@@ -8,6 +8,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   resolved imports closure. See Struct.DL.Family.Conditions.
 * DirectSemantics interprets structural objects over arbitrary domains.
 * DirectTestInputs relates normative test documents to reasoning tasks.
+* DirectVocabularyExtension proves vocabulary independence for scoped
+  readings over one datatype map, including the key conditions.
 * DirectEquivalenceChains relates n-ary equivalences to adjacent pairs.
 * DirectProjection proves when declaration and annotation erasure
   preserves consistency and entailment.
@@ -39,6 +41,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   over a finite set and exhibit interpretations realising the product.
 * DirectXmlLiteral states the RDF 2004 XML value conditions relative to
   the XML syntax predicates and proves the scoped equality criterion.
+* DirectXmlCanonical states a necessary condition on the initial
+  markup of an exclusively canonicalised XML fragment.
 * DirectCardinalBounds relates exact, lower and upper bounds on
   qualifying object successors.
 * DirectCountermodels states how to rule out all anonymous assignments
@@ -173,8 +177,10 @@ import L4Factoidal.OWL.DirectFiniteInclusion
 import L4Factoidal.OWL.DirectProductCardinality
 import L4Factoidal.OWL.DirectProductModel
 import L4Factoidal.OWL.DirectXmlLiteral
+import L4Factoidal.OWL.DirectXmlCanonical
 import L4Factoidal.OWL.DirectCardinalBounds
 import L4Factoidal.OWL.DirectTestInputs
+import L4Factoidal.OWL.DirectVocabularyExtension
 import L4Factoidal.OWL.DirectEquivalenceChains
 import L4Factoidal.OWL.DirectProjection
 import L4Factoidal.OWL.DirectCountermodels

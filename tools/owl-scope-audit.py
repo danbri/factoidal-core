@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Reconcile logical scope with OWL 2 Direct DL test evidence.
+
+Feed both OwlDirectExamples and OwlMappingReview logs to --log.
+The proof obligations concern the selected logical axiom sets on the
+joint reference map. Parsing, datatype standards and DL document
+conformance remain separate. The strict gate requires label support
+with no outstanding per-reading premises in every normative form.
+"""
+import argparse
+import csv
+import json
+import runpy
+import sys
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+from pathlib import Path
+
+SYNTAX = runpy.run_path(str(Path(__file__).with_name('owl-syntax-audit.py')))
+CATALOGUE = SYNTAX['CATALOGUE']
+RDF, FS = SYNTAX['RDF'], SYNTAX['FS']
+FORMS = {RDF: 'rdfXml', FS: 'functional'}
+STATES = ('checked', 'conditional', 'unsupported', 'outside', 'unavailable')
+
+
+def _json(item):
+    return json.dumps(item, sort_keys=True, separators=(',', ':'))
+
+
+def _state(reading):
+    if reading is None:
+        return 'unavailable'
+    if reading['rejectedXml']:
+        return 'outside'
+    if 'unsupported' in reading['requires']:
+        return 'unsupported'
+    return 'conditional' if reading['requires'] else 'checked'
+
+
+def _reading(d):
+    if d is None:
+        return None
+    if not isinstance(d, dict) or d.keys() != {'axioms', 'requires', 'rejectedXml'}:
+        raise ValueError('Expected scope observation or null')
+    # Raw occurrences for comparison with FAMILY-UNIT only.
+    if type(d['axioms']) is not int or d['axioms'] < 0:
+        raise ValueError('Invalid occurrence count')
+    needs, bad = d['requires'], d['rejectedXml']
+    if not isinstance(needs, list) or not isinstance(bad, list):
+        raise ValueError('Expected lists of requirements and rejections')
+    for n in needs:
+        if n in ('patterns', 'unsupported'):
+            continue
+        if isinstance(n, dict) and len(n) == 1:
+            key, value = next(iter(n.items()))
+            if isinstance(value, str) and (key == 'xml' or (key == 'langtag' and value)):
+                continue
+        raise ValueError('Unrecognised requirement')
+    if any(not isinstance(x, str) or {'xml': x} not in needs for x in bad):
+        raise ValueError('XML rejection without a corresponding form')
+    if len(needs) != len(set(map(_json, needs))) or len(bad) != len(set(bad)):
+        raise ValueError('Duplicate requirement or rejection')
+    if not d['axioms'] and needs:
+        raise ValueError('Unexpected requirements for empty axiom set')
+    return dict(d, requires=sorted(needs, key=_json), rejectedXml=sorted(bad))
+
+
+def _documents(units, text):
+    expected = {(u['iri'], form, role) for u in units for form in u['normativeSyntax']
+                for role in SYNTAX['_roles'](u['type'])}
+    docs, counts, errors = {}, {}, []
+    for i, line in enumerate(text.splitlines(), 1):
+        if not line.startswith(('DIRECT-SCOPE', 'FAMILY-UNIT ')):
+            continue
+        marker, _, payload = line.partition(' ')
+        try:
+            d = json.loads(payload, object_pairs_hook=CATALOGUE['_unique_fields'])
+            if marker == 'FAMILY-UNIT':  # Already checked independently by the family audit.
+                counts[d['iri'], d['role']] = d['axioms']
+                continue
+            if marker != 'DIRECT-SCOPE' or not isinstance(d, dict) or d.keys() != {
+                    'iri', 'syntax', 'role', 'reading'}:
+                raise ValueError('Unexpected scope stream or fields')
+            key = d['iri'], d['syntax'], d['role']
+            if not all(isinstance(s, str) for s in key) or key not in expected or key in docs:
+                raise ValueError(f'Unexpected or duplicate observation {key}')
+            docs[key] = _reading(d['reading'])
+        except (KeyError, ValueError, TypeError) as exc:
+            errors.append(f'{marker} line {i}: {exc}')
+    errors.extend(f'Missing scope record {key}' for key in sorted(expected - docs.keys()))
+    for (iri, form, role), d in docs.items():
+        if form == RDF and counts.get((iri, role), -1) != (d['axioms'] if d else None):
+            errors.append(f'Family and scope readings differ for {iri} {role}')
+    return docs, errors
+
+
+def _summary(rows):
+    tasks = defaultdict(list)
+    for r in rows:
+        tasks[r['iri'], r['type']].append(r['credited'])
+    states = Counter(r['scope'] for r in rows)
+    return dict(total=len(rows), scope={k: states[k] for k in STATES},
+                labelSupported=sum(r['verdict'] == 'supported' for r in rows),
+                credited=sum(r['credited'] for r in rows), tasks=len(tasks),
+                anyNormative=sum(map(any, tasks.values())), allNormative=sum(map(all, tasks.values())))
+
+
+def profile_labels(case):
+    # Silence in the catalogue is distinct from a negative assertion.
+    return {name: ('in' if name in case['profile'] else
+                   'out' if name in case['negative'].get('profile', ()) else 'unlabelled')
+            for name in CATALOGUE['PROFILES']}
+
+
+def reconcile(units, text, strict=False, cases=None):
+    """Use syntax-audited units. Each premise may serve several tasks."""
+    validity = SYNTAX['validity'](units, text)
+    docs, errors = _documents(units, text)
+    errors.extend(validity['errors'])
+    if errors:
+        return dict(errors=errors)
+    indexed = {(u['iri'], u['type']): u for u in units}
+    rows = []
+    for r in validity['readings']:
+        iri, form, task = r['iri'], r['syntax'], r['type']
+        evidence = indexed[iri, task][FORMS[form]]
+        inputs = {role: docs[iri, form, role] for role in SYNTAX['_roles'](task)}
+        available = all(d is not None for d in inputs.values())
+        if form == RDF and available != evidence['mapped']:
+            errors.append(f'Mapping and scope disagree for {iri} {task}')
+        if not available and r['answerOutcome'] != 'unknown':
+            errors.append(f'Answer without required inputs for {iri} {form} {task}')
+        side = r['side'] or {}
+        if r['sideRole'] and side.get('outcome', 'unknown') != 'unknown' and inputs[r['sideRole']] is None:
+            errors.append(f'Side certificate without its input for {iri} {form} {task}')
+        # The map required by evidence and the scope of literals are independent.
+        extra = ['patterns'] if 'finite-pattern' in (r['requiredMap'], side.get('requiredMap')) else []
+        states = {_state(d) for d in inputs.values()}
+        if extra:
+            states.add('conditional')
+        scope = next(k for k in reversed(STATES) if k in states)
+        labels = profile_labels(cases[iri]) if cases is not None else {}
+        rows.append(dict(r, profiles=labels, inputs=inputs, evidence=evidence['evidence'], certificateNeeds=extra,
+                         scope=scope, credited=scope == 'checked' and r['verdict'] == 'supported'))
+    if strict and not all(r['credited'] for r in rows):
+        errors.append('Some normative readings lack a supported label with checked logical scope')
+    return dict(errors=errors, edition='2012', semantics='DIRECT', language='DL', support='partial',
+                documents=dict(Counter(map(_state, docs.values()))),
+                byStatus={k: _summary([r for r in rows if r['status'] == k])
+                          for k in sorted({r['status'] for r in rows})},
+                byProfileLabel={p: _summary([r for r in rows if r['profiles'].get(p) == 'in'])
+                                for p in CATALOGUE['PROFILES']},
+                all=_summary(rows), approved=_summary([r for r in rows if r['status'] == 'Approved']),
+                bySyntax={f: _summary([r for r in rows if r['syntax'] == f]) for f in FORMS}, readings=rows)
+
+
+def audit(text, strict=False):
+    text = '\n'.join(line.strip() for line in text.splitlines())
+    census = CATALOGUE['audit'](SYNTAX['DEFAULT'])
+    if census['errors']:
+        return dict(errors=census['errors'])
+    syntax = SYNTAX['reconcile_syntax'](census, text)
+    if syntax['errors']:
+        return dict(errors=syntax['errors'])
+    return reconcile(syntax['units'], text, strict, census['cases'])
+
+
+def write_tsv(report, output):
+    columns = ('id', 'type', 'syntax', 'status', *CATALOGUE['PROFILES'], 'answerOutcome', 'evidence', 'requiredMap',
+               'sideRole', 'sideMap', 'verdict', 'scope', 'credited', 'certificateNeeds', 'inputs', 'iri')
+    table = csv.DictWriter(output, fieldnames=columns, delimiter='\t', lineterminator='\n', extrasaction='ignore')
+    table.writeheader()
+    for r in report['readings']:
+        # Pin the sets and original spellings. Omit presentation-dependent counts.
+        inputs = {k: None if d is None else {name: d[name] for name in ('requires', 'rejectedXml')}
+                  for k, d in r['inputs'].items()}
+        table.writerow(dict(r, **r['profiles'], sideMap=(r['side'] or {}).get('requiredMap'),
+                            inputs=_json(inputs), certificateNeeds=_json(r['certificateNeeds'])))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--log', required=True, type=argparse.FileType('r', encoding='utf-8'))
+    parser.add_argument('--strict', action='store_true')
+    out = parser.add_mutually_exclusive_group()
+    out.add_argument('--json', action='store_true')
+    out.add_argument('--tsv', action='store_true')
+    args = parser.parse_args()
+    try:
+        report = audit(args.log.read(), args.strict)
+    except (OSError, ValueError, KeyError, ET.ParseError) as exc:
+        report = dict(errors=[str(exc)])
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    elif args.tsv:
+        if not report['errors']:
+            write_tsv(report, sys.stdout)
+    elif 'all' in report:
+        print('OWL 2 Direct DL logical readings on the joint map. No conformance claim.')
+        print('Input roles', report['documents'])
+        for group, s in [('all', report['all']), ('Approved', report['approved']), *report['bySyntax'].items()]:
+            print(f"{group} | {s['credited']}/{s['total']} supported with scope checked | {s['scope']}")
+            if group not in FORMS:
+                print(f"{group} | {s['anyNormative']}/{s['tasks']} any form, {s['allNormative']}/{s['tasks']} every form")
+        for r in report['readings']:
+            if r['scope'] in ('conditional', 'unsupported', 'outside') or r['verdict'] == 'rejected':
+                print(f"{r['syntax']} {r['id']} {r['type']} | scope {r['scope']} | "
+                      f"answer {r['answerOutcome']} | credit {r['credited']}")
+    if not args.json:
+        for error in report['errors']:
+            print('ERROR  ' + error, file=sys.stderr)
+    return int(bool(report['errors']))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

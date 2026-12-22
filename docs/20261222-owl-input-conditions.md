@@ -88,7 +88,9 @@ The remaining input, `FS2RDF-literals-ar`, uses rdf:datatype on a
 property element containing an XML element. The parser rejects it
 under [RDF/XML §7.2.16](https://www.w3.org/TR/2004/REC-rdf-syntax-grammar-20040210/#literalPropertyElt).
 This is a parser observation. There is no parsed graph on which to
-apply a mapping theorem.
+apply a mapping theorem. The [corresponding Functional Syntax
+reading](20261222-owl-direct-scope.md) has a distinct problem with
+the lexical space of a typed XML literal.
 
 ## Separate experiments
 

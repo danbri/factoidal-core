@@ -23,12 +23,12 @@ private def decimalAt (q : Rat) (k : Nat) : Bool :=
   let m : Rat := ↑(10^k : Nat)
   decide (q = ((q * m).num : Rat) / m)
 
-private def member (t : WfIri) (q : Rat) : Bool :=
+def member (t : WfIri) (q : Rat) : Bool :=
   t == realIRI || t == rationalIRI ||
   (t == xsdDecimal && decimalAt q q.den.log2) ||
   decide (inBounds t q.num ∧ q = (q.num : Rat))
 
-private theorem member_ok {t : WfIri} {q : Rat} (h : member t q = true) :
+theorem member_ok {t : WfIri} {q : Rat} (h : member t q = true) :
     space t (ofRat q) := by
   simp only [member, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq,
     decimalAt, decide_eq_true_eq] at h

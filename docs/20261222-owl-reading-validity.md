@@ -56,8 +56,9 @@ imported documents.
 [JointScope](../formal/lean4/L4Factoidal/OWL/JointScope.lean) gives
 a second, sufficient check of logical scope alone. It traverses the
 axiom set, including nested expressions, literals and datatype bounds.
-Unsupported forms, including externally interpreted XML, can leave it
-undecided. `Verified.joint_positive` and `Verified.joint_negative`
+The [logical scope report](20261222-owl-direct-scope.md) separately
+records external requirements, unsupported inputs and violations of
+the canonical XML condition. `Verified.joint_positive` and `Verified.joint_negative`
 discharge all map and scope hypotheses when both scope checks and the
 required reasoning certificates succeed. Pattern clash evidence cannot
 provide a model. The [kernel example](../formal/lean4/L4Factoidal/OWL/VerifiedReadingTests.lean)

@@ -184,6 +184,11 @@ targets=(
   L4Factoidal.OWL.VerifiedJointTests
   L4Factoidal.OWL.VerifiedConditions
   L4Factoidal.OWL.JointScopeTests
+  L4Factoidal.OWL.DirectVocabularyExtensionTests
+  L4Factoidal.OWL.JointLiteralScopeTests
+  L4Factoidal.OWL.JointBinaryScopeTests
+  L4Factoidal.OWL.XmlCanonicalCheckTests
+  L4Factoidal.OWL.JointScopeRefusalTests
   L4Factoidal.OWL.NominalDLTests
   L4Factoidal.OWL.MappingAnnotationAssertionTests
   L4Factoidal.OWL.MappingAnnotationTests
@@ -262,6 +267,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.FirstOmissionTests
   L4Factoidal.OWL.RdfBased.FirstOmissionLiteralTests
   Harness.OwlRdfReplay
+  Harness.OwlScopeReport
   L4Factoidal.OWL.RdfBased.EnumerationCheckTests
   L4Factoidal.OWL.RdfBased.NegativeInfinityTests
   L4Factoidal.OWL.RdfBased.Model.Tests
@@ -394,6 +400,13 @@ printf '%s\n' "$structural" "$mapping" |
   python3 ../../tools/owl-syntax-audit.py --log - --validity-tsv |
   diff -u ../../docs/test-results/owl-direct-validity.tsv -
 python3 ../../tools/test-owl-syntax-audit.py
+
+# Account for every required logical input and every remaining lexical
+# and map premise before interpreting a match on the joint datatype map.
+printf '%s\n' "$structural" "$mapping" |
+  python3 ../../tools/owl-scope-audit.py --log - --tsv |
+  diff -u ../../docs/test-results/owl-direct-scope.tsv -
+python3 ../../tools/test-owl-scope-audit.py
 
 # The runners can exit successfully for a missing manifest or a skipped
 # case. Require a full score and check the diagnostics separately.

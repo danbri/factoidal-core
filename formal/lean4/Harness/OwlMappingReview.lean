@@ -1,4 +1,4 @@
-import Harness.OwlCatalogue
+import Harness.OwlScopeReport
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.JSON.Serialize
 import L4Factoidal.OWL.ProfileRefinement
@@ -533,6 +533,7 @@ def review : IO Unit := do
   let mut rows := #[]
   for (c,role,job) in jobs do
     let row := job.get
+    OwlScopeReport.emit c "RDFXML" role row.family.logical
     IO.println s!"FAMILY-UNIT {(row.family.json c role).toString}"
     IO.println s!"MAPPING-UNIT {row.json.toString}"
     if let some pair := alignment c role row then

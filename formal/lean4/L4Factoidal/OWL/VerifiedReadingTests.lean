@@ -70,6 +70,20 @@ theorem both (o : Options) :
       rfl rfl rfl rfl (retains_entailment _ (by decide +kernel))
       (retains_consistency _ (by decide +kernel))
 
+open RdfBased.JointDatatypes in
+theorem consistency_labels (o : Options) :
+    Task.ValidReading (DL.allNames (direct o)) .consistency inputs ∧
+    ¬ Task.ValidReading (DL.allNames (direct o)) .inconsistency inputs := by
+  have cert := joint_consistency_iff (p := premise) (limits := {}) (input := inputs)
+    (b := true) o (JointScope.of_check o rfl) rfl (by
+      intro clash
+      have ok : (Direct.consistency premise).answer = some true := by decide +kernel
+      rw [clash] at ok
+      contradiction)
+    (retains_consistency _ (by decide +kernel))
+  exact ⟨cert.1.mpr rfl,fun h => Bool.false_ne_true (cert.2.mp h).symm⟩
+
+#print axioms consistency_labels
 #print axioms both
 #print axioms vacuous_entailment
 #print axioms inconsistent_nonconclusion

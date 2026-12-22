@@ -16,6 +16,11 @@ form gives 390 matches. The criteria below measure different things.
 | Every normative form per task | 390/411 | 20 | 1 | 338/350 |
 | Individual normative task and syntax pairs | 467/488 | 20 | 1 | 395/407 |
 
+The [logical scope report](20261222-owl-direct-scope.md) checks the
+additional conditions for interpreting these answers on one joint
+datatype map. Of 467 matching pairs, 462 also pass that check. Four
+need external premises and one violates a necessary XML condition.
+
 The [RDF/XML review table](test-results/owl-direct-witness-baseline.tsv)
 changes exactly 42 rows from unknown to correct since the
 [previous review](20261222-owl-object-models.md). The new matches cover

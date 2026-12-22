@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Protocol controls after syntax reconciliation. No fixture identifiers are needed."""
+import csv
+import io
+import json
+import runpy
+import unittest
+from pathlib import Path
+
+audit = runpy.run_path(str(Path(__file__).with_name('owl-scope-audit.py')))
+RDF, FS = 'RDFXML', 'FUNCTIONAL'
+CONS, POS, NEG = 'ConsistencyTest', 'PositiveEntailmentTest', 'NegativeEntailmentTest'
+
+
+def unit(task=CONS, form=FS, outcome='correct', required='arbitrary', mapped=True):
+    result = dict(iri='x', type=task, id='X', status='Approved', evidence='sample',
+                  outcome=outcome, requiredMap=required, mapped=mapped)
+    return dict(result, normativeSyntax=[form], rdfXml=result if form == RDF else None,
+                functional=result if form == FS else None)
+
+
+def record(needs=(), bad=(), role='premise', form=FS, count=1):
+    reading = None if count is None else dict(axioms=count, requires=list(needs), rejectedXml=list(bad))
+    return 'DIRECT-SCOPE ' + json.dumps(dict(iri='x', syntax=form, role=role, reading=reading))
+
+
+class Scope(unittest.TestCase):
+    def check(self, logs, units=None, strict=False):
+        return audit['reconcile'](units or [unit()], '\n'.join(logs), strict)
+
+    def test_labelled_profiles_overlap_and_omission_is_distinct(self):
+        cases = {'x': dict(profile=['EL', 'QL'], negative={'profile': ['RL']})}
+        r = audit['reconcile']([unit()], record(), cases=cases)
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['readings'][0]['profiles'], {'EL': 'in', 'QL': 'in', 'RL': 'out'})
+        self.assertEqual(r['byProfileLabel']['EL']['total'], 1)
+        self.assertEqual(r['byProfileLabel']['QL']['total'], 1)
+        self.assertEqual(r['all']['total'], 1)
+        self.assertEqual(audit['profile_labels'](dict(profile=[], negative={}))['RL'], 'unlabelled')
+
+    def test_premise_shared_across_tasks(self):
+        r = self.check([record(), record(role='conclusion')], [unit(), unit(POS)], True)
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['credited'], 2)
+        self.assertEqual(r['documents'], {'checked': 2})
+
+    def test_missing_or_wrong_role(self):
+        for logs in ([], [record(), record()], [record(), record(role='nonConclusion')],
+                     [record(), record(role='conclusion', form=RDF)]):
+            self.assertTrue(self.check(logs, [unit(), unit(POS)])['errors'])
+
+    def test_malformed(self):
+        line = record()
+        for bad in (line.replace('DIRECT-SCOPE', 'DIRECT-SCOPE-BIS'), line.replace('"iri"', '"iri":"x","iri"'),
+                    line.replace('"reading"', '"extra"'), line.replace('"requires": []', '"requires": {}'),
+                    'DIRECT-SCOPE null', record(count=True), record(count=-1), record(['patterns'], count=0),
+                    record(['unrecognised']), record(['patterns'] * 2), record([{'xml': 1}]),
+                    record([{'langtag': ''}]), record([{'langtag': 'en', 'xml': 'x'}]),
+                    record(bad=['<a/>']), record([{'xml': '<a/>'}], ['<a/>'] * 2)):
+            with self.subTest(log=bad):
+                self.assertTrue(self.check([bad])['errors'])
+
+    def test_rejection_precedes_requirements(self):
+        xml = '<a\n x="b"></a> '
+        log = record([{'langtag': 'en'}, {'xml': xml}], [xml])
+        r = self.check([log])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['scope']['outside'], 1)
+        self.assertEqual(r['all']['labelSupported'], 1)
+        self.assertEqual(r['all']['credited'], 0)
+        self.assertTrue(self.check([log], strict=True)['errors'])
+        stream = io.StringIO()
+        audit['write_tsv'](r, stream)
+        stream.seek(0)
+        row, = csv.DictReader(stream, delimiter='\t')
+        self.assertEqual(json.loads(row['inputs'])['premise']['rejectedXml'], [xml])
+
+    def test_condition_on_either_role(self):
+        for role in ('premise', 'conclusion'):
+            logs = [record(['patterns'] if s == role else [], role=s) for s in ('premise', 'conclusion')]
+            r = self.check(logs, [unit(), unit(POS)])
+            self.assertFalse(r['errors'])
+            self.assertEqual(r['all']['credited'], int(role == 'conclusion'))
+            self.assertEqual(r['documents'], {'checked': 1, 'conditional': 1})
+
+    def test_conditions_from_certificates(self):
+        for task in (CONS, POS):
+            rows = [unit(t, required='finite-pattern' if task == t else 'arbitrary') for t in (CONS, POS)]
+            r = self.check([record(), record(role='conclusion')], rows)
+            self.assertFalse(r['errors'])
+            self.assertEqual(r['all']['scope']['conditional'], 2 if task == CONS else 1)
+
+    def test_scope_alone_never_supplies_label(self):
+        for outcome, verdict in (('unknown', 'open'), ('wrong', 'rejected')):
+            r = self.check([record()], [unit(outcome=outcome)])
+            self.assertFalse(r['errors'])
+            self.assertEqual(r['readings'][0]['verdict'], verdict)
+            self.assertEqual(r['all']['credited'], 0)
+        negative = [record(), record(role='nonConclusion'), 'NONCONCLUSION FUNCTIONAL x unavailable -']
+        r = self.check(negative, [unit(NEG)])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['credited'], 0)
+
+    def test_unsupported_is_inconclusive(self):
+        r = self.check([record(['unsupported'])])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['scope']['unsupported'], 1)
+        self.assertEqual(r['all']['credited'], 0)
+
+    def test_absent_inputs(self):
+        self.assertTrue(self.check([record(count=None)])['errors'])
+        logs = [record(count=None), record(role='conclusion')]
+        self.assertTrue(self.check(logs, [unit(), unit(POS, outcome='unknown')])['errors'])
+
+    def test_mapping_crosscheck(self):
+        row = unit(form=RDF, outcome='unknown', mapped=False)
+        family = 'FAMILY-UNIT ' + json.dumps(dict(iri='x', role='premise', axioms=None))
+        success = family.replace('null', '1')
+        absent = record(form=RDF, count=None)
+        r = self.check([family, absent], [row])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['scope']['unavailable'], 1)
+        for logs in ([absent], [success, absent], [success, record(form=RDF)],
+                     [success, record(form=RDF, count=2)]):
+            self.assertTrue(self.check(logs, [row])['errors'])
+
+    def test_two_normative_forms(self):
+        both = dict(unit(), normativeSyntax=[FS, RDF], rdfXml=unit(form=RDF)['rdfXml'])
+        family = 'FAMILY-UNIT ' + json.dumps(dict(iri='x', role='premise', axioms=1))
+        r = self.check([record(['patterns']), record(form=RDF), family], [both])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['tasks'], 1)
+        self.assertEqual(r['all']['total'], 2)
+        self.assertEqual(r['all']['anyNormative'], 1)
+        self.assertEqual(r['all']['allNormative'], 0)
+
+
+if __name__ == '__main__':
+    unittest.main()

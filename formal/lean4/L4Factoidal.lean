@@ -910,6 +910,11 @@ import L4Factoidal.OWL.VerifiedReadingTests
 import L4Factoidal.OWL.VerifiedJointTests
 import L4Factoidal.OWL.VerifiedConditions
 import L4Factoidal.OWL.JointScopeTests
+import L4Factoidal.OWL.DirectVocabularyExtensionTests
+import L4Factoidal.OWL.JointLiteralScopeTests
+import L4Factoidal.OWL.JointBinaryScopeTests
+import L4Factoidal.OWL.XmlCanonicalCheckTests
+import L4Factoidal.OWL.JointScopeRefusalTests
 import L4Factoidal.OWL.NominalDLTests
 import L4Factoidal.OWL.MappingAnnotationAssertionTests
 import L4Factoidal.OWL.MappingAnnotationTests
