@@ -7,6 +7,14 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * DLImports combines source, typing and global restrictions for each
   resolved imports closure. See Struct.DL.Family.Conditions.
 * DirectSemantics interprets structural objects over arbitrary domains.
+* DirectTestInputs relates normative test documents to reasoning tasks.
+* DirectEquivalenceChains relates n-ary equivalences to adjacent pairs.
+* DirectProjection proves when declaration and annotation erasure
+  preserves consistency and entailment.
+* DirectBooleanClasses gives pointwise laws for class membership.
+* NumericRangeBounds relates integer ranges to data cardinality.
+* DirectCardinalBounds relates exact, lower and upper bounds on
+  qualifying object successors.
 * DirectCountermodels states how to rule out all anonymous assignments
   of a conclusion while keeping one interpretation of named individuals.
 * DirectKeyEditions compares consistency and entailment under the
@@ -63,6 +71,12 @@ import L4Factoidal.OWL.StructuralArity
 import L4Factoidal.OWL.DLImports
 import L4Factoidal.OWL.DirectSemantics
 import L4Factoidal.OWL.DirectConsequences
+import L4Factoidal.OWL.DirectBooleanClasses
+import L4Factoidal.OWL.NumericRangeBounds
+import L4Factoidal.OWL.DirectCardinalBounds
+import L4Factoidal.OWL.DirectTestInputs
+import L4Factoidal.OWL.DirectEquivalenceChains
+import L4Factoidal.OWL.DirectProjection
 import L4Factoidal.OWL.DirectCountermodels
 import L4Factoidal.OWL.DirectKeyEditions
 import L4Factoidal.OWL.DirectExistential

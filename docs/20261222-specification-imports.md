@@ -1,5 +1,14 @@
 # Independent specifications and their clients, 22 December 2026
 
+The subsequent OWL work brings the independent inventory from 142
+to 148 modules. Six additions cover the logical projection of structural
+axioms, the input roles of a reasoning task, n-ary equivalences,
+pointwise Boolean class laws, object cardinalities and integer covers.
+The client and legacy counts and the existing exceptions are unchanged.
+The source gate and Lean import check both passed. Introducing a
+dependency on VerifiedDirect in a scratch copy of OWL.Spec failed the
+import check as intended.
+
 Use [L4Factoidal.Spec](../formal/lean4/L4Factoidal/Spec.lean) for the
 independent definitions or
 [L4Factoidal.OWL.Spec](../formal/lean4/L4Factoidal/OWL/Spec.lean) for
