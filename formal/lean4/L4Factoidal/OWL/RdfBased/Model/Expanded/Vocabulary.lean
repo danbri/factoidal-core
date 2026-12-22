@@ -58,9 +58,9 @@ private theorem parts : Parts (model M lit) where
     have typed := inclusion lit 7 1 (by decide +kernel) p hp
     obtain ⟨q,rfl⟩ := (ip lit p).mp typed
     have ok : ∀ r : Pred, (ext 7).testBit (pp r).val = true →
-        below (upperBound r) (rows 30) = true ∧
-        below (upperBound r) (cols 30) = true := by decide +kernel
-    exact ⟨typed,edge_types lit q 5 5 (ok _ (kind_at lit 7 q hp))⟩
+        below (upperBound r) (rows 29) = true ∧
+        below (upperBound r) (cols 29) = true := by decide +kernel
+    exact ⟨typed,edge_types lit q 4 4 (ok _ (kind_at lit 7 q hp))⟩
   annotationProperty := inclusion lit 7 1 (by decide +kernel)
 
 /-! ## Table 5.2 -/
@@ -100,11 +100,11 @@ private theorem class_rows : Classes (model M lit) where
   inverseFunctionalProperty := subset_class lit 10 1 (by decide +kernel)
   irreflexiveProperty := subset_class lit 14 1 (by decide +kernel)
   literal := (classOf lit 3 (cls 2)).mpr (by change (ext 3).testBit (cc 2).val = true; decide +kernel)
-  namedIndividual := is_class lit 5
+  namedIndividual := is_class lit 4
   negativePropertyAssertion := is_class lit 4
   nothing := ⟨is_class lit 5,empty_class lit⟩
   objectProperty := ⟨is_class lit 1,fun _ => Iff.rfl⟩
-  ontology := is_class lit 5
+  ontology := is_class lit 4
   ontologyProperty := is_class lit 7
   property := is_class lit 1
   reflexiveProperty := subset_class lit 13 1 (by decide +kernel)
@@ -128,8 +128,8 @@ private theorem typed_property (p : Pred) (k d r : Kind)
 
 private theorem version :
     (icext (model M lit) (prop 24) (cls 7) ∧ ∀ x y : U M, (model M lit).iext (prop 24) x y →
-      icext (model M lit) x (cls 5) ∧ icext (model M lit) y (cls 5)) ∧ icext (model M lit) (prop 24) (cls 7) :=
-  let h := typed_property lit 24 7 5 5 (by decide +kernel)
+      icext (model M lit) x (cls 4) ∧ icext (model M lit) y (cls 4)) ∧ icext (model M lit) (prop 24) (cls 7) :=
+  let h := typed_property lit 24 7 4 4 (by decide +kernel)
   ⟨h,h.1⟩
 
 private theorem bottom (x y : U M) : ¬ (model M lit).iext (prop 24) x y := by
@@ -174,7 +174,7 @@ private theorem property_rows : Properties (model M lit) where
   hasKey := typed_property lit 19 1 0 8 (by decide +kernel)
   hasSelf := typed_property lit 24 1 5 4 (by decide +kernel)
   hasValue := typed_property lit 24 1 5 4 (by decide +kernel)
-  imports := typed_property lit 24 7 5 5 (by decide +kernel)
+  imports := typed_property lit 24 7 4 4 (by decide +kernel)
   incompatibleWith := version lit
   intersectionOf := typed_property lit 17 1 0 8 (by decide +kernel)
   inverseOf := typed_property lit 9 1 1 1 (by decide +kernel)
@@ -204,7 +204,7 @@ private theorem property_rows : Properties (model M lit) where
   topObjectProperty := ⟨(ip lit _).mpr ⟨.inl 13,rfl⟩,full_object lit⟩
   unionOf := typed_property lit 16 1 0 8 (by decide +kernel)
   versionInfo := typed_property lit 24 7 4 4 (by decide +kernel)
-  versionIRI := typed_property lit 24 7 5 5 (by decide +kernel)
+  versionIRI := typed_property lit 24 7 4 4 (by decide +kernel)
   withRestrictions := typed_property lit 24 1 3 8 (by decide +kernel)
 
 private theorem datatype_rows (t : WfIri) (ht : t ∈ datatypeNames) :

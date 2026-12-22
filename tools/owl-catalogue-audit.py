@@ -480,6 +480,9 @@ def _certificates():
     return general, conditional, certificates
 
 
+PROJECTED_COUNTERMODEL = 'joint projected countermodel'
+
+
 def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
     """Check task identity, outcome polarity and syntax against the independent census."""
     if examples and joint:
@@ -498,6 +501,9 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
         'InconsistencyTest': {label + ' model'},
         'PositiveEntailmentTest': {label + ' countermodel'},
     } if examples or joint else {}
+    if joint:
+        allowed['NegativeEntailmentTest'].add(PROJECTED_COUNTERMODEL)
+        contrary['PositiveEntailmentTest'].add(PROJECTED_COUNTERMODEL)
     unknown = {'no evidence', 'no normative RDF/XML', 'import context', 'non-resource term',
                'missing premise', 'premise parse', 'missing target', 'target parse'}
     errors, units, seen = list(census['errors']), [], set()
@@ -551,8 +557,11 @@ def reconcile_rdf_combined(census, rule_table, joint_table):
         return {(u['iri'], u['type']): u for u in replay['units']}
 
     def obstacle(unit):
-        # Both replays use the same reader and resource filter. Only
-        # 'no evidence' depends on the individual proof method.
+        # The projection checks a non-resource conclusion after the
+        # shared resource filter rejected it. Match that exact reason
+        # on the rules side, never a parse failure or 'no evidence'.
+        if unit['evidence'] == PROJECTED_COUNTERMODEL:
+            return 'non-resource term'
         if unit['outcome'] == 'unknown' and unit['evidence'] != 'no evidence':
             return unit['evidence']
         return None
@@ -580,6 +589,9 @@ def reconcile_rdf_combined(census, rule_table, joint_table):
 
     approved = {k for k, u in left.items() if u['status'] == 'Approved'}
     report['rdfCombined'] = dict(all=counts(set(left)), approved=counts(approved))
+    report['rdfUnresolved'] = Counter(
+        right[k]['evidence'] for k in left
+        if left[k]['outcome'] == right[k]['outcome'] == 'unknown')
     return report
 
 
@@ -950,6 +962,9 @@ def rdf_summary(report):
                   f"  {counts['rules']} rule matches, {counts['joint']} joint matches, "
                   f"{counts['intersection']} in both, {counts['matches']} distinct matches, "
                   f"{counts['disagreements']} {noun}, {counts['unknown']} unknown")
+        if report['rdfUnresolved']:
+            print('Unresolved tasks by reason  ' + ', '.join(
+                f'{reason} {n}' for reason, n in sorted(report['rdfUnresolved'].items())))
         report = report['joint']
     else:
         if report.get('jointMap'):

@@ -18,20 +18,32 @@ variable {A : Type} {D : Rdf2004.Specification A} {multiple : Bool} {v : Vocabul
 def blanks (i : RDF.Interp) (plan : Plan) : BnodeAssignment i.idom :=
   fun b => i.iIri (plan.blanks b)
 
-/-- One choice of denotations and one assignment suffice for all
-triples, including repeated uses in different syntactic roles. -/
-theorem holds (h : SemanticTables i p) (hx : resourceOnly xs = true)
-    (checked : accepts plan xs = true) :
+private theorem holdsOfFacts {facts : List Triple} (hx : resourceOnly xs = true)
+    (sound : GraphDen.HoldsAll i (blanks i plan) (.ofList facts))
+    (checked : (xs.all fun t => decide (ground plan t ∈ facts)) = true) :
     GraphDen.HoldsAll (Rename.rename i plan.change) (blanks i plan) (.ofList xs) := by
   intro t ht
-  have hit : ground plan t ∈ AliasFacts.facts :=
+  have hit : ground plan t ∈ facts :=
     of_decide_eq_true (List.all_eq_true.mp checked t ht)
-  have given := AliasFacts.sound h (blanks i plan) _ hit
+  have given := sound _ hit
   have ok := List.all_eq_true.mp hx t ht
   obtain ⟨s,q,o⟩ := t
   cases o with
   | iri | bnode => cases s <;> exact given
   | literal | tripleTerm => contradiction
+
+/-- One choice of denotations and one assignment suffice for all
+triples, including repeated uses in different syntactic roles. -/
+theorem holds (h : SemanticTables i p) (hx : resourceOnly xs = true)
+    (checked : accepts plan xs = true) :
+    GraphDen.HoldsAll (Rename.rename i plan.change) (blanks i plan) (.ofList xs) :=
+  holdsOfFacts hx (AliasFacts.sound h _) checked
+
+/-- Empty-class aliases require no additional semantic hypotheses. -/
+theorem holdsExtended (h : SemanticTables i p) (hx : resourceOnly xs = true)
+    (checked : acceptsExtended plan xs = true) :
+    GraphDen.HoldsAll (Rename.rename i plan.change) (blanks i plan) (.ofList xs) :=
+  holdsOfFacts hx (AliasFacts.soundExtended h _) checked
 
 theorem covered (D : Rdf2004.Specification A) (v : Vocabulary)
     (hx : resourceOnly xs = true) (valid : (graph2004 xs hx).Valid D.syntaxRules) :
@@ -89,6 +101,7 @@ theorem countermodel (base : Rdf2004.Interpretation D multiple v l p embed)
   exact absent _ _ (hα t mem)
 
 #print axioms holds
+#print axioms holdsExtended
 #print axioms satisfies
 #print axioms consistent
 #print axioms countermodel

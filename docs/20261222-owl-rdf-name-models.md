@@ -12,7 +12,11 @@ using just the standard names, either tuple choice and either RDF 2004
 reading. It also applies to extensions that keep `rdf:first` out of
 the datatype and active facet names. It gives no verdict on the two
 tasks individually without further information about model existence.
-It concerns neither OWL 1 nor OWL 2 Direct Semantics.
+The [joint model replay](20261222-owl-rdf-expanded-model.md#what-the-disagreements-mean)
+now supplies this information for all eight cases at its specified
+parameters. Every premise has a model. Each positive entailment
+expectation has a countermodel. These results are specific to OWL 2
+RDF-Based Semantics.
 
 | Case in [all.rdf](../third_party/testing/owl/all.rdf) | Status | Conclusion needs |
 |---|---|---|
@@ -159,6 +163,12 @@ the property to the identity relation and both endpoints to the same
 resource. Treating different names as necessarily different would lose
 this possibility.
 
+The [joint model review](20261222-owl-rdf-expanded-model.md) uses
+five additional ground facts for the empty class and admits
+`owl:Nothing` as a fourth alias. Its treatment of ontology headers
+and named individuals depends on a separate model construction.
+Those declarations are checked on the original graph after search.
+
 [AliasSearch](../formal/lean4/L4Factoidal/OWL/RdfBased/AliasSearch.lean)
 matches a canonical presentation of the input set against these facts.
 The same name must keep its assignment in all three triple positions.
@@ -175,10 +185,10 @@ of the conclusion's blank nodes if any required predicate has empty
 extension in this model.
 
 The independent specifications import none of these clients. In
-particular neither the three candidate resources nor the search limit
-is a condition on a W3C interpretation.
+particular, the candidate resources and the search limit belong to the
+model finder. They impose no conditions on a W3C interpretation.
 
-## What is left to prove for standard datatype meanings
+## From checked assignments to standard datatype meanings
 
 [AliasReduction](../formal/lean4/L4Factoidal/OWL/RdfBased/AliasReduction.lean)
 gives a way to reuse a checked assignment without committing to

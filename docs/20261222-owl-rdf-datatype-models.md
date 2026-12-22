@@ -226,7 +226,7 @@ least one normative form and 390 in every form. Twelve have no answer
 in any form and `WebOnt-description-logic-909` has a contrary answer.
 Both fresh 699-row RDF-Based replays and the eight paired findings
 matched their separate saved tables. There are still 119 generic
-proofs and 580 unresolved tasks. The [substitute map](20261222-owl-rdf-name-models.md#catalogue-replay)
+proofs and 580 unresolved tasks. The [substitute map](20261222-owl-rdf-name-models.md#earlier-rule-and-substitute-map-replays)
 has 76 matches and four disagreements. These counts are independent
 of the new graph and axiom examples.
 

@@ -85,14 +85,18 @@ def replay (scope : Scope)
         if let some ys := goal then
           if FirstOmission.check xs ys then
             IO.println s!"PAIR\t{c.id}\t{statusOf c}\t{c.iri}"
-      unless SharedRestrictionCheck.resourceOnly xs &&
-          goal.all SharedRestrictionCheck.resourceOnly do
+      let resourceGoal := goal.all SharedRestrictionCheck.resourceOnly
+      unless SharedRestrictionCheck.resourceOnly xs && (resourceGoal || scope == .jointMap) do
         row c kind "unknown" "non-resource term"
         continue
-      resources := resources + 1
+      if resourceGoal then resources := resources + 1
       let some method := check xs goal | do
-        row c kind "unknown" "no evidence"
+        row c kind "unknown" (if resourceGoal then "no evidence" else "non-resource term")
         continue
+      -- Only the joint client proves existence of a 2004 reading and
+      -- non-entailment for every reading of a goal containing literals.
+      unless resourceGoal || method == "joint projected countermodel" do
+        throw (IO.userError s!"Missing projection evidence for {c.id}")
       -- Each example can also be used with the conditional
       -- AliasReduction lemmas when its absolute IRIs are admitted.
       if scope != .rules && !xs.all FirstOmission.absent then
@@ -115,13 +119,12 @@ def replay (scope : Scope)
     | .exampleMap => "Diagnostic only, substitute datatype map"
     | .jointMap => "RDF-Based, parameterised joint datatype map"
   IO.println s!"{label} tasks={total} {result}={count} disagreements={bad}"
-  -- The rules allow no disagreements. The separate example report
-  -- reproduces observations under substitute meanings, including
-  -- countermodels to positive tasks. The gate also diffs every row.
+  -- Regression thresholds preserve all observed disagreements.
+  -- The gate checks every row of all three tables independently.
   let expected := match scope with
     | .rules => bad == 0 && count ≥ 119
     | .exampleMap => bad == 4 && count == 76
-    | .jointMap => bad == 4 && count == 76
+    | .jointMap => bad == 8 && count ≥ 114
   unless total == 699 && expected do
     throw (IO.userError "Review the RDF-Based catalogue and recorded evidence")
 

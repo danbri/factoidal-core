@@ -49,11 +49,12 @@ private theorem same (plan : Plan) {u : WfIri} (ne : u ≠ rdfFirst) :
 /-- Assign rdf:first to the empty object property. This removes the
 need for additional stability conditions on auxiliary facet spaces.
 The premise still uses exactly the checked denotations. -/
-private theorem holds (h : SemanticTables i p) (hx : resourceOnly xs = true)
-    (absent : xs.all FirstOmission.absent = true) (found : AliasSearch.find xs = some plan) :
+private theorem holds (hx : resourceOnly xs = true)
+    (absent : xs.all FirstOmission.absent = true)
+    (all : GraphDen.HoldsAll (rename i plan.change) (blanks i plan) (.ofList xs)) :
     GraphDen.HoldsAll (rename i (change plan)) (blanks i plan) (.ofList xs) := by
   rintro ⟨s,q,o⟩ ht
-  have original := AliasSearch.holds h hx (AliasSearch.accepted found) _ ht
+  have original := all _ ht
   have resource := List.all_eq_true.mp hx _ ht
   have avoids := List.all_eq_true.mp absent _ ht
   simp only [FirstOmission.absent,decide_eq_true_eq] at avoids
@@ -75,6 +76,27 @@ private theorem holds (h : SemanticTables i p) (hx : resourceOnly xs = true)
   rw [subj,obj,same plan hq]
   exact original
 
+/-- A single assignment must satisfy the full graph in the given model.
+The source of the assignment is immaterial. In particular some triples
+may already hold for every resource of this particular model. -/
+theorem of_assignment {v : Vocabulary} {l : Assignment i} {embed : A → i.idom}
+    {multiple : Bool} (base : Rdf2004.Interpretation D multiple v l p embed)
+    (only : ∀ u d, D.map u = some d → u ∈ datatypeNames)
+    (hx : resourceOnly xs = true) (valid : (graph2004 xs hx).Valid D.syntaxRules)
+    (absent : xs.all FirstOmission.absent = true)
+    (all : GraphDen.HoldsAll (rename i plan.change) (blanks i plan) (.ofList xs)) :
+    Rdf2004.Consistent D multiple (· = graph2004 xs hx) := by
+  obtain ⟨fix,fac⟩ := protected_names only (change plan)
+  have stable : Stable p (change plan) := by intro eq; contradiction
+  have model := interpretation base fix stable fac
+  apply Rdf2004.consistent_singleton.mpr
+  refine ⟨_,_,_,_,_,model,?_⟩
+  apply (model.rdf.toRdfs.toRdf.satisfies_project
+    (compatible_resource hx (assign l (change plan)))).mpr
+  refine ⟨AliasSearch.covered D v hx valid,?_⟩
+  rw [project_resource]
+  exact ⟨blanks i plan,holds hx absent all⟩
+
 /-- A successful assignment reduces consistency to the empty
 collection at the very same parameters. Neither direction supplies
 an unconditional model of the standard datatype meanings. -/
@@ -88,16 +110,8 @@ theorem consistent_iff (only : ∀ u d, D.map u = some d → u ∈ datatypeNames
   · rintro ⟨v,i,l,p,embed,model,_⟩
     exact ⟨v,i,l,p,embed,model,fun _ h => h.elim⟩
   · rintro ⟨v,i,l,p,embed,base,_⟩
-    obtain ⟨fix,fac⟩ := protected_names only (change plan)
-    have stable : Stable p (change plan) := by intro eq; contradiction
-    have model := interpretation base fix stable fac
-    apply Rdf2004.consistent_singleton.mpr
-    refine ⟨_,_,_,_,_,model,?_⟩
-    apply (model.rdf.toRdfs.toRdf.satisfies_project
-      (compatible_resource hx (assign l (change plan)))).mpr
-    refine ⟨AliasSearch.covered D v hx valid,?_⟩
-    rw [project_resource]
-    exact ⟨blanks i plan,holds base.tables hx absent found⟩
+    exact of_assignment (plan := plan) base only hx valid absent
+      (AliasSearch.holds base.tables hx (AliasSearch.accepted found))
 
 /-- If the conclusion needs an rdf:first edge, a countermodel
 exists precisely when the empty collection has a model. -/
@@ -119,6 +133,7 @@ theorem nonentailment_iff (only : ∀ u d, D.map u = some d → u ∈ datatypeNa
     have sat := (consistent_iff only multiple hx valid absent found).mpr empty
     exact FirstOmission.conflict hx hy conflict (FirstOmission.standard only) multiple ⟨sat,entails⟩
 
+#print axioms of_assignment
 #print axioms consistent_iff
 #print axioms nonentailment_iff
 end L4Factoidal.OWL.RdfBased.AliasReduction

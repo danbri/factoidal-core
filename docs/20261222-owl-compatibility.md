@@ -12,23 +12,24 @@ See also the [input conditions](20261222-owl-input-conditions.md),
 and [2004 RDF-compatible DL findings](20261222-owl-2004-rdf-compatible.md).
 
 The [RDF-Based review with the joint datatype map](20261222-owl-rdf-expanded-model.md)
-matches **195 of 699 tasks**. Four positive entailment expectations
-have countermodels under the formalised conditions. The other 500
-tasks are unresolved. Of 500 Approved tasks, 143 match, one disagrees
-and 356 are unresolved. The [rule proofs](20261222-owl-rdf-rule-transfer.md)
+matches **233 of 699 tasks**. Eight positive entailment expectations
+have countermodels under the formalised conditions. The other 458
+tasks are unresolved. Of 500 Approved tasks, 170 match, three disagree
+and 327 are unresolved. The [rule proofs](20261222-owl-rdf-rule-transfer.md)
 supply 89 entailments and 30 inconsistencies. The model construction
-adds 74 consistencies and two negative entailments. Its parameters
-include external standards for XML, strings and IRIs. The other model
+adds 109 consistencies and five negative entailments. Its parameters
+include external standards for XML, strings and IRIs. The separate
 review with substitute datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
 
 The [eight paired expectations](20261222-owl-rdf-name-models.md)
 require both consistency and entailment of a nonempty list. Under
 the formalised normative RDF-Based clauses at a fixed standard-only
-map those answers cannot both hold. In four pairs the joint replay
-now demonstrates which answer differs. The Approved disagreement is
-`WebOnt-I5.5-005`. The additional comprehension conditions invoked
-in its test description are informative.
+map those answers cannot both hold. The joint replay now demonstrates
+a model of each premise and a countermodel to each expected positive
+entailment. The Approved disagreements are `WebOnt-I5.5-005`,
+`WebOnt-equivalentClass-006` and `WebOnt-description-logic-901`.
+The additional comprehension conditions of §8 are informative.
 
 The [shared datatype map](20261222-owl-rdf-datatype-models.md)
 includes all 33 OWL 2 names relative to external syntax and pattern

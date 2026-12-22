@@ -155,9 +155,50 @@ theorem fixed : ∀ t ∈ facts, (∃ u, t.s = .iri u) ∧ ∃ w, t.o = .iri w :
   obtain ⟨entry,_,rfl⟩ := List.mem_map.mp ht
   exact ⟨⟨entry.s,rfl⟩,entry.o,rfl⟩
 
+/-! ## Additional consequences for the empty class -/
+
+/-- Disjointness concerns class extensions. Two disjoint classes
+can coincide if their extension is empty. The empty property also
+has the empty class as a range, by containment in Table 5.8. -/
+private def emptyClass : List Fact :=
+  [ ⟨owlNothing, rdfType, owlClass, fun h =>
+      (h.vocabulary.classes.cls.2 _).mpr h.vocabulary.classes.nothing.1⟩,
+    ⟨owlNothing, owlDisjointWith, owlNothing, fun h =>
+      (h.relations.disjointWith _ _).mpr
+        ⟨h.vocabulary.classes.nothing.1,h.vocabulary.classes.nothing.1,
+          fun x hx _ => h.vocabulary.classes.nothing.2 x hx⟩⟩,
+    ⟨owlThing, owlDisjointWith, owlNothing, fun h =>
+      (h.relations.disjointWith _ _).mpr
+        ⟨h.vocabulary.classes.thing.1,h.vocabulary.classes.nothing.1,
+          fun x _ hx => h.vocabulary.classes.nothing.2 x hx⟩⟩,
+    ⟨owlNothing, owlDisjointWith, owlThing, fun h =>
+      (h.relations.disjointWith _ _).mpr
+        ⟨h.vocabulary.classes.nothing.1,h.vocabulary.classes.thing.1,
+          fun x hx _ => h.vocabulary.classes.nothing.2 x hx⟩⟩,
+    ⟨owlBottomDataProperty, rdfsRange, owlNothing, fun h =>
+      (h.relations.range _ _).mpr
+        ⟨emptyProperty h,h.vocabulary.classes.nothing.1,
+          fun x y xy => (h.vocabulary.properties.bottomDataProperty.2 x y xy).elim⟩⟩ ]
+
+/-- A separate presentation keeps the original candidate order and
+search space available to clients that rely on them. -/
+def extended : List Triple := facts ++ emptyClass.map Fact.triple
+
+theorem soundExtended {i : RDF.Interp} {p : Parameters i} (h : SemanticTables i p)
+    (α : BnodeAssignment i.idom) : GraphDen.HoldsAll i α (.ofList extended) := by
+  intro t ht
+  rcases List.mem_append.mp ((GraphDen.mem_ofList _ _).mp ht) with old | extra
+  · exact sound h α t old
+  · obtain ⟨entry,_,rfl⟩ := List.mem_map.mp extra
+    exact entry.holds h
+
 /-! ## Controls -/
 
 #guard facts.eraseDups.length == facts.length
+#guard extended.eraseDups.length == extended.length
+#guard !facts.contains ⟨.iri owlNothing,owlDisjointWith,.iri owlNothing⟩
+#guard extended.contains ⟨.iri owlNothing,owlDisjointWith,.iri owlNothing⟩
+#guard !extended.contains ⟨.iri owlThing,owlDisjointWith,.iri owlThing⟩
 #guard facts.contains ⟨.iri owlThing,owlSameAs,.iri owlThing⟩
 #guard facts.contains ⟨.iri owlSameAs,owlInverseOf,.iri owlSameAs⟩
 #guard facts.contains ⟨.iri owlBottomDataProperty,rdfType,.iri owlDatatypeProperty⟩
@@ -172,6 +213,7 @@ theorem empty_not_reflexive {i : RDF.Interp} {p : Parameters i} (h : SemanticTab
     (((h.properties.reflexive _).mp hr).2 i.idomWit)
 
 #print axioms sound
+#print axioms soundExtended
 #print axioms fixed
 #print axioms empty_not_reflexive
 end L4Factoidal.OWL.RdfBased.AliasFacts

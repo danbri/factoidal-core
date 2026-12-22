@@ -55,6 +55,40 @@ private def goal : List Triple := [⟨.bnode "head",rdfFirst,.iri x⟩]
 #guard !AliasJoint.check [⟨.iri owlThing,rdfType,.iri owlNothing⟩]
 #guard !AliasJoint.check [⟨.iri ⟨"urn:with space",rfl⟩,rdfType,.iri owlClass⟩]
 
+/-! ## Declarations in the expanded interpretation and projected goals -/
+
+private def header : Triple := ⟨.bnode "z",rdfType,.iri VocabularyTables.owlOntology⟩
+private def individual : Triple := ⟨.iri x,rdfType,.iri VocabularyTables.owlNamedIndividual⟩
+private def typedGoal : List Triple :=
+  goal ++ [⟨.bnode "head",owlMaxCardinality,
+    .literal ⟨⟨"0",xsdIntIri,none,none⟩,by decide⟩⟩]
+
+#guard AliasJoint.check [header,individual,c]
+#guard AliasJoint.check [c,header,c,individual,header]
+#guard AliasJoint.check [header,⟨.bnode "z",owlDisjointWith,.iri owlThing⟩]
+#guard !AliasJoint.check [header,⟨.iri owlThing,owlDisjointWith,.iri owlThing⟩]
+#guard !AliasJoint.check [⟨.iri rdfFirst,rdfType,.iri VocabularyTables.owlOntology⟩]
+#guard !AliasJoint.check [⟨.iri ⟨"urn:with space",rfl⟩,rdfType,.iri VocabularyTables.owlNamedIndividual⟩]
+#guard AliasJoint.projectedCounter [header] typedGoal
+#guard !AliasJoint.counter [header] typedGoal
+#guard !AliasJoint.projectedCounter [header] (goal ++ [⟨.bnode "a",rdfType,.literal (Literal.string "x")⟩])
+#guard !AliasJoint.projectedCounter [header] (typedGoal.drop 1)
+#guard AliasProjection.language "en-gb"
+#guard !AliasProjection.language "en-"
+
+include pair in
+theorem header_witness : Rdf2004.Consistent (rdf o AliasJoint.admitted tags r) multiple
+    (· = graph2004 [header,individual] (by decide)) :=
+  AliasJoint.consistent pair tags r multiple (xs := [header,individual]) (by decide) (by decide +kernel)
+
+include pair in
+theorem typed_witness : ∃ (g : Graph2004) (pg : g.Projectable), g.project pg = .ofList typedGoal ∧
+    ¬ Rdf2004.Entails (rdf o AliasJoint.admitted tags r) multiple
+      (· = graph2004 [header] (by decide)) (· = g) := by
+  obtain ⟨⟨g,pg,e⟩,all⟩ := AliasJoint.projected pair tags r multiple (xs := [header])
+    (ys := typedGoal) (by decide) (by decide +kernel)
+  exact ⟨g,pg,e,all g pg e⟩
+
 theorem duplicates :
     graph2004 [c,c] (by decide) = graph2004 [c] (by decide) :=
   graph2004_congr (by simp)
@@ -123,6 +157,8 @@ theorem restriction_countermodel :
 
 #print axioms restriction_consistent
 #print axioms restriction_countermodel
+#print axioms header_witness
+#print axioms typed_witness
 #print axioms empty_document
 #print axioms binary_disjoint
 #print axioms distinct_facets

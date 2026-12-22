@@ -83,13 +83,44 @@ applies to all interpretations at this map.
 ## From graphs to catalogue rows
 
 [AliasJoint](../formal/lean4/L4Factoidal/OWL/RdfBased/AliasJoint.lean)
-proves consistency and non-entailment for accepted resource graphs.
+proves consistency and non-entailment for accepted resource premises.
 The premises are checked for absence of `rdf:first` in every position.
-The countermodel check requires a goal with that predicate. The
-general theorems take a validity proof for the particular premise.
-The replay instantiates an IRI predicate accepting the required
-vocabulary and the project's absolute-IRI recogniser. Exact agreement
-of that recogniser with RFC 3987 is outside the proof.
+A countermodel requires a goal with that predicate. The general theorems
+take a validity proof for the particular premise. The replay instantiates
+an IRI predicate accepting the required vocabulary and the project's
+absolute-IRI recogniser. Exact agreement of that recogniser with
+RFC 3987 is outside the proof.
+
+The joint model makes two further choices. It interprets
+`owl:Ontology` and `owl:NamedIndividual` as universal classes.
+[AliasUniversal](../formal/lean4/L4Factoidal/OWL/RdfBased/AliasUniversal.lean)
+proves that their type declarations, along with membership in
+`owl:Thing` or `rdfs:Resource`, hold for every subject in that
+model. The search can skip these declarations. Every original
+statement must still pass the syntax and omission checks, and
+the final proof uses one assignment on the entire premise. A
+blank node in a declaration can also occur in other triples.
+
+[AliasFacts](../formal/lean4/L4Factoidal/OWL/RdfBased/AliasFacts.lean)
+supplies five additional consequences of the tables involving
+`owl:Nothing`. Two disjoint classes can both denote the empty class.
+An empty property can have the empty class as a range. The joint
+search adds that fourth candidate for fresh names and blank nodes.
+The older search and its three candidates remain available for the
+substitute-map review. Both searches retain at most 32 partial
+assignments after each triple.
+
+For goals with literal objects, the
+[projection proof](../formal/lean4/L4Factoidal/OWL/RdfBased/AliasProjection.lean)
+requires existence of a projectable RDF 2004 graph and proves
+uniqueness. It rejects ambiguous shared `xsd:string` objects,
+directional strings and triple terms. A language tag must be in
+canonical lower case and pass the subtag shape check. Registration
+is outside that test. `AliasJoint.recovered` proves validity for the
+selected syntax and non-entailment. `AliasJoint.projected` proves
+non-entailment for every reading with the checked projection, since
+a required first edge survives projection. It needs no argument
+about the numeric value of a literal in the conclusion.
 
 The RDF graphs are sets. `check_congr` and `counter_congr` prove the
 decisions invariant under changes of presentation preserving membership.
@@ -111,36 +142,60 @@ contradictions between methods. The substitute-map example is excluded.
 
 | OWL 2 RDF-Based task | Tasks | Matches | Disagreements | Unknown |
 |---|---:|---:|---:|---:|
-| Consistency | 347 | 74 | 0 | 273 |
+| Consistency | 347 | 109 | 0 | 238 |
 | Inconsistency | 128 | 30 | 0 | 98 |
-| Positive entailment | 201 | 89 | 4 | 108 |
-| Negative entailment | 23 | 2 | 0 | 21 |
-| **Total** | **699** | **195** | **4** | **500** |
-| Approved subset | 500 | 143 | 1 | 356 |
+| Positive entailment | 201 | 89 | 8 | 104 |
+| Negative entailment | 23 | 5 | 0 | 18 |
+| **Total** | **699** | **233** | **8** | **458** |
+| Approved subset | 500 | 170 | 3 | 327 |
 
-The joint model contributes 76 distinct matches, including 47 Approved.
-The rule results are independent of the witness construction. This
-combined count is conditional on the interpretation and input choices
-above. The number of unknowns includes inputs that could not be read,
-imports, unsupported terms, and searches that found no witness.
-Failure to find one never establishes inconsistency.
+The joint model contributes 114 distinct matches, including 74
+Approved. The rule results are independent of the witness construction.
+This combined count is conditional on the interpretation and input
+choices above. The audit partitions the remaining tasks by the first reason
+the two reviews could not settle them.
 
-Four positive entailment expectations admit a countermodel here.
-`WebOnt-I5.5-005` is Approved. `WebOnt-Class-006`, `WebOnt-I5.24-002`
-and `WebOnt-equivalentClass-007` are Proposed. All four premises have
-models and all four conclusions require a nonempty RDF list. In
-particular the first case asks for a singleton union. The formalised
-normative clauses admit a model without any `rdf:first` edges.
-The [additional comprehension conditions](20261222-owl-rdf-name-models.md)
-are informative and are kept separate. These findings concern the
-RDF-Based labels only. They do not transfer to Direct Semantics.
+| Reason | Unknown | What remains |
+|---|---:|---|
+| Unsupported terms | 213 | Handle literal premises and more goals without losing RDF 2004 term identity. |
+| No evidence | 206 | Extend proof rules and model search on readable inputs. Of these, 122 ask for consistency. |
+| No normative RDF/XML | 26 | Establish the appropriate semantics and mappings for other normative inputs. |
+| Imports | 12 | Interpret the import closure with the correct document and blank-node scopes. |
+| Premise parse failure | 1 | Review [FS2RDF-literals-ar](20261222-owl-input-conditions.md). The supplied RDF/XML combines `rdf:datatype` with child element content. |
 
-A fifth counterexample is checked [on a transcription](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/Expanded/Tests.lean).
-The Proposed `WebOnt-Restriction-006` premise has a model and its
-conclusion requires a nonempty list. The transcription retains the
-typed cardinality literal in the conclusion. Its positive entailment
-task remains unknown in the resource-only table. This separate theorem
-does not increase the replay count.
+Failure to find a model never establishes inconsistency.
+
+Compared with the first joint-map replay at `37b3912f5`, the expanded
+search adds 35 consistency and three negative entailment matches. No
+previous evidence was lost. Five conclusions with literals have checked
+RDF 2004 projections. Two are expected non-entailments,
+`WebOnt-description-logic-902` and `WebOnt-description-logic-904`.
+Three are expected entailments, `WebOnt-Restriction-006`,
+`WebOnt-description-logic-901` and `WebOnt-description-logic-903`.
+They carry the separate evidence label `joint projected countermodel`.
+The [independent transcription of WebOnt-Restriction-006](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/Expanded/Tests.lean)
+also has a countermodel. It does not contribute a second result.
+
+### What the disagreements mean
+
+All eight [paired expectations](20261222-owl-rdf-name-models.md)
+now have individual results. The consistency answers agree with the
+catalogue. The positive entailment answers disagree. The three Approved
+cases are `WebOnt-I5.5-005`, `WebOnt-equivalentClass-006` and
+`WebOnt-description-logic-901`. Four others are Proposed and one is
+Extracredit. The audit checks both tasks for each catalogue IRI.
+
+For example, `WebOnt-I5.5-005` asks for a singleton union. Its RDF
+encoding requires a list cell. The formalised normative clauses admit
+a model of the premise without any `rdf:first` edges, so no assignment
+of the conclusion's blank nodes can satisfy it. The additional
+comprehension conditions in §8 are informative and are kept separate.
+The comparison is between the catalogue and the formalised reading.
+An independent review of the specification, errata, input graphs and
+historical test assumptions is warranted before attributing the
+disagreements to the standard or its tests. The finding applies to
+RDF-Based entailment only. A Direct Semantics class expression does
+not require the corresponding list resources to exist.
 
 ## Reproduction
 
