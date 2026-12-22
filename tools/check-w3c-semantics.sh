@@ -119,6 +119,14 @@ targets=(
   L4Factoidal.OWL.ProfileAnnotationCheckTests
   L4Factoidal.OWL.ProfileAssessmentTests
   L4Factoidal.OWL.NominalWitnessTests
+  L4Factoidal.OWL.FiniteExpressionsTests
+  L4Factoidal.OWL.FiniteRelationsTests
+  L4Factoidal.OWL.FiniteClassesTests
+  L4Factoidal.OWL.FiniteCheckTests
+  L4Factoidal.OWL.FiniteVerificationTests
+  L4Factoidal.OWL.ImpliedClashTests
+  L4Factoidal.OWL.RangeCheckTests
+  L4Factoidal.OWL.DifferentCheckTests
   L4Factoidal.OWL.MappingAnnotationAssertionTests
   L4Factoidal.OWL.MappingAnnotationTests
   L4Factoidal.OWL.MappingApartTests

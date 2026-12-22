@@ -1,0 +1,69 @@
+/-
+Additional evidence on a written axiom closure for OWL 2 Direct
+Semantics. Each constructor records exactly what was checked. Nothing
+in this file observes a catalogue, expected polarity or test identifier.
+-/
+import L4Factoidal.OWL.FiniteSearch
+import L4Factoidal.OWL.ImpliedClash
+import L4Factoidal.OWL.DifferentCheck
+import L4Factoidal.OWL.RangeCheck
+
+namespace L4Factoidal.OWL.Verification
+open Struct
+
+inductive Evidence (xs : List Axiom) : Option (List Axiom) → Type where
+  | model (hit : Finite.Witness xs none) : Evidence xs none
+  | clash (h : ImpliedClash.check xs = true) : Evidence xs none
+  | different {ys} (h : DifferentCheck.check xs ys = true) : Evidence xs (some ys)
+  | range {ys} (h : RangeCheck.check xs ys = true) : Evidence xs (some ys)
+  | countermodel {ys} (hit : Finite.Witness xs (some ys)) : Evidence xs (some ys)
+
+variable {xs ys : List Axiom} {goal : Option (List Axiom)}
+
+def Evidence.answer : Evidence xs goal → Bool
+  | .model .. | .different .. | .range .. => true
+  | .clash .. | .countermodel .. => false
+
+def Evidence.objects : Evidence xs goal → Option Nat
+  | .model hit => some (hit.n + 1)
+  | .countermodel hit => some (hit.n + 1)
+  | _ => none
+
+def Evidence.description : Evidence xs goal → String
+  | .model .. => "L4Factoidal.OWL.Finite.model"
+  | .clash .. => "L4Factoidal.OWL.ImpliedClash.check"
+  | .different .. => "L4Factoidal.OWL.DifferentCheck.check"
+  | .range .. => "L4Factoidal.OWL.RangeCheck.check"
+  | .countermodel .. => "L4Factoidal.OWL.Finite.countermodel"
+
+variable {V : Type} {D : DS.DatatypeMap V} (v : DS.Vocabulary D)
+
+theorem consistency_sound (e : Evidence xs none) :
+    e.answer = true ↔ DS.Satisfiable v (fun a => a ∈ xs) := by
+  cases e with
+  | model hit => exact iff_of_true rfl (hit.consistent v)
+  | clash h => exact iff_of_false Bool.false_ne_true (ImpliedClash.sound v h)
+
+theorem entailment_sound (e : Evidence xs (some ys)) (scope : ∀ a ∈ ys, DS.Scope.axiom v a) :
+    e.answer = true ↔ DS.Entails v (fun a => a ∈ xs) (fun a => a ∈ ys) := by
+  cases e with
+  | different h => exact iff_of_true rfl (DifferentCheck.sound v h)
+  | range h => exact iff_of_true rfl (RangeCheck.sound v h)
+  | countermodel hit => exact iff_of_false Bool.false_ne_true (hit.negative v scope)
+
+/-- Search order does not change the proposition established by a
+given certificate. Nothing follows from exhausting the search. -/
+def solve (limits : Finite.Limits) (xs : List Axiom) :
+    (goal : Option (List Axiom)) → Option (Evidence xs goal)
+  | none =>
+    if h : ImpliedClash.check xs then some (.clash h)
+    else (Finite.search limits xs none).map .model
+  | some ys =>
+    if h : DifferentCheck.check xs ys then some (.different h)
+    else if h : RangeCheck.check xs ys then some (.range h)
+    else (Finite.search limits xs (some ys)).map .countermodel
+
+#print axioms consistency_sound
+#print axioms entailment_sound
+#print axioms solve
+end L4Factoidal.OWL.Verification

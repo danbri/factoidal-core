@@ -804,6 +804,14 @@ import L4Factoidal.OWL.PrefixTests
 import L4Factoidal.OWL.ProfileAnnotationCheckTests
 import L4Factoidal.OWL.ProfileAssessmentTests
 import L4Factoidal.OWL.NominalWitnessTests
+import L4Factoidal.OWL.FiniteExpressionsTests
+import L4Factoidal.OWL.FiniteRelationsTests
+import L4Factoidal.OWL.FiniteClassesTests
+import L4Factoidal.OWL.FiniteCheckTests
+import L4Factoidal.OWL.FiniteVerificationTests
+import L4Factoidal.OWL.ImpliedClashTests
+import L4Factoidal.OWL.RangeCheckTests
+import L4Factoidal.OWL.DifferentCheckTests
 import L4Factoidal.OWL.MappingAnnotationAssertionTests
 import L4Factoidal.OWL.MappingAnnotationTests
 import L4Factoidal.OWL.MappingApartTests
