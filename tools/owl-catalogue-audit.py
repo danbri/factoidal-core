@@ -483,6 +483,8 @@ def _certificates():
 # Each category specifies a proved answer independent of the task's
 # expected answer. A projected method requires a matching diagnostic
 # in the resource-only replay. Other methods require resource inputs.
+JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint model',
+                         'joint empty property model', 'joint additional model'}
 JOINT_PROJECTED_MODELS = {'joint literal model'}
 JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel'}
 JOINT_PROJECTED_CLASHES = {'joint datatype clash', 'joint zero maximum', 'joint distinct fillers',
@@ -513,8 +515,9 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
         'PositiveEntailmentTest': {label + ' countermodel'},
     } if examples or joint else {}
     if joint:
-        allowed['ConsistencyTest'].update({'joint expanded model'} | JOINT_PROJECTED_MODELS)
-        allowed['NegativeEntailmentTest'].update({'joint restriction countermodel'} | JOINT_PROJECTED_COUNTERS)
+        allowed['ConsistencyTest'] = JOINT_RESOURCE_MODELS | JOINT_PROJECTED_MODELS
+        allowed['NegativeEntailmentTest'].update(
+            {'joint restriction countermodel', 'joint distinct classes'} | JOINT_PROJECTED_COUNTERS)
         allowed['InconsistencyTest'] = JOINT_PROJECTED_CLASHES
         allowed['PositiveEntailmentTest'] = JOINT_PROJECTED_ENTAILMENTS | {'joint range'}
         contrary = {
@@ -609,7 +612,7 @@ def reconcile_rdf_combined(census, rule_table, joint_table):
     report['rdfCombined'] = dict(all=counts(set(left)), approved=counts(approved))
 
     # OWL 2 Conformance §3.1.2.1. Join on the same premise document.
-    # ValidityTransfer.positive_valid covers the two model routes and
+    # ValidityTransfer.positive_valid covers all resource model routes and
     # both positive routes for resource-only inputs at one joint map.
     # These are additional obligations on a match, never extra matches.
     # Negative tests need a model of the non-conclusion, which is not
@@ -621,12 +624,25 @@ def reconcile_rdf_combined(census, rule_table, joint_table):
                      right[k]['evidence'] == 'joint range'}
         models = {iri for iri, task in keys if task == 'ConsistencyTest' and
                   right[(iri, task)]['outcome'] == 'joint' and
-                  right[(iri, task)]['evidence'] in {'joint model', 'joint expanded model'}}
+                  right[(iri, task)]['evidence'] in JOINT_RESOURCE_MODELS}
         have_both = {iri for iri, _ in resources if iri in models}
         return dict(matches=len(positive), withPremiseModel=len(have_both),
                     unpaired=len(positive) - len(have_both))
 
     report['rdfPositive'] = dict(all=paired(set(left)), approved=paired(approved))
+
+    # §3.1.2.2 requires a separate model of the non-conclusion.
+    # Only the distinct classes route explicitly checks this side
+    # condition in the joint replay. Other countermodels still count
+    # as answers to the non-entailment question.
+    def negative(keys):
+        matches = {k for k in keys if k[1] == 'NegativeEntailmentTest' and
+                   right[k]['outcome'] == 'joint'}
+        checked = {k for k in matches if right[k]['evidence'] == 'joint distinct classes'}
+        return dict(matches=len(matches), withConclusionModel=len(checked),
+                    unpaired=len(matches) - len(checked))
+
+    report['rdfNegative'] = dict(all=negative(set(left)), approved=negative(approved))
     report['rdfUnresolved'] = Counter(
         right[k]['evidence'] for k in left
         if left[k]['outcome'] == right[k]['outcome'] == 'unknown')
@@ -1003,6 +1019,9 @@ def rdf_summary(report):
             pair = report['rdfPositive'][scope]
             print(f"  Positive matches with a premise model at this map, {label}  "
                   f"{pair['withPremiseModel']} of {pair['matches']}, {pair['unpaired']} unpaired")
+            neg = report['rdfNegative'][scope]
+            print(f"  Negative matches with a non-conclusion model at this map, {label}  "
+                  f"{neg['withConclusionModel']} of {neg['matches']}, {neg['unpaired']} unpaired")
         if report['rdfUnresolved']:
             print('Unresolved tasks by reason  ' + ', '.join(
                 f'{reason} {n}' for reason, n in sorted(report['rdfUnresolved'].items())))

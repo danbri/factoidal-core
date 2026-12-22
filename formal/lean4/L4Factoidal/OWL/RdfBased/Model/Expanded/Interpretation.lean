@@ -48,9 +48,16 @@ def basePoint (u : WfIri) : Point :=
       (bs[37]? == some 108 && u == RDFS.rdfsLabel) then pp 14 else
     point (Model.name u)
 
+/-- Give the model a supply of names for its additional classes.
+This is a choice for one witness, with no semantic requirement on
+URNs. A name here does not add an entry to the datatype map. -/
+def classAlias (u : WfIri) : Bool :=
+  u.val.toByteArray.data.toList.take 4 == "urn:".toByteArray.data.toList
+
 def name (u : WfIri) : U M :=
   if candidate u && datatypeNames.contains u then .dt u else
   if candidate u && facetNames.contains u then .facet u else
+  if classAlias u then .dt u else
     .base (basePoint u)
 
 theorem name_ontology : name (M := M) owlOntology = cls 4 := rfl
@@ -77,9 +84,18 @@ theorem name_facet {u : WfIri} (h : u ∈ facetNames) :
   rw [name,separate _ h]
   simp [covers u (List.mem_append_right _ h),h]
 
-theorem name_base {u : WfIri} (d : u ∉ datatypeNames) (f : u ∉ facetNames) :
-    name (M := M) u = .base (basePoint u) := by
-  simp [name,d,f]
+theorem name_base {u : WfIri} (d : u ∉ datatypeNames) (f : u ∉ facetNames)
+    (ordinary : classAlias u = false) : name (M := M) u = .base (basePoint u) := by
+  simp [name,d,f,ordinary]
+
+theorem name_classAlias {u : WfIri} (fresh : classAlias u = true) :
+    name (M := M) u = .dt u := by
+  have no : u ∉ facetNames := by
+    intro mem
+    have protectedNames : facetNames.all (fun t => !classAlias t) = true := by decide +kernel
+    have other := List.all_eq_true.mp protectedNames u mem
+    simp [fresh] at other
+  simp [name,no,fresh]
 
 private theorem unmarked :
     ∀ u ∈ datatypeNames ++ facetNames, u.val.toByteArray.data.toList[43]? ≠ some 95 := by
@@ -99,7 +115,13 @@ theorem member_name {u : WfIri} (h : IsRdfMemberIri u) :
     rfl
   have d : u ∉ datatypeNames := fun g => unmarked u (List.mem_append_left _ g) mark
   have f : u ∉ facetNames := fun g => unmarked u (List.mem_append_right _ g) mark
-  rw [name_base d f, basePoint]
+  have ordinary : classAlias u = false := by
+    obtain ⟨n,eq,_⟩ := h
+    have len : 4 ≤ (rdfNamespace ++ "_").toByteArray.data.toList.length := by decide +kernel
+    rw [classAlias,eq,rdfMemberIriStr,String.toByteArray_append,ByteArray.data_append,
+      Array.toList_append,List.take_append_of_le_length len]
+    decide +kernel
+  rw [name_base d f ordinary, basePoint]
   simp only [mark,beq_self_eq_true,if_true]
   rfl
 
@@ -156,6 +178,7 @@ theorem ic (x : U M) : icext (model M lit) x ((model M lit).iIri RDFS.rdfsClass)
     (∃ c, x = cls c) ∨ ∃ t, x = .dt t :=
   (classOf lit 0 x).trans (member_ic x)
 
+#print axioms name_classAlias
 #print axioms name_ontology
 #print axioms name_namedIndividual
 #print axioms name_annotation

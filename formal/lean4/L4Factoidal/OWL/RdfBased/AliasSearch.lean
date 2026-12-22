@@ -34,9 +34,10 @@ def ground (plan : Plan) (t : Triple) : Triple :=
 private structure Pool where
   facts : List Triple
   allowNothing : Bool
+  extra : List WfIri := []
 
-private def standard : Pool := ⟨AliasFacts.facts,false⟩
-private def extended : Pool := ⟨AliasFacts.extended,true⟩
+private def standard : Pool := ⟨AliasFacts.facts,false,[]⟩
+private def extended : Pool := ⟨AliasFacts.extended,true,[]⟩
 
 private def acceptsWith (pool : Pool) (plan : Plan) (xs : List Triple) : Bool :=
   xs.all fun t => decide (ground plan t ∈ pool.facts)
@@ -74,11 +75,11 @@ private def bind (bs : Bindings) (entry : Subject × WfIri) : Option Bindings :=
 
 private def fresh (pool : Pool) (bs : Bindings) (s : Subject) (u : WfIri) : Option Bindings :=
   if u = owlThing ∨ u = owlSameAs ∨ u = owlBottomDataProperty then bind bs (s,u)
-  else if pool.allowNothing && u == owlNothing then bind bs (s,u)
+  else if (pool.allowNothing && u == owlNothing) || pool.extra.contains u then bind bs (s,u)
   else none
 
 /-- A protected name must match literally. Fresh names and blank
-nodes can denote any of three resources, or four with the empty class. -/
+nodes can denote one of the fixed choices or a supplied alternative. -/
 private def matchName (pool : Pool) (bs : Bindings) (s : Subject) (u : WfIri) : Option Bindings :=
   match s with
   | .iri x =>
@@ -169,6 +170,25 @@ theorem find_congr {xs ys : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ ys) :
 theorem findExtended_congr {xs ys : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ ys) :
     findExtended xs = findExtended ys :=
   search_congr extended same
+
+/-- Try additional denotations and facts from a particular model.
+This checks membership only. Any semantic use requires an independent
+proof of the supplied facts for that model. -/
+def findIn (facts : List Triple) (extra : List WfIri) (xs : List Triple) : Option Plan :=
+  search ⟨facts,true,extra⟩ xs
+
+theorem findIn_congr (facts : List Triple) (extra : List WfIri) {xs ys : List Triple}
+    (same : ∀ t, t ∈ xs ↔ t ∈ ys) :
+    findIn facts extra xs = findIn facts extra ys :=
+  search_congr _ same
+
+theorem acceptedIn {facts : List Triple} {extra : List WfIri} {xs : List Triple} {plan : Plan}
+    (h : findIn facts extra xs = some plan) :
+    (xs.all fun t => decide (ground plan t ∈ facts)) = true :=
+  (checked (pool := ⟨facts,true,extra⟩) h).2
+
+#print axioms findIn_congr
+#print axioms acceptedIn
 
 /-! ## Controls -/
 

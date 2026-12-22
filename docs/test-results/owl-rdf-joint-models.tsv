@@ -19,7 +19,7 @@ FS2RDF-disjoint-classes-2-ar	ConsistencyTest	other	joint	joint model	http://owl.
 FS2RDF-disjoint-classes-3-annotation-ar	ConsistencyTest	other	unknown	non-resource term	http://owl.semanticweb.org/id/FS2RDF-2Ddisjoint-2Dclasses-2D3-2Dannotation-2Dar
 FS2RDF-disjoint-classes-3-ar	ConsistencyTest	other	unknown	no evidence	http://owl.semanticweb.org/id/FS2RDF-2Ddisjoint-2Dclasses-2D3-2Dar
 FS2RDF-domain-range-expression-ar	ConsistencyTest	other	unknown	no evidence	http://owl.semanticweb.org/id/FS2RDF-2Ddomain-2Drange-2Dexpression-2Dar
-FS2RDF-domain-range-simple-ar	ConsistencyTest	other	unknown	no evidence	http://owl.semanticweb.org/id/FS2RDF-2Ddomain-2Drange-2Dsimple-2Dar
+FS2RDF-domain-range-simple-ar	ConsistencyTest	other	joint	joint empty property model	http://owl.semanticweb.org/id/FS2RDF-2Ddomain-2Drange-2Dsimple-2Dar
 FS2RDF-equivalent-classes-2-annotation-ar	ConsistencyTest	other	joint	joint literal model	http://owl.semanticweb.org/id/FS2RDF-2Dequivalent-2Dclasses-2D2-2Dannotation-2Dar
 FS2RDF-equivalent-classes-2-ar	ConsistencyTest	other	joint	joint model	http://owl.semanticweb.org/id/FS2RDF-2Dequivalent-2Dclasses-2D2-2Dar
 FS2RDF-equivalent-classes-3-annotation-ar	ConsistencyTest	other	joint	joint literal model	http://owl.semanticweb.org/id/FS2RDF-2Dequivalent-2Dclasses-2D3-2Dannotation-2Dar
@@ -38,7 +38,7 @@ New-Feature-AnnotationAnnotations-001	ConsistencyTest	Approved	joint	joint liter
 New-Feature-AxiomAnnotations-001	ConsistencyTest	Approved	joint	joint literal model	http://owl.semanticweb.org/id/New-2DFeature-2DAxiomAnnotations-2D001
 New-Feature-DataQCR-001	ConsistencyTest	Approved	joint	joint literal model	http://owl.semanticweb.org/id/New-2DFeature-2DDataQCR-2D001
 New-Feature-DisjointDataProperties-002	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002
-New-Feature-DisjointObjectProperties-001	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001
+New-Feature-DisjointObjectProperties-001	ConsistencyTest	Approved	joint	joint disjoint model	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001
 New-Feature-DisjointObjectProperties-002	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002
 New-Feature-DisjointUnion-001	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointUnion-2D001
 New-Feature-Keys-001	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D001
@@ -65,9 +65,9 @@ owl2-rl-invalid-owlreal	ConsistencyTest	Approved	unknown	no evidence	http://owl.
 owl2-rl-invalid-rightside-somevaluesfrom	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Drightside-2Dsomevaluesfrom
 owl2-rl-invalid-rightside-unionof	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Drightside-2Dunionof
 owl2-rl-invalid-unionof	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dunionof
-owl2-rl-rules-fp-differentFrom	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Dfp-2DdifferentFrom
+owl2-rl-rules-fp-differentFrom	ConsistencyTest	Approved	joint	joint additional model	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Dfp-2DdifferentFrom
 owl2-rl-rules-ifp-askey	ConsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Difp-2Daskey
-owl2-rl-rules-ifp-differentFrom	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Difp-2DdifferentFrom
+owl2-rl-rules-ifp-differentFrom	ConsistencyTest	Approved	joint	joint additional model	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Difp-2DdifferentFrom
 owl2-rl-valid-mincard	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dmincard
 owl2-rl-valid-oneof	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Dvalid-2Doneof
 owl2-rl-valid-rightside-allvaluesfrom	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Dvalid-2Drightside-2Dallvaluesfrom
@@ -142,13 +142,13 @@ rdfbased-sem-restrict-somevalues-cmp-prop	ConsistencyTest	Approved	unknown	no ev
 rdfbased-sem-restrict-somevalues-inst-subj	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dinst-2Dsubj
 somevaluesfrom2bnode	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Somevaluesfrom2bnode
 WebOnt-AllDifferent-001	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAllDifferent-2D001
-WebOnt-AnnotationProperty-002	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D002
-WebOnt-AnnotationProperty-003	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D003
-WebOnt-AnnotationProperty-004	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D004
+WebOnt-AnnotationProperty-002	ConsistencyTest	Approved	joint	joint additional model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D002
+WebOnt-AnnotationProperty-003	ConsistencyTest	Approved	joint	joint additional model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D003
+WebOnt-AnnotationProperty-004	ConsistencyTest	Approved	joint	joint additional model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D004
 WebOnt-Class-001	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D001
 WebOnt-Class-002	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D002
 WebOnt-Class-003	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D003
-WebOnt-Class-004	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D004
+WebOnt-Class-004	ConsistencyTest	Proposed	joint	joint additional model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D004
 WebOnt-Class-005	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D005
 WebOnt-Class-006	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D006
 WebOnt-DatatypeProperty-001	ConsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DDatatypeProperty-2D001
@@ -191,9 +191,9 @@ WebOnt-I5.3-007	ConsistencyTest	Proposed	joint	joint literal model	http://owl.se
 WebOnt-I5.3-008	ConsistencyTest	Approved	joint	joint literal model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D008
 WebOnt-I5.3-009	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D009
 WebOnt-I5.3-010	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D010
-WebOnt-I5.3-011	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D011
-WebOnt-I5.3-014	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D014
-WebOnt-I5.3-015	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D015
+WebOnt-I5.3-011	ConsistencyTest	Approved	joint	joint additional model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D011
+WebOnt-I5.3-014	ConsistencyTest	Proposed	joint	joint additional model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D014
+WebOnt-I5.3-015	ConsistencyTest	Proposed	joint	joint empty property model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D015
 WebOnt-I5.5-001	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D001
 WebOnt-I5.5-002	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D002
 WebOnt-I5.5-005	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D005
@@ -202,10 +202,10 @@ WebOnt-I5.5-007	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticwe
 WebOnt-I5.8-002	ConsistencyTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D002
 WebOnt-I5.8-004	ConsistencyTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D004
 WebOnt-I5.8-005	ConsistencyTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D005
-WebOnt-I5.8-006	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D006
-WebOnt-I5.8-007	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D007
-WebOnt-I5.8-008	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D008
-WebOnt-I5.8-009	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D009
+WebOnt-I5.8-006	ConsistencyTest	Approved	joint	joint empty property model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D006
+WebOnt-I5.8-007	ConsistencyTest	Approved	joint	joint empty property model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D007
+WebOnt-I5.8-008	ConsistencyTest	Approved	joint	joint empty property model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D008
+WebOnt-I5.8-009	ConsistencyTest	Approved	joint	joint empty property model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D009
 WebOnt-I5.8-010	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D010
 WebOnt-I5.8-011	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D011
 WebOnt-I5.8-013	ConsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D013
@@ -240,7 +240,7 @@ WebOnt-cardinality-002	ConsistencyTest	Approved	unknown	non-resource term	http:/
 WebOnt-cardinality-003	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D003
 WebOnt-cardinality-004	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D004
 WebOnt-cardinality-006	ConsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D006
-WebOnt-complementOf-001	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DcomplementOf-2D001
+WebOnt-complementOf-001	ConsistencyTest	Proposed	joint	joint additional model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DcomplementOf-2D001
 WebOnt-description-logic-005	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D005
 WebOnt-description-logic-006	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D006
 WebOnt-description-logic-009	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D009
@@ -289,8 +289,8 @@ WebOnt-description-logic-907	ConsistencyTest	Extracredit	unknown	non-resource te
 WebOnt-description-logic-908	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D908
 WebOnt-differentFrom-001	ConsistencyTest	Approved	joint	joint expanded model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdifferentFrom-2D001
 WebOnt-differentFrom-002	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdifferentFrom-2D002
-WebOnt-disjointWith-001	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D001
-WebOnt-disjointWith-002	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D002
+WebOnt-disjointWith-001	ConsistencyTest	Approved	joint	joint disjoint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D001
+WebOnt-disjointWith-002	ConsistencyTest	Proposed	joint	joint disjoint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D002
 WebOnt-disjointWith-003	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D003
 WebOnt-disjointWith-004	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D004
 WebOnt-disjointWith-005	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D005
@@ -333,7 +333,7 @@ WebOnt-miscellaneous-103	ConsistencyTest	Approved	unknown	no evidence	http://owl
 WebOnt-miscellaneous-202	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D202
 WebOnt-miscellaneous-301	ConsistencyTest	Proposed	joint	joint literal model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D301
 WebOnt-miscellaneous-302	ConsistencyTest	Proposed	joint	joint literal model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D302
-WebOnt-miscellaneous-303	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D303
+WebOnt-miscellaneous-303	ConsistencyTest	Approved	joint	joint additional model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D303
 WebOnt-oneOf-001	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D001
 WebOnt-oneOf-002	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D002
 WebOnt-oneOf-003	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D003
@@ -680,7 +680,7 @@ New-Feature-Keys-007	NegativeEntailmentTest	Approved	unknown	non-resource term	h
 New-Feature-ObjectPropertyChain-BJP-004	NegativeEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D004
 WebOnt-Class-004	NegativeEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D004
 WebOnt-Class-005	NegativeEntailmentTest	Proposed	joint	joint countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D005
-WebOnt-I4.6-004	NegativeEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D004
+WebOnt-I4.6-004	NegativeEntailmentTest	Approved	joint	joint distinct classes	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D004
 WebOnt-I4.6-005	NegativeEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D005
 WebOnt-I5.5-006	NegativeEntailmentTest	Proposed	joint	joint countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D006
 WebOnt-I5.5-007	NegativeEntailmentTest	Proposed	joint	joint countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D007

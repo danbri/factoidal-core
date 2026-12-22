@@ -5,7 +5,8 @@ clash and consequence theorems do not require witness construction.
 The parser and the execution of the replays remain implementation steps.
 -/
 import Harness.OwlRdfReplay
-import L4Factoidal.OWL.RdfBased.AliasJointData
+import L4Factoidal.OWL.RdfBased.ResourceModels
+import L4Factoidal.OWL.RdfBased.DistinctClasses
 import L4Factoidal.OWL.RdfBased.JointRestrictionCheck
 import L4Factoidal.OWL.RdfBased.MaximumCheck
 import L4Factoidal.OWL.RdfBased.InverseMaximumCheck
@@ -17,6 +18,13 @@ import L4Factoidal.OWL.RdfBased.JointRangeCheck
 namespace OwlRdfJointReview
 open L4Factoidal.OWL.RdfBased L4Factoidal.RDF OwlRdfReplay
 
+private def label : ResourceModels.Method → String
+  | .alias => "joint model"
+  | .expanded => "joint expanded model"
+  | .disjoint => "joint disjoint model"
+  | .emptyRange => "joint empty property model"
+  | .additional => "joint additional model"
+
 /-- Each method has separate soundness and set invariance theorems.
 For mixed inputs, require existence of a preimage and a result for all
 RDF 2004 readings. The order selects one explanation per task. -/
@@ -26,8 +34,8 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
   match goal with
   | none =>
     if resource then
-      if AliasJoint.check xs then return .witness "joint model"
-      if absent && AliasJointData.check xs then return .witness "joint expanded model"
+      if absent then
+        if let some method := ResourceModels.find xs then return .witness (label method)
     else
       if JointRestrictionCheck.check xs then return .derivation "joint datatype clash" true
       if MaximumCheck.clash xs then return .derivation "joint zero maximum" true
@@ -49,6 +57,8 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
     if absent && AliasJointData.counter xs ys then
       if resources then return .witness "joint restriction countermodel"
       else return .witness "joint projected restriction countermodel" true
+    if resources && DistinctClasses.counter xs ys && (ResourceModels.find ys).isSome then
+      return .witness "joint distinct classes"
   none
 
 #eval OwlRdfReplay.replay .jointMap jointCheck

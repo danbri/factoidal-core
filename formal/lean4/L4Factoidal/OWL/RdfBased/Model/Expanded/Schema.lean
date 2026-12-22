@@ -27,7 +27,9 @@ private theorem tag_name (u : WfIri) : tag (name (M := M) u) = coordinate u := b
   unfold coordinate name
   split
   · rfl
-  · split <;> rfl
+  · split
+    · rfl
+    · split <;> rfl
 
 /-- Predicates in these tables have indices 0 through 4. -/
 private def row (x r y : Point) : Bool :=

@@ -6,14 +6,15 @@ with a model of the conclusion for §3.1.2.2.
 -/
 import L4Factoidal.OWL.RdfBased.TestInputs
 import L4Factoidal.OWL.RdfBased.ResourceEvidence
-import L4Factoidal.OWL.RdfBased.AliasJointData
+import L4Factoidal.OWL.RdfBased.ResourceModels
+import L4Factoidal.OWL.RdfBased.DistinctClasses
 import L4Factoidal.OWL.RdfBased.JointRangeCheck
 
 namespace L4Factoidal.OWL.RdfBased.ValidityTransfer
 open L4Factoidal.RDF Spec2004 JointDatatypes SharedRestrictionCheck
 open Model.Expanded (XmlPair)
 
-def model (xs : List Triple) : Bool := AliasJoint.check xs || AliasJointData.check xs
+def model (xs : List Triple) : Bool := (ResourceModels.find xs).isSome
 
 def positive (xs ys : List Triple) : Bool :=
   resourceOnly xs && resourceOnly ys && model xs &&
@@ -21,15 +22,15 @@ def positive (xs ys : List Triple) : Bool :=
 
 def negative (xs ys : List Triple) : Bool :=
   resourceOnly xs && resourceOnly ys && model ys &&
-    (AliasJoint.counter xs ys || AliasJointData.counter xs ys)
+    (AliasJoint.counter xs ys || AliasJointData.counter xs ys || DistinctClasses.counter xs ys)
 
 variable {xs ys xs' ys' : List Triple}
 
 theorem congr (source : ∀ t, t ∈ xs ↔ t ∈ xs') (goal : ∀ t, t ∈ ys ↔ t ∈ ys') :
     positive xs ys = positive xs' ys' ∧ negative xs ys = negative xs' ys' := by
   simp only [positive,negative,model,Legacy.resource_congr source,Legacy.resource_congr goal,
-    AliasJoint.check_congr source,AliasJointData.check_congr source,
-    AliasJoint.check_congr goal,AliasJointData.check_congr goal,
+    ResourceModels.find_congr source,ResourceModels.find_congr goal,
+    DistinctClasses.counter_congr source goal,
     ResourceEvidence.consequence_congr source goal,JointRangeCheck.check_congr source goal,
     AliasJoint.counter_congr source goal,AliasJointData.counter_congr source goal,and_self]
 
@@ -41,10 +42,8 @@ variable {o : JointDatatypes.Options} (pair : XmlPair o) (r : Reading) (multiple
 include pair
 
 theorem consistent (hx : resourceOnly xs = true) (ok : model xs = true) :
-    Rdf2004.Consistent (specification o r) multiple (· = graph2004 xs hx) := by
-  rcases Bool.or_eq_true_iff.mp ok with basic | expanded
-  · exact AliasJoint.consistent pair _ r multiple hx basic
-  · exact ((AliasJointData.sound pair r multiple expanded).2 _ _ (project_resource hx)).2
+    Rdf2004.Consistent (specification o r) multiple (· = graph2004 xs hx) :=
+  ResourceModels.consistent pair r multiple hx ok
 
 theorem positive_valid (hx : resourceOnly xs = true) (hy : resourceOnly ys = true)
     (ok : positive xs ys = true) :
@@ -66,10 +65,12 @@ theorem negative_valid (hx : resourceOnly xs = true) (hy : resourceOnly ys = tru
   obtain ⟨sat,hit⟩ := Bool.and_eq_true_iff.mp ok
   apply Rdf2004.valid_negative_iff.mpr
   refine ⟨?_,consistent pair r multiple hy (Bool.and_eq_true_iff.mp sat).2⟩
-  rcases Bool.or_eq_true_iff.mp hit with basic | expanded
-  · exact AliasJoint.nonentailment pair _ r multiple hx hy basic
-  · exact ((AliasJointData.counter_sound pair r multiple expanded).2.2
-      _ _ (project_resource hx) _ _ (project_resource hy)).2
+  rcases Bool.or_eq_true_iff.mp hit with other | distinct
+  · rcases Bool.or_eq_true_iff.mp other with basic | expanded
+    · exact AliasJoint.nonentailment pair _ r multiple hx hy basic
+    · exact ((AliasJointData.counter_sound pair r multiple expanded).2.2
+        _ _ (project_resource hx) _ _ (project_resource hy)).2
+  · exact DistinctClasses.nonentailment pair _ r multiple hx hy distinct
 
 #print axioms congr
 #print axioms consistent

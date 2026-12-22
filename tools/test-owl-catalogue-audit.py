@@ -11,6 +11,7 @@ import sys
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from urllib.parse import urljoin
 
 gate = runpy.run_path(str(Path(__file__).with_name('check-owl-compatibility.py')))
 audit = gate['INVENTORY']
@@ -270,14 +271,17 @@ class RdfJointCatalogue(unittest.TestCase):
         report = audit['reconcile_rdf_combined'](self.census, self.rules, reversed_rows)
         self.assertEqual(report['errors'], [])
         self.assertEqual(report['rdfCombined'], dict(
-            all=dict(total=699, rules=149, joint=157, intersection=0, matches=306,
-                     disagreements=16, unknown=377),
-            approved=dict(total=500, rules=118, joint=99, intersection=0, matches=217,
-                          disagreements=10, unknown=273)))
+            all=dict(total=699, rules=149, joint=177, intersection=0, matches=326,
+                     disagreements=16, unknown=357),
+            approved=dict(total=500, rules=118, joint=113, intersection=0, matches=231,
+                          disagreements=10, unknown=259)))
         self.assertEqual(report['rules']['rdfOutcomes']['correct'], 149)
         self.assertEqual(report['rdfPositive'], dict(
-            all=dict(matches=130, withPremiseModel=73, unpaired=57),
-            approved=dict(matches=98, withPremiseModel=58, unpaired=40)))
+            all=dict(matches=130, withPremiseModel=85, unpaired=45),
+            approved=dict(matches=98, withPremiseModel=66, unpaired=32)))
+        self.assertEqual(report['rdfNegative'], dict(
+            all=dict(matches=6, withConclusionModel=1, unpaired=5),
+            approved=dict(matches=2, withConclusionModel=1, unpaired=1)))
         self.assertEqual(report['rules']['rdfEvidence']['vocabulary'], 2)
         for method, count in {'boolean class': 8, 'enumeration consequence': 3,
                               'property chain': 4, 'blank node substitution': 2,
@@ -287,7 +291,7 @@ class RdfJointCatalogue(unittest.TestCase):
         self.assertEqual(report['joint']['rdfEvidence']['joint countermodel'], 8)
         self.assertEqual(report['joint']['rdfEvidence']['joint projected countermodel'], 5)
         self.assertEqual(report['rdfUnresolved'], {
-            'non-resource term': 172, 'no evidence': 166, 'no normative RDF/XML': 26,
+            'non-resource term': 172, 'no evidence': 146, 'no normative RDF/XML': 26,
             'import context': 12, 'premise parse': 1,
         })
         self.assertEqual(sum(report['rdfUnresolved'].values()), report['rdfCombined']['all']['unknown'])
@@ -393,6 +397,8 @@ class RdfJointCatalogue(unittest.TestCase):
         # or falsify the independent input diagnosis in isolation.
         expected = {
             'joint literal model': 19, 'joint expanded model': 4,
+            'joint disjoint model': 3, 'joint empty property model': 6,
+            'joint additional model': 10, 'joint distinct classes': 1,
             'joint projected restriction countermodel': 6, 'joint restriction countermodel': 2,
             'joint data clash': 3, 'joint range': 4,
             'joint inverse maximum': 1, 'joint zero maximum': 2, 'joint distinct fillers': 1, 'joint datatype clash': 1,
@@ -415,6 +421,28 @@ class RdfJointCatalogue(unittest.TestCase):
                 result = audit['reconcile_rdf_combined'](self.census, forged, self.joint)
                 self.assertIn('input diagnostics', '\n'.join(result['errors']))
                 self.assertNotIn('rdfCombined', result)
+
+    def test_distinct_classes(self):
+        # Independently resolve the two different RDF/XML spellings of the
+        # class IRIs. The regression must concern the same pair in both graphs.
+        rdf, test = audit['R'], audit['T']
+        owl = '{http://www.w3.org/2002/07/owl#}'
+        rows = csv.DictReader(io.StringIO(self.joint), delimiter='\t')
+        row, = [x for x in rows if x['evidence'] == 'joint distinct classes']
+        self.assertEqual((row['id'], row['type'], row['status'], row['outcome']),
+                         ('WebOnt-I4.6-004', 'NegativeEntailmentTest', 'Approved', 'joint'))
+        case, = [x for x in ET.parse(audit['DEFAULT'] / 'all.rdf').getroot()
+                 if x.get(rdf + 'about') == row['iri']]
+        names = []
+        for role, prop in [('Premise', 'equivalentClass'), ('NonConclusion', 'sameAs')]:
+            graph = ET.fromstring(case.findtext(test + 'rdfXml' + role + 'Ontology'))
+            base = graph.attrib['{http://www.w3.org/XML/1998/namespace}base']
+            outer = graph.find(owl + 'Class')
+            inner = outer.find(owl + prop + '/' + owl + 'Class')
+            names.append([urljoin(base, elem.get(rdf + 'about') or '#' + elem.attrib[rdf + 'ID'])
+                          for elem in (outer, inner)])
+        self.assertEqual(names[0], names[1])
+        self.assertNotEqual(*names[0])
 
     def test_restriction_countermodels(self):
         # Check each pair against the original XML with a separate XML
@@ -453,10 +481,10 @@ class RdfJointCatalogue(unittest.TestCase):
                 if '--json' in args:
                     report = json.loads(proc.stdout)
                     self.assertTrue(report['jointMap'])
-                    self.assertEqual(report['rdfOutcomes'], dict(joint=157, disagreement=16, unknown=526))
+                    self.assertEqual(report['rdfOutcomes'], dict(joint=177, disagreement=16, unknown=506))
                 elif code == 0:
-                    self.assertIn('306 distinct matches, 16 disagreements, 377 unknown', proc.stdout)
-                    self.assertIn('217 distinct matches, 10 disagreements, 273 unknown', proc.stdout)
+                    self.assertIn('326 distinct matches, 16 disagreements, 357 unknown', proc.stdout)
+                    self.assertIn('231 distinct matches, 10 disagreements, 259 unknown', proc.stdout)
                     self.assertIn('Approved WebOnt-I5.5-005 PositiveEntailmentTest', proc.stdout)
 
 

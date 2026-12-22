@@ -301,6 +301,10 @@ targets=(
   L4Factoidal.OWL.RdfBased.JointReadableTests
   L4Factoidal.OWL.RdfBased.JointRestrictionCheckTests
   L4Factoidal.OWL.RdfBased.AliasJointDataTests
+  L4Factoidal.OWL.RdfBased.DistinctClassesTests
+  L4Factoidal.OWL.RdfBased.AdditionalModelCheckTests
+  L4Factoidal.OWL.RdfBased.DisjointModelCheckTests
+  L4Factoidal.OWL.RdfBased.EmptyRangeCheckTests
   L4Factoidal.OWL.RdfBased.MaximumCheckTests
   L4Factoidal.OWL.RdfBased.InverseMaximumTests
   L4Factoidal.OWL.RdfBased.DistinctMaximumTests

@@ -18,7 +18,7 @@ variable {A : Type} {D : Rdf2004.Specification A} {multiple : Bool} {v : Vocabul
 def blanks (i : RDF.Interp) (plan : Plan) : BnodeAssignment i.idom :=
   fun b => i.iIri (plan.blanks b)
 
-private theorem holdsOfFacts {facts : List Triple} (hx : resourceOnly xs = true)
+theorem holdsOfFacts {facts : List Triple} (hx : resourceOnly xs = true)
     (sound : GraphDen.HoldsAll i (blanks i plan) (.ofList facts))
     (checked : (xs.all fun t => decide (ground plan t ∈ facts)) = true) :
     GraphDen.HoldsAll (Rename.rename i plan.change) (blanks i plan) (.ofList xs) := by

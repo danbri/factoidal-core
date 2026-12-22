@@ -25,6 +25,27 @@ private def first : Triple := ⟨.bnode "s",rdfFirst,.iri owlThing⟩
 #guard !negative [] [first,bottom]
 #guard !negative [] [link,bottom]
 
+private def c : WfIri := ⟨"urn:example:C",rfl⟩
+private def d : WfIri := ⟨"urn:example:D",rfl⟩
+private def classes (q : WfIri) : List Triple :=
+  [⟨.iri c,rdfType,.iri owlClass⟩,⟨.iri c,q,.iri d⟩,⟨.iri d,rdfType,.iri owlClass⟩]
+
+#guard negative (classes owlEquivalentClass) (classes owlSameAs)
+#guard !negative (classes owlEquivalentClass) (bottom :: classes owlSameAs)
+#guard !negative (classes owlSameAs) (classes owlEquivalentClass)
+#guard positive (classes owlSameAs) (classes owlEquivalentClass)
+
+theorem equivalent_not_identical {o : JointDatatypes.Options} (pair : Model.Expanded.XmlPair o)
+    (r : Reading) (multiple : Bool) :
+    Rdf2004.ValidReading (specification o r) multiple .negative
+      (· = graph2004 (classes owlEquivalentClass) (by decide +kernel))
+      (· = graph2004 (classes owlSameAs) (by decide +kernel)) :=
+  Rdf2004.valid_negative_iff.mpr
+    ⟨DistinctClasses.nonentailment pair _ r multiple _ _ (by decide +kernel),
+     EmptyRangeCheck.consistent pair _ r multiple _ (by decide +kernel)⟩
+
+#print axioms equivalent_not_identical
+
 theorem presentation (xs ys : List Triple) :
     positive (xs ++ xs.reverse) ys.reverse = positive xs ys ∧
     negative (xs ++ xs.reverse) ys.reverse = negative xs ys :=

@@ -348,6 +348,10 @@ import L4Factoidal.OWL.RdfBased.AliasProjectionTests
 import L4Factoidal.OWL.RdfBased.JointReadableTests
 import L4Factoidal.OWL.RdfBased.JointRestrictionCheckTests
 import L4Factoidal.OWL.RdfBased.AliasJointDataTests
+import L4Factoidal.OWL.RdfBased.DistinctClassesTests
+import L4Factoidal.OWL.RdfBased.AdditionalModelCheckTests
+import L4Factoidal.OWL.RdfBased.DisjointModelCheckTests
+import L4Factoidal.OWL.RdfBased.EmptyRangeCheckTests
 import L4Factoidal.OWL.RdfBased.MaximumCheckTests
 import L4Factoidal.OWL.RdfBased.InverseMaximumTests
 import L4Factoidal.OWL.RdfBased.DistinctMaximumTests

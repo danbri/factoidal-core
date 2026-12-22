@@ -1,0 +1,53 @@
+/-
+Implementation layer for checking resource-only OWL 2 RDF-Based
+premises. The same model search can be used for a standalone
+consistency question or the consistency side of a validity test.
+The choice of search strategy is independent of the expected answer.
+-/
+import L4Factoidal.OWL.RdfBased.AliasJointData
+import L4Factoidal.OWL.RdfBased.DisjointModelCheck
+import L4Factoidal.OWL.RdfBased.EmptyRangeCheck
+import L4Factoidal.OWL.RdfBased.AdditionalModelCheck
+
+namespace L4Factoidal.OWL.RdfBased.ResourceModels
+open L4Factoidal.RDF Spec2004 JointDatatypes SharedRestrictionCheck
+open Model.Expanded (XmlPair)
+
+inductive Method
+  | alias | expanded | disjoint | emptyRange | additional
+  deriving DecidableEq
+
+def find (xs : List Triple) : Option Method :=
+  if AliasJoint.check xs then some .alias else
+  if AliasJointData.check xs then some .expanded else
+  if DisjointModelCheck.check xs then some .disjoint else
+  if EmptyRangeCheck.check xs then some .emptyRange else
+  if AdditionalModelCheck.check xs then some .additional else none
+
+theorem find_congr {xs ys : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ ys) :
+    find xs = find ys := by
+  rw [find,find,AliasJoint.check_congr same,AliasJointData.check_congr same,
+    DisjointModelCheck.check_congr same,EmptyRangeCheck.check_congr same,
+    AdditionalModelCheck.check_congr same]
+
+theorem consistent {o : Options} (pair : XmlPair o) (r : Reading) (multiple : Bool)
+    {xs : List Triple} (hx : resourceOnly xs = true) (ok : (find xs).isSome = true) :
+    Rdf2004.Consistent (rdf o AliasJoint.admitted (fun t => AliasProjection.language t = true) r)
+      multiple (· = graph2004 xs hx) := by
+  unfold find at ok
+  split at ok
+  · exact AliasJoint.consistent pair _ r multiple hx (by assumption)
+  split at ok
+  · rename_i hit
+    exact ((AliasJointData.sound pair r multiple hit).2 _ _ (project_resource hx)).2
+  split at ok
+  · exact DisjointModelCheck.consistent pair _ r multiple hx (by assumption)
+  split at ok
+  · exact EmptyRangeCheck.consistent pair _ r multiple hx (by assumption)
+  split at ok
+  · exact AdditionalModelCheck.consistent pair _ r multiple hx (by assumption)
+  contradiction
+
+#print axioms find_congr
+#print axioms consistent
+end L4Factoidal.OWL.RdfBased.ResourceModels

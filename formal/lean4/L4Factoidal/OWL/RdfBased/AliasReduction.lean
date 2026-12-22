@@ -79,6 +79,24 @@ private theorem holds (hx : resourceOnly xs = true)
 /-- A single assignment must satisfy the full graph in the given model.
 The source of the assignment is immaterial. In particular some triples
 may already hold for every resource of this particular model. -/
+theorem witness {v : Vocabulary} {l : Assignment i} {embed : A → i.idom}
+    {multiple : Bool} (base : Rdf2004.Interpretation D multiple v l p embed)
+    (only : ∀ u d, D.map u = some d → u ∈ datatypeNames)
+    (hx : resourceOnly xs = true) (valid : (graph2004 xs hx).Valid D.syntaxRules)
+    (absent : xs.all FirstOmission.absent = true)
+    (all : GraphDen.HoldsAll (rename i plan.change) (blanks i plan) (.ofList xs)) :
+    ∃ q, Rdf2004.Satisfies D multiple (vocab D v) (assign l ⟨plan.names,true⟩)
+      q embed (graph2004 xs hx) := by
+  obtain ⟨fix,fac⟩ := protected_names only (change plan)
+  have stable : Stable p (change plan) := by intro eq; contradiction
+  have model := interpretation base fix stable fac
+  refine ⟨_,model,?_⟩
+  apply (model.rdf.toRdfs.toRdf.satisfies_project
+    (compatible_resource hx (assign l (change plan)))).mpr
+  refine ⟨AliasSearch.covered D v hx valid,?_⟩
+  rw [project_resource]
+  exact ⟨blanks i plan,holds hx absent all⟩
+
 theorem of_assignment {v : Vocabulary} {l : Assignment i} {embed : A → i.idom}
     {multiple : Bool} (base : Rdf2004.Interpretation D multiple v l p embed)
     (only : ∀ u d, D.map u = some d → u ∈ datatypeNames)
@@ -86,16 +104,10 @@ theorem of_assignment {v : Vocabulary} {l : Assignment i} {embed : A → i.idom}
     (absent : xs.all FirstOmission.absent = true)
     (all : GraphDen.HoldsAll (rename i plan.change) (blanks i plan) (.ofList xs)) :
     Rdf2004.Consistent D multiple (· = graph2004 xs hx) := by
-  obtain ⟨fix,fac⟩ := protected_names only (change plan)
-  have stable : Stable p (change plan) := by intro eq; contradiction
-  have model := interpretation base fix stable fac
-  apply Rdf2004.consistent_singleton.mpr
-  refine ⟨_,_,_,_,_,model,?_⟩
-  apply (model.rdf.toRdfs.toRdf.satisfies_project
-    (compatible_resource hx (assign l (change plan)))).mpr
-  refine ⟨AliasSearch.covered D v hx valid,?_⟩
-  rw [project_resource]
-  exact ⟨blanks i plan,holds hx absent all⟩
+  obtain ⟨q,sat⟩ := witness (plan := plan) base only hx valid absent all
+  exact Rdf2004.consistent_singleton.mpr ⟨_,_,_,q,_,sat⟩
+
+#print axioms witness
 
 /-- A successful assignment reduces consistency to the empty
 collection at the very same parameters. Neither direction supplies
