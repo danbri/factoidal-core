@@ -56,7 +56,15 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   that the facet laws hold with the earlier datatype assumptions.
 * DirectSpec is the smaller named object fragment.
 * DirectImports gives a single model condition over an imports closure.
-* RdfBased.Conditions interprets selected vocabulary conditions over RDF.
+* RdfBased.DatatypeMaps states Definition 4.1 relative to the standard
+  lexical, value and facet spaces. RdfBased.FacetConsequences checks
+  how the top object property interacts with datatype restrictions.
+* RdfBased.Interpretations gives Definitions 4.2–4.5 for sets of graphs
+  relative to a datatype map, vocabulary and underlying D-interpretations.
+* RdfBased.SemanticTables states the extra conditions in §5 of the
+  RDF-Based Semantics, including the optional tuple conditions. The
+  D-interpretation with facets is a separate parameter. Earlier
+  consequences in RdfBased.Conditions follow from these tables.
 * RLCollection defines the LIST premise of the RL/RDF rules.
 * MappingSpec relates an RDF graph to an ontology via includes,
   declarations, annotations, expression assignments and axiom matches.
@@ -122,7 +130,8 @@ import L4Factoidal.OWL.TimeLaws
 import L4Factoidal.OWL.TimeIdentity
 import L4Factoidal.OWL.TimeSupport
 import L4Factoidal.OWL.PatternMap
-import L4Factoidal.OWL.RdfBased.Conditions
+import L4Factoidal.OWL.RdfBased.DatatypeMaps
+import L4Factoidal.OWL.RdfBased.FacetConsequences
 import L4Factoidal.OWL.RLCollection
 import L4Factoidal.OWL.MappingSpec
 import L4Factoidal.OWL.MappingFamily

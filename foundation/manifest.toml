@@ -1021,6 +1021,17 @@ level = 1
 spec = "OWL 2 Profiles §4.3 and RDF-Based Semantics, LIST and selected semantic conditions"
 names = [
   "L4Factoidal.OWL.RLCollection",
+  "L4Factoidal.OWL.RdfBased.VocabularyTables",
+  "L4Factoidal.OWL.RdfBased.BooleanTables",
+  "L4Factoidal.OWL.RdfBased.RestrictionTables",
+  "L4Factoidal.OWL.RdfBased.FacetTable",
+  "L4Factoidal.OWL.RdfBased.RelationTables",
+  "L4Factoidal.OWL.RdfBased.PropertyTables",
+  "L4Factoidal.OWL.RdfBased.SharedRestriction",
+  "L4Factoidal.OWL.RdfBased.DatatypeMaps",
+  "L4Factoidal.OWL.RdfBased.FacetConsequences",
+  "L4Factoidal.OWL.RdfBased.SemanticTables",
+  "L4Factoidal.OWL.RdfBased.Interpretations",
   "L4Factoidal.OWL.RdfBased.Conditions",
 ]
 

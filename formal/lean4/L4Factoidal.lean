@@ -306,6 +306,13 @@ import L4Factoidal.OWL.RdfBased.Rules
 import L4Factoidal.OWL.RdfBased.Witness
 import L4Factoidal.OWL.RdfBased.Engine
 import L4Factoidal.OWL.RdfBased.Clash
+import L4Factoidal.OWL.RdfBased.VocabularyTablesTests
+import L4Factoidal.OWL.RdfBased.BooleanTablesTests
+import L4Factoidal.OWL.RdfBased.RelationTablesTests
+import L4Factoidal.OWL.RdfBased.PropertyTablesTests
+import L4Factoidal.OWL.RdfBased.DatatypeMapsTests
+import L4Factoidal.OWL.RdfBased.SemanticTablesTests
+import L4Factoidal.OWL.RdfBased.SharedRestrictionCheckTests
 import L4Factoidal.OWL.RdfBased.Tests
 import L4Factoidal.OWL.RdfBased.Balanced
 import L4Factoidal.OWL.RdfBased.BalancedTests

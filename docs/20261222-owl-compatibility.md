@@ -1,5 +1,8 @@
 # OWL compatibility review, 22 December 2026
 
+For the latest work see the [Direct DL interpretation results](20261222-owl-interpretations.md)
+and [independent RDF-Based tables](20261222-owl-rdf-based-tables.md).
+
 The [subsequent comparison of normative syntaxes](20261222-owl-syntax-alignment.md)
 updates the verified Direct results and the linked per-task table. The
 figures below record the earlier run, including its native probes.

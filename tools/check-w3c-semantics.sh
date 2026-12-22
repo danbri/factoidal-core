@@ -214,6 +214,13 @@ targets=(
   Wasm.Ops.ReasonDlStructural
   Wasm.Ops.ReasonSemantics
   Wasm.CoreDispatchTests
+  L4Factoidal.OWL.RdfBased.VocabularyTablesTests
+  L4Factoidal.OWL.RdfBased.BooleanTablesTests
+  L4Factoidal.OWL.RdfBased.RelationTablesTests
+  L4Factoidal.OWL.RdfBased.PropertyTablesTests
+  L4Factoidal.OWL.RdfBased.DatatypeMapsTests
+  L4Factoidal.OWL.RdfBased.SemanticTablesTests
+  L4Factoidal.OWL.RdfBased.SharedRestrictionCheckTests
   L4Factoidal.OWL.RdfBased.Tests
   L4Factoidal.OWL.RdfBased.BalancedTests
   Harness.Main
@@ -241,6 +248,8 @@ if ! structural=$(lake env lean Harness/OwlDirectExamples.lean); then
 fi
 printf '%s\n' "$structural"
 python3 ../../tools/owl-catalogue-audit.py --structural-log - <<<"$structural"
+
+lake env lean Harness/OwlRdfRestrictionReview.lean
 
 lake env lean Harness/OwlDirectModelReview.lean
 
