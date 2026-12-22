@@ -7,6 +7,16 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * DLImports combines source, typing and global restrictions for each
   resolved imports closure. See Struct.DL.Family.Conditions.
 * DirectSemantics interprets structural objects over arbitrary domains.
+* DirectCountermodels states how to rule out all anonymous assignments
+  of a conclusion while keeping one interpretation of named individuals.
+* DirectKeyEditions compares consistency and entailment under the
+  2009 and 2012 key clauses on shared structural inputs.
+* DirectExistential relates existential class assertions and edges to
+  fresh anonymous individuals under one shared assignment.
+* DirectSelf rules out loops for members of a disjoint class.
+* DirectDifference proves inequalities without a unique name assumption.
+* DirectRange relates property domains and ranges to class restrictions.
+* DirectImplications proves membership implications and cardinality laws.
 * DirectConsequences relates subsumption and instance checking to
   entailment, including the role of anonymous assignments.
 * InverseBound proves consequences of a range defined by an inverse
@@ -53,6 +63,13 @@ import L4Factoidal.OWL.StructuralArity
 import L4Factoidal.OWL.DLImports
 import L4Factoidal.OWL.DirectSemantics
 import L4Factoidal.OWL.DirectConsequences
+import L4Factoidal.OWL.DirectCountermodels
+import L4Factoidal.OWL.DirectKeyEditions
+import L4Factoidal.OWL.DirectExistential
+import L4Factoidal.OWL.DirectSelf
+import L4Factoidal.OWL.DirectDifference
+import L4Factoidal.OWL.DirectRange
+import L4Factoidal.OWL.DirectImplications
 import L4Factoidal.OWL.InverseBound
 import L4Factoidal.OWL.DirectImports
 import L4Factoidal.OWL.NumericSupport

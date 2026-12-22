@@ -1,11 +1,24 @@
 # The FOUNDATION layer (version 0)
 
-`manifest.toml` names the Lean modules under `formal/lean4/L4Factoidal/`
-that are the specification layer of Factoidal. Every other L4Factoidal
-module is an implementation (a store, an index, a planner, a codec, a fast
-path, a wasm op, a harness) or a proof about one. Issue:
-<https://github.com/danbri/factoidal/issues/975>, "Architecture acceptance",
-item 1.
+For the independent W3C readings start with
+[`L4Factoidal.Spec`](../formal/lean4/L4Factoidal/Spec.lean). For OWL
+alone import `L4Factoidal.OWL.Spec`. The [review guide](../docs/20261213-specification-boundary.md)
+explains how definitions, refinement theorems and test results relate.
+
+The [manifest](manifest.toml) records three roles under
+`formal/lean4/L4Factoidal/`. The roles are separate from dependency levels.
+
+| Role | What it means |
+|---|---|
+| `specification` | Definitions and mathematical consequences reachable from `L4Factoidal.Spec`. These can import each other at the same or lower level, plus Lean, Init and Std. No import exceptions apply. |
+| `client` | A procedure, representation or proof that depends on an implementation. This includes the tableau, the finite graph index and modules that depend on them. |
+| `legacy` | The default for older entries awaiting review. These can depend on other legacy entries and the independent specifications. |
+
+The [version 0 inventory](https://github.com/danbri/factoidal/issues/975)
+contains both executable and mathematical modules. A standards citation
+identifies the topic of an entry. The role records its relationship to
+the independent definitions. Many implementations, including the bounded
+OWL witness search, live outside the inventory.
 
 **This is version 0.** The module choice and the citations were made on
 2026-10-24 by reading the Lean sources. They are not owner decisions and
@@ -22,9 +35,9 @@ can refine it later." The full steer is in the header of `manifest.toml`.
 | 2 | Concrete syntaxes: XML, XPath 1.0, JSON, the RDF syntaxes, the SPARQL grammar and result formats, the OWL, RIF and ShEx syntaxes. |
 | 3 | Mapping languages built on levels 0 to 2: CSVW, RML, JSON-LD. |
 
-A module of level k may import foundation modules of level k or lower,
-and Lean core, `Std` and Mathlib. It may not import an implementation
-module or a module of a higher level.
+Level k permits dependencies on modules at level k and below, subject
+to the role restrictions above. Existing exceptions for clients and
+legacy entries are tracked separately.
 
 ## The gate
 
@@ -44,7 +57,14 @@ needed). It fails when:
 5. `allow-imports.txt` has an entry that is no longer a violation, an
    entry with no reason, or a number of entries different from its
    `# max-entries: N` header;
-6. the walk finds no `.lean` files.
+6. the walk finds no `.lean` files,
+7. a specification imports anything outside its permitted dependencies,
+   or a legacy entry imports a client,
+8. a specified module is unreachable from `specification_root`.
+
+From `formal/lean4`, run `lake build L4Factoidal.SemanticsImports`
+to check the actual import edges recorded by Lean. This independent check
+also covers the separately scoped atomic graph semantics.
 
 Each violation prints as `file:line: kind: FROM -> TO`.
 `--verbose` also prints the allowed violations.
@@ -66,9 +86,11 @@ edge is necessary, the PR must say why, and the reviewer sees the change to
 
 ## Adding a module
 
-1. Add a `[[module]]` entry to `manifest.toml` with `name`, `level` and
-   `spec` (the W3C document and section it transcribes; for a module with
-   no W3C document, say so and link the issue).
+1. For an independent definition, add its name to a `[[specification]]`
+   group with the relevant level and citation. Connect it to the entry
+   point and update `SemanticsImports`. An individual `[[module]]` entry
+   instead takes `name`, `role`, `level` and `spec`. Use the role that
+   reflects the actual dependencies.
 2. Run the gate. Every L4Factoidal import of the new module must be a
    foundation module of the same or a lower level. If it is not, move the
    dependency into the foundation (when it is a specification), or split

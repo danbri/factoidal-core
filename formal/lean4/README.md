@@ -28,6 +28,13 @@ start with [OWL.DirectSemantics](L4Factoidal/OWL/DirectSemantics.lean)
 and the namespace `L4Factoidal.OWL.DS`. The smaller `Direct` namespace
 is the named object fragment used by the certificate checker.
 `OWL.StructuralCheck` is a separate implementation with soundness proofs.
+See [key semantics by edition](../../docs/20261222-owl-key-editions.md)
+for consistency equivalence and entailment counterexamples. For a
+[checked witness](../../docs/20261222-owl-direct-witnesses.md), start
+with `DS.AssignmentCover` and `DS.not_entails_of_cover`. The implementation
+`Mapping.Resolve.Verified.check` combines family checks with bounded
+search. It is separate from the definition of entailment and the public
+atomic API.
 For [OWL 2 datatype semantics](../../docs/20261214-owl-datatype-semantics.md),
 start with `DS.Numeric`, `DS.Strings` and `DS.Primitive`.
 `OWL.NumericReader` and `OWL.DatatypeCheck` are separate clients.

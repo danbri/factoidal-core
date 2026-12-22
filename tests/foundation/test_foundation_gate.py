@@ -95,6 +95,65 @@ class FoundationGateTest(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("2 foundation modules", out)
 
+    def specifications(self, other_role="specification"):
+        text = MANIFEST.replace('version = 0', 'version = 0\nspecification_root = "L4Factoidal.B.Algebra"')
+        text = text.replace('name = "L4Factoidal.A.Core"', f'name = "L4Factoidal.A.Core"\nrole = "{other_role}"')
+        text = text.replace('[[module]]\nname = "L4Factoidal.B.Algebra"',
+                            '[[specification]]\nnames = ["L4Factoidal.B.Algebra"]')
+        write(os.path.join(self.root, "foundation", "manifest.toml"), text)
+
+    def test_specification_group_and_single_entry(self):
+        self.specifications()
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 0, out)
+
+    def test_specification_rejects_legacy_clients_and_typos(self):
+        for role in ("legacy", "client", "unknown"):
+            with self.subTest(role=role):
+                self.specifications(role)
+                rc, out = self.run_gate()
+                self.assertEqual(rc, 1, out)
+                self.assertIn("independent specification imports L4Factoidal.A.Core", out)
+
+    def test_no_exceptions_for_specifications(self):
+        self.specifications()
+        write(os.path.join(self.lean, "A", "Core.lean"),
+              "module\npublic import L4Factoidal.Impl.Fast\nimport Harness.SomeProbe\n")
+        self.set_allow(["L4Factoidal.A.Core -> L4Factoidal.Impl.Fast  # fixture reason"])
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("independent specification imports L4Factoidal.Impl.Fast", out)
+        self.assertIn("independent specification imports Harness.SomeProbe", out)
+
+    def test_unused_specification_fails(self):
+        self.specifications()
+        write(os.path.join(self.lean, "B", "Algebra.lean"), "import Std\n")
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("unreachable from L4Factoidal.B.Algebra", out)
+
+    def test_independent_levels(self):
+        self.specifications()
+        write(os.path.join(self.lean, "A", "Core.lean"), "import L4Factoidal.B.Algebra\n")
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("independent specification imports higher level", out)
+
+    def test_legacy_cannot_import_client(self):
+        write(os.path.join(self.root, "foundation", "manifest.toml"),
+              MANIFEST.replace("level = 0", 'level = 0\nrole = "client"'))
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("legacy module L4Factoidal.B.Algebra imports client", out)
+
+    def test_client_still_obeys_gate(self):
+        write(os.path.join(self.root, "foundation", "manifest.toml"),
+              MANIFEST.replace("level = 1", 'level = 1\nrole = "client"'))
+        write(os.path.join(self.lean, "B", "Algebra.lean"), "import L4Factoidal.Impl.Fast\n")
+        rc, out = self.run_gate()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("impl: L4Factoidal.B.Algebra -> L4Factoidal.Impl.Fast", out)
+
     def test_missing_module_fails(self):
         os.remove(os.path.join(self.lean, "B", "Algebra.lean"))
         rc, out = self.run_gate()

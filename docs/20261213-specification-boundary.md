@@ -1,5 +1,7 @@
 # Reviewing the OWL definitions independently, 13 December 2026
 
+See the [22 December import checks](20261222-specification-imports.md) for the roles in the Foundation manifest and their enforcement in Lean.
+
 The [14 December update](20261214-owl-direct-semantics.md) adds structural
 identity, arity and the broader `DS` model theory. The `Direct` examples
 below still describe the smaller named object fragment.
@@ -17,6 +19,10 @@ import L4Factoidal.OWL.Spec
 
 open L4Factoidal.OWL
 
+#check DS.Entails
+#check DS.Interpretation.rejects_iff
+#check DS.FirstEdition.satisfiable_iff
+#check DS.FirstEdition.entails_iff
 #check Direct.Model
 #check Direct.Entails
 #check Direct.model_withImports_iff
@@ -39,6 +45,8 @@ and have no W3C endorsement.
 | Question | Independent definition | Representation or implementation | What Lean checks about the connection |
 |---|---|---|---|
 | What belongs to a structural ontology? | `OWL.StructuralSpec` | `OWL.Structure` | `Ontology.denote_congr` makes enumeration order and duplicate occurrences irrelevant to the sets |
+| What refutes an entailment with anonymous individuals? | `OWL.DirectCountermodels` | `OWL.FiniteCountermodels`, `OWL.VerifiedDirect` | [The assignment and set laws](20261222-owl-direct-witnesses.md) cover every assignment and preserve the verdict for every enumeration of a fixed proposal |
+| When do the OWL 2 key clauses agree? | `OWL.DirectEditions`, `OWL.DirectKeyEditions` | The bounded client selects 2012 | [Consistency equivalence and the limits of entailment transfer](20261222-owl-key-editions.md) |
 | What is a model of a set of logical axioms? | `OWL.DirectSpec` | `OWL.Tableau`, `OWL.DirectCert` | `Interp.sem_iff_extension`, `directModel_iff` and `checkCertFuel_direct` |
 | Which structural ontology can a graph yield under the 2012 reverse mapping? | `OWL.MappingSpec` | `RDF.FiniteGraph`, `OWL.MappingChecked` | [`Checked.readGraph_sound`](20261214-owl-rdf-mapping.md) for a fragment. `read_congr` rules out sensitivity to order and duplicates |
 | Which declarations are in scope in each imported RDF document? | `OWL.MappingFamily` | `OWL.MappingResolveCheck` | `Index.allDecl_iff` specifies the closure. [Resolve.read](20261214-owl-imports.md) witnesses population and separation given retrieval and parsed graphs |

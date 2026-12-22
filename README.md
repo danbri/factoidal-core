@@ -51,10 +51,11 @@ source, never by hand-writing implementations that mirror it.
 
 ## Checked components and pipelines (October 2026)
 
-- **Foundation.** `foundation/manifest.toml` names the Lean modules that
-  state the specifications (RDF and RDFS semantics, SPARQL, OWL, SHACL, RIF,
-  RDFC-1.0, the syntaxes). A CI gate stops a foundation module from
-  importing implementation code.
+- **Foundation.** [`L4Factoidal.Spec`](formal/lean4/L4Factoidal/Spec.lean)
+  collects the independent readings of RDF, RDFS, SPARQL, OWL and SHACL.
+  The [Foundation manifest](foundation/README.md) distinguishes these
+  from clients and legacy modules. The independent specifications have
+  no exceptions to their import rules.
 - **Interface types.** Each component kind (reader, store, SPARQL evaluator,
   writer, reasoner, validator, proof checker) has one type whose contract
   against the foundation is part of the type. A contract that is not proved
@@ -203,6 +204,10 @@ making a broad assurance claim.
 - [OWL 2 Direct Semantics](docs/20261214-owl-direct-semantics.md) covers
   structural identity, models, inference problems and the change to keys
   between editions. It lists the evidence for each input path separately.
+- [OWL 2 key semantics by edition](docs/20261222-owl-key-editions.md)
+  gives conditions for transferring results between 2009 and 2012.
+  [Direct witnesses](docs/20261222-owl-direct-witnesses.md) explains
+  how a separate checker verifies models and counterexamples.
 - [OWL 2 DL structural conditions](docs/20261214-owl-dl-conditions.md)
   covers declarations, datatype names, property hierarchies, anonymous
   individuals and the axiom closure of each imported ontology.

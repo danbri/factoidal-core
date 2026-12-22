@@ -1,0 +1,59 @@
+# Independent specifications and their clients, 22 December 2026
+
+Use [L4Factoidal.Spec](../formal/lean4/L4Factoidal/Spec.lean) for the
+independent definitions or
+[L4Factoidal.OWL.Spec](../formal/lean4/L4Factoidal/OWL/Spec.lean) for
+OWL alone. For example, `RDF.GraphDen` specifies graph membership on a
+shared blank node scope. `GraphSet` and `FastGraph` deal with duplicate
+removal and indexing. They are clients. A finite store can refine that
+specification without defining graph equality for it.
+
+The [Foundation manifest](../foundation/manifest.toml) originally
+described every listed module as a specification, including the OWL
+tableau. Its source check reported 22 unrecorded dependencies. One of
+them was the dependency of the tableau on the Direct specification.
+Others arose from genuine dependencies on executable code, including
+the use of the finite graph index, evaluator fuel and SPARQL's encoding
+of pattern labels.
+
+The manifest now separates the **role** of a module from its **level**.
+Level 0 still covers the RDF model, level 1 includes OWL and SPARQL and
+levels 2 and 3 cover syntaxes and mappings. Here is the scope of this
+review.
+
+| Role | Modules | Dependency rule |
+|---|---:|---|
+| Independent specifications | 142 | Closed under imports apart from Lean, Init and Std. All reachable from the specification entry point. |
+| Clients | 35 | Representations, executable procedures and their dependants. Subject to the original restrictions on levels and unlisted dependencies. |
+| Legacy | 123 | Awaiting classification. Subject to the original checks and prevented from importing clients. |
+
+The client category includes proofs relying on a procedure, even when
+their names include the word Spec. The legacy entries need individual
+review. The remaining Lean tree contains other implementations and proofs
+outside this inventory. The 59 pre-existing exceptions for the older
+layers remain unchanged. None is available to the independent modules.
+The [source gate](../tools/foundation-gate.py) checks the manifest.
+[SemanticsImports](../formal/lean4/L4Factoidal/SemanticsImports.lean)
+checks actual imports recorded by Lean with a separate inventory. It
+also checks the one-way dependency from the atomic graph semantics
+outside the specification root.
+
+From the repository root run
+
+```sh
+python3 -I tools/foundation-gate.py
+python3 -I tests/foundation/test_foundation_gate.py
+```
+
+From `formal/lean4` run
+
+```sh
+lake build L4Factoidal.SemanticsImports
+```
+
+All 17 source-gate tests passed, including a deliberately allowed import
+of an implementation by a specification. The gate rejected that import.
+The Lean entry point and its dependency check built successfully.
+Reviewing the [meaning of the definitions](20261213-specification-boundary.md)
+remains a separate task. Neither dependency check establishes that a
+particular W3C clause was captured correctly.
