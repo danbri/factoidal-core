@@ -22,6 +22,8 @@ def describe : ResourceEvidence.Evidence → String
   | .booleanClass => "boolean class"
   | .oneOf => "enumeration consequence"
   | .substitution => "blank node substitution"
+  | .existential => "existential witness"
+  | .nominal => "enumerated classes"
 
 #eval OwlRdfReplay.replay .rules fun xs goal =>
   (ResourceEvidence.check xs goal).map (fun e => .derivation (describe e))

@@ -4,6 +4,7 @@ An impossible body is an implication with conclusion False. Each
 proof below works for every valuation into the resource domain.
 -/
 import L4Factoidal.OWL.RdfBased.LawSearch
+import L4Factoidal.OWL.RdfBased.PropertyConsequences
 
 namespace L4Factoidal.OWL.RdfBased.ResourceLaw
 open L4Factoidal.RDF RL SharedRestrictionCheck
@@ -38,6 +39,9 @@ def emptyExtensions : List Impossible := [
 /-- Table 5.6 requires both a filler and a property. In particular an
 owl:someValuesFrom triple on its own need not impose a restriction. -/
 def emptyRestrictions : List Impossible := [
+  ⟨[⟨a,.iri owlHasSelf,b⟩,⟨a,.iri owlOnProperty,.iri rdfType⟩,⟨c,.iri owlComplementOf,a⟩],by
+    intro i p h ρ self onP comp
+    exact PropertyConsequences.no_self_complement h self onP comp⟩,
   ⟨[⟨a,.iri owlSomeValuesFrom,.iri owlNothing⟩,⟨a,.iri owlOnProperty,b⟩,⟨c,.iri rdfType,a⟩], by
     intro i p h ρ sv op mem
     obtain ⟨_,_,absurd⟩ := (h.restrictions.someValues _ _ _ sv op _).mp mem

@@ -94,7 +94,15 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   proves that entailment agrees on ordinary graphs.
 * RdfBased.Comprehension and ComprehensionRestrictions state the
   separate informative conditions of §§8.1–8.6. Interpretations can
-  be studied with or without each extra hypothesis.
+  be studied with or without each extra hypothesis. ComprehensionScope
+  proves that the Boolean and single-property restriction tables
+  together exclude every interpretation.
+* RdfBased.TestInputs gives the additional consistency obligations
+  on semantic tests at one datatype map and one tuple setting.
+* RdfBased.ExistentialWitness proves assignment extension for fresh
+  unnamed successors. JointRange uses a single value embedding for
+  intersecting datatype ranges. NominalLaws treats enumerated ranges
+  and disjoint unions. NominalWitnesses studies extra §8 hypotheses.
 * RdfBased.NegativeInfinity derives an infinite domain from the
   negative assertion and identity conditions alone.
 * RdfBased.InverseMaximum rules out a finite enumeration of a range
@@ -238,6 +246,12 @@ import L4Factoidal.OWL.RdfBased.Names
 import L4Factoidal.OWL.RdfBased.Generalized
 import L4Factoidal.OWL.RdfBased.Comprehension
 import L4Factoidal.OWL.RdfBased.ComprehensionRestrictions
+import L4Factoidal.OWL.RdfBased.ComprehensionScope
+import L4Factoidal.OWL.RdfBased.TestInputs
+import L4Factoidal.OWL.RdfBased.ExistentialWitness
+import L4Factoidal.OWL.RdfBased.JointRange
+import L4Factoidal.OWL.RdfBased.NominalLaws
+import L4Factoidal.OWL.RdfBased.NominalWitnesses
 import L4Factoidal.OWL.RdfBased.NegativeInfinity
 import L4Factoidal.OWL.RdfBased.InverseMaximum
 import L4Factoidal.OWL.RdfBased.PropertyConsequences

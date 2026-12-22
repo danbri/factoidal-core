@@ -30,15 +30,18 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261222-owl-rdf-consequences.md) matches
-**297 of 699 tasks**. Sixteen positive entailment expectations
-have countermodels under the formalised conditions. The other 386
-tasks are unresolved. Of 500 Approved tasks, 210 match, ten disagree
-and 280 are unresolved. The rule proofs supply 114 entailments and
-30 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
-adds 132 consistencies, five negative entailments, nine inconsistencies and
-seven positive entailments. Its parameters include external standards
-for XML, strings and IRIs. The separate
+The [RDF-Based review](20261222-owl-comprehension-scope.md) matches
+**306 of 699 tasks**. Sixteen positive entailment expectations
+have countermodels under the formalised conditions. The other 377
+tasks are unresolved. Of 500 Approved tasks, 217 match, ten disagree
+and 273 are unresolved. The [rules](20261222-owl-rdf-consequences.md)
+now supply 119 entailments and 30 inconsistencies. The
+[joint map](20261222-owl-rdf-expanded-model.md) adds 132 consistencies,
+five negative entailments, nine inconsistencies and eleven positive
+entailments. Its parameters include external standards for XML,
+strings and IRIs. Of 130 positive matches, 73 also have a premise
+model in this replay, including 58 of the 98 Approved matches.
+The separate
 review with substitute datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
 

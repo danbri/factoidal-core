@@ -331,6 +331,11 @@ import L4Factoidal.OWL.RdfBased.BooleanCheckTests
 import L4Factoidal.OWL.RdfBased.OneOfCheckTests
 import L4Factoidal.OWL.RdfBased.AliasExampleTests
 import L4Factoidal.OWL.RdfBased.ComprehensionTests
+import L4Factoidal.OWL.RdfBased.ComprehensionScopeTests
+import L4Factoidal.OWL.RdfBased.ValidityTransferTests
+import L4Factoidal.OWL.RdfBased.ExistentialCheckTests
+import L4Factoidal.OWL.RdfBased.JointRangeCheckTests
+import L4Factoidal.OWL.RdfBased.NominalCheckTests
 import L4Factoidal.OWL.RdfBased.FirstOmissionTests
 import L4Factoidal.OWL.RdfBased.FirstOmissionLiteralTests
 import L4Factoidal.OWL.RdfBased.EnumerationCheckTests

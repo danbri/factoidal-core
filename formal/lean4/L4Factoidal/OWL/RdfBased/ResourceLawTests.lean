@@ -8,8 +8,8 @@ namespace L4Factoidal.OWL.RdfBased.ResourceLaw.Tests
 open L4Factoidal.RDF RL SharedRestrictionCheck
 
 #guard relationLaws.length == 83
-#guard propertyLaws.length == 53
-#guard conflicts.length == 15
+#guard propertyLaws.length == 54
+#guard conflicts.length == 16
 private def laws := ResourceEvidence.laws
 private def derives := check laws
 private def clashes := refuted conflicts
@@ -62,6 +62,17 @@ private def yx : Triple := ⟨y,rdfsSubClassOf,subjTerm x⟩
 private def empty : Triple := ⟨x,owlSomeValuesFrom,.iri owlNothing⟩
 private def onP : Triple := ⟨x,owlOnProperty,.iri p⟩
 private def inside : Triple := ⟨z,rdfType,subjTerm x⟩
+-- An all-values restriction on a superclass applies to each edge
+-- of an instance. Neither the inclusion nor the edge can be reversed.
+private def allV : Triple := ⟨y,owlAllValuesFrom,.iri q⟩
+private def via : Triple := ⟨y,owlOnProperty,.iri p⟩
+private def out : Triple := ⟨z,p,.bnode "out"⟩
+private def required : Triple := ⟨.bnode "out",rdfType,.iri q⟩
+#guard derives [allV,via,xy,inside,out] [required]
+#guard !derives [allV,via,yx,inside,out] [required]
+#guard !derives [allV,via,xy,inside,⟨.bnode "out",p,subjTerm z⟩] [required]
+#guard !derives [allV,via,xy,inside] [required]
+
 #guard clashes [empty,onP,inside]
 #guard !clashes [empty,inside]
 #guard !clashes [empty,onP]

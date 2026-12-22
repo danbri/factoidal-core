@@ -505,7 +505,7 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
     } if examples or joint else {
         'PositiveEntailmentTest': {'shared restriction', 'resource rules', 'implication', 'vocabulary',
                                    'property chain', 'boolean class', 'enumeration consequence',
-                                   'blank node substitution'},
+                                   'blank node substitution', 'existential witness', 'enumerated classes'},
         'InconsistencyTest': {'universal enumeration', 'RL clash', 'impossible body'},
     }
     contrary = {
@@ -516,7 +516,7 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
         allowed['ConsistencyTest'].update({'joint expanded model'} | JOINT_PROJECTED_MODELS)
         allowed['NegativeEntailmentTest'].update({'joint restriction countermodel'} | JOINT_PROJECTED_COUNTERS)
         allowed['InconsistencyTest'] = JOINT_PROJECTED_CLASHES
-        allowed['PositiveEntailmentTest'] = JOINT_PROJECTED_ENTAILMENTS
+        allowed['PositiveEntailmentTest'] = JOINT_PROJECTED_ENTAILMENTS | {'joint range'}
         contrary = {
             'InconsistencyTest': allowed['ConsistencyTest'],
             'ConsistencyTest': allowed['InconsistencyTest'],
@@ -607,6 +607,26 @@ def reconcile_rdf_combined(census, rule_table, joint_table):
 
     approved = {k for k, u in left.items() if u['status'] == 'Approved'}
     report['rdfCombined'] = dict(all=counts(set(left)), approved=counts(approved))
+
+    # OWL 2 Conformance §3.1.2.1. Join on the same premise document.
+    # ValidityTransfer.positive_valid covers the two model routes and
+    # both positive routes for resource-only inputs at one joint map.
+    # These are additional obligations on a match, never extra matches.
+    # Negative tests need a model of the non-conclusion, which is not
+    # a ConsistencyTest on the premise of this case.
+    def paired(keys):
+        positive = {k for k in keys if k[1] == 'PositiveEntailmentTest' and
+                    (left[k]['outcome'] == 'correct' or right[k]['outcome'] == 'joint')}
+        resources = {k for k in positive if left[k]['outcome'] == 'correct' or
+                     right[k]['evidence'] == 'joint range'}
+        models = {iri for iri, task in keys if task == 'ConsistencyTest' and
+                  right[(iri, task)]['outcome'] == 'joint' and
+                  right[(iri, task)]['evidence'] in {'joint model', 'joint expanded model'}}
+        have_both = {iri for iri, _ in resources if iri in models}
+        return dict(matches=len(positive), withPremiseModel=len(have_both),
+                    unpaired=len(positive) - len(have_both))
+
+    report['rdfPositive'] = dict(all=paired(set(left)), approved=paired(approved))
     report['rdfUnresolved'] = Counter(
         right[k]['evidence'] for k in left
         if left[k]['outcome'] == right[k]['outcome'] == 'unknown')
@@ -980,6 +1000,9 @@ def rdf_summary(report):
                   f"  {counts['rules']} rule matches, {counts['joint']} joint matches, "
                   f"{counts['intersection']} in both, {counts['matches']} distinct matches, "
                   f"{counts['disagreements']} {noun}, {counts['unknown']} unknown")
+            pair = report['rdfPositive'][scope]
+            print(f"  Positive matches with a premise model at this map, {label}  "
+                  f"{pair['withPremiseModel']} of {pair['matches']}, {pair['unpaired']} unpaired")
         if report['rdfUnresolved']:
             print('Unresolved tasks by reason  ' + ', '.join(
                 f'{reason} {n}' for reason, n in sorted(report['rdfUnresolved'].items())))

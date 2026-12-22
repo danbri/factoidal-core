@@ -30,6 +30,10 @@ private def membership : List Law :=
   [ ⟨[allV a b,onProp a c,isa d a,⟨d,c,e⟩],isa e b,by
       intro i p h ρ all onP mem edge
       exact (h.restrictions.allValues _ _ _ all onP _).mp mem _ edge⟩,
+    ⟨[allV a b,onProp a c,sc f a,isa d f,⟨d,c,e⟩],isa e b,by
+      intro i p h ρ all onP sub mem edge
+      have inside := ((h.relations.subClassOf _ _).mp sub).2.2 _ mem
+      exact (h.restrictions.allValues _ _ _ all onP _).mp inside _ edge⟩,
     ⟨[someV a b,onProp a c,⟨d,c,e⟩,isa e b],isa d a,by
       intro i p h ρ someV' onP edge mem
       exact (h.restrictions.someValues _ _ _ someV' onP _).mpr ⟨ρ 4,edge,mem⟩⟩,

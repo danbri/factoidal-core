@@ -16,13 +16,15 @@ import L4Factoidal.OWL.RdfBased.WitnessCheck
 import L4Factoidal.OWL.RdfBased.BooleanCheck
 import L4Factoidal.OWL.RdfBased.OneOfCheck
 import L4Factoidal.OWL.RdfBased.ChainCheck
+import L4Factoidal.OWL.RdfBased.ExistentialCheck
+import L4Factoidal.OWL.RdfBased.NominalCheck
 
 namespace L4Factoidal.OWL.RdfBased.ResourceEvidence
 open L4Factoidal.RDF
 
 inductive Evidence
   | rules | shared | enumeration | clash | implication | conflict | vocabulary
-  | substitution | booleanClass | chain | oneOf
+  | substitution | booleanClass | chain | oneOf | existential | nominal
   deriving Repr, DecidableEq
 
 def laws := ResourceLaw.relationLaws ++ ResourceLaw.propertyLaws ++
@@ -38,6 +40,8 @@ def consequence (xs ys : List Triple) : Option Evidence :=
   else if BooleanCheck.check xs ys then some .booleanClass
   else if OneOfCheck.check xs ys then some .oneOf
   else if WitnessCheck.check laws xs ys then some .substitution
+  else if ExistentialCheck.check xs ys then some .existential
+  else if NominalCheck.check xs ys then some .nominal
   else none
 
 def contradiction (xs : List Triple) : Option Evidence :=
@@ -75,6 +79,10 @@ theorem positive {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
   · exact OneOfCheck.entails D multiple (by assumption) hx hy
   split at ok
   · exact WitnessCheck.entails D multiple (laws := laws) (by assumption) hx hy
+  split at ok
+  · exact ExistentialCheck.entails D multiple (by assumption) hx hy
+  split at ok
+  · exact NominalCheck.entails D multiple (by assumption) hx hy
   · contradiction
 
 theorem inconsistent {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
@@ -102,7 +110,8 @@ theorem consequence_congr {xs xs' ys ys' : List Triple}
     SharedRestrictionCheck.check_congr source target, Legacy.check_congr 2 source target,
     ResourceLaw.check_congr laws source target, VocabularyCheck.fromPremise_congr source target,
     ChainCheck.check_congr source target, BooleanCheck.check_congr source target,
-    OneOfCheck.check_congr source target, WitnessCheck.check_congr laws source target]
+    OneOfCheck.check_congr source target, WitnessCheck.check_congr laws source target,
+    ExistentialCheck.check_congr source target, NominalCheck.check_congr source target]
 
 theorem contradiction_congr {xs xs' : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ xs') :
     contradiction xs = contradiction xs' := by

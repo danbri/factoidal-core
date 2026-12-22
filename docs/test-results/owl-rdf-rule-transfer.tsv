@@ -483,7 +483,7 @@ New-Feature-DataQCR-001	PositiveEntailmentTest	Approved	unknown	non-resource ter
 New-Feature-DisjointDataProperties-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002
 New-Feature-DisjointObjectProperties-001	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001
 New-Feature-DisjointObjectProperties-002	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002
-New-Feature-DisjointUnion-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointUnion-2D001
+New-Feature-DisjointUnion-001	PositiveEntailmentTest	Approved	correct	enumerated classes	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointUnion-2D001
 New-Feature-Keys-001	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D001
 New-Feature-Keys-003	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D003
 New-Feature-ObjectPropertyChain-001	PositiveEntailmentTest	Approved	correct	property chain	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2D001
@@ -565,7 +565,7 @@ rdfbased-sem-restrict-maxqcr-inst-obj-one	PositiveEntailmentTest	Approved	unknow
 rdfbased-sem-restrict-somevalues-cmp-class	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dcmp-2Dclass
 rdfbased-sem-restrict-somevalues-cmp-prop	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dcmp-2Dprop
 rdfbased-sem-restrict-somevalues-inst-subj	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dinst-2Dsubj
-somevaluesfrom2bnode	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Somevaluesfrom2bnode
+somevaluesfrom2bnode	PositiveEntailmentTest	Approved	correct	existential witness	http://owl.semanticweb.org/id/Somevaluesfrom2bnode
 WebOnt-AllDifferent-001	PositiveEntailmentTest	Proposed	correct	resource rules	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAllDifferent-2D001
 WebOnt-AnnotationProperty-002	PositiveEntailmentTest	Approved	correct	blank node substitution	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D002
 WebOnt-Class-001	PositiveEntailmentTest	Proposed	correct	resource rules	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D001
@@ -615,7 +615,7 @@ WebOnt-SymmetricProperty-002	PositiveEntailmentTest	Approved	unknown	no evidence
 WebOnt-SymmetricProperty-003	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D003
 WebOnt-TransitiveProperty-001	PositiveEntailmentTest	Proposed	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D001
 WebOnt-TransitiveProperty-002	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D002
-WebOnt-allValuesFrom-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D001
+WebOnt-allValuesFrom-001	PositiveEntailmentTest	Approved	correct	implication	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D001
 WebOnt-cardinality-001	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D001
 WebOnt-cardinality-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D002
 WebOnt-cardinality-003	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D003
@@ -669,8 +669,8 @@ WebOnt-oneOf-002	PositiveEntailmentTest	Proposed	correct	enumeration consequence
 WebOnt-oneOf-003	PositiveEntailmentTest	Proposed	correct	enumeration consequence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D003
 WebOnt-oneOf-004	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D004
 WebOnt-sameAs-001	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsameAs-2D001
-WebOnt-someValuesFrom-001	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsomeValuesFrom-2D001
-WebOnt-someValuesFrom-003	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsomeValuesFrom-2D003
+WebOnt-someValuesFrom-001	PositiveEntailmentTest	Proposed	correct	existential witness	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsomeValuesFrom-2D001
+WebOnt-someValuesFrom-003	PositiveEntailmentTest	Approved	correct	existential witness	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsomeValuesFrom-2D003
 WebOnt-unionOf-001	PositiveEntailmentTest	Proposed	correct	boolean class	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D001
 WebOnt-unionOf-002	PositiveEntailmentTest	Proposed	correct	boolean class	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D002
 WebOnt-unionOf-003	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D003

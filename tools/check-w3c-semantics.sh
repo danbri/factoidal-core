@@ -282,6 +282,11 @@ targets=(
   L4Factoidal.OWL.RdfBased.OneOfCheckTests
   L4Factoidal.OWL.RdfBased.AliasExampleTests
   L4Factoidal.OWL.RdfBased.ComprehensionTests
+  L4Factoidal.OWL.RdfBased.ComprehensionScopeTests
+  L4Factoidal.OWL.RdfBased.ValidityTransferTests
+  L4Factoidal.OWL.RdfBased.ExistentialCheckTests
+  L4Factoidal.OWL.RdfBased.JointRangeCheckTests
+  L4Factoidal.OWL.RdfBased.NominalCheckTests
   L4Factoidal.OWL.RdfBased.FirstOmissionTests
   L4Factoidal.OWL.RdfBased.FirstOmissionLiteralTests
   Harness.OwlRdfReplay
