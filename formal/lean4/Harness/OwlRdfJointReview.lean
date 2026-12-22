@@ -11,6 +11,7 @@ import L4Factoidal.OWL.RdfBased.MaximumCheck
 import L4Factoidal.OWL.RdfBased.InverseMaximumCheck
 import L4Factoidal.OWL.RdfBased.SharedValueCheck
 import L4Factoidal.OWL.RdfBased.DistinctMaximum
+import L4Factoidal.OWL.RdfBased.DataClashCheck
 
 namespace OwlRdfJointReview
 open L4Factoidal.OWL.RdfBased L4Factoidal.RDF OwlRdfReplay
@@ -32,6 +33,7 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
       if SharedValueCheck.clash xs then return .derivation "joint shared value clash" true
       if DistinctMaximum.clash xs then return .derivation "joint distinct fillers" true
       if InverseMaximumCheck.clash xs then return .derivation "joint inverse maximum" true
+      if DataClashCheck.check xs then return .derivation "joint data clash" true
       if absent && AliasJointData.check xs then return .witness "joint literal model" true
   | some ys =>
     let resources := resource && SharedRestrictionCheck.resourceOnly ys

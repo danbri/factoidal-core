@@ -486,7 +486,7 @@ def _certificates():
 JOINT_PROJECTED_MODELS = {'joint literal model'}
 JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel'}
 JOINT_PROJECTED_CLASHES = {'joint datatype clash', 'joint zero maximum', 'joint distinct fillers',
-                           'joint shared value clash', 'joint inverse maximum'}
+                           'joint shared value clash', 'joint inverse maximum', 'joint data clash'}
 JOINT_PROJECTED_ENTAILMENTS = {'joint maximum equality', 'joint shared value equality'}
 JOINT_PROJECTED = (JOINT_PROJECTED_MODELS | JOINT_PROJECTED_COUNTERS |
                    JOINT_PROJECTED_CLASHES | JOINT_PROJECTED_ENTAILMENTS)
@@ -503,7 +503,9 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
         'ConsistencyTest': {label + ' model'},
         'NegativeEntailmentTest': {label + ' countermodel'},
     } if examples or joint else {
-        'PositiveEntailmentTest': {'shared restriction', 'resource rules', 'implication', 'vocabulary'},
+        'PositiveEntailmentTest': {'shared restriction', 'resource rules', 'implication', 'vocabulary',
+                                   'property chain', 'boolean class', 'enumeration consequence',
+                                   'blank node substitution'},
         'InconsistencyTest': {'universal enumeration', 'RL clash', 'impossible body'},
     }
     contrary = {

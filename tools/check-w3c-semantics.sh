@@ -275,6 +275,11 @@ targets=(
   L4Factoidal.OWL.RdfBased.LegacyTransferTests
   L4Factoidal.OWL.RdfBased.ResourceClashTests
   L4Factoidal.OWL.RdfBased.ResourceLawTests
+  L4Factoidal.OWL.RdfBased.WitnessCheckTests
+  L4Factoidal.OWL.RdfBased.DataClashCheckTests
+  L4Factoidal.OWL.RdfBased.ChainCheckTests
+  L4Factoidal.OWL.RdfBased.BooleanCheckTests
+  L4Factoidal.OWL.RdfBased.OneOfCheckTests
   L4Factoidal.OWL.RdfBased.AliasExampleTests
   L4Factoidal.OWL.RdfBased.ComprehensionTests
   L4Factoidal.OWL.RdfBased.FirstOmissionTests

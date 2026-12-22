@@ -9,6 +9,7 @@ equivalence preserve the respective extensions, without identifying
 their names or the resources denoted by them.
 -/
 import L4Factoidal.OWL.RdfBased.ResourceLaw
+import L4Factoidal.OWL.RdfBased.PropertyConsequences
 
 namespace L4Factoidal.OWL.RdfBased.ResourceLaw
 open L4Factoidal.RDF RL
@@ -317,14 +318,12 @@ private def disjointPropertyLaws : List Law :=
         ⟨ha,hc,fun x y hx => apart x y (inc x y hx)⟩⟩,
     ⟨[disjointProp a b, ⟨c,a,d⟩, ⟨c,b,e⟩], different d e, by
       intro i p h ρ ab left right
-      have apart := ((h.relations.propertyDisjointWith _ _).mp ab).2.2
-      exact (h.relations.differentFrom (ρ 3) (ρ 4)).mpr fun eq =>
-        apart (ρ 2) (ρ 4) ((congrArg (i.iext (ρ 0) (ρ 2)) eq).mp left) right⟩,
+      exact (h.relations.differentFrom _ _).mpr
+        (PropertyConsequences.disjoint_targets h.relations ab left right)⟩,
     ⟨[disjointProp a b, ⟨c,a,e⟩, ⟨d,b,e⟩], different c d, by
       intro i p h ρ ab left right
-      have apart := ((h.relations.propertyDisjointWith _ _).mp ab).2.2
-      exact (h.relations.differentFrom (ρ 2) (ρ 3)).mpr fun eq =>
-        apart (ρ 3) (ρ 4) ((congrArg (fun x => i.iext (ρ 0) x (ρ 4)) eq).mp left) right⟩ ]
+      exact (h.relations.differentFrom _ _).mpr
+        (PropertyConsequences.disjoint_sources h.relations ab left right)⟩ ]
 
 /-- Each entry carries its own proof, including direct forms for the
 alternative typings of classes and properties. -/

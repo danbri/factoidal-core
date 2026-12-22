@@ -126,6 +126,11 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   RDF-Based Semantics, including the optional tuple conditions. The
   D-interpretation with facets is a separate parameter. Earlier
   consequences in RdfBased.Conditions follow from these tables.
+* RdfBased.BooleanLaws and OneOfLaws give consequences of the
+  intersection, union and enumeration clauses for arbitrary readings.
+  PropertyConsequences and DataClash relate functionality, chains,
+  disjointness and negative assertions to equality of resources.
+  The finite proof search and catalogue replays are separate clients.
 * RLCollection defines the LIST premise of the RL/RDF rules.
 * RedundantListTypes proves an RDFS equivalence for literal lists.
   The graph transformation is optional and separate from OWL parsing.
@@ -235,6 +240,10 @@ import L4Factoidal.OWL.RdfBased.Comprehension
 import L4Factoidal.OWL.RdfBased.ComprehensionRestrictions
 import L4Factoidal.OWL.RdfBased.NegativeInfinity
 import L4Factoidal.OWL.RdfBased.InverseMaximum
+import L4Factoidal.OWL.RdfBased.PropertyConsequences
+import L4Factoidal.OWL.RdfBased.DataClash
+import L4Factoidal.OWL.RdfBased.BooleanLaws
+import L4Factoidal.OWL.RdfBased.OneOfLaws
 import L4Factoidal.OWL.RdfBased.Rdf2004
 import L4Factoidal.OWL.RdfBased.DatatypeMaps
 import L4Factoidal.OWL.RdfBased.FacetConsequences

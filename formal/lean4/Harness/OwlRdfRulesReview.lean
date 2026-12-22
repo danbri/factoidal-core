@@ -18,6 +18,10 @@ def describe : ResourceEvidence.Evidence → String
   | .implication => "implication"
   | .conflict => "impossible body"
   | .vocabulary => "vocabulary"
+  | .chain => "property chain"
+  | .booleanClass => "boolean class"
+  | .oneOf => "enumeration consequence"
+  | .substitution => "blank node substitution"
 
 #eval OwlRdfReplay.replay .rules fun xs goal =>
   (ResourceEvidence.check xs goal).map (fun e => .derivation (describe e))

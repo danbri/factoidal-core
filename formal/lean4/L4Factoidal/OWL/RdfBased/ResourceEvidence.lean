@@ -11,15 +11,22 @@ import L4Factoidal.OWL.RdfBased.ImpossibleBodies
 import L4Factoidal.OWL.RdfBased.RelationLaws
 import L4Factoidal.OWL.RdfBased.PropertyLaws
 import L4Factoidal.OWL.RdfBased.VocabularyCheck
+import L4Factoidal.OWL.RdfBased.IdentityLaws
+import L4Factoidal.OWL.RdfBased.WitnessCheck
+import L4Factoidal.OWL.RdfBased.BooleanCheck
+import L4Factoidal.OWL.RdfBased.OneOfCheck
+import L4Factoidal.OWL.RdfBased.ChainCheck
 
 namespace L4Factoidal.OWL.RdfBased.ResourceEvidence
 open L4Factoidal.RDF
 
 inductive Evidence
   | rules | shared | enumeration | clash | implication | conflict | vocabulary
+  | substitution | booleanClass | chain | oneOf
   deriving Repr, DecidableEq
 
-def laws := ResourceLaw.relationLaws ++ ResourceLaw.propertyLaws
+def laws := ResourceLaw.relationLaws ++ ResourceLaw.propertyLaws ++
+  ResourceLaw.differenceLaws ++ ResourceLaw.extensionLaws
 
 def consequence (xs ys : List Triple) : Option Evidence :=
   if !SharedRestrictionCheck.resourceOnly xs || !SharedRestrictionCheck.resourceOnly ys then none
@@ -27,6 +34,10 @@ def consequence (xs ys : List Triple) : Option Evidence :=
   else if Legacy.check 2 xs ys then some .rules
   else if ResourceLaw.check laws xs ys then some .implication
   else if VocabularyCheck.fromPremise xs ys then some .vocabulary
+  else if ChainCheck.check xs ys then some .chain
+  else if BooleanCheck.check xs ys then some .booleanClass
+  else if OneOfCheck.check xs ys then some .oneOf
+  else if WitnessCheck.check laws xs ys then some .substitution
   else none
 
 def contradiction (xs : List Triple) : Option Evidence :=
@@ -56,6 +67,14 @@ theorem positive {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
   · exact ResourceLaw.entails D multiple (laws := laws) (by assumption) hx hy
   split at ok
   · exact VocabularyCheck.fromPremise_sound D multiple (by assumption) hx hy
+  split at ok
+  · exact ChainCheck.entails D multiple (by assumption) hx hy
+  split at ok
+  · exact BooleanCheck.entails D multiple (by assumption) hx hy
+  split at ok
+  · exact OneOfCheck.entails D multiple (by assumption) hx hy
+  split at ok
+  · exact WitnessCheck.entails D multiple (laws := laws) (by assumption) hx hy
   · contradiction
 
 theorem inconsistent {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
@@ -81,7 +100,9 @@ theorem consequence_congr {xs xs' ys ys' : List Triple}
   unfold consequence
   rw [Legacy.resource_congr source, Legacy.resource_congr target,
     SharedRestrictionCheck.check_congr source target, Legacy.check_congr 2 source target,
-    ResourceLaw.check_congr laws source target, VocabularyCheck.fromPremise_congr source target]
+    ResourceLaw.check_congr laws source target, VocabularyCheck.fromPremise_congr source target,
+    ChainCheck.check_congr source target, BooleanCheck.check_congr source target,
+    OneOfCheck.check_congr source target, WitnessCheck.check_congr laws source target]
 
 theorem contradiction_congr {xs xs' : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ xs') :
     contradiction xs = contradiction xs' := by

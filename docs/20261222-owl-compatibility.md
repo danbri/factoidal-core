@@ -30,13 +30,13 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review with the joint datatype map](20261222-owl-rdf-expanded-model.md)
-matches **271 of 699 tasks**. Sixteen positive entailment expectations
-have countermodels under the formalised conditions. The other 412
-tasks are unresolved. Of 500 Approved tasks, 190 match, ten disagree
-and 300 are unresolved. The [rule proofs](20261222-owl-rdf-rule-transfer.md)
-supply 91 entailments and 30 inconsistencies. The joint map adds 132
-consistencies, five negative entailments, six inconsistencies and
+The [RDF-Based review](20261222-owl-rdf-consequences.md) matches
+**297 of 699 tasks**. Sixteen positive entailment expectations
+have countermodels under the formalised conditions. The other 386
+tasks are unresolved. Of 500 Approved tasks, 210 match, ten disagree
+and 280 are unresolved. The rule proofs supply 114 entailments and
+30 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
+adds 132 consistencies, five negative entailments, nine inconsistencies and
 seven positive entailments. Its parameters include external standards
 for XML, strings and IRIs. The separate
 review with substitute datatype meanings contributes no credit.
