@@ -249,6 +249,8 @@ targets=(
   L4Factoidal.OWL.RdfBased.PropertyTablesTests
   L4Factoidal.OWL.RdfBased.NamesTests
   L4Factoidal.OWL.RdfBased.GeneralizedTests
+  L4Factoidal.OWL.RdfBased.LegacyTransferTests
+  L4Factoidal.OWL.RdfBased.EnumerationCheckTests
   L4Factoidal.OWL.RdfBased.NegativeInfinityTests
   L4Factoidal.OWL.RdfBased.Model.Tests
   L4Factoidal.OWL.RdfBased.Rdf2004Tests
@@ -285,6 +287,16 @@ printf '%s\n' "$structural"
 python3 ../../tools/owl-catalogue-audit.py --structural-log - <<<"$structural"
 
 lake env lean Harness/OwlRdfRestrictionReview.lean
+
+# Check the partial rule clients independently of the native probe.
+# Each previously unproved task is retained in this table.
+if ! rdf_rules=$(lake env lean Harness/OwlRdfRulesReview.lean); then
+  printf '%s\n' "$rdf_rules" >&2
+  exit 1
+fi
+grep -v $'^ROW\t' <<<"$rdf_rules"
+grep $'^ROW\t' <<<"$rdf_rules" | cut -f2- |
+  diff -u ../../docs/test-results/owl-rdf-rule-transfer.tsv -
 
 lake env lean Harness/OwlDirectModelReview.lean
 

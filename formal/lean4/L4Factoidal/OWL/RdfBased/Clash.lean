@@ -14,10 +14,10 @@ https://github.com/danbri/factoidal/issues/733.
 
 `RbClash g` — one row of the table below matches the graph `g`.
 `rbClash_sound`: in every interpretation that meets
-`RdfBasedConditions`, no blank-node assignment makes `g` true. So a
-graph on which a row fires is OWL 2 RDF-Based inconsistent (Definition
-4.4; the bundle admits every OWL 2 RDF-Based interpretation, see the
-`Spec.lean` header). The executable side, `rbClashAny g`, is proved to
+`RdfBasedConditions`, no blank-node assignment makes `g` true. This establishes inconsistency
+relative to the legacy assumptions. Applying Definition 4.4 also
+requires showing those assumptions hold of the relevant interpretations.
+See the `Spec.lean` header. The executable side, `rbClashAny g`, is proved to
 answer `true` only on a graph that `RbClash` holds of
 (`rbClashAny_spec`).
 
@@ -384,9 +384,7 @@ theorem rbClash_sound {g : Graph} {A : BnodeAssignment i.idom} (hA : HoldsAll i 
 
 end Soundness
 
-/-- A graph a row fires on has no OWL 2 RDF-Based model (with
-`RdfBasedConditions` as the reading of "OWL 2 RDF-Based
-interpretation"; see the `Spec.lean` header). -/
+/-- A graph a row fires on has no model of the legacy assumptions. -/
 theorem rbClash_unsat {g : Graph} (h : RbClash g) {i : Interp} (hc : RdfBasedConditions i) :
     ¬ Satisfies i g := by
   rintro ⟨A, hA⟩

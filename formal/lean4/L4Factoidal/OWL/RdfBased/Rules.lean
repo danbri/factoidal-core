@@ -13,9 +13,9 @@ derives `t`. `rbDerives_sound`: in every interpretation that meets
 `RdfBasedConditions`, under every blank-node assignment that makes `g`
 true, `t` is true. The executable side, `rbConclusions g goal`, lists
 candidate triples; `rbConclusions_derives` proves each of them is
-`RbDerives g`. So every triple the regime adds is entailed by `g`
-under the OWL 2 RDF-Based Semantics (Spec.lean header: the bundle
-admits every OWL 2 RDF-Based interpretation).
+`RbDerives g`. This proves a result under the rule assumptions.
+See LegacyTransfer.lean for the additional vocabulary and interpretation
+conditions of OWL 2 RDF-Based entailment.
 
 No rule mints a blank node. No rule reads the comprehension conditions
 of §8, which are not normative (§9, "Correspondence Theorem and
@@ -180,26 +180,26 @@ inductive RbDerives (g : Graph) : Triple → Prop where
 /-! ## Table facts, checked by evaluation -/
 
 theorem extSub_classes : ∀ e ∈ extSubTable, e.1 ∈ vocabClasses ∧ e.2 ∈ vocabClasses := by
-  decide
+  decide +kernel
 
 theorem propRow_facts : ∀ r ∈ vocabPropTable,
     (r.part = rdfProperty ∨ (r.part, rdfProperty) ∈ extSubTable) ∧
     r.dom ∈ vocabClasses ∧ r.rng ∈ vocabClasses := by
-  decide
+  decide +kernel
 
 def onPropertyRow : PropRow := ⟨owlOnProperty, rdfProperty, owlRestriction, rdfProperty⟩
 def allValuesFromRow : PropRow := ⟨owlAllValuesFrom, rdfProperty, owlRestriction, rdfsClass⟩
 
-theorem onPropertyRow_mem : onPropertyRow ∈ vocabPropTable := by decide
-theorem allValuesFromRow_mem : allValuesFromRow ∈ vocabPropTable := by decide
-theorem thing_universal : owlThing ∈ universalClasses := by decide
-theorem nothing_class : owlNothing ∈ vocabClasses := by decide
+theorem onPropertyRow_mem : onPropertyRow ∈ vocabPropTable := by decide +kernel
+theorem allValuesFromRow_mem : allValuesFromRow ∈ vocabPropTable := by decide +kernel
+theorem thing_universal : owlThing ∈ universalClasses := by decide +kernel
+theorem nothing_class : owlNothing ∈ vocabClasses := by decide +kernel
 
 /-! ## Soundness -/
 
 section Soundness
 
-variable {i : Interp} (hc : RdfBasedConditions i)
+variable {i : Interp} (hc : ResourceConditions i)
 include hc
 
 theorem class_of_vocab {e : WfIri} (he : e ∈ vocabClasses) : IC i (i.iIri e) :=
@@ -244,8 +244,14 @@ theorem ax_holds {t : Triple} (h : t ∈ rbAxioms) (A : BnodeAssignment i.idom) 
       ⟨class_of_vocab hc nothing_class,
        fun x => ⟨fun hx => absurd hx (hc.nothing x), fun hx => absurd hx List.not_mem_nil⟩⟩
 
-theorem rbDerives_sound {g : Graph} {A : BnodeAssignment i.idom} (hA : HoldsAll i A g)
-    {t : Triple} (h : RbDerives g t) : TripleHolds i A t := by
+/-- Two rules require a literal in the premise. A third uses disjoint
+datatype ranges to derive a subproperty assertion even on a graph
+containing no literals. Record both guards explicitly. -/
+theorem rbDerives_scoped {g : Graph} {A : BnodeAssignment i.idom} (hA : HoldsAll i A g)
+    (lit : ∀ s p l, (⟨s,p,.literal l⟩ : Triple) ∈ g →
+      CondTypedLiteralValue i ∧ CondMinCardLe1Sup i)
+    {t : Triple} (ranges : t.p = rdfsSubPropertyOf → CondDisjointDatatypes i)
+    (h : RbDerives g t) : TripleHolds i A t := by
   cases h with
   | ax h => exact ax_holds hc h A
   | vocabType hm he =>
@@ -335,7 +341,7 @@ theorem rbDerives_sound {g : Graph} {A : BnodeAssignment i.idom} (hA : HoldsAll 
       show i.iext (i.iIri rdfsSubPropertyOf) (denotSubject i A p) (denotTerm i A q.toTerm)
       rw [denot_toTerm]
       refine hc.subPropertyOfIf _ _ hpP hqP (fun x y hxy => ?_)
-      exact absurd ⟨hr1 x y hxy, hr2 x y hxy⟩ (hc.disjointDatatypes d1 d2 hd y)
+      exact absurd ⟨hr1 x y hxy, hr2 x y hxy⟩ (ranges rfl d1 d2 hd y)
   | oneOfSub h1 h2 hl1 hl2 hsub =>
       rename_i c1 c2 l1 l2 es1 es2
       obtain ⟨hc1, he1⟩ := (hc.oneOf _ _ _ (holds_seqIs (fun u hu => hA u hu) hl1)).mp (hA _ h1)
@@ -377,7 +383,7 @@ theorem rbDerives_sound {g : Graph} {A : BnodeAssignment i.idom} (hA : HoldsAll 
         · rw [h]
         · exact hc.sameAsOnly _ _ (hA _ h)
       show i.iext (i.iIri p) (denotSubject i A s) (i.iLit l2)
-      rw [← hc.typedLiteralValue l1 l2 hl hv hI]
+      rw [← (lit _ _ _ hm).1 l1 l2 hl hv hI]
       exact t
   | hvEqProp hdp hdq hs1 hs2 ho1 hv1 ho2 hv2 hfp hfq =>
       rename_i p q d r1 r2 v
@@ -413,13 +419,17 @@ theorem rbDerives_sound {g : Graph} {A : BnodeAssignment i.idom} (hA : HoldsAll 
       rename_i x z p y l k
       show i.iext (i.iIri rdfType) (denotSubject i A x) (denotTerm i A z.toTerm)
       rw [denot_toTerm]
-      exact hc.minCardLe1Sup _ _ _ _ l k hk h0 h1 (hA _ hm) (hA _ ho) (hA _ hxy)
+      exact (lit _ _ _ hm).2 _ _ _ _ l k hk h0 h1 (hA _ hm) (hA _ ho) (hA _ hxy)
 
 end Soundness
 
-/-- Every triple `RbDerives` derives from `g` is OWL 2 RDF-Based
-entailed by `g` (with `RbEntails` as the reading of entailment; see
-the `Spec.lean` header). -/
+theorem rbDerives_sound {i : Interp} (hc : RdfBasedConditions i)
+    {g : Graph} {A : BnodeAssignment i.idom} (hA : HoldsAll i A g)
+    {t : Triple} (h : RbDerives g t) : TripleHolds i A t :=
+  rbDerives_scoped hc.toResourceConditions hA
+    (fun _ _ _ _ => ⟨hc.typedLiteralValue,hc.minCardLe1Sup⟩) (fun _ => hc.disjointDatatypes) h
+
+/-- Each rule application preserves truth under the legacy conditions. -/
 theorem rbDerives_entailed {g : Graph} {t : Triple} (h : RbDerives g t) :
     RbEntails g [t] := by
   intro i hc ⟨A, hA⟩

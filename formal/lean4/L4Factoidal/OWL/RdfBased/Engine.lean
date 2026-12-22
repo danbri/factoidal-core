@@ -4,8 +4,9 @@ RDF-Based Semantics rules of `RdfBased/Rules.lean`.
 
 `rbConclusions g goal` lists triples the rules derive from the graph
 `g` (an OWL 2 RL/RDF closure, in the regime). `rbConclusions_derives`
-proves that each of them is `RbDerives g`, so each is entailed by `g`
-(`Rules.rbDerives_entailed`).
+proves that each of them is `RbDerives g`. This gives entailment under
+the rule assumptions (`rbDerives_entailed`). See LegacyTransfer.lean
+for transfer to the separate OWL 2 interpretation predicates.
 
 Two rule families are GOAL-DIRECTED by the conclusion graph `goal`,
 because they are premise-free and would otherwise add their whole
@@ -612,7 +613,7 @@ theorem rbConclusions_derives {g goal : Graph} {t : Triple} (h : t ∈ rbConclus
   · exact minCardSuccAll_derives h
   · exact universalForKeys_derives h
 
-/-- Every triple `rbConclusions` lists is OWL 2 RDF-Based entailed by `g`. -/
+/-- Each listed triple is entailed under the legacy assumptions. -/
 theorem rbConclusions_entailed {g goal : Graph} {t : Triple} (h : t ∈ rbConclusions g goal) :
     RbEntails g [t] :=
   rbDerives_entailed (rbConclusions_derives h)

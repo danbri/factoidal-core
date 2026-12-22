@@ -1898,9 +1898,12 @@ tableau refuter: none of them is proved sound for this semantics.
 Triples that mention a comprehension witness of the RL closure are
 removed before any judgement (`RdfBased.withoutCompWitness`).
 
-Entailment under the RDF-Based Semantics is undecidable. The regime
-PROVES entailments and inconsistencies and never proves their absence.
-So the buckets are:
+This is a diagnostic of rule search. A proof here uses the rule
+assumptions of that procedure. The vocabulary, datatype and optional
+typing conditions for transfer to the OWL 2 interpretation predicates
+are separate. See Harness/OwlRdfRulesReview.lean for the checked
+fragment. Entailment in the full semantics is undecidable. Absence
+of a derivation gives no semantic answer. The buckets are
 
 * PositiveEntailmentTest — `pass` = entailment proved (one blank-node
   mapping of the conclusion into the closure); `fail` = not proved.

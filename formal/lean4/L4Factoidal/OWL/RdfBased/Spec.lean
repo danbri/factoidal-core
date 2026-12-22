@@ -21,23 +21,23 @@ IEXT(I(rdf:type))}`). The parts of the universe (§4.4, Table 4.1) are
 class extensions of vocabulary classes: IC is `ICEXT(I(rdfs:Class))`, IP
 is `ICEXT(I(rdf:Property))`.
 
-## A SUBSET of the conditions, and why that is the safe direction
+## Scope of the legacy rules
 
-`RdfBasedConditions` collects the §5 conditions the rules of
-`RdfBased/Rules.lean` read, each transcribed from its table row and
-cited. Some table equivalences are represented by one implication.
-Both implications for `owl:equivalentClass` are stated and combined in
-`RdfBasedConditions.equivalentClass_iff`. Every RDF-Based interpretation meets every
-condition here, so the class of interpretations this bundle admits
-CONTAINS the class §4.2 defines. `RbEntails g1 g2` (every interpretation
-of the bundle that satisfies `g1` satisfies `g2`) therefore implies
-OWL 2 RDF-Based entailment (Definition 4.5). The converse does not hold
-and is not claimed: the bundle is not the whole semantics.
+This is a client of the shared RDF carrier. The OWL specification
+entry point is OWL/Spec.lean. See RdfBased/Rdf2004.lean for OWL 2
+RDF-Based interpretation, satisfaction, consistency and entailment.
 
-Entailment under the full semantics is undecidable (§1, "the OWL 2
-RDF-Based Semantics ... is undecidable"; OWL 2 Conformance §2.2.2), so
-this tree proves entailments and never refutes one: see the design
-record for the verdict buckets.
+The rule relation reads consequences of selected tables. Its
+ResourceConditions include the optional typing of owl:onProperties.
+The remaining fields of RdfBasedConditions assume properties of the
+total literal assignment and specific datatype and facet meanings.
+These assumptions require separate justification.
+
+RbEntails tests truth of the projected triples. It does not check
+whether the conclusion's terms belong to the interpretation vocabulary.
+For instance, every resource is in the extension of owl:Thing but a
+fresh IRI need not be in scope. See LegacyLimits.lean for a checked
+counterexample and LegacyTransfer.lean for sufficient conditions.
 
 ## The bundle is satisfiable, and does not entail everything
 
@@ -631,9 +631,9 @@ def CondNpaTargetValue : Prop :=
 
 end Conditions
 
-/-- The bundle. Every OWL 2 RDF-Based interpretation (Definition 4.2)
-meets every field. -/
-structure RdfBasedConditions (i : Interp) : Prop where
+/-- Rule assumptions independent of the choice of lexical mappings.
+The property table includes the optional owl:onProperties row. -/
+structure ResourceConditions (i : Interp) : Prop where
   vocabClasses : CondVocabClasses i
   extSub : CondExtSub i
   universal : CondUniversal i
@@ -655,26 +655,27 @@ structure RdfBasedConditions (i : Interp) : Prop where
   inverseFunctionalIf : CondInverseFunctionalIf i
   allValuesFromSub : CondAllValuesFromSub i
   someValuesFromSup : CondSomeValuesFromSup i
-  disjointDatatypes : CondDisjointDatatypes i
   hasValueSub : CondHasValueSub i
   functionalOnly : CondFunctionalOnly i
   equivalentPropertyIf : CondEquivalentPropertyIf i
   sameAsOnly : CondSameAsOnly i
-  typedLiteralValue : CondTypedLiteralValue i
   someValuesFromSub : CondSomeValuesFromSub i
-  litOutsideDt : CondLitOutsideDt i
-  oneOfLitExcl : CondOneOfLitExcl i
-  litSame : CondLitSame i
   datatypeComplementSub : CondDatatypeComplementSub i
-  intRestrMembers : CondIntRestrMembers i
-  intRestrExcl : CondIntRestrExcl i
-  minCardLe1Sup : CondMinCardLe1Sup i
   propertyDisjointOnly : CondPropertyDisjointOnly i
   npaTargetValue : CondNpaTargetValue i
 
-/-- Entailment over the bundle (Definition 4.5, with the bundle in place
-of "OWL 2 RDF-Based interpretation"; see the header for why this
-implies OWL 2 RDF-Based entailment). -/
+/-- Legacy assumptions used by literal rules and clash detectors. -/
+structure RdfBasedConditions (i : Interp) : Prop extends ResourceConditions i where
+  disjointDatatypes : CondDisjointDatatypes i
+  typedLiteralValue : CondTypedLiteralValue i
+  litOutsideDt : CondLitOutsideDt i
+  oneOfLitExcl : CondOneOfLitExcl i
+  litSame : CondLitSame i
+  intRestrMembers : CondIntRestrMembers i
+  intRestrExcl : CondIntRestrExcl i
+  minCardLe1Sup : CondMinCardLe1Sup i
+
+/-- Consequence relative to the legacy assumptions and totalised names. -/
 def RbEntails (g1 g2 : Graph) : Prop := EntailsUnder RdfBasedConditions g1 g2
 
 /-- The full equivalence of OWL 2 RDF-Based Semantics, Table 5.9. -/

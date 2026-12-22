@@ -9,9 +9,10 @@ these tables. Full conformance remains open.
 
 The distinction matters for the [previous compatibility results](20261222-owl-compatibility.md).
 The older [RDF-Based rule assumptions](../formal/lean4/L4Factoidal/OWL/RdfBased/Spec.lean)
-are a separate, weaker set of hypotheses used by the executable
-procedures. The new modules neither call those procedures nor assume
-that a closure computes the whole entailment relation. The only sharing
+are a separate set of hypotheses used by executable procedures.
+They omit many rows and include additional assumptions. See the
+[transfer proofs and counterexamples](20261222-owl-rdf-rule-transfer.md).
+The specification is independent of those procedures. The only sharing
 with Direct Semantics for cardinalities is the mathematical predicate
 that a set admits an injection from a finite initial segment.
 
