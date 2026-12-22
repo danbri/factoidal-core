@@ -422,7 +422,17 @@ theorem same_rdf_distinct_terms :
 -- a tagged literal is rdf:langString
 #guard (litOf (litDoc "\"v\"@en")).map (fun l => (l.datatype.val, l.langTag)) ==
   some (nsRdfT ++ "langString", some "en")
--- a typed literal keeps its datatype
+-- §2.3 uses the ordinary production, independently of registry validity.
+#guard readable (litDoc "\"v\"@zh-cmn-Hans-CN")
+#guard readable (litDoc "\"v\"@en-x-private")
+#guard readable (litDoc "\"v\"@en-a-xx-A-zz")
+#guard !(readable (litDoc "\"v\"@x-private"))
+#guard !(readable (litDoc "\"v\"@i-Klingon"))
+#guard !(readable (litDoc "\"v\"@en--GB"))
+#guard !(readable (litDoc "\"v\"@a"))
+#guard !(readable (litDoc "\"v\"@en-a"))
+#guard !(readable (litDoc "\"v\"@en-123456789"))
+-- an explicit typed literal keeps its datatype
 #guard (litOf (litDoc "\"1\"^^xsd:integer")).map (·.datatype.val) == some (nsXsdT ++ "integer")
 -- escapes
 #guard (litOf (litDoc "\"a\\\"b\\\\c\"")).map (·.lexicalForm) == some "a\"b\\c"

@@ -142,8 +142,9 @@ requires the well-formedness processor to catch it. RFC 5646 §2.2.9
 allows the spelling at the grammar level and requires uniqueness for
 validity. The 2006 grandfathered registration set is a parameter.
 The 2009 grammar lists 26 grandfathered forms. No registry validity
-check is claimed. The existing RDF language-tag reader has its own
-implementation. A general equivalence proof for that reader is open.
+check is claimed. The [reader proofs](20261222-owl-language-tags.md)
+now establish two-way agreement for the RDF 1.1 language-tag
+reader and the separate OWL string and tag checks.
 
 ## Executable checks and regression evidence
 

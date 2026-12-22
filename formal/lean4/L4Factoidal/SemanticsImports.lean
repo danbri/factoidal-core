@@ -12,7 +12,8 @@ open Lean in
 run_cmd do
   let allowed : List Name := [
     `L4Factoidal.Spec,
-    `L4Factoidal.RDF.Bcp47, `L4Factoidal.RDF.Terms, `L4Factoidal.RDF.GraphDenotation,
+    `L4Factoidal.RDF.Bcp47, `L4Factoidal.RDF.Bcp47Spelling,
+    `L4Factoidal.RDF.Terms, `L4Factoidal.RDF.GraphDenotation,
     `L4Factoidal.RDF.Instance, `L4Factoidal.RDF.Interpolation, `L4Factoidal.RDF.Interpretation,
     `L4Factoidal.RDF.ContainerMembership, `L4Factoidal.RDF.VocabularyAxioms,
     `L4Factoidal.RDFS.Vocabulary,
@@ -151,7 +152,7 @@ run_cmd do
     `L4Factoidal.OWL.RdfBased.AssembledReference,
     `L4Factoidal.OWL.RdfBased.JointDatatypes,
     `L4Factoidal.OWL.RdfBased.JointPatterns,
-    `L4Factoidal.OWL.DirectLanguageTag,
+    `L4Factoidal.OWL.DirectLanguageTag, `L4Factoidal.OWL.PlainLiteralPolicy,
     `L4Factoidal.OWL.JointXsdPattern,
     `L4Factoidal.OWL.JointGrammarMap,
     `L4Factoidal.OWL.RdfBased.JointProfiles,

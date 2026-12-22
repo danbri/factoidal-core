@@ -115,7 +115,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   predefined names for EL, QL and RL in Direct maps. JointRestrictions
   derives a consequence for this construction under Table 5.7.
 * DirectLanguageTag interprets rdf:PlainLiteral with the langtag
-  production of BCP 47. JointXsdPattern and JointGrammarMap construct
+  production of BCP 47. PlainLiteralPolicy separates the §2 option to
+  reject a tag with unregistered subtags from the lexical mapping.
+  JointXsdPattern and JointGrammarMap construct
   a common map on the specified XML and pattern fragments, with a
   choice of language-tag edition and filtering policy.
 * RdfBased.Interpretations gives Definitions 4.2–4.5 for sets of graphs
@@ -249,6 +251,7 @@ import L4Factoidal.OWL.RdfBased.AssembledReference
 import L4Factoidal.OWL.RdfBased.JointDatatypes
 import L4Factoidal.OWL.RdfBased.JointPatterns
 import L4Factoidal.OWL.DirectLanguageTag
+import L4Factoidal.OWL.PlainLiteralPolicy
 import L4Factoidal.OWL.JointXsdPattern
 import L4Factoidal.OWL.JointGrammarMap
 import L4Factoidal.OWL.RdfBased.JointProfiles

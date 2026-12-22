@@ -54,14 +54,15 @@ def supportOf (l : WfLiteral) : Support :=
 
 def check (s : Support) (l : WfLiteral) : Bool :=
   l.val.direction.isNone &&
-    (JointReadable.check ⟨(literalTerm l).2,(literalTerm l).1⟩ ||
-      (literalTerm l).1 == rdfXMLLiteral && decide ((literalTerm l).2 ∈ s.xml) ||
+    (l.val.langTag.isNone &&
+        (JointReadable.check ⟨(literalTerm l).2,(literalTerm l).1⟩ ||
+          (literalTerm l).1 == rdfXMLLiteral && decide ((literalTerm l).2 ∈ s.xml)) ||
       tagged l && decide ((parts l).2 ∈ s.tags))
 
 theorem check_mono {s t : Support} (xml : s.xml ⊆ t.xml) (tags : s.tags ⊆ t.tags)
     {l : WfLiteral} (ok : check s l = true) : check t l = true := by
   simp only [check,Bool.and_eq_true,Bool.or_eq_true,decide_eq_true_eq] at ok ⊢
-  exact ⟨ok.1,ok.2.imp (fun h => h.imp_right fun p => p.imp_right (fun m => xml m))
+  exact ⟨ok.1,ok.2.imp (fun h => h.imp_right fun p => p.imp_right fun q => q.imp_right (fun m => xml m))
     (fun p => p.imp_right (fun m => tags m))⟩
 
 /-- A successful judgement needs at most this literal's own obligations. -/
@@ -71,9 +72,9 @@ theorem check_supportOf {s : Support} {l : WfLiteral} (ok : check s l = true) :
     Option.isNone_iff_eq_none] at ok ⊢
   obtain ⟨dir,ok⟩ := ok
   refine ⟨dir,?_⟩
-  rcases ok with (easy | ⟨xml,_⟩) | ⟨tag,_⟩
-  · exact .inl (.inl easy)
-  · exact .inl (.inr ⟨xml,by simp [supportOf,dir,xml]⟩)
+  rcases ok with ⟨noneTag,easy | ⟨xml,_⟩⟩ | ⟨tag,_⟩
+  · exact .inl ⟨noneTag,.inl easy⟩
+  · exact .inl ⟨noneTag,.inr ⟨xml,by simp [supportOf,dir,xml]⟩⟩
   · have plain := beq_iff_eq.mp (Bool.and_eq_true_iff.mp tag).1
     have ne : (literalTerm l).1 ≠ rdfXMLLiteral := plain ▸ (by decide : rdfPlainLiteral ≠ rdfXMLLiteral)
     exact .inr ⟨tag,by simp [supportOf,dir,ne,tag]⟩
@@ -94,7 +95,7 @@ theorem sound {s : Support} (valid : s.Valid o) {l : WfLiteral} (ok : check s l 
     Option.isNone_iff_eq_none] at ok
   unfold Vocabulary.literals DatatypeMap.value
   rw [if_pos ok.1]
-  rcases ok.2 with (easy | ⟨eq,xml⟩) | ⟨tag,ht⟩
+  rcases ok.2 with ⟨_,easy | ⟨eq,xml⟩⟩ | ⟨tag,ht⟩
   · exact JointReadable.direct_check o (t := ⟨(literalTerm l).2,(literalTerm l).1⟩) easy
   · rw [eq]
     exact (xml_iff o _).mpr (valid.1 _ xml)
@@ -104,6 +105,17 @@ theorem sound {s : Support} (valid : s.Valid o) {l : WfLiteral} (ok : check s l 
     let L := (strings o).lift (inclusion o)
     exact ⟨_,L.value_tagged (t := (parts l).2) text (valid.2 _ ht)⟩
 
+/-- Check a supplied abbreviation tag in its own right. Expansion
+can otherwise turn a malformed tag into the end of the text. -/
+theorem tag_valid {s : Support} (valid : s.Valid o) {l : WfLiteral} (ok : check s l = true)
+    {t : String} (given : l.val.langTag = some t) : o.tags.langtag t := by
+  have mem : t ∈ s.tags := by
+    simp only [check,given,Option.isNone_some,Bool.false_and,Bool.false_or,
+      Bool.and_eq_true,decide_eq_true_eq] at ok
+    simpa only [parts,given] using ok.2.2
+  exact valid.2 t mem
+
+#print axioms tag_valid
 #print axioms Support.Valid.restrict
 #print axioms check_mono
 #print axioms check_supportOf

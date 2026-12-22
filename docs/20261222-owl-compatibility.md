@@ -18,6 +18,9 @@ external datatype parameters. With [explicit XML and pattern laws](20261222-owl-
 the count rises to 390/411, including 338/350 Approved. The
 [additional table](test-results/owl-direct-grammars.tsv) identifies
 the four gains and the remaining excluded typed XML reading.
+The [language-tag and string proofs](20261222-owl-language-tags.md)
+separate the OWL production, the RDF well-formedness check and the
+application option to reject unregistered subtags.
 
 The [RDF-Based review with the joint datatype map](20261222-owl-rdf-expanded-model.md)
 matches **271 of 699 tasks**. Sixteen positive entailment expectations

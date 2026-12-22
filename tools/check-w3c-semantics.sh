@@ -24,6 +24,8 @@ done
 
 targets=(
   L4Factoidal.SemanticsImports
+  L4Factoidal.RDF.Bcp47Tests
+  L4Factoidal.Syntax.LangTagWarnings
   L4Factoidal.RDF.Spec2004TermsTests
   L4Factoidal.RDF.Spec2004AxiomsTests
   L4Factoidal.RDF.Spec2004Tests
@@ -195,6 +197,8 @@ targets=(
   L4Factoidal.OWL.JointXmlReadingTests
   L4Factoidal.OWL.JointFragmentsTests
   L4Factoidal.OWL.DirectLanguageTagTests
+  L4Factoidal.OWL.JointTagCheckTests
+  L4Factoidal.OWL.PlainLiteralReader
   L4Factoidal.OWL.NominalDLTests
   L4Factoidal.OWL.MappingAnnotationAssertionTests
   L4Factoidal.OWL.MappingAnnotationTests
@@ -321,6 +325,9 @@ targets=(
   Harness.OwlScopedReview
 )
 lake build "${targets[@]}"
+
+echo "Checking the RDF 1.2 N-Triples syntax manifest and language-tag diagnostics"
+lake env lean Harness/LangTagReview.lean
 
 # Separate partial decision procedure. Require its per-task floors,
 # complete enumeration and no incorrect definite answers.

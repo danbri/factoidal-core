@@ -4,6 +4,7 @@ and cite the relevant standards. See SemanticsImports for the dependency
 check and the refinement modules for links to executable procedures.
 -/
 import L4Factoidal.RDF.Bcp47
+import L4Factoidal.RDF.Bcp47Spelling
 import L4Factoidal.RDF.Interpolation
 import L4Factoidal.RDF.Spec2004Terms
 import L4Factoidal.RDF.Spec2004Axioms

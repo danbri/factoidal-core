@@ -55,6 +55,7 @@ cannot run out on a well-formed document. Exhausted fuel is a parse
 failure, never a wrong parse.
 -/
 import L4Factoidal.OWL.Structure
+import L4Factoidal.RDF.Bcp47Check
 import L4Factoidal.OWL.DirectData
 import L4Factoidal.OWL.StructureRdf
 
@@ -250,7 +251,8 @@ def parseLiteral (ps : PS) (i : Nat) : Option (WfLiteral × Nat) :=
           match parseIri ps (i + 2) with
           | none => none
           | some (dt, j) => (mkLiteral lex dt none).map (fun l => (l, j))
-      | some (.lang tag) => some (plainLiteral lex tag, i + 2)
+      | some (.lang tag) =>
+          if Bcp47.Check.ordinary tag then some (plainLiteral lex tag, i + 2) else none
       | _ => some (plainLiteral lex "", i + 1)
   | _ => none
 
@@ -272,15 +274,28 @@ theorem parseLiteral_bare {ps : PS} {i : Nat} {lex : String}
     | lang tag => exact False.elim (untagged tag e)
     | _ => simp [plainLiteral, DS.literalTerm]
 
-theorem parseLiteral_tagged {ps : PS} {i : Nat} {lex tag : String}
+/-- The tokeniser only delimits the candidate. OWL 2 §2.3 specifies
+langtag, excluding private-use-only and irregular grandfathered tags.
+An explicit typed literal uses the separate typed production. -/
+theorem parseLiteral_tagged_iff (v : Bcp47.Edition) {ps : PS} {i : Nat} {lex tag : String}
     (start : ps.toks[i]? = some (.str lex))
     (suffix : ps.toks[i + 1]? = some (.lang tag)) :
+    (parseLiteral ps i).isSome = true ↔ Bcp47.langtag v tag := by
+  rw [parseLiteral,start,suffix,← Bcp47.Check.ordinary_iff v tag]
+  cases h : Bcp47.Check.ordinary tag <;> simp [h]
+
+theorem parseLiteral_tagged {ps : PS} {i : Nat} {lex tag : String} {v : Bcp47.Edition}
+    (start : ps.toks[i]? = some (.str lex))
+    (suffix : ps.toks[i + 1]? = some (.lang tag))
+    (ok : Bcp47.langtag v tag) :
     (parseLiteral ps i).map (fun p => (DS.literalTerm p.1, p.2)) =
       some ((DS.rdfPlainLiteral, lex ++ "@" ++ tag), i + 2) := by
-  rw [parseLiteral, start, suffix]
+  rw [parseLiteral,start,suffix]
+  simp only [(Bcp47.Check.ordinary_iff v tag).mpr ok]
   rfl
 
 #print axioms parseLiteral_bare
+#print axioms parseLiteral_tagged_iff
 #print axioms parseLiteral_tagged
 
 /-- `AnnotationValue := AnonymousIndividual | IRI | Literal`. -/

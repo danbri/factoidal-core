@@ -84,6 +84,7 @@ import L4Factoidal.RDF.StoreCapabilitiesDelta
 import L4Factoidal.RDF.StoreCapsDenotation
 import L4Factoidal.RDF.StoreCombine
 import L4Factoidal.RDF.LangTag
+import L4Factoidal.RDF.Bcp47Tests
 import L4Factoidal.RDF.IriSyntax
 import L4Factoidal.RDF.Isomorphism
 import L4Factoidal.RDF.IsomorphismTheorems
@@ -921,6 +922,8 @@ import L4Factoidal.OWL.XmlContentCheckTests
 import L4Factoidal.OWL.JointXmlReadingTests
 import L4Factoidal.OWL.JointFragmentsTests
 import L4Factoidal.OWL.DirectLanguageTagTests
+import L4Factoidal.OWL.JointTagCheckTests
+import L4Factoidal.OWL.PlainLiteralReader
 import L4Factoidal.OWL.NominalDLTests
 import L4Factoidal.OWL.MappingAnnotationAssertionTests
 import L4Factoidal.OWL.MappingAnnotationTests

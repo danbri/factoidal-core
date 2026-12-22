@@ -59,7 +59,32 @@ level = 0
 spec = "RDF 1.1 Concepts §5.1 (rdf:XMLLiteral value space)"
 
 [[module]]
+name = "L4Factoidal.RDF.Bcp47Decide"
+role = "client"
+level = 0
+spec = "BCP 47, RFC 4646 and RFC 5646 §§2.1, 2.2.9, recognition of language tags"
+
+[[module]]
+name = "L4Factoidal.RDF.Bcp47Order"
+role = "client"
+level = 0
+spec = "BCP 47, RFC 4646 and RFC 5646 §§2.1, 2.2.9, recognition of language tags"
+
+[[module]]
+name = "L4Factoidal.RDF.Bcp47Suffix"
+role = "client"
+level = 0
+spec = "BCP 47, RFC 4646 and RFC 5646 §§2.1, 2.2.9, recognition of language tags"
+
+[[module]]
+name = "L4Factoidal.RDF.Bcp47Check"
+role = "client"
+level = 0
+spec = "BCP 47, RFC 4646 and RFC 5646 §§2.1, 2.2.9, recognition of language tags"
+
+[[module]]
 name = "L4Factoidal.RDF.LangTag"
+role = "client"
 level = 0
 spec = "RDF 1.1 Concepts §3.3 (language tags); BCP 47 §2.1 (well-formedness)"
 
@@ -862,11 +887,13 @@ spec = "Generating RDF from Tabular Data on the Web (csv2rdf) §4-§5"
 
 [[module]]
 name = "L4Factoidal.RML.Mapping"
+role = "client"
 level = 3
 spec = "RML Core (W3C KG-Construct CG) §6-§9 (term maps and term generation)"
 
 [[module]]
 name = "L4Factoidal.RML.Model"
+role = "client"
 level = 3
 spec = "RML Core (W3C KG-Construct CG) §4-§5 (the mapping document)"
 
@@ -914,9 +941,14 @@ spec = "Linked Web Storage 1.0 Core (editor's draft) Terminology, Containers, Re
 # formal/lean4/L4Factoidal/SemanticsImports.lean for the Lean import check.
 
 [[specification]]
+level = 1
+spec = "rdf:PlainLiteral (2012) §§2–3, permitted rejection of unregistered subtags"
+names = ["L4Factoidal.OWL.PlainLiteralPolicy"]
+
+[[specification]]
 level = 0
 spec = "BCP 47, RFC 4646 and RFC 5646 §§2.1, 2.2.9, language tags and conformance"
-names = ["L4Factoidal.RDF.Bcp47"]
+names = ["L4Factoidal.RDF.Bcp47", "L4Factoidal.RDF.Bcp47Spelling"]
 
 [[specification]]
 level = 0

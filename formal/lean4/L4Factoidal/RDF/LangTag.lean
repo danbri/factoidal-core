@@ -11,113 +11,23 @@ This module decides WELL-FORMEDNESS only, which is the ABNF. It does not
 consult the IANA registry, so `qaa-Qaaa-QM-x-private` and an unassigned
 but well-formed `abc` pass, as RFC 5646 section 2.2.9 says they should.
 
-## Why a deterministic walk is enough
-
-The ABNF is ambiguous only where two productions could accept the same
-subtag. They cannot: an `extlang` is exactly three letters and a
-`region` is two letters or three digits; a `script` is four letters and
-a `variant` of four characters starts with a digit; an `extension`
-subtag follows a singleton and a `variant` never does. So each subtag
-has one possible production and the walk below never backtracks.
+The two-way proof connects this client to the RFC 5646 reading in
+RDF.Bcp47. OWL 2 uses a different production, Check.ordinary.
 -/
+import L4Factoidal.RDF.Bcp47Check
 
 namespace L4Factoidal.RDF
 
-private def isAsciiAlpha (c : Char) : Bool :=
-  ('a' ≤ c && c ≤ 'z') || ('A' ≤ c && c ≤ 'Z')
+/-- All irregular and regular grandfathered forms in RFC 5646 §2.1. -/
+def grandfatheredTags : List String := Bcp47.grandfathered
 
-private def isAsciiDigit (c : Char) : Bool := '0' ≤ c && c ≤ '9'
+def isWellFormedLangTag (tag : String) : Bool := Bcp47.Check.current tag
 
-private def isAsciiAlnum (c : Char) : Bool := isAsciiAlpha c || isAsciiDigit c
+theorem isWellFormedLangTag_iff (tag : String) (registered : String → Prop) :
+    isWellFormedLangTag tag = true ↔ Bcp47.wellFormed .rfc5646 registered tag :=
+  Bcp47.Check.current_iff tag
 
-private def allAlpha (s : String) : Bool := s.toList.all isAsciiAlpha
-private def allDigit (s : String) : Bool := s.toList.all isAsciiDigit
-private def allAlnum (s : String) : Bool := s.toList.all isAsciiAlnum
-
-/-- A subtag is one to eight ASCII letters or digits. -/
-private def isSubtag (s : String) : Bool := s.length ≥ 1 && s.length ≤ 8 && allAlnum s
-
-/-- RFC 5646 section 2.2.8: the seventeen irregular and nine regular
-    grandfathered tags, compared case-insensitively. -/
-def grandfatheredTags : List String :=
-  [ "en-gb-oed", "i-ami", "i-bnn", "i-default", "i-enochian", "i-hak"
-  , "i-klingon", "i-lux", "i-mingo", "i-navajo", "i-pwn", "i-tao", "i-tay"
-  , "i-tsu", "sgn-be-fr", "sgn-be-nl", "sgn-ch-de"
-  , "art-lojban", "cel-gaulish", "no-bok", "no-nyn", "zh-guoyu", "zh-hakka"
-  , "zh-min", "zh-min-nan", "zh-xiang" ]
-
-/-- `privateuse = "x" 1*("-" (1*8alphanum))`, given the subtags AFTER the
-    `x`. -/
-private def privateUseTail (rest : List String) : Bool :=
-  !rest.isEmpty && rest.all isSubtag
-
-/-- `extension = singleton 1*("-" (2*8alphanum))` repeated, then an
-    optional `privateuse`. `rest` starts at a subtag that is already known
-    to be a singleton other than `x`, or at `x`, or is empty. -/
-private def extensionsAndPrivate : Nat → List String → Bool
-  | 0, _ => false
-  | _, [] => true
-  | fuel + 1, s :: rest =>
-      if s.toLower == "x" then privateUseTail rest
-      else if s.length == 1 && isAsciiAlnum (s.toList.headD ' ') then
-        -- one or more extension subtags of length 2..8, then the next
-        -- singleton (or the end)
-        let body := rest.takeWhile (fun t => t.length ≥ 2)
-        let after := rest.dropWhile (fun t => t.length ≥ 2)
-        !body.isEmpty && body.all isSubtag && extensionsAndPrivate fuel after
-      else false
-
-/-- `variant = 5*8alphanum / (DIGIT 3alphanum)`. -/
-private def isVariant (s : String) : Bool :=
-  allAlnum s &&
-    ((s.length ≥ 5 && s.length ≤ 8) ||
-     (s.length == 4 && isAsciiDigit (s.toList.headD ' ')))
-
-private def variantsThenRest (rest : List String) : Bool :=
-  let vs := rest.takeWhile isVariant
-  extensionsAndPrivate (rest.length + 1) (rest.drop vs.length)
-
-private def afterScript (rest : List String) : Bool :=
-  match rest with
-  | [] => true
-  | r :: tl =>
-      if (r.length == 2 && allAlpha r) || (r.length == 3 && allDigit r)
-      then variantsThenRest tl
-      else variantsThenRest rest
-
-private def afterExtlang (rest : List String) : Bool :=
-  match rest with
-  | [] => true
-  | s :: tl =>
-      if s.length == 4 && allAlpha s then afterScript tl else afterScript rest
-
-/-- `language = 2*3ALPHA ["-" extlang] / 4ALPHA / 5*8ALPHA`, with
-    `extlang = 3ALPHA *2("-" 3ALPHA)`. -/
-private def langtagWalk (subtags : List String) : Bool :=
-  match subtags with
-  | [] => false
-  | lang :: rest =>
-      if !allAlpha lang then false
-      else if lang.length == 2 || lang.length == 3 then
-        let ext := (rest.takeWhile (fun t => t.length == 3 && allAlpha t)).take 3
-        afterExtlang (rest.drop ext.length)
-      else if lang.length ≥ 4 && lang.length ≤ 8 then afterExtlang rest
-      else false
-
-/-- Is the string a well-formed BCP 47 language tag (RFC 5646 section
-    2.2.9, "well-formed")? The empty string is not. -/
-def isWellFormedLangTag (tag : String) : Bool :=
-  if tag.isEmpty then false
-  else if grandfatheredTags.contains tag.toLower then true
-  else
-    let subtags := tag.splitOn "-"
-    if !subtags.all isSubtag then false
-    else
-      match subtags with
-      | [] => false
-      | first :: rest =>
-          if first.toLower == "x" then privateUseTail rest
-          else langtagWalk subtags
+#print axioms isWellFormedLangTag_iff
 
 /-! ## Build-time checks
 
