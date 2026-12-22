@@ -7,7 +7,7 @@ individual names for a and b. The third object u need not be in NAMED.
 -/
 import L4Factoidal.OWL.DirectAxiomLaws
 import L4Factoidal.OWL.DirectScope
-import L4Factoidal.OWL.DirectEditions
+import L4Factoidal.OWL.DirectKeyEditions
 
 namespace L4Factoidal.OWL.DS.DirectKeyTests
 open L4Factoidal.RDF Struct
@@ -174,6 +174,54 @@ theorem universal_key_2009 : ¬ FirstEdition.Entails voc universal identify := b
   have eq := goal _ rfl (.named nameA) (by simp) (.named nameB) (by simp)
   exact absurd (show Node.a = Node.b from eq) (by decide)
 
+private def noAxioms : Ontology := fun _ => False
+
+/-- The reverse comparison puts the universal key in the conclusion.
+In 2009 it cannot constrain anything when its closure contains no names. -/
+theorem key_conclusion_2009 : FirstEdition.Entails voc noAxioms universal := by
+  intro o d I _
+  refine ⟨I.anonymous, ?_⟩
+  rintro _ (rfl : universal _) x y _ ⟨i, _, a, ha, hi⟩
+  change a = _ at ha
+  subst a
+  simp [FirstEdition.mentions, FirstEdition.inClass] at hi
+
+/-- In 2012 both objects can already be in NAMED, independently
+of the names appearing in the conclusion. -/
+theorem key_conclusion_2012 : ¬ DS.Entails voc noAxioms universal := by
+  intro entails
+  let I := sample false
+  have model : I.Model noAxioms := ⟨I.anonymous, fun _ h => False.elim h⟩
+  obtain ⟨σ, h⟩ := entails _ _ I model
+  have k := h _ rfl
+  have all (x : Node) : (I.reassign σ).expr (.cls thing) x := by
+    rw [Interpretation.expr]
+    exact I.thing x
+  have na : I.isNamed .a := .inl (by decide)
+  have nb : I.isNamed .b := .inl (by decide)
+  have eq : Node.a = Node.b := by
+    refine k _ _ (all _) na (all _) nb ?_ (by simp)
+    intro f hf
+    rw [List.mem_singleton] at hf
+    subst f
+    exact ⟨Node.a, I.topObject .a .a, I.topObject .b .a, na⟩
+  contradiction
+
+/-- Consistency is preserved even though the two names of the shared
+vocabulary do not occur in the key. The 2012 model can identify them. -/
+theorem universal_consistent : DS.Satisfiable voc universal := by
+  have names : FirstEdition.NamesIn voc universal := by
+    rintro i ⟨a,ha,hi⟩
+    change a = _ at ha
+    subst a
+    simp [FirstEdition.mentions, FirstEdition.inClass] at hi
+  apply (FirstEdition.satisfiable_iff names).mp
+  let I := sample false
+  exact ⟨Node,Bool,I,key_conclusion_2009 _ _ I ⟨I.anonymous, fun _ h => False.elim h⟩⟩
+
+#print axioms universal_consistent
+#print axioms key_conclusion_2009
+#print axioms key_conclusion_2012
 #print axioms universal_key_2012
 #print axioms universal_key_2009
 #print axioms scope
