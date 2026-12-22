@@ -835,6 +835,8 @@ import L4Factoidal.OWL.EnumerationOverlapCheckTests
 import L4Factoidal.OWL.MembershipCheckTests
 import L4Factoidal.OWL.MappingListTypeFailureTests
 import L4Factoidal.OWL.Conformance2004Tests
+import L4Factoidal.OWL.FiniteEdgeProposalTests
+import L4Factoidal.OWL.RdfCompatible2004Tests
 import L4Factoidal.OWL.CardinalBoundsCheckTests
 import L4Factoidal.OWL.BooleanClassCheckTests
 import L4Factoidal.OWL.IntegerRangeCheckTests

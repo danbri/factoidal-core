@@ -1,7 +1,10 @@
 # OWL compatibility review, 22 December 2026
 
-For the latest work see the [Direct DL interpretation results](20261222-owl-interpretations.md)
-and [independent RDF-Based tables](20261222-owl-rdf-based-tables.md).
+The [latest verified Direct DL replay](20261222-owl-object-models.md)
+matches 322 of 411 tasks on RDF/XML and 356 using at least one normative
+syntax. See also the [input conditions](20261222-owl-input-conditions.md),
+[independent OWL 2 RDF-Based tables](20261222-owl-rdf-based-tables.md)
+and [2004 RDF-compatible DL findings](20261222-owl-2004-rdf-compatible.md).
 
 The [subsequent comparison of normative syntaxes](20261222-owl-syntax-alignment.md)
 updates the verified Direct results and the linked per-task table. The

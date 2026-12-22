@@ -25,14 +25,20 @@ CONFIG = dict(edition='2012', language='DL', semantics='DIRECT', syntax='RDFXML'
               support='partial', maxAxioms=512, maxBits=6, maxAssignments=256,
               maxPairs=12, maxProposalSteps=128, maxProposalTerms=16384,
               maxDepth=6, maxChainLength=64, objectSizes=[1, 2, 3, 4],
+              edgeProposal=dict(maxObjects=24, maxFrames=6, maxSteps=512,
+                                maxTerms=16384, maxAxioms=512),
               membership=dict(maxRounds=8, maxIndividuals=64),
               booleanClass=dict(maxDepth=8, maxAxioms=128, maxOccurrences=128, maxAtoms=11))
 MODEL = PREFIX + 'Finite.model'
 COUNTERMODEL = PREFIX + 'Finite.countermodel'
+EDGE_MODEL = PREFIX + 'Finite.EdgeProposal.model'
+EDGE_COUNTERMODEL = PREFIX + 'Finite.EdgeProposal.countermodel'
 CONSISTENCY = ('ConsistencyTest', 'InconsistencyTest')
 ENTAILMENT = ('PositiveEntailmentTest', 'NegativeEntailmentTest')
 # The answer is determined by the certificate, independently of the label.
 EVIDENCE = {
+    EDGE_MODEL: (CONSISTENCY, True),
+    EDGE_COUNTERMODEL: (ENTAILMENT, False),
     MODEL: (CONSISTENCY, True),
     COUNTERMODEL: (ENTAILMENT, False),
     PREFIX + 'SharedSuccessorClash.check': (CONSISTENCY, False),
@@ -67,7 +73,10 @@ def _unit(row, raw, prior):
         if type(row[k]) is not type(raw[k]) or row[k] != raw[k]:
             raise ValueError(f'Changed family {k}')
     evidence, size = row['evidence'], row['objects']
-    if evidence in (MODEL, COUNTERMODEL):
+    if evidence in (EDGE_MODEL, EDGE_COUNTERMODEL):
+        if type(size) is not int or not 1 <= size <= CONFIG['edgeProposal']['maxObjects']:
+            raise ValueError('Object count outside the reported edge proposal search')
+    elif evidence in (MODEL, COUNTERMODEL):
         if type(size) is not int or size not in CONFIG['objectSizes']:
             raise ValueError('Object count outside the reported search')
     elif size is not None:

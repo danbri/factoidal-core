@@ -4,6 +4,7 @@ Semantics. Each constructor records exactly what was checked. Nothing
 in this file observes a catalogue, expected polarity or test identifier.
 -/
 import L4Factoidal.OWL.FiniteProposal
+import L4Factoidal.OWL.FiniteEdgeProposal
 import L4Factoidal.OWL.SharedSuccessorClash
 import L4Factoidal.OWL.UnionClash
 import L4Factoidal.OWL.NominalClauseClash
@@ -29,6 +30,7 @@ open Struct
 
 inductive Evidence (xs : List Axiom) : Option (List Axiom) → Type where
   | model (hit : Finite.Witness xs none) : Evidence xs none
+  | edgeModel (hit : Finite.Witness xs none) : Evidence xs none
   | sharedClash (h : SharedSuccessorClash.check xs = true) : Evidence xs none
   | unionClash (h : UnionClash.check xs = true) : Evidence xs none
   | nominalClash (h : NominalClauseClash.check xs = true) : Evidence xs none
@@ -48,23 +50,26 @@ inductive Evidence (xs : List Axiom) : Option (List Axiom) → Type where
   | propositional {ys} (h : BooleanClassCheck.check xs ys = true) : Evidence xs (some ys)
   | membership {ys} (h : MembershipCheck.check xs ys = true) : Evidence xs (some ys)
   | chain {ys} (h : ChainAssertionCheck.check xs ys = true) : Evidence xs (some ys)
+  | edgeCountermodel {ys} (hit : Finite.Witness xs (some ys)) : Evidence xs (some ys)
   | countermodel {ys} (hit : Finite.Witness xs (some ys)) : Evidence xs (some ys)
 
 variable {xs ys : List Axiom} {goal : Option (List Axiom)}
 
 def Evidence.answer : Evidence xs goal → Bool
-  | .model .. | .successor .. | .path .. | .different .. | .range .. | .bounds ..
+  | .model .. | .edgeModel .. | .successor .. | .path .. | .different .. | .range .. | .bounds ..
   | .membership .. | .chain ..
   | .propositional .. | .sumBounds .. | .nominalRelation .. | .functionalEquivalence .. => true
-  | .clash .. | .selfClash .. | .edgeClash .. | .boundClash .. | .countermodel ..
+  | .edgeCountermodel .. | .clash .. | .selfClash .. | .edgeClash .. | .boundClash .. | .countermodel ..
   | .sharedClash .. | .unionClash .. | .nominalClash .. | .separate .. => false
 
 def Evidence.objects : Evidence xs goal → Option Nat
-  | .model hit => some (hit.n + 1)
-  | .countermodel hit => some (hit.n + 1)
+  | .model hit | .edgeModel hit => some (hit.n + 1)
+  | .countermodel hit | .edgeCountermodel hit => some (hit.n + 1)
   | _ => none
 
 def Evidence.description : Evidence xs goal → String
+  | .edgeModel .. => "L4Factoidal.OWL.Finite.EdgeProposal.model"
+  | .edgeCountermodel .. => "L4Factoidal.OWL.Finite.EdgeProposal.countermodel"
   | .model .. => "L4Factoidal.OWL.Finite.model"
   | .sharedClash .. => "L4Factoidal.OWL.SharedSuccessorClash.check"
   | .unionClash .. => "L4Factoidal.OWL.UnionClash.check"
@@ -92,7 +97,7 @@ variable {V : Type} {D : DS.DatatypeMap V} (v : DS.Vocabulary D)
 theorem consistency_sound (e : Evidence xs none) :
     e.answer = true ↔ DS.Satisfiable v (fun a => a ∈ xs) := by
   cases e with
-  | model hit => exact iff_of_true rfl (hit.consistent v)
+  | model hit | edgeModel hit => exact iff_of_true rfl (hit.consistent v)
   | selfClash h => exact iff_of_false Bool.false_ne_true (SelfClash.sound v h)
   | edgeClash h => exact iff_of_false Bool.false_ne_true (EdgeClash.sound v h)
   | boundClash h => exact iff_of_false Bool.false_ne_true (ObjectBoundClash.sound v h)
@@ -116,7 +121,7 @@ theorem entailment_sound (e : Evidence xs (some ys)) (scope : ∀ a ∈ ys, DS.S
   | propositional h => exact iff_of_true rfl (BooleanClassCheck.sound v h)
   | membership h => exact iff_of_true rfl (MembershipCheck.sound v h)
   | chain h => exact iff_of_true rfl (ChainAssertionCheck.sound v h)
-  | countermodel hit => exact iff_of_false Bool.false_ne_true (hit.negative v scope)
+  | countermodel hit | edgeCountermodel hit => exact iff_of_false Bool.false_ne_true (hit.negative v scope)
 
 /-- Search order does not change the proposition established by a
 given certificate. Nothing follows from exhausting the search. -/
@@ -130,7 +135,8 @@ def solve (limits : Finite.Limits) (xs : List Axiom) :
     else if h : SharedSuccessorClash.check xs then some (.sharedClash h)
     else if h : UnionClash.check xs then some (.unionClash h)
     else if h : NominalClauseClash.check xs then some (.nominalClash h)
-    else (Finite.search limits xs none <|> Finite.propose limits xs none).map .model
+    else (Finite.search limits xs none <|> Finite.propose limits xs none).map .model <|>
+      (Finite.proposeEdges limits xs none).map .edgeModel
   | some ys =>
     if h : DifferentCheck.check xs ys then some (.different h)
     else if h : RangeCheck.check xs ys then some (.range h)
@@ -144,7 +150,8 @@ def solve (limits : Finite.Limits) (xs : List Axiom) :
     else if h : FunctionalEquivalenceCheck.check xs ys then some (.functionalEquivalence h)
     else if h : MembershipCheck.check xs ys then some (.membership h)
     else if h : ChainAssertionCheck.check xs ys then some (.chain h)
-    else (Finite.search limits xs (some ys) <|> Finite.propose limits xs (some ys)).map .countermodel
+    else (Finite.search limits xs (some ys) <|> Finite.propose limits xs (some ys)).map .countermodel <|>
+      (Finite.proposeEdges limits xs (some ys)).map .edgeCountermodel
 
 #print axioms consistency_sound
 #print axioms entailment_sound

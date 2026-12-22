@@ -98,6 +98,7 @@ run_cmd do
     `L4Factoidal.OWL.ProfileVocabulary, `L4Factoidal.OWL.ProfileConditions,
     `L4Factoidal.OWL.PrefixSpec, `L4Factoidal.OWL.ProfileIdentification,
     `L4Factoidal.OWL.Conformance2004,
+    `L4Factoidal.OWL.RdfCompatible2004,
     `L4Factoidal.OWL.ConformanceSpec, `L4Factoidal.OWL.ConsistencyReduction,
     `L4Factoidal.OWL.RdfBased.VocabularyTables,
     `L4Factoidal.OWL.RdfBased.BooleanTables,

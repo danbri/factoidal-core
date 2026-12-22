@@ -95,6 +95,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * ConformanceSpec separates checker obligations and test validity.
 * Conformance2004 gives the earlier syntax and consistency checker
   classes relative to OWL 1 syntax, interpretation and retrieval data.
+  RdfCompatible2004 separates the additional Full and DL conditions,
+  including two conflicts in the printed RDF-compatible DL tables.
 * ToolConformance covers publication, XSD references and recommendations
   for query answer sets. DirectQueryAnswers relates substitution to the
   model theory with a fixed answer tuple across all interpretations.
@@ -165,6 +167,7 @@ import L4Factoidal.OWL.MappingNamed
 import L4Factoidal.OWL.ProfileIdentification
 import L4Factoidal.OWL.ConformanceSpec
 import L4Factoidal.OWL.Conformance2004
+import L4Factoidal.OWL.RdfCompatible2004
 import L4Factoidal.OWL.ToolConformance
 import L4Factoidal.OWL.DirectQueryAnswers
 import L4Factoidal.OWL.DirectSuccessorPath

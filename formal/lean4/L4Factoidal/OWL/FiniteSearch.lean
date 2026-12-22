@@ -23,6 +23,9 @@ structure Limits where
   Zero disables that producer. -/
   maxProposalSteps : Nat := 128
   maxProposalTerms : Nat := 4096
+  /-- Independent search steps per proposed object relation.
+  Setting either this or maxProposalSteps to zero disables that search. -/
+  maxEdgeSteps : Nat := 512
 
 /-- The producer builds an eager list of at most 4096 bit patterns. -/
 def Limits.bitBudget (cfg : Limits) : Nat := min cfg.maxBits 12

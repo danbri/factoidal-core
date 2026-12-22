@@ -169,6 +169,8 @@ class Witness(unittest.TestCase):
         self.config = ''
         self.assertTrue(self.review()['errors'])
         for changed in [dict(language='Full'), dict(support='complete'), dict(edition='2009'),
+                        dict(edgeProposal=dict(audit['CONFIG']['edgeProposal'], maxObjects=25)),
+                        dict(edgeProposal=dict(audit['CONFIG']['edgeProposal'], maxSteps=0)),
                         dict(membership=dict(audit['CONFIG']['membership'], maxRounds=9)),
                         dict(membership=dict(audit['CONFIG']['membership'], maxIndividuals=12)),
                         dict(booleanClass=dict(audit['CONFIG']['booleanClass'], maxAtoms=8)),
@@ -190,6 +192,17 @@ class Witness(unittest.TestCase):
                 self.assertTrue(self.change(i, objects=size)['errors'])
         for i in [2, 3, 4, 6, 7, 8]:
             self.assertTrue(self.change(i, objects=1)['errors'])
+
+    def test_edge_proposal(self):
+        for i, term in [(0, 'model'), (1, 'countermodel')]:
+            proof = PREFIX + 'Finite.EdgeProposal.' + term
+            for n in (1, 14, 24):
+                self.assertFalse(self.change(i, evidence=proof, objects=n)['errors'])
+            for bad in (False, True, None, 0, -1, 1.0, '14', 25):
+                self.assertTrue(self.change(i, evidence=proof, objects=bad)['errors'])
+            self.assertTrue(self.change(1 - i, evidence=proof, objects=14)['errors'])
+            self.assertTrue(self.change(i, evidence=proof, objects=14, answer=bool(i))['errors'])
+        self.assertTrue(self.change(5, evidence=PREFIX + 'Finite.EdgeProposal.model')['errors'])
 
     def test_preserve_existing(self):
         for i, changes in [(6, dict(evidence=MODEL, objects=1)), (6, dict(evidence=UNKNOWN, answer=None)),

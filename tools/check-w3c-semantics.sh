@@ -143,6 +143,8 @@ targets=(
   L4Factoidal.OWL.MembershipCheckTests
   L4Factoidal.OWL.MappingListTypeFailureTests
   L4Factoidal.OWL.Conformance2004Tests
+  L4Factoidal.OWL.FiniteEdgeProposalTests
+  L4Factoidal.OWL.RdfCompatible2004Tests
   L4Factoidal.OWL.CardinalBoundsCheckTests
   L4Factoidal.OWL.BooleanClassCheckTests
   L4Factoidal.OWL.IntegerRangeCheckTests
@@ -279,7 +281,7 @@ fi
 printf '%s\n' "$mapping"
 python3 ../../tools/owl-catalogue-audit.py --mapping-log - <<<"$mapping"
 python3 ../../tools/owl-family-audit.py --log - <<<"$mapping"
-python3 ../../tools/owl-witness-audit.py --log - --min-correct 316 --min-approved 277 \
+python3 ../../tools/owl-witness-audit.py --log - --min-correct 322 --min-approved 278 \
   --input-log <(printf '%s\n' "$inputs") \
   --preserve ../../docs/test-results/owl-direct-witness-baseline.tsv <<<"$mapping"
 

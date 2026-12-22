@@ -30,7 +30,7 @@ theorem certificate (same : ∀ a, a ∈ xs ↔ a ∈ premise)
   cases e with
   | clash _ | selfClash _ | edgeClash _ | boundClash _ | sharedClash _
   | unionClash _ | nominalClash _ => contradiction
-  | model hit =>
+  | model hit | edgeModel hit =>
     have ok := hit.accepts
     rw [hit.model.accepts_congr same] at ok
     have one := singleton v (hit.model.interpret v)

@@ -140,6 +140,11 @@ private def config : Json :=
       ("maxOccurrences",n BooleanClassCheck.maxOccurrences), ("maxAtoms",n BooleanClassCheck.maxAtoms)]),
     ("membership", .object [
       ("maxRounds",n MembershipCheck.maxRounds), ("maxIndividuals",n MembershipCheck.maxIndividuals)]),
+    ("edgeProposal", .object [
+      ("maxObjects",n Finite.EdgeProposal.maxObjects), ("maxFrames",n Finite.EdgeProposal.maxFrames),
+      ("maxSteps",n (min limits.maxEdgeSteps Finite.EdgeProposal.maxSteps)),
+      ("maxTerms",n (min limits.maxProposalTerms Finite.EdgeProposal.maxTerms)),
+      ("maxAxioms",n (min limits.maxAxioms Finite.EdgeProposal.maxAxioms))]),
     ("maxAxioms",n limits.maxAxioms), ("maxBits",n limits.bitBudget),
     ("maxPairs",n DisjointClauses.maxPairs),
     ("maxProposalSteps",n limits.maxProposalSteps), ("maxProposalTerms",n limits.maxProposalTerms),

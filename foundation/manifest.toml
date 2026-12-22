@@ -1047,8 +1047,11 @@ names = [
 
 [[specification]]
 level = 1
-spec = "OWL Test Cases (2004) §4 and OWL Semantics and Abstract Syntax (2004) §§4.2, 5.3"
-names = ["L4Factoidal.OWL.Conformance2004"]
+spec = "OWL Test Cases (2004) §4 and OWL Semantics and Abstract Syntax (2004) §§4.2, 5.2–5.4"
+names = [
+  "L4Factoidal.OWL.Conformance2004",
+  "L4Factoidal.OWL.RdfCompatible2004",
+]
 
 [[specification]]
 level = 1
