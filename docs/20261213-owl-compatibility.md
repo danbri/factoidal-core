@@ -1,5 +1,7 @@
 # OWL compatibility evidence, 13 December 2026
 
+The [22 December review](20261222-owl-compatibility.md) gives the current native results, the full Functional-Style Syntax replay and the separate Direct DL witness measurements. Numbers here describe the earlier runs.
+
 The [datatype update](20261214-owl-datatype-semantics.md) supersedes
 the earlier structural results. Of 103 Functional-Style DL tasks,
 72 now match for arbitrary maps, 24 more match under stated datatype

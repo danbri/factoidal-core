@@ -1,0 +1,144 @@
+# OWL compatibility review, 22 December 2026
+
+**The strict OWL checks fail.** The main improvement is evidence for 52
+more Direct DL tasks on mapped RDF/XML. A separate consistency result
+disagrees with an Extracredit label. The public checked API still leaves
+366 tasks open.
+
+The [pinned catalogue](../third_party/testing/owl/all.rdf) has 489 cases
+and 711 distinct reasoning tasks. Each test IRI and task type identifies
+one task. Selecting a semantics and a language changes the denominator.
+The same title, status or ontology can occur in more than one group.
+
+## Direct Semantics
+
+| Route | Matches | Disagreements | Unknown | Approved matches |
+|---|---:|---:|---:|---:|
+| Public checked API | 45/411 | 0 | 366 | 36/350 |
+| Standalone graph mapping | 160/411 | 0 | 251 | 140/350 |
+| Mapping with import resolution and family checks | 169/411 | 0 | 242 | 149/350 |
+| Family checks and additional verified evidence | 221/411 | 1 | 189 | 200/350 |
+
+The [review table](test-results/owl-direct-witness-baseline.tsv)
+includes each task and its assumptions. The [proof guide](20261222-owl-direct-witnesses.md)
+describes the context and scope required of both inputs, unresolved
+mapping work and datatype laws. The additional checker has no access to
+the label or case identifier. We reproduced its table byte for byte from
+a second run with a different thread count.
+
+The [Functional-Style Syntax checks](20261214-owl-structural-results.md)
+matched all 103 selected tasks in the current replay. Of these, 73 use
+arbitrary datatype maps and 30 require specific datatype laws. These
+tasks overlap the RDF/XML sample. Adding scores across the two readers
+would double count cases and conceal disagreements between readers.
+
+The experimental DL probe matched 410/411 and 350/350 Approved. Among
+the Approved matches, 178 consistency or negative results did not require
+a model. Across all 711 tasks, 79 of 131 results decided by refutation
+had checked certificates. The remaining 52 were unchecked. An earlier
+run linked directly from the compiled Lean objects matched 409/411 with
+a different pattern of budget hits. The [recorded native scores](test-results/owl-probe-20261222.json)
+come from Lake's executable.
+
+[WebOnt-description-logic-909](20261214-owl-direct-909.md) is the one
+Direct DL disagreement in both the recorded experimental run and the
+verified evidence review. For the 38 structural axioms read here, Lean
+proves consistency and forces a one-object domain. The statement concerns
+that structural reading. No proof of the byte parser or of all possible
+reverse mappings is claimed. The fixture remains unchanged.
+
+## Other native results
+
+| Measurement | EL | QL | RL |
+|---|---:|---:|---:|
+| Profile labels with catalogue context | 403/418 | 408/418 | 411/417 |
+| Profile labels with independent document reads | 401/418 | 408/418 | 409/417 |
+| RL closure applied to each labelled file | 118/121 | 87/87 | 126/126 |
+
+There are 1,253 explicit profile labels and one absent label. Between
+normative syntaxes the profile results agreed in 55 pairs, with five
+pairs skipped. The species check recorded 488/489 with one local override.
+The EL closure failures were `New-Feature-Keys-002` and
+`WebOnt-someValuesFrom-003`. The skipped inconsistency test,
+`WebOnt-Thing-005`, has only an RDF-Based label. The QL and EL rows
+exercise the RL closure algorithm. They say nothing about completeness
+of a dedicated QL or EL engine.
+
+RDF-Based reasoning recorded 203/699 matches, 124 failures, 370 cases
+without a refutation and two local overrides. Adding balanced refutation
+gave 266/699 matches. On the Approved subset these routes gave 156/500
+and 218/500. A lack of refutation supplies no proof of consistency.
+
+## Reproduction and limits
+
+The [native compatibility procedure](20261213-owl-compatibility.md)
+selects the 2012 edition. The 2004 and 2009 menus describe historical
+choices. The probe rejects those selections. See [key semantics by
+edition](20261222-owl-key-editions.md) for a comparison of one substantive
+change between the OWL 2 editions. See the [independent entry points](20261222-specification-imports.md)
+for the separation from the test clients.
+
+Run from `formal/lean4` with the pinned Lean toolchain.
+
+```sh
+lake build l4owl-probe
+python3 ../../tools/test-owl-catalogue-audit.py -v
+python3 ../../tools/check-owl-compatibility.py --output-dir /tmp/owl-report --jobs 2
+```
+
+The compatibility command returns nonzero. I used two jobs on a shared
+four-core machine. I reprocessed the complete native logs with the
+updated diagnostic reporting code. The scores and counters in the JSON
+are from one run, with a 30-second closure limit. The full closure
+measurement fell below the 560 baseline at 558/711, with 152 failures
+and one skip. The experimental DL, whole-catalogue RL and RDF-Based
+runs recorded two, two and four closure budget hits respectively. No
+parse failures were reported in those runs. The regression check fails
+even when scores reach the baseline if a budget hit is present.
+
+A separate replay selected the affected cases with
+`--cap-ms 300000`. This controls each closure. Total elapsed time can be longer.
+The complete run and the replays must be reported separately. The
+larger budget was diagnostic and did not change any defaults or
+regression thresholds.
+
+| Replay on WebOnt-miscellaneous cases | Tasks | Matches | Budget hits |
+|---|---:|---:|---:|
+| Experimental DL, 011 | 2 | 2 | 0 |
+| RL closure, 001 and separately 002 with 011 | 4 | 4 | 0 |
+| RDF-Based, 001, 002 and 011 | 4 | 1 | 0 |
+
+The RDF-Based replay used the interim executable linked from the same
+Lean objects while the native build ran. Three cases remained unrefuted.
+The other two replays used the Lake executable. To repeat all three
+measurements with the Lake executable, use the following commands from
+`formal/lean4`. Task selections overlap across regimes.
+
+```sh
+probe=.lake/build/bin/l4owl-probe
+"$probe" --cap-ms 300000 --dl --refute-ms 3000 --case WebOnt-miscellaneous-011 all.rdf
+"$probe" --cap-ms 300000 --case WebOnt-miscellaneous-001 all.rdf
+"$probe" --cap-ms 300000 --case WebOnt-miscellaneous-002 --case WebOnt-miscellaneous-011 all.rdf
+"$probe" --cap-ms 300000 --rdf-based --refute-ms 3000 --case WebOnt-miscellaneous-001 \
+  --case WebOnt-miscellaneous-002 --case WebOnt-miscellaneous-011 all.rdf
+```
+
+## Priorities for the next review
+
+1. Separate the 46 Direct DL tasks with missing inputs from the 143
+   mapped questions left open. For the first group, 26 lack normative
+   RDF/XML. Review their other normative syntaxes and prove when the
+   resulting structural theories agree. For the other 20, record the
+   missing mapping production or import obligation.
+2. For the mapped questions, prioritise certificate checking for the
+   remaining 67 inconsistency and 50 positive entailment tests. Reuse
+   models only after checking the same premises, conclusion, assignment
+   scope and datatype requirements. Keep the negative controls for
+   anonymous witnesses and the [909 counterexample](20261214-owl-direct-909.md).
+3. Keep the public API result separate until its reader, import closure
+   and error reporting have the proofs required by the new route. Check
+   profile recognition independently for every normative document.
+4. Measure the expensive closure cases in isolation. Require a complete
+   run with no budget hits before reporting a regression pass. Separate
+   historical editions and RDF-Based conditions still need independent
+   coverage.

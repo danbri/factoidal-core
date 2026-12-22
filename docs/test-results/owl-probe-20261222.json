@@ -1,0 +1,313 @@
+{
+  "scores": {
+    "checked": {
+      "correct": 45,
+      "wrong": 0,
+      "unknown": 366,
+      "error": 0,
+      "total": 411
+    },
+    "checked-approved": {
+      "correct": 36,
+      "wrong": 0,
+      "unknown": 314,
+      "error": 0,
+      "total": 350
+    },
+    "species": {
+      "pass": 488,
+      "fail": 0,
+      "skip": 0,
+      "unsupported": 0,
+      "local-override": 1,
+      "total": 489
+    },
+    "fs-agreement-premise": {
+      "pass": 55,
+      "fail": 5,
+      "skip": 0,
+      "unsupported": 0,
+      "total": 60
+    },
+    "fs-agreement-goal": {
+      "pass": 15,
+      "fail": 2,
+      "skip": 0,
+      "unsupported": 0,
+      "total": 17
+    },
+    "profile-pairs": {
+      "pass": 55,
+      "fail": 0,
+      "skip": 5,
+      "total": 60
+    },
+    "profile-EL": {
+      "total": 418,
+      "pass": 403,
+      "fail": 15,
+      "undecided": 0
+    },
+    "independent-EL": {
+      "total": 418,
+      "pass": 401,
+      "fail": 17,
+      "undecided": 0
+    },
+    "closure-EL": {
+      "pass": 118,
+      "fail": 2,
+      "skip": 1,
+      "unsupported": 0,
+      "total": 121
+    },
+    "profile-QL": {
+      "total": 418,
+      "pass": 408,
+      "fail": 10,
+      "undecided": 0
+    },
+    "independent-QL": {
+      "total": 418,
+      "pass": 408,
+      "fail": 10,
+      "undecided": 0
+    },
+    "closure-QL": {
+      "pass": 87,
+      "fail": 0,
+      "skip": 0,
+      "unsupported": 0,
+      "total": 87
+    },
+    "profile-RL": {
+      "total": 417,
+      "pass": 411,
+      "fail": 6,
+      "undecided": 0
+    },
+    "independent-RL": {
+      "total": 417,
+      "pass": 409,
+      "fail": 8,
+      "undecided": 0
+    },
+    "closure-RL": {
+      "pass": 126,
+      "fail": 0,
+      "skip": 0,
+      "unsupported": 0,
+      "total": 126
+    },
+    "closure-all": {
+      "pass": 558,
+      "fail": 152,
+      "skip": 1,
+      "unsupported": 0,
+      "total": 711
+    },
+    "experimental-all": {
+      "pass": 697,
+      "fail": 13,
+      "skip": 1,
+      "unsupported": 0,
+      "total": 711
+    },
+    "maxqc": {
+      "pass": 2,
+      "fail": 0,
+      "skip": 0,
+      "unsupported": 0,
+      "total": 2
+    },
+    "experimental-direct": {
+      "pass": 410,
+      "fail": 1,
+      "skip": 0,
+      "unsupported": 0,
+      "total": 411
+    },
+    "experimental-approved": {
+      "pass": 350,
+      "fail": 0,
+      "skip": 0,
+      "unsupported": 0,
+      "total": 350
+    },
+    "rdf": {
+      "pass": 203,
+      "fail": 124,
+      "not-refuted": 370,
+      "unsupported": 0,
+      "local-override": 2,
+      "total": 699
+    },
+    "rdf-approved": {
+      "pass": 156,
+      "fail": 102,
+      "not-refuted": 242,
+      "unsupported": 0,
+      "local-override": 0,
+      "total": 500
+    },
+    "balanced": {
+      "pass": 266,
+      "fail": 61,
+      "not-refuted": 370,
+      "unsupported": 0,
+      "local-override": 2,
+      "total": 699
+    },
+    "balanced-approved": {
+      "pass": 218,
+      "fail": 40,
+      "not-refuted": 242,
+      "unsupported": 0,
+      "local-override": 0,
+      "total": 500
+    },
+    "fs-input": {
+      "pass": 84,
+      "fail": 19,
+      "skip": 0,
+      "unsupported": 0,
+      "total": 103
+    },
+    "rdfxml-input": {
+      "pass": 84,
+      "fail": 19,
+      "skip": 0,
+      "unsupported": 0,
+      "total": 103
+    }
+  },
+  "diagnostics": {
+    "dl": {
+      "units": 711,
+      "cap_hits": 2,
+      "parse_failures": 0
+    },
+    "rl-all": {
+      "units": 711,
+      "cap_hits": 2,
+      "parse_failures": 0
+    },
+    "rdf": {
+      "units": 699,
+      "cap_hits": 4,
+      "parse_failures": 0
+    },
+    "closure": {
+      "units": 334,
+      "cap_hits": 0,
+      "parse_failures": 0
+    }
+  },
+  "experimentalApprovedWithoutRequiredModel": 178,
+  "experimentalRefutationAll": {
+    "checked": 79,
+    "unchecked": 52
+  },
+  "exitCodes": {
+    "dl": 1,
+    "rdf": 1,
+    "capabilities": 0,
+    "checked": 1,
+    "profiles": 1,
+    "species": 0,
+    "closure": 1,
+    "functional": 0,
+    "rl-all": 1,
+    "maxqc": 0,
+    "maxqc-diff": 0
+  },
+  "jobs": {
+    "dl": [
+      "--dl",
+      "--refute-ms",
+      "3000",
+      "all.rdf"
+    ],
+    "rdf": [
+      "--rdf-based",
+      "--refute-ms",
+      "3000",
+      "all.rdf"
+    ],
+    "capabilities": [
+      "--capabilities"
+    ],
+    "checked": [
+      "--checked-direct",
+      "all.rdf"
+    ],
+    "profiles": [
+      "--profile-id",
+      "all.rdf"
+    ],
+    "species": [
+      "--species",
+      "all.rdf"
+    ],
+    "closure": [
+      "profile-EL.rdf",
+      "profile-QL.rdf",
+      "profile-RL.rdf"
+    ],
+    "functional": [
+      "--fs-input",
+      "all.rdf"
+    ],
+    "rl-all": [
+      "all.rdf"
+    ],
+    "maxqc": [
+      "--case",
+      "rdfbased-sem-restrict-maxqcr-inst-obj-one",
+      "all.rdf"
+    ],
+    "maxqc-diff": [
+      "--srl-diff",
+      "--case",
+      "rdfbased-sem-restrict-maxqcr-inst-obj-one",
+      "all.rdf"
+    ]
+  },
+  "fixture": "W3C OWL 2, 2009-11-18",
+  "edition": "2012",
+  "incomplete": [
+    "checked",
+    "checked-approved",
+    "species",
+    "fs-agreement-premise",
+    "fs-agreement-goal",
+    "profile-pairs",
+    "profile-EL",
+    "independent-EL",
+    "closure-EL",
+    "profile-QL",
+    "independent-QL",
+    "profile-RL",
+    "independent-RL",
+    "closure-all",
+    "experimental-all",
+    "experimental-direct",
+    "rdf",
+    "rdf-approved",
+    "balanced",
+    "balanced-approved",
+    "fs-input",
+    "rdfxml-input",
+    "dl cap_hits=2",
+    "rl-all cap_hits=2",
+    "rdf cap_hits=4",
+    "unchecked refutations",
+    "experimental consistency or negative matches without a required model"
+  ],
+  "regressions": [
+    "closure-all",
+    "dl cap_hits=2",
+    "rl-all cap_hits=2",
+    "rdf cap_hits=4"
+  ]
+}

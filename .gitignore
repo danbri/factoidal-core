@@ -136,6 +136,7 @@ npm/factoidal/node_modules/
 !/docs/test-results/index.md
 !/docs/test-results/closure-bench-baseline.json
 !/docs/test-results/owl-direct-witness-baseline.tsv
+!/docs/test-results/owl-probe-20261222.json
 !/docs/test-results/perf-quadstore-baseline.json
 !/docs/test-results/perf-quadstore-baseline.fragment.html
 !/docs/test-results/ukparliament-bench.json
