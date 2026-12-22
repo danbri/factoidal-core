@@ -19,8 +19,10 @@ def unit(task=CONS, form=FS, outcome='correct', required='arbitrary', mapped=Tru
                 functional=result if form == FS else None)
 
 
-def record(needs=(), bad=(), role='premise', form=FS, count=1):
-    reading = None if count is None else dict(axioms=count, requires=list(needs), rejectedXml=list(bad))
+def record(needs=(), bad=(), role='premise', form=FS, count=1, grammar=None):
+    if grammar is None:
+        grammar = all(n == 'patterns' for n in needs)
+    reading = None if count is None else dict(axioms=count, requires=list(needs), rejectedXml=list(bad), grammar=grammar)
     return 'DIRECT-SCOPE ' + json.dumps(dict(iri='x', syntax=form, role=role, reading=reading))
 
 
@@ -107,6 +109,46 @@ class Scope(unittest.TestCase):
         self.assertEqual(r['all']['scope']['unsupported'], 1)
         self.assertEqual(r['all']['credited'], 0)
 
+    def test_grammar_support_requires_all_roles(self):
+        # The premise is shared. Its support cannot fill a gap in the conclusion.
+        units = [unit(), unit(POS)]
+        for ok in (True, False):
+            logs = [record(['patterns']), record([{'xml': '<a></a>'}], role='conclusion', grammar=ok)]
+            r = audit['reconcile'](units, '\n'.join(logs), strict_grammars=True)
+            self.assertEqual(bool(r['errors']), not ok)
+            self.assertEqual(r['all']['credited'], 0)
+            self.assertEqual(r['all']['grammars']['credited'], 1 + int(ok))
+            self.assertEqual(r['all']['grammars']['allNormative'], 1 + int(ok))
+
+    def test_incompatible_grammar_observations(self):
+        for bad in (record(grammar=1), record(grammar=False), record(['patterns'], grammar=False),
+                    record(['unsupported'], grammar=True), record([{'langtag': 'en'}], grammar=True),
+                    record([{'xml': '<a/>'}], ['<a/>'], grammar=True),
+                    record().replace('"grammar"', '"another"')):
+            with self.subTest(row=bad):
+                self.assertTrue(self.check([bad])['errors'])
+
+    def test_checked_scope_cannot_fix_a_wrong_answer_or_missing_side(self):
+        for units, logs in (([unit(outcome='wrong')], [record(['patterns'])]),
+                            ([unit(POS)], [record(['patterns']), record(role='conclusion')])):
+            r = self.check(logs, units)
+            self.assertFalse(r['errors'])
+            self.assertEqual(r['all']['grammars']['scope']['checked'], 1)
+            self.assertEqual(r['all']['grammars']['credited'], 0)
+
+    def test_grammar_side_certificate(self):
+        r = self.check([record(), record(role='conclusion')],
+                       [unit(required='finite-pattern'), unit(POS)])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['grammars']['credited'], 2)
+        self.assertEqual(r['all']['credited'], 0)
+        stream = io.StringIO()
+        audit['write_grammars'](r, stream)
+        stream.seek(0)
+        rows = list(csv.DictReader(stream, delimiter='\t'))
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(json.loads(x['certificateNeeds']) == ['patterns'] for x in rows))
+
     def test_absent_inputs(self):
         self.assertTrue(self.check([record(count=None)])['errors'])
         logs = [record(count=None), record(role='conclusion')]
@@ -133,6 +175,7 @@ class Scope(unittest.TestCase):
         self.assertEqual(r['all']['total'], 2)
         self.assertEqual(r['all']['anyNormative'], 1)
         self.assertEqual(r['all']['allNormative'], 0)
+        self.assertEqual(r['all']['grammars']['allNormative'], 1)
 
 
 if __name__ == '__main__':

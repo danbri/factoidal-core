@@ -20,6 +20,8 @@ The [logical scope report](20261222-owl-direct-scope.md) checks the
 additional conditions for interpreting these answers on one joint
 datatype map. Of 467 matching pairs, 462 also pass that check. Four
 need external premises and one violates a necessary XML condition.
+The [grammar audit](20261222-owl-grammar-scope.md) proves the four
+premises under explicit XML and pattern laws, giving 466/488 pairs.
 
 The [RDF/XML review table](test-results/owl-direct-witness-baseline.tsv)
 changes exactly 42 rows from unknown to correct since the

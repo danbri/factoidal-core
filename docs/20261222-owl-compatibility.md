@@ -13,10 +13,11 @@ and [2004 RDF-compatible DL findings](20261222-owl-2004-rdf-compatible.md).
 
 The [logical scope audit](20261222-owl-direct-scope.md) finds 386/411
 Direct DL tasks with a supported label and checked scope in every
-normative form, including 335/350 Approved tasks. Five matching
-answers have outstanding lexical or pattern conditions or an excluded
-reading. The [table](test-results/owl-direct-scope.tsv) distinguishes
-these from missing inputs and disagreements.
+normative form, including 335/350 Approved tasks, for arbitrary
+external datatype parameters. With [explicit XML and pattern laws](20261222-owl-grammar-scope.md)
+the count rises to 390/411, including 338/350 Approved. The
+[additional table](test-results/owl-direct-grammars.tsv) identifies
+the four gains and the remaining excluded typed XML reading.
 
 The [RDF-Based review with the joint datatype map](20261222-owl-rdf-expanded-model.md)
 matches **271 of 699 tasks**. Sixteen positive entailment expectations

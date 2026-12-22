@@ -9,6 +9,7 @@ a mapping failure. The scoped examples are separate from strict scores.
 import Harness.OwlCatalogue
 import Harness.OwlScopedReview
 import L4Factoidal.OWL.DirectTestInputs
+import L4Factoidal.OWL.JointFragmentsTests
 import L4Factoidal.JSON.Serialize
 import L4Factoidal.OWL.MappingHeaderFailureCheck
 import L4Factoidal.OWL.MappingAssignmentFailureCheck
@@ -68,6 +69,35 @@ private def inspect (records : List OwlProbe.ImportDoc) (c : OwlProbe.Case)
       if bodyFinding (xs.reverse ++ xs) != some reason then throw "Order or duplication affected result"
       return .body reason
     return .noFinding
+
+/-- Compare the actual readings with independent structural examples.
+Identifiers select fixtures only in this regression test. Neither
+these checks nor the examples supply reasoning evidence to the replay. -/
+private def grammarExamples (catalogue : OwlProbe.Catalog) : IO Unit := do
+  let examples : List (String × (Struct.Ontology → Bool)) :=
+    [("WebOnt-miscellaneous-202", JointXmlReadingTests.check202),
+     ("WebOnt-miscellaneous-203", JointXmlReadingTests.check203),
+     ("WebOnt-miscellaneous-204", JointXmlReadingTests.check204)]
+  for (id, agrees) in examples do
+    let some c := catalogue.cases.find? (·.id == id)
+      | throw (IO.userError s!"Missing XML case {id}")
+    let some source := c.premise | throw (IO.userError s!"Missing RDF/XML premise of {id}")
+    let .ok xs := OwlProbe.parseDoc "premise" c.iri source
+      | throw (IO.userError s!"Failed to parse {id}")
+    for graph in [xs,xs.reverse,xs ++ xs] do
+      let some p := Mapping.Checked.read graph | throw (IO.userError s!"Missing reading of {id}")
+      unless c.imports.isEmpty && c.normSyntax.contains "RDFXML" &&
+          agrees p && JointFragments.check p do
+        throw (IO.userError s!"XML reading differs from proved input for {id}")
+  let id := "Inconsistent String Pattern with Disjoint Dataproperties"
+  let some c := catalogue.cases.find? (·.id == id)
+    | throw (IO.userError s!"Missing pattern case {id}")
+  let some p := c.fsPremiseText.bind FS.parseOntology
+    | throw (IO.userError "Missing Functional Syntax pattern premise")
+  unless c.imports.isEmpty && c.normSyntax.contains "FUNCTIONAL" &&
+      DirectPatternClashTests.check p && JointFragments.check p do
+    throw (IO.userError "Pattern reading differs from proved input")
+  IO.println "Four grammar examples agree with the proved structural inputs"
 
 private def review : IO Unit := do
   let some catalogue ← OwlProbe.readCatalog "../../third_party/testing/owl/all.rdf"
@@ -136,6 +166,7 @@ private def review : IO Unit := do
     throw (IO.userError "Unexpected Direct DL header findings")
   if bodies != 11 || bodyTasks.eraseDups.length != 12 then
     throw (IO.userError "Unexpected Direct DL body findings")
+  grammarExamples catalogue
   OwlScopedReview.review catalogue
 
 #eval review

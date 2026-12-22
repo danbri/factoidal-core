@@ -1,0 +1,6 @@
+id	type	syntax	status	scope	grammarScope	grammarCredited	inputsChecked	certificateNeeds	iri
+FS2RDF-literals-ar	ConsistencyTest	FUNCTIONAL	other	outside	outside	False	"{""premise"":false}"	[]	http://owl.semanticweb.org/id/FS2RDF-2Dliterals-2Dar
+Inconsistent String Pattern with Disjoint Dataproperties	InconsistencyTest	FUNCTIONAL	Proposed	conditional	checked	True	"{""premise"":true}"	"[""patterns""]"	http://owl.semanticweb.org/id/Inconsistent-2Dpattern-2Ddisjointness
+WebOnt-miscellaneous-202	ConsistencyTest	RDFXML	Approved	conditional	checked	True	"{""premise"":true}"	[]	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D202
+WebOnt-miscellaneous-203	InconsistencyTest	RDFXML	Approved	conditional	checked	True	"{""premise"":true}"	[]	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D203
+WebOnt-miscellaneous-204	InconsistencyTest	RDFXML	Approved	conditional	checked	True	"{""premise"":true}"	[]	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D204

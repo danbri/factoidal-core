@@ -915,6 +915,11 @@ spec = "Linked Web Storage 1.0 Core (editor's draft) Terminology, Containers, Re
 
 [[specification]]
 level = 0
+spec = "BCP 47, RFC 4646 and RFC 5646 §§2.1, 2.2.9, language tags and conformance"
+names = ["L4Factoidal.RDF.Bcp47"]
+
+[[specification]]
+level = 0
 spec = "RDF Concepts (2004) §§5–6 and RDF Semantics (2004) §§0.3, 1.3–1.5 and 2–6, interpretations and entailment"
 names = [
   "L4Factoidal.RDF.Spec2004Terms",
@@ -1088,6 +1093,9 @@ names = [
   "L4Factoidal.OWL.RdfBased.AssembledReference",
   "L4Factoidal.OWL.RdfBased.JointDatatypes",
   "L4Factoidal.OWL.RdfBased.JointPatterns",
+  "L4Factoidal.OWL.DirectLanguageTag",
+  "L4Factoidal.OWL.JointXsdPattern",
+  "L4Factoidal.OWL.JointGrammarMap",
   "L4Factoidal.OWL.RdfBased.JointProfiles",
   "L4Factoidal.OWL.RdfBased.JointRestrictions",
   "L4Factoidal.OWL.RdfBased.SemanticTables",
@@ -1142,6 +1150,10 @@ names = [
   "L4Factoidal.OWL.DirectProductModel",
   "L4Factoidal.OWL.DirectXmlLiteral",
   "L4Factoidal.OWL.DirectXmlCanonical",
+  "L4Factoidal.OWL.DirectXmlContent",
+  "L4Factoidal.OWL.DirectXmlFunctional",
+  "L4Factoidal.OWL.DirectXsdPattern",
+  "L4Factoidal.OWL.DirectPatternClash",
   "L4Factoidal.OWL.DirectCardinalBounds",
   "L4Factoidal.OWL.DirectProjection",
   "L4Factoidal.OWL.DirectCountermodels",

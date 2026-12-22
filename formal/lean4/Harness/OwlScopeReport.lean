@@ -5,7 +5,7 @@ a test identifier nor an expected answer enters the scope checks.
 -/
 import Harness.OwlCatalogue
 import L4Factoidal.OWL.DirectTestInputs
-import L4Factoidal.OWL.JointScopeRefusal
+import L4Factoidal.OWL.JointFragments
 import L4Factoidal.JSON.Serialize
 
 namespace OwlScopeReport
@@ -27,6 +27,7 @@ private def required (c : OwlProbe.Case) (role : String) : Bool :=
 private def observation (d : Struct.Ontology) : Json :=
   .object [("axioms", .number (toString d.axioms.length)),
     ("requires", .array ((JointScope.requirements d).map need)),
+    ("grammar", .bool (JointFragments.check d)),
     ("rejectedXml", .array ((JointScope.rejectedXml d).map Json.string))]
 
 def emit (c : OwlProbe.Case) (form role : String) (input : Option Struct.Ontology) : IO Unit := do

@@ -8,6 +8,10 @@ accounts for every normative form of every Direct DL reasoning task in
 the [pinned catalogue](../third_party/testing/owl/all.rdf). It concerns
 the 2012 Recommendation and the selected structural readings.
 
+The [separate grammar audit](20261222-owl-grammar-scope.md) gives
+390/411 when the external interpretation satisfies additional XML
+and pattern laws. The table below retains the unrestricted result.
+
 | Selection | Raw matches | With scope checked | Total |
 |---|---:|---:|---:|
 | RDF/XML task and syntax pairs | 364 | 361 | 385 |

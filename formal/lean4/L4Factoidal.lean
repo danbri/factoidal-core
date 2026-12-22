@@ -915,6 +915,12 @@ import L4Factoidal.OWL.JointLiteralScopeTests
 import L4Factoidal.OWL.JointBinaryScopeTests
 import L4Factoidal.OWL.XmlCanonicalCheckTests
 import L4Factoidal.OWL.JointScopeRefusalTests
+import L4Factoidal.OWL.DirectXsdPatternTests
+import L4Factoidal.OWL.DirectPatternClashTests
+import L4Factoidal.OWL.XmlContentCheckTests
+import L4Factoidal.OWL.JointXmlReadingTests
+import L4Factoidal.OWL.JointFragmentsTests
+import L4Factoidal.OWL.DirectLanguageTagTests
 import L4Factoidal.OWL.NominalDLTests
 import L4Factoidal.OWL.MappingAnnotationAssertionTests
 import L4Factoidal.OWL.MappingAnnotationTests

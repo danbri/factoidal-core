@@ -189,6 +189,12 @@ targets=(
   L4Factoidal.OWL.JointBinaryScopeTests
   L4Factoidal.OWL.XmlCanonicalCheckTests
   L4Factoidal.OWL.JointScopeRefusalTests
+  L4Factoidal.OWL.DirectXsdPatternTests
+  L4Factoidal.OWL.DirectPatternClashTests
+  L4Factoidal.OWL.XmlContentCheckTests
+  L4Factoidal.OWL.JointXmlReadingTests
+  L4Factoidal.OWL.JointFragmentsTests
+  L4Factoidal.OWL.DirectLanguageTagTests
   L4Factoidal.OWL.NominalDLTests
   L4Factoidal.OWL.MappingAnnotationAssertionTests
   L4Factoidal.OWL.MappingAnnotationTests
@@ -406,6 +412,11 @@ python3 ../../tools/test-owl-syntax-audit.py
 printf '%s\n' "$structural" "$mapping" |
   python3 ../../tools/owl-scope-audit.py --log - --tsv |
   diff -u ../../docs/test-results/owl-direct-scope.tsv -
+# Check the stronger XML and XSD hypotheses separately. The original
+# table still measures results for unconstrained external parameters.
+printf '%s\n' "$structural" "$mapping" |
+  python3 ../../tools/owl-scope-audit.py --log - --grammar-tsv |
+  diff -u ../../docs/test-results/owl-direct-grammars.tsv -
 python3 ../../tools/test-owl-scope-audit.py
 
 # The runners can exit successfully for a missing manifest or a skipped

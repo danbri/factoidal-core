@@ -6,6 +6,8 @@ The proof obligations concern the selected logical axiom sets on the
 joint reference map. Parsing, datatype standards and DL document
 conformance remain separate. The strict gate requires label support
 with no outstanding per-reading premises in every normative form.
+--strict-grammars applies the same gate with explicit XML and XSD
+grammar laws. The two views use exactly the same answer evidence.
 """
 import argparse
 import csv
@@ -40,7 +42,7 @@ def _state(reading):
 def _reading(d):
     if d is None:
         return None
-    if not isinstance(d, dict) or d.keys() != {'axioms', 'requires', 'rejectedXml'}:
+    if not isinstance(d, dict) or d.keys() != {'axioms', 'requires', 'rejectedXml', 'grammar'}:
         raise ValueError('Expected scope observation or null')
     # Raw occurrences for comparison with FAMILY-UNIT only.
     if type(d['axioms']) is not int or d['axioms'] < 0:
@@ -62,6 +64,15 @@ def _reading(d):
         raise ValueError('Duplicate requirement or rejection')
     if not d['axioms'] and needs:
         raise ValueError('Unexpected requirements for empty axiom set')
+    # Agreement with JointFragments.covers, preserves and disjoint. Only
+    # XML acceptance needs the additional Lean decision in the stream.
+    grammar = d['grammar']
+    if type(grammar) is not bool:
+        raise ValueError('Expected a Boolean grammar check')
+    if grammar and (bad or 'unsupported' in needs or any('langtag' in n for n in needs)):
+        raise ValueError('Grammar check contradicts a rejection or uncovered requirement')
+    if not grammar and all(n == 'patterns' for n in needs):
+        raise ValueError('Grammar check dropped an unconditional or pattern-only reading')
     return dict(d, requires=sorted(needs, key=_json), rejectedXml=sorted(bad))
 
 
@@ -94,15 +105,19 @@ def _documents(units, text):
     return docs, errors
 
 
-def _summary(rows):
+def _score(rows, scope, credit):
     tasks = defaultdict(list)
     for r in rows:
-        tasks[r['iri'], r['type']].append(r['credited'])
-    states = Counter(r['scope'] for r in rows)
+        tasks[r['iri'], r['type']].append(r[credit])
+    states = Counter(r[scope] for r in rows)
     return dict(total=len(rows), scope={k: states[k] for k in STATES},
                 labelSupported=sum(r['verdict'] == 'supported' for r in rows),
-                credited=sum(r['credited'] for r in rows), tasks=len(tasks),
+                credited=sum(r[credit] for r in rows), tasks=len(tasks),
                 anyNormative=sum(map(any, tasks.values())), allNormative=sum(map(all, tasks.values())))
+
+
+def _summary(rows):
+    return dict(_score(rows, 'scope', 'credited'), grammars=_score(rows, 'grammarScope', 'grammarCredited'))
 
 
 def profile_labels(case):
@@ -112,7 +127,7 @@ def profile_labels(case):
             for name in CATALOGUE['PROFILES']}
 
 
-def reconcile(units, text, strict=False, cases=None):
+def reconcile(units, text, strict=False, cases=None, strict_grammars=False):
     """Use syntax-audited units. Each premise may serve several tasks."""
     validity = SYNTAX['validity'](units, text)
     docs, errors = _documents(units, text)
@@ -139,13 +154,22 @@ def reconcile(units, text, strict=False, cases=None):
         if extra:
             states.add('conditional')
         scope = next(k for k in reversed(STATES) if k in states)
+        # JointFragments.certificates discharges the evidence-side pattern
+        # requirement for every interpretation of the expression grammar.
+        covered = available and all(d['grammar'] for d in inputs.values())
         labels = profile_labels(cases[iri]) if cases is not None else {}
         rows.append(dict(r, profiles=labels, inputs=inputs, evidence=evidence['evidence'], certificateNeeds=extra,
-                         scope=scope, credited=scope == 'checked' and r['verdict'] == 'supported'))
+                         scope=scope, credited=scope == 'checked' and r['verdict'] == 'supported',
+                         grammarScope='checked' if covered else scope,
+                         grammarCredited=covered and r['verdict'] == 'supported'))
     if strict and not all(r['credited'] for r in rows):
         errors.append('Some normative readings lack a supported label with checked logical scope')
+    if strict_grammars and not all(r['grammarCredited'] for r in rows):
+        errors.append('Some normative readings lack support even with the XML and XSD grammar laws')
     return dict(errors=errors, edition='2012', semantics='DIRECT', language='DL', support='partial',
                 documents=dict(Counter(map(_state, docs.values()))),
+                grammarDocuments=dict(Counter('checked' if d and d['grammar'] else _state(d)
+                                              for d in docs.values())),
                 byStatus={k: _summary([r for r in rows if r['status'] == k])
                           for k in sorted({r['status'] for r in rows})},
                 byProfileLabel={p: _summary([r for r in rows if r['profiles'].get(p) == 'in'])
@@ -154,7 +178,7 @@ def reconcile(units, text, strict=False, cases=None):
                 bySyntax={f: _summary([r for r in rows if r['syntax'] == f]) for f in FORMS}, readings=rows)
 
 
-def audit(text, strict=False):
+def audit(text, strict=False, strict_grammars=False):
     text = '\n'.join(line.strip() for line in text.splitlines())
     census = CATALOGUE['audit'](SYNTAX['DEFAULT'])
     if census['errors']:
@@ -162,7 +186,7 @@ def audit(text, strict=False):
     syntax = SYNTAX['reconcile_syntax'](census, text)
     if syntax['errors']:
         return dict(errors=syntax['errors'])
-    return reconcile(syntax['units'], text, strict, census['cases'])
+    return reconcile(syntax['units'], text, strict, census['cases'], strict_grammars)
 
 
 def write_tsv(report, output):
@@ -178,23 +202,39 @@ def write_tsv(report, output):
                             inputs=_json(inputs), certificateNeeds=_json(r['certificateNeeds'])))
 
 
+def write_grammars(report, output):
+    """The main table already pins each role and literal. Show which
+    additional requirements the grammar contracts can discharge."""
+    columns = ('id', 'type', 'syntax', 'status', 'scope', 'grammarScope', 'grammarCredited',
+               'inputsChecked', 'certificateNeeds', 'iri')
+    table = csv.DictWriter(output, fieldnames=columns, delimiter='\t', lineterminator='\n', extrasaction='ignore')
+    table.writeheader()
+    for r in report['readings']:
+        if r['certificateNeeds'] or any(d and d['requires'] for d in r['inputs'].values()):
+            checks = {k: d['grammar'] if d else None for k, d in r['inputs'].items()}
+            table.writerow(dict(r, inputsChecked=_json(checks), certificateNeeds=_json(r['certificateNeeds'])))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--log', required=True, type=argparse.FileType('r', encoding='utf-8'))
     parser.add_argument('--strict', action='store_true')
+    parser.add_argument('--strict-grammars', action='store_true')
     out = parser.add_mutually_exclusive_group()
     out.add_argument('--json', action='store_true')
     out.add_argument('--tsv', action='store_true')
+    out.add_argument('--grammar-tsv', action='store_true')
     args = parser.parse_args()
     try:
-        report = audit(args.log.read(), args.strict)
+        report = audit(args.log.read(), args.strict, args.strict_grammars)
     except (OSError, ValueError, KeyError, ET.ParseError) as exc:
         report = dict(errors=[str(exc)])
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
-    elif args.tsv:
+    elif args.tsv or args.grammar_tsv:
         if not report['errors']:
-            write_tsv(report, sys.stdout)
+            writer = write_tsv if args.tsv else write_grammars
+            writer(report, sys.stdout)
     elif 'all' in report:
         print('OWL 2 Direct DL logical readings on the joint map. No conformance claim.')
         print('Input roles', report['documents'])
@@ -202,10 +242,13 @@ def main():
             print(f"{group} | {s['credited']}/{s['total']} supported with scope checked | {s['scope']}")
             if group not in FORMS:
                 print(f"{group} | {s['anyNormative']}/{s['tasks']} any form, {s['allNormative']}/{s['tasks']} every form")
+            g = s['grammars']
+            print(f"{group} | with XML and XSD grammar laws {g['credited']}/{g['total']} pairs, "
+                  f"{g['allNormative']}/{g['tasks']} tasks in every form")
         for r in report['readings']:
             if r['scope'] in ('conditional', 'unsupported', 'outside') or r['verdict'] == 'rejected':
                 print(f"{r['syntax']} {r['id']} {r['type']} | scope {r['scope']} | "
-                      f"answer {r['answerOutcome']} | credit {r['credited']}")
+                      f"answer {r['answerOutcome']} | credit {r['credited']} | with grammars {r['grammarCredited']}")
     if not args.json:
         for error in report['errors']:
             print('ERROR  ' + error, file=sys.stderr)

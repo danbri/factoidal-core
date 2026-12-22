@@ -43,6 +43,14 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   the XML syntax predicates and proves the scoped equality criterion.
 * DirectXmlCanonical states a necessary condition on the initial
   markup of an exclusively canonicalised XML fragment.
+* DirectXmlContent derives the three RDF 2004 lexical conditions
+  for ordered forests in a fragment of exclusive canonical XML.
+* DirectXmlFunctional characterises consistency for one functional
+  data property and a set of denoting XML lexical forms.
+* DirectXsdPattern derives unique languages for a fragment of the XSD
+  expression grammar and embeds the OWL client's finite expressions.
+* DirectPatternClash excludes models when a disjoint data property
+  already supplies all values admitted by a required facet.
 * DirectCardinalBounds relates exact, lower and upper bounds on
   qualifying object successors.
 * DirectCountermodels states how to rule out all anonymous assignments
@@ -106,6 +114,10 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   with the existing pattern fragment. JointProfiles selects the
   predefined names for EL, QL and RL in Direct maps. JointRestrictions
   derives a consequence for this construction under Table 5.7.
+* DirectLanguageTag interprets rdf:PlainLiteral with the langtag
+  production of BCP 47. JointXsdPattern and JointGrammarMap construct
+  a common map on the specified XML and pattern fragments, with a
+  choice of language-tag edition and filtering policy.
 * RdfBased.Interpretations gives Definitions 4.2–4.5 for sets of graphs
   relative to a datatype map, vocabulary and underlying D-interpretations.
 * RdfBased.SemanticTables states the extra conditions in §5 of the
@@ -178,6 +190,10 @@ import L4Factoidal.OWL.DirectProductCardinality
 import L4Factoidal.OWL.DirectProductModel
 import L4Factoidal.OWL.DirectXmlLiteral
 import L4Factoidal.OWL.DirectXmlCanonical
+import L4Factoidal.OWL.DirectXmlContent
+import L4Factoidal.OWL.DirectXmlFunctional
+import L4Factoidal.OWL.DirectXsdPattern
+import L4Factoidal.OWL.DirectPatternClash
 import L4Factoidal.OWL.DirectCardinalBounds
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.OWL.DirectVocabularyExtension
@@ -232,6 +248,9 @@ import L4Factoidal.OWL.RdfBased.Assembly
 import L4Factoidal.OWL.RdfBased.AssembledReference
 import L4Factoidal.OWL.RdfBased.JointDatatypes
 import L4Factoidal.OWL.RdfBased.JointPatterns
+import L4Factoidal.OWL.DirectLanguageTag
+import L4Factoidal.OWL.JointXsdPattern
+import L4Factoidal.OWL.JointGrammarMap
 import L4Factoidal.OWL.RdfBased.JointProfiles
 import L4Factoidal.OWL.RdfBased.JointRestrictions
 import L4Factoidal.OWL.RLCollection
