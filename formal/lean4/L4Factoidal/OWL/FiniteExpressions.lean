@@ -2,12 +2,15 @@
 OWL 2 Direct Semantics, second edition, §2.2.3, Table 4.
 https://www.w3.org/TR/2012/REC-owl2-direct-semantics-20121211/
 
-Evaluation of object class expressions on a proposed interpretation.
+Evaluation of object class expressions and data existence tests on a
+proposed interpretation. Data properties at a point are empty or full,
+even if the data domain is infinite. No count beyond existence follows.
 The coverage test is independent of the proposed extensions. A class
 with an unsupported subexpression is outside this test even when a
 Boolean connective or empty property could mask that subexpression.
 -/
 import L4Factoidal.OWL.FiniteInterpretation
+import L4Factoidal.OWL.DirectDataExistence
 
 namespace L4Factoidal.OWL.Finite.Model
 open L4Factoidal.RDF Struct
@@ -19,6 +22,9 @@ def covers : ClassExpr → Bool
   | .intersection cs | .union cs => cs.attach.all fun d => covers d.val
   | .complement c | .someValuesFrom _ c | .allValuesFrom _ c => covers c
   | .minCard _ _ c | .maxCard _ _ c | .exactCard _ _ c => c.attach.all fun d => covers d.val
+  | .dataMinCard k _ r => decide (k = 0 ∨ k = 1 ∧ r.isNone = true)
+  | .dataMaxCard k _ r | .dataExactCard k _ r => decide (k = 0 ∧ r.isNone = true)
+  | .dataHasValue .. => true
   | _ => false
 termination_by c => sizeOf c
 decreasing_by
@@ -49,6 +55,9 @@ def expr : ClassExpr → Point n → Bool
     decide ((m.fillers x p fun y => c.attach.all fun d => expr d.val y).length ≤ k)
   | .exactCard k p c, x =>
     (m.fillers x p fun y => c.attach.all fun d => expr d.val y).length == k
+  | .dataMinCard k p _, x => k == 0 || m.data p x
+  | .dataMaxCard _ p _, x | .dataExactCard _ p _, x => !m.data p x
+  | .dataHasValue p _, x => m.data p x
   | _, _ => false
 termination_by c _ => sizeOf c
 decreasing_by
@@ -70,6 +79,15 @@ private theorem count_iff (x : Point n) (p : ObjPropExpr) (c : Option ClassExpr)
   simp only [List.mem_filter, mem_points, true_and, Bool.and_eq_true, m.op_iff v]
   rw [all_option c (fun d => m.expr d y)]
   exact and_congr_right fun _ => forall_congr' fun d => forall_congr' fun h => ih y d h
+
+private theorem data_iff (x : Point n) (p : WfIri) :
+    m.data p x = true ↔ (m.interpret v).expr (.dataMinCard 1 p none) x := by
+  rw [(m.interpret v).dataMinOne]
+  constructor
+  · intro h
+    exact ⟨none,h,by simp⟩
+  · rintro ⟨_,h,_⟩
+    exact h
 
 theorem expr_iff {c : ClassExpr} (ok : covers c = true) (x : Point n) :
     m.expr c x = true ↔ (m.interpret v).expr c x := by
@@ -109,6 +127,17 @@ theorem expr_iff {c : ClassExpr} (ok : covers c = true) (x : Point n) :
     rw [covers, all_option] at ok
     have count := m.count_iff v x p c (fun y d h => ih y d h (ok d h))
     simp only [expr, DS.Interpretation.expr, count, decide_eq_true_eq, beq_iff_eq] <;> omega
+  | case15 p l x => rw [expr, DS.Interpretation.expr]; rfl
+  | case16 k p r x =>
+    simp only [covers, decide_eq_true_eq, Option.isNone_iff_eq_none] at ok
+    rcases ok with rfl | ⟨rfl,rfl⟩
+    · exact iff_of_true (by rw [expr]; rfl) ((m.interpret v).dataMinZero ..)
+    · rw [expr]; exact m.data_iff v x p
+  | case17 k p r x | case18 k p r x =>
+    simp only [covers, decide_eq_true_eq, Option.isNone_iff_eq_none] at ok
+    obtain ⟨rfl,rfl⟩ := ok
+    simp only [expr, Bool.not_eq_true', ← Bool.not_eq_true, m.data_iff v,
+      (m.interpret v).dataExactlyZero, (m.interpret v).dataMaxZero]
   | _ => simp [covers] at ok
 
 #print axioms expr_iff

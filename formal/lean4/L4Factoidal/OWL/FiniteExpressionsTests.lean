@@ -53,4 +53,22 @@ private def outside : ClassExpr := .dataAllValuesFrom [p] (.datatype a)
 #guard !covers (.union [.cls DS.thing, outside])
 #guard !covers (.maxCard 3 (.prop DS.bottomObject) (some outside))
 
+private def data : Model 1 where
+  dataAt d x := d == p && x == 0
+private def full := ClassExpr.dataMinCard 1 p none
+private def empty := ClassExpr.dataExactCard 0 p none
+#guard covers full && covers empty
+#guard data.expr full 0 && !data.expr full 1
+#guard !data.expr empty 0 && data.expr empty 1
+#guard covers (.dataMinCard 0 p (some (.datatype a)))
+#guard data.expr (.dataMaxCard 0 DS.bottomData none) 0
+#guard !data.expr (.dataMaxCard 0 DS.topData none) 1
+#guard covers (.dataHasValue p (Literal.string ""))
+#guard data.expr (.dataHasValue p (Literal.string "")) 0
+#guard !data.expr (.dataHasValue p (Literal.string "")) 1
+#guard !covers (.dataMinCard 1 p (some (.datatype a)))
+#guard !covers (.dataExactCard 1 p none)
+#guard !covers (.dataMaxCard 1 p none)
+#guard !covers (.dataExactCard 0 p (some (.datatype a)))
+
 end L4Factoidal.OWL.Finite.Model.ExpressionTests

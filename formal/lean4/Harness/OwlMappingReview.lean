@@ -122,7 +122,9 @@ private def question (rows : List Row) (c : OwlProbe.Case) (task : Conformance.T
     return ⟨p,some q⟩
   return ⟨p,none⟩
 
-private def limits : Finite.Limits := {}
+-- Include larger axiom closures in this review. Application defaults
+-- and the semantic definition of a model are independent of this choice.
+private def limits : Finite.Limits := { maxAxioms := 512, maxProposalTerms := 16384 }
 
 /-- The selection comes from the catalogue. Search capabilities describe
 only this client. They are never used to decide DL membership. -/
@@ -137,6 +139,8 @@ private def config : Json :=
       ("maxDepth",n BooleanClassCheck.maxDepth), ("maxAxioms",n BooleanClassCheck.maxAxioms),
       ("maxOccurrences",n BooleanClassCheck.maxOccurrences), ("maxAtoms",n BooleanClassCheck.maxAtoms)]),
     ("maxAxioms",n limits.maxAxioms), ("maxBits",n limits.bitBudget),
+    ("maxPairs",n DisjointClauses.maxPairs),
+    ("maxProposalSteps",n limits.maxProposalSteps), ("maxProposalTerms",n limits.maxProposalTerms),
     ("maxAssignments",n limits.maxAssignments), ("maxDepth",n limits.maxDepth),
     ("maxChainLength",n limits.maxChainLength), ("objectSizes",.array [n 1,n 2,n 3,n 4])]
 

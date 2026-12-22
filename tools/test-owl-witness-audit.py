@@ -104,15 +104,24 @@ class Witness(unittest.TestCase):
         self.assertEqual(report['unknownByStage'], {'input': 1, 'reasoning': 403})
 
     def test_positive_evidence(self):
-        for checker in ('CardinalBoundsCheck', 'BooleanClassCheck', 'SuccessorPathCheck'):
+        for checker in ('CardinalBoundsCheck', 'BooleanClassCheck', 'SuccessorPathCheck',
+                        'DisjointBoundsCheck', 'NominalRelationCheck', 'FunctionalEquivalenceCheck'):
             evidence = PREFIX + checker + '.check'
             self.assertFalse(self.change(3, evidence=evidence)['errors'])
             self.assertTrue(self.change(3, evidence=evidence, objects=2)['errors'])
             self.assertTrue(self.change(3, evidence=evidence, answer=False)['errors'])
             self.assertTrue(self.change(0, evidence=evidence, objects=None)['errors'])
 
+    def test_negative_evidence(self):
+        proof = PREFIX + 'DisjointBoundsWitness.check'
+        self.assertFalse(self.change(1, evidence=proof, objects=None)['errors'])
+        self.assertTrue(self.change(1, evidence=proof, objects=2)['errors'])
+        self.assertTrue(self.change(1, evidence=proof, answer=True, objects=None)['errors'])
+        self.assertTrue(self.change(2, evidence=proof)['errors'])
+
     def test_inconsistency_evidence(self):
-        for checker in ('ObjectBoundClash', 'EdgeClash'):
+        for checker in ('ObjectBoundClash', 'SharedSuccessorClash', 'EdgeClash',
+                        'UnionClash', 'NominalClauseClash'):
             evidence = PREFIX + checker + '.check'
             self.assertFalse(self.change(2, evidence=evidence)['errors'])
             self.assertTrue(self.change(2, evidence=evidence, objects=1)['errors'])
@@ -126,6 +135,7 @@ class Witness(unittest.TestCase):
         self.assertTrue(self.review()['errors'])
         for changed in [dict(language='Full'), dict(support='complete'), dict(edition='2009'),
                         dict(booleanClass=dict(audit['CONFIG']['booleanClass'], maxAtoms=8)),
+                        dict(maxAxioms=128), dict(maxPairs=18), dict(maxProposalSteps=0), dict(maxProposalTerms=2048),
                         dict(maxBits=6.0), dict(objectSizes=[True, 2, 3, 4]), dict(maxDepth=7)]:
             self.config = line('WITNESS-CONFIG', dict(audit['CONFIG'], **changed))
             self.assertTrue(self.review()['errors'])

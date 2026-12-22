@@ -252,6 +252,26 @@ private theorem refute_sound (sat : I.Satisfies fun a => a ∈ xs) (depth : Nat)
         (List.all_eq_true.mp ((Bool.and_eq_true _ _).mp h).2 _ hd)
     · contradiction
 
+/-- Consequences of membership in the given classes at a single object.
+The object need not be denoted by any individual in the ontology. -/
+def consequencesAt (xs : List Axiom) (cs : List ClassExpr) : List ClassExpr :=
+  close xs 64 [] (.cls DS.thing :: cs)
+
+theorem consequencesAt_sound (sat : I.Satisfies fun a => a ∈ xs) {cs : List ClassExpr}
+    (seed : ∀ c ∈ cs, I.expr c x) : ∀ c ∈ consequencesAt xs cs, I.expr c x := by
+  have top : I.expr (.cls DS.thing) x := by rw [DS.Interpretation.expr]; exact I.thing x
+  exact close_sound sat 64 (seen := []) (todo := .cls DS.thing :: cs)
+    (by simp [AllAt]) (List.forall_mem_cons.mpr ⟨top,seed⟩)
+
+/-- Try to refute joint membership at one object under the current
+assignment. A failed search gives no satisfiability result. -/
+def checkAt (xs : List Axiom) (depth : Nat) (cs : List ClassExpr) : Bool :=
+  refute xs depth cs
+
+theorem checkAt_sound (sat : I.Satisfies fun a => a ∈ xs) {depth : Nat} {cs : List ClassExpr}
+    (seed : ∀ c ∈ cs, I.expr c x) (ok : checkAt xs depth cs = true) : False :=
+  refute_sound sat depth seed ok
+
 private def facts (i : Individual) : Axiom → Option ClassExpr
   | .classAssertion _ c j => if i = j then some c else none
   | _ => none
@@ -286,5 +306,7 @@ theorem sound (v : DS.Vocabulary D) {xs : List Axiom} (h : check xs = true) :
       · contradiction
     · contradiction
 
+#print axioms consequencesAt_sound
+#print axioms checkAt_sound
 #print axioms sound
 end L4Factoidal.OWL.ImpliedClash

@@ -28,7 +28,8 @@ theorem certificate (same : ∀ a, a ∈ xs ↔ a ∈ premise)
   have ans := (Verification.consistency_sound v e).mpr sat
   refine ⟨ans, ?_⟩
   cases e with
-  | clash _ | selfClash _ | edgeClash _ | boundClash _ => contradiction
+  | clash _ | selfClash _ | edgeClash _ | boundClash _ | sharedClash _
+  | unionClash _ | nominalClash _ => contradiction
   | model hit =>
     have ok := hit.accepts
     rw [hit.model.accepts_congr same] at ok

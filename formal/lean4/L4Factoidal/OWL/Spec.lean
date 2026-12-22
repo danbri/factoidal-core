@@ -15,6 +15,15 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * NumericRangeBounds relates integer ranges to data cardinality.
 * NumericEnumeration counts the distinct values of an integer injection.
 * DirectDistinctSuccessors gives lower bounds from pairwise inequality.
+* DirectDataExistence connects the zero and one bounds to existence.
+* DirectDisjointBounds adds counts of disjoint successor sets.
+* DirectFunctionalEquivalence characterises properties forced to
+  take a single fixed value on their common domain.
+* DirectNominalRelations derives symmetry and transitivity under
+  constraints on the range and its loops.
+* DirectSharedSuccessor gives conditions for sharing a witness
+  between existential restrictions at the same subject.
+* DirectNominalClauses relates binary enumerations and inequalities.
 * DirectCardinalBounds relates exact, lower and upper bounds on
   qualifying object successors.
 * DirectCountermodels states how to rule out all anonymous assignments
@@ -83,6 +92,12 @@ import L4Factoidal.OWL.DirectBooleanClasses
 import L4Factoidal.OWL.NumericRangeBounds
 import L4Factoidal.OWL.NumericEnumeration
 import L4Factoidal.OWL.DirectDistinctSuccessors
+import L4Factoidal.OWL.DirectDataExistence
+import L4Factoidal.OWL.DirectDisjointBounds
+import L4Factoidal.OWL.DirectFunctionalEquivalence
+import L4Factoidal.OWL.DirectNominalRelations
+import L4Factoidal.OWL.DirectSharedSuccessor
+import L4Factoidal.OWL.DirectNominalClauses
 import L4Factoidal.OWL.DirectCardinalBounds
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.OWL.DirectEquivalenceChains

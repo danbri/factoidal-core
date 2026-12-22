@@ -811,6 +811,14 @@ import L4Factoidal.OWL.FiniteRelationsTests
 import L4Factoidal.OWL.FiniteClassesTests
 import L4Factoidal.OWL.FiniteCheckTests
 import L4Factoidal.OWL.SelfClashTests
+import L4Factoidal.OWL.DisjointBoundsCheckTests
+import L4Factoidal.OWL.DisjointBoundsWitnessTests
+import L4Factoidal.OWL.NominalRelationCheckTests
+import L4Factoidal.OWL.FunctionalEquivalenceCheckTests
+import L4Factoidal.OWL.FiniteProposalTests
+import L4Factoidal.OWL.SharedSuccessorClashTests
+import L4Factoidal.OWL.UnionClashTests
+import L4Factoidal.OWL.NominalClauseClashTests
 import L4Factoidal.OWL.CardinalBoundsCheckTests
 import L4Factoidal.OWL.BooleanClassCheckTests
 import L4Factoidal.OWL.IntegerRangeCheckTests

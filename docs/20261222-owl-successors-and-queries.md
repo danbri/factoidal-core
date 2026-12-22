@@ -1,5 +1,7 @@
 # OWL 2 successors, answer tuples and missing headers, 22 December 2026
 
+The [subsequent Direct DL review](20261222-owl-interpretations.md) updates the results and linked baseline below.
+
 **The strict checks still fail.** The [pinned catalogue](../third_party/testing/owl/all.rdf)
 has 711 reasoning tasks. The Direct DL selection has 411, of which 350
 are Approved. The verified RDF/XML route gained 18 matches, including

@@ -19,6 +19,10 @@ structure Limits where
   maxDepth : Nat := 6
   /-- Maximum property chain length when trying more than one object. -/
   maxChainLength : Nat := 64
+  /-- Independent budget for Boolean proposals per object domain.
+  Zero disables that producer. -/
+  maxProposalSteps : Nat := 128
+  maxProposalTerms : Nat := 4096
 
 /-- The producer builds an eager list of at most 4096 bit patterns. -/
 def Limits.bitBudget (cfg : Limits) : Nat := min cfg.maxBits 12
@@ -76,7 +80,7 @@ private def fits : Nat → Nat → ClassExpr → Bool
       depth != 0 && d.all (fits fuel (depth - 1))
     | _ => true
 
-private def within (depth chain : Nat) : Axiom → Bool
+def within (depth chain : Nat) : Axiom → Bool
   | .subClassOf _ a b => fits 64 depth a && fits 64 depth b
   | .equivalentClasses _ cs | .disjointClasses _ cs | .disjointUnion _ _ cs =>
     cs.all (fits 64 depth)

@@ -22,7 +22,8 @@ DEFAULT = FAMILY['DEFAULT']
 PREFIX = 'L4Factoidal.OWL.'
 # Pin the reviewed client separately from any normative restrictions.
 CONFIG = dict(edition='2012', language='DL', semantics='DIRECT', syntax='RDFXML',
-              support='partial', maxAxioms=128, maxBits=6, maxAssignments=256,
+              support='partial', maxAxioms=512, maxBits=6, maxAssignments=256,
+              maxPairs=12, maxProposalSteps=128, maxProposalTerms=16384,
               maxDepth=6, maxChainLength=64, objectSizes=[1, 2, 3, 4],
               booleanClass=dict(maxDepth=8, maxAxioms=128, maxOccurrences=128, maxAtoms=11))
 MODEL = PREFIX + 'Finite.model'
@@ -33,9 +34,16 @@ ENTAILMENT = ('PositiveEntailmentTest', 'NegativeEntailmentTest')
 EVIDENCE = {
     MODEL: (CONSISTENCY, True),
     COUNTERMODEL: (ENTAILMENT, False),
+    PREFIX + 'SharedSuccessorClash.check': (CONSISTENCY, False),
+    PREFIX + 'UnionClash.check': (CONSISTENCY, False),
+    PREFIX + 'NominalClauseClash.check': (CONSISTENCY, False),
     PREFIX + 'ImpliedClash.check': (CONSISTENCY, False),
     PREFIX + 'DifferentCheck.check': (ENTAILMENT, True),
     PREFIX + 'RangeCheck.check': (ENTAILMENT, True),
+    PREFIX + 'DisjointBoundsCheck.check': (ENTAILMENT, True),
+    PREFIX + 'DisjointBoundsWitness.check': (ENTAILMENT, False),
+    PREFIX + 'NominalRelationCheck.check': (ENTAILMENT, True),
+    PREFIX + 'FunctionalEquivalenceCheck.check': (ENTAILMENT, True),
     PREFIX + 'BooleanClassCheck.check': (ENTAILMENT, True),
     PREFIX + 'CardinalBoundsCheck.check': (ENTAILMENT, True),
     PREFIX + 'SuccessorPathCheck.check': (ENTAILMENT, True),

@@ -126,6 +126,14 @@ targets=(
   L4Factoidal.OWL.FiniteClassesTests
   L4Factoidal.OWL.FiniteCheckTests
   L4Factoidal.OWL.SelfClashTests
+  L4Factoidal.OWL.DisjointBoundsCheckTests
+  L4Factoidal.OWL.DisjointBoundsWitnessTests
+  L4Factoidal.OWL.NominalRelationCheckTests
+  L4Factoidal.OWL.FunctionalEquivalenceCheckTests
+  L4Factoidal.OWL.FiniteProposalTests
+  L4Factoidal.OWL.SharedSuccessorClashTests
+  L4Factoidal.OWL.UnionClashTests
+  L4Factoidal.OWL.NominalClauseClashTests
   L4Factoidal.OWL.CardinalBoundsCheckTests
   L4Factoidal.OWL.BooleanClassCheckTests
   L4Factoidal.OWL.IntegerRangeCheckTests
@@ -248,7 +256,7 @@ fi
 printf '%s\n' "$mapping"
 python3 ../../tools/owl-catalogue-audit.py --mapping-log - <<<"$mapping"
 python3 ../../tools/owl-family-audit.py --log - <<<"$mapping"
-python3 ../../tools/owl-witness-audit.py --log - --min-correct 257 --min-approved 228 \
+python3 ../../tools/owl-witness-audit.py --log - --min-correct 304 --min-approved 271 \
   --preserve ../../docs/test-results/owl-direct-witness-baseline.tsv <<<"$mapping"
 
 # Compare both serialisations for each paired case and role. The reviewed
