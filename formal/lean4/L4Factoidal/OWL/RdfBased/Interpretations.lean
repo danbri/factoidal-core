@@ -17,10 +17,16 @@ ranges over the selected OWL 2 datatype maps, V over vocabularies.
 The supplier specifies vocabulary inclusion (§3), D-interpretations
 with facets (§4.1), and how their numerical values and facet spaces
 determine the parameters of §5. No RDF reader or rule engine enters
-these relations. Use RDF graphs in the language of the Recommendation. -/
+these relations. This interface applies to graphs faithfully encoded
+on the shared carrier. Rdf2004 gives the language with separate plain
+and typed literal terms. -/
 structure Background (D V : Type) where
   includesVocabulary : V → Prop
   interprets : D → V → (i : RDF.Interp) → Parameters i → Prop
+  /-- RDF Semantics (2004), §§1.4–1.5. Every name in a true graph
+  belongs to the interpretation's vocabulary. Totalising the term
+  maps supplies no semantic values for names outside it. -/
+  covers : D → V → GraphDen → Prop
 
 abbrev Graphs := GraphDen → Prop
 
@@ -31,19 +37,22 @@ variable {D V : Type} (b : Background D V) (d : D)
 def Interpretation (multiple : Bool) (v : V) (i : RDF.Interp) (p : Parameters i) : Prop :=
   b.includesVocabulary v ∧ b.interprets d v i p ∧ p.tuples.isSome = multiple ∧ SemanticTables i p
 
+def TrueGraph (v : V) (i : RDF.Interp) (g : GraphDen) : Prop :=
+  b.covers d v g ∧ g.Satisfies i
+
 /-- Definition 4.3. -/
 def Satisfies (multiple : Bool) (v : V) (i : RDF.Interp) (p : Parameters i) (g : GraphDen) : Prop :=
-  b.Interpretation d multiple v i p ∧ g.Satisfies i
+  b.Interpretation d multiple v i p ∧ b.TrueGraph d v i g
 
 /-- Definition 4.4 requires an interpretation even for the empty collection. -/
 def Consistent (multiple : Bool) (gs : Graphs) : Prop :=
-  ∃ v i p, b.Interpretation d multiple v i p ∧ ∀ g, gs g → GraphDen.Satisfies i g
+  ∃ v i p, b.Interpretation d multiple v i p ∧ ∀ g, gs g → b.TrueGraph d v i g
 
 /-- Definition 4.5 quantifies over all eligible vocabularies. The
 interpretation, vocabulary and datatype map are fixed across both sides. -/
 def Entails (multiple : Bool) (gs hs : Graphs) : Prop :=
   ∀ v i p, b.Interpretation d multiple v i p →
-    (∀ g, gs g → GraphDen.Satisfies i g) → ∀ h, hs h → GraphDen.Satisfies i h
+    (∀ g, gs g → b.TrueGraph d v i g) → ∀ h, hs h → b.TrueGraph d v i h
 
 variable {multiple : Bool} {gs hs ks : Graphs}
 
@@ -60,18 +69,33 @@ theorem entails_preserves_consistency (ent : b.Entails d multiple gs hs)
   obtain ⟨v,i,p,model,all⟩ := sat
   exact ⟨v,i,p,model,ent v i p model all⟩
 
-/-- Forget the vocabulary only after checking eligibility and fixing D. -/
-def reduct (multiple : Bool) (i : RDF.Interp) (p : Parameters i) : Prop :=
-  ∃ v, b.includesVocabulary v ∧ b.interprets d v i p ∧ p.tuples.isSome = multiple
+/-- Retain exactly the reducts admitting a vocabulary for the premise. -/
+def reduct (multiple : Bool) (g : GraphDen) (i : RDF.Interp) (p : Parameters i) : Prop :=
+  ∃ v, b.includesVocabulary v ∧ b.interprets d v i p ∧ p.tuples.isSome = multiple ∧
+    b.covers d v g
+
+/-- The vocabulary obligation is universal over the original models.
+Existence of *some* larger vocabulary for a reduct is insufficient. -/
+def CoversGoal (multiple : Bool) (g h : GraphDen) : Prop :=
+  ∀ v i p, b.Satisfies d multiple v i p g → b.covers d v h
 
 theorem entails_singletons (g h : GraphDen) :
     b.Entails d multiple (· = g) (· = h) ↔
-      GraphDen.EntailsUnder (UnderTables (b.reduct d multiple)) g h := by
+      b.CoversGoal d multiple g h ∧
+      GraphDen.EntailsUnder (UnderTables (b.reduct d multiple g)) g h := by
   constructor
-  · rintro ent i ⟨p,⟨v,scope,base,mode⟩,tables⟩ premise
-    exact ent v i p ⟨scope,base,mode,tables⟩ (by simpa using premise) h rfl
-  · rintro ent v i p ⟨scope,base,mode,tables⟩ premise _ rfl
-    exact ent i ⟨p,⟨v,scope,base,mode⟩,tables⟩ (premise g rfl)
+  · intro ent
+    constructor
+    · rintro v i p ⟨model,sat⟩
+      exact (ent v i p model (by simpa using sat) h rfl).1
+    · rintro i ⟨p,⟨v,scope,base,mode,names⟩,tables⟩ premise
+      have sat : b.TrueGraph d v i g := ⟨names,premise⟩
+      exact (ent v i p ⟨scope,base,mode,tables⟩ (by simpa using sat) h rfl).2
+  · rintro ⟨names,ent⟩ v i p model premise _ rfl
+    obtain ⟨scope,base,mode,tables⟩ := model
+    have sat := premise g rfl
+    exact ⟨names v i p ⟨⟨scope,base,mode,tables⟩,sat⟩,
+      ent i ⟨p,⟨v,scope,base,mode,sat.1⟩,tables⟩ sat.2⟩
 
 #print axioms consistent_singleton
 #print axioms entails_trans

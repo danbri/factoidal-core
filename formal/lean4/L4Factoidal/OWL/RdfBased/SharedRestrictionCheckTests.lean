@@ -1,5 +1,4 @@
-import L4Factoidal.OWL.RdfBased.SharedRestrictionCheck
-import L4Factoidal.OWL.RdfBased.Interpretations
+import L4Factoidal.OWL.RdfBased.SharedRestrictionTransfer
 
 namespace L4Factoidal.OWL.RdfBased.SharedRestrictionCheck.Tests
 open L4Factoidal.RDF RL
@@ -31,10 +30,21 @@ theorem example_entailment (base : (i : RDF.Interp) → Parameters i → Prop) :
     GraphDen.EntailsUnder (UnderTables base) (.ofList premise) (.ofList goal) :=
   shared_under_tables base (sound (by decide))
 
-theorem for_datatype_map {D V : Type} (b : Background D V) (d : D) (multiple : Bool) :
+theorem for_datatype_map {D V : Type} (b : Background D V) (d : D) (multiple : Bool)
+    (scope : b.CoversGoal d multiple (.ofList premise) (.ofList goal)) :
     b.Entails d multiple (· = .ofList premise) (· = .ofList goal) :=
-  (b.entails_singletons d _ _).mpr (example_entailment _)
+  (b.entails_singletons d _ _).mpr ⟨scope,example_entailment _⟩
 
+#guard !resourceOnly [⟨root,owlHasValue,.literal (Literal.string "x")⟩]
+
+theorem for_rdf2004 {A : Type} (D : Rdf2004.Specification A) (multiple : Bool) :
+    Rdf2004.Entails D multiple (· = graph2004 premise (by decide)) (· = graph2004 goal (by decide)) :=
+  entails_resources D multiple (by decide) _ _
+
+example : graph2004 (premise.reverse ++ premise) (by decide) = graph2004 premise (by decide) :=
+  graph2004_congr (by intro t; simp)
+
+#print axioms for_rdf2004
 #print axioms example_entailment
 #print axioms for_datatype_map
 end L4Factoidal.OWL.RdfBased.SharedRestrictionCheck.Tests

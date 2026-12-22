@@ -4,7 +4,7 @@ The theorem concerns the graphs returned by the reader. This is a
 regression test of the reader, not a proof of XML parsing.
 -/
 import Harness.OwlCatalogue
-import L4Factoidal.OWL.RdfBased.SharedRestrictionCheck
+import L4Factoidal.OWL.RdfBased.SharedRestrictionTransfer
 
 namespace OwlRdfRestrictionReview
 open L4Factoidal.OWL.RdfBased
@@ -25,11 +25,12 @@ def replay : IO Unit := do
   let .ok ys := OwlProbe.parseDoc "property equivalence conclusion" c.iri goal |
     throw (IO.userError "Conclusion RDF/XML parse failed")
   unless xs.eraseDups.length == 8 && ys.eraseDups.length == 1 &&
+      SharedRestrictionCheck.resourceOnly xs && SharedRestrictionCheck.resourceOnly ys &&
       SharedRestrictionCheck.check xs ys &&
       SharedRestrictionCheck.check xs.reverse ys.reverse &&
       SharedRestrictionCheck.check (xs ++ xs) (ys ++ ys) do
     throw (IO.userError "Missing shared restriction evidence")
-  IO.println s!"{c.id} RDF-Based entailment verified for the parsed graphs"
+  IO.println s!"{c.id} RDF-Based entailment verified for the parsed RDF 2004 resource graphs"
 
 #eval replay
 end OwlRdfRestrictionReview

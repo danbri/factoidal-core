@@ -915,6 +915,19 @@ spec = "Linked Web Storage 1.0 Core (editor's draft) Terminology, Containers, Re
 
 [[specification]]
 level = 0
+spec = "RDF Concepts (2004) §§5–6 and RDF Semantics (2004) §§0.3, 1.3–1.5 and 2–6, interpretations and entailment"
+names = [
+  "L4Factoidal.RDF.Spec2004Terms",
+  "L4Factoidal.RDF.Spec2004Axioms",
+  "L4Factoidal.RDF.Spec2004",
+  "L4Factoidal.RDF.Spec2004Datatypes",
+  "L4Factoidal.RDF.Spec2004Merge",
+  "L4Factoidal.RDF.Spec2004Simple",
+  "L4Factoidal.RDF.Spec2004Entailment",
+]
+
+[[specification]]
+level = 0
 spec = "RDF 1.1 and 1.2 Concepts §3 and Semantics, graph identity, interpretation, entailment and interpolation"
 names = [
   "L4Factoidal.RDF.ContainerMembership",
@@ -1045,6 +1058,9 @@ names = [
   "L4Factoidal.OWL.RdfBased.RelationTables",
   "L4Factoidal.OWL.RdfBased.PropertyTables",
   "L4Factoidal.OWL.RdfBased.SharedRestriction",
+  "L4Factoidal.OWL.RdfBased.Names",
+  "L4Factoidal.OWL.RdfBased.Generalized",
+  "L4Factoidal.OWL.RdfBased.Rdf2004",
   "L4Factoidal.OWL.RdfBased.DatatypeMaps",
   "L4Factoidal.OWL.RdfBased.FacetConsequences",
   "L4Factoidal.OWL.RdfBased.SemanticTables",

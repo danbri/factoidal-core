@@ -76,39 +76,59 @@ structure Vocabulary where
   iri : WfIri → Prop
   typed : WfLiteral → Prop
 
+/-- Coverage on the typed-literal fragment of the shared carrier.
+Mapped datatype IRIs extend V (RDF Semantics §5.1). Plain literals,
+including untagged strings, have their own category in Spec2004Terms. -/
+def Vocabulary.Covers (v : Vocabulary) (m : Map A) (g : GraphDen) : Prop :=
+  let name := fun x => v.iri x ∨ ∃ d, m x = some d
+  ∀ t ∈ g, (match t.s with
+    | .iri x => name x
+    | .bnode _ => True) ∧ name t.p ∧
+      match t.o with
+      | .iri x => name x
+      | .bnode _ => True
+      | .literal l => v.typed l ∧ l.val.langTag = none ∧ l.val.direction = none
+      | .tripleTerm .. => False
+
 /-- §4.2 refers to the denoted datatype. A datatype IRI outside the
 map can co-denote a resource named in it. -/
-def Reads (m : Map A) (i : RDF.Interp) (l : WfLiteral) (x : A) : Prop :=
+def Reads (m : Map A) (v : Vocabulary) (i : RDF.Interp) (l : WfLiteral) (x : A) : Prop :=
+  (v.iri l.val.datatype ∨ ∃ d, m l.val.datatype = some d) ∧
   ∃ u d, m u = some d ∧ i.iIri u = i.iIri l.val.datatype ∧
     d.lexical l.val.lexicalForm = some x
 
 /-- Connect the abstract map to the common universe IR. Only values of
 the supplied map need a faithful representation in this universe. -/
-structure Realises (ref : Reference A) (m : Map A) (vocab : Vocabulary)
+structure RealisesValues (ref : Reference A) (m : Map A) (iri : WfIri → Prop)
     (i : RDF.Interp) (p : Parameters i) (embed : A → i.idom) : Prop where
   covers : CoversFacets m
-  facetsInVocabulary : ∀ u d, m u = some d → ∀ f v, d.facet f v → vocab.iri f
+  facetsInVocabulary : ∀ u d, m u = some d → ∀ f v, d.facet f v → iri f
   faithful : ∀ u d w e x y, m u = some d → m w = some e → d.value x → e.value y →
     embed x = embed y → x = y
   values : ∀ u d, m u = some d → ∀ y, icext i y (i.iIri u) ↔ ∃ x, d.value x ∧ embed x = y
-  literals : ∀ l, vocab.typed l → ∀ x, Reads m i l x → i.iLit l = embed x
-  invalid : ∀ l, vocab.typed l → (¬ ∃ x, Reads m i l x) →
-    ¬ icext i (i.iLit l) (i.iIri RDFS.rdfsLiteral)
   numbers : ∀ n, p.numbers.value n = embed (ref.nat n)
   space : ∀ u d, m u = some d → ∀ f y,
     p.facets.space (i.iIri u) f y ↔ ∃ v, d.facet f v ∧ embed v = y
   restrictions : ∀ u d, m u = some d → ∀ f v, d.facet f v → ∀ y,
     p.facets.values (i.iIri u) f (embed v) y ↔ ∃ x, d.restricts f v x ∧ embed x = y
 
+/-- Add literal interpretation on the shared typed-literal fragment. -/
+structure Realises (ref : Reference A) (m : Map A) (vocab : Vocabulary)
+    (i : RDF.Interp) (p : Parameters i) (embed : A → i.idom) : Prop
+    extends RealisesValues ref m vocab.iri i p embed where
+  literals : ∀ l, vocab.typed l → ∀ x, Reads m vocab i l x → i.iLit l = embed x
+  invalid : ∀ l, vocab.typed l → (¬ ∃ x, Reads m vocab i l x) →
+    ¬ icext i (i.iLit l) (i.iIri RDFS.rdfsLiteral)
+
 theorem literal_value_iff {ref : Reference A} {m : Map A} {v : Vocabulary}
     {i : RDF.Interp} {p : Parameters i} {embed : A → i.idom}
     (h : Realises ref m v i p embed) (tables : SemanticTables i p) {l : WfLiteral}
     (typed : v.typed l) (visible : ∀ u d, m u = some d → icext i (i.iIri u) (i.iIri RDFS.rdfsDatatype)) :
-    icext i (i.iLit l) (i.iIri RDFS.rdfsLiteral) ↔ ∃ x, Reads m i l x := by
+    icext i (i.iLit l) (i.iIri RDFS.rdfsLiteral) ↔ ∃ x, Reads m v i l x := by
   constructor
   · exact fun mem => Classical.byContradiction (fun bad => h.invalid l typed bad mem)
-  · rintro ⟨x,u,d,entry,alias,read⟩
-    rw [h.literals l typed x ⟨u,d,entry,alias,read⟩]
+  · rintro ⟨x,scope,u,d,entry,alias,read⟩
+    rw [h.literals l typed x ⟨scope,u,d,entry,alias,read⟩]
     exact (tables.vocabulary.parts.datatype _ (visible u d entry)).2 _
       ((h.values u d entry _).mpr ⟨x,d.inSpace _ _ read,rfl⟩)
 
@@ -119,6 +139,7 @@ def background (ref : Reference A) (required : Vocabulary → Prop)
     (rdf : Map A → Vocabulary → (i : RDF.Interp) → (A → i.idom) → Prop) :
     Background (Map A) Vocabulary where
   includesVocabulary v := required v ∧ (∀ u ∈ datatypeNames, v.iri u) ∧ (∀ f ∈ facetNames, v.iri f)
+  covers m v := v.Covers m
   interprets m v i p := Admissible ref m ∧ ∃ embed, rdf m v i embed ∧ Realises ref m v i p embed
 
 #print axioms literal_value_iff

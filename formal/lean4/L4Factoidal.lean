@@ -141,6 +141,13 @@ import L4Factoidal.RDF.EntailmentRdfSpec
 import L4Factoidal.RDF.EntailmentRdfsSpec
 import L4Factoidal.RDF.EntailmentGeneralize
 import L4Factoidal.RDF.Semantics
+import L4Factoidal.RDF.Spec2004TermsTests
+import L4Factoidal.RDF.Spec2004AxiomsTests
+import L4Factoidal.RDF.Spec2004Tests
+import L4Factoidal.RDF.Spec2004DatatypesTests
+import L4Factoidal.RDF.Spec2004MergeTests
+import L4Factoidal.RDF.Spec2004SimpleTests
+import L4Factoidal.RDF.Spec2004EntailmentTests
 import L4Factoidal.RDF.Spec11Refinement
 import L4Factoidal.RDF.Spec11RangeExamples
 import L4Factoidal.RDF.EditionTheorems
@@ -310,6 +317,9 @@ import L4Factoidal.OWL.RdfBased.VocabularyTablesTests
 import L4Factoidal.OWL.RdfBased.BooleanTablesTests
 import L4Factoidal.OWL.RdfBased.RelationTablesTests
 import L4Factoidal.OWL.RdfBased.PropertyTablesTests
+import L4Factoidal.OWL.RdfBased.NamesTests
+import L4Factoidal.OWL.RdfBased.GeneralizedTests
+import L4Factoidal.OWL.RdfBased.Rdf2004Tests
 import L4Factoidal.OWL.RdfBased.DatatypeMapsTests
 import L4Factoidal.OWL.RdfBased.SemanticTablesTests
 import L4Factoidal.OWL.RdfBased.SharedRestrictionCheckTests

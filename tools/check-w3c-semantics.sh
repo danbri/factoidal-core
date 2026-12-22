@@ -24,6 +24,13 @@ done
 
 targets=(
   L4Factoidal.SemanticsImports
+  L4Factoidal.RDF.Spec2004TermsTests
+  L4Factoidal.RDF.Spec2004AxiomsTests
+  L4Factoidal.RDF.Spec2004Tests
+  L4Factoidal.RDF.Spec2004DatatypesTests
+  L4Factoidal.RDF.Spec2004MergeTests
+  L4Factoidal.RDF.Spec2004SimpleTests
+  L4Factoidal.RDF.Spec2004EntailmentTests
   L4Factoidal.RDF.Spec11Refinement
   L4Factoidal.RDF.Spec11RangeExamples
   L4Factoidal.RDF.EditionTheorems
@@ -240,6 +247,9 @@ targets=(
   L4Factoidal.OWL.RdfBased.BooleanTablesTests
   L4Factoidal.OWL.RdfBased.RelationTablesTests
   L4Factoidal.OWL.RdfBased.PropertyTablesTests
+  L4Factoidal.OWL.RdfBased.NamesTests
+  L4Factoidal.OWL.RdfBased.GeneralizedTests
+  L4Factoidal.OWL.RdfBased.Rdf2004Tests
   L4Factoidal.OWL.RdfBased.DatatypeMapsTests
   L4Factoidal.OWL.RdfBased.SemanticTablesTests
   L4Factoidal.OWL.RdfBased.SharedRestrictionCheckTests

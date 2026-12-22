@@ -40,9 +40,19 @@ theorem together :
 -- Look up the datatype's denotation even when the lexical datatype
 -- IRI itself is absent from the map.
 example {i : RDF.Interp} (same : i.iIri xsdBoolean = i.iIri xsdString) :
-    Reads (fun u => if u = xsdBoolean then some first else none) i
+    Reads (fun u => if u = xsdBoolean then some first else none) ⟨fun _ => True,fun _ => True⟩ i
       (Literal.string "yes") true :=
-  ⟨xsdBoolean,first,by simp,same,rfl⟩
+  ⟨.inl trivial,xsdBoolean,first,by simp,same,rfl⟩
+
+-- A totalised IS cannot supply an alias for an absent IRI.
+example {i : RDF.Interp} :
+    ¬ Reads (fun u => if u = xsdBoolean then some first else none)
+      ⟨fun _ => False,fun _ => True⟩ i (Literal.string "yes") true := by
+  rintro ⟨h | ⟨d,entry⟩,_⟩
+  · exact h
+  · change (if xsdString = xsdBoolean then some first else none) = some d at entry
+    rw [if_neg (by decide : xsdString ≠ xsdBoolean)] at entry
+    contradiction
 
 /-- The interaction of Tables 5.3 and 5.7 can be stated relative to
 a specific datatype map. A typed literal outside LV is incompatible
@@ -50,7 +60,7 @@ with any nonempty reading, regardless of the selected facets. -/
 theorem incompatible {A : Type} {ref : Reference A} {m : Map A} {v : Vocabulary}
     {i : RDF.Interp} {p : Parameters i} {embed : A → i.idom}
     (real : Realises ref m v i p embed) (tables : SemanticTables i p)
-    {l : WfLiteral} (typed : v.typed l) (bad : ¬ ∃ x, Reads m i l x)
+    {l : WfLiteral} (typed : v.typed l) (bad : ¬ ∃ x, Reads m v i l x)
     {z d s u : i.idom} {us : List i.idom}
     (base : i.iext (i.iIri owlOnDatatype) z d)
     (decl : i.iext (i.iIri owlWithRestrictions) z s)

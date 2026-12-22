@@ -23,6 +23,20 @@ private def supported (xs : List Triple) : Triple → Bool
 
 def check (xs ys : List Triple) : Bool := ys.all (supported xs)
 
+/-- The endpoints of each accepted conclusion are IRIs from the
+premise. Only the predicate might need a new vocabulary entry. -/
+theorem conclusion_shape {xs ys : List Triple} (h : check xs ys = true) {t : Triple}
+    (mem : t ∈ ys) : ∃ p q : WfIri,
+    t = ⟨.iri p,owlEquivalentProperty,.iri q⟩ ∧
+    (⟨.iri p,rdfType,.iri owlFunctionalProperty⟩ : Triple) ∈ xs ∧
+    (⟨.iri q,rdfType,.iri owlFunctionalProperty⟩ : Triple) ∈ xs := by
+  have ok := List.all_eq_true.mp h t mem
+  unfold supported at ok
+  split at ok <;> try contradiction
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true, evidence] at ok
+  obtain ⟨rfl,_,_,_,fp,fq,_⟩ := ok
+  exact ⟨_,_,rfl,fp,fq⟩
+
 theorem check_congr {xs xs' ys ys' : List Triple}
     (premise : ∀ t, t ∈ xs ↔ t ∈ xs') (goal : ∀ t, t ∈ ys ↔ t ∈ ys') :
     check xs ys = check xs' ys' := by

@@ -3,8 +3,9 @@
 This is a reading of the [11 December 2012 Recommendation](https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/).
 The independent [OWL specification](../formal/lean4/L4Factoidal/OWL/Spec.lean)
 now includes Definitions 4.1–4.5 and all fifteen table groups in §5.
-The definitions are relative to supplied datatype meanings and RDF
-interpretation conditions. Full conformance remains open.
+The [RDF 2004 model and errata review](20261222-rdf-2004-owl-models.md)
+now supplies the RDF, RDFS and datatype interpretation conditions for
+these tables. Full conformance remains open.
 
 The distinction matters for the [previous compatibility results](20261222-owl-compatibility.md).
 The older [RDF-Based rule assumptions](../formal/lean4/L4Factoidal/OWL/RdfBased/Spec.lean)
@@ -67,9 +68,10 @@ independent standards review.
 
 ## Proof boundary and example
 
-A supplier of the RDF background must still give the applicable
-vocabulary, the simple, RDF, RDFS and datatype conditions, and the
-relationship between the older RDF syntax and the shared term carrier.
+The generic background interface retains explicit vocabulary and
+coverage obligations. The [RDF 2004 specialisation](../formal/lean4/L4Factoidal/OWL/RdfBased/Rdf2004.lean)
+discharges them for the shared restriction example through a separate
+[transfer proof](../formal/lean4/L4Factoidal/OWL/RdfBased/SharedRestrictionTransfer.lean).
 The reference parameter does not construct all 33 standard datatype
 interpretations. Additional datatypes can be present. Their facet
 values must belong to some value space in the map, which can differ

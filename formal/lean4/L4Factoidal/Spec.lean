@@ -4,6 +4,13 @@ and cite the relevant standards. See SemanticsImports for the dependency
 check and the refinement modules for links to executable procedures.
 -/
 import L4Factoidal.RDF.Interpolation
+import L4Factoidal.RDF.Spec2004Terms
+import L4Factoidal.RDF.Spec2004Axioms
+import L4Factoidal.RDF.Spec2004
+import L4Factoidal.RDF.Spec2004Datatypes
+import L4Factoidal.RDF.Spec2004Merge
+import L4Factoidal.RDF.Spec2004Simple
+import L4Factoidal.RDF.Spec2004Entailment
 import L4Factoidal.RDF.Spec11
 import L4Factoidal.RDF.Spec12Regimes
 import L4Factoidal.RDF.Spec12Interpolation

@@ -6,7 +6,8 @@ syntax and 390 using every normative syntax. The strict checks still
 fail. All 317 mapped Approved RDF/XML tasks match. There are 20
 unavailable normative RDF/XML tasks and one Extracredit disagreement.
 See also the [input conditions](20261222-owl-input-conditions.md),
-[independent OWL 2 RDF-Based tables](20261222-owl-rdf-based-tables.md)
+[independent OWL 2 RDF-Based tables](20261222-owl-rdf-based-tables.md),
+[RDF 2004 models and errata](20261222-rdf-2004-owl-models.md)
 and [2004 RDF-compatible DL findings](20261222-owl-2004-rdf-compatible.md).
 
 ## Earlier results
