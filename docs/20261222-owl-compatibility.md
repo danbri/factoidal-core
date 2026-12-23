@@ -18,7 +18,8 @@ occur in several rows here. Counts must not be added across rows.
 | RDF-Based graph projections | 509/699 | 383/500 |
 | Also use the four exact RDF/XML proofs | 513/699 | 384/500 |
 | Also use reachable supplied documents for four import cases | 521/699 | 386/500 |
-| Also admit the nine Functional Syntax proofs with tolerant prefixes | 530/699 | 395/500 |
+| Also admit Functional Syntax with tolerant prefixes, withholding the seven Table 5.7 results | 530/699 | 395/500 |
+| Also apply printed Table 5.7 to the forward translations | 535/699 | 399/500 |
 
 The [checked mapping replay](20261223-owl-checked-mapping.md) distinguishes
 71 input errors from three unknowns in the strict universal
@@ -226,6 +227,15 @@ a reserved prefix. Keeping the strict prefix rule adds zero matches.
 Accepting coherent repetition gives **530/699**, including
 **395/500 Approved**, with 34 disagreements and 135 unknowns.
 On Approved tasks 23 disagree and 82 remain unknown.
+
+The [facet proof](20261223-owl-forward-facets.md) adds seven refutations
+under the printed guard and joint datatype map. Five match, including
+four Approved. Two disagree with Approved consistency expectations.
+All seven need prefix tolerance. Counting these results gives
+**535/699** with 36 disagreements and 128 unknowns. On Approved tasks
+**399/500** match, 25 disagree and 76 remain unknown. All 14 Functional
+Syntax only inconsistency expectations now match under these choices.
+The proof uses the scope of the guard. It does not compare the bounds.
 
 The [disjoint data property comparison](20261223-owl-disjoint-data.md)
 uses the same three source names under Direct Semantics, RDF-Based
@@ -512,10 +522,11 @@ probe=.lake/build/bin/l4owl-probe
 * Preserve RDF 2004 literal forms at the document boundary. The RDF
   1.1 projection can collapse plain and typed spellings. A theorem for
   one recovered reading cannot justify a result for every preimage.
-* Keep the 34 RDF-Based disagreements and the Direct DL disagreement
-  visible while reviewing the document readings and semantic
-  assumptions. Additional comprehension, datatype laws and different
-  mappings belong in separate comparisons.
+* Keep the 34 RDF-Based disagreements on the graph comparisons, the
+  two further disagreements on the recovered Functional Syntax
+  premises and the Direct DL disagreement visible. Additional
+  comprehension, datatype laws and different mappings belong in
+  separate comparisons.
 * Track edition, profile, input syntax and implementation capability
   separately. A theorem for a class expression does not certify an
   ontology as DL or establish that a reasoner implements a profile.

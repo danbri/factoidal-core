@@ -2,8 +2,9 @@
 
 23 December 2026
 
-The [forward mapping replay](test-results/owl-rdf-forward.tsv) now
-establishes nine of the fourteen inconsistency expectations with
+Before the [separate facet comparison](20261223-owl-forward-facets.md),
+the [forward mapping replay](test-results/owl-rdf-forward.tsv)
+established nine of the fourteen inconsistency expectations with
 Functional Syntax as the sole normative input. The
 [first five proofs](20261223-owl-forward-data.md) cover simpler data
 restrictions. The four additions are all Approved. They use the same
@@ -110,12 +111,12 @@ Use Bash from `formal/lean4`.
 
 ```bash
 set -eo pipefail
-lake build L4Factoidal.SemanticsImports Harness.OwlRdfReplay \
+lake build L4Factoidal.SemanticsImports Harness.OwlRdfForwardReview \
   L4Factoidal.OWL.RdfBased.ForwardListTests
 lake env lean Harness/OwlRdfForwardReview.lean | grep $'^ROW\t' | cut -f2- |
   diff -u ../../docs/test-results/owl-rdf-forward.tsv -
 python3 -I ../../tools/owl-forward-audit.py --prefix-mode strict
-python3 -I ../../tools/owl-forward-audit.py --prefix-mode tolerant
+python3 -I ../../tools/owl-forward-audit.py --prefix-mode tolerant --omit-forward-facets
 python3 -I ../../tools/test-owl-forward-audit.py
 python3 -I ../../tools/test-owl-rl-evidence-audit.py
 ```
@@ -134,8 +135,6 @@ on Direct DL. The repository tail recursion check reports the same
 102 declarations as before this work.
 
 The five remaining Functional Syntax inconsistency tasks all contain
-datatype restrictions. They require further Table 1 rows for the
-facet lists. The [printed Table 5.7 guard](20261222-owl-rdf-based-tables.md#review-finding-on-table-57)
-has strong consequences even for a satisfiable Direct input. Its
-effects should be reported separately from reasoning about the
-specific numerical, date or pattern bounds.
+datatype restrictions. The [facet comparison](20261223-owl-forward-facets.md)
+now gives the Table 1 rows for the facet lists and reports the consequences
+of the printed Table 5.7 guard, including on two satisfiable Direct inputs.

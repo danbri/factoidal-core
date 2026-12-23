@@ -161,6 +161,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   of typed literals, enumerated ranges, datatype complements and
   negative data assertions. RdfBased.ForwardListConsequences gives
   constraints on one common property value in every model.
+  MappingFacetSequence and ForwardFacetExtension give the reading of
+  the written facets. ForwardFacetConsequences derives an additional
+  constraint using the full IP guard in printed Table 5.7.
   JointValueClash relates typed literals to the shared datatype map.
 * RdfBased.TestInputs gives the additional consistency obligations
   on semantic tests at one datatype map and one tuple setting.
@@ -458,9 +461,12 @@ import L4Factoidal.OWL.RdfBased.ExistentialWitness
 import L4Factoidal.OWL.RdfBased.JointRange
 import L4Factoidal.OWL.MappingForwardData
 import L4Factoidal.OWL.MappingTypedSequence
+import L4Factoidal.OWL.MappingFacetSequence
 import L4Factoidal.OWL.MappingForwardLists
 import L4Factoidal.OWL.RdfBased.ForwardConsequences
 import L4Factoidal.OWL.RdfBased.ForwardListConsequences
+import L4Factoidal.OWL.RdfBased.ForwardFacetConsequences
+import L4Factoidal.OWL.RdfBased.ForwardFacetExtension
 import L4Factoidal.OWL.RdfBased.ForwardConflict
 import L4Factoidal.OWL.RdfBased.JointValueClash
 import L4Factoidal.OWL.PrefixLaws

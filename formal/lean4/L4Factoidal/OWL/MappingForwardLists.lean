@@ -3,12 +3,14 @@ OWL 2 Mapping to RDF Graphs (2012) §2.1, Table 1.
 https://www.w3.org/TR/2012/REC-owl2-mapping-to-rdf-20121211/
 
 Extend the unannotated data fragment with nonempty DataOneOf, its
-datatype complement, and negative assertions on named individuals.
+datatype complement, negative assertions on named individuals, nonempty
+DatatypeRestriction, binary DisjointDataProperties and DataHasValue.
 Lists preserve written order and occurrences. The document and the
 resulting RDF 2004 graph have set-valued axiom and statement fields.
 -/
 import L4Factoidal.OWL.MappingForwardData
 import L4Factoidal.OWL.MappingTypedSequence
+import L4Factoidal.OWL.MappingFacetSequence
 
 namespace L4Factoidal.OWL.Mapping.ForwardLists
 open L4Factoidal.RDF Spec2004 Struct RL RdfBased.VocabularyTables
@@ -21,10 +23,16 @@ inductive Row where
   | memberSome (x p : WfIri) (ts : List Typed)
   | outsideSome (x p : WfIri) (ts : List Typed)
   | negative (p x : WfIri) (t : Typed)
+  | facets (someValues : Bool) (c p d : WfIri) (fs : List (WfIri × Typed))
+  | subValue (c p : WfIri) (t : Typed)
+  | disjoint (p q : WfIri)
   deriving DecidableEq
 
 def items (ls : List WfLiteral) : Option (List Typed) :=
   if ls.isEmpty then none else ls.mapM ForwardData.typed
+
+def arguments (fs : List (WfIri × WfLiteral)) : Option (List (WfIri × Typed)) :=
+  if fs.isEmpty then none else fs.mapM fun (a,w) => (ForwardData.typed w).map (a,·)
 
 def row : Axiom → Option Row
   | .subClassOf [] (.cls c) (.dataSomeValuesFrom [p] (.oneOf ls)) =>
@@ -37,6 +45,13 @@ def row : Axiom → Option Row
       (items ls).map (.outsideSome x p)
   | .negativeDataPropertyAssertion [] p (.named x) t =>
       (ForwardData.typed t).map (.negative p x)
+  | .subClassOf [] (.cls c) (.dataSomeValuesFrom [p] (.restriction d fs)) =>
+      (arguments fs).map (.facets true c p d)
+  | .subClassOf [] (.cls c) (.dataAllValuesFrom [p] (.restriction d fs)) =>
+      (arguments fs).map (.facets false c p d)
+  | .subClassOf [] (.cls c) (.dataHasValue p t) =>
+      (ForwardData.typed t).map (.subValue c p)
+  | .disjointDataProperties [] [p,q] => some (.disjoint p q)
   | a => (ForwardData.row a).map .basic
 
 structure Scope (d : Document) : Prop where
@@ -57,6 +72,17 @@ def enumeration (n : Nat → BNodeId) (ts : List Typed) : Graph2004 := fun u =>
   u = ⟨.bnode (n 1),owlOneOf,TypedSequence.head (cells n) ts⟩ ∨
   TypedSequence.edges (cells n) ts u
 
+/-- Slots 0 and 1 denote the property restriction and the restricted
+datatype. Each following pair is a list cell and its facet node. -/
+def facetCells (n : Nat → BNodeId) (j : Nat) := n (2 + j)
+
+def datatypeRestriction (n : Nat → BNodeId) (d : WfIri) (fs : List (WfIri × Typed)) :
+    Graph2004 := fun u =>
+  u = ⟨.bnode (n 1),rdfType,.iri RDFS.rdfsDatatype⟩ ∨
+  u = ⟨.bnode (n 1),owlOnDatatype,.iri d⟩ ∨
+  u = ⟨.bnode (n 1),owlWithRestrictions,FacetSequence.head (facetCells n) fs⟩ ∨
+  FacetSequence.edges (facetCells n) fs u
+
 def triples (n : Nat → BNodeId) : Row → Graph2004
   | .basic k => ForwardData.triples (n 0) k
   | .someList c p ts => fun u =>
@@ -73,6 +99,14 @@ def triples (n : Nat → BNodeId) : Row → Graph2004
       ForwardData.restriction (n 0) p owlSomeValuesFrom (.bnode (n 2)) u ∨
       u = ⟨.bnode (n 2),rdfType,.iri RDFS.rdfsDatatype⟩ ∨
       u = ⟨.bnode (n 2),owlDatatypeComplementOf,.bnode (n 1)⟩ ∨ enumeration n ts u
+  | .facets someValues c p d fs => fun u =>
+      u = ⟨.iri c,rdfsSubClassOf,.bnode (n 0)⟩ ∨
+      ForwardData.restriction (n 0) p (if someValues then owlSomeValuesFrom else owlAllValuesFrom)
+        (.bnode (n 1)) u ∨ datatypeRestriction n d fs u
+  | .subValue c p t => fun u =>
+      u = ⟨.iri c,rdfsSubClassOf,.bnode (n 0)⟩ ∨
+      ForwardData.restriction (n 0) p owlHasValue (.typed t) u
+  | .disjoint p q => (· = ⟨.iri p,owlPropertyDisjointWith,.iri q⟩)
   | .negative p x t => fun u =>
       u = ⟨.bnode (n 0),rdfType,.iri owlNegativePropertyAssertion⟩ ∨
       u = ⟨.bnode (n 0),owlSourceIndividual,.iri x⟩ ∨
@@ -81,10 +115,13 @@ def triples (n : Nat → BNodeId) : Row → Graph2004
 
 /-- Reserve the original row slot even if a basic axiom uses no blank
 node. The enumeration and complement have distinct slots, followed by
-one fresh cell per list position. A finite document needs only finitely
+one fresh cell per list position. Datatype restrictions need a further
+facet node per position. A finite document needs only finitely
 many labels. -/
 def Slot : Row → Nat → Prop
-  | .basic _, j | .negative .., j => j = 0
+  | .basic _, j | .negative .., j | .subValue .., j => j = 0
+  | .disjoint .., _ => False
+  | .facets _ _ _ _ fs, j => j < 2 + 2 * fs.length
   | .outsideSome _ _ ts, j => j < 3 + ts.length
   | .memberSome _ _ ts, j | .someList _ _ ts, j | .allList _ _ ts, j =>
       j < 3 + ts.length ∧ j ≠ 2

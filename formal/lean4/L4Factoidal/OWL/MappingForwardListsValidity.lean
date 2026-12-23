@@ -3,9 +3,9 @@ RDF Concepts (2004) §§6.4–6.5 and OWL 2 RDF-Based Semantics §2.1.
 https://www.w3.org/TR/2004/REC-rdf-concepts-20040210/
 https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/
 
-Extend the finite reference check to enumerations, complements and
-negative assertions. Each typed literal contributes its datatype IRI,
-including literals at later positions in a sequence.
+Extend the finite reference check to enumerations, complements,
+datatype restrictions, assertions and disjoint properties. Check the
+facet and the datatype of its argument at every sequence position.
 -/
 import L4Factoidal.OWL.MappingForwardListsCheck
 import L4Factoidal.OWL.MappingForwardValidity
@@ -17,14 +17,17 @@ open ForwardData.Check (vocab)
 
 private def fixed : List WfIri :=
   [RL.rdfFirst,RL.rdfRest,RL.rdfNil,RDFS.rdfsDatatype,owlOneOf,owlDatatypeComplementOf,
-    owlNegativePropertyAssertion,owlSourceIndividual,owlAssertionProperty,owlTargetValue] ++
+    owlNegativePropertyAssertion,owlSourceIndividual,owlAssertionProperty,owlTargetValue,
+    owlOnDatatype,owlWithRestrictions,owlPropertyDisjointWith] ++
   ForwardData.Check.fixed
 
 private def parameters : Row → List WfIri
   | .basic k => ForwardData.Check.parameters k
   | .someList x p ts | .allList x p ts | .memberSome x p ts | .outsideSome x p ts =>
     x :: p :: ts.map Typed.datatype
-  | .negative p x t => [p,x,t.datatype]
+  | .negative p x t | .subValue p x t => [p,x,t.datatype]
+  | .facets _ c p d fs => c :: p :: d :: (fs.map Prod.fst ++ fs.map (fun a => a.2.datatype))
+  | .disjoint p q => [p,q]
 
 /-- A finite upper bound on the names used in a translation. -/
 def Required (d : ForwardData.Document) (i : WfIri) : Prop :=
@@ -71,10 +74,49 @@ private theorem coversEnumeration {x p : WfIri} {ts : List Typed}
   · refine coversEdges std _ _ (fun t mem => args _ ?_) u later
     exact List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_map_of_mem mem))
 
+private theorem coversFacetHead (cell : Nat → BNodeId) (fs : List (WfIri × Typed)) :
+    (vocab σ).CoversObject (FacetSequence.head cell fs) := by
+  cases fs with
+  | nil => exact std _ (by simp [fixed])
+  | cons => exact True.intro
+
+private theorem coversFacetEdges (cell : Nat → BNodeId) (fs : List (WfIri × Typed))
+    (args : ∀ a ∈ fs, σ.Reference a.1 ∧ σ.Reference a.2.datatype) :
+    (vocab σ).Covers (FacetSequence.edges cell fs) := by
+  induction fs generalizing cell with
+  | nil => exact fun _ h => h.elim
+  | cons a more ih =>
+    intro u hit
+    rcases hit with rfl | rfl | rfl | later
+    · exact ⟨trivial,std _ (by simp [fixed]),trivial⟩
+    · exact ⟨trivial,args a (List.mem_cons_self ..)⟩
+    · exact ⟨trivial,std _ (by simp [fixed]),coversFacetHead std (fun j => cell (j + 2)) more⟩
+    · exact ih (fun j => cell (j + 2)) (fun b mem => args b (List.mem_cons_of_mem _ mem)) u later
+
+private theorem coversFacets {q : Bool} {c p d : WfIri} {fs : List (WfIri × Typed)}
+    (args : ∀ i ∈ parameters (.facets q c p d fs), σ.Reference i) (n : Nat → BNodeId) :
+    (vocab σ).Covers (triples n (.facets q c p d fs)) := by
+  rintro u (rfl | (rfl | rfl | rfl) | (rfl | rfl | rfl | later))
+  · exact ⟨args _ (by simp [parameters]),std _ (by simp [fixed,ForwardData.Check.fixed]),trivial⟩
+  · exact ⟨trivial,std _ (by simp [fixed,ForwardData.Check.fixed]),
+      std _ (by simp [fixed,ForwardData.Check.fixed])⟩
+  · exact ⟨trivial,std _ (by simp [fixed,ForwardData.Check.fixed]),args _ (by simp [parameters])⟩
+  · exact ⟨trivial,std _ (by cases q <;> simp [fixed,ForwardData.Check.fixed]),trivial⟩
+  · exact ⟨trivial,std _ (by simp [fixed,ForwardData.Check.fixed]),std _ (by simp [fixed])⟩
+  · exact ⟨trivial,std _ (by simp [fixed]),args _ (by simp [parameters])⟩
+  · exact ⟨trivial,std _ (by simp [fixed]),coversFacetHead std _ _⟩
+  · refine coversFacetEdges std _ _ ?_ u later
+    intro a mem
+    constructor <;> apply args <;>
+      refine List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ ?_))
+    · exact List.mem_append_left _ (List.mem_map_of_mem mem)
+    · exact List.mem_append_right _ (List.mem_map_of_mem mem)
+
 private theorem covers (k : Row) (args : ∀ i ∈ parameters k, σ.Reference i)
     (n : Nat → BNodeId) : (vocab σ).Covers (triples n k) := by
   cases k
   · exact ForwardData.Check.covers (fun i h => std i (List.mem_append_right _ h)) _ args _
+  case facets => exact coversFacets std args n
   all_goals
     intro t ht
     simp only [triples,ForwardData.restriction] at ht

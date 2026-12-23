@@ -1,18 +1,18 @@
 id	type	status	outcome	evidence	iri
 Consistent Datatype restrictions with Different Types	ConsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Datatype-2Drestrictions-2Ddifferent-2Dtypes
 Consistent owl:real range with DataOneOf	ConsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Owlreal-2Dplus-2DoneOf
-consistent-dataproperty-disjointness	ConsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Consistent-2Ddataproperty-2Ddisjointness
-Consistent-dateTime	ConsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Consistent-2DdateTime
+consistent-dataproperty-disjointness	ConsistencyTest	Approved	inconsistent	printed Table 5.7	http://owl.semanticweb.org/id/Consistent-2Ddataproperty-2Ddisjointness
+Consistent-dateTime	ConsistencyTest	Approved	inconsistent	printed Table 5.7	http://owl.semanticweb.org/id/Consistent-2DdateTime
 consistent-integer-filler	ConsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Consistent-2Dinteger-2Dfiller
-Contradicting datatype Restrictions	InconsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Contradicting-2Ddatatype-2Drestrictions
-Contradicting-dateTime-restrictions	InconsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Contradicting-2DdateTime-2Drestrictions
-datatype-restriction-min-max-inconsistency	InconsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Datatype-2Drestriction-2Dmin-2Dmax-2Dinconsistency
+Contradicting datatype Restrictions	InconsistencyTest	Approved	inconsistent	printed Table 5.7	http://owl.semanticweb.org/id/Contradicting-2Ddatatype-2Drestrictions
+Contradicting-dateTime-restrictions	InconsistencyTest	Approved	inconsistent	printed Table 5.7	http://owl.semanticweb.org/id/Contradicting-2DdateTime-2Drestrictions
+datatype-restriction-min-max-inconsistency	InconsistencyTest	Approved	inconsistent	printed Table 5.7	http://owl.semanticweb.org/id/Datatype-2Drestriction-2Dmin-2Dmax-2Dinconsistency
 Different types in Datatype Restrictions and Complement	InconsistencyTest	Approved	inconsistent	excluded intersection	http://owl.semanticweb.org/id/Different-2Dtypes-2Dplus-2Dcomplement
 functionality-clash	InconsistencyTest	Approved	inconsistent	functional values	http://owl.semanticweb.org/id/Functionality-2Dclash
 Inconsistent Byte Filler	InconsistencyTest	Approved	inconsistent	enumeration outside range	http://owl.semanticweb.org/id/Inconsistent-2Dbyte-2Dfiller
 Inconsistent Data Complement with the Restrictions	InconsistencyTest	Approved	inconsistent	excluded intersection	http://owl.semanticweb.org/id/Datacomplement-2Dplus-2Drestrictions
-Inconsistent Disjoint Dataproperties	InconsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Inconsistent-2Ddisjoint-2Ddataproperties
-Inconsistent String Pattern with Disjoint Dataproperties	InconsistencyTest	Proposed	unknown	no proof	http://owl.semanticweb.org/id/Inconsistent-2Dpattern-2Ddisjointness
+Inconsistent Disjoint Dataproperties	InconsistencyTest	Approved	inconsistent	printed Table 5.7	http://owl.semanticweb.org/id/Inconsistent-2Ddisjoint-2Ddataproperties
+Inconsistent String Pattern with Disjoint Dataproperties	InconsistencyTest	Proposed	inconsistent	printed Table 5.7	http://owl.semanticweb.org/id/Inconsistent-2Dpattern-2Ddisjointness
 inconsistent-integer-filler	InconsistencyTest	Approved	inconsistent	excluded class	http://owl.semanticweb.org/id/Inconsistent-2Dinteger-2Dfiller
 inconsistent_datatypes	InconsistencyTest	Approved	inconsistent	incompatible fillers	http://owl.semanticweb.org/id/Inconsistent_datatypes
 Minus Infinity is not in owl:real	InconsistencyTest	Approved	inconsistent	enumeration with negative assertion	http://owl.semanticweb.org/id/Minus-2Dinf-2Dnot-2Dowlreal

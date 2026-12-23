@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Inventory, polarity and non-overlap checks for the Functional Syntax replay."""
+import csv
+import re
 import runpy
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 audit = runpy.run_path(str(Path(__file__).with_name('owl-forward-audit.py')))
@@ -19,17 +22,35 @@ class ForwardEvidence(unittest.TestCase):
 
     def test_default_counts_only_strict_header_proofs(self):
         report = audit['reconcile'](**self.source, table=self.table)
-        for group in report.values():
+        for name, group in report.items():
             self.assertEqual(group['prefixMode'], 'strict')
             self.assertEqual(group['counted'], 0)
+            self.assertEqual(group['facetCounted'], 0)
+            self.assertEqual(group['forwardDisagreements'], 0)
             self.assertEqual(group['covered'], group['withSelected'])
-            self.assertEqual(group['proved'], 9)
+            self.assertEqual(group['proved'], 16 if name == 'all' else 15)
+        self.assertEqual(self.replay(prefix_mode='strict', omit_forward_facets=True),
+                         {k: dict(v, omitForwardFacets=True) for k, v in report.items()})
         with self.assertRaisesRegex(ValueError, 'Unknown prefix'):
             self.replay(prefix_mode='unrestricted')
 
     def test_evidence(self):
+        # Independently inventory the pinned anonymous restriction premises.
+        # The other restriction premise names its ontology and has a goal.
+        catalogue = audit['PLAIN']['CATALOGUE']
+        t, r = catalogue['T'], catalogue['R']
+        iris = {iri for iri, _ in self.rows}
+        restrictions = {}
+        for case in ET.parse(catalogue['DEFAULT'] / 'all.rdf').findall(t + 'TestCase'):
+            if case.attrib[r + 'about'] not in iris:
+                continue
+            doc = case.findtext(t + 'fsPremiseOntology')
+            if re.search(r'\bOntology\s*\(\s*Declaration\s*\(', doc) and re.search(r'\bDatatypeRestriction\s*\(', doc):
+                restrictions[case.findtext(t + 'identifier')] = 'printed Table 5.7'
+        self.assertEqual(len(restrictions), 7)
         found = {u['id']: u['evidence'] for u in self.rows.values() if u['outcome'] != 'unknown'}
         self.assertEqual(found, {
+            **restrictions,
             'Different types in Datatype Restrictions and Complement': 'excluded intersection',
             'functionality-clash': 'functional values',
             'Inconsistent Byte Filler': 'enumeration outside range',
@@ -39,18 +60,53 @@ class ForwardEvidence(unittest.TestCase):
             'Minus Infinity is not in owl:real': 'enumeration with negative assertion',
             'Plus and Minus Zero are Distinct': 'functional values',
             'string-integer-clash': 'range conflict'})
-        self.assertEqual(len({iri for iri, _ in self.rows}), 23)
+        self.assertEqual(len(iris), 23)
+        self.assertEqual({u['id'] for u in self.rows.values() if audit['verdict'](u, 'tolerant') == 'disagreement'},
+                         {'consistent-dataproperty-disjointness', 'Consistent-dateTime'})
         report = self.replay()
         self.assertEqual(report['all'], dict(
-            forwardTasks=26, proved=9, strictPrefixes=0, prefixMode='tolerant', counted=9,
+            forwardTasks=26, proved=16, strictPrefixes=0, prefixMode='tolerant', counted=16,
+            forwardMatches=14, forwardDisagreements=2, omitForwardFacets=False, facetProofs=7, facetCounted=7,
             total=699, projected=509,
-            withExact=513, withSelected=521, covered=530, disagreements=34, unpaired=0, unknown=135))
+            withExact=513, withSelected=521, covered=535, disagreements=36, unpaired=0, unknown=128))
         self.assertEqual(report['approved'], dict(
-            forwardTasks=21, proved=9, strictPrefixes=0, prefixMode='tolerant', counted=9,
+            forwardTasks=21, proved=15, strictPrefixes=0, prefixMode='tolerant', counted=15,
+            forwardMatches=13, forwardDisagreements=2, omitForwardFacets=False, facetProofs=6, facetCounted=6,
             total=500, projected=383,
-            withExact=384, withSelected=386, covered=395, disagreements=23, unpaired=0, unknown=82))
+            withExact=384, withSelected=386, covered=399, disagreements=25, unpaired=0, unknown=76))
         header, *rows = self.table.splitlines()
         self.assertEqual(self.replay(table='\n'.join([header, *reversed(rows)])), report)
+
+    def test_direct_answers_are_independent_of_the_printed_rdf_guard(self):
+        # Join the separate checked replay by task and syntax. These
+        # answers must never be used to choose an RDF-Based result.
+        facets = {key: r for key, r in self.rows.items() if r['evidence'] == audit['FACETS']}
+        with audit['TABLE'].with_name('owl-checked-structural.tsv').open(encoding='utf-8') as f:
+            direct = [r for r in csv.DictReader(f, delimiter='\t') if r['syntax'] == 'FUNCTIONAL'
+                      and (r['iri'], r['type']) in facets]
+        self.assertCountEqual([(r['iri'], r['type']) for r in direct], list(facets))
+        for row in direct:
+            key = row['iri'], row['type']
+            self.assertEqual(row['prefix'], facets[key]['prefix'])
+            self.assertEqual(row['fragments'], 'true' if row['type'] == 'ConsistencyTest' else 'false')
+            if row['status'] == 'Approved':
+                self.assertEqual(row['universal'], row['fragments'])
+
+    def test_withhold_forward_facets_only(self):
+        report = self.replay(omit_forward_facets=True)
+        for name, matches, disagreements, unknown in [('all', 530, 34, 135), ('approved', 395, 23, 82)]:
+            group = report[name]
+            self.assertTrue(group['omitForwardFacets'])
+            self.assertEqual(group['facetProofs'], 7 if name == 'all' else 6)
+            self.assertEqual(group['facetCounted'], 0)
+            self.assertEqual(group['counted'], 9)
+            self.assertEqual(group['forwardMatches'], 9)
+            self.assertEqual(group['forwardDisagreements'], 0)
+            self.assertEqual((group['covered'], group['disagreements'], group['unknown']),
+                             (matches, disagreements, unknown))
+        # Omitted rows must still be validated before applying the option.
+        with self.assertRaisesRegex(ValueError, 'outcome or evidence'):
+            self.replay(omit_forward_facets=True, table=self.table.replace('printed Table 5.7', 'facet', 1))
 
     def test_identity_and_format(self):
         header, row, *rest = self.table.splitlines()
@@ -68,26 +124,41 @@ class ForwardEvidence(unittest.TestCase):
             with self.subTest(old=old), self.assertRaisesRegex(ValueError, 'outcome or evidence'):
                 self.replay(table=self.table.replace(old, new, 1))
         for evidence in audit['CLASHES']:
-            for task in ('ConsistencyTest', 'PositiveEntailmentTest'):
-                bad = '\n'.join(line.replace('unknown\tno proof', f'inconsistent\t{evidence}')
-                                if f'\t{task}\t' in line else line for line in self.table.splitlines())
-                with self.subTest(task=task, evidence=evidence), self.assertRaisesRegex(ValueError, 'outcome or evidence'):
-                    audit['validated_rows'](self.source['census'], self.source['imports'], bad)
+            bad = '\n'.join(line.replace('unknown\tno proof', f'inconsistent\t{evidence}')
+                            if '\tPositiveEntailmentTest\t' in line else line for line in self.table.splitlines())
+            with self.subTest(evidence=evidence), self.assertRaisesRegex(ValueError, 'outcome or evidence'):
+                audit['validated_rows'](self.source['census'], self.source['imports'], bad)
             bad = self.table.replace(f'inconsistent\t{evidence}\t', f'unknown\t{evidence}\t', 1)
             with self.subTest(evidence=evidence), self.assertRaisesRegex(ValueError, 'outcome or evidence'):
                 audit['validated_rows'](self.source['census'], self.source['imports'], bad)
 
-    def test_unknown_costs_one_match(self):
+    def test_polarity_applies_to_every_proof_method(self):
+        before = 'consistent-integer-filler\tConsistencyTest\tApproved\tunknown\tno proof'
+        changed = self.table.replace(before, before.replace('unknown\tno proof', 'inconsistent\tfunctional values'))
+        result = self.replay(table=changed, omit_forward_facets=True)['all']
+        self.assertEqual(result['forwardMatches'], 9)
+        self.assertEqual(result['forwardDisagreements'], 1)
+        self.assertEqual(result['covered'], 530)
+        self.assertEqual(result['disagreements'], 35)
+
+    def test_unknown_withdraws_one_match_or_disagreement(self):
         # Removing one witness must not remove a second task with the same proof method.
+        baseline = self.replay()
         for line in self.table.splitlines()[1:]:
-            ident, _, _, outcome, evidence, _ = line.split('\t')
+            ident, task, status, outcome, evidence, _ = line.split('\t')
             if outcome == 'unknown':
                 continue
             replacement = line.replace(f'inconsistent\t{evidence}', 'unknown\tno proof')
             with self.subTest(ident=ident):
-                for result in self.replay(table=self.table.replace(line, replacement)).values():
-                    self.assertEqual(result['proved'], 8)
-                    self.assertEqual(result['covered'], result['withSelected'] + 8)
+                for group, result in self.replay(table=self.table.replace(line, replacement)).items():
+                    previous = baseline[group]
+                    if group == 'approved' and status != 'Approved':
+                        self.assertEqual(result, previous)
+                        continue
+                    self.assertEqual(result['proved'], previous['proved'] - 1)
+                    self.assertEqual(result['unknown'], previous['unknown'] + 1)
+                    self.assertEqual(result['covered'], previous['covered'] - (task == 'InconsistencyTest'))
+                    self.assertEqual(result['disagreements'], previous['disagreements'] - (task == 'ConsistencyTest'))
                     self.assertEqual(result['total'], result['covered'] + result['unknown'] + result['disagreements'])
 
     def test_require_normative_functional_documents_without_imports(self):
@@ -103,15 +174,18 @@ class ForwardEvidence(unittest.TestCase):
 
     def test_count_strict_prefixes_only_on_proved_rows(self):
         census = self.source['census']
-        # Simulate a strict header on one resolved and one unknown premise.
-        cases = {iri: dict(c, fsHeaders=['strict'])
-                 if c['id'] in ('Inconsistent Byte Filler', 'Contradicting datatype Restrictions') else c
+        # Simulate strict headers on a match, a disagreement and an unknown.
+        strict = ('Inconsistent Byte Filler', 'Consistent-dateTime', 'consistent-integer-filler')
+        cases = {iri: dict(c, fsHeaders=['strict']) if c['id'] in strict else c
                  for iri, c in census['cases'].items()}
-        for result in self.replay(census=dict(census, cases=cases), prefix_mode='strict').values():
-            self.assertEqual(result['counted'], 1)
-            self.assertEqual(result['covered'], result['withSelected'] + 1)
-            self.assertEqual(result['strictPrefixes'], 1)
-            self.assertEqual(result['proved'], 9)
+        for omit in (False, True):
+            report = self.replay(census=dict(census, cases=cases), prefix_mode='strict', omit_forward_facets=omit)
+            for result in report.values():
+                self.assertEqual(result['counted'], 1 if omit else 2)
+                self.assertEqual(result['facetCounted'], 0 if omit else 1)
+                self.assertEqual(result['forwardDisagreements'], 0 if omit else 1)
+                self.assertEqual(result['covered'], result['withSelected'] + 1)
+                self.assertEqual(result['strictPrefixes'], 2)
 
     def test_validate_other_reviews_before_counting(self):
         for name in ('joint', 'rules'):

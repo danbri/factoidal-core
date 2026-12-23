@@ -3822,6 +3822,18 @@ The [reading and grammar policies](20261223-owl-checked-structure.md) apply to 4
 The [mapping review](20261223-owl-checked-mapping.md) distinguishes the
 proofs, catalogue assumptions and measured coverage.
 
+## OWL 2 RDF-Based datatype restrictions in forward translations (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [FacetSequence.realise_positions](../formal/lean4/L4Factoidal/OWL/MappingFacetSequence.lean) | Mapping §2.1, Table 1 | Each position has a facet edge with the written predicate and value under one assignment. |
+| [ForwardFacets.selection, Selection.extension_of_instance and written_extension](../formal/lean4/L4Factoidal/OWL/RdfBased/ForwardFacetExtension.lean) | RDF-Based §5.7 | The instance for the supplied edges alone forces admissibility and the exact intersection with the base extension. |
+| [ForwardFacets.sequence, all_arguments and inconsistent](../formal/lean4/L4Factoidal/OWL/RdfBased/ForwardFacetConsequences.lean) | RDF-Based Tables 5.3 and 5.7 | The full property guard forces every active element into the facet space. The joint map rules out a nonempty list on a mapped base. |
+| [ForwardFacetCheck.sound](../formal/lean4/L4Factoidal/OWL/RdfBased/ForwardFacetCheck.lean) and [document_sound](../formal/lean4/L4Factoidal/OWL/RdfBased/ForwardListDocument.lean) | Conformance §2.2 and RDF-Based §5.7 | Every accepted reader result has a translation. Every translation is refuted under the printed guard and joint map. The graph syntax guarantee has an IRI premise. |
+
+The [comparison](20261223-owl-forward-facets.md) includes the two
+disagreements under these assumptions.
+
 ## OWL 2 RDF-Based data enumerations (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

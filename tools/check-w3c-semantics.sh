@@ -371,6 +371,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.ForwardCheckTests
   L4Factoidal.OWL.RdfBased.ForwardDocumentTests
   L4Factoidal.OWL.RdfBased.ForwardListTests
+  L4Factoidal.OWL.RdfBased.ForwardFacetTests
   L4Factoidal.OWL.RLForwardDataTests
   L4Factoidal.OWL.RLForwardModel
   L4Factoidal.OWL.RdfBased.NominalCheckTests
@@ -580,6 +581,7 @@ grep $'^ROW\t' <<<"$rdf_forward" | cut -f2- |
   diff -u ../../docs/test-results/owl-rdf-forward.tsv -
 python3 -I ../../tools/owl-forward-audit.py
 python3 -I ../../tools/owl-forward-audit.py --prefix-mode tolerant
+python3 -I ../../tools/owl-forward-audit.py --prefix-mode tolerant --omit-forward-facets
 python3 -I ../../tools/test-owl-forward-audit.py
 python3 -I ../../tools/owl-rl-evidence-audit.py --forward --import-mode selected --prefix-mode tolerant
 

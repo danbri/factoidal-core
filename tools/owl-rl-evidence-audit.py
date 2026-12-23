@@ -8,6 +8,7 @@ reviews. An explicit import mode adds the audited premise comparisons,
 only on tasks where the single-document readers excluded imports.
 The separate --forward option uses strict prefix checks by default.
 Use --prefix-mode tolerant to admit coherent repetitions of built-in bindings.
+Use --omit-forward-facets to withhold forward proofs from the printed Table 5.7.
 This measures fixture coverage, not completeness of the RL/RDF rules.
 """
 import argparse
@@ -57,7 +58,7 @@ def inventory():
 
 
 def evidence(census, imports, eligibility, rules, joint, plain, *, mode='single', tables=None, forward=None,
-             prefix_mode='strict'):
+             prefix_mode='strict', omit_forward_facets=False):
     """Join on case IRI and task only after validating the entire catalogue."""
     documents = PLAIN['reconcile'](census, imports, plain, rules, joint)
     if documents['errors']:
@@ -136,8 +137,11 @@ def evidence(census, imports, eligibility, rules, joint, plain, *, mode='single'
             if key in mapped and mapped[key]['outcome'] == 'inconsistent':
                 if reader != 'no normative RDF/XML' or row['outcome'] != 'unknown':
                     raise ValueError(f'Forward mapping overlaps earlier evidence for {key}')
-                if FORWARD['admits'](mapped[key], prefix_mode):
-                    row.update(outcome='match', source=f"forward:{mapped[key]['prefix']}")
+                proof = mapped[key]
+                verdict = FORWARD['verdict'](proof, prefix_mode, omit_forward_facets=omit_forward_facets)
+                if verdict != 'unknown':
+                    suffix = ':facets' if proof['evidence'] == FORWARD['FACETS'] else ''
+                    row.update(outcome=verdict, source=f"forward:{proof['prefix']}{suffix}")
     keys = {(u['iri'], u['type']) for u in rows}
     if len(keys) != len(rows) or len(keys) != census['catalogues'][SLICE]['units']:
         raise ValueError('RL task inventory mismatch')
@@ -156,8 +160,10 @@ def score(rows):
 
 
 def forward_score(rows):
-    return dict(proved=sum(u['source'].startswith('forward:') for u in rows),
-                strictPrefixes=sum(u['source'] == 'forward:strict' for u in rows))
+    used = [u for u in rows if u['source'].startswith('forward:')]
+    return dict(proved=len(used), strictPrefixes=sum(u['source'].startswith('forward:strict') for u in used),
+                facetCounted=sum(u['source'].endswith(':facets') for u in used),
+                disagreements=sum(u['outcome'] == 'disagreement' for u in used))
 
 
 def probe_lines(census, fields, rows):
@@ -263,6 +269,8 @@ def main():
                         help='Include mapped Functional Syntax evidence')
     parser.add_argument('--prefix-mode', choices=FORWARD['PREFIX_MODES'],
                         help='Prefix policy for --forward (default strict)')
+    parser.add_argument('--omit-forward-facets', action='store_true',
+                        help='Withhold forward proofs relying on the printed Table 5.7')
     parser.add_argument('--probe-log', type=Path,
                         help='Single native closure run on profile-RL.rdf (- for stdin)')
     parser.add_argument('--tsv', type=Path, nargs='?', const=Path('-'),
@@ -272,6 +280,8 @@ def main():
     args = parser.parse_args()
     if args.prefix_mode and not args.forward:
         parser.error('--prefix-mode requires --forward')
+    if args.omit_forward_facets and not args.forward:
+        parser.error('--omit-forward-facets requires --forward')
     if args.tsv == Path('-') and args.json:
         parser.error('Use a TSV file path with --json')
     try:
@@ -279,7 +289,7 @@ def main():
         rows = evidence(census, imports, eligibility, *(p.read_text(encoding='utf-8') for p in
                         (args.rdf_rule_table, args.rdf_joint_table, args.plain_table)), mode=args.import_mode,
                         forward=args.forward.read_text(encoding='utf-8') if args.forward else None,
-                        prefix_mode=args.prefix_mode or 'strict')
+                        prefix_mode=args.prefix_mode or 'strict', omit_forward_facets=args.omit_forward_facets)
         if args.probe_log:
             log = sys.stdin.read() if args.probe_log == Path('-') else args.probe_log.read_text(encoding='utf-8')
             check_probe(census, fields, rows, log)
@@ -296,7 +306,8 @@ def main():
                   probeChecked=bool(args.probe_log), importMode=args.import_mode,
                   all=score(rows), approved=score(approved))
     if args.forward:
-        report['forward'] = dict(prefixMode=args.prefix_mode or 'strict', all=forward_score(rows),
+        report['forward'] = dict(prefixMode=args.prefix_mode or 'strict', omitForwardFacets=args.omit_forward_facets,
+                                 all=forward_score(rows),
                                  approved=forward_score(approved))
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
@@ -310,8 +321,11 @@ def main():
                   f"{s['disagreements']} disagreements, {s['unknown']} unknown, {s['unpaired']} unpaired")
             if args.forward:
                 extra = report['forward'][name]
-                print(f"  Forward mapping adds {extra['proved']} in {report['forward']['prefixMode']} mode "
-                      f"({extra['strictPrefixes']} with strict prefixes)")
+                policy = 'withheld' if args.omit_forward_facets else 'enabled'
+                print(f"  Forward proofs counted in {report['forward']['prefixMode']} mode  "
+                      f"{extra['proved']} ({extra['strictPrefixes']} with strict prefixes, "
+                      f"{extra['disagreements']} disagreements). "
+                      f"Table 5.7 {policy}, {extra['facetCounted']} counted")
         a = report['approved']
         print(f"Approved RDF-Based consistency and negative tasks  {a['modelTasks']}, "
               f"{a['jointlyModelled']} independently modelled")

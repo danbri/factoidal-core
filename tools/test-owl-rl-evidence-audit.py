@@ -162,6 +162,8 @@ class RLEvidence(unittest.TestCase):
                 baseline = self.replay(mode=mode)
                 self.assertEqual(self.replay(mode=mode, forward=table), baseline)
                 rows = self.replay(mode=mode, forward=table, prefix_mode='tolerant')
+                self.assertEqual(rows, self.replay(mode=mode, forward=table, prefix_mode='tolerant',
+                                                   omit_forward_facets=True))
                 changes = [u for old, u in zip(baseline, rows) if old != u]
                 self.assertEqual({u['id'] for u in changes}, {'functionality-clash', 'string-integer-clash',
                                                               'Plus and Minus Zero are Distinct'})
@@ -169,13 +171,37 @@ class RLEvidence(unittest.TestCase):
                                  {('InconsistencyTest', 'no normative RDF/XML', 'forward:tolerant', 'match')})
                 self.assertEqual(audit['score'](rows)['matches'], matches)
                 sample = [u for u in rows if u['approvedSample']]
-                self.assertEqual(audit['forward_score'](sample), dict(proved=3, strictPrefixes=0))
+                self.assertEqual(audit['forward_score'](sample),
+                                 dict(proved=3, strictPrefixes=0, facetCounted=0, disagreements=0))
                 score = audit['score'](sample)
                 self.assertEqual(score['unknown'], pending)
                 self.assertEqual(score['matches'], 91 - pending)
                 self.assertEqual(score['disagreements'], 7)
                 self.assertEqual(score['eligible'], 93)
                 self.assertEqual(score['jointlyModelled'], 57 if mode == 'single' else 58)
+
+    def test_forward_disagreement_on_simulated_rl_label(self):
+        # The real restriction premises are outside the RL slice. Move one
+        # expected-consistent case into it to exercise the shared verdict.
+        table = audit['FORWARD']['TABLE'].read_text(encoding='utf-8')
+        census, imports, eligibility = self.inventory[:3]
+        iri, = [i for i, c in census['cases'].items() if c['id'] == 'Consistent-dateTime']
+        case = census['cases'][iri]
+        label = audit['SLICE']
+        counts = census['catalogues'][label]
+        cases = census['cases'] | {iri: dict(case, profile=['RL'], slices=[label, *case['slices']])}
+        catalogues = census['catalogues'] | {label: dict(counts, units=counts['units'] + 1, cases=counts['cases'] + 1)}
+        args = dict(census, cases=cases, catalogues=catalogues), imports, eligibility
+        rows = audit['evidence'](*args, **self.inputs, forward=table, prefix_mode='tolerant')
+        changed, = [u for u in rows if u['iri'] == iri]
+        self.assertEqual((changed['outcome'], changed['source']), ('disagreement', 'forward:tolerant:facets'))
+        self.assertEqual(audit['forward_score'](rows),
+                         dict(proved=4, strictPrefixes=0, facetCounted=1, disagreements=1))
+        self.assertEqual(audit['score'](rows)['jointlyModelled'], audit['score'](self.rows)['jointlyModelled'])
+        for options in ({}, dict(prefix_mode='tolerant', omit_forward_facets=True)):
+            filtered = audit['evidence'](*args, **self.inputs, forward=table, **options)
+            row, = [u for u in filtered if u['iri'] == iri]
+            self.assertEqual((row['outcome'], row['source']), ('unknown', ''))
 
     def test_forward_identity_checked_before_slicing(self):
         table = audit['FORWARD']['TABLE'].read_text(encoding='utf-8')

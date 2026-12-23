@@ -6,36 +6,44 @@ reported separately. No success is inferred from a missing model.
 import Harness.OwlRdfReplay
 import L4Factoidal.OWL.RdfBased.ForwardListDocument
 import L4Factoidal.OWL.MappingForwardListInputs
+import L4Factoidal.OWL.MappingForwardFacetInputs
 
 namespace OwlRdfForwardReview
 open OwlProbe OwlRdfReplay L4Factoidal.OWL
 
-abbrev Evidence := Sum RdfBased.ForwardCheck.Reason RdfBased.ForwardListCheck.Reason
+inductive Evidence where
+  | basic (reason : RdfBased.ForwardCheck.Reason)
+  | list (reason : RdfBased.ForwardListCheck.Reason)
+  | facets
+  deriving DecidableEq
 
 def label : Evidence → String
-  | .inl .functional => "functional values"
-  | .inl .range => "range conflict"
-  | .inl .fillers => "incompatible fillers"
-  | .inl .excluded => "excluded class"
-  | .inr .range => "enumeration outside range"
-  | .inr .negative => "enumeration with negative assertion"
-  | .inr .intersection => "excluded intersection"
+  | .basic .functional => "functional values"
+  | .basic .range => "range conflict"
+  | .basic .fillers => "incompatible fillers"
+  | .basic .excluded => "excluded class"
+  | .list .range => "enumeration outside range"
+  | .list .negative => "enumeration with negative assertion"
+  | .list .intersection => "excluded intersection"
+  | .facets => "printed Table 5.7"
 
 def find (doc : Struct.Ontology) : Option Evidence :=
   let base := [RdfBased.ForwardCheck.Reason.functional,.range,.excluded,.fillers]
   let lists := [RdfBased.ForwardListCheck.Reason.range,.negative,.intersection]
-  ((base.find? (RdfBased.ForwardCheck.check doc)).map Sum.inl).orElse fun _ =>
-    (lists.find? (RdfBased.ForwardListCheck.check doc)).map Sum.inr
+  ((base.find? (RdfBased.ForwardCheck.check doc)).map Evidence.basic).orElse fun _ =>
+    ((lists.find? (RdfBased.ForwardListCheck.check doc)).map Evidence.list).orElse fun _ =>
+      if RdfBased.ForwardFacetCheck.check doc then some .facets else none
 
 def document (text : String) (mode : FS.Prefix.Mode) : Evidence → Bool
-  | .inl reason => RdfBased.ForwardCheck.document text mode reason
-  | .inr reason => RdfBased.ForwardListCheck.document text mode reason
+  | .basic reason => RdfBased.ForwardCheck.document text mode reason
+  | .list reason => RdfBased.ForwardListCheck.document text mode reason
+  | .facets => RdfBased.ForwardFacetCheck.document text mode
 
 def sameRows : Evidence → Struct.Ontology → Struct.Ontology → Bool
-  | .inl _ => Mapping.ForwardData.Check.sameRows
-  | .inr _ => Mapping.ForwardLists.Check.sameRows
+  | .basic _ => Mapping.ForwardData.Check.sameRows
+  | .list _ | .facets => Mapping.ForwardLists.Check.sameRows
 
-open Mapping.ForwardData.Examples Mapping.ForwardLists.Examples in
+open Mapping.ForwardData.Examples Mapping.ForwardLists.Examples Mapping.ForwardFacetInputs in
 /-- Regression controls only. Selection of a proof uses find on the
 parsed document above and never consults this fixture inventory. -/
 private def transcriptions : List (String × Struct.Ontology) :=
@@ -44,7 +52,14 @@ private def transcriptions : List (String × Struct.Ontology) :=
    zeros single "+0.0" "-0.0"),("string-integer-clash",wrongRange),
    ("Inconsistent Byte Filler",byteFiller),("Minus Infinity is not in owl:real",infinities),
    ("Different types in Datatype Restrictions and Complement",excluded true),
-   ("Inconsistent Data Complement with the Restrictions",excluded false)]
+   ("Inconsistent Data Complement with the Restrictions",excluded false),
+   ("consistent-dataproperty-disjointness",consistentDisjoint),
+   ("Consistent-dateTime",consistentDate),
+   ("Contradicting datatype Restrictions",contradictingLists),
+   ("Contradicting-dateTime-restrictions",contradictingDate),
+   ("datatype-restriction-min-max-inconsistency",minMax),
+   ("Inconsistent Disjoint Dataproperties",inconsistentDisjoint),
+   ("Inconsistent String Pattern with Disjoint Dataproperties",patternDisjoint)]
 
 private def compare (id text : String) (doc : Struct.Ontology) (reason : Evidence) : IO Unit := do
   let some (_,ref) := transcriptions.find? (fun pair => pair.1 == id) |
@@ -65,6 +80,7 @@ def review : IO Unit := do
   let mut total := 0
   let mut proved := 0
   let mut strict := 0
+  let mut disagreements := 0
   IO.println "ROW\tid\ttype\tstatus\toutcome\tevidence\tiri"
   for c in catalogue.cases do
     unless c.semantics.contains "RDF-BASED" && !(c.normSyntax.contains "RDFXML") &&
@@ -84,17 +100,18 @@ def review : IO Unit := do
       total := total + 1
       match evidence with
       | some reason =>
-        unless kind == "InconsistencyTest" do
+        unless kind == "InconsistencyTest" || kind == "ConsistencyTest" do
           throw (IO.userError s!"Review conflicting premise for {c.id} {kind}")
         unless document text .tolerant reason do
           throw (IO.userError s!"Missing document evidence for {c.id}")
         compare c.id text doc reason
         proved := proved + 1
+        if kind == "ConsistencyTest" then disagreements := disagreements + 1
         if document text .strict reason then strict := strict + 1
         row c kind "inconsistent" (label reason)
       | none => row c kind "unknown" "no proof"
-  IO.println s!"RDF-Based forward mapping tasks={total} inconsistent={proved} strictHeaders={strict}"
-  unless total == 26 && proved == 9 && strict == 0 do
+  IO.println s!"RDF-Based forward mapping tasks={total} inconsistent={proved} disagreements={disagreements} strictHeaders={strict}"
+  unless total == 26 && proved == 16 && disagreements == 2 && strict == 0 do
     throw (IO.userError "Review the RDF-Based forward mapping results")
 
 #eval review
