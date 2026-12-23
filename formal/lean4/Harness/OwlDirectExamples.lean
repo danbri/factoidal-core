@@ -50,7 +50,8 @@ private def verify : IO Unit := do
   for c in cases do
     for (role, text) in [("premise", c.fsPremiseText), ("conclusion", c.fsConclusionText),
         ("nonConclusion", c.fsNonConclusionText)] do
-      OwlScopeReport.emit c "FUNCTIONAL" role (if c.imports.isEmpty then read text else none)
+      OwlScopeReport.emit c "FUNCTIONAL" role
+        (if c.imports.isEmpty then (read text).bind OwlScopeReport.standalone else none)
   let mut total := 0
   let mut correct := 0
   let mut unknown := 0

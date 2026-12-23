@@ -117,6 +117,15 @@ targets=(
   L4Factoidal.OWL.EntityTypingTests
   L4Factoidal.OWL.TypingCheckTests
   L4Factoidal.OWL.TypingKeyExample
+  L4Factoidal.OWL.ArityCheckTests
+  L4Factoidal.OWL.ArityExamples
+  L4Factoidal.OWL.TopDataCheckTests
+  L4Factoidal.OWL.VocabularyCheckTests
+  L4Factoidal.OWL.VersionCheckTests
+  L4Factoidal.OWL.FamilyCoverageExample
+  L4Factoidal.OWL.DatatypeDecisionTests
+  L4Factoidal.OWL.FamilySyntaxCheckTests
+  L4Factoidal.OWL.OntologyDocumentsTests
   L4Factoidal.OWL.GlobalAnonymousTests
   L4Factoidal.OWL.GlobalDatatypeTests
   L4Factoidal.OWL.GlobalHierarchyTests
@@ -547,6 +556,11 @@ printf '%s\n' "$structural" "$mapping" |
 printf '%s\n' "$structural" "$mapping" |
   python3 ../../tools/owl-scope-audit.py --log - --typing-tsv |
   diff -u ../../docs/test-results/owl-direct-typing.tsv -
+# Check each imported ontology in its own closure. Version conventions
+# stay separate from this subset of mandatory DL conditions.
+printf '%s\n' "$structural" "$mapping" |
+  python3 ../../tools/owl-scope-audit.py --log - --structural-tsv |
+  diff -u ../../docs/test-results/owl-direct-structure.tsv -
 python3 ../../tools/test-owl-scope-audit.py
 
 # The runners can exit successfully for a missing manifest or a skipped

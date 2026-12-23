@@ -2,7 +2,8 @@
 
 [Compatibility](20261222-owl-compatibility.md) ·
 [Blocked RDF/XML tasks](test-results/owl-direct-blocked.tsv) ·
-[Typing by document](test-results/owl-direct-typing.tsv)
+[Typing by document](test-results/owl-direct-typing.tsv) ·
+[Checking every imported source](20261223-owl-family-syntax.md)
 
 A valid inference can have a defective test input. The Approved
 negative entailment `New-Feature-Keys-007` illustrates why the

@@ -23,11 +23,22 @@ def typing(covered=True, compatible=True, consistent=True):
     return dict(typed=covered and compatible, covered=covered, compatible=compatible, consistent=consistent)
 
 
-def record(needs=(), bad=(), role='premise', form=FS, count=1, grammar=None, checks=None):
+def family(**fields):
+    result = dict.fromkeys(audit['STRUCTURE'], True)
+    result.update(fields)
+    result['mandatory'] = all(result[k] for k in audit['MANDATORY'])
+    return result
+
+
+def record(needs=(), bad=(), role='premise', form=FS, count=1, grammar=None, checks=None, structure=None):
     if grammar is None:
         grammar = all(n == 'patterns' for n in needs)
+    if checks is None:
+        checks = typing()
+    if structure is None:
+        structure = family(typing=checks.get('typed', False))
     reading = None if count is None else dict(
-        axioms=count, requires=list(needs), rejectedXml=list(bad), grammar=grammar, typing=typing() if checks is None else checks)
+        axioms=count, requires=list(needs), rejectedXml=list(bad), grammar=grammar, typing=checks, family=structure)
     return 'DIRECT-SCOPE ' + json.dumps(dict(iri='x', syntax=form, role=role, reading=reading))
 
 
@@ -99,6 +110,60 @@ class Scope(unittest.TestCase):
         for logs in ([], [record(), record()], [record(), record(role='nonConclusion')],
                      [record(), record(role='conclusion', form=RDF)]):
             self.assertTrue(self.check(logs, [unit(), unit(POS)])['errors'])
+
+    def test_recommendations_are_independent(self):
+        s = family(uniqueNames=False, compatibleVersions=False)
+        r = audit['reconcile']([unit()], record(structure=s), strict_structure=True)
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['structure'][FS]['mandatory'], 1)
+        self.assertEqual(r['structure'][FS]['uniqueNames'], 0)
+        self.assertEqual(r['structure'][FS]['compatibleVersions'], 0)
+
+    def test_family_protocol(self):
+        for bad in ({}, family(headers=1), family(extra=True), dict(family(), mandatory=False),
+                    dict(family(definitions=False), mandatory=True), family(typing=False)):
+            with self.subTest(structure=bad):
+                self.assertTrue(self.check([record(structure=bad)])['errors'])
+        self.assertTrue(self.check([record(checks=typing(compatible=False), structure=family())])['errors'])
+
+    def test_typed_root_with_untyped_import(self):
+        row = unit(form=RDF)
+        log = record(form=RDF, structure=family(typing=False))
+        pair = 'FAMILY-UNIT ' + json.dumps(dict(iri='x', role='premise', keys=2, axioms=1))
+        r = audit['reconcile']([row], pair + '\n' + log, strict_typing=True)
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['typing']['everyForm'], 1)
+        self.assertEqual(r['all']['structure']['everyForm'], 0)
+        self.assertEqual(r['structure'][RDF]['multipleSources'], 1)
+        self.assertTrue(audit['reconcile']([row], pair + '\n' + log, strict_structure=True)['errors'])
+        for keys in (1, True, 0, None):
+            self.assertTrue(self.check([pair.replace('2', json.dumps(keys)), log], [row])['errors'])
+        self.assertTrue(self.check([pair, pair, log], [row])['errors'])
+
+    def test_family_all_roles_and_forms(self):
+        for k in ('headers', 'annotationNames', 'entities', 'arity', 'ordering', 'topData', 'definitions'):
+            logs = [record(), record(role='conclusion', structure=family(**{k: False}))]
+            r = self.check(logs, [unit(), unit(POS)], True)
+            self.assertFalse(r['errors'])
+            self.assertEqual(r['all']['structure'], dict(readings=1, everyForm=1, withGrammarAndLabel=1))
+            output = io.StringIO()
+            audit['write_structure'](r, output)
+            rows = list(csv.DictReader(io.StringIO(output.getvalue()), delimiter='\t'))
+            self.assertEqual([(x['role'], x[k]) for x in rows], [('conclusion', 'False'), ('premise', 'True')])
+        both = dict(unit(), normativeSyntax=[FS, RDF], rdfXml=unit(form=RDF)['rdfXml'])
+        mapping = 'FAMILY-UNIT ' + json.dumps(dict(iri='x', role='premise', keys=1, axioms=1))
+        r = self.check([mapping, record(form=RDF), record(structure=family(arity=False))], [both])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['structure'], dict(readings=1, everyForm=0, withGrammarAndLabel=0))
+
+    def test_structure_unavailable(self):
+        units = [unit(outcome='unknown')]
+        r = audit['reconcile'](units, record(count=None), strict_structure=True)
+        self.assertEqual(len(r['errors']), 1)
+        output = io.StringIO()
+        audit['write_structure'](r, output)
+        row, = csv.DictReader(io.StringIO(output.getvalue()), delimiter='\t')
+        self.assertEqual((row['mandatory'], row['arity'], row['keys']), ('unavailable', '', ''))
 
     def test_malformed(self):
         line = record()
@@ -205,7 +270,7 @@ class Scope(unittest.TestCase):
 
     def test_mapping_crosscheck(self):
         row = unit(form=RDF, outcome='unknown', mapped=False)
-        family = 'FAMILY-UNIT ' + json.dumps(dict(iri='x', role='premise', axioms=None))
+        family = 'FAMILY-UNIT ' + json.dumps(dict(iri='x', role='premise', keys=None, axioms=None))
         success = family.replace('null', '1')
         absent = record(form=RDF, count=None)
         r = self.check([family, absent], [row])
@@ -217,7 +282,7 @@ class Scope(unittest.TestCase):
 
     def test_two_normative_forms(self):
         both = dict(unit(), normativeSyntax=[FS, RDF], rdfXml=unit(form=RDF)['rdfXml'])
-        family = 'FAMILY-UNIT ' + json.dumps(dict(iri='x', role='premise', axioms=1))
+        family = 'FAMILY-UNIT ' + json.dumps(dict(iri='x', role='premise', keys=1, axioms=1))
         r = self.check([record(['patterns']), record(form=RDF), family], [both])
         self.assertFalse(r['errors'])
         self.assertEqual(r['all']['tasks'], 1)

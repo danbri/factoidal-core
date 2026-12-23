@@ -1,6 +1,12 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **332 independent modules**.
+The current inventory has **334 independent modules**.
+The [OWL family proofs](20261223-owl-family-syntax.md) add
+`FamilySyntax` and `OntologyDocuments`. One states the requirements on
+each reachable ontology and proves the decomposition of the DL conditions.
+The other describes document access, version series and redirects in
+both OWL 2 editions. Neither imports a parser, a retrieval algorithm,
+a catalogue, or an executable check.
 The [OWL checker and typing proofs](20261223-owl-checker-domain.md)
 add `CheckerContract`, `MappingTaskDomain`, `MappingCheckerDomain`,
 `MappingImportFailure` and `TypingExtension`. They quantify over
@@ -123,7 +129,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 496 registered modules, including 45 clients
+The source check reports 498 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

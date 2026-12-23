@@ -1,5 +1,16 @@
 # OWL compatibility review, 22–23 December 2026
 
+The [family review](20261223-owl-family-syntax.md) adds eight structural
+checks at the root and in imported sources. Two mapped RDF/XML inputs
+repeat a single operand where the UML association needs two distinct
+expressions. They affect three tasks, one Approved. Requiring all eight
+checks alongside label support under the stated XML and XSD laws gives
+**386/411** tasks in every normative form, including **336/350 Approved**.
+The [document table](test-results/owl-direct-structure.tsv) records
+the two version recommendations separately. Public document access,
+current versions and redirects are explicit in the specification.
+Additional DL obligations remain open.
+
 The [checker and typing review](20261223-owl-checker-domain.md)
 separates the answer, the availability of a mapped input and the
 §5.8 typing constraints on its axiom closure. Both forms of

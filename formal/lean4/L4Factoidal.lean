@@ -204,6 +204,15 @@ import L4Factoidal.OWL.DatatypeCheck
 import L4Factoidal.OWL.EntityTypingTests
 import L4Factoidal.OWL.TypingCheckTests
 import L4Factoidal.OWL.TypingKeyExample
+import L4Factoidal.OWL.ArityCheckTests
+import L4Factoidal.OWL.ArityExamples
+import L4Factoidal.OWL.TopDataCheckTests
+import L4Factoidal.OWL.VocabularyCheckTests
+import L4Factoidal.OWL.VersionCheckTests
+import L4Factoidal.OWL.FamilyCoverageExample
+import L4Factoidal.OWL.DatatypeDecisionTests
+import L4Factoidal.OWL.FamilySyntaxCheckTests
+import L4Factoidal.OWL.OntologyDocumentsTests
 import L4Factoidal.OWL.GlobalAnonymousTests
 import L4Factoidal.OWL.GlobalDatatypeTests
 import L4Factoidal.OWL.GlobalHierarchyTests

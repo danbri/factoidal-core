@@ -1,16 +1,27 @@
 /-
-Report declaration typing and the lexical and facet prerequisites
-of every available Direct DL input. Roles and normative forms come from the catalogue. Neither
-a test identifier nor an expected answer enters the scope checks.
+Report the lexical prerequisites and structural checks on the same
+Direct DL inputs. The family's written sources retain their headers.
+Only the logical checks may use the root's collected axioms alone.
 -/
 import Harness.OwlCatalogue
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.OWL.JointFragments
-import L4Factoidal.OWL.TypingCheck
+import L4Factoidal.OWL.FamilySyntaxCheck
 import L4Factoidal.JSON.Serialize
 
 namespace OwlScopeReport
 open L4Factoidal.OWL L4Factoidal.JSON
+
+structure Reading where
+  logical : Struct.Ontology
+  family : FamilySyntaxCheck.Report
+
+def standalone (d : Struct.Ontology) : Option Reading :=
+  (FamilySyntaxCheck.standalone d).map fun report => ⟨d,report⟩
+
+def resolved {r : Mapping.Resolve.Retrieval} {start : L4Factoidal.RDF.WfIri}
+    (out : Mapping.Resolve.Result r start) : Reading :=
+  ⟨out.logical,out.syntaxReport⟩
 
 private def need : JointScope.Requirement → Json
   | .xml s => .object [("xml", .string s)]
@@ -32,14 +43,23 @@ private def typing (d : Struct.Ontology) : Json :=
   .object [("typed", .bool result.typed), ("covered", .bool result.covered),
     ("compatible", .bool result.compatible), ("consistent", .bool result.consistent)]
 
-private def observation (d : Struct.Ontology) : Json :=
+private def checks (s : FamilySyntaxCheck.Report) : Json :=
+  .object [("mandatory", .bool s.mandatory), ("headers", .bool s.headers),
+    ("annotationNames", .bool s.annotationNames), ("arity", .bool s.arity),
+    ("entities", .bool s.entities), ("topData", .bool s.topData),
+    ("typing", .bool s.typing), ("definitions", .bool s.definitions),
+    ("ordering", .bool s.ordering), ("uniqueNames", .bool s.uniqueNames),
+    ("compatibleVersions", .bool s.compatibleVersions)]
+
+private def observation (input : Reading) : Json :=
+  let d := input.logical
   .object [("axioms", .number (toString d.axioms.length)),
     ("requires", .array ((JointScope.requirements d).map need)),
     ("grammar", .bool (JointFragments.check d)),
-    ("typing", typing d),
+    ("typing", typing d), ("family", checks input.family),
     ("rejectedXml", .array ((JointScope.rejectedXml d).map Json.string))]
 
-def emit (c : OwlProbe.Case) (form role : String) (input : Option Struct.Ontology) : IO Unit := do
+def emit (c : OwlProbe.Case) (form role : String) (input : Option Reading) : IO Unit := do
   unless c.normSyntax.contains form && required c role do return
   let row := Json.object [("iri", .string c.iri), ("syntax", .string form), ("role", .string role),
     ("reading", (input.map observation).getD .null)]

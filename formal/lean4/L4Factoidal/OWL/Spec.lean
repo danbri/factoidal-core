@@ -2,12 +2,16 @@
 Independent OWL 2 definitions, second edition (11 December 2012).
 
 * StructuralSpec describes syntax trees, ontology sets and imports.
+* OntologyDocuments models the shared 2009 and 2012 publication and
+  versioning conventions and the document identity rule for redirects.
 * StructuralEquivalence gives recursive UML identities.
 * StructuralArity checks multiplicities at every structural node.
 * DLImports combines source, typing and global restrictions for each
   resolved imports closure. See Struct.DL.Family.Conditions.
 * TypingExtension characterises exactly when adding declarations
   suffices for §5.8.1, independently of the remaining DL conditions.
+* FamilySyntax separates requirements inherited from the importer's
+  closure from the conditions to verify at each imported source.
 * DirectSemantics interprets structural objects over arbitrary domains.
 * DirectTestInputs relates normative test documents to reasoning tasks.
 * DirectConsistencyReduction relates consistency tests to entailment
@@ -269,9 +273,11 @@ Recommendations. Import this module to use them without importing a
 parser, document representation, proof search, API or test scorer.
 -/
 import L4Factoidal.OWL.StructuralSpec
+import L4Factoidal.OWL.OntologyDocuments
 import L4Factoidal.OWL.StructuralArity
 import L4Factoidal.OWL.DLImports
 import L4Factoidal.OWL.TypingExtension
+import L4Factoidal.OWL.FamilySyntax
 import L4Factoidal.OWL.DirectSemantics
 import L4Factoidal.OWL.DirectConsequences
 import L4Factoidal.OWL.DirectBooleanClasses

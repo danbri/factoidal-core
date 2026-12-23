@@ -34,7 +34,9 @@ private theorem exists_images {α β : Type} (f : α → β) (xs : List α) (P :
   · rintro ⟨x,h,ok⟩
     exact ⟨_,⟨x,h,rfl⟩,ok⟩
 
-private def rangeTypes : DataRange → List WfIri
+/-- All datatype occurrences in a data range, including the types of
+enumerated literals and of literals in facet restrictions. -/
+def rangeTypes : DataRange → List WfIri
   | .datatype t => [t]
   | .intersection rs | .union rs => rs.flatMap fun r => rangeTypes r
   | .complement r => rangeTypes r
@@ -46,7 +48,7 @@ private theorem range_iff (r : DataRange) (i : WfIri) :
       ∃ s, (rangeView r).children s ∧ Datatype.inRange (rangeId s) i :=
   contains_iff rangeView (Datatype.rangeLabel i) r
 
-private theorem mem_range (r : DataRange) (i : WfIri) :
+theorem mem_range (r : DataRange) (i : WfIri) :
     i ∈ rangeTypes r ↔ Datatype.inRange (rangeId r) i := by
   induction r using rangeTypes.induct <;> rw [range_iff] <;>
     simp only [rangeTypes,rangeView,Datatype.rangeLabel,members,exists_images,List.not_mem_nil,
@@ -135,5 +137,6 @@ theorem datatypes_iff (a : Axiom) (i : WfIri) :
       mem_value,mem_annotation,false_or]
   split <;> simp_all
 
+#print axioms mem_range
 #print axioms datatypes_iff
 end L4Factoidal.OWL.TypingCheck

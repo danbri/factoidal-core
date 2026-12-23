@@ -50,9 +50,10 @@ def roleName : Profiles.Identification.Purpose → String
 
 structure Observation where
   route : String
-  result : Except String (Nat × Ontology)
+  result : Except String (Nat × OwlScopeReport.Reading)
 
-def Observation.logical (o : Observation) := o.result.toOption.map Prod.snd
+def Observation.reading (o : Observation) := o.result.toOption.map Prod.snd
+def Observation.logical (o : Observation) := o.reading.map (·.logical)
 
 def Observation.json (o : Observation) (c : OwlProbe.Case) (role : String) : Json :=
   .object [("id",.string c.id), ("iri",.string c.iri), ("role",.string role),
@@ -63,20 +64,20 @@ def Observation.json (o : Observation) (c : OwlProbe.Case) (role : String) : Jso
 
 /-- The Table 5 comparison checks the same document keys and graphs. -/
 private def fromWrappers (imports : List OwlProbe.ImportDoc) (c : OwlProbe.Case) (g : Graph) :
-    Except String (Nat × Ontology) := do
+    Except String (Nat × OwlScopeReport.Reading) := do
   let family ← OwlFamilyInputs.prepare imports c g
   let limit := family.documents.length + family.unavailable.length
   -- Include fuel counts (subject, IRI) pairs. The catalogue is small.
   match read family.retrieval ⟨limit, 256⟩ family.start with
   | .error why => throw (reprStr why)
-  | .ok out => return (out.keys.length,out.logical)
+  | .ok out => return (out.keys.length,OwlScopeReport.resolved out)
 
 /-- Reuse the checked standalone observation when there is no import
 predicate. A listed wrapper alone cannot trigger a retrieval. -/
 def observe (imports : List OwlProbe.ImportDoc) (c : OwlProbe.Case) (g : Graph)
     (standalone : Option Ontology) : Observation :=
   if OwlFamilyInputs.importsGraph g then ⟨"imports",fromWrappers imports c g⟩
-  else ⟨"standalone",match standalone with
+  else ⟨"standalone",match standalone.bind OwlScopeReport.standalone with
     | some doc => .ok (1,doc)
     | none => .error "standalone mapping unavailable"⟩
 
@@ -510,7 +511,7 @@ def review : IO Unit := do
   let mut rows := #[]
   for (c,role,job) in jobs do
     let row := job.get
-    OwlScopeReport.emit c "RDFXML" role row.family.logical
+    OwlScopeReport.emit c "RDFXML" role row.family.reading
     IO.println s!"FAMILY-UNIT {(row.family.json c role).toString}"
     IO.println s!"MAPPING-UNIT {row.json.toString}"
     if let some pair := alignment c role row then
