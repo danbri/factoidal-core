@@ -70,6 +70,10 @@ itself a counterexample for several diagonal conditions.
 -/
 
 private def witness : Nat → Nat → Point × Point × Point
+  | 9, 34 => (40, 46, 47)
+  | 9, 35 => (42, 46, 47)
+  | 11, 34 => (40, 46, 0)
+  | 11, 35 => (42, 46, 0)
   | 9, 32 => (25,25,26)
   | 11, 32 => (25,26,0)
   | 11, 33 => (33,61,0)

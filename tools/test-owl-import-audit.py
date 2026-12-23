@@ -19,9 +19,9 @@ class ImportComparison(unittest.TestCase):
 
     def test_three_selections(self):
         counts = self.audit()
-        for mode, matches, conflicts in [('rootOnly', 508, 34), ('withSupport', 510, 32), ('selected', 511, 31)]:
-            self.assertEqual(counts[mode]['all'], dict(covered=matches, disagreements=conflicts, unknown=157))
-        self.assertEqual(counts['selected']['approved'], dict(covered=376, disagreements=20, unknown=104))
+        for mode, matches, conflicts in [('rootOnly', 509, 35), ('withSupport', 511, 33), ('selected', 512, 32)]:
+            self.assertEqual(counts[mode]['all'], dict(covered=matches, disagreements=conflicts, unknown=155))
+        self.assertEqual(counts['selected']['approved'], dict(covered=377, disagreements=21, unknown=102))
         for key in ('first', 'chains'):
             header, *rows = getattr(self, key).splitlines()
             self.assertEqual(self.audit(**{key: '\n'.join([header, *reversed(rows)])}), counts)

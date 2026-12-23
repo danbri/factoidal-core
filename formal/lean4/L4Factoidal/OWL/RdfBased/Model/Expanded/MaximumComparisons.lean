@@ -18,7 +18,7 @@ variable {M : Family} (n : Numbers M)
 set_option maxHeartbeats 1200000
 
 /-- Finite certificate.
-Says: each comparison mask fits in 67 rows of 67 bits.
+Says: each comparison mask fits in 69 rows of 69 bits.
 Does not say: the resource domain is finite. -/
 theorem fit (u : Layout) (p : Pred) : fixedPart u p >>> area = 0 := by
   revert p

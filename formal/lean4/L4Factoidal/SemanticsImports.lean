@@ -132,6 +132,7 @@ run_cmd do
     `L4Factoidal.OWL.DirectComplementCover,
     `L4Factoidal.OWL.DirectDisjointFillers,
     `L4Factoidal.OWL.DirectGroupLaws,
+    `L4Factoidal.OWL.DirectDisjointData,
     `L4Factoidal.OWL.DirectDomainBound,
     `L4Factoidal.OWL.DirectFiniteInclusion,
     `L4Factoidal.OWL.DirectProductCardinality,

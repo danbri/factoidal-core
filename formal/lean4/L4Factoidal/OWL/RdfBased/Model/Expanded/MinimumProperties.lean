@@ -39,15 +39,16 @@ private theorem repeated {i : RDF.Interp} (r : RelationTables i)
 private theorem full (x y : U M) : (I).iext (prop 13) x y :=
   (Expanded.vocabulary lit false).properties.topObjectProperty.2 x y
 
-/-- The source changes from rdf:nil to the universal class. The
-unique source for each value guarantees inverse functionality on every class. -/
-private theorem dataKey (c : U M) : KeyCondition I c [prop 17] ↔ KeyCondition J c [prop 17] := by
+/-- The final entry of the data lists is inverse functional in both
+models. For cardinalities its source can depend on the selected number. -/
+private theorem dataKey (c : U M) {ps : List (U M)} (mem : prop 17 ∈ ps) :
+    KeyCondition I c ps ↔ KeyCondition J c ps := by
   apply iff_of_true
-  · apply SingletonProperty.key_of_inverse_functional (i := I) c List.mem_cons_self
+  · apply SingletonProperty.key_of_inverse_functional (i := I) c mem
     intro x y z a b
     exact (ClassList.singleSource lit (.inl rfl) a).trans
       (ClassList.singleSource lit (.inl rfl) b).symm
-  · apply SingletonProperty.key_of_inverse_functional (i := J) c List.mem_cons_self
+  · apply SingletonProperty.key_of_inverse_functional (i := J) c mem
     intro x y z a b
     exact MaximumRole.number_inverse n a b
 
@@ -75,6 +76,25 @@ private theorem blocked (q : U M) (pre : List (U M)) :
     obtain ⟨z,_,last⟩ := (PropertyPath.append J pre _ x y).mp path
     exact (ClassList.noTerminalPath lit z y last).elim
 
+/-- In the cardinality models the last step starts at a class. None
+of these class representatives belongs to the range of the preceding
+data property. This also covers the model with two different sources. -/
+private theorem dataBlocked (q : U M) (pre : List (U M)) :
+    (∀ x y, PropertyPath I (pre ++ [prop 35,prop 17]) x y → (I).iext q x y) ↔
+    ∀ x y, PropertyPath J (pre ++ [prop 35,prop 17]) x y → (J).iext q x y := by
+  apply iff_of_true
+  · intro x y path
+    obtain ⟨z,_,last⟩ := (PropertyPath.append I pre _ x y).mp path
+    exact (ClassList.noDataPath lit z y last).elim
+  · intro x y path
+    obtain ⟨z,_,last⟩ := (PropertyPath.append J pre _ x y).mp path
+    obtain ⟨u,firstStep,lastStep⟩ := (PropertyPath.two J _ _ _ _).mp last
+    obtain ⟨a,rfl,_,_⟩ := (MaximumRole.selected n u y).mp lastStep
+    have lv := ((data_right_link z _).mp
+      ((prop_edge lit 35 z (cls (MaximumRole.owner n a))).mp firstStep)).2
+    have outside : ∀ k : Kind, ¬ Mem (ext 2) (cc k) := by unfold Mem; decide +kernel
+    exact (outside (MaximumRole.owner n a) lv).elim
+
 theorem properties : PropertyTables J where
   chain q s ps read := by
     have prev := (ClassList.properties lit).chain q s ps (classRead n lit read)
@@ -89,6 +109,8 @@ theorem properties : PropertyTables J where
         (SingletonProperty.subproperty_iff (relations n lit) _ _))
     | @blocked _ pre _ _ =>
       exact prev.trans (and_congr_right fun _ => and_congr_right fun _ => blocked n lit q pre)
+    | @dataBlocked _ pre _ _ =>
+      exact prev.trans (and_congr_right fun _ => and_congr_right fun _ => dataBlocked n lit q pre)
     | untyped _ bad =>
       exact iff_of_false (fun hit => bad ((prev.mp hit).2.1)) (fun h => bad h.2.1)
   inverse := (MaximumRole.properties n lit).inverse
@@ -111,9 +133,10 @@ theorem properties : PropertyTables J where
         (PropertyList.key_iff (i := J) (rep.all.mpr (full lit)) c).symm
     | single hs =>
       rcases hs with ⟨_,rfl⟩ | ⟨_,rfl⟩
-      · exact dataKey n lit c
+      · exact dataKey n lit c List.mem_cons_self
       · exact singletonKey n lit c List.mem_cons_self
     | blocked _ _ => exact singletonKey n lit c (by simp)
+    | dataBlocked _ _ => exact dataKey n lit c (by simp)
     | untyped _ bad => exact (bad typed).elim
   negativeIndividual := (MaximumRole.properties n lit).negativeIndividual
   negativeIndividualWitness := (MaximumRole.properties n lit).negativeIndividualWitness

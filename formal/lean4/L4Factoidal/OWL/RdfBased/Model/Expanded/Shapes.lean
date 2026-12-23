@@ -57,6 +57,26 @@ theorem data_link (x y : U M) : edge 17 x y ↔ x = nil ∧ member 2 y := by
   rw [ordinary (by decide),mask,pinned x 45 (by decide)]
   rfl
 
+/-- Interpretation invariant.
+Says: the first data property has exactly one source and reaches all of LV.
+Does not say: the source denotes a literal value. -/
+theorem data_left_link (x y : U M) : edge 34 x y ↔ x = cls 15 ∧ member 2 y := by
+  have mask : ∀ i j, Rel (lo 34) i j ↔ i = cc 15 ∧ Mem (ext 2) j := by
+    unfold Rel Mem
+    decide +kernel
+  rw [ordinary (by decide),mask,pinned x (cc 15) (by decide)]
+  rfl
+
+/-- Interpretation invariant.
+Says: the second data property reaches LV from the singleton key cell.
+Does not say: another interpretation must reuse this cell as an individual. -/
+theorem data_right_link (x y : U M) : edge 35 x y ↔ x = cls 17 ∧ member 2 y := by
+  have mask : ∀ i j, Rel (lo 35) i j ↔ i = cc 17 ∧ Mem (ext 2) j := by
+    unfold Rel Mem
+    decide +kernel
+  rw [ordinary (by decide),mask,pinned x (cc 17) (by decide)]
+  rfl
+
 /-- This property relates rdf:nil only to itself. -/
 theorem self_pair (x y : U M) : edge 31 x y ↔ x = nil ∧ y = nil := by
   have mask : ∀ i j, Rel (lo 31) i j ↔ i = 45 ∧ j = 45 := by
@@ -66,24 +86,25 @@ theorem self_pair (x y : U M) : edge 31 x y ↔ x = nil ∧ y = nil := by
   rfl
 
 /-- Single-property chains select superproperties, including facets
-for the data chain. The two longer paths ending in rdf:type followed
-by the singleton property have no instances, so every property covers
-them. The additional cells are fixed points of this interpretation. -/
+for the data chain. The longer paths through rdf:type or two successive
+data properties have no instances, so every property covers them. -/
 theorem chain_link (x y : U M) :
     edge 18 x y ↔ (((x = prop 11 ∨ x = prop 13) ∧ y = nil) ∨
       (x = prop 13 ∧ (y = cls 6 ∨ y = cls 7))) ∨
       (Rel (lo 3) (pp 17) (tag x) ∧ y = cls 17) ∨
       (member 1 x ∧ (y = .base 55 ∨ y = .base 56)) ∨
-      (Rel (lo 3) (pp 31) (tag x) ∧ y = .base 57) := by
+      (Rel (lo 3) (pp 31) (tag x) ∧ y = .base 57) ∨
+      (member 1 x ∧ (y = .base 58 ∨ y = .base 59)) := by
   have mask : ∀ i j, Rel (lo 18) i j ↔ (((i = pp 11 ∨ i = pp 13) ∧ j = 45) ∨
       (i = pp 13 ∧ (j = cc 6 ∨ j = cc 7))) ∨ (Rel (lo 3) (pp 17) i ∧ j = cc 17) ∨
-      (Mem (ext 1) i ∧ (j = 55 ∨ j = 56)) ∨ (Rel (lo 3) (pp 31) i ∧ j = 57) := by
+      (Mem (ext 1) i ∧ (j = 55 ∨ j = 56)) ∨ (Rel (lo 3) (pp 31) i ∧ j = 57) ∨
+      (Mem (ext 1) i ∧ (j = 58 ∨ j = 59)) := by
     unfold Rel Mem
     decide +kernel
   rw [ordinary (by decide),mask,pinned x (pp 11) (by decide),pinned x (pp 13) (by decide),
     pinned y 45 (by decide),pinned y (cc 6) (by decide),pinned y (cc 7) (by decide),
     pinned y (cc 17) (by decide),pinned y 55 (by decide),pinned y 56 (by decide),
-    pinned y 57 (by decide)]
+    pinned y 57 (by decide),pinned y 58 (by decide),pinned y 59 (by decide)]
   rfl
 
 private theorem chain_basic (p s : U M) (h : s = nil ∨ s = cls 6 ∨ s = cls 7) :
@@ -102,21 +123,23 @@ theorem chain_at_nil (p : U M) : edge 18 p nil ↔ p = prop 11 ∨ p = prop 13 :
   rw [chain_basic p nil (.inl rfl),and_iff_left rfl]
   exact or_iff_left_of_imp (fun h => .inr h.1)
 
-/-- Each of the four additional keys contains an inverse-functional
+/-- Each of the six additional keys contains an inverse-functional
 property, so every class has these keys. Only small classes have the
 empty key or a key consisting solely of the universal property. -/
 theorem key_link (x y : U M) :
     edge 19 x y ↔ ((x = cls 5 ∨ x = cls 7 ∨ x = cls 8) ∧ (y = nil ∨ y = cls 6 ∨ y = cls 7)) ∨
-      (member 0 x ∧ (y = cls 17 ∨ y = .base 55 ∨ y = .base 56 ∨ y = .base 57)) := by
+      (member 0 x ∧ (y = cls 17 ∨ y = .base 55 ∨ y = .base 56 ∨ y = .base 57 ∨
+        y = .base 58 ∨ y = .base 59)) := by
   have mask : ∀ i j, Rel (lo 19) i j ↔
       ((i = cc 5 ∨ i = cc 7 ∨ i = cc 8) ∧ (j = 45 ∨ j = cc 6 ∨ j = cc 7)) ∨
-      (Mem (ext 0) i ∧ (j = cc 17 ∨ j = 55 ∨ j = 56 ∨ j = 57)) := by
+      (Mem (ext 0) i ∧ (j = cc 17 ∨ j = 55 ∨ j = 56 ∨ j = 57 ∨ j = 58 ∨ j = 59)) := by
     unfold Rel Mem
     decide +kernel
   rw [ordinary (by decide),mask,pinned x (cc 5) (by decide),pinned x (cc 7) (by decide),
     pinned x (cc 8) (by decide),pinned y 45 (by decide),pinned y (cc 6) (by decide),
     pinned y (cc 7) (by decide),pinned y (cc 17) (by decide),pinned y 55 (by decide),
-    pinned y 56 (by decide),pinned y 57 (by decide)]
+    pinned y 56 (by decide),pinned y 57 (by decide),pinned y 58 (by decide),
+    pinned y 59 (by decide)]
   rfl
 
 theorem all_members (x : U M) : member 4 x :=
@@ -211,6 +234,8 @@ theorem key_class (z : U M) :
 #print axioms empty_link
 #print axioms full_link
 #print axioms data_link
+#print axioms data_left_link
+#print axioms data_right_link
 #print axioms self_pair
 #print axioms chain_link
 #print axioms key_link

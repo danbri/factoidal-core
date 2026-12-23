@@ -93,7 +93,7 @@ private theorem no_inverse (p q : Property) (d : varied (index p))
     (inv : ∀ x y : U M, extension k (property p) x y ↔ extension k (property q) y x) : False := by
   have cert : ∀ i j : Pred, varied i →
       let eq := fun x y => Rel (fixedPart k i) x y ↔ Rel (fixedPart k j) y x
-      eq 60 29 → eq 66 65 → eq (cc (source k)) 24 → eq 44 24 → eq 59 66 → eq 25 25 → False := by
+      eq 60 29 → eq 68 67 → eq (cc (source k)) 24 → eq 44 24 → eq 59 68 → eq 25 25 → False := by
     unfold Rel
     cases k <;> decide +kernel
   have atPair (x y : Point) := (on_sample k (M := M) p x y).symm.trans

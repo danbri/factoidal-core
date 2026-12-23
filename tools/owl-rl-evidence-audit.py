@@ -3,8 +3,9 @@
 
 The run with l4owl-probe profile-RL.rdf is optional. Its summary checks
 sample sizes and the number of matches by absence. It supplies no evidence
-for an individual answer. Only the three independently audited Lean replay
-tables contribute answers, under their respective graph or document assumptions.
+for an individual answer. The default uses the three single-document
+reviews. An explicit import mode adds the audited premise comparisons,
+only on tasks where the single-document readers excluded imports.
 This measures fixture coverage, not completeness of the RL/RDF rules.
 """
 import argparse
@@ -17,7 +18,8 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
-PLAIN = runpy.run_path(str(Path(__file__).with_name('owl-plain-audit.py')))
+IMPORTS = runpy.run_path(str(Path(__file__).with_name('owl-import-audit.py')))
+PLAIN = IMPORTS['BASE']
 APPLICABILITY = runpy.run_path(str(Path(__file__).with_name('owl-applicability-audit.py')))
 CATALOGUE = PLAIN['CATALOGUE']
 SLICE = 'profile-RL.rdf'
@@ -51,7 +53,7 @@ def inventory():
     return census, imports, eligibility, fields
 
 
-def evidence(census, imports, eligibility, rules, joint, plain):
+def evidence(census, imports, eligibility, rules, joint, plain, *, mode='single', tables=None):
     """Join on case IRI and task only after validating the entire catalogue."""
     documents = PLAIN['reconcile'](census, imports, plain, rules, joint)
     if documents['errors']:
@@ -64,6 +66,16 @@ def evidence(census, imports, eligibility, rules, joint, plain):
 
     def index(units):
         return {(u['iri'], u['type']): u for u in units}
+
+    comparisons = {}
+    if mode != 'single':
+        if mode not in IMPORTS['MODES']:
+            raise ValueError(f'Unknown premise selection {mode}')
+        if tables is None:
+            tables = [(IMPORTS['RESULTS'] / f'owl-rdf-{stem}.tsv').read_text(encoding='utf-8')
+                      for stem in ('imports', 'import-chains')]
+        exclusions = IMPORTS['excluded_tasks'](imports, joint)
+        comparisons = IMPORTS['validated_rows'](exclusions, *tables)
 
     left = index(combined['rules']['units'])
     right = index(combined['joint']['units'])
@@ -110,6 +122,12 @@ def evidence(census, imports, eligibility, rules, joint, plain):
                 row.update(outcome='match', source='+'.join(sources))
             else:
                 row.update(outcome='unknown')
+            if key in comparisons and comparisons[key][mode] != 'unknown':
+                if reader != 'import context' or row['outcome'] != 'unknown':
+                    raise ValueError(f'Import evidence overlaps single-document evidence for {key}')
+                verdict = comparisons[key][mode]
+                row.update(outcome='match' if verdict == IMPORTS['EXPECTED'][task] else 'disagreement',
+                           source=f'import:{mode}')
     keys = {(u['iri'], u['type']) for u in rows}
     if len(keys) != len(rows) or len(keys) != census['catalogues'][SLICE]['units']:
         raise ValueError('RL task inventory mismatch')
@@ -123,7 +141,8 @@ def score(rows):
                 eligible=sum(u['reader'] == 'eligible' for u in rows), matches=counts['match'],
                 exactOnly=sum(u['source'] == 'exact' for u in rows), disagreements=counts['disagreement'],
                 unknown=counts['unknown'], unpaired=counts['unpaired'], modelTasks=len(model),
-                jointlyModelled=sum(u['outcome'] == 'match' and u['source'] == 'joint' for u in model))
+                jointlyModelled=sum(u['outcome'] == 'match' and
+                                    (u['source'] == 'joint' or u['source'].startswith('import:')) for u in model))
 
 
 def probe_lines(census, fields, rows):
@@ -223,6 +242,8 @@ def main():
     parser.add_argument('--plain-table', type=Path, default=PLAIN['PLAIN'])
     parser.add_argument('--rdf-rule-table', type=Path, default=PLAIN['RULES'])
     parser.add_argument('--rdf-joint-table', type=Path, default=PLAIN['JOINT'])
+    parser.add_argument('--import-mode', choices=('single', *IMPORTS['MODES']), default='single',
+                        help='Single documents, roots only, all supplied graphs or the reachable selection')
     parser.add_argument('--probe-log', type=Path,
                         help='Single native closure run on profile-RL.rdf (- for stdin)')
     parser.add_argument('--tsv', type=Path, nargs='?', const=Path('-'),
@@ -235,7 +256,7 @@ def main():
     try:
         census, imports, eligibility, fields = inventory()
         rows = evidence(census, imports, eligibility, *(p.read_text(encoding='utf-8') for p in
-                        (args.rdf_rule_table, args.rdf_joint_table, args.plain_table)))
+                        (args.rdf_rule_table, args.rdf_joint_table, args.plain_table)), mode=args.import_mode)
         if args.probe_log:
             log = sys.stdin.read() if args.probe_log == Path('-') else args.probe_log.read_text(encoding='utf-8')
             check_probe(census, fields, rows, log)
@@ -248,13 +269,13 @@ def main():
         print(f'ERROR  {exc}', file=sys.stderr)
         return 1
     report = dict(cases=census['catalogues'][SLICE]['cases'], taskCases=len({u['iri'] for u in rows}),
-                  probeChecked=bool(args.probe_log),
+                  probeChecked=bool(args.probe_log), importMode=args.import_mode,
                   all=score(rows), approved=score([u for u in rows if u['status'] == 'Approved']))
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     elif args.tsv != Path('-'):
         print(f"OWL 2 RL-labelled fixtures  {report['cases']} cases, {len(rows)} reasoning tasks "
-              f"across {report['taskCases']} cases")
+              f"across {report['taskCases']} cases, import mode {args.import_mode}")
         for name in ('all', 'approved'):
             s = report[name]
             print(f"{name}  {s['applicable']} RDF-Based applicable, {s['excluded']} excluded, "

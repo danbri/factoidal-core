@@ -5,13 +5,14 @@ occur in several rows here. Counts must not be added across rows.
 
 | Question or check | Matches | Approved matches |
 | --- | ---: | ---: |
-| Experimental Direct DL probe | 410/411 | 350/350 |
+| Experimental Direct DL probe, previous run without budget hits | 410/411 | 350/350 |
+| Experimental Direct DL probe, latest run with budget hits | 408/411 | 348/350 |
 | Checked Direct DL API | 45/411 | 36/350 |
 | Direct answer evidence on every required syntax, with grammar assumptions | 390/411 | 338/350 |
 | Also require the modelled DL conditions and prefix checks | 339/411 | 301/350 |
-| RDF-Based graph projections | 499/699 | 373/500 |
-| Also use the four exact RDF/XML proofs | 503/699 | 374/500 |
-| Also use reachable supplied documents for four import cases | 511/699 | 376/500 |
+| RDF-Based graph projections | 500/699 | 374/500 |
+| Also use the four exact RDF/XML proofs | 504/699 | 375/500 |
+| Also use reachable supplied documents for four import cases | 512/699 | 377/500 |
 
 The experimental probe can match by failing to find a contradiction.
 The checked API leaves unsupported answers unknown. The proof reviews
@@ -123,22 +124,22 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261223-owl-qualified-and-existential-models.md#results) matches
-**499 of 699 tasks** on graph projections. Twenty-nine positive entailment expectations have
+The [RDF-Based review](20261223-owl-disjoint-data.md#results) matches
+**500 of 699 tasks** on graph projections. Thirty positive entailment expectations have
 countermodels under the formalised conditions. Two expected
-inconsistencies have models. The other 169 tasks are unresolved.
-Of 500 Approved tasks, 373 match, twenty disagree and 107 are unresolved.
+inconsistencies have models. The other 167 tasks are unresolved.
+Of 500 Approved tasks, 374 match, 21 disagree and 105 are unresolved.
 The [rules](20261222-owl-rdf-consequences.md) supply 119 entailments
 and 51 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
-adds 243 consistencies, fifteen negative entailments, 60 inconsistencies
+adds 244 consistencies, fifteen negative entailments, 60 inconsistencies
 and eleven positive entailments. Its parameters include external
 standards for XML, strings and IRIs.
 
 The [exact RDF/XML review](20261223-owl-unit-models.md#plain-literals)
 adds four positive entailments for the original documents, including
-one Approved case. Counting those gives **503 of 699**, with 31
-disagreements and 165 unknowns. Of 500 Approved tasks, 374 match,
-20 disagree and 106 remain unknown. The projected graphs do not preserve
+one Approved case. Counting those gives **504 of 699**, with 32
+disagreements and 163 unknowns. Of 500 Approved tasks, 375 match,
+21 disagree and 104 remain unknown. The projected graphs do not preserve
 the distinction between plain strings and typed `xsd:string` literals.
 
 The [separate import comparison](20261223-owl-imports-and-complements.md)
@@ -146,14 +147,20 @@ shows why the reader exclusion matters. In `WebOnt-imports-011` the
 root with its import statement is consistent and has a countermodel
 to the expected entailment. Supplying the auxiliary graph also gives
 a consistent premise and now proves the conclusion. Including these
-two results with that explicit choice brings the total to **505/699**,
-including **376/500 Approved**.
+two results with that explicit choice brings the total to **506/699**,
+including **377/500 Approved**.
 
 The [import chain review](20261223-owl-import-chains.md) adds six
 Proposed tasks to that comparison. Including exactly the supplied
-graphs reachable from each root gives **511/699**, 31 disagreements
-and 157 unknowns. The Approved result stays at **376/500**. The
+graphs reachable from each root gives **512/699**, 32 disagreements
+and 155 unknowns. The Approved result stays at **377/500**. The
 single-document score remains separate.
+
+The [disjoint data property comparison](20261223-owl-disjoint-data.md)
+uses the same three source names under Direct Semantics, RDF-Based
+Semantics and the published RL/RDF rules. All three force unequal
+sources. The RDF-Based group conclusion additionally needs a list,
+and the rules allow a model without explicit difference statements.
 
 The [qualified maximum comparison](20261223-owl-qualified-and-existential-models.md)
 proves the Direct consequence of `New-Feature-ObjectQCR-002` for
@@ -196,9 +203,9 @@ an [integer range](20261223-owl-integer-range.md),
 [a universal restriction without a successor](20261223-owl-qualified-and-existential-models.md#an-approved-negative-test),
 [an existential restriction and an ontology header](20261223-owl-qualified-and-existential-models.md#two-proposed-negative-tests)
 and [subclasses of an exact restriction](20261223-owl-unit-models.md).
-The [strict RDF-Based audit of graph projections](20261223-owl-qualified-and-existential-models.md#results)
-finds matching answers with all required model evidence for **499 of
-699 tasks**, including 373 of the 500 Approved tasks. It fails while
+The [strict RDF-Based audit of graph projections](20261223-owl-disjoint-data.md#results)
+finds matching answers with all required model evidence for **500 of
+699 tasks**, including 374 of the 500 Approved tasks. It fails while
 any obligation is outstanding. The separate review with substitute
 datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
@@ -280,7 +287,7 @@ arbitrary datatype maps and 30 require specific datatype laws. These
 tasks overlap the RDF/XML sample. Adding scores across the two readers
 would double count cases and conceal disagreements between readers.
 
-The experimental DL probe matched 410/411 and 350/350 Approved. Among
+The recorded experimental DL probe matched 410/411 and 350/350 Approved. Among
 the Approved matches, 178 consistency or negative results did not require
 a model. Across all 711 tasks, 79 of 131 results decided by refutation
 had checked certificates. The remaining 52 were unchecked. An earlier
@@ -292,6 +299,17 @@ scores and the 178 gaps. Across 711 tasks the experimental run matched
 697, disagreed on 13 and skipped one, with no closure budget hits.
 The checked API again returned 45 correct answers, no wrong answers
 and 366 unknowns on Direct DL.
+
+A further [full run](test-results/owl-probe-20261223.json) alongside
+the [disjoint property proofs](20261223-owl-disjoint-data.md)
+matched 408/411 Direct DL tasks and 348/350 Approved, with the same
+3,000 ms refutation and default 30,000 ms closure limits. There were
+six closure budget hits and no parse failures across the 711 tasks.
+The two additional misses were Approved consistency tests
+`WebOnt-miscellaneous-001` and `-002`. The engine withheld both
+absence verdicts. Of the remaining Approved matches, 176 were still
+by absence. The checked Direct API remained at 45 correct, zero wrong
+and 366 unknown. The older results above remain separate.
 
 [WebOnt-description-logic-909](20261214-owl-direct-909.md) is the one
 Direct DL disagreement in both the recorded experimental run and the
@@ -350,7 +368,29 @@ python3 ../../tools/test-owl-catalogue-audit.py -v
 python3 ../../tools/check-owl-compatibility.py --output-dir /tmp/owl-report --jobs 2
 ```
 
-The compatibility command returns nonzero. I used two jobs on a shared
+The compatibility command returns nonzero. The [23 December run](test-results/owl-probe-20261223.json)
+used `--jobs 1` alongside the Lean rebuild. Across all 711 tasks the
+experimental engine matched 695, failed 15 and skipped one. The
+extended RL closure matched 560, failed 150 and skipped one. The
+experimental DL, whole-catalogue RL and RDF-Based diagnostics reported
+six, one and four closure budget hits respectively. The regression gate
+failed. No threshold or default has been changed.
+
+The three affected DL cases were also run with a longer per-closure
+budget. All four selected tasks matched, with zero budget hits and zero
+parse failures. The two Approved matches still rely on absence of a
+refutation. These results have not been substituted into the full run.
+From `formal/lean4` the diagnostic command is
+
+```sh
+.lake/build/bin/l4owl-probe --cap-ms 300000 --dl --refute-ms 3000 \
+  --case WebOnt-miscellaneous-001 --case WebOnt-miscellaneous-002 \
+  --case WebOnt-miscellaneous-011 all.rdf
+```
+
+### Earlier measurements
+
+The [22 December run](test-results/owl-probe-20261222.json) used two jobs on a shared
 four-core machine. I reprocessed the complete native logs with the
 updated diagnostic reporting code. The scores and counters in the JSON
 are from one run, with a 30-second closure limit. The full closure
@@ -391,7 +431,7 @@ probe=.lake/build/bin/l4owl-probe
 
 * Classify the 36 RDF-Based tasks without evidence on parsed
   resource inputs. There are 25 consistency, nine positive entailment
-  and two negative entailment tasks. Keep the 94 non-resource input
+  and two negative entailment tasks. Keep the 92 non-resource input
   diagnoses on graph projections,
   26 missing normative RDF/XML inputs, twelve import contexts and
   one premise parse failure separate.

@@ -47,12 +47,12 @@ class RLEvidence(unittest.TestCase):
         self.assertEqual(represented, {i for i, c in cases.items() if c['units']})
         self.assertEqual(len(self.by_key), 126)
         self.assertEqual(audit['score'](self.rows), dict(
-            tasks=126, applicable=122, excluded=4, eligible=115, matches=102, exactOnly=1,
-            disagreements=6, unknown=14, unpaired=0, modelTasks=80, jointlyModelled=72))
+            tasks=126, applicable=122, excluded=4, eligible=115, matches=103, exactOnly=1,
+            disagreements=7, unknown=12, unpaired=0, modelTasks=80, jointlyModelled=73))
         approved = [u for u in self.rows if u['status'] == 'Approved']
         self.assertEqual(audit['score'](approved), dict(
-            tasks=102, applicable=98, excluded=4, eligible=93, matches=85, exactOnly=1,
-            disagreements=6, unknown=7, unpaired=0, modelTasks=58, jointlyModelled=56))
+            tasks=102, applicable=98, excluded=4, eligible=93, matches=86, exactOnly=1,
+            disagreements=7, unknown=5, unpaired=0, modelTasks=58, jointlyModelled=57))
         self.assertEqual(sum(u['approvedSample'] for u in self.rows), 98)
         self.assertEqual({k for k, u in self.by_key.items() if u['outcome'] == 'excluded'},
                          {(c, t) for c in ('WebOnt-I4.6-005-Direct', 'WebOnt-equivalentClass-008-Direct')
@@ -122,6 +122,38 @@ class RLEvidence(unittest.TestCase):
         self.assertEqual(approved['matches'], baseline['matches'] - 3)
         self.assertEqual(approved['jointlyModelled'], baseline['jointlyModelled'] - 2)
         self.assertEqual(approved['unpaired'], baseline['unpaired'] + 2)
+
+    def test_import_options_and_model_coverage(self):
+        for mode in audit['IMPORTS']['MODES']:
+            with self.subTest(mode=mode):
+                rows = self.replay(mode=mode)
+                changes = [u for u in rows if u != self.by_key[u['id'], u['type']]]
+                self.assertEqual([(u['id'], u['type'], u['reader'], u['source']) for u in changes],
+                                 [('WebOnt-imports-011', t, 'import context', f'import:{mode}')
+                                  for t in (CONSISTENCY, POSITIVE)])
+                self.assertEqual(changes[0]['outcome'], 'match')
+                self.assertEqual(changes[1]['outcome'], 'disagreement' if mode == 'rootOnly' else 'match')
+                sample = [u for u in rows if u['approvedSample']]
+                models = [u for u in sample if u['type'] in audit['MODEL_TASKS']]
+                self.assertEqual(len(models), 58)
+                self.assertTrue(all(u['outcome'] == 'match' and not u['missingModel'] for u in models))
+                score = audit['score'](sample)
+                self.assertEqual(score['jointlyModelled'], len(models))
+                self.assertEqual(score['matches'], 87 if mode == 'rootOnly' else 88)
+                self.assertEqual(score['eligible'], 93)
+        with self.assertRaisesRegex(ValueError, 'Unknown premise'):
+            self.replay(mode='all')
+
+    def test_import_witness_and_identity_checked_before_slicing(self):
+        first, chains = [(audit['IMPORTS']['RESULTS'] / f'owl-rdf-{stem}.tsv').read_text(encoding='utf-8')
+                         for stem in ('imports', 'import-chains')]
+        bad = change(first, 'WebOnt-imports-011', CONSISTENCY, withSupport='unknown')
+        with self.assertRaisesRegex(ValueError, 'consistency witness'):
+            self.replay(mode='selected', tables=(bad, chains))
+        # This Proposed case is outside the RL slice.
+        bad = change(chains, 'WebOnt-imports-002', NEGATIVE, status='Approved')
+        with self.assertRaisesRegex(ValueError, 'mislabelled'):
+            self.replay(mode='selected', tables=(first, bad))
 
     def test_overlap_gives_one_match(self):
         rows = self.replay(joint=change(self.inputs['joint'], 'chain2trans1', POSITIVE,

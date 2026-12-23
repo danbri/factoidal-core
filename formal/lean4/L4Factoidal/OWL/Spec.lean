@@ -70,6 +70,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   relate class complements, distinct successors and bounds on the domain.
 * DirectGroupLaws gives complement and DifferentIndividuals entailments
   from disjoint groups under both editions of Direct Semantics.
+  DirectDisjointData derives DifferentIndividuals from a group of
+  disjoint data properties whose assertions share a data value.
 * DirectFiniteInclusion proves inclusion by finite cardinality.
 * DirectProductCardinality and DirectProductModel count disjoint fibres
   over a finite set and exhibit interpretations realising the product.
@@ -354,6 +356,7 @@ import L4Factoidal.OWL.DirectWitnessTransfer
 import L4Factoidal.OWL.DirectComplementCover
 import L4Factoidal.OWL.DirectDisjointFillers
 import L4Factoidal.OWL.DirectGroupLaws
+import L4Factoidal.OWL.DirectDisjointData
 import L4Factoidal.OWL.DirectDomainBound
 import L4Factoidal.OWL.DirectFiniteInclusion
 import L4Factoidal.OWL.DirectProductCardinality

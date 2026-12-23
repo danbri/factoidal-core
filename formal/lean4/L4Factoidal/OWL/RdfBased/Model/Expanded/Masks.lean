@@ -12,7 +12,7 @@ import L4Factoidal.OWL.RdfBased.Model.TableEdges
 namespace L4Factoidal.OWL.RdfBased.Model.Expanded
 
 /-- The four points which can have more than one preimage. -/
-def dup (i : Point) : Bool := decide (i = 14 ∨ i = 41 ∨ i = 46 ∨ i = 64)
+def dup (i : Point) : Bool := decide (i = 14 ∨ i = 41 ∨ i = 46 ∨ i = 66)
 
 /-- Entries of the sample which need not hold between arbitrary
 preimages. These concern identity, typing, inclusion and equivalence. -/
@@ -26,7 +26,7 @@ def Removed (p : Pred) (x y : Point) : Prop :=
 private def cell (x y : Point) : Nat := 2 ^ (x.val * width + y.val)
 
 private def diag : Nat :=
-  cell 14 14 ||| (cell 41 41 ||| (cell 46 46 ||| cell 64 64))
+  cell 14 14 ||| (cell 41 41 ||| (cell 46 46 ||| cell 66 66))
 
 private def whenTrue (a : Prop) [Decidable a] (mask : Nat) := if a then mask else 0
 

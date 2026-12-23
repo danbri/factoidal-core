@@ -22,19 +22,19 @@ inductive Node where
   | number (n : Nat)
   | xml (n : Nat)
   | string (n : Nat)
-  | dummy (n : Fin 9)
+  | dummy (n : Fin 11)
   | spare (n : Fin 3)
-  | neg (a : Node) (p : Fin 34) (b : Node) (value : Bool)
+  | neg (a : Node) (p : Fin 36) (b : Node) (value : Bool)
   deriving DecidableEq
 
-/-- Distinguished resources for all 67 points of the finite diagram. -/
+/-- Distinguished resources for all 69 points of the finite diagram. -/
 def embed (i : Point) : Node :=
   if h : i.val < 46 then .fixed ⟨i.val,h⟩
   else if i.val < 49 then .number (i.val - 46)
   else if i.val < 52 then .xml (i.val - 49)
   else if i.val < 55 then .string (i.val - 52)
-  else if h : i.val < 64 then .dummy ⟨i.val - 55,by omega⟩
-  else .spare ⟨i.val - 64,by omega⟩
+  else if h : i.val < 66 then .dummy ⟨i.val - 55,by omega⟩
+  else .spare ⟨i.val - 66,by omega⟩
 
 /-- The default representative. This map can identify distinct resources. -/
 def point : Node → Point
@@ -43,8 +43,8 @@ def point : Node → Point
   | .xml n => ⟨49 + n % 3, by omega⟩
   | .string n => ⟨52 + n % 3, by omega⟩
   | .dummy i => ⟨55 + i.val, by omega⟩
-  | .spare i => ⟨64 + i.val, by omega⟩
-  | .neg .. => 64
+  | .spare i => ⟨66 + i.val, by omega⟩
+  | .neg .. => 66
 
 /-- Each three-point block is identified by its first point. Every
 fixed or dummy resource occupies its own singleton block. -/
@@ -53,8 +53,8 @@ def Block (i : Point) : Point :=
   else if i.val < 49 then 46
   else if i.val < 52 then 49
   else if i.val < 55 then 52
-  else if i.val < 64 then i
-  else 64
+  else if i.val < 66 then i
+  else 66
 
 @[simp] theorem point_embed (i : Point) : point (embed i) = i := by
   revert i
@@ -118,7 +118,7 @@ private def slot (a : Node) (j : Fin 3) : Point :=
   | .xml _ => ⟨49 + j.val, by omega⟩
   | .string _ => ⟨52 + j.val, by omega⟩
   | .dummy i => ⟨55 + i.val, by omega⟩
-  | .spare _ | .neg .. => ⟨64 + j.val, by omega⟩
+  | .spare _ | .neg .. => ⟨66 + j.val, by omega⟩
 
 private theorem number_block (j : Fin 3) : Block ⟨46 + j.val,by omega⟩ = 46 := by
   revert j
@@ -132,7 +132,7 @@ private theorem string_block (j : Fin 3) : Block ⟨52 + j.val,by omega⟩ = 52 
   revert j
   decide +kernel
 
-private theorem spare_block (j : Fin 3) : Block ⟨64 + j.val,by omega⟩ = 64 := by
+private theorem spare_block (j : Fin 3) : Block ⟨66 + j.val,by omega⟩ = 66 := by
   revert j
   decide +kernel
 
@@ -148,15 +148,15 @@ private theorem spare_block (j : Fin 3) : Block ⟨64 + j.val,by omega⟩ = 64 :
 @[simp] theorem block_string (n : Nat) : Block (point (.string n)) = 52 :=
   string_block ⟨n%3,by omega⟩
 
-@[simp] theorem block_dummy (i : Fin 9) :
+@[simp] theorem block_dummy (i : Fin 11) :
     Block (point (.dummy i)) = ⟨55 + i.val,by omega⟩ := by
   revert i
   decide +kernel
 
-@[simp] theorem block_spare (i : Fin 3) : Block (point (.spare i)) = 64 := spare_block i
+@[simp] theorem block_spare (i : Fin 3) : Block (point (.spare i)) = 66 := spare_block i
 
-@[simp] theorem block_neg (a : Node) (p : Fin 34) (b : Node) (v : Bool) :
-    Block (point (.neg a p b v)) = 64 := rfl
+@[simp] theorem block_neg (a : Node) (p : Fin 36) (b : Node) (v : Bool) :
+    Block (point (.neg a p b v)) = 66 := rfl
 
 private theorem slot_block (a : Node) (j : Fin 3) :
     Block (slot a j) = Block (point a) := by

@@ -3797,6 +3797,17 @@ they do not prove native file I/O, host obedience, installed interaction, audio
 output or frame cadence. The linked-engine and platform gates remain separately
 recorded in [the reconciliation PR](https://github.com/danbri/factoidal-core/pull/1437).
 
+## OWL disjoint data properties (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [DS.group_data_different](../formal/lean4/L4Factoidal/OWL/DirectDisjointData.lean) | OWL 2 Direct Semantics Tables 7 and 10, both editions | Distinct disjoint data properties linking their sources to one value imply DifferentIndividuals. The chosen assertions may use different literal spellings. |
+| [DataGroupModelCheck.refutation](../formal/lean4/L4Factoidal/OWL/RdfBased/DataGroupModel.lean) | OWL 2 RDF-Based Semantics Table 5.10 and §§4.4–4.5 | A successful check gives a premise model and a missing first item witness for every pair of preimages under the joint map assumptions. |
+| [RL.FO.Rules.disjoint_sources](../formal/lean4/L4Factoidal/OWL/RLConsequence.lean) | OWL 2 Profiles §4.3 Tables 4 and 5 | Given a group list and equal targets, no two corresponding sources can be related by owl:sameAs. |
+| [RL.FO.DataGroupTests](../formal/lean4/L4Factoidal/OWL/RLDataGroupTests.lean) | OWL 2 Profiles §4.3 Tables 3–9 | A model of the published rules, also satisfying the optional RDF axioms, refutes both the AllDifferent graph and one explicit difference triple. |
+
+The [three readings](20261223-owl-disjoint-data.md) use the same catalogue case.
+
 ## OWL qualified maxima and existential witnesses (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

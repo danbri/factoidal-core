@@ -1,5 +1,5 @@
 /-
-The collection interpretation uses twenty-two resources for list cells.
+The collection interpretation uses twenty-four resources for list cells.
 This description of their first and rest links is checked against the
 actual masks. It gives no bound on the sequences in the specification.
 -/
@@ -30,6 +30,8 @@ def contents (i : Point) : List Point :=
   | 55 => [pp 17,pp 0,pp 31]
   | 56 => [pp 0,pp 31]
   | 57 => [pp 31]
+  | 58 => [pp 34,pp 35,pp 17]
+  | 59 => [pp 35,pp 17]
   | _ => if position i then List.replicate (40 - i.val) 29 else []
 
 def next (i : Point) : Point :=
@@ -50,6 +52,8 @@ def next (i : Point) : Point :=
   | 44 => 40
   | 55 => 56
   | 56 => 57
+  | 58 => 59
+  | 59 => 42
   | _ => 45
 
 theorem head_mask : ∀ i j, Rel (lo 25) i j ↔ (contents i).head? = some j := by
@@ -78,7 +82,8 @@ theorem disjoint_mask : ∀ i j, Rel (lo 29) i j ↔
   decide +kernel
 
 theorem members_mask : ∀ i j, Rel (lo 30) i j ↔
-    (i = pp 24 ∧ (j = 45 ∨ j = cc 7 ∨ j = cc 17 ∨ j = 55 ∨ j = 56 ∨ j = 57)) ∨
+    (i = pp 24 ∧ (j = 45 ∨ j = cc 7 ∨ j = cc 17 ∨ j = 55 ∨ j = 56 ∨ j = 57 ∨
+      j = 58 ∨ j = 59)) ∨
     (i = cc 4 ∧ (j = 45 ∨ j = cc 14 ∨ j = cc 15 ∨ j = cc 3 ∨ j = cc 18 ∨ j = cc 19)) ∨
     (i = 45 ∧ (j = cc 2 ∨ j = cc 4 ∨ j = cc 5 ∨ j = cc 8)) := by
   unfold Rel

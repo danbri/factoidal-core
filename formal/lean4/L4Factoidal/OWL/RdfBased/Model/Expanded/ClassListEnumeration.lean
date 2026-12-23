@@ -61,19 +61,21 @@ private theorem noEnumeration (z : U M) {xs : List (U M)} (has : cls 4 ∈ xs)
       cases e
   exact outside ((eq _).mp extra)
 
-/-- Every class containing the last property of the new list also
-contains the empty property, which occurs in none of its suffixes. -/
-private theorem noRoleEnumeration (z : U M) {xs : List (U M)} (has : prop 31 ∈ xs)
+/-- The two disjoint triples end in properties whose class memberships
+also hold for the empty property, absent from both lists and their suffixes. -/
+private theorem noRoleEnumeration (z : U M) {xs : List (U M)}
+    {k : Pred} (hk : k = 31 ∨ k = 17) (has : prop k ∈ xs)
     (outside : prop 24 ∉ xs) :
     ¬ (icext J z ((J).iIri RDFS.rdfsClass) ∧ ∀ y, icext J y z ↔ y ∈ xs) := by
   rintro ⟨hz,eq⟩
-  have hit := (eq (prop 31)).mpr has
+  have hit := (eq (prop k)).mpr has
   have extra : icext J (prop 24) z := by
-    rcases (ic lit _).mp hz with ⟨k,rfl⟩ | ⟨t,rfl⟩
-    · have cert : ∀ j : Kind, Mem (ext j) (pp 31) → Mem (ext j) (pp 24) := by
+    rcases (ic lit _).mp hz with ⟨c,rfl⟩ | ⟨t,rfl⟩
+    · have cert : ∀ j : Kind, ∀ p : Pred, p = 31 ∨ p = 17 →
+          Mem (ext j) (pp p) → Mem (ext j) (pp 24) := by
         unfold Mem
         decide +kernel
-      exact (classOf lit k _).mpr (cert k ((classOf lit k _).mp hit))
+      exact (classOf lit c _).mpr (cert c k hk ((classOf lit c _).mp hit))
     · obtain ⟨_,e,_⟩ := (icext_iff lit _ _).mp hit
       cases e
   exact outside ((eq _).mp extra)
@@ -144,11 +146,16 @@ theorem enumeration (z s : U M) (xs : List (U M)) (read : SeqIs J s xs) :
   | roleTriple | rolePair | roleLast =>
     exact iff_of_false (absent z _ (by intro h; cases h)
       (by rintro (h|h|h) <;> cases h))
-      (noRoleEnumeration lit z (by simp) (by simp +decide [prop]))
+      (noRoleEnumeration lit z (k := 31) (.inl rfl) (by simp) (by simp +decide [prop]))
+  | dataTriple | dataPair =>
+    exact iff_of_false (absent z _ (by intro h; cases h)
+      (by rintro (h|h|h) <;> cases h))
+      (noRoleEnumeration lit z (k := 17) (.inr rfl) (by simp) (by simp +decide [prop]))
   | individual h rep _ =>
     have ne : s ≠ nil := by rcases h with rfl | rfl | rfl <;> intro e <;> cases e
     rw [empty_link,singleton_iff lit z rep (by intro e; cases e)]
     simp only [ne,h,eq_self,and_false,false_or,and_true]
 
 #print axioms enumeration
+#print axioms noRoleEnumeration
 end L4Factoidal.OWL.RdfBased.Model.Expanded.ClassList

@@ -118,8 +118,13 @@ The model must contain the required sequence of subjects. The list of
 properties in the premise cannot supply that witness by itself.
 Sequence comprehension in informative Table 8.1 suffices. Neither
 catalogue task receives credit from this conditional theorem.
+The [subsequent model construction](20261223-owl-disjoint-data.md)
+proves consistency and refutes the full conclusion under the stated
+RDF-Based conditions.
 
 ## Results
+
+These are the counts at the two checkpoints below. See the [updated totals](20261223-owl-disjoint-data.md#results).
 
 Across these two checkpoints the [joint replay](test-results/owl-rdf-joint-models.tsv)
 changes five of the 699 answers. The four new matches are one Approved

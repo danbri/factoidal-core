@@ -283,10 +283,10 @@ private theorem tHigh (d : Bool) {x y : U M} (h : target n d x y) :
     rw [target] at h
     cases d
     · exact (by unfold Rel; decide +kernel :
-        ∀ j : Point, Rel (upperBound 21) 64 j) (tag y)
+        ∀ j : Point, Rel (upperBound 21) 66 j) (tag y)
     · obtain ⟨_,rfl,cond,_⟩ := h
       exact (by unfold Rel Mem; decide +kernel :
-        ∀ j : Point, Mem (ext 2) j → Rel (upperBound 22) 64 j) _ (cond rfl).2
+        ∀ j : Point, Mem (ext 2) j → Rel (upperBound 22) 66 j) _ (cond rfl).2
   | _ => exact large _ _ _ (below_at (includes _) _ h)
 
 private theorem tLow (d : Bool) {x y : U M}

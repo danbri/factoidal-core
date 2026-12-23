@@ -117,23 +117,25 @@ The [integer range countermodel](20261223-owl-integer-range.md) adds
 one Approved negative answer to those initial counts. The
 [qualified maximum model](20261223-owl-qualified-and-existential-models.md)
 adds an Approved consistency match and an Approved disagreement.
-The totals are **102/122** and **85/98 Approved**, with six disagreements,
-14 unknowns overall and seven Approved unknowns. The joint-map proofs
-now supply models for 56 of the 58 Approved consistency or negative
-answers. One of the initial 83 Approved matches required the original
-plain literal forms. The [separate import comparison](20261223-owl-imports-and-complements.md)
+The [disjoint data property model](20261223-owl-disjoint-data.md)
+adds one more of each. The totals are **103/122** and **86/98 Approved**,
+with seven disagreements, 12 unknowns overall and five Approved unknowns.
+The joint-map proofs supply models for 57 of the 58 Approved consistency
+or negative answers. One of the initial 83 Approved matches required the
+original plain literal forms. The [separate import comparison](20261223-owl-imports-and-complements.md)
 supplies a model and a positive entailment under an explicit two-graph
-premise. These two additional answers give **104/122** and **87/98
-Approved** under that choice. This covers 57 of the 58 model obligations.
+premise. These two additional answers give **105/122** and **88/98
+Approved** under that choice. This covers all 58 model obligations.
 [Following supplied links](20261223-owl-import-chains.md) selects
 that same premise for this example. The other three import examples
 add no RL-labelled tasks.
 
-The six disagreements are conditional countermodels
+The seven disagreements are conditional countermodels
 to expected positive entailments. Three require complement resources
 (`DisjointClasses-001`, `-003` and `New-Feature-ObjectQCR-002`),
-two require lists
-(`New-Feature-DisjointObjectProperties-002` and `WebOnt-I5.5-005`)
+three require lists
+(`New-Feature-DisjointObjectProperties-002`, `New-Feature-DisjointDataProperties-002`
+and `WebOnt-I5.5-005`)
 and one requires a restriction resource (`WebOnt-I5.26-010`).
 [Section 8](https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/#Comprehension_Conditions)
 is informative. The existence of a suitable resource is a separate
@@ -147,6 +149,10 @@ In `formal/lean4`, build `L4Factoidal.SemanticsImports`,
 Run `.lake/build/bin/l4owl-probe --owl-version 2012 profile-RL.rdf`
 and save the output. At the repository root run
 `python3 -I tools/owl-rl-evidence-audit.py --probe-log PATH`.
+The default keeps the single-document restriction. Use
+`--import-mode selected` to follow the supplied links,
+`--import-mode rootOnly` to take only the root documents or
+`--import-mode withSupport` to include every supplied document.
 The audit checks the native diagnostics independently of its evidence
 totals. Use `--tsv` for all rows and `--strict` to require a match for
 every applicable task. Strict still fails. The W3C gate compares the

@@ -1,5 +1,5 @@
 /-
-Finite certificates for binary relations on 67 points. The checks
+Finite certificates for binary relations on 69 points. The checks
 operate on natural numbers. Their conclusions concern pairs of points,
 independently of higher bits outside the represented square.
 -/
@@ -59,7 +59,7 @@ private theorem spread_hit (stride n : Nat) {bits i k : Nat}
     rw [eq,Nat.testBit_shiftLeft,Bool.and_eq_true,Nat.add_sub_cancel]
     exact ⟨decide_eq_true (by omega),ih (by omega)⟩
 
-/-- Two overlapping runs of 64 copies fill all 67 positions.
+/-- Two overlapping runs of 64 copies fill all 69 positions.
 The overlap is harmless because bitwise union is idempotent. -/
 private def stretch (stride bits : Nat) : Nat :=
   let run := spread stride 6 bits

@@ -100,7 +100,7 @@ private theorem target_high {x y : U M} (h : target k x y) :
     Rel (upperBound 21) (tag x) (tag y) := by
   cases x with
   | neg => exact (by unfold Rel; decide +kernel :
-      ∀ j : Point, Rel (upperBound 21) 64 j) (tag y)
+      ∀ j : Point, Rel (upperBound 21) 66 j) (tag y)
   | _ => exact large 21 _ _ (below_at (includes 21) _ h)
 
 private theorem target_low {x y : U M} (h : Rel (lo 21) (tag x) (tag y)) :

@@ -57,6 +57,14 @@ theorem Cell.ne_roleLast {s : U M} (h : Cell s) : s ≠ .base 57 := by
   rintro rfl
   exact (by decide +kernel : ¬ position 57) h
 
+theorem Cell.ne_dataTriple {s : U M} (h : Cell s) : s ≠ .base 58 := by
+  rintro rfl
+  exact (by decide +kernel : ¬ position 58) h
+
+theorem Cell.ne_dataPair {s : U M} (h : Cell s) : s ≠ .base 59 := by
+  rintro rfl
+  exact (by decide +kernel : ¬ position 59) h
+
 theorem first (s x : U M) :
     (J).iext ((J).iIri rdfFirst) s x ↔ (contents (tag s)).head? = some (tag x) := by
   change (I).iext (prop 25) s x ↔ _
@@ -154,7 +162,7 @@ theorem disjointUnion (z s : U M) :
 theorem members (z s : U M) :
     (J).iext ((J).iIri owlMembers) z s ↔
       (z = prop 24 ∧ (s = nil ∨ s = cls 7 ∨ s = cls 17 ∨
-        s = .base 55 ∨ s = .base 56 ∨ s = .base 57)) ∨
+        s = .base 55 ∨ s = .base 56 ∨ s = .base 57 ∨ s = .base 58 ∨ s = .base 59)) ∨
       (z = cls 4 ∧ (s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3 ∨ s = cls 18 ∨ s = cls 19)) ∨
       (z = nil ∧ (s = cls 2 ∨ s = cls 4 ∨ s = cls 5 ∨ s = cls 8)) := by
   change (I).iext (prop 30) z s ↔ _
@@ -162,6 +170,7 @@ theorem members (z s : U M) :
       fixed s (cc 19) (by decide),fixed z (pp 24) (by decide),
       fixed z (cc 4) (by decide),fixed z 45 (by decide),fixed s 45 (by decide),
       fixed s 55 (by decide),fixed s 56 (by decide),fixed s 57 (by decide),
+      fixed s 58 (by decide),fixed s 59 (by decide),
       fixed s (cc 7) (by decide),fixed s (cc 14) (by decide),fixed s (cc 15) (by decide),
       fixed s (cc 3) (by decide),fixed s (cc 2) (by decide),fixed s (cc 4) (by decide),
       fixed s (cc 5) (by decide),fixed s (cc 8) (by decide),fixed s (cc 17) (by decide)]
@@ -181,6 +190,8 @@ inductive CellReading : U M → List (U M) → Prop where
   | roleTriple : CellReading (.base 55) [prop 17,prop 0,prop 31]
   | rolePair : CellReading (.base 56) [prop 0,prop 31]
   | roleLast : CellReading (.base 57) [prop 31]
+  | dataTriple : CellReading (.base 58) [prop 34,prop 35,prop 17]
+  | dataPair : CellReading (.base 59) [prop 35,prop 17]
   | individual {s xs} (h : s = cls 0 ∨ s = cls 1 ∨ s = cls 2) (rep : Repeats nil xs)
       (last : xs = [nil] ↔ s = cls 2) : CellReading s xs
   | distinct {s xs} (h : s = cls 4 ∨ s = cls 5 ∨ s = cls 8) (last : nil ∈ xs)
@@ -227,6 +238,26 @@ theorem data_reading (xs : List (U M)) : SeqIs J (cls 17) xs ↔ xs = [prop 17] 
   · rintro rfl
     exact ⟨nil,data_first lit,data_rest lit,rfl⟩
 
+/-- Interpretation criterion.
+Says: the two-property suffix ends at the existing singleton data key.
+Does not say: an arbitrary RDF list has a unique reading. -/
+theorem dataPair_reading (xs : List (U M)) :
+    SeqIs J (.base 59) xs ↔ xs = [prop 35,prop 17] := by
+  refine ⟨fun read => (readContents lit read).2.1,?_⟩
+  rintro rfl
+  exact ⟨cls 17,(first lit _ _).mpr rfl,(rest lit _ _).mpr ⟨(by intro h; cases h),rfl⟩,
+    (data_reading lit _).mpr rfl⟩
+
+/-- Interpretation criterion.
+Says: the new head reads exactly the three data properties in order.
+Does not say: their sources also appear together in a list. -/
+theorem dataTriple_reading (xs : List (U M)) :
+    SeqIs J (.base 58) xs ↔ xs = [prop 34,prop 35,prop 17] := by
+  refine ⟨fun read => (readContents lit read).2.1,?_⟩
+  rintro rfl
+  exact ⟨.base 59,(first lit _ _).mpr rfl,(rest lit _ _).mpr ⟨(by intro h; cases h),rfl⟩,
+    (dataPair_reading lit _).mpr rfl⟩
+
 /-- Each suffix is itself a sequence with its own group obligations. -/
 theorem roleLast_reading (xs : List (U M)) :
     SeqIs J (.base 57) xs ↔ xs = [prop 31] := by
@@ -271,10 +302,11 @@ theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) : CellReadin
   subst s xs
   have cover : ∀ i : Point, i = 45 ∨ contents i ≠ [] → i = 45 ∨ position i ∨
       i = cc 15 ∨ i = cc 3 ∨ i = cc 18 ∨ i = cc 19 ∨ (i = cc 6 ∨ i = cc 7) ∨ i = cc 17 ∨
-      i = 55 ∨ i = 56 ∨ i = 57 ∨
+      i = 55 ∨ i = 56 ∨ i = 57 ∨ i = 58 ∨ i = 59 ∨
       (i = cc 0 ∨ i = cc 1 ∨ i = cc 2) ∨ (i = cc 4 ∨ i = cc 5 ∨ i = cc 8) := by
     decide +kernel
-  rcases cover i h with rfl | cell | rfl | rfl | rfl | rfl | p | rfl | rfl | rfl | rfl | n | d
+  rcases cover i h with rfl | cell | rfl | rfl | rfl | rfl | p | rfl | rfl | rfl | rfl |
+    rfl | rfl | n | d
   · exact .nilList
   · have cert : ∀ j, position j → Repeats (cc 4) (contents j) ∧
         (contents j = [cc 4] ↔ j = cc 14) := by unfold Repeats; decide +kernel
@@ -292,6 +324,8 @@ theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) : CellReadin
   · exact .roleTriple
   · exact .rolePair
   · exact .roleLast
+  · exact .dataTriple
+  · exact .dataPair
   · have cert : ∀ j, (j = cc 0 ∨ j = cc 1 ∨ j = cc 2) → Repeats 45 (contents j) ∧
         (contents j = [45] ↔ j = cc 2) := by unfold Repeats; decide +kernel
     have l := lift_rep (M := M) (cert _ n)
@@ -311,6 +345,10 @@ theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) : CellReadin
 #print axioms Cell.ne_roleTriple
 #print axioms Cell.ne_rolePair
 #print axioms Cell.ne_roleLast
+#print axioms Cell.ne_dataTriple
+#print axioms Cell.ne_dataPair
+#print axioms dataTriple_reading
+#print axioms dataPair_reading
 #print axioms roleTriple_reading
 #print axioms rolePair_reading
 #print axioms roleLast_reading

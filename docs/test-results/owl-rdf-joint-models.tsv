@@ -37,7 +37,7 @@ FS2RDF-same-individual-3-annotation-ar	ConsistencyTest	other	joint	joint literal
 New-Feature-AnnotationAnnotations-001	ConsistencyTest	Approved	joint	joint literal model	http://owl.semanticweb.org/id/New-2DFeature-2DAnnotationAnnotations-2D001
 New-Feature-AxiomAnnotations-001	ConsistencyTest	Approved	joint	joint literal model	http://owl.semanticweb.org/id/New-2DFeature-2DAxiomAnnotations-2D001
 New-Feature-DataQCR-001	ConsistencyTest	Approved	joint	joint literal model	http://owl.semanticweb.org/id/New-2DFeature-2DDataQCR-2D001
-New-Feature-DisjointDataProperties-002	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002
+New-Feature-DisjointDataProperties-002	ConsistencyTest	Approved	joint	joint disjoint data model	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002
 New-Feature-DisjointObjectProperties-001	ConsistencyTest	Approved	joint	joint disjoint model	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001
 New-Feature-DisjointObjectProperties-002	ConsistencyTest	Approved	joint	joint disjoint property model	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002
 New-Feature-DisjointUnion-001	ConsistencyTest	Approved	joint	joint mixed list model	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointUnion-2D001
@@ -480,7 +480,7 @@ Consistent-but-all-unsat	PositiveEntailmentTest	Approved	unknown	non-resource te
 DisjointClasses-001	PositiveEntailmentTest	Approved	disagreement	joint complement countermodel	http://owl.semanticweb.org/id/DisjointClasses-2D001
 DisjointClasses-003	PositiveEntailmentTest	Approved	disagreement	joint missing complement countermodel	http://owl.semanticweb.org/id/DisjointClasses-2D003
 New-Feature-DataQCR-001	PositiveEntailmentTest	Approved	disagreement	joint projected restriction countermodel	http://owl.semanticweb.org/id/New-2DFeature-2DDataQCR-2D001
-New-Feature-DisjointDataProperties-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002
+New-Feature-DisjointDataProperties-002	PositiveEntailmentTest	Approved	disagreement	joint disjoint data countermodel	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002
 New-Feature-DisjointObjectProperties-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001
 New-Feature-DisjointObjectProperties-002	PositiveEntailmentTest	Approved	disagreement	joint missing target list countermodel	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002
 New-Feature-DisjointUnion-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointUnion-2D001

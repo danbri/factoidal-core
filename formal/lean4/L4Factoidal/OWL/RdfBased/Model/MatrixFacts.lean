@@ -1,6 +1,6 @@
 /-
 Projection lemmas for the finite masks in Model.Matrix. Each relation
-uses one 67-bit block per source. The closed computations below inspect
+uses one 69-bit block per source. The closed computations below inspect
 the supplied data. No finite enumeration of the OWL universe is assumed.
 -/
 import L4Factoidal.OWL.RdfBased.Model.Matrix

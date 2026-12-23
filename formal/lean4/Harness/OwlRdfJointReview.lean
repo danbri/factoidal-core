@@ -8,6 +8,7 @@ import Harness.OwlRdfReplay
 import L4Factoidal.OWL.RdfBased.ResourceModels
 import L4Factoidal.OWL.RdfBased.KeyListModel
 import L4Factoidal.OWL.RdfBased.DataKeyModel
+import L4Factoidal.OWL.RdfBased.DataGroupModel
 import L4Factoidal.OWL.RdfBased.ScopedKeyModel
 import L4Factoidal.OWL.RdfBased.LiteralAliasCheck
 import L4Factoidal.OWL.RdfBased.EnumerationListCounter
@@ -144,6 +145,7 @@ RDF 2004 readings. The order selects one explanation per task. -/
 def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidence := do
   let resource := SharedRestrictionCheck.resourceOnly xs
   let absent := xs.all FirstOmission.absent
+  let first := xs.any fun t => t.p == L4Factoidal.RDFS.rdfFirst
   match goal with
   | none =>
     if resource then
@@ -174,6 +176,8 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
           return .collection "joint unit model" false true
         if absent then return .witness "joint unit model" true
       if absent && BlankKeyModel.check xs then return .witness "joint blank key model" true
+      if first && DataGroupModelCheck.check xs then
+        return .collection "joint disjoint data model" false true
   | some ys =>
     let resources := resource && SharedRestrictionCheck.resourceOnly ys
     if resources && JointRangeCheck.check xs ys then return .derivation "joint range"
@@ -188,6 +192,8 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
     if !resources then
       if MaximumCheck.consequence xs ys then return .derivation "joint maximum equality" true
       if SharedValueCheck.consequence xs ys then return .derivation "joint shared value equality" true
+      if first && DataGroupModelCheck.counter xs ys then
+        return .collection "joint disjoint data countermodel" true true
       if ScopedKeyCheck.counter xs ys then
         return .collection "joint scoped key countermodel" true true
     if resources && EnumerationListCounter.check xs ys then

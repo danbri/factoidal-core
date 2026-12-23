@@ -7,11 +7,11 @@ import L4Factoidal.OWL.RdfBased.Model.BitRelation
 
 namespace L4Factoidal.OWL.RdfBased.Model
 
-abbrev Pred := Fin 34
+abbrev Pred := Fin 36
 abbrev Kind := Fin 20
 
-/-- The original properties use points 0–24. The additional nine
-occupy the fixed points 55–63, leaving all class indices intact. -/
+/-- The original properties use points 0–24. The additional eleven
+occupy the fixed points 55–65, leaving all class indices intact. -/
 def pp (p : Pred) : Point :=
   ⟨if p.val < 25 then p.val else p.val + 30,by split <;> omega⟩
 

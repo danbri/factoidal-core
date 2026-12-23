@@ -16,6 +16,8 @@ has its own node, so overlapping value spaces cause no identifications. -/
 inductive Node (A : Type) where
   | value (v : A)
   | datatype (u : WfIri)
+  /-- Further resources for extensions of this example interpretation. -/
+  | symbol (space index : Nat)
   | top | bottom
   | typeOf | subClass | same | different
 

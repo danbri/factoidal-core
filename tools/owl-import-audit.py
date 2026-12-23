@@ -23,6 +23,10 @@ def inventory():
                                  BASE['RULES'].read_text(encoding='utf-8'), joint)
     if census['errors'] or verified['errors']:
         raise ValueError(' | '.join(census['errors'] + verified['errors']))
+    return verified['documents'], excluded_tasks(imports, joint)
+
+
+def excluded_tasks(imports, joint):
     exclusions = {}
     for unit in csv.DictReader(joint.splitlines(), delimiter='\t'):
         if unit['evidence'] != 'import context':
@@ -30,7 +34,7 @@ def inventory():
         if unit['iri'] not in imports or unit['outcome'] != 'unknown':
             raise ValueError('Import comparison overlaps main evidence')
         exclusions[unit['iri'], unit['type']] = unit['id'], unit['status']
-    return verified['documents'], exclusions
+    return exclusions
 
 
 def read(text, columns, expected):
@@ -48,7 +52,8 @@ def read(text, columns, expected):
     return result
 
 
-def reconcile(documents, exclusions, first, chains):
+def validated_rows(exclusions, first, chains):
+    """Check identities, non-overlap and model witnesses before any slice or tally."""
     rows = read(first, MODES[:2], exclusions)
     proposed = {k: v for k, v in exclusions.items() if v[1] == 'Proposed'}
     extra = read(chains, MODES, proposed)
@@ -64,18 +69,27 @@ def reconcile(documents, exclusions, first, chains):
                 raise ValueError('No selection proof for this task')
             row['selected'] = row['withSupport']
 
-    counts = {mode: {group: dict(covered=d['covered'], disagreements=d['disagreements'],
-                               unknown=d['unknown']) for group, d in documents.items()}
-              for mode in MODES}
     for (iri, task), row in rows.items():
         if set(row.values()) == {'unknown'}:
             continue
         if task not in EXPECTED or rows.get((iri, 'ConsistencyTest')) != dict.fromkeys(MODES, 'consistent'):
             raise ValueError(f'Missing consistency witness for {iri}')
-        for mode, verdict in row.items():
+        for verdict in row.values():
             choices = {'consistent'} if task == 'ConsistencyTest' else {'entailment', 'non-entailment'}
             if verdict not in choices:
                 raise ValueError(f'Invalid import verdict for {iri}')
+    return rows
+
+
+def reconcile(documents, exclusions, first, chains):
+    rows = validated_rows(exclusions, first, chains)
+    counts = {mode: {group: dict(covered=d['covered'], disagreements=d['disagreements'],
+                                 unknown=d['unknown']) for group, d in documents.items()}
+              for mode in MODES}
+    for (iri, task), row in rows.items():
+        for mode, verdict in row.items():
+            if verdict == 'unknown':
+                continue
             for group, count in counts[mode].items():
                 if group == 'approved' and exclusions[iri, task][1] != 'Approved':
                     continue

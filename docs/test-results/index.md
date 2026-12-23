@@ -24,11 +24,11 @@ Machine-readable results of older benchmark and server test runs:
 - [OWL 2 entailment test validity](owl-direct-validity.tsv) records the [separate consistency obligations](../20261222-owl-reading-validity.md) by normative syntax.
 - [OWL 2 Direct DL comparison by document](owl-direct-alignment.tsv) records axiom comparisons, missing readings and countermodels. See the [results by normative syntax](../20261222-owl-syntax-alignment.md).
 - [OWL 2 RDF-Based rule review](owl-rdf-rule-transfer.tsv) records each of the 699 tasks under the [parameterised interpretation conditions](../20261222-owl-rdf-rule-transfer.md).
-- [OWL 2 RDF-Based joint map review](owl-rdf-joint-models.tsv) records the 699 tasks using the [33-name map and its external parameters](../20261222-owl-rdf-expanded-model.md). Combining the joint map with rule evidence gives [499 matches, 31 disagreements and 169 unknowns](../20261223-owl-qualified-and-existential-models.md#results).
+- [OWL 2 RDF-Based joint map review](owl-rdf-joint-models.tsv) records the 699 tasks using the [33-name map and its external parameters](../20261222-owl-rdf-expanded-model.md). Combining the joint map with rule evidence gives [500 matches, 32 disagreements and 167 unknowns](../20261223-owl-disjoint-data.md#results).
 - [Positive entailments on exact RDF/XML documents](owl-rdf-plain.tsv) records four additional proofs that rely on the original plain literal spelling. The review includes all 201 positive tasks.
 - [OWL 2 RDF-Based import chains](owl-rdf-import-chains.tsv) compares root, all supplied graphs and [reachable graphs](../20261223-owl-import-chains.md) on six further tasks.
 - [OWL 2 RDF-Based import comparison](owl-rdf-imports.tsv) covers the twelve import exclusions. [Document availability](../20261223-owl-imports-and-complements.md) changes one entailment answer.
-- [Independent RDF-Based evidence for RL-labelled tests](owl-rl-evidence.tsv) records all 126 reasoning tasks, including four that exclude RDF-Based Semantics. Each row distinguishes the rule, joint model and exact document evidence from the native closure score.
+- [Independent RDF-Based evidence for RL-labelled tests](owl-rl-evidence.tsv) records all 126 reasoning tasks, including four that exclude RDF-Based Semantics. Each row distinguishes the rule, joint model and exact document evidence from the native closure score. The [import options](../20261223-owl-disjoint-data.md#results) remain separate from this single-document table.
 - [Blocked Direct RDF/XML tasks](owl-direct-blocked.tsv) records each required role with a syntax or mapping obstruction.
 - [Direct DL structural checks](owl-direct-structure.tsv) report [eleven structural decisions, including the 2012 global restrictions](../20261223-owl-global-restrictions.md), and two separate version conventions for the resolved sources of each input.
 - [Direct DL and profile membership](owl-direct-membership.tsv) records [DL, EL, QL and RL on each chosen reading](../20261223-owl-family-membership.md), including annotation obligations on the joint datatype map.
@@ -36,6 +36,7 @@ Machine-readable results of older benchmark and server test runs:
 - [Direct DL entity typing](owl-direct-typing.tsv) compares [mandatory typing and optional declaration consistency](../20261223-owl-checker-domain.md) for every required document.
 - [Direct DL under the alternative Table 5 mapping](owl-direct-table5-syntax.tsv) compares the normative syntaxes for the same catalogue tasks.
 - [Paired RDF-Based expectations](owl-rdf-first-omission.tsv) records eight conflicts about [list existence](../20261222-owl-rdf-name-models.md). The [example model review](owl-rdf-example-models.tsv) uses substitute datatype meanings and contributes no conformance credit.
+- [Native OWL probe, 23 December 2026](owl-probe-20261223.json) records the default budgets. The [longer diagnostic replay](../20261222-owl-compatibility.md#reproduction-and-limits) is separate.
 - [Native OWL probe, 22 December 2026](owl-probe-20261222.json) includes the [scores, time limits and incomplete checks](../20261222-owl-compatibility.md).
 - [closure-bench-baseline.json](closure-bench-baseline.json): RDFS and OWL 2 RL closure timings.
 - [npm-costs.json](npm-costs.json): size and start-up costs of the npm package.

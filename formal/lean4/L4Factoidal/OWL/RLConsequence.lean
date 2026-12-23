@@ -23,6 +23,23 @@ structure Rules (d : Specification A) (m : Model D) : Prop where
   datatypes : Datatypes d m
   schema : Schema m
 
+/-- Tables 4 and 5. An equality between the sources of two entries
+in a disjoint group would give prp-adp two occurrences of the same
+pair. The targets only need to be related by owl:sameAs. This is a
+constraint on models, with no rule head asserting owl:differentFrom. -/
+theorem Rules.disjoint_sources {m : Model D} {d : Specification A} (r : Rules d m)
+    {g h p q a b x y : D} {ps : List D}
+    (group : m.T g (m.iri rdfType) (m.iri owlAllDisjointProperties))
+    (link : m.T g (m.iri owlMembers) h) (list : m.LIST h ps) (pair : Earlier p q ps)
+    (left : m.T a p x) (right : m.T b q y) (shared : m.same x y) :
+    ¬ m.same a b ∧ a ≠ b := by
+  have separate : ¬ m.same a b := fun eq =>
+    r.properties.prpAdp group link list pair
+      (r.equality.eqRepS eq (r.equality.eqRepO shared left)) right
+  exact ⟨separate, fun eq => by subst b; exact separate (r.equality.eqRef left).1⟩
+
+#print axioms Rules.disjoint_sources
+
 /-- Additional first-order conditions chosen by a particular implementation. -/
 abbrev Extra := ∀ {D : Type}, Model D → Prop
 

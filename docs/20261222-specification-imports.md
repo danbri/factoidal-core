@@ -1,6 +1,10 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **367 independent modules**.
+The current inventory has **368 independent modules**.
+[DirectDisjointData](20261223-owl-disjoint-data.md)
+derives DifferentIndividuals from assertions with a shared value.
+The analogous RL rule constraint lives in `RLConsequence`.
+The three fixture interpretations and all search code are proof clients.
 [DataGroupEntailment](20261223-owl-qualified-and-existential-models.md)
 derives pairwise differences for subjects sharing a data value
 and states the sequence needed to witness the group conclusion.
@@ -166,7 +170,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 531 registered modules, including 45 clients
+The source check reports 532 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

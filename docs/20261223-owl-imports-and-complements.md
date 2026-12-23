@@ -65,17 +65,17 @@ following counts. Each task is counted once.
 
 | RDF-Based questions | Matches | Disagreements | Unknown |
 | --- | ---: | ---: | ---: |
-| Main readers, 699 tasks | 503 | 31 | 165 |
-| Also use the root alone for this example | 504 | 32 | 163 |
-| Also supply the auxiliary graph for this example | 505 | 31 | 163 |
-| Approved, auxiliary graph supplied, 500 tasks | 376 | 20 | 104 |
-| RL-labelled, auxiliary graph supplied, 122 tasks | 104 | 6 | 12 |
-| Approved RL-labelled, auxiliary graph supplied, 98 tasks | 87 | 6 | 5 |
+| Main readers, 699 tasks | 504 | 32 | 163 |
+| Also use the root alone for this example | 505 | 33 | 161 |
+| Also supply the auxiliary graph for this example | 506 | 32 | 161 |
+| Approved, auxiliary graph supplied, 500 tasks | 377 | 21 | 102 |
+| RL-labelled, auxiliary graph supplied, 122 tasks | 105 | 7 | 10 |
+| Approved RL-labelled, auxiliary graph supplied, 98 tasks | 88 | 7 | 3 |
 
 With the auxiliary graph supplied, the separate model evidence covers
-57 of the 58 Approved consistency and negative matches by absence in
-the extended closure run. Consistency of
-`New-Feature-DisjointDataProperties-002` remains open.
+all 58 Approved consistency and negative matches by absence in
+the extended closure run. The [disjoint data property model](20261223-owl-disjoint-data.md)
+closes the last consistency gap in this sample.
 An answer about one premise collection is never transferred silently
 to the other.
 

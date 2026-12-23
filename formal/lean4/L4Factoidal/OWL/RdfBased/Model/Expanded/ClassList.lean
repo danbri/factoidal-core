@@ -22,6 +22,10 @@ def classHead : WfIri := ⟨"urn:factoidal:class-head",rfl⟩
 def classTail : WfIri := ⟨"urn:factoidal:class-tail",rfl⟩
 def roleValue : WfIri := ⟨"urn:factoidal:role-value",rfl⟩
 def dataKeyCell : WfIri := ⟨"urn:factoidal:data-key-cell",rfl⟩
+def dataHead : WfIri := ⟨"urn:factoidal:data-head",rfl⟩
+def dataTail : WfIri := ⟨"urn:factoidal:data-tail",rfl⟩
+def dataLeft : WfIri := ⟨"urn:factoidal:data-left",rfl⟩
+def dataRight : WfIri := ⟨"urn:factoidal:data-right",rfl⟩
 
 /-- Screen full-name comparisons by the first local byte of each
 namespace. Index 43 also separates all RDF container properties. -/
@@ -35,7 +39,11 @@ private def choice (u : WfIri) : Option Point :=
     if u == classHead then some (cc 18) else
     if u == classTail then some (cc 19) else
     if u == roleValue then some 47 else
-    if u == dataKeyCell then some (cc 17) else none
+    if u == dataKeyCell then some (cc 17) else
+    if u == dataHead then some 58 else
+    if u == dataTail then some 59 else
+    if u == dataLeft then some (pp 34) else
+    if u == dataRight then some (pp 35) else none
   else
   if bs[21]? == some 57 then
     if bs[43]? == some 76 && u == RDFS.rdfList then some (cc 4) else
@@ -71,6 +79,10 @@ theorem roleName : denote (M := M) singletonRole = prop 31 := rfl
 theorem singletonName : denote (M := M) enumerated = cls 8 := rfl
 theorem dataPropertyName : denote (M := M) dataKeyProperty = prop 17 := rfl
 theorem dataCellName : denote (M := M) dataKeyCell = cls 17 := rfl
+theorem dataHeadName : denote (M := M) dataHead = .base 58 := rfl
+theorem dataTailName : denote (M := M) dataTail = .base 59 := rfl
+theorem dataLeftName : denote (M := M) dataLeft = prop 34 := rfl
+theorem dataRightName : denote (M := M) dataRight = prop 35 := rfl
 theorem headName : denote (M := M) classHead = cls 18 := rfl
 theorem tailName : denote (M := M) classTail = cls 19 := rfl
 theorem valueName : denote (M := M) roleValue = .base 47 := rfl
@@ -118,6 +130,10 @@ theorem rows {s p b : WfIri} (h : (s,p,b) ∈ rdfRows ++ rdfsRows) :
     simp [denote,a,d,e]
 
 #print axioms fixed_data
+#print axioms dataHeadName
+#print axioms dataTailName
+#print axioms dataLeftName
+#print axioms dataRightName
 #print axioms fixed_ordinal
 #print axioms rows
 end L4Factoidal.OWL.RdfBased.Model.Expanded.ClassList

@@ -26,7 +26,7 @@ theorem unextended {p : Pred} (s : p ≠ 11) (d : p ≠ 12) {x : Node}
   apply or_iff_left
   cases x <;> first | exact id | exact h.elim
 
-/-- All 67 representatives coexist in the infinite domain. -/
+/-- All 69 representatives coexist in the infinite domain. -/
 theorem sample (p : Pred) (x y : Point) : edge p (embed x) (embed y) ↔ Rel (lo p) x y := by
   have eq : embed x = embed y ↔ x = y := ⟨embed_injective,congrArg embed⟩
   by_cases s : p = 11
@@ -38,14 +38,14 @@ theorem sample (p : Pred) (x y : Point) : edge p (embed x) (embed y) ↔ Rel (lo
   rw [unextended s d (embed_simple x),point_embed,point_embed]
 
 private theorem extra {p : Pred} {y a : Node} {q : Pred} {b : Node} {v : Bool} {e : Prop}
-    (h : links p y a q b v e) : Rel (hi p) 64 (point y) := by
+    (h : links p y a q b v e) : Rel (hi p) 66 (point y) := by
   rcases h with ⟨rfl,_⟩ | ⟨rfl,rfl⟩ | ⟨rfl,_⟩ | ⟨rfl,_,rfl,_,lit,_⟩
-  · exact (by unfold Rel; decide +kernel : ∀ i : Point, Rel (hi 20) 64 i) (point y)
+  · exact (by unfold Rel; decide +kernel : ∀ i : Point, Rel (hi 20) 66 i) (point y)
   · rw [point_prop]
-    exact (by unfold Rel; decide +kernel : ∀ k : Pred, Rel (hi 23) 64 (pp k)) q
-  · exact (by unfold Rel; decide +kernel : ∀ i : Point, Rel (hi 21) 64 i) (point y)
+    exact (by unfold Rel; decide +kernel : ∀ k : Pred, Rel (hi 23) 66 (pp k)) q
+  · exact (by unfold Rel; decide +kernel : ∀ i : Point, Rel (hi 21) 66 i) (point y)
   · exact (by unfold Mem Rel; decide +kernel :
-      ∀ i : Point, Mem (ext 2) i → Rel (hi 22) 64 i) (point y) lit
+      ∀ i : Point, Mem (ext 2) i → Rel (hi 22) 66 i) (point y) lit
 
 theorem member_project {f : Node → Point} (block : ∀ a, Block (f a) = Block (point a))
     (c : Kind) (x : Node) : member c x ↔ Mem (ext c) (f x) := by

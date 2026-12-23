@@ -47,7 +47,7 @@ theorem sub_six (q : Pred) :
   decide +kernel
 
 theorem sub_data (p : Pred) :
-    Rel (lo 3) (pp p) (pp 14) ↔ p = 22 ∨ p = 24 ∨ p = 17 ∨ p = 14 := by
+    Rel (lo 3) (pp p) (pp 14) ↔ p = 22 ∨ p = 24 ∨ p = 17 ∨ p = 34 ∨ p = 35 ∨ p = 14 := by
   unfold Rel
   revert p
   decide +kernel

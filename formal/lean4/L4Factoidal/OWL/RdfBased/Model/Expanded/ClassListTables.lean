@@ -1,7 +1,7 @@
 /-
 OWL 2 RDF-Based Semantics, Tables 5.4–5.6 and 5.8–5.15.
 The model has cells for homogeneous and mixed class lists, property
-chains, a disjoint property group, a data-property key, repeated individuals and distinct
+chains, disjoint property groups, data-property keys, repeated individuals and distinct
 individuals. Each proof ranges over all readings, including those
 that fail an operand typing condition.
 -/
@@ -89,7 +89,8 @@ private theorem noData {s : U M} {xs : List (U M)} (read : SeqIs J s xs)
   | classTriple => exact b ((classOf lit d (cls 5)).mp (types (cls 5) (by simp)))
   | classPair => exact b ((classOf lit d (cls 5)).mp (types (cls 5) (by simp)))
   | property _ rep _ => exact p ((classOf lit d _).mp (types _ rep.member))
-  | dataKey => exact key ((classOf lit d _).mp (types _ List.mem_cons_self))
+  | dataKey | dataPair | dataTriple =>
+    exact key ((classOf lit d (prop 17)).mp (types (prop 17) (by simp)))
   | roleTriple | rolePair | roleLast =>
     exact role ((classOf lit d (prop 31)).mp (types (prop 31) (by simp)))
   | distinct _ last _ _ _ => exact n ((classOf lit d _).mp (types _ last))
@@ -123,6 +124,9 @@ theorem boolean : BooleanTables J where
     | dataKey =>
       apply iff_of_false _ (fun a => notClassData lit (a.2.1 _ List.mem_cons_self))
       simp +decide [clsEq,clsNotNil,Cell]
+    | dataPair | dataTriple =>
+      apply iff_of_false _ (fun a => notClassData lit (a.2.1 (prop 17) (by simp)))
+      simp +decide [cls,nil,Cell]
     | roleTriple | rolePair | roleLast =>
       apply iff_of_false _ (fun a => notClassRole lit (a.2.1 (prop 31) (by simp)))
       simp +decide [cls,nil,Cell]
@@ -157,6 +161,9 @@ theorem boolean : BooleanTables J where
     | dataKey =>
       apply iff_of_false _ (fun a => notClassData lit (a.2.1 _ List.mem_cons_self))
       simp +decide [clsEq,clsNotNil,Cell]
+    | dataPair | dataTriple =>
+      apply iff_of_false _ (fun a => notClassData lit (a.2.1 (prop 17) (by simp)))
+      simp +decide [cls,nil,Cell]
     | roleTriple | rolePair | roleLast =>
       apply iff_of_false _ (fun a => notClassRole lit (a.2.1 (prop 31) (by simp)))
       simp +decide [cls,nil,Cell]

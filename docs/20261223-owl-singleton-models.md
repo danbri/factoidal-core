@@ -72,7 +72,8 @@ A name used solely as an individual of
 `owl:Thing` can denote this resource. This omission is proved for
 every possible subject, including a freshly assigned blank node.
 
-The [generated finite sample](../tools/gen-owl-model.py) has 67 points.
+The [generated finite sample](../tools/gen-owl-model.py) grew to 67 points
+in this step and to 69 for [disjoint data properties](20261223-owl-disjoint-data.md).
 Three additional property denotations describe the one-pair relation,
 the alternative rest edges and the restriction link. The final three
 points still represent arbitrary nested negative assertions.

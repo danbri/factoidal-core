@@ -148,6 +148,7 @@ npm/factoidal/node_modules/
 !/docs/test-results/owl-direct-membership.tsv
 !/docs/test-results/owl-profile-families.tsv
 !/docs/test-results/owl-probe-20261222.json
+!/docs/test-results/owl-probe-20261223.json
 !/docs/test-results/owl-rdf-rule-transfer.tsv
 !/docs/test-results/owl-rdf-example-models.tsv
 !/docs/test-results/owl-rdf-joint-models.tsv
