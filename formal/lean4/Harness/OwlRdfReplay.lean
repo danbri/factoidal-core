@@ -149,7 +149,7 @@ def replay (scope : Scope)
   -- Regression thresholds preserve all observed disagreements.
   -- The gate checks every row of all three tables independently.
   let expected := match scope with
-    | .rules => bad == 0 && count ≥ 149
+    | .rules => bad == 0 && count ≥ 170
     | .exampleMap => bad == 4 && count == 76
     | .jointMap => bad == 24 && count == 263
   unless total == 699 && expected do

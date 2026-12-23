@@ -1,6 +1,12 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **302 independent modules**.
+The current inventory has **304 independent modules**.
+The [membership proofs](20261223-owl-membership-proofs.md) add two
+sets of consequences of the OWL 2 RDF-Based tables. `NominalPair`
+proves when a pair in an enumeration must be distinct and
+`ModalWitness` proves the conditions on unnamed successors.
+The propositional search, graph indexes, choice of paths and
+refutation budgets are clients outside the specification root.
 [Properties of enumerated ranges](20261223-owl-singleton-models.md)
 characterise inverse-functional and symmetric relations under
 explicit self-edge hypotheses. The example models, proposed name

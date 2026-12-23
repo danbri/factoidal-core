@@ -148,6 +148,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   consequences in RdfBased.Conditions follow from these tables.
 * RdfBased.BooleanLaws and OneOfLaws give consequences of the
   intersection, union and enumeration clauses for arbitrary readings.
+  NominalPair derives distinctness from two readings of a class.
+  ModalWitness derives successor and counterexample conditions,
+  including common targets under a functional superproperty.
   PropertyConsequences and DataClash relate functionality, chains,
   disjointness and negative assertions to equality of resources.
   MaximumLaws characterises maximum one by uniqueness of fillers
@@ -313,6 +316,8 @@ import L4Factoidal.OWL.RdfBased.MinimumLaws
 import L4Factoidal.OWL.RdfBased.SingletonProperty
 import L4Factoidal.OWL.RdfBased.KeyWitness
 import L4Factoidal.OWL.RdfBased.OneOfLaws
+import L4Factoidal.OWL.RdfBased.NominalPair
+import L4Factoidal.OWL.RdfBased.ModalWitness
 import L4Factoidal.OWL.RdfBased.Rdf2004
 import L4Factoidal.OWL.RdfBased.DatatypeMaps
 import L4Factoidal.OWL.RdfBased.FacetConsequences

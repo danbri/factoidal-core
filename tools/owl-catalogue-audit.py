@@ -527,7 +527,7 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
                                    'property chain', 'boolean class', 'enumeration consequence',
                                    'blank node substitution', 'existential witness', 'enumerated classes',
                                    'derived blank node substitution'},
-        'InconsistencyTest': {'universal enumeration', 'RL clash', 'impossible body'},
+        'InconsistencyTest': {'universal enumeration', 'RL clash', 'impossible body', 'membership contradiction'},
     }
     contrary = {
         'InconsistencyTest': {label + ' model'},

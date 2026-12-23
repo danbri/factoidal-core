@@ -178,6 +178,8 @@ run_cmd do
     `L4Factoidal.OWL.RdfBased.DataClash,
     `L4Factoidal.OWL.RdfBased.BooleanLaws,
     `L4Factoidal.OWL.RdfBased.OneOfLaws,
+    `L4Factoidal.OWL.RdfBased.NominalPair,
+    `L4Factoidal.OWL.RdfBased.ModalWitness,
     `L4Factoidal.OWL.RdfBased.Rdf2004,
     `L4Factoidal.OWL.RdfBased.DatatypeMaps, `L4Factoidal.OWL.RdfBased.FacetConsequences,
     `L4Factoidal.OWL.RdfBased.DirectMap,

@@ -7,6 +7,7 @@ answers work for every supplied datatype map and both tuple options.
 import L4Factoidal.OWL.RdfBased.LegacyTransfer
 import L4Factoidal.OWL.RdfBased.EnumerationCheck
 import L4Factoidal.OWL.RdfBased.ResourceClash
+import L4Factoidal.OWL.RdfBased.PointCheck
 import L4Factoidal.OWL.RdfBased.ImpossibleBodies
 import L4Factoidal.OWL.RdfBased.RelationLaws
 import L4Factoidal.OWL.RdfBased.PropertyLaws
@@ -24,7 +25,7 @@ namespace L4Factoidal.OWL.RdfBased.ResourceEvidence
 open L4Factoidal.RDF
 
 inductive Evidence
-  | rules | shared | enumeration | clash | implication | conflict | vocabulary
+  | rules | shared | enumeration | clash | point | implication | conflict | vocabulary
   | substitution | booleanClass | chain | oneOf | existential | nominal | derivedWitness
   deriving Repr, DecidableEq
 
@@ -51,6 +52,7 @@ def contradiction (xs : List Triple) : Option Evidence :=
   else if EnumerationCheck.check xs then some .enumeration
   else if ResourceClash.check xs then some .clash
   else if ResourceLaw.refuted ResourceLaw.conflicts xs then some .conflict
+  else if PointCheck.check xs then some .point
   else none
 
 open SharedRestrictionCheck (resourceOnly graph2004)
@@ -109,6 +111,8 @@ theorem inconsistent {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
   · exact ResourceClash.inconsistent D multiple (by assumption) hx
   split at ok
   · exact ResourceLaw.inconsistent D multiple (patterns := ResourceLaw.conflicts) (by assumption) hx
+  split at ok
+  · exact PointCheck.inconsistent D multiple (by assumption) hx
   · contradiction
 
 /-- The route and the answer depend only on the set of premise
@@ -129,7 +133,7 @@ theorem contradiction_congr {xs xs' : List Triple} (same : ∀ t, t ∈ xs ↔ t
     contradiction xs = contradiction xs' := by
   unfold contradiction
   rw [Legacy.resource_congr same, EnumerationCheck.check_congr same,
-    ResourceClash.check_congr same, ResourceLaw.refuted_congr _ same]
+    ResourceClash.check_congr same, ResourceLaw.refuted_congr _ same, PointCheck.check_congr same]
 
 #print axioms consequence_congr
 #print axioms contradiction_congr

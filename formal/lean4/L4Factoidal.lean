@@ -332,6 +332,8 @@ import L4Factoidal.OWL.RdfBased.NamesTests
 import L4Factoidal.OWL.RdfBased.GeneralizedTests
 import L4Factoidal.OWL.RdfBased.LegacyTransferTests
 import L4Factoidal.OWL.RdfBased.ResourceClashTests
+import L4Factoidal.OWL.RdfBased.PointClausesTests
+import L4Factoidal.OWL.RdfBased.PointCheckTests
 import L4Factoidal.OWL.RdfBased.ResourceLawTests
 import L4Factoidal.OWL.RdfBased.WitnessCheckTests
 import L4Factoidal.OWL.RdfBased.DerivedWitnessTests

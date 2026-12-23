@@ -15,6 +15,7 @@ def describe : ResourceEvidence.Evidence → String
   | .shared => "shared restriction"
   | .enumeration => "universal enumeration"
   | .clash => "RL clash"
+  | .point => "membership contradiction"
   | .implication => "implication"
   | .conflict => "impossible body"
   | .vocabulary => "vocabulary"

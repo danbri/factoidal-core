@@ -45,11 +45,11 @@ private theorem read_sound {n : Nat} {h : Term} {cs : List Term}
       obtain ⟨rfl,rfl⟩ := hr
       exact .cons (List.mem_of_find?_eq_some first) (List.mem_of_find?_eq_some rest) (ih found)
 
-private structure Expression where
+structure Expression where
   name : Term
   operands : List Term
 
-private def expressions (xs : List Triple) (q : WfIri) : List Expression :=
+def expressions (xs : List Triple) (q : WfIri) : List Expression :=
   xs.flatMap fun t =>
     if t.p = q then
       match read xs (xs.length + 1) t.o with
@@ -57,7 +57,7 @@ private def expressions (xs : List Triple) (q : WfIri) : List Expression :=
       | some cs => [⟨t.s.toTerm,cs⟩]
     else []
 
-private theorem expression_sound (holds : GraphDen.HoldsAll i a (.ofList xs))
+theorem expression_sound (holds : GraphDen.HoldsAll i a (.ofList xs))
     {q : WfIri} {e : Expression} (mem : e ∈ expressions xs q) :
     ∃ s, SeqIs i s (e.operands.map (denotTerm i a)) ∧
       i.iext (i.iIri q) (denotTerm i a e.name) s := by

@@ -39,16 +39,22 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261223-owl-singleton-models.md#results) matches
-**412 of 699 tasks**. Twenty-two positive entailment expectations have
+The [RDF-Based review](20261223-owl-membership-proofs.md#results) matches
+**433 of 699 tasks**. Twenty-two positive entailment expectations have
 countermodels under the formalised conditions. Two expected
-inconsistencies have models. The other 263 tasks are unresolved.
-Of 500 Approved tasks, 296 match, fourteen disagree and 190 are unresolved.
+inconsistencies have models. The other 242 tasks are unresolved.
+Of 500 Approved tasks, 317 match, fourteen disagree and 169 are unresolved.
 The [rules](20261222-owl-rdf-consequences.md) supply 119 entailments
-and 30 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
+and 51 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
 adds 233 consistencies, nine negative entailments, ten inconsistencies
 and eleven positive entailments. Its parameters include external
 standards for XML, strings and IRIs.
+
+[Membership proofs](20261223-owl-membership-proofs.md) add 21 Approved
+inconsistencies. For the 53 inconsistency tasks with parsed resource
+inputs, 51 match and two Proposed labels disagree with models. The
+full inconsistency group still has 65 unknowns, including 51 inputs
+with non-resource terms and fourteen without normative RDF/XML.
 
 All 130 positive matches now have a premise model in this
 replay, including all 98 Approved matches. All nine
@@ -59,9 +65,9 @@ non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
 [two changes of string value](20261223-owl-rdf-distinct-models.md#keys-and-strings),
 a [key on a proper subclass](20261223-owl-key-semantics.md#two-interpretations-used-by-the-checkers)
 and [two intersections with minima](20261223-owl-minimum-cardinality.md).
-The [strict RDF-Based audit](20261223-owl-singleton-models.md#verification)
-finds matching answers with all required model evidence for **412 of
-699 tasks**, including 296 of the 500 Approved tasks. It fails while
+The [strict RDF-Based audit](20261223-owl-membership-proofs.md#verification)
+finds matching answers with all required model evidence for **433 of
+699 tasks**, including 317 of the 500 Approved tasks. It fails while
 any obligation is outstanding. The separate review with substitute
 datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
@@ -240,8 +246,9 @@ probe=.lake/build/bin/l4owl-probe
 
 ## Current proof priorities
 
-* Classify the 67 RDF-Based tasks without evidence on parsed
-  resource inputs. Keep the 157 non-resource input diagnoses,
+* Classify the 46 RDF-Based tasks without evidence on parsed
+  resource inputs. There are 28 consistency, eleven positive entailment
+  and seven negative entailment tasks. Keep the 157 non-resource input diagnoses,
   26 missing normative RDF/XML inputs, twelve import contexts and
   one premise parse failure separate.
 * Preserve RDF 2004 literal forms at the document boundary. The RDF

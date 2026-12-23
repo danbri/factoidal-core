@@ -286,6 +286,8 @@ targets=(
   L4Factoidal.OWL.RdfBased.GeneralizedTests
   L4Factoidal.OWL.RdfBased.LegacyTransferTests
   L4Factoidal.OWL.RdfBased.ResourceClashTests
+  L4Factoidal.OWL.RdfBased.PointClausesTests
+  L4Factoidal.OWL.RdfBased.PointCheckTests
   L4Factoidal.OWL.RdfBased.ResourceLawTests
   L4Factoidal.OWL.RdfBased.WitnessCheckTests
   L4Factoidal.OWL.RdfBased.DerivedWitnessTests
