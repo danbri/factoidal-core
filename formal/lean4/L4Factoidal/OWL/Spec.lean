@@ -157,6 +157,10 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * MappingForwardData states Table 1 for a fragment of unannotated
   data axioms using RDF 2004 terms. RdfBased.ForwardConsequences and
   ForwardConflict derive necessary conditions on every translated graph.
+  MappingTypedSequence and MappingForwardLists cover ordered sequences
+  of typed literals, enumerated ranges, datatype complements and
+  negative data assertions. RdfBased.ForwardListConsequences gives
+  constraints on one common property value in every model.
   JointValueClash relates typed literals to the shared datatype map.
 * RdfBased.TestInputs gives the additional consistency obligations
   on semantic tests at one datatype map and one tuple setting.
@@ -453,7 +457,10 @@ import L4Factoidal.OWL.RdfBased.ConsistencyReduction
 import L4Factoidal.OWL.RdfBased.ExistentialWitness
 import L4Factoidal.OWL.RdfBased.JointRange
 import L4Factoidal.OWL.MappingForwardData
+import L4Factoidal.OWL.MappingTypedSequence
+import L4Factoidal.OWL.MappingForwardLists
 import L4Factoidal.OWL.RdfBased.ForwardConsequences
+import L4Factoidal.OWL.RdfBased.ForwardListConsequences
 import L4Factoidal.OWL.RdfBased.ForwardConflict
 import L4Factoidal.OWL.RdfBased.JointValueClash
 import L4Factoidal.OWL.PrefixLaws

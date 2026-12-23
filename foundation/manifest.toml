@@ -1051,7 +1051,11 @@ names = ["L4Factoidal.OWL.MappingSequence2004"]
 [[specification]]
 level = 1
 spec = "OWL 2 Mapping to RDF Graphs §2.1 Table 1, typed data assertions and restrictions"
-names = ["L4Factoidal.OWL.MappingForwardData"]
+names = [
+  "L4Factoidal.OWL.MappingForwardData",
+  "L4Factoidal.OWL.MappingTypedSequence",
+  "L4Factoidal.OWL.MappingForwardLists",
+]
 
 [[specification]]
 level = 1
@@ -1236,6 +1240,7 @@ names = [
   "L4Factoidal.OWL.RdfBased.ExistentialWitness",
   "L4Factoidal.OWL.RdfBased.JointRange",
   "L4Factoidal.OWL.RdfBased.ForwardConsequences",
+  "L4Factoidal.OWL.RdfBased.ForwardListConsequences",
   "L4Factoidal.OWL.RdfBased.ForwardConflict",
   "L4Factoidal.OWL.RdfBased.JointValueClash",
   "L4Factoidal.OWL.RdfBased.NominalLaws",

@@ -23,27 +23,32 @@ class ForwardEvidence(unittest.TestCase):
             self.assertEqual(group['prefixMode'], 'strict')
             self.assertEqual(group['counted'], 0)
             self.assertEqual(group['covered'], group['withSelected'])
-            self.assertEqual(group['proved'], 5)
+            self.assertEqual(group['proved'], 9)
         with self.assertRaisesRegex(ValueError, 'Unknown prefix'):
             self.replay(prefix_mode='unrestricted')
 
     def test_evidence(self):
         found = {u['id']: u['evidence'] for u in self.rows.values() if u['outcome'] != 'unknown'}
-        self.assertEqual(found, {'functionality-clash': 'functional values',
-                                 'inconsistent_datatypes': 'incompatible fillers',
-                                 'inconsistent-integer-filler': 'excluded class',
-                                 'Plus and Minus Zero are Distinct': 'functional values',
-                                 'string-integer-clash': 'range conflict'})
+        self.assertEqual(found, {
+            'Different types in Datatype Restrictions and Complement': 'excluded intersection',
+            'functionality-clash': 'functional values',
+            'Inconsistent Byte Filler': 'enumeration outside range',
+            'Inconsistent Data Complement with the Restrictions': 'excluded intersection',
+            'inconsistent_datatypes': 'incompatible fillers',
+            'inconsistent-integer-filler': 'excluded class',
+            'Minus Infinity is not in owl:real': 'enumeration with negative assertion',
+            'Plus and Minus Zero are Distinct': 'functional values',
+            'string-integer-clash': 'range conflict'})
         self.assertEqual(len({iri for iri, _ in self.rows}), 23)
         report = self.replay()
         self.assertEqual(report['all'], dict(
-            forwardTasks=26, proved=5, strictPrefixes=0, prefixMode='tolerant', counted=5,
+            forwardTasks=26, proved=9, strictPrefixes=0, prefixMode='tolerant', counted=9,
             total=699, projected=509,
-            withExact=513, withSelected=521, covered=526, disagreements=34, unpaired=0, unknown=139))
+            withExact=513, withSelected=521, covered=530, disagreements=34, unpaired=0, unknown=135))
         self.assertEqual(report['approved'], dict(
-            forwardTasks=21, proved=5, strictPrefixes=0, prefixMode='tolerant', counted=5,
+            forwardTasks=21, proved=9, strictPrefixes=0, prefixMode='tolerant', counted=9,
             total=500, projected=383,
-            withExact=384, withSelected=386, covered=391, disagreements=23, unpaired=0, unknown=86))
+            withExact=384, withSelected=386, covered=395, disagreements=23, unpaired=0, unknown=82))
         header, *rows = self.table.splitlines()
         self.assertEqual(self.replay(table='\n'.join([header, *reversed(rows)])), report)
 
@@ -62,18 +67,28 @@ class ForwardEvidence(unittest.TestCase):
                          ('functional values', 'range'), ('range conflict', 'no proof')]:
             with self.subTest(old=old), self.assertRaisesRegex(ValueError, 'outcome or evidence'):
                 self.replay(table=self.table.replace(old, new, 1))
-        for task in ('ConsistencyTest', 'PositiveEntailmentTest'):
-            bad = '\n'.join(line.replace('unknown\tno proof', 'inconsistent\tfunctional values')
-                            if f'\t{task}\t' in line else line for line in self.table.splitlines())
-            with self.subTest(task=task), self.assertRaisesRegex(ValueError, 'outcome or evidence'):
-                self.replay(table=bad)
+        for evidence in audit['CLASHES']:
+            for task in ('ConsistencyTest', 'PositiveEntailmentTest'):
+                bad = '\n'.join(line.replace('unknown\tno proof', f'inconsistent\t{evidence}')
+                                if f'\t{task}\t' in line else line for line in self.table.splitlines())
+                with self.subTest(task=task, evidence=evidence), self.assertRaisesRegex(ValueError, 'outcome or evidence'):
+                    audit['validated_rows'](self.source['census'], self.source['imports'], bad)
+            bad = self.table.replace(f'inconsistent\t{evidence}\t', f'unknown\t{evidence}\t', 1)
+            with self.subTest(evidence=evidence), self.assertRaisesRegex(ValueError, 'outcome or evidence'):
+                audit['validated_rows'](self.source['census'], self.source['imports'], bad)
 
     def test_unknown_costs_one_match(self):
-        missing = self.table.replace('inconsistent\trange conflict', 'unknown\tno proof')
-        for result in self.replay(table=missing).values():
-            self.assertEqual(result['proved'], 4)
-            self.assertEqual(result['covered'], result['withSelected'] + 4)
-            self.assertEqual(result['total'], result['covered'] + result['unknown'] + result['disagreements'])
+        # Removing one witness must not remove a second task with the same proof method.
+        for line in self.table.splitlines()[1:]:
+            ident, _, _, outcome, evidence, _ = line.split('\t')
+            if outcome == 'unknown':
+                continue
+            replacement = line.replace(f'inconsistent\t{evidence}', 'unknown\tno proof')
+            with self.subTest(ident=ident):
+                for result in self.replay(table=self.table.replace(line, replacement)).values():
+                    self.assertEqual(result['proved'], 8)
+                    self.assertEqual(result['covered'], result['withSelected'] + 8)
+                    self.assertEqual(result['total'], result['covered'] + result['unknown'] + result['disagreements'])
 
     def test_require_normative_functional_documents_without_imports(self):
         census, imports = self.source['census'], self.source['imports']
@@ -90,13 +105,13 @@ class ForwardEvidence(unittest.TestCase):
         census = self.source['census']
         # Simulate a strict header on one resolved and one unknown premise.
         cases = {iri: dict(c, fsHeaders=['strict'])
-                 if c['id'] in ('string-integer-clash', 'Inconsistent Byte Filler') else c
+                 if c['id'] in ('Inconsistent Byte Filler', 'Contradicting datatype Restrictions') else c
                  for iri, c in census['cases'].items()}
         for result in self.replay(census=dict(census, cases=cases), prefix_mode='strict').values():
             self.assertEqual(result['counted'], 1)
             self.assertEqual(result['covered'], result['withSelected'] + 1)
             self.assertEqual(result['strictPrefixes'], 1)
-            self.assertEqual(result['proved'], 5)
+            self.assertEqual(result['proved'], 9)
 
     def test_validate_other_reviews_before_counting(self):
         for name in ('joint', 'rules'):

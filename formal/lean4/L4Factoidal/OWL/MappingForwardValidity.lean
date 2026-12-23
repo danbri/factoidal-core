@@ -14,11 +14,11 @@ namespace L4Factoidal.OWL.Mapping.ForwardData.Check
 open L4Factoidal.RDF Spec2004 Struct RL RdfBased.VocabularyTables
 open RdfBased.AliasInput (input)
 
-private def fixed : List WfIri := [rdfType,owlOntology,owlNamedIndividual,owlDatatypeProperty,
+def fixed : List WfIri := [rdfType,owlOntology,owlNamedIndividual,owlDatatypeProperty,
   owlClass,owlFunctionalProperty,rdfsRange,owlRestriction,owlOnProperty,owlHasValue,
   owlComplementOf,rdfsSubClassOf,owlSomeValuesFrom,owlAllValuesFrom]
 
-private def parameters : Row → List WfIri
+def parameters : Row → List WfIri
   | .individual x | .property x | .className x | .functional x => [x]
   | .range x y | .member x y | .outside x y => [x,y]
   | .assertion p x t | .value p x t | .valueSub p x t => [p,x,t.datatype]
@@ -40,14 +40,14 @@ theorem iris_congr {o u : Ontology} (same : o.written = u.written) :
   apply Bool.eq_iff_iff.mpr
   simp only [iris,Bool.and_eq_true,List.all_eq_true,mem,same]
 
-private def vocab (σ : Spec2004.Syntax) : Vocabulary :=
+def vocab (σ : Spec2004.Syntax) : Vocabulary :=
   ⟨σ.Reference,fun _ => False,fun t => t.Valid σ⟩
 
 /-- Table coverage.
 Says: The fixed vocabulary and row arguments suffice for each generated
 statement.
 Does not say: An external IRI grammar has been decided. -/
-private theorem covers {σ : Spec2004.Syntax} (std : ∀ i ∈ fixed, σ.Reference i)
+theorem covers {σ : Spec2004.Syntax} (std : ∀ i ∈ fixed, σ.Reference i)
     (k : Row) (args : ∀ i ∈ parameters k, σ.Reference i) (b : BNodeId) :
     (vocab σ).Covers (triples b k) := by
   intro t ht
@@ -80,6 +80,7 @@ theorem valid {u : Ontology} {g : Graph2004} {σ : Spec2004.Syntax}
   · exact ⟨trivial,std _ (by simp [fixed]),std _ (by simp [fixed])⟩
   · exact covers std k (fun i hi => ref i (.inr ⟨k,hk,hi⟩) (ok.2 k hk i hi)) (n.cell k) _ ht
 
+#print axioms covers
 #print axioms iris_congr
 #print axioms valid
 end L4Factoidal.OWL.Mapping.ForwardData.Check

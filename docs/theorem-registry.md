@@ -3822,6 +3822,18 @@ The [reading and grammar policies](20261223-owl-checked-structure.md) apply to 4
 The [mapping review](20261223-owl-checked-mapping.md) distinguishes the
 proofs, catalogue assumptions and measured coverage.
 
+## OWL 2 RDF-Based data enumerations (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [TypedSequence.realise](../formal/lean4/L4Factoidal/OWL/MappingTypedSequence.lean) | Mapping §2, Table 1 | Each emitted typed list has a reading in order and coverage for every literal in any satisfying assignment. |
+| [ForwardLists.maps_congr and maps_iff_basic](../formal/lean4/L4Factoidal/OWL/MappingForwardLists.lean) | Mapping §2, Table 1 | Row sets determine the translation relation. Every graph in the earlier fragment is preserved in both directions. |
+| [ForwardLists.oneOf, required, forbidden and overlap](../formal/lean4/L4Factoidal/OWL/RdfBased/ForwardListConsequences.lean) | RDF-Based §§4–5 | Every existential target must meet the applicable universal constraints on that edge. A complemented enumeration excludes denotations. |
+| [ForwardListCheck.sound](../formal/lean4/L4Factoidal/OWL/RdfBased/ForwardListCheck.lean) and [document_sound](../formal/lean4/L4Factoidal/OWL/RdfBased/ForwardListDocument.lean) | Conformance §2.2 and RDF-Based §§4–5 | The client supplies an existing mapping and refutes every translation of the reader output. Graph validity depends on the IRI premise. |
+
+The [enumeration review](20261223-owl-forward-enumerations.md)
+records the four structural readings and prefix policies.
+
 ## OWL 2 profile combinations (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

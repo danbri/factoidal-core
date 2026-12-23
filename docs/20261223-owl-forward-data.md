@@ -2,6 +2,10 @@
 
 23 December 2026
 
+This note records the first five proofs. The
+[extended mapping](20261223-owl-forward-enumerations.md) adds four
+enumeration proofs. The earlier scores below refer to the original run.
+
 Of the 699 RDF-Based reasoning tasks in the [W3C catalogue](../third_party/testing/owl/all.rdf),
 26 have Functional Syntax as their sole normative syntax. Five Approved
 premises in this group have a contradiction in every RDF graph obtained

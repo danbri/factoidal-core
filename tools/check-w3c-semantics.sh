@@ -370,6 +370,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.JointValueClashTests
   L4Factoidal.OWL.RdfBased.ForwardCheckTests
   L4Factoidal.OWL.RdfBased.ForwardDocumentTests
+  L4Factoidal.OWL.RdfBased.ForwardListTests
   L4Factoidal.OWL.RLForwardDataTests
   L4Factoidal.OWL.RLForwardModel
   L4Factoidal.OWL.RdfBased.NominalCheckTests

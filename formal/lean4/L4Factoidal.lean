@@ -384,6 +384,7 @@ import L4Factoidal.OWL.PrefixRedundancyTests
 import L4Factoidal.OWL.RdfBased.JointValueClashTests
 import L4Factoidal.OWL.RdfBased.ForwardCheckTests
 import L4Factoidal.OWL.RdfBased.ForwardDocumentTests
+import L4Factoidal.OWL.RdfBased.ForwardListTests
 import L4Factoidal.OWL.RLForwardDataTests
 import L4Factoidal.OWL.RLForwardModel
 import L4Factoidal.OWL.RdfBased.NominalCheckTests

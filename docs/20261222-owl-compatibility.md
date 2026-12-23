@@ -18,7 +18,7 @@ occur in several rows here. Counts must not be added across rows.
 | RDF-Based graph projections | 509/699 | 383/500 |
 | Also use the four exact RDF/XML proofs | 513/699 | 384/500 |
 | Also use reachable supplied documents for four import cases | 521/699 | 386/500 |
-| Also admit the five Functional Syntax proofs with tolerant prefixes | 526/699 | 391/500 |
+| Also admit the nine Functional Syntax proofs with tolerant prefixes | 530/699 | 395/500 |
 
 The [checked mapping replay](20261223-owl-checked-mapping.md) distinguishes
 71 input errors from three unknowns in the strict universal
@@ -218,10 +218,14 @@ single-document score remains separate.
 
 The [forward mapping](20261223-owl-forward-data.md) uses Functional
 Syntax on the 26 tasks for which it is the only normative input form.
-Five Approved inconsistencies follow on the structural readings. Each
-document repeats a reserved prefix. Keeping the strict prefix rule adds
-zero matches. Accepting coherent repetition gives **526/699**, including
-**391/500 Approved**, with 34 disagreements and 139 unknowns.
+Nine Approved inconsistencies follow on the structural readings.
+[The four enumeration proofs](20261223-owl-forward-enumerations.md)
+include a negative data assertion, two overlapping data ranges with
+a complement, and a byte bound. Each of the nine documents repeats
+a reserved prefix. Keeping the strict prefix rule adds zero matches.
+Accepting coherent repetition gives **530/699**, including
+**395/500 Approved**, with 34 disagreements and 135 unknowns.
+On Approved tasks 23 disagree and 82 remain unknown.
 
 The [disjoint data property comparison](20261223-owl-disjoint-data.md)
 uses the same three source names under Direct Semantics, RDF-Based
@@ -254,7 +258,7 @@ inputs, 51 match and two Proposed labels disagree with models. The
 [cardinality proofs](20261223-owl-cardinality-refutations.md) resolve
 50 further tasks with literals, including 45 Approved. For graph projections the
 inconsistency group has fourteen unknowns. All lack normative RDF/XML.
-The separate tolerant comparison leaves nine inconsistency tasks unknown.
+The separate tolerant comparison leaves five inconsistency tasks unknown.
 
 All 132 positive matches now have a premise model in this
 replay, including all 100 Approved matches. All fifteen

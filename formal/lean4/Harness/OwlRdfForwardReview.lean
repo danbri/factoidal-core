@@ -4,39 +4,59 @@ documents outside the normative RDF/XML replay. Prefix tolerance is
 reported separately. No success is inferred from a missing model.
 -/
 import Harness.OwlRdfReplay
-import L4Factoidal.OWL.RdfBased.ForwardDocument
-import L4Factoidal.OWL.MappingForwardInputs
+import L4Factoidal.OWL.RdfBased.ForwardListDocument
+import L4Factoidal.OWL.MappingForwardListInputs
 
 namespace OwlRdfForwardReview
-open OwlProbe OwlRdfReplay L4Factoidal.OWL RdfBased.ForwardCheck
+open OwlProbe OwlRdfReplay L4Factoidal.OWL
 
-def label : Reason → String
-  | .functional => "functional values"
-  | .range => "range conflict"
-  | .fillers => "incompatible fillers"
-  | .excluded => "excluded class"
+abbrev Evidence := Sum RdfBased.ForwardCheck.Reason RdfBased.ForwardListCheck.Reason
 
-def find (doc : Struct.Ontology) : Option Reason :=
-  [Reason.functional,.range,.excluded,.fillers].find? (check doc)
+def label : Evidence → String
+  | .inl .functional => "functional values"
+  | .inl .range => "range conflict"
+  | .inl .fillers => "incompatible fillers"
+  | .inl .excluded => "excluded class"
+  | .inr .range => "enumeration outside range"
+  | .inr .negative => "enumeration with negative assertion"
+  | .inr .intersection => "excluded intersection"
 
-open Mapping.ForwardData.Examples in
+def find (doc : Struct.Ontology) : Option Evidence :=
+  let base := [RdfBased.ForwardCheck.Reason.functional,.range,.excluded,.fillers]
+  let lists := [RdfBased.ForwardListCheck.Reason.range,.negative,.intersection]
+  ((base.find? (RdfBased.ForwardCheck.check doc)).map Sum.inl).orElse fun _ =>
+    (lists.find? (RdfBased.ForwardListCheck.check doc)).map Sum.inr
+
+def document (text : String) (mode : FS.Prefix.Mode) : Evidence → Bool
+  | .inl reason => RdfBased.ForwardCheck.document text mode reason
+  | .inr reason => RdfBased.ForwardListCheck.document text mode reason
+
+def sameRows : Evidence → Struct.Ontology → Struct.Ontology → Bool
+  | .inl _ => Mapping.ForwardData.Check.sameRows
+  | .inr _ => Mapping.ForwardLists.Check.sameRows
+
+open Mapping.ForwardData.Examples Mapping.ForwardLists.Examples in
 /-- Regression controls only. Selection of a proof uses find on the
 parsed document above and never consults this fixture inventory. -/
 private def transcriptions : List (String × Struct.Ontology) :=
   [("functionality-clash",ages),("inconsistent-integer-filler",exclusion ageClass),
    ("inconsistent_datatypes",restrictions dp),("Plus and Minus Zero are Distinct",
-   zeros single "+0.0" "-0.0"),("string-integer-clash",wrongRange)]
+   zeros single "+0.0" "-0.0"),("string-integer-clash",wrongRange),
+   ("Inconsistent Byte Filler",byteFiller),("Minus Infinity is not in owl:real",infinities),
+   ("Different types in Datatype Restrictions and Complement",excluded true),
+   ("Inconsistent Data Complement with the Restrictions",excluded false)]
 
-private def compare (id text : String) (doc : Struct.Ontology) (reason : Reason) : IO Unit := do
+private def compare (id text : String) (doc : Struct.Ontology) (reason : Evidence) : IO Unit := do
   let some (_,ref) := transcriptions.find? (fun pair => pair.1 == id) |
     throw (IO.userError s!"Review new forward result for {id}")
-  unless Mapping.ForwardData.Check.sameRows doc ref do
+  unless sameRows reason doc ref do
     throw (IO.userError s!"Transcription differs from parsed premise for {id}")
   let line := "Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)\n"
-  let control := text.replace line ""
+  let owl := "Prefix(owl:=<http://www.w3.org/2002/07/owl#>)\n"
+  let control := (text.replace line "").replace owl ""
   let some strict := FS.parseOntology control | throw (IO.userError s!"Unparsed control for {id}")
   unless text != control && document control .strict reason &&
-      Mapping.ForwardData.Check.sameRows doc strict do
+      sameRows reason doc strict do
     throw (IO.userError s!"Redundant-prefix control failed for {id}")
 
 def review : IO Unit := do
@@ -74,7 +94,7 @@ def review : IO Unit := do
         row c kind "inconsistent" (label reason)
       | none => row c kind "unknown" "no proof"
   IO.println s!"RDF-Based forward mapping tasks={total} inconsistent={proved} strictHeaders={strict}"
-  unless total == 26 && proved == 5 && strict == 0 do
+  unless total == 26 && proved == 9 && strict == 0 do
     throw (IO.userError "Review the RDF-Based forward mapping results")
 
 #eval review

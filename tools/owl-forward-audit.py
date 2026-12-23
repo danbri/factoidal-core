@@ -18,7 +18,8 @@ IMPORTS = runpy.run_path(str(Path(__file__).with_name('owl-import-audit.py')))
 PLAIN = IMPORTS['BASE']
 TABLE = PLAIN['RESULTS'] / 'owl-rdf-forward.tsv'
 PREFIX_MODES = ('strict', 'tolerant')
-CLASHES = ('functional values', 'range conflict', 'incompatible fillers', 'excluded class')
+CLASHES = ('functional values', 'range conflict', 'incompatible fillers', 'excluded class',
+           'enumeration outside range', 'enumeration with negative assertion', 'excluded intersection')
 
 
 def inventory():
