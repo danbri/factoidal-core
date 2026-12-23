@@ -398,9 +398,10 @@ def filterSeq (cond : Binding → Bool) (omega : SolutionSeq) : SolutionSeq :=
 
 /-- LeftJoin(Ω1, Ω2, expr) — §18.5: for each μ1, the
 condition-passing compatible merges if any exist, else μ1 itself
-(kept unextended). Equivalent to the spec's
-`Filter(expr, Join) ∪ Diff(Ω1, Ω2, expr)` formulation, grouped by
-left row. -/
+(kept unextended). This Boolean interface implements the 1.2 draft
+Diff clause when errors fail the condition. For the 2013 formula see
+`BagRefinement.hashLeftJoin_rec11_iff` and the separate reference
+operation `BagRefinement.leftJoinRec11`. -/
 def leftJoin (omega1 omega2 : SolutionSeq) (cond : Binding → Bool) :
     SolutionSeq :=
   omega1.flatMap (fun mu1 =>

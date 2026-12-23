@@ -50,7 +50,7 @@ theorem union_spec (xs ys : SolutionSeq) : Union (bag xs) (bag ys) (bag (union x
   intro μ
   simp only [union, bag, List.map_append, List.count_append]
 
-private theorem merge {x y : Binding} (h : Compatible (mapping x) (mapping y)) :
+theorem merge {x y : Binding} (h : Compatible (mapping x) (mapping y)) :
     Merge (mapping x) (mapping y) (mapping (x.merge y)) := by
   have merged := merge_isMerge y x
   intro v t

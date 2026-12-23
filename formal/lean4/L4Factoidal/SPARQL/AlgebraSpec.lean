@@ -427,7 +427,10 @@ def InUnion (o1 o2 : SMultiset) (mu : SMap) : Prop :=
 
 /-- `Diff(Ω1, Ω2, expr) = { μ | μ ∈ Ω1 such that for all μ' ∈ Ω2,
 either μ and μ' are not compatible, or they are compatible and
-expr(merge(μ, μ')) has an EBV of false }`. -/
+expr(merge(μ, μ')) has an EBV of false }`. This two-valued fragment
+presumes defined EBVs for the 2013 Diff clause. If errors have already
+been collapsed to false, the test instead has the 1.2 draft behaviour.
+See LeftJoinSpec and LeftJoinLaws for the full multiset comparison. -/
 def InDiff (f : FExpr) (o1 o2 : SMultiset) (mu : SMap) : Prop :=
   Occurs mu o1 ∧
   ∀ mu2 ∈ o2, ¬ Compatible mu mu2 ∨ (∀ m, IsMerge mu mu2 m → f m = false)

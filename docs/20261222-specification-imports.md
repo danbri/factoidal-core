@@ -1,6 +1,14 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **266 independent modules**.
+The current inventory has **279 independent modules**.
+The [RDF renaming and SPARQL algebra proofs](20261223-sparql-graph-algebra.md)
+cover scoping graphs, fresh-variable replacement, witness counts,
+projection and the graph algebra fragment. They use no store, parser,
+query evaluator or variable-name encoding.
+The [SPARQL LeftJoin comparison](20261223-sparql-leftjoin.md)
+adds independent finite Join existence and the Diff and LeftJoin
+relations and laws. The implementations and their proofs use these
+definitions outside the specification.
 [MappingFirstTasks](../formal/lean4/L4Factoidal/OWL/MappingFirstTasks.lean)
 requires the same populated ontology to meet the DL restrictions and
 provide the axioms interpreted for each role. The [comparison of
@@ -30,7 +38,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 430 registered modules, including 45 clients
+The source check reports 443 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

@@ -7,6 +7,9 @@ import L4Factoidal.RDF.Bcp47
 import L4Factoidal.RDF.Bcp47Spelling
 import L4Factoidal.RDF.Interpolation
 import L4Factoidal.RDF.AssignmentAgreement
+import L4Factoidal.RDF.GraphRenaming
+import L4Factoidal.RDF.FreshScope
+import L4Factoidal.RDF.RenamingSemantics
 import L4Factoidal.RDF.Spec2004Terms
 import L4Factoidal.RDF.Spec2004Axioms
 import L4Factoidal.RDF.Spec2004
@@ -21,6 +24,16 @@ import L4Factoidal.RDF.Spec12Interpolation
 import L4Factoidal.OWL.Spec
 import L4Factoidal.SHACL.PathSpec
 import L4Factoidal.SPARQL.BagSpec
+import L4Factoidal.SPARQL.JoinExistence
+import L4Factoidal.SPARQL.LeftJoinSpec
+import L4Factoidal.SPARQL.LeftJoinLaws
 import L4Factoidal.SPARQL.MinusSpec
 import L4Factoidal.SPARQL.BgpSemantics
+import L4Factoidal.SPARQL.BgpRange
+import L4Factoidal.SPARQL.BgpExistence
+import L4Factoidal.SPARQL.BgpReplacement
+import L4Factoidal.SPARQL.BgpExtension
+import L4Factoidal.SPARQL.BgpProjection
+import L4Factoidal.SPARQL.GraphAlgebra
+import L4Factoidal.SPARQL.ScopingGraph
 import L4Factoidal.SHACL.InstanceSpec

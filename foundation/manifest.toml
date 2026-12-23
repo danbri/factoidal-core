@@ -984,6 +984,9 @@ names = [
   "L4Factoidal.RDF.Interpolation",
   "L4Factoidal.RDF.Interpretation",
   "L4Factoidal.RDF.AssignmentAgreement",
+  "L4Factoidal.RDF.GraphRenaming",
+  "L4Factoidal.RDF.FreshScope",
+  "L4Factoidal.RDF.RenamingSemantics",
   "L4Factoidal.RDF.Spec11",
   "L4Factoidal.RDF.Spec12",
   "L4Factoidal.RDF.Spec12Facts",
@@ -995,11 +998,21 @@ names = [
 
 [[specification]]
 level = 1
-spec = "SPARQL 1.1 Query §§18.1–18.3, multisets, solution mappings and BGP matching"
+spec = "SPARQL 1.1 Query §§18.1–18.5, solution mappings, BGP matching, multiset algebra, SPARQL 1.0 Diff and SPARQL 1.2 WD 2026-12-22 LeftJoin comparison"
 names = [
   "L4Factoidal.SPARQL.BagSpec",
+  "L4Factoidal.SPARQL.JoinExistence",
+  "L4Factoidal.SPARQL.LeftJoinSpec",
+  "L4Factoidal.SPARQL.LeftJoinLaws",
   "L4Factoidal.SPARQL.MinusSpec",
   "L4Factoidal.SPARQL.BgpSemantics",
+  "L4Factoidal.SPARQL.BgpRange",
+  "L4Factoidal.SPARQL.BgpExistence",
+  "L4Factoidal.SPARQL.BgpReplacement",
+  "L4Factoidal.SPARQL.BgpExtension",
+  "L4Factoidal.SPARQL.BgpProjection",
+  "L4Factoidal.SPARQL.GraphAlgebra",
+  "L4Factoidal.SPARQL.ScopingGraph",
 ]
 
 [[specification]]

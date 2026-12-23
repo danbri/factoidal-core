@@ -8,13 +8,15 @@ if [[ ! -f L4Factoidal.lean || ! -f Harness/Main.lean ]]; then
   exit 2
 fi
 fixtures=../../third_party/testing
+optional=$fixtures/w3c/sparql/sparql10/optional/manifest.ttl
+optionalFilter=$fixtures/w3c/sparql/sparql10/optional-filter/manifest.ttl
 sparql=$fixtures/w3c/sparql/sparql11/manifest-sparql11-query.ttl
 update=$fixtures/w3c/sparql/sparql11/manifest-sparql11-update.ttl
 rdf11=$fixtures/w3c/rdf/rdf11/rdf-mt/manifest.ttl
 rdf12=$fixtures/w3c/rdf/rdf12/rdf-semantics/manifest.ttl
 shacl=$fixtures/shacl/data-shapes-test-suite/tests
 shacl12=$fixtures/shacl/shacl12-test-suite/tests
-for path in "$rdf11" "$rdf12" "$sparql" "$update" "$shacl"/{core,sparql}/manifest.ttl \
+for path in "$rdf11" "$rdf12" "$optional" "$optionalFilter" "$sparql" "$update" "$shacl"/{core,sparql}/manifest.ttl \
     "$shacl12"/{core,sparql}/manifest.ttl "$fixtures/owl"/{all,profile-RL}.rdf; do
   if [[ ! -s "$path" ]]; then
     echo "Missing $path. Initialise the w3c and shacl test submodules." >&2
@@ -65,6 +67,10 @@ targets=(
   L4Factoidal.SPARQL.BgpSpecTests
   L4Factoidal.SPARQL.BagTests
   L4Factoidal.SPARQL.MinusTests
+  L4Factoidal.SPARQL.LeftJoinTests
+  L4Factoidal.SPARQL.BgpMultiplicityTests
+  L4Factoidal.SPARQL.GraphAlgebraTests
+  L4Factoidal.SPARQL.ScopingGraphTests
   L4Factoidal.SPARQL.ProjectionTheorems
   L4Factoidal.SPARQL.ExprTheorems
   L4Factoidal.SPARQL.ExprRefinement
@@ -490,6 +496,7 @@ run_suite() {
 
 run_suite 'RDF 1.1 semantics' 48 Harness/Main.lean --quiet "$rdf11"
 run_suite 'RDF 1.2 semantics' 29 Harness/Main.lean --quiet "$rdf12"
+run_suite 'SPARQL OPTIONAL and filters' 12 Harness/Main.lean --quiet "$optional" "$optionalFilter"
 run_suite 'SPARQL 1.1 Query' 353 Harness/Main.lean --quiet "$sparql"
 run_suite 'shipped SPARQL 1.1 Query' 353 Harness/Main.lean --quiet --engine=shipped "$sparql"
 run_suite 'SPARQL 1.1 Update' 157 Harness/Main.lean --quiet "$update"
