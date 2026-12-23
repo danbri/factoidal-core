@@ -151,7 +151,7 @@ def replay (scope : Scope)
   let expected := match scope with
     | .rules => bad == 0 && count ≥ 170
     | .exampleMap => bad == 4 && count == 76
-    | .jointMap => bad == 32 && count == 330
+    | .jointMap => bad == 33 && count == 331
   unless total == 699 && expected do
     throw (IO.userError "Review the RDF-Based catalogue and recorded evidence")
 

@@ -52,6 +52,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   constraints on the range and its loops.
 * DirectSharedSuccessor gives conditions for sharing a witness
   between existential restrictions at the same subject.
+* DirectEnumerationPair characterises consistency when two data
+  values are required and an enumeration permits at most two.
 * DirectNominalClauses relates binary enumerations and inequalities.
 * DirectChainAssertion derives property assertions over arbitrary
   chains, including paths through anonymous individuals.
@@ -210,6 +212,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   and the sequence required for a group of different subjects.
   OntologyHeader separates the existence of an ontology instance
   from the membership consequences of equivalent classes.
+  RdfBased.EnumerationMinimum gives a common set of required
+  successors across all readings of an enumerated range.
   RdfBased.ChainConclusion relates an ordered property path to
   a ground goal and the existence of an ontology header witness.
   UniversalSuccessor isolates the existence assumption for deriving
@@ -289,6 +293,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   selections. MappingImportFailure propagates CP 2 failures through the
   imports closure. MappingCheckerDomain relates the Direct DL task
   conditions to the behaviour of a checker.
+  MappingOpenList relates an invalid rest edge to both list-pattern
+  failure and the inability to consume the entire graph.
   MappingBareAssertion excludes an untyped standalone edge with
   an ontology header. ChainComparison compares the same graph
   across the two semantics.
@@ -539,8 +545,11 @@ import L4Factoidal.OWL.MappingFirstDL
 import L4Factoidal.OWL.MappingFirstTasks
 import L4Factoidal.OWL.MappingTaskDomain
 import L4Factoidal.OWL.MappingTaskAnswers
+import L4Factoidal.OWL.DirectEnumerationPair
+import L4Factoidal.OWL.MappingOpenList
 import L4Factoidal.OWL.DirectChainConclusion
 import L4Factoidal.OWL.MappingBareAssertion
+import L4Factoidal.OWL.RdfBased.EnumerationMinimum
 import L4Factoidal.OWL.RdfBased.ChainConclusion
 import L4Factoidal.OWL.ChainComparison
 import L4Factoidal.OWL.MappingImportFailure

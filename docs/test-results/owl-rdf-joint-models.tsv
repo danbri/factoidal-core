@@ -53,7 +53,7 @@ New-Feature-ObjectPropertyChain-BJP-004	ConsistencyTest	Approved	joint	joint pro
 New-Feature-ObjectQCR-001	ConsistencyTest	Approved	joint	joint expanded model	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D001
 New-Feature-ObjectQCR-002	ConsistencyTest	Approved	joint	joint qualified model	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D002
 New-Feature-Rational-001	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D001
-New-Feature-Rational-003	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D003
+New-Feature-Rational-003	ConsistencyTest	Approved	joint	joint open enumeration model	http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D003
 New-Feature-ReflexiveProperty-001	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/New-2DFeature-2DReflexiveProperty-2D001
 New-Feature-SelfRestriction-001	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D001
 New-Feature-SelfRestriction-002	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D002
@@ -370,7 +370,7 @@ New-Feature-Keys-002	InconsistencyTest	Approved	joint	joint shared value clash	h
 New-Feature-Keys-006	InconsistencyTest	Approved	joint	joint functional strings	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D006
 New-Feature-NegativeDataPropertyAssertion-001	InconsistencyTest	Approved	joint	joint data clash	http://owl.semanticweb.org/id/New-2DFeature-2DNegativeDataPropertyAssertion-2D001
 New-Feature-NegativeObjectPropertyAssertion-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DNegativeObjectPropertyAssertion-2D001
-New-Feature-Rational-002	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D002
+New-Feature-Rational-002	InconsistencyTest	Approved	disagreement	joint open enumeration model	http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D002
 New-Feature-TopObjectProperty-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DTopObjectProperty-2D001
 one=two	InconsistencyTest	Approved	joint	joint finite growth	http://owl.semanticweb.org/id/One_equals_two
 Plus and Minus Zero are Distinct	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Plus-2Dminus-2D0-2Dplus-2Ddisjointness

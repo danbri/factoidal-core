@@ -18,6 +18,8 @@ private def member : Axiom := .classAssertion [] (.cls DS.thing) (.named i)
 private def minOne : Axiom := .classAssertion [] (.dataMinCard 1 p none) (.named i)
 private def enumerated (ls : List String) : Axiom :=
   .dataPropertyRange [] p (.oneOf (ls.map integer))
+private def universal (ps : List WfIri) (ls : List String) (who : WfIri := i) : Axiom :=
+  .classAssertion [] (.dataAllValuesFrom ps (.oneOf (ls.map integer))) (.named who)
 
 private def premise : Ontology := { axioms :=
   [decl,member,minOne,enumerated ["1","2","3","4"],enumerated ["4","5","6"]] }
@@ -50,6 +52,16 @@ theorem documents (opt : Options) :
 #guard !DataEnumerationDL.check { goal with versionIri := some p }
 #guard !DataEnumerationDL.check { goal with imports := [p] }
 #guard !DataEnumerationDL.check { goal with axioms := .declaration [] .objectProperty p :: goal.axioms }
+
+-- The universal restriction needs exactly one property coordinate.
+-- Duplicate literal identities do not make a nonempty range empty.
+#guard DataEnumerationDL.check { axioms := [universal [p] ["1","1"],decl,minOne] }
+#guard !DataEnumerationDL.check { axioms := [universal [p] ["1"]] }
+#guard !DataEnumerationDL.check { axioms := [decl,universal [] ["1"]] }
+#guard !DataEnumerationDL.check { axioms := [decl,universal [p,p] ["1"]] }
+#guard !DataEnumerationDL.check { axioms := [decl,universal [p] []] }
+#guard !DataEnumerationDL.check { axioms := [decl,universal [p] ["1","bad"]] }
+#guard !DataEnumerationDL.check { axioms := [decl,universal [p] ["1"] rdfFirst] }
 
 -- One typed list cell suffices to distinguish the Table 5 readings.
 private def data (who : WfIri) : List Triple :=

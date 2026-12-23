@@ -348,6 +348,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.DataClashCheckTests
   L4Factoidal.OWL.RdfBased.ChainCheckTests
   L4Factoidal.OWL.ChainComparisonTests
+  L4Factoidal.OWL.RationalComparisonTests
   L4Factoidal.OWL.RdfBased.BooleanCheckTests
   L4Factoidal.OWL.RdfBased.OneOfCheckTests
   L4Factoidal.OWL.RdfBased.AliasExampleTests
@@ -418,6 +419,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.FiniteGrowthCheckTests
   L4Factoidal.OWL.RdfBased.ProductCardinalityCheckTests
   L4Factoidal.OWL.RdfBased.RationalListTests
+  L4Factoidal.OWL.RdfBased.OpenEnumerationTests
   L4Factoidal.OWL.RdfBased.ExactModelCheckTests
   L4Factoidal.OWL.RdfBased.UnitModelCheckTests
   L4Factoidal.OWL.RdfBased.UnitModelProofTests
@@ -580,6 +582,7 @@ python3 ../../tools/owl-catalogue-audit.py --rdf-example-table ../../docs/test-r
 python3 ../../tools/test-owl-catalogue-audit.py RdfRuleCatalogue RdfJointCatalogue
 
 lake env lean Harness/OwlDirectModelReview.lean
+lake env lean Harness/OwlRationalReview.lean
 
 # One Direct review per required form. Keep the two grammar policies,
 # prefix checks and side models independent of the atomic graph API.

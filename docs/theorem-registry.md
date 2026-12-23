@@ -3822,6 +3822,20 @@ The [reading and grammar policies](20261223-owl-checked-structure.md) apply to 4
 The [mapping review](20261223-owl-checked-mapping.md) distinguishes the
 proofs, catalogue assumptions and measured coverage.
 
+## OWL 2 open enumerations and lower bounds (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [FiniteGraph.equal_iff](../formal/lean4/L4Factoidal/RDF/FiniteGraphEquality.lean) | RDF 1.1 Concepts §3 | Executable comparison agrees with equality of finite sets of triples within one blank-node scope. |
+| [DS.EnumerationPair.satisfiable_iff and first_satisfiable_iff](../formal/lean4/L4Factoidal/OWL/DirectEnumerationPair.lean) | Direct Semantics §§2.4–2.5, both editions | For the specified unary restriction, enumeration and minimum, satisfiability is equivalent to distinct literal values. |
+| [Mapping.OpenList.pattern_iff_nil and blocked](../formal/lean4/L4Factoidal/OWL/MappingOpenList.lean) | Mapping §3 and Structural Specification §3.6 | For two cells with the indicated continuations a sequence needs rdf:nil. In the absence of alternative consumption rules the open edge blocks both Table 5 readings. |
+| [RdfBased.EnumerationMinimum.required and not_nil](../formal/lean4/L4Factoidal/OWL/RdfBased/EnumerationMinimum.lean) | RDF-Based Semantics Tables 5.5–5.6 | Every reading of the enumeration must include the same required distinct successors. Two repetitions cannot terminate a two-value enumeration at that point. |
+| [DataEnumerationDL.check_sound](../formal/lean4/L4Factoidal/OWL/MappingFirstDLCheck.lean) | Structural Specification §§3, 5, 7–11 | The checked fragment includes unary universal restrictions over enumerated data ranges. |
+| [RationalListTests.different_from](../formal/lean4/L4Factoidal/OWL/RdfBased/RationalListTests.lean) | RDF-Based Semantics Tables 5.5, 5.6 and 5.9 | The original 002 graph entails a difference statement between the RDF namespace IRI and rdf:nil. |
+| [OpenEnumeration.check_congr](../formal/lean4/L4Factoidal/OWL/RdfBased/OpenEnumerationCheck.lean) and [checkGraph_sound](../formal/lean4/L4Factoidal/OWL/RdfBased/OpenEnumeration.lean) | RDF-Based Semantics §4.4 and §5 | Success depends only on the input set and supplies a model for every RDF 2004 preimage at the stated joint map. |
+
+The [two rational examples](20261223-owl-rational-lists.md) compare the original catalogue documents with separate rdf:nil controls.
+
 ## OWL 2 chain conclusions on the same graph (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

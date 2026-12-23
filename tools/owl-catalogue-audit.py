@@ -507,7 +507,7 @@ JOINT_PROJECTED_PAIRS = {
 }
 JOINT_PROJECTED_MODELS = {'joint literal model', 'joint minimum model', 'joint exact model',
                           'joint unit model', 'joint blank key model', 'joint qualified model',
-                          'joint disjoint data model'}.union(*JOINT_PROJECTED_PAIRS.values())
+                          'joint disjoint data model', 'joint open enumeration model'}.union(*JOINT_PROJECTED_PAIRS.values())
 JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel',
                             'joint missing exact countermodel', 'joint unit countermodel',
                             'joint missing bounds countermodel', 'joint literal alias countermodel',

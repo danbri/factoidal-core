@@ -4,6 +4,7 @@ lines 4752–4824 and 4875–4933. These proofs start at the transcribed
 sets. Harness.OwlScopedReview checks the RDF/XML reader against them.
 The declared conclusion is a separate experiment.
 -/
+import L4Factoidal.RDF.FiniteGraphEquality
 import L4Factoidal.OWL.ChainComparison
 import L4Factoidal.OWL.CheckedSelection
 import L4Factoidal.OWL.MappingChecked
@@ -62,15 +63,14 @@ theorem exact_target (d : Path) (b : BNodeId) :
 /-- Compare complete finite sets in both directions, allowing duplicate
 declarations, changes of order and no silently skipped triples. -/
 def same (xs ys : List Triple) : Bool :=
-  xs.all (fun t => decide (t ∈ ys)) && ys.all (fun t => decide (t ∈ xs))
+  decide (FiniteGraph.ofList xs = .ofList ys)
 
 /-- Equality.
 Says: The catalogue comparison accepts exactly equal sets of triples.
 Does not say: Every isomorphic graph has the same blank node names. -/
 theorem same_iff (xs ys : List Triple) :
     same xs ys = true ↔ GraphDen.ofList xs = GraphDen.ofList ys := by
-  simp only [same,Bool.and_eq_true,List.all_eq_true,decide_eq_true_eq,GraphDen.ofList_eq_iff]
-  exact ⟨fun ⟨f,g⟩ t => ⟨f t,g t⟩,fun h => ⟨fun t => (h t).mp,fun t => (h t).mpr⟩⟩
+  rw [same,decide_eq_true_eq,FiniteGraph.ofList_eq_iff,GraphDen.ofList_eq_iff]
 
 private theorem resources (d : Path) : resourceOnly d.premise = true := by rfl
 

@@ -159,6 +159,11 @@ proves the first two obstructions on the same graphs that have valid
 RDF-Based answers. A scoped parse that only borrows a declaration still
 fails the mandatory typing requirement on the resulting closure.
 
+The [rational number comparison](20261223-owl-rational-lists.md)
+proves the next two obstructions on both readings. The original
+RDF/XML graphs have models, and just one of those results agrees
+with its Approved label.
+
 A new model search alone cannot resolve a proved mapping obstruction.
 Review the XML projection and the exact mapping clause against the
 original document first. Keep any repaired document as a separate

@@ -1,6 +1,10 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **380 independent modules**.
+The current inventory has **383 independent modules**.
+[The open enumeration comparison](20261223-owl-rational-lists.md) uses
+DirectEnumerationPair, MappingOpenList and RdfBased.EnumerationMinimum.
+The concrete RDF interpretation, graph checker, datatype readers and
+test inputs remain outside the specification.
 [ChainComparison](20261223-owl-chain-conclusions.md) proves a separation
 on the same RDF graph. It uses DirectChainConclusion, MappingBareAssertion
 and RdfBased.ChainConclusion. The chain checker, model construction,
@@ -187,7 +191,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 544 registered modules, including 45 clients
+The source check reports 547 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

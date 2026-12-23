@@ -52,6 +52,8 @@ private def row (xs : List Axiom) : Axiom → Bool
   | .declaration [] .namedIndividual i => ordinary i
   | .classAssertion [] (.cls c) (.named i) => decide (Builtin .cls c) && ordinary i
   | .classAssertion [] (.dataMinCard _ p none) (.named i) => property xs p && ordinary i
+  | .classAssertion [] (.dataAllValuesFrom [p] (.oneOf ls)) (.named i) =>
+    property xs p && ordinary i && !ls.isEmpty && ls.all datatype
   | .dataPropertyRange [] p (.oneOf ls) => property xs p && !ls.isEmpty && ls.all datatype
   | .dataPropertyAssertion [] p (.named i) l => property xs p && ordinary i && datatype l
   | _ => false
@@ -64,6 +66,7 @@ private theorem row_sound {xs a} (ok : row xs a = true) : Row (images axiomId xs
   · exact .individual (fresh ok)
   · exact .member ok.1 (fresh ok.2)
   · exact .minCard (property_sound ok.1) (fresh ok.2)
+  · exact .allValues (property_sound ok.1.1.1) (fresh ok.1.1.2) ok.1.2 ok.2
   · exact .range (property_sound ok.1.1) ok.1.2 ok.2
   · exact .assertion (property_sound ok.1.1) (fresh ok.1.2) ok.2
   · contradiction

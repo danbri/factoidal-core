@@ -2,55 +2,38 @@
 New-Feature-Rational-002, RDF/XML premise in third_party/testing/owl/all.rdf.
 https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/
 
-The published rdf:rest object is the RDF namespace IRI. The first
-control concerns only the syntax of the asserted graph. In particular,
-different IRIs may denote the same resource. The second control
-substitutes rdf:nil and concerns only that hypothetical graph.
+The published rdf:rest object is the RDF namespace IRI. IRI inequality
+alone would allow it to denote rdf:nil. The two restrictions and
+numeric equality force semantic inequality in every model. Replacing
+the IRI with rdf:nil therefore produces an inconsistent graph.
 -/
 import L4Factoidal.OWL.RdfBased.CardinalityInput
 import L4Factoidal.OWL.RdfBased.EnumerationCheck
-import L4Factoidal.OWL.RdfBased.MaximumLaws
+import L4Factoidal.OWL.RdfBased.EnumerationMinimum
+import L4Factoidal.OWL.RdfBased.RationalPremises
 
 namespace L4Factoidal.OWL.RdfBased.RationalListTests
 open L4Factoidal.RDF Spec2004 RL CardinalityInput
 open Struct.DL.DatatypeVocabulary (RealFamily)
 
-private def rdfNamespace : WfIri := ⟨"http://www.w3.org/1999/02/22-rdf-syntax-ns#",rfl⟩
-private def dp : WfIri := ⟨"http://example.org/dp",rfl⟩
-private def owner : Subject := .iri ⟨"http://example.org/a",rfl⟩
-private def decimal : WfLiteral := ⟨⟨"0.5",xsdDecimal,none,none⟩,rfl⟩
-private def rational : WfLiteral := ⟨⟨"1/2",DS.Numeric.rationalIRI,none,none⟩,rfl⟩
-private def two : Term := .literal ⟨⟨"2",xsdNonNegativeInteger,none,none⟩,rfl⟩
+open RationalPremises (dp owner two terminator)
 
-def premise (last : WfIri) : List Triple :=
-  [⟨.bnode "head",rdfFirst,.literal decimal⟩,
-   ⟨.bnode "head",rdfRest,.bnode "tail"⟩,
-   ⟨.bnode "tail",rdfFirst,.literal rational⟩,
-   ⟨.bnode "tail",rdfRest,.iri last⟩,
-   ⟨.bnode "range",owlOneOf,.bnode "head"⟩,
-   ⟨.bnode "u",owlAllValuesFrom,.bnode "range"⟩,
-   ⟨.bnode "u",owlOnProperty,.iri dp⟩,
-   ⟨owner,rdfType,.bnode "u"⟩,
-   ⟨.bnode "v",owlMinCardinality,two⟩,
-   ⟨.bnode "v",owlOnProperty,.iri dp⟩,
-   ⟨owner,rdfType,.bnode "v"⟩,
-   ⟨.bnode "u",rdfType,.iri owlRestriction⟩,
-   ⟨.bnode "v",rdfType,.iri owlRestriction⟩,
-   ⟨.bnode "range",rdfType,.iri RDFS.rdfsDatatype⟩,
-   ⟨.iri dp,rdfType,.iri owlDatatypeProperty⟩,
-   ⟨.bnode "ontology",rdfType,.iri VocabularyTables.owlOntology⟩]
+private def decimal := RationalPremises.left .half
+private def rational := RationalPremises.right .half
+
+def premise (last : WfIri) : List Triple := RationalPremises.premise .half last
 
 theorem published_no_reading :
-    ¬ ∃ es, RL.Collection (.ofList (premise rdfNamespace)) (.bnode "head") es := by
+    ¬ ∃ es, RL.Collection (.ofList (premise terminator)) (.bnode "b3") es := by
   rw [← EnumerationCheck.hasReading_iff]
   decide +kernel
 
 theorem corrected_reading :
-    RL.Collection (.ofList (premise rdfNil)) (.bnode "head")
+    RL.Collection (.ofList (premise rdfNil)) (.bnode "b3")
       [.literal decimal,.literal rational] :=
-  .cons (node := .bnode "head") (tail := .bnode "tail")
+  .cons (node := .bnode "b3") (tail := .bnode "b4")
     (by rw [GraphDen.mem_ofList]; decide) (by rw [GraphDen.mem_ofList]; decide)
-    (.cons (node := .bnode "tail") (tail := .iri rdfNil)
+    (.cons (node := .bnode "b4") (tail := .iri rdfNil)
       (by rw [GraphDen.mem_ofList]; decide) (by rw [GraphDen.mem_ofList]; decide) .nil)
 
 section
@@ -92,7 +75,67 @@ private theorem first
       simp only [DS.Numeric.fragment,ok,Option.map_some]
     rw [← sem.rdf.valid t (cover _ ht).2.2 _ ⟨_,sem.rdf.denotes entry,val⟩]
     exact (sat _ ht).2
+
+/-- Necessity.
+Says: in every model of the 002 graph, the asserted final rest
+object must denote a different resource from rdf:nil.
+Does not say: distinct IRIs generally have distinct denotations. -/
+theorem final_distinct {last : WfIri} (proj : g.project pg = .ofList (premise last))
+    (sem : Rdf2004.Interpretation (JointDatatypes.rdf o iri tag r) multiple v l p embed)
+    (cover : v.Covers g) (sat : ∀ t, g t → Holds l a t) :
+    i.iIri last ≠ i.iIri rdfNil := by
+  have edge (s : Subject) (q : WfIri) (y : Subject)
+      (hit : (⟨s,q,y.toTerm⟩ : Triple) ∈ premise last) := link proj sat (y := y) hit
+  have bound := numeral proj sat sem cover (s := .bnode "b5") (q := owlMinCardinality)
+    (u := two) (n := 2) (by simp [premise,RationalPremises.premise]) (by decide +kernel)
+  have need : EnumerationMinimum.Required i (a "b3") 2 := by
+    refine EnumerationMinimum.required sem.tables
+      (edge (.bnode "b2") owlOneOf (.bnode "b3") ?_)
+      (edge (.bnode "b1") owlAllValuesFrom (.bnode "b2") ?_)
+      (edge (.bnode "b1") owlOnProperty (.iri dp) ?_)
+      (edge owner rdfType (.bnode "b1") ?_) bound
+      (edge (.bnode "b5") owlOnProperty (.iri dp) ?_)
+      (edge owner rdfType (.bnode "b5") ?_)
+    all_goals simp [premise,RationalPremises.premise,Subject.toTerm]
+  refine EnumerationMinimum.not_nil need
+    (first sem cover sat (pg := pg) (s := .bnode "b3") (w := decimal) (n := mkRat 1 2)
+      ?_ (by decide) (by decide +kernel))
+    (edge (.bnode "b3") rdfRest (.bnode "b4") ?_)
+    (first sem cover sat (pg := pg) (s := .bnode "b4") (w := rational) (n := mkRat 1 2)
+      ?_ (by decide) (by decide +kernel))
+    (edge (.bnode "b4") rdfRest (.iri last) ?_)
+  all_goals simp [proj,GraphDen.mem_ofList,premise,RationalPremises.premise,decimal,rational,
+    Subject.toTerm]
 end
+
+/-- Consequence.
+Says: every preimage of the original 002 graph entails the ground
+owl:differentFrom statement, including coverage of all three names.
+Does not say: the catalogue requests this extra entailment. -/
+theorem different_from (o : JointDatatypes.Options) (iri : WfIri → Prop)
+    (tag : String → Prop) (r : Reading) (multiple : Bool)
+    {g : Graph2004} {pg : g.Projectable}
+    (proj : g.project pg = .ofList (premise terminator)) :
+    Rdf2004.Entails (JointDatatypes.rdf o iri tag r) multiple (· = g)
+      (· = Graph2004.singleton ⟨.iri terminator,owlDifferentFrom,.iri rdfNil⟩) := by
+  rintro v i l p embed sem sat _ rfl
+  obtain ⟨cover,a,holds⟩ := sat g rfl
+  have edge := (sem.tables.relations.differentFrom _ _).mpr (final_distinct proj sem cover holds)
+  have name : v.iri terminator := by
+    have hit : (⟨.bnode "b4",rdfRest,.iri terminator⟩ : Triple) ∈ g.project pg := by
+      rw [proj,GraphDen.mem_ofList]
+      decide
+    obtain ⟨⟨s,q,obj⟩,ht,eq⟩ := Graph2004.mem_project_iff.mp hit
+    have same := (Triple.mk.inj eq).2.2
+    rcases obj with _ | _ | ⟨_,_ | _⟩ | t <;> try contradiction
+    cases same
+    exact (cover _ ht).2.2
+  refine ⟨?_,a,?_⟩
+  · rintro _ rfl
+    exact ⟨name,sem.names.1 owlDifferentFrom (by unfold Names.owl; decide +kernel),
+      sem.rdf.names rdfNil (.inl (by decide))⟩
+  · rintro _ rfl
+    exact ⟨sem.rdf.properties _ _ _ edge,edge⟩
 
 /-- Only the hypothetical rdf:nil variant is refuted. The two
 distinct RDF literals denote one value. The minimum requires two. -/
@@ -104,35 +147,10 @@ theorem corrected_inconsistent (o : JointDatatypes.Options) (iri : WfIri → Pro
   refine ⟨AliasProjection.exists_compatible (by decide +kernel),?_⟩
   intro g pg proj consistent
   obtain ⟨v,i,l,p,embed,sem,cover,a,sat⟩ := Rdf2004.consistent_singleton.mp consistent
-  let half := embed ((JointDatatypes.source o iri tag).real (DS.Numeric.RealValue.ofRat (mkRat 1 2)))
-  have seq : SeqIs i (a "head") [half,half] := by
-    refine ⟨a "tail",?_,link proj sat (s := .bnode "head") (q := rdfRest)
-      (y := .bnode "tail") (by decide),i.iIri rdfNil,?_,link proj sat
-      (s := .bnode "tail") (q := rdfRest) (y := .iri rdfNil) (by decide),rfl⟩
-    · exact first sem cover sat (pg := pg) (s := .bnode "head") (w := decimal)
-        (n := mkRat 1 2) (by rw [proj,GraphDen.mem_ofList]; decide) (by decide) (by decide +kernel)
-    · exact first sem cover sat (pg := pg) (s := .bnode "tail") (w := rational)
-        (n := mkRat 1 2) (by rw [proj,GraphDen.mem_ofList]; decide) (by decide) (by decide +kernel)
-  have edge (s : Subject) (q : WfIri) (y : Subject)
-      (hit : (⟨s,q,y.toTerm⟩ : Triple) ∈ premise rdfNil) := link proj sat (y := y) hit
-  have members := ((sem.tables.boolean.oneOf _ _ _ seq).mp
-    (edge (.bnode "range") owlOneOf (.bnode "head") (by decide))).2
-  have values := (sem.tables.restrictions.allValues _ _ _
-    (edge (.bnode "u") owlAllValuesFrom (.bnode "range") (by decide))
-    (edge (.bnode "u") owlOnProperty (.iri dp) (by decide)) _).mp
-      (edge owner rdfType (.bnode "u") (by decide))
-  have bound := numeral proj sat sem cover (s := .bnode "v") (q := owlMinCardinality)
-    (u := two) (n := 2) (by decide) (by decide +kernel)
-  have many := (sem.tables.restrictions.cardinality .minimum _ 2 _ bound
-    (edge (.bnode "v") owlOnProperty (.iri dp) (by decide)) _).mp
-      (edge owner rdfType (.bnode "v") (by decide))
-  refine (MaximumLaws.one_iff _).mpr ?_ many
-  intro x y hx hy
-  have left := (members x).mp (values x hx)
-  have right := (members y).mp (values y hy)
-  simp only [List.mem_cons,List.not_mem_nil,or_false,or_self] at left right
-  exact left.trans right.symm
+  exact final_distinct proj sem cover sat rfl
 
+#print axioms final_distinct
+#print axioms different_from
 #print axioms published_no_reading
 #print axioms corrected_reading
 #print axioms corrected_inconsistent

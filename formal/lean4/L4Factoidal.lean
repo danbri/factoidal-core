@@ -367,6 +367,7 @@ import L4Factoidal.OWL.RdfBased.DerivedWitnessTests
 import L4Factoidal.OWL.RdfBased.DataClashCheckTests
 import L4Factoidal.OWL.RdfBased.ChainCheckTests
 import L4Factoidal.OWL.ChainComparisonTests
+import L4Factoidal.OWL.RationalComparisonTests
 import L4Factoidal.OWL.RdfBased.BooleanCheckTests
 import L4Factoidal.OWL.RdfBased.OneOfCheckTests
 import L4Factoidal.OWL.RdfBased.AliasExampleTests
@@ -434,6 +435,7 @@ import L4Factoidal.OWL.RdfBased.XmlFunctionCheckTests
 import L4Factoidal.OWL.RdfBased.FiniteGrowthCheckTests
 import L4Factoidal.OWL.RdfBased.ProductCardinalityCheckTests
 import L4Factoidal.OWL.RdfBased.RationalListTests
+import L4Factoidal.OWL.RdfBased.OpenEnumerationTests
 import L4Factoidal.OWL.RdfBased.ExactModelCheckTests
 import L4Factoidal.OWL.RdfBased.UnitModelCheckTests
 import L4Factoidal.OWL.RdfBased.UnitModelProofTests

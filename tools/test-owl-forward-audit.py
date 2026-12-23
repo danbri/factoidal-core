@@ -38,12 +38,12 @@ class ForwardEvidence(unittest.TestCase):
         report = self.replay()
         self.assertEqual(report['all'], dict(
             forwardTasks=26, proved=5, strictPrefixes=0, prefixMode='tolerant', counted=5,
-            total=699, projected=500,
-            withExact=504, withSelected=512, covered=517, disagreements=32, unpaired=0, unknown=150))
+            total=699, projected=501,
+            withExact=505, withSelected=513, covered=518, disagreements=33, unpaired=0, unknown=148))
         self.assertEqual(report['approved'], dict(
             forwardTasks=21, proved=5, strictPrefixes=0, prefixMode='tolerant', counted=5,
-            total=500, projected=374,
-            withExact=375, withSelected=377, covered=382, disagreements=21, unpaired=0, unknown=97))
+            total=500, projected=375,
+            withExact=376, withSelected=378, covered=383, disagreements=22, unpaired=0, unknown=95))
         header, *rows = self.table.splitlines()
         self.assertEqual(self.replay(table='\n'.join([header, *reversed(rows)])), report)
 

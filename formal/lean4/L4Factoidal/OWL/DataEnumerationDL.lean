@@ -3,7 +3,8 @@ OWL 2 Structural Specification §§3, 5, 7–11 (2012).
 https://www.w3.org/TR/2012/REC-owl2-syntax-20121211/
 
 A sufficient fragment of the DL conditions for data property declarations,
-enumerated ranges, unqualified minimum cardinalities and ground assertions.
+enumerated ranges, unary universal restrictions with enumerated fillers,
+unqualified minimum cardinalities and ground assertions.
 All conditions concern the set of written axioms or their structural
 identities. The separate scope premise supplies lexical validity under
 the chosen datatype map. This criterion makes no claim of necessity.
@@ -29,6 +30,9 @@ inductive Row (ax : AxiomId → Prop) : Axiom → Prop where
       Row ax (.classAssertion [] (.cls c) (.named i))
   | minCard {n p i} : Property ax p → ¬ Reserved i →
       Row ax (.classAssertion [] (.dataMinCard n p none) (.named i))
+  | allValues {p i ls} : Property ax p → ¬ Reserved i → ls ≠ [] →
+      (∀ l ∈ ls, StandardDatatype (literalId l).1.1) →
+      Row ax (.classAssertion [] (.dataAllValuesFrom [p] (.oneOf ls)) (.named i))
   | range {p ls} : Property ax p → ls ≠ [] →
       (∀ l ∈ ls, StandardDatatype (literalId l).1.1) →
       Row ax (.dataPropertyRange [] p (.oneOf ls))
@@ -78,22 +82,31 @@ private theorem Row.entity (h : Row ax a) (use : Entity.inAxiom (axiomId a) k i)
     | exact rangeType (by assumption) use
     | have test := leaf (fun _ => id) use
       simp [classView,Entity.atClass,Datatype.classLabel] at test <;>
-        (subst i; assumption)
+        first | subst i; assumption | exact rangeType (by assumption) test
     | cases use with
       | here test => exact False.elim test
       | child edge _ =>
         obtain ⟨_,absurd,_⟩ := edge
         exact False.elim absurd
 
+/-- Sufficiency.
+Says: a nonempty presentation supplies the one literal identity
+required by Figure 6, even if several entries are identical.
+Does not say: the literal values are distinct or lexically valid. -/
+private theorem oneOfArity {ls : List WfLiteral} (nonempty : ls ≠ []) :
+    Arity.range (.oneOf ls) := by
+  refine (Arity.range_iff _).mpr ⟨?_,fun _ h => False.elim h⟩
+  obtain ⟨l,mem⟩ := List.exists_mem_of_ne_nil _ nonempty
+  exact ⟨_,l,mem,rfl⟩
+
 private theorem Row.arity (h : Row ax a) : Arity.axiom a := by
   cases h with
   | member | minCard =>
     refine ⟨trivial, (Arity.expr_iff _).mpr ?_⟩
     simp [classView,Arity.exprRoot]
-  | range _ nonempty _ =>
-    refine ⟨trivial,(Arity.range_iff _).mpr ⟨?_,fun _ h => False.elim h⟩⟩
-    obtain ⟨l,mem⟩ := List.exists_mem_of_ne_nil _ nonempty
-    exact ⟨_,l,mem,rfl⟩
+  | allValues _ _ nonempty _ =>
+    exact ⟨trivial,(Arity.expr_iff _).mpr ⟨⟨rfl,oneOfArity nonempty⟩,fun _ h => False.elim h⟩⟩
+  | range _ nonempty _ => exact ⟨trivial,oneOfArity nonempty⟩
   | _ => exact ⟨trivial,trivial⟩
 
 private theorem Row.positions (h : Row ax a) :
@@ -106,11 +119,15 @@ private theorem Row.positions (h : Row ax a) :
   | prop p | range p _ _ | assertion p _ _ =>
     exact ⟨p.notTop,trivial,trivial,trivial,trivial,trivial⟩
   | individual => exact ⟨trivial,trivial,trivial,trivial,trivial,trivial⟩
-  | member | minCard =>
+  | member | minCard | allValues =>
     refine ⟨trivial,(Position.inClass_iff _ _).mpr ?_,trivial,
       (Position.inClass_iff _ _).mpr ?_,trivial,(Position.inClass_iff _ _).mpr ?_⟩
-    all_goals exact ⟨by first | trivial | exact Property.notTop (by assumption),
-      fun _ e => False.elim e⟩
+    all_goals refine ⟨?_,fun _ e => False.elim e⟩
+    all_goals first
+      | trivial
+      | exact Property.notTop (by assumption)
+      | simp only [classView,Position.topDataRoot,List.mem_singleton]
+        exact Ne.symm (Property.notTop (by assumption))
 
 variable {xs : Axiom → Prop}
 
@@ -204,6 +221,7 @@ theorem Rows.source {V : Type} {D : DS.DatatypeMap V} {s : Source}
   intro a ha
   cases h a ha <;> simp [AxiomAnnotations,Datatype.annotations,axiomId,images,image,members]
 
+#print axioms oneOfArity
 #print axioms Rows.source
 #print axioms Rows.closure
 end L4Factoidal.OWL.DataEnumerationDL

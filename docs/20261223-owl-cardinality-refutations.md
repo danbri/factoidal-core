@@ -8,8 +8,9 @@
 The RDF-Based replay resolves 50 more inconsistency tasks. All 50
 require an input graph containing literals. A refutation has to work
 for every RDF 2004 graph represented by the parsed projection. The
-catalogue still contains one parsed inconsistency task without an
-answer, `New-Feature-Rational-002`.
+catalogue contained one parsed inconsistency task without an
+answer at this checkpoint. [The later model](20261223-owl-rational-lists.md)
+settles `New-Feature-Rational-002` as a disagreement.
 
 ## What follows from the specifications
 
@@ -139,7 +140,8 @@ distinguishes the supplied graph from a hypothetical variant ending
 with `rdf:nil`. The supplied statements give no complete list reading
 at that head. This is a fact about graph syntax. Different IRIs may
 denote the same resource. It proves neither consistency nor
-inconsistency of the original input.
+inconsistency of the original input. The [separate interpretation](20261223-owl-rational-lists.md#model-construction-and-verification)
+now proves the original consistent.
 
 With only that terminator changed, Lean proves inconsistency of the
 variant. Its two list entries, decimal `0.5` and rational `1/2`, denote

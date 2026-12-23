@@ -18,6 +18,7 @@ import L4Factoidal.OWL.RdfBased.JointRestrictionCheck
 import L4Factoidal.OWL.RdfBased.MaximumCheck
 import L4Factoidal.OWL.RdfBased.MaximumModelCheck
 import L4Factoidal.OWL.RdfBased.MinimumModelCheck
+import L4Factoidal.OWL.RdfBased.OpenEnumerationCheck
 import L4Factoidal.OWL.RdfBased.ExactModelCheck
 import L4Factoidal.OWL.RdfBased.UnitModelCheck
 import L4Factoidal.OWL.RdfBased.BlankKeyModel
@@ -176,6 +177,8 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
           return .collection "joint unit model" false true
         if absent then return .witness "joint unit model" true
       if absent && BlankKeyModel.check xs then return .witness "joint blank key model" true
+      if first && OpenEnumeration.checkGraph (.ofList xs) then
+        return .collection "joint open enumeration model" false true
       if first && DataGroupModelCheck.check xs then
         return .collection "joint disjoint data model" false true
   | some ys =>
