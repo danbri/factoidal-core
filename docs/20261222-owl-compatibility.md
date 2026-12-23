@@ -1,4 +1,8 @@
-# OWL compatibility review, 22 December 2026
+# OWL compatibility review, 22–23 December 2026
+
+[Consistency reduction proofs](20261223-owl-consistency-reduction.md)
+cover the two Direct editions and 2012 RDF-Based Semantics. Using
+the reduction does not create an additional catalogue result.
 
 The [Direct DL replay](20261222-owl-direct-coverage.md)
 matches 364 of 411 tasks on RDF/XML, 398 using at least one normative
@@ -33,13 +37,14 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261223-owl-rdf-list-edges.md) matches
-**362 of 699 tasks**. Eighteen positive entailment expectations
+The [RDF-Based review](20261223-owl-rdf-class-witnesses.md) matches
+**372 of 699 tasks**. Nineteen positive entailment expectations
 have countermodels under the formalised conditions. Two expected
-inconsistencies have models. The other 317 tasks are unresolved. Of 500 Approved tasks, 260 match, ten disagree
-and 230 are unresolved. The [rules](20261222-owl-rdf-consequences.md)
+inconsistencies have models. The other 306 tasks are unresolved.
+Of 500 Approved tasks, 268 match, eleven disagree and 221 are unresolved.
+The [rules](20261222-owl-rdf-consequences.md)
 now supply 119 entailments and 30 inconsistencies. The
-[joint map](20261222-owl-rdf-expanded-model.md) adds 187 consistencies,
+[joint map](20261222-owl-rdf-expanded-model.md) adds 197 consistencies,
 six negative entailments, nine inconsistencies and eleven positive
 entailments. Its parameters include external standards for XML,
 strings and IRIs. Of 130 positive matches, 107 also have a premise
@@ -48,7 +53,11 @@ Three of six negative matches also have an independently checked
 model of the non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
 [nested collections](20261222-owl-collection-models.md) and a
 [rest cycle](20261223-owl-rdf-list-edges.md).
-The separate review with substitute datatype meanings contributes no credit.
+The [strict RDF-Based audit](20261223-owl-rdf-class-witnesses.md#reproducing-the-review)
+finds matching answers with all required model evidence for 346 of
+699 tasks, including 253 of the 500 Approved tasks. It fails while
+any obligation is outstanding. The separate review with substitute
+datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
 
 Four Proposed cases about [collection edges](20261223-owl-rdf-list-edges.md)
@@ -98,9 +107,11 @@ The same title, status or ontology can occur in more than one group.
 | Public checked API | 45/411 | 0 | 366 | 36/350 |
 | Standalone graph mapping | 160/411 | 0 | 251 | 140/350 |
 | Mapping with import resolution and family checks | 169/411 | 0 | 242 | 149/350 |
-| Family checks and additional verified evidence | 221/411 | 1 | 189 | 200/350 |
+| Earlier witness baseline | 221/411 | 1 | 189 | 200/350 |
+| Current default RDF/XML witnesses | 364/411 | 1 | 46 | 317/350 |
+| Alternative Table 5 reading, separate replay | 366/411 | 1 | 44 | 319/350 |
 
-The [review table](test-results/owl-direct-witness-baseline.tsv)
+The [baseline table](test-results/owl-direct-witness-baseline.tsv)
 includes each task and its assumptions. The [proof guide](20261222-owl-direct-witnesses.md)
 describes the context and scope required of both inputs, unresolved
 mapping work and datatype laws. The additional checker has no access to

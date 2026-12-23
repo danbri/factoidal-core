@@ -32,6 +32,11 @@ uses neither a parser nor an algorithm for traversing collections.
 
 ## A consistency witness
 
+The construction described here is the original six-cell chain.
+The [later interpretation](20261223-owl-rdf-class-witnesses.md)
+adds a separate singleton containing the empty class. Its scope
+and results are recorded separately.
+
 [ClassList](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/Expanded/ClassList.lean)
 gives one possible interpretation at the same datatype map as the
 [restriction models](20261222-owl-restriction-models.md). Its six

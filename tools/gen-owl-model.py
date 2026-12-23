@@ -32,7 +32,8 @@ def pairs(xs, ys):
 
 IR = set(range(64))
 IP = set(points)
-cells = set(range(34, 40))
+cells = set(range(34, 40))  # nonempty lists of repeated owl:Thing
+singleton = ix["T"]  # a separate one-element list containing owl:Nothing
 IC = set(range(25, 45))
 LV = set(range(46, 55))
 nil = 45
@@ -115,12 +116,12 @@ def update(e, c):
         "chain": {(p, nil) for p in IP if diagonal <= e[p]},
         "key": {(a, nil) for a in IC if len(c[a]) <= 1},
         "empty": set(),
-        "first": pairs(cells, atoms("Thing")),
-        "rest": {(i, i + 1) for i in cells if i < 39} | {(39, nil)},
-        "listInter": pairs(atoms("Thing"), cells | {nil}),
-        "listUnion": pairs(atoms("Thing"), cells) | {(30, nil)},
-        "listDisUnion": {(30, nil), (29, 39)},
-        "listMembers": {(24, nil), (29, 39)},
+        "first": pairs(cells, atoms("Thing")) | {(singleton, 30)},
+        "rest": {(i, i + 1) for i in cells if i < 39} | {(39, nil), (singleton, nil)},
+        "listInter": pairs(atoms("Thing"), cells | {nil}) | {(30, singleton)},
+        "listUnion": pairs(atoms("Thing"), cells) | {(30, nil), (30, singleton)},
+        "listDisUnion": {(30, nil), (29, 39), (30, singleton)},
+        "listMembers": {(24, nil), (29, 39), (29, singleton)},
         **links(set()),
     }
     return ({ix[n]: v for n, v in edges.items()}, {ix[n]: v for n, v in members.items()})
@@ -153,8 +154,8 @@ property_labels = [
     'owl:propertyChainAxiom', 'owl:hasKey', 'owl:sourceIndividual',
     'owl:targetIndividual', 'owl:targetValue', 'owl:assertionProperty',
     'Empty property extension',
-    'First of a repeated owl:Thing list', 'Rest of a repeated owl:Thing list',
-    'Intersection with repeated owl:Thing entries', 'Union with repeated owl:Thing entries',
+    'First of the class lists', 'Rest of the class lists',
+    'Intersection of the class lists', 'Union of the class lists',
     'Disjoint union for empty and singleton lists', 'Members for empty and singleton lists',
 ]
 class_labels = [

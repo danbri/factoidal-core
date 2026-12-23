@@ -1,6 +1,10 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **280 independent modules**.
+The current inventory has **283 independent modules**.
+[DirectConsistencyReduction](20261223-owl-consistency-reduction.md)
+relates OWL 2 consistency tests to entailment in both editions.
+A separate proof covers the 2012 RDF-Based tables. Both use the
+same answer rules in `ConsistencyResponses`.
 [SPARQL InlineData](20261223-sparql-optional-query.md) specifies the multiset
 denoted by a data block. Its implementation proof and the edition-aware
 SELECT evaluator live outside the independent modules.
@@ -41,7 +45,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 444 registered modules, including 45 clients
+The source check reports 447 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

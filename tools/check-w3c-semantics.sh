@@ -127,6 +127,7 @@ targets=(
   L4Factoidal.OWL.DirectModelTests
   L4Factoidal.OWL.DirectDataTests
   L4Factoidal.OWL.DirectKeyTests
+  L4Factoidal.OWL.DirectConsistencyReductionTests
   L4Factoidal.OWL.FunctionalSyntaxTests
   L4Factoidal.OWL.OwlXmlTests
   L4Factoidal.OWL.AtomicGraphSemantics
@@ -314,9 +315,12 @@ targets=(
   L4Factoidal.OWL.RdfBased.DistinctClassesTests
   L4Factoidal.OWL.RdfBased.AdditionalModelCheckTests
   L4Factoidal.OWL.RdfBased.DisjointModelCheckTests
+  L4Factoidal.OWL.RdfBased.DisjointComplementCheckTests
+  L4Factoidal.OWL.RdfBased.DisjointComplementWitnessTests
   L4Factoidal.OWL.RdfBased.EmptyRangeCheckTests
   L4Factoidal.OWL.RdfBased.RestrictionModelCheckTests
   L4Factoidal.OWL.RdfBased.ClassListCheckTests
+  L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
   L4Factoidal.OWL.RdfBased.OpenListCheckTests
   L4Factoidal.OWL.RdfBased.MaximumCheckTests
   L4Factoidal.OWL.RdfBased.InverseMaximumTests

@@ -1,9 +1,9 @@
 /-
 A finite assignment client for OWL 2 RDF-Based Semantics (2012),
-Tables 5.4 and 5.9. A supplied interpretation has six collection cells,
-each with the universal class as first element. The aliases are checked
-against ground facts in that interpretation. Neither the length bound
-nor the chosen aliases constrain the OWL sequence semantics.
+Tables 5.4 and 5.9. The interpretation has seven cells. Six linked
+cells hold the universal class. A separate singleton holds the empty
+class. The aliases are checked against ground facts in that model.
+Neither the length bound nor the aliases constrain the OWL semantics.
 -/
 import L4Factoidal.OWL.RdfBased.AliasModel
 import L4Factoidal.OWL.RdfBased.AliasInput
@@ -45,7 +45,22 @@ def cellFacts (c t : WfIri) : List Triple :=
    ⟨.iri owlThing,owlIntersectionOf,.iri c⟩,
    ⟨.iri owlThing,owlUnionOf,.iri c⟩]
 
-def facts : List Triple := basic ++ cells.flatMap fun p => cellFacts p.1 p.2
+/-- A separate list represents the singleton containing owl:Nothing.
+The empty class is disjoint with itself. The list has one member. -/
+def singleton : List Triple :=
+  [⟨.iri owlTransitiveProperty,rdfType,.iri RDFS.rdfList⟩,
+   ⟨.iri owlTransitiveProperty,rdfFirst,.iri owlNothing⟩,
+   ⟨.iri owlTransitiveProperty,rdfRest,.iri rdfNil⟩,
+   ⟨.iri owlNothing,owlIntersectionOf,.iri owlTransitiveProperty⟩,
+   ⟨.iri owlNothing,owlUnionOf,.iri owlTransitiveProperty⟩,
+   ⟨.iri owlNothing,owlDisjointUnionOf,.iri owlTransitiveProperty⟩,
+   ⟨.iri owlNothing,owlDisjointWith,.iri owlNothing⟩,
+   ⟨.iri owlNothing,rdfType,.iri owlOntology⟩,
+   ⟨.iri owlNothing,rdfType,.iri RDFS.rdfsClass⟩,
+   ⟨.iri owlNothing,rdfsSubClassOf,.iri owlNothing⟩,
+   ⟨.iri owlNothing,owlEquivalentClass,.iri owlNothing⟩]
+
+def facts : List Triple := basic ++ singleton ++ cells.flatMap fun p => cellFacts p.1 p.2
 
 /-- A rest path of exactly n edges to rdf:nil. This is a criterion
 for proposing assignments, independent of the first values. -/
@@ -91,16 +106,29 @@ private def aliases (xs : List Triple) : Term → WfIri :=
         (t.p == owlDisjointWith && t.o == x) then owlNothing
     else owlThing
 
-def plan (xs : List Triple) : Plan :=
-  let assign := aliases xs
+private def candidate (assign : Term → WfIri) : Plan :=
   ⟨fun u => assign (.iri u),fun b => assign (.bnode b)⟩
+
+private def emptyAliases (xs : List Triple) (x : Term) : WfIri :=
+  if xs.any fun t => t.s.toTerm == x && (t.p == rdfFirst || t.p == rdfRest)
+    then owlTransitiveProperty else owlNothing
+
+/-- For singleton lists, try mapping the named classes and their
+expressions to the empty class when the original assignment fails.
+The final ground check still tests the complete graph. -/
+def plan (xs : List Triple) : Plan :=
+  let original := candidate (aliases xs)
+  if (xs.all fun t => t.p != rdfRest || t.o == .iri rdfNil) &&
+      !(xs.all fun t => decide (ground original t ∈ facts))
+    then candidate (emptyAliases xs) else original
 
 /-- Require an actual rdf:first edge. All occurrences of a resource
 share one interpretation, even in nested or overlapping collections.
 The ground check preserves protected names. -/
 def check (xs : List Triple) : Bool :=
   (xs.any fun t => t.p == rdfFirst) && resourceOnly xs && xs.all AliasInput.names &&
-    xs.all fun t => decide (ground (plan xs) t ∈ facts)
+    (let chosen := plan xs
+     xs.all fun t => decide (ground chosen t ∈ facts))
 
 variable {xs ys : List Triple}
 
@@ -111,7 +139,13 @@ theorem plan_congr (same : ∀ t, t ∈ xs ↔ t ∈ ys) : plan xs = plan ys := 
     have agree (n : Nat) : x ∈ layer xs n ↔ x ∈ layer ys n := by
       rw [layer_iff,layer_iff,g]
     simp only [aliases,agree,List.any_eq_true,same]
-  rw [plan,plan,eq]
+  have eqEmpty : emptyAliases xs = emptyAliases ys := by
+    funext x
+    simp only [emptyAliases,List.any_eq_true,same]
+  have allEq (f : Triple → Bool) : xs.all f = ys.all f := by
+    apply Bool.eq_iff_iff.mpr
+    simp only [List.all_eq_true,same]
+  simp only [plan,eq,eqEmpty,allEq]
 
 theorem check_congr (same : ∀ t, t ∈ xs ↔ t ∈ ys) : check xs = check ys := by
   apply Bool.eq_iff_iff.mpr

@@ -1,6 +1,6 @@
 /-
-An interpretation with six successive RDF collection cells and
-nonempty sequence readings. Each cell uses a resource already in
+An interpretation with six successive cells for owl:Thing and a
+separate singleton for owl:Nothing. Each cell uses a resource already in
 the expanded domain. The interpretation can choose these aliases
 without requiring them in other models.
 -/

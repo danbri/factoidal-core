@@ -1,6 +1,6 @@
 import L4Factoidal.OWL.RdfBased.ClassListConsistency
 
-/-! Controls for one assignment of resources to six collection cells.
+/-! Controls for one assignment of resources to seven collection cells.
 A failed assignment makes no claim of inconsistency. -/
 namespace L4Factoidal.OWL.RdfBased.ClassListCheck.Tests
 open L4Factoidal.RDF RL
@@ -44,6 +44,27 @@ private def splitClasses :=
 #guard !check (⟨.iri x,rdfType,.iri b⟩ :: splitClasses)
 #guard !check (⟨.iri a,owlDisjointWith,.iri a⟩ :: pair)
 #guard !check (⟨.iri owlThing,owlComplementOf,.iri a⟩ :: pair)
+
+-- Separate blank list heads can both denote the same singleton.
+-- The two expressions are disjoint when their classes are empty.
+private def disjointSingletons : List Triple :=
+  [⟨.bnode "o",rdfType,.iri owlOntology⟩,
+   ⟨.bnode "a",rdfType,.iri owlClass⟩,⟨.bnode "b",rdfType,.iri owlClass⟩,
+   ⟨.bnode "a",owlIntersectionOf,.bnode "i"⟩,first "i" a,last "i",
+   ⟨.bnode "b",owlIntersectionOf,.bnode "j"⟩,first "j" b,last "j",
+   ⟨.iri a,rdfType,.iri owlClass⟩,⟨.iri b,rdfType,.iri owlClass⟩,
+   ⟨.bnode "a",owlDisjointWith,.bnode "b"⟩]
+#guard check disjointSingletons
+#guard check (disjointSingletons.reverse ++ disjointSingletons)
+#guard (plan disjointSingletons).names a == owlNothing
+#guard (plan disjointSingletons).blanks "a" == owlNothing
+#guard (plan disjointSingletons).blanks "i" == owlTransitiveProperty
+#guard (plan disjointSingletons).blanks "j" == owlTransitiveProperty
+#guard !check (⟨.iri x,rdfType,.iri a⟩ :: disjointSingletons)
+#guard !check (⟨.bnode "i",rdfFirst,.iri owlThing⟩ :: disjointSingletons)
+#guard !check (⟨.iri a,owlDifferentFrom,.iri b⟩ :: disjointSingletons)
+#guard check [⟨.iri owlNothing,owlUnionOf,.bnode "h"⟩,first "h" owlNothing,last "h"]
+#guard !check [⟨.iri owlNothing,owlIntersectionOf,.iri rdfNil⟩,first "h" owlNothing]
 
 private def six := [first "a" a,next "a" "b",first "b" b,next "b" "c",
   first "c" a,next "c" "d",first "d" b,next "d" "h"] ++ pair
@@ -90,6 +111,16 @@ theorem pair_consistent {o : JointDatatypes.Options} (xml : Model.Expanded.XmlPa
       (· = SharedRestrictionCheck.graph2004 pair (by decide +kernel)) :=
   consistent xml tag r multiple _ (by decide +kernel)
 
+/-- Consistency example.
+Says: disjoint singleton intersections admit a model in either tuple mode.
+Does not say: all disjoint classes must have empty extension. -/
+theorem disjoint_consistent {o : JointDatatypes.Options} (xml : Model.Expanded.XmlPair o)
+    (tag : String → Prop) (r : Spec2004.Reading) (multiple : Bool) :
+    Rdf2004.Consistent (JointDatatypes.rdf o AliasJoint.admitted tag r) multiple
+      (· = SharedRestrictionCheck.graph2004 disjointSingletons (by decide +kernel)) :=
+  consistent xml tag r multiple _ (by decide +kernel)
+
+#print axioms disjoint_consistent
 #print axioms pair_consistent
 #print axioms same_graph
 #print axioms assignment

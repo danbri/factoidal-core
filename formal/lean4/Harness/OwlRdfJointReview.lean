@@ -7,6 +7,7 @@ The parser and the execution of the replays remain implementation steps.
 import Harness.OwlRdfReplay
 import L4Factoidal.OWL.RdfBased.ResourceModels
 import L4Factoidal.OWL.RdfBased.DistinctClasses
+import L4Factoidal.OWL.RdfBased.DisjointComplement
 import L4Factoidal.OWL.RdfBased.JointRestrictionCheck
 import L4Factoidal.OWL.RdfBased.MaximumCheck
 import L4Factoidal.OWL.RdfBased.InverseMaximumCheck
@@ -27,6 +28,7 @@ private def label : ResourceModels.Method → String
   | .restriction => "joint restriction model"
   | .classList => "joint class list model"
   | .openList => "joint open list model"
+  | .ontology => "joint ontology links model"
 
 /-- Each method has separate soundness and set invariance theorems.
 For mixed inputs, require existence of a preimage and a result for all
@@ -69,6 +71,8 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
       else return .witness "joint projected restriction countermodel" true
     if resources && DistinctClasses.counter xs ys && (ResourceModels.find ys).isSome then
       return .witness "joint distinct classes"
+    if resources && DisjointComplementCheck.check xs ys then
+      return .witness "joint complement countermodel"
   none
 
 #eval OwlRdfReplay.replay .jointMap jointCheck

@@ -16,9 +16,11 @@ Use --structural-log PATH to check the independent Functional-Style Syntax
 run by case IRI and task. Use --mapping-log PATH to check the standalone
 RDF/XML readers and mapped Direct DL results. Use --rdf-rule-table PATH
 for RDF-Based rule evidence or --rdf-joint-table PATH for proofs and models at
-the joint datatype map. Supply both for a count by distinct task. Use
---rdf-example-table PATH separately for model witnesses under substitute
-meanings. Use - for standard input.
+the joint datatype map. Supply both for a count by distinct task. Add
+--strict-rdf to require matches and the separate consistency evidence
+for every entailment test in both tables combined. Use --rdf-example-table
+PATH separately for model witnesses under substitute meanings. Use - for
+standard input.
 """
 import argparse
 import json
@@ -485,7 +487,7 @@ def _certificates():
 # in the resource-only replay. Other methods require resource inputs.
 JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint model',
                          'joint empty property model', 'joint additional model', 'joint restriction model',
-                         'joint class list model', 'joint open list model'}
+                         'joint class list model', 'joint open list model', 'joint ontology links model'}
 JOINT_WITH_GOAL_MODEL = {'joint distinct classes', 'joint collection countermodel'}
 JOINT_PROJECTED_MODELS = {'joint literal model'}
 JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel'}
@@ -519,7 +521,8 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
     if joint:
         allowed['ConsistencyTest'] = JOINT_RESOURCE_MODELS | JOINT_PROJECTED_MODELS
         allowed['NegativeEntailmentTest'].update(
-            {'joint restriction countermodel', 'joint functionality countermodel'} |
+            {'joint restriction countermodel', 'joint functionality countermodel',
+             'joint complement countermodel'} |
             JOINT_WITH_GOAL_MODEL | JOINT_PROJECTED_COUNTERS)
         allowed['InconsistencyTest'] = JOINT_PROJECTED_CLASHES
         allowed['PositiveEntailmentTest'] = JOINT_PROJECTED_ENTAILMENTS | {'joint range'}
@@ -645,6 +648,15 @@ def reconcile_rdf_combined(census, rule_table, joint_table):
                     unpaired=len(matches) - len(checked))
 
     report['rdfNegative'] = dict(all=negative(set(left)), approved=negative(approved))
+    # A matching Boolean can still lack one of the two consistency
+    # obligations in Conformance §3.1.2. The unpaired sets are disjoint
+    # subsets of the matches, indexed by different test types.
+    report['rdfObligations'] = {}
+    for scope, counts in report['rdfCombined'].items():
+        missing = report['rdfPositive'][scope]['unpaired'] + report['rdfNegative'][scope]['unpaired']
+        covered = counts['matches'] - missing
+        report['rdfObligations'][scope] = dict(
+            covered=covered, unpaired=missing, outstanding=counts['total'] - covered)
     report['rdfUnresolved'] = Counter(
         right[k]['evidence'] for k in left
         if left[k]['outcome'] == right[k]['outcome'] == 'unknown')
@@ -1009,7 +1021,7 @@ def summary(report):
 def rdf_summary(report):
     """Distinguish the joint map, substitute meanings, and rule-only results."""
     if 'joint' in report:
-        if report['errors']:
+        if 'rdfCombined' not in report:
             return
         for scope, counts in report['rdfCombined'].items():
             label = 'Approved' if scope == 'approved' else scope
@@ -1024,6 +1036,9 @@ def rdf_summary(report):
             neg = report['rdfNegative'][scope]
             print(f"  Negative matches with a non-conclusion model at this map, {label}  "
                   f"{neg['withConclusionModel']} of {neg['matches']}, {neg['unpaired']} unpaired")
+            evidence = report['rdfObligations'][scope]
+            print(f"  Matches including the required model evidence, {label}  "
+                  f"{evidence['covered']} of {counts['total']}, {evidence['outstanding']} outstanding")
         if report['rdfUnresolved']:
             print('Unresolved tasks by reason  ' + ', '.join(
                 f'{reason} {n}' for reason, n in sorted(report['rdfUnresolved'].items())))
@@ -1055,7 +1070,11 @@ def main():
     logs.add_argument('--rdf-rule-table', type=argparse.FileType('r', encoding='utf-8'))
     logs.add_argument('--rdf-example-table', type=argparse.FileType('r', encoding='utf-8'))
     parser.add_argument('--rdf-joint-table', type=argparse.FileType('r', encoding='utf-8'))
+    parser.add_argument('--strict-rdf', action='store_true',
+                        help='Require a match and all §3.1.2 model evidence on every RDF-Based task')
     args = parser.parse_args()
+    if args.strict_rdf and not (args.rdf_joint_table and args.rdf_rule_table):
+        parser.error('--strict-rdf requires both --rdf-rule-table and --rdf-joint-table')
     if args.rdf_joint_table:
         if args.structural_log or args.mapping_log or args.rdf_example_table:
             parser.error('--rdf-joint-table can only be combined with --rdf-rule-table')
@@ -1069,6 +1088,12 @@ def main():
             report = reconcile_mapping(report, args.mapping_log.read(), args.dir)
         elif args.rdf_joint_table and args.rdf_rule_table:
             report = reconcile_rdf_combined(report, args.rdf_rule_table.read(), args.rdf_joint_table.read())
+            if args.strict_rdf and not report['errors']:
+                scope = report['rdfObligations']['all']
+                if scope['outstanding']:
+                    report['errors'].append(
+                        f"RDF-Based coverage incomplete on {scope['outstanding']} tasks "
+                        f"including {scope['unpaired']} matches missing model evidence")
         elif args.rdf_joint_table:
             report = reconcile_rdf_rules(report, args.rdf_joint_table.read(), joint=True)
         elif args.rdf_rule_table:

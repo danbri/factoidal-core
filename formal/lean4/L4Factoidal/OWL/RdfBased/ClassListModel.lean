@@ -1,6 +1,6 @@
 /-
 Ground facts for the collection assignment. This proof uses the
-specific denotations of the six collection cells in one model.
+specific denotations of the seven collection cells in one model.
 No such denotation is required of other OWL interpretations.
 -/
 import L4Factoidal.OWL.RdfBased.ClassListCheck
@@ -52,7 +52,7 @@ private theorem connected {c t : WfIri} (pair : (c,t) ∈ cells) :
   · exact step lit 37 38 (by decide) (by decide) rfl
   · exact step lit 38 39 (by decide) (by decide) rfl
   · exact ⟨(by decide : ClassList.position 39),
-      (ClassList.rest lit (cls 14) Model.Expanded.nil).mpr (.inr ⟨rfl,rfl⟩)⟩
+      (ClassList.rest lit (cls 14) Model.Expanded.nil).mpr (.inr ⟨.inl rfl,rfl⟩)⟩
 
 private theorem cell_holds {c t : WfIri} (pair : (c,t) ∈ cells) :
     GraphDen.HoldsAll J a (.ofList (cellFacts c t)) := by
@@ -61,16 +61,36 @@ private theorem cell_holds {c t : WfIri} (pair : (c,t) ∈ cells) :
   simp only [GraphDen.mem_ofList,cellFacts,List.mem_cons,List.not_mem_nil,or_false] at ht
   rcases ht with rfl|rfl|rfl|rfl|rfl
   · exact ClassList.universal lit ((J).iIri c)
-  · exact (ClassList.first lit _ (cls 4)).mpr ⟨cell,rfl⟩
+  · exact (ClassList.first lit _ (cls 4)).mpr (.inl ⟨cell,rfl⟩)
   · exact edge
-  · exact (ClassList.inter lit (cls 4) _).mpr ⟨rfl,.inr cell⟩
+  · exact (ClassList.inter lit (cls 4) _).mpr (.inl ⟨rfl,.inr cell⟩)
   · exact (ClassList.union lit (cls 4) _).mpr (.inr ⟨rfl,cell⟩)
+
+private theorem singleton_holds : GraphDen.HoldsAll J a (.ofList singleton) := by
+  have h := (ClassList.vocabulary lit false).classes
+  have bot := h.nothing.1
+  have r := Model.Expanded.relations lit
+  intro t ht
+  simp only [GraphDen.mem_ofList,singleton,List.mem_cons,List.not_mem_nil,or_false] at ht
+  rcases ht with rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl
+  · exact ClassList.universal lit (cls 15)
+  · exact (ClassList.first lit (cls 15) (cls 5)).mpr (.inr ⟨rfl,rfl⟩)
+  · exact (ClassList.rest lit (cls 15) Model.Expanded.nil).mpr (.inr ⟨.inr rfl,rfl⟩)
+  · exact (ClassList.inter lit (cls 5) (cls 15)).mpr (.inr ⟨rfl,rfl⟩)
+  · exact (ClassList.union lit (cls 5) (cls 15)).mpr (.inl ⟨rfl,.inr rfl⟩)
+  · exact (ClassList.disjointUnion lit (cls 5) (cls 15)).mpr (.inl ⟨rfl,.inr rfl⟩)
+  · exact (r.disjointWith _ _).mpr ⟨bot,bot,fun x hx _ => h.nothing.2 x hx⟩
+  · exact h.thing.2 _
+  · exact bot
+  · exact (r.subClassOf _ _).mpr ⟨bot,bot,fun _ h => h⟩
+  · exact (r.equivalentClass _ _).mpr ⟨bot,bot,fun _ => Iff.rfl⟩
 
 theorem sound : GraphDen.HoldsAll J a (.ofList facts) := by
   intro tr ht
-  rw [GraphDen.mem_ofList,facts,List.mem_append] at ht
-  rcases ht with base | rest
+  rw [GraphDen.mem_ofList,facts,List.mem_append,List.mem_append] at ht
+  rcases ht with (base | one) | rest
   · exact basic_holds lit a tr base
+  · exact singleton_holds lit a tr one
   · obtain ⟨⟨c,t⟩,pair,mem⟩ := List.mem_flatMap.mp rest
     exact cell_holds lit a pair tr mem
 

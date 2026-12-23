@@ -41,8 +41,9 @@ private theorem propertyTypes (h : Properties I) : Properties J := by
       RDFS.rdfList := by
     refine ⟨isProperty lit 27,?_⟩
     intro z s hit
-    obtain ⟨rfl,_⟩ := (inter lit _ _).mp hit
-    exact ⟨isClass lit 4,universal lit s⟩
+    rcases (inter lit _ _).mp hit with ⟨rfl,_⟩ | ⟨rfl,_⟩
+    · exact ⟨isClass lit 4,universal lit s⟩
+    · exact ⟨isClass lit 5,universal lit s⟩
   have join : VocabularyTables.Property J owlUnionOf RDFS.rdfProperty RDFS.rdfsClass
       RDFS.rdfList := by
     refine ⟨isProperty lit 28,?_⟩

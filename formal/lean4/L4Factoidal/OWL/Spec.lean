@@ -8,6 +8,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   resolved imports closure. See Struct.DL.Family.Conditions.
 * DirectSemantics interprets structural objects over arbitrary domains.
 * DirectTestInputs relates normative test documents to reasoning tasks.
+* DirectConsistencyReduction relates consistency tests to entailment
+  of an inconsistent target and gives the required answer polarity.
 * DirectVocabularyExtension proves vocabulary independence for scoped
   readings over one datatype map, including the key conditions.
 * DirectEquivalenceChains relates n-ary equivalences to adjacent pairs.
@@ -99,6 +101,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   together exclude every interpretation.
 * RdfBased.TestInputs gives the additional consistency obligations
   on semantic tests at one datatype map and one tuple setting.
+* RdfBased.ConsistencyReduction proves the corresponding reduction
+  for collections of RDF graphs. ConsistencyResponses gives both
+  semantics the same obligations on answers and failures.
 * RdfBased.ExistentialWitness proves assignment extension for fresh
   unnamed successors. JointRange uses a single value embedding for
   intersecting datatype ranges. NominalLaws treats enumerated ranges
@@ -227,6 +232,8 @@ import L4Factoidal.OWL.DirectXsdPattern
 import L4Factoidal.OWL.DirectPatternClash
 import L4Factoidal.OWL.DirectCardinalBounds
 import L4Factoidal.OWL.DirectTestInputs
+import L4Factoidal.OWL.ConsistencyResponses
+import L4Factoidal.OWL.DirectConsistencyReduction
 import L4Factoidal.OWL.DirectVocabularyExtension
 import L4Factoidal.OWL.DirectEquivalenceChains
 import L4Factoidal.OWL.DirectProjection
@@ -256,6 +263,7 @@ import L4Factoidal.OWL.RdfBased.Comprehension
 import L4Factoidal.OWL.RdfBased.ComprehensionRestrictions
 import L4Factoidal.OWL.RdfBased.ComprehensionScope
 import L4Factoidal.OWL.RdfBased.TestInputs
+import L4Factoidal.OWL.RdfBased.ConsistencyReduction
 import L4Factoidal.OWL.RdfBased.ExistentialWitness
 import L4Factoidal.OWL.RdfBased.JointRange
 import L4Factoidal.OWL.RdfBased.NominalLaws

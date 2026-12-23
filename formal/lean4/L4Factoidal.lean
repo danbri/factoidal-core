@@ -214,6 +214,7 @@ import L4Factoidal.OWL.StructuralCheck
 import L4Factoidal.OWL.DirectModelTests
 import L4Factoidal.OWL.DirectDataTests
 import L4Factoidal.OWL.DirectKeyTests
+import L4Factoidal.OWL.DirectConsistencyReductionTests
 import L4Factoidal.SemanticsImports
 import L4Factoidal.SPARQL.Expr
 import L4Factoidal.SPARQL.SameValue
@@ -358,9 +359,12 @@ import L4Factoidal.OWL.RdfBased.AliasJointDataTests
 import L4Factoidal.OWL.RdfBased.DistinctClassesTests
 import L4Factoidal.OWL.RdfBased.AdditionalModelCheckTests
 import L4Factoidal.OWL.RdfBased.DisjointModelCheckTests
+import L4Factoidal.OWL.RdfBased.DisjointComplementCheckTests
+import L4Factoidal.OWL.RdfBased.DisjointComplementWitnessTests
 import L4Factoidal.OWL.RdfBased.EmptyRangeCheckTests
 import L4Factoidal.OWL.RdfBased.RestrictionModelCheckTests
 import L4Factoidal.OWL.RdfBased.ClassListCheckTests
+import L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
 import L4Factoidal.OWL.RdfBased.OpenListCheckTests
 import L4Factoidal.OWL.RdfBased.MaximumCheckTests
 import L4Factoidal.OWL.RdfBased.InverseMaximumTests
