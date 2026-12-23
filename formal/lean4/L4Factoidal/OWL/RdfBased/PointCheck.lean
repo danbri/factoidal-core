@@ -36,14 +36,19 @@ def select (xs : List Triple) (guided : Bool) (w : Path) (seen : Clauses) : List
   else (steps xs).filter fun r =>
     r.positive && refute 0 ([((w,r.name,true),false)] :: seen)
 
-def expand (xs : List Triple) (guided : Bool) : Nat → Path → Clauses → Clauses
+/-- A client can supply extra consequences for a selected edge.
+The soundness proof below requires them under the same interpretation
+and assignment as the local and path clauses. -/
+def expandWith (edges : Path → Step → Clauses) (xs : List Triple) (guided : Bool) : Nat → Path → Clauses → Clauses
   | 0,w,_ => localFacts xs w
   | n+1,w,prior =>
     let here := localFacts xs w
     let seen := here ++ prior
     ((select xs guided w seen).flatMap fun r =>
-      let edge := branch xs w r
-      edge ++ expand xs guided n (r::w) (edge ++ seen)) ++ here
+      let edge := edges w r
+      edge ++ expandWith edges xs guided n (r::w) (edge ++ seen)) ++ here
+
+def expand (xs : List Triple) := expandWith (branch xs) xs
 
 /-- Select subjects of membership assertions. Declaration triples
 still contribute facts, even when skipped as starting points. -/
@@ -53,10 +58,12 @@ def roots (xs : List Triple) : List Term :=
   ((xs.filter fun t => t.p == rdfType &&
     !declarations.any (fun u => t.o == .iri u)).map (·.s.toTerm)).eraseDups
 
-def search (xs : List Triple) (budget : Search) : Bool :=
+def searchWith (edges : Path → Step → Clauses) (xs : List Triple) (budget : Search) : Bool :=
   (roots xs).any fun root =>
     let seed : Clause Atom := [(([],root,false),true)]
-    refute budget.splits (seed :: expand xs budget.guided budget.depth [] [seed])
+    refute budget.splits (seed :: expandWith edges xs budget.guided budget.depth [] [seed])
+
+def search (xs : List Triple) := searchWith (branch xs) xs
 
 /-- Each stage supplies its own proof. Bound the cost of copying graph
 conditions across paths using the graph size times the number of
@@ -108,27 +115,40 @@ theorem selected {r : Step} {b : Bool} {w : Path} {cs : Clauses}
   · contradiction
   · exact (List.mem_filter.mp mem).1
 
-theorem expand_sound (x : i.idom) (b : Bool) (n : Nat) (w : Path) (prior : Clauses) :
-    ∀ c ∈ expand xs b n w prior, TrueAt (valuation i a x) c := by
+theorem expandWith_sound (x : i.idom) {edges : Path → Step → Clauses}
+    (safe : ∀ w r, r ∈ steps xs → ∀ c ∈ edges w r, TrueAt (valuation i a x) c)
+    (b : Bool) (n : Nat) (w : Path) (prior : Clauses) :
+    ∀ c ∈ expandWith edges xs b n w prior, TrueAt (valuation i a x) c := by
   induction n generalizing w prior with
   | zero => exact localFacts_sound h holds x w
   | succ n ih =>
     intro c mem
-    rw [expand] at mem
+    rw [expandWith] at mem
     rcases List.mem_append.mp mem with children | here
     · obtain ⟨r,hr,part⟩ := List.mem_flatMap.mp children
       rcases List.mem_append.mp part with edge | child
-      · exact branch_sound h holds (selected hr) c edge
+      · exact safe _ _ (selected hr) c edge
       · exact ih _ _ c child
     · exact localFacts_sound h holds x w c here
 
-theorem search_false {budget : Search} (ok : search xs budget = true) : False := by
+theorem expand_sound (x : i.idom) (b : Bool) (n : Nat) (w : Path) (prior : Clauses) :
+    ∀ c ∈ expand xs b n w prior, TrueAt (valuation i a x) c :=
+  expandWith_sound h holds x (edges := branch xs)
+    (fun _ _ hr => branch_sound h holds hr) b n w prior
+
+theorem searchWith_false {budget : Search} {edges : Path → Step → Clauses}
+    (safe : ∀ (x : i.idom) w r, r ∈ steps xs → ∀ c ∈ edges w r, TrueAt (valuation i a x) c)
+    (ok : searchWith edges xs budget = true) : False := by
   obtain ⟨root,_,hit⟩ := List.any_eq_true.mp ok
   refine refute_sound hit (valuation i a (denotTerm i a root)) ?_
   intro c mem
   rcases List.mem_cons.mp mem with rfl | step
   · exact ⟨_,List.mem_cons_self,iff_of_true rfl rfl⟩
-  · exact expand_sound h holds _ _ _ [] _ c step
+  · exact expandWith_sound h holds _ (safe _) _ _ [] _ c step
+
+theorem search_false {budget : Search} (ok : search xs budget = true) : False :=
+  searchWith_false h holds (budget := budget) (edges := branch xs)
+    (fun _ _ _ hr => branch_sound h holds hr) ok
 
 omit holds in
 theorem sound (ok : check xs = true) : ¬ GraphDen.Satisfies i (.ofList xs) := by
@@ -151,7 +171,9 @@ theorem inconsistent {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
 
 #print axioms check_congr
 #print axioms localFacts_sound
+#print axioms expandWith_sound
 #print axioms expand_sound
+#print axioms searchWith_false
 #print axioms search_false
 #print axioms sound
 #print axioms inconsistent

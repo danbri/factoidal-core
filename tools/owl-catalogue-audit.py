@@ -508,7 +508,11 @@ JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected res
                             'joint literal alias countermodel', 'joint scoped key countermodel', 'joint minimum countermodel'}
 JOINT_PROJECTED_CLASHES = {'joint datatype clash', 'joint zero maximum', 'joint distinct fillers',
                            'joint shared value clash', 'joint inverse maximum', 'joint data clash',
-                           'joint functional strings'}
+                           'joint functional strings', 'joint integer capacity',
+                           'joint inverse singleton', 'joint cardinality comparison',
+                           'joint disjoint requirements', 'joint local maximum',
+                           'joint asserted membership', 'joint functional XML',
+                           'joint finite growth', 'joint inverse product'}
 JOINT_PROJECTED_ENTAILMENTS = set(JOINT_PROJECTED_PAIRS)
 JOINT_PROJECTED = (JOINT_PROJECTED_MODELS | JOINT_PROJECTED_COUNTERS |
                    JOINT_PROJECTED_CLASHES | JOINT_PROJECTED_ENTAILMENTS)

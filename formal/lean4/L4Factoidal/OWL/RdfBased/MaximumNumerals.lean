@@ -21,6 +21,15 @@ def checkTerm (u : Term) (n : Nat) : Bool :=
   | .literal l => check ⟨l.val.lexicalForm,l.val.datatype⟩ n
   | _ => false
 
+/-- Propose a number of any size. Acceptance via checkTerm separately
+checks integrality, sign, lexical form and datatype membership. -/
+def candidate : Term → Nat
+  | .literal l =>
+    match DS.Numeric.readLexical l.val.datatype l.val.lexicalForm with
+    | some x => x.num.toNat
+    | none => 0
+  | _ => 0
+
 /-- The numeral link already holds at the level of a supplied Direct
 reference, before embedding values in any one interpretation. -/
 theorem numeral {A : Type} {D : DS.DatatypeMap A} (S : DirectReference.Source D)

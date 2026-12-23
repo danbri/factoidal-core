@@ -39,14 +39,14 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261223-owl-property-chains.md#results) matches
-**437 of 699 tasks**. Twenty-four positive entailment expectations have
+The [RDF-Based review](20261223-owl-cardinality-refutations.md#results) matches
+**487 of 699 tasks**. Twenty-four positive entailment expectations have
 countermodels under the formalised conditions. Two expected
-inconsistencies have models. The other 236 tasks are unresolved.
-Of 500 Approved tasks, 320 match, sixteen disagree and 164 are unresolved.
+inconsistencies have models. The other 186 tasks are unresolved.
+Of 500 Approved tasks, 365 match, sixteen disagree and 119 are unresolved.
 The [rules](20261222-owl-rdf-consequences.md) supply 119 entailments
 and 51 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
-adds 236 consistencies, ten negative entailments, ten inconsistencies
+adds 236 consistencies, ten negative entailments, 60 inconsistencies
 and eleven positive entailments. Its parameters include external
 standards for XML, strings and IRIs.
 
@@ -66,8 +66,10 @@ resources that denote the relevant complements.
 [Membership proofs](20261223-owl-membership-proofs.md) add 21 Approved
 inconsistencies. For the 53 inconsistency tasks with parsed resource
 inputs, 51 match and two Proposed labels disagree with models. The
-full inconsistency group still has 65 unknowns, including 51 inputs
-with non-resource terms and fourteen without normative RDF/XML.
+[cardinality proofs](20261223-owl-cardinality-refutations.md) resolve
+50 further tasks with literals, including 45 Approved. The full
+inconsistency group has 15 unknowns. `New-Feature-Rational-002`
+has an unterminated enumeration and fourteen tasks lack normative RDF/XML.
 
 All 130 positive matches now have a premise model in this
 replay, including all 98 Approved matches. All ten
@@ -79,9 +81,9 @@ non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
 a [key on a proper subclass](20261223-owl-key-semantics.md#two-interpretations-used-by-the-checkers),
 [two intersections with minima](20261223-owl-minimum-cardinality.md)
 and a [nontransitive chain](20261223-owl-property-chains.md#interpretation-and-implementation).
-The [strict RDF-Based audit](20261223-owl-property-chains.md#verification)
-finds matching answers with all required model evidence for **437 of
-699 tasks**, including 320 of the 500 Approved tasks. It fails while
+The [strict RDF-Based audit](20261223-owl-cardinality-refutations.md#verification)
+finds matching answers with all required model evidence for **487 of
+699 tasks**, including 365 of the 500 Approved tasks. It fails while
 any obligation is outstanding. The separate review with substitute
 datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
@@ -260,15 +262,15 @@ probe=.lake/build/bin/l4owl-probe
 
 ## Current proof priorities
 
-* Classify the 43 RDF-Based tasks without evidence on parsed
-  resource inputs. There are 26 consistency, ten positive entailment
-  and seven negative entailment tasks. Keep the 157 non-resource input diagnoses,
+* Classify the 40 RDF-Based tasks without evidence on parsed
+  resource inputs. There are 25 consistency, nine positive entailment
+  and six negative entailment tasks. Keep the 107 non-resource input diagnoses,
   26 missing normative RDF/XML inputs, twelve import contexts and
   one premise parse failure separate.
 * Preserve RDF 2004 literal forms at the document boundary. The RDF
   1.1 projection can collapse plain and typed spellings. A theorem for
   one recovered reading cannot justify a result for every preimage.
-* Keep the 25 RDF-Based disagreements and the Direct DL disagreement
+* Keep the 26 RDF-Based disagreements and the Direct DL disagreement
   visible while reviewing the document readings and semantic
   assumptions. Additional comprehension, datatype laws and different
   mappings belong in separate comparisons.

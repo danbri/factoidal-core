@@ -348,6 +348,16 @@ targets=(
   L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
   L4Factoidal.OWL.RdfBased.OpenListCheckTests
   L4Factoidal.OWL.RdfBased.MaximumCheckTests
+  L4Factoidal.OWL.RdfBased.ByteRangeCheckTests
+  L4Factoidal.OWL.RdfBased.InverseSingletonCheckTests
+  L4Factoidal.OWL.RdfBased.CardinalityAugmentTests
+  L4Factoidal.OWL.RdfBased.DistinctRequirementsCheckTests
+  L4Factoidal.OWL.RdfBased.LocalMaximumCheckTests
+  L4Factoidal.OWL.RdfBased.AssertedMembershipCheckTests
+  L4Factoidal.OWL.RdfBased.XmlFunctionCheckTests
+  L4Factoidal.OWL.RdfBased.FiniteGrowthCheckTests
+  L4Factoidal.OWL.RdfBased.ProductCardinalityCheckTests
+  L4Factoidal.OWL.RdfBased.RationalListTests
   L4Factoidal.OWL.RdfBased.MinimumCheckTests
   L4Factoidal.OWL.RdfBased.InverseMaximumTests
   L4Factoidal.OWL.RdfBased.DistinctMaximumTests

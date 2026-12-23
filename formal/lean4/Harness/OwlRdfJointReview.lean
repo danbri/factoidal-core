@@ -20,6 +20,15 @@ import L4Factoidal.OWL.RdfBased.InverseMaximumCheck
 import L4Factoidal.OWL.RdfBased.SharedValueCheck
 import L4Factoidal.OWL.RdfBased.DistinctMaximum
 import L4Factoidal.OWL.RdfBased.DataClashCheck
+import L4Factoidal.OWL.RdfBased.ByteRangeCheck
+import L4Factoidal.OWL.RdfBased.InverseSingletonCheck
+import L4Factoidal.OWL.RdfBased.CardinalityAugment
+import L4Factoidal.OWL.RdfBased.DistinctRequirementsCheck
+import L4Factoidal.OWL.RdfBased.LocalMaximumCheck
+import L4Factoidal.OWL.RdfBased.AssertedMembershipCheck
+import L4Factoidal.OWL.RdfBased.XmlFunctionCheck
+import L4Factoidal.OWL.RdfBased.FiniteGrowthCheck
+import L4Factoidal.OWL.RdfBased.ProductCardinalityCheck
 import L4Factoidal.OWL.RdfBased.JointRangeCheck
 import L4Factoidal.OWL.RdfBased.SingletonCounter
 
@@ -45,6 +54,81 @@ private def label : ResourceModels.Method → String
   | .roleList => "joint disjoint property model"
   | .ontology => "joint ontology links model"
 
+/- Every projected inconsistency method must supply the same two
+proofs before the harness can use its answer. Keep the implementation
+order and the names used by the audit outside the specification. -/
+open Spec2004
+
+private def Refuted (xs : List Triple) : Prop :=
+  ∀ (o : JointDatatypes.Options) (iri : WfIri → Prop) (tag : String → Prop)
+    (r : Reading) (multiple : Bool),
+    (∃ (g : Graph2004) (pg : g.Projectable), g.project pg = .ofList xs) ∧
+    ∀ (g : Graph2004) (pg : g.Projectable), g.project pg = .ofList xs →
+      ¬ Rdf2004.Consistent (JointDatatypes.rdf o iri tag r) multiple (· = g)
+
+private structure Refutation where
+  name : String
+  check : List Triple → Bool
+  congr : ∀ {xs ys}, (∀ t, t ∈ xs ↔ t ∈ ys) → check xs = check ys
+  sound : ∀ {xs}, check xs = true → Refuted xs
+
+private def refutations : List Refutation := [
+  ⟨"joint datatype clash", JointRestrictionCheck.check,
+    JointRestrictionCheck.check_congr, fun ok o iri tag r b => JointRestrictionCheck.sound o iri tag r b ok⟩,
+  ⟨"joint zero maximum", MaximumCheck.clash,
+    MaximumCheck.clash_congr, fun ok o iri tag r b => MaximumCheck.clash_sound o iri tag r b ok⟩,
+  ⟨"joint shared value clash", SharedValueCheck.clash,
+    SharedValueCheck.clash_congr, fun ok o iri tag r b => SharedValueCheck.clash_sound o iri tag r b ok⟩,
+  ⟨"joint distinct fillers", DistinctMaximum.clash,
+    DistinctMaximum.clash_congr, fun ok o iri tag r b => DistinctMaximum.clash_sound o iri tag r b ok⟩,
+  ⟨"joint inverse maximum", InverseMaximumCheck.clash,
+    InverseMaximumCheck.clash_congr, fun ok o iri tag r b => InverseMaximumCheck.clash_sound o iri tag r b ok⟩,
+  ⟨"joint data clash", DataClashCheck.check,
+    DataClashCheck.check_congr, fun ok o iri tag r b => DataClashCheck.sound o iri tag r b ok⟩,
+  ⟨"joint functional strings", DataClashCheck.functional,
+    DataClashCheck.functional_congr, fun ok o iri tag r b => DataClashCheck.functional_sound o iri tag r b ok⟩,
+  ⟨"joint integer capacity", ByteRangeCheck.clash,
+    ByteRangeCheck.clash_congr, fun ok o iri tag r b => ByteRangeCheck.clash_sound o iri tag r b ok⟩,
+  ⟨"joint inverse singleton", InverseSingletonCheck.clash,
+    InverseSingletonCheck.clash_congr, fun ok o iri tag r b => InverseSingletonCheck.clash_sound o iri tag r b ok⟩,
+  ⟨"joint cardinality comparison", CardinalityAugment.clash,
+    CardinalityAugment.clash_congr, fun ok o iri tag r b => CardinalityAugment.clash_sound o iri tag r b ok⟩,
+  ⟨"joint disjoint requirements", DistinctRequirementsCheck.clash,
+    DistinctRequirementsCheck.clash_congr, fun ok o iri tag r b => DistinctRequirementsCheck.clash_sound o iri tag r b ok⟩,
+  ⟨"joint local maximum", LocalMaximumCheck.clash,
+    LocalMaximumCheck.clash_congr, fun ok o iri tag r b => LocalMaximumCheck.clash_sound o iri tag r b ok⟩,
+  ⟨"joint asserted membership", AssertedMembershipCheck.clash,
+    AssertedMembershipCheck.clash_congr, fun ok o iri tag r b => AssertedMembershipCheck.clash_sound o iri tag r b ok⟩,
+  ⟨"joint functional XML", XmlFunctionCheck.clash,
+    XmlFunctionCheck.clash_congr, fun ok o iri tag r b => XmlFunctionCheck.clash_sound o iri tag r b ok⟩,
+  ⟨"joint finite growth", FiniteGrowthCheck.clash,
+    FiniteGrowthCheck.clash_congr, fun ok o iri tag r b => FiniteGrowthCheck.clash_sound o iri tag r b ok⟩,
+  ⟨"joint inverse product", ProductCardinalityCheck.clash,
+    ProductCardinalityCheck.clash_congr, fun ok o iri tag r b => ProductCardinalityCheck.clash_sound o iri tag r b ok⟩]
+
+private def firstProof (xs : List Triple) : List Refutation → Option String
+  | [] => none
+  | method :: rest => if method.check xs then some method.name else firstProof xs rest
+
+private theorem firstProof_congr {xs ys : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ ys)
+    (methods : List Refutation) : firstProof xs methods = firstProof ys methods := by
+  induction methods with
+  | nil => rfl
+  | cons m ms ih => rw [firstProof,firstProof,m.congr same,ih]
+
+private theorem firstProof_sound {xs : List Triple} {name : String} {methods : List Refutation}
+    (hit : firstProof xs methods = some name) : Refuted xs := by
+  induction methods with
+  | nil => contradiction
+  | cons m ms ih =>
+    rw [firstProof] at hit
+    split at hit
+    · exact m.sound (by assumption)
+    · exact ih hit
+
+#print axioms firstProof_congr
+#print axioms firstProof_sound
+
 /-- Each method has separate soundness and set invariance theorems.
 For mixed inputs, require existence of a preimage and a result for all
 RDF 2004 readings. The order selects one explanation per task. -/
@@ -61,13 +145,7 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
       if absent then
         if let some method := ResourceModels.find xs then return .witness (label method)
     else
-      if JointRestrictionCheck.check xs then return .derivation "joint datatype clash" true
-      if MaximumCheck.clash xs then return .derivation "joint zero maximum" true
-      if SharedValueCheck.clash xs then return .derivation "joint shared value clash" true
-      if DistinctMaximum.clash xs then return .derivation "joint distinct fillers" true
-      if InverseMaximumCheck.clash xs then return .derivation "joint inverse maximum" true
-      if DataClashCheck.check xs then return .derivation "joint data clash" true
-      if DataClashCheck.functional xs then return .derivation "joint functional strings" true
+      if let some proof := firstProof xs refutations then return .derivation proof true
       if absent && MaximumModelCheck.check xs then return .witness "joint maximum model" true
       if KeyListCheck.check xs then return .collection "joint key model" false true
       if absent && AliasJointData.check xs then return .witness "joint literal model" true

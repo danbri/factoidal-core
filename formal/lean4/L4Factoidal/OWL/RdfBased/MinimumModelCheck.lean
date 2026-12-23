@@ -36,14 +36,7 @@ private def alias (xs : List Triple) (x : Term) : WfIri :=
 def plan (xs : List Triple) : Plan :=
   ⟨fun u => alias xs (.iri u),fun b => alias xs (.bnode b)⟩
 
-/-- The candidate can be arbitrarily large. Acceptance separately
-checks exact equality, integrality, sign and the datatype restriction. -/
-def candidate : Term → Nat
-  | .literal l =>
-    match DS.Numeric.readLexical l.val.datatype l.val.lexicalForm with
-    | some x => x.num.toNat
-    | none => 0
-  | _ => 0
+abbrev candidate := MaximumNumerals.candidate
 
 def numeric (p : WfIri) (u : Term) : Bool :=
   p == owlMinCardinality && MaximumNumerals.checkTerm u (candidate u)

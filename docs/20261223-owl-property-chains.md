@@ -136,6 +136,10 @@ consistency under the extra assumptions.
 
 ## Results
 
+These counts record the property chain checkpoint. The
+[cardinality review](20261223-owl-cardinality-refutations.md#results)
+continues from this table.
+
 | Scope | Matches with required evidence | Disagreements | Unresolved |
 |---|---:|---:|---:|
 | OWL 2 RDF-Based | 437 / 699 | 26 | 236 |

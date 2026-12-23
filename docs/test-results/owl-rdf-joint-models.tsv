@@ -352,7 +352,7 @@ Datatype-Float-Discrete-001	InconsistencyTest	Approved	joint	joint datatype clas
 datatype-restriction-min-max-inconsistency	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Datatype-2Drestriction-2Dmin-2Dmax-2Dinconsistency
 Different types in Datatype Restrictions and Complement	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Different-2Dtypes-2Dplus-2Dcomplement
 DisjointClasses-002	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/DisjointClasses-2D002
-Footnote-not-about-self	InconsistencyTest	other	unknown	non-resource term	http://owl.semanticweb.org/id/Footnote-2Dnot-2Dabout-2Dself
+Footnote-not-about-self	InconsistencyTest	other	joint	joint asserted membership	http://owl.semanticweb.org/id/Footnote-2Dnot-2Dabout-2Dself
 functionality-clash	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Functionality-2Dclash
 Inconsistent Byte Filler	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Inconsistent-2Dbyte-2Dfiller
 Inconsistent Data Complement with the Restrictions	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Datacomplement-2Dplus-2Drestrictions
@@ -372,7 +372,7 @@ New-Feature-NegativeDataPropertyAssertion-001	InconsistencyTest	Approved	joint	j
 New-Feature-NegativeObjectPropertyAssertion-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DNegativeObjectPropertyAssertion-2D001
 New-Feature-Rational-002	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D002
 New-Feature-TopObjectProperty-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DTopObjectProperty-2D001
-one=two	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/One_equals_two
+one=two	InconsistencyTest	Approved	joint	joint finite growth	http://owl.semanticweb.org/id/One_equals_two
 Plus and Minus Zero are Distinct	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Plus-2Dminus-2D0-2Dplus-2Ddisjointness
 rdfbased-sem-bool-complement-inst	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dcomplement-2Dinst
 rdfbased-sem-char-asymmetric-inst	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dasymmetric-2Dinst
@@ -399,8 +399,8 @@ string-integer-clash	InconsistencyTest	Approved	unknown	no normative RDF/XML	htt
 WebOnt-I4.5-002	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.5-2D002
 WebOnt-I5.5-003	InconsistencyTest	Proposed	disagreement	joint open list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D003
 WebOnt-I5.5-004	InconsistencyTest	Proposed	disagreement	joint open list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D004
-WebOnt-I5.8-001	InconsistencyTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D001
-WebOnt-I5.8-003	InconsistencyTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D003
+WebOnt-I5.8-001	InconsistencyTest	Extracredit	joint	joint integer capacity	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D001
+WebOnt-I5.8-003	InconsistencyTest	Extracredit	joint	joint integer capacity	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D003
 WebOnt-Nothing-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DNothing-2D001
 WebOnt-Restriction-001	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D001
 WebOnt-Restriction-002	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D002
@@ -410,70 +410,70 @@ WebOnt-description-logic-001	InconsistencyTest	Approved	unknown	no evidence	http
 WebOnt-description-logic-002	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D002
 WebOnt-description-logic-003	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D003
 WebOnt-description-logic-004	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D004
-WebOnt-description-logic-007	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D007
-WebOnt-description-logic-008	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D008
+WebOnt-description-logic-007	InconsistencyTest	Approved	joint	joint disjoint requirements	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D007
+WebOnt-description-logic-008	InconsistencyTest	Approved	joint	joint local maximum	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D008
 WebOnt-description-logic-010	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D010
 WebOnt-description-logic-011	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D011
 WebOnt-description-logic-012	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D012
 WebOnt-description-logic-013	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D013
-WebOnt-description-logic-014	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D014
-WebOnt-description-logic-015	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D015
-WebOnt-description-logic-017	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D017
-WebOnt-description-logic-019	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D019
-WebOnt-description-logic-022	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D022
+WebOnt-description-logic-014	InconsistencyTest	Approved	joint	joint local maximum	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D014
+WebOnt-description-logic-015	InconsistencyTest	Approved	joint	joint local maximum	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D015
+WebOnt-description-logic-017	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D017
+WebOnt-description-logic-019	InconsistencyTest	Approved	joint	joint disjoint requirements	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D019
+WebOnt-description-logic-022	InconsistencyTest	Approved	joint	joint disjoint requirements	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D022
 WebOnt-description-logic-023	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D023
-WebOnt-description-logic-026	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D026
+WebOnt-description-logic-026	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D026
 WebOnt-description-logic-027	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D027
-WebOnt-description-logic-029	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D029
-WebOnt-description-logic-030	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D030
+WebOnt-description-logic-029	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D029
+WebOnt-description-logic-030	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D030
 WebOnt-description-logic-032	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D032
 WebOnt-description-logic-033	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D033
-WebOnt-description-logic-035	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D035
+WebOnt-description-logic-035	InconsistencyTest	Approved	joint	joint inverse singleton	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D035
 WebOnt-description-logic-040	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D040
 WebOnt-description-logic-101	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D101
 WebOnt-description-logic-102	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D102
 WebOnt-description-logic-103	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D103
 WebOnt-description-logic-104	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D104
-WebOnt-description-logic-105	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D105
-WebOnt-description-logic-106	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D106
-WebOnt-description-logic-107	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D107
-WebOnt-description-logic-108	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D108
-WebOnt-description-logic-109	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D109
+WebOnt-description-logic-105	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D105
+WebOnt-description-logic-106	InconsistencyTest	Approved	joint	joint disjoint requirements	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D106
+WebOnt-description-logic-107	InconsistencyTest	Approved	joint	joint local maximum	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D107
+WebOnt-description-logic-108	InconsistencyTest	Approved	joint	joint local maximum	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D108
+WebOnt-description-logic-109	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D109
 WebOnt-description-logic-110	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D110
-WebOnt-description-logic-111	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D111
+WebOnt-description-logic-111	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D111
 WebOnt-description-logic-502	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D502
 WebOnt-description-logic-504	InconsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D504
-WebOnt-description-logic-601	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D601
-WebOnt-description-logic-602	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D602
-WebOnt-description-logic-603	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D603
-WebOnt-description-logic-604	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D604
-WebOnt-description-logic-608	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D608
-WebOnt-description-logic-610	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D610
-WebOnt-description-logic-611	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D611
-WebOnt-description-logic-612	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D612
-WebOnt-description-logic-613	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D613
-WebOnt-description-logic-614	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D614
-WebOnt-description-logic-615	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D615
-WebOnt-description-logic-617	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D617
-WebOnt-description-logic-623	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D623
-WebOnt-description-logic-626	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D626
-WebOnt-description-logic-627	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D627
-WebOnt-description-logic-629	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D629
-WebOnt-description-logic-630	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D630
-WebOnt-description-logic-632	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D632
-WebOnt-description-logic-633	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D633
-WebOnt-description-logic-641	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D641
-WebOnt-description-logic-642	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D642
-WebOnt-description-logic-643	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D643
-WebOnt-description-logic-644	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D644
-WebOnt-description-logic-646	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D646
-WebOnt-description-logic-650	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D650
+WebOnt-description-logic-601	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D601
+WebOnt-description-logic-602	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D602
+WebOnt-description-logic-603	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D603
+WebOnt-description-logic-604	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D604
+WebOnt-description-logic-608	InconsistencyTest	Approved	joint	joint local maximum	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D608
+WebOnt-description-logic-610	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D610
+WebOnt-description-logic-611	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D611
+WebOnt-description-logic-612	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D612
+WebOnt-description-logic-613	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D613
+WebOnt-description-logic-614	InconsistencyTest	Approved	joint	joint local maximum	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D614
+WebOnt-description-logic-615	InconsistencyTest	Approved	joint	joint local maximum	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D615
+WebOnt-description-logic-617	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D617
+WebOnt-description-logic-623	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D623
+WebOnt-description-logic-626	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D626
+WebOnt-description-logic-627	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D627
+WebOnt-description-logic-629	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D629
+WebOnt-description-logic-630	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D630
+WebOnt-description-logic-632	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D632
+WebOnt-description-logic-633	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D633
+WebOnt-description-logic-641	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D641
+WebOnt-description-logic-642	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D642
+WebOnt-description-logic-643	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D643
+WebOnt-description-logic-644	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D644
+WebOnt-description-logic-646	InconsistencyTest	Approved	joint	joint local maximum	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D646
+WebOnt-description-logic-650	InconsistencyTest	Approved	joint	joint cardinality comparison	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D650
 WebOnt-description-logic-909	InconsistencyTest	Extracredit	joint	joint inverse maximum	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D909
-WebOnt-description-logic-910	InconsistencyTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D910
-WebOnt-disjointWith-010	InconsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D010
+WebOnt-description-logic-910	InconsistencyTest	Extracredit	joint	joint inverse product	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D910
+WebOnt-disjointWith-010	InconsistencyTest	Proposed	joint	joint asserted membership	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D010
 WebOnt-maxCardinality-001	InconsistencyTest	Approved	joint	joint distinct fillers	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DmaxCardinality-2D001
-WebOnt-miscellaneous-203	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D203
-WebOnt-miscellaneous-204	InconsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D204
+WebOnt-miscellaneous-203	InconsistencyTest	Approved	joint	joint functional XML	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D203
+WebOnt-miscellaneous-204	InconsistencyTest	Approved	joint	joint functional XML	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D204
 bnode2somevaluesfrom	PositiveEntailmentTest	Approved	disagreement	joint restriction countermodel	http://owl.semanticweb.org/id/Bnode2somevaluesfrom
 chain2trans1	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Chain2trans
 Consistent-but-all-unsat	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Consistent-2Dbut-2Dall-2Dunsat

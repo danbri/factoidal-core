@@ -390,6 +390,16 @@ import L4Factoidal.OWL.RdfBased.LiteralAliasCheckTests
 import L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
 import L4Factoidal.OWL.RdfBased.OpenListCheckTests
 import L4Factoidal.OWL.RdfBased.MaximumCheckTests
+import L4Factoidal.OWL.RdfBased.ByteRangeCheckTests
+import L4Factoidal.OWL.RdfBased.InverseSingletonCheckTests
+import L4Factoidal.OWL.RdfBased.CardinalityAugmentTests
+import L4Factoidal.OWL.RdfBased.DistinctRequirementsCheckTests
+import L4Factoidal.OWL.RdfBased.LocalMaximumCheckTests
+import L4Factoidal.OWL.RdfBased.AssertedMembershipCheckTests
+import L4Factoidal.OWL.RdfBased.XmlFunctionCheckTests
+import L4Factoidal.OWL.RdfBased.FiniteGrowthCheckTests
+import L4Factoidal.OWL.RdfBased.ProductCardinalityCheckTests
+import L4Factoidal.OWL.RdfBased.RationalListTests
 import L4Factoidal.OWL.RdfBased.MinimumCheckTests
 import L4Factoidal.OWL.RdfBased.InverseMaximumTests
 import L4Factoidal.OWL.RdfBased.DistinctMaximumTests
