@@ -1125,6 +1125,7 @@ names = [
   "L4Factoidal.OWL.ProfileQL",
   "L4Factoidal.OWL.ProfileSpec",
   "L4Factoidal.OWL.ProfileMaximum",
+  "L4Factoidal.OWL.ProfileMinimum",
   "L4Factoidal.OWL.ProfileVocabulary",
 ]
 
@@ -1149,6 +1150,7 @@ names = [
   "L4Factoidal.OWL.RdfBased.UniversalPaths",
   "L4Factoidal.OWL.RdfBased.SequenceReadings",
   "L4Factoidal.OWL.RdfBased.MaximumLaws",
+  "L4Factoidal.OWL.RdfBased.MinimumLaws",
   "L4Factoidal.OWL.RdfBased.SingletonProperty",
   "L4Factoidal.OWL.RdfBased.KeyWitness",
   "L4Factoidal.OWL.RdfBased.PropertyTables",

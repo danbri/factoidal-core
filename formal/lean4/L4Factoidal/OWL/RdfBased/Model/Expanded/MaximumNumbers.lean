@@ -16,10 +16,10 @@ open L4Factoidal.RDF Spec2004 RL JointDatatypes
 
 variable (o : Options) (pair : XmlPair o)
 
-private def natural (n : Nat) : Domain o :=
+def natural (n : Nat) : Domain o :=
   DirectMap.nat (Assembly.Input.embed o.xml ∘ real) n
 
-private theorem natural_mem (n : Nat) :
+theorem natural_mem (n : Nat) :
     (direct o).space xsdNonNegativeInteger (natural o n) :=
   (DirectMap.nonnegative (numeric o) _).mpr ⟨n,rfl⟩
 
@@ -86,7 +86,7 @@ The unqualified and qualified maximum predicates can share this row. -/
 theorem maximum_iff (x : U (family o pair)) (n : Nat) :
     extension (numbers o pair) (prop 17) x (realise o pair ((D).ref.nat n)) ↔
       x = cls 4 ∧ (n = 1 ∨ n = 2) :=
-  (maximum _ _ _).trans (and_congr_right fun _ => selected_iff o pair iri tags r n)
+  (maximum (numbers o pair) _ _ rfl).trans (and_congr_right fun _ => selected_iff o pair iri tags r n)
 
 #print axioms numbers
 #print axioms realise_one

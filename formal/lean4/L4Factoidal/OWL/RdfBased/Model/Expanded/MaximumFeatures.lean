@@ -3,7 +3,7 @@ OWL 2 RDF-Based Semantics (2012), Table 5.13.
 https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/
 
 All modified properties except the individual target have disjoint
-sets of sources and targets. The two distinct objects of the maximum
+sets of sources and targets. Two distinct objects of the cardinality
 predicate project to one sample point. We use the actual values to
 disprove functionality of that predicate.
 -/
@@ -22,9 +22,9 @@ structure Features (x : U M) : Prop where
   irreflexive : member 14 x ↔ ∀ a, ¬ extension n x a a
   transitive : member 15 x ↔ ∀ a b c, extension n x a b → extension n x b c → extension n x a c
 
-private theorem sample (p : Pred) (x y : Point) :
-    extension n (prop p) (left n x y) (left n y x) ↔ Rel (fixedPart p) x y :=
-  on_sample n (.inl p) x y
+private theorem sample (p : Pred) (x y : Point) (h : ∀ u, Rel (fixedPart u p) x y) :
+    extension n (prop p) (left n x y) (left n y x) :=
+  (on_sample n (.inl p) x y).mpr (h n.universal)
 
 /-- The separating class is respectively the class of classes,
 the class of properties or the class of literal values. -/
@@ -38,12 +38,14 @@ private theorem separated {p : Pred} (hp : varied p ∧ p ≠ 21)
     (inv : member 10 (prop p : U M) ↔
       ∀ x y z, extension n (prop p) x z → extension n (prop p) y z → x = y) :
     Features n (prop p) := by
-  have cert : ∀ q : Pred, varied q ∧ q ≠ 21 →
-      below (high q) (cols (cc (separator q)).val) = true ∧
-      apart (high q) (rows (cc (separator q)).val) = true ∧
+  have cert : ∀ u : Bool, ∀ q : Pred, varied q ∧ q ≠ 21 →
+      below (high u q) (cols (cc (separator q)).val) = true ∧
+      apart (high u q) (rows (cc (separator q)).val) = true ∧
       ¬ Mem (ext 11) (pp q) ∧ Mem (ext 12) (pp q) ∧ ¬ Mem (ext 13) (pp q) ∧
-      Mem (ext 14) (pp q) ∧ Mem (ext 15) (pp q) := by unfold Mem; decide +kernel
-  obtain ⟨targets,sources,symm,asymm,refl,irrefl,trans⟩ := cert p hp
+      Mem (ext 14) (pp q) ∧ Mem (ext 15) (pp q) := by
+    intro u
+    cases u <;> unfold Mem <;> decide +kernel
+  obtain ⟨targets,sources,symm,asymm,refl,irrefl,trans⟩ := cert n.universal p hp
   have no (x y z : U M) (h : extension n (prop p) x y) (k : extension n (prop p) y z) :
       False := by
     have live := (cols_iff (separator p) _ _).mp
@@ -58,54 +60,54 @@ private theorem separated {p : Pred} (hp : varied p ∧ p ≠ 21)
     iff_of_true trans (fun _ _ _ h k => (no _ _ _ h k).elim)⟩
 
 private theorem domain_features : Features n (prop 1) := by
-  have a := (sample n 1 1 26).mpr (by unfold Rel; decide +kernel)
-  have b := (sample n 1 1 29).mpr (by unfold Rel; decide +kernel)
-  have c := (sample n 1 2 29).mpr (by unfold Rel; decide +kernel)
+  have a := sample n 1 1 26 (by unfold Rel; decide +kernel)
+  have b := sample n 1 1 29 (by unfold Rel; decide +kernel)
+  have c := sample n 1 2 29 (by unfold Rel; decide +kernel)
   refine separated n (p := 1) (by decide) a
     (iff_of_false ?_ (fun h => (by decide : (26 : Point) ≠ 29) (U.base.inj (h _ _ _ a b))))
     (iff_of_false ?_ (fun h => (by decide : (1 : Point) ≠ 2) (U.base.inj (h _ _ _ b c))))
   all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
 
 private theorem range_features : Features n (prop 2) := by
-  have a := (sample n 2 0 25).mpr (by unfold Rel; decide +kernel)
-  have b := (sample n 2 0 29).mpr (by unfold Rel; decide +kernel)
-  have c := (sample n 2 1 29).mpr (by unfold Rel; decide +kernel)
+  have a := sample n 2 0 25 (by unfold Rel; decide +kernel)
+  have b := sample n 2 0 29 (by unfold Rel; decide +kernel)
+  have c := sample n 2 1 29 (by unfold Rel; decide +kernel)
   refine separated n (p := 2) (by decide) a
     (iff_of_false ?_ (fun h => (by decide : (25 : Point) ≠ 29) (U.base.inj (h _ _ _ a b))))
     (iff_of_false ?_ (fun h => (by decide : (0 : Point) ≠ 1) (U.base.inj (h _ _ _ b c))))
   all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
 
 private theorem link_features : Features n (prop 15) := by
-  have one := (link n (cls 4) (prop 11)).mpr ⟨rfl,rfl⟩
+  have one := (link n (cls 4) (prop (role n.universal))).mpr ⟨rfl,rfl⟩
   refine separated n (p := 15) (by decide) one
     (iff_of_true ?_ (fun _ _ _ h k => ((link n _ _).mp h).2.trans ((link n _ _).mp k).2.symm))
     (iff_of_true ?_ (fun _ _ _ h k => ((link n _ _).mp h).1.trans ((link n _ _).mp k).1.symm))
   all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
 
-private theorem maximum_features : Features n (prop 17) := by
-  have one := (maximum n (cls 4) (.value n.one)).mpr ⟨rfl,.inl rfl⟩
-  have two := (maximum n (cls 4) (.value n.two)).mpr ⟨rfl,.inr rfl⟩
+private theorem bound_features : Features n (prop 17) := by
+  have one := (selected n (cls 4) (.value n.one)).mpr ⟨rfl,n.one,rfl,allowed_one n⟩
+  have two := (selected n (cls 4) (.value n.two)).mpr ⟨rfl,n.two,rfl,allowed_two n⟩
   refine separated n (p := 17) (by decide) one
     (iff_of_false ?_ (fun h => n.ne (U.value.inj (h _ _ _ one two))))
-    (iff_of_true ?_ (fun _ _ _ h k => ((maximum n _ _).mp h).1.trans ((maximum n _ _).mp k).1.symm))
+    (iff_of_true ?_ (fun _ _ _ h k => ((selected n _ _).mp h).1.trans ((selected n _ _).mp k).1.symm))
   all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
 
 private theorem value_features : Features n (prop 22) := by
-  have a := (sample n 22 25 46).mpr (by unfold Rel; decide +kernel)
-  have b := (sample n 22 25 47).mpr (by unfold Rel; decide +kernel)
-  have c := (sample n 22 58 47).mpr (by unfold Rel; decide +kernel)
+  have a := sample n 22 25 46 (by unfold Rel; decide +kernel)
+  have b := sample n 22 25 47 (by unfold Rel; decide +kernel)
+  have c := sample n 22 58 47 (by unfold Rel; decide +kernel)
   refine separated n (p := 22) (by decide) a
     (iff_of_false ?_ (fun h => (by decide : (46 : Point) ≠ 47) (U.base.inj (h _ _ _ a b))))
     (iff_of_false ?_ (fun h => (by decide : (25 : Point) ≠ 58) (U.base.inj (h _ _ _ b c))))
   all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
 
 private theorem target_features : Features n (prop 21) := by
-  have a := (sample n 21 25 25).mpr (by unfold Rel; decide +kernel)
-  have b := (sample n 21 25 0).mpr (by unfold Rel; decide +kernel)
-  have c := (sample n 21 55 0).mpr (by unfold Rel; decide +kernel)
-  have d := (sample n 21 60 55).mpr (by unfold Rel; decide +kernel)
-  have absent (x y : Point) (miss : ¬ Rel (fixedPart 21) x y) :=
-    fun h => miss ((sample n 21 x y).mp h)
+  have a := sample n 21 25 25 (by unfold Rel; decide +kernel)
+  have b := sample n 21 25 0 (by unfold Rel; decide +kernel)
+  have c := sample n 21 55 0 (by unfold Rel; decide +kernel)
+  have d := sample n 21 60 55 (by unfold Rel; decide +kernel)
+  have absent (x y : Point) (miss : ∀ u, ¬ Rel (fixedPart u 21) x y) :=
+    fun h => miss n.universal ((on_sample n (.inl 21) x y).mp h)
   refine ⟨iff_of_false ?_ (fun h => (by decide : (25 : Point) ≠ 0) (U.base.inj (h _ _ _ a b))),
     iff_of_false ?_ (fun h => (by decide : (25 : Point) ≠ 55) (U.base.inj (h _ _ _ b c))),
     iff_of_false ?_ (fun h => absent 0 25 (by unfold Rel; decide +kernel) (h _ _ b)),
@@ -124,7 +126,7 @@ theorem features (q : Property) : Features n (property q) := by
       · exact domain_features n
       · exact range_features n
       · exact link_features n
-      · exact maximum_features n
+      · exact bound_features n
       · exact target_features n
       · exact value_features n
     | inr => exact (by decide : ¬ varied 14) h |>.elim

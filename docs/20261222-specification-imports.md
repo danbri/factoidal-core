@@ -1,6 +1,11 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **299 independent modules**.
+The current inventory has **301 independent modules**.
+The [minimum cardinality laws](20261223-owl-minimum-cardinality.md)
+distinguish profile grammar from equivalence with existential
+restrictions. They also give a conditional lower bound for
+subproperties with disjoint ranges. Construction of a particular
+interpretation and validation of the numeric edges are clients.
 The [maximum cardinality laws](20261223-owl-maximum-cardinality.md)
 separate the three profile grammars from Direct and RDF-Based
 satisfaction. Their clients supply models, graph checks and tests.
@@ -64,7 +69,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 463 registered modules, including 45 clients
+The source check reports 465 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

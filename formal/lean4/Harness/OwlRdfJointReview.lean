@@ -15,6 +15,7 @@ import L4Factoidal.OWL.RdfBased.DistinctClasses
 import L4Factoidal.OWL.RdfBased.DisjointComplement
 import L4Factoidal.OWL.RdfBased.JointRestrictionCheck
 import L4Factoidal.OWL.RdfBased.MaximumModel
+import L4Factoidal.OWL.RdfBased.MinimumModel
 import L4Factoidal.OWL.RdfBased.InverseMaximumCheck
 import L4Factoidal.OWL.RdfBased.SharedValueCheck
 import L4Factoidal.OWL.RdfBased.DistinctMaximum
@@ -71,6 +72,10 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
         if xs.any (fun t => t.p == L4Factoidal.RDFS.rdfFirst || t.p == L4Factoidal.RDFS.rdfRest) then
           return .collection "joint data key model" false true
         return .witness "joint data key model" true
+      if MinimumModelCheck.check xs then
+        if xs.any (fun t => t.p == L4Factoidal.RDFS.rdfFirst || t.p == L4Factoidal.RDFS.rdfRest) then
+          return .collection "joint minimum model" false true
+        if absent then return .witness "joint minimum model" true
   | some ys =>
     let resources := resource && SharedRestrictionCheck.resourceOnly ys
     if resources && JointRangeCheck.check xs ys then return .derivation "joint range"
@@ -91,7 +96,10 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
           if ClassListCheck.check ys || OpenListCheck.collection ys then
             return .witness "joint collection countermodel"
           return .witness "joint countermodel"
-      else if AliasJoint.projectedCounter xs ys then return .witness "joint projected countermodel" true
+      else if AliasJoint.projectedCounter xs ys then
+        if AliasProjection.supported xs && MinimumModelCheck.check ys then
+          return .witness "joint minimum countermodel" true
+        return .witness "joint projected countermodel" true
     if absent && AliasJointData.counter xs ys then
       if resources then return .witness "joint restriction countermodel"
       else return .witness "joint projected restriction countermodel" true

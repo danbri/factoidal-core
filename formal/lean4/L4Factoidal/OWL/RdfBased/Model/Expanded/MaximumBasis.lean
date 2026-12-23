@@ -14,11 +14,11 @@ import L4Factoidal.OWL.RdfBased.Model.Expanded.Existence
 namespace L4Factoidal.OWL.RdfBased.Model.Expanded.MaximumRole
 open L4Factoidal.RDF Spec2004 JointDatatypes
 
-private def safe (i : Point) : Prop :=
+def safe (i : Point) : Prop :=
   i ≠ pp 15 ∧ i ≠ pp 17 ∧ i ≠ pp 21 ∧ i ≠ pp 22
 instance (i : Point) : Decidable (safe i) := by unfold safe; infer_instance
 
-private theorem protected_iri {M : Family} {u : WfIri}
+theorem protected_iri {M : Family} {u : WfIri}
     (h : rdfVocabulary u ∨ rdfsVocabulary u) : safe (tag (name (M := M) u)) := by
   have cert : ∀ k ∈ Spec2004.rdfNames ++ rdfsNames, safe (basePoint k) := by decide +kernel
   have ordinary (mem : u ∈ Spec2004.rdfNames ++ rdfsNames) :
@@ -37,15 +37,15 @@ private theorem protected_iri {M : Family} {u : WfIri}
     decide
   · exact ordinary (List.mem_append_right _ mem)
 
-private theorem keep_row {M : Family} (n : Numbers M) {s p : WfIri} {y : U M}
-    (hs : rdfVocabulary s ∨ rdfsVocabulary s) (hp : rdfVocabulary p ∨ rdfsVocabulary p)
-    (h : relation (name p) (name s) y) : extension n (name p) (name s) y := by
-  obtain ⟨a,b,c,d⟩ := protected_iri (M := M) hp
-  have miss := (protected_iri (M := M) hs).2.1
+theorem keep_row {M : Family} (n : Numbers M) {s p y : U M}
+    (hs : safe (tag s)) (hp : safe (tag p))
+    (h : relation p s y) : extension n p s y := by
+  obtain ⟨a,b,c,d⟩ := hp
+  have miss := hs.2.1
   rw [extension,if_neg c,if_neg d,replaceRow]
   split
   · rename_i hit
-    have eq : name (M := M) p = prop 1 := pin hit (hit.symm ▸ (by decide : dup (pp 1) = false))
+    have eq : p = prop 1 := pin hit (hit.symm ▸ (by decide : dup (pp 1) = false))
     rw [eq] at h
     have cert : ∀ i j : Point, i ≠ pp 17 → Rel (lo 1) i j → Rel domainMask i j := by
       unfold Rel
@@ -54,12 +54,17 @@ private theorem keep_row {M : Family} (n : Numbers M) {s p : WfIri} {y : U M}
       ((prop_edge (fun _ => nil) 1 _ _).mp h))
   split
   · rename_i hit
-    have eq : name (M := M) p = prop 2 := pin hit (hit.symm ▸ (by decide : dup (pp 2) = false))
+    have eq : p = prop 2 := pin hit (hit.symm ▸ (by decide : dup (pp 2) = false))
     rw [eq] at h
-    have cert : ∀ i j : Point, Rel (lo 2) i j → Rel rangeMask i j := by
-      unfold Rel
-      decide +kernel
-    exact ⟨cert _ _ ((ordinary (p := 2) (by decide) _ _).mp
+    have cert : ∀ u : Bool, ∀ i j : Point, Rel (lo 2) i j → Rel (rangeMask u) i j := by
+      intro u i j hit
+      unfold Rel rangeMask
+      split
+      · rw [Nat.testBit_or,Bool.or_eq_true]
+        exact .inl hit
+      · rw [Nat.testBit_or,Nat.testBit_or,Bool.or_eq_true,Bool.or_eq_true]
+        exact .inl (.inl hit)
+    exact ⟨cert n.universal _ _ ((ordinary (p := 2) (by decide) _ _).mp
       ((prop_edge (fun _ => nil) 2 _ _).mp h)),fun e => (miss (congrArg tag e)).elim⟩
   exact h
 
@@ -81,7 +86,7 @@ private theorem axiom_rows (G : GraphDen)
   obtain ⟨s,p,b,rfl,hs,hp,hb⟩ := over mem
   change (J).iext (denote p) (denote s) (denote b)
   rw [fixed_rdf hs,fixed_rdf hp,fixed_rdf hb]
-  exact keep_row N hs hp (holds _ mem)
+  exact keep_row N (protected_iri hs) (protected_iri hp) (holds _ mem)
 
 include accept plain in
 theorem ground : Ground D P J (realise o pair) := by

@@ -1,8 +1,9 @@
 /-
-A witness for OWL 2 RDF-Based Semantics §§5.3, 5.6 and 5.8.
-The maximum and qualified maximum predicates have the same two
-values in this interpretation. Class membership is preserved. The
-domain, range and negative assertions must reflect the new edges.
+Two related witnesses for OWL 2 RDF-Based Semantics §§5.3, 5.6 and 5.8.
+The identity property has at most one successor. The universal
+property has arbitrarily many successors when the nonnegative
+integers are embedded. Share one verification of the property
+extensions and negative assertions between these two choices.
 -/
 import L4Factoidal.OWL.RdfBased.Model.Expanded.Interpretation
 import L4Factoidal.OWL.RdfBased.Model.Expanded.Bounds
@@ -16,6 +17,7 @@ structure Numbers (M : Family) where
   ne : one ≠ two
   first : M.space xsdNonNegativeInteger one
   second : M.space xsdNonNegativeInteger two
+  universal : Bool := false
 
 variable {M : Family} (n : Numbers M)
 
@@ -23,39 +25,67 @@ variable {M : Family} (n : Numbers M)
 class of all classes, since the only source is now owl:Thing. -/
 def domainMask := (lo 1 ^^^ (1 <<< (17 * 64 + 33))) ||| (1 <<< (17 * 64 + 25))
 
-def rangeMask := lo 2 ||| ((2^34 ||| 2^35) <<< (15 * 64)) |||
-  ((2^41 ||| 2^44) <<< (17 * 64))
+/-- The restriction uses identity in the maximum model and the
+universal property in the minimum model. Only identity contributes
+the additional functional and inverse-functional range types. -/
+def role (u : Bool) : Pred := if u then 13 else 11
 
-def linkMask : Nat := 1 <<< (29 * 64 + 11)
+def rangeMask (u : Bool) := if u then lo 2 ||| ((2^41 ||| 2^44) <<< (17 * 64))
+  else lo 2 ||| ((2^34 ||| 2^35) <<< (15 * 64)) ||| ((2^41 ||| 2^44) <<< (17 * 64))
+
+def linkMask (u : Bool) : Nat := if u then 1 <<< (29 * 64 + 13) else 1 <<< (29 * 64 + 11)
 def maximumMask : Nat := 1 <<< (29 * 64 + 46)
 
-def fixedPart (p : Pred) : Nat :=
-  if p = 1 then domainMask else if p = 2 then rangeMask else
-  if p = 15 then linkMask else if p = 17 then maximumMask else lo p
+def fixedPart (u : Bool) (p : Pred) : Nat :=
+  if p = 1 then domainMask else if p = 2 then rangeMask u else
+  if p = 15 then linkMask u else if p = 17 then maximumMask else lo p
 
 def varied (p : Pred) := p = 1 ∨ p = 2 ∨ p = 15 ∨ p = 17 ∨ p = 21 ∨ p = 22
 instance (p : Pred) : Decidable (varied p) := by unfold varied; infer_instance
 
-def high (p : Pred) : Nat :=
-  if p = 1 ∨ p = 2 ∨ p = 15 ∨ p = 17 then fixedPart p else upperBound p
+def high (u : Bool) (p : Pred) : Nat :=
+  if p = 1 ∨ p = 2 ∨ p = 15 ∨ p = 17 then fixedPart u p else upperBound p
 
-def low (p : Pred) : Nat :=
-  if p = 2 then rangeMask ^^^ (1 <<< (17 * 64 + 41)) else
-  if p = 17 then 0 else if varied p then fixedPart p else lowerBound p
+def low (u : Bool) (p : Pred) : Nat :=
+  if p = 2 then rangeMask u ^^^ (1 <<< (17 * 64 + 41)) else
+  if p = 17 then 0 else if varied p then fixedPart u p else lowerBound p
 
-/-- Only a datatype containing both integers is a range of the
-modified data property. Tag 41 alone cannot distinguish datatypes. -/
-def rangeEdge (x y : U M) := Rel rangeMask (tag x) (tag y) ∧
-  (x = prop 17 → ∀ t, y = .dt t → M.space t n.one ∧ M.space t n.two)
+/-- The two designated numbers suffice for the identity model.
+For the universal property we admit the whole nonnegative space. -/
+def allowed (a : M.A) : Prop :=
+  if n.universal then M.space xsdNonNegativeInteger a else a = n.one ∨ a = n.two
 
-def maxEdge (x y : U M) :=
-  x = cls 4 ∧ (y = .value n.one ∨ y = .value n.two)
+theorem allowed_one : allowed n n.one := by
+  rw [allowed]; split
+  · exact n.first
+  · exact .inl rfl
+
+theorem allowed_two : allowed n n.two := by
+  rw [allowed]; split
+  · exact n.second
+  · exact .inr rfl
+
+theorem allowed_space {a : M.A} (h : allowed n a) : M.space xsdNonNegativeInteger a := by
+  rw [allowed] at h
+  split at h
+  · exact h
+  · rcases h with rfl | rfl
+    · exact n.first
+    · exact n.second
+
+/-- A datatype must contain every selected number to be a range.
+Tag 41 alone cannot distinguish datatype extensions. -/
+def rangeEdge (x y : U M) := Rel (rangeMask n.universal) (tag x) (tag y) ∧
+  (x = prop 17 → ∀ t, y = .dt t → ∀ a, allowed n a → M.space t a)
+
+def boundEdge (x y : U M) :=
+  x = cls 4 ∧ ∃ a, y = .value a ∧ allowed n a
 
 def replaceRow (p : Point) (x y : U M) (otherwise : Prop) : Prop :=
   if p = pp 1 then Rel domainMask (tag x) (tag y) else
   if p = pp 2 then rangeEdge n x y else
-  if p = pp 15 then Rel linkMask (tag x) (tag y) else
-  if p = pp 17 then maxEdge n x y else otherwise
+  if p = pp 15 then Rel (linkMask n.universal) (tag x) (tag y) else
+  if p = pp 17 then boundEdge n x y else otherwise
 
 /-- Both target predicates use the modified extension, even if
 a negative assertion refers to another negative assertion. -/
@@ -81,17 +111,37 @@ def left (i j : Point) : U M := if i = 46 ∧ j = 29 then .value n.one else .bas
   · exact (show i = 46 ∧ j = 29 by assumption).1.symm
   · rfl
 
-theorem maximum (x y : U M) :
-    extension n (prop 17) x y ↔ x = cls 4 ∧ (y = .value n.one ∨ y = .value n.two) := Iff.rfl
+theorem selected (x y : U M) :
+    extension n (prop 17) x y ↔ x = cls 4 ∧ ∃ a, y = .value a ∧ allowed n a := Iff.rfl
 
-theorem link (x y : U M) : extension n (prop 15) x y ↔ x = cls 4 ∧ y = prop 11 := by
-  change Rel linkMask (tag x) (tag y) ↔ _
-  have pair : ∀ i j : Point, Rel linkMask i j ↔ i = cc 4 ∧ j = pp 11 := by
-    unfold Rel
-    decide +kernel
+theorem maximum (x y : U M) (mode : n.universal = false) :
+    extension n (prop 17) x y ↔ x = cls 4 ∧ (y = .value n.one ∨ y = .value n.two) := by
+  rw [selected]
+  apply and_congr_right
+  intro _
+  simp only [allowed,mode,Bool.false_eq_true,if_false]
+  constructor
+  · rintro ⟨_,rfl,rfl | rfl⟩
+    · exact .inl rfl
+    · exact .inr rfl
+  · rintro (rfl | rfl)
+    · exact ⟨_,rfl,.inl rfl⟩
+    · exact ⟨_,rfl,.inr rfl⟩
+
+theorem link (x y : U M) :
+    extension n (prop 15) x y ↔ x = cls 4 ∧ y = prop (role n.universal) := by
+  change Rel (linkMask n.universal) (tag x) (tag y) ↔ _
+  have pair : ∀ u : Bool, ∀ i j : Point,
+      Rel (linkMask u) i j ↔ i = cc 4 ∧ j = pp (role u) := by
+    intro u i j
+    cases u <;> simp only [Rel,linkMask,Nat.shiftLeft_eq,Nat.one_mul,
+      Nat.testBit_two_pow,decide_eq_true_eq,Fin.ext_iff,role,Bool.false_eq_true,
+      if_false,if_true,show (cc 4).val = 29 from rfl,show (pp 11).val = 11 from rfl,
+      show (pp 13).val = 13 from rfl] <;> omega
+  have nd : ∀ u, dup (pp (role u)) = false := by decide
   rw [pair]
   exact ⟨fun ⟨a,b⟩ => ⟨pin a (a.symm ▸ (by decide : dup (cc 4) = false)),
-    pin b (b.symm ▸ (by decide : dup (pp 11) = false))⟩,by rintro ⟨rfl,rfl⟩; exact ⟨rfl,rfl⟩⟩
+    pin b (b.symm ▸ nd n.universal)⟩,by rintro ⟨rfl,rfl⟩; exact ⟨rfl,rfl⟩⟩
 
 theorem outside {q : Property} (h : ¬ varied (index q)) (x y : U M) :
     extension n (property q) x y ↔ rel q x y := by
@@ -138,19 +188,30 @@ private theorem tLow (d : Bool) {x y : U M}
   | neg => exact (no_ground_links (if d then 22 else 21) (by cases d <;> decide) _ h).elim
   | _ => exact h
 
-private theorem pair : ∀ i j : Point, Rel maximumMask i j ↔ i = 29 ∧ j = 46 := by
-  unfold Rel
-  decide +kernel
+private theorem pair (i j : Point) : Rel maximumMask i j ↔ i = 29 ∧ j = 46 := by
+  simp only [Rel,maximumMask,Nat.shiftLeft_eq,Nat.one_mul,Nat.testBit_two_pow,
+    decide_eq_true_eq,Fin.ext_iff,show (29 : Point).val = 29 from rfl,
+    show (46 : Point).val = 46 from rfl]
+  omega
+
+private theorem high_1 (u : Bool) : high u 1 = domainMask := by cases u <;> rfl
+private theorem high_2 (u : Bool) : high u 2 = rangeMask u := by cases u <;> rfl
+private theorem high_15 (u : Bool) : high u 15 = linkMask u := by cases u <;> rfl
+private theorem high_17 (u : Bool) : high u 17 = maximumMask := by cases u <;> rfl
 
 theorem upper {q : Property} {x y : U M} (h : extension n (property q) x y) :
-    Rel (high (index q)) (tag x) (tag y) := by
+    Rel (high n.universal (index q)) (tag x) (tag y) := by
   by_cases changed : varied (index q)
   · rw [extension,tag_property] at h
     rcases changed with eq | eq | eq | eq | eq | eq <;> rw [eq] at h ⊢
-    · exact h
-    · exact (show rangeEdge n x y from h).1
-    · exact h
-    · obtain ⟨rfl,rfl | rfl⟩ := (show maxEdge n x y from h)
+    · rw [high_1]
+      exact h
+    · rw [high_2]
+      exact (show rangeEdge n x y from h).1
+    · rw [high_15]
+      exact h
+    · rw [high_17]
+      obtain ⟨rfl,_,rfl,_⟩ := (show boundEdge n x y from h)
       all_goals exact (pair _ _).mpr ⟨rfl,rfl⟩
     · exact tHigh n false h
     · exact tHigh n true h
@@ -160,23 +221,45 @@ theorem upper {q : Property} {x y : U M} (h : extension n (property q) x y) :
         not_or.mpr ⟨changed.2.2.1,changed.2.2.2.1⟩⟩⟩)]
     exact rel_upper ((outside n changed _ _).mp h)
 
+private theorem low_1 (u : Bool) : low u 1 = domainMask := by cases u <;> rfl
+private theorem low_15 (u : Bool) : low u 15 = linkMask u := by cases u <;> rfl
+private theorem low_17 (u : Bool) : low u 17 = 0 := by cases u <;> rfl
+
+set_option exponentiation.threshold 1200 in
 theorem lower {q : Property} {x y : U M} (notFacet : index q ≠ 14)
-    (h : Rel (low (index q)) (tag x) (tag y)) : extension n (property q) x y := by
+    (h : Rel (low n.universal (index q)) (tag x) (tag y)) : extension n (property q) x y := by
   by_cases changed : varied (index q)
   · rw [extension,tag_property]
     rcases changed with eq | eq | eq | eq | eq | eq <;> rw [eq] at h ⊢
-    · exact h
-    · have test : ∀ i j : Point, Rel (low 2) i j → Rel rangeMask i j ∧ ¬ (i = 17 ∧ j = 41) :=
-        by unfold Rel; decide +kernel
-      have e := test _ _ h
+    · rw [low_1] at h
+      exact h
+    · have test (u : Bool) (i j : Point) (hit : Rel (low u 2) i j) :
+          Rel (rangeMask u) i j ∧ ¬ (i = 17 ∧ j = 41) := by
+        have no : ¬ (i = 17 ∧ j = 41) := by
+          rintro ⟨rfl,rfl⟩
+          exact (by cases u <;> unfold Rel <;> decide +kernel : ¬ Rel (low u 2) 17 41) hit
+        have ne : 17 * 64 + 41 ≠ i.val * 64 + j.val := by
+          simp only [Fin.ext_iff,show (17 : Point).val = 17 from rfl,
+            show (41 : Point).val = 41 from rfl] at no
+          omega
+        rw [low,if_pos rfl] at hit
+        unfold Rel at hit
+        rw [Nat.testBit_xor,Nat.shiftLeft_eq,Nat.one_mul,Nat.testBit_two_pow] at hit
+        simp only [ne,decide_false,Bool.xor_false] at hit
+        exact ⟨hit,no⟩
+      have e := test n.universal _ _ h
       change rangeEdge n x y
       exact ⟨e.1,by rintro rfl t rfl; exact (e.2 ⟨rfl,rfl⟩).elim⟩
-    · exact h
-    · exact ((by unfold Rel; decide +kernel : ∀ i j, ¬ Rel (low 17) i j) _ _ h).elim
+    · rw [low_15] at h
+      exact h
+    · rw [low_17] at h
+      change (0 : Nat).testBit _ = true at h
+      rw [Nat.zero_testBit] at h
+      contradiction
     · exact tLow n false h
     · exact tLow n true h
   · rw [outside n changed]
-    have e : low (index q) = lowerBound (index q) := by
+    have e : low n.universal (index q) = lowerBound (index q) := by
       rw [low,if_neg (fun e => changed (.inr (.inl e))),
         if_neg (fun e => changed (.inr (.inr (.inr (.inl e))))),if_neg changed]
     rw [e] at h
@@ -223,28 +306,39 @@ private theorem tSample (d : Bool) (i j : Point) :
     split <;> rfl
   rwa [tag_left,tag_left] at same
 
+private theorem fixedPart_1 (u : Bool) : fixedPart u 1 = domainMask := by cases u <;> rfl
+private theorem fixedPart_2 (u : Bool) : fixedPart u 2 = rangeMask u := by cases u <;> rfl
+private theorem fixedPart_15 (u : Bool) : fixedPart u 15 = linkMask u := by cases u <;> rfl
+private theorem fixedPart_17 (u : Bool) : fixedPart u 17 = maximumMask := by cases u <;> rfl
+
 theorem on_sample (q : Property) (i j : Point) :
-    extension n (property q) (left n i j) (left n j i) ↔ Rel (fixedPart (index q)) i j := by
+    extension n (property q) (left n i j) (left n j i) ↔ Rel (fixedPart n.universal (index q)) i j := by
   by_cases changed : varied (index q)
   · rw [extension,tag_property]
     rcases changed with eq | eq | eq | eq | eq | eq <;> rw [eq]
-    · change Rel domainMask (tag _) (tag _) ↔ _
-      rw [tag_left,tag_left]; rfl
-    · change rangeEdge n _ _ ↔ _
+    · rw [fixedPart_1]
+      change Rel domainMask (tag _) (tag _) ↔ _
+      rw [tag_left,tag_left]
+    · rw [fixedPart_2]
+      change rangeEdge n _ _ ↔ _
       rw [rangeEdge,tag_left,tag_left]
       exact and_iff_left (by intro _ t; unfold left; split <;> nofun)
-    · change Rel linkMask (tag _) (tag _) ↔ _
-      rw [tag_left,tag_left]; rfl
-    · change maxEdge n _ _ ↔ Rel maximumMask i j
+    · rw [fixedPart_15]
+      change Rel (linkMask n.universal) (tag _) (tag _) ↔ _
+      rw [tag_left,tag_left]
+    · rw [fixedPart_17]
+      change boundEdge n _ _ ↔ Rel maximumMask i j
       rw [pair]
       constructor
       · rintro ⟨a,b⟩
         have e := congrArg tag a
         rw [tag_left] at e
         refine ⟨e,?_⟩
-        rcases b with b|b <;> have d := congrArg tag b <;> rw [tag_left] at d <;> exact d
+        obtain ⟨a,b,_⟩ := b
+        have d := congrArg tag b
+        rwa [tag_left] at d
       · rintro ⟨rfl,rfl⟩
-        exact ⟨rfl,.inl rfl⟩
+        exact ⟨rfl,_,rfl,allowed_one n⟩
     · exact tSample n false _ _
     · exact tSample n true _ _
   · rw [outside n changed,oldPair]
@@ -253,6 +347,8 @@ theorem on_sample (q : Property) (i j : Point) :
     rw [fixedPart,if_neg a,if_neg b,if_neg c,if_neg d]
 
 #print axioms at_target
+#print axioms allowed_space
+#print axioms selected
 #print axioms maximum
 #print axioms link
 #print axioms typed

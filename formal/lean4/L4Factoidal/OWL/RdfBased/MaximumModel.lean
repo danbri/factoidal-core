@@ -20,7 +20,7 @@ local notation "J" => MaximumRole.interp n lit
 
 /-- The aliases are checked in the actual interpretation. Identifying
 the two filler names is legal even when the RDF terms are distinct. -/
-theorem facts_hold (a : BnodeAssignment (U M)) : GraphDen.HoldsAll J a (.ofList facts) := by
+theorem facts_hold (identity : n.universal = false) (a : BnodeAssignment (U M)) : GraphDen.HoldsAll J a (.ofList facts) := by
   have hc : member (M := M) 0 (cls 4) := (member_ic _).mpr (.inl ⟨_,rfl⟩)
   have eq := (prop_edge lit 6 (cls 4) (cls 4)).mpr
     ((eqC_edge _ _).mpr ⟨hc,hc,fun _ => Iff.rfl⟩)
@@ -33,7 +33,7 @@ theorem facts_hold (a : BnodeAssignment (U M)) : GraphDen.HoldsAll J a (.ofList 
   · exact (classOf lit 4 (cls 4)).mpr (all_members _)
   · exact (classOf lit 4 (cls 4)).mpr (all_members _)
   · exact (prop_edge lit 11 (cls 4) (cls 4)).mpr ((same _ _).mpr rfl)
-  · exact (MaximumRole.link n (cls 4) (prop 11)).mpr ⟨rfl,rfl⟩
+  · exact (MaximumRole.link n (cls 4) (prop 11)).mpr ⟨rfl,by rw [identity]; rfl⟩
   · exact eq
   · exact (prop_edge lit 4 (cls 4) (cls 4)).mpr
       ((subC_edge _ _).mpr ⟨hc,hc,fun _ => id⟩)
@@ -65,7 +65,7 @@ theorem consistent_valid (pair : XmlPair o) {iri : WfIri → Prop} {tag : String
   have cover := ProjectedLiterals.covers valid read
   refine Rdf2004.consistent_singleton.mpr ⟨_,_,_,_,_,model,cover,a,?_⟩
   intro t ht
-  have edge := edges (facts_hold _ lit a) verified eq
+  have edge := edges (facts_hold (MaximumRole.numbers o pair) lit rfl a) verified eq
     (Model.assignment (i := i) (rdf o iri tag r) (realise o pair)) ?bound t ht
   · exact ⟨model.rdf.properties _ _ _ edge,edge⟩
   case bound =>

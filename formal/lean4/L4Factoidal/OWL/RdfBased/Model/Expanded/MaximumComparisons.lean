@@ -2,11 +2,11 @@
 OWL 2 RDF-Based Semantics, Tables 5.8, 5.9 and 5.12.
 https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/
 
-The maximum-cardinality interpretation changes several extensions,
-including the target links of negative assertions. For inclusions use
-bounds on all pairs. For failure of inclusion or disjointness use a
-single pair of resources in both relations, including the chosen number
-when one of the links is a cardinality statement.
+The maximum and minimum interpretations count successors under
+identity and the universal property respectively. Both change the
+target links of negative assertions. For inclusions and disjointness
+we use bounds on all pairs. A sample detects counterexamples, using
+one selected number where a link is a cardinality statement.
 -/
 import L4Factoidal.OWL.RdfBased.Model.Expanded.MaximumRole
 import L4Factoidal.OWL.RdfBased.Model.Expanded.Characteristics
@@ -20,21 +20,23 @@ set_option maxHeartbeats 1200000
 /-- Finite certificate.
 Says: each comparison mask fits in 64 rows of 64 bits.
 Does not say: the resource domain is finite. -/
-theorem fit (p : Pred) : fixedPart p >>> 4096 = 0 := by revert p; decide +kernel
+theorem fit (u : Bool) (p : Pred) : fixedPart u p >>> 4096 = 0 := by
+  revert p
+  cases u <;> decide +kernel
 
 /-- Finite certificate.
 Says: the sample detects failed comparisons, while upper and lower
 bounds ensure inclusions and disjointness survive expansion.
 Does not say: every resource has a unique representative in the sample. -/
-private theorem check (p q : Pred) (h : varied p ∨ varied q) :
-    (Rel (lo 3) (pp p) (pp q) ↔ below (fixedPart p) (fixedPart q) = true) ∧
-    (p ≠ q → Rel (lo 3) (pp p) (pp q) → below (high p) (low q) = true) ∧
-    (Rel (lo 7) (pp p) (pp q) ↔ apart (fixedPart p) (fixedPart q) = true) ∧
-    (Rel (lo 7) (pp p) (pp q) → apart (high p) (high q) = true) ∧
+private theorem check (u : Bool) (p q : Pred) (h : varied p ∨ varied q) :
+    (Rel (lo 3) (pp p) (pp q) ↔ below (fixedPart u p) (fixedPart u q) = true) ∧
+    (p ≠ q → Rel (lo 3) (pp p) (pp q) → below (high u p) (low u q) = true) ∧
+    (Rel (lo 7) (pp p) (pp q) ↔ apart (fixedPart u p) (fixedPart u q) = true) ∧
+    (Rel (lo 7) (pp p) (pp q) → apart (high u p) (high u q) = true) ∧
     ¬ Rel (lo 9) (pp p) (pp q) := by
   unfold Rel
   revert p q
-  decide +kernel
+  cases u <;> decide +kernel
 
 /-- Index invariant.
 Says: the shared index of data facets lies outside the changed rows.
@@ -62,12 +64,13 @@ Does not say: the universal data property is included in a facet. -/
 private theorem intoData {p q : Property} (ne : index p ≠ index q)
     (hit : Rel (lo 3) (pp (index p)) (pp (index q))) (eq : index q = 14)
     {x y : U M} (edge : extension n (property p) x y) : extension n (property q) x y := by
-  have cert : ∀ i : Pred, i ≠ 14 → Rel (lo 3) (pp i) (pp 14) →
-      below (high i) (lo 14) = true ∧ ∀ j : Point, ¬ Rel (high i) 14 j := by
+  have cert : ∀ (u : Bool) (i : Pred), i ≠ 14 → Rel (lo 3) (pp i) (pp 14) →
+      below (high u i) (lo 14) = true ∧ ∀ j : Point, ¬ Rel (high u i) 14 j := by
     unfold Rel
-    decide +kernel
+    intro u
+    cases u <;> decide +kernel
   rw [eq] at hit ne
-  obtain ⟨sub,excluded⟩ := cert _ ne hit
+  obtain ⟨sub,excluded⟩ := cert n.universal _ ne hit
   have bound := upper n edge
   have data : Rel (lo 14) (tag x) (tag y) := below_at sub _ bound
   rw [outside n (fun h => notData h eq)]
@@ -87,7 +90,7 @@ Does not say: subproperty assertions determine the individual edges. -/
 theorem inclusion (p q : Property) : edge (M := M) 3 (property p) (property q) ↔
     ∀ x y : U M, extension n (property p) x y → extension n (property q) x y := by
   by_cases d : varied (index p) ∨ varied (index q)
-  · have test := check _ _ d
+  · have test := check n.universal _ _ d
     rw [subP_edge,subP,tag_property,tag_property]
     constructor
     · rintro ⟨hit,_⟩ x y h
@@ -97,7 +100,7 @@ theorem inclusion (p q : Property) : edge (M := M) 3 (property p) (property q) �
       · exact intoData n eq hit facet h
       exact lower n facet (below_at (test.2.1 eq hit) _ (upper n h))
     · intro inc
-      refine ⟨test.1.mpr ((below_rel (fit _)).mpr ?_),?_⟩
+      refine ⟨test.1.mpr ((below_rel (fit _ _)).mpr ?_),?_⟩
       · intro x y h
         exact (on_sample n q x y).mp (inc _ _ ((on_sample n p x y).mpr h))
       · intro a b
@@ -126,30 +129,31 @@ Does not say: disjoint properties have disjoint domains. -/
 theorem disjoint (p q : Property) : edge (M := M) 7 (property p) (property q) ↔
     ∀ x y : U M, extension n (property p) x y → extension n (property q) x y → False := by
   by_cases d : varied (index p) ∨ varied (index q)
-  · have test := (check _ _ d).2.2
+  · have test := (check n.universal _ _ d).2.2
     rw [ordinary (by decide),tag_property,tag_property]
     constructor
     · exact fun hit _ _ h k => apart_at (test.2.1 hit) _ (upper n h) (upper n k)
     · intro dis
-      exact test.1.mpr ((apart_rel (fit _)).mpr fun x y h k =>
+      exact test.1.mpr ((apart_rel (fit _ _)).mpr fun x y h k =>
         dis _ _ ((on_sample n p x y).mpr h) ((on_sample n q x y).mpr k))
   · simp only [not_or] at d
     simp only [outside n d.1,outside n d.2,disjoint_prop]
 
 /-- Finite separation.
-Says: these five pairs distinguish each modified property from the
-transpose of every property in the interpretation.
+Says: five pairs in each interpretation distinguish each modified
+property from the transpose of every property in that interpretation.
 Does not say: all OWL properties lack inverses. -/
 private theorem no_inverse (p q : Property) (d : varied (index p))
     (inv : ∀ x y : U M, extension n (property p) x y ↔ extension n (property q) y x) : False := by
-  have cert : ∀ i j : Pred, varied i →
-      let eq := fun x y => Rel (fixedPart i) x y ↔ Rel (fixedPart j) y x
-      eq 55 29 → eq 29 11 → eq 29 46 → eq 25 47 → eq 44 24 → False := by
+  have cert : ∀ (u : Bool) (i j : Pred), varied i →
+      let eq := fun x y => Rel (fixedPart u i) x y ↔ Rel (fixedPart u j) y x
+      eq 55 29 → eq 29 (pp (role u)) → eq 29 46 → eq 25 47 → eq 44 24 → False := by
     unfold Rel
-    decide +kernel
+    intro u
+    cases u <;> decide +kernel
   have atPair (x y : Point) := (on_sample n p x y).symm.trans
     ((inv _ _).trans (on_sample n q y x))
-  exact cert _ _ d (atPair ..) (atPair ..) (atPair ..) (atPair ..) (atPair ..)
+  exact cert n.universal _ _ d (atPair ..) (atPair ..) (atPair ..) (atPair ..) (atPair ..)
 
 /-- Table 5.12, interpretation witness.
 Says: every inverse assertion agrees with the converse extensions.
@@ -158,7 +162,7 @@ theorem inverse (p q : Property) : edge (M := M) 9 (property p) (property q) ↔
     ∀ x y : U M, extension n (property p) x y ↔ extension n (property q) y x := by
   by_cases d : varied (index p) ∨ varied (index q)
   · rw [ordinary (by decide),tag_property,tag_property]
-    refine iff_of_false (check _ _ d).2.2.2.2 ?_
+    refine iff_of_false (check n.universal _ _ d).2.2.2.2 ?_
     intro inv
     exact d.elim (fun h => no_inverse n p q h inv)
       (fun h => no_inverse n q p h (fun x y => (inv y x).symm))

@@ -339,6 +339,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
   L4Factoidal.OWL.RdfBased.OpenListCheckTests
   L4Factoidal.OWL.RdfBased.MaximumCheckTests
+  L4Factoidal.OWL.RdfBased.MinimumCheckTests
   L4Factoidal.OWL.RdfBased.InverseMaximumTests
   L4Factoidal.OWL.RdfBased.DistinctMaximumTests
   L4Factoidal.OWL.RdfBased.SharedLiteralTests

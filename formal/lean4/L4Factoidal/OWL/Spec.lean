@@ -150,6 +150,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   disjointness and negative assertions to equality of resources.
   MaximumLaws characterises maximum one by uniqueness of fillers
   and relates a restriction on owl:Thing to functionality.
+  MinimumLaws proves finite minima on the universal property and
+  adds minima across subproperties with disjoint ranges when the
+  required restriction resources and list are present.
   SingletonProperty relates one-step chains to subproperties and
   keys on the universal class to inverse functionality. KeyWitness
   applies a key to the witness of an existential restriction.
@@ -189,6 +192,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   MappingNamed proves when a residual graph needs no expression steps.
 * ProfileMaximum distinguishes the grammar positions for maximum
   cardinalities in EL, QL and RL, independently of consistency.
+  ProfileMinimum excludes object and data minima and exact counts
+  from all three grammars, including the RL superclass position.
 * ProfileConditions combines EL, QL and RL restrictions with the DL
   conditions on each input. PrefixSpec describes written declarations
   in the functional-style syntax separately from ontology membership.
@@ -301,6 +306,7 @@ import L4Factoidal.OWL.RdfBased.StringIdentity
 import L4Factoidal.OWL.RdfBased.UniversalPaths
 import L4Factoidal.OWL.RdfBased.SequenceReadings
 import L4Factoidal.OWL.RdfBased.MaximumLaws
+import L4Factoidal.OWL.RdfBased.MinimumLaws
 import L4Factoidal.OWL.RdfBased.SingletonProperty
 import L4Factoidal.OWL.RdfBased.KeyWitness
 import L4Factoidal.OWL.RdfBased.OneOfLaws
@@ -358,6 +364,7 @@ import L4Factoidal.OWL.MappingFamilySemantics
 import L4Factoidal.OWL.MappingConformance
 import L4Factoidal.OWL.MappingNamed
 import L4Factoidal.OWL.ProfileMaximum
+import L4Factoidal.OWL.ProfileMinimum
 import L4Factoidal.OWL.ProfileIdentification
 import L4Factoidal.OWL.ConformanceSpec
 import L4Factoidal.OWL.Conformance2004

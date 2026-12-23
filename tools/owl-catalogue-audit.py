@@ -492,7 +492,7 @@ JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint 
                          'joint empty restriction model', 'joint distinct list model'}
 JOINT_WITH_GOAL_MODEL = {'joint distinct classes', 'joint collection countermodel',
                          'joint mixed list countermodel', 'joint literal alias countermodel',
-                         'joint scoped key countermodel'}
+                         'joint scoped key countermodel', 'joint minimum countermodel'}
 # The positive test requires a proof that the two methods apply
 # under the same assumptions to every RDF 2004 preimage.
 JOINT_PROJECTED_PAIRS = {
@@ -500,9 +500,9 @@ JOINT_PROJECTED_PAIRS = {
                                     'joint data key model'},
     'joint maximum equality': {'joint maximum model'},
 }
-JOINT_PROJECTED_MODELS = {'joint literal model'}.union(*JOINT_PROJECTED_PAIRS.values())
+JOINT_PROJECTED_MODELS = {'joint literal model', 'joint minimum model'}.union(*JOINT_PROJECTED_PAIRS.values())
 JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel',
-                            'joint literal alias countermodel', 'joint scoped key countermodel'}
+                            'joint literal alias countermodel', 'joint scoped key countermodel', 'joint minimum countermodel'}
 JOINT_PROJECTED_CLASHES = {'joint datatype clash', 'joint zero maximum', 'joint distinct fillers',
                            'joint shared value clash', 'joint inverse maximum', 'joint data clash',
                            'joint functional strings'}

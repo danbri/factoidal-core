@@ -2,9 +2,9 @@
 OWL 2 RDF-Based Semantics (2012), Tables 5.1–5.3.
 https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/
 
-Both maximum predicates have the same two values, drawn from the
-specified nonnegative integer space. The property being counted is
-identity. This choice only describes one interpretation.
+Both maximum predicates have the same extension, with values drawn
+from the specified nonnegative integer space. This is a typing proof
+only. The restriction conditions are checked separately.
 -/
 import L4Factoidal.OWL.RdfBased.Model.Expanded.MaximumRole
 import L4Factoidal.OWL.RdfBased.Model.Expanded.Vocabulary
@@ -36,19 +36,23 @@ theorem fixed_data {u : WfIri} (h : u ∈ datatypeNames ∨ u ∈ facetNames) :
 
 open Spec2004
 
+/-- The final year digit in the RDF and RDFS namespaces differs
+from the corresponding byte of the OWL namespace, including for all
+RDF container membership properties. -/
+theorem rdfByte {u : WfIri} (h : rdfVocabulary u ∨ rdfsVocabulary u) :
+    u.val.toByteArray.data.toList[21]? ≠ some 50 := by
+  have all : ∀ u ∈ Spec2004.rdfNames ++ rdfsNames,
+      u.val.toByteArray.data.toList[21]? ≠ some 50 := by decide +kernel
+  rcases h with (fixed | ⟨n,eq,_⟩) | schema
+  · exact all u (List.mem_append_left _ fixed)
+  · rw [eq,rdfMemberIriStr,String.toByteArray_append,ByteArray.data_append,
+      Array.toList_append,List.getElem?_append_left (by decide +kernel)]
+    decide +kernel
+  · exact all u (List.mem_append_right _ schema)
+
 theorem fixed_rdf {u : WfIri} (h : rdfVocabulary u ∨ rdfsVocabulary u) :
     denote (M := M) u = name u := by
-  have all : ∀ u ∈ Spec2004.rdfNames ++ rdfsNames, choice u = none := by decide +kernel
-  have same : choice u = none := by
-    rcases h with (fixed | ⟨n,eq,_⟩) | schema
-    · exact all u (List.mem_append_left _ fixed)
-    · have byte : u.val.toByteArray.data.toList[21]? ≠ some 50 := by
-        rw [eq,rdfMemberIriStr,String.toByteArray_append,ByteArray.data_append,
-          Array.toList_append,List.getElem?_append_left (by decide +kernel)]
-        decide +kernel
-      rw [choice,if_pos (bne_iff_ne.mpr byte)]
-    · exact all u (List.mem_append_right _ schema)
-  rw [denote,same]
+  rw [denote,choice,if_pos (bne_iff_ne.mpr (rdfByte h))]
 
 local notation "I" => model M lit
 local notation "J" => interp n lit
@@ -64,11 +68,12 @@ private theorem parts (c : Classes I) (h : Parts I) : Parts J where
     have kind : Mem (ext 6) (pp (index q)) := by
       have hit := (classOf lit 6 _).mp hp
       rwa [member,tag_property] at hit
-    have cert : ∀ r : Pred, Mem (ext 6) (pp r) → below (high r) (cols (cc 2).val) = true := by
-      unfold Mem
-      decide +kernel
+    have cert : ∀ u : Bool, ∀ r : Pred, Mem (ext 6) (pp r) →
+        below (high u r) (cols (cc 2).val) = true := by
+      intro u
+      cases u <;> unfold Mem <;> decide +kernel
     refine ⟨typed,fun x y e => (classOf lit 2 y).mpr ?_⟩
-    exact (cols_iff 2 _ _).mp (below_at (cert _ kind) _ (upper n (q := q) e))
+    exact (cols_iff 2 _ _).mp (below_at (cert n.universal _ kind) _ (upper n (q := q) e))
   ontologyProperty p hp :=
     ⟨(h.ontologyProperty p hp).1,fun x y _ =>
       ⟨c.thing.2 x,c.thing.2 y⟩⟩
@@ -84,30 +89,28 @@ private theorem classes (h : Classes I) : Classes J :=
 
 /-- A domain bound by the old restriction class is also bound by
 rdfs:Class, the denotation of owl:Restriction in the new assignment. -/
-private theorem relax (c : Classes I) {q t : WfIri}
+theorem relax (c : Classes I) {q t : WfIri}
     (h : VocabularyTables.Property I q RDFS.rdfProperty owlRestriction t) :
     VocabularyTables.Property I q RDFS.rdfProperty RDFS.rdfsClass t := by
   refine ⟨h.1,fun x y xy => ?_⟩
   have both := h.2 x y xy
   exact ⟨c.restriction.2 x both.1,both.2⟩
 
-/-- Table 5.3 requires the two particular values to be actual
+/-- Table 5.3 requires all selected values to be actual
 members of the datatype, even when they project to one sample point. -/
 private theorem bound_types (c : Classes I) :
     VocabularyTables.Property J owlMaxCardinality RDFS.rdfProperty owlRestriction
       xsdNonNegativeInteger := by
   refine ⟨(ip lit (prop 17)).mpr ⟨.inl 17,rfl⟩,?_⟩
   intro x y xy
-  obtain ⟨rfl,hy⟩ := (maximum n x y).mp xy
+  obtain ⟨rfl,a,rfl,ha⟩ := (selected n x y).mp xy
   refine ⟨c.thing.1,?_⟩
   have mem : xsdNonNegativeInteger ∈ datatypeNames := by decide +kernel
   have e : (J).iIri xsdNonNegativeInteger = U.dt xsdNonNegativeInteger :=
     (fixed_data (.inl mem)).trans (name_datatype mem)
   rw [e]
   apply (icext_iff lit _ _).mpr
-  rcases hy with rfl | rfl
-  · exact ⟨n.one,rfl,n.first⟩
-  · exact ⟨n.two,rfl,n.second⟩
+  exact ⟨a,rfl,allowed_space n ha⟩
 
 private theorem propertyTypes (c : Classes I) (h : Properties I) : Properties J := by
   have onP : VocabularyTables.Property J owlOnProperty RDFS.rdfProperty owlRestriction
@@ -115,12 +118,12 @@ private theorem propertyTypes (c : Classes I) (h : Properties I) : Properties J 
     refine ⟨(ip lit (prop 15)).mpr ⟨.inl 15,rfl⟩,?_⟩
     intro x y xy
     obtain ⟨rfl,rfl⟩ := (link n x y).mp xy
-    exact ⟨c.thing.1,h.sameAs.1⟩
+    exact ⟨c.thing.1,(ip lit (prop (role n.universal))).mpr ⟨.inl (role n.universal),rfl⟩⟩
   have dataTarget : VocabularyTables.Property J owlTargetValue RDFS.rdfProperty
       owlNegativePropertyAssertion RDFS.rdfsLiteral := by
     refine ⟨h.targetValue.1,fun x y e => ⟨c.thing.2 x,(classOf lit 2 y).mpr ?_⟩⟩
-    have ok : below (high 22) (cols (cc 2).val) = true := by decide +kernel
-    exact (cols_iff 2 _ _).mp (below_at ok _ (upper n (q := .inl 22) e))
+    have ok : ∀ u : Bool, below (high u 22) (cols (cc 2).val) = true := by decide +kernel
+    exact (cols_iff 2 _ _).mp (below_at (ok n.universal) _ (upper n (q := .inl 22) e))
   have targetRow : VocabularyTables.Property J owlTargetIndividual RDFS.rdfProperty
       owlNegativePropertyAssertion RDFS.rdfsResource :=
     ⟨h.targetIndividual.1,fun x y _ => ⟨c.thing.2 x,c.resource.2 y⟩⟩

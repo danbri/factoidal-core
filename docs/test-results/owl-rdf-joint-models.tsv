@@ -68,7 +68,7 @@ owl2-rl-invalid-unionof	ConsistencyTest	Approved	joint	joint class list model	ht
 owl2-rl-rules-fp-differentFrom	ConsistencyTest	Approved	joint	joint additional model	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Dfp-2DdifferentFrom
 owl2-rl-rules-ifp-askey	ConsistencyTest	Proposed	joint	joint literal alias model	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Difp-2Daskey
 owl2-rl-rules-ifp-differentFrom	ConsistencyTest	Approved	joint	joint additional model	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Difp-2DdifferentFrom
-owl2-rl-valid-mincard	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dmincard
+owl2-rl-valid-mincard	ConsistencyTest	Approved	joint	joint minimum model	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dmincard
 owl2-rl-valid-oneof	ConsistencyTest	Approved	joint	joint enumeration list model	http://owl.semanticweb.org/id/Owl2-2Drl-2Dvalid-2Doneof
 owl2-rl-valid-rightside-allvaluesfrom	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/Owl2-2Drl-2Dvalid-2Drightside-2Dallvaluesfrom
 Plus and Minus Zero Integer	ConsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Plus-2Dand-2Dminus-2D0-2Dintegers
@@ -636,8 +636,8 @@ WebOnt-description-logic-663	PositiveEntailmentTest	Extracredit	unknown	non-reso
 WebOnt-description-logic-664	PositiveEntailmentTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D664
 WebOnt-description-logic-665	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D665
 WebOnt-description-logic-667	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D667
-WebOnt-description-logic-901	PositiveEntailmentTest	Approved	disagreement	joint projected countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D901
-WebOnt-description-logic-903	PositiveEntailmentTest	Extracredit	disagreement	joint projected countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D903
+WebOnt-description-logic-901	PositiveEntailmentTest	Approved	disagreement	joint minimum countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D901
+WebOnt-description-logic-903	PositiveEntailmentTest	Extracredit	disagreement	joint minimum countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D903
 WebOnt-differentFrom-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdifferentFrom-2D001
 WebOnt-differentFrom-002	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdifferentFrom-2D002
 WebOnt-disjointWith-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D001
@@ -690,8 +690,8 @@ WebOnt-Ontology-003	NegativeEntailmentTest	Proposed	unknown	no evidence	http://o
 WebOnt-Restriction-005	NegativeEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D005
 WebOnt-allValuesFrom-002	NegativeEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D002
 WebOnt-description-logic-209	NegativeEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D209
-WebOnt-description-logic-902	NegativeEntailmentTest	Approved	joint	joint projected countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D902
-WebOnt-description-logic-904	NegativeEntailmentTest	Extracredit	joint	joint projected countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D904
+WebOnt-description-logic-902	NegativeEntailmentTest	Approved	joint	joint minimum countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D902
+WebOnt-description-logic-904	NegativeEntailmentTest	Extracredit	joint	joint minimum countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D904
 WebOnt-equivalentClass-005	NegativeEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D005
 WebOnt-equivalentClass-008	NegativeEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D008
 WebOnt-imports-002	NegativeEntailmentTest	Proposed	unknown	import context	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D002

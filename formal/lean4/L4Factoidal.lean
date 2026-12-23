@@ -383,6 +383,7 @@ import L4Factoidal.OWL.RdfBased.LiteralAliasCheckTests
 import L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
 import L4Factoidal.OWL.RdfBased.OpenListCheckTests
 import L4Factoidal.OWL.RdfBased.MaximumCheckTests
+import L4Factoidal.OWL.RdfBased.MinimumCheckTests
 import L4Factoidal.OWL.RdfBased.InverseMaximumTests
 import L4Factoidal.OWL.RdfBased.DistinctMaximumTests
 import L4Factoidal.OWL.RdfBased.SharedLiteralTests
