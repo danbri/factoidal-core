@@ -35,6 +35,9 @@ import L4Factoidal.OWL.RdfBased.FiniteGrowthCheck
 import L4Factoidal.OWL.RdfBased.ProductCardinalityCheck
 import L4Factoidal.OWL.RdfBased.JointRangeCheck
 import L4Factoidal.OWL.RdfBased.IntegerRangeCounter
+import L4Factoidal.OWL.RdfBased.SomeValuesCounter
+import L4Factoidal.OWL.RdfBased.NoOntologyCounter
+import L4Factoidal.OWL.RdfBased.QualifiedModel
 import L4Factoidal.OWL.RdfBased.SingletonCounter
 
 namespace OwlRdfJointReview
@@ -152,6 +155,7 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
     else
       if let some proof := firstProof xs refutations then return .derivation proof true
       if absent && MaximumModelCheck.check xs then return .witness "joint maximum model" true
+      if absent && QualifiedModelCheck.check xs then return .witness "joint qualified model" true
       if absent && ExactModelCheck.check xs then return .witness "joint exact model" true
       if KeyListCheck.check xs then return .collection "joint key model" false true
       if absent && AliasJointData.check xs then return .witness "joint literal model" true
@@ -174,6 +178,12 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
     if resources && JointRangeCheck.check xs ys then return .derivation "joint range"
     if resources && absent && IntegerRangeCounter.check xs ys then
       return .witness "joint integer range countermodel"
+    if resources && absent && SomeValuesCounter.check xs ys then
+      return .witness "joint existential countermodel"
+    if resources && absent && NoOntologyCounter.check xs ys then
+      return .witness "joint absent ontology countermodel"
+    if !resources && absent && QualifiedModelCheck.counter xs ys then
+      return .witness "joint qualified countermodel" true
     if !resources then
       if MaximumCheck.consequence xs ys then return .derivation "joint maximum equality" true
       if SharedValueCheck.consequence xs ys then return .derivation "joint shared value equality" true

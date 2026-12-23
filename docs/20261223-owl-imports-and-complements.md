@@ -65,17 +65,17 @@ following counts. Each task is counted once.
 
 | RDF-Based questions | Matches | Disagreements | Unknown |
 | --- | ---: | ---: | ---: |
-| Main readers, 699 tasks | 499 | 30 | 170 |
-| Also use the root alone for this example | 500 | 31 | 168 |
-| Also supply the auxiliary graph for this example | 501 | 30 | 168 |
-| Approved, auxiliary graph supplied, 500 tasks | 374 | 19 | 107 |
-| RL-labelled, auxiliary graph supplied, 122 tasks | 103 | 5 | 14 |
-| Approved RL-labelled, auxiliary graph supplied, 98 tasks | 86 | 5 | 7 |
+| Main readers, 699 tasks | 502 | 31 | 166 |
+| Also use the root alone for this example | 503 | 32 | 164 |
+| Also supply the auxiliary graph for this example | 504 | 31 | 164 |
+| Approved, auxiliary graph supplied, 500 tasks | 375 | 20 | 105 |
+| RL-labelled, auxiliary graph supplied, 122 tasks | 104 | 6 | 12 |
+| Approved RL-labelled, auxiliary graph supplied, 98 tasks | 87 | 6 | 5 |
 
 With the auxiliary graph supplied, the separate model evidence covers
-56 of the 58 Approved consistency and negative matches by absence in
-the extended closure run. The two remaining tasks are consistency of
-`New-Feature-ObjectQCR-002` and `New-Feature-DisjointDataProperties-002`.
+57 of the 58 Approved consistency and negative matches by absence in
+the extended closure run. Consistency of
+`New-Feature-DisjointDataProperties-002` remains open.
 An answer about one premise collection is never transferred silently
 to the other.
 
@@ -95,9 +95,9 @@ For any interpretation satisfying the premise, the whole RDF
 conclusion holds **if and only if** there is a resource linked by
 `owl:complementOf` to Woman. The Boolean comprehension conditions in
 informative §8.2 imply that existence. The proof keeps the hypothesis
-visible. Neither a consistency model nor a countermodel omitting the
-complement has been established by this argument. Neither task gains
-credit.
+visible. The [separate model proof](20261223-owl-qualified-and-existential-models.md)
+now establishes consistency and refutes the entailment under the
+formalised tables without that additional condition.
 
 ## Verification
 

@@ -240,6 +240,7 @@ import L4Factoidal.OWL.DirectModelTests
 import L4Factoidal.OWL.DirectDataTests
 import L4Factoidal.OWL.DirectEnumerationSizeTests
 import L4Factoidal.OWL.DirectKeyTests
+import L4Factoidal.OWL.DirectQualifiedTests
 import L4Factoidal.OWL.DirectConsistencyReductionTests
 import L4Factoidal.SemanticsImports
 import L4Factoidal.SPARQL.Expr
@@ -1002,6 +1003,10 @@ import L4Factoidal.OWL.StringDisjointCheckTests
 import L4Factoidal.OWL.ToolConformanceTests
 import L4Factoidal.OWL.RLFirstOrderTests
 import L4Factoidal.OWL.RdfBased.IntegerRangeCounterTests
+import L4Factoidal.OWL.RdfBased.DataGroupEntailmentTests
+import L4Factoidal.OWL.RdfBased.SomeValuesCounterTests
+import L4Factoidal.OWL.RdfBased.NoOntologyCounterTests
+import L4Factoidal.OWL.RdfBased.QualifiedModelTests
 import L4Factoidal.OWL.RdfBased.QualifiedComplementTests
 import L4Factoidal.OWL.RdfBased.ImportExampleTests
 import L4Factoidal.OWL.RdfBased.ImportComparison

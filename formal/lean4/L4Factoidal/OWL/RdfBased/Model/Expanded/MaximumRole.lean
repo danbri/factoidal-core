@@ -14,15 +14,16 @@ open L4Factoidal.RDF RL
 /-- The maximum witness uses identity. On the universal property all
 finite lower bounds hold everywhere and finite exact counts hold
 nowhere. This last distinction controls the source of the restriction
-edges. The class extensions themselves are unchanged. -/
+edges. In the qualified model the universal role is restricted to
+one class with a single member. Class extensions are unchanged. -/
 inductive Layout where
-  | maximum | minimum | exactCount | unit
+  | maximum | minimum | exactCount | unit | qualified
   deriving DecidableEq
 
 instance (P : Layout → Prop) [DecidablePred P] : Decidable (∀ u, P u) :=
-  decidable_of_iff (P .maximum ∧ P .minimum ∧ P .exactCount ∧ P .unit)
-    ⟨fun h u => by cases u <;> first | exact h.1 | exact h.2.1 | exact h.2.2.1 | exact h.2.2.2,
-     fun h => ⟨h _,h _,h _,h _⟩⟩
+  decidable_of_iff (P .maximum ∧ P .minimum ∧ P .exactCount ∧ P .unit ∧ P .qualified)
+    ⟨fun h u => by cases u <;> first | exact h.1 | exact h.2.1 | exact h.2.2.1 | exact h.2.2.2.1 | exact h.2.2.2.2,
+     fun h => ⟨h _,h _,h _,h _,h _⟩⟩
 
 def restrictionClass (u : Layout) : Kind := if u = .exactCount then 5 else 4
 
@@ -47,7 +48,22 @@ universal property in the minimum and exact models. Only identity contributes
 the additional functional and inverse-functional range types. -/
 def role (u : Layout) : Pred := if u = .maximum ∨ u = .unit then 11 else 13
 
-def rangeMask (u : Layout) := if u ≠ .maximum ∧ u ≠ .unit then lo 2 ||| ((2^41 ||| 2^44) <<< (17 * width))
+/-- Property 33 normally links the singleton class to its self-pair
+role. In the qualified model it links the universal restriction class
+to that singleton class. Both links have class subjects. -/
+def qualSource (u : Layout) : Kind := if u = .qualified then 4 else 8
+def qualPoint (u : Layout) : Point := if u = .qualified then cc 8 else pp 31
+def qualTarget (u : Layout) : U M := .base (qualPoint u)
+def qualifierMask (u : Layout) := 1 <<< ((cc (qualSource u)).val * width + (qualPoint u).val)
+
+/-- At index 33 the new target belongs to Class and Thing. Replace the
+old bounds contributed by the self-pair role for this layout only. -/
+def qualRange : Nat :=
+  (lo 2 ^^^ ((2^26 ||| 2^34 ||| 2^35 ||| 2^36 ||| 2^40) <<< ((pp 33).val * width))) |||
+    (1 <<< ((pp 33).val * width + 25))
+
+def rangeMask (u : Layout) := if u = .qualified then qualRange ||| ((2^41 ||| 2^44) <<< (17 * width))
+  else if u ≠ .maximum ∧ u ≠ .unit then lo 2 ||| ((2^41 ||| 2^44) <<< (17 * width))
   else lo 2 ||| ((2^34 ||| 2^35) <<< (15 * width)) ||| ((2^41 ||| 2^44) <<< (17 * width))
 
 def linkMask (u : Layout) : Nat :=
@@ -59,22 +75,23 @@ def numberMask (u : Layout) : Nat :=
 
 def fixedPart (u : Layout) (p : Pred) : Nat :=
   if p = 1 then domainMask else if p = 2 then rangeMask u else
-  if p = 15 then linkMask u else if p = 17 then numberMask u else lo p
+  if p = 15 then linkMask u else if p = 17 then numberMask u else
+  if p = 33 then qualifierMask u else lo p
 
-def varied (p : Pred) := p = 1 ∨ p = 2 ∨ p = 15 ∨ p = 17 ∨ p = 21 ∨ p = 22
+def varied (p : Pred) := p = 1 ∨ p = 2 ∨ p = 15 ∨ p = 17 ∨ p = 21 ∨ p = 22 ∨ p = 33
 instance (p : Pred) : Decidable (varied p) := by unfold varied; infer_instance
 
 def high (u : Layout) (p : Pred) : Nat :=
-  if p = 1 ∨ p = 2 ∨ p = 15 ∨ p = 17 then fixedPart u p else upperBound p
+  if p = 1 ∨ p = 2 ∨ p = 15 ∨ p = 17 ∨ p = 33 then fixedPart u p else upperBound p
 
 def low (u : Layout) (p : Pred) : Nat :=
   if p = 2 then rangeMask u ^^^ (1 <<< (17 * width + 41)) else
   if p = 17 then 0 else if varied p then fixedPart u p else lowerBound p
 
-/-- The two designated numbers suffice for the identity model.
-For the universal property we admit the whole nonnegative space. -/
+/-- Both upper-bound models use the two designated numbers.
+The other layouts use the whole nonnegative space. -/
 def allowed (a : M.A) : Prop :=
-  if n.layout ≠ .maximum then M.space xsdNonNegativeInteger a else a = n.one ∨ a = n.two
+  if n.layout ≠ .maximum ∧ n.layout ≠ .qualified then M.space xsdNonNegativeInteger a else a = n.one ∨ a = n.two
 
 theorem allowed_one : allowed n n.one := by
   rw [allowed]; split
@@ -116,7 +133,8 @@ def replaceRow (p : Point) (x y : U M) (otherwise : Prop) : Prop :=
   if p = pp 1 then Rel domainMask (tag x) (tag y) else
   if p = pp 2 then rangeEdge n x y else
   if p = pp 15 then Rel (linkMask n.layout) (tag x) (tag y) else
-  if p = pp 17 then boundEdge n x y else otherwise
+  if p = pp 17 then boundEdge n x y else
+  if p = pp 33 then Rel (qualifierMask n.layout) (tag x) (tag y) else otherwise
 
 /-- Both target predicates use the modified extension, even if
 a negative assertion refers to another negative assertion. -/
@@ -177,11 +195,16 @@ theorem unit_iff (mode : n.layout = .unit) (y : U M) :
     have first := primary n
     rwa [mode] at first
 
-theorem maximum (x y : U M) (mode : n.layout = .maximum) :
+/-- Invariant.
+Says: both maximum layouts select the same pair of data values.
+Does not say: these are the only legal bounds in OWL. -/
+theorem two_values (x y : U M) (mode : n.layout = .maximum ∨ n.layout = .qualified) :
     extension n (prop 17) x y ↔ x = cls (restrictionClass n.layout) ∧ (y = .value n.one ∨ y = .value n.two) := by
   rw [selected]
-  simp only [allowed,owner,mode,ne_eq,not_true_eq_false,if_false,
-    show Layout.maximum ≠ Layout.unit from by decide,false_and]
+  have both : ¬ (n.layout ≠ .maximum ∧ n.layout ≠ .qualified) := fun ne =>
+    mode.elim ne.1 ne.2
+  have other : n.layout ≠ .unit := by rcases mode with h|h <;> rw [h] <;> decide
+  simp only [allowed,owner,if_neg both,other,false_and,if_false]
   constructor
   · rintro ⟨_,s,rfl,rfl | rfl⟩
     · exact ⟨s,.inl rfl⟩
@@ -189,6 +212,28 @@ theorem maximum (x y : U M) (mode : n.layout = .maximum) :
   · rintro ⟨rfl,rfl | rfl⟩
     · exact ⟨_,rfl,rfl,.inl rfl⟩
     · exact ⟨_,rfl,rfl,.inr rfl⟩
+
+theorem maximum (x y : U M) (mode : n.layout = .maximum) :
+    extension n (prop 17) x y ↔ x = cls (restrictionClass n.layout) ∧ (y = .value n.one ∨ y = .value n.two) :=
+  two_values n x y (.inl mode)
+
+/-- Invariant.
+Says: the chosen qualifier relation contains exactly the displayed pair.
+Does not say: every model interprets owl:onClass as a singleton. -/
+theorem qualifier (x y : U M) :
+    extension n (prop 33) x y ↔ x = cls (qualSource n.layout) ∧ y = qualTarget n.layout := by
+  change Rel (qualifierMask n.layout) (tag x) (tag y) ↔ _
+  have pair : ∀ u : Layout, ∀ i j : Point,
+      Rel (qualifierMask u) i j ↔ i = cc (qualSource u) ∧ j = qualPoint u := by
+    intro u i j
+    simp only [Rel,width,qualifierMask,Nat.shiftLeft_eq,Nat.one_mul,
+      Nat.testBit_two_pow,decide_eq_true_eq,Fin.ext_iff]
+    omega
+  have dst : ∀ u, dup (qualPoint u) = false := by decide
+  have src : ∀ u, dup (cc (qualSource u)) = false := by decide
+  rw [pair]
+  exact ⟨fun ⟨a,b⟩ => ⟨pin a (a.symm ▸ src n.layout),
+    pin b (b.symm ▸ dst n.layout)⟩,by rintro ⟨rfl,rfl⟩; exact ⟨rfl,rfl⟩⟩
 
 theorem link (x y : U M) :
     extension n (prop 15) x y ↔ x = cls (restrictionClass n.layout) ∧ y = prop (role n.layout) := by
@@ -210,9 +255,9 @@ theorem outside {q : Property} (h : ¬ varied (index q)) (x y : U M) :
   have ne (p : Pred) (hp : index q ≠ p) : pp (index q) ≠ pp p :=
     fun eq => hp (pp_injective eq)
   simp only [varied,not_or] at h
-  obtain ⟨a,b,c,d,e,f⟩ := h
+  obtain ⟨a,b,c,d,e,f,g⟩ := h
   rw [extension,tag_property,if_neg (ne _ e),if_neg (ne _ f),replaceRow,
-    if_neg (ne _ a),if_neg (ne _ b),if_neg (ne _ c),if_neg (ne _ d)]
+    if_neg (ne _ a),if_neg (ne _ b),if_neg (ne _ c),if_neg (ne _ d),if_neg (ne _ g)]
   exact property_edge (fun _ => nil) q x y
 
 theorem typed {r x y : U M} (h : extension n r x y) : IP r := by
@@ -281,7 +326,7 @@ theorem upper {q : Property} {x y : U M} (h : extension n (property q) x y) :
     Rel (high n.layout (index q)) (tag x) (tag y) := by
   by_cases changed : varied (index q)
   · rw [extension,tag_property] at h
-    rcases changed with eq | eq | eq | eq | eq | eq <;> rw [eq] at h ⊢
+    rcases changed with eq | eq | eq | eq | eq | eq | eq <;> rw [eq] at h ⊢
     · rw [high_1]
       exact h
     · rw [high_2]
@@ -293,10 +338,11 @@ theorem upper {q : Property} {x y : U M} (h : extension n (property q) x y) :
       exact (pair _ _ _).mpr ⟨owner_sampled n a,rfl⟩
     · exact tHigh n false h
     · exact tHigh n true h
+    · exact h
   · rw [high,if_neg (by
       simp only [varied,not_or] at changed
       exact not_or.mpr ⟨changed.1,not_or.mpr ⟨changed.2.1,
-        not_or.mpr ⟨changed.2.2.1,changed.2.2.2.1⟩⟩⟩)]
+        not_or.mpr ⟨changed.2.2.1,not_or.mpr ⟨changed.2.2.2.1,changed.2.2.2.2.2.2⟩⟩⟩⟩)]
     exact rel_upper ((outside n changed _ _).mp h)
 
 private theorem low_1 (u : Layout) : low u 1 = domainMask := by cases u <;> rfl
@@ -308,7 +354,7 @@ theorem lower {q : Property} {x y : U M} (notFacet : index q ≠ 14)
     (h : Rel (low n.layout (index q)) (tag x) (tag y)) : extension n (property q) x y := by
   by_cases changed : varied (index q)
   · rw [extension,tag_property]
-    rcases changed with eq | eq | eq | eq | eq | eq <;> rw [eq] at h ⊢
+    rcases changed with eq | eq | eq | eq | eq | eq | eq <;> rw [eq] at h ⊢
     · rw [low_1] at h
       exact h
     · have test (u : Layout) (i j : Point) (hit : Rel (low u 2) i j) :
@@ -337,6 +383,7 @@ theorem lower {q : Property} {x y : U M} (notFacet : index q ≠ 14)
       contradiction
     · exact tLow n false h
     · exact tLow n true h
+    · exact h
   · rw [outside n changed]
     have e : low n.layout (index q) = lowerBound (index q) := by
       rw [low,if_neg (fun e => changed (.inr (.inl e))),
@@ -407,7 +454,7 @@ theorem on_sample (q : Property) (i j : Point) :
     extension n (property q) (left n i j) (left n j i) ↔ Rel (fixedPart n.layout (index q)) i j := by
   by_cases changed : varied (index q)
   · rw [extension,tag_property]
-    rcases changed with eq | eq | eq | eq | eq | eq <;> rw [eq]
+    rcases changed with eq | eq | eq | eq | eq | eq | eq <;> rw [eq]
     · rw [fixedPart_1]
       change Rel domainMask (tag _) (tag _) ↔ _
       rw [tag_left,tag_left]
@@ -439,10 +486,13 @@ theorem on_sample (q : Property) (i j : Point) :
           exact ⟨n.two,by rw [owner,if_pos ⟨mode,n.ne.symm⟩,e]; rfl,rfl,allowed_two n⟩
     · exact tSample n false _ _
     · exact tSample n true _ _
+    · change Rel (qualifierMask n.layout) (tag _) (tag _) ↔ _
+      rw [tag_left,tag_left]
+      rfl
   · rw [outside n changed,oldPair]
     simp only [varied,not_or] at changed
-    obtain ⟨a,b,c,d,_⟩ := changed
-    rw [fixedPart,if_neg a,if_neg b,if_neg c,if_neg d]
+    obtain ⟨a,b,c,d,_,_,g⟩ := changed
+    rw [fixedPart,if_neg a,if_neg b,if_neg c,if_neg d,if_neg g]
 
 #print axioms primary
 #print axioms unit_iff
@@ -450,6 +500,8 @@ theorem on_sample (q : Property) (i j : Point) :
 #print axioms at_target
 #print axioms allowed_space
 #print axioms selected
+#print axioms two_values
+#print axioms qualifier
 #print axioms maximum
 #print axioms link
 #print axioms typed

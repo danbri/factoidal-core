@@ -51,7 +51,7 @@ New-Feature-ObjectPropertyChain-BJP-002	ConsistencyTest	Proposed	unknown	no norm
 New-Feature-ObjectPropertyChain-BJP-003	ConsistencyTest	Approved	joint	joint property list model	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D003
 New-Feature-ObjectPropertyChain-BJP-004	ConsistencyTest	Approved	joint	joint property list model	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D004
 New-Feature-ObjectQCR-001	ConsistencyTest	Approved	joint	joint expanded model	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D001
-New-Feature-ObjectQCR-002	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D002
+New-Feature-ObjectQCR-002	ConsistencyTest	Approved	joint	joint qualified model	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D002
 New-Feature-Rational-001	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D001
 New-Feature-Rational-003	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D003
 New-Feature-ReflexiveProperty-001	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/New-2DFeature-2DReflexiveProperty-2D001
@@ -490,7 +490,7 @@ New-Feature-ObjectPropertyChain-001	PositiveEntailmentTest	Approved	unknown	no e
 New-Feature-ObjectPropertyChain-BJP-002	PositiveEntailmentTest	Proposed	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D002
 New-Feature-ObjectPropertyChain-BJP-003	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D003
 New-Feature-ObjectQCR-001	PositiveEntailmentTest	Approved	disagreement	joint projected restriction countermodel	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D001
-New-Feature-ObjectQCR-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D002
+New-Feature-ObjectQCR-002	PositiveEntailmentTest	Approved	disagreement	joint qualified countermodel	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D002
 New-Feature-ReflexiveProperty-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DReflexiveProperty-2D001
 New-Feature-SelfRestriction-001	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D001
 New-Feature-SelfRestriction-002	PositiveEntailmentTest	Approved	disagreement	joint projected restriction countermodel	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D002
@@ -686,7 +686,7 @@ WebOnt-I5.5-006	NegativeEntailmentTest	Proposed	joint	joint collection countermo
 WebOnt-I5.5-007	NegativeEntailmentTest	Proposed	joint	joint collection countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D007
 WebOnt-I5.8-005	NegativeEntailmentTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D005
 WebOnt-I5.8-007	NegativeEntailmentTest	Approved	joint	joint integer range countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D007
-WebOnt-Ontology-003	NegativeEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D003
+WebOnt-Ontology-003	NegativeEntailmentTest	Proposed	joint	joint absent ontology countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D003
 WebOnt-Restriction-005	NegativeEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D005
 WebOnt-allValuesFrom-002	NegativeEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D002
 WebOnt-description-logic-209	NegativeEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D209
@@ -697,4 +697,4 @@ WebOnt-equivalentClass-008	NegativeEntailmentTest	Proposed	unknown	non-resource 
 WebOnt-imports-002	NegativeEntailmentTest	Proposed	unknown	import context	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D002
 WebOnt-miscellaneous-301	NegativeEntailmentTest	Proposed	joint	joint literal alias countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D301
 WebOnt-miscellaneous-302	NegativeEntailmentTest	Proposed	joint	joint literal alias countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D302
-WebOnt-someValuesFrom-002	NegativeEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsomeValuesFrom-2D002
+WebOnt-someValuesFrom-002	NegativeEntailmentTest	Proposed	joint	joint existential countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsomeValuesFrom-2D002

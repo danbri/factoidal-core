@@ -110,11 +110,11 @@ reconciles them with the main evidence by test IRI and task.
 
 | RDF-Based selection | Matches | Disagreements | Unknown |
 | --- | ---: | ---: | ---: |
-| Main review, single documents | 499 | 30 | 170 |
-| Also review the four roots alone | 504 | 33 | 162 |
-| Also include all locally supplied documents in these four cases | 506 | 31 | 162 |
-| Also follow only reachable links in these four cases | 507 | 30 | 162 |
-| Approved, reachable links | 374 | 19 | 107 |
+| Main review, single documents | 502 | 31 | 166 |
+| Also review the four roots alone | 507 | 34 | 158 |
+| Also include all locally supplied documents in these four cases | 509 | 32 | 158 |
+| Also follow only reachable links in these four cases | 510 | 31 | 158 |
+| Approved, reachable links | 375 | 20 | 105 |
 
 The four import tasks still unanswered concern `WebOnt-miscellaneous-001`,
 `-002` and `-011`. The main readers still exclude all twelve import

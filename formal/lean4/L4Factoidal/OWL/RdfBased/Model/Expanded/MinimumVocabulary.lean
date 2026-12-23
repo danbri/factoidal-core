@@ -67,7 +67,7 @@ private theorem classes (h : Classes (ClassList.interp lit)) : Classes J :=
    ⟨h.rdfsClassMember,fun _ h => h⟩, h.symmetricProperty, h.thing, h.transitiveProperty⟩
 
 /-- Collection rows retain their old interpretation. The typing of
-the same property extension at owl:maxCardinality in the other model
+the same property extension at owl:maxQualifiedCardinality in the other model
 supplies the bound on each selected predicate. -/
 private theorem propertyTypes (c : Classes I) (base : Properties I)
     (l : Properties (ClassList.interp lit)) (h : Properties (MaximumRole.interp n lit)) :
@@ -76,17 +76,17 @@ private theorem propertyTypes (c : Classes I) (base : Properties I)
       owlCardinality RDFS.rdfProperty owlRestriction xsdNonNegativeInteger := by
     cases k with
     | lower | bounds => exact h.cardinality
-    | exactCount => exact h.maxCardinality
+    | exactCount => exact h.maxQualifiedCardinality
   have minType (k : Spelling) : VocabularyTables.Property (usingNames n lit k)
       owlMinCardinality RDFS.rdfProperty owlRestriction xsdNonNegativeInteger := by
     cases k with
-    | lower | bounds => exact h.maxCardinality
+    | lower | bounds => exact h.maxQualifiedCardinality
     | exactCount => exact h.minCardinality
   have maxType (k : Spelling) : VocabularyTables.Property (usingNames n lit k)
       owlMaxCardinality RDFS.rdfProperty owlRestriction xsdNonNegativeInteger := by
     cases k with
     | lower | exactCount => exact MaximumRole.relax lit c base.maxCardinality
-    | bounds => exact h.maxCardinality
+    | bounds => exact h.maxQualifiedCardinality
   exact ⟨h.allValuesFrom, h.annotatedProperty, h.annotatedSource, h.annotatedTarget,
    h.assertionProperty, h.backwardCompatibleWith, h.bottomDataProperty, h.bottomObjectProperty,
    exactType (spelling n), h.comment, h.complementOf, h.datatypeComplementOf, h.deprecated,

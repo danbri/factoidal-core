@@ -196,6 +196,10 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   graphs with independent blank-node assignments.
   GroupEntailment gives the corresponding RDF 2004 entailment criteria
   and isolates the additional assumptions of the informative appendix.
+  DataGroupEntailment covers disjoint properties with a common value
+  and the sequence required for a group of different subjects.
+  OntologyHeader separates the existence of an ontology instance
+  from the membership consequences of equivalent classes.
   MaximumLaws characterises maximum one by uniqueness of fillers
   and relates a restriction on owl:Thing to functionality.
   QualifiedComplement separates exclusion of a qualified successor
@@ -407,6 +411,8 @@ import L4Factoidal.OWL.RdfBased.DataClash
 import L4Factoidal.OWL.RdfBased.PropertyGroupWitness
 import L4Factoidal.OWL.RdfBased.GroupGraph
 import L4Factoidal.OWL.RdfBased.GroupEntailment
+import L4Factoidal.OWL.RdfBased.DataGroupEntailment
+import L4Factoidal.OWL.RdfBased.OntologyHeader
 import L4Factoidal.OWL.RdfBased.ByteRange
 import L4Factoidal.OWL.RdfBased.CardinalityConflict
 import L4Factoidal.OWL.RdfBased.InverseSingleton

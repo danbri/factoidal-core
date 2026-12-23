@@ -3796,3 +3796,18 @@ declaration uses no axioms, six use only `propext`, and six use only `propext`,
 they do not prove native file I/O, host obedience, installed interaction, audio
 output or frame cadence. The linked-engine and platform gates remain separately
 recorded in [the reconciliation PR](https://github.com/danbri/factoidal-core/pull/1437).
+
+## OWL qualified maxima and existential witnesses (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [DS.ObjectQCR002](../formal/lean4/L4Factoidal/OWL/DirectQualifiedTests.lean) | OWL 2 Direct Semantics, both editions, Tables 4 and 10 | The structural premise has a model and entails the complement assertion. Omitting explicit difference permits a countermodel. |
+| [QualifiedModelCheck.consistent_valid and sound](../formal/lean4/L4Factoidal/OWL/RdfBased/QualifiedModel.lean) | OWL 2 RDF-Based Semantics §§4.4–4.5 and Table 5.6 | An accepted projection has a preimage and a model for every valid preimage at the stated joint map. |
+| [QualifiedModelCheck.countermodel_valid and counter_sound](../formal/lean4/L4Factoidal/OWL/RdfBased/QualifiedModel.lean) | OWL 2 RDF-Based Semantics §§4.4–4.5 and Tables 5.4 and 5.6 | The premise model falsifies every assignment to the blocked complement statement. This result requires no additional comprehension hypothesis. |
+| [OntologyHeader.equivalent_with_header](../formal/lean4/L4Factoidal/OWL/RdfBased/OntologyHeader.lean) | OWL 2 RDF-Based Semantics Tables 5.2 and 5.9 | With equivalent classes and their two instances, the full goal with a fresh anonymous header holds precisely when the ontology class is inhabited. |
+| [DataGroupEntailment](../formal/lean4/L4Factoidal/OWL/RdfBased/DataGroupEntailment.lean) | OWL 2 RDF-Based Semantics Tables 5.9 and 5.10 | The shared data value forces pairwise different subjects. The group conclusion additionally requires their ordered sequence. |
+
+The [fixture review](20261223-owl-qualified-and-existential-models.md)
+records both the countermodel and separate consistency obligations
+for the two negative cases. The reader and the external datatype
+standards remain assumptions of the catalogue comparison.

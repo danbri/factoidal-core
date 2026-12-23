@@ -140,7 +140,7 @@ theorem disjoint (p q : Property) : edge (M := M) 7 (property p) (property q) �
     simp only [outside n d.1,outside n d.2,disjoint_prop]
 
 /-- Finite separation.
-Says: five pairs in each interpretation distinguish each modified
+Says: seven pairs in each interpretation distinguish each modified
 property from the transpose of every property in that interpretation.
 Does not say: all OWL properties lack inverses. -/
 private theorem no_inverse (p q : Property) (d : varied (index p))
@@ -149,13 +149,18 @@ private theorem no_inverse (p q : Property) (d : varied (index p))
       let eq := fun x y => Rel (fixedPart u i) x y ↔ Rel (fixedPart u j) y x
       -- 60 lies outside the property lists at 55–57. The reversed
       -- pair (29,60) is absent from the extension of owl:hasKey.
-      eq 60 29 → eq (cc (restrictionClass u)) (pp (role u)) → eq (cc (restrictionClass u)) 46 → eq 25 47 → eq 44 24 → False := by
+      -- The last two pairs test the qualifier and exclude converses
+      -- with a further edge from 28 to 29.
+      eq 60 29 → eq (cc (restrictionClass u)) (pp (role u)) →
+      eq (cc (restrictionClass u)) 46 → eq 25 47 → eq 44 24 →
+      eq (cc (qualSource u)) (qualPoint u) → eq 29 28 → False := by
     unfold Rel
     intro u
     cases u <;> decide +kernel
   have atPair (x y : Point) := (on_sample n p x y).symm.trans
     ((inv _ _).trans (on_sample n q y x))
   exact cert n.layout _ _ d (atPair ..) (atPair ..) (atPair ..) (atPair ..) (atPair ..)
+    (atPair ..) (atPair ..)
 
 /-- Table 5.12, interpretation witness.
 Says: every inverse assertion agrees with the converse extensions.

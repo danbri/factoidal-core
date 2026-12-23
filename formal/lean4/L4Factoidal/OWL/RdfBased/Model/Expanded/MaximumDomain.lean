@@ -35,7 +35,9 @@ private theorem fresh (p : Property) (d : varied (index p)) (other : index p ≠
     ¬ Rel domainMask (pp (index p)) 41 ∧ ¬ Rel (rangeMask n.layout) (pp (index p)) 41 ∧
     ∃ x y : U M, extension n (property p) x y ∧ ¬ typ x (.dt t) ∧ ¬ typ y (.dt t) := by
   let sample (u : Layout) (q : Pred) : Point × Point :=
-    if q = 15 then (cc (restrictionClass u),pp (role u)) else if q = 22 then (25,47) else (55,29)
+    if q = 15 then (cc (restrictionClass u),pp (role u)) else
+    if q = 33 then (cc (qualSource u),qualPoint u) else
+    if q = 22 then (25,47) else (55,29)
   have cert : ∀ (u : Layout) (q : Pred), varied q → q ≠ 17 →
       ¬ Rel domainMask (pp q) 41 ∧ ¬ Rel (rangeMask u) (pp q) 41 ∧
       let pair := sample u q

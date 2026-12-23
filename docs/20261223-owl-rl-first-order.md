@@ -114,22 +114,25 @@ nor a failure to find a clash counts towards the independent total.
 | Approved | 98 | 93 | 83 | 5 | 10 |
 
 The [integer range countermodel](20261223-owl-integer-range.md) adds
-one Approved negative answer to those initial counts. The totals are
-now **101/122** and **84/98 Approved**, with five disagreements,
-16 unknowns overall and nine Approved unknowns. The joint-map proofs
-now supply models for 55 of the 58 Approved consistency or negative
+one Approved negative answer to those initial counts. The
+[qualified maximum model](20261223-owl-qualified-and-existential-models.md)
+adds an Approved consistency match and an Approved disagreement.
+The totals are **102/122** and **85/98 Approved**, with six disagreements,
+14 unknowns overall and seven Approved unknowns. The joint-map proofs
+now supply models for 56 of the 58 Approved consistency or negative
 answers. One of the initial 83 Approved matches required the original
 plain literal forms. The [separate import comparison](20261223-owl-imports-and-complements.md)
 supplies a model and a positive entailment under an explicit two-graph
-premise. These two additional answers give **103/122** and **86/98
-Approved** under that choice. This covers 56 of the 58 model obligations.
+premise. These two additional answers give **104/122** and **87/98
+Approved** under that choice. This covers 57 of the 58 model obligations.
 [Following supplied links](20261223-owl-import-chains.md) selects
 that same premise for this example. The other three import examples
 add no RL-labelled tasks.
 
-The five disagreements are conditional countermodels
-to expected positive entailments. Two require complement resources
-(`DisjointClasses-001` and `-003`), two require lists
+The six disagreements are conditional countermodels
+to expected positive entailments. Three require complement resources
+(`DisjointClasses-001`, `-003` and `New-Feature-ObjectQCR-002`),
+two require lists
 (`New-Feature-DisjointObjectProperties-002` and `WebOnt-I5.5-005`)
 and one requires a restriction resource (`WebOnt-I5.26-010`).
 [Section 8](https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/#Comprehension_Conditions)

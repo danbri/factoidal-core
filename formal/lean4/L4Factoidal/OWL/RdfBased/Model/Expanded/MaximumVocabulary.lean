@@ -2,8 +2,8 @@
 OWL 2 RDF-Based Semantics (2012), Tables 5.1–5.3.
 https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/
 
-Both maximum predicates have the same extension, with values drawn
-from the specified nonnegative integer space. This is a typing proof
+The two maximum predicates share an extension except in the qualified
+model, where only the qualified predicate has values. This is a typing proof
 only. The restriction conditions are checked separately.
 -/
 import L4Factoidal.OWL.RdfBased.Model.Expanded.MaximumRole
@@ -14,25 +14,37 @@ namespace L4Factoidal.OWL.RdfBased.Model.Expanded.MaximumRole
 open L4Factoidal.RDF RL VocabularyTables
 variable {M : Family} (n : Numbers M) (lit : WfLiteral → U M)
 
-private def choice (u : WfIri) : Option Point :=
+/-- Internal name used by the alias plan. As in the OWL namespace,
+byte 21 is "2", so the same early test excludes RDF and RDFS names. -/
+def singletonName : WfIri := ⟨"urn:factoidal:model:q2-singleton",rfl⟩
+
+private def choice (k : Layout) (u : WfIri) : Option Point :=
   if u.val.toByteArray.data.toList[21]? != some 50 then none else
   if u == owlRestriction then some (cc 0) else
   if u == owlOnProperty then some (pp 15) else
-  if u == owlOnClass then some (pp 6) else
-  if u == owlMaxCardinality || u == owlMaxQualifiedCardinality then some (pp 17) else none
+  if u == owlOnClass then some (if k = .qualified then pp 33 else pp 6) else
+  if u == owlMaxQualifiedCardinality then some (pp 17) else
+  if u == owlMaxCardinality then (if k = .qualified then none else some (pp 17)) else
+  if u == singletonName && k == .qualified then some (cc 8) else none
 
-def denote (u : WfIri) : U M :=
-  match choice u with
+def denote (u : WfIri) (k : Layout := .maximum) : U M :=
+  match choice k u with
   | some i => .base i
   | none => name u
 
 abbrev interp : RDF.Interp :=
-  { model M lit with iIri := denote, iext := extension n }
+  { model M lit with iIri := fun u => denote u n.layout, iext := extension n }
 
-theorem fixed_data {u : WfIri} (h : u ∈ datatypeNames ∨ u ∈ facetNames) :
-    denote (M := M) u = name u := by
-  have all : ∀ u ∈ datatypeNames ++ facetNames, choice u = none := by decide +kernel
-  rw [denote,all u (List.mem_append.mpr h)]
+theorem fixed_data {u : WfIri} (h : u ∈ datatypeNames ∨ u ∈ facetNames) (k : Layout := .maximum) :
+    denote (M := M) u k = name u := by
+  have all : ∀ u ∈ datatypeNames ++ facetNames,
+      u ≠ owlRestriction ∧ u ≠ owlOnProperty ∧ u ≠ owlOnClass ∧
+      u ≠ owlMaxQualifiedCardinality ∧ u ≠ owlMaxCardinality ∧ u ≠ singletonName := by
+    decide +kernel
+  obtain ⟨a,b,c,d,e,f⟩ := all u (List.mem_append.mpr h)
+  have skip : choice k u = none := by
+    simp only [choice,Bool.and_eq_true,beq_iff_eq,a,b,c,d,e,f,false_and,if_false,ite_self]
+  rw [denote,skip]
 
 open Spec2004
 
@@ -50,8 +62,8 @@ theorem rdfByte {u : WfIri} (h : rdfVocabulary u ∨ rdfsVocabulary u) :
     decide +kernel
   · exact all u (List.mem_append_right _ schema)
 
-theorem fixed_rdf {u : WfIri} (h : rdfVocabulary u ∨ rdfsVocabulary u) :
-    denote (M := M) u = name u := by
+theorem fixed_rdf {u : WfIri} (h : rdfVocabulary u ∨ rdfsVocabulary u) (k : Layout := .maximum) :
+    denote (M := M) u k = name u := by
   rw [denote,choice,if_pos (bne_iff_ne.mpr (rdfByte h))]
 
 local notation "I" => model M lit
@@ -101,11 +113,11 @@ members of the datatype, even when they project to one sample point. -/
 private theorem source_class (c : Classes I) :
     icext J (cls (restrictionClass n.layout)) ((J).iIri owlRestriction) := by
   cases n.layout with
-  | maximum | minimum | unit => exact c.thing.1
+  | maximum | minimum | unit | qualified => exact c.thing.1
   | exactCount => exact c.nothing.1
 
 private theorem bound_types (c : Classes I) :
-    VocabularyTables.Property J owlMaxCardinality RDFS.rdfProperty owlRestriction
+    VocabularyTables.Property J owlMaxQualifiedCardinality RDFS.rdfProperty owlRestriction
       xsdNonNegativeInteger := by
   refine ⟨(ip lit (prop 17)).mpr ⟨.inl 17,rfl⟩,?_⟩
   intro x y xy
@@ -117,7 +129,7 @@ private theorem bound_types (c : Classes I) :
     · exact source_class n lit c
   have mem : xsdNonNegativeInteger ∈ datatypeNames := by decide +kernel
   have e : (J).iIri xsdNonNegativeInteger = U.dt xsdNonNegativeInteger :=
-    (fixed_data (.inl mem)).trans (name_datatype mem)
+    (fixed_data (.inl mem) n.layout).trans (name_datatype mem)
   rw [e]
   apply (icext_iff lit _ _).mpr
   exact ⟨a,rfl,allowed_space n ha⟩
@@ -129,6 +141,33 @@ private theorem propertyTypes (c : Classes I) (h : Properties I) : Properties J 
     intro x y xy
     obtain ⟨rfl,rfl⟩ := (link n x y).mp xy
     exact ⟨source_class n lit c,(ip lit (prop (role n.layout))).mpr ⟨.inl (role n.layout),rfl⟩⟩
+  have onC : VocabularyTables.Property J owlOnClass RDFS.rdfProperty owlRestriction
+      RDFS.rdfsClass := by
+    by_cases qualified : n.layout = .qualified
+    · have eq : (J).iIri owlOnClass = prop 33 := by
+        change denote owlOnClass n.layout = _
+        rw [qualified]
+        rfl
+      unfold VocabularyTables.Property Member
+      rw [eq]
+      refine ⟨(ip lit (prop 33)).mpr ⟨.inl 33,rfl⟩,?_⟩
+      intro x y xy
+      obtain ⟨rfl,rfl⟩ := (qualifier n x y).mp xy
+      rw [qualified]
+      exact ⟨c.thing.1,(classOf lit 0 (cls 8)).mpr ((member_ic _).mpr (.inl ⟨_,rfl⟩))⟩
+    · have eq : (J).iIri owlOnClass = prop 6 := by
+        change denote owlOnClass n.layout = _
+        cases e : n.layout <;> first | rfl | exact (qualified e).elim
+      unfold VocabularyTables.Property Member
+      rw [eq]
+      exact h.equivalentClass
+  have plainMax : VocabularyTables.Property J owlMaxCardinality RDFS.rdfProperty
+      owlRestriction xsdNonNegativeInteger := by
+    unfold VocabularyTables.Property Member
+    rw [show (J).iIri owlMaxCardinality = denote owlMaxCardinality n.layout from rfl]
+    cases e : n.layout with
+    | qualified => exact relax lit c h.maxCardinality
+    | maximum | minimum | unit | exactCount => exact bound_types n lit c
   have dataTarget : VocabularyTables.Property J owlTargetValue RDFS.rdfProperty
       owlNegativePropertyAssertion RDFS.rdfsLiteral := by
     refine ⟨h.targetValue.1,fun x y e => ⟨c.thing.2 x,(classOf lit 2 y).mpr ?_⟩⟩
@@ -142,9 +181,9 @@ private theorem propertyTypes (c : Classes I) (h : Properties I) : Properties J 
     relax lit c h.cardinality, h.comment, h.complementOf, h.datatypeComplementOf, h.deprecated,
     h.differentFrom, h.disjointUnionOf, h.disjointWith, h.distinctMembers, h.equivalentClass,
     h.equivalentProperty, h.hasKey, relax lit c h.hasSelf, relax lit c h.hasValue, h.imports, h.incompatibleWith,
-    h.intersectionOf, h.inverseOf, h.isDefinedBy, h.label, bound_types n lit c,
+    h.intersectionOf, h.inverseOf, h.isDefinedBy, h.label, plainMax,
     bound_types n lit c, h.members, relax lit c h.minCardinality,
-    relax lit c h.minQualifiedCardinality, h.equivalentClass, relax lit c h.onDataRange,
+    relax lit c h.minQualifiedCardinality, onC, relax lit c h.onDataRange,
     h.onDatatype, h.oneOf, onP, h.priorVersion, h.propertyChainAxiom,
     h.propertyDisjointWith, relax lit c h.qualifiedCardinality, h.sameAs, h.seeAlso,
     relax lit c h.someValuesFrom, h.sourceIndividual, targetRow, dataTarget, h.topDataProperty,
@@ -156,12 +195,12 @@ theorem vocabulary (multiple : Bool) : VocabularyTables J multiple := by
     classes n lit h.classes,propertyTypes n lit h.classes h.properties,?_,?_,
     fun ok => relax lit h.classes (h.onPropertiesTyping ok)⟩
   · intro u mem
-    have eq : (J).iIri u = (I).iIri u := fixed_data (.inl mem)
+    have eq : (J).iIri u = (I).iIri u := fixed_data (.inl mem) n.layout
     unfold Member
     rw [eq]
     exact h.datatypes u mem
   · intro u mem
-    have eq : (J).iIri u = (I).iIri u := fixed_data (.inr mem)
+    have eq : (J).iIri u = (I).iIri u := fixed_data (.inr mem) n.layout
     unfold Member
     rw [eq]
     exact h.facets u mem

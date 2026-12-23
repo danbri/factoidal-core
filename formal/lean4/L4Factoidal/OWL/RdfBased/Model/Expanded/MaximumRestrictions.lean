@@ -53,6 +53,8 @@ theorem restrictions_of_positive (b : Basis D P J (realise o pair)) : Restrictio
     cases kind with
     | minimum | exactly => exact (no_link lit _ _ e).elim
     | maximum =>
+      change (J).iext (denote owlMaxCardinality choice.layout) z _ at e
+      rw [mode] at e
       exact holds o pair iri tags r lit choice mode positive (n := n) e onP x ((J).iext p x) (fun _ h => h)
   onClass kind z n p c e onP _ x := by
     cases kind with

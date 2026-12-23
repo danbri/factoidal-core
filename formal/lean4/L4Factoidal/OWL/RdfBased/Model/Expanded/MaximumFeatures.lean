@@ -39,8 +39,8 @@ private theorem separated {p : Pred} (hp : varied p ∧ p ≠ 21)
       ∀ x y z, extension n (prop p) x z → extension n (prop p) y z → x = y) :
     Features n (prop p) := by
   have cert : ∀ u : Layout, ∀ q : Pred, varied q ∧ q ≠ 21 →
-      below (high u q) (cols (cc (separator q)).val) = true ∧
-      apart (high u q) (rows (cc (separator q)).val) = true ∧
+      (q ≠ 33 → below (high u q) (cols (cc (separator q)).val) = true) ∧
+      (q ≠ 33 → apart (high u q) (rows (cc (separator q)).val) = true) ∧
       ¬ Mem (ext 11) (pp q) ∧ Mem (ext 12) (pp q) ∧ ¬ Mem (ext 13) (pp q) ∧
       Mem (ext 14) (pp q) ∧ Mem (ext 15) (pp q) := by
     intro u
@@ -48,9 +48,16 @@ private theorem separated {p : Pred} (hp : varied p ∧ p ≠ 21)
   obtain ⟨targets,sources,symm,asymm,refl,irrefl,trans⟩ := cert n.layout p hp
   have no (x y z : U M) (h : extension n (prop p) x y) (k : extension n (prop p) y z) :
       False := by
+    -- The qualified link joins two classes. Distinguish these
+    -- resources directly, since both have the same class memberships.
+    by_cases eq : p = 33
+    · subst p
+      have distinct : ∀ u, qualPoint u ≠ cc (qualSource u) := by decide
+      exact distinct n.layout
+        (congrArg tag (((qualifier n x y).mp h).2.symm.trans ((qualifier n y z).mp k).1))
     have live := (cols_iff (separator p) _ _).mp
-      (below_at targets _ (upper n (q := .inl p) h))
-    exact apart_at sources _ (upper n (q := .inl p) k)
+      (below_at (targets eq) _ (upper n (q := .inl p) h))
+    exact apart_at (sources eq) _ (upper n (q := .inl p) k)
       ((rows_iff (separator p) _ _).mpr live)
   exact ⟨f,inv,
     iff_of_false symm (fun h => no _ _ _ hit (h _ _ hit)),
@@ -82,6 +89,16 @@ private theorem link_features : Features n (prop 15) := by
   refine separated n (p := 15) (by decide) one
     (iff_of_true ?_ (fun _ _ _ h k => ((link n _ _).mp h).2.trans ((link n _ _).mp k).2.symm))
     (iff_of_true ?_ (fun _ _ _ h k => ((link n _ _).mp h).1.trans ((link n _ _).mp k).1.symm))
+  all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
+
+/-- Invariant.
+Says: the qualifier row realises all seven recorded property characteristics.
+Does not say: those characteristics are required of owl:onClass in every model. -/
+private theorem qualifier_features : Features n (prop 33) := by
+  have one := (qualifier n (cls (qualSource n.layout)) (qualTarget n.layout)).mpr ⟨rfl,rfl⟩
+  refine separated n (p := 33) (by decide) one
+    (iff_of_true ?_ (fun _ _ _ h k => ((qualifier n _ _).mp h).2.trans ((qualifier n _ _).mp k).2.symm))
+    (iff_of_true ?_ (fun _ _ _ h k => ((qualifier n _ _).mp h).1.trans ((qualifier n _ _).mp k).1.symm))
   all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
 
 private theorem bound_features : Features n (prop 17) := by
@@ -137,13 +154,14 @@ theorem features (q : Property) : Features n (property q) := by
   · cases q with
     | inl r =>
       change varied r at h
-      rcases h with rfl | rfl | rfl | rfl | rfl | rfl
+      rcases h with rfl | rfl | rfl | rfl | rfl | rfl | rfl
       · exact domain_features n
       · exact range_features n
       · exact link_features n
       · exact bound_features n
       · exact target_features n
       · exact value_features n
+      · exact qualifier_features n
     | inr => exact (by decide : ¬ varied 14) h |>.elim
   · have eq : extension n (property q) = rel q :=
       funext fun x => funext fun y => propext (outside n h x y)

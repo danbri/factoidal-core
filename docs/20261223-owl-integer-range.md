@@ -40,6 +40,10 @@ ranges, names with fixed meanings, blanks and malformed inputs.
 
 ## Results
 
+These counts record the integer range checkpoint. The
+[qualified and existential models](20261223-owl-qualified-and-existential-models.md#results)
+update the live tables and address both `ObjectQCR-002` tasks.
+
 In the [joint replay](test-results/owl-rdf-joint-models.tsv), exactly
 one of 699 rows changed. The Approved negative test moved from unknown
 to supported. The new counts include **325 matches** on the joint

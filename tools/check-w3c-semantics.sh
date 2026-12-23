@@ -154,6 +154,7 @@ targets=(
   L4Factoidal.OWL.DirectDataTests
   L4Factoidal.OWL.DirectEnumerationSizeTests
   L4Factoidal.OWL.DirectKeyTests
+  L4Factoidal.OWL.DirectQualifiedTests
   L4Factoidal.OWL.ClassDisjointness
   L4Factoidal.OWL.DisjointConsequences
   L4Factoidal.OWL.DirectConsistencyReductionTests
@@ -222,6 +223,10 @@ targets=(
   L4Factoidal.OWL.ToolConformanceTests
   L4Factoidal.OWL.RLFirstOrderTests
   L4Factoidal.OWL.RdfBased.IntegerRangeCounterTests
+  L4Factoidal.OWL.RdfBased.DataGroupEntailmentTests
+  L4Factoidal.OWL.RdfBased.SomeValuesCounterTests
+  L4Factoidal.OWL.RdfBased.NoOntologyCounterTests
+  L4Factoidal.OWL.RdfBased.QualifiedModelTests
   L4Factoidal.OWL.RdfBased.QualifiedComplementTests
   L4Factoidal.OWL.RdfBased.ImportExampleTests
   L4Factoidal.OWL.RdfBased.ImportComparison

@@ -47,12 +47,12 @@ class RLEvidence(unittest.TestCase):
         self.assertEqual(represented, {i for i, c in cases.items() if c['units']})
         self.assertEqual(len(self.by_key), 126)
         self.assertEqual(audit['score'](self.rows), dict(
-            tasks=126, applicable=122, excluded=4, eligible=115, matches=101, exactOnly=1,
-            disagreements=5, unknown=16, unpaired=0, modelTasks=80, jointlyModelled=71))
+            tasks=126, applicable=122, excluded=4, eligible=115, matches=102, exactOnly=1,
+            disagreements=6, unknown=14, unpaired=0, modelTasks=80, jointlyModelled=72))
         approved = [u for u in self.rows if u['status'] == 'Approved']
         self.assertEqual(audit['score'](approved), dict(
-            tasks=102, applicable=98, excluded=4, eligible=93, matches=84, exactOnly=1,
-            disagreements=5, unknown=9, unpaired=0, modelTasks=58, jointlyModelled=55))
+            tasks=102, applicable=98, excluded=4, eligible=93, matches=85, exactOnly=1,
+            disagreements=6, unknown=7, unpaired=0, modelTasks=58, jointlyModelled=56))
         self.assertEqual(sum(u['approvedSample'] for u in self.rows), 98)
         self.assertEqual({k for k, u in self.by_key.items() if u['outcome'] == 'excluded'},
                          {(c, t) for c in ('WebOnt-I4.6-005-Direct', 'WebOnt-equivalentClass-008-Direct')
@@ -61,6 +61,8 @@ class RLEvidence(unittest.TestCase):
             if u['rdfBased'] == 'negative':
                 self.assertFalse(u['approvedSample'] or u['source'] or u['ruleEvidence'] or u['jointEvidence'])
         self.assertEqual(self.by_key['DisjointClasses-001', POSITIVE]['outcome'], 'disagreement')
+        self.assertEqual(self.by_key['New-Feature-ObjectQCR-002', CONSISTENCY]['outcome'], 'match')
+        self.assertEqual(self.by_key['New-Feature-ObjectQCR-002', POSITIVE]['outcome'], 'disagreement')
         self.assertEqual(self.by_key['WebOnt-I5.8-007', NEGATIVE]['outcome'], 'match')
         self.assertEqual(self.by_key['WebOnt-sameAs-001', POSITIVE]['source'], 'exact')
         self.assertEqual(self.by_key['WebOnt-sameAs-001', CONSISTENCY]['source'], 'joint')

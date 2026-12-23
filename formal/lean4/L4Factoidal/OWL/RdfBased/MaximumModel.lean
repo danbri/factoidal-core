@@ -34,7 +34,9 @@ theorem facts_hold (identity : n.layout = .maximum) (a : BnodeAssignment (U M)) 
   · exact (classOf lit 4 (cls 4)).mpr (all_members _)
   · exact (prop_edge lit 11 (cls 4) (cls 4)).mpr ((same _ _).mpr rfl)
   · exact (MaximumRole.link n (cls 4) (prop 11)).mpr ⟨by rw [identity]; rfl,by rw [identity]; rfl⟩
-  · exact eq
+  · change (J).iext (MaximumRole.denote owlOnClass n.layout) (cls 4) (cls 4)
+    rw [identity]
+    exact eq
   · exact (prop_edge lit 4 (cls 4) (cls 4)).mpr
       ((subC_edge _ _).mpr ⟨hc,hc,fun _ => id⟩)
   · exact eq
