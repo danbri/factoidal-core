@@ -33,9 +33,11 @@ private theorem protected_iri {M : Family} {u : WfIri}
     decide
   · exact ordinary (List.mem_append_right _ mem)
 
+variable (k : Mode)
+
 private theorem keep_row {M : Family} {s p : WfIri} {y : U M}
     (hs : rdfVocabulary s ∨ rdfsVocabulary s) (hp : rdfVocabulary p ∨ rdfsVocabulary p)
-    (h : relation (name p) (name s) y) : extension (name p) (name s) y := by
+    (h : relation (name p) (name s) y) : extension k (name p) (name s) y := by
   obtain ⟨a,b⟩ := protected_iri (M := M) hp
   rw [extension,if_neg b,if_neg a]
   split
@@ -55,7 +57,7 @@ variable (o : Options) (pair : XmlPair o) (iri : WfIri → Prop) (tags : String 
 
 local notation "D" => rdf o iri tags r
 local notation "I" => model (family o pair) lit
-local notation "J" => interp lit
+local notation "J" => interp k lit
 
 private theorem axiom_rows (G : GraphDen)
     (over : ∀ {t}, t ∈ G → IriTripleOver (fun u => rdfVocabulary u ∨ rdfsVocabulary u) t)
@@ -64,16 +66,16 @@ private theorem axiom_rows (G : GraphDen)
   refine ⟨a,?_⟩
   intro t mem
   obtain ⟨s,p,b,rfl,hs,hp,hb⟩ := over mem
-  change (J).iext (denote p) (denote s) (denote b)
-  rw [fixed_rdf hs,fixed_rdf hp,fixed_rdf hb]
-  exact keep_row hs hp (holds _ mem)
+  change (J).iext (denote k p) (denote k s) (denote k b)
+  rw [fixed_rdf k hs,fixed_rdf k hp,fixed_rdf k hb]
+  exact keep_row k hs hp (holds _ mem)
 
 include accept plain in
 theorem ground : Ground D P J (realise o pair) := by
   have g := Expanded.ground o pair iri tags r accept lit P plain
   refine ⟨g.names,g.rdfNames,g.schemaNames,g.expanded,g.plainSyntax,g.plain,
-    fun q _ _ e => (classOf lit 1 q).mpr (typed e),
-    axiom_rows o pair lit _ ?_ g.axioms,axiom_rows o pair lit _ ?_ g.schemaAxioms,
+    fun q _ _ e => (classOf lit 1 q).mpr (typed k e),
+    axiom_rows k o pair lit _ ?_ g.axioms,axiom_rows k o pair lit _ ?_ g.schemaAxioms,
     g.member,g.faithful,?_,?_⟩
   · intro t mem
     obtain ⟨s,p,b,eq,hs,hp,hb⟩ := rdfAxioms_over mem
@@ -81,43 +83,43 @@ theorem ground : Ground D P J (realise o pair) := by
   · intro t mem
     exact rdfsAxioms_over mem
   · intro u d hd
-    have hu := ((source o iri tags).entry.mp hd).1
-    exact (fixed_data (.inl ((standard o u).mp hu))).trans (g.named u d hd)
+    have hu := ((JointDatatypes.source o iri tags).entry.mp hd).1
+    exact (fixed_data k (.inl ((standard o u).mp hu))).trans (g.named u d hd)
   · intro u d hd
-    have hu := ((source o iri tags).entry.mp hd).1
-    have eq : (J).iIri u = (I).iIri u := fixed_data (.inl ((standard o u).mp hu))
+    have hu := ((JointDatatypes.source o iri tags).entry.mp hd).1
+    have eq : (J).iIri u = (I).iIri u := fixed_data k (.inl ((standard o u).mp hu))
     rw [eq]
     exact g.datatype u d hd
 
 include accept plain in
 theorem basis : Basis D P J (realise o pair) := by
-  apply Standard.basis (S := source o iri tags) (r := r) (xml := xml o iri tags r)
-    (ground o pair iri tags r accept lit P plain)
+  apply Standard.basis (S := JointDatatypes.source o iri tags) (r := r) (xml := xml o iri tags r)
+    (ground k o pair iri tags r accept lit P plain)
   · intro u hu y
-    have eq : (J).iIri u = (I).iIri u := fixed_data (.inl ((standard o u).mp hu))
+    have eq : (J).iIri u = (I).iIri u := fixed_data k (.inl ((standard o u).mp hu))
     rw [eq]
     exact values o pair lit u hu y
-  · apply Standard.separate (source o iri tags)
+  · apply Standard.separate (JointDatatypes.source o iri tags)
     intro f g hf hg e
-    change denote (M := family o pair) f = denote g at e
-    rw [fixed_data (.inr hf),fixed_data (.inr hg),name_facet hf,name_facet hg] at e
+    change denote (M := family o pair) k f = denote k g at e
+    rw [fixed_data k (.inr hf),fixed_data k (.inr hg),name_facet hf,name_facet hg] at e
     exact U.facet.inj e
 
 theorem laws (b : Basis D P J (realise o pair)) (multiple : Bool) : b.Laws multiple where
-  empty := empty lit
-  vocabulary := vocabulary lit multiple
-  boolean := boolean lit
-  restrictions := restrictions lit b.numbers
-  atNil := atNil lit
-  relations := relations lit
-  properties := properties lit
+  empty := empty k lit
+  vocabulary := vocabulary k lit multiple
+  boolean := boolean k lit
+  restrictions := restrictions k lit b.numbers
+  atNil := atNil k lit
+  relations := relations k lit
+  properties := properties k lit
 
 include accept plain in
 theorem interpretation (multiple : Bool) :
     ∃ p, Rdf2004.Interpretation D multiple (scope D P) (assignment (i := J) D (realise o pair))
       p (realise o pair) := by
-  have b := basis o pair iri tags r accept lit P plain
-  exact ⟨_,(b.carrier (laws o pair iri tags r lit P b multiple)).complete⟩
+  have b := basis k o pair iri tags r accept lit P plain
+  exact ⟨_,(b.carrier (laws k o pair iri tags r lit P b multiple)).complete⟩
 
 #print axioms ground
 #print axioms basis

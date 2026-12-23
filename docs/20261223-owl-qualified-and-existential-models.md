@@ -50,6 +50,35 @@ apply to every valid premise graph with the checked projection.
 The countermodel explains why the expected positive entailment
 disagrees with these conditions. The replay records an Approved disagreement.
 
+## An Approved negative test
+
+In `WebOnt-allValuesFrom-002`, the individual i belongs to a subclass
+of the restriction that all p-successors belong to c. The
+non-conclusion asks for a p-successor of i who belongs to c.
+One blank represents the successor in three statements. A separate
+blank denotes an ontology instance.
+
+[UniversalSuccessor](../formal/lean4/L4Factoidal/OWL/RdfBased/UniversalSuccessor.lean)
+proves a criterion in any interpretation of the premise. The complete
+goal holds exactly when i has a p-successor. The subclass condition
+ensures its type, and the premise already provides an ontology instance.
+Changing just the quantifier to `owl:someValuesFrom` makes the goal
+follow in every model. The [fixture proofs](../formal/lean4/L4Factoidal/OWL/RdfBased/UniversalSuccessorTests.lean)
+apply both results to the same ten premise and seven goal statements.
+
+The [countermodel checker](../formal/lean4/L4Factoidal/OWL/RdfBased/AllValuesCounter.lean)
+uses a property with no pairs. The universal restriction then holds
+for every individual. It checks a second assignment for the full goal
+to meet the independent consistency obligation. The choice of an
+empty relation is a model construction. A missing assertion in an
+input graph would not justify concluding that the relation is empty.
+
+The [regression proofs](../formal/lean4/L4Factoidal/OWL/RdfBased/AllValuesCounterTests.lean)
+connect the finite presentations to those graph sets. The controls
+also try an asserted successor, an existential restriction and a
+contradiction in the goal. Each prevents this proposal from receiving
+credit.
+
 ## Two Proposed negative tests
 
 * [WebOnt-someValuesFrom-002](../formal/lean4/L4Factoidal/OWL/RdfBased/SomeValuesCounterTests.lean)
@@ -92,11 +121,11 @@ catalogue task receives credit from this conditional theorem.
 
 ## Results
 
-The [joint replay](test-results/owl-rdf-joint-models.tsv) changes four
-of the 699 answers. The three new matches are one Approved consistency
-and two Proposed negative entailments. The fourth change is the
-Approved positive disagreement. No previously answered task changed
-its verdict. Combining this evidence with [the rule proofs](test-results/owl-rdf-rule-transfer.tsv)
+Across these two checkpoints the [joint replay](test-results/owl-rdf-joint-models.tsv)
+changes five of the 699 answers. The four new matches are one Approved
+consistency, one Approved negative entailment and two Proposed negative
+entailments. The fifth change is the Approved positive disagreement.
+No previously answered task changed its verdict. Combining this evidence with [the rule proofs](test-results/owl-rdf-rule-transfer.tsv)
 gives the following counts.
 
 | Graph projections | Tasks | Matches | Disagreements | Unknown |
@@ -104,13 +133,13 @@ gives the following counts.
 | Consistency | 347 | 243 | 0 | 104 |
 | Inconsistency | 128 | 111 | 2 | 15 |
 | Positive entailment | 201 | 130 | 29 | 42 |
-| Negative entailment | 23 | 14 | 0 | 9 |
-| All | 699 | 498 | 31 | 170 |
-| Approved only | 500 | 372 | 20 | 108 |
+| Negative entailment | 23 | 15 | 0 | 8 |
+| All | 699 | 499 | 31 | 169 |
+| Approved only | 500 | 373 | 20 | 107 |
 
-Each of the 130 positive matches has a premise model. Each of the 14
+Each of the 130 positive matches has a premise model. Each of the 15
 negative matches has a non-conclusion model. The strict graph audit
-fails on 201 tasks. [The compatibility review](20261222-owl-compatibility.md)
+fails on 200 tasks. [The compatibility review](20261222-owl-compatibility.md)
 reports the separate counts after adding exact XML evidence and after
 following supplied import links. The [RL-labelled review](20261223-owl-rl-first-order.md)
 now has independent model support for 56 of the 58 Approved answers
@@ -132,6 +161,8 @@ with the checked-in table.
 ```sh
 lake build L4Factoidal.SemanticsImports L4Factoidal.OWL.DirectQualifiedTests \
   L4Factoidal.OWL.RdfBased.DataGroupEntailmentTests \
+  L4Factoidal.OWL.RdfBased.UniversalSuccessorTests \
+  L4Factoidal.OWL.RdfBased.AllValuesCounterTests \
   L4Factoidal.OWL.RdfBased.NoOntologyCounterTests \
   L4Factoidal.OWL.RdfBased.SomeValuesCounterTests \
   L4Factoidal.OWL.RdfBased.QualifiedModelTests Harness.OwlRdfReplay

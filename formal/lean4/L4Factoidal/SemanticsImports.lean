@@ -218,6 +218,7 @@ run_cmd do
     `L4Factoidal.OWL.RdfBased.GroupEntailment,
     `L4Factoidal.OWL.RdfBased.DataGroupEntailment,
     `L4Factoidal.OWL.RdfBased.OntologyHeader,
+    `L4Factoidal.OWL.RdfBased.UniversalSuccessor,
     `L4Factoidal.OWL.RdfBased.ByteRange,
     `L4Factoidal.OWL.RdfBased.CardinalityConflict,
     `L4Factoidal.OWL.RdfBased.InverseSingleton,

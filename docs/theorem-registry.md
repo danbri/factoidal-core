@@ -3804,10 +3804,12 @@ recorded in [the reconciliation PR](https://github.com/danbri/factoidal-core/pul
 | [DS.ObjectQCR002](../formal/lean4/L4Factoidal/OWL/DirectQualifiedTests.lean) | OWL 2 Direct Semantics, both editions, Tables 4 and 10 | The structural premise has a model and entails the complement assertion. Omitting explicit difference permits a countermodel. |
 | [QualifiedModelCheck.consistent_valid and sound](../formal/lean4/L4Factoidal/OWL/RdfBased/QualifiedModel.lean) | OWL 2 RDF-Based Semantics §§4.4–4.5 and Table 5.6 | An accepted projection has a preimage and a model for every valid preimage at the stated joint map. |
 | [QualifiedModelCheck.countermodel_valid and counter_sound](../formal/lean4/L4Factoidal/OWL/RdfBased/QualifiedModel.lean) | OWL 2 RDF-Based Semantics §§4.4–4.5 and Tables 5.4 and 5.6 | The premise model falsifies every assignment to the blocked complement statement. This result requires no additional comprehension hypothesis. |
+| [UniversalSuccessor](../formal/lean4/L4Factoidal/OWL/RdfBased/UniversalSuccessor.lean) | OWL 2 RDF-Based Semantics Tables 5.6 and 5.8 | A universal restriction yields a qualifying successor exactly when a successor exists. The existential variant supplies one. |
+| [AllValuesCounter.negative](../formal/lean4/L4Factoidal/OWL/RdfBased/AllValuesCounter.lean) | OWL 2 Conformance §3.1.2.2 | An accepted proposal provides non-entailment and a separate goal model with the same datatype parameters. |
 | [OntologyHeader.equivalent_with_header](../formal/lean4/L4Factoidal/OWL/RdfBased/OntologyHeader.lean) | OWL 2 RDF-Based Semantics Tables 5.2 and 5.9 | With equivalent classes and their two instances, the full goal with a fresh anonymous header holds precisely when the ontology class is inhabited. |
 | [DataGroupEntailment](../formal/lean4/L4Factoidal/OWL/RdfBased/DataGroupEntailment.lean) | OWL 2 RDF-Based Semantics Tables 5.9 and 5.10 | The shared data value forces pairwise different subjects. The group conclusion additionally requires their ordered sequence. |
 
 The [fixture review](20261223-owl-qualified-and-existential-models.md)
 records both the countermodel and separate consistency obligations
-for the two negative cases. The reader and the external datatype
+for the three negative cases. The reader and the external datatype
 standards remain assumptions of the catalogue comparison.

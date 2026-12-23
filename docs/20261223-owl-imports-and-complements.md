@@ -65,10 +65,10 @@ following counts. Each task is counted once.
 
 | RDF-Based questions | Matches | Disagreements | Unknown |
 | --- | ---: | ---: | ---: |
-| Main readers, 699 tasks | 502 | 31 | 166 |
-| Also use the root alone for this example | 503 | 32 | 164 |
-| Also supply the auxiliary graph for this example | 504 | 31 | 164 |
-| Approved, auxiliary graph supplied, 500 tasks | 375 | 20 | 105 |
+| Main readers, 699 tasks | 503 | 31 | 165 |
+| Also use the root alone for this example | 504 | 32 | 163 |
+| Also supply the auxiliary graph for this example | 505 | 31 | 163 |
+| Approved, auxiliary graph supplied, 500 tasks | 376 | 20 | 104 |
 | RL-labelled, auxiliary graph supplied, 122 tasks | 104 | 6 | 12 |
 | Approved RL-labelled, auxiliary graph supplied, 98 tasks | 87 | 6 | 5 |
 

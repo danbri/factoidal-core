@@ -1,11 +1,14 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **366 independent modules**.
+The current inventory has **367 independent modules**.
 [DataGroupEntailment](20261223-owl-qualified-and-existential-models.md)
 derives pairwise differences for subjects sharing a data value
 and states the sequence needed to witness the group conclusion.
 `OntologyHeader` isolates the condition for adding a fresh anonymous
-ontology declaration to a graph. The model assignments for qualified
+ontology declaration to a graph.
+[UniversalSuccessor](20261223-owl-qualified-and-existential-models.md#an-approved-negative-test)
+states the extra existence condition required to derive a successor
+from a universal restriction. The model assignments for qualified
 maxima, existential restrictions and ontology declarations are
 separate clients.
 [SuppliedGraphs and TypePaths](20261223-owl-import-chains.md)
@@ -163,7 +166,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 530 registered modules, including 45 clients
+The source check reports 531 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

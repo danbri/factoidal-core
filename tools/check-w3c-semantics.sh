@@ -225,6 +225,8 @@ targets=(
   L4Factoidal.OWL.RdfBased.IntegerRangeCounterTests
   L4Factoidal.OWL.RdfBased.DataGroupEntailmentTests
   L4Factoidal.OWL.RdfBased.SomeValuesCounterTests
+  L4Factoidal.OWL.RdfBased.UniversalSuccessorTests
+  L4Factoidal.OWL.RdfBased.AllValuesCounterTests
   L4Factoidal.OWL.RdfBased.NoOntologyCounterTests
   L4Factoidal.OWL.RdfBased.QualifiedModelTests
   L4Factoidal.OWL.RdfBased.QualifiedComplementTests

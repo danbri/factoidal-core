@@ -1005,6 +1005,8 @@ import L4Factoidal.OWL.RLFirstOrderTests
 import L4Factoidal.OWL.RdfBased.IntegerRangeCounterTests
 import L4Factoidal.OWL.RdfBased.DataGroupEntailmentTests
 import L4Factoidal.OWL.RdfBased.SomeValuesCounterTests
+import L4Factoidal.OWL.RdfBased.UniversalSuccessorTests
+import L4Factoidal.OWL.RdfBased.AllValuesCounterTests
 import L4Factoidal.OWL.RdfBased.NoOntologyCounterTests
 import L4Factoidal.OWL.RdfBased.QualifiedModelTests
 import L4Factoidal.OWL.RdfBased.QualifiedComplementTests

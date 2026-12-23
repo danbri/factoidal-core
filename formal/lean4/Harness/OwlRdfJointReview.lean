@@ -36,6 +36,7 @@ import L4Factoidal.OWL.RdfBased.ProductCardinalityCheck
 import L4Factoidal.OWL.RdfBased.JointRangeCheck
 import L4Factoidal.OWL.RdfBased.IntegerRangeCounter
 import L4Factoidal.OWL.RdfBased.SomeValuesCounter
+import L4Factoidal.OWL.RdfBased.AllValuesCounter
 import L4Factoidal.OWL.RdfBased.NoOntologyCounter
 import L4Factoidal.OWL.RdfBased.QualifiedModel
 import L4Factoidal.OWL.RdfBased.SingletonCounter
@@ -230,6 +231,8 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
       if absent then return .witness "joint missing exact countermodel" true
     if absent && UnitModelCheck.nonconclusion xs ys then
       return .witness "joint unit countermodel" true
+    if resources && absent && AllValuesCounter.check xs ys then
+      return .witness "joint universal restriction countermodel"
   none
 
 #eval OwlRdfReplay.replay .jointMap jointCheck

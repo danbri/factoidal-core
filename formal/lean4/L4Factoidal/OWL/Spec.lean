@@ -200,6 +200,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   and the sequence required for a group of different subjects.
   OntologyHeader separates the existence of an ontology instance
   from the membership consequences of equivalent classes.
+  UniversalSuccessor isolates the existence assumption for deriving
+  a successor from a universal restriction on a subclass.
   MaximumLaws characterises maximum one by uniqueness of fillers
   and relates a restriction on owl:Thing to functionality.
   QualifiedComplement separates exclusion of a qualified successor
@@ -413,6 +415,7 @@ import L4Factoidal.OWL.RdfBased.GroupGraph
 import L4Factoidal.OWL.RdfBased.GroupEntailment
 import L4Factoidal.OWL.RdfBased.DataGroupEntailment
 import L4Factoidal.OWL.RdfBased.OntologyHeader
+import L4Factoidal.OWL.RdfBased.UniversalSuccessor
 import L4Factoidal.OWL.RdfBased.ByteRange
 import L4Factoidal.OWL.RdfBased.CardinalityConflict
 import L4Factoidal.OWL.RdfBased.InverseSingleton

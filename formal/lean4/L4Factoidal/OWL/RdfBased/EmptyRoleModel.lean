@@ -12,10 +12,10 @@ open L4Factoidal.RDF Spec2004 RL SharedRestrictionCheck Model.Expanded
 open JointDatatypes (rdf)
 
 theorem sound {M : Family} (lit : WfLiteral → U M) (a : BnodeAssignment (U M)) :
-    GraphDen.HoldsAll (EmptyRole.interp lit) a (.ofList facts) := by
-  have h := EmptyRole.vocabulary lit false
-  have r := EmptyRole.relations lit
-  have p := EmptyRole.properties lit
+    GraphDen.HoldsAll (EmptyRole.interp .value lit) a (.ofList facts) := by
+  have h := EmptyRole.vocabulary .value lit false
+  have r := EmptyRole.relations .value lit
+  have p := EmptyRole.properties .value lit
   have empty := h.properties.bottomObjectProperty
   have cls := h.classes.nothing.1
   have full := h.classes.thing.2
@@ -31,8 +31,8 @@ theorem sound {M : Family} (lit : WfLiteral → U M) (a : BnodeAssignment (U M))
   · exact full _
   · exact full _
   · exact full _
-  · exact (EmptyRole.link (Model.Expanded.cls 5) (prop 24)).mpr ⟨rfl,rfl⟩
-  · exact (EmptyRole.link (Model.Expanded.cls 5) (prop 24)).mpr ⟨rfl,rfl⟩
+  · exact (EmptyRole.link .value (Model.Expanded.cls 5) (prop 24)).mpr ⟨rfl,rfl⟩
+  · exact (EmptyRole.link .value (Model.Expanded.cls 5) (prop 24)).mpr ⟨rfl,rfl⟩
   · exact (r.equivalentClass _ _).mpr ⟨cls,cls,fun _ => Iff.rfl⟩
   · exact (p.functional _).mpr ⟨empty.1,fun _ _ _ e _ => (empty.2 _ _ e).elim⟩
   · exact (p.inverseFunctional _).mpr ⟨empty.1,fun _ _ _ e _ => (empty.2 _ _ e).elim⟩
@@ -47,7 +47,7 @@ theorem consistent_valid (pair : XmlPair o) (accept : IncludesVocabulary iri)
     (hx : resourceOnly xs = true) (well : (graph2004 xs hx).Valid (rdf o iri tag r).syntaxRules)
     (ok : check xs = true) :
     Rdf2004.Consistent (rdf o iri tag r) multiple (· = graph2004 xs hx) := by
-  obtain ⟨p,base⟩ := EmptyRole.interpretation o pair iri tag r accept
+  obtain ⟨p,base⟩ := EmptyRole.interpretation .value o pair iri tag r accept
     (fun _ => Model.Expanded.nil) (fun _ => False) (fun _ h => h.elim) multiple
   exact AliasReduction.of_assignment (plan := plan xs) base
     (fun _ _ h => ((JointDatatypes.entry o iri tag r).mp h).1) hx well (absent ok)
