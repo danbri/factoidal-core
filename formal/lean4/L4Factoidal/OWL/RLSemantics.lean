@@ -1,15 +1,14 @@
 /-
-L4Factoidal.OWL.RLSemantics — the model-theoretic truth layer for the
-OWL 2 RL/RDF rule relation `OWL.RL.Derives`: one rule-shaped semantic
-condition per rule-table row, and ONE induction proving that every
-derivable triple is true in every interpretation meeting the bundle.
+L4Factoidal.OWL.RLSemantics proves conditional truth preservation
+for the implementation relation RL.Derives. The hypotheses include
+conditions for extensions of the published rule set. A proof under
+those hypotheses does not show that RDF-Based Semantics guarantees
+them. See RL.FO.Rules for Profiles §4.3 and RdfBased.Rdf2004 for
+the interpretation conditions of OWL 2 RDF-Based Semantics (2012).
 
-This is the layer `RLTheorems.lean`'s header names as NOT ported
-("truth preservation (model theory) is not ported") — stage 4 of
-https://github.com/danbri/factoidal/issues/598 supplies it, and
-`Unified/OwlRlSchema.lean` / `Unified/OwlRlAdequacy.lean` lift it to
-the unified LBase/IKL theory (design document
-`docs/designissues/2026-08-25-unified-semantics-lean.md` §4.4).
+For the independent use of this implementation relation in the unified
+LBase/IKL theory, see Unified/OwlRlSchema and Unified/OwlRlAdequacy
+and docs/designissues/2026-08-25-unified-semantics-lean.md §4.4.
 
 ## The condition style
 

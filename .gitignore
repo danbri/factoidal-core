@@ -152,6 +152,7 @@ npm/factoidal/node_modules/
 !/docs/test-results/owl-rdf-example-models.tsv
 !/docs/test-results/owl-rdf-joint-models.tsv
 !/docs/test-results/owl-rdf-plain.tsv
+!/docs/test-results/owl-rl-evidence.tsv
 !/docs/test-results/owl-rdf-first-omission.tsv
 !/docs/test-results/perf-quadstore-baseline.json
 !/docs/test-results/perf-quadstore-baseline.fragment.html

@@ -2,48 +2,28 @@
 L4Factoidal.OWL.Comprehension — the PositiveEntailmentTest-only
 comprehension and existential-witness layer.
 
-## Why this is a layer and not more closure rows
+## Scope of this implementation
 
-`OWL/RLClosure.lean` computes the OWL 2 RL/RDF closure: a fixpoint of
-Horn-shaped rows over the premise. The rules in THIS file are not of
-that shape. Each one mints a blank node standing for a resource the
-OWL 2 RDF-Based Semantics guarantees to exist — a class expression, a
-list spine, a property successor — rather than deriving a fact about
-resources the premise already names. Two consequences follow, and both
-are structural, not stylistic.
+The probe adds existential witnesses to its extended closure. A fresh
+label records a proposed class expression, list spine or successor.
+OWL 2 Profiles §4.3 gives no such general creation rule. Section 8 of
+OWL 2 RDF-Based Semantics is informative. Its comprehension conditions
+are additional hypotheses on interpretations. A finite instance of one
+of those conditions still needs that hypothesis, or a separate proof
+from normative conditions that a suitable witness exists.
 
-1. **They cannot join the fixpoint.** Every witness is itself a fresh
-   `rdf:type` / property fact that the closure's own rows can chain
-   off, and the chaining is unbounded in the fuel budget. The F\* tree
-   measured what happens: folding the same layer into
-   `owl_rl_closure_with_reflexivity` took the DL-regime
-   `type-inconsistency.rdf` catalog from 124 pass, 3 fail to 63 pass,
-   64 fail (`formal/fstar/OWL.Closure.fsti` § 20b banner, 2026-07-27) —
-   the tableau refuter reads the same RL closure, and its budget went
-   into the witnesses instead of into the clash. This file is applied
-   ONCE, over the already-stable closure, by `judgePositive` alone.
-2. **Their soundness statement is different.** A closure row's
-   conclusion is TRUE in every model of the premise under an unchanged
-   blank-node assignment. A comprehension row's conclusion is true only
-   under an assignment EXTENDED at the witness labels, by the resource
-   the semantics provides. That is exactly what a blank node in a
-   conclusion graph asks for (RDF 1.1 Semantics § 5.1: `G ⊨ E` iff some
-   mapping of `E`'s blank nodes into the model satisfies it), so the
-   layer is sound for the conformance question the corpus asks — and it
-   is NOT the RL consequence relation. `Comprehends` below is a
-   separate inductive from `RLRules.Derives` for that reason, the same
-   reason `RLRules.ExtClash` is separate from `RLRules.Clash`.
+The probe applies this layer once after closure to limit the number
+of witnesses. The positive judge uses the resulting graph, as does a
+cross-check in the negative judge under refutation. The containment
+theorem in ComprehensionTheorems relates the emitted triples to
+CompStar. A model-theoretic justification would also have to extend
+the blank-node assignment consistently across all the emitted triples.
+No general RDF-Based entailment guarantee follows from containment.
 
 ## The rows
 
-Comprehension conditions: OWL 2 RDF-Based Semantics (W3C Rec.
-2012-12-11) § 8 "Comprehension Conditions" — § 8.1 sequences, § 8.2
-Boolean connectives, § 8.4 restrictions. Those conditions are
-informative in OWL 2 (as iff-conditions they force infinite structure
-into every interpretation); the rows here take FINITE,
-premise-anchored IF-instances of them, which is the ter Horst pD\*
-design (Journal of Web Semantics 3(2-3), 2005) the RL profile already
-follows.
+The comprehension rows below draw on OWL 2 RDF-Based Semantics
+(11 December 2012) §§8.1, 8.2 and 8.4.
 
 | row | driven by | emits | § |
 |---|---|---|---|
@@ -90,9 +70,8 @@ open L4Factoidal.OWL.RL
 A comprehension row must not read a VOCABULARY triple as a data edge.
 The F\* engine's `is_schema_metapredicate` enumerates the predicates to
 skip; this port tests the namespace instead, which is a SUPERSET of
-that enumeration and therefore only makes the rows fire less. Firing
-less is sound (the layer only adds triples), so the coarser test costs
-nothing but recall on vocabulary the corpus does not use as data. -/
+that enumeration. This can suppress a match when a vocabulary
+property occurs as data. -/
 
 def owlNs : String := "http://www.w3.org/2002/07/owl#"
 def rdfNs : String := "http://www.w3.org/1999/02/22-rdf-syntax-ns#"

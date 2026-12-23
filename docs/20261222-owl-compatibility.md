@@ -262,7 +262,14 @@ entailment test, under the recorded scope and datatype assumptions.
 |---|---:|---:|---:|
 | Profile labels with catalogue context | 403/418 | 408/418 | 411/417 |
 | Profile labels with independent document reads | 401/418 | 408/418 | 409/417 |
-| RL closure applied to each labelled file | 118/121 | 87/87 | 126/126 |
+| Extended RL closure applied to each labelled file | 118/121 | 87/87 | 126/126 |
+
+The [RL rule theory and evidence audit](20261223-owl-rl-first-order.md)
+separate the 78 rule rows from the extended closure, including its
+comprehension assumptions. Four of the 126 RL-labelled tasks exclude
+RDF-Based Semantics. Of the 122 applicable tasks, the independent
+reviews support 100, disagree on five and leave 17 unresolved. The
+[per-task table](test-results/owl-rl-evidence.tsv) records the sources.
 
 There are 1,253 explicit profile labels and one absent label. Between
 normative syntaxes the profile results agreed in 55 pairs, with five

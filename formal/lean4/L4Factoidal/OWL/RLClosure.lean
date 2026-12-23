@@ -1,10 +1,12 @@
 /-
-L4Factoidal.OWL.RLClosure — the EXECUTABLE OWL 2 RL/RDF closure.
+L4Factoidal.OWL.RLClosure — the extended rule engine.
 
 Port of the extractable part of `formal/fstar/OWL.Closure.fsti`: the
 `owl_rule_*` Datalog-shaped rule bodies, the `owl_rl_closure_step` /
 `owl_rl_closure` fuel loop, and the `is_inconsistent` clash checker.
-`RLRules.lean` is the specification; `RLTheorems.lean` connects them.
+RLTheorems relates the implementation to RL.Derives, which also
+includes extensions. RL.FO.Consequence specifies the W3C rule theory
+independently of the engine.
 
 ## Which F* engine rules this file ports, and which it does not
 

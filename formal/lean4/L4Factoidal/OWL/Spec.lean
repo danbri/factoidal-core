@@ -218,7 +218,17 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   StringIdentity relates the denotations of plain and typed strings
   to lexical equality under the actual vocabulary of each occurrence.
   The finite proof search and catalogue replays are separate clients.
-* RLCollection defines the LIST premise of the RL/RDF rules.
+* RLCollection defines list readings in RDF graphs and pairs of positions.
+  RLFirstOrder and RLGraphTheory interpret graph sentences and the LIST
+  premise over arbitrary first-order domains. RLEqualityTheory,
+  RLPropertyTheory and RLClassTheory specify Tables 4–9. RLConsequence
+  defines first-order consequence, with an optional additional theory.
+  RLPullback and its equality, property and class lemmas prove preservation
+  of R for RLCanonicalModel. RLConsistency constructs a model of R and
+  separates it from the optional RDF axioms. RLAxiomaticTriples proves how
+  selecting additional ground facts changes the first-order question.
+  RLCheckerTheory links R to the
+  recommendation on Unknown, independently of any particular checker.
 * RedundantListTypes proves an RDFS equivalence for literal lists.
   The graph transformation is optional and separate from OWL parsing.
 * MappingSpec relates an RDF graph to an ontology via includes,
@@ -449,6 +459,20 @@ import L4Factoidal.OWL.JointGrammarMap
 import L4Factoidal.OWL.RdfBased.JointProfiles
 import L4Factoidal.OWL.RdfBased.JointRestrictions
 import L4Factoidal.OWL.RLCollection
+import L4Factoidal.OWL.RLFirstOrder
+import L4Factoidal.OWL.RLEqualityTheory
+import L4Factoidal.OWL.RLPropertyTheory
+import L4Factoidal.OWL.RLClassTheory
+import L4Factoidal.OWL.RLConsequence
+import L4Factoidal.OWL.RLGraphTheory
+import L4Factoidal.OWL.RLPullback
+import L4Factoidal.OWL.RLEqualityPullback
+import L4Factoidal.OWL.RLPropertyPullback
+import L4Factoidal.OWL.RLClassPullback
+import L4Factoidal.OWL.RLCanonicalModel
+import L4Factoidal.OWL.RLConsistency
+import L4Factoidal.OWL.RLAxiomaticTriples
+import L4Factoidal.OWL.RLCheckerTheory
 import L4Factoidal.OWL.MappingSpec
 import L4Factoidal.OWL.MappingFamily
 import L4Factoidal.OWL.RedundantListTypes

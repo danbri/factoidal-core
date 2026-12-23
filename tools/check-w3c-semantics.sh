@@ -220,6 +220,7 @@ targets=(
   L4Factoidal.OWL.SuccessorPathCheckTests
   L4Factoidal.OWL.StringDisjointCheckTests
   L4Factoidal.OWL.ToolConformanceTests
+  L4Factoidal.OWL.RLFirstOrderTests
   L4Factoidal.OWL.CheckerContractTests
   L4Factoidal.OWL.SuccessorCheckTests
   L4Factoidal.OWL.FiniteVerificationTests
@@ -614,6 +615,12 @@ run_suite() {
     echo "No SPARQL query reached the backend" >&2
     return 1
   fi
+  if [[ $label == 'OWL 2 RL' ]]; then
+    # Reuse this run for the fixture diagnostics. Only the independent
+    # RDF-Based replays above supply evidence for the per-task table.
+    python3 -I ../../tools/owl-rl-evidence-audit.py --probe-log - --tsv <<<"$output" |
+      diff -u ../../docs/test-results/owl-rl-evidence.tsv -
+  fi
 }
 
 run_suite 'RDF 1.1 semantics' 48 Harness/Main.lean --quiet "$rdf11"
@@ -623,6 +630,7 @@ run_suite 'SPARQL 1.1 Query' 353 Harness/Main.lean --quiet "$sparql"
 run_suite 'shipped SPARQL 1.1 Query' 353 Harness/Main.lean --quiet --engine=shipped "$sparql"
 run_suite 'SPARQL 1.1 Update' 157 Harness/Main.lean --quiet "$update"
 run_suite 'OWL 2 RL' 126 Harness/OwlProbe.lean profile-RL.rdf
+python3 -I ../../tools/test-owl-rl-evidence-audit.py
 run_suite 'SHACL core' 98 Harness/ShaclProbeMain.lean "$shacl/core/manifest.ttl"
 run_suite 'SHACL SPARQL' 22 Harness/ShaclProbeMain.lean "$shacl/sparql/manifest.ttl"
 run_suite 'SHACL 1.2 core' 138 Harness/ShaclProbeMain.lean "$shacl12/core/manifest.ttl"

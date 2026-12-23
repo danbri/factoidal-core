@@ -38,7 +38,7 @@ in the F* runner, and are counted in the diagnostics line instead.
 ## Three regimes, and why the score lines stay apart
 
 `--dl` = RL closure + one class-expression materialisation pass +
-the tableau refuter. Default = the RL closure alone. `--rl-refute`
+the tableau refuter. The default uses the extended closure and comprehension. `--rl-refute`
 (2026-09-04) = the RL closure with the refuter as a FALLBACK and no
 materialisation pass.
 
@@ -562,7 +562,8 @@ structure Regime where
   refuter : Bool := false
   deriving DecidableEq, Repr
 
-/-- The default probe runs the RL/RDF closure alone. -/
+/-- The default probe runs the extended closure. Positive tests
+also apply the comprehension layer. Neither operation decides FO consequence. -/
 def Regime.rl : Regime := {}
 
 /-- `--dl`: materialisation pass plus refuter. -/
@@ -577,12 +578,12 @@ def Regime.rlRefute : Regime := { materialise := false, refuter := true }
 
 def Regime.describe (r : Regime) : String :=
   if r.materialise && r.refuter then
-    "RL closure + class-expression materialisation + tableau refuter (--dl)"
+    "extended RL closure with comprehension + class-expression materialisation + tableau refuter (--dl)"
   else if r.refuter then
-    "RL closure + tableau refutation fallback (--rl-refute)"
+    "extended RL closure with comprehension + tableau refutation fallback (--rl-refute)"
   else if r.materialise then
-    "RL closure + class-expression materialisation (no refuter)"
-  else "RL closure only"
+    "extended RL closure with comprehension + class-expression materialisation (no refuter)"
+  else "extended RL closure with comprehension"
 
 /-- Per-catalog measurement counters. -/
 structure Measure where

@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Replay and mutation controls for the RL-labelled RDF-Based evidence audit."""
+import csv
+import io
+import runpy
+import unittest
+from pathlib import Path
+
+audit = runpy.run_path(str(Path(__file__).with_name('owl-rl-evidence-audit.py')))
+POSITIVE = 'PositiveEntailmentTest'
+NEGATIVE = 'NegativeEntailmentTest'
+CONSISTENCY = 'ConsistencyTest'
+
+
+def change(text, ident, task, **edits):
+    header, *rows = text.splitlines()
+    i, = (i for i, row in enumerate(rows) if row.startswith(f'{ident}\t{task}\t'))
+    fields = rows[i].split('\t')
+    for name, value in edits.items():
+        fields[header.split('\t').index(name)] = value
+    rows[i] = '\t'.join(fields)
+    return '\n'.join([header, *rows])
+
+
+def tsv(rows):
+    out = io.StringIO()
+    audit['write_tsv'](rows, out)
+    return out.getvalue()
+
+
+class RLEvidence(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.inputs = {k: audit['PLAIN'][k.upper()].read_text(encoding='utf-8') for k in ('rules', 'joint', 'plain')}
+        cls.inventory = audit['inventory']()
+        cls.rows = audit['evidence'](*cls.inventory[:3], **cls.inputs)
+        cls.by_key = {(u['id'], u['type']): u for u in cls.rows}
+
+    def replay(self, **edits):
+        return audit['evidence'](*self.inventory[:3], **(self.inputs | edits))
+
+    def test_inventory(self):
+        cases = {i: c for i, c in self.inventory[0]['cases'].items() if 'profile-RL.rdf' in c['slices']}
+        self.assertEqual(len(cases), 91)
+        represented = {u['iri'] for u in self.rows}
+        self.assertEqual({cases[i]['id'] for i in cases.keys() - represented}, {'WebOnt-imports-013'})
+        self.assertEqual(represented, {i for i, c in cases.items() if c['units']})
+        self.assertEqual(len(self.by_key), 126)
+        self.assertEqual(audit['score'](self.rows), dict(
+            tasks=126, applicable=122, excluded=4, eligible=115, matches=100, exactOnly=1,
+            disagreements=5, unknown=17, unpaired=0, modelTasks=80, jointlyModelled=70))
+        approved = [u for u in self.rows if u['status'] == 'Approved']
+        self.assertEqual(audit['score'](approved), dict(
+            tasks=102, applicable=98, excluded=4, eligible=93, matches=83, exactOnly=1,
+            disagreements=5, unknown=10, unpaired=0, modelTasks=58, jointlyModelled=54))
+        self.assertEqual(sum(u['approvedSample'] for u in self.rows), 98)
+        self.assertEqual({k for k, u in self.by_key.items() if u['outcome'] == 'excluded'},
+                         {(c, t) for c in ('WebOnt-I4.6-005-Direct', 'WebOnt-equivalentClass-008-Direct')
+                          for t in (CONSISTENCY, POSITIVE)})
+        for u in self.rows:
+            if u['rdfBased'] == 'negative':
+                self.assertFalse(u['approvedSample'] or u['source'] or u['ruleEvidence'] or u['jointEvidence'])
+        self.assertEqual(self.by_key['DisjointClasses-001', POSITIVE]['outcome'], 'disagreement')
+        self.assertEqual(self.by_key['WebOnt-I5.8-007', NEGATIVE]['outcome'], 'unknown')
+        self.assertEqual(self.by_key['WebOnt-sameAs-001', POSITIVE]['source'], 'exact')
+        self.assertEqual(self.by_key['WebOnt-sameAs-001', CONSISTENCY]['source'], 'joint')
+
+    def test_order_independence_and_unique_keys(self):
+        reversed_inputs = {}
+        for k, text in self.inputs.items():
+            header, *rows = text.splitlines()
+            reversed_inputs[k] = '\n'.join([header, *reversed(rows)])
+        baseline = tsv(self.rows)
+        self.assertEqual(baseline, tsv(self.replay(**reversed_inputs)))
+        observed = list(csv.DictReader(io.StringIO(baseline), delimiter='\t'))
+        self.assertEqual(len(observed), len(self.rows))
+        self.assertEqual({(u['id'], u['type']) for u in observed}, set(self.by_key))
+
+    def test_all_replays_checked_before_selection(self):
+        for k, text in self.inputs.items():
+            header, row, *rest = text.splitlines()
+            with self.subTest(k=k):
+                for bad, reason in [
+                        ('', 'header'), ('\n'.join([header, *rest]), 'Missing'),
+                        (text + '\n' + row, 'duplicate'),
+                        (change(text, 'WebOnt-sameAs-001', POSITIVE, status='Proposed'), 'metadata'),
+                        (change(text, 'WebOnt-sameAs-001', POSITIVE, iri='urn:unknown'), 'Unexpected')]:
+                    with self.assertRaisesRegex(ValueError, reason):
+                        self.replay(**{k: bad})
+        with self.assertRaisesRegex(ValueError, 'Conflicting'):
+            self.replay(rules=change(self.inputs['rules'], 'DisjointClasses-001', POSITIVE,
+                                     outcome='correct', evidence='implication'))
+        with self.assertRaisesRegex(ValueError, 'corresponding joint model'):
+            self.replay(joint=change(self.inputs['joint'], 'WebOnt-sameAs-001', CONSISTENCY,
+                                     outcome='unknown', evidence='non-resource term'))
+
+    def test_eligibility_is_independent_of_replays(self):
+        # Both projected replays agree on an invented reader success.
+        edits = {name: change(self.inputs[name], 'WebOnt-imports-011', CONSISTENCY,
+                              evidence='no evidence') for name in ('rules', 'joint')}
+        with self.assertRaisesRegex(ValueError, 'reader eligibility'):
+            self.replay(**edits)
+        census, imports, eligibility = self.inventory[:3]
+        iri = self.by_key['WebOnt-I4.6-005-Direct', POSITIVE]['iri']
+        with self.assertRaisesRegex(ValueError, 'Unresolved'):
+            audit['evidence'](census, imports, eligibility | {iri: dict(eligibility[iri], rdfBased='missing')},
+                              **self.inputs)
+        with self.assertRaisesRegex(ValueError, 'replay: invalid census'):
+            audit['evidence'](dict(census, errors=['invalid census']), imports, eligibility, **self.inputs)
+
+    def test_unpaired_premise_and_goal_are_not_matches(self):
+        joint = change(self.inputs['joint'], 'chain2trans1', CONSISTENCY,
+                       outcome='unknown', evidence='no evidence')
+        joint = change(joint, 'WebOnt-I4.6-004', NEGATIVE, evidence='joint countermodel')
+        rows = self.replay(joint=joint)
+        self.assertEqual({(u['id'], u['type'], u['missingModel']) for u in rows if u['outcome'] == 'unpaired'},
+                         {('chain2trans1', POSITIVE, 'premise'), ('WebOnt-I4.6-004', NEGATIVE, 'non-conclusion')})
+        baseline = audit['score']([u for u in self.rows if u['approvedSample']])
+        approved = audit['score']([u for u in rows if u['approvedSample']])
+        self.assertEqual(approved['matches'], baseline['matches'] - 3)
+        self.assertEqual(approved['jointlyModelled'], baseline['jointlyModelled'] - 2)
+        self.assertEqual(approved['unpaired'], baseline['unpaired'] + 2)
+
+    def test_overlap_gives_one_match(self):
+        rows = self.replay(joint=change(self.inputs['joint'], 'chain2trans1', POSITIVE,
+                                        outcome='joint', evidence='joint range'))
+        self.assertEqual(audit['score'](rows), audit['score'](self.rows))
+        self.assertEqual([u['source'] for u in rows if u['source'] == 'rule+joint'], ['rule+joint'])
+
+    def test_native_log(self):
+        census, _, _, fields = self.inventory
+        args = census, fields, self.rows
+        diag = ('cases=91 units=126 triples_parsed=1266 closure_rounds=476 clashes=14 cap_hits=0 '
+                'parse_failures=0 refuter_passes=0 refuter_flips_to_fail=0 pe_no_negation_goal=0 '
+                'pe_refuter_budget=0 pe_countermodel=0 ne_refuter_checked=0')
+        log = '\n'.join([
+            'OWL 2 (2012) operation reasoning, corpus ../../third_party/testing/owl',
+            'regime: extended RL closure with comprehension, closure fuel 100, cap 30000 ms',
+            'conclusion matching: single blank-node mapping',
+            'engine self-check: cax-sco fires = true, unrelated triple absent = true',
+            *audit['probe_lines'](*args),
+            f'HARNESS-DIAG-OWL profile-RL.rdf: {diag} wall_ms=399',
+            f'HARNESS-DIAG-OWL TOTAL: {diag}'])
+        audit['check_probe'](*args, log)
+        for old, new in [('58 consistency', '54 consistency'), ('98 pass', '102 pass'),
+                         ('91 test cases', '90 test cases'), ('86 of 91', '85 of 91'),
+                         ('extended RL closure with comprehension', 'dl'), ('126 pass', '125 pass'),
+                         ('cap_hits=0', 'cap_hits=1'), ('parse_failures=0', 'parse_failures=1'),
+                         ('units=126', 'units=126 units=125'), ('refuter_passes=0', 'refuter_passes=1')]:
+            with self.subTest(old=old):
+                self.assertIn(old, log)
+                with self.assertRaises(ValueError):
+                    audit['check_probe'](*args, log.replace(old, new))
+        for bad in ('', log + '\n' + log, log + '\nFAILURE: unexpected', log.rsplit('\n', 1)[0]):
+            with self.assertRaises(ValueError):
+                audit['check_probe'](*args, bad)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1152,6 +1152,26 @@ names = [
 
 [[specification]]
 level = 1
+spec = "OWL 2 Profiles §4.3 Tables 3–9 and Conformance §2.2.1 (2009 and 2012)"
+names = [
+  "L4Factoidal.OWL.RLFirstOrder",
+  "L4Factoidal.OWL.RLEqualityTheory",
+  "L4Factoidal.OWL.RLPropertyTheory",
+  "L4Factoidal.OWL.RLClassTheory",
+  "L4Factoidal.OWL.RLConsequence",
+  "L4Factoidal.OWL.RLGraphTheory",
+  "L4Factoidal.OWL.RLPullback",
+  "L4Factoidal.OWL.RLEqualityPullback",
+  "L4Factoidal.OWL.RLPropertyPullback",
+  "L4Factoidal.OWL.RLClassPullback",
+  "L4Factoidal.OWL.RLCanonicalModel",
+  "L4Factoidal.OWL.RLConsistency",
+  "L4Factoidal.OWL.RLAxiomaticTriples",
+  "L4Factoidal.OWL.RLCheckerTheory",
+]
+
+[[specification]]
+level = 1
 spec = "OWL 2 Profiles §4.3 and RDF-Based Semantics, LIST and selected semantic conditions"
 names = [
   "L4Factoidal.OWL.RLCollection",

@@ -1,8 +1,8 @@
 /-
-L4Factoidal.OWL.RLTheorems — the OWL 2 RL/RDF closure operator against
-its specification, proved natively.
-
-No `sorry`, no `axiom`, no `native_decide`, no `partial`, no solver.
+L4Factoidal.OWL.RLTheorems relates the executable extended closure
+to RL.Derives. The proofs concern the implementation and its chosen
+derivation relation. They give no equivalence with RL.FO.Consequence
+or RDF-Based entailment.
 
 ## What is proved
 

@@ -8,39 +8,22 @@ compute. The relation is `CompStar`, and `comprehensionLayer_sound` is
 the statement the corpus probe rests on: every triple the layer returns
 is either a premise or a `CompStar` consequence of premises.
 
-## Why `CompStar` and not `RLRules.Derives`
+## Relation to the closure
 
-`Derives` is the OWL 2 RL/RDF rule relation. Its truth-preservation
-theorem (`RLSemantics.rl_derives_holds`) concludes at a FIXED blank-node
-assignment, extended only at the two labels the RL table's own
-comprehension rows mint. The rows here mint six further label families
-and rest on OWL 2 RDF-Based Semantics § 8 comprehension conditions that
-the RL profile does not assume. Putting them in `Derives` would either
-break that theorem or silently widen what the RL profile claims. They
-get their own relation, for the same reason `RLRules.ExtClash` is not
-`RLRules.Clash`.
+RLRules.Derives describes the implementation's closure, including
+extensions that introduce witnesses. CompStar describes a further
+layer that uses six additional label families. Neither relation is
+the first-order theory of Profiles §4.3. See RL.FO.Consequence for
+that theory and RdfBased.Rdf2004.Entails for Definition 4.5 of
+OWL 2 RDF-Based Semantics.
 
-## What is proved here, and what is not
+## Proof boundary
 
-PROVED: `comprehensionLayer_sound` — the executable layer is contained
-in `CompStar`. This is the obligation that keeps the probe honest about
-WHICH rules produced a pass, and it is the same obligation
-`RLTheorems.detectClashPlus_sound` discharges for the clash side.
-
-NOT PROVED HERE, and named rather than left to inference: the
-MODEL-THEORETIC soundness of `CompStar` itself — that under an
-interpretation meeting the § 8 comprehension conditions, and an
-assignment extended at the six reserved label families, every
-`CompStar base t` holds whenever `base` does. `RLSemantics` carries the
-two-family version of that argument (`rlExtend`, `compWitness`,
-`minc1Witness`); the six-family version needs a `compExtend` decoding
-each label family and one condition per row. Until it lands, each row's
-semantic licence is the citation in `Comprehension.lean`'s header table,
-which is the standing of the F\* engine's own comprehension layer.
-Tracked as the open obligation in
+The proof of comprehensionLayer_sound gives containment in CompStar.
+Truth in interpretations would require a witness construction for
+all six families, plus the relevant semantic conditions for each row.
+The open obligation is recorded in
 `docs/designissues/2026-09-07-lean-owl-corpus-gap.md`.
-
-No `sorry`, no `axiom`, no `native_decide`, no `partial`.
 -/
 import L4Factoidal.OWL.Comprehension
 import L4Factoidal.OWL.RLTheorems

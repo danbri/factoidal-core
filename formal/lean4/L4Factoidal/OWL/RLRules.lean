@@ -1,8 +1,9 @@
 /-
-L4Factoidal.OWL.RLRules — the SPECIFICATION of the OWL 2 RL/RDF
-rule-based entailment layer: the table rows as an inductive derivation
-relation, and the no-consequent (clash) rows as a separate inductive
-proposition.
+L4Factoidal.OWL.RLRules describes the derivations and clashes of
+the extended implementation. It includes selected rows of the rules,
+implementation choices and additional inference steps. See
+RL.FO.Rules and RL.FO.Consequence for Profiles §4.3 over arbitrary
+first-order interpretations. This module is outside OWL.Spec.
 
 Ports the rule transcription of `formal/fstar/OWL.RL.Spec.fst` — that
 module writes each row of

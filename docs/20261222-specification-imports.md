@@ -1,6 +1,11 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **346 independent modules**.
+The current inventory has **360 independent modules**.
+The [RL/RDF theory](20261223-owl-rl-first-order.md) covers
+first-order graph translation, all six tables of named rules,
+preservation under pullback, the canonical model, a consistency model
+and the checker contract. The extended closure, parser and evidence
+audit remain clients.
 The [applicability specification](20261223-owl-test-applicability.md)
 relates signed assertions to models of the OWL test vocabulary.
 Its finite checker and test catalogue are separate clients.
@@ -144,7 +149,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 510 registered modules, including 45 clients
+The source check reports 524 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.
