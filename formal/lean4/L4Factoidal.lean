@@ -213,6 +213,7 @@ import L4Factoidal.OWL.StructureModelRefinement
 import L4Factoidal.OWL.StructuralCheck
 import L4Factoidal.OWL.DirectModelTests
 import L4Factoidal.OWL.DirectDataTests
+import L4Factoidal.OWL.DirectEnumerationSizeTests
 import L4Factoidal.OWL.DirectKeyTests
 import L4Factoidal.OWL.DirectConsistencyReductionTests
 import L4Factoidal.SemanticsImports
@@ -372,6 +373,7 @@ import L4Factoidal.OWL.RdfBased.EnumerationListCounterTests
 import L4Factoidal.OWL.RdfBased.PropertyListCheckTests
 import L4Factoidal.OWL.RdfBased.MixedListCheckTests
 import L4Factoidal.OWL.RdfBased.EnumerationListCheckTests
+import L4Factoidal.OWL.RdfBased.EnumerationCardinalityTests
 import L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
 import L4Factoidal.OWL.RdfBased.OpenListCheckTests
 import L4Factoidal.OWL.RdfBased.MaximumCheckTests

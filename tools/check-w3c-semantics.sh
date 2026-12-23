@@ -126,6 +126,7 @@ targets=(
   L4Factoidal.OWL.StructuralCheck
   L4Factoidal.OWL.DirectModelTests
   L4Factoidal.OWL.DirectDataTests
+  L4Factoidal.OWL.DirectEnumerationSizeTests
   L4Factoidal.OWL.DirectKeyTests
   L4Factoidal.OWL.DirectConsistencyReductionTests
   L4Factoidal.OWL.FunctionalSyntaxTests
@@ -328,6 +329,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.PropertyListCheckTests
   L4Factoidal.OWL.RdfBased.MixedListCheckTests
   L4Factoidal.OWL.RdfBased.EnumerationListCheckTests
+  L4Factoidal.OWL.RdfBased.EnumerationCardinalityTests
   L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
   L4Factoidal.OWL.RdfBased.OpenListCheckTests
   L4Factoidal.OWL.RdfBased.MaximumCheckTests

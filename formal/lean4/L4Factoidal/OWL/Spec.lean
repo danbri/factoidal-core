@@ -211,6 +211,8 @@ import L4Factoidal.OWL.DirectDataExistence
 import L4Factoidal.OWL.DirectDisjointBounds
 import L4Factoidal.OWL.DirectFunctionalEquivalence
 import L4Factoidal.OWL.DirectNominalRelations
+import L4Factoidal.OWL.EnumerationSize
+import L4Factoidal.OWL.DirectEnumerationSize
 import L4Factoidal.OWL.DirectSharedSuccessor
 import L4Factoidal.OWL.DirectNominalClauses
 import L4Factoidal.OWL.DirectChainAssertion
@@ -274,6 +276,7 @@ import L4Factoidal.OWL.RdfBased.PropertyConsequences
 import L4Factoidal.OWL.RdfBased.DataClash
 import L4Factoidal.OWL.RdfBased.BooleanLaws
 import L4Factoidal.OWL.RdfBased.RepeatedClasses
+import L4Factoidal.OWL.RdfBased.EnumerationCardinality
 import L4Factoidal.OWL.RdfBased.ComplementaryClasses
 import L4Factoidal.OWL.RdfBased.EnumeratedUnion
 import L4Factoidal.OWL.RdfBased.EqualityPropagation
