@@ -40,7 +40,7 @@ private theorem full (x y : U M) : (I).iext (prop 13) x y :=
   (Expanded.vocabulary lit false).properties.topObjectProperty.2 x y
 
 /-- The source changes from rdf:nil to the universal class. The
-single source still guarantees inverse functionality on every class. -/
+unique source for each value guarantees inverse functionality on every class. -/
 private theorem dataKey (c : U M) : KeyCondition I c [prop 17] ↔ KeyCondition J c [prop 17] := by
   apply iff_of_true
   · apply SingletonProperty.key_of_inverse_functional (i := I) c List.mem_cons_self
@@ -49,7 +49,7 @@ private theorem dataKey (c : U M) : KeyCondition I c [prop 17] ↔ KeyCondition 
       (ClassList.singleSource lit (.inl rfl) b).symm
   · apply SingletonProperty.key_of_inverse_functional (i := J) c List.mem_cons_self
     intro x y z a b
-    exact ((MaximumRole.selected n x z).mp a).1.trans ((MaximumRole.selected n y z).mp b).1.symm
+    exact MaximumRole.number_inverse n a b
 
 /-- The singleton role still has its sole source at rdf:nil.
 Any list containing it gives a key in both interpretations. -/

@@ -51,7 +51,7 @@ private theorem axiom_rows (n : MaximumRole.Numbers M) (lit : WfLiteral → U M)
   refine ⟨a,?_⟩
   intro t mem
   obtain ⟨s,p,b,rfl,hs,hp,hb⟩ := over mem
-  change (interp n lit).iext (denote n.layout p) (denote n.layout s) (denote n.layout b)
+  change (interp n lit).iext (denote (spelling n) p) (denote (spelling n) s) (denote (spelling n) b)
   rw [fixed_rdf hs,fixed_rdf hp,fixed_rdf hb]
   have agreed : safe (tag (ClassList.denote (M := M) s)) ∧
       safe (tag (ClassList.denote (M := M) p)) := by
@@ -115,7 +115,7 @@ theorem basis : Basis D P J (realise o pair) := by
     exact values o pair lit u hu y
   · apply Standard.separate (source o iri tags)
     intro f g hf hg e
-    change denote (M := family o pair) n.layout f = denote n.layout g at e
+    change denote (M := family o pair) (spelling n) f = denote (spelling n) g at e
     rw [fixed_data (.inr hf),fixed_data (.inr hg),name_facet hf,name_facet hg] at e
     exact U.facet.inj e
 

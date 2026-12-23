@@ -23,6 +23,16 @@ OWL alone. The [review guide](../../docs/20261213-specification-boundary.md)
 lists the covered clauses, implementation boundaries and refinement
 theorems. The whole library also includes parsers, evaluators and tests.
 
+For OWL 2 RDF-Based Semantics, start with the
+[interpretation and entailment definitions](L4Factoidal/OWL/RdfBased/Rdf2004.lean)
+and the [semantic tables](L4Factoidal/OWL/RdfBased/SemanticTables.lean).
+Graphs here are predicates on RDF 2004 triples. The
+[informative comprehension conditions](../../docs/20261222-owl-comprehension-scope.md)
+are separate hypotheses. The [cardinality examples](../../docs/20261223-owl-unit-models.md)
+trace one law through a concrete interpretation, a finite checker and
+its soundness proof. The [compatibility review](../../docs/20261222-owl-compatibility.md)
+reports the catalogue results for each semantics and input path.
+
 For [OWL 2 Direct Semantics](../../docs/20261214-owl-direct-semantics.md),
 start with [OWL.DirectSemantics](L4Factoidal/OWL/DirectSemantics.lean)
 and the namespace `L4Factoidal.OWL.DS`. The smaller `Direct` namespace

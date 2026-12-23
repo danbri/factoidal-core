@@ -6,7 +6,7 @@ https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/#Appendix:_Comp
 The property consequences in NominalLaws follow from the normative
 tables. Extending a conclusion with anonymous classes and collections
 raises a separate witness question. Each proof supplies one assignment
-for the entire graph. Neither proof establishes an unconditional
+for the entire graph. Neither argument establishes an unconditional
 Definition 4.5 entailment or assumes the joint hypotheses have a model.
 -/
 import L4Factoidal.OWL.RdfBased.NominalLaws
@@ -89,15 +89,16 @@ def withSuccessor (q a : WfIri) : GraphDen :=
     t = ⟨.bnode "restriction",owlSomeValuesFrom,.iri owlThing⟩⟩
 
 /-- The property is transitive independently of comprehension.
-Table 8.4 supplies the restriction used in the type assertion. -/
-theorem with_restriction (h : SemanticTables i p)
+Only the owl:someValuesFrom row of Table 8.4 supplies the restriction
+used in the type assertion. -/
+theorem with_some_values (h : SemanticTables i p)
     (header : icext i ont (i.iIri VocabularyTables.owlOntology))
     (r : OnRange i (i.iIri q) [i.iIri a,i.iIri b])
     (sym : icext i (i.iIri q) (i.iIri owlSymmetricProperty))
-    {truth : i.idom} (extra : Restrictions i p.numbers truth) :
+    (row : SomeValuesRow i) :
     GraphDen.Satisfies i (withSuccessor q a) := by
   obtain ⟨z,restr,mem,someEdge,onProp⟩ :=
-    some_instance h extra r.typed (r.loops (i.iIri a) (List.mem_cons_self ..))
+    some_instance_of_row h row r.typed (r.loops (i.iIri a) (List.mem_cons_self ..))
   let assignment : BnodeAssignment i.idom := fun n => if n = "ontology" then ont else z
   refine ⟨assignment,?_⟩
   rintro _ (rfl | rfl | rfl | rfl | rfl | rfl | rfl)
@@ -109,6 +110,17 @@ theorem with_restriction (h : SemanticTables i p)
   · exact onProp
   · exact someEdge
 
+/-- The original stronger assumption has no Definition 4.2 model.
+The preceding result isolates the single row used for this graph. -/
+theorem with_restriction (h : SemanticTables i p)
+    (header : icext i ont (i.iIri VocabularyTables.owlOntology))
+    (r : OnRange i (i.iIri q) [i.iIri a,i.iIri b])
+    (sym : icext i (i.iIri q) (i.iIri owlSymmetricProperty))
+    {truth : i.idom} (extra : Restrictions i p.numbers truth) :
+    GraphDen.Satisfies i (withSuccessor q a) :=
+  with_some_values h header r sym extra.someValues
+
 #print axioms with_enumeration
+#print axioms with_some_values
 #print axioms with_restriction
 end L4Factoidal.OWL.RdfBased.NominalWitnesses

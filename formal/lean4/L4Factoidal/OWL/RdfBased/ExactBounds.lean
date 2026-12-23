@@ -411,35 +411,67 @@ theorem entails_iff :
     (with_iff (D := D) (multiple := multiple) (extra := fun _ => False)
       (m := m) (f := f) (g := g) (c := c) (r := r) (t := t))
 
-/-- Informative Table 8.4 suffices for the direct subclass pairs.
-Table 8.1 additionally suffices for the intersection pairs. Requiring
-these hypotheses makes no claim about existence of models. -/
-theorem with_comprehension (rows : extra .restrictions)
-    (seq : m ≠ .direct → extra .sequences) :
-    EntailsWith extra D multiple (· = graph m f c r t) (· = graph m g c r t) := by
-  apply with_iff.mpr
-  rintro V i l p e ⟨sem,sat⟩ ext
+/-- The unqualified rows of Table 8.4 needed for the conclusion. -/
+def TargetRows (i : RDF.Interp) (nn : NonnegativeValues i) : Form → Prop
+  | .exact => CardinalityRow i nn .exactly
+  | .pair => CardinalityRow i nn .maximum ∧ CardinalityRow i nn .minimum
+
+theorem target_rows {nn : NonnegativeValues i} (all : UnqualifiedCardinalities i nn) :
+    TargetRows i nn g := by
+  cases g with
+  | exact => exact all .exactly
+  | pair => exact ⟨all .maximum,all .minimum⟩
+
+include sem in
+/-- The exact row alone supplies a target exact count. Conversely
+the lower and upper rows suffice for the two bounds. Only an
+intersection form calls on the sequence hypothesis of Table 8.1. -/
+theorem target_with_rows (sat : Spec2004.Satisfies V l (graph m f c r t))
+    (all : TargetRows i p.numbers g) (seq : m ≠ .direct → Sequences i) :
+    Spec2004.Satisfies V l (graph m g c r t) := by
+  apply (target_iff sem sat).mpr
   obtain ⟨_,_,_,_,_,src,_⟩ := (satisfies_iff sem).mp sat
   have prop := Nodes.property sem.tables src
   obtain ⟨k,eq⟩ := Nodes.number sem.tables src
-  have all : RestrictionsAt V l p.numbers := ext _ rows
   rw [← eq]
   have targets : ∃ a b, Nodes i (i.iIri r) (p.numbers.value k) g a b := by
     cases g with
     | exact =>
-      obtain ⟨a,ok⟩ := all.2.cardinality .exactly k _ prop
+      obtain ⟨a,ok⟩ := all k _ prop
       exact ⟨a,a,ok⟩
     | pair =>
-      obtain ⟨a,hi⟩ := all.2.cardinality .maximum k _ prop
-      obtain ⟨b,lo⟩ := all.2.cardinality .minimum k _ prop
+      obtain ⟨a,hi⟩ := all.1 k _ prop
+      obtain ⟨b,lo⟩ := all.2 k _ prop
       exact ⟨a,b,hi,lo⟩
   obtain ⟨a,b,dst⟩ := targets
-  exact ⟨a,b,dst,fun need => (show Sequences i from ext _ (seq need)) _⟩
+  exact ⟨a,b,dst,fun need => seq need _⟩
+
+/-- Conditional entailment under just the three unqualified rows
+and any required sequence assumption. Existence of such models
+remains a separate question. -/
+theorem with_cardinalities (rows : extra .unqualifiedCardinalities)
+    (seq : m ≠ .direct → extra .sequences) :
+    EntailsWith extra D multiple (· = graph m f c r t) (· = graph m g c r t) := by
+  rintro V i l p e sem ext sat _ rfl
+  exact target_with_rows sem (sat _ rfl) (target_rows (ext _ rows)) (fun h => ext _ (seq h))
+
+/-- The original implication with the whole single-property bundle
+is vacuous by `Comprehension.no_model_with_restrictions`. The proof
+below isolates the unqualified rows that supply the witnesses. -/
+theorem with_comprehension (rows : extra .restrictions)
+    (seq : m ≠ .direct → extra .sequences) :
+    EntailsWith extra D multiple (· = graph m f c r t) (· = graph m g c r t) := by
+  rintro V i l p e sem ext sat _ rfl
+  have all : RestrictionsAt V l p.numbers := ext _ rows
+  exact target_with_rows sem (sat _ rfl) (target_rows all.2.cardinality) (fun h => ext _ (seq h))
 
 #print axioms exact_iff
 #print axioms target_iff
 #print axioms with_iff
 #print axioms entails_iff
+#print axioms target_rows
+#print axioms target_with_rows
+#print axioms with_cardinalities
 #print axioms with_comprehension
 
 end L4Factoidal.OWL.RdfBased.ExactBounds

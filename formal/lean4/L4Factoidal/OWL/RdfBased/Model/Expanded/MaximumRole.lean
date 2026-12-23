@@ -1,5 +1,5 @@
 /-
-Three related witnesses for OWL 2 RDF-Based Semantics §§5.3, 5.6 and 5.8.
+Related witnesses for OWL 2 RDF-Based Semantics §§5.3, 5.6 and 5.8.
 The identity property has at most one successor. The universal
 property has arbitrarily many successors when the nonnegative
 integers are embedded. Share one verification of the property
@@ -16,13 +16,13 @@ finite lower bounds hold everywhere and finite exact counts hold
 nowhere. This last distinction controls the source of the restriction
 edges. The class extensions themselves are unchanged. -/
 inductive Layout where
-  | maximum | minimum | exactCount
+  | maximum | minimum | exactCount | unit
   deriving DecidableEq
 
 instance (P : Layout → Prop) [DecidablePred P] : Decidable (∀ u, P u) :=
-  decidable_of_iff (P .maximum ∧ P .minimum ∧ P .exactCount)
-    ⟨fun h u => by cases u <;> first | exact h.1 | exact h.2.1 | exact h.2.2,
-     fun h => ⟨h _,h _,h _⟩⟩
+  decidable_of_iff (P .maximum ∧ P .minimum ∧ P .exactCount ∧ P .unit)
+    ⟨fun h u => by cases u <;> first | exact h.1 | exact h.2.1 | exact h.2.2.1 | exact h.2.2.2,
+     fun h => ⟨h _,h _,h _,h _⟩⟩
 
 def restrictionClass (u : Layout) : Kind := if u = .exactCount then 5 else 4
 
@@ -32,7 +32,9 @@ structure Numbers (M : Family) where
   ne : one ≠ two
   first : M.space xsdNonNegativeInteger one
   second : M.space xsdNonNegativeInteger two
+  extra : ∃ a, M.space xsdNonNegativeInteger a ∧ a ≠ one ∧ a ≠ two
   layout : Layout := .maximum
+  paired : Bool := false
 
 variable {M : Family} (n : Numbers M)
 
@@ -43,15 +45,17 @@ def domainMask := (lo 1 ^^^ (1 <<< (17 * width + 33))) ||| (1 <<< (17 * width + 
 /-- The restriction uses identity in the maximum model and the
 universal property in the minimum and exact models. Only identity contributes
 the additional functional and inverse-functional range types. -/
-def role (u : Layout) : Pred := if u = .maximum then 11 else 13
+def role (u : Layout) : Pred := if u = .maximum ∨ u = .unit then 11 else 13
 
-def rangeMask (u : Layout) := if u ≠ .maximum then lo 2 ||| ((2^41 ||| 2^44) <<< (17 * width))
+def rangeMask (u : Layout) := if u ≠ .maximum ∧ u ≠ .unit then lo 2 ||| ((2^41 ||| 2^44) <<< (17 * width))
   else lo 2 ||| ((2^34 ||| 2^35) <<< (15 * width)) ||| ((2^41 ||| 2^44) <<< (17 * width))
 
 def linkMask (u : Layout) : Nat :=
   1 <<< ((cc (restrictionClass u)).val * width + (pp (role u)).val)
 
-def numberMask (u : Layout) : Nat := 1 <<< ((cc (restrictionClass u)).val * width + 46)
+def numberMask (u : Layout) : Nat :=
+  (1 <<< ((cc (restrictionClass u)).val * width + 46)) |||
+    (if u = .unit then 1 <<< ((cc 5).val * width + 46) else 0)
 
 def fixedPart (u : Layout) (p : Pred) : Nat :=
   if p = 1 then domainMask else if p = 2 then rangeMask u else
@@ -95,8 +99,18 @@ Tag 41 alone cannot distinguish datatype extensions. -/
 def rangeEdge (x y : U M) := Rel (rangeMask n.layout) (tag x) (tag y) ∧
   (x = prop 17 → ∀ t, y = .dt t → ∀ a, allowed n a → M.space t a)
 
+/- For exact one, only the first value has a source with an
+onProperty link. The other values refer to a second class without
+that link. This keeps the predicate inverse functional but allows
+it to have multiple values at the second class. -/
+open scoped Classical in
+noncomputable def owner (a : M.A) : Kind :=
+  if n.layout = .unit ∧ a ≠ n.one then 5 else restrictionClass n.layout
+
+theorem owner_one : owner n n.one = restrictionClass n.layout := by simp [owner]
+
 def boundEdge (x y : U M) :=
-  x = cls (restrictionClass n.layout) ∧ ∃ a, y = .value a ∧ allowed n a
+  ∃ a, x = cls (owner n a) ∧ y = .value a ∧ allowed n a
 
 def replaceRow (p : Point) (x y : U M) (otherwise : Prop) : Prop :=
   if p = pp 1 then Rel domainMask (tag x) (tag y) else
@@ -121,29 +135,60 @@ def extension (r x y : U M) : Prop :=
   if tag r = pp 22 then target n true x y else
   replaceRow n (tag r) x y (relation r x y)
 
-def left (i j : Point) : U M := if i = 46 ∧ j = cc (restrictionClass n.layout) then .value n.one else .base i
+def sampled (u : Layout) (j : Point) : Prop :=
+  j = cc (restrictionClass u) ∨ (u = .unit ∧ j = cc 5)
+
+instance (u : Layout) (j : Point) : Decidable (sampled u j) := by
+  unfold sampled
+  infer_instance
+
+def pointNumber (j : Point) := if j = cc (restrictionClass n.layout) then n.one else n.two
+
+def left (i j : Point) : U M :=
+  if i = 46 ∧ sampled n.layout j then .value (pointNumber n j) else .base i
 
 @[simp] theorem tag_left (i j : Point) : tag (left n i j) = i := by
   rw [left]; split
-  · exact (show i = 46 ∧ j = cc (restrictionClass n.layout) by assumption).1.symm
+  · exact (show i = 46 ∧ sampled n.layout j by assumption).1.symm
   · rfl
 
 theorem selected (x y : U M) :
-    extension n (prop 17) x y ↔ x = cls (restrictionClass n.layout) ∧ ∃ a, y = .value a ∧ allowed n a := Iff.rfl
+    extension n (prop 17) x y ↔ ∃ a, x = cls (owner n a) ∧ y = .value a ∧ allowed n a := Iff.rfl
+
+theorem number_inverse {x y z : U M}
+    (hx : extension n (prop 17) x z) (hy : extension n (prop 17) y z) : x = y := by
+  obtain ⟨a,rfl,rfl,_⟩ := (selected n _ _).mp hx
+  obtain ⟨b,rfl,e,_⟩ := (selected n _ _).mp hy
+  rw [U.value.inj e]
+
+theorem primary : extension n (prop 17) (cls (restrictionClass n.layout)) (.value n.one) :=
+  (selected n _ _).mpr ⟨_,by rw [owner_one],rfl,allowed_one n⟩
+
+theorem unit_iff (mode : n.layout = .unit) (y : U M) :
+    extension n (prop 17) (cls 4) y ↔ y = .value n.one := by
+  constructor
+  · intro hit
+    obtain ⟨a,x,rfl,_⟩ := (selected n _ _).mp hit
+    by_cases eq : a = n.one
+    · rw [eq]
+    rw [owner,if_pos ⟨mode,eq⟩] at x
+    exact (show cls 4 ≠ (cls 5 : U M) by intro bad; exact (by decide : cc 4 ≠ cc 5) (U.base.inj bad)) x |>.elim
+  · rintro rfl
+    have first := primary n
+    rwa [mode] at first
 
 theorem maximum (x y : U M) (mode : n.layout = .maximum) :
     extension n (prop 17) x y ↔ x = cls (restrictionClass n.layout) ∧ (y = .value n.one ∨ y = .value n.two) := by
   rw [selected]
-  apply and_congr_right
-  intro _
-  simp only [allowed,mode,ne_eq,not_true_eq_false,if_false]
+  simp only [allowed,owner,mode,ne_eq,not_true_eq_false,if_false,
+    show Layout.maximum ≠ Layout.unit from by decide,false_and]
   constructor
-  · rintro ⟨_,rfl,rfl | rfl⟩
-    · exact .inl rfl
-    · exact .inr rfl
-  · rintro (rfl | rfl)
-    · exact ⟨_,rfl,.inl rfl⟩
-    · exact ⟨_,rfl,.inr rfl⟩
+  · rintro ⟨_,s,rfl,rfl | rfl⟩
+    · exact ⟨s,.inl rfl⟩
+    · exact ⟨s,.inr rfl⟩
+  · rintro ⟨rfl,rfl | rfl⟩
+    · exact ⟨_,rfl,rfl,.inl rfl⟩
+    · exact ⟨_,rfl,rfl,.inr rfl⟩
 
 theorem link (x y : U M) :
     extension n (prop 15) x y ↔ x = cls (restrictionClass n.layout) ∧ y = prop (role n.layout) := by
@@ -206,10 +251,26 @@ private theorem tLow (d : Bool) {x y : U M}
   | _ => exact h
 
 private theorem pair (u : Layout) (i j : Point) :
-    Rel (numberMask u) i j ↔ i = cc (restrictionClass u) ∧ j = 46 := by
-  simp only [Rel,width,numberMask,Nat.shiftLeft_eq,Nat.one_mul,Nat.testBit_two_pow,
-    decide_eq_true_eq,Fin.ext_iff,show (46 : Point).val = 46 from rfl]
-  omega
+    Rel (numberMask u) i j ↔ sampled u i ∧ j = 46 := by
+  have bit (k : Kind) :
+      Rel (1 <<< ((cc k).val * width + 46)) i j ↔ i = cc k ∧ j = 46 := by
+    simp only [Rel,width,Nat.shiftLeft_eq,Nat.one_mul,Nat.testBit_two_pow,
+      decide_eq_true_eq,Fin.ext_iff,show (46 : Point).val = 46 from rfl]
+    omega
+  have add (a b : Nat) : Rel (a ||| b) i j ↔ Rel a i j ∨ Rel b i j := by
+    simp only [Rel,Nat.testBit_or,Bool.or_eq_true]
+  rw [numberMask,add,bit,sampled]
+  by_cases h : u = .unit
+  · rw [if_pos h,bit]
+    simp only [h,true_and,or_and_right]
+  · rw [if_neg h]
+    simp [h,show ¬ Rel 0 i j from by simp [Rel]]
+
+private theorem owner_sampled (a : M.A) : sampled n.layout (cc (owner n a)) := by
+  rw [owner]
+  split
+  · exact .inr ⟨(by assumption : n.layout = .unit ∧ a ≠ n.one).1,rfl⟩
+  · exact .inl rfl
 
 private theorem high_1 (u : Layout) : high u 1 = domainMask := by cases u <;> rfl
 private theorem high_2 (u : Layout) : high u 2 = rangeMask u := by cases u <;> rfl
@@ -228,8 +289,8 @@ theorem upper {q : Property} {x y : U M} (h : extension n (property q) x y) :
     · rw [high_15]
       exact h
     · rw [high_17]
-      obtain ⟨rfl,_,rfl,_⟩ := (show boundEdge n x y from h)
-      all_goals exact (pair _ _ _).mpr ⟨rfl,rfl⟩
+      obtain ⟨a,rfl,rfl,_⟩ := (show boundEdge n x y from h)
+      exact (pair _ _ _).mpr ⟨owner_sampled n a,rfl⟩
     · exact tHigh n false h
     · exact tHigh n true h
   · rw [high,if_neg (by
@@ -301,8 +362,21 @@ private theorem oldPair (q : Property) (i j : Point) :
         (Rel (upperBound k) a b → Rel (lo k) a b) ∧
         (Rel (lo k) a b → Rel (lowerBound k) a b) := by
       rintro u k a b (⟨rfl,rfl⟩|⟨rfl,rfl⟩) <;> revert u k <;> unfold Rel <;> decide +kernel
-    by_cases special : i = 46 ∧ j = cc (restrictionClass n.layout) ∨ j = 46 ∧ i = cc (restrictionClass n.layout)
-    · obtain ⟨up,down⟩ := both n.layout p _ _ special
+    have general (a b : Point) (eq : a = 46) (src : sampled n.layout b) :
+        (Rel (upperBound p) a b → Rel (lo p) a b) ∧
+        (Rel (lo p) a b → Rel (lowerBound p) a b) := by
+      rcases src with e | ⟨_,e⟩
+      · exact both _ _ _ _ (.inl ⟨eq,e⟩)
+      · exact both .exactCount _ _ _ (.inl ⟨eq,e⟩)
+    by_cases special : i = 46 ∧ sampled n.layout j ∨ j = 46 ∧ sampled n.layout i
+    · have pairBounds : (Rel (upperBound p) i j → Rel (lo p) i j) ∧
+          (Rel (lo p) i j → Rel (lowerBound p) i j) := by
+        rcases special with ⟨eq,src⟩ | ⟨eq,src⟩
+        · exact general _ _ eq src
+        · rcases src with e | ⟨_,e⟩
+          · exact both _ _ _ _ (.inr ⟨eq,e⟩)
+          · exact both .exactCount _ _ _ (.inr ⟨eq,e⟩)
+      obtain ⟨up,down⟩ := pairBounds
       constructor
       · intro hit
         have h := edge_upper (p := p) hit
@@ -348,17 +422,21 @@ theorem on_sample (q : Property) (i j : Point) :
       change boundEdge n _ _ ↔ Rel (numberMask n.layout) i j
       rw [pair]
       constructor
-      · rintro ⟨a,b⟩
-        have e := congrArg tag a
-        rw [tag_left] at e
-        refine ⟨e,?_⟩
-        obtain ⟨a,b,_⟩ := b
-        have d := congrArg tag b
-        rwa [tag_left] at d
-      · rintro ⟨rfl,rfl⟩
-        have ne : cc (restrictionClass n.layout) ≠ 46 :=
-          (by decide : ∀ u, cc (restrictionClass u) ≠ 46) n.layout
-        exact ⟨by simp [left,ne,cls],n.one,by simp [left],allowed_one n⟩
+      · rintro ⟨a,hx,hy,_⟩
+        have src := congrArg tag hx
+        have dst := congrArg tag hy
+        rw [tag_left] at src dst
+        exact ⟨src.symm ▸ owner_sampled n a,dst⟩
+      · rintro ⟨src,rfl⟩
+        have ne : i ≠ 46 := (by decide : ∀ u : Layout, ∀ k : Point, sampled u k → k ≠ 46)
+          n.layout i src
+        rw [left,if_neg (fun h => ne h.1),left,if_pos ⟨rfl,src⟩,pointNumber]
+        split
+        · rename_i e
+          exact ⟨n.one,by rw [owner_one,e]; rfl,rfl,allowed_one n⟩
+        · rename_i miss
+          obtain ⟨mode,e⟩ := src.resolve_left miss
+          exact ⟨n.two,by rw [owner,if_pos ⟨mode,n.ne.symm⟩,e]; rfl,rfl,allowed_two n⟩
     · exact tSample n false _ _
     · exact tSample n true _ _
   · rw [outside n changed,oldPair]
@@ -366,6 +444,9 @@ theorem on_sample (q : Property) (i j : Point) :
     obtain ⟨a,b,c,d,_⟩ := changed
     rw [fixedPart,if_neg a,if_neg b,if_neg c,if_neg d]
 
+#print axioms primary
+#print axioms unit_iff
+#print axioms number_inverse
 #print axioms at_target
 #print axioms allowed_space
 #print axioms selected

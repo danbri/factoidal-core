@@ -492,7 +492,7 @@ JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint 
                          'joint empty restriction model', 'joint distinct list model',
                          'joint singleton model', 'joint ternary class model',
                          'joint disjoint property model'}
-JOINT_WITH_GOAL_MODEL = {'joint distinct classes', 'joint collection countermodel',
+JOINT_WITH_GOAL_MODEL = {'joint unit countermodel', 'joint distinct classes', 'joint collection countermodel',
                          'joint mixed list countermodel', 'joint literal alias countermodel',
                          'joint scoped key countermodel', 'joint minimum countermodel',
                          'joint missing target list countermodel', 'joint nontransitive chain countermodel'}
@@ -503,8 +503,10 @@ JOINT_PROJECTED_PAIRS = {
                                     'joint data key model'},
     'joint maximum equality': {'joint maximum model'},
 }
-JOINT_PROJECTED_MODELS = {'joint literal model', 'joint minimum model', 'joint exact model'}.union(*JOINT_PROJECTED_PAIRS.values())
+JOINT_PROJECTED_MODELS = {'joint literal model', 'joint minimum model', 'joint exact model',
+                          'joint unit model', 'joint blank key model'}.union(*JOINT_PROJECTED_PAIRS.values())
 JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel',
+                            'joint missing exact countermodel', 'joint unit countermodel',
                             'joint missing bounds countermodel', 'joint literal alias countermodel',
                             'joint scoped key countermodel', 'joint minimum countermodel'}
 JOINT_PROJECTED_CLASHES = {'joint datatype clash', 'joint zero maximum', 'joint distinct fillers',

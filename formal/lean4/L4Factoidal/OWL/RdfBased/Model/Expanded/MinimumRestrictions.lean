@@ -23,7 +23,7 @@ theorem restrictions {M : Family} (n : MaximumRole.Numbers M) (lit : WfLiteral �
   cardinality kind z k p e onP x := by
     have hit := (MaximumRole.link n z p).mp onP
     have h := vocabulary n lit false
-    rcases n with ⟨a,b,ne,first,second,l⟩
+    rcases n with ⟨a,b,ne,first,second,extra,l,paired⟩
     change l = .minimum ∨ l = .exactCount at mode
     rcases mode with rfl | rfl <;> obtain ⟨rfl,rfl⟩ := hit
     · cases kind with

@@ -22,9 +22,10 @@ JOINT = RESULTS / 'owl-rdf-joint-models.tsv'
 POSITIVE = 'PositiveEntailmentTest'
 HEADER = 'id\ttype\tstatus\toutcome\tevidence\tiri'
 # Regression expectations only. The Lean checker never sees these identifiers.
-EXACT = {'WebOnt-FunctionalProperty-002': 'Proposed',
-         'WebOnt-InverseFunctionalProperty-002': 'Proposed',
-         'WebOnt-sameAs-001': 'Approved'}
+EXACT = {'WebOnt-FunctionalProperty-002': ('Proposed', 'joint literal model'),
+         'WebOnt-I5.1-001': ('Proposed', 'joint blank key model'),
+         'WebOnt-InverseFunctionalProperty-002': ('Proposed', 'joint literal model'),
+         'WebOnt-sameAs-001': ('Approved', 'joint literal model')}
 
 
 def inventory():
@@ -79,12 +80,12 @@ def reconcile(census, imports, table, rules, joint):
             if diagnosis != excluded:
                 errors.append(f'Wrong input diagnosis in projected replay for {iri}')
         if (outcome, evidence) == ('exact', 'plain equality') and not excluded:
-            exact[ident] = status
             if any((u['outcome'], u['evidence']) != ('unknown', 'non-resource term') for u in positive):
                 errors.append(f'Expected two unproved non-resource projections for {iri}')
-            model = right.get((iri, 'ConsistencyTest'))
-            if not model or (model['outcome'], model['evidence']) != ('joint', 'joint literal model'):
-                errors.append(f'Missing joint literal model of the same premise for {iri}')
+            model = right.get((iri, 'ConsistencyTest'), {})
+            exact[ident] = status, model.get('evidence')
+            if model.get('outcome') != 'joint' or exact[ident] != EXACT.get(ident):
+                errors.append(f'Expected the corresponding joint model of the same premise for {iri}')
         elif (outcome, evidence) != ('unknown', excluded or 'no proof'):
             errors.append(f'Wrong exact document outcome or evidence for {iri}')
         reasons[evidence] += 1
@@ -100,7 +101,7 @@ def reconcile(census, imports, table, rules, joint):
         return dict(errors=errors)
     # Each exact proof fills a previously unknown task and includes
     # the corresponding model. Preserve the graph-only report separately.
-    approved = sum(s == 'Approved' for s in exact.values())
+    approved = sum(status == 'Approved' for status, _ in exact.values())
     documents = {}
     for group, gain in [('all', len(exact)), ('approved', approved)]:
         counts = combined['rdfCombined'][group]

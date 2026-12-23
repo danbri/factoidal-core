@@ -4,6 +4,10 @@
 [Compatibility review](20261222-owl-compatibility.md) ·
 [Independent imports](20261222-specification-imports.md)
 
+[Next checkpoint](20261223-owl-unit-models.md) adds countermodels
+in the reverse direction. The [Table 8.4 analysis](20261222-owl-comprehension-scope.md#table-84-alone)
+explains why the conditional proofs now isolate individual rows.
+
 ## What an exact count means
 
 If a subject has exactly two distinct successors, it has at least
@@ -51,9 +55,10 @@ by the transfer theorem.
 `entails_iff` is a necessary and sufficient condition for the graph
 forms in either direction, including the named intersection. The
 nodes need not be different. When one node supplies both bounds,
-every subject must have the exact count. `with_comprehension` makes
-the extra existence conditions explicit. Informative Table 8.4
-supplies restrictions and Table 8.1 supplies sequence readings.
+every subject must have the exact count. `with_cardinalities` uses
+the unqualified rows of informative Table 8.4 to supply restrictions.
+Table 8.1 supplies sequence readings for the intersection cases.
+The stronger `with_comprehension` assumption excludes every model.
 Neither is added to the default interpretation. A conditional
 entailment also leaves the premise consistency obligation open.
 

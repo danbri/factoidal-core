@@ -85,17 +85,29 @@ private theorem link_features : Features n (prop 15) := by
   all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
 
 private theorem bound_features : Features n (prop 17) := by
-  have one := (selected n (cls (restrictionClass n.layout)) (.value n.one)).mpr ⟨rfl,n.one,rfl,allowed_one n⟩
-  have two := (selected n (cls (restrictionClass n.layout)) (.value n.two)).mpr ⟨rfl,n.two,rfl,allowed_two n⟩
-  refine separated n (p := 17) (by decide) one
-    (iff_of_false ?_ (fun h => n.ne (U.value.inj (h _ _ _ one two))))
-    (iff_of_true ?_ (fun _ _ _ h k => ((selected n _ _).mp h).1.trans ((selected n _ _).mp k).1.symm))
-  all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
+  refine separated n (p := 17) (by decide) (primary n)
+    (iff_of_false ?_ ?_)
+    (iff_of_true ?_ (fun _ _ _ h k => number_inverse n h k))
+  · rw [member,tag_prop]; unfold Mem; decide +kernel
+  · intro f
+    have edge (a : M.A) (ha : allowed n a) :
+        extension n (prop 17) (cls (owner n a)) (.value a) :=
+      (selected n _ _).mpr ⟨a,rfl,rfl,ha⟩
+    have two := edge _ (allowed_two n)
+    by_cases mode : n.layout = .unit
+    · obtain ⟨a,space,ne₁,ne₂⟩ := n.extra
+      have more := edge a (by simp [allowed,mode,space])
+      rw [owner,if_pos ⟨mode,ne₁⟩] at more
+      rw [owner,if_pos ⟨mode,n.ne.symm⟩] at two
+      exact ne₂ (U.value.inj (f _ _ _ more two))
+    · rw [owner,if_neg (fun h => mode h.1)] at two
+      exact n.ne (U.value.inj (f _ _ _ (primary n) two))
+  · rw [member,tag_prop]; unfold Mem; decide +kernel
 
 private theorem value_features : Features n (prop 22) := by
   have a := sample n 22 25 46 (by unfold Rel; decide +kernel)
-  have notSource : (25 : Point) ≠ cc (restrictionClass n.layout) :=
-    (by decide : ∀ u, (25 : Point) ≠ cc (restrictionClass u)) n.layout
+  have notSource : ¬ sampled n.layout 25 :=
+    (by decide : ∀ u, ¬ sampled u 25) n.layout
   rw [show left n 46 25 = .base 46 by simp [left,notSource]] at a
   have b := sample n 22 25 47 (by unfold Rel; decide +kernel)
   have c := sample n 22 58 47 (by unfold Rel; decide +kernel)

@@ -30,6 +30,9 @@ noncomputable def numbers : Numbers (family o pair) where
   ne := fun eq => (by decide : (1 : Nat) ≠ 2) (DirectMap.nat_injective (numeric o) 1 2 eq)
   first _ := natural_mem o 1
   second _ := natural_mem o 2
+  extra := ⟨natural o 3,fun _ => natural_mem o 3,
+    fun eq => (by decide : (3 : Nat) ≠ 1) (DirectMap.nat_injective (numeric o) 3 1 eq),
+    fun eq => (by decide : (3 : Nat) ≠ 2) (DirectMap.nat_injective (numeric o) 3 2 eq)⟩
 
 variable (iri : WfIri → Prop) (tags : String → Prop) (r : Reading)
 local notation "D" => rdf o iri tags r

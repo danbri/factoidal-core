@@ -104,7 +104,7 @@ WebOnt-FunctionalProperty-004	PositiveEntailmentTest	Proposed	unknown	no proof	h
 WebOnt-FunctionalProperty-005	PositiveEntailmentTest	Proposed	unknown	no proof	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DFunctionalProperty-2D005
 WebOnt-I4.5-001	PositiveEntailmentTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.5-2D001
 WebOnt-I4.6-003	PositiveEntailmentTest	Proposed	unknown	no proof	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D003
-WebOnt-I5.1-001	PositiveEntailmentTest	Proposed	unknown	no proof	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.1-2D001
+WebOnt-I5.1-001	PositiveEntailmentTest	Proposed	exact	plain equality	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.1-2D001
 WebOnt-I5.2-002	PositiveEntailmentTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D002
 WebOnt-I5.2-004	PositiveEntailmentTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D004
 WebOnt-I5.2-006	PositiveEntailmentTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D006

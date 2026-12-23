@@ -81,7 +81,7 @@ theorem domain (p : Property) (c : U M) (hc : member 0 c) :
       · obtain rfl := cardinalityIndex eq
         refine iff_of_false (by change ¬ Rel domainMask (pp 17) 41; unfold Rel; decide +kernel) ?_
         intro all
-        obtain ⟨_,bad,_⟩ := all _ _ ((selected n (cls (restrictionClass n.layout)) _).mpr ⟨rfl,_,rfl,allowed_one n⟩)
+        obtain ⟨_,bad,_⟩ := all _ _ (primary n)
         contradiction
       obtain ⟨l,_,x,y,h,no,_⟩ := fresh n p d eq t
       exact iff_of_false l (fun all => no (all x y h))
@@ -102,7 +102,7 @@ private theorem numberRange (t : RDF.WfIri) :
   have val (a : M.A) : typ (.value a) (.dt t) ↔ M.space t a := by simp [typ]
   constructor
   · intro h x y edge
-    obtain ⟨_,a,rfl,ha⟩ := (selected n x y).mp edge
+    obtain ⟨a,_,rfl,ha⟩ := (selected n x y).mp edge
     exact (val a).mpr (h.2 rfl t rfl a ha)
   · intro all
     have cert : ∀ u : Layout, Rel (rangeMask u) (pp 17) 41 := by
@@ -112,7 +112,7 @@ private theorem numberRange (t : RDF.WfIri) :
     refine ⟨cert n.layout,?_⟩
     intro _ _ e a ha
     cases e
-    exact (val a).mp (all (cls (restrictionClass n.layout)) _ ((selected n _ _).mpr ⟨rfl,a,rfl,ha⟩))
+    exact (val a).mp (all (cls (owner n a)) _ ((selected n _ _).mpr ⟨a,rfl,rfl,ha⟩))
 
 /-- Table 5.8, interpretation witness.
 Says: every range assertion corresponds exactly to containment of all

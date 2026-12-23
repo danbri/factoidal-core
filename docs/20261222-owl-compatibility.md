@@ -44,21 +44,22 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261223-owl-exact-cardinality.md#results) matches
-**490 of 699 tasks** on graph projections. Twenty-six positive entailment expectations have
+The [RDF-Based review](20261223-owl-unit-models.md#results) matches
+**494 of 699 tasks** on graph projections. Twenty-eight positive entailment expectations have
 countermodels under the formalised conditions. Two expected
-inconsistencies have models. The other 181 tasks are unresolved.
-Of 500 Approved tasks, 368 match, eighteen disagree and 114 are unresolved.
+inconsistencies have models. The other 175 tasks are unresolved.
+Of 500 Approved tasks, 370 match, nineteen disagree and 111 are unresolved.
 The [rules](20261222-owl-rdf-consequences.md) supply 119 entailments
 and 51 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
-adds 239 consistencies, ten negative entailments, 60 inconsistencies
+adds 242 consistencies, eleven negative entailments, 60 inconsistencies
 and eleven positive entailments. Its parameters include external
 standards for XML, strings and IRIs.
 
-The [exact RDF/XML review](20261223-owl-exact-cardinality.md#plain-literals)
-adds three positive entailments for the original documents, including
-one Approved case. Counting those gives **493 of 699**, with 28
-disagreements and 178 unknowns. The projected graphs do not preserve
+The [exact RDF/XML review](20261223-owl-unit-models.md#plain-literals)
+adds four positive entailments for the original documents, including
+one Approved case. Counting those gives **498 of 699**, with 30
+disagreements and 171 unknowns. Of 500 Approved tasks, 371 match,
+19 disagree and 110 remain unknown. The projected graphs do not preserve
 the distinction between plain strings and typed `xsd:string` literals.
 
 The [chain proofs](20261223-owl-property-chains.md) distinguish
@@ -83,18 +84,19 @@ inconsistency group has 15 unknowns. `New-Feature-Rational-002`
 has an unterminated enumeration and fourteen tasks lack normative RDF/XML.
 
 All 130 positive matches now have a premise model in this
-replay, including all 98 Approved matches. All ten
+replay, including all 98 Approved matches. All eleven
 negative matches also have an independently checked model of the
 non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
 [nested collections](20261222-owl-collection-models.md), a
 [rest cycle](20261223-owl-rdf-list-edges.md), a mixed class pair,
 [two changes of string value](20261223-owl-rdf-distinct-models.md#keys-and-strings),
 a [key on a proper subclass](20261223-owl-key-semantics.md#two-interpretations-used-by-the-checkers),
-[two intersections with minima](20261223-owl-minimum-cardinality.md)
-and a [nontransitive chain](20261223-owl-property-chains.md#interpretation-and-implementation).
-The [strict RDF-Based audit of graph projections](20261223-owl-exact-cardinality.md#verification)
-finds matching answers with all required model evidence for **490 of
-699 tasks**, including 368 of the 500 Approved tasks. It fails while
+[two intersections with minima](20261223-owl-minimum-cardinality.md),
+a [nontransitive chain](20261223-owl-property-chains.md#interpretation-and-implementation)
+and [subclasses of an exact restriction](20261223-owl-unit-models.md).
+The [strict RDF-Based audit of graph projections](20261223-owl-unit-models.md#verification)
+finds matching answers with all required model evidence for **494 of
+699 tasks**, including 370 of the 500 Approved tasks. It fails while
 any obligation is outstanding. The separate review with substitute
 datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.

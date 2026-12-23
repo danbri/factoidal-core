@@ -18,6 +18,8 @@ import L4Factoidal.OWL.RdfBased.MaximumCheck
 import L4Factoidal.OWL.RdfBased.MaximumModelCheck
 import L4Factoidal.OWL.RdfBased.MinimumModelCheck
 import L4Factoidal.OWL.RdfBased.ExactModelCheck
+import L4Factoidal.OWL.RdfBased.UnitModelCheck
+import L4Factoidal.OWL.RdfBased.BlankKeyModel
 import L4Factoidal.OWL.RdfBased.InverseMaximumCheck
 import L4Factoidal.OWL.RdfBased.SharedValueCheck
 import L4Factoidal.OWL.RdfBased.DistinctMaximum
@@ -161,6 +163,11 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
         if xs.any (fun t => t.p == L4Factoidal.RDFS.rdfFirst || t.p == L4Factoidal.RDFS.rdfRest) then
           return .collection "joint minimum model" false true
         if absent then return .witness "joint minimum model" true
+      if UnitModelCheck.check xs then
+        if xs.any (fun t => t.p == L4Factoidal.RDFS.rdfFirst || t.p == L4Factoidal.RDFS.rdfRest) then
+          return .collection "joint unit model" false true
+        if absent then return .witness "joint unit model" true
+      if absent && BlankKeyModel.check xs then return .witness "joint blank key model" true
   | some ys =>
     let resources := resource && SharedRestrictionCheck.resourceOnly ys
     if resources && JointRangeCheck.check xs ys then return .derivation "joint range"
@@ -204,6 +211,12 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
       return .witness "joint distinct classes"
     if resources && DisjointComplementCheck.check xs ys then
       return .witness "joint complement countermodel"
+    if !resources && UnitModelCheck.counter xs ys then
+      if xs.any (fun t => t.p == L4Factoidal.RDFS.rdfFirst || t.p == L4Factoidal.RDFS.rdfRest) then
+        return .collection "joint missing exact countermodel" true true
+      if absent then return .witness "joint missing exact countermodel" true
+    if absent && UnitModelCheck.nonconclusion xs ys then
+      return .witness "joint unit countermodel" true
   none
 
 #eval OwlRdfReplay.replay .jointMap jointCheck

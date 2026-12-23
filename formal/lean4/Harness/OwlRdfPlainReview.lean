@@ -41,7 +41,7 @@ def review : IO Unit := do
       if statusOf c == "Approved" then approved := approved + 1
     | .ok (_,none) => throw (IO.userError "No parsed conclusion for a positive task")
   IO.println s!"{kind} tasks={seen.length} parsed={parsed} exact={proofs} approved={approved}"
-  unless seen.length == 201 && parsed == 194 && proofs == 3 do
+  unless seen.length == 201 && parsed == 194 && proofs == 4 && approved == 1 do
     throw (IO.userError "Review the RDF-Based exact document results")
 
 #eval review

@@ -8,6 +8,7 @@ fragment. The projection alone would not justify the entailment.
 -/
 import L4Factoidal.OWL.RdfBased.PlainXmlInput
 import L4Factoidal.OWL.RdfBased.PlainVocabulary
+import L4Factoidal.OWL.RdfBased.BlankKeyModel
 
 namespace L4Factoidal.OWL.RdfBased.PlainXmlCheck
 open L4Factoidal.RDF Spec2004 PlainXmlInput
@@ -19,7 +20,7 @@ reparsing so an inapplicable rule costs no extra XML reads. -/
 def check (base premise goal : String) (xs ys : List Triple) : Bool :=
   ys.any (fun t => t.o.toSubject?.isNone) &&
   EqualityPropagationCheck.check (decode xs) (decode ys) &&
-  AliasJointData.check xs &&
+  (AliasJointData.check xs || BlankKeyModel.check xs) &&
   accepts base premise xs && accepts base goal ys
 
 variable {base premise goal : String} {xs ys xs' ys' : List Triple}
@@ -29,7 +30,19 @@ theorem check_congr (source : ∀ t, t ∈ xs ↔ t ∈ xs') (target : ∀ t, t 
   apply Bool.eq_iff_iff.mpr
   simp only [check,Bool.and_eq_true,List.any_eq_true,target,
     EqualityPropagationCheck.check_congr (decode_congr source) (decode_congr target),
-    AliasJointData.check_congr source,accepts_congr source,accepts_congr target]
+    AliasJointData.check_congr source,BlankKeyModel.check_congr source,
+    accepts_congr source,accepts_congr target]
+
+private theorem models {o : JointDatatypes.Options} (xml : Model.Expanded.XmlPair o)
+    (r : Reading) (multiple : Bool)
+    (ok : (AliasJointData.check xs || BlankKeyModel.check xs) = true)
+    (g : Graph2004) (pg : g.Projectable) (eq : g.project pg = .ofList xs) :
+    Rdf2004.Consistent
+      (JointDatatypes.rdf o AliasJoint.admitted (fun t => AliasProjection.language t = true) r)
+      multiple (· = g) := by
+  rcases Bool.or_eq_true_iff.mp ok with alias | key
+  · exact ((AliasJointData.sound xml r multiple alias).2 g pg eq).2
+  · exact ((BlankKeyModel.sound xml r multiple key).2 g pg eq).2
 
 /-- The entailment does not depend on a chosen datatype map. The
 syntax guard restricts the actual RDF 2004 terms it concerns. -/
@@ -60,8 +73,7 @@ theorem sound {o : JointDatatypes.Options} (xml : Model.Expanded.XmlPair o)
   intro g pg ug eq h ph uh proj
   have proof := ok
   simp only [check,Bool.and_eq_true] at proof
-  have sat := (AliasJointData.sound xml r multiple proof.1.1.2).2 g pg eq
-  refine Rdf2004.valid_positive_iff.mpr ⟨?_,sat.2⟩
+  refine Rdf2004.valid_positive_iff.mpr ⟨?_,models xml r multiple proof.1.1.2 g pg eq⟩
   rwa [left.unique pg ug eq,right.unique ph uh proj]
 
 /-- Forgetting the syntax evidence would be unsound for *every*
@@ -78,10 +90,9 @@ theorem projection_limit {o : JointDatatypes.Options} (xml : Model.Expanded.XmlP
   obtain ⟨src,_,ent⟩ := entails D multiple ok
   simp only [check,Bool.and_eq_true] at ok
   obtain ⟨s,mem⟩ := contains_plain ok.2 ok.1.1.1.1
-  have all := (AliasJointData.sound xml r multiple ok.1.1.2).2
   obtain ⟨u,pu,eq,sat,fails⟩ := PlainVocabulary.projection_limit (D := D)
     (multiple := multiple) src.projectable mem
-    (fun u pu e => (all u pu (e.trans src.projection)).2)
+    (fun u pu e => models xml r multiple ok.1.1.2 u pu (e.trans src.projection))
   have proj := eq.trans src.projection
   refine ⟨u,pu,proj,?_,sat,fails⟩
   intro un

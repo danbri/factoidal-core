@@ -105,14 +105,17 @@ interpretation has none. This is independent of the previous
 
 For example, an individual with an outgoing property edge satisfies
 the existential membership condition **if** the corresponding
-restriction exists. Table 8.4 supplies a restriction resource. The
+restriction exists. The `someValuesFrom` row of Table 8.4 supplies a
+restriction resource. The
 normative implication in Table 5.6 constrains every such resource.
 The distinction matters when the conclusion itself asserts the
 existence of an anonymous restriction. For the [transcribed graph pair](../formal/lean4/L4Factoidal/OWL/RdfBased/RestrictionWitnessTests.lean)
 in `bnode2somevaluesfrom`, Lean proves both the implication under
-Table 8.4 and a counterexample at the joint map under the normative
+this one additional row and a counterexample at the joint map under the normative
 conditions. The counterexample uses a fixed assignment independent
 of the search. It does not supply a second catalogue result.
+The [full Table 8.4 assumption](20261222-owl-comprehension-scope.md#table-84-alone)
+would exclude all interpretations.
 
 There is a separate reason to keep these hypotheses explicit.
 [The Table 8.5 control](../formal/lean4/L4Factoidal/OWL/RdfBased/ComprehensionRestrictionTests.lean)

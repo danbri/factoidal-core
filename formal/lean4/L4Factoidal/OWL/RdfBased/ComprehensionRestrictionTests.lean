@@ -14,8 +14,24 @@ variable {o : Options} {iri : WfIri → Prop} {tag : String → Prop} {r : Readi
     {p : Parameters i} {embed : Domain o → i.idom}
 
 /-- A graph accepted by the mixed model construction has a model
-which does not satisfy Table 8.4, even if a value for true is supplied.
+missing even the self row of Table 8.4, for every value of the flag.
 This works for both choices of tuple support. -/
+theorem without_self_row (pair : Model.Expanded.XmlPair o)
+    (accept : Model.Expanded.IncludesVocabulary iri) (multiple : Bool)
+    {xs : List Triple} {g : Graph2004} {pg : g.Projectable} (eq : g.project pg = .ofList xs)
+    (valid : g.Valid (rdf o iri tag r).syntaxRules) (ok : AliasJointData.check xs = true) :
+    ∃ v, ∃ i : RDF.Interp, ∃ l : Assignment i, ∃ p embed,
+      Rdf2004.Satisfies (rdf o iri tag r) multiple v l p embed g ∧
+      ∀ truth, ¬ SelfRow i truth := by
+  obtain ⟨_,_,_,_,_,sat,missing⟩ := AliasJointData.witness (multiple := multiple)
+    pair accept eq valid ok
+  refine ⟨_,_,_,_,_,sat,?_⟩
+  intro _ extra
+  obtain ⟨z,q,link⟩ := onProperty_nonempty_of_self sat.1.tables extra
+  exact missing z q link
+
+/-- The missing self row also precludes the full bundle. The preceding
+result identifies a specific failure in the constructed model. -/
 theorem without_restrictions (pair : Model.Expanded.XmlPair o)
     (accept : Model.Expanded.IncludesVocabulary iri) (multiple : Bool)
     {xs : List Triple} {g : Graph2004} {pg : g.Projectable} (eq : g.project pg = .ofList xs)
@@ -23,12 +39,8 @@ theorem without_restrictions (pair : Model.Expanded.XmlPair o)
     ∃ v, ∃ i : RDF.Interp, ∃ l : Assignment i, ∃ p embed,
       Rdf2004.Satisfies (rdf o iri tag r) multiple v l p embed g ∧
       ∀ truth, ¬ Restrictions i p.numbers truth := by
-  obtain ⟨_,_,_,_,_,sat,missing⟩ := AliasJointData.witness (multiple := multiple)
-    pair accept eq valid ok
-  refine ⟨_,_,_,_,_,sat,?_⟩
-  intro _ extra
-  obtain ⟨z,q,link⟩ := onProperty_nonempty sat.1.tables extra
-  exact missing z q link
+  obtain ⟨v,i,l,p,e,sat,missing⟩ := without_self_row pair accept multiple eq valid ok
+  exact ⟨v,i,l,p,e,sat,fun truth extra => missing truth extra.hasSelf⟩
 
 private def lengthName : WfIri := ⟨"http://www.w3.org/2001/XMLSchema#length",rfl⟩
 
@@ -56,6 +68,7 @@ theorem no_datatype_comprehension
   have empty := only_empty o iri tag r sem ht base decl seq
   simpa using congrArg List.length empty
 
+#print axioms without_self_row
 #print axioms without_restrictions
 #print axioms no_datatype_comprehension
 end L4Factoidal.OWL.RdfBased.Comprehension.Tests

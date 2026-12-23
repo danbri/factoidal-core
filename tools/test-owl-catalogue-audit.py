@@ -272,20 +272,20 @@ class RdfJointCatalogue(unittest.TestCase):
         report = audit['reconcile_rdf_combined'](self.census, self.rules, reversed_rows)
         self.assertEqual(report['errors'], [])
         self.assertEqual(report['rdfCombined'], dict(
-            all=dict(total=699, rules=170, joint=320, intersection=0, matches=490,
-                     disagreements=28, unknown=181),
-            approved=dict(total=500, rules=139, joint=229, intersection=0, matches=368,
-                          disagreements=18, unknown=114)))
+            all=dict(total=699, rules=170, joint=324, intersection=0, matches=494,
+                     disagreements=30, unknown=175),
+            approved=dict(total=500, rules=139, joint=231, intersection=0, matches=370,
+                          disagreements=19, unknown=111)))
         self.assertEqual(report['rdfObligations'], dict(
-            all=dict(covered=490, unpaired=0, outstanding=209),
-            approved=dict(covered=368, unpaired=0, outstanding=132)))
+            all=dict(covered=494, unpaired=0, outstanding=205),
+            approved=dict(covered=370, unpaired=0, outstanding=130)))
         self.assertEqual(report['rules']['rdfOutcomes']['correct'], 170)
         self.assertEqual(report['rdfPositive'], dict(
             all=dict(matches=130, withPremiseModel=130, unpaired=0),
             approved=dict(matches=98, withPremiseModel=98, unpaired=0)))
         self.assertEqual(report['rdfNegative'], dict(
-            all=dict(matches=10, withConclusionModel=10, unpaired=0),
-            approved=dict(matches=4, withConclusionModel=4, unpaired=0)))
+            all=dict(matches=11, withConclusionModel=11, unpaired=0),
+            approved=dict(matches=5, withConclusionModel=5, unpaired=0)))
         self.assertEqual(report['rules']['rdfEvidence']['vocabulary'], 2)
         for method, count in {'boolean class': 8, 'enumeration consequence': 3,
                               'property chain': 4, 'blank node substitution': 2,
@@ -296,7 +296,7 @@ class RdfJointCatalogue(unittest.TestCase):
         self.assertEqual(report['joint']['rdfEvidence']['joint countermodel'], 3)
         self.assertEqual(report['joint']['rdfEvidence']['joint projected countermodel'], 1)
         self.assertEqual(report['rdfUnresolved'], {
-            'non-resource term': 102, 'no evidence': 40, 'no normative RDF/XML': 26,
+            'non-resource term': 96, 'no evidence': 40, 'no normative RDF/XML': 26,
             'import context': 12, 'premise parse': 1,
         })
         self.assertEqual(sum(report['rdfUnresolved'].values()), report['rdfCombined']['all']['unknown'])
@@ -426,6 +426,40 @@ class RdfJointCatalogue(unittest.TestCase):
             else:
                 self.assertIsNone(src.find('.//' + owl + 'onProperty'))
                 self.assertIsNotNone(dst.find('.//' + owl + 'onProperty'))
+
+    def test_unit_models_and_separate_negative_obligation(self):
+        combine = audit['reconcile_rdf_combined']
+        rows = csv.DictReader(io.StringIO(self.joint), delimiter='\t')
+        methods = {'joint unit model', 'joint missing exact countermodel',
+                   'joint unit countermodel', 'joint blank key model'}
+        actual = {(u['id'], u['type']): (u['status'], u['outcome'], u['evidence'])
+                  for u in rows if u['evidence'] in methods}
+        expected = {
+            ('WebOnt-I5.1-001', 'ConsistencyTest'): ('Proposed', 'joint', 'joint blank key model'),
+            ('WebOnt-equivalentClass-005', 'NegativeEntailmentTest'):
+                ('Approved', 'joint', 'joint unit countermodel'),
+        }
+        for suffix, status in [('002', 'Approved'), ('006', 'Proposed')]:
+            name = 'WebOnt-cardinality-' + suffix
+            expected[name, 'ConsistencyTest'] = status, 'joint', 'joint unit model'
+            expected[name, 'PositiveEntailmentTest'] = (
+                status, 'disagreement', 'joint missing exact countermodel')
+        self.assertEqual(actual, expected)
+        for bad in (
+            self.joint.replace('disagreement\tjoint missing exact countermodel',
+                               'joint\tjoint missing exact countermodel'),
+            self.joint.replace('joint unit model', 'joint unit countermodel'),
+            self.joint.replace('joint blank key model', 'joint model'),
+        ):
+            self.assertTrue(combine(self.census, self.rules, bad)['errors'])
+        # An omitted edge alone does not establish consistency of the non-conclusion.
+        bare = self.joint.replace('joint unit countermodel', 'joint missing exact countermodel')
+        report = combine(self.census, self.rules, bare)
+        self.assertFalse(report['errors'])
+        self.assertEqual(report['rdfNegative']['approved'],
+                         dict(matches=5, withConclusionModel=4, unpaired=1))
+        self.assertEqual(report['rdfObligations']['all'],
+                         dict(covered=493, unpaired=1, outstanding=206))
 
     def test_exact_model_and_missing_bounds(self):
         combine = audit['reconcile_rdf_combined']
@@ -717,6 +751,8 @@ class RdfJointCatalogue(unittest.TestCase):
             'joint data key model': 5, 'joint functional strings': 1,
             'joint scoped key countermodel': 1, 'joint maximum model': 3,
             'joint minimum countermodel': 4, 'joint minimum model': 1,
+            'joint unit model': 2, 'joint blank key model': 1,
+            'joint missing exact countermodel': 2, 'joint unit countermodel': 1,
             'joint exact model': 3, 'joint missing bounds countermodel': 2,
             'joint disjoint model': 3, 'joint empty property model': 6,
             'joint additional model': 10, 'joint distinct classes': 1, 'joint restriction model': 19,
@@ -829,7 +865,7 @@ class RdfJointCatalogue(unittest.TestCase):
         report = audit['reconcile_rdf_combined'](self.census, self.rules, bare)
         self.assertFalse(report['errors'])
         self.assertEqual(report['rdfNegative']['all'],
-                         dict(matches=10, withConclusionModel=9, unpaired=1))
+                         dict(matches=11, withConclusionModel=10, unpaired=1))
 
     def test_premise_models_for_lists_and_empty_restrictions(self):
         models = {u['iri']: u['evidence']
@@ -1005,10 +1041,10 @@ class RdfJointCatalogue(unittest.TestCase):
                 if '--json' in args:
                     report = json.loads(proc.stdout)
                     self.assertTrue(report['jointMap'])
-                    self.assertEqual(report['rdfOutcomes'], dict(joint=320, disagreement=28, unknown=351))
+                    self.assertEqual(report['rdfOutcomes'], dict(joint=324, disagreement=30, unknown=345))
                 elif code == 0:
-                    self.assertIn('490 distinct matches, 28 disagreements, 181 unknown', proc.stdout)
-                    self.assertIn('368 distinct matches, 18 disagreements, 114 unknown', proc.stdout)
+                    self.assertIn('494 distinct matches, 30 disagreements, 175 unknown', proc.stdout)
+                    self.assertIn('370 distinct matches, 19 disagreements, 111 unknown', proc.stdout)
                     self.assertIn('Approved WebOnt-I5.5-005 PositiveEntailmentTest', proc.stdout)
 
 

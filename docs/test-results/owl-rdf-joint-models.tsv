@@ -161,7 +161,7 @@ WebOnt-I4.5-001	ConsistencyTest	Approved	joint	joint singleton model	http://owl.
 WebOnt-I4.6-003	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D003
 WebOnt-I4.6-004	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D004
 WebOnt-I4.6-005	ConsistencyTest	Proposed	joint	joint literal model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D005
-WebOnt-I5.1-001	ConsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.1-2D001
+WebOnt-I5.1-001	ConsistencyTest	Proposed	joint	joint blank key model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.1-2D001
 WebOnt-I5.1-010	ConsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.1-2D010
 WebOnt-I5.2-001	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D001
 WebOnt-I5.2-002	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D002
@@ -236,10 +236,10 @@ WebOnt-allValuesFrom-002	ConsistencyTest	Approved	joint	joint restriction model	
 WebOnt-backwardCompatibleWith-001	ConsistencyTest	Proposed	joint	joint ontology links model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DbackwardCompatibleWith-2D001
 WebOnt-backwardCompatibleWith-002	ConsistencyTest	Approved	joint	joint ontology links model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DbackwardCompatibleWith-2D002
 WebOnt-cardinality-001	ConsistencyTest	Approved	joint	joint exact model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D001
-WebOnt-cardinality-002	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D002
+WebOnt-cardinality-002	ConsistencyTest	Approved	joint	joint unit model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D002
 WebOnt-cardinality-003	ConsistencyTest	Approved	joint	joint exact model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D003
 WebOnt-cardinality-004	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D004
-WebOnt-cardinality-006	ConsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D006
+WebOnt-cardinality-006	ConsistencyTest	Proposed	joint	joint unit model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D006
 WebOnt-complementOf-001	ConsistencyTest	Proposed	joint	joint additional model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DcomplementOf-2D001
 WebOnt-description-logic-005	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D005
 WebOnt-description-logic-006	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D006
@@ -617,10 +617,10 @@ WebOnt-TransitiveProperty-001	PositiveEntailmentTest	Proposed	unknown	no evidenc
 WebOnt-TransitiveProperty-002	PositiveEntailmentTest	Approved	disagreement	joint singleton countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D002
 WebOnt-allValuesFrom-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D001
 WebOnt-cardinality-001	PositiveEntailmentTest	Approved	disagreement	joint missing bounds countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D001
-WebOnt-cardinality-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D002
+WebOnt-cardinality-002	PositiveEntailmentTest	Approved	disagreement	joint missing exact countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D002
 WebOnt-cardinality-003	PositiveEntailmentTest	Approved	disagreement	joint missing bounds countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D003
 WebOnt-cardinality-004	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D004
-WebOnt-cardinality-006	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D006
+WebOnt-cardinality-006	PositiveEntailmentTest	Proposed	disagreement	joint missing exact countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D006
 WebOnt-complementOf-001	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DcomplementOf-2D001
 WebOnt-description-logic-201	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D201
 WebOnt-description-logic-202	PositiveEntailmentTest	Extracredit	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D202
@@ -692,7 +692,7 @@ WebOnt-allValuesFrom-002	NegativeEntailmentTest	Approved	unknown	no evidence	htt
 WebOnt-description-logic-209	NegativeEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D209
 WebOnt-description-logic-902	NegativeEntailmentTest	Approved	joint	joint minimum countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D902
 WebOnt-description-logic-904	NegativeEntailmentTest	Extracredit	joint	joint minimum countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D904
-WebOnt-equivalentClass-005	NegativeEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D005
+WebOnt-equivalentClass-005	NegativeEntailmentTest	Approved	joint	joint unit countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D005
 WebOnt-equivalentClass-008	NegativeEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D008
 WebOnt-imports-002	NegativeEntailmentTest	Proposed	unknown	import context	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D002
 WebOnt-miscellaneous-301	NegativeEntailmentTest	Proposed	joint	joint literal alias countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D301

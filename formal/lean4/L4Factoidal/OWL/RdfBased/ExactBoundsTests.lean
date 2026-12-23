@@ -50,8 +50,23 @@ theorem singleton_needed (inter : m ≠ .direct)
   obtain ⟨s,read⟩ := head inter
   exact absent a one ⟨s,singleton_edges read⟩
 
-/-- The singleton reading reuses the named class from the premise
-as the intersection class. No Boolean comprehension condition is required. -/
+/-- The singleton reading reuses the named class from the premise.
+Only the exact row of 8.4 and sequence existence are needed here. -/
+theorem named_exact_row
+    (sat : Rdf2004.Satisfies D multiple V l p e (graph .named .pair c r t))
+    (row : CardinalityRow i p.numbers .exactly) (seq : Sequences i) :
+    Spec2004.Satisfies V l (graph .named .exact c r t) :=
+  target_with_rows sat.1 sat.2 row (fun _ => seq)
+
+/-- In the direct form neither lists nor the other restriction rows
+are assumed. This is conditional on unqualified cardinality existence. -/
+theorem direct_with_cardinalities :
+    EntailsWith (· = .unqualifiedCardinalities) D multiple
+      (· = graph .direct .exact c r t) (· = graph .direct .pair c r t) :=
+  with_cardinalities rfl (fun h => (h rfl).elim)
+
+/-- The older whole-table hypothesis is inconsistent. Compare
+`named_exact_row` for an implication using just the rows in question. -/
 theorem named_with_sequences :
     EntailsWith (fun k => k = .restrictions ∨ k = .sequences) D multiple
       (· = graph .named .pair c r t) (· = graph .named .exact c r t) :=
@@ -85,6 +100,8 @@ theorem universal_agreement {d : WfIri} {n : Nat}
 #print axioms upper_needed
 #print axioms exact_suffices
 #print axioms singleton_needed
+#print axioms named_exact_row
+#print axioms direct_with_cardinalities
 #print axioms named_with_sequences
 #print axioms coincident_bounds
 

@@ -201,6 +201,10 @@ making a broad assurance claim.
 - [Lean 4 specification review guide](docs/20261213-specification-boundary.md)
   covers the independent W3C definitions, their scope and the theorems
   connecting them to implementations.
+- [OWL compatibility review](docs/20261222-owl-compatibility.md)
+  tracks Direct and RDF-Based test evidence, unresolved cases and
+  disagreements with the W3C catalogue. The [import inventory](docs/20261222-specification-imports.md)
+  identifies which modules belong to the independent specifications.
 - [OWL 2 Direct Semantics](docs/20261214-owl-direct-semantics.md) covers
   structural identity, models, inference problems and the change to keys
   between editions. It lists the evidence for each input path separately.

@@ -4,9 +4,39 @@
 
 [OWL 2 RDF-Based Semantics §8](https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/#Appendix:_Comprehension_Conditions_.28Informative.29)
 calls its comprehension conditions informative and warns that the
-combination can be inconsistent. Here is a small reason why.
+combination can be inconsistent. Two different pairs of existence
+requirements already suffice.
 
-## Two existence requirements exclude every model
+## Table 8.4 alone
+
+[RestrictionComprehension](../formal/lean4/L4Factoidal/OWL/RdfBased/RestrictionComprehension.lean)
+derives a contradiction without any Boolean constructor, list, or
+multiple-property restriction. The two relevant rows quantify over
+all properties. In particular, the qualified maximum row with
+`owl:onClass` admits the identity relation.
+
+1. The self row supplies R with `owl:onProperty rdf:type`. By Table
+   5.6, x belongs to R exactly when x belongs to itself.
+2. R is a class. The qualified maximum row supplies C with
+   `owl:onProperty owl:sameAs`, `owl:onClass R` and bound zero.
+3. The only identity successor of x is x itself. Thus x belongs to C
+   exactly when x does **not** belong to R.
+4. Substituting C for x yields C ∈ C if and only if C ∉ C.
+
+The five edges in steps 1 and 2 suffice for the contradiction.
+The informative assumptions force their existence, even for an empty
+graph. The normative interpretation conditions alone leave their
+existence open. [Lean controls](../formal/lean4/L4Factoidal/OWL/RdfBased/RestrictionComprehensionTests.lean)
+check the difference at a map with a known model. Full Table 8.4
+would make every entailment vacuous. Its use cannot resolve a test.
+
+The `someValues`, `selfRestrictions` and `unqualifiedCardinalities`
+selectors let proofs assume just the relevant rows. For instance,
+`ExactBounds.target_with_rows` needs the exact row in one direction
+and just the lower and upper rows in the other. Showing that the
+selected conditions have a model is a separate obligation.
+
+## The self and complement rows
 
 1. A resource exists and belongs to `owl:Thing`. Therefore `rdf:type`
    has an edge and denotes a property.

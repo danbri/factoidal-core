@@ -345,6 +345,7 @@ import L4Factoidal.OWL.RdfBased.OneOfCheckTests
 import L4Factoidal.OWL.RdfBased.AliasExampleTests
 import L4Factoidal.OWL.RdfBased.ComprehensionTests
 import L4Factoidal.OWL.RdfBased.ComprehensionScopeTests
+import L4Factoidal.OWL.RdfBased.RestrictionComprehensionTests
 import L4Factoidal.OWL.RdfBased.ValidityTransferTests
 import L4Factoidal.OWL.RdfBased.ExistentialCheckTests
 import L4Factoidal.OWL.RdfBased.JointRangeCheckTests
@@ -401,6 +402,9 @@ import L4Factoidal.OWL.RdfBased.FiniteGrowthCheckTests
 import L4Factoidal.OWL.RdfBased.ProductCardinalityCheckTests
 import L4Factoidal.OWL.RdfBased.RationalListTests
 import L4Factoidal.OWL.RdfBased.ExactModelCheckTests
+import L4Factoidal.OWL.RdfBased.UnitModelCheckTests
+import L4Factoidal.OWL.RdfBased.UnitModelProofTests
+import L4Factoidal.OWL.RdfBased.BlankKeyModelTests
 import L4Factoidal.OWL.RdfBased.ExactBoundsTests
 import L4Factoidal.OWL.RdfBased.PlainXmlCheckTests
 import L4Factoidal.OWL.RdfBased.MinimumCheckTests

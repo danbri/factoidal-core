@@ -101,7 +101,7 @@ members of the datatype, even when they project to one sample point. -/
 private theorem source_class (c : Classes I) :
     icext J (cls (restrictionClass n.layout)) ((J).iIri owlRestriction) := by
   cases n.layout with
-  | maximum | minimum => exact c.thing.1
+  | maximum | minimum | unit => exact c.thing.1
   | exactCount => exact c.nothing.1
 
 private theorem bound_types (c : Classes I) :
@@ -109,8 +109,12 @@ private theorem bound_types (c : Classes I) :
       xsdNonNegativeInteger := by
   refine ⟨(ip lit (prop 17)).mpr ⟨.inl 17,rfl⟩,?_⟩
   intro x y xy
-  obtain ⟨rfl,a,rfl,ha⟩ := (selected n x y).mp xy
-  refine ⟨source_class n lit c,?_⟩
+  obtain ⟨a,rfl,rfl,ha⟩ := (selected n x y).mp xy
+  refine ⟨?_,?_⟩
+  · rw [owner]
+    split
+    · exact c.nothing.1
+    · exact source_class n lit c
   have mem : xsdNonNegativeInteger ∈ datatypeNames := by decide +kernel
   have e : (J).iIri xsdNonNegativeInteger = U.dt xsdNonNegativeInteger :=
     (fixed_data (.inl mem)).trans (name_datatype mem)

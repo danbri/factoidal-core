@@ -8,6 +8,7 @@ plain = runpy.run_path(str(Path(__file__).with_name('owl-plain-audit.py')))
 POSITIVE = 'PositiveEntailmentTest'
 CONSISTENCY = 'ConsistencyTest'
 SAME = 'WebOnt-sameAs-001'
+BLANK = 'WebOnt-I5.1-001'
 OTHER = 'New-Feature-DataQCR-001'
 IMPORTED = 'WebOnt-imports-011'
 NO_XML = 'Qualified-cardinality-boolean'
@@ -44,14 +45,14 @@ class ExactDocuments(unittest.TestCase):
         self.assertNotIn('exact', report)
 
     def test_inventory_and_order(self):
-        expected = dict(total=201, parsed=194, unknown=198, exact=3, approvedExact=1, errors=[],
+        expected = dict(total=201, parsed=194, unknown=197, exact=4, approvedExact=1, errors=[],
                         evidence={'import context': 4, 'no normative RDF/XML': 3,
-                                  'no proof': 191, 'plain equality': 3})
+                                  'no proof': 190, 'plain equality': 4})
         expected['documents'] = dict(
-            all=dict(total=699, projected=490, exactOnly=3, covered=493,
-                     disagreements=28, unpaired=0, unknown=178),
-            approved=dict(total=500, projected=368, exactOnly=1, covered=369,
-                          disagreements=18, unpaired=0, unknown=113))
+            all=dict(total=699, projected=494, exactOnly=4, covered=498,
+                     disagreements=30, unpaired=0, unknown=171),
+            approved=dict(total=500, projected=370, exactOnly=1, covered=371,
+                          disagreements=19, unpaired=0, unknown=110))
         self.assertEqual(self.audit(), expected)
         for key, text in self.inputs.items():
             with self.subTest(key=key):
@@ -110,6 +111,19 @@ class ExactDocuments(unittest.TestCase):
             with self.subTest(outcome=outcome, evidence=evidence):
                 self.refused('same premise', joint=change(self.inputs['joint'], task=CONSISTENCY,
                                                          outcome=outcome, evidence=evidence))
+
+    def test_blank_key_model(self):
+        self.refused('matches', table=change(self.inputs['table'], BLANK, outcome='unknown',
+                                             evidence='no proof'))
+        self.refused('same premise', joint=change(self.inputs['joint'], BLANK, CONSISTENCY,
+                                                  outcome='unknown', evidence='non-resource term'))
+        literal = change(self.inputs['joint'], BLANK, CONSISTENCY, evidence='joint literal model')
+        self.refused('same premise', joint=literal)
+        self.refused('same premise', joint=change(self.inputs['joint'], SAME, CONSISTENCY,
+                                                  evidence='joint blank key model'))
+        # Swapping methods preserves both the number of proofs and the model counts.
+        self.refused('same premise', joint=change(literal, SAME, CONSISTENCY,
+                                                  evidence='joint blank key model'))
 
     def test_same_counts_wrong_cases(self):
         missing = change(self.inputs['table'], outcome='unknown', evidence='no proof')

@@ -175,6 +175,8 @@ run_cmd do
     `L4Factoidal.OWL.RdfBased.Comprehension,
     `L4Factoidal.OWL.RdfBased.ComprehensionRestrictions,
     `L4Factoidal.OWL.RdfBased.ComprehensionScope,
+    `L4Factoidal.OWL.RdfBased.IdentityBounds,
+    `L4Factoidal.OWL.RdfBased.RestrictionComprehension,
     `L4Factoidal.OWL.RdfBased.TestInputs,
     `L4Factoidal.OWL.RdfBased.ConsistencyReduction,
     `L4Factoidal.OWL.RdfBased.ExistentialWitness,

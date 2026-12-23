@@ -113,7 +113,11 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   separate informative conditions of §§8.1–8.6. Interpretations can
   be studied with or without each extra hypothesis. ComprehensionScope
   proves that the Boolean and single-property restriction tables
-  together exclude every interpretation.
+  together exclude every interpretation. IdentityBounds reduces
+  counts on owl:sameAs to the presence of a single qualifying
+  successor. RestrictionComprehension
+  derives a contradiction within Table 8.4 from just the self and
+  qualified maximum existence conditions.
 * RdfBased.TestInputs gives the additional consistency obligations
   on semantic tests at one datatype map and one tuple setting.
 * RdfBased.ConsistencyReduction proves the corresponding reduction
@@ -330,6 +334,8 @@ import L4Factoidal.OWL.RdfBased.Generalized
 import L4Factoidal.OWL.RdfBased.Comprehension
 import L4Factoidal.OWL.RdfBased.ComprehensionRestrictions
 import L4Factoidal.OWL.RdfBased.ComprehensionScope
+import L4Factoidal.OWL.RdfBased.IdentityBounds
+import L4Factoidal.OWL.RdfBased.RestrictionComprehension
 import L4Factoidal.OWL.RdfBased.TestInputs
 import L4Factoidal.OWL.RdfBased.ConsistencyReduction
 import L4Factoidal.OWL.RdfBased.ExistentialWitness
