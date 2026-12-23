@@ -68,6 +68,8 @@ targets=(
   L4Factoidal.SPARQL.BagTests
   L4Factoidal.SPARQL.MinusTests
   L4Factoidal.SPARQL.LeftJoinTests
+  L4Factoidal.SPARQL.InlineDataTests
+  L4Factoidal.SPARQL.OptionalQueryTests
   L4Factoidal.SPARQL.BgpMultiplicityTests
   L4Factoidal.SPARQL.GraphAlgebraTests
   L4Factoidal.SPARQL.ScopingGraphTests

@@ -187,6 +187,7 @@ run_cmd do
     `L4Factoidal.OWL.RdfBased.Conditions,
     `L4Factoidal.SHACL.PathSyntax, `L4Factoidal.SHACL.PathSpec,
     `L4Factoidal.SPARQL.BagSpec,
+    `L4Factoidal.SPARQL.InlineData,
     `L4Factoidal.SPARQL.JoinExistence,
     `L4Factoidal.SPARQL.LeftJoinSpec,
     `L4Factoidal.SPARQL.LeftJoinLaws,

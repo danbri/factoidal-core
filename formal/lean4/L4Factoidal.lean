@@ -96,6 +96,8 @@ import L4Factoidal.SPARQL.BgpSpecTests
 import L4Factoidal.SPARQL.BagTests
 import L4Factoidal.SPARQL.MinusTests
 import L4Factoidal.SPARQL.LeftJoinTests
+import L4Factoidal.SPARQL.InlineDataTests
+import L4Factoidal.SPARQL.OptionalQueryTests
 import L4Factoidal.SPARQL.BgpMultiplicityTests
 import L4Factoidal.SPARQL.GraphAlgebraTests
 import L4Factoidal.SPARQL.ScopingGraphTests

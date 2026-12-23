@@ -24,6 +24,7 @@ import L4Factoidal.RDF.Spec12Interpolation
 import L4Factoidal.OWL.Spec
 import L4Factoidal.SHACL.PathSpec
 import L4Factoidal.SPARQL.BagSpec
+import L4Factoidal.SPARQL.InlineData
 import L4Factoidal.SPARQL.JoinExistence
 import L4Factoidal.SPARQL.LeftJoinSpec
 import L4Factoidal.SPARQL.LeftJoinLaws

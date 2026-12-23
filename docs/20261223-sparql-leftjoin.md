@@ -88,7 +88,8 @@ an optional Boolean. It implements the 2013 formula, including errors,
 when its test agrees with the supplied EBV on every actual join row.
 The existing query path in [QueryPattern.lowerWith](../formal/lean4/L4Factoidal/SPARQL/Query.lean)
 uses `ebvOrFalse` at the LeftJoin boundary. It cannot recover the
-distinction afterwards. This change leaves that path in place.
+distinction afterwards. The [separate SELECT client](20261223-sparql-optional-query.md)
+preserves all three values. The default path is unchanged.
 
 [LeftJoinTests](../formal/lean4/L4Factoidal/SPARQL/LeftJoinTests.lean)
 contains a kernel-checked counterexample to 2013 compliance of the
