@@ -1,5 +1,9 @@
 # OWL 2 Direct DL logical scope, 22 December 2026
 
+The [entity typing replay](20261223-owl-checker-domain.md) intersects
+these logical results with the §5.8.1 decisions on each required axiom
+closure. It preserves separate counts for the optional §5.8.2 check.
+
 **386 of 411 tasks have a supported label and checked logical scope
 in every normative form.** This is a stricter question than whether the
 client returned the expected Boolean. The [raw answer review](20261222-owl-direct-coverage.md)

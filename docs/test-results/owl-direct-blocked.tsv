@@ -1,0 +1,21 @@
+id	type	status	premise	conclusion	nonConclusion	iriOrBlank	anyObject	functional	iri
+FS2RDF-domain-range-expression-ar	ConsistencyTest	other	assignment			blocked	blocked	correct	http://owl.semanticweb.org/id/FS2RDF-2Ddomain-2Drange-2Dexpression-2Dar
+FS2RDF-domain-range-simple-ar	ConsistencyTest	other	assignment			blocked	blocked	correct	http://owl.semanticweb.org/id/FS2RDF-2Ddomain-2Drange-2Dsimple-2Dar
+FS2RDF-equivalent-classes-3-annotation-ar	ConsistencyTest	other	assignment			blocked	blocked	correct	http://owl.semanticweb.org/id/FS2RDF-2Dequivalent-2Dclasses-2D3-2Dannotation-2Dar
+FS2RDF-literals-ar	ConsistencyTest	other	syntax			blocked	blocked	correct	http://owl.semanticweb.org/id/FS2RDF-2Dliterals-2Dar
+FS2RDF-ontology-annotation-annotation-ar	ConsistencyTest	other	blankNode			blocked	blocked	correct	http://owl.semanticweb.org/id/FS2RDF-2Dontology-2Dannotation-2Dannotation-2Dar
+New-Feature-ObjectPropertyChain-001	PositiveEntailmentTest	Approved		assignment		blocked	blocked	correct	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2D001
+New-Feature-ObjectPropertyChain-BJP-003	PositiveEntailmentTest	Approved		assignment		blocked	blocked		http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D003
+New-Feature-Rational-002	InconsistencyTest	Approved	listNoSequence			blocked	blocked	correct	http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D002
+New-Feature-Rational-003	ConsistencyTest	Approved	listNoSequence			blocked	blocked	correct	http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D003
+WebOnt-I5.5-005	ConsistencyTest	Approved	missingHeader			blocked	blocked		http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D005
+WebOnt-I5.5-005	PositiveEntailmentTest	Approved	missingHeader	missingHeader		blocked	blocked		http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D005
+WebOnt-description-logic-663	PositiveEntailmentTest	Extracredit		missingHeader		blocked	blocked		http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D663
+WebOnt-miscellaneous-001	ConsistencyTest	Approved	ambiguousHeader			blocked	blocked		http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D001
+WebOnt-miscellaneous-002	ConsistencyTest	Approved	importHeader			blocked	blocked		http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D002
+WebOnt-miscellaneous-011	ConsistencyTest	Extracredit	importHeader			blocked	blocked		http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D011
+WebOnt-miscellaneous-011	PositiveEntailmentTest	Extracredit	importHeader			blocked	blocked		http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D011
+WebOnt-oneOf-004	ConsistencyTest	Approved	list			blocked	correct		http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D004
+WebOnt-oneOf-004	PositiveEntailmentTest	Approved	list			blocked	correct		http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D004
+owl2-rl-anonymous-individual	ConsistencyTest	Approved	blankNode			blocked	blocked		http://owl.semanticweb.org/id/Owl2-2Drl-2Danonymous-2Dindividual
+owl2-rl-valid-oneof	ConsistencyTest	Approved	blankNode			blocked	blocked		http://owl.semanticweb.org/id/Owl2-2Drl-2Dvalid-2Doneof

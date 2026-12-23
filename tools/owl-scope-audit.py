@@ -8,6 +8,9 @@ conformance remain separate. The strict gate requires label support
 with no outstanding per-reading premises in every normative form.
 --strict-grammars applies the same gate with explicit XML and XSD
 grammar laws. The two views use exactly the same answer evidence.
+--typing-tsv gives the §5.8.1 typing and §5.8.2 declaration decisions
+for each available axiom closure. --strict-typing requires the mandatory
+conditions on every input, independently of logical answer evidence.
 """
 import argparse
 import csv
@@ -42,11 +45,20 @@ def _state(reading):
 def _reading(d):
     if d is None:
         return None
-    if not isinstance(d, dict) or d.keys() != {'axioms', 'requires', 'rejectedXml', 'grammar'}:
+    if not isinstance(d, dict) or d.keys() != {'axioms', 'requires', 'rejectedXml', 'grammar', 'typing'}:
         raise ValueError('Expected scope observation or null')
     # Raw occurrences for comparison with FAMILY-UNIT only.
     if type(d['axioms']) is not int or d['axioms'] < 0:
         raise ValueError('Invalid occurrence count')
+    typing = d['typing']
+    if (not isinstance(typing, dict) or typing.keys() != {'covered', 'compatible', 'typed', 'consistent'}
+            or any(type(x) is not bool for x in typing.values())):
+        raise ValueError('Expected four Boolean typing observations')
+    # Check the Lean protocol, including §5.8.2 entailing mandatory coverage.
+    if (typing['typed'] != (typing['covered'] and typing['compatible'])
+            or (typing['consistent'] and not typing['covered'])
+            or (not d['axioms'] and not all(typing.values()))):
+        raise ValueError('Contradictory typing observations')
     needs, bad = d['requires'], d['rejectedXml']
     if not isinstance(needs, list) or not isinstance(bad, list):
         raise ValueError('Expected lists of requirements and rejections')
@@ -117,7 +129,17 @@ def _score(rows, scope, credit):
 
 
 def _summary(rows):
-    return dict(_score(rows, 'scope', 'credited'), grammars=_score(rows, 'grammarScope', 'grammarCredited'))
+    # Count once per task only after intersecting the evidence on the
+    # same form. A well-typed premise cannot excuse a missing goal.
+    tasks = defaultdict(list)
+    for row in rows:
+        tasks[row['iri'], row['type']].append(row)
+    checks = dict(readings=sum(r['typed'] for r in rows),
+                  everyForm=sum(all(r['typed'] for r in group) for group in tasks.values()),
+                  withGrammarAndLabel=sum(all(r['typed'] and r['grammarCredited'] for r in group)
+                                          for group in tasks.values()))
+    return dict(_score(rows, 'scope', 'credited'), grammars=_score(rows, 'grammarScope', 'grammarCredited'),
+                typing=checks)
 
 
 def profile_labels(case):
@@ -127,7 +149,7 @@ def profile_labels(case):
             for name in CATALOGUE['PROFILES']}
 
 
-def reconcile(units, text, strict=False, cases=None, strict_grammars=False):
+def reconcile(units, text, strict=False, cases=None, strict_grammars=False, strict_typing=False):
     """Use syntax-audited units. Each premise may serve several tasks."""
     validity = SYNTAX['validity'](units, text)
     docs, errors = _documents(units, text)
@@ -158,7 +180,8 @@ def reconcile(units, text, strict=False, cases=None, strict_grammars=False):
         # requirement for every interpretation of the expression grammar.
         covered = available and all(d['grammar'] for d in inputs.values())
         labels = profile_labels(cases[iri]) if cases is not None else {}
-        rows.append(dict(r, profiles=labels, inputs=inputs, evidence=evidence['evidence'], certificateNeeds=extra,
+        typed = available and all(d['typing']['typed'] for d in inputs.values())
+        rows.append(dict(r, typed=typed, profiles=labels, inputs=inputs, evidence=evidence['evidence'], certificateNeeds=extra,
                          scope=scope, credited=scope == 'checked' and r['verdict'] == 'supported',
                          grammarScope='checked' if covered else scope,
                          grammarCredited=covered and r['verdict'] == 'supported'))
@@ -166,8 +189,18 @@ def reconcile(units, text, strict=False, cases=None, strict_grammars=False):
         errors.append('Some normative readings lack a supported label with checked logical scope')
     if strict_grammars and not all(r['grammarCredited'] for r in rows):
         errors.append('Some normative readings lack support even with the XML and XSD grammar laws')
+    if strict_typing and not all(r['typed'] for r in rows):
+        errors.append('Some normative inputs lack a closure satisfying §5.8.1')
+
+    def typing_summary(form):
+        inputs = [d for (_, f, _), d in docs.items() if f == form]
+        checks = [d['typing'] for d in inputs if d]
+        return dict(total=len(inputs), unavailable=len(inputs) - len(checks),
+                    **{k: sum(t[k] for t in checks) for k in ('typed', 'covered', 'compatible', 'consistent')})
+
     return dict(errors=errors, edition='2012', semantics='DIRECT', language='DL', support='partial',
                 documents=dict(Counter(map(_state, docs.values()))),
+                typing={f: typing_summary(f) for f in FORMS},
                 grammarDocuments=dict(Counter('checked' if d and d['grammar'] else _state(d)
                                               for d in docs.values())),
                 byStatus={k: _summary([r for r in rows if r['status'] == k])
@@ -178,7 +211,7 @@ def reconcile(units, text, strict=False, cases=None, strict_grammars=False):
                 bySyntax={f: _summary([r for r in rows if r['syntax'] == f]) for f in FORMS}, readings=rows)
 
 
-def audit(text, strict=False, strict_grammars=False):
+def audit(text, strict=False, strict_grammars=False, strict_typing=False):
     text = '\n'.join(line.strip() for line in text.splitlines())
     census = CATALOGUE['audit'](SYNTAX['DEFAULT'])
     if census['errors']:
@@ -186,7 +219,7 @@ def audit(text, strict=False, strict_grammars=False):
     syntax = SYNTAX['reconcile_syntax'](census, text)
     if syntax['errors']:
         return dict(errors=syntax['errors'])
-    return reconcile(syntax['units'], text, strict, census['cases'], strict_grammars)
+    return reconcile(syntax['units'], text, strict, census['cases'], strict_grammars, strict_typing)
 
 
 def write_tsv(report, output):
@@ -200,6 +233,23 @@ def write_tsv(report, output):
                   for k, d in r['inputs'].items()}
         table.writerow(dict(r, **r['profiles'], sideMap=(r['side'] or {}).get('requiredMap'),
                             inputs=_json(inputs), certificateNeeds=_json(r['certificateNeeds'])))
+
+
+def write_typing(report, output):
+    """One row per required document, regardless of shared premise use."""
+    columns = ('id', 'syntax', 'role', 'status', 'typed', 'covered', 'compatible',
+               'consistentDeclarations', 'iri')
+    table = csv.DictWriter(output, fieldnames=columns, delimiter='\t', lineterminator='\n')
+    table.writeheader()
+    documents = {}
+    for r in report['readings']:
+        for role, d in r['inputs'].items():
+            documents[r['id'], r['iri'], r['syntax'], role] = r['status'], d
+    for (name, iri, form, role), (status, d) in sorted(documents.items()):
+        t = d['typing'] if d else {}
+        table.writerow(dict(id=name, syntax=form, role=role, status=status,
+                            typed=t.get('typed', 'unavailable'), covered=t.get('covered'),
+                            compatible=t.get('compatible'), consistentDeclarations=t.get('consistent'), iri=iri))
 
 
 def write_grammars(report, output):
@@ -220,28 +270,38 @@ def main():
     parser.add_argument('--log', required=True, type=argparse.FileType('r', encoding='utf-8'))
     parser.add_argument('--strict', action='store_true')
     parser.add_argument('--strict-grammars', action='store_true')
+    parser.add_argument('--strict-typing', action='store_true')
     out = parser.add_mutually_exclusive_group()
     out.add_argument('--json', action='store_true')
     out.add_argument('--tsv', action='store_true')
     out.add_argument('--grammar-tsv', action='store_true')
+    out.add_argument('--typing-tsv', action='store_true')
     args = parser.parse_args()
     try:
-        report = audit(args.log.read(), args.strict, args.strict_grammars)
+        report = audit(args.log.read(), args.strict, args.strict_grammars, args.strict_typing)
     except (OSError, ValueError, KeyError, ET.ParseError) as exc:
         report = dict(errors=[str(exc)])
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
-    elif args.tsv or args.grammar_tsv:
+    elif args.tsv or args.grammar_tsv or args.typing_tsv:
         if not report['errors']:
-            writer = write_tsv if args.tsv else write_grammars
-            writer(report, sys.stdout)
+            if args.typing_tsv:
+                write_typing(report, sys.stdout)
+            elif args.grammar_tsv:
+                write_grammars(report, sys.stdout)
+            else:
+                write_tsv(report, sys.stdout)
     elif 'all' in report:
         print('OWL 2 Direct DL logical readings on the joint map. No conformance claim.')
         print('Input roles', report['documents'])
+        print('§5.8 typing and declaration checks by document', report['typing'])
         for group, s in [('all', report['all']), ('Approved', report['approved']), *report['bySyntax'].items()]:
             print(f"{group} | {s['credited']}/{s['total']} supported with scope checked | {s['scope']}")
             if group not in FORMS:
                 print(f"{group} | {s['anyNormative']}/{s['tasks']} any form, {s['allNormative']}/{s['tasks']} every form")
+            t = s['typing']
+            print(f"{group} | mandatory typing {t['everyForm']}/{s['tasks']} tasks in every form, "
+                  f"{t['withGrammarAndLabel']} also supported with scope under grammar laws")
             g = s['grammars']
             print(f"{group} | with XML and XSD grammar laws {g['credited']}/{g['total']} pairs, "
                   f"{g['allNormative']}/{g['tasks']} tasks in every form")

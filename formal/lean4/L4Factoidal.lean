@@ -202,6 +202,8 @@ import L4Factoidal.OWL.PatternCheckTests
 import L4Factoidal.OWL.PatternScopeTests
 import L4Factoidal.OWL.DatatypeCheck
 import L4Factoidal.OWL.EntityTypingTests
+import L4Factoidal.OWL.TypingCheckTests
+import L4Factoidal.OWL.TypingKeyExample
 import L4Factoidal.OWL.GlobalAnonymousTests
 import L4Factoidal.OWL.GlobalDatatypeTests
 import L4Factoidal.OWL.GlobalHierarchyTests
@@ -949,6 +951,10 @@ import L4Factoidal.OWL.MembershipCheckTests
 import L4Factoidal.OWL.MappingListTypeFailureTests
 import L4Factoidal.OWL.MappingListHeaderTests
 import L4Factoidal.OWL.MappingInputFailureTests
+import L4Factoidal.OWL.MappingFailureCheckTests
+import L4Factoidal.OWL.MappingHeaderExamples
+import L4Factoidal.OWL.MappingTaskCheckTests
+import L4Factoidal.OWL.MappingImportFailureTests
 import L4Factoidal.OWL.Conformance2004Tests
 import L4Factoidal.OWL.FiniteEdgeProposalTests
 import L4Factoidal.OWL.RdfCompatible2004Tests
@@ -972,6 +978,7 @@ import L4Factoidal.OWL.MappingHeaderFailureTests
 import L4Factoidal.OWL.SuccessorPathCheckTests
 import L4Factoidal.OWL.StringDisjointCheckTests
 import L4Factoidal.OWL.ToolConformanceTests
+import L4Factoidal.OWL.CheckerContractTests
 import L4Factoidal.OWL.SuccessorCheckTests
 import L4Factoidal.OWL.FiniteVerificationTests
 import L4Factoidal.OWL.ImpliedClashTests

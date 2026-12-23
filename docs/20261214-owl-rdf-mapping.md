@@ -211,11 +211,12 @@ Three cases have only a candidate among these two readers.
 |---|---|
 | `owl2-rl-anonymous-individual` | A blank node is typed as `owl:NamedIndividual`. Table 16 requires an IRI for this declaration. |
 | `RoleChainViolationLumen` | There is a separate `owl:ObjectProperty` type triple on an anonymous inverse property. Table 11 consumes the inverse edge. It does not consume that type triple. |
-| `WebOnt-oneOf-004` | Seven list cells with literal first members have explicit `rdf:List` types. Our reading of the last row of Table 5 follows §1, where `y` denotes an IRI or blank node. The literal cells keep their type triples. |
+| `WebOnt-oneOf-004` | Seven list cells with literal first members have explicit `rdf:List` types. The original reading of the last row of Table 5 restricts `y` to IRIs or blank nodes. The literal cells keep their type triples. |
 
-The last case deserves standards review given the stated OWL 1
-compatibility goal. The definition and the executable check keep
-the distinction between a node variable and a literal variable.
+Section 1 defines `x` and `xlt` but leaves the sort of `y` implicit.
+The [comparison of Table 5 readings](20261222-owl-mapping-readings.md)
+also checks the broader interpretation against the OWL 1 translation
+of a sequence of literals.
 
 The diagnostic reader’s 304 refusals include one RDF/XML parse failure, 277 absent or ambiguous
 headers, 14 documents needing import or include resolution and

@@ -175,6 +175,48 @@ def _readings(cases, rdf, fs, errors):
     return units, disagreements
 
 
+def _blocked_inputs(findings, rdf, alt, fs, cases):
+    """One task per row, even when both required documents are blocked.
+
+    reconcile_inputs has already cross-checked each role against the family
+    stream. Keep the alternative mapping and Functional answers separate.
+    """
+    required = {k for k, u in rdf.items()
+                if RDF in cases[k[0]]['normativeSyntax'] and not u['mapped']}
+    reasons = {}
+    shared = {}
+    for finding in findings:
+        key = finding['iri'], finding['type']
+        role, why = finding['role'], finding['reason']
+        if (key not in required or role not in _roles(key[1]) or why not in WITNESS['INPUT_REASONS']
+                or finding['id'] != rdf[key]['id'] or role in reasons.get(key, {})):
+            raise ValueError(f'Invalid or duplicate input obstruction for {key} {role}')
+        if shared.setdefault((key[0], role), why) != why:
+            raise ValueError(f'Conflicting reasons for the same document {key[0]} {role}')
+        reasons.setdefault(key, {})[role] = why
+    if required != reasons.keys():
+        raise ValueError(f'Missing input obstructions for {sorted(required - reasons.keys())}')
+    rows = []
+    for key, role_reasons in reasons.items():
+        base, other = rdf[key], alt[key]
+        if any(shared.get((key[0], role)) != role_reasons.get(role) for role in _roles(key[1])):
+            raise ValueError(f'Omitted shared input obstruction for {key}')
+        # Only the literal-cell case has an independently checked
+        # alternative reading. A missing agreement is not a success.
+        changed = other['source'] == 'listReading'
+        if (base['outcome'] != 'unknown'
+                or (changed and role_reasons != {'premise': 'list'})
+                or changed != other['mapped']
+                or (changed and other['outcome'] not in ('correct', 'wrong'))
+                or (not changed and other['source'] != 'unmapped')):
+            raise ValueError(f'Incompatible Table 5 obstruction or reading for {key}')
+        rows.append(dict(id=base['id'], type=key[1], iri=key[0], status=base['status'],
+                         **role_reasons, iriOrBlank='blocked',
+                         anyObject=other['outcome'] if changed else 'blocked',
+                         functional=fs.get(key, {}).get('outcome')))
+    return sorted(rows, key=lambda row: (row['id'], row['iri'], row['type']))
+
+
 def reconcile_syntax(census, log_text, directory=DEFAULT, strict=False, input_log=None):
     text = '\n'.join(line.strip() for line in log_text.splitlines())
     witness = WITNESS['reconcile_witness'](census, text, directory, input_log=input_log)
@@ -200,6 +242,7 @@ def reconcile_syntax(census, log_text, directory=DEFAULT, strict=False, input_lo
                 if row['source'] != 'listReading' and row != dict(
                         rdf[key], source=row['source'], table5First='anyObject'):
                     raise ValueError(f'Changed answer without a separate Table 5 check for {key}')
+            blocked = _blocked_inputs(witness['inputFindings'], rdf, alt, fs, cases)
     except ValueError as exc:
         return dict(errors=[str(exc)])
     required = {}
@@ -233,7 +276,7 @@ def reconcile_syntax(census, log_text, directory=DEFAULT, strict=False, input_lo
         # Never pool certificates across the two readings of the same RDF/XML input.
         rows, conflicts = _readings(cases, alt, fs, errors)
         report['table5Alternative'] = dict(
-            table5First=alternative['table5First'], units=rows,
+            table5First=alternative['table5First'], units=rows, blockedInputs=blocked,
             all=_coverage(rows), approved=_coverage([u for u in rows if u['status'] == 'Approved']),
             disagreements=conflicts)
         if strict and any(u['allNormative'] != 'correct' for u in rows):
@@ -355,6 +398,14 @@ def write_table5(alternative, output):
                             functional=fs.get('outcome'), functionalMap=fs.get('requiredMap')))
 
 
+def write_blocked(alternative, output):
+    columns = ('id', 'type', 'status', 'premise', 'conclusion', 'nonConclusion',
+               'iriOrBlank', 'anyObject', 'functional', 'iri')
+    table = csv.DictWriter(output, fieldnames=columns, delimiter='\t', lineterminator='\n')
+    table.writeheader()
+    table.writerows(alternative['blockedInputs'])
+
+
 def _print_coverage(summary, heading):
     views = [('rdfXml', 'normative RDF/XML'), ('functional', 'normative Functional Syntax'),
              ('rdfFirst', 'RDF/XML where normative'), ('anyNormative', 'at least one form'),
@@ -375,14 +426,16 @@ def main():
     output.add_argument('--tsv', action='store_true', help='write the reviewed document comparisons')
     output.add_argument('--table5-tsv', action='store_true',
                         help='write per-task normative coverage under anyObject (requires --input-log)')
+    output.add_argument('--blocked-tsv', action='store_true',
+                        help='write task and role obstructions for Direct DL RDF/XML (requires --input-log)')
     output.add_argument('--validity-tsv', action='store_true', help='write the §3.1.2 entailment side conditions')
     parser.add_argument('--validity', action='store_true', help='audit both consistency obligations on entailment tests')
     parser.add_argument('--strict', action='store_true', help='require every normative answer to match')
     parser.add_argument('--min-equivalent', type=int, default=0,
                         help='minimum paired tasks with equivalent axiom sets for every required input')
     args = parser.parse_args()
-    if args.table5_tsv and args.input_log is None:
-        parser.error('--table5-tsv requires --input-log')
+    if (args.table5_tsv or args.blocked_tsv) and args.input_log is None:
+        parser.error('the Table 5 and blocked input tables require --input-log')
     try:
         text = '\n'.join(l.strip() for l in args.log.read().splitlines())
         report = reconcile_syntax(CATALOGUE['audit'](DEFAULT), text, strict=args.strict, input_log=args.input_log)
@@ -401,7 +454,10 @@ def main():
     if args.json:
         print(json.dumps(report, sort_keys=True, indent=2))
     else:
-        if args.table5_tsv:
+        if args.blocked_tsv:
+            if not report['errors']:
+                write_blocked(report['table5Alternative'], sys.stdout)
+        elif args.table5_tsv:
             if not report['errors']:
                 write_table5(report['table5Alternative'], sys.stdout)
         elif args.tsv and not report['errors']:

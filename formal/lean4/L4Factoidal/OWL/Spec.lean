@@ -6,6 +6,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * StructuralArity checks multiplicities at every structural node.
 * DLImports combines source, typing and global restrictions for each
   resolved imports closure. See Struct.DL.Family.Conditions.
+* TypingExtension characterises exactly when adding declarations
+  suffices for §5.8.1, independently of the remaining DL conditions.
 * DirectSemantics interprets structural objects over arbitrary domains.
 * DirectTestInputs relates normative test documents to reasoning tasks.
 * DirectConsistencyReduction relates consistency tests to entailment
@@ -229,6 +231,10 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   MappingConformance specifies RDF/XML document and checker input
   classes by quantifying over mapped families. MappingInputFailure
   relates failed population to input classes and mandatory errors.
+  MappingTaskDomain applies syntax and population failures to required
+  roles. MappingImportFailure propagates CP 2 failures through the
+  imports closure. MappingCheckerDomain relates the Direct DL task
+  conditions to the behaviour of a checker.
   MappingNamed proves when a residual graph needs no expression steps.
 * ProfileMaximum distinguishes the grammar positions for maximum
   cardinalities in EL, QL and RL, independently of consistency.
@@ -247,6 +253,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   classes relative to OWL 1 syntax, interpretation and retrieval data.
   RdfCompatible2004 separates the additional Full and DL conditions,
   including two conflicts in the printed RDF-compatible DL tables.
+* CheckerContract separates soundness, recommendations, termination
+  and completeness across both OWL 2 editions and all checker classes.
 * ToolConformance covers publication, XSD references and recommendations
   for query answer sets. DirectQueryAnswers relates substitution to the
   model theory with a fixed answer tuple across all interpretations.
@@ -263,6 +271,7 @@ parser, document representation, proof search, API or test scorer.
 import L4Factoidal.OWL.StructuralSpec
 import L4Factoidal.OWL.StructuralArity
 import L4Factoidal.OWL.DLImports
+import L4Factoidal.OWL.TypingExtension
 import L4Factoidal.OWL.DirectSemantics
 import L4Factoidal.OWL.DirectConsequences
 import L4Factoidal.OWL.DirectBooleanClasses
@@ -426,6 +435,10 @@ import L4Factoidal.OWL.MappingFirstStandalone
 import L4Factoidal.OWL.MappingFirstConformance
 import L4Factoidal.OWL.MappingFirstDL
 import L4Factoidal.OWL.MappingFirstTasks
+import L4Factoidal.OWL.MappingTaskDomain
+import L4Factoidal.OWL.MappingImportFailure
+import L4Factoidal.OWL.CheckerContract
+import L4Factoidal.OWL.MappingCheckerDomain
 import L4Factoidal.OWL.DataEnumerationDL
 import L4Factoidal.OWL.MappingSimpleBody
 import L4Factoidal.OWL.MappingFamilySemantics

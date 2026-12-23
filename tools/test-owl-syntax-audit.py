@@ -57,11 +57,60 @@ class Syntax(unittest.TestCase):
 
     def alternative(self):
         # e changes under Table 5. c has only a Functional reading.
+        next(u for u in self.rdf if u['iri'] == 'e')['mapped'] = False
         rows = [dict(u, table5First='anyObject', source='noNormativeRdfXml' if u['iri'] == 'c'
                      else 'agreement' if u['mapped'] else 'unmapped') for u in reversed(self.rdf)]
         rows[0].update(source='listReading', mapped=True, outcome='correct', requiredMap='joint')
         self.witness['table5Alternative'] = dict(table5First='anyObject', units=rows)
+        self.witness['inputFindings'] = [
+            dict(iri='b', id='B', type=NEG, role='nonConclusion', reason='assignment'),
+            dict(iri='e', id='E', type=CONS, role='premise', reason='list')]
         return rows
+
+    def test_blocked_inputs_use_roles_and_keep_syntax_results_separate(self):
+        self.alternative()
+        self.witness['inputFindings'].append(
+            dict(iri='b', id='B', type=NEG, role='premise', reason='missingHeader'))
+        report = audit['reconcile_syntax'](self.census, self.log(), input_log=[])
+        self.assertFalse(report['errors'])
+        output = io.StringIO()
+        audit['write_blocked'](report['table5Alternative'], output)
+        b, e = list(csv.DictReader(io.StringIO(output.getvalue()), delimiter='\t'))
+        self.assertEqual((b['iri'], b['premise'], b['conclusion'], b['nonConclusion']),
+                         ('b', 'missingHeader', '', 'assignment'))
+        self.assertEqual((b['iriOrBlank'], b['anyObject'], b['functional']),
+                         ('blocked', 'blocked', 'correct'))
+        self.assertEqual((e['iri'], e['iriOrBlank'], e['anyObject'], e['functional']),
+                         ('e', 'blocked', 'correct', ''))
+
+    def test_blocked_inputs_reject_bad_transfer_and_unsupported_roles(self):
+        def review():
+            return audit['reconcile_syntax'](self.census, self.log(), input_log=[])
+
+        for change in [dict(role='conclusion'), dict(reason='listNoSequence'),
+                       dict(iri='c', id='C'), dict(reason='unknown')]:
+            self.alternative()
+            self.witness['inputFindings'][1].update(change)
+            self.assertTrue(review()['errors'], change)
+        self.alternative()
+        self.witness['inputFindings'].pop()
+        self.assertTrue(review()['errors'])
+        self.alternative()
+        self.witness['inputFindings'] *= 2
+        self.assertTrue(review()['errors'])
+
+    def test_blocked_tsv_fails_closed(self):
+        self.alternative()
+        args = ['audit', '--log', '-', '--input-log', 'input', '--blocked-tsv']
+        for extra, code in [([], 0), (['--strict'], 1)]:
+            with patch('sys.argv', args + extra), patch('sys.stdin', io.StringIO(self.log())), \
+                    patch('builtins.open', return_value=io.StringIO()), patch('sys.stderr', io.StringIO()), \
+                    patch('sys.stdout', io.StringIO()) as out:
+                self.assertEqual(audit['main'](), code)
+                self.assertEqual(len(out.getvalue().splitlines()), 0 if code else 3)
+        with patch('sys.argv', ['audit', '--log', '-', '--blocked-tsv']), \
+                patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit):
+            audit['main']()
 
     def test_separate_table5_counts(self):
         self.alternative()

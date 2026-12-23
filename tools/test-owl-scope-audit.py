@@ -19,10 +19,15 @@ def unit(task=CONS, form=FS, outcome='correct', required='arbitrary', mapped=Tru
                 functional=result if form == FS else None)
 
 
-def record(needs=(), bad=(), role='premise', form=FS, count=1, grammar=None):
+def typing(covered=True, compatible=True, consistent=True):
+    return dict(typed=covered and compatible, covered=covered, compatible=compatible, consistent=consistent)
+
+
+def record(needs=(), bad=(), role='premise', form=FS, count=1, grammar=None, checks=None):
     if grammar is None:
         grammar = all(n == 'patterns' for n in needs)
-    reading = None if count is None else dict(axioms=count, requires=list(needs), rejectedXml=list(bad), grammar=grammar)
+    reading = None if count is None else dict(
+        axioms=count, requires=list(needs), rejectedXml=list(bad), grammar=grammar, typing=typing() if checks is None else checks)
     return 'DIRECT-SCOPE ' + json.dumps(dict(iri='x', syntax=form, role=role, reading=reading))
 
 
@@ -45,6 +50,50 @@ class Scope(unittest.TestCase):
         self.assertFalse(r['errors'])
         self.assertEqual(r['all']['credited'], 2)
         self.assertEqual(r['documents'], {'checked': 2})
+
+    def test_typing_and_logical_scope_are_separate(self):
+        logs = [record(checks=typing(False, False, False)), record(role='conclusion')]
+        units = [unit(), unit(POS)]
+        r = self.check(logs, units, True)
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['credited'], 2)
+        self.assertEqual(r['typing'][FS], dict(total=2, unavailable=0, typed=1, covered=1,
+                                               compatible=1, consistent=1))
+        self.assertTrue(audit['reconcile'](units, '\n'.join(logs), strict_typing=True)['errors'])
+        output = io.StringIO()
+        audit['write_typing'](r, output)
+        rows = list(csv.DictReader(io.StringIO(output.getvalue()), delimiter='\t'))
+        self.assertEqual([(x['role'], x['typed']) for x in rows], [('conclusion', 'True'), ('premise', 'False')])
+
+    def test_untyped_nonconclusion_affects_only_its_own_task(self):
+        counter = 'NONCONCLUSION FUNCTIONAL x L4Factoidal.OWL.StructuralCheck.Evidence.singletonModel -'
+        r = self.check([record(), record(role='nonConclusion', checks=typing(False, True, False)), counter],
+                       [unit(), unit(NEG)])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['typing'], dict(readings=1, everyForm=1, withGrammarAndLabel=1))
+
+    def test_optional_declarations(self):
+        r = audit['reconcile']([unit()], record(checks=typing(consistent=False)), strict_typing=True)
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['typing'][FS]['consistent'], 0)
+        # Declaring every property does not resolve an incompatible pair.
+        r = self.check([record(checks=typing(compatible=False))])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['typing'][FS]['consistent'], 1)
+        self.assertEqual(r['typing'][FS]['typed'], 0)
+
+    def test_typing_protocol(self):
+        for bad in (record(checks={}), record(checks=typing(False)), record(checks=typing(1)),
+                    record(checks=dict(typing(), typed=False)), record(count=0, checks=typing(consistent=False)),
+                    record().replace('"typing"', '"wrong"')):
+            self.assertTrue(self.check([bad])['errors'])
+        r = self.check([record(count=None)], [unit(outcome='unknown')])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['typing'][FS]['unavailable'], 1)
+        output = io.StringIO()
+        audit['write_typing'](r, output)
+        row, = csv.DictReader(io.StringIO(output.getvalue()), delimiter='\t')
+        self.assertEqual((row['typed'], row['compatible']), ('unavailable', ''))
 
     def test_missing_or_wrong_role(self):
         for logs in ([], [record(), record()], [record(), record(role='nonConclusion')],

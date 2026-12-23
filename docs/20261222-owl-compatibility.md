@@ -1,5 +1,17 @@
 # OWL compatibility review, 22–23 December 2026
 
+The [checker and typing review](20261223-owl-checker-domain.md)
+separates the answer, the availability of a mapped input and the
+§5.8 typing constraints on its axiom closure. Both forms of
+`New-Feature-Keys-007` give the same negative entailment result.
+Only its RDF/XML non-conclusion declares the class `Man`.
+[Document decisions](test-results/owl-direct-typing.tsv) and
+[blocked tasks](test-results/owl-direct-blocked.tsv) retain the
+original catalogue labels. Requiring mandatory entity typing alongside
+a supported answer and logical scope under the stated XML and XSD laws
+gives **389/411** tasks in every normative form, including **337/350
+Approved**. Other DL requirements remain open.
+
 [Consistency reduction proofs](20261223-owl-consistency-reduction.md)
 cover the two Direct editions and 2012 RDF-Based Semantics. Using
 the reduction does not create an additional catalogue result.
@@ -8,8 +20,8 @@ The [Direct DL replay](20261222-owl-direct-coverage.md)
 matches 364 of 411 tasks on RDF/XML, 398 using at least one normative
 syntax and 390 using every normative syntax. The strict checks still
 fail. All 317 mapped Approved RDF/XML tasks match. Across all statuses
-26 tasks have no normative RDF/XML. The mapping fragment excludes
-17 further premises and three goals. One Extracredit case,
+26 tasks have no normative RDF/XML. Syntax or mapping conditions block
+20 further tasks across 18 documents. One Extracredit case,
 `WebOnt-description-logic-909`, disagrees.
 The [comparison of Table 5 readings](20261222-owl-mapping-readings.md)
 finds one premise where the sort of the first object matters. Under

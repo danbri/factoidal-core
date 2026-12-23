@@ -11,52 +11,39 @@ import Harness.OwlScopedReview
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.OWL.JointFragmentsTests
 import L4Factoidal.JSON.Serialize
-import L4Factoidal.OWL.MappingHeaderFailureCheck
-import L4Factoidal.OWL.MappingAssignmentFailureCheck
-import L4Factoidal.OWL.MappingSimpleBodyCheck
-import L4Factoidal.OWL.MappingListFailureCheck
-import L4Factoidal.OWL.MappingListTypeFailureCheck
-import L4Factoidal.OWL.MappingFirstFamilyCheck
-import L4Factoidal.RDF.XmlPropertyCheck
+import L4Factoidal.OWL.MappingTaskCheck
 
 namespace OwlHeaderReview
-open L4Factoidal.RDF L4Factoidal.OWL Mapping.HeaderFailureCheck
+open L4Factoidal.RDF L4Factoidal.OWL Mapping.TaskCheck
 
-private inductive Result where
-  | syntax (message : String)
-  | missing
-  | noUnique
-  | directImport (target : WfIri)
-  | body (reason : String)
-  | noFinding
+private def reason : Obstruction → String
+  | .syntax => "syntax"
+  | .mapping .missingHeader => "missingHeader"
+  | .mapping .ambiguousHeader => "ambiguousHeader"
+  | .mapping (.importHeader _) => "importHeader"
+  | .mapping .assignment => "assignment"
+  | .mapping .blankNode => "blankNode"
+  | .mapping .listNoSequence => "listNoSequence"
+  | .mapping .list => "list"
 
-private def bodyFinding (xs : List Triple) : Option String := Id.run do
-  if Mapping.AssignmentFailureCheck.check xs then return some "assignment"
-  if Mapping.SimpleBodyCheck.check xs then return some "blankNode"
-  -- The list-head check alone cannot exclude every mapping.
-  if Mapping.ListTypeFailureCheck.check xs then
-    return some (if Mapping.ListFailure.checkAny xs then "listNoSequence" else "list")
-  return none
-
+/-- FailureCheck uses the same retrieval as canonical parsing,
+including the root, the imported graphs and their blank scopes.
+A syntax rejection is independent of the Table 5 reading. -/
 private def inspect (records : List OwlProbe.ImportDoc) (c : OwlProbe.Case)
-    (role text : String) : Except String (Result × String × Bool) := do
+    (role text : String) : Except String (Option Finding × String × Bool × String) := do
   match OwlProbe.parseDoc role c.iri text with
   | .error e =>
-    if !XmlPropertyCheck.rejects text then throw ("uncertified syntax failure " ++ e)
-    return (.syntax e,"syntax",false)
+    let some f := Mapping.TaskCheck.inspect (.xml text) | throw ("uncertified syntax failure " ++ e)
+    return (some f,"syntax",false,e)
   | .ok xs =>
     let family ← OwlFamilyInputs.prepare records c xs
     let route := if OwlFamilyInputs.importsGraph xs then "imports" else "standalone"
-    let fetch := family.retrieval.load
-    let g := family.root
-    if blocked fetch g then
-      return ((if headerless g then .missing else .noUnique),route,family.agrees)
-    if OwlFamilyInputs.importsGraph xs then
-      if let some i := blockedImport fetch g then return (.directImport i,route,family.agrees)
-    if let some reason := bodyFinding xs then
-      if bodyFinding (xs.reverse ++ xs) != some reason then throw "Order or duplication affected result"
-      return (.body reason,route,family.agrees)
-    return (.noFinding,route,family.agrees)
+    let finding := Mapping.TaskCheck.inspect (.graphs family.documents family.start)
+    if finding.isSome then
+      let again ← OwlFamilyInputs.prepare records c (xs.reverse ++ xs)
+      unless Mapping.TaskCheck.inspect (.graphs again.documents again.start) == finding do
+        throw "Order or duplication affected the finding"
+    return (finding,route,family.agrees,"")
 
 /-- Compare the actual readings with independent structural examples.
 Identifiers select fixtures only in this regression test. Neither
@@ -110,7 +97,7 @@ private def review : IO Unit := do
       if used.isEmpty then continue
       let some text := source | throw (IO.userError s!"Missing {c.id} {role}")
       inputs := inputs + 1
-      let (result,route,agree) ← match inspect catalogue.imports c role text with
+      let (result,route,agree,detail) ← match inspect catalogue.imports c role text with
         | .ok r => pure r
         | .error e => throw (IO.userError s!"{c.id} {role} {e}")
       let family : L4Factoidal.JSON.Json := .object [
@@ -118,44 +105,40 @@ private def review : IO Unit := do
         ("route",.string route), ("agreement",.bool agree)]
       IO.println s!"TABLE5-FAMILY {family.toString}"
       if agree then agreement := agreement + 1
-      else if let .syntax _ := result then pure ()
+      else if route == "syntax" then pure ()
       else
         exceptions := (c.id,role) :: exceptions
         for task in used do
           let row : L4Factoidal.JSON.Json := .object [
             ("iri",.string c.iri), ("id",.string c.id), ("type",.string task.tag), ("role",.string role)]
           IO.println s!"TABLE5-REVIEW {row.toString}"
-      let some reason := (match result with
-        | .syntax _ => some "syntax"
-        | .missing => some "missingHeader"
-        | .noUnique => some "ambiguousHeader"
-        | .directImport _ => some "importHeader"
-        | .body kind => some kind
-        | .noFinding => none) | continue
+      let some finding := result | continue
+      unless finding.both == (route == "syntax" || agree) do
+        throw (IO.userError s!"Wrong scope of obstruction for {c.id} {role}")
+      let reason := reason finding.why
       for task in used do
         let row : L4Factoidal.JSON.Json := .object [
           ("iri",.string c.iri), ("id",.string c.id), ("type",.string task.tag),
           ("role",.string role), ("reason",.string reason)]
         IO.println s!"UNMAPPED-INPUT {row.toString}"
-      match result with
-      | .body _ =>
+      match finding.why with
+      | .syntax =>
+        parseErrors := parseErrors + 1
+        IO.println s!"SYNTAX {c.id} {role} {detail}"
+        continue
+      | .mapping .missingHeader =>
+        missing := missing + 1
+        IO.println s!"HEADER {c.id} {role} missing ontology type"
+      | .mapping .ambiguousHeader =>
+        nonUnique := nonUnique + 1
+        IO.println s!"HEADER {c.id} {role} no unique Table 4 match"
+      | .mapping (.importHeader target) =>
+        imports := imports + 1
+        IO.println s!"HEADER {c.id} {role} blocked import {target.val}"
+      | .mapping _ =>
         bodies := bodies + 1
         bodyTasks := (used.map fun t => (c.iri,t.tag)) ++ bodyTasks
         continue
-      | .noFinding => continue
-      | .syntax why =>
-        parseErrors := parseErrors + 1
-        IO.println s!"SYNTAX {c.id} {role} {why}"
-        continue
-      | .missing =>
-        missing := missing + 1
-        IO.println s!"HEADER {c.id} {role} missing ontology type"
-      | .noUnique =>
-        nonUnique := nonUnique + 1
-        IO.println s!"HEADER {c.id} {role} no unique Table 4 match"
-      | .directImport target =>
-        imports := imports + 1
-        IO.println s!"HEADER {c.id} {role} blocked import {target.val}"
       affected := (used.map fun t => (c.iri,t.tag)) ++ affected
   let count := affected.eraseDups.length
   let failures := missing + nonUnique + imports

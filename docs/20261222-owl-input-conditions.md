@@ -13,6 +13,14 @@ The XML parser and its interpretation of base IRIs, literals and blank
 node scope remain trusted. The mapping theorems begin at a set of triples.
 A test label supplies neither a missing declaration nor a parsing rule.
 
+The [checker review](20261223-owl-checker-domain.md) relates each
+[blocked document role](test-results/owl-direct-blocked.tsv) to its
+reasoning task. `MappingTaskCheck.task` requires a faithful observation
+of the corresponding source and coverage of the chosen Table 5 reading.
+`MappingImportFailure` covers forced imports at arbitrary depth, subject
+to the header and inclusion conditions at each step. A cycle alone
+and a bad header outside the imports closure are insufficient.
+
 ## All unavailable normative RDF/XML inputs
 
 [OwlHeaderReview](../formal/lean4/Harness/OwlHeaderReview.lean) checks

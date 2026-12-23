@@ -1,6 +1,12 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **327 independent modules**.
+The current inventory has **332 independent modules**.
+The [OWL checker and typing proofs](20261223-owl-checker-domain.md)
+add `CheckerContract`, `MappingTaskDomain`, `MappingCheckerDomain`,
+`MappingImportFailure` and `TypingExtension`. They quantify over
+possible runs, retrievals and axiom sets. The decision procedures
+for finite inputs and the catalogue replays are separate clients.
+
 [IdentityBounds](20261223-owl-unit-models.md) characterises
 cardinality restrictions over the identity relation.
 [RestrictionComprehension](20261222-owl-comprehension-scope.md#table-84-alone)
@@ -117,7 +123,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 491 registered modules, including 45 clients
+The source check reports 496 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

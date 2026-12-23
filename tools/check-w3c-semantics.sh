@@ -115,6 +115,8 @@ targets=(
   L4Factoidal.OWL.PatternScopeTests
   L4Factoidal.OWL.DatatypeCheck
   L4Factoidal.OWL.EntityTypingTests
+  L4Factoidal.OWL.TypingCheckTests
+  L4Factoidal.OWL.TypingKeyExample
   L4Factoidal.OWL.GlobalAnonymousTests
   L4Factoidal.OWL.GlobalDatatypeTests
   L4Factoidal.OWL.GlobalHierarchyTests
@@ -167,6 +169,10 @@ targets=(
   L4Factoidal.OWL.MappingListTypeFailureTests
   L4Factoidal.OWL.MappingListHeaderTests
   L4Factoidal.OWL.MappingInputFailureTests
+  L4Factoidal.OWL.MappingFailureCheckTests
+  L4Factoidal.OWL.MappingHeaderExamples
+  L4Factoidal.OWL.MappingTaskCheckTests
+  L4Factoidal.OWL.MappingImportFailureTests
   L4Factoidal.OWL.Conformance2004Tests
   L4Factoidal.OWL.FiniteEdgeProposalTests
   L4Factoidal.OWL.RdfCompatible2004Tests
@@ -191,6 +197,7 @@ targets=(
   L4Factoidal.OWL.SuccessorPathCheckTests
   L4Factoidal.OWL.StringDisjointCheckTests
   L4Factoidal.OWL.ToolConformanceTests
+  L4Factoidal.OWL.CheckerContractTests
   L4Factoidal.OWL.SuccessorCheckTests
   L4Factoidal.OWL.FiniteVerificationTests
   L4Factoidal.OWL.ImpliedClashTests
@@ -521,6 +528,9 @@ printf '%s\n' "$structural" "$mapping" |
 printf '%s\n' "$structural" "$mapping" |
   python3 ../../tools/owl-syntax-audit.py --log - --input-log <(printf '%s\n' "$inputs") --table5-tsv |
   diff -u ../../docs/test-results/owl-direct-table5-syntax.tsv -
+printf '%s\n' "$structural" "$mapping" |
+  python3 ../../tools/owl-syntax-audit.py --log - --input-log <(printf '%s\n' "$inputs") --blocked-tsv |
+  diff -u ../../docs/test-results/owl-direct-blocked.tsv -
 python3 ../../tools/test-owl-syntax-audit.py
 
 # Account for every required logical input and every remaining lexical
@@ -533,6 +543,10 @@ printf '%s\n' "$structural" "$mapping" |
 printf '%s\n' "$structural" "$mapping" |
   python3 ../../tools/owl-scope-audit.py --log - --grammar-tsv |
   diff -u ../../docs/test-results/owl-direct-grammars.tsv -
+# A semantic answer on an axiom set does not establish DL typing.
+printf '%s\n' "$structural" "$mapping" |
+  python3 ../../tools/owl-scope-audit.py --log - --typing-tsv |
+  diff -u ../../docs/test-results/owl-direct-typing.tsv -
 python3 ../../tools/test-owl-scope-audit.py
 
 # The runners can exit successfully for a missing manifest or a skipped
