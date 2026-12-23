@@ -41,7 +41,8 @@ private theorem extra {p : Pred} {y a : Node} {q : Pred} {b : Node} {v : Bool} {
     (h : links p y a q b v e) : Rel (hi p) 61 (point y) := by
   rcases h with ⟨rfl,_⟩ | ⟨rfl,rfl⟩ | ⟨rfl,_⟩ | ⟨rfl,_,rfl,_,lit,_⟩
   · exact (by unfold Rel; decide +kernel : ∀ i : Point, Rel (hi 20) 61 i) (point y)
-  · exact (by unfold Rel; decide +kernel : ∀ k : Pred, Rel (hi 23) 61 (pp k)) q
+  · rw [point_prop]
+    exact (by unfold Rel; decide +kernel : ∀ k : Pred, Rel (hi 23) 61 (pp k)) q
   · exact (by unfold Rel; decide +kernel : ∀ i : Point, Rel (hi 21) 61 i) (point y)
   · exact (by unfold Mem Rel; decide +kernel :
       ∀ i : Point, Mem (ext 2) i → Rel (hi 22) 61 i) (point y) lit

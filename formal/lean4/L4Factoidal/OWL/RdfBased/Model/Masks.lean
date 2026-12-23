@@ -7,10 +7,21 @@ import L4Factoidal.OWL.RdfBased.Model.BitRelation
 
 namespace L4Factoidal.OWL.RdfBased.Model
 
-abbrev Pred := Fin 25
+abbrev Pred := Fin 31
 abbrev Kind := Fin 20
 
-def pp (p : Pred) : Point := ⟨p.val,by omega⟩
+/-- The original properties use points 0–24. The additional six
+occupy the fixed points 55–60, leaving all class indices intact. -/
+def pp (p : Pred) : Point :=
+  ⟨if p.val < 25 then p.val else p.val + 30,by split <;> omega⟩
+
+theorem pp_val (p : Pred) : (pp p).val = if p.val < 25 then p.val else p.val + 30 := rfl
+
+theorem pp_injective {p q : Pred} (eq : pp p = pp q) : p = q := by
+  rw [Fin.ext_iff,pp_val,pp_val] at eq
+  apply Fin.ext
+  split at eq <;> split at eq <;> omega
+
 def cc (c : Kind) : Point := ⟨25 + c.val,by omega⟩
 
 def Mem (m : Nat) (x : Point) : Prop := m.testBit x.val = true

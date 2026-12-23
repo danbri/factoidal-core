@@ -25,6 +25,7 @@ private def label : ResourceModels.Method → String
   | .emptyRange => "joint empty property model"
   | .additional => "joint additional model"
   | .restriction => "joint restriction model"
+  | .classList => "joint class list model"
 
 /-- Each method has separate soundness and set invariance theorems.
 For mixed inputs, require existence of a preimage and a result for all
@@ -35,8 +36,9 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
   match goal with
   | none =>
     if resource then
-      if absent then
-        if let some method := ResourceModels.find xs then return .witness (label method)
+      if let some method := ResourceModels.find xs then
+        if method == .classList then return .collection (label method)
+        if absent then return .witness (label method)
     else
       if JointRestrictionCheck.check xs then return .derivation "joint datatype clash" true
       if MaximumCheck.clash xs then return .derivation "joint zero maximum" true
@@ -53,7 +55,9 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
       if SharedValueCheck.consequence xs ys then return .derivation "joint shared value equality" true
     if resource && FirstOmission.check xs ys then
       if resources then
-        if AliasJoint.counter xs ys then return .witness "joint countermodel"
+        if AliasJoint.counter xs ys then
+          if ClassListCheck.check ys then return .witness "joint collection countermodel"
+          return .witness "joint countermodel"
       else if AliasJoint.projectedCounter xs ys then return .witness "joint projected countermodel" true
     if absent && AliasJointData.counter xs ys then
       if resources then return .witness "joint restriction countermodel"

@@ -307,6 +307,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.DisjointModelCheckTests
   L4Factoidal.OWL.RdfBased.EmptyRangeCheckTests
   L4Factoidal.OWL.RdfBased.RestrictionModelCheckTests
+  L4Factoidal.OWL.RdfBased.ClassListCheckTests
   L4Factoidal.OWL.RdfBased.MaximumCheckTests
   L4Factoidal.OWL.RdfBased.InverseMaximumTests
   L4Factoidal.OWL.RdfBased.DistinctMaximumTests

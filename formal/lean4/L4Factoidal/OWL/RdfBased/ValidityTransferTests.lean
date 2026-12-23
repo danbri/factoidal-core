@@ -25,6 +25,26 @@ private def first : Triple := ⟨.bnode "s",rdfFirst,.iri owlThing⟩
 #guard !negative [] [first,bottom]
 #guard !negative [] [link,bottom]
 
+-- A nonempty collection can exist at the same datatype map
+-- where another interpretation has no rdf:first edges.
+private def singleton : List Triple := [first,⟨.bnode "s",rdfRest,.iri rdfNil⟩]
+
+#guard negative [] singleton
+#guard !negative singleton singleton
+#guard !negative [] (bottom :: singleton)
+#guard ResourceModels.find singleton == some .classList
+
+theorem optional_collection {o : JointDatatypes.Options} (pair : Model.Expanded.XmlPair o)
+    (r : Reading) (multiple : Bool) :
+    Rdf2004.ValidReading (specification o r) multiple .negative
+      (· = graph2004 [] (by decide +kernel))
+      (· = graph2004 singleton (by decide +kernel)) :=
+  Rdf2004.valid_negative_iff.mpr
+    ⟨AliasJoint.nonentailment pair _ r multiple _ _ (by decide +kernel),
+     ClassListCheck.consistent pair _ r multiple _ (by decide +kernel)⟩
+
+#print axioms optional_collection
+
 private def c : WfIri := ⟨"urn:example:C",rfl⟩
 private def d : WfIri := ⟨"urn:example:D",rfl⟩
 private def classes (q : WfIri) : List Triple :=

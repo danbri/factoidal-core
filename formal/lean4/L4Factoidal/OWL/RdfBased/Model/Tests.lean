@@ -66,6 +66,20 @@ example (multiple : Bool) :
       ∀ n, icext model (g n) (model.iIri owlNegativePropertyAssertion) :=
   (tables multiple).negative_infinite
 
+/-- In this model the new properties have the candidate first and
+rest pairs of a singleton list, while the standard list vocabulary
+still admits only the empty sequence. -/
+theorem collection_control :
+    model.iext (prop 25) (cls 14) (cls 4) ∧
+    model.iext (prop 26) (cls 14) nil ∧
+    ¬ SeqIs model (cls 14) [cls 4] := by
+  refine ⟨?_,?_,fun h => List.cons_ne_nil _ _ (only_nil h).2⟩
+  all_goals
+    rw [prop_edge,ordinary (by decide)]
+    unfold Rel
+    decide +kernel
+
+#print axioms collection_control
 #print axioms bare_consistent
 #print axioms entails_string_iff
 #print axioms no_self_difference

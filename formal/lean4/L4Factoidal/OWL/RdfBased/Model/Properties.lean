@@ -132,8 +132,7 @@ private theorem chain_nil (p : Node) :
   have shape : ∀ i : Point, Mem (ext 13) i ↔ i = pp 11 ∨ i = pp 13 := by
     unfold Mem
     decide +kernel
-  have pin (k : Pred) : point p = pp k ↔ p = prop k :=
-    point_eq_fixed (i := ⟨k.val,by omega⟩)
+  have pin := point_eq_prop p
   unfold member
   rw [shape,pin,pin]
 

@@ -484,7 +484,9 @@ def _certificates():
 # expected answer. A projected method requires a matching diagnostic
 # in the resource-only replay. Other methods require resource inputs.
 JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint model',
-                         'joint empty property model', 'joint additional model', 'joint restriction model'}
+                         'joint empty property model', 'joint additional model', 'joint restriction model',
+                         'joint class list model'}
+JOINT_WITH_GOAL_MODEL = {'joint distinct classes', 'joint collection countermodel'}
 JOINT_PROJECTED_MODELS = {'joint literal model'}
 JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel'}
 JOINT_PROJECTED_CLASHES = {'joint datatype clash', 'joint zero maximum', 'joint distinct fillers',
@@ -517,7 +519,7 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
     if joint:
         allowed['ConsistencyTest'] = JOINT_RESOURCE_MODELS | JOINT_PROJECTED_MODELS
         allowed['NegativeEntailmentTest'].update(
-            {'joint restriction countermodel', 'joint distinct classes'} | JOINT_PROJECTED_COUNTERS)
+            {'joint restriction countermodel'} | JOINT_WITH_GOAL_MODEL | JOINT_PROJECTED_COUNTERS)
         allowed['InconsistencyTest'] = JOINT_PROJECTED_CLASHES
         allowed['PositiveEntailmentTest'] = JOINT_PROJECTED_ENTAILMENTS | {'joint range'}
         contrary = {
@@ -632,13 +634,12 @@ def reconcile_rdf_combined(census, rule_table, joint_table):
     report['rdfPositive'] = dict(all=paired(set(left)), approved=paired(approved))
 
     # §3.1.2.2 requires a separate model of the non-conclusion.
-    # Only the distinct classes route explicitly checks this side
-    # condition in the joint replay. Other countermodels still count
-    # as answers to the non-entailment question.
+    # The two methods in JOINT_WITH_GOAL_MODEL check this condition
+    # in the joint replay. A countermodel alone answers non-entailment.
     def negative(keys):
         matches = {k for k in keys if k[1] == 'NegativeEntailmentTest' and
                    right[k]['outcome'] == 'joint'}
-        checked = {k for k in matches if right[k]['evidence'] == 'joint distinct classes'}
+        checked = {k for k in matches if right[k]['evidence'] in JOINT_WITH_GOAL_MODEL}
         return dict(matches=len(matches), withConclusionModel=len(checked),
                     unpaired=len(matches) - len(checked))
 

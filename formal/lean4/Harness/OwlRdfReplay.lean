@@ -44,17 +44,19 @@ and a witness proves consistency. With a goal they prove entailment
 and non-entailment respectively. -/
 inductive Evidence
   | derivation (method : String) (projected : Bool := false)
+  | collection (method : String)
   | witness (method : String) (projected : Bool := false)
   deriving DecidableEq
 
 def Evidence.method : Evidence → String
-  | .derivation s _ | .witness s _ => s
+  | .derivation s _ | .witness s _ | .collection s => s
 
 def Evidence.projected : Evidence → Bool
   | .derivation _ b | .witness _ b => b
+  | .collection _ => false
 
 def Evidence.isWitness : Evidence → Bool
-  | .witness .. => true
+  | .witness .. | .collection .. => true
   | .derivation .. => false
 
 def Evidence.accepts (e : Evidence) (kind : String) : Bool :=
@@ -116,10 +118,16 @@ def replay (scope : Scope)
       if (scope == .rules && evidence.isWitness) ||
           (scope == .exampleMap && !evidence.isWitness) then
         throw (IO.userError s!"Wrong proof method for {c.id}")
-      -- Each example can also be used with the conditional
-      -- AliasReduction lemmas when its absolute IRIs are admitted.
-      if evidence.isWitness && !xs.all FirstOmission.absent then
-        throw (IO.userError s!"Model premise uses rdf:first for {c.id}")
+      -- Only the collection interpretation witnesses a premise with
+      -- rdf:first. The other model paths still require its absence.
+      match evidence with
+      | .collection _ =>
+        unless scope == .jointMap && goal.isNone && xs.any (fun t => t.p == L4Factoidal.OWL.RL.rdfFirst) do
+          throw (IO.userError s!"Wrong collection witness scope for {c.id}")
+      | .witness .. =>
+        unless xs.all FirstOmission.absent do
+          throw (IO.userError s!"Model premise uses rdf:first for {c.id}")
+      | .derivation .. => pure ()
       unless check xs.reverse (goal.map List.reverse) == some evidence &&
           check (xs ++ xs) (goal.map fun ys => ys ++ ys) == some evidence do
         throw (IO.userError s!"Presentation changed evidence for {c.id}")
@@ -143,7 +151,7 @@ def replay (scope : Scope)
   let expected := match scope with
     | .rules => bad == 0 && count ≥ 149
     | .exampleMap => bad == 4 && count == 76
-    | .jointMap => bad == 16 && count == 196
+    | .jointMap => bad == 16 && count == 213
   unless total == 699 && expected do
     throw (IO.userError "Review the RDF-Based catalogue and recorded evidence")
 

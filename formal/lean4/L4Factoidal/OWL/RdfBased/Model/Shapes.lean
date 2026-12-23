@@ -11,12 +11,6 @@ namespace L4Factoidal.OWL.RdfBased.Model
 
 /-! ## Relations between properties and classes -/
 
-private theorem as_property {x : Node} (h : member 1 x) : ∃ r, x = prop r := by
-  have bounds : ∀ i : Point, (ext 1).testBit i.val = true → i.val < 25 := by
-    decide +kernel
-  have lt := bounds (point x) h
-  exact ⟨⟨_,lt⟩,point_eq_of_lt (by omega)⟩
-
 private theorem as_class {x : Node} (h : member 0 x) : ∃ c, x = cls c := by
   have bounds : ∀ i : Point, (ext 0).testBit i.val = true → 25 ≤ i.val ∧ i.val < 45 := by
     decide +kernel
@@ -38,13 +32,13 @@ private theorem typed_edge (p : Pred) (s t : Kind) (lt : p.val < 11)
 theorem pc (p : Pred) (h : p.val = 1 ∨ p.val = 2) {x y : Node} (e : edge p x y) :
     (∃ r, x = prop r) ∧ ∃ c, y = cls c := by
   obtain ⟨hx,hy⟩ := typed_edge p 1 0 (by omega) (by clear e; revert p; decide +kernel) e
-  exact ⟨as_property hx,as_class hy⟩
+  exact ⟨(member_ip _).mp hx,as_class hy⟩
 
 /-- Subproperty, property equivalence, disjointness and inverse. -/
 theorem properties (p : Pred) (h : p.val = 3 ∨ p.val = 5 ∨ p.val = 7 ∨ p.val = 9)
     {x y : Node} (e : edge p x y) : (∃ r, x = prop r) ∧ ∃ q, y = prop q := by
   obtain ⟨hx,hy⟩ := typed_edge p 1 1 (by omega) (by clear e; revert p; decide +kernel) e
-  exact ⟨as_property hx,as_property hy⟩
+  exact ⟨(member_ip _).mp hx,(member_ip _).mp hy⟩
 
 /-- Subclass, class equivalence, disjointness and complement. -/
 theorem classes (p : Pred) (h : p.val = 4 ∨ p.val = 6 ∨ p.val = 8 ∨ p.val = 10)
@@ -78,7 +72,7 @@ private theorem is_cls (x : Node) (c : Kind) : point x = cc c ↔ x = cls c :=
   point_eq_fixed (i := ⟨25 + c.val,by omega⟩)
 
 private theorem is_prop (x : Node) (p : Pred) : point x = pp p ↔ x = prop p :=
-  point_eq_fixed (i := ⟨p.val,by omega⟩)
+  point_eq_prop x p
 
 /-- A property whose sole pair connects the universal class and the
 universal object property. The default name assignment still uses

@@ -56,7 +56,9 @@ def index : Property → Pred
   cases q <;> rfl
 
 theorem property_injective {p q : Property} (h : property (M := M) p = property q) : p = q := by
-  cases p <;> cases q <;> simp [property,prop,pp] at h ⊢ <;> first | exact h | exact Fin.ext h
+  cases p <;> cases q <;> simp [property,prop] at h ⊢
+  · exact pp_injective h
+  · exact h
 
 def typ (x y : U M) : Prop :=
   match y with

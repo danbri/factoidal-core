@@ -9,20 +9,43 @@ import L4Factoidal.OWL.RdfBased.Model.Universe
 
 namespace L4Factoidal.OWL.RdfBased.Model
 
-def prop (p : Pred) := Node.fixed ⟨p.val,by omega⟩
+def prop (p : Pred) := embed (pp p)
 def cls (c : Kind) := Node.fixed ⟨25+c.val,by omega⟩
 def nil := Node.fixed 45
 
 def member (c : Kind) (x : Node) := Mem (ext c) (point x)
 
-@[simp] theorem point_prop (p : Pred) : point (prop p) = pp p := rfl
+@[simp] theorem point_prop (p : Pred) : point (prop p) = pp p := point_embed _
 @[simp] theorem point_cls (c : Kind) : point (cls c) = cc c := rfl
-@[simp] theorem embed_prop (p : Pred) : embed (pp p) = prop p :=
-  embed_fixed ⟨p.val,by omega⟩
+@[simp] theorem embed_prop (p : Pred) : embed (pp p) = prop p := rfl
 @[simp] theorem embed_cls (c : Kind) : embed (cc c) = cls c :=
   embed_fixed ⟨25+c.val,by omega⟩
 @[simp] theorem member_embed (c : Kind) (x : Point) : member c (embed x) ↔ Mem (ext c) x := by
   simp [member]
+
+theorem point_eq_prop (x : Node) (p : Pred) : point x = pp p ↔ x = prop p := by
+  constructor
+  · intro e
+    have v : (point x).val = (pp p).val := congrArg Fin.val e
+    rw [pp_val] at v
+    rw [prop,← e]
+    by_cases lt : p.val < 25
+    · rw [if_pos lt] at v
+      have h : (point x).val < 46 := by omega
+      rw [embed,dif_pos h]
+      exact point_eq_of_lt h
+    · rw [if_neg lt] at v
+      have h : 55 ≤ (point x).val ∧ (point x).val < 61 := by omega
+      rw [embed,dif_neg (by omega),if_neg (by omega),if_neg (by omega),if_neg (by omega),
+        dif_pos h.2]
+      cases x <;> simp [point] at h ⊢ <;> omega
+  · rintro rfl
+    exact point_prop _
+
+theorem member_ip (x : Node) : member 1 x ↔ ∃ p : Pred, x = prop p := by
+  have bits : ∀ a : Point, (ext 1).testBit a.val = true ↔ ∃ p : Pred, a = pp p := by
+    decide +kernel
+  exact (bits (point x)).trans (exists_congr (point_eq_prop x))
 
 /-- Only the target links depend on the edge being denied. The source
 and assertion property alone entail no denial. -/
@@ -87,6 +110,8 @@ theorem at_value (a : Node) (q : Pred) (b : Node) (v : Bool) (y : Node) :
   rw [at_negative (by decide)]
   simp [links]
 
+#print axioms point_eq_prop
+#print axioms member_ip
 #print axioms at_value
 #print axioms ordinary
 end L4Factoidal.OWL.RdfBased.Model

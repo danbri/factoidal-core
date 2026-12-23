@@ -12,7 +12,7 @@ open L4Factoidal.RDF
 
 theorem inverse_prop (p q : Pred) :
     edge 9 (prop p) (prop q) ↔ ∀ x y, edge p x y ↔ edge q y x := by
-  rw [ordinary (by decide)]
+  rw [ordinary (by decide),point_prop,point_prop]
   change bit (lower 9) (pp p) (pp q) = true ↔ _
   constructor
   · intro hit x y

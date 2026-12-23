@@ -260,6 +260,7 @@ import L4Factoidal.OWL.RdfBased.InverseMaximum
 import L4Factoidal.OWL.RdfBased.PropertyConsequences
 import L4Factoidal.OWL.RdfBased.DataClash
 import L4Factoidal.OWL.RdfBased.BooleanLaws
+import L4Factoidal.OWL.RdfBased.RepeatedClasses
 import L4Factoidal.OWL.RdfBased.OneOfLaws
 import L4Factoidal.OWL.RdfBased.Rdf2004
 import L4Factoidal.OWL.RdfBased.DatatypeMaps

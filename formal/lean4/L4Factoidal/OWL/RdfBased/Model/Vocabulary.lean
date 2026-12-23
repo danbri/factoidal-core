@@ -30,6 +30,10 @@ private theorem edge_types (p : Pred) (s t : Kind)
   exact ⟨(classOf s x).mpr ((member_project block s x).mpr dom),
     (classOf t y).mpr ((member_project block t y).mpr rng)⟩
 
+private theorem property_member (p : Pred) (k : Kind) :
+    icext model (prop p) (cls k) ↔ Mem (ext k) (pp p) := by
+  rw [classOf,member,point_prop]
+
 /-! ## Table 5.1 -/
 
 private theorem parts : Parts model where
@@ -44,13 +48,13 @@ private theorem parts : Parts model where
     obtain ⟨q,rfl⟩ := (ip p).mp typed
     have ok : ∀ r : Pred, (ext 6).testBit (pp r).val = true →
         below (hi r) (rows 29) = true ∧ below (hi r) (cols 27) = true := by decide +kernel
-    exact ⟨typed,fun x y e => (edge_types q 4 2 (ok q ((classOf 6 _).mp hp)) x y e).2⟩
+    exact ⟨typed,fun x y e => (edge_types q 4 2 (ok q ((property_member q 6).mp hp)) x y e).2⟩
   ontologyProperty p hp := by
     have typed := inclusion 7 1 (by decide +kernel) p hp
     obtain ⟨q,rfl⟩ := (ip p).mp typed
     have ok : ∀ r : Pred, (ext 7).testBit (pp r).val = true →
         below (hi r) (rows 30) = true ∧ below (hi r) (cols 30) = true := by decide +kernel
-    exact ⟨typed,edge_types q 5 5 (ok q ((classOf 7 _).mp hp))⟩
+    exact ⟨typed,edge_types q 5 5 (ok q ((property_member q 7).mp hp))⟩
   annotationProperty := inclusion 7 1 (by decide +kernel)
 
 /-! ## Table 5.2 -/
@@ -114,7 +118,7 @@ private theorem typed_property (p : Pred) (k d r : Kind)
       below (hi p) (rows (cc d).val) = true ∧ below (hi p) (cols (cc r).val) = true) :
     icext model (prop p) (cls k) ∧ ∀ x y : Node, model.iext (prop p) x y →
       icext model x (cls d) ∧ icext model y (cls r) :=
-  ⟨(classOf k _).mpr ok.1,edge_types p d r ok.2⟩
+  ⟨(property_member p k).mpr ok.1,edge_types p d r ok.2⟩
 
 private theorem version :
     (icext model (prop 24) (cls 7) ∧ ∀ x y : Node, model.iext (prop 24) x y →

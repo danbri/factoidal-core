@@ -9,16 +9,18 @@ import L4Factoidal.OWL.RdfBased.DisjointModelCheck
 import L4Factoidal.OWL.RdfBased.EmptyRangeCheck
 import L4Factoidal.OWL.RdfBased.AdditionalModelCheck
 import L4Factoidal.OWL.RdfBased.RestrictionModel
+import L4Factoidal.OWL.RdfBased.ClassListConsistency
 
 namespace L4Factoidal.OWL.RdfBased.ResourceModels
 open L4Factoidal.RDF Spec2004 JointDatatypes SharedRestrictionCheck
 open Model.Expanded (XmlPair)
 
 inductive Method
-  | alias | expanded | disjoint | emptyRange | additional | restriction
+  | alias | expanded | disjoint | emptyRange | additional | restriction | classList
   deriving DecidableEq
 
 def find (xs : List Triple) : Option Method :=
+  if ClassListCheck.check xs then some .classList else
   if AliasJoint.check xs then some .alias else
   if AliasJointData.check xs then some .expanded else
   if DisjointModelCheck.check xs then some .disjoint else
@@ -28,7 +30,7 @@ def find (xs : List Triple) : Option Method :=
 
 theorem find_congr {xs ys : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ ys) :
     find xs = find ys := by
-  rw [find,find,AliasJoint.check_congr same,AliasJointData.check_congr same,
+  rw [find,find,ClassListCheck.check_congr same,AliasJoint.check_congr same,AliasJointData.check_congr same,
     DisjointModelCheck.check_congr same,EmptyRangeCheck.check_congr same,
     AdditionalModelCheck.check_congr same,RestrictionModelCheck.check_congr same]
 
@@ -37,6 +39,8 @@ theorem consistent {o : Options} (pair : XmlPair o) (r : Reading) (multiple : Bo
     Rdf2004.Consistent (rdf o AliasJoint.admitted (fun t => AliasProjection.language t = true) r)
       multiple (· = graph2004 xs hx) := by
   unfold find at ok
+  split at ok
+  · exact ClassListCheck.consistent pair _ r multiple hx (by assumption)
   split at ok
   · exact AliasJoint.consistent pair _ r multiple hx (by assumption)
   split at ok

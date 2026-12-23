@@ -50,7 +50,10 @@ private theorem of_row (x r y : U M) (h : row (tag x) (tag r) (tag y) = true) :
   · rename_i hk
     let p : Pred := ⟨(tag r).val,by omega⟩
     have unique : ∀ i : Point, i.val ≤ 4 → dup i = false := by decide +kernel
-    have eq : r = prop p := pin rfl (unique (tag r) hk)
+    have coord : tag r = pp p := by
+      apply Fin.ext
+      rw [pp_val,if_pos (show p.val < 25 from Nat.lt_of_le_of_lt hk (by decide))]
+    have eq : r = prop p := pin coord (unique (tag r) hk)
     rw [eq, prop_edge]
     exact edge_lower h
   · contradiction

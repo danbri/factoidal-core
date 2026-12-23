@@ -55,7 +55,7 @@ theorem complement (c d : Kind) :
 
 theorem sub_prop (p q : Pred) :
     edge 3 (prop p) (prop q) ↔ ∀ x y, edge p x y → edge q x y := by
-  rw [ordinary (by decide)]
+  rw [ordinary (by decide),point_prop,point_prop]
   change bit (lower 3) (pp p) (pp q) = true ↔ _
   constructor
   · intro hit x y h
@@ -69,17 +69,17 @@ theorem sub_prop (p q : Pred) :
 
 theorem eq_prop (p q : Pred) :
     edge 5 (prop p) (prop q) ↔ ∀ x y, edge p x y ↔ edge q x y := by
-  rw [ordinary (by decide)]
+  rw [ordinary (by decide),point_prop,point_prop]
   change bit (lower 5) (pp p) (pp q) = true ↔ _
   rw [eqp,Bool.and_eq_true,← show edge 3 (prop p) (prop q) ↔ bit (lower 3) (pp p) (pp q) = true from
-    ordinary (by decide) _ _,← show edge 3 (prop q) (prop p) ↔ bit (lower 3) (pp q) (pp p) = true from
-    ordinary (by decide) _ _,sub_prop,sub_prop]
+    by rw [ordinary (by decide),point_prop,point_prop]; rfl,← show edge 3 (prop q) (prop p) ↔ bit (lower 3) (pp q) (pp p) = true from
+    by rw [ordinary (by decide),point_prop,point_prop]; rfl,sub_prop,sub_prop]
   exact ⟨fun ⟨h,k⟩ x y => ⟨h x y,k x y⟩,
     fun h => ⟨fun x y => (h x y).mp,fun x y => (h x y).mpr⟩⟩
 
 theorem disjoint_prop (p q : Pred) :
     edge 7 (prop p) (prop q) ↔ ∀ x y, edge p x y → edge q x y → False := by
-  rw [ordinary (by decide)]
+  rw [ordinary (by decide),point_prop,point_prop]
   change bit (lower 7) (pp p) (pp q) = true ↔ _
   constructor
   · intro hit x y h k
@@ -91,7 +91,7 @@ theorem disjoint_prop (p q : Pred) :
 
 theorem domain_iff (p : Pred) (c : Kind) :
     edge 1 (prop p) (cls c) ↔ ∀ x y, edge p x y → member c x := by
-  rw [ordinary (by decide)]
+  rw [ordinary (by decide),point_prop]
   change bit (lower 1) (pp p) (cc c) = true ↔ _
   constructor
   · intro hit x y h
@@ -105,7 +105,7 @@ theorem domain_iff (p : Pred) (c : Kind) :
 
 theorem range_iff (p : Pred) (c : Kind) :
     edge 2 (prop p) (cls c) ↔ ∀ x y, edge p x y → member c y := by
-  rw [ordinary (by decide)]
+  rw [ordinary (by decide),point_prop]
   change bit (lower 2) (pp p) (cc c) = true ↔ _
   constructor
   · intro hit x y h

@@ -35,7 +35,10 @@ private theorem of_row (x r y : Node) (h : row x r y = true) : model.iext r x y 
   obtain ⟨bound,hit⟩ := Bool.and_eq_true_iff.mp h
   have hk : (point r).val ≤ 4 := of_decide_eq_true bound
   let p : Pred := ⟨(point r).val,by omega⟩
-  have eq : r = prop p := point_eq_of_lt (by omega)
+  have eq : r = prop p := by
+    apply (point_eq_prop r p).mp
+    rw [Fin.ext_iff,pp_val]
+    simp only [p,if_pos (show (point r).val < 25 by omega)]
   rw [eq,prop_edge,ordinary (by simp only [p]; omega)]
   exact hit
 
@@ -72,7 +75,7 @@ private theorem container {x : Node} (h : TypeOf model x rdfsContainerMembership
   change icext model x (name rdfsContainerMembershipProperty) at h
   rw [eq,classOf] at h
   have only : ∀ a : Point, (ext 7).testBit a.val = true → a = pp 24 := by decide +kernel
-  exact (@point_eq_fixed x ⟨24,by decide⟩).mp (only (point x) h)
+  exact (point_eq_prop x 24).mp (only (point x) h)
 
 theorem schema {p : Parameters model} {v : Vocabulary} {l : Assignment model}
     {xml : String → Option Node} (ht : SemanticTables model p)

@@ -1,6 +1,13 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **263 independent modules**. The
+The current inventory has **264 independent modules**.
+[RepeatedClasses](../formal/lean4/L4Factoidal/OWL/RdfBased/RepeatedClasses.lean)
+proves results for any sequence whose entries denote a single resource.
+The [collection model and assignment checker](20261222-owl-collection-models.md)
+are separate clients. In particular, no finite bound on a collection
+is part of the specification.
+
+The
 [DL source and closure proofs](20261222-owl-mapping-readings.md)
 add `MappingFirstDL` and `DataEnumerationDL`. The former relates
 a standalone mapping to the populated ontology. The latter proves
@@ -15,7 +22,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 427 registered modules, including 45 clients
+The source check reports 428 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

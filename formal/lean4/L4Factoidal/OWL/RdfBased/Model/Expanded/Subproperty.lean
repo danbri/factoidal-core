@@ -77,7 +77,7 @@ private theorem distinguish {p : Property} {f : WfIri} (e : pp (index p) = 14)
     fun h => (show facetEdge f _ _ from h).1 rfl
   cases p with
   | inl r =>
-    have er : r = 14 := Fin.ext (congrArg (fun i : Point => i.val) e)
+    have er : r = 14 := pp_injective (p := r) (q := 14) e
     subst r
     exact (denied (inc _ _ ((ordinary (p := 14) (by decide) _ _).mpr
       ((data_iff _ _).mpr lit)))).elim
@@ -105,7 +105,7 @@ theorem sub_prop (p q : Property) :
     · intro a b
       cases q with
       | inl r =>
-        have er : r = 14 := Fin.ext (congrArg (fun i : Point => i.val) b)
+        have er : r = 14 := pp_injective (p := r) (q := 14) b
         exact .inl (congrArg prop er)
       | inr f => exact .inr (congrArg property (distinguish a inc))
 

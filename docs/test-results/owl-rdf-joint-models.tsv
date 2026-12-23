@@ -63,8 +63,8 @@ owl2-rl-invalid-leftside-maxcard	ConsistencyTest	Approved	unknown	non-resource t
 owl2-rl-invalid-oneof	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Doneof
 owl2-rl-invalid-owlreal	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dowlreal
 owl2-rl-invalid-rightside-somevaluesfrom	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Drightside-2Dsomevaluesfrom
-owl2-rl-invalid-rightside-unionof	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Drightside-2Dunionof
-owl2-rl-invalid-unionof	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dunionof
+owl2-rl-invalid-rightside-unionof	ConsistencyTest	Approved	joint	joint class list model	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Drightside-2Dunionof
+owl2-rl-invalid-unionof	ConsistencyTest	Approved	joint	joint class list model	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dunionof
 owl2-rl-rules-fp-differentFrom	ConsistencyTest	Approved	joint	joint additional model	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Dfp-2DdifferentFrom
 owl2-rl-rules-ifp-askey	ConsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Difp-2Daskey
 owl2-rl-rules-ifp-differentFrom	ConsistencyTest	Approved	joint	joint additional model	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Difp-2DdifferentFrom
@@ -74,11 +74,11 @@ owl2-rl-valid-rightside-allvaluesfrom	ConsistencyTest	Approved	joint	joint restr
 Plus and Minus Zero Integer	ConsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Plus-2Dand-2Dminus-2D0-2Dintegers
 Qualified-cardinality-boolean	ConsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Qualified-2Dcardinality-2Dboolean
 Qualified-cardinality-restricted-int	ConsistencyTest	Proposed	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Qualified-2Dcardinality-2Drestricted-2Dint
-rdfbased-sem-bool-intersection-inst-comp	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dintersection-2Dinst-2Dcomp
-rdfbased-sem-bool-intersection-inst-expr	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dintersection-2Dinst-2Dexpr
-rdfbased-sem-bool-intersection-term	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dintersection-2Dterm
-rdfbased-sem-bool-union-inst-comp	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dunion-2Dinst-2Dcomp
-rdfbased-sem-bool-union-term	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dunion-2Dterm
+rdfbased-sem-bool-intersection-inst-comp	ConsistencyTest	Approved	joint	joint class list model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dintersection-2Dinst-2Dcomp
+rdfbased-sem-bool-intersection-inst-expr	ConsistencyTest	Approved	joint	joint class list model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dintersection-2Dinst-2Dexpr
+rdfbased-sem-bool-intersection-term	ConsistencyTest	Approved	joint	joint class list model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dintersection-2Dterm
+rdfbased-sem-bool-union-inst-comp	ConsistencyTest	Approved	joint	joint class list model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dunion-2Dinst-2Dcomp
+rdfbased-sem-bool-union-term	ConsistencyTest	Approved	joint	joint class list model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dbool-2Dunion-2Dterm
 rdfbased-sem-chain-def	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchain-2Ddef
 rdfbased-sem-char-functional-inst	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dfunctional-2Dinst
 rdfbased-sem-char-inversefunc-data	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Dchar-2Dinversefunc-2Ddata
@@ -176,13 +176,13 @@ WebOnt-I5.24-001	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticw
 WebOnt-I5.24-002	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D002
 WebOnt-I5.24-003	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D003
 WebOnt-I5.24-004	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D004
-WebOnt-I5.26-001	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D001
-WebOnt-I5.26-002	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D002
-WebOnt-I5.26-003	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D003
-WebOnt-I5.26-004	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D004
-WebOnt-I5.26-005	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D005
-WebOnt-I5.26-006	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D006
-WebOnt-I5.26-007	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D007
+WebOnt-I5.26-001	ConsistencyTest	Approved	joint	joint class list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D001
+WebOnt-I5.26-002	ConsistencyTest	Approved	joint	joint class list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D002
+WebOnt-I5.26-003	ConsistencyTest	Approved	joint	joint class list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D003
+WebOnt-I5.26-004	ConsistencyTest	Approved	joint	joint class list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D004
+WebOnt-I5.26-005	ConsistencyTest	Approved	joint	joint class list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D005
+WebOnt-I5.26-006	ConsistencyTest	Proposed	joint	joint class list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D006
+WebOnt-I5.26-007	ConsistencyTest	Proposed	joint	joint class list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D007
 WebOnt-I5.26-009	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D009
 WebOnt-I5.26-010	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D010
 WebOnt-I5.3-005	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D005
@@ -323,7 +323,7 @@ WebOnt-imports-003	ConsistencyTest	Proposed	unknown	import context	http://owl.se
 WebOnt-imports-010	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D010
 WebOnt-imports-011	ConsistencyTest	Approved	unknown	import context	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D011
 WebOnt-imports-012	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D012
-WebOnt-intersectionOf-001	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DintersectionOf-2D001
+WebOnt-intersectionOf-001	ConsistencyTest	Proposed	joint	joint class list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DintersectionOf-2D001
 WebOnt-inverseOf-001	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DinverseOf-2D001
 WebOnt-miscellaneous-001	ConsistencyTest	Approved	unknown	import context	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D001
 WebOnt-miscellaneous-002	ConsistencyTest	Approved	unknown	import context	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D002
@@ -342,8 +342,8 @@ WebOnt-sameAs-001	ConsistencyTest	Approved	joint	joint literal model	http://owl.
 WebOnt-someValuesFrom-001	ConsistencyTest	Proposed	joint	joint restriction model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsomeValuesFrom-2D001
 WebOnt-someValuesFrom-002	ConsistencyTest	Proposed	joint	joint restriction model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsomeValuesFrom-2D002
 WebOnt-someValuesFrom-003	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsomeValuesFrom-2D003
-WebOnt-unionOf-001	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D001
-WebOnt-unionOf-002	ConsistencyTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D002
+WebOnt-unionOf-001	ConsistencyTest	Proposed	joint	joint class list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D001
+WebOnt-unionOf-002	ConsistencyTest	Proposed	joint	joint class list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D002
 WebOnt-unionOf-003	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D003
 WebOnt-unionOf-004	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D004
 Contradicting datatype Restrictions	InconsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Contradicting-2Ddatatype-2Drestrictions
@@ -594,7 +594,7 @@ WebOnt-I5.3-014	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.s
 WebOnt-I5.3-015	PositiveEntailmentTest	Proposed	joint	joint range	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D015
 WebOnt-I5.5-001	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D001
 WebOnt-I5.5-002	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D002
-WebOnt-I5.5-005	PositiveEntailmentTest	Approved	disagreement	joint countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D005
+WebOnt-I5.5-005	PositiveEntailmentTest	Approved	disagreement	joint collection countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D005
 WebOnt-I5.8-004	PositiveEntailmentTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D004
 WebOnt-I5.8-006	PositiveEntailmentTest	Approved	joint	joint range	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D006
 WebOnt-I5.8-008	PositiveEntailmentTest	Approved	joint	joint range	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D008
@@ -683,7 +683,7 @@ WebOnt-Class-005	NegativeEntailmentTest	Proposed	joint	joint countermodel	http:/
 WebOnt-I4.6-004	NegativeEntailmentTest	Approved	joint	joint distinct classes	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D004
 WebOnt-I4.6-005	NegativeEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D005
 WebOnt-I5.5-006	NegativeEntailmentTest	Proposed	joint	joint countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D006
-WebOnt-I5.5-007	NegativeEntailmentTest	Proposed	joint	joint countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D007
+WebOnt-I5.5-007	NegativeEntailmentTest	Proposed	joint	joint collection countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D007
 WebOnt-I5.8-005	NegativeEntailmentTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D005
 WebOnt-I5.8-007	NegativeEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D007
 WebOnt-Ontology-003	NegativeEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D003

@@ -24,7 +24,7 @@ inductive Node where
   | string (n : Nat)
   | dummy (n : Fin 6)
   | spare (n : Fin 3)
-  | neg (a : Node) (p : Fin 25) (b : Node) (value : Bool)
+  | neg (a : Node) (p : Fin 31) (b : Node) (value : Bool)
   deriving DecidableEq
 
 /-- Distinguished resources for all 64 points of the finite diagram. -/
@@ -155,7 +155,7 @@ private theorem spare_block (j : Fin 3) : Block ⟨61 + j.val,by omega⟩ = 61 :
 
 @[simp] theorem block_spare (i : Fin 3) : Block (point (.spare i)) = 61 := spare_block i
 
-@[simp] theorem block_neg (a : Node) (p : Fin 25) (b : Node) (v : Bool) :
+@[simp] theorem block_neg (a : Node) (p : Fin 31) (b : Node) (v : Bool) :
     Block (point (.neg a p b v)) = 61 := rfl
 
 private theorem slot_block (a : Node) (j : Fin 3) :

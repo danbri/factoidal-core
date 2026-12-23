@@ -14,7 +14,7 @@ import L4Factoidal.OWL.RdfBased.Model.Transpose
 namespace L4Factoidal.OWL.RdfBased.Model
 
 /-- Membership of property p in characteristic class c in the sample. -/
-def marked (c : Kind) (p : Pred) := (ext c).testBit p.val
+def marked (c : Kind) (p : Pred) := (ext c).testBit (pp p).val
 
 /-! ## Finite positive checks -/
 
@@ -84,6 +84,7 @@ private def witness : Nat → Nat → Point × Point × Point
   | 9, 20 | 9, 21 => (55, 0, 1)
   | 9, 22 => (58, 46, 47)
   | 9, 23 => (56, 0, 1)
+  | 9, 27 | 9, 28 => (29, 34, 35)
   | 10, 0 => (25, 26, 25)
   | 10, 1 => (4, 6, 25)
   | 10, 2 => (0, 1, 25)
@@ -101,6 +102,7 @@ private def witness : Nat → Nat → Point × Point × Point
   | 10, 21 => (55, 57, 0)
   | 10, 22 => (58, 59, 46)
   | 10, 23 => (56, 57, 0)
+  | 10, 25 => (34, 35, 29)
   | 11, 0 => (0, 26, 0)
   | 11, 1 => (0, 29, 0)
   | 11, 2 => (0, 25, 0)
@@ -114,6 +116,11 @@ private def witness : Nat → Nat → Point × Point × Point
   | 11, 20 | 11, 21 => (55, 0, 0)
   | 11, 22 => (58, 46, 0)
   | 11, 23 => (56, 0, 0)
+  | 11, 25 => (34, 29, 0)
+  | 11, 26 => (34, 35, 0)
+  | 11, 27 | 11, 28 => (29, 34, 0)
+  | 11, 29 => (29, 39, 0)
+  | 11, 30 => (24, 45, 0)
   | 12, 0 | 12, 4 | 12, 6 => (25, 25, 0)
   | 12, 7 => (0, 3, 0)
   | 12, 8 => (25, 26, 0)
@@ -122,6 +129,7 @@ private def witness : Nat → Nat → Point × Point × Point
   | 12, 12 => (0, 1, 0)
   | 12, 14 => (46, 46, 0)
   | 12, 20 | 12, 21 => (55, 55, 0)
+  | 12, 23 => (56, 56, 0)
   | 13, 3 | 13, 5 => (25, 0, 0)
   | 14, 0 | 14, 4 | 14, 6 => (25, 0, 0)
   | 14, 7 => (24, 0, 0)
@@ -129,12 +137,15 @@ private def witness : Nat → Nat → Point × Point × Point
   | 14, 9 => (5, 0, 0)
   | 14, 14 => (46, 0, 0)
   | 14, 20 | 14, 21 => (55, 0, 0)
+  | 14, 23 => (56, 0, 0)
   | 15, 0 => (0, 26, 25)
   | 15, 7 => (0, 3, 0)
   | 15, 8 => (25, 26, 25)
   | 15, 10 => (29, 30, 29)
   | 15, 12 => (0, 1, 0)
   | 15, 20 | 15, 21 => (60, 55, 0)
+  | 15, 23 => (26, 56, 0)
+  | 15, 26 => (34, 35, 36)
   | _, _ => (0, 0, 0)
 
 private abbrev wx (c : Nat) (p : Pred) : Point := (witness c p.val).1
@@ -221,6 +232,7 @@ theorem transitive_counterexample {p : Pred} (h : ¬ Mem (ext 15) (pp p)) :
 
 theorem functional_iff (p : Pred) :
     member 9 (prop p) ↔ ∀ x y z, edge p x y → edge p x z → y = z := by
+  rw [member,point_prop]
   constructor
   · intro mark x y z xy xz
     obtain ⟨f,_,sep,_,bounds⟩ := project x y z
@@ -234,6 +246,7 @@ theorem functional_iff (p : Pred) :
 
 theorem inverseFunctional_iff (p : Pred) :
     member 10 (prop p) ↔ ∀ x y z, edge p x z → edge p y z → x = y := by
+  rw [member,point_prop]
   constructor
   · intro mark x y z xz yz
     obtain ⟨f,sep,_,_,bounds⟩ := project x y z
@@ -248,6 +261,7 @@ theorem inverseFunctional_iff (p : Pred) :
 
 theorem symmetric_iff (p : Pred) :
     member 11 (prop p) ↔ ∀ x y, edge p x y → edge p y x := by
+  rw [member,point_prop]
   constructor
   · intro mark x y xy
     obtain ⟨f,_,_,_,bounds⟩ := project x y x
@@ -261,6 +275,7 @@ theorem symmetric_iff (p : Pred) :
 
 theorem asymmetric_iff (p : Pred) :
     member 12 (prop p) ↔ ∀ x y, edge p x y → ¬ edge p y x := by
+  rw [member,point_prop]
   constructor
   · intro mark x y xy yx
     obtain ⟨f,_,_,_,bounds⟩ := project x y x
@@ -274,6 +289,7 @@ theorem asymmetric_iff (p : Pred) :
 
 theorem reflexive_iff (p : Pred) :
     member 13 (prop p) ↔ ∀ x, edge p x x := by
+  rw [member,point_prop]
   constructor
   · intro mark x
     obtain ⟨f,_,_,_,bounds⟩ := project x x x
@@ -285,6 +301,7 @@ theorem reflexive_iff (p : Pred) :
 
 theorem irreflexive_iff (p : Pred) :
     member 14 (prop p) ↔ ∀ x, ¬ edge p x x := by
+  rw [member,point_prop]
   constructor
   · intro mark x xx
     obtain ⟨f,_,_,_,bounds⟩ := project x x x
@@ -296,6 +313,7 @@ theorem irreflexive_iff (p : Pred) :
 
 theorem transitive_iff (p : Pred) :
     member 15 (prop p) ↔ ∀ x y z, edge p x y → edge p y z → edge p x z := by
+  rw [member,point_prop]
   constructor
   · intro mark x y z xy yz
     obtain ⟨f,_,_,_,bounds⟩ := project x y z

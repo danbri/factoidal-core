@@ -12,11 +12,14 @@ infinite interpretation against the independent semantic predicates.
 from itertools import product
 
 pred = ("type domain range subp subc eqp eqc disP disC inv comp same diff all data "
-        "restrictionLink disUnion inter chain key src target val ass empty").split()
+        "restrictionLink disUnion inter chain key src target val ass empty "
+        "first rest listInter listUnion listDisUnion listMembers").split()
 kinds = "IC IP LV IDC Thing Empty DP Kind List F IF S A R I T N X U Real".split()
-labels = pred + kinds
-assert len(pred) == 25 and len(labels) == 45
-ix = {label: k for k, label in enumerate(labels)}
+# The six additional properties occupy the fixed points 55–60.
+# Property masks use the dense index. Pairs in a mask use points.
+points = [*range(25), *range(55, 61)]
+assert len(pred) == len(points) == 31 and len(kinds) == 20
+ix = dict(zip(pred, points)) | dict(zip(kinds, range(25, 45)))
 
 
 def atoms(*names):
@@ -28,7 +31,8 @@ def pairs(xs, ys):
 
 
 IR = set(range(64))
-IP = set(range(25))
+IP = set(points)
+cells = set(range(34, 40))
 IC = set(range(25, 45))
 LV = set(range(46, 55))
 nil = 45
@@ -76,10 +80,10 @@ def links(extra):
     # No fixed row has all three links of a negative assertion. Only the
     # four properties below can gain edges in the infinite construction.
     return {
-        "src": pairs({55, 56, 58} | extra, IR) | {(60, 55)},
-        "target": pairs({55, 57, 59} | extra, IR) | {(60, 55)},
-        "ass": pairs({56, 57} | extra, IP),
-        "val": pairs({58, 59} | extra, LV),
+        "src": pairs({25, 55, 56, 58} | extra, IR) | {(60, 55)},
+        "target": pairs({25, 55, 57, 59} | extra, IR) | {(60, 55)},
+        "ass": pairs({56, 57} | extra, IP) | {(26, 56)},
+        "val": pairs({25, 58, 59} | extra, LV),
     }
 
 
@@ -111,6 +115,12 @@ def update(e, c):
         "chain": {(p, nil) for p in IP if diagonal <= e[p]},
         "key": {(a, nil) for a in IC if len(c[a]) <= 1},
         "empty": set(),
+        "first": pairs(cells, atoms("Thing")),
+        "rest": {(i, i + 1) for i in cells if i < 39} | {(39, nil)},
+        "listInter": pairs(atoms("Thing"), cells | {nil}),
+        "listUnion": pairs(atoms("Thing"), cells) | {(30, nil)},
+        "listDisUnion": {(30, nil), (29, 39)},
+        "listMembers": {(24, nil), (29, 39)},
         **links(set()),
     }
     return ({ix[n]: v for n, v in edges.items()}, {ix[n]: v for n, v in members.items()})
@@ -142,7 +152,10 @@ property_labels = [
     'owl:disjointUnionOf, owl:unionOf and owl:oneOf', 'owl:intersectionOf, owl:members and owl:distinctMembers',
     'owl:propertyChainAxiom', 'owl:hasKey', 'owl:sourceIndividual',
     'owl:targetIndividual', 'owl:targetValue', 'owl:assertionProperty',
-    'Empty property extension'
+    'Empty property extension',
+    'First of a repeated owl:Thing list', 'Rest of a repeated owl:Thing list',
+    'Intersection with repeated owl:Thing entries', 'Union with repeated owl:Thing entries',
+    'Disjoint union for empty and singleton lists', 'Members for empty and singleton lists',
 ]
 class_labels = [
     'rdfs:Class', 'rdf:Property', 'rdfs:Literal', 'rdfs:Datatype', 'owl:Thing',
@@ -159,7 +172,11 @@ def emit(name, comment, masks, default="0"):
     print(f"/-- {comment} -/")
     print(f"def {name} : Nat → Nat")
     for k, v in sorted(masks.items()):
-        print(f"  -- {labels[k]} · {(property_labels + class_labels)[k]}")
+        if k in IP:
+            k = points.index(k)
+            print(f"  -- {pred[k]} · {property_labels[k]}")
+        else:
+            print(f"  -- {kinds[k - 25]} · {class_labels[k - 25]}")
         print(f"  | {k} => 0x{v:X}")
     arg = "_" if default == "0" else "p"
     print(f"  | {arg} => {default}\n")
@@ -169,6 +186,11 @@ if __name__ == "__main__":
     lo, classes = find()
     hi = lo | {ix[k]: v for k, v in links({61, 62, 63}).items()}
     assert update(hi, classes) == (lo, classes)
+    # For transitive properties even a path in the upper bound must
+    # already close in the lower bound. The fixed link 26 → 56 keeps
+    # assertionProperty nontransitive, including on the finite sample.
+    for p in classes[ix["T"]]:
+        assert all((x, z) in lo[p] for x, y in hi[p] for z in IR if (y, z) in hi[p])
     print("""/-
 Finite data for a candidate model of OWL 2 RDF-Based Semantics, §5.
 https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/
@@ -178,7 +200,7 @@ The 64 indices describe the following representatives.
  25–44   classes
     45   rdf:nil
  46–54   values in three groups of three
- 55–60   resources with fixed assertion links
+ 55–60   properties with fixed assertion links
  61–63   resources with variable assertion links
 
 Rows 55 to 59 support respectively the pairs of links
@@ -186,9 +208,13 @@ Rows 55 to 59 support respectively the pairs of links
 (target individual, assertion property), (source, target value)
 and (target individual, target value). Each of these rows has
 the full permitted range for those two links. Row 60 has only
-source and target individual links to 55.
+source and target individual links to 55. To keep the domains
+of these links unrestricted, point 25 also has source and both
+target links, and point 26 has one assertion-property link to 56. No
+fixed point has all the links for a negative assertion.
 
-For a property p, bit 64 * x + y indicates the pair (x,y).
+Property indices 0–24 use their own points, and 25–30 use
+points 55–60. For a property p, bit 64 * x + y indicates the pair (x,y).
 For a class c, bit x indicates membership of x. All masks are
 zero outside their index ranges. These constants alone give
 neither a proof of the table conditions nor an interpretation

@@ -146,7 +146,7 @@ abbrev model : RDF.Interp where
   iTt _ _ _ := nil
 
 theorem prop_inj {p q : Pred} (h : prop p = prop q) : p = q :=
-  Fin.ext (congrArg (@Fin.val 46) (Node.fixed.inj h))
+  pp_injective (embed_injective h)
 
 theorem cls_inj {c d : Kind} (h : cls c = cls d) : c = d :=
   Fin.ext (Nat.add_left_cancel (congrArg Fin.val (Node.fixed.inj h)))
@@ -171,16 +171,6 @@ theorem classOf (c : Kind) (x : Node) : icext model x (cls c) ↔ member c x := 
   · rintro ⟨d,eq,hit⟩
     exact (cls_inj eq).symm ▸ hit
   · exact fun hit => ⟨c,rfl,hit⟩
-
-theorem member_ip (x : Node) : member 1 x ↔ ∃ p : Pred, x = prop p := by
-  have bits : ∀ a : Point, (ext 1).testBit a.val = true ↔ a.val < 25 := by decide +kernel
-  change (ext 1).testBit (point x).val = true ↔ _
-  rw [bits]
-  constructor
-  · intro h
-    exact ⟨⟨_,h⟩,point_eq_of_lt (by omega)⟩
-  · rintro ⟨p,rfl⟩
-    exact p.isLt
 
 theorem member_ic (x : Node) : member 0 x ↔ ∃ c : Kind, x = cls c := by
   have bits : ∀ a : Point, (ext 0).testBit a.val = true ↔ 25 ≤ a.val ∧ a.val < 45 := by
