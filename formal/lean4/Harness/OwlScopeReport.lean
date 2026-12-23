@@ -5,23 +5,18 @@ Only the logical checks may use the root's collected axioms alone.
 -/
 import Harness.OwlCatalogue
 import L4Factoidal.OWL.DirectTestInputs
-import L4Factoidal.OWL.JointFragments
-import L4Factoidal.OWL.FamilySyntaxCheck
+import L4Factoidal.OWL.JointFamily
 import L4Factoidal.JSON.Serialize
 
 namespace OwlScopeReport
 open L4Factoidal.OWL L4Factoidal.JSON
 
-structure Reading where
-  logical : Struct.Ontology
-  family : FamilySyntaxCheck.Report
-
-def standalone (d : Struct.Ontology) : Option Reading :=
-  (FamilySyntaxCheck.standalone d).map fun report => ⟨d,report⟩
+abbrev Reading := JointFamily.Reading
+abbrev standalone := JointFamily.Reading.standalone
 
 def resolved {r : Mapping.Resolve.Retrieval} {start : L4Factoidal.RDF.WfIri}
     (out : Mapping.Resolve.Result r start) : Reading :=
-  ⟨out.logical,out.syntaxReport⟩
+  JointFamily.Reading.resolved out
 
 private def need : JointScope.Requirement → Json
   | .xml s => .object [("xml", .string s)]
@@ -54,12 +49,26 @@ private def checks (s : FamilySyntaxCheck.Report) : Json :=
     ("uniqueNames", .bool s.uniqueNames),
     ("compatibleVersions", .bool s.compatibleVersions)]
 
+private def status : JointFamily.Status → Json
+  | .certified => .string "certified"
+  | .excluded => .string "excluded"
+  | .pending => .string "pending"
+
+private def membership (input : Reading) : Json :=
+  let dl := input.dl
+  let one := fun (p : Profiles.Profile) =>
+    let ok := input.restrictions p
+    Json.object [("restrictions", .bool ok), ("status", status (dl.restrict ok))]
+  .object [("annotations", .array (input.annotations.map need)),
+    ("annotationGrammar", .bool input.annotationGrammar), ("DL", status dl),
+    ("EL", one .el), ("QL", one .ql), ("RL", one .rl)]
+
 private def observation (input : Reading) : Json :=
   let d := input.logical
   .object [("axioms", .number (toString d.axioms.length)),
     ("requires", .array ((JointScope.requirements d).map need)),
     ("grammar", .bool (JointFragments.check d)),
-    ("typing", typing d), ("family", checks input.family),
+    ("typing", typing d), ("family", checks input.family), ("membership", membership input),
     ("rejectedXml", .array ((JointScope.rejectedXml d).map Json.string))]
 
 def emit (c : OwlProbe.Case) (form role : String) (input : Option Reading) : IO Unit := do

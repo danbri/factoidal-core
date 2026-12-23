@@ -31,21 +31,84 @@ def family(**fields):
     return result
 
 
-def record(needs=(), bad=(), role='premise', form=FS, count=1, grammar=None, checks=None, structure=None):
+def record(needs=(), bad=(), role='premise', form=FS, count=1, grammar=None, checks=None, structure=None,
+           annotations=(), annotation_grammar=True, excluded=()):
     if grammar is None:
         grammar = all(n == 'patterns' for n in needs)
     if checks is None:
         checks = typing()
     if structure is None:
         structure = family(typing=checks.get('typed', False))
+    dl = ('excluded' if not structure.get('mandatory') or bad else
+          'certified' if grammar and annotation_grammar else 'pending')
+    m = dict(annotations=list(annotations), annotationGrammar=annotation_grammar, DL=dl)
+    for p in ('EL', 'QL', 'RL'):
+        m[p] = dict(restrictions=p not in excluded, status='excluded' if p in excluded else dl)
     reading = None if count is None else dict(
-        axioms=count, requires=list(needs), rejectedXml=list(bad), grammar=grammar, typing=checks, family=structure)
+        axioms=count, requires=list(needs), rejectedXml=list(bad), grammar=grammar, typing=checks,
+        family=structure, membership=m)
     return 'DIRECT-SCOPE ' + json.dumps(dict(iri='x', syntax=form, role=role, reading=reading))
 
 
 class Scope(unittest.TestCase):
     def check(self, logs, units=None, strict=False):
         return audit['reconcile'](units or [unit()], '\n'.join(logs), strict)
+
+    def test_empty_logical_input_can_have_annotation_obligations(self):
+        log = record(count=0, annotations=[{'langtag': 'en'}], annotation_grammar=False, excluded=['QL'])
+        r = self.check([log], strict=True)
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['membership'][FS]['DL'], {'pending': 1})
+        self.assertEqual(r['membership'][FS]['QL'], {'excluded': 1})
+        self.assertEqual(r['all']['membership']['DL']['everyForm'], 0)
+        self.assertTrue(audit['reconcile']([unit()], log, strict_dl=True)['errors'])
+
+    def test_dl_and_profile_require_same_premise_and_goal(self):
+        logs = [record(excluded=['RL']), record(role='conclusion', excluded=['EL'])]
+        r = audit['reconcile']([unit(), unit(POS)], '\n'.join(logs), strict_dl=True)
+        self.assertFalse(r['errors'])
+        self.assertEqual({k: v['everyForm'] for k, v in r['all']['membership'].items()},
+                         {'DL': 2, 'EL': 1, 'QL': 2, 'RL': 0})
+        self.assertEqual(r['membership'][FS]['DL'], {'certified': 2})
+
+    def test_positive_label_does_not_discharge_restrictions(self):
+        cases = {'x': dict(profile=['EL'], negative={'profile': ['RL']})}
+        r = audit['reconcile']([unit()], record(excluded=['EL']), cases=cases)
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['byProfileLabel']['EL']['membership']['EL']['everyForm'], 0)
+        self.assertEqual(r['membership'][FS]['RL'], {'certified': 1})
+
+    def test_unsupported_annotations_leave_membership_open(self):
+        logs = [record(annotations=['unsupported'], annotation_grammar=False),
+                record(role='conclusion', structure=family(regular=False))]
+        r = self.check(logs, [unit(POS)])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['membership'][FS]['DL'], {'pending': 1, 'excluded': 1})
+        output = io.StringIO()
+        audit['write_membership'](r, output)
+        rows = list(csv.DictReader(io.StringIO(output.getvalue()), delimiter='\t'))
+        self.assertEqual([(x['role'], x['DL'], x['QLRestrictions']) for x in rows],
+                         [('conclusion', 'excluded', 'True'), ('premise', 'pending', 'True')])
+
+    def test_xml_exclusion_is_distinct_from_pending(self):
+        xml = '<a/>'
+        rejected = record([{'xml': xml}], [xml])
+        pending = record([{'xml': xml}])
+        for log, result in [(rejected, 'excluded'), (pending, 'pending')]:
+            r = self.check([log])
+            self.assertFalse(r['errors'])
+            self.assertEqual(r['membership'][FS]['DL'], {result: 1})
+
+    def test_fail_closed_on_inconsistent_membership(self):
+        line = record()
+        for log in (line.replace('"DL": "certified"', '"DL": "excluded"'),
+                    line.replace('"EL"', '"unknownProfile"'),
+                    line.replace('"restrictions": true', '"restrictions": 1'),
+                    line.replace('"status": "certified"', '"status": "pending"'),
+                    line.replace('"annotationGrammar": true', '"annotationGrammar": false'),
+                    record(annotations=[{'langtag': 'en'}]), record(annotations=['patterns']),
+                    record(annotations=['unsupported', 'unsupported'], annotation_grammar=False)):
+            self.assertTrue(self.check([log])['errors'], log)
 
     def test_labelled_profiles_overlap_and_omission_is_distinct(self):
         cases = {'x': dict(profile=['EL', 'QL'], negative={'profile': ['RL']})}

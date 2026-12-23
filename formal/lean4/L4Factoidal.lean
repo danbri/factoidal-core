@@ -217,6 +217,8 @@ import L4Factoidal.OWL.Anonymous2009Tests
 import L4Factoidal.OWL.Anonymous2009CheckTests
 import L4Factoidal.OWL.GlobalCheckTests
 import L4Factoidal.OWL.MappingCheckedProfiles
+import L4Factoidal.OWL.JointAnnotationScopeTests
+import L4Factoidal.OWL.JointFamilyTests
 import L4Factoidal.OWL.RoleSimplicityTests
 import L4Factoidal.OWL.RoleHierarchyTests
 import L4Factoidal.OWL.AnonymousCheckTests

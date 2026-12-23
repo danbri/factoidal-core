@@ -1,5 +1,13 @@
 # OWL compatibility review, 22–23 December 2026
 
+The [family membership review](20261223-owl-family-membership.md)
+checks logical and annotation literals together with the structural
+conditions on one datatype map. **463/488 required Direct inputs** meet
+the modelled DL conditions under the stated grammar laws. Seven readings
+are excluded and 18 are unavailable. [EL, QL and RL judgements](test-results/owl-direct-membership.tsv)
+use the same family. Of 411 reasoning tasks, **387** have DL evidence
+for every required reading and **386** also have answer support.
+
 The [global restriction review](20261223-owl-global-restrictions.md)
 compares the 2009 and 2012 anonymous individual rules and adds checks
 for simple properties, property hierarchy regularity and anonymous

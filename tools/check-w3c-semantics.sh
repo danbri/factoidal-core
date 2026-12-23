@@ -130,6 +130,8 @@ targets=(
   L4Factoidal.OWL.Anonymous2009CheckTests
   L4Factoidal.OWL.GlobalCheckTests
   L4Factoidal.OWL.MappingCheckedProfiles
+  L4Factoidal.OWL.JointAnnotationScopeTests
+  L4Factoidal.OWL.JointFamilyTests
   L4Factoidal.OWL.RoleSimplicityTests
   L4Factoidal.OWL.RoleHierarchyTests
   L4Factoidal.OWL.AnonymousCheckTests
@@ -568,6 +570,10 @@ printf '%s\n' "$structural" "$mapping" |
 printf '%s\n' "$structural" "$mapping" |
   python3 ../../tools/owl-scope-audit.py --log - --structural-tsv |
   diff -u ../../docs/test-results/owl-direct-structure.tsv -
+# One family and datatype map for the DL and profile evidence.
+printf '%s\n' "$structural" "$mapping" |
+  python3 ../../tools/owl-scope-audit.py --log - --membership-tsv |
+  diff -u ../../docs/test-results/owl-direct-membership.tsv -
 python3 ../../tools/test-owl-scope-audit.py
 
 # The runners can exit successfully for a missing manifest or a skipped
