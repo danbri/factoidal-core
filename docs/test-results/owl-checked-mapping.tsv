@@ -277,9 +277,9 @@ WebOnt-I5.26-004	ConsistencyTest	Approved	iriOrBlank	mapped	n/a	true	n/a	true	n/
 WebOnt-I5.26-004	ConsistencyTest	Approved	anyObject	mapped	n/a	true	n/a	true	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D004
 WebOnt-I5.26-005	ConsistencyTest	Approved	iriOrBlank	mapped	n/a	true	n/a	true	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D005
 WebOnt-I5.26-005	ConsistencyTest	Approved	anyObject	mapped	n/a	true	n/a	true	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D005
-WebOnt-I5.26-009	PositiveEntailmentTest	Approved	iriOrBlank	mapped	mapped	unknown	n/a	unknown	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D009
+WebOnt-I5.26-009	PositiveEntailmentTest	Approved	iriOrBlank	mapped	mappedArity	error	n/a	error	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D009
 WebOnt-I5.26-009	ConsistencyTest	Approved	iriOrBlank	mapped	n/a	true	n/a	true	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D009
-WebOnt-I5.26-009	PositiveEntailmentTest	Approved	anyObject	mapped	mapped	unknown	n/a	unknown	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D009
+WebOnt-I5.26-009	PositiveEntailmentTest	Approved	anyObject	mapped	mappedArity	error	n/a	error	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D009
 WebOnt-I5.26-009	ConsistencyTest	Approved	anyObject	mapped	n/a	true	n/a	true	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D009
 WebOnt-I5.26-010	PositiveEntailmentTest	Approved	iriOrBlank	mapped	mapped	true	true	true	true	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D010
 WebOnt-I5.26-010	ConsistencyTest	Approved	iriOrBlank	mapped	n/a	true	n/a	true	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D010
@@ -505,10 +505,10 @@ WebOnt-description-logic-205	PositiveEntailmentTest	Approved	iriOrBlank	mapped	m
 WebOnt-description-logic-205	ConsistencyTest	Approved	iriOrBlank	mapped	n/a	true	n/a	true	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D205
 WebOnt-description-logic-205	PositiveEntailmentTest	Approved	anyObject	mapped	mapped	true	true	true	true	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D205
 WebOnt-description-logic-205	ConsistencyTest	Approved	anyObject	mapped	n/a	true	n/a	true	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D205
-WebOnt-description-logic-206	PositiveEntailmentTest	Extracredit	iriOrBlank	mapped	mapped	unknown	n/a	unknown	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206
-WebOnt-description-logic-206	ConsistencyTest	Extracredit	iriOrBlank	mapped	n/a	unknown	n/a	unknown	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206
-WebOnt-description-logic-206	PositiveEntailmentTest	Extracredit	anyObject	mapped	mapped	unknown	n/a	unknown	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206
-WebOnt-description-logic-206	ConsistencyTest	Extracredit	anyObject	mapped	n/a	unknown	n/a	unknown	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206
+WebOnt-description-logic-206	PositiveEntailmentTest	Extracredit	iriOrBlank	mappedArity	mapped	error	n/a	error	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206
+WebOnt-description-logic-206	ConsistencyTest	Extracredit	iriOrBlank	mappedArity	n/a	error	n/a	error	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206
+WebOnt-description-logic-206	PositiveEntailmentTest	Extracredit	anyObject	mappedArity	mapped	error	n/a	error	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206
+WebOnt-description-logic-206	ConsistencyTest	Extracredit	anyObject	mappedArity	n/a	error	n/a	error	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206
 WebOnt-description-logic-207	PositiveEntailmentTest	Approved	iriOrBlank	mapped	mapped	true	true	true	true	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D207
 WebOnt-description-logic-207	ConsistencyTest	Approved	iriOrBlank	mapped	n/a	true	n/a	true	n/a	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D207
 WebOnt-description-logic-207	PositiveEntailmentTest	Approved	anyObject	mapped	mapped	true	true	true	true	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D207

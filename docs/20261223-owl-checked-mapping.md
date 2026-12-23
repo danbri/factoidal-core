@@ -64,6 +64,13 @@ outcomes have different meanings.
   If a caller has detected an actual computation failure, it must
   supply that failure. The client does not detect all failures.
 
+[CheckedMappingArity](../formal/lean4/L4Factoidal/OWL/CheckedMappingArity.lean)
+adds a separate diagnostic for a source that maps but cannot meet the
+structural multiplicities. `Config.rejectedDL` excludes every DL question
+when either stage reports an error without an external failure.
+`Config.inspectDL_base` preserves the original review and
+`Config.answeredDL` certifies definite answers.
+
 For a designated admissible reading, `Config.mapping_permitted`
 links this result to the §2.2.1 response rules if all admissible
 readings are logically equivalent on the required roles.
@@ -92,10 +99,10 @@ IRI-or-blank reading as the baseline.
 
 | Table 5 object | Grammar | RDF/XML matches / 385 | Approved / 329 | Error | Unknown | Disagreement |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| IRI or blank | Universal | 358 | 313 | 20 | 6 | 1 |
-| Any object | Universal | 360 | 315 | 18 | 6 | 1 |
-| IRI or blank | Fragments | 361 | 316 | 20 | 3 | 1 |
-| Any object | Fragments | 363 | 318 | 18 | 3 | 1 |
+| IRI or blank | Universal | 358 | 313 | 23 | 3 | 1 |
+| Any object | Universal | 360 | 315 | 21 | 3 | 1 |
+| IRI or blank | Fragments | 361 | 316 | 23 | 0 | 1 |
+| Any object | Fragments | 363 | 318 | 21 | 0 | 1 |
 
 The two recovered Approved tasks share the `WebOnt-oneOf-004`
 premise. A minimum cardinality of one requires a value in both
@@ -111,7 +118,10 @@ conclusion may reassign anonymous individuals. The example also tests
 `04`, `05`, duplicated triples and reversal. Neither certificate receives
 a case identifier.
 
-The other 18 errors involve 19 required roles. Five fail an assignment
+On the broader reading, [three tasks](20261223-owl-arity-obstructions.md)
+have a `mappedArity` role. This records an exclusion at CP 6 after
+successful mapping. The remaining 18 errors involve 19 required roles.
+Five fail an assignment
 condition, four lack a header, three fail blank node conditions, three
 fail at an imported header, two have no list sequence, one has
 ambiguous headers and one fails XML syntax. See the [obstruction
@@ -129,22 +139,22 @@ model, then unknown. No matching entailment lacks its side model.
 
 | Table 5 object | Grammar | Prefixes | All / 411 | Approved / 350 | Error | Unknown | Disagreement |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| IRI or blank | Universal | Strict | 336 | 298 | 20 | 54 | 1 |
-| Any object | Universal | Strict | 338 | 300 | 18 | 54 | 1 |
-| IRI or blank | Fragments | Strict | 339 | 301 | 20 | 51 | 1 |
-| Any object | Fragments | Strict | 341 | 303 | 18 | 51 | 1 |
-| IRI or blank | Universal | Tolerant | 381 | 332 | 20 | 9 | 1 |
-| Any object | Universal | Tolerant | 383 | 334 | 18 | 9 | 1 |
-| IRI or blank | Fragments | Tolerant | 385 | 335 | 20 | 5 | 1 |
-| Any object | Fragments | Tolerant | 387 | 337 | 18 | 5 | 1 |
+| IRI or blank | Universal | Strict | 336 | 298 | 23 | 51 | 1 |
+| Any object | Universal | Strict | 338 | 300 | 21 | 51 | 1 |
+| IRI or blank | Fragments | Strict | 339 | 301 | 23 | 48 | 1 |
+| Any object | Fragments | Strict | 341 | 303 | 21 | 48 | 1 |
+| IRI or blank | Universal | Tolerant | 381 | 332 | 23 | 6 | 1 |
+| Any object | Universal | Tolerant | 383 | 334 | 21 | 6 | 1 |
+| IRI or blank | Fragments | Tolerant | 385 | 335 | 23 | 2 | 1 |
+| Any object | Fragments | Tolerant | 387 | 337 | 21 | 2 | 1 |
 
 The single disagreement is [WebOnt-description-logic-909](20261214-owl-direct-909.md)
 (Extracredit). The selected reading has a model despite its
 inconsistency label. No Approved task disagrees. Of the 13 Approved
-tasks without matches in the last row, ten have errors and three
+tasks without matches in the last row, eleven have errors and two
 remain unknown.
 
-The ten Approved errors reduce to the following input questions.
+The eleven Approved errors reduce to the following input questions.
 
 | Required check | Affected Approved cases | Tasks |
 | --- | --- | ---: |
@@ -152,6 +162,7 @@ The ten Approved errors reduce to the following input questions.
 | List sequence on the premise | `New-Feature-Rational-002`, `New-Feature-Rational-003` | 2 |
 | Blank node conditions | `owl2-rl-anonymous-individual`, `owl2-rl-valid-oneof` | 2 |
 | Missing header on premise and conclusion | `WebOnt-I5.5-005` | 2 |
+| Structural arity on the conclusion | `WebOnt-I5.26-009` | 1 |
 | Ambiguous root or imported header | `WebOnt-miscellaneous-001`, `WebOnt-miscellaneous-002` | 2 |
 
 The [property chain comparison](20261223-owl-chain-conclusions.md)
@@ -170,25 +181,25 @@ original document first. Keep any repaired document as a separate
 experiment. For example, inserting a header changes the graph being
 tested.
 
-The five remaining unknowns in that row are traceable to particular
-inputs. [Family membership](test-results/owl-direct-membership.tsv)
-excludes the RDF/XML conclusion of `WebOnt-I5.26-009`, the RDF/XML
-premise used twice by `WebOnt-description-logic-206`, and the
-Functional Syntax non-conclusion of `New-Feature-Keys-007` from DL
-on those readings. The Functional Syntax prefix declarations in
+Both remaining task-level unknowns under those options have a matching
+RDF/XML answer. [Family membership](test-results/owl-direct-membership.tsv)
+excludes the selected Functional Syntax non-conclusion of
+`New-Feature-Keys-007` from DL because it omits a class declaration.
+The Functional Syntax prefix declarations in
 `FS2RDF-no-builtin-prefixes-ar` conflict with the built-in bindings.
-These findings concern selected readings. They do not exclude all
-other possible parses. Using another form to fill the gaps would
-give 393 matches on **at least one** form, a different statistic.
+These two Functional Syntax inputs still lack a checked refusal in
+this replay. Four other unknown Functional Syntax results coincide
+with RDF/XML errors. Using just one successful form would give 393
+matches, a different statistic.
 
 ## Reproduction
 
 From `formal/lean4`, with the pinned catalogue in place, use Bash.
 
 ```bash
-lake build L4Factoidal.SemanticsImports L4Factoidal.OWL.CheckedMappingSound \
+lake build L4Factoidal.SemanticsImports L4Factoidal.OWL.CheckedMappingArity \
   L4Factoidal.OWL.CheckedMappingTests L4Factoidal.OWL.CheckedMappingExamples \
-  Harness.OwlFamilyInputs Harness.OwlStructuralInputs
+  L4Factoidal.OWL.MappingArityFailureTests Harness.OwlFamilyInputs Harness.OwlStructuralInputs
 set -eo pipefail
 lake env lean Harness/OwlCheckedMappingReview.lean | grep $'^ROW\t' | cut -f2- |
   diff -u ../../docs/test-results/owl-checked-mapping.tsv -
@@ -211,9 +222,10 @@ For the 24 tasks above use `anyObject.fragments.tolerant.all.outstanding`.
 lacks full coverage. The public atomic graph probe remains separate
 and unchanged at 45 matches and 366 unknowns.
 
-## Checks on this branch
+## Checks before the arity extension
 
-The 366 OWL and import review targets built, including 53 new Lean
+The [arity worknote](20261223-owl-arity-obstructions.md) records the
+latest checks. At the earlier checkpoint 366 OWL and import review targets built, including 53 new Lean
 guards. Both TSV files reproduced byte for byte. The probe executable
 and its checked Direct output also matched the previous checkpoint.
 All 237 tests in the 13 OWL audit suites passed. The independent

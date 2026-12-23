@@ -81,7 +81,10 @@ proves that self-equivalence holds under every interpretation and
 that intersecting a class with itself preserves its extension.
 It also proves the failures of the corresponding structural
 multiplicities. This establishes facts about the projected expressions.
-It leaves open any other conversion of the source graph.
+[MappingArityFailure](20261223-owl-arity-obstructions.md) extends the
+exclusion to **all** candidate families for these two graphs on both
+Table 5 readings. The proof uses the same UML interpretation and assumes
+the supplied RDF/XML to graph correspondence.
 
 ## The specification and its clients
 

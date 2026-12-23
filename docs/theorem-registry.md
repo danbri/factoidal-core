@@ -3822,6 +3822,19 @@ The [reading and grammar policies](20261223-owl-checked-structure.md) apply to 4
 The [mapping review](20261223-owl-checked-mapping.md) distinguishes the
 proofs, catalogue assumptions and measured coverage.
 
+## OWL 2 DL arity across all RDF readings (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [EquivalenceEdge.forced](../formal/lean4/L4Factoidal/OWL/MappingEquivalenceEdge.lean) | Mapping §3 | With the given exclusions, every derivation accounts for the edge as a class equivalence, including its annotations. |
+| [RepeatedIntersection.Shape.forced](../formal/lean4/L4Factoidal/OWL/MappingRepeatedIntersection.lean) | Mapping §§3.1–3.2 | A bound class expression at this blank node is an intersection with two identical operands. |
+| [ArityObstruction.two_iff and intersection_right](../formal/lean4/L4Factoidal/OWL/ArityObstruction.lean) | Structural Specification §§2.1, 8.1.1 and 9.1.2 | Set multiplicity depends on structural identity and survives a change of written representative. |
+| [ArityFailure.Failure.candidate, no_identification and accepts_iff](../formal/lean4/L4Factoidal/OWL/MappingArityFailure.lean) | Structural Specification §3.6 and Conformance §§2.1–2.2.1 | Every candidate fails CP 6. The RL checker can still take Full inputs under RDF-Based Semantics. |
+| [ArityFailureCheck.checkGraph_iff](../formal/lean4/L4Factoidal/OWL/MappingArityFailureCheck.lean) and [Config.rejectedDL and answeredDL](../formal/lean4/L4Factoidal/OWL/CheckedMappingArity.lean) | Conformance §2.2.1 | The finite test reflects the graph condition. With the supplied graph link, an internal error finding excludes every DL question and a definite reply has a witness. |
+
+The [arity review](20261223-owl-arity-obstructions.md) explains the
+conversion assumption, the two required inputs and their test roles.
+
 ## RDF merge and scope of blank nodes (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

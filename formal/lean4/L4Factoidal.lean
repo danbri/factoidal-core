@@ -225,6 +225,7 @@ import L4Factoidal.OWL.JointIdentificationTests
 import L4Factoidal.OWL.JointProfileFailure
 import L4Factoidal.OWL.MappingClassFailureTests
 import L4Factoidal.OWL.MappingInverseFailureTests
+import L4Factoidal.OWL.MappingArityFailureTests
 import L4Factoidal.OWL.RoleSimplicityTests
 import L4Factoidal.OWL.RoleHierarchyTests
 import L4Factoidal.OWL.AnonymousCheckTests
@@ -1043,6 +1044,7 @@ import L4Factoidal.OWL.VerifiedDirectTests
 import L4Factoidal.OWL.VerifiedReadingTests
 import L4Factoidal.OWL.CheckedSelectionTests
 import L4Factoidal.OWL.CheckedMappingSound
+import L4Factoidal.OWL.CheckedMappingArity
 import L4Factoidal.OWL.CheckedMappingTests
 import L4Factoidal.OWL.CheckedMappingExamples
 import L4Factoidal.OWL.CheckedDataTests

@@ -2,8 +2,10 @@
 """Check the Direct DL replay under each reading of OWL 2 Mapping Table 5.
 
 Compare each RDF/XML role with the source availability and obstruction
-tables. Preserve the structural answers and entailment model obligations
-on unchanged inputs. Keep Functional Syntax fixed across readings.
+tables. Check the two mapped documents with failed structural arity
+against the catalogue XML. Preserve the structural answers and entailment
+model obligations on unchanged inputs. Keep Functional Syntax fixed across
+readings.
 
 The audit checks the reported evidence. Lean checks the underlying proofs.
 Use --strict to require every form of every task to match in all modes.
@@ -28,6 +30,7 @@ READINGS = ('iriOrBlank', 'anyObject')
 GOALS = {'PositiveEntailmentTest': 'conclusion', 'NegativeEntailmentTest': 'nonConclusion'}
 REASONS = {'syntax', 'assignment', 'blankNode', 'list', 'listNoSequence', 'missingHeader',
            'ambiguousHeader', 'importHeader', 'classAssignment', 'anonymousPropertyType'}
+ERROR_STATES = REASONS | {'mappedArity'}
 PRIORITY = ('disagreements', 'errors', 'unpaired', 'unknown', 'matches')
 
 
@@ -71,11 +74,67 @@ def document_evidence(required, membership):
     return evidence
 
 
-def source_states(required, evidence, blocked):
+def arity_documents(tree):
+    """Check the pinned XML witnesses for CP6, independently of the replay.
+
+    These checks identify the fixtures. Lean must still prove that every
+    permitted mapping has the offending axiom under each Table 5 reading.
+    """
+    rdf, owl, test = CATALOGUE['R'], CATALOGUE['O'], CATALOGUE['T']
+    witnesses = {'WebOnt-I5.26-009': 'conclusion', 'WebOnt-description-logic-206': 'premise'}
+    documents = set()
+    for case in tree.findall(test + 'TestCase'):
+        ident = case.findtext(test + 'identifier')
+        if ident not in witnesses:
+            continue
+        role = witnesses[ident]
+        field = test + 'rdfXml' + role.capitalize() + 'Ontology'
+        sources = case.findall(field)
+        if len(sources) != 1 or not sources[0].text:
+            raise ValueError(f'Missing or repeated arity source for {ident} {role}')
+        root = ET.fromstring(sources[0].text)
+        if root.tag != rdf + 'RDF' or root.find('.//' + owl + 'imports') is not None:
+            raise ValueError(f'Expected standalone RDF/XML for {ident} {role}')
+        if role == 'conclusion':
+            # The restriction is both ends of one equivalentClass edge.
+            valid = any(node.get(rdf + 'nodeID')
+                        and node.get(rdf + 'nodeID') == edge.get(rdf + 'nodeID')
+                        and prop.get(rdf + 'about') == 'premises009#p'
+                        and minimum.text == '1'
+                        and minimum.get(rdf + 'datatype') == 'http://www.w3.org/2001/XMLSchema#int'
+                        for node in root.findall(owl + 'Restriction')
+                        for edge in node.findall(owl + 'equivalentClass')
+                        for prop in node.findall(owl + 'onProperty/' + owl + 'ObjectProperty')
+                        for minimum in node.findall(owl + 'minCardinality'))
+        else:
+            # Two list positions, one distinct named class in each pair.
+            base = 'http://oiled.man.example.net/test#'
+            path = '/'.join(owl + n for n in ('equivalentClass', 'Class', 'intersectionOf'))
+            repeated = [node.get(rdf + 'about') for node in root.findall(owl + 'Class')
+                        for pair in node.findall(path)
+                        if pair.get(rdf + 'parseType') == 'Collection' and len(pair) == 2
+                        and all(x.tag == owl + 'Class' and x.get(rdf + 'about') == base + 'TOP' for x in pair)]
+            names = ('C40', 'C62', 'C84', 'C88', 'C114', 'C136')
+            valid = Counter(repeated) == Counter(base + name for name in names)
+        if not valid:
+            raise ValueError(f'Changed XML arity witness for {ident} {role}')
+        documents.add((case.attrib[rdf + 'about'], role))
+    if len(documents) != len(witnesses):
+        raise ValueError('Missing XML arity witnesses')
+    return documents
+
+
+def source_states(required, evidence, blocked, arity):
     """Join role-level mapping evidence to each task which needs that role."""
     roles = {key: used_roles(key[1]) for key in required if key[2] == 'RDFXML'}
-    available = {(iri, role): dl != 'unavailable' for (iri, syntax, role), dl in evidence.items()
-                 if syntax == 'RDFXML'}
+    sources = {(iri, role): 'unknown' if dl == 'unavailable' else 'mapped'
+               for (iri, syntax, role), dl in evidence.items() if syntax == 'RDFXML'}
+    # A DL exclusion alone does not prove a CP6 obstruction. Conversely,
+    # each reported arity failure must have a mapped, excluded source.
+    for iri, role in arity:
+        if evidence.get((iri, 'RDFXML', role)) != 'excluded':
+            raise ValueError(f'Expected excluded DL source for arity failure {iri} {role}')
+        sources[iri, role] = 'mappedArity'
     reasons = {}
     recovered = set()
     for ident, task, status, premise, conclusion, negative, narrow, broad, fs, iri in records(blocked, BLOCK_HEADER):
@@ -86,7 +145,7 @@ def source_states(required, evidence, blocked):
                                          (premise, conclusion, negative)) if s}
         if not findings or not findings.keys() <= set(roles[key]) or not set(findings.values()) <= REASONS:
             raise ValueError(f'Wrong obstruction or goal direction for {key}')
-        if any(available[iri, role] for role in findings):
+        if any(sources[iri, role] != 'unknown' for role in findings):
             raise ValueError(f'Obstruction on a mapped role for {key}')
         alternative = 'list' in findings.values()
         if alternative:
@@ -104,7 +163,7 @@ def source_states(required, evidence, blocked):
 
     states = {}
     for key, needed in roles.items():
-        docs = {r: 'mapped' if available[key[0], r] else 'unknown' for r in needed}
+        docs = {r: sources[key[0], r] for r in needed}
         docs.update(reasons.get(key, {}))
         premise = docs['premise']
         goal = docs[needed[1]] if len(needed) == 2 else 'n/a'
@@ -124,7 +183,7 @@ def validated_rows(required, table, baseline, states):
         if required[key][:2] != (ident, status) or states[key, reading] != (premise, goal):
             raise ValueError(f'Wrong metadata or mapping state for {key} {reading}')
         pairs = {'universal': (direct, model), 'fragments': (extra, extra_model)}
-        if {premise, goal} & REASONS:
+        if {premise, goal} & ERROR_STATES:
             if set(baseline[key].values()) != {('unknown', 'n/a')} or set(pairs.values()) != {('error', 'n/a')}:
                 raise ValueError(f'Blocked task must change from unknown to error for {key} {reading}')
         elif 'unknown' in (premise, goal) and set(pairs.values()) != {('unknown', 'n/a')}:
@@ -195,7 +254,8 @@ def annotate(group, reading, required, evidence, states):
 def reconcile(required, table, structural, membership, blocked):
     baseline = STRUCTURAL['validated_rows'](required, structural)
     evidence = document_evidence(required, membership)
-    states = source_states(required, evidence, blocked)
+    arity = arity_documents(ET.parse(CATALOGUE['DEFAULT'] / 'all.rdf'))
+    states = source_states(required, evidence, blocked, arity)
     rows = validated_rows(required, table, baseline, states)
     report = {}
     for reading in READINGS:

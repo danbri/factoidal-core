@@ -39,22 +39,41 @@ theorem Blocked.of_syntax (bad : ¬ d.xml) : r.Blocked d := fun h => bad h.1
 theorem Blocked.of_population (bad : d.PopulationFailure) (same : r.Agrees d) :
     r.Blocked d := (blocked_iff same).mpr (.inr bad)
 
+/-- Language classification.
+Says: excluding DL at any stage also excludes EL, QL and RL.
+Does not say: failure of a parser establishes such an exclusion. -/
+theorem language_of_no_dl (no : ¬ (r.document d D).inLanguage .dl) (l : Language) :
+    (r.document d D).inLanguage l ↔ d.xml ∧ l = .full := by
+  cases l <;> simp [OWL2Document.inLanguage, document] <;>
+    intro xml pop <;> exact (no ⟨xml,pop⟩).elim
+
+/-- Checker domain.
+Says: the RL checker can take Full input under RDF-Based Semantics
+even when membership in the RL profile is impossible.
+Does not say: every implementation can decide the question. -/
+theorem accepts_of_no_dl (no : ¬ (r.document d D).inLanguage .dl)
+    (c : Checker) (s : Semantics) :
+    c.accepts s (r.document d D) ↔
+      d.xml ∧ s = .rdfBased ∧ (c = .full ∨ c = .rl) := by
+  rw [Checker.accepts, language_of_no_dl no, language_of_no_dl no]
+  cases c <;> cases s <;> simp [Checker.input]
+
+theorem Blocked.no_dl (bad : r.Blocked d) (D : DS.DatatypeMap V) :
+    ¬ (r.document d D).inLanguage .dl := by
+  rintro ⟨ok,F,root,S,res,pop,_⟩
+  exact bad ⟨ok,F,root,_,res,pop⟩
+
 /-- In particular an invalid RDF/XML syntax fails even Full. A
 well-formed RDF/XML document can remain Full when CP 2 or CP 3 fails. -/
 theorem Blocked.language_iff (bad : r.Blocked d) (D : DS.DatatypeMap V) (l : Language) :
-    (r.document d D).inLanguage l ↔ d.xml ∧ l = .full := by
-  have no : ¬ (d.xml ∧ r.admits d (fun S root => S.Conditions D root)) := by
-    rintro ⟨ok,F,root,S,res,pop,_⟩
-    exact bad ⟨ok,F,root,_,res,pop⟩
-  cases l <;> simp [OWL2Document.inLanguage, document] <;>
-    intro xml pop <;> exact (no ⟨xml,pop⟩).elim
+    (r.document d D).inLanguage l ↔ d.xml ∧ l = .full :=
+  language_of_no_dl (bad.no_dl D) l
 
 theorem Blocked.accepts_iff (bad : r.Blocked d) (D : DS.DatatypeMap V)
     (c : Checker) (s : Semantics) :
     c.accepts s (r.document d D) ↔
-      d.xml ∧ s = .rdfBased ∧ (c = .full ∨ c = .rl) := by
-  rw [Checker.accepts, bad.language_iff, bad.language_iff]
-  cases c <;> cases s <;> simp [Checker.input]
+      d.xml ∧ s = .rdfBased ∧ (c = .full ∨ c = .rl) :=
+  accepts_of_no_dl (bad.no_dl D) c s
 
 variable {I : Purpose → Type} {docs : ∀ role, RdfInput (I role)}
     {t : Task} {v : DS.Vocabulary D}
@@ -122,6 +141,9 @@ theorem TaskBlocked.syntax_iff (bad : r.TaskBlocked t docs) (D : DS.DatatypeMap 
 
 #print axioms blocked_iff
 #print axioms blocked_iriOrBlank
+#print axioms language_of_no_dl
+#print axioms accepts_of_no_dl
+#print axioms Blocked.no_dl
 #print axioms Blocked.language_iff
 #print axioms Blocked.accepts_iff
 #print axioms taskBlocked_iff

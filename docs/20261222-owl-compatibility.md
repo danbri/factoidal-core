@@ -21,11 +21,16 @@ occur in several rows here. Counts must not be added across rows.
 | Also admit the five Functional Syntax proofs with tolerant prefixes | 526/699 | 391/500 |
 
 The [checked mapping replay](20261223-owl-checked-mapping.md) distinguishes
-20 proved input errors from the other 54 unknowns in the strict universal
+23 proved input errors from 51 unknowns in the strict universal
 baseline. The alternative reading of Mapping Table 5 recovers two Approved
 tasks on the original graphs. The Recommendation defines no switch for
 this distinction. With grammar fragments and tolerant prefixes,
-18 errors, five unknowns and one disagreement remain on that reading.
+21 errors, two unknowns and one disagreement remain on that reading.
+
+[The arity proofs](20261223-owl-arity-obstructions.md) account for three
+of those errors. Two required RDF/XML documents map successfully through
+canonical parsing step 5. Every possible mapping then fails a structural
+multiplicity check at step 6. This leaves the match counts unchanged.
 
 The [property chain comparison](20261223-owl-chain-conclusions.md)
 explains two Approved conclusion errors. The original graphs have
@@ -478,14 +483,14 @@ probe=.lake/build/bin/l4owl-probe
 
 * Classify the 36 RDF-Based tasks without evidence on parsed
   resource inputs. There are 25 consistency, nine positive entailment
-  and two negative entailment tasks. Keep the 92 non-resource input
+  and two negative entailment tasks. Keep the 81 non-resource input
   diagnoses on graph projections,
   26 missing normative RDF/XML inputs, twelve import contexts and
   one premise parse failure separate.
 * Preserve RDF 2004 literal forms at the document boundary. The RDF
   1.1 projection can collapse plain and typed spellings. A theorem for
   one recovered reading cannot justify a result for every preimage.
-* Keep the 30 RDF-Based disagreements and the Direct DL disagreement
+* Keep the 34 RDF-Based disagreements and the Direct DL disagreement
   visible while reviewing the document readings and semantic
   assumptions. Additional comprehension, datatype laws and different
   mappings belong in separate comparisons.

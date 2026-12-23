@@ -1,6 +1,10 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **388 independent modules**.
+The current inventory has **392 independent modules**.
+[The arity proofs](20261223-owl-arity-obstructions.md) add
+ArityObstruction, MappingEquivalenceEdge, MappingRepeatedIntersection
+and MappingArityFailure. These reason about all possible mappings.
+The finite tests, checker responses and catalogue remain clients.
 [The graph merge review](20261223-rdf-merge.md) adds
 GraphMerge, Spec11Merge and Spec12Merge. The finite label enumeration
 and SPARQL row refinements remain clients.
@@ -198,7 +202,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 552 registered modules, including 45 clients
+The source check reports 556 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

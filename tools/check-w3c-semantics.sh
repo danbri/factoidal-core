@@ -140,6 +140,7 @@ targets=(
   L4Factoidal.OWL.JointProfileFailure
   L4Factoidal.OWL.MappingClassFailureTests
   L4Factoidal.OWL.MappingInverseFailureTests
+  L4Factoidal.OWL.MappingArityFailureTests
   L4Factoidal.OWL.RoleSimplicityTests
   L4Factoidal.OWL.RoleHierarchyTests
   L4Factoidal.OWL.AnonymousCheckTests
@@ -250,6 +251,7 @@ targets=(
   L4Factoidal.OWL.VerifiedReadingTests
   L4Factoidal.OWL.CheckedSelectionTests
   L4Factoidal.OWL.CheckedMappingSound
+  L4Factoidal.OWL.CheckedMappingArity
   L4Factoidal.OWL.CheckedMappingTests
   L4Factoidal.OWL.CheckedMappingExamples
   L4Factoidal.OWL.CheckedDataTests

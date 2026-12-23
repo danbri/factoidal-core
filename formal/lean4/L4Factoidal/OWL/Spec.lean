@@ -17,6 +17,10 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   containing that document, across every admissible family.
 * MappingClassFailure and MappingInverseFailure track type triples
   that no class assignment or anonymous property expression can consume.
+* MappingEquivalenceEdge and MappingRepeatedIntersection prove necessary
+  readings of particular graph patterns. ArityObstruction and
+  MappingArityFailure exclude every CP 6 candidate for those patterns
+  under their declaration and import conditions.
 * StructuralEquivalence gives recursive UML identities.
 * StructuralArity checks multiplicities at every structural node.
 * DLImports combines source, typing and global restrictions for each
@@ -554,6 +558,10 @@ import L4Factoidal.OWL.DirectEnumerationPair
 import L4Factoidal.OWL.MappingOpenList
 import L4Factoidal.OWL.DirectChainConclusion
 import L4Factoidal.OWL.MappingBareAssertion
+import L4Factoidal.OWL.ArityObstruction
+import L4Factoidal.OWL.MappingEquivalenceEdge
+import L4Factoidal.OWL.MappingRepeatedIntersection
+import L4Factoidal.OWL.MappingArityFailure
 import L4Factoidal.OWL.RdfBased.EnumerationMinimum
 import L4Factoidal.OWL.RdfBased.OpposedLaws
 import L4Factoidal.OWL.RdfBased.OpposedUnion

@@ -40,9 +40,13 @@ private theorem only_iff {ts : List Term} {v : Term} :
       exact ⟨fun z hz => same z (List.mem_cons_of_mem _ hz) y (List.mem_cons_self ..),
         same y (List.mem_cons_self ..) v hv⟩
 
-private def slot (g : List Triple) (x : BNodeId) (p : WfIri) := only (objects g x p)
+/-- Read a unique object, allowing repeated occurrences of the same triple. -/
+def slot (g : List Triple) (x : BNodeId) (p : WfIri) := only (objects g x p)
 
-private theorem slot_iff {g : List Triple} {x : BNodeId} {p : WfIri} {v : Term} :
+/-- Refinement.
+Says: lookup succeeds exactly for a present, locally functional edge.
+Does not say: the predicate is functional at other nodes. -/
+theorem slot_iff {g : List Triple} {x : BNodeId} {p : WfIri} {v : Term} :
     slot g x p = some v ↔
       (⟨.bnode x, p, v⟩ : Triple) ∈ GraphDen.ofList g ∧ FunctionalAt (GraphDen.ofList g) x p := by
   simp only [slot, only_iff, mem_objects, FunctionalAt]
@@ -194,6 +198,7 @@ theorem check_duplicate (g : List Triple) (hs : List Term) (t : Triple) (h : Ter
     check (t :: t :: g) (h :: h :: hs) = check (t :: g) (h :: hs) := by
   apply check_congr <;> intro _ <;> simp
 
+#print axioms slot_iff
 #print axioms cells_bound
 #print axioms read_iff
 #print axioms read_congr

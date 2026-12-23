@@ -14,10 +14,10 @@ open L4Factoidal.RDF FirstReading HeaderFailureCheck
 abbrev Documents := List (WfIri × FiniteGraph)
 def fetch (docs : Documents) : Fetch := fun i => docs.lookup i
 
-private def noType (xs : List Triple) : Bool :=
+def noType (xs : List Triple) : Bool :=
   !xs.any fun t => t.p == rdfType && t.o == .iri rdfList
 
-private theorem noType_iff (xs : List Triple) :
+theorem noType_iff (xs : List Triple) :
     noType xs = true ↔ NoListType (.ofList xs) := by
   simp only [noType, Bool.not_eq_true', ← Bool.not_eq_true,
     List.any_eq_true,Bool.and_eq_true,beq_iff_eq,NoListType,GraphDen.mem_ofList]

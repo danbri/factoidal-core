@@ -5,7 +5,7 @@ independently for each required role. The unverified catalogue and
 XML readers supply inputs, never logical answers.
 -/
 import Harness.OwlFamilyInputs
-import L4Factoidal.OWL.CheckedMappingResponse
+import L4Factoidal.OWL.CheckedMappingArity
 
 namespace OwlCheckedMappingReview
 open L4Factoidal.OWL Mapping CheckedStructure Profiles.Identification
@@ -37,16 +37,19 @@ private def reason : TaskCheck.Obstruction → String
   | .mapping .classAssignment => "classAssignment"
   | .mapping .anonymousPropertyType => "anonymousPropertyType"
 
-private def status : Observation → String
+private def stage : Observation → String
   | .unknown => "unknown"
   | .mapped _ => "mapped"
   | .blocked why => reason why
+
+private def status (x : DLObservation) : String :=
+  if x.arity then "mappedArity" else stage x.observed
 
 private def label : FirstReading → String
   | .iriOrBlank => "iriOrBlank"
   | .anyObject => "anyObject"
 
-private def fields (r : MappingReport) (t : Conformance.Task) : List String :=
+private def fields (r : DLReport) (t : Conformance.Task) : List String :=
   match r.answer none with
   | .error => ["error","n/a"]
   | .unknown => ["unknown","n/a"]
@@ -58,13 +61,13 @@ private def rows (imports : List OwlProbe.ImportDoc) (c : OwlProbe.Case) :
   let premise ← load imports c .premise
   let mut result := []
   for r in [FirstReading.iriOrBlank, FirstReading.anyObject] do
-    let observe := Material.observe r ⟨imports.length + 1,256⟩
+    let observe := Material.observeDL r ⟨imports.length + 1,256⟩
     let p := observe premise
     for t in Conformance.tasks do
       unless c.types.contains t.tag do continue
       let q ← t.goal.mapM fun role => return observe (← load imports c role)
-      let a := (config .universal).request p q
-      let b := (config .fragments).request p q
+      let a := (config .universal).requestDL p q
+      let b := (config .fragments).requestDL p q
       let data := [c.id,t.tag,OwlProbe.statusOf c,label r,status p,(q.map status).getD "n/a"] ++
         fields a t ++ fields b t ++ [c.iri]
       result := String.intercalate "\t" data :: result
