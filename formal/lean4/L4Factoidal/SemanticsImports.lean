@@ -108,6 +108,7 @@ run_cmd do
     `L4Factoidal.OWL.DirectSuccessorPath, `L4Factoidal.OWL.DirectDataUniqueness,
     `L4Factoidal.OWL.DirectBooleanClasses, `L4Factoidal.OWL.NumericRangeBounds,
     `L4Factoidal.OWL.DirectTestInputs,
+    `L4Factoidal.OWL.DirectTestForms,
     `L4Factoidal.OWL.ConsistencyResponses,
     `L4Factoidal.OWL.DirectConsistencyReduction,
     `L4Factoidal.OWL.DirectVocabularyExtension, `L4Factoidal.OWL.DirectEquivalenceChains,

@@ -7,7 +7,10 @@ occur in several rows here. Counts must not be added across rows.
 | --- | ---: | ---: |
 | Experimental Direct DL probe, previous run without budget hits | 410/411 | 350/350 |
 | Experimental Direct DL probe, latest run with budget hits | 408/411 | 348/350 |
-| Checked Direct DL API | 45/411 | 36/350 |
+| Public checked atomic graph API | 45/411 | 36/350 |
+| Checked structural Direct API, strict prefixes, universal policy | 336/411 | 298/350 |
+| Checked structural Direct API, strict prefixes, grammar fragments | 339/411 | 301/350 |
+| Checked structural Direct API, tolerant prefixes, grammar fragments | 385/411 | 335/350 |
 | Direct answer evidence on every required syntax, with grammar assumptions | 390/411 | 338/350 |
 | Also require the modelled DL conditions and prefix checks | 339/411 | 301/350 |
 | RDF-Based graph projections | 500/699 | 374/500 |
@@ -16,7 +19,12 @@ occur in several rows here. Counts must not be added across rows.
 | Also admit the five Functional Syntax proofs with tolerant prefixes | 517/699 | 382/500 |
 
 The experimental probe can match by failing to find a contradiction.
-The checked API leaves unsupported answers unknown. The proof reviews
+The [structural Direct API](20261223-owl-checked-structure.md) checks
+the DL family, datatype prerequisites and answers together. Each score
+requires agreement across all normative forms. Even its tolerant mode
+rejects conflicting prefixes. One Extracredit case disagrees and 25
+tasks remain unknown under the two broader options together.
+The atomic graph API has a separate input contract. The proof reviews
 use the interpretation and reader assumptions described below.
 [The RL-labelled sample](20261223-owl-rl-first-order.md) also separates
 the native closure results from the first-order theory and the
@@ -276,7 +284,7 @@ The same title, status or ontology can occur in more than one group.
 
 | Route | Matches | Disagreements | Unknown | Approved matches |
 |---|---:|---:|---:|---:|
-| Public checked API | 45/411 | 0 | 366 | 36/350 |
+| Public checked atomic graph API | 45/411 | 0 | 366 | 36/350 |
 | Standalone graph mapping | 160/411 | 0 | 251 | 140/350 |
 | Mapping with import resolution and family checks | 169/411 | 0 | 242 | 149/350 |
 | Earlier witness baseline | 221/411 | 1 | 189 | 200/350 |

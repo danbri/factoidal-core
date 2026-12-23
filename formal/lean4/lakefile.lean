@@ -614,7 +614,7 @@ lean_lib ClosureChecks where
     `Harness.NativeHasher,
     `Harness.OwlChecked,
     `Harness.OwlOptions, `Harness.OwlCatalogue, `Harness.OwlFamilyInputs,
-    `Harness.OwlScopeReport, `Harness.OwlProfileReport,
+    `Harness.OwlScopeReport, `Harness.OwlProfileReport, `Harness.OwlStructuralInputs,
     `Harness.OwlRdfReplay, `Harness.OwlScopedReview,
     `Harness.PosixRangeIO, `Harness.CompactedEpoch, `Harness.GenerationPointer, `Harness.ShardMerkleMaterialize, `Harness.ShardMerkleProfile, `Harness.ShardPublish,
     `Harness.IndexedBlockV3Materialize, `Harness.JsonLdScale, `Harness.LenientRun, `Harness.QlvrKernel,

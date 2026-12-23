@@ -245,6 +245,8 @@ targets=(
   L4Factoidal.OWL.MappingVerification
   L4Factoidal.OWL.VerifiedDirectTests
   L4Factoidal.OWL.VerifiedReadingTests
+  L4Factoidal.OWL.CheckedSelectionTests
+  L4Factoidal.OWL.CheckedDataTests
   L4Factoidal.OWL.VerifiedJointTests
   L4Factoidal.OWL.VerifiedConditions
   L4Factoidal.OWL.JointScopeTests
@@ -454,6 +456,7 @@ targets=(
   Harness.OwlProbe
   Harness.OwlScopedReview
   Harness.OwlFamilyInputs
+  Harness.OwlStructuralInputs
   Harness.Manifest
   L4Factoidal.RDF.Isomorphism
 )
@@ -573,6 +576,18 @@ python3 ../../tools/owl-catalogue-audit.py --rdf-example-table ../../docs/test-r
 python3 ../../tools/test-owl-catalogue-audit.py RdfRuleCatalogue RdfJointCatalogue
 
 lake env lean Harness/OwlDirectModelReview.lean
+
+# One Direct review per required form. Keep the two grammar policies,
+# prefix checks and side models independent of the atomic graph API.
+if ! structural=$(lake env lean Harness/OwlStructuralReview.lean); then
+  printf '%s\n' "$structural" >&2
+  exit 1
+fi
+grep -v $'^ROW\t' <<<"$structural"
+grep $'^ROW\t' <<<"$structural" | cut -f2- |
+  diff -u ../../docs/test-results/owl-checked-structural.tsv -
+python3 -I ../../tools/owl-structural-audit.py
+python3 -I ../../tools/test-owl-structural-audit.py
 
 # Check necessary conditions for mapping separately from reasoning scores.
 if ! inputs=$(lake env lean Harness/OwlHeaderReview.lean); then

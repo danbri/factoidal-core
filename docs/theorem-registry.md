@@ -3797,6 +3797,18 @@ they do not prove native file I/O, host obedience, installed interaction, audio
 output or frame cadence. The linked-engine and platform gates remain separately
 recorded in [the reconciliation PR](https://github.com/danbri/factoidal-core/pull/1437).
 
+## OWL 2 Direct answers on selected structural readings (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [Task.validSelection_iff and different_readings](../formal/lean4/L4Factoidal/OWL/DirectTestForms.lean) | OWL 2 Conformance §§3.1.2, 3.2.3 | Equivalent theories for each required role preserve validity. A selection must supply each role in its own normative form. |
+| [Source.scope and conditions](../formal/lean4/L4Factoidal/OWL/CheckedSource.lean) | OWL 2 Structural Specification §§3–5 and 11 | An accepted reading meets the modelled DL conditions for every represented family on the chosen joint map. |
+| [Config.consistency_family and entailment_family](../formal/lean4/L4Factoidal/OWL/CheckedStructure.lean) | OWL 2 Direct Semantics §§2.4–2.5 and Conformance §2.2.1 | Each definite response gives the exact semantic polarity on resolved axiom sets. Known failures take precedence. |
+| [Config.entailment_judgement](../formal/lean4/L4Factoidal/OWL/CheckedReading.lean) | OWL 2 Conformance §3.1.2 | The second model obligation follows the returned Boolean. Both agreement and disagreement have semantic meaning. |
+| [Config.all_forms and disagreement](../formal/lean4/L4Factoidal/OWL/CheckedSelection.lean) | OWL 2 Conformance §3.2 | A complete checked selection establishes validity. Conflicting judgements imply inequivalence on a required theory. |
+
+The [reading and grammar policies](20261223-owl-checked-structure.md) apply to 488 normative readings of 411 tasks.
+
 ## OWL data axioms and forward translation (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

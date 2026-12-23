@@ -27,6 +27,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   closure from the conditions to verify at each imported source.
 * DirectSemantics interprets structural objects over arbitrary domains.
 * DirectTestInputs relates normative test documents to reasoning tasks.
+* DirectTestForms distinguishes semantic agreement across normative
+  forms from obtaining a reading for each document of the right role.
 * DirectConsistencyReduction relates consistency tests to entailment
   of an inconsistent target and gives the required answer polarity.
 * DirectVocabularyExtension proves vocabulary independence for scoped
@@ -376,6 +378,7 @@ import L4Factoidal.OWL.DirectXsdPattern
 import L4Factoidal.OWL.DirectPatternClash
 import L4Factoidal.OWL.DirectCardinalBounds
 import L4Factoidal.OWL.DirectTestInputs
+import L4Factoidal.OWL.DirectTestForms
 import L4Factoidal.OWL.ConsistencyResponses
 import L4Factoidal.OWL.DirectConsistencyReduction
 import L4Factoidal.OWL.DirectVocabularyExtension

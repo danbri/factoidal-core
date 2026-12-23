@@ -1032,6 +1032,8 @@ import L4Factoidal.OWL.DifferentCheckTests
 import L4Factoidal.OWL.MappingVerification
 import L4Factoidal.OWL.VerifiedDirectTests
 import L4Factoidal.OWL.VerifiedReadingTests
+import L4Factoidal.OWL.CheckedSelectionTests
+import L4Factoidal.OWL.CheckedDataTests
 import L4Factoidal.OWL.VerifiedJointTests
 import L4Factoidal.OWL.VerifiedConditions
 import L4Factoidal.OWL.JointScopeTests
