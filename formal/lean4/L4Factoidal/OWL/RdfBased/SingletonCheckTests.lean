@@ -70,6 +70,8 @@ private def restriction : List Triple :=
   [⟨.iri a,rdfType,.bnode "r"⟩,⟨.bnode "r",owlOnProperty,.iri q⟩,
    ⟨.bnode "r",owlSomeValuesFrom,.iri owlThing⟩]
 #guard SingletonCounter.check independent (consequence ++ more)
+#guard SingletonCounter.check independent [hd "w" z]
+#guard !SingletonCounter.check independent [hd "w" RDFS.rdfsClass]
 #guard !SingletonCounter.check independent consequence
 #guard !SingletonCounter.check independent [hd "w" a]
 #guard !SingletonCounter.check independent [⟨.bnode "w",rdfFirst,.bnode "z"⟩]

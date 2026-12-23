@@ -31,7 +31,7 @@ private theorem basic_holds : GraphDen.HoldsAll J a (.ofList basic) := by
   · exact full _
   · exact (r.subClassOf _ _).mpr ⟨top,top,fun _ h => h⟩
   · exact (r.equivalentClass _ _).mpr ⟨top,top,fun _ => Iff.rfl⟩
-  · exact (ClassList.disjointUnion lit (cls 4) (cls 14)).mpr (.inr ⟨rfl,.inl rfl⟩)
+  · exact (ClassList.disjointUnion lit (cls 4) (cls 14)).mpr (.inr (.inl ⟨rfl,.inl rfl⟩))
   · exact (h.cls.2 _).mpr bot
   · exact ((Model.Expanded.boolean lit).complementOf _ _).mpr
       ⟨bot,top,fun x => iff_of_false (h.nothing.2 x) (fun ne => ne (full x))⟩
@@ -64,7 +64,7 @@ private theorem cell_holds {c t : WfIri} (pair : (c,t) ∈ cells) :
   · exact ClassList.first_of lit _ (cls 4) (.inl ⟨cell,rfl⟩)
   · exact edge
   · exact (ClassList.inter lit (cls 4) _).mpr (.inl ⟨rfl,.inr cell⟩)
-  · exact (ClassList.union lit (cls 4) _).mpr (.inr ⟨rfl,.inl cell⟩)
+  · exact (ClassList.union lit (cls 4) _).mpr (.inr (.inl ⟨rfl,.inl cell⟩))
 
 private theorem singleton_holds : GraphDen.HoldsAll J a (.ofList singleton) := by
   have h := (ClassList.vocabulary lit false).classes

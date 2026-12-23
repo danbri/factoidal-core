@@ -37,6 +37,14 @@ theorem Cell.ne_dataKey {s : U M} (h : Cell s) : s ≠ cls 17 := by
   rintro rfl
   exact (by decide +kernel : ¬ position 42) h
 
+theorem Cell.ne_head {s : U M} (h : Cell s) : s ≠ cls 18 := by
+  rintro rfl
+  exact (by decide +kernel : ¬ position 43) h
+
+theorem Cell.ne_tail {s : U M} (h : Cell s) : s ≠ cls 19 := by
+  rintro rfl
+  exact (by decide +kernel : ¬ position 44) h
+
 theorem first (s x : U M) :
     (J).iext ((J).iIri rdfFirst) s x ↔ (contents (tag s)).head? = some (tag x) := by
   change (I).iext (prop 25) s x ↔ _
@@ -101,27 +109,32 @@ theorem enum_rest (s t : U M) (h : (s = cls 0 ∧ t = cls 1) ∨
 
 theorem inter (z s : U M) :
     (J).iext ((J).iIri owlIntersectionOf) z s ↔
-      (z = cls 4 ∧ (s = nil ∨ Cell s)) ∨ (z = cls 5 ∧ (s = cls 15 ∨ s = cls 3)) := by
+      (z = cls 4 ∧ (s = nil ∨ Cell s)) ∨ (z = cls 5 ∧ (s = cls 15 ∨ s = cls 3 ∨ s = cls 18 ∨ s = cls 19)) := by
   change (I).iext (prop 27) z s ↔ _
-  rw [prop_edge,ordinary (by decide),inter_mask,fixed z (cc 4) (by decide),
+  rw [prop_edge,ordinary (by decide),inter_mask,fixed s (cc 18) (by decide),
+      fixed s (cc 19) (by decide),fixed z (cc 4) (by decide),
       fixed z (cc 5) (by decide),fixed s 45 (by decide),fixed s (cc 15) (by decide),
       fixed s (cc 3) (by decide)]
   rfl
 
 theorem union (z s : U M) :
     (J).iext ((J).iIri owlUnionOf) z s ↔
-      (z = cls 5 ∧ (s = nil ∨ s = cls 15)) ∨ (z = cls 4 ∧ (Cell s ∨ s = cls 3)) := by
+      (z = cls 5 ∧ (s = nil ∨ s = cls 15)) ∨ (z = cls 4 ∧ (Cell s ∨ s = cls 3)) ∨
+      (z = cls 1 ∧ s = cls 19) := by
   change (I).iext (prop 28) z s ↔ _
-  rw [prop_edge,ordinary (by decide),union_mask,fixed z (cc 4) (by decide),
+  rw [prop_edge,ordinary (by decide),union_mask,fixed z (cc 1) (by decide),
+      fixed s (cc 19) (by decide),fixed z (cc 4) (by decide),
       fixed z (cc 5) (by decide),fixed s 45 (by decide),fixed s (cc 15) (by decide),
       fixed s (cc 3) (by decide)]
   rfl
 
 theorem disjointUnion (z s : U M) :
     (J).iext ((J).iIri owlDisjointUnionOf) z s ↔
-      (z = cls 5 ∧ (s = nil ∨ s = cls 15)) ∨ (z = cls 4 ∧ (s = cls 14 ∨ s = cls 3)) := by
+      (z = cls 5 ∧ (s = nil ∨ s = cls 15)) ∨ (z = cls 4 ∧ (s = cls 14 ∨ s = cls 3)) ∨
+      (z = cls 1 ∧ s = cls 19) := by
   change (I).iext (prop 29) z s ↔ _
-  rw [prop_edge,ordinary (by decide),disjoint_mask,fixed z (cc 4) (by decide),
+  rw [prop_edge,ordinary (by decide),disjoint_mask,fixed z (cc 1) (by decide),
+      fixed s (cc 19) (by decide),fixed z (cc 4) (by decide),
       fixed z (cc 5) (by decide),fixed s 45 (by decide),fixed s (cc 15) (by decide),
       fixed s (cc 14) (by decide),fixed s (cc 3) (by decide)]
   rfl
@@ -129,10 +142,11 @@ theorem disjointUnion (z s : U M) :
 theorem members (z s : U M) :
     (J).iext ((J).iIri owlMembers) z s ↔
       (z = prop 24 ∧ (s = nil ∨ s = cls 7 ∨ s = cls 17)) ∨
-      (z = cls 4 ∧ (s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3)) ∨
+      (z = cls 4 ∧ (s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3 ∨ s = cls 18 ∨ s = cls 19)) ∨
       (z = nil ∧ (s = cls 2 ∨ s = cls 4 ∨ s = cls 5 ∨ s = cls 8)) := by
   change (I).iext (prop 30) z s ↔ _
-  rw [prop_edge,ordinary (by decide),members_mask,fixed z (pp 24) (by decide),
+  rw [prop_edge,ordinary (by decide),members_mask,fixed s (cc 18) (by decide),
+      fixed s (cc 19) (by decide),fixed z (pp 24) (by decide),
       fixed z (cc 4) (by decide),fixed z 45 (by decide),fixed s 45 (by decide),
       fixed s (cc 7) (by decide),fixed s (cc 14) (by decide),fixed s (cc 15) (by decide),
       fixed s (cc 3) (by decide),fixed s (cc 2) (by decide),fixed s (cc 4) (by decide),
@@ -145,6 +159,8 @@ inductive CellReading : U M → List (U M) → Prop where
       (last : xs = [cls 4] ↔ s = cls 14) : CellReading s xs
   | emptyCell : CellReading (cls 15) [cls 5]
   | mixed : CellReading (cls 3) [cls 4,cls 5]
+  | classTriple : CellReading (cls 18) [cls 0,cls 1,cls 5]
+  | classPair : CellReading (cls 19) [cls 1,cls 5]
   | property {s xs} (h : s = cls 6 ∨ s = cls 7) (rep : Repeats (prop 13) xs)
       (last : xs = [prop 13] ↔ s = cls 7) : CellReading s xs
   | dataKey : CellReading (cls 17) [prop 17]
@@ -216,10 +232,10 @@ theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) : CellReadin
   generalize tag s = i at eq entries h
   subst s xs
   have cover : ∀ i : Point, i = 45 ∨ contents i ≠ [] → i = 45 ∨ position i ∨
-      i = cc 15 ∨ i = cc 3 ∨ (i = cc 6 ∨ i = cc 7) ∨ i = cc 17 ∨
+      i = cc 15 ∨ i = cc 3 ∨ i = cc 18 ∨ i = cc 19 ∨ (i = cc 6 ∨ i = cc 7) ∨ i = cc 17 ∨
       (i = cc 0 ∨ i = cc 1 ∨ i = cc 2) ∨ (i = cc 4 ∨ i = cc 5 ∨ i = cc 8) := by
     decide +kernel
-  rcases cover i h with rfl | cell | rfl | rfl | p | rfl | n | d
+  rcases cover i h with rfl | cell | rfl | rfl | rfl | rfl | p | rfl | n | d
   · exact .nilList
   · have cert : ∀ j, position j → Repeats (cc 4) (contents j) ∧
         (contents j = [cc 4] ↔ j = cc 14) := by unfold Repeats; decide +kernel
@@ -227,6 +243,8 @@ theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) : CellReadin
     exact .universalCell cell l.1 l.2
   · exact .emptyCell
   · exact .mixed
+  · exact .classTriple
+  · exact .classPair
   · have cert : ∀ j, (j = cc 6 ∨ j = cc 7) → Repeats (pp 13) (contents j) ∧
         (contents j = [pp 13] ↔ j = cc 7) := by unfold Repeats; decide +kernel
     have l := lift_rep (M := M) (cert _ p)
@@ -245,6 +263,8 @@ theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) : CellReadin
     · exact List.pairwise_map.mpr (List.Pairwise.imp (fun ne e => ne (U.base.inj e)) ha)
     · simpa [cls] using ho
 
+#print axioms Cell.ne_head
+#print axioms Cell.ne_tail
 #print axioms Cell.ne_dataKey
 #print axioms data_first
 #print axioms data_rest

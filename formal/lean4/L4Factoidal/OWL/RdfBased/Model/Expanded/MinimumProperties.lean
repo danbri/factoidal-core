@@ -29,6 +29,8 @@ private theorem typedRead {s : U M} {ps : List (U M)} (read : SeqIs I s ps)
   | universalCell _ rep _ => exact (ClassList.notProperty lit 4 (typed _ rep.member)).elim
   | emptyCell => exact (ClassList.notProperty lit 5 (typed _ List.mem_cons_self)).elim
   | mixed => exact (ClassList.notProperty lit 4 (typed _ List.mem_cons_self)).elim
+  | classTriple => exact (ClassList.notProperty lit 0 (typed _ List.mem_cons_self)).elim
+  | classPair => exact (ClassList.notProperty lit 1 (typed _ List.mem_cons_self)).elim
   | distinct _ last _ _ _ => exact (ClassList.notPropertyNil lit (typed _ last)).elim
   | individual _ rep _ => exact (ClassList.notPropertyNil lit (typed _ rep.member)).elim
 

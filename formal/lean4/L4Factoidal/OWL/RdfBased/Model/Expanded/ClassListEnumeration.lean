@@ -7,7 +7,7 @@ different positions denote the same resource. This model contains the
 singleton class of rdf:nil. The proof checks both directions of the
 oneOf condition for every sequence reading in the model.
 -/
-import L4Factoidal.OWL.RdfBased.Model.Expanded.ClassListVocabulary
+import L4Factoidal.OWL.RdfBased.Model.Expanded.SeparatedClasses
 import L4Factoidal.OWL.RdfBased.Model.Expanded.Relations
 
 namespace L4Factoidal.OWL.RdfBased.Model.Expanded.ClassList
@@ -102,6 +102,12 @@ theorem enumeration (z s : U M) (xs : List (U M)) (read : SeqIs J s xs) :
           rcases List.mem_cons.mp mem with he | he
           · cases he
           · cases List.mem_singleton.mp he) h.1 h.2)
+  | classTriple =>
+    exact iff_of_false (absent z _ (by intro h; cases h)
+      (by rintro (h|h|h) <;> cases h)) (SeparatedClasses.noEnumeration3 lit z)
+  | classPair =>
+    exact iff_of_false (absent z _ (by intro h; cases h)
+      (by rintro (h|h|h) <;> cases h)) (SeparatedClasses.noEnumeration2 lit z)
   | distinct h _ has _ outside =>
     have ne : s ≠ nil := by rcases h with rfl | rfl | rfl <;> intro e <;> cases e
     have out : ¬ (s = cls 0 ∨ s = cls 1 ∨ s = cls 2) := by

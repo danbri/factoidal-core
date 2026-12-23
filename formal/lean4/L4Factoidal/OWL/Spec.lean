@@ -38,6 +38,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   of a chosen edge, including combined requirements at a single witness.
 * DirectComplementCover, DirectDisjointFillers and DirectDomainBound
   relate class complements, distinct successors and bounds on the domain.
+* DirectGroupLaws gives complement and DifferentIndividuals entailments
+  from disjoint groups under both editions of Direct Semantics.
 * DirectFiniteInclusion proves inclusion by finite cardinality.
 * DirectProductCardinality and DirectProductModel count disjoint fibres
   over a finite set and exhibit interpretations realising the product.
@@ -153,6 +155,11 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   including common targets under a functional superproperty.
   PropertyConsequences and DataClash relate functionality, chains,
   disjointness and negative assertions to equality of resources.
+  TernaryDisjoint and PropertyGroupWitness distinguish exclusions
+  and inequalities from the existence of resources for complements
+  or a sequence of distinct targets. GroupGraph, DisjointConclusion
+  and DifferentConclusion relate the complete premise and conclusion
+  graphs with independent blank-node assignments.
   MaximumLaws characterises maximum one by uniqueness of fillers
   and relates a restriction on owl:Thing to functionality.
   MinimumLaws proves finite minima on the universal property and
@@ -199,6 +206,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   cardinalities in EL, QL and RL, independently of consistency.
   ProfileMinimum excludes object and data minima and exact counts
   from all three grammars, including the RL superclass position.
+  ProfileGroups compares the disjointness, complement assertion and
+  DifferentIndividuals productions separately from entailment.
 * ProfileConditions combines EL, QL and RL restrictions with the DL
   conditions on each input. PrefixSpec describes written declarations
   in the functional-style syntax separately from ontology membership.
@@ -246,6 +255,7 @@ import L4Factoidal.OWL.DirectMaximum
 import L4Factoidal.OWL.DirectWitnessTransfer
 import L4Factoidal.OWL.DirectComplementCover
 import L4Factoidal.OWL.DirectDisjointFillers
+import L4Factoidal.OWL.DirectGroupLaws
 import L4Factoidal.OWL.DirectDomainBound
 import L4Factoidal.OWL.DirectFiniteInclusion
 import L4Factoidal.OWL.DirectProductCardinality
@@ -300,10 +310,15 @@ import L4Factoidal.OWL.RdfBased.NegativeInfinity
 import L4Factoidal.OWL.RdfBased.InverseMaximum
 import L4Factoidal.OWL.RdfBased.PropertyConsequences
 import L4Factoidal.OWL.RdfBased.DataClash
+import L4Factoidal.OWL.RdfBased.PropertyGroupWitness
+import L4Factoidal.OWL.RdfBased.GroupGraph
+import L4Factoidal.OWL.RdfBased.DifferentConclusion
 import L4Factoidal.OWL.RdfBased.BooleanLaws
 import L4Factoidal.OWL.RdfBased.RepeatedClasses
 import L4Factoidal.OWL.RdfBased.EnumerationCardinality
 import L4Factoidal.OWL.RdfBased.ComplementaryClasses
+import L4Factoidal.OWL.RdfBased.TernaryDisjoint
+import L4Factoidal.OWL.RdfBased.DisjointConclusion
 import L4Factoidal.OWL.RdfBased.EnumeratedUnion
 import L4Factoidal.OWL.RdfBased.EqualityPropagation
 import L4Factoidal.OWL.RdfBased.PlainVocabulary
@@ -373,6 +388,7 @@ import L4Factoidal.OWL.MappingConformance
 import L4Factoidal.OWL.MappingNamed
 import L4Factoidal.OWL.ProfileMaximum
 import L4Factoidal.OWL.ProfileMinimum
+import L4Factoidal.OWL.ProfileGroups
 import L4Factoidal.OWL.ProfileIdentification
 import L4Factoidal.OWL.ConformanceSpec
 import L4Factoidal.OWL.Conformance2004

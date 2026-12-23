@@ -7,7 +7,7 @@ A common literal and disjoint data properties force different subjects.
 Each pair can have its own proof. The search considers named individuals
 and forward properties in already resolved axiom closures.
 -/
-import L4Factoidal.OWL.DirectModels
+import L4Factoidal.OWL.DirectGroupLaws
 
 namespace L4Factoidal.OWL.DisjointConsequences
 open L4Factoidal.RDF Struct
@@ -67,20 +67,17 @@ private theorem witnesses_sound (sat : ∀ a ∈ xs, I.holds a)
     have rule := sat d hd
     split at dis
     · obtain ⟨hp, hq⟩ := Bool.and_eq_true_iff.mp dis
-      intro eq
-      apply rule _ (mem_prop hp) _ (mem_prop hq) (fun e => ne (ObjPropExpr.prop.inj e))
-        _ _ ⟨le, ?_⟩
-      simpa only [DS.Interpretation.holds, DS.Interpretation.individual, eq] using rt
+      exact I.disjoint_targets rule (mem_prop hp) (mem_prop hq)
+        (fun e => ne (ObjPropExpr.prop.inj e)) le rt
     · contradiction
   · simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, List.any_eq_true] at h
     obtain ⟨⟨⟨⟨rfl, rfl⟩, same⟩, ne⟩, d, hd, dis⟩ := h
     have rule := sat d hd
     split at dis
     · obtain ⟨hp, hq⟩ := Bool.and_eq_true_iff.mp dis
-      intro eq
       have lit := I.literal_congr (congrArg Prod.fst same)
-      apply rule _ (of_decide_eq_true hp) _ (of_decide_eq_true hq) ne _ _ ⟨le, ?_⟩
-      simpa only [DS.Interpretation.holds, DS.Interpretation.individual, eq, lit] using rt
+      apply I.disjoint_sources rule (of_decide_eq_true hp) (of_decide_eq_true hq) ne le
+      simpa only [DS.Interpretation.holds, DS.Interpretation.individual, lit] using rt
     · contradiction
   · contradiction
 

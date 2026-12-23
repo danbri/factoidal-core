@@ -18,6 +18,7 @@ import L4Factoidal.OWL.RdfBased.MixedListModel
 import L4Factoidal.OWL.RdfBased.EnumerationListModel
 import L4Factoidal.OWL.RdfBased.DistinctListModel
 import L4Factoidal.OWL.RdfBased.SingletonModel
+import L4Factoidal.OWL.RdfBased.TernaryListModel
 
 namespace L4Factoidal.OWL.RdfBased.ResourceModels
 open L4Factoidal.RDF Spec2004 JointDatatypes SharedRestrictionCheck
@@ -25,7 +26,7 @@ open Model.Expanded (XmlPair)
 
 inductive Method
   | alias | expanded | disjoint | emptyRange | additional | restriction | classList | openList | ontology
-  | propertyList | mixedList | enumerationList | distinctList | emptyRole | singleton
+  | propertyList | mixedList | enumerationList | distinctList | emptyRole | singleton | ternaryList
   deriving DecidableEq
 
 def collection (xs : List Triple) : Option Method :=
@@ -35,7 +36,8 @@ def collection (xs : List Triple) : Option Method :=
   if MixedListCheck.check xs then some .mixedList else
   if EnumerationListCheck.check xs then some .enumerationList else
   if DistinctListCheck.check xs then some .distinctList else
-  if SingletonCheck.check xs then some .singleton else none
+  if SingletonCheck.check xs then some .singleton else
+  if TernaryListCheck.check xs then some .ternaryList else none
 
 def find (xs : List Triple) : Option Method :=
   match collection xs with
@@ -55,7 +57,7 @@ theorem find_congr {xs ys : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ ys) :
   rw [find,find,collection,collection,ClassListCheck.check_congr same,OpenListCheck.collection_congr same,
     PropertyListCheck.check_congr same,MixedListCheck.check_congr same,
     EnumerationListCheck.check_congr same,DistinctListCheck.check_congr same,
-    SingletonCheck.check_congr same,
+    SingletonCheck.check_congr same,TernaryListCheck.check_congr same,
     AliasJoint.check_congr same,AliasJointData.check_congr same,
     DisjointModelCheck.check_congr same,EmptyRangeCheck.check_congr same,
     AdditionalModelCheck.check_congr same,RestrictionModelCheck.check_congr same,
@@ -84,6 +86,8 @@ theorem consistent {o : Options} (pair : XmlPair o) (r : Reading) (multiple : Bo
     · exact DistinctListCheck.consistent pair _ r multiple hx (by assumption)
     split at e
     · exact SingletonCheck.consistent pair _ r multiple hx (by assumption)
+    split at e
+    · exact TernaryListCheck.consistent pair _ r multiple hx (by assumption)
     contradiction
   | none =>
     rw [e] at ok

@@ -375,6 +375,8 @@ import L4Factoidal.OWL.RdfBased.EmptyRoleModelCheckTests
 import L4Factoidal.OWL.RdfBased.EnumerationListCounterTests
 import L4Factoidal.OWL.RdfBased.PropertyListCheckTests
 import L4Factoidal.OWL.RdfBased.MixedListCheckTests
+import L4Factoidal.OWL.RdfBased.PropertyGroupWitnessTests
+import L4Factoidal.OWL.RdfBased.TernaryListCheckTests
 import L4Factoidal.OWL.RdfBased.EnumerationListCheckTests
 import L4Factoidal.OWL.RdfBased.SingletonCheckTests
 import L4Factoidal.OWL.RdfBased.EnumerationCardinalityTests

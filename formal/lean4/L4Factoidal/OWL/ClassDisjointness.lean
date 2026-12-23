@@ -7,7 +7,7 @@ B(x) when the class names A and B are different operands of the same
 disjointness axiom. The test considers named individuals only. Failure
 to find evidence is inconclusive.
 -/
-import L4Factoidal.OWL.DirectModels
+import L4Factoidal.OWL.DirectGroupLaws
 
 namespace L4Factoidal.OWL.ClassDisjointness
 open L4Factoidal.RDF Struct
@@ -82,8 +82,8 @@ private theorem excludes_sound (sat : I.Satisfies (fun a => a ∈ xs)) {b x : Wf
   have distinct : Structural.classId (.cls a) ≠ Structural.classId (.cls b) := by
     intro eq
     exact different (Structural.ClassHead.cls.inj ((Structural.classId_eq_iff _ _).mp eq).1)
-  exact fun bad => disjoint sat hc _ (contains_mem ha) _ (contains_mem hb) distinct _
-    ⟨positive sat mem, bad⟩
+  exact I.disjoint_excludes (disjoint sat hc) (contains_mem ha) (contains_mem hb)
+    distinct (positive sat mem)
 
 theorem clash_sound (v : DS.Vocabulary D) {xs : List Axiom} (h : clash xs = true) :
     ¬ DS.Satisfiable v (fun a => a ∈ xs) := by

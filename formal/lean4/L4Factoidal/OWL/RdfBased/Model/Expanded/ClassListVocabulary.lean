@@ -48,16 +48,18 @@ private theorem propertyTypes (h : Properties I) : Properties J := by
       RDFS.rdfList := by
     refine ⟨isProperty lit 28,?_⟩
     intro z s hit
-    rcases (union lit _ _).mp hit with ⟨rfl,_⟩ | ⟨rfl,_⟩
+    rcases (union lit _ _).mp hit with ⟨rfl,_⟩ | ⟨rfl,_⟩ | ⟨rfl,_⟩
     · exact ⟨isClass lit 5,universal lit s⟩
     · exact ⟨isClass lit 4,universal lit s⟩
+    · exact ⟨isClass lit 1,universal lit s⟩
   have dj : VocabularyTables.Property J owlDisjointUnionOf RDFS.rdfProperty RDFS.rdfsClass
       RDFS.rdfList := by
     refine ⟨isProperty lit 29,?_⟩
     intro z s hit
-    rcases (disjointUnion lit _ _).mp hit with ⟨rfl,_⟩ | ⟨rfl,_⟩
+    rcases (disjointUnion lit _ _).mp hit with ⟨rfl,_⟩ | ⟨rfl,_⟩ | ⟨rfl,_⟩
     · exact ⟨isClass lit 5,universal lit s⟩
     · exact ⟨isClass lit 4,universal lit s⟩
+    · exact ⟨isClass lit 1,universal lit s⟩
   have group : VocabularyTables.Property J owlMembers RDFS.rdfProperty RDFS.rdfsResource
       RDFS.rdfList :=
     ⟨isProperty lit 30,fun x y _ => ⟨universal lit x,universal lit y⟩⟩

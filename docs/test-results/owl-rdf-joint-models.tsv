@@ -9,7 +9,7 @@ Consistent-dateTime	ConsistencyTest	Approved	unknown	no normative RDF/XML	http:/
 consistent-integer-filler	ConsistencyTest	Approved	unknown	no normative RDF/XML	http://owl.semanticweb.org/id/Consistent-2Dinteger-2Dfiller
 Datatype-DataComplementOf-001	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Datatype-2DDataComplementOf-2D001
 DisjointClasses-001	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/DisjointClasses-2D001
-DisjointClasses-003	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/DisjointClasses-2D003
+DisjointClasses-003	ConsistencyTest	Approved	joint	joint ternary class model	http://owl.semanticweb.org/id/DisjointClasses-2D003
 FS2RDF-different-individuals-2-annotation-ar	ConsistencyTest	other	joint	joint literal model	http://owl.semanticweb.org/id/FS2RDF-2Ddifferent-2Dindividuals-2D2-2Dannotation-2Dar
 FS2RDF-different-individuals-2-ar	ConsistencyTest	Approved	joint	joint expanded model	http://owl.semanticweb.org/id/FS2RDF-2Ddifferent-2Dindividuals-2D2-2Dar
 FS2RDF-different-individuals-3-annotation-ar	ConsistencyTest	other	unknown	non-resource term	http://owl.semanticweb.org/id/FS2RDF-2Ddifferent-2Dindividuals-2D3-2Dannotation-2Dar
@@ -17,7 +17,7 @@ FS2RDF-different-individuals-3-ar	ConsistencyTest	Approved	joint	joint distinct 
 FS2RDF-disjoint-classes-2-annotation-ar	ConsistencyTest	other	joint	joint literal model	http://owl.semanticweb.org/id/FS2RDF-2Ddisjoint-2Dclasses-2D2-2Dannotation-2Dar
 FS2RDF-disjoint-classes-2-ar	ConsistencyTest	other	joint	joint model	http://owl.semanticweb.org/id/FS2RDF-2Ddisjoint-2Dclasses-2D2-2Dar
 FS2RDF-disjoint-classes-3-annotation-ar	ConsistencyTest	other	unknown	non-resource term	http://owl.semanticweb.org/id/FS2RDF-2Ddisjoint-2Dclasses-2D3-2Dannotation-2Dar
-FS2RDF-disjoint-classes-3-ar	ConsistencyTest	other	unknown	no evidence	http://owl.semanticweb.org/id/FS2RDF-2Ddisjoint-2Dclasses-2D3-2Dar
+FS2RDF-disjoint-classes-3-ar	ConsistencyTest	other	joint	joint ternary class model	http://owl.semanticweb.org/id/FS2RDF-2Ddisjoint-2Dclasses-2D3-2Dar
 FS2RDF-domain-range-expression-ar	ConsistencyTest	other	unknown	no evidence	http://owl.semanticweb.org/id/FS2RDF-2Ddomain-2Drange-2Dexpression-2Dar
 FS2RDF-domain-range-simple-ar	ConsistencyTest	other	joint	joint empty property model	http://owl.semanticweb.org/id/FS2RDF-2Ddomain-2Drange-2Dsimple-2Dar
 FS2RDF-equivalent-classes-2-annotation-ar	ConsistencyTest	other	joint	joint literal model	http://owl.semanticweb.org/id/FS2RDF-2Dequivalent-2Dclasses-2D2-2Dannotation-2Dar
@@ -478,7 +478,7 @@ bnode2somevaluesfrom	PositiveEntailmentTest	Approved	disagreement	joint restrict
 chain2trans1	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Chain2trans
 Consistent-but-all-unsat	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Consistent-2Dbut-2Dall-2Dunsat
 DisjointClasses-001	PositiveEntailmentTest	Approved	disagreement	joint complement countermodel	http://owl.semanticweb.org/id/DisjointClasses-2D001
-DisjointClasses-003	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/DisjointClasses-2D003
+DisjointClasses-003	PositiveEntailmentTest	Approved	disagreement	joint missing complement countermodel	http://owl.semanticweb.org/id/DisjointClasses-2D003
 New-Feature-DataQCR-001	PositiveEntailmentTest	Approved	disagreement	joint projected restriction countermodel	http://owl.semanticweb.org/id/New-2DFeature-2DDataQCR-2D001
 New-Feature-DisjointDataProperties-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002
 New-Feature-DisjointObjectProperties-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001

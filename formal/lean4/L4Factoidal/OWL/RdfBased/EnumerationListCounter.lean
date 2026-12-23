@@ -32,13 +32,13 @@ theorem check_congr {xs' ys' : List Triple} (source : ∀ t, t ∈ xs ↔ t ∈ 
     Legacy.resource_congr goal,Bool.and_eq_true,List.all_eq_true,List.any_eq_true,source,goal]
 
 /-- In this interpretation the only possible union subjects are the
-empty and universal classes. No resource can witness an edge from
+empty, universal and property classes. No resource can witness an edge from
 the singleton, regardless of how a conclusion binds its list head. -/
 theorem no_union {M : Family} (lit : WfLiteral → U M) (y : U M) :
     ¬ (ClassList.interp lit).iext ((ClassList.interp lit).iIri owlUnionOf)
       ((ClassList.interp lit).iIri enumerated) y := by
   intro edge
-  rcases (ClassList.union lit (cls 8) y).mp edge with ⟨e,_⟩ | ⟨e,_⟩ <;> cases e
+  rcases (ClassList.union lit (cls 8) y).mp edge with ⟨e,_⟩ | ⟨e,_⟩ | ⟨e,_⟩ <;> cases e
 
 theorem omitted {M : Family} (lit : WfLiteral → U M) (ok : check xs ys = true) :
     ¬ GraphDen.Satisfies (Rename.rename (ClassList.interp lit) (plan xs).change) (.ofList ys) := by

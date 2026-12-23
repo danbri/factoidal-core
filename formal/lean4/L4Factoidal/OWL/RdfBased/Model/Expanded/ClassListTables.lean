@@ -66,6 +66,9 @@ theorem notPropertyNil : ¬ icext J nil ((J).iIri RDFS.rdfProperty) := by
   have cert : ¬ Mem (ext 1) 45 := by unfold Mem; decide +kernel
   exact fun h => cert ((classOf lit 1 _).mp h)
 
+private theorem typedClass (k : Kind) : icext J (cls k) ((J).iIri RDFS.rdfsClass) :=
+  isClass lit k
+
 private theorem noData {s : U M} {xs : List (U M)} (read : SeqIs J s xs)
     (ne : xs ≠ []) {d : Kind} (hd : d = 2 ∨ d = 3)
     (types : ∀ x ∈ xs, icext J x (cls d)) : False := by
@@ -78,6 +81,8 @@ private theorem noData {s : U M} {xs : List (U M)} (read : SeqIs J s xs)
   | universalCell _ rep _ => exact t ((classOf lit d _).mp (types _ rep.member))
   | emptyCell => exact b ((classOf lit d _).mp (types _ List.mem_cons_self))
   | mixed => exact t ((classOf lit d _).mp (types _ List.mem_cons_self))
+  | classTriple => exact b ((classOf lit d (cls 5)).mp (types (cls 5) (by simp)))
+  | classPair => exact b ((classOf lit d (cls 5)).mp (types (cls 5) (by simp)))
   | property _ rep _ => exact p ((classOf lit d _).mp (types _ rep.member))
   | dataKey => exact key ((classOf lit d _).mp (types _ List.mem_cons_self))
   | distinct _ last _ _ _ => exact n ((classOf lit d _).mp (types _ last))
@@ -92,14 +97,20 @@ theorem boolean : BooleanTables J where
     rw [inter]
     cases sequences lit read with
     | nilList =>
-      simpa [Ne.symm (clsNotNil (M := M) 15),Ne.symm (clsNotNil (M := M) 3)] using full lit z
+      simpa [Ne.symm (clsNotNil (M := M) 15),Ne.symm (clsNotNil (M := M) 3),
+        Ne.symm (clsNotNil (M := M) 18),Ne.symm (clsNotNil (M := M) 19)] using full lit z
     | universalCell cell rep _ =>
-      simpa only [cell,cell.ne_singleton,cell.ne_low 3 (by decide),or_true,or_false,and_true,
+      simpa only [cell,cell.ne_head,cell.ne_tail,cell.ne_singleton,cell.ne_low 3 (by decide),or_true,or_false,and_true,
         and_false,rep.all,typed lit,universal lit,iff_true,true_and] using full lit z
     | emptyCell =>
-      simpa +decide [Cell,clsNotNil,typedEmpty lit,noInstances lit] using empty lit z
+      simpa +decide [Cell,clsNotNil,clsEq,typedEmpty lit,noInstances lit] using empty lit z
     | mixed =>
-      simpa +decide [Cell,clsNotNil,typed lit,typedEmpty lit,noInstances lit] using empty lit z
+      simpa +decide [Cell,clsNotNil,clsEq,typed lit,typedEmpty lit,noInstances lit] using empty lit z
+    | classTriple =>
+      simpa +decide [Cell,clsNotNil,clsEq,typedClass lit 0,typedClass lit 1,typedEmpty lit,
+        noInstances lit] using empty lit z
+    | classPair =>
+      simpa +decide [Cell,clsNotNil,clsEq,typedClass lit 1,typedEmpty lit,noInstances lit] using empty lit z
     | property h rep _ =>
       rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell,rep.all,notClassTop lit]
     | dataKey =>
@@ -117,14 +128,20 @@ theorem boolean : BooleanTables J where
     cases sequences lit read with
     | nilList =>
       have nc : ¬ Cell (M := M) nil := fun h => h.ne_nil rfl
-      simpa [nc,Ne.symm (clsNotNil (M := M) 3)] using empty lit z
+      simpa [nc,Ne.symm (clsNotNil (M := M) 3),Ne.symm (clsNotNil (M := M) 19)] using empty lit z
     | universalCell cell rep _ =>
-      simpa only [cell,cell.ne_nil,cell.ne_singleton,or_false,true_or,and_true,and_false,false_or,
+      simpa only [cell,cell.ne_tail,cell.ne_nil,cell.ne_singleton,or_false,true_or,and_true,and_false,false_or,
         rep.all,rep.some,typed lit,universal lit,iff_true,true_and] using full lit z
     | emptyCell =>
       simpa +decide [Cell,clsEq,typedEmpty lit,noInstances lit] using empty lit z
     | mixed =>
       simpa +decide [clsNotNil,clsEq,typed lit,typedEmpty lit,universal lit] using full lit z
+    | classTriple =>
+      apply iff_of_false (by simp +decide [Cell,clsEq,clsNotNil])
+      exact fun e => SeparatedClasses.absent lit z ⟨e.1,e.2.2⟩
+    | classPair =>
+      simpa +decide [Cell,clsNotNil,clsEq,typedClass lit 1,typedEmpty lit,noInstances lit]
+        using SeparatedClasses.property_iff lit z
     | property h rep _ =>
       rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell,rep.all,notClassTop lit]
     | dataKey =>

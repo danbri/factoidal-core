@@ -19,7 +19,7 @@ private def Group (k : Kind) (s : U M) :=
   ∃ z, icext J z (cls k) ∧ (J).iext ((J).iIri owlMembers) z s
 
 private theorem classGroup (s : U M) :
-    Group lit 0 s ↔ s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3 := by
+    Group lit 0 s ↔ s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3 ∨ s = cls 18 ∨ s = cls 19 := by
   constructor
   · rintro ⟨z,hz,edge⟩
     rcases (members lit _ _).mp edge with ⟨rfl,_⟩ | ⟨_,h⟩ | ⟨rfl,_⟩
@@ -39,7 +39,7 @@ private theorem propGroup (s : U M) : Group lit 1 s ↔ s = nil ∨ s = cls 7 �
   · exact fun h => ⟨prop 24,isProperty lit 24,(members lit _ _).mpr (.inl ⟨rfl,h⟩)⟩
 
 private theorem anyGroup (s : U M) :
-    Group lit 4 s ↔ (s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3) ∨
+    Group lit 4 s ↔ (s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3 ∨ s = cls 18 ∨ s = cls 19) ∨
       (s = cls 7 ∨ s = cls 17) ∨ s = cls 2 ∨ s = cls 4 ∨ s = cls 5 ∨ s = cls 8 := by
   constructor
   · rintro ⟨z,_,edge⟩
@@ -59,11 +59,13 @@ private theorem distinct (s : U M) (xs : List (U M)) (read : SeqIs J s xs) :
   cases sequences lit read with
   | nilList => simp
   | universalCell cell rep last =>
-    simp only [cell.ne_nil,cell.ne_singleton,cell.ne_low 3 (by decide),
+    simp only [cell.ne_nil,cell.ne_singleton,cell.ne_head,cell.ne_tail,cell.ne_low 3 (by decide),
       cell.ne_dataKey,cell.ne_low 7 (by decide),cell.ne_low 2 (by decide),cell.ne_low 4 (by decide),
       cell.ne_low 5 (by decide),cell.ne_low 8 (by decide),false_or,or_false,rep.single,last]
   | emptyCell => simp
   | mixed => simp +decide [clsEq]
+  | classTriple => simp +decide [clsEq]
+  | classPair => simp +decide [clsEq]
   | dataKey => simp
   | property h rep last =>
     rw [rep.single,last]
@@ -95,10 +97,12 @@ private theorem classesGroupIff (s : U M) (xs : List (U M)) (read : SeqIs J s xs
   cases sequences lit read with
   | nilList => exact iff_of_true (.inl rfl) (empty_classes lit)
   | universalCell cell rep last =>
-    simp only [cell.ne_nil,cell.ne_singleton,cell.ne_low 3 (by decide),
+    simp only [cell.ne_nil,cell.ne_singleton,cell.ne_head,cell.ne_tail,cell.ne_low 3 (by decide),
       false_or,or_false,dj lit rep last]
   | emptyCell => exact iff_of_true (.inr (.inr (.inl rfl))) (singleton_classes lit)
-  | mixed => exact iff_of_true (.inr (.inr (.inr rfl))) (mixed_classes lit)
+  | mixed => exact iff_of_true (by simp) (mixed_classes lit)
+  | classTriple => exact iff_of_true (by simp) (SeparatedClasses.disjoint3 lit)
+  | classPair => exact iff_of_true (by simp) (SeparatedClasses.disjoint2 lit)
   | dataKey =>
     exact iff_of_false (by simp +decide [clsEq,clsNotNil])
       (fun a => notClassData lit (a.1 _ List.mem_cons_self))
@@ -127,6 +131,12 @@ private theorem propertiesGroupIff (s : U M) (xs : List (U M)) (read : SeqIs J s
   | mixed =>
     exact iff_of_false (by simp +decide [clsEq,clsNotNil])
       (fun a => notProperty lit 4 (a.1 _ List.mem_cons_self))
+  | classTriple =>
+    exact iff_of_false (by simp +decide [clsEq,clsNotNil])
+      (fun a => notProperty lit 0 (a.1 _ List.mem_cons_self))
+  | classPair =>
+    exact iff_of_false (by simp +decide [clsEq,clsNotNil])
+      (fun a => notProperty lit 1 (a.1 _ List.mem_cons_self))
   | dataKey =>
     exact iff_of_true (.inr (.inr rfl))
       ((SingletonProperty.disjoint_iff J _).mpr (isProperty lit 17))
@@ -156,11 +166,12 @@ private theorem relational (h : RelationTables I) : RelationTables J where
     cases sequences lit read with
     | nilList =>
       simpa [Ne.symm (clsNotNil (M := M) 14),Ne.symm (clsNotNil (M := M) 3),
-        empty_classes lit] using empty lit z
+        Ne.symm (clsNotNil (M := M) 19),empty_classes lit] using empty lit z
     | universalCell cell rep last =>
       have skip : ¬ (z = cls 5 ∧ (s = nil ∨ s = cls 15)) :=
         fun a => a.2.elim cell.ne_nil cell.ne_singleton
       rw [dj lit rep last,or_iff_right skip,or_iff_left (cell.ne_low 3 (by decide))]
+      simp only [cell.ne_tail,and_false,or_false]
       by_cases e : s = cls 14
       · simpa only [e,rep.some,universal lit,iff_true,true_and,and_true] using full lit z
       · simp [e]
@@ -168,6 +179,12 @@ private theorem relational (h : RelationTables I) : RelationTables J where
       simpa +decide [clsEq,singleton_classes lit,noInstances lit] using empty lit z
     | mixed =>
       simpa +decide [clsEq,clsNotNil,mixed_classes lit,universal lit] using full lit z
+    | classTriple =>
+      apply iff_of_false (by simp +decide [clsEq,clsNotNil])
+      exact fun e => SeparatedClasses.absent lit z ⟨e.1,e.2.2⟩
+    | classPair =>
+      simpa +decide [clsEq,clsNotNil,SeparatedClasses.disjoint2 lit,noInstances lit]
+        using SeparatedClasses.property_iff lit z
     | dataKey =>
       exact iff_of_false (by simp +decide [clsEq,clsNotNil])
         (fun a => notClassData lit (a.2.1.1 _ List.mem_cons_self))
@@ -215,6 +232,12 @@ private theorem chainCases (s : U M) (ps : List (U M)) (read : SeqIs J s ps) :
   | mixed =>
     exact .untyped (by simp +decide [clsEq,clsNotNil])
       (fun k => notProperty lit 4 (k _ List.mem_cons_self))
+  | classTriple =>
+    exact .untyped (by simp +decide [clsEq,clsNotNil])
+      (fun k => notProperty lit 0 (k _ List.mem_cons_self))
+  | classPair =>
+    exact .untyped (by simp +decide [clsEq,clsNotNil])
+      (fun k => notProperty lit 1 (k _ List.mem_cons_self))
   | distinct h last _ _ _ =>
     refine .untyped ?_ (fun k => notPropertyNil lit (k _ last))
     rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]

@@ -43,6 +43,9 @@ individuals = {25, 26, 27}  # one to three copies of rdf:nil
 # Its first three cells denote Thing, Nothing and the singleton class.
 distinct = {29: 30, 30: 26, 33: 29}
 key_cell = 42  # singleton list of the inverse-functional data property
+# A ternary list of disjoint classes ends at the existing [Empty].
+# Only its two-entry suffix has a class representing its union.
+class_triple, class_pair = 43, 44
 IC = set(range(25, 45))
 LV = set(range(46, 55))
 nil = 45
@@ -128,14 +131,15 @@ def update(e, c):
         "empty": set(),
         "first": pairs(cells | {mixed}, atoms("Thing")) | {(singleton, 30)}
                  | pairs(props, atoms("all")) | pairs(individuals, {nil}) | set(distinct.items())
-                 | {(key_cell, ix["uniqueData"])},
+                 | {(key_cell, ix["uniqueData"]), (class_triple, ix["IC"]), (class_pair, ix["IP"])},
         "rest": {(i, i + 1) for i in cells if i < 39} | {(39, nil), (singleton, nil)}
                 | {(mixed, singleton), (31, 32), (32, nil), (25, 26), (26, 27), (27, nil)}
-                | {(29, 30), (30, 33), (33, 27), (key_cell, nil)},
-        "listInter": pairs(atoms("Thing"), cells | {nil}) | {(30, singleton), (30, mixed)},
-        "listUnion": pairs(atoms("Thing"), cells | {mixed}) | {(30, nil), (30, singleton)},
-        "listDisUnion": {(30, nil), (29, 39), (30, singleton), (29, mixed)},
-        "listMembers": pairs({29}, {nil, 39, singleton, mixed}) | {(24, nil), (24, 32), (nil, 27)}
+                | {(29, 30), (30, 33), (33, 27), (key_cell, nil)}
+                | {(class_triple, class_pair), (class_pair, singleton)},
+        "listInter": pairs(atoms("Thing"), cells | {nil}) | pairs({30}, {singleton, mixed, class_triple, class_pair}),
+        "listUnion": pairs(atoms("Thing"), cells | {mixed}) | {(30, nil), (30, singleton), (ix["IP"], class_pair)},
+        "listDisUnion": {(30, nil), (29, 39), (30, singleton), (29, mixed), (ix["IP"], class_pair)},
+        "listMembers": pairs({29}, {nil, 39, singleton, mixed, class_triple, class_pair}) | {(24, nil), (24, 32), (nil, 27)}
                        | pairs({nil}, distinct) | {(24, key_cell)},
         # A separate interpretation can name these three properties.
         # Repeating a cell is compatible with the finite list reading.

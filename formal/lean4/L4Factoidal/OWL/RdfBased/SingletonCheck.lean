@@ -9,7 +9,7 @@ import L4Factoidal.OWL.RdfBased.EnumerationListCheck
 
 namespace L4Factoidal.OWL.RdfBased.SingletonCheck
 open L4Factoidal.RDF RL
-open Model.Expanded.ClassList (enumerated singletonRole)
+open Model.Expanded.ClassList (enumerated singletonRole classHead)
 open EnumerationListCheck (prev prev_congr cellFacts)
 open VocabularyTables (owlOntology owlNamedIndividual)
 open SharedRestrictionCheck (resourceOnly)
@@ -17,7 +17,7 @@ open AliasSearch (Plan ground blanks)
 
 def basic : List Triple :=
   [⟨.iri owlThing,rdfType,.iri owlClass⟩,
-   ⟨.iri RDFS.rdfsClass,rdfType,.iri owlThing⟩,
+   ⟨.iri classHead,rdfType,.iri owlThing⟩,
    ⟨.iri enumerated,rdfType,.iri owlClass⟩,
    ⟨.iri enumerated,rdfType,.iri owlRestriction⟩,
    ⟨.iri enumerated,owlEquivalentClass,.iri enumerated⟩,
@@ -62,8 +62,10 @@ private def aliases (xs : List Triple) : Term → WfIri :=
           t.p == rdfsDomain || t.p == rdfsRange)) then enumerated
     else if xs.any fun t => t.p == rdfType && (t.o == x ||
         (t.s.toTerm == x && t.o == .iri owlClass)) then owlThing
+    -- A name constrained only by membership in Thing can denote the
+    -- head of the class list. This resource is never a list item.
     else if xs.all fun t => t.o != x && (t.s.toTerm != x || (t.p == rdfType && t.o == .iri owlThing))
-      then RDFS.rdfsClass
+      then classHead
     else rdfNil
 
 def plan (xs : List Triple) : Plan :=

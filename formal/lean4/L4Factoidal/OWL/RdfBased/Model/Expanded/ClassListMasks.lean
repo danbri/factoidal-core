@@ -1,5 +1,5 @@
 /-
-The collection interpretation uses seventeen resources for list cells.
+The collection interpretation uses nineteen resources for list cells.
 This description of their first and rest links is checked against the
 actual masks. It gives no bound on the sequences in the specification.
 -/
@@ -25,6 +25,8 @@ def contents (i : Point) : List Point :=
   | 33 => [29,45]
   | 40 => [30]
   | 42 => [17]
+  | 43 => [25,26,30]
+  | 44 => [26,30]
   | _ => if position i then List.replicate (40 - i.val) 29 else []
 
 def next (i : Point) : Point :=
@@ -41,6 +43,8 @@ def next (i : Point) : Point :=
   | 36 => 37
   | 37 => 38
   | 38 => 39
+  | 43 => 44
+  | 44 => 40
   | _ => 45
 
 theorem head_mask : ∀ i j, Rel (lo 25) i j ↔ (contents i).head? = some j := by
@@ -52,23 +56,25 @@ theorem rest_mask : ∀ i j, Rel (lo 26) i j ↔ contents i ≠ [] ∧ j = next 
   decide +kernel
 
 theorem inter_mask : ∀ i j, Rel (lo 27) i j ↔
-    (i = cc 4 ∧ (j = 45 ∨ position j)) ∨ (i = cc 5 ∧ (j = cc 15 ∨ j = cc 3)) := by
+    (i = cc 4 ∧ (j = 45 ∨ position j)) ∨ (i = cc 5 ∧ (j = cc 15 ∨ j = cc 3 ∨ j = cc 18 ∨ j = cc 19)) := by
   unfold Rel
   decide +kernel
 
 theorem union_mask : ∀ i j, Rel (lo 28) i j ↔
-    (i = cc 5 ∧ (j = 45 ∨ j = cc 15)) ∨ (i = cc 4 ∧ (position j ∨ j = cc 3)) := by
+    (i = cc 5 ∧ (j = 45 ∨ j = cc 15)) ∨ (i = cc 4 ∧ (position j ∨ j = cc 3)) ∨
+    (i = cc 1 ∧ j = cc 19) := by
   unfold Rel
   decide +kernel
 
 theorem disjoint_mask : ∀ i j, Rel (lo 29) i j ↔
-    (i = cc 5 ∧ (j = 45 ∨ j = cc 15)) ∨ (i = cc 4 ∧ (j = cc 14 ∨ j = cc 3)) := by
+    (i = cc 5 ∧ (j = 45 ∨ j = cc 15)) ∨ (i = cc 4 ∧ (j = cc 14 ∨ j = cc 3)) ∨
+    (i = cc 1 ∧ j = cc 19) := by
   unfold Rel
   decide +kernel
 
 theorem members_mask : ∀ i j, Rel (lo 30) i j ↔
     (i = pp 24 ∧ (j = 45 ∨ j = cc 7 ∨ j = cc 17)) ∨
-    (i = cc 4 ∧ (j = 45 ∨ j = cc 14 ∨ j = cc 15 ∨ j = cc 3)) ∨
+    (i = cc 4 ∧ (j = 45 ∨ j = cc 14 ∨ j = cc 15 ∨ j = cc 3 ∨ j = cc 18 ∨ j = cc 19)) ∨
     (i = 45 ∧ (j = cc 2 ∨ j = cc 4 ∨ j = cc 5 ∨ j = cc 8)) := by
   unfold Rel
   decide +kernel

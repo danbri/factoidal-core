@@ -64,9 +64,11 @@ from one. Merely comparing the sets of entries would lose that fact.
 The [second construction](../formal/lean4/L4Factoidal/OWL/RdfBased/SingletonCounter.lean)
 uses the earlier collection interpretation with a name for the
 same one-pair relation. It can satisfy the two-entry range premises
-without assigning any pairs to `owl:onProperty`. The resource for
-`rdfs:Class` is in the extension of `owl:Thing` and is the object of
-no `rdf:first` edge. A name used solely as an individual of
+without assigning any pairs to `owl:onProperty`. The new
+[disjoint class list](20261223-owl-group-witnesses.md) includes
+`rdfs:Class` as an entry. Its head is in the extension of
+`owl:Thing` and is the object of no `rdf:first` edge.
+A name used solely as an individual of
 `owl:Thing` can denote this resource. This omission is proved for
 every possible subject, including a freshly assigned blank node.
 

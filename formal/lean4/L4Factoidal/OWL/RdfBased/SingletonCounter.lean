@@ -13,11 +13,11 @@ namespace L4Factoidal.OWL.RdfBased.SingletonCounter
 open L4Factoidal.RDF Spec2004 RL SharedRestrictionCheck Model.Expanded
 open JointDatatypes (rdf)
 open SingletonCheck (plan)
-open Model.Expanded.ClassList (enumerated singletonRole)
+open Model.Expanded.ClassList (enumerated singletonRole classHead)
 open AliasSearch (ground blanks)
 
 def additional : List Triple :=
-  [⟨.iri RDFS.rdfsClass,rdfType,.iri owlThing⟩,
+  [⟨.iri classHead,rdfType,.iri owlThing⟩,
    ⟨.iri rdfNil,singletonRole,.iri rdfNil⟩,
    ⟨.iri singletonRole,rdfType,.iri owlInverseFunctionalProperty⟩,
    ⟨.iri singletonRole,rdfType,.iri owlSymmetricProperty⟩,
@@ -27,7 +27,7 @@ def facts := EnumerationListCheck.facts ++ additional
 
 private def missing (p : AliasSearch.Plan) (t : Triple) : Bool :=
   t.p == owlOnProperty || (t.p == rdfFirst && match t.o with
-    | .iri u => Rename.target p.change u == RDFS.rdfsClass
+    | .iri u => Rename.target p.change u == classHead
     | _ => false)
 
 def check (xs ys : List Triple) : Bool :=
@@ -63,7 +63,7 @@ theorem sound (a : BnodeAssignment (U M)) : GraphDen.HoldsAll J a (.ofList facts
       x = Model.Expanded.nil ∧ y = Model.Expanded.nil := SingletonRole.loop lit x y
   simp only [additional,List.mem_cons,List.not_mem_nil,or_false] at more
   rcases more with rfl|rfl|rfl|rfl|rfl
-  · exact ClassList.universal lit (cls 0)
+  · exact ClassList.universal lit (cls 18)
   · exact (loop _ _).mpr ⟨rfl,rfl⟩
   · exact (h.inverseFunctional (prop 31)).mpr ⟨p,fun x y z xz yz =>
       ((loop x z).mp xz).1.trans ((loop y z).mp yz).1.symm⟩
@@ -72,8 +72,10 @@ theorem sound (a : BnodeAssignment (U M)) : GraphDen.HoldsAll J a (.ofList facts
   · exact ((ClassList.relations lit).range _ _).mpr ⟨p,ClassList.isClass lit 8,fun x y xy =>
       (ClassList.exactlyNil lit y).mpr ((loop x y).mp xy).2⟩
 
-theorem no_first (x : U M) : ¬ (J).iext ((J).iIri rdfFirst) x (cls 0) := by
-  have outside : ∀ i : Model.Point, (ClassList.contents i).head? ≠ some (Model.cc 0) :=
+/-- The head can be a subject of rdf:first. It never occurs as the
+object of rdf:first, including in the new disjoint-class sequence. -/
+theorem no_first (x : U M) : ¬ (J).iext ((J).iIri rdfFirst) x ((J).iIri classHead) := by
+  have outside : ∀ i : Model.Point, (ClassList.contents i).head? ≠ some (Model.cc 18) :=
     by decide +kernel
   exact fun h => outside _ ((ClassList.first lit _ _).mp h)
 
@@ -91,7 +93,7 @@ theorem omitted (ok : check xs ys = true) :
     exact no_link lit _ _ h
   · cases o with
     | iri u =>
-      have eq : Rename.target f u = RDFS.rdfsClass := beq_iff_eq.mp e
+      have eq : Rename.target f u = classHead := beq_iff_eq.mp e
       change (J).iext ((J).iIri rdfFirst) (denotSubject i a s) ((J).iIri (Rename.target f u)) at h
       rw [eq] at h
       exact no_first lit _ h

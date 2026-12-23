@@ -1,6 +1,15 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **304 independent modules**.
+The current inventory has **311 independent modules**.
+The [disjoint group proofs](20261223-owl-group-witnesses.md) separate
+the Direct Semantics of complements and different individuals from
+the additional resource requirements of the RDF graphs.
+`DirectGroupLaws` covers both Direct editions. `ProfileGroups`
+compares the local EL, QL and RL productions. `TernaryDisjoint`,
+`PropertyGroupWitness`, `GroupGraph`, `DisjointConclusion` and
+`DifferentConclusion` give the RDF-Based conditions. The particular
+interpretation, search for assignments and test replays are clients.
+
 The [membership proofs](20261223-owl-membership-proofs.md) add two
 sets of consequences of the OWL 2 RDF-Based tables. `NominalPair`
 proves when a pair in an enumeration must be distinct and
@@ -79,7 +88,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 465 registered modules, including 45 clients
+The source check reports 475 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.
