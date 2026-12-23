@@ -3822,6 +3822,21 @@ The [reading and grammar policies](20261223-owl-checked-structure.md) apply to 4
 The [mapping review](20261223-owl-checked-mapping.md) distinguishes the
 proofs, catalogue assumptions and measured coverage.
 
+## OWL 2 interpretation correspondence (Lean 4, 2026-12-23)
+
+| Result | Recommendation clauses (2012) | What is proved |
+| --- | --- | --- |
+| [Aligned.extension](../formal/lean4/L4Factoidal/OWL/CorrespondenceObjects.lean) and [RangeAligned.extension](../formal/lean4/L4Factoidal/OWL/CorrespondenceRanges.lean) | Direct Tables 1–4 and RDF-Based Tables 5.4–5.7 | Membership agrees at embedded objects and values for aligned descriptions, including structural identities, unary data restrictions and distinct-value counts. |
+| [top_role_iff and top_data_role_iff](../formal/lean4/L4Factoidal/OWL/CorrespondenceVocabulary.lean) | Direct §2.2 and RDF-Based §5.3 | Exact images for the universal properties require coverage of IR and LV respectively. |
+| [Aligned.subclass_iff](../formal/lean4/L4Factoidal/OWL/CorrespondenceClasses.lean), [chain_iff](../formal/lean4/L4Factoidal/OWL/CorrespondenceProperties.lean), [characteristic_iff](../formal/lean4/L4Factoidal/OWL/CorrespondenceCharacteristics.lean) and [Keys.hasKey_iff](../formal/lean4/L4Factoidal/OWL/CorrespondenceKeys.lean) | Direct Tables 5, 6 and 9 and RDF-Based Tables 5.8–5.14 | Exact conditions retain typing, obligations outside the represented domain and the effect of NAMED on key comparisons. |
+| [negativeIndividual_iff and negativeValue_iff](../formal/lean4/L4Factoidal/OWL/CorrespondenceAssertions.lean) | Direct Table 10 and RDF-Based Table 5.15 | One witness for the three links is equivalent to the typed negative condition, including LV membership for the data target. |
+| [reduct](../formal/lean4/L4Factoidal/OWL/CorrespondenceReduct.lean), [reduct_facet](../formal/lean4/L4Factoidal/OWL/CorrespondenceValues.lean) and [reduct_hasKey_iff](../formal/lean4/L4Factoidal/OWL/CorrespondenceReductAxioms.lean) | Direct §§2.1–2.3 and RDF-Based §§4–5 | Construction on a shared standard datatype map, with a separate copy of LV and all objects in NAMED. |
+| [ModelTests.satisfiable](../formal/lean4/L4Factoidal/OWL/CorrespondenceModelTests.lean) | Direct §§2.4–2.5 | The two singleton theories extracted from the WebOnt 102 and 103 models are scoped and satisfiable. |
+| [ModelTests.separation909](../formal/lean4/L4Factoidal/OWL/CorrespondenceModelTests.lean) | Direct §§2.2–2.5 and RDF-Based §4 | The Direct reading of 909 has a model. No reduct constructed with the whole RDF resource domain can satisfy those 38 axioms. |
+
+The [comparison and limits](20261223-owl-correspondence.md) distinguish
+these results from whole-document mapping, entailment and DL conformance.
+
 ## OWL 2 RDF-Based intersections and property restrictions (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

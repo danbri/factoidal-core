@@ -21,6 +21,13 @@ occur in several rows here. Counts must not be added across rows.
 | Also admit Functional Syntax with tolerant prefixes, withholding the seven Table 5.7 results | 532/699 | 397/500 |
 | Also apply printed Table 5.7 to the forward translations | 537/699 | 401/500 |
 
+The [interpretation comparison](20261223-owl-correspondence.md) explains
+which Direct truth conditions follow from an RDF-Based model at a
+shared standard datatype map. The proofs include scoped Direct class
+assertions from the models of WebOnt-miscellaneous-102 and -103.
+These assertions alone cannot establish DL conformance for a document.
+The scores above are unchanged by this comparison.
+
 The [checked mapping replay](20261223-owl-checked-mapping.md) distinguishes
 71 input errors from three unknowns in the strict universal
 baseline. The alternative reading of Mapping Table 5 recovers two Approved
@@ -404,6 +411,9 @@ evidence review. For the 38 structural axioms read here, Lean
 proves consistency and forces a one-object domain. The statement concerns
 that structural reading. No proof of the byte parser or of all possible
 reverse mappings is claimed. The fixture remains unchanged.
+The [comparison with RDF interpretations](20261223-owl-correspondence.md#why-there-is-no-general-converse)
+excludes every Direct interpretation constructed with IR as its object
+domain, because IR contains all nonnegative integer values.
 The [independent RDF-Based proof](20261222-owl-reading-validity.md)
 finds a contradiction on this same input. The Direct audit also checks
 the separate consistency conditions for both documents of each

@@ -30,6 +30,13 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * FamilySyntax separates requirements inherited from the importer's
   closure from the conditions to verify at each imported source.
 * DirectSemantics interprets structural objects over arbitrary domains.
+* CorrespondenceObjects and CorrespondenceRanges compare class and
+  data range membership between two given interpretations. The
+  correspondence laws for axioms separate typing, Direct truth and
+  the conditions on resources outside the embedded domains.
+  CorrespondenceReduct constructs a Direct interpretation from an
+  RDF-Based interpretation at a shared standard datatype map.
+  CorrespondenceValues derives the literal and facet agreements.
 * DirectTestInputs relates normative test documents to reasoning tasks.
 * DirectTestForms distinguishes semantic agreement across normative
   forms from obtaining a reading for each document of the right role.
@@ -597,6 +604,21 @@ import L4Factoidal.OWL.RdfBased.IntersectionRestrictions
 import L4Factoidal.OWL.RdfBased.OpposedUnion
 import L4Factoidal.OWL.RdfBased.ChainConclusion
 import L4Factoidal.OWL.ChainComparison
+import L4Factoidal.OWL.CorrespondenceBounds
+import L4Factoidal.OWL.CorrespondenceRoles
+import L4Factoidal.OWL.CorrespondenceRanges
+import L4Factoidal.OWL.CorrespondenceData
+import L4Factoidal.OWL.CorrespondenceObjects
+import L4Factoidal.OWL.CorrespondenceVocabulary
+import L4Factoidal.OWL.CorrespondenceClasses
+import L4Factoidal.OWL.CorrespondenceProperties
+import L4Factoidal.OWL.CorrespondenceDomains
+import L4Factoidal.OWL.CorrespondenceCharacteristics
+import L4Factoidal.OWL.CorrespondenceAssertions
+import L4Factoidal.OWL.CorrespondenceKeys
+import L4Factoidal.OWL.CorrespondenceReduct
+import L4Factoidal.OWL.CorrespondenceValues
+import L4Factoidal.OWL.CorrespondenceReductAxioms
 import L4Factoidal.OWL.MappingImportFailure
 import L4Factoidal.OWL.CheckerContract
 import L4Factoidal.OWL.MappingCheckerDomain

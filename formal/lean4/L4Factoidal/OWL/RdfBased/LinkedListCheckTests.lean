@@ -10,13 +10,13 @@ namespace L4Factoidal.OWL.RdfBased.LinkedListCheck.Tests
 open L4Factoidal.RDF RL
 open VocabularyTables (owlOntology owlTopObjectProperty)
 
-private def ref (doc name : String) : WfIri :=
+def ref (doc name : String) : WfIri :=
   ⟨"http://www.w3.org/2002/03owlt/miscellaneous/consistent" ++ doc ++ "#" ++ name,
     by simp [isIri,String.isEmpty]⟩
 
 -- The graph for 102 contains just one declaration of p, despite the
 -- two places describing the property in the original RDF/XML.
-private def premise (doc second : String) : List Triple :=
+def premise (doc second : String) : List Triple :=
   let x := ref doc
   [⟨.bnode "ont",rdfType,.iri owlOntology⟩,
    ⟨.iri (x "i"),rdfType,.iri owlThing⟩,
@@ -81,7 +81,7 @@ open SharedRestrictionCheck (graph2004 resourceOnly)
 open Model.Expanded (XmlPair)
 open JointDatatypes (rdf)
 
-private theorem checks : check webOnt102 = true ∧ check webOnt103 = true := by
+theorem checks : check webOnt102 = true ∧ check webOnt103 = true := by
   decide +kernel
 
 /-- Both graphs have a model at the same map and in each tuple mode.
@@ -100,7 +100,7 @@ theorem models {o : JointDatatypes.Options} (pair : XmlPair o) (tag : String →
 section
 variable {i : RDF.Interp} {params : Parameters i} {f : BnodeAssignment i.idom}
 
-private theorem shape {doc second : String}
+theorem shape {doc second : String}
     (sat : GraphDen.HoldsAll i f (.ofList (premise doc second))) :
     icext i (i.iIri (ref doc "i")) (f "class") ∧
     IntersectionRestrictions.Pair i (f "class") (f "head") [f "all",f "some"]
