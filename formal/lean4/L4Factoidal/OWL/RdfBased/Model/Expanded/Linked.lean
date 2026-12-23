@@ -22,10 +22,15 @@ private def choice (u : WfIri) : Option Point :=
   if u == owlSomeValuesFrom || u == owlAllValuesFrom || u == owlHasValue then some (pp 6)
   else none
 
-def denote (u : WfIri) : U M :=
+/-- Reuse the same five restriction denotations with different
+assignments of the remaining names. The table laws must still be
+proved for each combined interpretation. -/
+def assign (base : WfIri → U M) (u : WfIri) : U M :=
   match choice u with
   | some i => .base i
-  | none => name u
+  | none => base u
+
+def denote (u : WfIri) : U M := assign name u
 
 abbrev interp : RDF.Interp :=
   { model M lit with iIri := denote }
@@ -36,15 +41,15 @@ theorem someValues : denote (M := M) owlSomeValuesFrom = prop 6 := rfl
 theorem allValues : denote (M := M) owlAllValuesFrom = prop 6 := rfl
 theorem hasValue : denote (M := M) owlHasValue = prop 6 := rfl
 
-theorem fixed_data {u : WfIri} (h : u ∈ datatypeNames ∨ u ∈ facetNames) :
-    denote (M := M) u = name u := by
+theorem assign_data (base : WfIri → U M) {u : WfIri} (h : u ∈ datatypeNames ∨ u ∈ facetNames) :
+    assign base u = base u := by
   have all : ∀ u ∈ datatypeNames ++ facetNames, choice u = none := by decide +kernel
-  rw [denote,all u (List.mem_append.mpr h)]
+  rw [assign,all u (List.mem_append.mpr h)]
 
 open Spec2004
 
-theorem fixed_rdf {u : WfIri} (h : rdfVocabulary u ∨ rdfsVocabulary u) :
-    denote (M := M) u = name u := by
+theorem assign_rdf (base : WfIri → U M) {u : WfIri} (h : rdfVocabulary u ∨ rdfsVocabulary u) :
+    assign base u = base u := by
   have all : ∀ u ∈ Spec2004.rdfNames ++ rdfsNames, choice u = none := by decide +kernel
   have same : choice u = none := by
     rcases h with (fixed | ⟨n,eq,_⟩) | schema
@@ -55,8 +60,16 @@ theorem fixed_rdf {u : WfIri} (h : rdfVocabulary u ∨ rdfsVocabulary u) :
         decide +kernel
       rw [choice,if_pos (bne_iff_ne.mpr byte)]
     · exact all u (List.mem_append_right _ schema)
-  rw [denote,same]
+  rw [assign,same]
 
+theorem fixed_data {u : WfIri} (h : u ∈ datatypeNames ∨ u ∈ facetNames) :
+    denote (M := M) u = name u := assign_data name h
+
+theorem fixed_rdf {u : WfIri} (h : rdfVocabulary u ∨ rdfsVocabulary u) :
+    denote (M := M) u = name u := assign_rdf name h
+
+#print axioms assign_data
+#print axioms assign_rdf
 #print axioms fixed_rdf
 #print axioms fixed_data
 end L4Factoidal.OWL.RdfBased.Model.Expanded.Linked

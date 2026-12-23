@@ -328,8 +328,8 @@ WebOnt-inverseOf-001	ConsistencyTest	Proposed	joint	joint model	http://owl.seman
 WebOnt-miscellaneous-001	ConsistencyTest	Approved	unknown	import context	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D001
 WebOnt-miscellaneous-002	ConsistencyTest	Approved	unknown	import context	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D002
 WebOnt-miscellaneous-011	ConsistencyTest	Extracredit	unknown	import context	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D011
-WebOnt-miscellaneous-102	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D102
-WebOnt-miscellaneous-103	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D103
+WebOnt-miscellaneous-102	ConsistencyTest	Approved	joint	joint collection restriction model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D102
+WebOnt-miscellaneous-103	ConsistencyTest	Approved	joint	joint collection restriction model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D103
 WebOnt-miscellaneous-202	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D202
 WebOnt-miscellaneous-301	ConsistencyTest	Proposed	joint	joint literal model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D301
 WebOnt-miscellaneous-302	ConsistencyTest	Proposed	joint	joint literal model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D302

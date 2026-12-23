@@ -3822,6 +3822,18 @@ The [reading and grammar policies](20261223-owl-checked-structure.md) apply to 4
 The [mapping review](20261223-owl-checked-mapping.md) distinguishes the
 proofs, catalogue assumptions and measured coverage.
 
+## OWL 2 RDF-Based intersections and property restrictions (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [IntersectionRestrictions.witness, extension, common, separate and empty](../formal/lean4/L4Factoidal/OWL/RdfBased/IntersectionRestrictions.lean) | RDF-Based Tables 5.4, 5.6, 5.8 and 5.9 | In any interpretation, one successor satisfies all applicable universal restrictions. Disjoint fillers in an inhabited intersection separate the two property extensions. |
+| [Basis.reassign](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/BasisTransport.lean) | RDF Semantics 2004 §§3–5 and RDF-Based §4 | Reassigning names outside RDF, RDFS, mapped datatypes and admitted facets preserves the datatype basis. The OWL tables are a separate obligation. |
+| [LinkedList.interpretation](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/Expanded/LinkedListExistence.lean) | RDF-Based §§4–5 | A model with both collection and restriction links at the joint map, in both tuple modes. |
+| [LinkedListCheck.consistent_valid](../formal/lean4/L4Factoidal/OWL/RdfBased/LinkedListModel.lean) and [models, common102 and disjoint103](../formal/lean4/L4Factoidal/OWL/RdfBased/LinkedListCheckTests.lean) | RDF-Based Definitions 4.4–4.5 | Consistency of the checked graph under the stated vocabulary and syntax assumptions. The per-case proofs distinguish required consequences from the particular witness. |
+
+The [two-case comparison](20261223-owl-intersection-restrictions.md)
+uses the Approved versions of WebOnt-miscellaneous-102 and -103.
+
 ## OWL 2 RDF-Based datatype restrictions in forward translations (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

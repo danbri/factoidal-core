@@ -491,7 +491,7 @@ JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint 
                          'joint property list model', 'joint mixed list model', 'joint enumeration list model',
                          'joint empty restriction model', 'joint distinct list model',
                          'joint singleton model', 'joint ternary class model',
-                         'joint disjoint property model'}
+                         'joint disjoint property model', 'joint collection restriction model'}
 JOINT_WITH_GOAL_MODEL = {'joint unit countermodel', 'joint distinct classes', 'joint collection countermodel',
                          'joint mixed list countermodel', 'joint literal alias countermodel',
                          'joint scoped key countermodel', 'joint minimum countermodel',

@@ -398,6 +398,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.EmptyRangeCheckTests
   L4Factoidal.OWL.RdfBased.RestrictionModelCheckTests
   L4Factoidal.OWL.RdfBased.ClassListCheckTests
+  L4Factoidal.OWL.RdfBased.LinkedListCheckTests
   L4Factoidal.OWL.RdfBased.StringCoverageTests
   L4Factoidal.OWL.RdfBased.EqualityPropagationTests
   L4Factoidal.OWL.RdfBased.EnumeratedUnionTests

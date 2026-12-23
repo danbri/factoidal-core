@@ -43,6 +43,7 @@ run_cmd do
     `L4Factoidal.OWL.MappingArityFailure,
     `L4Factoidal.OWL.RdfBased.EnumerationMinimum,
     `L4Factoidal.OWL.RdfBased.OpposedLaws,
+    `L4Factoidal.OWL.RdfBased.IntersectionRestrictions,
     `L4Factoidal.OWL.RdfBased.OpposedUnion,
     `L4Factoidal.OWL.RdfBased.ChainConclusion,
     `L4Factoidal.OWL.ChainComparison,

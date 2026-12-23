@@ -65,6 +65,7 @@ private def label : ResourceModels.Method → String
   | .singleton => "joint singleton model"
   | .ternaryList => "joint ternary class model"
   | .roleList => "joint disjoint property model"
+  | .linkedList => "joint collection restriction model"
   | .ontology => "joint ontology links model"
 
 /- Every projected inconsistency method must supply the same two

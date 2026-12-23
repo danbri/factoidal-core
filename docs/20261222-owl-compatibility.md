@@ -15,11 +15,11 @@ occur in several rows here. Counts must not be added across rows.
 | Checked mapping, any-object interpretation, tolerant prefixes, grammar fragments | 387/411 | 337/350 |
 | Direct answer evidence on every required syntax, with grammar assumptions | 390/411 | 338/350 |
 | Also require the modelled DL conditions and prefix checks | 339/411 | 301/350 |
-| RDF-Based graph projections | 509/699 | 383/500 |
-| Also use the four exact RDF/XML proofs | 513/699 | 384/500 |
-| Also use reachable supplied documents for four import cases | 521/699 | 386/500 |
-| Also admit Functional Syntax with tolerant prefixes, withholding the seven Table 5.7 results | 530/699 | 395/500 |
-| Also apply printed Table 5.7 to the forward translations | 535/699 | 399/500 |
+| RDF-Based graph projections | 511/699 | 385/500 |
+| Also use the four exact RDF/XML proofs | 515/699 | 386/500 |
+| Also use reachable supplied documents for four import cases | 523/699 | 388/500 |
+| Also admit Functional Syntax with tolerant prefixes, withholding the seven Table 5.7 results | 532/699 | 397/500 |
+| Also apply printed Table 5.7 to the forward translations | 537/699 | 401/500 |
 
 The [checked mapping replay](20261223-owl-checked-mapping.md) distinguishes
 71 input errors from three unknowns in the strict universal
@@ -185,22 +185,28 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261223-owl-opposed-bounds.md#results) matches
-**509 of 699 tasks** on graph projections. Thirty-one positive entailment expectations have
+The [RDF-Based review](20261223-owl-intersection-restrictions.md#results) matches
+**511 of 699 tasks** on graph projections. Thirty-one positive entailment expectations have
 countermodels under the formalised conditions. Three expected
-inconsistencies have models. The other 156 tasks are unresolved.
-Of 500 Approved tasks, 383 match, 23 disagree and 94 are unresolved.
+inconsistencies have models. The other 154 tasks are unresolved.
+Of 500 Approved tasks, 385 match, 23 disagree and 92 are unresolved.
 The [rules](20261222-owl-rdf-consequences.md) supply 119 entailments
 and 51 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
-adds 251 consistencies, fifteen negative entailments, 60 inconsistencies
+adds 253 consistencies, fifteen negative entailments, 60 inconsistencies
 and thirteen positive entailments. Its parameters include external
 standards for XML, strings and IRIs.
 
+The [joint collection and restriction model](20261223-owl-intersection-restrictions.md)
+covers two more Approved consistency questions. The model realises
+the intersection list, the existential and the universal in one
+interpretation. Their denotations are separate from the finite search
+used to propose a witness.
+
 The [exact RDF/XML review](20261223-owl-unit-models.md#plain-literals)
 adds four positive entailments for the original documents, including
-one Approved case. Counting those gives **513 of 699**, with 34
-disagreements and 152 unknowns. Of 500 Approved tasks, 384 match,
-23 disagree and 93 remain unknown. The projected graphs do not preserve
+one Approved case. Counting those gives **515 of 699**, with 34
+disagreements and 150 unknowns. Of 500 Approved tasks, 386 match,
+23 disagree and 91 remain unknown. The projected graphs do not preserve
 the distinction between plain strings and typed `xsd:string` literals.
 
 The [separate import comparison](20261223-owl-imports-and-complements.md)
@@ -208,13 +214,13 @@ shows why the reader exclusion matters. In `WebOnt-imports-011` the
 root with its import statement is consistent and has a countermodel
 to the expected entailment. Supplying the auxiliary graph also gives
 a consistent premise and now proves the conclusion. Including these
-two results with that explicit choice brings the total to **515/699**,
-including **386/500 Approved**.
+two results with that explicit choice brings the total to **517/699**,
+including **388/500 Approved**.
 
 The [import chain review](20261223-owl-import-chains.md) adds six
 Proposed tasks to that comparison. Including exactly the supplied
-graphs reachable from each root gives **521/699**, 34 disagreements
-and 144 unknowns. The Approved result stays at **386/500**. The
+graphs reachable from each root gives **523/699**, 34 disagreements
+and 142 unknowns. The Approved result stays at **388/500**. The
 single-document score remains separate.
 
 The [forward mapping](20261223-owl-forward-data.md) uses Functional
@@ -224,16 +230,16 @@ Nine Approved inconsistencies follow on the structural readings.
 include a negative data assertion, two overlapping data ranges with
 a complement, and a byte bound. Each of the nine documents repeats
 a reserved prefix. Keeping the strict prefix rule adds zero matches.
-Accepting coherent repetition gives **530/699**, including
-**395/500 Approved**, with 34 disagreements and 135 unknowns.
-On Approved tasks 23 disagree and 82 remain unknown.
+Accepting coherent repetition gives **532/699**, including
+**397/500 Approved**, with 34 disagreements and 133 unknowns.
+On Approved tasks 23 disagree and 80 remain unknown.
 
 The [facet proof](20261223-owl-forward-facets.md) adds seven refutations
 under the printed guard and joint datatype map. Five match, including
 four Approved. Two disagree with Approved consistency expectations.
 All seven need prefix tolerance. Counting these results gives
-**535/699** with 36 disagreements and 128 unknowns. On Approved tasks
-**399/500** match, 25 disagree and 76 remain unknown. All 14 Functional
+**537/699** with 36 disagreements and 126 unknowns. On Approved tasks
+**401/500** match, 25 disagree and 74 remain unknown. All 14 Functional
 Syntax only inconsistency expectations now match under these choices.
 The proof uses the scope of the guard. It does not compare the bounds.
 
@@ -284,9 +290,9 @@ an [integer range](20261223-owl-integer-range.md),
 [a universal restriction without a successor](20261223-owl-qualified-and-existential-models.md#an-approved-negative-test),
 [an existential restriction and an ontology header](20261223-owl-qualified-and-existential-models.md#two-proposed-negative-tests)
 and [subclasses of an exact restriction](20261223-owl-unit-models.md).
-The [strict RDF-Based audit of graph projections](20261223-owl-opposed-bounds.md#results)
-finds matching answers with all required model evidence for **509 of
-699 tasks**, including 383 of the 500 Approved tasks. It fails while
+The [strict RDF-Based audit of graph projections](20261223-owl-intersection-restrictions.md#results)
+finds matching answers with all required model evidence for **511 of
+699 tasks**, including 385 of the 500 Approved tasks. It fails while
 any obligation is outstanding. The separate review with substitute
 datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
@@ -513,8 +519,8 @@ probe=.lake/build/bin/l4owl-probe
 
 ## Current proof priorities
 
-* Classify the 36 RDF-Based tasks without evidence on parsed
-  resource inputs. There are 25 consistency, nine positive entailment
+* Classify the 34 RDF-Based tasks without evidence on parsed
+  resource inputs. There are 23 consistency, nine positive entailment
   and two negative entailment tasks. Keep the 81 non-resource input
   diagnoses on graph projections,
   26 missing normative RDF/XML inputs, twelve import contexts and

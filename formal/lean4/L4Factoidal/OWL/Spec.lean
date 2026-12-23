@@ -233,6 +233,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   RdfBased.OpposedLaws derives an empty class and complements
   from incompatible bounds and relates the union assertion to
   the existence of a list of the two original classes.
+  RdfBased.IntersectionRestrictions proves when existential and
+  universal restrictions force a common target and when disjoint
+  fillers separate their property extensions.
   RdfBased.OpposedUnion derives the exact list condition for a
   conclusion graph from a description of its premises.
   RdfBased.ChainConclusion relates an ordered property path to
@@ -590,6 +593,7 @@ import L4Factoidal.OWL.MappingRepeatedIntersection
 import L4Factoidal.OWL.MappingArityFailure
 import L4Factoidal.OWL.RdfBased.EnumerationMinimum
 import L4Factoidal.OWL.RdfBased.OpposedLaws
+import L4Factoidal.OWL.RdfBased.IntersectionRestrictions
 import L4Factoidal.OWL.RdfBased.OpposedUnion
 import L4Factoidal.OWL.RdfBased.ChainConclusion
 import L4Factoidal.OWL.ChainComparison

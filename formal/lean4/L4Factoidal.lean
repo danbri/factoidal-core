@@ -409,6 +409,7 @@ import L4Factoidal.OWL.RdfBased.DisjointComplementWitnessTests
 import L4Factoidal.OWL.RdfBased.EmptyRangeCheckTests
 import L4Factoidal.OWL.RdfBased.RestrictionModelCheckTests
 import L4Factoidal.OWL.RdfBased.ClassListCheckTests
+import L4Factoidal.OWL.RdfBased.LinkedListCheckTests
 import L4Factoidal.OWL.RdfBased.StringCoverageTests
 import L4Factoidal.OWL.RdfBased.EqualityPropagationTests
 import L4Factoidal.OWL.RdfBased.EnumeratedUnionTests

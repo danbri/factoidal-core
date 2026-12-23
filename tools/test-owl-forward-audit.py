@@ -67,13 +67,13 @@ class ForwardEvidence(unittest.TestCase):
         self.assertEqual(report['all'], dict(
             forwardTasks=26, proved=16, strictPrefixes=0, prefixMode='tolerant', counted=16,
             forwardMatches=14, forwardDisagreements=2, omitForwardFacets=False, facetProofs=7, facetCounted=7,
-            total=699, projected=509,
-            withExact=513, withSelected=521, covered=535, disagreements=36, unpaired=0, unknown=128))
+            total=699, projected=511,
+            withExact=515, withSelected=523, covered=537, disagreements=36, unpaired=0, unknown=126))
         self.assertEqual(report['approved'], dict(
             forwardTasks=21, proved=15, strictPrefixes=0, prefixMode='tolerant', counted=15,
             forwardMatches=13, forwardDisagreements=2, omitForwardFacets=False, facetProofs=6, facetCounted=6,
-            total=500, projected=383,
-            withExact=384, withSelected=386, covered=399, disagreements=25, unpaired=0, unknown=76))
+            total=500, projected=385,
+            withExact=386, withSelected=388, covered=401, disagreements=25, unpaired=0, unknown=74))
         header, *rows = self.table.splitlines()
         self.assertEqual(self.replay(table='\n'.join([header, *reversed(rows)])), report)
 
@@ -94,7 +94,7 @@ class ForwardEvidence(unittest.TestCase):
 
     def test_withhold_forward_facets_only(self):
         report = self.replay(omit_forward_facets=True)
-        for name, matches, disagreements, unknown in [('all', 530, 34, 135), ('approved', 395, 23, 82)]:
+        for name, matches, disagreements, unknown in [('all', 532, 34, 133), ('approved', 397, 23, 80)]:
             group = report[name]
             self.assertTrue(group['omitForwardFacets'])
             self.assertEqual(group['facetProofs'], 7 if name == 'all' else 6)
@@ -138,7 +138,7 @@ class ForwardEvidence(unittest.TestCase):
         result = self.replay(table=changed, omit_forward_facets=True)['all']
         self.assertEqual(result['forwardMatches'], 9)
         self.assertEqual(result['forwardDisagreements'], 1)
-        self.assertEqual(result['covered'], 530)
+        self.assertEqual(result['covered'], 532)
         self.assertEqual(result['disagreements'], 35)
 
     def test_unknown_withdraws_one_match_or_disagreement(self):

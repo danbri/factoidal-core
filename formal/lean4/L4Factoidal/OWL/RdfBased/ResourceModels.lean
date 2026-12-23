@@ -12,6 +12,7 @@ import L4Factoidal.OWL.RdfBased.AdditionalModelCheck
 import L4Factoidal.OWL.RdfBased.RestrictionModel
 import L4Factoidal.OWL.RdfBased.OntologyModel
 import L4Factoidal.OWL.RdfBased.ClassListConsistency
+import L4Factoidal.OWL.RdfBased.LinkedListModel
 import L4Factoidal.OWL.RdfBased.OpenListModel
 import L4Factoidal.OWL.RdfBased.PropertyListModel
 import L4Factoidal.OWL.RdfBased.MixedListModel
@@ -28,7 +29,7 @@ open Model.Expanded (XmlPair)
 inductive Method
   | alias | expanded | disjoint | emptyRange | additional | restriction | classList | openList | ontology
   | propertyList | mixedList | enumerationList | distinctList | emptyRole | singleton | ternaryList
-  | roleList
+  | roleList | linkedList
   deriving DecidableEq
 
 def collection (xs : List Triple) : Option Method :=
@@ -40,7 +41,8 @@ def collection (xs : List Triple) : Option Method :=
   if DistinctListCheck.check xs then some .distinctList else
   if SingletonCheck.check xs then some .singleton else
   if TernaryListCheck.check xs then some .ternaryList else
-  if RoleListCheck.check xs then some .roleList else none
+  if RoleListCheck.check xs then some .roleList else
+  if LinkedListCheck.check xs then some .linkedList else none
 
 def find (xs : List Triple) : Option Method :=
   match collection xs with
@@ -61,7 +63,7 @@ theorem find_congr {xs ys : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ ys) :
     PropertyListCheck.check_congr same,MixedListCheck.check_congr same,
     EnumerationListCheck.check_congr same,DistinctListCheck.check_congr same,
     SingletonCheck.check_congr same,TernaryListCheck.check_congr same,RoleListCheck.check_congr same,
-    AliasJoint.check_congr same,AliasJointData.check_congr same,
+    LinkedListCheck.check_congr same,AliasJoint.check_congr same,AliasJointData.check_congr same,
     DisjointModelCheck.check_congr same,EmptyRangeCheck.check_congr same,
     AdditionalModelCheck.check_congr same,RestrictionModelCheck.check_congr same,
     OntologyModelCheck.check_congr same,EmptyRoleModelCheck.check_congr same]
@@ -93,6 +95,8 @@ theorem consistent {o : Options} (pair : XmlPair o) (r : Reading) (multiple : Bo
     · exact TernaryListCheck.consistent pair _ r multiple hx (by assumption)
     split at e
     · exact RoleListCheck.consistent pair _ r multiple hx (by assumption)
+    split at e
+    · exact LinkedListCheck.consistent pair _ r multiple hx (by assumption)
     contradiction
   | none =>
     rw [e] at ok

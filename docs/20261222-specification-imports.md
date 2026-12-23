@@ -1,6 +1,12 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **404 independent modules**.
+The current inventory has **405 independent modules**.
+[IntersectionRestrictions](20261223-owl-intersection-restrictions.md)
+states the conditions on a common successor under the published
+RDF-Based tables. The specific interpretation with lists and
+restrictions, the search for a name assignment and the test graphs
+remain outside this group.
+
 [The datatype restriction proofs](20261223-owl-forward-facets.md)
 add MappingFacetSequence, RdfBased.ForwardFacetExtension and
 RdfBased.ForwardFacetConsequences. The first two cover the written
@@ -222,7 +228,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 568 registered modules, including 45 clients
+The source check reports 569 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.
