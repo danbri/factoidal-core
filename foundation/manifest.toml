@@ -1161,6 +1161,8 @@ spec = "OWL 2 Profiles §§2–4 and Conformance §3, EL, QL and RL membership a
 names = [
   "L4Factoidal.OWL.ProfileAnnotations",
   "L4Factoidal.OWL.ProfileConditions",
+  "L4Factoidal.OWL.ProfileCharacteristics",
+  "L4Factoidal.OWL.ProfileOverlap",
   "L4Factoidal.OWL.ProfileEL",
   "L4Factoidal.OWL.ProfileELRange",
   "L4Factoidal.OWL.ProfileIdentification",
@@ -1386,6 +1388,7 @@ names = [
   "L4Factoidal.OWL.DirectSingletonKey",
   "L4Factoidal.OWL.DirectLocality",
   "L4Factoidal.OWL.DirectModels",
+  "L4Factoidal.OWL.DirectUniversalProperty",
   "L4Factoidal.OWL.DirectOntologyLaws",
   "L4Factoidal.OWL.DirectQueries",
   "L4Factoidal.OWL.DirectRange",

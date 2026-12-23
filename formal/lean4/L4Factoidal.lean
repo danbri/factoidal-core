@@ -1109,6 +1109,7 @@ import L4Factoidal.OWL.MappingSequenceTests
 import L4Factoidal.OWL.MappingSubpropertyTests
 import L4Factoidal.OWL.ProfileAnnotationsTests
 import L4Factoidal.OWL.ProfileConditionsTests
+import L4Factoidal.OWL.ProfileOverlapTests
 import L4Factoidal.OWL.ProfileELRangeTests
 import L4Factoidal.OWL.ProfileELTests
 import L4Factoidal.OWL.ProfileIdentificationTests

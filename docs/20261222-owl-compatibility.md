@@ -73,6 +73,14 @@ use the interpretation and reader assumptions described below.
 the native closure results from the first-order theory and the
 independent RDF-Based evidence.
 
+[All eight combinations](20261223-owl-profile-overlap.md) of EL, QL
+and RL membership occur on satisfiable OWL 2 DL families. The same
+Direct interpretation works for all eight. The RL checker input
+class is Full, including inputs outside the RL profile. The separate
+comparison of the 2009 and 2012 property productions records the
+missing separator in both editions. These are structural witnesses
+and add no catalogue results.
+
 The [applicability audit](20261223-owl-test-applicability.md) checks
 all 489 cases against both editions of OWL 2 Conformance. Throughout
 this review, Approved means the literal status. Including the separate

@@ -3822,6 +3822,18 @@ The [reading and grammar policies](20261223-owl-checked-structure.md) apply to 4
 The [mapping review](20261223-owl-checked-mapping.md) distinguishes the
 proofs, catalogue assumptions and measured coverage.
 
+## OWL 2 profile combinations (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [Characteristics.expansion_iff, printed_single, printed_pair and grammar_iff](../formal/lean4/L4Factoidal/OWL/ProfileCharacteristics.lean) | Profiles §§2–4 and 6, 2009 and 2012 | Characteristic productions reachable in one expansion, with the two readings of the missing RL separator kept distinct. |
+| [Overlap.characteristic, fragment and conditions](../formal/lean4/L4Factoidal/OWL/ProfileOverlap.lean) | Profiles §§1–4, 2012 | Exact profile membership for the indicated axiom closures, conditional on DL validity, permitted vocabulary and absence of ontology annotations. The separator does not affect these examples. |
+| [Interpretation.universal_property_satisfies_chain](../formal/lean4/L4Factoidal/OWL/DirectUniversalProperty.lean) | Direct Semantics §§2.3–2.5 | A universal object property satisfies symmetry, reflexivity and the transitivity chain together. |
+| [Witness.dl](../formal/lean4/L4Factoidal/OWL/ProfileWitness.lean) and [all_combinations, inclusion_iff, rl_domain and checked](../formal/lean4/L4Factoidal/OWL/ProfileOverlapTests.lean) | Profiles §1 and Conformance §2.2.1 | All eight subsets occur on DL families with a common model. The executable profile check agrees. RL checker input is distinct from RL membership. |
+
+The [profile comparison](20261223-owl-profile-overlap.md) gives the
+witness table and the limits of the edition comparison.
+
 ## OWL 2 Direct documents and Functional Syntax (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

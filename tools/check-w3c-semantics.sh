@@ -316,6 +316,7 @@ targets=(
   L4Factoidal.OWL.MappingSubpropertyTests
   L4Factoidal.OWL.ProfileAnnotationsTests
   L4Factoidal.OWL.ProfileConditionsTests
+  L4Factoidal.OWL.ProfileOverlapTests
   L4Factoidal.OWL.ProfileELRangeTests
   L4Factoidal.OWL.ProfileELTests
   L4Factoidal.OWL.ProfileIdentificationTests

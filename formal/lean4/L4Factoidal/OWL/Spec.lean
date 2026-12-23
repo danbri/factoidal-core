@@ -321,6 +321,11 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   DifferentIndividuals productions separately from entailment.
   ProfileChains compares the chain and transitivity productions
   and isolates the EL range condition.
+  ProfileCharacteristics separates the printed RL production from the
+  reading with a missing separator supplied in both OWL 2 editions.
+  ProfileOverlap calculates membership for arbitrary combinations of
+  three property characteristics. DirectUniversalProperty gives one
+  interpretation satisfying all three together.
 * ProfileConditions combines EL, QL and RL restrictions with the DL
   conditions on each input. PrefixSpec describes written declarations
   in the functional-style syntax separately from ontology membership.
@@ -587,6 +592,9 @@ import L4Factoidal.OWL.ProfileMaximum
 import L4Factoidal.OWL.ProfileMinimum
 import L4Factoidal.OWL.ProfileGroups
 import L4Factoidal.OWL.ProfileChains
+import L4Factoidal.OWL.DirectUniversalProperty
+import L4Factoidal.OWL.ProfileCharacteristics
+import L4Factoidal.OWL.ProfileOverlap
 import L4Factoidal.OWL.ProfileIdentification
 import L4Factoidal.OWL.ConformanceSpec
 import L4Factoidal.OWL.TestApplicability
