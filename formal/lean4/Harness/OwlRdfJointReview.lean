@@ -14,8 +14,10 @@ import L4Factoidal.OWL.RdfBased.EnumerationListCounter
 import L4Factoidal.OWL.RdfBased.DistinctClasses
 import L4Factoidal.OWL.RdfBased.DisjointComplement
 import L4Factoidal.OWL.RdfBased.JointRestrictionCheck
-import L4Factoidal.OWL.RdfBased.MaximumModel
-import L4Factoidal.OWL.RdfBased.MinimumModel
+import L4Factoidal.OWL.RdfBased.MaximumCheck
+import L4Factoidal.OWL.RdfBased.MaximumModelCheck
+import L4Factoidal.OWL.RdfBased.MinimumModelCheck
+import L4Factoidal.OWL.RdfBased.ExactModelCheck
 import L4Factoidal.OWL.RdfBased.InverseMaximumCheck
 import L4Factoidal.OWL.RdfBased.SharedValueCheck
 import L4Factoidal.OWL.RdfBased.DistinctMaximum
@@ -147,6 +149,7 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
     else
       if let some proof := firstProof xs refutations then return .derivation proof true
       if absent && MaximumModelCheck.check xs then return .witness "joint maximum model" true
+      if absent && ExactModelCheck.check xs then return .witness "joint exact model" true
       if KeyListCheck.check xs then return .collection "joint key model" false true
       if absent && AliasJointData.check xs then return .witness "joint literal model" true
       if absent && LiteralAliasCheck.check xs then return .witness "joint literal alias model" true
@@ -193,6 +196,8 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
     if absent && AliasJointData.counter xs ys then
       if resources then return .witness "joint restriction countermodel"
       else return .witness "joint projected restriction countermodel" true
+    if absent && ExactModelCheck.counter xs ys then
+      return .witness "joint missing bounds countermodel" true
     if !resources && absent && LiteralAliasCheck.counter xs ys then
       return .witness "joint literal alias countermodel" true
     if resources && DistinctClasses.counter xs ys && (ResourceModels.find ys).isSome then

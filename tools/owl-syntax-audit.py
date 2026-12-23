@@ -6,6 +6,10 @@ PATH or --log - for stdin. OWL 2 Conformance §3.2.3 supplies the normative
 forms. The aggregation policies here measure coverage only. They establish
 neither conformance nor reader fidelity. Lean checks the axiom comparison
 theorems independently of the two answer streams.
+
+With --input-log, also count the Table 5 anyObject reading of RDF/XML
+against the same Functional results. Alignment and validity reports
+remain specific to the default mapping.
 """
 import argparse
 import csv
@@ -90,9 +94,19 @@ def _rdf_score(rows):
     return dict(_score(rows), unknownByStage=dict(unresolved))
 
 
-def _summary(units, documents):
+def _coverage(units):
     rdf = [u['rdfXml'] for u in units if u['rdfXml']]
     fs = [u['functional'] for u in units if u['functional']]
+
+    def aggregate(field):
+        return CATALOGUE['_direct_score']({'outcome': u[field]} for u in units)
+
+    return dict(cases=len({u['iri'] for u in units}), rdfXml=_rdf_score(rdf), functional=_score(fs),
+                obligations=_score(rdf + fs), rdfFirst=_score([u['rdfXml'] or u['functional'] for u in units]),
+                anyNormative=aggregate('anyNormative'), allNormative=aggregate('allNormative'))
+
+
+def _summary(units, documents):
     pairs = [u for u in units if u['comparisons']]
     both = [u for u in pairs if u['allNormative'] == 'correct']
     equivalent = [u for u in pairs if all(v in ACCEPTED for v in u['comparisons'].values())]
@@ -117,20 +131,53 @@ def _summary(units, documents):
             rdfXml=_rdf_score([u['rdfXml'] for u in group if u['rdfXml']]),
             functional=_score([u['functional'] for u in group if u['functional']]))
 
-    def aggregate(field):
-        return CATALOGUE['_direct_score']({'outcome': u[field]} for u in units)
-
-    return dict(cases=len({u['iri'] for u in units}), bySyntax=by_syntax,
-                rdfXml=_rdf_score(rdf), functional=_score(fs),
-                obligations=_score(rdf + fs), rdfFirst=_score([u['rdfXml'] or u['functional'] for u in units]),
-                anyNormative=aggregate('anyNormative'), allNormative=aggregate('allNormative'),
+    return dict(_coverage(units), bySyntax=by_syntax,
                 comparisons=dict(total=len(documents), **{k: compared[k] for k in COMPARISONS}),
                 paired=paired)
 
 
-def reconcile_syntax(census, log_text, directory=DEFAULT, strict=False):
+def _index(cases, expected, rows, label):
+    """Use the same independent task identities for both readings and both syntaxes."""
+    indexed = {}
+    for row in rows:
+        key = row['iri'], row['type']
+        if key not in expected or key in indexed:
+            raise ValueError(f'Unexpected or duplicate {label} task {key}')
+        case = cases[row['iri']]
+        if (row['id'] != case['id'] or [row['status']] != (case['status'] or ['other'])
+                or row['expected'] is not (row['type'] in ('ConsistencyTest', 'PositiveEntailmentTest'))):
+            raise ValueError(f'Incompatible {label} label for {key}')
+        indexed[key] = row
+    if indexed.keys() != expected:
+        raise ValueError(f'Missing {label} tasks {sorted(expected - indexed.keys())}')
+    return indexed
+
+
+def _readings(cases, rdf, fs, errors):
+    units, disagreements = [], []
+    for iri, task in sorted(rdf):
+        forms = sorted(set(cases[iri]['normativeSyntax']))
+        base = rdf[iri, task]  # The witness stream includes non-normative placeholders.
+        r = base if RDF in forms else None
+        f = fs.get((iri, task))
+        outcomes = {row['outcome'] for row in (r, f) if row}
+        # A disagreement remains visible even if the other form gave a match.
+        if 'wrong' in outcomes and 'correct' in outcomes:
+            errors.append(f'Conflicting answers for {iri} {task}')
+        for syntax, row in ((RDF, r), (FS, f)):
+            if row and row['outcome'] == 'wrong':
+                disagreements.append(dict(row, syntax=syntax))
+        fallback = 'wrong' if 'wrong' in outcomes else 'unknown'
+        units.append(dict(iri=iri, id=base['id'], type=task, status=base['status'],
+                          expected=base['expected'], normativeSyntax=forms, rdfXml=r, functional=f,
+                          anyNormative='correct' if 'correct' in outcomes else fallback,
+                          allNormative='correct' if outcomes == {'correct'} else fallback))
+    return units, disagreements
+
+
+def reconcile_syntax(census, log_text, directory=DEFAULT, strict=False, input_log=None):
     text = '\n'.join(line.strip() for line in log_text.splitlines())
-    witness = WITNESS['reconcile_witness'](census, text, directory)
+    witness = WITNESS['reconcile_witness'](census, text, directory, input_log=input_log)
     structural = CATALOGUE['reconcile_structural'](census, text)
     errors = witness['errors'] + structural['errors']
     if errors:
@@ -138,8 +185,23 @@ def reconcile_syntax(census, log_text, directory=DEFAULT, strict=False):
     cases = census['cases']
     expected = {(iri, t) for iri, c in cases.items() if 'DIRECT' in c['semantics']
                 and 'DL' in c['species'] for t in c['units']}
-    rdf = {(u['iri'], u['type']): u for u in witness['units']}
-    fs = {(u['iri'], u['type']): u for u in structural['units']}
+    try:
+        rdf = _index(cases, expected, witness['units'], RDF)
+        fs = _index(cases, {k for k in expected if FS in cases[k[0]]['normativeSyntax']},
+                    structural['units'], FS)
+        if input_log is not None:
+            alternative = witness['table5Alternative']
+            alt = _index(cases, expected, alternative['units'], 'Table 5')
+            for key, row in alt.items():
+                normative = RDF in cases[key[0]]['normativeSyntax']
+                if (alternative['table5First'] != 'anyObject' or row['table5First'] != 'anyObject'
+                        or (row['source'] == 'noNormativeRdfXml') == normative):
+                    raise ValueError(f'Incompatible Table 5 reading for {key}')
+                if row['source'] != 'listReading' and row != dict(
+                        rdf[key], source=row['source'], table5First='anyObject'):
+                    raise ValueError(f'Changed answer without a separate Table 5 check for {key}')
+    except ValueError as exc:
+        return dict(errors=[str(exc)])
     required = {}
     for key in sorted(expected):
         iri, task = key
@@ -153,26 +215,10 @@ def reconcile_syntax(census, log_text, directory=DEFAULT, strict=False):
     if issues or errors:
         return dict(errors=errors + issues)
 
-    units, disagreements = [], []
-    for iri, task in sorted(expected):
-        forms = sorted(set(cases[iri]['normativeSyntax']))
-        base = rdf[iri, task]  # The witness stream includes non-normative placeholders.
-        r = base if RDF in forms else None
-        f = fs.get((iri, task))
-        comparisons = {role: docs[iri, role]['comparison'] for role in _roles(task)} if r and f else {}
-        outcomes = {row['outcome'] for row in (r, f) if row}
-        # A disagreement remains visible even if the other form gave a match.
-        if 'wrong' in outcomes and 'correct' in outcomes:
-            errors.append(f'Conflicting answers for {iri} {task}')
-        for syntax, row in ((RDF, r), (FS, f)):
-            if row and row['outcome'] == 'wrong':
-                disagreements.append(dict(row, syntax=syntax))
-        fallback = 'wrong' if 'wrong' in outcomes else 'unknown'
-        units.append(dict(iri=iri, id=base['id'], type=task, status=base['status'],
-                          expected=base['expected'], normativeSyntax=forms, rdfXml=r, functional=f,
-                          anyNormative='correct' if 'correct' in outcomes else fallback,
-                          allNormative='correct' if outcomes == {'correct'} else fallback,
-                          comparisons=comparisons))
+    units, disagreements = _readings(cases, rdf, fs, errors)
+    for u in units:
+        u['comparisons'] = ({role: docs[u['iri'], role]['comparison'] for role in _roles(u['type'])}
+                            if u['rdfXml'] and u['functional'] else {})
     documents = [docs[k] for k in sorted(docs)]
     total = _summary(units, documents)
     approved = _summary([u for u in units if u['status'] == 'Approved'],
@@ -181,9 +227,18 @@ def reconcile_syntax(census, log_text, directory=DEFAULT, strict=False):
         errors.append('Strict audit requires a match in every normative form of every task')
     # A countermodel refutes equivalence of one input, not either task answer.
     counterexamples = [d for d in documents if d['comparison'] == 'countermodel']
-    return dict(witnessConfig=witness['config'], all=total, approved=approved, units=units, documents=documents,
-                counterexamples=counterexamples,
-                disagreements=disagreements, errors=errors)
+    report = dict(witnessConfig=witness['config'], all=total, approved=approved, units=units, documents=documents,
+                  counterexamples=counterexamples, disagreements=disagreements, errors=errors)
+    if input_log is not None:
+        # Never pool certificates across the two readings of the same RDF/XML input.
+        rows, conflicts = _readings(cases, alt, fs, errors)
+        report['table5Alternative'] = dict(
+            table5First=alternative['table5First'], units=rows,
+            all=_coverage(rows), approved=_coverage([u for u in rows if u['status'] == 'Approved']),
+            disagreements=conflicts)
+        if strict and any(u['allNormative'] != 'correct' for u in rows):
+            errors.append('Strict audit requires a match in every normative form under Table 5 anyObject')
+    return report
 
 
 POSITIVE, NEGATIVE = WITNESS['ENTAILMENT']
@@ -286,21 +341,51 @@ def write_documents(report, output):
     table.writerows(report['documents'])
 
 
+def write_table5(alternative, output):
+    """One task per row. An absent form has a blank result, distinct from unknown."""
+    columns = ('id', 'type', 'status', 'expected', 'table5First', 'source', 'rdfXml', 'rdfXmlMap',
+               'functional', 'functionalMap', 'anyNormative', 'allNormative', 'iri')
+    table = csv.DictWriter(output, fieldnames=columns, delimiter='\t', lineterminator='\n',
+                           extrasaction='ignore')
+    table.writeheader()
+    for u in sorted(alternative['units'], key=lambda r: (r['id'], r['iri'], r['type'])):
+        rdf, fs = u['rdfXml'] or {}, u['functional'] or {}
+        table.writerow(dict(u, table5First=alternative['table5First'], source=rdf.get('source', 'noNormativeRdfXml'),
+                            rdfXml=rdf.get('outcome'), rdfXmlMap=rdf.get('requiredMap'),
+                            functional=fs.get('outcome'), functionalMap=fs.get('requiredMap')))
+
+
+def _print_coverage(summary, heading):
+    views = [('rdfXml', 'normative RDF/XML'), ('functional', 'normative Functional Syntax'),
+             ('rdfFirst', 'RDF/XML where normative'), ('anyNormative', 'at least one form'),
+             ('allNormative', 'every form'), ('obligations', 'task and syntax pairs')]
+    for name, label in views:
+        s = summary[name]
+        print(f"{heading} | {label} | {s['correct']}/{s['total']} matches, "
+              f"{s['unknown']} unknown, {s['wrong']} wrong")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--log', type=argparse.FileType('r', encoding='utf-8'), required=True)
+    parser.add_argument('--input-log', type=argparse.FileType('r', encoding='utf-8'),
+                        help='include the alternative Table 5 audit from OwlHeaderReview')
     output = parser.add_mutually_exclusive_group()
     output.add_argument('--json', action='store_true')
     output.add_argument('--tsv', action='store_true', help='write the reviewed document comparisons')
+    output.add_argument('--table5-tsv', action='store_true',
+                        help='write per-task normative coverage under anyObject (requires --input-log)')
     output.add_argument('--validity-tsv', action='store_true', help='write the §3.1.2 entailment side conditions')
     parser.add_argument('--validity', action='store_true', help='audit both consistency obligations on entailment tests')
     parser.add_argument('--strict', action='store_true', help='require every normative answer to match')
     parser.add_argument('--min-equivalent', type=int, default=0,
                         help='minimum paired tasks with equivalent axiom sets for every required input')
     args = parser.parse_args()
+    if args.table5_tsv and args.input_log is None:
+        parser.error('--table5-tsv requires --input-log')
     try:
         text = '\n'.join(l.strip() for l in args.log.read().splitlines())
-        report = reconcile_syntax(CATALOGUE['audit'](DEFAULT), text, strict=args.strict)
+        report = reconcile_syntax(CATALOGUE['audit'](DEFAULT), text, strict=args.strict, input_log=args.input_log)
         if (args.validity or args.validity_tsv) and 'units' in report:
             review = validity(report['units'], text)
             report['validity'] = review
@@ -316,27 +401,26 @@ def main():
     if args.json:
         print(json.dumps(report, sort_keys=True, indent=2))
     else:
-        if args.tsv and not report['errors']:
+        if args.table5_tsv:
+            if not report['errors']:
+                write_table5(report['table5Alternative'], sys.stdout)
+        elif args.tsv and not report['errors']:
             write_documents(report, sys.stdout)
         elif args.validity_tsv:
             if not report['errors']:
                 write_validity(report['validity'], sys.stdout)
         elif not args.tsv and 'all' in report:
             print('Direct DL experimental coverage only. No conformance claim.')
-            views = [('rdfXml', 'normative RDF/XML'), ('functional', 'normative Functional Syntax'),
-                     ('rdfFirst', 'RDF/XML where normative'), ('anyNormative', 'at least one form'),
-                     ('allNormative', 'every form'), ('obligations', 'task and syntax pairs')]
             for group in ('all', 'approved'):
                 summary = report[group]
-                for name, label in views:
-                    s = summary[name]
-                    print(f"{group.capitalize()} | {label} | {s['correct']}/{s['total']} matches, "
-                          f"{s['unknown']} unknown, {s['wrong']} wrong")
+                _print_coverage(summary, group.capitalize())
                 p = summary['paired']
                 print(f"{group.capitalize()} | paired tasks | {p['bothCorrect']}/{p['total']} match both ways, "
                       f"{p['equivalent']}/{p['total']} have equivalent readings "
                       f"({p['arbitraryMap']} arbitrary map, {p['stringLaws']} with string laws), "
                       f"{p['inequivalentInput']} with an inequivalent input")
+                if 'table5Alternative' in report:
+                    _print_coverage(report['table5Alternative'][group], group.capitalize() + ' | Table 5 anyObject')
             if 'validity' in report and not report['validity']['errors']:
                 for group in ('all', 'approved'):
                     s = report['validity'][group]

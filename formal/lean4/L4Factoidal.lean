@@ -400,6 +400,9 @@ import L4Factoidal.OWL.RdfBased.XmlFunctionCheckTests
 import L4Factoidal.OWL.RdfBased.FiniteGrowthCheckTests
 import L4Factoidal.OWL.RdfBased.ProductCardinalityCheckTests
 import L4Factoidal.OWL.RdfBased.RationalListTests
+import L4Factoidal.OWL.RdfBased.ExactModelCheckTests
+import L4Factoidal.OWL.RdfBased.ExactBoundsTests
+import L4Factoidal.OWL.RdfBased.PlainXmlCheckTests
 import L4Factoidal.OWL.RdfBased.MinimumCheckTests
 import L4Factoidal.OWL.RdfBased.InverseMaximumTests
 import L4Factoidal.OWL.RdfBased.DistinctMaximumTests

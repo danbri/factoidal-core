@@ -1,5 +1,5 @@
 /-
-The minimum-cardinality model combines a nonempty list, a universal
+Each universal-property model combines a nonempty list, a universal
 property and the full nonnegative value space. A list is present in
 both modes of the optional tuple conditions.
 -/
@@ -10,7 +10,7 @@ import L4Factoidal.OWL.RdfBased.Model.Expanded.MinimumBasis
 namespace L4Factoidal.OWL.RdfBased.Model.Expanded.MinimumRole
 open L4Factoidal.RDF RL VocabularyTables
 
-variable {M : Family} (n : MaximumRole.Numbers M) (lit : WfLiteral → U M) (mode : n.universal = true)
+variable {M : Family} (n : MaximumRole.Numbers M) (lit : WfLiteral → U M) (mode : n.layout = .minimum ∨ n.layout = .exactCount)
 local notation "J" => interp n lit
 
 open Spec2004

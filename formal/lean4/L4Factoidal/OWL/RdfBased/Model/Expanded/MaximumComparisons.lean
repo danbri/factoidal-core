@@ -2,8 +2,8 @@
 OWL 2 RDF-Based Semantics, Tables 5.8, 5.9 and 5.12.
 https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/
 
-The maximum and minimum interpretations count successors under
-identity and the universal property respectively. Both change the
+The cardinality interpretations count successors under identity
+or the universal property. Each interpretation changes the
 target links of negative assertions. For inclusions and disjointness
 we use bounds on all pairs. A sample detects counterexamples, using
 one selected number where a link is a cardinality statement.
@@ -20,7 +20,7 @@ set_option maxHeartbeats 1200000
 /-- Finite certificate.
 Says: each comparison mask fits in 67 rows of 67 bits.
 Does not say: the resource domain is finite. -/
-theorem fit (u : Bool) (p : Pred) : fixedPart u p >>> area = 0 := by
+theorem fit (u : Layout) (p : Pred) : fixedPart u p >>> area = 0 := by
   revert p
   cases u <;> decide +kernel
 
@@ -28,7 +28,7 @@ theorem fit (u : Bool) (p : Pred) : fixedPart u p >>> area = 0 := by
 Says: the sample detects failed comparisons, while upper and lower
 bounds ensure inclusions and disjointness survive expansion.
 Does not say: every resource has a unique representative in the sample. -/
-private theorem check (u : Bool) (p q : Pred) (h : varied p ∨ varied q) :
+private theorem check (u : Layout) (p q : Pred) (h : varied p ∨ varied q) :
     (Rel (lo 3) (pp p) (pp q) ↔ below (fixedPart u p) (fixedPart u q) = true) ∧
     (p ≠ q → Rel (lo 3) (pp p) (pp q) → below (high u p) (low u q) = true) ∧
     (Rel (lo 7) (pp p) (pp q) ↔ apart (fixedPart u p) (fixedPart u q) = true) ∧
@@ -64,13 +64,13 @@ Does not say: the universal data property is included in a facet. -/
 private theorem intoData {p q : Property} (ne : index p ≠ index q)
     (hit : Rel (lo 3) (pp (index p)) (pp (index q))) (eq : index q = 14)
     {x y : U M} (edge : extension n (property p) x y) : extension n (property q) x y := by
-  have cert : ∀ (u : Bool) (i : Pred), i ≠ 14 → Rel (lo 3) (pp i) (pp 14) →
+  have cert : ∀ (u : Layout) (i : Pred), i ≠ 14 → Rel (lo 3) (pp i) (pp 14) →
       below (high u i) (lo 14) = true ∧ ∀ j : Point, ¬ Rel (high u i) 14 j := by
     unfold Rel
     intro u
     cases u <;> decide +kernel
   rw [eq] at hit ne
-  obtain ⟨sub,excluded⟩ := cert n.universal _ ne hit
+  obtain ⟨sub,excluded⟩ := cert n.layout _ ne hit
   have bound := upper n edge
   have data : Rel (lo 14) (tag x) (tag y) := below_at sub _ bound
   rw [outside n (fun h => notData h eq)]
@@ -90,7 +90,7 @@ Does not say: subproperty assertions determine the individual edges. -/
 theorem inclusion (p q : Property) : edge (M := M) 3 (property p) (property q) ↔
     ∀ x y : U M, extension n (property p) x y → extension n (property q) x y := by
   by_cases d : varied (index p) ∨ varied (index q)
-  · have test := check n.universal _ _ d
+  · have test := check n.layout _ _ d
     rw [subP_edge,subP,tag_property,tag_property]
     constructor
     · rintro ⟨hit,_⟩ x y h
@@ -129,7 +129,7 @@ Does not say: disjoint properties have disjoint domains. -/
 theorem disjoint (p q : Property) : edge (M := M) 7 (property p) (property q) ↔
     ∀ x y : U M, extension n (property p) x y → extension n (property q) x y → False := by
   by_cases d : varied (index p) ∨ varied (index q)
-  · have test := (check n.universal _ _ d).2.2
+  · have test := (check n.layout _ _ d).2.2
     rw [ordinary (by decide),tag_property,tag_property]
     constructor
     · exact fun hit _ _ h k => apart_at (test.2.1 hit) _ (upper n h) (upper n k)
@@ -145,17 +145,17 @@ property from the transpose of every property in that interpretation.
 Does not say: all OWL properties lack inverses. -/
 private theorem no_inverse (p q : Property) (d : varied (index p))
     (inv : ∀ x y : U M, extension n (property p) x y ↔ extension n (property q) y x) : False := by
-  have cert : ∀ (u : Bool) (i j : Pred), varied i →
+  have cert : ∀ (u : Layout) (i j : Pred), varied i →
       let eq := fun x y => Rel (fixedPart u i) x y ↔ Rel (fixedPart u j) y x
       -- 60 lies outside the property lists at 55–57. The reversed
       -- pair (29,60) is absent from the extension of owl:hasKey.
-      eq 60 29 → eq 29 (pp (role u)) → eq 29 46 → eq 25 47 → eq 44 24 → False := by
+      eq 60 29 → eq (cc (restrictionClass u)) (pp (role u)) → eq (cc (restrictionClass u)) 46 → eq 25 47 → eq 44 24 → False := by
     unfold Rel
     intro u
     cases u <;> decide +kernel
   have atPair (x y : Point) := (on_sample n p x y).symm.trans
     ((inv _ _).trans (on_sample n q y x))
-  exact cert n.universal _ _ d (atPair ..) (atPair ..) (atPair ..) (atPair ..) (atPair ..)
+  exact cert n.layout _ _ d (atPair ..) (atPair ..) (atPair ..) (atPair ..) (atPair ..)
 
 /-- Table 5.12, interpretation witness.
 Says: every inverse assertion agrees with the converse extensions.
@@ -164,7 +164,7 @@ theorem inverse (p q : Property) : edge (M := M) 9 (property p) (property q) ↔
     ∀ x y : U M, extension n (property p) x y ↔ extension n (property q) y x := by
   by_cases d : varied (index p) ∨ varied (index q)
   · rw [ordinary (by decide),tag_property,tag_property]
-    refine iff_of_false (check n.universal _ _ d).2.2.2.2 ?_
+    refine iff_of_false (check n.layout _ _ d).2.2.2.2 ?_
     intro inv
     exact d.elim (fun h => no_inverse n p q h inv)
       (fun h => no_inverse n q p h (fun x y => (inv y x).symm))

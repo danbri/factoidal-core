@@ -1,6 +1,11 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **323 independent modules**.
+The current inventory has **325 independent modules**.
+[Exact cardinality](20261223-owl-exact-cardinality.md) adds
+`DirectExactBounds` and `RdfBased.ExactBounds`. Neither imports a
+model finder, an XML parser or the catalogue. The XML input checks
+and the particular counterinterpretation remain separate clients.
+
 The [cardinality results](20261223-owl-cardinality-refutations.md)
 add `DirectRangeBounds` for both Direct editions. For RDF-Based
 Semantics they add `ByteRange`, `CardinalityConflict`, `InverseSingleton`,
@@ -104,7 +109,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 487 registered modules, including 45 clients
+The source check reports 489 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

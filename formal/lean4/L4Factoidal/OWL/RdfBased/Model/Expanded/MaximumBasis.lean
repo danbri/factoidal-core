@@ -56,7 +56,7 @@ theorem keep_row {M : Family} (n : Numbers M) {s p y : U M}
   · rename_i hit
     have eq : p = prop 2 := pin hit (hit.symm ▸ (by decide : dup (pp 2) = false))
     rw [eq] at h
-    have cert : ∀ u : Bool, ∀ i j : Point, Rel (lo 2) i j → Rel (rangeMask u) i j := by
+    have cert : ∀ u : Layout, ∀ i j : Point, Rel (lo 2) i j → Rel (rangeMask u) i j := by
       intro u i j hit
       unfold Rel rangeMask
       split
@@ -64,7 +64,7 @@ theorem keep_row {M : Family} (n : Numbers M) {s p y : U M}
         exact .inl hit
       · rw [Nat.testBit_or,Nat.testBit_or,Bool.or_eq_true,Bool.or_eq_true]
         exact .inl (.inl hit)
-    exact ⟨cert n.universal _ _ ((ordinary (p := 2) (by decide) _ _).mp
+    exact ⟨cert n.layout _ _ ((ordinary (p := 2) (by decide) _ _).mp
       ((prop_edge (fun _ => nil) 2 _ _).mp h)),fun e => (miss (congrArg tag e)).elim⟩
   exact h
 

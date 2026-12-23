@@ -18,6 +18,11 @@ the broader reading the original graphs support both Approved
 closure conditions for both documents. The [separate replay](20261223-owl-table5-comparison.md)
 under this reading gives **366/411** matching RDF/XML answers, including
 **319/350 Approved**. The default remains 364/411 and 317/350 Approved.
+The [task comparison](test-results/owl-direct-table5-syntax.tsv) holds
+Functional Syntax results fixed. The broader mapping gives 400/411
+with a match in at least one normative form and 392/411 in every form.
+Those figures cover answers only. The mapping change does not transfer
+alignment or input validation evidence from the default reading.
 A projected RDF/XML grammar now explains the syntax
 failure, and failed canonical parsing has explicit consequences for
 checker inputs.
@@ -39,16 +44,22 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261223-owl-cardinality-refutations.md#results) matches
-**487 of 699 tasks**. Twenty-four positive entailment expectations have
+The [RDF-Based review](20261223-owl-exact-cardinality.md#results) matches
+**490 of 699 tasks** on graph projections. Twenty-six positive entailment expectations have
 countermodels under the formalised conditions. Two expected
-inconsistencies have models. The other 186 tasks are unresolved.
-Of 500 Approved tasks, 365 match, sixteen disagree and 119 are unresolved.
+inconsistencies have models. The other 181 tasks are unresolved.
+Of 500 Approved tasks, 368 match, eighteen disagree and 114 are unresolved.
 The [rules](20261222-owl-rdf-consequences.md) supply 119 entailments
 and 51 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
-adds 236 consistencies, ten negative entailments, 60 inconsistencies
+adds 239 consistencies, ten negative entailments, 60 inconsistencies
 and eleven positive entailments. Its parameters include external
 standards for XML, strings and IRIs.
+
+The [exact RDF/XML review](20261223-owl-exact-cardinality.md#plain-literals)
+adds three positive entailments for the original documents, including
+one Approved case. Counting those gives **493 of 699**, with 28
+disagreements and 178 unknowns. The projected graphs do not preserve
+the distinction between plain strings and typed `xsd:string` literals.
 
 The [chain proofs](20261223-owl-property-chains.md) distinguish
 transitivity from closure under further steps of a second property.
@@ -81,9 +92,9 @@ non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
 a [key on a proper subclass](20261223-owl-key-semantics.md#two-interpretations-used-by-the-checkers),
 [two intersections with minima](20261223-owl-minimum-cardinality.md)
 and a [nontransitive chain](20261223-owl-property-chains.md#interpretation-and-implementation).
-The [strict RDF-Based audit](20261223-owl-cardinality-refutations.md#verification)
-finds matching answers with all required model evidence for **487 of
-699 tasks**, including 365 of the 500 Approved tasks. It fails while
+The [strict RDF-Based audit of graph projections](20261223-owl-exact-cardinality.md#verification)
+finds matching answers with all required model evidence for **490 of
+699 tasks**, including 368 of the 500 Approved tasks. It fails while
 any obligation is outstanding. The separate review with substitute
 datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.

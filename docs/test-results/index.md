@@ -24,7 +24,9 @@ Machine-readable results of older benchmark and server test runs:
 - [OWL 2 entailment test validity](owl-direct-validity.tsv) records the [separate consistency obligations](../20261222-owl-reading-validity.md) by normative syntax.
 - [OWL 2 Direct DL comparison by document](owl-direct-alignment.tsv) records axiom comparisons, missing readings and countermodels. See the [results by normative syntax](../20261222-owl-syntax-alignment.md).
 - [OWL 2 RDF-Based rule review](owl-rdf-rule-transfer.tsv) records each of the 699 tasks under the [parameterised interpretation conditions](../20261222-owl-rdf-rule-transfer.md).
-- [OWL 2 RDF-Based joint map review](owl-rdf-joint-models.tsv) records the 699 tasks using the [33-name map and its external parameters](../20261222-owl-rdf-expanded-model.md). Combining the [literal and restriction results](../20261222-owl-rdf-literals.md) and other joint-map evidence with rule evidence gives 270 matches, 16 disagreements and 413 unknowns.
+- [OWL 2 RDF-Based joint map review](owl-rdf-joint-models.tsv) records the 699 tasks using the [33-name map and its external parameters](../20261222-owl-rdf-expanded-model.md). Combining the joint map with rule evidence gives [490 matches, 28 disagreements and 181 unknowns](../20261223-owl-exact-cardinality.md#results).
+- [Positive entailments on exact RDF/XML documents](owl-rdf-plain.tsv) records three additional proofs that rely on the original plain literal spelling. The review includes all 201 positive tasks.
+- [Direct DL under the alternative Table 5 mapping](owl-direct-table5-syntax.tsv) compares the normative syntaxes for the same catalogue tasks.
 - [Paired RDF-Based expectations](owl-rdf-first-omission.tsv) records eight conflicts about [list existence](../20261222-owl-rdf-name-models.md). The [example model review](owl-rdf-example-models.tsv) uses substitute datatype meanings and contributes no conformance credit.
 - [Native OWL probe, 22 December 2026](owl-probe-20261222.json) includes the [scores, time limits and incomplete checks](../20261222-owl-compatibility.md).
 - [closure-bench-baseline.json](closure-bench-baseline.json): RDFS and OWL 2 RL closure timings.

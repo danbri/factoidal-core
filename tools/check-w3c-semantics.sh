@@ -358,6 +358,9 @@ targets=(
   L4Factoidal.OWL.RdfBased.FiniteGrowthCheckTests
   L4Factoidal.OWL.RdfBased.ProductCardinalityCheckTests
   L4Factoidal.OWL.RdfBased.RationalListTests
+  L4Factoidal.OWL.RdfBased.ExactModelCheckTests
+  L4Factoidal.OWL.RdfBased.ExactBoundsTests
+  L4Factoidal.OWL.RdfBased.PlainXmlCheckTests
   L4Factoidal.OWL.RdfBased.MinimumCheckTests
   L4Factoidal.OWL.RdfBased.InverseMaximumTests
   L4Factoidal.OWL.RdfBased.DistinctMaximumTests
@@ -448,6 +451,17 @@ python3 ../../tools/owl-catalogue-audit.py \
   --rdf-rule-table ../../docs/test-results/owl-rdf-rule-transfer.tsv \
   --rdf-joint-table ../../docs/test-results/owl-rdf-joint-models.tsv
 
+# The XML-sensitive proof only applies to the recovered source statements.
+if ! rdf_plain=$(lake env lean Harness/OwlRdfPlainReview.lean); then
+  printf '%s\n' "$rdf_plain" >&2
+  exit 1
+fi
+grep -v $'^ROW\t' <<<"$rdf_plain"
+grep $'^ROW\t' <<<"$rdf_plain" | cut -f2- |
+  diff -u ../../docs/test-results/owl-rdf-plain.tsv -
+python3 -I ../../tools/owl-plain-audit.py
+python3 -I ../../tools/test-owl-plain-audit.py
+
 # Deliberately separate results under substitute datatype meanings.
 if ! rdf_examples=$(lake env lean Harness/OwlRdfModelReview.lean); then
   printf '%s\n' "$rdf_examples" >&2
@@ -499,6 +513,10 @@ printf '%s\n' "$structural" "$mapping" |
 printf '%s\n' "$structural" "$mapping" |
   python3 ../../tools/owl-syntax-audit.py --log - --validity-tsv |
   diff -u ../../docs/test-results/owl-direct-validity.tsv -
+# Change the mapping reading only. Retain the separate functional syntax results.
+printf '%s\n' "$structural" "$mapping" |
+  python3 ../../tools/owl-syntax-audit.py --log - --input-log <(printf '%s\n' "$inputs") --table5-tsv |
+  diff -u ../../docs/test-results/owl-direct-table5-syntax.tsv -
 python3 ../../tools/test-owl-syntax-audit.py
 
 # Account for every required logical input and every remaining lexical

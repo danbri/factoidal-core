@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Protocol controls for the syntax audit, with the two answer audits mocked."""
+import csv
 import io
 import json
 import runpy
@@ -43,7 +44,7 @@ class Syntax(unittest.TestCase):
         self.census = dict(cases=self.cases)
         self.witness = dict(errors=[], units=self.rdf, config=audit['WITNESS']['CONFIG'])
         self.structural = dict(errors=[], units=self.fs)
-        self.enterContext(patch.dict(audit['WITNESS'], reconcile_witness=lambda *_: self.witness))
+        self.enterContext(patch.dict(audit['WITNESS'], reconcile_witness=lambda *_, **__: self.witness))
         self.enterContext(patch.dict(audit['CATALOGUE'], reconcile_structural=lambda *_: self.structural,
                                      audit=lambda _: self.census))
 
@@ -53,6 +54,79 @@ class Syntax(unittest.TestCase):
 
     def review(self, extra=''):
         return audit['reconcile_syntax'](self.census, self.log() + '\n' + extra)
+
+    def alternative(self):
+        # e changes under Table 5. c has only a Functional reading.
+        rows = [dict(u, table5First='anyObject', source='noNormativeRdfXml' if u['iri'] == 'c'
+                     else 'agreement' if u['mapped'] else 'unmapped') for u in reversed(self.rdf)]
+        rows[0].update(source='listReading', mapped=True, outcome='correct', requiredMap='joint')
+        self.witness['table5Alternative'] = dict(table5First='anyObject', units=rows)
+        return rows
+
+    def test_separate_table5_counts(self):
+        self.alternative()
+        default = self.review()
+        self.assertNotIn('table5Alternative', default)
+        report = audit['reconcile_syntax'](self.census, self.log(), input_log=[])
+        self.assertFalse(report['errors'])
+        self.assertEqual(default, {k: v for k, v in report.items() if k != 'table5Alternative'})
+        alt = report['table5Alternative']
+        for name, total, correct in [('obligations', 9, 7), ('rdfXml', 5, 3), ('functional', 4, 4),
+                                    ('rdfFirst', 6, 4), ('allNormative', 6, 4), ('anyNormative', 6, 5)]:
+            score = alt['all'][name]
+            self.assertEqual((score['total'], score['correct']), (total, correct))
+        self.assertEqual(alt['all']['anyNormative']['wrong'], 1)
+        self.assertEqual(alt['approved']['anyNormative']['total'], 5)
+        self.assertEqual(alt['all']['obligations']['correctByRequiredMap']['joint'], 1)
+        self.assertNotIn('paired', alt['all'])  # no second alignment stream
+
+    def test_table5_join_rejects_incompatible_records(self):
+        def review():
+            return audit['reconcile_syntax'](self.census, self.log(), input_log=[])
+
+        for change in [dict(id='other'), dict(expected=False), dict(expected=1), dict(status='Proposed'),
+                       dict(table5First='iriOrBlank'), dict(source='noNormativeRdfXml'),
+                       dict(source='agreement'), dict(iri='unseen'), dict(type=POS)]:
+            self.alternative()[0].update(change)
+            self.assertTrue(review()['errors'], change)
+        rows = self.alternative()
+        rows.append(rows[0])
+        self.assertTrue(review()['errors'])
+        self.alternative().pop()
+        self.assertTrue(review()['errors'])
+        self.alternative()
+        self.fs[0]['status'] = 'Extracredit'
+        self.assertTrue(review()['errors'])
+
+    def test_table5_tsv(self):
+        self.alternative()
+
+        def invoke(*flags, code=0):
+            args = ['audit', '--log', '-', '--input-log', 'input', '--table5-tsv', *flags]
+            with patch('sys.argv', args), patch('sys.stdin', io.StringIO(self.log())), \
+                    patch('builtins.open', return_value=io.StringIO()), patch('sys.stderr', io.StringIO()), \
+                    patch('sys.stdout', io.StringIO()) as out:
+                self.assertEqual(audit['main'](), code)
+                return out.getvalue()
+
+        units = list(csv.DictReader(io.StringIO(invoke()), delimiter='\t'))
+        self.assertEqual(len(units), 6)
+        rows = {(u['iri'], u['type']): u for u in units}
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(rows['c', CONS]['rdfXml'], '')
+        self.assertEqual(rows['c', CONS]['allNormative'], 'correct')
+        self.assertEqual(rows['b', NEG]['allNormative'], 'unknown')
+        self.assertEqual(rows['b', NEG]['anyNormative'], 'correct')
+        self.assertEqual(rows['e', CONS]['rdfXmlMap'], 'joint')
+        self.assertEqual(rows['e', CONS]['table5First'], 'anyObject')
+        self.assertEqual(rows['d', CONS]['anyNormative'], 'wrong')
+        self.assertEqual(invoke('--strict', code=1), '')
+        self.alternative().pop()
+        self.assertEqual(invoke(code=1), '')
+        with patch('sys.argv', ['audit', '--log', '-', '--table5-tsv']), \
+                patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit) as err:
+            audit['main']()
+        self.assertEqual(err.exception.code, 2)
 
     def test_validity(self):
         general = 'L4Factoidal.OWL.StructuralCheck.Evidence.'

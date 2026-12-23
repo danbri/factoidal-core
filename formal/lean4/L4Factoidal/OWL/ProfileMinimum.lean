@@ -30,6 +30,18 @@ theorem Exact.data_excluded (n : Nat) (d : WfIri) (r : Option DataRange) :
     Excluded (.dataExactCard n d r) := by
   refine ⟨?_,?_,?_,?_,?_,?_⟩ <;> intro h <;> cases h
 
+/-- A syntactic intersection still contains the excluded operand.
+For example, pairing an RL-admissible maximum with a minimum
+does not put an exact-count expansion in the profile. -/
+theorem Excluded.intersection {e : ClassExpr} {xs : List ClassExpr}
+    (out : Excluded e) (mem : e ∈ xs) : Excluded (.intersection xs) := by
+  obtain ⟨el,qlL,qlR,rlL,rlR,rlE⟩ := out
+  refine ⟨?_,?_,?_,?_,?_,?_⟩ <;> intro h <;> cases h
+  all_goals
+    rename_i _ parts
+    first | exact el (parts e mem) | exact qlR (parts e mem)
+          | exact rlL (parts e mem) | exact rlR (parts e mem) | exact rlE (parts e mem)
+
 /-- In particular, the RL superclass production allowing maximum
 cardinality one does not extend to minimum cardinality one. -/
 theorem Minimum.object_right (ann : List Annotation) (sub : ClassExpr)
@@ -39,6 +51,7 @@ theorem Minimum.object_right (ann : List Annotation) (sub : ClassExpr)
   cases h with
   | subClassOf _ right => exact (object_excluded n p c).2.2.2.2.1 right
 
+#print axioms Excluded.intersection
 #print axioms Minimum.object_excluded
 #print axioms Minimum.data_excluded
 #print axioms Exact.object_excluded

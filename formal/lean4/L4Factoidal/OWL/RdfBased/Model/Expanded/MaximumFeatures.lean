@@ -24,7 +24,7 @@ structure Features (x : U M) : Prop where
 
 private theorem sample (p : Pred) (x y : Point) (h : ∀ u, Rel (fixedPart u p) x y) :
     extension n (prop p) (left n x y) (left n y x) :=
-  (on_sample n (.inl p) x y).mpr (h n.universal)
+  (on_sample n (.inl p) x y).mpr (h n.layout)
 
 /-- The separating class is respectively the class of classes,
 the class of properties or the class of literal values. -/
@@ -38,14 +38,14 @@ private theorem separated {p : Pred} (hp : varied p ∧ p ≠ 21)
     (inv : member 10 (prop p : U M) ↔
       ∀ x y z, extension n (prop p) x z → extension n (prop p) y z → x = y) :
     Features n (prop p) := by
-  have cert : ∀ u : Bool, ∀ q : Pred, varied q ∧ q ≠ 21 →
+  have cert : ∀ u : Layout, ∀ q : Pred, varied q ∧ q ≠ 21 →
       below (high u q) (cols (cc (separator q)).val) = true ∧
       apart (high u q) (rows (cc (separator q)).val) = true ∧
       ¬ Mem (ext 11) (pp q) ∧ Mem (ext 12) (pp q) ∧ ¬ Mem (ext 13) (pp q) ∧
       Mem (ext 14) (pp q) ∧ Mem (ext 15) (pp q) := by
     intro u
     cases u <;> unfold Mem <;> decide +kernel
-  obtain ⟨targets,sources,symm,asymm,refl,irrefl,trans⟩ := cert n.universal p hp
+  obtain ⟨targets,sources,symm,asymm,refl,irrefl,trans⟩ := cert n.layout p hp
   have no (x y z : U M) (h : extension n (prop p) x y) (k : extension n (prop p) y z) :
       False := by
     have live := (cols_iff (separator p) _ _).mp
@@ -78,15 +78,15 @@ private theorem range_features : Features n (prop 2) := by
   all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
 
 private theorem link_features : Features n (prop 15) := by
-  have one := (link n (cls 4) (prop (role n.universal))).mpr ⟨rfl,rfl⟩
+  have one := (link n (cls (restrictionClass n.layout)) (prop (role n.layout))).mpr ⟨rfl,rfl⟩
   refine separated n (p := 15) (by decide) one
     (iff_of_true ?_ (fun _ _ _ h k => ((link n _ _).mp h).2.trans ((link n _ _).mp k).2.symm))
     (iff_of_true ?_ (fun _ _ _ h k => ((link n _ _).mp h).1.trans ((link n _ _).mp k).1.symm))
   all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
 
 private theorem bound_features : Features n (prop 17) := by
-  have one := (selected n (cls 4) (.value n.one)).mpr ⟨rfl,n.one,rfl,allowed_one n⟩
-  have two := (selected n (cls 4) (.value n.two)).mpr ⟨rfl,n.two,rfl,allowed_two n⟩
+  have one := (selected n (cls (restrictionClass n.layout)) (.value n.one)).mpr ⟨rfl,n.one,rfl,allowed_one n⟩
+  have two := (selected n (cls (restrictionClass n.layout)) (.value n.two)).mpr ⟨rfl,n.two,rfl,allowed_two n⟩
   refine separated n (p := 17) (by decide) one
     (iff_of_false ?_ (fun h => n.ne (U.value.inj (h _ _ _ one two))))
     (iff_of_true ?_ (fun _ _ _ h k => ((selected n _ _).mp h).1.trans ((selected n _ _).mp k).1.symm))
@@ -94,6 +94,9 @@ private theorem bound_features : Features n (prop 17) := by
 
 private theorem value_features : Features n (prop 22) := by
   have a := sample n 22 25 46 (by unfold Rel; decide +kernel)
+  have notSource : (25 : Point) ≠ cc (restrictionClass n.layout) :=
+    (by decide : ∀ u, (25 : Point) ≠ cc (restrictionClass u)) n.layout
+  rw [show left n 46 25 = .base 46 by simp [left,notSource]] at a
   have b := sample n 22 25 47 (by unfold Rel; decide +kernel)
   have c := sample n 22 58 47 (by unfold Rel; decide +kernel)
   refine separated n (p := 22) (by decide) a
@@ -107,7 +110,7 @@ private theorem target_features : Features n (prop 21) := by
   have c := sample n 21 55 0 (by unfold Rel; decide +kernel)
   have d := sample n 21 60 55 (by unfold Rel; decide +kernel)
   have absent (x y : Point) (miss : ∀ u, ¬ Rel (fixedPart u 21) x y) :=
-    fun h => miss n.universal ((on_sample n (.inl 21) x y).mp h)
+    fun h => miss n.layout ((on_sample n (.inl 21) x y).mp h)
   refine ⟨iff_of_false ?_ (fun h => (by decide : (25 : Point) ≠ 0) (U.base.inj (h _ _ _ a b))),
     iff_of_false ?_ (fun h => (by decide : (25 : Point) ≠ 55) (U.base.inj (h _ _ _ b c))),
     iff_of_false ?_ (fun h => absent 0 25 (by unfold Rel; decide +kernel) (h _ _ b)),

@@ -58,7 +58,7 @@ theorem plan_congr (same : ∀ t, t ∈ xs ↔ t ∈ ys) : plan xs = plan ys := 
 
 theorem check_congr (same : ∀ t, t ∈ xs ↔ t ∈ ys) : check xs = check ys := by
   apply Bool.eq_iff_iff.mpr
-  simp only [check,verify,CardinalityModelCheck.verify,Bool.and_eq_true,List.any_eq_true,List.all_eq_true,
+  simp only [check,verify,CardinalityModelCheck.verify,CardinalityModelCheck.verifyAt,Bool.and_eq_true,List.any_eq_true,List.all_eq_true,
     AliasProjection.compatible_congr same,ProjectedLiterals.check_congr same,plan_congr same,same]
 
 /-- The ground facts and the two numerical rows suffice to recover

@@ -17,22 +17,24 @@ def literal : Term → Bool
   | .literal _ => true
   | _ => false
 
-def verify (facts : List Triple) (numeric : WfIri → Term → Bool)
+def verifyAt (subject : WfIri) (facts : List Triple) (numeric : WfIri → Term → Bool)
     (chosen : Plan) (xs : List Triple) : Bool :=
   xs.all fun t =>
     let u := ground chosen t
-    if literal t.o then u.s == .iri owlThing && numeric u.p t.o else decide (u ∈ facts)
+    if literal t.o then u.s == .iri subject && numeric u.p t.o else decide (u ∈ facts)
+
+abbrev verify := verifyAt owlThing
 
 variable {xs facts : List Triple} {numeric : WfIri → Term → Bool}
 
-theorem edges {i : RDF.Interp} {chosen : Plan}
+theorem edges {subject : WfIri} {i : RDF.Interp} {chosen : Plan}
     (proved : GraphDen.HoldsAll i (blanks i chosen) (.ofList facts))
-    (ok : verify facts numeric chosen xs = true)
+    (ok : verifyAt subject facts numeric chosen xs = true)
     {g : Graph2004} {pg : g.Projectable} (eq : g.project pg = .ofList xs)
     (l : Assignment i)
     (bound : ∀ (p : WfIri) (o : Object) (po : o.Projectable),
       numeric p (o.project po) = true →
-        i.iext (i.iIri p) (i.iIri owlThing) ((Rename.assign l chosen.change).object
+        i.iext (i.iIri p) (i.iIri subject) ((Rename.assign l chosen.change).object
           (blanks i chosen) o)) :
     ∀ (t : Statement), g t →
       let j := Rename.rename i chosen.change
@@ -46,7 +48,7 @@ theorem edges {i : RDF.Interp} {chosen : Plan}
     exact Graph2004.mem_project_iff.mpr ⟨_,ht,rfl⟩
   have checked := List.all_eq_true.mp ok _ hit
   let term := t.o.project (pg _ ht)
-  change (if literal term then u.s == .iri owlThing && numeric u.p term
+  change (if literal term then u.s == .iri subject && numeric u.p term
     else decide (u ∈ facts)) = true at checked
   by_cases h : literal term = true
   · rw [if_pos h] at checked

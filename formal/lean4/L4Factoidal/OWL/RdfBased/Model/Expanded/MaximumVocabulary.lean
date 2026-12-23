@@ -68,12 +68,12 @@ private theorem parts (c : Classes I) (h : Parts I) : Parts J where
     have kind : Mem (ext 6) (pp (index q)) := by
       have hit := (classOf lit 6 _).mp hp
       rwa [member,tag_property] at hit
-    have cert : ∀ u : Bool, ∀ r : Pred, Mem (ext 6) (pp r) →
+    have cert : ∀ u : Layout, ∀ r : Pred, Mem (ext 6) (pp r) →
         below (high u r) (cols (cc 2).val) = true := by
       intro u
       cases u <;> unfold Mem <;> decide +kernel
     refine ⟨typed,fun x y e => (classOf lit 2 y).mpr ?_⟩
-    exact (cols_iff 2 _ _).mp (below_at (cert n.universal _ kind) _ (upper n (q := q) e))
+    exact (cols_iff 2 _ _).mp (below_at (cert n.layout _ kind) _ (upper n (q := q) e))
   ontologyProperty p hp :=
     ⟨(h.ontologyProperty p hp).1,fun x y _ =>
       ⟨c.thing.2 x,c.thing.2 y⟩⟩
@@ -98,13 +98,19 @@ theorem relax (c : Classes I) {q t : WfIri}
 
 /-- Table 5.3 requires all selected values to be actual
 members of the datatype, even when they project to one sample point. -/
+private theorem source_class (c : Classes I) :
+    icext J (cls (restrictionClass n.layout)) ((J).iIri owlRestriction) := by
+  cases n.layout with
+  | maximum | minimum => exact c.thing.1
+  | exactCount => exact c.nothing.1
+
 private theorem bound_types (c : Classes I) :
     VocabularyTables.Property J owlMaxCardinality RDFS.rdfProperty owlRestriction
       xsdNonNegativeInteger := by
   refine ⟨(ip lit (prop 17)).mpr ⟨.inl 17,rfl⟩,?_⟩
   intro x y xy
   obtain ⟨rfl,a,rfl,ha⟩ := (selected n x y).mp xy
-  refine ⟨c.thing.1,?_⟩
+  refine ⟨source_class n lit c,?_⟩
   have mem : xsdNonNegativeInteger ∈ datatypeNames := by decide +kernel
   have e : (J).iIri xsdNonNegativeInteger = U.dt xsdNonNegativeInteger :=
     (fixed_data (.inl mem)).trans (name_datatype mem)
@@ -118,12 +124,12 @@ private theorem propertyTypes (c : Classes I) (h : Properties I) : Properties J 
     refine ⟨(ip lit (prop 15)).mpr ⟨.inl 15,rfl⟩,?_⟩
     intro x y xy
     obtain ⟨rfl,rfl⟩ := (link n x y).mp xy
-    exact ⟨c.thing.1,(ip lit (prop (role n.universal))).mpr ⟨.inl (role n.universal),rfl⟩⟩
+    exact ⟨source_class n lit c,(ip lit (prop (role n.layout))).mpr ⟨.inl (role n.layout),rfl⟩⟩
   have dataTarget : VocabularyTables.Property J owlTargetValue RDFS.rdfProperty
       owlNegativePropertyAssertion RDFS.rdfsLiteral := by
     refine ⟨h.targetValue.1,fun x y e => ⟨c.thing.2 x,(classOf lit 2 y).mpr ?_⟩⟩
-    have ok : ∀ u : Bool, below (high u 22) (cols (cc 2).val) = true := by decide +kernel
-    exact (cols_iff 2 _ _).mp (below_at (ok n.universal) _ (upper n (q := .inl 22) e))
+    have ok : ∀ u : Layout, below (high u 22) (cols (cc 2).val) = true := by decide +kernel
+    exact (cols_iff 2 _ _).mp (below_at (ok n.layout) _ (upper n (q := .inl 22) e))
   have targetRow : VocabularyTables.Property J owlTargetIndividual RDFS.rdfProperty
       owlNegativePropertyAssertion RDFS.rdfsResource :=
     ⟨h.targetIndividual.1,fun x y _ => ⟨c.thing.2 x,c.resource.2 y⟩⟩

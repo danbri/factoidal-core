@@ -51,7 +51,7 @@ private theorem axiom_rows (n : MaximumRole.Numbers M) (lit : WfLiteral → U M)
   refine ⟨a,?_⟩
   intro t mem
   obtain ⟨s,p,b,rfl,hs,hp,hb⟩ := over mem
-  change (interp n lit).iext (denote p) (denote s) (denote b)
+  change (interp n lit).iext (denote n.layout p) (denote n.layout s) (denote n.layout b)
   rw [fixed_rdf hs,fixed_rdf hp,fixed_rdf hb]
   have agreed : safe (tag (ClassList.denote (M := M) s)) ∧
       safe (tag (ClassList.denote (M := M) p)) := by
@@ -66,13 +66,14 @@ private theorem axiom_rows (n : MaximumRole.Numbers M) (lit : WfLiteral → U M)
 
 end Rows
 
-variable (o : Options) (pair : XmlPair o) (iri : WfIri → Prop) (tags : String → Prop)
+variable (o : Options) (pair : XmlPair o) (n : MaximumRole.Numbers (family o pair))
+    (iri : WfIri → Prop) (tags : String → Prop)
     (r : Reading) (accept : IncludesVocabulary iri) (lit : WfLiteral → U (family o pair))
     (P : Plain → Prop) (plain : ∀ a, P a → a.Valid (rdf o iri tags r).syntaxRules)
 
 local notation "D" => rdf o iri tags r
 local notation "I" => ClassList.interp lit
-local notation "N" => numbers o pair
+local notation "N" => n
 local notation "J" => interp N lit
 
 include accept plain in
@@ -107,14 +108,14 @@ theorem ground : Ground D P J (realise o pair) := by
 include accept plain in
 theorem basis : Basis D P J (realise o pair) := by
   apply Standard.basis (S := source o iri tags) (r := r) (xml := xml o iri tags r)
-    (ground o pair iri tags r accept lit P plain)
+    (ground o pair n iri tags r accept lit P plain)
   · intro u hu y
     have eq : (J).iIri u = name u := fixed_data (.inl ((standard o u).mp hu))
     rw [eq]
     exact values o pair lit u hu y
   · apply Standard.separate (source o iri tags)
     intro f g hf hg e
-    change denote (M := family o pair) f = denote g at e
+    change denote (M := family o pair) n.layout f = denote n.layout g at e
     rw [fixed_data (.inr hf),fixed_data (.inr hg),name_facet hf,name_facet hg] at e
     exact U.facet.inj e
 

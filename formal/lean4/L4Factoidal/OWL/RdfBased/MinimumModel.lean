@@ -17,7 +17,7 @@ section
 variable {M : Family} (n : MaximumRole.Numbers M) (lit : WfLiteral → U M)
 local notation "J" => MinimumRole.interp n lit
 
-theorem facts_hold (mode : n.universal = true) (a : BnodeAssignment (U M)) :
+theorem facts_hold (mode : n.layout = .minimum) (a : BnodeAssignment (U M)) :
     GraphDen.HoldsAll J a (.ofList facts) := by
   have hc : member (M := M) 0 (cls 4) := (member_ic _).mpr (.inl ⟨_,rfl⟩)
   have head : ClassList.Cell (M := M) (cls 13) := ⟨by change 34 ≤ 38; decide,by change 38 ≤ 39; decide⟩
@@ -29,7 +29,7 @@ theorem facts_hold (mode : n.universal = true) (a : BnodeAssignment (U M)) :
   · exact (classOf lit 0 (cls 4)).mpr hc
   · exact (classOf lit 0 (cls 4)).mpr hc
   · exact (classOf lit 4 (cls 4)).mpr (all_members _)
-  · exact (MaximumRole.link n (cls 4) (prop 13)).mpr ⟨rfl,by rw [mode]; rfl⟩
+  · exact (MaximumRole.link n (cls 4) (prop 13)).mpr ⟨by rw [mode]; rfl,by rw [mode]; rfl⟩
   · exact (prop_edge lit 4 (cls 4) (cls 4)).mpr
       ((subC_edge _ _).mpr ⟨hc,hc,fun _ => id⟩)
   · exact (classOf lit 1 (prop 13)).mpr ((member_ip _).mpr ⟨.inl 13,rfl⟩)
@@ -53,8 +53,8 @@ theorem consistent_valid (pair : XmlPair o) {iri : WfIri → Prop} {tag : String
   obtain ⟨safe,verified⟩ := Bool.and_eq_true_iff.mp ok
   have read := ProjectedLiterals.readable o iri tag r (Bool.and_eq_true_iff.mp safe).2 eq
   let lit := fun _ : WfLiteral => Model.Expanded.nil (M := family o pair)
-  let b := MinimumRole.basis o pair iri tag r accept lit g.vocabulary.plain valid.2.1
-  have base := MinimumRole.interpretation (MinimumRole.numbers o pair) lit rfl b multiple
+  let b := MinimumRole.basis o pair (MinimumRole.numbers o pair) iri tag r accept lit g.vocabulary.plain valid.2.1
+  have base := MinimumRole.interpretation (MinimumRole.numbers o pair) lit (.inl rfl) b multiple
   obtain ⟨fix,fac⟩ := AliasReduction.protected_names (D := rdf o iri tag r)
     (fun _ _ h => ((entry o iri tag r).mp h).1) (plan xs).change
   have model := Rename.interpretation base fix (BasisAssignment.stable b fac) fac

@@ -1,5 +1,6 @@
 # OWL 2 cardinalities and XML literal equality, 23 December 2026
 
+[Next checkpoint](20261223-owl-exact-cardinality.md) ·
 [Previous checkpoint](20261223-owl-property-chains.md#results) ·
 [Compatibility review](20261222-owl-compatibility.md) ·
 [Independent imports](20261222-specification-imports.md)

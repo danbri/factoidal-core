@@ -16,7 +16,24 @@ Counts measure agreement with catalogue answers. Neither row establishes
 full DL conformance. Both retain the singleton model in
 `WebOnt-description-logic-909` where the catalogue expects inconsistency.
 Both include 26 tasks without normative RDF/XML in the unresolved total.
-The counts for [other syntaxes](20261222-owl-direct-coverage.md) are separate.
+## Counting normative syntaxes
+
+The [comparison by task](test-results/owl-direct-table5-syntax.tsv)
+joins the alternative RDF/XML reading and the same Functional Syntax
+answers by case IRI and test type. Each task counts once. A blank
+syntax column means the case has no normative document in that form.
+An unknown documents an outstanding answer for a required form.
+
+| Reading of `rdf:first` | At least one form | Every form | Approved, at least one | Approved, every form |
+| --- | ---: | ---: | ---: | ---: |
+| [IRI or blank node](20261222-owl-direct-coverage.md) | 398/411 | 390/411 | 341/350 | 338/350 |
+| Any RDF object | 400/411 | 392/411 | 343/350 | 340/350 |
+
+Both increases concern the consistency and positive entailment tasks
+for `WebOnt-oneOf-004`. Only their RDF/XML input interpretation changes.
+These are counts of answers. Document alignment, logical scope and
+validation of consistency obligations remain specific to the reviewed
+reading in each of the earlier tables.
 
 ## What Lean proves
 
@@ -92,6 +109,10 @@ python3 -I ../../tools/owl-witness-audit.py --log /tmp/owl-mapping.log \
 python3 -I ../../tools/owl-witness-audit.py --log /tmp/owl-mapping.log \
   --input-log /tmp/owl-header.log --table5-tsv |
   diff -u ../../docs/test-results/owl-direct-table5-any-object.tsv -
+lake env lean Harness/OwlDirectExamples.lean > /tmp/owl-functional.log
+cat /tmp/owl-functional.log /tmp/owl-mapping.log |
+  python3 -I ../../tools/owl-syntax-audit.py --log - --input-log /tmp/owl-header.log --table5-tsv |
+  diff -u ../../docs/test-results/owl-direct-table5-syntax.tsv -
 ```
 
 The audit checks labels, required roles, routes and evidence metadata.

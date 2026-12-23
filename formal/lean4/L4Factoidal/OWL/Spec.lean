@@ -19,6 +19,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * NumericRangeBounds relates integer ranges to data cardinality.
 * DirectRangeBounds proves sharp bounds for exact cardinalities over
   integer range intersections under both Direct Semantics editions.
+* DirectExactBounds splits an exact count into its minimum and
+  maximum in subclass and equivalence axioms.
 * NumericEnumeration counts the distinct values of an integer injection.
 * DirectDistinctSuccessors gives lower bounds from pairwise inequality.
 * DirectDataExistence connects the zero and one bounds to existence.
@@ -182,6 +184,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   of itself. ProductCardinality counts inverse images under functional
   relations. XmlFunction gives a necessary equality of XML lexical
   forms for functional datatype properties under RDF 2004.
+  ExactBounds characterises transfer between exact and paired bounds
+  with explicit witnesses for restrictions and intersections.
   MinimumLaws proves finite minima on the universal property and
   adds minima across subproperties with disjoint ranges when the
   required restriction resources and list are present.
@@ -264,6 +268,7 @@ import L4Factoidal.OWL.DirectDistinctSuccessors
 import L4Factoidal.OWL.DirectDataExistence
 import L4Factoidal.OWL.DirectDisjointBounds
 import L4Factoidal.OWL.DirectRangeBounds
+import L4Factoidal.OWL.DirectExactBounds
 import L4Factoidal.OWL.DirectFunctionalEquivalence
 import L4Factoidal.OWL.DirectNominalRelations
 import L4Factoidal.OWL.EnumerationSize
@@ -343,6 +348,7 @@ import L4Factoidal.OWL.RdfBased.ByteRange
 import L4Factoidal.OWL.RdfBased.CardinalityConflict
 import L4Factoidal.OWL.RdfBased.InverseSingleton
 import L4Factoidal.OWL.RdfBased.FiniteGrowth
+import L4Factoidal.OWL.RdfBased.ExactBounds
 import L4Factoidal.OWL.RdfBased.ProductCardinality
 import L4Factoidal.OWL.RdfBased.XmlFunction
 import L4Factoidal.OWL.RdfBased.DifferentConclusion
