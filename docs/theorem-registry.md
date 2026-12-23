@@ -3822,6 +3822,22 @@ The [reading and grammar policies](20261223-owl-checked-structure.md) apply to 4
 The [mapping review](20261223-owl-checked-mapping.md) distinguishes the
 proofs, catalogue assumptions and measured coverage.
 
+## OWL 2 Direct documents and Functional Syntax (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [Family.identities_of_standalone and typing_of_standalone](../formal/lean4/L4Factoidal/OWL/StandaloneIdentity.lean) | Structural Specification §§2.1, 3.6 and 5.8.1 | The entire closure of a root without imports has the axiom identities and typing conditions of each structurally equal representative. |
+| [DLDocument.excluded_header, Represents.excluded_typing and no_selection](../formal/lean4/L4Factoidal/OWL/DirectDocument.lean) | Conformance §§2.1.1 and 3 | For a required role in a normative form every supplied alternative must be ruled out to exclude a selection on that basis. |
+| [FirstReading.dlInput_iff_denotes, excluded_iff_no_dl and question_iff_denotes](../formal/lean4/L4Factoidal/OWL/DirectRdfDocument.lean) | Mapping §3 and Conformance §§2.1.1, 3.1.2 | The common relation recovers exactly the RDF/XML task inputs under each reading, allowing independent candidate families. |
+| [Prefix.tolerant_namesAllowed_iff and strict_rejects_repeated](../formal/lean4/L4Factoidal/OWL/FunctionalNames.lean) | Structural Specification §3.7 and Table 2 | Unique namespace binding permits more occurrences than the mandatory declaration restrictions. |
+| [FunctionalCheck.inspect_iff and obstruction](../formal/lean4/L4Factoidal/OWL/FunctionalCheck.lean) | Structural Specification §§3.7 and 5.8.1 | Name and typing findings have positive evidence. The exclusion requires the link to the original input. |
+| [FunctionalCheck.xml_conditions](../formal/lean4/L4Factoidal/OWL/FunctionalXml.lean) and [rejects_sound](../formal/lean4/L4Factoidal/OWL/FunctionalReview.lean) | Structural Specification §§4.8 and 5.7 | The canonical XML condition transfers between structurally equal assertions. The checker applies the condition only with the external law. |
+| [Tests.keys_read and keys_diagnosis](../formal/lean4/L4Factoidal/OWL/FunctionalCheckTests.lean) | Structural Specification §5.8.1 | The supplied Functional Syntax non-conclusion in Keys-007 yields the untyped structure under both name policies. |
+| [FS.parseFiniteGraph_iff](../formal/lean4/L4Factoidal/OWL/FunctionalGraph.lean) | RDF 1.1 Concepts §3 | Each successful projection denotes exactly the emitted triple set. Correctness of every forward mapping rule is a separate obligation. |
+
+The [document review](20261223-owl-functional-inputs.md) lists the
+input assumptions, the verified checks and the remaining disagreements.
+
 ## OWL 2 DL arity across all RDF readings (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

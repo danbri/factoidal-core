@@ -1,6 +1,10 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **392 independent modules**.
+The current inventory has **395 independent modules**.
+[The document proofs](20261223-owl-functional-inputs.md) add
+StandaloneIdentity, DirectDocument and DirectRdfDocument. The occurrence and closure
+conditions make no mention of a reader. Header extraction, tolerance
+for identical bindings and finite RDF output belong to clients.
 [The arity proofs](20261223-owl-arity-obstructions.md) add
 ArityObstruction, MappingEquivalenceEdge, MappingRepeatedIntersection
 and MappingArityFailure. These reason about all possible mappings.
@@ -202,7 +206,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 556 registered modules, including 45 clients
+The source check reports 559 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

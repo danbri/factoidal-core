@@ -108,8 +108,10 @@ required roles and cross-checks the selected source's DL exclusion.
 See the [complete policy comparison and reproduction commands](20261223-owl-checked-mapping.md).
 The strict universal baseline still matches 336/411 tasks. The broader
 Table 5 interpretation with tolerant prefixes and grammar fragments
-matches 387/411. That combination leaves 21 errors, two unknowns and
-one disagreement. Each error remains in the denominator.
+matches 387/411. At the arity checkpoint that combination left 21 errors,
+two unknowns and one disagreement. The subsequent
+[Functional Syntax checks](20261223-owl-functional-inputs.md) classify
+both unknowns as input errors. Each error remains in the denominator.
 
 ## Verification
 

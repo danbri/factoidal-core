@@ -164,6 +164,8 @@ targets=(
   L4Factoidal.OWL.DisjointConsequences
   L4Factoidal.OWL.DirectConsistencyReductionTests
   L4Factoidal.OWL.FunctionalSyntaxTests
+  L4Factoidal.OWL.FunctionalCheckTests
+  L4Factoidal.OWL.FunctionalReviewTests
   L4Factoidal.OWL.OwlXmlTests
   L4Factoidal.OWL.AtomicGraphSemantics
   L4Factoidal.OWL.AtomicGraphRefinement
@@ -604,6 +606,16 @@ grep $'^ROW\t' <<<"$structural" | cut -f2- |
   diff -u ../../docs/test-results/owl-checked-structural.tsv -
 python3 -I ../../tools/owl-structural-audit.py
 python3 -I ../../tools/test-owl-structural-audit.py
+
+# Keep Functional Syntax findings separate from proposed answers.
+# An XML diagnostic requires the fragment law to justify exclusion.
+if ! checked_functional=$(lake env lean Harness/OwlFunctionalReview.lean); then
+  printf '%s\n' "$checked_functional" >&2
+  exit 1
+fi
+grep -v $'^ROW\t' <<<"$checked_functional"
+grep $'^ROW\t' <<<"$checked_functional" | cut -f2- |
+  diff -u ../../docs/test-results/owl-checked-functional.tsv -
 
 # Repeat the RDF/XML portion on both Table 5 interpretations. A failed
 # search and a certified obstruction must remain distinguishable.

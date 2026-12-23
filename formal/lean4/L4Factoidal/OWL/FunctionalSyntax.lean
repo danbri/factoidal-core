@@ -9,13 +9,13 @@ of the specification), `ontologyDocument` of section 3.7.
 
 The reader produces `L4Factoidal.OWL.Struct.Ontology`. The RDF graph
 comes from `L4Factoidal.OWL.StructureRdf` (OWL 2 Mapping to RDF Graphs
-section 2); `parseFunctionalSyntax` composes the two. Nothing in the
-reader knows about RDF.
+section 2). FunctionalGraph supplies the finite triple set.
+The older `parseFunctionalSyntax` exposes its presentation.
 
 ## Grammar covered
 
-The WHOLE grammar of the specification, not the part the test catalogs
-happen to use:
+The reader targets these productions. A successful parse supplies a
+proposed structure. Grammar conformance requires separate evidence.
 
     ontologyDocument := { Prefix( name = <IRI> ) } Ontology
     Ontology := 'Ontology' '(' [ ontologyIRI [ versionIRI ] ]
@@ -31,28 +31,21 @@ happen to use:
     Literal: "lex"^^Datatype, "lex"@lang, "lex"
     Individual: an IRI or a node ID _:label
 
-An abbreviated IRI `p:local` resolves through the `Prefix` declarations.
-The four prefixes `owl`, `rdf`, `rdfs` and `xsd` are implicitly
-declared (Structural Specification section 3.7: "The following
-prefix declarations are implicitly present in every ontology
-document"); an explicit declaration of the same name replaces them.
+## Prefixes and reader policy
 
-## What is rejected
+The four prefixes `owl`, `rdf`, `rdfs` and `xsd` have the implicit
+bindings in Table 2. Section 3.7 forbids declaring them explicitly.
+For compatibility this reader looks up written declarations first.
+Consequently even a conflicting declaration may produce a structure.
+Use `FS.Prefix.Valid` in PrefixSpec for the specification
+and PrefixRefinement for the two client policies.
 
-Anything outside the grammar is a clean `none`: an unknown keyword, an
-unbalanced parenthesis, an undeclared prefix, an IRI that is not an IRI,
-fewer operands than a production demands (`ObjectIntersectionOf` needs
-two), a trailing token after the closing parenthesis. A reader that
-skipped an axiom it did not understand would produce a graph missing an
-axiom, and a missing axiom makes an inconsistent ontology look
-consistent.
+## Limits
 
-## Termination
-
-Every recursive function takes a fuel argument and is structural on it;
-each call consumes at least one token, so the fuel `2 * tokens + 8`
-cannot run out on a well-formed document. Exhausted fuel is a parse
-failure, never a wrong parse.
+An unrecognised axiom or an unresolved prefix can cause the reader to
+return `none`. Recursive productions also have a fuel bound. A failure
+alone proves no syntax or semantic exclusion. The reader does not
+check the OWL 2 DL conditions on a resolved imports closure.
 -/
 import L4Factoidal.OWL.Structure
 import L4Factoidal.RDF.Bcp47Check
@@ -881,9 +874,8 @@ def parseOntology (input : String) : Option Ontology := do
     some { iri := iri, versionIri := ver, imports := imps, annotations := anns, axioms := axs }
   else none
 
-/-- A functional-style syntax document as RDF triples: the reader
-followed by the OWL 2 Mapping to RDF Graphs. `none` for anything the
-grammar does not accept. -/
+/-- Compatibility adapter for consumers of the emitted triples.
+Order and repetitions carry no RDF graph meaning. -/
 def parseFunctionalSyntax (input : String) : Option (List Triple) :=
   (parseOntology input).map Ontology.toGraph
 

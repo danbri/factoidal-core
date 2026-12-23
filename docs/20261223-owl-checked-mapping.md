@@ -131,7 +131,10 @@ missing match even when the checker is justified in rejecting the input.
 ### All required forms
 
 The [audit](../tools/owl-checked-mapping-audit.py) combines the selected
-RDF/XML results with the same 103 [Functional Syntax readings](test-results/owl-checked-structural.tsv).
+RDF/XML results with 103 [Functional Syntax readings](test-results/owl-checked-structural.tsv)
+and their [role-specific input checks](test-results/owl-checked-functional.tsv).
+The [Functional Syntax review](20261223-owl-functional-inputs.md)
+states the assumptions about the header and proposed structure.
 A task must match on **every** normative form. There are 411 tasks,
 including 350 with the literal status Approved. For a task with mixed
 outcomes, disagreement takes priority over error, then a missing side
@@ -139,22 +142,19 @@ model, then unknown. No matching entailment lacks its side model.
 
 | Table 5 object | Grammar | Prefixes | All / 411 | Approved / 350 | Error | Unknown | Disagreement |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| IRI or blank | Universal | Strict | 336 | 298 | 23 | 51 | 1 |
-| Any object | Universal | Strict | 338 | 300 | 21 | 51 | 1 |
-| IRI or blank | Fragments | Strict | 339 | 301 | 23 | 48 | 1 |
-| Any object | Fragments | Strict | 341 | 303 | 21 | 48 | 1 |
-| IRI or blank | Universal | Tolerant | 381 | 332 | 23 | 6 | 1 |
-| Any object | Universal | Tolerant | 383 | 334 | 21 | 6 | 1 |
-| IRI or blank | Fragments | Tolerant | 385 | 335 | 23 | 2 | 1 |
-| Any object | Fragments | Tolerant | 387 | 337 | 21 | 2 | 1 |
+| IRI or blank | Universal | Strict | 336 | 298 | 71 | 3 | 1 |
+| Any object | Universal | Strict | 338 | 300 | 69 | 3 | 1 |
+| IRI or blank | Fragments | Strict | 339 | 301 | 71 | 0 | 1 |
+| Any object | Fragments | Strict | 341 | 303 | 69 | 0 | 1 |
+| IRI or blank | Universal | Tolerant | 381 | 332 | 25 | 4 | 1 |
+| Any object | Universal | Tolerant | 383 | 334 | 23 | 4 | 1 |
+| IRI or blank | Fragments | Tolerant | 385 | 335 | 25 | 0 | 1 |
+| Any object | Fragments | Tolerant | 387 | 337 | 23 | 0 | 1 |
 
 The single disagreement is [WebOnt-description-logic-909](20261214-owl-direct-909.md)
 (Extracredit). The selected reading has a model despite its
-inconsistency label. No Approved task disagrees. Of the 13 Approved
-tasks without matches in the last row, eleven have errors and two
-remain unknown.
-
-The eleven Approved errors reduce to the following input questions.
+inconsistency label. No Approved task disagrees. The last row classifies
+all 411 tasks. Its 13 Approved errors have the following causes.
 
 | Required check | Affected Approved cases | Tasks |
 | --- | --- | ---: |
@@ -164,6 +164,8 @@ The eleven Approved errors reduce to the following input questions.
 | Missing header on premise and conclusion | `WebOnt-I5.5-005` | 2 |
 | Structural arity on the conclusion | `WebOnt-I5.26-009` | 1 |
 | Ambiguous root or imported header | `WebOnt-miscellaneous-001`, `WebOnt-miscellaneous-002` | 2 |
+| Conflicting Functional Syntax prefix bindings | `FS2RDF-no-builtin-prefixes-ar` | 1 |
+| Undeclared class in the Functional Syntax non-conclusion | `New-Feature-Keys-007` | 1 |
 
 The [property chain comparison](20261223-owl-chain-conclusions.md)
 proves the first two obstructions on the same graphs that have valid
@@ -181,16 +183,14 @@ original document first. Keep any repaired document as a separate
 experiment. For example, inserting a header changes the graph being
 tested.
 
-Both remaining task-level unknowns under those options have a matching
-RDF/XML answer. [Family membership](test-results/owl-direct-membership.tsv)
-excludes the selected Functional Syntax non-conclusion of
-`New-Feature-Keys-007` from DL because it omits a class declaration.
-The Functional Syntax prefix declarations in
-`FS2RDF-no-builtin-prefixes-ar` conflict with the built-in bindings.
-These two Functional Syntax inputs still lack a checked refusal in
-this replay. Four other unknown Functional Syntax results coincide
-with RDF/XML errors. Using just one successful form would give 393
-matches, a different statistic.
+The last two tasks have matching RDF/XML answers. A reading in a
+different form cannot supply the missing Functional Syntax input.
+Four other Functional Syntax errors coincide with RDF/XML errors.
+Using just one successful form would give 393 matches, a different
+statistic. The three unknowns in the first row are
+`WebOnt-miscellaneous-202`, `203` and `204`. The
+[XML fragment laws](20261222-owl-grammar-scope.md) supply the
+additional assumptions used to answer them.
 
 ## Reproduction
 
@@ -199,12 +199,15 @@ From `formal/lean4`, with the pinned catalogue in place, use Bash.
 ```bash
 lake build L4Factoidal.SemanticsImports L4Factoidal.OWL.CheckedMappingArity \
   L4Factoidal.OWL.CheckedMappingTests L4Factoidal.OWL.CheckedMappingExamples \
-  L4Factoidal.OWL.MappingArityFailureTests Harness.OwlFamilyInputs Harness.OwlStructuralInputs
+  L4Factoidal.OWL.MappingArityFailureTests Harness.OwlFamilyInputs Harness.OwlStructuralInputs \
+  L4Factoidal.OWL.FunctionalCheckTests L4Factoidal.OWL.FunctionalReviewTests
 set -eo pipefail
 lake env lean Harness/OwlCheckedMappingReview.lean | grep $'^ROW\t' | cut -f2- |
   diff -u ../../docs/test-results/owl-checked-mapping.tsv -
 lake env lean Harness/OwlStructuralReview.lean | grep $'^ROW\t' | cut -f2- |
   diff -u ../../docs/test-results/owl-checked-structural.tsv -
+lake env lean Harness/OwlFunctionalReview.lean | grep $'^ROW\t' | cut -f2- |
+  diff -u ../../docs/test-results/owl-checked-functional.tsv -
 python3 -I ../../tools/owl-checked-mapping-audit.py
 python3 -I ../../tools/test-owl-checked-mapping-audit.py
 ```
@@ -216,7 +219,8 @@ review. With `--json` each score includes an `outstanding` array with
 one entry per unresolved task. Each entry includes all normative
 forms, even those that passed. `baselineDL` records the independent
 membership table on its original reading. `mapping` describes the
-selected RDF/XML reading and `prefix` the Functional Syntax header.
+selected RDF/XML reading. `prefix` records the Functional Syntax header
+and `functional` records the diagnostic for each required role.
 For the 24 tasks above use `anyObject.fragments.tolerant.all.outstanding`.
 `--strict` exits unsuccessfully while any policy combination
 lacks full coverage. The public atomic graph probe remains separate
@@ -224,8 +228,8 @@ and unchanged at 45 matches and 366 unknowns.
 
 ## Checks before the arity extension
 
-The [arity worknote](20261223-owl-arity-obstructions.md) records the
-latest checks. At the earlier checkpoint 366 OWL and import review targets built, including 53 new Lean
+The [Functional Syntax worknote](20261223-owl-functional-inputs.md)
+records the latest checks. At the earlier checkpoint 366 OWL and import review targets built, including 53 new Lean
 guards. Both TSV files reproduced byte for byte. The probe executable
 and its checked Direct output also matched the previous checkpoint.
 All 237 tests in the 13 OWL audit suites passed. The independent

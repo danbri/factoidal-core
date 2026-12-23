@@ -960,6 +960,8 @@ import L4Factoidal.OWL.StructureRdf
 import L4Factoidal.OWL.FunctionalSyntax
 import L4Factoidal.OWL.SyntaxDL
 import L4Factoidal.OWL.FunctionalSyntaxTests
+import L4Factoidal.OWL.FunctionalCheckTests
+import L4Factoidal.OWL.FunctionalReviewTests
 import L4Factoidal.OWL.Profiles
 import L4Factoidal.OWL.StructureFromRdf
 import L4Factoidal.OWL.ProfilesTests

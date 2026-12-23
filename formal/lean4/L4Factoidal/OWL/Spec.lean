@@ -33,6 +33,11 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * DirectTestInputs relates normative test documents to reasoning tasks.
 * DirectTestForms distinguishes semantic agreement across normative
   forms from obtaining a reading for each document of the right role.
+* StandaloneIdentity determines the axiom identities in the closure
+  of a standalone document. DirectDocument requires the syntax,
+  populated family and scoped theory to agree for a selected input.
+  DirectRdfDocument proves equivalence with the RDF/XML relation on
+  either reading of Table 5, including each required task role.
 * DirectConsistencyReduction relates consistency tests to entailment
   of an inconsistent target and gives the required answer polarity.
 * DirectVocabularyExtension proves vocabulary independence for scoped
@@ -402,6 +407,9 @@ import L4Factoidal.OWL.DirectPatternClash
 import L4Factoidal.OWL.DirectCardinalBounds
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.OWL.DirectTestForms
+import L4Factoidal.OWL.StandaloneIdentity
+import L4Factoidal.OWL.DirectDocument
+import L4Factoidal.OWL.DirectRdfDocument
 import L4Factoidal.OWL.ConsistencyResponses
 import L4Factoidal.OWL.DirectConsistencyReduction
 import L4Factoidal.OWL.DirectVocabularyExtension

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression checks for the two independent Table 5 readings."""
+"""Regression checks for the two Table 5 readings and both Functional prefix policies."""
 import io
 import json
 import runpy
@@ -15,13 +15,13 @@ structural = audit['STRUCTURAL']
 catalogue = audit['CATALOGUE']
 
 
-def change(table, ident, task, reading, **updates):
-    """Mutate a specific task in the checked mapping replay."""
+def change(table, ident, task, reading=None, **updates):
+    """Mutate one task, selecting a specific Table 5 reading for RDF/XML."""
     header, *rows = table.splitlines()
     fields = header.split('\t')
     for index, row in enumerate(rows):
         cells = row.split('\t')
-        if (cells[0], cells[1], cells[3]) == (ident, task, reading):
+        if cells[:2] == [ident, task] and (reading is None or cells[3] == reading):
             for column, value in updates.items():
                 cells[fields.index(column)] = value
             rows[index] = '\t'.join(cells)
@@ -34,18 +34,22 @@ class CheckedMappingAudit(unittest.TestCase):
     def setUpClass(cls):
         cls.census = catalogue['audit'](catalogue['DEFAULT'])
         cls.required = structural['inventory'](cls.census)
-        cls.table, cls.baseline, cls.membership, cls.blocked = (
-            audit[key].read_text(encoding='utf-8') for key in ('TABLE', 'BASELINE', 'MEMBERSHIP', 'BLOCKED'))
-        cls.evidence = audit['document_evidence'](cls.required, cls.membership)
+        cls.table, cls.baseline, cls.membership, cls.blocked, cls.typing, cls.functional = (
+            audit[key].read_text(encoding='utf-8') for key in
+            ('TABLE', 'BASELINE', 'MEMBERSHIP', 'BLOCKED', 'TYPING', 'FUNCTIONAL'))
+        cls.evidence, cls.rejected_xml = audit['document_evidence'](cls.required, cls.membership)
+        cls.typed = audit['typing_evidence'](cls.required, cls.evidence, cls.typing)
         cls.arity = audit['arity_documents'](ET.parse(catalogue['DEFAULT'] / 'all.rdf'))
         cls.states = audit['source_states'](cls.required, cls.evidence, cls.blocked, cls.arity)
         cls.pairs = structural['validated_rows'](cls.required, cls.baseline)
+        cls.report = audit['reconcile'](cls.census, cls.table, cls.baseline, cls.membership, cls.blocked,
+                                        cls.typing, cls.functional)
 
     def validate(self, table):
         return audit['validated_rows'](self.required, table, self.pairs, self.states)
 
     def test_stored_scores(self):
-        report = audit['reconcile'](self.required, self.table, self.baseline, self.membership, self.blocked)
+        report = self.report
         self.assertEqual(set(report), {'iriOrBlank', 'anyObject'})
         expected = {
             ('universal', 'strict'): (336, 362, 298, 314),
@@ -60,17 +64,83 @@ class CheckedMappingAudit(unittest.TestCase):
                 with self.subTest(reading=reading, policy=policy, prefix=prefix):
                     values = tuple(groups[g][k] for g in ('all', 'approved') for k in ('every', 'any'))
                     self.assertEqual(values, tuple(x + recovered for x in counts))
-                    for group, total, errors, dissent in [('all', 411, 23, 1), ('approved', 350, 13, 0)]:
+                    strict = prefix == 'strict'
+                    xml = policy == 'fragments' and not strict
+                    for group, total, rdf_errors, errors, fs_errors, dissent in [
+                            ('all', 411, 23, 71 if strict else 25, 54 if strict else 5 + int(xml), 1),
+                            ('approved', 350, 13, 49 if strict else 15, 38 if strict else 2, 0)]:
                         r = groups[group]
                         self.assertEqual((r['total'], r['errors']), (total, errors - recovered))
                         self.assertEqual((r['disagreements'], r['unpaired']), (dissent, 0))
                         self.assertEqual(r['every'] + r['errors'] + dissent + r['unknown'], total)
-                        self.assertEqual(r['bySyntax']['RDFXML']['errors'], r['errors'])
-                        self.assertEqual(r['bySyntax']['FUNCTIONAL']['errors'], 0)
+                        self.assertEqual(r['bySyntax']['RDFXML']['errors'], rdf_errors - recovered)
+                        self.assertEqual(r['bySyntax']['FUNCTIONAL']['errors'], fs_errors)
                     forms = groups['all']['bySyntax']
                     self.assertEqual((forms['RDFXML']['total'], forms['FUNCTIONAL']['total']), (385, 103))
                     self.assertEqual(forms['FUNCTIONAL']['prefixBlocked'], 53 if prefix == 'strict' else 1)
                     self.assertEqual(forms['RDFXML']['unknown'], 3 if policy == 'universal' else 0)
+                    remaining = 2 if policy == 'universal' else 0
+                    self.assertEqual(forms['FUNCTIONAL']['unknown'], 0 if strict else remaining)
+
+    def test_functional_roles_and_headers(self):
+        def validate(table):
+            return audit['functional_states'](self.required, self.census['cases'], self.typed,
+                                               self.rejected_xml, table)
+
+        header, first, *rows = self.functional.splitlines()
+        for bad in ('', self.functional.replace('goalStrict', 'goal', 1), '\n'.join([header, *rows]),
+                    '\n'.join([header, first, *rows, first]), self.functional.replace(first, first + '\t'),
+                    self.functional.replace('Approved', 'Proposed', 1),
+                    self.functional.replace('\tConsistencyTest\t', '\tInconsistencyTest\t', 1),
+                    self.functional.replace('http://owl.semanticweb.org', 'urn:wrong', 1)):
+            with self.subTest(bad=bad[:80]), self.assertRaises(ValueError):
+                validate(bad)
+        self.assertEqual(validate('\n'.join([header, *reversed(rows), first])), validate(self.functional))
+        for name, task, changes in [
+                ('New-Feature-Keys-007', 'ConsistencyTest', dict(goalStrict='typing')),
+                ('New-Feature-Keys-007', 'NegativeEntailmentTest', dict(goalTolerant='open')),
+                ('New-Feature-Keys-007', 'NegativeEntailmentTest',
+                 dict(premiseStrict='typing', goalStrict='open')),
+                ('New-Feature-DataQCR-001', 'PositiveEntailmentTest',
+                 dict(premiseStrict='names', goalStrict='open')),
+                ('New-Feature-DataQCR-001', 'PositiveEntailmentTest', dict(goalTolerant='names')),
+                ('FS2RDF-no-builtin-prefixes-ar', 'ConsistencyTest', dict(premiseTolerant='open')),
+                ('FS2RDF-domain-range-simple-ar', 'ConsistencyTest', dict(premiseStrict='typing')),
+                ('FS2RDF-domain-range-simple-ar', 'ConsistencyTest', dict(premiseTolerant='names')),
+                ('FS2RDF-literals-ar', 'ConsistencyTest', dict(premiseStrict='xml')),
+                ('FS2RDF-literals-ar', 'ConsistencyTest', dict(premiseTolerant='open')),
+                ('FS2RDF-literals-ar', 'ConsistencyTest', dict(premiseTolerant='typing'))]:
+            with self.subTest(name=name, task=task, changes=changes), self.assertRaises(ValueError):
+                validate(change(self.functional, name, task, **changes))
+
+    def test_typing_evidence(self):
+        header, first, *rows = self.typing.splitlines()
+        for bad in (self.typing.replace('typed', 'covered', 1), '\n'.join([header, first, *rows, first]),
+                    '\n'.join([header, *rows]), self.typing.replace('Approved', 'Proposed', 1),
+                    self.typing.replace('\tTrue\tTrue\tTrue\t', '\tFalse\tTrue\tTrue\t', 1),
+                    self.typing.replace('\tunavailable\t', '\tFalse\t', 1),
+                    self.typing.replace('\tFalse\tFalse\tTrue\tFalse\t', '\tFalse\tFalse\tTrue\tTrue\t', 1)):
+            with self.subTest(bad=bad[:80]), self.assertRaises(ValueError):
+                audit['typing_evidence'](self.required, self.evidence, bad)
+        # A coherent change in typing must still disagree with the Lean replay.
+        typed = audit['typing_evidence'](self.required, self.evidence, self.typing.replace(
+            '\tFalse\tFalse\tTrue\tFalse\t', '\tTrue\tTrue\tTrue\tFalse\t'))
+        with self.assertRaises(ValueError):
+            audit['functional_states'](self.required, self.census['cases'], typed,
+                                       self.rejected_xml, self.functional)
+
+    def test_xml_requires_rejected_literals(self):
+        self.assertEqual(len(self.rejected_xml), 1)
+        with self.assertRaises(ValueError):
+            audit['functional_states'](self.required, self.census['cases'], self.typed, set(), self.functional)
+        witness, = (line for line in self.membership.splitlines()
+                    if line.startswith('FS2RDF-literals-ar\tFUNCTIONAL\t'))
+        for pos, value in [(11, '[]'), (11, '[1]'), (11, '{}'), (11, 'malformed'), (10, 'True')]:
+            parts = witness.split('\t')
+            parts[pos] = value
+            bad = self.membership.replace(witness, '\t'.join(parts))
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                audit['document_evidence'](self.required, bad)
 
     def test_arity_errors_are_role_specific(self):
         by_id = {(self.required[k][0], k[1], reading): roles
@@ -121,17 +191,30 @@ class CheckedMappingAudit(unittest.TestCase):
                 audit['arity_documents'](tree)
 
     def test_outstanding_by_role_and_form(self):
-        report = audit['reconcile'](self.required, self.table, self.baseline, self.membership, self.blocked)
+        report = self.report
         group = report['anyObject']['fragments']['tolerant']['all']
         remaining = {(r['id'], r['type']): r for r in group['outstanding']}
         self.assertEqual(len(remaining), 24)
         self.assertEqual(len(remaining), len(group['outstanding']))
         keys = remaining['New-Feature-Keys-007', 'NegativeEntailmentTest']
-        self.assertEqual(keys['forms'], {'RDFXML': 'matches', 'FUNCTIONAL': 'unknown'})
+        self.assertEqual(keys['forms'], {'RDFXML': 'matches', 'FUNCTIONAL': 'errors'})
+        self.assertEqual(keys['functional'], {'premise': 'open', 'nonConclusion': 'typing'})
         self.assertEqual(keys['baselineDL']['FUNCTIONAL']['nonConclusion'], 'excluded')
         self.assertEqual(keys['mapping'], {'premise': 'mapped', 'nonConclusion': 'mapped'})
         conflict = remaining['FS2RDF-no-builtin-prefixes-ar', 'ConsistencyTest']
         self.assertEqual(conflict['prefix'], 'invalid')
+        self.assertEqual(conflict['functional'], {'premise': 'names'})
+        self.assertEqual(conflict['baselineDL']['FUNCTIONAL']['premise'], 'certified')
+        xml = remaining['FS2RDF-literals-ar', 'ConsistencyTest']
+        self.assertEqual(xml['functional'], {'premise': 'xml'})
+        self.assertEqual(xml['forms'], {'RDFXML': 'errors', 'FUNCTIONAL': 'errors'})
+        universal = report['anyObject']['universal']['tolerant']['all']['outstanding']
+        same = next(x for x in universal if x['id'] == 'FS2RDF-literals-ar')
+        self.assertEqual(same['functional'], xml['functional'])
+        self.assertEqual(same['forms'], {'RDFXML': 'errors', 'FUNCTIONAL': 'unknown'})
+        strict = report['anyObject']['fragments']['strict']['all']['outstanding']
+        qcr = next(x for x in strict if x['id'] == 'New-Feature-DataQCR-001')
+        self.assertEqual(qcr['functional'], {'premise': 'open', 'conclusion': 'names'})
         blocked = remaining['WebOnt-I5.5-005', 'PositiveEntailmentTest']
         self.assertEqual(blocked['mapping'], {'premise': 'missingHeader', 'conclusion': 'missingHeader'})
         arity = remaining['WebOnt-I5.26-009', 'PositiveEntailmentTest']
@@ -209,19 +292,18 @@ class CheckedMappingAudit(unittest.TestCase):
                     self.blocked.replace('\tblocked\tcorrect\t\t', '\tblocked\tblocked\t\t', 1)):
             with self.subTest(bad=bad[:80]), self.assertRaises(ValueError):
                 audit['source_states'](self.required, self.evidence, bad, self.arity)
-        bad = self.membership.replace('\t\tunavailable\t', '\t1\tcertified\t', 1)
-        with self.assertRaises(ValueError):
-            audit['source_states'](self.required, audit['document_evidence'](self.required, bad),
-                                   self.blocked, self.arity)
+        doc = next(key for key, label in self.evidence.items() if label == 'unavailable')
+        evidence = {**self.evidence, doc: 'certified'}
+        with self.assertRaisesRegex(ValueError, 'Obstruction on a mapped role'):
+            audit['source_states'](self.required, evidence, self.blocked, self.arity)
 
     def test_missing_source_without_an_obstruction_is_unknown(self):
         task = 'PositiveEntailmentTest'
         name = 'WebOnt-I5.26-009'
         # The stored excluded reading has a source. An independent reader
         # might fail to find it without establishing an obstruction.
-        before = f'{name}\tRDFXML\tconclusion\tApproved\t1\texcluded'
-        after = f'{name}\tRDFXML\tconclusion\tApproved\t\tunavailable'
-        evidence = audit['document_evidence'](self.required, self.membership.replace(before, after))
+        iri, = (key[0] for key, meta in self.required.items() if meta[0] == name and key[1] == task)
+        evidence = {**self.evidence, (iri, 'RDFXML', 'conclusion'): 'unavailable'}
         without_goal = {(iri, role) for iri, role in self.arity if role != 'conclusion'}
         states = audit['source_states'](self.required, evidence, self.blocked, without_goal)
         table = self.table
@@ -241,12 +323,24 @@ class CheckedMappingAudit(unittest.TestCase):
         rdf, fs = (iri, task, 'RDFXML'), (iri, task, 'FUNCTIONAL')
         required = {rdf: ('demo', 'Approved', 'n/a'), fs: ('demo', 'Approved', 'strict')}
         rows = {rdf: {'universal': ('error', 'n/a')}, fs: {'universal': ('true', 'n/a')}}
-        r = audit['score'](required, rows, 'universal', 'strict', False)
+        findings = {fs: {'premise': 'open'}}
+        r = audit['score'](required, rows, 'universal', 'strict', False, findings)
         self.assertEqual((r['total'], r['any'], r['every'], r['errors'], r['unknown']), (1, 1, 0, 1, 0))
+
+    def test_prefix_failure_without_proof_is_unknown(self):
+        key = 'urn:example', 'ConsistencyTest', 'FUNCTIONAL'
+        for prefix in ('invalid', 'tolerant'):
+            required = {key: ('demo', 'Approved', prefix)}
+            rows = {key: {'universal': ('true', 'n/a')}}
+            for state, result in [('open', 'unknown'), ('names', 'errors')]:
+                r = audit['score'](required, rows, 'universal', 'strict', False, {key: {'premise': state}})
+                self.assertEqual(r['bySyntax']['FUNCTIONAL']['prefixBlocked'], 1)
+                self.assertEqual(r[result], 1)
 
     def test_strict_gate_and_json(self):
         for strict in (False, True):
-            args = ['audit', '--json', '--table', str(audit['TABLE'])]
+            args = ['audit', '--json', '--table', str(audit['TABLE']),
+                    '--functional-table', str(audit['FUNCTIONAL'])]
             if strict:
                 args.append('--strict')
             output = io.StringIO()
@@ -256,7 +350,7 @@ class CheckedMappingAudit(unittest.TestCase):
             report = json.loads(output.getvalue())
             self.assertEqual(report['anyObject']['fragments']['tolerant']['all']['every'], 387)
         errors = io.StringIO()
-        args = ['audit', '--table', str(audit['BLOCKED'])]
+        args = ['audit', '--table', str(audit['BLOCKED']), '--functional-table', str(audit['FUNCTIONAL'])]
         with patch.dict(catalogue, audit=lambda _: self.census), patch.object(sys, 'argv', args), \
                 redirect_stderr(errors):
             self.assertEqual(audit['main'](), 1)

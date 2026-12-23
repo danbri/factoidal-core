@@ -23,6 +23,10 @@ The [checked RDF/XML mapping](20261223-owl-checked-mapping.md) now
 supplies this link from finite graphs and distinguishes positive
 obstructions from incomplete searches. Its replay compares both
 interpretations of Mapping Table 5 on the original documents.
+The [Functional Syntax review](20261223-owl-functional-inputs.md)
+separately identifies header, typing and XML literal errors across
+the 103 tasks supplied in that form. Neither review changes the
+[structural answers](test-results/owl-checked-structural.tsv).
 
 ## Specification
 

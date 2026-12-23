@@ -12,11 +12,11 @@ open FS.Prefix Profiles Profiles.Identification L4Factoidal.RDF
 
 /-- Check only uniqueness and reserved names. Independent of IRI validation. -/
 def names (ds : List Declaration) : Bool :=
-  decide (ds.map Prod.fst).Nodup && ds.all fun d => !(standard.map Prod.fst).contains d.1
+  namesAllowed .strict ds
 
 theorem names_iff (ds : List Declaration) : names ds = true ↔
     (ds.map Prod.fst).Nodup ∧ ∀ d ∈ ds, ¬ Reserved d.1 := by
-  simp [names,Reserved,List.all_eq_true]
+  simp [names,namesAllowed,Reserved,List.all_eq_true]
 
 theorem required {iri : String → Prop} {ds : List Declaration} (ok : Valid iri ds) :
     names ds = true := (names_iff ds).mpr ok.2

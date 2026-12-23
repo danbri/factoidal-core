@@ -21,14 +21,24 @@ occur in several rows here. Counts must not be added across rows.
 | Also admit the five Functional Syntax proofs with tolerant prefixes | 526/699 | 391/500 |
 
 The [checked mapping replay](20261223-owl-checked-mapping.md) distinguishes
-23 proved input errors from 51 unknowns in the strict universal
+71 input errors from three unknowns in the strict universal
 baseline. The alternative reading of Mapping Table 5 recovers two Approved
 tasks on the original graphs. The Recommendation defines no switch for
 this distinction. With grammar fragments and tolerant prefixes,
-21 errors, two unknowns and one disagreement remain on that reading.
+23 errors and one disagreement remain on that reading. All tasks are
+classified under those assumptions. The score still falls short of
+full conformance.
+
+The [Functional Syntax checks](20261223-owl-functional-inputs.md)
+distinguish duplicate names, conflicting bindings, mandatory typing
+and a noncanonical XML literal. In strict mode 53 tasks fail the name
+requirements. A separate non-conclusion also fails §5.8.1.
+All exclusions depend on the stated document links.
+The three unknowns in the strict universal comparison are RDF/XML
+literal cases 202, 203 and 204.
 
 [The arity proofs](20261223-owl-arity-obstructions.md) account for three
-of those errors. Two required RDF/XML documents map successfully through
+of the RDF/XML errors. Two required documents map successfully through
 canonical parsing step 5. Every possible mapping then fails a structural
 multiplicity check at step 6. This leaves the match counts unchanged.
 

@@ -11,13 +11,14 @@ History. Until 2026-10-10 the reader was a subset parser and four of
 these checks stated its limits: `DataPropertyRange` with a
 `DatatypeRestriction` was "outside the subset", `ObjectPropertyDomain`
 was "outside the subset", a literal without a datatype was "declined",
-and every triple count excluded the ontology header. The reader now
-covers the whole grammar of the Structural Specification, so those four
-checks were false and are replaced by the positive statements below. The
+and every triple count excluded the ontology header. The positive
+examples below exercise the additional productions. The
 triple counts include the header triple `_:x rdf:type owl:Ontology`
 (Table 1, first rows), which the subset parser omitted.
 -/
-import L4Factoidal.OWL.FunctionalSyntax
+import L4Factoidal.OWL.FunctionalGraph
+import L4Factoidal.OWL.MappingPresentation
+import L4Factoidal.RDF.FiniteGraphEquality
 import L4Factoidal.Syntax.RdfXml
 import L4Factoidal.RDF.Isomorphism
 
@@ -39,21 +40,27 @@ private def bnRestriction (n : Nat) : Subject := .bnode ("owlfs_restr" ++ toStri
 private def bnChain (n : Nat) : Subject := .bnode ("owlfs_chain" ++ toString n)
 private def headerAnon : Subject := .bnode "owlfs_ontology"
 
-/-- The graph of a document, empty when the reader declines it. -/
-private def gOf (doc : String) : List Triple := (parseFunctionalSyntax doc).getD []
+/-- Canonical enumeration for these checks only. Every triple of the
+finite graph is counted once. A missing graph has no cardinality. -/
+private def gOf (doc : String) : Option (List Triple) :=
+  (parseFiniteGraph doc).map
+    (FiniteGraph.lift Mapping.Presentation.canonical Mapping.Presentation.congr)
 
-private def countOf (doc : String) : Nat := (gOf doc).length
+private def countOf (doc : String) : Option Nat := (gOf doc).map List.length
 
-private def readable (doc : String) : Bool := (parseFunctionalSyntax doc).isSome
+private def readable (doc : String) : Bool := (parseFiniteGraph doc).isSome
 
-private def hasT (doc : String) (t : Triple) : Bool := (gOf doc).any (fun u => u == t)
+private def anyT (doc : String) (test : Triple → Bool) : Bool :=
+  (gOf doc).any fun xs => xs.any test
+
+private def hasT (doc : String) (t : Triple) : Bool := anyT doc (· == t)
 
 /-- An all-IRI triple from full IRIs. -/
 private def tr (s p o : String) : Triple := ⟨.iri (mk s), mk p, .iri (mk o)⟩
 
 /-- The number of triples of the document with predicate `p`. -/
-private def countP (doc : String) (p : String) : Nat :=
-  ((gOf doc).filter (fun t => t.p.val == p)).length
+private def countP (doc : String) (p : String) : Option Nat :=
+  (gOf doc).map fun xs => (xs.filter (fun t => t.p.val == p)).length
 
 private def pre : String :=
   "Prefix( : = <http://e/> )\nPrefix( xsd: = <http://www.w3.org/2001/XMLSchema#> )\n"
@@ -68,7 +75,7 @@ private def exP : WfIri := mk "http://e/p"
 
 -- An anonymous ontology: `_:x rdf:type owl:Ontology`.
 #guard hasT (ont "") ⟨headerAnon, rdfTypeI, .iri (mk (nsOwlT ++ "Ontology"))⟩
-#guard countOf (ont "") == 1
+#guard countOf (ont "") == some 1
 -- A named one: the IRI is the header node; the version IRI and imports follow.
 private def docNamed : String :=
   pre ++ "Ontology( <http://e/o> <http://e/o/1> Import(<http://e/i1>) Import(:i2) )"
@@ -76,9 +83,17 @@ private def docNamed : String :=
 #guard hasT docNamed (tr "http://e/o" (nsOwlT ++ "versionIRI") "http://e/o/1")
 #guard hasT docNamed (tr "http://e/o" (nsOwlT ++ "imports") "http://e/i1")
 #guard hasT docNamed (tr "http://e/o" (nsOwlT ++ "imports") "http://e/i2")
-#guard countOf docNamed == 4
--- negative: the header triple is absent from a document the reader declines
-#guard (gOf "Ontology( ").isEmpty
+#guard countOf docNamed == some 4
+-- Failure cannot pass a check for zero occurrences.
+#guard countOf "Ontology( " == none
+#guard countP "Ontology( " (nsOwlT ++ "imports") != some 0
+
+-- Repeating a declaration emits the same type triple twice.
+private def twice := ont "Declaration(Class(:C)) Declaration(Class(:C))"
+#guard countOf twice == some 2
+#guard parseFiniteGraph twice == parseFiniteGraph (ont "Declaration(Class(:C))")
+#guard parseFiniteGraph (ont "Declaration(Class(:C)) Declaration(Class(:D))") ==
+  parseFiniteGraph (ont "Declaration(Class(:D)) Declaration(Class(:C))")
 
 /-! ## Prefixes: implicit, explicit, shadowing -/
 
@@ -97,7 +112,7 @@ private def docNamed : String :=
 
 private def docDecl : String := ont "Declaration(Class(:C))"
 #guard hasT docDecl ⟨.iri exC, rdfTypeI, .iri (mk (nsOwlT ++ "Class"))⟩
-#guard countOf docDecl == 2
+#guard countOf docDecl == some 2
 
 private def docFull : String :=
   "Ontology( Declaration(NamedIndividual(<http://e/a>)) )"
@@ -123,7 +138,7 @@ mapping table names, and the individual is typed with it. -/
 private def docHasValue : String :=
   ont "ClassAssertion(DataHasValue(:p \"v\"^^xsd:string) :a)"
 
-#guard countOf docHasValue == 5
+#guard countOf docHasValue == some 5
 #guard hasT docHasValue ⟨bnRestriction 0, rdfTypeI, .iri (mk (nsOwlT ++ "Restriction"))⟩
 #guard hasT docHasValue ⟨bnRestriction 0, mk (nsOwlT ++ "onProperty"), .iri exP⟩
 #guard hasT docHasValue ⟨.iri exA, rdfTypeI, .bnode "owlfs_restr0"⟩
@@ -151,7 +166,7 @@ private def docTrans : String := ont "TransitiveObjectProperty(:p)"
 
 private def docRange : String := ont "DataPropertyRange(:p xsd:integer)"
 #guard hasT docRange (tr "http://e/p" (nsRdfsT ++ "range") (nsXsdT ++ "integer"))
-#guard countOf docRange == 2
+#guard countOf docRange == some 2
 
 /-! ## `SubObjectPropertyOf(ObjectPropertyChain(p q) r)`
 
@@ -160,9 +175,9 @@ super-property: two cells (four triples) and one `owl:propertyChainAxiom`,
 plus the header. -/
 
 private def docChain : String := ont "SubObjectPropertyOf(ObjectPropertyChain(:p :q) :r)"
-#guard countOf docChain == 6
+#guard countOf docChain == some 6
 #guard hasT docChain ⟨bnChain 0, rdfFirstI, .iri exP⟩
-#guard countP docChain (nsOwlT ++ "propertyChainAxiom") == 1
+#guard countP docChain (nsOwlT ++ "propertyChainAxiom") == some 1
 -- negative: a chain of one property is not a chain
 #guard !(readable (ont "SubObjectPropertyOf(ObjectPropertyChain(:p) :r)"))
 -- the plain form is a single rdfs:subPropertyOf triple
@@ -180,35 +195,35 @@ list cells. -/
 private def docFacet : String :=
   ont "DataPropertyRange(:p DatatypeRestriction(xsd:integer xsd:minInclusive \"1\"^^xsd:integer))"
 #guard readable docFacet
-#guard countOf docFacet == 8
+#guard countOf docFacet == some 8
 
 private def docFacetSome : String :=
   ont ("ClassAssertion(DataSomeValuesFrom(:p " ++
     "DatatypeRestriction(xsd:integer xsd:minInclusive \"1\"^^xsd:integer)) :a)")
 #guard readable docFacetSome
 -- 1 header + 1 facet + 2 list cell + 3 datatype + 3 restriction + 1 assertion
-#guard countOf docFacetSome == 11
+#guard countOf docFacetSome == some 11
 
 private def docTwoFacets : String :=
   ont ("DataPropertyRange(:p DatatypeRestriction(xsd:integer " ++
     "xsd:minInclusive \"1\"^^xsd:integer xsd:maxInclusive \"9\"^^xsd:integer))")
 -- two facet nodes, two list cells (four triples)
-#guard countP docTwoFacets (nsXsdT ++ "minInclusive") == 1
-#guard countP docTwoFacets (nsXsdT ++ "maxInclusive") == 1
-#guard countP docTwoFacets (nsRdfT ++ "first") == 2
+#guard countP docTwoFacets (nsXsdT ++ "minInclusive") == some 1
+#guard countP docTwoFacets (nsXsdT ++ "maxInclusive") == some 1
+#guard countP docTwoFacets (nsRdfT ++ "first") == some 2
 -- negative: a restriction with no facet
 #guard !(readable (ont "DataPropertyRange(:p DatatypeRestriction(xsd:integer))"))
 
 /-! ## Data ranges: the other constructors -/
 
 #guard countP (ont "DataPropertyRange(:p DataComplementOf(xsd:integer))")
-  (nsOwlT ++ "datatypeComplementOf") == 1
+  (nsOwlT ++ "datatypeComplementOf") == some 1
 #guard countP (ont "DataPropertyRange(:p DataIntersectionOf(xsd:integer xsd:short))")
-  (nsOwlT ++ "intersectionOf") == 1
+  (nsOwlT ++ "intersectionOf") == some 1
 #guard countP (ont "DataPropertyRange(:p DataUnionOf(xsd:integer xsd:short))")
-  (nsOwlT ++ "unionOf") == 1
+  (nsOwlT ++ "unionOf") == some 1
 #guard countP (ont "DataPropertyRange(:p DataOneOf(\"1\"^^xsd:integer \"2\"^^xsd:integer))")
-  (nsOwlT ++ "oneOf") == 1
+  (nsOwlT ++ "oneOf") == some 1
 -- negative: a one-operand intersection / an empty enumeration
 #guard !(readable (ont "DataPropertyRange(:p DataIntersectionOf(xsd:integer))"))
 #guard !(readable (ont "DataPropertyRange(:p DataUnionOf(xsd:integer))"))
@@ -218,19 +233,19 @@ private def docTwoFacets : String :=
 
 private def clsT (body : String) : String := ont ("ClassAssertion(" ++ body ++ " :a)")
 
-#guard countP (clsT "ObjectIntersectionOf(:A :B)") (nsOwlT ++ "intersectionOf") == 1
-#guard countP (clsT "ObjectUnionOf(:A :B :C)") (nsOwlT ++ "unionOf") == 1
-#guard countP (clsT "ObjectComplementOf(:A)") (nsOwlT ++ "complementOf") == 1
-#guard countP (clsT "ObjectOneOf(:x :y)") (nsOwlT ++ "oneOf") == 1
-#guard countP (clsT "ObjectSomeValuesFrom(:p :A)") (nsOwlT ++ "someValuesFrom") == 1
-#guard countP (clsT "ObjectAllValuesFrom(:p :A)") (nsOwlT ++ "allValuesFrom") == 1
-#guard countP (clsT "ObjectHasValue(:p :b)") (nsOwlT ++ "hasValue") == 1
+#guard countP (clsT "ObjectIntersectionOf(:A :B)") (nsOwlT ++ "intersectionOf") == some 1
+#guard countP (clsT "ObjectUnionOf(:A :B :C)") (nsOwlT ++ "unionOf") == some 1
+#guard countP (clsT "ObjectComplementOf(:A)") (nsOwlT ++ "complementOf") == some 1
+#guard countP (clsT "ObjectOneOf(:x :y)") (nsOwlT ++ "oneOf") == some 1
+#guard countP (clsT "ObjectSomeValuesFrom(:p :A)") (nsOwlT ++ "someValuesFrom") == some 1
+#guard countP (clsT "ObjectAllValuesFrom(:p :A)") (nsOwlT ++ "allValuesFrom") == some 1
+#guard countP (clsT "ObjectHasValue(:p :b)") (nsOwlT ++ "hasValue") == some 1
 -- `ObjectHasSelf` carries "true"^^xsd:boolean
-#guard (gOf (clsT "ObjectHasSelf(:p)")).any (fun t =>
+#guard anyT (clsT "ObjectHasSelf(:p)") (fun t =>
   t.p.val == nsOwlT ++ "hasSelf" &&
   (match t.o with | .literal l => l.val.lexicalForm == "true" | _ => false))
 -- the inverse of a property is a node `_:x owl:inverseOf p`
-#guard countP (clsT "ObjectSomeValuesFrom(ObjectInverseOf(:p) :A)") (nsOwlT ++ "inverseOf") == 1
+#guard countP (clsT "ObjectSomeValuesFrom(ObjectInverseOf(:p) :A)") (nsOwlT ++ "inverseOf") == some 1
 -- negative: one-operand intersections and unions, empty enumerations
 #guard !(readable (clsT "ObjectIntersectionOf(:A)"))
 #guard !(readable (clsT "ObjectUnionOf(:A)"))
@@ -240,35 +255,35 @@ private def clsT (body : String) : String := ont ("ClassAssertion(" ++ body ++ "
 
 /-! ### Cardinalities: unqualified and qualified rows differ -/
 
-#guard countP (clsT "ObjectMinCardinality(2 :p)") (nsOwlT ++ "minCardinality") == 1
-#guard countP (clsT "ObjectMinCardinality(2 :p)") (nsOwlT ++ "minQualifiedCardinality") == 0
-#guard countP (clsT "ObjectMinCardinality(2 :p :A)") (nsOwlT ++ "minQualifiedCardinality") == 1
-#guard countP (clsT "ObjectMinCardinality(2 :p :A)") (nsOwlT ++ "onClass") == 1
-#guard countP (clsT "ObjectMaxCardinality(1 :p)") (nsOwlT ++ "maxCardinality") == 1
-#guard countP (clsT "ObjectMaxCardinality(1 :p :A)") (nsOwlT ++ "maxQualifiedCardinality") == 1
-#guard countP (clsT "ObjectExactCardinality(1 :p)") (nsOwlT ++ "cardinality") == 1
-#guard countP (clsT "ObjectExactCardinality(1 :p :A)") (nsOwlT ++ "qualifiedCardinality") == 1
+#guard countP (clsT "ObjectMinCardinality(2 :p)") (nsOwlT ++ "minCardinality") == some 1
+#guard countP (clsT "ObjectMinCardinality(2 :p)") (nsOwlT ++ "minQualifiedCardinality") == some 0
+#guard countP (clsT "ObjectMinCardinality(2 :p :A)") (nsOwlT ++ "minQualifiedCardinality") == some 1
+#guard countP (clsT "ObjectMinCardinality(2 :p :A)") (nsOwlT ++ "onClass") == some 1
+#guard countP (clsT "ObjectMaxCardinality(1 :p)") (nsOwlT ++ "maxCardinality") == some 1
+#guard countP (clsT "ObjectMaxCardinality(1 :p :A)") (nsOwlT ++ "maxQualifiedCardinality") == some 1
+#guard countP (clsT "ObjectExactCardinality(1 :p)") (nsOwlT ++ "cardinality") == some 1
+#guard countP (clsT "ObjectExactCardinality(1 :p :A)") (nsOwlT ++ "qualifiedCardinality") == some 1
 -- the cardinality literal is "n"^^xsd:nonNegativeInteger
-#guard (gOf (clsT "ObjectMinCardinality(12 :p)")).any (fun t =>
+#guard anyT (clsT "ObjectMinCardinality(12 :p)") (fun t =>
   t.p.val == nsOwlT ++ "minCardinality" &&
   (match t.o with
    | .literal l => l.val.lexicalForm == "12" && l.val.datatype.val == nsXsdT ++ "nonNegativeInteger"
    | _ => false))
-#guard countP (clsT "DataMinCardinality(2 :p)") (nsOwlT ++ "minCardinality") == 1
-#guard countP (clsT "DataMinCardinality(2 :p xsd:integer)") (nsOwlT ++ "onDataRange") == 1
-#guard countP (clsT "DataMaxCardinality(2 :p xsd:integer)") (nsOwlT ++ "maxQualifiedCardinality") == 1
-#guard countP (clsT "DataExactCardinality(2 :p xsd:integer)") (nsOwlT ++ "qualifiedCardinality") == 1
+#guard countP (clsT "DataMinCardinality(2 :p)") (nsOwlT ++ "minCardinality") == some 1
+#guard countP (clsT "DataMinCardinality(2 :p xsd:integer)") (nsOwlT ++ "onDataRange") == some 1
+#guard countP (clsT "DataMaxCardinality(2 :p xsd:integer)") (nsOwlT ++ "maxQualifiedCardinality") == some 1
+#guard countP (clsT "DataExactCardinality(2 :p xsd:integer)") (nsOwlT ++ "qualifiedCardinality") == some 1
 -- negative: the cardinality is a natural number
 #guard !(readable (clsT "ObjectMinCardinality(two :p)"))
 #guard !(readable (clsT "ObjectMinCardinality(-1 :p)"))
 
 /-! ### `DataSomeValuesFrom` with several properties uses `owl:onProperties` -/
 
-#guard countP (clsT "DataSomeValuesFrom(:p xsd:integer)") (nsOwlT ++ "onProperty") == 1
-#guard countP (clsT "DataSomeValuesFrom(:p xsd:integer)") (nsOwlT ++ "onProperties") == 0
-#guard countP (clsT "DataSomeValuesFrom(:p :q xsd:integer)") (nsOwlT ++ "onProperties") == 1
-#guard countP (clsT "DataSomeValuesFrom(:p :q xsd:integer)") (nsOwlT ++ "onProperty") == 0
-#guard countP (clsT "DataAllValuesFrom(:p :q xsd:integer)") (nsOwlT ++ "allValuesFrom") == 1
+#guard countP (clsT "DataSomeValuesFrom(:p xsd:integer)") (nsOwlT ++ "onProperty") == some 1
+#guard countP (clsT "DataSomeValuesFrom(:p xsd:integer)") (nsOwlT ++ "onProperties") == some 0
+#guard countP (clsT "DataSomeValuesFrom(:p :q xsd:integer)") (nsOwlT ++ "onProperties") == some 1
+#guard countP (clsT "DataSomeValuesFrom(:p :q xsd:integer)") (nsOwlT ++ "onProperty") == some 0
+#guard countP (clsT "DataAllValuesFrom(:p :q xsd:integer)") (nsOwlT ++ "allValuesFrom") == some 1
 -- negative: no data range after the properties / a compound among the properties
 #guard !(readable (clsT "DataSomeValuesFrom(:p)"))
 #guard !(readable (clsT "DataSomeValuesFrom(DataComplementOf(xsd:integer) :p xsd:integer)"))
@@ -277,13 +292,13 @@ private def clsT (body : String) : String := ont ("ClassAssertion(" ++ body ++ "
 
 #guard hasT (ont "SubClassOf(:A :B)") (tr "http://e/A" (nsRdfsT ++ "subClassOf") "http://e/B")
 -- `EquivalentClasses` of n classes gives n-1 adjacent pairs
-#guard countP (ont "EquivalentClasses(:A :B :C)") (nsOwlT ++ "equivalentClass") == 2
+#guard countP (ont "EquivalentClasses(:A :B :C)") (nsOwlT ++ "equivalentClass") == some 2
 -- `DisjointClasses` of two is a triple; of three an `AllDisjointClasses` node
 #guard hasT (ont "DisjointClasses(:A :B)") (tr "http://e/A" (nsOwlT ++ "disjointWith") "http://e/B")
-#guard countP (ont "DisjointClasses(:A :B :C)") (nsOwlT ++ "members") == 1
-#guard countP (ont "DisjointClasses(:A :B :C)") (nsOwlT ++ "disjointWith") == 0
-#guard countP (ont "DisjointClasses(:A :B)") (nsOwlT ++ "members") == 0
-#guard countP (ont "DisjointUnion(:A :B :C)") (nsOwlT ++ "disjointUnionOf") == 1
+#guard countP (ont "DisjointClasses(:A :B :C)") (nsOwlT ++ "members") == some 1
+#guard countP (ont "DisjointClasses(:A :B :C)") (nsOwlT ++ "disjointWith") == some 0
+#guard countP (ont "DisjointClasses(:A :B)") (nsOwlT ++ "members") == some 0
+#guard countP (ont "DisjointUnion(:A :B :C)") (nsOwlT ++ "disjointUnionOf") == some 1
 -- negative: arity
 #guard !(readable (ont "EquivalentClasses(:A)"))
 #guard !(readable (ont "DisjointClasses(:A)"))
@@ -291,10 +306,10 @@ private def clsT (body : String) : String := ont ("ClassAssertion(" ++ body ++ "
 
 /-! ## Object property axioms -/
 
-#guard countP (ont "EquivalentObjectProperties(:p :q :r)") (nsOwlT ++ "equivalentProperty") == 2
+#guard countP (ont "EquivalentObjectProperties(:p :q :r)") (nsOwlT ++ "equivalentProperty") == some 2
 #guard hasT (ont "DisjointObjectProperties(:p :q)")
   (tr "http://e/p" (nsOwlT ++ "propertyDisjointWith") "http://e/q")
-#guard countP (ont "DisjointObjectProperties(:p :q :r)") (nsOwlT ++ "members") == 1
+#guard countP (ont "DisjointObjectProperties(:p :q :r)") (nsOwlT ++ "members") == some 1
 #guard hasT (ont "InverseObjectProperties(:p :q)") (tr "http://e/p" (nsOwlT ++ "inverseOf") "http://e/q")
 #guard hasT (ont "ObjectPropertyDomain(:p :C)") (tr "http://e/p" (nsRdfsT ++ "domain") "http://e/C")
 #guard hasT (ont "ObjectPropertyRange(:p :C)") (tr "http://e/p" (nsRdfsT ++ "range") "http://e/C")
@@ -304,10 +319,10 @@ private def clsT (body : String) : String := ont ("ClassAssertion(" ++ body ++ "
 /-! ## Data property axioms and datatype definitions -/
 
 #guard hasT (ont "SubDataPropertyOf(:p :q)") (tr "http://e/p" (nsRdfsT ++ "subPropertyOf") "http://e/q")
-#guard countP (ont "EquivalentDataProperties(:p :q :r)") (nsOwlT ++ "equivalentProperty") == 2
+#guard countP (ont "EquivalentDataProperties(:p :q :r)") (nsOwlT ++ "equivalentProperty") == some 2
 #guard hasT (ont "DisjointDataProperties(:p :q)")
   (tr "http://e/p" (nsOwlT ++ "propertyDisjointWith") "http://e/q")
-#guard countP (ont "DisjointDataProperties(:p :q :r)") (nsOwlT ++ "members") == 1
+#guard countP (ont "DisjointDataProperties(:p :q :r)") (nsOwlT ++ "members") == some 1
 #guard hasT (ont "DataPropertyDomain(:p :C)") (tr "http://e/p" (nsRdfsT ++ "domain") "http://e/C")
 #guard hasT (ont "DatatypeDefinition(:D xsd:integer)")
   (tr "http://e/D" (nsOwlT ++ "equivalentClass") (nsXsdT ++ "integer"))
@@ -316,28 +331,28 @@ private def clsT (body : String) : String := ont ("ClassAssertion(" ++ body ++ "
 /-! ## `HasKey` — a sequence of the object then the data properties -/
 
 private def docKey : String := ont "HasKey(:C (:p :q) (:d))"
-#guard countP docKey (nsOwlT ++ "hasKey") == 1
-#guard countP docKey (nsRdfT ++ "first") == 3
-#guard countOf docKey == 8
+#guard countP docKey (nsOwlT ++ "hasKey") == some 1
+#guard countP docKey (nsRdfT ++ "first") == some 3
+#guard countOf docKey == some 8
 -- negative: both property lists are required
 #guard !(readable (ont "HasKey(:C (:p))"))
-#guard countP (ont "HasKey(:C () ())") (nsOwlT ++ "hasKey") == 1
+#guard countP (ont "HasKey(:C () ())") (nsOwlT ++ "hasKey") == some 1
 
 /-! ## Assertions -/
 
-#guard countP (ont "SameIndividual(:a :b :c)") (nsOwlT ++ "sameAs") == 2
+#guard countP (ont "SameIndividual(:a :b :c)") (nsOwlT ++ "sameAs") == some 2
 #guard hasT (ont "DifferentIndividuals(:a :b)") (tr "http://e/a" (nsOwlT ++ "differentFrom") "http://e/b")
 -- three individuals: an `AllDifferent` node with `owl:members`
-#guard countP (ont "DifferentIndividuals(:a :b :c)") (nsOwlT ++ "members") == 1
-#guard countP (ont "DifferentIndividuals(:a :b :c)") (nsOwlT ++ "differentFrom") == 0
+#guard countP (ont "DifferentIndividuals(:a :b :c)") (nsOwlT ++ "members") == some 1
+#guard countP (ont "DifferentIndividuals(:a :b :c)") (nsOwlT ++ "differentFrom") == some 0
 #guard hasT (ont "ObjectPropertyAssertion(:p :a :b)") (tr "http://e/a" "http://e/p" "http://e/b")
 -- the inverse form swaps the individuals and creates no node
 #guard hasT (ont "ObjectPropertyAssertion(ObjectInverseOf(:p) :a :b)")
   (tr "http://e/b" "http://e/p" "http://e/a")
-#guard countP (ont "ObjectPropertyAssertion(ObjectInverseOf(:p) :a :b)") (nsOwlT ++ "inverseOf") == 0
-#guard countP (ont "NegativeObjectPropertyAssertion(:p :a :b)") (nsOwlT ++ "targetIndividual") == 1
+#guard countP (ont "ObjectPropertyAssertion(ObjectInverseOf(:p) :a :b)") (nsOwlT ++ "inverseOf") == some 0
+#guard countP (ont "NegativeObjectPropertyAssertion(:p :a :b)") (nsOwlT ++ "targetIndividual") == some 1
 #guard countP (ont "NegativeDataPropertyAssertion(:p :a \"1\"^^xsd:integer)")
-  (nsOwlT ++ "targetValue") == 1
+  (nsOwlT ++ "targetValue") == some 1
 -- `ClassAssertion` reads (class, individual): the order matters
 #guard hasT (ont "ClassAssertion(:C :a)") (tr "http://e/a" (nsRdfT ++ "type") "http://e/C")
 #guard !(hasT (ont "ClassAssertion(:C :a)") (tr "http://e/C" (nsRdfT ++ "type") "http://e/a"))
@@ -351,7 +366,7 @@ private def docKey : String := ont "HasKey(:C (:p :q) (:d))"
 private def litDoc (lit : String) : String := ont ("DataPropertyAssertion(:p :a " ++ lit ++ ")")
 
 private def litOf (doc : String) : Option Literal :=
-  ((gOf doc).find? (fun t => t.p.val == "http://e/p")).bind (fun t =>
+  ((gOf doc).bind fun xs => xs.find? (fun t => t.p.val == "http://e/p")).bind (fun t =>
     match t.o with | .literal l => some l.val | _ => none)
 
 /-- Observe the syntax before translation to an RDF graph. -/
@@ -452,41 +467,41 @@ private def comment : String := "Annotation(<http://www.w3.org/2000/01/rdf-schem
 
 -- 2.3.1: an annotated single-triple axiom is followed by an owl:Axiom node
 private def docAnnSub : String := ont ("SubClassOf(" ++ comment ++ " :A :B)")
-#guard countP docAnnSub (nsOwlT ++ "annotatedSource") == 1
-#guard countP docAnnSub (nsOwlT ++ "annotatedProperty") == 1
-#guard countP docAnnSub (nsOwlT ++ "annotatedTarget") == 1
+#guard countP docAnnSub (nsOwlT ++ "annotatedSource") == some 1
+#guard countP docAnnSub (nsOwlT ++ "annotatedProperty") == some 1
+#guard countP docAnnSub (nsOwlT ++ "annotatedTarget") == some 1
 #guard hasT docAnnSub (tr "http://e/A" (nsRdfsT ++ "subClassOf") "http://e/B")
-#guard countP docAnnSub (nsRdfsT ++ "comment") == 1
+#guard countP docAnnSub (nsRdfsT ++ "comment") == some 1
 -- the unannotated twin has no reification
-#guard countP (ont "SubClassOf(:A :B)") (nsOwlT ++ "annotatedSource") == 0
+#guard countP (ont "SubClassOf(:A :B)") (nsOwlT ++ "annotatedSource") == some 0
 -- 2.3.2: EquivalentClasses of three: two pairs, two nodes, annotation repeated
 private def docAnnEq : String := ont ("EquivalentClasses(" ++ comment ++ " :A :B :C)")
-#guard countP docAnnEq (nsOwlT ++ "annotatedSource") == 2
-#guard countP docAnnEq (nsRdfsT ++ "comment") == 2
+#guard countP docAnnEq (nsOwlT ++ "annotatedSource") == some 2
+#guard countP docAnnEq (nsRdfsT ++ "comment") == some 2
 -- 2.3.3: DisjointClasses of three is a node; the annotation sits ON it
 private def docAnnDisj : String := ont ("DisjointClasses(" ++ comment ++ " :A :B :C)")
-#guard countP docAnnDisj (nsOwlT ++ "annotatedSource") == 0
-#guard countP docAnnDisj (nsRdfsT ++ "comment") == 1
+#guard countP docAnnDisj (nsOwlT ++ "annotatedSource") == some 0
+#guard countP docAnnDisj (nsRdfsT ++ "comment") == some 1
 -- 2.3.3 again: a negative property assertion carries its annotation
 #guard countP (ont ("NegativeObjectPropertyAssertion(" ++ comment ++ " :p :a :b)"))
-  (nsRdfsT ++ "comment") == 1
+  (nsRdfsT ++ "comment") == some 1
 -- a declaration is annotated through the rdf:type triple
 private def docAnnDecl : String := ont ("Declaration(" ++ comment ++ " Class(:C))")
-#guard (gOf docAnnDecl).any (fun t =>
+#guard anyT docAnnDecl (fun t =>
   t.p.val == nsOwlT ++ "annotatedProperty" && t.o == .iri (mk (nsRdfT ++ "type")))
 -- a chain: the annotation reifies `owl:propertyChainAxiom`, the list is unchanged
 private def docAnnChain : String :=
   ont ("SubObjectPropertyOf(" ++ comment ++ " ObjectPropertyChain(:p :q) :r)")
-#guard (gOf docAnnChain).any (fun t =>
+#guard anyT docAnnChain (fun t =>
   t.p.val == nsOwlT ++ "annotatedProperty" && t.o == .iri (mk (nsOwlT ++ "propertyChainAxiom")))
-#guard countP docAnnChain (nsRdfT ++ "first") == 2
+#guard countP docAnnChain (nsRdfT ++ "first") == some 2
 -- an annotation OF an annotation: an owl:Annotation node (Table 2)
 private def docAnnAnn : String :=
   ont ("AnnotationAssertion(Annotation(Annotation(:src :s) <http://www.w3.org/2000/01/rdf-schema#label> \"l\")" ++
        " <http://www.w3.org/2000/01/rdf-schema#comment> :a \"c\")")
-#guard (gOf docAnnAnn).any (fun t =>
+#guard anyT docAnnAnn (fun t =>
   t.p.val == rdfTypeI.val && t.o == .iri (mk (nsOwlT ++ "Annotation")))
-#guard (gOf docAnnAnn).any (fun t =>
+#guard anyT docAnnAnn (fun t =>
   t.p.val == rdfTypeI.val && t.o == .iri (mk (nsOwlT ++ "Axiom")))
 -- ontology annotations hang on the header node
 #guard hasT (pre ++ "Ontology(<http://e/o> Annotation(:src :s))")
@@ -550,9 +565,9 @@ private def twinXml (disjoint : String) : String :=
   "</rdf:Description>\n<Boy rdf:about=\"Stewie\"/>\n</rdf:RDF>"
 
 private def twinIso (xml : String) : Bool :=
-  match parseFunctionalSyntax twinFs,
+  match gOf twinFs,
         L4Factoidal.Syntax.RdfXml.parseRdfXml xml (some "http://example.org/") with
-  | some a, .ok b => Graph.isomorphic? a b
+  | some a, .ok b => Graph.isomorphic? a (Mapping.Presentation.canonical b)
   | _, _ => false
 
 #guard twinIso (twinXml "Girl")

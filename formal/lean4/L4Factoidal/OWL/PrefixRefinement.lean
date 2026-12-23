@@ -55,14 +55,15 @@ theorem extract_of_parseOntology {input : String} {o : Struct.Ontology}
   simp only [extract, ht, hd, Option.bind_some, bind] at body ⊢
   split at body <;> simp_all
 
-private def policyCheck (mode : Mode) (ds : List Declaration) : Bool :=
+/-- Apply the selected name policy before checking any particular IRI grammar. -/
+def namesAllowed (mode : Mode) (ds : List Declaration) : Bool :=
   match mode with
   | .strict => decide (ds.map Prod.fst).Nodup &&
       ds.all (fun d => !(standard.map Prod.fst).contains d.1)
   | .tolerant => decide ((ds ++ standard).Pairwise (fun a b => a.1 = b.1 → a.2 = b.2))
 
 def check (mode : Mode) (ds : List Declaration) : Bool :=
-  ds.all (fun d => decide (Stem d.1.toList) && isAbsoluteIri d.2) && policyCheck mode ds
+  ds.all (fun d => decide (Stem d.1.toList) && isAbsoluteIri d.2) && namesAllowed mode ds
 
 /-- `none` indicates failed tokenization or header extraction. A successful
 extraction is assessed under the strict declaration policy by default. -/
@@ -71,7 +72,7 @@ def diagnose (input : String) (mode : Mode := .strict) : Option Bool :=
 
 theorem check_iff (mode : Mode) (ds : List Declaration) :
     check mode ds = true ↔ Accepts (fun s => isAbsoluteIri s = true) mode ds := by
-  cases mode <;> simp [check, policyCheck, Accepts, Valid, Spelling,
+  cases mode <;> simp [check, namesAllowed, Accepts, Valid, Spelling,
     Reserved, Coherent, List.all_eq_true]
 
 theorem check_strict_iff (ds : List Declaration) :

@@ -19,6 +19,7 @@ Each page below reads its numbers from a recorded run; none is written by hand.
 Machine-readable results of older benchmark and server test runs:
 
 - [Checked RDF/XML mapping and OWL 2 Direct DL answers](owl-checked-mapping.tsv) record the premise, goal, error and model evidence for [both interpretations of Mapping Table 5](../20261223-owl-checked-mapping.md).
+- [Functional Syntax input checks](owl-checked-functional.tsv) record the required roles and both prefix policies for [103 Direct DL tasks](../20261223-owl-functional-inputs.md).
 - [Checked structural OWL 2 Direct DL answers](owl-checked-structural.tsv) include both grammar policies, prefix diagnostics and side models on [all 488 required readings](../20261223-owl-checked-structure.md).
 - [OWL 2 Direct DL witness baseline](owl-direct-witness-baseline.tsv) records every reviewed answer, unknown and disagreement. See the [proof obligations and measurement procedure](../20261222-owl-direct-witnesses.md).
 - The [OWL 2 XML and pattern table](owl-direct-grammars.tsv) shows the [additional results under the grammar laws](../20261222-owl-grammar-scope.md).
