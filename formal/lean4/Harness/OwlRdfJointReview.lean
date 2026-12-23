@@ -21,6 +21,7 @@ import L4Factoidal.OWL.RdfBased.SharedValueCheck
 import L4Factoidal.OWL.RdfBased.DistinctMaximum
 import L4Factoidal.OWL.RdfBased.DataClashCheck
 import L4Factoidal.OWL.RdfBased.JointRangeCheck
+import L4Factoidal.OWL.RdfBased.SingletonCounter
 
 namespace OwlRdfJointReview
 open L4Factoidal.OWL.RdfBased L4Factoidal.RDF OwlRdfReplay
@@ -39,6 +40,7 @@ private def label : ResourceModels.Method → String
   | .mixedList => "joint mixed list model"
   | .enumerationList => "joint enumeration list model"
   | .distinctList => "joint distinct list model"
+  | .singleton => "joint singleton model"
   | .ontology => "joint ontology links model"
 
 /-- Each method has separate soundness and set invariance theorems.
@@ -86,6 +88,8 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
         return .collection "joint scoped key countermodel" true true
     if resources && EnumerationListCounter.check xs ys then
       return .collection "joint missing union countermodel" true
+    if resources && SingletonCounter.check xs ys then
+      return .collection "joint singleton countermodel" true
     if resources && OpenListCounter.check ys && OpenListCheck.check xs then
       return .witness "joint functionality countermodel"
     if resources && MixedListCheck.check ys && AliasJoint.counter xs ys then

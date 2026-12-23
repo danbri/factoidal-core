@@ -49,7 +49,7 @@ theorem classes (p : Pred) (h : p.val = 4 ∨ p.val = 6 ∨ p.val = 8 ∨ p.val 
 /-! ## Relations with a single possible target -/
 
 private def linkRow (p : Pred) (i : Point) : Nat :=
-  (lo p >>> (i.val * 64)) % 2 ^ 64
+  (lo p >>> (i.val * width)) % 2 ^ width
 
 private theorem link_bit (p : Pred) (i j : Point) :
     Rel (lo p) i j ↔ (linkRow p i).testBit j.val = true := by

@@ -1,5 +1,5 @@
 /-
-The old 64 points are an induced sample for every property. On the
+The old 67 points are an induced sample for every property. On the
 entire domain the projection provides two implications, with the
 exceptions in Masks accounting for shared colours.
 -/
@@ -79,14 +79,14 @@ theorem edge_lower {p : Pred} {x y : U M}
 
 
 private theorem extra {p : Pred} {y a : U M} {q : Property} {b : U M} {v : Bool} {e : Prop}
-    (h : links p y a q b v e) : Rel (hi p) 61 (tag y) := by
+    (h : links p y a q b v e) : Rel (hi p) 64 (tag y) := by
   rcases h with ⟨rfl,_⟩ | ⟨rfl,rfl⟩ | ⟨rfl,_⟩ | ⟨rfl,_,rfl,_,lit,_⟩
-  · exact (by unfold Rel; decide +kernel : ∀ i : Point, Rel (hi 20) 61 i) (tag y)
+  · exact (by unfold Rel; decide +kernel : ∀ i : Point, Rel (hi 20) 64 i) (tag y)
   · rw [tag_property]
-    exact (by unfold Rel; decide +kernel : ∀ k : Pred, Rel (hi 23) 61 (pp k)) (index q)
-  · exact (by unfold Rel; decide +kernel : ∀ i : Point, Rel (hi 21) 61 i) (tag y)
+    exact (by unfold Rel; decide +kernel : ∀ k : Pred, Rel (hi 23) 64 (pp k)) (index q)
+  · exact (by unfold Rel; decide +kernel : ∀ i : Point, Rel (hi 21) 64 i) (tag y)
   · exact (by unfold Mem Rel; decide +kernel :
-      ∀ i : Point, Mem (ext 2) i → Rel (hi 22) 61 i) (tag y) lit
+      ∀ i : Point, Mem (ext 2) i → Rel (hi 22) 64 i) (tag y) lit
 
 private theorem weaken {p : Pred} {x y : Point} (h : Rel (lo p) x y) :
     Rel (upperBound p) x y := large _ _ _ (below_at (includes p) _ h)

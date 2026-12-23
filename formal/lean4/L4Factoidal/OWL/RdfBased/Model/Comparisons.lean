@@ -36,8 +36,8 @@ theorem complement (c d : Kind) :
   rw [ordinary (by decide)]
   change bit (lower 10) (cc c) (cc d) = true ↔ _
   rw [complements,Bool.and_eq_true,apart_mem (fits_ext c),
-    below_mem (by decide +kernel : 0xffffffffffffffff >>> 64 = 0)]
-  have all : ∀ x : Point, Mem 0xffffffffffffffff x := by unfold Mem; decide +kernel
+    below_mem (by decide +kernel : (2 ^ width - 1) >>> width = 0)]
+  have all : ∀ x : Point, Mem (2 ^ width - 1) x := by unfold Mem; decide +kernel
   constructor
   · rintro ⟨sep,cov⟩ x
     refine ⟨sep (point x),fun h => ?_⟩

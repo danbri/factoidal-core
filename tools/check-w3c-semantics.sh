@@ -330,6 +330,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.PropertyListCheckTests
   L4Factoidal.OWL.RdfBased.MixedListCheckTests
   L4Factoidal.OWL.RdfBased.EnumerationListCheckTests
+  L4Factoidal.OWL.RdfBased.SingletonCheckTests
   L4Factoidal.OWL.RdfBased.EnumerationCardinalityTests
   L4Factoidal.OWL.RdfBased.DistinctListCheckTests
   L4Factoidal.OWL.RdfBased.KeyListCheckTests

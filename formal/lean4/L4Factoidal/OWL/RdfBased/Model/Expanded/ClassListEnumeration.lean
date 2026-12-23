@@ -19,7 +19,7 @@ local notation "J" => interp lit
 private theorem nilMember : icext J nil (cls 8) :=
   (classOf lit 8 _).mpr (by change (ext 8).testBit 45 = true; decide +kernel)
 
-private theorem exactlyNil (x : U M) : icext J x (cls 8) ↔ x = nil := by
+theorem exactlyNil (x : U M) : icext J x (cls 8) ↔ x = nil := by
   have unique := ((key_class (cls (M := M) 8)).mp (.inr (.inr rfl))).2
   exact ⟨fun h => unique x nil ((icext_iff lit _ _).mp h)
     ((icext_iff lit _ _).mp (nilMember lit)),by rintro rfl; exact nilMember lit⟩

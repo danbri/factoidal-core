@@ -8,7 +8,7 @@ import L4Factoidal.OWL.RdfBased.Model.Matrix
 
 namespace L4Factoidal.OWL.RdfBased.Model
 
-def bit (m : Nat) (x y : Point) := m.testBit (x.val * 64 + y.val)
+def bit (m : Nat) (x y : Point) := m.testBit (x.val * width + y.val)
 
 abbrev lo (p : Pred) := lower p.val
 abbrev hi (p : Pred) := upper p.val
@@ -17,8 +17,8 @@ abbrev ext (c : Kind) := extension (cc c).val
 set_option maxRecDepth 8192
 set_option maxHeartbeats 3000000
 
-theorem fits (p : Pred) : lo p >>> 4096 = 0 := by revert p; decide +kernel
-theorem fits_ext (c : Kind) : ext c >>> 64 = 0 := by revert c; decide +kernel
+theorem fits (p : Pred) : lo p >>> area = 0 := by revert p; decide +kernel
+theorem fits_ext (c : Kind) : ext c >>> width = 0 := by revert c; decide +kernel
 theorem includes (p : Pred) : below (lo p) (hi p) = true := by revert p; decide +kernel
 
 theorem diag_fixed : hi 11 = lo 11 := by decide +kernel
@@ -74,7 +74,7 @@ theorem disC (c d : Kind) :
 
 theorem complements (c d : Kind) :
     bit (lower 10) (cc c) (cc d) =
-      (apart (ext c) (ext d) && below 0xffffffffffffffff (ext c ||| ext d)) := by
+      (apart (ext c) (ext d) && below (2 ^ width - 1) (ext c ||| ext d)) := by
   revert c d
   decide +kernel
 

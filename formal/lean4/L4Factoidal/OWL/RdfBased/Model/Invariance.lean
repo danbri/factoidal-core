@@ -13,17 +13,17 @@ import L4Factoidal.OWL.RdfBased.Model.Matrix
 namespace L4Factoidal.OWL.RdfBased.Model
 
 private def row (m : Nat) (x : Point) : Nat :=
-  (m >>> (x.val * 64)) &&& (2 ^ 64 - 1)
+  (m >>> (x.val * width)) &&& (2 ^ width - 1)
 
--- The geometric sum 1 + 2^64 + ... + 2^(63*64) selects the first
+-- The geometric sum 1 + 2^width + ... + 2^((width-1)*width) selects the first
 -- position of each row. Shifting by y selects column y instead.
-private def firstColumn : Nat := (2 ^ 4096 - 1) / (2 ^ 64 - 1)
+private def firstColumn : Nat := (2 ^ area - 1) / (2 ^ width - 1)
 
 private def column (m : Nat) (y : Point) : Nat :=
   (m >>> y.val) &&& firstColumn
 
 private theorem firstColumn_bit (x : Point) :
-    firstColumn.testBit (x.val * 64) = true := by
+    firstColumn.testBit (x.val * width) = true := by
   revert x
   decide +kernel
 
@@ -34,7 +34,7 @@ private theorem row_bit (m : Nat) (x y : Point) :
     decide_eq_true y.isLt,Bool.and_true]
 
 private theorem column_bit (m : Nat) (x y : Point) :
-    (column m y).testBit (x.val * 64) = true ↔ Rel m x y := by
+    (column m y).testBit (x.val * width) = true ↔ Rel m x y := by
   unfold column Rel
   rw [Nat.testBit_and,Nat.testBit_shiftRight,firstColumn_bit,Bool.and_true,Nat.add_comm]
 

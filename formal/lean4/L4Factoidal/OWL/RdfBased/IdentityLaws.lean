@@ -40,9 +40,7 @@ def extensionLaws : List Law :=
     ⟨[⟨a,.iri owlEquivalentClass,b⟩,⟨b,.iri owlSomeValuesFrom,.iri owlThing⟩,
       ⟨b,.iri owlOnProperty,c⟩,⟨c,.iri owlInverseOf,d⟩,⟨e,d,f⟩],⟨f,.iri rdfType,a⟩,by
       intro i p h ρ eq someV onP inv edge
-      apply (((h.relations.equivalentClass _ _).mp eq).2.2 (ρ 5)).mpr
-      exact (h.restrictions.someValues _ _ _ someV onP _).mpr
-        ⟨ρ 4,(((h.properties.inverse _ _).mp inv).2.2 _ _).mpr edge,h.vocabulary.classes.thing.2 _⟩⟩,
+      exact (inverse_some h eq someV onP inv (ρ 5)).mpr ⟨ρ 4,edge⟩⟩,
     ⟨[⟨a,.iri rdfsDomain,c⟩,⟨b,.iri rdfsDomain,c⟩,typed a owlFunctionalProperty,
       typed b owlFunctionalProperty,⟨c,.iri owlEquivalentClass,d⟩,⟨d,.iri owlOnProperty,a⟩,
       ⟨d,.iri owlHasValue,f⟩,⟨c,.iri owlEquivalentClass,e⟩,⟨e,.iri owlOnProperty,b⟩,

@@ -23,7 +23,7 @@ private theorem lower {a b : Point}
 
 /-- Only these four colours can have multiple preimages. -/
 private def Avoids (m : Nat) : Prop :=
-  ∀ a : Point, ¬ Rel m a 14 ∧ ¬ Rel m a 41 ∧ ¬ Rel m a 46 ∧ ¬ Rel m a 61
+  ∀ a : Point, ¬ Rel m a 14 ∧ ¬ Rel m a 41 ∧ ¬ Rel m a 46 ∧ ¬ Rel m a 64
 
 private theorem Avoids.single {m : Nat} (h : Avoids m) (e : Rel m x y) : dup y = false := by
   obtain ⟨a,b,c,d⟩ := h x

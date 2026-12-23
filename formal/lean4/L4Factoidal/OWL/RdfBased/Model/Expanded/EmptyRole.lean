@@ -19,10 +19,10 @@ variable {M : Family}
 /-- Replace the range row of property 15 by the classes containing
 the empty property. The other rows retain their original values. -/
 def rangeMask : Nat :=
-  (lo 2 ^^^ (1 <<< (15 * 64 + 38))) |||
-    ((2^31 ||| 2^32 ||| 2^34 ||| 2^35 ||| 2^37 ||| 2^39) <<< (15 * 64))
+  (lo 2 ^^^ (1 <<< (15 * width + 38))) |||
+    ((2^31 ||| 2^32 ||| 2^34 ||| 2^35 ||| 2^37 ||| 2^39) <<< (15 * width))
 
-def linkMask : Nat := 1 <<< (30 * 64 + 24)
+def linkMask : Nat := 1 <<< (30 * width + 24)
 
 def fixedPart (p : Pred) : Nat :=
   if p = 2 then rangeMask else if p = 15 then linkMask else lo p
@@ -87,7 +87,7 @@ private theorem target_high {x y : U M} (h : target x y) :
     Rel (upperBound 21) (tag x) (tag y) := by
   cases x with
   | neg => exact (by unfold Rel; decide +kernel :
-      ∀ j : Point, Rel (upperBound 21) 61 j) (tag y)
+      ∀ j : Point, Rel (upperBound 21) 64 j) (tag y)
   | _ => exact large 21 _ _ (below_at (includes 21) _ h)
 
 private theorem target_low {x y : U M} (h : Rel (lo 21) (tag x) (tag y)) :

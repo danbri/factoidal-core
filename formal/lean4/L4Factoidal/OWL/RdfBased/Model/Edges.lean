@@ -35,7 +35,7 @@ theorem point_eq_prop (x : Node) (p : Pred) : point x = pp p ↔ x = prop p := b
       rw [embed,dif_pos h]
       exact point_eq_of_lt h
     · rw [if_neg lt] at v
-      have h : 55 ≤ (point x).val ∧ (point x).val < 61 := by omega
+      have h : 55 ≤ (point x).val ∧ (point x).val < 64 := by omega
       rw [embed,dif_neg (by omega),if_neg (by omega),if_neg (by omega),if_neg (by omega),
         dif_pos h.2]
       cases x <;> simp [point] at h ⊢ <;> omega
@@ -77,7 +77,7 @@ theorem ordinary {p : Pred} (h : p.val ≠ 11 ∧ p.val ≠ 12 ∧ (p.val < 20 �
   rintro (⟨rfl,_⟩ | ⟨rfl,_⟩ | ⟨rfl,_⟩ | ⟨rfl,_⟩) <;> revert h <;> decide
 
 theorem no_ground_links (p : Pred) (h : 20 ≤ p.val ∧ p.val ≤ 23) (y : Point) :
-    ¬ Rel (lo p) 61 y := by
+    ¬ Rel (lo p) 64 y := by
   unfold Rel
   revert y h p
   decide +kernel

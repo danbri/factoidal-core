@@ -7,11 +7,11 @@ import L4Factoidal.OWL.RdfBased.Model.BitRelation
 
 namespace L4Factoidal.OWL.RdfBased.Model
 
-abbrev Pred := Fin 31
+abbrev Pred := Fin 34
 abbrev Kind := Fin 20
 
-/-- The original properties use points 0–24. The additional six
-occupy the fixed points 55–60, leaving all class indices intact. -/
+/-- The original properties use points 0–24. The additional nine
+occupy the fixed points 55–63, leaving all class indices intact. -/
 def pp (p : Pred) : Point :=
   ⟨if p.val < 25 then p.val else p.val + 30,by split <;> omega⟩
 
@@ -72,33 +72,34 @@ theorem apart_iff {m n w : Nat} (fit : m >>> w = 0) :
       · exact (h i hi hm hn).elim
   · simp [outside fit (Nat.le_of_not_lt hi)]
 
-theorem below_mem {m n : Nat} (fit : m >>> 64 = 0) :
+theorem below_mem {m n : Nat} (fit : m >>> width = 0) :
     below m n = true ↔ ∀ x, Mem m x → Mem n x :=
   (below_iff fit).trans ⟨fun h x => h x.val x.isLt,fun h i hi => h ⟨i,hi⟩⟩
 
-theorem apart_mem {m n : Nat} (fit : m >>> 64 = 0) :
+theorem apart_mem {m n : Nat} (fit : m >>> width = 0) :
     apart m n = true ↔ ∀ x, Mem m x → Mem n x → False :=
   (apart_iff fit).trans ⟨fun h x => h x.val x.isLt,fun h i hi => h ⟨i,hi⟩⟩
 
 private theorem cells (P : Nat → Prop) :
-    (∀ i, i < 4096 → P i) ↔ ∀ x y : Point, P (x.val * 64 + y.val) := by
+    (∀ i, i < area → P i) ↔ ∀ x y : Point, P (x.val * width + y.val) := by
   constructor
-  · exact fun h x y => h _ (by omega)
+  · exact fun h x y => h _ (by unfold area width; omega)
   · intro h i hi
-    have hit := h ⟨i/64,by omega⟩ ⟨i%64,by omega⟩
-    change P (i/64 * 64 + i%64) at hit
-    rwa [show i/64 * 64 + i%64 = i by omega] at hit
+    unfold area width at hi
+    have hit := h ⟨i/width,by unfold width; omega⟩ ⟨i%width,by unfold width; omega⟩
+    change P (i/width * width + i%width) at hit
+    rwa [show i/width * width + i%width = i by unfold width; omega] at hit
 
-theorem below_rel {m n : Nat} (fit : m >>> 4096 = 0) :
+theorem below_rel {m n : Nat} (fit : m >>> area = 0) :
     below m n = true ↔ ∀ x y, Rel m x y → Rel n x y :=
   (below_iff fit).trans (cells _)
 
-theorem apart_rel {m n : Nat} (fit : m >>> 4096 = 0) :
+theorem apart_rel {m n : Nat} (fit : m >>> area = 0) :
     apart m n = true ↔ ∀ x y, Rel m x y → Rel n x y → False :=
   (apart_iff fit).trans (cells _)
 
 theorem row_iff (m : Nat) (x y : Point) :
-    Rel m x y ↔ Mem (m >>> (x.val * 64)) y := by simp [Rel,Mem]
+    Rel m x y ↔ Mem (m >>> (x.val * width)) y := by simp [Rel,Mem]
 
 #print axioms below_rel
 #print axioms apart_rel

@@ -13,7 +13,7 @@ variable {M : Family}
 
 set_option maxHeartbeats 1200000
 
-theorem fit (p : Pred) : fixedPart p >>> 4096 = 0 := by revert p; decide +kernel
+theorem fit (p : Pred) : fixedPart p >>> area = 0 := by revert p; decide +kernel
 
 private theorem check (p q : Pred) (h : varied p ∨ varied q) :
     (Rel (lo 3) (pp p) (pp q) ↔ below (fixedPart p) (fixedPart q) = true) ∧
@@ -89,7 +89,7 @@ private theorem no_inverse (p q : Property) (d : varied (index p))
     (inv : ∀ x y : U M, extension (property p) x y ↔ extension (property q) y x) : False := by
   have cert : ∀ i j : Pred, varied i →
       let eq := fun x y => Rel (fixedPart i) x y ↔ Rel (fixedPart j) y x
-      eq 60 29 → eq 63 62 → eq 30 24 → eq 44 24 → eq 59 63 → False := by
+      eq 60 29 → eq 66 65 → eq 30 24 → eq 44 24 → eq 59 66 → False := by
     unfold Rel
     decide +kernel
   have atPair (x y : Point) := (on_sample (M := M) p x y).symm.trans

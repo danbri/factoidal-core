@@ -109,7 +109,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * RdfBased.ExistentialWitness proves assignment extension for fresh
   unnamed successors. JointRange uses a single value embedding for
   intersecting datatype ranges. NominalLaws treats enumerated ranges
-  and disjoint unions. NominalWitnesses studies extra §8 hypotheses.
+  and disjoint unions. EnumerationProperties characterises the edges
+  of inverse-functional and symmetric properties on enumerated ranges
+  with self-loops. NominalWitnesses studies extra §8 hypotheses.
 * RdfBased.NegativeInfinity derives an infinite domain from the
   negative assertion and identity conditions alone.
 * RdfBased.InverseMaximum rules out a finite enumeration of a range
@@ -289,6 +291,7 @@ import L4Factoidal.OWL.RdfBased.ConsistencyReduction
 import L4Factoidal.OWL.RdfBased.ExistentialWitness
 import L4Factoidal.OWL.RdfBased.JointRange
 import L4Factoidal.OWL.RdfBased.NominalLaws
+import L4Factoidal.OWL.RdfBased.EnumerationProperties
 import L4Factoidal.OWL.RdfBased.NominalWitnesses
 import L4Factoidal.OWL.RdfBased.NegativeInfinity
 import L4Factoidal.OWL.RdfBased.InverseMaximum

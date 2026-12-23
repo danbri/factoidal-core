@@ -157,7 +157,7 @@ WebOnt-FunctionalProperty-002	ConsistencyTest	Proposed	joint	joint literal model
 WebOnt-FunctionalProperty-003	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DFunctionalProperty-2D003
 WebOnt-FunctionalProperty-004	ConsistencyTest	Proposed	joint	joint enumeration list model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DFunctionalProperty-2D004
 WebOnt-FunctionalProperty-005	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DFunctionalProperty-2D005
-WebOnt-I4.5-001	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.5-2D001
+WebOnt-I4.5-001	ConsistencyTest	Approved	joint	joint singleton model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.5-2D001
 WebOnt-I4.6-003	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D003
 WebOnt-I4.6-004	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D004
 WebOnt-I4.6-005	ConsistencyTest	Proposed	joint	joint literal model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D005
@@ -227,10 +227,10 @@ WebOnt-Restriction-004	ConsistencyTest	Approved	unknown	no evidence	http://owl.s
 WebOnt-Restriction-005	ConsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D005
 WebOnt-Restriction-006	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D006
 WebOnt-SymmetricProperty-001	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D001
-WebOnt-SymmetricProperty-002	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D002
+WebOnt-SymmetricProperty-002	ConsistencyTest	Approved	joint	joint singleton model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D002
 WebOnt-SymmetricProperty-003	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D003
 WebOnt-TransitiveProperty-001	ConsistencyTest	Proposed	joint	joint model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D001
-WebOnt-TransitiveProperty-002	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D002
+WebOnt-TransitiveProperty-002	ConsistencyTest	Approved	joint	joint singleton model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D002
 WebOnt-allValuesFrom-001	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D001
 WebOnt-allValuesFrom-002	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D002
 WebOnt-backwardCompatibleWith-001	ConsistencyTest	Proposed	joint	joint ontology links model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DbackwardCompatibleWith-2D001
@@ -611,10 +611,10 @@ WebOnt-Ontology-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://o
 WebOnt-Ontology-004	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D004
 WebOnt-Restriction-006	PositiveEntailmentTest	Proposed	disagreement	joint projected countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D006
 WebOnt-SymmetricProperty-001	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D001
-WebOnt-SymmetricProperty-002	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D002
+WebOnt-SymmetricProperty-002	PositiveEntailmentTest	Approved	disagreement	joint singleton countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D002
 WebOnt-SymmetricProperty-003	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D003
 WebOnt-TransitiveProperty-001	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D001
-WebOnt-TransitiveProperty-002	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D002
+WebOnt-TransitiveProperty-002	PositiveEntailmentTest	Approved	disagreement	joint singleton countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D002
 WebOnt-allValuesFrom-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D001
 WebOnt-cardinality-001	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D001
 WebOnt-cardinality-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D002

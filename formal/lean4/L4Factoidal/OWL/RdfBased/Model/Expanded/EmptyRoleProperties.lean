@@ -14,7 +14,7 @@ variable {M : Family} (lit : WfLiteral → U M)
 local notation "I" => model M lit
 local notation "J" => interp lit
 
-private def rowMask (p : Pred) (x : Point) := (lo p >>> (x.val * 64)) % 2^64
+private def rowMask (p : Pred) (x : Point) := (lo p >>> (x.val * width)) % 2^width
 
 private theorem empty_row {p : Pred} {x y : Point} (zero : rowMask p x = 0) :
     ¬ Rel (lo p) x y := by

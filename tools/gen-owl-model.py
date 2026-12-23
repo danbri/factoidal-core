@@ -13,13 +13,13 @@ from itertools import product
 
 pred = ("type domain range subp subc eqp eqc disP disC inv comp same diff all data "
         "restrictionLink disUnion uniqueData chain key src target val ass empty "
-        "first rest listInter listUnion listDisUnion listMembers").split()
+        "first rest listInter listUnion listDisUnion listMembers selfPair repeatRest selfLink").split()
 # The internal key List names the singleton {nil}. rdf:List is interpreted as Thing.
 kinds = "IC IP LV IDC Thing Empty DP Kind List F IF S A R I T N X U Real".split()
-# The six additional properties occupy the fixed points 55–60.
+# The nine additional properties occupy the fixed points 55–63.
 # Property masks use the dense index. Pairs in a mask use points.
-points = [*range(25), *range(55, 61)]
-assert len(pred) == len(points) == 31 and len(kinds) == 20
+points = [*range(25), *range(55, 64)]
+assert len(pred) == len(points) == 34 and len(kinds) == 20
 ix = dict(zip(pred, points)) | dict(zip(kinds, range(25, 45)))
 
 
@@ -31,7 +31,8 @@ def pairs(xs, ys):
     return set(product(xs, ys))
 
 
-IR = set(range(64))
+width = 67
+IR = set(range(width))
 IP = set(points)
 cells = set(range(34, 40))  # nonempty lists of repeated owl:Thing
 singleton = ix["T"]  # a one-element list containing owl:Nothing
@@ -136,6 +137,11 @@ def update(e, c):
         "listDisUnion": {(30, nil), (29, 39), (30, singleton), (29, mixed)},
         "listMembers": pairs({29}, {nil, 39, singleton, mixed}) | {(24, nil), (24, 32), (nil, 27)}
                        | pairs({nil}, distinct) | {(24, key_cell)},
+        # A separate interpretation can name these three properties.
+        # Repeating a cell is compatible with the finite list reading.
+        "selfPair": {(nil, nil)},
+        "repeatRest": {(25, 25), (25, 26), (26, 27), (27, nil)},
+        "selfLink": {(ix["List"], ix["selfPair"])},
         **links(set()),
     }
     return ({ix[n]: v for n, v in edges.items()}, {ix[n]: v for n, v in members.items()})
@@ -155,7 +161,7 @@ def mask(bits):
 
 
 def matrix(edges):
-    return mask(64 * x + y for x, y in edges)
+    return mask(width * x + y for x, y in edges)
 
 
 property_labels = [
@@ -171,6 +177,8 @@ property_labels = [
     'First of the collection cells', 'Rest of the collection cells',
     'Intersection of the class lists and empty group witness', 'Union of the class lists',
     'Disjoint union of class lists', 'Group witnesses for collections',
+    'Singleton self-inverse property', 'Rest allowing repeated entries',
+    'Restriction on the singleton property',
 ]
 class_labels = [
     'rdfs:Class', 'rdf:Property', 'rdfs:Literal', 'rdfs:Datatype', 'owl:Thing',
@@ -199,7 +207,7 @@ def emit(name, comment, masks, default="0"):
 
 if __name__ == "__main__":
     lo, classes = find()
-    hi = lo | {ix[k]: v for k, v in links({61, 62, 63}).items()}
+    hi = lo | {ix[k]: v for k, v in links({64, 65, 66}).items()}
     assert update(hi, classes) == (lo, classes)
     # For transitive properties even a path in the upper bound must
     # already close in the lower bound. The fixed link 26 → 56 keeps
@@ -210,13 +218,14 @@ if __name__ == "__main__":
 Finite data for a candidate model of OWL 2 RDF-Based Semantics, §5.
 https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/
 
-The 64 indices describe the following representatives.
+The 67 indices describe the following representatives.
   0–24   properties
  25–44   classes
     45   rdf:nil
  46–54   values in three groups of three
  55–60   properties with fixed assertion links
- 61–63   resources with variable assertion links
+ 61–63   singleton relation, collection and restriction witnesses
+ 64–66   resources with variable assertion links
 
 Rows 55 to 59 support respectively the pairs of links
 (source, target individual), (source, assertion property),
@@ -228,20 +237,20 @@ of these links unrestricted, point 25 also has source and both
 target links, and point 26 has one assertion-property link to 56. No
 fixed point has all the links for a negative assertion.
 
-Property indices 0–24 use their own points, and 25–30 use
-points 55–60. For a property p, bit 64 * x + y indicates the pair (x,y).
+Property indices 0–24 use their own points, and 25–33 use
+points 55–63. For a property p, bit width * x + y indicates the pair (x,y).
 For a class c, bit x indicates membership of x. All masks are
 zero outside their index ranges. These constants alone give
 neither a proof of the table conditions nor an interpretation
 of the infinite value spaces.
 -/
-import Init
+import L4Factoidal.OWL.RdfBased.Model.BitRelation
 
 namespace L4Factoidal.OWL.RdfBased.Model
 """)
-    emit('lower', 'Property extensions with no assertion links at 61–63.',
+    emit('lower', 'Property extensions with no assertion links at 64–66.',
          {p: matrix(lo[p]) for p in IP})
-    emit('upper', 'Allow every type-correct assertion link at 61–63.',
+    emit('upper', 'Allow every type-correct assertion link at 64–66.',
          {p: matrix(hi[p]) for p in IP if lo[p] != hi[p]}, 'lower p')
     emit('extension', 'Class extensions. N and Real have identical members.',
          {c: mask(classes[c]) for c in IC})
@@ -251,15 +260,16 @@ namespace L4Factoidal.OWL.RdfBased.Model
          {p: matrix(rev(hi[p])) for p in IP if lo[p] != hi[p]}, 'reversed p')
     emit('rows', 'All pairs (x,y) with x in the class. Each selected row is full.',
          {c: matrix(pairs(classes[c], IR)) for c in IC})
-    print("""/-- All pairs (x,y) with y in the class. Double the block of
-identical rows at each step, starting with one class mask. -/
+    print("""/-- All pairs (x,y) with y in the class. Double the number of
+rows up to 64, then append three rows. -/
 def cols (c : Nat) : Nat :=
   let a := extension c
-  let b := a ||| (a <<< 64)
-  let d := b ||| (b <<< 128)
-  let e := d ||| (d <<< 256)
-  let f := e ||| (e <<< 512)
-  let g := f ||| (f <<< 1024)
-  g ||| (g <<< 2048)
+  let b := a ||| (a <<< width)
+  let d := b ||| (b <<< (2 * width))
+  let e := d ||| (d <<< (4 * width))
+  let f := e ||| (e <<< (8 * width))
+  let g := f ||| (f <<< (16 * width))
+  let h := g ||| (g <<< (32 * width))
+  h ||| ((b ||| (a <<< (2 * width))) <<< (64 * width))
 
 end L4Factoidal.OWL.RdfBased.Model""")

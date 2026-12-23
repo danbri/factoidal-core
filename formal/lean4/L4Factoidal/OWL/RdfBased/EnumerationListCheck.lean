@@ -39,7 +39,7 @@ def basic : List Triple :=
 
 def facts : List Triple := basic ++ cells.flatMap fun p => cellFacts p.1 p.2
 
-private def prev (xs : List Triple) (ts : List Term) :=
+def prev (xs : List Triple) (ts : List Term) :=
   (xs.filter fun t => t.p == rdfRest && decide (t.o ∈ ts)).map (·.s.toTerm)
 
 private def aliases (xs : List Triple) : Term → WfIri :=
@@ -67,7 +67,7 @@ def check (xs : List Triple) : Bool :=
 
 variable {xs ys : List Triple}
 
-private theorem prev_congr (same : ∀ t, t ∈ xs ↔ t ∈ ys)
+theorem prev_congr (same : ∀ t, t ∈ xs ↔ t ∈ ys)
     {ts us : List Term} (eq : ∀ t, t ∈ ts ↔ t ∈ us) (x : Term) :
     x ∈ prev xs ts ↔ x ∈ prev ys us := by
   simp only [prev,List.mem_map,List.mem_filter,Bool.and_eq_true,decide_eq_true_eq,same,eq]

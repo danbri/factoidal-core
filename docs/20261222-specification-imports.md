@@ -1,6 +1,10 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **301 independent modules**.
+The current inventory has **302 independent modules**.
+[Properties of enumerated ranges](20261223-owl-singleton-models.md)
+characterise inverse-functional and symmetric relations under
+explicit self-edge hypotheses. The example models, proposed name
+assignments and tests of missing witnesses are separate clients.
 The [minimum cardinality laws](20261223-owl-minimum-cardinality.md)
 distinguish profile grammar from equivalence with existential
 restrictions. They also give a conditional lower bound for

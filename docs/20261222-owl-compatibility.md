@@ -7,8 +7,10 @@ the reduction does not create an additional catalogue result.
 The [Direct DL replay](20261222-owl-direct-coverage.md)
 matches 364 of 411 tasks on RDF/XML, 398 using at least one normative
 syntax and 390 using every normative syntax. The strict checks still
-fail. All 317 mapped Approved RDF/XML tasks match. There are 20
-unavailable normative RDF/XML tasks and one Extracredit disagreement.
+fail. All 317 mapped Approved RDF/XML tasks match. Across all statuses
+26 tasks have no normative RDF/XML. The mapping fragment excludes
+17 further premises and three goals. One Extracredit case,
+`WebOnt-description-logic-909`, disagrees.
 The [comparison of Table 5 readings](20261222-owl-mapping-readings.md)
 finds one premise where the sort of the first object matters. Under
 the broader reading the original graphs support both Approved
@@ -37,19 +39,19 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261223-owl-minimum-cardinality.md#results) matches
-**409 of 699 tasks**. Twenty positive entailment expectations have
+The [RDF-Based review](20261223-owl-singleton-models.md#results) matches
+**412 of 699 tasks**. Twenty-two positive entailment expectations have
 countermodels under the formalised conditions. Two expected
-inconsistencies have models. The other 268 tasks are unresolved.
-Of 500 Approved tasks, 293 match, twelve disagree and 195 are unresolved.
+inconsistencies have models. The other 263 tasks are unresolved.
+Of 500 Approved tasks, 296 match, fourteen disagree and 190 are unresolved.
 The [rules](20261222-owl-rdf-consequences.md) supply 119 entailments
 and 30 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
-adds 230 consistencies, nine negative entailments, ten inconsistencies
+adds 233 consistencies, nine negative entailments, ten inconsistencies
 and eleven positive entailments. Its parameters include external
 standards for XML, strings and IRIs.
 
-Of 130 positive matches, 129 also have a premise model in this
-replay, including 97 of the 98 Approved matches. All nine
+All 130 positive matches now have a premise model in this
+replay, including all 98 Approved matches. All nine
 negative matches also have an independently checked model of the
 non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
 [nested collections](20261222-owl-collection-models.md), a
@@ -57,12 +59,18 @@ non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
 [two changes of string value](20261223-owl-rdf-distinct-models.md#keys-and-strings),
 a [key on a proper subclass](20261223-owl-key-semantics.md#two-interpretations-used-by-the-checkers)
 and [two intersections with minima](20261223-owl-minimum-cardinality.md).
-The [strict RDF-Based audit](20261223-owl-minimum-cardinality.md#verification)
-finds matching answers with all required model evidence for **408 of
-699 tasks**, including 292 of the 500 Approved tasks. It fails while
+The [strict RDF-Based audit](20261223-owl-singleton-models.md#verification)
+finds matching answers with all required model evidence for **412 of
+699 tasks**, including 296 of the 500 Approved tasks. It fails while
 any obligation is outstanding. The separate review with substitute
 datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
+
+[Three enumeration cases](20261223-owl-singleton-models.md#reading-the-w3c-cases)
+add premise models. This completes the positive match for `WebOnt-I4.5-001`.
+The other two positive expectations have countermodels. The property
+characteristics follow, but the requested anonymous structures need
+extra existence hypotheses.
 
 The Approved test `WebOnt-unionOf-003` has a model with the specified
 enumerations and no reading of the required pair of classes. The
@@ -232,13 +240,14 @@ probe=.lake/build/bin/l4owl-probe
 
 ## Current proof priorities
 
-* Of the 409 RDF-Based matches, [one still needs a model](20261223-owl-minimum-cardinality.md#results).
-  The premise of `WebOnt-I4.5-001` combines a six-member enumeration,
-  an inverse property and an existential restriction.
+* Classify the 67 RDF-Based tasks without evidence on parsed
+  resource inputs. Keep the 157 non-resource input diagnoses,
+  26 missing normative RDF/XML inputs, twelve import contexts and
+  one premise parse failure separate.
 * Preserve RDF 2004 literal forms at the document boundary. The RDF
   1.1 projection can collapse plain and typed spellings. A theorem for
   one recovered reading cannot justify a result for every preimage.
-* Keep the 22 RDF-Based disagreements and the Direct DL disagreement
+* Keep the 24 RDF-Based disagreements and the Direct DL disagreement
   visible while reviewing the document readings and semantic
   assumptions. Additional comprehension, datatype laws and different
   mappings belong in separate comparisons.

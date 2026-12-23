@@ -23,18 +23,18 @@ variable {M : Family} (n : Numbers M)
 
 /-- The domain moves from the singleton containing rdf:nil to the
 class of all classes, since the only source is now owl:Thing. -/
-def domainMask := (lo 1 ^^^ (1 <<< (17 * 64 + 33))) ||| (1 <<< (17 * 64 + 25))
+def domainMask := (lo 1 ^^^ (1 <<< (17 * width + 33))) ||| (1 <<< (17 * width + 25))
 
 /-- The restriction uses identity in the maximum model and the
 universal property in the minimum model. Only identity contributes
 the additional functional and inverse-functional range types. -/
 def role (u : Bool) : Pred := if u then 13 else 11
 
-def rangeMask (u : Bool) := if u then lo 2 ||| ((2^41 ||| 2^44) <<< (17 * 64))
-  else lo 2 ||| ((2^34 ||| 2^35) <<< (15 * 64)) ||| ((2^41 ||| 2^44) <<< (17 * 64))
+def rangeMask (u : Bool) := if u then lo 2 ||| ((2^41 ||| 2^44) <<< (17 * width))
+  else lo 2 ||| ((2^34 ||| 2^35) <<< (15 * width)) ||| ((2^41 ||| 2^44) <<< (17 * width))
 
-def linkMask (u : Bool) : Nat := if u then 1 <<< (29 * 64 + 13) else 1 <<< (29 * 64 + 11)
-def maximumMask : Nat := 1 <<< (29 * 64 + 46)
+def linkMask (u : Bool) : Nat := if u then 1 <<< (29 * width + 13) else 1 <<< (29 * width + 11)
+def maximumMask : Nat := 1 <<< (29 * width + 46)
 
 def fixedPart (u : Bool) (p : Pred) : Nat :=
   if p = 1 then domainMask else if p = 2 then rangeMask u else
@@ -47,7 +47,7 @@ def high (u : Bool) (p : Pred) : Nat :=
   if p = 1 ∨ p = 2 ∨ p = 15 ∨ p = 17 then fixedPart u p else upperBound p
 
 def low (u : Bool) (p : Pred) : Nat :=
-  if p = 2 then rangeMask u ^^^ (1 <<< (17 * 64 + 41)) else
+  if p = 2 then rangeMask u ^^^ (1 <<< (17 * width + 41)) else
   if p = 17 then 0 else if varied p then fixedPart u p else lowerBound p
 
 /-- The two designated numbers suffice for the identity model.
@@ -134,7 +134,7 @@ theorem link (x y : U M) :
   have pair : ∀ u : Bool, ∀ i j : Point,
       Rel (linkMask u) i j ↔ i = cc 4 ∧ j = pp (role u) := by
     intro u i j
-    cases u <;> simp only [Rel,linkMask,Nat.shiftLeft_eq,Nat.one_mul,
+    cases u <;> simp only [Rel,width,linkMask,Nat.shiftLeft_eq,Nat.one_mul,
       Nat.testBit_two_pow,decide_eq_true_eq,Fin.ext_iff,role,Bool.false_eq_true,
       if_false,if_true,show (cc 4).val = 29 from rfl,show (pp 11).val = 11 from rfl,
       show (pp 13).val = 13 from rfl] <;> omega
@@ -176,10 +176,10 @@ private theorem tHigh (d : Bool) {x y : U M} (h : target n d x y) :
     rw [target] at h
     cases d
     · exact (by unfold Rel; decide +kernel :
-        ∀ j : Point, Rel (upperBound 21) 61 j) (tag y)
+        ∀ j : Point, Rel (upperBound 21) 64 j) (tag y)
     · obtain ⟨_,rfl,cond,_⟩ := h
       exact (by unfold Rel Mem; decide +kernel :
-        ∀ j : Point, Mem (ext 2) j → Rel (upperBound 22) 61 j) _ (cond rfl).2
+        ∀ j : Point, Mem (ext 2) j → Rel (upperBound 22) 64 j) _ (cond rfl).2
   | _ => exact large _ _ _ (below_at (includes _) _ h)
 
 private theorem tLow (d : Bool) {x y : U M}
@@ -189,7 +189,7 @@ private theorem tLow (d : Bool) {x y : U M}
   | _ => exact h
 
 private theorem pair (i j : Point) : Rel maximumMask i j ↔ i = 29 ∧ j = 46 := by
-  simp only [Rel,maximumMask,Nat.shiftLeft_eq,Nat.one_mul,Nat.testBit_two_pow,
+  simp only [Rel,width,maximumMask,Nat.shiftLeft_eq,Nat.one_mul,Nat.testBit_two_pow,
     decide_eq_true_eq,Fin.ext_iff,show (29 : Point).val = 29 from rfl,
     show (46 : Point).val = 46 from rfl]
   omega
@@ -238,7 +238,8 @@ theorem lower {q : Property} {x y : U M} (notFacet : index q ≠ 14)
         have no : ¬ (i = 17 ∧ j = 41) := by
           rintro ⟨rfl,rfl⟩
           exact (by cases u <;> unfold Rel <;> decide +kernel : ¬ Rel (low u 2) 17 41) hit
-        have ne : 17 * 64 + 41 ≠ i.val * 64 + j.val := by
+        have ne : 17 * width + 41 ≠ i.val * width + j.val := by
+          unfold width
           simp only [Fin.ext_iff,show (17 : Point).val = 17 from rfl,
             show (41 : Point).val = 41 from rfl] at no
           omega

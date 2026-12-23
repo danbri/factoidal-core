@@ -1,5 +1,5 @@
 /-
-Resource domain for an expansion of the 64-point sample. The sample
+Resource domain for an expansion of the 67-point sample. The sample
 is retained as an induced substructure. Its three groups of literal
 representatives stay anonymous. Every new datatype can have any
 extension with at least two distinct members. In particular we do
@@ -34,7 +34,7 @@ def tag : U M → Point
   | .value _ => 46
   | .dt _ => 41
   | .facet _ => 14
-  | .neg .. => 61
+  | .neg .. => 64
 
 def prop (p : Pred) : U M := .base (pp p)
 def cls (c : Kind) : U M := .base (cc c)

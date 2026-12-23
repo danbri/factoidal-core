@@ -1,15 +1,20 @@
 /-
 The finite relation used to check the class and property summaries.
-The two coordinates have six bits each. Bits above index 4095 are
-outside the relation.
+The square is stored in row-major order. Its size is local to the
+model certificate, independent of the OWL resource domain.
 -/
 import Init
 
 namespace L4Factoidal.OWL.RdfBased.Model
 
-abbrev Point := Fin 64
+/-- 46 fixed resources, nine value representatives, nine further
+property names and three representatives for assertion witnesses. -/
+abbrev width : Nat := 67
+abbrev area : Nat := width * width
+-- Expose the numeral to omega when reasoning about point bounds.
+abbrev Point := Fin 67
 
 def Rel (m : Nat) (x y : Point) : Prop :=
-  m.testBit (x.val * 64 + y.val) = true
+  m.testBit (x.val * width + y.val) = true
 
 end L4Factoidal.OWL.RdfBased.Model

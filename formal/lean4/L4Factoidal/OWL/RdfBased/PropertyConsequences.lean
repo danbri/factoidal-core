@@ -1,5 +1,5 @@
 /-
-OWL 2 RDF-Based Semantics (2012), Tables 5.4, 5.6, 5.8, 5.9, 5.11 and 5.13.
+OWL 2 RDF-Based Semantics (2012), Tables 5.2, 5.4, 5.6, 5.8–5.9 and 5.11–5.13.
 https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/
 
 Consequences for arbitrary interpretations. All variables range over
@@ -20,6 +20,45 @@ Both directions require property membership of both operands. -/
 theorem singleton_iff (h : SemanticTables i p) {s q r : i.idom} (seq : SeqIs i s [q]) :
     i.iext (i.iIri owlPropertyChainAxiom) r s ↔ i.iext (i.iIri rdfsSubPropertyOf) q r :=
   SingletonProperty.chain_iff h.relations h.properties seq r
+
+/-- An existential restriction on an inverse property describes
+exactly the range of the original property. The named class and
+the restriction may be different resources. -/
+theorem inverse_some (h : SemanticTables i p) {c r q t : i.idom}
+    (eq : i.iext (i.iIri owlEquivalentClass) c r)
+    (someV : i.iext (i.iIri owlSomeValuesFrom) r (i.iIri owlThing))
+    (onP : i.iext (i.iIri owlOnProperty) r q)
+    (inv : i.iext (i.iIri owlInverseOf) q t) (x : i.idom) :
+    icext i x c ↔ ∃ y, i.iext t y x := by
+  have converse := ((h.properties.inverse q t).mp inv).2.2
+  rw [((h.relations.equivalentClass c r).mp eq).2.2 x,
+    h.restrictions.someValues _ _ _ someV onP x]
+  constructor
+  · rintro ⟨y,edge,_⟩
+    exact ⟨y,(converse x y).mp edge⟩
+  · rintro ⟨y,edge⟩
+    exact ⟨y,(converse x y).mpr edge,h.vocabulary.classes.thing.2 y⟩
+
+/-- Table 5.8 allows any class containing all the targets as a range.
+When the exact range is represented by this restriction, every such
+upper bound is captured by a subclass edge and conversely. -/
+theorem inverse_some_range (h : SemanticTables i p) {c r q t : i.idom}
+    (eq : i.iext (i.iIri owlEquivalentClass) c r)
+    (someV : i.iext (i.iIri owlSomeValuesFrom) r (i.iIri owlThing))
+    (onP : i.iext (i.iIri owlOnProperty) r q)
+    (inv : i.iext (i.iIri owlInverseOf) q t) (d : i.idom) :
+    i.iext (i.iIri rdfsRange) t d ↔ i.iext (i.iIri rdfsSubClassOf) c d := by
+  have exactly := inverse_some h eq someV onP inv
+  rw [h.relations.range,h.relations.subClassOf]
+  constructor
+  · rintro ⟨_,hd,bound⟩
+    refine ⟨((h.relations.equivalentClass _ _).mp eq).1,hd,?_⟩
+    intro x hx
+    obtain ⟨y,edge⟩ := (exactly x).mp hx
+    exact bound y x edge
+  · rintro ⟨_,hd,sub⟩
+    exact ⟨((h.properties.inverse _ _).mp inv).2.1,hd,
+      fun y x edge => sub x ((exactly x).mpr ⟨y,edge⟩)⟩
 
 /-- A functional property whose domain is equivalent to its has-value
 restriction has the graph of a constant function on that domain. -/
@@ -79,6 +118,8 @@ theorem no_self_complement (h : SemanticTables i p) {c r t : i.idom}
 
 #print axioms no_self_complement
 #print axioms singleton_iff
+#print axioms inverse_some
+#print axioms inverse_some_range
 #print axioms constant_graph
 #print axioms functional_sources
 #print axioms inverse_functional_targets

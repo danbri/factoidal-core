@@ -43,7 +43,7 @@ additional conditions on general OWL interpretations. In particular
    needed for the converse of the empty key condition in Table 5.14.
    An empty key identifies all instances of its class.
 2. [Resources](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/Expanded/Resources.lean)
-   retains 64 representatives from the earlier [infinite model](20261222-owl-rdf-infinite-model.md).
+   uses the 67 representatives from the earlier [infinite model](20261222-owl-rdf-infinite-model.md).
    It adds datatype entities, literal values, distinct facet properties
    and inductively generated negative assertions of any finite depth.
    [Values](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/Expanded/Values.lean)

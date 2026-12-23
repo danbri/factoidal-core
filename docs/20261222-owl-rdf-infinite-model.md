@@ -56,7 +56,7 @@ none of them. The proof uses three ideas.
   edge it would deny. Its source is a strict subterm. This works even
   when assertions about assertion resources require further witnesses.
 * [Projection](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/Projection.lean)
-  proves that the lower relation is exact on a 64-point sample.
+  proves that the lower relation is exact on a 67-point sample after the [extension for enumerations](20261223-owl-singleton-models.md).
   On the full universe, pairs lie between lower and upper bounds.
   Within each variable block three representatives suffice to preserve
   the equality pattern of the three resources used in a transitivity

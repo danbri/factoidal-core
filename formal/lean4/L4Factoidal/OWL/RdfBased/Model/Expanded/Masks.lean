@@ -12,7 +12,7 @@ import L4Factoidal.OWL.RdfBased.Model.TableEdges
 namespace L4Factoidal.OWL.RdfBased.Model.Expanded
 
 /-- The four points which can have more than one preimage. -/
-def dup (i : Point) : Bool := decide (i = 14 ∨ i = 41 ∨ i = 46 ∨ i = 61)
+def dup (i : Point) : Bool := decide (i = 14 ∨ i = 41 ∨ i = 46 ∨ i = 64)
 
 /-- Entries of the sample which need not hold between arbitrary
 preimages. These concern identity, typing, inclusion and equivalence. -/
@@ -23,10 +23,10 @@ def Removed (p : Pred) (x y : Point) : Prop :=
   ((p = 4 ∨ p = 6) ∧ (x = 41 ∨ x = 44) ∧ y = 41) ∨
   (p = 6 ∧ x = 41 ∧ y = 44)
 
-private def cell (x y : Point) : Nat := 2 ^ (x.val * 64 + y.val)
+private def cell (x y : Point) : Nat := 2 ^ (x.val * width + y.val)
 
 private def diag : Nat :=
-  cell 14 14 ||| (cell 41 41 ||| (cell 46 46 ||| cell 61 61))
+  cell 14 14 ||| (cell 41 41 ||| (cell 46 46 ||| cell 64 64))
 
 private def whenTrue (a : Prop) [Decidable a] (mask : Nat) := if a then mask else 0
 
@@ -44,6 +44,7 @@ def upperBound (p : Pred) : Nat :=
 
 private theorem cell_iff (a b x y : Point) : Rel (cell a b) x y ↔ x = a ∧ y = b := by
   simp only [Rel, cell, Nat.testBit_two_pow, decide_eq_true_eq, Fin.ext_iff]
+  unfold width
   omega
 
 private theorem union_iff (m n : Nat) (x y : Point) :
@@ -70,8 +71,8 @@ theorem cut (p : Pred) (x y : Point) :
   rw [← removed_iff]
   unfold lowerBound Rel
   rw [Nat.testBit_and, Nat.testBit_xor]
-  cases (lo p).testBit (x.val * 64 + y.val) <;>
-    cases (removedMask p).testBit (x.val * 64 + y.val) <;> decide
+  cases (lo p).testBit (x.val * width + y.val) <;>
+    cases (removedMask p).testBit (x.val * width + y.val) <;> decide
 
 theorem added (p : Pred) (x y : Point) :
     Rel (upperBound p) x y ↔ Rel (hi p) x y ∨

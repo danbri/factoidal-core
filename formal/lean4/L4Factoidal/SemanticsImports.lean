@@ -170,6 +170,7 @@ run_cmd do
     `L4Factoidal.OWL.RdfBased.ExistentialWitness,
     `L4Factoidal.OWL.RdfBased.JointRange,
     `L4Factoidal.OWL.RdfBased.NominalLaws,
+    `L4Factoidal.OWL.RdfBased.EnumerationProperties,
     `L4Factoidal.OWL.RdfBased.NominalWitnesses,
     `L4Factoidal.OWL.RdfBased.NegativeInfinity,
     `L4Factoidal.OWL.RdfBased.InverseMaximum,

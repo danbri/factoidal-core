@@ -489,7 +489,8 @@ JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint 
                          'joint empty property model', 'joint additional model', 'joint restriction model',
                          'joint class list model', 'joint open list model', 'joint ontology links model',
                          'joint property list model', 'joint mixed list model', 'joint enumeration list model',
-                         'joint empty restriction model', 'joint distinct list model'}
+                         'joint empty restriction model', 'joint distinct list model',
+                         'joint singleton model'}
 JOINT_WITH_GOAL_MODEL = {'joint distinct classes', 'joint collection countermodel',
                          'joint mixed list countermodel', 'joint literal alias countermodel',
                          'joint scoped key countermodel', 'joint minimum countermodel'}
@@ -536,7 +537,8 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
         allowed['ConsistencyTest'] = JOINT_RESOURCE_MODELS | JOINT_PROJECTED_MODELS
         allowed['NegativeEntailmentTest'].update(
             {'joint restriction countermodel', 'joint functionality countermodel',
-             'joint complement countermodel', 'joint missing union countermodel'} |
+             'joint complement countermodel', 'joint missing union countermodel',
+             'joint singleton countermodel'} |
             JOINT_WITH_GOAL_MODEL | JOINT_PROJECTED_COUNTERS)
         allowed['InconsistencyTest'] = JOINT_PROJECTED_CLASHES
         allowed['PositiveEntailmentTest'] = JOINT_PROJECTED_ENTAILMENTS | {'joint range'}

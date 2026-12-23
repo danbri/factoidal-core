@@ -16,6 +16,7 @@ variable {M : Family}
 def enumerated : WfIri := ⟨"urn:factoidal:singleton-nil",rfl⟩
 
 /-- Auxiliary names used only when constructing model witnesses. -/
+def singletonRole : WfIri := ⟨"urn:factoidal:singleton-role",rfl⟩
 def dataKeyProperty : WfIri := ⟨"urn:factoidal:data-key-property",rfl⟩
 def dataKeyCell : WfIri := ⟨"urn:factoidal:data-key-cell",rfl⟩
 
@@ -25,6 +26,7 @@ private def choice (u : WfIri) : Option Point :=
   let bs := u.val.toByteArray.data.toList
   if bs[43]? == some 95 then none else
   if bs[0]? == some 117 then
+    if u == singletonRole then some (pp 31) else
     if u == enumerated then some (cc 8) else
     if u == dataKeyProperty then some (pp 17) else
     if u == dataKeyCell then some (cc 17) else none
@@ -59,6 +61,7 @@ theorem unionName : denote (M := M) owlUnionOf = prop 28 := rfl
 theorem disjointName : denote (M := M) owlDisjointUnionOf = prop 29 := rfl
 theorem membersName : denote (M := M) owlMembers = prop 30 := rfl
 theorem distinctName : denote (M := M) owlDistinctMembers = prop 30 := rfl
+theorem roleName : denote (M := M) singletonRole = prop 31 := rfl
 theorem singletonName : denote (M := M) enumerated = cls 8 := rfl
 theorem dataPropertyName : denote (M := M) dataKeyProperty = prop 17 := rfl
 theorem dataCellName : denote (M := M) dataKeyCell = cls 17 := rfl

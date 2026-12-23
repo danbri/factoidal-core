@@ -271,17 +271,17 @@ class RdfJointCatalogue(unittest.TestCase):
         report = audit['reconcile_rdf_combined'](self.census, self.rules, reversed_rows)
         self.assertEqual(report['errors'], [])
         self.assertEqual(report['rdfCombined'], dict(
-            all=dict(total=699, rules=149, joint=260, intersection=0, matches=409,
-                     disagreements=22, unknown=268),
-            approved=dict(total=500, rules=118, joint=175, intersection=0, matches=293,
-                          disagreements=12, unknown=195)))
+            all=dict(total=699, rules=149, joint=263, intersection=0, matches=412,
+                     disagreements=24, unknown=263),
+            approved=dict(total=500, rules=118, joint=178, intersection=0, matches=296,
+                          disagreements=14, unknown=190)))
         self.assertEqual(report['rdfObligations'], dict(
-            all=dict(covered=408, unpaired=1, outstanding=291),
-            approved=dict(covered=292, unpaired=1, outstanding=208)))
+            all=dict(covered=412, unpaired=0, outstanding=287),
+            approved=dict(covered=296, unpaired=0, outstanding=204)))
         self.assertEqual(report['rules']['rdfOutcomes']['correct'], 149)
         self.assertEqual(report['rdfPositive'], dict(
-            all=dict(matches=130, withPremiseModel=129, unpaired=1),
-            approved=dict(matches=98, withPremiseModel=97, unpaired=1)))
+            all=dict(matches=130, withPremiseModel=130, unpaired=0),
+            approved=dict(matches=98, withPremiseModel=98, unpaired=0)))
         self.assertEqual(report['rdfNegative'], dict(
             all=dict(matches=9, withConclusionModel=9, unpaired=0),
             approved=dict(matches=3, withConclusionModel=3, unpaired=0)))
@@ -294,7 +294,7 @@ class RdfJointCatalogue(unittest.TestCase):
         self.assertEqual(report['joint']['rdfEvidence']['joint countermodel'], 3)
         self.assertEqual(report['joint']['rdfEvidence']['joint projected countermodel'], 1)
         self.assertEqual(report['rdfUnresolved'], {
-            'non-resource term': 157, 'no evidence': 72, 'no normative RDF/XML': 26,
+            'non-resource term': 157, 'no evidence': 67, 'no normative RDF/XML': 26,
             'import context': 12, 'premise parse': 1,
         })
         self.assertEqual(sum(report['rdfUnresolved'].values()), report['rdfCombined']['all']['unknown'])
@@ -307,14 +307,74 @@ class RdfJointCatalogue(unittest.TestCase):
         self.assertEqual(len({(row['iri'], row['type']) for row in rows}), len(rows))
         self.assertEqual(sum(row['status'] == 'Approved' for row in rows),
                          report['rdfObligations']['approved']['unpaired'])
-        self.assertEqual([(row['id'], row['role']) for row in rows], [('WebOnt-I4.5-001', 'premise')])
-        for row in rows:
-            self.assertEqual(row['role'], 'premise' if row['type'] == 'PositiveEntailmentTest'
-                             else 'non-conclusion')
-            self.assertNotIn(row['answerEvidence'], {'no evidence', 'non-resource term'})
+        self.assertEqual(rows, [])
+        # Withdraw only the model. The existing implication must
+        # survive, and the premise obligation must become visible.
         lines = self.joint.splitlines()
+        old, = [line for line in lines if line.startswith('WebOnt-I4.5-001\tConsistencyTest\t')]
+        self.assertIn('\tjoint\tjoint singleton model\t', old)
+        altered = old.replace('\tjoint\tjoint singleton model\t', '\tunknown\tno evidence\t')
+        partial = self.joint.replace(old, altered)
+        prior = combine(self.census, self.rules, partial)
+        self.assertFalse(prior['errors'])
+        unit, = prior['rdfMissingModels']
+        self.assertEqual((unit['id'], unit['role'], unit['type'], unit['answerEvidence']),
+                         ('WebOnt-I4.5-001', 'premise', 'PositiveEntailmentTest', 'implication'))
+        for scope in ('all', 'approved'):
+            self.assertEqual(prior['rdfPositive'][scope]['matches'], report['rdfPositive'][scope]['matches'])
+            self.assertEqual(prior['rdfObligations'][scope]['covered'] + 2,
+                             report['rdfObligations'][scope]['covered'])
+        lines = partial.splitlines()
         reordered = '\n'.join([lines[0], *reversed(lines[1:])])
-        self.assertEqual(rows, combine(self.census, self.rules, reordered)['rdfMissingModels'])
+        self.assertEqual([unit], combine(self.census, self.rules, reordered)['rdfMissingModels'])
+
+    def test_singleton_countermodels(self):
+        table = {(u['id'], u['type']): (u['outcome'], u['evidence'])
+                 for u in csv.DictReader(io.StringIO(self.joint), delimiter='\t')}
+        for name in ('WebOnt-SymmetricProperty-002', 'WebOnt-TransitiveProperty-002'):
+            with self.subTest(name=name):
+                self.assertEqual(table[name, 'ConsistencyTest'], ('joint', 'joint singleton model'))
+                self.assertEqual(table[name, 'PositiveEntailmentTest'],
+                                 ('disagreement', 'joint singleton countermodel'))
+
+    def test_singleton_documents(self):
+        # Compare the XML constructs with the graph examples. The
+        # Direct results are independent of the RDF-Based witnesses.
+        rdf, test = audit['R'], audit['T']
+        owl = '{http://www.w3.org/2002/07/owl#}'
+        records = {x.get(rdf + 'about'): x
+                   for x in ET.parse(audit['DEFAULT'] / 'all.rdf').getroot()}
+        with (self.folder / 'owl-direct-witness-baseline.tsv').open(encoding='utf-8') as f:
+            direct = {(r['iri'], r['type']): r['outcome'] for r in csv.DictReader(f, delimiter='\t')}
+        models = [r for r in csv.DictReader(io.StringIO(self.joint), delimiter='\t')
+                  if r['evidence'] == 'joint singleton model']
+        self.assertEqual({r['id'] for r in models}, {'WebOnt-I4.5-001', 'WebOnt-SymmetricProperty-002',
+                                                     'WebOnt-TransitiveProperty-002'})
+        for row in models:
+            iri = row['iri']
+            case = self.census['cases'][iri]
+            self.assertEqual(row['status'], 'Approved')
+            self.assertIn('DL', case['species'])
+            self.assertEqual(set(case['semantics']), {'DIRECT', 'RDF-BASED'})
+            for task in ('ConsistencyTest', 'PositiveEntailmentTest'):
+                self.assertEqual(direct[iri, task], 'correct')
+            src = ET.fromstring(records[iri].findtext(test + 'rdfXmlPremiseOntology'))
+            dst = ET.fromstring(records[iri].findtext(test + 'rdfXmlConclusionOntology'))
+            members, = src.iter(owl + 'oneOf')
+            self.assertEqual(members.get(rdf + 'parseType'), 'Collection')
+            count = 6 if row['id'] == 'WebOnt-I4.5-001' else 2
+            self.assertEqual(len(members), count)
+            self.assertEqual(len({m.attrib[rdf + 'ID'] for m in members}), count)
+            if count == 6:
+                for tag in ('onProperty', 'inverseOf', 'someValuesFrom'):
+                    self.assertIsNotNone(src.find('.//' + owl + tag))
+            elif row['id'] == 'WebOnt-SymmetricProperty-002':
+                goal, = dst.iter(owl + 'oneOf')
+                self.assertEqual(len(goal), 3)
+                self.assertTrue(goal[2].attrib[rdf + 'about'].endswith('#c'))
+            else:
+                self.assertIsNone(src.find('.//' + owl + 'onProperty'))
+                self.assertIsNotNone(dst.find('.//' + owl + 'onProperty'))
 
     def test_minimum_model_obligations(self):
         combine = audit['reconcile_rdf_combined']
@@ -435,7 +495,7 @@ class RdfJointCatalogue(unittest.TestCase):
         self.assertIn('DL', case['species'])
         self.assertEqual(set(case['semantics']), {'DIRECT', 'RDF-BASED'})
         missing = audit['reconcile_rdf_combined'](self.census, self.rules, self.joint)['rdfMissingModels']
-        self.assertEqual({u['id'] for u in missing if u['role'] == 'premise'}, {'WebOnt-I4.5-001'})
+        self.assertFalse([u for u in missing if u['role'] == 'premise'])
 
     def test_projected_negative_requires_separate_model(self):
         combine = audit['reconcile_rdf_combined']
@@ -579,6 +639,7 @@ class RdfJointCatalogue(unittest.TestCase):
             'joint ontology links model': 3, 'joint complement countermodel': 1,
             'joint open list model': 2, 'joint functionality countermodel': 2,
             'joint mixed list model': 1, 'joint mixed list countermodel': 2,
+            'joint singleton model': 3, 'joint singleton countermodel': 2,
             'joint enumeration list model': 9, 'joint missing union countermodel': 1,
             'joint property list model': 6, 'joint empty restriction model': 2,
             'joint projected restriction countermodel': 6, 'joint restriction countermodel': 2,
@@ -787,7 +848,8 @@ class RdfJointCatalogue(unittest.TestCase):
                              + evidence['unpaired'])
             self.assertEqual(evidence['unpaired'], report['rdfPositive'][scope]['unpaired']
                              + report['rdfNegative'][scope]['unpaired'])
-            self.assertGreater(evidence['unpaired'], 0)
+            self.assertEqual(evidence['unpaired'], 0)
+            self.assertGreater(evidence['outstanding'], 0)
 
     def test_joint_command_line(self):
         command = [sys.executable, '-B', str(Path(__file__).with_name('owl-catalogue-audit.py')),
@@ -803,10 +865,10 @@ class RdfJointCatalogue(unittest.TestCase):
                 if '--json' in args:
                     report = json.loads(proc.stdout)
                     self.assertTrue(report['jointMap'])
-                    self.assertEqual(report['rdfOutcomes'], dict(joint=260, disagreement=22, unknown=417))
+                    self.assertEqual(report['rdfOutcomes'], dict(joint=263, disagreement=24, unknown=412))
                 elif code == 0:
-                    self.assertIn('409 distinct matches, 22 disagreements, 268 unknown', proc.stdout)
-                    self.assertIn('293 distinct matches, 12 disagreements, 195 unknown', proc.stdout)
+                    self.assertIn('412 distinct matches, 24 disagreements, 263 unknown', proc.stdout)
+                    self.assertIn('296 distinct matches, 14 disagreements, 190 unknown', proc.stdout)
                     self.assertIn('Approved WebOnt-I5.5-005 PositiveEntailmentTest', proc.stdout)
 
 

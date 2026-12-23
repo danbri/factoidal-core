@@ -1,6 +1,6 @@
 /-
 Projection lemmas for the finite masks in Model.Matrix. Each relation
-uses one 64-bit block per source. The closed computations below inspect
+uses one 67-bit block per source. The closed computations below inspect
 the supplied data. No finite enumeration of the OWL universe is assumed.
 -/
 import L4Factoidal.OWL.RdfBased.Model.Matrix
@@ -9,7 +9,7 @@ import L4Factoidal.OWL.RdfBased.Model.Masks
 namespace L4Factoidal.OWL.RdfBased.Model
 
 private def block (m : Nat) (x : Point) : Nat :=
-  (m >>> (x.val * 64)) % 2 ^ 64
+  (m >>> (x.val * width)) % 2 ^ width
 
 private theorem block_iff (m : Nat) (x y : Point) : Rel m x y ↔ Mem (block m x) y := by
   unfold Rel Mem block
@@ -17,7 +17,7 @@ private theorem block_iff (m : Nat) (x y : Point) : Rel m x y ↔ Mem (block m x
 
 private theorem row_blocks : ∀ c : Kind, ∀ x : Point,
     block (rows (cc c).val) x =
-      if (extension (cc c).val).testBit x.val then 2 ^ 64 - 1 else 0 := by
+      if (extension (cc c).val).testBit x.val then 2 ^ width - 1 else 0 := by
   decide +kernel
 
 theorem rows_iff (c : Kind) (x y : Point) :
@@ -38,7 +38,7 @@ theorem cols_iff (c : Kind) (x y : Point) :
   rw [block_iff,col_blocks]
 
 private theorem type_bits : ∀ c : Kind, ∀ x : Point,
-    (lower 0).testBit (x.val * 64 + (cc c).val) = (extension (cc c).val).testBit x.val := by
+    (lower 0).testBit (x.val * width + (cc c).val) = (extension (cc c).val).testBit x.val := by
   decide +kernel
 
 theorem type_iff (x y : Point) :
@@ -65,7 +65,7 @@ theorem diag_iff (x y : Point) : Rel (lower 11) x y ↔ x = y := by
   simp [Mem,Nat.testBit_two_pow,Fin.ext_iff]
 
 theorem top_iff (x y : Point) : Rel (lower 13) x y := by
-  have bits : ∀ z : Point, block (lower 13) z = 2 ^ 64 - 1 := by decide +kernel
+  have bits : ∀ z : Point, block (lower 13) z = 2 ^ width - 1 := by decide +kernel
   rw [block_iff,bits]
   unfold Mem
   rw [Nat.testBit_two_pow_sub_one]
@@ -77,7 +77,7 @@ theorem diff_iff (x y : Point) : Rel (lower 12) x y ↔ x ≠ y := by
   rw [Ne,← diag_iff]
   unfold Rel at *
   rw [neg,Nat.testBit_xor,top]
-  cases (lower 11).testBit (x.val * 64 + y.val) <;> decide
+  cases (lower 11).testBit (x.val * width + y.val) <;> decide
 
 theorem data_iff (x y : Point) : Rel (lower 14) x y ↔ Mem (extension 27) y := by
   have data : lower 14 = cols (cc 2).val := by decide +kernel
