@@ -1,0 +1,13 @@
+id	type	status	rootOnly	withSupport	iri
+WebOnt-imports-001	ConsistencyTest	Proposed	unknown	unknown	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D001
+WebOnt-imports-002	ConsistencyTest	Proposed	unknown	unknown	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D002
+WebOnt-imports-003	ConsistencyTest	Proposed	unknown	unknown	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D003
+WebOnt-imports-011	ConsistencyTest	Approved	consistent	consistent	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D011
+WebOnt-miscellaneous-001	ConsistencyTest	Approved	unknown	unknown	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D001
+WebOnt-miscellaneous-002	ConsistencyTest	Approved	unknown	unknown	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D002
+WebOnt-miscellaneous-011	ConsistencyTest	Extracredit	unknown	unknown	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D011
+WebOnt-imports-001	PositiveEntailmentTest	Proposed	unknown	unknown	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D001
+WebOnt-imports-003	PositiveEntailmentTest	Proposed	unknown	unknown	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D003
+WebOnt-imports-011	PositiveEntailmentTest	Approved	non-entailment	entailment	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D011
+WebOnt-miscellaneous-011	PositiveEntailmentTest	Extracredit	unknown	unknown	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D011
+WebOnt-imports-002	NegativeEntailmentTest	Proposed	unknown	unknown	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D002

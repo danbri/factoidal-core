@@ -118,7 +118,12 @@ one Approved negative answer to those initial counts. The totals are
 now **101/122** and **84/98 Approved**, with five disagreements,
 16 unknowns overall and nine Approved unknowns. The joint-map proofs
 now supply models for 55 of the 58 Approved consistency or negative answers. One of the 83 Approved matches required the original
-plain literal forms. The five disagreements are conditional countermodels
+plain literal forms. The [separate import comparison](20261223-owl-imports-and-complements.md)
+supplies a model and a positive entailment under an explicit two-graph
+premise. These two additional answers give **103/122** and **86/98
+Approved** under that choice.
+
+The five disagreements are conditional countermodels
 to expected positive entailments. Two require complement resources
 (`DisjointClasses-001` and `-003`), two require lists
 (`New-Feature-DisjointObjectProperties-002` and `WebOnt-I5.5-005`)

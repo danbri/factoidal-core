@@ -222,6 +222,8 @@ targets=(
   L4Factoidal.OWL.ToolConformanceTests
   L4Factoidal.OWL.RLFirstOrderTests
   L4Factoidal.OWL.RdfBased.IntegerRangeCounterTests
+  L4Factoidal.OWL.RdfBased.QualifiedComplementTests
+  L4Factoidal.OWL.RdfBased.ImportExampleTests
   L4Factoidal.OWL.CheckerContractTests
   L4Factoidal.OWL.SuccessorCheckTests
   L4Factoidal.OWL.FiniteVerificationTests
@@ -492,6 +494,19 @@ grep $'^ROW\t' <<<"$rdf_joint" | cut -f2- |
 python3 ../../tools/owl-catalogue-audit.py \
   --rdf-rule-table ../../docs/test-results/owl-rdf-rule-transfer.tsv \
   --rdf-joint-table ../../docs/test-results/owl-rdf-joint-models.tsv
+
+# A root document with owl:imports and a collection with a supplied
+# graph have separate answers. Check the exact exclusion inventory.
+if ! rdf_imports=$(lake env lean Harness/OwlImportExample.lean); then
+  printf '%s\n' "$rdf_imports" >&2
+  exit 1
+fi
+grep -v $'^ROW\t' <<<"$rdf_imports"
+grep $'^ROW\t' <<<"$rdf_imports" | cut -f2- |
+  diff -u ../../docs/test-results/owl-rdf-imports.tsv -
+awk -F '\t' '$5 == "import context" {print $1, $2, $3, $6}' \
+  ../../docs/test-results/owl-rdf-joint-models.tsv |
+  diff -u - <(awk -F '\t' 'NR > 1 {print $1, $2, $3, $6}' ../../docs/test-results/owl-rdf-imports.tsv)
 
 # The XML-sensitive proof only applies to the recovered source statements.
 if ! rdf_plain=$(lake env lean Harness/OwlRdfPlainReview.lean); then

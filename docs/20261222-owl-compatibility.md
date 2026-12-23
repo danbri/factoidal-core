@@ -121,6 +121,15 @@ disagreements and 170 unknowns. Of 500 Approved tasks, 372 match,
 19 disagree and 109 remain unknown. The projected graphs do not preserve
 the distinction between plain strings and typed `xsd:string` literals.
 
+The [separate import comparison](20261223-owl-imports-and-complements.md)
+shows why the reader exclusion matters. In `WebOnt-imports-011` the
+root with its import statement is consistent and has a countermodel
+to the expected entailment. Supplying the auxiliary graph also gives
+a consistent premise and now proves the conclusion. Including these
+two results with that explicit choice brings the total to **501/699**,
+including **374/500 Approved**. The comparison also separates a
+qualified maximum from a complement witness in `ObjectQCR-002`.
+
 The [chain proofs](20261223-owl-property-chains.md) distinguish
 transitivity from closure under further steps of a second property.
 They cover both Direct editions, the RDF-Based conditions, the DL

@@ -1002,6 +1002,8 @@ import L4Factoidal.OWL.StringDisjointCheckTests
 import L4Factoidal.OWL.ToolConformanceTests
 import L4Factoidal.OWL.RLFirstOrderTests
 import L4Factoidal.OWL.RdfBased.IntegerRangeCounterTests
+import L4Factoidal.OWL.RdfBased.QualifiedComplementTests
+import L4Factoidal.OWL.RdfBased.ImportExampleTests
 import L4Factoidal.OWL.TestApplicabilityTests
 import L4Factoidal.OWL.CheckerContractTests
 import L4Factoidal.OWL.SuccessorCheckTests

@@ -198,6 +198,10 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   and isolates the additional assumptions of the informative appendix.
   MaximumLaws characterises maximum one by uniqueness of fillers
   and relates a restriction on owl:Thing to functionality.
+  QualifiedComplement separates exclusion of a qualified successor
+  from existence of a complement class. GraphCollections proves
+  preservation of consistency and entailment under fresh merges and
+  transfers subclass membership across available documents.
   CardinalityConflict relates bounds on subproperties and proves
   when witnesses must coincide or must be distinct. InverseSingleton
   proves unboundedness for an inverse of a universal singleton value.
@@ -430,6 +434,8 @@ import L4Factoidal.OWL.RdfBased.OneOfLaws
 import L4Factoidal.OWL.RdfBased.NominalPair
 import L4Factoidal.OWL.RdfBased.ModalWitness
 import L4Factoidal.OWL.RdfBased.Rdf2004
+import L4Factoidal.OWL.RdfBased.GraphCollections
+import L4Factoidal.OWL.RdfBased.QualifiedComplement
 import L4Factoidal.OWL.RdfBased.DatatypeMaps
 import L4Factoidal.OWL.RdfBased.FacetConsequences
 import L4Factoidal.OWL.RdfBased.DirectMap

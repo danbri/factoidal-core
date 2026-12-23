@@ -58,7 +58,9 @@ The [RL-labelled file](20261223-owl-rl-first-order.md) now has 101
 supported answers among 122 applicable tasks, including 84 among 98
 Approved. Of the 58 Approved consistency or negative results without a
 model from the extended closure, independent models now cover 55.
-The three remaining consistency tasks are `WebOnt-imports-011`,
+The [separate import comparison](20261223-owl-imports-and-complements.md)
+addresses one exclusion outside the main replay.
+The three remaining consistency tasks in the main replay are `WebOnt-imports-011`,
 `New-Feature-ObjectQCR-002` and `New-Feature-DisjointDataProperties-002`.
 
 ## Reproduction
