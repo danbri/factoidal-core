@@ -1,7 +1,7 @@
 /-
-Finite relation checks for the nonempty list interpretation.
-The proposed masks are inputs to these equalities. The proofs for
-the expanded carrier lift them using the projection and its fibres.
+The collection interpretation uses thirteen resources for list cells.
+This description of their first and rest links is checked against the
+actual masks. It gives no bound on the sequences in the specification.
 -/
 import L4Factoidal.OWL.RdfBased.Model.Diagram
 
@@ -10,33 +10,59 @@ namespace L4Factoidal.OWL.RdfBased.Model.Expanded.ClassList
 def position (i : Point) := 34 ≤ i.val ∧ i.val ≤ 39
 instance (i : Point) : Decidable (position i) := by unfold position; infer_instance
 
-theorem head_mask : ∀ i j, Rel (lo 25) i j ↔
-    (position i ∧ j = cc 4) ∨ (i = cc 15 ∧ j = cc 5) := by
+/-- The list entries represented by each cell. The empty value on
+other points does not make those points denote rdf:nil. -/
+def contents (i : Point) : List Point :=
+  match i.val with
+  | 25 => [45,45,45]
+  | 26 => [45,45]
+  | 27 => [45]
+  | 28 => [29,30]
+  | 31 => [13,13]
+  | 32 => [13]
+  | 40 => [30]
+  | _ => if position i then List.replicate (40 - i.val) 29 else []
+
+def next (i : Point) : Point :=
+  match i.val with
+  | 25 => 26
+  | 26 => 27
+  | 28 => 40
+  | 31 => 32
+  | 34 => 35
+  | 35 => 36
+  | 36 => 37
+  | 37 => 38
+  | 38 => 39
+  | _ => 45
+
+theorem head_mask : ∀ i j, Rel (lo 25) i j ↔ (contents i).head? = some j := by
   unfold Rel
   decide +kernel
 
-theorem rest_mask : ∀ i j, Rel (lo 26) i j ↔
-    (34 ≤ i.val ∧ i.val < 39 ∧ j.val = i.val + 1) ∨ ((i = cc 14 ∨ i = cc 15) ∧ j = 45) := by
+theorem rest_mask : ∀ i j, Rel (lo 26) i j ↔ contents i ≠ [] ∧ j = next i := by
   unfold Rel
   decide +kernel
 
 theorem inter_mask : ∀ i j, Rel (lo 27) i j ↔
-    (i = cc 4 ∧ (j = 45 ∨ position j)) ∨ (i = cc 5 ∧ j = cc 15) := by
+    (i = cc 4 ∧ (j = 45 ∨ position j)) ∨ (i = cc 5 ∧ (j = cc 15 ∨ j = cc 3)) := by
   unfold Rel
   decide +kernel
 
 theorem union_mask : ∀ i j, Rel (lo 28) i j ↔
-    (i = cc 5 ∧ (j = 45 ∨ j = cc 15)) ∨ (i = cc 4 ∧ position j) := by
+    (i = cc 5 ∧ (j = 45 ∨ j = cc 15)) ∨ (i = cc 4 ∧ (position j ∨ j = cc 3)) := by
   unfold Rel
   decide +kernel
 
 theorem disjoint_mask : ∀ i j, Rel (lo 29) i j ↔
-    (i = cc 5 ∧ (j = 45 ∨ j = cc 15)) ∨ (i = cc 4 ∧ j = cc 14) := by
+    (i = cc 5 ∧ (j = 45 ∨ j = cc 15)) ∨ (i = cc 4 ∧ (j = cc 14 ∨ j = cc 3)) := by
   unfold Rel
   decide +kernel
 
 theorem members_mask : ∀ i j, Rel (lo 30) i j ↔
-    (i = pp 24 ∧ j = 45) ∨ (i = cc 4 ∧ (j = cc 14 ∨ j = cc 15)) := by
+    (i = pp 24 ∧ (j = 45 ∨ j = cc 7)) ∨
+    (i = cc 4 ∧ (j = 45 ∨ j = cc 14 ∨ j = cc 15 ∨ j = cc 3)) ∨
+    (i = 45 ∧ j = cc 2) := by
   unfold Rel
   decide +kernel
 

@@ -1,6 +1,6 @@
 /-
 Lift the collection masks to the full domain and classify every
-semantic sequence reading, including rdf:nil and both terminal cells.
+semantic sequence reading, including rdf:nil and all terminal cells.
 No choice of a preferred path by a parser occurs in the proof.
 -/
 import L4Factoidal.OWL.RdfBased.Model.Expanded.ClassList
@@ -34,106 +34,185 @@ theorem Cell.ne_singleton {s : U M} (h : Cell s) : s ≠ cls 15 := by
   exact (by decide +kernel : ¬ position 40) h
 
 theorem first (s x : U M) :
-    (J).iext ((J).iIri rdfFirst) s x ↔ (Cell s ∧ x = cls 4) ∨ (s = cls 15 ∧ x = cls 5) := by
+    (J).iext ((J).iIri rdfFirst) s x ↔ (contents (tag s)).head? = some (tag x) := by
   change (I).iext (prop 25) s x ↔ _
   rw [prop_edge,ordinary (by decide),head_mask]
-  exact or_congr (and_congr Iff.rfl (fixed x (cc 4) (by decide)))
-    (and_congr (fixed s (cc 15) (by decide)) (fixed x (cc 5) (by decide)))
 
 theorem rest (s t : U M) :
     (J).iext ((J).iIri rdfRest) s t ↔
-    (34 ≤ (tag s).val ∧ (tag s).val < 39 ∧ (tag t).val = (tag s).val + 1) ∨
-    ((s = cls 14 ∨ s = cls 15) ∧ t = nil) := by
+    contents (tag s) ≠ [] ∧ tag t = next (tag s) := by
   change (I).iext (prop 26) s t ↔ _
   rw [prop_edge,ordinary (by decide),rest_mask]
-  exact or_congr Iff.rfl (and_congr
-    (or_congr (fixed s (cc 14) (by decide)) (fixed s (cc 15) (by decide))) (fixed t 45 (by decide)))
+
+theorem first_of (s x : U M) (h : (Cell s ∧ x = cls 4) ∨ (s = cls 15 ∧ x = cls 5)) :
+    (J).iext ((J).iIri rdfFirst) s x := by
+  rw [first]
+  rcases h with ⟨cell,rfl⟩ | ⟨rfl,rfl⟩
+  · have cert : ∀ i, position i → (contents i).head? = some (cc 4) := by decide +kernel
+    exact cert _ cell
+  · rfl
+
+theorem rest_of (s t : U M)
+    (h : (34 ≤ (tag s).val ∧ (tag s).val < 39 ∧ (tag t).val = (tag s).val + 1) ∨
+    ((s = cls 14 ∨ s = cls 15) ∧ t = nil)) : (J).iext ((J).iIri rdfRest) s t := by
+  rw [rest]
+  rcases h with step | ⟨rfl | rfl,rfl⟩
+  · have cert : ∀ i j : Point, 34 ≤ i.val ∧ i.val < 39 ∧ j.val = i.val + 1 →
+        contents i ≠ [] ∧ j = next i := by decide +kernel
+    exact cert _ _ step
+  · exact ⟨(by intro h; cases h),rfl⟩
+  · exact ⟨(by intro h; cases h),rfl⟩
+
+theorem mixed_first : (J).iext ((J).iIri rdfFirst) (cls 3) (cls 4) :=
+  (first lit _ _).mpr rfl
+
+theorem mixed_rest : (J).iext ((J).iIri rdfRest) (cls 3) (cls 15) :=
+  (rest lit _ _).mpr ⟨(by intro h; cases h),rfl⟩
+
+theorem prop_first (s : U M) (h : s = cls 6 ∨ s = cls 7) :
+    (J).iext ((J).iIri rdfFirst) s (prop 13) := by
+  rcases h with rfl | rfl <;> exact (first lit _ _).mpr rfl
+
+theorem prop_rest_head : (J).iext ((J).iIri rdfRest) (cls 6) (cls 7) :=
+  (rest lit _ _).mpr ⟨(by intro h; cases h),rfl⟩
+
+theorem prop_rest_tail : (J).iext ((J).iIri rdfRest) (cls 7) nil :=
+  (rest lit _ _).mpr ⟨(by intro h; cases h),rfl⟩
+
+theorem enum_first (k : Kind) (h : k = 0 ∨ k = 1 ∨ k = 2) :
+    (J).iext ((J).iIri rdfFirst) (cls k) nil := by
+  rcases h with rfl | rfl | rfl <;> exact (first lit _ _).mpr rfl
+
+theorem enum_rest (s t : U M) (h : (s = cls 0 ∧ t = cls 1) ∨
+    (s = cls 1 ∧ t = cls 2) ∨ (s = cls 2 ∧ t = nil)) :
+    (J).iext ((J).iIri rdfRest) s t := by
+  rcases h with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ <;>
+    exact (rest lit _ _).mpr ⟨(by intro e; cases e),rfl⟩
 
 theorem inter (z s : U M) :
     (J).iext ((J).iIri owlIntersectionOf) z s ↔
-      (z = cls 4 ∧ (s = nil ∨ Cell s)) ∨ (z = cls 5 ∧ s = cls 15) := by
+      (z = cls 4 ∧ (s = nil ∨ Cell s)) ∨ (z = cls 5 ∧ (s = cls 15 ∨ s = cls 3)) := by
   change (I).iext (prop 27) z s ↔ _
-  rw [prop_edge,ordinary (by decide),inter_mask]
-  exact or_congr
-    (and_congr (fixed z (cc 4) (by decide)) (or_congr (fixed s 45 (by decide)) Iff.rfl))
-    (and_congr (fixed z (cc 5) (by decide)) (fixed s (cc 15) (by decide)))
+  rw [prop_edge,ordinary (by decide),inter_mask,fixed z (cc 4) (by decide),
+      fixed z (cc 5) (by decide),fixed s 45 (by decide),fixed s (cc 15) (by decide),
+      fixed s (cc 3) (by decide)]
+  rfl
 
 theorem union (z s : U M) :
     (J).iext ((J).iIri owlUnionOf) z s ↔
-      (z = cls 5 ∧ (s = nil ∨ s = cls 15)) ∨ (z = cls 4 ∧ Cell s) := by
+      (z = cls 5 ∧ (s = nil ∨ s = cls 15)) ∨ (z = cls 4 ∧ (Cell s ∨ s = cls 3)) := by
   change (I).iext (prop 28) z s ↔ _
-  rw [prop_edge,ordinary (by decide),union_mask]
-  exact or_congr (and_congr (fixed z (cc 5) (by decide))
-    (or_congr (fixed s 45 (by decide)) (fixed s (cc 15) (by decide))))
-    (and_congr (fixed z (cc 4) (by decide)) Iff.rfl)
+  rw [prop_edge,ordinary (by decide),union_mask,fixed z (cc 4) (by decide),
+      fixed z (cc 5) (by decide),fixed s 45 (by decide),fixed s (cc 15) (by decide),
+      fixed s (cc 3) (by decide)]
+  rfl
 
 theorem disjointUnion (z s : U M) :
     (J).iext ((J).iIri owlDisjointUnionOf) z s ↔
-      (z = cls 5 ∧ (s = nil ∨ s = cls 15)) ∨ (z = cls 4 ∧ s = cls 14) := by
+      (z = cls 5 ∧ (s = nil ∨ s = cls 15)) ∨ (z = cls 4 ∧ (s = cls 14 ∨ s = cls 3)) := by
   change (I).iext (prop 29) z s ↔ _
-  rw [prop_edge,ordinary (by decide),disjoint_mask]
-  exact or_congr (and_congr (fixed z (cc 5) (by decide))
-    (or_congr (fixed s 45 (by decide)) (fixed s (cc 15) (by decide))))
-    (and_congr (fixed z (cc 4) (by decide)) (fixed s (cc 14) (by decide)))
+  rw [prop_edge,ordinary (by decide),disjoint_mask,fixed z (cc 4) (by decide),
+      fixed z (cc 5) (by decide),fixed s 45 (by decide),fixed s (cc 15) (by decide),
+      fixed s (cc 14) (by decide),fixed s (cc 3) (by decide)]
+  rfl
 
 theorem members (z s : U M) :
     (J).iext ((J).iIri owlMembers) z s ↔
-      (z = prop 24 ∧ s = nil) ∨ (z = cls 4 ∧ (s = cls 14 ∨ s = cls 15)) := by
+      (z = prop 24 ∧ (s = nil ∨ s = cls 7)) ∨
+      (z = cls 4 ∧ (s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3)) ∨
+      (z = nil ∧ s = cls 2) := by
   change (I).iext (prop 30) z s ↔ _
-  rw [prop_edge,ordinary (by decide),members_mask]
-  exact or_congr (and_congr (fixed z (pp 24) (by decide)) (fixed s 45 (by decide)))
-    (and_congr (fixed z (cc 4) (by decide))
-      (or_congr (fixed s (cc 14) (by decide)) (fixed s (cc 15) (by decide))))
+  rw [prop_edge,ordinary (by decide),members_mask,fixed z (pp 24) (by decide),
+      fixed z (cc 4) (by decide),fixed z 45 (by decide),fixed s 45 (by decide),
+      fixed s (cc 7) (by decide),fixed s (cc 14) (by decide),fixed s (cc 15) (by decide),
+      fixed s (cc 3) (by decide),fixed s (cc 2) (by decide)]
+  rfl
 
-private theorem entries {s : U M} {xs : List (U M)} (read : SeqIs J s xs)
-    (other : s ≠ cls 15) : ∀ x ∈ xs, x = cls 4 := by
+inductive CellReading : U M → List (U M) → Prop where
+  | nilList : CellReading nil []
+  | universalCell {s xs} (cell : Cell s) (rep : Repeats (cls 4) xs)
+      (last : xs = [cls 4] ↔ s = cls 14) : CellReading s xs
+  | emptyCell : CellReading (cls 15) [cls 5]
+  | mixed : CellReading (cls 3) [cls 4,cls 5]
+  | property {s xs} (h : s = cls 6 ∨ s = cls 7) (rep : Repeats (prop 13) xs)
+      (last : xs = [prop 13] ↔ s = cls 7) : CellReading s xs
+  | individual {s xs} (h : s = cls 0 ∨ s = cls 1 ∨ s = cls 2) (rep : Repeats nil xs)
+      (last : xs = [nil] ↔ s = cls 2) : CellReading s xs
+
+/-- Even an arbitrary reading of a cell in this interpretation must
+follow its represented entries. The distinctness of the relevant
+domain points is needed for both list heads and list elements. -/
+theorem readContents {s : U M} {xs : List (U M)} (read : SeqIs J s xs) :
+    s = .base (tag s) ∧ xs = (contents (tag s)).map U.base ∧
+      (tag s = 45 ∨ contents (tag s) ≠ []) := by
   induction xs generalizing s with
-  | nil => simp
+  | nil =>
+    change s = nil at read
+    subst s
+    exact ⟨rfl,rfl,.inl rfl⟩
   | cons x xs ih =>
+    have source : ∀ i, contents i ≠ [] → dup i = false := by decide +kernel
+    have safe : ∀ i j, (contents i).head? = some j → dup j = false := by decide +kernel
+    have step : ∀ i, (contents i).tail = contents (next i) := by decide +kernel
     obtain ⟨t,hd,tl,tail⟩ := read
-    have head := ((first lit s x).mp hd).resolve_right (fun h => other h.1)
-    refine List.forall_mem_cons.mpr ⟨head.2,ih tail ?_⟩
-    rintro rfl
-    rcases (rest lit _ _).mp tl with ⟨_,lt,succ⟩ | ⟨_,h⟩
-    · change 40 = _ at succ
-      omega
-    · cases h
+    have head := (first lit s x).mp hd
+    obtain ⟨ne,ht⟩ := (rest lit s t).mp tl
+    obtain ⟨_,eq,_⟩ := ih tail
+    rw [ht] at eq
+    have entry : x = .base (tag x) := pin rfl (safe _ _ head)
+    have entries : contents (tag s) = tag x :: contents (next (tag s)) := by
+      rw [← step]
+      generalize contents (tag s) = ys at head ⊢
+      cases ys with
+      | nil => cases head
+      | cons a as =>
+        have e : a = tag x := Option.some.inj head
+        exact congrArg (fun j => j :: as) e
+    refine ⟨pin rfl (source _ ne),?_,.inr ne⟩
+    rw [entries,List.map_cons,← eq,← entry]
 
-private theorem end_iff {s : U M} {xs : List (U M)} (read : SeqIs J s xs) :
-    xs = [] ↔ s = nil := by
-  cases xs with
-  | nil => exact iff_of_true rfl read
-  | cons x xs =>
-    obtain ⟨_,hd,_,_⟩ := read
-    apply iff_of_false (by simp)
-    rintro rfl
-    rcases (first lit _ _).mp hd with ⟨cell,_⟩ | ⟨eq,_⟩
-    · exact cell.ne_nil rfl
-    · cases eq
+private theorem lift_rep {i a b : Point}
+    (h : Repeats a (contents i) ∧ (contents i = [a] ↔ i = b)) :
+    Repeats (U.base (M := M) a) ((contents i).map U.base) ∧
+    ((contents i).map U.base = [U.base (M := M) a] ↔ U.base (M := M) i = .base b) := by
+  constructor
+  · intro x
+    constructor
+    · intro mem
+      obtain ⟨j,hj,rfl⟩ := List.mem_map.mp mem
+      rw [(h.1 j).mp hj]
+    · rintro rfl
+      exact List.mem_map_of_mem h.1.member
+  · rw [U.base.injEq,← h.2]
+    generalize contents i = ys
+    cases ys <;> simp
 
-/-- The six connected cells repeat owl:Thing. A separate singleton
-contains owl:Nothing. Neither terminal cell admits a longer reading. -/
-theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) :
-    (s = nil ∧ xs = []) ∨
-    (Cell s ∧ Repeats (cls 4) xs ∧ (xs = [cls 4] ↔ s = cls 14)) ∨
-    (s = cls 15 ∧ xs = [cls 5]) := by
-  cases xs with
-  | nil => exact .inl ⟨read,rfl⟩
-  | cons x xs =>
-    have same := entries lit read
-    obtain ⟨t,hd,tl,tail⟩ := read
-    rcases (first lit _ _).mp hd with ⟨cell,rfl⟩ | ⟨rfl,rfl⟩
-    · refine .inr (.inl ⟨cell,fun x => ⟨same cell.ne_singleton x,by rintro rfl; simp⟩,?_⟩)
-      simp only [List.cons.injEq,eq_self,true_and,end_iff lit tail]
-      rcases (rest lit _ _).mp tl with ⟨_,lt,succ⟩ | ⟨last,rfl⟩
-      · exact iff_of_false (by rintro rfl; change 45 = _ at succ; omega)
-          (by rintro rfl; exact (Nat.lt_irrefl 39) lt)
-      · exact iff_of_true rfl (last.resolve_right cell.ne_singleton)
-    · refine .inr (.inr ⟨rfl,?_⟩)
-      rcases (rest lit _ _).mp tl with ⟨_,lt,_⟩ | ⟨_,rfl⟩
-      · exact ((by decide : ¬ (40 < 39)) lt).elim
-      · rw [(end_iff lit tail).mpr rfl]
+/-- Exhaustive list readings for this interpretation only. -/
+theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) : CellReading s xs := by
+  obtain ⟨eq,entries,h⟩ := readContents lit read
+  generalize tag s = i at eq entries h
+  subst s xs
+  have cover : ∀ i : Point, i = 45 ∨ contents i ≠ [] → i = 45 ∨ position i ∨
+      i = cc 15 ∨ i = cc 3 ∨ (i = cc 6 ∨ i = cc 7) ∨ (i = cc 0 ∨ i = cc 1 ∨ i = cc 2) := by
+    decide +kernel
+  rcases cover i h with rfl | cell | rfl | rfl | p | n
+  · exact .nilList
+  · have cert : ∀ j, position j → Repeats (cc 4) (contents j) ∧
+        (contents j = [cc 4] ↔ j = cc 14) := by unfold Repeats; decide +kernel
+    have l := lift_rep (M := M) (cert _ cell)
+    exact .universalCell cell l.1 l.2
+  · exact .emptyCell
+  · exact .mixed
+  · have cert : ∀ j, (j = cc 6 ∨ j = cc 7) → Repeats (pp 13) (contents j) ∧
+        (contents j = [pp 13] ↔ j = cc 7) := by unfold Repeats; decide +kernel
+    have l := lift_rep (M := M) (cert _ p)
+    exact .property (p.imp (congrArg U.base) (congrArg U.base)) l.1 l.2
+  · have cert : ∀ j, (j = cc 0 ∨ j = cc 1 ∨ j = cc 2) → Repeats 45 (contents j) ∧
+        (contents j = [45] ↔ j = cc 2) := by unfold Repeats; decide +kernel
+    have l := lift_rep (M := M) (cert _ n)
+    exact .individual (n.imp (congrArg U.base) (Or.imp (congrArg U.base) (congrArg U.base))) l.1 l.2
 
+#print axioms readContents
 #print axioms sequences
 #print axioms inter
 #print axioms union

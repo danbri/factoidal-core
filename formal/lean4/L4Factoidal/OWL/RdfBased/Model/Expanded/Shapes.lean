@@ -1,6 +1,6 @@
 /-
 OWL 2 RDF-Based Semantics, Tables 5.4, 5.6, 5.9, 5.11 and 5.14.
-The four list relations in this model share the target rdf:nil.
+The empty list and selected additional cells have distinct denotations.
 The projection has a unique preimage for that target and each of
 the distinguished sources. Every new datatype has at least two
 members and therefore cannot have an empty key.
@@ -9,6 +9,10 @@ import L4Factoidal.OWL.RdfBased.Model.Expanded.Bounds
 
 namespace L4Factoidal.OWL.RdfBased.Model.Expanded
 variable {M : Family}
+
+private theorem pinned (x : U M) (i : Point) (ok : dup i = false) :
+    tag x = i ↔ x = .base i :=
+  ⟨fun h => pin h (h.symm ▸ ok),by rintro rfl; rfl⟩
 
 private theorem fixedAt (x : U M) (i : Point) (h : dup i = false) :
     embed (tag x) = embed i ↔ x = .base i := by
@@ -23,26 +27,55 @@ theorem restriction_link (x y : U M) : edge 15 x y ↔ x = cls 4 ∧ y = prop 13
   rw [ordinary (by decide), ← Model.sample, Model.restriction_link]
   exact and_congr (fixedAt x (cc 4) (by decide)) (fixedAt y (pp 13) (by decide))
 
-theorem empty_link (x y : U M) : edge 16 x y ↔ x = cls 5 ∧ y = nil := by
-  rw [ordinary (by decide), ← Model.sample, Model.empty_link]
-  exact and_congr (fixedAt x (cc 5) (by decide)) (fixedAt y 45 (by decide))
+theorem empty_link (x y : U M) :
+    edge 16 x y ↔ (x = cls 5 ∧ y = nil) ∨
+      (x = cls 8 ∧ (y = cls 0 ∨ y = cls 1 ∨ y = cls 2)) := by
+  have mask : ∀ i j, Rel (lo 16) i j ↔ (i = cc 5 ∧ j = 45) ∨
+      (i = cc 8 ∧ (j = cc 0 ∨ j = cc 1 ∨ j = cc 2)) := by
+    unfold Rel
+    decide +kernel
+  rw [ordinary (by decide),mask,pinned x (cc 5) (by decide),pinned y 45 (by decide),
+    pinned x (cc 8) (by decide),pinned y (cc 0) (by decide),pinned y (cc 1) (by decide),
+    pinned y (cc 2) (by decide)]
+  rfl
+
+theorem empty_at_nil (x : U M) : edge 16 x nil ↔ x = cls 5 := by
+  simp [empty_link,nil,cls,cc]
 
 theorem full_link (x y : U M) : edge 17 x y ↔ x = cls 4 ∧ y = nil := by
   rw [ordinary (by decide), ← Model.sample, Model.full_link]
   exact and_congr (fixedAt x (cc 4) (by decide)) (fixedAt y 45 (by decide))
 
 theorem chain_link (x y : U M) :
-    edge 18 x y ↔ (x = prop 11 ∨ x = prop 13) ∧ y = nil := by
-  rw [ordinary (by decide), ← Model.sample, Model.chain_link]
-  exact and_congr (or_congr (fixedAt x (pp 11) (by decide)) (fixedAt x (pp 13) (by decide)))
-    (fixedAt y 45 (by decide))
+    edge 18 x y ↔ ((x = prop 11 ∨ x = prop 13) ∧ y = nil) ∨
+      (x = prop 13 ∧ (y = cls 6 ∨ y = cls 7)) := by
+  have mask : ∀ i j, Rel (lo 18) i j ↔ ((i = pp 11 ∨ i = pp 13) ∧ j = 45) ∨
+      (i = pp 13 ∧ (j = cc 6 ∨ j = cc 7)) := by
+    unfold Rel
+    decide +kernel
+  rw [ordinary (by decide),mask,pinned x (pp 11) (by decide),pinned x (pp 13) (by decide),
+    pinned y 45 (by decide),pinned y (cc 6) (by decide),pinned y (cc 7) (by decide)]
+  rfl
+
+theorem chain_chain (p s : U M) (h : s = cls 6 ∨ s = cls 7) :
+    edge 18 p s ↔ p = prop 13 := by
+  have ne : s ≠ nil := by rcases h with rfl | rfl <;> intro e <;> cases e
+  simp [chain_link,ne,h]
+
+theorem chain_at_nil (p : U M) : edge 18 p nil ↔ p = prop 11 ∨ p = prop 13 := by
+  simp only [chain_link,and_true,eq_self]
+  exact or_iff_left_of_imp (fun h => .inr h.1)
 
 theorem key_link (x y : U M) :
-    edge 19 x y ↔ (x = cls 5 ∨ x = cls 7 ∨ x = cls 8) ∧ y = nil := by
-  rw [ordinary (by decide), ← Model.sample, Model.key_link]
-  exact and_congr (or_congr (fixedAt x (cc 5) (by decide))
-    (or_congr (fixedAt x (cc 7) (by decide)) (fixedAt x (cc 8) (by decide))))
-    (fixedAt y 45 (by decide))
+    edge 19 x y ↔ (x = cls 5 ∨ x = cls 7 ∨ x = cls 8) ∧ (y = nil ∨ y = cls 6 ∨ y = cls 7) := by
+  have mask : ∀ i j, Rel (lo 19) i j ↔
+      (i = cc 5 ∨ i = cc 7 ∨ i = cc 8) ∧ (j = 45 ∨ j = cc 6 ∨ j = cc 7) := by
+    unfold Rel
+    decide +kernel
+  rw [ordinary (by decide),mask,pinned x (cc 5) (by decide),pinned x (cc 7) (by decide),
+    pinned x (cc 8) (by decide),pinned y 45 (by decide),pinned y (cc 6) (by decide),
+    pinned y (cc 7) (by decide)]
+  rfl
 
 theorem all_members (x : U M) : member 4 x :=
   (Model.member_embed 4 (tag x)).mp (Model.all_members _)

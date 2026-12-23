@@ -1,6 +1,13 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **283 independent modules**.
+The current inventory has **289 independent modules**.
+The [collection proofs](20261223-owl-rdf-enumerated-union.md) cover
+disjoint class pairs, universal property paths and unions of
+enumerations. Further laws concern equality
+on RDF 2004 statements, plain literal vocabulary and the exact
+coverage needed for string substitution. The example interpretations,
+assignment search and catalogue checks remain outside these imports.
+
 [DirectConsistencyReduction](20261223-owl-consistency-reduction.md)
 relates OWL 2 consistency tests to entailment in both editions.
 A separate proof covers the 2012 RDF-Based tables. Both use the
@@ -45,7 +52,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 447 registered modules, including 45 clients
+The source check reports 453 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

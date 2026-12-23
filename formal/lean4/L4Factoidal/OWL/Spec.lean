@@ -274,6 +274,12 @@ import L4Factoidal.OWL.RdfBased.PropertyConsequences
 import L4Factoidal.OWL.RdfBased.DataClash
 import L4Factoidal.OWL.RdfBased.BooleanLaws
 import L4Factoidal.OWL.RdfBased.RepeatedClasses
+import L4Factoidal.OWL.RdfBased.ComplementaryClasses
+import L4Factoidal.OWL.RdfBased.EnumeratedUnion
+import L4Factoidal.OWL.RdfBased.EqualityPropagation
+import L4Factoidal.OWL.RdfBased.PlainVocabulary
+import L4Factoidal.OWL.RdfBased.StringCoverage
+import L4Factoidal.OWL.RdfBased.UniversalPaths
 import L4Factoidal.OWL.RdfBased.SequenceReadings
 import L4Factoidal.OWL.RdfBased.OneOfLaws
 import L4Factoidal.OWL.RdfBased.Rdf2004

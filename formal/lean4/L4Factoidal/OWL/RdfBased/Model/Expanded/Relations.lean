@@ -27,12 +27,12 @@ theorem boolean : BooleanTables I where
   unionOf z s cs seq := by
     obtain ⟨rfl,rfl⟩ := only_nil lit seq
     change (I).iext (prop 16) z nil ↔ _
-    rw [prop_edge,empty_link,empty_class]
+    rw [prop_edge,empty_at_nil,empty_class]
     simp [class_iff,icext_iff]
   oneOf z s cs seq := by
     obtain ⟨rfl,rfl⟩ := only_nil lit seq
     change (I).iext (prop 16) z nil ↔ _
-    rw [prop_edge,empty_link,empty_class]
+    rw [prop_edge,empty_at_nil,empty_class]
     simp [class_iff,icext_iff]
   datatypeIntersection _ _ _ seq ne := (ne (only_nil lit seq).2).elim
   datatypeUnion _ _ _ seq ne := (ne (only_nil lit seq).2).elim
@@ -100,7 +100,7 @@ theorem relations : RelationTables I where
   disjointUnionOf z s cs seq := by
     obtain ⟨rfl,rfl⟩ := only_nil lit seq
     change (I).iext (prop 16) z nil ↔ _
-    rw [prop_edge,empty_link,empty_class]
+    rw [prop_edge,empty_at_nil,empty_class]
     simp [class_iff,icext_iff]
     exact fun _ _ => empty_classes lit
   allDifferent := empty_sequence lit rfl rfl List.nodup_nil

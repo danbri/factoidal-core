@@ -1,8 +1,8 @@
 /-
 RDF Semantics (2004) §§3.1, 4.1 and OWL 2 RDF-Based Semantics (2012)
 §§4–5. The collection interpretation changes the denotations of
-rdf:List, rdf:first and rdf:rest. Its RDF and RDFS axiom tables need
-seven new facts. The reference datatype map, facet meanings and all
+rdf:first and rdf:rest. We recheck the seven RDF and RDFS axioms
+involving them or rdf:List. The reference datatype map, facet meanings and all
 container membership properties are preserved.
 -/
 import L4Factoidal.OWL.RdfBased.Model.Expanded.ClassListVocabulary

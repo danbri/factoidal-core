@@ -37,28 +37,36 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261223-owl-rdf-class-witnesses.md) matches
-**372 of 699 tasks**. Nineteen positive entailment expectations
-have countermodels under the formalised conditions. Two expected
-inconsistencies have models. The other 306 tasks are unresolved.
-Of 500 Approved tasks, 268 match, eleven disagree and 221 are unresolved.
-The [rules](20261222-owl-rdf-consequences.md)
-now supply 119 entailments and 30 inconsistencies. The
-[joint map](20261222-owl-rdf-expanded-model.md) adds 197 consistencies,
-six negative entailments, nine inconsistencies and eleven positive
-entailments. Its parameters include external standards for XML,
-strings and IRIs. Of 130 positive matches, 107 also have a premise
-model in this replay, including 84 of the 98 Approved matches.
-Three of six negative matches also have an independently checked
-model of the non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
-[nested collections](20261222-owl-collection-models.md) and a
-[rest cycle](20261223-owl-rdf-list-edges.md).
-The [strict RDF-Based audit](20261223-owl-rdf-class-witnesses.md#reproducing-the-review)
-finds matching answers with all required model evidence for 346 of
-699 tasks, including 253 of the 500 Approved tasks. It fails while
+The [RDF-Based review](20261223-owl-rdf-enumerated-union.md) matches
+**390 of 699 tasks**. Twenty positive entailment expectations have
+countermodels under the formalised conditions. Two expected
+inconsistencies have models. The other 287 tasks are unresolved.
+Of 500 Approved tasks, 280 match, twelve disagree and 208 are unresolved.
+The [rules](20261222-owl-rdf-consequences.md) supply 119 entailments
+and 30 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
+adds 215 consistencies, six negative entailments, nine inconsistencies
+and eleven positive entailments. Its parameters include external
+standards for XML, strings and IRIs.
+
+Of 130 positive matches, 119 also have a premise model in this
+replay, including 91 of the 98 Approved matches. Four of six
+negative matches also have an independently checked model of the
+non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
+[nested collections](20261222-owl-collection-models.md), a
+[rest cycle](20261223-owl-rdf-list-edges.md) and a mixed class pair.
+The [strict RDF-Based audit](20261223-owl-rdf-enumerated-union.md#reproducing-the-review)
+finds matching answers with all required model evidence for **377 of
+699 tasks**, including 272 of the 500 Approved tasks. It fails while
 any obligation is outstanding. The separate review with substitute
 datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
+
+The Approved test `WebOnt-unionOf-003` has a model with the specified
+enumerations and no reading of the required pair of classes. The
+[conditional union proof](20261223-owl-rdf-enumerated-union.md)
+identifies exactly the missing existence hypothesis. The normative
+tables impose conditions on every reading. Table 8.1 of the informative
+appendix additionally requires the readings to exist.
 
 Four Proposed cases about [collection edges](20261223-owl-rdf-list-edges.md)
 account for the two expected inconsistencies and two of the positive

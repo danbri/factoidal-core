@@ -43,9 +43,9 @@ The equal entries occupy different positions. -/
 theorem two_positions :
     IndexedSequence (ClassList.interp lit) (cls 13) [cls 4, cls 4] := by
   apply indexed_iff.mpr
-  refine ⟨cls 14,(ClassList.first lit _ _).mpr (.inl ⟨?_,rfl⟩),(ClassList.rest lit _ _).mpr (.inl ?_),
-    Model.Expanded.nil,(ClassList.first lit _ _).mpr (.inl ⟨?_,rfl⟩),
-    (ClassList.rest lit _ _).mpr (.inr ⟨.inl rfl,rfl⟩),rfl⟩
+  refine ⟨cls 14,ClassList.first_of lit _ _ (.inl ⟨?_,rfl⟩),ClassList.rest_of lit _ _ (.inl ?_),
+    Model.Expanded.nil,ClassList.first_of lit _ _ (.inl ⟨?_,rfl⟩),
+    ClassList.rest_of lit _ _ (.inr ⟨.inl rfl,rfl⟩),rfl⟩
   · exact (by decide : ClassList.position 38)
   · exact ⟨(by decide : 34 ≤ 38),(by decide : 38 < 39),rfl⟩
   · exact (by decide : ClassList.position 39)
@@ -56,8 +56,8 @@ Does not say: a singleton with an empty member reads as the empty sequence. -/
 theorem empty_class_singleton :
     IndexedSequence (ClassList.interp lit) (cls 15) [cls 5] := by
   apply indexed_iff.mpr
-  exact ⟨Model.Expanded.nil,(ClassList.first lit _ _).mpr (.inr ⟨rfl,rfl⟩),
-    (ClassList.rest lit _ _).mpr (.inr ⟨.inr rfl,rfl⟩),rfl⟩
+  exact ⟨Model.Expanded.nil,ClassList.first_of lit _ _ (.inr ⟨rfl,rfl⟩),
+    ClassList.rest_of lit _ _ (.inr ⟨.inr rfl,rfl⟩),rfl⟩
 
 /-- A first and a rest edge at rdf:nil coexist in the other model.
 A path from their target back to nil is impossible. -/

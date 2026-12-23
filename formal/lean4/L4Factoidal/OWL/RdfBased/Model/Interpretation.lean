@@ -109,7 +109,7 @@ private def indexed : List (Nat × Node) :=
     (iriIndex "http://www.w3.org/1999/02/22-rdf-syntax-ns#type", prop 0),
     (iriIndex "http://www.w3.org/1999/02/22-rdf-syntax-ns#Property", cls 1),
     (iriIndex "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil", nil),
-    (iriIndex "http://www.w3.org/1999/02/22-rdf-syntax-ns#List", cls 8),
+    (iriIndex "http://www.w3.org/1999/02/22-rdf-syntax-ns#List", cls 4),
     (iriIndex "http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement", cls 5),
     (iriIndex "http://www.w3.org/1999/02/22-rdf-syntax-ns#Seq", cls 5),
     (iriIndex "http://www.w3.org/1999/02/22-rdf-syntax-ns#Bag", cls 5),

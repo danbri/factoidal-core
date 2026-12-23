@@ -81,20 +81,26 @@ theorem restriction_link (x y : Node) : edge 15 x y ↔ x = cls 4 ∧ y = prop 1
   rw [to_fixed 15 (by decide) 13 (fun i => i = cc 4) (by decide +kernel),is_cls]
   rfl
 
-theorem empty_link (x y : Node) : edge 16 x y ↔ x = cls 5 ∧ y = nil := by
-  rw [to_fixed 16 (by decide) 45 (fun i => i = cc 5) (by decide +kernel),is_cls,nil]
+theorem empty_link (x : Node) : edge 16 x nil ↔ x = cls 5 := by
+  have mask : ∀ i, Rel (lo 16) i 45 ↔ i = cc 5 := by unfold Rel; decide +kernel
+  rw [ordinary (by decide)]
+  change Rel (lo 16) (point x) 45 ↔ _
+  simp only [mask,is_cls]
 
 theorem full_link (x y : Node) : edge 17 x y ↔ x = cls 4 ∧ y = nil := by
   rw [to_fixed 17 (by decide) 45 (fun i => i = cc 4) (by decide +kernel),is_cls,nil]
 
-theorem chain_link (x y : Node) : edge 18 x y ↔ (x = prop 11 ∨ x = prop 13) ∧ y = nil := by
-  rw [to_fixed 18 (by decide) 45 (fun i => i = pp 11 ∨ i = pp 13) (by decide +kernel),
-    is_prop,is_prop,nil]
+theorem chain_link (x : Node) : edge 18 x nil ↔ x = prop 11 ∨ x = prop 13 := by
+  have mask : ∀ i, Rel (lo 18) i 45 ↔ i = pp 11 ∨ i = pp 13 := by unfold Rel; decide +kernel
+  rw [ordinary (by decide)]
+  change Rel (lo 18) (point x) 45 ↔ _
+  simp only [mask,is_prop]
 
-theorem key_link (x y : Node) :
-    edge 19 x y ↔ (x = cls 5 ∨ x = cls 7 ∨ x = cls 8) ∧ y = nil := by
-  rw [to_fixed 19 (by decide) 45 (fun i => i = cc 5 ∨ i = cc 7 ∨ i = cc 8) (by decide +kernel),
-    is_cls,is_cls,is_cls,nil]
+theorem key_link (x : Node) : edge 19 x nil ↔ x = cls 5 ∨ x = cls 7 ∨ x = cls 8 := by
+  have mask : ∀ i, Rel (lo 19) i 45 ↔ i = cc 5 ∨ i = cc 7 ∨ i = cc 8 := by unfold Rel; decide +kernel
+  rw [ordinary (by decide)]
+  change Rel (lo 19) (point x) 45 ↔ _
+  simp only [mask,is_cls]
 
 #print axioms pc
 #print axioms properties

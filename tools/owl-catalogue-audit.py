@@ -487,8 +487,11 @@ def _certificates():
 # in the resource-only replay. Other methods require resource inputs.
 JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint model',
                          'joint empty property model', 'joint additional model', 'joint restriction model',
-                         'joint class list model', 'joint open list model', 'joint ontology links model'}
-JOINT_WITH_GOAL_MODEL = {'joint distinct classes', 'joint collection countermodel'}
+                         'joint class list model', 'joint open list model', 'joint ontology links model',
+                         'joint property list model', 'joint mixed list model', 'joint enumeration list model',
+                         'joint empty restriction model'}
+JOINT_WITH_GOAL_MODEL = {'joint distinct classes', 'joint collection countermodel',
+                         'joint mixed list countermodel'}
 JOINT_PROJECTED_MODELS = {'joint literal model'}
 JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel'}
 JOINT_PROJECTED_CLASHES = {'joint datatype clash', 'joint zero maximum', 'joint distinct fillers',
@@ -522,7 +525,7 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
         allowed['ConsistencyTest'] = JOINT_RESOURCE_MODELS | JOINT_PROJECTED_MODELS
         allowed['NegativeEntailmentTest'].update(
             {'joint restriction countermodel', 'joint functionality countermodel',
-             'joint complement countermodel'} |
+             'joint complement countermodel', 'joint missing union countermodel'} |
             JOINT_WITH_GOAL_MODEL | JOINT_PROJECTED_COUNTERS)
         allowed['InconsistencyTest'] = JOINT_PROJECTED_CLASHES
         allowed['PositiveEntailmentTest'] = JOINT_PROJECTED_ENTAILMENTS | {'joint range'}
@@ -623,37 +626,41 @@ def reconcile_rdf_combined(census, rule_table, joint_table):
     # These are additional obligations on a match, never extra matches.
     # Negative tests need a model of the non-conclusion, which is not
     # a ConsistencyTest on the premise of this case.
-    def paired(keys):
-        positive = {k for k in keys if k[1] == 'PositiveEntailmentTest' and
-                    (left[k]['outcome'] == 'correct' or right[k]['outcome'] == 'joint')}
-        resources = {k for k in positive if left[k]['outcome'] == 'correct' or
-                     right[k]['evidence'] == 'joint range'}
-        models = {iri for iri, task in keys if task == 'ConsistencyTest' and
-                  right[(iri, task)]['outcome'] == 'joint' and
-                  right[(iri, task)]['evidence'] in JOINT_RESOURCE_MODELS}
-        have_both = {iri for iri, _ in resources if iri in models}
-        return dict(matches=len(positive), withPremiseModel=len(have_both),
-                    unpaired=len(positive) - len(have_both))
-
-    report['rdfPositive'] = dict(all=paired(set(left)), approved=paired(approved))
+    positive = {k for k in left if k[1] == 'PositiveEntailmentTest' and
+                (left[k]['outcome'] == 'correct' or right[k]['outcome'] == 'joint')}
+    resources = {k for k in positive if left[k]['outcome'] == 'correct' or
+                 right[k]['evidence'] == 'joint range'}
+    models = {iri for iri, task in right if task == 'ConsistencyTest' and
+              right[(iri, task)]['outcome'] == 'joint' and
+              right[(iri, task)]['evidence'] in JOINT_RESOURCE_MODELS}
+    paired = {k for k in resources if k[0] in models}
 
     # §3.1.2.2 requires a separate model of the non-conclusion.
-    # The two methods in JOINT_WITH_GOAL_MODEL check this condition
+    # The methods in JOINT_WITH_GOAL_MODEL check this condition
     # in the joint replay. A countermodel alone answers non-entailment.
-    def negative(keys):
-        matches = {k for k in keys if k[1] == 'NegativeEntailmentTest' and
-                   right[k]['outcome'] == 'joint'}
-        checked = {k for k in matches if right[k]['evidence'] in JOINT_WITH_GOAL_MODEL}
-        return dict(matches=len(matches), withConclusionModel=len(checked),
-                    unpaired=len(matches) - len(checked))
+    negative = {k for k in right if k[1] == 'NegativeEntailmentTest' and right[k]['outcome'] == 'joint'}
+    checked = {k for k in negative if right[k]['evidence'] in JOINT_WITH_GOAL_MODEL}
 
-    report['rdfNegative'] = dict(all=negative(set(left)), approved=negative(approved))
+    # Keep task identities and proof directions for the strict audit.
+    # One case can contribute several tasks, all with the same status.
+    missing_models = (positive - paired) | (negative - checked)
+    report['rdfMissingModels'] = [
+        dict(iri=k[0], type=k[1], id=left[k]['id'], status=left[k]['status'],
+             role='premise' if k in positive else 'non-conclusion',
+             answerEvidence=(left[k] if left[k]['outcome'] == 'correct' else right[k])['evidence'])
+        for k in sorted(missing_models)]
+    report['rdfPositive'], report['rdfNegative'] = {}, {}
     # A matching Boolean can still lack one of the two consistency
     # obligations in Conformance §3.1.2. The unpaired sets are disjoint
     # subsets of the matches, indexed by different test types.
     report['rdfObligations'] = {}
-    for scope, counts in report['rdfCombined'].items():
-        missing = report['rdfPositive'][scope]['unpaired'] + report['rdfNegative'][scope]['unpaired']
+    for scope, keys in [('all', set(left)), ('approved', approved)]:
+        report['rdfPositive'][scope] = dict(matches=len(positive & keys), withPremiseModel=len(paired & keys),
+                                            unpaired=len((positive - paired) & keys))
+        report['rdfNegative'][scope] = dict(matches=len(negative & keys), withConclusionModel=len(checked & keys),
+                                            unpaired=len((negative - checked) & keys))
+        counts = report['rdfCombined'][scope]
+        missing = len(missing_models & keys)
         covered = counts['matches'] - missing
         report['rdfObligations'][scope] = dict(
             covered=covered, unpaired=missing, outstanding=counts['total'] - covered)
@@ -1042,6 +1049,9 @@ def rdf_summary(report):
         if report['rdfUnresolved']:
             print('Unresolved tasks by reason  ' + ', '.join(
                 f'{reason} {n}' for reason, n in sorted(report['rdfUnresolved'].items())))
+        for task in report['rdfMissingModels']:
+            print(f"  Missing {task['role']} model  {task['status']} {task['id']} "
+                  f"{task['type']} ({task['answerEvidence']})")
         report = report['joint']
     else:
         if report.get('jointMap'):

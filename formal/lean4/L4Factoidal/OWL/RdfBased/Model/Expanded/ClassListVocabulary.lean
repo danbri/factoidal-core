@@ -23,7 +23,7 @@ theorem isProperty (k : Pred) : icext J (prop k) (cls 1) :=
   (ip lit _).mpr ⟨.inl k,rfl⟩
 
 private theorem classes (h : Classes I) : Classes J :=
-  ⟨h.allDifferent, h.allDisjointClasses, isClass lit 1, h.annotation,
+  ⟨h.allDifferent, isClass lit 0, isClass lit 1, h.annotation,
    h.annotationProperty, h.asymmetricProperty, h.axiomClass, h.rdfsClassMember, h.cls,
    h.dataRange, h.datatype, h.datatypeProperty, h.deprecatedClass, h.deprecatedProperty,
    h.functionalProperty, h.inverseFunctionalProperty, h.irreflexiveProperty, h.literal,

@@ -126,7 +126,7 @@ private theorem characteristic (c : Kind) (incl : below (ext c) (ext 1) = true)
 
 private theorem chain_nil (p : Node) :
     edge 18 p nil ↔ IP p ∧ ∀ y : Node, model.iext p y y := by
-  rw [chain_link,and_iff_left rfl]
+  rw [chain_link]
   have ref := characteristic 13 (by decide +kernel) (fun e => ∀ x, e x x) reflexive_iff p
   rw [← ref,classOf]
   have shape : ∀ i : Point, Mem (ext 13) i ↔ i = pp 11 ∨ i = pp 13 := by
@@ -138,7 +138,7 @@ private theorem chain_nil (p : Node) :
 
 private theorem key_nil (z : Node) :
     edge 19 z nil ↔ IC z ∧ ∀ x y, icext model x z → icext model y z → x = y := by
-  rw [key_link,and_iff_left rfl]
+  rw [key_link]
   constructor
   · intro eq
     have kz : ∃ c : Kind, z = cls c ∧ (c = 5 ∨ c = 7 ∨ c = 8) := by

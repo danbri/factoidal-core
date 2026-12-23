@@ -6,6 +6,7 @@ The parser and the execution of the replays remain implementation steps.
 -/
 import Harness.OwlRdfReplay
 import L4Factoidal.OWL.RdfBased.ResourceModels
+import L4Factoidal.OWL.RdfBased.EnumerationListCounter
 import L4Factoidal.OWL.RdfBased.DistinctClasses
 import L4Factoidal.OWL.RdfBased.DisjointComplement
 import L4Factoidal.OWL.RdfBased.JointRestrictionCheck
@@ -24,10 +25,14 @@ private def label : ResourceModels.Method → String
   | .expanded => "joint expanded model"
   | .disjoint => "joint disjoint model"
   | .emptyRange => "joint empty property model"
+  | .emptyRole => "joint empty restriction model"
   | .additional => "joint additional model"
   | .restriction => "joint restriction model"
   | .classList => "joint class list model"
   | .openList => "joint open list model"
+  | .propertyList => "joint property list model"
+  | .mixedList => "joint mixed list model"
+  | .enumerationList => "joint enumeration list model"
   | .ontology => "joint ontology links model"
 
 /-- Each method has separate soundness and set invariance theorems.
@@ -39,8 +44,10 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
   match goal with
   | none =>
     if resource then
-      if ClassListCheck.check xs then return .collection (label .classList)
-      if OpenListCheck.collection xs then return .collection (label .openList)
+      if let some method := ResourceModels.collection xs then
+        if xs.any (fun t => t.p == L4Factoidal.RDFS.rdfFirst || t.p == L4Factoidal.RDFS.rdfRest) then
+          return .collection (label method)
+        return .witness (label method)
       if absent then
         if let some method := ResourceModels.find xs then return .witness (label method)
     else
@@ -57,8 +64,12 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
     if !resources then
       if MaximumCheck.consequence xs ys then return .derivation "joint maximum equality" true
       if SharedValueCheck.consequence xs ys then return .derivation "joint shared value equality" true
+    if resources && EnumerationListCounter.check xs ys then
+      return .collection "joint missing union countermodel" true
     if resources && OpenListCounter.check ys && OpenListCheck.check xs then
       return .witness "joint functionality countermodel"
+    if resources && MixedListCheck.check ys && AliasJoint.counter xs ys then
+      return .witness "joint mixed list countermodel"
     if resource && FirstOmission.check xs ys then
       if resources then
         if AliasJoint.counter xs ys then

@@ -152,32 +152,32 @@ private theorem property_rows : Properties model where
   datatypeComplementOf := typed_property 24 1 3 3 (by decide +kernel)
   deprecated := typed_property 24 7 4 4 (by decide +kernel)
   differentFrom := typed_property 12 1 4 4 (by decide +kernel)
-  disjointUnionOf := typed_property 16 1 0 8 (by decide +kernel)
+  disjointUnionOf := typed_property 16 1 0 4 (by decide +kernel)
   disjointWith := typed_property 8 1 0 0 (by decide +kernel)
-  distinctMembers := typed_property 17 1 4 8 (by decide +kernel)
+  distinctMembers := typed_property 17 1 4 4 (by decide +kernel)
   equivalentClass := typed_property 6 1 0 0 (by decide +kernel)
   equivalentProperty := typed_property 5 1 1 1 (by decide +kernel)
-  hasKey := typed_property 19 1 0 8 (by decide +kernel)
+  hasKey := typed_property 19 1 0 4 (by decide +kernel)
   hasSelf := typed_property 24 1 5 4 (by decide +kernel)
   hasValue := typed_property 24 1 5 4 (by decide +kernel)
   imports := typed_property 24 7 5 5 (by decide +kernel)
   incompatibleWith := version
-  intersectionOf := typed_property 17 1 0 8 (by decide +kernel)
+  intersectionOf := typed_property 17 1 0 4 (by decide +kernel)
   inverseOf := typed_property 9 1 1 1 (by decide +kernel)
   isDefinedBy := typed_property 24 7 4 4 (by decide +kernel)
   label := typed_property 24 7 4 2 (by decide +kernel)
   maxCardinality := typed_property 24 1 5 16 (by decide +kernel)
   maxQualifiedCardinality := typed_property 24 1 5 16 (by decide +kernel)
-  members := typed_property 17 1 4 8 (by decide +kernel)
+  members := typed_property 17 1 4 4 (by decide +kernel)
   minCardinality := typed_property 24 1 5 16 (by decide +kernel)
   minQualifiedCardinality := typed_property 24 1 5 16 (by decide +kernel)
   onClass := typed_property 24 1 5 0 (by decide +kernel)
   onDataRange := typed_property 24 1 5 3 (by decide +kernel)
   onDatatype := typed_property 24 1 3 3 (by decide +kernel)
-  oneOf := typed_property 16 1 0 8 (by decide +kernel)
+  oneOf := typed_property 16 1 0 4 (by decide +kernel)
   onProperty := typed_property 24 1 5 1 (by decide +kernel)
   priorVersion := version
-  propertyChainAxiom := typed_property 18 1 1 8 (by decide +kernel)
+  propertyChainAxiom := typed_property 18 1 1 4 (by decide +kernel)
   propertyDisjointWith := typed_property 7 1 1 1 (by decide +kernel)
   qualifiedCardinality := typed_property 24 1 5 16 (by decide +kernel)
   sameAs := typed_property 11 1 4 4 (by decide +kernel)
@@ -188,10 +188,10 @@ private theorem property_rows : Properties model where
   targetValue := typed_property 22 1 4 2 (by decide +kernel)
   topDataProperty := ⟨(typed_property 14 6 4 2 (by decide +kernel)).1,full_data⟩
   topObjectProperty := ⟨(ip _).mpr ⟨13,rfl⟩,full_object⟩
-  unionOf := typed_property 16 1 0 8 (by decide +kernel)
+  unionOf := typed_property 16 1 0 4 (by decide +kernel)
   versionInfo := typed_property 24 7 4 4 (by decide +kernel)
   versionIRI := typed_property 24 7 5 5 (by decide +kernel)
-  withRestrictions := typed_property 24 1 3 8 (by decide +kernel)
+  withRestrictions := typed_property 24 1 3 4 (by decide +kernel)
 
 private theorem datatype_rows (t : WfIri) (ht : t ∈ datatypeNames) :
     Member model t RDFS.rdfsDatatype := by
@@ -211,7 +211,7 @@ theorem vocabulary (multiple : Bool) : VocabularyTables model multiple where
   properties := property_rows
   datatypes := datatype_rows
   facets := facet_rows
-  onPropertiesTyping _ := typed_property 24 1 5 8 (by decide +kernel)
+  onPropertiesTyping _ := typed_property 24 1 5 4 (by decide +kernel)
 
 #print axioms vocabulary
 

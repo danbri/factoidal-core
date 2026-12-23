@@ -1,6 +1,6 @@
 /-
 A finite assignment client for OWL 2 RDF-Based Semantics (2012),
-Tables 5.4 and 5.9. The interpretation has seven cells. Six linked
+Tables 5.4 and 5.9. This checker uses seven cells. Six linked
 cells hold the universal class. A separate singleton holds the empty
 class. The aliases are checked against ground facts in that model.
 Neither the length bound nor the aliases constrain the OWL semantics.

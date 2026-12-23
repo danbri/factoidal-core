@@ -1,12 +1,10 @@
 /-
 OWL 2 RDF-Based Semantics, Tables 5.4–5.6 and 5.8–5.15.
-Every reading of a nonempty collection here contains one or more
-occurrences of the universal class, or just the empty class. The
-particular class extensions of this model determine the answers.
-Table 5.10 still distinguishes repeated positions.
+The model has cells for homogeneous and mixed class lists, property
+chains and enumerations of a single individual. Each proof ranges over
+all readings, including those that fail an operand typing condition.
 -/
-import L4Factoidal.OWL.RdfBased.Model.Expanded.ClassListVocabulary
-import L4Factoidal.OWL.RdfBased.Model.Expanded.Relations
+import L4Factoidal.OWL.RdfBased.Model.Expanded.ClassListEnumeration
 import L4Factoidal.OWL.RdfBased.Model.Expanded.Properties
 
 namespace L4Factoidal.OWL.RdfBased.Model.Expanded.ClassList
@@ -35,53 +33,49 @@ theorem notProperty (k : Kind) : ¬ icext J (cls k) ((J).iIri RDFS.rdfProperty) 
   have cert : ∀ j : Kind, ¬ Mem (ext 1) (cc j) := by unfold Mem; decide +kernel
   exact fun h => cert k ((classOf lit 1 _).mp h)
 
-/-- Model invariant.
-Says: a nonempty sequence here repeats one of the two class resources.
-Does not say: sequences must in general be homogeneous. -/
-theorem readings {s : U M} {xs : List (U M)} (read : SeqIs J s xs) :
-    (s = nil ∧ xs = []) ∨ (s ≠ nil ∧ ∃ k : Kind, (k = 4 ∨ k = 5) ∧
-      Repeats (cls k) xs ∧ (xs = [cls k] ↔ s = cls 14 ∨ s = cls 15)) := by
-  rcases sequences lit read with h | ⟨cell,rep,last⟩ | ⟨rfl,rfl⟩
-  · exact .inl h
-  · exact .inr ⟨cell.ne_nil,4,.inl rfl,rep,last.trans (or_iff_left cell.ne_singleton).symm⟩
-  · refine .inr ⟨?_,5,.inr rfl,?_,iff_of_true rfl (.inr rfl)⟩
-    · intro h
-      cases h
-    · intro x
-      simp
+theorem clsEq (a b : Kind) : cls (M := M) a = cls b ↔ a = b := by
+  constructor
+  · intro e
+    exact Fin.ext (Nat.add_left_cancel (congrArg Fin.val (U.base.inj e)))
+  · rintro rfl
+    rfl
+
+theorem clsNotNil (a : Kind) : cls (M := M) a ≠ nil := by
+  have cert : ∀ k : Kind, cc k ≠ 45 := by decide +kernel
+  exact fun e => cert a (U.base.inj e)
+
+theorem Cell.ne_low {s : U M} (cell : Cell s) (k : Kind) (h : k.val < 9) : s ≠ cls k := by
+  have cert : ∀ j : Kind, j.val < 9 → ¬ position (cc j) := by decide +kernel
+  rintro rfl
+  exact cert k h cell
+
+theorem notClassTop : ¬ icext J (prop 13) ((J).iIri RDFS.rdfsClass) := by
+  have cert : ¬ Mem (ext 0) (pp 13) := by unfold Mem; decide +kernel
+  exact fun h => cert ((classOf lit 0 _).mp h)
+
+theorem notClassNil : ¬ icext J nil ((J).iIri RDFS.rdfsClass) := by
+  have cert : ¬ Mem (ext 0) 45 := by unfold Mem; decide +kernel
+  exact fun h => cert ((classOf lit 0 _).mp h)
+
+theorem notPropertyNil : ¬ icext J nil ((J).iIri RDFS.rdfProperty) := by
+  have cert : ¬ Mem (ext 1) 45 := by unfold Mem; decide +kernel
+  exact fun h => cert ((classOf lit 1 _).mp h)
 
 private theorem noData {s : U M} {xs : List (U M)} (read : SeqIs J s xs)
     (ne : xs ≠ []) {d : Kind} (hd : d = 2 ∨ d = 3)
     (types : ∀ x ∈ xs, icext J x (cls d)) : False := by
-  rcases readings lit read with ⟨_,rfl⟩ | ⟨_,k,hk,rep,_⟩
-  · exact ne rfl
-  · have cert : ∀ a b : Kind, (a = 2 ∨ a = 3) → (b = 4 ∨ b = 5) →
-        ¬ Mem (ext a) (cc b) := by unfold Mem; decide +kernel
-    exact cert d k hd hk ((classOf lit d _).mp (types _ rep.member))
+  have cert : ∀ a : Kind, (a = 2 ∨ a = 3) →
+      ¬ Mem (ext a) (cc 4) ∧ ¬ Mem (ext a) (cc 5) ∧
+      ¬ Mem (ext a) (pp 13) ∧ ¬ Mem (ext a) 45 := by unfold Mem; decide +kernel
+  obtain ⟨t,b,p,n⟩ := cert d hd
+  cases sequences lit read with
+  | nilList => exact ne rfl
+  | universalCell _ rep _ => exact t ((classOf lit d _).mp (types _ rep.member))
+  | emptyCell => exact b ((classOf lit d _).mp (types _ List.mem_cons_self))
+  | mixed => exact t ((classOf lit d _).mp (types _ List.mem_cons_self))
+  | property _ rep _ => exact p ((classOf lit d _).mp (types _ rep.member))
+  | individual _ rep _ => exact n ((classOf lit d _).mp (types _ rep.member))
 
-/-- No class in this interpretation contains precisely one class resource. -/
-private theorem noSingleton (z : U M) {xs : List (U M)} {a : Kind} (rep : Repeats (cls a) xs)
-    (hz : icext J z ((J).iIri RDFS.rdfsClass)) (eq : ∀ x, icext J x z ↔ x ∈ xs) : False := by
-  have unique (x : U M) (hx : typ x z) : x = cls a :=
-    (rep x).mp ((eq x).mp ((icext_iff lit x z).mpr hx))
-  have small := (key_class z).mpr ⟨(classOf lit 0 z).mp hz,
-    fun x y hx hy => (unique x hx).trans (unique y hy).symm⟩
-  have cert : ∀ j k : Kind, (k = 5 ∨ k = 7 ∨ k = 8) → ¬ Mem (ext k) (cc j) := by
-    unfold Mem
-    decide +kernel
-  have h := (eq _).mpr rep.member
-  rcases small with rfl | rfl | rfl
-  · exact cert a 5 (.inl rfl) ((classOf lit 5 _).mp h)
-  · exact cert a 7 (.inr (.inl rfl)) ((classOf lit 7 _).mp h)
-  · exact cert a 8 (.inr (.inr rfl)) ((classOf lit 8 _).mp h)
-
-private theorem noCell : ¬ Cell (M := M) nil := fun h => h.ne_nil rfl
-private theorem separate : ¬ Cell (M := M) (cls 15) := fun h => h.ne_singleton rfl
-private theorem nilNe : nil (M := M) ≠ cls 15 := by intro h; cases h
-
-/-- Model invariant.
-Says: no resource belongs to owl:Nothing.
-Does not say: owl:Nothing is absent from the domain. -/
 theorem noInstances (x : U M) : ¬ icext J x (cls 5) := ((empty lit _).mp rfl).2 x
 
 private theorem typedEmpty : icext J (cls 5) ((J).iIri RDFS.rdfsClass) := isClass lit 5
@@ -89,30 +83,44 @@ private theorem typedEmpty : icext J (cls 5) ((J).iIri RDFS.rdfsClass) := isClas
 theorem boolean : BooleanTables J where
   intersectionOf z s cs read := by
     rw [inter]
-    rcases sequences lit read with ⟨rfl,rfl⟩ | ⟨cell,rep,_⟩ | ⟨rfl,rfl⟩
-    · simpa [nilNe] using full lit z
-    · simpa only [cell,cell.ne_singleton,or_true,and_true,and_false,or_false,
-        rep.all,typed lit,universal lit,iff_true,true_and] using full lit z
-    · simpa [separate,Ne.symm (nilNe (M := M)),typedEmpty lit,noInstances lit] using empty lit z
+    cases sequences lit read with
+    | nilList =>
+      simpa [Ne.symm (clsNotNil (M := M) 15),Ne.symm (clsNotNil (M := M) 3)] using full lit z
+    | universalCell cell rep _ =>
+      simpa only [cell,cell.ne_singleton,cell.ne_low 3 (by decide),or_true,or_false,and_true,
+        and_false,rep.all,typed lit,universal lit,iff_true,true_and] using full lit z
+    | emptyCell =>
+      simpa +decide [Cell,clsNotNil,typedEmpty lit,noInstances lit] using empty lit z
+    | mixed =>
+      simpa +decide [Cell,clsNotNil,typed lit,typedEmpty lit,noInstances lit] using empty lit z
+    | property h rep _ =>
+      rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell,rep.all,notClassTop lit]
+    | individual h rep _ =>
+      rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell,rep.all,notClassNil lit]
   datatypeIntersection _ _ _ read ne types _ :=
     (noData lit read ne (d := 3) (.inr rfl) types).elim
   unionOf z s cs read := by
     rw [union]
-    rcases sequences lit read with ⟨rfl,rfl⟩ | ⟨cell,rep,_⟩ | ⟨rfl,rfl⟩
-    · simpa [noCell] using empty lit z
-    · simpa only [cell,cell.ne_nil,cell.ne_singleton,or_false,and_true,and_false,false_or,
+    cases sequences lit read with
+    | nilList =>
+      have nc : ¬ Cell (M := M) nil := fun h => h.ne_nil rfl
+      simpa [nc,Ne.symm (clsNotNil (M := M) 3)] using empty lit z
+    | universalCell cell rep _ =>
+      simpa only [cell,cell.ne_nil,cell.ne_singleton,or_false,true_or,and_true,and_false,false_or,
         rep.all,rep.some,typed lit,universal lit,iff_true,true_and] using full lit z
-    · simpa [separate,typedEmpty lit,noInstances lit] using empty lit z
+    | emptyCell =>
+      simpa +decide [Cell,clsEq,typedEmpty lit,noInstances lit] using empty lit z
+    | mixed =>
+      simpa +decide [clsNotNil,clsEq,typed lit,typedEmpty lit,universal lit] using full lit z
+    | property h rep _ =>
+      rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell,rep.all,notClassTop lit]
+    | individual h rep _ =>
+      rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell,rep.all,notClassNil lit]
   datatypeUnion _ _ _ read ne types _ :=
     (noData lit read ne (d := 3) (.inr rfl) types).elim
   complementOf := (Expanded.boolean lit).complementOf
   datatypeComplementOf := (Expanded.boolean lit).datatypeComplementOf
-  oneOf z s xs read := by
-    change (I).iext (prop 16) z s ↔ _
-    rw [prop_edge,empty_link]
-    rcases readings lit read with ⟨rfl,rfl⟩ | ⟨ne,_,_,rep,_⟩
-    · simpa using empty lit z
-    · exact iff_of_false (fun h => ne h.2) (fun h => noSingleton lit z rep h.1 h.2)
+  oneOf := enumeration lit
   datatypeOneOf _ _ _ read ne types _ :=
     (noData lit read ne (d := 2) (.inl rfl) types).elim
 

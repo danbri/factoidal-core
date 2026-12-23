@@ -14,6 +14,7 @@ from itertools import product
 pred = ("type domain range subp subc eqp eqc disP disC inv comp same diff all data "
         "restrictionLink disUnion inter chain key src target val ass empty "
         "first rest listInter listUnion listDisUnion listMembers").split()
+# The internal key List names the singleton {nil}. rdf:List is interpreted as Thing.
 kinds = "IC IP LV IDC Thing Empty DP Kind List F IF S A R I T N X U Real".split()
 # The six additional properties occupy the fixed points 55–60.
 # Property masks use the dense index. Pairs in a mask use points.
@@ -33,7 +34,10 @@ def pairs(xs, ys):
 IR = set(range(64))
 IP = set(points)
 cells = set(range(34, 40))  # nonempty lists of repeated owl:Thing
-singleton = ix["T"]  # a separate one-element list containing owl:Nothing
+singleton = ix["T"]  # a one-element list containing owl:Nothing
+mixed = ix["IDC"]  # owl:Thing followed by owl:Nothing
+props = {31, 32}  # one or two copies of owl:topObjectProperty
+individuals = {25, 26, 27}  # one to three copies of rdf:nil
 IC = set(range(25, 45))
 LV = set(range(46, 55))
 nil = 45
@@ -111,17 +115,19 @@ def update(e, c):
         # intersection link already relates Thing to nil. This leaves
         # a separate class-to-property relation for a restriction.
         "restrictionLink": pairs(atoms("Thing"), atoms("all")),
-        "disUnion": pairs(atoms("Empty"), {nil}),
+        "disUnion": pairs(atoms("Empty"), {nil}) | pairs(atoms("List"), individuals),
         "inter": pairs(atoms("Thing"), {nil}),
-        "chain": {(p, nil) for p in IP if diagonal <= e[p]},
-        "key": {(a, nil) for a in IC if len(c[a]) <= 1},
+        "chain": {(p, nil) for p in IP if diagonal <= e[p]} | pairs(atoms("all"), props),
+        "key": pairs({a for a in IC if len(c[a]) <= 1}, props | {nil}),
         "empty": set(),
-        "first": pairs(cells, atoms("Thing")) | {(singleton, 30)},
-        "rest": {(i, i + 1) for i in cells if i < 39} | {(39, nil), (singleton, nil)},
-        "listInter": pairs(atoms("Thing"), cells | {nil}) | {(30, singleton)},
-        "listUnion": pairs(atoms("Thing"), cells) | {(30, nil), (30, singleton)},
-        "listDisUnion": {(30, nil), (29, 39), (30, singleton)},
-        "listMembers": {(24, nil), (29, 39), (29, singleton)},
+        "first": pairs(cells | {mixed}, atoms("Thing")) | {(singleton, 30)}
+                 | pairs(props, atoms("all")) | pairs(individuals, {nil}),
+        "rest": {(i, i + 1) for i in cells if i < 39} | {(39, nil), (singleton, nil)}
+                | {(mixed, singleton), (31, 32), (32, nil), (25, 26), (26, 27), (27, nil)},
+        "listInter": pairs(atoms("Thing"), cells | {nil}) | {(30, singleton), (30, mixed)},
+        "listUnion": pairs(atoms("Thing"), cells | {mixed}) | {(30, nil), (30, singleton)},
+        "listDisUnion": {(30, nil), (29, 39), (30, singleton), (29, mixed)},
+        "listMembers": pairs({29}, {nil, 39, singleton, mixed}) | {(24, nil), (24, 32), (nil, 27)},
         **links(set()),
     }
     return ({ix[n]: v for n, v in edges.items()}, {ix[n]: v for n, v in members.items()})
@@ -154,14 +160,14 @@ property_labels = [
     'owl:propertyChainAxiom', 'owl:hasKey', 'owl:sourceIndividual',
     'owl:targetIndividual', 'owl:targetValue', 'owl:assertionProperty',
     'Empty property extension',
-    'First of the class lists', 'Rest of the class lists',
+    'First of the collection cells', 'Rest of the collection cells',
     'Intersection of the class lists', 'Union of the class lists',
-    'Disjoint union for empty and singleton lists', 'Members for empty and singleton lists',
+    'Disjoint union of class lists', 'Group witnesses for collections',
 ]
 class_labels = [
     'rdfs:Class', 'rdf:Property', 'rdfs:Literal', 'rdfs:Datatype', 'owl:Thing',
     'owl:Nothing', 'owl:DatatypeProperty', 'Singleton property kind',
-    'rdf:List', 'owl:FunctionalProperty', 'owl:InverseFunctionalProperty',
+    'Singleton containing rdf:nil', 'owl:FunctionalProperty', 'owl:InverseFunctionalProperty',
     'owl:SymmetricProperty', 'owl:AsymmetricProperty', 'owl:ReflexiveProperty',
     'owl:IrreflexiveProperty', 'owl:TransitiveProperty',
     'Nonnegative integer representatives', 'XML value representatives',

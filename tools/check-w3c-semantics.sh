@@ -320,6 +320,14 @@ targets=(
   L4Factoidal.OWL.RdfBased.EmptyRangeCheckTests
   L4Factoidal.OWL.RdfBased.RestrictionModelCheckTests
   L4Factoidal.OWL.RdfBased.ClassListCheckTests
+  L4Factoidal.OWL.RdfBased.StringCoverageTests
+  L4Factoidal.OWL.RdfBased.EqualityPropagationTests
+  L4Factoidal.OWL.RdfBased.EnumeratedUnionTests
+  L4Factoidal.OWL.RdfBased.EmptyRoleModelCheckTests
+  L4Factoidal.OWL.RdfBased.EnumerationListCounterTests
+  L4Factoidal.OWL.RdfBased.PropertyListCheckTests
+  L4Factoidal.OWL.RdfBased.MixedListCheckTests
+  L4Factoidal.OWL.RdfBased.EnumerationListCheckTests
   L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
   L4Factoidal.OWL.RdfBased.OpenListCheckTests
   L4Factoidal.OWL.RdfBased.MaximumCheckTests

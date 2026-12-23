@@ -84,7 +84,7 @@ private theorem characteristic (c : Kind) (incl : below (ext c) (ext 1) = true)
 
 private theorem chain_nil (p : U M) :
     edge 18 p nil ↔ icext I p ((I).iIri RDFS.rdfProperty) ∧ ∀ y, (I).iext p y y := by
-  rw [chain_link,and_iff_left rfl]
+  rw [chain_at_nil]
   have ref := characteristic lit 13 (by decide +kernel) (fun e => ∀ x, e x x) reflexive_iff p
   rw [← ref,classOf]
   have shape : ∀ i : Point, Mem (ext 13) i ↔ i = pp 11 ∨ i = pp 13 := by
@@ -122,7 +122,7 @@ theorem property_tables : PropertyTables I where
     intro c s ps seq
     obtain ⟨rfl,rfl⟩ := only_nil lit seq
     change (I).iext (prop 19) c nil ↔ icext I c (cls 0) ∧ _ ∧ _
-    rw [prop_edge,key_link,and_iff_left rfl,key_class,classOf,keyCondition_iff]
+    rw [prop_edge,key_link,and_iff_left (.inl rfl),key_class,classOf,keyCondition_iff]
     simp [icext_iff]
   negativeIndividual := by
     intro z a p b hit
