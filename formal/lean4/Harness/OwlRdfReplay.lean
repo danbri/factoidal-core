@@ -118,11 +118,12 @@ def replay (scope : Scope)
       if (scope == .rules && evidence.isWitness) ||
           (scope == .exampleMap && !evidence.isWitness) then
         throw (IO.userError s!"Wrong proof method for {c.id}")
-      -- Only the collection interpretation witnesses a premise with
+      -- Only the collection interpretations witness premises with
       -- rdf:first. The other model paths still require its absence.
       match evidence with
       | .collection _ =>
-        unless scope == .jointMap && goal.isNone && xs.any (fun t => t.p == L4Factoidal.OWL.RL.rdfFirst) do
+        let edge := xs.any fun t => t.p == L4Factoidal.RDFS.rdfFirst || t.p == L4Factoidal.RDFS.rdfRest
+        unless scope == .jointMap && goal.isNone && edge do
           throw (IO.userError s!"Wrong collection witness scope for {c.id}")
       | .witness .. =>
         unless xs.all FirstOmission.absent do
@@ -151,7 +152,7 @@ def replay (scope : Scope)
   let expected := match scope with
     | .rules => bad == 0 && count ≥ 149
     | .exampleMap => bad == 4 && count == 76
-    | .jointMap => bad == 16 && count == 213
+    | .jointMap => bad == 20 && count == 213
   unless total == 699 && expected do
     throw (IO.userError "Review the RDF-Based catalogue and recorded evidence")
 

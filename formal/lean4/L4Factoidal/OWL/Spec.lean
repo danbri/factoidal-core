@@ -130,6 +130,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   choice of language-tag edition and filtering policy.
 * RdfBased.Interpretations gives Definitions 4.2–4.5 for sets of graphs
   relative to a datatype map, vocabulary and underlying D-interpretations.
+* RdfBased.SequenceReadings proves the indexed and recursive definitions
+  of a sequence equivalent. It derives the empty reading at rdf:nil
+  and gives separate hypotheses for uniqueness of other readings.
 * RdfBased.SemanticTables states the extra conditions in §5 of the
   RDF-Based Semantics, including the optional tuple conditions. The
   D-interpretation with facets is a separate parameter. Earlier
@@ -261,6 +264,7 @@ import L4Factoidal.OWL.RdfBased.PropertyConsequences
 import L4Factoidal.OWL.RdfBased.DataClash
 import L4Factoidal.OWL.RdfBased.BooleanLaws
 import L4Factoidal.OWL.RdfBased.RepeatedClasses
+import L4Factoidal.OWL.RdfBased.SequenceReadings
 import L4Factoidal.OWL.RdfBased.OneOfLaws
 import L4Factoidal.OWL.RdfBased.Rdf2004
 import L4Factoidal.OWL.RdfBased.DatatypeMaps

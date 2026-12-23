@@ -685,9 +685,12 @@ short composition of two:
    owl:Nothing` and names no individual. It is the same missing fact
    the six B5 units named in *Where each bucket's work belongs* need.
 
-The two `rdf:nil`/`rdf:rest` units (`WebOnt-I5.5-003`, `-004`) are an
-RDF-based-semantics fact — `rdf:nil` is not a list cell — with no row
-in any Profiles table. Listed apart so nobody looks for one.
+The two Proposed units `WebOnt-I5.5-003` and `-004` concern outgoing
+`rdf:rest` and `rdf:first` edges of `rdf:nil`, respectively. They
+have no corresponding Profiles table row. The original ranking
+assumed those edges were forbidden. The [OWL 2 sequence convention](https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/#topic-semcond-convention-seq)
+assigns the empty reading to `rdf:nil` without such a prohibition.
+See the [December analysis](../20261223-owl-rdf-list-edges.md).
 
 ### What this ranking cannot see
 

@@ -318,6 +318,7 @@ import L4Factoidal.OWL.RdfBased.Clash
 import L4Factoidal.OWL.RdfBased.VocabularyTablesTests
 import L4Factoidal.OWL.RdfBased.BooleanTablesTests
 import L4Factoidal.OWL.RdfBased.RelationTablesTests
+import L4Factoidal.OWL.RdfBased.SequenceReadingsTests
 import L4Factoidal.OWL.RdfBased.PropertyTablesTests
 import L4Factoidal.OWL.RdfBased.NamesTests
 import L4Factoidal.OWL.RdfBased.GeneralizedTests
@@ -354,6 +355,7 @@ import L4Factoidal.OWL.RdfBased.DisjointModelCheckTests
 import L4Factoidal.OWL.RdfBased.EmptyRangeCheckTests
 import L4Factoidal.OWL.RdfBased.RestrictionModelCheckTests
 import L4Factoidal.OWL.RdfBased.ClassListCheckTests
+import L4Factoidal.OWL.RdfBased.OpenListCheckTests
 import L4Factoidal.OWL.RdfBased.MaximumCheckTests
 import L4Factoidal.OWL.RdfBased.InverseMaximumTests
 import L4Factoidal.OWL.RdfBased.DistinctMaximumTests

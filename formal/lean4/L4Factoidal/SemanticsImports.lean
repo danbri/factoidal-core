@@ -133,6 +133,7 @@ run_cmd do
     `L4Factoidal.OWL.RdfBased.FacetTable,
     `L4Factoidal.OWL.RdfBased.RelationTables,
     `L4Factoidal.OWL.RdfBased.RepeatedClasses,
+    `L4Factoidal.OWL.RdfBased.SequenceReadings,
     `L4Factoidal.OWL.RdfBased.PropertyTables,
     `L4Factoidal.OWL.RdfBased.SharedRestriction,
     `L4Factoidal.OWL.RdfBased.Names,

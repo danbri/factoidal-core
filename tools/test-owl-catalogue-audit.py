@@ -272,7 +272,7 @@ class RdfJointCatalogue(unittest.TestCase):
         self.assertEqual(report['errors'], [])
         self.assertEqual(report['rdfCombined'], dict(
             all=dict(total=699, rules=149, joint=213, intersection=0, matches=362,
-                     disagreements=16, unknown=321),
+                     disagreements=20, unknown=317),
             approved=dict(total=500, rules=118, joint=142, intersection=0, matches=260,
                           disagreements=10, unknown=230)))
         self.assertEqual(report['rules']['rdfOutcomes']['correct'], 149)
@@ -280,7 +280,7 @@ class RdfJointCatalogue(unittest.TestCase):
             all=dict(matches=130, withPremiseModel=107, unpaired=23),
             approved=dict(matches=98, withPremiseModel=84, unpaired=14)))
         self.assertEqual(report['rdfNegative'], dict(
-            all=dict(matches=6, withConclusionModel=2, unpaired=4),
+            all=dict(matches=6, withConclusionModel=3, unpaired=3),
             approved=dict(matches=2, withConclusionModel=1, unpaired=1)))
         self.assertEqual(report['rules']['rdfEvidence']['vocabulary'], 2)
         for method, count in {'boolean class': 8, 'enumeration consequence': 3,
@@ -288,10 +288,10 @@ class RdfJointCatalogue(unittest.TestCase):
                               'existential witness': 3, 'enumerated classes': 1}.items():
             self.assertEqual(report['rules']['rdfEvidence'][method], count)
         self.assertEqual(report['joint']['rdfEvidence']['joint model'], 109)
-        self.assertEqual(report['joint']['rdfEvidence']['joint countermodel'], 6)
+        self.assertEqual(report['joint']['rdfEvidence']['joint countermodel'], 5)
         self.assertEqual(report['joint']['rdfEvidence']['joint projected countermodel'], 5)
         self.assertEqual(report['rdfUnresolved'], {
-            'non-resource term': 172, 'no evidence': 110, 'no normative RDF/XML': 26,
+            'non-resource term': 172, 'no evidence': 106, 'no normative RDF/XML': 26,
             'import context': 12, 'premise parse': 1,
         })
         self.assertEqual(sum(report['rdfUnresolved'].values()), report['rdfCombined']['all']['unknown'])
@@ -400,7 +400,8 @@ class RdfJointCatalogue(unittest.TestCase):
             'joint literal model': 19, 'joint expanded model': 4,
             'joint disjoint model': 3, 'joint empty property model': 6,
             'joint additional model': 10, 'joint distinct classes': 1, 'joint restriction model': 19,
-            'joint class list model': 17, 'joint collection countermodel': 2,
+            'joint class list model': 17, 'joint collection countermodel': 3,
+            'joint open list model': 2, 'joint functionality countermodel': 2,
             'joint projected restriction countermodel': 6, 'joint restriction countermodel': 2,
             'joint data clash': 3, 'joint range': 4,
             'joint inverse maximum': 1, 'joint zero maximum': 2, 'joint distinct fillers': 1, 'joint datatype clash': 1,
@@ -439,15 +440,29 @@ class RdfJointCatalogue(unittest.TestCase):
 
         # Downgrading the evidence must lose the validity condition
         # while preserving the non-entailment answer.
-        negative, = [u for u in rows if u['evidence'] == 'joint collection countermodel'
-                     and u['type'] == 'NegativeEntailmentTest']
-        self.assertEqual((negative['id'], negative['type'], negative['outcome']),
-                         ('WebOnt-I5.5-007', 'NegativeEntailmentTest', 'joint'))
-        bare = self.joint.replace('joint collection countermodel', 'joint countermodel')
+        checked = [u for u in rows if u['evidence'] == 'joint collection countermodel'
+                   and u['type'] == 'NegativeEntailmentTest']
+        self.assertEqual({u['id'] for u in checked}, {'WebOnt-I5.5-006', 'WebOnt-I5.5-007'})
+        self.assertTrue(all(u['type'] == 'NegativeEntailmentTest' and u['outcome'] == 'joint'
+                            for u in checked))
+        bare = self.joint.replace('joint\tjoint collection countermodel', 'joint\tjoint countermodel', 1)
         report = audit['reconcile_rdf_combined'](self.census, self.rules, bare)
         self.assertFalse(report['errors'])
         self.assertEqual(report['rdfNegative']['all'],
-                         dict(matches=6, withConclusionModel=1, unpaired=5))
+                         dict(matches=6, withConclusionModel=2, unpaired=4))
+
+    def test_list_conventions(self):
+        rows = [u for u in csv.DictReader(io.StringIO(self.joint), delimiter='\t')
+                if u['evidence'] in {'joint open list model', 'joint functionality countermodel'}]
+        self.assertEqual({u['id'] for u in rows},
+                         {f'WebOnt-I5.5-00{n}' for n in range(1, 5)})
+        for u in rows:
+            task = ('PositiveEntailmentTest' if u['id'].endswith(('1', '2'))
+                    else 'InconsistencyTest')
+            self.assertEqual((u['status'], u['type'], u['outcome']),
+                             ('Proposed', task, 'disagreement'))
+            self.assertEqual(u['evidence'], 'joint functionality countermodel'
+                             if task == 'PositiveEntailmentTest' else 'joint open list model')
 
     def test_restriction_consistency_and_rl_membership(self):
         # Both polarities of the RL profile label coexist with RDF-Based
@@ -526,9 +541,9 @@ class RdfJointCatalogue(unittest.TestCase):
                 if '--json' in args:
                     report = json.loads(proc.stdout)
                     self.assertTrue(report['jointMap'])
-                    self.assertEqual(report['rdfOutcomes'], dict(joint=213, disagreement=16, unknown=470))
+                    self.assertEqual(report['rdfOutcomes'], dict(joint=213, disagreement=20, unknown=466))
                 elif code == 0:
-                    self.assertIn('362 distinct matches, 16 disagreements, 321 unknown', proc.stdout)
+                    self.assertIn('362 distinct matches, 20 disagreements, 317 unknown', proc.stdout)
                     self.assertIn('260 distinct matches, 10 disagreements, 230 unknown', proc.stdout)
                     self.assertIn('Approved WebOnt-I5.5-005 PositiveEntailmentTest', proc.stdout)
 

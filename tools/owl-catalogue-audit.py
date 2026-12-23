@@ -485,7 +485,7 @@ def _certificates():
 # in the resource-only replay. Other methods require resource inputs.
 JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint model',
                          'joint empty property model', 'joint additional model', 'joint restriction model',
-                         'joint class list model'}
+                         'joint class list model', 'joint open list model'}
 JOINT_WITH_GOAL_MODEL = {'joint distinct classes', 'joint collection countermodel'}
 JOINT_PROJECTED_MODELS = {'joint literal model'}
 JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel'}
@@ -519,7 +519,8 @@ def reconcile_rdf_rules(census, table, *, examples=False, joint=False):
     if joint:
         allowed['ConsistencyTest'] = JOINT_RESOURCE_MODELS | JOINT_PROJECTED_MODELS
         allowed['NegativeEntailmentTest'].update(
-            {'joint restriction countermodel'} | JOINT_WITH_GOAL_MODEL | JOINT_PROJECTED_COUNTERS)
+            {'joint restriction countermodel', 'joint functionality countermodel'} |
+            JOINT_WITH_GOAL_MODEL | JOINT_PROJECTED_COUNTERS)
         allowed['InconsistencyTest'] = JOINT_PROJECTED_CLASHES
         allowed['PositiveEntailmentTest'] = JOINT_PROJECTED_ENTAILMENTS | {'joint range'}
         contrary = {

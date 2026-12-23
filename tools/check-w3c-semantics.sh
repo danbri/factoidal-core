@@ -270,6 +270,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.VocabularyTablesTests
   L4Factoidal.OWL.RdfBased.BooleanTablesTests
   L4Factoidal.OWL.RdfBased.RelationTablesTests
+  L4Factoidal.OWL.RdfBased.SequenceReadingsTests
   L4Factoidal.OWL.RdfBased.PropertyTablesTests
   L4Factoidal.OWL.RdfBased.NamesTests
   L4Factoidal.OWL.RdfBased.GeneralizedTests
@@ -308,6 +309,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.EmptyRangeCheckTests
   L4Factoidal.OWL.RdfBased.RestrictionModelCheckTests
   L4Factoidal.OWL.RdfBased.ClassListCheckTests
+  L4Factoidal.OWL.RdfBased.OpenListCheckTests
   L4Factoidal.OWL.RdfBased.MaximumCheckTests
   L4Factoidal.OWL.RdfBased.InverseMaximumTests
   L4Factoidal.OWL.RdfBased.DistinctMaximumTests
