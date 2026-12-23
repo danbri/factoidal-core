@@ -1,5 +1,6 @@
 import Harness.OwlFamilyInputs
 import Harness.OwlScopeReport
+import Harness.OwlProfileReport
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.JSON.Serialize
 import L4Factoidal.OWL.ProfileRefinement
@@ -518,6 +519,10 @@ def review : IO Unit := do
       IO.println s!"ALIGNMENT-UNIT {pair.toString}"
     rows := rows.push row
   finish rows.toList
+  for c in catalogue.cases do
+    if c.types.contains "ProfileIdentificationTest" then
+      OwlProfileReport.emit c ((rows.toList.filter (·.iri == c.iri)).map fun s =>
+        (s.role,s.family.reading))
   direct rows.toList catalogue.cases
   OwlFamilyReview.report (rows.toList.map fun s => ⟨s.iri,s.role,s.family⟩) catalogue.cases
 

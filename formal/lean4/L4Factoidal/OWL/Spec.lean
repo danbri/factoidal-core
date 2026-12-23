@@ -11,6 +11,12 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   specifies the first edition's existential forest.
 * RootedExtension and AnonymousEditions compare the forest clauses.
   GlobalEditions combines the global restrictions by OWL 2 reference.
+* ProfileReadings defines test membership with independently resolved
+  input families, including the possibility of alternative mappings.
+* ProfileInputFailure lifts an impossible canonical parsing to a test
+  containing that document, across every admissible family.
+* MappingClassFailure and MappingInverseFailure track type triples
+  that no class assignment or anonymous property expression can consume.
 * StructuralEquivalence gives recursive UML identities.
 * StructuralArity checks multiplicities at every structural node.
 * DLImports combines source, typing and global restrictions for each
@@ -292,6 +298,10 @@ import L4Factoidal.OWL.Anonymous2009
 import L4Factoidal.OWL.RootedExtension
 import L4Factoidal.OWL.AnonymousEditions
 import L4Factoidal.OWL.GlobalEditions
+import L4Factoidal.OWL.ProfileReadings
+import L4Factoidal.OWL.ProfileInputFailure
+import L4Factoidal.OWL.MappingClassFailure
+import L4Factoidal.OWL.MappingInverseFailure
 import L4Factoidal.OWL.DirectSemantics
 import L4Factoidal.OWL.DirectConsequences
 import L4Factoidal.OWL.DirectBooleanClasses

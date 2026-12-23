@@ -257,7 +257,8 @@ def preserve(report, stream):
 # This stream is observational. It can explain unavailable input but
 # cannot supply an answer or change the score of a reasoning task.
 INPUT_REASONS = frozenset(('syntax', 'missingHeader', 'ambiguousHeader', 'importHeader',
-                           'assignment', 'blankNode', 'listNoSequence', 'list'))
+                           'assignment', 'blankNode', 'listNoSequence', 'list',
+                           'classAssignment', 'anonymousPropertyType'))
 
 
 def _roles(unit):

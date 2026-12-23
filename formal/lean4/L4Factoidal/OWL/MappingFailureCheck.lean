@@ -14,6 +14,8 @@ import L4Factoidal.OWL.MappingAssignmentFailureCheck
 import L4Factoidal.OWL.MappingSimpleBodyCheck
 import L4Factoidal.OWL.MappingListFailureCheck
 import L4Factoidal.OWL.MappingListTypeFailureCheck
+import L4Factoidal.OWL.MappingClassFailureCheck
+import L4Factoidal.OWL.MappingInverseFailureCheck
 
 namespace L4Factoidal.OWL.Mapping.FailureCheck
 open L4Factoidal.RDF HeaderFailureCheck
@@ -26,6 +28,8 @@ inductive Reason where
   | blankNode
   | listNoSequence
   | list
+  | classAssignment
+  | anonymousPropertyType
   deriving BEq, Repr, DecidableEq
 
 private def hasImports (xs : List Triple) : Bool :=
@@ -43,12 +47,15 @@ private def body (xs : List Triple) : Option Reason :=
   else if SimpleBodyCheck.check xs then some .blankNode
   else if ListTypeFailureCheck.check xs then
     some (if ListFailure.checkAny xs then .listNoSequence else .list)
+  else if ClassFailureCheck.check xs then some .classAssignment
+  else if InverseFailureCheck.check xs then some .anonymousPropertyType
   else none
 
 private theorem body_congr {xs ys : List Triple} (eq : GraphDen.ofList xs = .ofList ys) :
     body xs = body ys := by
   rw [body,body,AssignmentFailureCheck.check_congr eq,SimpleBodyCheck.check_congr eq,
-    ListTypeFailureCheck.check_congr eq,ListFailure.checkAny_congr eq]
+    ListTypeFailureCheck.check_congr eq,ListFailure.checkAny_congr eq,
+    ClassFailureCheck.check_congr eq,InverseFailureCheck.check_congr eq]
 
 /-- With any owl:imports predicate, inspect only header obstructions.
 When several direct imports are blocked the choice is canonical. -/
@@ -98,6 +105,10 @@ private theorem body_sound {g : FiniteGraph} (read : d.fetch d.start = some g.de
     · rename_i blocked
       obtain ⟨absent,bad⟩ := (ListTypeFailureCheck.check_iff xs).mp blocked
       exact RdfInput.PopulationFailure.of_list_type read absent bad
+    split at hit
+    · exact ClassFailureCheck.sound read (by assumption)
+    split at hit
+    · exact InverseFailureCheck.sound read (by assumption)
     contradiction
 
 /-- Every positive finding excludes all populations compatible with

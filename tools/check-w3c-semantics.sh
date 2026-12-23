@@ -132,6 +132,10 @@ targets=(
   L4Factoidal.OWL.MappingCheckedProfiles
   L4Factoidal.OWL.JointAnnotationScopeTests
   L4Factoidal.OWL.JointFamilyTests
+  L4Factoidal.OWL.JointIdentificationTests
+  L4Factoidal.OWL.JointProfileFailure
+  L4Factoidal.OWL.MappingClassFailureTests
+  L4Factoidal.OWL.MappingInverseFailureTests
   L4Factoidal.OWL.RoleSimplicityTests
   L4Factoidal.OWL.RoleHierarchyTests
   L4Factoidal.OWL.AnonymousCheckTests
@@ -335,6 +339,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.FirstOmissionLiteralTests
   Harness.OwlRdfReplay
   Harness.OwlScopeReport
+  Harness.OwlProfileReport
   L4Factoidal.OWL.RdfBased.EnumerationCheckTests
   L4Factoidal.OWL.RdfBased.NegativeInfinityTests
   L4Factoidal.OWL.RdfBased.Model.Tests
@@ -575,6 +580,12 @@ printf '%s\n' "$structural" "$mapping" |
   python3 ../../tools/owl-scope-audit.py --log - --membership-tsv |
   diff -u ../../docs/test-results/owl-direct-membership.tsv -
 python3 ../../tools/test-owl-scope-audit.py
+# Compare every explicit profile label once per test, across all
+# normative inputs. Keep the separate declaration evidence visible.
+printf '%s\n' "$structural" "$mapping" "$inputs" |
+  python3 ../../tools/owl-profile-family-audit.py --log - --tsv |
+  diff -u ../../docs/test-results/owl-profile-families.tsv -
+python3 ../../tools/test-owl-profile-family-audit.py
 
 # The runners can exit successfully for a missing manifest or a skipped
 # case. Require a full score and check the diagnostics separately.

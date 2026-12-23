@@ -5,6 +5,10 @@
 [Input table](test-results/owl-direct-membership.tsv) ·
 [Grammar laws](20261222-owl-grammar-scope.md)
 
+For the additional Functional Syntax prefix checks and the separate
+whole-test profile judgements, see the
+[identification review](20261223-owl-profile-families.md#consequence-for-direct-dl).
+
 **463 of 488 required input readings satisfy the modelled 2012 DL
 conditions** on the joint datatype map under the stated XML and XSD
 laws. The result concerns the structural family chosen by the reader.

@@ -219,6 +219,10 @@ import L4Factoidal.OWL.GlobalCheckTests
 import L4Factoidal.OWL.MappingCheckedProfiles
 import L4Factoidal.OWL.JointAnnotationScopeTests
 import L4Factoidal.OWL.JointFamilyTests
+import L4Factoidal.OWL.JointIdentificationTests
+import L4Factoidal.OWL.JointProfileFailure
+import L4Factoidal.OWL.MappingClassFailureTests
+import L4Factoidal.OWL.MappingInverseFailureTests
 import L4Factoidal.OWL.RoleSimplicityTests
 import L4Factoidal.OWL.RoleHierarchyTests
 import L4Factoidal.OWL.AnonymousCheckTests

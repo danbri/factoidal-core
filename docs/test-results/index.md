@@ -29,6 +29,7 @@ Machine-readable results of older benchmark and server test runs:
 - [Blocked Direct RDF/XML tasks](owl-direct-blocked.tsv) records each required role with a syntax or mapping obstruction.
 - [Direct DL structural checks](owl-direct-structure.tsv) report [eleven structural decisions, including the 2012 global restrictions](../20261223-owl-global-restrictions.md), and two separate version conventions for the resolved sources of each input.
 - [Direct DL and profile membership](owl-direct-membership.tsv) records [DL, EL, QL and RL on each chosen reading](../20261223-owl-family-membership.md), including annotation obligations on the joint datatype map.
+- [Profile identification across documents](owl-profile-families.tsv) records [the separate family, prefix and mapping evidence](../20261223-owl-profile-families.md) for all 418 profile identification cases.
 - [Direct DL entity typing](owl-direct-typing.tsv) compares [mandatory typing and optional declaration consistency](../20261223-owl-checker-domain.md) for every required document.
 - [Direct DL under the alternative Table 5 mapping](owl-direct-table5-syntax.tsv) compares the normative syntaxes for the same catalogue tasks.
 - [Paired RDF-Based expectations](owl-rdf-first-omission.tsv) records eight conflicts about [list existence](../20261222-owl-rdf-name-models.md). The [example model review](owl-rdf-example-models.tsv) uses substitute datatype meanings and contributes no conformance credit.

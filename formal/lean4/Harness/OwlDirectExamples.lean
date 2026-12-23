@@ -12,6 +12,7 @@ proofs whose datatype requirements are named by the evidence. The
 arbitrary-map results retain independent regression floors.
 -/
 import Harness.OwlScopeReport
+import L4Factoidal.OWL.JointProfileHeaders
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.OWL.FunctionalSyntax
 import L4Factoidal.OWL.MappingDirectCheck
@@ -43,6 +44,14 @@ private def selected (c : OwlProbe.Case) : Bool :=
   c.normSyntax.contains "FUNCTIONAL" && c.semantics.contains "DIRECT" &&
     c.species.contains "DL"
 
+private def header (c : OwlProbe.Case) (role source : String) : IO Unit := do
+  let checks := (FS.Prefix.extract source).map fun ds =>
+    L4Factoidal.JSON.Json.object [("names",.bool (JointProfileHeaders.names ds)),
+      ("strict",.bool (FS.Prefix.check .strict ds)),("tolerant",.bool (FS.Prefix.check .tolerant ds))]
+  let row := L4Factoidal.JSON.Json.object [("iri",.string c.iri),("role",.string role),
+    ("checks",checks.getD .null)]
+  IO.println s!"PROFILE-PREFIX {row.toString}"
+
 private def verify : IO Unit := do
   let some catalogue ← OwlProbe.readCatalog "../../third_party/testing/owl/all.rdf"
     | throw (IO.userError "No OWL catalogue")
@@ -50,6 +59,8 @@ private def verify : IO Unit := do
   for c in cases do
     for (role, text) in [("premise", c.fsPremiseText), ("conclusion", c.fsConclusionText),
         ("nonConclusion", c.fsNonConclusionText)] do
+      if let some source := text then
+        if c.types.contains "ProfileIdentificationTest" then header c role source
       OwlScopeReport.emit c "FUNCTIONAL" role
         (if c.imports.isEmpty then (read text).bind OwlScopeReport.standalone else none)
   let mut total := 0

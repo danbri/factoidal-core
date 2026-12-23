@@ -1,6 +1,12 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **341 independent modules**.
+The current inventory has **345 independent modules**.
+The [profile identification review](20261223-owl-profile-families.md)
+adds `ProfileReadings`, `ProfileInputFailure`, `MappingClassFailure`
+and `MappingInverseFailure`. These describe possible families for each
+input and necessary conditions on RDF graph sets. The executable
+diagnostics and catalogue readers are separate clients.
+
 The [global restriction proofs](20261223-owl-global-restrictions.md)
 add `GlobalOrderPaths`, `FamilyAnonymous`, `FamilyGlobal`, `Anonymous2009`,
 `RootedExtension`, `AnonymousEditions` and `GlobalEditions`. They compare
@@ -135,7 +141,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 505 registered modules, including 45 clients
+The source check reports 509 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

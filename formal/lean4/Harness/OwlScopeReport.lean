@@ -49,7 +49,7 @@ private def checks (s : FamilySyntaxCheck.Report) : Json :=
     ("uniqueNames", .bool s.uniqueNames),
     ("compatibleVersions", .bool s.compatibleVersions)]
 
-private def status : JointFamily.Status → Json
+def status : JointFamily.Status → Json
   | .certified => .string "certified"
   | .excluded => .string "excluded"
   | .pending => .string "pending"
@@ -63,7 +63,7 @@ private def membership (input : Reading) : Json :=
     ("annotationGrammar", .bool input.annotationGrammar), ("DL", status dl),
     ("EL", one .el), ("QL", one .ql), ("RL", one .rl)]
 
-private def observation (input : Reading) : Json :=
+def observation (input : Reading) : Json :=
   let d := input.logical
   .object [("axioms", .number (toString d.axioms.length)),
     ("requires", .array ((JointScope.requirements d).map need)),

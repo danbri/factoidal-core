@@ -1,5 +1,16 @@
 # OWL compatibility review, 22–23 December 2026
 
+The [whole profile review](20261223-owl-profile-families.md) checks
+all 675 normative inputs for the 418 identification cases.
+**1,175/1,253** explicit EL, QL and RL labels agree. **78 disagree**
+across 42 cases, including 44 disagreements on Approved labels.
+One RL label is absent. The [case table](test-results/owl-profile-families.tsv)
+separates structural judgements, Functional Syntax prefix checks and
+RDF/XML syntax or mapping failures. On the Direct tasks, requiring
+the prefix checks as well as the family conditions and answer support
+leaves **339/411**, including **301/350 Approved**. This figure depends
+on the grammar laws and reader assumptions described in the review.
+
 The [family membership review](20261223-owl-family-membership.md)
 checks logical and annotation literals together with the structural
 conditions on one datatype map. **463/488 required Direct inputs** meet
@@ -318,13 +329,13 @@ probe=.lake/build/bin/l4owl-probe
 
 * Classify the 40 RDF-Based tasks without evidence on parsed
   resource inputs. There are 25 consistency, nine positive entailment
-  and six negative entailment tasks. Keep the 107 non-resource input diagnoses,
+  and six negative entailment tasks. Keep the 96 non-resource input diagnoses on graph projections,
   26 missing normative RDF/XML inputs, twelve import contexts and
   one premise parse failure separate.
 * Preserve RDF 2004 literal forms at the document boundary. The RDF
   1.1 projection can collapse plain and typed spellings. A theorem for
   one recovered reading cannot justify a result for every preimage.
-* Keep the 26 RDF-Based disagreements and the Direct DL disagreement
+* Keep the 30 RDF-Based disagreements and the Direct DL disagreement
   visible while reviewing the document readings and semantic
   assumptions. Additional comprehension, datatype laws and different
   mappings belong in separate comparisons.

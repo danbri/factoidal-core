@@ -1,5 +1,6 @@
 /-
-Check necessary header and body conditions on the pinned Direct DL inputs.
+Check necessary header and body conditions on the pinned Direct DL
+and profile identification inputs.
 Run from formal/lean4 with the catalogue and mapping modules built.
 
 The executable checks concern parsed graphs. A syntax error, a missing
@@ -25,6 +26,8 @@ private def reason : Obstruction → String
   | .mapping .blankNode => "blankNode"
   | .mapping .listNoSequence => "listNoSequence"
   | .mapping .list => "list"
+  | .mapping .classAssignment => "classAssignment"
+  | .mapping .anonymousPropertyType => "anonymousPropertyType"
 
 /-- FailureCheck uses the same retrieval as canonical parsing,
 including the root, the imported graphs and their blank scopes.
@@ -88,18 +91,29 @@ private def review : IO Unit := do
   let mut bodyTasks : List (String × String) := []
   let mut affected : List (String × String) := []
   for c in catalogue.cases do
-    if !(c.normSyntax.contains "RDFXML" && c.species.contains "DL" &&
-        c.semantics.contains "DIRECT") then continue
+    unless c.normSyntax.contains "RDFXML" do continue
+    let direct := c.species.contains "DL" && c.semantics.contains "DIRECT"
+    let profile := c.types.contains "ProfileIdentificationTest"
+    unless direct || profile do continue
     let tasks := Conformance.tasks.filter fun t => c.types.contains t.tag
     for (role,source,used) in [("premise", c.premise, tasks),
         ("conclusion", c.conclusion, tasks.filter (·.goal == some .conclusion)),
-        ("nonConclusion", c.nonConclusion, tasks.filter (·.goal == some .nonConclusion))] do
-      if used.isEmpty then continue
+        ("nonConclusion", c.nonConclusion, tasks.filter (·.goal == some .nonConclusion)),
+        ("input", c.inputOntology, [])] do
+      if !(direct && !used.isEmpty) && !(profile && source.isSome) then continue
       let some text := source | throw (IO.userError s!"Missing {c.id} {role}")
-      inputs := inputs + 1
       let (result,route,agree,detail) ← match inspect catalogue.imports c role text with
         | .ok r => pure r
         | .error e => throw (IO.userError s!"{c.id} {role} {e}")
+      if profile then
+        let evidence : L4Factoidal.JSON.Json := .object [
+          ("iri",.string c.iri), ("role",.string role), ("route",.string route),
+          ("reason", (result.map fun f => .string (reason f.why)).getD .null),
+          ("both", (result.map fun f => .bool f.both).getD .null),
+          ("agreement", .bool agree)]
+        IO.println s!"PROFILE-OBSTRUCTION {evidence.toString}"
+      if !direct || used.isEmpty then continue
+      inputs := inputs + 1
       let family : L4Factoidal.JSON.Json := .object [
         ("iri",.string c.iri), ("id",.string c.id), ("role",.string role),
         ("route",.string route), ("agreement",.bool agree)]

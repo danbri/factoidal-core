@@ -107,7 +107,7 @@ private theorem bounds {z : Assignments} {r : GraphDen} (run : Expressions.Run a
 
 /-! ## The subject of an auxiliary triple is always a blank node -/
 
-private def Auxiliary (u : GraphDen) : Prop :=
+def Auxiliary (u : GraphDen) : Prop :=
   ∀ i p o, (⟨.iri i,p,o⟩ : Triple) ∉ u
 
 private theorem auxUnion {s t : GraphDen} (a : Auxiliary s) (b : Auxiliary t) :
@@ -153,23 +153,23 @@ private theorem auxClass {c : ClassExpr} (row : ClassRule a b c u) : Auxiliary u
   all_goals
     repeat' first | apply auxUnion | exact auxOne | apply auxSeq; assumption
 
-private theorem auxCompound {r : Occurrence} (row : Compound a r u) : Auxiliary u := by
+theorem auxCompound {r : Occurrence} (row : Compound a r u) : Auxiliary u := by
   cases row <;> try simp only [membersSide, negativeSide]
   all_goals
     repeat' first | apply auxUnion | exact auxOne | apply auxSeq; assumption |
       apply auxAssigned; assumption
 
-private theorem auxLegacy {r : Occurrence} (row : Legacy a r u) : Auxiliary u := by
+theorem auxLegacy {r : Occurrence} (row : Legacy a r u) : Auxiliary u := by
   cases row <;> first | exact fun _ _ _ h => h | apply auxSeq; assumption |
     apply auxAssigned; assumption
 
-private theorem auxExtra (m : Pattern) : Auxiliary m.extra := by
+theorem auxExtra (m : Pattern) : Auxiliary m.extra := by
   unfold Pattern.extra
   split
   · exact auxFrame
   · exact fun _ _ _ h => h
 
-private theorem survivesExpr {z : Assignments} {r : GraphDen} (run : Expressions.Run a u z r)
+theorem survivesExpr {z : Assignments} {r : GraphDen} (run : Expressions.Run a u z r)
     (mem : (⟨.iri i,p,o⟩ : Triple) ∈ u) : (⟨.iri i,p,o⟩ : Triple) ∈ r := by
   apply Classical.byContradiction
   intro gone
@@ -179,7 +179,7 @@ private theorem survivesExpr {z : Assignments} {r : GraphDen} (run : Expressions
   · exact auxData data i p o used
   · exact auxClass cls i p o used
 
-private theorem survivesAnn {s t : ANN.State} {AP : WfIri → Prop}
+theorem survivesAnn {s t : ANN.State} {AP : WfIri → Prop}
     (run : ANN.Run AP s t) (no : ¬ AP p) (mem : (⟨.iri i,p,o⟩ : Triple) ∈ s.graph) :
     (⟨.iri i,p,o⟩ : Triple) ∈ t.graph := by
   induction run with
