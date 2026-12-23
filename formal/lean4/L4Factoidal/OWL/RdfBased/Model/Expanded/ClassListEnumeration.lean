@@ -113,6 +113,11 @@ theorem enumeration (z s : U M) (xs : List (U M)) (read : SeqIs J s xs) :
     have out : ¬ (s = cls 0 ∨ s = cls 1 ∨ s = cls 2) := by
       rcases h with rfl | rfl <;> rintro (e|e|e) <;> cases e
     exact iff_of_false (absent z s ne out) (by rintro ⟨_,e⟩; cases e)
+  | dataKey =>
+    have rep : Repeats (prop (M := M) 17) [prop 17] := by intro x; simp
+    rw [singleton_iff lit z rep (by intro h; cases h)]
+    exact iff_of_false (absent z _ (by intro h; cases h)
+      (by rintro (h|h|h) <;> cases h)) (by rintro ⟨_,h⟩; cases h)
   | individual h rep _ =>
     have ne : s ≠ nil := by rcases h with rfl | rfl | rfl <;> intro e <;> cases e
     rw [empty_link,singleton_iff lit z rep (by intro e; cases e)]

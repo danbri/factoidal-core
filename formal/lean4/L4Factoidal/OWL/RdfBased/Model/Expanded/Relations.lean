@@ -21,7 +21,7 @@ private theorem class_iff (x : U M) :
 theorem boolean : BooleanTables I where
   intersectionOf z s cs seq := by
     obtain ⟨rfl,rfl⟩ := only_nil lit seq
-    change (I).iext (prop 17) z nil ↔ _
+    change (I).iext (prop 27) z nil ↔ _
     rw [prop_edge,full_link,full_class]
     simp [class_iff,icext_iff]
   unionOf z s cs seq := by
@@ -47,7 +47,7 @@ theorem boolean : BooleanTables I where
 the universal class is a member of each marker class, and the
 intersection link relates it to rdf:nil. -/
 private theorem empty_sequence {kind link : WfIri} {P : List (U M) → Prop}
-    (classEq : name (M := M) kind = cls 4) (propEq : name (M := M) link = prop 17) (ok : P []) :
+    (classEq : name (M := M) kind = cls 4) (propEq : name (M := M) link = prop 27) (ok : P []) :
     RelationTables.SequenceCondition I kind link P := by
   intro s xs seq
   obtain ⟨rfl,rfl⟩ := only_nil lit seq
@@ -57,7 +57,6 @@ private theorem empty_sequence {kind link : WfIri} {P : List (U M) → Prop}
     exact all_members _
   · change (I).iext (name link) (cls 4) nil
     rw [propEq,prop_edge,full_link]
-    exact ⟨rfl,rfl⟩
 
 private theorem empty_classes : RelationTables.DisjointClasses I [] :=
   ⟨by simp,fun j => Fin.elim0 j⟩

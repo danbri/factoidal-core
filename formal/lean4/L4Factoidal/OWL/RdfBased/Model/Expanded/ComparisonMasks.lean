@@ -47,9 +47,17 @@ theorem sub_six (q : Pred) :
   decide +kernel
 
 theorem sub_data (p : Pred) :
-    Rel (lo 3) (pp p) (pp 14) ↔ p = 22 ∨ p = 24 ∨ p = 14 := by
+    Rel (lo 3) (pp p) (pp 14) ↔ p = 22 ∨ p = 24 ∨ p = 17 ∨ p = 14 := by
   unfold Rel
   revert p
+  decide +kernel
+
+/-- All proper subproperties of the universal data property omit
+the representative for a facet as a subject. -/
+theorem data_sub_no_facet (p : Pred) (y : Point) :
+    Rel (lo 3) (pp p) (pp 14) → Rel (upperBound p) 14 y → p = 14 := by
+  unfold Rel
+  revert p y
   decide +kernel
 
 theorem no_source_14 (y : Point) : ¬ Rel (upperBound 22) 14 y := by
@@ -106,6 +114,7 @@ theorem apart_eleven {q : Pred} (ne : q ≠ 12) (hit : Rel (lo 7) (pp 11) (pp q)
 #print axioms sub_five
 #print axioms sub_six
 #print axioms sub_data
+#print axioms data_sub_no_facet
 #print axioms no_source_14
 #print axioms empty_upper
 #print axioms domain_41

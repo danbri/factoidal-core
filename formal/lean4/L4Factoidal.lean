@@ -377,6 +377,8 @@ import L4Factoidal.OWL.RdfBased.EnumerationListCheckTests
 import L4Factoidal.OWL.RdfBased.EnumerationCardinalityTests
 import L4Factoidal.OWL.RdfBased.DistinctListCheckTests
 import L4Factoidal.OWL.RdfBased.KeyListCheckTests
+import L4Factoidal.OWL.RdfBased.DataKeyCheckTests
+import L4Factoidal.OWL.RdfBased.Model.Expanded.RangeLimits
 import L4Factoidal.OWL.RdfBased.LiteralAliasCheckTests
 import L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
 import L4Factoidal.OWL.RdfBased.OpenListCheckTests

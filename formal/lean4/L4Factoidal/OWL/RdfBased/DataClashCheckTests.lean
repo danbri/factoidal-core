@@ -66,6 +66,27 @@ theorem integer (o : JointDatatypes.Options) (iri : WfIri → Prop)
     ¬ Rdf2004.Consistent (JointDatatypes.rdf o iri tag r) multiple (· = g) :=
   (sound o iri tag r multiple (xs := negative five) (by decide +kernel)).2 _ _ eq
 
+private def func : Triple := ⟨.iri p,rdfType,.iri owlFunctionalProperty⟩
+private def multi := [edge (text "Peter"),edge (text "Kichwa-Tembo")]
+private def both := func :: multi
+
+#guard functional both
+#guard functional (both.reverse ++ both)
+#guard !functional multi
+#guard !functional [func,edge (text "Peter"),edge (text "Peter")]
+#guard !functional [func,edge (text "Peter"),⟨y,p,text "Kichwa-Tembo"⟩]
+#guard !functional [func,edge (text "Peter"),⟨x,q,text "Kichwa-Tembo"⟩]
+#guard !functional [func,edge (text "Peter"),edge (text "\x00")]
+#guard !functional [func,edge five,edge (.literal ⟨⟨"05",xsdInteger,none,none⟩,rfl⟩)]
+#guard !functional (⟨.iri p,rdfType,.iri owlInverseFunctionalProperty⟩ :: multi)
+
+theorem functional_strings (o : JointDatatypes.Options) (iri : WfIri → Prop)
+    (tag : String → Prop) (r : Reading) (multiple : Bool)
+    {g : Graph2004} {pg : g.Projectable} (eq : g.project pg = .ofList both) :
+    ¬ Rdf2004.Consistent (JointDatatypes.rdf o iri tag r) multiple (· = g) :=
+  (functional_sound o iri tag r multiple (xs := both) (by decide +kernel)).2 _ _ eq
+
+#print axioms functional_strings
 #print axioms strings
 #print axioms integer
 end L4Factoidal.OWL.RdfBased.DataClashCheck.Tests

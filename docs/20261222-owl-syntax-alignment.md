@@ -97,7 +97,8 @@ premise contains `SubClassOf(:Man :Person)`. The RDF/XML premise omits
 it. Both state a key on Person and give Peter and an existential filler
 the same social security number. Both allow Peter to be outside Man.
 The negative goal asks whether Peter must be in Man, so it cannot
-detect the missing subclass axiom.
+detect the missing subclass axiom. The [RDF-Based key proof](20261223-owl-key-semantics.md#two-distinct-premises-in-keys-007)
+shows why it matters if the existential filler is unnamed.
 
 A two-object interpretation separates the premises. All individual
 names can denote the first object. Person contains only that object.

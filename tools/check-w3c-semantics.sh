@@ -333,6 +333,8 @@ targets=(
   L4Factoidal.OWL.RdfBased.EnumerationCardinalityTests
   L4Factoidal.OWL.RdfBased.DistinctListCheckTests
   L4Factoidal.OWL.RdfBased.KeyListCheckTests
+  L4Factoidal.OWL.RdfBased.DataKeyCheckTests
+  L4Factoidal.OWL.RdfBased.Model.Expanded.RangeLimits
   L4Factoidal.OWL.RdfBased.LiteralAliasCheckTests
   L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
   L4Factoidal.OWL.RdfBased.OpenListCheckTests

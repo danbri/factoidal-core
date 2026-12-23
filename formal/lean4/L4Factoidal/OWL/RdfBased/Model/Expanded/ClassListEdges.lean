@@ -33,6 +33,10 @@ theorem Cell.ne_singleton {s : U M} (h : Cell s) : s ≠ cls 15 := by
   rintro rfl
   exact (by decide +kernel : ¬ position 40) h
 
+theorem Cell.ne_dataKey {s : U M} (h : Cell s) : s ≠ cls 17 := by
+  rintro rfl
+  exact (by decide +kernel : ¬ position 42) h
+
 theorem first (s x : U M) :
     (J).iext ((J).iIri rdfFirst) s x ↔ (contents (tag s)).head? = some (tag x) := by
   change (I).iext (prop 25) s x ↔ _
@@ -79,6 +83,12 @@ theorem prop_rest_head : (J).iext ((J).iIri rdfRest) (cls 6) (cls 7) :=
 theorem prop_rest_tail : (J).iext ((J).iIri rdfRest) (cls 7) nil :=
   (rest lit _ _).mpr ⟨(by intro h; cases h),rfl⟩
 
+theorem data_first : (J).iext ((J).iIri rdfFirst) (cls 17) (prop 17) :=
+  (first lit _ _).mpr rfl
+
+theorem data_rest : (J).iext ((J).iIri rdfRest) (cls 17) nil :=
+  (rest lit _ _).mpr ⟨(by intro h; cases h),rfl⟩
+
 theorem enum_first (k : Kind) (h : k = 0 ∨ k = 1 ∨ k = 2) :
     (J).iext ((J).iIri rdfFirst) (cls k) nil := by
   rcases h with rfl | rfl | rfl <;> exact (first lit _ _).mpr rfl
@@ -118,7 +128,7 @@ theorem disjointUnion (z s : U M) :
 
 theorem members (z s : U M) :
     (J).iext ((J).iIri owlMembers) z s ↔
-      (z = prop 24 ∧ (s = nil ∨ s = cls 7)) ∨
+      (z = prop 24 ∧ (s = nil ∨ s = cls 7 ∨ s = cls 17)) ∨
       (z = cls 4 ∧ (s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3)) ∨
       (z = nil ∧ (s = cls 2 ∨ s = cls 4 ∨ s = cls 5 ∨ s = cls 8)) := by
   change (I).iext (prop 30) z s ↔ _
@@ -126,7 +136,7 @@ theorem members (z s : U M) :
       fixed z (cc 4) (by decide),fixed z 45 (by decide),fixed s 45 (by decide),
       fixed s (cc 7) (by decide),fixed s (cc 14) (by decide),fixed s (cc 15) (by decide),
       fixed s (cc 3) (by decide),fixed s (cc 2) (by decide),fixed s (cc 4) (by decide),
-      fixed s (cc 5) (by decide),fixed s (cc 8) (by decide)]
+      fixed s (cc 5) (by decide),fixed s (cc 8) (by decide),fixed s (cc 17) (by decide)]
   rfl
 
 inductive CellReading : U M → List (U M) → Prop where
@@ -137,6 +147,7 @@ inductive CellReading : U M → List (U M) → Prop where
   | mixed : CellReading (cls 3) [cls 4,cls 5]
   | property {s xs} (h : s = cls 6 ∨ s = cls 7) (rep : Repeats (prop 13) xs)
       (last : xs = [prop 13] ↔ s = cls 7) : CellReading s xs
+  | dataKey : CellReading (cls 17) [prop 17]
   | individual {s xs} (h : s = cls 0 ∨ s = cls 1 ∨ s = cls 2) (rep : Repeats nil xs)
       (last : xs = [nil] ↔ s = cls 2) : CellReading s xs
   | distinct {s xs} (h : s = cls 4 ∨ s = cls 5 ∨ s = cls 8) (last : nil ∈ xs)
@@ -174,6 +185,15 @@ theorem readContents {s : U M} {xs : List (U M)} (read : SeqIs J s xs) :
     refine ⟨pin rfl (source _ ne),?_,.inr ne⟩
     rw [entries,List.map_cons,← eq,← entry]
 
+/-- This cell admits exactly one reading in this interpretation.
+The RDF sequence predicate itself permits ambiguous readings. -/
+theorem data_reading (xs : List (U M)) : SeqIs J (cls 17) xs ↔ xs = [prop 17] := by
+  constructor
+  · intro read
+    exact (readContents lit read).2.1
+  · rintro rfl
+    exact ⟨nil,data_first lit,data_rest lit,rfl⟩
+
 private theorem lift_rep {i a b : Point}
     (h : Repeats a (contents i) ∧ (contents i = [a] ↔ i = b)) :
     Repeats (U.base (M := M) a) ((contents i).map U.base) ∧
@@ -196,10 +216,10 @@ theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) : CellReadin
   generalize tag s = i at eq entries h
   subst s xs
   have cover : ∀ i : Point, i = 45 ∨ contents i ≠ [] → i = 45 ∨ position i ∨
-      i = cc 15 ∨ i = cc 3 ∨ (i = cc 6 ∨ i = cc 7) ∨ (i = cc 0 ∨ i = cc 1 ∨ i = cc 2) ∨
-      (i = cc 4 ∨ i = cc 5 ∨ i = cc 8) := by
+      i = cc 15 ∨ i = cc 3 ∨ (i = cc 6 ∨ i = cc 7) ∨ i = cc 17 ∨
+      (i = cc 0 ∨ i = cc 1 ∨ i = cc 2) ∨ (i = cc 4 ∨ i = cc 5 ∨ i = cc 8) := by
     decide +kernel
-  rcases cover i h with rfl | cell | rfl | rfl | p | n | d
+  rcases cover i h with rfl | cell | rfl | rfl | p | rfl | n | d
   · exact .nilList
   · have cert : ∀ j, position j → Repeats (cc 4) (contents j) ∧
         (contents j = [cc 4] ↔ j = cc 14) := by unfold Repeats; decide +kernel
@@ -211,6 +231,7 @@ theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) : CellReadin
         (contents j = [pp 13] ↔ j = cc 7) := by unfold Repeats; decide +kernel
     have l := lift_rep (M := M) (cert _ p)
     exact .property (p.imp (congrArg U.base) (congrArg U.base)) l.1 l.2
+  · exact .dataKey
   · have cert : ∀ j, (j = cc 0 ∨ j = cc 1 ∨ j = cc 2) → Repeats 45 (contents j) ∧
         (contents j = [45] ↔ j = cc 2) := by unfold Repeats; decide +kernel
     have l := lift_rep (M := M) (cert _ n)
@@ -224,6 +245,10 @@ theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) : CellReadin
     · exact List.pairwise_map.mpr (List.Pairwise.imp (fun ne e => ne (U.base.inj e)) ha)
     · simpa [cls] using ho
 
+#print axioms Cell.ne_dataKey
+#print axioms data_first
+#print axioms data_rest
+#print axioms data_reading
 #print axioms readContents
 #print axioms sequences
 #print axioms inter

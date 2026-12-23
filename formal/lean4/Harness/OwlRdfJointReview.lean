@@ -7,6 +7,8 @@ The parser and the execution of the replays remain implementation steps.
 import Harness.OwlRdfReplay
 import L4Factoidal.OWL.RdfBased.ResourceModels
 import L4Factoidal.OWL.RdfBased.KeyListModel
+import L4Factoidal.OWL.RdfBased.DataKeyModel
+import L4Factoidal.OWL.RdfBased.ScopedKeyModel
 import L4Factoidal.OWL.RdfBased.LiteralAliasCheck
 import L4Factoidal.OWL.RdfBased.EnumerationListCounter
 import L4Factoidal.OWL.RdfBased.DistinctClasses
@@ -60,15 +62,22 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
       if DistinctMaximum.clash xs then return .derivation "joint distinct fillers" true
       if InverseMaximumCheck.clash xs then return .derivation "joint inverse maximum" true
       if DataClashCheck.check xs then return .derivation "joint data clash" true
+      if DataClashCheck.functional xs then return .derivation "joint functional strings" true
       if KeyListCheck.check xs then return .collection "joint key model" false true
       if absent && AliasJointData.check xs then return .witness "joint literal model" true
       if absent && LiteralAliasCheck.check xs then return .witness "joint literal alias model" true
+      if DataKeyCheck.check xs then
+        if xs.any (fun t => t.p == L4Factoidal.RDFS.rdfFirst || t.p == L4Factoidal.RDFS.rdfRest) then
+          return .collection "joint data key model" false true
+        return .witness "joint data key model" true
   | some ys =>
     let resources := resource && SharedRestrictionCheck.resourceOnly ys
     if resources && JointRangeCheck.check xs ys then return .derivation "joint range"
     if !resources then
       if MaximumCheck.consequence xs ys then return .derivation "joint maximum equality" true
       if SharedValueCheck.consequence xs ys then return .derivation "joint shared value equality" true
+      if ScopedKeyCheck.counter xs ys then
+        return .collection "joint scoped key countermodel" true true
     if resources && EnumerationListCounter.check xs ys then
       return .collection "joint missing union countermodel" true
     if resources && OpenListCounter.check ys && OpenListCheck.check xs then

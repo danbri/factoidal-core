@@ -13,7 +13,7 @@ set_option maxHeartbeats 1500000
 theorem boolean : BooleanTables model where
   intersectionOf z s cs seq := by
     obtain ⟨rfl,rfl⟩ := only_nil seq
-    change model.iext (prop 17) z nil ↔ _
+    change model.iext (prop 27) z nil ↔ _
     rw [prop_edge,full_link,full_class]
     simp [IC]
   unionOf z s cs seq := by
@@ -38,7 +38,7 @@ theorem boolean : BooleanTables model where
 the universal class is a member of each marker class, and the
 intersection link relates it to rdf:nil. -/
 private theorem empty_sequence {kind link : WfIri} {P : List Node → Prop}
-    (classEq : name kind = cls 4) (propEq : name link = prop 17) (ok : P []) :
+    (classEq : name kind = cls 4) (propEq : name link = prop 27) (ok : P []) :
     RelationTables.SequenceCondition model kind link P := by
   intro s xs seq
   obtain ⟨rfl,rfl⟩ := only_nil seq
@@ -48,7 +48,6 @@ private theorem empty_sequence {kind link : WfIri} {P : List Node → Prop}
     exact all_members _
   · change model.iext (name link) (cls 4) nil
     rw [propEq,prop_edge,full_link]
-    exact ⟨rfl,rfl⟩
 
 private theorem empty_classes : RelationTables.DisjointClasses model [] :=
   ⟨by simp,fun j => Fin.elim0 j⟩

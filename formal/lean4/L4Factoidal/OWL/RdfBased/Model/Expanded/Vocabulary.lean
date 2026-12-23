@@ -168,7 +168,7 @@ private theorem property_rows : Properties (model M lit) where
   differentFrom := typed_property lit 12 1 4 4 (by decide +kernel)
   disjointUnionOf := typed_property lit 16 1 0 4 (by decide +kernel)
   disjointWith := typed_property lit 8 1 0 0 (by decide +kernel)
-  distinctMembers := typed_property lit 17 1 4 4 (by decide +kernel)
+  distinctMembers := typed_property lit 27 1 4 4 (by decide +kernel)
   equivalentClass := typed_property lit 6 1 0 0 (by decide +kernel)
   equivalentProperty := typed_property lit 5 1 1 1 (by decide +kernel)
   hasKey := typed_property lit 19 1 0 4 (by decide +kernel)
@@ -176,13 +176,13 @@ private theorem property_rows : Properties (model M lit) where
   hasValue := typed_property lit 24 1 5 4 (by decide +kernel)
   imports := typed_property lit 24 7 4 4 (by decide +kernel)
   incompatibleWith := version lit
-  intersectionOf := typed_property lit 17 1 0 4 (by decide +kernel)
+  intersectionOf := typed_property lit 27 1 0 4 (by decide +kernel)
   inverseOf := typed_property lit 9 1 1 1 (by decide +kernel)
   isDefinedBy := typed_property lit 24 1 4 4 (by decide +kernel)
   label := typed_property lit 14 1 4 2 (by decide +kernel)
   maxCardinality := cardinalRange lit
   maxQualifiedCardinality := cardinalRange lit
-  members := typed_property lit 17 1 4 4 (by decide +kernel)
+  members := typed_property lit 27 1 4 4 (by decide +kernel)
   minCardinality := cardinalRange lit
   minQualifiedCardinality := cardinalRange lit
   onClass := typed_property lit 24 1 5 0 (by decide +kernel)

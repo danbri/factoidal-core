@@ -8,6 +8,7 @@ are required to be total.
 -/
 import L4Factoidal.OWL.RdfBased.SemanticTables
 import L4Factoidal.OWL.RdfBased.DataClash
+import L4Factoidal.OWL.RdfBased.SingletonProperty
 
 namespace L4Factoidal.OWL.RdfBased.PropertyConsequences
 open L4Factoidal.RDF RL
@@ -17,17 +18,8 @@ variable {i : RDF.Interp} {p : Parameters i}
 /-- A chain of one property is exactly a subproperty assertion.
 Both directions require property membership of both operands. -/
 theorem singleton_iff (h : SemanticTables i p) {s q r : i.idom} (seq : SeqIs i s [q]) :
-    i.iext (i.iIri owlPropertyChainAxiom) r s ↔ i.iext (i.iIri rdfsSubPropertyOf) q r := by
-  rw [h.properties.chain r s _ seq,h.relations.subPropertyOf q r]
-  constructor
-  · rintro ⟨hr,members,inc⟩
-    exact ⟨members _ (by simp),hr,fun x y edge => inc x y ⟨y,edge,rfl⟩⟩
-  · rintro ⟨hq,hr,inc⟩
-    refine ⟨hr,by simp [hq],?_⟩
-    intro x y path
-    obtain ⟨z,edge,tail⟩ := path
-    change z = y at tail
-    exact inc x y (tail ▸ edge)
+    i.iext (i.iIri owlPropertyChainAxiom) r s ↔ i.iext (i.iIri rdfsSubPropertyOf) q r :=
+  SingletonProperty.chain_iff h.relations h.properties seq r
 
 /-- A functional property whose domain is equivalent to its has-value
 restriction has the graph of a constant function on that domain. -/

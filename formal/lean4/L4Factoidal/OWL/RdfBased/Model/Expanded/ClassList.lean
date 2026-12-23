@@ -15,12 +15,20 @@ variable {M : Family}
 /-- Internal name for the class whose extension is exactly {rdf:nil}. -/
 def enumerated : WfIri := ⟨"urn:factoidal:singleton-nil",rfl⟩
 
+/-- Auxiliary names used only when constructing model witnesses. -/
+def dataKeyProperty : WfIri := ⟨"urn:factoidal:data-key-property",rfl⟩
+def dataKeyCell : WfIri := ⟨"urn:factoidal:data-key-cell",rfl⟩
+
 /-- Screen full-name comparisons by the first local byte of each
 namespace. Index 43 also separates all RDF container properties. -/
 private def choice (u : WfIri) : Option Point :=
   let bs := u.val.toByteArray.data.toList
   if bs[43]? == some 95 then none else
-  if bs[0]? == some 117 && u == enumerated then some (cc 8) else
+  if bs[0]? == some 117 then
+    if u == enumerated then some (cc 8) else
+    if u == dataKeyProperty then some (pp 17) else
+    if u == dataKeyCell then some (cc 17) else none
+  else
   if bs[21]? == some 57 then
     if bs[43]? == some 76 && u == RDFS.rdfList then some (cc 4) else
     if bs[43]? == some 102 && u == rdfFirst then some (pp 25) else
@@ -52,6 +60,8 @@ theorem disjointName : denote (M := M) owlDisjointUnionOf = prop 29 := rfl
 theorem membersName : denote (M := M) owlMembers = prop 30 := rfl
 theorem distinctName : denote (M := M) owlDistinctMembers = prop 30 := rfl
 theorem singletonName : denote (M := M) enumerated = cls 8 := rfl
+theorem dataPropertyName : denote (M := M) dataKeyProperty = prop 17 := rfl
+theorem dataCellName : denote (M := M) dataKeyCell = cls 17 := rfl
 theorem classMarker : denote (M := M) owlAllDisjointClasses = cls 0 := rfl
 theorem markerName : denote (M := M) owlAllDisjointProperties = cls 1 := rfl
 

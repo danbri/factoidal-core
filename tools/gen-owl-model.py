@@ -12,7 +12,7 @@ infinite interpretation against the independent semantic predicates.
 from itertools import product
 
 pred = ("type domain range subp subc eqp eqc disP disC inv comp same diff all data "
-        "restrictionLink disUnion inter chain key src target val ass empty "
+        "restrictionLink disUnion uniqueData chain key src target val ass empty "
         "first rest listInter listUnion listDisUnion listMembers").split()
 # The internal key List names the singleton {nil}. rdf:List is interpreted as Thing.
 kinds = "IC IP LV IDC Thing Empty DP Kind List F IF S A R I T N X U Real".split()
@@ -41,6 +41,7 @@ individuals = {25, 26, 27}  # one to three copies of rdf:nil
 # A four-entry list ends with the existing singleton [nil] at 27.
 # Its first three cells denote Thing, Nothing and the singleton class.
 distinct = {29: 30, 30: 26, 33: 29}
+key_cell = 42  # singleton list of the inverse-functional data property
 IC = set(range(25, 45))
 LV = set(range(46, 55))
 nil = 45
@@ -48,7 +49,7 @@ I2, P2, C2 = pairs(IR, IR), pairs(IP, IP), pairs(IC, IC)
 diagonal = {(x, x) for x in IR}
 initial = {
     "IC": IC, "IP": IP, "LV": LV, "IDC": atoms("LV", "N", "X", "U", "Real"),
-    "Thing": IR, "Empty": set(), "DP": atoms("data", "empty"),
+    "Thing": IR, "Empty": set(), "DP": atoms("data", "empty", "uniqueData"),
     "Kind": atoms("empty"), "List": {nil}, "N": {46, 47, 48},
     "X": {49, 50, 51}, "U": {52, 53, 54}, "Real": {46, 47, 48},
 }
@@ -119,20 +120,22 @@ def update(e, c):
         # a separate class-to-property relation for a restriction.
         "restrictionLink": pairs(atoms("Thing"), atoms("all")),
         "disUnion": pairs(atoms("Empty"), {nil}) | pairs(atoms("List"), individuals),
-        "inter": pairs(atoms("Thing"), {nil}),
-        "chain": {(p, nil) for p in IP if diagonal <= e[p]} | pairs(atoms("all"), props),
-        "key": pairs({a for a in IC if len(c[a]) <= 1}, props | {nil}),
+        "uniqueData": pairs({nil}, LV),
+        "chain": {(p, nil) for p in IP if diagonal <= e[p]} | pairs(atoms("all"), props)
+                 | {(p, key_cell) for p in IP if e[ix["uniqueData"]] <= e[p]},
+        "key": pairs({a for a in IC if len(c[a]) <= 1}, props | {nil}) | pairs(IC, {key_cell}),
         "empty": set(),
         "first": pairs(cells | {mixed}, atoms("Thing")) | {(singleton, 30)}
-                 | pairs(props, atoms("all")) | pairs(individuals, {nil}) | set(distinct.items()),
+                 | pairs(props, atoms("all")) | pairs(individuals, {nil}) | set(distinct.items())
+                 | {(key_cell, ix["uniqueData"])},
         "rest": {(i, i + 1) for i in cells if i < 39} | {(39, nil), (singleton, nil)}
                 | {(mixed, singleton), (31, 32), (32, nil), (25, 26), (26, 27), (27, nil)}
-                | {(29, 30), (30, 33), (33, 27)},
+                | {(29, 30), (30, 33), (33, 27), (key_cell, nil)},
         "listInter": pairs(atoms("Thing"), cells | {nil}) | {(30, singleton), (30, mixed)},
         "listUnion": pairs(atoms("Thing"), cells | {mixed}) | {(30, nil), (30, singleton)},
         "listDisUnion": {(30, nil), (29, 39), (30, singleton), (29, mixed)},
         "listMembers": pairs({29}, {nil, 39, singleton, mixed}) | {(24, nil), (24, 32), (nil, 27)}
-                       | pairs({nil}, distinct),
+                       | pairs({nil}, distinct) | {(24, key_cell)},
         **links(set()),
     }
     return ({ix[n]: v for n, v in edges.items()}, {ix[n]: v for n, v in members.items()})
@@ -161,12 +164,12 @@ property_labels = [
     'owl:disjointWith', 'owl:inverseOf', 'owl:complementOf', 'owl:sameAs',
     'owl:differentFrom', 'owl:topObjectProperty', 'owl:topDataProperty',
     'class-to-property witness',
-    'owl:disjointUnionOf, owl:unionOf and owl:oneOf', 'owl:intersectionOf, owl:members and owl:distinctMembers',
+    'owl:disjointUnionOf, owl:unionOf and owl:oneOf', 'Inverse-functional data property',
     'owl:propertyChainAxiom', 'owl:hasKey', 'owl:sourceIndividual',
     'owl:targetIndividual', 'owl:targetValue', 'owl:assertionProperty',
     'Empty property extension',
     'First of the collection cells', 'Rest of the collection cells',
-    'Intersection of the class lists', 'Union of the class lists',
+    'Intersection of the class lists and empty group witness', 'Union of the class lists',
     'Disjoint union of class lists', 'Group witnesses for collections',
 ]
 class_labels = [

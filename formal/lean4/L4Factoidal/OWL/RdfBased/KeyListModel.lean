@@ -27,9 +27,9 @@ theorem facts_hold (a : BnodeAssignment (U M)) : GraphDen.HoldsAll J a (.ofList 
   · simp only [List.mem_cons,List.not_mem_nil,or_false] at keys
     rcases keys with rfl | rfl
     · exact (prop_edge lit 19 (cls 8) (cls 6)).mpr
-        ((key_link _ _).mpr ⟨.inr (.inr rfl),.inr (.inl rfl)⟩)
+        ((key_link _ _).mpr (.inl ⟨.inr (.inr rfl),.inr (.inl rfl)⟩))
     · exact (prop_edge lit 19 (cls 8) (cls 7)).mpr
-        ((key_link _ _).mpr ⟨.inr (.inr rfl),.inr (.inr rfl)⟩)
+        ((key_link _ _).mpr (.inl ⟨.inr (.inr rfl),.inr (.inr rfl)⟩))
   · exact PropertyListCheck.sound lit a t chain
   · exact EnumerationListCheck.sound lit a t (List.mem_append_left _ one)
 end

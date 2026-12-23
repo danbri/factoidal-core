@@ -87,8 +87,11 @@ theorem empty_link (x : Node) : edge 16 x nil ↔ x = cls 5 := by
   change Rel (lo 16) (point x) 45 ↔ _
   simp only [mask,is_cls]
 
-theorem full_link (x y : Node) : edge 17 x y ↔ x = cls 4 ∧ y = nil := by
-  rw [to_fixed 17 (by decide) 45 (fun i => i = cc 4) (by decide +kernel),is_cls,nil]
+theorem full_link (x : Node) : edge 27 x nil ↔ x = cls 4 := by
+  have mask : ∀ i, Rel (lo 27) i 45 ↔ i = cc 4 := by unfold Rel; decide +kernel
+  rw [ordinary (by decide)]
+  change Rel (lo 27) (point x) 45 ↔ _
+  simp only [mask,is_cls]
 
 theorem chain_link (x : Node) : edge 18 x nil ↔ x = prop 11 ∨ x = prop 13 := by
   have mask : ∀ i, Rel (lo 18) i 45 ↔ i = pp 11 ∨ i = pp 13 := by unfold Rel; decide +kernel

@@ -46,7 +46,7 @@ theorem strict_subproperty (f : WfIri) :
     edge (M := family o pair) 3 (.facet f) (prop 14) ∧
     ¬ edge (M := family o pair) 3 (prop 14) (.facet f) := by
   rw [subP_edge,subP_edge]
-  exact ⟨⟨(sub_data 14).mpr (.inr (.inr rfl)),fun _ _ => .inl rfl⟩,fun h => by
+  exact ⟨⟨(sub_data 14).mpr (.inr (.inr (.inr rfl))),fun _ _ => .inl rfl⟩,fun h => by
     rcases h.2 rfl rfl with e | e <;> contradiction⟩
 
 private def x : WfIri := ⟨"urn:ex:x",rfl⟩

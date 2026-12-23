@@ -59,6 +59,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   of a conclusion while keeping one interpretation of named individuals.
 * DirectKeyEditions compares consistency and entailment under the
   2009 and 2012 key clauses on shared structural inputs.
+  DirectSingletonKey specifies the exact name restrictions on each
+  end of a property in one-entry keys for both editions.
 * DirectExistential relates existential class assertions and edges to
   fresh anonymous individuals under one shared assignment.
 * DirectSelf rules out loops for members of a disjoint class.
@@ -146,6 +148,11 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   intersection, union and enumeration clauses for arbitrary readings.
   PropertyConsequences and DataClash relate functionality, chains,
   disjointness and negative assertions to equality of resources.
+  SingletonProperty relates one-step chains to subproperties and
+  keys on the universal class to inverse functionality. KeyWitness
+  applies a key to the witness of an existential restriction.
+  StringIdentity relates the denotations of plain and typed strings
+  to lexical equality under the actual vocabulary of each occurrence.
   The finite proof search and catalogue replays are separate clients.
 * RLCollection defines the LIST premise of the RL/RDF rules.
 * RedundantListTypes proves an RDFS equivalence for literal lists.
@@ -241,6 +248,7 @@ import L4Factoidal.OWL.DirectEquivalenceChains
 import L4Factoidal.OWL.DirectProjection
 import L4Factoidal.OWL.DirectCountermodels
 import L4Factoidal.OWL.DirectKeyEditions
+import L4Factoidal.OWL.DirectSingletonKey
 import L4Factoidal.OWL.DirectExistential
 import L4Factoidal.OWL.DirectSelf
 import L4Factoidal.OWL.DirectDifference
@@ -282,8 +290,11 @@ import L4Factoidal.OWL.RdfBased.EnumeratedUnion
 import L4Factoidal.OWL.RdfBased.EqualityPropagation
 import L4Factoidal.OWL.RdfBased.PlainVocabulary
 import L4Factoidal.OWL.RdfBased.StringCoverage
+import L4Factoidal.OWL.RdfBased.StringIdentity
 import L4Factoidal.OWL.RdfBased.UniversalPaths
 import L4Factoidal.OWL.RdfBased.SequenceReadings
+import L4Factoidal.OWL.RdfBased.SingletonProperty
+import L4Factoidal.OWL.RdfBased.KeyWitness
 import L4Factoidal.OWL.RdfBased.OneOfLaws
 import L4Factoidal.OWL.RdfBased.Rdf2004
 import L4Factoidal.OWL.RdfBased.DatatypeMaps

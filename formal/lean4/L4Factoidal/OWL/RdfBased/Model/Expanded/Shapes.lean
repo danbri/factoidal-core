@@ -42,39 +42,61 @@ theorem empty_link (x y : U M) :
 theorem empty_at_nil (x : U M) : edge 16 x nil ↔ x = cls 5 := by
   simp [empty_link,nil,cls,cc]
 
-theorem full_link (x y : U M) : edge 17 x y ↔ x = cls 4 ∧ y = nil := by
-  rw [ordinary (by decide), ← Model.sample, Model.full_link]
-  exact and_congr (fixedAt x (cc 4) (by decide)) (fixedAt y 45 (by decide))
+theorem full_link (x : U M) : edge 27 x nil ↔ x = cls 4 := by
+  have mask : ∀ i, Rel (lo 27) i 45 ↔ i = cc 4 := by unfold Rel; decide +kernel
+  rw [ordinary (by decide)]
+  change Rel (lo 27) (tag x) 45 ↔ _
+  exact (mask _).trans (pinned x _ (by decide))
 
+/-- Every literal value has the same unique predecessor, even in
+the expanded domain. No bound on the value space is used. -/
+theorem data_link (x y : U M) : edge 17 x y ↔ x = nil ∧ member 2 y := by
+  have mask : ∀ i j, Rel (lo 17) i j ↔ i = 45 ∧ Mem (ext 2) j := by
+    unfold Rel Mem
+    decide +kernel
+  rw [ordinary (by decide),mask,pinned x 45 (by decide)]
+  rfl
+
+/-- The chain with one data property is included in each of its
+superproperties. This includes facet properties with the same tag
+as the universal data property. -/
 theorem chain_link (x y : U M) :
-    edge 18 x y ↔ ((x = prop 11 ∨ x = prop 13) ∧ y = nil) ∨
-      (x = prop 13 ∧ (y = cls 6 ∨ y = cls 7)) := by
-  have mask : ∀ i j, Rel (lo 18) i j ↔ ((i = pp 11 ∨ i = pp 13) ∧ j = 45) ∨
-      (i = pp 13 ∧ (j = cc 6 ∨ j = cc 7)) := by
+    edge 18 x y ↔ (((x = prop 11 ∨ x = prop 13) ∧ y = nil) ∨
+      (x = prop 13 ∧ (y = cls 6 ∨ y = cls 7))) ∨
+      (Rel (lo 3) (pp 17) (tag x) ∧ y = cls 17) := by
+  have mask : ∀ i j, Rel (lo 18) i j ↔ (((i = pp 11 ∨ i = pp 13) ∧ j = 45) ∨
+      (i = pp 13 ∧ (j = cc 6 ∨ j = cc 7))) ∨ (Rel (lo 3) (pp 17) i ∧ j = cc 17) := by
     unfold Rel
     decide +kernel
   rw [ordinary (by decide),mask,pinned x (pp 11) (by decide),pinned x (pp 13) (by decide),
-    pinned y 45 (by decide),pinned y (cc 6) (by decide),pinned y (cc 7) (by decide)]
+    pinned y 45 (by decide),pinned y (cc 6) (by decide),pinned y (cc 7) (by decide),
+    pinned y (cc 17) (by decide)]
   rfl
 
 theorem chain_chain (p s : U M) (h : s = cls 6 ∨ s = cls 7) :
     edge 18 p s ↔ p = prop 13 := by
   have ne : s ≠ nil := by rcases h with rfl | rfl <;> intro e <;> cases e
-  simp [chain_link,ne,h]
+  have nd : s ≠ cls 17 := by rcases h with rfl | rfl <;> intro e <;> cases e
+  simp [chain_link,ne,nd,h]
 
 theorem chain_at_nil (p : U M) : edge 18 p nil ↔ p = prop 11 ∨ p = prop 13 := by
-  simp only [chain_link,and_true,eq_self]
+  have nd : (nil : U M) ≠ cls 17 := by intro e; cases e
+  simp only [chain_link,nd,and_false,or_false,and_true,eq_self]
   exact or_iff_left_of_imp (fun h => .inr h.1)
 
+/-- The singleton data key applies to every class, including
+the additional datatypes. Only small classes have the empty key. -/
 theorem key_link (x y : U M) :
-    edge 19 x y ↔ (x = cls 5 ∨ x = cls 7 ∨ x = cls 8) ∧ (y = nil ∨ y = cls 6 ∨ y = cls 7) := by
+    edge 19 x y ↔ ((x = cls 5 ∨ x = cls 7 ∨ x = cls 8) ∧ (y = nil ∨ y = cls 6 ∨ y = cls 7)) ∨
+      (member 0 x ∧ y = cls 17) := by
   have mask : ∀ i j, Rel (lo 19) i j ↔
-      (i = cc 5 ∨ i = cc 7 ∨ i = cc 8) ∧ (j = 45 ∨ j = cc 6 ∨ j = cc 7) := by
-    unfold Rel
+      ((i = cc 5 ∨ i = cc 7 ∨ i = cc 8) ∧ (j = 45 ∨ j = cc 6 ∨ j = cc 7)) ∨
+      (Mem (ext 0) i ∧ j = cc 17) := by
+    unfold Rel Mem
     decide +kernel
   rw [ordinary (by decide),mask,pinned x (cc 5) (by decide),pinned x (cc 7) (by decide),
     pinned x (cc 8) (by decide),pinned y 45 (by decide),pinned y (cc 6) (by decide),
-    pinned y (cc 7) (by decide)]
+    pinned y (cc 7) (by decide),pinned y (cc 17) (by decide)]
   rfl
 
 theorem all_members (x : U M) : member 4 x :=
@@ -168,6 +190,7 @@ theorem key_class (z : U M) :
 #print axioms restriction_link
 #print axioms empty_link
 #print axioms full_link
+#print axioms data_link
 #print axioms chain_link
 #print axioms key_link
 #print axioms empty_class

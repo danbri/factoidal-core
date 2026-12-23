@@ -5,6 +5,7 @@ The comparison is justified for both terms using vocabulary coverage
 and the joint datatype map. Unrelated literals need no lexical tests.
 -/
 import L4Factoidal.OWL.RdfBased.DataClash
+import L4Factoidal.OWL.RdfBased.StringIdentity
 import L4Factoidal.OWL.RdfBased.SharedLiteral
 import L4Factoidal.OWL.RdfBased.ProjectedSequence
 import L4Factoidal.OWL.RdfBased.AliasProjection
@@ -128,6 +129,66 @@ theorem sound (o : JointDatatypes.Options) (iri : WfIri → Prop)
   rw [eq]
   exact (scan_iff xs).mp hit
 
+/-- Only compare xsd:string projections whose typed readings are
+known. Two different lexical forms of a number can have equal values. -/
+private def differentText : Term → Term → Bool
+  | .literal w, .literal u =>
+    w.val.datatype == xsdString && u.val.datatype == xsdString &&
+      SharedLiteral.stable w && SharedLiteral.stable u &&
+      w.val.lexicalForm != u.val.lexicalForm
+  | _, _ => false
+
+/-- A pair of different string values on the same subject violates
+functionality. Inverse functionality and keys use the other direction. -/
+def functional (xs : List Triple) : Bool :=
+  (xs.any fun e =>
+    decide ((⟨.iri e.p,rdfType,.iri owlFunctionalProperty⟩ : Triple) ∈ xs) &&
+    xs.any fun f => f.s == e.s && f.p == e.p && differentText e.o f.o) &&
+  AliasProjection.compatible xs
+
+theorem functional_congr {xs ys : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ ys) :
+    functional xs = functional ys := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [functional,List.any_eq_true,Bool.and_eq_true,decide_eq_true_eq,
+    AliasProjection.compatible_congr same,same]
+
+private theorem form {o : JointDatatypes.Options} {iri : WfIri → Prop}
+    {tag : String → Prop} {r : Reading} {x : Object} {px : x.Projectable} {w : WfLiteral}
+    (hx : x.project px = .literal w) (dt : w.val.datatype = xsdString)
+    (ok : SharedLiteral.stable w = true) :
+    StringIdentity.Form (JointDatatypes.rdf o iri tag r) x w.val.lexicalForm := by
+  rcases SharedLiteral.string_cases hx dt with a | b
+  · exact .inl a
+  rw [SharedLiteral.stable,if_pos dt] at ok
+  obtain ⟨d,value,entry,read⟩ := JointReadable.sound o iri tag r ok
+  obtain ⟨k,hk,_,lex⟩ := (JointDatatypes.rdf o iri tag r).standard_entry xsdString (by decide)
+  obtain rfl := Option.some.inj (hk.symm.trans entry)
+  exact .inr ⟨b,value,(lex _).symm.trans read⟩
+
+/-- Inconsistency in every RDF 2004 preimage, with at least one
+preimage. No common choice of spelling for all occurrences is needed. -/
+theorem functional_sound (o : JointDatatypes.Options) (iri : WfIri → Prop)
+    (tag : String → Prop) (r : Reading) (multiple : Bool)
+    {xs : List Triple} (ok : functional xs = true) :
+    (∃ (g : Graph2004) (pg : g.Projectable), g.project pg = .ofList xs) ∧
+    ∀ (g : Graph2004) (pg : g.Projectable), g.project pg = .ofList xs →
+      ¬ Rdf2004.Consistent (JointDatatypes.rdf o iri tag r) multiple (· = g) := by
+  simp only [functional,Bool.and_eq_true,List.any_eq_true,beq_iff_eq,decide_eq_true_eq] at ok
+  obtain ⟨⟨⟨s,q,u⟩,left,kind,⟨t,k,w⟩,right,⟨rfl,rfl⟩,diff⟩,compatible⟩ := ok
+  cases u <;> cases w <;> try contradiction
+  simp only [differentText,Bool.and_eq_true,beq_iff_eq,bne_iff_ne] at diff
+  obtain ⟨⟨⟨⟨dt,du⟩,st⟩,su⟩,ne⟩ := diff
+  refine ⟨AliasProjection.exists_compatible compatible,?_⟩
+  intro g pg eq model
+  obtain ⟨v,i,l,p,embed,sem,cover,a,sat⟩ := Rdf2004.consistent_singleton.mp model
+  have hit (z : Triple) (h : z ∈ xs) : z ∈ g.project pg := by rw [eq]; exact h
+  have func := resource sat (x := .iri owlFunctionalProperty) (hit _ kind)
+  obtain ⟨x,px,ex,cx,hx⟩ := actual cover sat (hit _ left)
+  obtain ⟨y,py,ey,cy,hy⟩ := actual cover sat (hit _ right)
+  exact ne (StringIdentity.functional sem a func cx cy (form ex dt st) (form ey du su) hx hy)
+
+#print axioms functional_congr
+#print axioms functional_sound
 #print axioms scan_iff
 #print axioms check_congr
 #print axioms inconsistent

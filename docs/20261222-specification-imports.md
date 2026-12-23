@@ -1,6 +1,11 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **292 independent modules**.
+The current inventory has **296 independent modules**.
+The [key proofs](20261223-owl-key-semantics.md) cover named
+individuals under both Direct editions, one-property keys and
+existential witnesses under RDF-Based Semantics, and the identity
+of untagged string values. The candidate interpretations and
+checks of projected graphs are clients.
 The [enumeration size proofs](20261223-owl-enumeration-size.md) share
 one mathematical lemma between two otherwise separate specifications.
 Direct Semantics uses a presentation of the structural operand set.
@@ -56,7 +61,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 456 registered modules, including 45 clients
+The source check reports 460 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

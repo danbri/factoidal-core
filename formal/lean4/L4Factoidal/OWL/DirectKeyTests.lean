@@ -8,6 +8,7 @@ individual names for a and b. The third object u need not be in NAMED.
 import L4Factoidal.OWL.DirectAxiomLaws
 import L4Factoidal.OWL.DirectScope
 import L4Factoidal.OWL.DirectKeyEditions
+import L4Factoidal.OWL.DirectSingletonKey
 
 namespace L4Factoidal.OWL.DS.DirectKeyTests
 open L4Factoidal.RDF Struct
@@ -108,6 +109,50 @@ theorem data_key : (sample false).holds dataKey ∧ ¬ (sample true).holds dataK
       (by simp) (by intro f hf; simp only [List.mem_singleton] at hf; subst f
                     exact ⟨true, rfl, trivial⟩)
     contradiction
+
+/-- A key on owl:Thing need not imply inverse functionality in
+Direct Semantics. The shared object value u is outside NAMED.
+For the data key it is one of the two subjects that is outside. -/
+theorem singleton_key_limits :
+    (sample false).holds objectKey ∧
+    ¬ (sample false).characteristic .inverseFunctional (.prop p) ∧
+    (sample false).holds dataKey ∧
+    ¬ (∀ x y w, (sample false).dp d x w → (sample false).dp d y w → x = y) := by
+  refine ⟨object_key.1,fun h => ?_,data_key.1,fun h => ?_⟩
+  · exact (by decide : Node.a ≠ Node.b) (h .a .b .u rfl rfl)
+  · exact (by decide : Node.a ≠ Node.u) (h .a .u true rfl trivial)
+
+/-- In the same example with all objects named, the two equivalences
+apply to the complete relations. Neither relation has unique sources. -/
+theorem singleton_key_full :
+    ((sample true).holds objectKey ↔
+      (sample true).characteristic .inverseFunctional (.prop p)) ∧
+    ((sample true).holds dataKey ↔
+      ∀ x y w, (sample true).dp d x w → (sample true).dp d y w → x = y) := by
+  have all (x : Node) : (sample true).isNamed x := .inr rfl
+  exact ⟨(SingletonKey.object_2012 _ _ _ _).trans
+          (SingletonKey.thing_object_iff _ _ _ (fun x z _ => ⟨all x,all z⟩)),
+         (SingletonKey.data_2012 _ _ _ _).trans
+          (SingletonKey.thing_data_iff _ _ _ (fun x _ _ => all x))⟩
+
+private def sub : ClassExpr := .someValuesFrom (.prop q) (.cls thing)
+
+/-- In the pattern of Keys-007 the subclass member can be an
+unnamed successor. The two subjects share a data value. The named
+one still need not belong to the subclass. This example starts with
+the value itself and makes no assumption about parsing its spelling. -/
+theorem anonymous_witness :
+    let I := sample false
+    I.holds dataKey ∧ I.isNamed .a ∧ I.dp d .a true ∧
+    (∃ y, I.op (.prop p) .b y ∧ I.expr sub y ∧ I.dp d y true ∧ ¬ I.isNamed y) ∧
+    ¬ I.expr sub .a := by
+  refine ⟨data_key.1,.inl (by decide),rfl,⟨.u,rfl,?_,trivial,?_⟩,?_⟩
+  · rw [sub,Interpretation.expr]
+    exact ⟨.b,⟨rfl,rfl⟩,by rw [Interpretation.expr]; exact (sample false).thing _⟩
+  · simp [sample]
+  · rw [sub,Interpretation.expr]
+    rintro ⟨_,hit,_⟩
+    exact (by decide : Node.a ≠ Node.u) hit.1
 
 /-- p followed by q entails an r-edge. The reversed chain has a
 witness u → b → u but there is no r-edge from u to u. -/
@@ -225,6 +270,9 @@ theorem universal_consistent : DS.Satisfiable voc universal := by
 #print axioms universal_key_2012
 #print axioms universal_key_2009
 #print axioms scope
+#print axioms anonymous_witness
+#print axioms singleton_key_limits
+#print axioms singleton_key_full
 #print axioms object_key
 #print axioms data_key
 #print axioms ordered_chain

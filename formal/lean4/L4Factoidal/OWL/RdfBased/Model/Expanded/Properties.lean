@@ -122,7 +122,9 @@ theorem property_tables : PropertyTables I where
     intro c s ps seq
     obtain ⟨rfl,rfl⟩ := only_nil lit seq
     change (I).iext (prop 19) c nil ↔ icext I c (cls 0) ∧ _ ∧ _
-    rw [prop_edge,key_link,and_iff_left (.inl rfl),key_class,classOf,keyCondition_iff]
+    have nd : (nil : U M) ≠ cls 17 := by intro e; cases e
+    rw [prop_edge,key_link,or_iff_left (fun a => nd a.2),and_iff_left (.inl rfl),key_class,
+        classOf,keyCondition_iff]
     simp [icext_iff]
   negativeIndividual := by
     intro z a p b hit

@@ -63,12 +63,10 @@ private theorem into_facet {p : Property} {f : WfIri}
   refine ⟨?_,(data_iff _ _).mp ((ordinary (by decide) _ _).mp (to_old hit h))⟩
   rintro rfl
   have e := rel_upper h
-  rcases (sub_data _).mp hit with a | a | a
-  · rw [a] at e; exact no_source_14 _ e
-  · rw [a] at e; exact empty_upper _ _ e
-  · have ep : p = .inr f := property_injective (M := M) (extra a)
-    subst p
-    exact (show facetEdge f (.facet f) y from h).1 rfl
+  have only := data_sub_no_facet _ _ hit e
+  have ep : p = .inr f := property_injective (M := M) (extra only)
+  subst p
+  exact (show facetEdge f (.facet f) y from h).1 rfl
 
 private theorem distinguish {p : Property} {f : WfIri} (e : pp (index p) = 14)
     (inc : ∀ x y : U M, rel p x y → rel (.inr f) x y) : p = .inr f := by
