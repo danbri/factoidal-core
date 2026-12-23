@@ -1,0 +1,412 @@
+id	type	status	expected	answer	outcome	mapped	evidence	objects	requiredMap	iri	table5First	source
+Consistent Datatype restrictions with Different Types	ConsistencyTest	Approved	True		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Datatype-2Drestrictions-2Ddifferent-2Dtypes	anyObject	noNormativeRdfXml
+Consistent owl:real range with DataOneOf	ConsistencyTest	Approved	True		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Owlreal-2Dplus-2DoneOf	anyObject	noNormativeRdfXml
+Consistent-but-all-unsat	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/Consistent-2Dbut-2Dall-2Dunsat	anyObject	agreement
+Consistent-but-all-unsat	PositiveEntailmentTest	Approved	True	True	correct	True	FiniteInclusionClash.checkEntails		arbitrary	http://owl.semanticweb.org/id/Consistent-2Dbut-2Dall-2Dunsat	anyObject	agreement
+Consistent-dateTime	ConsistencyTest	Approved	True		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Consistent-2DdateTime	anyObject	noNormativeRdfXml
+Contradicting datatype Restrictions	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Contradicting-2Ddatatype-2Drestrictions	anyObject	noNormativeRdfXml
+Contradicting-dateTime-restrictions	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Contradicting-2DdateTime-2Drestrictions	anyObject	noNormativeRdfXml
+Datatype-DataComplementOf-001	ConsistencyTest	Approved	True	True	correct	True	primitiveModel		disjoint-families	http://owl.semanticweb.org/id/Datatype-2DDataComplementOf-2D001	anyObject	agreement
+Datatype-Float-Discrete-001	InconsistencyTest	Approved	False	False	correct	True	floatingClash		reference-floating	http://owl.semanticweb.org/id/Datatype-2DFloat-2DDiscrete-2D001	anyObject	agreement
+Different types in Datatype Restrictions and Complement	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Different-2Dtypes-2Dplus-2Dcomplement	anyObject	noNormativeRdfXml
+DisjointClasses-001	ConsistencyTest	Approved	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/DisjointClasses-2D001	anyObject	agreement
+DisjointClasses-001	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/DisjointClasses-2D001	anyObject	agreement
+DisjointClasses-002	InconsistencyTest	Approved	False	False	correct	True	clash		arbitrary	http://owl.semanticweb.org/id/DisjointClasses-2D002	anyObject	agreement
+DisjointClasses-003	ConsistencyTest	Approved	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/DisjointClasses-2D003	anyObject	agreement
+DisjointClasses-003	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/DisjointClasses-2D003	anyObject	agreement
+FS2RDF-different-individuals-2-annotation-ar	ConsistencyTest	other	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Ddifferent-2Dindividuals-2D2-2Dannotation-2Dar	anyObject	agreement
+FS2RDF-different-individuals-2-ar	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Ddifferent-2Dindividuals-2D2-2Dar	anyObject	agreement
+FS2RDF-different-individuals-3-annotation-ar	ConsistencyTest	other	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Ddifferent-2Dindividuals-2D3-2Dannotation-2Dar	anyObject	agreement
+FS2RDF-different-individuals-3-ar	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Ddifferent-2Dindividuals-2D3-2Dar	anyObject	agreement
+FS2RDF-disjoint-classes-2-annotation-ar	ConsistencyTest	other	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Ddisjoint-2Dclasses-2D2-2Dannotation-2Dar	anyObject	agreement
+FS2RDF-disjoint-classes-2-ar	ConsistencyTest	other	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Ddisjoint-2Dclasses-2D2-2Dar	anyObject	agreement
+FS2RDF-disjoint-classes-3-annotation-ar	ConsistencyTest	other	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Ddisjoint-2Dclasses-2D3-2Dannotation-2Dar	anyObject	agreement
+FS2RDF-disjoint-classes-3-ar	ConsistencyTest	other	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Ddisjoint-2Dclasses-2D3-2Dar	anyObject	agreement
+FS2RDF-domain-range-expression-ar	ConsistencyTest	other	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/FS2RDF-2Ddomain-2Drange-2Dexpression-2Dar	anyObject	unmapped
+FS2RDF-domain-range-simple-ar	ConsistencyTest	other	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/FS2RDF-2Ddomain-2Drange-2Dsimple-2Dar	anyObject	unmapped
+FS2RDF-equivalent-classes-2-annotation-ar	ConsistencyTest	other	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Dequivalent-2Dclasses-2D2-2Dannotation-2Dar	anyObject	agreement
+FS2RDF-equivalent-classes-2-ar	ConsistencyTest	other	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Dequivalent-2Dclasses-2D2-2Dar	anyObject	agreement
+FS2RDF-equivalent-classes-3-annotation-ar	ConsistencyTest	other	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/FS2RDF-2Dequivalent-2Dclasses-2D3-2Dannotation-2Dar	anyObject	unmapped
+FS2RDF-equivalent-classes-3-ar	ConsistencyTest	other	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Dequivalent-2Dclasses-2D3-2Dar	anyObject	agreement
+FS2RDF-literals-ar	ConsistencyTest	other	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/FS2RDF-2Dliterals-2Dar	anyObject	unmapped
+FS2RDF-negative-property-assertion-ar	ConsistencyTest	other	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Dnegative-2Dproperty-2Dassertion-2Dar	anyObject	agreement
+FS2RDF-no-builtin-prefixes-ar	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Dno-2Dbuiltin-2Dprefixes-2Dar	anyObject	agreement
+FS2RDF-ontology-annotation-annotation-ar	ConsistencyTest	other	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/FS2RDF-2Dontology-2Dannotation-2Dannotation-2Dar	anyObject	unmapped
+FS2RDF-property-attributes-ar	ConsistencyTest	other	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Dproperty-2Dattributes-2Dar	anyObject	agreement
+FS2RDF-propertychain-2-annotated-ar	ConsistencyTest	other	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Dpropertychain-2D2-2Dannotated-2Dar	anyObject	agreement
+FS2RDF-propertychain-2-ar	ConsistencyTest	other	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Dpropertychain-2D2-2Dar	anyObject	agreement
+FS2RDF-same-individual-2-annotation-ar	ConsistencyTest	other	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Dsame-2Dindividual-2D2-2Dannotation-2Dar	anyObject	agreement
+FS2RDF-same-individual-2-ar	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Dsame-2Dindividual-2D2-2Dar	anyObject	agreement
+FS2RDF-same-individual-3-annotation-ar	ConsistencyTest	other	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/FS2RDF-2Dsame-2Dindividual-2D3-2Dannotation-2Dar	anyObject	agreement
+Footnote-not-about-self	InconsistencyTest	other	False	False	correct	True	SelfClash.check		arbitrary	http://owl.semanticweb.org/id/Footnote-2Dnot-2Dabout-2Dself	anyObject	agreement
+Inconsistent Byte Filler	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Inconsistent-2Dbyte-2Dfiller	anyObject	noNormativeRdfXml
+Inconsistent Data Complement with the Restrictions	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Datacomplement-2Dplus-2Drestrictions	anyObject	noNormativeRdfXml
+Inconsistent Disjoint Dataproperties	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Inconsistent-2Ddisjoint-2Ddataproperties	anyObject	noNormativeRdfXml
+Inconsistent String Pattern with Disjoint Dataproperties	InconsistencyTest	Proposed	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Inconsistent-2Dpattern-2Ddisjointness	anyObject	noNormativeRdfXml
+Minus Infinity is not in owl:real	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Minus-2Dinf-2Dnot-2Dowlreal	anyObject	noNormativeRdfXml
+New-Feature-AnnotationAnnotations-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DAnnotationAnnotations-2D001	anyObject	agreement
+New-Feature-AsymmetricProperty-001	InconsistencyTest	Approved	False	False	correct	True	clash		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DAsymmetricProperty-2D001	anyObject	agreement
+New-Feature-AxiomAnnotations-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DAxiomAnnotations-2D001	anyObject	agreement
+New-Feature-BottomDataProperty-001	InconsistencyTest	Approved	False	False	correct	True	clash		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DBottomDataProperty-2D001	anyObject	agreement
+New-Feature-BottomObjectProperty-001	InconsistencyTest	Approved	False	False	correct	True	clash		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DBottomObjectProperty-2D001	anyObject	agreement
+New-Feature-DataQCR-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DDataQCR-2D001	anyObject	agreement
+New-Feature-DataQCR-001	PositiveEntailmentTest	Approved	True	True	correct	True	stringConsequence		string-plain	http://owl.semanticweb.org/id/New-2DFeature-2DDataQCR-2D001	anyObject	agreement
+New-Feature-DisjointDataProperties-001	InconsistencyTest	Approved	False	False	correct	True	clash		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D001	anyObject	agreement
+New-Feature-DisjointDataProperties-002	ConsistencyTest	Approved	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002	anyObject	agreement
+New-Feature-DisjointDataProperties-002	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002	anyObject	agreement
+New-Feature-DisjointObjectProperties-001	ConsistencyTest	Approved	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001	anyObject	agreement
+New-Feature-DisjointObjectProperties-001	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001	anyObject	agreement
+New-Feature-DisjointObjectProperties-002	ConsistencyTest	Approved	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002	anyObject	agreement
+New-Feature-DisjointObjectProperties-002	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002	anyObject	agreement
+New-Feature-DisjointUnion-001	ConsistencyTest	Approved	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointUnion-2D001	anyObject	agreement
+New-Feature-DisjointUnion-001	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointUnion-2D001	anyObject	agreement
+New-Feature-IrreflexiveProperty-001	InconsistencyTest	Approved	False	False	correct	True	clash		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DIrreflexiveProperty-2D001	anyObject	agreement
+New-Feature-Keys-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D001	anyObject	agreement
+New-Feature-Keys-001	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D001	anyObject	agreement
+New-Feature-Keys-002	InconsistencyTest	Approved	False	False	correct	True	clash		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D002	anyObject	agreement
+New-Feature-Keys-003	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D003	anyObject	agreement
+New-Feature-Keys-003	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D003	anyObject	agreement
+New-Feature-Keys-004	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D004	anyObject	agreement
+New-Feature-Keys-004	NegativeEntailmentTest	Approved	False	False	correct	True	countermodel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D004	anyObject	agreement
+New-Feature-Keys-005	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D005	anyObject	agreement
+New-Feature-Keys-006	InconsistencyTest	Approved	False	False	correct	True	stringClash		string-plain	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D006	anyObject	agreement
+New-Feature-Keys-007	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D007	anyObject	agreement
+New-Feature-Keys-007	NegativeEntailmentTest	Approved	False	False	correct	True	countermodel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D007	anyObject	agreement
+New-Feature-NegativeDataPropertyAssertion-001	InconsistencyTest	Approved	False	False	correct	True	clash		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DNegativeDataPropertyAssertion-2D001	anyObject	agreement
+New-Feature-NegativeObjectPropertyAssertion-001	InconsistencyTest	Approved	False	False	correct	True	clash		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DNegativeObjectPropertyAssertion-2D001	anyObject	agreement
+New-Feature-ObjectPropertyChain-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2D001	anyObject	agreement
+New-Feature-ObjectPropertyChain-001	PositiveEntailmentTest	Approved	True		unknown	False	goal outside mapping fragment			http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2D001	anyObject	unmapped
+New-Feature-ObjectPropertyChain-BJP-002	ConsistencyTest	Proposed	True		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D002	anyObject	noNormativeRdfXml
+New-Feature-ObjectPropertyChain-BJP-002	PositiveEntailmentTest	Proposed	True		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D002	anyObject	noNormativeRdfXml
+New-Feature-ObjectPropertyChain-BJP-003	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D003	anyObject	agreement
+New-Feature-ObjectPropertyChain-BJP-003	PositiveEntailmentTest	Approved	True		unknown	False	goal outside mapping fragment			http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D003	anyObject	unmapped
+New-Feature-ObjectPropertyChain-BJP-004	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D004	anyObject	agreement
+New-Feature-ObjectPropertyChain-BJP-004	NegativeEntailmentTest	Approved	False	False	correct	True	Finite.countermodel	2	arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D004	anyObject	agreement
+New-Feature-ObjectQCR-001	ConsistencyTest	Approved	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D001	anyObject	agreement
+New-Feature-ObjectQCR-001	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D001	anyObject	agreement
+New-Feature-ObjectQCR-002	ConsistencyTest	Approved	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D002	anyObject	agreement
+New-Feature-ObjectQCR-002	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DObjectQCR-2D002	anyObject	agreement
+New-Feature-Rational-001	ConsistencyTest	Approved	True	True	correct	True	numericModel		real-family	http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D001	anyObject	agreement
+New-Feature-Rational-002	InconsistencyTest	Approved	False		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D002	anyObject	unmapped
+New-Feature-Rational-003	ConsistencyTest	Approved	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/New-2DFeature-2DRational-2D003	anyObject	unmapped
+New-Feature-ReflexiveProperty-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DReflexiveProperty-2D001	anyObject	agreement
+New-Feature-ReflexiveProperty-001	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DReflexiveProperty-2D001	anyObject	agreement
+New-Feature-SelfRestriction-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D001	anyObject	agreement
+New-Feature-SelfRestriction-001	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D001	anyObject	agreement
+New-Feature-SelfRestriction-002	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D002	anyObject	agreement
+New-Feature-SelfRestriction-002	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D002	anyObject	agreement
+New-Feature-TopObjectProperty-001	InconsistencyTest	Approved	False	False	correct	True	clash		arbitrary	http://owl.semanticweb.org/id/New-2DFeature-2DTopObjectProperty-2D001	anyObject	agreement
+Plus and Minus Zero Integer	ConsistencyTest	Approved	True		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Plus-2Dand-2Dminus-2D0-2Dintegers	anyObject	noNormativeRdfXml
+Plus and Minus Zero are Distinct	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Plus-2Dminus-2D0-2Dplus-2Ddisjointness	anyObject	noNormativeRdfXml
+Qualified-cardinality-boolean	ConsistencyTest	Approved	True		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Qualified-2Dcardinality-2Dboolean	anyObject	noNormativeRdfXml
+Qualified-cardinality-boolean	PositiveEntailmentTest	Approved	True		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Qualified-2Dcardinality-2Dboolean	anyObject	noNormativeRdfXml
+Qualified-cardinality-restricted-int	ConsistencyTest	Proposed	True		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Qualified-2Dcardinality-2Drestricted-2Dint	anyObject	noNormativeRdfXml
+Qualified-cardinality-restricted-int	PositiveEntailmentTest	Proposed	True		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Qualified-2Dcardinality-2Drestricted-2Dint	anyObject	noNormativeRdfXml
+WebOnt-AnnotationProperty-002	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D002	anyObject	agreement
+WebOnt-AnnotationProperty-002	PositiveEntailmentTest	Approved	True	True	correct	True	BooleanClassCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D002	anyObject	agreement
+WebOnt-AnnotationProperty-003	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D003	anyObject	agreement
+WebOnt-AnnotationProperty-004	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DAnnotationProperty-2D004	anyObject	agreement
+WebOnt-Class-005-direct	ConsistencyTest	Proposed	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D005-2Ddirect	anyObject	agreement
+WebOnt-Class-005-direct	PositiveEntailmentTest	Proposed	True	True	correct	True	BooleanClassCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D005-2Ddirect	anyObject	agreement
+WebOnt-I4.5-001	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.5-2D001	anyObject	agreement
+WebOnt-I4.5-001	PositiveEntailmentTest	Approved	True	True	correct	True	RangeCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.5-2D001	anyObject	agreement
+WebOnt-I4.5-002	InconsistencyTest	Approved	False	False	correct	True	EdgeClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.5-2D002	anyObject	agreement
+WebOnt-I4.6-004	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D004	anyObject	agreement
+WebOnt-I4.6-004	NegativeEntailmentTest	Approved	False	False	correct	True	Finite.countermodel	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D004	anyObject	agreement
+WebOnt-I4.6-005-Direct	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D005-2DDirect	anyObject	agreement
+WebOnt-I4.6-005-Direct	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D005-2DDirect	anyObject	agreement
+WebOnt-I5.2-001	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D001	anyObject	agreement
+WebOnt-I5.2-002	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D002	anyObject	agreement
+WebOnt-I5.2-002	PositiveEntailmentTest	Approved	True	True	correct	True	CardinalBoundsCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D002	anyObject	agreement
+WebOnt-I5.2-003	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D003	anyObject	agreement
+WebOnt-I5.2-004	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D004	anyObject	agreement
+WebOnt-I5.2-004	PositiveEntailmentTest	Approved	True	True	correct	True	BooleanClassCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D004	anyObject	agreement
+WebOnt-I5.2-005	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D005	anyObject	agreement
+WebOnt-I5.2-006	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D006	anyObject	agreement
+WebOnt-I5.2-006	PositiveEntailmentTest	Approved	True	True	correct	True	BooleanClassCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D006	anyObject	agreement
+WebOnt-I5.21-002	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.21-2D002	anyObject	agreement
+WebOnt-I5.21-002	PositiveEntailmentTest	Approved	True	True	correct	True	stringConsequence		string-plain	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.21-2D002	anyObject	agreement
+WebOnt-I5.24-003	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D003	anyObject	agreement
+WebOnt-I5.24-003	PositiveEntailmentTest	Approved	True	True	correct	True	RangeCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D003	anyObject	agreement
+WebOnt-I5.24-004	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D004	anyObject	agreement
+WebOnt-I5.24-004	PositiveEntailmentTest	Approved	True	True	correct	True	RangeCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D004	anyObject	agreement
+WebOnt-I5.26-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D001	anyObject	agreement
+WebOnt-I5.26-002	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D002	anyObject	agreement
+WebOnt-I5.26-003	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D003	anyObject	agreement
+WebOnt-I5.26-004	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D004	anyObject	agreement
+WebOnt-I5.26-005	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D005	anyObject	agreement
+WebOnt-I5.26-009	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D009	anyObject	agreement
+WebOnt-I5.26-009	PositiveEntailmentTest	Approved	True	True	correct	True	CardinalBoundsCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D009	anyObject	agreement
+WebOnt-I5.26-010	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D010	anyObject	agreement
+WebOnt-I5.26-010	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.26-2D010	anyObject	agreement
+WebOnt-I5.3-006	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D006	anyObject	agreement
+WebOnt-I5.3-008	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D008	anyObject	agreement
+WebOnt-I5.3-010	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D010	anyObject	agreement
+WebOnt-I5.3-011	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.3-2D011	anyObject	agreement
+WebOnt-I5.5-005	ConsistencyTest	Approved	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D005	anyObject	unmapped
+WebOnt-I5.5-005	PositiveEntailmentTest	Approved	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D005	anyObject	unmapped
+WebOnt-I5.8-001	InconsistencyTest	Extracredit	False	False	correct	True	numericClash		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D001	anyObject	agreement
+WebOnt-I5.8-002	ConsistencyTest	Extracredit	True	True	correct	True	numericModel		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D002	anyObject	agreement
+WebOnt-I5.8-003	InconsistencyTest	Extracredit	False	False	correct	True	numericClash		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D003	anyObject	agreement
+WebOnt-I5.8-004	ConsistencyTest	Extracredit	True	True	correct	True	numericModel		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D004	anyObject	agreement
+WebOnt-I5.8-004	PositiveEntailmentTest	Extracredit	True	True	correct	True	numericConsequence		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D004	anyObject	agreement
+WebOnt-I5.8-005	ConsistencyTest	Extracredit	True	True	correct	True	numericModel		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D005	anyObject	agreement
+WebOnt-I5.8-005	NegativeEntailmentTest	Extracredit	False	False	correct	True	numericCountermodel		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D005	anyObject	agreement
+WebOnt-I5.8-006	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D006	anyObject	agreement
+WebOnt-I5.8-006	PositiveEntailmentTest	Approved	True	True	correct	True	numericConsequence		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D006	anyObject	agreement
+WebOnt-I5.8-007	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D007	anyObject	agreement
+WebOnt-I5.8-007	NegativeEntailmentTest	Approved	False	False	correct	True	numericCountermodel		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D007	anyObject	agreement
+WebOnt-I5.8-008	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D008	anyObject	agreement
+WebOnt-I5.8-008	PositiveEntailmentTest	Approved	True	True	correct	True	numericConsequence		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D008	anyObject	agreement
+WebOnt-I5.8-009	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D009	anyObject	agreement
+WebOnt-I5.8-009	PositiveEntailmentTest	Approved	True	True	correct	True	numericConsequence		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D009	anyObject	agreement
+WebOnt-I5.8-010	ConsistencyTest	Approved	True	True	correct	True	numericModel		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D010	anyObject	agreement
+WebOnt-I5.8-010	PositiveEntailmentTest	Approved	True	True	correct	True	numericConsequence		real-family	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D010	anyObject	agreement
+WebOnt-I5.8-011	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D011	anyObject	agreement
+WebOnt-I5.8-011	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D011	anyObject	agreement
+WebOnt-Nothing-001	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DNothing-2D001	anyObject	agreement
+WebOnt-Ontology-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D001	anyObject	agreement
+WebOnt-Ontology-001	PositiveEntailmentTest	Approved	True	True	correct	True	Inheritance.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D001	anyObject	agreement
+WebOnt-Restriction-001	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D001	anyObject	agreement
+WebOnt-Restriction-002	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D002	anyObject	agreement
+WebOnt-Restriction-003	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D003	anyObject	agreement
+WebOnt-Restriction-004	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D004	anyObject	agreement
+WebOnt-Restriction-005-direct	ConsistencyTest	Proposed	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D005-2Ddirect	anyObject	agreement
+WebOnt-Restriction-005-direct	PositiveEntailmentTest	Proposed	True	True	correct	True	BooleanClassCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D005-2Ddirect	anyObject	agreement
+WebOnt-SymmetricProperty-002	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D002	anyObject	agreement
+WebOnt-SymmetricProperty-002	PositiveEntailmentTest	Approved	True	True	correct	True	NominalRelationCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DSymmetricProperty-2D002	anyObject	agreement
+WebOnt-Thing-003	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DThing-2D003	anyObject	agreement
+WebOnt-Thing-004	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DThing-2D004	anyObject	agreement
+WebOnt-TransitiveProperty-002	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D002	anyObject	agreement
+WebOnt-TransitiveProperty-002	PositiveEntailmentTest	Approved	True	True	correct	True	NominalRelationCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DTransitiveProperty-2D002	anyObject	agreement
+WebOnt-allValuesFrom-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D001	anyObject	agreement
+WebOnt-allValuesFrom-001	PositiveEntailmentTest	Approved	True	True	correct	True	RangeCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D001	anyObject	agreement
+WebOnt-allValuesFrom-002	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D002	anyObject	agreement
+WebOnt-allValuesFrom-002	NegativeEntailmentTest	Approved	False	False	correct	True	Finite.countermodel	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D002	anyObject	agreement
+WebOnt-backwardCompatibleWith-002	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DbackwardCompatibleWith-2D002	anyObject	agreement
+WebOnt-cardinality-001	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D001	anyObject	agreement
+WebOnt-cardinality-001	PositiveEntailmentTest	Approved	True	True	correct	True	CardinalBoundsCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D001	anyObject	agreement
+WebOnt-cardinality-002	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D002	anyObject	agreement
+WebOnt-cardinality-002	PositiveEntailmentTest	Approved	True	True	correct	True	CardinalBoundsCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D002	anyObject	agreement
+WebOnt-cardinality-003	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D003	anyObject	agreement
+WebOnt-cardinality-003	PositiveEntailmentTest	Approved	True	True	correct	True	CardinalBoundsCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D003	anyObject	agreement
+WebOnt-cardinality-004	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D004	anyObject	agreement
+WebOnt-cardinality-004	PositiveEntailmentTest	Approved	True	True	correct	True	CardinalBoundsCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dcardinality-2D004	anyObject	agreement
+WebOnt-description-logic-001	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D001	anyObject	agreement
+WebOnt-description-logic-002	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D002	anyObject	agreement
+WebOnt-description-logic-003	InconsistencyTest	Approved	False	False	correct	True	SharedSuccessorClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D003	anyObject	agreement
+WebOnt-description-logic-004	InconsistencyTest	Approved	False	False	correct	True	SharedSuccessorClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D004	anyObject	agreement
+WebOnt-description-logic-005	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D005	anyObject	agreement
+WebOnt-description-logic-006	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D006	anyObject	agreement
+WebOnt-description-logic-007	InconsistencyTest	Approved	False	False	correct	True	DisjointFillersCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D007	anyObject	agreement
+WebOnt-description-logic-008	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D008	anyObject	agreement
+WebOnt-description-logic-009	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D009	anyObject	agreement
+WebOnt-description-logic-010	InconsistencyTest	Approved	False	False	correct	True	WitnessTransferCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D010	anyObject	agreement
+WebOnt-description-logic-011	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D011	anyObject	agreement
+WebOnt-description-logic-012	InconsistencyTest	Approved	False	False	correct	True	SharedSuccessorClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D012	anyObject	agreement
+WebOnt-description-logic-013	InconsistencyTest	Approved	False	False	correct	True	WitnessTransferCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D013	anyObject	agreement
+WebOnt-description-logic-014	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D014	anyObject	agreement
+WebOnt-description-logic-015	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D015	anyObject	agreement
+WebOnt-description-logic-016	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D016	anyObject	agreement
+WebOnt-description-logic-017	InconsistencyTest	Approved	False	False	correct	True	SharedSuccessorClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D017	anyObject	agreement
+WebOnt-description-logic-018	ConsistencyTest	Approved	True	True	correct	True	Finite.model	3	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D018	anyObject	agreement
+WebOnt-description-logic-019	InconsistencyTest	Approved	False	False	correct	True	DisjointFillersCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D019	anyObject	agreement
+WebOnt-description-logic-020	ConsistencyTest	Approved	True	True	correct	True	Finite.FillerProposal.model	5	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D020	anyObject	agreement
+WebOnt-description-logic-021	ConsistencyTest	Approved	True	True	correct	True	Finite.FillerProposal.model	6	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D021	anyObject	agreement
+WebOnt-description-logic-022	InconsistencyTest	Approved	False	False	correct	True	DisjointFillersCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D022	anyObject	agreement
+WebOnt-description-logic-023	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D023	anyObject	agreement
+WebOnt-description-logic-024	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D024	anyObject	agreement
+WebOnt-description-logic-025	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D025	anyObject	agreement
+WebOnt-description-logic-026	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D026	anyObject	agreement
+WebOnt-description-logic-027	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D027	anyObject	agreement
+WebOnt-description-logic-028	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D028	anyObject	agreement
+WebOnt-description-logic-029	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D029	anyObject	agreement
+WebOnt-description-logic-030	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D030	anyObject	agreement
+WebOnt-description-logic-031	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D031	anyObject	agreement
+WebOnt-description-logic-032	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D032	anyObject	agreement
+WebOnt-description-logic-033	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D033	anyObject	agreement
+WebOnt-description-logic-034	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D034	anyObject	agreement
+WebOnt-description-logic-035	InconsistencyTest	Approved	False	False	correct	True	DomainBoundCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D035	anyObject	agreement
+WebOnt-description-logic-040	InconsistencyTest	Approved	False	False	correct	True	SharedSuccessorClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D040	anyObject	agreement
+WebOnt-description-logic-101	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D101	anyObject	agreement
+WebOnt-description-logic-102	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D102	anyObject	agreement
+WebOnt-description-logic-103	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D103	anyObject	agreement
+WebOnt-description-logic-104	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D104	anyObject	agreement
+WebOnt-description-logic-105	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D105	anyObject	agreement
+WebOnt-description-logic-106	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D106	anyObject	agreement
+WebOnt-description-logic-107	InconsistencyTest	Approved	False	False	correct	True	SharedSuccessorClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D107	anyObject	agreement
+WebOnt-description-logic-108	InconsistencyTest	Approved	False	False	correct	True	SharedSuccessorClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D108	anyObject	agreement
+WebOnt-description-logic-109	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D109	anyObject	agreement
+WebOnt-description-logic-110	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D110	anyObject	agreement
+WebOnt-description-logic-111	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D111	anyObject	agreement
+WebOnt-description-logic-201	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D201	anyObject	agreement
+WebOnt-description-logic-201	PositiveEntailmentTest	Approved	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D201	anyObject	agreement
+WebOnt-description-logic-202	ConsistencyTest	Extracredit	True	True	correct	True	Finite.EdgeProposal.model	10	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D202	anyObject	agreement
+WebOnt-description-logic-202	PositiveEntailmentTest	Extracredit	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D202	anyObject	agreement
+WebOnt-description-logic-203	ConsistencyTest	Extracredit	True	True	correct	True	Finite.EdgeProposal.model	4	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D203	anyObject	agreement
+WebOnt-description-logic-203	PositiveEntailmentTest	Extracredit	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D203	anyObject	agreement
+WebOnt-description-logic-204	ConsistencyTest	Extracredit	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D204	anyObject	agreement
+WebOnt-description-logic-204	PositiveEntailmentTest	Extracredit	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D204	anyObject	agreement
+WebOnt-description-logic-205	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D205	anyObject	agreement
+WebOnt-description-logic-205	PositiveEntailmentTest	Approved	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D205	anyObject	agreement
+WebOnt-description-logic-206	ConsistencyTest	Extracredit	True	True	correct	True	Finite.EdgeProposal.model	11	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206	anyObject	agreement
+WebOnt-description-logic-206	PositiveEntailmentTest	Extracredit	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D206	anyObject	agreement
+WebOnt-description-logic-207	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D207	anyObject	agreement
+WebOnt-description-logic-207	PositiveEntailmentTest	Approved	True	True	correct	True	BooleanClassCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D207	anyObject	agreement
+WebOnt-description-logic-208	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D208	anyObject	agreement
+WebOnt-description-logic-208	PositiveEntailmentTest	Approved	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D208	anyObject	agreement
+WebOnt-description-logic-209	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D209	anyObject	agreement
+WebOnt-description-logic-209	NegativeEntailmentTest	Approved	False	False	correct	True	Finite.EdgeProposal.countermodel	14	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D209	anyObject	agreement
+WebOnt-description-logic-501	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D501	anyObject	agreement
+WebOnt-description-logic-502	InconsistencyTest	Approved	False	False	correct	True	NominalClauseClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D502	anyObject	agreement
+WebOnt-description-logic-503	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D503	anyObject	agreement
+WebOnt-description-logic-504	InconsistencyTest	Approved	False	False	correct	True	UnionClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D504	anyObject	agreement
+WebOnt-description-logic-601	InconsistencyTest	Approved	False	False	correct	True	ComplementCoverCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D601	anyObject	agreement
+WebOnt-description-logic-602	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D602	anyObject	agreement
+WebOnt-description-logic-603	InconsistencyTest	Approved	False	False	correct	True	SharedSuccessorClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D603	anyObject	agreement
+WebOnt-description-logic-604	InconsistencyTest	Approved	False	False	correct	True	WitnessTransferCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D604	anyObject	agreement
+WebOnt-description-logic-605	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D605	anyObject	agreement
+WebOnt-description-logic-606	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D606	anyObject	agreement
+WebOnt-description-logic-608	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D608	anyObject	agreement
+WebOnt-description-logic-609	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D609	anyObject	agreement
+WebOnt-description-logic-610	InconsistencyTest	Approved	False	False	correct	True	WitnessTransferCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D610	anyObject	agreement
+WebOnt-description-logic-611	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D611	anyObject	agreement
+WebOnt-description-logic-612	InconsistencyTest	Approved	False	False	correct	True	SharedSuccessorClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D612	anyObject	agreement
+WebOnt-description-logic-613	InconsistencyTest	Approved	False	False	correct	True	WitnessTransferCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D613	anyObject	agreement
+WebOnt-description-logic-614	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D614	anyObject	agreement
+WebOnt-description-logic-615	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D615	anyObject	agreement
+WebOnt-description-logic-616	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D616	anyObject	agreement
+WebOnt-description-logic-617	InconsistencyTest	Approved	False	False	correct	True	SharedSuccessorClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D617	anyObject	agreement
+WebOnt-description-logic-623	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D623	anyObject	agreement
+WebOnt-description-logic-624	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D624	anyObject	agreement
+WebOnt-description-logic-625	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D625	anyObject	agreement
+WebOnt-description-logic-626	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D626	anyObject	agreement
+WebOnt-description-logic-627	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D627	anyObject	agreement
+WebOnt-description-logic-628	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D628	anyObject	agreement
+WebOnt-description-logic-629	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D629	anyObject	agreement
+WebOnt-description-logic-630	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D630	anyObject	agreement
+WebOnt-description-logic-631	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D631	anyObject	agreement
+WebOnt-description-logic-632	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D632	anyObject	agreement
+WebOnt-description-logic-633	InconsistencyTest	Approved	False	False	correct	True	InverseTransferClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D633	anyObject	agreement
+WebOnt-description-logic-634	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D634	anyObject	agreement
+WebOnt-description-logic-641	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D641	anyObject	agreement
+WebOnt-description-logic-642	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D642	anyObject	agreement
+WebOnt-description-logic-643	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D643	anyObject	agreement
+WebOnt-description-logic-644	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D644	anyObject	agreement
+WebOnt-description-logic-646	InconsistencyTest	Approved	False	False	correct	True	ImpliedClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D646	anyObject	agreement
+WebOnt-description-logic-650	InconsistencyTest	Approved	False	False	correct	True	WitnessTransferCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D650	anyObject	agreement
+WebOnt-description-logic-661	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D661	anyObject	agreement
+WebOnt-description-logic-661	PositiveEntailmentTest	Approved	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D661	anyObject	agreement
+WebOnt-description-logic-662	ConsistencyTest	Extracredit	True	True	correct	True	Finite.EdgeProposal.model	10	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D662	anyObject	agreement
+WebOnt-description-logic-662	PositiveEntailmentTest	Extracredit	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D662	anyObject	agreement
+WebOnt-description-logic-663	ConsistencyTest	Extracredit	True	True	correct	True	Finite.EdgeProposal.model	4	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D663	anyObject	agreement
+WebOnt-description-logic-663	PositiveEntailmentTest	Extracredit	True		unknown	False	goal outside mapping fragment			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D663	anyObject	unmapped
+WebOnt-description-logic-664	ConsistencyTest	Extracredit	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D664	anyObject	agreement
+WebOnt-description-logic-664	PositiveEntailmentTest	Extracredit	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D664	anyObject	agreement
+WebOnt-description-logic-665	ConsistencyTest	Approved	True	True	correct	True	Finite.model	2	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D665	anyObject	agreement
+WebOnt-description-logic-665	PositiveEntailmentTest	Approved	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D665	anyObject	agreement
+WebOnt-description-logic-667	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D667	anyObject	agreement
+WebOnt-description-logic-667	PositiveEntailmentTest	Approved	True	True	correct	True	MembershipCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D667	anyObject	agreement
+WebOnt-description-logic-901	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D901	anyObject	agreement
+WebOnt-description-logic-901	PositiveEntailmentTest	Approved	True	True	correct	True	DisjointBoundsCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D901	anyObject	agreement
+WebOnt-description-logic-902	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D902	anyObject	agreement
+WebOnt-description-logic-902	NegativeEntailmentTest	Approved	False	False	correct	True	DisjointBoundsWitness.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D902	anyObject	agreement
+WebOnt-description-logic-903	ConsistencyTest	Extracredit	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D903	anyObject	agreement
+WebOnt-description-logic-903	PositiveEntailmentTest	Extracredit	True	True	correct	True	DisjointBoundsCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D903	anyObject	agreement
+WebOnt-description-logic-904	ConsistencyTest	Extracredit	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D904	anyObject	agreement
+WebOnt-description-logic-904	NegativeEntailmentTest	Extracredit	False	False	correct	True	DisjointBoundsWitness.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D904	anyObject	agreement
+WebOnt-description-logic-905	ConsistencyTest	Approved	True	True	correct	True	ProductCardinalityCheck.consistent		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D905	anyObject	agreement
+WebOnt-description-logic-906	ConsistencyTest	Extracredit	True	True	correct	True	ProductCardinalityCheck.consistent		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D906	anyObject	agreement
+WebOnt-description-logic-907	ConsistencyTest	Extracredit	True	True	correct	True	ProductCardinalityCheck.consistent		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D907	anyObject	agreement
+WebOnt-description-logic-908	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D908	anyObject	agreement
+WebOnt-description-logic-909	InconsistencyTest	Extracredit	False	True	wrong	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D909	anyObject	agreement
+WebOnt-description-logic-910	InconsistencyTest	Extracredit	False	False	correct	True	ProductCardinalityCheck.inconsistent		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Ddescription-2Dlogic-2D910	anyObject	agreement
+WebOnt-differentFrom-001	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdifferentFrom-2D001	anyObject	agreement
+WebOnt-differentFrom-001	PositiveEntailmentTest	Approved	True	True	correct	True	DifferentCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdifferentFrom-2D001	anyObject	agreement
+WebOnt-disjointWith-001	ConsistencyTest	Approved	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D001	anyObject	agreement
+WebOnt-disjointWith-001	PositiveEntailmentTest	Approved	True	True	correct	True	DifferentCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D001	anyObject	agreement
+WebOnt-disjointWith-003	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D003	anyObject	agreement
+WebOnt-disjointWith-004	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D004	anyObject	agreement
+WebOnt-disjointWith-005	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D005	anyObject	agreement
+WebOnt-disjointWith-006	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D006	anyObject	agreement
+WebOnt-disjointWith-007	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D007	anyObject	agreement
+WebOnt-disjointWith-008	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D008	anyObject	agreement
+WebOnt-disjointWith-009	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DdisjointWith-2D009	anyObject	agreement
+WebOnt-equivalentClass-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D001	anyObject	agreement
+WebOnt-equivalentClass-001	PositiveEntailmentTest	Approved	True	True	correct	True	Inheritance.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D001	anyObject	agreement
+WebOnt-equivalentClass-002	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D002	anyObject	agreement
+WebOnt-equivalentClass-002	PositiveEntailmentTest	Approved	True	True	correct	True	Inheritance.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D002	anyObject	agreement
+WebOnt-equivalentClass-003	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D003	anyObject	agreement
+WebOnt-equivalentClass-003	PositiveEntailmentTest	Approved	True	True	correct	True	Inheritance.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D003	anyObject	agreement
+WebOnt-equivalentClass-004	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D004	anyObject	agreement
+WebOnt-equivalentClass-004	PositiveEntailmentTest	Approved	True	True	correct	True	BooleanClassCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D004	anyObject	agreement
+WebOnt-equivalentClass-005	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D005	anyObject	agreement
+WebOnt-equivalentClass-005	NegativeEntailmentTest	Approved	False	False	correct	True	Finite.countermodel	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D005	anyObject	agreement
+WebOnt-equivalentClass-006	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D006	anyObject	agreement
+WebOnt-equivalentClass-006	PositiveEntailmentTest	Approved	True	True	correct	True	BooleanClassCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D006	anyObject	agreement
+WebOnt-equivalentClass-008-Direct	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D008-2DDirect	anyObject	agreement
+WebOnt-equivalentClass-008-Direct	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D008-2DDirect	anyObject	agreement
+WebOnt-equivalentClass-009	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentClass-2D009	anyObject	agreement
+WebOnt-equivalentProperty-001	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D001	anyObject	agreement
+WebOnt-equivalentProperty-001	PositiveEntailmentTest	Approved	True	True	correct	True	Inheritance.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D001	anyObject	agreement
+WebOnt-equivalentProperty-002	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D002	anyObject	agreement
+WebOnt-equivalentProperty-002	PositiveEntailmentTest	Approved	True	True	correct	True	Inheritance.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D002	anyObject	agreement
+WebOnt-equivalentProperty-003	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D003	anyObject	agreement
+WebOnt-equivalentProperty-003	PositiveEntailmentTest	Approved	True	True	correct	True	Inheritance.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D003	anyObject	agreement
+WebOnt-equivalentProperty-004	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D004	anyObject	agreement
+WebOnt-equivalentProperty-004	PositiveEntailmentTest	Approved	True	True	correct	True	FunctionalEquivalenceCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DequivalentProperty-2D004	anyObject	agreement
+WebOnt-imports-011	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D011	anyObject	agreement
+WebOnt-imports-011	PositiveEntailmentTest	Approved	True	True	correct	True	Inheritance.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D011	anyObject	agreement
+WebOnt-maxCardinality-001	InconsistencyTest	Approved	False	False	correct	True	ObjectBoundClash.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DmaxCardinality-2D001	anyObject	agreement
+WebOnt-miscellaneous-001	ConsistencyTest	Approved	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D001	anyObject	unmapped
+WebOnt-miscellaneous-002	ConsistencyTest	Approved	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D002	anyObject	unmapped
+WebOnt-miscellaneous-011	ConsistencyTest	Extracredit	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D011	anyObject	unmapped
+WebOnt-miscellaneous-011	PositiveEntailmentTest	Extracredit	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D011	anyObject	unmapped
+WebOnt-miscellaneous-102	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D102	anyObject	agreement
+WebOnt-miscellaneous-103	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D103	anyObject	agreement
+WebOnt-miscellaneous-202	ConsistencyTest	Approved	True	True	correct	True	timeModel		time-instants	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D202	anyObject	agreement
+WebOnt-miscellaneous-203	InconsistencyTest	Approved	False	False	correct	True	XmlLiteralCheck.check		rdf-2004-xml-injective	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D203	anyObject	agreement
+WebOnt-miscellaneous-204	InconsistencyTest	Approved	False	False	correct	True	XmlLiteralCheck.check		rdf-2004-xml-injective	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D204	anyObject	agreement
+WebOnt-miscellaneous-302-Direct	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D302-2DDirect	anyObject	agreement
+WebOnt-miscellaneous-302-Direct	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D302-2DDirect	anyObject	agreement
+WebOnt-miscellaneous-303	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dmiscellaneous-2D303	anyObject	agreement
+WebOnt-oneOf-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D001	anyObject	agreement
+WebOnt-oneOf-004	ConsistencyTest	Approved	True	True	correct	True	LIST-READING.consistency		joint	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D004	anyObject	listReading
+WebOnt-oneOf-004	PositiveEntailmentTest	Approved	True	True	correct	True	LIST-READING.positiveEntailment		joint	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DoneOf-2D004	anyObject	listReading
+WebOnt-sameAs-001	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsameAs-2D001	anyObject	agreement
+WebOnt-sameAs-001	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsameAs-2D001	anyObject	agreement
+WebOnt-someValuesFrom-003	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsomeValuesFrom-2D003	anyObject	agreement
+WebOnt-someValuesFrom-003	PositiveEntailmentTest	Approved	True	True	correct	True	SuccessorPathCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DsomeValuesFrom-2D003	anyObject	agreement
+WebOnt-unionOf-003	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D003	anyObject	agreement
+WebOnt-unionOf-003	PositiveEntailmentTest	Approved	True	True	correct	True	BooleanClassCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D003	anyObject	agreement
+WebOnt-unionOf-004	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D004	anyObject	agreement
+WebOnt-unionOf-004	PositiveEntailmentTest	Approved	True	True	correct	True	BooleanClassCheck.check		arbitrary	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D004	anyObject	agreement
+bnode2somevaluesfrom	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/Bnode2somevaluesfrom	anyObject	agreement
+bnode2somevaluesfrom	PositiveEntailmentTest	Approved	True	True	correct	True	SuccessorCheck.check		arbitrary	http://owl.semanticweb.org/id/Bnode2somevaluesfrom	anyObject	agreement
+chain2trans1	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/Chain2trans	anyObject	agreement
+chain2trans1	PositiveEntailmentTest	Approved	True	True	correct	True	consequence		arbitrary	http://owl.semanticweb.org/id/Chain2trans	anyObject	agreement
+consistent-dataproperty-disjointness	ConsistencyTest	Approved	True		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Consistent-2Ddataproperty-2Ddisjointness	anyObject	noNormativeRdfXml
+consistent-integer-filler	ConsistencyTest	Approved	True		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Consistent-2Dinteger-2Dfiller	anyObject	noNormativeRdfXml
+datatype-restriction-min-max-inconsistency	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Datatype-2Drestriction-2Dmin-2Dmax-2Dinconsistency	anyObject	noNormativeRdfXml
+functionality-clash	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Functionality-2Dclash	anyObject	noNormativeRdfXml
+inconsistent-integer-filler	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Inconsistent-2Dinteger-2Dfiller	anyObject	noNormativeRdfXml
+inconsistent_datatypes	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/Inconsistent_datatypes	anyObject	noNormativeRdfXml
+one=two	InconsistencyTest	Approved	False	False	correct	True	FiniteInclusionClash.check		arbitrary	http://owl.semanticweb.org/id/One_equals_two	anyObject	agreement
+owl2-rl-anonymous-individual	ConsistencyTest	Approved	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/Owl2-2Drl-2Danonymous-2Dindividual	anyObject	unmapped
+owl2-rl-invalid-leftside-allvaluesfrom	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dleftside-2Dallvaluesfrom	anyObject	agreement
+owl2-rl-invalid-leftside-maxcard	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dleftside-2Dmaxcard	anyObject	agreement
+owl2-rl-invalid-oneof	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Doneof	anyObject	agreement
+owl2-rl-invalid-owlreal	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dowlreal	anyObject	agreement
+owl2-rl-invalid-rightside-somevaluesfrom	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Drightside-2Dsomevaluesfrom	anyObject	agreement
+owl2-rl-invalid-rightside-unionof	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Drightside-2Dunionof	anyObject	agreement
+owl2-rl-invalid-unionof	ConsistencyTest	Approved	True	True	correct	True	emptyExtensions		arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dunionof	anyObject	agreement
+owl2-rl-rules-fp-differentFrom	ConsistencyTest	Approved	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Dfp-2DdifferentFrom	anyObject	agreement
+owl2-rl-rules-fp-differentFrom	PositiveEntailmentTest	Approved	True	True	correct	True	DifferentCheck.check		arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Dfp-2DdifferentFrom	anyObject	agreement
+owl2-rl-rules-ifp-differentFrom	ConsistencyTest	Approved	True	True	correct	True	assertionModel		arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Difp-2DdifferentFrom	anyObject	agreement
+owl2-rl-rules-ifp-differentFrom	PositiveEntailmentTest	Approved	True	True	correct	True	DifferentCheck.check		arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Drules-2Difp-2DdifferentFrom	anyObject	agreement
+owl2-rl-valid-mincard	ConsistencyTest	Approved	True	True	correct	True	Finite.model	1	arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dmincard	anyObject	agreement
+owl2-rl-valid-oneof	ConsistencyTest	Approved	True		unknown	False	premise outside mapping fragment			http://owl.semanticweb.org/id/Owl2-2Drl-2Dvalid-2Doneof	anyObject	unmapped
+owl2-rl-valid-rightside-allvaluesfrom	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/Owl2-2Drl-2Dvalid-2Drightside-2Dallvaluesfrom	anyObject	agreement
+somevaluesfrom2bnode	ConsistencyTest	Approved	True	True	correct	True	singletonModel		arbitrary	http://owl.semanticweb.org/id/Somevaluesfrom2bnode	anyObject	agreement
+somevaluesfrom2bnode	PositiveEntailmentTest	Approved	True	True	correct	True	SuccessorCheck.check		arbitrary	http://owl.semanticweb.org/id/Somevaluesfrom2bnode	anyObject	agreement
+string-integer-clash	InconsistencyTest	Approved	False		unknown	False	no normative RDF/XML			http://owl.semanticweb.org/id/String-2Dinteger-2Dclash	anyObject	noNormativeRdfXml

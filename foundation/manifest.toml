@@ -1063,6 +1063,7 @@ names = [
   "L4Factoidal.OWL.MappingFirstStandalone",
   "L4Factoidal.OWL.MappingFirstConformance",
   "L4Factoidal.OWL.MappingFirstDL",
+  "L4Factoidal.OWL.MappingFirstTasks",
   "L4Factoidal.OWL.MappingSimpleBody",
   "L4Factoidal.OWL.MappingIncludes",
   "L4Factoidal.OWL.MappingList",

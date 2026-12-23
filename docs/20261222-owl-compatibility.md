@@ -9,8 +9,10 @@ The [comparison of Table 5 readings](20261222-owl-mapping-readings.md)
 finds one premise where the sort of the first object matters. Under
 the broader reading the original graphs support both Approved
 `WebOnt-oneOf-004` answers, including the CP 6 DL source and
-closure conditions for both documents. These results remain separate from the
-default score. A projected RDF/XML grammar now explains the syntax
+closure conditions for both documents. The [separate replay](20261223-owl-table5-comparison.md)
+under this reading gives **366/411** matching RDF/XML answers, including
+**319/350 Approved**. The default remains 364/411 and 317/350 Approved.
+A projected RDF/XML grammar now explains the syntax
 failure, and failed canonical parsing has explicit consequences for
 checker inputs.
 

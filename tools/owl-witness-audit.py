@@ -6,6 +6,8 @@ reporting protocol, including the published singleton model for 909.
 The regression gate also sets minimum total and Approved match counts.
 --strict requires every catalogue answer to match. Lean verifies the
 proofs. This audit checks labels, task selection and evidence metadata.
+With --input-log a separate result compares Table 5 readings on the
+parsed RDF/XML graphs, retaining the default score and strict condition.
 """
 import argparse
 import csv
@@ -212,6 +214,7 @@ def reconcile_witness(census, log_text, directory=DEFAULT, strict=False, input_l
         lines = list(input_log)
         report['inputFindings'] = reconcile_inputs(report, lines, prior['documents'])
         report['listReading'] = reconcile_list_reading(report, lines)
+        report['table5Alternative'] = reconcile_table5(report, lines, prior['documents'])
     return report
 
 
@@ -221,11 +224,11 @@ COLUMNS = ('id', 'type', 'status', 'expected', 'answer', 'outcome', 'mapped',
            'evidence', 'objects', 'requiredMap', 'iri')
 
 
-def write_table(report, out):
-    table = csv.DictWriter(out, fieldnames=COLUMNS, delimiter='\t', lineterminator='\n')
+def write_table(report, out, columns=COLUMNS):
+    table = csv.DictWriter(out, fieldnames=columns, delimiter='\t', lineterminator='\n')
     table.writeheader()
     for row in sorted(report['units'], key=lambda u: (u['id'], u['iri'], u['type'])):
-        table.writerow({k: row[k] for k in COLUMNS})
+        table.writerow({k: row[k] for k in columns})
 
 
 def preserve(report, stream):
@@ -257,21 +260,25 @@ INPUT_REASONS = frozenset(('syntax', 'missingHeader', 'ambiguousHeader', 'import
                            'assignment', 'blankNode', 'listNoSequence', 'list'))
 
 
+def _roles(unit):
+    if unit['evidence'] == 'no normative RDF/XML':
+        return ()
+    goal = {'PositiveEntailmentTest': 'conclusion', 'NegativeEntailmentTest': 'nonConclusion'}
+    task = unit['type']
+    return ('premise', goal[task]) if task in goal else ('premise',)
+
+
 def reconcile_inputs(report, lines, documents):
     # Both documents of an entailment test can fail. Check each role
     # separately, even when the family score names only the first one.
     docs = {(d['iri'], d['role']): d for d in documents}
     missing = {}
-    goals = {'PositiveEntailmentTest': 'conclusion', 'NegativeEntailmentTest': 'nonConclusion'}
     for u in report['units']:
         if u['mapped'] or u['evidence'] == 'no normative RDF/XML':
             continue
         if u['answer'] is not None or u['outcome'] != 'unknown':
             raise ValueError('Unavailable input received a reasoning result')
-        roles = ['premise']
-        if u['type'] in goals:
-            roles.append(goals[u['type']])
-        unavailable = [docs[u['iri'], role] for role in roles if docs[u['iri'], role]['reason'] is not None]
+        unavailable = [docs[u['iri'], role] for role in _roles(u) if docs[u['iri'], role]['reason'] is not None]
         if not unavailable:
             raise ValueError(f"No unavailable document for {u['id']}")
         for d in unavailable:
@@ -325,11 +332,86 @@ def reconcile_list_reading(report, lines):
     return pair
 
 
+def reconcile_table5(report, lines, documents):
+    """Compare the two readings on the same retrievals as FAMILY-UNIT.
+
+    The family audit already checks routes and import keys. A premise
+    shared by several tasks needs just one family check. Both roles of
+    each entailment task must be covered before transferring an answer.
+    """
+    docs = {(d['iri'], d['role']): d for d in documents}
+    uses = Counter((u['iri'], role) for u in report['units'] for role in _roles(u))
+    pair = report['listReading']
+    exception = (pair['iri'], 'premise')
+    families = {}
+    for line in lines:
+        if not line.startswith('TABLE5-FAMILY'):
+            continue
+        tag, _, payload = line.partition(' ')
+        row = json.loads(payload, object_pairs_hook=CATALOGUE['_unique_fields'])
+        if (tag != 'TABLE5-FAMILY' or not isinstance(row, dict)
+                or row.keys() != {'iri', 'id', 'role', 'route', 'agreement'}
+                or not all(isinstance(row[k], str) for k in ('iri', 'id', 'role', 'route'))
+                or type(row['agreement']) is not bool):
+            raise ValueError('Malformed Table 5 family')
+        key = row['iri'], row['role']
+        if key in families or key not in uses or key not in docs:
+            raise ValueError(f'Unexpected or duplicate Table 5 family {key}')
+        d = docs[key]
+        if row['id'] != d['id'] or row['route'] != d['route']:
+            raise ValueError(f'Table 5 family differs from mapping for {key}')
+        if row['agreement'] != (d['route'] != 'syntax' and key != exception):
+            raise ValueError(f'Unexpected Table 5 agreement for {key}')
+        families[key] = row
+    if uses.keys() != families.keys():
+        raise ValueError(f'Missing Table 5 families for {sorted(uses.keys() - families.keys())}')
+
+    # The validated LIST-READING supplies its own two answers and datatype
+    # assumptions. The default refusal cannot serve as their evidence.
+    checks = {'ConsistencyTest': 'consistency', 'PositiveEntailmentTest': 'positiveEntailment'}
+    units = []
+    for u in report['units']:
+        keys = [(u['iri'], role) for role in _roles(u)]
+        alt = dict(u, table5First=pair['result']['table5First'])
+        if not keys:
+            alt['source'] = 'noNormativeRdfXml'
+        elif exception in keys:
+            if (u['type'] not in checks or any(docs[k]['route'] != 'standalone' or docs[k]['wrappers']
+                                              for k in keys)
+                    or any((docs[k]['reason'] is not None) != (k == exception) for k in keys)):
+                raise ValueError('Table 5 check requires the standalone pair with only its premise blocked')
+            field = checks[u['type']]
+            answer = pair['result'][field]
+            alt.update(source='listReading', evidence='LIST-READING.' + field, mapped=True,
+                       answer=answer, outcome='correct' if answer is u['expected'] else 'wrong',
+                       objects=None, requiredMap='joint')
+        elif not u['mapped']:
+            # Agreement can also mean failure under both mappings.
+            alt['source'] = 'unmapped'
+        elif all(families[k]['agreement'] for k in keys):
+            alt['source'] = 'agreement'
+        else:
+            raise ValueError(f"Missing agreement for a mapped task {u['iri']} {u['type']}")
+        units.append(alt)
+
+    summary = CATALOGUE['_direct_score']
+    normative = [u for u in units if u['source'] != 'noNormativeRdfXml']
+    return dict(table5First=pair['result']['table5First'], units=units,
+                roleUses=sum(uses.values()), families=len(families),
+                roles=Counter(d['role'] for d in families.values()),
+                routes=Counter(d['route'] for d in families.values()),
+                agreements=sum(d['agreement'] for d in families.values()),
+                sources=Counter(u['source'] for u in units),
+                all=summary(units), approved=summary(u for u in units if u['status'] == 'Approved'),
+                normative=summary(normative),
+                normativeApproved=summary(u for u in normative if u['status'] == 'Approved'))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--log', type=argparse.FileType('r', encoding='utf-8'), required=True)
     parser.add_argument('--input-log', type=argparse.FileType('r', encoding='utf-8'),
-                        help='require a diagnostic for every unmapped normative RDF/XML task')
+                        help='require input diagnostics and a Table 5 comparison for every normative RDF/XML role')
     parser.add_argument('--strict', action='store_true')
     parser.add_argument('--min-correct', type=int, default=0, help='minimum matches over all tasks')
     parser.add_argument('--min-approved', type=int, default=0, help='minimum matches on Approved tasks')
@@ -338,7 +420,11 @@ def main():
     fmt = parser.add_mutually_exclusive_group()
     fmt.add_argument('--json', action='store_true')
     fmt.add_argument('--tsv', action='store_true', help='write one row per task after validation')
+    fmt.add_argument('--table5-tsv', action='store_true',
+                     help='write the alternative anyObject reading separately (requires --input-log)')
     args = parser.parse_args()
+    if args.table5_tsv and args.input_log is None:
+        parser.error('--table5-tsv requires --input-log')
     try:
         report = reconcile_witness(CATALOGUE['audit'](DEFAULT), args.log.read(), strict=args.strict,
                                    input_log=args.input_log)
@@ -354,9 +440,13 @@ def main():
     if args.json:
         print(json.dumps(report, sort_keys=True, indent=2))
     else:
-        if args.tsv and not report['errors']:
-            write_table(report, sys.stdout)
-        elif not args.tsv and 'units' in report:
+        if args.tsv or args.table5_tsv:
+            if not report['errors']:
+                if args.table5_tsv:
+                    write_table(report['table5Alternative'], sys.stdout, COLUMNS + ('table5First', 'source'))
+                else:
+                    write_table(report, sys.stdout)
+        elif 'units' in report:
             print(f"Checked {len(report['units'])} witness Direct DL results against all.rdf, "
                   f"{len(report['gains'])} new matches, disagreements {len(report['disagreements'])}")
             for key, name in [('all', 'All'), ('mappedScore', 'Mapped'),
@@ -369,8 +459,15 @@ def main():
                 tasks = {(r['iri'], r['type']) for r in rows}
                 counts = Counter(reason for _, _, reason in {(r['iri'], r['role'], r['reason']) for r in rows})
                 print(f"Unmapped RDF/XML inputs affecting {len(tasks)} tasks by document {dict(sorted(counts.items()))}")
-                print(f"Alternative Table 5 reading for {report['listReading']['id']} confirms "
-                      "DL source and closure conditions, consistency and positive entailment, separate from the scores")
+                alt = report['table5Alternative']
+                print(f"Table 5 anyObject on parsed graphs, separate from the default scores. "
+                      f"{alt['roleUses']} uses of {alt['families']} input families, "
+                      f"{alt['agreements']} agreements. "
+                      f"{report['listReading']['id']} has separate DL source, closure and reasoning checks.")
+                for group in ('all', 'approved', 'normative', 'normativeApproved'):
+                    s = alt[group]
+                    print(f"Table 5 anyObject ({group})  {s['correct']}/{s['total']} matches, "
+                          f"{s['wrong']} disagreements, {s['unknown']} unknown, {s['error']} errors")
             for u in report['disagreements']:
                 print(f"DISAGREEMENT {u['id']} {u['type']} expected {u['expected']}, "
                       f"got {u['answer']} with {u['evidence']}")

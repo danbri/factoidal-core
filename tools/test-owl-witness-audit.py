@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Synthetic controls for the witness stream, including a mock family audit."""
+import csv
 import io
 import json
 import runpy
@@ -19,6 +20,12 @@ RANGE, DIFFERENT = PREFIX + 'RangeCheck.check', PREFIX + 'DifferentCheck.check'
 
 def line(marker, row):
     return marker + ' ' + json.dumps(row)
+
+
+def list_check(keys):
+    result = dict(table5First='anyObject', excludedIriOrBlank=True, jointMapScope=True, dlSourceAndClosure=True,
+                  consistency=True, positiveEntailment=True, standaloneScored=False)
+    return dict(keys, reversedAndRepeatedInputsAgree=True, result=result)
 
 
 class Witness(unittest.TestCase):
@@ -92,9 +99,7 @@ class Witness(unittest.TestCase):
                  for t in (CONSISTENT, POSITIVE)]
         roles = [dict(keys, type=u['type'], role='premise') for u in units]
         report = dict(units=units, inputFindings=[dict(r, reason='list') for r in roles])
-        result = dict(table5First='anyObject', excludedIriOrBlank=True, jointMapScope=True, dlSourceAndClosure=True,
-                      consistency=True, positiveEntailment=True, standaloneScored=False)
-        pair = dict(keys, reversedAndRepeatedInputsAgree=True, result=result)
+        pair = list_check(keys)
         records = [line('TABLE5-REVIEW', r) for r in roles]
         observation = line('LIST-READING', pair)
         before = json.dumps(report)
@@ -108,7 +113,7 @@ class Witness(unittest.TestCase):
         for fields in [dict(table5First='iriOrBlank'), dict(standaloneScored=True),
                        dict(consistency=1), dict(jointMapScope=False), dict(dlSourceAndClosure=False),
                        dict(excludedIriOrBlank=False)]:
-            changed = dict(pair, result=dict(result, **fields))
+            changed = dict(pair, result=dict(pair['result'], **fields))
             with self.assertRaises(ValueError):
                 check(report, records + [line('LIST-READING', changed)])
         for fields in [dict(mapped=True), dict(answer=False), dict(expected=False), dict(status='Proposed')]:
@@ -347,6 +352,130 @@ class Witness(unittest.TestCase):
                  patch('sys.stdin', io.StringIO(log)), patch('sys.stdout', io.StringIO()) as out:
                 self.assertEqual(audit['main'](), code)
                 self.assertEqual(json.loads(out.getvalue())['all']['wrong'], 1)
+
+    def test_cli_table5(self):
+        # Reuse two unavailable answers on a single standalone premise.
+        keys = dict(iri='urn:case:list', id='alternative')
+        inputs = [line('LIST-READING', list_check(keys))]
+        for i, task in [(8, CONSISTENT), (9, POSITIVE)]:
+            raw = dict(keys, type=task, status='Approved', expected=True, mapped=False,
+                       answer=None, evidence='premise outside mapping fragment')
+            self.prior['units'][i].update(raw)
+            self.base[i] = line('FAMILY-DIRECT', raw)
+            self.rows[i] = line('WITNESS-DIRECT', dict(raw, objects=None))
+            review = dict(keys, type=task, role='premise')
+            inputs += [line('UNMAPPED-INPUT', dict(review, reason='list')), line('TABLE5-REVIEW', review)]
+        docs = {}
+        for u in self.prior['units']:
+            if u['evidence'] == 'no normative RDF/XML':
+                continue
+            for role in ['premise', {NEGATIVE: 'nonConclusion', POSITIVE: 'conclusion'}.get(u['type'])]:
+                if role:
+                    unavailable = u['iri'] == keys['iri'] and role == 'premise'
+                    docs[u['iri'], role] = dict(iri=u['iri'], id=u['id'], role=role, route='standalone',
+                                                wrappers=[], reason='unavailable' if unavailable else None)
+        self.prior['documents'] = list(docs.values())
+        inputs.extend(line('TABLE5-FAMILY', dict(iri=d['iri'], id=d['id'], role=d['role'], route=d['route'],
+                                                 agreement=d['reason'] is None)) for d in docs.values())
+        log = '\n'.join([self.config, *self.base, *self.rows, *self.scores])
+
+        def invoke(*flags, rows=inputs, code=0):
+            with patch.dict(audit['CATALOGUE'], audit=lambda _: self.census()), \
+                 patch('sys.argv', ['audit', '--log', '-', '--input-log', 'input', *flags]), \
+                 patch('builtins.open', return_value=io.StringIO('\n'.join(rows))), \
+                 patch('sys.stdin', io.StringIO(log)), patch('sys.stderr', io.StringIO()), \
+                 patch('sys.stdout', io.StringIO()) as out:
+                self.assertEqual(audit['main'](), code)
+                return out.getvalue()
+
+        report = json.loads(invoke('--json'))
+        self.assertEqual(report['all']['correct'], 6)
+        self.assertEqual(report['table5Alternative']['all']['correct'], 8)
+        self.assertIn('Table 5 anyObject (all)  8/411', invoke())
+        table = list(csv.DictReader(io.StringIO(invoke('--table5-tsv')), delimiter='\t'))
+        self.assertEqual(len(table), 411)
+        self.assertTrue(all(r['table5First'] == 'anyObject' for r in table))
+        self.assertEqual({r['evidence'] for r in table if r['source'] == 'listReading'},
+                         {'LIST-READING.consistency', 'LIST-READING.positiveEntailment'})
+        # No partial alternative table or promotion past the baseline gate.
+        self.assertEqual(invoke('--table5-tsv', rows=inputs[:-1], code=1), '')
+        self.assertEqual(invoke('--table5-tsv', '--strict', code=1), '')
+        self.assertEqual(invoke('--table5-tsv', '--min-correct', '7', code=1), '')
+        with patch('sys.argv', ['audit', '--log', '-', '--table5-tsv']), \
+             patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit) as err:
+            audit['main']()
+        self.assertEqual(err.exception.code, 2)
+
+
+class Table5Families(unittest.TestCase):
+    def setUp(self):
+        self.docs, self.records, self.units = [], [], []
+        for iri, role, route, refused, agreement in [
+                ('list', 'premise', 'standalone', True, False),
+                ('list', 'conclusion', 'standalone', False, True),
+                ('both', 'premise', 'imports', False, True),
+                ('both', 'nonConclusion', 'standalone', False, True),
+                ('bad', 'premise', 'syntax', True, False),
+                ('blocked', 'premise', 'imports', True, True),
+                ('other', 'premise', 'standalone', False, True)]:
+            row = dict(iri='urn:' + iri, id=iri, role=role, route=route)
+            self.docs.append(dict(row, reason='refusal' if refused else None,
+                                  wrappers=['urn:source'] if route == 'imports' else []))
+            self.records.append(dict(row, agreement=agreement))
+        for name, task, outcome in [('list', CONSISTENT, 'unknown'), ('list', POSITIVE, 'unknown'),
+                                    ('both', NEGATIVE, 'correct'), ('bad', CONSISTENT, 'unknown'),
+                                    ('blocked', INCONSISTENT, 'unknown'), ('other', INCONSISTENT, 'wrong'),
+                                    ('elsewhere', CONSISTENT, 'unknown')]:
+            self.units.append(dict(iri='urn:' + name, id=name, type=task, outcome=outcome,
+                                   expected=task in (CONSISTENT, POSITIVE), mapped=outcome != 'unknown',
+                                   status='Proposed' if name == 'other' else 'Approved',
+                                   evidence='no normative RDF/XML' if name == 'elsewhere' else 'existing'))
+        self.report = dict(units=self.units, listReading=list_check(dict(iri='urn:list', id='list')))
+
+    def compare(self, rows):
+        return audit['reconcile_table5'](self.report, [line('TABLE5-FAMILY', r) for r in rows], self.docs)
+
+    def test_separate_tallies(self):
+        before = json.dumps(self.report)
+        alt = self.compare(reversed(self.records))
+        self.assertEqual(json.dumps(self.report), before)
+        self.assertEqual(alt['all'], dict(correct=3, wrong=1, unknown=3, error=0, total=7))
+        self.assertEqual(alt['approved'], dict(correct=3, wrong=0, unknown=3, error=0, total=6))
+        self.assertEqual(alt['normative'], dict(correct=3, wrong=1, unknown=2, error=0, total=6))
+        self.assertEqual(alt['normativeApproved'], dict(correct=3, wrong=0, unknown=2, error=0, total=5))
+        self.assertEqual(alt['sources'], dict(listReading=2, agreement=2, unmapped=2, noNormativeRdfXml=1))
+        self.assertEqual((alt['roleUses'], alt['families'], alt['agreements']), (8, 7, 5))
+        self.assertEqual(alt['roles'], dict(premise=5, conclusion=1, nonConclusion=1))
+        self.assertEqual(alt['routes'], dict(standalone=4, imports=2, syntax=1))
+        for u in alt['units'][:2]:
+            self.assertEqual((u['answer'], u['mapped'], u['requiredMap']), (True, True, 'joint'))
+
+    def test_exact_coverage_and_agreement(self):
+        for i, row in enumerate(self.records):
+            others = self.records[:i] + self.records[i + 1:]
+            # Syntax, imports and both goal roles are all mandatory.
+            for bad in [others, self.records + [row], others + [dict(row, agreement=not row['agreement'])]]:
+                with self.assertRaises(ValueError):
+                    self.compare(bad)
+        for fields in [dict(role='conclusion'), dict(id='different'), dict(iri='urn:elsewhere'),
+                       dict(route='standalone'), dict(extra=False), dict(agreement=1), dict(role=[])]:
+            rows = self.records.copy()
+            rows[2] = dict(rows[2], **fields)
+            with self.assertRaises(ValueError):
+                self.compare(rows)
+        for extra in ['TABLE5-FAMILY []', 'TABLE5-FAMILY {"agreement":true,"agreement":false}']:
+            with self.assertRaises(ValueError):
+                audit['reconcile_table5'](self.report, [extra], self.docs)
+
+    def test_standalone_pair(self):
+        for i in (0, 1):
+            self.docs[i]['wrappers'] = ['urn:wrapper']
+            with self.assertRaises(ValueError):
+                self.compare(self.records)
+            self.docs[i]['wrappers'] = []
+        self.docs[1]['reason'] = 'unavailable'
+        with self.assertRaises(ValueError):
+            self.compare(self.records)
 
 
 if __name__ == '__main__':

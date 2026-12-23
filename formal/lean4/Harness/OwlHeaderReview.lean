@@ -6,7 +6,7 @@ The executable checks concern parsed graphs. A syntax error, a missing
 retrieval and a refusal by an incomplete reader do not themselves certify
 a mapping failure. The scoped examples are separate from strict scores.
 -/
-import Harness.OwlCatalogue
+import Harness.OwlFamilyInputs
 import Harness.OwlScopedReview
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.OWL.JointFragmentsTests
@@ -21,25 +21,6 @@ import L4Factoidal.RDF.XmlPropertyCheck
 
 namespace OwlHeaderReview
 open L4Factoidal.RDF L4Factoidal.OWL Mapping.HeaderFailureCheck
-
-private def iri (s : String) : Except String WfIri :=
-  if h : isIri s then .ok ⟨s,h⟩ else .error ("invalid fixture IRI " ++ s)
-
-/-- Same access keys as OwlMappingReview. Only explicitly linked wrapper
-records can supply a target. Never infer aliases from an ontology name. -/
-private def retrieval (records : List OwlProbe.ImportDoc) (c : OwlProbe.Case) (g : FiniteGraph) :
-    Except String Mapping.FirstCheck.Documents := do
-  let mut docs := [(← iri c.iri, g)]
-  for w in c.imports do
-    let rows : List (String × Option String) :=
-      (records.filter (·.wrapper == w)).map (fun d => (d.ontIri,d.text))
-    let [(s,some text)] := rows.eraseDups | throw ("ambiguous or absent wrapper " ++ w)
-    let key ← iri s
-    if (docs.lookup key).isSome then throw ("duplicate retrieval key " ++ s)
-    let xs ← OwlProbe.parseDoc "import" s text
-    let scope := "source" ++ toString (docs.length - 1) ++ "_"
-    docs := (key, .ofList (xs.prefixBnodes scope)) :: docs
-  return docs
 
 private inductive Result where
   | syntax (message : String)
@@ -58,23 +39,24 @@ private def bodyFinding (xs : List Triple) : Option String := Id.run do
   return none
 
 private def inspect (records : List OwlProbe.ImportDoc) (c : OwlProbe.Case)
-    (role text : String) : Except String (Result × Bool) := do
+    (role text : String) : Except String (Result × String × Bool) := do
   match OwlProbe.parseDoc role c.iri text with
   | .error e =>
     if !XmlPropertyCheck.rejects text then throw ("uncertified syntax failure " ++ e)
-    return (.syntax e,false)
+    return (.syntax e,"syntax",false)
   | .ok xs =>
-    let g := FiniteGraph.ofList (xs.prefixBnodes "root_")
-    let docs ← retrieval records c g
-    let fetch := Mapping.FirstCheck.fetch docs
-    let agree := Mapping.FirstCheck.agreeAt docs (← iri c.iri)
-    if blocked fetch g then return ((if headerless g then .missing else .noUnique),agree)
-    if !c.imports.isEmpty then
-      if let some i := blockedImport fetch g then return (.directImport i,agree)
+    let family ← OwlFamilyInputs.prepare records c xs
+    let route := if OwlFamilyInputs.importsGraph xs then "imports" else "standalone"
+    let fetch := family.retrieval.load
+    let g := family.root
+    if blocked fetch g then
+      return ((if headerless g then .missing else .noUnique),route,family.agrees)
+    if OwlFamilyInputs.importsGraph xs then
+      if let some i := blockedImport fetch g then return (.directImport i,route,family.agrees)
     if let some reason := bodyFinding xs then
       if bodyFinding (xs.reverse ++ xs) != some reason then throw "Order or duplication affected result"
-      return (.body reason,agree)
-    return (.noFinding,agree)
+      return (.body reason,route,family.agrees)
+    return (.noFinding,route,family.agrees)
 
 /-- Compare the actual readings with independent structural examples.
 Identifiers select fixtures only in this regression test. Neither
@@ -128,9 +110,13 @@ private def review : IO Unit := do
       if used.isEmpty then continue
       let some text := source | throw (IO.userError s!"Missing {c.id} {role}")
       inputs := inputs + 1
-      let (result,agree) ← match inspect catalogue.imports c role text with
+      let (result,route,agree) ← match inspect catalogue.imports c role text with
         | .ok r => pure r
         | .error e => throw (IO.userError s!"{c.id} {role} {e}")
+      let family : L4Factoidal.JSON.Json := .object [
+        ("iri",.string c.iri), ("id",.string c.id), ("role",.string role),
+        ("route",.string route), ("agreement",.bool agree)]
+      IO.println s!"TABLE5-FAMILY {family.toString}"
       if agree then agreement := agreement + 1
       else if let .syntax _ := result then pure ()
       else

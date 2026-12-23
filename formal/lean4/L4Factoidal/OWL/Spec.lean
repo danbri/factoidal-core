@@ -163,7 +163,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   MappingFirstStandalone characterises CP 1–5 without imports.
   MappingFirstConformance compares language and checker inputs.
   MappingFirstDL connects a standalone reading to CP 6 for the same
-  source. DataEnumerationDL supplies sufficient typing and structural
+  source. MappingFirstTasks relates the axiom closure of each required
+  input to the same Direct DL task and vocabulary across the two readings.
+  DataEnumerationDL supplies sufficient typing and structural
   conditions for a fragment with finite enumerations of data values.
   MappingFamilySemantics relates their structural identities to DL,
   the three OWL 2 profiles and a shared Direct interpretation.
@@ -313,6 +315,7 @@ import L4Factoidal.OWL.MappingInputFailure
 import L4Factoidal.OWL.MappingFirstStandalone
 import L4Factoidal.OWL.MappingFirstConformance
 import L4Factoidal.OWL.MappingFirstDL
+import L4Factoidal.OWL.MappingFirstTasks
 import L4Factoidal.OWL.DataEnumerationDL
 import L4Factoidal.OWL.MappingSimpleBody
 import L4Factoidal.OWL.MappingFamilySemantics

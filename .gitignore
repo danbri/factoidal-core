@@ -140,6 +140,7 @@ npm/factoidal/node_modules/
 !/docs/test-results/owl-direct-scope.tsv
 !/docs/test-results/owl-direct-grammars.tsv
 !/docs/test-results/owl-direct-witness-baseline.tsv
+!/docs/test-results/owl-direct-table5-any-object.tsv
 !/docs/test-results/owl-probe-20261222.json
 !/docs/test-results/owl-rdf-rule-transfer.tsv
 !/docs/test-results/owl-rdf-example-models.tsv

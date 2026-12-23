@@ -25,6 +25,7 @@ run_cmd do
     `L4Factoidal.OWL.StructuralEquivalence, `L4Factoidal.OWL.StructuralArity,
     `L4Factoidal.OWL.AnonymousScope, `L4Factoidal.OWL.DLImports,
     `L4Factoidal.OWL.MappingFirstDL, `L4Factoidal.OWL.DataEnumerationDL,
+    `L4Factoidal.OWL.MappingFirstTasks,
     `L4Factoidal.OWL.DatatypeVocabulary, `L4Factoidal.OWL.EntityTyping,
     `L4Factoidal.OWL.EntityVocabulary, `L4Factoidal.OWL.GlobalAnonymous,
     `L4Factoidal.OWL.GlobalChains, `L4Factoidal.OWL.GlobalDatatypes,

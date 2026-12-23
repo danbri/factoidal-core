@@ -4,6 +4,8 @@ controls for the standalone mapping client. These tests begin with
 written syntax or RDF triples. The catalogue replay tests the XML reader.
 -/
 import L4Factoidal.OWL.MappingFirstDLCheck
+import L4Factoidal.OWL.MappingInputFailure
+import L4Factoidal.OWL.MappingListTypeFailureCheck
 
 namespace L4Factoidal.OWL.Mapping.FirstCheck.Tests
 open L4Factoidal.RDF Struct Struct.Structural Struct.DL RdfBased.JointDatatypes
@@ -73,5 +75,35 @@ private def conclusion (who : WfIri) (s : String) : List Triple :=
 #guard numericPair .anyObject (data rdfFirst) (conclusion rdfFirst "8")
 #guard !numericPairDL .anyObject (data rdfFirst) (conclusion rdfFirst "8")
 
+private theorem blocked : ListTypeFailureCheck.check (data i) = true := by
+  decide +kernel
+
+/-- In the narrow reading no population of this document can
+supply a DL input, independently of the behaviour of the reader. -/
+theorem narrow_excluded {Id V : Type} {D : DS.DatatypeMap V} (v : DS.Vocabulary D)
+    (d : RdfInput Id) (found : d.fetch d.start = some (.ofList (data i))) (O : DS.Ontology) :
+    ¬ FirstReading.DLInput .iriOrBlank d v O := by
+  obtain ⟨absent,failure⟩ := (ListTypeFailureCheck.check_iff _).mp blocked
+  have bad := RdfInput.PopulationFailure.of_list_type found absent failure
+  intro input
+  have dl := input.dl
+  rw [FirstReading.document_iriOrBlank] at dl
+  exact bad.no_dl D dl
+
+/-- An accepted pair yields both Direct DL judgements on the same
+axiom closures for all joint map parameters. Syntax and actual
+retrieval are still required from the consumer. -/
+theorem typed_pair {I : Profiles.Identification.Purpose → Type}
+    (accepted : numericPairDL .anyObject (data i) (conclusion i "8") = true)
+    (docs : ∀ role, RdfInput (I role)) (left : Supplied (docs .premise) (data i))
+    (right : Supplied (docs .conclusion) (conclusion i "8")) :
+    ∃ input, ∀ opt : Options,
+      FirstReading.DLTask .anyObject (JointScope.vocab opt) .consistency docs input ∧
+      FirstReading.DLTask .anyObject (JointScope.vocab opt) .positive docs input :=
+  numericPairDL_tasks accepted docs left right
+
+#print axioms narrow_excluded
+
+#print axioms typed_pair
 #print axioms documents
 end L4Factoidal.OWL.Mapping.FirstCheck.Tests

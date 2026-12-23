@@ -1,6 +1,11 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **265 independent modules**.
+The current inventory has **266 independent modules**.
+[MappingFirstTasks](../formal/lean4/L4Factoidal/OWL/MappingFirstTasks.lean)
+requires the same populated ontology to meet the DL restrictions and
+provide the axioms interpreted for each role. The [comparison of
+Table 5 readings](20261223-owl-table5-comparison.md) exercises this
+relation outside the specification.
 [SequenceReadings](../formal/lean4/L4Factoidal/OWL/RdfBased/SequenceReadings.lean)
 matches the sequence relation to the W3C indexed formulation and
 derives constraints on readings at `rdf:nil`. The
@@ -25,7 +30,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 429 registered modules, including 45 clients
+The source check reports 430 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

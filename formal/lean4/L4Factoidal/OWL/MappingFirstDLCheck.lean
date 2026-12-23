@@ -5,7 +5,7 @@ explicit premises of the document judgement. A declined check leaves
 the classification and the semantic answer open.
 -/
 import L4Factoidal.OWL.DataEnumerationDL
-import L4Factoidal.OWL.MappingFirstDL
+import L4Factoidal.OWL.MappingFirstTasks
 import L4Factoidal.OWL.MappingFirstEvidence
 
 namespace L4Factoidal.OWL
@@ -143,18 +143,73 @@ theorem numericPairDL_congr (r : FirstReading) {xs ys us vs : List Triple}
   have eq : eligible ys = eligible vs := by rw [Bool.eq_iff_iff,eligible_iff,eligible_iff,q]
   rw [numericPairDL,numericPairDL,ep,eq,read_congr r p,read_congr r q]
 
-theorem numericPairDL_sound {r : FirstReading} {xs ys : List Triple}
+private theorem numericPairDL_scoped {r : FirstReading} {xs ys : List Triple}
     (ok : numericPairDL r xs ys = true) :
     ∃ p q : Ontology, StandaloneDL r xs p ∧ StandaloneDL r ys q ∧
       ∀ opt : Options,
+        StructuralCheck.InScope (JointScope.vocab opt) p ∧
+        StructuralCheck.InScope (JointScope.vocab opt) q ∧
         Task.ValidReading (JointScope.vocab opt) .consistency (inputs p q) ∧
         Task.ValidReading (JointScope.vocab opt) .positive (inputs p q) := by
   simp only [numericPairDL,Bool.and_eq_true,Option.any_eq_true] at ok
   obtain ⟨⟨ep,eq⟩,p,mp,q,mq,⟨⟨dp,dq⟩,sat⟩,ent⟩ := ok
   refine ⟨p,q,standaloneDL ep mp dp,standaloneDL eq mq dq,fun opt => ?_⟩
   have model := NumericWitness.sound (JointScope.vocab opt) (numeric opt) sat
-  exact ⟨model,(Task.positive_iff _ _).mpr
-    ⟨model,EnumerationOverlapCheck.sound _ (numeric opt) ent⟩⟩
+  exact ⟨JointScope.sound opt (Bool.and_eq_true_iff.mp dp).2,
+    JointScope.sound opt (Bool.and_eq_true_iff.mp dq).2,
+    model,(Task.positive_iff _ _).mpr ⟨model,EnumerationOverlapCheck.sound _ (numeric opt) ent⟩⟩
+
+theorem numericPairDL_sound {r : FirstReading} {xs ys : List Triple}
+    (ok : numericPairDL r xs ys = true) :
+    ∃ p q : Ontology, StandaloneDL r xs p ∧ StandaloneDL r ys q ∧
+      ∀ opt : Options,
+        Task.ValidReading (JointScope.vocab opt) .consistency (inputs p q) ∧
+        Task.ValidReading (JointScope.vocab opt) .positive (inputs p q) := by
+  obtain ⟨p,q,hp,hq,valid⟩ := numericPairDL_scoped ok
+  exact ⟨p,q,hp,hq,fun opt => (valid opt).2.2⟩
+
+open Profiles.Identification
+
+/-- The external syntax, graph and retrieval facts needed to apply
+a standalone certificate to an RDF/XML input. -/
+def Supplied {Id : Type} (d : RdfInput Id) (xs : List Triple) : Prop :=
+  d.xml ∧ d.fetch d.start = some (.ofList xs) ∧ ∃ root, d.resolve d.start = some root
+
+theorem StandaloneDL.input {r : FirstReading} {xs : List Triple} {o : Ontology}
+    (h : StandaloneDL r xs o) {Id : Type} {d : RdfInput Id} (given : Supplied d xs)
+    {opt : Options} (scope : StructuralCheck.InScope (JointScope.vocab opt) o) :
+    r.DLInput d (JointScope.vocab opt) o.written.axioms := by
+  obtain ⟨syntaxOk,graph,root,resolved⟩ := given
+  exact (h d root graph resolved opt).input syntaxOk scope
+
+/-- Both results concern the same premise, and the positive answer
+uses precisely the supplied conclusion. Each document has its own
+resolution context. No assumption on a non-conclusion is needed. -/
+theorem numericPairDL_tasks {r : FirstReading} {xs ys : List Triple}
+    (ok : numericPairDL r xs ys = true) {I : Purpose → Type}
+    (docs : ∀ role, RdfInput (I role)) (left : Supplied (docs .premise) xs)
+    (right : Supplied (docs .conclusion) ys) :
+    ∃ input, ∀ opt : Options,
+      r.DLTask (JointScope.vocab opt) .consistency docs input ∧
+      r.DLTask (JointScope.vocab opt) .positive docs input := by
+  obtain ⟨p,q,hp,hq,valid⟩ := numericPairDL_scoped ok
+  refine ⟨inputs p q,fun opt => ?_⟩
+  obtain ⟨sp,sq,sat,ent⟩ := valid opt
+  have prem := hp.input left sp
+  have goal := hq.input right sq
+  refine ⟨⟨?_,sat⟩,⟨?_,ent⟩⟩
+  · intro role used
+    simp only [Task.uses,Task.goal,reduceCtorEq,or_false] at used
+    subst role
+    exact prem
+  · intro role used
+    simp only [Task.uses,Task.goal,Option.some.injEq] at used
+    rcases used with rfl | rfl
+    · exact prem
+    · exact goal
+
+#print axioms StandaloneDL.input
+#print axioms numericPairDL_tasks
 
 #print axioms standaloneDL
 #print axioms numericPairDL_congr

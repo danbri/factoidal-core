@@ -345,6 +345,7 @@ targets=(
   L4Factoidal.SPARQL.NumericBooleanTheorems
   Harness.OwlProbe
   Harness.OwlScopedReview
+  Harness.OwlFamilyInputs
   Harness.Manifest
   L4Factoidal.RDF.Isomorphism
 )
@@ -431,6 +432,13 @@ python3 ../../tools/owl-family-audit.py --log - <<<"$mapping"
 python3 ../../tools/owl-witness-audit.py --log - --min-correct 364 --min-approved 317 \
   --input-log <(printf '%s\n' "$inputs") \
   --preserve ../../docs/test-results/owl-direct-witness-baseline.tsv <<<"$mapping"
+
+# Keep the competing Table 5 interpretation separate from the default
+# witness table, including its unresolved tasks and datatype assumptions.
+python3 ../../tools/owl-witness-audit.py --log - --input-log <(printf '%s\n' "$inputs") \
+  --table5-tsv <<<"$mapping" |
+  diff -u ../../docs/test-results/owl-direct-table5-any-object.tsv -
+python3 ../../tools/test-owl-witness-audit.py
 
 # Compare both serialisations for each paired case and role. The reviewed
 # table records unavailable and inequivalent inputs as well as agreements.

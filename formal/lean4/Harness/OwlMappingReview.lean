@@ -1,3 +1,4 @@
+import Harness.OwlFamilyInputs
 import Harness.OwlScopeReport
 import L4Factoidal.OWL.DirectTestInputs
 import L4Factoidal.JSON.Serialize
@@ -60,37 +61,13 @@ def Observation.json (o : Observation) (c : OwlProbe.Case) (role : String) : Jso
     ("axioms", (o.logical.map fun d => Json.number (toString d.axioms.length)).getD .null),
     ("reason", match o.result with | .ok _ => .null | .error why => .string why)]
 
-private def iri (s : String) : Except String WfIri :=
-  if h : isIri s then .ok ⟨s,h⟩ else .error ("invalid fixture IRI " ++ s)
-
-/-- Reject conflicting records for one wrapper. Repeated identical
-triples in the RDF/XML catalogue have no effect. -/
-private def auxiliary (imports : List OwlProbe.ImportDoc) (w : String) :
-    Except String (WfIri × String) := do
-  let records : List (String × Option String) := (imports.filter (·.wrapper == w)).map (fun d => (d.ontIri,d.text))
-  let [(i,some text)] := records.eraseDups | throw ("absent or ambiguous wrapper " ++ w)
-  return (← iri i,text)
-
-/-- The test IRI is the retrieval key for the supplied root. We do not
-infer aliases from xml:base, ontology names or file extensions. -/
+/-- The Table 5 comparison checks the same document keys and graphs. -/
 private def fromWrappers (imports : List OwlProbe.ImportDoc) (c : OwlProbe.Case) (g : Graph) :
     Except String (Nat × Ontology) := do
-  let start ← iri c.iri
-  let available := (← c.imports.mapM (auxiliary imports)).eraseDups
-  let names := available.map Prod.fst
-  if names.contains start || names.eraseDups.length != names.length then
-    throw "ambiguous document key"
-  let r : Retrieval := {
-    resolve := fun i => if i == start || names.contains i then some i else none
-    load := fun i =>
-      if i == start then some (.ofList (g.prefixBnodes "root_"))
-      else do
-        let text ← available.lookup i
-        let xs ← (OwlProbe.parseDoc "import" i.val text).toOption
-        let n ← names.idxOf? i
-        return .ofList (xs.prefixBnodes s!"source{n}_") }
+  let family ← OwlFamilyInputs.prepare imports c g
+  let limit := family.documents.length + family.unavailable.length
   -- Include fuel counts (subject, IRI) pairs. The catalogue is small.
-  match read r ⟨names.length + 1, 256⟩ start with
+  match read family.retrieval ⟨limit, 256⟩ family.start with
   | .error why => throw (reprStr why)
   | .ok out => return (out.keys.length,out.logical)
 
@@ -98,7 +75,7 @@ private def fromWrappers (imports : List OwlProbe.ImportDoc) (c : OwlProbe.Case)
 predicate. A listed wrapper alone cannot trigger a retrieval. -/
 def observe (imports : List OwlProbe.ImportDoc) (c : OwlProbe.Case) (g : Graph)
     (standalone : Option Ontology) : Observation :=
-  if g.any (·.p == Mapping.owlImports) then ⟨"imports",fromWrappers imports c g⟩
+  if OwlFamilyInputs.importsGraph g then ⟨"imports",fromWrappers imports c g⟩
   else ⟨"standalone",match standalone with
     | some doc => .ok (1,doc)
     | none => .error "standalone mapping unavailable"⟩
