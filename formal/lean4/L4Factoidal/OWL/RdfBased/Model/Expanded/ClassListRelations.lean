@@ -29,7 +29,8 @@ private theorem classGroup (s : U M) :
     · exact (notClassNil lit hz).elim
   · exact fun h => ⟨cls 4,typed lit,(members lit _ _).mpr (.inr (.inl ⟨rfl,h⟩))⟩
 
-private theorem propGroup (s : U M) : Group lit 1 s ↔ s = nil ∨ s = cls 7 ∨ s = cls 17 := by
+private theorem propGroup (s : U M) :
+    Group lit 1 s ↔ s = nil ∨ s = cls 7 ∨ s = cls 17 ∨ s = .base 55 ∨ s = .base 56 ∨ s = .base 57 := by
   constructor
   · rintro ⟨z,hz,edge⟩
     rcases (members lit _ _).mp edge with ⟨_,h⟩ | ⟨rfl,_⟩ | ⟨rfl,_⟩
@@ -40,7 +41,8 @@ private theorem propGroup (s : U M) : Group lit 1 s ↔ s = nil ∨ s = cls 7 �
 
 private theorem anyGroup (s : U M) :
     Group lit 4 s ↔ (s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3 ∨ s = cls 18 ∨ s = cls 19) ∨
-      (s = cls 7 ∨ s = cls 17) ∨ s = cls 2 ∨ s = cls 4 ∨ s = cls 5 ∨ s = cls 8 := by
+      (s = cls 7 ∨ s = cls 17 ∨ s = .base 55 ∨ s = .base 56 ∨ s = .base 57) ∨
+      s = cls 2 ∨ s = cls 4 ∨ s = cls 5 ∨ s = cls 8 := by
   constructor
   · rintro ⟨z,_,edge⟩
     rcases (members lit _ _).mp edge with ⟨_,h | h⟩ | ⟨_,h⟩ | ⟨_,h⟩
@@ -60,21 +62,23 @@ private theorem distinct (s : U M) (xs : List (U M)) (read : SeqIs J s xs) :
   | nilList => simp
   | universalCell cell rep last =>
     simp only [cell.ne_nil,cell.ne_singleton,cell.ne_head,cell.ne_tail,cell.ne_low 3 (by decide),
+      cell.ne_roleTriple,cell.ne_rolePair,cell.ne_roleLast,
       cell.ne_dataKey,cell.ne_low 7 (by decide),cell.ne_low 2 (by decide),cell.ne_low 4 (by decide),
       cell.ne_low 5 (by decide),cell.ne_low 8 (by decide),false_or,or_false,rep.single,last]
   | emptyCell => simp
   | mixed => simp +decide [clsEq]
   | classTriple => simp +decide [clsEq]
   | classPair => simp +decide [clsEq]
+  | roleTriple | rolePair | roleLast => simp +decide [prop,pp]
   | dataKey => simp
   | property h rep last =>
     rw [rep.single,last]
-    rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+    rcases h with rfl | rfl <;> simp +decide [cls,nil]
   | distinct h _ _ apart _ =>
     exact iff_of_true (.inr (.inr (.inr h))) apart
   | individual h rep last =>
     rw [rep.single,last]
-    rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+    rcases h with rfl | rfl | rfl <;> simp +decide [cls,nil]
 
 private theorem dj {s : U M} {xs : List (U M)} (rep : Repeats (cls 4) xs)
     (last : xs = [cls 4] ↔ s = cls 14) :
@@ -103,18 +107,56 @@ private theorem classesGroupIff (s : U M) (xs : List (U M)) (read : SeqIs J s xs
   | mixed => exact iff_of_true (by simp) (mixed_classes lit)
   | classTriple => exact iff_of_true (by simp) (SeparatedClasses.disjoint3 lit)
   | classPair => exact iff_of_true (by simp) (SeparatedClasses.disjoint2 lit)
+  | roleTriple =>
+    exact iff_of_false (by simp +decide [cls,nil])
+      (fun a => notClassRole lit (a.1 (prop 31) (by simp)))
+  | rolePair =>
+    exact iff_of_false (by simp +decide [cls,nil])
+      (fun a => notClassRole lit (a.1 (prop 31) (by simp)))
+  | roleLast =>
+    exact iff_of_false (by simp +decide [cls,nil])
+      (fun a => notClassRole lit (a.1 (prop 31) (by simp)))
   | dataKey =>
-    exact iff_of_false (by simp +decide [clsEq,clsNotNil])
+    exact iff_of_false (by simp +decide [cls,nil])
       (fun a => notClassData lit (a.1 _ List.mem_cons_self))
   | property h rep _ =>
     apply iff_of_false _ (fun a => notClassTop lit (a.1 _ rep.member))
-    rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+    rcases h with rfl | rfl <;> simp +decide [cls,nil]
   | distinct h last _ _ _ =>
     apply iff_of_false _ (fun a => notClassNil lit (a.1 _ last))
-    rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+    rcases h with rfl | rfl | rfl <;> simp +decide [cls,nil]
   | individual h rep _ =>
     apply iff_of_false _ (fun a => notClassNil lit (a.1 _ rep.member))
-    rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+    rcases h with rfl | rfl | rfl <;> simp +decide [cls,nil]
+
+/-- Lift pairwise disjointness of property rows in the finite sample
+to every pair of resources in the full interpretation. -/
+private theorem rolesApart (ps : List Pred)
+    (test : ∀ j k : Fin ps.length, j ≠ k →
+      Rel (lo 7) (pp (ps.get j)) (pp (ps.get k))) :
+    RelationTables.DisjointProperties J (ps.map (prop (M := M))) := by
+  constructor
+  · intro p hp
+    obtain ⟨k,_,rfl⟩ := List.mem_map.mp hp
+    exact isProperty lit k
+  · intro j k ne x y left right
+    have row := test ⟨j.val,by simpa using j.isLt⟩ ⟨k.val,by simpa using k.isLt⟩
+      (fun eq => ne (Fin.ext (congrArg (@Fin.val ps.length) eq)))
+    simp only [List.get_eq_getElem,List.getElem_map] at left right
+    have apart (p q : Pred) (hit : Rel (lo 7) (pp p) (pp q)) :
+        ∀ u v, (J).iext (prop p) u v → (J).iext (prop q) u v → False := by
+      have claim := (prop_edge lit 7 (prop p) (prop q)).mpr
+        ((ordinary (by decide) _ _).mpr hit)
+      exact (((Expanded.relations lit).propertyDisjointWith _ _).mp claim).2.2
+    exact apart _ _ row x y left right
+
+theorem roleTriple_disjoint :
+    RelationTables.DisjointProperties J [prop 17,prop 0,prop 31] :=
+  rolesApart lit [17,0,31] (by unfold Rel; decide +kernel)
+
+theorem rolePair_disjoint :
+    RelationTables.DisjointProperties J [prop 0,prop 31] :=
+  rolesApart lit [0,31] (by unfold Rel; decide +kernel)
 
 private theorem propertiesGroupIff (s : U M) (xs : List (U M)) (read : SeqIs J s xs) :
     Group lit 1 s ↔ RelationTables.DisjointProperties J xs := by
@@ -122,33 +164,38 @@ private theorem propertiesGroupIff (s : U M) (xs : List (U M)) (read : SeqIs J s
   cases sequences lit read with
   | nilList => exact iff_of_true (.inl rfl) ⟨by simp,fun j => Fin.elim0 j⟩
   | universalCell cell rep _ =>
-    exact iff_of_false (fun h => h.elim cell.ne_nil
-      (fun e => e.elim (cell.ne_low 7 (by decide)) cell.ne_dataKey))
+    exact iff_of_false (by simp only [cell.ne_nil,cell.ne_low 7 (by decide),
+      cell.ne_dataKey,cell.ne_roleTriple,cell.ne_rolePair,cell.ne_roleLast,or_self,not_false_eq_true])
       (fun a => notProperty lit 4 (a.1 _ rep.member))
   | emptyCell =>
-    exact iff_of_false (by simp +decide [clsEq,clsNotNil])
+    exact iff_of_false (by simp +decide [cls,nil])
       (fun a => notProperty lit 5 (a.1 _ List.mem_cons_self))
   | mixed =>
-    exact iff_of_false (by simp +decide [clsEq,clsNotNil])
+    exact iff_of_false (by simp +decide [cls,nil])
       (fun a => notProperty lit 4 (a.1 _ List.mem_cons_self))
   | classTriple =>
-    exact iff_of_false (by simp +decide [clsEq,clsNotNil])
+    exact iff_of_false (by simp +decide [cls,nil])
       (fun a => notProperty lit 0 (a.1 _ List.mem_cons_self))
   | classPair =>
-    exact iff_of_false (by simp +decide [clsEq,clsNotNil])
+    exact iff_of_false (by simp +decide [cls,nil])
       (fun a => notProperty lit 1 (a.1 _ List.mem_cons_self))
+  | roleTriple => exact iff_of_true (by simp) (roleTriple_disjoint lit)
+  | rolePair => exact iff_of_true (by simp) (rolePair_disjoint lit)
+  | roleLast =>
+    exact iff_of_true (by simp)
+      ((SingletonProperty.disjoint_iff J _).mpr (isProperty lit 31))
   | dataKey =>
-    exact iff_of_true (.inr (.inr rfl))
+    exact iff_of_true (by simp)
       ((SingletonProperty.disjoint_iff J _).mpr (isProperty lit 17))
   | property h rep last =>
     rw [PropertyList.disjoint lit rep,last]
-    rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+    rcases h with rfl | rfl <;> simp +decide [cls,nil]
   | distinct h last _ _ _ =>
     apply iff_of_false _ (fun a => notPropertyNil lit (a.1 _ last))
-    rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+    rcases h with rfl | rfl | rfl <;> simp +decide [cls,nil]
   | individual h rep _ =>
     apply iff_of_false _ (fun a => notPropertyNil lit (a.1 _ rep.member))
-    rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+    rcases h with rfl | rfl | rfl <;> simp +decide [cls,nil]
 
 private theorem relational (h : RelationTables I) : RelationTables J where
   subClassOf := h.subClassOf
@@ -180,23 +227,32 @@ private theorem relational (h : RelationTables I) : RelationTables J where
     | mixed =>
       simpa +decide [clsEq,clsNotNil,mixed_classes lit,universal lit] using full lit z
     | classTriple =>
-      apply iff_of_false (by simp +decide [clsEq,clsNotNil])
+      apply iff_of_false (by simp +decide [cls,nil])
       exact fun e => SeparatedClasses.absent lit z ⟨e.1,e.2.2⟩
     | classPair =>
       simpa +decide [clsEq,clsNotNil,SeparatedClasses.disjoint2 lit,noInstances lit]
         using SeparatedClasses.property_iff lit z
+    | roleTriple =>
+      exact iff_of_false (by simp +decide [cls,nil])
+        (fun a => notClassRole lit (a.2.1.1 (prop 31) (by simp)))
+    | rolePair =>
+      exact iff_of_false (by simp +decide [cls,nil])
+        (fun a => notClassRole lit (a.2.1.1 (prop 31) (by simp)))
+    | roleLast =>
+      exact iff_of_false (by simp +decide [cls,nil])
+        (fun a => notClassRole lit (a.2.1.1 (prop 31) (by simp)))
     | dataKey =>
-      exact iff_of_false (by simp +decide [clsEq,clsNotNil])
+      exact iff_of_false (by simp +decide [cls,nil])
         (fun a => notClassData lit (a.2.1.1 _ List.mem_cons_self))
     | property h rep _ =>
       apply iff_of_false _ (fun a => notClassTop lit (a.2.1.1 _ rep.member))
-      rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+      rcases h with rfl | rfl <;> simp +decide [cls,nil]
     | distinct h last _ _ _ =>
       apply iff_of_false _ (fun a => notClassNil lit (a.2.1.1 _ last))
-      rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+      rcases h with rfl | rfl | rfl <;> simp +decide [cls,nil]
     | individual h rep _ =>
       apply iff_of_false _ (fun a => notClassNil lit (a.2.1.1 _ rep.member))
-      rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+      rcases h with rfl | rfl | rfl <;> simp +decide [cls,nil]
   allDifferent := distinct lit
   distinctMembers := distinct lit
   allDisjointClasses := classesGroupIff lit
@@ -204,66 +260,105 @@ private theorem relational (h : RelationTables I) : RelationTables J where
 
 theorem relations : RelationTables J := relational lit (Expanded.relations lit)
 
-/-- Four heads admit all-property readings here, including rdf:nil. -/
-private inductive ChainReading : U M → List (U M) → Prop where
+/-- The well-typed sequences in this interpretation have seven
+possible heads. A chain ending in rdf:type followed by the singleton
+role cannot relate any pair, whatever the earlier steps. -/
+inductive ChainReading : U M → List (U M) → Prop where
   | empty : ChainReading nil []
   | universal {s ps} (hp : s = cls 6 ∨ s = cls 7) (rep : Repeats (prop 13) ps) :
       ChainReading s ps
-  | dataKey : ChainReading (cls 17) [prop 17]
-  | untyped {s ps} (ne : ¬ ((s = nil ∨ s = cls 6 ∨ s = cls 7) ∨ s = cls 17))
+  | single {s : U M} {k : Pred} (h : (s = cls 17 ∧ k = 17) ∨ (s = .base 57 ∧ k = 31)) :
+      ChainReading s [prop k]
+  | blocked {s : U M} {pre : List (U M)} (head : s = .base 55 ∨ s = .base 56)
+      (typed : ∀ q ∈ pre ++ [prop 0,prop 31], icext J q ((J).iIri RDFS.rdfProperty)) :
+      ChainReading s (pre ++ [prop 0,prop 31])
+  | untyped {s ps} (ne : ¬ ((s = nil ∨ s = cls 6 ∨ s = cls 7) ∨
+      s = cls 17 ∨ s = .base 55 ∨ s = .base 56 ∨ s = .base 57))
       (bad : ¬ (∀ q ∈ ps, icext J q ((J).iIri RDFS.rdfProperty))) : ChainReading s ps
 
 /-- Interpretation invariant.
-Says: every sequence is empty, repeats the universal property, contains
-only the data key, or fails the property typing requirement.
+Says: the classification covers every reading of these cells.
 Does not say: OWL restricts other interpretations to these cases. -/
-private theorem chainCases (s : U M) (ps : List (U M)) (read : SeqIs J s ps) :
+theorem chainCases (s : U M) (ps : List (U M)) (read : SeqIs J s ps) :
     ChainReading lit s ps := by
   cases sequences lit read with
   | nilList => exact .empty
   | property h rep _ => exact .universal h rep
-  | dataKey => exact .dataKey
+  | dataKey => exact .single (.inl ⟨rfl,rfl⟩)
+  | roleLast => exact .single (.inr ⟨rfl,rfl⟩)
+  | rolePair =>
+    refine .blocked (pre := []) (.inr rfl) ?_
+    simp only [List.nil_append,List.mem_cons,List.not_mem_nil,or_false]
+    rintro _ (rfl | rfl) <;> exact isProperty lit _
+  | roleTriple =>
+    refine .blocked (pre := [prop 17]) (.inl rfl) ?_
+    simp only [List.cons_append,List.nil_append,List.mem_cons,List.not_mem_nil,or_false]
+    rintro _ (rfl | rfl | rfl) <;> exact isProperty lit _
   | universalCell cell rep _ =>
-    exact .untyped (by simp [cell.ne_nil,cell.ne_low 6 (by decide),
-      cell.ne_low 7 (by decide),cell.ne_dataKey]) (fun k => notProperty lit 4 (k _ rep.member))
+    exact .untyped (by simp [cell.ne_nil,cell.ne_low 6 (by decide),cell.ne_low 7 (by decide),
+      cell.ne_dataKey,cell.ne_roleTriple,cell.ne_rolePair,cell.ne_roleLast])
+      (fun k => notProperty lit 4 (k _ rep.member))
   | emptyCell =>
-    exact .untyped (by simp +decide [clsEq,clsNotNil])
+    exact .untyped (by simp +decide [cls,nil])
       (fun k => notProperty lit 5 (k _ List.mem_cons_self))
   | mixed =>
-    exact .untyped (by simp +decide [clsEq,clsNotNil])
+    exact .untyped (by simp +decide [cls,nil])
       (fun k => notProperty lit 4 (k _ List.mem_cons_self))
   | classTriple =>
-    exact .untyped (by simp +decide [clsEq,clsNotNil])
+    exact .untyped (by simp +decide [cls,nil])
       (fun k => notProperty lit 0 (k _ List.mem_cons_self))
   | classPair =>
-    exact .untyped (by simp +decide [clsEq,clsNotNil])
+    exact .untyped (by simp +decide [cls,nil])
       (fun k => notProperty lit 1 (k _ List.mem_cons_self))
   | distinct h last _ _ _ =>
     refine .untyped ?_ (fun k => notPropertyNil lit (k _ last))
-    rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+    rcases h with rfl | rfl | rfl <;> simp +decide [cls,nil]
   | individual h rep _ =>
     refine .untyped ?_ (fun k => notPropertyNil lit (k _ rep.member))
-    rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+    rcases h with rfl | rfl | rfl <;> simp +decide [cls,nil]
 
-/-- Interpretation invariant.
-Says: this chain uses the subproperty relation, including facets.
-Does not say: properties with the same tag always have the same superproperties. -/
-private theorem dataChain (q : U M) :
-    edge 18 q (cls 17) ↔ (J).iext ((J).iIri rdfsSubPropertyOf) (prop 17) q := by
-  change _ ↔ (I).iext (prop 3) (prop 17) q
+/-- Both one-property chains are evaluated by the subproperty
+relation, including its comparisons with facet properties. -/
+private theorem singleChain (q : U M) {s : U M} {k : Pred}
+    (h : (s = cls 17 ∧ k = 17) ∨ (s = .base 57 ∧ k = 31)) :
+    edge 18 q s ↔ (J).iext ((J).iIri rdfsSubPropertyOf) (prop k) q := by
+  change _ ↔ (I).iext (prop 3) (prop k) q
   rw [chain_link,prop_edge,subP_edge,subP]
-  simp +decide [clsEq,clsNotNil]
+  rcases h with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ <;> simp +decide [cls,nil]
 
-/-- Interpretation invariant.
-Says: the data property relates values only to the one subject rdf:nil,
-so it satisfies the key condition on every class in this interpretation.
-Does not say: every data property is inverse functional. -/
-private theorem dataKeyCondition (c : U M) : KeyCondition J c [prop 17] := by
-  apply SingletonProperty.key_of_inverse_functional _ List.mem_cons_self
-  intro x y z left right
-  have source (a : U M) (e : (J).iext (prop 17) a z) : a = nil :=
-    ((data_link a z).mp ((prop_edge lit 17 a z).mp e)).1
-  exact (source x left).trans (source y right).symm
+/-- Here the two properties used in one-element keys each have
+rdf:nil as their sole source. -/
+theorem singleSource {k : Pred} (hk : k = 17 ∨ k = 31) {x y : U M}
+    (e : (J).iext (prop k) x y) : x = nil := by
+  rcases hk with rfl | rfl
+  · exact ((data_link x y).mp ((prop_edge lit 17 x y).mp e)).1
+  · exact ((self_pair x y).mp ((prop_edge lit 31 x y).mp e)).1
+
+/-- No rdf:type edge targets rdf:nil in this model, and the singleton
+role can start only at rdf:nil. This uses no restriction on the first
+property of the longer list. -/
+theorem noTerminalPath (x y : U M) : ¬ PropertyPath J [prop 0,prop 31] x y := by
+  intro path
+  obtain ⟨z,t,loop⟩ := (PropertyPath.two J _ _ _ _).mp path
+  have eq := singleSource lit (.inr rfl) loop
+  subst z
+  have miss : ∀ j : Point, ¬ Rel (lo 0) j 45 := by unfold Rel; decide +kernel
+  exact miss (tag x) ((icext_iff lit x nil).mp t)
+
+private theorem keyAt (c s : U M)
+    (head : s = cls 17 ∨ s = .base 55 ∨ s = .base 56 ∨ s = .base 57)
+    {ps : List (U M)} (typed : ∀ p ∈ ps, icext J p ((J).iIri RDFS.rdfProperty))
+    {k : Pred} (hk : k = 17 ∨ k = 31) (mem : prop k ∈ ps) :
+    edge 19 c s ↔ icext J c ((J).iIri RDFS.rdfsClass) ∧
+      (∀ p ∈ ps, icext J p ((J).iIri RDFS.rdfProperty)) ∧ KeyCondition J c ps := by
+  have ne : ¬ (s = nil ∨ s = cls 6 ∨ s = cls 7) := by
+    rcases head with rfl | rfl | rfl | rfl <;> simp +decide [cls,nil]
+  have key : KeyCondition J c ps :=
+    SingletonProperty.key_of_inverse_functional c mem (fun _ _ _ a b =>
+      (singleSource lit hk a).trans (singleSource lit hk b).symm)
+  rw [key_link,or_iff_right (fun a => ne a.2),and_iff_left head,
+    and_iff_left (And.intro typed key)]
+  exact (classOf lit 0 c).symm
 
 private theorem propertyLaws (h : PropertyTables I) : PropertyTables J where
   chain q s ps read := by
@@ -273,15 +368,28 @@ private theorem propertyLaws (h : PropertyTables I) : PropertyTables J where
       change (I).iext (prop 18) q s ↔ _
       rw [prop_edge,chain_chain _ _ hp]
       exact PropertyList.chain lit q rep
-    | dataKey =>
-      change (I).iext (prop 18) q (cls 17) ↔ _
-      rw [prop_edge,dataChain lit]
+    | single hs =>
+      change (I).iext (prop 18) q s ↔ _
+      rw [prop_edge,singleChain lit q hs]
       exact SingletonProperty.subproperty_iff (relations lit) _ _
+    | @blocked s pre head typed =>
+      have link : edge 18 q s ↔ member 1 q := by
+        rcases head with rfl | rfl <;> simp +decide [chain_link,cls,nil]
+      change (I).iext (prop 18) q s ↔ _
+      rw [prop_edge,link]
+      refine ⟨fun hit => ⟨(classOf lit 1 _).mpr hit,typed,?_⟩,fun hit => (classOf lit 1 _).mp hit.1⟩
+      intro x y path
+      obtain ⟨z,_,last⟩ := (PropertyPath.append J pre _ x y).mp path
+      exact (noTerminalPath lit z y last).elim
     | untyped ne bad =>
       change (I).iext (prop 18) q s ↔ _
       rw [prop_edge,chain_link]
-      exact iff_of_false (fun e => ne (e.imp (fun a => a.imp And.right And.right) And.right))
-        (fun a => bad a.2.1)
+      apply iff_of_false _ (fun a => bad a.2.1)
+      rintro (old | data | pair | last)
+      · exact ne (.inl (old.imp And.right And.right))
+      · exact ne (.inr (.inl data.2))
+      · exact ne (.inr (.inr (pair.2.imp id Or.inl)))
+      · exact ne (.inr (.inr (.inr (.inr last.2))))
   inverse := h.inverse
   functional := h.functional
   inverseFunctional := h.inverseFunctional
@@ -294,16 +402,23 @@ private theorem propertyLaws (h : PropertyTables I) : PropertyTables J where
     cases chainCases lit s ps read with
     | empty => exact h.hasKey c nil [] rfl
     | universal hp rep =>
-      have ne : s ≠ cls 17 := by rcases hp with rfl | rfl <;> intro e <;> cases e
+      have ne : ¬ (s = cls 17 ∨ s = .base 55 ∨ s = .base 56 ∨ s = .base 57) := by
+        rcases hp with rfl | rfl <;> simp +decide [cls]
       change (I).iext (prop 19) c s ↔ _
       rw [prop_edge,key_link,or_iff_left (fun a => ne a.2),and_iff_left (Or.inr hp)]
       exact PropertyList.key lit c rep
-    | dataKey =>
-      change (I).iext (prop 19) c (cls 17) ↔ _
-      have typed : icext J (prop 17) ((J).iIri RDFS.rdfProperty) := isProperty lit 17
-      rw [prop_edge,key_link]
-      simp +decide [clsEq,clsNotNil,typed,dataKeyCondition lit]
-      exact (classOf lit 0 c).symm
+    | @single s k hs =>
+      change (I).iext (prop 19) c s ↔ _
+      rw [prop_edge]
+      refine keyAt lit c s ?_ ?_ (k := k) (hs.imp And.right And.right) List.mem_cons_self
+      · exact hs.imp And.left (fun a => .inr (.inr a.1))
+      · intro p mem
+        obtain rfl := List.mem_singleton.mp mem
+        exact isProperty lit _
+    | @blocked s pre head typed =>
+      change (I).iext (prop 19) c s ↔ _
+      rw [prop_edge]
+      exact keyAt lit c s (.inr (head.imp id Or.inl)) typed (k := 31) (.inr rfl) (by simp)
     | untyped ne bad =>
       change (I).iext (prop 19) c s ↔ _
       rw [prop_edge,key_link]
@@ -315,6 +430,11 @@ private theorem propertyLaws (h : PropertyTables I) : PropertyTables J where
 
 theorem properties : PropertyTables J := propertyLaws lit (property_tables lit)
 
+#print axioms roleTriple_disjoint
+#print axioms rolePair_disjoint
 #print axioms relations
+#print axioms chainCases
+#print axioms singleSource
+#print axioms noTerminalPath
 #print axioms properties
 end L4Factoidal.OWL.RdfBased.Model.Expanded.ClassList

@@ -46,6 +46,11 @@ key_cell = 42  # singleton list of the inverse-functional data property
 # A ternary list of disjoint classes ends at the existing [Empty].
 # Only its two-entry suffix has a class representing its union.
 class_triple, class_pair = 43, 44
+# Pairwise disjoint roles. The two longer paths cannot reach selfPair
+# through type, since nil is not a class. The suffix [selfPair] is
+# inverse functional, so all three readings are keys for every class.
+role_triple, role_pair, role_last = 55, 56, 57
+role_cells = {role_triple, role_pair, role_last}
 IC = set(range(25, 45))
 LV = set(range(46, 55))
 nil = 45
@@ -126,21 +131,25 @@ def update(e, c):
         "disUnion": pairs(atoms("Empty"), {nil}) | pairs(atoms("List"), individuals),
         "uniqueData": pairs({nil}, LV),
         "chain": {(p, nil) for p in IP if diagonal <= e[p]} | pairs(atoms("all"), props)
-                 | {(p, key_cell) for p in IP if e[ix["uniqueData"]] <= e[p]},
-        "key": pairs({a for a in IC if len(c[a]) <= 1}, props | {nil}) | pairs(IC, {key_cell}),
+                 | {(p, key_cell) for p in IP if e[ix["uniqueData"]] <= e[p]}
+                 | pairs(IP, {role_triple, role_pair})
+                 | {(p, role_last) for p in IP if e[ix["selfPair"]] <= e[p]},
+        "key": pairs({a for a in IC if len(c[a]) <= 1}, props | {nil}) | pairs(IC, {key_cell} | role_cells),
         "empty": set(),
         "first": pairs(cells | {mixed}, atoms("Thing")) | {(singleton, 30)}
                  | pairs(props, atoms("all")) | pairs(individuals, {nil}) | set(distinct.items())
-                 | {(key_cell, ix["uniqueData"]), (class_triple, ix["IC"]), (class_pair, ix["IP"])},
+                 | {(key_cell, ix["uniqueData"]), (class_triple, ix["IC"]), (class_pair, ix["IP"])}
+                 | {(role_triple, ix["uniqueData"]), (role_pair, ix["type"]), (role_last, ix["selfPair"])},
         "rest": {(i, i + 1) for i in cells if i < 39} | {(39, nil), (singleton, nil)}
                 | {(mixed, singleton), (31, 32), (32, nil), (25, 26), (26, 27), (27, nil)}
                 | {(29, 30), (30, 33), (33, 27), (key_cell, nil)}
-                | {(class_triple, class_pair), (class_pair, singleton)},
+                | {(class_triple, class_pair), (class_pair, singleton)}
+                | {(role_triple, role_pair), (role_pair, role_last), (role_last, nil)},
         "listInter": pairs(atoms("Thing"), cells | {nil}) | pairs({30}, {singleton, mixed, class_triple, class_pair}),
         "listUnion": pairs(atoms("Thing"), cells | {mixed}) | {(30, nil), (30, singleton), (ix["IP"], class_pair)},
         "listDisUnion": {(30, nil), (29, 39), (30, singleton), (29, mixed), (ix["IP"], class_pair)},
         "listMembers": pairs({29}, {nil, 39, singleton, mixed, class_triple, class_pair}) | {(24, nil), (24, 32), (nil, 27)}
-                       | pairs({nil}, distinct) | {(24, key_cell)},
+                       | pairs({nil}, distinct) | pairs({24}, {key_cell} | role_cells),
         # A separate interpretation can name these three properties.
         # Repeating a cell is compatible with the finite list reading.
         "selfPair": {(nil, nil)},

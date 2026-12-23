@@ -61,6 +61,23 @@ private theorem noEnumeration (z : U M) {xs : List (U M)} (has : cls 4 ∈ xs)
       cases e
   exact outside ((eq _).mp extra)
 
+/-- Every class containing the last property of the new list also
+contains the empty property, which occurs in none of its suffixes. -/
+private theorem noRoleEnumeration (z : U M) {xs : List (U M)} (has : prop 31 ∈ xs)
+    (outside : prop 24 ∉ xs) :
+    ¬ (icext J z ((J).iIri RDFS.rdfsClass) ∧ ∀ y, icext J y z ↔ y ∈ xs) := by
+  rintro ⟨hz,eq⟩
+  have hit := (eq (prop 31)).mpr has
+  have extra : icext J (prop 24) z := by
+    rcases (ic lit _).mp hz with ⟨k,rfl⟩ | ⟨t,rfl⟩
+    · have cert : ∀ j : Kind, Mem (ext j) (pp 31) → Mem (ext j) (pp 24) := by
+        unfold Mem
+        decide +kernel
+      exact (classOf lit k _).mpr (cert k ((classOf lit k _).mp hit))
+    · obtain ⟨_,e,_⟩ := (icext_iff lit _ _).mp hit
+      cases e
+  exact outside ((eq _).mp extra)
+
 private theorem absent (z s : U M) (ne : s ≠ nil)
     (outside : ¬ (s = cls 0 ∨ s = cls 1 ∨ s = cls 2)) : ¬ edge 16 z s := by
   intro hit
@@ -124,6 +141,10 @@ theorem enumeration (z s : U M) (xs : List (U M)) (read : SeqIs J s xs) :
     rw [singleton_iff lit z rep (by intro h; cases h)]
     exact iff_of_false (absent z _ (by intro h; cases h)
       (by rintro (h|h|h) <;> cases h)) (by rintro ⟨_,h⟩; cases h)
+  | roleTriple | rolePair | roleLast =>
+    exact iff_of_false (absent z _ (by intro h; cases h)
+      (by rintro (h|h|h) <;> cases h))
+      (noRoleEnumeration lit z (by simp) (by simp +decide [prop]))
   | individual h rep _ =>
     have ne : s ≠ nil := by rcases h with rfl | rfl | rfl <;> intro e <;> cases e
     rw [empty_link,singleton_iff lit z rep (by intro e; cases e)]

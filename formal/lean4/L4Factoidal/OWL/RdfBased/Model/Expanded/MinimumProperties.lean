@@ -17,23 +17,6 @@ variable {M : Family} (n : MaximumRole.Numbers M) (lit : WfLiteral → U M)
 local notation "I" => ClassList.interp lit
 local notation "J" => interp n lit
 
-/-- Only the well-typed readings can give rise to chain or key
-assertions. This classification is specific to these collections. -/
-private theorem typedRead {s : U M} {ps : List (U M)} (read : SeqIs I s ps)
-    (typed : ∀ p ∈ ps, icext I p ((I).iIri RDFS.rdfProperty)) :
-    ps = [] ∨ Repeats (prop 13) ps ∨ ps = [prop 17] := by
-  cases ClassList.sequences lit read with
-  | nilList => exact .inl rfl
-  | property _ rep _ => exact .inr (.inl rep)
-  | dataKey => exact .inr (.inr rfl)
-  | universalCell _ rep _ => exact (ClassList.notProperty lit 4 (typed _ rep.member)).elim
-  | emptyCell => exact (ClassList.notProperty lit 5 (typed _ List.mem_cons_self)).elim
-  | mixed => exact (ClassList.notProperty lit 4 (typed _ List.mem_cons_self)).elim
-  | classTriple => exact (ClassList.notProperty lit 0 (typed _ List.mem_cons_self)).elim
-  | classPair => exact (ClassList.notProperty lit 1 (typed _ List.mem_cons_self)).elim
-  | distinct _ last _ _ _ => exact (ClassList.notPropertyNil lit (typed _ last)).elim
-  | individual _ rep _ => exact (ClassList.notPropertyNil lit (typed _ rep.member)).elim
-
 /-- A chain repeating a universal relation has the same extension
 as that relation. Inclusion can be tested by rdfs:subPropertyOf. -/
 private theorem repeated {i : RDF.Interp} (r : RelationTables i)
@@ -62,27 +45,52 @@ private theorem dataKey (c : U M) : KeyCondition I c [prop 17] ↔ KeyCondition 
   apply iff_of_true
   · apply SingletonProperty.key_of_inverse_functional (i := I) c List.mem_cons_self
     intro x y z a b
-    have source (w : U M) (h : (I).iext (prop 17) w z) : w = nil :=
-      ((data_link w z).mp ((prop_edge lit 17 w z).mp h)).1
-    exact (source x a).trans (source y b).symm
+    exact (ClassList.singleSource lit (.inl rfl) a).trans
+      (ClassList.singleSource lit (.inl rfl) b).symm
   · apply SingletonProperty.key_of_inverse_functional (i := J) c List.mem_cons_self
     intro x y z a b
     exact ((MaximumRole.selected n x z).mp a).1.trans ((MaximumRole.selected n y z).mp b).1.symm
 
+/-- The singleton role still has its sole source at rdf:nil.
+Any list containing it gives a key in both interpretations. -/
+private theorem singletonKey (c : U M) {ps : List (U M)} (mem : prop 31 ∈ ps) :
+    KeyCondition I c ps ↔ KeyCondition J c ps := by
+  have unique : ∀ x y z, (I).iext (prop 31) x z → (I).iext (prop 31) y z → x = y :=
+    fun _ _ _ a b => (ClassList.singleSource lit (.inr rfl) a).trans
+      (ClassList.singleSource lit (.inr rfl) b).symm
+  exact iff_of_true
+    (SingletonProperty.key_of_inverse_functional (i := I) (p := prop 31) c mem unique)
+    (SingletonProperty.key_of_inverse_functional (i := J) (p := prop 31) c mem unique)
+
+/-- The meaning of the leading property can change. Neither
+interpretation admits the final two steps of these paths. -/
+private theorem blocked (q : U M) (pre : List (U M)) :
+    (∀ x y, PropertyPath I (pre ++ [prop 0,prop 31]) x y → (I).iext q x y) ↔
+    ∀ x y, PropertyPath J (pre ++ [prop 0,prop 31]) x y → (J).iext q x y := by
+  apply iff_of_true
+  · intro x y path
+    obtain ⟨z,_,last⟩ := (PropertyPath.append I pre _ x y).mp path
+    exact (ClassList.noTerminalPath lit z y last).elim
+  · intro x y path
+    obtain ⟨z,_,last⟩ := (PropertyPath.append J pre _ x y).mp path
+    exact (ClassList.noTerminalPath lit z y last).elim
+
 theorem properties : PropertyTables J where
   chain q s ps read := by
     have prev := (ClassList.properties lit).chain q s ps (classRead n lit read)
-    by_cases typed : ∀ p ∈ ps, icext I p ((I).iIri RDFS.rdfProperty)
-    · rcases typedRead lit (classRead n lit read) typed with rfl | rep | rfl
-      · change s = nil at read
-        subst s
-        exact (MaximumRole.properties n lit).chain q nil [] rfl
-      · exact prev.trans ((repeated (ClassList.relations lit) rep
-          (ClassList.isProperty lit 13) (full lit) q).symm.trans
-          (repeated (relations n lit) rep (ClassList.isProperty lit 13) (full lit) q))
-      · exact prev.trans ((SingletonProperty.subproperty_iff (ClassList.relations lit) _ _).symm.trans
-          (SingletonProperty.subproperty_iff (relations n lit) _ _))
-    · exact iff_of_false (fun hit => typed ((prev.mp hit).2.1)) (fun h => typed h.2.1)
+    cases ClassList.chainCases lit s ps (classRead n lit read) with
+    | empty => exact (MaximumRole.properties n lit).chain q nil [] rfl
+    | universal _ rep =>
+      exact prev.trans ((repeated (ClassList.relations lit) rep
+        (ClassList.isProperty lit 13) (full lit) q).symm.trans
+        (repeated (relations n lit) rep (ClassList.isProperty lit 13) (full lit) q))
+    | single _ =>
+      exact prev.trans ((SingletonProperty.subproperty_iff (ClassList.relations lit) _ _).symm.trans
+        (SingletonProperty.subproperty_iff (relations n lit) _ _))
+    | @blocked _ pre _ _ =>
+      exact prev.trans (and_congr_right fun _ => and_congr_right fun _ => blocked n lit q pre)
+    | untyped _ bad =>
+      exact iff_of_false (fun hit => bad ((prev.mp hit).2.1)) (fun h => bad h.2.1)
   inverse := (MaximumRole.properties n lit).inverse
   functional := (MaximumRole.properties n lit).functional
   inverseFunctional := (MaximumRole.properties n lit).inverseFunctional
@@ -94,12 +102,19 @@ theorem properties : PropertyTables J where
   hasKey c s ps read := by
     have prev := (ClassList.properties lit).hasKey c s ps (classRead n lit read)
     refine prev.trans (and_congr_right fun _ => and_congr_right fun typed => ?_)
-    rcases typedRead lit (classRead n lit read) typed with rfl | rep | rfl
-    · simp [keyCondition_iff]
+    cases ClassList.chainCases lit s ps (classRead n lit read) with
+    | empty =>
+      simp [keyCondition_iff]
       exact Iff.rfl
-    · exact (PropertyList.key_iff (i := I) (rep.all.mpr (full lit)) c).trans
+    | universal _ rep =>
+      exact (PropertyList.key_iff (i := I) (rep.all.mpr (full lit)) c).trans
         (PropertyList.key_iff (i := J) (rep.all.mpr (full lit)) c).symm
-    · exact dataKey n lit c
+    | single hs =>
+      rcases hs with ⟨_,rfl⟩ | ⟨_,rfl⟩
+      · exact dataKey n lit c
+      · exact singletonKey n lit c List.mem_cons_self
+    | blocked _ _ => exact singletonKey n lit c (by simp)
+    | untyped _ bad => exact (bad typed).elim
   negativeIndividual := (MaximumRole.properties n lit).negativeIndividual
   negativeIndividualWitness := (MaximumRole.properties n lit).negativeIndividualWitness
   negativeValue := (MaximumRole.properties n lit).negativeValue

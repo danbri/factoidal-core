@@ -118,6 +118,7 @@ targets=(
   L4Factoidal.OWL.GlobalAnonymousTests
   L4Factoidal.OWL.GlobalDatatypeTests
   L4Factoidal.OWL.GlobalHierarchyTests
+  L4Factoidal.OWL.ChainTransitivityTests
   L4Factoidal.OWL.GlobalPositionTests
   L4Factoidal.OWL.GlobalRoleTests
   L4Factoidal.OWL.DatatypeDefinitionRefinement
@@ -335,6 +336,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.MixedListCheckTests
   L4Factoidal.OWL.RdfBased.PropertyGroupWitnessTests
   L4Factoidal.OWL.RdfBased.TernaryListCheckTests
+  L4Factoidal.OWL.RdfBased.RoleListCheckTests
   L4Factoidal.OWL.RdfBased.EnumerationListCheckTests
   L4Factoidal.OWL.RdfBased.SingletonCheckTests
   L4Factoidal.OWL.RdfBased.EnumerationCardinalityTests

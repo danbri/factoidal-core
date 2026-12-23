@@ -490,10 +490,12 @@ JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint 
                          'joint class list model', 'joint open list model', 'joint ontology links model',
                          'joint property list model', 'joint mixed list model', 'joint enumeration list model',
                          'joint empty restriction model', 'joint distinct list model',
-                         'joint singleton model', 'joint ternary class model'}
+                         'joint singleton model', 'joint ternary class model',
+                         'joint disjoint property model'}
 JOINT_WITH_GOAL_MODEL = {'joint distinct classes', 'joint collection countermodel',
                          'joint mixed list countermodel', 'joint literal alias countermodel',
-                         'joint scoped key countermodel', 'joint minimum countermodel'}
+                         'joint scoped key countermodel', 'joint minimum countermodel',
+                         'joint missing target list countermodel', 'joint nontransitive chain countermodel'}
 # The positive test requires a proof that the two methods apply
 # under the same assumptions to every RDF 2004 preimage.
 JOINT_PROJECTED_PAIRS = {

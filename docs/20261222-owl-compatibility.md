@@ -39,16 +39,23 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261223-owl-group-witnesses.md#results) matches
-**435 of 699 tasks**. Twenty-three positive entailment expectations have
+The [RDF-Based review](20261223-owl-property-chains.md#results) matches
+**437 of 699 tasks**. Twenty-four positive entailment expectations have
 countermodels under the formalised conditions. Two expected
-inconsistencies have models. The other 239 tasks are unresolved.
-Of 500 Approved tasks, 318 match, fifteen disagree and 167 are unresolved.
+inconsistencies have models. The other 236 tasks are unresolved.
+Of 500 Approved tasks, 320 match, sixteen disagree and 164 are unresolved.
 The [rules](20261222-owl-rdf-consequences.md) supply 119 entailments
 and 51 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
-adds 235 consistencies, nine negative entailments, ten inconsistencies
+adds 236 consistencies, ten negative entailments, ten inconsistencies
 and eleven positive entailments. Its parameters include external
 standards for XML, strings and IRIs.
+
+The [chain proofs](20261223-owl-property-chains.md) distinguish
+transitivity from closure under further steps of a second property.
+They cover both Direct editions, the RDF-Based conditions, the DL
+hierarchy restriction and local EL, QL and RL grammar. For
+`New-Feature-DisjointObjectProperties-002` an additional existence
+assumption supplies the sequence listing the three distinct targets.
 
 The [disjoint group proofs](20261223-owl-group-witnesses.md) explain
 why the Approved `DisjointClasses-003` entailment can hold under both
@@ -63,17 +70,18 @@ full inconsistency group still has 65 unknowns, including 51 inputs
 with non-resource terms and fourteen without normative RDF/XML.
 
 All 130 positive matches now have a premise model in this
-replay, including all 98 Approved matches. All nine
+replay, including all 98 Approved matches. All ten
 negative matches also have an independently checked model of the
 non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
 [nested collections](20261222-owl-collection-models.md), a
 [rest cycle](20261223-owl-rdf-list-edges.md), a mixed class pair,
 [two changes of string value](20261223-owl-rdf-distinct-models.md#keys-and-strings),
-a [key on a proper subclass](20261223-owl-key-semantics.md#two-interpretations-used-by-the-checkers)
-and [two intersections with minima](20261223-owl-minimum-cardinality.md).
-The [strict RDF-Based audit](20261223-owl-group-witnesses.md#verification)
-finds matching answers with all required model evidence for **435 of
-699 tasks**, including 318 of the 500 Approved tasks. It fails while
+a [key on a proper subclass](20261223-owl-key-semantics.md#two-interpretations-used-by-the-checkers),
+[two intersections with minima](20261223-owl-minimum-cardinality.md)
+and a [nontransitive chain](20261223-owl-property-chains.md#interpretation-and-implementation).
+The [strict RDF-Based audit](20261223-owl-property-chains.md#verification)
+finds matching answers with all required model evidence for **437 of
+699 tasks**, including 320 of the 500 Approved tasks. It fails while
 any obligation is outstanding. The separate review with substitute
 datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.

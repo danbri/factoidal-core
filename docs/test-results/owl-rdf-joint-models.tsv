@@ -39,7 +39,7 @@ New-Feature-AxiomAnnotations-001	ConsistencyTest	Approved	joint	joint literal mo
 New-Feature-DataQCR-001	ConsistencyTest	Approved	joint	joint literal model	http://owl.semanticweb.org/id/New-2DFeature-2DDataQCR-2D001
 New-Feature-DisjointDataProperties-002	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002
 New-Feature-DisjointObjectProperties-001	ConsistencyTest	Approved	joint	joint disjoint model	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001
-New-Feature-DisjointObjectProperties-002	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002
+New-Feature-DisjointObjectProperties-002	ConsistencyTest	Approved	joint	joint disjoint property model	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002
 New-Feature-DisjointUnion-001	ConsistencyTest	Approved	joint	joint mixed list model	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointUnion-2D001
 New-Feature-Keys-001	ConsistencyTest	Approved	joint	joint data key model	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D001
 New-Feature-Keys-003	ConsistencyTest	Approved	joint	joint data key model	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D003
@@ -482,7 +482,7 @@ DisjointClasses-003	PositiveEntailmentTest	Approved	disagreement	joint missing c
 New-Feature-DataQCR-001	PositiveEntailmentTest	Approved	disagreement	joint projected restriction countermodel	http://owl.semanticweb.org/id/New-2DFeature-2DDataQCR-2D001
 New-Feature-DisjointDataProperties-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointDataProperties-2D002
 New-Feature-DisjointObjectProperties-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D001
-New-Feature-DisjointObjectProperties-002	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002
+New-Feature-DisjointObjectProperties-002	PositiveEntailmentTest	Approved	disagreement	joint missing target list countermodel	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointObjectProperties-2D002
 New-Feature-DisjointUnion-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DDisjointUnion-2D001
 New-Feature-Keys-001	PositiveEntailmentTest	Approved	joint	joint shared value equality	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D001
 New-Feature-Keys-003	PositiveEntailmentTest	Approved	joint	joint shared value equality	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D003
@@ -677,7 +677,7 @@ WebOnt-unionOf-003	PositiveEntailmentTest	Approved	disagreement	joint missing un
 WebOnt-unionOf-004	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DunionOf-2D004
 New-Feature-Keys-004	NegativeEntailmentTest	Approved	joint	joint scoped key countermodel	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D004
 New-Feature-Keys-007	NegativeEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/New-2DFeature-2DKeys-2D007
-New-Feature-ObjectPropertyChain-BJP-004	NegativeEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D004
+New-Feature-ObjectPropertyChain-BJP-004	NegativeEntailmentTest	Approved	joint	joint nontransitive chain countermodel	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D004
 WebOnt-Class-004	NegativeEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D004
 WebOnt-Class-005	NegativeEntailmentTest	Proposed	joint	joint mixed list countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DClass-2D005
 WebOnt-I4.6-004	NegativeEntailmentTest	Approved	joint	joint distinct classes	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D004

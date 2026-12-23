@@ -22,7 +22,8 @@ def positive (xs ys : List Triple) : Bool :=
 
 def negative (xs ys : List Triple) : Bool :=
   resourceOnly xs && resourceOnly ys && model ys &&
-    (AliasJoint.counter xs ys || AliasJointData.counter xs ys || DistinctClasses.counter xs ys)
+    (AliasJoint.counter xs ys || AliasJointData.counter xs ys || DistinctClasses.counter xs ys ||
+     RoleListCheck.counter xs ys || RoleListCheck.chainCounter xs ys)
 
 variable {xs ys xs' ys' : List Triple}
 
@@ -32,7 +33,8 @@ theorem congr (source : ∀ t, t ∈ xs ↔ t ∈ xs') (goal : ∀ t, t ∈ ys �
     ResourceModels.find_congr source,ResourceModels.find_congr goal,
     DistinctClasses.counter_congr source goal,
     ResourceEvidence.consequence_congr source goal,JointRangeCheck.check_congr source goal,
-    AliasJoint.counter_congr source goal,AliasJointData.counter_congr source goal,and_self]
+    AliasJoint.counter_congr source goal,AliasJointData.counter_congr source goal,
+    RoleListCheck.counter,RoleListCheck.chainCounter,RoleListCheck.refutes_congr _ source goal,and_self]
 
 /-- Match the shared parameters of the catalogue witness proofs. -/
 noncomputable def specification (o : JointDatatypes.Options) (r : Reading) :=
@@ -65,12 +67,15 @@ theorem negative_valid (hx : resourceOnly xs = true) (hy : resourceOnly ys = tru
   obtain ⟨sat,hit⟩ := Bool.and_eq_true_iff.mp ok
   apply Rdf2004.valid_negative_iff.mpr
   refine ⟨?_,consistent pair r multiple hy (Bool.and_eq_true_iff.mp sat).2⟩
-  rcases Bool.or_eq_true_iff.mp hit with other | distinct
-  · rcases Bool.or_eq_true_iff.mp other with basic | expanded
+  simp only [Bool.or_eq_true] at hit
+  rcases hit with (((other | distinct) | missing) | chain)
+  · rcases other with basic | expanded
     · exact AliasJoint.nonentailment pair _ r multiple hx hy basic
     · exact ((AliasJointData.counter_sound pair r multiple expanded).2.2
         _ _ (project_resource hx) _ _ (project_resource hy)).2
   · exact DistinctClasses.nonentailment pair _ r multiple hx hy distinct
+  · exact RoleListCheck.nonentailment pair _ r multiple hx hy missing
+  · exact RoleListCheck.refutation (why := .nontransitive) pair _ r multiple hx hy chain
 
 #print axioms congr
 #print axioms consistent

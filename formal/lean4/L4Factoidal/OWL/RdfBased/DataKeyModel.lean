@@ -30,7 +30,7 @@ theorem facts_hold (a : BnodeAssignment (U M)) : GraphDen.HoldsAll J a (.ofList 
       (by change (Model.ext 10).testBit 17 = true; decide +kernel)
   · exact ClassList.isProperty lit 17
   · exact (prop_edge lit 19 (cls 4) (cls 17)).mpr
-      ((key_link _ _).mpr (.inr ⟨(member_ic _).mpr (.inl ⟨4,rfl⟩),rfl⟩))
+      ((key_link _ _).mpr (.inr ⟨(member_ic _).mpr (.inl ⟨4,rfl⟩),.inl rfl⟩))
   · exact ClassList.data_first lit
   · exact ClassList.data_rest lit
   · exact ClassList.universal lit (cls 17)

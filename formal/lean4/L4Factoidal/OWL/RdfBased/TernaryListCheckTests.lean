@@ -3,7 +3,7 @@ Controls for a ternary disjoint-class assertion. No blank node
 in the goal is identified with one from the premise by its spelling.
 -/
 import L4Factoidal.OWL.RdfBased.TernaryListModel
-import L4Factoidal.OWL.RdfBased.DisjointConclusion
+import L4Factoidal.OWL.RdfBased.GroupGraphTransfer
 
 namespace L4Factoidal.OWL.RdfBased.TernaryListCheck.Tests
 open L4Factoidal.RDF RL
@@ -86,9 +86,30 @@ theorem counterexample {o : JointDatatypes.Options} (xml : Model.Expanded.XmlPai
       (· = graph2004 premise (by decide +kernel)) (· = graph2004 goal (by decide +kernel)) :=
   nonentailment xml tag r multiple _ _ (by decide +kernel)
 
+/-- Table 8.2 suffices on these exact graphs. The normative
+countermodel uses the very same datatype and tuple options. -/
+theorem boolean_assumption {o : JointDatatypes.Options} (xml : Model.Expanded.XmlPair o)
+    (tag : String → Prop) (r : Spec2004.Reading) (multiple : Bool) :
+    let D := JointDatatypes.rdf o AliasJoint.admitted tag r
+    let P := (· = graph2004 premise (by decide +kernel))
+    let Q := (· = graph2004 goal (by decide +kernel))
+    ¬ Rdf2004.Entails D multiple P Q ∧
+      Comprehension.EntailsWith (· = .booleans) D multiple P Q := by
+  dsimp only
+  refine ⟨counterexample xml tag r multiple,?_⟩
+  have src : graph2004 premise (by decide +kernel) =
+      GroupEntailment.disjointPremise nodes x a b c :=
+    SharedRestrictionCheck.group_graph exact_premise
+  have dst : graph2004 goal (by decide +kernel) =
+      GroupEntailment.disjointConclusion x b c "ontology" "h" "other" :=
+    SharedRestrictionCheck.group_graph exact_goal
+  rw [src,dst]
+  exact GroupEntailment.with_booleans nodes x a b c (by decide) (by decide) (by decide) rfl
+
 #print axioms exact_premise
 #print axioms exact_goal
 #print axioms same_graph
 #print axioms excluded
 #print axioms counterexample
+#print axioms boolean_assumption
 end L4Factoidal.OWL.RdfBased.TernaryListCheck.Tests

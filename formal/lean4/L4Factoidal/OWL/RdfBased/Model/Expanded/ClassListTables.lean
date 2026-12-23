@@ -1,7 +1,7 @@
 /-
 OWL 2 RDF-Based Semantics, Tables 5.4–5.6 and 5.8–5.15.
 The model has cells for homogeneous and mixed class lists, property
-chains, a data-property key, repeated individuals and distinct
+chains, a disjoint property group, a data-property key, repeated individuals and distinct
 individuals. Each proof ranges over all readings, including those
 that fail an operand typing condition.
 -/
@@ -58,6 +58,10 @@ theorem notClassData : ¬ icext J (prop 17) ((J).iIri RDFS.rdfsClass) := by
   have cert : ¬ Mem (ext 0) (pp 17) := by unfold Mem; decide +kernel
   exact fun h => cert ((classOf lit 0 _).mp h)
 
+theorem notClassRole : ¬ icext J (prop 31) ((J).iIri RDFS.rdfsClass) := by
+  have cert : ¬ Mem (ext 0) (pp 31) := by unfold Mem; decide +kernel
+  exact fun h => cert ((classOf lit 0 _).mp h)
+
 theorem notClassNil : ¬ icext J nil ((J).iIri RDFS.rdfsClass) := by
   have cert : ¬ Mem (ext 0) 45 := by unfold Mem; decide +kernel
   exact fun h => cert ((classOf lit 0 _).mp h)
@@ -74,8 +78,9 @@ private theorem noData {s : U M} {xs : List (U M)} (read : SeqIs J s xs)
     (types : ∀ x ∈ xs, icext J x (cls d)) : False := by
   have cert : ∀ a : Kind, (a = 2 ∨ a = 3) →
       ¬ Mem (ext a) (cc 4) ∧ ¬ Mem (ext a) (cc 5) ∧
-      ¬ Mem (ext a) (pp 13) ∧ ¬ Mem (ext a) (pp 17) ∧ ¬ Mem (ext a) 45 := by unfold Mem; decide +kernel
-  obtain ⟨t,b,p,key,n⟩ := cert d hd
+      ¬ Mem (ext a) (pp 13) ∧ ¬ Mem (ext a) (pp 17) ∧
+      ¬ Mem (ext a) (pp 31) ∧ ¬ Mem (ext a) 45 := by unfold Mem; decide +kernel
+  obtain ⟨t,b,p,key,role,n⟩ := cert d hd
   cases sequences lit read with
   | nilList => exact ne rfl
   | universalCell _ rep _ => exact t ((classOf lit d _).mp (types _ rep.member))
@@ -85,6 +90,8 @@ private theorem noData {s : U M} {xs : List (U M)} (read : SeqIs J s xs)
   | classPair => exact b ((classOf lit d (cls 5)).mp (types (cls 5) (by simp)))
   | property _ rep _ => exact p ((classOf lit d _).mp (types _ rep.member))
   | dataKey => exact key ((classOf lit d _).mp (types _ List.mem_cons_self))
+  | roleTriple | rolePair | roleLast =>
+    exact role ((classOf lit d (prop 31)).mp (types (prop 31) (by simp)))
   | distinct _ last _ _ _ => exact n ((classOf lit d _).mp (types _ last))
   | individual _ rep _ => exact n ((classOf lit d _).mp (types _ rep.member))
 
@@ -116,6 +123,9 @@ theorem boolean : BooleanTables J where
     | dataKey =>
       apply iff_of_false _ (fun a => notClassData lit (a.2.1 _ List.mem_cons_self))
       simp +decide [clsEq,clsNotNil,Cell]
+    | roleTriple | rolePair | roleLast =>
+      apply iff_of_false _ (fun a => notClassRole lit (a.2.1 (prop 31) (by simp)))
+      simp +decide [cls,nil,Cell]
     | distinct h last _ _ _ =>
       apply iff_of_false _ (fun a => notClassNil lit (a.2.1 _ last))
       rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell]
@@ -147,6 +157,9 @@ theorem boolean : BooleanTables J where
     | dataKey =>
       apply iff_of_false _ (fun a => notClassData lit (a.2.1 _ List.mem_cons_self))
       simp +decide [clsEq,clsNotNil,Cell]
+    | roleTriple | rolePair | roleLast =>
+      apply iff_of_false _ (fun a => notClassRole lit (a.2.1 (prop 31) (by simp)))
+      simp +decide [cls,nil,Cell]
     | distinct h last _ _ _ =>
       apply iff_of_false _ (fun a => notClassNil lit (a.2.1 _ last))
       rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell]
@@ -161,5 +174,6 @@ theorem boolean : BooleanTables J where
     (noData lit read ne (d := 2) (.inl rfl) types).elim
 
 #print axioms notClassData
+#print axioms notClassRole
 #print axioms boolean
 end L4Factoidal.OWL.RdfBased.Model.Expanded.ClassList

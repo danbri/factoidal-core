@@ -205,6 +205,7 @@ import L4Factoidal.OWL.EntityTypingTests
 import L4Factoidal.OWL.GlobalAnonymousTests
 import L4Factoidal.OWL.GlobalDatatypeTests
 import L4Factoidal.OWL.GlobalHierarchyTests
+import L4Factoidal.OWL.ChainTransitivityTests
 import L4Factoidal.OWL.GlobalPositionTests
 import L4Factoidal.OWL.GlobalRoleTests
 import L4Factoidal.OWL.DatatypeDefinitionRefinement
@@ -377,6 +378,7 @@ import L4Factoidal.OWL.RdfBased.PropertyListCheckTests
 import L4Factoidal.OWL.RdfBased.MixedListCheckTests
 import L4Factoidal.OWL.RdfBased.PropertyGroupWitnessTests
 import L4Factoidal.OWL.RdfBased.TernaryListCheckTests
+import L4Factoidal.OWL.RdfBased.RoleListCheckTests
 import L4Factoidal.OWL.RdfBased.EnumerationListCheckTests
 import L4Factoidal.OWL.RdfBased.SingletonCheckTests
 import L4Factoidal.OWL.RdfBased.EnumerationCardinalityTests

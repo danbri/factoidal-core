@@ -147,7 +147,9 @@ private theorem no_inverse (p q : Property) (d : varied (index p))
     (inv : ∀ x y : U M, extension n (property p) x y ↔ extension n (property q) y x) : False := by
   have cert : ∀ (u : Bool) (i j : Pred), varied i →
       let eq := fun x y => Rel (fixedPart u i) x y ↔ Rel (fixedPart u j) y x
-      eq 55 29 → eq 29 (pp (role u)) → eq 29 46 → eq 25 47 → eq 44 24 → False := by
+      -- 60 lies outside the property lists at 55–57. The reversed
+      -- pair (29,60) is absent from the extension of owl:hasKey.
+      eq 60 29 → eq 29 (pp (role u)) → eq 29 46 → eq 25 47 → eq 44 24 → False := by
     unfold Rel
     intro u
     cases u <;> decide +kernel

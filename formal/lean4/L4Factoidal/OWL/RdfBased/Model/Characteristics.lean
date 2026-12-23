@@ -145,6 +145,9 @@ private def witness : Nat → Nat → Point × Point × Point
   | 12, 12 => (0, 1, 0)
   | 12, 14 => (46, 46, 0)
   | 12, 19 => (32, 32, 0)
+  -- The vacuous chain starting at point 55 has every superproperty,
+  -- including the property represented by point 55 itself.
+  | 12, 18 | 14, 18 => (55, 55, 0)
   | 12, 20 | 12, 21 => (55, 55, 0)
   | 12, 23 => (56, 56, 0)
   | 12, 30 => (29, 45, 0)

@@ -41,13 +41,8 @@ theorem consistent_valid {iri : WfIri → Prop} {tag : String → Prop} {r : Rea
     {multiple : Bool} (pair : XmlPair o) (accept : IncludesVocabulary iri)
     (hx : resourceOnly xs = true) (well : (graph2004 xs hx).Valid (rdf o iri tag r).syntaxRules)
     (ok : check xs = true) :
-    Rdf2004.Consistent (rdf o iri tag r) multiple (· = graph2004 xs hx) := by
-  let b := ClassList.basis o pair iri tag r accept (fun _ => Model.Expanded.nil)
-    (fun _ => False) (fun _ h => h.elim)
-  have base := ClassList.interpretation _ b multiple
-  obtain ⟨_,sat⟩ := BasisAssignment.witness b (plan xs) base
-    (fun _ _ h => ((JointDatatypes.entry o iri tag r).mp h).1) hx well (holds (sound _ _) ok)
-  exact Rdf2004.consistent_singleton.mpr ⟨_,_,_,_,_,sat⟩
+    Rdf2004.Consistent (rdf o iri tag r) multiple (· = graph2004 xs hx) :=
+  CollectionWitness.consistent pair accept hx well (plan xs) (fun _ => holds (sound _ _) ok)
 
 theorem consistent (pair : XmlPair o) (tag : String → Prop) (r : Reading) (multiple : Bool)
     (hx : resourceOnly xs = true) (ok : check xs = true) :
@@ -103,16 +98,8 @@ theorem nonentailment_valid {iri : WfIri → Prop} {tag : String → Prop} {r : 
   have accepted : check xs = true := by
     simp only [counter,Bool.and_eq_true] at ok
     exact ok.1.1.1
-  let b := ClassList.basis o pair iri tag r accept (fun _ => Model.Expanded.nil)
-    (fun _ => False) (fun _ h => h.elim)
-  have base := ClassList.interpretation _ b multiple
-  obtain ⟨_,model,sat⟩ := BasisAssignment.witness b (plan xs) base
-    (fun _ _ h => ((JointDatatypes.entry o iri tag r).mp h).1) hx well (holds (sound _ _) accepted)
-  intro entails
-  have result := entails _ _ _ _ _ model (by rintro _ rfl; exact sat) _ rfl
-  have sol := ((model.rdf.toRdfs.toRdf.satisfies_project (compatible_resource hy _)).mp result).2
-  rw [project_resource] at sol
-  exact omitted _ ok sol
+  exact CollectionWitness.nonentailment pair accept hx well hy (plan xs)
+    (fun _ => holds (sound _ _) accepted) (fun _ => omitted _ ok)
 
 theorem nonentailment (pair : XmlPair o) (tag : String → Prop) (r : Reading) (multiple : Bool)
     (hx : resourceOnly xs = true) (hy : resourceOnly ys = true) (ok : counter xs ys = true) :

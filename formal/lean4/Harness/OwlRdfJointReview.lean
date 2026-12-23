@@ -42,6 +42,7 @@ private def label : ResourceModels.Method → String
   | .distinctList => "joint distinct list model"
   | .singleton => "joint singleton model"
   | .ternaryList => "joint ternary class model"
+  | .roleList => "joint disjoint property model"
   | .ontology => "joint ontology links model"
 
 /-- Each method has separate soundness and set invariance theorems.
@@ -91,6 +92,10 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
       return .collection "joint missing union countermodel" true
     if resources && TernaryListCheck.counter xs ys then
       return .collection "joint missing complement countermodel" true
+    if resources && RoleListCheck.counter xs ys && (ResourceModels.find ys).isSome then
+      return .collection "joint missing target list countermodel" true
+    if resources && RoleListCheck.chainCounter xs ys && (ResourceModels.find ys).isSome then
+      return .collection "joint nontransitive chain countermodel" true
     if resources && SingletonCounter.check xs ys then
       return .collection "joint singleton countermodel" true
     if resources && OpenListCounter.check ys && OpenListCheck.check xs then

@@ -1102,6 +1102,7 @@ names = [
   "L4Factoidal.OWL.GlobalChains",
   "L4Factoidal.OWL.GlobalDatatypes",
   "L4Factoidal.OWL.GlobalHierarchy",
+  "L4Factoidal.OWL.GlobalChainTarget",
   "L4Factoidal.OWL.GlobalPositions",
   "L4Factoidal.OWL.GlobalRestrictions",
   "L4Factoidal.OWL.GlobalRoles",
@@ -1127,6 +1128,7 @@ names = [
   "L4Factoidal.OWL.ProfileMaximum",
   "L4Factoidal.OWL.ProfileMinimum",
   "L4Factoidal.OWL.ProfileGroups",
+  "L4Factoidal.OWL.ProfileChains",
   "L4Factoidal.OWL.ProfileVocabulary",
 ]
 
@@ -1176,6 +1178,7 @@ names = [
   "L4Factoidal.OWL.RdfBased.DataClash",
   "L4Factoidal.OWL.RdfBased.PropertyGroupWitness",
   "L4Factoidal.OWL.RdfBased.GroupGraph",
+  "L4Factoidal.OWL.RdfBased.GroupEntailment",
   "L4Factoidal.OWL.RdfBased.DifferentConclusion",
   "L4Factoidal.OWL.RdfBased.BooleanLaws",
   "L4Factoidal.OWL.RdfBased.OneOfLaws",
@@ -1253,6 +1256,8 @@ names = [
   "L4Factoidal.OWL.DirectSharedSuccessor",
   "L4Factoidal.OWL.DirectNominalClauses",
   "L4Factoidal.OWL.DirectChainAssertion",
+  "L4Factoidal.OWL.ChainTransitivity",
+  "L4Factoidal.OWL.DirectChainLaw",
   "L4Factoidal.OWL.DirectMembership",
   "L4Factoidal.OWL.DirectEnumerationOverlap",
   "L4Factoidal.OWL.DirectInverseTransfer",

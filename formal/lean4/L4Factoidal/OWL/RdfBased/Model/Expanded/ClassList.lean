@@ -20,6 +20,7 @@ def singletonRole : WfIri := ⟨"urn:factoidal:singleton-role",rfl⟩
 def dataKeyProperty : WfIri := ⟨"urn:factoidal:data-key-property",rfl⟩
 def classHead : WfIri := ⟨"urn:factoidal:class-head",rfl⟩
 def classTail : WfIri := ⟨"urn:factoidal:class-tail",rfl⟩
+def roleValue : WfIri := ⟨"urn:factoidal:role-value",rfl⟩
 def dataKeyCell : WfIri := ⟨"urn:factoidal:data-key-cell",rfl⟩
 
 /-- Screen full-name comparisons by the first local byte of each
@@ -33,6 +34,7 @@ private def choice (u : WfIri) : Option Point :=
     if u == dataKeyProperty then some (pp 17) else
     if u == classHead then some (cc 18) else
     if u == classTail then some (cc 19) else
+    if u == roleValue then some 47 else
     if u == dataKeyCell then some (cc 17) else none
   else
   if bs[21]? == some 57 then
@@ -71,6 +73,7 @@ theorem dataPropertyName : denote (M := M) dataKeyProperty = prop 17 := rfl
 theorem dataCellName : denote (M := M) dataKeyCell = cls 17 := rfl
 theorem headName : denote (M := M) classHead = cls 18 := rfl
 theorem tailName : denote (M := M) classTail = cls 19 := rfl
+theorem valueName : denote (M := M) roleValue = .base 47 := rfl
 theorem classMarker : denote (M := M) owlAllDisjointClasses = cls 0 := rfl
 theorem markerName : denote (M := M) owlAllDisjointProperties = cls 1 := rfl
 

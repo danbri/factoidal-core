@@ -30,6 +30,13 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * DirectNominalClauses relates binary enumerations and inequalities.
 * DirectChainAssertion derives property assertions over arbitrary
   chains, including paths through anonymous individuals.
+  ChainTransitivity compares a two-step chain with transitivity
+  under Direct and RDF-Based Semantics.
+  DirectChainLaw decides the corresponding semantic consequence
+  with arbitrary positive assertions on the second property in both
+  editions of Direct Semantics.
+  GlobalChainTarget gives a separate regularity criterion on
+  the axiom closure for chains with one named target.
 * DirectMembership gives sufficient conditions for a class assertion
   under one assignment of named and anonymous individuals.
 * DirectEnumerationOverlap relates a required data assertion to
@@ -160,6 +167,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   or a sequence of distinct targets. GroupGraph, DisjointConclusion
   and DifferentConclusion relate the complete premise and conclusion
   graphs with independent blank-node assignments.
+  GroupEntailment gives the corresponding RDF 2004 entailment criteria
+  and isolates the additional assumptions of the informative appendix.
   MaximumLaws characterises maximum one by uniqueness of fillers
   and relates a restriction on owl:Thing to functionality.
   MinimumLaws proves finite minima on the universal property and
@@ -208,6 +217,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   from all three grammars, including the RL superclass position.
   ProfileGroups compares the disjointness, complement assertion and
   DifferentIndividuals productions separately from entailment.
+  ProfileChains compares the chain and transitivity productions
+  and isolates the EL range condition.
 * ProfileConditions combines EL, QL and RL restrictions with the DL
   conditions on each input. PrefixSpec describes written declarations
   in the functional-style syntax separately from ontology membership.
@@ -248,6 +259,9 @@ import L4Factoidal.OWL.DirectEnumerationSize
 import L4Factoidal.OWL.DirectSharedSuccessor
 import L4Factoidal.OWL.DirectNominalClauses
 import L4Factoidal.OWL.DirectChainAssertion
+import L4Factoidal.OWL.ChainTransitivity
+import L4Factoidal.OWL.DirectChainLaw
+import L4Factoidal.OWL.GlobalChainTarget
 import L4Factoidal.OWL.DirectMembership
 import L4Factoidal.OWL.DirectEnumerationOverlap
 import L4Factoidal.OWL.DirectInverseTransfer
@@ -312,6 +326,7 @@ import L4Factoidal.OWL.RdfBased.PropertyConsequences
 import L4Factoidal.OWL.RdfBased.DataClash
 import L4Factoidal.OWL.RdfBased.PropertyGroupWitness
 import L4Factoidal.OWL.RdfBased.GroupGraph
+import L4Factoidal.OWL.RdfBased.GroupEntailment
 import L4Factoidal.OWL.RdfBased.DifferentConclusion
 import L4Factoidal.OWL.RdfBased.BooleanLaws
 import L4Factoidal.OWL.RdfBased.RepeatedClasses
@@ -389,6 +404,7 @@ import L4Factoidal.OWL.MappingNamed
 import L4Factoidal.OWL.ProfileMaximum
 import L4Factoidal.OWL.ProfileMinimum
 import L4Factoidal.OWL.ProfileGroups
+import L4Factoidal.OWL.ProfileChains
 import L4Factoidal.OWL.ProfileIdentification
 import L4Factoidal.OWL.ConformanceSpec
 import L4Factoidal.OWL.Conformance2004

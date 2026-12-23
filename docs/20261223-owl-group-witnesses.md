@@ -120,12 +120,16 @@ no bound on the domains of the independent specifications.
 
 ## Results
 
+These figures record the disjoint-class checkpoint. The
+[property-chain follow-up](20261223-owl-property-chains.md#results)
+gives the subsequent scores and checks the property group.
+
 The [joint table](test-results/owl-rdf-joint-models.tsv) changes in
 three rows. The two consistency matches are `DisjointClasses-003`
 and `FS2RDF-disjoint-classes-3-ar`. The former is Approved. Its
 positive entailment row is a disagreement, counted separately.
 Both RDF-Based tasks for `New-Feature-DisjointObjectProperties-002`
-remain unresolved. The default Direct DL replay matches the two
+were unresolved at this point. The default Direct DL replay matches the two
 Approved examples on both consistency and positive entailment.
 
 | Scope | Matches with required evidence | Disagreements | Unknown |
@@ -173,6 +177,6 @@ python3 -I tools/owl-catalogue-audit.py \
   --rdf-joint-table docs/test-results/owl-rdf-joint-models.tsv --strict-rdf
 ```
 
-The strict audit exits with status 1. There are 264 outstanding
+The strict audit exited with status 1. There were 264 outstanding
 RDF-Based obligations, including 182 Approved. A disagreement is an
 open issue for review of the formalisation, reading and catalogue.
