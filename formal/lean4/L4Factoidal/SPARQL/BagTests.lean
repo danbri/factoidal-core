@@ -3,7 +3,7 @@ SPARQL 1.1 Query §18.5 Join. Test cardinalities for conflicting variables,
 different binding layouts, partial domains, and several decompositions of
 a single result. A separate counterexample checks the representation premise.
 -/
-import L4Factoidal.SPARQL.BagComposition
+import L4Factoidal.SPARQL.BagRefinement
 
 namespace L4Factoidal.SPARQL.BagRefinement.Tests
 

@@ -50,6 +50,7 @@ No `sorry`, no `axiom`, no `native_decide`, no `partial`.
 -/
 import L4Factoidal.Unified.RdfsSchema
 import L4Factoidal.RDF.EntailmentRdfsModelTheory
+import L4Factoidal.RDF.GraphMerge
 import L4Factoidal.RDFS.RhoDfCompleteness
 import L4Factoidal.RDFS.ReflexivityWitness
 
@@ -514,34 +515,38 @@ theorem mergeAssignment_g2 {g1 g2 : Graph} {a1 a2 : BnodeAssignment i.idom} {b :
   have hn : b ∉ graphBnodeIds g1 := fun h1 => hd b ⟨h1, h⟩
   simp [mergeAssignment, hn]
 
-theorem mem_graphBnodeIds {g : Graph} {u : Triple} {b : BNodeId} (hu : u ∈ g)
-    (hb : b ∈ tripleBnodes u) : b ∈ graphBnodeIds g :=
-  List.mem_flatMap.mpr ⟨u, hu, hb⟩
+/-- Presentation independence.
+Says: disjointness concerns all and only the labels mentioned by each
+set of triples, including nested occurrences.
+Does not say: the scopes of arbitrary inputs are disjoint. -/
+theorem bnodeDisjoint_iff {g h : Graph} :
+    BnodeDisjoint g h ↔ (GraphDen.ofList g).Apart (.ofList h) := by
+  simp only [BnodeDisjoint, GraphDen.Apart, mem_graphBnodeIds]
+  exact ⟨fun no b left right => no b ⟨left,right⟩,
+    fun no b both => no b both.1 both.2⟩
 
 /-- The union of two blank-node-disjoint graphs holds under the merged
 assignment of the two witnesses (F\* `lemma_merge_satisfies`). -/
 theorem merge_holdsAll {g1 g2 : Graph} {a1 a2 : BnodeAssignment i.idom}
     (hd : BnodeDisjoint g1 g2) (h1 : HoldsAll i a1 g1) (h2 : HoldsAll i a2 g2) :
     HoldsAll i (mergeAssignment i g1 a1 a2) (g1 ++ g2) := by
-  intro u hu
-  rcases List.mem_append.mp hu with hu | hu
-  · refine (tripleHolds_agree i (t := u) ?_).mp (h1 u hu)
-    intro b hb
-    exact (mergeAssignment_g1 (mem_graphBnodeIds hu hb)).symm
-  · refine (tripleHolds_agree i (t := u) ?_).mp (h2 u hu)
-    intro b hb
-    exact (mergeAssignment_g2 hd (mem_graphBnodeIds hu hb)).symm
+  unfold HoldsAll at h1 h2 ⊢
+  rw [GraphDen.ofList_append]
+  have left : GraphDen.HoldsAll i (mergeAssignment i g1 a1 a2) (.ofList g1) := by
+    refine (GraphDen.holdsAll_agree ?_).mp h1
+    exact fun b hb => (mergeAssignment_g1 ((mem_graphBnodeIds g1 b).mpr hb)).symm
+  have right : GraphDen.HoldsAll i (mergeAssignment i g1 a1 a2) (.ofList g2) := by
+    refine (GraphDen.holdsAll_agree ?_).mp h2
+    exact fun b hb => (mergeAssignment_g2 hd ((mem_graphBnodeIds g2 b).mpr hb)).symm
+  exact fun t ht => Or.elim ht (left t) (right t)
 
 /-- **Merging.** The union of two blank-node-disjoint graphs is satisfied
 by an interpretation exactly when both graphs are. -/
 theorem merge_satisfies_iff {g1 g2 : Graph} (hd : BnodeDisjoint g1 g2) :
     Satisfies i (g1 ++ g2) ↔ Satisfies i g1 ∧ Satisfies i g2 := by
-  constructor
-  · rintro ⟨a, ha⟩
-    exact ⟨⟨a, fun u hu => ha u (List.mem_append_left _ hu)⟩,
-           ⟨a, fun u hu => ha u (List.mem_append_right _ hu)⟩⟩
-  · rintro ⟨⟨a1, h1⟩, ⟨a2, h2⟩⟩
-    exact ⟨_, merge_holdsAll hd h1 h2⟩
+  unfold Satisfies
+  rw [GraphDen.ofList_append]
+  exact (bnodeDisjoint_iff.mp hd).satisfies_union
 
 theorem merge_entails_component {g1 g2 : Graph} (hd : BnodeDisjoint g1 g2)
     (h : Satisfies i (g1 ++ g2)) : Satisfies i g1 ∧ Satisfies i g2 :=
@@ -603,7 +608,7 @@ at most. -/
 #print axioms rhoDf_frag_preservation_fails
 #print axioms mergeAssignment_g1
 #print axioms mergeAssignment_g2
-#print axioms mem_graphBnodeIds
+#print axioms bnodeDisjoint_iff
 #print axioms merge_holdsAll
 #print axioms merge_satisfies_iff
 #print axioms merge_entails_component

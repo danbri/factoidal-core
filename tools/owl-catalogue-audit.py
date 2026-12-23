@@ -504,6 +504,7 @@ JOINT_PROJECTED_PAIRS = {
     'joint shared value equality': {'joint key model', 'joint literal alias model',
                                     'joint data key model'},
     'joint maximum equality': {'joint maximum model'},
+    'joint opposed bounds': {'joint opposed model'},
 }
 JOINT_PROJECTED_MODELS = {'joint literal model', 'joint minimum model', 'joint exact model',
                           'joint unit model', 'joint blank key model', 'joint qualified model',
@@ -512,7 +513,8 @@ JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected res
                             'joint missing exact countermodel', 'joint unit countermodel',
                             'joint missing bounds countermodel', 'joint literal alias countermodel',
                             'joint scoped key countermodel', 'joint minimum countermodel',
-                            'joint qualified countermodel', 'joint disjoint data countermodel'}
+                            'joint qualified countermodel', 'joint disjoint data countermodel',
+                            'joint opposed list countermodel'}
 JOINT_PROJECTED_CLASHES = {'joint datatype clash', 'joint zero maximum', 'joint distinct fillers',
                            'joint shared value clash', 'joint inverse maximum', 'joint data clash',
                            'joint functional strings', 'joint integer capacity',
@@ -660,8 +662,8 @@ def reconcile_rdf_combined(census, rule_table, joint_table):
               right[(iri, task)]['outcome'] == 'joint' and
               right[(iri, task)]['evidence'] in JOINT_RESOURCE_MODELS}
     paired = {k for k in resources if k[0] in models}
-    # KeyListCheck.paired, DataKeyCheck.paired, LiteralAliasCheck.paired_sound
-    # and MaximumModelCheck.paired justify the indicated pairings only.
+    # KeyListCheck.paired, DataKeyCheck.paired, LiteralAliasCheck.paired_sound,
+    # MaximumModelCheck.paired and OpposedModel.positive justify these pairings only.
     for answer, witnesses in JOINT_PROJECTED_PAIRS.items():
         available = {iri for (iri, task), unit in right.items() if task == 'ConsistencyTest'
                      and unit['outcome'] == 'joint' and unit['evidence'] in witnesses}

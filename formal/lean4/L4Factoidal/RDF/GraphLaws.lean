@@ -3,6 +3,7 @@ Consequences of RDF 1.1 Semantics §§5.2, 8 on sets of triples.
 These tests use no parser, finite graph operations or decision procedure.
 -/
 import L4Factoidal.RDF.Spec11
+import L4Factoidal.RDF.GraphMerge
 
 namespace L4Factoidal.RDF
 
@@ -11,15 +12,6 @@ namespace GraphDen
 theorem subgraph_entails {g h : GraphDen} (sub : h ⊆ g) : g.SimpleEntailsMt h := by
   rintro i ⟨a, ha⟩
   exact ⟨a, fun t ht => ha t (sub ht)⟩
-
-/-- A single assignment must work on both parts of a union. -/
-theorem satisfies_union (i : Interp) (g h : GraphDen) :
-    Satisfies i (g ∪ h) ↔ ∃ a, HoldsAll i a g ∧ HoldsAll i a h := by
-  constructor
-  · rintro ⟨a, ha⟩
-    exact ⟨a, fun t ht => ha t (.inl ht), fun t ht => ha t (.inr ht)⟩
-  · rintro ⟨a, hg, hh⟩
-    exact ⟨a, fun t ht => Or.elim ht (hg t) (hh t)⟩
 
 /-- Reusing a blank node in one scope can prevent two satisfactions
 from combining. This guards against giving each triple its own witness. -/
@@ -42,8 +34,18 @@ theorem shared_blank (p : WfIri) :
     have tr : a "x" = true := ha u (.inr rfl)
     exact Bool.false_ne_true (f.symm.trans tr)
 
+/-- Scope regression.
+Says: some pair is true under every choice of merge in a fixed
+interpretation, while its union in a shared scope is false.
+Does not say: free renaming of just one occurrence in a graph is valid. -/
+theorem shared_blank_merge (p : WfIri) :
+    ∃ (i : Interp) (g h : GraphDen), ¬ Satisfies i (g ∪ h) ∧
+      (∃ m, g.IsMerge h m) ∧ ∀ m, g.IsMerge h m → Satisfies i m := by
+  obtain ⟨i,g,h,left,right,bad⟩ := shared_blank p
+  exact ⟨i,g,h,bad,exists_merge g h,fun _ m => (m.satisfies_iff i).mpr ⟨left,right⟩⟩
+
 #print axioms subgraph_entails
-#print axioms satisfies_union
+#print axioms shared_blank_merge
 #print axioms shared_blank
 
 end GraphDen

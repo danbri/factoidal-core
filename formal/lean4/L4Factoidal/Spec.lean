@@ -8,8 +8,11 @@ import L4Factoidal.RDF.Bcp47Spelling
 import L4Factoidal.RDF.Interpolation
 import L4Factoidal.RDF.AssignmentAgreement
 import L4Factoidal.RDF.GraphRenaming
+import L4Factoidal.RDF.GraphMerge
 import L4Factoidal.RDF.FreshScope
 import L4Factoidal.RDF.RenamingSemantics
+import L4Factoidal.RDF.Spec11Merge
+import L4Factoidal.RDF.Spec12Merge
 import L4Factoidal.RDF.Spec2004Terms
 import L4Factoidal.RDF.Spec2004Axioms
 import L4Factoidal.RDF.Spec2004

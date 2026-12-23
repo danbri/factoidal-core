@@ -94,6 +94,7 @@ import L4Factoidal.SPARQL.Algebra
 import L4Factoidal.SPARQL.AlgebraSpec
 import L4Factoidal.SPARQL.BgpSpecTests
 import L4Factoidal.SPARQL.BagTests
+import L4Factoidal.SPARQL.BagComposition
 import L4Factoidal.SPARQL.MinusTests
 import L4Factoidal.SPARQL.LeftJoinTests
 import L4Factoidal.SPARQL.InlineDataTests
@@ -163,6 +164,7 @@ import L4Factoidal.RDF.EditionTests
 import L4Factoidal.RDF.Spec12Refinement
 import L4Factoidal.RDF.Spec12Generalize
 import L4Factoidal.RDF.Spec12Examples
+import L4Factoidal.RDF.Spec12MergeTests
 import L4Factoidal.RDF.EditionStrings
 import L4Factoidal.RDF.Spec12Entailment
 import L4Factoidal.RDF.GraphRefinement
@@ -436,6 +438,10 @@ import L4Factoidal.OWL.RdfBased.FiniteGrowthCheckTests
 import L4Factoidal.OWL.RdfBased.ProductCardinalityCheckTests
 import L4Factoidal.OWL.RdfBased.RationalListTests
 import L4Factoidal.OWL.RdfBased.OpenEnumerationTests
+import L4Factoidal.OWL.RdfBased.OpposedCheckTests
+import L4Factoidal.OWL.RdfBased.OpposedConclusionTests
+import L4Factoidal.OWL.RdfBased.OpposedTailTests
+import L4Factoidal.OWL.RdfBased.OpposedUnionInput
 import L4Factoidal.OWL.RdfBased.ExactModelCheckTests
 import L4Factoidal.OWL.RdfBased.UnitModelCheckTests
 import L4Factoidal.OWL.RdfBased.UnitModelProofTests

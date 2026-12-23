@@ -163,12 +163,12 @@ WebOnt-I4.6-004	ConsistencyTest	Approved	joint	joint model	http://owl.semanticwe
 WebOnt-I4.6-005	ConsistencyTest	Proposed	joint	joint literal model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D005
 WebOnt-I5.1-001	ConsistencyTest	Proposed	joint	joint blank key model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.1-2D001
 WebOnt-I5.1-010	ConsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.1-2D010
-WebOnt-I5.2-001	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D001
-WebOnt-I5.2-002	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D002
-WebOnt-I5.2-003	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D003
-WebOnt-I5.2-004	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D004
-WebOnt-I5.2-005	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D005
-WebOnt-I5.2-006	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D006
+WebOnt-I5.2-001	ConsistencyTest	Approved	joint	joint opposed model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D001
+WebOnt-I5.2-002	ConsistencyTest	Approved	joint	joint opposed model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D002
+WebOnt-I5.2-003	ConsistencyTest	Approved	joint	joint opposed model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D003
+WebOnt-I5.2-004	ConsistencyTest	Approved	joint	joint opposed model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D004
+WebOnt-I5.2-005	ConsistencyTest	Approved	joint	joint opposed model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D005
+WebOnt-I5.2-006	ConsistencyTest	Approved	joint	joint opposed model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D006
 WebOnt-I5.2-010	ConsistencyTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D010
 WebOnt-I5.2-011	ConsistencyTest	Proposed	joint	joint literal model	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D011
 WebOnt-I5.21-002	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.21-2D002
@@ -580,9 +580,9 @@ WebOnt-FunctionalProperty-005	PositiveEntailmentTest	Proposed	disagreement	joint
 WebOnt-I4.5-001	PositiveEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.5-2D001
 WebOnt-I4.6-003	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI4.6-2D003
 WebOnt-I5.1-001	PositiveEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.1-2D001
-WebOnt-I5.2-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D002
-WebOnt-I5.2-004	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D004
-WebOnt-I5.2-006	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D006
+WebOnt-I5.2-002	PositiveEntailmentTest	Approved	joint	joint opposed bounds	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D002
+WebOnt-I5.2-004	PositiveEntailmentTest	Approved	joint	joint opposed bounds	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D004
+WebOnt-I5.2-006	PositiveEntailmentTest	Approved	disagreement	joint opposed list countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.2-2D006
 WebOnt-I5.21-002	PositiveEntailmentTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.21-2D002
 WebOnt-I5.24-001	PositiveEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D001
 WebOnt-I5.24-002	PositiveEntailmentTest	Proposed	disagreement	joint countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.24-2D002

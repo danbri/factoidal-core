@@ -43,6 +43,7 @@ targets=(
   L4Factoidal.RDF.Spec12Refinement
   L4Factoidal.RDF.Spec12Generalize
   L4Factoidal.RDF.Spec12Examples
+  L4Factoidal.RDF.Spec12MergeTests
   L4Factoidal.RDF.EditionStrings
   L4Factoidal.RDF.Spec12Entailment
   L4Factoidal.RDF.GraphRefinement
@@ -66,6 +67,8 @@ targets=(
   L4Factoidal.SPARQL.ParserTheorems
   L4Factoidal.SPARQL.BgpSpecTests
   L4Factoidal.SPARQL.BagTests
+  L4Factoidal.SPARQL.BagImports
+  L4Factoidal.SPARQL.BagComposition
   L4Factoidal.SPARQL.MinusTests
   L4Factoidal.SPARQL.LeftJoinTests
   L4Factoidal.SPARQL.InlineDataTests
@@ -420,6 +423,10 @@ targets=(
   L4Factoidal.OWL.RdfBased.ProductCardinalityCheckTests
   L4Factoidal.OWL.RdfBased.RationalListTests
   L4Factoidal.OWL.RdfBased.OpenEnumerationTests
+  L4Factoidal.OWL.RdfBased.OpposedCheckTests
+  L4Factoidal.OWL.RdfBased.OpposedConclusionTests
+  L4Factoidal.OWL.RdfBased.OpposedTailTests
+  L4Factoidal.OWL.RdfBased.OpposedUnionInput
   L4Factoidal.OWL.RdfBased.ExactModelCheckTests
   L4Factoidal.OWL.RdfBased.UnitModelCheckTests
   L4Factoidal.OWL.RdfBased.UnitModelProofTests

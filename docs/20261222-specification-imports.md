@@ -1,6 +1,13 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **383 independent modules**.
+The current inventory has **388 independent modules**.
+[The graph merge review](20261223-rdf-merge.md) adds
+GraphMerge, Spec11Merge and Spec12Merge. The finite label enumeration
+and SPARQL row refinements remain clients.
+[The restriction and union proofs](20261223-owl-opposed-bounds.md)
+use RdfBased.OpposedLaws and RdfBased.OpposedUnion. The assignment
+of resources, search for a countermodel and catalogue replay are
+separate clients.
 [The open enumeration comparison](20261223-owl-rational-lists.md) uses
 DirectEnumerationPair, MappingOpenList and RdfBased.EnumerationMinimum.
 The concrete RDF interpretation, graph checker, datatype readers and
@@ -191,7 +198,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 547 registered modules, including 45 clients
+The source check reports 552 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

@@ -143,6 +143,10 @@ test decimal precision.
 
 ## Results
 
+These counts describe the rational list checkpoint. The
+[subsequent restriction review](20261223-owl-opposed-bounds.md#results)
+reports the current table.
+
 The [joint replay](test-results/owl-rdf-joint-models.tsv) changes two
 of 699 rows. It contributes 331 matches alongside 170 from the
 [rule transfer](test-results/owl-rdf-rule-transfer.tsv). The other

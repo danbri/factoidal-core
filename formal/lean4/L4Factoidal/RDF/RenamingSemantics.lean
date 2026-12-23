@@ -16,7 +16,11 @@ namespace L4Factoidal.RDF
 namespace Spec11
 variable {D : DatatypeMap} {g h k l : Graph11}
 
-private theorem trueIn_iff (i : DModel D) (g : Graph11) :
+/-- Decomposition.
+Says: the common reduct accounts for the graph assignment, while the
+datatype map determines whether every object is defined.
+Does not say: the reduct alone enforces datatype recognition. -/
+theorem TrueIn.iff_defined (i : DModel D) (g : Graph11) :
     TrueIn i g ↔ GraphDen.Satisfies i.toInterp g.val ∧ ∀ t ∈ g.val, Defined D t.o := by
   constructor
   · rintro ⟨a,p⟩
@@ -35,7 +39,7 @@ private theorem defined_image (r : g.val.IsRenaming h.val)
 
 theorem TrueIn.rename_iff (i : DModel D) (r : g.val.IsRenaming h.val) :
     TrueIn i g ↔ TrueIn i h := by
-  rw [trueIn_iff,trueIn_iff]
+  rw [TrueIn.iff_defined,TrueIn.iff_defined]
   exact and_congr (r.satisfies_iff i.toInterp) ⟨defined_image r,defined_image r.symm⟩
 
 /-- This includes RDF and RDFS entailment for the same chosen D. -/
@@ -46,6 +50,7 @@ theorem Entails.rename_iff (conditions : DModel D → Prop)
   exact forall_congr' fun i => forall_congr' fun _ =>
     imp_congr (TrueIn.rename_iff i left) (TrueIn.rename_iff i right)
 
+#print axioms TrueIn.iff_defined
 #print axioms TrueIn.rename_iff
 #print axioms Entails.rename_iff
 end Spec11

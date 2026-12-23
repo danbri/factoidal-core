@@ -3822,6 +3822,35 @@ The [reading and grammar policies](20261223-owl-checked-structure.md) apply to 4
 The [mapping review](20261223-owl-checked-mapping.md) distinguishes the
 proofs, catalogue assumptions and measured coverage.
 
+## RDF merge and scope of blank nodes (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [GraphDen.exists_merge and IsMerge.isRenaming](../formal/lean4/L4Factoidal/RDF/GraphMerge.lean) | RDF 1.1 Semantics §4 | Any two sets of triples have a merge. Any two merges of those inputs are isomorphic. |
+| [GraphDen.satisfies_union_iff_agree and IsMerge.satisfies_iff](../formal/lean4/L4Factoidal/RDF/GraphMerge.lean) | RDF 1.1 Semantics §§4–5 | For union, assignments must be choosable to agree on shared labels. Every merge has exactly the common models of the two inputs. |
+| [Spec11.TrueIn.iff_defined](../formal/lean4/L4Factoidal/RDF/RenamingSemantics.lean) and [merge_iff](../formal/lean4/L4Factoidal/RDF/Spec11Merge.lean) | RDF 1.1 Semantics §§4–9 | Merges preserve RDF 1.1 term restrictions. The common-model equivalence includes definedness under D. |
+| [Spec12.Satisfies.merge_iff and EntailsUnder.merge_iff](../formal/lean4/L4Factoidal/RDF/Spec12Merge.lean) | RDF 1.2 Semantics, 10 December 2026 draft | The criterion extends to partial literal and triple-term denotations and any fixed interpretation conditions. Both editions cover merged conclusions as well as premises. |
+| [GraphDen.shared_blank_merge](../formal/lean4/L4Factoidal/RDF/GraphLaws.lean) and [Spec12.MergeTests.nested and undefined](../formal/lean4/L4Factoidal/RDF/Spec12MergeTests.lean) | RDF 1.1 and 1.2 Semantics §§4–5 | Identifying blank nodes across scopes can change truth even for labels inside triple terms. Merging cannot repair an undefined literal value in the same model. |
+| [bnodeDisjoint_iff and merge_satisfies_iff](../formal/lean4/L4Factoidal/RDF/EntailmentRegimeSoundness.lean) | RDF 1.1 Semantics §4 | The existing finite graph proofs use disjoint sets of occurring blank nodes and the set union law. |
+| [BgpDomain.evalBgpFrom_dom](../formal/lean4/L4Factoidal/SPARQL/BgpDomain.lean) | SPARQL 1.1 Query §18.3.1 | A row binds only variables of the initial binding or the pattern. Both reference and storage proofs import this result. |
+| [BagRefinement.answers_iff and evalGraph_spec](../formal/lean4/L4Factoidal/SPARQL/BgpAnswerBags.lean) | SPARQL 1.1 Query §18.3.1 | Bag multiplicities reflect distinct blank-node assignments to the original graph pattern. The refinement is independent of the backend agreement proof. |
+
+The [merge review](20261223-rdf-merge.md) gives the scope counterexamples and the distinction between graph equality and answer multiplicity.
+
+## OWL 2 incompatible bounds and union lists (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [FiniteGraph.lift₂_ofList](../formal/lean4/L4Factoidal/RDF/FiniteGraph.lean) | RDF 1.1 Concepts §3 | A binary operation invariant under independent changes of the two presentations computes on sets of triples. |
+| [OpposedLaws.bounds and complement](../formal/lean4/L4Factoidal/OWL/RdfBased/OpposedLaws.lean) | RDF-Based Semantics Tables 5.4, 5.6, 5.8 and 5.9 | Incompatible bounds force a common subclass to be empty. Universal restriction to that class complements existential restriction to owl:Thing on the same property. |
+| [OpposedUnion.consequences, source_iff and with_sequences](../formal/lean4/L4Factoidal/OWL/RdfBased/OpposedUnion.lean) | RDF-Based Semantics Definitions 4.2–4.5, Tables 5.4 and 8.1 | In a premise model with the given numerical meanings the class has the union extension. The entire conclusion holds exactly when a sequence of the operands exists. Informative sequence comprehension suffices. |
+| [OpposedUnionInput.entails_iff](../formal/lean4/L4Factoidal/OWL/RdfBased/OpposedUnionInput.lean) | RDF-Based Semantics Definition 4.5 | With checked numerals at the joint map the sequence must exist in each premise model. |
+| [Expanded.Opposed.interpretation](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/Expanded/OpposedCarrier.lean) and [noTail](../formal/lean4/L4Factoidal/OWL/RdfBased/Model/Expanded/OpposedClassTail.lean) | RDF-Based Semantics §§4–5 | The interpretation has two restrictions on the same property and a list of two universal classes. No adjacent entries can both denote its empty class. |
+| [OpposedConclusion.checkGraphs_sound](../formal/lean4/L4Factoidal/OWL/RdfBased/OpposedConclusion.lean) and [OpposedModel.positive](../formal/lean4/L4Factoidal/OWL/RdfBased/OpposedModel.lean) | Conformance §3.1.2.2 | The accepted entailment and model checks together give a valid positive reading for every pair of RDF 2004 preimages under the joint assumptions. |
+| [OpposedTailCheck.checkGraphs_sound](../formal/lean4/L4Factoidal/OWL/RdfBased/OpposedTail.lean) | RDF-Based Semantics Definitions 4.4 and 4.5 | A model of the premise excludes all assignments to the target's two linked cells, proving non-entailment under the same assumptions. |
+
+The [WebOnt-I5.2 review](20261223-owl-opposed-bounds.md) compares the nine Direct and RDF-Based tasks on the original RDF/XML documents.
+
 ## OWL 2 open enumerations and lower bounds (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

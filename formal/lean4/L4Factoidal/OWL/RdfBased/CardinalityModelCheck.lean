@@ -17,24 +17,37 @@ def literal : Term → Bool
   | .literal _ => true
   | _ => false
 
+private def accepts (subject : WfIri → WfIri) (facts : List Triple)
+    (numeric : WfIri → Term → Bool) (chosen : Plan) (t : Triple) : Bool :=
+  let u := ground chosen t
+  if literal t.o then u.s == .iri (subject u.p) && numeric u.p t.o else decide (u ∈ facts)
+
+/-- The numeric subject may depend on the predicate after renaming.
+All triples must still use one assignment. -/
+def verifyBy (subject : WfIri → WfIri) (facts : List Triple) (numeric : WfIri → Term → Bool)
+    (chosen : Plan) (xs : List Triple) : Bool :=
+  xs.all (accepts subject facts numeric chosen)
+
 def verifyAt (subject : WfIri) (facts : List Triple) (numeric : WfIri → Term → Bool)
     (chosen : Plan) (xs : List Triple) : Bool :=
-  xs.all fun t =>
-    let u := ground chosen t
-    if literal t.o then u.s == .iri subject && numeric u.p t.o else decide (u ∈ facts)
+  xs.all (accepts (fun _ => subject) facts numeric chosen)
 
 abbrev verify := verifyAt owlThing
 
 variable {xs facts : List Triple} {numeric : WfIri → Term → Bool}
 
-theorem edges {subject : WfIri} {i : RDF.Interp} {chosen : Plan}
+/-- Soundness.
+Says: verified facts and numeric edges suffice for every statement of
+the graph under the same renaming and assignment.
+Does not say: the proposed interpretation meets the semantic tables. -/
+theorem edgesBy {subject : WfIri → WfIri} {i : RDF.Interp} {chosen : Plan}
     (proved : GraphDen.HoldsAll i (blanks i chosen) (.ofList facts))
-    (ok : verifyAt subject facts numeric chosen xs = true)
+    (ok : verifyBy subject facts numeric chosen xs = true)
     {g : Graph2004} {pg : g.Projectable} (eq : g.project pg = .ofList xs)
     (l : Assignment i)
     (bound : ∀ (p : WfIri) (o : Object) (po : o.Projectable),
       numeric p (o.project po) = true →
-        i.iext (i.iIri p) (i.iIri subject) ((Rename.assign l chosen.change).object
+        i.iext (i.iIri p) (i.iIri (subject p)) ((Rename.assign l chosen.change).object
           (blanks i chosen) o)) :
     ∀ (t : Statement), g t →
       let j := Rename.rename i chosen.change
@@ -48,7 +61,7 @@ theorem edges {subject : WfIri} {i : RDF.Interp} {chosen : Plan}
     exact Graph2004.mem_project_iff.mpr ⟨_,ht,rfl⟩
   have checked := List.all_eq_true.mp ok _ hit
   let term := t.o.project (pg _ ht)
-  change (if literal term then u.s == .iri subject && numeric u.p term
+  change (if literal term then u.s == .iri (subject u.p) && numeric u.p term
     else decide (u ∈ facts)) = true at checked
   by_cases h : literal term = true
   · rw [if_pos h] at checked
@@ -67,5 +80,24 @@ theorem edges {subject : WfIri} {i : RDF.Interp} {chosen : Plan}
     | plain x => obtain ⟨_,_ | _⟩ := x <;> contradiction
     | typed => contradiction
 
+/-- Specialisation.
+Says: the same argument applies with a single fixed numeric subject.
+Does not say: every interpretation gives all restrictions one subject. -/
+theorem edges {subject : WfIri} {i : RDF.Interp} {chosen : Plan}
+    (proved : GraphDen.HoldsAll i (blanks i chosen) (.ofList facts))
+    (ok : verifyAt subject facts numeric chosen xs = true)
+    {g : Graph2004} {pg : g.Projectable} (eq : g.project pg = .ofList xs)
+    (l : Assignment i)
+    (bound : ∀ (p : WfIri) (o : Object) (po : o.Projectable),
+      numeric p (o.project po) = true →
+        i.iext (i.iIri p) (i.iIri subject) ((Rename.assign l chosen.change).object
+          (blanks i chosen) o)) :
+    ∀ (t : Statement), g t →
+      let j := Rename.rename i chosen.change
+      j.iext (j.iIri t.p) (denotSubject j (blanks i chosen) t.s)
+        ((Rename.assign l chosen.change).object (blanks i chosen) t.o) :=
+  edgesBy (subject := fun _ => subject) proved ok eq l bound
+
+#print axioms edgesBy
 #print axioms edges
 end L4Factoidal.OWL.RdfBased.CardinalityModelCheck

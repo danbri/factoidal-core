@@ -6,7 +6,7 @@ once each. A hidden binding may be erased only after this enumeration.
 -/
 import L4Factoidal.SPARQL.BgpNames
 import L4Factoidal.SPARQL.BgpDistinct
-import L4Factoidal.Storage.Sbm11.IdExistsTheorems
+import L4Factoidal.SPARQL.BgpDomain
 import L4Factoidal.RDF.GraphRefinement
 
 namespace L4Factoidal.SPARQL.BgpSpec
@@ -79,7 +79,7 @@ private theorem full_domain {b ps} (same : SamePattern b ps) {g : Graph} {m : Bi
   constructor
   · intro bound
     obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp bound
-    have h := L4Factoidal.Storage.Sbm11.IdExists.evalBgpFrom_dom g _ row hu
+    have h := BgpDomain.evalBgpFrom_dom g _ row hu
     exact h.resolve_left (by simp [Binding.empty, Binding.lookup])
   · intro hv
     obtain ⟨_, _, bound⟩ := bgp_eval_complete (ttFree same) (bgp_eval_sound row)

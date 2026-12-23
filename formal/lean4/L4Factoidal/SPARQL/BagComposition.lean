@@ -4,8 +4,7 @@ provides the key uniqueness that the natural join refinement needs.
 The last two theorems also relate the algebra evaluator and a backend
 reading an active graph to the same mathematical operation on bags.
 -/
-import L4Factoidal.SPARQL.BagRefinement
-import L4Factoidal.SPARQL.BgpAnswers
+import L4Factoidal.SPARQL.BgpAnswerBags
 import L4Factoidal.Storage.BackendAgreement
 
 namespace L4Factoidal.SPARQL.BagRefinement
@@ -43,40 +42,6 @@ theorem evalGraph_ok (b : Bgp) (g : Graph) : RowsOK (BgpSpec.evalGraph b g) := b
   apply (smapWf_iff _).mpr
   exact (List.filter_sublist.map Prod.fst).nodup ((smapWf_iff x).mp (evalBgp_ok _ _ x hx))
 
-private theorem witness_iff (ps : BgpSpec.PatternSet) (g : GraphDen) (x : Binding)
-    (σ : BgpSpec.Assignment) :
-    BgpSpec.Semantics.Witness ps g (mapping x) σ ↔ BgpSpec.Witness ps g x σ :=
-  Iff.rfl
-
-private theorem unit_sum (ws : List BgpSpec.Assignment) :
-    (ws.map (fun _ => 1 : BgpSpec.Assignment → Nat)).sum = ws.length := by
-  induction ws with
-  | nil => rfl
-  | cons _ _ ih => simp [List.map_cons, List.sum_cons, ih, Nat.add_comm]
-
-/-- Every finite-domain partial function has a row presentation. Thus
-agreement on presentations is agreement on every mapping in §18.3.1.
-This includes multiplicities of zero and rows in any variable order. -/
-theorem answers_iff {ps : BgpSpec.PatternSet} {g : GraphDen} {xs : SolutionSeq} :
-    BgpSpec.Answers ps g xs ↔ BgpSpec.Semantics.Answers ps g (bag xs) := by
-  constructor
-  · intro h μ
-    obtain ⟨x, _, rfl⟩ := present_mapping μ
-    obtain ⟨ws, nd, mem, count⟩ := h x
-    refine ⟨ws, nd, fun σ => (mem σ).trans (witness_iff _ _ _ _).symm, ?_⟩
-    rw [card_mapping, unit_sum, count]
-  · intro h x
-    obtain ⟨ws, nd, mem, count⟩ := h (mapping x)
-    rw [card_mapping, unit_sum] at count
-    exact ⟨ws, nd, fun σ => (mem σ).trans (witness_iff _ _ _ _), count⟩
-
-/-- The result for a lowered BGP, including scoping and projection of
-its internal blank-node variables, realises the independent answer bag. -/
-theorem evalGraph_spec {b : Bgp} {ps : BgpSpec.PatternSet}
-    (same : BgpSpec.SamePattern b ps) (g : Graph) :
-    BgpSpec.Semantics.Answers ps (.ofList g) (bag (BgpSpec.evalGraph b g)) :=
-  answers_iff.mp (BgpSpec.evalGraph_answers same g)
-
 /-- The two input bags are determined solely by the pattern and graph
 sets. The implementation chooses how to enumerate and join them. -/
 theorem bgp_join_spec {l r : Bgp} {ps qs : BgpSpec.PatternSet}
@@ -88,8 +53,6 @@ theorem bgp_join_spec {l r : Bgp} {ps qs : BgpSpec.PatternSet}
   rw [ha.unique (evalGraph_spec left g), hb.unique (evalGraph_spec right h)]
   exact hashJoin_spec (evalGraph_ok _ _) _
 
-#print axioms answers_iff
-#print axioms evalGraph_spec
 #print axioms bgp_join_spec
 
 /-- Join of two BGP answer bags with independently scoped blank nodes.

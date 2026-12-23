@@ -3,7 +3,7 @@ A regression at the boundary between the original BGP semantics and the
 engine, for one query. The witness count is independent of the variable
 name used to represent a blank node during evaluation.
 -/
-import L4Factoidal.SPARQL.BagComposition
+import L4Factoidal.SPARQL.BgpAnswerBags
 import L4Factoidal.SPARQL.Query
 
 namespace L4Factoidal.SPARQL.BgpSpec.Tests

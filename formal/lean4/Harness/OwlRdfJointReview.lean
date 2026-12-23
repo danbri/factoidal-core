@@ -19,6 +19,8 @@ import L4Factoidal.OWL.RdfBased.MaximumCheck
 import L4Factoidal.OWL.RdfBased.MaximumModelCheck
 import L4Factoidal.OWL.RdfBased.MinimumModelCheck
 import L4Factoidal.OWL.RdfBased.OpenEnumerationCheck
+import L4Factoidal.OWL.RdfBased.OpposedConclusion
+import L4Factoidal.OWL.RdfBased.OpposedTailCheck
 import L4Factoidal.OWL.RdfBased.ExactModelCheck
 import L4Factoidal.OWL.RdfBased.UnitModelCheck
 import L4Factoidal.OWL.RdfBased.BlankKeyModel
@@ -181,6 +183,9 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
         return .collection "joint open enumeration model" false true
       if first && DataGroupModelCheck.check xs then
         return .collection "joint disjoint data model" false true
+      if OpposedCheck.checkGraph (.ofList xs) then
+        if first then return .collection "joint opposed model" false true
+        if absent then return .witness "joint opposed model" true
   | some ys =>
     let resources := resource && SharedRestrictionCheck.resourceOnly ys
     if resources && JointRangeCheck.check xs ys then return .derivation "joint range"
@@ -193,6 +198,10 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
     if !resources && absent && QualifiedModelCheck.counter xs ys then
       return .witness "joint qualified countermodel" true
     if !resources then
+      if OpposedConclusion.checkGraphs (.ofList xs) (.ofList ys) then
+        return .derivation "joint opposed bounds" true
+      if first && OpposedTailCheck.checkGraphs (.ofList xs) (.ofList ys) then
+        return .collection "joint opposed list countermodel" true true
       if MaximumCheck.consequence xs ys then return .derivation "joint maximum equality" true
       if SharedValueCheck.consequence xs ys then return .derivation "joint shared value equality" true
       if first && DataGroupModelCheck.counter xs ys then

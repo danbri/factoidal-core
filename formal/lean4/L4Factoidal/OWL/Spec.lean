@@ -214,6 +214,11 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   from the membership consequences of equivalent classes.
   RdfBased.EnumerationMinimum gives a common set of required
   successors across all readings of an enumerated range.
+  RdfBased.OpposedLaws derives an empty class and complements
+  from incompatible bounds and relates the union assertion to
+  the existence of a list of the two original classes.
+  RdfBased.OpposedUnion derives the exact list condition for a
+  conclusion graph from a description of its premises.
   RdfBased.ChainConclusion relates an ordered property path to
   a ground goal and the existence of an ontology header witness.
   UniversalSuccessor isolates the existence assumption for deriving
@@ -550,6 +555,8 @@ import L4Factoidal.OWL.MappingOpenList
 import L4Factoidal.OWL.DirectChainConclusion
 import L4Factoidal.OWL.MappingBareAssertion
 import L4Factoidal.OWL.RdfBased.EnumerationMinimum
+import L4Factoidal.OWL.RdfBased.OpposedLaws
+import L4Factoidal.OWL.RdfBased.OpposedUnion
 import L4Factoidal.OWL.RdfBased.ChainConclusion
 import L4Factoidal.OWL.ChainComparison
 import L4Factoidal.OWL.MappingImportFailure

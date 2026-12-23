@@ -18,19 +18,10 @@ private theorem same_iff (xs ys : List Triple) :
   simp only [same,Bool.and_eq_true,List.all_eq_true,decide_eq_true_eq,GraphDen.ofList_eq_iff]
   exact ⟨fun ⟨f,g⟩ t => ⟨f t,g t⟩,fun h => ⟨fun t => (h t).mp,fun t => (h t).mpr⟩⟩
 
-private def compareWith (xs : List Triple) : FiniteGraph → Bool :=
-  lift (same xs) (by
-    intro ys zs eq
-    exact Bool.eq_iff_iff.mpr (by rw [same_iff,same_iff,eq]))
-
 def equal : FiniteGraph → FiniteGraph → Bool :=
-  lift compareWith (by
-    intro xs ys eq
-    funext g
-    induction g using induction with
-    | each zs =>
-      change same xs zs = same ys zs
-      exact Bool.eq_iff_iff.mpr (by rw [same_iff,same_iff,eq]))
+  lift₂ same (by
+    intro xs xs' ys ys' left right
+    exact Bool.eq_iff_iff.mpr (by rw [same_iff,same_iff,left,right]))
 
 /-- Equality.
 Says: the decision agrees with extensional graph equality on both arguments.
