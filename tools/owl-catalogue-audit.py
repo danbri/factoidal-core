@@ -493,16 +493,20 @@ JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint 
 JOINT_WITH_GOAL_MODEL = {'joint distinct classes', 'joint collection countermodel',
                          'joint mixed list countermodel', 'joint literal alias countermodel',
                          'joint scoped key countermodel'}
-# The shared-value theorem and these models interpret every
-# RDF 2004 preimage under identical parameters.
-JOINT_SHARED_VALUE_MODELS = {'joint key model', 'joint literal alias model', 'joint data key model'}
-JOINT_PROJECTED_MODELS = {'joint literal model'} | JOINT_SHARED_VALUE_MODELS
+# The positive test requires a proof that the two methods apply
+# under the same assumptions to every RDF 2004 preimage.
+JOINT_PROJECTED_PAIRS = {
+    'joint shared value equality': {'joint key model', 'joint literal alias model',
+                                    'joint data key model'},
+    'joint maximum equality': {'joint maximum model'},
+}
+JOINT_PROJECTED_MODELS = {'joint literal model'}.union(*JOINT_PROJECTED_PAIRS.values())
 JOINT_PROJECTED_COUNTERS = {'joint projected countermodel', 'joint projected restriction countermodel',
                             'joint literal alias countermodel', 'joint scoped key countermodel'}
 JOINT_PROJECTED_CLASHES = {'joint datatype clash', 'joint zero maximum', 'joint distinct fillers',
                            'joint shared value clash', 'joint inverse maximum', 'joint data clash',
                            'joint functional strings'}
-JOINT_PROJECTED_ENTAILMENTS = {'joint maximum equality', 'joint shared value equality'}
+JOINT_PROJECTED_ENTAILMENTS = set(JOINT_PROJECTED_PAIRS)
 JOINT_PROJECTED = (JOINT_PROJECTED_MODELS | JOINT_PROJECTED_COUNTERS |
                    JOINT_PROJECTED_CLASHES | JOINT_PROJECTED_ENTAILMENTS)
 
@@ -641,14 +645,12 @@ def reconcile_rdf_combined(census, rule_table, joint_table):
               right[(iri, task)]['outcome'] == 'joint' and
               right[(iri, task)]['evidence'] in JOINT_RESOURCE_MODELS}
     paired = {k for k in resources if k[0] in models}
-    # KeyListCheck.paired, DataKeyCheck.paired and
-    # LiteralAliasCheck.paired_sound cover exactly
-    # this projected entailment. A countermodel or another positive route
-    # cannot supply the corresponding consistency proof.
-    shared_models = {iri for (iri, task), unit in right.items() if task == 'ConsistencyTest'
-                     and unit['outcome'] == 'joint' and unit['evidence'] in JOINT_SHARED_VALUE_MODELS}
-    paired.update(k for k in positive if k[0] in shared_models
-                  and right[k]['evidence'] == 'joint shared value equality')
+    # KeyListCheck.paired, DataKeyCheck.paired, LiteralAliasCheck.paired_sound
+    # and MaximumModelCheck.paired justify the indicated pairings only.
+    for answer, witnesses in JOINT_PROJECTED_PAIRS.items():
+        available = {iri for (iri, task), unit in right.items() if task == 'ConsistencyTest'
+                     and unit['outcome'] == 'joint' and unit['evidence'] in witnesses}
+        paired.update(k for k in positive if k[0] in available and right[k]['evidence'] == answer)
 
     # §3.1.2.2 requires a separate model of the non-conclusion.
     # The methods in JOINT_WITH_GOAL_MODEL check this condition

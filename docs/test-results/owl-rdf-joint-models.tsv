@@ -59,7 +59,7 @@ New-Feature-SelfRestriction-001	ConsistencyTest	Approved	unknown	non-resource te
 New-Feature-SelfRestriction-002	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/New-2DFeature-2DSelfRestriction-2D002
 owl2-rl-anonymous-individual	ConsistencyTest	Approved	joint	joint model	http://owl.semanticweb.org/id/Owl2-2Drl-2Danonymous-2Dindividual
 owl2-rl-invalid-leftside-allvaluesfrom	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dleftside-2Dallvaluesfrom
-owl2-rl-invalid-leftside-maxcard	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dleftside-2Dmaxcard
+owl2-rl-invalid-leftside-maxcard	ConsistencyTest	Approved	joint	joint maximum model	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dleftside-2Dmaxcard
 owl2-rl-invalid-oneof	ConsistencyTest	Approved	joint	joint enumeration list model	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Doneof
 owl2-rl-invalid-owlreal	ConsistencyTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Dowlreal
 owl2-rl-invalid-rightside-somevaluesfrom	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/Owl2-2Drl-2Dinvalid-2Drightside-2Dsomevaluesfrom
@@ -135,8 +135,8 @@ rdfbased-sem-restrict-allvalues-inst-obj	ConsistencyTest	Approved	joint	joint re
 rdfbased-sem-restrict-hasvalue-cmp-prop	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dhasvalue-2Dcmp-2Dprop
 rdfbased-sem-restrict-hasvalue-inst-obj	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dhasvalue-2Dinst-2Dobj
 rdfbased-sem-restrict-hasvalue-inst-subj	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dhasvalue-2Dinst-2Dsubj
-rdfbased-sem-restrict-maxcard-inst-obj-one	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dmaxcard-2Dinst-2Dobj-2Done
-rdfbased-sem-restrict-maxqcr-inst-obj-one	ConsistencyTest	Approved	unknown	non-resource term	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dmaxqcr-2Dinst-2Dobj-2Done
+rdfbased-sem-restrict-maxcard-inst-obj-one	ConsistencyTest	Approved	joint	joint maximum model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dmaxcard-2Dinst-2Dobj-2Done
+rdfbased-sem-restrict-maxqcr-inst-obj-one	ConsistencyTest	Approved	joint	joint maximum model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dmaxqcr-2Dinst-2Dobj-2Done
 rdfbased-sem-restrict-somevalues-cmp-class	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dcmp-2Dclass
 rdfbased-sem-restrict-somevalues-cmp-prop	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dcmp-2Dprop
 rdfbased-sem-restrict-somevalues-inst-subj	ConsistencyTest	Approved	joint	joint restriction model	http://owl.semanticweb.org/id/Rdfbased-2Dsem-2Drestrict-2Dsomevalues-2Dinst-2Dsubj

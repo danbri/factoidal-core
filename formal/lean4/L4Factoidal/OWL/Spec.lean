@@ -148,6 +148,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   intersection, union and enumeration clauses for arbitrary readings.
   PropertyConsequences and DataClash relate functionality, chains,
   disjointness and negative assertions to equality of resources.
+  MaximumLaws characterises maximum one by uniqueness of fillers
+  and relates a restriction on owl:Thing to functionality.
   SingletonProperty relates one-step chains to subproperties and
   keys on the universal class to inverse functionality. KeyWitness
   applies a key to the witness of an existential restriction.
@@ -185,6 +187,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   classes by quantifying over mapped families. MappingInputFailure
   relates failed population to input classes and mandatory errors.
   MappingNamed proves when a residual graph needs no expression steps.
+* ProfileMaximum distinguishes the grammar positions for maximum
+  cardinalities in EL, QL and RL, independently of consistency.
 * ProfileConditions combines EL, QL and RL restrictions with the DL
   conditions on each input. PrefixSpec describes written declarations
   in the functional-style syntax separately from ontology membership.
@@ -199,6 +203,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   model theory with a fixed answer tuple across all interpretations.
 * DirectSuccessorPath supplies shared witnesses for paths of arbitrary
   finite length. DirectDataUniqueness characterises data functionality.
+  DirectMaximum relates global maximum-one conditions to functionality
+  in either direction, with explicit coverage for qualified bounds.
 * ConsistencyReduction proves the reduction to an entailment question.
 
 Each file states its scope. These are partial formal readings of the
@@ -226,6 +232,7 @@ import L4Factoidal.OWL.DirectChainAssertion
 import L4Factoidal.OWL.DirectMembership
 import L4Factoidal.OWL.DirectEnumerationOverlap
 import L4Factoidal.OWL.DirectInverseTransfer
+import L4Factoidal.OWL.DirectMaximum
 import L4Factoidal.OWL.DirectWitnessTransfer
 import L4Factoidal.OWL.DirectComplementCover
 import L4Factoidal.OWL.DirectDisjointFillers
@@ -293,6 +300,7 @@ import L4Factoidal.OWL.RdfBased.StringCoverage
 import L4Factoidal.OWL.RdfBased.StringIdentity
 import L4Factoidal.OWL.RdfBased.UniversalPaths
 import L4Factoidal.OWL.RdfBased.SequenceReadings
+import L4Factoidal.OWL.RdfBased.MaximumLaws
 import L4Factoidal.OWL.RdfBased.SingletonProperty
 import L4Factoidal.OWL.RdfBased.KeyWitness
 import L4Factoidal.OWL.RdfBased.OneOfLaws
@@ -349,6 +357,7 @@ import L4Factoidal.OWL.MappingSimpleBody
 import L4Factoidal.OWL.MappingFamilySemantics
 import L4Factoidal.OWL.MappingConformance
 import L4Factoidal.OWL.MappingNamed
+import L4Factoidal.OWL.ProfileMaximum
 import L4Factoidal.OWL.ProfileIdentification
 import L4Factoidal.OWL.ConformanceSpec
 import L4Factoidal.OWL.Conformance2004

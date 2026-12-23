@@ -1,0 +1,143 @@
+/-
+OWL 2 RDF-Based Semantics (2012), Table 5.13.
+https://www.w3.org/TR/2012/REC-owl2-rdf-based-semantics-20121211/
+
+All modified properties except the individual target have disjoint
+sets of sources and targets. The two distinct objects of the maximum
+predicate project to one sample point. We use the actual values to
+disprove functionality of that predicate.
+-/
+import L4Factoidal.OWL.RdfBased.Model.Expanded.MaximumRole
+import L4Factoidal.OWL.RdfBased.Model.Expanded.Characteristics
+
+namespace L4Factoidal.OWL.RdfBased.Model.Expanded.MaximumRole
+variable {M : Family} (n : Numbers M)
+
+structure Features (x : U M) : Prop where
+  functional : member 9 x ↔ ∀ a b c, extension n x a b → extension n x a c → b = c
+  inverseFunctional : member 10 x ↔ ∀ a b c, extension n x a c → extension n x b c → a = b
+  symmetric : member 11 x ↔ ∀ a b, extension n x a b → extension n x b a
+  asymmetric : member 12 x ↔ ∀ a b, extension n x a b → ¬ extension n x b a
+  reflexive : member 13 x ↔ ∀ a, extension n x a a
+  irreflexive : member 14 x ↔ ∀ a, ¬ extension n x a a
+  transitive : member 15 x ↔ ∀ a b c, extension n x a b → extension n x b c → extension n x a c
+
+private theorem sample (p : Pred) (x y : Point) :
+    extension n (prop p) (left n x y) (left n y x) ↔ Rel (fixedPart p) x y :=
+  on_sample n (.inl p) x y
+
+/-- The separating class is respectively the class of classes,
+the class of properties or the class of literal values. -/
+private def separator (p : Pred) : Kind :=
+  if p = 1 ∨ p = 2 then 0 else if p = 15 then 1 else 2
+
+private theorem separated {p : Pred} (hp : varied p ∧ p ≠ 21)
+    {a b : U M} (hit : extension n (prop p) a b)
+    (f : member 9 (prop p : U M) ↔
+      ∀ x y z, extension n (prop p) x y → extension n (prop p) x z → y = z)
+    (inv : member 10 (prop p : U M) ↔
+      ∀ x y z, extension n (prop p) x z → extension n (prop p) y z → x = y) :
+    Features n (prop p) := by
+  have cert : ∀ q : Pred, varied q ∧ q ≠ 21 →
+      below (high q) (cols (cc (separator q)).val) = true ∧
+      apart (high q) (rows (cc (separator q)).val) = true ∧
+      ¬ Mem (ext 11) (pp q) ∧ Mem (ext 12) (pp q) ∧ ¬ Mem (ext 13) (pp q) ∧
+      Mem (ext 14) (pp q) ∧ Mem (ext 15) (pp q) := by unfold Mem; decide +kernel
+  obtain ⟨targets,sources,symm,asymm,refl,irrefl,trans⟩ := cert p hp
+  have no (x y z : U M) (h : extension n (prop p) x y) (k : extension n (prop p) y z) :
+      False := by
+    have live := (cols_iff (separator p) _ _).mp
+      (below_at targets _ (upper n (q := .inl p) h))
+    exact apart_at sources _ (upper n (q := .inl p) k)
+      ((rows_iff (separator p) _ _).mpr live)
+  exact ⟨f,inv,
+    iff_of_false symm (fun h => no _ _ _ hit (h _ _ hit)),
+    iff_of_true asymm (fun _ _ e => no _ _ _ e),
+    iff_of_false refl (fun h => no _ _ _ hit (h _)),
+    iff_of_true irrefl (fun _ h => no _ _ _ h h),
+    iff_of_true trans (fun _ _ _ h k => (no _ _ _ h k).elim)⟩
+
+private theorem domain_features : Features n (prop 1) := by
+  have a := (sample n 1 1 26).mpr (by unfold Rel; decide +kernel)
+  have b := (sample n 1 1 29).mpr (by unfold Rel; decide +kernel)
+  have c := (sample n 1 2 29).mpr (by unfold Rel; decide +kernel)
+  refine separated n (p := 1) (by decide) a
+    (iff_of_false ?_ (fun h => (by decide : (26 : Point) ≠ 29) (U.base.inj (h _ _ _ a b))))
+    (iff_of_false ?_ (fun h => (by decide : (1 : Point) ≠ 2) (U.base.inj (h _ _ _ b c))))
+  all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
+
+private theorem range_features : Features n (prop 2) := by
+  have a := (sample n 2 0 25).mpr (by unfold Rel; decide +kernel)
+  have b := (sample n 2 0 29).mpr (by unfold Rel; decide +kernel)
+  have c := (sample n 2 1 29).mpr (by unfold Rel; decide +kernel)
+  refine separated n (p := 2) (by decide) a
+    (iff_of_false ?_ (fun h => (by decide : (25 : Point) ≠ 29) (U.base.inj (h _ _ _ a b))))
+    (iff_of_false ?_ (fun h => (by decide : (0 : Point) ≠ 1) (U.base.inj (h _ _ _ b c))))
+  all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
+
+private theorem link_features : Features n (prop 15) := by
+  have one := (link n (cls 4) (prop 11)).mpr ⟨rfl,rfl⟩
+  refine separated n (p := 15) (by decide) one
+    (iff_of_true ?_ (fun _ _ _ h k => ((link n _ _).mp h).2.trans ((link n _ _).mp k).2.symm))
+    (iff_of_true ?_ (fun _ _ _ h k => ((link n _ _).mp h).1.trans ((link n _ _).mp k).1.symm))
+  all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
+
+private theorem maximum_features : Features n (prop 17) := by
+  have one := (maximum n (cls 4) (.value n.one)).mpr ⟨rfl,.inl rfl⟩
+  have two := (maximum n (cls 4) (.value n.two)).mpr ⟨rfl,.inr rfl⟩
+  refine separated n (p := 17) (by decide) one
+    (iff_of_false ?_ (fun h => n.ne (U.value.inj (h _ _ _ one two))))
+    (iff_of_true ?_ (fun _ _ _ h k => ((maximum n _ _).mp h).1.trans ((maximum n _ _).mp k).1.symm))
+  all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
+
+private theorem value_features : Features n (prop 22) := by
+  have a := (sample n 22 25 46).mpr (by unfold Rel; decide +kernel)
+  have b := (sample n 22 25 47).mpr (by unfold Rel; decide +kernel)
+  have c := (sample n 22 58 47).mpr (by unfold Rel; decide +kernel)
+  refine separated n (p := 22) (by decide) a
+    (iff_of_false ?_ (fun h => (by decide : (46 : Point) ≠ 47) (U.base.inj (h _ _ _ a b))))
+    (iff_of_false ?_ (fun h => (by decide : (25 : Point) ≠ 58) (U.base.inj (h _ _ _ b c))))
+  all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
+
+private theorem target_features : Features n (prop 21) := by
+  have a := (sample n 21 25 25).mpr (by unfold Rel; decide +kernel)
+  have b := (sample n 21 25 0).mpr (by unfold Rel; decide +kernel)
+  have c := (sample n 21 55 0).mpr (by unfold Rel; decide +kernel)
+  have d := (sample n 21 60 55).mpr (by unfold Rel; decide +kernel)
+  have absent (x y : Point) (miss : ¬ Rel (fixedPart 21) x y) :=
+    fun h => miss ((sample n 21 x y).mp h)
+  refine ⟨iff_of_false ?_ (fun h => (by decide : (25 : Point) ≠ 0) (U.base.inj (h _ _ _ a b))),
+    iff_of_false ?_ (fun h => (by decide : (25 : Point) ≠ 55) (U.base.inj (h _ _ _ b c))),
+    iff_of_false ?_ (fun h => absent 0 25 (by unfold Rel; decide +kernel) (h _ _ b)),
+    iff_of_false ?_ (fun h => h _ _ a a),
+    iff_of_false ?_ (fun h => absent 0 0 (by unfold Rel; decide +kernel) (h _)),
+    iff_of_false ?_ (fun h => h _ a),
+    iff_of_false ?_ (fun h => absent 60 0 (by unfold Rel; decide +kernel) (h _ _ _ d c))⟩
+  all_goals rw [member,tag_prop]; unfold Mem; decide +kernel
+
+theorem features (q : Property) : Features n (property q) := by
+  by_cases h : varied (index q)
+  · cases q with
+    | inl r =>
+      change varied r at h
+      rcases h with rfl | rfl | rfl | rfl | rfl | rfl
+      · exact domain_features n
+      · exact range_features n
+      · exact link_features n
+      · exact maximum_features n
+      · exact target_features n
+      · exact value_features n
+    | inr => exact (by decide : ¬ varied 14) h |>.elim
+  · have eq : extension n (property q) = rel q :=
+      funext fun x => funext fun y => propext (outside n h x y)
+    constructor <;> rw [eq]
+    · exact functional_iff q
+    · exact inverseFunctional_iff q
+    · exact symmetric_iff q
+    · exact asymmetric_iff q
+    · exact reflexive_iff q
+    · exact irreflexive_iff q
+    · exact transitive_iff q
+
+#print axioms features
+end L4Factoidal.OWL.RdfBased.Model.Expanded.MaximumRole

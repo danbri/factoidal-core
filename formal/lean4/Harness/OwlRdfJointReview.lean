@@ -14,7 +14,7 @@ import L4Factoidal.OWL.RdfBased.EnumerationListCounter
 import L4Factoidal.OWL.RdfBased.DistinctClasses
 import L4Factoidal.OWL.RdfBased.DisjointComplement
 import L4Factoidal.OWL.RdfBased.JointRestrictionCheck
-import L4Factoidal.OWL.RdfBased.MaximumCheck
+import L4Factoidal.OWL.RdfBased.MaximumModel
 import L4Factoidal.OWL.RdfBased.InverseMaximumCheck
 import L4Factoidal.OWL.RdfBased.SharedValueCheck
 import L4Factoidal.OWL.RdfBased.DistinctMaximum
@@ -63,6 +63,7 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
       if InverseMaximumCheck.clash xs then return .derivation "joint inverse maximum" true
       if DataClashCheck.check xs then return .derivation "joint data clash" true
       if DataClashCheck.functional xs then return .derivation "joint functional strings" true
+      if absent && MaximumModelCheck.check xs then return .witness "joint maximum model" true
       if KeyListCheck.check xs then return .collection "joint key model" false true
       if absent && AliasJointData.check xs then return .witness "joint literal model" true
       if absent && LiteralAliasCheck.check xs then return .witness "joint literal alias model" true

@@ -9,6 +9,7 @@ import L4Factoidal.OWL.DirectAxiomLaws
 import L4Factoidal.OWL.DirectScope
 import L4Factoidal.OWL.DirectKeyEditions
 import L4Factoidal.OWL.DirectSingletonKey
+import L4Factoidal.OWL.DirectMaximum
 
 namespace L4Factoidal.OWL.DS.DirectKeyTests
 open L4Factoidal.RDF Struct
@@ -136,6 +137,26 @@ theorem singleton_key_full :
           (SingletonKey.thing_data_iff _ _ _ (fun x _ _ => all x))⟩
 
 private def sub : ClassExpr := .someValuesFrom (.prop q) (.cls thing)
+
+/-- The qualifier selects u alone. Every object has at most one
+p-predecessor in this nonempty class. There are three predecessors
+of u in the whole domain. A qualified maximum alone therefore
+does not give inverse functionality, even with all objects named. -/
+theorem qualified_limit :
+    let I := sample true
+    I.expr sub .u ∧
+    (∀ y, I.expr (.maxCard 1 (ObjPropExpr.prop p).converse (some sub)) y) ∧
+    ¬ I.characteristic .inverseFunctional (.prop p) := by
+  have only (x : Node) (hx : (sample true).expr sub x) : x = .u := by
+    rw [sub,Interpretation.expr] at hx
+    obtain ⟨_,edge,_⟩ := hx
+    exact (show x = .u ∧ _ from edge).1
+  refine ⟨?_,?_,fun h => (by decide : Node.a ≠ Node.b) (h .a .b .u rfl rfl)⟩
+  · rw [sub,Interpretation.expr]
+    exact ⟨.b,⟨rfl,rfl⟩,by rw [Interpretation.expr]; exact (sample true).thing _⟩
+  · intro y
+    apply ((sample true).objectMaxOne_qualified _ _ y).mpr
+    exact fun x z _ hx _ hz => (only x hx).trans (only z hz).symm
 
 /-- In the pattern of Keys-007 the subclass member can be an
 unnamed successor. The two subjects share a data value. The named
@@ -270,6 +291,7 @@ theorem universal_consistent : DS.Satisfiable voc universal := by
 #print axioms universal_key_2012
 #print axioms universal_key_2009
 #print axioms scope
+#print axioms qualified_limit
 #print axioms anonymous_witness
 #print axioms singleton_key_limits
 #print axioms singleton_key_full

@@ -1124,6 +1124,7 @@ names = [
   "L4Factoidal.OWL.ProfileIdentification",
   "L4Factoidal.OWL.ProfileQL",
   "L4Factoidal.OWL.ProfileSpec",
+  "L4Factoidal.OWL.ProfileMaximum",
   "L4Factoidal.OWL.ProfileVocabulary",
 ]
 
@@ -1147,6 +1148,7 @@ names = [
   "L4Factoidal.OWL.RdfBased.StringIdentity",
   "L4Factoidal.OWL.RdfBased.UniversalPaths",
   "L4Factoidal.OWL.RdfBased.SequenceReadings",
+  "L4Factoidal.OWL.RdfBased.MaximumLaws",
   "L4Factoidal.OWL.RdfBased.SingletonProperty",
   "L4Factoidal.OWL.RdfBased.KeyWitness",
   "L4Factoidal.OWL.RdfBased.PropertyTables",
@@ -1243,6 +1245,7 @@ names = [
   "L4Factoidal.OWL.DirectMembership",
   "L4Factoidal.OWL.DirectEnumerationOverlap",
   "L4Factoidal.OWL.DirectInverseTransfer",
+  "L4Factoidal.OWL.DirectMaximum",
   "L4Factoidal.OWL.DirectWitnessTransfer",
   "L4Factoidal.OWL.DirectComplementCover",
   "L4Factoidal.OWL.DirectDisjointFillers",

@@ -10,43 +10,13 @@ of a blank node, including the restriction and its qualifier.
 import L4Factoidal.OWL.RdfBased.MaximumNumerals
 import L4Factoidal.OWL.RdfBased.AliasProjection
 import L4Factoidal.OWL.RdfBased.ProjectedSequence
-import L4Factoidal.OWL.DirectImplications
+import L4Factoidal.OWL.RdfBased.MaximumLaws
 
 namespace L4Factoidal.OWL.RdfBased.MaximumCheck
 open L4Factoidal.RDF Spec2004 RL
 
-/-! ## Table consequences in an arbitrary interpretation -/
-
-section
-variable {i : RDF.Interp} {p : Parameters i} (h : SemanticTables i p)
-  {z q c x a b : i.idom} {n : Nat}
-
-private theorem two_fillers {A : Type} {P : A → Prop} {u w : A}
-    (limit : RestrictionTables.Bound.maximum.holds n P) (hu : P u) (hw : P w) :
-    n ≠ 0 ∧ (n = 1 → u = w) := by
-  constructor
-  · rintro rfl
-    exact limit ((RestrictionTables.minimum_one P).mpr ⟨u,hu⟩)
-  · rintro rfl
-    exact Direct.AtLeast.unique (P := P) limit hu hw
-
-include h
-
-theorem maximum (member : icext i x z) (onP : i.iext (i.iIri owlOnProperty) z q)
-    (limit : i.iext (i.iIri owlMaxCardinality) z (p.numbers.value n))
-    (left : i.iext q x a) (right : i.iext q x b) :
-    n ≠ 0 ∧ (n = 1 → a = b) :=
-  two_fillers ((h.restrictions.cardinality .maximum z n q limit onP x).mp member) left right
-
-theorem qualified (member : icext i x z) (onP : i.iext (i.iIri owlOnProperty) z q)
-    (limit : i.iext (i.iIri owlMaxQualifiedCardinality) z (p.numbers.value n))
-    (onC : i.iext (i.iIri owlOnClass) z c)
-    (left : i.iext q x a) (right : i.iext q x b) (ca : icext i a c) (cb : icext i b c) :
-    n ≠ 0 ∧ (n = 1 → a = b) :=
-  two_fillers ((h.restrictions.onClass .maximum z n q c limit onP onC x).mp member)
-    ⟨left,ca⟩ ⟨right,cb⟩
-
-end
+-- Preserve the original public names for clients of this checker.
+export MaximumLaws (maximum qualified)
 
 /-! ## Search over a presentation of a graph -/
 
@@ -217,8 +187,6 @@ theorem consequence_sound (ok : consequence xs ys = true) :
     exact Graph2004.mem_project_iff.mpr ⟨t,ht,rfl⟩
   exact ⟨fun t ht => (each t ht).1,α,fun t ht => (each t ht).2⟩
 
-#print axioms maximum
-#print axioms qualified
 #print axioms clash_congr
 #print axioms consequence_congr
 #print axioms clash_sound

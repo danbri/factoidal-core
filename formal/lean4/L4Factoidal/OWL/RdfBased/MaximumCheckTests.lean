@@ -1,10 +1,13 @@
 /-
 W3C OWL 2 RDF-Based Semantics test suite, rdfbased-sem-restrict-
 maxcard-inst-obj-{zero,one} and maxqcr-inst-obj-{zero,one}.
-The checks for maximum one address the positive entailment tasks.
-The corresponding consistency tasks require a model separately.
+Check the positive entailment and consistency tasks for maximum
+one with the same parameters. Maximum zero gives a contradiction.
 -/
-import L4Factoidal.OWL.RdfBased.MaximumCheck
+import L4Factoidal.OWL.RdfBased.MaximumModel
+import L4Factoidal.OWL.ProfileEL
+import L4Factoidal.OWL.ProfileQL
+import L4Factoidal.OWL.ProfileMaximum
 
 namespace L4Factoidal.OWL.RdfBased.MaximumCheck.Tests
 open L4Factoidal.RDF RL
@@ -84,5 +87,109 @@ theorem reorder (xs ys : List Triple) :
   have goal : ∀ t, t ∈ ys ++ ys.reverse ↔ t ∈ ys := by simp
   exact ⟨clash_congr source,consequence_congr source goal⟩
 
+-- The property is interpreted as identity in this model. The aliases
+-- for x1 and x2 need not preserve a claim of explicit difference.
+#guard MaximumModelCheck.check one
+#guard MaximumModelCheck.check qone
+#guard MaximumModelCheck.check (one.reverse ++ one)
+#guard MaximumModelCheck.check (qone ++ qone.reverse)
+#guard MaximumModelCheck.check (equal :: one)
+#guard MaximumModelCheck.check [member,edge x1,edge x2,bound "+01",onP]
+#guard MaximumModelCheck.check [member,edge x1,edge x2,bound "2",onP]
+#guard MaximumModelCheck.check [member,edge x1,edge x2,bound "1",bound "2",onP]
+#guard !MaximumModelCheck.check (⟨.iri x1,owlDifferentFrom,.iri x2⟩ :: one)
+#guard !MaximumModelCheck.check zero
+#guard !MaximumModelCheck.check qzero
+#guard !MaximumModelCheck.check [member,onP,bound "3"]
+#guard !MaximumModelCheck.check [member,onP,bound "-1"]
+#guard !MaximumModelCheck.check [member,onP,bound "1.0"]
+#guard !MaximumModelCheck.check [member,onP,⟨.iri z,owlMaxCardinality,.literal (Literal.string "1")⟩]
+#guard !MaximumModelCheck.check (⟨.iri z,p,num "1"⟩ :: one)
+#guard !MaximumModelCheck.check (⟨.iri p,owlMaxCardinality,num "1"⟩ :: one)
+#guard !MaximumModelCheck.check (⟨.iri z,rdfFirst,.iri c⟩ :: qone)
+#guard !MaximumModelCheck.check []
+#guard MaximumModelCheck.check
+  [⟨.bnode "w",rdfType,.bnode "z"⟩,⟨.bnode "w",p,.bnode "x"⟩,
+   ⟨.bnode "z",owlOnProperty,.iri p⟩,⟨.bnode "z",owlMaxCardinality,num "1"⟩]
+
+open Spec2004
+private def Positive (o : JointDatatypes.Options) (r : Reading) (multiple : Bool)
+    (xs ys : List Triple) : Prop :=
+  (∃ (g : Graph2004) (pg : g.Projectable), g.project pg = .ofList xs) ∧
+  (∃ (h : Graph2004) (ph : h.Projectable), h.project ph = .ofList ys) ∧
+  ∀ (g : Graph2004) (pg : g.Projectable), g.project pg = .ofList xs →
+  ∀ (h : Graph2004) (ph : h.Projectable), h.project ph = .ofList ys →
+    let D := JointDatatypes.rdf o AliasJoint.admitted (fun t => AliasProjection.language t = true) r
+    Rdf2004.ValidReading D multiple .positive (· = g) (· = h)
+
+/-- These two positive answers have models of their premises.
+The proof covers every pair of RDF 2004 readings of the transcriptions.
+The catalogue replay exercises the parser separately. -/
+theorem results {o : JointDatatypes.Options} (xml : Model.Expanded.XmlPair o)
+    (r : Reading) (multiple : Bool) :
+    Positive o r multiple one [equal] ∧ Positive o r multiple qone [equal] := by
+  have prove (xs : List Triple) (h : MaximumModelCheck.check xs = true ∧
+      consequence xs [equal] = true) : Positive o r multiple xs [equal] :=
+    MaximumModelCheck.paired xml r multiple h.1 h.2
+  exact ⟨prove one (by decide +kernel),prove qone (by decide +kernel)⟩
+
+/-! ## Consistency and grammar are separate questions
+
+The catalogue case owl2-rl-invalid-leftside-maxcard asks both. The
+graph and structural axiom below are transcribed separately. This
+example does not derive the RDF-to-structural mapping. -/
+
+private def op : WfIri := ⟨"http://owl2.test/rules#op",rfl⟩
+private def sup : WfIri := ⟨"http://owl2.test/rules#C",rfl⟩
+
+private def leftGraph : List Triple :=
+  [⟨.bnode "ontology",rdfType,.iri VocabularyTables.owlOntology⟩,
+   ⟨.iri sup,rdfType,.iri owlClass⟩,
+   ⟨.iri op,rdfType,.iri owlObjectProperty⟩,
+   ⟨.bnode "z",rdfType,.iri owlRestriction⟩,
+   ⟨.bnode "z",rdfsSubClassOf,.iri sup⟩,
+   ⟨.bnode "z",owlMaxCardinality,num "2"⟩,
+   ⟨.bnode "z",owlOnProperty,.iri op⟩]
+
+private def leftAxiom : Struct.Axiom :=
+  .subClassOf [] (.maxCard 2 (.prop op) none) (.cls sup)
+
+theorem profile_exclusions :
+    ¬ Profiles.EL.AxiomOk leftAxiom ∧ ¬ Profiles.QL.AxiomOk leftAxiom ∧
+    ¬ Profiles.RL.AxiomOk leftAxiom := by
+  refine ⟨?_,?_,Profiles.Maximum.object_left [] 2 (.prop op) none (.cls sup)⟩
+  all_goals
+    intro h
+    cases h with
+    | subClassOf left _ => cases left
+
+/-- Position matters even when the numerical bound in isolation
+is in the RL grammar. Moving the bound two to the right still fails. -/
+theorem rl_positions :
+    ¬ Profiles.RL.Sub (.maxCard 1 (.prop op) none) ∧
+    Profiles.RL.Super (.maxCard 1 (.prop op) none) ∧
+    ¬ Profiles.RL.Super (.maxCard 2 (.prop op) none) := by
+  refine ⟨?_, .maxCard (by decide) ?_ .none,?_⟩
+  · intro h
+    cases h
+  · unfold Profiles.RL.OPE
+    decide +kernel
+  · exact fun h => (by decide : ¬ 2 ≤ 1)
+      ((Profiles.Maximum.object_super_iff _ _ _).mp h).1
+
+#guard MaximumModelCheck.check leftGraph
+
+theorem consistent_outside_profiles {o : JointDatatypes.Options} (xml : Model.Expanded.XmlPair o)
+    (r : Reading) (multiple : Bool) :
+    (∃ (g : Graph2004) (pg : g.Projectable), g.project pg = .ofList leftGraph) ∧
+    ∀ (g : Graph2004) (pg : g.Projectable), g.project pg = .ofList leftGraph →
+      let D := JointDatatypes.rdf o AliasJoint.admitted (fun t => AliasProjection.language t = true) r
+      g.Valid D.syntaxRules ∧ Rdf2004.Consistent D multiple (· = g) :=
+  MaximumModelCheck.sound xml r multiple (xs := leftGraph) (by decide +kernel)
+
+#print axioms consistent_outside_profiles
+#print axioms profile_exclusions
+#print axioms rl_positions
+#print axioms results
 #print axioms reorder
 end L4Factoidal.OWL.RdfBased.MaximumCheck.Tests

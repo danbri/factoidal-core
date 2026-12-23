@@ -1,6 +1,9 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **296 independent modules**.
+The current inventory has **299 independent modules**.
+The [maximum cardinality laws](20261223-owl-maximum-cardinality.md)
+separate the three profile grammars from Direct and RDF-Based
+satisfaction. Their clients supply models, graph checks and tests.
 The [key proofs](20261223-owl-key-semantics.md) cover named
 individuals under both Direct editions, one-property keys and
 existential witnesses under RDF-Based Semantics, and the identity
@@ -61,7 +64,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 460 registered modules, including 45 clients
+The source check reports 463 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.
