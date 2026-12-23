@@ -221,6 +221,7 @@ targets=(
   L4Factoidal.OWL.StringDisjointCheckTests
   L4Factoidal.OWL.ToolConformanceTests
   L4Factoidal.OWL.RLFirstOrderTests
+  L4Factoidal.OWL.RdfBased.IntegerRangeCounterTests
   L4Factoidal.OWL.CheckerContractTests
   L4Factoidal.OWL.SuccessorCheckTests
   L4Factoidal.OWL.FiniteVerificationTests

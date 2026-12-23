@@ -49,10 +49,10 @@ class ExactDocuments(unittest.TestCase):
                         evidence={'import context': 4, 'no normative RDF/XML': 3,
                                   'no proof': 190, 'plain equality': 4})
         expected['documents'] = dict(
-            all=dict(total=699, projected=494, exactOnly=4, covered=498,
-                     disagreements=30, unpaired=0, unknown=171),
-            approved=dict(total=500, projected=370, exactOnly=1, covered=371,
-                          disagreements=19, unpaired=0, unknown=110))
+            all=dict(total=699, projected=495, exactOnly=4, covered=499,
+                     disagreements=30, unpaired=0, unknown=170),
+            approved=dict(total=500, projected=371, exactOnly=1, covered=372,
+                          disagreements=19, unpaired=0, unknown=109))
         self.assertEqual(self.audit(), expected)
         for key, text in self.inputs.items():
             with self.subTest(key=key):

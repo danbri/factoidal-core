@@ -74,26 +74,24 @@ variable (o : Options) (pair : XmlPair o) (iri : WfIri → Prop) (tags : String 
 
 local notation "D" => rdf o iri tags r
 local notation "I" => model (family o pair) lit
-local notation "N" => numbers o pair
-local notation "J" => interp N lit
 
-private theorem axiom_rows (G : GraphDen)
+private theorem axiom_rows (n : Numbers (family o pair)) (G : GraphDen)
     (over : ∀ {t}, t ∈ G → IriTripleOver (fun u => rdfVocabulary u ∨ rdfsVocabulary u) t)
-    (h : GraphDen.Satisfies I G) : GraphDen.Satisfies J G := by
+    (h : GraphDen.Satisfies I G) : GraphDen.Satisfies (interp n lit) G := by
   obtain ⟨a,holds⟩ := h
   refine ⟨a,?_⟩
   intro t mem
   obtain ⟨s,p,b,rfl,hs,hp,hb⟩ := over mem
-  change (J).iext (denote p) (denote s) (denote b)
+  change (interp n lit).iext (denote p) (denote s) (denote b)
   rw [fixed_rdf hs,fixed_rdf hp,fixed_rdf hb]
-  exact keep_row N (protected_iri hs) (protected_iri hp) (holds _ mem)
+  exact keep_row n (protected_iri hs) (protected_iri hp) (holds _ mem)
 
 include accept plain in
-theorem ground : Ground D P J (realise o pair) := by
+theorem ground (n : Numbers (family o pair) := numbers o pair) : Ground D P (interp n lit) (realise o pair) := by
   have g := Expanded.ground o pair iri tags r accept lit P plain
   refine ⟨g.names,g.rdfNames,g.schemaNames,g.expanded,g.plainSyntax,g.plain,
-    fun q _ _ e => (classOf lit 1 q).mpr (typed N e),
-    axiom_rows o pair lit _ ?_ g.axioms,axiom_rows o pair lit _ ?_ g.schemaAxioms,
+    fun q _ _ e => (classOf lit 1 q).mpr (typed n e),
+    axiom_rows o pair lit n _ ?_ g.axioms,axiom_rows o pair lit n _ ?_ g.schemaAxioms,
     g.member,g.faithful,?_,?_⟩
   · intro t mem
     obtain ⟨s,p,b,eq,hs,hp,hb⟩ := rdfAxioms_over mem
@@ -105,16 +103,16 @@ theorem ground : Ground D P J (realise o pair) := by
     exact (fixed_data (.inl ((standard o u).mp hu))).trans (g.named u d hd)
   · intro u d hd
     have hu := ((source o iri tags).entry.mp hd).1
-    have eq : (J).iIri u = (I).iIri u := fixed_data (.inl ((standard o u).mp hu))
+    have eq : (interp n lit).iIri u = (I).iIri u := fixed_data (.inl ((standard o u).mp hu))
     rw [eq]
     exact g.datatype u d hd
 
 include accept plain in
-theorem basis : Basis D P J (realise o pair) := by
+theorem basis (n : Numbers (family o pair) := numbers o pair) : Basis D P (interp n lit) (realise o pair) := by
   apply Standard.basis (S := source o iri tags) (r := r) (xml := xml o iri tags r)
-    (ground o pair iri tags r accept lit P plain)
+    (ground o pair iri tags r accept lit P plain n)
   · intro u hu y
-    have eq : (J).iIri u = (I).iIri u := fixed_data (.inl ((standard o u).mp hu))
+    have eq : (interp n lit).iIri u = (I).iIri u := fixed_data (.inl ((standard o u).mp hu))
     rw [eq]
     exact values o pair lit u hu y
   · apply Standard.separate (source o iri tags)

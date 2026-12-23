@@ -113,8 +113,11 @@ nor a failure to find a clash counts towards the independent total.
 | All | 122 | 115 | 100 | 5 | 17 |
 | Approved | 98 | 93 | 83 | 5 | 10 |
 
-Initially the joint-map proofs supplied models for 54 of those 58
-Approved answers. One of the 83 Approved matches required the original
+The [integer range countermodel](20261223-owl-integer-range.md) adds
+one Approved negative answer to those initial counts. The totals are
+now **101/122** and **84/98 Approved**, with five disagreements,
+16 unknowns overall and nine Approved unknowns. The joint-map proofs
+now supply models for 55 of the 58 Approved consistency or negative answers. One of the 83 Approved matches required the original
 plain literal forms. The five disagreements are conditional countermodels
 to expected positive entailments. Two require complement resources
 (`DisjointClasses-001` and `-003`), two require lists

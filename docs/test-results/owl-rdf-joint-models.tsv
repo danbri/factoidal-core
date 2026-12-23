@@ -685,7 +685,7 @@ WebOnt-I4.6-005	NegativeEntailmentTest	Proposed	unknown	non-resource term	http:/
 WebOnt-I5.5-006	NegativeEntailmentTest	Proposed	joint	joint collection countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D006
 WebOnt-I5.5-007	NegativeEntailmentTest	Proposed	joint	joint collection countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.5-2D007
 WebOnt-I5.8-005	NegativeEntailmentTest	Extracredit	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D005
-WebOnt-I5.8-007	NegativeEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D007
+WebOnt-I5.8-007	NegativeEntailmentTest	Approved	joint	joint integer range countermodel	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DI5.8-2D007
 WebOnt-Ontology-003	NegativeEntailmentTest	Proposed	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DOntology-2D003
 WebOnt-Restriction-005	NegativeEntailmentTest	Proposed	unknown	non-resource term	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DRestriction-2D005
 WebOnt-allValuesFrom-002	NegativeEntailmentTest	Approved	unknown	no evidence	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2DallValuesFrom-2D002

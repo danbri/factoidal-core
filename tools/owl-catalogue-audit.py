@@ -495,7 +495,8 @@ JOINT_RESOURCE_MODELS = {'joint model', 'joint expanded model', 'joint disjoint 
 JOINT_WITH_GOAL_MODEL = {'joint unit countermodel', 'joint distinct classes', 'joint collection countermodel',
                          'joint mixed list countermodel', 'joint literal alias countermodel',
                          'joint scoped key countermodel', 'joint minimum countermodel',
-                         'joint missing target list countermodel', 'joint nontransitive chain countermodel'}
+                         'joint missing target list countermodel', 'joint nontransitive chain countermodel',
+                         'joint integer range countermodel'}
 # The positive test requires a proof that the two methods apply
 # under the same assumptions to every RDF 2004 preimage.
 JOINT_PROJECTED_PAIRS = {

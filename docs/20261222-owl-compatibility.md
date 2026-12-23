@@ -103,22 +103,22 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261223-owl-unit-models.md#results) matches
-**494 of 699 tasks** on graph projections. Twenty-eight positive entailment expectations have
+The [RDF-Based review](20261223-owl-integer-range.md#results) matches
+**495 of 699 tasks** on graph projections. Twenty-eight positive entailment expectations have
 countermodels under the formalised conditions. Two expected
-inconsistencies have models. The other 175 tasks are unresolved.
-Of 500 Approved tasks, 370 match, nineteen disagree and 111 are unresolved.
+inconsistencies have models. The other 174 tasks are unresolved.
+Of 500 Approved tasks, 371 match, nineteen disagree and 110 are unresolved.
 The [rules](20261222-owl-rdf-consequences.md) supply 119 entailments
 and 51 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
-adds 242 consistencies, eleven negative entailments, 60 inconsistencies
+adds 242 consistencies, twelve negative entailments, 60 inconsistencies
 and eleven positive entailments. Its parameters include external
 standards for XML, strings and IRIs.
 
 The [exact RDF/XML review](20261223-owl-unit-models.md#plain-literals)
 adds four positive entailments for the original documents, including
-one Approved case. Counting those gives **498 of 699**, with 30
-disagreements and 171 unknowns. Of 500 Approved tasks, 371 match,
-19 disagree and 110 remain unknown. The projected graphs do not preserve
+one Approved case. Counting those gives **499 of 699**, with 30
+disagreements and 170 unknowns. Of 500 Approved tasks, 372 match,
+19 disagree and 109 remain unknown. The projected graphs do not preserve
 the distinction between plain strings and typed `xsd:string` literals.
 
 The [chain proofs](20261223-owl-property-chains.md) distinguish
@@ -268,7 +268,7 @@ The [RL rule theory and evidence audit](20261223-owl-rl-first-order.md)
 separate the 78 rule rows from the extended closure, including its
 comprehension assumptions. Four of the 126 RL-labelled tasks exclude
 RDF-Based Semantics. Of the 122 applicable tasks, the independent
-reviews support 100, disagree on five and leave 17 unresolved. The
+reviews support 101, disagree on five and leave 16 unresolved. The
 [per-task table](test-results/owl-rl-evidence.tsv) records the sources.
 
 There are 1,253 explicit profile labels and one absent label. Between

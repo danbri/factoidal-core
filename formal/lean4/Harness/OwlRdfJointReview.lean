@@ -34,6 +34,7 @@ import L4Factoidal.OWL.RdfBased.XmlFunctionCheck
 import L4Factoidal.OWL.RdfBased.FiniteGrowthCheck
 import L4Factoidal.OWL.RdfBased.ProductCardinalityCheck
 import L4Factoidal.OWL.RdfBased.JointRangeCheck
+import L4Factoidal.OWL.RdfBased.IntegerRangeCounter
 import L4Factoidal.OWL.RdfBased.SingletonCounter
 
 namespace OwlRdfJointReview
@@ -171,6 +172,8 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
   | some ys =>
     let resources := resource && SharedRestrictionCheck.resourceOnly ys
     if resources && JointRangeCheck.check xs ys then return .derivation "joint range"
+    if resources && absent && IntegerRangeCounter.check xs ys then
+      return .witness "joint integer range countermodel"
     if !resources then
       if MaximumCheck.consequence xs ys then return .derivation "joint maximum equality" true
       if SharedValueCheck.consequence xs ys then return .derivation "joint shared value equality" true
