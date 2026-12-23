@@ -246,6 +246,9 @@ targets=(
   L4Factoidal.OWL.VerifiedDirectTests
   L4Factoidal.OWL.VerifiedReadingTests
   L4Factoidal.OWL.CheckedSelectionTests
+  L4Factoidal.OWL.CheckedMappingSound
+  L4Factoidal.OWL.CheckedMappingTests
+  L4Factoidal.OWL.CheckedMappingExamples
   L4Factoidal.OWL.CheckedDataTests
   L4Factoidal.OWL.VerifiedJointTests
   L4Factoidal.OWL.VerifiedConditions
@@ -588,6 +591,18 @@ grep $'^ROW\t' <<<"$structural" | cut -f2- |
   diff -u ../../docs/test-results/owl-checked-structural.tsv -
 python3 -I ../../tools/owl-structural-audit.py
 python3 -I ../../tools/test-owl-structural-audit.py
+
+# Repeat the RDF/XML portion on both Table 5 interpretations. A failed
+# search and a certified obstruction must remain distinguishable.
+if ! checked_mapping=$(lake env lean Harness/OwlCheckedMappingReview.lean); then
+  printf '%s\n' "$checked_mapping" >&2
+  exit 1
+fi
+grep -v $'^ROW\t' <<<"$checked_mapping"
+grep $'^ROW\t' <<<"$checked_mapping" | cut -f2- |
+  diff -u ../../docs/test-results/owl-checked-mapping.tsv -
+python3 -I ../../tools/owl-checked-mapping-audit.py
+python3 -I ../../tools/test-owl-checked-mapping-audit.py
 
 # Check necessary conditions for mapping separately from reasoning scores.
 if ! inputs=$(lake env lean Harness/OwlHeaderReview.lean); then

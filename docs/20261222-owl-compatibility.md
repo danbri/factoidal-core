@@ -11,12 +11,21 @@ occur in several rows here. Counts must not be added across rows.
 | Checked structural Direct API, strict prefixes, universal policy | 336/411 | 298/350 |
 | Checked structural Direct API, strict prefixes, grammar fragments | 339/411 | 301/350 |
 | Checked structural Direct API, tolerant prefixes, grammar fragments | 385/411 | 335/350 |
+| Checked mapping, any-object interpretation, strict prefixes, universal policy | 338/411 | 300/350 |
+| Checked mapping, any-object interpretation, tolerant prefixes, grammar fragments | 387/411 | 337/350 |
 | Direct answer evidence on every required syntax, with grammar assumptions | 390/411 | 338/350 |
 | Also require the modelled DL conditions and prefix checks | 339/411 | 301/350 |
 | RDF-Based graph projections | 500/699 | 374/500 |
 | Also use the four exact RDF/XML proofs | 504/699 | 375/500 |
 | Also use reachable supplied documents for four import cases | 512/699 | 377/500 |
 | Also admit the five Functional Syntax proofs with tolerant prefixes | 517/699 | 382/500 |
+
+The [checked mapping replay](20261223-owl-checked-mapping.md) distinguishes
+20 proved input errors from the other 54 unknowns in the strict universal
+baseline. The alternative reading of Mapping Table 5 recovers two Approved
+tasks on the original graphs. The Recommendation defines no switch for
+this distinction. With grammar fragments and tolerant prefixes,
+18 errors, five unknowns and one disagreement remain on that reading.
 
 The experimental probe can match by failing to find a contradiction.
 The [structural Direct API](20261223-owl-checked-structure.md) checks

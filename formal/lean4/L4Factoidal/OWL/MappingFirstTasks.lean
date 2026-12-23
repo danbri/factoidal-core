@@ -42,13 +42,18 @@ theorem dlInput_iff (same : r.Agrees d) :
 variable {I : Purpose → Type} {docs : ∀ role, RdfInput (I role)}
     {t : Task} {input : Purpose → DS.Ontology}
 
+/-- Each required theory is the axiom set of a scoped DL family on
+the retrieval for that role. Unused roles carry no obligations. -/
+def Question (r : FirstReading) (v : DS.Vocabulary D) (t : Task)
+    (docs : ∀ role, RdfInput (I role)) (O : Purpose → DS.Ontology) : Prop :=
+  ∀ role, t.uses role → r.DLInput (docs role) v (O role)
+
 /-- One normative RDF/XML form and a specified reading of its required
 documents. Each role has its own retrieval context and closure.
 The task uses one vocabulary and one datatype map throughout. -/
 def DLTask (r : FirstReading) (v : DS.Vocabulary D) (t : Task)
     (docs : ∀ role, RdfInput (I role)) (input : Purpose → DS.Ontology) : Prop :=
-  (∀ role, t.uses role → r.DLInput (docs role) v (input role)) ∧
-    Task.ValidReading v t input
+  r.Question v t docs input ∧ Task.ValidReading v t input
 
 theorem dlTask_iff (same : ∀ role, t.uses role → r.Agrees (docs role)) :
     r.DLTask v t docs input ↔ DLTask .iriOrBlank v t docs input := by

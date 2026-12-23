@@ -155,6 +155,7 @@ npm/factoidal/node_modules/
 !/docs/test-results/owl-rdf-plain.tsv
 !/docs/test-results/owl-rdf-forward.tsv
 !/docs/test-results/owl-checked-structural.tsv
+!/docs/test-results/owl-checked-mapping.tsv
 !/docs/test-results/owl-rl-evidence.tsv
 !/docs/test-results/owl-rdf-imports.tsv
 !/docs/test-results/owl-rdf-import-chains.tsv

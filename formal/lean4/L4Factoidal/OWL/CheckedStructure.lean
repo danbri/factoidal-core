@@ -11,6 +11,8 @@ The fragments policy requires JointFragments.Laws for that same map.
 -/
 import L4Factoidal.OWL.CheckedSource
 import L4Factoidal.OWL.VerifiedReading
+import L4Factoidal.OWL.EnumerationOverlapCheck
+import L4Factoidal.OWL.EnumerationCounterCheck
 
 namespace L4Factoidal.OWL.CheckedStructure
 open Struct Mapping.Resolve RdfBased.JointDatatypes Conformance
@@ -40,7 +42,12 @@ def consistency (p : Source) : Option Bool :=
 
 def entailment (p q : Source) : Option Bool :=
   if p.accepts cfg.policy && q.accepts cfg.policy then
-    (Verified.check cfg.limits p.logical (some q.logical)).answer
+    let answer := (Verified.check cfg.limits p.logical (some q.logical)).answer
+    if answer.isNone && p.logical.imports.isEmpty && q.logical.imports.isEmpty then
+      if EnumerationOverlapCheck.check p.logical.axioms q.logical.axioms then some true
+      else if EnumerationCounterCheck.check p.logical.axioms q.logical.axioms then some false
+      else none
+    else answer
   else none
 
 variable {cfg} {o : Options} {p q : Source} {b : Bool}
@@ -90,6 +97,20 @@ theorem entailment_sound (law : cfg.policy.Allows o)
   split at hit
   · rename_i ok
     obtain ⟨hp,hq⟩ := Bool.and_eq_true_iff.mp ok
+    dsimp only at hit
+    split at hit
+    · split at hit
+      · rename_i overlap
+        cases hit
+        exact ⟨hp,hq,iff_of_true rfl (EnumerationOverlapCheck.sound (JointScope.vocab o)
+          (numeric o) (xs := p.logical.axioms) (ys := q.logical.axioms) overlap)⟩
+      split at hit
+      · rename_i counter
+        cases hit
+        exact ⟨hp,hq,iff_of_false Bool.false_ne_true (EnumerationCounterCheck.sound
+          (JointScope.vocab o) (numeric o) (xs := p.logical.axioms)
+          (ys := q.logical.axioms) counter)⟩
+      · contradiction
     exact ⟨hp,hq,(Verified.entailment_written (JointScope.vocab o)
       (Source.scope law hp) (Source.scope law hq)
       (((Direct.entailment p.logical q.logical).joint_iff o).mpr

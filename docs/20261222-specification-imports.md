@@ -1,6 +1,9 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **375 independent modules**.
+The current inventory has **376 independent modules**.
+[MappingTaskAnswers](20261223-owl-checked-mapping.md) relates the
+Boolean reply to an admissible reading without presuming test validity.
+The reader, diagnostic and proof search remain clients.
 [DirectTestForms](20261223-owl-checked-structure.md) relates selected
 readings in each normative form to the supplied documents. The
 structural checker, its source checks and the two catalogue adapters
@@ -180,7 +183,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 539 registered modules, including 45 clients
+The source check reports 540 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

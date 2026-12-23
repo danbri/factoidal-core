@@ -72,6 +72,11 @@ only this part of the 2004 translation.
 
 ## Executable checks
 
+The [checked mapping replay](20261223-owl-checked-mapping.md) now
+compares both interpretations on all 385 normative RDF/XML reasoning
+tasks. It preserves the IRI-or-blank baseline and records the two
+additional Approved matches in a separate comparison.
+
 The [finite reader](../formal/lean4/L4Factoidal/OWL/MappingFirstCheck.lean)
 and [family check](../formal/lean4/L4Factoidal/OWL/MappingFirstFamilyCheck.lean)
 live outside the specification. The reader respects equality of

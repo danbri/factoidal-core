@@ -29,7 +29,7 @@ run_cmd do
     `L4Factoidal.OWL.AnonymousScope, `L4Factoidal.OWL.DLImports,
     `L4Factoidal.OWL.MappingFirstDL, `L4Factoidal.OWL.DataEnumerationDL,
     `L4Factoidal.OWL.MappingFirstTasks,
-    `L4Factoidal.OWL.MappingTaskDomain,
+    `L4Factoidal.OWL.MappingTaskDomain, `L4Factoidal.OWL.MappingTaskAnswers,
     `L4Factoidal.OWL.MappingImportFailure,
     `L4Factoidal.OWL.CheckerContract,
     `L4Factoidal.OWL.MappingCheckerDomain,

@@ -19,6 +19,11 @@ Its proof requires an accepted atomic graph. The structural interface
 starts at a selected ontology with its imports resolved. A caller
 with an arbitrary RDF graph still needs a justified mapping.
 
+The [checked RDF/XML mapping](20261223-owl-checked-mapping.md) now
+supplies this link from finite graphs and distinguishes positive
+obstructions from incomplete searches. Its replay compares both
+interpretations of Mapping Table 5 on the original documents.
+
 ## Specification
 
 [DirectTestForms](../formal/lean4/L4Factoidal/OWL/DirectTestForms.lean)

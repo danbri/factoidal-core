@@ -3809,6 +3809,19 @@ recorded in [the reconciliation PR](https://github.com/danbri/factoidal-core/pul
 
 The [reading and grammar policies](20261223-owl-checked-structure.md) apply to 488 normative readings of 411 tasks.
 
+### OWL 2 Direct answers on supplied RDF/XML readings
+
+| Lean declarations | Specification | Result |
+| --- | --- | --- |
+| [TaskBlocked.no_answer, Answers.unique and DLTask.expected_answer](../formal/lean4/L4Factoidal/OWL/MappingTaskAnswers.lean) | Conformance §§2.2.1 and 3.1.2 | Both answers require an admissible reading. Logical equivalence suffices for uniqueness. A valid label predicts the answer on its reading. |
+| [Snapshot.read_sound](../formal/lean4/L4Factoidal/OWL/CheckedMapping.lean) | Mapping §3 and Structural Specification §3.6 | A mapped and accepted source denotes a DL input on the supplied retrieval, given valid XML and the selected datatype laws. |
+| [Config.answered, validated and rejected](../formal/lean4/L4Factoidal/OWL/CheckedMappingSound.lean) | Direct Semantics §§2.4–2.5 and Conformance §3.1.2 | With matching input documents definite answers and confirmed labels have witnesses. An error without external failure rules out both answers. |
+| [Config.mapping_permitted and mapping_must](../formal/lean4/L4Factoidal/OWL/CheckedMappingSound.lean) | Conformance §§2.2.1 and 3.1.2 | On admissible, logically equivalent readings the response respects the reported failure and excludes the opposite answer to a valid test. |
+| [EnumerationCounterCheck.sound](../formal/lean4/L4Factoidal/OWL/EnumerationCounterCheck.lean) | Direct Semantics Tables 4, 5 and 10 | A named numeric goal contradicting a satisfiable premise witnesses non-entailment even with reassignment of anonymous individuals. |
+
+The [mapping review](20261223-owl-checked-mapping.md) distinguishes the
+proofs, catalogue assumptions and measured coverage.
+
 ## OWL data axioms and forward translation (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

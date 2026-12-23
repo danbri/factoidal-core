@@ -281,7 +281,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   classes by quantifying over mapped families. MappingInputFailure
   relates failed population to input classes and mandatory errors.
   MappingTaskDomain applies syntax and population failures to required
-  roles. MappingImportFailure propagates CP 2 failures through the
+  roles. MappingTaskAnswers defines Boolean answers on admissible
+  selections. MappingImportFailure propagates CP 2 failures through the
   imports closure. MappingCheckerDomain relates the Direct DL task
   conditions to the behaviour of a checker.
   MappingNamed proves when a residual graph needs no expression steps.
@@ -530,6 +531,7 @@ import L4Factoidal.OWL.MappingFirstConformance
 import L4Factoidal.OWL.MappingFirstDL
 import L4Factoidal.OWL.MappingFirstTasks
 import L4Factoidal.OWL.MappingTaskDomain
+import L4Factoidal.OWL.MappingTaskAnswers
 import L4Factoidal.OWL.MappingImportFailure
 import L4Factoidal.OWL.CheckerContract
 import L4Factoidal.OWL.MappingCheckerDomain
