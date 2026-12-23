@@ -1,5 +1,15 @@
 # OWL compatibility review, 22–23 December 2026
 
+The [global restriction review](20261223-owl-global-restrictions.md)
+compares the 2009 and 2012 anonymous individual rules and adds checks
+for simple properties, property hierarchy regularity and anonymous
+individuals. In the 2012 Direct DL replay **470/488** required inputs
+meet §11.2. The other 18 are unavailable. **464/488** meet all eleven
+structural checks. Requiring a supported answer under the stated
+grammar laws as well gives **386/411 tasks**, including **336/350
+Approved**, across every normative syntax. The stricter checks leave
+the previous counts unchanged.
+
 The [family review](20261223-owl-family-syntax.md) adds eight structural
 checks at the root and in imported sources. Two mapped RDF/XML inputs
 repeat a single operand where the UML association needs two distinct

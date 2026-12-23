@@ -4,6 +4,13 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * StructuralSpec describes syntax trees, ontology sets and imports.
 * OntologyDocuments models the shared 2009 and 2012 publication and
   versioning conventions and the document identity rule for redirects.
+* GlobalOrderPaths characterises the strict comparisons imposed by
+  §11.2, including paths through inverse expressions.
+* FamilyAnonymous and FamilyGlobal derive the 2012 global conditions
+  for each standardised-apart import closure. Anonymous2009 separately
+  specifies the first edition's existential forest.
+* RootedExtension and AnonymousEditions compare the forest clauses.
+  GlobalEditions combines the global restrictions by OWL 2 reference.
 * StructuralEquivalence gives recursive UML identities.
 * StructuralArity checks multiplicities at every structural node.
 * DLImports combines source, typing and global restrictions for each
@@ -278,6 +285,13 @@ import L4Factoidal.OWL.StructuralArity
 import L4Factoidal.OWL.DLImports
 import L4Factoidal.OWL.TypingExtension
 import L4Factoidal.OWL.FamilySyntax
+import L4Factoidal.OWL.GlobalOrderPaths
+import L4Factoidal.OWL.FamilyAnonymous
+import L4Factoidal.OWL.FamilyGlobal
+import L4Factoidal.OWL.Anonymous2009
+import L4Factoidal.OWL.RootedExtension
+import L4Factoidal.OWL.AnonymousEditions
+import L4Factoidal.OWL.GlobalEditions
 import L4Factoidal.OWL.DirectSemantics
 import L4Factoidal.OWL.DirectConsequences
 import L4Factoidal.OWL.DirectBooleanClasses

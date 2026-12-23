@@ -3,7 +3,9 @@ Finite OWL 2 Structural Specification checks for one resolved family.
 Keep the written sources separate from their axiom closures. The two
 version conventions are recommendations. Neither affects mandatory.
 -/
-import L4Factoidal.OWL.FamilySyntax
+import L4Factoidal.OWL.FamilyGlobal
+import L4Factoidal.OWL.RoleHierarchy
+import L4Factoidal.OWL.AnonymousCheck
 import L4Factoidal.OWL.ArityCheck
 import L4Factoidal.OWL.TopDataCheck
 import L4Factoidal.OWL.DatatypeDefinitionCheck
@@ -24,13 +26,26 @@ structure Report where
   typing : Bool
   definitions : Bool
   ordering : Bool
+  simple : Bool
+  regular : Bool
+  anonymous : Bool
   uniqueNames : Bool
   compatibleVersions : Bool
   deriving Repr, BEq, DecidableEq
 
-def Report.mandatory (s : Report) :=
+/-- The original eight fields of the structural replay. -/
+def Report.basic (s : Report) :=
   s.headers && s.annotationNames && s.arity && s.entities && s.topData && s.typing &&
   s.definitions && s.ordering
+
+/-- All five groups of global restrictions, splitting the datatype
+requirement into classification and ordering. -/
+def Report.globals (s : Report) :=
+  s.topData && s.definitions && s.ordering && s.simple && s.regular && s.anonymous
+
+def Report.closures (s : Report) := s.entities && s.typing && s.globals
+
+def Report.mandatory (s : Report) := s.headers && s.annotationNames && s.arity && s.closures
 
 variable {Id V : Type} {F : Family Id} {root : Id} {s : Report}
 
@@ -45,20 +60,40 @@ structure Report.Spec (s : Report) (F : Family Id) (root : Id) : Prop where
   definitions : s.definitions = true ↔ ∀ o, Closure F.edge root o →
     ∀ d, Datatype.occurs (F.identities o) d → Datatype.Classified StandardDatatype (F.identities o) d
   ordering : s.ordering = true ↔ Datatype.Ordered (F.identities root)
+  simple : s.simple = true ↔ SimplePositions (Simple (F.identities root)) (F.identities root)
+  regular : s.regular = true ↔ Regular (F.identities root)
+  anonymous : s.anonymous = true ↔ Anonymous (F.identities root)
   uniqueNames : s.uniqueNames = true ↔ F.UniqueNames root
   compatibleVersions : s.compatibleVersions = true ↔ F.Compatible root
 
-theorem Report.Spec.mandatory (ok : s.Spec F root) :
-    s.mandatory = true ↔ F.Syntax root := by
-  simp only [Report.mandatory,Bool.and_eq_true,ok.headers,ok.annotationNames,
+theorem Report.Spec.basic (ok : s.Spec F root) :
+    s.basic = true ↔ F.Syntax root := by
+  simp only [Report.basic,Bool.and_eq_true,ok.headers,ok.annotationNames,
     ok.arity,ok.entities,ok.topData,ok.typing,ok.definitions,ok.ordering]
   exact ⟨fun ⟨⟨⟨⟨⟨⟨⟨h,a⟩,n⟩,e⟩,d⟩,t⟩,f⟩,r⟩ => ⟨h,a,n,e,d,t,f,r⟩,
     fun x => ⟨⟨⟨⟨⟨⟨⟨x.headers,x.annotationNames⟩,x.arity⟩,x.entities⟩,x.topData⟩,
       x.typing⟩,x.definitions⟩,x.ordering⟩⟩
 
+theorem Report.Spec.globals (ok : s.Spec F root) :
+    s.globals = true ↔ F.AllGlobal root := by
+  simp only [Report.globals,Family.allGlobal_iff,Bool.and_eq_true,ok.topData,ok.definitions,
+    ok.ordering,ok.simple,ok.regular,ok.anonymous,and_assoc]
+
+theorem Report.Spec.closures (ok : s.Spec F root) :
+    s.closures = true ↔ F.AllClosures root := by
+  simp only [Report.closures,Family.allClosures_iff,Bool.and_eq_true,
+    ok.entities,ok.typing,ok.globals,and_assoc]
+
+theorem Report.Spec.mandatory (ok : s.Spec F root) :
+    s.mandatory = true ↔ F.StructuralConditions root := by
+  simp only [Report.mandatory,Bool.and_eq_true,ok.headers,ok.annotationNames,ok.arity,
+    ok.closures,and_assoc]
+  exact ⟨fun ⟨h,n,a,c⟩ => ⟨h,n,a,c⟩,fun x => ⟨x.headers,x.annotationNames,x.arity,x.closures⟩⟩
+
 theorem Report.Spec.conditions (ok : s.Spec F root) (standard : DS.DatatypeMap V) :
-    F.Conditions standard root ↔ s.mandatory = true ∧ F.FurtherConditions root standard := by
-  rw [Family.conditions_split,ok.mandatory]
+    F.Conditions standard root ↔
+    s.mandatory = true ∧ F.Resolved root ∧ F.MapConditions root standard := by
+  rw [Family.conditions_iff_structural,ok.mandatory]
 
 /-- The diagnostic fields depend on the presented sources and
 closures, even if the order and repetition of their enumerations vary. -/
@@ -71,6 +106,9 @@ theorem Report.Spec.unique {t : Report} (x : s.Spec F root) (y : t.Spec F root) 
   have := Bool.eq_iff_iff.mpr (x.typing.trans y.typing.symm)
   have := Bool.eq_iff_iff.mpr (x.definitions.trans y.definitions.symm)
   have := Bool.eq_iff_iff.mpr (x.ordering.trans y.ordering.symm)
+  have := Bool.eq_iff_iff.mpr (x.simple.trans y.simple.symm)
+  have := Bool.eq_iff_iff.mpr (x.regular.trans y.regular.symm)
+  have := Bool.eq_iff_iff.mpr (x.anonymous.trans y.anonymous.symm)
   have := Bool.eq_iff_iff.mpr (x.uniqueNames.trans y.uniqueNames.symm)
   have := Bool.eq_iff_iff.mpr (x.compatibleVersions.trans y.compatibleVersions.symm)
   cases s
@@ -88,6 +126,8 @@ def review [DecidableEq Id] (root : Id) (keys : List Id) (mem : root ∈ keys)
    keys.attach.all fun i => (TypingCheck.check (closures i.val i.property)).typed,
    keys.attach.all fun i => DatatypeDefinitionCheck.check (closures i.val i.property),
    DatatypeOrderCheck.check (closures root mem),
+   RoleSimplicity.check (closures root mem), RoleHierarchy.check (closures root mem),
+   AnonymousCheck.check (closures root mem),
    VersionCheck.unique keys docs, VersionCheck.compatible keys docs⟩
 
 private theorem each {keys : List Id} (reach : ∀ i, i ∈ keys ↔ Closure F.edge root i)
@@ -114,7 +154,7 @@ theorem review_spec [DecidableEq Id] {keys : List Id} {docs : Id → Ontology}
   have first := ids root ((reach root).mpr .self)
   refine ⟨each reach _ _ ?_,each reach _ _ ?_,each reach _ _ ?_,?_,?_,
     eachMember reach _ _ ?_,eachMember reach _ _ ?_,?_,
-    VersionCheck.unique_iff reach source,VersionCheck.compatible_iff reach source⟩
+    ?_,?_,?_,VersionCheck.unique_iff reach source,VersionCheck.compatible_iff reach source⟩
   · intro i mem
     rw [VocabularyCheck.header_iff,source i mem]
   · intro i mem
@@ -129,6 +169,9 @@ theorem review_spec [DecidableEq Id] {keys : List Id} {docs : Id → Ontology}
   · intro i mem
     rw [DatatypeDefinitionCheck.check_iff,ids i mem]
   · rw [review,DatatypeOrderCheck.check_iff,first]
+  · rw [review,RoleSimplicity.check_iff,first]
+  · rw [review,RoleHierarchy.check_iff,first]
+  · rw [review,AnonymousCheck.check_iff,first]
 
 /-- Standalone clients accept only roots without imports. -/
 def standalone (doc : Ontology) : Option Report :=
@@ -155,6 +198,20 @@ theorem standalone_spec {o : Ontology} (hit : standalone o = some s) :
       exact propext ⟨fun ha => ⟨(),.self,ha⟩,fun ⟨_,_,ha⟩ => ha⟩
   · contradiction
 
+theorem standalone_conditions {o : Ontology} (hit : standalone o = some s)
+    (standard : DS.DatatypeMap V) :
+    (single o).Conditions standard () ↔
+    s.mandatory = true ∧ (single o).MapConditions () standard := by
+  obtain ⟨empty,ok⟩ := standalone_spec hit
+  have res : (single o).Resolved () := by
+    rintro _ _ _ h
+    simp [single,Ontology.written,empty] at h
+  rw [ok.conditions standard,and_iff_right res]
+
+#print axioms Report.Spec.basic
+#print axioms Report.Spec.globals
+#print axioms Report.Spec.closures
+#print axioms standalone_conditions
 #print axioms Report.Spec.mandatory
 #print axioms Report.Spec.conditions
 #print axioms Report.Spec.unique
@@ -174,8 +231,9 @@ theorem syntaxReport_spec : out.syntaxReport.Spec out.family out.root :=
 
 theorem conditions_iff {V : Type} (standard : DS.DatatypeMap V) :
     out.family.Conditions standard out.root ↔ out.syntaxReport.mandatory = true ∧
-      out.family.FurtherConditions out.root standard :=
-  out.syntaxReport_spec.conditions standard
+      out.family.MapConditions out.root standard := by
+  have res : out.family.Resolved out.root := fun _ path => out.imports_resolved path
+  rw [out.syntaxReport_spec.conditions standard,and_iff_right res]
 
 #print axioms syntaxReport_spec
 #print axioms conditions_iff

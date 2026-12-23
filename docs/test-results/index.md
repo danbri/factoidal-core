@@ -27,7 +27,7 @@ Machine-readable results of older benchmark and server test runs:
 - [OWL 2 RDF-Based joint map review](owl-rdf-joint-models.tsv) records the 699 tasks using the [33-name map and its external parameters](../20261222-owl-rdf-expanded-model.md). Combining the joint map with rule evidence gives [494 matches, 30 disagreements and 175 unknowns](../20261223-owl-unit-models.md#results).
 - [Positive entailments on exact RDF/XML documents](owl-rdf-plain.tsv) records four additional proofs that rely on the original plain literal spelling. The review includes all 201 positive tasks.
 - [Blocked Direct RDF/XML tasks](owl-direct-blocked.tsv) records each required role with a syntax or mapping obstruction.
-- [Direct DL structural checks](owl-direct-structure.tsv) reports [eight required conditions and two version conventions](../20261223-owl-family-syntax.md) for the resolved sources of each input.
+- [Direct DL structural checks](owl-direct-structure.tsv) report [eleven structural decisions, including the 2012 global restrictions](../20261223-owl-global-restrictions.md), and two separate version conventions for the resolved sources of each input.
 - [Direct DL entity typing](owl-direct-typing.tsv) compares [mandatory typing and optional declaration consistency](../20261223-owl-checker-domain.md) for every required document.
 - [Direct DL under the alternative Table 5 mapping](owl-direct-table5-syntax.tsv) compares the normative syntaxes for the same catalogue tasks.
 - [Paired RDF-Based expectations](owl-rdf-first-omission.tsv) records eight conflicts about [list existence](../20261222-owl-rdf-name-models.md). The [example model review](owl-rdf-example-models.tsv) uses substitute datatype meanings and contributes no conformance credit.

@@ -126,6 +126,13 @@ targets=(
   L4Factoidal.OWL.DatatypeDecisionTests
   L4Factoidal.OWL.FamilySyntaxCheckTests
   L4Factoidal.OWL.OntologyDocumentsTests
+  L4Factoidal.OWL.Anonymous2009Tests
+  L4Factoidal.OWL.Anonymous2009CheckTests
+  L4Factoidal.OWL.GlobalCheckTests
+  L4Factoidal.OWL.MappingCheckedProfiles
+  L4Factoidal.OWL.RoleSimplicityTests
+  L4Factoidal.OWL.RoleHierarchyTests
+  L4Factoidal.OWL.AnonymousCheckTests
   L4Factoidal.OWL.GlobalAnonymousTests
   L4Factoidal.OWL.GlobalDatatypeTests
   L4Factoidal.OWL.GlobalHierarchyTests

@@ -44,11 +44,14 @@ private def typing (d : Struct.Ontology) : Json :=
     ("compatible", .bool result.compatible), ("consistent", .bool result.consistent)]
 
 private def checks (s : FamilySyntaxCheck.Report) : Json :=
-  .object [("mandatory", .bool s.mandatory), ("headers", .bool s.headers),
+  .object [("mandatory", .bool s.mandatory), ("basic", .bool s.basic),
+    ("global", .bool s.globals), ("closures", .bool s.closures), ("headers", .bool s.headers),
     ("annotationNames", .bool s.annotationNames), ("arity", .bool s.arity),
     ("entities", .bool s.entities), ("topData", .bool s.topData),
     ("typing", .bool s.typing), ("definitions", .bool s.definitions),
-    ("ordering", .bool s.ordering), ("uniqueNames", .bool s.uniqueNames),
+    ("ordering", .bool s.ordering), ("simple", .bool s.simple),
+    ("regular", .bool s.regular), ("anonymous", .bool s.anonymous),
+    ("uniqueNames", .bool s.uniqueNames),
     ("compatibleVersions", .bool s.compatibleVersions)]
 
 private def observation (input : Reading) : Json :=

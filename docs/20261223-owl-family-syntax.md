@@ -5,6 +5,12 @@
 [Root typing](20261223-owl-checker-domain.md) ·
 [Specification imports](20261222-specification-imports.md)
 
+The [global restriction review](20261223-owl-global-restrictions.md)
+extends the structural report. The original eight checks described here
+are retained in its `basic` column. The `mandatory` column and
+`--strict-structure` now include three further checks on simple properties,
+property hierarchy regularity and anonymous individuals.
+
 **Two RDF/XML inputs lose a required operand when we count structural
 identities.** They affect three Direct DL tasks, including one Approved
 entailment. The logical answers still match. An additional four
@@ -161,10 +167,9 @@ requires separate edition parameters.
 ## Verification and remaining work
 
 The eight checks are necessary for the modelled DL conditions.
-Remaining obligations include the reference datatype map and its
-lexical and facet meanings, literal and annotation values, simple
-property positions, regularity of the property hierarchy and the
-restrictions on anonymous individuals. The interpretation of a
+Even with the three additional global checks, the reference datatype
+map and its lexical and facet meanings, literal and annotation values
+still need evidence. The interpretation of a
 particular document also requires independent syntax and mapping
 evidence. A failed structural observation does not prove inconsistency.
 

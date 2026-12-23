@@ -213,6 +213,13 @@ import L4Factoidal.OWL.FamilyCoverageExample
 import L4Factoidal.OWL.DatatypeDecisionTests
 import L4Factoidal.OWL.FamilySyntaxCheckTests
 import L4Factoidal.OWL.OntologyDocumentsTests
+import L4Factoidal.OWL.Anonymous2009Tests
+import L4Factoidal.OWL.Anonymous2009CheckTests
+import L4Factoidal.OWL.GlobalCheckTests
+import L4Factoidal.OWL.MappingCheckedProfiles
+import L4Factoidal.OWL.RoleSimplicityTests
+import L4Factoidal.OWL.RoleHierarchyTests
+import L4Factoidal.OWL.AnonymousCheckTests
 import L4Factoidal.OWL.GlobalAnonymousTests
 import L4Factoidal.OWL.GlobalDatatypeTests
 import L4Factoidal.OWL.GlobalHierarchyTests

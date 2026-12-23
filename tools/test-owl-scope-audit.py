@@ -26,7 +26,8 @@ def typing(covered=True, compatible=True, consistent=True):
 def family(**fields):
     result = dict.fromkeys(audit['STRUCTURE'], True)
     result.update(fields)
-    result['mandatory'] = all(result[k] for k in audit['MANDATORY'])
+    for group, terms in audit['CHECKS'].items():
+        result[group] = all(result[k] for k in terms)
     return result
 
 
@@ -164,6 +165,53 @@ class Scope(unittest.TestCase):
         audit['write_structure'](r, output)
         row, = csv.DictReader(io.StringIO(output.getvalue()), delimiter='\t')
         self.assertEqual((row['mandatory'], row['arity'], row['keys']), ('unavailable', '', ''))
+        for k in ('global', 'closures', 'basic'):
+            self.assertEqual(row[k], 'unavailable')
+
+    def test_global_fields_and_conjunctions(self):
+        for field in ('simple', 'regular', 'anonymous', 'topData', 'definitions', 'ordering'):
+            s = family(**{field: False})
+            result = audit['reconcile']([unit()], record(structure=s), strict_global=True,
+                                        strict_closures=True, strict_structure=True)
+            self.assertEqual(len(result['errors']), 3)
+            self.assertEqual(result['all']['credited'], 1)
+            self.assertEqual(result['all']['globals']['everyForm'], 0)
+            self.assertEqual(result['all']['closures']['everyForm'], 0)
+            self.assertEqual(result['all']['basic']['everyForm'], int(field in ('simple', 'regular', 'anonymous')))
+            for k in ('global', 'closures', 'mandatory'):
+                self.assertTrue(self.check([record(structure=dict(s, **{k: True}))])['errors'])
+
+    def test_global_and_source_duties(self):
+        s = family(arity=False, compatibleVersions=False)
+        r = audit['reconcile']([unit()], record(structure=s), strict_global=True, strict_closures=True)
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['closures']['everyForm'], 1)
+        self.assertEqual(r['all']['structure']['everyForm'], 0)
+        for field in ('entities', 'typing'):
+            t = typing(compatible=field != 'typing')
+            r = audit['reconcile']([unit()], record(checks=t, structure=family(**{field: False})),
+                                   strict_global=True, strict_closures=True)
+            self.assertEqual(len(r['errors']), 1)
+            self.assertEqual(r['all']['globals']['everyForm'], 1)
+            self.assertEqual(r['all']['closures']['everyForm'], 0)
+
+    def test_empty_and_unavailable_closures(self):
+        self.assertFalse(self.check([record(count=0, structure=family(headers=False))])['errors'])
+        for field in ('regular', 'arity', 'anonymous', 'entities'):
+            self.assertTrue(self.check([record(count=0, structure=family(**{field: False}))])['errors'])
+        r = audit['reconcile']([unit(outcome='unknown')], record(count=None),
+                               strict_global=True, strict_closures=True)
+        self.assertEqual(len(r['errors']), 2)
+
+    def test_global_intersects_roles_and_forms(self):
+        both = dict(unit(), normativeSyntax=[FS, RDF], rdfXml=unit(form=RDF)['rdfXml'])
+        mapping = 'FAMILY-UNIT ' + json.dumps(dict(iri='x', role='premise', keys=1, axioms=1))
+        r = self.check([mapping, record(form=RDF), record(structure=family(regular=False))], [both])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['globals'], dict(readings=1, everyForm=0, withGrammarAndLabel=0))
+        r = self.check([record(), record(role='conclusion', structure=family(anonymous=False))], [unit(), unit(POS)])
+        self.assertFalse(r['errors'])
+        self.assertEqual(r['all']['globals'], dict(readings=1, everyForm=1, withGrammarAndLabel=1))
 
     def test_malformed(self):
         line = record()

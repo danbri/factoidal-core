@@ -14,7 +14,7 @@ private def c : WfIri := ⟨"urn:doc:other",rfl⟩
 private def aliasB : WfIri := ⟨"urn:access:child",rfl⟩
 private def parentClass : WfIri := ⟨"urn:cls:parent",rfl⟩
 private def childClass : WfIri := ⟨"urn:cls:child",rfl⟩
-private def pass : Report := ⟨true,true,true,true,true,true,true,true,true,true⟩
+private def pass : Report := ⟨true,true,true,true,true,true,true,true,true,true,true,true,true⟩
 
 -- A standalone reading is unavailable for an unresolved import.
 #guard standalone { imports := [b] } == none
@@ -67,7 +67,7 @@ theorem rejected {V : Type} (D : DS.DatatypeMap V) {doc : Ontology} {r : Report}
     (hit : standalone doc = some r) (bad : r.mandatory = false) :
     ¬ (single doc).Conditions D () := by
   intro h
-  have yes := (standalone_spec hit).2.mandatory.mpr h.syntaxFacts
+  have yes := ((standalone_conditions hit D).mp h).1
   simp [bad] at yes
 
 /-- Reversing or repeating the family presentation has no effect. -/

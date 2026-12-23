@@ -113,6 +113,10 @@ is expressly included for transitive properties and chain targets.
 The operational checker sometimes collapses both orientations, so its
 general classification is still an approximation.
 
+The [subsequent global restriction review](20261223-owl-global-restrictions.md)
+includes exact decisions on converted structural inputs and distinguishes
+the 2009 and 2012 conditions on anonymous individuals.
+
 ## Implementation evidence and limits
 
 [SyntaxDL](../formal/lean4/L4Factoidal/OWL/SyntaxDL.lean) is an RDF

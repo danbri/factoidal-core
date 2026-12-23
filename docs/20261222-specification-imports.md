@@ -1,6 +1,12 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **334 independent modules**.
+The current inventory has **341 independent modules**.
+The [global restriction proofs](20261223-owl-global-restrictions.md)
+add `GlobalOrderPaths`, `FamilyAnonymous`, `FamilyGlobal`, `Anonymous2009`,
+`RootedExtension`, `AnonymousEditions` and `GlobalEditions`. They compare
+the two OWL 2 editions on arbitrary axiom sets. The finite graph traversal,
+checks on individual documents and executable tests are clients.
+
 The [OWL family proofs](20261223-owl-family-syntax.md) add
 `FamilySyntax` and `OntologyDocuments`. One states the requirements on
 each reachable ontology and proves the decomposition of the DL conditions.
@@ -129,7 +135,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 498 registered modules, including 45 clients
+The source check reports 505 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

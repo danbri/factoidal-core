@@ -36,30 +36,6 @@ theorem mem_dependencies (o : Ontology) (x y : WfIri) :
     cases a <;> cases eq
     exact ⟨_, mem, List.mem_map.mpr ⟨_, (TypingCheck.mem_range ..).mpr hit, rfl⟩⟩
 
-private def outgoing (es : List (WfIri × WfIri)) (x : WfIri) : List WfIri :=
-  (es.filter fun e => e.1 == x).map Prod.snd
-
-private theorem mem_outgoing (es : List (WfIri × WfIri)) (x y : WfIri) :
-    y ∈ outgoing es x ↔ (x, y) ∈ es := by
-  simp only [outgoing, List.mem_map, List.mem_filter, beq_iff_eq]
-  constructor
-  · rintro ⟨⟨_, _⟩, ⟨e, rfl⟩, rfl⟩
-    exact e
-  · exact fun e => ⟨(x, y), ⟨e, rfl⟩, rfl⟩
-
-/-- Reuse the finite traversal with dependency edges. The start and
-every edge target cover all reachable names, even on a cycle. -/
-private def visit (es : List (WfIri × WfIri)) (x : WfIri) :
-    {ys : List WfIri // ∀ y, y ∈ ys ↔ Imports.Closure (fun a b => b ∈ outgoing es a) x y} :=
-  (Mapping.Reach.closure (outgoing es) (es.length + 1) x).get (by
-    apply (Mapping.Reach.closure_iff ..).mpr
-    refine ⟨x :: es.map Prod.snd, by simp, ?_⟩
-    intro y reached
-    cases reached with
-    | self => exact List.mem_cons_self
-    | @step a _ _ e =>
-      exact List.mem_cons_of_mem x (List.mem_map.mpr ⟨(a, y), (mem_outgoing ..).mp e, rfl⟩))
-
 /-- A dependency path has a last edge. The traversal's reflexive
 closure alone would make every vertex appear cyclic. -/
 private theorem path_iff (ax : AxiomId → Prop) (x y : WfIri) :
@@ -81,12 +57,12 @@ private theorem path_iff (ax : AxiomId → Prop) (x y : WfIri) :
 /-- Positive reachability, including the starting datatype exactly
 when it occurs on a cycle. -/
 def reachable (es : List (WfIri × WfIri)) (x : WfIri) : List WfIri :=
-  Mapping.Reach.positive (outgoing es) (visit es x).val
+  Mapping.Reach.targets es x
 
 theorem mem_reachable (o : Ontology) (x y : WfIri) :
     y ∈ reachable (dependencies o) x ↔ Path (ontologyId o.written).axioms x y := by
-  rw [reachable, Mapping.Reach.positive_iff (visit _ _).property, path_iff]
-  simp only [mem_outgoing, mem_dependencies]
+  rw [reachable, Mapping.Reach.mem_targets, path_iff]
+  simp only [mem_dependencies]
 
 /-- Every cycle passes through an edge target. With no dependency
 edges no traversal is performed. -/
