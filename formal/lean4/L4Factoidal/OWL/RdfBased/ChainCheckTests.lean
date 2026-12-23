@@ -33,6 +33,25 @@ private def goal := edge x r z
 #guard !check (⟨.iri x,p,.literal (Literal.string "x")⟩ :: source) [goal]
 #guard !check source [⟨.iri x,r,.literal (Literal.string "z")⟩]
 
+-- The premise and conclusion ontology headers may have different
+-- document-local labels. The chain still has to prove the named edge.
+private def header (b : BNodeId) : Triple :=
+  ⟨.bnode b,rdfType,.iri VocabularyTables.owlOntology⟩
+private def premise := header "premise" :: source
+private def conclusion := [header "conclusion",goal]
+#guard check premise conclusion
+#guard check (premise.reverse ++ premise) (conclusion ++ conclusion.reverse)
+#guard !check premise [header "conclusion",edge z r x]
+#guard !check source conclusion
+
+-- Each fact has a witness on its own. The checker cannot substitute
+-- two different premise terms for one goal blank. A failed search
+-- leaves open whether those terms denote the same resource.
+#guard check premise [header "conclusion",hd "cell" p,goal]
+#guard !check premise [header "conclusion",hd "conclusion" p,goal]
+#guard check (edge x q z :: source) [⟨.iri x,q,.bnode "v"⟩,⟨.iri x,r,.bnode "v"⟩]
+#guard !check (edge x q w :: source) [⟨.iri x,q,.bnode "v"⟩,⟨.iri x,r,.bnode "v"⟩]
+
 -- A different first value, a dead-end rest and a dead-end property
 -- edge do not remove the valid reading or its path.
 #guard check ([hd "s" q,tl "s" "dead",edge x p w] ++ source) [goal]
@@ -85,6 +104,18 @@ theorem two_steps {A : Type} (D : Rdf2004.Specification A) (multiple : Bool) :
       (· = graph2004 [goal] (by decide)) :=
   entails D multiple (xs := source) (ys := [goal]) (by decide +kernel) (by decide) (by decide)
 
+/-- Soundness.
+Says: the complete renamed conclusion follows with the supplied header
+witness, for either tuple option and any supplied datatype map.
+Does not say: the kernel ran the witness search or the XML parser. -/
+theorem distinct_headers {A : Type} (D : Rdf2004.Specification A) (multiple : Bool) :
+    Rdf2004.Entails D multiple (· = graph2004 premise (by decide))
+      (· = graph2004 conclusion (by decide)) :=
+  WitnessCheck.verified_entails D multiple (laws := [ChainLaws.composition 1])
+    (σ := fun _ => .bnode "premise") (xs := premise) (ys := conclusion)
+    (by decide +kernel) (by decide) (by decide)
+
 #print axioms same_graph
 #print axioms two_steps
+#print axioms distinct_headers
 end L4Factoidal.OWL.RdfBased.ChainCheck.Tests

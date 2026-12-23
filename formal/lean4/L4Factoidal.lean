@@ -366,6 +366,7 @@ import L4Factoidal.OWL.RdfBased.WitnessCheckTests
 import L4Factoidal.OWL.RdfBased.DerivedWitnessTests
 import L4Factoidal.OWL.RdfBased.DataClashCheckTests
 import L4Factoidal.OWL.RdfBased.ChainCheckTests
+import L4Factoidal.OWL.ChainComparisonTests
 import L4Factoidal.OWL.RdfBased.BooleanCheckTests
 import L4Factoidal.OWL.RdfBased.OneOfCheckTests
 import L4Factoidal.OWL.RdfBased.AliasExampleTests

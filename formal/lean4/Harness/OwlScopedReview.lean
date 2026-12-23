@@ -15,6 +15,7 @@ reading nor its entailment enters a standalone score.
 import Harness.OwlCatalogue
 import L4Factoidal.OWL.MappingChecked
 import L4Factoidal.OWL.ChainAssertionCheck
+import L4Factoidal.OWL.ChainComparisonTests
 import L4Factoidal.OWL.MappingAssignmentFailureCheck
 import L4Factoidal.OWL.MappingListTypeFailureCheck
 import L4Factoidal.OWL.MappingFirstDLCheck
@@ -45,7 +46,18 @@ private def chain : Axiom → Bool
   | .subObjectPropertyOf _ (.chain _) _ => true
   | _ => false
 
-private def inspect (premise goal : List Triple) : Except String Json := do
+open ChainComparison.Tests in
+private def inspect (exampleId : ChainComparison.Tests.Example) (premise goal : List Triple) :
+    Except String Json := do
+  -- The catalogue ID selects the independent transcription for this check.
+  -- The reader, DL and RDF-Based checks receive the graphs alone.
+  let d := exampleId.data
+  unless same premise d.premise && same goal (d.target "b0") do
+    throw "catalogue graphs differ from the proved chain inputs"
+  unless RdfBased.PropertyListCheck.check premise &&
+      RdfBased.ChainCheck.check premise goal &&
+      RdfBased.ChainCheck.check premise (d.target "fresh") do
+    throw "missing RDF-Based model or consequence on a chain input"
   let some p := Mapping.Checked.read premise | throw "independent premise mapping unavailable"
   let independent := Mapping.Checked.read goal
   if independent.isSome || !Mapping.AssignmentFailureCheck.check goal then
@@ -125,8 +137,8 @@ private def observe (c : OwlProbe.Case)
     ("result", row), ("reversedAndRepeatedInputsAgree", .bool true)]
 
 def review (catalogue : OwlProbe.Catalog) : IO Unit := do
-  for (id,test,tag) in [("New-Feature-ObjectPropertyChain-001",inspect,"CHAIN-SCOPE"),
-      ("New-Feature-ObjectPropertyChain-BJP-003",inspect,"CHAIN-SCOPE"),
+  for (id,test,tag) in [("New-Feature-ObjectPropertyChain-001",inspect .aunt,"CHAIN-SCOPE"),
+      ("New-Feature-ObjectPropertyChain-BJP-003",inspect .recursive,"CHAIN-SCOPE"),
       ("WebOnt-oneOf-004",listExample,"LIST-CLEANUP"),
       ("WebOnt-oneOf-004",listReading,"LIST-READING")] do
     let some c := catalogue.cases.find? (·.id == id)

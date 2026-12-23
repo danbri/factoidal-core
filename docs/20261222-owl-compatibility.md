@@ -27,6 +27,12 @@ tasks on the original graphs. The Recommendation defines no switch for
 this distinction. With grammar fragments and tolerant prefixes,
 18 errors, five unknowns and one disagreement remain on that reading.
 
+The [property chain comparison](20261223-owl-chain-conclusions.md)
+explains two Approved conclusion errors. The original graphs have
+RDF-Based consequences and premise models but fail the standalone
+Direct mapping. A separate typed target passes the Direct checks.
+Neither experiment changes the scores.
+
 The experimental probe can match by failing to find a contradiction.
 The [structural Direct API](20261223-owl-checked-structure.md) checks
 the DL family, datatype prerequisites and answers together. Each score

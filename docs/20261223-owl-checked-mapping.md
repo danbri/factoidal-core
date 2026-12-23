@@ -154,6 +154,11 @@ The ten Approved errors reduce to the following input questions.
 | Missing header on premise and conclusion | `WebOnt-I5.5-005` | 2 |
 | Ambiguous root or imported header | `WebOnt-miscellaneous-001`, `WebOnt-miscellaneous-002` | 2 |
 
+The [property chain comparison](20261223-owl-chain-conclusions.md)
+proves the first two obstructions on the same graphs that have valid
+RDF-Based answers. A scoped parse that only borrows a declaration still
+fails the mandatory typing requirement on the resulting closure.
+
 A new model search alone cannot resolve a proved mapping obstruction.
 Review the XML projection and the exact mapping clause against the
 original document first. Keep any repaired document as a separate

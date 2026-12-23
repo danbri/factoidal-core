@@ -5,16 +5,22 @@ covers distinct-cell paths. Cyclic collections can have longer readings,
 so declining a goal leaves entailment open.
 -/
 import L4Factoidal.OWL.RdfBased.ChainLaws
-import L4Factoidal.OWL.RdfBased.LawSearch
+import L4Factoidal.OWL.RdfBased.WitnessCheck
 
 namespace L4Factoidal.OWL.RdfBased.ChainCheck
 open L4Factoidal.RDF RL SharedRestrictionCheck
 
-/-- Search for an instance of a chain law per conclusion triple.
-ResourceLaw also accepts triples already present in the premise and
-checks vocabulary scope throughout. -/
+private def hasBlank (t : Triple) : Bool :=
+  match t.s, t.o with
+  | .bnode _, _ | _, .bnode _ => true
+  | _, _ => false
+
+/-- Try the premise assignment first. For an existential conclusion
+also try one substitution shared by every goal triple. Both searches
+check vocabulary scope and use the same chain laws. -/
 def checkDepth (depth : Nat) (xs ys : List Triple) : Bool :=
-  ResourceLaw.check (ChainLaws.special ++ (List.range depth).map ChainLaws.composition) xs ys
+  let laws := ChainLaws.special ++ (List.range depth).map ChainLaws.composition
+  ResourceLaw.check laws xs ys || (ys.any hasBlank && WitnessCheck.check laws xs ys)
 
 /-- Count each distinct rdf:rest triple once. A finite path with
 distinct cells has at most this many steps. -/
@@ -51,8 +57,12 @@ private theorem mentions_congr (same : ∀ t, t ∈ xs ↔ t ∈ xs') :
 
 theorem checkDepth_congr (n : Nat) (source : ∀ t, t ∈ xs ↔ t ∈ xs')
     (target : ∀ t, t ∈ ys ↔ t ∈ ys') :
-    checkDepth n xs ys = checkDepth n xs' ys' :=
-  ResourceLaw.check_congr _ source target
+    checkDepth n xs ys = checkDepth n xs' ys' := by
+  have blank : ys.any hasBlank = ys'.any hasBlank := by
+    apply Bool.eq_iff_iff.mpr
+    simp only [List.any_eq_true,target]
+  simp only [checkDepth,ResourceLaw.check_congr _ source target,blank,
+    WitnessCheck.check_congr _ source target]
 
 theorem check_congr (source : ∀ t, t ∈ xs ↔ t ∈ xs')
     (target : ∀ t, t ∈ ys ↔ t ∈ ys') : check xs ys = check xs' ys' := by
@@ -65,9 +75,11 @@ conclusion. The result holds for every datatype map and tuple option. -/
 theorem entailsDepth {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
     {n : Nat} (ok : checkDepth n xs ys = true)
     (hx : resourceOnly xs = true) (hy : resourceOnly ys = true) :
-    Rdf2004.Entails D multiple (· = graph2004 xs hx) (· = graph2004 ys hy) :=
-  ResourceLaw.entails D multiple (laws := ChainLaws.special ++
-    (List.range n).map ChainLaws.composition) ok hx hy
+    Rdf2004.Entails D multiple (· = graph2004 xs hx) (· = graph2004 ys hy) := by
+  unfold checkDepth at ok
+  rcases Bool.or_eq_true_iff.mp ok with direct | found
+  · exact ResourceLaw.entails D multiple direct hx hy
+  · exact WitnessCheck.entails D multiple (Bool.and_eq_true_iff.mp found).2 hx hy
 
 theorem entails {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
     (ok : check xs ys = true)

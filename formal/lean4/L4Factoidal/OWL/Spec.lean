@@ -55,6 +55,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * DirectNominalClauses relates binary enumerations and inequalities.
 * DirectChainAssertion derives property assertions over arbitrary
   chains, including paths through anonymous individuals.
+  DirectChainConclusion distinguishes the logical consequence
+  from mandatory and optional declaration coverage.
   ChainTransitivity compares a two-step chain with transitivity
   under Direct and RDF-Based Semantics.
   DirectChainLaw decides the corresponding semantic consequence
@@ -208,6 +210,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   and the sequence required for a group of different subjects.
   OntologyHeader separates the existence of an ontology instance
   from the membership consequences of equivalent classes.
+  RdfBased.ChainConclusion relates an ordered property path to
+  a ground goal and the existence of an ontology header witness.
   UniversalSuccessor isolates the existence assumption for deriving
   a successor from a universal restriction on a subclass.
   MaximumLaws characterises maximum one by uniqueness of fillers
@@ -285,6 +289,9 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   selections. MappingImportFailure propagates CP 2 failures through the
   imports closure. MappingCheckerDomain relates the Direct DL task
   conditions to the behaviour of a checker.
+  MappingBareAssertion excludes an untyped standalone edge with
+  an ontology header. ChainComparison compares the same graph
+  across the two semantics.
   MappingNamed proves when a residual graph needs no expression steps.
 * ProfileMaximum distinguishes the grammar positions for maximum
   cardinalities in EL, QL and RL, independently of consistency.
@@ -532,6 +539,10 @@ import L4Factoidal.OWL.MappingFirstDL
 import L4Factoidal.OWL.MappingFirstTasks
 import L4Factoidal.OWL.MappingTaskDomain
 import L4Factoidal.OWL.MappingTaskAnswers
+import L4Factoidal.OWL.DirectChainConclusion
+import L4Factoidal.OWL.MappingBareAssertion
+import L4Factoidal.OWL.RdfBased.ChainConclusion
+import L4Factoidal.OWL.ChainComparison
 import L4Factoidal.OWL.MappingImportFailure
 import L4Factoidal.OWL.CheckerContract
 import L4Factoidal.OWL.MappingCheckerDomain

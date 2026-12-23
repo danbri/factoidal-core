@@ -347,6 +347,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.DerivedWitnessTests
   L4Factoidal.OWL.RdfBased.DataClashCheckTests
   L4Factoidal.OWL.RdfBased.ChainCheckTests
+  L4Factoidal.OWL.ChainComparisonTests
   L4Factoidal.OWL.RdfBased.BooleanCheckTests
   L4Factoidal.OWL.RdfBased.OneOfCheckTests
   L4Factoidal.OWL.RdfBased.AliasExampleTests

@@ -3822,6 +3822,18 @@ The [reading and grammar policies](20261223-owl-checked-structure.md) apply to 4
 The [mapping review](20261223-owl-checked-mapping.md) distinguishes the
 proofs, catalogue assumptions and measured coverage.
 
+## OWL 2 chain conclusions on the same graph (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [Mapping.BareAssertion.blocked](../formal/lean4/L4Factoidal/OWL/MappingBareAssertion.lean) | Structural Specification §3.6 and Mapping §3 | An anonymous header and a single named edge with an ordinary predicate cannot supply a standalone Direct input on either reading of Table 5. |
+| [DS.ChainConclusion.entails, untyped, typing_iff and missing_individual](../formal/lean4/L4Factoidal/OWL/DirectChainConclusion.lean) | Direct Semantics Tables 6 and 10 and Structural Specification §5.8 | The bare and declared assertion follow from an asserted path. The declaration changes mandatory typing and leaves the individual coverage test unsatisfied. |
+| [RdfBased.ChainConclusion.predicate_iff and entails](../formal/lean4/L4Factoidal/OWL/RdfBased/ChainConclusion.lean) | RDF-Based Semantics Tables 5.2 and 5.11 | A used predicate already denotes an object property. A matching chain and ontology header entail the entire target with or without its declaration. |
+| [ChainComparison.same_graph and separation](../formal/lean4/L4Factoidal/OWL/ChainComparison.lean) | OWL 2 Conformance §3.1.2.1 | Given a premise model, header and matching chain, the RDF-Based test is valid even though the exact target is blocked as Direct input. |
+| [ChainCheck.entailsDepth](../formal/lean4/L4Factoidal/OWL/RdfBased/ChainCheck.lean) | RDF Semantics §1.5 (2004) and RDF-Based Semantics Table 5.11 | Each accepted answer has one assignment for the entire conclusion, including when the reader assigned a different label to the anonymous header. |
+
+The [catalogue comparison](20261223-owl-chain-conclusions.md) covers two Approved chain examples and their separate document and model obligations.
+
 ## OWL data axioms and forward translation (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |
