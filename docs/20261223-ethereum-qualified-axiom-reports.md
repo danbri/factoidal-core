@@ -1,0 +1,9 @@
+# 23 December 2026 — qualified raw-signed axiom reports
+
+Test-infrastructure successor to #1713, not a foreground landing or protocol implementation change. Scope: https://github.com/danbri/factoidal-core/issues/1092#issuecomment-7974172000.
+
+The previous workflow admitted matching final-name components from any non-build log. The new check requires the full declaration name, the designated direct elaboration log and one well-formed report per declaration. It retains the allowed axiom set and all six main-based names, with an explicit --creation profile for the ten-report #1711 integration. It also retains the old summary line and emits the qualified names. The runner, runtime audit, builds, oracle suites and transport checks are unchanged.
+
+Local Python self-test: two inventories, 128 rejected mutations, including missing, misplaced, duplicate, wrong namespace and malformed/forbidden axioms. Historical direct report lines from #1713 job 158119571765 (six) and #1711 job 156283272432 (ten), manually transcribed with timestamps removed, pass. The old predicate accepted 24 and 40 altered historical records respectively (namespace substitution, duplicate, misplaced, malformed comma); the corrected predicate rejected all 64. This is report-parser verification, not fresh Lean compilation. Single-line direct reports are required; unexpected formatting fails closed. Compiler/source trust remains unchanged; this does not establish that an adversarial compiler or source could not fabricate a log.
+
+Script Git blob 58c9e479c9532720b445ba48ae1ac6cff2c090e9, SHA256 fca1b12e18bb56bf152e17de9fde463df1d54697cc48742bc9600620838ec2a3. Baseline workflow 9cfd73eeb2603f2722842b7fd57269d028d651c0. No Lean code or dependencies changed. The ten-report foreground workflow must invoke --creation when porting; do not replace it with the six-report profile. Hosted qualification pending. No release, dispatch of external builds, or merge.
