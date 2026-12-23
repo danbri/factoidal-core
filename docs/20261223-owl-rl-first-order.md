@@ -130,6 +130,16 @@ Approved** under that choice. This covers all 58 model obligations.
 that same premise for this example. The other three import examples
 add no RL-labelled tasks.
 
+[Mapping from Functional Syntax](20261223-owl-forward-data.md)
+adds the three Approved contradictions whose only normative input is
+Functional Syntax. They require a tolerant prefix policy. With selected
+imports the total rises to **108/122** with seven disagreements and
+seven unknowns. The Approved slice has **91/98** with seven disagreements
+and no unknowns. Requiring strict prefix declarations leaves the
+earlier counts unchanged. The three additional answers have proofs
+both under RDF-Based Semantics and in the first-order RL/RDF rules.
+Each answer counts once.
+
 The seven disagreements are conditional countermodels
 to expected positive entailments. Three require complement resources
 (`DisjointClasses-001`, `-003` and `New-Feature-ObjectQCR-002`),
@@ -153,6 +163,8 @@ The default keeps the single-document restriction. Use
 `--import-mode selected` to follow the supplied links,
 `--import-mode rootOnly` to take only the root documents or
 `--import-mode withSupport` to include every supplied document.
+Use `--forward` for the Functional Syntax comparison with strict headers.
+Add `--prefix-mode tolerant` to admit coherent repetitions.
 The audit checks the native diagnostics independently of its evidence
 totals. Use `--tsv` for all rows and `--strict` to require a match for
 every applicable task. Strict still fails. The W3C gate compares the

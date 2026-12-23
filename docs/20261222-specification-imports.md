@@ -1,6 +1,12 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **368 independent modules**.
+The current inventory has **374 independent modules**.
+[MappingForwardData](20261223-owl-forward-data.md) defines the
+structural-to-RDF relation for a data fragment. ForwardConsequences,
+ForwardConflict and JointValueClash give the semantic conditions
+and their consequences. RLForwardData works in the separate rule
+theory and PrefixLaws isolates the declaration rules. Executable
+search, reader checks and the example rule model are clients.
 [DirectDisjointData](20261223-owl-disjoint-data.md)
 derives DifferentIndividuals from assertions with a shared value.
 The analogous RL rule constraint lives in `RLConsequence`.
@@ -170,7 +176,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 532 registered modules, including 45 clients
+The source check reports 538 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

@@ -139,6 +139,10 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   successor. RestrictionComprehension
   derives a contradiction within Table 8.4 from just the self and
   qualified maximum existence conditions.
+* MappingForwardData states Table 1 for a fragment of unannotated
+  data axioms using RDF 2004 terms. RdfBased.ForwardConsequences and
+  ForwardConflict derive necessary conditions on every translated graph.
+  JointValueClash relates typed literals to the shared datatype map.
 * RdfBased.TestInputs gives the additional consistency obligations
   on semantic tests at one datatype map and one tuple setting.
 * RdfBased.ConsistencyReduction proves the corresponding reduction
@@ -237,6 +241,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   premise over arbitrary first-order domains. RLEqualityTheory,
   RLPropertyTheory and RLClassTheory specify Tables 4–9. RLConsequence
   defines first-order consequence, with an optional additional theory.
+  RLForwardData derives data conflicts from the published rules
+  on every translation of the corresponding structural fragment.
   RLPullback and its equality, property and class lemmas prove preservation
   of R for RLCanonicalModel. RLConsistency constructs a model of R and
   separates it from the optional RDF axioms. RLAxiomaticTriples proves how
@@ -288,6 +294,7 @@ Independent OWL 2 definitions, second edition (11 December 2012).
 * ProfileConditions combines EL, QL and RL restrictions with the DL
   conditions on each input. PrefixSpec describes written declarations
   in the functional-style syntax separately from ontology membership.
+  PrefixLaws separates declaration validity from expansion.
   ProfileIdentification relates normative documents to profile claims.
 * ConformanceSpec separates checker obligations and test validity.
 * TestApplicability relates explicit alternative tests and status
@@ -406,6 +413,11 @@ import L4Factoidal.OWL.RdfBased.TestInputs
 import L4Factoidal.OWL.RdfBased.ConsistencyReduction
 import L4Factoidal.OWL.RdfBased.ExistentialWitness
 import L4Factoidal.OWL.RdfBased.JointRange
+import L4Factoidal.OWL.MappingForwardData
+import L4Factoidal.OWL.RdfBased.ForwardConsequences
+import L4Factoidal.OWL.RdfBased.ForwardConflict
+import L4Factoidal.OWL.RdfBased.JointValueClash
+import L4Factoidal.OWL.PrefixLaws
 import L4Factoidal.OWL.RdfBased.NominalLaws
 import L4Factoidal.OWL.RdfBased.EnumerationProperties
 import L4Factoidal.OWL.RdfBased.NominalWitnesses
@@ -486,6 +498,7 @@ import L4Factoidal.OWL.RLEqualityTheory
 import L4Factoidal.OWL.RLPropertyTheory
 import L4Factoidal.OWL.RLClassTheory
 import L4Factoidal.OWL.RLConsequence
+import L4Factoidal.OWL.RLForwardData
 import L4Factoidal.OWL.RLGraphTheory
 import L4Factoidal.OWL.RLPullback
 import L4Factoidal.OWL.RLEqualityPullback

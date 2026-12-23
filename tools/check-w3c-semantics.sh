@@ -351,6 +351,12 @@ targets=(
   L4Factoidal.OWL.RdfBased.ValidityTransferTests
   L4Factoidal.OWL.RdfBased.ExistentialCheckTests
   L4Factoidal.OWL.RdfBased.JointRangeCheckTests
+  L4Factoidal.OWL.PrefixRedundancyTests
+  L4Factoidal.OWL.RdfBased.JointValueClashTests
+  L4Factoidal.OWL.RdfBased.ForwardCheckTests
+  L4Factoidal.OWL.RdfBased.ForwardDocumentTests
+  L4Factoidal.OWL.RLForwardDataTests
+  L4Factoidal.OWL.RLForwardModel
   L4Factoidal.OWL.RdfBased.NominalCheckTests
   L4Factoidal.OWL.RdfBased.FirstOmissionTests
   L4Factoidal.OWL.RdfBased.FirstOmissionLiteralTests
@@ -541,6 +547,19 @@ grep $'^ROW\t' <<<"$rdf_plain" | cut -f2- |
   diff -u ../../docs/test-results/owl-rdf-plain.tsv -
 python3 -I ../../tools/owl-plain-audit.py
 python3 -I ../../tools/test-owl-plain-audit.py
+
+# Table 1 on the separate Functional Syntax inputs, with prefix diagnostics.
+if ! rdf_forward=$(lake env lean Harness/OwlRdfForwardReview.lean); then
+  printf '%s\n' "$rdf_forward" >&2
+  exit 1
+fi
+grep -v $'^ROW\t' <<<"$rdf_forward"
+grep $'^ROW\t' <<<"$rdf_forward" | cut -f2- |
+  diff -u ../../docs/test-results/owl-rdf-forward.tsv -
+python3 -I ../../tools/owl-forward-audit.py
+python3 -I ../../tools/owl-forward-audit.py --prefix-mode tolerant
+python3 -I ../../tools/test-owl-forward-audit.py
+python3 -I ../../tools/owl-rl-evidence-audit.py --forward --import-mode selected --prefix-mode tolerant
 
 # Deliberately separate results under substitute datatype meanings.
 if ! rdf_examples=$(lake env lean Harness/OwlRdfModelReview.lean); then

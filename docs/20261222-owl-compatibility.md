@@ -13,6 +13,7 @@ occur in several rows here. Counts must not be added across rows.
 | RDF-Based graph projections | 500/699 | 374/500 |
 | Also use the four exact RDF/XML proofs | 504/699 | 375/500 |
 | Also use reachable supplied documents for four import cases | 512/699 | 377/500 |
+| Also admit the five Functional Syntax proofs with tolerant prefixes | 517/699 | 382/500 |
 
 The experimental probe can match by failing to find a contradiction.
 The checked API leaves unsupported answers unknown. The proof reviews
@@ -156,6 +157,13 @@ graphs reachable from each root gives **512/699**, 32 disagreements
 and 155 unknowns. The Approved result stays at **377/500**. The
 single-document score remains separate.
 
+The [forward mapping](20261223-owl-forward-data.md) uses Functional
+Syntax on the 26 tasks for which it is the only normative input form.
+Five Approved inconsistencies follow on the structural readings. Each
+document repeats a reserved prefix. Keeping the strict prefix rule adds
+zero matches. Accepting coherent repetition gives **517/699**, including
+**382/500 Approved**, with 32 disagreements and 150 unknowns.
+
 The [disjoint data property comparison](20261223-owl-disjoint-data.md)
 uses the same three source names under Direct Semantics, RDF-Based
 Semantics and the published RL/RDF rules. All three force unequal
@@ -185,9 +193,10 @@ resources that denote the relevant complements.
 inconsistencies. For the 53 inconsistency tasks with parsed resource
 inputs, 51 match and two Proposed labels disagree with models. The
 [cardinality proofs](20261223-owl-cardinality-refutations.md) resolve
-50 further tasks with literals, including 45 Approved. The full
+50 further tasks with literals, including 45 Approved. For graph projections the
 inconsistency group has 15 unknowns. `New-Feature-Rational-002`
 has an unterminated enumeration and fourteen tasks lack normative RDF/XML.
+The separate tolerant comparison leaves ten inconsistency tasks unknown.
 
 All 130 positive matches now have a premise model in this
 replay, including all 98 Approved matches. All fifteen
@@ -334,8 +343,11 @@ The [RL rule theory and evidence audit](20261223-owl-rl-first-order.md)
 separate the 78 rule rows from the extended closure, including its
 comprehension assumptions. Four of the 126 RL-labelled tasks exclude
 RDF-Based Semantics. Of the 122 applicable tasks, the independent
-reviews support 101, disagree on five and leave 16 unresolved. The
-[per-task table](test-results/owl-rl-evidence.tsv) records the sources.
+[single-document reviews](test-results/owl-rl-evidence.tsv) support 103,
+disagree on seven and leave 12 unresolved. Following supplied imports
+gives 105 matches. The additional [Functional Syntax comparison](20261223-owl-forward-data.md)
+with tolerant prefixes gives 108 matches and seven unknowns, with seven
+disagreements. Among 98 Approved tasks 91 match and seven disagree.
 
 There are 1,253 explicit profile labels and one absent label. Between
 normative syntaxes the profile results agreed in 55 pairs, with five

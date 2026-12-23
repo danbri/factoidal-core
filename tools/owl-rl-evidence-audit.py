@@ -6,6 +6,8 @@ sample sizes and the number of matches by absence. It supplies no evidence
 for an individual answer. The default uses the three single-document
 reviews. An explicit import mode adds the audited premise comparisons,
 only on tasks where the single-document readers excluded imports.
+The separate --forward option uses strict prefix checks by default.
+Use --prefix-mode tolerant to admit coherent repetitions of built-in bindings.
 This measures fixture coverage, not completeness of the RL/RDF rules.
 """
 import argparse
@@ -18,7 +20,8 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
-IMPORTS = runpy.run_path(str(Path(__file__).with_name('owl-import-audit.py')))
+FORWARD = runpy.run_path(str(Path(__file__).with_name('owl-forward-audit.py')))
+IMPORTS = FORWARD['IMPORTS']
 PLAIN = IMPORTS['BASE']
 APPLICABILITY = runpy.run_path(str(Path(__file__).with_name('owl-applicability-audit.py')))
 CATALOGUE = PLAIN['CATALOGUE']
@@ -53,7 +56,8 @@ def inventory():
     return census, imports, eligibility, fields
 
 
-def evidence(census, imports, eligibility, rules, joint, plain, *, mode='single', tables=None):
+def evidence(census, imports, eligibility, rules, joint, plain, *, mode='single', tables=None, forward=None,
+             prefix_mode='strict'):
     """Join on case IRI and task only after validating the entire catalogue."""
     documents = PLAIN['reconcile'](census, imports, plain, rules, joint)
     if documents['errors']:
@@ -77,6 +81,7 @@ def evidence(census, imports, eligibility, rules, joint, plain, *, mode='single'
         exclusions = IMPORTS['excluded_tasks'](imports, joint)
         comparisons = IMPORTS['validated_rows'](exclusions, *tables)
 
+    mapped = FORWARD['validated_rows'](census, imports, forward) if forward is not None else {}
     left = index(combined['rules']['units'])
     right = index(combined['joint']['units'])
     missing = index(combined['rdfMissingModels'])
@@ -128,6 +133,11 @@ def evidence(census, imports, eligibility, rules, joint, plain, *, mode='single'
                 verdict = comparisons[key][mode]
                 row.update(outcome='match' if verdict == IMPORTS['EXPECTED'][task] else 'disagreement',
                            source=f'import:{mode}')
+            if key in mapped and mapped[key]['outcome'] == 'inconsistent':
+                if reader != 'no normative RDF/XML' or row['outcome'] != 'unknown':
+                    raise ValueError(f'Forward mapping overlaps earlier evidence for {key}')
+                if FORWARD['admits'](mapped[key], prefix_mode):
+                    row.update(outcome='match', source=f"forward:{mapped[key]['prefix']}")
     keys = {(u['iri'], u['type']) for u in rows}
     if len(keys) != len(rows) or len(keys) != census['catalogues'][SLICE]['units']:
         raise ValueError('RL task inventory mismatch')
@@ -143,6 +153,11 @@ def score(rows):
                 unknown=counts['unknown'], unpaired=counts['unpaired'], modelTasks=len(model),
                 jointlyModelled=sum(u['outcome'] == 'match' and
                                     (u['source'] == 'joint' or u['source'].startswith('import:')) for u in model))
+
+
+def forward_score(rows):
+    return dict(proved=sum(u['source'].startswith('forward:') for u in rows),
+                strictPrefixes=sum(u['source'] == 'forward:strict' for u in rows))
 
 
 def probe_lines(census, fields, rows):
@@ -244,6 +259,10 @@ def main():
     parser.add_argument('--rdf-joint-table', type=Path, default=PLAIN['JOINT'])
     parser.add_argument('--import-mode', choices=('single', *IMPORTS['MODES']), default='single',
                         help='Single documents, roots only, all supplied graphs or the reachable selection')
+    parser.add_argument('--forward', type=Path, nargs='?', const=FORWARD['TABLE'], metavar='TABLE',
+                        help='Include mapped Functional Syntax evidence')
+    parser.add_argument('--prefix-mode', choices=FORWARD['PREFIX_MODES'],
+                        help='Prefix policy for --forward (default strict)')
     parser.add_argument('--probe-log', type=Path,
                         help='Single native closure run on profile-RL.rdf (- for stdin)')
     parser.add_argument('--tsv', type=Path, nargs='?', const=Path('-'),
@@ -251,12 +270,16 @@ def main():
     parser.add_argument('--json', action='store_true')
     parser.add_argument('--strict', action='store_true', help='Require a paired match for every applicable task')
     args = parser.parse_args()
+    if args.prefix_mode and not args.forward:
+        parser.error('--prefix-mode requires --forward')
     if args.tsv == Path('-') and args.json:
         parser.error('Use a TSV file path with --json')
     try:
         census, imports, eligibility, fields = inventory()
         rows = evidence(census, imports, eligibility, *(p.read_text(encoding='utf-8') for p in
-                        (args.rdf_rule_table, args.rdf_joint_table, args.plain_table)), mode=args.import_mode)
+                        (args.rdf_rule_table, args.rdf_joint_table, args.plain_table)), mode=args.import_mode,
+                        forward=args.forward.read_text(encoding='utf-8') if args.forward else None,
+                        prefix_mode=args.prefix_mode or 'strict')
         if args.probe_log:
             log = sys.stdin.read() if args.probe_log == Path('-') else args.probe_log.read_text(encoding='utf-8')
             check_probe(census, fields, rows, log)
@@ -268,9 +291,13 @@ def main():
     except (ET.ParseError, OSError, ValueError, KeyError) as exc:
         print(f'ERROR  {exc}', file=sys.stderr)
         return 1
+    approved = [u for u in rows if u['status'] == 'Approved']
     report = dict(cases=census['catalogues'][SLICE]['cases'], taskCases=len({u['iri'] for u in rows}),
                   probeChecked=bool(args.probe_log), importMode=args.import_mode,
-                  all=score(rows), approved=score([u for u in rows if u['status'] == 'Approved']))
+                  all=score(rows), approved=score(approved))
+    if args.forward:
+        report['forward'] = dict(prefixMode=args.prefix_mode or 'strict', all=forward_score(rows),
+                                 approved=forward_score(approved))
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     elif args.tsv != Path('-'):
@@ -281,6 +308,10 @@ def main():
             print(f"{name}  {s['applicable']} RDF-Based applicable, {s['excluded']} excluded, "
                   f"{s['eligible']} reader-eligible, {s['matches']} matches ({s['exactOnly']} exact only), "
                   f"{s['disagreements']} disagreements, {s['unknown']} unknown, {s['unpaired']} unpaired")
+            if args.forward:
+                extra = report['forward'][name]
+                print(f"  Forward mapping adds {extra['proved']} in {report['forward']['prefixMode']} mode "
+                      f"({extra['strictPrefixes']} with strict prefixes)")
         a = report['approved']
         print(f"Approved RDF-Based consistency and negative tasks  {a['modelTasks']}, "
               f"{a['jointlyModelled']} independently modelled")

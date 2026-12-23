@@ -40,11 +40,16 @@ private def complete (xs : List Triple) : Bool :=
 
 -- More levels than in the example above. Verify the full chain
 -- down to the terminal literal, with the deepest triple read last.
-private def chain (s : Subject) : Nat → List Triple
-  | 0 => [⟨s, rdfsComment, .literal tagged⟩]
+private def chain (s : Subject) (depth : Nat) (rev : List Triple := []) : List Triple :=
+  match depth with
+  | 0 => (⟨s, rdfsComment, .literal tagged⟩ :: rev).reverse
   | n+1 =>
     let t : Triple := ⟨s, rdfsLabel, .iri j⟩
-    t :: (frameList owlAnnotation (toString n) t ++ chain (.bnode (toString n)) n)
+    let name := toString n
+    chain (.bnode name) n ((frameList owlAnnotation name t).reverse ++ t :: rev)
+
+#guard chain (.iri i) 1 ==
+  main :: (frameList owlAnnotation "0" main ++ [⟨.bnode "0", rdfsComment, .literal tagged⟩])
 
 private def follows : Nat → Annotation → Bool
   | 0, .mk [] p (.lit l) => p == rdfsComment && l == tagged

@@ -1047,6 +1047,11 @@ names = ["L4Factoidal.OWL.MappingSequence2004"]
 
 [[specification]]
 level = 1
+spec = "OWL 2 Mapping to RDF Graphs §2.1 Table 1, typed data assertions and restrictions"
+names = ["L4Factoidal.OWL.MappingForwardData"]
+
+[[specification]]
+level = 1
 spec = "OWL 2 Mapping to RDF Graphs §3 and Conformance §2, documents, imports and reverse mapping"
 names = [
   "L4Factoidal.OWL.MappingAnnotationProperties",
@@ -1125,6 +1130,7 @@ names = [
   "L4Factoidal.OWL.GlobalRestrictions",
   "L4Factoidal.OWL.GlobalRoles",
   "L4Factoidal.OWL.PrefixSpec",
+  "L4Factoidal.OWL.PrefixLaws",
   "L4Factoidal.OWL.StructuralArity",
   "L4Factoidal.OWL.StructuralConditions",
   "L4Factoidal.OWL.DataEnumerationDL",
@@ -1159,6 +1165,7 @@ names = [
   "L4Factoidal.OWL.RLPropertyTheory",
   "L4Factoidal.OWL.RLClassTheory",
   "L4Factoidal.OWL.RLConsequence",
+  "L4Factoidal.OWL.RLForwardData",
   "L4Factoidal.OWL.RLGraphTheory",
   "L4Factoidal.OWL.RLPullback",
   "L4Factoidal.OWL.RLEqualityPullback",
@@ -1209,6 +1216,9 @@ names = [
   "L4Factoidal.OWL.RdfBased.ConsistencyReduction",
   "L4Factoidal.OWL.RdfBased.ExistentialWitness",
   "L4Factoidal.OWL.RdfBased.JointRange",
+  "L4Factoidal.OWL.RdfBased.ForwardConsequences",
+  "L4Factoidal.OWL.RdfBased.ForwardConflict",
+  "L4Factoidal.OWL.RdfBased.JointValueClash",
   "L4Factoidal.OWL.RdfBased.NominalLaws",
   "L4Factoidal.OWL.RdfBased.EnumerationProperties",
   "L4Factoidal.OWL.RdfBased.NominalWitnesses",

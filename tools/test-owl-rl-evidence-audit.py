@@ -155,6 +155,37 @@ class RLEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'mislabelled'):
             self.replay(mode='selected', tables=(first, bad))
 
+    def test_forward_mapping_is_independent_of_import_selection(self):
+        table = audit['FORWARD']['TABLE'].read_text(encoding='utf-8')
+        for mode, matches, pending in [('single', 106, 2), ('selected', 108, 0)]:
+            with self.subTest(mode=mode):
+                baseline = self.replay(mode=mode)
+                self.assertEqual(self.replay(mode=mode, forward=table), baseline)
+                rows = self.replay(mode=mode, forward=table, prefix_mode='tolerant')
+                changes = [u for old, u in zip(baseline, rows) if old != u]
+                self.assertEqual({u['id'] for u in changes}, {'functionality-clash', 'string-integer-clash',
+                                                              'Plus and Minus Zero are Distinct'})
+                self.assertEqual({(u['type'], u['reader'], u['source'], u['outcome']) for u in changes},
+                                 {('InconsistencyTest', 'no normative RDF/XML', 'forward:tolerant', 'match')})
+                self.assertEqual(audit['score'](rows)['matches'], matches)
+                sample = [u for u in rows if u['approvedSample']]
+                self.assertEqual(audit['forward_score'](sample), dict(proved=3, strictPrefixes=0))
+                score = audit['score'](sample)
+                self.assertEqual(score['unknown'], pending)
+                self.assertEqual(score['matches'], 91 - pending)
+                self.assertEqual(score['disagreements'], 7)
+                self.assertEqual(score['eligible'], 93)
+                self.assertEqual(score['jointlyModelled'], 57 if mode == 'single' else 58)
+
+    def test_forward_identity_checked_before_slicing(self):
+        table = audit['FORWARD']['TABLE'].read_text(encoding='utf-8')
+        # This Approved task is outside the RL slice.
+        bad = change(table, 'inconsistent_datatypes', 'InconsistencyTest', status='Proposed')
+        with self.assertRaisesRegex(ValueError, 'metadata'):
+            self.replay(forward=bad, mode='selected')
+        with self.assertRaisesRegex(ValueError, 'header'):
+            self.replay(forward='')
+
     def test_overlap_gives_one_match(self):
         rows = self.replay(joint=change(self.inputs['joint'], 'chain2trans1', POSITIVE,
                                         outcome='joint', evidence='joint range'))

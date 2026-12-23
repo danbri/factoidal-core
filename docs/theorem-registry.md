@@ -3797,6 +3797,19 @@ they do not prove native file I/O, host obedience, installed interaction, audio
 output or frame cadence. The linked-engine and platform gates remain separately
 recorded in [the reconciliation PR](https://github.com/danbri/factoidal-core/pull/1437).
 
+## OWL data axioms and forward translation (Lean 4, 2026-12-23)
+
+| Theorem family | Reference | Result and scope |
+| --- | --- | --- |
+| [Prefix.binds_drop_standard and expands_drop_standard](../formal/lean4/L4Factoidal/OWL/PrefixLaws.lean) | OWL 2 Syntax §§2.4, 3.7 | Removing an identical built-in binding preserves expansion. Its original declaration still violates §3.7. |
+| [ForwardData.maps_congr](../formal/lean4/L4Factoidal/OWL/MappingForwardData.lean) | OWL 2 Mapping §2.1 Table 1 | In the supported data fragment equal sets of mapping rows give the same family of RDF 2004 graphs. |
+| [Forward.Conflict.inconsistent](../formal/lean4/L4Factoidal/OWL/RdfBased/ForwardConflict.lean) | OWL 2 RDF-Based Semantics §§4–5 | Each conflict rules out a model of every translation under the joint map. |
+| [ForwardCheck.document_sound](../formal/lean4/L4Factoidal/OWL/RdfBased/ForwardDocument.lean) | OWL 2 Conformance §2.2 | Given the reader result and stated IRI conditions a translation exists and all translations are valid graphs with no model. |
+| [RL.FO.Forward](../formal/lean4/L4Factoidal/OWL/RLForwardData.lean) | OWL 2 Profiles §4.3 | Functionality, range and complement clashes follow from the rules with the stated literal side conditions. |
+| [RL.FO.ForwardModel](../formal/lean4/L4Factoidal/OWL/RLForwardModel.lean) | OWL 2 Profiles Tables 3–9 | A rule model with an empty property satisfies the translated existential and universal example even with RDF axiomatic triples. |
+
+The [comparison](20261223-owl-forward-data.md) covers five structural premises.
+
 ## OWL disjoint data properties (Lean 4, 2026-12-23)
 
 | Theorem family | Reference | Result and scope |

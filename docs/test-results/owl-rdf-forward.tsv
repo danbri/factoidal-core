@@ -1,0 +1,27 @@
+id	type	status	outcome	evidence	iri
+Consistent Datatype restrictions with Different Types	ConsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Datatype-2Drestrictions-2Ddifferent-2Dtypes
+Consistent owl:real range with DataOneOf	ConsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Owlreal-2Dplus-2DoneOf
+consistent-dataproperty-disjointness	ConsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Consistent-2Ddataproperty-2Ddisjointness
+Consistent-dateTime	ConsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Consistent-2DdateTime
+consistent-integer-filler	ConsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Consistent-2Dinteger-2Dfiller
+Contradicting datatype Restrictions	InconsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Contradicting-2Ddatatype-2Drestrictions
+Contradicting-dateTime-restrictions	InconsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Contradicting-2DdateTime-2Drestrictions
+datatype-restriction-min-max-inconsistency	InconsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Datatype-2Drestriction-2Dmin-2Dmax-2Dinconsistency
+Different types in Datatype Restrictions and Complement	InconsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Different-2Dtypes-2Dplus-2Dcomplement
+functionality-clash	InconsistencyTest	Approved	inconsistent	functional values	http://owl.semanticweb.org/id/Functionality-2Dclash
+Inconsistent Byte Filler	InconsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Inconsistent-2Dbyte-2Dfiller
+Inconsistent Data Complement with the Restrictions	InconsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Datacomplement-2Dplus-2Drestrictions
+Inconsistent Disjoint Dataproperties	InconsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Inconsistent-2Ddisjoint-2Ddataproperties
+Inconsistent String Pattern with Disjoint Dataproperties	InconsistencyTest	Proposed	unknown	no proof	http://owl.semanticweb.org/id/Inconsistent-2Dpattern-2Ddisjointness
+inconsistent-integer-filler	InconsistencyTest	Approved	inconsistent	excluded class	http://owl.semanticweb.org/id/Inconsistent-2Dinteger-2Dfiller
+inconsistent_datatypes	InconsistencyTest	Approved	inconsistent	incompatible fillers	http://owl.semanticweb.org/id/Inconsistent_datatypes
+Minus Infinity is not in owl:real	InconsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Minus-2Dinf-2Dnot-2Dowlreal
+New-Feature-ObjectPropertyChain-BJP-002	ConsistencyTest	Proposed	unknown	no proof	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D002
+New-Feature-ObjectPropertyChain-BJP-002	PositiveEntailmentTest	Proposed	unknown	no proof	http://owl.semanticweb.org/id/New-2DFeature-2DObjectPropertyChain-2DBJP-2D002
+Plus and Minus Zero Integer	ConsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Plus-2Dand-2Dminus-2D0-2Dintegers
+Plus and Minus Zero are Distinct	InconsistencyTest	Approved	inconsistent	functional values	http://owl.semanticweb.org/id/Plus-2Dminus-2D0-2Dplus-2Ddisjointness
+Qualified-cardinality-boolean	ConsistencyTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Qualified-2Dcardinality-2Dboolean
+Qualified-cardinality-boolean	PositiveEntailmentTest	Approved	unknown	no proof	http://owl.semanticweb.org/id/Qualified-2Dcardinality-2Dboolean
+Qualified-cardinality-restricted-int	ConsistencyTest	Proposed	unknown	no proof	http://owl.semanticweb.org/id/Qualified-2Dcardinality-2Drestricted-2Dint
+Qualified-cardinality-restricted-int	PositiveEntailmentTest	Proposed	unknown	no proof	http://owl.semanticweb.org/id/Qualified-2Dcardinality-2Drestricted-2Dint
+string-integer-clash	InconsistencyTest	Approved	inconsistent	range conflict	http://owl.semanticweb.org/id/String-2Dinteger-2Dclash
