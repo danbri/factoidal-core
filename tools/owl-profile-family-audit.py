@@ -258,6 +258,7 @@ def reconcile(text, cases, required, family, direct, strict=False):
                 inputExcluded=len(excluded), excludedLabels=summary(excluded, 'reviewed'),
                 reviewed=summary(ordered, 'reviewed'), labelsReviewed=dict(reviewed),
                 approvedReviewed=summary([r for r in ordered if 'Approved' in r['status']], 'reviewed'),
+                extraReviewed=summary([r for r in ordered if 'Extracredit' in r['status']], 'reviewed'),
                 approved=summary([r for r in ordered if 'Approved' in r['status']]),
                 byLabel={label: {p: dict(Counter(r[p] for r in ordered if r['labels'][p] == label))
                                  for p in PROFILES} for label in ('in', 'out', 'unlabelled')},
@@ -308,9 +309,13 @@ def audit(text, strict=False, directory=CATALOGUE['DEFAULT']):
     logical = SCOPE['reconcile'](syntax['units'], text)
     if logical['errors']:
         return dict(errors=logical['errors'])
-    report['directWithHeaders'] = {
-        'all': direct_summary(logical['readings'], report['cases']),
-        'approved': direct_summary([r for r in logical['readings'] if r['status'] == 'Approved'], report['cases'])}
+    # §3.4 includes extra credit among WG approvals, while leaving
+    # the expectation of successful execution separate.
+    report['directWithHeaders'] = {'all': direct_summary(logical['readings'], report['cases'])}
+    for key, statuses in [('approved', {'Approved'}), ('extra', {'Extracredit'}),
+                          ('wgApproved', {'Approved', 'Extracredit'})]:
+        group = [r for r in logical['readings'] if r['status'] in statuses]
+        report['directWithHeaders'][key] = direct_summary(group, report['cases'])
     return report
 
 
@@ -354,7 +359,7 @@ def main():
             for key in ('tests', 'labels', 'all', 'approved', 'byLabel', 'inputs',
                         'prefixes', 'headerExcluded', 'withHeaders', 'labelsWithHeaders', 'obstructions',
                         'blockedTests', 'inputExcluded', 'excludedLabels',
-                        'reviewed', 'approvedReviewed', 'labelsReviewed', 'directWithHeaders'):
+                        'reviewed', 'approvedReviewed', 'extraReviewed', 'labelsReviewed', 'directWithHeaders'):
                 print(key, report[key])
         for error in report['errors']:
             print('ERROR  ' + error, file=sys.stderr)

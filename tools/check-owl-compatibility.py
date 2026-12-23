@@ -150,7 +150,7 @@ def summarise(out, census):
         'IN-SCOPE TOTAL [dl] status Approved, species DL, semantics DIRECT', ordinary, checked['approved']['total'])
     for tag, key in [('rdf-based', 'rdf'), ('rdf-based or balanced refutation', 'balanced')]:
         for scope, label, key_suffix in [('all', f'all.rdf [{tag}]', ''),
-                                         ('approved', f'IN-SCOPE all.rdf [{tag}] status Approved', '-approved')]:
+                                         ('approved', f'IN-SCOPE all.rdf [{tag}] status Approved, semantics RDF-BASED', '-approved')]:
             scores[key + key_suffix] = counts(logs['rdf'], label, rb, census['scopes']['RDF-BASED'][scope]['units'])
     for kind in ['fs-input', 'rdfxml-input']:
         scores[kind] = counts(logs['functional'], f'all.rdf [{kind}]', ordinary, 103)

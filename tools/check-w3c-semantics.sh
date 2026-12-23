@@ -133,6 +133,7 @@ targets=(
   L4Factoidal.OWL.JointAnnotationScopeTests
   L4Factoidal.OWL.JointFamilyTests
   L4Factoidal.OWL.JointIdentificationTests
+  L4Factoidal.OWL.TestApplicabilityTests
   L4Factoidal.OWL.JointProfileFailure
   L4Factoidal.OWL.MappingClassFailureTests
   L4Factoidal.OWL.MappingInverseFailureTests
@@ -441,6 +442,11 @@ lake env lean Harness/LangTagReview.lean
 
 echo "Checking RDF/XML property grammar projections and reader results"
 lake env lean Harness/RdfXmlPropertyReview.lean
+
+echo "Checking OWL applicability, approval status and alternative tests"
+lake env lean Harness/OwlApplicability.lean |
+  python3 -I ../../tools/owl-applicability-audit.py --log -
+python3 -I ../../tools/test-owl-applicability-audit.py
 
 # Separate partial decision procedure. Require its per-task floors,
 # complete enumeration and no incorrect definite answers.

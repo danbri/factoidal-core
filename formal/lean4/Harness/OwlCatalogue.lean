@@ -54,6 +54,8 @@ structure Case where
   types         : List String := []
   /-- Fragments of `test:semantics` (DIRECT / RDF-BASED). -/
   semantics     : List String := []
+  /-- Test IRIs, preserving the asserted direction of §3.2.4 links. -/
+  alternatives  : List String := []
   /-- Fragments of `test:normativeSyntax`. -/
   normSyntax    : List String := []
   premise       : Option String := none
@@ -110,6 +112,7 @@ def readCase (attrs : List Attribute) (kids : List Node) : Case := Id.run do
       | "type"                        => c := { c with types := c.types ++ [fragmentOf res] }
       | "identifier"                  => c := { c with id := directText k }
       | "semantics"                   => c := { c with semantics := c.semantics ++ [fragmentOf res] }
+      | "alternativeSemanticsTest"    => c := { c with alternatives := res :: c.alternatives }
       | "normativeSyntax"             => c := { c with normSyntax := c.normSyntax ++ [fragmentOf res] }
       | "rdfXmlPremiseOntology"       => c := { c with premise := some (directText k) }
       | "rdfXmlConclusionOntology"    => c := { c with conclusion := some (directText k) }
@@ -202,6 +205,7 @@ def readCatalog (path : System.FilePath) : IO (Option Catalog) := do
           exclusions := exclusions.eraseDups, types := c.types.eraseDups,
           species := c.species.eraseDups, semantics := c.semantics.eraseDups,
           status := c.status.eraseDups, profiles := c.profiles.eraseDups,
+          alternatives := c.alternatives.eraseDups,
           normSyntax := c.normSyntax.eraseDups, imports := c.imports.eraseDups}
       if cases.isEmpty then
         IO.eprintln s!"Empty catalogue {path}"
@@ -224,10 +228,15 @@ def parseDoc (what : String) (base : String) (text : String) : Except String Gra
   | .ok g    => .ok g
   | .error e => .error s!"parser: {what}: {e.msg} (at {e.pos})"
 
+/-- §3.2.8 gives status a functional property with four distinct values.
+An absent assertion or a conflict cannot select the Approved subset.
+An unknown spelling requires interpretation outside this export. -/
 def statusOf (c : Case) : String :=
-  match ["Approved", "Proposed", "Extracredit"].find? (fun b => c.status.contains b) with
-  | some b => b
-  | none   => "other"
+  match c.status.eraseDups with
+  | [] => "other"
+  | [s] => if ["Approved", "Proposed", "Rejected", "Extracredit"].contains s
+           then s else "unrecognised"
+  | _ => "conflict"
 
 namespace Checked
 open L4Factoidal.OWL.Conformance

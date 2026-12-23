@@ -68,6 +68,7 @@ class Identification(unittest.TestCase):
         self.assertFalse(r['errors'])
         self.assertEqual(r['labels'], {'agree': 2, 'unlabelled': 1})
         self.assertEqual(r['approved']['RL'], {'unlabelled': 1})
+        self.assertEqual(r['extraReviewed']['RL'], {})
         self.assertEqual(r['byLabel']['unlabelled']['RL'], {'certified': 1})
 
     def test_positive_and_negative_disagreements(self):

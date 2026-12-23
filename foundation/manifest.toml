@@ -1254,6 +1254,11 @@ names = [
 
 [[specification]]
 level = 1
+spec = "OWL 2 Conformance §§3.2.4, 3.2.8 and 3.4 (2009 and 2012)"
+names = ["L4Factoidal.OWL.TestApplicability"]
+
+[[specification]]
+level = 1
 spec = "OWL 2 Direct Semantics §§2.2–2.5 (2009 and 2012) and OWL 2 Conformance §§2–3 (2012)"
 names = [
   "L4Factoidal.OWL.ConformanceSpec",

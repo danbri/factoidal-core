@@ -1,5 +1,12 @@
 # OWL compatibility review, 22–23 December 2026
 
+The [applicability audit](20261223-owl-test-applicability.md) checks
+all 489 cases against both editions of OWL 2 Conformance. Throughout
+this review, Approved means the literal status. Including the separate
+Extracredit status brings the Working Group approved totals to 381
+Direct DL tasks and 531 RDF-Based tasks. Three missing alternative
+tests affect two cases. The formalised metadata still admits a model.
+
 The [whole profile review](20261223-owl-profile-families.md) checks
 all 675 normative inputs for the 418 identification cases.
 **1,175/1,253** explicit EL, QL and RL labels agree. **78 disagree**

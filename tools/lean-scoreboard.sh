@@ -648,11 +648,11 @@ owl_scope_rows() {
     tag="$(printf '%s\n' "$line" | sed -nE 's/^IN-SCOPE [^ ]+ \[([^]]*)\].*$/\1/p')"
     case "$tag" in
       rl-closure)
-        note="* in = status Approved and case annotated test:profile RL; out = Proposed, Extracredit and other statuses, and cases outside the RL profile (the closure is incomplete there by design); the units out stay counted in the rows above" ;;
+        note="* The subset requires status Approved, the RL label and RDF-BASED applicability. The rows above retain all units." ;;
       dl|rl-refute)
-        note="* in = status Approved, species DL, semantics DIRECT; out = Proposed, Extracredit and other statuses, and FULL-only cases (judged in the RDF-Based regime, issue 721); the units out stay counted in the rows above" ;;
+        note="* The subset requires status Approved, species DL and DIRECT applicability. The rows above retain all units." ;;
       rdf-based)
-        note="* in = status Approved; out = Proposed, Extracredit and other statuses; other = not-refuted, unsupported and local-override units (a not-refuted unit is never a pass); the units out stay counted in the rows above" ;;
+        note="* The subset requires status Approved and RDF-BASED applicability. Other includes not-refuted, unsupported and local-override units. The rows above retain all units." ;;
       *)
         note="* scope as printed in the log line" ;;
     esac
@@ -716,7 +716,7 @@ parse_owl_rdf_based() {
     "$bnote; pass = proved by the RDF-Based rules, or a balanced pair the DL path decided; other = not-refuted, unsupported and local-override units"
   row_sl "$CUR_AREA" "rdf-based or balanced refutation, Approved, in scope" \
     '^IN-SCOPE all\.rdf \[rdf-based or balanced refutation\] ' last \
-    "$bnote; in = status Approved; other = not-refuted, unsupported and local-override units"
+    "$bnote. The subset requires status Approved and RDF-BASED applicability. Other includes not-refuted, unsupported and local-override units."
   row_sl "$CUR_AREA" "balanced line: Approved species-DL units the rules did not prove" \
     '^BALANCED all\.rdf \[status Approved, species DL\]: [0-9]+ pass' last \
     "$bnote; the units are the PositiveEntailmentTest and InconsistencyTest failures of the rdf-based rows with status Approved and species DL (key result 3.2 of https://github.com/danbri/factoidal/issues/768); pass = balanced and decided by the DL path; other = not balanced (section 7.3, Definition (Balanced)) or balanced and not decided"

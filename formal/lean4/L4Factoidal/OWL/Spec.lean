@@ -266,6 +266,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   in the functional-style syntax separately from ontology membership.
   ProfileIdentification relates normative documents to profile claims.
 * ConformanceSpec separates checker obligations and test validity.
+* TestApplicability relates explicit alternative tests and status
+  assertions to open-world interpretations of the test vocabulary.
 * Conformance2004 gives the earlier syntax and consistency checker
   classes relative to OWL 1 syntax, interpretation and retrieval data.
   RdfCompatible2004 separates the additional Full and DL conditions,
@@ -480,6 +482,7 @@ import L4Factoidal.OWL.ProfileGroups
 import L4Factoidal.OWL.ProfileChains
 import L4Factoidal.OWL.ProfileIdentification
 import L4Factoidal.OWL.ConformanceSpec
+import L4Factoidal.OWL.TestApplicability
 import L4Factoidal.OWL.Conformance2004
 import L4Factoidal.OWL.RdfCompatible2004
 import L4Factoidal.OWL.ToolConformance

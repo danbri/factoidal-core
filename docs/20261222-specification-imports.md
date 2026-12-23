@@ -1,6 +1,9 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **345 independent modules**.
+The current inventory has **346 independent modules**.
+The [applicability specification](20261223-owl-test-applicability.md)
+relates signed assertions to models of the OWL test vocabulary.
+Its finite checker and test catalogue are separate clients.
 The [profile identification review](20261223-owl-profile-families.md)
 adds `ProfileReadings`, `ProfileInputFailure`, `MappingClassFailure`
 and `MappingInverseFailure`. These describe possible families for each
@@ -141,7 +144,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 509 registered modules, including 45 clients
+The source check reports 510 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

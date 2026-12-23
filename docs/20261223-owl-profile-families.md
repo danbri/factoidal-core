@@ -30,6 +30,10 @@ The single absent label is outside both totals.
 | RL | 393/417 | 24 | 342/355 | 13 |
 | Total | 1,175/1,253 | 78 | 1,021/1,065 | 44 |
 
+Approved here is the literal catalogue status. The
+[applicability audit](20261223-owl-test-applicability.md) gives the
+second count including all 57 extra credit labels.
+
 Of **675 inputs**, 492 have a selected reading. Of these, 483 meet the
 modelled DL family conditions and nine fail them. Each of the other
 183 RDF/XML inputs has independent evidence of a syntax or mapping

@@ -42,13 +42,10 @@ the tableau refuter. Default = the RL closure alone. `--rl-refute`
 (2026-09-04) = the RL closure with the refuter as a FALLBACK and no
 materialisation pass.
 
-The refutation fallback is NOT put inside the RL closure, and this is
-a decision, not an accident. The OWL 2 RL profile's guarantee is that
-its closure is a sound consequence operator, complete for the
-RL-restricted fragment. A tableau refutation of
-`premise union not-conclusion` is a different decision procedure with
-a different completeness claim. A single number that mixes them makes
-neither claim statable. So a run with the refuter on prints TWO score
+The RL/RDF closure and tableau refutation of
+`premise union not-conclusion` are separate procedures. Catalogue
+matches establish neither soundness nor completeness of either
+implementation. A run with the refuter on prints TWO score
 lines — `[closure alone]` and `[closure or refutation]` — and prints
 `DECIDED-BY-REFUTER` for every unit they disagree on, so the split is
 readable per unit and not only in a document.
@@ -157,9 +154,9 @@ BREAKDOWN lines (added 2026-10-10, reporting only; see
 `breakdownLines`). `<tag>` is `rl-closure`, `dl`, `rl-refute` or
 `rdf-based`; the counts use the grammar of the regime's own score line:
 
-    BY-STATUS <catalog> [<tag>] Approved|Proposed|Extracredit|other: N pass, ...
-    BY-SPECIES <catalog> [<tag>] DL|FULL-only: N pass, ...
-    BY-PROFILE <catalog> [rl-closure] RL|not-RL: N pass, ...
+    BY-STATUS <catalog> [<tag>] Approved|Proposed|Extracredit|Rejected|other|conflict|unrecognised: N pass, ...
+    BY-SPECIES <catalog> [<tag>] DL|FULL-only|none: N pass, ...
+    BY-PROFILE <catalog> [rl-closure] RL|not-RL|missing|conflict: N pass, ...
     IN-SCOPE <catalog> [<tag>] <scope>: N pass, ...
     FAILING-UNITS <catalog> [<tag>]: N (out of T)
       FAILING-UNIT <catalog> [<tag>] <id> [<TestType>]: status S, species P, in scope yes|no
@@ -551,14 +548,8 @@ def defaultRefuteBudget : Nat := 64
 
 /-! ## Regimes
 
-Three regimes ship from this one binary, and they are kept SEPARATE on
-purpose. The OWL 2 RL profile's guarantee is a statement about a
-CLOSURE: `RLClosure` is a sound consequence operator, and complete for
-the RL-restricted fragment. A tableau refutation of
-`premise union not-conclusion` is a DIFFERENT decision procedure with a
-different completeness claim. A single number that mixes the two makes
-neither claim statable, so every run that lets the refuter decide a
-unit reports TWO score lines: what the closure derived on its own, and
+Every run that lets the refuter decide a unit reports TWO score lines:
+what the closure derived on its own, and
 what closure-or-refutation together decided. -/
 
 /-- Which decision procedures a run may use. -/
@@ -571,8 +562,7 @@ structure Regime where
   refuter : Bool := false
   deriving DecidableEq, Repr
 
-/-- The RL closure alone: the default, and the number the OWL 2 RL
-profile's completeness claim is about. -/
+/-- The default probe runs the RL/RDF closure alone. -/
 def Regime.rl : Regime := {}
 
 /-- `--dl`: materialisation pass plus refuter. -/
@@ -634,7 +624,7 @@ def Measure.add (a b : Measure) : Measure :=
 CLOSURE ALONE reached, and the measurement delta. The two verdicts are
 equal in every regime the refuter is off in; where they differ, the
 difference is exactly what the refuter decided, and `runCatalog` scores
-both so a reader can tell the two claims apart. -/
+both so a reader can tell the two procedures apart. -/
 structure Verdict where
   regime  : Harness.Outcome
   closure : Harness.Outcome
@@ -1359,85 +1349,83 @@ def causeOf (reason : String) : String :=
 
 /-! ## Breakdown reporting (added 2026-10-10; REPORTING ONLY)
 
-No verdict, no count and no existing summary line depends on this
-section. It prints extra lines that SPLIT the units of a regime and a
-catalog by what the catalog says about each case, so that one score is
-readable per facet. Every line uses the score-line grammar of the line
+No verdict depends on this section. Extra lines split a regime's units
+by catalogue annotations. Every line uses the score-line grammar of the line
 it splits ("N pass, M fail, ... (out of T)"), and the lines of one
 facet add up to the catalog line.
 
-* `BY-STATUS`: `test:status` of the case (OWL 2 Conformance 3.2.8 and
-  section 4). Approved cases are the official test repository. A
-  Proposed case is a case the Working Group did not decide. An
-  Extracredit case is approved, and "there is no expectation that any
-  implementation will successfully run" it (section 4).
-* `BY-SPECIES`: DL when `test:species` names DL; FULL-only when it names
-  FULL and not DL (OWL 2 Conformance 3.2.5).
-* `BY-PROFILE` (RL closure regime only): the case is annotated
-  `test:profile RL`, or not (OWL 2 Conformance 3.2.6).
-* `IN-SCOPE`: the units inside the conformance claim of the regime
-  (`Scope`, below). A unit outside the claim stays counted in the
-  existing lines; the new line only adds a view (issue 721: the FULL-only
-  units are counted where they were).
+* `BY-STATUS` records `test:status` (OWL 2 Conformance §§3.2.8 and
+  3.4). Extracredit cases are approved by the Working Group but
+  carry a distinct status from Approved. There is no expectation that
+  an implementation will successfully run them.
+* `BY-SPECIES` records DL, FULL-only for an explicit DL exclusion with
+  a FULL assertion, or none if neither is established (§3.2.5).
+* `BY-PROFILE` (RL closure regime only) distinguishes both explicit
+  polarities, missing labels and conflicts (§3.2.6).
+* `IN-SCOPE`: a catalogue subset selected by status and explicit
+  applicability (§3.2.4), with additional filters below. All other
+  units stay in the run totals. These are fixture counts only.
 * `FAILING-UNITS` and `FAILING-UNIT`: every failing unit, with its
   status and species, so that no failure is hidden by a split.
 
-The facts are read from the catalog by `readCase`, in the same pass as
-every other field of `Case`. -/
+The catalogue reader combines the case's annotations with any explicit
+negative property assertions about that case. -/
 
 /-- The facts about one unit's case that the breakdown reads. -/
 structure UnitFacts where
   caseId    : String
   ty        : String
-  /-- Approved, Proposed, Extracredit, or other (Rejected or absent). -/
+  /-- Catalogue status or diagnostic bucket from `statusOf`. -/
   status    : String
-  /-- DL, FULL-only, or none (no `test:species`). -/
+  /-- DL, FULL-only, or none, based on unambiguous positives. -/
   species   : String
-  /-- `test:profile` names RL. -/
-  rlProfile : Bool
-  /-- `test:semantics` names DIRECT. -/
+  /-- Both polarities of the RL profile assertion. -/
+  rlProfile : L4Factoidal.OWL.Conformance.Annotation
+  /-- Unambiguous positive DIRECT applicability. -/
   direct    : Bool
+  /-- Unambiguous positive RDF-BASED applicability. -/
+  rdfBased  : Bool
 deriving Repr
 
 /-- The status buckets, in print order. -/
-def statusBuckets : List String := ["Approved", "Proposed", "Extracredit", "other"]
+def statusBuckets : List String :=
+  ["Approved", "Proposed", "Extracredit", "Rejected", "other", "conflict", "unrecognised"]
 
 def speciesOf (c : Case) : String :=
-  if c.species.contains "DL" then "DL"
-  else if c.species.contains "FULL" then "FULL-only"
+  if (c.facet "species" "DL").expected? == some true then "DL"
+  else if (c.facet "species" "DL").expected? == some false &&
+      (c.facet "species" "FULL").expected? == some true then "FULL-only"
   else "none"
 
 def UnitFacts.ofCase (c : Case) (ty : String) : UnitFacts :=
   { caseId := c.id, ty := ty, status := statusOf c, species := speciesOf c,
-    rlProfile := c.profiles.contains "RL", direct := c.semantics.contains "DIRECT" }
+    rlProfile := c.facet "profile" "RL",
+    direct := (c.facet "semantics" "DIRECT").expected? == some true,
+    rdfBased := (c.facet "semantics" "RDF-BASED").expected? == some true }
 
-/-- The conformance claim a regime makes, as a predicate on a unit. -/
+/-- Catalogue subsets used for reporting. These neither validate input
+documents nor establish checker conformance. -/
 inductive Scope where
-  /-- RL closure alone. The OWL 2 RL entailment checker is complete for
-  OWL 2 RL ontologies (OWL 2 Conformance 2.2.1); the cases annotated
-  `test:profile RL` are those (3.2.6). -/
+  /-- The RL/RDF closure on the RL-labelled subset of RDF-BASED cases.
+  The §2.2.1 RL checker accepts Full inputs. -/
   | rlProfile
-  /-- A regime with the refuter: the OWL 2 DL entailment checker under
-  the Direct Semantics. It takes OWL 2 DL documents (2.2.1, 3.2.5), and
-  a test applies to it when it names DIRECT (3.2.4). -/
+  /-- The refuter runs report the DL-labelled subset of DIRECT cases. -/
   | directDl
-  /-- The RDF-Based Semantics regime (issue 721): it judges OWL 2 Full
-  documents, which is every case, so only the status selects. -/
+  /-- RDF-BASED cases, including applicable FULL-only cases. -/
   | rdfBased
 deriving DecidableEq
 
 def Scope.inScope : Scope → UnitFacts → Bool
-  | .rlProfile, f => f.status == "Approved" && f.rlProfile
+  | .rlProfile, f => f.status == "Approved" && f.rlProfile == .positive && f.rdfBased
   | .directDl,  f => f.status == "Approved" && f.species == "DL" && f.direct
-  | .rdfBased,  f => f.status == "Approved"
+  | .rdfBased,  f => f.status == "Approved" && f.rdfBased
 
 def Scope.describe : Scope → String
-  | .rlProfile => "status Approved, case annotated test:profile RL"
+  | .rlProfile => "status Approved, case annotated test:profile RL, semantics RDF-BASED"
   | .directDl  => "status Approved, species DL, semantics DIRECT"
-  | .rdfBased  => "status Approved"
+  | .rdfBased  => "status Approved, semantics RDF-BASED"
 
-/-- The claim of a `runCatalog` regime: the refuter makes it the DL
-claim; the closure alone makes it the RL claim. -/
+/-- Select the reporting subset for a `runCatalog` regime. -/
 def scopeOfRegime (r : Regime) : Scope := if r.refuter then .directDl else .rlProfile
 
 /-- The tag in square brackets on the new lines. -/
@@ -1463,8 +1451,10 @@ def breakdownLines {ω σ : Type} (name tag : String) (scope : Scope)
     line s!"BY-SPECIES {name} [{tag}] {k}" (tally (fun f => f.species == k))
   let byProfile :=
     if scope == .rlProfile then
-      [line s!"BY-PROFILE {name} [{tag}] RL" (tally (fun f => f.rlProfile)),
-       line s!"BY-PROFILE {name} [{tag}] not-RL" (tally (fun f => !f.rlProfile))]
+      let labels : List (L4Factoidal.OWL.Conformance.Annotation × String) :=
+        [(.positive,"RL"), (.negative,"not-RL"), (.missing,"missing"), (.conflict,"conflict")]
+      labels.map fun (label,text) =>
+        line s!"BY-PROFILE {name} [{tag}] {text}" (tally (fun f => f.rlProfile == label))
     else []
   let inScope :=
     [line s!"IN-SCOPE {name} [{tag}] {scope.describe}" (tally scope.inScope)]
@@ -1483,35 +1473,24 @@ species {f.species}, in scope {if scope.inScope f then "yes" else "no"}{note}"
 
 /-- The sentences that say what the `IN-SCOPE` lines of a regime count.
 Printed once per run, after the totals. -/
-def scopeLines (tag : String) : Scope → List String
-  | .rlProfile =>
-      [s!"SCOPE [{tag}]: IN-SCOPE selects Approved units labelled RL. This is a fixture subset.",
-       s!"SCOPE [{tag}]: an OWL 2 RL checker takes Full inputs (§2.2.1). No completeness claim follows.",
-       s!"SCOPE [{tag}]: TOTAL adds overlapping catalogues. Use all.rdf for unique units."]
-  | .directDl =>
-      [s!"SCOPE [{tag}]: an IN-SCOPE line counts the units of cases with status Approved, species DL \
-and semantics DIRECT. The OWL 2 DL entailment checker takes OWL 2 DL documents \
-(OWL 2 Conformance 2.2.1, 3.2.4, 3.2.5).",
-       s!"SCOPE [{tag}]: a unit of a FULL-only case is judged in the RDF-Based regime \
-(https://github.com/danbri/factoidal/issues/721). It stays counted in the other lines of this run. \
-A Proposed or Extracredit unit is not inside the claim (OWL 2 Conformance 3.2.8, section 4).",
-       s!"SCOPE [{tag}]: a TOTAL line adds catalogs that overlap."]
-  | .rdfBased =>
-      [s!"SCOPE [{tag}]: an IN-SCOPE line counts the units with status Approved. Every case is an \
-OWL 2 Full document. A pass is a proved entailment or a proved inconsistency; a not-refuted unit \
-is never a pass."]
+def scopeLines (tag : String) (scope : Scope) : List String :=
+  let detail := match scope with
+    | .rlProfile => "An OWL 2 RL checker accepts Full inputs (§2.2.1). The RL label narrows this sample."
+    | .directDl => "FULL-only units stay in the run totals. DL and DIRECT are catalogue annotations."
+    | .rdfBased => "FULL-only units need RDF-BASED applicability too. A not-refuted unit never counts as a pass."
+  [s!"SCOPE [{tag}]: IN-SCOPE selects a catalogue subset ({scope.describe}). {detail}",
+   s!"SCOPE [{tag}]: Extracredit cases are approved with a distinct status and counted separately (§3.4).",
+   s!"SCOPE [{tag}]: No conformance claim follows. TOTAL can add overlapping catalogues. Use all.rdf for unique units."]
 
 /-! ### Guards for the reporting functions
 
 Positive and negative: a `Scope.inScope` that answers yes for every
 unit, a status or species bucket that is mis-assigned, or a split that
-drops or repeats a unit, fails the build. The six cases cover every
-branch: an Approved DL case that is RL, a Proposed FULL-only case, an
-Extracredit DL case, a case without status, an Approved FULL-only case,
-and an Approved DL case that is not DIRECT. -/
+drops or repeats a unit, fails the build. -/
 
 private def gCase (id : String) (st sp sem pr : List String) : Case :=
-  { id := id, status := st, species := sp, semantics := sem, profiles := pr }
+  { id := id, status := st, species := sp, semantics := sem, profiles := pr,
+    exclusions := if sp == ["FULL"] then [("species","DL")] else [] }
 
 private def gA : Case := gCase "a" ["Approved"] ["FULL", "DL"] ["DIRECT", "RDF-BASED"] ["RL"]
 private def gB : Case := gCase "b" ["Proposed"] ["FULL"] ["DIRECT", "RDF-BASED"] []
@@ -1533,23 +1512,50 @@ private def gLines (sc : Scope) (tag : String) : List String :=
     Harness.Score.line
 
 #guard [gA, gB, gC, gD].map statusOf == ["Approved", "Proposed", "Extracredit", "other"]
+#guard [gA, gB, gC, {gA with status := ["Rejected"]}, gD,
+        {gA with status := ["Approved", "Proposed"]}, {gA with status := ["Unknown"]}].map statusOf
+  == statusBuckets
 #guard [gA, gB, gD].map speciesOf == ["DL", "FULL-only", "FULL-only"]
 #guard speciesOf (gCase "z" [] [] [] []) == "none"
--- Direct Semantics claim: Approved, DL and DIRECT. Each of the five other
--- cases fails one condition.
+#guard speciesOf {gB with exclusions := []} == "none"
+#guard speciesOf {gA with exclusions := [("species","DL")]} == "none"
+#guard statusOf {gA with status := ["Approved","Approved"]} == "Approved"
+-- Direct Semantics subset requires Approved, DL and DIRECT.
 #guard [gA, gB, gC, gD, gE, gF].map (fun c => Scope.directDl.inScope (UnitFacts.ofCase c "ConsistencyTest"))
   == [true, false, false, false, false, false]
--- RL claim: Approved and annotated profile RL.
+-- RL/RDF subset also requires an RL annotation.
 #guard [gA, gB, gC, gD, gE, gF].map (fun c => Scope.rlProfile.inScope (UnitFacts.ofCase c "ConsistencyTest"))
   == [true, false, false, false, false, false]
--- RDF-Based claim: status Approved only.
+-- RDF-Based includes both DL and FULL-only cases with applicable semantics.
 #guard [gA, gB, gC, gD, gE, gF].map (fun c => Scope.rdfBased.inScope (UnitFacts.ofCase c "ConsistencyTest"))
   == [true, false, false, false, true, true]
+
+private def gScopes (c : Case) : List Bool :=
+  [Scope.directDl, .rdfBased, .rlProfile].map fun sc =>
+    sc.inScope (UnitFacts.ofCase c "PositiveEntailmentTest")
+
+-- A DIRECT-only positive entailment outside DL can enter the RDF-Based
+-- probe. Neither a FULL label nor silence makes RDF-BASED applicable.
+private def gDirectFull : Case := {gA with species := ["FULL"], semantics := ["DIRECT"]}
+#guard gScopes gDirectFull == [false, false, false]
+#guard gScopes {gDirectFull with exclusions := [("semantics", "RDF-BASED")]} == [false, false, false]
+#guard gScopes {gA with semantics := []} == [false, false, false]
+#guard gScopes {gA with exclusions := [("semantics", "RDF-BASED")]} == [true, false, false]
+#guard gScopes {gA with exclusions := [("semantics", "DIRECT")]} == [false, true, true]
+#guard gScopes {gA with exclusions := [("species", "DL")]} == [false, true, true]
+#guard gScopes {gA with exclusions := [("profile", "RL")]} == [true, true, false]
+#guard gScopes {gA with status := ["Extracredit"]} == [false, false, false]
+#guard gScopes {gA with status := ["Approved", "Rejected"]} == [false, false, false]
+#guard (gLines .rdfBased "rdf-based").getLast? ==
+  some "IN-SCOPE g.rdf [rdf-based] status Approved, semantics RDF-BASED: 2 pass, 1 fail, 0 skip, 0 unsupported (out of 3)"
 #guard gLines .directDl "dl" ==
   ["BY-STATUS g.rdf [dl] Approved: 2 pass, 1 fail, 0 skip, 0 unsupported (out of 3)",
    "BY-STATUS g.rdf [dl] Proposed: 0 pass, 1 fail, 0 skip, 0 unsupported (out of 1)",
    "BY-STATUS g.rdf [dl] Extracredit: 0 pass, 1 fail, 0 skip, 0 unsupported (out of 1)",
+   "BY-STATUS g.rdf [dl] Rejected: 0 pass, 0 fail, 0 skip, 0 unsupported (out of 0)",
    "BY-STATUS g.rdf [dl] other: 1 pass, 0 fail, 0 skip, 0 unsupported (out of 1)",
+   "BY-STATUS g.rdf [dl] conflict: 0 pass, 0 fail, 0 skip, 0 unsupported (out of 0)",
+   "BY-STATUS g.rdf [dl] unrecognised: 0 pass, 0 fail, 0 skip, 0 unsupported (out of 0)",
    "BY-SPECIES g.rdf [dl] DL: 1 pass, 2 fail, 0 skip, 0 unsupported (out of 3)",
    "BY-SPECIES g.rdf [dl] FULL-only: 2 pass, 1 fail, 0 skip, 0 unsupported (out of 3)",
    "IN-SCOPE g.rdf [dl] status Approved, species DL, semantics DIRECT: 1 pass, 0 fail, 0 skip, 0 unsupported (out of 1)"]
@@ -1557,14 +1563,19 @@ private def gLines (sc : Scope) (tag : String) : List String :=
   ["BY-STATUS g.rdf [rl-closure] Approved: 2 pass, 1 fail, 0 skip, 0 unsupported (out of 3)",
    "BY-STATUS g.rdf [rl-closure] Proposed: 0 pass, 1 fail, 0 skip, 0 unsupported (out of 1)",
    "BY-STATUS g.rdf [rl-closure] Extracredit: 0 pass, 1 fail, 0 skip, 0 unsupported (out of 1)",
+   "BY-STATUS g.rdf [rl-closure] Rejected: 0 pass, 0 fail, 0 skip, 0 unsupported (out of 0)",
    "BY-STATUS g.rdf [rl-closure] other: 1 pass, 0 fail, 0 skip, 0 unsupported (out of 1)",
+   "BY-STATUS g.rdf [rl-closure] conflict: 0 pass, 0 fail, 0 skip, 0 unsupported (out of 0)",
+   "BY-STATUS g.rdf [rl-closure] unrecognised: 0 pass, 0 fail, 0 skip, 0 unsupported (out of 0)",
    "BY-SPECIES g.rdf [rl-closure] DL: 1 pass, 2 fail, 0 skip, 0 unsupported (out of 3)",
    "BY-SPECIES g.rdf [rl-closure] FULL-only: 2 pass, 1 fail, 0 skip, 0 unsupported (out of 3)",
    "BY-PROFILE g.rdf [rl-closure] RL: 1 pass, 0 fail, 0 skip, 0 unsupported (out of 1)",
-   "BY-PROFILE g.rdf [rl-closure] not-RL: 2 pass, 3 fail, 0 skip, 0 unsupported (out of 5)",
-   "IN-SCOPE g.rdf [rl-closure] status Approved, case annotated test:profile RL: 1 pass, 0 fail, 0 skip, 0 unsupported (out of 1)"]
+   "BY-PROFILE g.rdf [rl-closure] not-RL: 0 pass, 0 fail, 0 skip, 0 unsupported (out of 0)",
+   "BY-PROFILE g.rdf [rl-closure] missing: 2 pass, 3 fail, 0 skip, 0 unsupported (out of 5)",
+   "BY-PROFILE g.rdf [rl-closure] conflict: 0 pass, 0 fail, 0 skip, 0 unsupported (out of 0)",
+   "IN-SCOPE g.rdf [rl-closure] status Approved, case annotated test:profile RL, semantics RDF-BASED: 1 pass, 0 fail, 0 skip, 0 unsupported (out of 1)"]
 -- The lines of one facet add up to the catalog: 6 units in each split.
-#guard (["Approved", "Proposed", "Extracredit", "other"].map fun b =>
+#guard (statusBuckets.map fun b =>
     (gUnits.filter (fun p => p.1.status == b)).length).foldl (· + ·) 0 == gUnits.length
 #guard (["DL", "FULL-only", "none"].map fun k =>
     (gUnits.filter (fun p => p.1.species == k)).length).foldl (· + ·) 0 == gUnits.length
@@ -1587,9 +1598,7 @@ structure CatalogResult where
   /-- The regime's score: what closure-or-refutation decided. -/
   score    : Harness.Score := {}
   /-- The score the CLOSURE alone reached on the same units. Equal to
-  `score` whenever the refuter is off. This is the number the OWL 2 RL
-  profile's completeness claim is about, and it is kept separate so
-  that claim stays statable. -/
+  `score` whenever the refuter is off. -/
   closureScore : Harness.Score := {}
   perType  : List (String × Harness.Score) := []
   perTypeClosure : List (String × Harness.Score) := []
@@ -1721,7 +1730,7 @@ def runCatalog (name : String) (cat : Catalog) (capMs : Nat) (rg : Regime) (rb :
   r := { r with wallMs := t1 - t0 }
   -- Score lines. With the refuter off the two are the same run and
   -- only one line is printed. With it on BOTH are printed, always in
-  -- this order and always labelled by the claim each supports.
+  -- this order and always labelled by procedure.
   for ty in testTypes do
     match r.perType.find? (fun p => p.1 == ty) with
     | some (_, s) => IO.println (Harness.Score.line s!"{name} {ty}" s)
@@ -1916,7 +1925,9 @@ of a derivation gives no semantic answer. The buckets are
 /-- Rounds of (rules, RL closure) after the first closure. -/
 def rbRounds : Nat := 3
 
-/-- Is the unit judged by the RDF-Based regime? -/
+/-- Historical execution selection. Additional DIRECT positive entailments
+outside DL remain in the probe totals. `Scope.rdfBased` independently
+requires positive RDF-BASED applicability for the catalogue subset. -/
 def inRdfBasedRegime (c : Case) (ty : String) : Bool :=
   c.semantics.contains "RDF-BASED" ||
   (ty == "PositiveEntailmentTest" && c.semantics.contains "DIRECT" &&

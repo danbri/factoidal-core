@@ -42,6 +42,7 @@ run_cmd do
     `L4Factoidal.OWL.RootedExtension,
     `L4Factoidal.OWL.AnonymousEditions,
     `L4Factoidal.OWL.GlobalEditions,
+    `L4Factoidal.OWL.TestApplicability,
     `L4Factoidal.OWL.ProfileReadings,
     `L4Factoidal.OWL.ProfileInputFailure,
     `L4Factoidal.OWL.MappingClassFailure,
