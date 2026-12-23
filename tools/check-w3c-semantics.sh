@@ -224,6 +224,8 @@ targets=(
   L4Factoidal.OWL.RdfBased.IntegerRangeCounterTests
   L4Factoidal.OWL.RdfBased.QualifiedComplementTests
   L4Factoidal.OWL.RdfBased.ImportExampleTests
+  L4Factoidal.OWL.RdfBased.ImportComparison
+  L4Factoidal.OWL.RdfBased.HierarchyModel
   L4Factoidal.OWL.CheckerContractTests
   L4Factoidal.OWL.SuccessorCheckTests
   L4Factoidal.OWL.FiniteVerificationTests
@@ -507,6 +509,17 @@ grep $'^ROW\t' <<<"$rdf_imports" | cut -f2- |
 awk -F '\t' '$5 == "import context" {print $1, $2, $3, $6}' \
   ../../docs/test-results/owl-rdf-joint-models.tsv |
   diff -u - <(awk -F '\t' 'NR > 1 {print $1, $2, $3, $6}' ../../docs/test-results/owl-rdf-imports.tsv)
+
+# Compare root, indiscriminate inclusion and following asserted links.
+if ! rdf_chains=$(lake env lean Harness/OwlImportChains.lean); then
+  printf '%s\n' "$rdf_chains" >&2
+  exit 1
+fi
+grep -v $'^ROW\t' <<<"$rdf_chains"
+grep $'^ROW\t' <<<"$rdf_chains" | cut -f2- |
+  diff -u ../../docs/test-results/owl-rdf-import-chains.tsv -
+python3 -I ../../tools/owl-import-audit.py
+python3 -I ../../tools/test-owl-import-audit.py
 
 # The XML-sensitive proof only applies to the recovered source statements.
 if ! rdf_plain=$(lake env lean Harness/OwlRdfPlainReview.lean); then

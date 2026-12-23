@@ -1,5 +1,25 @@
 # OWL compatibility review, 22–23 December 2026
 
+Full compatibility remains open. The same catalogue question can
+occur in several rows here. Counts must not be added across rows.
+
+| Question or check | Matches | Approved matches |
+| --- | ---: | ---: |
+| Experimental Direct DL probe | 410/411 | 350/350 |
+| Checked Direct DL API | 45/411 | 36/350 |
+| Direct answer evidence on every required syntax, with grammar assumptions | 390/411 | 338/350 |
+| Also require the modelled DL conditions and prefix checks | 339/411 | 301/350 |
+| RDF-Based graph projections | 495/699 | 371/500 |
+| Also use the four exact RDF/XML proofs | 499/699 | 372/500 |
+| Also use reachable supplied documents for four import cases | 507/699 | 374/500 |
+
+The experimental probe can match by failing to find a contradiction.
+The checked API leaves unsupported answers unknown. The proof reviews
+use the interpretation and reader assumptions described below.
+[The RL-labelled sample](20261223-owl-rl-first-order.md) also separates
+the native closure results from the first-order theory and the
+independent RDF-Based evidence.
+
 The [applicability audit](20261223-owl-test-applicability.md) checks
 all 489 cases against both editions of OWL 2 Conformance. Throughout
 this review, Approved means the literal status. Including the separate
@@ -130,6 +150,12 @@ two results with that explicit choice brings the total to **501/699**,
 including **374/500 Approved**. The comparison also separates a
 qualified maximum from a complement witness in `ObjectQCR-002`.
 
+The [import chain review](20261223-owl-import-chains.md) adds six
+Proposed tasks to that comparison. Including exactly the supplied
+graphs reachable from each root gives **507/699**, 30 disagreements
+and 162 unknowns. The Approved result stays at **374/500**. The
+single-document score remains separate.
+
 The [chain proofs](20261223-owl-property-chains.md) distinguish
 transitivity from closure under further steps of a second property.
 They cover both Direct editions, the RDF-Based conditions, the DL
@@ -152,7 +178,7 @@ inconsistency group has 15 unknowns. `New-Feature-Rational-002`
 has an unterminated enumeration and fourteen tasks lack normative RDF/XML.
 
 All 130 positive matches now have a premise model in this
-replay, including all 98 Approved matches. All eleven
+replay, including all 98 Approved matches. All twelve
 negative matches also have an independently checked model of the
 non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
 [nested collections](20261222-owl-collection-models.md), a
@@ -160,11 +186,12 @@ non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
 [two changes of string value](20261223-owl-rdf-distinct-models.md#keys-and-strings),
 a [key on a proper subclass](20261223-owl-key-semantics.md#two-interpretations-used-by-the-checkers),
 [two intersections with minima](20261223-owl-minimum-cardinality.md),
-a [nontransitive chain](20261223-owl-property-chains.md#interpretation-and-implementation)
+a [nontransitive chain](20261223-owl-property-chains.md#interpretation-and-implementation),
+an [integer range](20261223-owl-integer-range.md)
 and [subclasses of an exact restriction](20261223-owl-unit-models.md).
-The [strict RDF-Based audit of graph projections](20261223-owl-unit-models.md#verification)
-finds matching answers with all required model evidence for **494 of
-699 tasks**, including 370 of the 500 Approved tasks. It fails while
+The [strict RDF-Based audit of graph projections](20261223-owl-integer-range.md#results)
+finds matching answers with all required model evidence for **495 of
+699 tasks**, including 371 of the 500 Approved tasks. It fails while
 any obligation is outstanding. The separate review with substitute
 datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
@@ -252,7 +279,12 @@ a model. Across all 711 tasks, 79 of 131 results decided by refutation
 had checked certificates. The remaining 52 were unchecked. An earlier
 run linked directly from the compiled Lean objects matched 409/411 with
 a different pattern of budget hits. The [recorded native scores](test-results/owl-probe-20261222.json)
-come from Lake's executable.
+come from Lake's executable. A repeat on 23 December using the 2012
+edition and a 3,000 ms refutation budget reproduced both Direct DL
+scores and the 178 gaps. Across 711 tasks the experimental run matched
+697, disagreed on 13 and skipped one, with no closure budget hits.
+The checked API again returned 45 correct answers, no wrong answers
+and 366 unknowns on Direct DL.
 
 [WebOnt-description-logic-909](20261214-owl-direct-909.md) is the one
 Direct DL disagreement in both the recorded experimental run and the
@@ -350,9 +382,10 @@ probe=.lake/build/bin/l4owl-probe
 
 ## Current proof priorities
 
-* Classify the 40 RDF-Based tasks without evidence on parsed
+* Classify the 39 RDF-Based tasks without evidence on parsed
   resource inputs. There are 25 consistency, nine positive entailment
-  and six negative entailment tasks. Keep the 96 non-resource input diagnoses on graph projections,
+  and five negative entailment tasks. Keep the 96 non-resource input
+  diagnoses on graph projections,
   26 missing normative RDF/XML inputs, twelve import contexts and
   one premise parse failure separate.
 * Preserve RDF 2004 literal forms at the document boundary. The RDF

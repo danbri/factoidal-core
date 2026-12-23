@@ -26,6 +26,7 @@ Machine-readable results of older benchmark and server test runs:
 - [OWL 2 RDF-Based rule review](owl-rdf-rule-transfer.tsv) records each of the 699 tasks under the [parameterised interpretation conditions](../20261222-owl-rdf-rule-transfer.md).
 - [OWL 2 RDF-Based joint map review](owl-rdf-joint-models.tsv) records the 699 tasks using the [33-name map and its external parameters](../20261222-owl-rdf-expanded-model.md). Combining the joint map with rule evidence gives [495 matches, 30 disagreements and 174 unknowns](../20261223-owl-integer-range.md#results).
 - [Positive entailments on exact RDF/XML documents](owl-rdf-plain.tsv) records four additional proofs that rely on the original plain literal spelling. The review includes all 201 positive tasks.
+- [OWL 2 RDF-Based import chains](owl-rdf-import-chains.tsv) compares root, all supplied graphs and [reachable graphs](../20261223-owl-import-chains.md) on six further tasks.
 - [OWL 2 RDF-Based import comparison](owl-rdf-imports.tsv) covers the twelve import exclusions. [Document availability](../20261223-owl-imports-and-complements.md) changes one entailment answer.
 - [Independent RDF-Based evidence for RL-labelled tests](owl-rl-evidence.tsv) records all 126 reasoning tasks, including four that exclude RDF-Based Semantics. Each row distinguishes the rule, joint model and exact document evidence from the native closure score.
 - [Blocked Direct RDF/XML tasks](owl-direct-blocked.tsv) records each required role with a syntax or mapping obstruction.

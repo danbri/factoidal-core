@@ -57,7 +57,8 @@ claim of a verified RDF/XML parser.
 The [import comparison](test-results/owl-rdf-imports.tsv) covers the
 12 tasks excluded for import context by the [joint review](test-results/owl-rdf-joint-models.tsv).
 Two Approved tasks match the proved example. Ten have no answer from
-this comparison. The [main review](20261222-owl-compatibility.md)
+this comparison. The [import chain review](20261223-owl-import-chains.md)
+addresses six of these separately. The [main review](20261222-owl-compatibility.md)
 keeps all 12 out of its single-document readers. As a separate measure,
 combining the main evidence with either explicit selection gives the
 following counts. Each task is counted once.

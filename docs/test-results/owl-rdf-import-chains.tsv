@@ -1,0 +1,7 @@
+id	type	status	rootOnly	withSupport	selected	iri
+WebOnt-imports-001	PositiveEntailmentTest	Proposed	non-entailment	entailment	entailment	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D001
+WebOnt-imports-001	ConsistencyTest	Proposed	consistent	consistent	consistent	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D001
+WebOnt-imports-002	NegativeEntailmentTest	Proposed	non-entailment	entailment	non-entailment	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D002
+WebOnt-imports-002	ConsistencyTest	Proposed	consistent	consistent	consistent	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D002
+WebOnt-imports-003	PositiveEntailmentTest	Proposed	non-entailment	entailment	entailment	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D003
+WebOnt-imports-003	ConsistencyTest	Proposed	consistent	consistent	consistent	http://owl.semanticweb.org/id/TestCase-3AWebOnt-2Dimports-2D003

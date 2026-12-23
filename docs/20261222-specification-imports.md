@@ -1,6 +1,9 @@
 # Independent specifications and their clients, 22 December 2026
 
-The current inventory has **362 independent modules**.
+The current inventory has **364 independent modules**.
+[SuppliedGraphs and TypePaths](20261223-owl-import-chains.md)
+separate local document selection from ground type entailment.
+The countermodel for a restricted hierarchy is a separate client.
 [GraphCollections and QualifiedComplement](20261223-owl-imports-and-complements.md)
 distinguish availability of a document from an import statement, and
 class exclusion from the existence of a complement class. The proof
@@ -153,7 +156,7 @@ permitted by the semantic conditions. A particular assignment of
 names, a finite matrix of candidate relations, or a bound on proof
 search cannot restrict quantification over interpretations.
 
-The source check reports 526 registered modules, including 45 clients
+The source check reports 528 registered modules, including 45 clients
 and 119 legacy entries. The existing 59 import exceptions are outside
 the independent group. The Lean import check reads the actual module
 dependencies as a separate control.

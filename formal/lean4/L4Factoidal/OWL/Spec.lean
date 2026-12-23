@@ -202,6 +202,8 @@ Independent OWL 2 definitions, second edition (11 December 2012).
   from existence of a complement class. GraphCollections proves
   preservation of consistency and entailment under fresh merges and
   transfers subclass membership across available documents.
+  SuppliedGraphs defines an explicit choice of local premises.
+  TypePaths derives membership along arbitrary subclass paths.
   CardinalityConflict relates bounds on subproperties and proves
   when witnesses must coincide or must be distinct. InverseSingleton
   proves unboundedness for an inverse of a universal singleton value.
@@ -435,6 +437,8 @@ import L4Factoidal.OWL.RdfBased.NominalPair
 import L4Factoidal.OWL.RdfBased.ModalWitness
 import L4Factoidal.OWL.RdfBased.Rdf2004
 import L4Factoidal.OWL.RdfBased.GraphCollections
+import L4Factoidal.OWL.RdfBased.SuppliedGraphs
+import L4Factoidal.OWL.RdfBased.TypePaths
 import L4Factoidal.OWL.RdfBased.QualifiedComplement
 import L4Factoidal.OWL.RdfBased.DatatypeMaps
 import L4Factoidal.OWL.RdfBased.FacetConsequences
