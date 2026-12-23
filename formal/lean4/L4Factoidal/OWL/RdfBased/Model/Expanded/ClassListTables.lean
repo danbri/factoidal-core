@@ -1,7 +1,7 @@
 /-
 OWL 2 RDF-Based Semantics, Tables 5.4–5.6 and 5.8–5.15.
 The model has cells for homogeneous and mixed class lists, property
-chains and enumerations of a single individual. Each proof ranges over
+chains, repeated individuals and distinct individuals. Each proof ranges over
 all readings, including those that fail an operand typing condition.
 -/
 import L4Factoidal.OWL.RdfBased.Model.Expanded.ClassListEnumeration
@@ -74,6 +74,7 @@ private theorem noData {s : U M} {xs : List (U M)} (read : SeqIs J s xs)
   | emptyCell => exact b ((classOf lit d _).mp (types _ List.mem_cons_self))
   | mixed => exact t ((classOf lit d _).mp (types _ List.mem_cons_self))
   | property _ rep _ => exact p ((classOf lit d _).mp (types _ rep.member))
+  | distinct _ last _ _ _ => exact n ((classOf lit d _).mp (types _ last))
   | individual _ rep _ => exact n ((classOf lit d _).mp (types _ rep.member))
 
 theorem noInstances (x : U M) : ¬ icext J x (cls 5) := ((empty lit _).mp rfl).2 x
@@ -95,6 +96,9 @@ theorem boolean : BooleanTables J where
       simpa +decide [Cell,clsNotNil,typed lit,typedEmpty lit,noInstances lit] using empty lit z
     | property h rep _ =>
       rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell,rep.all,notClassTop lit]
+    | distinct h last _ _ _ =>
+      apply iff_of_false _ (fun a => notClassNil lit (a.2.1 _ last))
+      rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell]
     | individual h rep _ =>
       rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell,rep.all,notClassNil lit]
   datatypeIntersection _ _ _ read ne types _ :=
@@ -114,6 +118,9 @@ theorem boolean : BooleanTables J where
       simpa +decide [clsNotNil,clsEq,typed lit,typedEmpty lit,universal lit] using full lit z
     | property h rep _ =>
       rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell,rep.all,notClassTop lit]
+    | distinct h last _ _ _ =>
+      apply iff_of_false _ (fun a => notClassNil lit (a.2.1 _ last))
+      rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell]
     | individual h rep _ =>
       rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil,Cell,rep.all,notClassNil lit]
   datatypeUnion _ _ _ read ne types _ :=

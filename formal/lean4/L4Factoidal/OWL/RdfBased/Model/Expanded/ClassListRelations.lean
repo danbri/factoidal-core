@@ -38,7 +38,8 @@ private theorem propGroup (s : U M) : Group lit 1 s ↔ s = nil ∨ s = cls 7 :=
   · exact fun h => ⟨prop 24,isProperty lit 24,(members lit _ _).mpr (.inl ⟨rfl,h⟩)⟩
 
 private theorem anyGroup (s : U M) :
-    Group lit 4 s ↔ (s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3) ∨ s = cls 7 ∨ s = cls 2 := by
+    Group lit 4 s ↔ (s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3) ∨
+      s = cls 7 ∨ s = cls 2 ∨ s = cls 4 ∨ s = cls 5 ∨ s = cls 8 := by
   constructor
   · rintro ⟨z,_,edge⟩
     rcases (members lit _ _).mp edge with ⟨_,h | h⟩ | ⟨_,h⟩ | ⟨_,h⟩
@@ -58,12 +59,15 @@ private theorem distinct (s : U M) (xs : List (U M)) (read : SeqIs J s xs) :
   | nilList => simp
   | universalCell cell rep last =>
     simp only [cell.ne_nil,cell.ne_singleton,cell.ne_low 3 (by decide),
-      cell.ne_low 7 (by decide),cell.ne_low 2 (by decide),false_or,or_false,rep.single,last]
+      cell.ne_low 7 (by decide),cell.ne_low 2 (by decide),cell.ne_low 4 (by decide),
+      cell.ne_low 5 (by decide),cell.ne_low 8 (by decide),false_or,or_false,rep.single,last]
   | emptyCell => simp
   | mixed => simp +decide [clsEq]
   | property h rep last =>
     rw [rep.single,last]
     rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+  | distinct h _ _ apart _ =>
+    exact iff_of_true (.inr (.inr (.inr h))) apart
   | individual h rep last =>
     rw [rep.single,last]
     rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
@@ -96,6 +100,9 @@ private theorem classesGroupIff (s : U M) (xs : List (U M)) (read : SeqIs J s xs
   | property h rep _ =>
     apply iff_of_false _ (fun a => notClassTop lit (a.1 _ rep.member))
     rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+  | distinct h last _ _ _ =>
+    apply iff_of_false _ (fun a => notClassNil lit (a.1 _ last))
+    rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
   | individual h rep _ =>
     apply iff_of_false _ (fun a => notClassNil lit (a.1 _ rep.member))
     rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
@@ -117,6 +124,9 @@ private theorem propertiesGroupIff (s : U M) (xs : List (U M)) (read : SeqIs J s
   | property h rep last =>
     have ne : s ≠ nil := by rcases h with rfl | rfl <;> exact clsNotNil _
     rw [or_iff_right ne,PropertyList.disjoint lit rep,last]
+  | distinct h last _ _ _ =>
+    apply iff_of_false _ (fun a => notPropertyNil lit (a.1 _ last))
+    rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
   | individual h rep _ =>
     apply iff_of_false _ (fun a => notPropertyNil lit (a.1 _ rep.member))
     rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
@@ -152,6 +162,9 @@ private theorem relational (h : RelationTables I) : RelationTables J where
     | property h rep _ =>
       apply iff_of_false _ (fun a => notClassTop lit (a.2.1.1 _ rep.member))
       rcases h with rfl | rfl <;> simp +decide [clsEq,clsNotNil]
+    | distinct h last _ _ _ =>
+      apply iff_of_false _ (fun a => notClassNil lit (a.2.1.1 _ last))
+      rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
     | individual h rep _ =>
       apply iff_of_false _ (fun a => notClassNil lit (a.2.1.1 _ rep.member))
       rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
@@ -179,6 +192,9 @@ private theorem chainCases (s : U M) (ps : List (U M)) (read : SeqIs J s ps) :
   | mixed =>
     exact .inr (.inr ⟨by simp +decide [clsEq,clsNotNil],
       fun k => notProperty lit 4 (k _ List.mem_cons_self)⟩)
+  | distinct h last _ _ _ =>
+    refine .inr (.inr ⟨?_,fun k => notPropertyNil lit (k _ last)⟩)
+    rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]
   | individual h rep _ =>
     refine .inr (.inr ⟨?_,fun k => notPropertyNil lit (k _ rep.member)⟩)
     rcases h with rfl | rfl | rfl <;> simp +decide [clsEq,clsNotNil]

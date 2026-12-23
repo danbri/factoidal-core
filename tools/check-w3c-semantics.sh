@@ -288,6 +288,7 @@ targets=(
   L4Factoidal.OWL.RdfBased.ResourceClashTests
   L4Factoidal.OWL.RdfBased.ResourceLawTests
   L4Factoidal.OWL.RdfBased.WitnessCheckTests
+  L4Factoidal.OWL.RdfBased.DerivedWitnessTests
   L4Factoidal.OWL.RdfBased.DataClashCheckTests
   L4Factoidal.OWL.RdfBased.ChainCheckTests
   L4Factoidal.OWL.RdfBased.BooleanCheckTests
@@ -330,6 +331,9 @@ targets=(
   L4Factoidal.OWL.RdfBased.MixedListCheckTests
   L4Factoidal.OWL.RdfBased.EnumerationListCheckTests
   L4Factoidal.OWL.RdfBased.EnumerationCardinalityTests
+  L4Factoidal.OWL.RdfBased.DistinctListCheckTests
+  L4Factoidal.OWL.RdfBased.KeyListCheckTests
+  L4Factoidal.OWL.RdfBased.LiteralAliasCheckTests
   L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
   L4Factoidal.OWL.RdfBased.OpenListCheckTests
   L4Factoidal.OWL.RdfBased.MaximumCheckTests

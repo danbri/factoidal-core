@@ -38,6 +38,9 @@ singleton = ix["T"]  # a one-element list containing owl:Nothing
 mixed = ix["IDC"]  # owl:Thing followed by owl:Nothing
 props = {31, 32}  # one or two copies of owl:topObjectProperty
 individuals = {25, 26, 27}  # one to three copies of rdf:nil
+# A four-entry list ends with the existing singleton [nil] at 27.
+# Its first three cells denote Thing, Nothing and the singleton class.
+distinct = {29: 30, 30: 26, 33: 29}
 IC = set(range(25, 45))
 LV = set(range(46, 55))
 nil = 45
@@ -121,13 +124,15 @@ def update(e, c):
         "key": pairs({a for a in IC if len(c[a]) <= 1}, props | {nil}),
         "empty": set(),
         "first": pairs(cells | {mixed}, atoms("Thing")) | {(singleton, 30)}
-                 | pairs(props, atoms("all")) | pairs(individuals, {nil}),
+                 | pairs(props, atoms("all")) | pairs(individuals, {nil}) | set(distinct.items()),
         "rest": {(i, i + 1) for i in cells if i < 39} | {(39, nil), (singleton, nil)}
-                | {(mixed, singleton), (31, 32), (32, nil), (25, 26), (26, 27), (27, nil)},
+                | {(mixed, singleton), (31, 32), (32, nil), (25, 26), (26, 27), (27, nil)}
+                | {(29, 30), (30, 33), (33, 27)},
         "listInter": pairs(atoms("Thing"), cells | {nil}) | {(30, singleton), (30, mixed)},
         "listUnion": pairs(atoms("Thing"), cells | {mixed}) | {(30, nil), (30, singleton)},
         "listDisUnion": {(30, nil), (29, 39), (30, singleton), (29, mixed)},
-        "listMembers": pairs({29}, {nil, 39, singleton, mixed}) | {(24, nil), (24, 32), (nil, 27)},
+        "listMembers": pairs({29}, {nil, 39, singleton, mixed}) | {(24, nil), (24, 32), (nil, 27)}
+                       | pairs({nil}, distinct),
         **links(set()),
     }
     return ({ix[n]: v for n, v in edges.items()}, {ix[n]: v for n, v in members.items()})

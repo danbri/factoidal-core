@@ -37,26 +37,27 @@ The [language-tag and string proofs](20261222-owl-language-tags.md)
 separate the OWL production, the RDF well-formedness check and the
 application option to reject unregistered subtags.
 
-The [RDF-Based review](20261223-owl-rdf-enumerated-union.md) matches
-**390 of 699 tasks**. Twenty positive entailment expectations have
+The [RDF-Based review](20261223-owl-rdf-distinct-models.md) matches
+**398 of 699 tasks**. Twenty positive entailment expectations have
 countermodels under the formalised conditions. Two expected
-inconsistencies have models. The other 287 tasks are unresolved.
-Of 500 Approved tasks, 280 match, twelve disagree and 208 are unresolved.
+inconsistencies have models. The other 279 tasks are unresolved.
+Of 500 Approved tasks, 282 match, twelve disagree and 206 are unresolved.
 The [rules](20261222-owl-rdf-consequences.md) supply 119 entailments
 and 30 inconsistencies. The [joint map](20261222-owl-rdf-expanded-model.md)
-adds 215 consistencies, six negative entailments, nine inconsistencies
+adds 221 consistencies, eight negative entailments, nine inconsistencies
 and eleven positive entailments. Its parameters include external
 standards for XML, strings and IRIs.
 
-Of 130 positive matches, 119 also have a premise model in this
-replay, including 91 of the 98 Approved matches. Four of six
+Of 130 positive matches, 124 also have a premise model in this
+replay, including 92 of the 98 Approved matches. Six of eight
 negative matches also have an independently checked model of the
 non-conclusion. They cover [class identity](20261222-owl-rdf-premise-models.md),
 [nested collections](20261222-owl-collection-models.md), a
-[rest cycle](20261223-owl-rdf-list-edges.md) and a mixed class pair.
-The [strict RDF-Based audit](20261223-owl-rdf-enumerated-union.md#reproducing-the-review)
-finds matching answers with all required model evidence for **377 of
-699 tasks**, including 272 of the 500 Approved tasks. It fails while
+[rest cycle](20261223-owl-rdf-list-edges.md), a mixed class pair and
+[two changes of string value](20261223-owl-rdf-distinct-models.md#keys-and-strings).
+The [strict RDF-Based audit](20261223-owl-rdf-distinct-models.md#verification)
+finds matching answers with all required model evidence for **390 of
+699 tasks**, including 275 of the 500 Approved tasks. It fails while
 any obligation is outstanding. The separate review with substitute
 datatype meanings contributes no credit.
 Direct and RDF-Based tasks overlap and use different semantics.
@@ -226,6 +227,24 @@ probe=.lake/build/bin/l4owl-probe
 "$probe" --cap-ms 300000 --rdf-based --refute-ms 3000 --case WebOnt-miscellaneous-001 \
   --case WebOnt-miscellaneous-002 --case WebOnt-miscellaneous-011 all.rdf
 ```
+
+## Current proof priorities
+
+* Of the 398 RDF-Based matches, [eight still need a model](20261223-owl-rdf-distinct-models.md#results).
+  Three involve nonempty datatype properties. A useful next witness
+  is an inverse-functional property whose range lies in the literal
+  value space. Check its key and subproperty conditions throughout
+  the expanded interpretation.
+* Preserve RDF 2004 literal forms at the document boundary. The RDF
+  1.1 projection can collapse plain and typed spellings. A theorem for
+  one recovered reading cannot justify a result for every preimage.
+* Keep the 22 RDF-Based disagreements and the Direct DL disagreement
+  visible while reviewing the document readings and semantic
+  assumptions. Additional comprehension, datatype laws and different
+  mappings belong in separate comparisons.
+* Track edition, profile, input syntax and implementation capability
+  separately. A theorem for a class expression does not certify an
+  ontology as DL or establish that a reasoner implements a profile.
 
 ## Priorities from the earlier review
 

@@ -44,16 +44,15 @@ and a witness proves consistency. With a goal they prove entailment
 and non-entailment respectively. -/
 inductive Evidence
   | derivation (method : String) (projected : Bool := false)
-  | collection (method : String) (countermodel : Bool := false)
+  | collection (method : String) (countermodel : Bool := false) (projected : Bool := false)
   | witness (method : String) (projected : Bool := false)
   deriving DecidableEq
 
 def Evidence.method : Evidence → String
-  | .derivation s _ | .witness s _ | .collection s _ => s
+  | .derivation s _ | .witness s _ | .collection s _ _ => s
 
 def Evidence.projected : Evidence → Bool
-  | .derivation _ b | .witness _ b => b
-  | .collection .. => false
+  | .derivation _ b | .witness _ b | .collection _ _ b => b
 
 def Evidence.isWitness : Evidence → Bool
   | .witness .. | .collection .. => true
@@ -121,7 +120,7 @@ def replay (scope : Scope)
       -- Only the collection interpretations witness premises with
       -- rdf:first. The other model paths still require its absence.
       match evidence with
-      | .collection counterLabel countermodel =>
+      | .collection counterLabel countermodel _ =>
         let edge := xs.any fun t => t.p == L4Factoidal.RDFS.rdfFirst || t.p == L4Factoidal.RDFS.rdfRest
         unless scope == .jointMap && goal.isSome == countermodel && edge do
           throw (IO.userError s!"Wrong collection witness scope for {c.id} ({counterLabel})")
@@ -152,7 +151,7 @@ def replay (scope : Scope)
   let expected := match scope with
     | .rules => bad == 0 && count ≥ 149
     | .exampleMap => bad == 4 && count == 76
-    | .jointMap => bad == 22 && count == 241
+    | .jointMap => bad == 22 && count == 249
   unless total == 699 && expected do
     throw (IO.userError "Review the RDF-Based catalogue and recorded evidence")
 

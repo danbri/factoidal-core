@@ -120,12 +120,13 @@ theorem members (z s : U M) :
     (J).iext ((J).iIri owlMembers) z s ↔
       (z = prop 24 ∧ (s = nil ∨ s = cls 7)) ∨
       (z = cls 4 ∧ (s = nil ∨ s = cls 14 ∨ s = cls 15 ∨ s = cls 3)) ∨
-      (z = nil ∧ s = cls 2) := by
+      (z = nil ∧ (s = cls 2 ∨ s = cls 4 ∨ s = cls 5 ∨ s = cls 8)) := by
   change (I).iext (prop 30) z s ↔ _
   rw [prop_edge,ordinary (by decide),members_mask,fixed z (pp 24) (by decide),
       fixed z (cc 4) (by decide),fixed z 45 (by decide),fixed s 45 (by decide),
       fixed s (cc 7) (by decide),fixed s (cc 14) (by decide),fixed s (cc 15) (by decide),
-      fixed s (cc 3) (by decide),fixed s (cc 2) (by decide)]
+      fixed s (cc 3) (by decide),fixed s (cc 2) (by decide),fixed s (cc 4) (by decide),
+      fixed s (cc 5) (by decide),fixed s (cc 8) (by decide)]
   rfl
 
 inductive CellReading : U M → List (U M) → Prop where
@@ -138,6 +139,8 @@ inductive CellReading : U M → List (U M) → Prop where
       (last : xs = [prop 13] ↔ s = cls 7) : CellReading s xs
   | individual {s xs} (h : s = cls 0 ∨ s = cls 1 ∨ s = cls 2) (rep : Repeats nil xs)
       (last : xs = [nil] ↔ s = cls 2) : CellReading s xs
+  | distinct {s xs} (h : s = cls 4 ∨ s = cls 5 ∨ s = cls 8) (last : nil ∈ xs)
+      (full : cls 4 ∈ xs) (apart : xs.Nodup) (outside : cls 0 ∉ xs) : CellReading s xs
 
 /-- Even an arbitrary reading of a cell in this interpretation must
 follow its represented entries. The distinctness of the relevant
@@ -193,9 +196,10 @@ theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) : CellReadin
   generalize tag s = i at eq entries h
   subst s xs
   have cover : ∀ i : Point, i = 45 ∨ contents i ≠ [] → i = 45 ∨ position i ∨
-      i = cc 15 ∨ i = cc 3 ∨ (i = cc 6 ∨ i = cc 7) ∨ (i = cc 0 ∨ i = cc 1 ∨ i = cc 2) := by
+      i = cc 15 ∨ i = cc 3 ∨ (i = cc 6 ∨ i = cc 7) ∨ (i = cc 0 ∨ i = cc 1 ∨ i = cc 2) ∨
+      (i = cc 4 ∨ i = cc 5 ∨ i = cc 8) := by
     decide +kernel
-  rcases cover i h with rfl | cell | rfl | rfl | p | n
+  rcases cover i h with rfl | cell | rfl | rfl | p | n | d
   · exact .nilList
   · have cert : ∀ j, position j → Repeats (cc 4) (contents j) ∧
         (contents j = [cc 4] ↔ j = cc 14) := by unfold Repeats; decide +kernel
@@ -211,6 +215,14 @@ theorem sequences {s : U M} {xs : List (U M)} (read : SeqIs J s xs) : CellReadin
         (contents j = [45] ↔ j = cc 2) := by unfold Repeats; decide +kernel
     have l := lift_rep (M := M) (cert _ n)
     exact .individual (n.imp (congrArg U.base) (Or.imp (congrArg U.base) (congrArg U.base))) l.1 l.2
+  · have cert : ∀ j : Point, (j = cc 4 ∨ j = cc 5 ∨ j = cc 8) →
+        45 ∈ contents j ∧ cc 4 ∈ contents j ∧ (contents j).Nodup ∧ cc 0 ∉ contents j := by
+      decide +kernel
+    obtain ⟨hn,hf,ha,ho⟩ := cert _ d
+    refine .distinct (d.imp (congrArg U.base) (Or.imp (congrArg U.base) (congrArg U.base)))
+      (List.mem_map_of_mem hn) (List.mem_map_of_mem hf) ?_ ?_
+    · exact List.pairwise_map.mpr (List.Pairwise.imp (fun ne e => ne (U.base.inj e)) ha)
+    · simpa [cls] using ho
 
 #print axioms readContents
 #print axioms sequences

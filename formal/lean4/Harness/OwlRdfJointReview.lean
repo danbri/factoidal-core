@@ -6,6 +6,8 @@ The parser and the execution of the replays remain implementation steps.
 -/
 import Harness.OwlRdfReplay
 import L4Factoidal.OWL.RdfBased.ResourceModels
+import L4Factoidal.OWL.RdfBased.KeyListModel
+import L4Factoidal.OWL.RdfBased.LiteralAliasCheck
 import L4Factoidal.OWL.RdfBased.EnumerationListCounter
 import L4Factoidal.OWL.RdfBased.DistinctClasses
 import L4Factoidal.OWL.RdfBased.DisjointComplement
@@ -33,6 +35,7 @@ private def label : ResourceModels.Method → String
   | .propertyList => "joint property list model"
   | .mixedList => "joint mixed list model"
   | .enumerationList => "joint enumeration list model"
+  | .distinctList => "joint distinct list model"
   | .ontology => "joint ontology links model"
 
 /-- Each method has separate soundness and set invariance theorems.
@@ -57,7 +60,9 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
       if DistinctMaximum.clash xs then return .derivation "joint distinct fillers" true
       if InverseMaximumCheck.clash xs then return .derivation "joint inverse maximum" true
       if DataClashCheck.check xs then return .derivation "joint data clash" true
+      if KeyListCheck.check xs then return .collection "joint key model" false true
       if absent && AliasJointData.check xs then return .witness "joint literal model" true
+      if absent && LiteralAliasCheck.check xs then return .witness "joint literal alias model" true
   | some ys =>
     let resources := resource && SharedRestrictionCheck.resourceOnly ys
     if resources && JointRangeCheck.check xs ys then return .derivation "joint range"
@@ -80,6 +85,8 @@ def jointCheck (xs : List Triple) (goal : Option (List Triple)) : Option Evidenc
     if absent && AliasJointData.counter xs ys then
       if resources then return .witness "joint restriction countermodel"
       else return .witness "joint projected restriction countermodel" true
+    if !resources && absent && LiteralAliasCheck.counter xs ys then
+      return .witness "joint literal alias countermodel" true
     if resources && DistinctClasses.counter xs ys && (ResourceModels.find ys).isSome then
       return .witness "joint distinct classes"
     if resources && DisjointComplementCheck.check xs ys then

@@ -84,6 +84,14 @@ theorem verified_sound {i : RDF.Interp} {p : Parameters i} {α : BnodeAssignment
     · obtain ⟨law,_,valid⟩ := List.any_eq_true.mp found
       exact ResourceLaw.applies_sound tables holds valid
 
+/-- The same assignment satisfies every goal. The input may include
+derived facts as long as they all hold under a single assignment. -/
+theorem check_holds {i : RDF.Interp} {p : Parameters i} {α : BnodeAssignment i.idom}
+    (tables : SemanticTables i p) (holds : GraphDen.HoldsAll i α (.ofList xs))
+    (ok : check laws xs ys = true) : GraphDen.Satisfies i (.ofList ys) := by
+  have all := List.all_eq_true.mp (Bool.and_eq_true_iff.mp ok).2
+  exact ⟨_,fun t ht => verified_sound tables holds (all t ht)⟩
+
 /-- An external client can provide a candidate directly. The entailment
 proof depends on verification alone, independently of how it was found. -/
 theorem verified_entails {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
@@ -107,6 +115,7 @@ theorem entails {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
   verified_entails D multiple (Bool.and_eq_true_iff.mp ok).2 hx hy
 
 #print axioms check_congr
+#print axioms check_holds
 #print axioms verified_entails
 #print axioms verified_sound
 #print axioms entails

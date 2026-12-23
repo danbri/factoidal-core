@@ -94,7 +94,9 @@ private theorem keep {a : BnodeAssignment i.idom} (hc : ResourceConditions i fal
       have hit : false = true := List.all_eq_true.mp hx _ mem
       exact (Bool.false_ne_true hit).elim
 
-private theorem preserve {a : BnodeAssignment i.idom} (hc : ResourceConditions i false)
+/-- All inferred triples hold under the original assignment. A client may
+therefore match an entire conclusion in the resulting graph at once. -/
+theorem preserve {a : BnodeAssignment i.idom} (hc : ResourceConditions i false)
     (hx : resourceOnly xs = true) (ha : HoldsAll i a xs) (ys : List Triple) (fuel : Nat) :
     resourceOnly (rounds ys xs fuel) = true ∧ HoldsAll i a (rounds ys xs fuel) := by
   induction fuel with
@@ -135,6 +137,7 @@ theorem entails {A : Type} (D : Rdf2004.Specification A) (multiple : Bool) {fuel
 
 #print axioms transfer
 #print axioms check_congr
+#print axioms preserve
 #print axioms sound
 #print axioms entails
 end L4Factoidal.OWL.RdfBased.Legacy

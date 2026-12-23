@@ -334,6 +334,7 @@ import L4Factoidal.OWL.RdfBased.LegacyTransferTests
 import L4Factoidal.OWL.RdfBased.ResourceClashTests
 import L4Factoidal.OWL.RdfBased.ResourceLawTests
 import L4Factoidal.OWL.RdfBased.WitnessCheckTests
+import L4Factoidal.OWL.RdfBased.DerivedWitnessTests
 import L4Factoidal.OWL.RdfBased.DataClashCheckTests
 import L4Factoidal.OWL.RdfBased.ChainCheckTests
 import L4Factoidal.OWL.RdfBased.BooleanCheckTests
@@ -374,6 +375,9 @@ import L4Factoidal.OWL.RdfBased.PropertyListCheckTests
 import L4Factoidal.OWL.RdfBased.MixedListCheckTests
 import L4Factoidal.OWL.RdfBased.EnumerationListCheckTests
 import L4Factoidal.OWL.RdfBased.EnumerationCardinalityTests
+import L4Factoidal.OWL.RdfBased.DistinctListCheckTests
+import L4Factoidal.OWL.RdfBased.KeyListCheckTests
+import L4Factoidal.OWL.RdfBased.LiteralAliasCheckTests
 import L4Factoidal.OWL.RdfBased.OntologyModelCheckTests
 import L4Factoidal.OWL.RdfBased.OpenListCheckTests
 import L4Factoidal.OWL.RdfBased.MaximumCheckTests

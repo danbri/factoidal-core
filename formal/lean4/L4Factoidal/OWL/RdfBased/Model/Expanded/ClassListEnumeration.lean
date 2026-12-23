@@ -45,9 +45,12 @@ private theorem singleton_iff (z : U M) {x : U M} {xs : List (U M)}
   · rintro ⟨rfl,rfl⟩
     exact ⟨isClass lit 8,fun y => (exactlyNil lit y).trans (rep y).symm⟩
 
-private theorem noMixed (z : U M) (hz : icext J z ((J).iIri RDFS.rdfsClass))
-    (eq : ∀ y, icext J y z ↔ y ∈ [cls 4,cls 5]) : False := by
-  have hit := (eq (cls 4)).mpr (by simp)
+/-- Every class in this interpretation containing owl:Thing as a member
+also contains rdfs:Class. This rules out enumerating certain mixed lists. -/
+private theorem noEnumeration (z : U M) {xs : List (U M)} (has : cls 4 ∈ xs)
+    (outside : cls 0 ∉ xs) (hz : icext J z ((J).iIri RDFS.rdfsClass))
+    (eq : ∀ y, icext J y z ↔ y ∈ xs) : False := by
+  have hit := (eq (cls 4)).mpr has
   have extra : icext J (cls 0) z := by
     rcases (ic lit _).mp hz with ⟨k,rfl⟩ | ⟨t,rfl⟩
     · have cert : ∀ j : Kind, Mem (ext j) (cc 4) → Mem (ext j) (cc 0) := by
@@ -56,9 +59,7 @@ private theorem noMixed (z : U M) (hz : icext J z ((J).iIri RDFS.rdfsClass))
       exact (classOf lit k _).mpr (cert k ((classOf lit k _).mp hit))
     · obtain ⟨_,e,_⟩ := (icext_iff lit _ _).mp hit
       cases e
-  rcases List.mem_cons.mp ((eq _).mp extra) with h | h
-  · cases h
-  · cases List.mem_singleton.mp h
+  exact outside ((eq _).mp extra)
 
 private theorem absent (z s : U M) (ne : s ≠ nil)
     (outside : ¬ (s = cls 0 ∨ s = cls 1 ∨ s = cls 2)) : ¬ edge 16 z s := by
@@ -95,7 +96,17 @@ theorem enumeration (z s : U M) (xs : List (U M)) (read : SeqIs J s xs) :
       (by rintro (h|h|h) <;> cases h)) (by rintro ⟨_,h⟩; cases h)
   | mixed =>
     exact iff_of_false (absent z _ (by intro h; cases h)
-      (by rintro (h|h|h) <;> cases h)) (fun h => noMixed lit z h.1 h.2)
+      (by rintro (h|h|h) <;> cases h)) (fun h =>
+        noEnumeration lit z List.mem_cons_self (by
+          intro mem
+          rcases List.mem_cons.mp mem with he | he
+          · cases he
+          · cases List.mem_singleton.mp he) h.1 h.2)
+  | distinct h _ has _ outside =>
+    have ne : s ≠ nil := by rcases h with rfl | rfl | rfl <;> intro e <;> cases e
+    have out : ¬ (s = cls 0 ∨ s = cls 1 ∨ s = cls 2) := by
+      rcases h with rfl | rfl | rfl <;> rintro (e|e|e) <;> cases e
+    exact iff_of_false (absent z s ne out) (fun a => noEnumeration lit z has outside a.1 a.2)
   | property h rep _ =>
     rw [singleton_iff lit z rep (by intro h; cases h)]
     have ne : s ≠ nil := by rcases h with rfl | rfl <;> intro e <;> cases e

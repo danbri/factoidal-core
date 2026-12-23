@@ -18,13 +18,14 @@ import L4Factoidal.OWL.RdfBased.OneOfCheck
 import L4Factoidal.OWL.RdfBased.ChainCheck
 import L4Factoidal.OWL.RdfBased.ExistentialCheck
 import L4Factoidal.OWL.RdfBased.NominalCheck
+import L4Factoidal.OWL.RdfBased.DerivedWitness
 
 namespace L4Factoidal.OWL.RdfBased.ResourceEvidence
 open L4Factoidal.RDF
 
 inductive Evidence
   | rules | shared | enumeration | clash | implication | conflict | vocabulary
-  | substitution | booleanClass | chain | oneOf | existential | nominal
+  | substitution | booleanClass | chain | oneOf | existential | nominal | derivedWitness
   deriving Repr, DecidableEq
 
 def laws := ResourceLaw.relationLaws ++ ResourceLaw.propertyLaws ++
@@ -42,6 +43,7 @@ def consequence (xs ys : List Triple) : Option Evidence :=
   else if WitnessCheck.check laws xs ys then some .substitution
   else if ExistentialCheck.check xs ys then some .existential
   else if NominalCheck.check xs ys then some .nominal
+  else if DerivedWitness.fallback xs ys then some .derivedWitness
   else none
 
 def contradiction (xs : List Triple) : Option Evidence :=
@@ -53,6 +55,13 @@ def contradiction (xs : List Triple) : Option Evidence :=
 
 open SharedRestrictionCheck (resourceOnly graph2004)
 
+private theorem route {p : Prop} {hit : Bool} {chosen proof : Evidence} {rest : Option Evidence}
+    (ok : (if hit then some chosen else rest) = some proof)
+    (accept : hit = true → p) (next : rest = some proof → p) : p := by
+  split at ok
+  · exact accept (by assumption)
+  · exact next ok
+
 /-- The proof routes use the same interpretation predicate for every
 supplied datatype map and either choice of tuple support. -/
 theorem positive {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
@@ -62,28 +71,30 @@ theorem positive {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
     Rdf2004.Entails D multiple (· = graph2004 xs hx) (· = graph2004 ys hy) := by
   unfold consequence at ok
   split at ok
-  · contradiction
-  split at ok
-  · exact SharedRestrictionCheck.entails_resources D multiple (by assumption) hx hy
-  split at ok
-  · exact Legacy.entails D multiple (fuel := 2) (by assumption) hx hy
-  split at ok
-  · exact ResourceLaw.entails D multiple (laws := laws) (by assumption) hx hy
-  split at ok
-  · exact VocabularyCheck.fromPremise_sound D multiple (by assumption) hx hy
-  split at ok
-  · exact ChainCheck.entails D multiple (by assumption) hx hy
-  split at ok
-  · exact BooleanCheck.entails D multiple (by assumption) hx hy
-  split at ok
-  · exact OneOfCheck.entails D multiple (by assumption) hx hy
-  split at ok
-  · exact WitnessCheck.entails D multiple (laws := laws) (by assumption) hx hy
-  split at ok
-  · exact ExistentialCheck.entails D multiple (by assumption) hx hy
-  split at ok
-  · exact NominalCheck.entails D multiple (by assumption) hx hy
-  · contradiction
+  · cases ok
+  refine route ok (fun h => SharedRestrictionCheck.entails_resources D multiple h hx hy) ?_
+  intro ok
+  refine route ok (fun h => Legacy.entails D multiple (fuel := 2) h hx hy) ?_
+  intro ok
+  refine route ok (fun h => ResourceLaw.entails D multiple (laws := laws) h hx hy) ?_
+  intro ok
+  refine route ok (fun h => VocabularyCheck.fromPremise_sound D multiple h hx hy) ?_
+  intro ok
+  refine route ok (fun h => ChainCheck.entails D multiple h hx hy) ?_
+  intro ok
+  refine route ok (fun h => BooleanCheck.entails D multiple h hx hy) ?_
+  intro ok
+  refine route ok (fun h => OneOfCheck.entails D multiple h hx hy) ?_
+  intro ok
+  refine route ok (fun h => WitnessCheck.entails D multiple (laws := laws) h hx hy) ?_
+  intro ok
+  refine route ok (fun h => ExistentialCheck.entails D multiple h hx hy) ?_
+  intro ok
+  refine route ok (fun h => NominalCheck.entails D multiple h hx hy) ?_
+  intro ok
+  refine route ok (fun h => DerivedWitness.positive D multiple (Bool.and_eq_true_iff.mp h).2 hx hy) ?_
+  intro ok
+  cases ok
 
 theorem inconsistent {A : Type} (D : Rdf2004.Specification A) (multiple : Bool)
     {xs : List Triple} {proof : Evidence} (ok : contradiction xs = some proof)
@@ -111,7 +122,8 @@ theorem consequence_congr {xs xs' ys ys' : List Triple}
     ResourceLaw.check_congr laws source target, VocabularyCheck.fromPremise_congr source target,
     ChainCheck.check_congr source target, BooleanCheck.check_congr source target,
     OneOfCheck.check_congr source target, WitnessCheck.check_congr laws source target,
-    ExistentialCheck.check_congr source target, NominalCheck.check_congr source target]
+    ExistentialCheck.check_congr source target, NominalCheck.check_congr source target,
+    DerivedWitness.fallback_congr source target]
 
 theorem contradiction_congr {xs xs' : List Triple} (same : ∀ t, t ∈ xs ↔ t ∈ xs') :
     contradiction xs = contradiction xs' := by
