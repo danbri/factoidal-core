@@ -118,7 +118,8 @@ def main():
         raise SystemExit('usage: native_transport_subset.py BINARY BUILD_SHA256SUMS')
     binary = pathlib.Path(sys.argv[1])
     record = pathlib.Path(sys.argv[2])
-    pins = [f[0] for line in record.read_text().splitlines() if len(f:=line.split())==2 and f[1]==str(binary)]
+    record_bytes = record.read_bytes()
+    pins = [f[0] for line in record_bytes.decode("utf-8", errors="strict").splitlines() if len(f:=line.split())==2 and f[1]==str(binary)]
     if len(pins)!=1 or sha_file(binary)!=pins[0]:
         raise ValueError('missing or mismatched build digest')
     results = []
@@ -131,7 +132,9 @@ def main():
             results.append(dict(name=c['name'],exit_status=rc,input_sha256=digest(c['input']),response_sha256=digest(output)))
     if sha_file(binary)!=pins[0]:
         raise ValueError('binary changed after suite')
-    print(json.dumps(dict(binary_sha256=pins[0],build_record_sha256=sha_file(record),actual_native_cases=len(results),results=results),sort_keys=True))
+    if record.read_bytes() != record_bytes:
+        raise ValueError("build record changed after suite")
+    print(json.dumps(dict(binary_sha256=pins[0],build_record_sha256=digest(record_bytes),actual_native_cases=len(results),results=results),sort_keys=True))
 
 
 if __name__=='__main__':
