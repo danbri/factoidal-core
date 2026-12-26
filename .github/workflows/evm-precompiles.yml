@@ -83,6 +83,9 @@ jobs:
           test "$($run --run shanghaiPlus 8 45000 -)" = "ok 45000 0000000000000000000000000000000000000000000000000000000000000001"
           test "$($run --run osaka 5 499 -)" = "fail"
           test "$($run --run osaka 5 500 -)" = "ok 500 "
+      - name: Reject corrupt precompile timing transport records
+        working-directory: formal/lean4/evm-cleanroom
+        run: python3 scripts/precompiles/test-bench.py
       - name: Report time per call against the gas price (not a gate)
         working-directory: formal/lean4/evm-cleanroom
         run: |

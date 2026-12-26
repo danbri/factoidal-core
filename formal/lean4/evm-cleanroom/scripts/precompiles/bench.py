@@ -59,8 +59,15 @@ def main():
     if done.returncode != 0:
         raise SystemExit(done.stderr[:400])
     rows = {}
-    for line in done.stdout.splitlines():
+    lines = done.stdout.splitlines()
+    if len(lines) != len(cases):
+        raise ValueError("benchmark row count differs from input count")
+    for index, (line, (_, expected_address, expected_gas, data)) in enumerate(zip(lines, cases)):
         address, size, used, low, median, high, top = (int(x) for x in line.split())
+        if (address, size, used) != (expected_address, len(data) // 2, expected_gas):
+            raise ValueError(f"benchmark row {index}: address, input size or gas mismatch")
+        if not 0 <= low <= median <= high <= top:
+            raise ValueError(f"benchmark row {index}: invalid timing order")
         rows.setdefault(address, []).append((size, used, low, median, high, top))
     report = []
     for address in sorted(rows):
