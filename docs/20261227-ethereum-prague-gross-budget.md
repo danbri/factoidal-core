@@ -39,3 +39,8 @@ pin. Scratch Boolean guard-chain check enumerated 131072 assignments (1 success,
 This checks ordering/structure only, not satisfiability of all assignments,
 Lean elaboration or protocol refinement. Native build and actual axiom output
 are still mandatory. No local Lean or shared build access.
+
+
+## 27 December 22:04 UTC — witness source-pin repair
+
+The actual witness job [161304433223](https://github.com/danbri/factoidal-core/actions/runs/52164362412/job/161304433223) failed on the stale `.github/workflows/evm-cleanroom.yml` source pin. Repair only the repository workflow pin in the witness manifest (`7eff26a381a3d1739e0d19ffee9c4998b0d2c7b8` -> `fbbd31d3fc39a751f3c404470fa37d42541d7726`), then the witness-manifest pin in the active ledger (`3bce1c7c1bde06af8b062ad44edd2385c14e95f2` -> `4bfc88a28747417c5a81b2c0a3d8ca13de9175da`). Workflow blob remains `49eadb581068c0fdf3f6efddde243be39858ff80`; Prague Lean source and 324 historical theorem records remain unchanged. Reverse edit checks and six stale-pin/inventory mutation controls passed in scratch; fresh native CI still required. The landing candidate #1694 changes the same witness/active manifests; repeat both levels of repinning after composing its workflow. No theorem, executable, dependency or gate policy change.
