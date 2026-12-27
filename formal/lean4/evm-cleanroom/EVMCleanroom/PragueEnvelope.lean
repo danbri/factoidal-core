@@ -129,6 +129,9 @@ def settle (p : Input) : Except String Settlement :=
     .error "priority-exceeds-fee-cap"
   else if p.gasLimit < intrinsicGas p then .error "below-intrinsic-gas"
   else if p.gasLimit < floorGas p then .error "below-calldata-floor"
+  -- Refunds settle spent gas; they cannot finance execution of the supplied trace.
+  else if p.gasLimit < intrinsicGas p + p.executionUsed then
+    .error "inconsistent-execution-trace"
   else if chargedGas p > p.gasLimit then .error "execution-out-of-gas"
   else if effectivePrice p < p.baseFee then .error "price-below-base-fee"
   else if p.senderBalance < maximumUpfront p then
@@ -136,6 +139,38 @@ def settle (p : Input) : Except String Settlement :=
   else if p.senderBalance < totalChargedWei p then
     .error "insufficient-settlement-balance"
   else .ok (settleUnchecked p)
+
+/-- Model invariant.
+    Says: a successful settlement of the supplied completed trace fits the
+    original gross execution budget, before any refund.
+    Does not say: the supplied trace or authorizations were authenticated,
+    or the EVM actually executed the transaction. -/
+theorem settle_gross_budget (p : Input) (out : Settlement)
+    (h : settle p = .ok out) :
+    intrinsicGas p + p.executionUsed ≤ p.gasLimit := by
+  -- Strip exactly one rejected branch, without simplifying its continuation.
+  have peel {c : Prop} [Decidable c] {msg : String}
+      {next : Except String Settlement}
+      (he : (if c then .error msg else next) = .ok out) :
+      ¬ c ∧ next = .ok out := by
+    by_cases hc : c
+    · rw [if_pos hc] at he <;> cases he
+    · exact ⟨hc, (if_neg hc).symm.trans he⟩
+  delta settle at h
+  have h1 := (peel h).2
+  have h2 := (peel h1).2
+  have h3 := (peel h2).2
+  have h4 := (peel h3).2
+  have h5 := (peel h4).2
+  have h6 := (peel h5).2
+  have h7 := (peel h6).2
+  have h8 := (peel h7).2
+  have h9 := (peel h8).2
+  have h10 := (peel h9).2
+  have h11 := (peel h10).2
+  have h12 := (peel h11).2
+  have hb : ¬ p.gasLimit < intrinsicGas p + p.executionUsed := (peel h12).1
+  omega
 
 /-- The local intrinsic calculation includes authorization overhead in
     full before considering a refund or EIP-7623's calldata floor. -/
@@ -245,6 +280,7 @@ private def blobExample : Input := {
 #guard (delegationCode 1).getD 2 0 == 0x00
 #guard (delegationCode 1).getD 22 0 == 0x01
 
+#print axioms settle_gross_budget
 #print axioms authorization_intrinsic_bounded
 #print axioms settleUnchecked_nonce_advances
 #print axioms settleUnchecked_balance_exact

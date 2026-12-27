@@ -77,6 +77,48 @@ jobs:
           lake exe evm-subset --prague-authorize 0 1 0 0 1 1 1 0 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="ok" and x["nonce"]=="1" and x["codeHex"]=="0xef0100"+"0"*39+"1" and x["refundGas"]=="0",x'
           lake exe evm-subset --prague-authorize 2 1 0 0 1 1 1 0 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="error" and x["reason"]=="authorization-chain-id-mismatch",x'
           lake exe evm-subset --prague-tx-fee 1 179 1 1 28170 7 0 7 1000000 0 0 3 1 0 0 0 0 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="error" and x["reason"]=="blob-cap-below-current-fee",x'
+      - name: Check gross execution budget before Prague refunds (restricted trace)
+        working-directory: formal/lean4/evm-cleanroom
+        run: |
+          set -euo pipefail
+          # zero budget
+          lake exe evm-subset --prague-tx-fee 0 0 0 0 46000 3 1 2 1000000 0 0 4 0 0 0 1 1 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="ok" and x["chargedGas"]=="36800" and x["authorizationRefundGas"]=="9200" and x["senderAfterBalance"]=="889600" and x["minerReward"]=="36800" and x["baseFeeBurn"]=="73600",x'
+          # zero budget overspent
+          lake exe evm-subset --prague-tx-fee 0 0 0 0 46000 3 1 2 1000000 0 1 4 0 0 0 1 1 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="error" and x["reason"]=="inconsistent-execution-trace",x'
+          # exact budget
+          lake exe evm-subset --prague-tx-fee 0 0 0 0 46001 3 1 2 1000000 0 1 4 0 0 0 1 1 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="ok" and x["chargedGas"]=="36801" and x["authorizationRefundGas"]=="9200" and x["senderAfterBalance"]=="889597" and x["minerReward"]=="36801" and x["baseFeeBurn"]=="73602",x'
+          # exact budget plus one
+          lake exe evm-subset --prague-tx-fee 0 0 0 0 46001 3 1 2 1000000 0 2 4 0 0 0 1 1 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="error" and x["reason"]=="inconsistent-execution-trace",x'
+          # uncapped authorization refund
+          lake exe evm-subset --prague-tx-fee 0 0 0 0 66000 3 1 2 1000000 0 20000 4 0 0 0 1 1 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="ok" and x["chargedGas"]=="53500" and x["authorizationRefundGas"]=="12500" and x["senderAfterBalance"]=="839500" and x["minerReward"]=="53500" and x["baseFeeBurn"]=="107000",x'
+          # uncapped refund masks overspend
+          lake exe evm-subset --prague-tx-fee 0 0 0 0 66000 3 1 2 1000000 0 20001 4 0 0 0 1 1 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="error" and x["reason"]=="inconsistent-execution-trace",x'
+          # floor dominates
+          lake exe evm-subset --prague-tx-fee 10000 0 0 0 121000 3 1 2 1000000 0 35000 4 0 0 0 1 1 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="ok" and x["chargedGas"]=="121000" and x["authorizationRefundGas"]=="12500" and x["senderAfterBalance"]=="637000" and x["minerReward"]=="121000" and x["baseFeeBurn"]=="242000",x'
+          # floor masks overspend
+          lake exe evm-subset --prague-tx-fee 10000 0 0 0 121000 3 1 2 1000000 0 35001 4 0 0 0 1 1 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="error" and x["reason"]=="inconsistent-execution-trace",x'
+          # floor admission precedes gross check
+          lake exe evm-subset --prague-tx-fee 10000 0 0 0 120999 3 1 2 1000000 0 35001 4 0 0 0 1 1 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="error" and x["reason"]=="below-calldata-floor",x'
+          # intrinsic admission precedes gross check
+          lake exe evm-subset --prague-tx-fee 0 0 0 0 45999 3 1 2 1000000 0 1 4 0 0 0 1 1 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="error" and x["reason"]=="below-intrinsic-gas",x'
+          # no authorization refund
+          lake exe evm-subset --prague-tx-fee 0 0 0 0 46000 3 1 2 1000000 0 0 4 0 0 0 1 0 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="ok" and x["chargedGas"]=="46000" and x["authorizationRefundGas"]=="0" and x["senderAfterBalance"]=="862000" and x["minerReward"]=="46000" and x["baseFeeBurn"]=="92000",x'
+          # no refund overspend
+          lake exe evm-subset --prague-tx-fee 0 0 0 0 46000 3 1 2 1000000 0 1 4 0 0 0 1 0 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="error" and x["reason"]=="inconsistent-execution-trace",x'
+          # invalid authorization count precedes gross
+          lake exe evm-subset --prague-tx-fee 0 0 0 0 46000 3 1 2 1000000 0 1 4 0 0 0 1 2 | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["status"]=="error" and x["reason"]=="invalid-authorization-refund-count",x'
+          lake env lean EVMCleanroom/PragueEnvelope.lean | tee /tmp/prague-gross-budget-axioms.log
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          log = Path("/tmp/prague-gross-budget-axioms.log").read_text()
+          name = "EVMCleanroom.PragueEnvelope.settle_gross_budget"
+          reports = re.findall(re.escape("'" + name + "'") + r" (?:depends on axioms: \[([^\]]*)\]|(does not depend on any axioms))", log)
+          assert len(reports) == 1, reports
+          axioms = {a.strip() for a in reports[0][0].split(",") if a.strip()}
+          assert axioms <= {"propext", "Quot.sound", "Classical.choice"}, axioms
+          print(name, sorted(axioms))
+          PY
       - name: Smoke test actual Lean CALL 0xf1 parent execution, rollback and status
         working-directory: formal/lean4/evm-cleanroom
         run: |
