@@ -31,7 +31,7 @@
     "scripts/test-active-ledger.py": "c0223c61e6a8ab0528d2340d574a211dc41723f3",
     "scripts/check-axiom-output.py": "0b34ae2605412df8cf7271b9d7c24311cfeded8a",
     "scripts/differential/osaka-clz.mjs": "75c466fdfef537ee1ab79874263ee8bba59ef251",
-    "EVMCleanroom/PragueEnvelope.lean": "a69356f5f7e6913e5f13ec11f755be71934e5274",
+    "EVMCleanroom/PragueEnvelope.lean": "7ef81fb5bed4610ed4b60f2ea253157472b9cf24",
     "scripts/eels/run-lean-prague-all-types.mjs": "6ce55f663e30feac6c2cf69c1cc8c569a8a0e783",
     "scripts/eels/prague-all-selftest.mjs": "adc1aac3e3432c08aeb7ee91f0543221619d5f3f",
     "scripts/check-prague-six-ledger.py": "172c20294186c72e9430bc060e7ea239060f3265",

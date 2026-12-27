@@ -23,3 +23,19 @@ existing six Prague official fixtures and all other steps. These commands have *
 run locally: Lean/Lake/Codex and Git DNS unavailable. No native or axiom success claimed.
 The separate draft must not land ahead of #1694; its manifest and workflow changes need
 reconciliation with that integration. No dependency change, release, dispatch or merge.
+
+## 20:04 UTC — proof repair candidate
+
+Hosted job 161280497468 on the preceding draft failed before native execution:
+PragueEnvelope.lean:152:2 simp maximum steps exceeded; the failed elaboration
+reported sorryAx for settle_gross_budget. No successful axiom audit or CLI
+result from that run. Replace the repeated split tactic with a local generic
+one-guard Except success lemma and twelve explicit continuation steps. The
+13th guard supplies the budget inequality; the statement, implementation,
+workflow and all 13 CLI rows remain byte-identical. Do not increase tactic
+limits. New PragueEnvelope blob 7ef81fb5bed4610ed4b60f2ea253157472b9cf24; manifest change is only this source
+pin. Scratch Boolean guard-chain check enumerated 131072 assignments (1 success,
+131071 refusals); removing gross guard admits the gross-only failing assignment.
+This checks ordering/structure only, not satisfiability of all assignments,
+Lean elaboration or protocol refinement. Native build and actual axiom output
+are still mandatory. No local Lean or shared build access.
