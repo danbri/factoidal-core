@@ -57,6 +57,9 @@ jobs:
         run: |
           set -euo pipefail
           ! grep -rn '^import Lean' EVMCleanroom/Precompiles EVMCleanroom/Precompiles.lean EVMCleanroom/PrecompileCLI.lean
+      - name: Check native benchmark success, halts and refusals
+        working-directory: formal/lean4/evm-cleanroom
+        run: python3 scripts/precompiles/test-bench-outcomes.py .lake/build/bin/evm-precompile
       - name: Compare with published vectors and independent oracles, with negative controls
         working-directory: formal/lean4/evm-cleanroom
         run: |

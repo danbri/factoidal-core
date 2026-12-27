@@ -22,7 +22,9 @@ batch file has one `PROFILE ADDRESS GAS HEX` case per line. Each case prints
                                 missing opt-in or a local resource bound)
 
 `--bench` prints `ADDRESS INPUT_BYTES GAS_USED MIN P50 P95 MAX` per line, the
-times in nanoseconds over `REPEATS` calls in one process.
+times in nanoseconds over `REPEATS` calls in one process. Every repetition
+must succeed and use the same gas. A halt or refusal terminates the benchmark
+with a diagnostic and nonzero exit; it does not emit a timing row.
 -/
 
 namespace EVMCleanroom.PrecompileCLI
@@ -75,21 +77,29 @@ private def insertSorted (xs : Array Nat) (x : Nat) : Array Nat := Id.run do
   return out
 
 /-- One timed call. Not inlined, so the work happens between the two clock reads. -/
-@[noinline] private def gasUsedOnce (keccak : Option Keccak.Acceptance) (c : Case) : IO Nat :=
+@[noinline] private def gasUsedOnce (keccak : Option Keccak.Acceptance) (c : Case) :
+    IO (Except Error Nat) :=
   match execute keccak c with
-  | .ok (output, left) => pure (c.gas - left + (output.readByte 0).toNat * 0)
-  | .error _ => pure c.gas
+  | .ok (output, left) => pure (.ok (c.gas - left + (output.readByte 0).toNat * 0))
+  | .error err => pure (.error err)
 
-private def benchCase (keccak : Option Keccak.Acceptance) (repeats : Nat) (c : Case) : IO String := do
+private def benchCase (keccak : Option Keccak.Acceptance) (repeats : Nat) (c : Case) :
+    IO (Except String String) := do
   let mut times : Array Nat := #[]
   let mut used := 0
-  for _ in [0:repeats] do
+  for i in [0:repeats] do
     let start ← IO.monoNanosNow
-    used ← gasUsedOnce keccak c
+    let result ← gasUsedOnce keccak c
     let stop ← IO.monoNanosNow
-    times := insertSorted times (stop - start)
+    match result with
+    | .error err => return .error (render c (.error err))
+    | .ok current =>
+      if i > 0 then
+        if current != used then return .error "inconsistent gas used"
+      used := current
+      times := insertSorted times (stop - start)
   let pick (percent : Nat) := times[(times.size - 1) * percent / 100]!
-  return s!"{c.address} {c.input.size} {used} {pick 0} {pick 50} {pick 95} {pick 100}"
+  return .ok s!"{c.address} {c.input.size} {used} {pick 0} {pick 50} {pick 95} {pick 100}"
 
 def main (args : List String) : IO UInt32 := do
   let (keccak, args) := match args with
@@ -114,8 +124,11 @@ def main (args : List String) : IO UInt32 := do
     let lines ← IO.FS.lines path
     for line in lines do
       match parseLine line with
-      | .error message => IO.println s!"input-error {message}"
-      | .ok c => IO.println (← benchCase keccak repeats c)
+      | .error message => IO.eprintln s!"input error: {message}"; return 2
+      | .ok c =>
+        match ← benchCase keccak repeats c with
+        | .error message => IO.eprintln s!"benchmark case: {message}"; return 2
+        | .ok row => IO.println row
     return 0
   | _ =>
     IO.eprintln "usage: evm-precompile [--dangerously-enable-unverified-keccak] (--run PROFILE ADDRESS GAS HEX | --batch FILE | --bench FILE REPEATS)"
