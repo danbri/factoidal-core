@@ -881,3 +881,25 @@ the synthetic inbound RPC fixture with response 11 decreased by 50 wei,
 12 increased by 20 wei and 13 set to 0x9 displayed receipt success,
 sender nonce 7 to 9, sender −50 and recipient 20 wei. No live observation,
 account creation or submission was used.
+
+### Collect both transfers as one read-only operation
+
+The journey mode of sepolia_observe.py feeds the compiled Lean reader
+with linked header checks, alternating inbound and return on each
+provider. A second provider starts at ID 101 on each leg. The transport
+remains read-only. The files can go directly to the recording viewer
+and the independent EthereumJS oracle in source then direction order.
+See the README section “Collect and review both directions”.
+
+Offline HTTPS simulation covered one and two providers. The test checks
+every request and replays the exact resulting files. On the second
+provider's return leg a wrong chain, altered header, missing receipt or
+invalid proof aborted without publishing a capture directory. A different
+self-consistent block at height 17 produced two conflicting reports,
+exit 2 and a refusal from the independent comparator.
+
+Foafnaut 0.42.0 on Linux x86-64 (Xvfb, 1000 × 860) displayed the two
+block hashes above the detailed recordings and identified Bob to Alice
+as the disputed direction. This used the synthetic fork case from
+scripts/test-sepolia-observe.py. All provider responses were simulated.
+No account, funding, submission, live read or real Brave session.

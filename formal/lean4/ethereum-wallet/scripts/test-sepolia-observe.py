@@ -208,3 +208,84 @@ for n, method, params in [(2, "eth_getRawTransactionByHash", [OUT]), (3, "eth_ge
                           (5, "eth_getBlockByNumber", ["0x10", True])]:
     refused(lambda: host.track_request(encoded(dict(method=method, params=params)), n, IN))
 print("PASS: hash-only tracking, verified pending and inclusion, absent bytes, refusals and two providers")
+
+
+def journey(hosts, fault_case=""):
+    """Feed the same unedited HTTPS captures to Lean, Foafnaut and EthereumJS."""
+    from sepolia_fixtures import ALICE, BOB, VECTORS
+    global seen, closed, queue, fault
+    seen, closed, queue, fault = [], [], {}, ""
+    fields = [IN, ALICE, BOB, "10000000000000000", OUT, "9000000000000000"]
+    saved = {}
+    for i, name in enumerate(hosts):
+        queue[name] = []
+        for leg, suffix in [("first", "in"), ("second", "out")]:
+            data = (VECTORS / f"sepolia-{leg}.jsonl").read_bytes()
+            rows = [json.loads(s) for s in data.splitlines()[:38]]
+            for row in rows:
+                row["id"] += 100 * i
+            if name == B and leg == "second":
+                if fault_case == "chain":
+                    rows[1]["result"] = "0x1"
+                if fault_case == "header":
+                    rows[7]["result"]["timestamp"] = "0x65000001"
+                if fault_case == "missing":
+                    rows[5]["result"] = None
+                if fault_case == "proof":
+                    rows[-1]["result"]["balance"] = "0x1"
+                if fault_case == "fork":
+                    from sepolia_headers import complete
+                    block = rows[7]["result"]
+                    old = block["hash"]
+                    block["timestamp"] = "0x65000018"
+                    complete(block, block["parentHash"], ["0xc180", RAW_OUT], True)
+                    assert old != block["hash"]
+                    rows = json.loads(json.dumps(rows).replace(old, block["hash"]))
+            pairs = [(encoded(q), encoded(r)) for q, r in zip(rows[::2], rows[1::2], strict=True)]
+            queue[name].extend(pairs)
+            saved[f"{i+1}-{suffix}.jsonl"] = b"".join(q + b"\n" + r + b"\n" for q, r in pairs)
+    with TemporaryDirectory() as tmp, patch.object(host.http.client, "HTTPSConnection", Peer):
+        out = Path(tmp) / "round-trip"
+        if fault_case in ("chain", "header", "missing", "proof"):
+            refused(lambda: host.observe(hosts, "journey", fields, out))
+            assert seen == closed and len(seen) > 57 and not list(Path(tmp).iterdir())
+            return
+        code, line = host.observe(hosts, "journey", fields, out)
+        assert seen == closed == [name for name in hosts for _ in range(38)]
+        assert not any(queue.values()) and code == (2 if fault_case else 0)
+        assert {p.name: p.read_bytes() for p in out.iterdir()} == saved
+        paths = [out / key for key in saved]
+        args = ["--linked", "--journey", *fields, *paths]
+        here = Path(__file__).parent
+        replay = subprocess.run([sys.executable, here / "sepolia-capture.py", *args],
+                                capture_output=True, timeout=35)
+        assert replay.returncode == code and replay.stdout == line
+        view = runpy.run_path(str(here / "sepolia-review.py"))["checked_page"]
+        page = view(args)
+        assert b"Unsigned return" not in page
+        assert page.count(b"recomputed both block hashes") == (4 if fault_case else 2)
+        oracle = subprocess.run(["node", here / "differential/sepolia-journey.mjs", *fields, *paths],
+                                capture_output=True, timeout=50)
+        if fault_case:
+            assert b"Recordings disagree" in page and not json.loads(line)["agree"]
+            summary = page.split(b"<h2>Recording 1</h2>")[0]
+            assert "Bob to Alice · Different inclusion blocks".encode() in summary
+            assert b"Alice to Bob" not in summary
+            for key in ("first", "second"):
+                assert json.loads(line)[key]["returned"]["block"]["hash"].encode() in summary
+            assert oracle.returncode == 1 and not oracle.stdout
+        else:
+            assert b"Combined fees 0.000105" in page and oracle.returncode == 0
+            assert b"Different inclusion blocks" not in page
+            report = json.loads(line)
+            assert json.loads(oracle.stdout)["matched"]
+            if len(hosts) == 2:
+                assert report["agree"] and report["first"] == report["second"]
+                report = report["first"]
+            assert report["received"]["hash"] == IN and report["returned"]["hash"] == OUT
+
+
+journey([A])
+for issue in ("", "chain", "header", "missing", "proof", "fork"):
+    journey([A, B], issue)
+print("PASS: paired read-only collection, exact replay, viewer, EthereumJS and disputed return")

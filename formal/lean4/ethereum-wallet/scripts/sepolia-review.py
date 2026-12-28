@@ -131,6 +131,14 @@ def checked_page(args):
         page += render(record["first"], proc.returncode == 0)
     else:
         page += "<p class=note>Recordings disagree. No shared conclusion or return quote.</p>"
+        if "received" in record["first"]:
+            for leg, direction in (("received", "Alice to Bob"), ("returned", "Bob to Alice")):
+                first, second = (record[key][leg]["block"] for key in ("first", "second"))
+                if first["hash"] != second["hash"]:
+                    page += f"<h2>{direction} · Different inclusion blocks</h2>"
+                    for n, pin in enumerate((first, second), 1):
+                        page += (f"<p>Recording {n} · Block {field(pin,'height')}</p>"
+                                 f"<code>{field(pin,'hash')}</code>")
         for key, label in [("first", "Recording 1"), ("second", "Recording 2")]:
             page += f"<h2>{label}</h2>" + render(record[key], False)
     return (page + "</main></body></html>").encode()

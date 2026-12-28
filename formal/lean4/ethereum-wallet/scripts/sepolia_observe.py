@@ -18,7 +18,9 @@ LIMIT = {
     "eth_getBlockByNumber": 262144, "eth_getBalance": 512,
     "eth_getTransactionCount": 512, "eth_getCode": 512, "eth_getProof": 131072,
 }
-MODES = {"track": (6, 4), "rpc": (15, 4), "accounts": (19, 4), "return": (28, 7)}
+# Maximum calls per leg and number of expected fields.
+MODES = {"track": (6, 4), "rpc": (15, 4), "accounts": (19, 4), "return": (28, 7),
+         "journey": (19, 6)}
 WARNING = ("EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC "
            "SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.")
 
@@ -95,21 +97,30 @@ def drive(hosts, mode, fields, files):
     count, arity = MODES[mode]
     require(len(fields) == arity and all(not f.startswith("-") for f in fields))
     args = [] if mode == "rpc" else ["--" + mode]
+    paired = mode == "journey"
+    if paired:
+        args.insert(0, "--linked")
     if len(hosts) == 2:
         args.append("--compare")
     with subprocess.Popen([BINARY, *args, *fields], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         try:
-            index = n = 0
+            index = leg = n = 0
             while True:
                 line = proc.stdout.readline(65537)
                 require(line.endswith(b"\n") and len(line) <= 65536)
+                if line == b'{"direction":2}\n':
+                    require(paired and leg == 0 and n == count)
+                    leg, n = 1, 0
+                    continue
                 if line == b'{"capture":2}\n':
                     require(len(hosts) == 2 and index == 0 and n > 0)
-                    index, n = 1, 0
+                    require(not paired or (leg == 1 and n == count))
+                    index, leg, n = 1, 0, 0
                     continue
                 if not line.startswith(b'{"jsonrpc":'):
                     require(index + 1 == len(hosts) and n > 0)
+                    require(not paired or (leg == 1 and n == count))
                     proc.stdin.close()
                     code = proc.wait(timeout=5)
                     require(code in (0, 2) and not proc.stdout.read(1))
@@ -118,8 +129,10 @@ def drive(hosts, mode, fields, files):
                 require(n <= count)
                 if mode == "track":
                     track_request(line, n, fields[0])
+                if paired and n in (2, 3):
+                    track_request(line, n, fields[4 if leg else 0])
                 reply = post(hosts[index], line, 100 * index + n)
-                files[index].write(line + reply + b"\n")
+                files[index, leg].write(line + reply + b"\n")
                 proc.stdin.write(struct.pack(">I", len(reply)) + reply)
                 proc.stdin.flush()
         finally:
@@ -141,17 +154,19 @@ def observe(hosts, mode, fields, directory):
     signal.alarm(180)
     try:
         with tempfile.TemporaryDirectory(dir=directory.parent) as tmp:
-            files = []
+            files = {}
             try:
                 for i in range(len(hosts)):
-                    files.append((Path(tmp) / f"{i+1}.jsonl").open("xb"))
+                    suffixes = ("-in", "-out") if mode == "journey" else ("",)
+                    for leg, suffix in enumerate(suffixes):
+                        files[i, leg] = (Path(tmp) / f"{i+1}{suffix}.jsonl").open("xb")
                 result = drive(hosts, mode, fields, files)
             finally:
-                for f in files:
+                for f in files.values():
                     f.close()
             # Publish only complete captures. Never overwrite existing evidence.
             directory.mkdir(mode=0o700)
-            for f in files:
+            for f in files.values():
                 os.link(f.name, directory / Path(f.name).name)
             return result
     finally:

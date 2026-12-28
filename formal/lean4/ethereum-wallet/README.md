@@ -674,7 +674,8 @@ uses randomness for form tickets and the terminal uses it for challenges.
 ### Read-only provider adapter (development, tested offline)
 
 Run `python3 scripts/test-sepolia-observe.py` from this package after
-building sepolia-replay. The test replaces HTTPSConnection before use.
+building sepolia-replay and installing the locked differential test
+dependencies. The test replaces HTTPSConnection before use.
 It sends no traffic. The page, signer and submission session have no
 connection to this adapter.
 
@@ -694,6 +695,7 @@ client IP and public queries. Never put secrets in arguments.
 | rpc | hash, sender, recipient, decimal wei | 15 |
 | accounts | same, with account proofs required | 19 |
 | return | return wei, tip cap, fee cap, then the four transfer fields | 28 |
+| journey | inbound hash, Alice, Bob, inbound wei, return hash, return wei | 38 |
 
 Lean generates each request and checks its response before advancing.
 The host enforces a read-only method list, sequential IDs, per-method
@@ -704,7 +706,7 @@ raw transaction lookup. Balance modes also need canonical block hash selectors. 
 methods, large blocks, missing historical state and invalid replies can
 prevent evidence collection. No fallback silently changes the question.
 
-The private output directory holds 1.jsonl and optionally 2.jsonl for
+For single transfers the private output directory holds 1.jsonl and optionally 2.jsonl for
 replay with sepolia-capture.py. Inspect untrusted provider content for
 sensitive metadata before sharing. Exit 0 means the Lean checks passed,
 2 preserves a negative observation or disagreement, and 1 indicates a
@@ -713,6 +715,39 @@ backends. A moving head can also change a return quote between reads.
 Ordered proofs, intermediate execution state and local status packets
 need additional inputs and remain offline. No live provider has been
 tested or selected here.
+
+#### Collect and review both directions
+
+The `journey` mode is read-only. Use it only after separate approval
+for live reads and after both hashes are known. Supply both users'
+expected terms independently of the provider. It runs the compiled
+reader with `--linked --journey`. On each host it collects Alice to Bob
+first, then Bob to Alice. Each leg starts with its own Sepolia chain
+check and uses IDs 1–19 on the first provider or 101–119 on the second.
+The host checks each lookup against the corresponding public hash. Lean
+checks both header hashes per leg, account proofs and the return budget.
+This does not authenticate consensus or prove receipt inclusion.
+
+With two hosts the files under the chosen directory are `1-in.jsonl`,
+`1-out.jsonl`, `2-in.jsonl` and `2-out.jsonl`. A missing receipt, bad
+proof or malformed header stops collection. Inspect the failing leg with
+the single-transfer modes. Two individually valid but conflicting reports
+are retained with exit 2. Do not use them as evidence of agreement.
+
+For **offline** review from the wallet package, set `DIR` to that directory.
+Use the same six public fields as during collection. Omit the final pair
+of paths for a single host.
+
+```bash
+terms=("$IN_HASH" "$ALICE" "$BOB" "$IN_WEI" "$OUT_HASH" "$OUT_WEI")
+records=("$DIR/1-in.jsonl" "$DIR/1-out.jsonl" "$DIR/2-in.jsonl" "$DIR/2-out.jsonl")
+node scripts/differential/sepolia-journey.mjs "${terms[@]}" "${records[@]}"
+python3 scripts/sepolia-review.py --linked --journey "${terms[@]}" "${records[@]}"
+```
+
+The independent checker rejects disagreements. The local viewer shows
+both reports for diagnosis. Do not change IDs or combine files across
+collection runs.
 
 ### Brave Wallet cross-check
 
