@@ -1,6 +1,6 @@
 """Replay one or two offline captures. No network, keys or signing.
 
-Usage: python3 scripts/sepolia-capture.py HASH SENDER RECIPIENT WEI CAPTURE [OTHER]
+Usage: python3 scripts/sepolia-capture.py [--accounts] HASH SENDER RECIPIENT WEI CAPTURE [OTHER]
 Each capture alternates exact request and response lines (UTF-8, LF).
 The second capture uses request IDs starting at 101. Do not rewrite the
 requests or parse and reserialise the responses before checking them.
@@ -13,14 +13,14 @@ import sys
 BINARY = Path(__file__).resolve().parents[1] / ".lake/build/bin/sepolia-replay"
 
 
-def replay(fields, captures):
+def replay(fields, captures, accounts):
     wire = bytearray()
     expected = []
     for index, path in enumerate(captures):
         if index:
             expected.append(b'{"capture":2}\n')
         with open(path, "rb") as source:
-            for _ in range(15):
+            for _ in range(19 if accounts else 15):
                 request = source.readline(1025)
                 if not request:
                     break
@@ -34,6 +34,8 @@ def replay(fields, captures):
             if source.read(1):
                 raise ValueError("extra capture data")
     mode = ["--compare"] if len(captures) == 2 else []
+    if accounts:
+        mode.insert(0, "--accounts")
     proc = subprocess.run([BINARY, *mode, *fields], input=wire, capture_output=True, timeout=30)
     lines = proc.stdout.splitlines(keepends=True)
     if proc.returncode not in (0, 2) or not lines:
@@ -45,9 +47,12 @@ def replay(fields, captures):
 
 
 if __name__ == "__main__":
+    accounts = sys.argv[1:2] == ["--accounts"]
+    if accounts:
+        del sys.argv[1]
     if len(sys.argv) not in (6, 7):
         sys.exit("expected HASH SENDER RECIPIENT WEI CAPTURE [OTHER]")
     try:
-        sys.exit(replay(sys.argv[1:5], sys.argv[5:]))
+        sys.exit(replay(sys.argv[1:5], sys.argv[5:], accounts))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         sys.exit(str(exc) if isinstance(exc, ValueError) else "could not read or replay capture")

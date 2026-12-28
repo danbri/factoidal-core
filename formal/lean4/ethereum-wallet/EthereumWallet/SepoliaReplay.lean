@@ -23,6 +23,7 @@ inductive Query where
   | raw (hash : ByteArray)
   | receipt (hash : ByteArray)
   | block (hash : ByteArray)
+  | proof (address : Nat) (hash : ByteArray)
   | account (field : Field) (address : Nat) (hash : ByteArray)
 
 def Query.method : Query → String
@@ -30,9 +31,11 @@ def Query.method : Query → String
   | .raw _ => "eth_getRawTransactionByHash"
   | .receipt _ => "eth_getTransactionReceipt"
   | .block _ => "eth_getBlockByHash"
+  | .proof _ _ => "eth_getProof"
   | .account f _ _ => f.method
 
 def Query.limit : Query → Nat
+  | .proof _ _ => 131072
   | .block _ => 262144
   | .receipt _ => 8192
   | .raw _ => 2048
@@ -42,6 +45,8 @@ def Query.params : Query → String
   | .chain => "[]"
   | .raw h | .receipt h => "[\"" ++ dataHex h ++ "\"]"
   | .block h => "[\"" ++ dataHex h ++ "\",false]"
+  | .proof a h =>
+    "[\"" ++ addressHex a ++ "\",[],{\"blockHash\":\"" ++ dataHex h ++ "\",\"requireCanonical\":true}]"
   | .account _ a h =>
     "[\"" ++ addressHex a ++ "\",{\"blockHash\":\"" ++ dataHex h ++ "\",\"requireCanonical\":true}]"
 

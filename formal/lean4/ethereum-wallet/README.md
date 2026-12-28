@@ -157,3 +157,29 @@ The report is labelled `rpc-only`. Comparing identical recordings does not
 establish that the providers were independent. The tool checks selected
 fields, not every field of a block or receipt. It cannot authenticate
 canonicality, reconstruct intra-block state or prove inclusion or finality.
+
+### Optional account proofs
+
+Use `python3 ethereum-wallet/scripts/sepolia-capture.py --accounts "$HASH" "$FROM" "$TO" "$WEI" first.jsonl second.jsonl`
+for recordings with EIP-1186 evidence. Pass `--accounts` before any
+`--compare` flag on the binary. IDs 16–19 request `eth_getProof` for
+sender then recipient at the parent, followed by both at the inclusion
+block. The requests use empty storage key lists and canonical block hash
+selectors. Each proof response is limited to 128 KiB. Missing receipts,
+incomplete proof sets and invalid witnesses give exit 1 in this mode.
+
+The `accountEvidence` object names each supplied state root and reports
+presence and recipient nonce alongside the ordinary snapshot values.
+The verified balances and nonces are conditional on those roots. The
+overall observation remains `rpc-only`. Even valid proofs at both block
+boundaries do not establish the state immediately before a transaction
+in the middle of a block.
+
+The replay tests use committed synthetic proofs. To check their derivation
+with the test-only oracle, use the existing locked install under
+`evm-cleanroom/scripts/differential` and run from `formal/lean4`:
+
+```sh
+node ethereum-wallet/scripts/sepolia-witness-vectors.mjs | cmp - ethereum-wallet/vectors/sepolia-witnesses.json
+python3 ethereum-wallet/scripts/test-sepolia-replay.py
+```

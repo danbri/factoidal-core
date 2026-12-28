@@ -272,3 +272,35 @@ decoded hash in the supplied list (propext, Classical.choice, Quot.sound).
 These statements concern supplied data. There is no header, receipt trie
 or canonical chain proof. Fixtures were local and synthetic. Independence
 of two providers, public transfers and the live Brave path remain untested.
+
+### Account evidence at both block boundaries
+
+Built on 65c5d8c747b00a859636fc14a63445dbc23ce2d9 using the same Linux
+toolchain. The README gives the capture order and reproduction commands.
+The offline reader now accepts an explicit `--accounts` mode. A pair of
+captures must agree on the roots and account projections, even when the
+underlying proof encodings differ. No fallback to unproved balances.
+
+The synthetic EthereumJS oracle constructs a secure account trie at each
+of heights 15, 16 and 17. Bob is absent initially. The Lean reader checks
+the path at Keccak(address), uses WitnessAdmission to derive the account,
+checks the empty code commitment, binds the reported storage commitment
+for present leaves and compares the balance and nonce fields. It reads no
+storage slots. Absence yields zero balance and nonce. Zero and empty
+commitment placeholders are allowed on absence. The path verifier need
+only use relevant nodes from the bounded proof.
+
+Replay.checkedPath_success (propext, Quot.sound) shows that acceptance
+requires the validator to succeed on a value justified by an MPT path or
+the empty root. The theorem does not establish the validator's correctness,
+Keccak correctness, consensus or the provenance of the supplied roots.
+The overall report retains RPC trust. Receipt and transaction inclusion
+proofs and pretransaction execution remain separate obligations.
+
+The oracle regenerated identical JSON with the locked cleanroom packages.
+Both directions, the paired proof capture, 18 new refusals and all prior
+replay tests passed in 23.95 s locally. The HTTP test, smoke and HACL*
+fixtures, four runtime audits and 163 wallet axiom reports passed. The
+traversal audit found no rows, cycles or unresolved csimp entries across
+87 generated C files. Replay binary size was 6,939,184 bytes. No live
+network, wallet creation, signing with private user keys or submission.

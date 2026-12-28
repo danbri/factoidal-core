@@ -25,7 +25,7 @@ def pin(height):
     return "0x" + ("%02x" % height) * 32
 
 
-def fixture(reverse=False):
+def fixture(reverse=False, accounts=False):
     tx, raw, sender, recipient, amount, height, nonce, before, after = (
         (OUT, RAW_OUT, BOB, ALICE, 9_000_000_000_000_000, 17, 0,
          (10_000_000_000_000_000, 9_947_500_000_000_000),
@@ -57,6 +57,14 @@ def fixture(reverse=False):
         add("eth_getTransactionCount", [sender, ref], hex(n))
         add("eth_getCode", [sender, ref], "0x")
         add("eth_getCode", [recipient, ref], "0x")
+    if accounts:
+        blocks = json.loads((BINARY.parents[3] / "vectors/sepolia-witnesses.json").read_bytes())
+        for number, idx in [(height - 1, 4), (height, 3)]:
+            block = blocks[str(number)]
+            replies[idx]["result"]["stateRoot"] = block["stateRoot"]
+            ref = {"blockHash": pin(number), "requireCanonical": True}
+            for address in (sender, recipient):
+                add("eth_getProof", [address, [], ref], block[address])
     return [tx, sender, recipient, str(amount)], queries, replies
 
 
@@ -75,7 +83,7 @@ def run(args, queries, replies, code, count=15, wire=None):
     assert b"02f874" not in proc.stdout + proc.stderr
     if report:
         assert report["trust"] == "rpc-only" and report["chainId"] == 11155111
-        assert [report[k] for k in ("hash", "sender", "recipient", "amountWei")] == args
+        assert [report[k] for k in ("hash", "sender", "recipient", "amountWei")] == args[-4:]
     return report
 
 
@@ -184,7 +192,7 @@ compare("old-id", 1, False)
 print("PASS: 5 paired captures, including branch and absolute balance differences")
 
 
-def saved_pair():
+def saved_pair(accounts=False):
     import sys
     from tempfile import TemporaryDirectory
     host = Path(__file__).with_name("sepolia-capture.py")
@@ -195,17 +203,21 @@ def saved_pair():
     with TemporaryDirectory() as directory:
         paths = [Path(directory, name) for name in ("first", "second")]
         for offset, path in zip((0, 100), paths):
-            fields, qs, rs = fixture()
+            fields, qs, rs = fixture(accounts=accounts)
             for item in qs + rs:
                 item["id"] += offset
             path.write_bytes(b"".join(line(q) + line(r) for q, r in zip(qs, rs)))
 
         def invoke():
-            return subprocess.run([sys.executable, host, *fields, *paths],
+            flags = ["--accounts"] if accounts else []
+            return subprocess.run([sys.executable, host, *flags, *fields, *paths],
                                   capture_output=True, timeout=35)
 
         ok = invoke()
         assert ok.returncode == 0 and json.loads(ok.stdout)["agree"], ok.stderr
+        if accounts:
+            assert json.loads(ok.stdout)["first"]["accountEvidence"]["trust"] == "supplied-state-roots"
+            return
         # A short pair of missing receipts must not allow the second recording
         # to supply part of the first. Keep the combined bytes identical.
         originals = [p.read_bytes() for p in paths]
@@ -232,3 +244,46 @@ def saved_pair():
 
 saved_pair()
 print("PASS: exact recorded requests required before reporting a comparison")
+
+
+def witnesses(reverse=False):
+    args, queries, replies = fixture(reverse, accounts=True)
+    return ["--accounts", *args], queries, replies
+
+
+for reverse in (False, True):
+    args, queries, replies = witnesses(reverse)
+    result = run(args, queries, replies, 0, 19)["accountEvidence"]
+    assert result["trust"] == "supplied-state-roots"
+    for name, idx in [("parent", 4), ("block", 3)]:
+        assert result[name]["stateRoot"] == replies[idx]["result"]["stateRoot"]
+        assert result[name]["senderPresent"]
+        assert result[name]["recipientPresent"] == (reverse or name == "block")
+        assert result[name]["recipientNonce"] == ("8" if reverse else "0")
+
+for i, changes, count in [
+    (5, {"stateRoot": None}, 15), (4, {"stateRoot": pin(1)}, 18),
+    (16, {"balance": "0x1"}, 16), (16, {"nonce": "0x8"}, 16),
+    (17, {"address": ALICE}, 17), (17, {"accountProof": []}, 17),
+    (18, {"codeHash": pin(99)}, 18), (18, {"storageHash": pin(99)}, 18),
+    (18, {"accountProof": ["0x1"]}, 18), (18, {"accountProof": ["0x00"] * 129}, 18),
+    (18, {"accountProof": ["0x" + "00" * 4097]}, 18),
+    (19, {"nonce": "0x1"}, 19), (19, {"storageProof": [{}]}, 19),
+]:
+    args, queries, replies = witnesses()
+    replies[i-1]["result"].update(changes)
+    run(args, queries, replies, 1, count)
+
+args, queries, replies = witnesses()
+proof = replies[18]["result"]["accountProof"]
+proof[-1] = proof[-1][:-2] + ("ff" if proof[-1][-2:] != "ff" else "00")
+run(args, queries, replies, 1, 19)
+replies[18]["result"]["accountProof"] = replies[17]["result"]["accountProof"]
+run(args, queries, replies, 1, 19)
+replies[15]["id"] = 116
+run(args, queries, replies, 1, 16)
+run(args, queries, replies[:15], 1, 16)
+replies[2]["result"] = None
+run(args, queries, replies, 1, 3)
+saved_pair(accounts=True)
+print("PASS: supplied-root proofs in both directions, paired capture and 18 refusals")
