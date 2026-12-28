@@ -1,0 +1,88 @@
+# Foafnaut and Brave Wallet, issue #1722, 28 December 2026
+
+## Source audit before implementation
+
+Base danbri/factoidal-core main 7e814731cd8b4588322f1d1a0fb59ee5a2d82a11.
+PR #1694 at 863d1436e00bb48eda39bb70ed6d80f28f026a91 has the same
+formal/lean4/ethereum-wallet tree 22678353332d8e2f648ad806bd02bdc10e8d929b
+and L4Factoidal/Crypto tree e2a145620e2fccca43094eb8b8603b9d9d02022b.
+The evm-cleanroom trees differ (743a5e15b93407a30134b524fa81666917d8e433
+on main and 459231c319353fe0adba91bd9b9b267eaf11f885 on #1694).
+Recheck admission and execution when integrating #1085. Keep #725 and #652 open.
+
+* Lean 4.33.1. The standalone wallet selects EVMCleanroom and local
+  SHA2/Hmac modules in place. Tx validates and encodes, TxSign checks
+  decoding after signing and TxDecode maps the admission decoder back to
+  wallet fields. Sign and SignRfc6979 are variable-time test code. ABI
+  and EIP-712 support do not provide a transfer confirmation UI.
+* The README lists Keys modules absent from this wallet tree. The existing
+  L4Factoidal/Crypto/K256Native.lean exposes an opaque SecretKey and HACL*
+  recoverable signing. Keep secret operations there under the repository
+  crypto policy. Lean must own the payload, signature checks and envelope.
+  Do not pass secrets through SignMain's development CLI. No disposable
+  account creation, isolated browser session storage or secure erasure is
+  demonstrated here. Require host CSPRNG, isolated memory, no page access,
+  persistence or logging, and explicit user action before any live signing.
+* EVMCleanroom/SignedTransaction.decode, recover and runOne support raw
+  admission and a limited execution path. WitnessAdmission.runAuthenticated
+  checks witnesses relative to a supplied root. This does not authenticate
+  a canonical head, prove receipt inclusion or establish pretransaction
+  state after earlier transactions in the same block.
+* evm-cleanroom/scripts/rpc is read-only capture tooling with Sepolia
+  configuration and receipt support. Still needed are a Foafnaut transport,
+  bounded RPC decoding, raw bytes, matching pinned account observations,
+  receipt and fee reconciliation, reorg/replacement handling, an independent
+  oracle and human-approved submission. Confirm Brave version, network
+  availability and actual envelope before a separately approved trial.
+
+## First property
+
+For a reviewed ordinary transfer, approval returns a transaction only on
+Sepolia, with the reviewed nonce, sufficient balance for value plus maximum
+fee and an unchanged request. Cancellation always refuses. Check the exact
+signed bytes and recovered identity against an independent offline vector.
+
+## Offline checkpoint
+
+From formal/lean4 with Lean 4.33.1 on Linux x86-64, run
+
+    lake -d ethereum-wallet build EthereumWallet eth-wallet-sign sepolia-smoke > /tmp/build1722.log 2>&1
+    (cd ethereum-wallet && .lake/build/bin/sepolia-smoke)
+    (cd ethereum-wallet && python3 scripts/check-runtime.py sepolia-smoke eth-wallet-sign)
+    python3 ethereum-wallet/scripts/check-axioms.py /tmp/build1722.log
+    (cd ethereum-wallet && .lake/build/bin/eth-wallet-sign tx-vectors --dangerously-enable-variable-time-signing vectors/eest-prague-signing.json --affine 25)
+
+The new 34 build-time checks and compiled smoke test passed. Smoke took
+0.65 seconds locally, 6,912,424 bytes, with no previous target to compare.
+Neither executable tripped the runtime symbol gate. The existing suite
+matched 498 fixtures, refused two as expected and checked 25 affine
+recoveries. All 154 wallet theorem reports passed the allowlist.
+Sepolia.approve_sound uses no axioms, cancelled uses propext and
+rawResult_bound uses propext, Classical.choice and Quot.sound. These
+prove approval conditions, cancellation and oversized reply refusal.
+Signature correctness, RPC authenticity and human intent are not proved.
+Consent is supplied by the caller and needs a one-use trusted UI event.
+
+To reproduce the oracle, use the existing scripts/differential lockfile
+with npm ci and Node in that directory, then run the following as an ES
+module. Only the public EIP-155 example key is used. Never submit the
+fixture. The result is synthetic and has no block or receipt.
+
+```js
+import { Common, Hardfork, Sepolia } from '@ethereumjs/common'
+import { createFeeMarket1559Tx } from '@ethereumjs/tx'
+import { bytesToHex, hexToBytes } from '@ethereumjs/util'
+const common = new Common({chain: Sepolia, hardfork: Hardfork.Prague})
+const tx = createFeeMarket1559Tx({
+  nonce: 7n, gasLimit: 21000n, maxFeePerGas: 3000000000n,
+  maxPriorityFeePerGas: 1000000000n, to: '0x' + '35'.repeat(20),
+  value: 10000000000000000n
+}, {common}).sign(hexToBytes('0x' + '46'.repeat(32)))
+console.log(tx.getSenderAddress().toString(), bytesToHex(tx.serialize()),
+  bytesToHex(tx.hash()), bytesToHex(tx.getHashedMessageToSign()))
+```
+
+EthereumJS 10.1.3 and Lean agreed on all four values in SepoliaTests.
+The 21,000 gas profile assumes a plain receiving account. Check account
+code (including delegation) before use. No browser path, live transfers,
+receipt proofs or full repository gates have been demonstrated here.

@@ -39,3 +39,8 @@ root = "AbiVectorsMain"
 name = "eth-wallet-sign"
 root = "SignMain"
 moreLeancArgs = ["-Dlean_initialize=lean_initialize_runtime_module"]
+
+# Offline only. Fixed public fixture, no arguments, secrets or network.
+[[lean_exe]]
+name = "sepolia-smoke"
+root = "SepoliaSmoke"

@@ -5,3 +5,4 @@ Root module; each area adds its own modules under `EthereumWallet/`.
 import EthereumWallet.AbiAxioms
 import EthereumWallet.TxSign
 import EthereumWallet.SignTests
+import EthereumWallet.SepoliaTests
