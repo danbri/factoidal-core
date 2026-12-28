@@ -1,3 +1,4 @@
+import EthereumWallet.SepoliaReturn
 import EthereumWallet.SepoliaStatus
 open EthereumWallet.Sepolia.Replay.Reader
 
@@ -31,10 +32,12 @@ private def exchange (request : String) (limit : Nat) : IO String := do
   need "invalid UTF-8" (String.fromUTF8? bytes)
 
 def main (args : List String) : IO UInt32 := do
+  IO.eprintln "EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW."
   try
-    let (status, args) := match args with
-      | "--status" :: rest => (true, rest)
-      | _ => (false, args)
+    let (status, plan, args) := match args with
+      | "--status" :: rest => (true, false, rest)
+      | "--return" :: rest => (false, true, rest)
+      | _ => (false, false, args)
     let (mode, options) := match args with
       | "--accounts" :: rest => (Mode.accounts, rest)
       | "--execute" :: rest => (Mode.execution, rest)
@@ -43,11 +46,18 @@ def main (args : List String) : IO UInt32 := do
     let (compare, fields) := match options with
       | "--compare" :: fields => (true, fields)
       | _ => (false, options)
+    let (terms, fields) ← if plan then do
+        let value :: tip :: cap :: rest := fields | refused "expected return wei, tip and fee cap"
+        let t ← need "invalid return terms" (ReturnPlan.terms value tip cap)
+        pure (some t, rest)
+      else pure (none, fields)
     let [hash, sender, recipient, amount] := fields
       | refused "expected hash, sender, recipient and decimal wei"
     let e ← need "invalid expected transfer" (parseExpected hash sender recipient amount)
-    if status && mode != .rpc then refused "status takes a separate capture"
-    let run := if status then Status.inspect exchange e else replay exchange (fun _ => pure ()) mode e
+    if (status || plan) && mode != .rpc then refused "use separate captures"
+    let run := match terms with
+      | some t => ReturnPlan.preview exchange e t
+      | none => if status then Status.inspect exchange e else replay exchange (fun _ => pure ()) mode e
     let (first, passed) ← run 0
     if !compare then
       IO.println first

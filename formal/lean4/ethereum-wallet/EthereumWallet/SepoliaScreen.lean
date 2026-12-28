@@ -110,20 +110,22 @@ private def home (notice : String) : String :=
     "<p>Only the example transfer can be signed offline. Other values are preview only.</p>" ++
     "<p><a href='/evidence'>Inspect incoming transfer</a></p>")
 
-private def review (ticket : String) (r : Request) : String :=
+private def review (plan : Replay.ReturnPlan.Plan) (ticket : String) (r : Request) : String :=
   let maximum := r.maxDebit - r.amount
-  let estimate := r.transaction.gasLimit * price second r
-  frame account.balance account.nonce (
+  let estimate := Replay.ReturnPlan.estimatedFee plan.account r
+  frame plan.account.balance plan.account.nonce (
     "<h2>Review " ++ eth r.amount ++ " test ETH</h2><p>To <code>" ++ address r.recipient ++
     "</code></p><p>Gas limit " ++ toString r.transaction.gasLimit ++ " · Fee cap " ++ gwei r.cap ++
     " gwei · Tip cap " ++ gwei r.tip ++ " gwei</p>" ++
     "<p>Estimated fee " ++ eth estimate ++ " test ETH · Maximum fee " ++ eth maximum ++
     " test ETH</p><p><strong>Maximum debit " ++ eth r.maxDebit ++ " test ETH</strong></p>" ++
-    (if r == outbound then
+    (if r == plan.request then
       "<form method=post action=/confirm><input type=hidden name=ticket value='" ++ ticket ++
       "'><button type=submit>Confirm offline signature</button></form>"
     else "<p>Preview only. This differs from the published example.</p>") ++
-    "<form method=post action=/cancel><button type=submit>Cancel</button></form>")
+    "<form method=post action=/cancel><button type=submit>Cancel</button></form>" ++
+    "<p>Quote at simulated block " ++ toString plan.block.height ++ " · Pending nonce " ++
+    toString plan.account.nonce ++ " · Base fee " ++ gwei plan.account.baseFee ++ " gwei</p>")
 
 private def evidencePanel (e : Replay.Reader.Evidence) : String :=
   let gas := e.inclusion.cumulative - e.inclusion.previous
@@ -158,7 +160,7 @@ private def stepChecked (demo : Demo.RoundTrip) (ok : Bool) (state : State) (a :
   | .start => (.idle, home "")
   | .preview r =>
     if tokenOk fresh && valid r && r.maxDebit ≤ account.balance then
-      (.reviewing fresh r, review fresh r)
+      (.reviewing fresh r, review demo.plan fresh r)
     else (.idle, home "<p>Review refused.</p>")
   | .cancel => (.idle, home "<p>Cancelled. Nothing was signed.</p>")
   | .invalid => (.idle, home "<p>Check the address, amount and funds available for fees.</p>")

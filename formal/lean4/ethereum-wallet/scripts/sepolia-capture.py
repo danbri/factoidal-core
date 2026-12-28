@@ -1,6 +1,7 @@
 """Replay one or two offline captures. No network, keys or signing.
 
 Usage: python3 scripts/sepolia-capture.py [--accounts|--proofs|--execute|--status] HASH SENDER RECIPIENT WEI CAPTURE [OTHER]
+For --return insert RETURN_WEI TIP_CAP_WEI FEE_CAP_WEI before HASH.
 Each capture alternates exact request and response lines (UTF-8, LF).
 The second capture uses request IDs starting at 101. Do not rewrite the
 requests or parse and reserialise the responses before checking them.
@@ -13,7 +14,7 @@ import sys
 BINARY = Path(__file__).resolve().parents[1] / ".lake/build/bin/sepolia-replay"
 
 
-LIMITS = {None: 15, "--accounts": 19, "--proofs": 20, "--execute": 21, "--status": 9}
+LIMITS = {None: 15, "--accounts": 19, "--proofs": 20, "--execute": 21, "--status": 9, "--return": 28}
 
 
 def replay(fields, captures, flag):
@@ -51,9 +52,10 @@ def replay(fields, captures, flag):
 
 if __name__ == "__main__":
     flag = sys.argv.pop(1) if len(sys.argv) > 1 and sys.argv[1] in LIMITS else None
-    if len(sys.argv) not in (6, 7):
+    end = 8 if flag == "--return" else 5
+    if len(sys.argv) not in (end + 1, end + 2):
         sys.exit("expected HASH SENDER RECIPIENT WEI CAPTURE [OTHER]")
     try:
-        sys.exit(replay(sys.argv[1:5], sys.argv[5:], flag))
+        sys.exit(replay(sys.argv[1:end], sys.argv[end:], flag))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         sys.exit(str(exc) if isinstance(exc, ValueError) else "could not read or replay capture")

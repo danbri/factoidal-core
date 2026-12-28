@@ -1,5 +1,7 @@
 # Ethereum wallet (Lean 4)
 
+> EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.
+
 Repository-owned Lean 4 transaction and ABI encoding, a pure test signer
 and a native HACL* signing interface. It is a stand-alone Lake package,
 like `../evm-cleanroom` and `../ethereum-consensus`.
@@ -329,3 +331,43 @@ sender, Sepolia chain ID and nonce. The tool does not discover candidates.
   `replaced`. Exit 1 refuses inconsistent or malformed input. The status
   stream checks placement and status only. Use the main replay capture
   for fee, balance, proof and execution evidence.
+
+### Prepare an unsigned return from an incoming recording
+
+From `formal/lean4`, build `sepolia-replay` as above. This example reads
+a local fixture, requires no key and emits a fee quote and EIP-1559 signing
+hash. The signing hash identifies the unsigned payload. A transaction hash
+exists only after signing.
+
+```sh
+python3 ethereum-wallet/scripts/sepolia-capture.py --return \
+  9000000000000000 1000000000 3000000000 \
+  0x0cc7ff5716e3af61a50b83250287265ef9bb6a42c439590ad7bce8e2aab0f2b7 \
+  0x9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f \
+  0x7e5f4552091a69125d5dfcb7b8c2659029395bdf \
+  10000000000000000 ethereum-wallet/vectors/sepolia-return.jsonl
+python3 ethereum-wallet/scripts/test-sepolia-return.py
+```
+
+The first three arguments are the return value, priority fee cap and
+total fee cap per gas in decimal wei. Next supply the independently
+expected incoming hash, sender, recipient and amount, then one or two
+capture files. The planner reverses the verified parties. There is no
+separate return address field. Both endpoints must be outside the low
+65536 addresses. The example permits a maximum debit up to the smaller
+of the credit and the current balance, including 21,000 gas at the cap.
+
+The first 19 exchanges match account-proof mode. An unsuccessful or
+unreconciled incoming payment produces no plan. ID 20 checks the
+incoming block by number against its recorded hash, parent, state root
+and base fee. IDs 21 and 28 must agree on the latest block projection.
+IDs 22–26 read both balances, the return sender's nonce and both
+empty-code account proofs at the latest hash. ID 27 checks the pending
+nonce against both the committed nonce and the nonce after the credit.
+A second recording adds 100 to each ID. Different quotes yield exit 2.
+
+Foafnaut checks the same quote before showing the fixed demo transfer.
+The recorded nonce and fee are historical observations. An unchanged
+pending nonce does not establish an empty mempool. The reader cannot
+prove head freshness, ancestry across a gap or canonicality. A live
+session would need a fresh check before separate human approval.

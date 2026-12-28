@@ -1,7 +1,7 @@
 import EthereumWallet.SepoliaExecution
 
 /-! Shared bounded offline reader. The standalone binary exchanges frames
-with its host. The Foafnaut demo can read only two embedded recordings. -/
+with its host. The Foafnaut demo can read only embedded recordings. -/
 namespace EthereumWallet.Sepolia.Replay.Reader
 open EVMCleanroom
 
@@ -46,7 +46,7 @@ private def reportSnapshot (s : Snapshot) : String :=
   "\",\"senderNonce\":\"" ++ toString s.senderNonce ++ "\",\"senderWei\":\"" ++
   toString s.senderBalance ++ "\",\"recipientWei\":\"" ++ toString s.recipientBalance ++ "\"}"
 
-private def proveSnapshot (exchange : Exchange) (base : UInt64) (s : Snapshot) (header : Eip712.Json) : IO Pair := do
+def proveSnapshot (exchange : Exchange) (base : UInt64) (s : Snapshot) (header : Eip712.Json) : IO Pair := do
   let root ← need "missing state root" (fixedData header "stateRoot" 32)
   let k := Keccak.dangerouslyAcceptUnverified
   let a ← need "sender account proof" (checkAccount k root s.sender s.senderBalance
@@ -107,7 +107,9 @@ private def runTransfer (exchange : Exchange) (record : Evidence → IO Unit) (o
 /-- Each capture uses a separate range of request ids. Only values decoded
 and formatted here enter the comparison. Neither origin nor independence
 of the two captures can be established by comparing their contents. -/
-def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode) (e : Expected) (offset : UInt64) : IO (String × Bool) := do
+def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
+    (e : Expected) (offset : UInt64)
+    (onCredit : Request → Pinned → Pair → IO Unit := fun _ _ _ => pure ()) : IO (String × Bool) := do
   let network ← need "chain ID" (scalar (← fetch exchange (offset+1) .chain))
   if network != chainId then refused "wrong network"
   let raw ← ask exchange (offset+2) (.raw e.hash)
@@ -137,6 +139,7 @@ def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode) (
   let evidence ← if mode != .rpc then do
     let prev ← proveSnapshot exchange (offset+16) before parentJson
     let curr ← proveSnapshot exchange (offset+18) after block
+    if ok && agree then onCredit r pins curr
     let accounts := ",\"accountEvidence\":{\"trust\":\"supplied-state-roots\",\"parent\":" ++
       pairReport prev ++ ",\"block\":" ++ pairReport curr ++ "}"
     if mode == .accounts then pure accounts else do

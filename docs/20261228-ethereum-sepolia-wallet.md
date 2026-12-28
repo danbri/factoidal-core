@@ -443,3 +443,38 @@ suite passed locally. Traversal found no rows, cycles or unresolved csimp
 entries across 92 C files. Replay size was 7,619,032 bytes. The previous
 head's assurance job 161808148353 still reports the SVG lab Codec.Icc
 link finding. No gate was disabled.
+
+### Prepare a return from an incoming transfer
+
+Based on 6849bf0c81f9c7aa594fb54ab11543d38aec19d9 with the same Linux
+toolchain. The new --return mode accepts the expected inbound fields,
+return value and caps from the caller. It derives the return direction
+from the decoded transfer. The original credit must pass account replay,
+successful receipt and isolated delta checks. The caller cannot choose
+a different payee. The quote pins balances, nonce and empty-code proofs
+between two observations of the same latest block and checks pending
+nonce. The README includes a runnable command and the observation limits.
+
+Replay.ReturnPlan.bounded_return uses no axioms. It extracts the reversed
+parties, pending nonce and both debit bounds from admissibility. It
+does not establish the accuracy of provider replies, absence of pending
+transactions, current fees, control of the address or human approval.
+No private key or signature is needed for the planner. Only the public
+fixture can be signed in the existing offline screen.
+
+Using the locked wallet differential installation and the common and
+transaction constructors above, getHashedMessageToSign() for nonce zero,
+Alice as recipient and the existing return gas terms matched the two
+unsigned Lean hashes for 0.009 and 0.008 test ETH. The test script pins
+both values. Four unsigned plans, 21 refusals, an unsuccessful incoming
+receipt and two paired cases passed. The existing replay, status, HTTP,
+smoke and HACL* cases passed. So did all 170 wallet axiom reports,
+hygiene, four runtime audits and traversal across 93 generated C files
+with no rows, cycles or unresolved csimp entries. Replay was 7,668,264
+bytes and the screen was 8,129,312 bytes.
+
+Rechecked Foafnaut 0.42.0 under Xvfb. The review displayed block 16,
+pending nonce zero, 1.5 gwei base fee and a 0.009063 test ETH maximum
+debit. Pointer-driven review, cancel, re-review and confirmation ended
+on the offline return evidence at nonce one. No live account was created,
+funded or used, and nothing was submitted.

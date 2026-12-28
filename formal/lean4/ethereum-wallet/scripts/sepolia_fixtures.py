@@ -104,9 +104,32 @@ def execution(name, state="pre"):
     return args, qs, rs
 
 
+def return_capture():
+    args, qs, rs = execution("first")
+    qs, rs = qs[:19], rs[:19]
+    block = rs[3]["result"]
+    ref = {"blockHash": block["hash"], "requireCanonical": True}
+
+    def add(method, params, result):
+        i = len(qs) + 1
+        qs.append(dict(jsonrpc="2.0", id=i, method="eth_" + method, params=params))
+        rs.append(dict(jsonrpc="2.0", id=i, result=result))
+
+    add("getBlockByNumber", ["0x10", False], block.copy())
+    add("getBlockByNumber", ["latest", False], block.copy())
+    add("getBalance", [BOB, ref], rs[11]["result"])
+    add("getBalance", [ALICE, ref], rs[10]["result"])
+    add("getTransactionCount", [BOB, ref], "0x0")
+    add("getProof", [BOB, [], ref], rs[18]["result"].copy())
+    add("getProof", [ALICE, [], ref], rs[17]["result"].copy())
+    add("getTransactionCount", [BOB, "pending"], "0x0")
+    add("getBlockByNumber", ["latest", False], block.copy())
+    return ["--return", "9000000000000000", "1000000000", "3000000000", *args[1:]], qs, rs
+
+
 def recordings():
-    for name in ("first", "second"):
-        _, queries, replies = execution(name)
+    for name in ("first", "second", "return"):
+        _, queries, replies = return_capture() if name == "return" else execution(name)
         lines = (json.dumps(item, separators=(",", ":")) + "\n"
                  for pair in zip(queries, replies) for item in pair)
         yield VECTORS / ("sepolia-" + name + ".jsonl"), "".join(lines).encode("ascii")

@@ -20,6 +20,8 @@ def Field.method : Field → String
 
 inductive Query where
   | chain
+  | latest
+  | pendingNonce (address : Nat)
   | raw (hash : ByteArray)
   | transaction (hash : ByteArray)
   | numbered (height : Option Nat)
@@ -32,7 +34,8 @@ def Query.method : Query → String
   | .chain => "eth_chainId"
   | .raw _ => "eth_getRawTransactionByHash"
   | .transaction _ => "eth_getTransactionByHash"
-  | .numbered _ => "eth_getBlockByNumber"
+  | .latest | .numbered _ => "eth_getBlockByNumber"
+  | .pendingNonce _ => "eth_getTransactionCount"
   | .receipt _ => "eth_getTransactionReceipt"
   | .block _ => "eth_getBlockByHash"
   | .proof _ _ => "eth_getProof"
@@ -40,13 +43,15 @@ def Query.method : Query → String
 
 def Query.limit : Query → Nat
   | .proof _ _ => 131072
-  | .block _ | .numbered _ => 262144
+  | .block _ | .latest | .numbered _ => 262144
   | .receipt _ | .transaction _ => 8192
   | .raw _ => 2048
   | _ => 512
 
 def Query.params : Query → String
   | .chain => "[]"
+  | .latest => "[\"latest\",false]"
+  | .pendingNonce a => "[\"" ++ addressHex a ++ "\",\"pending\"]"
   | .numbered none => "[\"finalized\",false]"
   | .numbered (some n) =>
     let digits := (toHex (Tx.minimalBE n)).dropWhile (· == '0')

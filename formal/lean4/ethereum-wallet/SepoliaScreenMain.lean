@@ -16,6 +16,7 @@ def serve (demo : RoundTrip) (input output : IO.FS.Stream) (state : State) : Nat
     serve demo input output next n
 
 def main (args : List String) : IO UInt32 := do
+  IO.eprintln "EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW."
   match args with
   | [] =>
     serve (← load) (← IO.getStdin) (← IO.getStdout) .idle 1024

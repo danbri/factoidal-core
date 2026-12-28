@@ -36,6 +36,7 @@ try:
 
     def review():
         page = call("/review", data)
+        assert "Quote at simulated block 16 · Pending nonce 0 · Base fee 1.5 gwei" in page
         assert "Maximum debit 0.009063" in page
         return "ticket=" + re.search("name=ticket value='([a-f0-9]{32})'", page)[1]
 
