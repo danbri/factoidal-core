@@ -964,3 +964,28 @@ passed exactly and was inconclusive one wei below. A missing or lower
 block limit was refused. Foafnaut 0.42.0 Linux x86-64 under Xvfb at
 1000 × 860 displayed the distinct limit and usage with both hashes.
 No Brave wallet operation, live provider, funding or broadcast.
+
+### Distinguish a replacement from payment to Bob
+
+At 8b7da61 the status page showed the original recipient immediately
+above a competing transaction's receipt. The two hashes differed but
+the replacement recipient was missing. The Lean status reader now
+reports the recipient and amount from the checked competing envelope
+only when the replacement survives the placement and receipt rechecks.
+Foafnaut labels its receipt separately. RPC observations cannot establish
+canonicality or a balance change. The existing competing_nonce theorem
+covers hash difference, common sender and nonce. The display is tested.
+
+Run python3 ethereum-wallet/scripts/test-sepolia-status.py from formal/lean4
+after building sepolia-replay. The 17 cases include the independent
+EthereumJS one-wei example at nonce 7. The original requested 0.01 test
+ETH to Bob. The replacement specified a different address and one wei.
+All 14 refusals and four paired comparisons passed. No live calls.
+
+Native Foafnaut 0.42.0 Linux under Xvfb at 1000 × 860 showed both
+addresses and the separately labelled successful and failed replacement
+receipts using the equal-value examples. For the failed case, the first
+native-html-checked idle observation was at 2827 ms before and 3485 ms
+after in single runs under variable build load. These are not benchmarks.
+The browser binary did not change. The Linux replay binary grew from
+7,816,728 to 7,817,800 bytes.

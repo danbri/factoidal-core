@@ -554,6 +554,11 @@ sender, Sepolia chain ID and nonce. The tool does not discover candidates.
   original still lacks a receipt. Changed observations give `unstable`.
   Retry with a fresh recording. A failed transaction can consume the
   nonce. Check `observedSuccess` independently of inclusion.
+  On `replaced`, the original recipient and amount remain under
+  `recipient` and `amountWei`. The reader takes `replacementRecipient`
+  and `replacementAmountWei` from the competing signed transaction.
+  Its receipt belongs to `observedHash`. Even a successful receipt
+  here gives no evidence that the original recipient was paid.
 * `rpc-finalized` means the provider reports a finalized height covering
   the inclusion block, with the same hash at equal height. The report
   names both heights and hashes. There is no ancestry or consensus proof.

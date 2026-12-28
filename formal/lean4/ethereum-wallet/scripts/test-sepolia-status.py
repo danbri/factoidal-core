@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -16,6 +17,17 @@ SOURCE = (ROOT / "EthereumWallet/SepoliaTests.lean").read_text()
 ALT = "0x" + re.search('private def expected := "([0-9a-f]+)"', SOURCE)[1]
 ALTERNATE = "0x" + re.search(r'private def raw : ByteArray := hex\s+"([0-9a-f]+)"', SOURCE)[1]
 FIELDS, _, REPLIES = fixture()
+transfer = runpy.run_path(str(HOST.with_name("sepolia-review.py")))["transfer"]
+
+
+# EthereumJS sepolia-gas.mjs with value 1 wei, recipient 0x35 repeated
+# 20 times and gas limit 21000. Published example only. Never submit.
+ONE_WEI_HASH = "0x4d8ec3e2b58eca52c2c7f029a31911a107d0e47bc9b86d20a26630de77949f7e"
+ONE_WEI_RAW = (
+    "0x02f86d83aa36a707843b9aca0084b2d05e0082520894353535353535353535353535353535353535353501"
+    "80c001a05d3a3a02d986f0101e60dd85aaaf89794ee75f8606b04b6461162d01476b6df4a07024bd1f526a53"
+    "736e0486a723917f47a22dad26b345142101ad8ed9e7117c0d"
+)
 
 
 def capture(case, offset=0):
@@ -93,6 +105,17 @@ for case, observation, code in [
     report = check(code, capture(case))
     assert report["observation"] == observation and report["trust"] == "rpc-only", case
     assert report["hash"] == IN and report["nonce"] == "7"
+    if observation == "replaced":
+        destination = "0x" + "35" * 20
+        assert report["recipient"] == BOB and report["replacementRecipient"] == destination
+        assert report["replacementAmountWei"] == "10000000000000000"
+        page = transfer(report)
+        outcome = "failed" if case == "replace-failed" else "succeeded"
+        assert f"Replacement receipt {outcome}" in page and "No receipt for the original payment" in page
+        assert "Replacement value 0.01 test ETH" in page and "Replacement recipient <code>" + destination in page
+        assert page.index(BOB) < page.index(IN) < page.index(destination) < page.index(ALT)
+    else:
+        assert "replacementRecipient" not in report and "replacementAmountWei" not in report
     if "observedHash" in report:
         assert report["observedHash"] == (ALT if observation == "replaced" else IN)
         assert report["observedSuccess"] == (case not in ("failed", "replace-failed"))
@@ -114,10 +137,17 @@ for case, i, changes in [
         stream[i]["result"].update(changes)
     check(1, stream)
 
+different = json.loads(json.dumps(capture("replace")).replace(ALT, ONE_WEI_HASH))
+different[3]["candidateRaw"] = ONE_WEI_RAW
+report = check(2, different)
+assert report["amountWei"] == FIELDS[3] and report["replacementAmountWei"] == "1"
+assert "Replacement value 0.000000000000000001 test ETH" in transfer(report)
+assert not check(2, different, capture("replace", 100))["agree"]
+
 same_hash = capture("later")
 same_hash[7]["result"]["hash"] = pin(16)
 assert check(2, same_hash[:10])["observation"] == "unstable"
 assert check(0, capture("equal"), capture("equal", 100))["agree"]
 assert not check(2, capture("equal"), capture("later", 100))["agree"]
 assert not check(2, capture("equal"), capture("reorg", 100))["agree"]
-print("PASS: 16 lifecycle cases, 14 refusals and three paired status comparisons")
+print("PASS: 17 lifecycle cases, 14 refusals and four paired status comparisons")

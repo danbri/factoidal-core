@@ -52,7 +52,13 @@ def transfer(r):
         page += "<p class=note>Later inclusion is possible. Do not resubmit automatically.</p>"
     if "observedHash" in r:
         outcome = "succeeded" if r["observedSuccess"] else "failed"
-        page += f"""<h2>Observed receipt {outcome} · Block {field(r,'height')}</h2>
+        label = "Observed"
+        if status == "replaced":
+            label = "Replacement"
+            page += f"""<p class=note>No receipt for the original payment. Another transaction used the same sender and nonce.</p>
+<p>Replacement value {amount(r['replacementAmountWei'])} test ETH</p>
+<p>Replacement recipient <code>{field(r,'replacementRecipient')}</code></p>"""
+        page += f"""<h2>{label} receipt {outcome} · Block {field(r,'height')}</h2>
 <code>{field(r,'observedHash')}</code><p>Block hash</p><code>{field(r,'blockHash')}</code>
 <p>RPC finalized tag at block {field(r,'finalizedTagHeight')}</p>"""
     if "block" not in r:

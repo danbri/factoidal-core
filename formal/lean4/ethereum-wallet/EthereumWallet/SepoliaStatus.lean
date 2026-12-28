@@ -137,7 +137,11 @@ private def included (exchange : Exchange) (first : UInt64) (original t : Target
     toString loc.index ++ ",\"observedSuccess\":" ++ toString loc.success ++
     ",\"finalizedTagHeight\":" ++ toString final.height ++ ",\"finalizedTagHash\":\"" ++
     dataHex ⟨final.hash⟩ ++ "\",\"rpcFinalized\":" ++ toString finalized
-  return (render original status extra, !replaced && loc.success && finalized)
+  let replacement := if replaced then
+    ",\"replacementRecipient\":\"" ++ addressHex t.r.recipient ++
+    "\",\"replacementAmountWei\":\"" ++ toString t.r.amount ++ "\""
+    else ""
+  return (render original status (extra ++ replacement), !replaced && loc.success && finalized)
 
 def inspect (exchange : Exchange) (e : Expected) (offset : UInt64) : IO (String × Bool) := do
   let network ← need "chain" (scalar (← fetch exchange (offset+1) .chain))
