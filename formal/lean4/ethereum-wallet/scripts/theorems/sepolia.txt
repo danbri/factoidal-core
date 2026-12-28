@@ -13,3 +13,4 @@ EthereumWallet.Sepolia.Replay.checkedPath_success
 EthereumWallet.Sepolia.Replay.orderedLookup_path
 EthereumWallet.Sepolia.Replay.includedPair_paths
 EthereumWallet.Sepolia.Replay.checkedRun_executed
+EthereumWallet.Sepolia.Demo.linked_credit

@@ -39,7 +39,21 @@ try:
         assert "Maximum debit 0.009063" in page
         return "ticket=" + re.search("name=ticket value='([a-f0-9]{32})'", page)[1]
 
-    assert "Received 0.01" in call("/")
+    def evidence(page, height, index, source):
+        assert "Receipt succeeded" in page and f"Simulated block {height} · Index {index}" in page
+        assert "Gas used 21000 at 2.5 gwei · Fee 0.0000525 test ETH" in page
+        assert "Burned 0.0000315 · Beneficiary tip 0.000021 test ETH" in page
+        assert "Execution from " + source + " matched" in page
+        assert "Proofs depend on the supplied roots" in page and "/confirm" not in page
+
+    home = call("/")
+    assert "Received 0.01" in home and "href='/evidence'" in home
+    old = review()
+    credit = call("/evidence")
+    evidence(credit, 16, 0, "parent accounts")
+    assert "0x0cc7ff5716e3af61a50b83250287265ef9bb6a42c439590ad7bce8e2aab0f2b7" in credit
+    assert "expired" in call("/confirm", old)
+    call("/evidence?file=other", status=404)
     call("/confirm", "ticket=wrong", origin="https://example.invalid", status=403)
     call("/review", "x" * 257, status=400)
     assert "Check the address" in call("/review", data + "&amount=1")
@@ -55,6 +69,8 @@ try:
     current = review()
     done = call("/confirm", current)
     assert "0.0009475 test ETH" in done and "Nonce 1" in done and "Nothing was broadcast" in done
+    evidence(done, 17, 1, "supplied intermediate state")
+    assert "0x32464e15162a329c94a245177576d6157448caf01adc4e682e2eb05bb08e44c8" in done
     assert "expired" in call("/confirm", current)
     print("PASS: offline review, edits, cancellation, stale and replayed tickets, signed return")
 finally:

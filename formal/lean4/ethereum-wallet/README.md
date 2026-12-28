@@ -28,10 +28,26 @@ python3 ethereum-wallet/scripts/test-sepolia-screen.py
 python3 ethereum-wallet/scripts/sepolia-screen.py
 ```
 
-Open the printed loopback URL in Foafnaut. Review, cancel or confirm the
-example return. The program uses **public fixtures only**. Never fund these
+Open the printed loopback URL in Foafnaut. Choose **Inspect incoming
+transfer** to see Alice's transaction hash, receipt, gas, burned fee and
+tip. Return to the wallet, review the example, then cancel or confirm the
+offline signature. Confirmation shows the return transfer's evidence. The program uses **public fixtures only**. Never fund these
 addresses. The browser receives rendered HTML with no key input and no signed
 envelope. Edited values can only be previewed.
+
+Before serving the form, the compiled screen replays two embedded
+synthetic recordings in execution mode. It checks both envelopes against
+the published examples and requires the incoming block and return parent
+to agree on the state root and both users' balances and nonces. The
+execution checks use supplied roots. These fixtures provide no evidence
+of a live Brave transaction or finality. Inspecting the incoming transfer
+invalidates any pending review.
+
+To regenerate the recordings from the existing local vectors, run
+`python3 ethereum-wallet/scripts/sepolia_fixtures.py` from `formal/lean4`
+before rebuilding. The replay tests compare both JSONL files byte for
+byte against the generated messages. No external RPC or npm install is
+needed to assemble these files.
 
 The screen calls the existing K256Native HACL* binding for the public test
 key. Lean checks consent, signs the reviewed payload through this binding,

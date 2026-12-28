@@ -30,7 +30,7 @@ class Transport(BaseHTTPRequestHandler):
             if len(body) != int(lengths[0]) or not body.isascii():
                 return self.send_error(400)
             line += " " + body.decode("ascii")
-        elif self.path != "/":
+        elif self.path not in ("/", "/evidence"):
             return self.send_error(404)
         if len(line) > 256 or not line.isascii() or not line.isprintable():
             return self.send_error(400)

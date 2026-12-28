@@ -374,3 +374,41 @@ Replay.checkedRun_executed (propext, Quot.sound) connects acceptance to
 the actual engine result, status, fee sum and both account comparisons.
 It does not establish EVM correctness or the provenance of the roots.
 There was no live wallet interaction, funding or broadcast.
+
+### Linked Foafnaut evidence screens
+
+Based on e927f3fe74fe243692412a8c43363af11443b94e on the pinned Linux
+toolchain. The standalone reader and screen now share SepoliaReader.
+The screen exchanges only embedded public fixture messages. Startup
+executes both signed recordings and checks exact requests, sizes,
+envelopes and pinned snapshots. It refuses trailing data and a mismatch
+at the shared block. The two captures use the same simulated block 16
+response body, fixing the former empty transaction list in the return
+capture's parent. Each file is an independent single capture with IDs
+starting at 1. These are two directions, not two independent providers.
+
+The new Demo.linked_credit theorem (propext, Quot.sound) extracts root,
+address, balance and nonce continuity for the returning user. It is a
+projection of the linking predicate. It cannot authenticate a chain.
+The embedded return envelope is an already public test vector.
+Opening the wallet replays it without signing. Confirmation still
+requires the reviewed ticket, and NativeFixture checks the new HACL*
+signature against the same published bytes before the page can show
+the return result. No real credentials or public network were used.
+
+Following the wallet README, the compiled HTTP test passed, including
+stale confirmation after viewing evidence, both hashes, gas, burn, tip
+and trust labels. The full replay suite passed, including byte-for-byte
+recording regeneration. The ordered oracle regenerated identical vectors.
+The smoke and native checks, hygiene, four executable audits and all 167
+wallet axiom reports passed. The traversal audit found no rows, cycles
+or unresolved csimp entries in 91 generated C files. The screen binary
+was 8,070,464 bytes and replay was 7,563,696 bytes.
+
+On the same Foafnaut 0.42.0 Linux build under Xvfb at 1000 × 860, pointer
+clicks opened Inspect incoming transfer, returned via browser Back, then
+reviewed, cancelled, reviewed and confirmed. The incoming page displayed
+block 16 slot 0 and the return page block 17 slot 1. Both displayed the
+transaction hash, 21,000 gas, fee split and supplied-root limitation.
+The return screen showed 0.0009475 test ETH and nonce 1. This validates
+the local page flow only. Stock Brave and a live testnet remain untested.

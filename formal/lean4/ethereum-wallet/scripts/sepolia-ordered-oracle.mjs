@@ -39,7 +39,7 @@ function receipt(cumulative, type = 2) {
 
 async function fixtures() {
   const lean = readFileSync(new URL('../EthereumWallet/RoundTripTests.lean', import.meta.url), 'utf8')
-  const raw = [...lean.matchAll(/private def raw(?:In|Out) := "([0-9a-f]+)"/g)].map(m => '0x' + m[1])
+  const raw = [...lean.matchAll(/def raw(?:In|Out) := "([0-9a-f]+)"/g)].map(m => '0x' + m[1])
   assert.equal(raw.length, 2)
   const out = {}
   for (const [name, index, current, previous, type] of [

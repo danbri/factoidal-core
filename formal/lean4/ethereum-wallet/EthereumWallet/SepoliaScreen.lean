@@ -1,3 +1,4 @@
+import EthereumWallet.SepoliaDemo
 import EthereumWallet.SepoliaNativeFixture
 
 /-! Offline Foafnaut form, issue #1722. Only public fixture data.
@@ -14,6 +15,7 @@ inductive State where
 
 inductive Action where
   | start
+  | evidence
   | preview (request : Request)
   | confirm (token : String)
   | cancel
@@ -54,6 +56,7 @@ Refuse duplicate fields, escapes and additional parameters. -/
 def parse (line : String) : Action :=
   if line.utf8ByteSize > 256 then .invalid
   else if line == "GET /" then .start
+  else if line == "GET /evidence" then .evidence
   else if line == "POST /cancel " then .cancel
   else if line.startsWith "POST /confirm ticket=" then
     .confirm (line.drop "POST /confirm ticket=".length).toString
@@ -104,7 +107,8 @@ private def home (notice : String) : String :=
     "<p>Recipient</p><input name=to maxlength=42 value='" ++ address outbound.recipient ++ "'>" ++
     "<p>Amount in test ETH</p><input name=amount maxlength=42 value='" ++ eth outbound.amount ++ "'>" ++
     "<p><button type=submit>Review transfer</button></p></form>" ++
-    "<p>Only the example transfer can be signed offline. Other values are preview only.</p>")
+    "<p>Only the example transfer can be signed offline. Other values are preview only.</p>" ++
+    "<p><a href='/evidence'>Inspect incoming transfer</a></p>")
 
 private def review (ticket : String) (r : Request) : String :=
   let maximum := r.maxDebit - r.amount
@@ -121,19 +125,36 @@ private def review (ticket : String) (r : Request) : String :=
     else "<p>Preview only. This differs from the published example.</p>") ++
     "<form method=post action=/cancel><button type=submit>Cancel</button></form>")
 
-private def donePage (fee : Nat) : String :=
-  frame second.block.senderBalance second.block.senderNonce (
+private def evidencePanel (e : Replay.Reader.Evidence) : String :=
+  let gas := e.inclusion.cumulative - e.inclusion.previous
+  let source := if e.index == 0 then "parent accounts" else "supplied intermediate state"
+  "<p><strong>Receipt succeeded</strong> · Simulated block " ++ toString e.pins.block.number ++
+  " · Index " ++ toString e.index ++ "</p><p>Gas used " ++ toString gas ++ " at " ++
+  gwei (price e.pins e.request) ++ " gwei · Fee " ++ eth (e.tip + e.burned) ++ " test ETH</p>" ++
+  "<p>Burned " ++ eth e.burned ++ " · Beneficiary tip " ++ eth e.tip ++ " test ETH</p>" ++
+  "<h2>What Lean checked</h2><p>Signature and sender, transaction and receipt proofs, " ++
+  "and both account balances. Execution from " ++ source ++ " matched.</p>" ++
+  "<p class=note>Proofs depend on the supplied roots. No live chain or finality check.</p>"
+
+private def incomingPage (e : Replay.Reader.Evidence) : String :=
+  frame e.child.recipient.balance e.child.recipient.nonce (
+    "<h2>Received " ++ eth e.request.amount ++ " test ETH from Alice</h2>" ++
+    "<p>Sender</p><code>" ++ address e.request.sender ++ "</code>" ++
+    "<p>Incoming transaction hash</p><code>0x" ++ hashIn ++ "</code>" ++ evidencePanel e ++
+    "<p><a href='/'>Back to wallet</a></p>")
+
+private def donePage (e : Replay.Reader.Evidence) : String :=
+  frame e.child.sender.balance e.child.sender.nonce (
     "<h2>Return transfer checked</h2><p><strong>Offline only. Nothing was broadcast.</strong></p>" ++
-    "<p>Alice received " ++ eth outbound.amount ++ " test ETH in simulated block 17.</p>" ++
-    "<p>Fee " ++ eth fee ++ " test ETH · Gas used " ++ toString outbound.transaction.gasLimit ++
-    "</p><p>Return transaction hash</p><code>0x" ++
-    hashOut ++ "</code><p>Both signatures, receipts and balance changes matched the fixtures.</p>" ++
+    "<p>Alice received " ++ eth e.request.amount ++ " test ETH.</p>" ++
+    "<p>Return transaction hash</p><code>0x" ++ hashOut ++ "</code>" ++ evidencePanel e ++
     "<p><a href='/'>Reset simulation</a></p>")
 
-private def stepChecked (ok : Bool) (state : State) (a : Action) (fresh : String) : State × String :=
+private def stepChecked (demo : Demo.RoundTrip) (ok : Bool) (state : State) (a : Action) (fresh : String) : State × String :=
   if !ok then
     (.idle, "Incoming fixture failed verification.")
   else match a with
+  | .evidence => (.idle, incomingPage demo.received)
   | .start => (.idle, home "")
   | .preview r =>
     if tokenOk fresh && valid r && r.maxDebit ≤ account.balance then
@@ -145,14 +166,16 @@ private def stepChecked (ok : Bool) (state : State) (a : Action) (fresh : String
     match authorised state a with
     | none => home "<p>Review expired. Nothing was signed.</p>"
     | some r => match NativeFixture.confirmedReturn r with
-      | some (.included true fee true) => donePage fee
+      | some (.included true fee true) =>
+        if fee == demo.returned.tip + demo.returned.burned then donePage demo.returned
+        else home "<p>Fee mismatch.</p>"
       | _ => home "<p>Offline verification failed.</p>")
 
-def step := stepChecked (incoming == some (.included true 52500000000000 true))
+def step (demo : Demo.RoundTrip) := stepChecked demo (incoming == some (.included true 52500000000000 true))
 
 /-- Confirmation always consumes the review, even on a mismatch or failure. -/
-theorem confirm_consumes (s : State) (ticket fresh next : String) :
-    authorised (step s (.confirm ticket) fresh).1 (.confirm next) = none := by
+theorem confirm_consumes (demo : Demo.RoundTrip) (s : State) (ticket fresh next : String) :
+    authorised (step demo s (.confirm ticket) fresh).1 (.confirm next) = none := by
   unfold step
   generalize (incoming == some (.included true 52500000000000 true)) = ok
   cases ok <;> rfl
