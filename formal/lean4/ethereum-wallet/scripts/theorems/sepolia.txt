@@ -10,3 +10,5 @@ EthereumWallet.Sepolia.Replay.account_params
 EthereumWallet.Sepolia.Replay.adjacent_pins
 EthereumWallet.Sepolia.Replay.uniqueIndex_member
 EthereumWallet.Sepolia.Replay.checkedPath_success
+EthereumWallet.Sepolia.Replay.orderedLookup_path
+EthereumWallet.Sepolia.Replay.includedPair_paths

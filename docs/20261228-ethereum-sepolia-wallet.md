@@ -304,3 +304,37 @@ fixtures, four runtime audits and 163 wallet axiom reports passed. The
 traversal audit found no rows, cycles or unresolved csimp entries across
 87 generated C files. Replay binary size was 6,939,184 bytes. No live
 network, wallet creation, signing with private user keys or submission.
+
+### Ordered transaction and receipt paths
+
+Built on b2484ccd20715971f90a6f0f861e75c53e88dd1c. The offline
+`--proofs` mode adds a local packet after the 19 read-only exchanges.
+See the wallet README for its format. The independent test oracle uses
+the same pinned EthereumJS install as the account fixtures. Regeneration
+matched the committed vectors. A separate single-entry raw block input
+produced the expected packet and a changed header root was refused.
+
+The wallet uses MPT.walk with nibbles of RLP(index). It accepts only
+membership. Replay.orderedLookup_path gives a checked path for a returned
+value. Replay.includedPair_paths gives both paths at the same index for
+the exact signed bytes and encoded receipt. Each uses propext and
+Quot.sound. These are path theorems relative to the existing decoder and
+hash semantics. They do not prove receipt encoding correctness, trie
+normalisation, absence of other transactions or header authenticity.
+A preceding receipt is checked for canonical RLP, supported envelope
+(legacy or types 1–4), status, counter and outer bloom/log shape.
+Earlier log contents are irrelevant to the gas difference and unchecked.
+
+The compiled replay suite passed the previous cases and the new checks
+at indices 0, 1 and 128, including both transfer directions, paired
+captures, 15 refusals and a changed local request. Cases include two
+internally committed preceding receipts with an incorrect gas delta
+or unsupported type. Synthetic filler exercises trie shape only. These
+fixtures are not executable blocks. The HTTP review test, smoke and
+HACL* fixtures, four executable audits, hygiene and all 165 wallet axiom
+reports passed. The traversal audit found no rows, cycles or unresolved
+csimp entries across 88 generated C files. Replay was 6,963,368 bytes.
+
+No public testnet capture or Brave interaction occurred. Block boundary
+proofs do not establish intermediate state. Execution, authentication
+of the supplied headers and live evidence remain outstanding.

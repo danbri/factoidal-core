@@ -183,3 +183,45 @@ with the test-only oracle, use the existing locked install under
 node ethereum-wallet/scripts/sepolia-witness-vectors.mjs | cmp - ethereum-wallet/vectors/sepolia-witnesses.json
 python3 ethereum-wallet/scripts/test-sepolia-replay.py
 ```
+
+### Transaction and receipt inclusion
+
+Use `--proofs` in place of `--accounts` to require all four account proofs
+and verify ordered trie inclusion. The final pair of lines in each file
+is local evidence. Never send the local request to an RPC endpoint.
+
+```json
+{"local":"ordered-proofs","blockHash":"0x…","index":1}
+{"transactionProof":["0x…"],"receiptProof":["0x…"],"previousProof":["0x…"]}
+```
+
+Use the exact request emitted by the reader and a single JSON response
+line of at most 256 KiB. Each array contains complete hex-encoded trie
+nodes at the RLP-encoded position. Use an empty previousProof at index
+zero. Otherwise supply the path to the preceding receipt under the same
+receiptsRoot. Each path is limited to 128 nodes of at most 4096 bytes
+each. Some preceding receipts with large logs will exceed the limit.
+A refusal leaves the evidence unverified.
+
+The captured child header must supply transactionsRoot and receiptsRoot.
+The target type-2 receipt must include cumulativeGasUsed, an empty logs
+array and a zero 256-byte logsBloom. The report includes the roots and
+the two cumulative counters as decimal strings in inclusionEvidence.
+The reader checks the exact signed bytes and reconstructed typed receipt
+at the same index and compares the gas difference to the RPC gasUsed.
+Effective price still depends on the supplied base fee. Overall trust
+remains rpc-only until the header and canonical chain are authenticated.
+
+For independent offline testing the pinned cleanroom EthereumJS oracle
+can generate a packet from a local JSON object with an integer `index`,
+`roots` containing both header roots, and arrays `transactions` and
+`receipts` containing **all** raw hex trie values in block order (include
+the type byte for typed values). Use public test data only. It checks
+both roots before printing the packet. Run from `formal/lean4` with the
+same test-only installation used for account vectors.
+
+```sh
+node ethereum-wallet/scripts/sepolia-ordered-oracle.mjs | cmp - ethereum-wallet/vectors/sepolia-ordered.json
+node ethereum-wallet/scripts/sepolia-ordered-oracle.mjs block.json
+python3 ethereum-wallet/scripts/sepolia-capture.py --proofs "$HASH" "$FROM" "$TO" "$WEI" first.jsonl second.jsonl
+```

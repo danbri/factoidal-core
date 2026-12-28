@@ -1,4 +1,4 @@
-import EthereumWallet.SepoliaProof
+import EthereumWallet.SepoliaInclusion
 
 /-! Offline transport boundary. One request per stdout line. Each stdin
 reply is a four-byte big-endian length followed by UTF-8 JSON. The host
@@ -19,16 +19,18 @@ private def readExact (input : IO.FS.Stream) (size : Nat) : Nat → ByteArray �
     if chunk.isEmpty then refused "truncated frame"
     readExact input size fuel (acc ++ chunk)
 
-private def ask (id : UInt64) (q : Query) : IO Reply := do
+private def exchange (request : String) (limit : Nat) : IO String := do
   let output ← IO.getStdout
-  output.putStrLn (q.encode id)
+  output.putStrLn request
   output.flush
   let input ← IO.getStdin
   let size := Secp.bytesToNat (← readExact input 4 5 .empty)
-  if size == 0 || size > q.limit then refused "response outside size limit"
+  if size == 0 || size > limit then refused "response outside size limit"
   let bytes ← readExact input size (size+1) .empty
-  let body ← need "invalid UTF-8" (String.fromUTF8? bytes)
-  return ⟨id, body⟩
+  need "invalid UTF-8" (String.fromUTF8? bytes)
+
+private def ask (id : UInt64) (q : Query) : IO Reply := do
+  return ⟨id, ← exchange (q.encode id) q.limit⟩
 
 private def fetch (id : UInt64) (q : Query) : IO Eip712.Json := do
   let reply ← ask id q
@@ -58,10 +60,27 @@ private def proveSnapshot (base : UInt64) (s : Snapshot) (header : Eip712.Json) 
   return "{\"stateRoot\":\"" ++ dataHex root ++ "\",\"senderPresent\":" ++ toString a.present ++
     ",\"recipientPresent\":" ++ toString b.present ++ ",\"recipientNonce\":\"" ++ toString b.nonce ++ "\"}"
 
+private inductive Mode where
+  | rpc | accounts | proofs
+  deriving BEq
+
+private def proveInclusion (block receipt : Eip712.Json) (hash : ByteArray)
+    (raw : Reply) (index : Nat) (success : Bool) : IO String := do
+  let request := "{\"local\":\"ordered-proofs\",\"blockHash\":\"" ++ dataHex hash ++
+    "\",\"index\":" ++ toString index ++ "}"
+  let packet ← need "invalid local proof packet" (Eip712.parseJson (← exchange request 262144)).toOption
+  let envelope ← need "raw envelope" (rawResult raw.id raw.body)
+  let result ← need "transaction or receipt inclusion" (checkInclusion
+    Keccak.dangerouslyAcceptUnverified block receipt packet envelope index success)
+  return ",\"inclusionEvidence\":{\"trust\":\"supplied-trie-roots\",\"transactionsRoot\":\"" ++
+    dataHex result.txRoot ++ "\",\"receiptsRoot\":\"" ++ dataHex result.receiptRoot ++
+    "\",\"previousCumulativeGas\":\"" ++ toString result.previous ++
+    "\",\"cumulativeGasUsed\":\"" ++ toString result.cumulative ++ "\"}"
+
 /-- Each capture uses a separate range of request ids. Only values decoded
 and formatted here enter the comparison. Neither origin nor independence
 of the two captures can be established by comparing their contents. -/
-private def replay (accounts : Bool) (e : Expected) (offset : UInt64) : IO (String × Bool) := do
+private def replay (mode : Mode) (e : Expected) (offset : UInt64) : IO (String × Bool) := do
   let network ← need "chain ID" (scalar (← fetch (offset+1) .chain))
   if network != chainId then refused "wrong network"
   let raw ← ask (offset+2) (.raw e.hash)
@@ -73,7 +92,7 @@ private def replay (accounts : Bool) (e : Expected) (offset : UInt64) : IO (Stri
     "\",\"sender\":\"" ++ addressHex r.sender ++ "\",\"recipient\":\"" ++ addressHex r.recipient ++
     "\",\"amountWei\":\"" ++ toString r.amount ++ "\",\"nonce\":\"" ++ toString r.nonce ++ "\""
   if let .null := j then
-    if accounts then refused "no receipt for account proofs"
+    if mode != .rpc then refused "no receipt for account proofs"
     return (start ++ ",\"observation\":\"no-receipt\"}", false)
   let blockHash ← need "receipt block" (fixedData j "blockHash" 32)
   let index ← need "transaction index" (quantity j "transactionIndex")
@@ -88,13 +107,14 @@ private def replay (accounts : Bool) (e : Expected) (offset : UInt64) : IO (Stri
   let pins : Pinned := ⟨before, after, child.parent, child.baseFee⟩
   let some (.included ok fee agree) := checkReceipt r e.hash pins receipt.id receipt.body
     | refused "inconsistent receipt"
-  let evidence ← if accounts then do
+  let evidence ← if mode != .rpc then do
     let prev ← proveSnapshot (offset+16) before parentJson
     let curr ← proveSnapshot (offset+18) after block
     pure (",\"accountEvidence\":{\"trust\":\"supplied-state-roots\",\"parent\":" ++ prev ++
       ",\"block\":" ++ curr ++ "}")
     else pure ""
-  let report := start ++ evidence ++ ",\"observation\":\"included\",\"success\":" ++ toString ok ++
+  let inclusion ← if mode == .proofs then proveInclusion block j blockHash raw index ok else pure ""
+  let report := start ++ evidence ++ inclusion ++ ",\"observation\":\"included\",\"success\":" ++ toString ok ++
     ",\"balancesAgree\":" ++ toString agree ++ ",\"index\":" ++ toString index ++
     ",\"gasUsed\":" ++ toString r.transaction.gasLimit ++ ",\"effectiveGasPriceWei\":\"" ++
     toString (price pins r) ++ "\",\"feeWei\":\"" ++ toString fee ++ "\",\"parent\":" ++
@@ -105,22 +125,23 @@ private def replay (accounts : Bool) (e : Expected) (offset : UInt64) : IO (Stri
 
 def main (args : List String) : IO UInt32 := do
   try
-    let (accounts, options) := match args with
-      | "--accounts" :: rest => (true, rest)
-      | _ => (false, args)
+    let (mode, options) := match args with
+      | "--accounts" :: rest => (Mode.accounts, rest)
+      | "--proofs" :: rest => (Mode.proofs, rest)
+      | _ => (Mode.rpc, args)
     let (compare, fields) := match options with
       | "--compare" :: fields => (true, fields)
       | _ => (false, options)
     let [hash, sender, recipient, amount] := fields
       | refused "expected hash, sender, recipient and decimal wei"
     let e ← need "invalid expected transfer" (parseExpected hash sender recipient amount)
-    let (first, passed) ← replay accounts e 0
+    let (first, passed) ← replay mode e 0
     if !compare then
       IO.println first
       return if passed then 0 else 2
     -- Keep the source boundary visible even when the first receipt is null.
     IO.println "{\"capture\":2}"
-    let (second, otherPassed) ← replay accounts e 100
+    let (second, otherPassed) ← replay mode e 100
     let agree := first == second
     IO.println ("{\"agree\":" ++ toString agree ++ ",\"first\":" ++ first ++
       ",\"second\":" ++ second ++ "}")

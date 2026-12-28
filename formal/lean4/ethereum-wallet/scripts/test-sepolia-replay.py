@@ -192,7 +192,7 @@ compare("old-id", 1, False)
 print("PASS: 5 paired captures, including branch and absolute balance differences")
 
 
-def saved_pair(accounts=False):
+def saved_pair(accounts=False, proofs=False):
     import sys
     from tempfile import TemporaryDirectory
     host = Path(__file__).with_name("sepolia-capture.py")
@@ -203,18 +203,28 @@ def saved_pair(accounts=False):
     with TemporaryDirectory() as directory:
         paths = [Path(directory, name) for name in ("first", "second")]
         for offset, path in zip((0, 100), paths):
-            fields, qs, rs = fixture(accounts=accounts)
-            for item in qs + rs:
+            if proofs:
+                args, qs, rs = inclusion("second")
+                fields = args[1:]
+            else:
+                fields, qs, rs = fixture(accounts=accounts)
+            for item in qs[:19] + rs[:19]:
                 item["id"] += offset
             path.write_bytes(b"".join(line(q) + line(r) for q, r in zip(qs, rs)))
 
         def invoke():
-            flags = ["--accounts"] if accounts else []
+            flags = ["--proofs"] if proofs else ["--accounts"] if accounts else []
             return subprocess.run([sys.executable, host, *flags, *fields, *paths],
                                   capture_output=True, timeout=35)
 
         ok = invoke()
         assert ok.returncode == 0 and json.loads(ok.stdout)["agree"], ok.stderr
+        if proofs:
+            assert json.loads(ok.stdout)["first"]["inclusionEvidence"]["trust"] == "supplied-trie-roots"
+            paths[1].write_bytes(paths[1].read_bytes().replace(b'ordered-proofs', b'ordered-Proofs'))
+            wrong = invoke()
+            assert wrong.returncode == 1 and not wrong.stdout and b"request differs" in wrong.stderr
+            return
         if accounts:
             assert json.loads(ok.stdout)["first"]["accountEvidence"]["trust"] == "supplied-state-roots"
             return
@@ -287,3 +297,60 @@ replies[2]["result"] = None
 run(args, queries, replies, 1, 3)
 saved_pair(accounts=True)
 print("PASS: supplied-root proofs in both directions, paired capture and 18 refusals")
+
+
+def inclusion(name):
+    vector = json.loads((BINARY.parents[3] / "vectors/sepolia-ordered.json").read_bytes())[name]
+    index = {"first": 0, "wide": 128}.get(name, 1)
+    args, qs, rs = witnesses(reverse=index == 1)
+    args[0] = "--proofs"
+    block = rs[3]["result"]
+    block.update(vector["roots"])
+    block["transactions"] = [pin(i) for i in range(index)] + [args[1]]
+    rs[2]["result"].update(transactionIndex=hex(index), cumulativeGasUsed=hex(21000 * (index + 1)),
+                           logs=[], logsBloom="0x" + "00" * 256)
+    qs.append({"local": "ordered-proofs", "blockHash": block["hash"], "index": index})
+    rs.append(vector["packet"])
+    return args, qs, rs
+
+
+for name, index in [("first", 0), ("second", 1), ("wide", 128)]:
+    args, queries, replies = inclusion(name)
+    report = run(args, queries, replies, 0, 20)
+    assert report["index"] == index and report["accountEvidence"]["trust"] == "supplied-state-roots"
+    assert report["inclusionEvidence"] == {
+        "trust": "supplied-trie-roots", "transactionsRoot": replies[3]["result"]["transactionsRoot"],
+        "receiptsRoot": replies[3]["result"]["receiptsRoot"],
+        "previousCumulativeGas": str(21000 * index), "cumulativeGasUsed": str(21000 * (index + 1))}
+
+for name in ("wrongDelta", "unknownType"):
+    run(*inclusion(name), 1, 20)
+
+for idx, changes in [
+    (3, {"transactionsRoot": pin(1)}), (3, {"receiptsRoot": pin(1)}),
+    (2, {"status": "0x0"}), (2, {"logs": [{}]}), (2, {"logsBloom": "0x" + "01" * 256}),
+    (2, {"cumulativeGasUsed": "0xa411"}), (2, {"cumulativeGasUsed": None}),
+]:
+    args, queries, replies = inclusion("second")
+    replies[idx]["result"].update(changes)
+    run(args, queries, replies, 1, 20)
+
+for key in ("transactionProof", "receiptProof", "previousProof"):
+    args, queries, replies = inclusion("second")
+    replies[-1][key].pop()
+    run(args, queries, replies, 1, 20)
+
+args, queries, replies = inclusion("first")
+run(args, queries, replies[:-1], 1, 20)
+replies[-1]["previousProof"] = inclusion("second")[2][-1]["previousProof"]
+run(args, queries, replies, 1, 20)
+# Move the hash and the RPC index together. The RPC projection still matches,
+# but the trie leaves commit to their original slots.
+args, queries, replies = inclusion("second")
+replies[3]["result"]["transactions"].reverse()
+replies[2]["result"]["transactionIndex"] = "0x0"
+queries[-1]["index"] = 0
+replies[-1]["previousProof"] = []
+run(args, queries, replies, 1, 20)
+saved_pair(proofs=True)
+print("PASS: ordered inclusion at 0, 1 and 128, paired files, 15 refusals and altered packet request")
