@@ -120,6 +120,11 @@ private def prompt (message answer : String) : IO Bool := do
   let input ← IO.getStdin
   let output ← IO.getStderr
   unless (← input.isTty) && (← output.isTty) do return false
+  -- Discourage pretyped responses and lines copied from an earlier prompt.
+  -- This public challenge is not account entropy or user authentication.
+  let nonce ← IO.getRandomBytes 4
+  unless nonce.size == 4 do return false
+  let answer := answer ++ " " ++ EVMCleanroom.Precompiles.toHex nonce
   output.putStrLn message
   output.putStrLn ("Type " ++ answer ++ " to proceed. Anything else cancels.")
   output.flush
@@ -139,10 +144,11 @@ private def quoteNotice (p : Plan) : String :=
   "\nRPC-supplied block " ++ toString p.block.height ++ " " ++ dataHex p.block.hash ++
   "\nA later block requires a new decision. Check the fee each time."
 
-private def confirmation (p : Plan) : IO Bool := do
+private def confirmation (fixture : Bool) (p : Plan) : IO Bool := do
   let r := p.request
   let digest := dataHex (Tx.signingHash r.transaction)
-  prompt ("Sign one Sepolia 11155111 test transfer? This does not broadcast.\n" ++
+  let label := if fixture then "OFFLINE REHEARSAL · Published fixture only.\n" else ""
+  prompt (label ++ "Sign one Sepolia 11155111 test transfer? This does not broadcast.\n" ++
     "From " ++ addressHex r.sender ++ "\nTo " ++ addressHex r.recipient ++
     "\nValue in wei " ++ toString r.amount ++ "   Nonce " ++ toString r.nonce ++
     "\nGas 21000   Tip cap in wei " ++ toString r.tip ++ "   Fee cap in wei " ++ toString r.cap ++
@@ -150,7 +156,7 @@ private def confirmation (p : Plan) : IO Bool := do
     "\nMaximum debit in wei " ++ toString r.maxDebit ++
     "\nBalance in wei " ++ toString p.account.balance ++
     quoteNotice p ++ "\nSigning hash " ++ digest)
-    (challenge "SIGN" p digest)
+    (challenge (if fixture then "TEST SIGN" else "SIGN") p digest)
 
 private def captured (create : IO Bool) (draw : IO ByteArray) (confirm : Plan → IO Bool)
     (exchange : Exchange) (input : Nat → IO (Option (Expected × Terms))) :
@@ -223,23 +229,26 @@ private def attempt (exchange : Exchange) (confirm : Plan → ByteArray → IO B
     return .uncertain
   catch _ => return .uncertain
 
-private def submission (p : Plan) (hash : ByteArray) : IO Bool := do
+private def submission (fixture : Bool) (p : Plan) (hash : ByteArray) : IO Bool := do
   let r := p.request
-  prompt ("Broadcast once on Sepolia 11155111? This cannot be undone.\nFrom " ++
+  let question := if fixture then
+      "OFFLINE REHEARSAL · Simulate submission on Sepolia 11155111? No broadcast."
+    else "Broadcast once on Sepolia 11155111? This cannot be undone."
+  prompt (question ++ "\nFrom " ++
     addressHex r.sender ++ "\nTo " ++ addressHex r.recipient ++
     "\nValue in wei " ++ toString r.amount ++ "   Nonce " ++ toString r.nonce ++
     "\nEstimated fee in wei " ++ toString (estimatedFee p.account r) ++
     "\nMaximum debit in wei " ++ toString r.maxDebit ++
     quoteNotice p ++ "\nTransaction hash " ++ dataHex hash)
-    (challenge "SUBMIT" p (dataHex hash))
+    (challenge (if fixture then "TEST SIMULATE" else "SUBMIT") p (dataHex hash))
 
 /-- Future native host integration only. No CLI or browser entry.
 The operator supplies the expected credit and terms. The exchange must
 use one pinned provider. Never expose the envelope to page code. -/
 def interactive (exchange : Exchange) (input : Nat → IO (Option (Expected × Terms))) :
     IO (Option (ByteArray × Outcome)) := do
-  let some ready ← captured creation kernelDraw confirmation exchange input | return none
-  return some (ready.signed.hash, ← attempt exchange submission ready)
+  let some ready ← captured creation kernelDraw (confirmation false) exchange input | return none
+  return some (ready.signed.hash, ← attempt exchange (submission false) ready)
 
 private def checkAttempt (p : Plan) (signed : TxSign.Signed) (raw : ByteArray) : IO Bool := do
   let rows := (include_str "../vectors/sepolia-return.jsonl").splitOn "\n"
@@ -357,7 +366,7 @@ private def checkRenewal (p q : Plan) (s : TxSign.Signed) : IO Bool := do
   return true
 
 private def fixtureCapture (p : Plan) (expected : Expected) (change : String)
-    (answers : IO.Ref Nat) : IO (Option Ready) := do
+    (answers : IO.Ref Nat) (terminal := false) : IO (Option Ready) := do
   let original := ((include_str "../vectors/sepolia-return.jsonl").splitOn "\n").take 56
   -- Recheck chain at 119 and collect a second quote at IDs 120 through 128.
   let moving := change == "advance" || change == "decline"
@@ -386,6 +395,9 @@ private def fixtureCapture (p : Plan) (expected : Expected) (change : String)
     return some (expected, Terms.mk p.request.amount p.request.tip p.request.cap)
   let confirm := fun plan => do
     answers.modify (· + 1)
+    if terminal then
+      unless unchanged p plan && change == "" do return false
+      return ← confirmation true plan
     if (← answers.get) == 1 then return unchanged p plan && change != "cancel"
     return change == "advance" && renewable p plan
   let draws ← IO.mkRef [K256.natTo32 0, K256.natTo32 K256.n, K256.natTo32 1]
@@ -397,13 +409,13 @@ private def fixtureCapture (p : Plan) (expected : Expected) (change : String)
 peer below. No host exchange, key, raw bytes or alternate transfer can
 be supplied by the page. The single-threaded worker discards the action
 on the next form transition. -/
-def demoReturn (p : Plan) (consent : Request) : IO (Option (IO Bool)) := do
+def demoReturn (p : Plan) (consent : Request) (terminal : Bool) : IO (Option (IO Bool)) := do
   unless consent == RoundTripTests.outbound && p.request == consent do return none
   let a := RoundTripTests.inbound
   let e : Expected := ⟨EVMCleanroom.Precompiles.hex RoundTripTests.hashIn,
     a.sender, a.recipient, a.amount⟩
   let answers ← IO.mkRef 0
-  let some ready ← fixtureCapture p e "" answers | return none
+  let some ready ← fixtureCapture p e "" answers terminal | return none
   unless (← answers.get) == 1 && unchanged p ready.plan &&
       RoundTripTests.checkReturn ready.signed == some (.included true 52500000000000 true) do
     return none
@@ -423,7 +435,10 @@ def demoReturn (p : Plan) (consent : Request) : IO (Option (IO Bool)) := do
     pending.set rest
     unless q == request && reply.utf8ByteSize ≤ limit do throw (IO.userError "unexpected request")
     return reply
-  let confirm := fun q hash => pure (unchanged p q && dataHex hash == localHash)
+  let confirm := fun q hash => do
+    unless unchanged p q && dataHex hash == localHash do return false
+    if terminal then return ← submission true q hash
+    return true
   return some (do
     let outcome ← attempt exchange confirm ready
     return outcome == .acknowledged && (← pending.get).isEmpty)

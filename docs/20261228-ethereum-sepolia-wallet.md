@@ -715,3 +715,25 @@ Quot.sound). They make no assertion about browser authenticity or key
 erasure. The local 183-job build, 176 wallet axiom reports, four runtime
 audits, smoke, native screen, HTTP, hygiene and secret-type checks passed.
 Traversal found no rows, cycles or unresolved csimp entries in 96 C files.
+
+### Offline terminal decisions in native Foafnaut
+
+On Linux, launch the loopback screen with `--terminal-fixture` as
+described in the wallet README. The native worker reads decisions from
+the controlling terminal separately from form traffic. Check the signing
+digest first, then the signed transaction hash. Each answer covers a
+stage, hash suffix, quote height and fresh random challenge. The terminal
+remains trusted. Other processes with terminal access can inject input.
+
+Replayed the published example on Foafnaut 0.42.0 Linux x86-64 under
+Xvfb at 1000 × 860. Pointer clicks posted /review, /confirm, /simulate.
+A pseudo-terminal driver answered only the two offline fixture prompts
+for block 16 (signing digest ending e21c51fd, transaction ending b08e44c8).
+Foafnaut rendered successful simulated block 17 index 1, 21000 gas at
+2.5 gwei, 0.0000525 fee, 0.0009475 remaining test ETH and nonce 1.
+No wallet creation, network submission or live evidence.
+
+The new terminal suite passed with piped input, cancellation, stale
+answers, cross-stage reuse and a form-supplied answer all refused.
+The regular HTTP test, 183-job build, 176 axiom reports, runtime audits,
+hygiene, traversal, secret type and smoke checks also passed locally.

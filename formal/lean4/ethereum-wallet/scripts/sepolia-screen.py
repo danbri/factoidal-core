@@ -1,5 +1,8 @@
 """Loopback transport for the offline Foafnaut demo. No external RPC or keys."""
+import os
 import secrets
+import select
+import sys
 import subprocess
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -37,6 +40,10 @@ class Transport(BaseHTTPRequestHandler):
         worker = self.server.worker
         worker.stdin.write((secrets.token_hex(16) + " " + line + "\n").encode("ascii"))
         worker.stdin.flush()
+        if not select.select([worker.stdout], [], [], 120)[0]:
+            worker.kill()
+            worker.wait()
+            return self.send_error(504)
         page = worker.stdout.readline(16384)
         if not page.endswith(b"\n"):
             return self.send_error(503)
@@ -56,8 +63,19 @@ class Transport(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    options = sys.argv[1:]
+    if options:
+        if options != ["--terminal-fixture"]:
+            sys.exit("expected no arguments or --terminal-fixture")
+        if not (sys.platform.startswith("linux") and sys.stdin.isatty() and sys.stderr.isatty()):
+            sys.exit("Offline rehearsal requires a Linux terminal")
+        try:
+            os.close(os.open("/dev/tty", os.O_RDONLY))
+        except OSError:
+            sys.exit("No controlling terminal")
+        print("OFFLINE REHEARSAL · Published fixtures only. No network wallet.", file=sys.stderr)
     with HTTPServer(("127.0.0.1", 0), Transport) as httpd, subprocess.Popen(
-        [str(BINARY)], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        [str(BINARY), *options], stdin=subprocess.PIPE, stdout=subprocess.PIPE
     ) as worker:
         httpd.worker = worker
         httpd.origin = f"http://127.0.0.1:{httpd.server_port}"
@@ -68,3 +86,6 @@ if __name__ == "__main__":
                 httpd.handle_request()
         except KeyboardInterrupt:
             pass
+        finally:
+            if worker.poll() is None:
+                worker.terminate()

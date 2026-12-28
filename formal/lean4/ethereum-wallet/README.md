@@ -40,6 +40,24 @@ show the recorded result. Each decision requires its own single-use
 ticket. Any intervening form request that reaches the worker discards
 the pending action.
 
+To rehearse a second decision outside the page, stop the server and run
+the following from a Linux terminal in `formal/lean4`.
+
+```sh
+python3 ethereum-wallet/scripts/test-sepolia-terminal.py
+python3 ethereum-wallet/scripts/sepolia-screen.py --terminal-fixture
+```
+
+Open the new URL and review the example. After clicking **Confirm offline
+signature**, check the accounts, amount, fees, block and signing hash in
+the launch terminal. Type the complete displayed TEST SIGN line there.
+**Simulate submission** asks separately for TEST SIMULATE against the
+signed transaction hash. Any other line cancels. The host stops the
+worker after 120 seconds without an initial reply. Restart to try again.
+Each prompt adds a fresh random 32-bit suffix to discourage stale answers.
+The page receives neither challenge. A process with terminal access can
+still read or inject input. This exercises the approval interface only.
+
 The program uses **public fixtures only**. Never fund these addresses.
 The browser receives HTML without a key input or signed envelope.
 Edited values can only be previewed.
@@ -483,7 +501,8 @@ input. There is no persistent keystore, import, export, or backup. Heap
 copies, buffering, swap, crash dumps and secure erasure are unresolved.
 A live host still needs process isolation, a lifecycle for cancellation
 and exit, operator review and separate human approval for live actions.
-No real randomness or wallet creation is exercised by the fixture checks.
+Fixture checks never draw account entropy or create a wallet. The host
+uses randomness for form tickets and the terminal uses it for challenges.
 
 ### Read-only provider adapter (development, tested offline)
 

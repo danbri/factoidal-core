@@ -202,18 +202,20 @@ private def stepChecked (demo : Demo.RoundTrip) (state : State) (a : Action)
 /-- The worker keeps only the next one-shot fixture action. Any request
 other than a matched simulation discards the previous one. -/
 def step (demo : Demo.RoundTrip) (state : State) (pending : Option (IO Bool))
-    (a : Action) (fresh : String) : IO (State × Option (IO Bool) × String) := do
+    (a : Action) (fresh : String) (terminal : Bool) : IO (State × Option (IO Bool) × String) := do
   unless incoming == some (.included true 52500000000000 true) do
     return (.idle, none, "Incoming fixture failed verification.")
   let next ← match authorised state a, a with
     | some r, .confirm old =>
-      if tokenOk fresh && fresh != old then Session.demoReturn demo.plan r else pure none
+      if tokenOk fresh && fresh != old then Session.demoReturn demo.plan r terminal else pure none
     | _, _ => pure none
   let simulated ← match pending with
     | some run => if maySimulate state a then run else pure false
     | none => pure false
   let (s, page) := stepChecked demo state a fresh next.isSome simulated
-  return (s, next, page)
+  let rendered := if terminal then page.replace "Offline simulation."
+    "Offline simulation. Confirm signing and simulation in the launch terminal." else page
+  return (s, next, rendered)
 
 theorem confirm_consumes (demo : Demo.RoundTrip) (s : State) (ticket fresh next : String)
     (signed simulated : Bool) :
