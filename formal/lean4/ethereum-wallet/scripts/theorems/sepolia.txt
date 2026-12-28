@@ -21,3 +21,5 @@ EthereumWallet.Sepolia.Session.finish_bound
 EthereumWallet.Sepolia.Session.ack_bound
 EthereumWallet.Sepolia.Replay.Journey.linked_budget
 EthereumWallet.Sepolia.Session.renewable_bound
+EthereumWallet.Sepolia.Screen.simulation_requires_ticket
+EthereumWallet.Sepolia.Screen.simulate_consumes

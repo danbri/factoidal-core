@@ -691,3 +691,27 @@ This is an independent transaction implementation over common input data.
 The second simulated source reuses the same observations. The oracle
 does not verify Merkle paths, chain membership or Brave behaviour.
 No external RPC or wallet was used.
+
+### Separate offline signing and submission decisions in Foafnaut
+
+Starting from 9141a4a, replaced the screen's direct fixture signature
+and immediate receipt with the native session's captured credit and
+quote refresh, a signed review page and a separate simulation decision.
+The worker holds a one-use action bound to the in-memory peer. The page
+cannot select a transport, request another payload or read the envelope.
+Only the published example can pass. Nothing is sent to a provider.
+
+Exercised native Foafnaut 0.42.0 Linux under Xvfb at 1000 × 860 with
+pointer clicks. Cancelled a review, signed the example, discarded it,
+reviewed and signed again, then simulated submission. On the signed page
+and after discard Bob still had 0.01 test ETH and nonce 0. The final
+recorded receipt showed 0.0009475 and nonce 1. The acknowledgement and
+recorded receipt are distinct synthetic checks. The HTTP suite also
+rejected cross-stage, stale and reused tickets.
+
+Screen.simulation_requires_ticket and Screen.simulate_consumes cover
+the pure action check and state transition (propext, Classical.choice,
+Quot.sound). They make no assertion about browser authenticity or key
+erasure. The local 183-job build, 176 wallet axiom reports, four runtime
+audits, smoke, native screen, HTTP, hygiene and secret-type checks passed.
+Traversal found no rows, cycles or unresolved csimp entries in 96 C files.

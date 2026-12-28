@@ -33,9 +33,16 @@ python3 ethereum-wallet/scripts/sepolia-screen.py
 Open the printed loopback URL in Foafnaut. Choose **Inspect incoming
 transfer** to see Alice's transaction hash, receipt, gas, burned fee and
 tip. Return to the wallet, review the example, then cancel or confirm the
-offline signature. Confirmation shows the return transfer's evidence. The program uses **public fixtures only**. Never fund these
-addresses. The browser receives rendered HTML with no key input and no signed
-envelope. Edited values can only be previewed.
+offline signature. The signed page shows the transaction hash with Bob's
+original balance and nonce. Choose **Discard signed transfer** to cancel
+or **Simulate submission** to check the simulated acknowledgement and
+show the recorded result. Each decision requires its own single-use
+ticket. Any intervening form request that reaches the worker discards
+the pending action.
+
+The program uses **public fixtures only**. Never fund these addresses.
+The browser receives HTML without a key input or signed envelope.
+Edited values can only be previewed.
 
 Before serving the form, the compiled screen replays two embedded
 synthetic recordings in execution mode. It checks both envelopes against
@@ -51,10 +58,16 @@ before rebuilding. The replay tests compare both JSONL files byte for
 byte against the generated messages. No external RPC or npm install is
 needed to assemble these files.
 
-The screen calls the existing K256Native HACL* binding for the public test
-key. Lean checks consent, signs the reviewed payload through this binding,
-verifies the signature, encodes the transaction and recovers the sender
-before checking the synthetic receipt. The separate sepolia-smoke executable
+The screen uses the session's captured credit, refreshed quote and
+K256Native HACL* signing path with a fixed public key. Lean checks
+the reviewed payload and signature, encodes the transaction and
+recovers the sender. The worker retains an action bound to an in-memory
+peer. Simulation rechecks the chain ID, nonce and head. The peer accepts
+only the exact published raw transaction request and returns the known
+hash. No live host callback can be selected through the form. The receipt
+is a separate synthetic recording checked at startup. Discarding a
+signature drops the pending action and makes no claim of memory erasure.
+The separate sepolia-smoke executable
 keeps the pure signer as an independent test. Build the parent archive before
 the screen each time to pick up native changes. The ordinary wallet library
 and pure signing tests do not need the archive.
@@ -407,8 +420,8 @@ session would need a fresh check before separate human approval.
 
 `EthereumWallet/SepoliaSession.lean` defines a native Linux library
 entry for a future operator-controlled host. Neither the CLI nor the
-Foafnaut page invokes it. The only executable integration is an offline
-self-test with published vectors. To run it after building the screen,
+Foafnaut page invokes the interactive entry. The form and native
+self-test use a separate offline entry with published vectors. To run it after building the screen,
 use these commands from `formal/lean4`.
 
 ```sh

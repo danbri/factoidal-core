@@ -4,23 +4,23 @@ open EthereumWallet.Sepolia.Screen EthereumWallet.Sepolia.Demo
 
 /-- The loopback host sends one bounded ASCII line per request. Replies are
 single-line Lean-authored HTML. End the demo after 1024 requests. -/
-def serve (demo : RoundTrip) (input output : IO.FS.Stream) (state : State) : Nat → IO Unit
+def serve (demo : RoundTrip) (input output : IO.FS.Stream) (state : State) (pending : Option (IO Bool)) : Nat → IO Unit
   | 0 => pure ()
   | n+1 => do
     let line ← input.getLine
     if line.isEmpty then return
     let fresh := (line.take 32).toString
     let request := ((line.drop 33).dropEnd 1).toString
-    let (next, page) := step demo state (parse request) fresh
+    let (next, action, page) ← step demo state pending (parse request) fresh
     output.putStrLn page
     output.flush
-    serve demo input output next n
+    serve demo input output next action n
 
 def main (args : List String) : IO UInt32 := do
   IO.eprintln "EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW."
   match args with
   | [] =>
-    serve (← load) (← IO.getStdin) (← IO.getStdout) .idle 1024
+    serve (← load) (← IO.getStdin) (← IO.getStdout) .idle none 1024
     return 0
   | ["--check-fixtures"] =>
     let demo ← load

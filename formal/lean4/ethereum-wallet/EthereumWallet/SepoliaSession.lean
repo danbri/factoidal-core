@@ -1,4 +1,5 @@
 import EthereumWallet.SepoliaNative
+import EthereumWallet.RoundTripTests
 import EthereumWallet.SepoliaReturn
 
 /-! #1722. Experimental, native Linux operator boundary. No page, CLI
@@ -391,6 +392,41 @@ private def fixtureCapture (p : Plan) (expected : Expected) (change : String)
   let result ← captured (pure true) (fixtureDraw draws) confirm exchange input
   if result.isSome && !(← data.get).isEmpty then throw (IO.userError "unused evidence")
   return result
+
+/-- Public fixtures only. The returned action is bound to the in-memory
+peer below. No host exchange, key, raw bytes or alternate transfer can
+be supplied by the page. The single-threaded worker discards the action
+on the next form transition. -/
+def demoReturn (p : Plan) (consent : Request) : IO (Option (IO Bool)) := do
+  unless consent == RoundTripTests.outbound && p.request == consent do return none
+  let a := RoundTripTests.inbound
+  let e : Expected := ⟨EVMCleanroom.Precompiles.hex RoundTripTests.hashIn,
+    a.sender, a.recipient, a.amount⟩
+  let answers ← IO.mkRef 0
+  let some ready ← fixtureCapture p e "" answers | return none
+  unless (← answers.get) == 1 && unchanged p ready.plan &&
+      RoundTripTests.checkReturn ready.signed == some (.included true 52500000000000 true) do
+    return none
+  let rows := (include_str "../vectors/sepolia-return.jsonl").splitOn "\n"
+  let some block := rows[55]? | return none
+  let localHash := "0x" ++ RoundTripTests.hashOut
+  let send := "{\"jsonrpc\":\"2.0\",\"id\":132,\"method\":\"eth_sendRawTransaction\"," ++
+    "\"params\":[\"0x" ++ RoundTripTests.rawOut ++ "\"]}"
+  let pending ← IO.mkRef [
+    (Query.chain.encode 129, "{\"jsonrpc\":\"2.0\",\"id\":129,\"result\":\"0xaa36a7\"}"),
+    ((Query.pendingNonce consent.sender).encode 130,
+      "{\"jsonrpc\":\"2.0\",\"id\":130,\"result\":\"0x0\"}"),
+    (Query.latest.encode 131, block.replace "\"id\":28," "\"id\":131,"),
+    (send, "{\"jsonrpc\":\"2.0\",\"id\":132,\"result\":\"" ++ localHash ++ "\"}")]
+  let exchange : Exchange := fun request limit => do
+    let (q, reply) :: rest ← pending.get | throw (IO.userError "expired simulation")
+    pending.set rest
+    unless q == request && reply.utf8ByteSize ≤ limit do throw (IO.userError "unexpected request")
+    return reply
+  let confirm := fun q hash => pure (unchanged p q && dataHex hash == localHash)
+  return some (do
+    let outcome ← attempt exchange confirm ready
+    return outcome == .acknowledged && (← pending.get).isEmpty)
 
 /-- Fixed-key test with the public generator. Only a Boolean leaves this
 entry. Check rejection before any secret operation, and before refresh. -/

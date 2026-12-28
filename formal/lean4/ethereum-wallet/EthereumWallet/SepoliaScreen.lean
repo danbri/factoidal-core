@@ -1,5 +1,6 @@
 import EthereumWallet.SepoliaDemo
 import EthereumWallet.SepoliaNativeFixture
+import EthereumWallet.SepoliaSession
 
 /-! Offline Foafnaut form, issue #1722. Only public fixture data.
 The host supplies a fresh 128-bit form token for each response. It moves
@@ -10,6 +11,7 @@ open RoundTripTests EVMCleanroom.Precompiles
 inductive State where
   | idle
   | reviewing (token : String) (request : Request)
+  | signed (ticket : String)
   | consumed
   deriving DecidableEq
 
@@ -18,6 +20,7 @@ inductive Action where
   | evidence
   | preview (request : Request)
   | confirm (token : String)
+  | simulate (ticket : String)
   | cancel
   | invalid
   deriving DecidableEq
@@ -58,6 +61,8 @@ def parse (line : String) : Action :=
   else if line == "GET /" then .start
   else if line == "GET /evidence" then .evidence
   else if line == "POST /cancel " then .cancel
+  else if line.startsWith "POST /simulate ticket=" then
+    .simulate (line.drop "POST /simulate ticket=".length).toString
   else if line.startsWith "POST /confirm ticket=" then
     .confirm (line.drop "POST /confirm ticket=".length).toString
   else if line.startsWith "POST /review to=" then
@@ -145,6 +150,18 @@ private def incomingPage (e : Replay.Reader.Evidence) : String :=
     "<p>Incoming transaction hash</p><code>0x" ++ hashIn ++ "</code>" ++ evidencePanel e ++
     "<p><a href='/'>Back to wallet</a></p>")
 
+private def signedPage (plan : Replay.ReturnPlan.Plan) (ticket : String) : String :=
+  let r := plan.request
+  frame plan.account.balance r.nonce (
+    "<h2>Signed offline · Not submitted</h2><p>Return " ++ eth r.amount ++
+    " test ETH to Alice</p><code>" ++ address r.recipient ++ "</code>" ++
+    "<p>Maximum debit " ++ eth r.maxDebit ++ " test ETH</p>" ++
+    "<p>Signed transaction hash</p><code>0x" ++ hashOut ++ "</code>" ++
+    "<p>The simulator checks the signed bytes locally. No network request.</p>" ++
+    "<form method=post action=/simulate><input type=hidden name=ticket value='" ++ ticket ++
+    "'><button type=submit>Simulate submission</button></form>" ++
+    "<form method=post action=/cancel><button type=submit>Discard signed transfer</button></form>")
+
 private def donePage (e : Replay.Reader.Evidence) : String :=
   frame e.child.sender.balance e.child.sender.nonce (
     "<h2>Return transfer checked</h2><p><strong>Offline only. Nothing was broadcast.</strong></p>" ++
@@ -152,36 +169,64 @@ private def donePage (e : Replay.Reader.Evidence) : String :=
     "<p>Return transaction hash</p><code>0x" ++ hashOut ++ "</code>" ++ evidencePanel e ++
     "<p><a href='/'>Reset simulation</a></p>")
 
-private def stepChecked (demo : Demo.RoundTrip) (ok : Bool) (state : State) (a : Action) (fresh : String) : State × String :=
-  if !ok then
-    (.idle, "Incoming fixture failed verification.")
-  else match a with
+def maySimulate : State → Action → Bool
+  | .signed ticket, .simulate supplied => tokenOk ticket && ticket == supplied
+  | _, _ => false
+
+theorem simulation_requires_ticket (s : State) (a : Action) (h : maySimulate s a = true) :
+    ∃ t, s = .signed t ∧ a = .simulate t ∧ tokenOk t = true := by
+  cases s <;> cases a <;> simp [maySimulate] at h
+  obtain ⟨valid, rfl⟩ := h
+  exact ⟨_, rfl, rfl, valid⟩
+
+private def stepChecked (demo : Demo.RoundTrip) (state : State) (a : Action)
+    (fresh : String) (signed simulated : Bool) : State × String :=
+  match a with
   | .evidence => (.idle, incomingPage demo.received)
   | .start => (.idle, home "")
   | .preview r =>
     if tokenOk fresh && valid r && r.maxDebit ≤ account.balance then
       (.reviewing fresh r, review demo.plan fresh r)
     else (.idle, home "<p>Review refused.</p>")
-  | .cancel => (.idle, home "<p>Cancelled. Nothing was signed.</p>")
+  | .cancel => match state with
+    | .signed _ => (.idle, home "<p>Signed transfer discarded. Nothing was broadcast.</p>")
+    | _ => (.idle, home "<p>Cancelled. Nothing was signed.</p>")
   | .invalid => (.idle, home "<p>Check the address, amount and funds available for fees.</p>")
-  | .confirm _ => (.consumed,
-    match authorised state a with
-    | none => home "<p>Review expired. Nothing was signed.</p>"
-    | some r => match NativeFixture.confirmedReturn r with
-      | some (.included true fee true) =>
-        if fee == demo.returned.tip + demo.returned.burned then donePage demo.returned
-        else home "<p>Fee mismatch.</p>"
-      | _ => home "<p>Offline verification failed.</p>")
+  | .confirm _ =>
+    if signed then (.signed fresh, signedPage demo.plan fresh)
+    else (.consumed, home "<p>Review expired or signature refused. Nothing was broadcast.</p>")
+  | .simulate _ => (.consumed,
+    if simulated then donePage demo.returned
+    else home "<p>Simulation expired or refused. Nothing was broadcast.</p>")
 
-def step (demo : Demo.RoundTrip) := stepChecked demo (incoming == some (.included true 52500000000000 true))
+/-- The worker keeps only the next one-shot fixture action. Any request
+other than a matched simulation discards the previous one. -/
+def step (demo : Demo.RoundTrip) (state : State) (pending : Option (IO Bool))
+    (a : Action) (fresh : String) : IO (State × Option (IO Bool) × String) := do
+  unless incoming == some (.included true 52500000000000 true) do
+    return (.idle, none, "Incoming fixture failed verification.")
+  let next ← match authorised state a, a with
+    | some r, .confirm old =>
+      if tokenOk fresh && fresh != old then Session.demoReturn demo.plan r else pure none
+    | _, _ => pure none
+  let simulated ← match pending with
+    | some run => if maySimulate state a then run else pure false
+    | none => pure false
+  let (s, page) := stepChecked demo state a fresh next.isSome simulated
+  return (s, next, page)
 
-/-- Confirmation always consumes the review, even on a mismatch or failure. -/
-theorem confirm_consumes (demo : Demo.RoundTrip) (s : State) (ticket fresh next : String) :
-    authorised (step demo s (.confirm ticket) fresh).1 (.confirm next) = none := by
-  unfold step
-  generalize (incoming == some (.included true 52500000000000 true)) = ok
-  cases ok <;> rfl
+theorem confirm_consumes (demo : Demo.RoundTrip) (s : State) (ticket fresh next : String)
+    (signed simulated : Bool) :
+    authorised (stepChecked demo s (.confirm ticket) fresh signed simulated).1 (.confirm next) = none := by
+  cases signed <;> rfl
 
+theorem simulate_consumes (demo : Demo.RoundTrip) (s : State) (ticket fresh next : String)
+    (signed simulated : Bool) :
+    maySimulate (stepChecked demo s (.simulate ticket) fresh signed simulated).1 (.simulate next) = false := by
+  rfl
+
+#print axioms simulation_requires_ticket
+#print axioms simulate_consumes
 #print axioms confirm_consumes
 #print axioms authorised_fixture
 #print axioms cancel_never_signs

@@ -79,13 +79,35 @@ try:
     old = review()
     assert review() != old
     assert "expired" in call("/confirm", old)
-    current = review()
-    done = call("/confirm", current)
+    def sign():
+        ticket = review()
+        page = call("/confirm", ticket)
+        assert "Signed offline" in page and "Simulate submission" in page
+        assert "Discard signed transfer" in page and "/confirm" not in page
+        assert "Receipt succeeded" not in page and "0.01 test ETH" in page
+        assert "0x32464e15162a329c94a245177576d6157448caf01adc4e682e2eb05bb08e44c8" in page
+        simulation = "ticket=" + re.search("name=ticket value='([a-f0-9]{32})'", page)[1]
+        assert simulation != ticket
+        return ticket, simulation
+
+    assert "expired" in call("/simulate", review())
+    signed, discarded = sign()
+    assert "Signed transfer discarded" in call("/cancel", "")
+    assert "expired" in call("/simulate", discarded)
+    signed, stale = sign()
+    assert "expired" in call("/simulate", signed)
+    assert "expired" in call("/simulate", stale)
+    signed, stale = sign()
+    assert "expired" in call("/confirm", stale)
+    assert "expired" in call("/simulate", stale)
+    current, simulation = sign()
+    done = call("/simulate", simulation)
     assert "0.0009475 test ETH" in done and "Nonce 1" in done and "Nothing was broadcast" in done
     evidence(done, 17, 1, "supplied intermediate state")
     assert "0x32464e15162a329c94a245177576d6157448caf01adc4e682e2eb05bb08e44c8" in done
+    assert "expired" in call("/simulate", simulation)
     assert "expired" in call("/confirm", current)
-    print("PASS: offline review, edits, cancellation, stale and replayed tickets, signed return")
+    print("PASS: offline review, signature, discard, separate simulation and replay refusal")
 finally:
     server.terminate()
     server.wait(timeout=5)
