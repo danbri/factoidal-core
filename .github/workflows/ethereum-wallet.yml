@@ -10,6 +10,11 @@ on:
   pull_request:
     paths:
       - 'formal/lean4/ethereum-wallet/**'
+      - 'formal/lean4/lean-toolchain'
+      - 'formal/lean4/lakefile.lean'
+      - 'formal/lean4/ffi/hacl_k256.c'
+      - 'formal/lean4/L4Factoidal/Crypto/K256Native.lean'
+      - 'third_party/hacl/**'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/Precompiles/**'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/Keccak.lean'
       - 'formal/lean4/evm-cleanroom/EVMCleanroom/CanonicalRLP.lean'
@@ -182,3 +187,41 @@ jobs:
         with:
           name: ethereum-wallet-evidence
           path: formal/lean4/ethereum-wallet/.lake/wallet-evidence/
+
+  sepolia-offline:
+    name: Sepolia offline (PR head)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LEAN_NUM_THREADS: '2'
+      EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.EXPECTED_HEAD }}
+          persist-credentials: false
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/lean4
+          auto-config: false
+          use-mathlib-cache: false
+          use-github-cache: false
+          build: false
+          test: false
+          lint: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install locked test oracle
+        working-directory: formal/lean4/ethereum-wallet
+        run: npm ci --prefix scripts/differential --ignore-scripts --no-audit --no-fund
+      - name: Check native executables and offline Sepolia recordings
+        working-directory: formal/lean4
+        run: bash ethereum-wallet/scripts/check-sepolia.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sepolia-offline-${{ env.EXPECTED_HEAD }}
+          path: formal/lean4/ethereum-wallet/.lake/sepolia-evidence/${{ env.EXPECTED_HEAD }}/
+          if-no-files-found: error
+          retention-days: 7
