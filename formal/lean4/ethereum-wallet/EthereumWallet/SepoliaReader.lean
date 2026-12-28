@@ -28,7 +28,7 @@ private def need {α} (label : String) : Option α → IO α
 private def ask (exchange : Exchange) (id : UInt64) (q : Query) : IO Reply := do
   return ⟨id, ← exchange (q.encode id) q.limit⟩
 
-private def fetch (exchange : Exchange) (id : UInt64) (q : Query) : IO Eip712.Json := do
+def fetch (exchange : Exchange) (id : UInt64) (q : Query) : IO Eip712.Json := do
   let reply ← ask exchange id q
   need ("invalid response to " ++ q.method) (rpcResult q.limit id reply.body)
 

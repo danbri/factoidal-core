@@ -15,3 +15,4 @@ import EthereumWallet.SepoliaInclusion
 import EthereumWallet.SepoliaExecution
 import EthereumWallet.SepoliaReader
 import EthereumWallet.SepoliaDemo
+import EthereumWallet.SepoliaStatus

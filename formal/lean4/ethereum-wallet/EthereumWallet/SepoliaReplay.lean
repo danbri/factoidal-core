@@ -21,6 +21,8 @@ def Field.method : Field → String
 inductive Query where
   | chain
   | raw (hash : ByteArray)
+  | transaction (hash : ByteArray)
+  | numbered (height : Option Nat)
   | receipt (hash : ByteArray)
   | block (hash : ByteArray)
   | proof (address : Nat) (hash : ByteArray)
@@ -29,6 +31,8 @@ inductive Query where
 def Query.method : Query → String
   | .chain => "eth_chainId"
   | .raw _ => "eth_getRawTransactionByHash"
+  | .transaction _ => "eth_getTransactionByHash"
+  | .numbered _ => "eth_getBlockByNumber"
   | .receipt _ => "eth_getTransactionReceipt"
   | .block _ => "eth_getBlockByHash"
   | .proof _ _ => "eth_getProof"
@@ -36,14 +40,18 @@ def Query.method : Query → String
 
 def Query.limit : Query → Nat
   | .proof _ _ => 131072
-  | .block _ => 262144
-  | .receipt _ => 8192
+  | .block _ | .numbered _ => 262144
+  | .receipt _ | .transaction _ => 8192
   | .raw _ => 2048
   | _ => 512
 
 def Query.params : Query → String
   | .chain => "[]"
-  | .raw h | .receipt h => "[\"" ++ dataHex h ++ "\"]"
+  | .numbered none => "[\"finalized\",false]"
+  | .numbered (some n) =>
+    let digits := (toHex (Tx.minimalBE n)).dropWhile (· == '0')
+    "[\"0x" ++ (if digits.isEmpty then "0" else digits.toString) ++ "\",false]"
+  | .raw h | .transaction h | .receipt h => "[\"" ++ dataHex h ++ "\"]"
   | .block h => "[\"" ++ dataHex h ++ "\",false]"
   | .proof a h =>
     "[\"" ++ addressHex a ++ "\",[],{\"blockHash\":\"" ++ dataHex h ++ "\",\"requireCanonical\":true}]"
@@ -80,14 +88,17 @@ def parseExpected (hash sender recipient amount : String) : Option Expected := d
 
 /-- Take nonce and fee caps from the signed bytes. The expected participants,
 amount and hash come from the caller independently of the provider. -/
-def transfer (k : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
-    (e : Expected) (reply : Reply) : Option Request := do
-  let bytes ← rawResult reply.id reply.body
+def transferBytes (k : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (e : Expected) (bytes : ByteArray) : Option Request := do
   let d ← (SignedTransaction.decode bytes.data).toOption
   let r : Request := ⟨chainId, e.sender, e.recipient, d.nonce, e.amount, d.priorityFeeCap, d.gasPriceCap⟩
   let actual ← checkRaw k c r bytes
   guard (actual.data == e.hash.data)
   return r
+
+def transfer (k : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
+    (e : Expected) (reply : Reply) : Option Request := do
+  transferBytes k c e (← rawResult reply.id reply.body)
 
 structure Block where
   hash : ByteArray

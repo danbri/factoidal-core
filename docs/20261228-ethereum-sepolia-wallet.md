@@ -412,3 +412,34 @@ block 16 slot 0 and the return page block 17 slot 1. Both displayed the
 transaction hash, 21,000 gas, fee split and supplied-root limitation.
 The return screen showed 0.0009475 test ETH and nonce 1. This validates
 the local page flow only. Stock Brave and a live testnet remain untested.
+
+### Offline transaction status and replacement evidence
+
+Based on 11a8383795181f193e48f4c28825240fcf483315. The supplemental
+`--status` reader uses retained signed bytes even if a provider no
+longer returns a raw envelope. This is separate from execution replay.
+It accepts a candidate only after local decoding, signature recovery,
+Sepolia checks and a same-sender, same-nonce comparison. It checks the
+candidate receipt and block position and requires the original to
+remain absent. The original public signing vector to 0x3535…3535
+supplies a different signed payment at Alice's nonce 7. No new key,
+signing session or transaction submission was needed.
+
+Rebuild as above and run python3 ethereum-wallet/scripts/test-sepolia-status.py
+from formal/lean4. Sixteen observation cases, fourteen refusals and three
+paired file checks passed. Coverage includes a failed original, a failed
+replacement, pending and unknown transactions, a disappearing or moved
+receipt, conflicting or changing heads and a reappearing original.
+Finality is an RPC tag observation only. The reader does not verify
+ancestry, discover competing transactions or handle zero-value cancellation.
+Read the wallet README for the request order and exit statuses.
+
+Replay.Status.competing_nonce and Replay.Status.covered_canonical each use
+propext and Quot.sound. They extract the distinct hash, shared sender and
+nonce, and the numbered block match and height bound respectively. They
+do not establish provider honesty. All 169 wallet axiom reports, runtime
+audits, hygiene, native fixtures, HTTP checks and the existing replay
+suite passed locally. Traversal found no rows, cycles or unresolved csimp
+entries across 92 C files. Replay size was 7,619,032 bytes. The previous
+head's assurance job 161808148353 still reports the SVG lab Codec.Icc
+link finding. No gate was disabled.

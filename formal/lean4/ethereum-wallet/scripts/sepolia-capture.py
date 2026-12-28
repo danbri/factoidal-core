@@ -1,6 +1,6 @@
 """Replay one or two offline captures. No network, keys or signing.
 
-Usage: python3 scripts/sepolia-capture.py [--accounts|--proofs|--execute] HASH SENDER RECIPIENT WEI CAPTURE [OTHER]
+Usage: python3 scripts/sepolia-capture.py [--accounts|--proofs|--execute|--status] HASH SENDER RECIPIENT WEI CAPTURE [OTHER]
 Each capture alternates exact request and response lines (UTF-8, LF).
 The second capture uses request IDs starting at 101. Do not rewrite the
 requests or parse and reserialise the responses before checking them.
@@ -13,6 +13,9 @@ import sys
 BINARY = Path(__file__).resolve().parents[1] / ".lake/build/bin/sepolia-replay"
 
 
+LIMITS = {None: 15, "--accounts": 19, "--proofs": 20, "--execute": 21, "--status": 9}
+
+
 def replay(fields, captures, flag):
     wire = bytearray()
     expected = []
@@ -20,7 +23,7 @@ def replay(fields, captures, flag):
         if index:
             expected.append(b'{"capture":2}\n')
         with open(path, "rb") as source:
-            for _ in range({None: 15, "--accounts": 19, "--proofs": 20, "--execute": 21}[flag]):
+            for _ in range(LIMITS[flag]):
                 request = source.readline(1025)
                 if not request:
                     break
@@ -47,7 +50,7 @@ def replay(fields, captures, flag):
 
 
 if __name__ == "__main__":
-    flag = sys.argv.pop(1) if sys.argv[1:2] in (["--accounts"], ["--proofs"], ["--execute"]) else None
+    flag = sys.argv.pop(1) if len(sys.argv) > 1 and sys.argv[1] in LIMITS else None
     if len(sys.argv) not in (6, 7):
         sys.exit("expected HASH SENDER RECIPIENT WEI CAPTURE [OTHER]")
     try:

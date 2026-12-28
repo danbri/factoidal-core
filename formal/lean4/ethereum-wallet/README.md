@@ -280,3 +280,52 @@ balance and full post-state root are not checked.
 ```sh
 python3 ethereum-wallet/scripts/sepolia-capture.py --execute "$HASH" "$FROM" "$TO" "$WEI" first.jsonl second.jsonl
 ```
+
+### Follow a transaction through recorded observations
+
+Use a separate status recording to distinguish a missing transaction
+from a pending one and check for changed receipts or a replacement.
+From `formal/lean4` after building `sepolia-replay`, run
+
+```sh
+python3 ethereum-wallet/scripts/test-sepolia-status.py
+python3 ethereum-wallet/scripts/sepolia-capture.py --status "$HASH" "$FROM" "$TO" "$WEI" first.jsonl second.jsonl
+```
+
+The second file is optional. Use the exact request lines emitted by the
+binary with `--status` before any `--compare` flag. Supply the chain ID
+reply (ID 1), then this local exchange, replacing the placeholders with
+the expected hash and original signed public envelope.
+
+```json
+{"local":"status-envelopes","hash":"0x…"}
+{"raw":"0x…","candidateRaw":null}
+```
+
+Only use already public test transactions. Never send a local packet to
+an RPC endpoint. A candidate is optional. When available, replace null
+with its signed envelope. The current profile admits only positive
+simple type-2 transfers, excluding self-cancellations and contract calls.
+A competing transfer needs a different hash with the same recovered
+sender, Sepolia chain ID and nonce. The tool does not discover candidates.
+
+* ID 2 asks for the original receipt. If missing, ID 3 checks the
+  transaction by hash. A matching entry with null placement fields
+  gives `pending`. Two missing results give `unknown`. Neither shows
+  replacement. ID 4 checks the candidate receipt if one was supplied.
+* For an included transaction, IDs 5–7 read the finalized tag, the block
+  at the receipt height and the receipt again. The reader checks the
+  numbered block hash, unique transaction position and stable receipt
+  placement and status. For a replacement, ID 8 rechecks that the
+  original still lacks a receipt. Changed observations give `unstable`.
+  Retry with a fresh recording. A failed transaction can consume the
+  nonce. Check `observedSuccess` independently of inclusion.
+* `rpc-finalized` means the provider reports a finalized height covering
+  the inclusion block, with the same hash at equal height. The report
+  names both heights and hashes. There is no ancestry or consensus proof.
+  Differences in finalized tags also cause paired reports to disagree.
+* Exit 0 requires a successful RPC-finalized original and agreement when
+  comparing. Exit 2 covers all other valid observations including
+  `replaced`. Exit 1 refuses inconsistent or malformed input. The status
+  stream checks placement and status only. Use the main replay capture
+  for fee, balance, proof and execution evidence.

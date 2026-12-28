@@ -1,4 +1,4 @@
-import EthereumWallet.SepoliaReader
+import EthereumWallet.SepoliaStatus
 open EthereumWallet.Sepolia.Replay.Reader
 
 /-! Offline transport boundary. One request per stdout line. Each stdin
@@ -32,6 +32,9 @@ private def exchange (request : String) (limit : Nat) : IO String := do
 
 def main (args : List String) : IO UInt32 := do
   try
+    let (status, args) := match args with
+      | "--status" :: rest => (true, rest)
+      | _ => (false, args)
     let (mode, options) := match args with
       | "--accounts" :: rest => (Mode.accounts, rest)
       | "--execute" :: rest => (Mode.execution, rest)
@@ -43,13 +46,15 @@ def main (args : List String) : IO UInt32 := do
     let [hash, sender, recipient, amount] := fields
       | refused "expected hash, sender, recipient and decimal wei"
     let e ← need "invalid expected transfer" (parseExpected hash sender recipient amount)
-    let (first, passed) ← replay exchange (fun _ => pure ()) mode e 0
+    if status && mode != .rpc then refused "status takes a separate capture"
+    let run := if status then Status.inspect exchange e else replay exchange (fun _ => pure ()) mode e
+    let (first, passed) ← run 0
     if !compare then
       IO.println first
       return if passed then 0 else 2
     -- Keep the source boundary visible even when the first receipt is null.
     IO.println "{\"capture\":2}"
-    let (second, otherPassed) ← replay exchange (fun _ => pure ()) mode e 100
+    let (second, otherPassed) ← run 100
     let agree := first == second
     IO.println ("{\"agree\":" ++ toString agree ++ ",\"first\":" ++ first ++
       ",\"second\":" ++ second ++ "}")
