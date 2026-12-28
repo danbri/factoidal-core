@@ -669,3 +669,25 @@ checks, four runtime audits, hygiene and secret-type checks passed.
 Traversal found no rows, cycles or unresolved csimp entries across 96
 generated C files. No wallet creation or provider contact occurred.
 Real approval timing and the single-use session lifetime remain untested.
+
+### Independent differential check on the same recorded round trip
+
+On 3062a41 plus scripts/differential/sepolia-journey.mjs, EthereumJS
+10.1.3 and the compiled Lean reader consumed the same saved responses.
+The two public chain-11155111 fixtures matched on both hashes, recovered
+senders, recipients, values, nonces, gas, receipt fields and pinned
+balances. Effective price was 2500000000 wei per gas for both legs.
+Combined fees were 105000000000000 wei. The test used Node 24.24.0.
+
+The two-pair self-test passed 17 controls including changes to gas price,
+status, balances, nonce, expected report fields and second-source IDs.
+The standalone one-pair invocation reproduced the same report. Separately
+checked file digests with Python hashlib. Swapping the two files, changing
+the expected return amount or repeating the first IDs for source two
+failed with empty stdout. The check-sepolia.sh gate captures the synthetic
+report. The wallet README documents the command for external recordings.
+
+This is an independent transaction implementation over common input data.
+The second simulated source reuses the same observations. The oracle
+does not verify Merkle paths, chain membership or Brave behaviour.
+No external RPC or wallet was used.

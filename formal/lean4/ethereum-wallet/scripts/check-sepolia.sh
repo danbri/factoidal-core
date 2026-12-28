@@ -36,6 +36,8 @@ lake -d ethereum-wallet build EthereumWallet sepolia-smoke sepolia-screen sepoli
   python3 scripts/check-axioms.py "$out/build.log" --out "$out/axioms.json"
   python3 scripts/check-runtime.py sepolia-smoke sepolia-screen sepolia-replay --out "$out/runtime.json"
   node scripts/differential/brave-type2.mjs
+  node scripts/differential/sepolia-journey.mjs --self-test > "$out/journey-oracle.json"
+  echo "PASS: EthereumJS compared both Sepolia transfers and rejected altered evidence"
   .lake/build/bin/sepolia-smoke
   .lake/build/bin/sepolia-screen --check-fixtures
   for suite in screen replay status return observe review journey; do

@@ -604,3 +604,42 @@ tests use published examples. The observer tests replace HTTPS with an
 in-memory peer. The screen tests exercise the compiled process and HTTP
 forms. A passing gate does not establish a native browser run, the
 availability of any public chain or a successful live transfer.
+
+### Cross-check the recorded round trip with EthereumJS
+
+This is an independent **test oracle**. The wallet, reader and HTTP hosts
+never import it. Use Node 22 or later with the existing locked differential
+dependencies and a compiled sepolia-replay. From the wallet package, run
+
+```sh
+node scripts/differential/sepolia-journey.mjs --self-test
+```
+
+For operator-selected account recordings give the same arguments that
+follow `--journey`. Supply both hashes, addresses and decimal wei amounts
+independently of the captures. One pair suffices for local testing. Use
+two independent sources for the interoperability demonstration.
+
+```sh
+node scripts/differential/sepolia-journey.mjs \
+  "$IN_HASH" "$ALICE" "$BOB" "$IN_WEI" "$OUT_HASH" "$OUT_WEI" \
+  incoming/1.jsonl outgoing/1.jsonl incoming/2.jsonl outgoing/2.jsonl
+```
+
+The harness reads each account recording once. It feeds the original
+response bytes to the compiled Lean reader, compares every request and
+requires agreement when two sources are supplied. EthereumJS 10.1.3
+decodes and reserializes both transactions, recovers their senders,
+computes the transaction hashes, intrinsic gas, effective tips and costs.
+Separate integer checks compare receipt placement and success, gas, fees,
+nonces, before and after balances, return budget and intervening changes.
+A mismatch exits nonzero without publishing a report.
+
+The JSON result contains the matched Lean report and SHA-256 digests of
+the exact input files in argument order. It omits signed envelopes. CI
+stores the synthetic run in journey-oracle.json. The second pair in the
+self-test repeats the fixtures with different request IDs. It supplies
+no independent observation of the network. EthereumJS checks the signed
+transactions. Only Lean verifies the account proof paths here. Neither
+implementation authenticates the canonical head or independently executes
+the containing blocks in this comparison. Receipt fields come from RPC.
