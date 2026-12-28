@@ -573,3 +573,39 @@ and 16, the conditional account evidence and a 0.009 unsigned return
 with 0.009063 maximum debit. This uses synthetic recordings only.
 The renderer cannot determine capture provenance or chain authenticity.
 No live provider or wallet was accessed.
+
+### Stock Brave compatibility check
+
+Audited brave/brave-core at a173236a60802651b331c15223f02393f77618e2
+(default branch source, no installed Brave version inferred).
+
+* [Network manager](https://github.com/brave/brave-core/blob/a173236a60802651b331c15223f02393f77618e2/components/brave_wallet/browser/network_manager.cc#L50-L58)
+  enables EIP-1559 for Sepolia. Lines 295–313 and 364 register native
+  ETH with 18 decimals. The [chain constant](https://github.com/brave/brave-core/blob/a173236a60802651b331c15223f02393f77618e2/components/brave_wallet/common/brave_wallet.mojom#L1535)
+  is 0xaa36a7 (11155111).
+* [EVM transaction creation](https://github.com/brave/brave-core/blob/a173236a60802651b331c15223f02393f77618e2/components/brave_wallet/browser/eth_tx_manager.cc#L232-L250)
+  selects the dynamic fee path on a flagged network. The transaction
+  manager accepts a gas limit or requests an estimate. Its native ETH
+  [fallback](https://github.com/brave/brave-core/blob/a173236a60802651b331c15223f02393f77618e2/components/brave_wallet/browser/brave_wallet_constants.h#L27)
+  is 21000. A successful estimate or user edit can differ.
+* [Signing payload](https://github.com/brave/brave-core/blob/a173236a60802651b331c15223f02393f77618e2/components/brave_wallet/browser/eip1559_transaction.cc#L117-L136)
+  uses the expected type prefix and RLP fields. The wallet README pins
+  the ten historical chain-4 output vectors and reproduction commands.
+
+The native Lean smoke test and the separate EthereumJS 10.1.3 test
+agreed for all ten envelopes on decoded fields, signed bytes, hashes and
+sender 0xfe3b557e8fb62b89f4916b721be55ceb828dbd73. The Sepolia reader
+rejected all ten. Multiple profile fields differ, so this refusal alone
+does not isolate the network check. Separate wrong-network tests remain.
+The 181-job package build, 172 axiom reports, four runtime checks, hygiene
+and secret-type audits passed. Traversal found no rows, cycles or
+unresolved csimp entries in 95 generated C files.
+
+[Ethereum's network guide](https://ethereum.org/developers/docs/networks/)
+lists Sepolia for application testing. The approved live demonstration
+still needs to establish the actual stock version, platform, visible
+network, RPC availability and advancing head. Require native ETH between
+empty-code accounts, type 2, empty calldata and access list, and gas
+limit exactly 21000. If Brave proposes a different profile, record the
+difference and stop before approval. Never rewrite captured bytes to fit.
+No installed wallet was used and no provider was queried in this check.

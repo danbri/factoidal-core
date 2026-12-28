@@ -499,3 +499,28 @@ backends. A moving head can also change a return quote between reads.
 Ordered proofs, intermediate execution state and local status packets
 need additional inputs and remain offline. No live provider has been
 tested or selected here.
+
+### Brave Wallet cross-check
+
+From `formal/lean4` with the pinned toolchain, build and run the offline
+smoke test. The third command uses the existing differential test install
+of EthereumJS 10.1.3 as an independent oracle. No keys or network needed.
+
+```sh
+lake -d ethereum-wallet build EthereumWallet sepolia-smoke
+ethereum-wallet/.lake/build/bin/sepolia-smoke
+node ethereum-wallet/scripts/differential/brave-type2.mjs
+```
+
+The ten rows in [brave-type2.txt](vectors/brave-type2.txt) are public
+known answers from [Brave's GetSignedTransactionAndHash](https://github.com/brave/brave-core/blob/a173236a60802651b331c15223f02393f77618e2/components/brave_wallet/browser/eip1559_transaction_unittest.cc#L43-L134)
+(Copyright © 2021 The Brave Authors, [MPL 2.0](https://mozilla.org/MPL/2.0/)).
+Columns are decimal nonce, value, gas limit, priority cap, fee cap, then
+lowercase hex envelope and transaction hash without prefixes. All use
+chain ID 4 and destination 0x000000000000000000000000000000000000aaaa.
+No key or Brave implementation code is included.
+
+The library build checks fields, signing payload, byte-for-byte encoding,
+hash and Sepolia refusal. The native smoke test also recovers every sender.
+These vectors exercise historical type-2 codec compatibility. They supply
+no evidence about a running Brave installation or a live transfer.

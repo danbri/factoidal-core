@@ -6,6 +6,7 @@ import EthereumWallet.AbiAxioms
 import EthereumWallet.TxSign
 import EthereumWallet.SignTests
 import EthereumWallet.SepoliaTests
+import EthereumWallet.BraveTests
 import EthereumWallet.RoundTripTests
 import EthereumWallet.SepoliaScreen
 import EthereumWallet.SepoliaNative
