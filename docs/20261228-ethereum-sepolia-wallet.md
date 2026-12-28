@@ -542,3 +542,17 @@ and the strict same-block policy can expire while the operator reads.
 The 179-job local build, fixture and HTTP probes, all four runtime
 audits, 172 axiom reports, hygiene and secret-type checks passed.
 Traversal found no rows, cycles or unresolved csimp entries in 94 C files.
+
+### Read-only collection and replay
+
+Tested scripts/sepolia_observe.py against the compiled reader from
+66d6090 on Linux with the Python standard library HTTPS connection
+replaced by an in-memory peer. Both directions produced paired account
+proof captures whose offline replay returned identical reports and exit
+codes. The unsigned return quote also round-tripped. A missing receipt at
+one peer produced disagreement. Wrong chain and duplicate response IDs
+stopped at the first request. Redirect, timeout, oversize, compression,
+short body, multiline response and write-method tests passed. Existing
+capture paths are refused. No sockets, provider credentials, wallets or
+live transactions were used. Actual TLS, provider availability, historical
+proof support and independence remain unverified.

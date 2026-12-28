@@ -426,3 +426,45 @@ copies, buffering, swap, crash dumps and secure erasure are unresolved.
 A live host still needs process isolation, a lifecycle for cancellation
 and exit, operator review and separate human approval for live actions.
 No real randomness or wallet creation is exercised by the fixture checks.
+
+### Read-only provider adapter (development, tested offline)
+
+Run `python3 scripts/test-sepolia-observe.py` from this package after
+building sepolia-replay. The test replaces HTTPSConnection before use.
+It sends no traffic. The page, signer and submission session have no
+connection to this adapter.
+
+`scripts/sepolia_observe.py` is a Linux CLI for a separately approved
+observation of an existing public transfer. It requires an explicit
+`--read-sepolia` flag, one or two distinct `--host` DNS names, a fresh
+output directory, a mode and the same expected fields as the offline
+reader. Use a trusted local parent directory. Only HTTPS on port 443
+at the root path is supported, with system certificate and hostname
+verification. No URLs, credentials, environment proxy, redirects,
+compressed responses or automatic retries. Each provider learns the
+client IP and public queries. Never put secrets in arguments.
+
+| Mode | Expected inputs in order | Maximum requests per host |
+|---|---|---|
+| rpc | hash, sender, recipient, decimal wei | 15 |
+| accounts | same, with account proofs required | 19 |
+| return | return wei, tip cap, fee cap, then the four transfer fields | 28 |
+
+Lean generates each request and checks its response before advancing.
+The host enforces a read-only method list, sequential IDs, per-method
+size caps, a 10-second socket timeout and a 180-second overall alarm.
+It requires single-line application/json replies. It removes trailing
+CR/LF without parsing and reserialising replies. Providers must support
+raw transaction lookup and canonical block hash selectors. Unsupported
+methods, large blocks, missing historical state and invalid replies can
+prevent evidence collection. No fallback silently changes the question.
+
+The private output directory holds 1.jsonl and optionally 2.jsonl for
+replay with sepolia-capture.py. Inspect untrusted provider content for
+sensitive metadata before sharing. Exit 0 means the Lean checks passed,
+2 preserves a negative observation or disagreement, and 1 indicates a
+refusal or transport failure. Two DNS names do not establish independent
+backends. A moving head can also change a return quote between reads.
+Ordered proofs, intermediate execution state and local status packets
+need additional inputs and remain offline. No live provider has been
+tested or selected here.
