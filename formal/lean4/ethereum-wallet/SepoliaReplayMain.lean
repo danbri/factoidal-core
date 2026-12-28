@@ -1,4 +1,4 @@
-import EthereumWallet.SepoliaInclusion
+import EthereumWallet.SepoliaExecution
 
 /-! Offline transport boundary. One request per stdout line. Each stdin
 reply is a four-byte big-endian length followed by UTF-8 JSON. The host
@@ -50,32 +50,62 @@ private def reportSnapshot (s : Snapshot) : String :=
   "\",\"senderNonce\":\"" ++ toString s.senderNonce ++ "\",\"senderWei\":\"" ++
   toString s.senderBalance ++ "\",\"recipientWei\":\"" ++ toString s.recipientBalance ++ "\"}"
 
-private def proveSnapshot (base : UInt64) (s : Snapshot) (header : Eip712.Json) : IO String := do
+private def proveSnapshot (base : UInt64) (s : Snapshot) (header : Eip712.Json) : IO Pair := do
   let root ← need "missing state root" (fixedData header "stateRoot" 32)
   let k := Keccak.dangerouslyAcceptUnverified
   let a ← need "sender account proof" (checkAccount k root s.sender s.senderBalance
     (some s.senderNonce) (← fetch base (.proof s.sender s.hash)))
   let b ← need "recipient account proof" (checkAccount k root s.recipient s.recipientBalance
     none (← fetch (base+1) (.proof s.recipient s.hash)))
-  return "{\"stateRoot\":\"" ++ dataHex root ++ "\",\"senderPresent\":" ++ toString a.present ++
+  return ⟨root, a, b⟩
+
+private def pairReport (pair : Pair) : String :=
+  let ⟨root, a, b⟩ := pair
+  "{\"stateRoot\":\"" ++ dataHex root ++ "\",\"senderPresent\":" ++ toString a.present ++
     ",\"recipientPresent\":" ++ toString b.present ++ ",\"recipientNonce\":\"" ++ toString b.nonce ++ "\"}"
 
 private inductive Mode where
-  | rpc | accounts | proofs
+  | rpc | accounts | proofs | execution
   deriving BEq
 
 private def proveInclusion (block receipt : Eip712.Json) (hash : ByteArray)
-    (raw : Reply) (index : Nat) (success : Bool) : IO String := do
+    (raw : Reply) (index : Nat) (success : Bool) : IO (Inclusion × ByteArray) := do
   let request := "{\"local\":\"ordered-proofs\",\"blockHash\":\"" ++ dataHex hash ++
     "\",\"index\":" ++ toString index ++ "}"
   let packet ← need "invalid local proof packet" (Eip712.parseJson (← exchange request 262144)).toOption
   let envelope ← need "raw envelope" (rawResult raw.id raw.body)
   let result ← need "transaction or receipt inclusion" (checkInclusion
     Keccak.dangerouslyAcceptUnverified block receipt packet envelope index success)
-  return ",\"inclusionEvidence\":{\"trust\":\"supplied-trie-roots\",\"transactionsRoot\":\"" ++
+  return (result, envelope)
+
+private def inclusionReport (result : Inclusion) : String :=
+  ",\"inclusionEvidence\":{\"trust\":\"supplied-trie-roots\",\"transactionsRoot\":\"" ++
     dataHex result.txRoot ++ "\",\"receiptsRoot\":\"" ++ dataHex result.receiptRoot ++
     "\",\"previousCumulativeGas\":\"" ++ toString result.previous ++
     "\",\"cumulativeGasUsed\":\"" ++ toString result.cumulative ++ "\"}"
+
+private def runTransfer (offset : UInt64) (block : Eip712.Json) (index : Nat)
+    (r : Request) (pins : Pinned) (prev curr : Pair) (included : Inclusion)
+    (envelope : ByteArray) (fee : Nat) (success : Bool) : IO String := do
+  let k := Keccak.dangerouslyAcceptUnverified
+  let ctx ← need "execution context" (executionContext block included)
+  let pre : Prestate ← if index == 0 then do
+      let miner ← need "beneficiary proof" (provedAccount k prev.root ctx.coinbase
+        (← fetch (offset+20) (.proof ctx.coinbase pins.parent.hash)))
+      pure ⟨prev, miner⟩
+    else do
+      let request := "{\"local\":\"execution-prestate\",\"blockHash\":\"" ++
+        dataHex pins.block.hash ++ "\",\"index\":" ++ toString index ++ "}"
+      let j ← need "prestate packet" (Eip712.parseJson (← exchange request 262144)).toOption
+      need "prestate proofs" (intermediate k r ctx.coinbase j)
+  let result ← need "execution or poststate mismatch" (execute k
+    SecpRecovery.dangerouslyAcceptUnverified envelope ctx pre curr included.cumulative
+    (price pins r) fee success)
+  let source := if index == 0 then "parent-projection" else "supplied-intermediate"
+  return ",\"execution\":{\"profile\":\"cancun-simple-transfer\",\"prestate\":\"" ++ source ++
+    "\",\"root\":\"" ++ dataHex pre.root ++ "\",\"beneficiary\":\"" ++ addressHex ctx.coinbase ++
+    "\",\"tipWei\":\"" ++ toString result.charge.tip ++ "\",\"burnedWei\":\"" ++
+    toString result.charge.burned ++ "\",\"matchesEndAccounts\":true}"
 
 /-- Each capture uses a separate range of request ids. Only values decoded
 and formatted here enter the comparison. Neither origin nor independence
@@ -110,11 +140,16 @@ private def replay (mode : Mode) (e : Expected) (offset : UInt64) : IO (String �
   let evidence ← if mode != .rpc then do
     let prev ← proveSnapshot (offset+16) before parentJson
     let curr ← proveSnapshot (offset+18) after block
-    pure (",\"accountEvidence\":{\"trust\":\"supplied-state-roots\",\"parent\":" ++ prev ++
-      ",\"block\":" ++ curr ++ "}")
+    let accounts := ",\"accountEvidence\":{\"trust\":\"supplied-state-roots\",\"parent\":" ++
+      pairReport prev ++ ",\"block\":" ++ pairReport curr ++ "}"
+    if mode == .accounts then pure accounts else do
+      let (included, envelope) ← proveInclusion block j blockHash raw index ok
+      let extra ← if mode == .execution then
+          runTransfer offset block index r pins prev curr included envelope fee ok
+        else pure ""
+      pure (accounts ++ inclusionReport included ++ extra)
     else pure ""
-  let inclusion ← if mode == .proofs then proveInclusion block j blockHash raw index ok else pure ""
-  let report := start ++ evidence ++ inclusion ++ ",\"observation\":\"included\",\"success\":" ++ toString ok ++
+  let report := start ++ evidence ++ ",\"observation\":\"included\",\"success\":" ++ toString ok ++
     ",\"balancesAgree\":" ++ toString agree ++ ",\"index\":" ++ toString index ++
     ",\"gasUsed\":" ++ toString r.transaction.gasLimit ++ ",\"effectiveGasPriceWei\":\"" ++
     toString (price pins r) ++ "\",\"feeWei\":\"" ++ toString fee ++ "\",\"parent\":" ++
@@ -127,6 +162,7 @@ def main (args : List String) : IO UInt32 := do
   try
     let (mode, options) := match args with
       | "--accounts" :: rest => (Mode.accounts, rest)
+      | "--execute" :: rest => (Mode.execution, rest)
       | "--proofs" :: rest => (Mode.proofs, rest)
       | _ => (Mode.rpc, args)
     let (compare, fields) := match options with

@@ -338,3 +338,39 @@ csimp entries across 88 generated C files. Replay was 6,963,368 bytes.
 No public testnet capture or Brave interaction occurred. Block boundary
 proofs do not establish intermediate state. Execution, authentication
 of the supplied headers and live evidence remain outstanding.
+
+### Conditional execution of both signed envelopes
+
+Based on 64e88bf5ac3fcfce260d972e02a623cd7201fa5a, same pinned Linux
+toolchain. Rebuild the wallet and run scripts/test-sepolia-replay.py
+as above. The README describes the new `--execute` capture format.
+
+BlobCall.blockContext fixes chain ID 1 in this checkout. The reader uses
+SignedTransaction.admitEntry and CallTransaction.run directly with
+11155111. The Cancun profile executes only plain empty-code transfers,
+with frame fuel 64 and a positive placeholder blob base fee of one.
+The admitted empty code cannot observe that blob value. The execution
+context takes prior gas from the preceding proved receipt or zero.
+Block gas usage must cover the cumulative counter and fit the gas limit.
+
+The incoming fixture uses parent projections for both users and a
+beneficiary absence proof. The return fixture uses three proofs under
+an intermediate root distinct from the parent. Neither fixture is a
+complete valid block. The projection assumes no relevant pre-block
+effects at slot zero and no later change to either user. The reader
+does not derive an intermediate commitment from the block prefix,
+verify the full state update, check consensus or prove finality.
+
+Both replays and a paired recording passed. Each charged 52,500,000,000,000
+wei, comprising a 21,000,000,000,000 wei tip and 31,500,000,000,000 wei
+burn. Eleven refusals passed. Independently generated proofs for a wrong
+nonce, a balance covering the actual debit but below the required maximum,
+and a one-wei recipient discrepancy all failed execution checks. Oracle
+regeneration matched. All prior replay cases, HTTP tests, HACL* and smoke
+fixtures, hygiene and all four executable audits passed. Replay was
+7,551,872 bytes. The traversal audit found zero rows, cycles and unresolved
+csimp entries across 89 generated C files. All 166 axiom reports passed.
+Replay.checkedRun_executed (propext, Quot.sound) connects acceptance to
+the actual engine result, status, fee sum and both account comparisons.
+It does not establish EVM correctness or the provenance of the roots.
+There was no live wallet interaction, funding or broadcast.

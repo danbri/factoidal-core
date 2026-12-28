@@ -192,7 +192,7 @@ compare("old-id", 1, False)
 print("PASS: 5 paired captures, including branch and absolute balance differences")
 
 
-def saved_pair(accounts=False, proofs=False):
+def saved_pair(accounts=False, proofs=False, execute=False):
     import sys
     from tempfile import TemporaryDirectory
     host = Path(__file__).with_name("sepolia-capture.py")
@@ -203,22 +203,31 @@ def saved_pair(accounts=False, proofs=False):
     with TemporaryDirectory() as directory:
         paths = [Path(directory, name) for name in ("first", "second")]
         for offset, path in zip((0, 100), paths):
-            if proofs:
+            if execute:
+                args, qs, rs = execution("first")
+                fields = args[1:]
+            elif proofs:
                 args, qs, rs = inclusion("second")
                 fields = args[1:]
             else:
                 fields, qs, rs = fixture(accounts=accounts)
-            for item in qs[:19] + rs[:19]:
-                item["id"] += offset
+            for item in qs + rs:
+                if "id" in item:
+                    item["id"] += offset
             path.write_bytes(b"".join(line(q) + line(r) for q, r in zip(qs, rs)))
 
         def invoke():
             flags = ["--proofs"] if proofs else ["--accounts"] if accounts else []
+            if execute:
+                flags = ["--execute"]
             return subprocess.run([sys.executable, host, *flags, *fields, *paths],
                                   capture_output=True, timeout=35)
 
         ok = invoke()
         assert ok.returncode == 0 and json.loads(ok.stdout)["agree"], ok.stderr
+        if execute:
+            assert json.loads(ok.stdout)["first"]["execution"]["matchesEndAccounts"]
+            return
         if proofs:
             assert json.loads(ok.stdout)["first"]["inclusionEvidence"]["trust"] == "supplied-trie-roots"
             paths[1].write_bytes(paths[1].read_bytes().replace(b'ordered-proofs', b'ordered-Proofs'))
@@ -354,3 +363,57 @@ replies[-1]["previousProof"] = []
 run(args, queries, replies, 1, 20)
 saved_pair(proofs=True)
 print("PASS: ordered inclusion at 0, 1 and 128, paired files, 15 refusals and altered packet request")
+
+
+MINER = "0x" + "ab" * 20
+
+
+def execution(name, state="pre"):
+    args, qs, rs = inclusion(name)
+    args[0] = "--execute"
+    block = rs[3]["result"]
+    block.update(miner=MINER, timestamp="0x65000000", gasLimit="0x1c9c380",
+                 gasUsed=rs[2]["result"]["cumulativeGasUsed"], mixHash=pin(28))
+    states = json.loads((BINARY.parents[3] / "vectors/sepolia-witnesses.json").read_bytes())
+    if name == "first":
+        ref = {"blockHash": block["parentHash"], "requireCanonical": True}
+        qs.append({"jsonrpc": "2.0", "id": 20, "method": "eth_getProof", "params": [MINER, [], ref]})
+        rs.append({"jsonrpc": "2.0", "id": 20, "result": states["15"][MINER]})
+    else:
+        qs.append({"local": "execution-prestate", "blockHash": block["hash"], "index": 1})
+        pre = states[state]
+        rs.append({"stateRoot": pre["stateRoot"], "sender": pre[BOB], "recipient": pre[ALICE],
+                   "beneficiary": pre[MINER]})
+    return args, qs, rs
+
+
+for name in ("first", "second"):
+    args, queries, replies = execution(name)
+    report = run(args, queries, replies, 0, 21)
+    root = replies[4]["result"]["stateRoot"] if name == "first" else replies[-1]["stateRoot"]
+    assert report["execution"] == {
+        "profile": "cancun-simple-transfer", "root": root, "beneficiary": MINER,
+        "prestate": "parent-projection" if name == "first" else "supplied-intermediate",
+        "tipWei": "21000000000000", "burnedWei": "31500000000000", "matchesEndAccounts": True}
+
+# Each alternate prestate has genuine paths under its own supplied root.
+# The poor sender covers value + actual charge but cannot cover the fee cap.
+for state in ("nonce", "poor", "extra"):
+    run(*execution("second", state), 1, 21)
+for changes in [{"gasLimit": "0x5208"}, {"gasUsed": "0x5208"}, {"timestamp": None}, {"mixHash": "0x00"}]:
+    args, queries, replies = execution("second")
+    replies[3]["result"].update(changes)
+    run(args, queries, replies, 1, 20)
+args, queries, replies = execution("second")
+run(args, queries, replies[:-1], 1, 21)
+replies[-1]["stateRoot"] = replies[4]["result"]["stateRoot"]
+run(args, queries, replies, 1, 21)
+args, queries, replies = execution("first")
+replies[-1]["result"]["accountProof"] = []
+run(args, queries, replies, 1, 21)
+args, queries, replies = execution("second")
+replies[3]["result"]["miner"] = ALICE
+replies[-1]["beneficiary"] = replies[-1]["recipient"]
+run(args, queries, replies, 1, 21)
+saved_pair(execute=True)
+print("PASS: signed execution in both directions, paired files and 11 refusals")

@@ -225,3 +225,42 @@ node ethereum-wallet/scripts/sepolia-ordered-oracle.mjs | cmp - ethereum-wallet/
 node ethereum-wallet/scripts/sepolia-ordered-oracle.mjs block.json
 python3 ethereum-wallet/scripts/sepolia-capture.py --proofs "$HASH" "$FROM" "$TO" "$WEI" first.jsonl second.jsonl
 ```
+
+### Conditional signed execution
+
+Use `--execute` instead of `--proofs` to require all of the above plus a
+local Lean replay. The child header also supplies miner, timestamp,
+gasLimit, gasUsed and mixHash. One more request follows the ordered proofs.
+
+* At index zero the reader asks for the beneficiary's eth_getProof at
+  the parent hash (ID 20 or 120). All three accounts use that parent
+  state root. This assumes pre-block system operations left these
+  particular accounts unchanged.
+* At other indices the request is local. Supply an independently obtained
+  intermediate root and the three EIP-1186 result objects for that state.
+  No provider URL, private key or RPC credentials belong in the capture.
+
+```json
+{"local":"execution-prestate","blockHash":"0x…","index":1}
+{"stateRoot":"0x…","sender":{},"recipient":{},"beneficiary":{}}
+```
+
+Replace each empty object with a full account proof. The packet limit is
+256 KiB. A block hash alone cannot identify this intermediate state.
+Its derivation from the preceding block operations is unverified.
+
+The checked profile is an ordinary positive 21,000-gas type-2 transfer.
+The three accounts must be distinct and have empty code. Both user
+addresses must be at least 65536 to exclude the low address range.
+The engine uses its Cancun call rules on Sepolia chain ID 11155111.
+This is a limited transfer simulation. It cannot certify the current
+network fork. A successful report requires matching status, empty logs,
+gas counters, price, fees and end-of-block user balances, nonces,
+presence and code. Other activity affecting either user can make the
+projection disagree. A refusal alone does not establish invalidity.
+The beneficiary's tip is calculated, but the end-of-block beneficiary
+balance and full post-state root are not checked.
+
+```sh
+python3 ethereum-wallet/scripts/sepolia-capture.py --execute "$HASH" "$FROM" "$TO" "$WEI" first.jsonl second.jsonl
+```
