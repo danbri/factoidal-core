@@ -63,6 +63,37 @@ This is a local test page. Live key storage, secure erasure, trusted browser
 confirmation, broadcast and chain authentication remain open. See the
 [worknote](../../../docs/20261228-ethereum-sepolia-wallet.md) for evidence.
 
+### Inspect a saved transfer in Foafnaut
+
+Build sepolia-replay and run the following from `formal/lean4` for an
+offline example. Open the printed loopback URL in Foafnaut. Stop the
+server with Ctrl-C. The URL grants access to the report to local users
+who learn it. Keep it private, including browser history and screenshots.
+
+```sh
+python3 ethereum-wallet/scripts/test-sepolia-review.py
+python3 ethereum-wallet/scripts/sepolia-review.py --return \
+  9000000000000000 1000000000 3000000000 \
+  0x0cc7ff5716e3af61a50b83250287265ef9bb6a42c439590ad7bce8e2aab0f2b7 \
+  0x9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f \
+  0x7e5f4552091a69125d5dfcb7b8c2659029395bdf \
+  10000000000000000 ethereum-wallet/vectors/sepolia-return.jsonl
+```
+
+The viewer accepts the same arguments as sepolia-capture.py, including
+one or two recording paths. For example, use `--accounts`, the four
+expected fields and the observer's 1.jsonl and 2.jsonl paths to compare
+two recordings of one transfer. Check each direction separately. Supply
+expected values independently of the captures.
+
+The server starts only after the compiled Lean reader finishes. Python
+formats its report once, with exact decimal units. Failed receipts,
+unexplained balance changes and differing reports remain visible. A
+disagreement suppresses the unsigned quote. Malformed evidence cannot
+start the page. Status records show provider observations only. No page
+input selects files, contacts a provider or requests a signature. This
+separate viewer has no form or link into the fixture signer.
+
 ## ABI, EIP-712 and contract calls
 
 `EthereumWallet/Abi` is the Solidity ABI: type grammar, encoding, a strict

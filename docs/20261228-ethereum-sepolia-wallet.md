@@ -556,3 +556,20 @@ short body, multiline response and write-method tests passed. Existing
 capture paths are refused. No sockets, provider credentials, wallets or
 live transactions were used. Actual TLS, provider availability, historical
 proof support and independence remain unverified.
+
+### Foafnaut review of operator-selected recordings
+
+On 16cc2da plus the viewer scripts, ran test-sepolia-review.py against
+the compiled sepolia-replay. It covers the forward quote and reverse
+execution, paired agreement and disagreement, a missing receipt, changed
+quote head, failed receipt with unexplained balance changes, RPC finality
+status, invalid capture refusal and HTTP boundaries. Unrelated provider
+fields never reached the page. Only the report goes to the renderer.
+
+Opened the README return example in Linux Foafnaut 0.42.0 under Xvfb
+at 1000 × 860. Inspected the top and scrolled view. The saved example
+showed a 0.01 test ETH credit, 0.0000525 fee, both balances at blocks 15
+and 16, the conditional account evidence and a 0.009 unsigned return
+with 0.009063 maximum debit. This uses synthetic recordings only.
+The renderer cannot determine capture provenance or chain authenticity.
+No live provider or wallet was accessed.

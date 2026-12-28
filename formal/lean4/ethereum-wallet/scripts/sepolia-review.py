@@ -1,0 +1,141 @@
+"""Read-only Foafnaut view of checked recordings. Same arguments as sepolia-capture.py."""
+import html
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+
+CAPTURE = Path(__file__).with_name("sepolia-capture.py")
+WARNING = ("EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC "
+           "SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.")
+HEADER = """<!doctype html><html><head><meta charset=utf-8><title>Foafnaut | Sepolia record</title>
+<style>body{background:#eef3f7;color:#16304b;font:17px sans-serif;margin:24px}
+main{background:white;padding:24px;max-width:760px;margin:auto;border:1px solid #cedae4}
+h1{font-size:30px;margin:12px 0}h2{font-size:21px;margin:18px 0 8px}p{margin:9px 0}
+code{font:14px monospace}strong{color:#00675c}.note{background:#fff1cf;padding:12px;color:#713d04}
+</style></head><body><main><strong>FOAFNAUT &nbsp; / &nbsp; SEPOLIA &nbsp; 11155111</strong>
+<p class=note>Saved evidence only. Data may be simulated or stale. No live chain or finality check.
+Never send funds to addresses shown here.</p>"""
+
+
+def amount(wei, places=18):
+    digits = str(int(wei)).zfill(places + 1)
+    return (digits[:-places] + "." + digits[-places:]).rstrip("0").rstrip(".")
+
+
+def field(r, key):
+    return html.escape(str(r[key]))
+
+
+def transfer(r):
+    # Display Lean's conclusions, without accepting HTML or recomputing any protocol decision.
+    if r["chainId"] != 11155111 or r["trust"] != "rpc-only":
+        raise ValueError
+    status = r["observation"]
+    title = {"pending": "Pending", "unknown": "Unknown", "unstable": "Placement changed",
+             "no-receipt": "No receipt", "replaced": "Replaced by another transaction",
+             "included": "Included", "rpc-finalized": "Finalized according to RPC"}[status]
+    if "success" in r:
+        title += " · Receipt succeeded" if r["success"] else " · Receipt failed"
+    page = f"""<h1>{title}</h1><p>Requested value {amount(r['amountWei'])} test ETH · Nonce {field(r,'nonce')}</p>
+<p>From <code>{field(r,'sender')}</code></p><p>To <code>{field(r,'recipient')}</code></p>
+<p>Transaction hash</p><code>{field(r,'hash')}</code>"""
+    if "observedHash" in r:
+        outcome = "succeeded" if r["observedSuccess"] else "failed"
+        page += f"""<h2>Observed receipt {outcome} · Block {field(r,'height')}</h2>
+<code>{field(r,'observedHash')}</code><p>Block hash</p><code>{field(r,'blockHash')}</code>
+<p>RPC finalized tag at block {field(r,'finalizedTagHeight')}</p>"""
+    if "block" not in r:
+        return page + "<p>RPC status only. No balance evidence in this record.</p>"
+    page += f"""<h2>Fee {amount(r['feeWei'])} test ETH</h2>
+<p>Gas used {field(r,'gasUsed')} at {amount(r['effectiveGasPriceWei'], 9)} gwei · Index {field(r,'index')}</p>"""
+    if not r["balancesAgree"]:
+        page += "<p class=note>Balance changes do not match this transfer alone. Check other activity.</p>"
+    for key, label in [("parent", "Before"), ("block", "After")]:
+        pin = r[key]
+        page += f"""<h2>{label} · Block {field(pin,'height')}</h2><code>{field(pin,'hash')}</code>
+<p>Sender {amount(pin['senderWei'])} · Recipient {amount(pin['recipientWei'])} test ETH</p>"""
+    page += "<h2>Evidence</h2><p>Lean checked the signed bytes, hash and sender.</p>"
+    if "accountEvidence" in r:
+        page += "<p>Both accounts checked against supplied state roots.</p>"
+    if "inclusionEvidence" in r:
+        page += "<p>Transaction and receipt checked against supplied trie roots.</p>"
+    else:
+        page += "<p>Inclusion and receipt status rely on RPC.</p>"
+    if "execution" in r:
+        page += f"<p>Simple transfer replay matched using {field(r['execution'],'prestate')}.</p>"
+    return page + "<p>Canonical chain and supplied roots are unauthenticated.</p>"
+
+
+def render(record, allow_plan):
+    if "incoming" not in record:
+        return transfer(record)
+    page = transfer(record["incoming"])
+    if not allow_plan:
+        return page
+    p = record["plan"]
+    return page + f"""<h2>Unsigned return · {amount(p['amountWei'])} test ETH</h2>
+<p>To <code>{field(p,'recipient')}</code></p>
+<p>At block {field(p,'height')} · Balance {amount(p['balanceWei'])} test ETH · Nonce {field(p,'nonce')}</p>
+<p>Estimated fee {amount(p['estimatedFeeWei'])} · Maximum debit {amount(p['maxDebitWei'])} test ETH</p>
+<p>Historical preview only. No signature or submission.</p>"""
+
+
+def checked_page(args):
+    proc = subprocess.run([sys.executable, CAPTURE, *args], capture_output=True, timeout=40)
+    if proc.returncode not in (0, 2):
+        raise ValueError
+    record = json.loads(proc.stdout)
+    page = HEADER
+    if "agree" not in record:
+        page += "<p>One recording</p>" + render(record, proc.returncode == 0)
+    elif record["agree"]:
+        page += "<p>Two recordings agree. Source independence is unknown.</p>"
+        page += render(record["first"], proc.returncode == 0)
+    else:
+        page += "<p class=note>Recordings disagree. No shared conclusion or return quote.</p>"
+        for key, label in [("first", "Recording 1"), ("second", "Recording 2")]:
+            page += f"<h2>{label}</h2>" + render(record[key], False)
+    return (page + "</main></body></html>").encode()
+
+
+class Review(BaseHTTPRequestHandler):
+    timeout = 5
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if (self.headers.get_all("Host") != [self.server.authority]
+                or self.path != self.server.route or "Origin" in self.headers):
+            return self.send_error(404)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(self.server.page)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; "
+                         "frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        self.wfile.write(self.server.page)
+
+
+if __name__ == "__main__":
+    print(WARNING, file=sys.stderr)
+    try:
+        content = checked_page(sys.argv[1:])
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        sys.exit("Recording refused")
+    with HTTPServer(("127.0.0.1", 0), Review) as server:
+        server.page = content
+        server.authority = f"127.0.0.1:{server.server_port}"
+        server.route = "/" + secrets.token_hex(16)
+        print("http://" + server.authority + server.route, flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
