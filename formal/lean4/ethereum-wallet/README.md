@@ -360,6 +360,35 @@ canonicality or finality. Retain the original public exports to repeat
 the extraction. Neither the raw block nor the receipt export is fetched
 by this command.
 
+#### Reconstructing both headers
+
+Prefix `--accounts`, `--proofs`, `--header-proofs`, `--execute` or
+`--journey` with `--linked` to require reconstruction of the parent
+and inclusion headers from the existing two block responses. This
+requires full Cancun or Prague header fields. The default offline
+examples omit some fields. Run `python3 scripts/test-sepolia-linked.py`
+in the wallet package with the locked test dependencies for complete
+synthetic recordings.
+
+Lean RLP-encodes the headers, hashes each and requires the computed
+parent hash to equal the inclusion header's parentHash. Both account
+proof roots and the inclusion block's fee inputs are now tied to the
+same RPC-supplied child hash. Look for `linkedHeaderHashesChecked` on
+each transfer. This does not authenticate the child hash or establish
+a canonical history. In particular, two providers may share a backend.
+Account mode still depends on RPC for transaction and receipt inclusion.
+
+From the wallet package, these commands use already saved files. For
+a second source, preserve its original IDs starting at 101 and specify
+the first proof recording with `--compare-with`. The builder will write
+the second proof recording only after the two reports agree.
+
+```sh
+python3 scripts/sepolia-capture.py --linked --accounts "$HASH" "$FROM" "$TO" "$WEI" 1.jsonl 2.jsonl
+python3 scripts/sepolia_ordered.py --linked --raw-block "$HASH" "$FROM" "$TO" "$WEI" 1.jsonl block1.json receipts1.json first.jsonl
+python3 scripts/sepolia_ordered.py --linked --raw-block --compare-with first.jsonl "$HASH" "$FROM" "$TO" "$WEI" 2.jsonl block2.json receipts2.json second.jsonl
+```
+
 #### Independent test oracle
 
 For independent offline testing the pinned cleanroom EthereumJS oracle
@@ -677,10 +706,24 @@ A longer interval is allowed. The report separates each participant's
 net balance change across the gap from the two fees, and reports Alice's
 nonce change. Net zero does not exclude offsetting activity. No ancestry,
 source independence, wallet identity or finality follows from matching
-observations. This mode relies on RPC for receipt and inclusion and on
-supplied state roots for account proofs. Use the per-leg proof, execution
-and status modes for stronger evidence where available. If either leg
-fails or contains unrelated balance changes, inspect it separately.
+observations. The default uses RPC for receipt and inclusion and
+supplied state roots for account proofs. If either leg fails or contains
+unrelated balance changes, inspect it separately.
+
+For stronger evidence use the same mode on every leg. Put `--proofs`,
+`--header-proofs` or `--execute` immediately after `--journey` and
+supply the complete corresponding files. To check both RPC headers on
+every leg as well, use the following argument order with four previously
+assembled raw block captures.
+
+```sh
+python3 scripts/sepolia-review.py --linked --journey --header-proofs \
+  "$IN_HASH" "$ALICE" "$BOB" "$IN_WEI" "$OUT_HASH" "$OUT_WEI" \
+  in1.jsonl out1.jsonl in2.jsonl out2.jsonl
+```
+
+The parent link check covers each transfer separately. Gaps between
+legs still need independent ancestry evidence. Check status separately.
 
 ### Offline Linux regression gate
 

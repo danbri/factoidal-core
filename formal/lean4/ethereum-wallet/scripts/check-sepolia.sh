@@ -40,7 +40,7 @@ lake -d ethereum-wallet build EthereumWallet sepolia-smoke sepolia-screen sepoli
   echo "PASS: EthereumJS compared both Sepolia transfers and rejected altered evidence"
   .lake/build/bin/sepolia-smoke
   .lake/build/bin/sepolia-screen --check-fixtures
-  for suite in screen terminal replay ordered block status return observe review journey; do
+  for suite in screen terminal replay ordered block linked status return observe review journey; do
     echo "Checking $suite"
     timeout 6m python3 "scripts/test-sepolia-$suite.py"
   done

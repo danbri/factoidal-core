@@ -1,4 +1,4 @@
-"""Upgrade a primary account capture with locally supplied ordered trie values.
+"""Upgrade an account capture with locally supplied ordered trie values.
 Only the Lean replay reader decides whether the packet checks out. Offline only.
 """
 import argparse
@@ -50,7 +50,8 @@ def bounded(path, limit):
     return data
 
 
-def assemble(fields, accounts, transactions, receipts, output, raw_block=False):
+def assemble(fields, accounts, transactions, receipts, output, raw_block=False,
+             compare_with=None, linked=False):
     original = bounded(accounts, 38 * 262145)
     lines = original.split(b"\n")
     require(len(lines) == 39 and not lines[-1] and all(len(line) <= 262144 for line in lines))
@@ -67,8 +68,10 @@ def assemble(fields, accounts, transactions, receipts, output, raw_block=False):
     with tempfile.TemporaryDirectory() as tmp:
         candidate = Path(tmp) / "candidate.jsonl"
         candidate.write_bytes(data)
-        result = subprocess.run([sys.executable, HERE / "sepolia-capture.py", mode,
-                                 *fields, candidate], capture_output=True, timeout=35)
+        options = ["--linked", mode] if linked else [mode]
+        sources = [candidate] if compare_with is None else [compare_with, candidate]
+        result = subprocess.run([sys.executable, HERE / "sepolia-capture.py", *options,
+                                 *fields, *sources], capture_output=True, timeout=35)
         require(result.returncode == 0)
     with open(output, "xb") as f:
         f.write(data)
@@ -77,6 +80,9 @@ def assemble(fields, accounts, transactions, receipts, output, raw_block=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare-with", type=Path, metavar="PRIMARY",
+                        help="require the second capture (IDs 101 onward) to agree with a primary proof capture")
+    parser.add_argument("--linked", action="store_true", help="require linked execution header hashes")
     parser.add_argument("--raw-block", action="store_true",
                         help="read a JSON hex string containing a raw execution block instead of a transaction array")
     parser.add_argument("transfer", nargs=4, metavar="FIELD", help="hash sender recipient wei")
@@ -85,7 +91,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         sys.stdout.buffer.write(assemble(args.transfer, args.accounts, args.transactions,
-                                         args.receipts, args.output, args.raw_block))
+                                         args.receipts, args.output, args.raw_block,
+                                         args.compare_with, args.linked))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError,
             subprocess.TimeoutExpired):
         sys.exit("Ordered evidence refused or incomplete")

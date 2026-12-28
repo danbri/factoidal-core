@@ -40,11 +40,12 @@ theorem linked_budget {a b} (h : linked a b = true) :
   · exact .inl gap
   · exact .inr ⟨same.mp adjacent, (pin adjacent).1⟩
 
-private def readLeg (exchange : Exchange) (e : Expected) (offset : UInt64) :
+private def readLeg (exchange : Exchange) (e : Expected) (offset : UInt64)
+    (mode : Mode) (requireLink : Bool) :
     IO (String × CreditEvidence) := do
   let result ← IO.mkRef (none : Option CreditEvidence)
-  let (report, passed) ← replay exchange (fun _ => pure ()) .accounts e offset
-    (fun leg => result.set (some leg))
+  let (report, passed) ← replay exchange (fun _ => pure ()) mode e offset
+    (fun leg => result.set (some leg)) requireLink
   let some leg ← result.get | throw (IO.userError "missing successful isolated transfer")
   unless passed do throw (IO.userError "leg failed")
   return (report, leg)
@@ -53,10 +54,11 @@ private def delta (old current : Nat) : String :=
   toString ((Int.ofNat current) - (Int.ofNat old))
 
 def inspect (exchange : Exchange) (next : IO Unit) (incoming outgoing : Expected)
-    (offset : UInt64) : IO (String × Bool) := do
-  let (received, a) ← readLeg exchange incoming offset
+    (mode : Mode) (requireLink : Bool) (offset : UInt64) : IO (String × Bool) := do
+  if mode == .rpc then throw (IO.userError "account proofs required")
+  let (received, a) ← readLeg exchange incoming offset mode requireLink
   next
-  let (returned, b) ← readLeg exchange outgoing offset
+  let (returned, b) ← readLeg exchange outgoing offset mode requireLink
   unless linked a b do throw (IO.userError "unlinked transfers")
   let gap := b.pins.parent.number - a.pins.block.number
   if gap == 0 then

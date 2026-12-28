@@ -69,6 +69,9 @@ def main (args : List String) : IO UInt32 := do
   try
     if let ["--raw-block", position, count] := args then return ← assemble position count true
     if let ["--ordered", position, count] := args then return ← assemble position count
+    let (requireLink, args) := match args with
+      | "--linked" :: rest => (true, rest)
+      | _ => (false, args)
     let (journey, args) := match args with
       | "--journey" :: rest => (true, rest)
       | _ => (false, args)
@@ -91,7 +94,7 @@ def main (args : List String) : IO UInt32 := do
         pure (some t, rest)
       else pure (none, fields)
     let (outgoing, fields) ← if journey then do
-        if status || plan || mode != .rpc then refused "separate journey mode required"
+        if status || plan then refused "separate journey mode required"
         let [h, a, b, v, back, value] := fields | refused "expected two transfers"
         let r ← need "invalid expected return" (parseExpected back b a value)
         pure (some r, [h, a, b, v])
@@ -100,11 +103,14 @@ def main (args : List String) : IO UInt32 := do
       | refused "expected hash, sender, recipient and decimal wei"
     let e ← need "invalid expected transfer" (parseExpected hash sender recipient amount)
     if (status || plan) && mode != .rpc then refused "use separate captures"
+    if requireLink && !journey && mode == .rpc then refused "linked mode requires account evidence"
     let single := match terms with
       | some t => ReturnPlan.preview exchange e t
-      | none => if status then Status.inspect exchange e else replay exchange (fun _ => pure ()) mode e
+      | none => if status then Status.inspect exchange e else fun base =>
+          replay exchange (fun _ => pure ()) mode e base (requireLink := requireLink)
     let run := match outgoing with
       | some back => Journey.inspect exchange (IO.println "{\"direction\":2}") e back
+          (if mode == Mode.rpc then Mode.accounts else mode) requireLink
       | none => single
     let (first, passed) ← run 0
     if !compare then

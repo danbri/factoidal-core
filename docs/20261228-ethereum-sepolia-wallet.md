@@ -790,3 +790,28 @@ The 187-job Linux build and 177 axiom reports passed locally. Raw block,
 ordered, replay, journey, review, screen, smoke, native fixtures and four
 runtime checks passed. Hygiene and secret type checks passed. Traversal
 reported no rows, cycles or unresolved csimp entries across 98 C files.
+
+### Binding the pre-transfer state to the inclusion block
+
+The optional --linked replay check reconstructs both execution headers
+from the two captured RPC block replies. It ties the parent account proof
+root to the parent hash in the child header. The expected child hash still
+comes from RPC. This is a consistency check and provides no consensus
+or finality evidence. RawBlock.linked_headers states the digest and link
+equalities for successful reconstruction. Its reported axioms were
+propext, Classical.choice and Quot.sound.
+
+The two-way reader now accepts the same proof or execution mode on each
+leg. The builder can require agreement with a primary proof capture when
+processing a second source with IDs starting at 101. See the wallet
+README for commands. The new offline suite exercised Cancun and Prague
+header shapes, two simulated sources, both directions, account proofs,
+raw headers, inclusion, execution and the read-only review page. It
+refused reused primary IDs, damaged fields and a stripped requestsHash
+on the second source's return leg. The provider inputs were synthetic.
+
+Local Linux build passed (187 jobs), with 178 wallet axiom reports,
+four native runtime checks, clean hygiene and secret type audits, and
+no traversal findings across 98 C files. Linked, raw block, ordered,
+replay, journey, review, observer, return, screen, smoke and native
+fixture checks passed. No network observations or live wallet actions.

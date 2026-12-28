@@ -24,3 +24,4 @@ EthereumWallet.Sepolia.Session.renewable_bound
 EthereumWallet.Sepolia.Screen.simulation_requires_ticket
 EthereumWallet.Sepolia.Screen.simulate_consumes
 EthereumWallet.Sepolia.Replay.RawBlock.bound_commitments
+EthereumWallet.Sepolia.Replay.RawBlock.linked_headers

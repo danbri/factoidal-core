@@ -2,7 +2,8 @@
 
 Usage: python3 scripts/sepolia-capture.py [--accounts|--proofs|--header-proofs|--execute|--status] HASH SENDER RECIPIENT WEI CAPTURE [OTHER]
 For --return insert RETURN_WEI TIP_CAP_WEI FEE_CAP_WEI before HASH.
-For --journey use IN_HASH ALICE BOB IN_WEI OUT_HASH OUT_WEI IN1 OUT1 [IN2 OUT2].
+Prefix account, proof, execution or journey modes with --linked to check both header hashes.
+For --journey [--proofs|--header-proofs|--execute] use IN_HASH ALICE BOB IN_WEI OUT_HASH OUT_WEI IN1 OUT1 [IN2 OUT2].
 Each capture alternates exact request and response lines (UTF-8, LF).
 The second capture uses request IDs starting at 101. Do not rewrite the
 requests or parse and reserialise the responses before checking them.
@@ -19,7 +20,7 @@ LIMITS = {None: 15, "--accounts": 19, "--proofs": 20, "--header-proofs": 20, "--
           "--journey": 19}
 
 
-def replay(fields, captures, flag):
+def replay(fields, captures, flag, linked=False, leg=None):
     wire = bytearray()
     expected = []
     width = 2 if flag == "--journey" else 1
@@ -29,7 +30,7 @@ def replay(fields, captures, flag):
         elif index:
             expected.append(b'{"capture":2}\n')
         with open(path, "rb") as source:
-            for _ in range(LIMITS[flag]):
+            for _ in range(LIMITS[leg or flag]):
                 request = source.readline(1025)
                 if not request:
                     break
@@ -43,8 +44,12 @@ def replay(fields, captures, flag):
             if source.read(1):
                 raise ValueError("extra capture data")
     mode = ["--compare"] if len(captures) == 2 * width else []
+    if leg:
+        mode.insert(0, leg)
     if flag:
         mode.insert(0, flag)
+    if linked:
+        mode.insert(0, "--linked")
     proc = subprocess.run([BINARY, *mode, *fields], input=wire, capture_output=True, timeout=30)
     lines = proc.stdout.splitlines(keepends=True)
     if proc.returncode not in (0, 2) or not lines:
@@ -56,12 +61,19 @@ def replay(fields, captures, flag):
 
 
 if __name__ == "__main__":
+    linked = sys.argv[1:2] == ["--linked"]
+    if linked:
+        sys.argv.pop(1)
     flag = sys.argv.pop(1) if len(sys.argv) > 1 and sys.argv[1] in LIMITS else None
+    leg = None
+    if flag == "--journey" and len(sys.argv) > 1 and sys.argv[1] in (
+            "--accounts", "--proofs", "--header-proofs", "--execute"):
+        leg = sys.argv.pop(1)
     end = {"--return": 8, "--journey": 7}.get(flag, 5)
     width = 2 if flag == "--journey" else 1
     if len(sys.argv) not in (end + width, end + 2 * width):
         sys.exit(__doc__)
     try:
-        sys.exit(replay(sys.argv[1:end], sys.argv[end:], flag))
+        sys.exit(replay(sys.argv[1:end], sys.argv[end:], flag, linked, leg))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         sys.exit(str(exc) if isinstance(exc, ValueError) else "could not read or replay capture")

@@ -127,7 +127,7 @@ and formatted here enter the comparison. Neither origin nor independence
 of the two captures can be established by comparing their contents. -/
 def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
     (e : Expected) (offset : UInt64)
-    (onCredit : CreditEvidence → IO Unit := fun _ => pure ()) : IO (String × Bool) := do
+    (onCredit : CreditEvidence → IO Unit := fun _ => pure ()) (requireLink := false) : IO (String × Bool) := do
   let network ← need "chain ID" (scalar (← fetch exchange (offset+1) .chain))
   if network != chainId then refused "wrong network"
   let raw ← ask exchange (offset+2) (.raw e.hash)
@@ -149,6 +149,8 @@ def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
   let parentJson ← fetch exchange (offset+5) (.block child.parent)
   let parent ← need "parent header" (readBlock child.parent parentJson)
   if !adjacent parent child then refused "inconsistent headers"
+  if requireLink && !RawBlock.linkedHeaders Keccak.dangerouslyAcceptUnverified parentJson block then
+    refused "execution headers do not reconstruct or link"
   let before ← snapshot exchange (offset+6) r parent
   let after ← snapshot exchange (offset+11) r child
   let pins : Pinned := ⟨before, after, child.parent, child.baseFee⟩
@@ -169,7 +171,8 @@ def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
         else pure ""
       pure (accounts ++ inclusionReport included ++ header ++ extra)
     else pure ""
-  let report := start ++ evidence ++ ",\"observation\":\"included\",\"success\":" ++ toString ok ++
+  let link := if requireLink then ",\"linkedHeaderHashesChecked\":true" else ""
+  let report := start ++ link ++ evidence ++ ",\"observation\":\"included\",\"success\":" ++ toString ok ++
     ",\"balancesAgree\":" ++ toString agree ++ ",\"index\":" ++ toString index ++
     ",\"gasUsed\":" ++ toString r.transaction.gasLimit ++ ",\"effectiveGasPriceWei\":\"" ++
     toString (price pins r) ++ "\",\"feeWei\":\"" ++ toString fee ++ "\",\"parent\":" ++
