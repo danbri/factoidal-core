@@ -58,7 +58,8 @@ def transfer(r):
     if "block" not in r:
         return page + "<p>Lean checked the signed bytes, hash and sender.</p><p>RPC status only. No balance evidence in this record.</p>"
     page += f"""<h2>Fee {amount(r['feeWei'])} test ETH</h2>
-<p>Gas used {field(r,'gasUsed')} at {amount(r['effectiveGasPriceWei'], 9)} gwei · Index {field(r,'index')}</p>"""
+<p>Gas used {field(r,'gasUsed')} at {amount(r['effectiveGasPriceWei'], 9)} gwei · Index {field(r,'index')}</p>
+<p>Signed gas limit {field(r,'gasLimit')}</p>"""
     if not r["balancesAgree"]:
         page += "<p class=note>Account observations do not match an isolated transfer. Check other activity.</p>"
         if not r["nonceMatches"]:

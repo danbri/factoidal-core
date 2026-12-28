@@ -146,6 +146,9 @@ def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
   let index ← need "transaction index" (quantity j "transactionIndex")
   let block ← fetch exchange (offset+4) (.block blockHash)
   let child ← need "inclusion header" (readBlock blockHash block)
+  if r.gasLimit > transferGas then
+    let limit ← need "block gas limit" (quantity block "gasLimit")
+    unless r.gasLimit ≤ limit && limit < 2^64 do refused "transfer exceeds block gas limit"
   if !atIndex block index e.hash then refused "transaction index mismatch"
   let parentJson ← fetch exchange (offset+5) (.block child.parent)
   let parent ← need "parent header" (readBlock child.parent parentJson)
@@ -179,7 +182,8 @@ def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
     ",\"nonceMatches\":" ++ toString (before.senderNonce == r.nonce && after.senderNonce == r.nonce + 1) ++
     ",\"parentCoversMaxDebit\":" ++ toString (decide (r.maxDebit ≤ before.senderBalance)) ++
     ",\"balancesAgree\":" ++ toString agree ++ ",\"index\":" ++ toString index ++
-    ",\"gasUsed\":" ++ toString r.transaction.gasLimit ++ ",\"effectiveGasPriceWei\":\"" ++
+    ",\"gasLimit\":\"" ++ toString r.gasLimit ++ "\"" ++
+    ",\"gasUsed\":" ++ toString transferGas ++ ",\"effectiveGasPriceWei\":\"" ++
     toString (price pins r) ++ "\",\"feeWei\":\"" ++ toString fee ++ "\",\"parent\":" ++
     reportSnapshot before ++ ",\"block\":" ++ reportSnapshot after ++
     ",\"baseFeeWei\":\"" ++ toString child.baseFee ++ "\",\"feeCapWei\":\"" ++ toString r.cap ++

@@ -1,4 +1,5 @@
 EthereumWallet.Sepolia.approve_sound
+EthereumWallet.Sepolia.approved_gas
 EthereumWallet.Sepolia.cancelled
 EthereumWallet.Sepolia.rawResult_bound
 EthereumWallet.Sepolia.isolated_conserves

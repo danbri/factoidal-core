@@ -109,3 +109,55 @@ with TemporaryDirectory() as tmp:
     run(["--journey", *FIELDS, *paths], False)
     run(FIELDS[:4] + [paths[0]], False)
 print("PASS: linked parent and child headers, two providers, both directions, proofs and execution")
+
+# A higher limit changes the envelope, transaction trie and headers.
+# The receipt and state roots should be unchanged for the simple payment.
+with TemporaryDirectory() as tmp:
+    padded = json.loads(subprocess.check_output(["node", HERE / "differential/sepolia-gas.mjs"]))
+    legs, _ = chain(padded)
+    fields = [padded["hash"], *FIELDS[1:]]
+    paths = [Path(tmp, name) for name in ("incoming", "return")]
+    for leg, path in zip(legs, paths, strict=True):
+        write(path, leg, 21)
+    args = ["--journey", "--execute", *fields, *paths]
+    report = run(args)
+    incoming = report["received"]
+    assert incoming["gasLimit"] == "30000" and incoming["gasUsed"] == 21000
+    assert incoming["feeWei"] == "52500000000000" and incoming["execution"]["matchesEndAccounts"]
+    assert report["returned"]["gasLimit"] == "21000" and report["totalFeeWei"] == "105000000000000"
+    page = runpy.run_path(str(HERE / "sepolia-review.py"))["checked_page"](["--linked", *args])
+    assert b"Signed gas limit 30000" in page and b"Gas used 21000" in page
+    for leg, path in zip(legs, paths, strict=True):
+        write(path, leg, 19)
+    oracle = json.loads(subprocess.check_output(
+        ["node", HERE / "differential/sepolia-journey.mjs", *fields, *paths], timeout=40))
+    assert oracle["matched"] and oracle["report"]["received"]["gasLimit"] == "30000"
+    for key in ("gasUsed", "transactionHash"):
+        changed = deepcopy(legs[0])
+        changed[1][2]["result"][key] = hex(30000) if key == "gasUsed" else IN
+        write(paths[0], changed, 19)
+        run(["--accounts", *fields[:4], paths[0]], False)
+print("PASS: 30000 signed gas, 21000 charged, linked execution, paired fees, viewer and EthereumJS")
+
+with TemporaryDirectory() as tmp:
+    path = Path(tmp, "balance")
+    before = int(fields[3]) + 30000 * 3000000000
+    for shortfall in (0, 1):
+        changed = deepcopy(legs[0])
+        changed[1][5]["result"] = hex(before - shortfall)
+        changed[1][10]["result"] = hex(before - shortfall - int(fields[3]) - 52500000000000)
+        write(path, changed, 15)
+        proc = subprocess.run([sys.executable, HERE / "sepolia-capture.py", *fields[:4], path],
+                              capture_output=True, timeout=20)
+        assert proc.returncode == 2 * shortfall
+        report = json.loads(proc.stdout)
+        assert report["senderResidualWei"] == "0"
+        assert report["balancesAgree"] == report["parentCoversMaxDebit"] == (shortfall == 0)
+    for limit in (hex(29999), None):
+        changed = deepcopy(legs[0])
+        changed[1][3]["result"]["gasLimit"] = limit
+        write(path, changed, 15)
+        proc = subprocess.run([sys.executable, HERE / "sepolia-capture.py", *fields[:4], path],
+                              capture_output=True, timeout=20)
+        assert proc.returncode == 1 and not proc.stdout
+print("PASS: full signed maximum funding boundary and missing or insufficient block gas limit")

@@ -96,8 +96,9 @@ function inspect(rows, offset, expectedHash, from, to, value) {
   equal(tx.chainId, 11155111n)
   equal(tx.data.length, 0)
   equal(tx.accessList.length, 0)
-  equal(tx.gasLimit, 21000n)
-  equal(tx.getIntrinsicGas(), tx.gasLimit)
+  const used = tx.getIntrinsicGas()
+  equal(used, 21000n)
+  assert(tx.gasLimit >= used)
   equal(bytesToHex(tx.serialize()), raw.toLowerCase())
   const hash = bytesToHex(tx.hash()), sender = tx.getSenderAddress().toString(), recipient = tx.to.toString()
   equal([hash, sender, recipient, tx.value], [expectedHash, from, to, BigInt(value)])
@@ -107,6 +108,7 @@ function inspect(rows, offset, expectedHash, from, to, value) {
   equal([integer(receipt.type), integer(receipt.status)], [2, 1])
   const childHash = data(receipt.blockHash, 32)
   const child = rpc(4, 'getBlockByHash', [childHash, false])
+  if (tx.gasLimit > used) assert(tx.gasLimit <= quantity(child.gasLimit))
   const parentHash = data(child.parentHash, 32)
   const prev = rpc(5, 'getBlockByHash', [parentHash, false])
   equal(data(child.hash, 32), childHash)
@@ -118,9 +120,9 @@ function inspect(rows, offset, expectedHash, from, to, value) {
   const base = quantity(child.baseFeePerGas)
   const price = base + tx.getEffectivePriorityFee(base)
   equal(quantity(receipt.effectiveGasPrice), price)
-  equal(quantity(receipt.gasUsed), tx.gasLimit)
-  const fee = tx.gasLimit * price
-  equal(tx.getUpfrontCost(base), tx.value + fee)
+  equal(quantity(receipt.gasUsed), used)
+  const fee = used * price
+  equal(tx.getUpfrontCost(base), tx.value + fee + (tx.gasLimit - used) * price)
 
   function pin(header, start, proof) {
     const selector = { blockHash: data(header.hash, 32), requireCanonical: true }
@@ -145,7 +147,7 @@ function inspect(rows, offset, expectedHash, from, to, value) {
   assert(BigInt(parent.senderWei) >= tx.value + tx.gasLimit * tx.maxFeePerGas)
   return { hash, sender, recipient, amountWei: String(tx.value), nonce: String(tx.nonce),
     signingHash: bytesToHex(tx.getHashedMessageToSign()),
-    chainId: 11155111, index, success: true, gasUsed: Number(tx.gasLimit),
+    chainId: 11155111, index, success: true, gasLimit: String(tx.gasLimit), gasUsed: Number(used),
     senderResidualWei: String(BigInt(block.senderWei) - BigInt(parent.senderWei) + tx.value + fee),
     recipientResidualWei: String(BigInt(block.recipientWei) - BigInt(parent.recipientWei) - tx.value),
     nonceMatches: true, parentCoversMaxDebit: true, balancesAgree: true,
@@ -177,7 +179,8 @@ function verify(fields, buffers, reviewed) {
     compareLeg(a, report.received)
     compareLeg(b, report.returned)
     equal(a.block.recipientNonce, b.nonce)
-    assert(BigInt(b.amountWei) + BigInt(b.gasUsed) * BigInt(b.feeCapWei) <= BigInt(a.amountWei))
+    equal(b.gasLimit, '21000')
+    assert(BigInt(b.amountWei) + BigInt(b.gasLimit) * BigInt(b.feeCapWei) <= BigInt(a.amountWei))
     equal(report.interveningBlocks, b.parent.height - a.block.height)
     equal(BigInt(report.aliceGapWei), BigInt(b.parent.recipientWei) - BigInt(a.block.senderWei))
     equal(BigInt(report.bobGapWei), BigInt(b.parent.senderWei) - BigInt(a.block.recipientWei))
@@ -208,7 +211,7 @@ function selfTest() {
   const original = inspect(rows, 0, ...fields.slice(0, 4))
   // Exercise the comparator independently of Lean's refusal paths.
   for (const key of ['hash', 'signingHash', 'sender', 'recipient', 'amountWei', 'nonce', 'success',
-    'gasUsed', 'effectiveGasPriceWei', 'feeWei', 'index', 'senderResidualWei',
+    'gasUsed', 'gasLimit', 'effectiveGasPriceWei', 'feeWei', 'index', 'senderResidualWei',
     'recipientResidualWei', 'nonceMatches', 'parentCoversMaxDebit', 'balancesAgree']) {
     assert.throws(() => compareLeg(original, { ...result.report.received, [key]: null }))
   }
@@ -231,7 +234,7 @@ function selfTest() {
     assert.throws(() => inspect(changed, 0, ...fields.slice(0, 4)))
   }
   assert.throws(() => verify(fields, [...pair, ...pair]))
-  return { ...result, synthetic: true, controls: 24 }
+  return { ...result, synthetic: true, controls: 25 }
 }
 
 try {

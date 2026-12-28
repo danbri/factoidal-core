@@ -11,7 +11,7 @@ in both captures, require exactly the same observed accounts and root. -/
 def linked (a b : CreditEvidence) : Bool :=
   decide (a.request.sender = b.request.recipient ∧
     a.request.recipient = b.request.sender ∧
-    b.request.maxDebit ≤ a.request.amount ∧
+    b.request.maxDebit ≤ a.request.amount ∧ b.request.gasLimit = transferGas ∧
     a.after.recipient.nonce = b.request.nonce ∧
     a.after.sender.nonce ≤ b.before.recipient.nonce ∧
     a.pins.block.number ≤ b.pins.parent.number ∧
@@ -34,7 +34,7 @@ theorem linked_budget {a b} (h : linked a b = true) :
       (a.pins.block.hash.data = b.pins.parent.hash.data ∧
         a.after.root.data = b.before.root.data)) := by
   unfold linked at h
-  obtain ⟨x, y, budget, nonce, _, order, _, _, _, same, pin⟩ := of_decide_eq_true h
+  obtain ⟨x, y, budget, _, nonce, _, order, _, _, _, same, pin⟩ := of_decide_eq_true h
   refine ⟨x, y, budget, nonce, ?_⟩
   rcases Nat.lt_or_eq_of_le order with gap | adjacent
   · exact .inl gap
@@ -77,8 +77,8 @@ def inspect (exchange : Exchange) (next : IO Unit) (incoming outgoing : Expected
   let alice := delta a.after.sender.balance b.before.recipient.balance
   let bob := delta a.after.recipient.balance b.before.sender.balance
   let spent := b.before.recipient.nonce - a.after.sender.nonce
-  let fees := price a.pins a.request * a.request.transaction.gasLimit +
-    price b.pins b.request * b.request.transaction.gasLimit
+  let fees := price a.pins a.request * transferGas +
+    price b.pins b.request * transferGas
   let checked := if reviewed.isSome then "\"returnSigningHashMatched\":true," else ""
   return ("{\"trust\":\"supplied-state-roots\"," ++ checked ++ "\"received\":" ++ received ++
     ",\"returned\":" ++ returned ++ ",\"interveningBlocks\":" ++ toString gap ++

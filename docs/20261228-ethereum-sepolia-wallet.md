@@ -941,3 +941,26 @@ On Linux x86-64 under Xvfb, Foafnaut 0.42.0 rendered the linked paired
 execution recordings with the independent example digest, displayed
 the return match and disclaimed consent. These are synthetic fixtures.
 No account creation, live access or submission took place.
+
+### External gas limits and actual charges
+
+Stock Brave 1.101.68 can request an estimate for ordinary ETH sends.
+The signed limit can exceed the 21,000 gas actually consumed. The
+reader now preserves the signed limit through admission, pending nonce
+tracking, signing hash reconstruction, proof verification and execution.
+A higher limit requires a sufficient block gas limit and the full
+maximum funding at the parent. Fees and both legs' deltas use 21,000
+gas at the effective price. The paired return still requires exactly
+21,000. The approved_gas theorem proves this limit for signing approval.
+
+Run scripts/test-sepolia-linked.py from the wallet package with the
+locked oracle installed. The new case uses the public EIP-155 example
+key and synthetic headers. EthereumJS produced transaction hash
+0xef438557a519a5bea66a03c4a7273430f5e07c4c1439dd674eb0ab392223f02a.
+Lean execution and the independent comparator agreed on 30,000 signed,
+21,000 charged at 2.5 gwei, 0.0000525 test ETH fee and 0.000105 combined.
+A receipt claiming 30,000 gas used failed. The maximum funding boundary
+passed exactly and was inconclusive one wei below. A missing or lower
+block limit was refused. Foafnaut 0.42.0 Linux x86-64 under Xvfb at
+1000 × 860 displayed the distinct limit and usage with both hashes.
+No Brave wallet operation, live provider, funding or broadcast.

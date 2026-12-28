@@ -16,8 +16,8 @@ private def sender : Nat := 0xfe3b557e8fb62b89f4916b721be55ceb828dbd73
 private def check (recover : Bool) (line : String) : Option Unit := do
   let [nonce, amount, gas, tip, cap, raw, digest] := line.splitOn " " | none
   let r : Request := ⟨chainId, sender, 0xaaaa, ← nonce.toNat?, ← amount.toNat?,
-    ← tip.toNat?, ← cap.toNat?⟩
-  let expected := {r.transaction with chainId := some 4, gasLimit := ← gas.toNat?}
+    ← tip.toNat?, ← cap.toNat?, ← gas.toNat?⟩
+  let expected := {r.transaction with chainId := some 4}
   let bytes ← ofHex? raw
   let d ← (SignedTransaction.decode bytes.data).toOption
   let (tx, sig, payload) := TxDecode.ofDecoded d

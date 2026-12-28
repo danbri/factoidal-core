@@ -8,12 +8,17 @@ open EVMCleanroom EVMCleanroom.Precompiles
 
 private def request : Request :=
   ⟨11155111, 0x9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f,
-   0x3535353535353535353535353535353535353535, 7, 10000000000000000, 1000000000, 3000000000⟩
+   0x3535353535353535353535353535353535353535, 7, 10000000000000000, 1000000000, 3000000000, 21000⟩
 private def account : Account :=
   ⟨11155111, request.sender, 7, 10063000000000000, 2000000000⟩
 
 #guard approve account request (some request) == some request.transaction
 #guard approve account request none == none
+private def padded := {request with gasLimit := 30000}
+#guard validObserved padded && !valid padded
+#guard approve {account with balance := padded.maxDebit} padded (some padded) == none
+#guard !validObserved {request with gasLimit := 20999}
+#guard !validObserved {request with gasLimit := 2^64}
 #guard approve { account with network := 1 } request (some request) == none
 #guard approve { account with nonce := 8 } request (some request) == none
 #guard approve { account with address := 1 } request (some request) == none

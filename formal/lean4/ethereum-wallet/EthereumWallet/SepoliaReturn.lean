@@ -60,7 +60,7 @@ theorem bounded_return {credit q r} (h : admissible credit q r = true) :
 def prepare (credit : Credit) (q : Quote) (t : Terms) : Option Plan := do
   let bob := q.accounts.sender
   let r : Request := ⟨chainId, credit.received.recipient, credit.received.sender,
-    bob.nonce, t.amount, t.tip, t.cap⟩
+    bob.nonce, t.amount, t.tip, t.cap, transferGas⟩
   guard (admissible credit q r)
   let a : Sepolia.Account := ⟨chainId, bob.address, bob.nonce, bob.balance, q.block.baseFee⟩
   return ⟨r, a, q.block, q.accounts.root⟩

@@ -96,7 +96,7 @@ amount and hash come from the caller independently of the provider. -/
 def transferBytes (k : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
     (e : Expected) (bytes : ByteArray) : Option Request := do
   let d ← (SignedTransaction.decode bytes.data).toOption
-  let r : Request := ⟨chainId, e.sender, e.recipient, d.nonce, e.amount, d.priorityFeeCap, d.gasPriceCap⟩
+  let r : Request := ⟨chainId, e.sender, e.recipient, d.nonce, e.amount, d.priorityFeeCap, d.gasPriceCap, d.gasLimit⟩
   let actual ← checkRaw k c r bytes
   guard (actual.data == e.hash.data)
   return r

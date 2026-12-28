@@ -19,14 +19,20 @@ def complete(block, parent_hash, txs, prague):
     return evidence
 
 
-def chain():
+def chain(padded=None):
     _, qa, ra = execution("first")
     _, qb, rb = execution("second")
     p, a, b = ra[4]["result"], ra[3]["result"], rb[3]["result"]
     p.update(miner=MINER, timestamp="0x64fffff4", gasLimit="0x1c9c380", gasUsed="0x0",
              mixHash=pin(27), transactionsRoot=pin(88), receiptsRoot=pin(89))
     complete(p, p["parentHash"], [], False)
-    incoming = complete(a, p["hash"], [RAW_IN], False)
+    if padded:
+        qa[1]["params"][0] = qa[2]["params"][0] = padded["hash"]
+        ra[1]["result"] = padded["raw"]
+        ra[2]["result"]["transactionHash"] = padded["hash"]
+        a["transactionsRoot"] = padded["transactionsRoot"]
+        ra[19]["transactionProof"] = padded["transactionProof"]
+    incoming = complete(a, p["hash"], [padded["raw"] if padded else RAW_IN], False)
     ra[19]["headerRlp"] = incoming["header"]
     b["timestamp"] = "0x6500000c"
     rb[19]["headerRlp"] = complete(b, a["hash"], ["0xc180", RAW_OUT], True)["header"]

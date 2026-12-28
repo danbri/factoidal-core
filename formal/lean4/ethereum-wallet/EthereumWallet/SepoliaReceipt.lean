@@ -98,7 +98,7 @@ def price (p : Pinned) (r : Request) : Nat :=
 fields (including logs) and the block data are not authenticated here. -/
 def checkReceipt (r : Request) (hash : ByteArray) (p : Pinned)
     (id : UInt64) (body : String) : Option Observation := do
-  guard (hash.size == 32 && valid r)
+  guard (hash.size == 32 && validObserved r)
   let j ← rpcResult 8192 id body
   if let .null := j then return .noReceipt
   guard (p.matches r)
@@ -112,7 +112,7 @@ def checkReceipt (r : Request) (hash : ByteArray) (p : Pinned)
   guard (status ≤ 1)
   let gas ← quantity j "gasUsed"
   let paid ← quantity j "effectiveGasPrice"
-  guard (gas == r.transaction.gasLimit && paid == price p r)
+  guard (gas == transferGas && paid == price p r)
   let fee := gas * paid
   return .included (status == 1) fee (isolated p r fee (status == 1))
 

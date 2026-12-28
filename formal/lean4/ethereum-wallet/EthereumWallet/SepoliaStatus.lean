@@ -33,7 +33,7 @@ theorem competing_nonce {original other} (h : competing original other = true) :
 private def candidate (original : Target) (raw : ByteArray) : Option Target := do
   let d ← (SignedTransaction.decode raw.data).toOption
   let r : Request := ⟨chainId, original.r.sender, ← d.to, d.nonce, d.value,
-    d.priorityFeeCap, d.gasPriceCap⟩
+    d.priorityFeeCap, d.gasPriceCap, d.gasLimit⟩
   let hash ← checkRaw Keccak.dangerouslyAcceptUnverified
     SecpRecovery.dangerouslyAcceptUnverified r raw
   let other := Target.mk hash r
@@ -60,7 +60,7 @@ private def pending (t : Target) (j : Eip712.Json) : Option Bool := do
   guard ((← fixedData j "hash" 32).data == t.hash.data)
   guard ((← quantity j "chainId") == chainId && (← quantity j "nonce") == t.r.nonce)
   guard ((← quantity j "value") == t.r.amount)
-  guard ((← quantity j "gas") == 21000 && (← quantity j "maxFeePerGas") == t.r.cap)
+  guard ((← quantity j "gas") == t.r.gasLimit && (← quantity j "maxFeePerGas") == t.r.cap)
   guard ((← quantity j "maxPriorityFeePerGas") == t.r.tip)
   let some (.str "0x") := j.get? "input" | none
   let some (.arr []) := j.get? "accessList" | none

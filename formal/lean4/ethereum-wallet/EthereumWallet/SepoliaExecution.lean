@@ -85,7 +85,7 @@ def execute (k : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (raw : ByteArr
     (cumulative price fee : Nat) (success : Bool) : Option CallTransaction.Result := do
   let entry ← (SignedTransaction.admitEntry k c ⟨raw.data, 64⟩).toOption
   let tx := entry.tx
-  guard (block.chainId == chainId && tx.kind == 2 && tx.gasLimit == 21000 &&
+  guard (block.chainId == chainId && tx.kind == 2 && tx.gasLimit ≥ transferGas &&
     tx.data.isEmpty && tx.accessList.isEmpty && !tx.create && tx.value > 0 &&
     tx.sender ≥ 65536 && tx.to ≥ 65536 && tx.sender == pre.sender.address &&
     tx.to == pre.recipient.address && block.coinbase == pre.beneficiary.address &&
@@ -94,7 +94,7 @@ def execute (k : Keccak.Acceptance) (c : SecpRecovery.Acceptance) (raw : ByteArr
   guard (witnesses.all (fun w => w.code.isEmpty && w.storage.isEmpty))
   checkedRun {
     fork := .cancun, fuel := entry.fuel, tx, block, witnesses,
-    keccakAcceptance := some k } post cumulative tx.gasLimit price fee success
+    keccakAcceptance := some k } post cumulative transferGas price fee success
 
 #print axioms checkedRun_executed
 end EthereumWallet.Sepolia.Replay

@@ -255,8 +255,14 @@ bytes and file boundaries before printing the result. It has no networking.
   value plus the gas limit times the fee cap. The existing `balancesAgree`
   flag requires both checks and zero residuals, proved by `isolated_iff`.
   Review inconclusive legs individually. They cannot authorize a return.
-* Only simple type-2 transfers with 21,000 gas and empty account code at
-  the observed blocks are supported. The reader requires raw transaction
+* Only simple type-2 transfers using 21,000 gas with empty account code at
+  the observed blocks are supported. An external wallet can sign a higher
+  limit. In that case the reader requires the inclusion block's gas limit
+  and rejects a transaction limit above it. The report preserves the
+  signed limit as a decimal string in `gasLimit`. Funding checks use that
+  full limit at the fee cap. Fees use the receipt's checked `gasUsed` at
+  the effective price. Neither the signer nor the paired return accepts
+  a limit other than 21,000. The reader requires raw transaction
   bytes, block hash lists and EIP-1898 account queries. A provider that
   lacks a method cannot silently fall back to a moving tag. JSON response
   limits are 256 KiB for a block, 8 KiB for a receipt, 2 KiB for raw data
@@ -457,7 +463,9 @@ Replace each empty object with a full account proof. The packet limit is
 256 KiB. A block hash alone cannot identify this intermediate state.
 Its derivation from the preceding block operations is unverified.
 
-The checked profile is an ordinary positive 21,000-gas type-2 transfer.
+The checked profile is an ordinary positive type-2 transfer that consumes
+21,000 gas. The engine receives the actual signed gas limit and checks
+the charge after unused gas is returned.
 The three accounts must be distinct and have empty code. Both user
 addresses must be at least 65536 to exclude the low address range.
 The engine uses its Cancun call rules on Sepolia chain ID 11155111.
@@ -779,6 +787,15 @@ The library build checks fields, signing payload, byte-for-byte encoding,
 hash and Sepolia refusal. The native smoke test also recovers every sender.
 These vectors exercise historical type-2 codec compatibility. They supply
 no evidence about a running Brave installation or a live transfer.
+
+Brave [can request an estimate](https://github.com/brave/brave-core/blob/7f787fb072e48b9d49afea29a657e411b96e5d10/components/brave_wallet/browser/eth_tx_manager.cc#L455-L466).
+The offline regression in `scripts/test-sepolia-linked.py` checks a
+synthetic incoming payment whose signed limit is 30,000. The locked
+EthereumJS test oracle signs with the existing public example key and
+rebuilds the transaction trie leaf. The test rebuilds the linked headers,
+executes both legs and checks the actual charge, maximum funding threshold
+and combined fees. It does not predict the limit Brave will choose.
+The Lean theorem `approved_gas` covers the operator's fixed signing limit.
 
 ### Review both directions together
 
