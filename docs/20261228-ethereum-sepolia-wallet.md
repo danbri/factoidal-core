@@ -478,3 +478,41 @@ pending nonce zero, 1.5 gwei base fee and a 0.009063 test ETH maximum
 debit. Pointer-driven review, cancel, re-review and confirmation ended
 on the offline return evidence at nonce one. No live account was created,
 funded or used, and nothing was submitted.
+
+### Disposable session control flow, offline verification only
+
+Based on 2d4e3e6df4445d8f4d6f218e1c028013672188c3. The Linux library
+entry is unconnected to the CLI and page. The design uses the kernel
+random device directly because the pinned Lean IO.getRandomBytes API
+does not promise cryptographic security. No production entropy path,
+terminal approval or new account was exercised. See the wallet README
+for trust assumptions. The session reuses the existing K256.SecretKey
+constructor, public-key derivation and signing path. No new primitive,
+secret type, vendor change or foreign interface was added.
+
+The compiled --check-fixtures probe replayed the checked inbound payment
+and the unsigned return quote. It tried the public invalid scalar examples
+zero and n, then the public generator key. Only a fixture acceptance
+followed by the matching second chain check and quote yielded the exact
+expected signed bytes. Refusals covered cancellation before drawing and
+before refreshing, short and invalid samples, a simulated device error,
+a different account, wrong chain, pending nonce change and mismatched
+request, state and block fields. The HTTP regression checks exact probe
+output and refuses attempted creation, signing and submission routes.
+Session.finish_bound (propext, Quot.sound) links successful final signing
+to consent, the same request, block hash and root, Sepolia network and
+sufficient balance. The theorem does not prove entropy, human intent,
+host isolation or zeroisation.
+
+Rebuilt on the same Linux toolchain. The native screen was 8,233,992
+bytes. All 171 wallet axiom reports passed. Smoke, HTTP tests, four
+runtime audits, hygiene, HACL* checksums and the secret-type gate with
+its self-tests passed. Traversal found zero rows, cycles or unresolved
+csimp entries in 94 generated C files. The existing tests/ct/run.sh
+plain and Valgrind runs passed using GCC 14.2.0 on x86-64. Valgrind
+3.24.0 used locally unpacked Debian trixie packages, matching glibc
+2.41-12+deb13u5 loader and debug symbols, with the test linker's path
+and rpath set to the temporary installation. The existing K256 signing
+and public-key probes had zero Memcheck errors and both positive controls
+were detected. This covers the tested native routines only. It does
+not establish whole-session timing or memory security.

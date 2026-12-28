@@ -371,3 +371,44 @@ The recorded nonce and fee are historical observations. An unchanged
 pending nonce does not establish an empty mempool. The reader cannot
 prove head freshness, ancestry across a gap or canonicality. A live
 session would need a fresh check before separate human approval.
+
+### Disposable account boundary (development only)
+
+`EthereumWallet/SepoliaSession.lean` defines a native Linux library
+entry for a future operator-controlled host. Neither the CLI nor the
+Foafnaut page invokes it. The only executable integration is an offline
+self-test with published vectors. To run it after building the screen,
+use these commands from `formal/lean4`.
+
+```sh
+ethereum-wallet/.lake/build/bin/sepolia-screen --check-fixtures
+python3 ethereum-wallet/scripts/test-sepolia-screen.py
+```
+
+The library separates creation, signing and any future submission.
+
+1. Require terminal input and a separate creation decision before opening
+   the Linux kernel random device. Request 32 bytes and pass them directly
+   to the existing opaque HACL* key constructor. Reject short reads and
+   device failures. At most four samples are allowed for invalid scalars.
+2. Only the public address goes to the operator's input callback. Require
+   that exact address as the credit recipient. Check the public signed
+   transfer, receipt, balance changes, both account proofs and return
+   quote through the same reader used by the offline planner.
+3. Display the transfer, network, balance, maximum debit, block and signing
+   hash in the trusted terminal. Signing requires a second explicit choice.
+   Then recheck chain ID at request 119 and repeat quote requests 120–128.
+   Any change to the request, account, block projection or root aborts.
+   There is only one signing attempt per session.
+4. Only a matching approval and refreshed quote can yield a signed
+   envelope to the native host. The library never submits it. A signed
+   envelope can be relayed by anyone who obtains it. Keep it out of
+   pages, logs and error reports.
+
+The terminal, OS, kernel device, host callbacks and native runtime must
+be trusted. A TTY cannot establish a user's identity or prevent injected
+input. There is no persistent keystore, import, export, or backup. Heap
+copies, buffering, swap, crash dumps and secure erasure are unresolved.
+A live host still needs process isolation, a lifecycle for cancellation
+and exit, operator review and separate human approval for live actions.
+No real randomness or wallet creation is exercised by the fixture checks.

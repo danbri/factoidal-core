@@ -1,3 +1,4 @@
+import EthereumWallet.SepoliaSession
 import EthereumWallet.SepoliaScreen
 open EthereumWallet.Sepolia.Screen EthereumWallet.Sepolia.Demo
 
@@ -22,9 +23,15 @@ def main (args : List String) : IO UInt32 := do
     serve (← load) (← IO.getStdin) (← IO.getStdout) .idle 1024
     return 0
   | ["--check-fixtures"] =>
-    let _ ← load
+    let demo ← load
+    let r := demo.received.request
+    let expected : EthereumWallet.Sepolia.Replay.Expected :=
+      ⟨EthereumWallet.Secp.keccak256 demo.received.envelope, r.sender, r.recipient, r.amount⟩
+    unless ← EthereumWallet.Sepolia.Session.checkFixtures demo.plan expected demo.returned.envelope do
+      IO.eprintln "Session fixture failure"
+      return 1
     if EthereumWallet.Sepolia.NativeFixture.checks then
-      IO.println "HACL* Sepolia fixtures passed in both directions, including linked execution and refusal checks"
+      IO.println "HACL* Sepolia fixtures passed in both directions, including linked execution, session and refusal checks"
       return 0
     IO.eprintln "HACL* Sepolia fixture failure"
     return 1

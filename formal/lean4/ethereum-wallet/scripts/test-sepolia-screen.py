@@ -9,8 +9,16 @@ from urllib.parse import urlsplit
 # Fail before exercising the form if an older screen binary is installed.
 binary = Path(__file__).resolve().parents[1] / ".lake/build/bin/sepolia-screen"
 probe = subprocess.run([binary, "--check-fixtures"], stdin=subprocess.DEVNULL,
-                       stdout=subprocess.PIPE, timeout=30, check=True)
-assert b"HACL* Sepolia fixtures passed" in probe.stdout
+                       capture_output=True, timeout=30, check=True)
+assert probe.stdout == (b"HACL* Sepolia fixtures passed in both directions, including "
+                        b"linked execution, session and refusal checks\n")
+assert probe.stderr == (b"EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE "
+                        b"PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.\n")
+# These CLI and HTTP surfaces must remain limited to the offline demo.
+for option in ("--create", "--interactive", "--sign", "--send"):
+    denied = subprocess.run([binary, option], stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=5)
+    assert denied.returncode == 2 and not denied.stdout and denied.stderr == probe.stderr
 
 server = subprocess.Popen([sys.executable, str(Path(__file__).with_name("sepolia-screen.py"))],
                           stdout=subprocess.PIPE, text=True)
@@ -55,6 +63,10 @@ try:
     assert "0x0cc7ff5716e3af61a50b83250287265ef9bb6a42c439590ad7bce8e2aab0f2b7" in credit
     assert "expired" in call("/confirm", old)
     call("/evidence?file=other", status=404)
+    for path in ("/create", "/interactive", "/sign", "/send"):
+        call(path, status=404)
+        page = call(path, "")
+        assert "Check the address" in page and "/confirm" not in page
     call("/confirm", "ticket=wrong", origin="https://example.invalid", status=403)
     call("/review", "x" * 257, status=400)
     assert "Check the address" in call("/review", data + "&amount=1")

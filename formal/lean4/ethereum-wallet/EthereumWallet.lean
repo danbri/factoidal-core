@@ -17,3 +17,4 @@ import EthereumWallet.SepoliaReader
 import EthereumWallet.SepoliaDemo
 import EthereumWallet.SepoliaStatus
 import EthereumWallet.SepoliaReturn
+import EthereumWallet.SepoliaSession
