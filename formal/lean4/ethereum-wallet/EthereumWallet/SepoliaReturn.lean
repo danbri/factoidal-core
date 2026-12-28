@@ -119,7 +119,7 @@ def report (p : Plan) : String :=
 def preview (exchange : Exchange) (e : Expected) (t : Terms) (offset : UInt64) : IO (String × Bool) := do
   let result ← IO.mkRef (none : Option Credit)
   let (incoming, passed) ← replay exchange (fun _ => pure ()) .accounts e offset
-    (fun r pins accounts => result.set (some ⟨r, pins, accounts⟩))
+    (fun leg => result.set (some ⟨leg.request, leg.pins, leg.after⟩))
   unless passed do return (incoming, false)
   let credit ← need "missing credit" (← result.get)
   let p ← need "unsafe return terms or nonce" (prepare credit (← quote exchange offset credit) t)

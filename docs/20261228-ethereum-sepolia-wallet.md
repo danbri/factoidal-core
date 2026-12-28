@@ -609,3 +609,25 @@ empty-code accounts, type 2, empty calldata and access list, and gas
 limit exactly 21000. If Brave proposes a different profile, record the
 difference and stop before approval. Never rewrite captured bytes to fit.
 No installed wallet was used and no provider was queried in this check.
+
+### Bidirectional replay of operator-selected evidence
+
+Starting from b2da032, added --journey to sepolia-replay, the capture
+host and the Foafnaut viewer. The wallet README gives an offline example.
+Ran it in Foafnaut 0.42.0 Linux under Xvfb at 1000 × 860. Inspected
+the shared header summary, incoming receipt and scrolled return receipt.
+Synthetic amounts were 0.01 and 0.009 test ETH with 0.000105 combined
+fees. Bob ended at 0.0009475 and Alice at 0.0189475. No live action.
+
+The new test passed paired agreement, one and fifteen intervening
+blocks, source disagreement and 14 refusal cases including conflicting
+parent, base fee and transaction position. Journey.linked_budget uses
+propext and Quot.sound. It binds the two addresses, debit cap and nonce
+and separates a height gap from a shared supplied hash and root. It
+does not authenticate either observation. The bidirectional reader
+does not replace the separate ordered proof and execution checks.
+
+Local 183-job build, 173 axiom reports, four runtime audits, smoke,
+native fixture session and all seven test-sepolia Python suites passed.
+Lean hygiene and the secret-type gate passed. The traversal audit found
+no rows, cycles or unresolved csimp entries in 96 generated C files.

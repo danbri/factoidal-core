@@ -117,7 +117,7 @@ private def captured (create : IO Bool) (draw : IO ByteArray) (confirm : Plan �
     unless e.recipient == address do return none
     let result ← IO.mkRef (none : Option Credit)
     let (_, passed) ← replay exchange (fun _ => pure ()) .accounts e 0
-      (fun r pins accounts => result.set (some ⟨r, pins, accounts⟩))
+      (fun leg => result.set (some ⟨leg.request, leg.pins, leg.after⟩))
     unless passed do return none
     let some credit ← result.get | return none
     let some p := prepare credit (← quote exchange 0 credit) terms | return none

@@ -524,3 +524,44 @@ The library build checks fields, signing payload, byte-for-byte encoding,
 hash and Sepolia refusal. The native smoke test also recovers every sender.
 These vectors exercise historical type-2 codec compatibility. They supply
 no evidence about a running Brave installation or a live transfer.
+
+### Review both directions together
+
+Use `--journey` with one account-proof recording in each direction.
+To compare two sources, append the second source's incoming and outgoing
+recordings in that order. Each direction starts at ID 1 for source one
+and 101 for source two. Use sepolia-capture.py for JSON or sepolia-review.py
+for a local read-only Foafnaut page. Expected hashes, addresses and
+amounts must come from outside the recordings.
+
+From the wallet package, after building sepolia-replay, this offline
+example takes the 19 account exchanges from each embedded fixture.
+
+```sh
+python3 scripts/test-sepolia-journey.py
+work=$(mktemp -d)
+head -n 38 vectors/sepolia-first.jsonl > "$work/in.jsonl"
+head -n 38 vectors/sepolia-second.jsonl > "$work/out.jsonl"
+python3 scripts/sepolia-review.py --journey \
+  0x0cc7ff5716e3af61a50b83250287265ef9bb6a42c439590ad7bce8e2aab0f2b7 \
+  0x9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f \
+  0x7e5f4552091a69125d5dfcb7b8c2659029395bdf 10000000000000000 \
+  0x32464e15162a329c94a245177576d6157448caf01adc4e682e2eb05bb08e44c8 \
+  9000000000000000 "$work/in.jsonl" "$work/out.jsonl"
+```
+
+Lean requires successful receipts, isolated balance deltas and account
+proofs for both legs. The return reverses the accounts, uses Bob's
+post-credit nonce and costs at most the original credit even at the fee
+cap. For adjacent transfers Lean checks the shared block hash, parent
+hash, base fee, transaction position, state root, balances and nonces.
+With one intervening block it checks the available parent link.
+
+A longer interval is allowed. The report separates each participant's
+net balance change across the gap from the two fees, and reports Alice's
+nonce change. Net zero does not exclude offsetting activity. No ancestry,
+source independence, wallet identity or finality follows from matching
+observations. This mode relies on RPC for receipt and inclusion and on
+supplied state roots for account proofs. Use the per-leg proof, execution
+and status modes for stronger evidence where available. If either leg
+fails or contains unrelated balance changes, inspect it separately.

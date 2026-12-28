@@ -104,12 +104,21 @@ private def runTransfer (exchange : Exchange) (record : Evidence → IO Unit) (o
     "\",\"tipWei\":\"" ++ toString result.charge.tip ++ "\",\"burnedWei\":\"" ++
     toString result.charge.burned ++ "\",\"matchesEndAccounts\":true}"
 
+structure CreditEvidence where
+  request : Request
+  pins : Pinned
+  before : Pair
+  after : Pair
+  index : Nat
+  parent : Block
+  parentJson : Eip712.Json
+
 /-- Each capture uses a separate range of request ids. Only values decoded
 and formatted here enter the comparison. Neither origin nor independence
 of the two captures can be established by comparing their contents. -/
 def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
     (e : Expected) (offset : UInt64)
-    (onCredit : Request → Pinned → Pair → IO Unit := fun _ _ _ => pure ()) : IO (String × Bool) := do
+    (onCredit : CreditEvidence → IO Unit := fun _ => pure ()) : IO (String × Bool) := do
   let network ← need "chain ID" (scalar (← fetch exchange (offset+1) .chain))
   if network != chainId then refused "wrong network"
   let raw ← ask exchange (offset+2) (.raw e.hash)
@@ -139,7 +148,7 @@ def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
   let evidence ← if mode != .rpc then do
     let prev ← proveSnapshot exchange (offset+16) before parentJson
     let curr ← proveSnapshot exchange (offset+18) after block
-    if ok && agree then onCredit r pins curr
+    if ok && agree then onCredit ⟨r, pins, prev, curr, index, parent, parentJson⟩
     let accounts := ",\"accountEvidence\":{\"trust\":\"supplied-state-roots\",\"parent\":" ++
       pairReport prev ++ ",\"block\":" ++ pairReport curr ++ "}"
     if mode == .accounts then pure accounts else do

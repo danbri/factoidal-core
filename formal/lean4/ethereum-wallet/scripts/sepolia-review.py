@@ -70,6 +70,16 @@ def transfer(r):
 
 
 def render(record, allow_plan):
+    if "received" in record:
+        gap = record["interveningBlocks"]
+        boundary = ("Shared block hash and state root" if gap == 0 else
+                    f"{int(gap)} intervening blocks · Ancestry unverified")
+        return (f"<h1>Two-way transfer</h1><p>{boundary}</p>"
+                f"<p>Combined fees {amount(record['totalFeeWei'])} test ETH</p>"
+                f"<p>Between transfers in wei · Alice {field(record,'aliceGapWei')} · "
+                f"Bob {field(record,'bobGapWei')} · Alice nonce change {field(record,'aliceGapNonce')}</p>"
+                "<h2>Alice to Bob</h2>" + transfer(record["received"]) +
+                "<h2>Bob to Alice</h2>" + transfer(record["returned"]))
     if "incoming" not in record:
         return transfer(record)
     page = transfer(record["incoming"])
@@ -90,9 +100,11 @@ def checked_page(args):
     record = json.loads(proc.stdout)
     page = HEADER
     if "agree" not in record:
-        page += "<p>One recording</p>" + render(record, proc.returncode == 0)
+        page += ("<p>One pair of recordings</p>" if "received" in record else "<p>One recording</p>")
+        page += render(record, proc.returncode == 0)
     elif record["agree"]:
-        page += "<p>Two recordings agree. Source independence is unknown.</p>"
+        label = "Two pairs of recordings" if "received" in record["first"] else "Two recordings"
+        page += f"<p>{label} agree. Source independence is unknown.</p>"
         page += render(record["first"], proc.returncode == 0)
     else:
         page += "<p class=note>Recordings disagree. No shared conclusion or return quote.</p>"

@@ -1,4 +1,5 @@
 import EthereumWallet.SepoliaReturn
+import EthereumWallet.SepoliaJourney
 import EthereumWallet.SepoliaStatus
 open EthereumWallet.Sepolia.Replay.Reader
 
@@ -34,6 +35,9 @@ private def exchange (request : String) (limit : Nat) : IO String := do
 def main (args : List String) : IO UInt32 := do
   IO.eprintln "EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW."
   try
+    let (journey, args) := match args with
+      | "--journey" :: rest => (true, rest)
+      | _ => (false, args)
     let (status, plan, args) := match args with
       | "--status" :: rest => (true, false, rest)
       | "--return" :: rest => (false, true, rest)
@@ -51,13 +55,22 @@ def main (args : List String) : IO UInt32 := do
         let t ← need "invalid return terms" (ReturnPlan.terms value tip cap)
         pure (some t, rest)
       else pure (none, fields)
+    let (outgoing, fields) ← if journey then do
+        if status || plan || mode != .rpc then refused "separate journey mode required"
+        let [h, a, b, v, back, value] := fields | refused "expected two transfers"
+        let r ← need "invalid expected return" (parseExpected back b a value)
+        pure (some r, [h, a, b, v])
+      else pure (none, fields)
     let [hash, sender, recipient, amount] := fields
       | refused "expected hash, sender, recipient and decimal wei"
     let e ← need "invalid expected transfer" (parseExpected hash sender recipient amount)
     if (status || plan) && mode != .rpc then refused "use separate captures"
-    let run := match terms with
+    let single := match terms with
       | some t => ReturnPlan.preview exchange e t
       | none => if status then Status.inspect exchange e else replay exchange (fun _ => pure ()) mode e
+    let run := match outgoing with
+      | some back => Journey.inspect exchange (IO.println "{\"direction\":2}") e back
+      | none => single
     let (first, passed) ← run 0
     if !compare then
       IO.println first

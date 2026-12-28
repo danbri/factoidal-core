@@ -64,6 +64,12 @@ def write(path, rows):
 
 with TemporaryDirectory() as tmp:
     one, two = Path(tmp, "one"), Path(tmp, "two")
+    for path, name in [(one, "first"), (two, "second")]:
+        rows = (VECTORS / f"sepolia-{name}.jsonl").read_bytes().splitlines(keepends=True)
+        path.write_bytes(b"".join(rows[:38]))
+    page = check(["--journey", IN, ALICE, BOB, "10000000000000000", OUT, "9000000000000000"], one, two)
+    assert "Shared block hash and state root" in page and "Combined fees 0.000105" in page
+    assert IN in page and OUT in page and "Unsigned return" not in page
     args, qs, rs = fixture()
     rs[3]["result"]["other"] = "<script>RPC_SENTINEL</script>"
     rows = [row for pair in zip(qs, rs, strict=True) for row in pair]

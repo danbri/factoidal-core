@@ -2,6 +2,7 @@
 
 Usage: python3 scripts/sepolia-capture.py [--accounts|--proofs|--execute|--status] HASH SENDER RECIPIENT WEI CAPTURE [OTHER]
 For --return insert RETURN_WEI TIP_CAP_WEI FEE_CAP_WEI before HASH.
+For --journey use IN_HASH ALICE BOB IN_WEI OUT_HASH OUT_WEI IN1 OUT1 [IN2 OUT2].
 Each capture alternates exact request and response lines (UTF-8, LF).
 The second capture uses request IDs starting at 101. Do not rewrite the
 requests or parse and reserialise the responses before checking them.
@@ -14,14 +15,18 @@ import sys
 BINARY = Path(__file__).resolve().parents[1] / ".lake/build/bin/sepolia-replay"
 
 
-LIMITS = {None: 15, "--accounts": 19, "--proofs": 20, "--execute": 21, "--status": 9, "--return": 28}
+LIMITS = {None: 15, "--accounts": 19, "--proofs": 20, "--execute": 21, "--status": 9, "--return": 28,
+          "--journey": 19}
 
 
 def replay(fields, captures, flag):
     wire = bytearray()
     expected = []
+    width = 2 if flag == "--journey" else 1
     for index, path in enumerate(captures):
-        if index:
+        if index % width:
+            expected.append(b'{"direction":2}\n')
+        elif index:
             expected.append(b'{"capture":2}\n')
         with open(path, "rb") as source:
             for _ in range(LIMITS[flag]):
@@ -37,7 +42,7 @@ def replay(fields, captures, flag):
                 wire.extend(reply[:-1])
             if source.read(1):
                 raise ValueError("extra capture data")
-    mode = ["--compare"] if len(captures) == 2 else []
+    mode = ["--compare"] if len(captures) == 2 * width else []
     if flag:
         mode.insert(0, flag)
     proc = subprocess.run([BINARY, *mode, *fields], input=wire, capture_output=True, timeout=30)
@@ -52,9 +57,10 @@ def replay(fields, captures, flag):
 
 if __name__ == "__main__":
     flag = sys.argv.pop(1) if len(sys.argv) > 1 and sys.argv[1] in LIMITS else None
-    end = 8 if flag == "--return" else 5
-    if len(sys.argv) not in (end + 1, end + 2):
-        sys.exit("expected HASH SENDER RECIPIENT WEI CAPTURE [OTHER]")
+    end = {"--return": 8, "--journey": 7}.get(flag, 5)
+    width = 2 if flag == "--journey" else 1
+    if len(sys.argv) not in (end + width, end + 2 * width):
+        sys.exit(__doc__)
     try:
         sys.exit(replay(sys.argv[1:end], sys.argv[end:], flag))
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
