@@ -23,15 +23,35 @@ private def readExact (input : IO.FS.Stream) (size : Nat) : Nat → ByteArray �
     if chunk.isEmpty then refused "truncated frame"
     readExact input size fuel (acc ++ chunk)
 
-private def exchange (request : String) (limit : Nat) : IO String := do
-  let output ← IO.getStdout
-  output.putStrLn request
-  output.flush
+private def frame (limit : Nat) : IO String := do
   let input ← IO.getStdin
   let size := Secp.bytesToNat (← readExact input 4 5 .empty)
   if size == 0 || size > limit then refused "response outside size limit"
   let bytes ← readExact input size (size+1) .empty
   need "invalid UTF-8" (String.fromUTF8? bytes)
+
+private def exchange (request : String) (limit : Nat) : IO String := do
+  let output ← IO.getStdout
+  output.putStrLn request
+  output.flush
+  frame limit
+
+/-- Check two offline RPC block objects without attributing any transfer,
+network, finality or transaction-list evidence to them. -/
+private def headerPair : IO UInt32 := do
+  let read := do
+    let j ← need "header JSON" (Eip712.parseJson (← frame 262144)).toOption
+    let hash ← need "header hash" (fixedData j "hash" 32)
+    let b ← need "header fields" (readBlock hash j)
+    pure (j, b)
+  let (p, parent) ← read
+  let (c, child) ← read
+  unless (← (← IO.getStdin).read 1).isEmpty do refused "extra header data"
+  unless adjacent parent child && RawBlock.linkedHeaders Keccak.dangerouslyAcceptUnverified p c do
+    refused "headers do not reconstruct or link"
+  IO.println ("{\"trust\":\"supplied-headers\",\"parentHash\":\"" ++ dataHex parent.hash ++
+    "\",\"hash\":\"" ++ dataHex child.hash ++ "\",\"height\":" ++ toString child.height ++ "}")
+  return 0
 
 private def assemble (position count : String) (fromBlock := false) : IO UInt32 := do
   if position.length > 4 || count.length > 4 then refused "oversized index or count"
@@ -67,6 +87,7 @@ private def assemble (position count : String) (fromBlock := false) : IO UInt32 
 def main (args : List String) : IO UInt32 := do
   IO.eprintln "EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW."
   try
+    if args == ["--header-pair"] then return ← headerPair
     if let ["--raw-block", position, count] := args then return ← assemble position count true
     if let ["--ordered", position, count] := args then return ← assemble position count
     let (requireLink, args) := match args with

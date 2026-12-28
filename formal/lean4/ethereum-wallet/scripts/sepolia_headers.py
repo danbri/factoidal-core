@@ -9,7 +9,7 @@ from sepolia_fixtures import RAW_IN, RAW_OUT, MINER, execution, pin
 HERE = Path(__file__).resolve().parent
 
 def complete(block, parent_hash, txs, prague):
-    block.update(logsBloom="0x" + "00"*256, extraData="0x0000ff" if prague else "0x",
+    block.update(logsBloom=block.get("logsBloom", "0x" + "00"*256), extraData="0x0000ff" if prague else "0x",
                  parentHash=parent_hash)
     proc = subprocess.run(["node", HERE / "differential/sepolia-block.mjs"],
                           input=json.dumps(dict(block=block, transactions=txs, prague=prague)),
@@ -19,12 +19,23 @@ def complete(block, parent_hash, txs, prague):
     return evidence
 
 
-def chain(padded=None):
+def chain(padded=None, *, amsterdam=False):
     _, qa, ra = execution("first")
     _, qb, rb = execution("second")
     p, a, b = ra[4]["result"], ra[3]["result"], rb[3]["result"]
     p.update(miner=MINER, timestamp="0x64fffff4", gasLimit="0x1c9c380", gasUsed="0x0",
              mixHash=pin(27), transactionsRoot=pin(88), receiptsRoot=pin(89))
+    if amsterdam:
+        for i, header in enumerate((p, a, b)):
+            header.update(blockAccessListHash=pin(81+i), slotNumber=hex(0xb19480+i))
+        for rs in (ra, rb):
+            receipt, block = rs[2]["result"], rs[3]["result"]
+            proof = json.loads(subprocess.check_output(
+                ["node", HERE / "differential/sepolia-transfer-log.mjs"],
+                input=json.dumps(receipt).encode(), timeout=10))
+            receipt.update(logs=proof["logs"], logsBloom=proof["logsBloom"])
+            block.update(receiptsRoot=proof["receiptsRoot"], logsBloom=proof["logsBloom"])
+            rs[19].update(receiptProof=proof["receiptProof"], previousProof=proof["previousProof"])
     complete(p, p["parentHash"], [], False)
     if padded:
         qa[1]["params"][0] = qa[2]["params"][0] = padded["hash"]

@@ -989,3 +989,60 @@ native-html-checked idle observation was at 2827 ms before and 3485 ms
 after in single runs under variable build load. These are not benchmarks.
 The browser binary did not change. The Linux replay binary grew from
 7,816,728 to 7,817,800 bytes.
+
+### Amsterdam header compatibility on saved Sepolia blocks
+
+At a148fd96b5950ecb5d0d73643dc49f4c5a8ff356 the wallet stopped at
+requestsHash. The saved pair in formal/lean4/evm-cleanroom/scripts/rpc/evidence/
+ethereum-sepolia-12191766-swaprouter02-factory.json (blob
+a3ea5a1a4a2c118a32e92c9aeee7c05c4f2a9de2) includes the block access list
+commitment and slot. The field definitions are in
+[EIP-7928](https://eips.ethereum.org/EIPS/eip-7928) and
+[EIP-7843](https://eips.ethereum.org/EIPS/eip-7843).
+Encoding only the first 21 fields of the child with the locked Node
+RLP and Keccak tools produced 0x7df8875906a9d47755898cba04e40743237969f66a8a762690db1d6529442e7d.
+Including both extension fields reproduced the provider hashes in both
+the independent calculation and the compiled Lean reader.
+
+* 12191765 0x9f73cc7f4e2d5406aa2f270b89b8447e017c205e207bee77e56ddf9516b93ae4
+* 12191766 0x85c55d7b39f6502ded5488a1f5b717ba49a9ab9bf83a88603dc88e2f42bea255
+
+Run python3 ethereum-wallet/scripts/test-sepolia-linked.py from formal/lean4
+after the usual build and oracle installation. The new header-pair check
+uses the saved provider assertions only. Separately, the synthetic two-way
+test uses 23-field headers, raw header and receipt paths, account proofs,
+and the EthereumJS transaction comparison. Native Foafnaut 0.42.0 on Linux
+under Xvfb rendered the recorded round trip with 0.000105 total test ETH
+fees. The negative tests cover altered or incomplete extensions, uint64
+overflow, nonminimal quantities, reversed order and trailing bytes.
+
+RawBlock.extended_layout proves that accepting the 23-field layout requires
+exact reconstruction and both extension keys. The existing linked_headers
+theorem binds the two hashes. Neither proves the fork rules, block access
+list contents, canonicality or finality. The saved pair provides no
+Brave transfer evidence. No network or wallet action was performed.
+
+The replay executable grew from 7,817,800 to 7,824,552 bytes. Median of
+three runs on the original two-leg header-proof fixture was 399 ms on
+the previous combined #1694 tree and 362 ms on the updated wallet tree.
+The different EVM baselines and small sample preclude a speed claim.
+
+### System ETH transfer receipts
+
+The first header-only measurement above preceded the log change. The
+replay executable with both changes is 7,841,168 bytes. The linked test
+now constructs one [EIP-7708](https://eips.ethereum.org/EIPS/eip-7708)
+system log per successful synthetic Amsterdam payment. A locked Node
+test oracle independently encodes the type-2 receipt, bloom and the
+one- or two-leaf trie. Lean checks the signed terms against the log
+and rebuilds the receipt for the supplied trie path. The raw Ethereum
+transaction, account evidence and gas checks are unchanged.
+
+The linked suite exercises both header proofs and the limited execution
+model. Ten refusals cover missing and extra logs, a changed emitter,
+removed flag, signature topic, sender, recipient, value, bloom and
+receipt proof. The logMatches_transfer theorem proves that the checked
+fields agree with the request (propext and Quot.sound). It assumes the
+guard passed. It does not prove the bloom algorithm or the protocol.
+The transfer log is checked separately from the Cancun state projection.
+No live receipt or evidence of full Amsterdam execution is claimed.

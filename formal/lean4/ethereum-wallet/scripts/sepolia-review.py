@@ -82,6 +82,10 @@ def transfer(r):
         page += f"""<h2>{label} · Block {field(pin,'height')}</h2><code>{field(pin,'hash')}</code>
 <p>Sender {amount(pin['senderWei'])} · Recipient {amount(pin['recipientWei'])} test ETH</p>"""
     page += "<h2>Evidence</h2><p>Lean checked the signed bytes, hash and sender.</p>"
+    if r.get("systemTransferLogChecked") is True:
+        page += "<p>ETH transfer log and receipt bloom match the signed transfer.</p>"
+        if "execution" in r:
+            page += "<p>Log checked separately. The Cancun replay does not implement Amsterdam rules.</p>"
     if "accountEvidence" in r:
         page += "<p>Both accounts checked against supplied state roots.</p>"
     if "inclusionEvidence" in r:

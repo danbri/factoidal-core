@@ -66,13 +66,13 @@ inductive Mode where
   deriving BEq
 
 private def proveInclusion (exchange : Exchange) (block receipt : Eip712.Json) (hash : ByteArray)
-    (raw : Reply) (index : Nat) (success requireHeader : Bool) : IO (Inclusion × ByteArray × Bool) := do
+    (r : Request) (raw : Reply) (index : Nat) (success requireHeader : Bool) : IO (Inclusion × ByteArray × Bool) := do
   let request := "{\"local\":\"ordered-proofs\",\"blockHash\":\"" ++ dataHex hash ++
     "\",\"index\":" ++ toString index ++ "}"
   let packet ← need "invalid local proof packet" (Eip712.parseJson (← exchange request 262144)).toOption
   let envelope ← need "raw envelope" (rawResult raw.id raw.body)
   let result ← need "transaction or receipt inclusion" (checkInclusion
-    Keccak.dangerouslyAcceptUnverified block receipt packet envelope index success)
+    Keccak.dangerouslyAcceptUnverified block receipt packet r envelope index success)
   match packet.get? "headerRlp" with
   | some (.str hex) =>
     let _ ← need "inconsistent execution header" (RawBlock.check
@@ -160,6 +160,10 @@ def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
   let pins : Pinned := ⟨before, after, child.parent, child.baseFee⟩
   let some (.included ok fee agree) := checkReceipt r e.hash pins receipt.id receipt.body
     | refused "inconsistent receipt"
+  let logged := ok && (block.get? "blockAccessListHash").isSome
+  if logged then
+    let _ ← need "invalid ETH transfer log" (transferLog Keccak.dangerouslyAcceptUnverified block j r)
+  let logFlag := if logged then ",\"systemTransferLogChecked\":true" else ""
   let evidence ← if mode != .rpc then do
     let prev ← proveSnapshot exchange (offset+16) before parentJson
     let curr ← proveSnapshot exchange (offset+18) after block
@@ -167,7 +171,7 @@ def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
     let accounts := ",\"accountEvidence\":{\"trust\":\"supplied-state-roots\",\"parent\":" ++
       pairReport prev ++ ",\"block\":" ++ pairReport curr ++ "}"
     if mode == .accounts then pure accounts else do
-      let (included, envelope, checked) ← proveInclusion exchange block j blockHash raw index ok
+      let (included, envelope, checked) ← proveInclusion exchange block j blockHash r raw index ok
         (mode == .headerProofs)
       let header := if checked then ",\"childHeaderHashChecked\":true" else ""
       let extra ← if mode == .execution then
@@ -177,7 +181,7 @@ def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
     else pure ""
   let link := if requireLink then ",\"linkedHeaderHashesChecked\":true" else ""
   let (sender, recipient) := residuals pins r fee ok
-  let report := start ++ link ++ evidence ++ ",\"observation\":\"included\",\"success\":" ++ toString ok ++
+  let report := start ++ link ++ logFlag ++ evidence ++ ",\"observation\":\"included\",\"success\":" ++ toString ok ++
     ",\"senderResidualWei\":\"" ++ toString sender ++ "\",\"recipientResidualWei\":\"" ++ toString recipient ++ "\"" ++
     ",\"nonceMatches\":" ++ toString (before.senderNonce == r.nonce && after.senderNonce == r.nonce + 1) ++
     ",\"parentCoversMaxDebit\":" ++ toString (decide (r.maxDebit ≤ before.senderBalance)) ++

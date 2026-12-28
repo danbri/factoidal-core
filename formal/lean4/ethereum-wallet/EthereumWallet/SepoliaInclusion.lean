@@ -66,6 +66,67 @@ def simpleReceipt (success : Bool) (cumulative : Nat) : ByteArray :=
   ByteArray.mk #[2] ++ Tx.rlpList (Tx.rlpNat (if success then 1 else 0) ++
     Tx.rlpNat cumulative ++ Tx.rlpFixed 256 0 ++ Tx.rlpList .empty)
 
+/-- The emitter and three topics each contribute three bits. The
+low-order bit of the integer is the low bit of the final wire byte. -/
+private def bloomBits (k : Keccak.Acceptance) (field : ByteArray) : Nat := Id.run do
+  let bytes := MPT.hashBytes k field.data
+  let mut bits := 0
+  for i in [0, 2, 4] do
+    let word := (bytes[i]?.getD 0).toNat * 256 + (bytes[i+1]?.getD 0).toNat
+    bits := bits ||| (1 <<< (word % 2048))
+  return bits
+
+def logMatches (k : Keccak.Acceptance) (r : Request)
+    (emitter event sender recipient amount : ByteArray) : Bool :=
+  decide (Secp.bytesToNat emitter = 0xfffffffffffffffffffffffffffffffffffffffe ∧
+    event.data = MPT.hashBytes k "Transfer(address,address,uint256)".toUTF8.data ∧
+    Secp.bytesToNat sender = r.sender ∧ Secp.bytesToNat recipient = r.recipient ∧
+    Secp.bytesToNat amount = r.amount)
+
+theorem logMatches_transfer {k r emitter event sender recipient amount}
+    (h : logMatches k r emitter event sender recipient amount = true) :
+    Secp.bytesToNat sender = r.sender ∧ Secp.bytesToNat recipient = r.recipient ∧
+    Secp.bytesToNat amount = r.amount := by
+  unfold logMatches at h
+  exact (of_decide_eq_true h).2.2
+
+#print axioms logMatches_transfer
+
+/-- EIP-7708. This profile has two distinct EOAs, no code and one
+positive transfer. Bind the log fields to the checked signed request. -/
+def transferLog (k : Keccak.Acceptance) (block receipt : Eip712.Json) (r : Request) :
+    Option (ByteArray × ByteArray) := do
+  guard (r.amount > 0 && r.sender != r.recipient)
+  let some (.arr [entry]) := receipt.get? "logs" | none
+  if let some flag := entry.get? "removed" then
+    let .bool false := flag | none
+  let emitter ← fixedData entry "address" 20
+  let some (.arr [a, b, c]) := entry.get? "topics" | none
+  let topic := fun j => fixedData (.obj [("topic", j)]) "topic" 32
+  let event ← topic a
+  let sender ← topic b
+  let recipient ← topic c
+  let amount ← fixedData entry "data" 32
+  guard (logMatches k r emitter event sender recipient amount)
+  let bits := bloomBits k emitter ||| bloomBits k event ||| bloomBits k sender ||| bloomBits k recipient
+  let bloom ← fixedData receipt "logsBloom" 256
+  guard (Secp.bytesToNat bloom == bits &&
+    (Secp.bytesToNat (← fixedData block "logsBloom" 256) &&& bits) == bits)
+  let topics := Tx.rlpList (Tx.rlpBytes event ++ Tx.rlpBytes sender ++ Tx.rlpBytes recipient)
+  let entryRlp := Tx.rlpList (Tx.rlpBytes emitter ++ topics ++ Tx.rlpBytes amount)
+  return (bloom, Tx.rlpList entryRlp)
+
+def receiptBytes (k : Keccak.Acceptance) (block receipt : Eip712.Json) (r : Request)
+    (success : Bool) (cumulative : Nat) : Option ByteArray := do
+  if success && (block.get? "blockAccessListHash").isSome then
+    let (bloom, logs) ← transferLog k block receipt r
+    return ByteArray.mk #[2] ++ Tx.rlpList (Tx.rlpNat 1 ++ Tx.rlpNat cumulative ++
+      Tx.rlpBytes bloom ++ logs)
+  let some (.arr []) := receipt.get? "logs" | none
+  guard ((← fixedData receipt "logsBloom" 256).data == Array.replicate 256 0)
+  return simpleReceipt success cumulative
+
+
 structure Inclusion where
   txRoot : ByteArray
   receiptRoot : ByteArray
@@ -73,17 +134,15 @@ structure Inclusion where
   cumulative : Nat
 
 def checkInclusion (k : Keccak.Acceptance) (block receipt packet : Eip712.Json)
-    (raw : ByteArray) (index : Nat) (success : Bool) : Option Inclusion := do
+    (r : Request) (raw : ByteArray) (index : Nat) (success : Bool) : Option Inclusion := do
   let txRoot ← fixedData block "transactionsRoot" 32
   let receiptRoot ← fixedData block "receiptsRoot" 32
-  let some (.arr []) := receipt.get? "logs" | none
-  guard ((← fixedData receipt "logsBloom" 256).data == Array.replicate 256 0)
   let cumulative ← quantity receipt "cumulativeGasUsed"
   guard (cumulative < 2^64)
   let txNodes ← proofNodes packet "transactionProof"
   let receiptNodes ← proofNodes packet "receiptProof"
   guard (includedPair k txRoot receiptRoot index txNodes receiptNodes raw
-    (simpleReceipt success cumulative))
+    (← receiptBytes k block receipt r success cumulative))
   let prevNodes ← proofNodes packet "previousProof"
   let previous ← if index == 0 then do
       guard prevNodes.isEmpty

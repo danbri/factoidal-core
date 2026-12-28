@@ -161,3 +161,100 @@ with TemporaryDirectory() as tmp:
                               capture_output=True, timeout=20)
         assert proc.returncode == 1 and not proc.stdout
 print("PASS: full signed maximum funding boundary and missing or insufficient block gas limit")
+
+
+def pair(parent, child, ok=True, suffix=b""):
+    framed = bytearray()
+    for obj in parent, child:
+        raw = json.dumps(obj, separators=(",", ":")).encode()
+        framed.extend(len(raw).to_bytes(4, "big") + raw)
+    proc = subprocess.run([HERE.parent / ".lake/build/bin/sepolia-replay", "--header-pair"],
+                          input=framed + suffix, capture_output=True, timeout=15)
+    assert proc.returncode == (0 if ok else 1), proc.stderr
+    if not ok:
+        assert not proc.stdout
+        return
+    assert json.loads(proc.stdout) == dict(trust="supplied-headers", hash=child["hash"],
+                                          parentHash=parent["hash"], height=int(child["number"], 16))
+
+
+# Recorded public headers only. No transfer or execution claim for this pair.
+saved = HERE.parents[1] / "evm-cleanroom/scripts/rpc/evidence/ethereum-sepolia-12191766-swaprouter02-factory.json"
+provider = json.loads(saved.read_bytes())["providerAssertions"]
+parent, child = provider["parentBlock"], provider["block"]
+assert parent["hash"] == "0x9f73cc7f4e2d5406aa2f270b89b8447e017c205e207bee77e56ddf9516b93ae4"
+assert child["hash"] == "0x85c55d7b39f6502ded5488a1f5b717ba49a9ab9bf83a88603dc88e2f42bea255"
+pair(parent, child)
+pair(child, parent, False)
+pair(parent, child, False, b"x")
+for key in ("slotNumber", "blockAccessListHash", "requestsHash"):
+    pair(parent, {k: v for k, v in child.items() if k != key}, False)
+    pair(parent, child | {key: None}, False)
+for slot in ("0xb19482", "0x0b19481", "0x10000000000000000"):
+    pair(parent | {"slotNumber": slot}, child, False)
+for commitment in (pin(82), "0x00", pin(82) + "00"):
+    pair(parent, child | {"blockAccessListHash": commitment}, False)
+print("PASS: saved Sepolia headers 12191765 and 12191766, changed and malformed pairs refused")
+
+with TemporaryDirectory() as tmp:
+    legs, _ = chain(amsterdam=True)
+    paths = [Path(tmp, name) for name in ("incoming", "return")]
+    for leg, path in zip(legs, paths, strict=True):
+        write(path, leg, 20)
+    report = run(["--journey", "--header-proofs", *FIELDS, *paths])
+    for leg in ("received", "returned"):
+        assert report[leg]["linkedHeaderHashesChecked"] and report[leg]["childHeaderHashChecked"]
+        assert report[leg]["systemTransferLogChecked"] is True
+    assert report["totalFeeWei"] == "105000000000000"
+    page = review(["--linked", "--journey", "--header-proofs", *FIELDS, *paths])
+    assert page.count(b"ETH transfer log") == 2
+    for leg, path in zip(legs, paths, strict=True):
+        write(path, leg, 21)
+    executed = run(["--journey", "--execute", *FIELDS, *paths])
+    for leg in ("received", "returned"):
+        assert executed[leg]["execution"]["matchesEndAccounts"]
+        assert executed[leg]["systemTransferLogChecked"] is True
+    for field in ("empty", "extra", "emitter", "removed", "signature", "sender", "recipient",
+                  "amount", "bloom", "proof"):
+        changed = deepcopy(legs[0])
+        receipt = changed[1][2]["result"]
+        entry = receipt["logs"][0]
+        if field == "empty":
+            receipt["logs"] = []
+        elif field == "extra":
+            receipt["logs"].append(entry)
+        elif field == "emitter":
+            entry["address"] = BOB
+        elif field == "removed":
+            entry["removed"] = True
+        elif field in ("signature", "sender", "recipient"):
+            entry["topics"][("signature", "sender", "recipient").index(field)] = pin(55)
+        elif field == "amount":
+            entry["data"] = pin(0)
+        elif field == "bloom":
+            receipt["logsBloom"] = "0x" + "00"*256
+        else:
+            changed[1][19]["receiptProof"] = legs[1][1][19]["receiptProof"]
+        write(paths[0], changed, 20)
+        run(["--header-proofs", *FIELDS[:4], paths[0]], False)
+    for leg, path in zip(legs, paths, strict=True):
+        write(path, leg, 19)
+    oracle = json.loads(subprocess.check_output(
+        ["node", HERE / "differential/sepolia-journey.mjs", *FIELDS, *paths], timeout=40))
+    assert oracle["matched"]
+    # The raw-header path must enforce the extension even without --linked.
+    for key, value in [("slotNumber", "0x5"), ("blockAccessListHash", pin(38))]:
+        changed = deepcopy(legs[0])
+        changed[1][3]["result"][key] = value
+        write(paths[0], changed, 20)
+        p = subprocess.run([sys.executable, HERE / "sepolia-capture.py", "--header-proofs",
+                            *FIELDS[:4], paths[0]], capture_output=True, timeout=40)
+        assert p.returncode == 1 and not p.stdout
+    # A pre-extension hash must not hide an incomplete or unexpected tail.
+    legacy, _ = chain()
+    old = legacy[1][1][3]["result"]
+    old_parent = legacy[0][1][3]["result"]
+    pair(old_parent, old)
+    pair(old_parent, old | {"slotNumber": "0x1"}, False)
+    pair(old_parent, old | {"blockAccessListHash": pin(21)}, False)
+print("PASS: synthetic Amsterdam header pairs in both directions, raw bindings and EthereumJS")

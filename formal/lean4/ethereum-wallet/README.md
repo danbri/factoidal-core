@@ -319,8 +319,16 @@ each. Some preceding receipts with large logs will exceed the limit.
 A refusal leaves the evidence unverified.
 
 The captured child header must supply transactionsRoot and receiptsRoot.
-The target type-2 receipt must include cumulativeGasUsed, an empty logs
-array and a zero 256-byte logsBloom. The report includes the roots and
+The target type-2 receipt must include cumulativeGasUsed. Before the
+Amsterdam extension, or on failure, the proof path requires an empty
+logs array and zero 256-byte logsBloom. With blockAccessListHash present,
+a successful payment must have exactly one EIP-7708 system log. Lean
+checks the emitter, Transfer signature, padded sender and recipient,
+amount, exact receipt bloom and containment in the block bloom. It
+rejects removed logs. The flag systemTransferLogChecked records this
+comparison. It does not authenticate the log. Inclusion mode also
+rebuilds the receipt bytes and checks them against the supplied root.
+The report includes the roots and
 the two cumulative counters as decimal strings in inclusionEvidence.
 The reader checks the exact signed bytes and reconstructed typed receipt
 at the same index and compares the gas difference to the RPC gasUsed.
@@ -387,6 +395,9 @@ checks the parent hash, block number, state, transaction and receipt
 roots, miner, bloom, mixHash, timestamp, gas limit, gas used and base
 fee against the capture. The report adds `childHeaderHashChecked` on
 success. The earlier `--accounts` capture must include those fields.
+For a 23-field Amsterdam header, Lean also requires the entire
+reconstructed header to equal the raw bytes. Older raw layouts reject
+either Amsterdam extension field.
 
 The trust label remains `rpc-only`. The provider still supplies the
 expected hash. The reader does not authenticate the parent state root,
@@ -400,10 +411,25 @@ by this command.
 Prefix `--accounts`, `--proofs`, `--header-proofs`, `--execute`, `--return` or
 `--journey` with `--linked` to require reconstruction of the parent
 and inclusion headers from the existing two block responses. This
-requires full Cancun or Prague header fields. Some older offline
+requires full Cancun, Prague or Amsterdam header fields. Some older offline
 examples omit fields. Run `python3 scripts/test-sepolia-linked.py`
 in the wallet package with the locked test dependencies for complete
 synthetic recordings.
+
+The Amsterdam layout appends a 32-byte `blockAccessListHash` and a
+uint64 `slotNumber` after `requestsHash`. Supply all three together.
+The reader binds these fields to the hash. It does not verify the block
+access list, consensus slot, fork activation or Amsterdam execution rules.
+`--execute` retains the limited Cancun replay described below.
+
+To check a saved adjacent pair without a wallet or a transaction, pass
+two length-prefixed UTF-8 JSON block objects to `sepolia-replay --header-pair`.
+Parent first, four-byte big-endian lengths, at most 262144 bytes each,
+then EOF. Use the block objects themselves without JSON-RPC wrappers.
+The report gives both hashes and the child height with trust label
+`supplied-headers`. It establishes neither the network nor a transaction
+list. The linked test above exercises this with saved Sepolia blocks
+12191765 and 12191766, separately from its synthetic payment examples.
 
 Lean RLP-encodes the headers, hashes each and requires the computed
 parent hash to equal the inclusion header's parentHash. Both account
@@ -470,10 +496,11 @@ The three accounts must be distinct and have empty code. Both user
 addresses must be at least 65536 to exclude the low address range.
 The engine uses its Cancun call rules on Sepolia chain ID 11155111.
 This is a limited transfer simulation. It cannot certify the current
-network fork. A successful report requires matching status, empty logs,
+network fork. A successful report requires matching status, empty Cancun execution logs,
 gas counters, price, fees and end-of-block user balances, nonces,
 presence and code. Other activity affecting either user can make the
 projection disagree. A refusal alone does not establish invalidity.
+The EIP-7708 log is checked separately by the receipt reader.
 The beneficiary's tip is calculated, but the end-of-block beneficiary
 balance and full post-state root are not checked.
 

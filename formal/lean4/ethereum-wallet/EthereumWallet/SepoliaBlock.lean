@@ -75,22 +75,6 @@ theorem bound_commitments {k raw block inc fields}
       exact ⟨hdecoded, of_decide_eq_true hb⟩
     · contradiction
 
-/-- Bind the child commitments and the RPC fields used by the transfer
-to the same supplied hash. The hash itself remains an RPC observation. -/
-def check (k : Keccak.Acceptance) (block : Eip712.Json) (inc : Inclusion)
-    (hex : String) : Option Unit := do
-  guard (hex.startsWith "0x" && hex.utf8ByteSize ≤ 8194 && hex.utf8ByteSize % 2 == 0)
-  let raw ← Precompiles.ofHex? (hex.drop 2).toString
-  let fields ← admit k raw block inc
-  guard ((fields.size == 20 || fields.size == 21) && fields.all (!·.isList))
-  for (i, key, width) in [(0, "parentHash", 32), (2, "miner", 20), (3, "stateRoot", 32),
-      (6, "logsBloom", 256), (13, "mixHash", 32)] do
-    guard ((← fields[i]?).payload == (← fixedData block key width).data)
-  for (i, key, width) in [(8, "number", 8), (9, "gasLimit", 8), (10, "gasUsed", 8),
-      (11, "timestamp", 8), (15, "baseFeePerGas", 32)] do
-    guard ((← (CanonicalRLP.scalar (← fields[i]?) width).toOption) == (← quantity block key))
-  guard (inc.cumulative ≤ (← quantity block "gasUsed"))
-
 private def bytesField (j : Eip712.Json) (key : String) (width : Nat) : Option ByteArray :=
   Tx.rlpBytes <$> fixedData j key width
 
@@ -99,15 +83,19 @@ private def scalarField (j : Eip712.Json) (key : String) (width := 8) : Option B
   guard (n < 2^(8*width))
   return Tx.rlpNat n
 
-/-- Execution header field order for Cancun and Prague. Preserve fixed
+/-- Execution header field order for Cancun, Prague and Amsterdam. Preserve fixed
 width DATA, including leading zeroes. Quantities use minimal RLP. A
 different layout must match the supplied hash or fail closed. -/
 def reconstruct (j : Eip712.Json) : Option ByteArray := do
   let some (.str extra) := j.get? "extraData" | none
   guard (extra.utf8ByteSize ≥ 2 && extra.utf8ByteSize ≤ 66 && extra.utf8ByteSize % 2 == 0)
-  let tail ← match j.get? "requestsHash" with
-    | none => pure ByteArray.empty
-    | some _ => bytesField j "requestsHash" 32
+  let tail ← match j.get? "requestsHash", j.get? "blockAccessListHash", j.get? "slotNumber" with
+    | none, none, none => pure ByteArray.empty
+    | some _, none, none => bytesField j "requestsHash" 32
+    | some _, some _, some _ => do
+      pure (Tx.concat [← bytesField j "requestsHash" 32,
+        ← bytesField j "blockAccessListHash" 32, ← scalarField j "slotNumber" 8])
+    | _, _, _ => none
   return Tx.rlpList (Tx.concat [
     ← bytesField j "parentHash" 32, ← bytesField j "sha3Uncles" 32,
     ← bytesField j "miner" 20, ← bytesField j "stateRoot" 32,
@@ -119,6 +107,42 @@ def reconstruct (j : Eip712.Json) : Option ByteArray := do
     ← scalarField j "baseFeePerGas" 32, ← bytesField j "withdrawalsRoot" 32,
     ← scalarField j "blobGasUsed", ← scalarField j "excessBlobGas",
     ← bytesField j "parentBeaconBlockRoot" 32, tail])
+
+/-- Older raw captures omit some RPC fields. For a 23-field header,
+require an exact match with the entire reconstructed header. -/
+def layoutMatches (count : Nat) (block : Eip712.Json) (raw : ByteArray) : Bool :=
+  if count == 23 then
+    decide (reconstruct block = some raw ∧ (block.get? "blockAccessListHash").isSome = true ∧
+      (block.get? "slotNumber").isSome = true)
+  else
+    (count == 20 || count == 21) && (block.get? "blockAccessListHash").isNone &&
+      (block.get? "slotNumber").isNone
+
+theorem extended_layout {block raw} (h : layoutMatches 23 block raw = true) :
+    reconstruct block = some raw ∧ (block.get? "blockAccessListHash").isSome = true ∧
+      (block.get? "slotNumber").isSome = true := by
+  unfold layoutMatches at h
+  simp only [beq_self_eq_true, if_true] at h
+  exact of_decide_eq_true h
+
+#print axioms extended_layout
+
+/-- Bind the child commitments and the RPC fields used by the transfer
+to the same supplied hash. The hash itself remains an RPC observation. -/
+def check (k : Keccak.Acceptance) (block : Eip712.Json) (inc : Inclusion)
+    (hex : String) : Option Unit := do
+  guard (hex.startsWith "0x" && hex.utf8ByteSize ≤ 8194 && hex.utf8ByteSize % 2 == 0)
+  let raw ← Precompiles.ofHex? (hex.drop 2).toString
+  let fields ← admit k raw block inc
+  guard (fields.all (!·.isList))
+  guard (layoutMatches fields.size block raw)
+  for (i, key, width) in [(0, "parentHash", 32), (2, "miner", 20), (3, "stateRoot", 32),
+      (6, "logsBloom", 256), (13, "mixHash", 32)] do
+    guard ((← fields[i]?).payload == (← fixedData block key width).data)
+  for (i, key, width) in [(8, "number", 8), (9, "gasLimit", 8), (10, "gasUsed", 8),
+      (11, "timestamp", 8), (15, "baseFeePerGas", 32)] do
+    guard ((← (CanonicalRLP.scalar (← fields[i]?) width).toOption) == (← quantity block key))
+  guard (inc.cumulative ≤ (← quantity block "gasUsed"))
 
 def digest (k : Keccak.Acceptance) (raw : ByteArray) : ByteArray :=
   ⟨MPT.hashBytes k raw.data⟩
