@@ -68,12 +68,14 @@ def witnesses(reverse=False):
 
 def inclusion(name):
     vector = json.loads((VECTORS / "sepolia-ordered.json").read_bytes())[name]
-    index = {"first": 0, "wide": 128}.get(name, 1)
+    index = {"first": 0, "wide": 128, "middle": 256}.get(name, 1)
     args, qs, rs = witnesses(reverse=index == 1)
     args[0] = "--proofs"
     block = rs[3]["result"]
     block.update(vector["roots"])
     block["transactions"] = [pin(i) for i in range(index)] + [args[1]]
+    if name == "middle":
+        block["transactions"].extend("0x" + format(i, "064x") for i in range(index + 1, 274))
     rs[2]["result"].update(transactionIndex=hex(index), cumulativeGasUsed=hex(21000 * (index + 1)),
                            logs=[], logsBloom="0x" + "00" * 256)
     qs.append({"local": "ordered-proofs", "blockHash": block["hash"], "index": index})

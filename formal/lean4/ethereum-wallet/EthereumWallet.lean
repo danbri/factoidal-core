@@ -13,6 +13,7 @@ import EthereumWallet.SepoliaNative
 import EthereumWallet.SepoliaReplay
 import EthereumWallet.SepoliaProof
 import EthereumWallet.SepoliaInclusion
+import EthereumWallet.SepoliaOrdered
 import EthereumWallet.SepoliaExecution
 import EthereumWallet.SepoliaReader
 import EthereumWallet.SepoliaDemo

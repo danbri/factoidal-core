@@ -292,6 +292,40 @@ at the same index and compares the gas difference to the RPC gasUsed.
 Effective price still depends on the supplied base fee. Overall trust
 remains rpc-only until the header and canonical chain are authenticated.
 
+#### Building the paths locally
+
+Given an existing primary account capture (IDs 1–19) and a complete
+public block export, run from `formal/lean4` with a fresh output path.
+
+```sh
+python3 ethereum-wallet/scripts/sepolia_ordered.py "$HASH" "$FROM" "$TO" "$WEI" accounts.jsonl transactions.json receipts.json proofs.jsonl
+python3 ethereum-wallet/scripts/sepolia-capture.py --proofs "$HASH" "$FROM" "$TO" "$WEI" proofs.jsonl
+python3 ethereum-wallet/scripts/test-sepolia-ordered.py
+```
+
+Each input JSON file is an array of 0x-prefixed hex strings in block
+order, one raw trie value per transaction or receipt. Keep the type byte
+on typed values. Legacy values include the RLP list prefix. Omit blob
+sidecars. A list of transaction hashes or decoded RPC receipts is
+insufficient. Obtain these exports separately. The observer does not
+collect the full block body.
+
+The host frames the two arrays for the offline Lean `--ordered` builder.
+The builder groups RLP index keys bottom up and retains the transaction,
+receipt and preceding receipt paths. Its output alone is unchecked.
+The host appends the packet to an unchanged copy of the capture and
+runs the ordinary Lean `--proofs` reader before creating the output file.
+This checks inclusion against the captured roots. It does not authenticate
+the header, validate every other transaction or compare unrelated hashes
+to the RPC hash list. Preserve the exports for reproducibility.
+
+Bounds are 4096 entries per array, 9 MiB per JSON file, 256 KiB per
+decoded value and 4 MiB of decoded data combined. The existing proof
+node, packet and capture limits still apply. The builder timeout is
+120 seconds. Limit failures leave the evidence unverified.
+
+#### Independent test oracle
+
 For independent offline testing the pinned cleanroom EthereumJS oracle
 can generate a packet from a local JSON object with an integer `index`,
 `roots` containing both header roots, and arrays `transactions` and

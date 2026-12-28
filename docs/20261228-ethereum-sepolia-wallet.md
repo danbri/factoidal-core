@@ -737,3 +737,29 @@ The new terminal suite passed with piped input, cancellation, stale
 answers, cross-stage reuse and a form-supplied answer all refused.
 The regular HTTP test, 183-job build, 176 axiom reports, runtime audits,
 hygiene, traversal, secret type and smoke checks also passed locally.
+
+### Constructing ordered witnesses from raw exports
+
+Added the offline sepolia_ordered.py path documented in the wallet README.
+The native Lean replay binary builds ordered tries from complete raw
+transaction and receipt arrays. Its output is untrusted until the existing
+proof reader checks both roots, the signed envelope, target receipt and
+cumulative gas difference. The host preserves the original 19 account
+exchanges byte for byte and requires a successful replay to write a new
+capture. No provider access or npm dependencies are needed to do this.
+
+The pinned EthereumJS 10.1.3 test oracle reproduced the existing vectors
+and supplied a new 274-entry case with the transfer at index 256.
+All four generated packets matched at positions 0, 1, 128 and 256,
+including a legacy and a type-3 preceding receipt. The extra entries
+exercise trie shape only. These synthetic blocks are not chain history.
+Changing either supplied root, changing unrelated raw transaction or
+receipt data, reordering entries, malformed framing and output overwrite
+were refused. Actual raw exports still need to be obtained separately.
+
+Local Linux build passed (185 jobs), as did the new ordered suite,
+existing replay, screen, smoke, native fixtures, four runtime checks,
+176 wallet axiom reports, hygiene and secret type gates. Traversal was
+clean across 97 C files. No new theorem about trie construction is
+claimed. Acceptance uses the existing orderedLookup_path and
+includedPair_paths results conditional on supplied roots and Keccak.
