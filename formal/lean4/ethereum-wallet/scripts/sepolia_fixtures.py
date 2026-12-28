@@ -155,6 +155,19 @@ def recordings():
         data = "".join(json.dumps(item, separators=(",", ":")) + "\n"
                        for pair in zip(queries, replies) for item in pair)
         yield VECTORS / ("sepolia-" + name + ".jsonl"), data.encode("ascii")
+        if name == "second":
+            # Simulate a later public lookup of the return hash. The peer
+            # claims that its finalized tag is at the inclusion block.
+            block = replies[3]["result"]
+            rows = list(zip(queries[:3], replies[:3]))
+            for i, selector in [(4, "finalized"), (5, block["number"])]:
+                rows.append((dict(jsonrpc="2.0", id=i, method="eth_getBlockByNumber",
+                                  params=[selector, False]),
+                             dict(jsonrpc="2.0", id=i, result=block)))
+            rows.append((dict(queries[2], id=6), dict(replies[2], id=6)))
+            track = "".join(json.dumps(item, separators=(",", ":")) + "\n"
+                            for pair in rows for item in pair)
+            yield VECTORS / "sepolia-track.jsonl", track.encode("ascii")
 
 
 if __name__ == "__main__":

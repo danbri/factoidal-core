@@ -72,7 +72,7 @@ invalidates any pending review.
 
 To regenerate the recordings from the existing local vectors, run
 `python3 ethereum-wallet/scripts/sepolia_fixtures.py` from `formal/lean4`
-before rebuilding. The replay tests compare the three JSONL files byte for
+before rebuilding. The replay tests compare the four JSONL files byte for
 byte against the generated messages. No external RPC or npm install is
 needed to assemble these files. The synthetic headers come from
 `vectors/sepolia-headers.json`. To independently reproduce the file with
@@ -456,6 +456,40 @@ balance and full post-state root are not checked.
 python3 ethereum-wallet/scripts/sepolia-capture.py --execute "$HASH" "$FROM" "$TO" "$WEI" first.jsonl second.jsonl
 ```
 
+### Follow a transfer without retaining signed bytes
+
+Use `--track` when you have the public transaction hash, expected sender,
+recipient and amount. This mode has no signing or submission path. To
+replay the simulated return from the wallet package, run
+
+```sh
+python3 scripts/sepolia-review.py --track \
+  0x32464e15162a329c94a245177576d6157448caf01adc4e682e2eb05bb08e44c8 \
+  0x7e5f4552091a69125d5dfcb7b8c2659029395bdf \
+  0x9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f \
+  9000000000000000 vectors/sepolia-track.jsonl
+```
+
+Use sepolia-capture.py with the same arguments for JSON. An optional
+second file uses IDs starting at 101. The read-only adapter's `track`
+mode records this sequence only after separate approval for live reads.
+
+1. IDs 1–3 check the chain, raw transaction and receipt. Lean verifies
+   signed bytes against the expected hash, parties and amount when
+   available. It rejects inconsistent evidence.
+2. With no receipt, ID 4 checks the transaction by hash. If all three
+   lookups are null, the report says unknown and envelopeChecked is
+   false. There is no verified nonce or sender. Missing bytes with a
+   non-null transaction or receipt are refused.
+3. With a receipt, IDs 4–6 check the finalized tag, numbered block and
+   receipt again. Exit 0 requires matching successful RPC-finalized
+   observations. This is a provider claim. It supplies no consensus
+   proof, balance evidence or guarantee of source independence.
+
+Unknown or unstable results cannot justify automatic resubmission.
+For a suspected replacement and known public signed envelopes, use
+the separate status mode below.
+
 ### Follow a transaction through recorded observations
 
 Use a separate status recording to distinguish a missing transaction
@@ -645,6 +679,7 @@ client IP and public queries. Never put secrets in arguments.
 
 | Mode | Expected inputs in order | Maximum requests per host |
 |---|---|---|
+| track | hash, sender, recipient, decimal wei | 6 |
 | rpc | hash, sender, recipient, decimal wei | 15 |
 | accounts | same, with account proofs required | 19 |
 | return | return wei, tip cap, fee cap, then the four transfer fields | 28 |
@@ -654,7 +689,7 @@ The host enforces a read-only method list, sequential IDs, per-method
 size caps, a 10-second socket timeout and a 180-second overall alarm.
 It requires single-line application/json replies. It removes trailing
 CR/LF without parsing and reserialising replies. Providers must support
-raw transaction lookup and canonical block hash selectors. Unsupported
+raw transaction lookup. Balance modes also need canonical block hash selectors. Unsupported
 methods, large blocks, missing historical state and invalid replies can
 prevent evidence collection. No fallback silently changes the question.
 

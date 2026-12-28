@@ -843,3 +843,21 @@ The Linux 187-job build, 178 axiom reports, four native runtime checks,
 hygiene, secret type and traversal audits (98 C files) passed locally.
 The independent journey oracle, linked, quote, replay, review, screen,
 terminal, smoke and native fixture tests passed.
+
+### Read-only status from a public transaction hash
+
+Added --track to the native reader and recording viewer and track to
+the read-only observation adapter. This closes a gap after an uncertain
+submission when the operator retains only the hash and expected terms.
+No signed payload goes to the provider. The status report omits sender
+and nonce on three null lookups. A failed receipt remains a failure even
+when the RPC finalized tag covers the block. The existing --status mode
+continues to check a supplied competing public transaction.
+
+The local 187-job build and simulated HTTPS tests passed before the
+workspace disconnected. The provider tests covered both directions,
+two sources, disagreement, absent bytes, pending, failed and unstable
+observations, and refusal of a wrong envelope or nonce. The remaining
+local regression run was interrupted. Use the PR-head CI results for
+the published revision. The new sepolia-track.jsonl example is synthetic.
+No live observation or submission took place.

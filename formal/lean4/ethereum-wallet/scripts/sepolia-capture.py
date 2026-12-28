@@ -1,6 +1,6 @@
 """Replay one or two offline captures. No network, keys or signing.
 
-Usage: python3 scripts/sepolia-capture.py [--accounts|--proofs|--header-proofs|--execute|--status] HASH SENDER RECIPIENT WEI CAPTURE [OTHER]
+Usage: python3 scripts/sepolia-capture.py [--accounts|--proofs|--header-proofs|--execute|--status|--track] HASH SENDER RECIPIENT WEI CAPTURE [OTHER]
 For --return insert RETURN_WEI TIP_CAP_WEI FEE_CAP_WEI before HASH.
 Prefix account, proof, execution, return or journey modes with --linked to check both header hashes.
 For --journey [--proofs|--header-proofs|--execute] use IN_HASH ALICE BOB IN_WEI OUT_HASH OUT_WEI IN1 OUT1 [IN2 OUT2].
@@ -16,7 +16,7 @@ import sys
 BINARY = Path(__file__).resolve().parents[1] / ".lake/build/bin/sepolia-replay"
 
 
-LIMITS = {None: 15, "--accounts": 19, "--proofs": 20, "--header-proofs": 20, "--execute": 21, "--status": 9, "--return": 28,
+LIMITS = {None: 15, "--accounts": 19, "--proofs": 20, "--header-proofs": 20, "--execute": 21, "--status": 9, "--track": 6, "--return": 28,
           "--journey": 19}
 
 

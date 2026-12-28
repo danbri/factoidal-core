@@ -75,10 +75,11 @@ def main (args : List String) : IO UInt32 := do
     let (journey, args) := match args with
       | "--journey" :: rest => (true, rest)
       | _ => (false, args)
-    let (status, plan, args) := match args with
-      | "--status" :: rest => (true, false, rest)
-      | "--return" :: rest => (false, true, rest)
-      | _ => (false, false, args)
+    let (status, track, plan, args) := match args with
+      | "--status" :: rest => (true, false, false, rest)
+      | "--track" :: rest => (false, true, false, rest)
+      | "--return" :: rest => (false, false, true, rest)
+      | _ => (false, false, false, args)
     let (mode, options) := match args with
       | "--accounts" :: rest => (Mode.accounts, rest)
       | "--execute" :: rest => (Mode.execution, rest)
@@ -94,7 +95,7 @@ def main (args : List String) : IO UInt32 := do
         pure (some t, rest)
       else pure (none, fields)
     let (outgoing, fields) ← if journey then do
-        if status || plan then refused "separate journey mode required"
+        if status || track || plan then refused "separate journey mode required"
         let [h, a, b, v, back, value] := fields | refused "expected two transfers"
         let r ← need "invalid expected return" (parseExpected back b a value)
         pure (some r, [h, a, b, v])
@@ -102,11 +103,11 @@ def main (args : List String) : IO UInt32 := do
     let [hash, sender, recipient, amount] := fields
       | refused "expected hash, sender, recipient and decimal wei"
     let e ← need "invalid expected transfer" (parseExpected hash sender recipient amount)
-    if (status || plan) && mode != .rpc then refused "use separate captures"
+    if (status || track || plan) && mode != .rpc then refused "use separate captures"
     if requireLink && !journey && !plan && mode == .rpc then refused "linked mode requires account evidence"
     let single := match terms with
       | some t => ReturnPlan.preview exchange e t requireLink
-      | none => if status then Status.inspect exchange e else fun base =>
+      | none => if status then Status.inspect exchange e else if track then Status.track exchange e else fun base =>
           replay exchange (fun _ => pure ()) mode e base (requireLink := requireLink)
     let run := match outgoing with
       | some back => Journey.inspect exchange (IO.println "{\"direction\":2}") e back

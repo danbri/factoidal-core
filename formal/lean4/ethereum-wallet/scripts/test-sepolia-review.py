@@ -58,6 +58,11 @@ assert OUT in page and "Simple transfer replay matched using supplied-intermedia
 assert "Sender 0.0009475" in page and "Recipient 0.0189475" in page
 
 
+page = check(["--track", OUT, BOB, ALICE, "9000000000000000"], VECTORS / "sepolia-track.jsonl")
+assert "Finalized according to RPC" in page and "Observed receipt succeeded · Block 17" in page
+assert "Lean checked the signed bytes" in page and "No balance evidence" in page
+
+
 def write(path, rows):
     path.write_text("".join(json.dumps(x, separators=(",", ":")) + "\n" for x in rows))
 

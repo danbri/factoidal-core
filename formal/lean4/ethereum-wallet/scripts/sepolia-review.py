@@ -34,6 +34,10 @@ def transfer(r):
     if r["chainId"] != 11155111 or r["trust"] != "rpc-only":
         raise ValueError
     status = r["observation"]
+    if status == "unknown" and r.get("envelopeChecked") is False:
+        return (f"<h1>Unknown</h1><p>Requested transaction hash</p><code>{field(r,'hash')}</code>"
+                "<p>No signed bytes, transaction or receipt found. Sender and nonce are unverified.</p>"
+                "<p class=note>Later inclusion is possible. Do not resubmit automatically.</p>")
     title = {"pending": "Pending", "unknown": "Unknown", "unstable": "Placement changed",
              "no-receipt": "No receipt", "replaced": "Replaced by another transaction",
              "included": "Included", "rpc-finalized": "Finalized according to RPC"}[status]
@@ -42,13 +46,15 @@ def transfer(r):
     page = f"""<h1>{title}</h1><p>Requested value {amount(r['amountWei'])} test ETH · Nonce {field(r,'nonce')}</p>
 <p>From <code>{field(r,'sender')}</code></p><p>To <code>{field(r,'recipient')}</code></p>
 <p>Transaction hash</p><code>{field(r,'hash')}</code>"""
+    if status in ("pending", "unknown", "unstable", "no-receipt"):
+        page += "<p class=note>Later inclusion is possible. Do not resubmit automatically.</p>"
     if "observedHash" in r:
         outcome = "succeeded" if r["observedSuccess"] else "failed"
         page += f"""<h2>Observed receipt {outcome} · Block {field(r,'height')}</h2>
 <code>{field(r,'observedHash')}</code><p>Block hash</p><code>{field(r,'blockHash')}</code>
 <p>RPC finalized tag at block {field(r,'finalizedTagHeight')}</p>"""
     if "block" not in r:
-        return page + "<p>RPC status only. No balance evidence in this record.</p>"
+        return page + "<p>Lean checked the signed bytes, hash and sender.</p><p>RPC status only. No balance evidence in this record.</p>"
     page += f"""<h2>Fee {amount(r['feeWei'])} test ETH</h2>
 <p>Gas used {field(r,'gasUsed')} at {amount(r['effectiveGasPriceWei'], 9)} gwei · Index {field(r,'index')}</p>"""
     if not r["balancesAgree"]:

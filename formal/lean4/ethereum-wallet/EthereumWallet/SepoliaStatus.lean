@@ -113,23 +113,23 @@ private def render (t : Target) (status extra : String) : String :=
 
 private def changed (t : Target) : String × Bool := (render t "unstable" "", false)
 
-private def included (exchange : Exchange) (offset : UInt64) (original t : Target)
+private def included (exchange : Exchange) (first : UInt64) (original t : Target)
     (receipt : Eip712.Json) : IO (String × Bool) := do
   let loc ← need "receipt fields" (location t receipt)
-  let final ← need "finalized tag" (head (← fetch exchange (offset+5) (.numbered none)))
-  let block ← fetch exchange (offset+6) (.numbered (some loc.height))
+  let final ← need "finalized tag" (head (← fetch exchange first (.numbered none)))
+  let block ← fetch exchange (first+1) (.numbered (some loc.height))
   let canonical ← need "canonical block" (head block)
   if canonical.height != loc.height then throw (IO.userError "incorrect block height")
   if canonical.hash != loc.hash || ((final.height == loc.height) != (final.hash == loc.hash)) then
     return changed original
   unless atIndex block loc.index t.hash do throw (IO.userError "wrong transaction slot")
-  let again ← fetch exchange (offset+7) (.receipt t.hash)
+  let again ← fetch exchange (first+2) (.receipt t.hash)
   if let .null := again then return changed original
   let now ← need "receipt recheck" (location t again)
   if now ≠ loc then return changed original
   let replaced := competing original t
   if replaced then
-    let .null ← fetch exchange (offset+8) (.receipt original.hash) | return changed original
+    let .null ← fetch exchange (first+3) (.receipt original.hash) | return changed original
   let finalized := covered loc final canonical
   let status := if replaced then "replaced" else if finalized then "rpc-finalized" else "included"
   let extra := ",\"observedHash\":\"" ++ dataHex t.hash ++ "\",\"blockHash\":\"" ++
@@ -153,9 +153,33 @@ def inspect (exchange : Exchange) (e : Expected) (offset : UInt64) : IO (String 
       let replacement ← fetch exchange (offset+4) (.receipt t.hash)
       if let .null := replacement then return (render original (if seen then "pending" else "unknown") "", false)
       if seen then return changed original
-      return ← included exchange offset original t replacement
+      return ← included exchange (offset+5) original t replacement
     return (render original (if seen then "pending" else "unknown") "", false)
-  included exchange offset original original receipt
+  included exchange (offset+5) original original receipt
+
+/-- Read-only follow-up from a transaction hash. No signed bytes supplied
+by the operator. An empty lookup can never authorize another transfer. -/
+def track (exchange : Exchange) (e : Expected) (offset : UInt64) : IO (String × Bool) := do
+  let network ← need "chain" (scalar (← fetch exchange (offset+1) .chain))
+  unless network == chainId do throw (IO.userError "wrong network")
+  let response ← fetch exchange (offset+2) (.raw e.hash)
+  if let .null := response then
+    -- Do not assert a sender or a nonce without the original envelope.
+    let .null ← fetch exchange (offset+3) (.receipt e.hash)
+      | throw (IO.userError "receipt without signed bytes")
+    let .null ← fetch exchange (offset+4) (.transaction e.hash)
+      | throw (IO.userError "transaction without signed bytes")
+    return ("{\"trust\":\"rpc-only\",\"chainId\":11155111,\"hash\":\"" ++ dataHex e.hash ++
+      "\",\"observation\":\"unknown\",\"envelopeChecked\":false}", false)
+  let raw ← need "malformed signed envelope" (envelope response)
+  let r ← need "unexpected signed transfer" (transferBytes Keccak.dangerouslyAcceptUnverified
+    SecpRecovery.dangerouslyAcceptUnverified e raw)
+  let t := Target.mk e.hash r
+  let receipt ← fetch exchange (offset+3) (.receipt e.hash)
+  if let .null := receipt then
+    let seen ← need "pending transaction" (pending t (← fetch exchange (offset+4) (.transaction e.hash)))
+    return (render t (if seen then "pending" else "unknown") "", false)
+  included exchange (offset+4) t t receipt
 
 #print axioms competing_nonce
 #print axioms covered_canonical

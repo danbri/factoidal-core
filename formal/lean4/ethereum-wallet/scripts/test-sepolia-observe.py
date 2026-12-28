@@ -1,13 +1,14 @@
 """Compiled Lean reader and fake HTTPS peers. No sockets or credentials."""
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import sepolia_observe as host
-from sepolia_fixtures import fixture, witnesses, return_capture
+from sepolia_fixtures import fixture, witnesses, return_capture, pin, RAW_IN, RAW_OUT, IN, OUT
 
 A, B = "a.invalid", "b.invalid"
 
@@ -116,3 +117,94 @@ check("accounts", [A, B])
 check("accounts", [A, B], reverse=True)
 check("return", [A])
 print("PASS: offline HTTPS simulation, paired accounts, disagreement, return quote and exact replay")
+
+
+def tracking(case, offset, reverse):
+    fields, qs, rs = fixture(reverse)
+    tx, sender, recipient, value = fields
+    receipt, block = rs[2]["result"], rs[3]["result"]
+    raw = rs[1]["result"]
+    calls = []
+
+    def add(method, params, result):
+        n = len(calls) + offset + 1
+        q = dict(jsonrpc="2.0", id=n, method="eth_" + method, params=params)
+        assert raw.encode() not in encoded(q)
+        calls.append((encoded(q), encoded(dict(jsonrpc="2.0", id=n, result=result))))
+
+    add("chainId", [], "0xaa36a7")
+    if case == "wrong":
+        add("getRawTransactionByHash", [tx], RAW_IN if reverse else RAW_OUT)
+        return fields, calls
+    add("getRawTransactionByHash", [tx], None if case.startswith("empty") else raw)
+    if case == "failed":
+        receipt["status"] = "0x0"
+    if case in ("empty", "empty-pending", "pending", "unknown", "nonce"):
+        add("getTransactionReceipt", [tx], None)
+        pending = {"hash": tx, "from": sender, "to": recipient, "type": "0x2",
+                   "chainId": "0xaa36a7", "nonce": "0x2" if case == "nonce" else "0x0" if reverse else "0x7",
+                   "gas": "0x5208", "value": hex(int(value)), "input": "0x", "accessList": [],
+                   "maxFeePerGas": "0xb2d05e00", "maxPriorityFeePerGas": "0x3b9aca00",
+                   "blockNumber": None, "blockHash": None, "transactionIndex": None}
+        add("getTransactionByHash", [tx], None if case in ("empty", "unknown") else pending)
+        return fields, calls
+    add("getTransactionReceipt", [tx], receipt)
+    if case == "empty-receipt":
+        return fields, calls
+    add("getBlockByNumber", ["finalized", False],
+        {"number": "0xf", "hash": pin(15)} if case == "included" else block)
+    add("getBlockByNumber", [block["number"], False], block)
+    add("getTransactionReceipt", [tx], None if case == "unstable" else receipt)
+    return fields, calls
+
+
+def follow(cases, code, status=None, reverse=False):
+    global seen, closed, queue, fault
+    seen, closed, queue, fault = [], [], {}, ""
+    for i, case in enumerate(cases):
+        fields, queue[(A, B)[i]] = tracking(case, i*100, reverse)
+    with TemporaryDirectory() as tmp, patch.object(host.http.client, "HTTPSConnection", Peer):
+        out = Path(tmp) / "capture"
+        if code == 1:
+            refused(lambda: host.observe(list(queue), "track", fields, out))
+            assert not out.exists() and not any(queue.values()) and seen == closed
+            return
+        actual, line = host.observe(list(queue), "track", fields, out)
+        assert actual == code and seen == closed and not any(queue.values())
+        args = ["--track", *fields, *sorted(out.iterdir())]
+        replay = subprocess.run([sys.executable, Path(__file__).with_name("sepolia-capture.py"), *args],
+                                capture_output=True, timeout=35)
+        assert replay.returncode == code and replay.stdout == line
+        assert RAW_IN.encode() not in line and RAW_OUT.encode() not in line
+        result = json.loads(line)
+        if len(cases) == 2:
+            assert result["agree"] == (cases[0] == cases[1])
+            result = result["first"]
+        assert result["observation"] == status
+        if cases[0] == "empty":
+            assert result["envelopeChecked"] is False and "nonce" not in result and "sender" not in result
+            view = runpy.run_path(str(Path(__file__).with_name("sepolia-review.py")))["checked_page"]
+            page = view(args)
+            assert b"unverified" in page and b"Do not resubmit automatically" in page
+            assert fields[1].encode() not in page and fields[2].encode() not in page
+        else:
+            assert result["nonce"] == ("0" if reverse else "7")
+        if cases[0] == "failed":
+            assert result["observedSuccess"] is False
+
+
+follow(["final", "final"], 0, "rpc-finalized")
+follow(["pending", "pending"], 2, "pending", True)
+follow(["empty"], 2, "unknown", True)
+follow(["unknown"], 2, "unknown")
+follow(["unstable"], 2, "unstable")
+follow(["failed"], 2, "rpc-finalized")
+follow(["included"], 2, "included")
+follow(["final", "empty"], 2, "rpc-finalized", True)
+for case in ("wrong", "empty-pending", "empty-receipt", "nonce"):
+    follow([case], 1)
+for n, method, params in [(2, "eth_getRawTransactionByHash", [OUT]), (3, "eth_getTransactionReceipt", [RAW_IN]),
+                          (4, "eth_sendRawTransaction", [RAW_IN]), (5, "eth_getBlockByNumber", ["latest", False]),
+                          (5, "eth_getBlockByNumber", ["0x10", True])]:
+    refused(lambda: host.track_request(encoded(dict(method=method, params=params)), n, IN))
+print("PASS: hash-only tracking, verified pending and inclusion, absent bytes, refusals and two providers")

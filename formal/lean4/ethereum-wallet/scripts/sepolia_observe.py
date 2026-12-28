@@ -14,11 +14,11 @@ import tempfile
 BINARY = Path(__file__).resolve().parents[1] / ".lake/build/bin/sepolia-replay"
 LIMIT = {
     "eth_chainId": 512, "eth_getRawTransactionByHash": 2048,
-    "eth_getTransactionReceipt": 8192, "eth_getBlockByHash": 262144,
+    "eth_getTransactionByHash": 8192, "eth_getTransactionReceipt": 8192, "eth_getBlockByHash": 262144,
     "eth_getBlockByNumber": 262144, "eth_getBalance": 512,
     "eth_getTransactionCount": 512, "eth_getCode": 512, "eth_getProof": 131072,
 }
-MODES = {"rpc": (15, 4), "accounts": (19, 4), "return": (28, 7)}
+MODES = {"track": (6, 4), "rpc": (15, 4), "accounts": (19, 4), "return": (28, 7)}
 WARNING = ("EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC "
            "SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.")
 
@@ -71,6 +71,26 @@ def request_limit(line, expected_id):
     return LIMIT[q["method"]]
 
 
+def track_request(line, n, target):
+    # Only the public hash and two block selectors can leave this mode.
+    require(len(line) <= 1024 and re.fullmatch(r"0x[0-9a-fA-F]{64}", target))
+    q = json.loads(line)
+    require(isinstance(q, dict))
+    method, params = q.get("method"), q.get("params")
+    require(isinstance(params, list))
+    if n == 1:
+        require(method == "eth_chainId" and params == [])
+    elif n == 4 and method == "eth_getBlockByNumber":
+        require(params == ["finalized", False] and params[1] is False)
+    elif n == 5:
+        require(method == "eth_getBlockByNumber" and len(params) == 2 and params[1] is False
+                and isinstance(params[0], str) and re.fullmatch("0x(?:0|[1-9a-f][0-9a-f]{0,15})", params[0]))
+    else:
+        methods = {2: "eth_getRawTransactionByHash", 3: "eth_getTransactionReceipt",
+                   4: "eth_getTransactionByHash", 6: "eth_getTransactionReceipt"}
+        require(n in methods and method == methods[n] and params == [target.lower()])
+
+
 def drive(hosts, mode, fields, files):
     count, arity = MODES[mode]
     require(len(fields) == arity and all(not f.startswith("-") for f in fields))
@@ -96,6 +116,8 @@ def drive(hosts, mode, fields, files):
                     return code, line
                 n += 1
                 require(n <= count)
+                if mode == "track":
+                    track_request(line, n, fields[0])
                 reply = post(hosts[index], line, 100 * index + n)
                 files[index].write(line + reply + b"\n")
                 proc.stdin.write(struct.pack(">I", len(reply)) + reply)
