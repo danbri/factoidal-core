@@ -166,14 +166,14 @@ private def captured (create : IO Bool) (draw : IO ByteArray) (confirm : Plan �
     unless e.recipient == address do return none
     let result ← IO.mkRef (none : Option Credit)
     let (_, passed) ← replay exchange (fun _ => pure ()) .accounts e 0
-      (fun leg => result.set (some ⟨leg.request, leg.pins, leg.after⟩))
+      (fun leg => result.set (some ⟨leg.request, e.hash, leg.index, leg.pins, leg.after⟩)) true
     unless passed do return none
     let some credit ← result.get | return none
-    let some p := prepare credit (← quote exchange 0 credit) terms | return none
+    let some p := prepare credit (← quote exchange 0 credit true) terms | return none
     let refresh : IO (Option Plan) := do
       let some network := scalar (← fetch exchange 119 .chain) | return none
       unless network == chainId do return none
-      return prepare credit (← quote exchange 100 credit) terms
+      return prepare credit (← quote exchange 100 credit true) terms
     return some (p, refresh)) confirm
 
 /-- After dispatch, even an RPC error cannot rule out propagation.
@@ -200,6 +200,7 @@ private def current (exchange : Exchange) (refresh : IO (Option Plan)) (p : Plan
   unless scalar (← fetch exchange 130 (.pendingNonce p.request.sender)) == some p.request.nonce do
     return none
   let j ← fetch exchange 131 .latest
+  unless RawBlock.matchesHash Keccak.dangerouslyAcceptUnverified j do return none
   let some hash := fixedData j "hash" 32 | return none
   let some b := readBlock hash j | return none
   let some root := fixedData j "stateRoot" 32 | return none
@@ -260,7 +261,7 @@ private def checkAttempt (p : Plan) (signed : TxSign.Signed) (raw : ByteArray) :
     dataHex raw ++ "\"]}"
   let cases : List (String × Nat × Outcome) := [
     ("cancel", 0, .declined), ("chain", 1, .stale), ("nonce", 2, .stale),
-    ("head", 3, .stale), ("timeout", 4, .uncertain), ("mismatch", 4, .uncertain),
+    ("head", 3, .stale), ("timestamp", 3, .stale), ("timeout", 4, .uncertain), ("mismatch", 4, .uncertain),
     ("rpcError", 4, .uncertain), ("", 4, .acknowledged)]
   for (change, count, outcome) in cases do
     let calls ← IO.mkRef 0
@@ -279,6 +280,7 @@ private def checkAttempt (p : Plan) (signed : TxSign.Signed) (raw : ByteArray) :
         return "{\"jsonrpc\":\"2.0\",\"id\":130,\"result\":\"" ++ n ++ "\"}"
       | 3 =>
         unless request == Query.latest.encode 131 do return ""
+        if change == "timestamp" then return headReply.replace "0x65000000" "0x65000001"
         return if change == "head" then headReply.replace "0x10" "0x11" else headReply
       | 4 =>
         unless request == send && limit == 2048 do return ""
@@ -307,9 +309,10 @@ private def fixtureDraw (items : IO.Ref (List ByteArray)) : IO ByteArray := do
   return head
 
 private def advanceHeader (p : Plan) (line : String) : String :=
-  let later := dataHex ⟨Array.replicate 32 17⟩
+  let later := "0xe804b037b87c7308913e8dc29ebef889fede6652c48b106196386a3ab9a26622"
   let a := line.replace (dataHex p.block.hash) later
   let b := a.replace (dataHex p.block.parent) (dataHex p.block.hash)
+  let b := b.replace "0x65000000" "0x6500000c"
   (b.replace "\"number\":\"0x10\"" "\"number\":\"0x11\"").replace "0x59682f00" "0x5f5e1000"
 
 /-- Hold the signature fixed while the estimated fee changes. The new
@@ -378,6 +381,7 @@ private def fixtureCapture (p : Plan) (expected : Expected) (change : String)
       let next := line.replace ("\"id\":" ++ toString src ++ ",")
         ("\"id\":" ++ toString (100+id) ++ ",")
       let row := if change == "chain" && id == 19 && i == 1 then next.replace "0xaa36a7" "0x1"
+        else if change == "timestamp" && id == 21 && i == 1 then next.replace "0x65000000" "0x65000001"
         else if change == "pending" && id == 27 && i == 1 then next.replace "\"0x0\"" "\"0x1\""
         else next
       let moved := if moving && ((i == 0 && id ≥ 22 && id ≤ 26) ||
@@ -457,7 +461,7 @@ def checkFixtures (plan : Plan) (expected : Expected) (raw : ByteArray) : IO Boo
   answers.set 0
   unless (← fixtureCapture plan expected "decline" answers).isNone && (← answers.get) == 2 do
     return false
-  for change in ["cancel", "chain", "pending"] do
+  for change in ["cancel", "chain", "pending", "timestamp"] do
     answers.set 0
     let result ← fixtureCapture plan expected change answers
     unless result.isNone && (← answers.get) == 1 do return false

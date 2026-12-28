@@ -8,47 +8,11 @@ import sys
 from tempfile import TemporaryDirectory
 
 from sepolia_ordered import assemble
-from sepolia_fixtures import ALICE, BOB, IN, OUT, RAW_IN, RAW_OUT, MINER, execution, pin
+from sepolia_fixtures import ALICE, BOB, IN, OUT, VECTORS, pin
+from sepolia_headers import chain, headers
 
 HERE = Path(__file__).resolve().parent
 FIELDS = [IN, ALICE, BOB, "10000000000000000", OUT, "9000000000000000"]
-
-
-def complete(block, parent_hash, txs, prague):
-    block.update(logsBloom="0x" + "00"*256, extraData="0x0000ff" if prague else "0x",
-                 parentHash=parent_hash)
-    proc = subprocess.run(["node", HERE / "differential/sepolia-block.mjs"],
-                          input=json.dumps(dict(block=block, transactions=txs, prague=prague)),
-                          capture_output=True, text=True, check=True, timeout=10)
-    evidence = json.loads(proc.stdout)
-    block.update(evidence["fields"], hash=evidence["hash"], transactions=evidence["hashes"])
-    return evidence
-
-
-def chain():
-    _, qa, ra = execution("first")
-    _, qb, rb = execution("second")
-    p, a, b = ra[4]["result"], ra[3]["result"], rb[3]["result"]
-    p.update(miner=MINER, timestamp="0x64fffff4", gasLimit="0x1c9c380", gasUsed="0x0",
-             mixHash=pin(27), transactionsRoot=pin(88), receiptsRoot=pin(89))
-    complete(p, p["parentHash"], [], False)
-    incoming = complete(a, p["hash"], [RAW_IN], False)
-    ra[19]["headerRlp"] = incoming["header"]
-    b["timestamp"] = "0x6500000c"
-    rb[19]["headerRlp"] = complete(b, a["hash"], ["0xc180", RAW_OUT], True)["header"]
-    rb[4]["result"] = deepcopy(a)
-    for qs, rs in [(qa, ra), (qb, rb)]:
-        for i, (q, r) in enumerate(zip(qs, rs, strict=True)):
-            child, parent = rs[3]["result"]["hash"], rs[4]["result"]["hash"]
-            if i == 2:
-                r["result"]["blockHash"] = child
-            elif i in (3, 4):
-                q["params"][0] = child if i == 3 else parent
-            elif "local" in q:
-                q["blockHash"] = child
-            elif i >= 5:
-                q["params"][-1]["blockHash"] = parent if i < 10 or i in (15, 16, 20) else child
-    return ((qa, ra), (qb, rb)), incoming["raw"]
 
 
 def write(path, leg, count, offset=0):
@@ -73,7 +37,24 @@ def run(args, ok=True):
 
 with TemporaryDirectory() as tmp:
     paths = [Path(tmp, str(i)) for i in range(4)]
+    quote_path = Path(tmp, "quote")
+    quote_args = ["--return", FIELDS[5], "1000000000", "3000000000", *FIELDS[:4], quote_path]
+    quote_data = (VECTORS / "sepolia-return.jsonl").read_bytes()
+    quote_path.write_bytes(quote_data)
+    report = run(quote_args)
+    assert report["quoteHeaderHashesChecked"] and report["incoming"]["linkedHeaderHashesChecked"]
+    review = runpy.run_path(str(HERE / "sepolia-review.py"))["checked_page"]
+    assert b"both latest header hashes" in review(["--linked", *quote_args])
+    for pos in (20, 21, 28):
+        for field, value in [("timestamp", "0x65000001"), ("transactions", [])]:
+            rows = quote_data.splitlines(keepends=True)
+            obj = json.loads(rows[2*pos-1])
+            obj["result"][field] = value
+            rows[2*pos-1] = json.dumps(obj, separators=(",", ":")).encode() + b"\n"
+            quote_path.write_bytes(b"".join(rows))
+            run(quote_args, False)
     legs, raw = chain()
+    assert headers(legs) == json.loads((VECTORS / "sepolia-headers.json").read_bytes())
     block, receipts, primary, secondary = [Path(tmp, n) for n in ("block", "rcs", "one", "two")]
     block.write_text(json.dumps(raw))
     receipts.write_text(json.dumps(["0x02f9010801825208b90100" + "00"*256 + "c0"]))

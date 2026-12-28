@@ -72,9 +72,21 @@ invalidates any pending review.
 
 To regenerate the recordings from the existing local vectors, run
 `python3 ethereum-wallet/scripts/sepolia_fixtures.py` from `formal/lean4`
-before rebuilding. The replay tests compare both JSONL files byte for
+before rebuilding. The replay tests compare the three JSONL files byte for
 byte against the generated messages. No external RPC or npm install is
-needed to assemble these files.
+needed to assemble these files. The synthetic headers come from
+`vectors/sepolia-headers.json`. To independently reproduce the file with
+the existing locked test oracle installed, run the following from the
+wallet package.
+
+```sh
+python3 scripts/sepolia_headers.py | cmp - vectors/sepolia-headers.json
+```
+
+The demo requires header reconstruction for both transfers and all
+return quotes. The header hashes are synthetic. The fixture exercises
+specific commitments and contains filler data outside the target
+transfers. It cannot demonstrate validity of entire blocks.
 
 The screen uses the session's captured credit, refreshed quote and
 K256Native HACL* signing path with a fixed public key. Lean checks
@@ -103,7 +115,7 @@ who learn it. Keep it private, including browser history and screenshots.
 
 ```sh
 python3 ethereum-wallet/scripts/test-sepolia-review.py
-python3 ethereum-wallet/scripts/sepolia-review.py --return \
+python3 ethereum-wallet/scripts/sepolia-review.py --linked --return \
   9000000000000000 1000000000 3000000000 \
   0x0cc7ff5716e3af61a50b83250287265ef9bb6a42c439590ad7bce8e2aab0f2b7 \
   0x9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f \
@@ -362,11 +374,11 @@ by this command.
 
 #### Reconstructing both headers
 
-Prefix `--accounts`, `--proofs`, `--header-proofs`, `--execute` or
+Prefix `--accounts`, `--proofs`, `--header-proofs`, `--execute`, `--return` or
 `--journey` with `--linked` to require reconstruction of the parent
 and inclusion headers from the existing two block responses. This
-requires full Cancun or Prague header fields. The default offline
-examples omit some fields. Run `python3 scripts/test-sepolia-linked.py`
+requires full Cancun or Prague header fields. Some older offline
+examples omit fields. Run `python3 scripts/test-sepolia-linked.py`
 in the wallet package with the locked test dependencies for complete
 synthetic recordings.
 
@@ -501,7 +513,7 @@ hash. The signing hash identifies the unsigned payload. A transaction hash
 exists only after signing.
 
 ```sh
-python3 ethereum-wallet/scripts/sepolia-capture.py --return \
+python3 ethereum-wallet/scripts/sepolia-capture.py --linked --return \
   9000000000000000 1000000000 3000000000 \
   0x0cc7ff5716e3af61a50b83250287265ef9bb6a42c439590ad7bce8e2aab0f2b7 \
   0x9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f \
@@ -525,7 +537,18 @@ and base fee. IDs 21 and 28 must agree on the latest block projection.
 IDs 22–26 read both balances, the return sender's nonce and both
 empty-code account proofs at the latest hash. ID 27 checks the pending
 nonce against both the committed nonce and the nonce after the credit.
+The incoming transaction must still occupy the recorded position in the
+numbered block and in any latest reply for the same height. This checks
+the supplied hash list. The list alone cannot prove inclusion.
 A second recording adds 100 to each ID. Different quotes yield exit 2.
+
+With `--linked --return`, Lean checks the incoming header pair and
+recomputes the header hashes at IDs 20, 21 and 28. A successful report
+includes `quoteHeaderHashesChecked`. Plain `--return` remains available
+for older unsigned recordings. The native signing session always
+requires the stricter checks, including on the refreshed quote at IDs
+120, 121 and 128. It recomputes the latest header hash again at ID 131
+before any dispatch. A malformed header or mismatch ends the attempt.
 
 Foafnaut checks the same quote before showing the fixed demo transfer.
 The recorded nonce and fee are historical observations. An unchanged

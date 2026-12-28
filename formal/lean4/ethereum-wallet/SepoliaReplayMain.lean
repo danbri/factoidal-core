@@ -103,9 +103,9 @@ def main (args : List String) : IO UInt32 := do
       | refused "expected hash, sender, recipient and decimal wei"
     let e ← need "invalid expected transfer" (parseExpected hash sender recipient amount)
     if (status || plan) && mode != .rpc then refused "use separate captures"
-    if requireLink && !journey && mode == .rpc then refused "linked mode requires account evidence"
+    if requireLink && !journey && !plan && mode == .rpc then refused "linked mode requires account evidence"
     let single := match terms with
-      | some t => ReturnPlan.preview exchange e t
+      | some t => ReturnPlan.preview exchange e t requireLink
       | none => if status then Status.inspect exchange e else fun base =>
           replay exchange (fun _ => pure ()) mode e base (requireLink := requireLink)
     let run := match outgoing with

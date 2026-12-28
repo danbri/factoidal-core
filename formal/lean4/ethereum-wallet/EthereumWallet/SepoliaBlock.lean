@@ -123,6 +123,11 @@ def reconstruct (j : Eip712.Json) : Option ByteArray := do
 def digest (k : Keccak.Acceptance) (raw : ByteArray) : ByteArray :=
   ⟨MPT.hashBytes k raw.data⟩
 
+def matchesHash (k : Keccak.Acceptance) (j : Eip712.Json) : Bool :=
+  match reconstruct j with
+  | some raw => decide (fixedData j "hash" 32 = some (digest k raw))
+  | none => false
+
 def linkedHeaders (k : Keccak.Acceptance) (p c : Eip712.Json) : Bool :=
   match reconstruct p, reconstruct c with
   | some a, some b =>

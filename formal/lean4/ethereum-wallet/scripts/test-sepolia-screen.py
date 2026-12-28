@@ -52,6 +52,7 @@ try:
         assert "Receipt succeeded" in page and f"Simulated block {height} · Index {index}" in page
         assert "Gas used 21000 at 2.5 gwei · Fee 0.0000525 test ETH" in page
         assert "Burned 0.0000315 · Beneficiary tip 0.000021 test ETH" in page
+        assert "Linked block headers" in page
         assert "Execution from " + source + " matched" in page
         assert "Proofs depend on the supplied roots" in page and "/confirm" not in page
 

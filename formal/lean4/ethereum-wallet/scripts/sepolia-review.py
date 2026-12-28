@@ -92,6 +92,8 @@ def render(record, allow_plan):
     if not allow_plan:
         return page
     p = record["plan"]
+    if record.get("quoteHeaderHashesChecked") is True:
+        page += "<p>Lean checked the numbered block and both latest header hashes for this quote.</p>"
     return page + f"""<h2>Unsigned return · {amount(p['amountWei'])} test ETH</h2>
 <p>To <code>{field(p,'recipient')}</code></p>
 <p>At block {field(p,'height')} · Balance {amount(p['balanceWei'])} test ETH · Nonce {field(p,'nonce')}</p>

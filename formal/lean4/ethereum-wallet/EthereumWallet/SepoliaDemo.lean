@@ -27,7 +27,7 @@ private def recording (data hash raw : String) (r : Request) : IO Evidence :=
   withRows (data.splitOn "\n") fun exchange => do
     let record ← IO.mkRef (none : Option Evidence)
     let expected : Replay.Expected := ⟨hex hash, r.sender, r.recipient, r.amount⟩
-    let (_, passed) ← replay exchange (fun e => record.set (some e)) .execution expected 0
+    let (_, passed) ← replay exchange (fun e => record.set (some e)) .execution expected 0 (requireLink := true)
     let some result ← record.get | throw (IO.userError "missing execution")
     unless passed && result.request == r &&
         toHex result.envelope == raw do throw (IO.userError "unexpected transfer")
@@ -69,8 +69,8 @@ def load : IO RoundTrip := do
   -- The first 19 exchanges must be identical to the checked incoming recording.
   unless rows.take 38 == (firstData.splitOn "\n").take 38 do
     throw (IO.userError "different incoming recording")
-  let credit : Replay.ReturnPlan.Credit := ⟨a.request, a.pins, a.child⟩
-  let q ← withRows (rows.drop 38) fun exchange => Replay.ReturnPlan.quote exchange 0 credit
+  let credit : Replay.ReturnPlan.Credit := ⟨a.request, hex hashIn, a.index, a.pins, a.child⟩
+  let q ← withRows (rows.drop 38) fun exchange => Replay.ReturnPlan.quote exchange 0 credit true
   let some plan := Replay.ReturnPlan.prepare credit q ⟨outbound.amount, outbound.tip, outbound.cap⟩
     | throw (IO.userError "return preflight failed")
   unless plan.request == b.request && plan.root.data == b.parent.root.data &&

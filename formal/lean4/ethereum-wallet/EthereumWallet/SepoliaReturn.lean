@@ -22,6 +22,8 @@ def terms (amount tip cap : String) : Option Terms := do
 
 structure Credit where
   received : Request
+  hash : ByteArray
+  index : Nat
   pins : Pinned
   accounts : Pair
 
@@ -71,18 +73,25 @@ private def latest (j : Eip712.Json) : Option (Block × ByteArray) := do
   let b ← readBlock (← fixedData j "hash" 32) j
   return (b, ← fixedData j "stateRoot" 32)
 
-def quote (exchange : Exchange) (offset : UInt64) (credit : Credit) : IO Quote := do
+private def validateHeader (required : Bool) (j : Eip712.Json) : IO Unit := do
+  if required && !RawBlock.matchesHash Keccak.dangerouslyAcceptUnverified j then
+    throw (IO.userError "quote header hash mismatch")
+
+def quote (exchange : Exchange) (offset : UInt64) (credit : Credit)
+    (requireLink : Bool) : IO Quote := do
   let prior := credit.pins.block
   let canonical ← fetch exchange (offset+20) (.numbered (some prior.number))
+  validateHeader requireLink canonical
   let current ← need "incoming block changed" (readBlock prior.hash canonical)
   let root ← need "incoming state root" (fixedData canonical "stateRoot" 32)
-  unless current.height == prior.number && current.baseFee == credit.pins.baseFee &&
+  unless atIndex canonical credit.index credit.hash && current.height == prior.number && current.baseFee == credit.pins.baseFee &&
       current.parent.data == credit.pins.parent.hash.data && root.data == credit.accounts.root.data do
     throw (IO.userError "inconsistent incoming block")
   let header ← fetch exchange (offset+21) .latest
+  validateHeader requireLink header
   let (b, state) ← need "quote header" (latest header)
   if b.height < prior.number || ((b.height == prior.number) != (b.hash.data == prior.hash.data)) ||
-      (b.height == prior.number && (state.data != root.data || b.baseFee != current.baseFee ||
+      (b.height == prior.number && (!atIndex header credit.index credit.hash || state.data != root.data || b.baseFee != current.baseFee ||
         b.parent.data != current.parent.data)) ||
       (b.height == prior.number+1 && b.parent.data != prior.hash.data) then
     throw (IO.userError "quote precedes or conflicts with credit")
@@ -94,8 +103,11 @@ def quote (exchange : Exchange) (offset : UInt64) (credit : Credit) : IO Quote :
   let snapshot : Snapshot := ⟨chainId, b.height, b.hash, sender, recipient, nonce, balance, other⟩
   let accounts ← proveSnapshot exchange (offset+25) snapshot header
   let pending ← need "pending nonce" (scalar (← fetch exchange (offset+27) (.pendingNonce sender)))
-  let (again, commitment) ← need "quote recheck" (latest (← fetch exchange (offset+28) .latest))
-  unless b.hash.data == again.hash.data && state.data == commitment.data &&
+  let recheck ← fetch exchange (offset+28) .latest
+  validateHeader requireLink recheck
+  let (again, commitment) ← need "quote recheck" (latest recheck)
+  unless (b.height != prior.number || atIndex recheck credit.index credit.hash) &&
+      b.hash.data == again.hash.data && state.data == commitment.data &&
       b.height == again.height && b.parent.data == again.parent.data && b.baseFee == again.baseFee do
     throw (IO.userError "quote head changed")
   return ⟨b, accounts, pending⟩
@@ -116,14 +128,15 @@ def report (p : Plan) : String :=
     toString estimate ++ "\",\"maxDebitWei\":\"" ++ toString r.maxDebit ++ "\",\"signingHash\":\"" ++
     dataHex (Tx.signingHash r.transaction) ++ "\"}"
 
-def preview (exchange : Exchange) (e : Expected) (t : Terms) (offset : UInt64) : IO (String × Bool) := do
+def preview (exchange : Exchange) (e : Expected) (t : Terms) (requireLink : Bool) (offset : UInt64) : IO (String × Bool) := do
   let result ← IO.mkRef (none : Option Credit)
   let (incoming, passed) ← replay exchange (fun _ => pure ()) .accounts e offset
-    (fun leg => result.set (some ⟨leg.request, leg.pins, leg.after⟩))
+    (fun leg => result.set (some ⟨leg.request, e.hash, leg.index, leg.pins, leg.after⟩)) requireLink
   unless passed do return (incoming, false)
   let credit ← need "missing credit" (← result.get)
-  let p ← need "unsafe return terms or nonce" (prepare credit (← quote exchange offset credit) t)
-  return ("{\"incoming\":" ++ incoming ++ ",\"plan\":" ++ report p ++ "}", true)
+  let p ← need "unsafe return terms or nonce" (prepare credit (← quote exchange offset credit requireLink) t)
+  let checks := if requireLink then ",\"quoteHeaderHashesChecked\":true" else ""
+  return ("{\"incoming\":" ++ incoming ++ checks ++ ",\"plan\":" ++ report p ++ "}", true)
 
 #print axioms bounded_return
 end EthereumWallet.Sepolia.Replay.ReturnPlan

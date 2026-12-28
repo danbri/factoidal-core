@@ -130,11 +130,31 @@ def return_capture():
 
 
 def recordings():
+    headers = json.loads((VECTORS / "sepolia-headers.json").read_bytes())
     for name in ("first", "second", "return"):
         _, queries, replies = return_capture() if name == "return" else execution(name)
-        lines = (json.dumps(item, separators=(",", ":")) + "\n"
-                 for pair in zip(queries, replies) for item in pair)
-        yield VECTORS / ("sepolia-" + name + ".jsonl"), "".join(lines).encode("ascii")
+        def replace_pin(value):
+            for height in (15, 16, 17):
+                if value == pin(height):
+                    return headers[str(height)]["hash"]
+            return value
+
+        for q, r in zip(queries, replies, strict=True):
+            if "blockHash" in q:
+                q["blockHash"] = replace_pin(q["blockHash"])
+            if q.get("method") == "eth_getTransactionReceipt":
+                item = r["result"]
+                item["blockHash"] = replace_pin(item["blockHash"])
+            for i, param in enumerate(q.get("params", [])):
+                if isinstance(param, dict) and "blockHash" in param:
+                    param["blockHash"] = replace_pin(param["blockHash"])
+                elif isinstance(param, str):
+                    q["params"][i] = replace_pin(param)
+            if q.get("method") in ("eth_getBlockByHash", "eth_getBlockByNumber"):
+                r["result"] = headers[str(int(r["result"]["number"], 16))]
+        data = "".join(json.dumps(item, separators=(",", ":")) + "\n"
+                       for pair in zip(queries, replies) for item in pair)
+        yield VECTORS / ("sepolia-" + name + ".jsonl"), data.encode("ascii")
 
 
 if __name__ == "__main__":

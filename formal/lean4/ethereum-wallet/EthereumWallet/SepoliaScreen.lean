@@ -139,7 +139,7 @@ private def evidencePanel (e : Replay.Reader.Evidence) : String :=
   " · Index " ++ toString e.index ++ "</p><p>Gas used " ++ toString gas ++ " at " ++
   gwei (price e.pins e.request) ++ " gwei · Fee " ++ eth (e.tip + e.burned) ++ " test ETH</p>" ++
   "<p>Burned " ++ eth e.burned ++ " · Beneficiary tip " ++ eth e.tip ++ " test ETH</p>" ++
-  "<h2>What Lean checked</h2><p>Signature and sender, transaction and receipt proofs, " ++
+  "<h2>What Lean checked</h2><p>Linked block headers, signature and sender, transaction and receipt proofs, " ++
   "and both account balances. Execution from " ++ source ++ " matched.</p>" ++
   "<p class=note>Proofs depend on the supplied roots. No live chain or finality check.</p>"
 

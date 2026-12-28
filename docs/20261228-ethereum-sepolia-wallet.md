@@ -815,3 +815,31 @@ four native runtime checks, clean hygiene and secret type audits, and
 no traversal findings across 98 C files. Linked, raw block, ordered,
 replay, journey, review, observer, return, screen, smoke and native
 fixture checks passed. No network observations or live wallet actions.
+
+### Checking header hashes through the return session
+
+The native signing session and embedded Foafnaut demo now require linked
+incoming headers. They recompute the numbered block and latest header
+hashes at quote, refresh and final pre-dispatch checks. The incoming
+transaction must remain at its recorded position on numbered and
+same-height quote reads. Header hashes alone cannot authenticate a
+provider, establish canonicality or prove inclusion from a hash list.
+Use --linked --return for this check on unsigned quote recordings.
+
+Replaced repeated-byte block identifiers in the embedded demo with
+synthetic hashes from the locked test oracle. The signed transaction
+bytes, signing digest, amounts, fees and account balances are unchanged.
+Regeneration and trust limits are in the wallet README. Timestamp changes
+or a missing target in the numbered or same-height quote reads were
+refused. Native fixture tests also rejected changed timestamps after
+signing approval and after simulated dispatch approval.
+
+On Foafnaut 0.42.0 Linux x86-64 under Xvfb (1000 × 860), pointer actions
+and two offline fixture terminal responses completed review, signing
+and simulation. The resulting page showed linked header checks, Bob's
+0.0009475 test ETH and nonce 1. Nothing was broadcast.
+
+The Linux 187-job build, 178 axiom reports, four native runtime checks,
+hygiene, secret type and traversal audits (98 C files) passed locally.
+The independent journey oracle, linked, quote, replay, review, screen,
+terminal, smoke and native fixture tests passed.
