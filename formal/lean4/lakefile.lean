@@ -269,6 +269,16 @@ target libcrux_mlkem_portable.o pkg : FilePath :=
 target libcrux_sha3_portable.o pkg : FilePath :=
   buildLibcruxO pkg "libcrux_sha3_portable" (libcruxDir pkg / "libcrux_sha3_portable.c")
 
+/-- #1722. Only the existing K256 binding and its link closure for the
+stand-alone wallet. An explicit target, so no new library is linked into
+other executables. Uses the same compiler, flags and object jobs as libl4hacl. -/
+target walletK256 pkg : FilePath := do
+  buildStaticLib (pkg.staticLibDir / nameToStaticLib "walletK256")
+    #[← hacl_k256_shim.o.fetch, ← Hacl_K256_ECDSA.o.fetch, ← Hacl_EC_K256.o.fetch,
+      ← Hacl_HMAC_DRBG.o.fetch, ← Hacl_HMAC.o.fetch, ← Hacl_Hash_SHA2.o.fetch,
+      ← Hacl_Hash_SHA1.o.fetch, ← Hacl_Hash_SHA3.o.fetch, ← Hacl_Hash_Blake2s.o.fetch,
+      ← Hacl_Hash_Blake2b.o.fetch, ← Hacl_Hash_MD5.o.fetch, ← Lib_Memzero0.o.fetch]
+
 extern_lib libl4hacl pkg := do
   let shim ← hacl_ed25519_shim.o.fetch
   let ed ← Hacl_Ed25519.o.fetch
