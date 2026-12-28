@@ -763,3 +763,30 @@ existing replay, screen, smoke, native fixtures, four runtime checks,
 clean across 97 C files. No new theorem about trie construction is
 claimed. Acceptance uses the existing orderedLookup_path and
 includedPair_paths results conditional on supplied roots and Keccak.
+
+### Checking the inclusion header from a raw execution block
+
+The offline sepolia_ordered.py --raw-block path accepts a quoted hex
+block and a JSON array of raw receipts. It retains the original child
+header in the ordered packet. Use --header-proofs with sepolia-capture.py
+or sepolia-review.py to require the retained header. Foafnaut displays
+the hash check and the RPC dependency. The wallet README gives the
+commands, size limits and field coverage.
+
+Tested 20- and 21-field synthetic headers assembled with the pinned
+test-only RLP and Keccak packages. The native reader reproduced their
+hashes and ordered packets for positions 0, 1 and 128, including an
+additional case with an 8192-byte filler payload outside the target path.
+It rejected damaged framing, extra data, changed headers, conflicting
+RPC fields and stripped header evidence in strict mode. These cases
+exercise extraction and commitments. They are not valid chain history.
+
+RawBlock.bound_commitments relates admission to decoded header fields,
+the supplied hash and the three roots (propext, Classical.choice,
+Quot.sound). Consensus, fork validity, the expected child hash and
+the parent's state root remain unauthenticated. No live node was used.
+
+The 187-job Linux build and 177 axiom reports passed locally. Raw block,
+ordered, replay, journey, review, screen, smoke, native fixtures and four
+runtime checks passed. Hygiene and secret type checks passed. Traversal
+reported no rows, cycles or unresolved csimp entries across 98 C files.

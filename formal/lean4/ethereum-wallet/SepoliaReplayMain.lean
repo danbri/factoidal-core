@@ -33,7 +33,7 @@ private def exchange (request : String) (limit : Nat) : IO String := do
   let bytes ← readExact input size (size+1) .empty
   need "invalid UTF-8" (String.fromUTF8? bytes)
 
-private def assemble (position count : String) : IO UInt32 := do
+private def assemble (position count : String) (fromBlock := false) : IO UInt32 := do
   if position.length > 4 || count.length > 4 then refused "oversized index or count"
   let index ← need "index" position.toNat?
   let n ← need "count" count.toNat?
@@ -41,7 +41,17 @@ private def assemble (position count : String) : IO UInt32 := do
   let input ← IO.getStdin
   let mut total := 0
   let mut values := #[]
-  for _ in [0:2*n] do
+  let mut header := ""
+  if fromBlock then
+    let size := Secp.bytesToNat (← readExact input 4 5 .empty)
+    if size == 0 || size > 4194304 then refused "raw block outside size limits"
+    let (rlp, txs) ← need "invalid raw block" (RawBlock.extract
+      (← readExact input size (size+1) .empty) n)
+    values := txs
+    total := size
+    header := dataHex rlp
+  let remaining := if fromBlock then n else 2*n
+  for _ in [0:remaining] do
     let size := Secp.bytesToNat (← readExact input 4 5 .empty)
     total := total + size
     if size == 0 || size > 262144 || total > 4194304 then refused "block outside size limits"
@@ -49,12 +59,15 @@ private def assemble (position count : String) : IO UInt32 := do
   unless (← input.read 1).isEmpty do refused "extra ordered block data"
   let packet ← need "ordered paths" (Ordered.packet Keccak.dangerouslyAcceptUnverified
     (values.extract 0 n) (values.extract n (2*n)) index)
-  IO.println packet
+  if fromBlock then
+    IO.println ("{\"headerRlp\":\"" ++ header ++ "\"," ++ (packet.drop 1).toString)
+  else IO.println packet
   return 0
 
 def main (args : List String) : IO UInt32 := do
   IO.eprintln "EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW."
   try
+    if let ["--raw-block", position, count] := args then return ← assemble position count true
     if let ["--ordered", position, count] := args then return ← assemble position count
     let (journey, args) := match args with
       | "--journey" :: rest => (true, rest)
@@ -66,6 +79,7 @@ def main (args : List String) : IO UInt32 := do
     let (mode, options) := match args with
       | "--accounts" :: rest => (Mode.accounts, rest)
       | "--execute" :: rest => (Mode.execution, rest)
+      | "--header-proofs" :: rest => (Mode.headerProofs, rest)
       | "--proofs" :: rest => (Mode.proofs, rest)
       | _ => (Mode.rpc, args)
     let (compare, fields) := match options with

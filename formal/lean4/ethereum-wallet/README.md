@@ -324,6 +324,42 @@ decoded value and 4 MiB of decoded data combined. The existing proof
 node, packet and capture limits still apply. The builder timeout is
 120 seconds. Limit failures leave the evidence unverified.
 
+#### Raw execution block and child header
+
+If the node export contains a single RLP-encoded execution block, use
+`--raw-block`. Save its JSON result value (a quoted 0x hex string) in
+block.json and the corresponding array of raw receipt strings in
+receipts.json. Omit JSON-RPC wrappers. These files must already exist.
+From `formal/lean4` run
+
+```sh
+python3 ethereum-wallet/scripts/sepolia_ordered.py --raw-block "$HASH" "$FROM" "$TO" "$WEI" accounts.jsonl block.json receipts.json bound.jsonl
+python3 ethereum-wallet/scripts/sepolia-capture.py --header-proofs "$HASH" "$FROM" "$TO" "$WEI" bound.jsonl
+```
+
+Use a four-item block with header, transactions, empty ommers and
+withdrawals. Lean keeps the full legacy transaction list encoding and
+removes the outer RLP byte-string wrapper from typed transactions.
+The 4 MiB limit here covers the entire decoded block plus receipts.
+The 4096-byte node limit applies to retained proofs and the header.
+Large unrelated transactions need not fit in a proof node.
+
+The final local packet retains `headerRlp`. Use `--header-proofs` to
+require it on replay. Ordinary `--proofs` and `--execute` also check
+the header if present, but allow older recordings without it. For
+20- or 21-field headers, Lean recomputes the child header hash and
+checks the parent hash, block number, state, transaction and receipt
+roots, miner, bloom, mixHash, timestamp, gas limit, gas used and base
+fee against the capture. The report adds `childHeaderHashChecked` on
+success. The earlier `--accounts` capture must include those fields.
+
+The trust label remains `rpc-only`. The provider still supplies the
+expected hash. The reader does not authenticate the parent state root,
+check consensus or fork validity, verify withdrawals, or establish
+canonicality or finality. Retain the original public exports to repeat
+the extraction. Neither the raw block nor the receipt export is fetched
+by this command.
+
 #### Independent test oracle
 
 For independent offline testing the pinned cleanroom EthereumJS oracle

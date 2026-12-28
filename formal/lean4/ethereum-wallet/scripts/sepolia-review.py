@@ -64,6 +64,9 @@ def transfer(r):
         page += "<p>Transaction and receipt checked against supplied trie roots.</p>"
     else:
         page += "<p>Inclusion and receipt status rely on RPC.</p>"
+    if r.get("childHeaderHashChecked") is True:
+        page += ("<p>Lean recomputed the inclusion block hash and checked its roots and fee inputs. "
+                 "The expected hash came from RPC.</p>")
     if "execution" in r:
         page += f"<p>Simple transfer replay matched using {field(r['execution'],'prestate')}.</p>"
     return page + "<p>Canonical chain and supplied roots are unauthenticated.</p>"

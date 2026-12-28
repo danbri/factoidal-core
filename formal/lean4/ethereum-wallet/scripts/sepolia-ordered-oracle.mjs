@@ -45,10 +45,12 @@ async function fixtures() {
   for (const [name, index, current, previous, type] of [
     ['first', 0, 0, 0, 0], ['second', 1, 1, 21000, 0],
     ['wide', 128, 0, 128 * 21000, 3], ['wrongDelta', 1, 1, 21001, 2],
-    ['unknownType', 1, 1, 21000, 127], ['middle', 256, 0, 256 * 21000, 3]
+    ['unknownType', 1, 1, 21000, 127], ['middle', 256, 0, 256 * 21000, 3],
+    ['large', 1, 1, 21000, 0]
   ]) {
     // Synthetic filler only exercises trie shape. This is not a valid block.
     const transactions = Array.from({ length: index }, (_, i) => data(RLP.encode([nat(i)])))
+    if (name === 'large') transactions[0] = data(RLP.encode([new Uint8Array(8192)]))
     const receipts = transactions.map((_, i) => receipt((i + 1) * 21000))
     if (index) receipts[index - 1] = receipt(previous, type)
     transactions.push(raw[current])

@@ -1,3 +1,4 @@
+import EthereumWallet.SepoliaBlock
 import EthereumWallet.SepoliaExecution
 
 /-! Shared bounded offline reader. The standalone binary exchanges frames
@@ -61,18 +62,26 @@ private def pairReport (pair : Pair) : String :=
     ",\"recipientPresent\":" ++ toString b.present ++ ",\"recipientNonce\":\"" ++ toString b.nonce ++ "\"}"
 
 inductive Mode where
-  | rpc | accounts | proofs | execution
+  | rpc | accounts | proofs | headerProofs | execution
   deriving BEq
 
 private def proveInclusion (exchange : Exchange) (block receipt : Eip712.Json) (hash : ByteArray)
-    (raw : Reply) (index : Nat) (success : Bool) : IO (Inclusion × ByteArray) := do
+    (raw : Reply) (index : Nat) (success requireHeader : Bool) : IO (Inclusion × ByteArray × Bool) := do
   let request := "{\"local\":\"ordered-proofs\",\"blockHash\":\"" ++ dataHex hash ++
     "\",\"index\":" ++ toString index ++ "}"
   let packet ← need "invalid local proof packet" (Eip712.parseJson (← exchange request 262144)).toOption
   let envelope ← need "raw envelope" (rawResult raw.id raw.body)
   let result ← need "transaction or receipt inclusion" (checkInclusion
     Keccak.dangerouslyAcceptUnverified block receipt packet envelope index success)
-  return (result, envelope)
+  match packet.get? "headerRlp" with
+  | some (.str hex) =>
+    let _ ← need "inconsistent execution header" (RawBlock.check
+      Keccak.dangerouslyAcceptUnverified block result hex)
+    return (result, envelope, true)
+  | none =>
+    if requireHeader then refused "missing execution header"
+    return (result, envelope, false)
+  | _ => refused "invalid execution header"
 
 private def inclusionReport (result : Inclusion) : String :=
   ",\"inclusionEvidence\":{\"trust\":\"supplied-trie-roots\",\"transactionsRoot\":\"" ++
@@ -152,11 +161,13 @@ def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
     let accounts := ",\"accountEvidence\":{\"trust\":\"supplied-state-roots\",\"parent\":" ++
       pairReport prev ++ ",\"block\":" ++ pairReport curr ++ "}"
     if mode == .accounts then pure accounts else do
-      let (included, envelope) ← proveInclusion exchange block j blockHash raw index ok
+      let (included, envelope, checked) ← proveInclusion exchange block j blockHash raw index ok
+        (mode == .headerProofs)
+      let header := if checked then ",\"childHeaderHashChecked\":true" else ""
       let extra ← if mode == .execution then
           runTransfer exchange record offset block index r pins prev curr included envelope fee ok
         else pure ""
-      pure (accounts ++ inclusionReport included ++ extra)
+      pure (accounts ++ inclusionReport included ++ header ++ extra)
     else pure ""
   let report := start ++ evidence ++ ",\"observation\":\"included\",\"success\":" ++ toString ok ++
     ",\"balancesAgree\":" ++ toString agree ++ ",\"index\":" ++ toString index ++
