@@ -919,3 +919,25 @@ a signed fixture idle, leaves a signing challenge unanswered and sends
 SIGTERM and SIGHUP to the parent alone during the simulation prompt.
 It checks both processes' core limits and confirms that the worker is
 gone when the parent exits. Neither a live host nor a wallet is used.
+
+### Compare the reviewed return with the signed transfer
+
+The unsigned viewer now shows the gas limit, tip cap, fee cap and
+signing hash. The compiled reader recomputes both signing hashes from
+the admitted transfers. A journey can require the return signing hash
+saved at review, with the signed transaction hash still independently
+required. EthereumJS checks both hashes on both legs. The signing
+hash excludes the signature, sender and quote block. A match cannot
+establish a person's consent. See "Review both directions together"
+in the wallet README for the exact offline command.
+
+The test increased only the cap from 3000000000 to 3000000001 wei per
+gas. The estimated fee was unchanged but the reviewed digest changed
+and the reader refused the return. Supplying the signed transaction hash
+in that slot, truncated data or non-hex data also failed. An unbound
+report carries no match claim.
+
+On Linux x86-64 under Xvfb, Foafnaut 0.42.0 rendered the linked paired
+execution recordings with the independent example digest, displayed
+the return match and disclaimed consent. These are synthetic fixtures.
+No account creation, live access or submission took place.

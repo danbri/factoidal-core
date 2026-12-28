@@ -49,6 +49,8 @@ def check(args, *paths):
 
 args, _, _ = return_capture()
 page = check(args, VECTORS / "sepolia-return.jsonl")
+digest = "0x14390644d016a1fb5c87e7745b8fbb3f44ddb48c5cfa7ffedec6acbae21c51fd"
+assert digest in page and "Tip cap 1 gwei · Fee cap 3 gwei" in page
 for text in (IN, "Receipt succeeded", "Fee 0.0000525", "Recipient 0.01 test ETH",
              "Unsigned return · 0.009", "Maximum debit 0.009063", "rely on RPC"):
     assert text in page
@@ -72,7 +74,11 @@ with TemporaryDirectory() as tmp:
     for path, name in [(one, "first"), (two, "second")]:
         rows = (VECTORS / f"sepolia-{name}.jsonl").read_bytes().splitlines(keepends=True)
         path.write_bytes(b"".join(rows[:38]))
-    page = check(["--journey", IN, ALICE, BOB, "10000000000000000", OUT, "9000000000000000"], one, two)
+    trip = ["--journey", IN, ALICE, BOB, "10000000000000000", OUT, "9000000000000000"]
+    page = check(trip, one, two)
+    assert digest in page and "matches the supplied preview" not in page
+    page = check(["--linked", "--reviewed", digest, *trip], one, two)
+    assert "Return signing hash matches the supplied preview" in page and digest in page
     assert "Shared block hash and state root" in page and "Combined fees 0.000105" in page
     assert IN in page and OUT in page and "Unsigned return" not in page
     args, qs, rs = fixture()

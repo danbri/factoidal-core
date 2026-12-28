@@ -797,13 +797,30 @@ python3 scripts/test-sepolia-journey.py
 work=$(mktemp -d)
 head -n 38 vectors/sepolia-first.jsonl > "$work/in.jsonl"
 head -n 38 vectors/sepolia-second.jsonl > "$work/out.jsonl"
-python3 scripts/sepolia-review.py --journey \
+python3 scripts/sepolia-review.py --linked \
+  --reviewed 0x14390644d016a1fb5c87e7745b8fbb3f44ddb48c5cfa7ffedec6acbae21c51fd \
+  --journey \
   0x0cc7ff5716e3af61a50b83250287265ef9bb6a42c439590ad7bce8e2aab0f2b7 \
   0x9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f \
   0x7e5f4552091a69125d5dfcb7b8c2659029395bdf 10000000000000000 \
   0x32464e15162a329c94a245177576d6157448caf01adc4e682e2eb05bb08e44c8 \
   9000000000000000 "$work/in.jsonl" "$work/out.jsonl"
 ```
+
+The optional `--reviewed HASH` immediately before `--journey` takes
+the **return signing hash** recorded independently during review.
+Use the 32-byte hex digest from the terminal or the unsigned preview
+(`plan.signingHash`). Keep the signed transaction hash in its usual
+position as well. They identify different data. In this example the
+unsigned digest starts with 0x1439 and the signed return with 0x3246.
+
+Lean recomputes the signing hash from the checked return in each pair.
+A mismatch refuses the report. Only an explicit successful comparison
+adds `returnSigningHashMatched`. The digest covers the unsigned type-2
+payload including the nonce, recipient, amount and both fee caps.
+The sender is checked separately by recovery. A match cannot establish
+who authorised a payment, the quote block or freshness. Taking the
+expected digest from the completed transfer would defeat the check.
 
 Lean requires successful receipts, isolated balance deltas and account
 proofs for both legs. The return reverses the accounts, uses Bob's
@@ -876,7 +893,7 @@ independently of the captures. One pair suffices for local testing. Use
 two independent sources for the interoperability demonstration.
 
 ```sh
-node scripts/differential/sepolia-journey.mjs \
+node scripts/differential/sepolia-journey.mjs --reviewed "$RETURN_SIGNING_HASH" \
   "$IN_HASH" "$ALICE" "$BOB" "$IN_WEI" "$OUT_HASH" "$OUT_WEI" \
   incoming/1.jsonl outgoing/1.jsonl incoming/2.jsonl outgoing/2.jsonl
 ```
@@ -885,7 +902,9 @@ The harness reads each account recording once. It feeds the original
 response bytes to the compiled Lean reader, compares every request and
 requires agreement when two sources are supplied. EthereumJS 10.1.3
 decodes and reserializes both transactions, recovers their senders,
-computes the transaction hashes, intrinsic gas, effective tips and costs.
+computes both signing and transaction hashes, intrinsic gas, effective
+tips and costs. Omit the optional `--reviewed` argument and its value
+if no independent return preview exists.
 Separate integer checks compare receipt placement and success, gas, fees,
 nonces, before and after balances, return budget and intervening changes.
 A mismatch exits nonzero without publishing a report.

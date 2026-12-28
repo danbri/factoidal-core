@@ -72,6 +72,12 @@ def main (args : List String) : IO UInt32 := do
     let (requireLink, args) := match args with
       | "--linked" :: rest => (true, rest)
       | _ => (false, args)
+    let (reviewed, args) ← match args with
+      | "--reviewed" :: digest :: "--journey" :: rest => do
+        let hash ← need "invalid signing hash" (fixedData (.obj [("hash", .str digest)]) "hash" 32)
+        pure (some hash, "--journey" :: rest)
+      | "--reviewed" :: _ => refused "expected signing hash and --journey"
+      | _ => pure (none, args)
     let (journey, args) := match args with
       | "--journey" :: rest => (true, rest)
       | _ => (false, args)
@@ -111,7 +117,7 @@ def main (args : List String) : IO UInt32 := do
           replay exchange (fun _ => pure ()) mode e base (requireLink := requireLink)
     let run := match outgoing with
       | some back => Journey.inspect exchange (IO.println "{\"direction\":2}") e back
-          (if mode == Mode.rpc then Mode.accounts else mode) requireLink
+          (if mode == Mode.rpc then Mode.accounts else mode) requireLink reviewed
       | none => single
     let (first, passed) ← run 0
     if !compare then

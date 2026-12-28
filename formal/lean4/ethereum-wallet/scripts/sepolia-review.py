@@ -46,6 +46,8 @@ def transfer(r):
     page = f"""<h1>{title}</h1><p>Requested value {amount(r['amountWei'])} test ETH · Nonce {field(r,'nonce')}</p>
 <p>From <code>{field(r,'sender')}</code></p><p>To <code>{field(r,'recipient')}</code></p>
 <p>Transaction hash</p><code>{field(r,'hash')}</code>"""
+    if "signingHash" in r:
+        page += f"<p>Signing hash</p><code>{field(r,'signingHash')}</code>"
     if status in ("pending", "unknown", "unstable", "no-receipt"):
         page += "<p class=note>Later inclusion is possible. Do not resubmit automatically.</p>"
     if "observedHash" in r:
@@ -95,7 +97,10 @@ def render(record, allow_plan):
         gap = record["interveningBlocks"]
         boundary = ("Shared block hash and state root" if gap == 0 else
                     f"{int(gap)} intervening blocks · Ancestry unverified")
-        return (f"<h1>Two-way transfer</h1><p>{boundary}</p>"
+        match = ("<p>Return signing hash matches the supplied preview. "
+                 "This does not establish consent.</p>"
+                 if record.get("returnSigningHashMatched") is True else "")
+        return (f"<h1>Two-way transfer</h1>{match}<p>{boundary}</p>"
                 f"<p>Combined fees {amount(record['totalFeeWei'])} test ETH</p>"
                 f"<p>Between transfers in wei · Alice {field(record,'aliceGapWei')} · "
                 f"Bob {field(record,'bobGapWei')} · Alice nonce change {field(record,'aliceGapNonce')}</p>"
@@ -112,7 +117,9 @@ def render(record, allow_plan):
     return page + f"""<h2>Unsigned return · {amount(p['amountWei'])} test ETH</h2>
 <p>To <code>{field(p,'recipient')}</code></p>
 <p>At block {field(p,'height')} · Balance {amount(p['balanceWei'])} test ETH · Nonce {field(p,'nonce')}</p>
+<p>Gas limit {field(p,'gasLimit')} · Tip cap {amount(p['tipCapWei'], 9)} gwei · Fee cap {amount(p['feeCapWei'], 9)} gwei</p>
 <p>Estimated fee {amount(p['estimatedFeeWei'])} · Maximum debit {amount(p['maxDebitWei'])} test ETH</p>
+<p>Return signing hash</p><code>{field(p,'signingHash')}</code>
 <p>Historical preview only. No signature or submission.</p>"""
 
 

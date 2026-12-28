@@ -136,6 +136,7 @@ def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
   let receipt ← ask exchange (offset+3) (.receipt e.hash)
   let j ← need "invalid receipt response" (rpcResult (Query.receipt e.hash).limit receipt.id receipt.body)
   let start := "{\"trust\":\"rpc-only\",\"chainId\":11155111,\"hash\":\"" ++ dataHex e.hash ++
+    "\",\"signingHash\":\"" ++ dataHex (Tx.signingHash r.transaction) ++
     "\",\"sender\":\"" ++ addressHex r.sender ++ "\",\"recipient\":\"" ++ addressHex r.recipient ++
     "\",\"amountWei\":\"" ++ toString r.amount ++ "\",\"nonce\":\"" ++ toString r.nonce ++ "\""
   if let .null := j then

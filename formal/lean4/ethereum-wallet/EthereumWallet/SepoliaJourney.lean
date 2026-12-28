@@ -54,12 +54,17 @@ private def delta (old current : Nat) : String :=
   toString ((Int.ofNat current) - (Int.ofNat old))
 
 def inspect (exchange : Exchange) (next : IO Unit) (incoming outgoing : Expected)
-    (mode : Mode) (requireLink : Bool) (offset : UInt64) : IO (String × Bool) := do
+    (mode : Mode) (requireLink : Bool) (reviewed : Option ByteArray)
+    (offset : UInt64) : IO (String × Bool) := do
   if mode == .rpc then throw (IO.userError "account proofs required")
   let (received, a) ← readLeg exchange incoming offset mode requireLink
   next
   let (returned, b) ← readLeg exchange outgoing offset mode requireLink
   unless linked a b do throw (IO.userError "unlinked transfers")
+  -- A match binds the unsigned fields, not consent or the quote block.
+  if let some expected := reviewed then
+    unless expected.data == (Tx.signingHash b.request.transaction).data do
+      throw (IO.userError "return signing hash differs from review")
   let gap := b.pins.parent.number - a.pins.block.number
   if gap == 0 then
     unless b.parent.parent.data == a.pins.parent.hash.data &&
@@ -74,7 +79,8 @@ def inspect (exchange : Exchange) (next : IO Unit) (incoming outgoing : Expected
   let spent := b.before.recipient.nonce - a.after.sender.nonce
   let fees := price a.pins a.request * a.request.transaction.gasLimit +
     price b.pins b.request * b.request.transaction.gasLimit
-  return ("{\"trust\":\"supplied-state-roots\",\"received\":" ++ received ++
+  let checked := if reviewed.isSome then "\"returnSigningHashMatched\":true," else ""
+  return ("{\"trust\":\"supplied-state-roots\"," ++ checked ++ "\"received\":" ++ received ++
     ",\"returned\":" ++ returned ++ ",\"interveningBlocks\":" ++ toString gap ++
     ",\"aliceGapWei\":\"" ++ alice ++ "\",\"bobGapWei\":\"" ++ bob ++
     "\",\"aliceGapNonce\":\"" ++ toString spent ++ "\",\"totalFeeWei\":\"" ++

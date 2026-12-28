@@ -5,7 +5,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from sepolia_fixtures import ALICE, BOB, FEE, IN, OUT, pin, witnesses
+from sepolia_fixtures import ALICE, BOB, FEE, IN, OUT, VECTORS, pin, witnesses
 
 HOST = Path(__file__).with_name("sepolia-capture.py")
 ARGS = ["--journey", IN, ALICE, BOB, "10000000000000000", OUT, "9000000000000000"]
@@ -78,3 +78,22 @@ for index, value in [(1, OUT), (2, BOB), (5, IN), (6, "9000000000000001")]:
     fields[index] = value
     check(1, "", args=fields)
 print("PASS: both directions, paired agreement, height gap, disagreement and 14 refusals")
+
+
+def preview(cap):
+    cmd = [sys.executable, HOST, "--linked", "--return", ARGS[-1], "1000000000",
+           str(cap), *ARGS[1:5], VECTORS / "sepolia-return.jsonl"]
+    return json.loads(subprocess.check_output(cmd, timeout=30))["plan"]
+
+
+original = preview(3_000_000_000)
+changed = preview(3_000_000_001)
+assert original["estimatedFeeWei"] == changed["estimatedFeeWei"]
+assert original["signingHash"] != changed["signingHash"]
+assert "returnSigningHashMatched" not in journey
+assert journey["returned"]["signingHash"] == original["signingHash"]
+bound = check(0, "", "", args=["--reviewed", original["signingHash"], *ARGS])
+assert bound["agree"] and bound["first"]["returnSigningHashMatched"]
+for bad in (changed["signingHash"], OUT, original["signingHash"][:-1], "0x" + "gg"*32):
+    check(1, "", args=["--reviewed", bad, *ARGS])
+print("PASS: matched reviewed return and refused altered fee cap, transaction hash and malformed digests")

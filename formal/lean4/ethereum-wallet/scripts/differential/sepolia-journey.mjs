@@ -1,6 +1,7 @@
 // Offline test oracle only. Neither the wallet nor its hosts import this file.
 // Arguments are the six expected --journey fields followed by one or two
-// pairs of account captures. No network, signing, secrets or file output.
+// pairs of account captures. Optional prefix --reviewed RETURN_SIGNING_HASH.
+// No network, signing, secrets or file output.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -54,7 +55,7 @@ function split(bytes) {
   })
 }
 
-function lean(fields, sources) {
+function lean(fields, sources, reviewed) {
   const expected = [], frames = []
   for (const [i, leg] of sources.entries()) {
     if (i > 0) expected.push(i === 2 ? '{"capture":2}' : '{"direction":2}')
@@ -66,6 +67,7 @@ function lean(fields, sources) {
     }
   }
   const mode = sources.length === 4 ? ['--journey', '--compare'] : ['--journey']
+  if (reviewed !== undefined) mode.unshift('--reviewed', reviewed)
   const p = spawnSync(binary, [...mode, ...fields], { input: Buffer.concat(frames), timeout: 40000 })
   equal(p.status, 0)
   const lines = p.stdout.toString('utf8').split('\n')
@@ -142,6 +144,7 @@ function inspect(rows, offset, expectedHash, from, to, value) {
   equal(BigInt(block.recipientWei) - BigInt(parent.recipientWei), tx.value)
   assert(BigInt(parent.senderWei) >= tx.value + tx.gasLimit * tx.maxFeePerGas)
   return { hash, sender, recipient, amountWei: String(tx.value), nonce: String(tx.nonce),
+    signingHash: bytesToHex(tx.getHashedMessageToSign()),
     chainId: 11155111, index, success: true, gasUsed: Number(tx.gasLimit),
     senderResidualWei: String(BigInt(block.senderWei) - BigInt(parent.senderWei) + tx.value + fee),
     recipientResidualWei: String(BigInt(block.recipientWei) - BigInt(parent.recipientWei) - tx.value),
@@ -161,14 +164,16 @@ function compareLeg(oracle, checked) {
   }
 }
 
-function verify(fields, buffers) {
+function verify(fields, buffers, reviewed) {
   const sources = buffers.map(split)
-  const report = lean(fields, sources)
+  const report = lean(fields, sources, reviewed)
+  equal(report.returnSigningHashMatched, reviewed === undefined ? undefined : true)
   const [inHash, alice, bob, inWei, outHash, outWei] = fields.map(s => s.toLowerCase())
   for (let i = 0; i < sources.length; i += 2) {
     const offset = i === 0 ? 0 : 100
     const a = inspect(sources[i], offset, inHash, alice, bob, inWei)
     const b = inspect(sources[i + 1], offset, outHash, bob, alice, outWei)
+    if (reviewed !== undefined) equal(b.signingHash, data(reviewed, 32))
     compareLeg(a, report.received)
     compareLeg(b, report.returned)
     equal(a.block.recipientNonce, b.nonce)
@@ -194,12 +199,15 @@ function selfTest() {
   })
   const copy = pair.map(bytes => Buffer.from(bytes.toString().replace(/"id":(\d+),/g,
     (_, n) => '"id":' + (Number(n) + 100) + ',')))
-  const result = verify(fields, [...pair, ...copy])
+  const digest = '0x14390644d016a1fb5c87e7745b8fbb3f44ddb48c5cfa7ffedec6acbae21c51fd'
+  const result = verify(fields, [...pair, ...copy], digest)
+  equal(result.report.returned.signingHash, digest)
+  assert.throws(() => verify(fields, pair, fields[4]))
   equal(result.report.totalFeeWei, '105000000000000')
   const rows = split(pair[0])
   const original = inspect(rows, 0, ...fields.slice(0, 4))
   // Exercise the comparator independently of Lean's refusal paths.
-  for (const key of ['hash', 'sender', 'recipient', 'amountWei', 'nonce', 'success',
+  for (const key of ['hash', 'signingHash', 'sender', 'recipient', 'amountWei', 'nonce', 'success',
     'gasUsed', 'effectiveGasPriceWei', 'feeWei', 'index', 'senderResidualWei',
     'recipientResidualWei', 'nonceMatches', 'parentCoversMaxDebit', 'balancesAgree']) {
     assert.throws(() => compareLeg(original, { ...result.report.received, [key]: null }))
@@ -223,7 +231,7 @@ function selfTest() {
     assert.throws(() => inspect(changed, 0, ...fields.slice(0, 4)))
   }
   assert.throws(() => verify(fields, [...pair, ...pair]))
-  return { ...result, synthetic: true, controls: 22 }
+  return { ...result, synthetic: true, controls: 24 }
 }
 
 try {
@@ -231,8 +239,13 @@ try {
   if (args.length === 1 && args[0] === '--self-test') {
     console.log(JSON.stringify(selfTest()))
   } else {
+    let reviewed
+    if (args[0] === '--reviewed') {
+      reviewed = data(args[1], 32)
+      args.splice(0, 2)
+    }
     assert(args.length === 8 || args.length === 10)
-    console.log(JSON.stringify(verify(args.slice(0, 6), args.slice(6).map(capture))))
+    console.log(JSON.stringify(verify(args.slice(0, 6), args.slice(6).map(capture), reviewed)))
   }
 } catch {
   console.error('Sepolia comparison refused. Check expected fields, recordings and Lean reader.')
