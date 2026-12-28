@@ -31,7 +31,7 @@ def main (args : List String) : IO UInt32 := do
       IO.eprintln "Session fixture failure"
       return 1
     if EthereumWallet.Sepolia.NativeFixture.checks then
-      IO.println "HACL* Sepolia fixtures passed in both directions, including linked execution, session, simulated submission and refusal checks"
+      IO.println "HACL* Sepolia fixtures passed in both directions, including linked execution, session, renewed consent, simulated submission and refusal checks"
       return 0
     IO.eprintln "HACL* Sepolia fixture failure"
     return 1

@@ -61,21 +61,56 @@ private def acceptable (address : Nat) (p : Plan) : Bool :=
     p.account.baseFee ≤ p.request.cap && p.block.hash.size == 32 && p.root.size == 32 &&
     p.request.sender ≥ 65536 && p.request.recipient ≥ 65536 && valid p.request
 
-/-- No handle escapes. The host sees a public address, then a public
-plan. There is one straight-line attempt and no retry after consent.
-Fresh observations are requested only after the exact review succeeds. -/
+/-- A new review is possible only for a later head and the same debit,
+account and balance. It does not confer permission to act. -/
+def renewable (p q : Plan) : Bool :=
+  decide (p.request = q.request ∧ p.account.balance = q.account.balance ∧
+    p.block.height < q.block.height ∧ p.block.hash.data ≠ q.block.hash.data ∧
+    (p.block.height + 1 = q.block.height → q.block.parent.data = p.block.hash.data)) &&
+    acceptable p.request.sender q
+
+theorem renewable_bound {p q} (h : renewable p q = true) :
+    p.request = q.request ∧ p.account.balance = q.account.balance ∧
+    p.block.height < q.block.height := by
+  unfold renewable at h
+  obtain ⟨r, bal, height, _⟩ := of_decide_eq_true (Bool.and_eq_true_iff.mp h).1
+  exact ⟨r, bal, height⟩
+
+private inductive Review where
+  | declined
+  | stale
+  | approved (reviewed fresh : Plan)
+
+/-- No action before a stable review. At most three decisions per stage.
+A changed head consumes the decision. A refused read ends the session. -/
+private def review (confirm : Plan → IO Bool) (refresh : Plan → IO (Option Plan)) :
+    Nat → Plan → IO Review
+  | 0, _ => pure .stale
+  | fuel+1, p => do
+    unless ← confirm p do return .declined
+    let some q ← refresh p | return .stale
+    if unchanged p q then return .approved p q
+    unless renewable p q do return .stale
+    review confirm refresh fuel q
+
+private structure Ready where
+  plan : Plan
+  signed : TxSign.Signed
+  refresh : IO (Option Plan)
+
+/-- Only a public quote reader survives signing. The key stays local. -/
 private def once (create : IO Bool) (draw : IO ByteArray)
     (preparePlan : Nat → IO (Option (Plan × IO (Option Plan))))
-    (confirm : Plan → IO Bool) : IO (Option (Plan × TxSign.Signed)) := do
+    (confirm : Plan → IO Bool) : IO (Option Ready) := do
   try
     unless ← create do return none
     let some key ← sample draw 4 | return none
     let some address := Native.addressOf key | return none
     let some (reviewed, refresh) ← preparePlan address | return none
     unless acceptable address reviewed do return none
-    unless ← confirm reviewed do return none
-    let some fresh ← refresh | return none
-    return (finish key reviewed fresh (some reviewed.request)).map (fresh, ·)
+    let .approved stable fresh ← review confirm (fun _ => refresh) 3 reviewed | return none
+    let some signed := finish key stable fresh (some stable.request) | return none
+    return some ⟨stable, signed, refresh⟩
   catch _ =>
     -- Neither exception text nor partial inputs belong in a host log.
     return none
@@ -96,6 +131,13 @@ private def creation : IO Bool := do
     "Create one disposable test account? No backup. Closing loses access. Never use real funds.")
     "CREATE SEPOLIA TEST ACCOUNT"
 
+private def challenge (action : String) (p : Plan) (digest : String) : String :=
+  action ++ " SEPOLIA " ++ (digest.takeEnd 8).toString ++ " " ++ toString p.block.height
+
+private def quoteNotice (p : Plan) : String :=
+  "\nRPC-supplied block " ++ toString p.block.height ++ " " ++ dataHex p.block.hash ++
+  "\nA later block requires a new decision. Check the fee each time."
+
 private def confirmation (p : Plan) : IO Bool := do
   let r := p.request
   let digest := dataHex (Tx.signingHash r.transaction)
@@ -106,12 +148,12 @@ private def confirmation (p : Plan) : IO Bool := do
     "\nEstimated fee in wei " ++ toString (estimatedFee p.account r) ++
     "\nMaximum debit in wei " ++ toString r.maxDebit ++
     "\nBalance in wei " ++ toString p.account.balance ++
-    "\nRPC-supplied block " ++ dataHex p.block.hash ++ "\nSigning hash " ++ digest)
-    ("SIGN SEPOLIA " ++ (digest.takeEnd 8).toString)
+    quoteNotice p ++ "\nSigning hash " ++ digest)
+    (challenge "SIGN" p digest)
 
 private def captured (create : IO Bool) (draw : IO ByteArray) (confirm : Plan → IO Bool)
     (exchange : Exchange) (input : Nat → IO (Option (Expected × Terms))) :
-    IO (Option (Plan × TxSign.Signed)) :=
+    IO (Option Ready) :=
   once create draw (fun address => do
     let some (e, terms) ← input address | return none
     unless e.recipient == address do return none
@@ -145,23 +187,33 @@ theorem ack_bound {hash body} (h : acknowledges hash body = true) :
   obtain ⟨length, _, matchesHash⟩ := of_decide_eq_true h
   exact ⟨length, matchesHash⟩
 
-private def current (exchange : Exchange) (p : Plan) : IO Bool := do
-  unless scalar (← fetch exchange 129 .chain) == some chainId do return false
+private def current (exchange : Exchange) (refresh : IO (Option Plan)) (p : Plan) :
+    IO (Option Plan) := do
+  unless scalar (← fetch exchange 129 .chain) == some chainId do return none
   unless scalar (← fetch exchange 130 (.pendingNonce p.request.sender)) == some p.request.nonce do
-    return false
+    return none
   let j ← fetch exchange 131 .latest
-  let some b := readBlock p.block.hash j | return false
-  let some root := fixedData j "stateRoot" 32 | return false
-  return b.height == p.block.height && b.parent.data == p.block.parent.data &&
-    b.baseFee == p.block.baseFee && root.data == p.root.data
+  let some hash := fixedData j "hash" 32 | return none
+  let some b := readBlock hash j | return none
+  let some root := fixedData j "stateRoot" 32 | return none
+  let observed := {p with block := b, root, account := {p.account with baseFee := b.baseFee}}
+  if unchanged p observed then return some observed
+  unless renewable p observed do return none
+  -- Recheck the incoming pin and both account proofs before a new prompt.
+  let some full ← refresh | return none
+  unless unchanged observed full do return none
+  return some full
 
 /-- Called only with the result of finish. No retry, even on transport failure.
 The host must disable redirects, retries and request logging. -/
 private def attempt (exchange : Exchange) (confirm : Plan → ByteArray → IO Bool)
-    (p : Plan) (s : TxSign.Signed) : IO Outcome := do
+    (ready : Ready) : IO Outcome := do
+  let s := ready.signed
   try
-    unless ← confirm p s.hash do return .declined
-    unless ← current exchange p do return .stale
+    match ← review (fun p => confirm p s.hash) (current exchange ready.refresh) 3 ready.plan with
+    | .declined => return .declined
+    | .stale => return .stale
+    | .approved p _ => unless p.request == ready.plan.request do return .stale
   catch _ => return .stale
   let message := "{\"jsonrpc\":\"2.0\",\"id\":132,\"method\":\"eth_sendRawTransaction\"," ++
     "\"params\":[\"" ++ dataHex s.raw ++ "\"]}"
@@ -175,16 +227,18 @@ private def submission (p : Plan) (hash : ByteArray) : IO Bool := do
   prompt ("Broadcast once on Sepolia 11155111? This cannot be undone.\nFrom " ++
     addressHex r.sender ++ "\nTo " ++ addressHex r.recipient ++
     "\nValue in wei " ++ toString r.amount ++ "   Nonce " ++ toString r.nonce ++
-    "\nMaximum debit in wei " ++ toString r.maxDebit ++ "\nTransaction hash " ++ dataHex hash)
-    ("SUBMIT SEPOLIA " ++ ((dataHex hash).takeEnd 8).toString)
+    "\nEstimated fee in wei " ++ toString (estimatedFee p.account r) ++
+    "\nMaximum debit in wei " ++ toString r.maxDebit ++
+    quoteNotice p ++ "\nTransaction hash " ++ dataHex hash)
+    (challenge "SUBMIT" p (dataHex hash))
 
 /-- Future native host integration only. No CLI or browser entry.
 The operator supplies the expected credit and terms. The exchange must
 use one pinned provider. Never expose the envelope to page code. -/
 def interactive (exchange : Exchange) (input : Nat → IO (Option (Expected × Terms))) :
     IO (Option (ByteArray × Outcome)) := do
-  let some (p, signed) ← captured creation kernelDraw confirmation exchange input | return none
-  return some (signed.hash, ← attempt exchange submission p signed)
+  let some ready ← captured creation kernelDraw confirmation exchange input | return none
+  return some (ready.signed.hash, ← attempt exchange submission ready)
 
 private def checkAttempt (p : Plan) (signed : TxSign.Signed) (raw : ByteArray) : IO Bool := do
   let rows := (include_str "../vectors/sepolia-return.jsonl").splitOn "\n"
@@ -226,7 +280,7 @@ private def checkAttempt (p : Plan) (signed : TxSign.Signed) (raw : ByteArray) :
     let consent := fun q h => do
       approved.set (unchanged p q && dataHex h == hash && change != "cancel")
       approved.get
-    unless (← attempt exchange consent p signed) == outcome && (← calls.get) == count do
+    unless (← attempt exchange consent ⟨p, signed, pure none⟩) == outcome && (← calls.get) == count do
       return false
   for bad in ["", "{}", reply.replace hash (dataHex (K256.natTo32 1)),
     reply.replace hash (dataHex (K256.natTo32 0)), reply.replace "132," "131,",
@@ -242,11 +296,71 @@ private def fixtureDraw (items : IO.Ref (List ByteArray)) : IO ByteArray := do
   items.set tail
   return head
 
+private def advanceHeader (p : Plan) (line : String) : String :=
+  let later := dataHex ⟨Array.replicate 32 17⟩
+  let a := line.replace (dataHex p.block.hash) later
+  let b := a.replace (dataHex p.block.parent) (dataHex p.block.hash)
+  (b.replace "\"number\":\"0x10\"" "\"number\":\"0x11\"").replace "0x59682f00" "0x5f5e1000"
+
+/-- Hold the signature fixed while the estimated fee changes. The new
+quote must be checked and explicitly approved before the only dispatch. -/
+private def checkRenewal (p q : Plan) (s : TxSign.Signed) : IO Bool := do
+  unless renewable p q && estimatedFee q.account q.request == 54600000000000 &&
+      challenge "SIGN" p (dataHex s.signingHash) != challenge "SIGN" q (dataHex s.signingHash) do
+    return false
+  let rows := (include_str "../vectors/sepolia-return.jsonl").splitOn "\n"
+  let some block := rows[55]? | return false
+  let later := advanceHeader p (block.replace "\"id\":28," "\"id\":131,")
+  let cases : List (String × Outcome × Nat × Nat) := [
+    ("accept", .acknowledged, 2, 7), ("cancel", .declined, 2, 3),
+    ("missing", .stale, 1, 3), ("different", .stale, 1, 3)]
+  for (change, outcome, prompts, requests) in cases do
+    let calls ← IO.mkRef 0
+    let approvals ← IO.mkRef 0
+    let proofs ← IO.mkRef 0
+    let refresh := do
+      proofs.modify (· + 1)
+      return if change == "missing" then none else some (if change == "different" then p else q)
+    let confirm := fun (plan : Plan) (hash : ByteArray) => do
+      approvals.modify (· + 1)
+      unless hash.data == s.hash.data do return false
+      if (← approvals.get) == 1 then return unchanged p plan
+      return (← proofs.get) == 1 && unchanged q plan && change != "cancel"
+    let exchange : Exchange := fun request _ => do
+      calls.modify (· + 1)
+      match ← calls.get with
+      | 1 | 4 => return "{\"jsonrpc\":\"2.0\",\"id\":129,\"result\":\"0xaa36a7\"}"
+      | 2 | 5 => return "{\"jsonrpc\":\"2.0\",\"id\":130,\"result\":\"0x0\"}"
+      | 3 | 6 => return later
+      | 7 =>
+        unless (← approvals.get) == 2 && request.contains (dataHex s.raw) do return ""
+        return "{\"jsonrpc\":\"2.0\",\"id\":132,\"result\":\"" ++ dataHex s.hash ++ "\"}"
+      | _ => return ""
+    unless (← attempt exchange confirm ⟨p, s, refresh⟩) == outcome &&
+        (← calls.get) == requests && (← approvals.get) == prompts && (← proofs.get) == 1 do
+      return false
+  let count ← IO.mkRef 0
+  let roll := fun (plan : Plan) => do
+    count.modify (· + 1)
+    let b := plan.block
+    let hash : ByteArray := ⟨Array.replicate 32 (b.height + 1).toUInt8⟩
+    return some {plan with block := {b with height := b.height + 1, parent := b.hash, hash}}
+  let .stale ← review (fun _ => pure true) roll 3 p | return false
+  unless (← count.get) == 3 do return false
+  for rejected in [
+    {q with block := {q.block with height := p.block.height}},
+    {q with block := {q.block with parent := p.block.parent}},
+    {q with request := {q.request with amount := q.request.amount - 1}},
+    {q with account := {q.account with balance := q.account.balance + 1}}] do
+    if renewable p rejected then return false
+  return true
+
 private def fixtureCapture (p : Plan) (expected : Expected) (change : String)
-    (answers : IO.Ref Nat) : IO (Option (Plan × TxSign.Signed)) := do
+    (answers : IO.Ref Nat) : IO (Option Ready) := do
   let original := ((include_str "../vectors/sepolia-return.jsonl").splitOn "\n").take 56
   -- Recheck chain at 119 and collect a second quote at IDs 120 through 128.
-  let mut rows := original
+  let moving := change == "advance" || change == "decline"
+  let mut extra := []
   for id in [19:29] do
     let src := if id == 19 then 1 else id
     for i in [0:2] do
@@ -256,7 +370,10 @@ private def fixtureCapture (p : Plan) (expected : Expected) (change : String)
       let row := if change == "chain" && id == 19 && i == 1 then next.replace "0xaa36a7" "0x1"
         else if change == "pending" && id == 27 && i == 1 then next.replace "\"0x0\"" "\"0x1\""
         else next
-      rows := rows ++ [row]
+      let moved := if moving && ((i == 0 && id ≥ 22 && id ≤ 26) ||
+          (i == 1 && (id == 21 || id == 28))) then advanceHeader p row else row
+      extra := extra ++ [moved]
+  let rows := original ++ extra ++ (if change == "advance" then extra else [])
   let data ← IO.mkRef rows
   let exchange : Exchange := fun request limit => do
     let q :: r :: tail ← data.get | throw (IO.userError "short fixture")
@@ -268,7 +385,8 @@ private def fixtureCapture (p : Plan) (expected : Expected) (change : String)
     return some (expected, Terms.mk p.request.amount p.request.tip p.request.cap)
   let confirm := fun plan => do
     answers.modify (· + 1)
-    return unchanged p plan && change != "cancel"
+    if (← answers.get) == 1 then return unchanged p plan && change != "cancel"
+    return change == "advance" && renewable p plan
   let draws ← IO.mkRef [K256.natTo32 0, K256.natTo32 K256.n, K256.natTo32 1]
   let result ← captured (pure true) (fixtureDraw draws) confirm exchange input
   if result.isSome && !(← data.get).isEmpty then throw (IO.userError "unused evidence")
@@ -278,9 +396,16 @@ private def fixtureCapture (p : Plan) (expected : Expected) (change : String)
 entry. Check rejection before any secret operation, and before refresh. -/
 def checkFixtures (plan : Plan) (expected : Expected) (raw : ByteArray) : IO Bool := do
   let answers ← IO.mkRef 0
-  let some (p, signed) ← fixtureCapture plan expected "" answers | return false
+  let some ⟨p, signed, _⟩ ← fixtureCapture plan expected "" answers | return false
   unless signed.raw.data == raw.data && (← answers.get) == 1 do return false
   unless unchanged plan p && (← checkAttempt p signed raw) do return false
+  answers.set 0
+  let some advanced ← fixtureCapture plan expected "advance" answers | return false
+  unless (← answers.get) == 2 && advanced.signed.raw.data == raw.data &&
+      (← checkRenewal plan advanced.plan signed) do return false
+  answers.set 0
+  unless (← fixtureCapture plan expected "decline" answers).isNone && (← answers.get) == 2 do
+    return false
   for change in ["cancel", "chain", "pending"] do
     answers.set 0
     let result ← fixtureCapture plan expected change answers
@@ -317,6 +442,7 @@ def checkFixtures (plan : Plan) (expected : Expected) (raw : ByteArray) : IO Boo
     unless (finish key plan stale (some plan.request)).isNone do return false
   return (finish key plan plan none).isNone
 
+#print axioms renewable_bound
 #print axioms ack_bound
 #print axioms finish_bound
 end EthereumWallet.Sepolia.Session

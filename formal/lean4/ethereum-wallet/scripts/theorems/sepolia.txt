@@ -20,3 +20,4 @@ EthereumWallet.Sepolia.Replay.ReturnPlan.bounded_return
 EthereumWallet.Sepolia.Session.finish_bound
 EthereumWallet.Sepolia.Session.ack_bound
 EthereumWallet.Sepolia.Replay.Journey.linked_budget
+EthereumWallet.Sepolia.Session.renewable_bound

@@ -643,3 +643,29 @@ native screen and smoke probes, Brave oracle, 173 axiom reports, source
 and binary checksums, secret-type gate, hygiene and traversal audit.
 The tracked checkout was unchanged on completion. The wallet README
 gives the command and evidence layout. These are local offline results.
+
+### Renewed review when a block arrives
+
+The initial same-block rule could terminate the disposable session while
+a human read the prompt. The revised native library keeps the account
+during at most three reviews per stage. Only a strictly later block can
+trigger another review. A prior approval cannot authorize the new quote.
+The confirmation text now includes the height. Signing and submission
+remain separate, with one signature and at most one dispatch. There is
+still no operator entry in the browser or the CLI.
+
+On the synthetic height 16 to 17 transition the estimated fee rose from
+52500000000000 to 54600000000000 wei. The second signing decision was
+required and the resulting bytes matched the public vector. The simulated
+submission test counted two decisions and one dispatch, with no dispatch
+on refusal or inconsistent refresh. Tests also exhausted the decision
+limit and checked altered amounts, balances, heights and parent links.
+Session.renewable_bound uses propext and Quot.sound to bind amount and
+other request fields, balance and forward progress. This does not prove
+the operator's intent, RPC freshness or chain ancestry.
+
+The local 183-job build, 174 axiom reports, native fixture and HTTP
+checks, four runtime audits, hygiene and secret-type checks passed.
+Traversal found no rows, cycles or unresolved csimp entries across 96
+generated C files. No wallet creation or provider contact occurred.
+Real approval timing and the single-use session lifetime remain untested.

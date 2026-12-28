@@ -429,18 +429,32 @@ The library separates creation, signing and submission approval.
 3. Display the transfer, network, balance, maximum debit, block and signing
    hash in the trusted terminal. Signing requires a second explicit choice.
    Then recheck chain ID at request 119 and repeat quote requests 120–128.
-   Any change to the request, account, block projection or root aborts.
-   There is only one signing attempt per session.
+   Sign only when the reviewed and refreshed quotes match exactly.
+   A later block can trigger a new review as described below. There
+   is only one signing attempt per session.
 4. The session keeps the signed envelope inside the native path. Show
    the locally computed transaction hash and transfer details. Require
    separate terminal consent to broadcast. On refusal, make no more RPC
    requests. Otherwise check chain, pending nonce and latest header at
-   IDs 129–131. A changed block or failed read ends the attempt. This
-   deliberately short review window can expire during human input.
+   IDs 129–131. A later head requires the full quote checks again
+   before offering a new submission decision. Keep the signature fixed.
 5. Only then hand one eth_sendRawTransaction message to the host at ID
    132. The host must use one pinned provider with retries, redirects
    and logging disabled. Anyone with the envelope can relay it. There
    is no network adapter for this operation in the demo or replay CLI.
+
+Each stage allows at most three decisions. If the head advances, the old
+approval expires. A new review requires the same exact transfer, nonce,
+account balance and fee caps, valid account proofs and a base fee within
+the cap. A direct successor must reference the prior block. The prompts
+show the estimate, maximum debit, block height and hash. The typed answer
+includes the action, network name, digest suffix and block height. The
+suffix is a confirmation aid, not authentication. An unchanged quote must
+still pass a fresh check after consent. A cancellation, failed check,
+same-height fork, backward movement or exhausted review limit aborts.
+The same read IDs are reused serially. The host must pair each response
+with its own request and never cache these reads. A slow operator or
+provider can still exhaust this window. Larger gaps do not prove ancestry.
 
 A matching reply means **acknowledged**. It establishes neither inclusion
 nor finality. After dispatch any exception, provider error, missing reply,
