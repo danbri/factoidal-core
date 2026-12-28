@@ -6,6 +6,12 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+# Fail before exercising the form if an older screen binary is installed.
+binary = Path(__file__).resolve().parents[1] / ".lake/build/bin/sepolia-screen"
+probe = subprocess.run([binary, "--check-fixtures"], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, timeout=30, check=True)
+assert b"HACL* Sepolia fixtures passed" in probe.stdout
+
 server = subprocess.Popen([sys.executable, str(Path(__file__).with_name("sepolia-screen.py"))],
                           stdout=subprocess.PIPE, text=True)
 try:

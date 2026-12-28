@@ -129,6 +129,7 @@ No check is waived.
 
 Based on 1dd0db1d5e4d0cf2fd37e1e276f93d7d8cc6828f. From formal/lean4 run
 
+    lake build walletK256
     lake -d ethereum-wallet build EthereumWallet eth-wallet-sign sepolia-smoke sepolia-screen > /tmp/build1722.log 2>&1
     python3 ethereum-wallet/scripts/check-axioms.py /tmp/build1722.log
     (cd ethereum-wallet && python3 scripts/check-runtime.py sepolia-screen sepolia-smoke eth-wallet-sign)
@@ -180,3 +181,52 @@ Live use still needs an isolated key boundary and trusted confirmation.
   a 0.009 test ETH return, 0.0000525 fee and the expected remaining
   balance and nonce. All blocks and receipts are simulated. No Brave
   run, public transaction or finality evidence is claimed.
+
+## Native signing checkpoint
+
+Following f9115dab771a5529431ad0dcd4ba50ef19d51f30, the screen signs
+the same fixed example through K256Native. From formal/lean4 use the
+form build commands above, then
+
+    ethereum-wallet/.lake/build/bin/sepolia-screen --check-fixtures
+    (cd ethereum-wallet && python3 scripts/check-runtime.py sepolia-screen sepolia-smoke eth-wallet-sign)
+    python3 ethereum-wallet/scripts/test-sepolia-screen.py
+
+The separate pure test signer remains in sepolia-smoke. The screen has
+no fallback on a native refusal. Native.signApproved takes an opaque
+K256.SecretKey, checks the reviewed request against the account and
+the key's Ethereum address, signs through HACL*, checks the signature
+and uses the wallet's checkedRaw and admission recovery before returning
+a signed envelope. Only public fixture data crosses the test boundary.
+The native test uses two published keys, compares both envelopes and
+hashes with EthereumJS and tests cancellation, changed consent, changed
+request, wrong key, wrong chain, wrong nonce, insufficient balance and
+an edit to the fixed return.
+
+The existing host binding is blob b681e9d010b950aab4b8d9c8db752eab5fe7609c,
+the C shim is e3184cefd4241f6556a0fd850aa4b798fb03c0d3 and third_party/hacl
+is tree fd1c7e22d14a01cfda2d7b98dc328fcf929d085e. The new walletK256
+target archives the 12 existing object jobs needed by that shim. No
+additional native library is linked by default. With its archive removed,
+the library and pure executables built while sepolia-screen correctly
+failed on walletHacl. Restoring it restored the build.
+
+Linux x86-64, GCC 14.2.0 and Lean 4.33.1. Both native transfer directions,
+HTTP controls and the Foafnaut 0.42.0 pointer sequence above passed.
+The screen grew from 6,992,200 to 7,272,736 bytes. The browser executable
+is unchanged. The native fixture check took 1.84 s, the pure smoke
+1.19 s in single runs with different checks. All three runtime audits
+passed. The wallet C traversal audit found zero rows, cycles or unresolved
+csimp entries in 84 files. All 159 wallet axiom reports passed.
+Native.signApproved_requires_approval uses propext and Quot.sound. It
+proves necessary approval, chain, address, nonce and balance conditions.
+It assumes no correctness result for the foreign calls.
+
+Vendored SHA-256 checks, the secret-type gate (2,712 Lean files) and
+its self-test passed. The plain C correctness run passed. The full
+l4k256-probe build was interrupted during an unrelated dependency.
+Linking its two compiled Lean objects against libwalletK256.a with
+leanc passed all 13 existing probe cases. This is a focused link test.
+Valgrind, full integration and live wallet acceptance remain outstanding.
+There is still no secret generation, storage, secure heap erasure,
+trusted confirmation surface or transaction submission in this demo.

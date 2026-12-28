@@ -1,7 +1,7 @@
 # Ethereum wallet (Lean 4)
 
-Building, signing and encoding Ethereum transactions, key handling and ABI
-encoding, in repository-owned pure Lean 4. It is a stand-alone Lake package,
+Repository-owned Lean 4 transaction and ABI encoding, a pure test signer
+and a native HACL* signing interface. It is a stand-alone Lake package,
 like `../evm-cleanroom` and `../ethereum-consensus`.
 
 Goal and constraints: [issue 725](https://github.com/danbri/factoidal-core/issues/725)
@@ -10,12 +10,40 @@ Goal and constraints: [issue 725](https://github.com/danbri/factoidal-core/issue
 | Area | Modules |
 |---|---|
 | Transactions and signing | `EthereumWallet/Tx*`, `EthereumWallet/Sign*` |
-| Keys (BIP-39, BIP-32, keystore) | `EthereumWallet/Keys*` |
+| Native Sepolia signing (opaque key, no keystore) | `EthereumWallet/SepoliaNative.lean`, `../L4Factoidal/Crypto/K256Native.lean` |
 | ABI, EIP-712, contract calls | `EthereumWallet/Abi*`, `EthereumWallet/Eip712*`, `EthereumWallet/Calls*` |
 
-No network code here: RPC goes through the shared host network path
-([issue 1176](https://github.com/danbri/factoidal-core/issues/1176)) when it lands.
-Nothing in this package sends a transaction to a public network.
+Nothing in this package submits transactions to a public network.
+
+## Offline Foafnaut demo (#1722)
+
+From `formal/lean4` with the pinned toolchain on Linux x86-64, run
+
+```sh
+lake build walletK256
+lake -d ethereum-wallet build EthereumWallet sepolia-screen sepolia-smoke
+ethereum-wallet/.lake/build/bin/sepolia-smoke
+ethereum-wallet/.lake/build/bin/sepolia-screen --check-fixtures
+python3 ethereum-wallet/scripts/test-sepolia-screen.py
+python3 ethereum-wallet/scripts/sepolia-screen.py
+```
+
+Open the printed loopback URL in Foafnaut. Review, cancel or confirm the
+example return. The program uses **public fixtures only**. Never fund these
+addresses. The browser receives rendered HTML with no key input and no signed
+envelope. Edited values can only be previewed.
+
+The screen calls the existing K256Native HACL* binding for the public test
+key. Lean checks consent, signs the reviewed payload through this binding,
+verifies the signature, encodes the transaction and recovers the sender
+before checking the synthetic receipt. The separate sepolia-smoke executable
+keeps the pure signer as an independent test. Build the parent archive before
+the screen each time to pick up native changes. The ordinary wallet library
+and pure signing tests do not need the archive.
+
+This is a local test page. Live key storage, secure erasure, trusted browser
+confirmation, broadcast and chain authentication remain open. See the
+[worknote](../../../docs/20261228-ethereum-sepolia-wallet.md) for evidence.
 
 ## ABI, EIP-712 and contract calls
 
@@ -53,7 +81,7 @@ Design note and the list of warnings:
 | `SignTests.lean` | build-time `#guard` tests |
 | `SignMain.lean` | the `eth-wallet-sign` tool: sign JSON with a test key, vector suites, timing |
 
-Signing is **not constant-time**; callers pass `Risk.Accepted .variableTimeSigning`.
+The pure test signer is **variable-time**; callers pass `Risk.Accepted .variableTimeSigning`.
 What is proved, what is tested, and the timing analysis:
 [design record](../../../docs/designissues/2026-11-27-ethereum-wallet-signing.md).
 

@@ -75,6 +75,14 @@ def incoming : Option Observation :=
 def account : Account := ⟨chainId, bob, second.parent.senderNonce,
   first.block.recipientBalance, second.baseFee⟩
 
+def checkIncoming (signed : TxSign.Signed) : Bool :=
+  toHex signed.raw == rawIn && toHex signed.hash == hashIn &&
+    read inbound signed.hash first (wire (toHex signed.raw)) ⟨18, replyIn⟩ == good
+
+def checkReturn (signed : TxSign.Signed) : Option Observation := do
+  guard (toHex signed.raw == rawOut && toHex signed.hash == hashOut)
+  read outbound signed.hash second (wire (toHex signed.raw)) ⟨18, replyOut⟩
+
 /-- Only the published fixture may be signed. Pass the reviewed request
 through the real approval check before the test signer is reached. -/
 def returnFixture (consent : Option Request) : Option Observation := do
@@ -83,8 +91,7 @@ def returnFixture (consent : Option Request) : Option Observation := do
   let t := Secp.BaseTable.build ()
   let kp ← Sign.KeyPair.ofSecret t 1
   let signed ← (TxSign.signTransaction (Risk.dangerouslyAccept .variableTimeSigning) t kp tx).toOption
-  guard (toHex signed.raw == rawOut && toHex signed.hash == hashOut)
-  read outbound signed.hash second (wire (toHex signed.raw)) ⟨18, replyOut⟩
+  checkReturn signed
 
 def smoke : Bool := returnFixture (some outbound) == good
 

@@ -1,4 +1,4 @@
-import EthereumWallet.RoundTripTests
+import EthereumWallet.SepoliaNativeFixture
 
 /-! Offline Foafnaut form, issue #1722. Only public fixture data.
 The host supplies a fresh 128-bit form token for each response. It moves
@@ -144,7 +144,7 @@ private def stepChecked (ok : Bool) (state : State) (a : Action) (fresh : String
   | .confirm _ => (.consumed,
     match authorised state a with
     | none => home "<p>Review expired. Nothing was signed.</p>"
-    | some r => match returnFixture (some r) with
+    | some r => match NativeFixture.confirmedReturn r with
       | some (.included true fee true) => donePage fee
       | _ => home "<p>Offline verification failed.</p>")
 

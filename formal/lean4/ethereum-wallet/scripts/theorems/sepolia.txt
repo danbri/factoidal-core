@@ -5,3 +5,4 @@ EthereumWallet.Sepolia.isolated_conserves
 EthereumWallet.Sepolia.Screen.authorised_fixture
 EthereumWallet.Sepolia.Screen.cancel_never_signs
 EthereumWallet.Sepolia.Screen.confirm_consumes
+EthereumWallet.Sepolia.Native.signApproved_requires_approval

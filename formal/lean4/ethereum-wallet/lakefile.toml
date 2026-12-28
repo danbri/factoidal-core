@@ -49,3 +49,10 @@ root = "SepoliaSmoke"
 [[lean_exe]]
 name = "sepolia-screen"
 root = "SepoliaScreenMain"
+moreLinkObjs = ["walletHacl"]
+
+# The parent Lake package owns the pinned native objects. Build walletK256
+# there first. Track the archive as a binary input for incremental links.
+[[input_file]]
+name = "walletHacl"
+path = "../.lake/build/lib/libwalletK256.a"

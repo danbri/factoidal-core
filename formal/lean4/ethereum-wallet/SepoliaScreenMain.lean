@@ -15,5 +15,15 @@ def serve (input output : IO.FS.Stream) (state : State) : Nat → IO Unit
     output.flush
     serve input output next n
 
-def main : IO Unit := do
-  serve (← IO.getStdin) (← IO.getStdout) .idle 1024
+def main (args : List String) : IO UInt32 := do
+  match args with
+  | [] =>
+    serve (← IO.getStdin) (← IO.getStdout) .idle 1024
+    return 0
+  | ["--check-fixtures"] =>
+    if EthereumWallet.Sepolia.NativeFixture.checks then
+      IO.println "HACL* Sepolia fixtures passed in both directions, including refusal checks"
+      return 0
+    IO.eprintln "HACL* Sepolia fixture failure"
+    return 1
+  | _ => return 2
