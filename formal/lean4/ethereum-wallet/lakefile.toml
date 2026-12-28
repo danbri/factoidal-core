@@ -44,3 +44,8 @@ moreLeancArgs = ["-Dlean_initialize=lean_initialize_runtime_module"]
 [[lean_exe]]
 name = "sepolia-smoke"
 root = "SepoliaSmoke"
+
+# Local offline Foafnaut demo. Standard input and output only.
+[[lean_exe]]
+name = "sepolia-screen"
+root = "SepoliaScreenMain"

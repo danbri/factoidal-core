@@ -124,3 +124,59 @@ The initial PR head failed assurance job 161779055811 on the SVG engine
 build's missing Codec.Icc dependency, also tracked by #1627. ImagePNG,
 build-engines.sh and the checker are unchanged from the pinned base.
 No check is waived.
+
+## Foafnaut form and one-use confirmation
+
+Based on 1dd0db1d5e4d0cf2fd37e1e276f93d7d8cc6828f. From formal/lean4 run
+
+    lake -d ethereum-wallet build EthereumWallet eth-wallet-sign sepolia-smoke sepolia-screen > /tmp/build1722.log 2>&1
+    python3 ethereum-wallet/scripts/check-axioms.py /tmp/build1722.log
+    (cd ethereum-wallet && python3 scripts/check-runtime.py sepolia-screen sepolia-smoke eth-wallet-sign)
+    ethereum-wallet/.lake/build/bin/sepolia-smoke
+    python3 ethereum-wallet/scripts/test-sepolia-screen.py
+    python3 ethereum-wallet/scripts/sepolia-screen.py
+
+Open the printed loopback URL in Foafnaut. Review the example, cancel,
+review again and confirm the offline signature. The form displays Bob's
+address, nonce, incoming credit, recipient, amount, maximum debit and
+estimated fee. Valid edits get a preview only. The test signer accepts
+only the exact published example. On success the displayed balance is
+0.0009475 test ETH and the nonce is 1. Stop the server with Ctrl-C.
+
+Lean produces every page, decodes the constrained form and checks the
+incoming and return fixtures via the existing compiled paths. The Python
+host transports one bounded ASCII request at a time, supplies a fresh
+128-bit review token and serves a single local session. A new review
+supersedes the old one. The worker stops after 1024 requests. The HTTP
+test covers cancellation, stale tokens, replay, a changed amount,
+insufficient funds, duplicate fields, oversized bodies and foreign origins.
+
+This is a local test page, outside trusted browser chrome. Other local
+programs can access the simulation. There are no private credentials, no
+facility to input keys and no outbound RPC. Never connect this test
+transport or the variable-time test signer to real secrets. One-use
+tokens give no proof of a human gesture or of the host's trustworthiness.
+Live use still needs an isolated key boundary and trusted confirmation.
+
+### Observed results
+
+* Lean 4.33.1 Linux x86-64. 69 #1722 guards, 158 package axiom reports
+  and three runtime symbol audits passed. Screen.authorised_fixture,
+  Screen.cancel_never_signs and Screen.confirm_consumes use only propext,
+  Classical.choice and Quot.sound. They constrain the authorisation
+  function and state after a confirmation. They do not verify HTTP or
+  cryptography. The compiled screen was 6,992,200 bytes. The separate
+  smoke test took 1.20 s here versus 1.11 s before, single runs.
+* Foafnaut 0.42.0 Linux x86-64 from factoidal-builds release
+  build-82b74d3a5f0d-foafnaut-browser-linux-x86_64, engine commit
+  82b74d3a5f0d60a5a8ddf8e3e79355536dcda4cd. Archive SHA-256
+  6ea0d08575a9590b466a690e39b9053955af1c6432c84a3985f4cf19d4611dc8.
+  Verified all 29 files against build-info.json. This prebuilt browser
+  predates the wallet branch. No browser binary change is needed.
+* Opened the local URL with the release's --url option using Xvfb and
+  Mesa software Vulkan. At 1000 by 860, pointer clicks produced four
+  Foafnaut form navigations, POST /review, /cancel, /review, /confirm.
+  Checked the rendered review, cancellation and result screens. Observed
+  a 0.009 test ETH return, 0.0000525 fee and the expected remaining
+  balance and nonce. All blocks and receipts are simulated. No Brave
+  run, public transaction or finality evidence is claimed.

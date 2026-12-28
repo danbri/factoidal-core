@@ -2,3 +2,6 @@ EthereumWallet.Sepolia.approve_sound
 EthereumWallet.Sepolia.cancelled
 EthereumWallet.Sepolia.rawResult_bound
 EthereumWallet.Sepolia.isolated_conserves
+EthereumWallet.Sepolia.Screen.authorised_fixture
+EthereumWallet.Sepolia.Screen.cancel_never_signs
+EthereumWallet.Sepolia.Screen.confirm_consumes

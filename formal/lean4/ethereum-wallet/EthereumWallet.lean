@@ -7,3 +7,4 @@ import EthereumWallet.TxSign
 import EthereumWallet.SignTests
 import EthereumWallet.SepoliaTests
 import EthereumWallet.RoundTripTests
+import EthereumWallet.SepoliaScreen

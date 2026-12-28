@@ -8,21 +8,21 @@ open EVMCleanroom EVMCleanroom.Precompiles
 
 private def alice := 0x9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f
 private def bob := 0x7e5f4552091a69125d5dfcb7b8c2659029395bdf
-private def inbound : Request :=
+def inbound : Request :=
   ⟨11155111, alice, bob, 7, 10000000000000000, 1000000000, 3000000000⟩
-private def outbound : Request :=
+def outbound : Request :=
   ⟨11155111, bob, alice, 0, 9000000000000000, 1000000000, 3000000000⟩
 private def rawIn := "02f87483aa36a707843b9aca0084b2d05e00825208947e5f4552091a69125d5dfcb7b8c2659029395bdf872386f26fc1000080c001a0b373b0161f416b40490d7268cf98b966aef0ab02c377d74750c31d239c594c25a03222b009f1a6ca7730b9e405afc7896552b880fbf49020e6b5bd2ece6ade837e"
-private def hashIn := "0cc7ff5716e3af61a50b83250287265ef9bb6a42c439590ad7bce8e2aab0f2b7"
+def hashIn := "0cc7ff5716e3af61a50b83250287265ef9bb6a42c439590ad7bce8e2aab0f2b7"
 private def rawOut := "02f87483aa36a780843b9aca0084b2d05e00825208949d8a62f656a8d1615c1294fd71e9cfb3e4855a4f871ff973cafa800080c080a02a6e0606056e3e820748487f51518c964bf357d62db93925330862ba5de5c113a044a3780e254f91638e3c32b02ea0d2df3adf77ca50492fe5159b4081fb3e08fc"
-private def hashOut := "32464e15162a329c94a245177576d6157448caf01adc4e682e2eb05bb08e44c8"
+def hashOut := "32464e15162a329c94a245177576d6157448caf01adc4e682e2eb05bb08e44c8"
 
 private def pin (i : UInt8) : ByteArray := ⟨Array.replicate 32 i⟩
-private def first : Pinned :=
+def first : Pinned :=
   ⟨⟨chainId, 15, pin 15, alice, bob, 7, 20000000000000000, 0⟩,
    ⟨chainId, 16, pin 16, alice, bob, 8, 9947500000000000, 10000000000000000⟩,
    pin 15, 1500000000⟩
-private def second : Pinned :=
+def second : Pinned :=
   ⟨⟨chainId, 16, first.block.hash, bob, alice, 0,
      first.block.recipientBalance, first.block.senderBalance⟩,
    ⟨chainId, 17, pin 17, bob, alice, 1, 947500000000000, 18947500000000000⟩,
@@ -69,20 +69,27 @@ private def wire (raw : String) : Reply :=
   ⟨17, "{\"jsonrpc\":\"2.0\",\"id\":17,\"result\":\"0x" ++ raw ++ "\"}"⟩
 private def read := observe Keccak.dangerouslyAcceptUnverified SecpRecovery.dangerouslyAcceptUnverified
 
-/-- Use Bob's synthetic balance after the first transfer to approve and sign
-the return. The only scalar here is the public test value 1. -/
-def smoke : Bool := Id.run do
-  unless read inbound (hex hashIn) first (wire rawIn) ⟨18, replyIn⟩ == good do return false
-  let account : Account := ⟨chainId, bob, second.parent.senderNonce,
-    first.block.recipientBalance, second.baseFee⟩
-  let some tx := approve account outbound (some outbound) | return false
-  let t := Secp.BaseTable.build ()
-  let some kp := Sign.KeyPair.ofSecret t 1 | return false
-  let .ok signed := TxSign.signTransaction (Risk.dangerouslyAccept .variableTimeSigning) t kp tx
-    | return false
-  return toHex signed.raw == rawOut && toHex signed.hash == hashOut &&
-    read outbound signed.hash second (wire (toHex signed.raw)) ⟨18, replyOut⟩ == good
+def incoming : Option Observation :=
+  read inbound (hex hashIn) first (wire rawIn) ⟨18, replyIn⟩
 
+def account : Account := ⟨chainId, bob, second.parent.senderNonce,
+  first.block.recipientBalance, second.baseFee⟩
+
+/-- Only the published fixture may be signed. Pass the reviewed request
+through the real approval check before the test signer is reached. -/
+def returnFixture (consent : Option Request) : Option Observation := do
+  guard (incoming == good)
+  let tx ← approve account outbound consent
+  let t := Secp.BaseTable.build ()
+  let kp ← Sign.KeyPair.ofSecret t 1
+  let signed ← (TxSign.signTransaction (Risk.dangerouslyAccept .variableTimeSigning) t kp tx).toOption
+  guard (toHex signed.raw == rawOut && toHex signed.hash == hashOut)
+  read outbound signed.hash second (wire (toHex signed.raw)) ⟨18, replyOut⟩
+
+def smoke : Bool := returnFixture (some outbound) == good
+
+#guard (returnFixture none).isNone
+#guard (returnFixture (some { outbound with amount := 1 })).isNone
 #guard smoke
 #guard read inbound (hex hashIn) first (wire rawOut) ⟨18, replyIn⟩ == none
 #guard read inbound (hex hashIn) first (wire rawIn) ⟨18, replyOut⟩ == none
