@@ -86,3 +86,41 @@ EthereumJS 10.1.3 and Lean agreed on all four values in SepoliaTests.
 The 21,000 gas profile assumes a plain receiving account. Check account
 code (including delegation) before use. No browser path, live transfers,
 receipt proofs or full repository gates have been demonstrated here.
+
+## Two-way offline checkpoint on PR #1723
+
+Starting at 2bbf57bae1974d1b998ae839443f1946436f2e99, extend the same
+native test with RoundTripTests. The two synthetic accounts use already
+public fixture keys. For the inbound oracle call above, replace the
+destination with 0x7e5f4552091a69125d5dfcb7b8c2659029395bdf. For the
+return call use published scalar 1 padded to 32 bytes, destination
+0x9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f, nonce 0 and 9000000000000000
+wei. Keep the fee and gas settings. EthereumJS supplied both serialisations
+and hashes. Lean recovers both senders and signs the return using the
+balance from the first synthetic block. Neither party ran Brave.
+
+| Synthetic block | Alice after (wei) | Bob after (wei) | Gas fee (wei) |
+| --- | ---: | ---: | ---: |
+| 15 | 20000000000000000 | 0 | — |
+| 16 | 9947500000000000 | 10000000000000000 | 52500000000000 |
+| 17 | 18947500000000000 | 947500000000000 | 52500000000000 |
+
+Sepolia.observe binds a signed raw reply to the transaction hash in a
+receipt. It checks the receipt projection against caller-supplied adjacent
+block snapshots and the inclusion block's base fee. A missing receipt
+does not establish replacement. Failed transactions credit no value.
+A balance or nonce mismatch makes the isolated-transfer comparison
+inconclusive. Matching net changes cannot exclude offsetting activity.
+The caller must still bind account queries to block hashes and supply
+accurate block data. No proof of inclusion, canonicality or finality.
+
+20 additional guards passed. Same local commands as above. Native smoke
+took 1.11 s for the extended workload and was 6,956,104 bytes. Both runtime
+audits and 155 axiom reports passed. Sepolia.isolated_conserves uses
+propext and Quot.sound and proves total balance conservation including
+fees conditional on the isolated comparison passing.
+
+The initial PR head failed assurance job 161779055811 on the SVG engine
+build's missing Codec.Icc dependency, also tracked by #1627. ImagePNG,
+build-engines.sh and the checker are unchanged from the pinned base.
+No check is waived.
