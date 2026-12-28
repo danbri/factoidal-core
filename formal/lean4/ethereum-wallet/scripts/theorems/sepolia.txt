@@ -6,3 +6,6 @@ EthereumWallet.Sepolia.Screen.authorised_fixture
 EthereumWallet.Sepolia.Screen.cancel_never_signs
 EthereumWallet.Sepolia.Screen.confirm_consumes
 EthereumWallet.Sepolia.Native.signApproved_requires_approval
+EthereumWallet.Sepolia.Replay.account_params
+EthereumWallet.Sepolia.Replay.adjacent_pins
+EthereumWallet.Sepolia.Replay.uniqueIndex_member

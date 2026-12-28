@@ -230,3 +230,45 @@ leanc passed all 13 existing probe cases. This is a focused link test.
 Valgrind, full integration and live wallet acceptance remain outstanding.
 There is still no secret generation, storage, secure heap erasure,
 trusted confirmation surface or transaction submission in this demo.
+
+## Offline RPC replay and comparison
+
+Base a2050948edb6a254830c24b6cd295a633147401d. Reproduce from formal/lean4
+with the pinned Lean 4.33.1 toolchain on Linux x86-64.
+
+    lake build walletK256
+    lake -d ethereum-wallet build EthereumWallet eth-wallet-sign sepolia-smoke sepolia-screen sepolia-replay > /tmp/build-all1722.log 2>&1
+    python3 ethereum-wallet/scripts/test-sepolia-replay.py
+    python3 ethereum-wallet/scripts/test-sepolia-screen.py
+    ethereum-wallet/.lake/build/bin/sepolia-smoke
+    ethereum-wallet/.lake/build/bin/sepolia-screen --check-fixtures
+    (cd ethereum-wallet && python3 scripts/check-runtime.py sepolia-replay sepolia-screen sepolia-smoke eth-wallet-sign)
+    python3 ethereum-wallet/scripts/check-axioms.py /tmp/build-all1722.log
+
+The [wallet README](../formal/lean4/ethereum-wallet/README.md) describes
+the capture format and return codes. Lean emits read-only requests and
+uses [EIP-1898](https://eips.ethereum.org/EIPS/eip-1898) block hash
+selectors for the balances, sender nonce and account code. It checks the
+raw transaction, receipt and the transaction hash at the reported index,
+then compares the balances at the observed block and its parent.
+The comparison covers the expected transaction, block hashes and heights,
+index, status, nonce, gas, fees and absolute balances. It can detect a
+different fork or starting balance even with identical net changes.
+The offline reader has no transport to external services.
+
+The replay suite took 13.91 s locally. Two fixture directions, 26 negative
+or inconclusive cases, five paired cases and the saved-file checks passed.
+The saved-file checks include a changed queried address and a moved file
+boundary with otherwise identical combined bytes. All four executable
+runtime audits, the HTTP test, both signing probes, the hygiene gate and
+162 wallet axiom reports passed. The traversal audit found no rows,
+cycles or unresolved csimp entries across 86 generated C files. The new
+replay executable was 6,852,808 bytes. Screen size stayed 7,272,736 bytes.
+
+Replay.account_params fixes the selector encoding (propext).
+Replay.adjacent_pins extracts the parent and height checks (propext,
+Quot.sound). Replay.uniqueIndex_member relates the accepted index to a
+decoded hash in the supplied list (propext, Classical.choice, Quot.sound).
+These statements concern supplied data. There is no header, receipt trie
+or canonical chain proof. Fixtures were local and synthetic. Independence
+of two providers, public transfers and the live Brave path remain untested.

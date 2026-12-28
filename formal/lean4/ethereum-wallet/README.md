@@ -107,3 +107,53 @@ or `maxFeePerGas` and `maxPriorityFeePerGas`, `gas`, `to`, `value`, `input`,
 CI: `.github/workflows/ethereum-wallet.yml`. Each area lists its theorems in
 `scripts/theorems/<area>.txt` for the axiom audit and adds its steps in its
 own block of the workflow.
+
+## Read-only capture comparison (#1722)
+
+Run these offline checks from `formal/lean4`. The replay tool does not need
+the HACL* archive or a private key.
+
+```sh
+lake -d ethereum-wallet build EthereumWallet sepolia-replay
+python3 ethereum-wallet/scripts/test-sepolia-replay.py
+```
+
+To replay previously saved public RPC messages, supply the expected hash,
+sender, recipient and decimal amount in wei independently of the replies.
+The second capture is optional.
+
+```sh
+python3 ethereum-wallet/scripts/sepolia-capture.py "$HASH" "$FROM" "$TO" "$WEI" first.jsonl second.jsonl
+```
+
+A recording alternates each exact compact request line emitted by
+`sepolia-replay` with one UTF-8 response line, LF terminated. Keep the
+original request IDs. Files contain only these messages, never HTTP headers,
+provider URLs, credentials or key material. The host checks the request
+bytes and file boundaries before printing the result. It has no networking.
+
+* For a single capture the binary takes the same four expected values.
+  For two, prepend `--compare`. Each request is a line on stdout. Supply
+  the reply on stdin as four bytes of unsigned big-endian length followed
+  by that many JSON bytes. The marker `{"capture":2}` starts the second
+  stream and needs no response. The last line is the report.
+* IDs 1–5 identify chain, raw envelope, receipt, inclusion block and parent.
+  IDs 6–10 then 11–15 read sender balance, recipient balance, sender nonce
+  and both code values at the parent and child respectively. The second
+  capture adds 100 to each ID. A null receipt ends that stream at ID 3.
+* Exit 0 means successful inclusion and matching isolated balance changes
+  in the supplied observations, with equal reports if compared. Exit 2
+  indicates missing receipt, failure, inconclusive deltas or disagreement.
+  Exit 1 means the evidence was refused. Neither a missing receipt nor a
+  same-height fork establishes transaction replacement.
+* Only simple type-2 transfers with 21,000 gas and empty account code at
+  the observed blocks are supported. The reader requires raw transaction
+  bytes, block hash lists and EIP-1898 account queries. A provider that
+  lacks a method cannot silently fall back to a moving tag. JSON response
+  limits are 256 KiB for a block, 8 KiB for a receipt, 2 KiB for raw data
+  and 512 bytes for other calls.
+
+The report is labelled `rpc-only`. Comparing identical recordings does not
+establish that the providers were independent. The tool checks selected
+fields, not every field of a block or receipt. It cannot authenticate
+canonicality, reconstruct intra-block state or prove inclusion or finality.

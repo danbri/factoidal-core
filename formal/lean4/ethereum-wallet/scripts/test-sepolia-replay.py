@@ -1,0 +1,234 @@
+"""Drive the compiled reader with deterministic offline RPC replies.
+
+No network. Expected envelopes from the EthereumJS oracle in the #1722 note.
+The fixture server checks every request, including IDs, method order,
+addresses, exact block hashes and canonicality flags.
+"""
+import json
+from pathlib import Path
+import struct
+import subprocess
+
+BINARY = Path(__file__).resolve().parents[1] / ".lake/build/bin/sepolia-replay"
+ALICE = "0x9d8a62f656a8d1615c1294fd71e9cfb3e4855a4f"
+BOB = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf"
+IN = "0x0cc7ff5716e3af61a50b83250287265ef9bb6a42c439590ad7bce8e2aab0f2b7"
+OUT = "0x32464e15162a329c94a245177576d6157448caf01adc4e682e2eb05bb08e44c8"
+RAW_IN = ("0x02f87483aa36a707843b9aca0084b2d05e00825208947e5f4552091a69125d5dfcb7b8c2659029395bdf872386f26fc1000080c001"
+          "a0b373b0161f416b40490d7268cf98b966aef0ab02c377d74750c31d239c594c25a03222b009f1a6ca7730b9e405afc7896552b880fbf49020e6b5bd2ece6ade837e")
+RAW_OUT = ("0x02f87483aa36a780843b9aca0084b2d05e00825208949d8a62f656a8d1615c1294fd71e9cfb3e4855a4f871ff973cafa800080c080"
+           "a02a6e0606056e3e820748487f51518c964bf357d62db93925330862ba5de5c113a044a3780e254f91638e3c32b02ea0d2df3adf77ca50492fe5159b4081fb3e08fc")
+FEE = 52_500_000_000_000
+
+
+def pin(height):
+    return "0x" + ("%02x" % height) * 32
+
+
+def fixture(reverse=False):
+    tx, raw, sender, recipient, amount, height, nonce, before, after = (
+        (OUT, RAW_OUT, BOB, ALICE, 9_000_000_000_000_000, 17, 0,
+         (10_000_000_000_000_000, 9_947_500_000_000_000),
+         (947_500_000_000_000, 18_947_500_000_000_000)) if reverse else
+        (IN, RAW_IN, ALICE, BOB, 10_000_000_000_000_000, 16, 7,
+         (20_000_000_000_000_000, 0), (9_947_500_000_000_000, 10_000_000_000_000_000))
+    )
+    queries, replies = [], []
+
+    def add(method, params, result):
+        query = {"jsonrpc": "2.0", "id": len(queries) + 1, "method": method, "params": params}
+        queries.append(query)
+        replies.append({"jsonrpc": "2.0", "id": query["id"], "result": result})
+
+    add("eth_chainId", [], "0xaa36a7")
+    add("eth_getRawTransactionByHash", [tx], raw)
+    add("eth_getTransactionReceipt", [tx], {
+        "transactionHash": tx, "from": sender, "to": recipient, "type": "0x2",
+        "blockHash": pin(height), "blockNumber": hex(height), "transactionIndex": "0x1",
+        "gasUsed": "0x5208", "effectiveGasPrice": "0x9502f900", "status": "0x1"})
+    for number in (height, height - 1):
+        add("eth_getBlockByHash", [pin(number), False], {
+            "number": hex(number), "hash": pin(number), "parentHash": pin(number - 1),
+            "baseFeePerGas": "0x59682f00", "transactions": [pin(99), tx] if number == height else []})
+    for number, balances, n in [(height - 1, before, nonce), (height, after, nonce + 1)]:
+        ref = {"blockHash": pin(number), "requireCanonical": True}
+        add("eth_getBalance", [sender, ref], hex(balances[0]))
+        add("eth_getBalance", [recipient, ref], hex(balances[1]))
+        add("eth_getTransactionCount", [sender, ref], hex(n))
+        add("eth_getCode", [sender, ref], "0x")
+        add("eth_getCode", [recipient, ref], "0x")
+    return [tx, sender, recipient, str(amount)], queries, replies
+
+
+def frame(data):
+    return struct.pack(">I", len(data)) + data
+
+
+def run(args, queries, replies, code, count=15, wire=None):
+    if wire is None:
+        wire = b"".join(frame(json.dumps(r).encode()) for r in replies)
+    proc = subprocess.run([BINARY, *args], input=wire, capture_output=True, timeout=12)
+    lines = [json.loads(line) for line in proc.stdout.splitlines()]
+    assert proc.returncode == code, (proc.returncode, proc.stderr, lines[-1:])
+    report = lines.pop() if code != 1 else None
+    assert lines == queries[:count], (count, lines[-1:])
+    assert b"02f874" not in proc.stdout + proc.stderr
+    if report:
+        assert report["trust"] == "rpc-only" and report["chainId"] == 11155111
+        assert [report[k] for k in ("hash", "sender", "recipient", "amountWei")] == args
+    return report
+
+
+for reverse in (False, True):
+    args, queries, replies = fixture(reverse)
+    report = run(args, queries, replies, 0)
+    assert report["success"] and report["balancesAgree"] and report["index"] == 1
+    assert report["feeWei"] == str(FEE) and report["gasUsed"] == 21000
+    assert report["effectiveGasPriceWei"] == "2500000000"
+    for name, idx in [("parent", 5), ("block", 10)]:
+        snap = report[name]
+        assert snap["hash"] == queries[idx]["params"][1]["blockHash"]
+        assert snap["height"] == (16 if reverse else 15) + (name == "block")
+        for i, key in enumerate(["senderWei", "recipientWei", "senderNonce"]):
+            assert snap[key] == str(int(replies[idx + i]["result"], 16))
+    assert report["nonce"] == report["parent"]["senderNonce"]
+
+args, queries, replies = fixture()
+run([*args[:3], "1"], queries, replies, 1, 2)
+run([OUT, *args[1:]], fixture(True)[1], replies, 1, 2)
+run(args, queries, replies, 1, 1, b"\x00\x00\x02\x01")
+run(args, queries, replies, 1, 1, frame(b"\xff"))
+run(args, queries, replies, 1, 1, frame(b'{"id":1,"id":1,"jsonrpc":"2.0","result":"0xaa36a7"}'))
+run(args, queries, replies, 1, 1, frame(b"short")[:-1])
+
+for i, changes, count in [
+    (1, {"result": "0x1"}, 1), (2, {"result": RAW_OUT}, 2),
+    (3, {"id": 2}, 3), (4, {"result": None}, 4),
+    (6, {"id": 11}, 6), (6, {"error": {"code": -32000}}, 6),
+    (7, {"result": "0x00"}, 7), (9, {"result": "0xef0100"}, 9),
+    (15, {"result": "0x6000"}, 15),
+]:
+    args, queries, replies = fixture()
+    replies[i-1].update(changes)
+    run(args, queries, replies, 1, count)
+
+for i, changes, count in [
+    (4, {"transactions": [IN, IN]}, 4), (4, {"transactions": ["0xzz", IN]}, 4),
+    (3, {"transactionIndex": "0x0"}, 4), (4, {"hash": pin(42)}, 4),
+    (4, {"parentHash": pin(42)}, 5), (5, {"number": "0xe"}, 5),
+    (4, {"baseFeePerGas": "0x1"}, 15), (3, {"gasUsed": "0x5209"}, 15),
+]:
+    args, queries, replies = fixture()
+    replies[i-1]["result"].update(changes)
+    if "parentHash" in changes:
+        # The reader must request the claimed parent, then reject the unrelated answer.
+        queries[4]["params"][0] = changes["parentHash"]
+    run(args, queries, replies, 1, count)
+
+args, queries, replies = fixture()
+replies[2]["result"] = None
+assert run(args, queries, replies, 2, 3)["observation"] == "no-receipt"
+args, queries, replies = fixture()
+replies[11]["result"] = "0x1"
+assert not run(args, queries, replies, 2)["balancesAgree"]
+replies[2]["result"]["status"] = "0x0"
+replies[10]["result"] = hex(20_000_000_000_000_000 - FEE)
+replies[11]["result"] = "0x0"
+failed = run(args, queries, replies, 2)
+assert not failed["success"] and failed["balancesAgree"]
+print("PASS: two pinned RPC replays and 26 negative or inconclusive cases")
+
+
+def compare(change, code, agrees):
+    args, q1, r1 = fixture()
+    _, q2, r2 = fixture()
+    for item in q2 + r2:
+        item["id"] += 100
+    if change == "balance":
+        # The same net credit, different absolute values. Each replay alone passes.
+        for index in (6, 11):
+            r2[index]["result"] = hex(int(r2[index]["result"], 16) + 1)
+    if change == "block":
+        # Same height and transaction on another branch.
+        r2[2]["result"]["blockHash"] = pin(88)
+        r2[3]["result"]["hash"] = pin(88)
+        q2[3]["params"][0] = pin(88)
+        for q in q2[10:]:
+            q["params"][1]["blockHash"] = pin(88)
+    if change == "missing":
+        for answers in (r1, r2):
+            answers[2]["result"] = None
+        q1, r1, q2, r2 = q1[:3], r1[:3], q2[:3], r2[:3]
+    if change == "old-id":
+        r2[0]["id"] = 1
+        q2 = q2[:1]
+    stream = b"".join(frame(json.dumps(r).encode()) for r in r1 + r2)
+    proc = subprocess.run([BINARY, "--compare", *args], input=stream,
+                          capture_output=True, timeout=15)
+    lines = [json.loads(line) for line in proc.stdout.splitlines()]
+    assert proc.returncode == code, (change, proc.stderr)
+    if code != 1:
+        result = lines.pop()
+        assert result["agree"] is agrees
+        assert (result["first"] == result["second"]) is agrees
+        if change != "missing":
+            assert result["first"]["balancesAgree"] and result["second"]["balancesAgree"]
+    assert lines == q1 + [{"capture": 2}] + q2
+
+
+compare(None, 0, True)
+compare("balance", 2, False)
+compare("block", 2, False)
+compare("missing", 2, True)
+compare("old-id", 1, False)
+print("PASS: 5 paired captures, including branch and absolute balance differences")
+
+
+def saved_pair():
+    import sys
+    from tempfile import TemporaryDirectory
+    host = Path(__file__).with_name("sepolia-capture.py")
+
+    def line(obj):
+        return json.dumps(obj, separators=(",", ":")).encode() + b"\n"
+
+    with TemporaryDirectory() as directory:
+        paths = [Path(directory, name) for name in ("first", "second")]
+        for offset, path in zip((0, 100), paths):
+            fields, qs, rs = fixture()
+            for item in qs + rs:
+                item["id"] += offset
+            path.write_bytes(b"".join(line(q) + line(r) for q, r in zip(qs, rs)))
+
+        def invoke():
+            return subprocess.run([sys.executable, host, *fields, *paths],
+                                  capture_output=True, timeout=35)
+
+        ok = invoke()
+        assert ok.returncode == 0 and json.loads(ok.stdout)["agree"], ok.stderr
+        # A short pair of missing receipts must not allow the second recording
+        # to supply part of the first. Keep the combined bytes identical.
+        originals = [p.read_bytes() for p in paths]
+        short = []
+        for data in originals:
+            rows = data.splitlines(keepends=True)[:6]
+            receipt = json.loads(rows[5])
+            receipt["result"] = None
+            rows[5] = line(receipt)
+            short.append(rows)
+        paths[0].write_bytes(b"".join(short[0][:4]))
+        paths[1].write_bytes(b"".join(short[0][4:] + short[1]))
+        split = invoke()
+        assert split.returncode == 1 and not split.stdout and b"request differs" in split.stderr
+        for path, data in zip(paths, originals):
+            path.write_bytes(data)
+        # Leave the reply untouched and change only the original RPC request.
+        paths[1].write_bytes(paths[1].read_bytes().replace(
+            b'"eth_getBalance","params":["' + ALICE.encode(),
+            b'"eth_getBalance","params":["' + BOB.encode(), 1))
+        wrong = invoke()
+        assert wrong.returncode == 1 and not wrong.stdout and b"request differs" in wrong.stderr
+
+
+saved_pair()
+print("PASS: exact recorded requests required before reporting a comparison")

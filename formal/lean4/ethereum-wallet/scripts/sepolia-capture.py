@@ -1,0 +1,53 @@
+"""Replay one or two offline captures. No network, keys or signing.
+
+Usage: python3 scripts/sepolia-capture.py HASH SENDER RECIPIENT WEI CAPTURE [OTHER]
+Each capture alternates exact request and response lines (UTF-8, LF).
+The second capture uses request IDs starting at 101. Do not rewrite the
+requests or parse and reserialise the responses before checking them.
+"""
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+BINARY = Path(__file__).resolve().parents[1] / ".lake/build/bin/sepolia-replay"
+
+
+def replay(fields, captures):
+    wire = bytearray()
+    expected = []
+    for index, path in enumerate(captures):
+        if index:
+            expected.append(b'{"capture":2}\n')
+        with open(path, "rb") as source:
+            for _ in range(15):
+                request = source.readline(1025)
+                if not request:
+                    break
+                reply = source.readline(262146)
+                if (not request.endswith(b"\n") or not reply.endswith(b"\n")
+                        or len(request) > 1024 or len(reply) > 262145):
+                    raise ValueError("invalid or oversized capture line")
+                expected.append(request)
+                wire.extend(struct.pack(">I", len(reply) - 1))
+                wire.extend(reply[:-1])
+            if source.read(1):
+                raise ValueError("extra capture data")
+    mode = ["--compare"] if len(captures) == 2 else []
+    proc = subprocess.run([BINARY, *mode, *fields], input=wire, capture_output=True, timeout=30)
+    lines = proc.stdout.splitlines(keepends=True)
+    if proc.returncode not in (0, 2) or not lines:
+        raise ValueError("invalid transfer or response")
+    if lines[:-1] != expected:
+        raise ValueError("capture request differs from the generated request")
+    sys.stdout.buffer.write(lines[-1])
+    return proc.returncode
+
+
+if __name__ == "__main__":
+    if len(sys.argv) not in (6, 7):
+        sys.exit("expected HASH SENDER RECIPIENT WEI CAPTURE [OTHER]")
+    try:
+        sys.exit(replay(sys.argv[1:5], sys.argv[5:]))
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        sys.exit(str(exc) if isinstance(exc, ValueError) else "could not read or replay capture")

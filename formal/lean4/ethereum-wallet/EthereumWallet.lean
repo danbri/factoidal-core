@@ -9,3 +9,4 @@ import EthereumWallet.SepoliaTests
 import EthereumWallet.RoundTripTests
 import EthereumWallet.SepoliaScreen
 import EthereumWallet.SepoliaNative
+import EthereumWallet.SepoliaReplay

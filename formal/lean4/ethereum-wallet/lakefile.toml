@@ -56,3 +56,8 @@ moreLinkObjs = ["walletHacl"]
 [[input_file]]
 name = "walletHacl"
 path = "../.lake/build/lib/libwalletK256.a"
+
+# Read-only evidence replay. Requests to stdout, framed responses on stdin.
+[[lean_exe]]
+name = "sepolia-replay"
+root = "SepoliaReplayMain"
