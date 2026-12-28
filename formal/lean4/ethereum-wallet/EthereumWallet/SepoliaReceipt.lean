@@ -42,6 +42,20 @@ def isolated (p : Pinned) (r : Request) (fee : Nat) (success : Bool) : Bool :=
     p.parent.senderBalance = p.block.senderBalance + sent + fee ∧
     p.block.recipientBalance = p.parent.recipientBalance + sent)
 
+/-- Observed change minus the expected transfer effect, in signed wei.
+A failed transfer still costs the fee. Offsetting activity can net to zero. -/
+def residuals (p : Pinned) (r : Request) (fee : Nat) (success : Bool) : Int × Int :=
+  let sent : Nat := if success then r.amount else 0
+  ((p.block.senderBalance : Int) - p.parent.senderBalance + sent + fee,
+   (p.block.recipientBalance : Int) - p.parent.recipientBalance - sent)
+
+theorem isolated_iff (p : Pinned) (r : Request) (fee : Nat) (success : Bool) :
+    isolated p r fee success = true ↔
+      p.parent.senderNonce = r.nonce ∧ p.block.senderNonce = r.nonce + 1 ∧
+      r.maxDebit ≤ p.parent.senderBalance ∧ residuals p r fee success = (0, 0) := by
+  simp only [isolated, decide_eq_true_eq, residuals, Prod.mk.injEq]
+  omega
+
 theorem isolated_conserves (p : Pinned) (r : Request) (fee : Nat) (success : Bool)
     (h : isolated p r fee success = true) :
     p.parent.senderBalance + p.parent.recipientBalance =
@@ -115,4 +129,5 @@ def observe (k : Keccak.Acceptance) (c : SecpRecovery.Acceptance)
   checkReceipt r hash p receipt.id receipt.body
 
 #print axioms isolated_conserves
+#print axioms isolated_iff
 end EthereumWallet.Sepolia

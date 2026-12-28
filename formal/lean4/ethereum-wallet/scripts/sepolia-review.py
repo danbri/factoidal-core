@@ -58,7 +58,16 @@ def transfer(r):
     page += f"""<h2>Fee {amount(r['feeWei'])} test ETH</h2>
 <p>Gas used {field(r,'gasUsed')} at {amount(r['effectiveGasPriceWei'], 9)} gwei · Index {field(r,'index')}</p>"""
     if not r["balancesAgree"]:
-        page += "<p class=note>Balance changes do not match this transfer alone. Check other activity.</p>"
+        page += "<p class=note>Account observations do not match an isolated transfer. Check other activity.</p>"
+        if not r["nonceMatches"]:
+            page += (f"<p>Unexpected sender nonce · Before {field(r['parent'],'senderNonce')} · "
+                     f"After {field(r['block'],'senderNonce')}</p>")
+        if not r["parentCoversMaxDebit"]:
+            page += "<p>The sender’s parent balance cannot cover the maximum debit.</p>"
+        page += (f"<p>Unexplained change in wei · Sender {field(r,'senderResidualWei')} · "
+                 f"Recipient {field(r,'recipientResidualWei')}</p>"
+                 "<p>Positive means extra credit, negative means extra debit. "
+                 "Offsetting changes can cancel. The cause is unknown.</p>")
     for key, label in [("parent", "Before"), ("block", "After")]:
         pin = r[key]
         page += f"""<h2>{label} · Block {field(pin,'height')}</h2><code>{field(pin,'hash')}</code>

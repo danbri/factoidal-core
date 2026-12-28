@@ -861,3 +861,23 @@ observations, and refusal of a wrong envelope or nonce. The remaining
 local regression run was interrupted. Use the PR-head CI results for
 the published revision. The new sepolia-track.jsonl example is synthetic.
 No live observation or submission took place.
+
+### Diagnosing other activity in the inclusion block
+
+The compiled reader reports signed differences between pinned account
+changes and the transfer effect. The isolated_iff proof relates zero
+differences, nonce checks and parent funding to the unchanged isolation
+test. A mismatch still prevents crediting a return. The review page
+separates these checks and leaves the cause unknown.
+
+The independent EthereumJS test compares the new fields for both clean
+legs and rejects altered reports. The native replay tests exercise 20
+additional cases covering successful and failed receipts in each direction,
+including a 256-bit boundary. The viewer tests cover a nonce mismatch
+with zero balance differences and a parent funding shortfall.
+
+On native Foafnaut 0.42.0 Linux x86-64 under Xvfb at 1000 × 860,
+the synthetic inbound RPC fixture with response 11 decreased by 50 wei,
+12 increased by 20 wei and 13 set to 0x9 displayed receipt success,
+sender nonce 7 to 9, sender −50 and recipient 20 wei. No live observation,
+account creation or submission was used.

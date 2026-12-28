@@ -238,6 +238,17 @@ bytes and file boundaries before printing the result. It has no networking.
   indicates missing receipt, failure, inconclusive deltas or disagreement.
   Exit 1 means the evidence was refused. Neither a missing receipt nor a
   same-height fork establishes transaction replacement.
+* Included reports give `senderResidualWei` and `recipientResidualWei` as
+  signed decimal strings. Each is the observed balance change minus the
+  expected effect of this transfer. The sender pays the fee even on failure.
+  Only success moves the requested value. Positive amounts indicate extra
+  net credits and negative amounts indicate extra net debits. Zero can hide
+  offsetting activity. Neither cause nor attribution follows from the pins.
+* `nonceMatches` requires the signed nonce at the parent and its successor
+  at the child. `parentCoversMaxDebit` compares the starting balance to the
+  value plus the gas limit times the fee cap. The existing `balancesAgree`
+  flag requires both checks and zero residuals, proved by `isolated_iff`.
+  Review inconclusive legs individually. They cannot authorize a return.
 * Only simple type-2 transfers with 21,000 gas and empty account code at
   the observed blocks are supported. The reader requires raw transaction
   bytes, block hash lists and EIP-1898 account queries. A provider that

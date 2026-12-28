@@ -104,6 +104,18 @@ with TemporaryDirectory() as tmp:
     write(one, [row for pair in zip(qs, rs, strict=True) for row in pair])
     page = check(args, one)
     assert "Receipt failed" in page and "do not match" in page
+    assert "Sender -10000000000000000 · Recipient 10000000000000000" in page
+    assert "Unexpected sender nonce" not in page and "Unsigned return" not in page
+    args, qs, rs = fixture()
+    rs[12]["result"] = "0x9"
+    write(one, [row for pair in zip(qs, rs, strict=True) for row in pair])
+    page = check(args, one)
+    assert "Unexpected sender nonce · Before 7 · After 9" in page
+    assert "Unexplained change in wei · Sender 0 · Recipient 0" in page
+    assert "Unsigned return" not in page
+    rs[5]["result"] = "0x0"
+    write(one, [row for pair in zip(qs, rs, strict=True) for row in pair])
+    assert "cannot cover the maximum debit" in check(args, one)
     args, qs, rs = fixture()
     packet = [qs[0], rs[0], {"local": "status-envelopes", "hash": IN},
               {"raw": RAW_IN, "candidateRaw": None}, qs[2] | {"id": 2}, rs[2] | {"id": 2}]

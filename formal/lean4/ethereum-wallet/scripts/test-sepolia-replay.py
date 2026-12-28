@@ -41,6 +41,8 @@ for reverse in (False, True):
     args, queries, replies = fixture(reverse)
     report = run(args, queries, replies, 0)
     assert report["success"] and report["balancesAgree"] and report["index"] == 1
+    assert report["nonceMatches"] and report["parentCoversMaxDebit"]
+    assert report["senderResidualWei"] == report["recipientResidualWei"] == "0"
     assert report["feeWei"] == str(FEE) and report["gasUsed"] == 21000
     assert report["effectiveGasPriceWei"] == "2500000000"
     for name, idx in [("parent", 5), ("block", 10)]:
@@ -94,7 +96,29 @@ replies[10]["result"] = hex(20_000_000_000_000_000 - FEE)
 replies[11]["result"] = "0x0"
 failed = run(args, queries, replies, 2)
 assert not failed["success"] and failed["balancesAgree"]
+assert failed["senderResidualWei"] == failed["recipientResidualWei"] == "0"
 print("PASS: two pinned RPC replays and 26 negative or inconclusive cases")
+
+for reverse in (False, True):
+    for success in (False, True):
+        args, queries, replies = fixture(reverse)
+        replies[2]["result"]["status"] = hex(int(success))
+        sent = int(args[-1]) if success else 0
+        for i, effect in [(10, -sent - FEE), (11, sent)]:
+            replies[i]["result"] = hex(int(replies[i-5]["result"], 16) + effect)
+        for i, value in [(10, 0), (11, 2**256 - 1), (12, 11), (7, 11), (5, 0)]:
+            original = replies[i]["result"]
+            replies[i]["result"] = hex(value)
+            record = run(args, queries, replies, 2)
+            def delta(j):
+                return int(replies[j]["result"], 16) - int(replies[j-5]["result"], 16)
+            assert record["success"] == success and not record["balancesAgree"]
+            assert record["senderResidualWei"] == str(delta(10) + sent + FEE)
+            assert record["recipientResidualWei"] == str(delta(11) - sent)
+            assert record["nonceMatches"] == (i not in (7, 12))
+            assert record["parentCoversMaxDebit"] == (i != 5)
+            replies[i]["result"] = original
+print("PASS: 20 signed balance, nonce and funding diagnostics in both directions")
 
 
 def compare(change, code, agrees):

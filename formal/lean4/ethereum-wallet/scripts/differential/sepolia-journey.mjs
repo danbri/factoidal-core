@@ -143,6 +143,9 @@ function inspect(rows, offset, expectedHash, from, to, value) {
   assert(BigInt(parent.senderWei) >= tx.value + tx.gasLimit * tx.maxFeePerGas)
   return { hash, sender, recipient, amountWei: String(tx.value), nonce: String(tx.nonce),
     chainId: 11155111, index, success: true, gasUsed: Number(tx.gasLimit),
+    senderResidualWei: String(BigInt(block.senderWei) - BigInt(parent.senderWei) + tx.value + fee),
+    recipientResidualWei: String(BigInt(block.recipientWei) - BigInt(parent.recipientWei) - tx.value),
+    nonceMatches: true, parentCoversMaxDebit: true, balancesAgree: true,
     effectiveGasPriceWei: String(price), feeWei: String(fee), baseFeeWei: String(base),
     tipCapWei: String(tx.maxPriorityFeePerGas), feeCapWei: String(tx.maxFeePerGas), parent, block }
 }
@@ -197,7 +200,8 @@ function selfTest() {
   const original = inspect(rows, 0, ...fields.slice(0, 4))
   // Exercise the comparator independently of Lean's refusal paths.
   for (const key of ['hash', 'sender', 'recipient', 'amountWei', 'nonce', 'success',
-    'gasUsed', 'effectiveGasPriceWei', 'feeWei', 'index']) {
+    'gasUsed', 'effectiveGasPriceWei', 'feeWei', 'index', 'senderResidualWei',
+    'recipientResidualWei', 'nonceMatches', 'parentCoversMaxDebit', 'balancesAgree']) {
     assert.throws(() => compareLeg(original, { ...result.report.received, [key]: null }))
   }
   for (const name of ['parent', 'block']) {
@@ -219,7 +223,7 @@ function selfTest() {
     assert.throws(() => inspect(changed, 0, ...fields.slice(0, 4)))
   }
   assert.throws(() => verify(fields, [...pair, ...pair]))
-  return { ...result, synthetic: true, controls: 17 }
+  return { ...result, synthetic: true, controls: 22 }
 }
 
 try {

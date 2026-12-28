@@ -172,7 +172,11 @@ def replay (exchange : Exchange) (record : Evidence → IO Unit) (mode : Mode)
       pure (accounts ++ inclusionReport included ++ header ++ extra)
     else pure ""
   let link := if requireLink then ",\"linkedHeaderHashesChecked\":true" else ""
+  let (sender, recipient) := residuals pins r fee ok
   let report := start ++ link ++ evidence ++ ",\"observation\":\"included\",\"success\":" ++ toString ok ++
+    ",\"senderResidualWei\":\"" ++ toString sender ++ "\",\"recipientResidualWei\":\"" ++ toString recipient ++ "\"" ++
+    ",\"nonceMatches\":" ++ toString (before.senderNonce == r.nonce && after.senderNonce == r.nonce + 1) ++
+    ",\"parentCoversMaxDebit\":" ++ toString (decide (r.maxDebit ≤ before.senderBalance)) ++
     ",\"balancesAgree\":" ++ toString agree ++ ",\"index\":" ++ toString index ++
     ",\"gasUsed\":" ++ toString r.transaction.gasLimit ++ ",\"effectiveGasPriceWei\":\"" ++
     toString (price pins r) ++ "\",\"feeWei\":\"" ++ toString fee ++ "\",\"parent\":" ++
