@@ -903,3 +903,19 @@ block hashes above the detailed recordings and identified Bob to Alice
 as the disputed direction. This used the synthetic fork case from
 scripts/test-sepolia-observe.py. All provider responses were simulated.
 No account, funding, submission, live read or real Brave session.
+
+### Terminal rehearsal lifetime
+
+The Linux terminal fixture host stops after five minutes idle or 120
+seconds awaiting a worker response, including the terminal decision.
+It stops and waits for the worker on hangup, interrupt or termination.
+Both host and worker inherit a zero hard limit on regular core files.
+This does not address piped crash collectors, swap, memory erasure or
+an uncatchable kill of the host. Only published fixtures are enabled.
+
+The terminal regression uses a real pseudo-terminal and the compiled
+Lean worker. It shortens the deadlines inside the test process, leaves
+a signed fixture idle, leaves a signing challenge unanswered and sends
+SIGTERM and SIGHUP to the parent alone during the simulation prompt.
+It checks both processes' core limits and confirms that the worker is
+gone when the parent exits. Neither a live host nor a wallet is used.

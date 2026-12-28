@@ -52,8 +52,14 @@ Open the new URL and review the example. After clicking **Confirm offline
 signature**, check the accounts, amount, fees, block and signing hash in
 the launch terminal. Type the complete displayed TEST SIGN line there.
 **Simulate submission** asks separately for TEST SIMULATE against the
-signed transaction hash. Any other line cancels. The host stops the
-worker after 120 seconds without an initial reply. Restart to try again.
+signed transaction hash. Any other line cancels. In terminal mode the
+host ends the rehearsal after five idle minutes, including while a signed
+fixture awaits its next action. A request handed to the worker has a
+120-second deadline including the terminal decision. Restart to try again.
+The host handles terminal hangup, interrupt and termination by stopping
+and reaping the worker. It sets both Linux core size limits to zero before
+starting the worker. This does not prevent a system crash collector from
+piping a dump, guarantee erasure or handle an uncatchable host kill.
 Each prompt adds a fresh random 32-bit suffix to discourage stale answers.
 The page receives neither challenge. A process with terminal access can
 still read or inject input. This exercises the approval interface only.

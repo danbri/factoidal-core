@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import pty
 import re
+import resource
 import select
 import signal
 import subprocess
@@ -104,3 +105,80 @@ finally:
         pass
     os.close(tty)
     os.waitpid(pid, 0)
+
+
+def stop_check(case):
+    global tty, port
+    pid, tty = pty.fork()
+    if not pid:
+        # Shorten deadlines only inside the test process. The CLI exposes no override.
+        import runpy
+        main = runpy.run_path(HOST[1])["main"]
+        class ObservedWorker(subprocess.Popen):
+            def __enter__(self):
+                print(f"Fixture PID {self.pid}", flush=True)
+                return super().__enter__()
+        subprocess.Popen = ObservedWorker
+        if case == "idle":
+            main.__globals__["IDLE_SECONDS"] = 2
+        if case == "prompt":
+            main.__globals__["REPLY_SECONDS"] = 5
+        main(["--terminal-fixture"])
+        sys.exit(0)
+    conn = None
+    reaped = False
+    try:
+        startup, number = until(rb"http://127\.0\.0\.1:(\d+)/")
+        port = int(number)
+        worker = int(re.search(rb"Fixture PID (\d+)", startup)[1])
+        for proc in (pid, worker):
+            assert resource.prlimit(proc, resource.RLIMIT_CORE) == (0, 0)
+        if case == "prompt":
+            conn = request("/confirm", review())
+            until(rb"Type (TEST SIGN SEPOLIA [^\r\n]+) to proceed")
+        else:
+            signed, _ = decide("/confirm", review(), "SIGN", DIGEST)
+            assert "Signed offline" in signed
+            if case != "idle":
+                conn = request("/simulate", ticket(signed))
+                until(rb"Type (TEST SIMULATE SEPOLIA [^\r\n]+) to proceed")
+                # Stop the parent alone, with the terminal deliberately held open.
+                os.kill(pid, case)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            child, status = os.waitpid(pid, os.WNOHANG)
+            if child:
+                reaped = True
+                expected = 1 if case in ("idle", "prompt") else 128 + case
+                assert os.waitstatus_to_exitcode(status) == expected
+                break
+            time.sleep(0.05)
+        assert reaped
+        try:
+            resource.prlimit(worker, resource.RLIMIT_CORE)
+        except ProcessLookupError:
+            pass
+        else:
+            raise AssertionError("fixture worker still present")
+        if conn:
+            try:
+                conn.getresponse()
+            except (http.client.RemoteDisconnected, ConnectionResetError):
+                pass
+            else:
+                raise AssertionError("received a page after cancellation")
+    finally:
+        if conn:
+            conn.close()
+        if not reaped:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+        os.close(tty)
+
+
+for stop in ("idle", "prompt", signal.SIGTERM, signal.SIGHUP):
+    stop_check(stop)
+print("PASS: signed idle expiry, unanswered prompt, parent termination and hangup reap the worker")
