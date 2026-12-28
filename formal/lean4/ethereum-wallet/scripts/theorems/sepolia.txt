@@ -18,3 +18,4 @@ EthereumWallet.Sepolia.Replay.Status.competing_nonce
 EthereumWallet.Sepolia.Replay.Status.covered_canonical
 EthereumWallet.Sepolia.Replay.ReturnPlan.bounded_return
 EthereumWallet.Sepolia.Session.finish_bound
+EthereumWallet.Sepolia.Session.ack_bound

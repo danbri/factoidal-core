@@ -516,3 +516,29 @@ and rpath set to the temporary installation. The existing K256 signing
 and public-key probes had zero Memcheck errors and both positive controls
 were detected. This covers the tested native routines only. It does
 not establish whole-session timing or memory security.
+
+### Native submission boundary exercised offline
+
+Extended the session from 1b7e684. A fresh signing result now stays
+inside the session until a third, distinct terminal decision. Cancellation
+prevents further requests. Changed chain ID, pending nonce or latest
+block stops the operation before dispatch. The public generator vector
+runs through the same signed return and an in-memory provider. It checks
+the exact one-element JSON-RPC params against the independent fixture
+bytes. No live transport, terminal approval, account creation or testnet
+action was exercised.
+
+The simulation counts requests including failed operations. A timeout,
+wrong hash or RPC error after dispatch leaves the local hash uncertain
+after one attempt. A matching reply acknowledges only that hash. Tests
+also reject duplicate IDs, unexpected IDs, empty, zero and oversized
+results. Session.ack_bound links acceptance to a 32-byte local hash and
+the parsed response bytes (propext, Classical.choice, Quot.sound). It
+does not prove transport behaviour or chain inclusion. The trusted host
+must disable retries, redirects and logging. The browser and capture CLI
+still have no submission interface. Live review timing remains untested
+and the strict same-block policy can expire while the operator reads.
+
+The 179-job local build, fixture and HTTP probes, all four runtime
+audits, 172 axiom reports, hygiene and secret-type checks passed.
+Traversal found no rows, cycles or unresolved csimp entries in 94 C files.

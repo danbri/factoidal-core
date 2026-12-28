@@ -3,7 +3,7 @@ import EthereumWallet.SepoliaReturn
 
 /-! #1722. Experimental, native Linux operator boundary. No page, CLI
 argument, environment variable or capture can supply an account secret.
-No networking or submission. The browser demo does not call interactive.
+No built-in transport. The browser demo does not call interactive.
 The runtime, terminal, device files and host are trusted. Process exit is
 required after one operation. Lean heap and OS buffer erasure are unproved. -/
 namespace EthereumWallet.Sepolia.Session
@@ -66,7 +66,7 @@ plan. There is one straight-line attempt and no retry after consent.
 Fresh observations are requested only after the exact review succeeds. -/
 private def once (create : IO Bool) (draw : IO ByteArray)
     (preparePlan : Nat → IO (Option (Plan × IO (Option Plan))))
-    (confirm : Plan → IO Bool) : IO (Option TxSign.Signed) := do
+    (confirm : Plan → IO Bool) : IO (Option (Plan × TxSign.Signed)) := do
   try
     unless ← create do return none
     let some key ← sample draw 4 | return none
@@ -75,7 +75,7 @@ private def once (create : IO Bool) (draw : IO ByteArray)
     unless acceptable address reviewed do return none
     unless ← confirm reviewed do return none
     let some fresh ← refresh | return none
-    return finish key reviewed fresh (some reviewed.request)
+    return (finish key reviewed fresh (some reviewed.request)).map (fresh, ·)
   catch _ =>
     -- Neither exception text nor partial inputs belong in a host log.
     return none
@@ -111,7 +111,7 @@ private def confirmation (p : Plan) : IO Bool := do
 
 private def captured (create : IO Bool) (draw : IO ByteArray) (confirm : Plan → IO Bool)
     (exchange : Exchange) (input : Nat → IO (Option (Expected × Terms))) :
-    IO (Option TxSign.Signed) :=
+    IO (Option (Plan × TxSign.Signed)) :=
   once create draw (fun address => do
     let some (e, terms) ← input address | return none
     unless e.recipient == address do return none
@@ -127,14 +127,113 @@ private def captured (create : IO Bool) (draw : IO ByteArray) (confirm : Plan �
       return prepare credit (← quote exchange 100 credit) terms
     return some (p, refresh)) confirm
 
-/-- Future native host integration only. The exchange supplies public
-read-only replies. The expected sender, credit hash and amounts must
-come from the operator. The new account must be the actual recipient.
-No exported CLI or browser action invokes this function. -/
-def interactive (exchange : Exchange) (input : Nat → IO (Option (Expected × Terms))) :
-    IO (Option TxSign.Signed) :=
-  captured creation kernelDraw confirmation exchange input
+/-- After dispatch, even an RPC error cannot rule out propagation.
+The only public identifier retained is computed locally. -/
+inductive Outcome where
+  | declined
+  | stale
+  | uncertain
+  | acknowledged
+  deriving BEq
 
+def acknowledges (hash : ByteArray) (body : String) : Bool :=
+  decide (hash.size = 32 ∧ hash.data ≠ (K256.natTo32 0).data ∧
+    (rawResult 132 body).map ByteArray.data = some hash.data)
+
+theorem ack_bound {hash body} (h : acknowledges hash body = true) :
+    hash.size = 32 ∧ (rawResult 132 body).map ByteArray.data = some hash.data := by
+  obtain ⟨length, _, matchesHash⟩ := of_decide_eq_true h
+  exact ⟨length, matchesHash⟩
+
+private def current (exchange : Exchange) (p : Plan) : IO Bool := do
+  unless scalar (← fetch exchange 129 .chain) == some chainId do return false
+  unless scalar (← fetch exchange 130 (.pendingNonce p.request.sender)) == some p.request.nonce do
+    return false
+  let j ← fetch exchange 131 .latest
+  let some b := readBlock p.block.hash j | return false
+  let some root := fixedData j "stateRoot" 32 | return false
+  return b.height == p.block.height && b.parent.data == p.block.parent.data &&
+    b.baseFee == p.block.baseFee && root.data == p.root.data
+
+/-- Called only with the result of finish. No retry, even on transport failure.
+The host must disable redirects, retries and request logging. -/
+private def attempt (exchange : Exchange) (confirm : Plan → ByteArray → IO Bool)
+    (p : Plan) (s : TxSign.Signed) : IO Outcome := do
+  try
+    unless ← confirm p s.hash do return .declined
+    unless ← current exchange p do return .stale
+  catch _ => return .stale
+  let message := "{\"jsonrpc\":\"2.0\",\"id\":132,\"method\":\"eth_sendRawTransaction\"," ++
+    "\"params\":[\"" ++ dataHex s.raw ++ "\"]}"
+  try
+    if acknowledges s.hash (← exchange message 2048) then return .acknowledged
+    return .uncertain
+  catch _ => return .uncertain
+
+private def submission (p : Plan) (hash : ByteArray) : IO Bool := do
+  let r := p.request
+  prompt ("Broadcast once on Sepolia 11155111? This cannot be undone.\nFrom " ++
+    addressHex r.sender ++ "\nTo " ++ addressHex r.recipient ++
+    "\nValue in wei " ++ toString r.amount ++ "   Nonce " ++ toString r.nonce ++
+    "\nMaximum debit in wei " ++ toString r.maxDebit ++ "\nTransaction hash " ++ dataHex hash)
+    ("SUBMIT SEPOLIA " ++ ((dataHex hash).takeEnd 8).toString)
+
+/-- Future native host integration only. No CLI or browser entry.
+The operator supplies the expected credit and terms. The exchange must
+use one pinned provider. Never expose the envelope to page code. -/
+def interactive (exchange : Exchange) (input : Nat → IO (Option (Expected × Terms))) :
+    IO (Option (ByteArray × Outcome)) := do
+  let some (p, signed) ← captured creation kernelDraw confirmation exchange input | return none
+  return some (signed.hash, ← attempt exchange submission p signed)
+
+private def checkAttempt (p : Plan) (signed : TxSign.Signed) (raw : ByteArray) : IO Bool := do
+  let rows := (include_str "../vectors/sepolia-return.jsonl").splitOn "\n"
+  let some block := rows[55]? | return false
+  let headReply := block.replace "\"id\":28," "\"id\":131,"
+  let hash := dataHex signed.hash
+  let reply := "{\"jsonrpc\":\"2.0\",\"id\":132,\"result\":\"" ++ hash ++ "\"}"
+  let send := "{\"jsonrpc\":\"2.0\",\"id\":132,\"method\":\"eth_sendRawTransaction\",\"params\":[\"" ++
+    dataHex raw ++ "\"]}"
+  let cases : List (String × Nat × Outcome) := [
+    ("cancel", 0, .declined), ("chain", 1, .stale), ("nonce", 2, .stale),
+    ("head", 3, .stale), ("timeout", 4, .uncertain), ("mismatch", 4, .uncertain),
+    ("rpcError", 4, .uncertain), ("", 4, .acknowledged)]
+  for (change, count, outcome) in cases do
+    let calls ← IO.mkRef 0
+    let approved ← IO.mkRef false
+    let exchange : Exchange := fun request limit => do
+      calls.modify (· + 1)
+      unless ← approved.get do throw (IO.userError "early request")
+      match ← calls.get with
+      | 1 =>
+        unless request == Query.chain.encode 129 do return ""
+        let id := if change == "chain" then "0x1" else "0xaa36a7"
+        return "{\"jsonrpc\":\"2.0\",\"id\":129,\"result\":\"" ++ id ++ "\"}"
+      | 2 =>
+        unless request == (Query.pendingNonce p.request.sender).encode 130 do return ""
+        let n := if change == "nonce" then "0x1" else "0x0"
+        return "{\"jsonrpc\":\"2.0\",\"id\":130,\"result\":\"" ++ n ++ "\"}"
+      | 3 =>
+        unless request == Query.latest.encode 131 do return ""
+        return if change == "head" then headReply.replace "0x10" "0x11" else headReply
+      | 4 =>
+        unless request == send && limit == 2048 do return ""
+        if change == "timeout" then throw (IO.userError "lost reply")
+        if change == "mismatch" then return reply.replace hash (dataHex (K256.natTo32 1))
+        if change == "rpcError" then return "{\"jsonrpc\":\"2.0\",\"id\":132,\"error\":{}}"
+        return reply
+      | _ => throw (IO.userError "retry")
+    let consent := fun q h => do
+      approved.set (unchanged p q && dataHex h == hash && change != "cancel")
+      approved.get
+    unless (← attempt exchange consent p signed) == outcome && (← calls.get) == count do
+      return false
+  for bad in ["", "{}", reply.replace hash (dataHex (K256.natTo32 1)),
+    reply.replace hash (dataHex (K256.natTo32 0)), reply.replace "132," "131,",
+    reply.replace "132," "132,\"id\":132,", reply.replace "132," "132,\"error\":{},",
+    reply ++ String.ofList (List.replicate 2048 ' ')] do
+    if acknowledges signed.hash bad then return false
+  return true
 
 /- Native self-test only. No use of the kernel device or operator prompt.
    Candidate bytes are public examples, including zero and the group order. -/
@@ -144,7 +243,7 @@ private def fixtureDraw (items : IO.Ref (List ByteArray)) : IO ByteArray := do
   return head
 
 private def fixtureCapture (p : Plan) (expected : Expected) (change : String)
-    (answers : IO.Ref Nat) : IO (Option TxSign.Signed) := do
+    (answers : IO.Ref Nat) : IO (Option (Plan × TxSign.Signed)) := do
   let original := ((include_str "../vectors/sepolia-return.jsonl").splitOn "\n").take 56
   -- Recheck chain at 119 and collect a second quote at IDs 120 through 128.
   let mut rows := original
@@ -179,8 +278,9 @@ private def fixtureCapture (p : Plan) (expected : Expected) (change : String)
 entry. Check rejection before any secret operation, and before refresh. -/
 def checkFixtures (plan : Plan) (expected : Expected) (raw : ByteArray) : IO Bool := do
   let answers ← IO.mkRef 0
-  let some signed ← fixtureCapture plan expected "" answers | return false
+  let some (p, signed) ← fixtureCapture plan expected "" answers | return false
   unless signed.raw.data == raw.data && (← answers.get) == 1 do return false
+  unless unchanged plan p && (← checkAttempt p signed raw) do return false
   for change in ["cancel", "chain", "pending"] do
     answers.set 0
     let result ← fixtureCapture plan expected change answers
@@ -217,5 +317,6 @@ def checkFixtures (plan : Plan) (expected : Expected) (raw : ByteArray) : IO Boo
     unless (finish key plan stale (some plan.request)).isNone do return false
   return (finish key plan plan none).isNone
 
+#print axioms ack_bound
 #print axioms finish_bound
 end EthereumWallet.Sepolia.Session

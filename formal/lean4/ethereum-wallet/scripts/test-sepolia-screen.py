@@ -11,7 +11,7 @@ binary = Path(__file__).resolve().parents[1] / ".lake/build/bin/sepolia-screen"
 probe = subprocess.run([binary, "--check-fixtures"], stdin=subprocess.DEVNULL,
                        capture_output=True, timeout=30, check=True)
 assert probe.stdout == (b"HACL* Sepolia fixtures passed in both directions, including "
-                        b"linked execution, session and refusal checks\n")
+                        b"linked execution, session, simulated submission and refusal checks\n")
 assert probe.stderr == (b"EXPERIMENTAL UNDER-REVIEWED CODE - USE WITH CARE - DO NOT CREATE "
                         b"PUBLIC SERVICES USING THIS WITHOUT CAREFUL INDEPENDENT EXPERT REVIEW.\n")
 # These CLI and HTTP surfaces must remain limited to the offline demo.

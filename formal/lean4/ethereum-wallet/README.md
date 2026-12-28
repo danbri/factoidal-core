@@ -385,7 +385,7 @@ ethereum-wallet/.lake/build/bin/sepolia-screen --check-fixtures
 python3 ethereum-wallet/scripts/test-sepolia-screen.py
 ```
 
-The library separates creation, signing and any future submission.
+The library separates creation, signing and submission approval.
 
 1. Require terminal input and a separate creation decision before opening
    the Linux kernel random device. Request 32 bytes and pass them directly
@@ -400,10 +400,24 @@ The library separates creation, signing and any future submission.
    Then recheck chain ID at request 119 and repeat quote requests 120–128.
    Any change to the request, account, block projection or root aborts.
    There is only one signing attempt per session.
-4. Only a matching approval and refreshed quote can yield a signed
-   envelope to the native host. The library never submits it. A signed
-   envelope can be relayed by anyone who obtains it. Keep it out of
-   pages, logs and error reports.
+4. The session keeps the signed envelope inside the native path. Show
+   the locally computed transaction hash and transfer details. Require
+   separate terminal consent to broadcast. On refusal, make no more RPC
+   requests. Otherwise check chain, pending nonce and latest header at
+   IDs 129–131. A changed block or failed read ends the attempt. This
+   deliberately short review window can expire during human input.
+5. Only then hand one eth_sendRawTransaction message to the host at ID
+   132. The host must use one pinned provider with retries, redirects
+   and logging disabled. Anyone with the envelope can relay it. There
+   is no network adapter for this operation in the demo or replay CLI.
+
+A matching reply means **acknowledged**. It establishes neither inclusion
+nor finality. After dispatch any exception, provider error, missing reply,
+malformed result or different hash means **uncertain**. Retain only the
+local hash and use read-only status checks against that hash and nonce.
+Do not resubmit automatically. An unknown lookup cannot rule out later
+inclusion. The checks cannot prevent a change between observation and
+dispatch, a dishonest provider or retries inside a misconfigured host.
 
 The terminal, OS, kernel device, host callbacks and native runtime must
 be trusted. A TTY cannot establish a user's identity or prevent injected
