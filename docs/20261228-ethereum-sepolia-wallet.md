@@ -631,3 +631,15 @@ Local 183-job build, 173 axiom reports, four runtime audits, smoke,
 native fixture session and all seven test-sepolia Python suites passed.
 Lean hygiene and the secret-type gate passed. The traversal audit found
 no rows, cycles or unresolved csimp entries in 96 generated C files.
+
+### Combined Linux regression gate
+
+Ran scripts/check-sepolia.sh on a clean tracked checkout of a02ff0d plus
+the gate script (local test revision 82ba30cb838d83704567693dcf0dad3022b440e0).
+Linux x86-64, GCC 14.2.0, Lean 4.33.1, Node 24.24.0, Python 3.12.16.
+The mismatched expected revision control failed before building. The full
+run passed the three Sepolia runtime audits, all seven Python suites, the
+native screen and smoke probes, Brave oracle, 173 axiom reports, source
+and binary checksums, secret-type gate, hygiene and traversal audit.
+The tracked checkout was unchanged on completion. The wallet README
+gives the command and evidence layout. These are local offline results.

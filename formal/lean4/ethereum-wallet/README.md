@@ -565,3 +565,28 @@ observations. This mode relies on RPC for receipt and inclusion and on
 supplied state roots for account proofs. Use the per-leg proof, execution
 and status modes for stronger evidence where available. If either leg
 fails or contains unrelated balance changes, inspect it separately.
+
+### Offline Linux regression gate
+
+On a clean tracked checkout, start in `formal/lean4`. Install the locked
+test oracle once. The gate itself needs the pinned Lean toolchain, Node
+22 or later, Python 3, GCC and Linux x86-64. It uses local fixtures and
+loopback HTTP only. No provider, operator key or live wallet is required.
+
+```sh
+npm ci --prefix ethereum-wallet/scripts/differential --ignore-scripts --no-audit --no-fund
+EXPECTED_HEAD=$(git rev-parse HEAD) bash ethereum-wallet/scripts/check-sepolia.sh
+```
+
+When testing a specific revision, set EXPECTED_HEAD to its full commit
+ID independently. The script refuses a mismatch and checks tracked
+changes before and after the run. For release evidence use a fresh
+checkout. The script cannot exclude stale or untracked local inputs.
+
+Results go under `ethereum-wallet/.lake/sepolia-evidence/<commit>/`.
+Use the PASS file only for a completed run. Check versions.txt,
+SHA256SUMS, gate.log, build.log and the JSON audit reports. The smoke
+tests use published examples. The observer tests replace HTTPS with an
+in-memory peer. The screen tests exercise the compiled process and HTTP
+forms. A passing gate does not establish a native browser run, the
+availability of any public chain or a successful live transfer.
